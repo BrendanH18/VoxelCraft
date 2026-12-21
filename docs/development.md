@@ -65,9 +65,12 @@ relative links and `#anchor` targets in tracked Markdown files using
 GitHub's heading-anchor rules. It prints each broken link as
 `file:line: target`. Documentation-only PRs skip the Cargo chain unless a
 changed file feeds the build or tests, such as `docs/game-rules.md`.
-CI fetches locked crates for the runner through Socket Firewall and runs
-Cargo offline with `--locked`, so commit `Cargo.lock` changes with the code
-that needs them. The **Security** workflow
+CI fetches locked crates through Socket Firewall and runs the checks
+offline with `--locked`. Windows can't check certificate revocation for
+the firewall's local proxy, so one Linux job fetches the Windows target
+and shares only the registry index and crate archives with the three
+Windows jobs. Commit `Cargo.lock` changes with the code that needs them.
+The **Security** workflow
 runs `cargo audit --deny warnings` weekly and on pull requests that change `Cargo.toml`,
 `Cargo.lock` or `.github/workflows/security.yml`. The **CodeQL** workflow
 analyses the workflows, Python, Rust and the one Java source on pushes to

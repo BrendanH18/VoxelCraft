@@ -70,7 +70,8 @@ jobs:
         run: |
           toolchain=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
           echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-11-15 (no release tags)
+      - &rustfmt-toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-11-15 (no release tags)
         with:
           toolchain: ${{ steps.rust.outputs.toolchain }}
           components: rustfmt
@@ -107,6 +108,34 @@ jobs:
           python3 tools/campaign_ledger.py
       - name: javap helper tests
         run: python3 -m unittest tools/test_javap_util.py
+
+  # On Windows Schannel cannot verify revocation for the firewall's
+  # local certificate. Fetch the Windows crates once through the same
+  # firewall on Linux. Only the sparse index and crate archives travel.
+  windows-crates:
+    name: Fetch Windows crates
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *firewall
+      - *read-rust
+      - *rustfmt-toolchain
+      - name: Fetch locked Windows dependencies
+        env:
+          CARGO_HOME: ${{ runner.temp }}/windows-crates
+        run: sfw cargo fetch --locked --target x86_64-pc-windows-msvc
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-crates
+          path: |
+            ${{ runner.temp }}/windows-crates/registry/cache
+            ${{ runner.temp }}/windows-crates/registry/index
+          include-hidden-files: true # the sparse index uses .cache
+          if-no-files-found: error
+          retention-days: 1
 
   # Each platform runs three independent jobs. The library test harness
   # and the library linked by binaries and integration tests are separate
@@ -153,12 +182,21 @@ jobs:
         with:
           shared-key: ci-${{ github.job }}-${{ matrix.suite == 'clippy' && 'clippy' || github.job == 'headless' && 'headless' || 'test' }}
           save-if: ${{ matrix.suite != 'library' }}
+      - name: Restore the Windows registry
+        if: runner.os == 'Windows'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-crates
+          path: ~/.cargo/registry
       - name: Fetch locked dependencies for this runner
+        if: runner.os != 'Windows'
         shell: bash
         run: |
-          host=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
+          host=$(rustc -vV | sed -n 's/^host: //p')
           sfw cargo fetch --locked --target "$host"
-          echo "CARGO_NET_OFFLINE=true" >> "$GITHUB_ENV"
+      - name: Run Cargo offline
+        shell: bash
+        run: echo "CARGO_NET_OFFLINE=true" >> "$GITHUB_ENV"
       - name: Clippy
         if: matrix.suite == 'clippy'
         run: cargo clippy --profile ci --locked ${{ env.FEATURES }} --all-targets -- -D warnings
@@ -206,7 +244,7 @@ jobs:
 
   windows:
     name: Windows / ${{ matrix.suite }}
-    needs: changes
+    needs: [changes, windows-crates]
     if: needs.changes.outputs.rust == 'true'
     runs-on: windows-latest
     timeout-minutes: 90
