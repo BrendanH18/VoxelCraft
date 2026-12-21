@@ -3,6 +3,7 @@
 //! tables next to their crafting recipes; this module holds the families
 //! that existed before them and gathers everything.
 
+use crate::datapack::active::{self, View};
 use crate::item::Item;
 use crate::world::{block::Block, forms, nether_blocks, overworld_blocks as ob};
 
@@ -189,27 +190,16 @@ pub fn java_id(item: Item) -> String {
 /// recipes by recipe id (`RecipeManager` registers recipes in id order and
 /// `StonecutterMenu` filters them by input; every 26.3 id is
 /// `<result>_from_<input>_stonecutting`).
-pub fn menu(input: Item) -> &'static [(Item, u8)] {
-    use std::collections::HashMap;
-    use std::sync::Mutex;
-    // v1.6 Track 1: data packs' `stonecutting` recipes and replaced ids,
-    // kept per input until the next pack install.
-    if let Some(a) = crate::datapack::active::active()
-        && a.recipes.changes_stonecutting()
+pub fn menu(input: Item) -> View<[(Item, u8)]> {
+    let builtin = builtin_menu(input);
+    if let Some(a) = active::snapshot(active::RECIPES)
+        && let Some(menus) = &a.recipes.menus
     {
-        type Menus = (u64, HashMap<Item, &'static [(Item, u8)]>);
-        static PACK_MENUS: Mutex<Option<Menus>> = Mutex::new(None);
-        let generation = crate::datapack::generation();
-        let mut menus = PACK_MENUS.lock().unwrap_or_else(|e| e.into_inner());
-        if menus.as_ref().is_none_or(|(g, _)| *g != generation) {
-            *menus = Some((generation, HashMap::new()));
-        }
-        let (_, map) = menus.as_mut().expect("just set");
-        return map
-            .entry(input)
-            .or_insert_with(|| Box::leak(a.recipes.stonecutting(input, builtin_menu(input)).into_boxed_slice()));
+        let mut menus = menus.lock().unwrap_or_else(|e| e.into_inner());
+        let menu = menus.entry(input).or_insert_with(|| a.recipes.stonecutting(input, builtin).into());
+        return View::Shared(menu.clone());
     }
-    builtin_menu(input)
+    View::Builtin(builtin)
 }
 
 /// [`menu`] without data packs.

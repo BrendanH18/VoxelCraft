@@ -179,7 +179,8 @@ fn furnace_tallies_are_kept_per_pack_recipe() {
     cook(&mut f, "gravel", 10);
     cook(&mut f, "gravel", 10);
     assert_eq!(f.output.map(|s| (s.item, s.count)), Some((item("glass"), 3)));
-    let tally: Vec<(Option<&str>, f32, u32)> = f.recipes_used.iter().map(|r| (r.pack, r.xp, r.count)).collect();
+    let tally: Vec<(Option<&str>, f32, u32)> =
+        f.recipes_used.iter().map(|r| (r.pack.as_deref(), r.xp, r.count)).collect();
     assert_eq!(tally, [(Some("demo:cheap"), 1.0, 1), (Some("demo:dear"), 5.0, 2)]);
     assert_eq!(f.stored_xp(), 11.0);
 
@@ -205,7 +206,7 @@ fn furnace_tallies_are_kept_per_pack_recipe() {
     assert_eq!(iron.recipes_used[0].pack, None);
     let old = format!("-;-;-;0;0;0;200;1;0;{}:0.7:3", item("raw_iron").0);
     let loaded = Furnace::deserialize(&old).expect("an old save");
-    assert_eq!(loaded.recipes_used.iter().map(|r| (r.pack, r.count)).collect::<Vec<_>>(), [(None, 3)]);
+    assert_eq!(loaded.recipes_used.iter().map(|r| (r.pack.as_deref(), r.count)).collect::<Vec<_>>(), [(None, 3)]);
     assert!((loaded.stored_xp() - 2.1).abs() < 1e-6);
 
     // `getRecipesToAwardAndPopExperience` looks each id up: with `dear`

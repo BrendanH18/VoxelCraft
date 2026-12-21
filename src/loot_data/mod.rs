@@ -22,7 +22,8 @@ pub mod slot;
 pub mod table;
 pub mod validate;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use glam::{DVec3, IVec3};
 use serde_json::Value;
@@ -425,7 +426,9 @@ impl<'a> Ctx<'a> {
 pub struct Registries {
     pub predicates: BTreeMap<String, Condition>,
     pub item_modifiers: BTreeMap<String, Function>,
-    pub loot_tables: BTreeMap<String, table::Table>,
+    pub loot_tables: BTreeMap<String, Arc<table::Table>>,
+    /// A broken pack file shadows the built-in table for this install.
+    pub(crate) removed_tables: BTreeSet<String>,
     pub slot_sources: BTreeMap<String, slot::SlotSource>,
     /// v1.8 Track 6: `context_float_provider` and `context_int_provider`.
     pub float_providers: BTreeMap<String, number::Float>,
@@ -465,7 +468,9 @@ impl Registries {
         }
         out.predicates = load("predicate", predicates, &mut out.errors, Condition::parse);
         out.item_modifiers = load("item_modifier", item_modifiers, &mut out.errors, Function::parse_file);
-        out.loot_tables = load("loot_table", loot_tables, &mut out.errors, table::Table::parse);
+        out.loot_tables = load("loot_table", loot_tables, &mut out.errors, |v| table::Table::parse(v).map(Arc::new));
+        out.removed_tables =
+            loot_tables.iter().map(|(id, _)| full_id(id)).filter(|id| !out.loot_tables.contains_key(id)).collect();
         out.slot_sources = load("slot_source", slot_sources, &mut out.errors, slot::SlotSource::parse);
         out
     }

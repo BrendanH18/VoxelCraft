@@ -347,7 +347,7 @@ impl Game {
             return;
         }
         let (sw, sh) = ui.size();
-        let widest = self.captions.iter().map(|c| Ui::text_width(c.text)).fold(0.0f32, f32::max);
+        let widest = self.captions.iter().map(|c| Ui::text_width(&c.text)).fold(0.0f32, f32::max);
         let width = widest + Ui::text_width("<") + Ui::text_width(" ") + Ui::text_width(">") + Ui::text_width(" ");
         let half = (width / 2.0).floor();
         // `font.lineHeight` is 9: half of it, rounded down, above and below.
@@ -369,7 +369,7 @@ impl Game {
                 }
                 crate::audio::subtitles::Arrow::None => {}
             }
-            ui.text(cx - (Ui::text_width(c.text) / 2.0).floor(), top, c.text, colour);
+            ui.text(cx - (Ui::text_width(&c.text) / 2.0).floor(), top, &c.text, colour);
         }
     }
 

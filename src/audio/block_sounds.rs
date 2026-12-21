@@ -513,7 +513,7 @@ fn cue_volume_pitch(cue: BlockCue, volume: f32, pitch: f32) -> (f32, f32) {
 
 /// v1.9 Track 7: the 26.4 `block_sound_set` a pack changed for a 26.3
 /// `SoundType` (by name), if it did.
-pub fn pack_set(sound_type: &str) -> Option<&'static voxelcraft::datapack::sound_sets::SoundSet> {
+pub fn pack_set(sound_type: &str) -> Option<std::sync::Arc<voxelcraft::datapack::sound_sets::SoundSet>> {
     use voxelcraft::datapack::sound_sets;
     sound_sets::changed(sound_sets::set_of_sound_type(sound_type)?)
 }

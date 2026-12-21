@@ -289,7 +289,7 @@ impl Entities {
     /// them (`getLootTableSeed` 0: the table's own sequence).
     pub(crate) fn roll_death(
         &mut self,
-        over: crate::datapack::game_loot::Override<'_>,
+        over: &crate::datapack::game_loot::Override,
         death: &Death,
         origin: DVec3,
     ) -> Vec<Stack> {
@@ -360,7 +360,7 @@ impl Entities {
             None => self.trade_sequences.as_mut().map(|(s, seed)| (s, *seed)),
         };
         let mut random = pack::RngRandom(&mut self.rng);
-        Some(pack::roll_in(over, &env, sequences, &mut random, |ctx| {
+        Some(pack::roll_in(&over, &env, sequences, &mut random, |ctx| {
             ctx.this = view.as_ref();
             ctx.origin = Some(origin);
             if tool.is_some() {

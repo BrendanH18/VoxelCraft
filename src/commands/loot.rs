@@ -307,7 +307,7 @@ impl Server<'_> {
         }
     }
 
-    fn pack_table(&self, id: &str) -> Option<Table> {
+    fn pack_table(&self, id: &str) -> Option<std::sync::Arc<Table>> {
         self.loot.registries.and_then(|r| r.loot_tables.get(id)).cloned()
     }
 

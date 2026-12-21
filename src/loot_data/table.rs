@@ -275,10 +275,13 @@ impl Entry {
                     // context like any other.
                     let resolved = match t {
                         TableRef::Inline(t) => Some(t.as_ref()),
-                        TableRef::Id(id) => ctx
-                            .registries
-                            .and_then(|r| r.loot_tables.get(id))
-                            .or_else(|| super::builtin::referenced(id)),
+                        TableRef::Id(id) => match ctx.registries {
+                            // A reload during the roll must not change how
+                            // this table resolves a nested reference.
+                            Some(r) if r.removed_tables.contains(id) => None,
+                            Some(r) => r.loot_tables.get(id).map(AsRef::as_ref).or_else(|| super::builtin::table(id)),
+                            None => super::builtin::referenced(id),
+                        },
                     };
                     if let Some(table) = resolved {
                         table.roll_raw(ctx, &chain, depth + 1, out);

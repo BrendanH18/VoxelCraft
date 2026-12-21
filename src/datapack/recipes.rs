@@ -16,6 +16,7 @@
 //! a [`RecipeId`] the book, `/recipe` and the unlock rules use.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{Map, Value};
 
@@ -97,15 +98,27 @@ pub struct Cooked {
     pub index: usize,
 }
 
+/// Materializing a component can create a permanent inventory handle.
+/// Keep an unused template as pack data until a stack is actually needed.
+#[derive(Clone, Debug)]
+struct ResultPatch {
+    components: Map<String, Value>,
+    applied: OnceLock<Stack>,
+}
+
+impl PartialEq for ResultPatch {
+    fn eq(&self, other: &Self) -> bool {
+        self.components == other.components
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PackRecipe {
     /// `ns:path`.
     pub id: String,
     pub shape: Shape,
-    /// The result template with its components applied; `None` when it is
-    /// a Java item VoxelCraft doesn't have, or (a transmute) keeps the
-    /// input's item.
-    pub result: Option<Stack>,
+    base: Option<Stack>,
+    patch: Option<Box<ResultPatch>>,
     /// A transmute's or smithing transform's result components, applied
     /// over the input's own (`TransmuteRecipe.createWithOriginalComponents`).
     pub components: Option<Map<String, Value>>,
@@ -133,10 +146,12 @@ pub struct BookEntry {
     pub notify: bool,
     /// What the book shows; `None` for a recipe no book lists (campfire,
     /// stonecutting, smithing) or one with an item VoxelCraft lacks.
-    pub book: Option<BookRecipe>,
+    book: OnceLock<Option<Arc<BookRecipe>>>,
     /// The toast's workstation and result.
-    pub toast: Option<(Item, Stack)>,
+    toast: OnceLock<Option<(Item, Stack)>>,
 }
+
+type Menus = HashMap<Item, Arc<[(Item, u8)]>>;
 
 /// The recipe layer the data packs put over the built-in recipes.
 #[derive(Debug, Default)]
@@ -146,7 +161,9 @@ pub struct Overlay {
     /// Built-in recipe ids (without `minecraft:`) a pack replaced or broke.
     pub replaced: BTreeSet<String>,
     /// v1.7 Track 1: the learnable pack recipes in id order.
-    pub entries: Vec<BookEntry>,
+    pub entries: Vec<Arc<BookEntry>>,
+    /// Menus belong to this layer, so a slow lookup cannot refill the next one.
+    pub(crate) menus: Option<Mutex<Menus>>,
     /// Built-in [`RecipeId`] a pack recipe replaced → its entry.
     by_builtin: HashMap<u16, usize>,
     /// Entries of new ids, in [`RecipeId`] order after the built-in ones.
@@ -257,12 +274,15 @@ pub fn with_components(stack: Stack, components: Option<&Map<String, Value>>) ->
 }
 
 /// `ItemStackTemplate.CODEC`: an item id, or `{"id", "count", "components"}`.
-fn result(v: &Value) -> Result<Option<Stack>, String> {
+fn result(v: &Value) -> Result<(Option<Stack>, Option<Box<ResultPatch>>), String> {
     let (id, n, c) = match v {
         Value::String(s) => (s.as_str(), 1, None),
         _ => (v.get("id").and_then(Value::as_str).ok_or("No key id in MapLike")?, count(v)?, components(v)?),
     };
-    Ok(java_item(id)?.and_then(|item| validate(with_components(Stack::new(item, n), c.as_ref()), id)))
+    let base = java_item(id)?.and_then(|item| validate(Stack::new(item, n), id));
+    let patch =
+        c.filter(|c| !c.is_empty()).map(|components| Box::new(ResultPatch { components, applied: OnceLock::new() }));
+    Ok((base, patch))
 }
 
 /// `CraftingBookCategory` / `CookingBookCategory` by name, defaulting to `misc`.
@@ -456,6 +476,7 @@ pub fn parse(id: &str, bytes: &[u8], tags: &BTreeMap<String, Vec<String>>) -> Re
             ));
         }
     };
+    let mut patch = None;
     let (mut result_stack, mut comps, mut keep_input, mut result_count) = (None, None, false, 1);
     match &shape {
         Shape::Other(_) | Shape::SmithingTrim { .. } => {}
@@ -488,7 +509,7 @@ pub fn parse(id: &str, bytes: &[u8], tags: &BTreeMap<String, Vec<String>>) -> Re
             comps = c;
         }
         _ => {
-            result_stack = result(field("result")?)?;
+            (result_stack, patch) = result(field("result")?)?;
             result_count = result_stack.map_or(1, |s| s.count);
         }
     }
@@ -503,7 +524,8 @@ pub fn parse(id: &str, bytes: &[u8], tags: &BTreeMap<String, Vec<String>>) -> Re
     Ok(PackRecipe {
         id: id.to_string(),
         shape,
-        result: result_stack,
+        base: result_stack,
+        patch,
         components: comps,
         keep_input,
         count: result_count,
@@ -536,6 +558,7 @@ impl Overlay {
             }
         }
         out.index_book();
+        out.menus = out.changes_stonecutting().then(Mutex::default);
         out
     }
 
@@ -563,9 +586,9 @@ impl Overlay {
                 }
             };
             self.by_name.insert(name.clone(), self.entries.len());
-            let book = r.book_recipe(id);
-            let toast = r.toast_display();
-            self.entries.push(BookEntry { id, name, recipe: i, notify: r.notify, book, toast });
+            let book = OnceLock::new();
+            let toast = OnceLock::new();
+            self.entries.push(Arc::new(BookEntry { id, name, recipe: i, notify: r.notify, book, toast }));
         }
     }
 
@@ -575,6 +598,10 @@ impl Overlay {
 
     /// The entry of a recipe id, if a pack gives it.
     pub fn entry(&self, id: RecipeId) -> Option<&BookEntry> {
+        self.shared_entry(id).map(AsRef::as_ref)
+    }
+
+    pub(crate) fn shared_entry(&self, id: RecipeId) -> Option<&Arc<BookEntry>> {
         let builtin = RecipeId::builtin_count();
         let i = match (id.0 as usize).checked_sub(builtin) {
             None => *self.by_builtin.get(&id.0)?,
@@ -583,9 +610,20 @@ impl Overlay {
         self.entries.get(i)
     }
 
+    /// Build book and toast displays only if a reader asks for one.
+    pub fn book(&self, id: RecipeId) -> Option<Arc<BookRecipe>> {
+        let entry = self.entry(id)?;
+        entry.book.get_or_init(|| self.recipes[entry.recipe].book_recipe(id).map(Arc::new)).clone()
+    }
+
+    pub fn toast(&self, id: RecipeId) -> Option<(Item, Stack)> {
+        let entry = self.entry(id)?;
+        *entry.toast.get_or_init(|| self.recipes[entry.recipe].toast_display())
+    }
+
     /// The entry of a recipe name (with or without `minecraft:`).
     pub fn entry_named(&self, name: &str) -> Option<&BookEntry> {
-        self.by_name.get(super::bare(name)).map(|&i| &self.entries[i])
+        self.by_name.get(super::bare(name)).map(|&i| &*self.entries[i])
     }
 
     /// How many new recipe ids the packs add after the built-in ones.
@@ -626,7 +664,7 @@ impl Overlay {
             .find(|(_, r)| matches!(&r.shape, Shape::Cooking(k, ing) if *k == kind && ing.contains(&input)))
         {
             let info = r.cooking.unwrap_or(CookInfo { time: 200, xp: 0.0 });
-            return Some(Some(Cooked { result: r.result, time: info.time, xp: info.xp, index }));
+            return Some(Some(Cooked { result: r.result(), time: info.time, xp: info.xp, index }));
         }
         let book_kind = match kind {
             Cooking::Smelting => BookKind::Smelting,
@@ -666,7 +704,7 @@ impl Overlay {
             .filter(|e| {
                 let r = &self.recipes[e.recipe];
                 matches!(&r.shape, Shape::Cooking(k, ing) if *k == kind
-                    && r.result.is_some_and(|out| ing.iter().any(|&i| keys.contains(&crate::world::furnace::recipe_key(i, out.item)))))
+                    && r.base.is_some_and(|out| ing.iter().any(|&i| keys.contains(&crate::world::furnace::recipe_key(i, out.item)))))
             })
             .map(|e| e.id)
             .collect()
@@ -727,8 +765,9 @@ impl Overlay {
             .filter(|(id, _, _)| !self.replaced.contains(super::bare(id)))
             .collect();
         for r in &self.recipes {
-            if let (Shape::Stonecutting(ing), Some(result)) = (&r.shape, r.result)
+            if let Shape::Stonecutting(ing) = &r.shape
                 && ing.contains(&input)
+                && let Some(result) = r.result()
             {
                 list.retain(|(id, _, _)| *id != r.id);
                 list.push((r.id.clone(), result.item, result.count));
@@ -769,6 +808,16 @@ fn potion_of(s: Stack) -> Option<crate::potion::Potion> {
 }
 
 impl PackRecipe {
+    /// The result with its components applied. A transmute keeping the
+    /// input item or a recipe for an unavailable item has no fixed result.
+    pub fn result(&self) -> Option<Stack> {
+        let base = self.base?;
+        Some(match &self.patch {
+            None => base,
+            Some(p) => *p.applied.get_or_init(|| with_components(base, Some(&p.components))),
+        })
+    }
+
     /// `Recipe.matches` for a crafting grid.
     pub fn matches_grid(&self, grid: &Grid) -> bool {
         let n = grid.size;
@@ -869,7 +918,7 @@ impl PackRecipe {
     /// with the input's components and the result's over them.
     fn transmuted(&self, input: Stack, materials: u8) -> Option<Stack> {
         let Shape::Transmute { add_material_count, .. } = self.shape else { return None };
-        let item = match (self.keep_input, self.result) {
+        let item = match (self.keep_input, self.result()) {
             (true, _) => input.item,
             (false, Some(r)) => r.item,
             (false, None) => return None,
@@ -897,7 +946,7 @@ impl PackRecipe {
                 let found = *stacks.iter().find(|s| target.contains(&s.item))?;
                 let dyes: Vec<crate::color::DyeColor> =
                     stacks.iter().filter(|s| !target.contains(&s.item)).filter_map(|s| s.item.dye_color()).collect();
-                let result = self.result?;
+                let result = self.result()?;
                 let out = with_components(
                     Stack { item: result.item, count: result.count, ..found },
                     self.components.as_ref(),
@@ -909,7 +958,7 @@ impl PackRecipe {
             Shape::Imbue { .. } => {
                 let (_, _, cells) = trimmed(grid)?;
                 let source = cells[4]?;
-                let mut out = self.result?;
+                let mut out = self.result()?;
                 if let Some(p) = potion_of(source) {
                     if out.item == Item::TIPPED_ARROW {
                         out = Stack { count: out.count, ..Stack::tipped_arrow(p, out.count) };
@@ -920,7 +969,7 @@ impl PackRecipe {
                 }
                 Some(out)
             }
-            _ => self.result,
+            _ => self.result(),
         }
     }
 
@@ -947,7 +996,7 @@ impl PackRecipe {
     pub fn assemble_smithing(&self, base: Stack, addition: Option<Stack>) -> Option<Stack> {
         match &self.shape {
             Shape::SmithingTransform { .. } => {
-                let r = self.result?;
+                let r = self.result()?;
                 validate(
                     with_components(Stack { item: r.item, count: r.count, ..base }, self.components.as_ref()),
                     &self.id,
@@ -987,7 +1036,7 @@ impl PackRecipe {
                 input.first().map(|&i| Stack::new(i, self.result_count(0, false)))
             }
             Shape::SmithingTrim { base, .. } => base.first().map(|&i| Stack::new(i, 1)),
-            _ => self.result,
+            _ => self.result(),
         }
     }
 
@@ -1035,7 +1084,7 @@ impl PackRecipe {
                 }
             }
         }
-        let group = (!self.group.is_empty()).then(|| &*Box::leak(self.group.clone().into_boxed_str()));
+        let group = (!self.group.is_empty()).then(|| self.group.clone().into());
         Some(BookRecipe {
             id,
             kind,
@@ -1068,6 +1117,21 @@ impl PackRecipe {
         };
         complete.then(|| Some((kind.station(), self.shown_result()?))).flatten()
     }
+}
+
+#[test]
+fn an_unused_pack_does_not_create_inventory_handles_for_result_components() {
+    let bytes = br#"{"type":"crafting_shapeless","ingredients":["minecraft:dirt"],
+        "result":{"id":"minecraft:diamond","components":{"minecraft:custom_name":"A named gem"}}}"#;
+    let overlay = Overlay::build(&[("demo:gem".into(), bytes.to_vec(), true)], &BTreeMap::new());
+    let entry = overlay.entry_named("demo:gem").unwrap();
+    let patch = overlay.recipes[entry.recipe].patch.as_ref().unwrap();
+    assert!(patch.applied.get().is_none());
+    assert!(entry.book.get().is_none() && entry.toast.get().is_none());
+    let book = overlay.book(entry.id).unwrap();
+    assert_eq!(book.result.display_name(), "A named gem");
+    assert_eq!(patch.applied.get(), Some(&book.result));
+    assert_eq!(overlay.toast(entry.id).unwrap().1, book.result);
 }
 
 /// Whether each ingredient takes a different item of `have`, in any order

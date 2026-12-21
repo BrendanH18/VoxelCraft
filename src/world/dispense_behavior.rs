@@ -17,7 +17,7 @@
 //! what [`super::dispensing`] already does, so while no pack changes the
 //! entry an item uses the game keeps that code path, and the vanilla
 //! tests hold. A pack that replaces an entry (or adds one) is read at
-//! every install ([`rebuild`]); a dispenser whose item uses a changed entry
+//! every install ([`build`]); a dispenser whose item uses a changed entry
 //! hands it to the entity pass, where [`World::run_dispense_steps`] runs the
 //! pack's list step by step with the blocks and entities in front. A check
 //! costs one atomic load while no pack changes an entry.
@@ -27,8 +27,9 @@
 //! own name is loaded and validated, but no item names it.
 
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::{Arc, OnceLock};
+
+use crate::datapack::active::{self, View};
 
 use glam::{DVec3, IVec3};
 use serde_json::Value;
@@ -343,61 +344,43 @@ pub fn item_entry(item: Item) -> &'static str {
 
 /// The entries the installed packs changed or added, by name (a pack's
 /// own namespace keeps its prefix).
-struct Changed {
-    entries: BTreeMap<String, Vec<Step>>,
-}
-
-static CHANGED: AtomicPtr<Changed> = AtomicPtr::new(std::ptr::null_mut());
-
-fn changed_entries() -> Option<&'static Changed> {
-    // SAFETY: null or a `Changed` that `rebuild` leaked, never freed or
-    // written after it is stored.
-    unsafe { CHANGED.load(Ordering::Acquire).as_ref() }
-}
+pub(crate) type Entries = BTreeMap<String, Arc<[Step]>>;
 
 /// The steps of entry `name` (no namespace for `minecraft:`) when a pack
 /// changed it, `None` while it is as built in.
-pub fn changed_named(name: &str) -> Option<&'static [Step]> {
-    changed_entries()?.entries.get(name).map(Vec::as_slice)
+pub fn changed_named(name: &str) -> Option<Arc<[Step]>> {
+    active::read(active::DISPENSE, |a| a.dispense.get(name).cloned())
 }
 
 /// [`changed_named`] for the entry `item` uses.
 #[inline]
-pub fn changed(item: Item) -> Option<&'static [Step]> {
-    changed_entries()?;
-    changed_named(item_entry(item))
+pub fn changed(item: Item) -> Option<Arc<[Step]>> {
+    active::snapshot(active::DISPENSE)?.dispense.get(item_entry(item)).cloned()
 }
 
 /// The steps entry `name` runs now: a pack's, else the built-in one.
-pub fn steps(name: &str) -> Option<&'static [Step]> {
-    changed_named(name).or_else(|| builtin().get(name).map(Vec::as_slice))
+pub fn steps(name: &str) -> Option<View<[Step]>> {
+    changed_named(name).map(View::Shared).or_else(|| Some(View::Builtin(builtin().get(name)?.as_slice())))
 }
 
-/// Reads the packs' `dispense_behavior` files (every install). Returns the
-/// problems, one per file that doesn't decode, which Java would refuse the
-/// reload for; the game logs them and keeps the built-in entry.
-pub fn rebuild(packs: Option<&crate::datapack::DataPacks>) -> Vec<String> {
-    let mut problems = Vec::new();
-    let mut entries = BTreeMap::new();
-    if let Some(packs) = packs {
-        for (id, bytes) in packs.files("dispense_behavior") {
-            let parsed =
-                serde_json::from_slice::<Value>(&bytes).map_err(|e| e.to_string()).and_then(|v| Step::parse_list(&v));
-            match parsed {
-                Ok(list) => {
-                    let name = crate::datapack::bare(&id).to_string();
-                    if builtin().get(&name) != Some(&list) {
-                        entries.insert(name, list);
-                    }
+/// Reads the packs' `dispense_behavior` files. A file that fails to
+/// decode leaves the built-in entry.
+pub(crate) fn build(packs: &crate::datapack::DataPacks) -> Entries {
+    let mut entries = Entries::new();
+    for (id, bytes) in packs.files("dispense_behavior") {
+        let parsed =
+            serde_json::from_slice::<Value>(&bytes).map_err(|e| e.to_string()).and_then(|v| Step::parse_list(&v));
+        match parsed {
+            Ok(list) => {
+                let name = crate::datapack::bare(&id).to_string();
+                if builtin().get(&name) != Some(&list) {
+                    entries.insert(name, list.into());
                 }
-                Err(e) => problems.push(format!("dispense_behavior {id}: {e}")),
             }
+            Err(e) => log::warn!("dispense_behavior {id}: {e}"),
         }
     }
-    let leaked: *mut Changed =
-        if entries.is_empty() { std::ptr::null_mut() } else { Box::leak(Box::new(Changed { entries })) };
-    CHANGED.store(leaked, Ordering::Release);
-    problems
+    entries
 }
 
 /// What one behaviour made of the dispense (`DispenseBehavior.DispenseResult`).

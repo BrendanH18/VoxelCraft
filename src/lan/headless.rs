@@ -2,6 +2,7 @@
 //! The desktop host additionally supplies device hands, GUI containers and entity replication.
 use super::{Connection, Input, Listener, Packet, handshake};
 use crate::agent::{Agent, Command};
+use crate::datapack::active;
 use crate::entity::{Entities, PlayerId};
 use crate::rules::{GameMode, GameRules};
 use crate::simulation::{TICK_SECONDS, difficulty::Difficulty};
@@ -52,7 +53,7 @@ pub struct HeadlessHost {
     profiles: BTreeMap<String, serde_json::Value>,
     /// v1.8 Track 1: the installed packs' functions and loot data, for the
     /// advancement rewards its players earn, with the pack generation
-    /// ([`crate::datapack::generation`]) they were read at.
+    /// ([`active::versioned`]) they were read at.
     pack_data: Option<(u64, crate::commands::function::Functions, crate::loot_data::Registries)>,
     /// v1.8 Track 7: the waypoint manager, run as the desktop host runs
     /// it, and the `locator_bar` rule.
@@ -692,11 +693,15 @@ impl HeadlessHost {
             .flat_map(|(i, a)| a.session.advancements.take_deferred().into_iter().map(move |id| (i, id)))
             .collect();
         if due.is_empty() {
+            // An idle host might never pay another reward after a reload.
+            if self.pack_data.as_ref().is_some_and(|(g, ..)| active::changed_since(*g)) {
+                self.pack_data = None;
+            }
             return;
         }
-        let generation = crate::datapack::generation();
+        let (generation, packs) = active::versioned();
         if self.pack_data.as_ref().is_none_or(|(g, ..)| *g != generation) {
-            let (functions, registries) = match crate::datapack::active::active() {
+            let (functions, registries) = match &packs {
                 Some(a) => (
                     crate::commands::function::Functions::new(
                         crate::commands::function::FunctionLibrary::from_packs(&a.packs),
@@ -727,8 +732,9 @@ impl HeadlessHost {
         let mut server = crate::commands::Server::new(players, level.dimension, vec![level], &rules, self.tick);
         server.functions = Some(functions);
         server.loot.registries = Some(registries);
+        let tree = crate::advancement::tree_in(packs.as_deref());
         for (i, id) in due {
-            server.advancement_rewards(i, &crate::advancement::get(id).rewards);
+            server.advancement_rewards(i, &tree[id.0 as usize].rewards);
         }
         // The harness plays no sounds and shows no chat: the outputs go.
     }
@@ -799,7 +805,21 @@ impl HeadlessHost {
         }
         self.sessions.clear();
         self.depart_missing(&[]);
+        self.pack_data = None;
     }
+}
+
+#[test]
+fn an_idle_host_releases_obsolete_reward_data_before_another_reward() {
+    let world = World::new_remote(Arc::new(Generator::new(7)), 2);
+    let mut host = HeadlessHost::new("127.0.0.1:0".parse().unwrap(), world, DVec3::ZERO, GameMode::Survival).unwrap();
+    let functions = crate::commands::function::Functions::default();
+    let library = Arc::downgrade(&functions.library);
+    // Simulate a previous install without changing the other tests' packs.
+    host.pack_data = Some((u64::MAX, functions, Default::default()));
+    host.give_advancement_rewards();
+    assert!(library.upgrade().is_none());
+    assert!(host.pack_data.is_none());
 }
 
 /// A player's profile as the desktop host saves it, for what the harness runs.

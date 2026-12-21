@@ -52,6 +52,11 @@ fn id(name: &str) -> RecipeId {
     RecipeId::from_name(name).unwrap_or_else(|| panic!("no recipe {name}"))
 }
 
+fn builtin_name(id: RecipeId) -> &'static str {
+    let std::borrow::Cow::Borrowed(name) = id.name() else { panic!("built-in name was allocated") };
+    name
+}
+
 fn item(name: &str) -> Item {
     Item::from_name(name).unwrap_or_else(|| panic!("no item {name}"))
 }
@@ -69,7 +74,7 @@ fn knowing(names: &[&str]) -> RecipeBook {
 fn ticked(inventory: &Inventory, in_water: bool) -> BTreeSet<&'static str> {
     let mut book = RecipeBook::default();
     book.tick(inventory, in_water);
-    book.known().map(RecipeId::name).collect()
+    book.known().map(builtin_name).collect()
 }
 
 // ------------------------------------------------------------ Java's facts
@@ -151,7 +156,7 @@ fn every_learnable_recipe_has_javas_id_category_group_and_notification() {
     }
     // The book shows only what the game makes, and every crafting and
     // furnace recipe the game makes is in it.
-    let shown: BTreeSet<&str> = book::recipes().iter().map(|r| r.id.name()).collect();
+    let shown: BTreeSet<&str> = book::recipes().iter().map(|r| builtin_name(r.id)).collect();
     for r in voxelcraft::crafting::recipes() {
         assert!(
             book::recipes().iter().any(|b| b.result.item == r.result.item),
@@ -270,7 +275,7 @@ fn pages_show_known_recipes_that_fit_by_tab_search_and_filter() {
     inventory.slots[0] = Some(Stack::new(item("oak planks"), 8));
     let available = Stacked::of_inventory(&inventory);
     let names = |page: &[book::Shown]| -> Vec<&'static str> {
-        page.iter().flat_map(|s| s.collection.recipes.iter().map(|r| r.name())).collect()
+        page.iter().flat_map(|s| s.collection.recipes.iter().copied().map(builtin_name)).collect()
     };
     // The 2x2 grid hides 3x3 recipes entirely.
     let small = book::page(&book, BookType::Crafting, None, Some(2), "", &available);
@@ -289,7 +294,7 @@ fn pages_show_known_recipes_that_fit_by_tab_search_and_filter() {
     assert_eq!(found, vec!["wooden_pickaxe"]);
     // Craftable marks and the filter: eight planks make sticks, a table and a chest.
     let all = book::page(&book, BookType::Crafting, None, Some(3), "", &available);
-    let craftable: BTreeSet<&str> = all.iter().flat_map(|s| s.craftable.iter().map(|r| r.name())).collect();
+    let craftable: BTreeSet<&str> = all.iter().flat_map(|s| s.craftable.iter().copied().map(builtin_name)).collect();
     assert_eq!(craftable, BTreeSet::from(["stick", "crafting_table", "chest"]));
     book.set_filtering(BookType::Crafting, true);
     let filtered: BTreeSet<&str> =
@@ -317,7 +322,10 @@ fn grouped_recipes_share_one_button() {
 // ------------------------------------------------------------ placement
 
 fn recipe(name: &str) -> &'static book::BookRecipe {
-    id(name).recipe().unwrap()
+    let voxelcraft::datapack::active::View::Builtin(recipe) = id(name).recipe().unwrap() else {
+        panic!("expected a built-in recipe")
+    };
+    recipe
 }
 
 #[test]

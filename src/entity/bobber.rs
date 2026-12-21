@@ -418,15 +418,16 @@ impl Bobber {
         if !pack::any_under("gameplay") {
             return None;
         }
+        let a = crate::datapack::active::active()?;
         let sub = |c: fishing::Category| {
             let name = match c {
                 fishing::Category::Junk => "junk",
                 fishing::Category::Treasure => "treasure",
                 fishing::Category::Fish => "fish",
             };
-            pack::lookup(&format!("minecraft:gameplay/fishing/{name}"))
+            a.game_loot.get(&format!("minecraft:gameplay/fishing/{name}"))
         };
-        let whole = pack::lookup("minecraft:gameplay/fishing");
+        let whole = a.game_loot.get("minecraft:gameplay/fishing");
         let cats = [fishing::Category::Junk, fishing::Category::Treasure, fishing::Category::Fish];
         if whole.is_none() && cats.iter().all(|&c| sub(c).is_none()) {
             return None;
@@ -443,8 +444,8 @@ impl Bobber {
             rod.enchants.set(crate::enchant::Enchantment::LuckOfTheSea, self.luck.clamp(0, 255) as u8);
             rod
         });
-        let roll = |over: pack::Override<'_>, loot: &mut R| {
-            pack::roll(over, &env, loot, |c| {
+        let roll = |over: pack::Override, loot: &mut R| {
+            pack::roll(&over, &env, loot, |c| {
                 c.origin = Some(self.pos);
                 c.tool = Some(Some(rod));
                 c.this = Some(&hook);

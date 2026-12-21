@@ -24,7 +24,7 @@ impl PlayerSession {
         // the last tick (unlock criteria, crafting, `/recipe`, rewards).
         for id in self.recipe_book.take_unlocked() {
             if self.wants(Trigger::RecipeUnlocked) {
-                self.record(Fact { id: id.name().to_string(), ..Trigger::RecipeUnlocked.fact() });
+                self.record(Fact { id: id.name().into_owned(), ..Trigger::RecipeUnlocked.fact() });
             }
         }
     }
@@ -36,7 +36,7 @@ impl PlayerSession {
         self.recipe_book.crafted(grid);
         let pot = Item::from(crate::world::utilities::DECORATED_POT);
         let id = match grid_recipe(grid) {
-            Some(id) => id.name().to_string(),
+            Some(id) => id.name().into_owned(),
             // A special recipe, which the book doesn't list.
             None if grid.result().is_some_and(|s| s.item == pot) => "decorated_pot".to_string(),
             None => return,

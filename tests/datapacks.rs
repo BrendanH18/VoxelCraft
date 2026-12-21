@@ -92,7 +92,7 @@ fn pack_recipes_replace_and_add_and_go_away_with_the_pack() {
     assert_eq!(FurnaceKind::Normal.smelt(item("dirt")), Some(Item::DIAMOND));
     assert_eq!(FurnaceKind::Smoker.smelt(item("dirt")), None);
     assert_eq!(FurnaceKind::Normal.smelt(item("raw_iron")), Some(Item::IRON_INGOT));
-    assert_eq!(voxelcraft::crafting::stonecutting::menu(item("dirt")), [(Item::STICK, 4)]);
+    assert_eq!(&*voxelcraft::crafting::stonecutting::menu(item("dirt")), [(Item::STICK, 4)]);
     assert!(!voxelcraft::crafting::stonecutting::menu(item("stone")).is_empty());
     // Disabled again: the built-in recipes are back.
     datapack::active::reset();

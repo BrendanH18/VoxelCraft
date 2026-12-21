@@ -1685,21 +1685,14 @@ pub fn item_flat(stack: &Stack) -> Option<(u16, Option<[u8; 3]>)> {
 }
 
 /// The display transforms of the model a pack draws `stack` with
-/// ([`crate::content::item_display::of`]), kept for the session.
-pub fn item_display_for(stack: &Stack) -> Option<&'static Display> {
-    let display = match item_shown(stack) {
-        Shown::Flat { display, .. } => display,
-        Shown::Mesh(m) => m.display,
-        Shown::Own | Shown::Nothing => return None,
-    };
-    static KEPT: Mutex<Vec<&'static Display>> = Mutex::new(Vec::new());
-    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(d) = kept.iter().find(|d| ***d == display) {
-        return Some(d);
+/// ([`crate::content::item_display::of`]). A transform is a plain value
+/// and stays valid after the baked models are replaced.
+pub fn item_display_for(stack: &Stack) -> Option<Display> {
+    match item_shown(stack) {
+        Shown::Flat { display, .. } => Some(display),
+        Shown::Mesh(m) => Some(m.display),
+        Shown::Own | Shown::Nothing => None,
     }
-    let d: &'static Display = Box::leak(Box::new(display));
-    kept.push(d);
-    Some(d)
 }
 
 /// A pack sprite's opaque pixels, for the layer a flat item is extruded

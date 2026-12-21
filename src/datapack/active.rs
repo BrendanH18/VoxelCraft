@@ -8,18 +8,47 @@
 //! leaves. With only the built-in data installed nothing is held and
 //! every loader takes its plain path.
 //!
-//! Each install leaks its data (and the advancement views built from it),
-//! since the loaders hand out `&'static` borrows; a reload costs the size
-//! of the packs' data once.
+//! An install builds its tables before publishing a single snapshot. A
+//! reader can keep that snapshot across a reload without blocking it.
+//! Replacing it releases the old data once its last reader is done.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use serde_json::Value;
 
 use super::files::{DataPacks, resolve_tags};
 use super::recipes::Overlay;
+use crate::world::dispense_behavior;
+
+/// A built-in value costs only a borrow. A pack value can outlive the
+/// install that supplied it, without keeping the rest of the pack alive.
+#[derive(Debug)]
+pub enum View<T: ?Sized + 'static> {
+    Builtin(&'static T),
+    Shared(Arc<T>),
+}
+
+impl<T: ?Sized> Clone for View<T> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Builtin(v) => Self::Builtin(v),
+            Self::Shared(v) => Self::Shared(v.clone()),
+        }
+    }
+}
+
+impl<T: ?Sized> std::ops::Deref for View<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        match self {
+            Self::Builtin(v) => v,
+            Self::Shared(v) => v,
+        }
+    }
+}
 
 /// The tag folders the game reads (`tags/<kind>`; v1.8 Track 2: biome tags).
 pub const TAG_KINDS: [&str; 8] =
@@ -35,25 +64,71 @@ pub struct Active {
     /// built-in table a pack's file replaced but failed to parse.
     loot: BTreeMap<String, Option<Value>>,
     /// The advancement tree, when a pack changes it.
-    advancements: Option<crate::advancement::Table>,
+    advancements: Option<Arc<crate::advancement::Table>>,
     /// v1.7 Track 2: the packs' loot tables, predicates and item modifiers
     /// for the game's own rolls (blocks, mobs, fishing, gifts).
     pub game_loot: super::game_loot::PackLoot,
     /// v1.8 Track 2: a LAN guest's install holds its host's behaviour tags.
     host_tags: bool,
+    /// Criterion predicates expand tags, so even a tag-only install owns
+    /// a new set of rules for the built-in tree.
+    pub(crate) rules: crate::session::advancements::Rules,
+    pub(super) tables: Option<super::game_tags::Tables>,
+    pub(crate) tools: Option<crate::content::mining::PackTools>,
+    pub(crate) paths: Option<Box<[crate::entity::path::PathType]>>,
+    pub(crate) dispense: dispense_behavior::Entries,
+    pub(super) sounds: super::sound_sets::Sets,
 }
 
-static ANY: AtomicBool = AtomicBool::new(false);
-static ACTIVE: RwLock<Option<&'static Active>> = RwLock::new(None);
+// A single atomic load skips the lock for built-in behaviour even when
+// unrelated packs are installed. These bits only ever enable a lookup.
+// A racing reader must still check what the snapshot actually contains.
+const ANY: u16 = 1;
+pub(super) const TAGS: u16 = 2;
+pub(crate) const TOOLS: u16 = 4;
+pub(crate) const PATHS: u16 = 8;
+pub(crate) const DISPENSE: u16 = 16;
+pub(super) const SOUNDS: u16 = 32;
+pub(crate) const RECIPES: u16 = 64;
+pub(crate) const ADVANCEMENTS: u16 = 128;
+pub(super) const LOOT: u16 = 256;
+static FEATURES: AtomicU16 = AtomicU16::new(0);
+static ACTIVE: RwLock<Option<Arc<Active>>> = RwLock::new(None);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static HOOKS: Mutex<Vec<fn(&DataPacks)>> = Mutex::new(Vec::new());
 
 /// The installed packs' data, or `None` with only the built-in data.
-pub fn active() -> Option<&'static Active> {
-    if !ANY.load(Ordering::Acquire) {
+pub fn active() -> Option<Arc<Active>> {
+    snapshot(ANY)
+}
+
+/// A snapshot for a lookup that may call other parts of the game.
+#[inline]
+pub(crate) fn snapshot(feature: u16) -> Option<Arc<Active>> {
+    read(feature, |a| Some(a.clone()))
+}
+
+/// Only for short, non-reentrant lookups. Copy a value or clone its
+/// owner under the lock. Use [`active`] before calling other loaders.
+#[inline]
+pub(crate) fn read<T>(feature: u16, lookup: impl FnOnce(&Arc<Active>) -> Option<T>) -> Option<T> {
+    if FEATURES.load(Ordering::Acquire) & feature == 0 {
         return None;
     }
-    *ACTIVE.read().unwrap_or_else(|e| e.into_inner())
+    let current = ACTIVE.read().unwrap_or_else(|e| e.into_inner());
+    lookup(current.as_ref()?)
+}
+
+/// Read the version under the same lock as the data for caches of local
+/// indices. Zero always identifies the built-in data.
+pub(crate) fn versioned() -> (u64, Option<Arc<Active>>) {
+    read(ANY, |a| Some((generation(), Some(a.clone())))).unwrap_or((0, None))
+}
+
+/// A quick invalidation check between ticks. Zero, as in [`versioned`],
+/// denotes the built-in data, even after returning from a pack.
+pub(crate) fn changed_since(version: u64) -> bool {
+    if version == 0 { FEATURES.load(Ordering::Acquire) != 0 } else { generation() != version }
 }
 
 /// Counts installs, so caches built from the data know to rebuild.
@@ -81,21 +156,35 @@ pub fn install(packs: Arc<DataPacks>) {
     }
 }
 
-fn put(active: Active) {
-    let keep = !active.is_plain();
-    let leaked: Option<&'static Active> = keep.then(|| &*Box::leak(Box::new(active)));
-    *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = leaked;
-    ANY.store(keep, Ordering::Release);
-    // v1.7 Track 2: the tag tables blocks and mobs read, rebuilt once here.
-    super::game_tags::rebuild(leaked);
-    // v1.9 Track 7: the packs' dispense behaviours and block sound sets.
-    for problem in crate::world::dispense_behavior::rebuild(leaked.map(|a| &*a.packs)) {
-        log::warn!("{problem}");
-    }
-    for problem in super::sound_sets::rebuild(leaked.map(|a| &*a.packs)) {
-        log::warn!("{problem}");
-    }
+fn put(mut active: Active) {
+    let mut features = 0;
+    let next = (!active.is_plain()).then(|| {
+        active.tables = super::game_tags::Tables::build(&active);
+        active.tools = crate::content::mining::PackTools::for_packs(&active);
+        active.paths = crate::entity::path::pack_types(&active);
+        features = ANY;
+        for (flag, enabled) in [
+            (TAGS, active.tables.is_some()),
+            (TOOLS, active.tools.is_some()),
+            (PATHS, active.paths.is_some()),
+            (DISPENSE, !active.dispense.is_empty()),
+            (SOUNDS, !active.sounds.is_empty()),
+            (RECIPES, !active.recipes.is_empty()),
+            (ADVANCEMENTS, active.advancements.is_some()),
+            (LOOT, !active.game_loot.is_empty()),
+        ] {
+            if enabled {
+                features |= flag;
+            }
+        }
+        Arc::new(active)
+    });
+    let mut current = ACTIVE.write().unwrap_or_else(|e| e.into_inner());
+    let previous = std::mem::replace(&mut *current, next);
+    FEATURES.store(features, Ordering::Release);
     GENERATION.fetch_add(1, Ordering::AcqRel);
+    drop(current);
+    drop(previous);
 }
 
 /// v1.7 Track 1: what a LAN guest needs of the installed packs (LAN tags
@@ -103,15 +192,16 @@ fn put(active: Active) {
 /// and the advancement files, each `[id, text, above vanilla]`. Empty
 /// lists with the built-in data alone.
 pub fn lan_payload() -> (Value, Value) {
+    let active = active();
     let files = |folder: &str| -> Value {
-        let Some(a) = active() else { return Value::Array(Vec::new()) };
+        let Some(a) = &active else { return Value::Array(Vec::new()) };
         a.packs
             .layered(folder)
             .into_iter()
             .map(|(id, bytes, above)| serde_json::json!([id, String::from_utf8_lossy(&bytes), above]))
             .collect()
     };
-    let tags = active().map_or(Value::Object(Default::default()), |a| serde_json::json!(a.tags["item"]));
+    let tags = active.as_ref().map_or(Value::Object(Default::default()), |a| serde_json::json!(a.tags["item"]));
     (serde_json::json!({"files": files("recipe"), "tags": tags}), serde_json::json!({"files": files("advancement")}))
 }
 
@@ -209,11 +299,10 @@ impl Remote {
                 active.recipes.replaced_advancements.insert(path.to_string());
             }
         }
-        active.advancements =
-            (!self.advancements.is_empty()).then(|| crate::advancement::Table::with_packs(&self.advancements));
+        active.advancements = (!self.advancements.is_empty())
+            .then(|| Arc::new(crate::advancement::Table::with_packs(&self.advancements)));
+        active.sounds = super::sound_sets::from_lan_payload(&self.sound_sets);
         put(active);
-        // v1.9 Track 7: over the built-in sets `put` restored.
-        super::sound_sets::apply_lan_payload(&self.sound_sets);
     }
 }
 
@@ -343,10 +432,26 @@ impl Active {
                 recipes.replaced_advancements.insert(path.to_string());
             }
         }
-        let advancements =
-            (!advancement_files.is_empty()).then(|| crate::advancement::Table::with_packs(&advancement_files));
+        let advancements = (!advancement_files.is_empty())
+            .then(|| Arc::new(crate::advancement::Table::with_packs(&advancement_files)));
         let game_loot = super::game_loot::PackLoot::build(&packs);
-        Self { packs, tags, recipes, loot, advancements, game_loot, host_tags: false }
+        let dispense = dispense_behavior::build(&packs);
+        let sounds = super::sound_sets::build(&packs);
+        Self {
+            packs,
+            tags,
+            recipes,
+            loot,
+            advancements,
+            game_loot,
+            host_tags: false,
+            rules: Default::default(),
+            tables: None,
+            tools: None,
+            paths: None,
+            dispense,
+            sounds,
+        }
     }
 
     /// Nothing differs from the built-in data.
@@ -357,6 +462,8 @@ impl Active {
             && self.loot.is_empty()
             && self.advancements.is_none()
             && self.game_loot.is_empty()
+            && self.sounds.is_empty()
+            && self.dispense.is_empty()
     }
 
     /// v1.7 Track 2: whether the packs leave a tag as the built-in data
@@ -387,7 +494,11 @@ impl Active {
     }
 
     pub fn advancements(&self) -> Option<&crate::advancement::Table> {
-        self.advancements.as_ref()
+        self.advancements.as_deref()
+    }
+
+    pub(crate) fn tree(&self) -> Option<Arc<crate::advancement::Table>> {
+        self.advancements.clone()
     }
 }
 

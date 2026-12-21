@@ -19,6 +19,7 @@ use std::sync::OnceLock;
 use serde_json::{Map, Value, json};
 
 use super::{BookType, Grid, RecipeId, grid_recipe, recipes};
+use crate::datapack::active;
 use crate::inventory::{Inventory, SLOTS, Stack};
 use crate::item::Item;
 
@@ -132,26 +133,44 @@ fn mark(bits: &mut [u64], names: &mut BTreeSet<String>, id: RecipeId, on: bool) 
     if id.is_builtin() {
         set(bits, id, on);
     } else if on {
-        names.insert(id.name().to_string());
+        names.insert(id.name().into_owned());
     } else {
-        names.remove(id.name());
+        names.remove(id.name().as_ref());
     }
 }
 
 impl RecipeBook {
     pub fn knows(&self, id: RecipeId) -> bool {
-        if id.is_builtin() { has(&self.known, id) } else { self.pack_known.contains(id.name()) }
+        if id.is_builtin() {
+            has(&self.known, id)
+        } else {
+            id.pack().is_some_and(|e| self.pack_known.contains(&e.name))
+        }
     }
 
     /// Newly unlocked and not yet shown in the book.
     pub fn highlighted(&self, id: RecipeId) -> bool {
-        if id.is_builtin() { has(&self.highlight, id) } else { self.pack_highlight.contains(id.name()) }
+        if id.is_builtin() {
+            has(&self.highlight, id)
+        } else {
+            id.pack().is_some_and(|e| self.pack_highlight.contains(&e.name))
+        }
     }
 
     /// The known recipes the game has now (a pack recipe whose pack is gone
     /// is kept but not listed).
     pub fn known(&self) -> impl Iterator<Item = RecipeId> + '_ {
         RecipeId::all().filter(|&id| self.knows(id))
+    }
+
+    pub(super) fn known_in<'a>(&'a self, overlay: Option<&'a super::Overlay>) -> impl Iterator<Item = RecipeId> + 'a {
+        let builtin = RecipeId::builtin_all().filter(|&id| has(&self.known, id));
+        let extra = overlay
+            .into_iter()
+            .flat_map(|o| &o.entries)
+            .filter(|e| !e.id.is_builtin() && self.pack_known.contains(&e.name))
+            .map(|e| e.id);
+        builtin.chain(extra)
     }
 
     pub fn known_count(&self) -> usize {
@@ -237,8 +256,8 @@ impl RecipeBook {
         let c = criteria();
         // v1.7 Track 1: a data pack that replaced a recipe's advancement
         // replaced these criteria (its own run as advancement criteria).
-        let overridden =
-            crate::datapack::active::active().map(|a| &a.recipes.replaced_advancements).filter(|r| !r.is_empty());
+        let current = active::snapshot(active::RECIPES);
+        let overridden = current.as_ref().map(|a| &a.recipes.replaced_advancements).filter(|r| !r.is_empty());
         let applies = |id: RecipeId| overridden.is_none_or(|r| !r.contains(id.raw().unlock.advancement));
         for &id in &c.tick {
             if applies(id) {
@@ -301,7 +320,7 @@ impl RecipeBook {
         tally: &[crate::world::furnace::RecipeUse],
     ) {
         let keys: Vec<Item> = tally.iter().filter(|r| r.pack.is_none()).map(|r| r.recipe).collect();
-        for id in tally.iter().filter_map(|r| RecipeId::from_name(r.pack?)) {
+        for id in tally.iter().filter_map(|r| RecipeId::from_name(r.pack.as_deref()?)) {
             self.unlock(id);
         }
         if !keys.is_empty() {
@@ -316,7 +335,8 @@ impl RecipeBook {
         use crate::world::furnace::FurnaceKind;
         let cooking = BookType::of_furnace(kind).cooking();
         // v1.7 Track 1: the packs' cooking recipes the tally names.
-        if let Some(a) = crate::datapack::active::active() {
+        let current = active::snapshot(active::RECIPES);
+        if let Some(a) = &current {
             use crate::datapack::recipes::Cooking;
             let c = match kind {
                 FurnaceKind::Normal => Cooking::Smelting,
@@ -327,7 +347,10 @@ impl RecipeBook {
                 self.unlock(id);
             }
         }
-        for recipe in recipes().iter().filter(|r| Some(r.kind) == cooking && !r.id.replaced()) {
+        for recipe in recipes().iter().filter(|r| {
+            Some(r.kind) == cooking
+                && current.as_ref().is_none_or(|a| !a.recipes.replaced.contains(r.id.builtin_name()))
+        }) {
             let result = recipe.result.item;
             if recipe.ingredients[0]
                 .iter()
@@ -434,10 +457,12 @@ impl RecipeId {
     pub fn toast(self) -> Option<(Item, Stack)> {
         // v1.7 Track 1: a data pack's recipe shows its own; a built-in one
         // a pack broke has none.
-        if let Some(e) = self.pack() {
-            return e.toast;
+        if let Some(a) = active::snapshot(active::RECIPES)
+            && (!self.is_builtin() || a.recipes.replaced.contains(self.builtin_name()))
+        {
+            return a.recipes.toast(self);
         }
-        if !self.is_builtin() || self.replaced() {
+        if !self.is_builtin() {
             return None;
         }
         let raw = self.raw();

@@ -6,9 +6,8 @@
 //! siblings, and the tree's shape with it, changes each time the game
 //! starts. Here siblings always follow the order of their keys.
 
-use std::sync::Mutex;
-
-use voxelcraft::advancement::{AdvancementId, PerTree, all, get, per_tree};
+use voxelcraft::advancement::{AdvancementId, PerTree, all, per_tree};
+use voxelcraft::datapack::active::View;
 
 /// The tabs in the order the screen shows them: the story's. Java's order
 /// follows a hash set and changes as a player's visible advancements grow.
@@ -17,45 +16,52 @@ const ROOTS: [&str; 5] = ["story/root", "nether/root", "end/root", "adventure/ro
 /// The tabs: the built-in roots in the story's order, then data packs'
 /// roots with a display, by key.
 pub fn roots() -> impl Iterator<Item = AdvancementId> {
-    let extra = ids().filter(|&id| {
-        let a = get(id);
+    let tree = all();
+    let main = ROOTS.map(|key| tree.by_key(key));
+    let extra = (0..tree.len() as u16).map(AdvancementId).filter(move |id| {
+        let a = &tree[id.0 as usize];
         a.parent.is_none() && a.icon.is_some() && !ROOTS.contains(&a.key.as_str())
     });
-    ROOTS.into_iter().filter_map(voxelcraft::advancement::by_key).chain(extra)
+    main.into_iter().flatten().chain(extra)
 }
 
 pub fn root(mut id: AdvancementId) -> AdvancementId {
-    while let Some(parent) = get(id).parent {
+    let tree = all();
+    while let Some(parent) = tree[id.0 as usize].parent {
         id = parent;
     }
     id
 }
 
-fn ids() -> impl Iterator<Item = AdvancementId> {
-    (0..all().len() as u16).map(AdvancementId)
+/// Build the layout and its child indices from the same tree. No second
+/// global lookup can substitute another install during the calculation.
+struct Branches {
+    children: Vec<Vec<usize>>,
+    roots: Vec<usize>,
+    hidden: Vec<bool>,
+    places: Vec<(f32, f32)>,
 }
 
-/// Every advancement's children, by index.
-fn children() -> &'static [Vec<usize>] {
-    static CHILDREN: PerTree<Vec<Vec<usize>>> = Mutex::new(None);
-    per_tree::<Vec<Vec<usize>>>(&CHILDREN, || {
-        let mut out = vec![Vec::new(); all().len()];
-        for id in ids() {
-            if let Some(parent) = get(id).parent {
-                out[parent.0 as usize].push(id.0 as usize);
+fn branches() -> View<Branches> {
+    static BRANCHES: PerTree<Branches> = PerTree::new();
+    per_tree(&BRANCHES, |tree| {
+        let parents: Vec<_> = tree.iter().map(|a| a.parent.map(|p| p.0 as usize)).collect();
+        let mut children = vec![Vec::new(); tree.len()];
+        let mut roots = Vec::new();
+        for (i, parent) in parents.iter().enumerate() {
+            match parent {
+                Some(p) => children[*p].push(i),
+                None => roots.push(i),
             }
         }
-        out
+        let places = Layout::run(&parents, &children);
+        Branches { children, roots, hidden: tree.iter().map(|a| a.hidden).collect(), places }
     })
 }
 
 /// An advancement's column (depth) and row on its tab.
 pub fn position(id: AdvancementId) -> (f32, f32) {
-    static PLACES: PerTree<Vec<(f32, f32)>> = Mutex::new(None);
-    per_tree(&PLACES, || {
-        let parents: Vec<Option<usize>> = all().iter().map(|a| a.parent.map(|p| p.0 as usize)).collect();
-        Layout::run(&parents, children())
-    })[id.0 as usize]
+    branches().places[id.0 as usize]
 }
 
 /// Buchheim's linear-time tree layout, with Java's unit spacing. `row` is
@@ -227,24 +233,31 @@ enum Rule {
 /// with something done after it, and unfinished ones up to two steps past
 /// a finished one unless a hidden one is between.
 pub fn visible(done: impl Fn(AdvancementId) -> bool) -> Vec<bool> {
-    fn walk(i: usize, above: [Rule; 2], done: &dyn Fn(AdvancementId) -> bool, out: &mut [bool]) -> bool {
+    fn walk(
+        branches: &Branches,
+        i: usize,
+        above: [Rule; 2],
+        done: &dyn Fn(AdvancementId) -> bool,
+        out: &mut [bool],
+    ) -> bool {
         let id = AdvancementId(i as u16);
         let mut any = done(id);
         let own = match any {
             true => Rule::Show,
-            false if get(id).hidden => Rule::Hide,
+            false if branches.hidden[i] => Rule::Hide,
             false => Rule::NoChange,
         };
-        for &c in &children()[i] {
-            any |= walk(c, [own, above[0]], done, out);
+        for &c in &branches.children[i] {
+            any |= walk(branches, c, [own, above[0]], done, out);
         }
         let nearest = [own, above[0], above[1]].into_iter().find(|r| *r != Rule::NoChange);
         out[i] = any || nearest == Some(Rule::Show);
         any
     }
-    let mut out = vec![false; all().len()];
-    for id in ids().filter(|&id| get(id).parent.is_none()) {
-        walk(id.0 as usize, [Rule::NoChange; 2], &done, &mut out);
+    let branches = branches();
+    let mut out = vec![false; branches.children.len()];
+    for &i in &branches.roots {
+        walk(&branches, i, [Rule::NoChange; 2], &done, &mut out);
     }
     out
 }
@@ -252,7 +265,11 @@ pub fn visible(done: impl Fn(AdvancementId) -> bool) -> Vec<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use voxelcraft::advancement::by_key;
+    use voxelcraft::advancement::{by_key, get};
+
+    fn ids() -> impl Iterator<Item = AdvancementId> {
+        (0..all().len() as u16).map(AdvancementId)
+    }
 
     fn layout(parents: &[Option<usize>]) -> Vec<(f32, f32)> {
         let mut children = vec![Vec::new(); parents.len()];
@@ -287,7 +304,7 @@ mod tests {
                 Some(p) => assert_eq!(x, position(p).0 + 1.0),
                 None => assert_eq!(x, 0.0),
             }
-            let kids = &children()[a.0 as usize];
+            let kids = &branches().children[a.0 as usize];
             if let (Some(&f), Some(&l)) = (kids.first(), kids.last()) {
                 let at = |i: usize| position(AdvancementId(i as u16)).1;
                 assert!((y - (at(f) + at(l)) / 2.0).abs() < 1e-3, "{} sits midway", get(a).key);

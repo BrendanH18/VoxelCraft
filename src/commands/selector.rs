@@ -336,7 +336,7 @@ impl Selector {
             "type" => {
                 let from = r.at;
                 if r.eat('#') {
-                    r.suggest(r.at, super::tags::names("entity_type"));
+                    r.suggest(r.at, super::tags::names(crate::datapack::active::active().as_deref(), "entity_type"));
                     let tag = r.id()?.to_string();
                     self.tests.push(Test::TypeTag(tag, !not));
                     return Ok(());
