@@ -10,6 +10,8 @@
 use super::{Kit, Phase, Recording, Stage};
 
 pub(super) const WGSL: &str = view_shader!("passes", "scene", "fullscreen", "sun", "shafts");
+/// The march, two blurs and the add.
+pub(super) const PASSES: u32 = 4;
 
 /// Light, and the distance it was gathered over.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;

@@ -9,9 +9,10 @@ use super::{FORMAT, Kit, Phase, Quality, Recording, Stage};
 
 pub(super) const WGSL: &str = view_shader!("passes", "scene", "fullscreen", "bloom");
 
-/// The most images in a chain: a pass down to each and one back up from
-/// all but the smallest stay within [`super::PASSES`].
+/// The most images in a chain.
 const LEVELS: u32 = 7;
+/// A pass down to each image and one back up from all but the smallest.
+pub(super) const PASSES: u32 = 2 * LEVELS - 1;
 
 /// The chain's image sizes, largest first. The number of halvings follows
 /// the view's height, so the glow covers the same part of the picture at
@@ -108,8 +109,6 @@ mod tests {
                 assert!(sizes.windows(2).all(|p| p[1][0] <= p[0][0] && p[1][1] <= p[0][1]));
             }
         }
-        // With occlusion's three passes there is room left for the shafts.
-        const { assert!(2 * LEVELS - 1 + 3 + 4 <= super::super::PASSES) };
     }
 
     /// The resolve's dither never moves a colour the 8-bit image can hold to

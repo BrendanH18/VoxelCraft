@@ -717,6 +717,8 @@ impl Game {
                 reflections: self.settings.reflections,
                 edge_smoothing: self.settings.edge_smoothing,
                 effects: self.settings.effects,
+                render_scale: f32::from(self.settings.render_scale) / 100.0,
+                look: Default::default(),
                 held_light: (a.vitals.visible() && a.mode != voxelcraft::rules::GameMode::Spectator)
                     .then(|| {
                         let hands = [a.inventory.get(a.selected), a.inventory.offhand].map(|s| s.map(|s| s.item));
@@ -780,6 +782,7 @@ impl Game {
                 ui_under_blur: 0,
             };
             atmosphere.apply(&mut params);
+            params.look = self.look(&params, &a.session);
             self.renderer.set_particles(&self.particles.pool, &self.world, camera, scene.alpha);
             self.renderer.draw_view(frame, &params, vp, Some(&self.world));
         }

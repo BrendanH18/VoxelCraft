@@ -30,8 +30,29 @@ fn dither(color: vec3<f32>, pixel: vec2<f32>) -> vec3<f32> {
 }
 
 // With every effect off the frame stays as it was before there were any.
+// Round 2's effects count once they draw something: until then one that is
+// on by default must not start the dither on a frame without it. Each track
+// replaces its own comment below with its test, as `on = on || ...;`, and
+// leaves the blank lines, so no two tracks change the same lines.
 fn any_effect() -> bool {
-    return any(g.stages > vec4<f32>(0.0)) || any(g.detail > vec4<f32>(0.0));
+    var on = any(g.stages > vec4<f32>(0.0)) || any(g.detail > vec4<f32>(0.0));
+    // T1: temporal smoothing (g.levels.w) and motion blur (g.camera.y).
+
+    // T2: screen reflections (g.levels.x).
+
+    // T3: heat haze (g.look.y).
+
+    // T4: volumetric clouds (g.levels.y).
+
+    // T5: eye adaptation, depth of field, lens flare (g.camera.xzw), colour grading (g.look.x).
+
+    // T6: dynamic lights, particle detail (g.switches.xy), volumetric fog (g.levels.z).
+
+    // T7 adds nothing: its work is under surface detail (g.detail.y).
+
+    // T8: contact and coloured shadows (g.switches.zw).
+
+    return on;
 }
 
 @fragment

@@ -11,6 +11,8 @@
 use super::{FORMAT, Kit, Phase, Recording, Stage};
 
 pub(super) const WGSL: &str = view_shader!("passes", "scene", "fullscreen", "occlusion");
+/// The search, the average and the upsample.
+pub(super) const PASSES: u32 = 3;
 
 /// One view's half-size images: what the search found, then its average.
 struct Images {

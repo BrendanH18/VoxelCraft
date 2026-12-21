@@ -34,6 +34,8 @@ pub(super) fn scene() -> FrameParams {
         reflections: Quality::Medium,
         edge_smoothing: false,
         effects: Effects::default(),
+        render_scale: 1.0,
+        look: Default::default(),
         held_light: None,
         entity_shadows: true,
         sun_dir: Vec3::new(0.5, 1., 0.25).normalize(),

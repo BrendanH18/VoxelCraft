@@ -62,6 +62,8 @@ pub mod horizon;
 mod hue;
 pub use hue::HeldLight;
 mod item_sprites;
+mod lights;
+pub mod look;
 mod meshes;
 mod outline;
 mod pack_textures;
@@ -73,6 +75,7 @@ mod post;
 #[cfg(test)]
 mod shader_equivalence;
 pub mod signs;
+mod surface;
 pub mod textures;
 pub mod ui;
 #[cfg(test)]
@@ -187,8 +190,43 @@ struct Globals {
     cascades: [[f32; 4]; 4],
     hue: [f32; 4],
     grade: [f32; 4],
+    /// Round 2's levels and switches, from `Effects` (globals.wgsl).
+    levels: [f32; 4],
+    switches: [f32; 4],
+    camera: [f32; 4],
+    look: [f32; 4],
+    /// Last frame's view-projection in this frame's camera-relative space.
+    prev_view_proj: [[f32; 4]; 4],
+    /// Two for each round-2 track, from `EXTRA_TEMPORAL` on.
+    extra: [[f32; 4]; 16],
+    /// [`lights::MAX`] dynamic lights, two each.
+    lights: [[f32; 4]; 2 * lights::MAX],
     damage: selection::Damage,
 }
+
+impl Globals {
+    /// A round-2 track's two `extra` slots, from one of the `EXTRA_`
+    /// constants.
+    fn extra_slots(&mut self, first: usize) -> &mut [[f32; 4]; 2] {
+        self.extra[first..].first_chunk_mut().expect("an EXTRA_ constant")
+    }
+}
+
+// The view's uniforms must fit the smallest uniform binding wgpu allows
+// (`Limits::downlevel_webgl2_defaults`, which `support.rs` starts from).
+const _: () = assert!(std::mem::size_of::<Globals>() <= 16 << 10);
+
+/// `Globals::extra`'s slots, two vec4s for each round-2 track. The same
+/// names are in globals.wgsl. A track fills only its own two, in its own
+/// `track_inputs` (`post::inputs` calls each).
+const EXTRA_TEMPORAL: usize = 0;
+const EXTRA_REFLECTIONS: usize = 2;
+const EXTRA_WATER: usize = 4;
+const EXTRA_SKY: usize = 6;
+const EXTRA_CAMERA: usize = 8;
+const EXTRA_LIGHT: usize = 10;
+const EXTRA_SURFACES: usize = 12;
+const EXTRA_SHADOWS: usize = 14;
 
 /// Usually a section is one allocation. An exceptionally dense one
 /// occupies consecutive parts with the same world origin.
@@ -303,6 +341,12 @@ pub struct FrameParams {
     pub edge_smoothing: bool,
     /// The other Enhanced effects. Classic draws none of them.
     pub effects: Effects,
+    /// Render Scale: the share of the view's pixels the Enhanced world is
+    /// drawn at, 0.5 to 1 (1 for the whole view). Unused until temporal
+    /// upscaling draws it.
+    pub render_scale: f32,
+    /// Round 2's per-track inputs, which the app fills in `app/look.rs`.
+    pub look: look::Look,
     /// A lit item in this view's player's hand.
     pub held_light: Option<HeldLight>,
     pub medium: voxelcraft::atmosphere::Medium,
@@ -2100,6 +2144,13 @@ impl Renderer {
             cascades: [[0.0; 4]; 4],
             hue: [0.0; 4],
             grade: [1.0, 0.0, 0.0, 0.0],
+            levels: [0.0; 4],
+            switches: [0.0; 4],
+            camera: [0.0; 4],
+            look: [0.0; 4],
+            prev_view_proj: [[0.0; 4]; 4],
+            extra: [[0.0; 4]; 16],
+            lights: [[0.0; 4]; 2 * lights::MAX],
             damage: selection::Damage::new(&p.cracks),
         };
         if effects {
@@ -2465,11 +2516,45 @@ mod tests {
             wind,
             cascades,
             hue,
-            grade
+            grade,
+            levels,
+            switches,
+            camera,
+            look,
+            prev_view_proj,
+            extra,
+            lights
         );
         let shader: Vec<_> = members.iter().map(|m| (m.name.as_deref().unwrap(), m.offset as usize)).collect();
         assert_eq!(shader, rust);
         assert_eq!(*span as usize, std::mem::size_of::<Globals>());
+    }
+
+    /// Each round-2 track has two `extra` slots of its own, under the same
+    /// names in the shaders and the renderer.
+    #[test]
+    fn every_track_has_its_own_extra_slots() {
+        let source = include_str!("shaders/globals.wgsl");
+        let slots = [
+            ("TEMPORAL", EXTRA_TEMPORAL),
+            ("REFLECTIONS", EXTRA_REFLECTIONS),
+            ("WATER", EXTRA_WATER),
+            ("SKY", EXTRA_SKY),
+            ("CAMERA", EXTRA_CAMERA),
+            ("LIGHT", EXTRA_LIGHT),
+            ("SURFACES", EXTRA_SURFACES),
+            ("SHADOWS", EXTRA_SHADOWS),
+        ];
+        for (i, (name, slot)) in slots.into_iter().enumerate() {
+            assert_eq!(slot, 2 * i, "{name}");
+            assert!(source.contains(&format!("const EXTRA_{name}: u32 = {slot}u;")), "{name}");
+        }
+        let mut globals = Globals::zeroed();
+        assert_eq!(globals.extra.len(), 2 * slots.len());
+        globals.extra_slots(EXTRA_SHADOWS)[1] = [1.0; 4];
+        assert_eq!(globals.extra[15], [1.0; 4]);
+        assert!(source.contains(&format!("const MAX_LIGHTS: u32 = {}u;", lights::MAX)));
+        assert!(source.contains(&format!("lights: array<vec4<f32>, {}>,", 2 * lights::MAX)));
     }
 
     #[test]

@@ -66,9 +66,42 @@ struct Globals {
     hue: vec4<f32>,
     // x: exposure, yzw: from the eye to the held light.
     grade: vec4<f32>,
+    // Round 2 (docs/graphics.md), zero exactly when the fields above are.
+    // x: screen reflections, y: volumetric clouds, z: volumetric fog, w:
+    // temporal smoothing, each 0 off, 1 Medium, 2 High.
+    levels: vec4<f32>,
+    // 0 or 1. x: dynamic lights, y: particle detail, z: contact shadows,
+    // w: coloured shadows.
+    switches: vec4<f32>,
+    // x: eye adaptation (0 or 1), y: motion blur, z: depth of field (levels),
+    // w: lens flare (0 or 1).
+    camera: vec4<f32>,
+    // x: colour grading (level), y: heat haze (0 or 1), z: Render Scale, 1
+    // for the whole view, w: unused.
+    look: vec4<f32>,
+    // The last frame's view_proj in this frame's camera-relative space, for
+    // where a pixel was. Zero until temporal smoothing fills it.
+    prev_view_proj: mat4x4<f32>,
+    // Each track's own inputs, two from its EXTRA_ index below.
+    extra: array<vec4<f32>, 16>,
+    // Dynamic lights, two each: xyz camera-relative position, w radius in
+    // blocks; rgb linear colour, w intensity. Zero for none.
+    lights: array<vec4<f32>, 16>,
     damage_min_count: vec4<i32>,
     damage_max: vec4<i32>,
     damage_cells: array<vec4<i32>, 16>,
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
+
+// Globals.extra's slots, two for each round-2 track (render::EXTRA_*).
+const EXTRA_TEMPORAL: u32 = 0u;
+const EXTRA_REFLECTIONS: u32 = 2u;
+const EXTRA_WATER: u32 = 4u;
+const EXTRA_SKY: u32 = 6u;
+const EXTRA_CAMERA: u32 = 8u;
+const EXTRA_LIGHT: u32 = 10u;
+const EXTRA_SURFACES: u32 = 12u;
+const EXTRA_SHADOWS: u32 = 14u;
+// Globals.lights holds this many (render::lights::MAX).
+const MAX_LIGHTS: u32 = 8u;

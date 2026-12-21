@@ -53,6 +53,8 @@ mod levels;
 // v1.10 Track 2 (UX-03b): the loading overlay and Monochrome Logo.
 mod loading;
 mod locator;
+// Round 2 of the Enhanced effects: each track's inputs.
+mod look;
 pub(crate) mod mac_quit;
 mod menu;
 mod mobs;
@@ -3526,6 +3528,8 @@ impl Game {
             reflections: self.settings.reflections,
             edge_smoothing: self.settings.edge_smoothing,
             effects: self.settings.effects,
+            render_scale: f32::from(self.settings.render_scale) / 100.0,
+            look: Default::default(),
             held_light: (self.session.vitals.visible() && self.session.mode != GameMode::Spectator)
                 .then(|| {
                     let main = self.session.inventory.get(self.body.actions.selected);
@@ -3609,6 +3613,7 @@ impl Game {
             ui_under_blur: blur_from.unwrap_or(0),
         };
         atmosphere.apply(&mut params);
+        params.look = self.look(&params, &self.session);
         // v0.18 Track 7: `--panorama` renders each face as a square 90-degree view.
         if self.panorama_face.is_some() {
             params.hand = None;
