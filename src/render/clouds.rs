@@ -66,6 +66,10 @@ pub(super) struct CloudPass {
     buffer: wgpu::Buffer,
     capacity: usize,
     count: u32,
+    /// Round 2 (T4): this view's volumetric clouds, which draw in the
+    /// boxes' place in the translucent order (`post/clouds.rs`). Each
+    /// view's `prepare` clears it.
+    pub(super) volume: Option<super::post::clouds::Composite>,
 }
 
 impl super::pipelines::Retarget for CloudPass {
@@ -140,6 +144,7 @@ impl CloudPass {
             buffer: Self::create_buffer(device, capacity),
             capacity,
             count: 0,
+            volume: None,
         }
     }
 
@@ -162,6 +167,7 @@ impl CloudPass {
         camera: glam::DVec3,
         p: Option<CloudParams>,
     ) -> [f32; 3] {
+        self.volume = None;
         let Some(p) = p.filter(|p| p.mode != Clouds::Off) else {
             self.count = 0;
             self.key = None;
@@ -195,8 +201,17 @@ impl CloudPass {
         [-view.in_cell.0, view.base, -view.in_cell.1]
     }
 
-    pub(super) fn draw(&self, pass: &mut super::submission::Pass<'_>) {
+    /// The boxes, or the volumetric clouds in their place. Those bind their
+    /// own group 1, and `blocks` goes back after them.
+    pub(super) fn draw(&self, pass: &mut super::submission::Pass<'_>, blocks: &wgpu::BindGroup) {
         if self.count == 0 {
+            return;
+        }
+        if let Some(volume) = &self.volume {
+            pass.set_pipeline(&volume.pipeline);
+            pass.set_bind_group(1, &volume.group, &[]);
+            pass.draw(0..3, 0..1);
+            pass.set_bind_group(1, blocks, &[]);
             return;
         }
         pass.set_vertex_buffer(0, self.buffer.slice(..));

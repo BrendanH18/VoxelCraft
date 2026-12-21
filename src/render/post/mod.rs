@@ -513,13 +513,15 @@ impl Renderer {
         if e.screen_reflections != Quality::Off {
             post.reflections.draw(encoder, &stage);
         }
+        // Volumetric clouds march here and draw in the box clouds' place
+        // among the translucent world.
+        if clouds::active(p) {
+            self.clouds.volume = Some(post.clouds.draw(encoder, &stage));
+        }
         {
             let depth = depth(wgpu::LoadOp::Load, wgpu::StoreOp::Store);
             let mut pass = world_pass(encoder, Phase::Translucent, &target, wgpu::LoadOp::Load, depth);
             self.draw_over(&mut pass, stats, &self.views.scene, &world);
-        }
-        if e.volumetric_clouds != Quality::Off {
-            post.clouds.draw(encoder, &stage);
         }
         if e.light_shafts != Quality::Off && self.sun.shining {
             post.shafts.draw(encoder, &stage);
@@ -614,6 +616,7 @@ mod tests {
             ("shafts", super::shafts::WGSL),
             ("reflections", super::reflections::WGSL),
             ("bloom", super::bloom::WGSL),
+            ("volumetric clouds", super::clouds::WGSL),
             ("resolve", super::RESOLVE_WGSL),
         ] {
             let module =

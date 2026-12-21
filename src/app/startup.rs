@@ -440,6 +440,7 @@ impl Game {
             started: now,
             animation_time: args.animation_time,
             dial_wobble: Default::default(),
+            sky_memory: Default::default(),
             last_save: now,
             stats_since: now,
             frames: 0,

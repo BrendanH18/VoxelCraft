@@ -22,11 +22,11 @@ voxelcraft --graphics enhanced --graphics-effects off,bloom=high    # one effect
 | `lightShafts` | off, medium, high | Sun and moon light in the air |
 | `waterDetail` | off, medium, high | Refraction, depth colour, foam, waves, caustics |
 | `surfaceDetail` | off, medium, high | Relief, highlights and wet ground |
-| `detailedSky` | on, off | Sky, clouds, weather and dimension atmosphere |
+| `detailedSky` | on, off | Sky, clouds, weather and dimension atmosphere, the moon's phases, shooting stars, rainbows and auroras |
 | `wavingPlants` | on, off | Wind in plants and leaves |
 | `coloredLight` | on, off | Block light takes its source's colour |
 | `screenReflections` | off, medium, high | Glossy blocks and wet ground mirror the world on screen ([Screen reflections](#screen-reflections)) |
-| `volumetricClouds` | off, medium, high | Clouds with depth (round 2) |
+| `volumetricClouds` | off, medium, high | Java's clouds as lit volumes, with Detailed Sky ([Volumetric clouds and the night sky](#volumetric-clouds-and-the-night-sky)) |
 | `volumetricFog` | off, medium, high | Fog that the sun and lamps light (round 2) |
 | `dynamicLights` | on, off | Light from carried, dropped and burning things (round 2) |
 | `particleDetail` | on, off | Glowing, soft and lit particles (round 2) |
@@ -79,10 +79,11 @@ Enhanced draws it into an HDR image the size of the view
 3. Copy the depth. **Ambient occlusion** darkens the colour. Then contact
    shadows (`post/contact.rs`) and coloured shadows (`post/tint.rs`).
 4. Copy the colour. The two copies are the *scene images*. Then screen
-   reflections (`post/reflections.rs`).
+   reflections (`post/reflections.rs`), then the volumetric clouds' march and
+   blurs (`post/clouds.rs`).
 5. Selection, translucent faces, clouds, weather, border, glow outline. These
-   bind `Bindings::scene`, so they can read the scene images. Then volumetric
-   clouds (`post/clouds.rs`).
+   bind `Bindings::scene`, so they can read the scene images. Volumetric
+   clouds draw in the box clouds' place among them.
 6. **Light shafts** add to the colour. Then volumetric fog (`post/mist.rs`).
 7. Heat haze and the view under water (`post/haze.rs`).
 8. Edge Smoothing, if on. Then temporal smoothing (`post/temporal.rs`).
@@ -336,7 +337,94 @@ Round 2, in progress (T3).
 
 ### Volumetric clouds and the night sky
 
-Round 2, in progress (T4).
+**Volumetric clouds** (`volumetricClouds`, Medium by default) draw Java's
+clouds as volumes in place of its boxes. They keep Java's layout from
+`atmosphere/clouds.rs`: the same 12-block cells of the 256-cell pattern,
+the cloud height, the drift, the Clouds option and Cloud Distance. Each base
+is flat at Java's height. A Fancy cloud is about Java's 4 blocks thick at
+its edges and billows up to 6 blocks higher toward the middle of a large
+cloud, or 9 in a storm. Fast clouds are a sheet 1.6 blocks thick, marched in
+half the steps. The clouds need Detailed Sky, whose air lights and hazes
+them. Without it, or with the Clouds option off, the box clouds draw as
+before.
+
+- **Shape.** The cells come from an image of the pattern: whether each cell
+  is filled, how much cloud lies round it, how far it is from a gap, and a
+  share of height of its own. A 64-point value-noise image erodes them at
+  8, 3 and 1.5 blocks. Both images are anchored to the pattern, so the
+  clouds drift with Java's and never crawl over the screen. The finest
+  octave fades out between 60 and 180 blocks.
+- **Light.** The sun, or the moon after dusk, lights them through taps
+  toward it that reach 8 blocks. Three orders of scattering give silver
+  edges toward the light and soft grey undersides away from it, and a
+  powder term darkens the near rims with the light behind the viewer. Low
+  sun lights them gold and rose (`sky_sunset`), and the moon's light
+  follows its phase. Java's cloud colour sets the sky light on them for
+  the hour and the weather. In rain the gaps fill into a whole deck, the
+  tops rise and the deck takes the grey of the sky over it. A lightning
+  flash (`end_flash.w`) lights them from inside, most round the nearest
+  bolt. Far clouds haze into `air_color`, Night Vision lifts them as it
+  lifts the sky, and as Blindness or Darkness closes in they fade to
+  Java's flat colour.
+- **Passes.** `fs_march` runs at half size from the farthest depth of each
+  2 x 2 block of pixels, in fixed steps that stretch with distance and
+  start from a 2 x 2 order. A device draws one 8-byte target, so the
+  result is packed into an `Rgba16Uint` image: the light in three halves,
+  then the cover and where the cloud starts, a byte each. Two blur passes
+  of 3 reads, across and down, average the order away, weighing each
+  neighbour by how far its ray reached against this one's.
+  `fs_composite` draws inside the translucent pass where the box clouds
+  would (`CloudPass::draw`), so glass, water and rain on either side of the
+  deck stay in order. It takes the four nearest results, weighed the same
+  way, and drops any whose cloud starts behind the pixel's surface.
+
+| | Medium | High |
+|---|---|---|
+| March | half size, 24 steps (Fast 12) | half size, 40 steps (Fast 20) |
+| Taps toward the light | 2 | 4 |
+| Noise octaves | 2 | 3 |
+| Blurs | 2 passes of 3 reads, half size | the same |
+| Composite | 4 reads, in the translucent pass | the same |
+
+The night sky gains these, with Detailed Sky in the Overworld:
+
+- **The moon's phase** (`day_count` modulo 8, as Java's). The disc shows
+  Java's lit side, toward the south as the moon wanes and the north as it
+  waxes, as Java's phase art lies on its quad. The dark part keeps a trace
+  of earthshine so it still hides the stars. Its glow, the night's blue,
+  and the moonlight on box and volumetric clouds scale with the phase's
+  brightness, 1 at the full moon to 0 at the new. On darker nights the
+  stars are up to a quarter brighter, and fewer drown round the moon. At
+  the full moon the moon, its glow and the stars are exactly round 1's.
+- **Shooting stars.** Each 4-second slot of the clock holds one in about
+  eleven, 97 an hour. Each streak lasts 0.45 to 1 second over 8 to 20
+  degrees, from 25 to 70 degrees up. The clock (`g.sun.w`) picks them, so
+  a frame shows the same sky whenever it's drawn, and 900 slots fill its
+  hour, so none is cut at the wrap.
+- **Rainbows.** Rain (Java's `isRaining`, above 0.2) leaves the air wet,
+  and it dries over 2400 ticks once the rain stops. A bow shows while it's
+  wet and the rain is all but gone, with the sun up, where rain falls as
+  rain (`app/look.rs`). The red of the primary bow is outside 42 degrees
+  from the point opposite the sun, a fainter secondary bow's red is inside
+  51, and the air between them is darker. Clouds in front of a bow show it
+  too.
+- **Auroras.** On clear dark nights over cold land, curtains of light hang
+  low in the north. Their strength is the share of five places round the
+  eye, 48 blocks apart, whose biome is cold (Java's temperature below
+  0.15). The share is read again only when the eye enters another 16-block
+  cell. Each fold drifts at whole turns an hour.
+- **Lightning** lights the sky from within, brightest toward the nearest
+  bolt.
+
+`look::Sky` (`post/clouds.rs`) carries the phase, the rainbow's strength,
+the cold share and the nearest bolt. `track_inputs` writes `extra[6]` as
+the eye's place over the cloud pattern (x, z), the Clouds mode (1 Fast, 2
+Fancy) and the phase, and `extra[7]` as the rainbow, the cold share and
+the bolt's x and z from the eye. `levels.y` is 0 unless the clouds draw.
+
+Rain and snow now cross-fade between Java's look and Detailed Sky's while a
+Blindness or Darkness fade is partway (`weather_between`), where round 1
+switched in one frame. Detailed Sky's dawn mist is unchanged.
 
 ### Camera
 

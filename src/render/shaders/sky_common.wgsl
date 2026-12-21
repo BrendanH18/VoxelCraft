@@ -196,6 +196,10 @@ fn overworld_air(dir: vec3<f32>) -> vec3<f32> {
     high += blue_hour * vec3<f32>(0.010, 0.030, 0.120) + night * vec3<f32>(0.0016, 0.0032, 0.0100);
     low += blue_hour * (1.0 - 0.5 * toward) * vec3<f32>(0.020, 0.050, 0.130) + night * vec3<f32>(0.0040, 0.0075, 0.0180);
     let thin = exp(-up * vec2<f32>(7.0, 2.0));
+    // A night without a moon is darker (T4).
+    let moonless = night * 0.38 * (1.0 - moon_bright());
+    high -= moonless * vec3<f32>(0.0016, 0.0032, 0.0100);
+    low -= moonless * vec3<f32>(0.0040, 0.0075, 0.0180);
     var c = mix(sqrt(high), sqrt(low), 0.5 * thin.x + 0.5 * thin.y);
     // Below the horizon the same haze deepens again, so it stands as a soft
     // band and not as the top of a wall.
@@ -223,10 +227,121 @@ fn overworld_air(dir: vec3<f32>) -> vec3<f32> {
     color += sky_sunlight(h) * (risen * (0.10 * around.x + 0.20 * around.y));
     if h < 0.0 {
         let moon = exp(-(1.0 + mu) * vec2<f32>(10.0, 110.0));
-        color += vec3<f32>(0.55, 0.72, 1.0) * (clear * smoothstep(0.02, 0.3, -h) * (0.006 * moon.x + 0.020 * moon.y));
+        color += vec3<f32>(0.55, 0.72, 1.0) * (clear * smoothstep(0.02, 0.3, -h) * moon_bright() * (0.006 * moon.x + 0.020 * moon.y));
     }
-    // A bolt lights the cloud deck more than the horizon.
-    return color + vec3<f32>(0.34, 0.39, 0.56) * (g.end_flash.w * (0.35 + 0.65 * up));
+    // A bolt lights the cloud deck more than the horizon, and most round
+    // itself.
+    return color + vec3<f32>(0.34, 0.39, 0.56) * (g.end_flash.w * (0.35 + 0.65 * up + bolt_glow(dir)));
+}
+
+// ------------------------------------------------- the night sky (round 2, T4)
+
+// Java's moon phase, 0 full to 4 new and back (g.extra[EXTRA_SKY].w, 0
+// without the inputs), as the moon's light: Java's own 1, 0.75, ... 0.
+fn moon_bright() -> f32 {
+    return abs(g.extra[EXTRA_SKY].w - 4.0) * 0.25;
+}
+
+// The light of a bolt in the sky round it, for `overworld_air`. The bolt is
+// the nearest one showing, g.extra[EXTRA_SKY + 1].zw blocks off in x and z.
+fn bolt_glow(dir: vec3<f32>) -> f32 {
+    let bolt = g.extra[EXTRA_SKY + 1u].zw;
+    let toward = normalize(vec3<f32>(bolt.x, max(g.clouds.y, 24.0), bolt.y));
+    return 1.3 * exp(-(1.0 - dot(dir, toward)) * 9.0);
+}
+
+// Which of the moon's 16 x 16 cells the sun lights in Java's phase. Waning
+// moons are lit on their south side (+y here, `top`) and waxing ones on
+// their north, as Java's phase art lies on its quad.
+fn moon_lit(cell: vec2<f32>) -> f32 {
+    let uv = (cell + 0.5) / 8.0 - 1.0;
+    let n = normalize(vec3<f32>(uv, sqrt(max(1.0 - 0.5 * dot(uv, uv), 0.0))));
+    let phase = g.extra[EXTRA_SKY].w * 0.7853982;
+    return smoothstep(-0.06, 0.06, dot(n, vec3<f32>(0.0, sin(phase), cos(phase))));
+}
+
+// A shooting star now and then: a 4-second slot holds one in eleven
+// times, so one comes every 45 seconds or so. 900 slots fill the clock's
+// hour, so the wrap starts a slot, and each streak ends inside its own.
+fn shooting_star(dir: vec3<f32>) -> vec3<f32> {
+    let slot = floor(g.sun.w * 0.25);
+    let id = i32(slot);
+    let pick = sky_scatter(vec3<i32>(id, 4099, 77));
+    if pick.x >= 0.09 { return vec3<f32>(0.0); }
+    let shape = sky_scatter(vec3<i32>(id, 4099, 78));
+    let way = sky_scatter(vec3<i32>(id, 4099, 79));
+    let life = 0.45 + 0.55 * shape.x;
+    let age = (g.sun.w - slot * 4.0 - pick.y * (3.9 - life)) / life;
+    if age <= 0.0 || age >= 1.0 { return vec3<f32>(0.0); }
+    // From somewhere 25 to 70 degrees up, falling along a great circle.
+    let azimuth = 6.2831853 * shape.y;
+    let elevation = 0.44 + 0.78 * shape.z;
+    let start = vec3<f32>(cos(elevation) * cos(azimuth), sin(elevation), cos(elevation) * sin(azimuth));
+    let side = normalize(cross(start, vec3<f32>(0.0, 1.0, 0.0)));
+    let down = cross(side, start);
+    let slant = 1.2 * way.x - 0.6;
+    let tangent = normalize(side * cos(slant) - down * sin(slant) * select(1.0, -1.0, way.z > 0.5));
+    let normal = cross(start, tangent);
+    // The head travels 8 to 20 degrees, trailing up to 6.
+    let head = (0.14 + 0.21 * way.y) * age;
+    let along = atan2(dot(dir, tangent), dot(dir, start));
+    let behind = head - along;
+    let tail = 0.105 * min(age * 3.0, 1.0);
+    let across = abs(dot(dir, normal));
+    let width = max(g.effects.w * 0.8, 0.0004);
+    if behind < -2.0 * width || behind > tail || across > 4.0 * width { return vec3<f32>(0.0); }
+    let fade = sin(3.1415927 * age);
+    let trail = (1.0 - clamp(behind / tail, 0.0, 1.0));
+    let core = exp(-(across * across) / (width * width)) * smoothstep(-2.0 * width, 0.0, behind);
+    return vec3<f32>(1.0, 0.92, 0.80) * (core * trail * trail * fade * 1.6);
+}
+
+// Rainbow colours across a bow, 0 its violet inside to 1 its red outside.
+fn bow_colors(x: f32) -> vec3<f32> {
+    let r = exp(-pow((x - 0.86) / 0.17, 2.0)) + 0.25 * exp(-pow(x / 0.10, 2.0));
+    let gr = exp(-pow((x - 0.55) / 0.17, 2.0));
+    let b = exp(-pow((x - 0.20) / 0.17, 2.0));
+    return vec3<f32>(r, gr, b) * smoothstep(-0.08, 0.10, x) * (1.0 - smoothstep(0.92, 1.08, x));
+}
+
+// After rain with the sun out and low, a bow round the point opposite it:
+// red outside 42 degrees, a fainter second bow with its red inside 51, and
+// darker air between (g.extra[EXTRA_SKY + 1].x, how wet the air is).
+fn rainbow(dir: vec3<f32>) -> vec3<f32> {
+    let strength = g.extra[EXTRA_SKY + 1u].x;
+    if strength <= 0.0 || g.environment.x > 0.5 { return vec3<f32>(0.0); }
+    let deg = degrees(acos(clamp(-dot(dir, g.sun.xyz), -1.0, 1.0)));
+    if deg > 56.0 { return vec3<f32>(0.0); }
+    let sun = sky_sunlight(g.sun.y) * smoothstep(0.0, 0.06, g.sun.y) * (1.0 - g.params.w);
+    let primary = bow_colors((deg - 40.5) / 2.1);
+    let secondary = bow_colors((53.7 - deg) / 3.3);
+    let inside = 0.10 * (1.0 - smoothstep(36.0, 40.6, deg));
+    let ground = smoothstep(-0.01, 0.05, dir.y);
+    return sun * ((primary * 0.085 + secondary * 0.030 + inside * 0.04) * strength * ground);
+}
+
+// Curtains of light low in the north on clear nights over snow
+// (g.extra[EXTRA_SKY + 1].y, the share of cold land round the eye). Each
+// fold drifts at whole turns an hour, so the clock's wrap moves nothing.
+fn aurora(dir: vec3<f32>, dark: f32) -> vec3<f32> {
+    let strength = g.extra[EXTRA_SKY + 1u].y * dark * (1.0 - g.params.w);
+    if strength <= 0.0 || dir.y <= 0.02 || dir.z > 0.35 { return vec3<f32>(0.0); }
+    let turn = 0.0017453293;
+    let t = g.sun.w * turn;
+    var glow = vec3<f32>(0.0);
+    for (var i = 0; i < 10; i++) {
+        let rise = f32(i) / 9.0;
+        // Where the ray meets a sky 1 to 2.3 units over the eye.
+        let at = dir.xz * ((1.0 + 1.3 * rise) / dir.y);
+        let line = -4.0 + 0.9 * sin(at.x * 0.31 + t * 7.0) + 0.45 * sin(at.x * 0.83 - t * 11.0) + 0.2 * sin(at.x * 1.9 + t * 17.0);
+        let off = (at.y - line) * (1.6 - 0.6 * rise);
+        let fold = exp(-off * off * 1.4);
+        let rays = 0.55 + 0.45 * sin(at.x * 7.3 + 2.0 * sin(at.x * 1.7 + t * 23.0) + t * 31.0);
+        let tone = mix(vec3<f32>(0.10, 1.0, 0.45), vec3<f32>(0.55, 0.20, 0.85), smoothstep(0.35, 1.0, rise));
+        glow += tone * (fold * rays * (1.0 - 0.75 * rise));
+    }
+    let low = smoothstep(0.02, 0.14, dir.y) * (1.0 - smoothstep(0.55, 0.9, dir.y));
+    return glow * (0.008 * strength * low);
 }
 
 // The Nether's air at the end of a ray: the biome's fog, lit from below
@@ -358,7 +473,7 @@ fn end_sky(dir: vec3<f32>) -> vec3<f32> {
 fn detailed_sky(dir: vec3<f32>) -> vec3<f32> {
     if g.environment.x > 1.5 { return end_sky(dir); }
     if g.environment.x > 0.5 { return nether_air(dir * 1024.0); }
-    var color = overworld_air(dir);
+    var color = overworld_air(dir) + rainbow(dir);
     // The sun and moon sink behind the horizon's haze.
     let above = smoothstep(-0.022, 0.008, dir.y) * (1.0 - g.params.w);
     if above <= 0.0 { return color; }
@@ -374,9 +489,12 @@ fn detailed_sky(dir: vec3<f32>) -> vec3<f32> {
     if dark > 0.0 && !(facing < 0.0 && d < 0.045) {
         let spin = sun.xy / max(length(sun.xy), 0.0001);
         let turned = vec3<f32>(spin.x * dir.x + spin.y * dir.y, spin.x * dir.y - spin.y * dir.x, dir.z);
-        // The air near the horizon and the moon's own light drown faint stars.
-        let moonlit = 1.0 - 0.75 * exp(-(1.0 + facing) * 60.0);
+        // The air near the horizon and the moon's own light drown faint
+        // stars. Without the moon more show.
+        let bright = moon_bright();
+        let moonlit = (1.0 - 0.75 * bright * exp(-(1.0 + facing) * 60.0)) * (1.0 + 0.25 * (1.0 - bright));
         color += sky_night(turned) * (dark * above * moonlit * smoothstep(-0.02, 0.30, dir.y));
+        color += (shooting_star(dir) + aurora(dir, dark)) * (dark * above);
     }
     if facing > 0.0 {
         // The disc is far brighter than the display, so Bloom takes it.
@@ -397,7 +515,10 @@ fn detailed_sky(dir: vec3<f32>) -> vec3<f32> {
         // The haze dims it as it rises and sets, and by day its seas are
         // only as dark as the sky in front of them.
         let haze = mix(0.55, 1.0, smoothstep(0.0, 0.16, dir.y));
-        let disc = vec3<f32>(0.84, 0.89, 1.0) * (albedo * select(1.0, 0.82, d > 0.039375) * mix(0.9, 1.12, dark) * haze);
+        // Java's phase: the unlit cells keep a trace of earthshine, so the
+        // disc still hides the stars behind it.
+        let phase = 1.0 - 0.985 * (1.0 - moon_lit(cell));
+        let disc = vec3<f32>(0.84, 0.89, 1.0) * (albedo * select(1.0, 0.82, d > 0.039375) * mix(0.9, 1.12, dark) * haze * phase);
         color = mix(color, max(color, disc), above * (1.0 - smoothstep(0.045 - edge, 0.045 + edge, d)));
     }
     return color;

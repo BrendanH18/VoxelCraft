@@ -155,8 +155,20 @@ mod tests {
         ] {
             let detailed = &text[text.find(from).unwrap()..];
             for line in detailed.lines().filter(|l| l.contains("g.sun.w *")) {
-                assert!(line.contains("steady(") || line.contains("* rate"), "free-running clock: {line}");
+                // Round 2's shooting stars (4-second slots) and aurora
+                // (whole turns an hour) too.
+                let night = line.contains("floor(g.sun.w * 0.25)") || line.contains("g.sun.w * turn;");
+                assert!(line.contains("steady(") || line.contains("* rate") || night, "free-running clock: {line}");
             }
+        }
+        assert_eq!(3600 % 4, 0, "the clock's hour holds whole shooting-star slots");
+        let sky = include_str!("shaders/sky_common.wgsl");
+        let aurora = &sky[sky.find("fn aurora").unwrap()..];
+        let aurora = &aurora[..aurora.find("\n}\n").unwrap()];
+        assert!(aurora.contains("let turn = 0.0017453293;"));
+        for (at, _) in aurora.match_indices("t * ") {
+            let speed: String = aurora[at + 4..].chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+            assert!(speed.ends_with(".0"), "the aurora's folds turn whole times an hour: t * {speed}");
         }
     }
 
@@ -172,7 +184,14 @@ mod tests {
         {
             assert!(PARTICLES_WGSL.contains(line) && WEATHER_WGSL.contains(line), "{line}");
         }
-        assert!(WEATHER_WGSL.contains("if g.stages.w > 0.5 { return detailed_weather(in); }"));
+        // Detailed Sky's share is 0 or 1 but for a Blindness or Darkness
+        // fade, which cross-fades the two looks.
+        let main = &WEATHER_WGSL[WEATHER_WGSL.find("fn fs_main").unwrap()..];
+        let first = [
+            "if g.stages.w >= 1.0 { return detailed_weather(in); }",
+            "if g.stages.w > 0.0 { return weather_between(in, g.stages.w); }",
+        ];
+        assert!(main.lines().skip(1).take(2).map(str::trim).eq(first), "{main}");
         assert!(CLOUDS_WGSL.contains("    if g.stages.w > 0.0 {\n        let lit = lit_cloud(in);"));
     }
 }
