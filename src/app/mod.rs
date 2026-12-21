@@ -519,7 +519,7 @@ struct Game {
     functions: voxelcraft::commands::function::Functions,
     /// v1.6 Track 3: the data packs' predicates, item modifiers, loot tables
     /// and slot sources, rebuilt with the functions on every reload.
-    loot_registries: voxelcraft::loot_data::Registries,
+    loot_registries: Arc<voxelcraft::loot_data::Registries>,
     /// v1.5 Track 3: `/bossbar`'s bars, saved with the world (the host's;
     /// a LAN guest draws the ones in its snapshots).
     boss_bars: voxelcraft::bossbar::BossBars,

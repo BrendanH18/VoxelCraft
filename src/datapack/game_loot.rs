@@ -113,13 +113,17 @@ impl PackLoot {
         if !problems.is_empty() {
             log::warn!("Found validation problems in loot data:\n{}", loot_data::validate::report(&problems));
         }
+        Self::from_checked(Arc::new(registries))
+    }
+
+    pub(super) fn from_checked(registries: Arc<Registries>) -> Self {
         let folders = registries
             .loot_tables
             .keys()
             .chain(registries.removed_tables.iter().filter(|id| builtin_id(id)))
             .filter_map(|id| id.strip_prefix("minecraft:")?.split_once('/').map(|(f, _)| f.to_string()))
             .collect();
-        Self { registries: Arc::new(registries), folders }
+        Self { registries, folders }
     }
 
     pub fn is_empty(&self) -> bool {

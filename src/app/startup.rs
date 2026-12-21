@@ -6,7 +6,7 @@ use super::*;
 pub(super) struct WorldData {
     existing: Option<LevelInfo>,
     data_packs: voxelcraft::datapack::PackManager,
-    loot: voxelcraft::loot_data::Registries,
+    loot: Arc<voxelcraft::loot_data::Registries>,
     dialogs: voxelcraft::dialog::Registry,
 }
 

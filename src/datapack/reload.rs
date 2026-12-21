@@ -40,7 +40,7 @@ impl PreviousIds {
 #[derive(Debug)]
 pub struct ReloadResources {
     pub functions: FunctionLibrary,
-    pub loot: Registries,
+    pub loot: Arc<Registries>,
     pub dialogs: Registry,
 }
 
@@ -64,6 +64,9 @@ impl DataPacks {
         let loot = Registries::from_packs(self);
         problems.extend(loot.errors.iter().cloned());
         let issues = super::game_loot::validation(self, &loot);
+        if !issues.is_empty() {
+            log::warn!("Found validation problems in loot data:\n{}", crate::loot_data::validate::report(&issues));
+        }
         problems.extend(issues.iter().filter(|p| p.error).map(|p| format!("loot data at {p}")));
         super::active::check_overlays(self, problems);
         (loot, dialogs)
@@ -100,14 +103,16 @@ impl PackManager {
     pub fn open_world(
         dir: &std::path::Path,
         saved: &DataPackConfig,
-    ) -> Result<(Self, Registries, Registry), Vec<String>> {
-        let manager = Self::open(Some(dir), saved);
+    ) -> Result<(Self, Arc<Registries>, Registry), Vec<String>> {
+        let mut manager = Self::open(Some(dir), saved);
         let mut problems = manager.repository.discovery_problems(&saved.enabled);
         manager.packs.check_static_registries(&mut problems);
         let (loot, dialogs) = manager.packs.validate_reload(&mut problems);
         if !problems.is_empty() {
             return Err(problems);
         }
+        let loot = Arc::new(loot);
+        manager.checked_loot = Some(loot.clone());
         Ok((manager, loot, dialogs))
     }
 
@@ -187,12 +192,14 @@ impl PackManager {
         self.repository = candidate.repository;
         self.config = candidate.config;
         self.packs = candidate.packs;
+        let loot = Arc::new(candidate.loot);
+        self.checked_loot = Some(loot.clone());
         self.install();
         // Commands in a function resolve tag names and store indices into
         // the new recipe and advancement tables. Compile only once those
         // tables exist. A bad function is omitted, never a reload failure.
         let functions = FunctionLibrary::from_packs(&self.packs);
-        Some(ReloadResources { functions, loot: candidate.loot, dialogs: candidate.dialogs })
+        Some(ReloadResources { functions, loot, dialogs: candidate.dialogs })
     }
 
     /// Reload immediately for callers without a running game to remap.

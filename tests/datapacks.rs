@@ -389,6 +389,7 @@ fn a_failed_reload_keeps_the_whole_install_and_a_repaired_pack_publishes_once() 
     assert!(resources.functions.function("demo:hello").is_some());
     assert!(resources.functions.function("demo:bad").is_none());
     assert!(resources.loot.loot_tables.contains_key("demo:warning"));
+    assert!(std::sync::Arc::ptr_eq(&resources.loot, &datapack::game_loot::registries().unwrap()));
     assert!(m.commit_reload().is_none());
     assert_eq!(m.config().enabled, ["vanilla", "file/original", "file/new"]);
     assert_eq!(datapack::generation(), generation + 1);

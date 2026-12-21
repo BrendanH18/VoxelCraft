@@ -43,6 +43,9 @@ pub struct PackManager {
     pub repository: Repository,
     config: DataPackConfig,
     packs: Arc<DataPacks>,
+    /// A checked selection shares its parsed loot with the game and
+    /// command contexts. Inspection-only loads have no checked copy.
+    checked_loot: Option<Arc<crate::loot_data::Registries>>,
     /// A command has checked these exact bytes. Publish only when every
     /// level's player sessions are available for remapping progress.
     pending: Option<Box<reload::Candidate>>,
@@ -60,7 +63,13 @@ impl PackManager {
     pub fn none() -> Self {
         let mut repository = Repository::new(None);
         repository.reload();
-        Self { repository, config: DataPackConfig::default(), packs: Arc::new(DataPacks::vanilla()), pending: None }
+        Self {
+            repository,
+            config: DataPackConfig::default(),
+            packs: Arc::new(DataPacks::vanilla()),
+            checked_loot: None,
+            pending: None,
+        }
     }
 
     /// Opens a world's packs: `world_dir/datapacks` read, the saved
@@ -73,12 +82,12 @@ impl PackManager {
             log::warn!("{w}");
         }
         let packs = Arc::new(load(&repository));
-        Self { repository, config, packs, pending: None }
+        Self { repository, config, packs, checked_loot: None, pending: None }
     }
 
     /// Makes these packs the running game's data.
     pub fn install(&self) {
-        active::install(self.packs.clone());
+        active::install_checked(self.packs.clone(), self.checked_loot.clone());
     }
 
     /// The `DataPacks` the world saves.

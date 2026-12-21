@@ -157,7 +157,11 @@ pub fn on_reload(hook: fn(&DataPacks)) {
 
 /// Makes `packs` the game's data and runs the reload hooks.
 pub fn install(packs: Arc<DataPacks>) {
-    let active = Active::build(packs.clone());
+    install_checked(packs, None);
+}
+
+pub(super) fn install_checked(packs: Arc<DataPacks>, checked: Option<Arc<crate::loot_data::Registries>>) {
+    let active = Active::build(packs.clone(), checked);
     put(active);
     let hooks = HOOKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     for hook in hooks {
@@ -297,7 +301,7 @@ impl Remote {
     /// recipe and advancement layers over it. No reload hooks run (the
     /// host runs functions and loot).
     pub fn install(&self) {
-        let mut active = Active::build(Arc::new(DataPacks::vanilla()));
+        let mut active = Active::build(Arc::new(DataPacks::vanilla()), None);
         active.recipes = Overlay::build_in(&self.recipes, &self.item_tags, &self.potion_tags, None);
         for (kind, by_tag) in &self.tags {
             if let Some(resolved) = active.tags.get_mut(kind.as_str()) {
@@ -463,7 +467,7 @@ pub fn check_loot_table(v: &Value) -> Result<(), String> {
 }
 
 impl Active {
-    fn build(packs: Arc<DataPacks>) -> Self {
+    fn build(packs: Arc<DataPacks>, checked: Option<Arc<crate::loot_data::Registries>>) -> Self {
         let tags = resolve_kinds(&packs);
         let mut recipes = Overlay::build_in(&packs.layered("recipe"), &tags["item"], &tags["potion"], Some(&packs));
         let mut loot = BTreeMap::new();
@@ -502,7 +506,14 @@ impl Active {
         }
         let advancements = (!advancement_files.is_empty())
             .then(|| Arc::new(crate::advancement::Table::with_packs(&advancement_files)));
-        let game_loot = super::game_loot::PackLoot::build(&packs);
+        // A file below vanilla can be shadowed by a built-in drop table,
+        // so only share when the selection has the same lookup order.
+        let game_loot = match checked {
+            Some(loot) if packs.vanilla_index().is_none_or(|i| i == 0) => {
+                super::game_loot::PackLoot::from_checked(loot)
+            }
+            _ => super::game_loot::PackLoot::build(&packs),
+        };
         let dispense = dispense_behavior::build(&packs);
         let sounds = super::sound_sets::build(&packs);
         Self {
