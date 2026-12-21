@@ -13856,6 +13856,169 @@
     [5, 150, 11, 5, 150, 11, "lantern"]
    ],
    "args": ["--graphics", "enhanced"]
+  },
+  {
+   "name": "clouds-noon",
+   "group": "clouds-night-sky",
+   "description": "Clouds over the spawn at noon, looking up at the deck from below. Compare the cells' shapes, their shaded undersides and the edges against the sky.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "time": 0.3,
+   "pose": [0.5, 120, 0.5, 30, 22],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": ["--graphics", "enhanced"]
+  },
+  {
+   "name": "clouds-toward-sun",
+   "group": "clouds-night-sky",
+   "description": "Low morning sun in the east behind the deck. Compare the silver edges round the sun, the lit and shadowed sides and the haze far off.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "time": 0.05,
+   "pose": [0.5, 120, 0.5, 0, 15],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": ["--graphics", "enhanced"]
+  },
+  {
+   "name": "clouds-sunset",
+   "group": "clouds-night-sky",
+   "description": "Sunset in the west under the deck. Compare the warm undersides, the shadowed tops and the glow round the sun.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "time": 0.48,
+   "pose": [0.5, 120, 0.5, 180, 12],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": ["--graphics", "enhanced"]
+  },
+  {
+   "name": "clouds-storm",
+   "group": "clouds-night-sky",
+   "description": "A thunderstorm at noon. Compare the darker, fuller storm deck with the clear sky's.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "time": 0.3,
+   "weather": "thunder",
+   "pose": [0.5, 120, 0.5, 30, 22],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": ["--graphics", "enhanced"]
+  },
+  {
+   "name": "clouds-inside",
+   "group": "clouds-night-sky",
+   "description": "The eye inside the cloud layer at y 194, at noon. Compare the fog of the cells round the eye and the gaps between them.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "time": 0.3,
+   "pose": [0.5, 194, 0.5, 30, 0],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": ["--graphics", "enhanced"]
+  },
+  {
+   "name": "clouds-above",
+   "group": "clouds-night-sky",
+   "description": "Above the deck at y 232, looking down over it at noon. Compare the lit tops, the gaps to the land below and the haze at the horizon.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "time": 0.3,
+   "pose": [0.5, 232, 0.5, 30, -20],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": ["--graphics", "enhanced"]
+  },
+  {
+   "name": "clouds-tower",
+   "group": "clouds-night-sky",
+   "description": "A stone pillar through the cloud deck 30 blocks east. Compare where the clouds pass in front of and behind it.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "time": 0.3,
+   "pose": [0.5, 170, 0.5, 0, 14],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "fill": [
+    [30, 150, -1, 32, 210, 1, "stone"]
+   ],
+   "args": ["--graphics", "enhanced"]
+  },
+  {
+   "name": "clouds-moonlit",
+   "group": "clouds-night-sky",
+   "description": "The deck at midnight under a full moon, looking north. Compare the moonlit edges and the stars between the cells.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "time": 0.75,
+   "pose": [0.5, 120, 0.5, -90, 30],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": ["--graphics", "enhanced"]
+  },
+  {
+   "name": "moon-crescent",
+   "group": "clouds-night-sky",
+   "description": "The rising moon three days after the full moon, a waning crescent. Compare the disc's lit side and the darker night.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "time": 0.62,
+   "pose": [0.5, 120, 0.5, -19, 40],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": ["--graphics", "enhanced", "--command", "time add 72000"]
+  },
+  {
+   "name": "new-moon",
+   "group": "clouds-night-sky",
+   "description": "Midnight four days after the full moon: a new moon. Compare the darker sky, the faint disc and the stars.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "time": 0.75,
+   "pose": [0.5, 120, 0.5, -90, 50],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": ["--graphics", "enhanced", "--command", "time add 96000"]
+  },
+  {
+   "name": "shooting-star",
+   "group": "clouds-night-sky",
+   "description": "Midnight looking north, at an animation time with a shooting star in view. Compare the streak's head and fading tail.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "time": 0.75,
+   "animation_time": 94.36,
+   "pose": [0.5, 120, 0.5, -91, 40],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": ["--graphics", "enhanced"]
+  },
+  {
+   "name": "rainbow",
+   "group": "clouds-night-sky",
+   "description": "Late afternoon just after rain stops, facing away from the low sun. Compare the bow, its fainter second bow and the darker band between them.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "time": 0.44,
+   "weather": "rain",
+   "wait": 8,
+   "pose": [0.5, 100, 0.5, -15, 10],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": ["--graphics", "enhanced", "--command", "weather clear"]
+  },
+  {
+   "name": "aurora",
+   "group": "clouds-night-sky",
+   "description": "Midnight over snowy taiga, above the cloud deck, looking north. Compare the curtains of light low in the north over the moonlit deck.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "time": 0.75,
+   "pose": [-816.5, 232, -150.5, -90, 6],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": ["--graphics", "enhanced"]
   }
  ]
 }
