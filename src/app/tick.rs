@@ -123,6 +123,9 @@ impl Game {
         self.world.raining = self.weather.is_raining() && self.dimension.has_sky();
         // R18: the faded level, for `BEES_STAY_IN_HIVE`.
         self.world.rain_level = if self.dimension.has_sky() { self.weather.rain_level() } else { 0.0 };
+        // Surface Detail's wet ground and settled snow follow it, and stand
+        // still with the weather.
+        self.weathering.update(if runs { dt as f32 } else { 0.0 }, self.world.rain_level);
         if host {
             self.tick_host_vitals(dt, arriving, moved);
         } else {

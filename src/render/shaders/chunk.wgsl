@@ -643,6 +643,11 @@ fn terrain_vertex(vi: u32, offset: vec3<f32>, origin: vec3<i32>, tints: u32) -> 
     if tint != 0u {
         out.tint = tint_of(quads[tints + tint - 1u]);
     }
+    if g.detail.y > 0.5 && tint == 0u && !detail && face < 6u {
+        // Surface Detail: an untinted quad's `tint.xyz` holds which way its
+        // block light grows, for lamp highlights (surface.wgsl).
+        out.tint = vec4<f32>(lamp_side(w2, w3, face, size), 0.0);
+    }
     if flame {
         // The sampled colour is emissive even on a private layer. There
         // is no sky contribution for the sunlight pass to shadow.
@@ -867,6 +872,11 @@ fn fs_translucent(in: VsOut, @builtin(front_facing) front: bool) -> @location(0)
     }
     var color = damaged(in, apply_tint(tex.rgb, in.tint)) * lighting(in);
     var alpha = tex.a;
+    if g.detail.y > 0.5 {
+        let iced = clear_surface(in, color, alpha);
+        color = iced.rgb;
+        alpha = iced.a;
+    }
     // Lava and portals.
     if g.stages.y > 0.5 { color += emission(in.layer, tex.rgb, in.light.y); }
     if underside && g.water.w > 0.5 {

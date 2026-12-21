@@ -1,5 +1,7 @@
 // Enhanced materials and wind for terrain. Classic and the passes without
-// the effects keep every value they are given.
+// the effects keep every value they are given. The families, their table
+// and the weather and light every Surface Detail shader shares are in
+// surface_common.wgsl.
 //
 // The vertex shader looks a layer up once (`surface_kind`). The low four
 // bits are its family, which the fragment shader reads back from
@@ -8,22 +10,6 @@
 const WIND_TAU: f32 = 6.2831853;
 // A texel of a block face, in blocks.
 const TEXEL: f32 = 0.0625;
-
-// Families. MATTE is any layer the table doesn't name, a pack's own
-// textures included: relief and damp, never a highlight.
-const MATTE: u32 = 0u;
-const GROUND: u32 = 1u;
-const POLISHED: u32 = 2u;
-const CERAMIC: u32 = 3u;
-const METAL: u32 = 4u;
-const GEM: u32 = 5u;
-const ICY: u32 = 6u;
-const ORE: u32 = 7u;
-const SOFT: u32 = 8u;
-const LEAF: u32 = 9u;
-const PLANT: u32 = 10u;
-const WOODEN: u32 = 11u;
-const TURF: u32 = 12u;
 
 // How a layer moves.
 const SWAY_GRASS: u32 = 1u;
@@ -40,66 +26,6 @@ const SWAY_SEAGRASS: u32 = 11u;
 const SWAY_SEA_LOWER: u32 = 12u;
 const SWAY_SEA_UPPER: u32 = 13u;
 const SWAY_KELP: u32 = 14u;
-
-// Runs of layers: the first layer, then a byte of movement and family. A
-// run lasts until the next. `render::surfaces` works the table out
-// from the block registry and fails when this copy is out of date.
-// SURFACE_KINDS begin
-const SURFACE_RUN_COUNT: u32 = 337u;
-const SURFACE_RUNS = array<u32, SURFACE_RUN_COUNT>(
-    0x000001u, 0x00020Cu, 0x000401u, 0x000500u, 0x00060Bu, 0x0008A9u, 0x00090Bu, 0x000A01u, 0x000B03u, 0x000C01u,
-    0x000E08u, 0x001001u, 0x001107u, 0x001400u, 0x001601u, 0x001900u, 0x001AA9u, 0x001B00u, 0x00291Au, 0x002A2Au,
-    0x002C3Au, 0x002D0Au, 0x002E00u, 0x002F05u, 0x003008u, 0x00310Bu, 0x003300u, 0x003A0Bu, 0x003D0Cu, 0x003F2Au,
-    0x00473Au, 0x004908u, 0x004D01u, 0x005100u, 0x00550Bu, 0x005800u, 0x00590Au, 0x005A00u, 0x00600Bu, 0x0068A9u,
-    0x006B0Bu, 0x006F3Au, 0x007201u, 0x007B6Au, 0x007C0Bu, 0x00801Au, 0x00812Au, 0x008206u, 0x00830Cu, 0x0085A9u,
-    0x00861Au, 0x00880Cu, 0x008AA9u, 0x008B1Au, 0x008D0Cu, 0x008FA9u, 0x00901Au, 0x00920Cu, 0x0094A9u, 0x00951Au,
-    0x009701u, 0x009800u, 0x00990Au, 0x009C00u, 0x009E01u, 0x00A104u, 0x00A20Bu, 0x00A30Au, 0x00A400u, 0x00AA07u,
-    0x00AB05u, 0x00AC0Bu, 0x00AE04u, 0x00B301u, 0x00B504u, 0x00B60Bu, 0x00BA01u, 0x00BB07u, 0x00C104u, 0x00C205u,
-    0x00C301u, 0x00C402u, 0x00C501u, 0x00C602u, 0x00C701u, 0x00C802u, 0x00C901u, 0x00CB02u, 0x00CC01u, 0x00CE02u,
-    0x00CF01u, 0x00D007u, 0x00D70Bu, 0x00EE00u, 0x00F401u, 0x00F502u, 0x00F901u, 0x00FC02u, 0x00FE01u, 0x00FF04u,
-    0x010108u, 0x014900u, 0x014D08u, 0x015103u, 0x016101u, 0x017B02u, 0x018B03u, 0x01CB0Au, 0x01CD2Au, 0x01DD08u,
-    0x01E001u, 0x01E308u, 0x01E500u, 0x01E60Bu, 0x01EC00u, 0x01F80Bu, 0x01FE01u, 0x02010Bu, 0x020701u, 0x020A04u,
-    0x020D0Bu, 0x021102u, 0x021400u, 0x026103u, 0x029400u, 0x02C22Au, 0x02C300u, 0x02C405u, 0x02C500u, 0x02ED0Bu,
-    0x02F4A9u, 0x02F73Au, 0x02F80Bu, 0x030300u, 0x030502u, 0x030601u, 0x030700u, 0x030902u, 0x030A01u, 0x030B00u,
-    0x03110Au, 0x031601u, 0x03173Au, 0x03182Au, 0x031900u, 0x031A08u, 0x031C00u, 0x044C01u, 0x045C00u, 0x046201u,
-    0x046304u, 0x04640Bu, 0x046500u, 0x046708u, 0x046800u, 0x047204u, 0x047300u, 0x047F0Bu, 0x048000u, 0x05140Au,
-    0x051500u, 0x051B0Cu, 0x051F0Bu, 0x052908u, 0x052B00u, 0x052C0Au, 0x052E2Au, 0x05318Au, 0x053501u, 0x05360Au,
-    0x053700u, 0x05390Bu, 0x053F00u, 0x057805u, 0x057900u, 0x05AA0Cu, 0x05AC01u, 0x05AE0Cu, 0x05B001u, 0x05B308u,
-    0x05B506u, 0x05B601u, 0x05B70Au, 0x05C105u, 0x05CB02u, 0x05CC00u, 0x05D0A9u, 0x05D28Au, 0x05D60Au, 0x05D77Au,
-    0x05D800u, 0x05DA0Au, 0x05DB4Au, 0x05DC5Au, 0x05DDEAu, 0x05DFBAu, 0x05E0CAu, 0x05E1DAu, 0x05E20Au, 0x05E608u,
-    0x05E803u, 0x05EC08u, 0x05EE00u, 0x05FC0Au, 0x0610A9u, 0x06143Au, 0x06180Bu, 0x061F6Au, 0x06223Au, 0x06230Bu,
-    0x062700u, 0x06288Au, 0x062A2Au, 0x06334Au, 0x06345Au, 0x06354Au, 0x06365Au, 0x06374Au, 0x06385Au, 0x06394Au,
-    0x063A5Au, 0x063B4Au, 0x063C5Au, 0x063D4Au, 0x063E5Au, 0x063F00u, 0x06409Au, 0x06413Au, 0x064500u, 0x064808u,
-    0x064C00u, 0x06D90Bu, 0x06DF00u, 0x06E104u, 0x06E30Bu, 0x06E508u, 0x06E600u, 0x06F00Bu, 0x07C100u, 0x07D002u,
-    0x07D101u, 0x07D802u, 0x07DA01u, 0x07DB02u, 0x07E301u, 0x07EF05u, 0x07F103u, 0x07F200u, 0x07F302u, 0x07F400u,
-    0x085104u, 0x087402u, 0x08980Au, 0x089900u, 0x096308u, 0x097400u, 0x098508u, 0x099800u, 0x0A1004u, 0x0A1400u,
-    0x0A1508u, 0x0A1600u, 0x0A3C01u, 0x0A3E00u, 0x0A770Bu, 0x0A7B03u, 0x0A7E0Bu, 0x0A8404u, 0x0A9002u, 0x0A9C0Bu,
-    0x0AA004u, 0x0AA402u, 0x0AA800u, 0x0AD108u, 0x0AE100u, 0x0B1008u, 0x0B1400u, 0x0B183Au, 0x0B1A1Au, 0x0B1B4Au,
-    0x0B1C5Au, 0x0B1D0Au, 0x0B1E00u, 0x0BB00Au, 0x0BBC2Au, 0x0BC00Bu, 0x0BC808u, 0x0BC900u, 0x0D0004u, 0x0D0602u,
-    0x0D0C00u, 0x0D2B01u, 0x0D2D2Au, 0x0D2F00u, 0x0D702Au, 0x0D7300u, 0x0D740Au, 0x0D7E4Au, 0x0D7F5Au, 0x0D8000u,
-    0x0DB001u, 0x0DB800u, 0x0E1008u, 0x0E1600u, 0x0E500Bu, 0x0E5201u, 0x0E5500u, 0x0F1004u, 0x0F1300u, 0x0F690Bu,
-    0x0F6A00u, 0x0FA006u, 0x0FA400u, 0x0FF00Au, 0x0FF400u, 0x101E2Au, 0x102600u, 0x10AB5Au, 0x10AE4Au, 0x10AF7Au,
-    0x10B000u, 0x11000Cu, 0x1102A9u, 0x11031Au, 0x110500u, 0x157106u, 0x157308u, 0x157401u, 0x157702u, 0x157A01u,
-    0x157B00u, 0x15B106u, 0x15BB00u, 0x15BD06u, 0x15C300u, 0x16110Bu, 0x161200u);
-// SURFACE_KINDS end
-fn surface_kind(layer: u32) -> u32 {
-    var lo = 0u;
-    var hi = SURFACE_RUN_COUNT;
-    for (var i = 0u; i < 9u; i++) {
-        let mid = (lo + hi) / 2u;
-        if (SURFACE_RUNS[mid] >> 8u) <= layer { lo = mid; } else { hi = mid; }
-    }
-    return SURFACE_RUNS[lo] & 255u;
-}
-
-// `variant.w` has bits 7 and 29 to 31 free.
-fn family_bits(kind: u32) -> u32 {
-    return ((kind & 7u) << 29u) | ((kind & 8u) << 4u);
-}
-fn family_of(variant: i32) -> u32 {
-    let bits = bitcast<u32>(variant);
-    return (bits >> 29u) | ((bits >> 4u) & 8u);
-}
 
 // ---- Wind -------------------------------------------------------------
 
@@ -231,37 +157,6 @@ fn sway(kind: u32, rel: vec3<f32>, origin: vec3<i32>, base: vec3<i32>, local: ve
 
 // ---- Materials --------------------------------------------------------
 
-// Relief, how much rain darkens it, how much it shines wet, puddles.
-const FAMILY_BODY = array<vec4<f32>, 16>(
-    vec4<f32>(0.8, 0.22, 0.2, 0.0), // matte
-    vec4<f32>(1.0, 0.36, 0.6, 1.0), // ground
-    vec4<f32>(0.7, 0.2, 0.85, 1.0), // polished
-    vec4<f32>(0.5, 0.08, 0.9, 0.0), // ceramic
-    vec4<f32>(0.55, 0.0, 0.6, 0.0), // metal
-    vec4<f32>(0.6, 0.0, 0.7, 0.0), // gem
-    vec4<f32>(0.5, 0.0, 0.6, 0.0), // ice
-    vec4<f32>(1.0, 0.32, 0.6, 1.0), // ore
-    vec4<f32>(0.5, 0.0, 0.0, 0.0), // soft
-    vec4<f32>(0.7, 0.0, 0.0, 0.0), // leaf
-    vec4<f32>(0.0, 0.0, 0.0, 0.0), // plant
-    vec4<f32>(0.85, 0.3, 0.4, 0.0), // wood
-    vec4<f32>(0.65, 0.24, 0.16, 0.0), // turf
-    vec4<f32>(0.0, 0.0, 0.0, 0.0), vec4<f32>(0.0, 0.0, 0.0, 0.0), vec4<f32>(0.0, 0.0, 0.0, 0.0));
-// The highlight's sharpness and strength, reflectance facing the viewer,
-// and how much of the reflection takes the surface's colour.
-fn family_gloss(family: u32) -> vec4<f32> {
-    switch family {
-        case POLISHED: { return vec4<f32>(36.0, 0.2, 0.03, 0.0); }
-        case CERAMIC: { return vec4<f32>(110.0, 0.5, 0.05, 0.0); }
-        case METAL: { return vec4<f32>(44.0, 0.8, 0.4, 1.0); }
-        case GEM: { return vec4<f32>(140.0, 0.85, 0.07, 0.6); }
-        case ICY: { return vec4<f32>(170.0, 1.5, 0.06, 0.0); }
-        case ORE: { return vec4<f32>(48.0, 0.9, 0.0, 0.6); }
-        case LEAF: { return vec4<f32>(12.0, 0.07, 0.0, 0.5); }
-        default: { return vec4<f32>(1.0, 0.0, 0.0, 0.0); }
-    }
-}
-
 // A texel's height: its lightness, with a cutout's holes the lowest.
 fn relief_height(uv: vec2<f32>, layer: u32) -> f32 {
     let c = sample_block_grad(uv, layer, vec2<f32>(0.0), vec2<f32>(0.0));
@@ -293,12 +188,116 @@ fn puddle_rings(p: vec2<f32>) -> f32 {
     return (1.0 - smoothstep(0.0, 0.13, abs(from_drop - 0.55 * life))) * (1.0 - life) * (1.0 - life);
 }
 
+// High's relief. A texel lies below the face by up to RELIEF_DEEP texels:
+// the art's dark texels sink and its light ones stay at the top, against
+// `mean`, the layer's average height from its smallest mip. x: the depth,
+// y: the texel's height.
+const RELIEF_DEEP: f32 = 1.0;
+fn relief_depth(cell: vec2<f32>, layer: u32, mean: f32, deep: f32) -> vec2<f32> {
+    let h = relief_height((cell + 0.5) * TEXEL, layer);
+    return vec2<f32>(deep * clamp((mean + 0.06 - h) * 5.0, 0.0, 1.0), h);
+}
+
+// Where the eye's ray meets the sunken art: a texel's floor, or the side
+// of a raised texel, whose facing on the texture is `wall`. The ray walks
+// the texel grid cell by cell, so what it finds stays pixel art. `start`
+// is in texels and `ray` the texels it crosses for each texel it sinks.
+struct Relief {
+    cell: vec2<f32>,
+    depth: f32,
+    height: f32,
+    wall: vec2<f32>,
+};
+fn relief_march(start: vec2<f32>, ray: vec2<f32>, layer: u32, mean: f32, deep: f32) -> Relief {
+    var cell = floor(start);
+    var here = relief_depth(cell, layer, mean, deep);
+    let forward = ray >= vec2<f32>(0.0);
+    let stride = select(vec2<f32>(-1.0), vec2<f32>(1.0), forward);
+    let inv = 1.0 / max(abs(ray), vec2<f32>(1e-4));
+    // The depths at which the ray crosses into the next column and row.
+    var next = (select(cell, cell + 1.0, forward) - start) * stride * inv;
+    for (var i = 0u; i < 5u; i++) {
+        let exit = min(next.x, next.y);
+        if here.x <= exit { break; }
+        var side = vec2<f32>(0.0);
+        if next.x < next.y {
+            cell.x += stride.x;
+            side.x = -stride.x;
+            next.x += inv.x;
+        } else {
+            cell.y += stride.y;
+            side.y = -stride.y;
+            next.y += inv.y;
+        }
+        let there = relief_depth(cell, layer, mean, deep);
+        if there.x < exit { return Relief(cell, exit, there.y, side); }
+        here = there;
+    }
+    return Relief(cell, here.x, here.y, vec2<f32>(0.0));
+}
+
+// 1 where a raised texel hides a sunken floor from the light, up to three
+// texels toward it. `ray` is the texels crossed for each texel risen.
+fn relief_shade(start: vec2<f32>, depth: f32, ray: vec2<f32>, layer: u32, mean: f32, deep: f32) -> f32 {
+    var cell = floor(start);
+    let forward = ray >= vec2<f32>(0.0);
+    let stride = select(vec2<f32>(-1.0), vec2<f32>(1.0), forward);
+    let inv = 1.0 / max(abs(ray), vec2<f32>(1e-4));
+    var next = (select(cell, cell + 1.0, forward) - start) * stride * inv;
+    for (var i = 0u; i < 3u; i++) {
+        let rise = min(next.x, next.y);
+        if rise >= depth { break; }
+        if next.x < next.y {
+            cell.x += stride.x;
+            next.x += inv.x;
+        } else {
+            cell.y += stride.y;
+            next.y += inv.y;
+        }
+        if relief_depth(cell, layer, mean, deep).x < depth - rise { return 1.0; }
+    }
+    return 0.0;
+}
+
+// Which way a normal quad's block light grows across the face, in world
+// axes, up to 1.5 long: from its corners' levels at (0,0), (w,0), (w,h)
+// and (0,h) of the face's axes. terrain_vertex keeps it in an untinted
+// quad's `tint.xyz` for lamp highlights.
+fn lamp_side(w2: u32, w3: u32, face: u32, size: vec2<u32>) -> vec3<f32> {
+    var level = vec4<f32>(0.0);
+    for (var c = 0u; c < 4u; c++) {
+        level[c] = f32((w2 >> (8u * c + 4u)) & 15u) + f32((w3 >> (4u * c + 2u)) & 3u) / 4.0;
+    }
+    let d = face >> 1u;
+    var side = vec3<f32>(0.0);
+    side[(d + 1u) % 3u] = (level.y + level.z - level.x - level.w) / (2.0 * f32(size.x));
+    side[(d + 2u) % 3u] = (level.z + level.w - level.x - level.y) / (2.0 * f32(size.y));
+    return side * min(1.0, 1.5 / max(length(side), 1e-3));
+}
+
+// The way to the lamps that light a face: off the face toward where its
+// block light grows, or straight out where it doesn't.
+fn lamp_way(in: VsOut) -> vec3<f32> {
+    if in.tint.w != 0.0 { return in.normal; }
+    return normalize(in.normal + in.tint.xyz);
+}
+
+// Their light, in Coloured Light's hue when it is on.
+fn lamp_shine(in: VsOut) -> vec3<f32> {
+    var lamp = lamp_light(in.light.y);
+    if g.detail.w > 0.5 { lamp *= block_hue(in.rel, in.normal, in.light.x, in.light.y); }
+    return lamp;
+}
+
+// Snow as it settles on open ground, linear.
+const SNOW_ALBEDO: vec3<f32> = vec3<f32>(0.86, 0.9, 0.95);
+
 // The finished colour of an opaque or cutout face before emission and fog.
 // `dx` and `dy` are the derivatives of `uv`, `px` and `py` of the position.
 // `albedo` has its biome colour and cracks. Called only with Surface Detail
 // on (g.detail.y). Each texel of the art gets one tilt and one highlight,
 // so the detail stays pixel art, and it fades before texels reach a pixel.
-fn surface_detail(in: VsOut, albedo: vec3<f32>, uv: vec2<f32>, layer: u32, dx: vec2<f32>, dy: vec2<f32>,
+fn surface_detail(in: VsOut, albedo_in: vec3<f32>, uv: vec2<f32>, layer: u32, dx: vec2<f32>, dy: vec2<f32>,
                   px: vec3<f32>, py: vec3<f32>) -> vec3<f32> {
     let family = family_of(in.variant.w);
     let body = FAMILY_BODY[family];
@@ -310,53 +309,128 @@ fn surface_detail(in: VsOut, albedo: vec3<f32>, uv: vec2<f32>, layer: u32, dx: v
     if g.switches.x > 0.5 { light += dynamic_light(in.rel, n); }
 
     // The light that moves: the sun or the moon, where it reaches.
-    let moon = g.sun.y < 0.0;
-    let dir = select(g.sun.xyz, -g.sun.xyz, moon);
-    let dusk = 1.0 - smoothstep(0.05, 0.45, dir.y);
-    var beam = mix(vec3<f32>(1.0, 0.96, 0.86), vec3<f32>(1.1, 0.72, 0.42), dusk);
-    if moon { beam = vec3<f32>(0.10, 0.14, 0.22); }
-    var reach = smoothstep(0.8, 1.0, sky) * smoothstep(0.0, 0.12, dir.y) * (1.0 - g.params.w);
-    if g.environment.x > 0.5 { reach = 0.0; }
+    let sun = sky_beam();
+    let dir = sun.dir;
+    let reach = smoothstep(0.8, 1.0, sky) * sun.reach;
     let visible = reach * smoothstep(0.7, 0.97, shadow.r);
+    let facing = smoothstep(0.0, 0.25, dot(n, dir));
 
     // Directions of the texture on the face, one block long on a whole one.
     let det = dx.x * dy.y - dx.y * dy.x;
     var pu = vec3<f32>(0.0);
     var pv = vec3<f32>(0.0);
-    var near = 1.0 - smoothstep(0.3, 0.8, 16.0 * max(length(dx), length(dy)));
+    let footprint = 16.0 * max(length(dx), length(dy));
+    var near = 1.0 - smoothstep(0.3, 0.8, footprint);
     if near > 0.0 && abs(det) > 1e-14 {
         pu = (px * dy.y - py * dx.y) / det;
         pv = (py * dx.x - px * dy.x) / det;
     }
     let spans = vec2<f32>(dot(pu, pu), dot(pv, pv));
     if any(spans < vec2<f32>(0.6)) || any(spans > vec2<f32>(1.6)) { near = 0.0; }
-    let center = (floor(uv * 16.0) + 0.5) * TEXEL;
+    let start = floor(uv * 16.0);
+    let eye = eye_at();
 
+    // The weather, where the face is open to the sky: rain wets the ground
+    // and, less, walls; snowfall whitens the ground. Both follow the biome.
+    let up = smoothstep(0.7, 0.95, n.y);
+    let weather = surface_weather(in.rel) * smoothstep(0.94, 0.99, sky);
+    let wet = weather.x * mix(0.35, 1.0, up) * step(-0.5, n.y);
+    let pond = weather.x * up;
+    let snow = weather.y * up;
+    var puddle = 0.0;
+    var damp = 0.0;
+    var rings = 0.0;
+    if pond > 0.0 && body.w > 0.5 {
+        let own = in.rel + (pu * ((start.x + 0.5) * TEXEL - uv.x) + pv * ((start.y + 0.5) * TEXEL - uv.y)) * near;
+        let p = (floor((own.xz + g.environment.zw) * 16.0) + 0.5) * TEXEL;
+        let level = 0.68 * ground_noise(p, 4.0) + 0.32 * ground_noise(p, 1.0);
+        let line = mix(0.95, 0.53, pond);
+        // Crisp up close, softer where a texel nears a pixel.
+        puddle = smoothstep(line, line + mix(0.03, 0.008, near), level);
+        damp = smoothstep(line - 0.06, line, level);
+        // Drops land only while it rains.
+        if puddle > 0.0 && near > 0.0 { rings = puddle_rings(p) * puddle * near * pond * g.params.w; }
+    }
+
+    // The art is lit as it was painted, from above and its top left, and
+    // by the sun or the moon where they shine.
+    let toward = vec3<f32>(0.2, 0.62, 0.26) - (pu + pv) * 0.3 + dir * (0.8 * visible * facing);
+    var hit = (start + 0.5) * TEXEL;
     var tilt = vec3<f32>(0.0);
     var gain = 1.0;
-    if near * body.x > 0.0 {
+    // How far the texel seen lies below the rest of the art, 0 to 1.
+    var low = 0.0;
+    var albedo = albedo_in;
+    let sight = normalize(eye - in.rel);
+    // Whole faces of full blocks only: a model's face shows part of its
+    // texture, and leaves and plants are cut out.
+    let whole = (in.variant.w & 512) == 0 && ((in.variant.w >> 4) & 7) < 6 && family != LEAF && family != PLANT;
+    // Water and snow fill the relief, and it flattens out with distance
+    // and at a glancing angle.
+    var deep = RELIEF_DEEP * body.x * near * (1.0 - smoothstep(0.18, 0.45, footprint))
+        * smoothstep(0.12, 0.35, dot(sight, n)) * (1.0 - puddle) * (1.0 - snow);
+    if g.detail.y > 1.5 && whole && deep > 0.02 {
+        // High: the eye's ray sinks into the art.
+        let m = sample_block_grad(hit, layer, vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0));
+        let mean = sqrt(dot(m.rgb, vec3<f32>(0.3, 0.59, 0.11))) * m.a;
+        let ray = -vec2<f32>(dot(sight, pu) / spans.x, dot(sight, pv) / spans.y) / max(dot(sight, n), 0.05);
+        // Never more than four and a half texels sideways.
+        deep = min(deep, 4.5 / max(length(ray), 1e-3));
+        let r = relief_march(uv * 16.0, ray, layer, mean, deep);
+        hit = (r.cell + 0.5) * TEXEL;
+        if any(r.cell != start) {
+            let c = sample_block_grad(hit, layer, dx, dy);
+            if c.a >= 0.5 { albedo = damaged(in, apply_tint(c.rgb, in.tint)); }
+        }
+        low = r.depth / RELIEF_DEEP;
+        if any(r.wall != vec2<f32>(0.0)) {
+            // The side of a raised texel faces across the face.
+            let side = normalize(pu * r.wall.x + pv * r.wall.y);
+            tilt = side * 0.7;
+            gain = clamp(1.0 + dot(tilt, toward), 0.55, 1.35);
+            gain *= 1.0 - 0.35 * visible * facing * (1.0 - smoothstep(0.0, 0.2, dot(side, dir)));
+        } else {
+            let u = vec2<f32>(TEXEL, 0.0);
+            let v = vec2<f32>(0.0, TEXEL);
+            let slope = vec2<f32>(
+                relief_height(hit + u, layer) - relief_height(hit - u, layer),
+                relief_height(hit + v, layer) - relief_height(hit - v, layer));
+            tilt = -(pu * slope.x + pv * slope.y) * (1.3 * body.x * near);
+            tilt /= sqrt(1.0 + dot(tilt, tilt));
+            gain = clamp(1.0 + dot(tilt, toward), 0.7, 1.35);
+            if visible * facing > 0.02 && r.depth > 0.05 {
+                let to_sun = vec2<f32>(dot(dir, pu) / spans.x, dot(dir, pv) / spans.y) / max(dot(dir, n), 0.05);
+                let floor_at = uv * 16.0 + ray * r.depth;
+                gain *= 1.0 - 0.4 * visible * facing * relief_shade(floor_at, r.depth, to_sun, layer, mean, deep);
+            }
+        }
+        // Sunken texels see less of the sky.
+        gain *= 1.0 - 0.3 * low;
+    } else if near * body.x > 0.0 {
         let u = vec2<f32>(TEXEL, 0.0);
         let v = vec2<f32>(0.0, TEXEL);
-        let slope = vec2<f32>(
-            relief_height(center + u, layer) - relief_height(center - u, layer),
-            relief_height(center + v, layer) - relief_height(center - v, layer));
-        tilt = -(pu * slope.x + pv * slope.y) * (1.3 * body.x * near);
+        let own = relief_height(hit, layer);
+        let east = relief_height(hit + u, layer);
+        let west = relief_height(hit - u, layer);
+        let south = relief_height(hit + v, layer);
+        let north = relief_height(hit - v, layer);
+        tilt = -(pu * (east - west) + pv * (south - north)) * (1.3 * body.x * near);
         tilt /= sqrt(1.0 + dot(tilt, tilt));
-        // Open sky above gives every face some form, as painted art is lit
-        // from above, and the sun adds its own direction.
-        let facing = smoothstep(0.0, 0.25, dot(n, dir));
-        let toward = vec3<f32>(0.2, 0.62, 0.26) + dir * (0.8 * visible * facing);
-        gain = clamp(1.0 + dot(tilt, toward), 0.7, 1.35);
+        // A texel below its neighbours is a crevice, darker the deeper it is;
+        // one above them a bump, a little brighter.
+        let cavity = 0.25 * (east + west + south + north) - own;
+        low = clamp(4.0 * cavity, 0.0, 1.0);
+        gain = clamp(1.0 + dot(tilt, toward), 0.7, 1.35) * (1.0 - near * body.x * clamp(1.3 * cavity, -0.12, 0.3));
         if g.detail.y > 1.5 && visible * facing > 0.02 {
-            // High: higher texels toward the sun shade the ones behind.
+            // High, where the parallax doesn't reach: higher texels toward
+            // the sun shade the ones behind.
             let on_face = vec2<f32>(dot(dir, pu), dot(dir, pv));
             let widest = max(max(abs(on_face.x), abs(on_face.y)), 1e-3);
             let march = on_face * (TEXEL / widest);
             let rise = 0.1 * dot(dir, n) / widest;
-            let own = relief_height(center, layer);
             var hidden = 0.0;
             for (var i = 1.0; i < 3.5; i += 1.0) {
-                hidden = max(hidden, relief_height(center + march * i, layer) - own - rise * i);
+                hidden = max(hidden, relief_height(hit + march * i, layer) - own - rise * i);
             }
             gain *= 1.0 - 0.3 * near * body.x * visible * facing * smoothstep(0.01, 0.14, hidden);
         }
@@ -364,29 +438,28 @@ fn surface_detail(in: VsOut, albedo: vec3<f32>, uv: vec2<f32>, layer: u32, dx: v
 
     // One view direction for a whole texel up close, so a highlight lights
     // texels rather than sliding across them.
-    let seat = in.rel + (pu * (center.x - uv.x) + pv * (center.y - uv.y)) * near;
-    let view = normalize(eye_at() - seat);
+    let seat = in.rel + (pu * (hit.x - uv.x) + pv * (hit.y - uv.y)) * near;
+    let view = normalize(eye - seat);
     let grain = normalize(n + 0.6 * tilt);
 
-    var base = albedo * gain;
-    // Rain on ground that sees the whole sky.
-    let wet = g.wind.w * smoothstep(0.7, 0.95, n.y) * smoothstep(0.94, 0.99, sky);
-    var puddle = 0.0;
-    var rings = 0.0;
-    if wet > 0.0 {
-        let p = (floor((seat.xz + g.environment.zw) * 16.0) + 0.5) * TEXEL;
-        if body.w > 0.5 {
-            let level = 0.68 * ground_noise(p, 4.0) + 0.32 * ground_noise(p, 1.0);
-            let line = mix(0.95, 0.53, wet);
-            // Crisp up close, softer where a texel nears a pixel.
-            puddle = smoothstep(line, line + mix(0.03, 0.008, near), level);
-            base *= 1.0 - 0.25 * wet * smoothstep(line - 0.06, line, level);
-            if puddle > 0.0 && near > 0.0 { rings = puddle_rings(p) * puddle * near * wet; }
-        }
-        base *= 1.0 - body.y * wet;
-        // Water fills the relief.
-        base = mix(base, albedo * (1.0 - body.y * wet) * 0.5, puddle);
+    // Snow settles texel by texel, on the art's low texels first, and far
+    // off whitens the ground evenly. It is a dusting: at its deepest a
+    // seventh of the texels stay bare. Texels are counted in the world, on
+    // the camera's 128 blocks, so the pattern never moves.
+    var white = 0.0;
+    if snow > 0.0 {
+        let world = vec3<f32>(seat.x + g.environment.z, seat.y + g.extra[EXTRA_SURFACES].y - 0.5 * n.y, seat.z + g.environment.w);
+        let at = vec3<i32>(floor(world * vec3<f32>(16.0, 1.0, 16.0)));
+        let need = 0.1 + 0.9 * texel_hash(at.x & 2047, at.z & 2047, at.y) - 0.3 * low;
+        let cover = 0.86 * snow;
+        white = mix(cover, step(need, cover), near);
     }
+
+    var base = albedo * gain;
+    base *= (1.0 - 0.25 * pond * damp) * (1.0 - body.y * wet);
+    // Water fills the relief.
+    base = mix(base, albedo * (1.0 - body.y * wet) * 0.5, puddle);
+    base = mix(base, SNOW_ALBEDO * mix(1.0, gain, 0.5), white);
     var color = base * light;
 
     // Reflected sky: polish, metal and water, each at its own strength.
@@ -398,6 +471,7 @@ fn surface_detail(in: VsOut, albedo: vec3<f32>, uv: vec2<f32>, layer: u32, dx: v
     mirror *= mix(0.3, 1.0, smoothstep(0.02, 0.25, dot(albedo, vec3<f32>(0.3, 0.59, 0.11))));
     mirror = max(mirror, wet * body.z * (0.05 + 0.75 * pow(1.0 - facing_view, 3.0)));
     mirror = mix(mirror, 0.34 + 0.62 * pow(1.0 - facing_view, 3.0), puddle);
+    mirror *= 1.0 - white;
     let access = smoothstep(0.55, 1.0, sky) * clamp(in.shade, 0.0, 1.0);
     if mirror * access > 0.004 && g.environment.x < 0.5 {
         let away = reflect(-view, flat_n);
@@ -416,38 +490,84 @@ fn surface_detail(in: VsOut, albedo: vec3<f32>, uv: vec2<f32>, layer: u32, dx: v
         color = mix(color, image * tint, mirror * access);
     }
 
-    var strength = gloss.y;
+    // Highlights of the sun or the moon, and of lamps: the material's own,
+    // and a sharper one from a film of water.
+    var strength = gloss.y * (1.0 - white);
     if family == ORE {
         // The stone around a gem stays matte.
         let most = max(max(albedo.r, albedo.g), albedo.b);
         let least = min(min(albedo.r, albedo.g), albedo.b);
         strength *= smoothstep(0.3, 0.6, (most - least) / max(most, 0.02));
     }
-    if strength * visible > 0.0 {
-        let lit = smoothstep(0.0, 0.2, dot(n, dir));
-        let halfway = normalize(dir + view);
-        let shine = pow(max(dot(grain, halfway), 0.0), gloss.x) * strength * lit * visible;
-        let tint = mix(vec3<f32>(1.0), albedo * 1.4, gloss.w);
-        let glint = beam * tint * shine;
-        // Only metal and ice may outshine the display.
-        let room = select(max(vec3<f32>(0.95) - color, vec3<f32>(0.0)), vec3<f32>(1.0), family == METAL || family == ICY);
-        color += glint * room;
+    let film = max(puddle, 0.7 * wet * body.z) * (1.0 - white);
+    let tint = mix(vec3<f32>(1.0), albedo * 1.4, gloss.w);
+    // Only metal, ice and water may outshine the display.
+    let bright = select(film, 1.0, family == METAL || family == ICY);
+    let room = mix(max(vec3<f32>(0.95) - color, vec3<f32>(0.0)), vec3<f32>(1.0), bright);
+    if (strength + film) * visible > 0.0 {
+        let shine = tint * (highlight(grain, dir, view, gloss.x) * strength) + highlight(flat_n, dir, view, 260.0) * (1.2 * film);
+        color += sun.color * shine * (visible * room);
+    }
+    if strength + film > 0.0 && in.light.y > 0.05 {
+        let l = lamp_way(in);
+        let shine = tint * (highlight(grain, l, view, max(0.5 * gloss.x, 8.0)) * strength) + highlight(flat_n, l, view, 90.0) * (1.2 * film);
+        color += lamp_shine(in) * shine * room;
     }
 
     if family == LEAF || family == PLANT {
         // Looking toward the sun, thin leaves pass its light on.
-        let toward = max(dot(-view, dir), 0.0);
-        let through = 0.1 + 0.9 * toward * toward * toward * toward;
-        var open = reach * smoothstep(0.7, 0.97, shadow.r);
+        let toward_sun = max(dot(-view, dir), 0.0);
+        let through = 0.1 + 0.9 * toward_sun * toward_sun * toward_sun * toward_sun;
+        var open = visible;
         if family == LEAF {
-            // A leaf cube shades its own far side. Ask past the crown's edge
-            // instead, so its rim glows and its heart stays dark.
+            // A leaf cube shades its own far side, so ask just past it
+            // toward the light instead: a wall or more leaves there keep it
+            // dark, and only a crown's rim glows.
             open = reach;
             if open * through > 0.02 {
-                open *= smoothstep(0.7, 0.97, sunlight(in.rel + dir * 2.4, dir, sky, in.light.y).r);
+                let inside = in.local - floor(in.local - n * 0.5);
+                let ahead = select(inside, 1.0 - inside, dir > vec3<f32>(0.0)) / max(abs(dir), vec3<f32>(1e-4));
+                let past = min(ahead.x, min(ahead.y, ahead.z)) + 0.25;
+                open *= smoothstep(0.7, 0.97, sunlight(in.rel + dir * past, dir, sky, in.light.y).r);
             }
         }
-        color += albedo * vec3<f32>(1.15, 1.05, 0.35) * beam * (0.75 * through * open) * max(vec3<f32>(1.0) - color, vec3<f32>(0.0));
+        color += albedo * vec3<f32>(1.15, 1.05, 0.35) * sun.color * (0.75 * through * open) * max(vec3<f32>(1.0) - color, vec3<f32>(0.0));
+    }
+
+    // Lit redstone ore draws the unlit ore's layers, but Coloured Light's
+    // volume knows its cell gives light. The volume wraps 48 blocks out.
+    if g.stages.y > 0.5 && g.detail.w > 0.5 && redstone_ore(layer) && dot(in.rel, in.rel) < 1600.0
+        && hue_lamp_at(in.rel, n) {
+        color += lit_ore_emission(albedo);
     }
     return color;
+}
+
+// Clear ice, in the translucent pass: highlights of the sun, the moon and
+// lamps, the sky it mirrors, and a sheen and a little darkening when rain
+// wets it. What it adds is light, so where it shines it hides more of what
+// lies behind. Every other translucent layer keeps its colour.
+fn clear_surface(in: VsOut, color: vec3<f32>, alpha: f32) -> vec4<f32> {
+    if family_of(in.variant.w) != ICY { return vec4<f32>(color, alpha); }
+    let n = in.normal;
+    let sky = in.light.x;
+    let view = normalize(eye_at() - in.rel);
+    let sun = sky_beam();
+    let visible = smoothstep(0.8, 1.0, sky) * sun.reach * smoothstep(0.7, 0.97, sunlight(in.rel, n, sky, in.light.y).r);
+    let up = smoothstep(0.7, 0.95, n.y);
+    let wet = (surface_weather(in.rel).x * smoothstep(0.94, 0.99, sky)) * mix(0.35, 1.0, up) * step(-0.5, n.y);
+    var add = vec3<f32>(0.0);
+    if g.environment.x < 0.5 {
+        let away = reflect(-view, n);
+        let fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(n, view), 0.0), 5.0);
+        add += sky_at(vec3<f32>(away.x, abs(away.y), away.z)) * mix(0.3, 1.0, smoothstep(-0.2, 0.15, away.y))
+            * (fresnel * (0.6 + 0.4 * wet) * smoothstep(0.55, 1.0, sky));
+    }
+    add += sun.color * (highlight(n, sun.dir, view, 170.0) * 1.5 * visible);
+    if in.light.y > 0.05 {
+        add += lamp_shine(in) * (highlight(n, lamp_way(in), view, 90.0) * (0.9 + 0.6 * wet));
+    }
+    let shown = clamp(max(add.r, max(add.g, add.b)), 0.0, 1.0);
+    let a = alpha + (1.0 - alpha) * shown;
+    return vec4<f32>((color * (1.0 - 0.1 * wet) * alpha + add) / max(a, 1e-3), a);
 }

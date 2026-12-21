@@ -24,7 +24,7 @@ pub use super::post::exposure::Inputs as Camera;
 pub use super::lights::Inputs as Lights;
 
 /// T7: surfaces.
-pub use super::surface::Inputs as Surfaces;
+pub use super::surface::{Inputs as Surfaces, Weathering};
 
 /// T8: contact and coloured shadows.
 pub use super::post::contact::Inputs as Shadows;

@@ -809,6 +809,7 @@ const CHUNK_WGSL: &str = view_shader!(
     "scene",
     "hue",
     "glow",
+    "surface_common",
     "surface",
     "lights",
     "materials"

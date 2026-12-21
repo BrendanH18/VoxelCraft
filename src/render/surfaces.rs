@@ -1,4 +1,5 @@
-//! Checks on `shaders/surface.wgsl`, the Enhanced wind and materials.
+//! Checks on `shaders/surface.wgsl`, the Enhanced wind and materials, and
+//! `shaders/surface_common.wgsl`, which it builds on.
 //!
 //! - **The table of surfaces** (`surface_kind`): for each block texture
 //!   layer, a family for relief, highlights and rain, and how wind or
@@ -13,11 +14,15 @@ use glam::{IVec3, Vec2, Vec3};
 use std::f32::consts::TAU;
 
 const SHADER: &str = include_str!("shaders/surface.wgsl");
+const COMMON: &str = include_str!("shaders/surface_common.wgsl");
 
-/// A constant of the shader's.
+/// A constant of the shaders'.
 fn number(name: &str) -> u16 {
     let at = format!("const {name}: u32 = ");
-    let text = SHADER.split(&at).nth(1).unwrap_or_else(|| panic!("surface.wgsl has no {name}"));
+    let text = [SHADER, COMMON]
+        .into_iter()
+        .find_map(|shader| shader.split(&at).nth(1))
+        .unwrap_or_else(|| panic!("surface.wgsl and surface_common.wgsl have no {name}"));
     text.split("u;").next().unwrap().parse().unwrap()
 }
 
@@ -201,10 +206,10 @@ fn table() -> String {
 
 #[test]
 fn the_shader_knows_every_layer() {
-    let copy = SHADER.split("// SURFACE_KINDS begin\n").nth(1).unwrap().split("// SURFACE_KINDS end").next().unwrap();
+    let copy = COMMON.split("// SURFACE_KINDS begin\n").nth(1).unwrap().split("// SURFACE_KINDS end").next().unwrap();
     let table = table();
-    assert!(copy == table, "put this between the SURFACE_KINDS marks in surface.wgsl:\n{table}");
-    assert!(CHUNK_WGSL.contains(SHADER));
+    assert!(copy == table, "put this between the SURFACE_KINDS marks in surface_common.wgsl:\n{table}");
+    assert!(CHUNK_WGSL.contains(SHADER) && CHUNK_WGSL.contains(COMMON));
 }
 
 #[test]
