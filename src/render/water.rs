@@ -648,35 +648,111 @@ mod tests {
         assert_eq!(open.ease(0.0, 4.0), next, "a clock that went back waits a frame");
     }
 
+    /// Every shader file that draws water's and lava's moving patterns.
+    const PATTERNS: [&str; 3] =
+        [include_str!("shaders/water.wgsl"), include_str!("shaders/waves.wgsl"), include_str!("shaders/lava.wgsl")];
+
+    fn numbers(text: &str) -> Vec<f64> {
+        text.split(|c: char| !c.is_ascii_digit() && c != '.' && c != '-').filter_map(|n| n.parse().ok()).collect()
+    }
+
     /// A wave only meets itself where the camera's position (128 blocks)
     /// and the clock (an hour) wrap if it fits both a whole number of times.
     #[test]
     fn every_water_pattern_fits_the_wraps() {
-        let wgsl = include_str!("shaders/water.wgsl");
-        let numbers = |text: &str| -> Vec<f64> {
-            text.split(|c: char| !c.is_ascii_digit() && c != '.' && c != '-').filter_map(|n| n.parse().ok()).collect()
-        };
         let mut waves = 0;
-        for call in ["swell(", "drift("].iter().flat_map(|f| wgsl.split(f).skip(1)).filter(|c| !c.starts_with("p: ")) {
-            let args = call.split_once("vec2<f32>(").unwrap().1;
-            let (cycles, rest) = args.split_once(')').unwrap();
-            // Any bend after the turns is free to be anything.
-            let turns = rest.split(',').nth(1).unwrap().split(')').next().unwrap();
-            let found = [numbers(cycles), numbers(turns)].concat();
-            assert_eq!(found.len(), 3, "{found:?}");
-            assert!(found.iter().all(|n| n.fract() == 0.0 && *n != 0.0), "{found:?}");
-            waves += 1;
-        }
-        assert_eq!(waves, 14);
-        // Clocks written as turns an hour.
-        for turns in wgsl.split("g.sun.w * ").skip(1).filter_map(|t| t.split_once(" / 3600.0")) {
-            if let Ok(n) = turns.0.parse::<f64>() {
-                assert_eq!(n.fract(), 0.0, "{n}");
+        for wgsl in PATTERNS {
+            // Calls with their cycles written out. `downstream` works its
+            // own out, and the next test checks it.
+            let calls = ["swell(", "drift("].iter().flat_map(|f| wgsl.split(f).skip(1));
+            for call in calls.filter(|c| c.split(',').nth(1).is_some_and(|a| a.trim().starts_with("vec2<f32>("))) {
+                let args = call.split_once("vec2<f32>(").unwrap().1;
+                let (cycles, rest) = args.split_once(')').unwrap();
+                // Any bend after the turns is free to be anything.
+                let turns = rest.split(',').nth(1).unwrap().split(')').next().unwrap();
+                let found = [numbers(cycles), numbers(turns)].concat();
+                assert_eq!(found.len(), 3, "{found:?}");
+                // Whole cycles, never none, and whole turns (none for a
+                // pattern that holds still).
+                assert!(found.iter().all(|n| n.fract() == 0.0) && found[0] != 0.0 && found[1] != 0.0, "{found:?}");
+                waves += 1;
+            }
+            // Clocks written as turns an hour, and as a period in seconds.
+            for turns in wgsl.split("g.sun.w * ").skip(1).filter_map(|t| t.split_once(" / 3600.0")) {
+                if let Ok(n) = turns.0.parse::<f64>() {
+                    assert_eq!(n.fract(), 0.0, "{n}");
+                }
+            }
+            for period in wgsl.split("fract(g.sun.w / ").skip(1).filter_map(|t| t.split_once(')')) {
+                let n: f64 = period.0.parse().unwrap();
+                assert_eq!((3600.0 / n).fract(), 0.0, "{n}");
             }
         }
+        assert_eq!(waves, 18);
         // The raindrops' period, and how many fall in an hour.
         assert!((3600.0f64 / 0.9 - 4000.0).abs() < 1e-9);
-        assert!(wgsl.contains("let clock = g.sun.w / 0.9 + h;\n    let drop = floor(clock) % 4000.0;"));
+        assert!(PATTERNS[0].contains("let clock = g.sun.w / 0.9 + h;\n    let drop = floor(clock) % 4000.0;"));
+    }
+
+    /// Flowing water's waves (`downstream` in water.wgsl) keep whole cycles
+    /// in every one of the eight directions, never none, and run at about
+    /// the speed asked for. Its texture and foam move in whole turns an
+    /// hour too.
+    #[test]
+    fn flowing_water_fits_the_wraps() {
+        let wgsl = PATTERNS[0];
+        let mut calls = 0;
+        for call in wgsl.split("downstream(").skip(1).filter(|c| !c.starts_with("p: ")) {
+            let args = call.split_once("vec2<f32>(").unwrap().1;
+            let (c, rest) = args.split_once(')').unwrap();
+            let c = numbers(c);
+            let speed = numbers(rest.split(')').next().unwrap())[0];
+            for k in 0..8 {
+                let angle = f64::from(k) * std::f64::consts::FRAC_PI_4;
+                let a = [(angle.cos() * 1.2).round(), (angle.sin() * 1.2).round()];
+                let diagonal = if a[0] * a[1] != 0.0 { std::f64::consts::FRAC_1_SQRT_2 } else { 1.0 };
+                let [kx, ky] = [c[0], c[1]].map(|n| (n * diagonal).round());
+                let cycles = [kx * a[0] - ky * a[1], kx * a[1] + ky * a[0]];
+                let length = cycles[0].hypot(cycles[1]);
+                let turns = (speed * 28.125 * length).round();
+                assert!(length > 0.0 && turns > 0.0, "{c:?} {k}");
+                // A wave of `length` cycles in 128 blocks at `turns` an hour.
+                let actual = turns / 3600.0 * 128.0 / length;
+                assert!((actual / speed - 1.0).abs() < 0.02, "{c:?} {k}: {actual}");
+            }
+            calls += 1;
+        }
+        assert_eq!(calls, 4);
+        assert!((3600.0f64 / 128.0 - 28.125).abs() < 1e-12);
+        // fluid_shift's turns an hour: water along a top and down a fall,
+        // lava along and down. A diagonal top runs about as fast.
+        for turns in [2700.0f64, 1909.0, 7200.0, 256.0, 1600.0] {
+            assert!(wgsl.contains(&format!("{turns:.1}")), "{turns}");
+        }
+        assert!((1909.0f64 * 2f64.sqrt() / 2700.0 - 1.0).abs() < 0.001);
+        // Dashes of foam: 24 texels a second round 64, the falls' streaks
+        // at 1, 1.5 or 2 rounds a second, the foam's beats.
+        assert!(wgsl.contains("fract(g.sun.w * 0.375) * 64.0") && 0.375f64 * 3600.0 == 1350.0);
+        assert!(wgsl.contains("let speed = 1.0 + 0.5 * floor(h * 3.0);") && (1.5f64 * 3600.0).fract() == 0.0);
+        assert!(wgsl.contains("floor(g.sun.w * 4.0) % 64.0") && (4.0f64 * 3600.0) % 64.0 == 0.0);
+        assert!(wgsl.contains("floor(g.sun.w * 6.0) % 72.0") && (6.0f64 * 3600.0) % 72.0 == 0.0);
+    }
+
+    /// Lava's plates (lava.wgsl) repeat every 128 blocks and cool in whole
+    /// turns an hour, and a fall's run down at the speed its texture does.
+    #[test]
+    fn lava_fits_the_wraps() {
+        let wgsl = PATTERNS[2];
+        // 80 cells of 1.6 blocks in 128.
+        assert!(wgsl.contains("let s = (q + 0.1 * warp) * 0.625;") && wgsl.contains("80.0 * floor(cell / 80.0)"));
+        assert_eq!(128.0 * 0.625, 80.0);
+        assert!(wgsl.contains("let turns = 15.0 + 5.0 * floor(hash2(key + 47.0) * 4.0);"));
+        // Down a fall: 8 x 128 rows an hour at 0.64 rows a block is the
+        // 1600 blocks an hour `fluid_shift` moves the texture.
+        assert!(wgsl.contains("var down = texel.y * 0.64;") && wgsl.contains("128.0 * fract(g.sun.w * 8.0 / 3600.0)"));
+        assert_eq!(8.0 * 128.0 / 0.64, 1600.0);
+        // Along a top: 128 blocks every half hour, 256 an hour.
+        assert!(wgsl.contains("128.0 * fract(g.sun.w / 1800.0)") && PATTERNS[0].contains("256.0, lava"));
     }
 
     #[test]

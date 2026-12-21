@@ -854,7 +854,16 @@ fn fs_translucent(in: VsOut, @builtin(front_facing) front: bool) -> @location(0)
     let surface = in.layer == 5u && in.normal.y > 0.5 && (in.variant.w & 512) == 0;
     let underside = !front && surface && in.rel.y > 0.0;
     if !front && !underside { discard; }
-    var tex = sample_block_grad(in.uv + select(vec2<f32>(0.0), vec2<f32>(step, step), portal), in.layer, dx, dy);
+    // Water Detail moves flowing water's and lava's texture with the flow
+    // (water.wgsl `fluid_shift`).
+    let fluid = g.detail.z > 0.5 && (in.variant.w & 512) == 0 && (in.layer == 5u || in.layer == 46u);
+    var flow = 0u;
+    var uv = in.uv;
+    if fluid {
+        flow = fluid_data(in);
+        uv += fluid_shift(in, flow);
+    }
+    var tex = sample_block_grad(uv + select(vec2<f32>(0.0), vec2<f32>(step, step), portal), in.layer, dx, dy);
     if portal {
         let other = textureSampleGrad(blocks, blocks_sampler, in.uv + vec2<f32>(-step, step), PORTAL_LAYER, dx, dy);
         tex = (tex + other) * 0.5;
@@ -867,18 +876,28 @@ fn fs_translucent(in: VsOut, @builtin(front_facing) front: bool) -> @location(0)
         let a = sin(dot(p, vec2<f32>(0.7853982, 0.3926991)) + 0.4188790 * t);
         let b = cos(dot(p, vec2<f32>(-0.3926991, 1.5707963)) - 0.6283185 * t);
         let ripple = round(vec2<f32>(a, b) * 1.7) / 16.0;
-        let hot = sample_block_grad(in.uv + ripple, in.layer, dx, dy);
+        let hot = sample_block_grad(uv + ripple, in.layer, dx, dy);
         let heat = a * b * 0.5 + 0.5;
         tex = vec4<f32>(hot.rgb * mix(vec3<f32>(0.88, 0.63, 0.55), vec3<f32>(1.08, 1.16, 1.06), heat), hot.a);
     }
-    if surface && g.detail.z > 0.5 && has_scene() && still_water(in) {
+    if surface && g.detail.z > 0.5 && has_scene() && (still_water(in) || (flow & FLUID_FLOWS) != 0u) {
         let mean = sample_block_grad(in.uv, in.layer, vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0));
         return detailed_water(in, tex.rgb, mean.rgb);
     }
     var color = damaged(in, apply_tint(tex.rgb, in.tint)) * lighting(in);
     var alpha = tex.a;
+    if fluid && in.layer == 5u && in.normal.y < 0.5 && (flow & (FLUID_FALL | FLUID_STEP)) != 0u {
+        let fall = falling_water(in, color, alpha, flow);
+        return vec4<f32>(apply_fog(fall.rgb, in.dist, in.rel), fall.a);
+    }
     // Lava and portals.
-    if g.stages.y > 0.5 { color += emission(in.layer, tex.rgb, in.light.y); }
+    var glow = vec3<f32>(0.0);
+    if g.stages.y > 0.5 { glow = emission(in.layer, tex.rgb, in.light.y); }
+    if fluid && in.layer == 46u {
+        color = lava_surface(in, color, glow);
+    } else {
+        color += glow;
+    }
     if underside && g.water.w > 0.5 {
         let cos_theta = clamp(dot(normalize(in.rel), water_normal(in.rel)), 0.0, 1.0);
         // A narrow, brighter window overhead and denser water at grazing
