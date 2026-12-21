@@ -427,6 +427,19 @@ pub(super) struct Pads {
 }
 
 impl Pads {
+    /// Discard the previous screen's held input even when the next level
+    /// has a container of the same kind at the same coordinates.
+    pub(super) fn forget_menu(&mut self, name: &str) {
+        if let Some(seat) = self.seats.iter_mut().find(|s| s.name == name) {
+            seat.menu = None;
+            seat.drag = None;
+            seat.last_click = None;
+            seat.last_quick = None;
+            seat.throw_since = None;
+            seat.body.let_go();
+        }
+    }
+
     /// Controller input, if any (screenshot runs have none).
     pub fn new(gilrs: Option<Gilrs>) -> Self {
         Self { gilrs, ..Default::default() }
@@ -538,31 +551,21 @@ impl Pads {
             _ => None,
         })
     }
-
-    pub(super) fn trading(&self, id: u64) -> bool {
-        self.seats.iter().any(|s| matches!(s.menu,Some(Menu::Items {tab:Tab::Trading(other),..}) if id==other))
-    }
-
-    /// v1.0 gap Track 2d: the merchants controller players trade with, by
-    /// the agent profile each seat plays as.
-    pub(super) fn trading_seats(&self) -> impl Iterator<Item = (u64, &str)> + '_ {
-        self.seats.iter().filter_map(|s| match s.menu {
-            Some(Menu::Items { tab: Tab::Trading(id), .. }) => Some((id, s.name.as_str())),
-            _ => None,
-        })
-    }
 }
 impl Game {
+    /// A scripted trading screen uses the first controller seat.
     pub(super) fn open_pad_trading(&mut self, id: u64) -> bool {
-        if let Some(seat) = self.pads.seats.first_mut()
-            && let Some(bot) = self.agents.players.get_mut(&seat.name)
-            && bot.agent.session.begin_trade(&mut self.mobs.entities, id)
-        {
-            seat.open(Menu::items(Tab::Trading(id)));
-            true
-        } else {
-            false
+        self.start_pad_trade(0, id)
+    }
+
+    fn start_pad_trade(&mut self, index: usize, id: u64) -> bool {
+        let Some(seat) = self.pads.seats.get_mut(index) else { return false };
+        let Some(bot) = self.agents.players.get_mut(&seat.name) else { return false };
+        if seat.menu.is_some() || !bot.agent.session.begin_trade(&mut self.mobs.entities, id) {
+            return false;
         }
+        seat.open(Menu::items(Tab::Trading(id)));
+        true
     }
 
     /// v1.3 (MOB-05c): closes any split-screen seat's trading screen for
@@ -780,7 +783,9 @@ impl Game {
             return Err("Split-screen is full".into());
         }
         let uuid = self.pads.gilrs.as_ref().zip(id).map_or([0; 16], |(g, id)| g.gamepad(id).uuid());
-        let free = |n: &String| !self.pads.seated(n) && !self.agents.players.get(n).is_some_and(|b| b.active);
+        let free = |n: &String| {
+            !self.pads.seated(n) && !self.lan_owns(n) && !self.agents.players.get(n).is_some_and(|b| b.active)
+        };
         // A controller gets the profile it played last, if that's free.
         let name = self
             .pads
@@ -826,16 +831,12 @@ impl Game {
 
     /// Free the seat and its view. The profile stays saved for next time.
     fn leave_pad(&mut self, name: &str) {
-        self.close_pad_menu(name);
         self.pads.seats.retain(|s| s.name != name);
         self.split.follow.retain(|n| n != name);
         if let Some(bot) = self.agents.players.get_mut(name) {
             bot.active = false;
             bot.agent.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
-            bot.agent.session.cancel_consumption();
-            bot.agent.session.cancel_mining();
-            bot.agent.session.sleeping = None;
-            bot.agent.hold(MoveInput::default(), false, false);
+            bot.agent.disconnect(&mut self.mobs.entities);
         }
         self.track_leaving(name, None);
     }
@@ -1037,13 +1038,6 @@ impl Game {
         self.agents.players.get(name).map_or([None; 3], |b| b.agent.session.work)
     }
 
-    /// Empties controller player `name`'s workstation input slots.
-    pub(super) fn take_pad_work(&mut self, name: &str) -> Vec<crate::inventory::Stack> {
-        let Some(bot) = self.agents.players.get_mut(name) else { return Vec::new() };
-        bot.agent.session.clear_anvil_name();
-        bot.agent.session.work.iter_mut().filter_map(Option::take).collect()
-    }
-
     /// Feed one gameplay tick of controller input to each seated player:
     /// movement to their agent, and button presses and held triggers to
     /// their own hands (`hands::Actor`). Runs before the agents tick.
@@ -1062,36 +1056,11 @@ impl Game {
                 agent.session.cancel_consumption();
                 agent.session.cancel_mining();
                 // Screens close on death, and containers when they're gone or out of reach.
-                let eye = agent.session.player.eye();
                 let gone = match menu {
-                    Menu::Items {
-                        tab:
-                            tab @ (Tab::Chest(pos)
-                            | Tab::EnderChest(pos)
-                            | Tab::Furnace(pos)
-                            | Tab::Brewing(pos)
-                            | Tab::Enchanting(pos)
-                            | Tab::Anvil(pos)
-                            | Tab::Grindstone(pos)
-                            | Tab::Smithing(pos)
-                            | Tab::Stonecutter(pos)
-                            | Tab::Loom(pos)
-                            | Tab::Cartography(pos)
-                            | Tab::Beacon(pos)),
-                        ..
-                    } => {
-                        !self.world.get_block(pos).is_some_and(|b| tab.matches_block(b))
-                            || !agent.session.can_keep_using_block(pos)
-                            || agent.session.vitals.is_dead()
-                    }
-                    Menu::Items { tab: Tab::Vehicle(id), .. } => {
+                    Menu::Items { tab, .. } => {
                         agent.session.vitals.is_dead()
-                            || !self.mobs.entities.vehicle_in_reach(id, eye, agent.session.entity_screen_range())
+                            || !tab.container().still_valid(&agent.session, &self.world, &self.mobs.entities)
                     }
-                    Menu::Items { tab: Tab::Trading(id), .. } => {
-                        agent.session.vitals.is_dead() || !agent.session.can_trade_with(&self.mobs.entities, id)
-                    }
-                    Menu::Items { .. } => agent.session.vitals.is_dead(),
                     Menu::Sign { cell, front, .. } => {
                         !self.world.editing_sign(agent.session.id, cell, front)
                             || !agent.session.can_keep_editing_sign(cell)
@@ -1202,12 +1171,7 @@ impl Game {
             }
             Request::Open(Used::OpenVehicle(id)) => self.pads.seats[i].open(Menu::items(Tab::Vehicle(id))),
             Request::Open(Used::OpenMerchant(id)) => {
-                // v1.0 R17c: a new merchant screen starts on the first offer.
-                if let Some(bot) = self.agents.players.get_mut(&name)
-                    && bot.agent.session.begin_trade(&mut self.mobs.entities, id)
-                {
-                    self.pads.seats[i].open(Menu::items(Tab::Trading(id)));
-                }
+                self.start_pad_trade(i, id);
             }
             Request::Open(Used::Screen { cell, .. } | Used::Bed { cell }) => self.pad_use_block(i, cell),
             // v1.1 Track 5: "… is locked!" on the shared screen.
@@ -1343,14 +1307,13 @@ impl Game {
         &mut self,
         name: &str,
         container: &mut Container,
-        craft: &mut crate::crafting::Grid,
         f: impl FnOnce(&mut super::screen::Screen) -> R,
     ) -> Option<(R, Vec<super::screen::Request>)> {
         let bot = self.agents.players.get_mut(name)?;
         let mut screen = super::screen::Screen {
             session: &mut bot.agent.session,
             container,
-            craft,
+            craft: &mut bot.agent.grid,
             world: &mut self.world,
             entities: &mut self.mobs.entities,
             audio: &mut self.audio,
@@ -1381,11 +1344,10 @@ impl Game {
         let double = last.is_some_and(|(s, q, t)| s == slot && q == quick && now - t < Duration::from_millis(250));
         let held = self.agents.players.get(name).and_then(|b| b.agent.session.inventory.cursor);
         let mut container = container;
-        let mut no_grid = crate::crafting::Grid::new(2);
         if double && super::clicks::real_slot(slot) && (quick || held.is_some()) {
             self.pads.seats[seat].last_click = None;
             let last_quick = self.pads.seats[seat].last_quick;
-            self.agent_screen(name, &mut container, &mut no_grid, |s| {
+            self.agent_screen(name, &mut container, |s| {
                 if quick {
                     if let Some(last) = last_quick {
                         s.move_all(slot, last);
@@ -1399,7 +1361,7 @@ impl Game {
         }
         if quick {
             self.pads.seats[seat].last_quick =
-                self.agent_screen(name, &mut container, &mut no_grid, |s| s.stack_at(slot)).and_then(|(s, _)| s);
+                self.agent_screen(name, &mut container, |s| s.stack_at(slot)).and_then(|(s, _)| s);
         }
         false
     }
@@ -1436,16 +1398,16 @@ impl Game {
         let Some(bot) = self.agents.players.get(name) else { return };
         let (held, selected) = (bot.agent.session.inventory.cursor, bot.agent.selected);
         let creative = bot.agent.session.mode.is_creative();
-        let (mut container, mut no_grid) = (tab.container(), crate::crafting::Grid::new(2));
+        let mut container = tab.container();
         match key {
             SlotKey::Throw { whole } => {
-                self.agent_screen(name, &mut container, &mut no_grid, |s| s.throw_slot(slot, whole));
+                self.agent_screen(name, &mut container, |s| s.throw_slot(slot, whole));
             }
             SlotKey::SwapOffhand => {
-                self.agent_screen(name, &mut container, &mut no_grid, |s| s.swap_slot(slot, None));
+                self.agent_screen(name, &mut container, |s| s.swap_slot(slot, None));
             }
             SlotKey::SwapHotbar => {
-                self.agent_screen(name, &mut container, &mut no_grid, |s| s.swap_slot(slot, Some(selected)));
+                self.agent_screen(name, &mut container, |s| s.swap_slot(slot, Some(selected)));
             }
             // `CLONE` (`hasInfiniteMaterials`): a full stack onto an empty
             // cursor; with a stack held, the middle button's fill drag.
@@ -1475,10 +1437,10 @@ impl Game {
         if drag.slots.contains(&slot) || !super::clicks::real_slot(slot) {
             return;
         }
-        let (mut container, mut no_grid) = (drag.container, crate::crafting::Grid::new(2));
+        let mut container = drag.container;
         let taken = drag.slots.len();
         let ok = self
-            .agent_screen(name, &mut container, &mut no_grid, |s| s.drag_accepts(slot, drag.kind, taken))
+            .agent_screen(name, &mut container, |s| s.drag_accepts(slot, drag.kind, taken))
             .is_some_and(|(ok, _)| ok);
         if ok && let Some(d) = &mut self.pads.seats[seat].drag {
             d.slots.push(slot);
@@ -1497,8 +1459,8 @@ impl Game {
         if let [only] = drag.slots[..] {
             self.pad_click(seat, name, drag.container, only, false, right);
         } else {
-            let (mut container, mut no_grid) = (drag.container, crate::crafting::Grid::new(2));
-            self.agent_screen(name, &mut container, &mut no_grid, |s| s.drag(&drag.slots, drag.kind));
+            let mut container = drag.container;
+            self.agent_screen(name, &mut container, |s| s.drag(&drag.slots, drag.kind));
             self.pads.seats[seat].body.container = container;
         }
         self.audio.ui_click();
@@ -1516,12 +1478,11 @@ impl Game {
     ) {
         // Controller crafting uses recipe slots, so their screens have no grid of their own.
         let mut container = container;
-        let mut no_grid = crate::crafting::Grid::new(2);
         // v1.0 gap track 6b: the bundle pick under the cursor goes with the
         // click, as the desktop's wheel pick does; anything but putting a
         // stack in clears it.
         let selected = self.pad_bundle_pick(name);
-        let done = self.agent_screen(name, &mut container, &mut no_grid, |s| {
+        let done = self.agent_screen(name, &mut container, |s| {
             if quick {
                 s.quick_move(slot);
                 None
@@ -1665,6 +1626,70 @@ mod tests {
 
     fn seat() -> Seat {
         Seat::new("Player2".into(), [0; 16], None)
+    }
+
+    #[test]
+    fn leaving_a_controller_and_then_the_cli_preserves_one_profile_and_ride() {
+        use crate::entity::minecart::CartKind;
+        use crate::inventory::Stack;
+        use crate::item::Item;
+        use std::io::{BufReader, Write};
+        use std::net::TcpStream;
+        use std::time::{Duration, Instant};
+        use voxelcraft::control::{Host, VERSION, read_response};
+        let (mut game, dir) = crate::app::server::tests::open_test_server("departure-controller");
+        game.server = None;
+        let name = game.join_pad(None).unwrap();
+        let bot = game.agents.players.get_mut(&name).unwrap();
+        let id = bot.id;
+        let cart = game.mobs.entities.spawn_cart(CartKind::Rideable, bot.agent.session.player.pos);
+        game.mobs.entities.cart_mut(cart).unwrap().rider = Some(id);
+        bot.agent.session.player.vehicle = Some(cart);
+        bot.agent.session.inventory.cursor = Some(Stack::new(Item::COAL, 5));
+        bot.agent.session.work[0] = Some(Stack::new(Item::IRON_INGOT, 3));
+        let host = Host::bind("127.0.0.1:0".parse().unwrap(), None).unwrap();
+        let mut stream = BufReader::new(TcpStream::connect(host.address).unwrap());
+        stream.get_ref().set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        game.agents.host = Some(host);
+        let mut request = |game: &mut Game, command: &str| {
+            let line = serde_json::json!({"player":name,"version":VERSION,"command":command});
+            writeln!(stream.get_mut(), "{line}").unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while game.agents.host.as_ref().unwrap().requests.is_empty() {
+                assert!(Instant::now() < deadline, "CLI request arrived");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            game.poll_agents();
+            let reply = read_response(&mut stream).unwrap().unwrap();
+            serde_json::from_str::<serde_json::Value>(&reply).unwrap()["ok"].as_bool().unwrap()
+        };
+        assert!(!request(&mut game, "leave"), "the controller still owns the profile");
+        assert_eq!(game.mobs.entities.claim_rider(id), Some(cart));
+        game.leave_pad(&name);
+        assert!(game.mobs.entities.cart(cart).is_none());
+        for n in 0..8 {
+            let other = format!("Other{n}");
+            game.agents.insert(other.clone(), Agent::new(game.session.player.pos));
+            game.agents.players.get_mut(&other).unwrap().active = true;
+        }
+        assert!(!request(&mut game, "players"), "no room for another CLI player");
+        assert!(game.mobs.entities.cart(cart).is_none(), "a refused login keeps the ride parked");
+        game.agents.players.retain(|n, _| n == &name);
+        assert!(request(&mut game, "players"));
+        assert_eq!(game.agents.players[&name].agent.session.player.vehicle, Some(cart));
+        assert!(request(&mut game, "leave"));
+        assert!(game.mobs.entities.cart(cart).is_none());
+        assert_eq!(game.join_pad(None).unwrap(), name);
+        let s = &game.agents.players[&name].agent.session;
+        assert_eq!((s.id, s.player.vehicle), (id, Some(cart)));
+        assert_eq!(game.mobs.entities.minecarts.len(), 1);
+        assert!(s.inventory.cursor.is_none() && s.work.iter().all(Option::is_none));
+        let count = |item| {
+            s.inventory.slots.iter().flatten().filter(|s| s.item == item).map(|s| u16::from(s.count)).sum::<u16>()
+        };
+        assert_eq!((count(Item::COAL), count(Item::IRON_INGOT)), (5, 3));
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

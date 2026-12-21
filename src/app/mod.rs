@@ -181,7 +181,9 @@ const CREATIVE_HOTBAR: [Item; 9] = [
 pub(crate) enum Container {
     /// The player's own inventory (2x2 crafting in survival).
     Inventory,
-    CraftingTable,
+    /// The authority knows the table's location. A LAN client only
+    /// receives the screen kind.
+    CraftingTable(Option<IVec3>),
     Furnace(IVec3),
     Chest(IVec3),
     /// The player's own ender inventory, opened at the ender chest in this
@@ -1393,7 +1395,8 @@ impl Game {
     }
 
     fn set_grab(&mut self, grab: bool) {
-        let window = &self.renderer.window;
+        let Some(renderer) = self.renderer.get_mut() else { return };
+        let window = &renderer.window;
         if grab {
             let ok = window
                 .set_cursor_grab(CursorGrabMode::Locked)
@@ -1936,17 +1939,16 @@ impl Game {
     /// The death screen's side of [`Game::on_death`], also for a player
     /// loaded dead (whose death was announced when it happened).
     fn enter_death(&mut self) {
-        if self.inventory_open {
-            self.toggle_inventory();
-        }
-        if self.session.player.vehicle.take().is_some() {
-            self.mobs.entities.dismount(&self.world, crate::entity::PlayerId::HOST);
-        }
         // `ServerPlayer.die` stores `lastDeathLocation` before an immediate
         // or hardcore respawn can clear the dead state.
         self.session.record_death(&self.world);
         let grid = self.craft.take_all();
         self.session.die(&mut self.mobs.entities, self.gamerules.bool("keep_inventory"), grid);
+        // Apply the death policy before closing the screen. In particular,
+        // an overflowing cursed input must not escape as a normal toss.
+        if self.inventory_open {
+            self.toggle_inventory();
+        }
         // `ThrownEnderpearl.tick` sees the dead owner before any respawn.
         if self.gamerules.bool("ender_pearls_vanish_on_death") {
             self.mobs.entities.discard_pearls_of_dead(|owner| owner == crate::entity::PlayerId::HOST);
@@ -2119,21 +2121,21 @@ impl Game {
             if let Container::Chest(pos) = self.body.container {
                 self.close_ender_chest(pos);
             }
-            let table = self.take_work();
-            self.session.inventory.return_stacks(self.craft.take_all().into_iter().chain(table));
-            self.craft = crate::crafting::Grid::new(2);
+            self.session.close_menu(&mut self.mobs.entities, &mut self.craft);
+            self.screen_mouse = Default::default();
+            self.trade_drag = false;
             self.body.container = Container::Inventory;
             self.set_grab(true);
         }
     }
 
     /// Right-click on a crafting table: its 3x3 grid with the inventory.
-    fn open_crafting_table(&mut self) {
+    fn open_crafting_table(&mut self, pos: IVec3) {
         if self.inventory_open {
             return;
         }
         self.craft = crate::crafting::Grid::new(3);
-        self.body.container = Container::CraftingTable;
+        self.body.container = Container::CraftingTable(Some(pos));
         self.toggle_inventory();
     }
 
@@ -2600,7 +2602,7 @@ impl Game {
     /// Opens the desktop screen for a used workstation or container block.
     fn open_block_screen(&mut self, cell: glam::IVec3, block: Block) {
         match block {
-            Block::CRAFTING_TABLE => self.open_crafting_table(),
+            Block::CRAFTING_TABLE => self.open_crafting_table(cell),
             b if crate::world::furnace::is_furnace(b) => self.open_furnace(cell),
             b if crate::world::chest::is_chest(b) => self.open_chest(cell),
             b if b.is_brewing_stand() => self.open_brewing(cell),
@@ -2740,7 +2742,7 @@ impl Game {
         self.placed = true;
         if let Some(p) = self.open_block.take() {
             match self.world.get_block(p) {
-                Some(Block::CRAFTING_TABLE) => self.open_crafting_table(),
+                Some(Block::CRAFTING_TABLE) => self.open_crafting_table(p),
                 Some(b) if crate::world::furnace::is_furnace(b) => self.open_furnace(p),
                 Some(b) if crate::world::chest::is_chest(b) => self.open_chest(p),
                 Some(b) if b.is_brewing_stand() => self.open_brewing(p),

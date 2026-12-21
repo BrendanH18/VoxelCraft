@@ -29,7 +29,8 @@ fn setup() -> (PlayerSession, World, Entities, u64) {
     v.offers[0] = Some(offer(Stack::new(Item::EMERALD, 2), Stack::new(Item::BREAD, 6), 16));
     v.offers[1] = Some(offer(Stack::new(Item::WHEAT, 20), Stack::new(Item::EMERALD, 1), 16));
     let id = v.id;
-    let session = PlayerSession::new(PlayerId::HOST, DVec3::new(0.5, 64.0, 0.5));
+    let mut session = PlayerSession::new(PlayerId::HOST, DVec3::new(0.5, 64.0, 0.5));
+    assert!(session.begin_trade(&mut entities, id));
     (session, world, entities, id)
 }
 

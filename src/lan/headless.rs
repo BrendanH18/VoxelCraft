@@ -137,7 +137,8 @@ impl HeadlessHost {
                 let g = &self.world.generator;
                 let generator = Arc::new(Generator::with_generation(g.seed, d, g.generation));
                 let world = World::new_headless(generator, Default::default(), 2);
-                let entities = Entities::new(world.generator.seed);
+                let mut entities = Entities::new(world.generator.seed);
+                entities.dimension = d;
                 self.levels.push(Level { dimension: d, world, entities });
                 self.levels.len() - 1
             }
@@ -158,7 +159,7 @@ impl HeadlessHost {
         if to == from || self.arriving.contains_key(name) {
             return Err(format!("already in the {}", to.name()));
         }
-        let Some(agent) = self.players.get(name) else { return Err("player is not in the game".into()) };
+        let Some(mut agent) = self.players.remove(name) else { return Err("player is not in the game".into()) };
         let scale = match (from, to) {
             (Dimension::Overworld, Dimension::Nether) => 1.0 / 8.0,
             (Dimension::Nether, _) => 8.0,
@@ -166,6 +167,8 @@ impl HeadlessHost {
         };
         let p = agent.session.player.pos;
         let target = crate::world::portal::BORDER.clamp(DVec3::new(p.x * scale, p.y, p.z * scale));
+        agent.leave_level(self.level_mut(from).1);
+        self.players.insert(name.to_owned(), agent);
         self.dimensions.insert(name.to_owned(), to);
         self.arriving.insert(name.to_owned(), PortalTrip::without_portal(target));
         self.level_mut(to);
@@ -266,6 +269,9 @@ impl HeadlessHost {
                     agent.session.player.pos = trip.target.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
                 }
                 let d = self.dimensions.remove(name).unwrap_or_default();
+                // Harness IDs are per connection and can be reused by
+                // another name. No profile here owns a persistent ride.
+                agent.leave_level(self.level_mut(d).1);
                 self.profiles.insert(name.clone(), profile(name, &agent, d));
             }
         }

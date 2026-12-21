@@ -124,7 +124,12 @@ pub(crate) fn game_text_scope(data: &super::Registries) -> Scope {
     if data.loot_tables.is_empty() {
         return Scope::None;
     }
-    data.loot_tables.values().map(table).chain(data.item_modifiers.values().map(function)).max().unwrap_or_default()
+    data.loot_tables
+        .values()
+        .map(|t| table(t))
+        .chain(data.item_modifiers.values().map(function))
+        .max()
+        .unwrap_or_default()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]

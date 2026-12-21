@@ -71,6 +71,70 @@ fn orbs(entities: &Entities) -> u32 {
 }
 
 #[test]
+fn a_lethal_pearl_leaves_the_seat_before_dropping_the_open_menu_at_the_landing() {
+    use voxelcraft::entity::minecart::CartKind;
+    let mut e = Entities::new(2);
+    let mut a = Agent::new(DVec3::new(8.0, 70.0, 15.0));
+    let id = PlayerId(9);
+    a.id = id;
+    a.vitals.health = 1.0;
+    let boat = e.spawn_cart(CartKind::Boat { wood: 0, chest: false }, a.player.pos);
+    let cart = e.cart_mut(boat).unwrap();
+    (cart.rider, cart.second_rider) = (Some(id), Some(PlayerId::HOST));
+    a.player.vehicle = Some(boat);
+    a.inventory.cursor = Some(Stack::new(Item::STICK, 6));
+    a.work[1] = Some(Stack::new(Item::LAPIS_LAZULI, 3));
+    a.grid.cells[0] = Some(Stack::new(Item::DIAMOND, 2));
+    a.grid.cells[1] = Some(Stack {
+        enchants: Enchants::NONE.with(Enchantment::VanishingCurse, 1),
+        ..Stack::new(Item::tool(ToolKind::Sword, Tier::Iron), 1)
+    });
+    let landing = DVec3::new(500.5, 88.0, 22.5);
+    assert!(a.pearl_teleport(landing, &mut e));
+    assert!(a.vitals.is_dead());
+    assert_eq!(a.player.vehicle, None);
+    let cart = e.cart(boat).unwrap();
+    assert_eq!((cart.rider, cart.second_rider), (Some(PlayerId::HOST), None));
+    assert_eq!(a.last_death.unwrap().0, landing.floor().as_ivec3());
+    assert_eq!(e.items.len(), 3, "the vanishing sword is destroyed");
+    assert!(e.items.iter().all(|i| i.pos.distance(landing) < 2.0));
+    assert_eq!((dropped(&e, Item::STICK), dropped(&e, Item::LAPIS_LAZULI), dropped(&e, Item::DIAMOND)), (6, 3, 2));
+    assert!(a.inventory.cursor.is_none() && a.work.iter().chain(&a.grid.cells).all(Option::is_none));
+    assert!(!a.pearl_teleport(DVec3::ZERO, &mut e));
+}
+
+#[test]
+fn a_cli_teleport_only_releases_a_ride_on_success_and_a_first_command_kill_honours_the_rules() {
+    use voxelcraft::entity::minecart::CartKind;
+    let mut w = world();
+    let mut e = Entities::new(3);
+    let mut a = Agent::new(DVec3::new(1.5, 150.0, 1.5));
+    a.id = PlayerId(13);
+    let cart = e.spawn_cart(CartKind::Rideable, a.player.pos);
+    e.cart_mut(cart).unwrap().rider = Some(a.id);
+    a.player.vehicle = Some(cart);
+    let invalid = Command::parse("tp 40000000 150 0").unwrap();
+    assert!(a.execute(invalid, &mut w, &mut e, &[]).is_err());
+    assert_eq!((a.player.vehicle, e.claim_rider(a.id)), (Some(cart), Some(cart)));
+    a.execute(Command::parse("tp 4.0 150 5.0").unwrap(), &mut w, &mut e, &[]).unwrap();
+    assert_eq!((a.player.vehicle, e.claim_rider(a.id)), (None, None));
+    assert_eq!(a.player.pos, DVec3::new(4.0, 150.0, 5.0));
+    // A mismatched player-side pointer cannot vacate the host's seat
+    // or leave a ghost rider behind on the player's actual vehicle.
+    let other = e.spawn_cart(CartKind::Rideable, a.player.pos);
+    e.cart_mut(other).unwrap().rider = Some(PlayerId::HOST);
+    e.cart_mut(cart).unwrap().rider = Some(a.id);
+    a.player.vehicle = Some(other);
+    a.inventory.cursor = Some(Stack::new(Item::DIAMOND, 2));
+    a.execute_with_rules(Command::Kill, &rules(true), &mut w, &mut e, &[]).unwrap();
+    assert!(a.vitals.is_dead() && e.items.is_empty());
+    assert_eq!((a.player.vehicle, e.claim_rider(a.id)), (None, None));
+    assert_eq!(e.claim_rider(PlayerId::HOST), Some(other));
+    assert_eq!(carried(&a, Item::DIAMOND), 2);
+    assert!(a.inventory.cursor.is_none());
+}
+
+#[test]
 fn deaths_drop_everything_but_vanishing_items_in_every_mode_but_spectator() {
     let mut world = world();
     for mode in [GameMode::Survival, GameMode::Adventure, GameMode::Creative] {

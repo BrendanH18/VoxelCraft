@@ -1396,6 +1396,12 @@ impl MobKind {
 }
 
 impl Mob {
+    /// All the player seats, including the attachment used by `/ride` on
+    /// an entity without a saddle or a mount controller.
+    pub(super) fn player_riders(&self) -> impl Iterator<Item = PlayerId> + '_ {
+        self.mount.iter().flat_map(|s| super::happy_ghast::passengers(s)).chain(self.player_passenger)
+    }
+
     /// R11b: `RunAroundLikeCrazyGoal.canUse` on a registered table: not
     /// steered by a mob, untamed, carrying a rider, and a
     /// `DefaultRandomPos.getPos(5, 4)` spot.
@@ -2036,14 +2042,7 @@ impl Entities {
     pub fn mount_for_player_except(&self, player: PlayerId, except: Option<u32>) -> Option<u32> {
         self.mobs
             .iter()
-            .find(|m| {
-                m.alive()
-                    && except != Some(MOB_VEHICLE | m.uid)
-                    && (m.player_passenger == Some(player)
-                        || m.mount.as_ref().is_some_and(|s| {
-                            s.rider == Some(player) || s.passenger == Some(player) || s.seats.contains(&Some(player))
-                        }))
-            })
+            .find(|m| m.alive() && except != Some(MOB_VEHICLE | m.uid) && m.player_riders().any(|p| p == player))
             .map(|m| MOB_VEHICLE | m.uid)
     }
 
@@ -2070,6 +2069,9 @@ impl Entities {
             return Some(pos);
         }
         if m.kind == MobKind::HappyGhast {
+            if !m.player_riders().any(|p| p == player) {
+                return None;
+            }
             super::happy_ghast::dismount(m, player);
             return Some(pos);
         }

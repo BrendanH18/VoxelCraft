@@ -27,6 +27,8 @@ use voxelcraft::session::stats::Custom;
 
 #[cfg(test)]
 mod appearance_tests;
+#[cfg(test)]
+mod departure_tests;
 mod inventory;
 mod lectern;
 mod pack_parts;
@@ -71,11 +73,9 @@ pub(super) struct Peer {
     applied: u32,
     last_input: Instant,
     body: Body,
-    grid: Grid,
     open: bool,
     dimension: Dimension,
     pub(super) dead: bool,
-    used_at: Option<IVec3>,
     sent: BTreeMap<(i32, i32, i32), Arc<ChunkData>>,
     /// View distance the client asked for (chunks); the host streams at most its own.
     view: i32,
@@ -249,6 +249,16 @@ impl Peer {
         self.inventory.held_matches(slot, &agent.session.inventory)
     }
 
+    /// The inputs live with the player. A connection only owns the
+    /// presentation and permission to edit the sign in this level.
+    fn forget_menu(&mut self) {
+        self.open = false;
+        self.body.container = Container::Inventory;
+        self.sign_edit = None;
+        self.lectern = Default::default();
+        self.book_open.0 = None;
+    }
+
     fn new(connection: Connection) -> Self {
         let address = connection.peer_ip();
         Self {
@@ -264,11 +274,9 @@ impl Peer {
             applied: 0,
             last_input: Instant::now(),
             body: Body::default(),
-            grid: Grid::new(2),
             open: false,
             dimension: Dimension::Overworld,
             dead: false,
-            used_at: None,
             sent: BTreeMap::new(),
             view: 2,
             looked: Default::default(),
@@ -441,6 +449,12 @@ pub(super) struct Lan {
     pub advancements_synced: bool,
 }
 impl Lan {
+    pub(super) fn forget_menu(&mut self, name: &str) {
+        if let Some(peer) = self.peers.iter_mut().find(|p| p.profile.as_deref() == Some(name)) {
+            peer.forget_menu();
+        }
+    }
+
     /// What the use button was doing when `input` was sampled: eating or
     /// drinking (as `Hands::eat`), or drawing. Statue use blocks a new bite,
     /// while a bite already in progress continues until the host ends it.
@@ -1017,10 +1031,7 @@ impl Game {
         let mut profiles: Vec<Cow<'_, Value>> = self
             .all_profiles()
             .into_iter()
-            .map(|(name, b)| {
-                let grid = self.lan.peers.iter().find(|p| p.profile.as_ref() == Some(name)).map(|p| &p.grid);
-                Cow::Owned(super::agents::profile(name, b, dimension, grid))
-            })
+            .map(|(name, b)| Cow::Owned(super::agents::profile(name, b, dimension)))
             .collect();
         profiles.extend(self.agents.offline.values().map(Cow::Borrowed));
         for p in &mut profiles {
@@ -1069,22 +1080,10 @@ impl Game {
                 bot.lan_guest = false;
                 bot.credits_pending = false;
                 bot.agent.session.stats.award(Custom::LeaveGame);
-                bot.agent.session.cancel_mining();
-                bot.agent.hold(Default::default(), false, false);
-                bot.agent.session.sleeping = None;
-                bot.agent.session.inventory.return_stacks(peer.grid.take_all());
-                let cursor = bot.agent.session.inventory.cursor.take();
-                bot.agent.session.inventory.return_stacks(cursor);
-                bot.agent
-                    .session
-                    .inventory
-                    .return_stacks(bot.agent.session.work.iter_mut().filter_map(Option::take).collect::<Vec<_>>());
             }
             self.track_leaving(name, None);
             if let Some(bot) = self.agents.players.remove(name) {
-                self.agents
-                    .offline
-                    .insert(name.clone(), super::agents::profile(name, &bot, self.dimension.name(), None));
+                self.agents.offline.insert(name.clone(), super::agents::profile(name, &bot, self.dimension.name()));
             }
             let line = presence_line(&self.scoreboard, name, "%s left the game");
             self.broadcast_chat(line);
@@ -1246,7 +1245,8 @@ impl Game {
             let host = has_host.then(|| self.lan.profile.clone());
             host.into_iter().chain(peers.iter().filter_map(|p| p.profile.clone())).collect()
         });
-        for peer in &mut peers {
+        for index in 0..peers.len() {
+            let peer = &mut peers[index];
             let mut packets = match peer.connection.poll() {
                 Ok(p) => p,
                 Err(_) => {
@@ -1280,6 +1280,7 @@ impl Game {
                 });
             }
             for packet in packets {
+                let peer = &mut peers[index];
                 if peer.profile.is_none() {
                     // v1.11 Track 3: a status ping, never a player.
                     if !enable_status && voxelcraft::lan::status::is_probe(&packet) {
@@ -1418,13 +1419,15 @@ impl Game {
                 // v1.10 Track 1: in the level the guest plays in.
                 let flow = match peer.profile.as_deref().and_then(|n| self.place_of(n)) {
                     Some(super::guest_travel::Place::Level(i)) => self.with_level(i, |g| {
-                        let flow = g.peer_packet(peer, packet);
-                        g.apply_command_outputs();
+                        let flow = g.peer_packet(&mut peers[index], packet);
+                        g.apply_packet_commands(&mut peers);
                         flow
                     }),
                     Some(super::guest_travel::Place::Trip(_)) => self.travelling_packet(peer, packet),
                     _ => self.peer_packet(peer, packet),
                 };
+                self.apply_packet_commands(&mut peers);
+                let peer = &mut peers[index];
                 if let PeerFlow::Leave(reason) = flow {
                     joined -= usize::from(peer.profile.is_some());
                     self.leave_lan(peer, reason.unwrap_or("Disconnected"));
@@ -1435,7 +1438,7 @@ impl Game {
                     break;
                 }
             }
-            let _ = peer.connection.flush();
+            let _ = peers[index].connection.flush();
         }
         peers.retain(|p| !p.dead);
         self.lan.peers = peers;
@@ -1456,6 +1459,20 @@ impl Game {
             }
         }
     }
+
+    /// Command gameplay must finish before the next packet (which can be
+    /// a respawn, another click or a disconnect). Give screen effects
+    /// access to the peers too. Administration still removes connections
+    /// only after the poll.
+    fn apply_packet_commands(&mut self, peers: &mut Vec<Peer>) {
+        if self.command_outputs.is_empty() && (self.unattended || self.across.deferred.is_empty()) {
+            return;
+        }
+        std::mem::swap(&mut self.lan.peers, peers);
+        self.apply_command_outputs();
+        std::mem::swap(&mut self.lan.peers, peers);
+    }
+
     /// v1.11 Track 0: whether player `name` may join, or the reason it may
     /// not, which the guest's disconnect screen shows. v1.11 Track 2: on a
     /// dedicated server, its bans, whitelist and player limit first
@@ -1553,7 +1570,13 @@ impl Game {
                 }
             }
             Packet::Click { slot, right, shift, revision, grid_size, selected } => {
-                if !(100..=109).contains(&slot) || peer.grid.size == usize::from(grid_size) {
+                if !(100..=109).contains(&slot)
+                    || peer
+                        .profile
+                        .as_ref()
+                        .and_then(|n| self.agents.players.get(n))
+                        .is_some_and(|b| b.agent.grid.size == usize::from(grid_size))
+                {
                     let selected = selected.map(usize::from);
                     self.remote_click(peer, slot, right, shift, revision, selected);
                 }
@@ -1610,14 +1633,6 @@ impl Game {
         })
     }
 
-    /// v1.0 gap Track 2d: the merchants LAN players trade with, by profile.
-    pub(super) fn lan_trading(&self) -> impl Iterator<Item = (u64, &str)> + '_ {
-        self.lan.peers.iter().filter(|p| p.open).filter_map(|p| match p.body.container() {
-            Container::Trading(id) => Some((id, p.profile.as_deref()?)),
-            _ => None,
-        })
-    }
-
     /// v1.3 (MOB-05c): closes any LAN guest's trading screen for merchant `id`
     /// when `TradeWithPlayerGoal.stop` ends trading.
     pub(super) fn close_lan_trading(&mut self, id: u64) {
@@ -1650,7 +1665,7 @@ impl Game {
         }
         let Some(bot) = self.agents.players.get_mut(&name) else { return };
         let session = &mut bot.agent.session;
-        if !session.mode.can_interact() {
+        if session.vitals.is_dead() || !session.mode.can_interact() {
             return;
         }
         let present = match container {
@@ -1669,15 +1684,11 @@ impl Game {
             }
             _ => container,
         };
-        if container == Container::CraftingTable {
-            peer.grid = Grid::new(3);
+        if matches!(container, Container::CraftingTable(_)) {
+            bot.agent.grid = Grid::new(3);
         }
         session.cancel_mining();
         session.cancel_consumption();
-        // v1.0 R17c: a new merchant screen starts on the first offer.
-        if let Container::Trading(_) = container {
-            session.work_choice = None;
-        }
         let (id, at) = (session.id, session.player.pos);
         peer.body.let_go();
         peer.body.container = container;
@@ -1691,13 +1702,21 @@ impl Game {
 
     /// Closes a LAN player's screen, returning its grid and work slots.
     fn peer_close(&mut self, peer: &mut Peer) {
-        let Some(name) = peer.profile.clone() else { return };
-        close_peer_menu(peer, self.agents.players.get_mut(&name));
+        if peer.open
+            && let Some(bot) = peer.profile.as_ref().and_then(|n| self.agents.players.get_mut(n))
+        {
+            bot.agent.close_menu(&mut self.mobs.entities);
+        }
+        peer.forget_menu();
     }
+
     /// A guest's Respawn (or Spectate World), through
     /// [`Game::respawn_from_screen`]. v1.2 Track 5 (PLY-03c): a respawn
     /// waiting for its bed's ground is asked again each tick (`drive_lan`).
     fn peer_respawn(&mut self, peer: &mut Peer, name: &str) {
+        if self.agents.players.get(name).is_some_and(|b| b.agent.session.vitals.is_dead()) {
+            self.peer_close(peer);
+        }
         // v1.10 Track 1: an anchor found gone or out of charge is forgotten
         // ([`Game::respawn_from_screen`]), and the guest goes on to the
         // Overworld.
@@ -1718,7 +1737,7 @@ impl Game {
             let _ = peer.connection.send(Packet::Chat("Your home bed was missing".into()));
         }
         peer.body = Body::default();
-        peer.open = false;
+        peer.forget_menu();
     }
 
     fn remote_command(&mut self, peer: &mut Peer, command: &str) -> Result<(), String> {
@@ -1955,8 +1974,9 @@ impl Game {
                 // v1.11 Track 0: a dedicated server's absent host is in nobody's way.
                 // v1.12 Track 1: nor is a host in another level.
                 let host: Vec<DVec3> = self.host_here().then_some(self.session.player.pos).into_iter().collect();
-                self.agents.players.get_mut(name).unwrap().agent.execute(
+                self.agents.players.get_mut(name).unwrap().agent.execute_with_rules(
                     parsed,
+                    &self.gamerules,
                     &mut self.world,
                     &mut self.mobs.entities,
                     &host,
@@ -1966,34 +1986,6 @@ impl Game {
         Ok(())
     }
 
-    /// Whether `container` is still there and within `session`'s screen range.
-    pub(super) fn container_still_valid(
-        &self,
-        session: &voxelcraft::session::PlayerSession,
-        container: Container,
-    ) -> bool {
-        let eye = session.player.eye();
-        let near = |p: IVec3, ok: fn(Block) -> bool| {
-            session.can_keep_using_block(p) && self.world.get_block(p).is_some_and(ok)
-        };
-        match container {
-            Container::Inventory | Container::CraftingTable => true,
-            Container::Chest(p) => near(p, crate::world::chest::is_chest),
-            Container::EnderChest(p) => near(p, |b| crate::world::utilities::ender_chest_of(b).is_some()),
-            Container::Furnace(p) => near(p, crate::world::furnace::is_furnace),
-            Container::Brewing(p) => near(p, Block::is_brewing_stand),
-            Container::Enchanting(p) => near(p, |b| b == Block::ENCHANTING_TABLE),
-            Container::Anvil(p) => near(p, Block::is_anvil),
-            Container::Grindstone(p) => near(p, |b| b.base() == Block::GRINDSTONE),
-            Container::Smithing(p) => near(p, |b| b == Block::SMITHING_TABLE),
-            Container::Stonecutter(p) => near(p, |b| b.base() == Block::STONECUTTER),
-            Container::Loom(p) => near(p, |b| b.base() == Block::LOOM),
-            Container::Cartography(p) => near(p, |b| b.base() == Block::CARTOGRAPHY_TABLE),
-            Container::Beacon(p) => near(p, |b| b == crate::world::beacon::BEACON),
-            Container::Trading(id) => session.can_trade_with(&self.mobs.entities, id),
-            Container::Minecart(id) => self.mobs.entities.vehicle_in_reach(id, eye, session.entity_screen_range()),
-        }
-    }
     /// v0.18 Track 5: a guest's recipe book (`ServerboundPlaceRecipePacket`,
     /// `ServerboundRecipeBookSeenRecipePacket` and
     /// `ServerboundRecipeBookChangeSettingsPacket`): `recipe_place <id> max|one`,
@@ -2009,12 +2001,15 @@ impl Game {
                 let id = recipe(words.get(1))?;
                 let max = words.get(2) == Some(&"max");
                 let Some(session) = self.agents.players.get(&name).map(|b| &b.agent.session) else { return Ok(()) };
-                if !peer.open || !self.container_still_valid(session, peer.body.container) || session.vitals.is_dead() {
+                if !peer.open
+                    || !peer.body.container.still_valid(session, &self.world, &self.mobs.entities)
+                    || session.vitals.is_dead()
+                {
                     return Ok(());
                 }
                 let selected = self.agents.players.get(&name).map_or(0, |b| b.agent.selected);
                 let mut container = peer.body.container;
-                let _ = self.agent_screen(&name, &mut container, &mut peer.grid, |s| s.place_recipe(id, max, selected));
+                let _ = self.agent_screen(&name, &mut container, |s| s.place_recipe(id, max, selected));
                 peer.body.container = container;
             }
             Some("recipe_seen") => {
@@ -2059,10 +2054,10 @@ impl Game {
         }
         let Some(name) = peer.profile.clone() else { return Ok(()) };
         let Some(session) = self.agents.players.get(&name).map(|b| &b.agent.session) else { return Ok(()) };
-        if !self.container_still_valid(session, peer.body.container) || session.vitals.is_dead() {
+        if !peer.body.container.still_valid(session, &self.world, &self.mobs.entities) || session.vitals.is_dead() {
             return Ok(());
         }
-        let (container, mode, size) = (peer.body.container, session.mode, peer.grid.size);
+        let (container, mode, size) = (peer.body.container, session.mode, self.agents.players[&name].agent.grid.size);
         // v1.6: drags, collects, swaps and throws take palette cells as
         // clicks do, so the same operator check applies to them.
         let game_master = super::command_block_edit::game_master(self.player_level(&name), mode);
@@ -2071,12 +2066,12 @@ impl Game {
         let done = match (verb, kind) {
             ("drag", Some(kind)) => {
                 let slots: Vec<SlotRef> = numbers.iter().filter_map(|n| decode(*n)).collect();
-                self.agent_screen(&name, &mut container, &mut peer.grid, |s| s.drag(&slots, kind))
+                self.agent_screen(&name, &mut container, |s| s.drag(&slots, kind))
             }
             ("collect", _) => {
                 let Some(slot) = decode(numbers[0]) else { return Ok(()) };
                 let right = numbers.get(1) == Some(&1);
-                self.agent_screen(&name, &mut container, &mut peer.grid, |s| s.pickup_all(slot, right))
+                self.agent_screen(&name, &mut container, |s| s.pickup_all(slot, right))
             }
             ("slot_swap", _) => {
                 let Some(slot) = decode(numbers[0]) else { return Ok(()) };
@@ -2085,12 +2080,12 @@ impl Game {
                     Some(40) => None,
                     _ => return Err("Bad swap key".into()),
                 };
-                self.agent_screen(&name, &mut container, &mut peer.grid, |s| s.swap_slot(slot, key))
+                self.agent_screen(&name, &mut container, |s| s.swap_slot(slot, key))
             }
             ("slot_throw", _) => {
                 let Some(slot) = decode(numbers[0]) else { return Ok(()) };
                 let whole = numbers.get(1) == Some(&1);
-                self.agent_screen(&name, &mut container, &mut peer.grid, |s| s.throw_slot(slot, whole))
+                self.agent_screen(&name, &mut container, |s| s.throw_slot(slot, whole))
             }
             _ => return Err("Bad screen click".into()),
         };
@@ -2115,15 +2110,9 @@ impl Game {
         if !peer.open {
             return;
         }
-        if let Some(p) = peer.used_at {
-            let Some(bot) = self.agents.players.get(peer.profile.as_deref().unwrap()) else { return };
-            if !bot.agent.session.can_keep_using_block(p) {
-                return;
-            }
-        }
         let Some(name) = peer.profile.clone() else { return };
         let Some(session) = self.agents.players.get(&name).map(|b| &b.agent.session) else { return };
-        if !self.container_still_valid(session, peer.body.container) || session.vitals.is_dead() {
+        if !peer.body.container.still_valid(session, &self.world, &self.mobs.entities) || session.vitals.is_dead() {
             return;
         }
         // During a multipart update the guest can still see slots from before
@@ -2139,7 +2128,8 @@ impl Game {
             voxelcraft::session::storage::toss_cursor(s, &mut self.mobs.entities, right);
             return;
         }
-        let Some(slot) = decode_slot(encoded, peer.body.container, session.mode, peer.grid.size) else { return };
+        let size = self.agents.players[&name].agent.grid.size;
+        let Some(slot) = decode_slot(encoded, peer.body.container, session.mode, size) else { return };
         // v1.6 Track 6: the host refuses a creative pick the guest's screen
         // couldn't offer: an Operator Utilities item for a guest who isn't an
         // operator in Creative now (decoding already refuses palette slots
@@ -2152,7 +2142,7 @@ impl Game {
         let quick =
             shift && (session.inventory.cursor.is_none() || matches!(slot, SlotRef::Palette(_) | SlotRef::Destroy));
         let mut container = peer.body.container;
-        let done = self.agent_screen(&name, &mut container, &mut peer.grid, |s| {
+        let done = self.agent_screen(&name, &mut container, |s| {
             if quick {
                 s.quick_move(slot)
             } else {
@@ -2225,33 +2215,12 @@ impl Game {
             } else {
                 bot.agent.hold(input.movement(), false, false);
             }
-            if peer.open
-                && peer.grid.size == 3
-                && peer.used_at.is_some_and(|p| {
-                    self.world.get_block(p) != Some(Block::CRAFTING_TABLE)
-                        || !self.agents.players[&name].agent.session.can_keep_using_block(p)
-                })
-            {
-                self.peer_close(peer);
-            }
-            if self.agents.players[&name].agent.session.vitals.is_dead() {
-                let mut stacks = peer.grid.take_all();
-                let bot = self.agents.players.get_mut(&name).unwrap();
-                stacks.extend(bot.agent.session.work.iter_mut().filter_map(Option::take));
-                if self.gamerules.bool("keep_inventory") {
-                    bot.agent.session.inventory.return_stacks(stacks);
-                } else {
-                    for stack in
-                        stacks.into_iter().filter(|s| !s.enchants.has(crate::enchant::Enchantment::VanishingCurse))
-                    {
-                        self.mobs.entities.throw(stack, bot.agent.session.player.eye(), DVec3::ZERO);
-                    }
-                }
-            }
             // Close destroyed or out-of-reach containers before accepting any more clicks.
             if peer.open {
                 let session = &self.agents.players[&name].agent.session;
-                if session.vitals.is_dead() || !self.container_still_valid(session, peer.body.container) {
+                if session.vitals.is_dead()
+                    || !peer.body.container.still_valid(session, &self.world, &self.mobs.entities)
+                {
                     self.peer_close(peer);
                 }
             }
@@ -2345,7 +2314,6 @@ impl Game {
                             effect: crate::world::utilities::interact::Effect::EnderChest,
                             cell,
                         }) => {
-                            peer.used_at = Some(cell);
                             self.peer_open(peer, Container::EnderChest(cell));
                         }
                         // v1.2 Track 5 (BLD-05a): `sendChestLockedNotifications`'
@@ -2363,7 +2331,6 @@ impl Game {
                     }
                 }
                 if let Some(p) = used {
-                    peer.used_at = Some(p);
                     match self.world.get_block(p) {
                         Some(b) if b.is_bed() || super::bed::is_straw(Some(b)) => {
                             if let Some(message) = self.agent_use_bed(&name, p).1 {
@@ -2371,7 +2338,7 @@ impl Game {
                             }
                         }
                         Some(Block::CRAFTING_TABLE) => {
-                            self.peer_open(peer, Container::CraftingTable);
+                            self.peer_open(peer, Container::CraftingTable(Some(p)));
                         }
                         Some(b) if crate::world::chest::is_chest(b) => {
                             self.peer_open(peer, Container::Chest(p));
@@ -2648,7 +2615,7 @@ impl Game {
                 continue;
             }
             if peer.connection.queued_bytes() <= 512 * 1024
-                && let Some(part) = peer.inventory.next(inventory, peer.grid)
+                && let Some(part) = peer.inventory.next(inventory, bot.agent.grid)
                 && let Err(e) = peer.connection.send(part)
             {
                 peer.connection.close(&e.to_string());
@@ -2814,7 +2781,7 @@ impl Game {
                     json!({"kind":"vehicle","id":id,"slots":slots,"chest":mount.is_some_and(|s| s.chest),
                         "strength":mount.map_or(3, |s| s.strength)})
                 }
-                Container::CraftingTable => json!({"kind":"crafting"}),
+                Container::CraftingTable(_) => json!({"kind":"crafting"}),
                 Container::Inventory => json!({"kind":"inventory"}),
             };
             let refresh = self.lan.look_ticks.is_multiple_of(20);
@@ -2968,7 +2935,7 @@ impl Game {
             });
             // Everyone but this client itself (it has its own full state).
             let others: Vec<&Value> = players.iter().filter(|p| p["id"] != bot.id.0).collect();
-            let snapshot = json!({"sequence":peer.applied,"self":state(&bot.agent,name),"players":others,"time":self.day_time,"end_clock":self.end_clock,"rain":self.weather.raining,"rain_strength":self.weather.strength,"thunder":self.weather.thundering,"dimension":self.dimension.name(),"seed":self.world.generator.seed,"view":view,"open":peer.open,"container":container,"grid_size":peer.grid.size,"mobs":mobs,"carts":carts,"items":items,"decor":decor,"arrows":arrows,"extras":extras,"falling":falling,"sounds":sounds,"loops":loops,"effects":effects,"cracks":cracks,"wood":wood,"sign_edit":sign_edit});
+            let snapshot = json!({"sequence":peer.applied,"self":state(&bot.agent,name),"players":others,"time":self.day_time,"end_clock":self.end_clock,"rain":self.weather.raining,"rain_strength":self.weather.strength,"thunder":self.weather.thundering,"dimension":self.dimension.name(),"seed":self.world.generator.seed,"view":view,"open":peer.open,"container":container,"grid_size":bot.agent.grid.size,"mobs":mobs,"carts":carts,"items":items,"decor":decor,"arrows":arrows,"extras":extras,"falling":falling,"sounds":sounds,"loops":loops,"effects":effects,"cracks":cracks,"wood":wood,"sign_edit":sign_edit});
             let mut snapshot = snapshot;
             snapshot["copper_golem_statues"] = json!(self.world.copper_golem_statues_near(here));
             // v1.5 Track 4: a command block edit screen to open (a wire
@@ -3609,7 +3576,7 @@ impl Game {
                 self.session.work_choice = c["choice"].as_u64().and_then(|v| u16::try_from(v).ok());
                 Container::Beacon(p)
             }
-            (Some("crafting"), _) => Container::CraftingTable,
+            (Some("crafting"), _) => Container::CraftingTable(None),
             _ => Container::Inventory,
         };
         self.session.work = [None; 3];
@@ -4782,32 +4749,12 @@ fn peer_sounds(
     own.chain(heard).take(96).collect()
 }
 
-/// Closes guest `peer`'s open menu, its crafting grid's and work slots'
-/// items back to `bot`'s inventory ([`Game::peer_close`]).
-fn close_peer_menu(peer: &mut Peer, bot: Option<&mut super::agents::Bot>) {
-    if !peer.open {
-        return;
-    }
-    if let Some(bot) = bot {
-        let session = &mut bot.agent.session;
-        let work: Vec<_> = session.work.iter_mut().filter_map(Option::take).collect();
-        session.inventory.return_stacks(peer.grid.take_all().into_iter().chain(work));
-        session.clear_anvil_name();
-    }
-    peer.grid = Grid::new(2);
-    peer.body.container = Container::Inventory;
-    peer.open = false;
-}
-
 /// v1.10 Track 1: guest `peer` (playing `bot`) enters `dimension`'s level:
 /// its menu closes as Java's does on a level change, what it had been sent
 /// is forgotten, and it is sent that level's `Welcome`.
 fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, seed: u64, generation: u8, dimension: Dimension) {
-    close_peer_menu(peer, Some(bot));
-    peer.sign_edit = None;
+    peer.forget_menu();
     peer.dimension = dimension;
-    peer.lectern = Default::default();
-    peer.book_open.0 = None;
     peer.sent.clear();
     peer.looked.clear();
     peer.wood_sent = None;
@@ -5483,7 +5430,7 @@ mod tests {
         assert!(decode_slot(35, inventory, GameMode::Survival, 2).is_some());
         assert!(decode_slot(36, inventory, GameMode::Survival, 2).is_none());
         assert!(decode_slot(104, inventory, GameMode::Survival, 2).is_none());
-        assert!(decode_slot(104, Container::CraftingTable, GameMode::Survival, 3).is_some());
+        assert!(decode_slot(104, Container::CraftingTable(None), GameMode::Survival, 3).is_some());
         assert!(decode_slot(200, inventory, GameMode::Survival, 2).is_none());
         assert!(decode_slot(200, Container::Chest(IVec3::ZERO), GameMode::Survival, 2).is_some());
         assert!(decode_slot(300, inventory, GameMode::Survival, 2).is_none());

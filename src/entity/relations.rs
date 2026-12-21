@@ -114,13 +114,7 @@ impl Entities {
         let (players, id): (Vec<PlayerId>, u32) = match key {
             Key::Mob(i) => {
                 let m = &self.mobs[i];
-                let mut players = m.mount.as_ref().map_or_else(Vec::new, |s| {
-                    let [third, fourth] = s.seats;
-                    [s.rider, s.passenger, third, fourth].into_iter().flatten().collect()
-                });
-                // v1.12 Track 6: a player on a mob without a seat.
-                players.extend(m.player_passenger);
-                (players, MOB_VEHICLE | m.uid)
+                (m.player_riders().collect(), MOB_VEHICLE | m.uid)
             }
             Key::Cart(i) => {
                 let c = &self.minecarts[i];

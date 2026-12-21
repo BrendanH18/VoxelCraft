@@ -30,6 +30,10 @@ impl PlayerSession {
     /// every input path (desktop, controller, CLI agents and LAN players
     /// all tick their lodestone compasses through here).
     pub fn record_death(&mut self, world: &World) {
+        self.record_death_in(world.generator.dimension);
+    }
+
+    pub(super) fn record_death_in(&mut self, dimension: crate::world::terrain::Dimension) {
         if !self.vitals.is_dead() {
             self.death_recorded = false;
             return;
@@ -40,7 +44,7 @@ impl PlayerSession {
             if self.vitals.kill_credit().is_some() {
                 self.record(super::events::Trigger::EntityKilledPlayer.fact());
             }
-            self.last_death = Some((self.player.pos.floor().as_ivec3(), world.generator.dimension));
+            self.last_death = Some((self.player.pos.floor().as_ivec3(), dimension));
         }
     }
 
@@ -59,6 +63,9 @@ impl PlayerSession {
         {
             self.last_death = Some((glam::IVec3::new(x, y, z), d));
             self.death_recorded = self.vitals.is_dead();
+            // A restored agent, like a host built by `from_parts`, has
+            // already settled this death's loot and statistics.
+            self.death_counted = self.death_recorded;
         }
     }
 }

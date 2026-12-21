@@ -729,7 +729,7 @@ impl Game {
                 stack.map_id = game.world.maps.create(data, crate::item::Item::FILLED_MAP).map_id;
             }
         }
-        game.restore_dimension(&dimension_props);
+        game.restore_dimension(&dimension_props, args.server.is_none() && args.join.is_none());
         game.load_owned_pearls(&root_props);
         // v1.0 final F11: the other dimensions whose tickets are still
         // running, or that something waits for, run in the background.

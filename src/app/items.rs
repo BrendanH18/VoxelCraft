@@ -49,50 +49,28 @@ impl Game {
         // v1.11: a dedicated server's absent host neither spills nor picks
         // up anything.
         if self.has_host() {
-            for stack in self.session.inventory.take_spill() {
-                self.mobs.entities.throw(stack, self.session.player.eye(), self.session.player.forward().as_dvec3());
-            }
+            self.session.drop_overflow(&mut self.mobs.entities);
         }
         // A player watching the End credits isn't in the level to touch
         // items (v1.0 gap Track 8e).
         if self.has_host() && !self.session.vitals.is_dead() && self.credits.is_none() {
             self.pick_up_items();
         }
-        let session = &self.session;
-        let far = |pos: glam::IVec3| !session.can_keep_using_block(pos);
-        let gone = match self.body.container {
-            Container::Furnace(pos) => self.world.furnace(pos).is_none() || far(pos),
-            // A lent ender inventory whose ender chest was mined closes too.
-            Container::Chest(pos) => {
-                self.world.chest(pos).is_none()
-                    || far(pos)
-                    || (self.world.lent_chest() == Some(pos)
-                        && !self
-                            .world
-                            .get_block(pos)
-                            .is_some_and(|b| voxelcraft::world::utilities::ender_chest_of(b).is_some()))
-            }
-            Container::Minecart(id) => {
-                !self.mobs.entities.vehicle_in_reach(id, session.player.eye(), session.entity_screen_range())
-            }
-            Container::Brewing(pos) => self.world.brewing_stand(pos).is_none() || far(pos),
-            Container::Enchanting(pos) => {
-                self.world.get_block(pos) != Some(crate::world::block::Block::ENCHANTING_TABLE) || far(pos)
-            }
-            // An anvil can break in use, or fall away.
-            Container::Anvil(pos) => !self.world.get_block(pos).is_some_and(Block::in_anvil_tag) || far(pos),
-            Container::Grindstone(pos) => {
-                self.world.get_block(pos).is_none_or(|b| b.base() != Block::GRINDSTONE) || far(pos)
-            }
-            Container::Trading(id) => !session.can_trade_with(&self.mobs.entities, id),
-            Container::Smithing(pos) => self.world.get_block(pos) != Some(Block::SMITHING_TABLE) || far(pos),
-            Container::Stonecutter(pos)
-            | Container::Loom(pos)
-            | Container::Cartography(pos)
-            | Container::Beacon(pos) => self.workstation_gone(pos, far),
+        if !self.inventory_open {
+            return;
+        }
+        // Only the host lends its own Ender inventory to the world.
+        let screen = match self.body.container {
+            Container::Chest(pos) if self.world.lent_chest() == Some(pos) => Container::EnderChest(pos),
+            other => other,
+        };
+        let missing = match self.body.container {
+            Container::Chest(pos) => self.world.chest(pos).is_none(),
+            Container::Furnace(pos) => self.world.furnace(pos).is_none(),
+            Container::Brewing(pos) => self.world.brewing_stand(pos).is_none(),
             _ => false,
         };
-        if gone && self.inventory_open {
+        if missing || !screen.still_valid(&self.session, &self.world, &self.mobs.entities) {
             self.toggle_inventory();
         }
     }
@@ -135,6 +113,7 @@ impl Game {
             if self.session.vitals.is_dead() || self.session.sleeping.is_some() {
                 return;
             }
+            self.session.stop_riding(&mut self.mobs.entities);
             self.session.player.pos = pos;
             self.session.player.vel = DVec3::ZERO;
             self.session.vitals.reset_fall();

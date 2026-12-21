@@ -224,7 +224,6 @@ impl Game {
         // scheduled functions, entities, block entities and time) waits
         // while the game is frozen (`isEntityFrozen`, `runsNormally`).
         if !runs {
-            self.refresh_trade_customers();
             self.tick_particles();
             return;
         }

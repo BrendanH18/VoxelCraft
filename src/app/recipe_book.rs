@@ -187,7 +187,7 @@ impl Game {
             Container::Inventory if self.session.mode.is_survival() => {
                 Some(BookMenu { book: BookType::Crafting, grid: Some(2) })
             }
-            Container::CraftingTable => Some(BookMenu { book: BookType::Crafting, grid: Some(3) }),
+            Container::CraftingTable(_) => Some(BookMenu { book: BookType::Crafting, grid: Some(3) }),
             Container::Furnace(p) => {
                 let kind = self.world.furnace(p).map(|f| f.kind).unwrap_or_default();
                 Some(BookMenu { book: BookType::of_furnace(kind), grid: None })

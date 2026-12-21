@@ -228,13 +228,9 @@ impl Entities {
     /// Whether a mob can use a portal (`canUsePortal(false)`).
     fn mob_uses_portals(&self, i: usize) -> bool {
         let m = &self.mobs[i];
-        let ridden = m
-            .mount
-            .as_ref()
-            .is_some_and(|s| s.rider.is_some() || s.passenger.is_some() || s.seats.iter().any(Option::is_some));
         m.alive()
             && m.riding.is_none()
-            && !ridden
+            && m.player_riders().next().is_none()
             && !m.animal.as_ref().is_some_and(|a| a.perched.is_some())
             && !m.villager.as_ref().is_some_and(|v| v.sleeping)
             && !matches!(m.kind, MobKind::Wither)
@@ -254,8 +250,9 @@ impl Entities {
         mut open: impl FnMut(IVec3) -> bool,
     ) -> (Vec<Departure>, Vec<Refused>) {
         let mut roots: Vec<(Root, PortalKind, IVec3)> = Vec::new();
+        let ancestors = self.ridden_ancestors();
         for i in 0..self.mobs.len() {
-            let allowed = self.mob_uses_portals(i);
+            let allowed = self.mob_uses_portals(i) && !ancestors.contains(&(MOB_VEHICLE | self.mobs[i].uid));
             let m = &mut self.mobs[i];
             let aabb = m.aabb();
             if let Some((kind, cell)) = step(world, aabb, allowed, &mut m.portal_cooldown, &mut open) {
@@ -263,7 +260,7 @@ impl Entities {
             }
         }
         for (i, c) in self.minecarts.iter_mut().enumerate() {
-            let allowed = c.rider.is_none() && c.second_rider.is_none() && c.kind.cushion().is_none();
+            let allowed = !c.occupied() && !ancestors.contains(&c.id) && c.kind.cushion().is_none();
             if let Some((kind, cell)) = step(world, c.aabb(), allowed, &mut c.portal_cooldown, &mut open) {
                 roots.push((Root::Cart(i), kind, cell));
             }
@@ -741,10 +738,13 @@ impl Entities {
                 v.id = self.next_villager_id;
                 self.next_villager_id = self.next_villager_id.saturating_add(1);
             }
-            if !keep_riders && let Some(s) = &mut m.mount {
-                s.rider = None;
-                s.passenger = None;
-                s.seats.iter_mut().for_each(|seat| *seat = None);
+            if !keep_riders {
+                m.player_passenger = None;
+                if let Some(s) = &mut m.mount {
+                    s.rider = None;
+                    s.passenger = None;
+                    s.seats.fill(None);
+                }
             }
         }
         for m in &mut scratch.mobs {
@@ -754,7 +754,7 @@ impl Entities {
                 None => {
                     m.vel = vel.unwrap_or_else(|| turned(m.vel));
                     m.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
-                    if m.mount.is_some() && vehicle.is_none() {
+                    if (m.mount.is_some() || m.player_passenger.is_some()) && vehicle.is_none() {
                         vehicle = Some(MOB_VEHICLE | m.uid);
                     }
                 }
@@ -898,14 +898,15 @@ impl Entities {
         if id & MOB_VEHICLE != 0 { self.mount(id).map(|m| m.vel) } else { self.cart(id).map(|c| c.vel) }
     }
 
-    /// A player is aboard vehicle `id` (only the host's vehicle travels with
-    /// its rider; another player's stays).
+    /// Include players on a passenger of this vehicle, e.g. a mob someone
+    /// attached with `/ride`. Only the host's vehicle travels with them.
     pub fn vehicle_has_other_riders(&self, id: u32, host: PlayerId) -> bool {
+        if self.ridden_ancestors().contains(&id) {
+            return true;
+        }
         let other = |p: Option<PlayerId>| p.is_some_and(|p| p != host);
         if id & MOB_VEHICLE != 0 {
-            self.mount(id)
-                .and_then(|m| m.mount.as_ref())
-                .is_some_and(|s| other(s.rider) || other(s.passenger) || s.seats.iter().any(|&p| other(p)))
+            self.mount(id).is_some_and(|m| m.player_riders().any(|p| p != host))
         } else {
             self.cart(id).is_some_and(|c| other(c.rider) || other(c.second_rider))
         }
@@ -1211,6 +1212,29 @@ mod tests {
         w.set_simulation_players_with_host(Some(DVec3::new(4.5, 65.0, 4.5)), [], [false]);
         cd = 0;
         assert_eq!(step(&w, b, true, &mut cd, &mut |_| true), Some((PortalKind::Nether, portal)));
+    }
+
+    #[test]
+    fn a_ride_attachment_cannot_portal_away_under_its_player() {
+        let mut w = world();
+        w.set_block(IVec3::new(4, 65, 4), Block::NETHER_PORTAL);
+        let mut e = Entities::new(1);
+        e.spawn(MobKind::Cow, DVec3::new(4.5, 65.0, 4.5));
+        e.ensure_mob_ids();
+        e.mobs[0].player_passenger = Some(PlayerId::HOST);
+        let vehicle = e.mount_for_player(PlayerId::HOST).unwrap();
+        assert!(e.portal_departures(&w, true, |_| true).0.is_empty());
+        // A host travelling with the vehicle receives its new level ID.
+        let v = e.take_vehicle(vehicle).unwrap();
+        let mut to = Entities::new(2);
+        let pos = DVec3::new(42.5, 70.0, 10.5);
+        let id = to.arrive(&v.batch, pos, None, 0.0, true).unwrap();
+        assert_eq!(to.mount_for_player(PlayerId::HOST), Some(id));
+        // An independent arrival cannot create a player in the destination.
+        let mut alone = Entities::new(3);
+        alone.arrive(&v.batch, pos, None, 0.0, false);
+        assert_eq!(alone.mobs.len(), 1);
+        assert_eq!(alone.mount_for_player(PlayerId::HOST), None);
     }
 
     #[test]

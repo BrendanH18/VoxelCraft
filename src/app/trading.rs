@@ -83,11 +83,14 @@ impl Screen<'_> {
     }
 
     pub(super) fn select_trade(&mut self, index: usize) {
-        if let Container::Trading(id) = *self.container {
+        if let Container::Trading(id) = *self.container
+            && self.container.still_valid(self.session, self.world, self.entities)
+        {
             self.session.select_trade(self.world, self.entities, id, index);
         }
     }
 
+    /// A click on a payment slot, the result or an offer button.
     pub(super) fn merchant_click(&mut self, slot: SlotRef, right: bool) {
         let Container::Trading(id) = *self.container else { return };
         match slot {

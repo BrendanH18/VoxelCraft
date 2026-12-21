@@ -11,6 +11,7 @@ mod allay;
 pub mod combat;
 pub mod consumption;
 mod copper_golem;
+mod departure;
 pub mod events;
 pub mod hands;
 pub mod interact;
@@ -567,13 +568,16 @@ impl PlayerSession {
     /// (an adapter's crafting grid) drop where it died, except Curse of
     /// Vanishing items, with `min(7 × level, 100)` experience. Kept,
     /// `extra` goes back into the inventory as Java's closing grid does.
-    /// Leaving a vehicle is the adapter's job.
     pub fn die(&mut self, entities: &mut Entities, keep_inventory: bool, extra: Vec<Stack>) {
+        self.end_level_actions(entities);
+        self.release_customer(entities);
+        // A fatal hit can be observed both by the damage handler and at
+        // the end of the same tick. Only the first runs the death effects.
+        if self.death_counted {
+            return;
+        }
         self.count_death(entities);
-        self.cancel_consumption();
-        self.cancel_mining();
-        self.sleeping = None;
-        self.sleep_spot = None;
+        self.record_death_in(entities.dimension);
         let pos = self.player.pos;
         // `tellNeutralMobsThatIDied`, gated on `forgive_dead_players`.
         entities.player_died(self.id, pos);
@@ -582,12 +586,8 @@ impl PlayerSession {
         entities.player_death_effects(&self.vitals.effects, pos);
         self.vitals.infested_hits = 0;
         if keep_inventory || self.mode == GameMode::Spectator {
-            for stack in extra {
-                let left = self.inventory.add_stack(stack);
-                if left > 0 {
-                    entities.scatter(Stack { count: left, ..stack }, pos);
-                }
-            }
+            self.inventory.return_stacks(extra);
+            self.drop_overflow(entities);
             return;
         }
         let stacks = self.inventory.take_all().into_iter().chain(self.work.iter_mut().filter_map(Option::take));
@@ -740,6 +740,7 @@ impl PlayerSession {
         self.vitals.respawn();
         self.sync_attributes();
         self.death_counted = false;
+        self.death_recorded = false;
         if keep_inventory || self.mode == GameMode::Spectator {
             self.vitals.xp = xp;
         } else {

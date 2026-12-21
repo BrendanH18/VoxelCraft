@@ -459,31 +459,6 @@ impl Game {
         }
     }
 
-    /// Match customers to open menus even when the mob simulation is
-    /// frozen. Closing the menu and disconnecting both release a merchant.
-    pub(super) fn refresh_trade_customers(&mut self) {
-        // v1.0 gap Track 2d: each merchant's customer (`tradingPlayer`): the
-        // host, a controller player or a LAN player with its screen open.
-        let mut customers: Vec<(u64, crate::entity::PlayerId)> = Vec::new();
-        let attended = self.host_here();
-        if attended
-            && self.inventory_open
-            && let super::Container::Trading(id) = self.body.container
-        {
-            customers.push((id, crate::entity::PlayerId::HOST));
-        }
-        let agent = |name: &str| self.agents.players.get(name).map(|b| b.agent.session.id);
-        // v1.10 Track 1: the guests in this level, wherever the host is.
-        customers.extend(self.pads.trading_seats().filter_map(|(id, name)| Some((id, agent(name)?))));
-        customers.extend(self.lan_trading().filter_map(|(id, name)| Some((id, agent(name)?))));
-        for m in &mut self.mobs.entities.mobs {
-            if let Some(v) = &mut m.villager {
-                v.set_customer(customers.iter().find(|c| c.0 == v.id).map(|c| c.1));
-                v.trading = v.customer.is_some() || (attended && self.pads.trading(v.id));
-            }
-        }
-    }
-
     pub(super) fn update_mobs(&mut self, dt: f64) {
         // Entities leave the level with their chunk and return when it loads.
         self.mobs.entities.sync_chunk_entities(&mut self.world);
@@ -526,7 +501,8 @@ impl Game {
         self.mobs.entities.player_beds.clear();
         // v1.12 Track 1: not a host in another level's bed.
         self.mobs.entities.player_beds.extend(self.session.sleeping_bed().filter(|_| self.host_here()));
-        self.refresh_trade_customers();
+        // Trading screens claim a customer as they open. Rebuilding owners
+        // from UI state here could undo a raid's or bell's cancellation.
         let attended = self.host_here();
         // Java keeps the hook while a rod is in either hand.
         let off_rod = self.session.inventory.offhand.is_some_and(|s| s.item == crate::item::Item::FISHING_ROD);

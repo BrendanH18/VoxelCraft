@@ -156,9 +156,15 @@ impl Game {
     /// a traveller at its trip's destination.
     pub(super) fn bring_home(&mut self, name: &str) {
         match self.place_of(name) {
+            Some(Place::Here) => {
+                if let Some(bot) = self.agents.players.get_mut(name) {
+                    bot.agent.disconnect(&mut self.mobs.entities);
+                }
+            }
             Some(Place::Level(i)) => {
                 let d = self.levels[i].dimension;
                 if let Some(mut bot) = self.levels[i].players.remove(name) {
+                    bot.agent.disconnect(&mut self.levels[i].entities);
                     bot.dimension = Some(d);
                     self.agents.players.insert(name.to_owned(), bot);
                 }
@@ -192,7 +198,7 @@ impl Game {
         }
         let i = self.open_level(d);
         if let Some(mut bot) = self.agents.players.remove(name) {
-            super::dimension::restore_vehicle(&mut bot.agent.session, &self.levels[i].entities);
+            bot.agent.session.player.vehicle = self.levels[i].entities.resume_vehicle(bot.id);
             self.levels[i].players.insert(name.to_owned(), bot);
         }
         self.refresh_away_ids();
@@ -236,14 +242,8 @@ impl Game {
     /// Takes player `name` out of the level swapped in, on a trip to `to`.
     pub(super) fn depart_player(&mut self, name: &str, to: Dimension, route: TripRoute) {
         let Some(mut bot) = self.agents.players.remove(name) else { return };
-        // `ServerPlayer.teleport` to another level leaves its vehicle.
-        if bot.agent.session.player.vehicle.take().is_some() {
-            self.mobs.entities.dismount(&self.world, bot.id);
-        }
-        bot.agent.session.sleeping = None;
-        bot.agent.session.cancel_mining();
-        bot.agent.session.cancel_consumption();
-        bot.agent.hold(Default::default(), false, false);
+        bot.agent.leave_level(&mut self.mobs.entities);
+        self.lan.forget_menu(name);
         bot.agent.session.vitals.reset_fall();
         bot.dimension = Some(to);
         // Saved where it is going while it waits.
@@ -517,6 +517,7 @@ impl Game {
             return false;
         };
         if let Some(bot) = self.agents.players.get_mut(name) {
+            bot.agent.session.stop_riding(&mut self.mobs.entities);
             bot.agent.session.player.pos = at;
             bot.agent.previous_pos = at;
             bot.agent.session.vitals.reset_fall();

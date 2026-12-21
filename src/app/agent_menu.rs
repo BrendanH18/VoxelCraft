@@ -27,13 +27,12 @@ impl Game {
     pub(super) fn agent_menu_click(&mut self, bot: &mut Bot, action: MenuAction) -> Result<(), String> {
         let target = bot.agent.menu_target(&mut self.world, &mut self.mobs.entities)?;
         let mut container = container_of(target);
-        let mut craft = crate::crafting::Grid::new(2);
         let creative = bot.agent.session.mode.is_creative();
         let held = bot.agent.session.inventory.cursor.is_some();
         let mut screen = super::screen::Screen {
             session: &mut bot.agent.session,
             container: &mut container,
-            craft: &mut craft,
+            craft: &mut bot.agent.grid,
             world: &mut self.world,
             entities: &mut self.mobs.entities,
             audio: &mut self.audio,

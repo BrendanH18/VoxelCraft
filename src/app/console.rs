@@ -572,6 +572,7 @@ impl Game {
             Command::DefaultGameMode(mode) => return Ok(self.default_game_mode_command(mode)),
             Command::Teleport(pos, turn) => {
                 voxelcraft::agent::command::teleport(&mut self.session.player, pos, turn)?;
+                self.session.stop_riding(&mut self.mobs.entities);
                 self.session.player.vel = glam::DVec3::ZERO;
                 self.session.vitals.reset_fall();
                 self.previous_eye = self.session.player.eye();

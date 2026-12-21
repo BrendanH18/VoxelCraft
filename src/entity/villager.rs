@@ -1182,6 +1182,9 @@ impl Entities {
             return Err("villager cannot trade now");
         }
         let v = m.villager.as_mut().unwrap();
+        if v.customer.is_some_and(|customer| customer != owner) {
+            return Err("villager is trading with another player");
+        }
         let level = v.level;
         let traded = v.trade_for(index, inv, owner);
         // R16c: this path puts the offer's payment in and takes the result
