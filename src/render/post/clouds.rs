@@ -77,6 +77,22 @@ fn place(camera: glam::DVec3, c: &super::super::clouds::CloudParams) -> [f32; 2]
     [view.cell.0 as f32 * clouds::CELL + view.in_cell.0, view.cell.1 as f32 * clouds::CELL + view.in_cell.1]
 }
 
+/// How far a top may billow over Java's layer in clear weather, and Fast's
+/// sheet: `BILLOW` and `SHEET` in volumetric_clouds.wgsl.
+const BILLOW: f32 = 6.0;
+const SHEET: f32 = 1.6;
+
+/// The volumes' bottom and top relative to the eye while they draw, for an
+/// Enhanced view (`base` is the layer's bottom): Fast's sheet, or the
+/// tallest Fancy billow in this rain, as `deck_height` in the shader. The
+/// translucent world is ordered round them (`blend::zone`) as round the
+/// box clouds, which are lower.
+pub(in super::super) fn volume_layer(p: &FrameParams, base: f32) -> Option<[f32; 2]> {
+    let c = p.clouds.filter(|_| active(p))?;
+    let height = if c.mode == Mode::Fancy { clouds::THICKNESS + BILLOW * (1.0 + 0.5 * p.rain) } else { SHEET };
+    Some([base, base + height])
+}
+
 /// Fills this track's two `Globals::extra` slots and `levels.y`, for an
 /// Enhanced view (`post::inputs`). `levels.y` stays 0 unless the clouds
 /// draw.
@@ -524,6 +540,9 @@ mod tests {
         let wrap = clouds::SIZE as f32 * clouds::CELL;
         assert!(WGSL.contains(&format!("const WRAP: f32 = {wrap:.1};")));
         assert!(WGSL.contains(&format!("const THICKNESS: f32 = {:.1};", clouds::THICKNESS)));
+        assert!(WGSL.contains(&format!("const BILLOW: f32 = {BILLOW:.1};")));
+        assert!(WGSL.contains(&format!("const SHEET: f32 = {SHEET:.1};")));
+        assert!(WGSL.contains("THICKNESS + BILLOW * (1.0 + 0.5 * storm())") && WGSL.contains("g.params.w"));
         assert!(WGSL.contains(&format!("const NOISE: f32 = {:.1};", NOISE as f32)));
         // The front's byte spans 13 doublings of distance.
         assert!(WGSL.contains(&format!("const FRONT_SCALE: f32 = {:.6};", 255.0f32 / 13.0)));

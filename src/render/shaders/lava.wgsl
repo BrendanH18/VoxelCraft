@@ -86,8 +86,10 @@ fn lava_place(in: VsOut, data: u32) -> vec2<f32> {
 fn lava_surface(in: VsOut, lit: vec3<f32>, glow: vec3<f32>) -> vec3<f32> {
     let data = fluid_data(in);
     let plate = lava_plates(lava_place(in, data));
-    // A fall is churned, so less of it cools.
-    let share = select(1.0, 0.55, (data & FLUID_FALL) != 0u);
+    // A fall is churned, so less of it cools. On a top the same bit says a
+    // fall lands beside it, which leaves the top as it is.
+    let fall = abs(in.normal.y) < 0.5 && (data & FLUID_FALL) != 0u;
+    let share = select(1.0, 0.55, fall);
     let crust = lava_crust(plate.key) * share;
     let lum = dot(lit, vec3<f32>(0.2126, 0.7152, 0.0722));
     let bloom = select(0.0, shining(), g.stages.y > 0.5);

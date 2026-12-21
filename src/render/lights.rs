@@ -367,6 +367,10 @@ impl Renderer {
         if lights {
             view.follow(&p.look.lights.sources, dt);
             view.write(p.camera, &mut globals.lights);
+        } else {
+            // The fog alone keeps `last` fresh, so the lights forget what
+            // they showed, and fade in afresh when they come back on.
+            view.shown = [None; MAX];
         }
         if fog {
             let inputs = &mut globals.extra_slots(EXTRA_LIGHT)[0];
@@ -407,7 +411,7 @@ mod tests {
         let [[.., reach], [.., level]] = pack(&torch, 1.0, DVec3::ZERO).unwrap();
         for d in [0.0f32, 3.0, 8.0, 12.0] {
             let old = ((14.0 * 0.95 - 1.1 * d) / 15.0).max(0.0);
-            assert!((level * (1.0 - d / reach)).max(0.0) - old < 1e-5, "{d}");
+            assert!(((level * (1.0 - d / reach)).max(0.0) - old).abs() < 1e-5, "{d}");
         }
         let flash = Source { gain: 3.0, ..torch };
         assert!((flash.reach() - 2.0 * torch.reach()).abs() < 1e-4);

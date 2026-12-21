@@ -40,14 +40,18 @@ fn fs_measure(in: Full) -> @location(0) vec4<f32> {
     return vec4<f32>(sum / f32(READS * READS), 0.0, 0.0, 1.0);
 }
 
+// The most stops the renderer allows now (0 in Darkness or Blindness).
+fn exposure_cap() -> f32 {
+    return log2(max(g.extra[EXTRA_CAMERA].x, 1.0));
+}
+
 // The stops to add for a view whose log2 brightness averages `measured`.
 fn exposure_target(measured: f32) -> f32 {
     // The Brightness option lifts dark views; they keep that lift.
     let reference = REFERENCE + log2((1.0 + 0.8 * clamp(g.effects.y, 0.0, 1.0)) / 1.4);
     let stops = reference - measured;
     let past = sign(stops) * max(abs(stops) - DEAD, 0.0);
-    let cap = log2(max(g.extra[EXTRA_CAMERA].x, 1.0));
-    return clamp(past * select(DIM, LIFT, past > 0.0), FLOOR, cap);
+    return clamp(past * select(DIM, LIFT, past > 0.0), FLOOR, exposure_cap());
 }
 
 // The eye's block and dimension, and 1.
@@ -85,7 +89,8 @@ fn fs_adapt(in: Full) -> @location(0) vec4<f32> {
     let was = last.x + then.w;
     var dt = seconds_since(last.yzw);
     if moved_far(then) { dt = -1.0; }
-    let now = mix(was, wanted, ease(dt, select(INTO_LIGHT, INTO_DARK, wanted > was)));
+    // A cap that falls (Darkness starting) applies at once, not eased.
+    let now = min(mix(was, wanted, ease(dt, select(INTO_LIGHT, INTO_DARK, wanted > was))), exposure_cap());
     let parts = split_fine(now);
     if in.position.x > 1.0 {
         return vec4<f32>(place().xyz, parts.y);

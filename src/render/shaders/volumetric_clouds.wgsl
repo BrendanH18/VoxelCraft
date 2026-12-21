@@ -209,10 +209,12 @@ fn unpack_cloud(raw: vec4<u32>) -> Cloud {
 
 // How much of a surface at camera-relative `rel` has given way to the sky
 // behind it: the render distance's fog, which takes terrain toward that
-// sky (`detailed_fog` in fog.wgsl). The clouds behind show through by the
-// same share, so a hill fading at the edge fades into the deck rather than
-// standing pale in front of it.
+// sky (`detailed_fog` in fog.wgsl) with Improved Fog on. The clouds behind
+// show through by the same share, so a hill fading at the edge fades into
+// the deck rather than standing pale in front of it. With Improved Fog off
+// the fog takes terrain to the horizon's colour, so no cloud shows through.
 fn sky_share(rel: vec3<f32>) -> f32 {
+    if g.fog_srgb.w <= 0.5 { return 0.0; }
     return distance_fog(fog_distances(rel)) * g.stages.w;
 }
 

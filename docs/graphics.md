@@ -480,7 +480,10 @@ or by its hue alone with Bloom off. The Nether's air is a little hot
 beyond a few blocks. The air there bends the view by up to 2 pixels of a
 1080-pixel view along three sines rising through the world at about a block
 a second, fading out between 32 and 96 blocks. A pixel is never bent onto
-something nearer than the heat, so edges in front stay sharp, and the hands
+something nearer than the heat, and something nearer than the heat is never
+bent, so edges in front stay sharp; the quarter-size mask keeps how far the
+heat is weighed by how hot, so its blurred edges still find that distance.
+The hands
 and the interface are drawn after. Where nothing is hot the pass copies the
 image exactly. In lava or powder snow the stage draws nothing.
 
@@ -546,11 +549,15 @@ before.
   neighbour by how far its ray reached against this one's.
   `fs_composite` draws inside the translucent pass where the box clouds
   would (`CloudPass::draw`), so glass, water and rain on either side of the
-  deck stay in order. It takes the four nearest results, weighed the same
+  deck stay in order. They are ordered round the volume's own height
+  (`volume_layer`: Fast's 1.6-block sheet, or the tallest Fancy billow in
+  this rain), which reaches higher than the box clouds' layer. It takes the four nearest results, weighed the same
   way, and drops any whose cloud starts behind the pixel's surface, all but
   the share the render distance's fog has given up to the sky
-  (`sky_share`). That fog takes terrain toward the sky behind it, so a far
-  hill fades into the deck and doesn't stand pale in front of a storm. The
+  (`sky_share`). With Improved Fog on, that fog takes terrain toward the
+  sky behind it, so a far hill fades into the deck and doesn't stand pale
+  in front of a storm; with it off the fog takes terrain to the horizon's
+  colour and no cloud shows through. The
   march goes on past such a surface to find the clouds behind it.
 
 | | Medium | High |
@@ -629,10 +636,13 @@ the Nether and 1.25 in the End, and not at all under Darkness or Blindness,
 so night and those effects stay dark. A brighter one dims by 35% of the
 stops past it, at most 0.2 stops, which takes the glare off snow at noon. A
 higher Brightness raises the brightness it aims for, so the option still
-lifts the dark, and Night Vision brightens what it measures. The state keeps
-the eye's block (modulo 1021) and dimension, and starts afresh after a jump
-of more than 24 blocks or a change of dimension. With a held animation clock
-(`--animation-time`) it eases a fifth of the way each frame.
+lifts the dark, and Night Vision brightens what it measures. When the cap
+falls, as Darkness or Blindness begins, the exposure drops to it at once
+rather than easing. The state keeps the eye's column (x and z modulo 1021)
+and dimension, and starts afresh after a jump of more than 24 blocks across
+or a change of dimension; a jump straight up or down eases as walking into a
+cave does. With a held animation clock (`--animation-time`) it eases a fifth
+of the way each frame.
 
 **Depth of field** (`depthOfField`, off by default; `post/focus.rs`) blurs
 what is nearer or farther than the crosshair. It runs before the hands, so
@@ -640,7 +650,8 @@ they and the interface stay sharp. A 1 × 1 pass reads the opaque depth at
 the middle and four points round it and eases the focus over 0.2 seconds;
 the sky is at infinity. The blur grows with the difference in dioptres from
 the focus past a small sharp band, up to 6.5 pixels at Medium and 11 at High
-on a 1080-line view, in proportion on others. A half-resolution pass gathers
+on a 1080-line view, in proportion on others, in the full view's pixels at
+any Render Scale. A half-resolution pass gathers
 24 reads on a golden-angle spiral at Medium, or 56 in a hexagon at High,
 where bright reads weigh more, like a lens's bokeh. A read farther than the
 pixel counts with at most twice the pixel's own blur, so a sharp thing in
@@ -859,6 +870,10 @@ Known limits:
 
 - The 32-block cells blur a biome's edge over a cell's width, and a patch
   of biome smaller than about half a cell takes its neighbours' weather.
+- The 5 × 5 grid reaches 48 to 80 blocks from the eye each way, by where
+  the eye stands in its cell. Past that the outer cells stand for
+  everything farther, so a biome edge that far off can move by a cell when
+  the eye crosses a cell's edge.
 - How wet and how white are one amount for the whole view, eased over
   time, not per place.
 - Lamp highlights on terrain take one direction a quad, so a lamp in the

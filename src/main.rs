@@ -1114,7 +1114,10 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--wait" => args.wait = value("--wait")?.parse().map_err(|_| "bad --wait")?,
             "--still-mobs" => args.still_mobs = true,
-            "--turn" => args.turn = Some(value("--turn")?.parse().map_err(|_| "bad --turn")?),
+            "--turn" => {
+                let rate = value("--turn")?.parse::<f32>().ok().filter(|r| r.is_finite());
+                args.turn = Some(rate.ok_or("bad --turn")?);
+            }
             "--spawn-effect" => {
                 let last = args.spawn.len().checked_sub(1).ok_or("--spawn-effect follows a --spawn")?;
                 let active = voxelcraft::simulation::effects::Active::parse_option(&value("--spawn-effect")?)?;

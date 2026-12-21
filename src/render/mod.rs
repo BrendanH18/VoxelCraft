@@ -2265,7 +2265,9 @@ impl Renderer {
         encoder.work.shadow_only = self.entities.shadow_only;
         encoder.work.models = p.block_models.len();
         self.prepare_portrait(&mut encoder, p.portrait.as_ref(), frame.views, &globals, &mut stats);
-        let deck = self.clouds.layer(cloud_offset[1]);
+        // Volumetric clouds stand taller than the box clouds they replace.
+        let volume = effects.then(|| post::clouds::volume_layer(p, cloud_offset[1])).flatten();
+        let deck = volume.or_else(|| self.clouds.layer(cloud_offset[1]));
         self.prepare_blends(&mut encoder.commands, &mut stats, &camera, deck, frame.views);
         let order = &self.blends[frame.views];
         self.particles.upload(&self.queue, &camera, &order.particles);

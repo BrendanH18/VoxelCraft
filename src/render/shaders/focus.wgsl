@@ -15,6 +15,9 @@
 //   for, or as reaches it from in front.
 //
 // Blur is measured in pixels of a 1080-line view and scales with the view.
+// Focus runs after temporal smoothing has brought the image to the view's
+// full size, so its pixels are full-size ones (`lines` is the full height),
+// while depth is read at the drawn size (`g.screen.zw`).
 
 // For each level: blur per diopter away from the focus, the most blur, and
 // how many diopters either side of the focus stay sharp. Medium keeps
@@ -42,13 +45,13 @@ fn diopters_at(uv: vec2<f32>) -> f32 {
     return 1.0 / max(distance(position_at(uv, depth), eye_at()), 0.05);
 }
 
-// Blur in pixels of this view for something at `diopters` with the focus at
-// `focus`: positive behind the focus, negative in front.
-fn blur_of(diopters: f32, focus: f32) -> f32 {
+// Blur in pixels of a view `lines` high for something at `diopters` with the
+// focus at `focus`: positive behind the focus, negative in front.
+fn blur_of(diopters: f32, focus: f32, lines: f32) -> f32 {
     let a = aperture();
     let off = focus - diopters;
     let past = sign(off) * max(abs(off) - a.z, 0.0);
-    return clamp(past * a.x, -a.y, a.y) * g.screen.w / 1080.0;
+    return clamp(past * a.x, -a.y, a.y) * lines / 1080.0;
 }
 
 @fragment
@@ -79,11 +82,13 @@ fn fs_gather(in: Full) -> @location(0) vec4<f32> {
     let focus = focus_now();
     let high = g.camera.z > 1.5;
     let reads = select(READS_MEDIUM, READS_HIGH, high);
-    // In half-size pixels, which are two of the view's.
-    let most = aperture().y * g.screen.w / 1080.0 * 0.5;
-    let texel = 2.0 / g.screen.zw;
+    // In half-size pixels, which are two of the view's. `image` is the
+    // full-size view.
+    let full = vec2<f32>(textureDimensions(image));
+    let most = aperture().y * full.y / 1080.0 * 0.5;
+    let texel = 2.0 / full;
     let here = diopters_at(in.uv);
-    let size = abs(blur_of(here, focus)) * 0.5;
+    let size = abs(blur_of(here, focus, full.y)) * 0.5;
     var color = textureSampleLevel(image, mirror_read, in.uv, 0.0).rgb;
     var total = 1.0;
     var spread = 0.0;
@@ -96,7 +101,7 @@ fn fs_gather(in: Full) -> @location(0) vec4<f32> {
         }
         let at = in.uv + o * texel;
         let there = diopters_at(at);
-        var reach = abs(blur_of(there, focus)) * 0.5;
+        var reach = abs(blur_of(there, focus, full.y)) * 0.5;
         if there < here {
             reach = min(reach, 2.0 * size);
         }
@@ -118,7 +123,9 @@ fn fs_gather(in: Full) -> @location(0) vec4<f32> {
 @fragment
 fn fs_merge(in: Full) -> @location(0) vec4<f32> {
     let blur = textureSampleLevel(image, mirror_read, in.uv, 0.0);
-    let own = abs(blur_of(diopters_at(in.uv), focus_now()));
+    // `image` is the half-size gather here.
+    let lines = 2.0 * f32(textureDimensions(image).y);
+    let own = abs(blur_of(diopters_at(in.uv), focus_now(), lines));
     // Spread is in half-size pixels.
     let amount = max(smoothstep(0.4, 1.4, own), smoothstep(0.3, 0.8, blur.a));
     return vec4<f32>(blur.rgb, amount);

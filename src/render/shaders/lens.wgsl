@@ -83,6 +83,11 @@ fn lens_flare(uv: vec2<f32>, share: f32) -> vec3<f32> {
         return vec3<f32>(0.0);
     }
     let at = screen_of(s.dir);
+    // Behind the camera the projection folds back over the view, so a turn
+    // away ends the flare there while the share seen still eases out.
+    if at.z <= 0.0 {
+        return vec3<f32>(0.0);
+    }
     let scale = vec2<f32>(aspect(), 1.0);
     let light = (at.xy - 0.5) * scale;
     let p = (uv - 0.5) * scale;

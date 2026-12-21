@@ -241,6 +241,46 @@ Review then found two more, both fixed:
   the host's rain level from each snapshot. Checked by reading the code
   and by the app tests; no LAN session was played.
 
+A second review fixed eleven more, each checked by reading the code
+against the shader or test it names:
+
+- Lava tops beside a fall kept less crust, as falls do: the bit that marks
+  a fall on a side marks a fall landing beside a top. Only sides churn now.
+- The lens flare could show for a moment at the middle of the view after
+  a quick turn away from the sun, while the share seen eased out. It stops
+  when the sun is behind the camera.
+- With Dynamic Lights off and volumetric fog on, the lights kept what they
+  had shown, so a torch gone meanwhile came back in full and faded. They
+  now forget it and fade in afresh. A light test now fails on a reach that
+  is too short as well as too long.
+- When Darkness or Blindness began, eye adaptation eased down to its lower
+  cap, so the view stayed brightened for a moment. The cap now applies at
+  once.
+- At the edge of hot air, the quarter-size mask's filtered distance could
+  bend a wall in front of the heat. The mask keeps the distance weighed by
+  the heat, and a pixel in front of the heat isn't bent.
+- With Improved Fog off, clouds showed through the render distance's fog,
+  which then fades terrain to the horizon, not the sky. They don't now.
+- Glass was ordered round the box clouds' layer while the volumes, taller,
+  drew. It is ordered round the volumes now.
+- Depth of field's blend between sharp and blurred counted drawn pixels,
+  so below 100 % Render Scale it thinned. It counts the full view's.
+- `temporal-yard-classic` now raises every effect, as it says. It matches
+  plain Classic to 1 level, which is what two runs of plain Classic differ
+  by (2 levels with the old settings).
+- `--turn` refuses a rate that isn't a finite number.
+
+Before and after, on Boat: `lava-pool` changes on 3,206 pixels by more
+than 8 levels, along the tops by the fall and in the haze over the lava.
+`campfire-haze` changes on 6,647 and `fog-nether-lava` on 11,005, mostly
+smoke particles and the Nether air's shimmer. `camera-focus` at 100 %
+changes on 97, which is noise between runs, and at 50 % on 398, in the
+band between sharp and blurred. Two findings are left as they are: eye
+adaptation doesn't see a jump straight up or down, which eases as walking
+into a cave does (there is no room in the uniform for the height), and
+the weather grid's outer cells stand for everything past 48 to 80 blocks.
+[graphics.md](../graphics.md) says both.
+
 The camera was turned by 0.03 degrees in `river-bend` and `slatted-barn`.
 The picture changed as much with the default effects as with them off
 (mean 2.27 against 2.22 levels in `river-bend`, 0.79 against 0.81 in

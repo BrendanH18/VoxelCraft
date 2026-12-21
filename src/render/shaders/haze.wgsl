@@ -63,8 +63,10 @@ fn hot(c: vec3<f32>) -> f32 {
 }
 
 // Quarter size: what is hot at or below this place, as far as heat rises
-// over it (2.5 blocks, up to a sixth of the view), and how far off it is.
-// The Nether's air is a little hot everywhere.
+// over it (2.5 blocks, up to a sixth of the view), and how far off it is
+// times that heat, so a filtered read between a hot texel and a cold one
+// still finds the hot one's distance. The Nether's air is a little hot
+// everywhere.
 @fragment
 fn fs_mask(in: Full) -> @location(0) vec4<f32> {
     let cell = vec2<i32>(in.position.xy);
@@ -99,7 +101,7 @@ fn fs_mask(in: Full) -> @location(0) vec4<f32> {
             near = min(here.distance, 24.0);
         }
     }
-    return vec4<f32>(heat, near, 0.0, 1.0);
+    return vec4<f32>(heat, near * heat, 0.0, 1.0);
 }
 
 // The bend at a point in the hot air, in pixels of a 1080-pixel view: about
@@ -118,11 +120,15 @@ fn fs_heat(in: Full) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(in.position.xy);
     let here = textureLoad(image, pixel, 0);
     let mask = textureSampleLevel(second, mirror_read, in.uv, 0.0).xy;
-    let amount = mask.x * haze_bend() * (1.0 - smoothstep(32.0, 96.0, mask.y));
+    let near = mask.y / max(mask.x, 1e-4);
+    let amount = mask.x * haze_bend() * (1.0 - smoothstep(32.0, 96.0, near));
     if amount < 0.002 { return here; }
     let s = sight(pixel);
+    // Something in front of the heat isn't bent: the mask is a quarter
+    // size, so its edges spread past what is hot.
+    if s.distance < near - 1.5 { return here; }
     // The air the heat is in, just this side of what is hot.
-    let air = min(s.distance, max(mask.y - 0.5, 0.5));
+    let air = min(s.distance, max(near - 0.5, 0.5));
     let bend = shimmer(haze_world(eye_at() + s.dir * air), air) * amount * (2.0 / 1080.0);
     let uv = in.uv + vec2<f32>(bend.x * g.screen.w / g.screen.z, bend.y);
     // Nothing nearer than the heat is drawn bent into it.

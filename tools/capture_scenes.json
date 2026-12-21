@@ -16036,7 +16036,7 @@
     [10, 152, 15, 10, 152, 15, "lantern"],
     [15, 152, 15, 15, 152, 15, "lantern"]
    ],
-   "args": ["--graphics", "enhanced", "--graphics", "classic", "--graphics-effects", "temporalSmoothing=high,motionBlur=high", "--render-scale", "50"]
+   "args": ["--graphics", "enhanced", "--graphics", "classic", "--graphics-effects", "high", "--render-scale", "50"]
   },
   {
    "name": "temporal-rain",
