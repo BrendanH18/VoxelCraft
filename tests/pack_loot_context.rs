@@ -87,17 +87,12 @@ fn table(pools: &[String]) -> String {
 fn pack_tables_reference_the_built_in_tables() {
     let _held = lock();
     let dir = world_dir("pack-context", "refs");
-    pack(
-        &dir,
-        "refs",
-        &[(
-            "data/minecraft/loot_table/entities/zombie.json",
-            r#"{"type":"minecraft:entity","pools":[
+    let nested = r#"{"type":"minecraft:entity","pools":[
                 {"rolls":1,"entries":[{"type":"minecraft:loot_table","value":"minecraft:blocks/diamond_ore"}]},
                 {"rolls":1,"entries":[{"type":"minecraft:loot_table","value":{"pools":[{"rolls":1,
-                  "entries":[{"type":"minecraft:loot_table","value":"minecraft:entities/cow"}]}]}}]}]}"#,
-        )],
-    );
+                  "entries":[{"type":"minecraft:loot_table","value":"minecraft:entities/cow"}]}]}}]}]}"#;
+    let path = "data/minecraft/loot_table/entities/zombie.json";
+    pack(&dir, "refs", &[(path, nested)]);
     let zombie = || {
         let mut e = Entities::new(3);
         e.drop_loot_killed(MobKind::Zombie, DVec3::ZERO, 0, false);
@@ -109,8 +104,14 @@ fn pack_tables_reference_the_built_in_tables() {
     let got = zombie();
     assert!(got.contains(&Item::EMERALD) && !got.contains(&Item::DIAMOND), "{got:?}");
 
-    // Without it, the built-in `blocks/diamond_ore` with no tool: one
-    // diamond; and `entities/cow`'s beef.
+    // Removing the override reveals apply_bonus in the built-in diamond
+    // ore table. Its TOOL is unavailable in the declared ENTITY context,
+    // even in a nested table. Keep the previous working selection.
+    assert!(manager.reload_with(&["vanilla", "file/refs"]).is_err());
+    assert_eq!(zombie(), got);
+    // A generic table admits both tool and attacker. Rolling with no
+    // tool yields one diamond, and the nested cow still supplies beef.
+    pack(&dir, "refs", &[(path, &nested.replace("minecraft:entity\"", "minecraft:generic\""))]);
     manager.reload_with(&["vanilla", "file/refs"]).unwrap();
     let got = zombie();
     assert!(got.contains(&Item::DIAMOND), "{got:?}");
