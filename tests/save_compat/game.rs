@@ -44,7 +44,10 @@ fn open(dir: &Path, release: Release) -> Game {
         gilrs: None,
         loading: None,
     };
-    Game::start(shell, &args, dir, "world", None)
+    let storage = Storage::new(dir.join("world"));
+    let level = crate::app::read_level(&storage, false).unwrap();
+    let data = crate::app::startup::WorldData::open(&storage, level, None).unwrap();
+    Game::start(shell, &args, dir, "world", None, data)
 }
 
 fn check_progress(player: &PlayerSession, scores: bool, gained: u32) {
