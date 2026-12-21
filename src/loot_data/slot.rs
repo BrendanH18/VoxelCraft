@@ -10,6 +10,14 @@ use super::predicate::ItemPred;
 use super::{Registries, Who, field, full_id};
 use crate::inventory::Stack;
 
+mod component;
+pub use component::Component;
+
+/// Leave room for a full array of full container components. A group
+/// that names the previous group twice per level can otherwise exhaust
+/// memory despite using only a few short registry entries.
+const MAX_EXPANSION: usize = 256 * 256;
+
 /// Java's equipment slot numbers for both commands and loot contexts.
 pub(crate) fn equipment_slot(i: i32) -> Option<crate::entity::equipment::Slot> {
     use crate::entity::equipment::Slot;
@@ -126,9 +134,7 @@ pub enum SlotSource {
     Filtered(Box<SlotSource>, Box<ItemPred>),
     Limit(Box<SlotSource>, u32),
     Range(SlotHolder, String, Vec<i32>),
-    /// `contents`: slots inside a container item (bundle, shulker box),
-    /// which the game's stacks don't expose: none.
-    Contents(Box<SlotSource>),
+    Contents(Box<SlotSource>, Component),
     Empty,
 }
 
@@ -164,10 +170,13 @@ impl SlotSource {
             "filtered" => SlotSource::Filtered(inner()?, Box::new(ItemPred::parse(field(v, "item_filter")?)?)),
             "limit_slots" => SlotSource::Limit(
                 inner()?,
-                field(v, "limit")?.as_u64().filter(|&n| n > 0).ok_or("Value must be positive")? as u32,
+                field(v, "limit")?
+                    .as_u64()
+                    .filter(|&n| (1..=i32::MAX as u64).contains(&n))
+                    .ok_or("Expected a positive int")? as u32,
             ),
             "slot_range" => {
-                let holder = match v.get("source").and_then(Value::as_str) {
+                let holder = match v.get("source").map(|_| super::string(v, "source")).transpose()? {
                     None | Some("container") => SlotHolder::Container,
                     Some("block_entity") => SlotHolder::BlockEntity,
                     Some(_) => SlotHolder::Entity(Who::parse(&v["source"])?),
@@ -176,7 +185,7 @@ impl SlotSource {
                 let slots = range(name).ok_or_else(|| format!("Unknown slot '{name}'"))?;
                 SlotSource::Range(holder, name.to_string(), slots)
             }
-            "contents" => SlotSource::Contents(inner()?),
+            "contents" => SlotSource::Contents(inner()?, Component::parse(super::string(v, "component")?)?),
             "empty" => SlotSource::Empty,
             k => return Err(format!("Unknown slot source type: {k}")),
         })
@@ -186,7 +195,11 @@ impl SlotSource {
     /// limits apply as it is used. `exists` says whether a holder has a
     /// slot (`SlotProvider.getSlot` not null).
     pub fn provide(&self, registries: Option<&Registries>, exists: &dyn Fn(SlotHolder, i32) -> bool) -> Slots {
-        self.provide_at(registries, exists, 0)
+        let mut remaining = MAX_EXPANSION;
+        self.provide_at(registries, exists, 0, &mut remaining).unwrap_or_else(|| {
+            log::warn!("Slot source is too deeply nested or expands to too many slots");
+            Slots::Of(Vec::new())
+        })
     }
 
     fn provide_at(
@@ -194,37 +207,35 @@ impl SlotSource {
         registries: Option<&Registries>,
         exists: &dyn Fn(SlotHolder, i32) -> bool,
         depth: u32,
-    ) -> Slots {
-        if depth > 32 {
-            return Slots::Concat(Vec::new());
+        remaining: &mut usize,
+    ) -> Option<Slots> {
+        if depth > 64 {
+            return None;
         }
-        match self {
-            SlotSource::Reference(id) => registries
-                .and_then(|r| r.slot_sources.get(id))
-                .map_or(Slots::Concat(Vec::new()), |s| s.provide_at(registries, exists, depth + 1)),
-            SlotSource::Group(terms) => Slots::Concat(
-                terms
-                    .resolve(registries)
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|t| t.provide_at(registries, exists, depth + 1))
-                    .collect(),
-            ),
-            SlotSource::Filtered(inner, p) => {
-                Slots::Filtered(Box::new(inner.provide_at(registries, exists, depth + 1)), p.as_ref().clone())
+        *remaining = remaining.checked_sub(1)?;
+        let descend = |s: &Self, left: &mut usize| s.provide_at(registries, exists, depth + 1, left);
+        Some(match self {
+            SlotSource::Reference(id) => descend(registries?.slot_sources.get(id)?, remaining)?,
+            SlotSource::Group(terms) => {
+                let terms = terms.resolve(registries)?;
+                if terms.len() > *remaining {
+                    return None;
+                }
+                Slots::Concat(terms.iter().map(|t| descend(t, remaining)).collect::<Option<_>>()?)
             }
-            SlotSource::Limit(inner, n) => {
-                Slots::Limited(Box::new(inner.provide_at(registries, exists, depth + 1)), *n as i32)
-            }
+            SlotSource::Filtered(inner, p) => Slots::Filtered(Box::new(descend(inner, remaining)?), p.as_ref().clone()),
+            SlotSource::Limit(inner, n) => Slots::Limited(Box::new(descend(inner, remaining)?), *n as i32),
             SlotSource::Range(holder, _, slots) => {
+                *remaining = remaining.checked_sub(slots.len())?;
                 Slots::Of(slots.iter().filter(|&&i| exists(*holder, i)).map(|&i| (*holder, i)).collect())
             }
-            SlotSource::Contents(_) | SlotSource::Empty => Slots::Concat(Vec::new()),
-        }
+            SlotSource::Contents(inner, kind) => Slots::Contents(Box::new(descend(inner, remaining)?), *kind),
+            SlotSource::Empty => Slots::Of(Vec::new()),
+        })
     }
 }
 
-/// Reads and writes slots for a [`Slots`] collection (`SlotAccess`).
+/// A collection's access to the live slots of its holders.
 pub trait SlotAccess {
     fn get(&self, slot: SlotRef) -> Option<Stack>;
     /// Whether the slot took the stack (an armor slot refuses other items).
@@ -239,6 +250,37 @@ pub enum Slots {
     Concat(Vec<Slots>),
     Filtered(Box<Slots>, ItemPred),
     Limited(Box<Slots>, i32),
+    Contents(Box<Slots>, Component),
+}
+
+/// One write to the owning slot can represent several successful changes
+/// to its children. Report those only if the owner accepts the new stack.
+struct Change {
+    stack: Option<Stack>,
+    count: i32,
+}
+
+type Transform<'a, A> = dyn FnMut(&mut A, Option<Stack>) -> Option<Change> + 'a;
+
+enum Action<'a, A: ?Sized> {
+    Replace(&'a mut ItemProvider),
+    Modify(&'a mut Transform<'a, A>),
+}
+
+impl<A: ?Sized> Action<'_, A> {
+    fn ready(&self) -> bool {
+        match self {
+            Self::Replace(items) => items.has_next(),
+            Self::Modify(_) => true,
+        }
+    }
+
+    fn apply(&mut self, access: &mut A, old: Option<Stack>) -> Option<Change> {
+        match self {
+            Self::Replace(items) => Some(Change { stack: items.take_next(), count: 1 }),
+            Self::Modify(f) => f(access, old),
+        }
+    }
 }
 
 impl Slots {
@@ -248,53 +290,91 @@ impl Slots {
     }
 
     fn copies(&self, get: &dyn Fn(SlotRef) -> Option<Stack>) -> Vec<Option<Stack>> {
-        match self {
+        let mut remaining = MAX_EXPANSION;
+        self.copy_within(get, &mut remaining).unwrap_or_else(|| {
+            log::warn!("Slot contents exceed the copy limit");
+            Vec::new()
+        })
+    }
+
+    fn copy_within(&self, get: &dyn Fn(SlotRef) -> Option<Stack>, remaining: &mut usize) -> Option<Vec<Option<Stack>>> {
+        Some(match self {
             Slots::Of(list) => list.iter().copied().map(get).collect(),
-            Slots::Concat(terms) => terms.iter().flat_map(|t| t.copies(get)).collect(),
-            Slots::Filtered(inner, p) => inner.copies(get).into_iter().filter(|s| p.test(s.as_ref())).collect(),
-            Slots::Limited(inner, n) => inner.copies(get).into_iter().take(*n as usize).collect(),
-        }
+            Slots::Concat(terms) => {
+                let mut out = Vec::new();
+                for term in terms {
+                    out.extend(term.copy_within(get, remaining)?);
+                }
+                out
+            }
+            Slots::Filtered(inner, p) => {
+                let mut items = inner.copy_within(get, remaining)?;
+                items.retain(|s| p.test(s.as_ref()));
+                items
+            }
+            Slots::Limited(inner, n) => {
+                let mut items = inner.copy_within(get, remaining)?;
+                items.truncate(*n as usize);
+                items
+            }
+            Slots::Contents(inner, component) => {
+                let mut out = Vec::new();
+                for stack in inner.copy_within(get, remaining)?.into_iter().flatten() {
+                    let children = component.read(stack);
+                    *remaining = remaining.checked_sub(children.len())?;
+                    out.extend(children);
+                }
+                out
+            }
+        })
     }
 
     /// `replaceSlotItems`: how many slots took an item.
     pub fn replace(&self, access: &mut dyn SlotAccess, items: &mut ItemProvider, selector: &Selector) -> i32 {
+        self.edit(access, &mut Action::Replace(items), selector)
+    }
+
+    /// Apply a modifier to each selected slot, in order, including empty
+    /// slots. Later slots can observe earlier changes to the same holder.
+    pub fn modify<A: SlotAccess + ?Sized>(
+        &self,
+        access: &mut A,
+        mut f: impl FnMut(&mut A, Option<Stack>) -> Option<Stack>,
+        selector: &Selector,
+    ) -> i32 {
+        self.edit(access, &mut Action::Modify(&mut |a, stack| Some(Change { stack: f(a, stack), count: 1 })), selector)
+    }
+
+    fn edit<A: SlotAccess + ?Sized>(&self, access: &mut A, action: &mut Action<A>, selector: &Selector) -> i32 {
         match self {
             Slots::Of(list) => {
                 let mut done = 0;
                 for &slot in list {
-                    if !items.has_next() {
+                    if !action.ready() {
                         break;
                     }
-                    if selector.try_select(access.get(slot).as_ref()) && access.set(slot, items.take_next()) {
-                        done += 1;
+                    let old = access.get(slot);
+                    if selector.try_select(old.as_ref())
+                        && let Some(change) = action.apply(access, old)
+                        && access.set(slot, change.stack)
+                    {
+                        done += change.count;
                     }
                 }
                 done
             }
-            Slots::Concat(terms) => terms.iter().map(|t| t.replace(access, items, selector)).sum(),
-            Slots::Filtered(inner, p) => inner.replace(access, items, &selector.filter(p.clone())),
-            Slots::Limited(inner, n) => inner.replace(access, items, &selector.limit(*n)),
-        }
-    }
-
-    /// `modifySlots`: `f` for each selected slot, in order.
-    pub fn modify(
-        &self,
-        access: &mut dyn SlotAccess,
-        f: &mut dyn FnMut(&mut dyn SlotAccess, SlotRef),
-        selector: &Selector,
-    ) {
-        match self {
-            Slots::Of(list) => {
-                for &slot in list {
-                    if selector.try_select(access.get(slot).as_ref()) {
-                        f(access, slot);
-                    }
-                }
+            Slots::Concat(terms) => terms.iter().map(|t| t.edit(access, action, selector)).sum(),
+            Slots::Filtered(inner, p) => inner.edit(access, action, &selector.filter(p.clone())),
+            Slots::Limited(inner, n) => inner.edit(access, action, &selector.limit(*n)),
+            Slots::Contents(inner, component) => {
+                // The outside filters count children. The slot source
+                // inside the component selects the parents independently.
+                inner.edit(
+                    access,
+                    &mut Action::Modify(&mut |a, s| component.edit(s?, a, action, selector)),
+                    &Selector::tracking().0,
+                )
             }
-            Slots::Concat(terms) => terms.iter().for_each(|t| t.modify(access, f, selector)),
-            Slots::Filtered(inner, p) => inner.modify(access, f, &selector.filter(p.clone())),
-            Slots::Limited(inner, n) => inner.modify(access, f, &selector.limit(*n)),
         }
     }
 }
@@ -387,6 +467,16 @@ impl ItemProvider {
         self.using_fallback = false;
     }
 
+    /// Skip empty offers when appending to a bundle or loading a bolt.
+    /// An all-empty cycling source terminates after one pass.
+    fn next_non_empty(&mut self) -> Option<Stack> {
+        let len = self.items.len();
+        let end = if self.cycle { self.next + len } else { len };
+        let index = (self.next..end).find(|&i| self.items[i % len].is_some())?;
+        self.next = index;
+        self.items[index % len]
+    }
+
     pub fn take_next(&mut self) -> Option<Stack> {
         if self.fallback && (self.using_fallback || !self.inner_has_next()) {
             self.using_fallback = true;
@@ -436,6 +526,24 @@ mod tests {
         slots.replace(&mut access, &mut ItemProvider::cycle(vec![Some(diamond)]), &selector);
         let done = (0..9).filter(|&i| access.0[i] == Some(diamond)).collect();
         (done, taken.get())
+    }
+
+    #[test]
+    fn repeated_group_membership_cannot_create_an_unbounded_menu_or_a_partial_write() {
+        let mut registries = Registries::default();
+        registries.slot_sources.insert("demo:0".into(), SlotSource::parse(&range("hotbar.0")).unwrap());
+        for i in 1..31 {
+            let previous = format!("demo:{}", i - 1);
+            let repeated = SlotSource::parse(&json!([previous, previous])).unwrap();
+            registries.slot_sources.insert(format!("demo:{i}"), repeated);
+        }
+        let provider = |i: usize| SlotSource::Reference(format!("demo:{i}")).provide(Some(&registries), &|_, _| true);
+        let mut inventory = nine();
+        assert_eq!(provider(4).items(&inventory), vec![inventory.0[0]; 16]);
+        let old = inventory.0;
+        let mut items = ItemProvider::cycle(vec![Some(Stack::new(Item::APPLE, 1))]);
+        assert_eq!(provider(30).replace(&mut inventory, &mut items, &Selector::tracking().0), 0);
+        assert_eq!(inventory.0, old);
     }
 
     fn range(slots: &str) -> Value {

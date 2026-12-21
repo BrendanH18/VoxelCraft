@@ -592,6 +592,110 @@ fn item_replace_fill_override_and_modify() {
 }
 
 #[test]
+fn slot_source_commands_check_ownership_and_copy_the_live_executors_stacks() {
+    let mut g = Game::new();
+    let bad = r#"{type:"slot_range",source:"block_entity",slots:"container.0"}"#;
+    for line in [
+        format!("item replace entity @s {bad} with emerald"),
+        format!("item modify entity @s {bad} voxelcraft_test:double"),
+        format!("item replace entity @s hotbar.1 from entity @s {bad}"),
+    ] {
+        assert_eq!(g.err(&line), "Argument validation failed, see log file for details");
+    }
+    assert!(g.ada().slots.iter().all(Option::is_none));
+    g.ok("item replace entity @s hotbar.1 with apple 4");
+    g.ok(r#"loot replace entity @s hotbar.2 loot {pools:[{rolls:1,entries:[{type:"slots",slot_source:{type:"slot_range",source:"this",slots:"hotbar.1"}}]}]}"#);
+    assert_eq!(g.ada().slots[1..=2], [Some(Stack::new(item("apple"), 4)); 2]);
+}
+
+#[test]
+fn nested_slot_sources_edit_the_owner_and_copy_contents_into_loot_without_draining_it() {
+    use voxelcraft::inventory::{stack_from_str, stack_to_string};
+    let mut g = Game::new();
+    let box_slots =
+        r#"{type:"contents",component:"minecraft:container",slot_source:{type:"slot_range",slots:"hotbar.0"}}"#;
+    let contents = format!(r#"{{type:"contents",component:"bundle_contents",slot_source:{box_slots}}}"#);
+    g.ok("item replace entity @s hotbar.0 with shulker_box");
+    g.ok(&format!("item replace entity @s {box_slots} with bundle"));
+    g.ok(&format!("item replace entity @s {contents} with apple 3"));
+    g.ok(&format!(r#"item modify entity @s {contents} {{type:"set_count",count:3,add:true}}"#));
+    let before = g.ada().slots[0].unwrap();
+    let bundle = voxelcraft::content::shulker_box::contents(&before)[0].unwrap();
+    assert_eq!(bundle.bundle_contents(), [Stack::new(item("apple"), 6)]);
+    assert_eq!(stack_from_str(&stack_to_string(Some(before))), Some(Some(before)));
+    g.ok(&format!("item replace entity @s hotbar.1 from entity @s {contents}"));
+    let from = contents.replace("slots:", r#"source:"this",slots:"#);
+    g.ok(&format!(
+        r#"loot replace entity @s hotbar.2 loot {{pools:[{{rolls:1,entries:[{{type:"slots",slot_source:{from}}}]}}]}}"#
+    ));
+    assert_eq!(g.ada().slots[1..=2], [Some(Stack::new(item("apple"), 6)); 2]);
+    assert_eq!(g.ada().slots[0], Some(before));
+    // No item in a bundle may consume more than its available capacity.
+    g.err(&format!("item replace entity @s {contents} with shulker_box"));
+    assert_eq!(g.ada().slots[0], Some(before));
+}
+
+#[test]
+fn slot_components_preserve_gaps_merge_bundles_and_load_the_crossbows_saved_bolt() {
+    use voxelcraft::inventory::components::Payload;
+    use voxelcraft::inventory::{stack_from_str, stack_to_string};
+    let mut g = Game::new();
+    let range = |component: &str| {
+        format!(r#"{{type:"contents",component:"{component}",slot_source:{{type:"slot_range",slots:"hotbar.0"}}}}"#)
+    };
+    let slots = range("container");
+    let apple = Stack::new(item("apple"), 3);
+    let shulker = Stack::new(item("shulker_box"), 1).with_payload(Payload::Container(vec![None, Some(apple)]));
+    g.players[0].1.inventory.slots[0] = Some(shulker);
+    g.ok("item replace entity @s inventory.0 with stick");
+    g.ok(&format!("item replace entity @s inventory.* from entity @s {slots}"));
+    assert_eq!(g.ada().slots[9..11], [None, Some(apple)]);
+    g.ok(&format!(r#"item replace entity @s {{type:"limit_slots",limit:1,slot_source:{slots}}} with stick"#));
+    assert_eq!(
+        voxelcraft::content::shulker_box::contents(&g.ada().slots[0].unwrap())[..2],
+        [Some(Stack::new(item("stick"), 1)), Some(apple)]
+    );
+    g.ok("item replace entity @s hotbar.0 with bundle");
+    g.ok(&format!("item fill entity @s {} with apple 4", range("bundle_contents")));
+    let bundle = g.ada().slots[0].unwrap();
+    assert_eq!(bundle.bundle_contents(), [Stack::new(item("apple"), 64)]);
+    assert_eq!(stack_from_str(&stack_to_string(Some(bundle))), Some(Some(bundle)));
+
+    let bolts = range("charged_projectiles");
+    g.ok("item replace entity @s hotbar.0 with crossbow");
+    g.ok(&format!("item replace entity @s {bolts} with spectral_arrow"));
+    let bow = g.ada().slots[0].unwrap();
+    assert_eq!(bow.item, voxelcraft::item::Item::CHARGED_CROSSBOW);
+    assert_eq!(stack_from_str(&stack_to_string(Some(bow))), Some(Some(bow)));
+    g.ok(&format!("item replace entity @s hotbar.4 from entity @s {bolts}"));
+    assert_eq!(g.ada().slots[4], Some(Stack::new(item("spectral_arrow"), 1)));
+    g.err(&format!("item replace entity @s {bolts} with diamond"));
+    assert_eq!(g.ada().slots[0], Some(bow));
+    g.ok(&format!("item override entity @s {bolts} from entity @s hotbar.7"));
+    assert_eq!(g.ada().slots[0], Some(Stack::new(item("crossbow"), 1)));
+}
+
+#[test]
+fn repeated_item_copies_stop_before_the_next_box_would_break_the_save_reader() {
+    use voxelcraft::inventory::{stack_from_str, stack_to_string};
+    let mut g = Game::new();
+    g.ok("item replace entity @s hotbar.0 with shulker_box");
+    let cmd = r#"item replace entity @s {type:"contents",component:"container",slot_source:{type:"slot_range",slots:"hotbar.0"}} from entity @s hotbar.0"#;
+    for n in 0..64 {
+        let before = g.ada().slots[0];
+        let reply = g.run_as(PermissionLevel::Owners, cmd);
+        if !reply.errors.is_empty() {
+            assert!(n > 1, "{reply:?}");
+            assert_eq!(g.ada().slots[0], before);
+            assert_eq!(stack_from_str(&stack_to_string(before)), Some(before));
+            return;
+        }
+        assert_ne!(g.ada().slots[0], before);
+    }
+    panic!("an unreadable box was accepted");
+}
+
+#[test]
 fn item_errors() {
     let mut g = Game::new();
     assert_eq!(

@@ -140,7 +140,7 @@ impl Validator<'_> {
                     self.slots(&format!("{at}[{i}]"), term);
                 }
             }
-            SlotSource::Filtered(source, _) | SlotSource::Limit(source, _) | SlotSource::Contents(source) => {
+            SlotSource::Filtered(source, _) | SlotSource::Limit(source, _) | SlotSource::Contents(source, _) => {
                 self.slots(&format!("{path}.slot_source"), source);
             }
             SlotSource::Range(holder, ..) => {

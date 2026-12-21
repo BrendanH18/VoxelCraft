@@ -357,7 +357,9 @@ impl<'a> Server<'a> {
         let mut items = self.holder_items(source, holder, arg)?;
         if let Some(m) = modifier {
             let m = self.modifier(m)?;
-            items = self.apply_modifier(source, &m, items);
+            for item in &mut items {
+                *item = self.modify_one(source, &m, *item);
+            }
         }
         if require && items.is_empty() {
             return Err(match &arg.name {
@@ -431,17 +433,12 @@ impl<'a> Server<'a> {
                 let (selector, selected) = SlotSelector::tracking();
                 let mut tracked = Vec::new();
                 self.each_target(source, target, slots, &mut |server, owner, slots, this| {
-                    // `CountingModifier`: each slot set to the modified copy.
-                    let mut wanted = Vec::new();
-                    slots.modify(
+                    let count = slots.modify(
                         &mut Access { server, container: owner, this },
-                        &mut |access, slot| wanted.push((slot, access.get(slot))),
+                        |access, stack| access.server.modify_one(source, &modifier, stack),
                         &selector,
                     );
-                    let stacks = server.apply_modifier(source, &modifier, wanted.iter().map(|w| w.1).collect());
-                    let mut access = Access { server, container: owner, this };
-                    let count = wanted.iter().zip(stacks).filter(|((slot, _), s)| access.set(*slot, *s)).count();
-                    tracked.push((owner, count as i32));
+                    tracked.push((owner, count));
                 })?;
                 if selected.get() == 0 {
                     return Err(no_slot(slots));

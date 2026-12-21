@@ -367,31 +367,20 @@ impl<'a> Server<'a> {
         f(&mut ctx)
     }
 
-    /// `ItemCommands.applyModifier`: a modifier applied in the source's
-    /// context, then the stack limited to its size.
-    pub(super) fn apply_modifier(
+    /// `ItemCommands.applyModifier`: use the source's live state for
+    /// each selected slot, then limit the modified stack to its size.
+    pub(super) fn modify_one(
         &self,
         source: &Source,
         modifier: &loot_data::Function,
-        stacks: Vec<Option<crate::inventory::Stack>>,
-    ) -> Vec<Option<crate::inventory::Stack>> {
-        let env = LevelEnv::new(self, self.level_of(source.dimension));
-        let this = source.entity.filter(|&t| self.exists(t)).map(|t| env.view(t));
-        let mut rng = self.loot.rng.borrow_mut();
-        let mut random = RngRandom(&mut rng);
-        let mut ctx = Ctx::new(&env, &mut random);
-        ctx.registries = self.loot.registries;
-        ctx.this = this.as_ref();
-        ctx.origin = Some(source.pos);
-        stacks
-            .into_iter()
-            .map(|s| {
-                modifier.apply(s, &mut ctx).map(|mut s| {
-                    s.count = s.count.min(s.item.max_stack());
-                    s
-                })
+        stack: Option<crate::inventory::Stack>,
+    ) -> Option<crate::inventory::Stack> {
+        self.with_compute_context(source, None, None, |ctx| {
+            modifier.apply(stack, ctx).map(|mut s| {
+                s.count = s.count.min(s.item.max_stack());
+                s
             })
-            .collect()
+        })
     }
 
     /// A data pack's loot table rolled for `/loot`: the table's own random

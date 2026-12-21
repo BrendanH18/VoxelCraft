@@ -509,7 +509,14 @@ impl Payload {
             return None;
         }
         static TABLE: OnceLock<Mutex<HashMap<&'static str, &'static Interned>>> = OnceLock::new();
-        let field = encode64(&serde_json::to_vec(&self.to_json()).expect("payload JSON"));
+        let json = self.to_json();
+        // A command can repeatedly copy a box into itself. A small
+        // encoded field can still exceed the JSON reader's nesting
+        // limit. Refuse the write before interning such a payload.
+        if limit != usize::MAX && !readable_depth(&json, 128) {
+            return None;
+        }
+        let field = encode64(&serde_json::to_vec(&json).expect("payload JSON"));
         if field.len() > limit {
             return None;
         }
@@ -644,6 +651,15 @@ impl Payload {
     pub(super) fn decode_field(text: &str) -> Option<Option<StackPayload>> {
         let bytes = decode64(text)?;
         Some(Self::from_json(&serde_json::from_slice(&bytes).ok()?)?.intern())
+    }
+}
+
+/// serde_json's default recursion budget counts arrays and objects.
+fn readable_depth(value: &Value, remaining: u8) -> bool {
+    match value {
+        Value::Object(o) => remaining > 1 && o.values().all(|v| readable_depth(v, remaining - 1)),
+        Value::Array(a) => remaining > 1 && a.iter().all(|v| readable_depth(v, remaining - 1)),
+        _ => true,
     }
 }
 
