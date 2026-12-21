@@ -498,6 +498,13 @@ impl Mob {
         self.walking.walk = walk;
     }
 
+    /// Stop an activity's walk before another one takes the movement control.
+    pub(crate) fn stop_brain_walk(&mut self) {
+        self.walking.walk = None;
+        self.walking.sink = None;
+        self.stop_navigation();
+    }
+
     /// The core `MoveToTargetSink(min, max)` for a brain mob: plans a path
     /// to `WALK_TARGET` (erasing it once reached, or when no path or partial
     /// step exists) and walks it until the path is done, the target is
@@ -546,7 +553,7 @@ impl Mob {
             Some((left, last)) => {
                 // `canStillUse`, then the timeout.
                 if self.nav.is_done() || reached || left <= 0 {
-                    if !reached && self.blocked {
+                    if !reached && self.nav.stuck {
                         self.walking.cooldown = rng.next_int(40) as i32;
                     }
                     self.stop_navigation();
@@ -578,7 +585,7 @@ impl Mob {
         cell: IVec3,
         speed: f64,
     ) -> bool {
-        if self.walk_to(world, cell, 0, speed, false) {
+        if self.walk_to(world, cell, 0, speed, false) && self.nav.path.as_ref().is_some_and(|p| p.reached) {
             self.walking.cant_reach_since = None;
             return true;
         }

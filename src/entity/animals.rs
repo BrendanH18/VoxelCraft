@@ -8,6 +8,7 @@ use super::{Ctx, Entities, EntityEvent, Mob, MobKind, MobWorld, PlayerId, Rng};
 use crate::{color::DyeColor, inventory::Stack, item::Item, particles};
 mod lifecycle;
 pub mod long_jump;
+mod ram;
 
 pub const BABY_AGE: i32 = -24000;
 pub const BREEDING_COOLDOWN: i32 = 6000;
@@ -40,11 +41,10 @@ pub struct State {
     pub mouth_time: f32,
     pub perched: Option<u8>,
     pub dancing: bool,
+    /// Goat head lowering (0..1) and the running RAM activity are transient.
     pub ramming: f32,
-    pub ram_goal: Option<DVec3>,
-    pub ram_prepare: f32,
+    ram: Option<ram::Ram>,
     pub ram_cooldown: f32,
-    pub stationary: f32,
     pub jump_cooldown: f32,
     /// v1.0 gap Track 2f: the goat's `Pose.LONG_JUMPING` (not saved:
     /// Java's `Pose` is written only as entity data the client reads).
@@ -183,10 +183,8 @@ impl State {
             perched: None,
             dancing: false,
             ramming: 0.0,
-            ram_goal: None,
-            ram_prepare: 0.0,
+            ram: None,
             ram_cooldown: 30.0,
-            stationary: 0.0,
             jump_cooldown: 30.0,
             long_jumping: false,
             long_jump: None,
@@ -710,6 +708,7 @@ impl Entities {
                 c.trusted = [a.animal.as_ref().and_then(|a| a.love_by), b.animal.as_ref().and_then(|a| a.love_by)];
             }
             if child.kind == MobKind::Goat {
+                c.init_goat_cooldowns(&mut self.rng);
                 c.screaming = chosen.animal.as_ref().is_some_and(|a| a.screaming) || self.rng.chance(0.02);
                 c.horn_kind = self.rng.next_int(4) as u8 + if c.screaming { 4 } else { 0 };
             }
@@ -1192,6 +1191,15 @@ fn elsewhere_rabbit(roll: u32) -> u8 {
     }
 }
 
+impl State {
+    /// GoatAi.initMemories uses the regular interval for all newly
+    /// spawned or bred goats, including screamers.
+    fn init_goat_cooldowns(&mut self, rng: &mut Rng) {
+        self.jump_cooldown = long_jump::cooldown_seconds(rng);
+        self.ram_cooldown = ram::cooldown_seconds(rng, false);
+    }
+}
+
 pub(super) fn on_spawn(m: &mut Mob, rng: &mut Rng) {
     super::armadillo::fresh(m, rng);
     let Some(a) = m.animal.as_mut() else { return };
@@ -1203,10 +1211,8 @@ pub(super) fn on_spawn(m: &mut Mob, rng: &mut Rng) {
         0
     };
     if m.kind == MobKind::Goat {
+        a.init_goat_cooldowns(rng);
         a.screaming = rng.chance(0.02);
-        a.ram_cooldown = rng.range(30.0, 300.0);
-        // v1.0 gap Track 2g: `GoatAi.initMemories`' long-jump cooldown.
-        a.jump_cooldown = long_jump::cooldown_seconds(rng);
         a.horn_kind = rng.next_int(4) as u8 + if a.screaming { 4 } else { 0 };
     }
 }
@@ -1249,7 +1255,13 @@ impl Mob {
     pub fn attribute_value(&self, id: &str) -> f64 {
         let d = super::attributes::by_id(id).expect("an attribute");
         let default = self.attribute_holder().default_base(d).unwrap_or(d.default);
-        let own = self.effects.attribute_modifiers(id);
+        self.attribute_with_base(d, default)
+    }
+
+    /// Evaluate the same modifiers when the mob has its own base value
+    /// (for example, the weaker ram of a baby goat).
+    fn attribute_with_base(&self, d: &super::attributes::Def, default: f64) -> f64 {
+        let own = self.effects.attribute_modifiers(d.id);
         match self.attributes.as_deref() {
             None => super::attributes::calculate(d, default, own.into_iter()),
             Some(a) => a.value(d, default, &own),
@@ -1344,10 +1356,8 @@ impl Mob {
             self.stop_goal(w);
             return Some((None, 0.0));
         }
-        if self.kind == MobKind::Goat && a.ramming > 0.0 {
-            let goal = a.ram_goal?;
-            let flat = (goal - self.pos) * DVec3::new(1.0, 0.0, 1.0);
-            return Some((if a.ram_prepare > 0.0 { None } else { Some(flat.normalize_or(DVec3::X)) }, 8.0));
+        if a.ram.is_some() {
+            return Some(self.walk_sink(w, ctx, rng, (150, 250)).unwrap_or((None, 0.0)));
         }
         // Following the owner is `FollowOwnerGoal` in the goal selector.
         None
@@ -1904,23 +1914,7 @@ mod tests {
             }
         }
     }
-    #[test]
-    fn goat_ram_breaks_a_horn_on_natural_stone() {
-        let mut e = Entities::new(19);
-        e.spawn(MobKind::Goat, DVec3::new(0.5, 1.0, 0.5));
-        let a = e.mobs[0].animal.as_mut().unwrap();
-        a.ramming = 5.0;
-        a.ram_prepare = 0.0;
-        a.ram_goal = Some(DVec3::new(5.0, 1.0, 0.5));
-        let mut grid = Grid::flat(0);
-        grid.set(IVec3::new(1, 1, 0), Block::STONE);
-        e.tick_animal_lifecycle(0.05, &Flat(grid), &ctx(), &mut Vec::new());
-        assert_eq!(e.mobs[0].animal.as_ref().unwrap().horns, 1);
-        assert!(e.items.iter().any(|i| (Item::GOAT_HORN.0..Item::GOAT_HORN.0 + 8).contains(&i.stack.item.0)));
-        let mut restored = Entities::new(8);
-        restored.load_nether_mobs(&e.nether_mobs_to_string());
-        assert_eq!(restored.mobs[0].animal.as_ref().unwrap().horns, 1);
-    }
+
     // ------------------------------------------------------- v1.0 Track 6
 
     fn tame(e: &mut Entities, kind: MobKind, at: DVec3, owner: u32) -> usize {

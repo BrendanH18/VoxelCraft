@@ -400,3 +400,44 @@ fn skulls_fly_on_outside_the_world_until_64_below_it() {
     assert!(e.wither_skulls[1].pos.y < before[1].y, "below the bottom it falls on");
     assert!(events.is_empty(), "no hits, no blasts");
 }
+
+#[test]
+fn ranged_goal_follows_its_own_live_target_until_navigation_ends_or_the_target_goes() {
+    use crate::entity::mob::goals::Foe as GoalTarget;
+    use goals::RANGED_GOAL;
+
+    let mut e = Entities::new(33);
+    let w = crate::physics::test_util::Grid::flat(0);
+    let c = ctx();
+    let (boss, _) = ready_wither(&mut e, DVec3::new(0.5, 7.0, 0.5));
+    let uid = add(&mut e, MobKind::Pig, DVec3::new(12.5, 1.0, 0.5));
+    let foe = GoalTarget::Mob(uid);
+    e.mobs[boss].set_hostile_target(Some(foe));
+    e.hostile_target_view(boss);
+    assert!(e.mobs[boss].wither_goal_can_use(&w, &c, &mut e.rng, RANGED_GOAL));
+    e.mobs[boss].wither.as_mut().unwrap().attack_time = 1;
+    e.mobs[boss].wither_goal_tick(&Streaming, &c, &mut e.rng, RANGED_GOAL);
+    assert_eq!(e.mobs[boss].wither.as_ref().unwrap().attack_time, 1, "no shot at an inactive target");
+    e.mobs[boss].set_hostile_target(None);
+    assert!(!e.mobs[boss].wither_goal_can_continue(&c, RANGED_GOAL));
+    e.mobs[boss].nav.force_not_done();
+    e.mobs[1].pos = DVec3::new(2.5, 2.0, 13.5);
+    let aim = e.mobs[1].pos + DVec3::Y * (e.mobs[1].eye_height() * 0.5);
+    e.refresh_wither_ranged_target(boss);
+    assert!(e.mobs[boss].wither_goal_can_continue(&c, RANGED_GOAL));
+    let boss_mob = &mut e.mobs[boss];
+    boss_mob.wither.as_mut().unwrap().attack_time = 1;
+    boss_mob.wither_goal_tick(&w, &c, &mut e.rng, RANGED_GOAL);
+    let s = boss_mob.wither.as_mut().unwrap();
+    assert_eq!(s.shots.pop().unwrap().1, aim);
+    s.attack_time = 1;
+
+    // No phantom shot if the mob disappears between selector updates,
+    // even when its old array index now contains another living mob.
+    e.mobs.pop();
+    assert_ne!(add(&mut e, MobKind::Cow, DVec3::new(4.5, 1.0, 1.5)), uid);
+    e.refresh_wither_ranged_target(boss);
+    e.mobs[boss].wither_goal_tick(&w, &c, &mut e.rng, RANGED_GOAL);
+    assert!(e.mobs[boss].wither.as_ref().unwrap().shots.is_empty());
+    assert!(!e.mobs[boss].wither_goal_can_continue(&c, RANGED_GOAL));
+}

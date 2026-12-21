@@ -71,7 +71,7 @@ pub(crate) struct Ground {
     /// Set by navigation this tick (`setWantedPosition`).
     fresh: bool,
     /// The last `speedModifier × MOVEMENT_SPEED` (`JUMPING` keeps it).
-    speed: f32,
+    pub(in crate::entity) speed: f32,
     /// Java's `yRot` in degrees, kept as Java's float while the game's
     /// radians yaw (`seen`) hasn't been turned by anything else.
     yrot: Option<(f32, f32)>,
@@ -504,17 +504,12 @@ impl Mob {
         }
     }
 
-    /// `MoveControl.isWalkable(dx, dz)`: the target cell is passable and
-    /// stands on solid ground.
+    /// `MoveControl.isWalkable(dx, dz)` accepts only WALKABLE, excluding
+    /// ledges, water borders and the cells beside damaging blocks.
     fn strafe_walkable<W: BlockSource + ?Sized>(&self, world: &W, dx: f64, dz: f64) -> bool {
         let cell =
             IVec3::new((self.pos.x + dx).floor() as i32, self.pos.y.floor() as i32, (self.pos.z + dz).floor() as i32);
-        let passable = |p: IVec3| {
-            world
-                .block(p)
-                .is_some_and(|b| !b.is_lava() && !b.holds_water() && physics::collision_top(world, p).is_none())
-        };
-        passable(cell) && passable(cell + IVec3::Y) && physics::collision_top(world, cell - IVec3::Y).is_some()
+        path::static_type(world, cell) == path::PathType::Walkable
     }
 
     /// `maxUpStep` for a walker (`STEP_HEIGHT`; 1.0 while steered by a rider).
