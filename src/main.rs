@@ -359,7 +359,8 @@ voxelcraft [options]
                     the last played; pack-error shows a sample without opening a save)
   --open-block x,y,z  open the crafting table, furnace, chest, brewing stand,
                     enchanting table, anvil, smithing table or another
-                    workstation, or a sign's editor, once loaded (screenshots)
+                    workstation, a lectern or a sign's editor after the scene's
+                    placements and --command lines (screenshots)
   --place x,y,z,b   set a block once loaded (repeatable; y may be ~ for the
                     terrain surface, e.g. 0,~,0,water; b may be a raw block id)
   --command <line>  run a console command once the scene is placed

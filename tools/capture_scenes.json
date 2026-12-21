@@ -10699,6 +10699,76 @@
   },
   {
    "group": "ui",
+   "name": "lectern-inline-book",
+   "description": "A lectern placed by a command. Its written book resolves the nearest player and a score before the screen opens.",
+   "mode": "survival",
+   "seed": 15,
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 3,
+   "size": [
+    1280,
+    720
+   ],
+   "gui_scale": 3,
+   "place": [
+    "0,159,0,stone",
+    "2,159,0,stone"
+   ],
+   "args": [
+    "--profile",
+    "Ada",
+    "--allow-commands",
+    "--command",
+    "/scoreboard objectives add survey dummy",
+    "--command",
+    "/scoreboard players set Ada survey 27",
+    "--command",
+    "/setblock 2 160 0 lectern[has_book=true,facing=west]{Book:{id:\"minecraft:written_book\",count:1,components:{\"minecraft:written_book_content\":{title:\"Field journal\",author:\"Ada\",pages:[{text:\"Field journal\\n\\n\",bold:true,color:\"dark_blue\",extra:[{text:\"Surveyor \",bold:false,color:\"black\"},{selector:\"@p\",bold:false,color:\"dark_green\"},{text:\"\\nBeacons lit \",bold:false,color:\"black\"},{score:{name:\"@p\",objective:\"survey\"},bold:false,color:\"dark_red\"}]},\"Notes\"]}}}}",
+    "--open-block",
+    "2,160,0"
+   ]
+  },
+  {
+   "group": "ui",
+   "name": "container-inline-loot",
+   "description": "A named chest placed by a command. Opening it rolls a seeded village table for the first time.",
+   "mode": "survival",
+   "seed": 15,
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 3,
+   "size": [
+    1280,
+    720
+   ],
+   "gui_scale": 3,
+   "place": [
+    "0,159,0,stone",
+    "2,159,0,stone"
+   ],
+   "args": [
+    "--profile",
+    "Ada",
+    "--allow-commands",
+    "--command",
+    "/setblock 2 160 0 chest{CustomName:{text:\"Survey supplies\",color:\"dark_blue\"},LootTable:\"minecraft:chests/village/village_cartographer\",LootTableSeed:42L}",
+    "--open-block",
+    "2,160,0"
+   ]
+  },
+  {
+   "group": "ui",
    "name": "hand-left",
    "description": "v1.0 R17c: Main Hand Left (--main-hand left) in first person: the sword in the left hand, the shield on the right",
    "matrix": {

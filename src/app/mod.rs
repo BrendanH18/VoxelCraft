@@ -2743,6 +2743,54 @@ impl Game {
             self.mobs.entities.spawn_xp(ahead + DVec3::Y, points);
         }
         self.placed = true;
+        // Preserve the order of existing vehicle and controller scenes.
+        // A scripted command can itself place the block we need to open.
+        if self.scripted_commands.is_empty() {
+            self.open_scripted_block();
+        }
+        self.spawn_pending_mobs();
+        if let Some(name) = self.scripted_ride.take() {
+            self.mobs.entities.ensure_mob_ids();
+            let mut vehicle = None;
+            if let Some(mob) = self.mobs.entities.mobs.iter_mut().find(|m| m.kind.name() == name && m.mount.is_some()) {
+                let s = mob.mount.as_mut().unwrap();
+                s.tame = true;
+                s.slots[0] = Some(Stack::new(Item::SADDLE, 1));
+                s.rider = Some(crate::entity::PlayerId::HOST);
+                vehicle = Some(crate::entity::mounts::MOB_VEHICLE | mob.uid);
+            } else if let Some(cart) = self.mobs.entities.minecarts.iter_mut().find(|c| c.kind.item().name() == name) {
+                cart.rider = Some(crate::entity::PlayerId::HOST);
+                vehicle = Some(cart.id);
+            }
+            if let Some(id) = vehicle {
+                self.session.player.vehicle = Some(id);
+                seat_rider(&self.mobs.entities, &mut self.session.player, crate::entity::PlayerId::HOST);
+                if self.inventory_open {
+                    self.body.container = Container::Minecart(id);
+                }
+            } else {
+                log::warn!("--ride: no scripted vehicle named {name}");
+            }
+        }
+        // Seated once the ground it stands on is in place.
+        if let Some(screen) = self.virtual_pad.take() {
+            self.virtual_pad(&screen);
+        }
+        if !self.scripted_commands.is_empty() {
+            for line in std::mem::take(&mut self.scripted_commands) {
+                self.submit_line(line);
+            }
+            self.open_scripted_block();
+        }
+        // Scripted readers need the same source as a real use, after
+        // /give, the scene's entities and the scoreboard are available.
+        if std::mem::take(&mut self.open_book) && !self.open_held_book(self.body.actions.selected) {
+            log::warn!("--open-book: no book in hand");
+        }
+        log::info!("scripted scene ready: {} placements, {failed_placements} failures", self.place.len());
+    }
+
+    fn open_scripted_block(&mut self) {
         if let Some(p) = self.open_block.take() {
             match self.world.get_block(p) {
                 Some(Block::CRAFTING_TABLE) => self.open_crafting_table(p),
@@ -2774,43 +2822,6 @@ impl Game {
                 _ => log::warn!("--open-block {p}: no container there"),
             }
         }
-        self.spawn_pending_mobs();
-        if let Some(name) = self.scripted_ride.take() {
-            self.mobs.entities.ensure_mob_ids();
-            let mut vehicle = None;
-            if let Some(mob) = self.mobs.entities.mobs.iter_mut().find(|m| m.kind.name() == name && m.mount.is_some()) {
-                let s = mob.mount.as_mut().unwrap();
-                s.tame = true;
-                s.slots[0] = Some(Stack::new(Item::SADDLE, 1));
-                s.rider = Some(crate::entity::PlayerId::HOST);
-                vehicle = Some(crate::entity::mounts::MOB_VEHICLE | mob.uid);
-            } else if let Some(cart) = self.mobs.entities.minecarts.iter_mut().find(|c| c.kind.item().name() == name) {
-                cart.rider = Some(crate::entity::PlayerId::HOST);
-                vehicle = Some(cart.id);
-            }
-            if let Some(id) = vehicle {
-                self.session.player.vehicle = Some(id);
-                seat_rider(&self.mobs.entities, &mut self.session.player, crate::entity::PlayerId::HOST);
-                if self.inventory_open {
-                    self.body.container = Container::Minecart(id);
-                }
-            } else {
-                log::warn!("--ride: no scripted vehicle named {name}");
-            }
-        }
-        // Seated once the ground it stands on is in place.
-        if let Some(screen) = self.virtual_pad.take() {
-            self.virtual_pad(&screen);
-        }
-        for line in std::mem::take(&mut self.scripted_commands) {
-            self.submit_line(line);
-        }
-        // Scripted readers need the same source as a real use, after
-        // /give, the scene's entities and the scoreboard are available.
-        if std::mem::take(&mut self.open_book) && !self.open_held_book(self.body.actions.selected) {
-            log::warn!("--open-book: no book in hand");
-        }
-        log::info!("scripted scene ready: {} placements, {failed_placements} failures", self.place.len());
     }
 
     /// Drives `--screenshot`: once streaming settles, capture a frame and
