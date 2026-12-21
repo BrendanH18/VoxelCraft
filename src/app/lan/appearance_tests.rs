@@ -32,7 +32,7 @@ fn join(dir: &Path, host: &mut Game, name: &str) -> Game {
         gilrs: None,
         loading: None,
     };
-    let mut guest = Game::start(shell, &args, dir, "lan-client", None);
+    let mut guest = Game::start(shell, &args, dir, "lan-client", None, crate::app::startup::WorldData::guest());
     guest.lan.client = Some(Connection::connect(address, name).unwrap());
     guest.lan.offline_render_distance = Some(2);
     guest.arrival = None;
