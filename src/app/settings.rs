@@ -1178,8 +1178,8 @@ pub fn scroll_step(value: f64) -> i32 {
 mod tests {
     use super::*;
 
-    /// v1.0 Track 1: the options file each release from v0.8.0 to v0.18
-    /// wrote (beside its save fixture, `tests/fixtures/saves`) loads with
+    /// The options file each desktop release wrote (beside its save
+    /// fixture, `tests/fixtures/saves`) loads with
     /// its values, and saving it again changes nothing this build reads.
     #[test]
     fn every_release_options_file_loads_and_resaves_stably() {
@@ -1187,7 +1187,10 @@ mod tests {
         let mut seen = 0;
         for entry in std::fs::read_dir(&root).unwrap() {
             let path = entry.unwrap().path().join("options.txt");
-            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            if !path.exists() {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
             let s = Settings::parse(&text);
             // Each run used `--rd 2` and changed nothing else.
             assert_eq!((s.render_distance, s.simulation_distance, s.fov), (2, 10, 70.0), "{}", path.display());
@@ -1195,7 +1198,7 @@ mod tests {
             assert_eq!(Settings::parse(&s.serialize()), s, "{}", path.display());
             seen += 1;
         }
-        assert!(seen >= 10, "{seen} options files");
+        assert!(seen >= 14, "{seen} options files");
     }
 
     /// v1.7 Track 4: Java's `hideSplashTexts`, off by default, written as

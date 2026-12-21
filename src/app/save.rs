@@ -443,6 +443,11 @@ impl Game {
     }
 }
 
+// Exercise the private startup and save paths alongside the storage tests.
+#[cfg(test)]
+#[path = "../../tests/save_compat/game.rs"]
+mod release_tests;
+
 #[cfg(test)]
 mod tests {
     /// R15d (ENV-05): the End's clock goes through the level file as the

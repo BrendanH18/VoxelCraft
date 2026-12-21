@@ -297,17 +297,21 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Every checked-in release save (`tests/fixtures/saves`) predates the
-    /// flags: each opens with its player's game mode as the world's, and
+    /// The v0.x saves in `tests/fixtures/saves` predate the flags. Each
+    /// opens with its player's game mode as the world's, and
     /// with Java's default for it (v1.12 Track 8): commands only in
     /// Creative, so in `dimensions-v0.18` alone.
     #[test]
     fn release_fixtures_open_with_javas_default_and_their_players_mode() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/saves");
         let mut checked = 0;
-        for entry in std::fs::read_dir(&root).unwrap().flatten() {
+        for entry in std::fs::read_dir(&root).unwrap() {
+            let entry = entry.unwrap();
+            if !entry.file_name().to_string_lossy().contains("v0.") {
+                continue;
+            }
             let world = entry.path().join("world");
-            let Ok(level) = crate::world::storage::Storage::new(&world).load_level() else { continue };
+            let level = crate::world::storage::Storage::new(&world).load_level().unwrap();
             assert!(!level.props.contains_key(ALLOW_COMMANDS_KEY), "{}", world.display());
             let player = level.props.get("mode").and_then(|m| GameMode::from_name(m)).unwrap_or_default();
             assert_ne!(level.props.get("hardcore").map(String::as_str), Some("true"), "{}", world.display());
@@ -315,7 +319,7 @@ mod tests {
             assert_eq!(saved_allow_commands(&level.props), player == GameMode::Creative, "{}", world.display());
             checked += 1;
         }
-        assert!(checked >= 10, "found {checked} fixtures");
+        assert_eq!(checked, 12);
     }
 
     /// Worlds the command line creates take Java's Create New World default,

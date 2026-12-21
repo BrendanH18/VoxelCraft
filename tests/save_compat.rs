@@ -1,16 +1,17 @@
-//! Save compatibility (v1.0 Track 1, rows UX-05b and UX-04a): a world saved
-//! by every tagged release from v0.8.0 to v0.18, each made with that tag's
-//! own game on Boat (`tools/save_fixtures/`), opens with this build with its
-//! blocks, inventory, chest, player, agent player and entities, then saves
-//! and reloads without losing anything. The policy these check is
-//! `docs/saves.md`.
+//! Save compatibility (UX-05b and UX-04a). Open, save and reopen worlds
+//! made by the tagged games on Boat (`tools/save_fixtures/`). See
+//! `docs/saves.md` and, for full game startup, `save_compat/game.rs`.
 //!
-//! Each fixture's `manifest.json` says what its run put in the world. The
-//! fixture's `chunks.bin` keeps the run's own chunk records for the sky
+//! Each v0.x fixture's `manifest.json` says what its run put in the world.
+//! Its `chunks.bin` keeps the run's own chunk records for the sky
 //! chunks it built in (chunk y 4) byte for byte; the terrain chunks the
-//! simulation touched were left out to keep the fixture small. A world
-//! saved from 1.0 keeps them in region files instead, trimmed the same way
-//! (`tools/save_fixtures/trim_regions.py`, v1.0 Track 1b).
+//! simulation touched were left out to keep the fixture small. The 1.0+
+//! fixtures keep whole region files, with hashes in each manifest.
+
+#[path = "save_compat/published.rs"]
+mod published;
+#[path = "save_compat/releases.rs"]
+mod releases;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -25,11 +26,11 @@ use voxelcraft::world::block::Block;
 use voxelcraft::world::chunk::ChunkData;
 use voxelcraft::world::region::{REGION_DIR, RegionStore};
 use voxelcraft::world::storage::{LevelInfo, SavedChunks, Storage, VERSION_KEY};
-use voxelcraft::world::terrain::Generator;
+use voxelcraft::world::terrain::{Dimension, Generation, Generator};
 use voxelcraft::world::{GENERATION_KEY, REGION_KEY, World};
 
-/// Every tagged release whose saves 1.0 opens (`docs/saves.md`).
-const RELEASES: [&str; 11] =
+/// The original migration fixtures, including v0.15's tag-only build.
+const LEGACY_RELEASES: [&str; 11] =
     ["v0.8.0", "v0.9", "v0.10", "v0.11", "v0.12", "v0.13", "v0.14", "v0.15", "v0.16", "v0.17", "v0.18"];
 
 /// The checked-in fixtures.
@@ -38,13 +39,14 @@ fn checked_in() -> PathBuf {
 }
 
 fn manifest(root: &Path, tag: &str) -> Value {
-    serde_json::from_str(&std::fs::read_to_string(root.join(tag).join("manifest.json")).unwrap()).unwrap()
+    let path = root.join(tag).join("manifest.json");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
 /// The version a release's saves name: none before v0.11, which added it.
 fn saving_version(tag: &str) -> Option<String> {
-    let cargo = format!("{}.0", tag.trim_start_matches('v').trim_end_matches(".0"));
-    (!["v0.8.0", "v0.9", "v0.10"].contains(&tag)).then_some(cargo)
+    (!matches!(tag, "v0.8.0" | "v0.9" | "v0.10")).then(|| format!("{}.0", tag.trim_start_matches('v')))
 }
 
 /// A copy of the fixture's world in a temporary folder, so saving never
@@ -52,21 +54,8 @@ fn saving_version(tag: &str) -> Option<String> {
 fn copy_world(root: &Path, tag: &str, what: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("voxelcraft-save-compat-{what}-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    copy_dir(&root.join(tag).join("world"), &dir);
+    releases::copy_dir(&root.join(tag).join("world"), &dir);
     dir
-}
-
-/// Copies a folder and its subfolders (from 1.0 a world has `region/`).
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        if entry.file_type().unwrap().is_dir() {
-            copy_dir(&entry.path(), &to.join(entry.file_name()));
-        } else {
-            std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
-        }
-    }
 }
 
 /// Whether a world's level file was written with region storage (1.0 on).
@@ -99,7 +88,9 @@ fn open_with_regions(
     chunks: SavedChunks,
     writable: bool,
 ) -> (World, Entities) {
-    let mut world = World::new_headless(Arc::new(Generator::new(seed)), chunks, 1);
+    let generation = Generation::from_prop(props.get(Generation::KEY).map(String::as_str));
+    let generator = Generator::with_generation(seed, Dimension::Overworld, generation);
+    let mut world = World::new_headless(Arc::new(generator), chunks, 1);
     let (store, damage) = RegionStore::open(dir.join(REGION_DIR), writable).unwrap();
     assert!(damage.is_empty(), "{}: damaged region files", dir.display());
     let owned = props.get(REGION_KEY).map(|t| World::parse_region_chunks(t));
@@ -186,7 +177,7 @@ fn reread(level: &LevelInfo, chunks: &SavedChunks) -> BTreeMap<&'static str, Str
 
 #[test]
 fn every_release_has_a_fixture_made_by_its_own_build() {
-    for tag in RELEASES {
+    for tag in LEGACY_RELEASES {
         let m = manifest(&checked_in(), tag);
         assert_eq!(m["tag"], tag);
         assert_eq!(m["commit"].as_str().map(str::len), Some(40), "{tag}: the commit the fixture was built from");
@@ -202,14 +193,14 @@ fn every_release_has_a_fixture_made_by_its_own_build() {
 
 #[test]
 fn every_release_fixture_opens_with_its_blocks_inventory_chest_player_and_entities() {
-    for tag in RELEASES {
+    for tag in LEGACY_RELEASES {
         check_opens(&checked_in(), tag, saving_version(tag).as_deref());
     }
 }
 
 #[test]
 fn every_release_fixture_saves_and_reloads_without_loss() {
-    for tag in RELEASES {
+    for tag in LEGACY_RELEASES {
         check_resaves(&checked_in(), tag);
     }
 }
@@ -220,7 +211,7 @@ fn every_release_fixture_saves_and_reloads_without_loss() {
 /// its blocks, chest and entities.
 #[test]
 fn every_release_fixture_migrates_into_region_files_and_reopens() {
-    for tag in RELEASES {
+    for tag in LEGACY_RELEASES {
         check_region_save(&checked_in(), tag);
     }
 }
@@ -397,26 +388,14 @@ fn check_resaves(root: &Path, tag: &str) {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// The fixture opened as the game opens a world with region storage, saved
-/// once, then opened again from what that save wrote. A release's level
-/// file is from before region storage, so it holds every chunk's state and
-/// the save migrates the world; from 1.0 the level file holds the state of
-/// the chunks loaded when it was saved, which move to their records.
-fn check_region_save(root: &Path, tag: &str) {
-    let m = manifest(root, tag);
-    let dir = copy_world(root, tag, "region");
-    let storage = Storage::new(&dir);
-    let level = storage.load_level().unwrap();
-    let chunks = saved_chunks(&storage);
+/// Save before any columns load. The level's chests and entities now
+/// belong to their records, including when the region already existed.
+fn save_unloaded(storage: &Storage, level: &LevelInfo, tag: &str) -> LevelInfo {
+    let dir = storage.dir();
     let original_chunks = std::fs::read(dir.join("chunks.bin")).ok();
-    let open = |props: &BTreeMap<String, String>, chunks: SavedChunks| {
-        let (mut world, mut entities) = open_with_regions(&dir, level.seed, props, chunks, true);
-        entities.sync_chunk_entities(&mut world);
-        (world, entities)
-    };
-
-    // The first save: nothing is loaded, so everything moves to records.
-    let (mut world, mut entities) = open(&level.props, storage.load_chunks().unwrap());
+    let (mut world, mut entities) =
+        open_with_regions(dir, level.seed, &level.props, storage.load_chunks().unwrap(), true);
+    let previous = world.save_generation();
     let stored = entities.take_stored_batches(&mut world);
     if original_chunks.is_some() {
         assert!(!stored.is_empty(), "{tag}: the mobs and the dropped stack go to their chunks' records");
@@ -426,9 +405,10 @@ fn check_region_save(root: &Path, tag: &str) {
     props.insert("chests".into(), world.chests_to_string());
     entities.save_props(&mut props);
     props.insert(REGION_KEY.into(), world.region_chunks_to_string());
+    props.insert(GENERATION_KEY.into(), world.save_generation().to_string());
     props.insert("stored_index".into(), entities.stored_index_to_string());
     let saved = LevelInfo { seed: level.seed, player: level.player, props };
-    let writer = Storage::new(&dir);
+    let writer = Storage::new(dir);
     world.regions().unwrap().after_writes(move || {
         writer.save_level(&saved)?;
         writer.retire_chunks_file()
@@ -442,12 +422,24 @@ fn check_region_save(root: &Path, tag: &str) {
     assert!(storage.has_regions(), "{tag}");
     assert_eq!(storage.load_level_old().unwrap().props, level.props, "{tag}: the old level file is kept");
     let migrated = storage.load_level().unwrap();
+    assert_eq!(migrated.props[VERSION_KEY], env!("CARGO_PKG_VERSION"));
+    assert_eq!(migrated.props[GENERATION_KEY], (previous + 1).to_string());
     assert_eq!(migrated.props["chests"], "", "{tag}: no chest is left in the level file");
     assert_eq!(migrated.props[REGION_KEY], "", "{tag}: the level file holds no chunk");
     assert!(storage.load_chunks().unwrap().is_empty(), "{tag}");
+    migrated
+}
 
-    // Reopened: the chunks load from their records with everything in them.
-    let (mut world, mut entities) = open(&migrated.props, Default::default());
+/// Reopen the old `chunks.bin` fixtures and optional live run from the
+/// region files and check what the original gameplay scripts placed.
+fn check_region_save(root: &Path, tag: &str) {
+    let m = manifest(root, tag);
+    let dir = copy_world(root, tag, "region");
+    let storage = Storage::new(&dir);
+    let level = storage.load_level().unwrap();
+    let chunks = saved_chunks(&storage);
+    let migrated = save_unloaded(&storage, &level, tag);
+    let (mut world, mut entities) = open_with_regions(&dir, level.seed, &migrated.props, Default::default(), true);
     load_around(&mut world, &chunks);
     entities.sync_chunk_entities(&mut world);
     for (p, c) in &chunks {

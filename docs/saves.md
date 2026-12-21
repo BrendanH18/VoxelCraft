@@ -1,15 +1,11 @@
 # Saves and save compatibility
 
-This is the 1.0 save-compatibility policy (v1.0 Track 1, 2026-11-25; rows
-UX-05b and UX-04a of the [requirement inventory](requirements.md); region
-storage from v1.0 Track 3b, 2026-11-26). It says
-which saves 1.0 opens, how an older world is brought up to date, what
-happens to data the game doesn't know, how worlds are backed up, how a save
-that was cut off or damaged is recovered, and what may never change once
-1.0 ships. The [verification record](verification/2026-11-25-v1.0-track-01-saves.md)
-lists the tests behind each part, and the
-[Track 3b record](verification/2026-11-26-v1.0-track-03b-region-storage.md)
-those behind region storage. Where the player data folder is and how
+This policy covers upgrades, backups and recovery from interrupted or
+damaged saves (UX-05b and UX-04a in the [requirement inventory](requirements.md)).
+The test records cover the [original 1.0 policy](verification/2026-11-25-v1.0-track-01-saves.md),
+[region storage](verification/2026-11-26-v1.0-track-03b-region-storage.md)
+and [upgrades from published releases since 1.0](verification/2026-12-21-release-save-compatibility.md).
+Where the player data folder is and how
 an old source build's saves are imported is in
 [releases](releases.md#player-data-and-old-saves); the updater's backups are
 in [updates](updates.md).
@@ -35,6 +31,11 @@ Beside the worlds, `saves/options.txt` holds the options and
 `level.txt.damaged-<secs>`, `level.txt_corrupted_<date>`,
 `region/r.<x>.<z>.vxr.damaged-<secs>` and `region.unsaved-<secs>` in a world
 folder; the game never deletes them.
+
+A dedicated server stores the world under its configured `level-name`
+(`world` by default). Its `level.txt` holds guest profiles in `agents`
+and has no host player. The server reads `server.properties` and the player
+lists, including `ops.json` and `whitelist.json`, beside the world folder.
 
 ## Region files
 
@@ -163,14 +164,17 @@ without the key load as before.
 A scripted run (screenshots, benchmarks) reads region files but never
 writes them, and a LAN client has none.
 
-## Which saves 1.0 opens
+## Which saves open
 
-- **Every world saved by a tagged release from v0.8.0 to v0.18**, and by 1.0
-  itself. Each of those releases has a fixture world in
+- **Every tagged build from v0.8.0 to v0.18** has a fixture world in
   `tests/fixtures/saves/<tag>/` that its own build made, and
   `tests/save_compat.rs` opens every one of them, checks its blocks, inventory,
   armour, chest, player, agent player, mobs and dropped items, then saves it
   and reads it back.
+- **Every public release from 1.0 onward** has a [fixture from its own
+  writer](#published-release-fixtures). The tests upgrade both desktop and
+  dedicated worlds, including data in unloaded chunks, progress and items
+  held by returning players and, where supported, a guest in the Nether.
 - **Worlds from v0.7.0 and earlier** have no fixture. The readers for their
   formats stay (the one-byte `VXC1` chunk records, v0.4's bone blocks,
   pre-v0.6 terrain), and unit tests cover them, but 1.0 doesn't promise them.
@@ -183,9 +187,10 @@ writes them, and a LAN client has none.
 
 ## How an older world is brought up to date
 
-Loading converts in memory; nothing on disk changes until the game saves.
-The first save after an older build's writes this build's format, keeps the
-level file it replaced as `level.txt_old`, and records this version.
+Loading converts the world in memory. The first save writes this build's
+format, keeps the level file it replaced as `level.txt_old`, and records
+this version. A dedicated server makes that save at startup, before a
+player joins.
 
 **Region files (1.0).** A world from before 1.0 has a `chunks.bin` and a
 level file without `region_chunks`, which holds every chunk's state. It
@@ -195,8 +200,8 @@ containers and entities load. Its first save moves into region files every
 loaded and every entity stored in one, writes the level file with only the
 loaded chunks' state and `region_chunks`, and only then moves `chunks.bin`
 to `chunks.bin_old` (kept, never deleted), and the level file it replaced to
-`level.txt_old` as every save does. `tests/save_compat.rs` migrates every
-release's fixture this way and reopens it from the region files. If the
+`level.txt_old` as every save does. `tests/save_compat.rs` migrates each
+v0.x fixture this way and reopens it from the region files. If the
 game stops before that first save finished, the world opens next time as
 the last save left it: a `chunks.bin` beside region files and a level file
 without `region_chunks` means the region files were written by a session
@@ -238,9 +243,10 @@ generator would move the terrain around the player's builds.
 
 **Options.** `options.txt` is read the same tolerant way: an unknown key is
 ignored, a value that can't be read keeps its default, and values out of
-range are clamped. Key bindings saved under older names are migrated. Every
-release's options file from v0.8.0 to v0.18 loads with its values and saves
-again unchanged (`every_release_options_file_loads_and_resaves_stably`).
+range are clamped. Key bindings saved under older names are migrated. The
+desktop fixtures from v0.8.0 through v0.18, 1.0, 1.8 and 1.10 keep their
+options across a save (`every_release_options_file_loads_and_resaves_stably`).
+The 1.11 fixture exercises dedicated server settings and player lists.
 
 ## Unknown data
 
@@ -360,9 +366,10 @@ Bug** button is left out.
   generator takes a new number, and each old generator's output stays pinned
   by its chunk hash tests.
 - The `version` key, written by every save.
-- Every release from 1.0 on adds a fixture made by its own build to
-  `tests/fixtures/saves/`, and checked-in fixtures are never regenerated or
-  edited, so the oldest promise is tested for as long as it holds.
+- Every [published release from 1.0 on](#published-release-fixtures) adds
+  a fixture made by its own build to `tests/fixtures/saves/`.
+  Checked-in fixtures stay unchanged, so the oldest promise remains
+  covered by the tests.
 
 ## Platform checks (UX-04a)
 
@@ -379,8 +386,66 @@ Bug** button is left out.
 
 ## How the fixtures are made
 
-`tools/save_fixtures/` holds the scripts. For each tag a Boat sandbox named
-`voxelcraft-saves-<tag>` clones the repository, builds the tag's game and
+### Published release fixtures
+
+When a release joins [Published updates](delivery-records.md#published-updates),
+add its tagged save to `tests/fixtures/saves/<tag>/` and its expectations to
+[`releases.rs`](../tests/save_compat/releases.rs). The
+[coverage test](../tests/save_compat/published.rs) checks the table's tag and
+commit against the fixtures. It works in a shallow clone. A Cargo version
+change, an unpublished tag or a milestone bundled into another download
+doesn't require a fixture. For example, 1.8 was the public download for
+1.1 through 1.8. Keep earlier fixtures unchanged.
+
+[`make-release.sh`](../tools/save_fixtures/make-release.sh) checks a Git
+archive's commit and builds the archived game with its locked dependencies
+on Boat. It adds a [test driver](../tools/save_fixtures/release.rs) to the
+temporary source tree. The driver sets up a small world through the tagged
+game's APIs, then calls that game's save and settings paths or its dedicated
+server's shutdown path. The script copies the resulting files whole,
+including the region headers and padding, and records their SHA-256 hashes.
+The client-enabled test checks every hash. All upgrade writes use temporary
+copies.
+
+Choose a scenario for the new tag in the script and add assertions for
+newly saved state. To reproduce a run in a fresh worktree check sandbox,
+start at the repository root with the published tag available locally.
+This example stages 1.11 under the ignored `target/` folder.
+
+```sh
+boat limits
+tag=1.11
+commit=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+mkdir -p target/release-fixtures
+git archive --format=tar.gz -1 --output="target/release-fixtures/$tag.tar.gz" "$commit"
+VC_BOAT_IDLE=300 scripts/boat-check.sh --no-cargo -- 'mkdir -p "$HOME/release-src"'
+id=$(cat "$(git rev-parse --git-path boat-check/sandbox)")
+boat scp "target/release-fixtures/$tag.tar.gz" "$id:/home/user/release-src/$tag.tar.gz"
+driver=tools/save_fixtures/make-release.sh
+scripts/boat-check.sh --no-cargo -- bash "$driver" stage "$tag" "$commit"
+scripts/boat-check.sh -- sfw cargo fetch --locked --target x86_64-unknown-linux-gnu \
+    --manifest-path "/home/user/release-fixtures/$tag/Cargo.toml"
+VC_BOAT_IDLE=300 scripts/boat-check.sh -- bash "$driver" write "$tag" "$commit"
+boat scp -r "$id:/home/user/release-output/$tag" "target/release-fixtures/$tag"
+```
+
+For a new release, inspect the output for private data and copy only the
+new tag directory to `tests/fixtures/saves/`. For reproduction, compare the
+output with the checked-in fixture on Boat. Never copy it over the original.
+Once the fixture is in the checkout, the comparison and tests run as follows.
+
+```sh
+scripts/boat-check.sh --no-cargo -- diff -r "/home/user/release-output/$tag" "tests/fixtures/saves/$tag"
+scripts/boat-check.sh -- 'cargo test --profile ci --locked --test save_compat &&
+    cargo test --profile ci --locked --bin voxelcraft -- app::save::release_tests app::commands::tests::release_fixtures app::settings::tests::every_release_options &&
+    cargo test --profile ci --locked --no-default-features --test save_compat'
+scripts/boat-check.sh --done
+```
+
+### Original v0.x fixtures
+
+`tools/save_fixtures/` also holds the historical scripts. For each tag a Boat
+sandbox named `voxelcraft-saves-<tag>` clones the repository, builds the tag's game and
 agent client with the `ci` profile (tags before v0.16 get v0.16's `ci`
 profile appended to their `Cargo.toml`; their code is untouched) and runs
 `make-fixture.sh` under Xvfb with Mesa's software Vulkan. The run starts a
@@ -398,14 +463,6 @@ in its table slot (v1.0 Track 1b). Nothing else in a fixture is edited. The
 game logs `region storage: N chunk records in the overworld` when it opens
 a world's region files, and `saved N overworld chunk records to … written)`
 when a save it waited for is on disk; `collect.py` reads both, and counts
-the records in the first run's region files itself.
-
-```sh
-id=$(boat new --name voxelcraft-saves-v0-18 --type large --from voxelcraft-warm --json | jq -r 'select(.event=="ready") | .id')
-boat exec "$id" "mkdir -p ~/bin"
-for f in tools/save_fixtures/*; do boat scp "$f" "$id:/home/user/bin/$(basename "$f")"; done
-boat exec "$id" --timeout 0 "bash ~/bin/run-tag.sh v0.18"
-boat scp "$id:/home/user/out/v0.18.tar.gz" target/ && tar -C target -xzf target/v0.18.tar.gz
-python3 tools/save_fixtures/collect.py target/v0.18
-boat delete "$id" --yes
-```
+the records in the first run's region files itself. That trimming step
+applies to the optional live-run check. The published release fixtures
+above keep complete region files.
