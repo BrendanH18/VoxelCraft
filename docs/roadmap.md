@@ -4298,8 +4298,8 @@ feature; they are not a release step.
 
 Source changes go through [the repository's checks](../AGENTS.md#before-handing-work-back):
 targeted checks on Boat while working, then CI's full suite on the pushed
-commit (owner, 2026-11-22); its clippy and test job runs on Linux, macOS
-and Windows, the other jobs on Linux. Also run
+commit (owner, 2026-11-22). Clippy, library tests and binary/integration
+tests run in parallel on Linux, macOS and Windows. The other jobs run on Linux. Also run
 the applicable benchmark/player/save checks CI doesn't. Tests that merely mirror the
 implementation do not establish Java correctness.
 

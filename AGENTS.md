@@ -185,25 +185,29 @@ CI is the gate (owner, 2026-11-22; it replaces running the full chain in
 Boat before every hand-off). It runs the full suite once, on the pushed
 commit, and `main` is protected, so a change merges only with CI green.
 Agents don't run `scripts/boat-check.sh` with no command, or with `--full`,
-before handing work back. Those modes run nothing CI doesn't (compared
-2026-11-22): their `cargo fmt`, clippy and tests are CI's **rustfmt** job
-and its **clippy + test** job, which runs them on Linux, macOS and Windows,
-and `--full`'s `--no-default-features` clippy and tests are its
-**simulation without client dependencies** job. CI also runs Ruff, the
+before handing work back. CI runs **rustfmt** and checks Linux, macOS,
+Windows and the Linux simulation without client dependencies. Each
+configuration runs Clippy, library tests and binary/integration tests in
+parallel. The required checks report the results of all three jobs
+([CI layout and timings](docs/development.md#checks)). CI also runs Ruff, the
 headless benchmark, the asset check, the doc-link check and the Python tool
 tests it names ([ci.yml](.github/workflows/ci.yml)).
 
-CI's Rust checks are this chain:
+CI's Rust checks use these commands, adding `--no-default-features` to the
+headless Clippy and test jobs. Quote the glob so Cargo selects every
+integration target without also building the library test harness.
 
 ```sh
-cargo fmt --check && cargo clippy --profile ci --all-targets --locked -- -D warnings && cargo test --profile ci --locked
+cargo fmt --check
+cargo clippy --profile ci --locked --all-targets -- -D warnings
+cargo test --profile ci --locked --lib
+cargo test --profile ci --locked --bins --test '*'
+cargo test --profile ci --locked --doc
 ```
 
-Checks and tests use the `ci` profile (owner, 2026-11-21): release's
-optimisations and assertions without its cross-crate link-time optimisation
-or, from 2026-12-11, its abort-on-panic, which made `cargo test` compile
-the library twice ([timings](docs/development.md#checks)). Only shipped
-builds use `--release`.
+Checks and tests use the `ci` profile (owner, 2026-11-21) with opt-level 1
+for VoxelCraft, opt-level 3 for dependencies, unwinding on panic and no
+cross-crate link-time optimisation. Only shipped builds use `--release`.
 
 1. While working, run targeted checks: `cargo fmt --check` here, and the
    rest on Boat with `scripts/boat-check.sh -- CMD`. VoxelCraft is one
@@ -247,7 +251,8 @@ builds use `--release`.
 3. These aren't in CI, so they stay required before hand-off:
    - a new `tools/test_*.py`: CI runs only the tool test files `ci.yml`
      names (`test_benchmark_scenes.py`, `test_capture_scenes.py`,
-     `test_check_doc_links.py` and `test_campaign_ledger.py`), so run a new
+     `test_check_doc_links.py`, `test_campaign_ledger.py` and
+     `test_javap_util.py`), so run a new
      one on Boat until it's added there;
    - the relevant visual and persistence checks below. CI runs the
      headless generation and meshing benchmark; scripted scenes and
