@@ -445,6 +445,25 @@ pub struct Progress {
 }
 
 impl Progress {
+    /// Rebind obtained criteria and queued events by name. Leave the
+    /// accrued experience alone and never grant a completion twice.
+    pub(crate) fn rebind(&mut self, old: &[String]) {
+        let remap = |id: AdvancementId| by_key(old.get(usize::from(id.0))?);
+        self.done = std::mem::take(&mut self.done)
+            .into_iter()
+            .filter_map(|(id, mut criteria)| {
+                let next = remap(id)?;
+                let advancement = get(next);
+                criteria.retain(|name, _| advancement.criteria.iter().any(|c| &c.name == name));
+                (!criteria.is_empty()).then_some((next, criteria))
+            })
+            .collect();
+        for events in [&mut self.completed, &mut self.rewards, &mut self.deferred] {
+            *events = events.drain(..).filter_map(remap).collect();
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     /// `PlayerAdvancements.award`: grants one criterion. Returns whether it
     /// was new. Completing the advancement queues it for [`Self::take_completed`].
     pub fn grant(&mut self, id: AdvancementId, criterion: &str, now: u64) -> bool {

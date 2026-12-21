@@ -424,6 +424,10 @@ impl<'a> Ctx<'a> {
 #[derive(Default, Debug)]
 pub struct Registries {
     pub predicates: BTreeMap<String, Condition>,
+    /// Composite conditions and random potion functions resolve these in
+    /// their own snapshot, including during reload validation.
+    predicate_tags: BTreeMap<String, Vec<Condition>>,
+    potion_tags: BTreeMap<String, Vec<crate::potion::Potion>>,
     pub item_modifiers: BTreeMap<String, Function>,
     pub loot_tables: BTreeMap<String, table::Table>,
     pub slot_sources: BTreeMap<String, slot::SlotSource>,
@@ -500,13 +504,32 @@ impl Registries {
     /// v1.6 integration: the registries of the enabled data packs, top pack
     /// winning, each element that fails to load logged as Java does.
     pub fn from_packs(packs: &crate::datapack::DataPacks) -> Self {
+        Self::with_tables(packs, &packs.files("loot_table"))
+    }
+
+    /// Game drops and commands differ only in which loot tables can
+    /// override a built-in. Both need the same providers and tags.
+    pub(crate) fn with_tables(packs: &crate::datapack::DataPacks, tables: &[(String, Vec<u8>)]) -> Self {
+        use crate::datapack::files::resolve_tags;
+        use crate::potion::Potion;
+
         let mut out = Self::from_sources(
             &packs.files("predicate"),
             &packs.files("item_modifier"),
-            &packs.files("loot_table"),
+            tables,
             &packs.files("slot_source"),
         );
         out.add_providers(&packs.files("context_float_provider"), &packs.files("context_int_provider"));
+        out.predicate_tags = resolve_tags(&packs.tags("tags/predicate"), |id| {
+            out.predicates.contains_key(id) || builtin::predicate(id).is_some()
+        })
+        .into_iter()
+        .map(|(tag, ids)| (tag, ids.into_iter().map(Condition::Reference).collect()))
+        .collect();
+        out.potion_tags = resolve_tags(&packs.tags("tags/potion"), |id| Potion::from_id(id).is_some())
+            .into_iter()
+            .map(|(tag, ids)| (tag, ids.iter().filter_map(|id| Potion::from_id(id)).collect()))
+            .collect();
         for e in &out.errors {
             log::error!("{e}");
         }

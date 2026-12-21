@@ -556,11 +556,14 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
             return None;
         }
     };
-    if let Some(e) = super::unreadable_level(&storage, false) {
-        log::error!("Can't open the world \"{level}\": {e}; nothing was changed");
-        return None;
-    }
-    let new = (!storage.exists()).then(|| config.new_world());
+    let existing = match super::read_level(&storage, false) {
+        Ok(level) => level,
+        Err(e) => {
+            log::error!("Can't open the world \"{level}\": {e}; nothing was changed");
+            return None;
+        }
+    };
+    let new = existing.is_none().then(|| config.new_world());
     // Java logs the enum's own name (`GameType.toString`).
     log::info!("Default game type: {}", config.game_mode.name().to_uppercase());
     // Java names the address before it binds; this names the port bound,
@@ -587,6 +590,13 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
     );
     log::info!("Preparing level \"{level}\"");
     let started = Instant::now();
+    let data = match super::startup::WorldData::open(&storage, existing, new.as_ref()) {
+        Ok(data) => data,
+        Err(e) => {
+            log::error!("Can't open the world \"{level}\": {e}");
+            return None;
+        }
+    };
     // `view-distance` and `simulation-distance`, clamped as `ChunkMap`
     // does (2–32); LAN guests also stop at `LAN_VIEW_MAX`.
     let mut settings = settings::Settings {
@@ -606,7 +616,7 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
         gilrs: None,
         loading: None,
     };
-    let mut game = Game::start(shell, args, &config.dir, &level, new);
+    let mut game = Game::start(shell, args, &config.dir, &level, new, data);
     game.session_lock = Some(lock);
     game.console.echo = true;
     // `initServer`: `gamemode` is the world's default game mode at every
@@ -891,13 +901,17 @@ mod tests {
     }
 
     fn start_test_server(dir: &std::path::Path) -> Game {
+        try_start_test_server(dir).expect("the server opens")
+    }
+
+    fn try_start_test_server(dir: &std::path::Path) -> Option<Game> {
         let args = crate::parse_args_from(["--server".to_string(), dir.display().to_string()]).unwrap();
         let mut config = Config::new(dir.to_owned());
         config.address = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         config.seed = Some(1);
         // Java 26.4's `white-list` is on by default; these guests aren't on it.
         config.white_list = false;
-        open(&args, config).expect("the server opens")
+        open(&args, config)
     }
 
     fn join_alex(game: &mut Game) -> Connection {
@@ -1036,6 +1050,105 @@ mod tests {
             assert!(Instant::now() < deadline, "no reply to {command}");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// Run this server in its own process. Other server tests open
+    /// vanilla worlds and would reset the process-wide pack registries.
+    #[test]
+    fn reload_across_levels_is_atomic_for_the_console_and_operator() {
+        use crate::world::terrain::Dimension;
+        use std::fs;
+        use std::sync::Arc;
+        use voxelcraft::advancement::by_key;
+        use voxelcraft::agent::Agent;
+        use voxelcraft::datapack::{generation, repository::new_pack_mcmeta};
+
+        const CHILD: &str = "VC_TEST_SERVER_RELOAD";
+        if std::env::var_os(CHILD).is_none() {
+            let test = std::thread::current();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", test.name().unwrap(), "--nocapture"])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{stdout}\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+
+        let (mut game, dir) = open_test_server("pack-reload");
+        let pack = game.data_packs.dir().unwrap().join("test");
+        let tree = pack.join("data/demo/advancement");
+        fs::create_dir_all(&tree).unwrap();
+        fs::write(pack.join("pack.mcmeta"), new_pack_mcmeta("reload test")).unwrap();
+        let entry = r#"{"criteria":{"found":{"trigger":"minecraft:impossible"}}}"#;
+        fs::write(tree.join("progress.json"), entry).unwrap();
+        let console =
+            |game: &mut Game| game.run_console_command("reload").into_iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        assert_eq!(console(&mut game), ["Reloading!"]);
+        let first = by_key("demo:progress").unwrap();
+        game.agents.insert("Alex".into(), Agent::new(game.session.player.pos));
+        game.agents.players.get_mut("Alex").unwrap().dimension = Some(Dimension::Nether);
+        let mut client = join_alex(&mut game);
+        let i = game.level_index(Dimension::Nether).unwrap();
+        let session = &mut game.levels[i].players.get_mut("Alex").unwrap().agent.session;
+        assert!(session.advancements.grant(first, "found", 123));
+        let old = generation();
+        let packs = game.data_packs.packs().clone();
+        let library = game.functions.library.clone();
+        let starts = ["Unknown or incomplete command", "Reload failed", "Reloading!"];
+        assert!(guest_reply(&mut game, &mut client, "/reload", &starts).starts_with(starts[0]));
+        game.run_console_command("op Alex");
+        fs::write(tree.join("earlier.json"), "{").unwrap();
+        let failed = "Reload failed; keeping old data";
+        assert_eq!(console(&mut game), [failed]);
+        assert_eq!(guest_reply(&mut game, &mut client, "/reload", &starts).to_string(), failed);
+        assert!(Arc::ptr_eq(&packs, game.data_packs.packs()));
+        assert!(Arc::ptr_eq(&library, &game.functions.library));
+        assert_eq!(generation(), old);
+        assert!(game.levels[i].players["Alex"].agent.session.advancements.is_done(first));
+
+        // The operator runs in the Nether, while the server has the
+        // Overworld held aside. Insert an id before Alex's earned one.
+        fs::write(tree.join("earlier.json"), entry).unwrap();
+        assert_eq!(guest_reply(&mut game, &mut client, "/reload", &starts).to_string(), "Reloading!");
+        assert_eq!(generation(), old + 1);
+        assert!(!Arc::ptr_eq(&library, &game.functions.library));
+        assert!(game.functions.load_due());
+        let check = |game: &Game| {
+            let now = by_key("demo:progress").unwrap();
+            assert_ne!(now, first);
+            let i = game.level_index(Dimension::Nether).unwrap();
+            let progress = &game.levels[i].players["Alex"].agent.session.advancements;
+            assert!(progress.is_done(now));
+            assert!(!progress.is_done(by_key("demo:earlier").unwrap()));
+        };
+        check(&game);
+        assert!(game.stop_server());
+        drop(client);
+        drop(game);
+        let level = pack.parent().unwrap().parent().unwrap().join("level.txt");
+        let saved = fs::read(&level).unwrap();
+        let before_restart = generation();
+        fs::write(tree.join("earlier.json"), "{").unwrap();
+        assert!(try_start_test_server(&dir).is_none(), "a broken pack must not start a partial world");
+        assert_eq!(fs::read(&level).unwrap(), saved);
+        assert_eq!(generation(), before_restart);
+        fs::write(tree.join("earlier.json"), entry).unwrap();
+        fs::write(pack.join("pack.mcmeta"), "broken").unwrap();
+        assert!(try_start_test_server(&dir).is_none(), "a saved selection cannot silently disappear");
+        assert_eq!(fs::read(&level).unwrap(), saved);
+        assert_eq!(generation(), before_restart);
+        fs::write(pack.join("pack.mcmeta"), new_pack_mcmeta("reload test")).unwrap();
+        let mut game = start_test_server(&dir);
+        let _client = join_alex(&mut game);
+        check(&game);
+        drop(game);
+        let _ = fs::remove_dir_all(dir);
     }
 
     /// Read all the replies, even when an operator's help spans more

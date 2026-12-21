@@ -1133,9 +1133,10 @@ impl Game {
                     p @ (Packet::PackRecipes { .. }
                     | Packet::PackAdvancements { .. }
                     | Packet::PackTags { .. }
-                    | Packet::PackSoundSets { .. }) => match self.lan.pack_parts.push(&p) {
-                        Ok(Some(done)) => self.install_lan_packs(done),
-                        Ok(None) => {}
+                    | Packet::PackSoundSets { .. }
+                    | Packet::DialogRegistryPart { .. }) => match self.lan.pack_parts.push(&p) {
+                        Ok(true) => self.install_lan_packs(),
+                        Ok(false) => {}
                         Err(()) => {
                             self.lan.lost = Some("Invalid server data packs".into());
                             break;
@@ -1165,18 +1166,6 @@ impl Game {
                     Packet::Waypoint(p) => self.receive_waypoint(&p),
                     // v1.12 Track 1: everyone on the host's list.
                     Packet::PlayerList(list) => self.across.tab = Some(list),
-                    p @ Packet::DialogRegistryPart { .. } => match self.lan.pack_parts.push(&p) {
-                        Ok(Some(pack_parts::Done::Dialogs)) => {
-                            let v = std::mem::take(&mut self.lan.pack_parts.dialogs);
-                            self.receive_lan_dialogs(&v);
-                            self.tell_unsynced_packs();
-                        }
-                        Ok(_) => {}
-                        Err(()) => {
-                            self.lan.lost = Some("Invalid server dialogs".into());
-                            break;
-                        }
-                    },
                     Packet::Dialog(shown) => {
                         let shown = match shown.map(|s| serde_json::from_str::<Value>(&s)) {
                             None => None,
@@ -2965,12 +2954,13 @@ impl Game {
             // v0.18 Track 5: the guest's recipe book when it changed, and the
             // rule that hides the result of recipes it doesn't know.
             let book_revision = bot.agent.session.recipe_book.revision;
-            if peer.recipe_book_sent != Some(book_revision) {
+            let packs_current = peer.pack_parts.current();
+            if packs_current && peer.recipe_book_sent != Some(book_revision) {
                 snapshot["recipe_book"] = json!(bot.agent.session.recipe_book.serialize());
             }
             // v1.4 Track 3: the guest's advancement progress, when it changed.
             let advancements_revision = bot.agent.session.advancements.revision;
-            if peer.advancements_sent != Some(advancements_revision) {
+            if packs_current && peer.advancements_sent != Some(advancements_revision) {
                 snapshot["advancements"] = json!(bot.agent.session.advancements.serialize());
             }
             if peer.statistics_wanted {
@@ -3228,13 +3218,17 @@ impl Game {
     /// v1.7 Track 1: the host's pack data is whole: it becomes this guest's
     /// (the recipe book's pages rebuild with the new install), and a new
     /// tree's progress (sent next) comes without toasts, as the first does.
-    fn install_lan_packs(&mut self, done: pack_parts::Done) {
-        self.lan.pack_parts.remote.install();
+    fn install_lan_packs(&mut self) {
+        let previous = voxelcraft::datapack::PreviousIds::capture();
+        std::mem::take(&mut self.lan.pack_parts.remote).install();
+        previous.rebind(&mut self.session);
+        self.recipe_book.packs_changed();
+        self.recipe_book.synced = false;
+        self.lan.advancements_synced = false;
+        self.toasts.forget_advancements();
+        let dialogs = std::mem::take(&mut self.lan.pack_parts.dialogs);
+        self.receive_lan_dialogs(&dialogs);
         self.tell_unsynced_packs();
-        if done == pack_parts::Done::Advancements {
-            self.lan.advancements_synced = false;
-            self.toasts.forget_advancements();
-        }
     }
 
     /// v1.10 Track 1 (issue #147): says which of the host's pack data was

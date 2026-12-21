@@ -58,7 +58,7 @@ pub enum Kind {
     ApplyBonus(String, Formula),
     ExplosionDecay,
     SetPotion(String),
-    SetRandomPotion(Option<Vec<String>>),
+    SetRandomPotion(Option<super::Ids>),
     SetInstrument(String),
     SetComponents(serde_json::Map<String, Value>),
     SetOminousBottleAmplifier(Int),
@@ -304,13 +304,7 @@ impl Function {
             }
             "explosion_decay" => Kind::ExplosionDecay,
             "set_potion" => Kind::SetPotion(full_id(string(v, "id")?)),
-            "set_random_potion" => Kind::SetRandomPotion(match v.get("options") {
-                None => None,
-                Some(o) => Some(match super::Ids::parse(o)? {
-                    super::Ids::List(l) => l,
-                    super::Ids::Tag(t) => return Err(format!("Unknown potion tag: {t}")),
-                }),
-            }),
+            "set_random_potion" => Kind::SetRandomPotion(v.get("options").map(super::Ids::parse).transpose()?),
             "set_instrument" => Kind::SetInstrument(string(v, "options")?.to_string()),
             "set_components" => Kind::SetComponents(field(v, "components")?.as_object().ok_or("Not a map")?.clone()),
             "set_ominous_bottle_amplifier" => Kind::SetOminousBottleAmplifier(int("amplifier")?),
@@ -542,8 +536,14 @@ impl Function {
                 }
             }
             Kind::SetRandomPotion(options) => {
-                let all: Vec<crate::potion::Potion> = match options {
-                    Some(ids) => ids.iter().filter_map(|i| crate::potion::Potion::from_id(i)).collect(),
+                let all: std::borrow::Cow<'_, [crate::potion::Potion]> = match options {
+                    Some(super::Ids::List(ids)) => {
+                        ids.iter().filter_map(|i| crate::potion::Potion::from_id(i)).collect()
+                    }
+                    Some(super::Ids::Tag(tag)) => {
+                        let Some(all) = ctx.registries.and_then(|r| r.potion_tags.get(tag)) else { return true };
+                        std::borrow::Cow::Borrowed(all)
+                    }
                     None => crate::potion::Potion::all().collect(),
                 };
                 if !all.is_empty() {

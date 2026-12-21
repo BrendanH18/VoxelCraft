@@ -100,24 +100,14 @@ pub fn validation(packs: &super::DataPacks, registries: &Registries) -> Vec<loot
 /// v1.10 Track 7: [`validation`] for packs not yet loaded (the Select
 /// Data Packs screen's check).
 pub fn validate_packs(packs: &super::DataPacks) -> Vec<loot_data::validate::Problem> {
-    let registries = Registries::from_sources(
-        &packs.files("predicate"),
-        &packs.files("item_modifier"),
-        &pack_tables(packs),
-        &packs.files("slot_source"),
-    );
+    let registries = Registries::with_tables(packs, &pack_tables(packs));
     validation(packs, &registries)
 }
 
 impl PackLoot {
     pub fn build(packs: &super::DataPacks) -> Self {
         let tables = pack_tables(packs);
-        let registries = Registries::from_sources(
-            &packs.files("predicate"),
-            &packs.files("item_modifier"),
-            &tables,
-            &packs.files("slot_source"),
-        );
+        let registries = Registries::with_tables(packs, &tables);
         // v1.10 Track 7: `Found validation problems in loot data`.
         let problems = validation(packs, &registries);
         if !problems.is_empty() {

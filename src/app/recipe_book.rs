@@ -99,6 +99,19 @@ pub(super) struct View {
 }
 
 impl View {
+    /// The recipe ids and collection indices in an open book belong to
+    /// the previous install. Keep the player's search, tab and page.
+    pub(super) fn packs_changed(&mut self) {
+        self.ghost = None;
+        self.last = None;
+        self.last_placed = None;
+        self.overlay = None;
+        self.shown.clear();
+        self.tabs.clear();
+        self.key = None;
+        self.pulses.clear();
+    }
+
     /// A page arrow (`RecipeBookPage.mouseClicked`): the page stays when it
     /// is rebuilt, which marks its recipes seen.
     fn turn_page(&mut self, forward: bool) {

@@ -251,17 +251,52 @@ pub fn builtin_tag(kind: &str, tag: &str) -> Option<&'static [String]> {
 
 /// Every tag folder of `packs` resolved, ids without `minecraft:`.
 fn resolve_kinds(packs: &DataPacks) -> BTreeMap<&'static str, BTreeMap<String, Vec<String>>> {
-    let mut tags = BTreeMap::new();
-    for kind in TAG_KINDS {
-        let raw = packs.tags(&format!("tags/{kind}"));
-        let resolved = resolve_tags(&raw, |id| exists(kind, id));
-        let bare: BTreeMap<String, Vec<String>> = resolved
-            .into_iter()
-            .map(|(tag, ids)| (super::bare(&tag).to_string(), ids.iter().map(|i| super::bare(i).to_string()).collect()))
-            .collect();
-        tags.insert(kind, bare);
+    TAG_KINDS.into_iter().map(|kind| (kind, resolve_kind(packs, kind))).collect()
+}
+
+fn resolve_kind(packs: &DataPacks, kind: &str) -> BTreeMap<String, Vec<String>> {
+    let raw = packs.tags(&format!("tags/{kind}"));
+    resolve_tags(&raw, |id| exists(kind, id))
+        .into_iter()
+        .map(|(tag, ids)| (super::bare(&tag).to_string(), ids.iter().map(|i| super::bare(i).to_string()).collect()))
+        .collect()
+}
+
+/// Validate the overlays against the candidate's tags, never the current
+/// world's. A malformed higher-priority file would otherwise erase its
+/// built-in recipe, advancement or chest table at install time.
+pub(super) fn check_overlays(packs: &DataPacks, problems: &mut Vec<String>) {
+    let recipes = packs.files("recipe");
+    if !recipes.is_empty() {
+        let items = resolve_kind(packs, "item");
+        for (id, bytes) in recipes {
+            if let Err(e) = super::recipes::parse_in(&id, &bytes, &items, Some(packs)) {
+                problems.push(format!("recipe {id}: {e}"));
+            }
+        }
     }
-    tags
+    for (id, bytes) in packs.files("advancement") {
+        // The built-in translations affect display text only.
+        match normalize_advancement(&bytes, &serde_json::Map::new()) {
+            Err(e) => problems.push(format!("advancement {id}: {e}")),
+            Ok(v)
+                if v.get("display").is_some()
+                    && v.get("parent").is_some() == v["display"].get("background").is_some() =>
+            {
+                problems.push(format!("advancement {id}: Only visible roots require and allow a background"));
+            }
+            Ok(_) => {}
+        }
+    }
+    for (id, bytes) in packs.files("loot_table") {
+        // The typed command registries report syntax errors. The
+        // structure loot reader also checks the shape and entry weights.
+        if let Ok(v) = serde_json::from_slice::<Value>(&bytes)
+            && let Err(e) = check_loot_table(&v)
+        {
+            problems.push(format!("loot_table {id}: {e}"));
+        }
+    }
 }
 
 /// The game's table name for a loot table id: `minecraft:chests/x` is
@@ -308,7 +343,7 @@ pub fn check_loot_table(v: &Value) -> Result<(), String> {
 impl Active {
     fn build(packs: Arc<DataPacks>) -> Self {
         let tags = resolve_kinds(&packs);
-        let mut recipes = Overlay::build(&packs.layered("recipe"), &tags["item"]);
+        let mut recipes = Overlay::build_in(&packs.layered("recipe"), &tags["item"], Some(&packs));
         let mut loot = BTreeMap::new();
         for (id, bytes, above) in packs.layered("loot_table") {
             let key = loot_key(&id);
@@ -415,6 +450,16 @@ pub fn builtin_tags() -> BTreeMap<&'static str, BTreeMap<String, Vec<String>>> {
         Some(t) => format!("#minecraft:{}", super::bare(t)),
         None => format!("minecraft:{}", super::bare(v)),
     };
+    // 26.4's five potion tags. The order for a random potion is the
+    // same one used for a fletcher's offer.
+    for tag in ["douses_fire", "extinguishes_entities", "hurts_water_sensitive_entities", "rehydrates_axolotls"] {
+        add("potion", tag, vec![namespaced("water")]);
+    }
+    add(
+        "potion",
+        "tradeable",
+        crate::entity::villager::trades::TRADEABLE_POTIONS.iter().map(|p| namespaced(p)).collect(),
+    );
     // v1.7 Track 2: block tags too, so a pack adds to `#mineable/pickaxe`.
     // v1.9 Track 7: fluid tags too (`#swimmable`).
     for kind in ["block", "entity_type", "item", "worldgen/biome", "fluid", "block_sound_set"] {
@@ -462,6 +507,7 @@ pub fn normalize_advancement(bytes: &[u8], vanilla: &serde_json::Map<String, Val
         None => Value::Array(criteria.keys().map(|c| serde_json::json!([c])).collect()),
         Some(r) => {
             let groups = r.as_array().ok_or("requirements is not a list")?;
+            let mut used = std::collections::BTreeSet::new();
             for g in groups {
                 let names = g.as_array().ok_or("requirements group is not a list")?;
                 if names.is_empty() {
@@ -469,12 +515,11 @@ pub fn normalize_advancement(bytes: &[u8], vanilla: &serde_json::Map<String, Val
                 }
                 for n in names {
                     let n = n.as_str().ok_or("requirement is not a string")?;
-                    if !criteria.contains_key(n) {
-                        log::warn!(
-                            "Advancement completion requirements did not exactly match specified criteria: unknown {n}"
-                        );
-                    }
+                    used.insert(n);
                 }
+            }
+            if used.len() != criteria.len() || criteria.keys().any(|n| !used.contains(n.as_str())) {
+                return Err("Advancement completion requirements did not exactly match specified criteria".into());
             }
             r.clone()
         }

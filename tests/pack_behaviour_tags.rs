@@ -145,7 +145,7 @@ fn pack_block_tags_change_plants_climbing_and_blocks_until_reload() {
     assert!(voxelcraft::world::end_blocks::supports_chorus(Block::STONE));
     assert!(!voxelcraft::world::end_blocks::supports_chorus_flower(Block::STONE));
 
-    manager.reload_with(&["vanilla"]);
+    manager.reload_with(&["vanilla"]).unwrap();
     assert!(!Block::POPPY.can_stay_on(Block::STONE));
     assert!(!Block::DEAD_BUSH.can_stay_on(Block::STONE));
     assert!(Block::SUGAR_CANE.can_stay_on(Block::SAND));
@@ -193,7 +193,7 @@ fn pack_item_and_entity_tags_change_foods_piglins_and_mounts_until_reload() {
     assert_eq!(game_tags::entity(EntityTag::Raiders, MobKind::Cow), Some(true));
     assert_eq!(game_tags::entity(EntityTag::Raiders, MobKind::Pillager), None);
 
-    manager.reload_with(&["vanilla"]);
+    manager.reload_with(&["vanilla"]).unwrap();
     assert!(!MobKind::Cow.breeding_food(Item::STICK));
     assert!(!voxelcraft::entity::nether::is_loved(Item::STICK));
     assert!(voxelcraft::world::beacon::is_payment(Item::DIAMOND));
@@ -270,7 +270,7 @@ fn pack_biome_tags_reach_fillbiome_execute_predicates_and_spawns() {
         voxelcraft::content::wolf_variant::for_biome("savanna")
     );
 
-    manager.reload_with(&["vanilla"]);
+    manager.reload_with(&["vanilla"]).unwrap();
     assert!(!voxelcraft::loot_data::tagged("worldgen/biome", "#minecraft:is_savanna", "plains"));
     let gone = run(&mut world, "execute if biome 1 141 1 #demo:here");
     assert!(gone.errors[0].starts_with("Can't find tag 'demo:here'"));

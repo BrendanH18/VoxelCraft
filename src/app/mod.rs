@@ -609,7 +609,8 @@ impl App {
             self.title = Some(title);
             return;
         }
-        let lock = Storage::new(self.saves_dir.join(world_dir)).lock();
+        let storage = Storage::new(self.saves_dir.join(world_dir));
+        let lock = storage.lock();
         if let Err(e) = &lock
             && !scripted
         {
@@ -626,22 +627,45 @@ impl App {
             return;
         }
         let replacing = new.is_some() || self.args.new_world || self.args.join.is_some();
-        if let Some(e) = unreadable_level(&Storage::new(self.saves_dir.join(world_dir)), replacing) {
-            log::error!("cannot open world '{world_dir}': {e}");
-            if scripted {
-                // Screenshots and benchmarks have no one to read the title screen.
-                eprintln!("cannot open world '{world_dir}': {e}");
-                std::process::exit(1);
+        let existing = match read_level(&storage, replacing) {
+            Ok(level) => level,
+            Err(e) => {
+                log::error!("cannot open world '{world_dir}': {e}");
+                if scripted {
+                    // Screenshots and benchmarks have no one to read the title screen.
+                    eprintln!("cannot open world '{world_dir}': {e}");
+                    std::process::exit(1);
+                }
+                // Nothing is changed: Java's "Failed to load world" screen offers
+                // the restore from `level.txt_old` (v1.0 Track 1).
+                drop(lock);
+                let mut title = title::Title::new(shell, &self.saves_dir);
+                title.show_recover(world_dir);
+                self.title = Some(title);
+                return;
             }
-            // Nothing is changed: Java's "Failed to load world" screen offers
-            // the restore from `level.txt_old` (v1.0 Track 1).
-            drop(lock);
-            let mut title = title::Title::new(shell, &self.saves_dir);
-            title.show_recover(world_dir);
-            self.title = Some(title);
-            return;
-        }
-        let mut game = Game::start(shell, &self.args, &self.saves_dir, world_dir, new);
+        };
+        let data = if self.args.join.is_some() {
+            startup::WorldData::guest()
+        } else {
+            match startup::WorldData::open(&storage, existing, new.as_ref()) {
+                Ok(data) => data,
+                Err(error) => {
+                    log::error!("cannot open world '{world_dir}': {error}");
+                    if scripted {
+                        eprintln!("cannot open world '{world_dir}': {error}");
+                        std::process::exit(1);
+                    }
+                    drop(lock);
+                    let mut title = title::Title::new(shell, &self.saves_dir);
+                    title.show_select();
+                    title.world_error(&voxelcraft::resource_pack::strings::get("dataPack.validation.failed"), error);
+                    self.title = Some(title);
+                    return;
+                }
+            }
+        };
+        let mut game = Game::start(shell, &self.args, &self.saves_dir, world_dir, new, data);
         game.session_lock = lock.ok();
         game.apply_settings();
         self.args.clear_one_shot();
@@ -652,7 +676,7 @@ impl App {
     fn join_lan(&mut self, connection: voxelcraft::lan::Connection, profile: String) {
         let shell = self.title.take().expect("title screen").into_shell();
         self.args.join = Some("connected".into());
-        let mut game = Game::start(shell, &self.args, &self.saves_dir, "lan-client", None);
+        let mut game = Game::start(shell, &self.args, &self.saves_dir, "lan-client", None, startup::WorldData::guest());
         game.lan.client = Some(connection);
         game.lan.profile = profile;
         game.arrival = None;
@@ -708,17 +732,19 @@ fn linked_world(dir: &std::path::Path, name: &str) -> Option<String> {
     ))
 }
 
-fn unreadable_level(storage: &Storage, replacing: bool) -> Option<String> {
+/// Use the exact level we checked. A second read could fail after the
+/// check and turn a damaged save into a new world.
+fn read_level(storage: &Storage, replacing: bool) -> Result<Option<LevelInfo>, String> {
     if replacing {
-        return None;
+        return Ok(None);
     }
     if storage.has_chunks_without_level() {
-        return Some("its level file is missing".into());
+        return Err("its level file is missing".into());
     }
     if !storage.exists() {
-        return None;
+        return Ok(None);
     }
-    storage.load_level().err().map(|e| format!("its level file is unreadable ({e})"))
+    storage.load_level().map(Some).map_err(|e| format!("its level file is unreadable ({e})"))
 }
 
 /// v1.11 Track 0: the window's renderer, which a dedicated server
@@ -4084,6 +4110,7 @@ mod pause_tests {
 
     #[test]
     fn unreadable_levels_are_not_opened() {
+        let unreadable_level = |storage: &Storage, replacing| read_level(storage, replacing).err();
         let dir = std::env::temp_dir().join(format!("voxelcraft-unreadable-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

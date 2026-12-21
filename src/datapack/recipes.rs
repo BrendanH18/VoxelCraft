@@ -276,6 +276,24 @@ fn book_category<'a>(o: &'a Map<String, Value>, allowed: &[&'a str]) -> Result<&
 
 /// Parses one pack recipe file.
 pub fn parse(id: &str, bytes: &[u8], tags: &BTreeMap<String, Vec<String>>) -> Result<PackRecipe, String> {
+    parse_in(id, bytes, tags, None)
+}
+
+/// A custom pattern can be valid even though the saved trim component
+/// currently supports only built-in patterns. Check the reference and
+/// the rest of the recipe before classifying it as unsupported.
+pub(super) fn valid_pattern(v: &Value) -> bool {
+    v.get("asset_id").and_then(Value::as_str).and_then(super::files::full_id).is_some()
+        && v.get("description").and_then(crate::text::from_json).is_some()
+        && v.get("decal").is_none_or(Value::is_boolean)
+}
+
+pub(super) fn parse_in(
+    id: &str,
+    bytes: &[u8],
+    tags: &BTreeMap<String, Vec<String>>,
+    packs: Option<&super::DataPacks>,
+) -> Result<PackRecipe, String> {
     let v: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     let o = v.as_object().ok_or_else(|| format!("Not a JSON object: {v}"))?;
     let kind = o.get("type").and_then(Value::as_str).ok_or("No key type in MapLike")?;
@@ -440,13 +458,34 @@ pub fn parse(id: &str, bytes: &[u8], tags: &BTreeMap<String, Vec<String>>) -> Re
         }
         "smithing_trim" => {
             category = Some(Category::Smithing);
-            let p = field("pattern")?.as_str().ok_or("pattern is not a string")?;
-            let full = super::files::full_id(p).ok_or_else(|| format!("Not a valid resource location: {p}"))?;
-            let pattern =
-                TrimPattern::from_name(super::bare(&full)).filter(|_| full.starts_with("minecraft:")).ok_or_else(
-                    || format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:trim_pattern]: {full}"),
-                )?;
-            Shape::SmithingTrim { template: ing("template")?, base: ing("base")?, addition: ing("addition")?, pattern }
+            let (template, base, addition) = (ing("template")?, ing("base")?, ing("addition")?);
+            let value = field("pattern")?;
+            let pattern = if let Some(p) = value.as_str() {
+                let full = super::files::full_id(p).ok_or_else(|| format!("Not a valid resource location: {p}"))?;
+                let pattern = full.strip_prefix("minecraft:").and_then(TrimPattern::from_name);
+                if pattern.is_none()
+                    && !packs
+                        .and_then(|p| p.file("trim_pattern", &full))
+                        .and_then(|bytes| serde_json::from_slice(bytes).ok())
+                        .is_some_and(|v| valid_pattern(&v))
+                {
+                    return Err(format!(
+                        "Unknown registry key in ResourceKey[minecraft:root / minecraft:trim_pattern]: {full}"
+                    ));
+                }
+                pattern
+            } else if valid_pattern(value) {
+                None
+            } else {
+                return Err("Invalid trim pattern".into());
+            };
+            match pattern {
+                Some(pattern) => Shape::SmithingTrim { template, base, addition, pattern },
+                None => {
+                    log::warn!("Recipe {id} uses a custom trim pattern that cannot be stored on armour");
+                    Shape::Other(kind.to_string())
+                }
+            }
         }
         "crafting_decorated_pot" => Shape::Other(kind.to_string()),
         k if k.starts_with("crafting_special_") => Shape::Other(kind.to_string()),
@@ -518,6 +557,14 @@ impl Overlay {
     /// The packs' recipe files (top pack per id, `above` the vanilla pack
     /// or not) over the built-in recipes.
     pub fn build(files: &[(String, Vec<u8>, bool)], tags: &BTreeMap<String, Vec<String>>) -> Self {
+        Self::build_in(files, tags, None)
+    }
+
+    pub(super) fn build_in(
+        files: &[(String, Vec<u8>, bool)],
+        tags: &BTreeMap<String, Vec<String>>,
+        packs: Option<&super::DataPacks>,
+    ) -> Self {
         let mut out = Self::default();
         for (id, bytes, above) in files {
             let bare = super::bare(id);
@@ -530,7 +577,7 @@ impl Overlay {
             if builtin {
                 out.replaced.insert(bare.to_string());
             }
-            match parse(id, bytes, tags) {
+            match parse_in(id, bytes, tags, packs) {
                 Ok(recipe) => out.recipes.push(recipe),
                 Err(e) => log::error!("Couldn't parse data file '{id}' from 'data/{}': {e}", recipe_path(id)),
             }

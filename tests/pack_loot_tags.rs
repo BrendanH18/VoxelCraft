@@ -105,7 +105,7 @@ fn pack_block_and_mob_tables_replace_the_built_in_drops_until_reload() {
     assert_eq!(mined(&mut w, Block::DIRT, None), [(Item::DIAMOND, 1)]);
 
     // `/reload` without the pack: the built-in drops again.
-    reopened.reload_with(&["vanilla"]);
+    reopened.reload_with(&["vanilla"]).unwrap();
     assert_eq!(mined(&mut w, Block::DIRT, None), [(Item::from(Block::DIRT), 1)]);
     assert!(!mined(&mut w, Block::GRAVEL, None).is_empty());
     assert!(zombie_drops(0, true).iter().all(|&(i, _)| i != Item::EMERALD && i != Item::STICK));
@@ -241,14 +241,14 @@ fn pack_tags_change_mining_fire_and_mobs_until_reload() {
     assert_eq!(game_tags::entity(EntityTag::FrogFood, MobKind::Slime), None);
 
     // `/reload` without the pack.
-    manager.reload_with(&["vanilla"]);
+    manager.reload_with(&["vanilla"]).unwrap();
     assert_eq!(mining::break_time(Block::DIRT, wood), dirt_by_pickaxe);
     assert!(mining::can_harvest(Block::STONE, iron));
     assert_eq!(game_tags::infiniburn(Block::PLANKS, Dimension::Overworld), None);
     assert_eq!(MobKind::Pig.enchant_target(), Creature::Other);
     assert!(voxelcraft::world::jukebox::is_skeleton(MobKind::Skeleton));
     // And with it again.
-    manager.reload_with(&["vanilla", "file/tags"]);
+    manager.reload_with(&["vanilla", "file/tags"]).unwrap();
     assert!(!mining::can_harvest(Block::STONE, iron));
     let _ = std::fs::remove_dir_all(&dir);
 }

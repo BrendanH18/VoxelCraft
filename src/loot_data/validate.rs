@@ -376,6 +376,7 @@ impl<'a> Validator<'a> {
         match c {
             Condition::Inverted(t) => self.constant(t, seen).map(|v| !v),
             Condition::AllOf(terms) => {
+                let terms = terms.resolve(self.registries)?;
                 let values: Vec<_> = terms.iter().map(|t| self.constant(t, seen)).collect();
                 if values.contains(&Some(false)) {
                     Some(false)
@@ -386,6 +387,7 @@ impl<'a> Validator<'a> {
                 }
             }
             Condition::AnyOf(terms) => {
+                let terms = terms.resolve(self.registries)?;
                 let values: Vec<_> = terms.iter().map(|t| self.constant(t, seen)).collect();
                 if values.contains(&Some(true)) {
                     Some(true)
@@ -414,6 +416,12 @@ impl<'a> Validator<'a> {
         match c {
             Condition::Inverted(t) => self.condition(&format!("{path}.term"), t),
             Condition::AllOf(terms) | Condition::AnyOf(terms) => {
+                let Some(terms) = terms.resolve(self.registries) else {
+                    if let super::condition::Terms::Tag(tag) = terms {
+                        self.report(path, true, format!("Unknown predicate tag: #{tag}"));
+                    }
+                    return;
+                };
                 for (i, t) in terms.iter().enumerate() {
                     self.condition(&format!("{path}.terms[{i}]"), t);
                 }
@@ -445,6 +453,11 @@ impl<'a> Validator<'a> {
             self.report(path, true, format!("Parameters [{}] are not provided in this context", names.join(", ")));
         }
         match &f.kind {
+            Kind::SetRandomPotion(Some(super::Ids::Tag(tag))) => {
+                if !self.registries.is_some_and(|r| r.potion_tags.contains_key(tag)) {
+                    self.report(path, true, format!("Unknown potion tag: #{tag}"));
+                }
+            }
             Kind::Sequence(fs) => {
                 for (i, g) in fs.iter().enumerate() {
                     self.function(&format!("{path}.functions[{i}]"), g);

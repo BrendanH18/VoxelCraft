@@ -9,6 +9,8 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use crate::checksum::crc32;
+
 /// The most one entry may inflate to, so a hostile archive can't exhaust
 /// memory (no vanilla-sized pack file comes near it).
 pub const MAX_ENTRY: usize = 256 << 20;
@@ -20,6 +22,8 @@ const MAX_DIRECTORY: u32 = 64 << 20;
 #[derive(Clone, Copy, Debug)]
 struct Entry {
     method: u16,
+    crc: u32,
+    encrypted: bool,
     compressed: u32,
     size: u32,
     local: u32,
@@ -75,6 +79,7 @@ impl Zip {
             }
             let flags = u16_at(&dir, at + 8).ok_or("bad zip")?;
             let method = u16_at(&dir, at + 10).ok_or("bad zip")?;
+            let crc = u32_at(&dir, at + 16).ok_or("bad zip")?;
             let compressed = u32_at(&dir, at + 20).ok_or("bad zip")?;
             let size = u32_at(&dir, at + 24).ok_or("bad zip")?;
             let name_len = u16_at(&dir, at + 28).ok_or("bad zip")? as usize;
@@ -83,12 +88,13 @@ impl Zip {
             let local = u32_at(&dir, at + 42).ok_or("bad zip")?;
             let name = dir.get(at + 46..at + 46 + name_len).ok_or("bad zip")?;
             at += 46 + name_len + extra_len + comment_len;
-            // Encrypted entries can't be read; directories hold nothing.
-            if flags & 1 != 0 || name.ends_with(b"/") {
+            // Keep unreadable entries listed. Otherwise a partly
+            // encrypted pack would appear to have loaded successfully.
+            if name.ends_with(b"/") {
                 continue;
             }
             let name = String::from_utf8_lossy(name).replace('\\', "/");
-            entries.entry(name).or_insert(Entry { method, compressed, size, local });
+            entries.entry(name).or_insert(Entry { method, crc, encrypted: flags & 1 != 0, compressed, size, local });
         }
         Ok(Zip { path: path.to_path_buf(), entries })
     }
@@ -126,6 +132,9 @@ impl Zip {
             return None;
         }
         let read = || -> Result<Vec<u8>, String> {
+            if e.encrypted {
+                return Err("encrypted entries are not supported".into());
+            }
             let mut file = File::open(&self.path).map_err(|e| e.to_string())?;
             let mut header = [0; 30];
             file.seek(SeekFrom::Start(e.local.into())).map_err(|e| e.to_string())?;
@@ -142,18 +151,22 @@ impl Zip {
             if data.len() != e.compressed as usize {
                 return Err("entry runs past the end of the archive".into());
             }
-            match e.method {
-                0 => Ok(data),
+            let bytes = match e.method {
+                0 => data,
                 8 => {
-                    let out = miniz_oxide::inflate::decompress_to_vec_with_limit(&data, limit)
+                    let out = miniz_oxide::inflate::decompress_to_vec_with_limit(&data, e.size as usize)
                         .map_err(|e| format!("inflate: {e:?}"))?;
                     if out.len() != e.size as usize {
                         return Err(format!("inflated to {} bytes, not {}", out.len(), e.size));
                     }
-                    Ok(out)
+                    out
                 }
-                m => Err(format!("compression method {m} is not supported")),
+                m => return Err(format!("compression method {m} is not supported")),
+            };
+            if crc32(&bytes) != e.crc {
+                return Err("entry checksum mismatch".into());
             }
+            Ok(bytes)
         };
         read().map_err(|err| log::warn!("{}: can't read {name}: {err}", self.path.display())).ok()
     }
@@ -162,22 +175,13 @@ impl Zip {
 /// Writes a zip archive of `files` (name, bytes), stored or deflated: the
 /// tests' and tools' packs.
 pub fn write(files: &[(&str, &[u8])], deflate: bool) -> Vec<u8> {
-    let crc = |data: &[u8]| {
-        let mut c = 0xFFFF_FFFFu32;
-        for &b in data {
-            c ^= u32::from(b);
-            for _ in 0..8 {
-                c = if c & 1 != 0 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
-            }
-        }
-        !c
-    };
     let mut out = Vec::new();
     let mut central = Vec::new();
     for (name, data) in files {
         let (method, body) =
             if deflate { (8u16, miniz_oxide::deflate::compress_to_vec(data, 6)) } else { (0, data.to_vec()) };
         let offset = out.len() as u32;
+        let crc = crc32(data);
         let head = |sig: u32, central: bool| {
             let mut h = Vec::new();
             h.extend_from_slice(&sig.to_le_bytes());
@@ -188,7 +192,7 @@ pub fn write(files: &[(&str, &[u8])], deflate: bool) -> Vec<u8> {
             h.extend_from_slice(&0u16.to_le_bytes());
             h.extend_from_slice(&method.to_le_bytes());
             h.extend_from_slice(&[0; 4]);
-            h.extend_from_slice(&crc(data).to_le_bytes());
+            h.extend_from_slice(&crc.to_le_bytes());
             h.extend_from_slice(&(body.len() as u32).to_le_bytes());
             h.extend_from_slice(&(data.len() as u32).to_le_bytes());
             h.extend_from_slice(&(name.len() as u16).to_le_bytes());

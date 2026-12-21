@@ -251,31 +251,24 @@ impl Game {
         // guest's command or reward) waits until `with_level` has put every
         // level back, so every player's progress is read back over the new
         // tree.
-        if self.unattended {
+        if self.unattended || !self.data_packs.reload_pending() {
             return;
         }
-        let Some(ids) = self.data_packs.take_request() else { return };
-        let host = self.session.advancements.serialize();
-        // By player ID: a split-screen seat may share a name with a guest
-        // in another level.
-        let bots: std::collections::HashMap<PlayerId, String> =
-            self.every_bot_mut().map(|(_, b)| (b.id, b.agent.session.advancements.serialize())).collect();
-        self.data_packs.reload_with(&ids);
+        let previous = voxelcraft::datapack::PreviousIds::capture();
+        let Some(resources) = self.data_packs.commit_reload() else { return };
         // v1.6 integration: the packs' functions replace the library, and
         // `#minecraft:load` runs again on the next tick.
-        self.functions
-            .replace_library(voxelcraft::commands::function::FunctionLibrary::from_packs(self.data_packs.packs()));
-        self.loot_registries = voxelcraft::loot_data::Registries::from_packs(self.data_packs.packs());
-        self.rebuild_dialogs();
+        self.functions.replace_library(resources.functions);
+        self.loot_registries = resources.loot;
+        self.dialogs.registry = resources.dialogs;
         self.toasts.forget_advancements();
         for toasts in self.split.toasts.values_mut() {
             toasts.forget_advancements();
         }
-        self.session.advancements = voxelcraft::advancement::Progress::deserialize(&host);
+        self.recipe_book.packs_changed();
+        previous.rebind(&mut self.session);
         for (_, bot) in self.every_bot_mut() {
-            if let Some(text) = bots.get(&bot.id) {
-                bot.agent.session.advancements = voxelcraft::advancement::Progress::deserialize(text);
-            }
+            previous.rebind(&mut bot.agent.session);
         }
     }
 

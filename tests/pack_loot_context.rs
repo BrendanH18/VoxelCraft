@@ -111,7 +111,7 @@ fn pack_tables_reference_the_built_in_tables() {
 
     // Without it, the built-in `blocks/diamond_ore` with no tool: one
     // diamond; and `entities/cow`'s beef.
-    manager.reload_with(&["vanilla", "file/refs"]);
+    manager.reload_with(&["vanilla", "file/refs"]).unwrap();
     let got = zombie();
     assert!(got.contains(&Item::DIAMOND), "{got:?}");
     assert!(got.contains(&Item::RAW_BEEF), "{got:?}");
@@ -176,7 +176,7 @@ fn pack_gameplay_tables_replace_shearing_and_harvests() {
     assert!(e.shear_snow_golem_with(0, shears));
     assert_eq!(kinds(&e), [Item::from(Block::CARVED_PUMPKIN)]);
 
-    manager.reload_with(&["vanilla"]);
+    manager.reload_with(&["vanilla"]).unwrap();
     assert!(items(&shear(DyeColor::White)).iter().all(|&(i, _)| i == white));
     assert!(berries(&mut w).iter().all(|&i| i == Item::SWEET_BERRIES));
     let _ = std::fs::remove_dir_all(&dir);

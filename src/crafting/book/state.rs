@@ -139,6 +139,21 @@ fn mark(bits: &mut [u64], names: &mut BTreeSet<String>, id: RecipeId, on: bool) 
 }
 
 impl RecipeBook {
+    /// The saved sets already use stable keys. The pending unlock and
+    /// notification queues still contain indices into the old overlay.
+    pub(crate) fn rebind(&mut self, extra: &[String]) {
+        let remap = |id: RecipeId| {
+            if id.is_builtin() {
+                return Some(id);
+            }
+            RecipeId::from_name(extra.get(usize::from(id.0) - RecipeId::builtin_count())?)
+        };
+        for events in [&mut self.toasts, &mut self.unlocked] {
+            *events = events.drain(..).filter_map(remap).collect();
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     pub fn knows(&self, id: RecipeId) -> bool {
         if id.is_builtin() { has(&self.known, id) } else { self.pack_known.contains(id.name()) }
     }

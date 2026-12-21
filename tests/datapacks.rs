@@ -245,18 +245,20 @@ impl Game {
         }
     }
 
-    fn reply_at(&mut self, level: PermissionLevel, line: &str) -> Reply {
+    fn run(&mut self, level: PermissionLevel, line: &str) -> Reply {
         let players = vec![PlayerRef { name: "Ada".into(), selected: 0, session: &mut self.host }];
         let levels =
             vec![LevelRef { dimension: Dimension::Overworld, world: &mut self.world, entities: &mut self.entities }];
         let mut server = Server::new(players, Dimension::Overworld, levels, &self.rules, 7);
         server.packs = self.packs.as_mut();
-        let reply = server.run(0, level, line);
+        server.run(0, level, line)
+    }
+
+    fn reply_at(&mut self, level: PermissionLevel, line: &str) -> Reply {
+        let reply = self.run(level, line);
         // What the game does once a command is done.
-        if let Some(m) = self.packs.as_mut()
-            && let Some(ids) = m.take_request()
-        {
-            m.reload_with(&ids);
+        if let Some(m) = self.packs.as_mut() {
+            m.commit_reload();
         }
         reply
     }
@@ -282,6 +284,364 @@ impl Game {
     fn selected(&self) -> Vec<String> {
         self.packs.as_ref().unwrap().repository.selected_ids().to_vec()
     }
+}
+
+const RELOAD_FAILED: &str = "Reload failed; keeping old data";
+const DIAMOND: &str = r#"{"type":"crafting_shapeless","ingredients":["dirt"],"result":{"id":"diamond"}}"#;
+const STICK: &str = r#"{"type":"crafting_shapeless","ingredients":["dirt"],"result":{"id":"stick"}}"#;
+const PRIZE: &str = r#"{"pools":[{"rolls":1,"entries":[{"type":"item","name":"diamond"}]}]}"#;
+const RECURSIVE: &str = r#"{"pools":[{"rolls":1,"entries":[{"type":"loot_table","value":"demo:loop"}]}]}"#;
+
+#[test]
+fn a_failed_reload_keeps_the_whole_install_and_a_repaired_pack_publishes_once() {
+    let _held = lock();
+    let world = world_dir("datapacks", "transaction");
+    pack(
+        &world,
+        "original",
+        &[
+            ("data/demo/recipe/gem.json", DIAMOND),
+            ("data/demo/loot_table/prize.json", PRIZE),
+            ("data/demo/advancement/root.json", r#"{"criteria":{"done":{"trigger":"impossible"}}}"#),
+            ("data/demo/tags/item/base.json", r#"{"values":["dirt"]}"#),
+        ],
+    );
+    let mut game = Game::new(Some(common::install(&world)));
+    let before = game.packs.as_ref().unwrap();
+    let config = before.config().clone();
+    let files = Arc::clone(before.packs());
+    let generation = datapack::generation();
+    let payload = datapack::active::lan_payload();
+    let root = advancement::by_key("demo:root").unwrap();
+    assert!(game.host.advancements.grant(root, "done", 10));
+    let saved = game.host.advancements.serialize();
+    let dirt = grid(&[(0, "dirt")]);
+    assert_eq!(dirt.result(), Some(Stack::new(Item::DIAMOND, 1)));
+    // Two discoveries happen together. Even the *valid* changes must wait.
+    pack(&world, "original", &[("data/demo/recipe/gem.json", STICK)]);
+    pack(&world, "new", &[("data/demo/loot_table/loop.json", RECURSIVE)]);
+    assert_eq!(game.err("reload"), RELOAD_FAILED);
+    let still = game.packs.as_ref().unwrap();
+    assert!(!still.reload_pending());
+    assert_eq!(still.config(), &config);
+    assert_eq!(still.repository.selected_ids(), config.enabled);
+    assert!(Arc::ptr_eq(still.packs(), &files));
+    assert_eq!(datapack::generation(), generation);
+    assert_eq!(datapack::active::lan_payload(), payload);
+    assert_eq!(game.host.advancements.serialize(), saved);
+    assert!(game.host.advancements.is_done(root));
+    assert_eq!(dirt.result(), Some(Stack::new(Item::DIAMOND, 1)));
+    assert_eq!(roll("demo:prize"), [Stack::new(Item::DIAMOND, 1)]);
+    assert_eq!(datapack::active::active().unwrap().tag("item", "demo:base").unwrap(), ["dirt"]);
+
+    // The validated snapshot must survive a further edit during a
+    // background level command, before the game gets its players back.
+    pack(
+        &world,
+        "new",
+        &[
+            ("data/demo/tags/item/new.json", r#"{"values":["dirt"]}"#),
+            ("data/demo/recipe/new.json", DIAMOND),
+            ("data/demo/advancement/new.json", r#"{"criteria":{"new":{"trigger":"impossible"}}}"#),
+            (
+                "data/demo/function/hello.mcfunction",
+                "advancement grant @s only demo:new\nrecipe give @s demo:new\nclear @s #demo:new 0",
+            ),
+            ("data/demo/function/bad.mcfunction", "/say slash"),
+            ("data/demo/tags/item/bad.json", "broken"),
+            (
+                "data/demo/loot_table/warning.json",
+                r#"{"type":"chest","pools":[{"condition":{"type":"killed_by_player"},"rolls":1,"entries":[]}]}"#,
+            ),
+        ],
+    );
+    let reply = game.run(PermissionLevel::Gamemasters, "reload");
+    assert!(reply.errors.is_empty(), "{reply:?}");
+    let m = game.packs.as_mut().unwrap();
+    assert!(m.reload_pending());
+    assert_eq!(datapack::generation(), generation);
+    assert_eq!(dirt.result(), Some(Stack::new(Item::DIAMOND, 1)));
+    std::fs::write(world.join("datapacks/original/data/demo/recipe/gem.json"), "bad edit").unwrap();
+    let resources = m.commit_reload().unwrap();
+    assert!(resources.functions.function("demo:hello").is_some());
+    assert!(resources.functions.function("demo:bad").is_none());
+    assert!(resources.loot.loot_tables.contains_key("demo:warning"));
+    assert!(m.commit_reload().is_none());
+    assert_eq!(m.config().enabled, ["vanilla", "file/original", "file/new"]);
+    assert_eq!(datapack::generation(), generation + 1);
+    assert_eq!(dirt.result(), Some(Stack::new(Item::STICK, 1)));
+    assert_eq!(game.err("execute run reload"), RELOAD_FAILED);
+    assert_eq!(datapack::generation(), generation + 1);
+    let _ = std::fs::remove_dir_all(world);
+}
+
+#[test]
+fn commands_in_one_function_compose_selections_and_preserve_new_discoveries() {
+    let _held = lock();
+    let world = world_dir("datapacks", "batch");
+    pack(&world, "a", &[]);
+    pack(&world, "b", &[]);
+    let mut g = Game::new(Some(common::install(&world)));
+    let generation = datapack::generation();
+    g.ok(r#"datapack create fresh "new""#);
+    for line in [r#"datapack disable "file/a""#, r#"datapack disable "file/b""#, "reload"] {
+        let reply = g.run(PermissionLevel::Owners, line);
+        assert!(reply.errors.is_empty(), "{line}: {reply:?}");
+    }
+    let repeat = g.run(PermissionLevel::Owners, r#"datapack disable "file/a""#);
+    assert_eq!(repeat.errors, ["Pack 'file/a' is not enabled!"]);
+    assert_eq!(g.selected(), ["vanilla", "file/a", "file/b"]);
+    assert_eq!(datapack::generation(), generation);
+    // A failed selection does not undo an earlier successful command.
+    pack(&world, "a", &[("data/demo/recipe/fault.json", "{")]);
+    let bad = g.run(PermissionLevel::Owners, r#"datapack enable "file/a""#);
+    assert_eq!(bad.errors, [RELOAD_FAILED]);
+    let manager = g.packs.as_mut().unwrap();
+    assert!(manager.commit_reload().is_some());
+    assert_eq!(manager.config().disabled, ["file/a", "file/b"]);
+    assert_eq!(g.selected(), ["vanilla", "file/fresh"]);
+    assert_eq!(datapack::generation(), generation + 1);
+    std::fs::remove_dir_all(world.join("datapacks/b")).unwrap();
+    assert_eq!(g.err(r#"datapack enable "file/b""#), RELOAD_FAILED);
+    assert_eq!(datapack::generation(), generation + 1);
+    let _ = std::fs::remove_dir_all(world);
+}
+
+#[test]
+fn unavailable_features_skip_new_packs_but_protect_the_current_install() {
+    let _held = lock();
+    let world = world_dir("datapacks", "features");
+    pack(&world, "a", &[]);
+    let mut g = Game::new(Some(common::install(&world)));
+    let meta = r#"{"pack":{"description":"flags","min_format":129,"max_format":129},"features":{"enabled":["trade_rebalance"]}}"#;
+    pack(&world, "b", &[("pack.mcmeta", meta)]);
+    pack(&world, "c", &[]);
+    g.ok("reload");
+    assert_eq!(g.selected(), ["vanilla", "file/a", "file/c"]);
+    assert!(g.packs.as_ref().unwrap().repository.is_available("file/b"));
+    pack(&world, "a", &[("pack.mcmeta", meta)]);
+    assert_eq!(g.err("reload"), RELOAD_FAILED);
+    assert_eq!(g.selected(), ["vanilla", "file/a", "file/c"]);
+    let _ = std::fs::remove_dir_all(world);
+}
+
+#[test]
+fn enabling_disabling_and_listing_packs_do_not_lose_the_running_selection() {
+    let _held = lock();
+    let world = world_dir("datapacks", "selection");
+    pack(&world, "a", &[("data/demo/recipe/gem.json", "broken underneath")]);
+    pack(&world, "b", &[("data/demo/recipe/gem.json", DIAMOND)]);
+    pack(&world, "c", &[("data/minecraft/loot_table/chests/simple_dungeon.json", "invalid")]);
+    let config = DataPackConfig {
+        enabled: vec!["vanilla".into(), "file/a".into(), "file/b".into()],
+        disabled: vec!["file/c".into()],
+    };
+    let m = PackManager::open(Some(&world), &config);
+    m.install();
+    let mut g = Game::new(Some(m));
+    // Only the winning file is checked. Disabling it exposes an invalid file.
+    assert_eq!(g.ok("reload"), "Reloading!");
+    let before = datapack::generation();
+    assert_eq!(g.err(r#"datapack disable "file/b""#), RELOAD_FAILED);
+    assert_eq!(g.err(r#"datapack enable "file/c""#), RELOAD_FAILED);
+    assert_eq!(g.packs.as_ref().unwrap().config(), &config);
+    assert_eq!(g.selected(), config.enabled);
+    assert_eq!(datapack::generation(), before);
+    std::fs::write(world.join("datapacks/b/pack.mcmeta"), "bad").unwrap();
+    assert!(g.ok("datapack list enabled").contains("file/b"));
+    assert_eq!(g.err("reload"), RELOAD_FAILED);
+    assert_eq!(g.packs.as_ref().unwrap().config(), &config);
+    assert_eq!(datapack::generation(), before);
+    pack(&world, "a", &[("data/demo/recipe/gem.json", STICK)]);
+    g.ok(r#"datapack disable "file/b""#);
+    assert_eq!(g.selected(), ["vanilla", "file/a"]);
+    assert_eq!(grid(&[(0, "dirt")]).result(), Some(Stack::new(Item::STICK, 1)));
+    let _ = std::fs::remove_dir_all(world);
+}
+
+#[test]
+fn reloading_rebinds_unclaimed_rewards_and_recipe_events_by_name() {
+    let _held = lock();
+    let world = world_dir("datapacks", "remap");
+    let root = r#"{"criteria":{"x":{"trigger":"impossible"}},"rewards":{"experience":7,"recipes":["demo:z"]}}"#;
+    pack(&world, "one", &[("data/demo/advancement/z.json", root), ("data/demo/recipe/z.json", STICK)]);
+    let mut manager = common::install(&world);
+    let mut session = Game::new(None).host;
+    let first = advancement::by_key("demo:z").unwrap();
+    let recipe = RecipeId::from_name("demo:z").unwrap();
+    assert!(session.advancements.grant(first, "x", 456));
+    session.advancements.defer(first);
+    assert!(session.recipe_book.unlock(recipe));
+    let old = datapack::PreviousIds::capture();
+    pack(&world, "two", &[("data/demo/advancement/a.json", root), ("data/demo/recipe/a.json", DIAMOND)]);
+    manager.reload_with(&["vanilla", "file/one", "file/two"]).unwrap();
+    old.rebind(&mut session);
+    let current = advancement::by_key("demo:z").unwrap();
+    let now = RecipeId::from_name("demo:z").unwrap();
+    assert_ne!(first, current);
+    assert_ne!(recipe, now);
+    assert_eq!(session.advancements.take_experience(), 7);
+    assert_eq!(session.advancements.take_completed(), [current]);
+    assert_eq!(session.advancements.take_rewards(), [current]);
+    assert_eq!(session.advancements.take_deferred(), [current]);
+    assert_eq!(session.recipe_book.take_unlocked(), [now]);
+    assert!(session.recipe_book.knows(now));
+    assert!(!session.recipe_book.knows(recipe));
+    assert!(session.advancements.is_done(current));
+    assert!(!session.advancements.is_done(first));
+    let old = datapack::PreviousIds::capture();
+    manager.reload_with(&["vanilla"]).unwrap();
+    old.rebind(&mut session);
+    assert_eq!(session.advancements.serialize(), "{}");
+    assert!(session.recipe_book.take_toasts().is_empty());
+    let _ = std::fs::remove_dir_all(world);
+}
+
+#[test]
+fn loot_uses_the_candidates_own_predicate_and_potion_tags() {
+    use voxelcraft::loot_data::{Ctx, NoEnv};
+    use voxelcraft::potion::Potion;
+
+    let _held = lock();
+    let world = world_dir("datapacks", "loot-tag-reload");
+    let mut game = Game::new(Some(common::install(&world)));
+    pack(
+        &world,
+        "one",
+        &[
+            ("data/demo/predicate/yes.json", r#"{"type":"random_chance","chance":1}"#),
+            ("data/demo/predicate/no.json", r#"{"type":"random_chance","chance":0}"#),
+            ("data/demo/tags/predicate/inner.json", r#"{"values":["demo:no","demo:yes"]}"#),
+            ("data/demo/tags/predicate/test.json", r##"{"values":["#demo:inner","demo:yes"]}"##),
+            ("data/demo/predicate/some.json", r##"{"type":"any_of","terms":"#demo:test"}"##),
+            ("data/demo/predicate/all.json", r##"{"type":"all_of","terms":"#demo:test"}"##),
+            ("data/minecraft/tags/potion/tradeable.json", r#"{"replace":true,"values":["healing"]}"#),
+            ("data/demo/tags/potion/mix.json", r##"{"values":["#tradeable"]}"##),
+            ("data/demo/item_modifier/brew.json", r##"{"type":"set_random_potion","options":"#demo:mix"}"##),
+        ],
+    );
+    let reply = game.run(PermissionLevel::Owners, "reload");
+    assert!(reply.errors.is_empty(), "{reply:?}");
+    let resources = game.packs.as_mut().unwrap().commit_reload().unwrap();
+    let mut rng = LootRandom::new(4);
+    let mut ctx = Ctx::new(&NoEnv, &mut rng);
+    ctx.registries = Some(&resources.loot);
+    assert!(resources.loot.predicates["demo:some"].test(&mut ctx));
+    assert!(!resources.loot.predicates["demo:all"].test(&mut ctx));
+    let water = Stack::new(Item::potion(Potion::WATER), 1);
+    let result = resources.loot.item_modifiers["demo:brew"].apply(Some(water), &mut ctx).unwrap();
+    assert_eq!(result.item, Item::potion(Potion::from_id("healing").unwrap()));
+    // Required tag references and indirect cycles are fatal even if a
+    // same-named tag still exists in the currently installed snapshot.
+    pack(&world, "two", &[("data/demo/tags/predicate/test.json", r#"{"replace":true,"values":["demo:some"]}"#)]);
+    assert_eq!(game.err("reload"), RELOAD_FAILED);
+    pack(&world, "two", &[("data/demo/tags/potion/mix.json", r#"{"replace":true,"values":["demo:missing"]}"#)]);
+    assert_eq!(game.err("reload"), RELOAD_FAILED);
+    assert_eq!(game.selected(), ["vanilla", "file/one"]);
+    let _ = std::fs::remove_dir_all(world);
+}
+
+#[test]
+fn an_unsupported_trim_recipe_does_not_block_unrelated_valid_data() {
+    let _held = lock();
+    let world = world_dir("datapacks", "trim-reload");
+    let mut g = Game::new(Some(common::install(&world)));
+    let pattern = r#"{"asset_id":"demo:stars","description":"Stars"}"#;
+    let trim = r#"{"type":"smithing_trim","template":"dirt","base":"iron_chestplate","addition":"emerald","pattern":"demo:stars"}"#;
+    pack(
+        &world,
+        "custom",
+        &[
+            ("data/demo/trim_pattern/stars.json", pattern),
+            ("data/demo/recipe/stars.json", trim),
+            ("data/demo/recipe/gem.json", DIAMOND),
+        ],
+    );
+    g.ok("reload");
+    assert!(RecipeId::from_name("demo:stars").is_none());
+    assert!(RecipeId::from_name("demo:gem").is_some());
+    assert!(PackManager::open_world(&world, g.packs.as_ref().unwrap().config()).is_ok());
+    let file = world.join("datapacks/custom/data/demo/trim_pattern/stars.json");
+    std::fs::write(&file, "{}").unwrap();
+    assert_eq!(g.err("reload"), RELOAD_FAILED);
+    std::fs::remove_file(file).unwrap();
+    assert_eq!(g.err("reload"), RELOAD_FAILED);
+    assert!(RecipeId::from_name("demo:gem").is_some());
+    let _ = std::fs::remove_dir_all(world);
+}
+
+#[test]
+fn corrupted_zip_entries_keep_the_previous_selection_even_if_the_json_is_valid() {
+    let _held = lock();
+    let world = world_dir("datapacks", "archive-reload");
+    let zip = world.join("datapacks/recipes.zip");
+    let mut bytes = datapack::zip_stored(&[
+        ("pack.mcmeta", common::MCMETA.as_bytes()),
+        ("data/demo/recipe/one.json", DIAMOND.as_bytes()),
+    ]);
+    std::fs::write(&zip, &bytes).unwrap();
+    let mut g = Game::new(Some(common::install(&world)));
+    let before = datapack::generation();
+    let index = bytes.windows(7).position(|s| s == b"diamond").unwrap();
+    bytes[index..index + 7].copy_from_slice(b"emerald");
+    std::fs::write(&zip, &bytes).unwrap();
+    assert_eq!(g.err("reload"), RELOAD_FAILED);
+    assert_eq!(datapack::generation(), before);
+    assert_eq!(grid(&[(0, "dirt")]).result(), Some(Stack::new(Item::DIAMOND, 1)));
+    std::fs::remove_file(zip).unwrap();
+    g.ok("reload");
+    assert_eq!(g.selected(), ["vanilla"]);
+    let _ = std::fs::remove_dir_all(world);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_inside_a_pack_refuses_the_whole_pack_without_following_it() {
+    let _held = lock();
+    let world = world_dir("datapacks", "linked-reload");
+    pack(&world, "valid", &[("data/demo/recipe/gem.json", DIAMOND)]);
+    let mut game = Game::new(Some(common::install(&world)));
+    let before = datapack::generation();
+    let link = world.join("datapacks/valid/data/loop");
+    std::os::unix::fs::symlink(&world, &link).unwrap();
+    assert_eq!(game.err("reload"), RELOAD_FAILED);
+    assert_eq!(datapack::generation(), before);
+    assert_eq!(grid(&[(0, "dirt")]).result(), Some(Stack::new(Item::DIAMOND, 1)));
+    assert!(PackManager::open_world(&world, game.packs.as_ref().unwrap().config()).is_err());
+    std::fs::remove_file(link).unwrap();
+    game.ok("reload");
+    assert_eq!(datapack::generation(), before + 1);
+    let _ = std::fs::remove_dir_all(world);
+}
+
+#[test]
+fn malformed_reloadable_registries_fail_without_any_install() {
+    let _held = lock();
+    let world = world_dir("datapacks", "registries");
+    let mut manager = common::install(&world);
+    let before = datapack::generation();
+    for (folder, content) in [
+        ("loot_table", "[]"),
+        ("loot_table", r#"{"pools":[{"rolls":1,"entries":[{"type":"nonsense"}]}]}"#),
+        ("predicate", r#"{"type":"no_such_condition"}"#),
+        ("item_modifier", r#"{"type":"unknown"}"#),
+        ("slot_source", r#"{"type":"slot_range","slots":"garbage"}"#),
+        ("context_int_provider", r#"{"type":"unknown"}"#),
+        ("context_float_provider", "{"),
+        ("recipe", r#"{"type":"crafting_shapeless","ingredients":[],"result":"gold_ingot"}"#),
+        ("advancement", r#"{"criteria":{}}"#),
+        ("advancement", r#"{"criteria":{"a":{"trigger":"tick"}},"requirements":[["b"]]}"#),
+        ("dialog", r#"{"type":"unknown"}"#),
+        ("dispense_behavior", "{}"),
+        ("block_sound_set", r#"{"volume":20}"#),
+    ] {
+        pack(&world, "test", &[(&format!("data/demo/{folder}/x.json"), content)]);
+        assert_eq!(manager.reload_with(&["vanilla", "file/test"]).unwrap_err(), RELOAD_FAILED, "{folder}");
+        assert_eq!(datapack::generation(), before);
+        assert_eq!(manager.config(), &DataPackConfig::default());
+        assert!(!manager.reload_pending());
+    }
+    let _ = std::fs::remove_dir_all(world);
 }
 
 #[test]
