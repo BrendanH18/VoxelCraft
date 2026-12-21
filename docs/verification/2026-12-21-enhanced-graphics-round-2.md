@@ -227,6 +227,20 @@ Thirteen scenes captured before and after on Boat: the hill is gone from
 splashes and animals move, and in a few hundred pixels at far hilltops.
 The march now goes on past such terrain to the clouds, which wasn't timed.
 
+Review then found two more, both fixed:
+
+- At a Render Scale of 75 % or less, Surface Detail lost its relief and
+  parallax near the eye, since it found the texture's directions from
+  scaled UV steps and unscaled position steps. Both are scaled now. In
+  `surfaces-relief-medium` and `-high` at 75 % the fine detail's contrast
+  was 10.87 for both levels before, the same as with no relief, and is
+  12.58 and 12.28 after, against 13.56 and 13.20 at 100 %, which doesn't
+  change.
+- A LAN guest's ground never got wet or snowy, since only the host's tick
+  moved Surface Detail's weathering. The guest's tick now moves it too, by
+  the host's rain level from each snapshot. Checked by reading the code
+  and by the app tests; no LAN session was played.
+
 The camera was turned by 0.03 degrees in `river-bend` and `slatted-barn`.
 The picture changed as much with the default effects as with them off
 (mean 2.27 against 2.22 levels in `river-bend`, 0.79 against 0.81 in
