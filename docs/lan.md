@@ -274,7 +274,10 @@ v1.5 to v1.10, each release's additions in its records; 19 since
 v1.12: the player list, command suggestions and styled text).
 Protocol 21 adds the list of choices in tag 57 (2026-12-19).
 Protocol 22 carries the [mob appearance fields](verification/2026-12-21-lan-appearance.md)
-in the existing State packet, tag 5 (2026-12-21).
+in the existing State packet, tag 5, and adds
+[sign updates](verification/2026-12-21-sign-interactions.md) on tag 60 and
+[lectern pages](verification/2026-12-21-books-lore.md) on tag 61
+(2026-12-21). Use the same build on both ends.
 Each frame starts with a
 little-endian `u32` payload length, followed by a packet byte. Maximum payload:
 256 KiB. Hello includes a `u16` protocol version, game version and profile;
@@ -373,10 +376,28 @@ binary framing:
 - an overlay message for the player, once: the "… is locked!" of a lock
   that refused them (Java's `sendOverlayMessage`, v1.2);
 - a request to open the sign editor (Java's `openTextEdit`) after the player
-  places or uses a sign. The client answers Done with
-  `sign x y z front|back ["line", ...]`, which the host accepts only for the
-  side it opened, once, through the same reach and build checks as every
-  player.
+  places or uses a sign. The first request supplies the text, colour, side
+  and a serial. Later snapshots keep the serial while the edit remains
+  valid. Done sends `SignUpdate` with the serial and four literal lines,
+  each limited to 384 UTF-16 units. The host owns the position and side,
+  checks the editor, permissions, reach, wax and spawn protection again,
+  then consumes the request. A command or custom action on a sign runs
+  from the server's saved text. A guest's ordinary edits cannot add one.
+
+When a guest reads a lectern, the host sends the current page, page count,
+position and open flag on tag 61. Page changes update a reader in reach.
+The host closes the reader when the book is replaced or removed, or access
+ends. Held books travel with the guest's inventory before the open request.
+
+After a pack change, the host sends behaviour tags, block sound sets,
+recipes, advancements and dialogs in that order (tags 22, 42, 15, 16, 30).
+The [transfer code](../src/app/lan/pack_parts.rs) splits each payload into
+parts of at most 128 KiB. The guest keeps its prior install through the
+last dialog part. A missing, repeated or out-of-order kind fails the
+transfer. A payload above 32 MiB gets an explicit placeholder so the
+guest can clear that kind and report it. Recipe and advancement progress
+wait for the matching install. If another reload happens during a
+transfer, the current one finishes before the newest one starts.
 
 Seated clients take their position from the host instead of predicting walking,
 so boats, minecarts, pigs, striders, horses, llamas and camels work. Snapshots

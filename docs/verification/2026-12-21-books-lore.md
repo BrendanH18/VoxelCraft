@@ -44,7 +44,7 @@ were imported.
   only the current page to a reader within reach, then any changes and a
   close when the book disappears, is replaced or becomes inaccessible. The
   book model still comes from the block state. This uses LAN tag **61**
-  with the protocol number unchanged. Both endpoints need the new packet.
+  in the integrated protocol 22. Both endpoints need the new packet.
 - [Loot functions](../../src/loot_data/lore.rs) accept `replace_all`,
   `append`, `insert` and `replace_section`. The offset defaults to zero.
   A section's omitted size defaults to the number of new lines. A zero

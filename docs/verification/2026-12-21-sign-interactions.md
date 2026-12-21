@@ -81,7 +81,7 @@ data also cancels it. Editors do not survive a save or a clone.
   `sign …` LAN action is rejected. The first `sign_edit` snapshot carries
   the board state, colour and four lines even if the nearby wood entries
   exceed the frame budget. Later snapshots keep only the active serial.
-  No other IDs changed. The integrator owns the protocol version change.
+  The integrated build uses protocol 22 on both ends.
 - The level and chunk wood records retain the plain `s:` entry and the
   `st:` entry with hex-encoded component JSON. `st:` now keeps the
   authored tree including the root, even when that root renders no

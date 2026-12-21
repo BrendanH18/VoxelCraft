@@ -76,15 +76,17 @@ Existing [workstation fixtures](2026-11-23-v0.17-workstations.md) and
 also distinguishes upgrade IDs based on the output from trim IDs based on
 the template.
 
-The requested conservation rule is stricter than Java's partial menu
+The conservation rule is stricter than Java's partial menu
 moves. If only part of a result fits, that take fails. Earlier completed
 takes in the same shift-click stand. If either previous payment will not
 fit, the selection and both payments stay put. A missing selected offer
 does not silently fall back to another offer. An existing first-offer hint
 retains the usual search behavior.
 
-VoxelCraft assigns an open screen's customer on the simulation tick.
-An unclaimed merchant is usable before that tick and by a one-shot command.
+The integrated build claims the customer on open. A second player cannot
+open the same merchant between ticks. The host reconciles closures in
+every loaded dimension even during `/tick freeze`. One-shot commands can
+still use an unclaimed merchant.
 The menu re-evaluates the live recipe or price on a click. There is no new
 preview token on the wire. A still-valid changed recipe yields its current
 result. Reading offers can still initialize pending offers and explorer
