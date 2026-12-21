@@ -44,7 +44,7 @@ fn any_effect() -> bool {
 
     // T4: volumetric clouds (g.levels.y).
 
-    on = on || g.camera.x > 0.0 || g.camera.w > 0.0 || g.look.x > 0.0;
+    on = on || any(g.camera.xzw > vec3<f32>(0.0)) || g.look.x > 0.0;
 
     // T6: dynamic lights, particle detail (g.switches.xy), volumetric fog (g.levels.z).
 

@@ -616,6 +616,7 @@ mod tests {
             ("occlusion", super::occlusion::WGSL),
             ("shafts", super::shafts::WGSL),
             ("bloom", super::bloom::WGSL),
+            ("focus", super::focus::WGSL),
             ("exposure", super::exposure::WGSL),
             ("lens", super::lens::WGSL),
             ("resolve", super::RESOLVE_WGSL),
