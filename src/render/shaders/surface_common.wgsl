@@ -1,6 +1,7 @@
 // Material families, and what weather and light do to a surface, for
-// Surface Detail (docs/graphics.md). Terrain's surface.wgsl builds on it.
-// Everything here is called only with Surface Detail on (g.detail.y).
+// Surface Detail (docs/graphics.md). Terrain (surface.wgsl), actors
+// (entity.wgsl) and block models (block_model.wgsl) share it. Everything
+// here is called only with Surface Detail on (g.detail.y).
 
 // Families. MATTE is any layer the table doesn't name, a pack's own
 // textures included: relief and damp, never a highlight.
@@ -201,4 +202,42 @@ fn texel_hash(a: i32, b: i32, c: i32) -> f32 {
     h = (h ^ (h >> 13u)) * 1274126177u;
     h = h ^ (h >> 16u);
     return f32(h & 0xFFFFu) / 65535.0;
+}
+
+// ---- Actors and block models ---------------------------------------------
+
+// Rain and highlights on a mob, a player, armour or a block model
+// (entity.wgsl, block_model.wgsl), which have no relief or puddles. Rain
+// darkens the colour by up to `soak` and leaves a sharp sheen, and the
+// material (`gloss`, as family_gloss gives it) catches the sun, the moon
+// and lamps. `color` is lit, `albedo` the surface's own colour, `n` its
+// facing with the texel's own lean, `light` its sky and block light, 0 to
+// 1, `seen` how much sun reaches it (`sunlight`), and `hue` Coloured
+// Light's for lamps.
+fn actor_surface(color: vec3<f32>, albedo: vec3<f32>, n: vec3<f32>, rel: vec3<f32>, light: vec2<f32>, seen: f32,
+                 gloss: vec4<f32>, soak: f32, hue: vec3<f32>) -> vec3<f32> {
+    let wet = surface_weather(rel).x * smoothstep(0.9, 0.99, light.x) * (0.6 + 0.4 * smoothstep(0.0, 0.9, n.y))
+        * step(-0.5, n.y);
+    var c = color * (1.0 - soak * wet);
+    let film = 0.6 * wet;
+    if gloss.y + film <= 0.0 { return c; }
+    // The eye, as scene.wgsl's `eye_at` finds it, so mirrors see it right.
+    let eye = g.inv_view_proj[2];
+    let view = normalize(eye.xyz / eye.w - rel);
+    let tint = mix(vec3<f32>(1.0), albedo * 1.4, gloss.w);
+    // Metal may outshine the display, and so may water.
+    let room = mix(max(vec3<f32>(0.95) - c, vec3<f32>(0.0)), vec3<f32>(1.0), max(film, select(0.0, 1.0, gloss.y >= 0.6)));
+    let sky = sky_beam();
+    let visible = smoothstep(0.8, 1.0, light.x) * sky.reach * smoothstep(0.7, 0.97, seen);
+    if visible > 0.0 {
+        let shine = tint * (highlight(n, sky.dir, view, gloss.x) * gloss.y) + highlight(n, sky.dir, view, 200.0) * film;
+        c += sky.color * shine * (visible * room);
+    }
+    if light.y > 0.05 {
+        // Lamps are most often above and to the side.
+        let l = normalize(n + vec3<f32>(0.0, 0.7, 0.0));
+        let shine = tint * (highlight(n, l, view, max(0.5 * gloss.x, 8.0)) * gloss.y) + highlight(n, l, view, 90.0) * film;
+        c += lamp_light(light.y) * hue * shine * room;
+    }
+    return c;
 }

@@ -55,9 +55,17 @@ pub struct BoxInstance {
     /// x: sky light, y: block light, z: hurt tint, w: emissive.
     pub light: [u8; 4],
     /// Directional shade of the -X, +X, -Y, +Y, -Z and +Z faces, then the
-    /// box's [`Pattern`] number (0: none) and a spare byte.
+    /// box's [`Pattern`] number (0: none) and its Surface Detail highlight
+    /// ([`SHEEN_IRON`] and the rest; 0: none).
     pub shade: [u8; 8],
 }
+
+/// Surface Detail's highlight on a plain box (`BoxInstance::shade[7]`,
+/// `SHEEN_` in entity.wgsl): iron, bright copper, and the dull polish of
+/// oxidized copper.
+pub const SHEEN_IRON: u8 = 1;
+pub const SHEEN_COPPER: u8 = 5;
+pub const SHEEN_POLISH: u8 = 7;
 
 /// Vertices the GPU draws per [`BoxInstance`]: six faces of two triangles.
 pub const BOX_VERTICES: u32 = 36;
@@ -1314,6 +1322,7 @@ pub fn build<'a>(
         // v1.1 Track 3: an invisible glowing mob's hidden body still
         // outlines (into the outline geometry alone).
         let outlined = visibility == PoseVisibility::Camera && m.effects.glowing() && m.alive();
+        let first_box = out.boxes.len();
         for (pi, p) in posed.iter().enumerate() {
             let rot = body * p.rot;
             let xf = |v: Vec3| origin + body * ((p.pivot + p.rot * (p.stretch * v)) * model_scale) * scale / 16.0;
@@ -1420,6 +1429,18 @@ pub fn build<'a>(
                 if let Some(mark) = hidden_from {
                     out.glow_only(mark);
                 }
+            }
+        }
+        // Surface Detail's metal highlight on the golems.
+        let sheen = match (m.kind, &m.copper_golem) {
+            (MobKind::IronGolem, _) => SHEEN_IRON,
+            (MobKind::CopperGolem, Some(s)) if (s.stage as u8) < 2 => SHEEN_COPPER,
+            (MobKind::CopperGolem, _) => SHEEN_POLISH,
+            _ => 0,
+        };
+        if sheen != 0 {
+            for b in &mut out.boxes[first_box..] {
+                b.shade[7] = sheen;
             }
         }
         // Zombie villagers wear their armor on `ZombieVillagerModel`'s

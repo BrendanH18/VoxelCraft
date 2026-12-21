@@ -219,7 +219,8 @@ fn vs_box(
     out.light = vec4<f32>(light.x, shade, light.z, light.w);
     out.dist = fog_distances(pos);
     out.rel = pos;
-    out.skins = vec4<u32>(NO_SKIN);
+    // Surface Detail: w is the box's highlight (`SHEEN_`, shade byte 7).
+    out.skins = vec4<u32>(NO_SKIN, NO_SKIN, NO_SKIN, u32(round(shade_z.w * 255.0)));
     return out;
 }
 
@@ -277,6 +278,47 @@ fn vs_skinned(
     out.rel = pos;
     out.skins = skins;
     return out;
+}
+
+// Surface Detail's highlights on actors (surface_common.wgsl's
+// `actor_surface`): a plain box's from its shade byte 7 (the golems,
+// `entity::model::SHEEN_*`), armour's from its sheet. NONE is cloth, skin
+// and leather.
+const SHEEN_NONE: u32 = 0u;
+const SHEEN_IRON: u32 = 1u;
+const SHEEN_GOLD: u32 = 2u;
+const SHEEN_DIAMOND: u32 = 3u;
+const SHEEN_NETHERITE: u32 = 4u;
+const SHEEN_COPPER: u32 = 5u;
+const SHEEN_SHELL: u32 = 6u;
+const SHEEN_POLISH: u32 = 7u;
+// Each armour sheet's highlight, four bits a layer. `render::surfaces`
+// works it out from `entity::armor` and fails when this copy is out of date.
+// ARMOUR_SHEEN begin
+const ARMOUR_SHEEN = array<u32, 8>(0x21111000u, 0x60044332u, 0x77777556u, 0x77777777u, 0x77777777u, 0x77777777u, 0x07777777u, 0x05643211u);
+// ARMOUR_SHEEN end
+fn armour_sheen(layer: u32) -> u32 {
+    let at = min(layer, 63u);
+    return (ARMOUR_SHEEN[at / 8u] >> (4u * (at % 8u))) & 15u;
+}
+fn actor_sheen(in: VsOut) -> u32 {
+    if in.material == 3u { return armour_sheen(in.layer); }
+    if (in.material == 0u || in.material == 6u) && in.skins.w <= SHEEN_POLISH { return in.skins.w; }
+    return SHEEN_NONE;
+}
+// A highlight's sharpness and strength, an unused place, and how much it
+// takes the surface's colour, as `family_gloss`.
+fn sheen_gloss(sheen: u32) -> vec4<f32> {
+    switch sheen {
+        case SHEEN_IRON: { return vec4<f32>(44.0, 0.8, 0.0, 0.3); }
+        case SHEEN_GOLD: { return vec4<f32>(60.0, 1.0, 0.0, 1.0); }
+        case SHEEN_DIAMOND: { return vec4<f32>(140.0, 0.9, 0.0, 0.6); }
+        case SHEEN_NETHERITE: { return vec4<f32>(36.0, 0.6, 0.0, 0.3); }
+        case SHEEN_COPPER: { return vec4<f32>(44.0, 0.8, 0.0, 1.0); }
+        case SHEEN_SHELL: { return vec4<f32>(60.0, 0.35, 0.0, 0.0); }
+        case SHEEN_POLISH: { return vec4<f32>(24.0, 0.25, 0.0, 0.3); }
+        default: { return vec4<f32>(1.0, 0.0, 0.0, 0.0); }
+    }
 }
 
 fn held_texel(uv: vec2<f32>, layer: u32, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
@@ -362,8 +404,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let sky_level = in.light.x * 15.0;
     let block_level = in.torch * 15.0;
     let light_map = from_srgb(sample_lightmap(block_level, sky_level));
-    let shaded = light_map * in.light.y * sun_tint(block_level, sky_level, normal)
-        * sunlight(in.rel, normal, in.light.x, in.torch);
+    let sun = sunlight(in.rel, normal, in.light.x, in.torch);
+    let shaded = light_map * in.light.y * sun_tint(block_level, sky_level, normal) * sun;
     // Neutral light in the inventory retains each face's orientation.
     let lit = mix(select(shaded, vec3<f32>(in.light.y), g.shadows.w == PASS_PORTRAIT), vec3<f32>(1.0), in.light.w);
     var c = base * lit;
@@ -379,11 +421,24 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let red = from_srgb(mix(vec3<f32>(1.0, 0.0, 0.0), to_srgb(base * face), 178.0 / 255.0));
         c = mix(c, red * light, in.light.z);
     }
+    var hue = vec3<f32>(1.0);
     if g.detail.w > 0.5 && g.shadows.w != PASS_PORTRAIT {
-        c *= mix(actor_hue(in.rel, normal, in.light.x, in.torch), vec3<f32>(1.0), in.light.w);
+        hue = actor_hue(in.rel, normal, in.light.x, in.torch);
+        c *= mix(hue, vec3<f32>(1.0), in.light.w);
     }
     if g.switches.x > 0.5 && g.shadows.w != PASS_PORTRAIT {
         c += base * dynamic_light(in.rel, normal) * (1.0 - in.light.w);
+    }
+    if g.detail.y > 0.5 && g.shadows.w != PASS_PORTRAIT && in.light.w < 0.5
+        && ((in.material < 7u && in.material != 4u) || in.material == 11u) {
+        // Surface Detail: rain and highlights on boxes, textured mobs,
+        // armour and held things, not on slime, flames or beams. Each texel
+        // of the art leans its own way a little, so metal glints texel by
+        // texel.
+        let sheen = actor_sheen(in);
+        let lean = vec3<f32>(hash2(floor(in.uv) + 0.25), hash2(floor(in.uv) + 7.5), hash2(floor(in.uv) + 3.75)) - 0.5;
+        c = actor_surface(c, base, normalize(normal + 0.3 * lean), in.rel, vec2<f32>(in.light.x, in.torch), sun.r,
+                          sheen_gloss(sheen), select(0.25, 0.06, sheen != SHEEN_NONE), hue);
     }
     if g.stages.y > 0.5 {
         let block = in.material == 2u || in.material == 8u || in.material == 10u;

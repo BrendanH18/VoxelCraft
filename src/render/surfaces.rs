@@ -1,5 +1,6 @@
 //! Checks on `shaders/surface.wgsl`, the Enhanced wind and materials, and
-//! `shaders/surface_common.wgsl`, which it builds on.
+//! `shaders/surface_common.wgsl`, which terrain, actors and block models
+//! share.
 //!
 //! - **The table of surfaces** (`surface_kind`): for each block texture
 //!   layer, a family for relief, highlights and rain, and how wind or
@@ -8,7 +9,7 @@
 //! - **Leaves never crack.** `leaf_sway`, mirrored in `f32` (the mirror is
 //!   checked against the shader's text), keeps merged faces closed.
 
-use super::{CHUNK_WGSL, tex};
+use super::{CHUNK_WGSL, ENTITY_WGSL, MODEL_WGSL, tex};
 use crate::world::block::{Block, RenderKind, STATE_CAPACITY};
 use glam::{IVec3, Vec2, Vec3};
 use std::f32::consts::TAU;
@@ -209,7 +210,10 @@ fn the_shader_knows_every_layer() {
     let copy = COMMON.split("// SURFACE_KINDS begin\n").nth(1).unwrap().split("// SURFACE_KINDS end").next().unwrap();
     let table = table();
     assert!(copy == table, "put this between the SURFACE_KINDS marks in surface_common.wgsl:\n{table}");
-    assert!(CHUNK_WGSL.contains(SHADER) && CHUNK_WGSL.contains(COMMON));
+    assert!(CHUNK_WGSL.contains(SHADER));
+    for shader in [CHUNK_WGSL, ENTITY_WGSL, MODEL_WGSL] {
+        assert!(shader.contains(COMMON));
+    }
 }
 
 #[test]
@@ -372,5 +376,63 @@ fn the_wind_mirror_and_its_periods_hold() {
     for period in periods {
         let turns = 3600.0 / period;
         assert!((turns - turns.round()).abs() < 1e-9, "{period} s doesn't divide the clock's hour");
+    }
+}
+
+/// entity.wgsl's highlight constants.
+fn sheen(name: &str) -> u32 {
+    let entity = include_str!("shaders/entity.wgsl");
+    let at = format!("const {name}: u32 = ");
+    let text = entity.split(&at).nth(1).unwrap_or_else(|| panic!("entity.wgsl has no {name}"));
+    text.split("u;").next().unwrap().parse().unwrap()
+}
+
+/// Each armour sheet's highlight, by its material (`entity::armor`):
+/// leather and its overlay none, trims a dull polish.
+fn armour_sheen() -> String {
+    use crate::entity::armor::{self, ArmorKind};
+    assert_eq!(armor::ARRAY_LAYERS, 64);
+    let of = |kind: ArmorKind| match kind {
+        ArmorKind::Leather => sheen("SHEEN_NONE"),
+        ArmorKind::Chain | ArmorKind::Iron => sheen("SHEEN_IRON"),
+        ArmorKind::Gold => sheen("SHEEN_GOLD"),
+        ArmorKind::Diamond => sheen("SHEEN_DIAMOND"),
+        ArmorKind::Netherite => sheen("SHEEN_NETHERITE"),
+        ArmorKind::Turtle => sheen("SHEEN_SHELL"),
+        ArmorKind::Copper => sheen("SHEEN_COPPER"),
+    };
+    let mut codes = [sheen("SHEEN_POLISH"); 64];
+    // Layer 0 is the player's skin.
+    codes[0] = sheen("SHEEN_NONE");
+    for kind in ArmorKind::ALL {
+        for inner in [false, true] {
+            codes[usize::from(armor::layer(kind, inner))] = of(kind);
+            codes[usize::from(armor::leather_overlay(inner))] = sheen("SHEEN_NONE");
+        }
+        codes[usize::from(armor::baby_layer(kind))] = of(kind);
+    }
+    codes[usize::from(armor::baby_leather_overlay())] = sheen("SHEEN_NONE");
+    let words: Vec<String> = codes
+        .chunks(8)
+        .map(|c| format!("0x{:08X}u", c.iter().enumerate().fold(0, |w, (i, &k)| w | k << (4 * i))))
+        .collect();
+    format!("const ARMOUR_SHEEN = array<u32, 8>({});\n", words.join(", "))
+}
+
+/// Armour shines by its material and the golems by theirs, and both
+/// shaders that draw them share the weather and highlights.
+#[test]
+fn actors_shine_by_their_material() {
+    let entity = include_str!("shaders/entity.wgsl");
+    let copy = entity.split("// ARMOUR_SHEEN begin\n").nth(1).unwrap().split("// ARMOUR_SHEEN end").next().unwrap();
+    let table = armour_sheen();
+    assert!(copy == table, "put this between the ARMOUR_SHEEN marks in entity.wgsl:\n{table}");
+    use crate::entity::model::{SHEEN_COPPER, SHEEN_IRON, SHEEN_POLISH};
+    for (name, value) in [("SHEEN_IRON", SHEEN_IRON), ("SHEEN_COPPER", SHEEN_COPPER), ("SHEEN_POLISH", SHEEN_POLISH)] {
+        assert_eq!(sheen(name), u32::from(value), "{name}");
+    }
+    assert!(sheen("SHEEN_POLISH") < 15, "a code fits its four bits");
+    for shader in [ENTITY_WGSL, MODEL_WGSL] {
+        assert!(shader.contains("c = actor_surface("));
     }
 }

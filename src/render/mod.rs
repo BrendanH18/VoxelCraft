@@ -828,6 +828,7 @@ const ENTITY_WGSL: &str = view_shader!(
     "fog",
     "hue",
     "glow",
+    "surface_common",
     "lights",
     "materials"
 );
@@ -842,6 +843,7 @@ const MODEL_WGSL: &str = view_shader!(
     "fog",
     "hue",
     "glow",
+    "surface_common",
     "lights",
     "materials"
 );
