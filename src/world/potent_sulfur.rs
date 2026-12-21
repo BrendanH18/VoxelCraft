@@ -145,13 +145,16 @@ fn source_if_fluid(b: Block) -> bool {
 /// `above` over it and `below` under it, and whether the countdown resets
 /// (a block that wasn't a geyser becoming one).
 pub fn valid_state(current: Potent, above: Block, below: Block) -> (Potent, bool) {
+    use crate::datapack::game_tags::{BlockTag, block_or};
     if !water_source(above) {
         return (Potent::Dry, false);
     }
     // `#causes_continuous_geyser_eruptions` is lava, `#causes_periodic_*` magma.
-    if below.is_lava() && source_if_fluid(below) {
+    if !source_if_fluid(below) {
+        (Potent::Wet, false)
+    } else if block_or(BlockTag::CausesContinuousGeyserEruptions, below, || below.is_lava()) {
         (Potent::Continuous, false)
-    } else if below == Block::MAGMA {
+    } else if block_or(BlockTag::CausesPeriodicGeyserEruptions, below, || below == Block::MAGMA) {
         let geyser = matches!(current, Potent::Erupting | Potent::Dormant);
         (if current == Potent::Erupting { Potent::Erupting } else { Potent::Dormant }, !geyser)
     } else {

@@ -217,8 +217,10 @@ pub struct NetherMob {
     pub(super) pacified: f32,
     pub(super) repellent: Option<DVec3>,
     pub(super) scan_timer: f32,
-    /// Striders: out of lava, shivering and slowed.
+    /// Striders: shivering and slowed. Packs can warm a strider on dry land.
     pub(super) cold: bool,
+    /// Actual lava underfoot, for path selection independently of warmth.
+    pub(super) on_lava: bool,
     /// Striders: the running `StriderGoToLavaGoal`, and ticks until it may
     /// search again (`MoveToBlockGoal.nextStartTick`). Goal state, never saved.
     pub(super) lava_goal: Option<LavaGoal>,
@@ -276,6 +278,8 @@ impl NetherMob {
                     repellent: None,
                     scan_timer: 0.0,
                     cold: false,
+                    // Before the first AI sample striders start warm.
+                    on_lava: true,
                     lava_goal: None,
                     lava_next_start: 0,
                     charge: 0.0,

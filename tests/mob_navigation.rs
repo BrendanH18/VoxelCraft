@@ -187,6 +187,9 @@ fn zombies_chase_across_generated_terrain() {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         world.update(at);
+        // Streaming queues flows and bubble columns. is_idle waits for
+        // them, but update alone never advances the fluid simulation.
+        world.tick_fluids(0.25);
         if world.loaded_chunks() > 0 && world.is_idle() {
             break;
         }

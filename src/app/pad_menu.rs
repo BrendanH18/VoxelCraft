@@ -93,7 +93,7 @@ impl Tab {
             Tab::Furnace(_) => crate::world::furnace::is_furnace(block),
             Tab::Brewing(_) => block.is_brewing_stand(),
             Tab::Enchanting(_) => block == Block::ENCHANTING_TABLE,
-            Tab::Anvil(_) => block.is_anvil(),
+            Tab::Anvil(_) => block.in_anvil_tag(),
             Tab::Grindstone(_) => block.base() == Block::GRINDSTONE,
             Tab::Smithing(_) => block == Block::SMITHING_TABLE,
             Tab::Stonecutter(_) => block.base() == Block::STONECUTTER,

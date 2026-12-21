@@ -253,7 +253,12 @@ fn find_rows(get: impl Fn(IVec3) -> Option<Block>, origin: IVec3, rows: [&[u8; 3
     let test = |c: u8, b: Option<Block>| match (c, b) {
         (b' ', _) => true,
         (b'^', Some(b)) => crate::world::skulls::is_wither_skull(b),
-        (b'#', Some(b)) => b == Block::SOUL_SAND || b == crate::world::nether_biome_blocks::SOUL_SOIL,
+        (b'#', Some(b)) => {
+            use crate::datapack::game_tags::{BlockTag, block_or};
+            block_or(BlockTag::WitherSummonBaseBlocks, b, || {
+                b == Block::SOUL_SAND || b == crate::world::nether_biome_blocks::SOUL_SOIL
+            })
+        }
         (b'~', Some(b)) => b == Block::AIR,
         _ => false,
     };

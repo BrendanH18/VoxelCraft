@@ -228,14 +228,17 @@ pub fn can_replace(kind: MobKind, new: &Stack, current: Option<&Stack>, slot: Sl
 /// `wantsToPickUp` (`canHoldItem` for the rest): zombies refuse glow ink
 /// sacs, drowned and skeletons spears, and a riding baby zombie eggs.
 pub fn wants(kind: MobKind, item: Item, baby: bool, riding: bool) -> bool {
+    use crate::datapack::game_tags::{ItemTag, item_or};
     match kind {
         // R12b: `PiglinBrute.wantsToPickUp`: golden axes only.
         MobKind::PiglinBrute => item == Item::tool(crate::item::ToolKind::Axe, crate::item::Tier::Gold),
-        MobKind::Drowned => !crate::weapons::is_spear(item),
-        k if k.is_zombie() => item != Item::GLOW_INK_SAC && !(baby && riding && item == Item::EGG),
-        MobKind::Skeleton | MobKind::Stray | MobKind::Bogged | MobKind::WitherSkeleton => {
-            !crate::weapons::is_spear(item)
+        MobKind::Drowned | MobKind::Skeleton | MobKind::Stray | MobKind::Bogged | MobKind::WitherSkeleton => {
+            !item_or(ItemTag::Spears, item, || crate::weapons::is_spear(item))
+                // WitherSkeleton.canHoldItem. The game already accepts
+                // bows, so only a new dislike changes a pickup.
+                && !(kind == MobKind::WitherSkeleton && item_or(ItemTag::WitherSkeletonDislikedWeapons, item, || false))
         }
+        k if k.is_zombie() => item != Item::GLOW_INK_SAC && !(baby && riding && item == Item::EGG),
         _ => true,
     }
 }

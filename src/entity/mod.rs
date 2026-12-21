@@ -163,6 +163,7 @@ use crate::world::terrain::Dimension;
 pub use item::ItemEntity;
 pub use loot_context::{effect_views, player_handle};
 pub use mob::{Mob, MobKind, sky_light};
+pub use monster_spawns::valid_empty_cell;
 pub use orb::XpOrb;
 pub use projectile::Arrow;
 pub use tipped_arrow::{ArrowEffectGate, SPECTRAL_BOLT};

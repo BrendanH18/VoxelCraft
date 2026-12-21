@@ -378,7 +378,8 @@ pub(crate) fn tempted_by(kind: MobKind, item: Item) -> bool {
         K::Pig => item == Item::CARROT_ON_A_STICK || kind.breeding_food(item),
         K::Strider => {
             crate::datapack::game_tags::item_or(crate::datapack::game_tags::ItemTag::StriderTemptItems, item, || {
-                item == Item::WARPED_FUNGUS_ON_A_STICK || kind.breeding_food(item)
+                item == Item::WARPED_FUNGUS_ON_A_STICK
+                    || item == Item::from_block(crate::world::nether_biome_blocks::WARPED_FUNGUS)
             })
         }
         // `HORSE_TEMPT_ITEMS`, which mules follow too.
@@ -395,7 +396,7 @@ pub(crate) fn tempted_by(kind: MobKind, item: Item) -> bool {
         }
         K::Llama | K::TraderLlama => {
             crate::datapack::game_tags::item_or(crate::datapack::game_tags::ItemTag::LlamaTemptItems, item, || {
-                K::Llama.breeding_food(item)
+                item == Item::from_block(crate::world::block::Block::HAY_BALE)
             })
         }
         K::Wolf | K::Fox | K::Parrot | K::Hoglin => false,

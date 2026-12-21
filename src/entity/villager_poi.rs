@@ -281,9 +281,9 @@ impl Entities {
             && v.local(Memory::Home)
             && near(p)
         {
-            let bed = world.block(p).is_some_and(|b| b.is_bed_head());
-            let taken = bed && !v.sleeping && occupied.contains(&p);
-            if !bed || taken {
+            let bed = world.block(p).filter(|b| b.is_bed_head());
+            let taken = bed.is_some_and(super::villager::sleepable) && !v.sleeping && occupied.contains(&p);
+            if bed.is_none() || taken {
                 v.home = None;
                 self.claimed_beds.remove(&p);
             }
@@ -509,7 +509,7 @@ impl Entities {
         let mut all: Vec<(IVec3, Block)> = Vec::new();
         world.village_pois(&mut |p, b| {
             let fits = match memory {
-                Memory::Home => b.is_bed_head(),
+                Memory::Home => b.is_bed_head() && super::villager::sleepable(b),
                 Memory::Meeting => b.base() == Block::BELL,
                 Memory::PotentialJob => job_type(b).is_some_and(|t| acquirable(profession, t)),
             };

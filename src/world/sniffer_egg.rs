@@ -92,9 +92,12 @@ impl World {
             }
         }
     }
-    /// Schedules the next hatch tick; returns whether moss boosts it.
+    /// Schedules the next hatch tick and returns whether the surface boosts it.
     pub(super) fn schedule_sniffer_egg(&mut self, p: IVec3) -> bool {
-        let boost = self.get_block(p - IVec3::Y) == Some(super::overworld_blocks::MOSS_BLOCK);
+        use crate::datapack::game_tags::{BlockTag, block_or};
+        let boost = self
+            .get_block(p - IVec3::Y)
+            .is_some_and(|b| block_or(BlockTag::SnifferEggHatchBoost, b, || b == super::overworld_blocks::MOSS_BLOCK));
         let delay = if boost { 4000 } else { 8000 } + self.roll() % 300;
         self.schedule_redstone(p, delay, 0);
         boost

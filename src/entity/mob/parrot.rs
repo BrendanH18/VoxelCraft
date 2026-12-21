@@ -78,7 +78,8 @@ const GRAVITY: f64 = 0.08;
 
 /// `#minecraft:logs` or a `LeavesBlock` (`getTreePos`).
 fn tree_block(b: Block) -> bool {
-    b.is_leaves() || b.is_log()
+    use crate::datapack::game_tags::{BlockTag, block_or};
+    b.is_leaves() || block_or(BlockTag::Logs, b, || b.is_log())
 }
 
 impl Mob {

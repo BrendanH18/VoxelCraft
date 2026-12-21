@@ -4,12 +4,19 @@ use super::{
     interact::{UseContext, Used},
 };
 use crate::{
+    datapack::game_tags::{ItemTag, item_or},
     entity::{Entities, copper_golem::Sound},
     inventory::Stack,
     item::{Item, ToolKind},
     world::{World, copper_golem_statue as statue},
 };
 use glam::{DVec3, IVec3};
+
+/// Only the golem and statue callbacks use the tag. The held item's
+/// copper and wood block transformations still belong to the tool itself.
+fn axe(item: Item) -> bool {
+    item_or(ItemTag::Axes, item, || item.as_tool().is_some_and(|(kind, _)| kind == ToolKind::Axe))
+}
 
 impl PlayerSession {
     pub(super) fn use_copper_golem(
@@ -35,25 +42,27 @@ impl PlayerSession {
         let was_waxed = state.waxed();
         let cell = pos.floor().as_ivec3();
         let mut wear = false;
-        let used = if held.item == Item::HONEYCOMB && state.wax() {
+        let used = if held.item == Item::SHEARS
+            && let Some(flower) = state.shear()
+        {
+            // Shearing a flower comes first even if a pack tags shears as axes.
+            entities.drop_copper_golem_equipment(flower, pos + DVec3::Y * 1.5);
+            entities.copper_golem_sound(pos, Sound::Shear, stage);
+            wear = true;
+            Used::Mob
+        } else if held.item == Item::HONEYCOMB && state.wax() {
             if self.mode.is_survival() {
                 self.inventory.take_one(slot);
             }
             world.copper_interaction_particles(cell, [1., 0.7, 0.2, 1.]);
             Used::Waxed { cell }
-        } else if held.item.as_tool().is_some_and(|(kind, _)| kind == ToolKind::Axe) && state.scrape() {
+        } else if axe(held.item) && state.scrape() {
             wear = true;
             world.copper_interaction_particles(
                 cell,
                 if was_waxed { [1., 0.8, 0.3, 1.] } else { [0.42, 0.82, 0.74, 1.] },
             );
             Used::Scraped { cell, wax_off: was_waxed }
-        } else if held.item == Item::SHEARS {
-            let flower = state.shear()?;
-            entities.drop_copper_golem_equipment(flower, pos + DVec3::Y * 1.5);
-            entities.copper_golem_sound(pos, Sound::Shear, stage);
-            wear = true;
-            Used::Mob
         } else if state.equip_antenna(Stack { count: 1, ..held }).is_some() {
             if self.mode.is_survival() {
                 self.inventory.take_one(slot);
@@ -82,7 +91,7 @@ impl PlayerSession {
             return None;
         }
         let s = world.get_block(p).and_then(statue::decode)?;
-        if let Some(item) = held.filter(|i| i.as_tool().is_some_and(|(k, _)| k == ToolKind::Axe)) {
+        if let Some(item) = held.filter(|&i| axe(i)) {
             // Waxed/aged statues pass to the axe item transformer.
             if s.scrape().is_some() {
                 return None;

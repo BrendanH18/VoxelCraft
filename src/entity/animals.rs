@@ -240,8 +240,12 @@ impl MobKind {
             Self::Axolotl => food == Item::TROPICAL_FISH_BUCKET,
             Self::Horse | Self::Donkey => {
                 matches!(food, Item::GOLDEN_CARROT | Item::GOLDEN_APPLE | Item::ENCHANTED_GOLDEN_APPLE)
+                    && super::mounts::food(self, food).is_some()
             }
-            Self::Llama => food == Item::from_block(crate::world::block::Block::HAY_BALE),
+            Self::Llama => {
+                food == Item::from_block(crate::world::block::Block::HAY_BALE)
+                    && super::mounts::food(self, food).is_some()
+            }
             Self::Camel => food == Item::from_block(crate::world::block::Block::CACTUS),
             Self::Nautilus => super::nautilus::food(food),
             _ => false,
@@ -496,7 +500,16 @@ impl Entities {
             let a = m.animal.as_ref()?;
             (a.owner.is_some(), a.owner == Some(player))
         };
-        let dye = food.and_then(Item::dye_color);
+        let dye = food.and_then(|item| {
+            use crate::datapack::game_tags::{ItemTag, item_or};
+            let color = item.dye_color()?;
+            let tag = match m.kind {
+                MobKind::Cat => ItemTag::CatCollarDyes,
+                MobKind::Wolf => ItemTag::WolfCollarDyes,
+                _ => return None,
+            };
+            item_or(tag, item, || true).then_some(color)
+        });
         // Java 26.3 `Wolf`, `Cat` and `Parrot.mobInteract` (v1.0 Track 6).
         match m.kind {
             // Untamed: a bone tames a wolf that isn't angry, cat food a cat,

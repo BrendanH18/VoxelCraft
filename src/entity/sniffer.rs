@@ -223,12 +223,12 @@ pub(crate) fn head_block(m: &Mob) -> IVec3 {
 /// `FOOD_TEMPTATIONS` sensor).
 fn tempted(m: &Mob, ctx: &Ctx) -> bool {
     ctx.players.iter().any(|p| {
-        p.alive && !p.spectator && p.holds(|i| i == Item::TORCHFLOWER_SEEDS) && p.pos.distance_squared(m.pos) < 100.0
+        p.alive && !p.spectator && p.pos.distance_squared(m.pos) < 100.0 && p.holds(|i| m.kind.breeding_food(i))
     })
 }
 /// `Sniffer.canSniff`: not tempted, panicking, in water or in love, on the
 /// ground, not riding and not leashed.
-fn can_sniff(m: &Mob, ctx: &Ctx) -> bool {
+pub(super) fn can_sniff(m: &Mob, ctx: &Ctx) -> bool {
     !tempted(m, ctx)
         && m.ai != super::mob::Ai::Panic
         && !m.in_water

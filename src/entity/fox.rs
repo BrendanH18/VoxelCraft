@@ -797,7 +797,7 @@ impl Entities {
 }
 
 /// `LivingEntity.randomTeleport(x, y, z, true, #consumable_does_not_teleport_to)`
-/// (the tag is empty): in a loaded chunk, down from `target` to the first
+/// in a loaded chunk, down from `target` to the first
 /// block in `#entities_can_teleport_to` (`blocksMotion`: the game's solid
 /// blocks), lowering the height a block each step; there the box must meet
 /// no block and no liquid. Returns the new feet.
@@ -808,25 +808,11 @@ fn random_teleport<W: MobWorld + ?Sized>(
     min_y: i32,
     solids: &[crate::physics::EntityBox],
 ) -> Option<DVec3> {
-    let mut cell = target.floor().as_ivec3();
-    if !w.loaded(cell) {
+    if !w.loaded(target.floor().as_ivec3()) {
         return None;
     }
-    let mut y = target.y;
-    // v1.2 Track 4 (MOB-03e): down to the dimension's own bottom
-    // (`level.getMinY()`), never onto the floor below the End's void.
-    while cell.y > min_y {
-        cell.y -= 1;
-        if w.block(cell).is_some_and(|b| b.is_solid()) {
-            let to = DVec3::new(target.x, y, target.z);
-            let (min, max) = shape.aabb(to);
-            let (lo, hi) = (min - DVec3::splat(1.0e-7), max + DVec3::splat(1.0e-7));
-            let clear = !crate::physics::overlaps_solid(w, to, shape)
-                && !solids.iter().any(|&(a, b)| a.cmplt(hi).all() && b.cmpgt(lo).all())
-                && !crate::physics::touches_block(w, to, shape, |b| b.is_fluid() || b.holds_water());
-            return clear.then_some(to);
-        }
-        y -= 1.0;
-    }
-    None
+    crate::content::chorus::consumable_landing(w, target, shape, min_y, |min, max| {
+        let (lo, hi) = (min - DVec3::splat(1.0e-7), max + DVec3::splat(1.0e-7));
+        solids.iter().any(|&(a, b)| a.cmplt(hi).all() && b.cmpgt(lo).all())
+    })
 }

@@ -1816,6 +1816,18 @@ fn next_in_direction<W: BlockSource + ?Sized>(world: &W, path: &Path, at: DVec3,
     to_next.normalize_or_zero().dot(to_current.normalize_or_zero()) < 0.0
 }
 
+/// `MoveControl.tick` jumps out of an intersecting block, except for
+/// doors and fences. The two tags do not change the collision itself.
+pub(super) fn jump_out_of_block<W: BlockSource + ?Sized>(world: &W, pos: DVec3) -> bool {
+    use crate::datapack::game_tags::{BlockTag, block_or};
+    let cell = pos.floor().as_ivec3();
+    world.block(cell).is_some_and(|b| {
+        !block_or(BlockTag::Doors, b, || b.is_door())
+            && !block_or(BlockTag::Fences, b, || matches!(b.shaped(), Some(Shaped::Fence)))
+            && physics::collision_top(world, cell).is_some_and(|top| pos.y < cell.y as f64 + top)
+    })
+}
+
 /// `MoveControl.tick` for `MOVE_TO`: turn the body up to 90 degrees toward the
 /// wanted position, and jump when it is a step above or the mob stands inside
 /// a block's collision (not a door or fence). Returns the new yaw (radians,
@@ -1835,12 +1847,7 @@ pub fn steer<W: BlockSource + ?Sized>(
     let target = (d.z as f32).atan2(d.x as f32);
     let diff = (target - yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
     let yaw = yaw + diff.clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
-    let cell = pos.floor().as_ivec3();
-    let inside = world.block(cell).is_some_and(|b| {
-        !b.is_door()
-            && !matches!(b.shaped(), Some(Shaped::Fence))
-            && physics::collision_top(world, cell).is_some_and(|top| pos.y < cell.y as f64 + top)
-    });
+    let inside = jump_out_of_block(world, pos);
     let jump = d.y > step as f64 && d.x * d.x + d.z * d.z < (width as f64).max(1.0) || inside;
     Some((yaw, jump))
 }

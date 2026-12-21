@@ -1266,7 +1266,7 @@ pub fn anvil_menu(left: Stack, right: Option<Stack>, name: Option<&str>, creativ
 /// Java's anvil wear after a use: a 12% chance it turns chipped, then
 /// damaged, then breaks. Returns `Some(broke)` if it changed.
 pub fn wear_anvil(world: &mut crate::world::World, pos: glam::IVec3) -> Option<bool> {
-    let anvil = world.get_block(pos).filter(|b| b.is_anvil())?;
+    let anvil = world.get_block(pos).filter(|b| b.in_anvil_tag())?;
     if roll() >= ANVIL_WEAR_CHANCE {
         return None;
     }
@@ -1286,7 +1286,7 @@ pub fn falling_anvil_landing(anvil: Block, distance: f64, roll: f32) -> (f32, Op
         return (0.0, None);
     }
     let damage = ((blocks as f32 * FALLING_ANVIL_DAMAGE_PER_BLOCK).floor()).min(FALLING_ANVIL_MAX_DAMAGE);
-    let wears = damage > 0.0 && roll < 0.05 + blocks as f32 * 0.05;
+    let wears = damage > 0.0 && anvil.in_anvil_tag() && roll < 0.05 + blocks as f32 * 0.05;
     (damage, wears.then(|| anvil.anvil_damaged()))
 }
 

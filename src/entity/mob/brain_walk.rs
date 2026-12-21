@@ -1237,7 +1237,7 @@ impl Mob {
                 true
             }
             Opt::Sniffing => {
-                if walking || self.is_baby() || !self.sniffer_can_sniff(ctx) {
+                if walking || self.is_baby() || !crate::entity::sniffer::can_sniff(self, ctx) {
                     return false;
                 }
                 let Some(s) = self.sniffer.as_mut() else { return false };
@@ -1610,29 +1610,12 @@ impl Mob {
     pub(crate) fn sees_loved_item_holder<W: MobWorld + ?Sized>(&self, world: &W, ctx: &Ctx) -> bool {
         self.find_closest_loved(world, ctx)
     }
-
-    /// `Sniffer.canSniff`'s conditions the game tracks: not tempted,
-    /// panicking, in water, in love, riding or leashed, and on the ground.
-    fn sniffer_can_sniff(&self, ctx: &Ctx) -> bool {
-        let tempted = ctx.players.iter().any(|p| {
-            p.alive
-                && !p.spectator
-                && p.holds(|i| i == crate::item::Item::TORCHFLOWER_SEEDS)
-                && p.pos.distance_squared(self.pos) < 100.0
-        });
-        !tempted
-            && self.ai != Ai::Panic
-            && !self.in_water
-            && self.animal.as_ref().is_none_or(|a| a.love <= 0.0)
-            && self.riding.is_none()
-            && self.leash.is_none()
-            && self.on_ground
-    }
 }
 
 /// `BlockTags.VILLAGER_BABIES_CAN_JUMP_ON_BED` (the beds).
 fn jumpable<W: MobWorld + ?Sized>(world: &W, p: IVec3) -> bool {
-    world.block(p).is_some_and(|b| b.is_bed_head() || b.is_bed())
+    use crate::datapack::game_tags::{BlockTag, block_or};
+    world.block(p).is_some_and(|b| block_or(BlockTag::VillagerBabiesCanJumpOnBed, b, || b.is_bed_head() || b.is_bed()))
 }
 
 #[cfg(test)]

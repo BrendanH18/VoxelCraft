@@ -1007,6 +1007,13 @@ pub fn schedule_activity(tick: u32, baby: bool) -> Activity {
 /// `VillagerData.NEXT_LEVEL_XP_THRESHOLDS`: the XP that ends each level.
 pub const LEVEL_XP: [u16; 5] = [0, 10, 70, 150, 250];
 
+/// The tag filters which of the existing home POIs can be used for sleep.
+/// Adding a block to it doesn't register a POI.
+pub(super) fn sleepable(b: crate::world::block::Block) -> bool {
+    use crate::datapack::game_tags::{BlockTag, block_or};
+    block_or(BlockTag::VillagersCanSleepOnBed, b, || b.is_bed())
+}
+
 /// Where a sleeping villager lies: the head half's centre on top of the mattress, turned so
 /// the body stretches toward the foot (Java's `SLEEPING` pose; the renderer lays the head
 /// toward the pillow). `None` if the bed's foot half cannot be found.
@@ -1652,7 +1659,8 @@ impl Entities {
                 && !v.trading
                 && let Some(p) = v.home
             {
-                v.sleeping = m.pos.distance_squared(p.as_dvec3() + DVec3::new(0.5, 0.6, 0.5)) < 2.25;
+                v.sleeping = m.pos.distance_squared(p.as_dvec3() + DVec3::new(0.5, 0.6, 0.5)) < 2.25
+                    && world.block(p).is_some_and(sleepable);
             }
             if v.sleeping {
                 v.last_slept = Some(now);

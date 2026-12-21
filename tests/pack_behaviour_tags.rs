@@ -90,9 +90,13 @@ fn the_built_in_tags_build_no_tables_and_change_nothing() {
     assert!(datapack::active::active().is_some(), "the pack is installed");
     assert_eq!(any_table(), None, "a pack that changes no tag");
     assert_eq!(datapack::active::lan_tags_payload(), serde_json::json!({}));
-    // Every tag the game reads resolves from the built-in data as Java's
-    // data pack has it, so the game's own tables answer for all of them.
+    // Every tag the game reads resolves as Java's built-in data has it.
+    // 26.4 declares the consumable avoidance key without shipping a file.
     for (kind, tag) in game_tags::read_tags() {
+        if (kind, tag) == ("block", "consumable_does_not_teleport_to") {
+            assert!(datapack::active::builtin_tag(kind, tag).is_none());
+            continue;
+        }
         assert!(datapack::active::builtin_tag(kind, tag).is_some(), "{kind} tag {tag} isn't in the built-in data");
     }
     let _ = std::fs::remove_dir_all(&dir);

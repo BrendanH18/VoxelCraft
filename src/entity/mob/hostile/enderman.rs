@@ -137,6 +137,10 @@ pub(crate) fn holdable(b: Block) -> bool {
 
 /// Whether `b` is in `#enderman_does_not_teleport_to`.
 fn no_teleport(b: Block) -> bool {
+    use crate::datapack::game_tags::{BlockTag, block};
+    if let Some(v) = block(BlockTag::EndermanDoesNotTeleportTo, b) {
+        return v;
+    }
     static SET: OnceLock<Vec<u16>> = OnceLock::new();
     let set = SET.get_or_init(|| resolve(NO_TELEPORT).into_iter().map(crate::world::java_feature::norm).collect());
     set.contains(&crate::world::java_feature::norm(b))
@@ -338,7 +342,7 @@ impl Mob {
         while cell.y > min_y {
             cell -= IVec3::Y;
             let Some(b) = world.block(cell) else { return false };
-            if b.is_solid() {
+            if physics::teleport_floor(b) {
                 ground = Some(b);
                 break;
             }

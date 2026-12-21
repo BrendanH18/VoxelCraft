@@ -147,7 +147,7 @@ pub fn tempted_by(m: &Mob, item: Item) -> bool {
         return crate::datapack::game_tags::item_or(
             crate::datapack::game_tags::ItemTag::HappyGhastTemptItems,
             item,
-            || is_food(item) || crate::content::harness::colour(item).is_some(),
+            || item == Item::SNOWBALL || crate::content::harness::colour(item).is_some(),
         );
     }
     is_food(item)
