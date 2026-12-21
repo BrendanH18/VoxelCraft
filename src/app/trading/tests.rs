@@ -88,6 +88,45 @@ fn selecting_an_offer_returns_the_payments_and_fills_them_from_the_inventory() {
 }
 
 #[test]
+fn selecting_needs_room_for_both_old_payments_and_a_still_valid_screen() {
+    let (mut session, mut world, mut entities, id) = setup();
+    session.id = PlayerId(21);
+    session.work_choice = Some(1);
+    session.work = [Some(Stack::new(Item::WHEAT, 20)), Some(Stack::new(Item::BOOK, 1)), None];
+    session.inventory.slots.fill(Some(Stack::new(Item::EMERALD, 64)));
+    session.inventory.slots[7] = None;
+    let before = (session.inventory.clone(), session.work);
+    with_screen(&mut session, &mut world, &mut entities, id, |s| {
+        s.click_slot(SlotRef::Trade(0), false);
+        assert_eq!(s.session.inventory, before.0);
+        assert_eq!(s.session.work, before.1);
+        assert_eq!(s.session.work_choice, Some(1));
+        s.session.inventory.slots[6] = None;
+        s.click_slot(SlotRef::Trade(0), false);
+        assert_eq!(s.session.work_choice, Some(0));
+        assert_eq!(s.session.work, [Some(Stack::new(Item::EMERALD, 64)), None, None]);
+        assert_eq!(s.trade_shown(), Some(Stack::new(Item::BREAD, 6)));
+
+        let before = (s.session.inventory.clone(), s.session.work);
+        s.entities.mobs[0].villager.as_mut().unwrap().set_customer(Some(PlayerId::HOST));
+        s.quick_move(SlotRef::TradePay(0));
+        s.click_slot(SlotRef::TradeResult, false);
+        s.quick_move(SlotRef::TradeResult);
+        assert_eq!(s.session.inventory, before.0);
+        assert_eq!(s.session.work, before.1);
+        assert_eq!(villager(s.entities, id).offers[0].unwrap().uses, 0);
+        assert!(s.entities.orbs.is_empty());
+
+        s.entities.mobs[0].villager.as_mut().unwrap().set_customer(Some(s.session.id));
+        s.click_slot(SlotRef::TradeResult, true);
+        assert_eq!(s.session.inventory.cursor, Some(Stack::new(Item::BREAD, 6)));
+        assert_eq!(s.session.work[0], Some(Stack::new(Item::EMERALD, 62)));
+        assert_eq!(villager(s.entities, id).reputation_of(s.session.id), 2);
+        assert_eq!(villager(s.entities, id).reputation_of(PlayerId::HOST), 0);
+    });
+}
+
+#[test]
 fn taking_the_result_pays_for_the_trade_and_shift_trades_until_the_payment_runs_out() {
     let (mut session, mut world, mut entities, id) = setup();
     session.work[0] = Some(Stack::new(Item::EMERALD, 7));

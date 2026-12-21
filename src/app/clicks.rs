@@ -17,7 +17,7 @@ use voxelcraft::session::storage as st;
 
 use super::Container;
 use super::hud::SlotRef;
-use super::screen::{Screen, storage_slot};
+use super::screen::{Screen, storage_slot, work_input, work_station};
 use super::workstations as ws;
 
 /// `Slot.container` sections for the shift double-click.
@@ -29,6 +29,9 @@ impl Screen<'_> {
     /// This screen's slots in Java's menu order (`AbstractContainerMenu.slots`):
     /// the container's slots, then the main inventory and the hotbar.
     pub(super) fn menu_slots(&mut self) -> Vec<SlotRef> {
+        if !self.work_still_valid() {
+            return Vec::new();
+        }
         let craft = |n: usize| std::iter::once(SlotRef::CraftResult).chain((0..n).map(SlotRef::Craft));
         let mut out: Vec<SlotRef> = match *self.container {
             // `InventoryMenu`: result, 2x2 grid, armour, then the player's
@@ -139,6 +142,10 @@ impl Screen<'_> {
 
     /// A double click on `slot` with a stack held (`PICKUP_ALL`).
     pub(super) fn pickup_all(&mut self, slot: SlotRef, right: bool) {
+        // MerchantMenu.canTakeItemForPickAll excludes the whole menu.
+        if matches!(*self.container, Container::Trading(_)) {
+            return;
+        }
         let mut cursor = self.session.inventory.cursor;
         self.with_cells(|c| {
             if let Some(i) = c.index(slot)
@@ -261,6 +268,10 @@ impl Screen<'_> {
         match slot {
             SlotRef::CraftResult => self.craft_result(),
             SlotRef::TradeResult => self.trade_shown(),
+            SlotRef::AnvilResult => self.session.repair_preview(work_station(*self.container)?).map(|(r, _)| r.output),
+            SlotRef::SmithResult if matches!(*self.container, Container::Smithing(_)) => {
+                self.session.smithing_preview()
+            }
             _ => self.with_cells(|c| c.index(slot).and_then(|i| c.get(i))),
         }
     }
@@ -431,7 +442,8 @@ impl Cells for MenuCells<'_, '_> {
                     *c = stack;
                 }
             }
-            SlotRef::EnchantItem | SlotRef::AnvilLeft | SlotRef::SmithTemplate => s.work[0] = stack,
+            SlotRef::EnchantItem => s.work[0] = stack,
+            SlotRef::AnvilLeft | SlotRef::SmithTemplate => s.set_work_input(0, stack),
             SlotRef::EnchantLapis | SlotRef::AnvilRight | SlotRef::SmithBase => s.work[1] = stack,
             SlotRef::SmithAddition => s.work[2] = stack,
             SlotRef::TradePay(j) => s.work[j] = stack,
@@ -451,14 +463,12 @@ impl Cells for MenuCells<'_, '_> {
             SlotRef::Armor(p) => stack.item.wear_slot() == Some(p),
             SlotRef::EnchantItem => true,
             SlotRef::EnchantLapis => stack.item == Item::LAPIS_LAZULI,
-            SlotRef::AnvilLeft | SlotRef::AnvilRight => {
-                !matches!(*self.screen.container, Container::Grindstone(_))
-                    || voxelcraft::grindstone::accepts(stack.item)
-                    || !stack.enchants.is_empty()
-            }
-            SlotRef::SmithTemplate => crate::smithing::is_template(stack.item),
-            SlotRef::SmithBase => crate::smithing::is_base(stack.item),
-            SlotRef::SmithAddition => crate::smithing::is_addition(stack.item),
+            slot @ (SlotRef::AnvilLeft
+            | SlotRef::AnvilRight
+            | SlotRef::SmithTemplate
+            | SlotRef::SmithBase
+            | SlotRef::SmithAddition) => work_station(*self.screen.container)
+                .is_some_and(|station| work_input(station, slot).is_some_and(|i| station.accepts(i, stack))),
             SlotRef::TradePay(_) => true,
             r if is_result(r) => false,
             w if ws::work_index(w).is_some() => ws::accepts(w, stack),

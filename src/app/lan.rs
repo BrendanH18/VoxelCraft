@@ -4741,6 +4741,9 @@ fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, seed: u64, genera
 }
 
 #[cfg(test)]
+mod workstation_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

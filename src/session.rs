@@ -28,6 +28,7 @@ pub mod stats;
 pub mod storage;
 mod weapons;
 mod wood;
+pub mod workstations;
 use glam::{DVec3, IVec3};
 
 use crate::{

@@ -50,6 +50,110 @@ fn one(id: &str) -> Stack {
     Stack::new(item(id), 1)
 }
 
+#[test]
+fn smithing_commands_and_screens_reserve_every_pack_ingredient_before_awarding_the_recipe() {
+    use voxelcraft::agent::{Agent, Command};
+    use voxelcraft::session::workstations::{Take, Workstation};
+    let _held = lock();
+    let dir = world_dir("pack-recipes", "smithing-transactions");
+    pack(
+        &dir,
+        "p",
+        &[
+            (
+                "data/demo/recipe/double.json",
+                r#"{"type":"smithing_transform","template":"minecraft:dirt",
+         "base":"minecraft:stick","addition":"minecraft:dirt","result":{"id":"minecraft:emerald","count":3}}"#,
+            ),
+            (
+                "data/demo/recipe/free_template.json",
+                r#"{"type":"smithing_transform","base":"minecraft:iron_sword",
+         "addition":"minecraft:dirt","result":"minecraft:golden_sword"}"#,
+            ),
+            (
+                "data/demo/recipe/free_addition.json",
+                r#"{"type":"smithing_transform","base":"minecraft:paper",
+         "template":"minecraft:stick","result":"minecraft:book"}"#,
+            ),
+        ],
+    );
+    install(&dir);
+    let mut w = World::new_remote(Arc::new(Generator::new(7)), 2);
+    w.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+    let pos = IVec3::new(11, 151, 8);
+    w.set_block(pos, Block::SMITHING_TABLE);
+    let mut e = Entities::new(7);
+    let mut a = Agent::new(FEET);
+    let recipe = RecipeId::from_name("demo:double").unwrap();
+    a.inventory.slots[0] = Some(one("stick"));
+    a.inventory.slots[1] = Some(one("dirt"));
+    let before = a.inventory.clone();
+    assert!(a.execute(Command::Smithing, &mut w, &mut e, &[]).is_err());
+    assert_eq!(a.inventory, before, "one dirt can't pay both costs");
+    assert!(!a.recipe_book.knows(recipe));
+
+    // A partially fitting result must not spend anything or spill a
+    // remainder. Once there is space, two dirt from one slot pay both costs.
+    a.inventory.slots.fill(Some(Stack::new(Block::STONE, 64)));
+    a.inventory.slots[0] = Some(Stack::new(Item::STICK, 2));
+    a.inventory.slots[1] = Some(Stack::new(Block::DIRT, 3));
+    a.inventory.slots[2] = Some(Stack::new(Item::EMERALD, 62));
+    let before = a.inventory.clone();
+    assert!(a.execute(Command::Smithing, &mut w, &mut e, &[]).is_err());
+    assert_eq!(a.inventory, before);
+    assert!(!a.recipe_book.knows(recipe));
+    assert!(e.items.is_empty());
+    a.inventory.slots[2] = Some(Stack::new(Item::EMERALD, 61));
+    a.execute(Command::Smithing, &mut w, &mut e, &[]).unwrap();
+    assert_eq!(a.inventory.get(0), Some(one("stick")));
+    assert_eq!(a.inventory.get(1), Some(one("dirt")));
+    assert_eq!(a.inventory.get(2), Some(Stack::new(Item::EMERALD, 64)));
+    assert!(a.recipe_book.knows(recipe));
+
+    let mut s = PlayerSession::new(PlayerId(8), FEET);
+    s.work = [Some(one("dirt")), Some(one("stick")), Some(one("dirt"))];
+    let preview = s.smithing_preview().unwrap();
+    assert_eq!(preview, Stack::new(Item::EMERALD, 3));
+    s.inventory = before;
+    let inputs = s.work;
+    let station = Workstation::Smithing(pos);
+    assert!(s.take_work_result(station, Take::QuickMove, &mut w, &mut e).is_err());
+    assert_eq!(s.work, inputs);
+    assert_eq!(s.inventory.get(2), Some(Stack::new(Item::EMERALD, 62)));
+    assert!(!s.recipe_book.knows(recipe));
+    s.take_work_result(station, Take::Cursor, &mut w, &mut e).unwrap();
+    assert_eq!(s.inventory.cursor, Some(preview));
+    assert!(s.recipe_book.knows(recipe));
+
+    // Three affordable takes, room for two. The last must leave all
+    // three inputs intact, including both copies of the dirt.
+    s.work = inputs.map(|slot| slot.map(|s| Stack { count: 3, ..s }));
+    s.inventory.slots[2] = Some(Stack::new(Item::EMERALD, 57));
+    s.take_work_result(station, Take::QuickMove, &mut w, &mut e).unwrap();
+    assert_eq!(s.work, inputs);
+    assert_eq!(s.inventory.get(2), Some(Stack::new(Item::EMERALD, 63)));
+    assert_eq!(s.inventory.cursor, Some(preview));
+    assert_eq!(s.smithing_preview(), Some(preview));
+    s.work[2] = None;
+    assert!(s.take_work_result(station, Take::Cursor, &mut w, &mut e).is_err());
+    assert_eq!(s.inventory.cursor, Some(preview));
+    assert_eq!(s.work, [inputs[0], inputs[1], None]);
+
+    for (base, other, result, name) in
+        [("iron_sword", "dirt", "golden_sword", "demo:free_template"), ("paper", "stick", "book", "demo:free_addition")]
+    {
+        let mut a = Agent::new(FEET);
+        a.inventory.slots[0] = Some(one(base));
+        a.inventory.slots[8] = Some(one(other));
+        a.execute(Command::Smithing, &mut w, &mut e, &[]).unwrap();
+        assert_eq!(a.inventory.get(0), Some(one(result)));
+        assert_eq!(a.inventory.get(8), None);
+        assert!(a.recipe_book.knows(RecipeId::from_name(name).unwrap()));
+    }
+    datapack::active::reset();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// The recipe types v1.7 adds, from `TransmuteRecipe`, `DyeRecipe`,
 /// `ImbueRecipe`, `SmithingTransformRecipe` and `SmithingTrimRecipe`.
 #[test]

@@ -17,6 +17,6 @@ impl Game {
     }
 
     pub(super) fn smithing_result(&self) -> Option<Stack> {
-        super::screen::smithing_result(&self.session)
+        self.session.smithing_preview()
     }
 }

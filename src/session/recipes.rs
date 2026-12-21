@@ -44,17 +44,18 @@ impl PlayerSession {
         self.used_recipe(id, grid.cells.iter().flatten().copied().collect());
     }
 
-    /// The same for a smithing table's result; each trim template has a
-    /// recipe named after it.
-    pub fn smithed(&mut self, template: Stack, inputs: Vec<Stack>) {
-        self.used_recipe(java_id(&template) + "_smithing_trim", inputs);
-    }
-
-    /// v1.7 Track 1: a data pack's recipe outside the crafting grid (the
-    /// smithing table) was used: it is learnt and fires `RECIPE_CRAFTED`.
-    pub fn used_pack_recipe(&mut self, id: &str, items: Vec<Stack>) {
-        self.recipe_book.unlock_names(&[id]);
-        self.used_recipe(crate::datapack::bare(id).to_string(), items);
+    /// A smithing take teaches the recipe and fires `RECIPE_CRAFTED`.
+    /// Upgrades are named for the result, trims for the template. A pack
+    /// supplies its own ID and can omit the template or addition.
+    pub(super) fn smithed(&mut self, result: Stack, pack: Option<String>, inputs: [Option<Stack>; 3]) {
+        let id = match (pack, inputs[0]) {
+            (Some(id), _) => crate::datapack::bare(&id).to_string(),
+            (_, Some(t)) if t.item == Item::NETHERITE_UPGRADE => java_id(&result) + "_smithing",
+            (_, Some(t)) => java_id(&t) + "_smithing_trim",
+            _ => return,
+        };
+        self.recipe_book.unlock_names(&[&id]);
+        self.used_recipe(id, inputs.into_iter().flatten().collect());
     }
 
     fn used_recipe(&mut self, id: String, items: Vec<Stack>) {
