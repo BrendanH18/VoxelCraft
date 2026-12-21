@@ -43,7 +43,7 @@ mod view;
 pub(crate) use sun::shadow_light;
 pub(crate) use view::pose_filter;
 mod water;
-pub use quality::{Effects, Quality};
+pub use quality::{Effects, Preset, Quality};
 mod block_item_sprites;
 pub mod block_model;
 mod blur;

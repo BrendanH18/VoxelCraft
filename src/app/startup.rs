@@ -814,6 +814,8 @@ mod tests {
                 "on",
                 "--weather-opacity",
                 "25",
+                "--render-scale",
+                "70",
                 "--no-vsync",
                 "--improved-fog",
                 "off",
@@ -827,6 +829,7 @@ mod tests {
         assert_eq!((live.sun_shadows, live.reflections), (Quality::Off, Quality::High));
         assert_eq!(live.effects, Effects::all(Quality::Off));
         assert_eq!(live.weather_opacity, 25);
+        assert_eq!(live.render_scale, 70);
         assert!(live.left_handed && live.queue_notifications && live.edge_smoothing);
         live.show_fps = !saved.show_fps;
         flags.edited(&live);
@@ -836,7 +839,7 @@ mod tests {
         // value should persist. Untouched overrides still do not.
         live.reflections = Quality::Off;
         live.sun_shadows = Quality::Medium;
-        // One edited effect doesn't take the other seven with it.
+        // One edited effect doesn't take the others with it.
         live.effects.bloom = Quality::Medium;
         flags.edited(&live);
         live.reflections = Quality::High;

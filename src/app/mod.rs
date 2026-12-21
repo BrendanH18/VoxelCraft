@@ -98,6 +98,7 @@ mod trial;
 mod utilities;
 mod workstations;
 pub use crate::simulation::survival;
+pub(crate) use settings::{RENDER_SCALE, RENDER_SCALE_STEP};
 pub use voxelcraft::rules::GameMode;
 mod title;
 mod weather;
@@ -3626,7 +3627,7 @@ impl Game {
         if self.renderer.capture_pending() {
             let m = self.world.mesh_stats();
             log::info!(
-                "Graphics settings: distance={} scale={} enhanced={} improved_fog={} edges={} shadows={:?} reflections={:?} effects={:?} weather={}% mipmaps={} queue_notices={}",
+                "Graphics settings: distance={} scale={} enhanced={} improved_fog={} edges={} shadows={:?} reflections={:?} effects={:?} render_scale={}% weather={}% mipmaps={} queue_notices={}",
                 self.world.render_distance(),
                 self.ui_scale(),
                 self.settings.enhanced_graphics,
@@ -3635,6 +3636,7 @@ impl Game {
                 self.settings.sun_shadows,
                 self.settings.reflections,
                 self.settings.effects,
+                self.settings.render_scale,
                 self.settings.weather_opacity,
                 self.settings.mipmap_levels,
                 self.settings.queue_notifications

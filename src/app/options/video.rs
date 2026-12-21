@@ -10,9 +10,12 @@
 
 use super::{OptionsHost, change, close, frac, lerp};
 use crate::app::gui::{OptionList, Rect, Screen, Size, Step, Widget, on_off};
-use crate::app::settings::{BIOME_BLEND, ENTITY_DISTANCE, MAX_FPS, MIPMAP_LEVELS, RENDER_DISTANCE, WEATHER_RADIUS};
+use crate::app::settings::{
+    BIOME_BLEND, ENTITY_DISTANCE, MAX_FPS, MIPMAP_LEVELS, RENDER_DISTANCE, RENDER_SCALE, RENDER_SCALE_STEP,
+    WEATHER_RADIUS,
+};
 use crate::render::ui::Ui;
-use crate::render::{Effects, Quality};
+use crate::render::{Effects, Preset, Quality};
 use crate::world::activity::SIMULATION_DISTANCE_RANGE;
 use voxelcraft::atmosphere::CLOUD_RANGE;
 
@@ -44,8 +47,11 @@ pub(in crate::app) enum Id {
     EdgeSmoothing,
     WeatherOpacity,
     EffectsHeader,
+    /// Off, Default and High for every effect but the camera's.
+    EffectsPreset,
     /// One of [`Effects::KEYS`].
     Effect(&'static str),
+    RenderScale,
     PreferencesHeader,
     AttackIndicator,
     Fps,
@@ -126,8 +132,59 @@ fn effect_text(key: &str) -> (&'static str, &'static str) {
         "detailedSky" => ("Detailed Sky", "Colour the sky by the sun's height. Shade the clouds."),
         "wavingPlants" => ("Waving Plants", "Move leaves, grass and crops in the wind."),
         "coloredLight" => ("Colored Light", "Tint block light with the colour of the block that gives it."),
+        "screenReflections" => ("Screen Reflections", "Reflect the world in polished blocks and wet ground."),
+        "volumetricClouds" => ("Volumetric Clouds", "Draw clouds with depth that the sun lights through."),
+        "volumetricFog" => ("Volumetric Fog", "Let the sun and lamps light up fog and haze in the air."),
+        "dynamicLights" => ("Dynamic Lights", "Let carried, dropped and burning things light their surroundings."),
+        "particleDetail" => ("Particle Detail", "Make flames and sparks glow and smoke soft, lit by what is near."),
+        "contactShadows" => ("Contact Shadows", "Add small sharp shadows where things meet surfaces."),
+        "coloredShadows" => {
+            ("Colored Shadows", "Tint sunlight that passes through stained glass and other clear blocks.")
+        }
+        "heatHaze" => ("Heat Haze", "Ripple the air over lava and fire, and the view under water."),
+        "eyeAdaptation" => ("Eye Adaptation", "Let the view adjust slowly between bright and dark places."),
+        "temporalSmoothing" => ("Temporal Smoothing", "Smooth edges and shimmer over several frames."),
+        "motionBlur" => ("Motion Blur", "Blur the world when the camera turns or moves fast."),
+        "depthOfField" => ("Depth of Field", "Blur what is far nearer or farther than where you look."),
+        "lensFlare" => ("Lens Flare", "Show glare and rings when looking toward the sun."),
+        "colorGrading" => ("Color Grading", "Give the picture a film's tone and colour balance."),
         _ => ("", ""),
     }
+}
+
+/// Why an Enhanced control can't be used on this device.
+const UNSUPPORTED: &str = "This graphics device cannot draw the Enhanced effects. Your saved choice is unchanged.";
+
+/// The preset button over the effects: the preset the choices match, or Custom.
+fn effects_preset<H: OptionsHost>(host: &H) -> Widget<Id> {
+    let s = host.settings();
+    let z = [0.0; 4];
+    if !host.effects_supported() {
+        return Widget::button(Id::EffectsPreset, z, "Effects: Unavailable").enabled(false).tooltip(UNSUPPORTED);
+    }
+    let value = s.effects.preset().map_or("Custom", Preset::caption);
+    Widget::button(Id::EffectsPreset, z, format!("Effects: {value}")).enabled(s.enhanced_graphics).tooltip(
+        "Set every effect at once: OFF, Default or High. Motion Blur, Depth of Field, Lens Flare and Color Grading keep your choice. Requires Enhanced graphics.",
+    )
+}
+
+/// Render Scale's slider: the share of the window an Enhanced world is drawn at.
+fn render_scale<H: OptionsHost>(host: &H) -> Widget<Id> {
+    let s = host.settings();
+    let z = [0.0; 4];
+    let (lo, hi) = (f32::from(RENDER_SCALE.0), f32::from(RENDER_SCALE.1));
+    let steps = u32::from((RENDER_SCALE.1 - RENDER_SCALE.0) / RENDER_SCALE_STEP);
+    if !host.effects_supported() {
+        return Widget::slider(Id::RenderScale, z, "Render Scale: Unavailable", 1.0, steps)
+            .enabled(false)
+            .tooltip(UNSUPPORTED);
+    }
+    let label = format!("Render Scale: {}%", s.render_scale);
+    Widget::slider(Id::RenderScale, z, label, frac(f32::from(s.render_scale), (lo, hi)), steps)
+        .enabled(s.enhanced_graphics)
+        .tooltip(
+            "Draw the world at fewer pixels and scale it up to the window. Lower is faster. Menus stay sharp. Requires Enhanced graphics.",
+        )
 }
 
 /// One effect's button: its saved level, or why it can't be used.
@@ -136,9 +193,7 @@ fn effect<H: OptionsHost>(host: &H, key: &'static str) -> Widget<Id> {
     let (name, tooltip) = effect_text(key);
     let z = [0.0; 4];
     if !host.effects_supported() {
-        return Widget::button(Id::Effect(key), z, format!("{name}: Unavailable"))
-            .enabled(false)
-            .tooltip("This graphics device cannot draw the Enhanced effects. Your saved choice is unchanged.");
+        return Widget::button(Id::Effect(key), z, format!("{name}: Unavailable")).enabled(false).tooltip(UNSUPPORTED);
     }
     let value = match s.effects.get(key) {
         Some("medium") => "Medium",
@@ -320,7 +375,10 @@ impl<H: OptionsHost> Screen<H> for VideoSettings {
                 .tooltip("Smooth diagonal edges in the world. Hands and menus stay sharp. Requires Enhanced graphics."),
         ]);
         list.heading(Id::EffectsHeader, "Enhanced Effects");
-        list.pairs(Effects::KEYS.map(|key| effect(host, key)).into());
+        list.wide(effects_preset(host));
+        let mut effects: Vec<_> = Effects::KEYS.map(|key| effect(host, key)).into();
+        effects.push(render_scale(host));
+        list.pairs(effects);
         list.heading(Id::PreferencesHeader, "Preferences");
         // v1.0 Track 9: Java's Preferences list Attack Indicator after the
         // autosave indicator and vignette, which VoxelCraft doesn't have;
@@ -351,6 +409,10 @@ impl<H: OptionsHost> Screen<H> for VideoSettings {
             Id::Effect(key) if host.settings().enhanced_graphics && host.effects_supported() => {
                 change(host, |s| next_effect(&mut s.effects, key))
             }
+            // From Custom, Default.
+            Id::EffectsPreset if host.settings().enhanced_graphics && host.effects_supported() => change(host, |s| {
+                s.effects = s.effects.with_preset(s.effects.preset().map_or(Preset::Default, Preset::next))
+            }),
             Id::Reflections if host.settings().enhanced_graphics => {
                 change(host, |s| s.reflections = s.reflections.next())
             }
@@ -398,6 +460,10 @@ impl<H: OptionsHost> Screen<H> for VideoSettings {
                 change(host, |s| s.entity_distance = f64::from((lerp((lo, hi), t) * 4.0).round()) / 4.0)
             }
             Id::WeatherOpacity => change(host, |s| s.weather_opacity = lerp((25.0, 100.0), t).round() as u8),
+            Id::RenderScale if host.settings().enhanced_graphics && host.effects_supported() => {
+                let steps = f32::from((RENDER_SCALE.1 - RENDER_SCALE.0) / RENDER_SCALE_STEP);
+                change(host, |s| s.render_scale = RENDER_SCALE.0 + (t * steps).round() as u8 * RENDER_SCALE_STEP)
+            }
             Id::WeatherRadius => change(host, |s| s.weather_radius = lerp(range_u(WEATHER_RADIUS), t).round() as u32),
             _ => {}
         }

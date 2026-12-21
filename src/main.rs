@@ -63,6 +63,8 @@ pub struct Args {
     pub reflections: Option<render::Quality>,
     pub edge_smoothing: Option<bool>,
     pub graphics_effects: Option<render::Effects>,
+    /// `--render-scale 50..100`: Render Scale in percent, for the session.
+    pub render_scale: Option<u8>,
     pub weather_opacity: Option<u8>,
     pub queue_notifications: Option<bool>,
     /// v1.9 Track 8: `--improved-fog on|off` (scripted captures read no
@@ -305,6 +307,7 @@ voxelcraft [options]
   --graphics-effects <list>
                     Enhanced effects for this session: off, medium or high, then NAME=VALUE
                     exceptions, as in --graphics-effects off,bloom=high
+  --render-scale <50..100>  Enhanced world resolution in percent of the window, in steps of 5
   --weather-opacity <25..100>  Visibility of falling rain and snow in percent
   --queue-notices <on|off>  Wait for space above containers before showing new notices
   --improved-fog <on|off>  Improved Fog for this session (Video Settings)
@@ -486,6 +489,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         reflections: None,
         edge_smoothing: None,
         graphics_effects: None,
+        render_scale: None,
         weather_opacity: None,
         queue_notifications: None,
         improved_fog: None,
@@ -665,6 +669,16 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--graphics-effects" => {
                 args.graphics_effects = Some(render::Effects::parse(&value("--graphics-effects")?)?);
+            }
+            "--render-scale" => {
+                let (lo, hi) = app::RENDER_SCALE;
+                args.render_scale = Some(
+                    value("--render-scale")?
+                        .parse::<u8>()
+                        .ok()
+                        .filter(|v| (lo..=hi).contains(v) && v % app::RENDER_SCALE_STEP == 0)
+                        .ok_or("--render-scale: expected 50 to 100 in steps of 5")?,
+                );
             }
             "--graphics" => {
                 args.enhanced_graphics = Some(match value("--graphics")?.as_str() {
