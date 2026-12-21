@@ -33,17 +33,21 @@ for `cargo test --profile ci` went from 575 units to 424. The binaries CI
 runs from `target/ci/` (the benchmark, the LAN harness) therefore unwind
 too; only a `--release` build aborts.
 
-Linux, macOS, Windows and Linux with `--no-default-features` each use three
-standard runners in parallel. Clippy checks all targets, including examples.
-The library job builds and runs the unit test harness. The integration job
-builds the ordinary library once for the binaries, integration tests and
-doc tests. The quoted `--test '*'` selects all integration targets, including
+Linux, macOS and Linux with `--no-default-features` each use three standard
+runners in parallel. Clippy checks all targets, including examples. The
+library job builds and runs the unit test harness. The integration job
+builds the ordinary library for the binaries, integration tests and doc
+tests. The quoted `--test '*'` selects all integration targets, including
 directory-based tests. Using `--tests` here would build and run the library
 harness a second time. This split also keeps the two whole-crate compiles
 off the same 7 GB macOS runner.
 
-Both test jobs restore the same dependency cache. Only the integration job
-saves it. Clippy caches its metadata separately. Each test job uploads
+Windows uses a fourth runner for the binary tests (`--bins`), benchmark and
+audio mixer check. This builds the ordinary library on two runners but
+lets the Windows integration job run `--test '*'` and `--doc` independently.
+
+Each platform's test jobs restore the same dependency cache. Only the
+integration job saves it. Clippy caches its metadata separately. Each test job uploads
 `cargo-test-timings-<platform>-<suite>`. To compare runs, measure from the
 start of path detection to the last required check, including setup and
 cache transfers. The median over the five successful PR runs before the
@@ -51,8 +55,8 @@ split ([198](https://github.com/BrendanH18/VoxelCraft/actions/runs/49968694902)
 through [202](https://github.com/BrendanH18/VoxelCraft/actions/runs/50614574786))
 was 47 min 2 s. The target is half that time.
 
-The three desktop integration jobs run the generation and meshing benchmark
-and the isolated audio mixer timing check. The Linux job also checks the
+Each desktop job that tests binaries also runs the generation and meshing
+benchmark and the isolated audio mixer timing check. The Linux job checks the
 built binary's embedded assets with
 `python3 tools/validate_assets.py --executable target/ci/voxelcraft`.
 The headless integration job runs the `headless` example.

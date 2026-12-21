@@ -188,14 +188,16 @@ Agents don't run `scripts/boat-check.sh` with no command, or with `--full`,
 before handing work back. CI runs **rustfmt** and checks Linux, macOS,
 Windows and the Linux simulation without client dependencies. Each
 configuration runs Clippy, library tests and binary/integration tests in
-parallel. The required checks report the results of all three jobs
+parallel. Windows runs binary and integration tests separately. Each
+required check reports the result of all jobs for its configuration
 ([CI layout and timings](docs/development.md#checks)). CI also runs Ruff, the
 headless benchmark, the asset check, the doc-link check and the Python tool
 tests it names ([ci.yml](.github/workflows/ci.yml)).
 
 CI's Rust checks use these commands, adding `--no-default-features` to the
-headless Clippy and test jobs. Quote the glob so Cargo selects every
-integration target without also building the library test harness.
+headless Clippy and test jobs. On Windows, `--bins` and `--test '*'` run
+in separate jobs. Quote the glob so Cargo selects every integration
+target without also building the library test harness.
 
 ```sh
 cargo fmt --check
