@@ -649,8 +649,13 @@ mod tests {
     }
 
     /// Every shader file that draws water's and lava's moving patterns.
-    const PATTERNS: [&str; 3] =
-        [include_str!("shaders/water.wgsl"), include_str!("shaders/waves.wgsl"), include_str!("shaders/lava.wgsl")];
+    const PATTERNS: [&str; 5] = [
+        include_str!("shaders/water.wgsl"),
+        include_str!("shaders/waves.wgsl"),
+        include_str!("shaders/lava.wgsl"),
+        include_str!("shaders/haze.wgsl"),
+        include_str!("shaders/haze_rays.wgsl"),
+    ];
 
     fn numbers(text: &str) -> Vec<f64> {
         text.split(|c: char| !c.is_ascii_digit() && c != '.' && c != '-').filter_map(|n| n.parse().ok()).collect()
@@ -688,7 +693,18 @@ mod tests {
                 assert_eq!((3600.0 / n).fract(), 0.0, "{n}");
             }
         }
-        assert_eq!(waves, 18);
+        assert_eq!(waves, 21);
+        // The heat haze's and the wobble's waves, in three dimensions.
+        let mut rising = 0;
+        for call in PATTERNS[3].split("rising(").skip(1).filter(|c| !c.starts_with("p: ")) {
+            let (cycles, rest) = call.split_once("vec3<f32>(").unwrap().1.split_once(')').unwrap();
+            let turns = rest.split(',').nth(1).unwrap().split(')').next().unwrap();
+            let found = [numbers(cycles), numbers(turns)].concat();
+            assert_eq!(found.len(), 4, "{found:?}");
+            assert!(found.iter().all(|n| n.fract() == 0.0 && *n != 0.0), "{found:?}");
+            rising += 1;
+        }
+        assert_eq!(rising, 5);
         // The raindrops' period, and how many fall in an hour.
         assert!((3600.0f64 / 0.9 - 4000.0).abs() < 1e-9);
         assert!(PATTERNS[0].contains("let clock = g.sun.w / 0.9 + h;\n    let drop = floor(clock) % 4000.0;"));

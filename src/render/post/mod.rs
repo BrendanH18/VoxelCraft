@@ -527,8 +527,8 @@ impl Renderer {
         if e.volumetric_fog != Quality::Off {
             post.mist.draw(encoder, &stage);
         }
-        if e.heat_haze {
-            post.haze.draw(encoder, &stage);
+        if let Some(mode) = haze::mode(p, self.sun.shining) {
+            post.haze.draw(encoder, &stage, mode, self.sun.shining);
         }
         if p.edge_smoothing {
             // TODO(T1): with temporal smoothing on, skip this filter and let
@@ -612,6 +612,8 @@ mod tests {
         for (name, source) in [
             ("occlusion", super::occlusion::WGSL),
             ("shafts", super::shafts::WGSL),
+            ("haze", super::haze::WGSL),
+            ("haze, lit", super::haze::LIT_WGSL),
             ("bloom", super::bloom::WGSL),
             ("resolve", super::RESOLVE_WGSL),
         ] {

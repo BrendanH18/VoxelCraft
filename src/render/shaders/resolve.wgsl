@@ -40,7 +40,7 @@ fn any_effect() -> bool {
 
     // T2: screen reflections (g.levels.x).
 
-    // T3: heat haze (g.look.y).
+    on = on || (g.look.y > 0.0 && g.extra[EXTRA_WATER].x > 0.0); // T3: heat haze (g.look.y) bends the view.
 
     // T4: volumetric clouds (g.levels.y).
 
