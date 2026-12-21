@@ -612,6 +612,7 @@ mod tests {
         for (name, source) in [
             ("occlusion", super::occlusion::WGSL),
             ("shafts", super::shafts::WGSL),
+            ("reflections", super::reflections::WGSL),
             ("bloom", super::bloom::WGSL),
             ("resolve", super::RESOLVE_WGSL),
         ] {
