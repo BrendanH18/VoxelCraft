@@ -218,6 +218,32 @@ and data. The log identifies the problem. Repair the files before
 restarting, since the game reads the files on disk when it opens a world.
 A bad function or an unused, unreadable tag can be left out individually.
 
+If the world won't open, choose **Back**, fix or move the broken pack
+out of `datapacks`, then open the world again. **Safe Mode** can open
+an existing world with only the built-in data. Back up the whole save
+first. Saving in Safe Mode can lose progress tied to missing packs.
+Server operators can use [the same recovery option](lan.md#dedicated-server).
+On the next ordinary start the game can discover packs in the folder again.
+
+Packs can supply brewing recipes, change what animals eat and which
+blocks support particular plants, and add lore to loot. The
+[gameplay tag record](verification/2026-12-21-gameplay-tags.md) lists the
+actions that read tags and the remaining exceptions.
+
+### Signs and books
+
+Use an unwaxed sign to edit the side you're facing. Only one player can
+edit a sign at a time. A normal edit writes plain text. A map author
+can give a sign an action with a command. See the
+[sign examples](verification/2026-12-21-sign-interactions.md#authoring-and-use)
+for the available actions and who may set them.
+
+A written book can include names and scores. Opening it resolves the
+pages once with the reader's permissions. A copy placed on a lectern
+resolves at the block. Everyone reading that lectern sees the same page,
+and turning it updates the other readers. Picking the book back up keeps
+the resolved text.
+
 ### Menus and frame rate
 
 Menu Background Blur (Java's 0 to 10, default 5; 0 is OFF) blurs the

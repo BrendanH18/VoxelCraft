@@ -180,8 +180,10 @@ The ones you're most likely to notice:
   you the same world, and the buildings are original designs.
 - **Commands and packs have limits.** Type `/help` for commands available
   to your player. [Data packs](docs/gameplay.md#resource-and-data-packs)
-  can change recipes, functions, loot, tags and advancements. They cannot
-  replace the terrain generator or run Java mods.
+  can change crafting and brewing recipes, functions, loot, tags and
+  advancements. They cannot replace the terrain generator or run Java mods.
+  If a pack stops a save opening, you can repair it or use
+  [Safe Mode](docs/gameplay.md#resource-and-data-packs) after backing up.
 
 <a id="build-from-source"></a>
 

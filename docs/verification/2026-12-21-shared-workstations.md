@@ -84,9 +84,12 @@ does not silently fall back to another offer. An existing first-offer hint
 retains the usual search behavior.
 
 The integrated build claims the customer on open. A second player cannot
-open the same merchant between ticks. The host reconciles closures in
-every loaded dimension even during `/tick freeze`. One-shot commands can
-still use an unclaimed merchant.
+open the same merchant between ticks. Closing releases the merchant
+immediately, including during `/tick freeze`. If a raid or a bell cancels
+the trade, the old screen cannot pay out or reclaim the merchant. One-shot
+commands can still use an unclaimed merchant. See the
+[departure record](2026-12-21-player-departure.md) for closing on travel,
+death and disconnection.
 The menu re-evaluates the live recipe or price on a click. There is no new
 preview token on the wire. A still-valid changed recipe yields its current
 result. Reading offers can still initialize pending offers and explorer

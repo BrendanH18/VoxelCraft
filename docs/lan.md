@@ -90,7 +90,7 @@ runs the whole game as a dedicated server, as Java's `DedicatedServer` does:
 no window, no sound and no host player.
 
 ```sh
-voxelcraft --server [DIR] [--port 25565] [--seed N]
+voxelcraft --server [DIR] [--port 25565] [--seed N] [--safeMode]
 ```
 
 It opens the world in `DIR/world` (the current folder by default), or
@@ -119,6 +119,14 @@ SIGTERM on macOS and Linux, and Ctrl+C, Ctrl+Break and closing the console
 window on Windows (v1.12 Track 2). Windows ends a closed console's process
 about five seconds after the close, saved or not, so on a large world type
 `stop` instead of closing the window.
+
+If a selected data pack prevents the world from loading, the server
+reports the error and stops. Back up the world and repair the pack or
+move it out of the world's `datapacks` folder. The optional `--safeMode`
+starts with only the built-in data. Saving can remove progress tied to
+missing packs. An ordinary restart can discover the packs again.
+While the server is running, a failed `/reload` keeps the previous data
+and selection for every player.
 
 ### server.properties
 
@@ -387,7 +395,9 @@ binary framing:
 When a guest reads a lectern, the host sends the current page, page count,
 position and open flag on tag 61. Page changes update a reader in reach.
 The host closes the reader when the book is replaced or removed, or access
-ends. Held books travel with the guest's inventory before the open request.
+ends. Page and take requests require that guest to be reading that book
+at that position. The server checks reach, game mode and spawn protection
+again. Held books travel with the guest's inventory before the open request.
 
 After a pack change, the host sends behaviour tags, block sound sets,
 recipes, advancements and dialogs in that order (tags 22, 42, 15, 16, 30).

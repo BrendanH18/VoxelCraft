@@ -42,7 +42,13 @@ Choose your download:
   world ticking for other players.
 - A failed `/reload` or pack selection change keeps your current data.
   Check the log, fix the files and try again. If a selected pack is
-  still broken at startup, repair or remove it before opening the world.
+  still broken at startup, choose **Back** to repair or remove it.
+  **Safe Mode** opens an existing world with just the built-in data.
+  Back up your world first. Saving can remove progress that depends
+  on a missing pack. On a dedicated server use `--safeMode`.
+- Data packs can supply brewing recipes, change more of what animals eat
+  and where plants can grow, and use number providers and slot sources
+  in loot tables.
 
 ### Graphics
 
@@ -57,6 +63,10 @@ Choose your download:
   the items in your hands draw correctly against windows.
 - **Rain and Snow** can be faded to 25%, and **Improved Fog** adds a
   gradual haze into the sky.
+- The **Enhanced** settings include flowing water, coloured light,
+  cloud and sky detail, surface reflections and moving plants. Adjust
+  **Render Scale** and temporal smoothing separately from the menus
+  and text, which stay at the window's resolution.
 - The inventory shows your character wearing their armour and holding
   their items.
 - New original art for village blocks, cows, mooshrooms, chickens,
@@ -87,6 +97,9 @@ Choose your download:
 - Shulkers teleport the moment they're hit.
 - A mob with no way to safety stands still instead of running blindly,
   and piglins and hoglins flee along a path.
+- Goats find a clear run-up for a ram. A nearby crossbow piglin can
+  back away while aiming. The Wither tracks a moving target and stops
+  firing at a target it has lost.
 
 ### Multiplayer and servers
 
@@ -104,6 +117,12 @@ Choose your download:
   so type `stop` for a large world.
 - Other operators see a command's result as grey italic
   `[Name: message]`, as in Java.
+- Guests see a cold strider's pale coat, the gold a piglin admires,
+  the shake before conversion and the colour of dyed horse armour.
+- Closing a trade frees the merchant immediately, even while ticks
+  are frozen. A player leaving a world or crossing dimensions returns
+  temporary work inputs to their own inventory. Overflow drops where
+  they left. Another rider can stay in a shared boat.
 
 ### Text and commands
 
@@ -115,6 +134,10 @@ Choose your download:
 - **Styled text:** item lore (with `/give`, `/item` and `/data`),
   coloured and formatted mob names, sign lines on both sides, and
   written book pages.
+- Signs can run a map author's commands or open a dialog. A player
+  editing a sign writes plain text. Written books resolve player names
+  and scores once, and readers of the same lectern share its page.
+  The `set_lore` loot function adds or replaces item descriptions.
 - `/ride` works with any mob, and a rider sits where Java seats it.
 - `/particle` takes the block particles: `block`, `block_marker`,
   `falling_dust`, `dust_pillar` and `block_crumble`.
@@ -139,11 +162,11 @@ Choose your download:
   its last step when it comes back, as in Java, so a flying machine or
   door caught mid-move arrives a tick later.
 
-### Known issues
+### Workstations
 
-- LAN guests don't see a strider's pale look, the gold a piglin admires
-  or the shaking before a piglin or hoglin turns into a zombie.
-- LAN guests see dyed leather horse armour undyed.
+- The anvil, grindstone, smithing table and merchant check the current
+  inputs and the space for a result before spending anything. Shift-click
+  stops when the next whole output won't fit.
 
 ## What's new in 1.11.0 (if you're coming from 1.10.0)
 
@@ -1372,7 +1395,7 @@ new giant trees.
 
 ## Known limitations
 
-The [requirement inventory](https://github.com/BrendanH18/VoxelCraft/blob/1.11/docs/requirements.md)
+The [requirement inventory](https://github.com/BrendanH18/VoxelCraft/blob/main/docs/requirements.md)
 tracks differences from Minecraft Java Edition, including the Java 26.4
 changes. Here are some you may notice.
 
@@ -1382,8 +1405,8 @@ changes. Here are some you may notice.
 - Every sound is VoxelCraft's own.
 - Some menus still use English when you select a resource pack language.
   Data packs can't change world generation.
-- General command selectors such as `@a` can miss players in other
-  dimensions. Use `/list` or `/list uuids` for the full roster.
+- Click and hover actions on a written book page are saved, but the
+  reader cannot activate them yet.
 - Streaming in new terrain quickly can still cause an occasional long
   frame. If a high render distance runs slowly, lower Render Distance or
   Cloud Distance, or set Clouds to Fast or Off.
@@ -1401,16 +1424,16 @@ changes. Here are some you may notice.
 Players on 0.10.0 or later get this version from the title screen. Install
 it by hand if you're on 0.9.0 or earlier; later versions then arrive in game.
 
-1.11.0 opens worlds and options saved from 0.8.0 onward. Worlds keep the
+1.12.0 opens worlds and options saved from 0.8.0 onward. Worlds keep the
 terrain generator they were created with. For worlds from before 1.0.0,
 the first save moves terrain into region files and keeps the original
 `chunks.bin` as `chunks.bin_old`.
 
 **Keep a backup before upgrading.** Quit the game or stop the server and
 copy the whole world folder, including its dimension folders. To go back,
-restore that copy. Saving a 1.11.0 world in an older version can discard
-guest profiles after the first 32. Versions before 1.0.0 also can't read
-region files.
+restore that copy. Older versions can lose new player and world data,
+including guest profiles after the first 32 in versions before 1.11.0.
+Versions before 1.0.0 also can't read region files.
 
 ## Installing
 
