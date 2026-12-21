@@ -553,6 +553,7 @@ impl Server<'_> {
         let Cmd::SetBlock { pos, block, data, mode, strict } = cmd else { unreachable!("a setblock") };
         if let Some(data) = data {
             self.spend(data.weight())?;
+            super::block_nbt::check_input(block.0, data)?;
         }
         let level = self.source_level(source)?;
         let p = self.loaded_block(source, level, *pos)?;
@@ -633,10 +634,11 @@ impl Server<'_> {
                 }
             }
         }
-        let world = &mut *self.levels[to].world;
+        let dimension = self.levels[to].dimension;
         let mut count = 0;
         let mut changed = Vec::new();
         for (p, b, contents) in copies.iter().flatten() {
+            let world = &mut *self.levels[to].world;
             let q = *p - area.min + dest.min;
             // Past the build limit a block is lost, moved or not, as in Java.
             let Some(old) = world.get_block(q).filter(|_| world.contains_y(q.y)) else { continue };
@@ -646,10 +648,13 @@ impl Server<'_> {
             }
             count += 1;
             world.set_contents(q, contents);
+            if world::workstations::is_lectern(*b) {
+                self.resolve_lectern_book(dimension, q);
+            }
         }
         if !strict {
             for (p, old) in changed.into_iter().rev() {
-                world.updated_by_command(p, old);
+                self.levels[to].world.updated_by_command(p, old);
             }
         }
         if count == 0 {

@@ -8,8 +8,10 @@
 //! `Command`, `auto`, `powered`, `conditionMet`, `SuccessCount`,
 //! `LastOutput`, `TrackOutput`).
 //!
-//! Kept here: containers' `Items` (chests, trapped and copper chests,
-//! barrels, shulker boxes, dispensers, droppers, hoppers and crafters) and
+//! Containers keep `Items` or a waiting `LootTable` and `LootTableSeed`,
+//! plus `CustomName` and `lock`. This covers chests, trapped and copper
+//! chests, barrels, shulker boxes, dispensers, droppers, hoppers and crafters.
+//! Other supported fields include
 //! signs' `front_text`, `back_text`, `is_waxed` and `allow_op_features`, and command blocks'
 //! `Command`, `CustomName`, `SuccessCount`, `TrackOutput`, `LastOutput`,
 //! `UpdateLastExecution`, `LastExecution`, `powered`, `auto` and
@@ -21,6 +23,8 @@ use glam::IVec3;
 
 use super::entity_nbt::{stack_from_tag_over, stack_tag};
 use crate::color::DyeColor;
+use crate::inventory::StackName;
+use crate::inventory::extra::{Extra, ItemPredicate};
 use crate::nbt::{Compound, Tag};
 use crate::world::block::Block;
 use crate::world::wood::entities::SignText;
@@ -48,6 +52,15 @@ pub(super) fn accepts_input(block: Block) -> bool {
         || world::wood::signs::sign(block).is_some()
         || world::command_block::owns(block.0)
         || world::workstations::is_lectern(block)
+}
+
+/// Reject an unsupported lock before the command changes a block or
+/// clears its contents. An invalid predicate must never become no lock.
+pub(super) fn check_input(block: Block, data: &Compound) -> Result<(), String> {
+    if world::chest::is_chest(block) {
+        Containers::lock(data)?;
+    }
+    Ok(())
 }
 
 fn provider(world: &World, p: IVec3) -> Option<(&'static dyn BlockEntityNbt, &'static str)> {
@@ -137,6 +150,13 @@ impl BlockEntityNbt for Containers {
 
     fn save(&self, world: &World, p: IVec3) -> Compound {
         let mut out = Compound::new();
+        let kept = world.kept(p);
+        if let Some(name) = kept.name.text() {
+            out.put("CustomName", crate::text::to_tag(&name));
+        }
+        if let Some(lock) = kept.extra.and_then(|e| e.get().lock.as_ref()) {
+            out.put("lock", super::stack_nbt::json_tag(&lock.to_json()));
+        }
         // v1.10 Track 7: `trySaveLootTable`: a table still to roll saves
         // as `LootTable` (and a seed other than 0 as `LootTableSeed`) in
         // place of the items.
@@ -169,8 +189,16 @@ impl BlockEntityNbt for Containers {
 }
 
 impl Containers {
+    fn lock(data: &Compound) -> Result<Option<ItemPredicate>, String> {
+        let Some(tag) = data.get("lock") else { return Ok(None) };
+        let predicate = ItemPredicate::from_json(&super::stack_nbt::tag_json(tag))
+            .map_err(|e| format!("Invalid container lock: {e}"))?;
+        Ok((!predicate.is_empty()).then_some(predicate))
+    }
+
     fn replace(world: &mut World, p: IVec3, data: &Compound) -> bool {
         let Some(chest) = world.chest(p) else { return false };
+        let Ok(lock) = Self::lock(data) else { return false };
         let n = Self::slots(world, p);
         let old = chest.slots;
         let mut slots = [None; crate::world::chest::SLOTS];
@@ -191,10 +219,17 @@ impl Containers {
                 }
             }
         }
-        if old == slots && world.container_loot(p) == loot {
+        let name = data
+            .get("CustomName")
+            .and_then(crate::text::from_tag)
+            .and_then(|name| StackName::styled(&name))
+            .unwrap_or_default();
+        let extra = Extra { lock, container_loot: loot, ..Extra::default() }.intern();
+        let kept = world::kept::Kept { name, extra };
+        if old == slots && world.kept(p) == kept {
             return false;
         }
-        world.set_container_loot(p, loot);
+        world.store_kept(p, kept);
         if let Some(chest) = world.chest_slots_mut_raw(p) {
             chest.slots = slots;
         }

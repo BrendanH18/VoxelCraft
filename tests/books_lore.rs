@@ -790,6 +790,41 @@ fn setblock_loads_and_resolves_the_lectern_without_overriding_its_block_state() 
 }
 
 #[test]
+fn cloning_and_comparing_lecterns_keeps_the_resolved_book_and_each_open_page() {
+    play(|s| {
+        scores(s);
+        let copy = STAND + IVec3::X;
+        let moved = copy + IVec3::X;
+        run(
+            s,
+            r#"setblock 7 146 4 lectern[has_book=true]{Book:{id:"minecraft:written_book",count:1,components:{
+                "minecraft:written_book_content":{title:"A copy",author:"Ada",pages:[
+                    {score:{name:"Bo",objective:"count"}},"two"
+                ]}}},Page:1}"#,
+        );
+        let original = *s.levels[0].world.lectern_at(STAND).unwrap();
+        assert_eq!(original.page, 1);
+        assert_eq!(page(books::written(&original.book).unwrap(), 0).as_str(), "5");
+        run(s, "scoreboard players set Bo count 83");
+        run(s, "clone 7 146 4 7 146 4 8 146 4");
+        assert_eq!(s.levels[0].world.lectern_at(copy), Some(&original));
+        let compare = "execute if blocks 7 146 4 7 146 4 8 146 4 all";
+        run(s, compare);
+        run(s, "data modify block 8 146 4 Page set value 0");
+        assert_eq!(s.run(0, PermissionLevel::Owners, compare).errors, ["Test failed"]);
+        assert_eq!(s.levels[0].world.lectern_at(STAND), Some(&original));
+
+        run(s, "clone 7 146 4 7 146 4 9 146 4 replace move");
+        assert!(s.levels[0].world.lectern_at(STAND).is_none());
+        assert_eq!(s.levels[0].world.lectern_at(moved), Some(&original));
+        run(s, "data remove block 8 146 4 Book");
+        run(s, "clone 8 146 4 8 146 4 9 146 4");
+        assert!(s.levels[0].world.lectern_at(moved).is_none());
+        assert!(s.levels[0].world.lectern_at(copy).is_none());
+    });
+}
+
+#[test]
 fn writing_a_lecterns_book_through_data_resolves_before_the_next_command() {
     play(|s| {
         scores(s);

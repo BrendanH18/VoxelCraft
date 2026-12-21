@@ -171,6 +171,27 @@ fn double_chests_show_the_right_halfs_name_then_the_left_halfs() {
 }
 
 #[test]
+fn a_styled_container_name_survives_reload_and_mining_with_a_plain_legacy_fallback() {
+    let named = give(r#"barrel[custom_name={text:"Seeds",color:"gold"}]"#);
+    assert!(named.name.styled_json().is_some());
+    let mut placed = world();
+    place(&mut placed, &named);
+    let saved = placed.kept_to_string();
+    let mut other = world();
+    other.set_block(P, Block::BARREL);
+    other.load_kept(&saved);
+    assert_eq!(other.kept(P).name, named.name);
+    let drops = mine(&mut other);
+    assert_eq!(drops.iter().find(|s| s.item == named.item).unwrap().name, named.name);
+
+    let old = serde_json::json!([[P.to_array(), "Seeds", null]]).to_string();
+    let mut legacy = world();
+    legacy.load_kept(&old);
+    assert_eq!(legacy.custom_name(P), Some("Seeds"));
+    assert_eq!(legacy.kept_to_string(), old);
+}
+
+#[test]
 fn kept_components_save_and_reload() {
     let mut w = world();
     place(&mut w, &give(r#"barrel[custom_name="Seeds",lock={count:{min:2}}]"#));

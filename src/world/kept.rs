@@ -85,7 +85,7 @@ pub struct Kept {
 }
 
 impl Kept {
-    fn is_empty(&self) -> bool {
+    pub(super) fn is_empty(&self) -> bool {
         self.name.as_str().is_none() && self.extra.is_none()
     }
 
@@ -204,6 +204,12 @@ impl World {
             kept.extra = with_loot(kept.extra, Some(loot));
             self.chest_contents_changed(p);
         }
+        self.store_kept(p, kept);
+    }
+
+    /// Replace all components belonging to the block entity as a unit.
+    /// Callers placing an inventory also notify its comparator neighbours.
+    pub(crate) fn store_kept(&mut self, p: IVec3, kept: Kept) {
         if kept.is_empty() {
             self.kept.at.remove(&p);
         } else {
@@ -355,11 +361,7 @@ impl World {
         }
         let mut kept = self.kept(p);
         kept.extra = with_loot(kept.extra, loot);
-        if kept.is_empty() {
-            self.kept.at.remove(&p);
-        } else {
-            self.kept.at.insert(p, kept);
-        }
+        self.store_kept(p, kept);
     }
 
     /// `track_chest` runs before `track_kept` on removal, so a spill also
@@ -377,7 +379,14 @@ impl World {
             .kept
             .at
             .iter()
-            .map(|(p, k)| serde_json::json!([p.to_array(), k.name.as_str(), k.extra.map(|e| e.field())]))
+            .map(|(p, k)| {
+                let mut row = serde_json::json!([p.to_array(), k.name.as_str(), k.extra.map(|e| e.field())]);
+                // Keep the three original fields, including the plain fallback.
+                if let Some(styled) = k.name.styled_json() {
+                    row.as_array_mut().unwrap().push(styled);
+                }
+                row
+            })
             .collect();
         rows.sort_unstable_by_key(|r| r[0].to_string());
         serde_json::to_string(&rows).expect("kept components serialize")
@@ -390,13 +399,10 @@ impl World {
             let Some(p) = serde_json::from_value::<[i32; 3]>(row[0].clone()).ok().map(IVec3::from_array) else {
                 continue;
             };
-            let name = match row[1].as_str() {
-                Some(n) => match StackName::new(n) {
-                    Some(n) => n,
-                    None => continue,
-                },
-                None => StackName::default(),
-            };
+            if row[1].as_str().is_some_and(|s| s.len() > crate::inventory::STACK_NAME_MAX) {
+                continue;
+            }
+            let name = StackName::from_record(&row[1], &row[3]);
             let extra = match row[2].as_str() {
                 Some(f) => match StackExtra::from_field(f) {
                     Some(e) => e,

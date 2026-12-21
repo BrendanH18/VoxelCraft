@@ -85,8 +85,8 @@ pub fn stack_tag(stack: &Stack) -> Compound {
     if stack.damage > 0 {
         components.put("minecraft:damage", Tag::Int(i32::from(stack.damage)));
     }
-    if let Some(name) = stack.name.as_str() {
-        components.put("minecraft:custom_name", Tag::string(name));
+    if let Some(name) = stack.name.text() {
+        components.put("minecraft:custom_name", crate::text::to_tag(&name));
     }
     let enchants: Compound =
         stack.enchants.iter().map(|(e, level)| (full_id(&enchantment_id(e)), Tag::Int(i32::from(level)))).collect();
@@ -127,15 +127,10 @@ pub fn stack_from_tag(tag: &Compound) -> Option<Stack> {
         if let Some(n) = get("damage").and_then(Tag::as_i64) {
             stack.damage = n.clamp(0, i64::from(u16::MAX)) as u16;
         }
-        if let Some(name) = get("custom_name") {
-            let text = match name {
-                Tag::String(s) => Some(s.clone()),
-                Tag::Compound(t) => t.string("text").map(str::to_string),
-                _ => None,
-            };
-            if let Some(n) = text.and_then(|t| StackName::new(&t)) {
-                stack.name = n;
-            }
+        if let Some(name) = get("custom_name").and_then(crate::text::from_tag)
+            && let Some(n) = StackName::styled(&name)
+        {
+            stack.name = n;
         }
         let enchants = if stack.item == crate::item::Item::ENCHANTED_BOOK {
             get("stored_enchantments").or_else(|| get("enchantments"))

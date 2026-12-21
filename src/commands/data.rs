@@ -431,6 +431,9 @@ impl Server<'_> {
         match a {
             Accessor::Entity(t) => self.set_entity_data(*t, old, &new),
             Accessor::Block(l, p) => {
+                if let Some(block) = self.levels[*l].world.get_block(*p) {
+                    super::block_nbt::check_input(block, &new)?;
+                }
                 self.load_block_data(*l, *p, &new);
                 Ok(())
             }

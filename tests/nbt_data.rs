@@ -267,6 +267,69 @@ fn setblock_saves_a_pending_loot_table_without_drawing_or_retaining_old_items() 
 }
 
 #[test]
+fn cloning_copies_the_name_lock_and_pending_loot_without_unlocking_or_drawing() {
+    use voxelcraft::inventory::Stack;
+
+    let mut g = Game::new();
+    let p = IVec3::new(10, 150, 10);
+    let q = IVec3::new(12, 150, 10);
+    let key = Stack::new(Item::STICK, 1);
+    g.ok(r#"setblock 10 150 10 chest{CustomName:{text:"Vault",color:"red"},lock:{items:"minecraft:stick"},LootTable:"minecraft:chests/village/village_cartographer"}"#);
+    g.ok("data merge block 10 150 10 {LootTableSeed:42L}");
+    let original = g.world.kept(p);
+    assert_eq!(original.name.as_str(), Some("Vault"));
+    assert!(original.name.styled_json().is_some());
+    assert_eq!(g.world.container_loot(p).unwrap().seed, 42);
+    assert!(!g.world.may_unlock(p, None, false));
+    assert!(g.world.may_unlock(p, Some(&key), false));
+    g.ok("clone 10 150 10 10 150 10 12 150 10");
+    assert_eq!(g.world.kept(q), original);
+    assert!(!g.world.may_unlock(q, None, false));
+    assert!(!g.world.may_unlock(q, None, true));
+    let compare = "execute if blocks 10 150 10 10 150 10 12 150 10 all";
+    g.ok(compare);
+    g.ok("data remove block 12 150 10 lock");
+    assert!(g.world.may_unlock(q, None, false));
+    assert_eq!(g.err(compare), "Test failed");
+    assert_eq!(g.world.container_loot(q), g.world.container_loot(p));
+    let mut back = Game::new();
+    back.world.set_block(p, Block::CHEST);
+    back.world.load_kept(&g.world.kept_to_string());
+    assert_eq!(back.world.kept(p), original);
+    assert!(!back.world.may_unlock(p, None, false));
+    assert!(back.world.may_unlock(p, Some(&key), false));
+
+    for bad in [
+        "setblock 10 150 10 barrel{lock:{unsupported:1b}} destroy",
+        "data merge block 10 150 10 {lock:{unsupported:1b}}",
+    ] {
+        assert!(g.err(bad).contains("Invalid container lock"));
+        assert_eq!(g.world.kept(p), original);
+        assert_eq!(g.world.get_block(p).unwrap().base(), Block::CHEST);
+    }
+    g.ok("setblock 14 150 10 chest");
+    g.ok("clone 14 150 10 14 150 10 10 150 10");
+    assert_eq!(g.world.custom_name(p), None);
+    assert!(g.world.may_unlock(p, None, false));
+    assert!(!g.world.has_container_loot(p));
+    assert!(g.world.loot_sequences.sequences.is_empty());
+}
+
+#[test]
+fn editing_the_count_of_a_stored_item_retains_its_styled_name() {
+    let mut g = Game::new();
+    let p = IVec3::new(10, 150, 10);
+    g.ok(r#"setblock 10 150 10 chest{Items:[{Slot:0b,id:"minecraft:stick",count:1,components:{"minecraft:custom_name":{text:"Key",color:"gold"}}}]}"#);
+    let name = g.world.chest(p).unwrap().slots[0].unwrap().name;
+    assert_eq!(name.as_str(), Some("Key"));
+    assert!(name.styled_json().is_some());
+    g.ok("data modify block 10 150 10 Items[0].count set value 2");
+    let stack = g.world.chest(p).unwrap().slots[0].unwrap();
+    assert_eq!(stack.count, 2);
+    assert_eq!(stack.name, name);
+}
+
+#[test]
 fn setblock_loads_the_command_of_an_existing_or_new_command_block() {
     let mut g = Game::new();
     let input = r#"setblock 10 150 10 command_block{Command:"say hi",TrackOutput:0b}"#;
