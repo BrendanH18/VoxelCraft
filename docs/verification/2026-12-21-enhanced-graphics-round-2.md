@@ -274,8 +274,9 @@ Before and after, on Boat: `lava-pool` changes on 3,206 pixels by more
 than 8 levels, along the tops by the fall and in the haze over the lava.
 `campfire-haze` changes on 6,647 and `fog-nether-lava` on 11,005, mostly
 smoke particles and the Nether air's shimmer. `camera-focus` at 100 %
-changes on 97, which is noise between runs, and at 50 % on 398, in the
-band between sharp and blurred. Two findings are left as they are: eye
+changes on 97, which is noise between runs, and at 50 % on 398: only
+the blend's amount changed, and most of that view is blurred past where
+it isn't already full. Two findings are left as they are: eye
 adaptation doesn't see a jump straight up or down, which eases as walking
 into a cave does (there is no room in the uniform for the height), and
 the weather grid's outer cells stand for everything past 48 to 80 blocks.
