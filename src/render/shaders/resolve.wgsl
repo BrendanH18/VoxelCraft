@@ -43,6 +43,7 @@ fn any_effect() -> bool {
     // T3: heat haze (g.look.y).
 
     // T4: volumetric clouds (g.levels.y).
+    on = on || g.levels.y > 0.0;
 
     // T5: eye adaptation, depth of field, lens flare (g.camera.xzw), colour grading (g.look.x).
 

@@ -769,7 +769,7 @@ impl Renderer {
                     pass.set_vertex_buffer(0, order.terrain.buffer.as_ref().unwrap().slice(..));
                     pass.draw(0..6, run.range.clone());
                 }
-                Source::Clouds => self.clouds.draw(pass),
+                Source::Clouds => self.clouds.draw(pass, &self.blocks_bg),
                 Source::Particle => self.particles.draw_soft(pass, run.range.clone()),
                 Source::Weather => {
                     self.weather.bind_blended(pass);
