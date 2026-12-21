@@ -178,28 +178,14 @@ impl ExplosionPred {
     }
 }
 
-/// `WrittenBookPredicate.PagePredicate`: a text component, which a page
-/// equals only when it is the same component. The game's pages are plain
-/// text, `Component.literal(page)`, so only a literal (a string, or a
-/// compound with `text` alone) can equal one.
+/// `WrittenBookPredicate.PagePredicate`: compare the component as it is
+/// stored, including styles and any still-unresolved contents.
 #[derive(Clone, Debug, PartialEq)]
-pub struct PagePred(pub Option<String>);
+pub struct PagePred(pub String);
 
 impl PagePred {
     fn parse(v: &Value) -> Result<Self, String> {
-        match v {
-            Value::String(s) => Ok(Self(Some(s.clone()))),
-            Value::Object(o) => {
-                crate::text::from_json(v).ok_or_else(|| format!("Not a text component: {v}"))?;
-                let literal = (o.len() == 1).then(|| o.get("text").and_then(Value::as_str)).flatten();
-                Ok(Self(literal.map(str::to_string)))
-            }
-            Value::Array(_) => {
-                crate::text::from_json(v).ok_or_else(|| format!("Not a text component: {v}"))?;
-                Ok(Self(None))
-            }
-            _ => Err(format!("Not a text component: {v}")),
-        }
+        crate::content::books::component_page(v.clone()).map(Self)
     }
 }
 
@@ -384,7 +370,7 @@ impl More {
                     && title.as_ref().is_none_or(|t| *t == b.title)
                     && generation.is_none_or(|g| g.matches(f64::from(b.generation)))
                     && resolved.is_none_or(|r| r == b.resolved)
-                    && pages.as_ref().is_none_or(|c| c.test(&b.pages, |want, have| want.0.as_ref() == Some(have)))
+                    && pages.as_ref().is_none_or(|c| c.test(&b.pages, |want, have| &want.0 == have))
             }
         }
     }

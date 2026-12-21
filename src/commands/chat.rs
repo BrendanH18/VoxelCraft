@@ -140,6 +140,24 @@ pub fn player_display(board: &crate::scoreboard::Scoreboard, name: &str) -> Text
     board.decorated_text(name).under(&style)
 }
 
+/// A non-player display name, shared with gameplay loot contexts.
+pub(crate) fn entity_display(
+    board: Option<&crate::scoreboard::Scoreboard>,
+    kind: &str,
+    holder: Option<&str>,
+    text: Text,
+) -> Text {
+    let uuid = holder.unwrap_or("00000000-0000-0000-0000-000000000000");
+    let hover =
+        HoverEvent::ShowEntity { kind: crate::loot_data::full_id(kind), uuid: uuid.into(), name: Some(text.clone()) };
+    let style = Style::default().with_hover(hover).with_insertion(uuid);
+    let shown = match holder.and_then(|h| board?.team_of(h)) {
+        Some(team) => team.format_name_text(&text),
+        None => text,
+    };
+    shown.under(&style)
+}
+
 impl Server<'_> {
     /// `Entity.getDisplayName`: a holder on a team shows its prefix and
     /// suffix.
@@ -158,28 +176,15 @@ impl Server<'_> {
     /// (`Player.decorateDisplayNameComponent`).
     pub fn display_text(&self, t: Target) -> Text {
         let name = self.name(t);
-        let holder = self.holder_name(t);
-        let uuid = match t {
-            Target::Player(_) => offline_uuid(&name),
-            Target::Entity(..) => holder.clone().unwrap_or_else(|| "00000000-0000-0000-0000-000000000000".into()),
-        };
-        let hover = HoverEvent::ShowEntity {
-            kind: format!("minecraft:{}", self.type_of(t)),
-            uuid: uuid.clone(),
-            name: Some(Text::plain(name.clone())),
-        };
-        let mut style = Style::default().with_hover(hover);
-        match t {
-            Target::Player(_) => {
-                style = style.with_click(ClickEvent::SuggestCommand(format!("/tell {name} "))).with_insertion(&name);
+        let text = match t {
+            Target::Player(_) => return player_display(self.board(), &name),
+            Target::Entity(level, crate::entity::targets::Key::Mob(index)) => {
+                self.levels[level].entities.mobs.get(index).and_then(|m| m.name.text())
             }
-            Target::Entity(..) => style = style.with_insertion(&uuid),
+            _ => None,
         }
-        let shown = match holder.as_deref().and_then(|h| self.board().team_of(h)) {
-            Some(team) => team.format_name_text(&Text::plain(name)),
-            None => Text::plain(name),
-        };
-        shown.under(&style)
+        .unwrap_or_else(|| Text::plain(name.as_str()));
+        entity_display(Some(self.board()), &self.type_of(t), self.holder_name(t).as_deref(), text)
     }
 
     /// `CommandSourceStack.getDisplayName`.

@@ -16,6 +16,7 @@ pub mod builtin;
 pub mod component_preds;
 pub mod condition;
 pub mod function;
+pub mod lore;
 pub mod number;
 pub mod predicate;
 mod sets;
@@ -198,6 +199,11 @@ pub struct EntityView {
     pub holder: Option<String>,
     /// The custom name, for `copy_name`.
     pub custom_name: Option<String>,
+    /// Styled name and Java yaw/pitch for component resolution.
+    pub styled_name: crate::inventory::StackName,
+    pub dead: bool,
+    pub rotation: [f64; 2],
+    pub bounds: Option<(DVec3, DVec3)>,
     pub pos: DVec3,
     pub velocity: DVec3,
     pub fall_distance: f64,
@@ -252,6 +258,10 @@ pub struct DamageView {
 /// What a loot context asks the world. Every method has a neutral answer,
 /// so tests and callers without a world can leave them out.
 pub trait Env {
+    /// Players, scores and storage in a game roll without a command server.
+    fn loot_text(&self) -> Option<&lore::GameText> {
+        None
+    }
     /// A block state at a position of the context's level.
     fn block(&self, _p: IVec3) -> Option<BlockView> {
         None
@@ -307,6 +317,11 @@ pub trait Env {
         None
     }
     fn entity_nbt(&self, _entity: &EntityView) -> Option<crate::nbt::Compound> {
+        None
+    }
+    /// A command-backed context has the live server's selectors and
+    /// styled scores. Gameplay tables can instead use their entity views.
+    fn resolve_item_text(&self, _entity: &EntityView, _lines: &[Value]) -> Option<Vec<String>> {
         None
     }
     fn block_entity_nbt(&self, _p: IVec3) -> Option<crate::nbt::Compound> {

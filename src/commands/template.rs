@@ -526,7 +526,6 @@ impl Server<'_> {
         if (blocks.is_empty() && t.entities.is_empty()) || t.size.min_element() < 1 {
             return false;
         }
-        let world = &mut *self.levels[level].world;
         let mut placed = Vec::new();
         for info in blocks {
             // `BlockRotProcessor`: a block stays when its draw is within the
@@ -538,6 +537,7 @@ impl Server<'_> {
             }
             let p = transform(info.pos, cmd.mirror, cmd.rotation).wrapping_add(origin);
             let state = info.state.clone().mirrored(cmd.mirror).rotated(cmd.rotation);
+            let world = &mut *self.levels[level].world;
             let Some(old) = world.get_block(p) else { continue };
             let block = game_block(&state);
             // `APPLY_WATERLOGGING`: a waterloggable block takes a source.
@@ -549,13 +549,13 @@ impl Server<'_> {
             if world.place_by_command(p, block, cmd.strict) {
                 placed.push((p, old));
                 if let Some(nbt) = &info.nbt {
-                    super::block_nbt::set_block_data(world, p, nbt);
+                    self.load_block_data(level, p, nbt);
                 }
             }
         }
         if !cmd.strict {
             for &(p, old) in &placed {
-                world.updated_by_command(p, old);
+                self.levels[level].world.updated_by_command(p, old);
             }
         }
         for e in &t.entities {

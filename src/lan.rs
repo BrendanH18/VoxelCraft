@@ -12,7 +12,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::inventory::components::{WRITABLE_MAX_PAGES, WRITABLE_PAGE_LENGTH, WRITTEN_TITLE_MAX_LENGTH};
+use crate::inventory::components::{
+    WRITABLE_MAX_PAGES, WRITABLE_PAGE_LENGTH, WRITTEN_PAGE_LENGTH, WRITTEN_TITLE_MAX_LENGTH,
+};
 use crate::world::wood::entities::MAX_LINE_CHARS;
 use crate::world::{
     block::Block,
@@ -157,6 +159,15 @@ pub enum Packet {
         pages: Vec<String>,
         title: Option<String>,
         offhand: bool,
+    },
+    /// Tag 61. Only the active reader gets the current page. Count zero
+    /// closes an invalidated reader. Empty books show one blank page.
+    LecternPage {
+        pos: IVec3,
+        open: bool,
+        page: u32,
+        count: u32,
+        text: String,
     },
     /// An ordered part of the host's inventory update for this client.
     InventoryPart {
@@ -383,6 +394,19 @@ pub const MAX_MAP_DECORATIONS: usize = 1024;
 
 /// Most cells an `Edits` packet carries; more changes send the whole chunk.
 pub const MAX_EDITS: usize = 1024;
+/// The saved component marker is outside Java's JSON length limit.
+const PAGE_UNITS: usize = WRITTEN_PAGE_LENGTH + crate::text::STYLED_LINE.len_utf16();
+
+fn check_lectern(open: bool, page: u32, count: u32, text: &str) -> io::Result<()> {
+    if count == 0 {
+        if open || page != 0 || !text.is_empty() {
+            return Err(bad("invalid lectern close"));
+        }
+    } else if page >= count || crate::inventory::components::java_json_len(text) > WRITTEN_PAGE_LENGTH {
+        return Err(bad("invalid lectern page"));
+    }
+    Ok(())
+}
 /// Book and sign text use UTF-16, the unit Java's length limits count, so
 /// the largest book (100 pages of 1024 units, about 205 KB) fits a frame.
 fn utf16(out: &mut Vec<u8>, s: &str, max: usize) -> io::Result<()> {
@@ -508,6 +532,17 @@ impl Packet {
                 for page in pages {
                     utf16(&mut out, page, WRITABLE_PAGE_LENGTH)?;
                 }
+            }
+            Self::LecternPage { pos, open, page, count, text } => {
+                check_lectern(*open, *page, *count, text)?;
+                out.push(61);
+                for axis in pos.to_array() {
+                    out.extend_from_slice(&axis.to_le_bytes());
+                }
+                out.push(u8::from(*open));
+                out.extend_from_slice(&page.to_le_bytes());
+                out.extend_from_slice(&count.to_le_bytes());
+                utf16(&mut out, text, PAGE_UNITS)?;
             }
             Self::InventoryPart { last, bytes } => {
                 if bytes.is_empty() || bytes.len() > INVENTORY_PART_BYTES {
@@ -1001,6 +1036,18 @@ impl Packet {
                     *line = r.utf16(MAX_LINE_CHARS)?;
                 }
                 Self::SignUpdate { serial, lines }
+            }
+            61 => {
+                let pos = IVec3::new(r.i32()?, r.i32()?, r.i32()?);
+                let open = match r.u8()? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(bad("invalid lectern flag")),
+                };
+                let (page, count) = (r.u32()?, r.u32()?);
+                let text = r.utf16(PAGE_UNITS)?;
+                check_lectern(open, page, count, &text)?;
+                Self::LecternPage { pos, open, page, count, text }
             }
             _ => return Err(bad("unknown packet")),
         };

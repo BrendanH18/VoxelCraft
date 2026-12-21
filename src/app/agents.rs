@@ -219,7 +219,11 @@ impl Agents {
     }
     /// v1.8 Track 1: each active agent as a mob loot table's killer.
     pub fn loot_views(&self) -> impl Iterator<Item = (PlayerId, voxelcraft::loot_data::EntityView)> + '_ {
-        self.players.values().filter(|b| b.active).map(|b| (b.id, b.agent.session.loot_view(b.agent.selected)))
+        self.players.iter().filter(|(_, b)| b.active).map(|(name, b)| {
+            let mut view = b.agent.session.loot_view(b.agent.selected);
+            view.holder = Some(name.clone());
+            (b.id, view)
+        })
     }
     pub fn by_id_mut(&mut self, id: PlayerId) -> Option<&mut Bot> {
         self.players.values_mut().find(|b| b.id == id)
@@ -711,14 +715,19 @@ impl Game {
                     }
                 })();
                 let sign_click = bot.agent.session.has_sign_click();
+                let book_use = bot.agent.book_use.take();
                 self.agents.players.insert(req.player.clone(), bot);
                 if sign_click {
                     self.run_sign_click(Some(&req.player), false);
-                    if result.is_ok()
-                        && let Some(bot) = self.agents.players.get(&req.player)
-                    {
-                        return Ok(Some(self.agent_response(&bot.agent, 0)));
-                    }
+                }
+                if let Some(used) = book_use {
+                    self.resolve_book_use(Some(&req.player), used);
+                }
+                if (sign_click || book_use.is_some())
+                    && result.is_ok()
+                    && let Some(bot) = self.agents.players.get(&req.player)
+                {
+                    return Ok(Some(self.agent_response(&bot.agent, 0)));
                 }
                 if sleep && result.is_ok() {
                     self.agent_sleep(&req.player)?;

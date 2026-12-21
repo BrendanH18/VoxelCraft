@@ -1306,6 +1306,11 @@ impl Game {
             let defer = bot.lan_guest;
             self.run_sign_click(Some(name), defer);
         }
+        for request in &requests {
+            if let super::hands::Request::Open(used) = request {
+                self.resolve_book_use(Some(name), *used);
+            }
+        }
         Some((result, requests))
     }
 

@@ -88,16 +88,16 @@ impl Game {
     }
 
     /// The pages a seat's book menu shows.
-    pub(super) fn pad_book_pages(&self, seat: usize, menu: Menu) -> Vec<String> {
-        let Menu::Book { lectern, slot, write, .. } = menu else { return Vec::new() };
+    pub(super) fn pad_book_pages(&self, seat: usize, menu: Menu) -> &[String] {
+        let Menu::Book { lectern, slot, write, .. } = menu else { return &[] };
         if write {
-            return self.pads.seats[seat].book_pages.clone();
+            return &self.pads.seats[seat].book_pages;
         }
         match lectern {
-            Some(pos) => self.world.lectern_at(pos).map(|l| books::pages(&l.book)).unwrap_or_default(),
+            Some(pos) => self.world.lectern_at(pos).map(|l| books::page_slice(&l.book)).unwrap_or_default(),
             None => {
                 let name = &self.pads.seats[seat].name;
-                self.pad_book_stack(name, slot).map(|s| books::pages(&s)).unwrap_or_default()
+                self.pad_book_stack(name, slot).map(|s| books::page_slice(&s)).unwrap_or_default()
             }
         }
     }
@@ -240,7 +240,7 @@ impl Game {
             ui.text(((sw - Ui::text_width(&by)) / 2.0).floor(), 74.0, &by, WHITE);
         } else {
             let text = pages.get(page).map_or("", String::as_str);
-            super::super::books::draw_page(ui, sw, text, page, pages.len(), write);
+            super::super::books::draw_page(self, ui, sw, text, page, pages.len(), write);
         }
         let help = match (write, signing, lectern.is_some()) {
             (false, _, true) => "LB/RB page  A take book  B done",

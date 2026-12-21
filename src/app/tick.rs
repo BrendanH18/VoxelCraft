@@ -30,9 +30,11 @@ impl Game {
         let runs = self.tick_rate.runs_normally();
         // v1.12 Track 1: the level that counts the game time hasn't yet.
         self.across.time_counted = false;
+        self.resolve_loaded_books();
         // v1.6 Track 2: `MinecraftServer.tickChildren` runs the function
         // tags before anything else.
         self.tick_functions();
+        self.share_loot_text();
         // v1.0 final F11: every level ticks each game tick, in Java's order
         // (the Overworld, the Nether, the End): first those before the
         // host's, then the host's, then those after it ([`super::levels`]).

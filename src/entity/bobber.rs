@@ -11,6 +11,7 @@
 use crate::world::loot::Random;
 use glam::{DVec3, IVec3};
 
+use super::loot_context::EntityEnv;
 use super::mob_index::MobIndex;
 use super::{Ctx, Mob, MobWorld, PlayerId, Rng};
 use crate::content::fishing::{self, Condition, Entry, Loot};
@@ -373,7 +374,19 @@ impl Bobber {
         biome: &str,
         rod: Option<Stack>,
     ) -> Retrieve {
-        let jungle = matches!(biome, "jungle" | "sparse_jungle" | "bamboo_jungle");
+        let env = EntityEnv { dimension: crate::world::terrain::Dimension::Overworld, text: None, biome: Some(biome) };
+        self.retrieve_in_level(rng, loot, owner_luck, &env, rod)
+    }
+
+    pub(super) fn retrieve_in_level<R: Random>(
+        &self,
+        rng: &mut Rng,
+        loot: &mut R,
+        owner_luck: i32,
+        env: &EntityEnv<'_>,
+        rod: Option<Stack>,
+    ) -> Retrieve {
+        let jungle = matches!(env.biome, Some("jungle" | "sparse_jungle" | "bamboo_jungle"));
         let mut wear = 0;
         let mut catch = None;
         let mut more = Vec::new();
@@ -385,7 +398,7 @@ impl Bobber {
         } else if self.biting {
             wear = 1;
             let ctx = CatchContext { open_water: self.open_water, jungle };
-            match self.pack_catch(loot, self.luck + owner_luck, ctx, biome, rod) {
+            match self.pack_catch(loot, self.luck + owner_luck, ctx, env, rod) {
                 Some(mut stacks) => {
                     catch = (!stacks.is_empty()).then(|| stacks.remove(0));
                     more = stacks;
@@ -411,7 +424,7 @@ impl Bobber {
         loot: &mut R,
         luck: i32,
         ctx: CatchContext,
-        biome: &str,
+        env: &EntityEnv<'_>,
         held: Option<Stack>,
     ) -> Option<Vec<Stack>> {
         use crate::datapack::game_loot as pack;
@@ -432,10 +445,10 @@ impl Bobber {
         if whole.is_none() && cats.iter().all(|&c| sub(c).is_none()) {
             return None;
         }
-        let env = HookEnv(crate::loot_data::full_id(biome));
         let hook = crate::loot_data::EntityView {
             kind: "minecraft:fishing_bobber".into(),
             pos: self.pos,
+            velocity: self.vel,
             fishing_hook: Some(self.open_water),
             ..Default::default()
         };
@@ -445,7 +458,7 @@ impl Bobber {
             rod
         });
         let roll = |over: pack::Override, loot: &mut R| {
-            pack::roll(&over, &env, loot, |c| {
+            pack::roll(&over, env, loot, |c| {
                 c.origin = Some(self.pos);
                 c.tool = Some(Some(rod));
                 c.this = Some(&hook);
@@ -481,15 +494,6 @@ fn water_height<W: MobWorld + ?Sized>(world: &W, cell: IVec3) -> f64 {
 
 fn triangle(rng: &mut Rng, mean: f64, scale: f64) -> f64 {
     mean + (f64::from(rng.next_f32()) - f64::from(rng.next_f32())) * scale
-}
-
-/// The hook's world for a pack fishing table: its biome
-/// (`location_check`).
-struct HookEnv(String);
-impl crate::loot_data::Env for HookEnv {
-    fn biome(&self, _p: IVec3) -> Option<String> {
-        Some(self.0.clone())
-    }
 }
 
 /// The loot context a reel is rolled in: the conditions the fishing

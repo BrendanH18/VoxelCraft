@@ -1791,7 +1791,9 @@ impl Game {
         let purple = [0.67, 0.0, 0.67, 1.0];
         let mut out: Vec<(String, Color)> = voxelcraft::inventory::extra::lore_lines(stack)
             .iter()
-            .map(|line| (voxelcraft::text::styled_line(line), purple))
+            .map(|line| {
+                (voxelcraft::text::styled_line(&line.with_keys(|key| self.settings.keys.key_name(key))), purple)
+            })
             .collect();
         // v1.1 Track 5: `can_break` and `can_place_on` come just before the
         // advanced lines (`ItemStack.addDetailsToTooltip`), on every tooltip.

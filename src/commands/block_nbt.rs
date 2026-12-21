@@ -13,7 +13,8 @@
 //! signs' `front_text`, `back_text`, `is_waxed` and `allow_op_features`, and command blocks'
 //! `Command`, `CustomName`, `SuccessCount`, `TrackOutput`, `LastOutput`,
 //! `UpdateLastExecution`, `LastExecution`, `powered`, `auto` and
-//! `conditionMet` (v1.5 integration). Other block entities
+//! `conditionMet` (v1.5 integration), and lecterns' `Book` and `Page`.
+//! Other block entities
 //! answer "The target block is not a block entity".
 
 use glam::IVec3;
@@ -37,7 +38,7 @@ pub trait BlockEntityNbt: Sync {
 }
 
 /// Every kind, in the order they are asked.
-pub static PROVIDERS: &[&dyn BlockEntityNbt] = &[&Containers, &Signs, &CommandBlocks];
+pub static PROVIDERS: &[&dyn BlockEntityNbt] = &[&Containers, &Signs, &CommandBlocks, &super::books::Lecterns];
 
 fn provider(world: &World, p: IVec3) -> Option<(&'static dyn BlockEntityNbt, &'static str)> {
     PROVIDERS.iter().find_map(|k| k.id(world, p).map(|id| (*k, id)))
@@ -60,6 +61,18 @@ pub fn set_block_data(world: &mut World, p: IVec3, data: &Compound) -> bool {
     let Some((kind, _)) = provider(world, p) else { return false };
     kind.load(world, p, data);
     true
+}
+
+impl super::Server<'_> {
+    /// Command and template writes have the whole server available as
+    /// the block entity loads. A following command must see frozen pages.
+    pub(super) fn load_block_data(&mut self, level: usize, p: IVec3, data: &Compound) {
+        let l = &mut self.levels[level];
+        if set_block_data(l.world, p, data) && l.world.lectern_at(p).is_some() {
+            let dimension = l.dimension;
+            self.resolve_lectern_book(dimension, p);
+        }
+    }
 }
 
 /// Chest-backed containers.

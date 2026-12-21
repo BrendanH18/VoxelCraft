@@ -494,6 +494,8 @@ pub struct World {
     pub generator: Arc<Generator>,
     pub maps: maps::MapStorage,
     pub loot_sequences: loot::RandomSequences,
+    /// Tick-local inputs for pack loot text. Not part of a save.
+    pub loot_text: Option<Arc<crate::loot_data::lore::GameText>>,
     workers: Workers,
     chunks: FxHashMap<IVec3, ChunkSlot>,
     columns: FxHashMap<IVec2, Column>,
@@ -1175,6 +1177,7 @@ impl World {
             looted: Default::default(),
             maps: Default::default(),
             loot_sequences: Default::default(),
+            loot_text: None,
             workers: Workers::new(generator.clone()),
             generator,
             chunks: FxHashMap::default(),

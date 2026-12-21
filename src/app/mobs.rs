@@ -117,6 +117,55 @@ enum Spared {
 }
 
 impl Game {
+    /// Game loot runs inside the world or entities' mutable tick, where
+    /// lending them the command server would alias the same level. Share
+    /// one read-only view after the tick functions have run.
+    pub(super) fn share_loot_text(&mut self) {
+        use voxelcraft::commands::parse::dimension_id;
+        use voxelcraft::loot_data::lore::{GameText, Scope};
+        let scope = voxelcraft::datapack::game_loot::text_scope();
+        let enabled = self.lan.client.is_none() && scope != Scope::None;
+        if !enabled && self.world.loot_text.is_none() && self.levels.iter().all(|l| l.world.loot_text.is_none()) {
+            return;
+        }
+        let snapshot = enabled.then(|| {
+            let mut players = Vec::new();
+            if self.has_host() && self.credits.is_none() {
+                let mut host = self.session.loot_view(self.body.actions.selected);
+                host.holder = Some(self.lan.profile.clone());
+                host.dimension = dimension_id(self.host_dimension_now()).into();
+                players.push(host);
+            }
+            let first_guest = players.len();
+            for (dimension, bots) in std::iter::once((self.dimension, &self.agents.players))
+                .chain(self.levels.iter().map(|l| (l.dimension, &l.players)))
+            {
+                for (name, b) in bots.iter().filter(|(_, b)| b.active) {
+                    let mut view = b.agent.session.loot_view(b.agent.selected);
+                    view.holder = Some(name.clone());
+                    view.dimension = dimension_id(dimension).into();
+                    players.push(view);
+                }
+            }
+            players[first_guest..].sort_by(|a, b| a.holder.cmp(&b.holder));
+            let mut data =
+                GameText::new(self.world.loot_text.as_deref(), &self.scoreboard, &self.command_storage, players);
+            if scope == Scope::Entities {
+                data.add_level(self.dimension, &self.mobs.entities);
+                for l in &self.levels {
+                    data.add_level(l.dimension, &l.entities);
+                }
+            }
+            std::sync::Arc::new(data)
+        });
+        self.world.loot_text = snapshot.clone();
+        self.mobs.entities.loot_text = snapshot.clone();
+        for level in &mut self.levels {
+            level.world.loot_text = snapshot.clone();
+            level.entities.loot_text = snapshot.clone();
+        }
+    }
+
     /// Index of the living mob under the crosshair, if it's within reach and
     /// in front of the targeted block.
     pub(super) fn mob_target(&self) -> Option<usize> {
@@ -533,7 +582,11 @@ impl Game {
                 .players
                 .iter()
                 .filter(|t| t.id == PlayerId::HOST)
-                .map(|_| (PlayerId::HOST, self.session.loot_view(self.body.actions.selected)))
+                .map(|_| {
+                    let mut view = self.session.loot_view(self.body.actions.selected);
+                    view.holder = Some(self.lan.profile.clone());
+                    (PlayerId::HOST, view)
+                })
                 .collect();
             views.extend(self.agents.loot_views().filter(|(id, _)| ctx.players.iter().any(|t| t.id == *id)));
             self.mobs.entities.set_loot_players(views);

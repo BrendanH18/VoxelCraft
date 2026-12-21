@@ -719,6 +719,28 @@ fn template(
     voxelcraft::nbt::binary::write_compressed(&root)
 }
 
+#[test]
+fn template_lecterns_resolve_before_the_next_command() {
+    let _held = lock();
+    let world = world_dir("command-leftovers", "template-lectern");
+    pack(&world, "p", &[]);
+    let structure = world.join("datapacks/p/data/demo/structure");
+    std::fs::create_dir_all(&structure).unwrap();
+    let nbt = r#"{id:"minecraft:lectern",Book:{id:"minecraft:written_book",count:1,components:{
+        "minecraft:written_book_content":{title:"Book",author:"Ada",pages:[{selector:"@a"}]}}}}"#;
+    let t =
+        template([1, 1, 1], &[&[("minecraft:lectern", &[("has_book", "true")])]], &[([0, 0, 0], 0, Some(nbt))], &[]);
+    std::fs::write(structure.join("lectern.nbt"), t).unwrap();
+    let mut game = Game::new().with_packs(install(&world));
+    game.ok("place template demo:lectern 4 150 4");
+    let l = game.world.lectern_at(IVec3::new(4, 150, 4)).unwrap();
+    let book = voxelcraft::content::books::written(&l.book).unwrap();
+    assert!(book.resolved);
+    assert_eq!(voxelcraft::text::read_styled_line(&book.pages[0]).unwrap().as_str(), "Ada, Bo");
+    assert!(game.world.take_loaded_books().is_empty());
+    let _ = std::fs::remove_dir_all(world);
+}
+
 /// DEF-03: `/place template` places a data pack's template as
 /// `StructureTemplate.placeInWorld` does: turned and mirrored, with
 /// `BlockRotProcessor`'s integrity, block entity data and its mobs. The

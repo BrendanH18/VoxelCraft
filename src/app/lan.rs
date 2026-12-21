@@ -28,6 +28,7 @@ use voxelcraft::session::stats::Custom;
 #[cfg(test)]
 mod appearance_tests;
 mod inventory;
+mod lectern;
 mod pack_parts;
 mod scoreboard_parts;
 use voxelcraft::lan::maps;
@@ -94,9 +95,9 @@ pub(super) struct Peer {
     sign_edit: Option<SignRequest>,
     /// Keep counting even after the editor is closed.
     sign_serial: u32,
-    /// v0.15 Track B: a lectern or held book this client should open its
-    /// reader or editor for, numbered like `sign_edit`.
-    book_open: Option<(Value, u32)>,
+    /// A held book to open once the inventory arrives, and its serial.
+    book_open: (Option<usize>, u32),
+    lectern: lectern::Sender,
     /// v1.5 Track 4: a command block edit screen this client should open,
     /// with what it shows, numbered like `sign_edit`.
     command_edit: Option<(Value, u32)>,
@@ -276,7 +277,8 @@ impl Peer {
             wood_sent: None,
             sign_edit: None,
             sign_serial: 0,
-            book_open: None,
+            book_open: (None, 0),
+            lectern: Default::default(),
             command_edit: None,
             recipe_book_sent: None,
             advancements_sent: None,
@@ -414,8 +416,9 @@ pub(super) struct Lan {
     /// The active sign editor request this client opened. A later
     /// snapshot revokes it if the sign, editor or permission changed.
     pub(super) sign_serial: Option<u32>,
-    /// The last lectern or book request this client opened.
+    /// The last held book request this client opened.
     book_serial: u32,
+    pub(super) lectern: Option<super::books::RemotePage>,
     /// v1.5 Track 4: the last command block edit request this client opened.
     command_serial: u32,
     /// v1.6 Track 6: a guest's own operator status, from the host's
@@ -1125,6 +1128,9 @@ impl Game {
                     Packet::Chunk { pos, data } => self.world.receive_chunk(pos, data),
                     Packet::Edits { pos, cells } => self.world.receive_edits(pos, &cells),
                     Packet::State(state) => self.receive_lan_state(&state),
+                    Packet::LecternPage { pos, open, page, count, text } => {
+                        self.receive_lectern_page(pos, open, page as usize, count as usize, text);
+                    }
                     Packet::InventoryPart { last, bytes } => {
                         if self.lan.inventory.push(last, &bytes).is_none() {
                             self.lan.lost = Some("Invalid server inventory".into());
@@ -1807,6 +1813,7 @@ impl Game {
                 let name = peer.profile.as_deref().unwrap().to_owned();
                 self.credits_done(&name);
             }
+            "lectern_close" => peer.lectern = Default::default(),
             // v0.15 Track B: the book editor and lectern buttons, through
             // the same CLI commands and session rules.
             c if c.starts_with("book ") || c.starts_with("lectern ") => {
@@ -2309,12 +2316,13 @@ impl Game {
                             peer.sign_edit = Some(SignRequest { cell, front, sent: false });
                         }
                         Request::Open(Used::Lectern { cell }) => {
-                            let serial = peer.book_open.as_ref().map_or(1, |(_, n)| n.wrapping_add(1));
-                            peer.book_open = Some((json!({ "lectern": cell.to_array() }), serial));
+                            peer.book_open.0 = None;
+                            peer.lectern.open(cell, &self.world);
                         }
                         Request::Open(Used::OpenBook { slot }) => {
-                            let serial = peer.book_open.as_ref().map_or(1, |(_, n)| n.wrapping_add(1));
-                            peer.book_open = Some((json!({ "slot": slot }), serial));
+                            peer.lectern = Default::default();
+                            peer.inventory.prefer_book(slot);
+                            peer.book_open = (Some(slot), peer.book_open.1.wrapping_add(1));
                         }
                         // v1.5 Track 4: the guest opens the edit screen with
                         // the host's block entity or cart
@@ -2632,6 +2640,13 @@ impl Game {
                 });
             }
             let inventory = &bot.agent.session.inventory;
+            if peer.connection.queued_bytes() <= 512 * 1024
+                && let Some(page) = peer.lectern.next(&self.world, &bot.agent.session)
+                && let Err(e) = peer.connection.send(page)
+            {
+                peer.connection.close(&e.to_string());
+                continue;
+            }
             if peer.connection.queued_bytes() <= 512 * 1024
                 && let Some(part) = peer.inventory.next(inventory, peer.grid)
                 && let Err(e) = peer.connection.send(part)
@@ -2967,8 +2982,7 @@ impl Game {
             // v1.1 Track 5: block entities' names near the player, for the
             // screens it opens (the host checks locks).
             snapshot["kept"] = json!(self.world.kept_near(here, 16.0));
-            // v0.15 Track B: banner patterns and lectern books near the player.
-            snapshot["workstations"] = json!(self.world.workstations_near(here, 160.0));
+            snapshot["workstations"] = json!(self.world.banners_near(here, 160.0));
             // v0.16 Track B: shulker box lids that are open or moving.
             snapshot["shulker_lids"] = json!(self.world.shulker_lids_near(here, 160.0));
             // v0.18 Track 9: chest lids and barrel tops in use or moving.
@@ -2996,13 +3010,10 @@ impl Game {
             } else {
                 snapshot["pot_wobbles"] = json!([]);
             }
-            if let Some((open, serial)) = &peer.book_open
-                && (open["lectern"].is_array()
-                    || open["slot"].as_u64().is_some_and(|slot| peer.inventory.held_matches(slot as usize, inventory)))
+            if let (Some(slot), serial) = peer.book_open
+                && peer.inventory.held_matches(slot, inventory)
             {
-                let mut open = open.clone();
-                open["serial"] = json!(serial);
-                snapshot["book_open"] = open;
+                snapshot["book_open"] = json!({ "serial": serial, "slot": slot });
             }
             // v0.18 Track 5: the guest's recipe book when it changed, and the
             // rule that hides the result of recipes it doesn't know.
@@ -3123,6 +3134,7 @@ impl Game {
         self.lan.predicted_eating = None;
         self.lan.predicted_bundle = None;
         self.lan.predicted_horn = None;
+        self.lan.lectern = None;
         self.lan.ready = false;
         self.mobs.entities = crate::entity::Entities::new(seed);
     }
@@ -3512,24 +3524,13 @@ impl Game {
             self.lan.command_serial = serial as u32;
             self.open_command_block_edit(opened);
         }
-        // v0.15 Track B: the host asked for a lectern reader or book screen.
+        // The inventory for a held book always precedes this request.
         let open = &snapshot["book_open"];
         if let Some(serial) = open["serial"].as_u64()
             && serial as u32 != self.lan.book_serial
+            && open["slot"].as_u64().is_some_and(|slot| self.open_held_book(slot as usize))
         {
-            let opened = if let Some(p) = vector(&open["lectern"]) {
-                let p = p.as_ivec3();
-                // Retried until the lectern's book has arrived.
-                self.world.lectern_at(p).is_some() && {
-                    self.open_lectern(p);
-                    true
-                }
-            } else {
-                open["slot"].as_u64().is_some_and(|slot| self.open_held_book(slot as usize))
-            };
-            if opened {
-                self.lan.book_serial = serial as u32;
-            }
+            self.lan.book_serial = serial as u32;
         }
         let c = &snapshot["container"];
         let pos = vector(&c["pos"]).map(|p| p.as_ivec3());
@@ -4805,6 +4806,8 @@ fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, seed: u64, genera
     close_peer_menu(peer, Some(bot));
     peer.sign_edit = None;
     peer.dimension = dimension;
+    peer.lectern = Default::default();
+    peer.book_open.0 = None;
     peer.sent.clear();
     peer.looked.clear();
     peer.wood_sent = None;

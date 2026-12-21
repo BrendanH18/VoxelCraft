@@ -280,6 +280,7 @@ impl HeadlessHost {
     }
     /// One authority tick, always 50 ms of simulation regardless of I/O readiness.
     pub fn step(&mut self) -> std::io::Result<()> {
+        self.resolve_books(None);
         for _ in 0..8 {
             let Some(mut connection) = self.listener.accept()? else { break };
             // v1.11 Track 3: room for status pings beside a full server.
@@ -435,9 +436,13 @@ impl HeadlessHost {
                         _ => agent.execute(command, world, entities, &[]),
                     };
                     let clicked = agent.session.has_sign_click();
+                    let book = agent.book_use.take();
                     self.players.insert(name.to_owned(), agent);
                     if clicked {
                         self.run_sign_click(name, &mut s.connection);
+                    }
+                    if let Some(used) = book {
+                        self.resolve_books(Some((name, d, used)));
                     }
                     result
                 });
@@ -702,27 +707,33 @@ impl HeadlessHost {
         self.tick += 1;
         Ok(())
     }
-    /// The device-free harness has no desktop hands or console. A sign
-    /// reached by its normal `place` action still needs a server source,
-    /// the clicking guest and the loaded dimensions.
-    fn run_sign_click(&mut self, name: &str, connection: &mut Connection) {
-        use crate::commands::{LevelRef, Output, PlayerRef, Server};
+
+    /// Text interactions see the clicking player's dimension, the other
+    /// levels, and the command data of the same pack install.
+    fn with_text_server<T>(
+        &mut self,
+        dimension: Dimension,
+        f: impl FnOnce(&mut crate::commands::Server<'_>) -> T,
+    ) -> T {
+        use crate::commands::{LevelRef, PlayerRef, Server};
         let _packs = self.prepare_command_packs();
-        let dimension = self.dimension_of(name);
-        let Some(index) = self.players.keys().position(|n| n == name) else { return };
         let places = self.players.keys().map(|n| (self.dimension_of(n), !self.arriving.contains_key(n))).collect();
         let players = self
             .players
             .iter_mut()
             .map(|(n, a)| PlayerRef { name: n.clone(), selected: a.selected, session: &mut a.session })
             .collect();
-        let mut levels =
-            vec![LevelRef { dimension: Dimension::Overworld, world: &mut self.world, entities: &mut self.entities }];
-        levels.extend(self.levels.iter_mut().map(|l| LevelRef {
+        let levels = std::iter::once(LevelRef {
+            dimension: Dimension::Overworld,
+            world: &mut self.world,
+            entities: &mut self.entities,
+        })
+        .chain(self.levels.iter_mut().map(|l| LevelRef {
             dimension: l.dimension,
             world: &mut l.world,
             entities: &mut l.entities,
-        }));
+        }))
+        .collect();
         let rules = GameRules::default();
         let mut server = Server::new(players, dimension, levels, &rules, self.tick);
         server.no_host = true;
@@ -731,9 +742,19 @@ impl HeadlessHost {
             server.functions = Some(functions);
             server.loot.registries = Some(registries);
         }
-        server.run_sign_click(index);
-        let id = server.players[index].session.id;
-        for output in server.outputs {
+        f(&mut server)
+    }
+
+    /// This harness has no desktop console. A sign reached by a normal
+    /// `place` still needs to run as the guest who clicked it.
+    fn run_sign_click(&mut self, name: &str, connection: &mut Connection) {
+        use crate::commands::Output;
+        let Some(index) = self.players.keys().position(|n| n == name) else { return };
+        let (id, outputs) = self.with_text_server(self.dimension_of(name), |server| {
+            server.run_sign_click(index);
+            (server.players[index].session.id, std::mem::take(&mut server.outputs))
+        });
+        for output in outputs {
             match output {
                 Output::SignCustom(name, key, payload) => {
                     self.custom_clicks.push((name, key, payload.map(|v| v.to_string())));
@@ -744,6 +765,34 @@ impl HeadlessHost {
                 _ => {}
             }
         }
+    }
+
+    /// There is no book screen, but items and lecterns still change on
+    /// use. Players on the device-free server have no cheats.
+    fn resolve_books(&mut self, action: Option<(&str, Dimension, crate::session::interact::Used)>) {
+        use crate::session::interact::Used;
+        let mut loaded = Vec::new();
+        for (dimension, world) in std::iter::once((Dimension::Overworld, &mut self.world))
+            .chain(self.levels.iter_mut().map(|l| (l.dimension, &mut l.world)))
+        {
+            loaded.extend(world.take_loaded_books().into_iter().map(|pos| (dimension, pos)));
+        }
+        if loaded.is_empty() && action.is_none() {
+            return;
+        }
+        let dimension = action.map_or(Dimension::Overworld, |(_, d, _)| d);
+        self.with_text_server(dimension, |server| {
+            for (level, pos) in loaded {
+                server.resolve_lectern_book(level, pos);
+            }
+            let Some((name, _, used)) = action else { return };
+            let Some(player) = server.players.iter().position(|p| p.name == name) else { return };
+            match used {
+                Used::OpenBook { slot } => server.resolve_held_book(player, crate::agent::PermissionLevel::All, slot),
+                Used::LecternBook { cell } | Used::Lectern { cell } => server.resolve_lectern_book(dimension, cell),
+                _ => {}
+            }
+        });
     }
 
     /// v1.8 Track 1: the loot and function rewards ([`crate::advancement::

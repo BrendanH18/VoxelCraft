@@ -435,7 +435,16 @@ impl PlayerSession {
             }
         }
         if drops && harvest && !hive_handled && !statue_handled {
-            world.spill_with_item_by(pos, block, held, Some(self.player.pos));
+            world.spill_mined_by(
+                pos,
+                block,
+                crate::datapack::game_loot::Break {
+                    tool: held,
+                    breaker: Some(self.player.pos),
+                    player: Some(self.id),
+                    ..Default::default()
+                },
+            );
             entities.drop_mined_xp(block, pos, tool);
             // v0.16 Track E: `InfestedBlock.spawnAfterBreak` (Survival,
             // `blockDrops`, no Silk Touch).

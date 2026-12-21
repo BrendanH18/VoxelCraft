@@ -81,6 +81,9 @@ pub struct Agent {
     pub swings: u32,
     /// Sounds to play, drained by the host.
     pub events: Vec<Event>,
+    /// The server resolves this after returning the profile to the player
+    /// list, so selectors can find the agent itself as well as its peers.
+    pub book_use: Option<crate::session::interact::Used>,
     input: MoveInput,
     mining: bool,
     /// Holding "use" eats held food; `bite` counts the ticks chewed.
@@ -123,6 +126,7 @@ impl Agent {
             remaining: 0,
             swings: 0,
             events: Vec::new(),
+            book_use: None,
             input: MoveInput::default(),
             mining: false,
             eating: false,
@@ -541,6 +545,9 @@ impl Agent {
                     .into());
                 };
                 match done.used {
+                    Used::OpenBook { .. } | Used::LecternBook { .. } | Used::Lectern { .. } => {
+                        self.book_use = Some(done.used);
+                    }
                     Used::Placed(crate::session::placement::Outcome::Placed { cell, block, .. }) => {
                         self.emit(Event::Placed(cell, block));
                     }

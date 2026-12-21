@@ -59,6 +59,24 @@ pub fn written(stack: &Stack) -> Option<&'static WrittenBook> {
     }
 }
 
+/// The existing stack field holds literal pages directly and component
+/// JSON behind a marker. Escape a literal that looks like that marker too,
+/// so text cannot turn into an executable selector on a later read.
+pub(crate) fn component_page(value: serde_json::Value) -> Result<String, String> {
+    let component = crate::commands::text::item::component(value)?;
+    Ok(store_page(component))
+}
+
+pub(crate) fn store_page(component: serde_json::Value) -> String {
+    use serde_json::{Value, json};
+    let component = match component {
+        Value::String(s) if crate::text::line_component(&s).is_some() => json!({"text": s}),
+        Value::String(s) => return s,
+        other => other,
+    };
+    format!("{}{component}", crate::text::STYLED_LINE)
+}
+
 /// A book and quill's pages (none for a blank one).
 pub fn writable_pages(stack: &Stack) -> &'static [String] {
     match stack.payload.map(|p| p.get()) {
@@ -69,15 +87,18 @@ pub fn writable_pages(stack: &Stack) -> &'static [String] {
 
 /// The pages a reader sees: a written book's, or a book and quill's.
 pub fn pages(stack: &Stack) -> Vec<String> {
-    match written(stack) {
-        Some(b) => b.pages.clone(),
-        None => writable_pages(stack).to_vec(),
-    }
+    page_slice(stack).to_vec()
+}
+
+/// Readers and the LAN sender only need a borrowed page, even when the
+/// whole written book spans many frames.
+pub fn page_slice(stack: &Stack) -> &'static [String] {
+    written(stack).map_or_else(|| writable_pages(stack), |b| &b.pages)
 }
 
 /// `LecternBlockEntity.getPageCount`.
 pub fn page_count(stack: &Stack) -> usize {
-    written(stack).map_or_else(|| writable_pages(stack).len(), |b| b.pages.len())
+    page_slice(stack).len()
 }
 
 /// Cuts text to Java's `String.length` limit (UTF-16 units).
@@ -117,7 +138,11 @@ pub fn sign(stack: Stack, pages: &[String], title: &str, author: &str) -> Option
         title: cut(title, WRITTEN_TITLE_MAX_LENGTH),
         author: author.to_string(),
         generation: 0,
-        pages: pages.iter().take(WRITABLE_MAX_PAGES).map(|p| cut(p, WRITABLE_PAGE_LENGTH)).collect(),
+        pages: pages
+            .iter()
+            .take(WRITABLE_MAX_PAGES)
+            .map(|p| store_page(serde_json::Value::String(cut(p, WRITABLE_PAGE_LENGTH))))
+            .collect(),
         resolved: true,
     };
     Some(Stack { item: WRITTEN_BOOK, payload: Payload::WrittenBook(book).intern(), ..stack })

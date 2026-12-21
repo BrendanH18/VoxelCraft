@@ -139,10 +139,15 @@ impl crate::session::PlayerSession {
     pub fn loot_view(&self, selected: usize) -> EntityView {
         let body = &self.player;
         let inv = &self.inventory;
+        let (yaw, pitch) = crate::agent::command::java_rotation(body.yaw, body.pitch);
         let mut v = EntityView {
             handle: crate::entity::player_handle(self.id),
             kind: "minecraft:player".into(),
+            dead: self.vitals.is_dead(),
             pos: body.pos,
+            tags: self.tags.iter().map(String::from).collect(),
+            rotation: [yaw, pitch],
+            bounds: Some(body.collision_shape().aabb(body.pos)),
             velocity: body.vel,
             flags: Flags {
                 on_ground: body.on_ground,
@@ -259,6 +264,24 @@ impl Env for LevelEnv<'_, '_> {
         Some(self.server.entity_data(self.target(e)?))
     }
 
+    fn resolve_item_text(&self, e: &EntityView, lines: &[serde_json::Value]) -> Option<Vec<String>> {
+        use super::text::item::{Live, Resolver};
+        // SetNameFunction.createResolver uses the context entity's own
+        // position and rotation, even for an item given to someone else.
+        let target = self.target(e)?;
+        let at = self.server.placement(target);
+        let source = super::Source {
+            entity: Some(target),
+            pos: at.pos,
+            rotation: at.rotation,
+            eyes: false,
+            dimension: self.level.map_or(self.server.dimension, |l| self.server.levels[l].dimension),
+            caller: super::SERVER_CALLER,
+            level: crate::agent::PermissionLevel::Gamemasters,
+        };
+        Some(Resolver::new(Live::new(self.server, source)).lines(lines))
+    }
+
     fn block_entity_nbt(&self, p: IVec3) -> Option<crate::nbt::Compound> {
         super::block_nbt::block_data(self.server.levels[self.level?].world, p)
     }
@@ -290,8 +313,11 @@ impl<'a> Server<'a> {
         };
         let env = LevelEnv::new(self, level);
         let this = env.view(t);
-        let mut rng = self.loot.rng.borrow_mut();
-        let mut random = RngRandom(&mut rng);
+        // A selector in a loot function may itself use predicate= while
+        // the outer roll is borrowing the level random.
+        let mut fallback = self.rng.clone();
+        let mut rng = self.loot.rng.try_borrow_mut().ok();
+        let mut random = RngRandom(rng.as_deref_mut().unwrap_or(&mut fallback));
         let mut ctx = Ctx::new(&env, &mut random);
         ctx.registries = self.loot.registries;
         ctx.this = Some(&this);
