@@ -6,16 +6,17 @@ Run commands from the repository root. See the README for platform prerequisites
 
 ## Checks
 
-[CI](../.github/workflows/ci.yml) runs these on every pull request and push
-to `main`, and it is the full check (owner, 2026-11-22): agents run targeted
-checks in Boat through `scripts/boat-check.sh -- CMD` while working and leave
-the full suite to CI ([before handing work back](../AGENTS.md#before-handing-work-back),
-[Boat checks](#boat-checks)):
+[CI](../.github/workflows/ci.yml) runs the full checks on pull requests and
+pushes to `main`. Agents run [targeted checks](../AGENTS.md#before-handing-work-back)
+in [Boat](#boat-checks) through `scripts/boat-check.sh -- CMD` while working.
+The Rust checks are split as follows.
 
 ```sh
 cargo fmt --check
-cargo clippy --profile ci --all-targets -- -D warnings
-cargo test --profile ci
+cargo clippy --profile ci --locked --all-targets -- -D warnings
+cargo test --profile ci --locked --lib
+cargo test --profile ci --locked --bins --test '*'
+cargo test --profile ci --locked --doc
 ```
 
 The `ci` profile (in `Cargo.toml`, owner, 2026-11-21) uses `opt-level = 1`
@@ -32,27 +33,48 @@ for `cargo test --profile ci` went from 575 units to 424. The binaries CI
 runs from `target/ci/` (the benchmark, the LAN harness) therefore unwind
 too; only a `--release` build aborts.
 
-On macOS, CI builds the unit tests alone before the rest
-(`cargo test --profile ci --locked --no-run --lib`). `cargo test` otherwise
-starts its two whole-crate compiles, the library and the unit tests, at
-once, and the macOS runner has 7 GB: on 2026-12-11 the single-threaded part
-of each compile took 706 s there, against 139 s on Linux's 16 GB runner.
-Each test job uploads its build timings as the `cargo-test-timings-<os>`
-artifact, which is where to check what a change to the build did.
+Linux, macOS and Linux with `--no-default-features` each use three standard
+runners in parallel. Clippy checks all targets, including examples. The
+library job builds and runs the unit test harness. The integration job
+builds the ordinary library for the binaries, integration tests and doc
+tests. The quoted `--test '*'` selects all integration targets, including
+directory-based tests. Using `--tests` here would build and run the library
+harness a second time. This split also keeps the two whole-crate compiles
+off the same 7 GB macOS runner.
 
-The Linux CI job also checks the built binary's embedded assets with
-`python3 tools/validate_assets.py --executable target/ci/voxelcraft` and
-runs the benchmark-gate tool tests. The **ruff** job lints and
-format-checks the Python tools with `uvx ruff@0.17.6 check` and
-`uvx ruff@0.17.6 format --check` (settings in `ruff.toml`; run
-`uvx ruff@0.17.6 format` to apply the formatting). The Linux job also runs
-`python3 tools/check_doc_links.py` (and its tests,
-`python3 -m unittest tools/test_check_doc_links.py`), which checks that every
-relative link and `#anchor` in the tracked Markdown files resolves, using
-GitHub's heading-anchor rules, and prints each broken one as
-`file:line: target`. Documentation-only changes skip the Cargo chain; run
-the link check instead. CI runs Cargo with `--locked`, so commit
-`Cargo.lock` changes with the code that needs them. The **Security** workflow
+Windows uses a fourth runner for the binary tests (`--bins`), benchmark and
+audio mixer check. This builds the ordinary library on two runners but
+lets the Windows integration job run `--test '*'` and `--doc` independently.
+
+Each platform's test jobs restore the same dependency cache. Only the
+integration job saves it. Clippy caches its metadata separately. Each test job uploads
+`cargo-test-timings-<platform>-<suite>`. To compare runs, measure from the
+start of path detection to the last required check, including setup and
+cache transfers. The median over the five successful PR runs before the
+split ([198](https://github.com/BrendanH18/VoxelCraft/actions/runs/49968694902)
+through [202](https://github.com/BrendanH18/VoxelCraft/actions/runs/50614574786))
+was 47 min 2 s. The target is half that time.
+
+Each desktop job that tests binaries also runs the generation and meshing
+benchmark and the isolated audio mixer timing check. The Linux job checks the
+built binary's embedded assets with
+`python3 tools/validate_assets.py --executable target/ci/voxelcraft`.
+The headless integration job runs the `headless` example.
+
+The **ruff** job lints and format-checks the Python tools with
+`sfw uvx ruff@0.17.6 check` and `sfw uvx ruff@0.17.6 format --check`
+(settings in `ruff.toml`). It also runs the Python tool tests, campaign
+ledger and `python3 tools/check_doc_links.py`. The link checker validates
+relative links and `#anchor` targets in tracked Markdown files using
+GitHub's heading-anchor rules. It prints each broken link as
+`file:line: target`. Documentation-only PRs skip the Cargo chain unless a
+changed file feeds the build or tests, such as `docs/game-rules.md`.
+CI fetches locked crates through Socket Firewall and runs the checks
+offline with `--locked`. Windows can't check certificate revocation for
+the firewall's local proxy, so one Linux job fetches the Windows target
+and shares only the registry index and crate archives with the three
+Windows jobs. Commit `Cargo.lock` changes with the code that needs them.
+The **Security** workflow
 runs `cargo audit --deny warnings` weekly and on pull requests that change `Cargo.toml`,
 `Cargo.lock` or `.github/workflows/security.yml`. The **CodeQL** workflow
 analyses the workflows, Python, Rust and the one Java source on pushes to

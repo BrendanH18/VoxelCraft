@@ -15,7 +15,11 @@ use std::sync::Arc;
 const P: IVec3 = IVec3::new(8, 140, 8);
 
 fn world() -> World {
-    let mut w = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+    world_with_generator(Arc::new(Generator::new(7)))
+}
+
+fn world_with_generator(generator: Arc<Generator>) -> World {
+    let mut w = World::new_headless(generator, Default::default(), 2);
     for y in 4..7 {
         w.insert_chunk(IVec3::new(0, y, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
     }
@@ -290,11 +294,15 @@ fn aging_follows_change_over_time_odds() {
 
 #[test]
 fn aging_and_scraping_keep_every_property() {
+    // The same three chunks need the same terrain and structure lookups
+    // for every state. Reuse the generator's caches, keeping edits and
+    // scheduled ticks in a fresh world for each case.
+    let generator = Arc::new(Generator::new(7));
     for (b, c) in registered().filter(|(_, c)| c.family.weathers()) {
         if c.family == Family::Door {
             continue;
         }
-        let mut w = world();
+        let mut w = world_with_generator(generator.clone());
         w.set_block(P - IVec3::Y, Block::STONE);
         w.set_block(P + IVec3::Y, Block::STONE);
         // R15c: a powered bulb keeps `POWERED` through `onPlace`'s

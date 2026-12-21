@@ -36,7 +36,7 @@ use super::m3_corpus::mesa_mineshaft;
 use super::order_tests::{chunks_of, sulfur_spring};
 use super::{Biome, CHUNK_SIZE_I, Dimension, Generation, Generator};
 use crate::entity::MobKind;
-use crate::world::block::Block;
+use crate::world::block::{Block, STATE_CAPACITY};
 use crate::world::fortress::Feature;
 use crate::world::gen5_blocks as g5;
 use crate::world::temples::{Kind, LootTable};
@@ -138,7 +138,7 @@ fn end(g: &Generator) -> Vec<Place> {
 }
 
 /// What the set must hold, from its blocks and features, by dimension.
-fn missing(dimension: Dimension, blocks: &HashSet<Block>, features: &[Feature]) -> Vec<&'static str> {
+fn missing(dimension: Dimension, blocks: &[Block], features: &[Feature]) -> Vec<&'static str> {
     let has = |f: &dyn Fn(&Feature) -> bool| features.iter().any(f);
     let block = |p: &dyn Fn(Block) -> bool| blocks.iter().any(|&b| p(b));
     let checks: Vec<(&str, bool)> = match dimension {
@@ -222,16 +222,21 @@ pub(crate) fn hashes(generation: Generation) -> (Vec<Pin>, Vec<String>) {
             let mut seen = HashSet::new();
             positions.retain(|p| seen.insert(*p));
 
-            let (mut present, mut all) = (HashSet::new(), Vec::new());
+            // Record presence by state ID to avoid a hash table lookup per
+            // cell. The digest still consumes every block in storage order.
+            let mut present = [false; STATE_CAPACITY];
+            let mut all = Vec::new();
             for &p in &positions {
                 g.generate(p).for_each_block(|block| {
                     fnv(&mut blocks, &block.0.to_le_bytes());
-                    present.insert(block);
+                    present[usize::from(block.0)] = true;
                 });
                 let found = g.structure_features(p);
                 fnv(&mut features, format!("{p:?} {found:?}").as_bytes());
                 all.extend(found.into_iter().map(|(_, f)| f));
             }
+            let present: Vec<_> =
+                present.iter().enumerate().filter_map(|(id, &seen)| seen.then_some(Block(id as u16))).collect();
             for what in missing(dimension, &present, &all) {
                 failures.push(format!("seed {seed} {}: no {what}", dimension.name()));
             }

@@ -13,8 +13,8 @@ conversation. Keep only useful historical briefs in `docs/archive/briefs/`.
 Before handing work back, run the targeted checks in
 [AGENTS.md](../AGENTS.md#before-handing-work-back) and let CI run the full
 suite (owner, 2026-11-22). CI also runs a headless benchmark on Linux, macOS
-and Windows and checks the device-independent configuration in its
-**simulation without client dependencies** job; see
+and Windows. The **simulation without client dependencies** check covers
+the headless Clippy, library and integration jobs in
 [the workflow](../.github/workflows/ci.yml). For engine/shared-feature
 changes, add the matching `--no-default-features` targeted check while
 working, for example:
