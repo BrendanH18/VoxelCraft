@@ -5,16 +5,17 @@
 //! `0^0` makes `getInt` give 0, as Java's `ArithmeticException` does. A float
 //! provider's non-finite result reads as 0.
 
+mod builtin;
+
 use serde_json::Value;
 
-use super::{Condition, Ctx, Who, field, full_id, string};
+use super::{Condition, Ctx, HolderSet, Who, field, full_id, string};
 
 thread_local! {
     static DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-/// v1.8 Track 6: how deep provider references may nest. Java's registry
-/// loading refuses a cycle; this build stops one there instead.
+/// Bound unchecked contexts too. Validated worlds reject cycles before play.
 const MOST_REFERENCES: u32 = 64;
 
 /// Whether another reference may be followed.
@@ -49,13 +50,13 @@ pub enum Int {
     /// context's data pack registries (v1.8 Track 6).
     Reference(String),
     Abs(Box<Int>),
-    Avg(Vec<Int>),
+    Avg(HolderSet<Int>),
     Binomial(Box<Int>, Box<Float>),
     Conditional(Box<Condition>, Box<Int>, Box<Int>),
     Sub(Box<Int>, Box<Int>),
     FromFloat(Box<Float>),
-    Max(Vec<Int>),
-    Min(Vec<Int>),
+    Max(HolderSet<Int>),
+    Min(HolderSet<Int>),
     FloorMod(Box<Int>, Box<Int>),
     FloorDiv(Box<Int>, Box<Int>),
     Mod(Box<Int>, Box<Int>),
@@ -63,8 +64,8 @@ pub enum Int {
     Negate(Box<Int>),
     Dispatcher(Vec<(Condition, Int)>, Box<Int>),
     Pow(Box<Int>, Box<Int>),
-    Mul(Vec<Int>),
-    Add(Vec<Int>),
+    Mul(HolderSet<Int>),
+    Add(HolderSet<Int>),
     Score(Score, String, Box<Int>),
     Storage(String, String, Box<Int>),
     Uniform(Box<Int>, Box<Int>),
@@ -78,7 +79,7 @@ pub enum Float {
     Constant(f32),
     Reference(String),
     Abs(Box<Float>),
-    Avg(Vec<Float>),
+    Avg(HolderSet<Float>),
     Ceil(Box<Float>),
     Conditional(Box<Condition>, Box<Float>, Box<Float>),
     Cos(Box<Float>),
@@ -86,20 +87,20 @@ pub enum Float {
     EnchantmentLevel(Level),
     Floor(Box<Float>),
     FromInt(Box<Int>),
-    Length(Vec<Float>),
-    Max(Vec<Float>),
-    Min(Vec<Float>),
+    Length(HolderSet<Float>),
+    Max(HolderSet<Float>),
+    Min(HolderSet<Float>),
     Mod(Box<Float>, Box<Float>),
     Negate(Box<Float>),
     Dispatcher(Vec<(Condition, Float)>, Box<Float>),
     Pow(Box<Float>, Box<Float>),
-    Mul(Vec<Float>),
+    Mul(HolderSet<Float>),
     Div(Box<Float>, Box<Float>),
     Round(Box<Float>),
     Sin(Box<Float>),
     Sqrt(Box<Float>),
     Storage(String, String, Box<Float>),
-    Add(Vec<Float>),
+    Add(HolderSet<Float>),
     Truncate(Box<Float>),
     Uniform(Box<Float>, Box<Float>),
     Weighted(Vec<(Float, u32)>),
@@ -149,7 +150,7 @@ fn boxed<T>(v: &Value, key: &str, parse: impl Fn(&Value) -> Result<T, String>) -
 
 fn weighted<T>(v: &Value, parse: impl Fn(&Value) -> Result<T, String>) -> Result<Vec<(T, u32)>, String> {
     list(v, "distribution", |e| {
-        let w = field(e, "weight")?.as_u64().filter(|&w| w <= i32::MAX as u64).ok_or("Weight must be positive")?;
+        let w = field(e, "weight")?.as_u64().filter(|&w| w <= i32::MAX as u64).ok_or("Invalid weight")?;
         Ok((parse(field(e, "data")?)?, w as u32))
     })
 }
@@ -198,7 +199,7 @@ impl Int {
                 _ => Err("Not an int".to_string()),
             })?),
             "abs" => Int::Abs(boxed(v, "input", p)?),
-            "avg" => Int::Avg(list(v, "inputs", p)?),
+            "avg" => Int::Avg(HolderSet::parse(field(v, "inputs")?, p)?),
             "binomial" => Int::Binomial(boxed(v, "n", p)?, boxed(v, "p", Float::parse)?),
             "conditional" => Int::Conditional(
                 boxed(v, "condition", Condition::parse)?,
@@ -207,8 +208,8 @@ impl Int {
             ),
             "sub" => Int::Sub(boxed(v, "left", p)?, boxed(v, "right", p)?),
             "from_float" => Int::FromFloat(boxed(v, "input", Float::parse)?),
-            "max" => Int::Max(list(v, "inputs", p)?),
-            "min" => Int::Min(list(v, "inputs", p)?),
+            "max" => Int::Max(HolderSet::parse(field(v, "inputs")?, p)?),
+            "min" => Int::Min(HolderSet::parse(field(v, "inputs")?, p)?),
             "floor_mod" => Int::FloorMod(boxed(v, "left", p)?, boxed(v, "right", p)?),
             "floor_div" => Int::FloorDiv(boxed(v, "left", p)?, boxed(v, "right", p)?),
             "mod" => Int::Mod(boxed(v, "left", p)?, boxed(v, "right", p)?),
@@ -219,8 +220,8 @@ impl Int {
                 Box::new(v.get("default").map(p).transpose()?.unwrap_or(Int::Constant(0))),
             ),
             "pow" => Int::Pow(boxed(v, "base", p)?, boxed(v, "exponent", p)?),
-            "mul" => Int::Mul(list(v, "inputs", p)?),
-            "add" => Int::Add(list(v, "inputs", p)?),
+            "mul" => Int::Mul(HolderSet::parse(field(v, "inputs")?, p)?),
+            "add" => Int::Add(HolderSet::parse(field(v, "inputs")?, p)?),
             "score" => Int::Score(
                 Score::parse(field(v, "target")?)?,
                 string(v, "score")?.to_string(),
@@ -259,9 +260,8 @@ impl Int {
         Ok(match self {
             Int::Constant(c) => *c,
             // v1.8 Track 6: a data pack's `context_int_provider`.
-            Int::Reference(id) => match ctx.registries.and_then(|r| r.int_providers.get(id)) {
+            Int::Reference(id) => match Self::lookup(ctx.registries, id) {
                 Some(p) if may_follow() => {
-                    let p = p.clone();
                     let _depth = Depth::enter();
                     p.unsafe_get(ctx)?
                 }
@@ -270,6 +270,7 @@ impl Int {
             Int::Environment(_) => 0,
             Int::Abs(i) => i.unsafe_get(ctx)?.checked_abs().ok_or(Overflow)?,
             Int::Avg(inputs) => {
+                let inputs = inputs.resolve(ctx.registries).ok_or(Overflow)?;
                 let mut sum = 0i64;
                 for i in inputs {
                     sum += i.unsafe_get(ctx)? as i64;
@@ -306,6 +307,7 @@ impl Int {
                 checked(v as i64)?
             }
             Int::Max(inputs) => {
+                let inputs = inputs.resolve(ctx.registries).ok_or(Overflow)?;
                 let mut v = i32::MIN;
                 for i in inputs {
                     v = v.max(i.unsafe_get(ctx)?);
@@ -313,6 +315,7 @@ impl Int {
                 v
             }
             Int::Min(inputs) => {
+                let inputs = inputs.resolve(ctx.registries).ok_or(Overflow)?;
                 let mut v = i32::MAX;
                 for i in inputs {
                     v = v.min(i.unsafe_get(ctx)?);
@@ -366,6 +369,7 @@ impl Int {
                 b.checked_pow(e as u32).ok_or(Overflow)?
             }
             Int::Mul(inputs) => {
+                let inputs = inputs.resolve(ctx.registries).ok_or(Overflow)?;
                 let mut v = 1i64;
                 for i in inputs {
                     v = v.checked_mul(i.unsafe_get(ctx)? as i64).ok_or(Overflow)?;
@@ -373,6 +377,7 @@ impl Int {
                 checked(v)?
             }
             Int::Add(inputs) => {
+                let inputs = inputs.resolve(ctx.registries).ok_or(Overflow)?;
                 let mut v = 0i64;
                 for i in inputs {
                     v += i.unsafe_get(ctx)? as i64;
@@ -424,7 +429,7 @@ impl Float {
         Ok(match kind(v)? {
             "constant" => Float::Constant(field(v, "value")?.as_f64().ok_or("Not a number")? as f32),
             "abs" => Float::Abs(boxed(v, "input", p)?),
-            "avg" => Float::Avg(list(v, "inputs", p)?),
+            "avg" => Float::Avg(HolderSet::parse(field(v, "inputs")?, p)?),
             "ceil" => Float::Ceil(boxed(v, "input", p)?),
             "conditional" => Float::Conditional(
                 boxed(v, "condition", Condition::parse)?,
@@ -436,9 +441,9 @@ impl Float {
             "enchantment_level" => Float::EnchantmentLevel(Level::parse(field(v, "amount")?)?),
             "floor" => Float::Floor(boxed(v, "input", p)?),
             "from_int" => Float::FromInt(boxed(v, "input", Int::parse)?),
-            "length" => Float::Length(list(v, "inputs", p)?),
-            "max" => Float::Max(list(v, "inputs", p)?),
-            "min" => Float::Min(list(v, "inputs", p)?),
+            "length" => Float::Length(HolderSet::parse(field(v, "inputs")?, p)?),
+            "max" => Float::Max(HolderSet::parse(field(v, "inputs")?, p)?),
+            "min" => Float::Min(HolderSet::parse(field(v, "inputs")?, p)?),
             "mod" => Float::Mod(boxed(v, "left", p)?, boxed(v, "right", p)?),
             "negate" => Float::Negate(boxed(v, "input", p)?),
             "number_dispatcher" => Float::Dispatcher(
@@ -446,7 +451,7 @@ impl Float {
                 Box::new(v.get("default").map(p).transpose()?.unwrap_or(Float::Constant(0.0))),
             ),
             "pow" => Float::Pow(boxed(v, "base", p)?, boxed(v, "exponent", p)?),
-            "mul" => Float::Mul(list(v, "inputs", p)?),
+            "mul" => Float::Mul(HolderSet::parse(field(v, "inputs")?, p)?),
             "div" => Float::Div(boxed(v, "left", p)?, boxed(v, "right", p)?),
             "round" => Float::Round(boxed(v, "input", p)?),
             "sin" => Float::Sin(boxed(v, "input", p)?),
@@ -456,7 +461,7 @@ impl Float {
                 string(v, "path")?.to_string(),
                 Box::new(v.get("fallback").map(p).transpose()?.unwrap_or(Float::Constant(0.0))),
             ),
-            "add" => Float::Add(list(v, "inputs", p)?),
+            "add" => Float::Add(HolderSet::parse(field(v, "inputs")?, p)?),
             "truncate" => Float::Truncate(boxed(v, "input", p)?),
             "uniform" => Float::Uniform(boxed(v, "min", p)?, boxed(v, "max", p)?),
             "weighted_list" => Float::Weighted(weighted(v, p)?),
@@ -489,13 +494,14 @@ impl Float {
     }
 
     fn unsafe_get(&self, ctx: &mut Ctx) -> f32 {
-        let all = |ctx: &mut Ctx, inputs: &[Float]| inputs.iter().map(|i| i.unsafe_get(ctx)).collect::<Vec<_>>();
+        let all = |ctx: &mut Ctx, inputs: &HolderSet<Float>| {
+            inputs.resolve(ctx.registries).unwrap_or_default().iter().map(|i| i.unsafe_get(ctx)).collect::<Vec<_>>()
+        };
         match self {
             Float::Constant(c) => *c,
             // v1.8 Track 6: a data pack's `context_float_provider`.
-            Float::Reference(id) => match ctx.registries.and_then(|r| r.float_providers.get(id)) {
+            Float::Reference(id) => match Self::lookup(ctx.registries, id) {
                 Some(p) if may_follow() => {
-                    let p = p.clone();
                     let _depth = Depth::enter();
                     p.unsafe_get(ctx)
                 }
@@ -559,7 +565,7 @@ impl Float {
                 ctx.next_float(min, max)
             }
             Float::Weighted(list) => match pick(ctx, list) {
-                Some(f) => f.clone().unsafe_get(ctx),
+                Some(f) => f.unsafe_get(ctx),
                 None => f32::NAN,
             },
         }

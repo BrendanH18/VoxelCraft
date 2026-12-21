@@ -10,6 +10,28 @@ use super::predicate::ItemPred;
 use super::{Registries, Who, field, full_id};
 use crate::inventory::Stack;
 
+/// Java's equipment slot numbers for both commands and loot contexts.
+pub(crate) fn equipment_slot(i: i32) -> Option<crate::entity::equipment::Slot> {
+    use crate::entity::equipment::Slot;
+    Some(match i {
+        98 => Slot::MainHand,
+        99 => Slot::OffHand,
+        100 => Slot::Feet,
+        101 => Slot::Legs,
+        102 => Slot::Chest,
+        103 => Slot::Head,
+        105 => Slot::Body,
+        106 => Slot::Saddle,
+        _ => return None,
+    })
+}
+
+pub(crate) fn block_slot(world: &crate::world::World, p: glam::IVec3, i: i32) -> Option<Option<Stack>> {
+    let index = usize::try_from(i).ok()?;
+    let size = crate::world::container_sides::size(world.container_kind(p)?);
+    (index < size).then(|| world.container_stack(p, index))
+}
+
 /// The slots a Java slot name stands for (`SlotRanges.nameToIds`), in
 /// Java's order; `None` for an unknown name.
 pub fn range(name: &str) -> Option<Vec<i32>> {
@@ -100,7 +122,7 @@ pub enum SlotHolder {
 #[derive(Clone, Debug, PartialEq)]
 pub enum SlotSource {
     Reference(String),
-    Group(Vec<SlotSource>),
+    Group(super::HolderSet<SlotSource>),
     Filtered(Box<SlotSource>, Box<ItemPred>),
     Limit(Box<SlotSource>, u32),
     Range(SlotHolder, String, Vec<i32>),
@@ -114,11 +136,23 @@ pub enum SlotSource {
 pub type SlotRef = (SlotHolder, i32);
 
 impl SlotSource {
+    /// `SlotLoot` reads copies. Filtering and limiting happen before empty
+    /// stacks are discarded, just as they do in the command slot collection.
+    pub(super) fn copies(&self, ctx: &super::Ctx) -> Vec<Option<Stack>> {
+        let get = |holder: SlotHolder, i: i32| match holder {
+            SlotHolder::Container => ctx.container?.get(usize::try_from(i).ok()?).copied(),
+            SlotHolder::Entity(who) => ctx.env.entity_slot(ctx.entity(who)?, i),
+            SlotHolder::BlockEntity => ctx.env.block_slot(ctx.block_entity?, i),
+        };
+        let slots = self.provide(ctx.registries, &|h, i| get(h, i).is_some());
+        slots.copies(&|(h, i)| get(h, i).flatten())
+    }
+
     /// `SlotSources.CODEC`: an id, a typed object or a list (a group).
     pub fn parse(v: &Value) -> Result<Self, String> {
         match v {
             Value::String(id) => Ok(SlotSource::Reference(full_id(id))),
-            Value::Array(terms) => Ok(SlotSource::Group(terms.iter().map(Self::parse).collect::<Result<_, _>>()?)),
+            Value::Array(_) => Ok(SlotSource::Group(super::HolderSet::parse(v, Self::parse)?)),
             _ => Self::typed(v),
         }
     }
@@ -126,10 +160,7 @@ impl SlotSource {
     fn typed(v: &Value) -> Result<Self, String> {
         let inner = || field(v, "slot_source").and_then(Self::parse).map(Box::new);
         Ok(match super::number::kind(v)? {
-            "group" => SlotSource::Group(match field(v, "terms")? {
-                Value::Array(a) => a.iter().map(Self::parse).collect::<Result<_, _>>()?,
-                one => vec![Self::parse(one)?],
-            }),
+            "group" => SlotSource::Group(super::HolderSet::parse(field(v, "terms")?, Self::parse)?),
             "filtered" => SlotSource::Filtered(inner()?, Box::new(ItemPred::parse(field(v, "item_filter")?)?)),
             "limit_slots" => SlotSource::Limit(
                 inner()?,
@@ -171,9 +202,14 @@ impl SlotSource {
             SlotSource::Reference(id) => registries
                 .and_then(|r| r.slot_sources.get(id))
                 .map_or(Slots::Concat(Vec::new()), |s| s.provide_at(registries, exists, depth + 1)),
-            SlotSource::Group(terms) => {
-                Slots::Concat(terms.iter().map(|t| t.provide_at(registries, exists, depth + 1)).collect())
-            }
+            SlotSource::Group(terms) => Slots::Concat(
+                terms
+                    .resolve(registries)
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|t| t.provide_at(registries, exists, depth + 1))
+                    .collect(),
+            ),
             SlotSource::Filtered(inner, p) => {
                 Slots::Filtered(Box::new(inner.provide_at(registries, exists, depth + 1)), p.as_ref().clone())
             }
@@ -208,11 +244,15 @@ pub enum Slots {
 impl Slots {
     /// `itemCopies`: every slot's stack, empty ones included.
     pub fn items(&self, access: &dyn SlotAccess) -> Vec<Option<Stack>> {
+        self.copies(&|s| access.get(s))
+    }
+
+    fn copies(&self, get: &dyn Fn(SlotRef) -> Option<Stack>) -> Vec<Option<Stack>> {
         match self {
-            Slots::Of(list) => list.iter().map(|&s| access.get(s)).collect(),
-            Slots::Concat(terms) => terms.iter().flat_map(|t| t.items(access)).collect(),
-            Slots::Filtered(inner, p) => inner.items(access).into_iter().filter(|s| p.test(s.as_ref())).collect(),
-            Slots::Limited(inner, n) => inner.items(access).into_iter().take(*n as usize).collect(),
+            Slots::Of(list) => list.iter().copied().map(get).collect(),
+            Slots::Concat(terms) => terms.iter().flat_map(|t| t.copies(get)).collect(),
+            Slots::Filtered(inner, p) => inner.copies(get).into_iter().filter(|s| p.test(s.as_ref())).collect(),
+            Slots::Limited(inner, n) => inner.copies(get).into_iter().take(*n as usize).collect(),
         }
     }
 

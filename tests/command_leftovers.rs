@@ -422,7 +422,20 @@ fn compute_evaluates_number_providers() {
     pack(
         &world,
         "p",
-        &[("data/demo/context_float_provider/half.json", r#"{"type":"minecraft:constant","value":0.5}"#)],
+        &[
+            ("data/demo/context_float_provider/half.json", r#"{"type":"minecraft:constant","value":0.5}"#),
+            ("data/minecraft/context_int_provider/cooking/normal_burn_time_reduction_factor.json", "4"),
+            (
+                "data/demo/context_int_provider/by_target.json",
+                r#"{"type":"score","target":"target_entity","score":"points"}"#,
+            ),
+            (
+                "data/demo/tags/context_int_provider/terms.json",
+                r#"{"values":["brewing/uses_default","demo:by_target"]}"#,
+            ),
+            ("data/demo/context_int_provider/total.json", r##"{"type":"add","inputs":"#demo:terms"}"##),
+            ("data/demo/tags/context_float_provider/terms.json", r#"{"values":["brewing/speed_default","demo:half"]}"#),
+        ],
     );
     let mut g = Game::new().with_packs(install(&world));
     assert_eq!(g.ok("compute default float 3"), "Number provider returned value 3");
@@ -434,6 +447,16 @@ fn compute_evaluates_number_providers() {
         "Number provider returned value 14"
     );
     assert_eq!(g.ok("compute default float demo:half"), "demo:half returned value 0.5 (rounded to 0)");
+    assert_eq!(
+        g.ok("compute default integer brewing/uses_default"),
+        "minecraft:brewing/uses_default returned value 20"
+    );
+    assert_eq!(g.ok("compute default integer cooking/time_coal"), "minecraft:cooking/time_coal returned value 400");
+    assert_eq!(g.ok("compute default float cooking/speed_default"), "minecraft:cooking/speed_default returned value 1");
+    assert_eq!(
+        g.ok(r##"compute default float {type:"add",inputs:"#demo:terms"} 2"##),
+        "Number provider returned value 1.5 (rounded to 3)"
+    );
     assert_eq!(
         g.err(r#"compute default float {type:"minecraft:div",left:1,right:0}"#),
         "Number provider returned invalid value (Infinity)"
@@ -459,6 +482,17 @@ fn compute_evaluates_number_providers() {
     g.ok("scoreboard players set Bo points 9");
     let score = r#"{type:"minecraft:score",target:"target_entity",score:"points"}"#;
     assert_eq!(g.ok(&format!("compute entity Bo integer {score}")), "Number provider returned value 9");
+    assert_eq!(g.ok("compute entity Bo integer demo:total"), "demo:total returned value 29");
+    let invalid = "Argument validation failed, see log file for details";
+    assert_eq!(g.err("compute default integer demo:total"), invalid);
+    assert_eq!(g.err(&format!("compute block 8 149 8 integer {score}")), invalid);
+    assert_eq!(g.err(r#"compute default float {type:"enchantment_level",amount:4}"#), invalid);
+    // The block test can never succeed with no block state. The unused
+    // branch is not required to provide the target parameter.
+    let choice =
+        format!(r#"{{type:"conditional",condition:{{type:"match_block",blocks:"stone"}},on_true:{score},on_false:6}}"#);
+    assert_eq!(g.ok(&format!("compute default integer {choice}")), "Number provider returned value 6");
+    assert_eq!(g.err(&format!("compute block 8 149 8 integer {choice}")), invalid);
     g.level = PermissionLevel::Moderators;
     assert!(g.err("compute default float 3").contains("Unknown or incomplete command"));
     let _ = std::fs::remove_dir_all(&world);

@@ -48,28 +48,7 @@ pub enum Condition {
 /// A composite condition takes one predicate, a list or a tag. Tags
 /// must resolve in the evaluating registry, including during validation
 /// of a candidate whose predicates have not been installed yet.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Terms {
-    List(Vec<Condition>),
-    Tag(String),
-}
-
-impl Terms {
-    fn parse(v: &Value) -> Result<Self, String> {
-        match v {
-            Value::Array(a) => a.iter().map(Condition::parse).collect::<Result<_, _>>().map(Self::List),
-            Value::String(s) if s.starts_with('#') => Ok(Self::Tag(full_id(s))),
-            other => Ok(Self::List(vec![Condition::parse(other)?])),
-        }
-    }
-
-    pub(super) fn resolve<'a>(&'a self, registries: Option<&'a super::Registries>) -> Option<&'a [Condition]> {
-        match self {
-            Self::List(list) => Some(list),
-            Self::Tag(tag) => registries?.predicate_tags.get(tag).map(Vec::as_slice),
-        }
-    }
-}
+pub type Terms = super::HolderSet<Condition>;
 
 impl Condition {
     /// `LootItemCondition.CODEC`: an id, or a typed object.
@@ -79,8 +58,8 @@ impl Condition {
         }
         Ok(match kind(v)? {
             "inverted" => Condition::Inverted(Box::new(Condition::parse(field(v, "term")?)?)),
-            "any_of" => Condition::AnyOf(Terms::parse(field(v, "terms")?)?),
-            "all_of" => Condition::AllOf(Terms::parse(field(v, "terms")?)?),
+            "any_of" => Condition::AnyOf(Terms::parse(field(v, "terms")?, Condition::parse)?),
+            "all_of" => Condition::AllOf(Terms::parse(field(v, "terms")?, Condition::parse)?),
             "random_chance" => Condition::RandomChance(Float::parse(field(v, "chance")?)?),
             "random_chance_with_enchanted_bonus" => Condition::RandomChanceWithEnchantedBonus {
                 unenchanted: field(v, "unenchanted_chance")?.as_f64().ok_or("Not a number")? as f32,

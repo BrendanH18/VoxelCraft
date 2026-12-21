@@ -36,7 +36,7 @@ pub enum Formula {
 pub enum Kind {
     /// An item modifier named by id.
     Reference(String),
-    Sequence(Vec<Function>),
+    Sequence(super::HolderSet<Function>),
     SetCount(Int, bool),
     SetItem(String),
     /// `enchant_with_levels`: the levels and the raw options.
@@ -204,10 +204,9 @@ impl Function {
     pub fn parse(v: &Value) -> Result<Self, String> {
         match v {
             Value::String(id) => Ok(Function { condition: None, kind: Kind::Reference(full_id(id)) }),
-            Value::Array(list) => Ok(Function {
-                condition: None,
-                kind: Kind::Sequence(list.iter().map(Function::parse).collect::<Result<_, _>>()?),
-            }),
+            Value::Array(_) => {
+                Ok(Function { condition: None, kind: Kind::Sequence(super::HolderSet::parse(v, Function::parse)?) })
+            }
             _ => Self::typed(v),
         }
     }
@@ -228,14 +227,7 @@ impl Function {
         let who = |k: &str| v.get(k).map(super::Who::parse).transpose();
         let t = kind(v)?;
         let kind = match t {
-            "sequence" => Kind::Sequence(
-                field(v, "functions")?
-                    .as_array()
-                    .ok_or("Not a list")?
-                    .iter()
-                    .map(Function::parse)
-                    .collect::<Result<_, _>>()?,
-            ),
+            "sequence" => Kind::Sequence(super::HolderSet::parse(field(v, "functions")?, Function::parse)?),
             "set_count" => Kind::SetCount(int("count")?, opt_bool(v, "add", false)?),
             "set_item" => Kind::SetItem(full_id(string(v, "item")?)),
             "enchant_with_levels" => {
@@ -383,7 +375,9 @@ impl Function {
                 ctx.leave();
                 out
             }
-            Kind::Sequence(list) => list.iter().fold(stack, |s, f| f.apply(s, ctx)),
+            Kind::Sequence(list) => {
+                list.resolve(ctx.registries).unwrap_or_default().iter().fold(stack, |s, f| f.apply(s, ctx))
+            }
             Kind::Filtered(filter, pass, fail) => {
                 let next = if filter.test(stack.as_ref()) { pass } else { fail };
                 match next {

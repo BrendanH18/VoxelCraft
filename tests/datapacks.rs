@@ -566,6 +566,133 @@ fn loot_uses_the_candidates_own_predicate_and_potion_tags() {
 }
 
 #[test]
+fn reload_checks_nested_providers_and_slot_sources_before_replacing_working_data() {
+    let _held = lock();
+    let world = world_dir("datapacks", "provider-validation");
+    let mut game = Game::new(Some(common::install(&world)));
+    let by_target = r#"{"type":"score","target":"target_entity","score":"points"}"#;
+    let needs_block = r#"{"type":"slot_range","source":"block_entity","slots":"container.0"}"#;
+    pack(
+        &world,
+        "p",
+        &[("data/demo/context_int_provider/n.json", by_target), ("data/demo/slot_source/tool.json", needs_block)],
+    );
+    assert_eq!(game.ok("reload"), "Reloading!");
+    let generation = datapack::generation();
+    const T: &str = "data/demo/loot_table/t.json";
+    let bad: &[&[(&str, &str)]] = &[
+        &[(T, r#"{"type":"chest","pools":[{"rolls":"demo:n","entries":[]}]}"#)],
+        &[(T, r#"{"type":"chest","pools":[{"rolls":1,"entries":[{"type":"slots","slot_source":"demo:tool"}]}]}"#)],
+        &[(
+            T,
+            r#"{"pools":[{"rolls":1,"bonus_rolls":{"type":"storage","storage":"demo:s","path":"n","fallback":"demo:missing"},"entries":[]}]}"#,
+        )],
+        &[(
+            T,
+            r#"{"type":"chest","pools":[{"rolls":1,"condition":{"type":"match_tool"},"modifier":{"type":"set_count","count":"demo:missing"},"entries":[]}]}"#,
+        )],
+        &[(T, r#"{"pools":[{"rolls":1,"entries":[{"type":"loot_table","value":"demo:missing"}]}]}"#)],
+        &[
+            ("data/demo/context_int_provider/cycle.json", r#"{"type":"from_float","input":"demo:other"}"#),
+            ("data/demo/context_float_provider/other.json", r#"{"type":"from_int","input":"demo:cycle"}"#),
+        ],
+        &[
+            ("data/demo/context_float_provider/cycle.json", r##"{"type":"max","inputs":"#demo:loop"}"##),
+            ("data/demo/tags/context_float_provider/loop.json", r#"{"values":["demo:cycle"]}"#),
+        ],
+        &[
+            ("data/demo/slot_source/cycle.json", r##"{"type":"group","terms":"#demo:loop"}"##),
+            ("data/demo/tags/slot_source/loop.json", r#"{"values":["demo:cycle"]}"#),
+        ],
+        &[("data/demo/item_modifier/bad.json", r#"{"type":"limit_count","limit":{"max":"demo:missing"}}"#)],
+        &[("data/demo/predicate/check.json", r#"{"type":"int_value_check","value":2,"range":{"min":"demo:missing"}}"#)],
+    ];
+    for &files in bad {
+        pack(&world, "broken", files);
+        assert_eq!(game.err("reload"), RELOAD_FAILED, "{files:?}");
+        assert_eq!(datapack::generation(), generation);
+        assert_eq!(game.selected(), ["vanilla", "file/p"]);
+    }
+    // A matching block context supplies BLOCK_ENTITY. A condition that
+    // can never pass in a chest context guards an otherwise invalid score.
+    pack(
+        &world,
+        "broken",
+        &[
+            (T, r#"{"type":"block","pools":[{"rolls":1,"entries":[{"type":"slots","slot_source":"demo:tool"}]}]}"#),
+            (
+                "data/demo/loot_table/guard.json",
+                r#"{"type":"chest","pools":[{"rolls":"demo:n","condition":{"type":"match_tool"},"entries":[]}]}"#,
+            ),
+        ],
+    );
+    assert_eq!(game.ok("reload"), "Reloading!");
+    assert_ne!(datapack::generation(), generation);
+    let _ = std::fs::remove_dir_all(world);
+}
+
+#[test]
+fn table_tags_expand_as_weighted_choices_and_slot_groups_copy_without_draining() {
+    use voxelcraft::loot_data::{Ctx, NoEnv};
+    let _held = lock();
+    let world = world_dir("datapacks", "sets");
+    let mut game = Game::new(Some(common::install(&world)));
+    pack(
+        &world,
+        "p",
+        &[
+            ("data/demo/loot_table/a.json", r#"{"pools":[{"rolls":1,"entries":[{"type":"item","name":"diamond"}]}]}"#),
+            ("data/demo/loot_table/b.json", r#"{"pools":[{"rolls":1,"entries":[{"type":"item","name":"apple"}]}]}"#),
+            ("data/demo/tags/loot_table/either.json", r#"{"values":["demo:a","demo:b"]}"#),
+            (
+                "data/demo/loot_table/both.json",
+                r##"{"pools":[{"rolls":1,"entries":[{"type":"loot_table","value":"#demo:either"}]}]}"##,
+            ),
+            (
+                "data/demo/loot_table/one.json",
+                r##"{"pools":[{"rolls":1,"entries":[{"type":"loot_table","value":"#demo:either","expand":true}]}]}"##,
+            ),
+            ("data/demo/slot_source/first.json", r#"{"type":"slot_range","slots":"container.0"}"#),
+            ("data/demo/slot_source/second.json", r#"{"type":"slot_range","slots":"container.1"}"#),
+            ("data/demo/tags/slot_source/two.json", r#"{"values":["demo:first","demo:second"]}"#),
+            ("data/demo/slot_source/group.json", r##"{"type":"group","terms":"#demo:two"}"##),
+            ("data/demo/item_modifier/set.json", r#"{"type":"set_count","count":3}"#),
+            ("data/demo/item_modifier/add.json", r#"{"type":"set_count","add":true,"count":2}"#),
+            ("data/demo/tags/item_modifier/ordered.json", r#"{"values":["demo:set","demo:add"]}"#),
+            (
+                "data/demo/loot_table/copies.json",
+                r##"{"pools":[{"rolls":1,"entries":[{"type":"slots","slot_source":"demo:group","modifier":{"type":"sequence","functions":"#demo:ordered"}}]}]}"##,
+            ),
+            (
+                "data/demo/loot_table/limit.json",
+                r#"{"pools":[{"rolls":1,"entries":[{"type":"slots","slot_source":{"type":"limit_slots","limit":1,"slot_source":"demo:group"}}]}]}"#,
+            ),
+        ],
+    );
+    let reply = game.run(PermissionLevel::Owners, "reload");
+    assert!(reply.errors.is_empty(), "{reply:?}");
+    let r = game.packs.as_mut().unwrap().commit_reload().unwrap().loot;
+    let mut rng = LootRandom::new(4);
+    let slots = [None, Some(Stack::new(item("apple"), 2))];
+    let mut ctx = Ctx::new(&NoEnv, &mut rng);
+    ctx.registries = Some(&r);
+    ctx.container = Some(&slots);
+    let both = r.loot_tables["demo:both"].roll(&mut ctx);
+    assert_eq!(both, [Stack::new(item("diamond"), 1), Stack::new(item("apple"), 1)]);
+    let mut seen = [false; 2];
+    for _ in 0..32 {
+        let one = r.loot_tables["demo:one"].roll(&mut ctx);
+        assert_eq!(one.len(), 1);
+        seen[both.iter().position(|s| s == &one[0]).unwrap()] = true;
+    }
+    assert_eq!(seen, [true; 2]);
+    assert_eq!(r.loot_tables["demo:copies"].roll(&mut ctx), [Stack::new(item("apple"), 5)]);
+    assert!(r.loot_tables["demo:limit"].roll(&mut ctx).is_empty());
+    assert_eq!(slots[1], Some(Stack::new(item("apple"), 2)));
+    let _ = std::fs::remove_dir_all(world);
+}
+
+#[test]
 fn an_unsupported_trim_recipe_does_not_block_unrelated_valid_data() {
     let _held = lock();
     let world = world_dir("datapacks", "trim-reload");

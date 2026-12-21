@@ -247,6 +247,14 @@ impl Env for LevelEnv<'_, '_> {
         self.server.storage.as_ref().map(|s| s.get(storage))
     }
 
+    fn entity_slot(&self, e: &EntityView, i: i32) -> Option<Option<crate::inventory::Stack>> {
+        self.server.slot_get(super::items::Owner::Entity(self.target(e)?), i)
+    }
+
+    fn block_slot(&self, p: IVec3, i: i32) -> Option<Option<crate::inventory::Stack>> {
+        loot_data::slot::block_slot(self.world()?, p, i)
+    }
+
     fn entity_nbt(&self, e: &EntityView) -> Option<crate::nbt::Compound> {
         Some(self.server.entity_data(self.target(e)?))
     }

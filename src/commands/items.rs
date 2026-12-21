@@ -13,7 +13,7 @@ use crate::entity::equipment::Slot;
 use crate::entity::targets::Key;
 use crate::inventory::Stack;
 use crate::loot_data::slot::{
-    self, ItemProvider, Selector as SlotSelector, SlotAccess, SlotHolder, SlotRef, SlotSource, Slots,
+    self, ItemProvider, Selector as SlotSelector, SlotAccess, SlotHolder, SlotRef, SlotSource, Slots, equipment_slot,
 };
 use crate::loot_data::{Function, ResourceOrId, Who};
 
@@ -160,21 +160,6 @@ pub(super) enum Owner {
     Entity(Target),
 }
 
-/// `getEquipmentSlot`: Java's equipment slot numbers.
-fn equipment_slot(i: i32) -> Option<Slot> {
-    Some(match i {
-        98 => Slot::MainHand,
-        99 => Slot::OffHand,
-        100 => Slot::Feet,
-        101 => Slot::Legs,
-        102 => Slot::Chest,
-        103 => Slot::Head,
-        105 => Slot::Body,
-        106 => Slot::Saddle,
-        _ => return None,
-    })
-}
-
 /// `createEquipmentSlotAccess`: every slot but the head and hands takes
 /// only what is worn there (`getEquipmentSlotForItem`).
 fn fits(slot: Slot, stack: Option<&Stack>) -> bool {
@@ -310,15 +295,19 @@ impl<'a> Server<'a> {
 
     /// The slot source a `SlotArg` names.
     fn slot_source(&self, arg: &SlotArg) -> Result<SlotSource, String> {
-        match &arg.source {
-            ArgOf::Inline(s) => Ok(s.clone()),
-            ArgOf::Id(id) => self
-                .loot
-                .registries
-                .and_then(|r| r.slot_sources.get(id))
-                .cloned()
-                .ok_or_else(|| format!("Can't find element '{id}' in registry 'minecraft:slot_source'")),
-        }
+        use crate::loot_data::validate::{ParamSet, command_entry};
+        let registries = self.loot.registries;
+        let (name, source) = match &arg.source {
+            ArgOf::Inline(s) => (None, s),
+            ArgOf::Id(id) => (
+                Some(id.as_str()),
+                registries
+                    .and_then(|r| r.slot_sources.get(id))
+                    .ok_or_else(|| format!("Can't find element '{id}' in registry 'minecraft:slot_source'"))?,
+            ),
+        };
+        command_entry("slot_source", ParamSet::COMMAND_SLOT_SOURCE, registries, name, |v, path| v.slots(path, source))?;
+        Ok(source.clone())
     }
 
     /// The item modifier a `ResourceOrIdArgument` names.

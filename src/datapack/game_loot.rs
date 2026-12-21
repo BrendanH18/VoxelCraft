@@ -240,6 +240,10 @@ pub fn block_view(b: crate::world::block::Block) -> BlockView {
 pub struct WorldEnv<'w>(pub &'w World);
 
 impl Env for WorldEnv<'_> {
+    fn block_slot(&self, p: IVec3, i: i32) -> Option<Option<Stack>> {
+        loot_data::slot::block_slot(self.0, p, i)
+    }
+
     fn block(&self, p: IVec3) -> Option<BlockView> {
         self.0.get_block(p).map(block_view)
     }

@@ -10,6 +10,7 @@ use super::reader::{Parse, Position, Reader};
 use super::selector::{ENTITY, Selector};
 use super::{Server, Source};
 use crate::loot_data::number::{Float, Int};
+use crate::loot_data::validate::{ParamSet, command_entry};
 use crate::nbt::java_float;
 
 /// `LootContextSources`' three contexts.
@@ -73,16 +74,24 @@ impl Server<'_> {
             _ => None,
         };
         let registries = self.loot.registries;
+        let set = match cmd.context {
+            Context::Default => ParamSet::COMMAND_COMPUTE_DEFAULT,
+            Context::Block(_) => ParamSet::COMMAND_COMPUTE_POSITION,
+            Context::Entity(_) => ParamSet::COMMAND_COMPUTE_ENTITY,
+        };
         // `Holder.unwrapKey`: an id names the provider in the messages.
         let (named, outcome) = match &cmd.provider {
             Provider::Int(arg) => {
                 let (name, provider) = match arg {
                     ArgOf::Id(id) => {
-                        let found = registries.and_then(|r| r.int_providers.get(id)).cloned();
+                        let found = Int::lookup(registries, id);
                         (Some(id.clone()), found.ok_or_else(|| unknown(id, "context_int_provider"))?)
                     }
-                    ArgOf::Inline(p) => (None, p.clone()),
+                    ArgOf::Inline(p) => (None, p),
                 };
+                command_entry("context_int_provider", set, registries, name.as_deref(), |v, path| {
+                    v.int(path, provider)
+                })?;
                 let result = self.with_compute_context(source, block, target, |ctx| provider.get_unsafe(ctx));
                 // `ArithmeticException.getMessage`: every failure reads as
                 // `Math.*Exact`'s (a division by zero says `/ by zero` in Java).
@@ -91,11 +100,14 @@ impl Server<'_> {
             Provider::Float(arg, scale) => {
                 let (name, provider) = match arg {
                     ArgOf::Id(id) => {
-                        let found = registries.and_then(|r| r.float_providers.get(id)).cloned();
+                        let found = Float::lookup(registries, id);
                         (Some(id.clone()), found.ok_or_else(|| unknown(id, "context_float_provider"))?)
                     }
-                    ArgOf::Inline(p) => (None, p.clone()),
+                    ArgOf::Inline(p) => (None, p),
                 };
+                command_entry("context_float_provider", set, registries, name.as_deref(), |v, path| {
+                    v.float(path, provider)
+                })?;
                 let original = self.with_compute_context(source, block, target, |ctx| provider.get_unsafe(ctx));
                 let outcome = if original.is_finite() {
                     Ok(Value::Float(original, (original * scale).floor() as i32))

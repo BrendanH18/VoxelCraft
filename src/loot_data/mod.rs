@@ -18,6 +18,7 @@ pub mod condition;
 pub mod function;
 pub mod number;
 pub mod predicate;
+mod sets;
 pub mod slot;
 pub mod table;
 pub mod validate;
@@ -33,6 +34,7 @@ pub use crate::world::loot::Random;
 
 pub use condition::Condition;
 pub use function::Function;
+pub use sets::HolderSet;
 
 /// A namespaced id: `minecraft:` when none is given.
 pub fn full_id(id: &str) -> String {
@@ -298,6 +300,12 @@ pub trait Env {
     fn storage(&self, _storage: &str) -> Option<crate::nbt::Compound> {
         None
     }
+    fn entity_slot(&self, entity: &EntityView, i: i32) -> Option<Option<Stack>> {
+        Some(entity.equipment[slot::equipment_slot(i)? as usize])
+    }
+    fn block_slot(&self, _p: IVec3, _i: i32) -> Option<Option<Stack>> {
+        None
+    }
     fn entity_nbt(&self, _entity: &EntityView) -> Option<crate::nbt::Compound> {
         None
     }
@@ -345,6 +353,8 @@ pub struct Ctx<'a> {
     pub tool: Option<Option<Stack>>,
     pub block_state: Option<BlockView>,
     pub block_entity: Option<IVec3>,
+    /// The optional CONTAINER parameter is independent of BLOCK_ENTITY.
+    pub container: Option<&'a [Option<Stack>]>,
     /// v1.8 Track 1: the block entity's components
     /// (`BlockEntity.collectComponents`) as the item the game itself drops
     /// for it carries them, for `copy_components`.
@@ -374,6 +384,7 @@ impl<'a> Ctx<'a> {
             tool: None,
             block_state: None,
             block_entity: None,
+            container: None,
             block_entity_item: None,
             explosion_radius: None,
             damage: None,
@@ -427,7 +438,7 @@ pub struct Registries {
     pub predicates: BTreeMap<String, Condition>,
     /// Composite conditions and random potion functions resolve these in
     /// their own snapshot, including during reload validation.
-    predicate_tags: BTreeMap<String, Vec<Condition>>,
+    sets: sets::Sets,
     potion_tags: BTreeMap<String, Vec<crate::potion::Potion>>,
     pub item_modifiers: BTreeMap<String, Function>,
     pub loot_tables: BTreeMap<String, Arc<table::Table>>,
@@ -525,12 +536,7 @@ impl Registries {
             &packs.files("slot_source"),
         );
         out.add_providers(&packs.files("context_float_provider"), &packs.files("context_int_provider"));
-        out.predicate_tags = resolve_tags(&packs.tags("tags/predicate"), |id| {
-            out.predicates.contains_key(id) || builtin::predicate(id).is_some()
-        })
-        .into_iter()
-        .map(|(tag, ids)| (tag, ids.into_iter().map(Condition::Reference).collect()))
-        .collect();
+        out.sets = sets::Sets::load(packs, &out);
         out.potion_tags = resolve_tags(&packs.tags("tags/potion"), |id| Potion::from_id(id).is_some())
             .into_iter()
             .map(|(tag, ids)| (tag, ids.iter().filter_map(|id| Potion::from_id(id)).collect()))
