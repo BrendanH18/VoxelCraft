@@ -62,10 +62,10 @@ struct Globals {
     // fade, and 1 with the eye in water.
     cascades: array<vec4<f32>, 4>,
     // xyz: the eye's position wrapped to the hue volume, in blocks, so its
-    // fraction is the place in its block. w: a held light's level and colour
-    // packed in one number, 0 for none (hue.wgsl).
+    // fraction is the place in its block. w: unused (round 1's held light,
+    // now a dynamic light).
     hue: vec4<f32>,
-    // x: exposure, yzw: from the eye to the held light.
+    // x: exposure, yzw: unused.
     grade: vec4<f32>,
     // Round 2 (docs/graphics.md), zero exactly when the fields above are.
     // x: screen reflections, y: volumetric clouds, z: volumetric fog, w:
@@ -89,7 +89,8 @@ struct Globals {
     // Each track's own inputs, two from its EXTRA_ index below.
     extra: array<vec4<f32>, 16>,
     // Dynamic lights, two each: xyz camera-relative position, w radius in
-    // blocks; rgb linear colour, w intensity. Zero for none.
+    // blocks; rgb linear colour, its luma the strength, w the level at the
+    // source, 0 to 0.95 (lights.wgsl). Zero for none, after the rest.
     lights: array<vec4<f32>, 16>,
     damage_min_count: vec4<i32>,
     damage_max: vec4<i32>,
@@ -104,6 +105,9 @@ const EXTRA_REFLECTIONS: u32 = 2u;
 const EXTRA_WATER: u32 = 4u;
 const EXTRA_SKY: u32 = 6u;
 const EXTRA_CAMERA: u32 = 8u;
+// Volumetric fog's (render/lights.rs): swamp share, cave dust, the eye's
+// sky light, the share of the fog shown; the eye's x and z wrapped to
+// MIST_WRAP, its y, the dawn mist.
 const EXTRA_LIGHT: u32 = 10u;
 const EXTRA_SURFACES: u32 = 12u;
 const EXTRA_SHADOWS: u32 = 14u;

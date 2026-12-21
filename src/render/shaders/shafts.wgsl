@@ -61,10 +61,12 @@ fn fs_march(in: Full) -> @location(0) vec4<f32> {
     let phase = forward(dot(dir, caster));
     // Light beside shade shows best: dust in a beam, mist under branches.
     // Open air only gathers a little glow round the sun, less at noon, and
-    // more in rain's haze and low ground.
+    // more in rain's haze and low ground. Volumetric fog (mist.wgsl) has
+    // the rain's, when it is on.
     let low = 1.0 - smoothstep(0.15, 0.75, caster.y);
     let beam = 0.013 * (0.5 + 0.4 * min(phase, 5.0)) * (0.9 + 0.4 * low);
-    let haze = 0.00013 * phase * (0.2 + low) * (1.0 + 3.0 * g.params.w);
+    let rain = select(g.params.w, 0.0, g.levels.z > 0.0);
+    let haze = 0.00013 * phase * (0.2 + low) * (1.0 + 3.0 * rain);
 
     let jitter = order(cell);
     var light = 0.0;

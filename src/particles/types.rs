@@ -360,6 +360,12 @@ impl System {
         self.fireworks.clear();
     }
 
+    /// The explosion emitters still spawning and their ages in ticks (0 to
+    /// 7), for Enhanced graphics' explosion flashes.
+    pub fn explosions(&self) -> impl Iterator<Item = (DVec3, u8)> + '_ {
+        self.explosions.iter().map(|e| (e.pos, e.age))
+    }
+
     /// Java's ordinary particle filter: All, 2/3 Decreased, zero Minimal.
     /// Important particles get a 1/10 rescue on Minimal, then the 2/3 filter.
     pub fn accept(&mut self, setting: Setting, forced: bool, important: bool) -> bool {

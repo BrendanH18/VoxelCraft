@@ -428,7 +428,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
     let sunny = c * (1.0 - in.light.w);
     if g.switches.x > 0.5 && g.shadows.w != PASS_PORTRAIT {
-        c += base * dynamic_light(in.rel, normal) * (1.0 - in.light.w);
+        c += base * dynamic_light(in.rel, normal, in.light.x, in.torch) * (1.0 - in.light.w);
     }
     if g.detail.y > 0.5 && g.shadows.w != PASS_PORTRAIT && in.light.w < 0.5
         && ((in.material < 7u && in.material != 4u) || in.material == 11u) {

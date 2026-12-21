@@ -77,7 +77,11 @@ fn detailed_fog(color: vec3<f32>, d: vec3<f32>, rel: vec3<f32>) -> vec3<f32> {
     var fog = max(environmental, edge);
     if g.environment.x < 0.5 {
         let reach = d.x / 400.0;
-        fog = 1.0 - (1.0 - fog) * exp(-reach * sqrt(reach) - dawn_mist(d.x, rel.y));
+        // Volumetric fog (mist.wgsl) holds the dawn mist near the eye.
+        let held = select(0.0, min(d.x, min(select(48.0, 96.0, g.levels.z > 1.5), min(g.fog.y, g.fog.w))),
+            g.levels.z > 0.0 && g.shadows.w == 0.0);
+        let mist = dawn_mist(d.x, rel.y) - g.extra[EXTRA_LIGHT].w * dawn_mist(held, rel.y * held / max(d.x, 1e-3));
+        fog = 1.0 - (1.0 - fog) * exp(-reach * sqrt(reach) - mist);
     }
     if fog <= 0.0 { return color; }
     // With Improved Fog off the edge fades to the horizon, not the sky.

@@ -60,9 +60,8 @@ mod gpu_timer;
 pub mod hand;
 pub mod horizon;
 mod hue;
-pub use hue::HeldLight;
 mod item_sprites;
-mod lights;
+pub(crate) mod lights;
 pub mod look;
 mod meshes;
 mod outline;
@@ -347,8 +346,6 @@ pub struct FrameParams {
     pub render_scale: f32,
     /// Round 2's per-track inputs, which the app fills in `app/look.rs`.
     pub look: look::Look,
-    /// A lit item in this view's player's hand.
-    pub held_light: Option<HeldLight>,
     pub medium: voxelcraft::atmosphere::Medium,
     pub entity_shadows: bool,
     /// Seconds since start (animations).
@@ -656,6 +653,8 @@ pub struct Renderer {
     post: Option<post::Post>,
     /// The colour of block light round each view.
     hue: hue::Hue,
+    /// Round 2's dynamic lights, faded per view.
+    lights: lights::Lights,
     // Each split-screen view keeps its own terrain order and GPU copy.
     blends: Vec<blend::Order>,
     ui_pipeline: wgpu::RenderPipeline,
@@ -816,8 +815,20 @@ const CHUNK_WGSL: &str = view_shader!(
     "tint_map"
 );
 const OVERLAY_WGSL: &str = view_shader!("overlay", "icons");
-const PARTICLES_WGSL: &str =
-    view_shader!("particles", "sky_common", "icons", "color", "lightmap", "fog", "lights", "materials");
+const PARTICLES_WGSL: &str = view_shader!(
+    "particles",
+    "sky_common",
+    "passes",
+    "sun",
+    "icons",
+    "color",
+    "lightmap",
+    "fog",
+    "scene",
+    "hue",
+    "lights",
+    "materials"
+);
 const ENTITY_WGSL: &str = view_shader!(
     "entity",
     "sky_common",
@@ -1193,7 +1204,7 @@ impl Renderer {
             sun = sun::Sun::new(&device, &chunk_layout, &chunk_shader, chunk_buffers[0].as_ref().unwrap());
             water = water::Water::new(&device, &chunk_layout, &chunk_shader, &chunk_buffers);
             particles =
-                particles::ParticlePass::new(&device, &queue, globals_layout, &blocks_layout, world_format, paged_blocks);
+                particles::ParticlePass::new(&device, &queue, globals_layout, &blocks_layout, world_format, paged_blocks, inputs);
             entities =
                 entity::EntityPass::new(&device, &queue, globals_layout, &blocks_layout, world_format, paged_blocks, inputs);
             outline = outline::Outline::new(&device, world_format);
@@ -1263,6 +1274,7 @@ impl Renderer {
             world,
             post: None,
             hue: Default::default(),
+            lights: Default::default(),
             blends: Default::default(),
             ui_pipeline,
             ui_format,
@@ -2190,6 +2202,7 @@ impl Renderer {
             self.temporal_inputs(frame.views, p, &camera, vp, &mut globals);
         }
         self.prepare_hue(frame.views, p, &mut globals, world);
+        self.prepare_lights(frame.views, p, &mut globals);
         let lines = self.selection_lines(p);
         // v1.5 Track 6 (DEF-04): this view's player's skin on the arms.
         if let Some(hand) = &p.hand {
@@ -2486,8 +2499,9 @@ mod tests {
     #[test]
     fn unshadowed_variants_do_not_require_comparison_samplers() {
         let every = [(false, false), (false, true), (true, false), (true, true)];
-        for (source, (shadows, effects)) in
-            [CHUNK_WGSL, ENTITY_WGSL, MODEL_WGSL].into_iter().flat_map(|s| every.map(|inputs| (s, inputs)))
+        for (source, (shadows, effects)) in [CHUNK_WGSL, ENTITY_WGSL, MODEL_WGSL, PARTICLES_WGSL]
+            .into_iter()
+            .flat_map(|s| every.map(|inputs| (s, inputs)))
         {
             for paged in [None, Some(707), Some(2048)] {
                 let inputs = Inputs { shadows, effects };

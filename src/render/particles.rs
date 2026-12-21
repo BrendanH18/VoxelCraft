@@ -27,7 +27,7 @@ struct Instance {
     /// sky, block, texture array layer, block/sprite flag
     light: [f32; 4],
     /// R16b: the quad's roll in radians (falling leaves spin), 1 for a
-    /// raindrop's splash, then unused.
+    /// raindrop's splash, Particle Detail's glow ([`glow`]), then unused.
     roll: [f32; 4],
 }
 
@@ -64,6 +64,7 @@ impl ParticlePass {
         blocks: &wgpu::BindGroupLayout,
         format: wgpu::TextureFormat,
         paged_blocks: Option<u32>,
+        inputs: super::Inputs,
     ) -> Self {
         let sprite_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("particle sprites layout"),
@@ -131,7 +132,7 @@ impl ParticlePass {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("particle shader"),
-            source: super::block_shader(super::PARTICLES_WGSL, paged_blocks),
+            source: super::lit_shader(super::PARTICLES_WGSL, paged_blocks, inputs),
         });
         let pipeline = move |device: &wgpu::Device, format, soft: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -323,12 +324,32 @@ impl Renderer {
                     layer,
                     terrain + if p.emissive { 2.0 } else { 0.0 },
                 ],
-                roll: [p.roll_o + (p.roll - p.roll_o) * alpha as f32, f32::from(p.style == Kind::Rain), 0.0, 0.0],
+                roll: [p.roll_o + (p.roll - p.roll_o) * alpha as f32, f32::from(p.style == Kind::Rain), glow(p), 0.0],
             });
         }
         pass.count = pass.staging.len() as u32;
         pass.revision += u64::from(had_soft || !pass.soft.is_empty());
         debug_assert!(pass.staging.len() + pass.soft.len() <= CAPACITY);
+    }
+}
+
+/// Particle Detail (round 2, T6): how far past display white a glowing
+/// particle is drawn, as a share of its light, so Bloom catches flames,
+/// sparks and the like. The shader uses it only with the setting on, in
+/// sixteenths up to 4.
+fn glow(p: &crate::particles::Particle) -> f32 {
+    if !matches!(p.texture, Texture::Sprite(_) | Texture::Frame(_)) {
+        return 0.0;
+    }
+    match p.style {
+        Kind::Lava | Kind::FireworkSpark => 1.5,
+        Kind::Flame | Kind::SoulFlame => 1.0,
+        Kind::EndRod => 0.9,
+        Kind::Soul | Kind::FireworkFlash => 0.75,
+        Kind::Portal | Kind::Glyph | Kind::Nautilus | Kind::GlowSquidInk => 0.6,
+        Kind::DragonBreath => 0.5,
+        _ if p.emissive => 0.5,
+        _ => 0.0,
     }
 }
 
@@ -616,6 +637,37 @@ fn sprites() -> Vec<u8> {
         }
     }
     data
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// particles.wgsl's `glow_of` and `is_rain` take the glow and the rain
+    /// flag back out of the one flat number the vertex shader passes on.
+    #[test]
+    fn the_glow_and_the_rain_flag_share_one_number() {
+        let pass = |roll_y: f32, glow: f32| roll_y + 2.0 * (glow.clamp(0.0, 4.0) * 16.0).round();
+        let glow_of = |v: f32| (v * 0.5).floor() / 16.0;
+        let is_rain = |v: f32| v - 2.0 * (v * 0.5).floor() > 0.5;
+        for glow in [0.0, 0.5, 0.6, 0.75, 0.9, 1.0, 1.5, 4.0] {
+            for rain in [0.0, 1.0] {
+                let v = pass(rain, glow);
+                assert!((glow_of(v) - glow).abs() <= 1.0 / 32.0, "{glow}");
+                assert_eq!(is_rain(v), rain > 0.5);
+            }
+        }
+        let mut flame = crate::particles::Particle::new(DVec3::ZERO, Texture::Sprite(Kind::Flame.sprite()));
+        flame.style = Kind::Flame;
+        assert_eq!(glow(&flame), 1.0);
+        let mut smoke = flame;
+        smoke.style = Kind::Smoke;
+        smoke.emissive = false;
+        assert_eq!(glow(&smoke), 0.0);
+        let source = include_str!("shaders/particles.wgsl");
+        assert!(source.contains("out.rain = roll.y + 2. * round(clamp(roll.z, 0., 4.) * 16.);"));
+        assert!(source.contains("return floor(in.rain * 0.5) / 16.;"));
+    }
 }
 
 #[cfg(test)]

@@ -172,7 +172,8 @@ fn shade_fragment(in: VsOut) -> Shaded {
     }
     let sunny = select(c, vec3<f32>(0.0), in.hand != 0u);
     if g.switches.x > 0.5 && g.shadows.w != PASS_PORTRAIT {
-        c += tex.rgb * in.tint * dynamic_light(select(in.rel, vec3<f32>(0.0), in.hand != 0u), normal);
+        c += tex.rgb * in.tint
+            * dynamic_light(select(in.rel, vec3<f32>(0.0), in.hand != 0u), normal, in.light.x, in.light.z);
     }
     if g.detail.y > 0.5 && g.shadows.w != PASS_PORTRAIT && in.hand == 0u {
         // Surface Detail: rain and highlights by the block's family (a

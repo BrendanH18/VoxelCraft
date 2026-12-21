@@ -47,7 +47,7 @@ fn any_effect() -> bool {
 
     on = on || any(g.camera.xzw > vec3<f32>(0.0)) || g.look.x > 0.0;
 
-    // T6: dynamic lights, particle detail (g.switches.xy), volumetric fog (g.levels.z).
+    on = on || g.switches.x > 0.5 || g.switches.y > 0.5 || g.levels.z > 0.0;
 
     // T7 adds nothing: its work is under surface detail (g.detail.y).
 
