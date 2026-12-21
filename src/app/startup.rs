@@ -1,6 +1,36 @@
 //! World startup and restoration; the application only coordinates screens.
 use super::*;
 
+#[derive(Debug)]
+pub(super) enum OpenFailure {
+    Access(String),
+    Level(String),
+    Packs { error: String, can_recover: bool },
+}
+
+impl OpenFailure {
+    pub(super) fn message(&self) -> &str {
+        match self {
+            Self::Access(e) | Self::Level(e) | Self::Packs { error: e, .. } => e,
+        }
+    }
+}
+
+impl App {
+    /// Keep one-shot options through a successful load for `Game::start`.
+    /// An unsuccessful attempt consumes them too, particularly `--new`:
+    /// the next world selected must open with its own settings and files.
+    pub(super) fn prepare_world(
+        &mut self,
+        world_dir: &str,
+        new: Option<&title::NewWorld>,
+        safe_mode: bool,
+        scripted: bool,
+    ) -> Result<(WorldData, Option<std::fs::File>), OpenFailure> {
+        WorldData::read(self, world_dir, new, safe_mode, scripted).inspect_err(|_| self.args.clear_one_shot())
+    }
+}
+
 /// Everything read from the level file and its pack selection before the
 /// game can start writing a world or replacing process-wide registries.
 pub(super) struct WorldData {
@@ -11,6 +41,50 @@ pub(super) struct WorldData {
 }
 
 impl WorldData {
+    fn read(
+        app: &App,
+        world_dir: &str,
+        new: Option<&title::NewWorld>,
+        safe_mode: bool,
+        scripted: bool,
+    ) -> Result<(Self, Option<std::fs::File>), OpenFailure> {
+        let path = app.saves_dir.join(world_dir);
+        if let Some(e) = linked_world(&path, world_dir) {
+            return Err(OpenFailure::Access(e));
+        }
+        let storage = Storage::new(path);
+        // One process per save. Scripted captures and benchmarks can share
+        // a read-only world with the game.
+        let lock = match storage.lock() {
+            Ok(file) => Some(file),
+            Err(_) if scripted => None,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                return Err(OpenFailure::Access(format!(
+                    "\"{world_dir}\" is open in another VoxelCraft window. Close it there, then try again."
+                )));
+            }
+            Err(e) => {
+                return Err(OpenFailure::Access(format!(
+                    "Can't open \"{world_dir}\": {e}. Check that the saves folder can be written, then try again."
+                )));
+            }
+        };
+        let replacing = new.is_some() || app.args.new_world || app.args.join.is_some();
+        let existing = read_level(&storage, replacing).map_err(OpenFailure::Level)?;
+        let can_recover = existing.is_some();
+        let data = if app.args.join.is_some() {
+            Self::guest()
+        } else if safe_mode {
+            if !can_recover {
+                return Err(OpenFailure::Access(format!("The save for {world_dir} is missing.")));
+            }
+            Self::safe_mode(&storage, existing)
+        } else {
+            Self::open(&storage, existing, new).map_err(|error| OpenFailure::Packs { error, can_recover })?
+        };
+        Ok((data, lock))
+    }
+
     /// A LAN guest starts with vanilla data. Its world is never read
     /// from local saves. A complete host install follows over the wire.
     pub(super) fn guest() -> Self {
@@ -24,7 +98,9 @@ impl WorldData {
 
     pub(super) fn safe_mode(storage: &Storage, existing: Option<LevelInfo>) -> Self {
         log::warn!("Safe Mode: loading only the vanilla data pack");
-        Self { existing, data_packs: voxelcraft::datapack::PackManager::safe_mode(storage.dir()), ..Self::guest() }
+        let data_packs = voxelcraft::datapack::PackManager::safe_mode(storage.dir());
+        let loot = Arc::new(voxelcraft::loot_data::Registries::from_packs(data_packs.packs()));
+        Self { existing, data_packs, loot, dialogs: voxelcraft::dialog::Registry::builtin() }
     }
 
     pub(super) fn open(

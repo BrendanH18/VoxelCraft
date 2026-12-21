@@ -707,7 +707,7 @@ impl HeadlessHost {
     /// the clicking guest and the loaded dimensions.
     fn run_sign_click(&mut self, name: &str, connection: &mut Connection) {
         use crate::commands::{LevelRef, Output, PlayerRef, Server};
-        self.prepare_command_packs();
+        let _packs = self.prepare_command_packs();
         let dimension = self.dimension_of(name);
         let Some(index) = self.players.keys().position(|n| n == name) else { return };
         let places = self.players.keys().map(|n| (self.dimension_of(n), !self.arriving.contains_key(n))).collect();
@@ -766,7 +766,7 @@ impl HeadlessHost {
             }
             return;
         }
-        self.prepare_command_packs();
+        let packs = self.prepare_command_packs();
         let Some((_, functions, registries)) = self.pack_data.as_mut() else { return };
         let players = self
             .players
@@ -793,7 +793,8 @@ impl HeadlessHost {
         // The harness plays no sounds and shows no chat: the outputs go.
     }
 
-    fn prepare_command_packs(&mut self) {
+    /// Keep the same generation alive for the command and its rewards.
+    fn prepare_command_packs(&mut self) -> Option<std::sync::Arc<active::Active>> {
         let (generation, packs) = active::versioned();
         if self.pack_data.as_ref().is_none_or(|(g, ..)| *g != generation) {
             let (functions, registries) = match &packs {
@@ -808,6 +809,7 @@ impl HeadlessHost {
             };
             self.pack_data = Some((generation, functions, registries));
         }
+        packs
     }
 
     /// v1.8 Track 7: the waypoint manager's tick, as the desktop host's:

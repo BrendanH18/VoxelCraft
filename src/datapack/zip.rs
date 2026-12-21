@@ -36,7 +36,7 @@ pub fn read(path: &Path, overlays: &[String]) -> Result<Entries, String> {
     let mut problems = Vec::new();
     let mut budget = MAX_PACK;
     for name in names {
-        match zip.read_with_limit(name, budget) {
+        match zip.read_data(name, budget) {
             Some(data) => {
                 budget -= data.len();
                 files.insert(name.to_owned(), data);
@@ -49,7 +49,7 @@ pub fn read(path: &Path, overlays: &[String]) -> Result<Entries, String> {
 
 /// The archive's `pack.mcmeta`, without reading the rest.
 pub fn mcmeta(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    Ok(Zip::open(path)?.read("pack.mcmeta"))
+    Ok(Zip::open(path)?.read_data("pack.mcmeta", MAX_PACK))
 }
 
 /// A stored (uncompressed) archive of `files`, for tests and fixtures.

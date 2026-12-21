@@ -30,10 +30,17 @@ fn open(dir: &Path, release: Release) -> Game {
     // and the desktop settings path keeps region storage writable.
     let args = crate::parse_args_from(["--screenshot".into(), "unused.png".into(), "--profile".into(), "Host".into()])
         .unwrap();
+    let storage = Storage::new(dir.join("world"));
+    let level = crate::app::read_level(&storage, false).unwrap();
+    let data = crate::app::startup::WorldData::open(&storage, level, None).unwrap();
+    Game::start(shell(dir), &args, dir, "world", None, data)
+}
+
+fn shell(dir: &Path) -> Shell {
     let path = dir.join("options.txt");
     let mut settings = settings::Settings::load(&path);
     let packs = resource_packs::Packs::load(None, &[], &mut settings);
-    let shell = Shell {
+    Shell {
         renderer: Gpu::none(),
         audio: crate::audio::Audio::silent(),
         settings,
@@ -43,11 +50,60 @@ fn open(dir: &Path, release: Release) -> Game {
         packs,
         gilrs: None,
         loading: None,
+    }
+}
+
+#[test]
+fn failed_new_attempt_preserves_the_next_selected_world_and_drops_its_packs_on_exit() {
+    use std::fs;
+    use voxelcraft::datapack::{active, repository::new_pack_mcmeta};
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("vc-open-after-error-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let release = releases::RELEASES.iter().find(|r| r.tag == "1.10").unwrap();
+    releases::copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/saves/1.10"), &dir);
+    let pack = |name: &str, json: &str| {
+        let root = dir.join(name).join("datapacks/open-test");
+        fs::create_dir_all(root.join("data/demo/advancement")).unwrap();
+        fs::write(root.join("pack.mcmeta"), new_pack_mcmeta("world open test")).unwrap();
+        fs::write(root.join("data/demo/advancement/test.json"), json).unwrap();
     };
-    let storage = Storage::new(dir.join("world"));
-    let level = crate::app::read_level(&storage, false).unwrap();
-    let data = crate::app::startup::WorldData::open(&storage, level, None).unwrap();
-    Game::start(shell, &args, dir, "world", None, data)
+    pack("broken", "{");
+    pack("world", r#"{"criteria":{"used":{"trigger":"minecraft:impossible"}}}"#);
+    let world = dir.join("world");
+    // The fixture already contains real Overworld and Nether records.
+    // Give the End a level file too so a stale --new would delete it.
+    let end = world.join("end");
+    fs::create_dir_all(&end).unwrap();
+    fs::copy(world.join("nether/level.txt"), end.join("level.txt")).unwrap();
+    let paths = ["level.txt", "nether/level.txt", "end/level.txt"];
+    let before = paths.map(|p| fs::read(world.join(p)).unwrap());
+    let args =
+        crate::parse_args_from(["--world", "broken", "--new", "--seed", "33", "--profile", "Host"].map(str::to_owned))
+            .unwrap();
+    let mut app = crate::app::App::new(args, dir.clone());
+    assert!(app.args.new_world);
+    assert!(matches!(
+        app.prepare_world("broken", None, false, false),
+        Err(crate::app::startup::OpenFailure::Packs { can_recover: false, .. })
+    ));
+    assert!(!app.args.new_world && app.args.seed.is_none());
+    assert!(Storage::new(dir.join("broken")).lock().is_ok());
+    let (data, lock) = app.prepare_world("world", None, false, false).unwrap();
+    // Skip capturing the cursor on a headless renderer.
+    app.args.screenshot = Some("unused.png".into());
+    let mut game = Game::start(shell(&dir), &app.args, &dir, "world", None, data);
+    game.session_lock = lock;
+    check_game(&mut game, *release, false);
+    assert_eq!(paths.map(|p| fs::read(world.join(p)).unwrap()), before);
+    let old = std::sync::Arc::downgrade(&active::active().unwrap());
+    let _shell = game.into_shell();
+    assert!(active::active().is_none());
+    assert!(old.upgrade().is_none(), "leaving the world released the last pack reader");
+    assert!(Storage::new(world).lock().is_ok());
+    fs::remove_dir_all(dir).unwrap();
 }
 
 fn check_progress(player: &PlayerSession, scores: bool, gained: u32) {

@@ -123,6 +123,17 @@ impl Zip {
     /// [`Zip::read`], but the entry may inflate to at most `limit` bytes
     /// (and never past [`MAX_ENTRY`]).
     pub fn read_with_limit(&self, name: &str, limit: usize) -> Option<Vec<u8>> {
+        self.read_entry(name, limit, false)
+    }
+
+    /// World data has to pass validation before a live install. Keep the
+    /// stricter checksum check here separate from resource pack loading,
+    /// where Java's ZipFile reads even a mismatching central-directory CRC.
+    pub(crate) fn read_data(&self, name: &str, limit: usize) -> Option<Vec<u8>> {
+        self.read_entry(name, limit, true)
+    }
+
+    fn read_entry(&self, name: &str, limit: usize, verify_crc: bool) -> Option<Vec<u8>> {
         let e = *self.entries.get(name)?;
         let limit = limit.min(MAX_ENTRY);
         // Deflate never makes data larger than about the input, and a stored
@@ -163,7 +174,7 @@ impl Zip {
                 }
                 m => return Err(format!("compression method {m} is not supported")),
             };
-            if crc32(&bytes) != e.crc {
+            if verify_crc && crc32(&bytes) != e.crc {
                 return Err("entry checksum mismatch".into());
             }
             Ok(bytes)
@@ -238,6 +249,13 @@ mod tests {
             assert_eq!(zip.read("pack.mcmeta").unwrap(), b"{}");
             assert_eq!(zip.read("assets/a/b.txt").unwrap(), big);
             assert!(zip.read("missing").is_none());
+            let mut stale = write(&[("pack.mcmeta", b"{}")], deflate);
+            let central = stale.windows(4).position(|w| w == [0x50, 0x4b, 0x01, 0x02]).unwrap();
+            stale[central + 16] ^= 1;
+            std::fs::write(&path, stale).unwrap();
+            let zip = Zip::open(&path).unwrap();
+            assert_eq!(zip.read("pack.mcmeta").unwrap(), b"{}");
+            assert!(zip.read_data("pack.mcmeta", MAX_ENTRY).is_none());
         }
         // A deflated entry that inflates to a size other than the one its
         // directory gives isn't read.

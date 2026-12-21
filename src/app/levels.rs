@@ -389,16 +389,15 @@ impl Game {
     /// entities.
     fn tick_unattended(&mut self) {
         let dt = crate::simulation::TICK_SECONDS;
-        if !self.tick_rate.runs_normally() {
-            // A guest keeps a player tick in every dimension during
-            // /tick freeze. Leave tickets, clocks, mobs and blocks alone.
-            if self.agents.players.values().any(|b| b.active) {
-                self.tick_level_players(dt);
-            }
-            self.refresh_trade_customers();
-            return;
+        let frozen = !self.tick_rate.runs_normally();
+        if frozen {
+            // New arrivals and forced chunks still need terrain. Do not
+            // age the level's timed tickets until simulation resumes.
+            self.tickets.set_forced(&self.world.forced);
+            self.world.set_tickets(&self.tickets);
+        } else {
+            self.update_level_tickets();
         }
-        self.update_level_tickets();
         // v1.10 Track 1: the LAN guests playing here (Java's level's own
         // players): their chunks load and tick round them, and they keep it
         // running (`emptyTime` stays 0 while it has players).
@@ -419,6 +418,13 @@ impl Game {
         if attended {
             // What the guests' mobs spawn by and their clients are sent.
             self.world.update_block_light();
+        }
+        if frozen {
+            if attended {
+                self.tick_level_players(dt);
+            }
+            self.refresh_trade_customers();
+            return;
         }
         // `hasActiveTickets`, then `emptyTime`.
         let running = self.empty_time.tick(self.tickets.keep_active() || attended);

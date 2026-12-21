@@ -577,6 +577,30 @@ pub struct App {
     pacing: pacing::Pacing,
 }
 
+/// Run tests which replace the process-wide pack registries in a fresh
+/// process, without racing ordinary tests that assume vanilla data.
+#[cfg(test)]
+fn isolated_pack_test() -> bool {
+    const CHILD: &str = "VC_TEST_PACK_CHILD";
+    let test = std::thread::current();
+    let name = test.name().unwrap();
+    if std::env::var(CHILD).as_deref() == Ok(name) {
+        return true;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env(CHILD, name)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}
+
 impl App {
     pub fn new(args: Args, saves_dir: std::path::PathBuf) -> Self {
         let save_on_exit = args.screenshot.is_none() && !args.bench_render && args.benchmark_scene.is_none();
@@ -598,95 +622,42 @@ impl App {
     }
 
     fn play_with_packs(&mut self, shell: Shell, world_dir: &str, new: Option<title::NewWorld>, safe_mode: bool) {
-        // One process per save; scripted runs (screenshots, benchmarks) never autosave and may share.
-        // Benchmarks never write; a screenshot run saves only if its window is explicitly closed.
         let scripted = self.args.screenshot.is_some() || self.args.bench_render || self.args.benchmark_scene.is_some();
-        if let Some(e) = linked_world(&self.saves_dir.join(world_dir), world_dir) {
-            log::error!("cannot open world '{world_dir}': {e}");
-            if scripted {
-                eprintln!("cannot open world '{world_dir}': {e}");
-                std::process::exit(1);
-            }
-            let mut title = title::Title::new(shell, &self.saves_dir);
-            title.show_select();
-            title.world_error("Couldn't open the world", e);
-            self.title = Some(title);
-            return;
-        }
-        let storage = Storage::new(self.saves_dir.join(world_dir));
-        let lock = storage.lock();
-        if let Err(e) = &lock
-            && !scripted
-        {
-            log::warn!("cannot open world '{world_dir}': {e}");
-            let mut title = title::Title::new(shell, &self.saves_dir);
-            title.show_select();
-            let what = if e.kind() == std::io::ErrorKind::WouldBlock {
-                format!("\"{world_dir}\" is open in another VoxelCraft window. Close it there, then try again.")
-            } else {
-                format!("Can't open \"{world_dir}\": {e}. Check that the saves folder can be written, then try again.")
-            };
-            title.world_error("Couldn't open the world", what);
-            self.title = Some(title);
-            return;
-        }
-        let replacing = new.is_some() || self.args.new_world || self.args.join.is_some();
-        let existing = match read_level(&storage, replacing) {
-            Ok(level) => level,
-            Err(e) => {
-                log::error!("cannot open world '{world_dir}': {e}");
+        let (data, lock) = match self.prepare_world(world_dir, new.as_ref(), safe_mode, scripted) {
+            Ok(loaded) => loaded,
+            Err(failure) => {
+                use startup::OpenFailure;
+                let message = failure.message();
+                log::error!("cannot open world '{world_dir}': {message}");
                 if scripted {
-                    // Screenshots and benchmarks have no one to read the title screen.
-                    eprintln!("cannot open world '{world_dir}': {e}");
+                    eprintln!("cannot open world '{world_dir}': {message}");
                     std::process::exit(1);
                 }
-                // Nothing is changed: Java's "Failed to load world" screen offers
-                // the restore from `level.txt_old` (v1.0 Track 1).
-                drop(lock);
                 let mut title = title::Title::new(shell, &self.saves_dir);
-                title.show_recover(world_dir);
-                self.title = Some(title);
-                return;
-            }
-        };
-        let data = if self.args.join.is_some() {
-            startup::WorldData::guest()
-        } else if safe_mode {
-            if existing.is_none() {
-                drop(lock);
-                let mut title = title::Title::new(shell, &self.saves_dir);
-                title.show_select();
-                title.world_error("Couldn't open the world", format!("The save for {world_dir} is missing."));
-                self.title = Some(title);
-                return;
-            }
-            startup::WorldData::safe_mode(&storage, existing)
-        } else {
-            let can_recover = existing.is_some();
-            match startup::WorldData::open(&storage, existing, new.as_ref()) {
-                Ok(data) => data,
-                Err(error) => {
-                    log::error!("cannot open world '{world_dir}': {error}");
-                    if scripted {
-                        eprintln!("cannot open world '{world_dir}': {error}");
-                        std::process::exit(1);
+                match failure {
+                    OpenFailure::Level(_) => title.show_recover(world_dir),
+                    OpenFailure::Access(e) => {
+                        title.show_select();
+                        title.world_error("Couldn't open the world", e);
                     }
-                    drop(lock);
-                    let mut title = title::Title::new(shell, &self.saves_dir);
-                    title.show_select();
-                    if can_recover {
-                        title.pack_error(world_dir, error);
-                    } else {
-                        title
-                            .world_error(&voxelcraft::resource_pack::strings::get("dataPack.validation.failed"), error);
+                    OpenFailure::Packs { error, can_recover } => {
+                        title.show_select();
+                        if can_recover {
+                            title.pack_error(world_dir, error);
+                        } else {
+                            title.world_error(
+                                &voxelcraft::resource_pack::strings::get("dataPack.validation.failed"),
+                                error,
+                            );
+                        }
                     }
-                    self.title = Some(title);
-                    return;
                 }
+                self.title = Some(title);
+                return;
             }
         };
         let mut game = Game::start(shell, &self.args, &self.saves_dir, world_dir, new, data);
-        game.session_lock = lock.ok();
+        game.session_lock = lock;
         game.apply_settings();
         self.args.clear_one_shot();
         self.title = None;
@@ -1386,6 +1357,12 @@ fn sky_state(t: f64) -> SkyState {
 impl Game {
     /// Ends the game, keeping what the title screen needs.
     fn into_shell(self) -> Shell {
+        let shell = self.release_world();
+        voxelcraft::datapack::active::reset();
+        shell
+    }
+
+    fn release_world(self) -> Shell {
         let Game {
             mut renderer,
             mut audio,
@@ -1398,7 +1375,9 @@ impl Game {
             loading,
             ..
         } = self;
-        renderer.clear_world();
+        if let Some(renderer) = renderer.get_mut() {
+            renderer.clear_world();
+        }
         audio.leave_world();
         Shell {
             renderer,

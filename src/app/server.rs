@@ -970,6 +970,18 @@ mod tests {
         assert_eq!(play_time(&game), before + 1);
         assert!(next.can_trade_with(&game.mobs.entities, here));
         assert!(next.can_trade_with(&game.levels[i].entities, there));
+        // A guest teleported beyond the loaded area must get new terrain
+        // while the rest of the level, including the clock, stays frozen.
+        let far = DVec3::new(8192.5, 64.0, 8192.5);
+        game.levels[i].players.get_mut("Alex").unwrap().agent.session.player.pos = far;
+        assert!(!game.levels[i].world.column_loaded(8192, 8192));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !game.levels[i].world.column_loaded(8192, 8192) {
+            assert!(Instant::now() < deadline, "the frozen Nether streams around Alex");
+            game.tick();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(clocks(&game), time);
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1111,23 +1123,9 @@ mod tests {
         use voxelcraft::agent::Agent;
         use voxelcraft::datapack::{generation, repository::new_pack_mcmeta};
 
-        const CHILD: &str = "VC_TEST_SERVER_RELOAD";
-        if std::env::var_os(CHILD).is_none() {
-            let test = std::thread::current();
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", test.name().unwrap(), "--nocapture"])
-                .env(CHILD, "1")
-                .output()
-                .unwrap();
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(
-                output.status.success() && stdout.contains("1 passed"),
-                "{stdout}\n{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+        if !crate::app::isolated_pack_test() {
             return;
         }
-
         let (mut game, dir) = open_test_server("pack-reload");
         let pack = game.data_packs.dir().unwrap().join("test");
         let tree = pack.join("data/demo/advancement");
@@ -1207,6 +1205,23 @@ mod tests {
         assert!(by_key("demo:progress").is_none());
         assert_eq!(safe.data_packs.config(), &voxelcraft::datapack::DataPackConfig::default());
         assert_eq!(safe.data_packs.dir().as_deref(), pack.parent());
+        {
+            use voxelcraft::inventory::Stack;
+            use voxelcraft::item::Item;
+            use voxelcraft::loot_data::{Ctx, Function, NoEnv};
+            use voxelcraft::potion::Potion;
+            use voxelcraft::world::loot::LootRandom;
+            let brew = Function::parse(&serde_json::json!({
+                "type":"set_random_potion", "options":"#minecraft:tradeable"
+            }))
+            .unwrap();
+            let mut rng = LootRandom::new(4);
+            let mut ctx = Ctx::new(&NoEnv, &mut rng);
+            ctx.registries = Some(&safe.loot_registries);
+            let water = Item::potion(Potion::WATER);
+            let brewed = brew.apply(Some(Stack::new(water, 1)), &mut ctx).unwrap();
+            assert_ne!(brewed.item, water, "Safe Mode includes built-in potion tags before /reload");
+        }
         assert!(safe.stop_server());
         drop(safe);
         assert_eq!(fs::read_to_string(tree.join("earlier.json")).unwrap(), "{");
