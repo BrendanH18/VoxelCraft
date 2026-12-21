@@ -24,5 +24,5 @@ fn vs_sky(@builtin(vertex_index) i: u32) -> SkyOut {
 @fragment
 fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     let far = g.inv_view_proj * vec4<f32>(in.ndc, 0.0001, 1.0);
-    return vec4<f32>(sky_background(normalize(far.xyz / far.w)), material_alpha(0.0, 1.0));
+    return vec4<f32>(sky_background(normalize(far.xyz / far.w)), material_alpha(0.0, 1.0, 0.0));
 }

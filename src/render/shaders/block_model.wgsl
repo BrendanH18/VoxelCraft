@@ -183,7 +183,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if s.alpha < 0.5 {
         discard;
     }
-    return vec4<f32>(s.color, material_alpha(0.0, 1.0));
+    return vec4<f32>(s.color, material_alpha(0.0, 1.0, 0.0));
 }
 
 // v1.0 gap track 6b: translucent items (stained glass), blended.

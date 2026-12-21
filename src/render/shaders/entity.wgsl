@@ -396,7 +396,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
     // Material 4 (slime shell) is drawn blended; everything else is opaque
     // (shadows, material 5, returned above).
-    var alpha = select(material_alpha(0.0, 1.0), 0.62, in.material == 4u);
+    var alpha = select(material_alpha(0.0, 1.0, 0.0), 0.62, in.material == 4u);
     if in.material == 8u {
         alpha = in.color.a;
     }

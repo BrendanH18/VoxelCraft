@@ -38,7 +38,7 @@ fn any_effect() -> bool {
     var on = any(g.stages > vec4<f32>(0.0)) || any(g.detail > vec4<f32>(0.0));
     // T1: temporal smoothing (g.levels.w) and motion blur (g.camera.y).
 
-    // T2: screen reflections (g.levels.x).
+    on = on || g.levels.x > 0.0;
 
     // T3: heat haze (g.look.y).
 

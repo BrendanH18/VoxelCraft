@@ -2640,8 +2640,9 @@ mod tests {
             assert!(source.contains("color = srgb_mix(color, g.fog_color.rgb, t * t * (3.0 - 2.0 * t));"));
         }
         assert!(
-            SKY_WGSL
-                .contains("return vec4<f32>(sky_background(normalize(far.xyz / far.w)), material_alpha(0.0, 1.0));")
+            SKY_WGSL.contains(
+                "return vec4<f32>(sky_background(normalize(far.xyz / far.w)), material_alpha(0.0, 1.0, 0.0));"
+            )
         );
         // Java's smoothstep(start, end, angle) with start above end, as the
         // shader writes it out.

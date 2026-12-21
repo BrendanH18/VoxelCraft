@@ -399,6 +399,8 @@ fn surface_detail(in: VsOut, albedo: vec3<f32>, uv: vec2<f32>, layer: u32, dx: v
     mirror = max(mirror, wet * body.z * (0.05 + 0.75 * pow(1.0 - facing_view, 3.0)));
     mirror = mix(mirror, 0.34 + 0.62 * pow(1.0 - facing_view, 3.0), puddle);
     let access = smoothstep(0.55, 1.0, sky) * clamp(in.shade, 0.0, 1.0);
+    // Screen reflections replace this sky with the world where they find it.
+    material_note(family, wet * body.z, puddle, select(0.0, mirror * access, mirror * access > 0.004 && g.environment.x < 0.5), n, normalize(eye_at() - in.rel), in.clip.xy);
     if mirror * access > 0.004 && g.environment.x < 0.5 {
         let away = reflect(-view, flat_n);
         // Below the horizon is ground, which is darker than the sky there.

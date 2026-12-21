@@ -25,7 +25,7 @@ voxelcraft --graphics enhanced --graphics-effects off,bloom=high    # one effect
 | `detailedSky` | on, off | Sky, clouds, weather and dimension atmosphere |
 | `wavingPlants` | on, off | Wind in plants and leaves |
 | `coloredLight` | on, off | Block light takes its source's colour |
-| `screenReflections` | off, medium, high | Polished blocks and wet ground reflect the view (round 2) |
+| `screenReflections` | off, medium, high | Glossy blocks and wet ground mirror the world on screen ([Screen reflections](#screen-reflections)) |
 | `volumetricClouds` | off, medium, high | Clouds with depth (round 2) |
 | `volumetricFog` | off, medium, high | Fog that the sun and lamps light (round 2) |
 | `dynamicLights` | on, off | Light from carried, dropped and burning things (round 2) |
@@ -226,14 +226,17 @@ are empty and not compiled. A stage that gets code:
   now. Terrain, the surface shading, entities, block models and lit particles
   add it where they apply block light, only when `g.switches.x` is on. T6
   owns it.
-- `material_alpha(mirror, rough)` in `materials.wgsl` gives the alpha the
-  opaque terrain, entities, block models, solid particles and the sky write
-  into the HDR image. It returns 1.0, which means a plain surface. T2 defines
-  the other values and reads them from the colour copy (`scene_image`),
-  since translucent blending changes the live image's alpha. Nothing reads
-  that alpha today: the resolve, bloom, occlusion, shafts, Edge Smoothing and
-  the water's refraction read only colour. The water mirror's alpha is read,
-  but the mirror is drawn by `water.wgsl`'s own shaders.
+- `material_alpha(mirror, rough, sun)` in `materials.wgsl` gives the alpha
+  the opaque terrain, entities, block models, solid particles and the sky
+  write into the HDR image: the material code
+  ([The material code](#the-material-code)). Every caller passes
+  `sun = 0.0` until T8 fills it. Terrain's class comes from `material_note`,
+  which `surface_detail` calls. Readers take the code from the colour copy
+  (`scene_image`), since translucent blending changes the live image's alpha;
+  `material_mirror`, `material_rough` and `material_sun` decode it. The
+  resolve, bloom, occlusion, shafts, Edge Smoothing and the water's
+  refraction read only colour. The water mirror's alpha is read, but the
+  mirror is drawn by `water.wgsl`'s own shaders.
 
 ### Temporal smoothing and Render Scale
 
@@ -241,7 +244,91 @@ Round 2, in progress (T1).
 
 ### Screen reflections
 
-Round 2, in progress (T2).
+`screenReflections` (Medium by default) puts the world on screen into glossy
+blocks and wet ground, where Surface Detail mirrors only the sky. Surface
+Detail tells it which pixels are glossy and how wet they are, so with
+`surfaceDetail` off it adds nothing to blocks.
+
+| Class | Blocks (the surfaces table's family) | Facing, grazing | Roughness |
+|---|---|---|---|
+| Polished | Polished stones and deepslate, smooth stone, quartz, purpur, concrete, deepslate tiles, weathered and oxidized copper | 3%, 22% | 0.45 |
+| Ceramic | Glazed terracotta, prismarine, sea lantern, shulker boxes | 5%, 53% | 0.2 |
+| Metal | Iron, gold, netherite, copper, chains, lanterns, cauldrons; takes the metal's colour | 40%, 70% | 0.3 |
+| Gem | Diamond, emerald, lapis, amethyst, obsidian, crying obsidian, beacon, coal; takes some colour | 7%, 54% | 0.12 |
+| Ice | Packed, blue and frosted ice | 6%, 53% | 0.06 |
+| Wet | Open ground facing up in rain, four strengths from the family's wetness | Surface Detail's film | 0.12 |
+| Puddle | A third, two thirds or all of a pixel under a puddle | up to 96% | 0.03 to 0 |
+
+Each frame of an Enhanced view, after the colour copy:
+
+1. `fs_trace` rebuilds each glossy pixel's position from the depth, takes its
+   face's normal from the depths round it, and marches the reflected ray
+   through the opaque depth in screen space. Steps grow with the square, a
+   binary search finds the crossing, and the ray counts as a hit only within
+   0.4 blocks behind the surface it meets, plus 3% of the distance. Rays
+   back toward the eye fade out. A rough class turns its ray within a cone,
+   one of 16 ways over 4 x 4 texels.
+2. `fs_across` and `fs_down` average the 16 ways with five reads each, only
+   over the same class at the same depth. Sharp classes skip them.
+3. `fs_apply` adds the world found in place of the sky's part of Surface
+   Detail's reflection, by the class's share of the view at that angle (a
+   Schlick curve fitted to Surface Detail's), through the pixel's own fog, so
+   distance, Blindness and Darkness hide it as they hide the surface.
+
+Where the ray finds nothing (it leaves the screen, passes behind everything
+or goes past its reach) the reflection fades to Surface Detail's sky.
+Surface Detail gives a surface the sky only as far as sky light reaches, so
+a cave or a room never mirrors daylight; there the world found takes the
+place of the surface's own colour instead.
+
+| | Medium | High |
+|---|---|---|
+| Trace and blurs | Half size, brought up by the 4 texels on the same surface | Full size |
+| Steps, then refining | 20, then 4 | 32, then 6 |
+| Reach | 40 blocks, fading from 28 | 80 blocks, fading from 56 |
+| Passes | 4 | 4 |
+
+The trace reads 8 depths for the normal, one a step and one a refining
+step. The blurs read 5 texels, depths and codes. The add reads 8 depths
+for the normal, one gather of codes and, on Medium, 4 texels, depths and
+codes. Pixels with no glossy class stop after one or two reads. Both levels
+trace every class.
+
+Limits:
+
+- Only what is on screen: what is behind the camera, beyond the picture's
+  edge or behind something nearer can't show. Reflections fade at the
+  picture's border and at the end of their reach.
+- Glass, water, ice that light passes through, and everything else
+  translucent is drawn after the opaque copy: it doesn't reflect here and
+  doesn't show in reflections. Water keeps its own mirror (`water.wgsl`),
+  whose surface-plane reflection could also use `march` if its look ever
+  needs on-screen detail it lacks.
+- Mobs, dropped items, block models and particles stay plain, though they
+  show in what glossy blocks reflect.
+- Only faces along the three axes count, which covers every full block and
+  the flat faces of slabs, stairs and the like.
+- The surfaces table decides what is glossy: redstone blocks are not gems,
+  and concrete reflects like polished stone.
+
+#### The material code
+
+The opaque world writes an alpha of exactly 1.0 for a plain surface, and
+otherwise 2.0 plus a code, a whole number below 2048, which a 16-bit float
+holds exactly.
+
+| Bits | Holds |
+|---|---|
+| 0 to 3 | Class: 0 none; 1 to 5 polished, ceramic, metal, gem, ice; 6 to 9 wet; 10 to 12 puddles; 13 to 15 what another caller's `mirror` asks for |
+| 4 and 5 | How much of the class's reflection Surface Detail gave the sky, in thirds, dithered; the stage averages four pixels |
+| 6 to 9 | The sun's share, 0 to 15 (T8) |
+| 10 | Reserved |
+
+The code is written only in the world pass of an Enhanced view with
+`screenReflections`, `contactShadows` or `coloredShadows` on. Classic,
+portraits, blended actors and devices without the effects write 1.0.
+`material_mirror(a)`, `material_rough(a)` and `material_sun(a)` give 0, 1
+and 0 for a plain surface.
 
 ### Flowing water, lava and heat haze
 
