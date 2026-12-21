@@ -3131,6 +3131,7 @@ impl Game {
         if !self.tick_rate.frozen() {
             self.world.border.tick();
         }
+        self.update_weathering(!self.tick_rate.frozen());
         // R18: the host's sound instances from its last snapshot; v1.2
         // Track 5 (FOO-04b, UX-02): with this player's own riding and
         // gliding loops, which Java's client starts itself.

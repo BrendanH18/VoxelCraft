@@ -123,9 +123,7 @@ impl Game {
         self.world.raining = self.weather.is_raining() && self.dimension.has_sky();
         // R18: the faded level, for `BEES_STAY_IN_HIVE`.
         self.world.rain_level = if self.dimension.has_sky() { self.weather.rain_level() } else { 0.0 };
-        // Surface Detail's wet ground and settled snow follow it, and stand
-        // still with the weather.
-        self.weathering.update(if runs { dt as f32 } else { 0.0 }, self.world.rain_level);
+        self.update_weathering(runs);
         if host {
             self.tick_host_vitals(dt, arriving, moved);
         } else {
@@ -671,6 +669,15 @@ impl Game {
 const SPRINT_FRAME: std::time::Duration = std::time::Duration::from_millis(40);
 
 impl Game {
+    /// Surface Detail's wet ground and settled snow follow the faded rain
+    /// level, and stand still with the weather. A LAN guest's tick calls it
+    /// too, with the host's level from the last snapshot.
+    pub(super) fn update_weathering(&mut self, runs: bool) {
+        let level = if self.dimension.has_sky() { self.weather.rain_level() } else { 0.0 };
+        let dt = if runs { crate::simulation::TICK_SECONDS as f32 } else { 0.0 };
+        self.weathering.update(dt, level);
+    }
+
     /// v1.7 Track 5: `/tick sprint`'s ticks for this frame, back to back,
     /// until the sprint ends or the frame's share of time is spent.
     pub(super) fn sprint_ticks(&mut self) {
