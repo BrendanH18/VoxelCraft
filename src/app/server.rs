@@ -1248,6 +1248,239 @@ mod tests {
         }
     }
 
+    /// Ordinary sign use over the socket. The /list reply is a barrier:
+    /// the server has the new input before we drive this tick's hands.
+    fn sign_input(game: &mut Game, client: &mut Connection, sequence: u32, buttons: u8, north: bool) {
+        let yaw = if north { std::f32::consts::FRAC_PI_2 } else { -std::f32::consts::FRAC_PI_2 };
+        let input = voxelcraft::lan::Input { sequence, buttons, yaw, ..Default::default() };
+        client.send(Packet::Input(input)).unwrap();
+        help_replies(game, client, &[]);
+        game.drive_lan(0.05);
+    }
+
+    const SIGN: &str = r#"setblock 10 141 10 oak_sign{allow_op_features:true,front_text:{messages:[{text:"Use",click_event:{action:"run_command",command:"tag @s add used"}},{text:"",click_event:{action:"run_command",command:"tellraw @s 'Welcome'"}},{text:"",click_event:{action:"run_command",command:"time set noon"}},""]}}"#;
+    const SIGN_CELL: glam::IVec3 = glam::IVec3::new(10, 141, 10);
+
+    fn sign_terrain(game: &mut Game) {
+        use std::sync::Arc;
+        use voxelcraft::world::{World, block::Block, chunk::ChunkData};
+        // A fixed sky chunk gives each player an unobstructed ray.
+        game.world = World::new_remote(game.world.generator.clone(), 2);
+        game.world.receive_chunk(glam::IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+        game.world.set_block(SIGN_CELL - glam::IVec3::Y, Block::STONE);
+        game.world_spawn = SIGN_CELL;
+    }
+
+    fn back_editor(game: &mut Game, client: &mut Connection) -> (u32, serde_json::Value) {
+        game.send_lan_state();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            for packet in client.poll().unwrap() {
+                if let Packet::State(state) = packet {
+                    let edit = &state["sign_edit"];
+                    assert_eq!(edit["pos"], serde_json::json!(SIGN_CELL.to_array()));
+                    assert_eq!(edit["front"], false);
+                    return (edit["serial"].as_u64().unwrap() as u32, state);
+                }
+            }
+            assert!(Instant::now() < deadline, "no sign editor request");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn sign_click_and_edit_use_the_dedicated_guests_real_input_and_permissions() {
+        let (mut game, dir) = open_test_server("sign-guest");
+        let mut alex = join_alex(&mut game);
+        sign_terrain(&mut game);
+        let bot = game.agents.players.get_mut("Alex").unwrap();
+        bot.agent.session.player.pos = glam::DVec3::new(10.5, 140., 8.);
+        let id = bot.id;
+        assert_eq!(game.player_level("Alex"), PermissionLevel::All);
+        let denied = help_replies(&mut game, &mut alex, &[&format!("/{SIGN}")]);
+        assert!(denied.iter().any(|l| l.starts_with("Unknown or incomplete command")), "{denied:?}");
+        assert!(game.world.sign_at(SIGN_CELL).is_none());
+        let reply = game.run_console_command(SIGN);
+        assert!(reply[0].starts_with("Changed the block"), "{reply:?}");
+        alex.send(Packet::SignUpdate { serial: 1, lines: Default::default() }).unwrap();
+        let denied = help_replies(
+            &mut game,
+            &mut alex,
+            &["/data merge block 10 141 10 {allow_op_features:false}", r#"sign 10 141 10 back ["fake"]"#],
+        );
+        assert!(denied.iter().any(|l| l.contains("isn't open for editing")), "{denied:?}");
+        assert!(denied.iter().any(|l| l.contains("Unknown LAN action")), "{denied:?}");
+        let sign = game.world.sign_at(SIGN_CELL).unwrap().1;
+        assert!(sign.allow_op_features() && sign.back.lines[0].is_empty());
+
+        // A non-op cannot use a sign under spawn protection. Disabling
+        // that protection still gives Alex no permission to author one.
+        game.run_console_command("op Ada");
+        assert!(game.spawn_protection_for("Alex").is_some());
+        sign_input(&mut game, &mut alex, 1, 16, true);
+        assert!(!game.agents.players["Alex"].agent.session.tags.has("used"));
+        sign_input(&mut game, &mut alex, 2, 0, true);
+        game.server.as_mut().unwrap().config.spawn_protection = 0;
+        let before = game.console.lines.clone();
+        game.day_time = 0.75;
+        sign_input(&mut game, &mut alex, 3, 16, true);
+        assert!(game.agents.players["Alex"].agent.session.tags.has("used"));
+        assert_eq!(game.player_level("Alex"), PermissionLevel::All);
+        assert_eq!(game.day_time, 0.25);
+        assert_eq!(game.console.lines, before, "no operator echo for silent commands");
+        assert_eq!(help_replies(&mut game, &mut alex, &[]), ["Welcome"]);
+        assert!(!game.world.editing_sign(id, SIGN_CELL, true));
+
+        // The editable reverse grants exactly one submission for that
+        // side. JSON inside the typed string is literal, even on an
+        // enabled sign.
+        sign_input(&mut game, &mut alex, 4, 0, false);
+        game.agents.players.get_mut("Alex").unwrap().agent.session.player.pos.z = 13.;
+        sign_input(&mut game, &mut alex, 5, 16, false);
+        assert!(game.world.editing_sign(id, SIGN_CELL, false));
+        // Even a correctly guessed serial cannot submit before the host
+        // sends the editor.
+        alex.send(Packet::SignUpdate { serial: 1, lines: Default::default() }).unwrap();
+        let early = help_replies(&mut game, &mut alex, &[]);
+        assert!(early.iter().any(|line| line.contains("isn't open for editing")));
+        let (serial, _) = back_editor(&mut game, &mut alex);
+        let typed = r#"{"text":"fake","click_event":{"action":"run_command","command":"/tag @s add forged"}}"#;
+        let lines = [typed.into(), "x".repeat(384), "y".repeat(384), "z".repeat(384)];
+        alex.send(Packet::SignUpdate { serial: serial.wrapping_sub(1), lines: Default::default() }).unwrap();
+        alex.send(Packet::SignUpdate { serial, lines: lines.clone() }).unwrap();
+        alex.send(Packet::SignUpdate { serial, lines: Default::default() }).unwrap();
+        let errors = help_replies(&mut game, &mut alex, &[]);
+        assert_eq!(errors.iter().filter(|l| l.contains("isn't open for editing")).count(), 2, "{errors:?}");
+        let sign = game.world.sign_at(SIGN_CELL).unwrap().1;
+        assert_eq!(sign.front.lines[0], "Use");
+        assert_eq!(sign.back.lines, lines);
+        sign_input(&mut game, &mut alex, 6, 0, false);
+        sign_input(&mut game, &mut alex, 7, 16, false);
+        assert!(!game.agents.players["Alex"].agent.session.tags.has("forged"));
+        assert!(game.world.editing_sign(id, SIGN_CELL, false));
+        alex.send(Packet::SignUpdate { serial, lines: Default::default() }).unwrap();
+        let errors = help_replies(&mut game, &mut alex, &[]);
+        assert!(errors.iter().any(|l| l.contains("isn't open for editing")));
+        assert_eq!(game.world.sign_at(SIGN_CELL).unwrap().1.back.lines, lines);
+        game.agents.players.get_mut("Alex").unwrap().agent.session.player.pos.x += 30.;
+        sign_input(&mut game, &mut alex, 8, 0, false);
+        assert!(!game.world.editing_sign(id, SIGN_CELL, false));
+        game.agents.players.get_mut("Alex").unwrap().agent.session.player.pos.x -= 30.;
+        sign_input(&mut game, &mut alex, 9, 16, false);
+        let (serial, _) = back_editor(&mut game, &mut alex);
+        game.server.as_mut().unwrap().config.spawn_protection = 16;
+        alex.send(Packet::SignUpdate { serial, lines: Default::default() }).unwrap();
+        help_replies(&mut game, &mut alex, &[]);
+        assert!(!game.world.editing_sign(id, SIGN_CELL, false));
+        assert_eq!(game.world.sign_at(SIGN_CELL).unwrap().1.back.lines, lines);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sign_editor_typing_enter_and_escape_send_the_guests_four_lines() {
+        use super::super::gui::{Key, Stack};
+        use super::super::sign_edit::SignEdit;
+        use winit::keyboard::KeyCode;
+        let (mut game, dir) = open_test_server("sign-keys");
+        let mut alex = join_alex(&mut game);
+        sign_terrain(&mut game);
+        game.run_console_command(SIGN);
+        let pos = glam::DVec3::new(10.5, 140., 13.);
+        game.agents.players.get_mut("Alex").unwrap().agent.session.player.pos = pos;
+        sign_input(&mut game, &mut alex, 1, 16, false);
+        let (serial, state) = back_editor(&mut game, &mut alex);
+
+        // A second game drives the window-independent sign menu. The
+        // optional nearby wood snapshot and chunk can both be absent.
+        let (mut guest, other_dir) = open_test_server("sign-client");
+        guest.server = None;
+        sign_terrain(&mut guest);
+        guest.session.player.pos = pos;
+        guest.lan.client = Some(alex);
+        guest.lan.sign_serial = Some(serial);
+        assert!(guest.world.sign_at(SIGN_CELL).is_none());
+        let mut menu = Stack::default();
+        let size = (640., 360.);
+        menu.open(SignEdit::from_lan(serial, &state["sign_edit"]).unwrap());
+        menu.tick(&mut guest, size);
+        for line in ["North", "South", "East", "West"] {
+            let key = Key { text: Some(line.to_string()), ..Key::new(KeyCode::KeyN) };
+            menu.key(&mut guest, &key, size);
+            menu.key(&mut guest, &Key::new(KeyCode::Enter), size);
+        }
+        assert!(menu.is_open());
+        menu.key(&mut guest, &Key::new(KeyCode::Escape), size);
+        assert!(!menu.is_open());
+        assert!(help_replies(&mut game, guest.lan.client.as_mut().unwrap(), &[]).is_empty());
+        let entity = game.world.sign_at(SIGN_CELL).unwrap().1;
+        assert_eq!(entity.back.lines, ["North", "South", "East", "West"]);
+        assert_eq!(entity.front.lines[0], "Use");
+        assert!(entity.allow_op_features());
+        drop(guest);
+        drop(game);
+        let _ = std::fs::remove_dir_all(other_dir);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sign_click_from_the_desktop_and_shared_hands_uses_the_clicking_player() {
+        let (mut game, dir) = open_test_server("sign-desktop");
+        game.server = None;
+        game.lan.profile = "Host".into();
+        game.console.echo = false;
+        sign_terrain(&mut game);
+        game.set_allow_commands(true);
+        game.execute_line("/setblock 10 141 10 oak_sign");
+        assert_eq!(
+            game.world.sign_at(SIGN_CELL).unwrap().0.mount,
+            voxelcraft::world::wood::signs::Mount::Standing { rotation: 8 }
+        );
+        game.execute_line(&format!("/{SIGN}"));
+        assert!(game.world.sign_at(SIGN_CELL).unwrap().1.allow_op_features());
+        game.set_allow_commands(false);
+        game.session.player.pos = glam::DVec3::new(10.5, 140., 8.);
+        game.session.player.yaw = std::f32::consts::FRAC_PI_2;
+        game.session.player.pitch = 0.;
+        game.with_hands(|hands| hands.use_button(true));
+        assert!(game.session.tags.has("used"));
+        assert_eq!(game.console.lines.back().unwrap(), "Welcome");
+        game.with_hands(|hands| hands.use_button(false));
+        let mut agent = voxelcraft::agent::Agent::new(game.session.player.pos);
+        agent.session.player.yaw = game.session.player.yaw;
+        agent.session.player.pitch = 0.;
+        game.agents.insert("Bo".into(), agent);
+        game.agents.players.get_mut("Bo").unwrap().active = true;
+        let mut body = super::super::gamepad::Body::default();
+        game.agent_hands("Bo", &mut body, |hands| hands.use_button(true)).unwrap();
+        assert!(game.agents.players["Bo"].agent.session.tags.has("used"));
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sign_click_via_the_cli_place_action_runs_as_that_agent_without_agent_cheats() {
+        let (mut game, dir) = open_test_server("sign-cli");
+        game.server = None;
+        sign_terrain(&mut game);
+        game.set_allow_commands(true);
+        game.execute_line(&format!("/{SIGN}"));
+        game.set_allow_commands(false);
+        game.agents.cheats = false;
+        let mut bot = voxelcraft::agent::Agent::new(glam::DVec3::new(10.5, 140., 8.));
+        bot.session.player.yaw = std::f32::consts::FRAC_PI_2;
+        bot.session.player.pitch = 0.;
+        game.agents.insert("Agent".into(), bot);
+        game.agents.players.get_mut("Agent").unwrap().active = true;
+        let reply = cli_request(&mut game, "place");
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(game.player_level("Agent"), PermissionLevel::All);
+        assert!(game.agents.players["Agent"].agent.session.tags.has("used"));
+        assert!(!game.session.tags.has("used"));
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn help_follows_operator_changes_and_only_the_caller_hears_it() {
         use super::super::server_admin::{Caller, DEDICATED};
@@ -1414,18 +1647,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    #[test]
-    fn help_for_a_cli_agent_still_returns_the_agent_protocol_reply() {
+    fn cli_request(game: &mut Game, command: &str) -> serde_json::Value {
         use std::io::{BufReader, Write};
         use voxelcraft::control::{Host, VERSION, read_response};
-        let (mut game, dir) = open_test_server("agent-help");
-        game.server = None;
-        game.agents.cheats = true;
-        game.lan.cheats = false;
         let host = Host::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), None).unwrap();
         let mut agent = std::net::TcpStream::connect(host.address).unwrap();
         agent.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-        let request = serde_json::json!({"version": VERSION, "player": "Agent", "command": "help"});
+        let request = serde_json::json!({"version": VERSION, "player": "Agent", "command": command});
         writeln!(agent, "{request}").unwrap();
         let deadline = Instant::now() + Duration::from_secs(20);
         while host.requests.is_empty() {
@@ -1435,7 +1663,17 @@ mod tests {
         game.agents.host = Some(host);
         game.poll_agents();
         let line = read_response(&mut BufReader::new(agent)).unwrap().unwrap();
-        let reply: serde_json::Value = serde_json::from_str(&line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    #[test]
+    fn help_for_a_cli_agent_still_returns_the_agent_protocol_reply() {
+        use voxelcraft::control::VERSION;
+        let (mut game, dir) = open_test_server("agent-help");
+        game.server = None;
+        game.agents.cheats = true;
+        game.lan.cheats = false;
+        let reply = cli_request(&mut game, "help");
         assert_eq!(reply, serde_json::json!({"version": VERSION, "ok": true, "help": voxelcraft::agent::HELP}));
         assert_eq!(game.player_level("Agent"), PermissionLevel::Gamemasters);
         drop(game);

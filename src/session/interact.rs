@@ -263,6 +263,13 @@ pub enum Used {
         cell: IVec3,
         front: bool,
     },
+    /// An actionable or waxed sign consumed the use without opening an
+    /// editor. The sign's actions stay on the server.
+    SignUsed {
+        cell: IVec3,
+        waxed: bool,
+        hanging: bool,
+    },
     /// A dye, ink sac or glow ink sac recoloured or lit a sign's text.
     SignInked {
         cell: IVec3,
@@ -351,7 +358,10 @@ impl PlayerSession {
         let held = self.inventory.get(slot).map(|s| s.item);
         let Some((pos, _)) = self.block_target(world) else { return false };
         // v1.0 R15b (ENV-01b): riders too (`useItemOn` has no vehicle check).
-        if world.get_block(pos).and_then(crate::world::copper_golem_statue::decode).is_some() {
+        if world.get_block(pos).is_some_and(|block| {
+            crate::world::copper_golem_statue::decode(block).is_some()
+                || crate::world::wood::signs::sign(block).is_some()
+        }) {
             return !(sneaking && (held.is_some() || self.inventory.offhand.is_some()));
         }
         crate::content::interaction::block_use_precedes_stack(
@@ -393,6 +403,7 @@ impl PlayerSession {
         entities: &mut Entities,
         ctx: &UseContext,
     ) -> Result<Option<Use>, &'static str> {
+        self.sign_click = None;
         if !self.mode.can_interact() || self.vitals.is_dead() || self.sleeping.is_some() {
             return Err("player cannot use items now");
         }
@@ -1681,6 +1692,13 @@ impl PlayerSession {
         }
         if let Some(used) = self.use_wood_block(slot, world, ctx.sneaking) {
             return Ok(Some(used));
+        }
+        // A noneditable side or a different player's editor passes. An
+        // empty hand and sign applicators have no placement to try.
+        if held.is_none_or(super::wood::sign_applicator)
+            && world.get_block(pos).and_then(crate::world::wood::signs::sign).is_some()
+        {
+            return Ok(None);
         }
         // Containers open on right-click; sneaking builds against them.
         if !ctx.sneaking {

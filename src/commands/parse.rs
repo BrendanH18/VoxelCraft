@@ -241,6 +241,7 @@ pub enum Cmd {
     SetBlock {
         pos: Position,
         block: BlockArg,
+        sign: Option<crate::nbt::Compound>,
         mode: FillMode,
         strict: bool,
     },
@@ -534,7 +535,7 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
             r.space()?;
             let pos = Position::parse(r, false, true)?;
             r.space()?;
-            let block = BlockArg::parse(r)?;
+            let (block, sign) = BlockArg::setblock(r)?;
             let (mut mode, mut strict) = (FillMode::Replace, false);
             if r.more()? {
                 match r.literal(&["destroy", "keep", "replace", "strict"])? {
@@ -544,7 +545,7 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
                     _ => {}
                 }
             }
-            Ok(Cmd::SetBlock { pos, block, mode, strict })
+            Ok(Cmd::SetBlock { pos, block, sign, mode, strict })
         }
         "spawnpoint" => {
             let targets = if r.more()? { Selector::parse(r, PLAYERS)? } else { itself() };
@@ -1299,8 +1300,11 @@ impl Cmd {
     /// `/execute … run` line runs only what its player may.
     pub fn allowed(&self, level: PermissionLevel) -> bool {
         match self {
-            Cmd::Execute(_, Some(run)) => run.allowed(level),
+            Cmd::Execute(_, run) => {
+                level >= PermissionLevel::Gamemasters && run.as_ref().is_none_or(|c| c.allowed(level))
+            }
             Cmd::World(WorldCommand(line)) => level.allows(line),
+            Cmd::SetBlock { .. } | Cmd::Data(_) | Cmd::Clone { .. } => level >= PermissionLevel::Gamemasters,
             Cmd::Function(f) => f.allowed(level),
             // `/datapack create` needs `LEVEL_OWNERS`.
             Cmd::DataPack(super::datapack::DataPackCmd::Create(..)) => level >= PermissionLevel::Owners,

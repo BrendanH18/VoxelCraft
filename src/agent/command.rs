@@ -896,6 +896,7 @@ impl Command {
             });
         }
         let item = |name: &str| Item::from_name(name).ok_or_else(|| format!("unknown item: {name}"));
+        let block = |name: &str| Block::from_name(name).map(crate::world::wood::signs::command_default).ok_or_else(bad);
         let xyz = |x: &str, y: &str, z: &str| -> Result<DVec3, String> {
             let v = DVec3::new(number(x)?, number(y)?, number(z)?);
             if v.abs().max_element() > 30_000_000.0 {
@@ -1093,14 +1094,12 @@ impl Command {
                 Self::SetWorldSpawn(PositionSpec::parse(x, y, z)?)
             }
             ["setblock", x, y, z, name] | ["setblock", x, y, z, name, "replace"] => {
-                Self::SetBlock(xyz(x, y, z)?.floor().as_ivec3(), Block::from_name(name).ok_or_else(bad)?)
+                Self::SetBlock(xyz(x, y, z)?.floor().as_ivec3(), block(name)?)
             }
             ["setblock", x, y, z, name, "destroy"] => {
-                Self::SetBlockDestroy(xyz(x, y, z)?.floor().as_ivec3(), Block::from_name(name).ok_or_else(bad)?)
+                Self::SetBlockDestroy(xyz(x, y, z)?.floor().as_ivec3(), block(name)?)
             }
-            ["setblock", x, y, z, name, "keep"] => {
-                Self::SetBlockKeep(xyz(x, y, z)?.floor().as_ivec3(), Block::from_name(name).ok_or_else(bad)?)
-            }
+            ["setblock", x, y, z, name, "keep"] => Self::SetBlockKeep(xyz(x, y, z)?.floor().as_ivec3(), block(name)?),
             ["time", "set", t] => Self::Time(parse_time_fraction(t)?),
             // v1.9 Track 7: `TimeArgument.unboundedTime()`.
             ["time", "add", n] => Self::TimeAdd(i64::from(time_argument(n, i64::from(i32::MIN))?)),

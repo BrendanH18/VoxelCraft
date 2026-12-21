@@ -710,7 +710,16 @@ impl Game {
                         Ok(Some(self.agent_response(&bot.agent, radius)))
                     }
                 })();
+                let sign_click = bot.agent.session.has_sign_click();
                 self.agents.players.insert(req.player.clone(), bot);
+                if sign_click {
+                    self.run_sign_click(Some(&req.player), false);
+                    if result.is_ok()
+                        && let Some(bot) = self.agents.players.get(&req.player)
+                    {
+                        return Ok(Some(self.agent_response(&bot.agent, 0)));
+                    }
+                }
                 if sleep && result.is_ok() {
                     self.agent_sleep(&req.player)?;
                     return Ok(Some(self.agent_response(&self.agents.players[&req.player].agent, 0)));

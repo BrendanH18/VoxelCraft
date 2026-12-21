@@ -14,6 +14,7 @@ use crate::java_registry::{self, registry_names};
 use crate::world::block::{Block, Facing, RailShape, STATE_CAPACITY, Shaped};
 use crate::world::slab_stair_states::{self, SlabType, StairShape};
 use crate::world::terrain::Dimension;
+use crate::world::wood::signs::{self, Mount};
 use crate::world::{self, java_feature};
 
 struct Ids {
@@ -77,6 +78,19 @@ pub fn properties(b: Block) -> Vec<(&'static str, String)> {
     let flag = |v: bool| v.to_string();
     if b.waterloggable() {
         out.push(("waterlogged", flag(b.is_waterlogged())));
+    }
+    if let Some(sign) = signs::sign(b) {
+        match sign.mount {
+            Mount::Standing { rotation } => out.push(("rotation", rotation.to_string())),
+            Mount::Hanging { rotation, attached } => {
+                out.push(("rotation", rotation.to_string()));
+                out.push(("attached", flag(attached)));
+            }
+            Mount::Wall { facing } | Mount::WallHanging { facing } => {
+                out.push(("facing", facing_name(facing).into()));
+            }
+        }
+        return out;
     }
     let d = b.canonical();
     let id = java_id(b);
@@ -250,7 +264,7 @@ fn read_block(r: &mut Reader) -> Parse<(String, Block)> {
             .or_else(|| ids().states.get(id.as_str()).and_then(|s| s.first()).map(|&i| Block(i))),
     };
     match found {
-        Some(b) => Ok((id, b)),
+        Some(b) => Ok((id, signs::command_default(b))),
         None => r.error_at(at, format!("Unknown block type 'minecraft:{id}'")),
     }
 }
@@ -265,6 +279,21 @@ pub struct BlockArg(pub Block);
 
 impl BlockArg {
     pub fn parse(r: &mut Reader) -> Parse<Self> {
+        let state = Self::parse_state(r)?;
+        refuse_nbt(r, state)
+    }
+
+    /// Only /setblock reads a sign's authored block data. Item placement
+    /// and block predicates never take this path.
+    pub(super) fn setblock(r: &mut Reader) -> Parse<(Self, Option<crate::nbt::Compound>)> {
+        let state = Self::parse_state(r)?;
+        if r.peek() == Some('{') && signs::sign(state.0).is_some() {
+            return Ok((state, Some(super::nbt_path::compound(r)?)));
+        }
+        refuse_nbt(r, (state, None))
+    }
+
+    fn parse_state(r: &mut Reader) -> Parse<Self> {
         if r.peek() == Some('#') {
             return r.error("Tags aren't allowed here; only actual blocks are");
         }
@@ -277,7 +306,7 @@ impl BlockArg {
             };
             block = next;
         }
-        refuse_nbt(r, Self(block))
+        Ok(Self(block))
     }
 }
 
@@ -514,7 +543,7 @@ impl Server<'_> {
     }
 
     pub(super) fn set_block(&mut self, source: &Source, cmd: &Cmd) -> Result<i32, String> {
-        let Cmd::SetBlock { pos, block, mode, strict } = cmd else { unreachable!("a setblock") };
+        let Cmd::SetBlock { pos, block, sign, mode, strict } = cmd else { unreachable!("a setblock") };
         let level = self.source_level(source)?;
         let p = self.loaded_block(source, level, *pos)?;
         let world = &mut *self.levels[level].world;
@@ -523,13 +552,21 @@ impl Server<'_> {
             FillMode::Destroy => world.destroy_block(p, true),
             _ => false,
         };
-        let changed = if world.get_block(p) == Some(block.0) {
+        let mut changed = if world.get_block(p) == Some(block.0) {
             false
         } else if *strict {
             world.place_by_command(p, block.0, true)
         } else {
             world.set_block_by_command(p, block.0)
         };
+        if let Some(data) = sign
+            // Normal placement may carry water into the sign state.
+            && world.get_block(p).is_some_and(|placed| placed.with_water(false) == block.0.with_water(false))
+        {
+            let before = world.wood_entities().version();
+            super::block_nbt::set_block_data(world, p, data);
+            changed |= before != world.wood_entities().version();
+        }
         // Breaking a block to leave air counts (`destroy` with air).
         if !changed && !(broke && block.0 == Block::AIR) {
             return Err("Could not set the block".into());

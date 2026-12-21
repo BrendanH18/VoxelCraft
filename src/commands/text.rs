@@ -119,6 +119,14 @@ impl Component {
     pub fn text(s: impl Into<String>) -> Self {
         Self { content: Content::Text(s.into()), style: Style::default(), extra: Vec::new() }
     }
+
+    /// The component's own style, even if it has no characters or the
+    /// first visible character is in a child with a different style.
+    pub(crate) fn root_style(&self) -> crate::text::Style {
+        let mut style = self.style.style.clone();
+        style.hover = self.style.hover.as_ref().map(|h| std::sync::Arc::new(hover_unresolved(h)));
+        style
+    }
 }
 
 /// `ComponentArgument.textComponent`: SNBT (JSON is SNBT too).
@@ -660,8 +668,7 @@ fn hover_unresolved(h: &Hover) -> HoverEvent {
 /// and `extra` with their styles; a `selector` shows its own text and a
 /// `score` or `nbt` nothing, as Java shows them unresolved.
 pub fn unresolved(c: &Component) -> Text {
-    let mut style = c.style.style.clone();
-    style.hover = c.style.hover.as_ref().map(|h| std::sync::Arc::new(hover_unresolved(h)));
+    let style = c.root_style();
     let mut out = Text::new();
     match &c.content {
         Content::Text(t) => out.push(t, &style),

@@ -124,6 +124,9 @@ pub struct PlayerSession {
     /// v1.5 Track 4: an operator (permission level 2 or more), set by the
     /// game each tick; never saved.
     pub operator: bool,
+    /// A use that reached a sign on the server. Never saved or received
+    /// from a client. The command dispatcher consumes it once.
+    sign_click: Option<Box<wood::SignClick>>,
     /// v1.4: advancement progress, saved as `advancements`.
     pub advancements: crate::advancement::Progress,
     /// v1.4: what this player did since the last [`Self::tick_progress`].
@@ -481,6 +484,7 @@ impl PlayerSession {
             ridden: None,
             tags: Default::default(),
             operator: false,
+            sign_click: None,
             advancements: Default::default(),
             events: Vec::new(),
             reports_seen: events::Reports::now(),
@@ -535,6 +539,7 @@ impl PlayerSession {
             ridden: None,
             tags: Default::default(),
             operator: false,
+            sign_click: None,
             advancements: Default::default(),
             events: Vec::new(),
             reports_seen: events::Reports::now(),

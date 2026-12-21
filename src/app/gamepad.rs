@@ -1092,8 +1092,10 @@ impl Game {
                         agent.session.vitals.is_dead() || !agent.session.can_trade_with(&self.mobs.entities, id)
                     }
                     Menu::Items { .. } => agent.session.vitals.is_dead(),
-                    // `SignEditScreen.tick`: the editor closes once the sign goes.
-                    Menu::Sign { cell, .. } => self.world.sign_at(cell).is_none() || agent.session.vitals.is_dead(),
+                    Menu::Sign { cell, front, .. } => {
+                        !self.world.editing_sign(agent.session.id, cell, front)
+                            || !agent.session.can_keep_editing_sign(cell)
+                    }
                     // v0.18 Track 2: the anvil's name box goes with the anvil.
                     Menu::Rename { pos, .. } => {
                         !self.world.get_block(pos).is_some_and(Block::is_anvil)
@@ -1300,6 +1302,10 @@ impl Game {
         let requests = std::mem::take(&mut actor.requests);
         bot.agent.selected = body.actions.selected;
         bot.agent.creative = bot.agent.session.mode.is_creative();
+        if bot.agent.session.has_sign_click() {
+            let defer = bot.lan_guest;
+            self.run_sign_click(Some(name), defer);
+        }
         Some((result, requests))
     }
 

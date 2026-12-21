@@ -263,7 +263,12 @@ fn systems() -> [System; 22] {
             [a b: copper_golem_names]
         ),
         system!("trial", trial_to_string, load_trial, [a b: trial.spawners, c d: trial.vaults, e f: trial.generated]),
-        system!("wood", wood_to_string, load_wood, [a b: wood.signs, c d: wood.shelves, e f: wood.bookshelves]),
+        system!(
+            "wood",
+            wood_to_string,
+            load_wood,
+            [a b: wood.signs, c d: wood.shelves, e f: wood.bookshelves, g h: wood.sign_revisions]
+        ),
         system!("spawners", spawners_to_string, load_spawners, [a b: spawners]),
         system!(
             "utilities",
@@ -396,14 +401,20 @@ impl World {
         // in chunks it holds; the level file may have a removed block's
         // settings where they stand.
         let mut placed_later = Vec::new();
+        let mut signs_later = Vec::new();
         if let Some(owned) = owned.as_ref().filter(|_| newest > generation) {
             let after = store.chunks_written_after(generation);
             log::warn!("{} chunk records were written after the level file; reading their entities", after.len());
             for pos in after {
                 let Some(record) = store.read(pos) else { continue };
                 if owned.contains(&pos) {
-                    placed_later
-                        .extend(record.state.into_iter().filter(|(k, _)| k == "command_blocks").map(|(_, t)| t));
+                    for (key, text) in record.state {
+                        match key.as_str() {
+                            "command_blocks" => placed_later.push(text),
+                            "wood" => signs_later.push(text),
+                            _ => {}
+                        }
+                    }
                 } else {
                     superseding.extend(record.entities.into_iter().filter(|b| !b.is_empty()));
                 }
@@ -411,6 +422,11 @@ impl World {
         }
         for text in placed_later {
             self.load_command_blocks_placed_after(&text, Some(generation));
+        }
+        // A sign can also run commands. Its newer record must take
+        // precedence over the level file in the same way.
+        for text in signs_later {
+            self.load_signs_after(&text, generation);
         }
         let mut store = store;
         // Only a level file from before region storage needs the list, at

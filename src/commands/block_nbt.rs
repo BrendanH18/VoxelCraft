@@ -10,7 +10,7 @@
 //!
 //! Kept here: containers' `Items` (chests, trapped and copper chests,
 //! barrels, shulker boxes, dispensers, droppers, hoppers and crafters) and
-//! signs' `front_text`, `back_text` and `is_waxed`, and command blocks'
+//! signs' `front_text`, `back_text`, `is_waxed` and `allow_op_features`, and command blocks'
 //! `Command`, `CustomName`, `SuccessCount`, `TrackOutput`, `LastOutput`,
 //! `UpdateLastExecution`, `LastExecution`, `powered`, `auto` and
 //! `conditionMet` (v1.5 integration). Other block entities
@@ -166,24 +166,57 @@ fn color_name(c: DyeColor) -> String {
 
 fn text_tag(t: &SignText) -> Tag {
     let mut out = Compound::new();
-    // v1.12 Track 6: components (`ComponentSerialization.CODEC`), styles kept.
-    out.put("messages", Tag::List((0..4).map(|i| crate::text::to_tag(&t.line_text(i))).collect()));
+    // Keep the authored component structure. A renderer's flattened runs
+    // would turn root actions into inert children on the next /data merge.
+    out.put("messages", Tag::List((0..4).map(|i| super::stack_nbt::json_tag(&t.message(i))).collect()));
+    if let Some(filtered) = &t.filtered {
+        out.put("filtered_messages", Tag::List(filtered.iter().map(super::stack_nbt::json_tag).collect()));
+    }
     out.put("color", Tag::String(color_name(t.color)));
     out.put("has_glowing_text", Tag::bool(t.glowing));
     Tag::Compound(out)
 }
 
-/// `SignText.DIRECT_CODEC`: missing keys keep the sign's defaults.
+/// Component flags are booleans in JSON and byte tags in NBT. Preserve
+/// them across edits without changing numbers in arbitrary click payloads.
+fn message_json(tag: &Tag) -> serde_json::Value {
+    use serde_json::Value;
+    fn flags(v: &mut Value) {
+        match v {
+            Value::Array(a) => a.iter_mut().for_each(flags),
+            Value::Object(o) => {
+                for key in ["bold", "italic", "underlined", "strikethrough", "obfuscated"] {
+                    if let Some(n) = o.get(key).and_then(Value::as_i64) {
+                        o.insert(key.into(), Value::Bool(n != 0));
+                    }
+                }
+                for key in ["extra", "with", "separator"] {
+                    if let Some(child) = o.get_mut(key) {
+                        flags(child);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut value = super::stack_nbt::tag_json(tag);
+    flags(&mut value);
+    value
+}
+
+/// SignText.CODEC requires four messages. A malformed optional filtered
+/// list is ignored independently of the raw messages.
 fn text_from(tag: Option<&Compound>) -> SignText {
     let mut out = SignText::default();
     let Some(tag) = tag else { return out };
-    // v1.12 Track 6: each message a component with its styles.
-    for (i, message) in tag.list("messages").unwrap_or_default().iter().take(4).enumerate() {
-        let text = match message {
-            Tag::String(s) => crate::text::Text::plain(s.clone()),
-            other => crate::text::from_tag(other).unwrap_or_default(),
-        };
-        out.set_line_text(i, &text);
+    let Some(messages) = tag.list("messages").filter(|list| list.len() == 4) else { return out };
+    for (i, message) in messages.iter().enumerate() {
+        if out.set_message(i, message_json(message)).is_none() {
+            return SignText::default();
+        }
+    }
+    if let Some(messages) = tag.list("filtered_messages").filter(|list| list.len() == 4) {
+        out.set_filtered(std::array::from_fn(|i| message_json(&messages[i])));
     }
     if let Some(name) = tag.string("color")
         && let Some(c) = DyeColor::ALL.into_iter().find(|c| color_name(*c) == name)
@@ -207,6 +240,9 @@ impl BlockEntityNbt for Signs {
             out.put("front_text", text_tag(&sign.front));
             out.put("back_text", text_tag(&sign.back));
             out.put("is_waxed", Tag::bool(sign.waxed));
+            if sign.allow_op_features {
+                out.put("allow_op_features", Tag::bool(true));
+            }
         }
         out
     }
@@ -216,6 +252,7 @@ impl BlockEntityNbt for Signs {
         sign.front = text_from(data.compound("front_text"));
         sign.back = text_from(data.compound("back_text"));
         sign.waxed = data.boolean("is_waxed").unwrap_or(false);
+        sign.allow_op_features = data.boolean("allow_op_features").unwrap_or(false);
         if world.wood_entities().sign(p) != Some(&sign) {
             world.put_sign(p, sign);
         }
