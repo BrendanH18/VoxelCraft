@@ -244,6 +244,13 @@ resolves at the block. Everyone reading that lectern sees the same page,
 and turning it updates the other readers. Picking the book back up keeps
 the resolved text.
 
+Map authors can put a book on a lectern or assign loot to a barrel in
+one `/setblock` command. An inline tag replaces the stored data, including
+any items. Use `/data merge block` for partial edits. Copying a chest
+with `/clone` keeps its name, lock and pending loot. Copying a lectern
+keeps the book and its open page. See the
+[placement examples](verification/2026-12-21-three-month-build.md#placing-a-block-with-stored-data).
+
 ### Menus and frame rate
 
 Menu Background Blur (Java's 0 to 10, default 5; 0 is OFF) blurs the
@@ -518,7 +525,11 @@ compact counter.
 - Break, place and pick blocks, with a selection outline and hotbar
 - Chests (8 planks in a ring): right-click to open 27 slots of storage
   above your inventory. Their contents are saved with the world and drop
-  when the chest is broken. Chests and furnaces face you when placed
+  when the chest is broken. Chests and furnaces face you when placed.
+  If a chest has a pending loot table, opening it rolls the contents
+  once. A hopper, comparator or item command can get there first.
+  Spectators can view a filled chest but can't trigger a pending roll
+  or move items. A shulker box with pending loot shows a tooltip hint.
 - Dropped items, like Minecraft's: mined blocks, mob loot, furnace
   contents, plants that pop off or wash away, and a third of what an
   explosion destroys drop as small spinning blocks or item icons (extra

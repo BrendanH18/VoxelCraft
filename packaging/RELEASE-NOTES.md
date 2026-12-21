@@ -49,6 +49,13 @@ Choose your download:
 - Data packs can supply brewing recipes, change more of what animals eat
   and where plants can grow, and use number providers and slot sources
   in loot tables.
+- A chest with a pending loot table fills when a player, comparator,
+  hopper or command first reads its contents. Spectators can look
+  inside once it has filled. A box with a waiting table shows a hint
+  in its tooltip.
+- Map authors can use `/setblock` to place a sign with actions, a
+  lectern with a book, a container with items or loot, or a command
+  block with a command. Supplying data replaces the stored fields.
 
 ### Graphics
 

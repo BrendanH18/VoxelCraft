@@ -144,6 +144,11 @@ If a later result in a shift-click does not fit, completed takes stand.
 This conservation rule differs from Java's partial moves. A merchant is
 claimed when its screen opens, including during a tick freeze. Closing the
 screen releases the claim even in a background dimension.
+The [departure paths](verification/2026-12-21-player-departure.md)
+share session cleanup for temporary inputs, cursor, work state and
+customer release. An online save closes a copy of that inventory. A
+level change settles the live one before detaching a player. A guest's
+crafting grid now belongs to the same player as its cursor.
 
 STR-03 remains partial. General container clicks and cursor movement still
 live in `Screen`, and the CLI has separate chest commands. Device and menu

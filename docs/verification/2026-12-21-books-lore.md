@@ -58,7 +58,18 @@ were imported.
   with contextual lore need these views. An entity selector or interpreted
   NBT can additionally request the loaded entity list. The breaker has a
   stable player ID, including when two players occupy the same position.
-  The pack reload transaction and ownership of registries are unchanged.
+  In the integrated build, [pack publication](2026-12-21-pack-reload.md)
+  shares the relevant registry and its text resolution scope.
+
+## Integrated guest access
+
+The [guest tests](../../src/app/lan/lectern.rs) also cover a page request
+before opening, an entirely different lectern, a replaced book, moving
+out of reach, a spectator and spawn protection. The host checks that it
+sent this reader the current book before applying a button press. This
+follows the active menu and permission checks in Java 26.4
+`ServerGamePacketListenerImpl.handleContainerButtonClick` and
+`LecternMenu.clickMenuButton`. The game uses its existing page channel.
 
 ## Evidence
 
@@ -159,9 +170,9 @@ scripts/boat-capture.sh --out target/captures/books-lore-tooltip --name set-lore
   hover fields survive resolution. Book screens still lack hit testing
   for those events.
 - The command checks use `/data` on a lectern and `/place template`.
-  The existing [block argument parser](../../src/commands/blocks.rs)
-  rejects inline block NBT in `/setblock` and `/fill`. This work leaves
-  that parser unchanged.
+  The [combined build](2026-12-21-three-month-build.md#placing-a-block-with-stored-data)
+  also loads `Book` and `Page` on `/setblock`. Inline lectern data in
+  `/fill` remains unsupported.
 - Game tables that roll with the simulation use a per-tick view for
   nearby entities, scores and storage. Changes after that snapshot may
   first appear in the next tick. Values supplied directly by a loot

@@ -93,8 +93,9 @@ death and disconnection.
 The menu re-evaluates the live recipe or price on a click. There is no new
 preview token on the wire. A still-valid changed recipe yields its current
 result. Reading offers can still initialize pending offers and explorer
-maps. This change does not alter the merchant's random sequence model,
-save formats, protocol, close or travel cleanup, or deferred loot.
+maps. The merchant's random sequence model and its saved format stay
+the same. The related [container work](2026-12-21-container-loot.md)
+handles deferred loot.
 
 ## Evidence
 

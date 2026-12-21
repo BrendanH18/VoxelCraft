@@ -866,7 +866,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.9 | Java 26.4 | Post-1.0 | Java 26.4 ("Deep Freeze") parity once it is released as a stable version (ice caves, icicles, frostbites, the Freezing effect and the rest of its changes); planned after its release, not from pre-releases (§1.2). Chosen by the owner on 2026-12-04 as v1.6, moved to v1.7 on 2026-12-06, to v1.8 on 2026-12-07 and to v1.9 later that day, while 26.4 was still a release candidate. See the [v1.9 plan](#v19-plan-2026-12-08) | Implemented, unverified (2026-12-09): plan approved by the owner on 2026-12-08; all eight tracks merged and integrated ([records](#v19-plan-2026-12-08)); version 1.9.0, LAN protocol 17, new worlds on generation 11; MC-311780's trigonometry is the one 26.4 change not followed. Included in [1.10](delivery-records.md#published-updates) before the owner's play |
 | v1.10 | Per-player dimensions and known gaps, round 4 | Post-1.0 | LAN players travel between dimensions on their own (the first multiplayer work after 1.0), issue [#147](https://github.com/BrendanH18/VoxelCraft/issues/147), and the known-gap items that need no owner decision: LAN and UI, mob AI, textured mobs, block and sound polish, commands, packs and loot, and world generation, in eight tracks. See the [v1.10 plan](#v110-plan-2026-12-10) | Implemented, unverified (2026-12-10): plan approved by the owner on 2026-12-10; all eight tracks merged and integrated ([records](#v110-plan-2026-12-10)); version 1.10.0, LAN protocol 18, new worlds on generation 12. [1.10](delivery-records.md#published-updates) shipped on 2026-12-12 UTC with v1.9, fixes from #157 to #164, #173 and #174, and a playtest waiver |
 | v1.11 | Dedicated server | Post-1.0 | The whole game run with no window and no local player (`voxelcraft --server`); Java's `server.properties`, console, logs, autosave and clean stop; operators, whitelist and bans with their commands and permission levels; the Multiplayer screen's saved server list with a status ping. See the [v1.11 plan](#v111-plan-2026-12-11) | Implemented, unverified (2026-12-11): plan approved by the owner on 2026-12-11; all four tracks merged and integrated ([records](#v111-plan-2026-12-11)); version 1.11.0, LAN protocol 19. [1.11](delivery-records.md#published-updates) shipped on 2026-12-12 UTC with the [server reliability follow-up](#v111-server-reliability) and a playtest waiver |
-| v1.12 | A shared world and known gaps, round 5 | Post-1.0 | Commands, selectors and the Tab list across dimensions; dedicated server leftovers (`/locate`, tab completion, Windows console shutdown); textured Nether, End and equine mobs; mob AI, text, command and block polish leftovers; owner decisions 6 and 13; CI issues #184 and #193, in nine tracks. See the [v1.12 plan](#v112-plan-2026-12-14) | Implemented, unverified (2026-12-14): plan approved by the owner on 2026-12-14; all nine tracks merged and integrated ([records](#v112-plan-2026-12-14)); version 1.12.0. The [command discovery follow-up](#v112-command-discovery) uses LAN protocol 21 |
+| v1.12 | A shared world and known gaps, round 5 | Post-1.0 | Commands, selectors and the Tab list across dimensions; dedicated server leftovers (`/locate`, tab completion, Windows console shutdown); textured Nether, End and equine mobs; mob AI, text, command and block polish leftovers; owner decisions 6 and 13; CI issues #184 and #193, in nine tracks. See the [v1.12 plan](#v112-plan-2026-12-14) | Implemented, unverified (2026-12-14): plan approved by the owner on 2026-12-14; all nine tracks merged and integrated ([records](#v112-plan-2026-12-14)); version 1.12.0. The [command discovery follow-up](#v112-command-discovery) introduced protocol 21. The [three-month build](#three-month-build) uses LAN protocol 22 |
 
 Notes:
 
@@ -4170,21 +4170,23 @@ here.
 
 <a id="three-month-build"></a>
 
-**Three-month build, starting 2026-12-21.** The work starts at `86aa3842`.
-The first priority is protecting running worlds and upgrades. The second
-is making the same interactions work for every player. The third is the
-remaining gameplay and pack work below. These are implementation targets.
-The owner's play and publication are separate decisions.
+**Three-month build, 2026-12-21.** The release plan gives an order
+without calendar dates. These three milestones group follow-up work
+on the earliest unreleased build, 1.12.0, by dependency. All three are
+integrated from `86aa3842`. The [implementation and check records](verification/2026-12-21-three-month-build.md)
+identify the tested paths and remaining gaps. No release date, version
+or requirement status changes here.
 
-| Month | Scope | Evidence needed |
+| Month | Changes | Evidence |
 | --- | --- | --- |
-| 1 | DEF-05 and UX-05b. Retire replaced pack data once readers finish. Reject broken reloads before changing the live world. Restore release-save coverage and refresh player documentation. | Repeated replacements, readers across reload, failed and repaired packs through local and server commands, upgrade and restart using actual 1.0, 1.8, 1.10 and 1.11 writers. |
-| 2 | [STR-03](restructuring.md#str-03--shared-gameplay-actions-and-session-ownership), PLY-04, AUT-04/05 and MOB-06. Share workstation transactions, clear seats and open inventories on departure, and send missing appearance state to guests. | Compare input paths and inventory totals. Exercise travel, death, disconnect, restart and two ends of a LAN connection. |
-| 3 | MOB-02, BLD-05, AUT-04c, DEF-03 and DEF-05. Use navigation for rams, handle deferred container loot on first access, support sign actions, resolve written pages, apply lore and read more pack tags in gameplay. | Real actions and command sources, obstruction, permissions, persistence, pack additions and removals, and guest behaviour. |
+| 1 | DEF-05 and UX-05b. Failed pack changes leave the running world intact. Startup can recover an existing world with built-in data. Old pack generations retire once their readers finish. | [Reload and recovery](verification/2026-12-21-pack-reload.md), [pack lifetime](verification/2026-12-21-pack-ownership.md) and [saving and reopening worlds from the 1.0, 1.8, 1.10 and 1.11 release writers](verification/2026-12-21-release-save-compatibility.md). |
+| 2 | [STR-03](restructuring.md#str-03--shared-gameplay-actions-and-session-ownership), PLY-04, AUT-04/05 and MOB-06. Share workstation transactions. Release seats, open inventories and merchant claims on departure. Send missing mob appearance to guests. | [Inventory and trade actions](verification/2026-12-21-shared-workstations.md), [death, travel and disconnect](verification/2026-12-21-player-departure.md) and [LAN appearance](verification/2026-12-21-lan-appearance.md). |
+| 3 | MOB-02, BLD-05, AUT-04c, DEF-03 and DEF-05. Use navigation for rams, handle deferred container loot on access, support sign actions, resolve written pages, apply lore, place and copy block data, use more pack tags and support brewing and loot providers. | [Movement](verification/2026-12-21-navigation.md), [containers](verification/2026-12-21-container-loot.md), [signs](verification/2026-12-21-sign-interactions.md), [books and lore](verification/2026-12-21-books-lore.md), [placement and copying](verification/2026-12-21-three-month-build.md#placing-a-block-with-stored-data), [tags](verification/2026-12-21-gameplay-tags.md) and [recipes and slot sources](verification/2026-12-21-pack-reload.md). |
 
-The build reserves LAN tags 59 for mob appearance, 60 for signs and 61
-for books if needed, with one protocol increment for incompatible wire
-changes. It allocates no block, item, state or terrain generation IDs.
+Update hosts and guests together. Protocol 22 carries mob appearance
+in State (tag 5), sign edits in tag 60 and lectern pages in tag 61.
+Tag 59 remains unused. The build allocates no block, item, state or
+terrain generation IDs.
 The scope leaves the [v1.12 plan](#v112-plan-2026-12-14)'s outstanding
 owner decisions, independent split-screen dimensions and internet
 hosting outside this build.

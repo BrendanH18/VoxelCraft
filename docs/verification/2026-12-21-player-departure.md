@@ -6,7 +6,9 @@
 
 **Implemented, pending owner play.** This covers departure from a seat,
 menu or level in the shared player work for v1.12 Tracks 1 and 6. Base
-`86aa3842`. The LAN protocol, IDs, save keys and enum orderings are unchanged.
+`86aa3842`. Departure itself adds no packet, ID, save key or enum
+reordering. [The integrated build](2026-12-21-three-month-build.md)
+uses LAN protocol 22.
 
 ## What the audit found
 

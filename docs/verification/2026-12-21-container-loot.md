@@ -205,11 +205,55 @@ project's small UI scene settings. The pad scene disables fall damage so
 the second player survives the elevated starting position. These captures
 show appearance only.
 
+## Combined command behavior
+
+A further check against the Java 26.4 server covered
+`SetBlockCommand`, `FillCommand`, `CloneCommands`, `PlaceCommand`,
+`StructureTemplate.placeInWorld`, `LevelChunk.setBlockState` and the
+`preRemoveSideEffects` methods on block entities. The update flag 256
+suppresses the removal effects and still clears the replaced block
+entity. This matters for a lectern's book dropped above its cell, stored
+furnace experience and a jukebox's music as well as the item list.
+An ordinary template cell without block entity data allows the normal
+spill. A strict placement or a template cell carrying data suppresses it.
+Explicit destruction still precedes any command replacement.
+
+`LevelChunk` distinguishes a changed block type from an update to
+the same block. `BlockBehaviour.shouldChangedStateKeepBlockEntity`
+defaults to false. `CopperChestBlock` makes an exception for other
+copper chests. A furnace lighting, a shelf taking water and a campfire
+going out keep their contents. A different furnace type, shelf wood,
+campfire type or hive type receives fresh storage.
+
+- [World tests](../../src/world/container_loot/tests.rs) compare ordinary
+  and command replacement of a furnace, brewing stand, lectern, campfire,
+  decorated pot, jukebox, shelf and chiseled bookshelf. They also exercise
+  all four combinations of strict mode and template data.
+- [Kept component tests](../../src/world/kept/tests.rs) check the name
+  of a waterlogged single chest during mining. Its live or just-removed
+  waterlogged state and the dry state used by loot are compared in the
+  same form.
+- [Reload and first access](../../tests/container_loot.rs) starts with
+  three chests pointing at one nested reward. A failed provider lookup
+  leaves the original reward in place. A repaired reload changes the
+  second chest's first roll without changing the opened chest. The last
+  chest is opened with the pack disabled and stays empty when the pack
+  comes back.
+- [Command tests](../../tests/predicates.rs) distinguish counting a
+  limited collection from streaming one item. Java's
+  `SlotCollection.Limited.size` evaluates the inner size before clamping
+  it. A filter can therefore access a later chest that an early stop on
+  copies leaves alone. A second test addresses a dropped item's
+  `contents` slot twice. As in `ItemEntity.setItem` and `tick`, a
+  temporary empty value followed by a stack keeps the entity.
+
 ## Boundaries
 
-- The December 10 record mentions inline block NBT on `/setblock`. The
-  current command parser refuses that syntax. Tests use `/setblock`
-  followed by `/data merge block`, or an item's `container_loot`.
+- The [combined command path](2026-12-21-three-month-build.md#placing-a-block-with-stored-data)
+  accepts a table and seed directly in `/setblock`. A table can also come
+  from `/data merge block` or an item's `container_loot`. A read-only loot
+  context sees the addressed block's own inventory snapshot. It cannot
+  open a second inventory while evaluating the current roll.
 - This change handles waiting tables. Existing generation that places
   already-filled structure chests and the legacy first-open record for
   bastions remain in place. No change to workstation actions, pack

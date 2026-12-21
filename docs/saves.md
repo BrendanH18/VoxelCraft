@@ -161,6 +161,14 @@ Java places. When the world opens, a dimension the player isn't in whose
 level file has tickets runs in the background until they run out. Saves
 without the key load as before.
 
+The dimension's `kept` entry records the names and components of placed
+blocks. Its original row has a position, a plain name and the component
+field, which can include a lock and a pending loot table. A styled name
+adds an optional fourth field. The three-field form still loads and is
+still written for plain names. The LAN view uses the plain name for
+screen titles. See [container name tests](../src/world/kept/tests.rs)
+and [command and clone tests](../tests/nbt_data.rs).
+
 A scripted run (screenshots, benchmarks) reads region files but never
 writes them, and a LAN client has none.
 
@@ -305,6 +313,13 @@ states:
   told to copy their saves first ([releases](releases.md#player-data-and-old-saves)).
 
 ## Interrupted and damaged saves
+
+If opening stops at a data-pack error, the world data itself may still
+be intact. Use **Back**, repair or move the named pack and open the
+world again. Before using **Safe Mode**, [back up the entire save](#backups).
+Safe Mode starts with the built-in data. Saving then can lose progress
+that depends on a missing pack. See [playing with packs](gameplay.md#resource-and-data-packs)
+or [dedicated server recovery](lan.md#dedicated-server).
 
 A save writes the region records as [above](#region-files) (before 1.0,
 `chunks.bin` to `chunks.bin.tmp`, renamed into place), then writes

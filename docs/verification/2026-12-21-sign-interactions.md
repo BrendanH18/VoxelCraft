@@ -123,7 +123,8 @@ code or assets were copied.
   no sign item component transfer for `sign_text_front`,
   `sign_text_back`, `waxed` or creative operator `block_entity_data`.
   A sign item places a fresh, unprivileged sign.
-- Sign block data on `/setblock` is specific to signs. General NBT on
+- The [combined build](2026-12-21-three-month-build.md#placing-a-block-with-stored-data)
+  supports inline data for all four block data readers. General NBT on
   `/fill` and block predicates remains outside this change. Commands
   use the dispatcher's existing supported syntax and limits, including
   the integrated host restriction on guest `difficulty`, `gamerule`,
@@ -136,6 +137,14 @@ code or assets were copied.
   server uses the full game and the serial-bound edit packet.
 - Sign rendering still uses unresolved components for selector, score
   and NBT text and the existing mesh rebuild cadence for obfuscation.
+
+## Integrated CLI behaviour
+
+The [local agent dispatcher](../../src/app/agents.rs) relinquishes any
+editor it acquired during placement on both success and error. The CLI
+has no open sign screen. A later explicit edit still has to acquire its
+own session. A guest with a graphical editor keeps the server-issued
+serial and lock until they finish or leave.
 
 ## Evidence
 
