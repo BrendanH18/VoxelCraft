@@ -813,8 +813,20 @@ const CHUNK_WGSL: &str = view_shader!(
     "materials"
 );
 const OVERLAY_WGSL: &str = view_shader!("overlay", "icons");
-const PARTICLES_WGSL: &str =
-    view_shader!("particles", "sky_common", "icons", "color", "lightmap", "fog", "lights", "materials");
+const PARTICLES_WGSL: &str = view_shader!(
+    "particles",
+    "sky_common",
+    "passes",
+    "sun",
+    "icons",
+    "color",
+    "lightmap",
+    "fog",
+    "scene",
+    "hue",
+    "lights",
+    "materials"
+);
 const ENTITY_WGSL: &str = view_shader!(
     "entity",
     "sky_common",
@@ -1188,7 +1200,7 @@ impl Renderer {
             sun = sun::Sun::new(&device, &chunk_layout, &chunk_shader, chunk_buffers[0].as_ref().unwrap());
             water = water::Water::new(&device, &chunk_layout, &chunk_shader, &chunk_buffers);
             particles =
-                particles::ParticlePass::new(&device, &queue, globals_layout, &blocks_layout, world_format, paged_blocks);
+                particles::ParticlePass::new(&device, &queue, globals_layout, &blocks_layout, world_format, paged_blocks, inputs);
             entities =
                 entity::EntityPass::new(&device, &queue, globals_layout, &blocks_layout, world_format, paged_blocks, inputs);
             outline = outline::Outline::new(&device, world_format);
@@ -2482,8 +2494,9 @@ mod tests {
     #[test]
     fn unshadowed_variants_do_not_require_comparison_samplers() {
         let every = [(false, false), (false, true), (true, false), (true, true)];
-        for (source, (shadows, effects)) in
-            [CHUNK_WGSL, ENTITY_WGSL, MODEL_WGSL].into_iter().flat_map(|s| every.map(|inputs| (s, inputs)))
+        for (source, (shadows, effects)) in [CHUNK_WGSL, ENTITY_WGSL, MODEL_WGSL, PARTICLES_WGSL]
+            .into_iter()
+            .flat_map(|s| every.map(|inputs| (s, inputs)))
         {
             for paged in [None, Some(707), Some(2048)] {
                 let inputs = Inputs { shadows, effects };

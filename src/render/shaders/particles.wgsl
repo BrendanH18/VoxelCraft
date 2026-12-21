@@ -37,7 +37,8 @@ struct Output {
     @location(1) color: vec4<f32>, @location(2) @interpolate(flat) light: vec4<f32>,
     @location(3) dist: vec3<f32>,
     @location(4) rel: vec3<f32>,
-    // 1 for the splash of a raindrop.
+    // 1 for the splash of a raindrop, plus twice Particle Detail's glow in
+    // sixteenths (`glow_of`).
     @location(5) @interpolate(flat) rain: f32,
 };
 @vertex fn vs_main(
@@ -57,9 +58,20 @@ struct Output {
     out.uv = mix(uv.xy, uv.zw, c);
     out.color = color; out.light = light; out.dist = fog_distances(center);
     out.rel = pos;
-    out.rain = roll.y;
+    out.rain = roll.y + 2. * round(clamp(roll.z, 0., 4.) * 16.);
     return out;
 }
+
+// Particle Detail (round 2, T6): how far past display white a glowing
+// particle goes, so Bloom catches it. 0 for the rest (render/particles.rs).
+fn glow_of(in: Output) -> f32 {
+    return floor(in.rain * 0.5) / 16.;
+}
+fn is_rain(in: Output) -> bool {
+    return in.rain - 2. * floor(in.rain * 0.5) > 0.5;
+}
+// Blocks over which a soft particle fades into what is behind it.
+const SOFT_DEPTH: f32 = 0.3;
 
 fn particle(in: Output) -> vec4<f32> {
     var texel: vec4<f32>;
@@ -76,14 +88,22 @@ fn particle(in: Output) -> vec4<f32> {
     // v1.0 R15b: particle.vsh's `sample_lightmap` at the particle's light;
     // full-bright particles read `FULL_BRIGHT`'s texel (block and sky 15).
     var light = in.light.xy * 15.;
-    if (in.light.w % 4.) > 1.5 { light = vec2<f32>(15.); }
-    let lit = from_srgb(sample_lightmap(light.y, light.x));
+    let bright = (in.light.w % 4.) > 1.5;
+    if bright { light = vec2<f32>(15.); }
+    var lit = from_srgb(sample_lightmap(light.y, light.x));
+    // Particle Detail: the sun's shadow and the colour of block light, as
+    // actors take them. Full-bright particles take no more light.
+    let detail = g.switches.y > 0.5 && g.shadows.w != PASS_PORTRAIT;
+    if detail && !bright {
+        lit *= sunlight(in.rel, vec3<f32>(0.0), in.light.x, in.light.y);
+        if g.detail.w > 0.5 { lit *= actor_hue(in.rel, vec3<f32>(0.0), in.light.x, in.light.y); }
+    }
     var base = texel.rgb * pow(in.color.rgb, vec3<f32>(2.2)) * lit;
-    // Full-bright particles take no more light.
-    if g.switches.x > 0.5 && (in.light.w % 4.) < 1.5 {
+    if g.switches.x > 0.5 && !bright {
         base += texel.rgb * pow(in.color.rgb, vec3<f32>(2.2)) * dynamic_light(in.rel, vec3<f32>(0.0), in.light.x, in.light.y);
     }
-    if in.rain > 0.5 && g.stages.w > 0.0 {
+    if detail { base *= 1. + glow_of(in); }
+    if is_rain(in) && g.stages.w > 0.0 {
         // Detailed Sky's rain takes the sky's colour (weather.wgsl), so its
         // splashes do too. The sprite only shades them, darker than a streak
         // because it is opaque and a streak is mostly air.
@@ -102,5 +122,16 @@ fn particle(in: Output) -> vec4<f32> {
 }
 
 @fragment fn fs_soft(in: Output) -> @location(0) vec4<f32> {
-    return particle(in);
+    var c = particle(in);
+    // Particle Detail: a soft particle fades where it meets the opaque
+    // world behind it (the translucent pass reads its depth copy), so smoke
+    // and flashes show no straight edge against the ground.
+    if g.switches.y > 0.5 && has_scene() {
+        let depth = depth_at(vec2<i32>(in.clip.xy));
+        if depth > 0.0 {
+            let behind = length(position_at(in.clip.xy / g.screen.zw, depth));
+            c.a *= clamp((behind - length(in.rel)) / SOFT_DEPTH, 0., 1.);
+        }
+    }
+    return c;
 }
