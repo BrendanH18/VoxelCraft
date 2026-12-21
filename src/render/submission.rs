@@ -63,12 +63,15 @@ phases! {
     Sun,ActorShadows,Reflection,Portrait,Mask,Opaque,Cutout,Cross,
     Actors,Models,Particles,Sky,Selection,Translucent,Clouds,Weather,
     Border,Outline,Edges,Hands,Hud,Blur,Menu,Title,Present,
-    Occlusion,Shafts,Bloom,Resolve
+    Occlusion,Shafts,Bloom,Resolve,
+    // Round 2's stages (post/), in their order.
+    Contact,Tint,Reflections,CloudVolume,Mist,Haze,Temporal,Focus,Motion,
+    Exposure,Lens
 }
 
 /// Vertices (or index references) multiplied by the number of instances.
 /// This is submitted work, not a count of vertex shader invocations.
-#[derive(Default, Clone, Copy)]
+#[derive(Clone, Copy, bytemuck::Zeroable)]
 pub(super) struct Work {
     pub visible: usize,
     pub mobs: [usize; 2],
@@ -80,6 +83,13 @@ pub(super) struct Work {
     pub pipelines: u32,
     pub pages: u32,
     counts: [u32; ALL.len()],
+}
+
+// A derived `Default` stops at arrays of 32, and there are more phases.
+impl Default for Work {
+    fn default() -> Self {
+        bytemuck::Zeroable::zeroed()
+    }
 }
 
 impl Work {

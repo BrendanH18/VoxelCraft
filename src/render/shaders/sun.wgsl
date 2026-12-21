@@ -10,6 +10,29 @@
 const SUN_DEPTH: f32 = 208.0;
 const SUN_TOWARD: f32 = 0.71;
 
+// The share of a fragment's light that comes straight from the sun or the
+// moon past the maps' shadow, for `material_alpha` (contact and coloured
+// shadows take it away or colour it). `sunlight` sets it the first time a
+// fragment asks, for the fragment's own point: surface.wgsl asks again past
+// a leaf crown afterwards, and that answer is not the leaf's.
+var<private> sun_direct: f32 = -1.0;
+
+fn sun_record(share: f32) {
+    if sun_direct < 0.0 { sun_direct = share; }
+}
+
+// The colour of the light the sun share is of, over its luma: the sun's
+// warmth against the sky's blue, as `sunlight` shades it halfway through its
+// incidence. Contact and coloured shadows take it away or colour it.
+const SUN_SHAPE: vec3<f32> = vec3<f32>(1.22, 0.976, 0.60);
+
+// The part of `all`, a fragment's finished colour, that its sun share is
+// of: `lit` is the same colour before light of its own (emission) was added.
+fn sun_share(lit: vec3<f32>, all: vec3<f32>) -> f32 {
+    let luma = vec3<f32>(0.2126, 0.7152, 0.0722);
+    return max(sun_direct, 0.0) * clamp(dot(lit, luma) / max(dot(all, luma), 1e-6), 0.0, 1.0);
+}
+
 // The way to the body that casts.
 fn sun_caster() -> vec3<f32> {
     return select(g.sun.xyz, -g.sun.xyz, g.sun.y < 0.0);
@@ -115,11 +138,17 @@ fn sun_distant(rel: vec3<f32>, bias: vec3<f32>, distance: f32) -> f32 {
 
 fn sunlight(rel: vec3<f32>, normal: vec3<f32>, sky: f32, block: f32) -> vec3<f32> {
     let one = vec3<f32>(1.0);
-    if g.shadows.x <= 0.0 { return one; }
+    if g.shadows.x <= 0.0 {
+        sun_record(0.0);
+        return one;
+    }
     let distance = length(rel);
     let weight = g.shadows.x * (1.0 - smoothstep(g.cascades[3].z, g.shadow_extent.w, distance))
         * smoothstep(0.48, 0.95, sky) * (1.0 - smoothstep(0.35, 1.0, block));
-    if weight <= 0.001 { return one; }
+    if weight <= 0.001 {
+        sun_record(0.0);
+        return one;
+    }
     let caster = sun_caster();
     let cosine = dot(normal, caster);
     let facing = select(-normal, normal, cosine >= 0.0);
@@ -155,5 +184,9 @@ fn sunlight(rel: vec3<f32>, normal: vec3<f32>, sky: f32, block: f32) -> vec3<f32
     // everywhere, including at the edge of the shadow map.
     let incidence = smoothstep(0.0, 0.42, cosine);
     let shade = mix(vec3<f32>(0.69, 0.76, 0.88), vec3<f32>(0.40, 0.51, 0.67), incidence);
-    return mix(one, shade, (1.0 - lit) * weight);
+    let gain = mix(one, shade, (1.0 - lit) * weight);
+    // What a full shadow here would take away of what is left.
+    let luma = vec3<f32>(0.2126, 0.7152, 0.0722);
+    sun_record(dot((one - shade) * (lit * weight), luma) / dot(gain, luma));
+    return gain;
 }

@@ -9,9 +9,10 @@ use super::{FORMAT, Kit, Phase, Quality, Recording, Stage};
 
 pub(super) const WGSL: &str = view_shader!("passes", "scene", "fullscreen", "bloom");
 
-/// The most images in a chain: a pass down to each and one back up from
-/// all but the smallest stay within [`super::PASSES`].
+/// The most images in a chain.
 const LEVELS: u32 = 7;
+/// A pass down to each image and one back up from all but the smallest.
+pub(super) const PASSES: u32 = 2 * LEVELS - 1;
 
 /// The chain's image sizes, largest first. The number of halvings follows
 /// the view's height, so the glow covers the same part of the picture at
@@ -108,8 +109,6 @@ mod tests {
                 assert!(sizes.windows(2).all(|p| p[1][0] <= p[0][0] && p[1][1] <= p[0][1]));
             }
         }
-        // With occlusion's three passes there is room left for the shafts.
-        const { assert!(2 * LEVELS - 1 + 3 + 4 <= super::super::PASSES) };
     }
 
     /// The resolve's dither never moves a colour the 8-bit image can hold to
@@ -171,6 +170,45 @@ mod tests {
         dark.dedup();
         stray.dedup();
         assert!(dark.is_empty() && stray.is_empty(), "without a glow: {dark:?}; shared with a dark block: {stray:?}");
+    }
+
+    /// The lamps round 2 checked by name glow too, the dimmer ones
+    /// included: furnaces, campfires, candles and the redstone torch from
+    /// their layers, and lit redstone ore, which draws the unlit ore's
+    /// layers, from `redstone_ore`, which Surface Detail asks.
+    #[test]
+    fn the_named_lamps_glow() {
+        use crate::world::block::{Block, STATE_CAPACITY, tex};
+        let lamps = lamps();
+        let shader = include_str!("../shaders/glow.wgsl");
+        let ores = format!("return layer == {}u || layer == {}u;", tex::REDSTONE_ORE, tex::DEEPSLATE_REDSTONE_ORE);
+        assert!(shader.contains(&ores), "redstone_ore names other layers than {ores}");
+        let named = [
+            "lit furnace",
+            "smoker",
+            "blast furnace",
+            "campfire",
+            "soul campfire",
+            "redstone torch",
+            "candle",
+            "redstone ore",
+            "deepslate redstone ore",
+        ];
+        for name in named {
+            let lit: Vec<Block> = (1..STATE_CAPACITY)
+                .map(|id| Block(id as u16))
+                .filter(|b| b.name() == name && b.emission() > 0)
+                .collect();
+            assert!(!lit.is_empty(), "no lit {name}");
+            for block in lit {
+                let tex = block.info().tex;
+                let glows = tex.iter().any(|t| lamps.contains(t))
+                    || (name.ends_with("candle") && lamps.contains(&4108))
+                    || (name.ends_with("redstone ore")
+                        && tex.iter().all(|t| [tex::REDSTONE_ORE, tex::DEEPSLATE_REDSTONE_ORE].contains(t)));
+                assert!(glows, "{name} ({}) has no glow", block.0);
+            }
+        }
     }
 
     /// Every filter's weights add up to 1, so a glow keeps its strength.

@@ -129,7 +129,8 @@ fn lit_cloud(in: VsOut) -> vec3<f32> {
         color = mix(color, fire * (0.35 + 0.9 * toward * toward * toward), glow.w * last * clamp(catches, 0.0, 0.9));
     }
     // Moonlight on tops and borders, so the night deck has a shape.
-    let moon = clear * smoothstep(0.02, 0.30, -h);
+    // The moon lights them by its phase (T4; full, the default, is 1).
+    let moon = clear * smoothstep(0.02, 0.30, -h) * (1.0 - 0.95 * (1.0 - moon_bright()));
     color += vec3<f32>(0.011, 0.015, 0.026) * (moon * (0.35 + 0.65 * max(-facing, 0.0)) * (0.4 + 0.6 * border));
 
     // Thin borders let light straight through: a bright rim round the sun

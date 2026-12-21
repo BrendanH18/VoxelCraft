@@ -45,7 +45,7 @@ pub(super) fn inputs(p: &FrameParams) -> [f32; 4] {
 
 /// Mist over low ground, from before sunrise until the sun has climbed
 /// about twenty degrees. None in rain or below ground.
-fn mist(p: &FrameParams) -> f32 {
+pub(super) fn mist(p: &FrameParams) -> f32 {
     if p.sun_dir.x <= 0.0 {
         return 0.0;
     }

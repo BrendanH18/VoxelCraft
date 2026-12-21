@@ -67,6 +67,21 @@ session_options! {
     sky in effects: bool = args.graphics_effects.map(|e| e.sky),
     foliage in effects: bool = args.graphics_effects.map(|e| e.foliage),
     colored_light in effects: bool = args.graphics_effects.map(|e| e.colored_light),
+    screen_reflections in effects: crate::render::Quality = args.graphics_effects.map(|e| e.screen_reflections),
+    volumetric_clouds in effects: crate::render::Quality = args.graphics_effects.map(|e| e.volumetric_clouds),
+    volumetric_fog in effects: crate::render::Quality = args.graphics_effects.map(|e| e.volumetric_fog),
+    dynamic_lights in effects: bool = args.graphics_effects.map(|e| e.dynamic_lights),
+    particles in effects: bool = args.graphics_effects.map(|e| e.particles),
+    contact_shadows in effects: bool = args.graphics_effects.map(|e| e.contact_shadows),
+    colored_shadows in effects: bool = args.graphics_effects.map(|e| e.colored_shadows),
+    heat_haze in effects: bool = args.graphics_effects.map(|e| e.heat_haze),
+    eye_adaptation in effects: bool = args.graphics_effects.map(|e| e.eye_adaptation),
+    temporal in effects: crate::render::Quality = args.graphics_effects.map(|e| e.temporal),
+    motion_blur in effects: crate::render::Quality = args.graphics_effects.map(|e| e.motion_blur),
+    depth_of_field in effects: crate::render::Quality = args.graphics_effects.map(|e| e.depth_of_field),
+    lens_flare in effects: bool = args.graphics_effects.map(|e| e.lens_flare),
+    color_grading in effects: crate::render::Quality = args.graphics_effects.map(|e| e.color_grading),
+    render_scale: u8 = args.render_scale,
     weather_opacity: u8 = args.weather_opacity,
     queue_notifications: bool = args.queue_notifications,
     improved_fog: bool = args.improved_fog,
@@ -181,6 +196,9 @@ pub struct Settings {
     pub edge_smoothing: bool,
     /// The other Enhanced effects, each under its own key.
     pub effects: crate::render::Effects,
+    /// Render Scale (`renderScale`): the share of the window's pixels an
+    /// Enhanced world is drawn at, in percent ([`RENDER_SCALE`]).
+    pub render_scale: u8,
     /// The compact FPS counter. v0.18 Track 2: off unless a saved
     /// `show_fps` line says otherwise; files that have one keep it.
     pub show_fps: bool,
@@ -587,6 +605,10 @@ pub const MIPMAP_LEVELS: (u32, u32) = (0, 4);
 pub const ENTITY_DISTANCE: (f64, f64) = (0.5, 5.0);
 /// Weather Effect Radius's range and default in blocks.
 pub const WEATHER_RADIUS: (u32, u32) = (3, 10);
+/// Render Scale's range in percent, in steps of [`RENDER_SCALE_STEP`]. The
+/// top is the window's own size and the default.
+pub const RENDER_SCALE: (u8, u8) = (50, 100);
+pub const RENDER_SCALE_STEP: u8 = 5;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -603,6 +625,7 @@ impl Default for Settings {
             reflections: Default::default(),
             edge_smoothing: false,
             effects: Default::default(),
+            render_scale: RENDER_SCALE.1,
             show_fps: false,
             view_bobbing: true,
             particles: Default::default(),
@@ -847,6 +870,7 @@ impl Settings {
             key if crate::render::Effects::KEYS.contains(&key) => {
                 self.effects.set(key, value);
             }
+            "renderScale" => self.render_scale = value.parse().unwrap_or(self.render_scale),
             "sunShadows" => self.sun_shadows = crate::render::Quality::parse(value).unwrap_or(self.sun_shadows),
             "reflections" => self.reflections = crate::render::Quality::parse(value).unwrap_or(self.reflections),
             "directionalAudio" => flag(&mut self.directional_audio),
@@ -994,6 +1018,7 @@ impl Settings {
         for key in crate::render::Effects::KEYS {
             out.push_str(&format!("{key}={}\n", self.effects.get(key).unwrap_or_default()));
         }
+        out.push_str(&format!("renderScale={}\n", self.render_scale));
         out.push_str(&format!("sunShadows={}\nreflections={}\n", self.sun_shadows.name(), self.reflections.name()));
         // v1.10 Track 2: Java's keys, after the v1.9 options so older files
         // (which lack them) load the defaults.
@@ -1104,6 +1129,9 @@ impl Settings {
         self.entity_distance = (self.entity_distance.clamp(lo, hi) * 4.0).round() / 4.0;
         self.weather_radius = self.weather_radius.clamp(WEATHER_RADIUS.0, WEATHER_RADIUS.1);
         self.weather_opacity = self.weather_opacity.clamp(25, 100);
+        // The nearest step.
+        let step = RENDER_SCALE_STEP;
+        self.render_scale = (self.render_scale.clamp(RENDER_SCALE.0, RENDER_SCALE.1) + step / 2) / step * step;
         self.darkness_effect_scale = self.darkness_effect_scale.clamp(0.0, 1.0);
         self.voice_volume = self.voice_volume.clamp(0.0, 1.0);
         self.chat = self.chat.clamped();
@@ -1537,6 +1565,26 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
             assert_eq!(Settings::parse(&s.serialize()).effects, effects);
         }
         assert_eq!(Settings::parse("bloom=max\nwavingPlants=2").effects, crate::render::Effects::default());
+        // A file from before round 2 keeps its eight and gets the defaults
+        // of the rest.
+        let old = Settings::parse("ambientOcclusion=off\nbloom=high\ndetailedSky=off\ncoloredLight=off");
+        assert_eq!(
+            old.effects,
+            crate::render::Effects {
+                ambient_occlusion: Off,
+                bloom: High,
+                sky: false,
+                colored_light: false,
+                ..Default::default()
+            }
+        );
+        assert_eq!(old.render_scale, 100);
+        for (saved, loaded) in [("70", 70), ("50", 50), ("52", 50), ("73", 75), ("20", 50), ("140", 100), ("x", 100)] {
+            assert_eq!(Settings::parse(&format!("renderScale={saved}")).render_scale, loaded, "{saved}");
+        }
+        let s = Settings { render_scale: 85, ..Settings::default() };
+        assert!(s.serialize().contains("renderScale=85\n"));
+        assert_eq!(Settings::parse(&s.serialize()).render_scale, 85);
         assert_eq!(Settings::parse("weatherOpacity=0").weather_opacity, 25);
         assert_eq!(Settings::parse("weatherOpacity=110").weather_opacity, 100);
         for sun_shadows in [Off, Medium, High] {
@@ -1776,6 +1824,7 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
             reflections: crate::render::Quality::Off,
             edge_smoothing: true,
             effects: crate::render::Effects::all(crate::render::Quality::High),
+            render_scale: 60,
             weather_opacity: 55,
             directional_audio: true,
             chat_links: false,

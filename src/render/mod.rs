@@ -43,7 +43,7 @@ mod view;
 pub(crate) use sun::shadow_light;
 pub(crate) use view::pose_filter;
 mod water;
-pub use quality::{Effects, Quality};
+pub use quality::{Effects, Preset, Quality};
 mod block_item_sprites;
 pub mod block_model;
 mod blur;
@@ -60,8 +60,9 @@ mod gpu_timer;
 pub mod hand;
 pub mod horizon;
 mod hue;
-pub use hue::HeldLight;
 mod item_sprites;
+pub(crate) mod lights;
+pub mod look;
 mod meshes;
 mod outline;
 mod pack_textures;
@@ -73,6 +74,7 @@ mod post;
 #[cfg(test)]
 mod shader_equivalence;
 pub mod signs;
+mod surface;
 pub mod textures;
 pub mod ui;
 #[cfg(test)]
@@ -187,8 +189,43 @@ struct Globals {
     cascades: [[f32; 4]; 4],
     hue: [f32; 4],
     grade: [f32; 4],
+    /// Round 2's levels and switches, from `Effects` (globals.wgsl).
+    levels: [f32; 4],
+    switches: [f32; 4],
+    camera: [f32; 4],
+    look: [f32; 4],
+    /// Last frame's view-projection in this frame's camera-relative space.
+    prev_view_proj: [[f32; 4]; 4],
+    /// Two for each round-2 track, from `EXTRA_TEMPORAL` on.
+    extra: [[f32; 4]; 16],
+    /// [`lights::MAX`] dynamic lights, two each.
+    lights: [[f32; 4]; 2 * lights::MAX],
     damage: selection::Damage,
 }
+
+impl Globals {
+    /// A round-2 track's two `extra` slots, from one of the `EXTRA_`
+    /// constants.
+    fn extra_slots(&mut self, first: usize) -> &mut [[f32; 4]; 2] {
+        self.extra[first..].first_chunk_mut().expect("an EXTRA_ constant")
+    }
+}
+
+// The view's uniforms must fit the smallest uniform binding wgpu allows
+// (`Limits::downlevel_webgl2_defaults`, which `support.rs` starts from).
+const _: () = assert!(std::mem::size_of::<Globals>() <= 16 << 10);
+
+/// `Globals::extra`'s slots, two vec4s for each round-2 track. The same
+/// names are in globals.wgsl. A track fills only its own two, in its own
+/// `track_inputs` (`post::inputs` calls each).
+const EXTRA_TEMPORAL: usize = 0;
+const EXTRA_REFLECTIONS: usize = 2;
+const EXTRA_WATER: usize = 4;
+const EXTRA_SKY: usize = 6;
+const EXTRA_CAMERA: usize = 8;
+const EXTRA_LIGHT: usize = 10;
+const EXTRA_SURFACES: usize = 12;
+const EXTRA_SHADOWS: usize = 14;
 
 /// Usually a section is one allocation. An exceptionally dense one
 /// occupies consecutive parts with the same world origin.
@@ -303,8 +340,12 @@ pub struct FrameParams {
     pub edge_smoothing: bool,
     /// The other Enhanced effects. Classic draws none of them.
     pub effects: Effects,
-    /// A lit item in this view's player's hand.
-    pub held_light: Option<HeldLight>,
+    /// Render Scale: the share of the view's pixels the Enhanced world is
+    /// drawn at, 0.5 to 1 (1 for the whole view). Unused until temporal
+    /// upscaling draws it.
+    pub render_scale: f32,
+    /// Round 2's per-track inputs, which the app fills in `app/look.rs`.
+    pub look: look::Look,
     pub medium: voxelcraft::atmosphere::Medium,
     pub entity_shadows: bool,
     /// Seconds since start (animations).
@@ -612,6 +653,8 @@ pub struct Renderer {
     post: Option<post::Post>,
     /// The colour of block light round each view.
     hue: hue::Hue,
+    /// Round 2's dynamic lights, faded per view.
+    lights: lights::Lights,
     // Each split-screen view keeps its own terrain order and GPU copy.
     blends: Vec<blend::Order>,
     ui_pipeline: wgpu::RenderPipeline,
@@ -759,21 +802,66 @@ const CHUNK_WGSL: &str = view_shader!(
     "passes",
     "sun",
     "water",
+    "waves",
+    "lava",
     "color",
     "lightmap",
     "fog",
     "scene",
     "hue",
     "glow",
-    "surface"
+    "surface_common",
+    "surface",
+    "lights",
+    "materials",
+    "tint_map"
 );
 const OVERLAY_WGSL: &str = view_shader!("overlay", "icons");
-const PARTICLES_WGSL: &str = view_shader!("particles", "sky_common", "icons", "color", "lightmap", "fog");
-const ENTITY_WGSL: &str =
-    view_shader!("entity", "sky_common", "passes", "sun", "icons", "color", "lightmap", "fog", "hue", "glow");
-const MODEL_WGSL: &str =
-    view_shader!("block_model", "sky_common", "passes", "sun", "icons", "color", "lightmap", "fog", "hue", "glow");
-const SKY_WGSL: &str = view_shader!("sky", "sky_common", "color");
+const PARTICLES_WGSL: &str = view_shader!(
+    "particles",
+    "sky_common",
+    "passes",
+    "sun",
+    "icons",
+    "color",
+    "lightmap",
+    "fog",
+    "scene",
+    "hue",
+    "lights",
+    "materials"
+);
+const ENTITY_WGSL: &str = view_shader!(
+    "entity",
+    "sky_common",
+    "passes",
+    "sun",
+    "icons",
+    "color",
+    "lightmap",
+    "fog",
+    "hue",
+    "glow",
+    "surface_common",
+    "lights",
+    "materials"
+);
+const MODEL_WGSL: &str = view_shader!(
+    "block_model",
+    "sky_common",
+    "passes",
+    "sun",
+    "icons",
+    "color",
+    "lightmap",
+    "fog",
+    "hue",
+    "glow",
+    "surface_common",
+    "lights",
+    "materials"
+);
+const SKY_WGSL: &str = view_shader!("sky", "sky_common", "color", "materials");
 const CLOUDS_WGSL: &str = view_shader!("clouds", "sky_common", "color");
 const WEATHER_WGSL: &str = view_shader!("weather", "sky_common", "color", "lightmap", "fog");
 const BORDER_WGSL: &str = view_shader!("border");
@@ -815,6 +903,7 @@ fn lit_shader(source: &'static str, pages: Option<u32>, inputs: Inputs) -> wgpu:
     without(inputs.shadows, include_str!("shaders/sun.wgsl"), include_str!("shaders/sun_off.wgsl"));
     without(inputs.effects, include_str!("shaders/scene.wgsl"), include_str!("shaders/scene_off.wgsl"));
     without(inputs.effects, include_str!("shaders/hue.wgsl"), include_str!("shaders/hue_off.wgsl"));
+    without(inputs.effects, include_str!("shaders/lights.wgsl"), include_str!("shaders/lights_off.wgsl"));
     wgpu::ShaderSource::Wgsl(source)
 }
 
@@ -1117,7 +1206,7 @@ impl Renderer {
             sun = sun::Sun::new(&device, &chunk_layout, &chunk_shader, chunk_buffers[0].as_ref().unwrap());
             water = water::Water::new(&device, &chunk_layout, &chunk_shader, &chunk_buffers);
             particles =
-                particles::ParticlePass::new(&device, &queue, globals_layout, &blocks_layout, world_format, paged_blocks);
+                particles::ParticlePass::new(&device, &queue, globals_layout, &blocks_layout, world_format, paged_blocks, inputs);
             entities =
                 entity::EntityPass::new(&device, &queue, globals_layout, &blocks_layout, world_format, paged_blocks, inputs);
             outline = outline::Outline::new(&device, world_format);
@@ -1187,6 +1276,7 @@ impl Renderer {
             world,
             post: None,
             hue: Default::default(),
+            lights: Default::default(),
             blends: Default::default(),
             ui_pipeline,
             ui_format,
@@ -2100,12 +2190,21 @@ impl Renderer {
             cascades: [[0.0; 4]; 4],
             hue: [0.0; 4],
             grade: [1.0, 0.0, 0.0, 0.0],
+            levels: [0.0; 4],
+            switches: [0.0; 4],
+            camera: [0.0; 4],
+            look: [0.0; 4],
+            prev_view_proj: [[0.0; 4]; 4],
+            extra: [[0.0; 4]; 16],
+            lights: [[0.0; 4]; 2 * lights::MAX],
             damage: selection::Damage::new(&p.cracks),
         };
         if effects {
             post::inputs(p, &mut globals);
+            self.temporal_inputs(frame.views, p, &camera, vp, &mut globals);
         }
         self.prepare_hue(frame.views, p, &mut globals, world);
+        self.prepare_lights(frame.views, p, &mut globals);
         let lines = self.selection_lines(p);
         // v1.5 Track 6 (DEF-04): this view's player's skin on the arms.
         if let Some(hand) = &p.hand {
@@ -2166,7 +2265,9 @@ impl Renderer {
         encoder.work.shadow_only = self.entities.shadow_only;
         encoder.work.models = p.block_models.len();
         self.prepare_portrait(&mut encoder, p.portrait.as_ref(), frame.views, &globals, &mut stats);
-        let deck = self.clouds.layer(cloud_offset[1]);
+        // Volumetric clouds stand taller than the box clouds they replace.
+        let volume = effects.then(|| post::clouds::volume_layer(p, cloud_offset[1])).flatten();
+        let deck = volume.or_else(|| self.clouds.layer(cloud_offset[1]));
         self.prepare_blends(&mut encoder.commands, &mut stats, &camera, deck, frame.views);
         let order = &self.blends[frame.views];
         self.particles.upload(&self.queue, &camera, &order.particles);
@@ -2179,10 +2280,10 @@ impl Renderer {
         // v0.15 Track D: glowing entities into the outline mask, only on
         // frames that have one.
         let glowing = self.entities.glowing();
-        // The HDR image holds just this view, from 0, 0.
-        let local = if effects { Viewport { x: 0, y: 0, ..vp } } else { vp };
+        // The HDR image holds just this view, from 0, 0, at Render Scale's size.
+        let local = if effects { post::temporal::drawn_viewport(p, vp) } else { vp };
         if glowing {
-            let size = if effects { (vp.width, vp.height) } else { (self.config.width, self.config.height) };
+            let size = if effects { (local.width, local.height) } else { (self.config.width, self.config.height) };
             let (mask, _) = self.outline.mask(&self.device, size);
             let mut pass = encoder.begin(
                 Phase::Mask,
@@ -2204,8 +2305,8 @@ impl Renderer {
                     multiview_mask: None,
                 },
             );
-            pass.set_viewport(local.x as f32, local.y as f32, vp.width as f32, vp.height as f32, 0.0, 1.0);
-            pass.set_scissor_rect(local.x, local.y, vp.width, vp.height);
+            pass.set_viewport(local.x as f32, local.y as f32, local.width as f32, local.height as f32, 0.0, 1.0);
+            pass.set_scissor_rect(local.x, local.y, local.width, local.height);
             pass.set_bind_group(0, &self.views.world.group, &[]);
             pass.set_bind_group(1, &self.blocks_bg, &[]);
             self.entities.draw_mask(&mut pass);
@@ -2402,8 +2503,9 @@ mod tests {
     #[test]
     fn unshadowed_variants_do_not_require_comparison_samplers() {
         let every = [(false, false), (false, true), (true, false), (true, true)];
-        for (source, (shadows, effects)) in
-            [CHUNK_WGSL, ENTITY_WGSL, MODEL_WGSL].into_iter().flat_map(|s| every.map(|inputs| (s, inputs)))
+        for (source, (shadows, effects)) in [CHUNK_WGSL, ENTITY_WGSL, MODEL_WGSL, PARTICLES_WGSL]
+            .into_iter()
+            .flat_map(|s| every.map(|inputs| (s, inputs)))
         {
             for paged in [None, Some(707), Some(2048)] {
                 let inputs = Inputs { shadows, effects };
@@ -2465,11 +2567,45 @@ mod tests {
             wind,
             cascades,
             hue,
-            grade
+            grade,
+            levels,
+            switches,
+            camera,
+            look,
+            prev_view_proj,
+            extra,
+            lights
         );
         let shader: Vec<_> = members.iter().map(|m| (m.name.as_deref().unwrap(), m.offset as usize)).collect();
         assert_eq!(shader, rust);
         assert_eq!(*span as usize, std::mem::size_of::<Globals>());
+    }
+
+    /// Each round-2 track has two `extra` slots of its own, under the same
+    /// names in the shaders and the renderer.
+    #[test]
+    fn every_track_has_its_own_extra_slots() {
+        let source = include_str!("shaders/globals.wgsl");
+        let slots = [
+            ("TEMPORAL", EXTRA_TEMPORAL),
+            ("REFLECTIONS", EXTRA_REFLECTIONS),
+            ("WATER", EXTRA_WATER),
+            ("SKY", EXTRA_SKY),
+            ("CAMERA", EXTRA_CAMERA),
+            ("LIGHT", EXTRA_LIGHT),
+            ("SURFACES", EXTRA_SURFACES),
+            ("SHADOWS", EXTRA_SHADOWS),
+        ];
+        for (i, (name, slot)) in slots.into_iter().enumerate() {
+            assert_eq!(slot, 2 * i, "{name}");
+            assert!(source.contains(&format!("const EXTRA_{name}: u32 = {slot}u;")), "{name}");
+        }
+        let mut globals = Globals::zeroed();
+        assert_eq!(globals.extra.len(), 2 * slots.len());
+        globals.extra_slots(EXTRA_SHADOWS)[1] = [1.0; 4];
+        assert_eq!(globals.extra[15], [1.0; 4]);
+        assert!(source.contains(&format!("const MAX_LIGHTS: u32 = {}u;", lights::MAX)));
+        assert!(source.contains(&format!("lights: array<vec4<f32>, {}>,", 2 * lights::MAX)));
     }
 
     #[test]
@@ -2526,7 +2662,11 @@ mod tests {
             assert!(source.contains("let t = clamp((angle - start) / (end - start), 0.0, 1.0);"));
             assert!(source.contains("color = srgb_mix(color, g.fog_color.rgb, t * t * (3.0 - 2.0 * t));"));
         }
-        assert!(SKY_WGSL.contains("return vec4<f32>(sky_background(normalize(far.xyz / far.w)), 1.0);"));
+        assert!(
+            SKY_WGSL.contains(
+                "return vec4<f32>(sky_background(normalize(far.xyz / far.w)), material_alpha(0.0, 1.0, 0.0));"
+            )
+        );
         // Java's smoothstep(start, end, angle) with start above end, as the
         // shader writes it out.
         let alpha = |[start, end]: [f32; 2], angle: f32| {

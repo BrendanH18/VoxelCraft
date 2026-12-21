@@ -1590,6 +1590,8 @@ fn visual_quality_choices_survive_preset_switches_and_cli_bounds() {
             "on",
             "--edge-smoothing",
             "on",
+            "--render-scale",
+            "65",
         ]
         .map(String::from),
     )
@@ -1598,9 +1600,13 @@ fn visual_quality_choices_survive_preset_switches_and_cli_bounds() {
         (cli.sun_shadows, cli.reflections, cli.weather_opacity, cli.queue_notifications, cli.edge_smoothing),
         (Some(Quality::Off), Some(Quality::High), Some(40), Some(true), Some(true))
     );
+    assert_eq!(cli.render_scale, Some(65));
     for bad in [
         ["--weather-opacity", "24"],
         ["--weather-opacity", "101"],
+        ["--render-scale", "45"],
+        ["--render-scale", "105"],
+        ["--render-scale", "72"],
         ["--reflections", "max"],
         ["--sun-shadows", "nan"],
         ["--edge-smoothing", "maybe"],
@@ -1638,4 +1644,55 @@ fn effect_buttons_step_through_their_choices() {
     assert_eq!(label(&screen, &host, video::Id::Effect("bloom")), "Bloom: Medium");
     host.no_effects = true;
     assert_eq!(label(&screen, &host, video::Id::Effect("bloom")), "Bloom: Unavailable");
+}
+
+/// The preset over the effects cycles OFF, Default and High, shows Custom
+/// for anything else and never touches the camera's four. Render Scale
+/// moves in fives below them. Both need Enhanced and a device for it.
+#[test]
+fn the_effects_preset_and_render_scale() {
+    use crate::render::{Effects, Quality};
+    let mut host = Host::default();
+    host.settings.enhanced_graphics = true;
+    host.settings.effects.lens_flare = true;
+    let mut screen = VideoSettings;
+    let widgets = screen.widgets(&host, (640.0, 360.0));
+    let at = |id| widgets.iter().position(|w| w.id == id).unwrap();
+    assert_eq!(at(video::Id::EffectsPreset), at(video::Id::EffectsHeader) + 1);
+    assert_eq!(at(video::Id::Effect("ambientOcclusion")), at(video::Id::EffectsPreset) + 1);
+    assert_eq!(at(video::Id::RenderScale), at(video::Id::Effect("colorGrading")) + 1);
+    assert_eq!(label(&screen, &host, video::Id::EffectsPreset), "Effects: Default");
+    for (caption, temporal) in [("High", Quality::High), ("OFF", Quality::Off), ("Default", Quality::Off)] {
+        screen.activate(&mut host, video::Id::EffectsPreset);
+        assert_eq!(label(&screen, &host, video::Id::EffectsPreset), format!("Effects: {caption}"));
+        assert_eq!(host.settings.effects.temporal, temporal);
+        assert!(host.settings.effects.lens_flare, "{caption} kept Lens Flare");
+    }
+    screen.activate(&mut host, video::Id::Effect("bloom"));
+    assert_eq!(label(&screen, &host, video::Id::EffectsPreset), "Effects: Custom");
+    screen.activate(&mut host, video::Id::EffectsPreset);
+    assert_eq!(host.settings.effects, Effects { lens_flare: true, ..Effects::default() }, "Custom goes to Default");
+
+    assert_eq!(label(&screen, &host, video::Id::RenderScale), "Render Scale: 100%");
+    screen.slide(&mut host, video::Id::RenderScale, 0.0);
+    assert_eq!(host.settings.render_scale, 50);
+    screen.slide(&mut host, video::Id::RenderScale, 0.52);
+    assert_eq!(label(&screen, &host, video::Id::RenderScale), "Render Scale: 75%");
+
+    host.settings.enhanced_graphics = false;
+    let before = host.settings;
+    screen.activate(&mut host, video::Id::EffectsPreset);
+    screen.slide(&mut host, video::Id::RenderScale, 1.0);
+    assert_eq!(host.settings, before, "Classic keeps both");
+    for w in screen.widgets(&host, (640.0, 360.0)) {
+        if matches!(w.id, video::Id::EffectsPreset | video::Id::RenderScale) {
+            assert!(!w.enabled, "{:?}", w.id);
+        }
+    }
+    host.settings.enhanced_graphics = true;
+    host.no_effects = true;
+    assert_eq!(label(&screen, &host, video::Id::EffectsPreset), "Effects: Unavailable");
+    assert_eq!(label(&screen, &host, video::Id::RenderScale), "Render Scale: Unavailable");
+    screen.slide(&mut host, video::Id::RenderScale, 1.0);
+    assert_eq!(host.settings.render_scale, 75);
 }

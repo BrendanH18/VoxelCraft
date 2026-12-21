@@ -4140,6 +4140,29 @@ counterpart. Classic stays the picture compared with Java and doesn't
 change. World light, saves, IDs, the simulation and the LAN protocol are
 unchanged. No release number or requirement state changes here.
 
+<a id="enhanced-graphics-2026-12-21"></a>
+
+**Enhanced graphics, round 2 (owner request, 2026-12-21).** Implemented,
+unverified ([design](graphics.md#round-2),
+[record](verification/2026-12-21-enhanced-graphics-round-2.md)). The owner
+asked for a second round of effects: temporal smoothing with a Render
+Scale, motion blur, screen reflections, flowing water and lava, heat haze,
+volumetric clouds, a richer night sky, eye adaptation, depth of field, lens
+flare, colour grading, dynamic lights, volumetric fog, more particle and
+surface detail, and contact and coloured shadows. Eight tracks built them
+on one shared foundation, each with its own setting. By default Enhanced
+now draws screen reflections, volumetric clouds and fog, dynamic lights,
+particle detail, contact and coloured shadows, heat haze and eye
+adaptation, and a frame of the `survival` scene takes 4.89 ms on the
+record's rented card against 3.10 before. Temporal smoothing, motion blur,
+depth of field, lens flare and colour grading are off until chosen. These
+are VoxelCraft choices with no Java counterpart, apart from the moon's
+phase, which follows Java's count. Classic stays the picture compared with
+Java and doesn't change. World light, saves, IDs, the simulation and the
+LAN protocol are unchanged. Not yet played, and not seen on macOS, Windows
+or integrated graphics. No release number or requirement state changes
+here.
+
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
 fresh-world and long-session acceptance passes are recorded; save migration/

@@ -53,6 +53,8 @@ mod levels;
 // v1.10 Track 2 (UX-03b): the loading overlay and Monochrome Logo.
 mod loading;
 mod locator;
+// Round 2 of the Enhanced effects: each track's inputs.
+mod look;
 pub(crate) mod mac_quit;
 mod menu;
 mod mobs;
@@ -98,6 +100,7 @@ mod trial;
 mod utilities;
 mod workstations;
 pub use crate::simulation::survival;
+pub(crate) use settings::{RENDER_SCALE, RENDER_SCALE_STEP};
 pub use voxelcraft::rules::GameMode;
 mod title;
 mod weather;
@@ -337,12 +340,17 @@ struct Game {
     /// Shared Overworld spawn changed by `/setworldspawn`.
     world_spawn: glam::IVec3,
     weather: weather::Weather,
+    /// Surface Detail's wet ground and settled snow, eased toward the weather.
+    weathering: crate::render::look::Weathering,
     weather_verts: Vec<crate::render::weather::WeatherVertex>,
     started: Instant,
     /// `--animation-time`: the animation clock stays here instead of running.
     animation_time: Option<f32>,
     /// Compass and clock needles wobbling outside the Overworld.
     dial_wobble: std::cell::Cell<(crate::item::Wobbler, crate::item::Wobbler)>,
+    /// Round 2's sky (T4): how wet the air is after rain, and the cold share
+    /// of the land round the eye (`look::sky`).
+    sky_memory: std::cell::Cell<look::SkyMemory>,
     last_save: Instant,
     // HUD/F3 stats, refreshed twice a second using presented frames.
     stats_since: Instant,
@@ -391,6 +399,8 @@ struct Game {
     brush_scene: Vec<(IVec3, IVec3, u8)>,
     /// R8b: `--gateway-age`, applied once the screenshot's world settles.
     gateway_age: Option<u64>,
+    /// `--turn`: degrees per second, and the yaw of the captured frame.
+    turn: Option<(f32, Option<f32>)>,
     /// v1.0 gap Track 8c: `--projectile` arrows and tridents to stick in blocks.
     projectile_scene: Vec<(bool, IVec3, bool)>,
     /// `--open-block`: a container to open once placements are done.
@@ -2845,6 +2855,13 @@ impl Game {
                     }
                     log::info!("--gateway-age {age}: {} gateways after the scan", fight.gateway_entities.list.len());
                 }
+                // `--turn`: the frame before the capture looks back by about
+                // one frame's turn, and the capture turns into the pose.
+                if let Some((rate, from)) = &mut self.turn {
+                    let yaw = self.session.player.yaw;
+                    *from = Some(yaw);
+                    self.session.player.yaw = yaw - (*rate * self.last_frame.elapsed().as_secs_f32()).to_radians();
+                }
                 self.screenshot_state = 1;
                 false
             }
@@ -2884,6 +2901,9 @@ impl Game {
             1 if self.world_icon.as_ref().is_some_and(|i| !i.done()) && self.screenshot.is_some() => false,
             // Settled for one frame (uploads applied); capture on the next.
             1 => {
+                if let Some((_, Some(yaw))) = self.turn {
+                    self.session.player.yaw = yaw;
+                }
                 self.renderer.request_capture(path);
                 self.screenshot_state = 2;
                 false
@@ -3169,6 +3189,13 @@ impl Game {
         // v1.2 Track 9: Biome Blend (a no-op unless it changed, or this is
         // a new world or dimension).
         self.world.set_biome_blend(self.settings.biome_blend);
+        // Round 2 of Enhanced graphics: fluids' flow for Water Detail, and
+        // Classic's quads without it.
+        self.world.set_fluid_detail(
+            self.settings.enhanced_graphics
+                && self.renderer.effects_supported
+                && self.settings.effects.water != crate::render::Quality::Off,
+        );
         // v1.7 Track 4: and when the packs' colour maps changed.
         self.world.sync_pack_tints();
         // v1.10 Track 6 (PLY-03d): spectators under
@@ -3525,14 +3552,8 @@ impl Game {
             reflections: self.settings.reflections,
             edge_smoothing: self.settings.edge_smoothing,
             effects: self.settings.effects,
-            held_light: (self.session.vitals.visible() && self.session.mode != GameMode::Spectator)
-                .then(|| {
-                    let main = self.session.inventory.get(self.body.actions.selected);
-                    let hands = [main, self.session.inventory.offhand].map(|s| s.map(|s| s.item));
-                    let yaw = self.session.player.yaw;
-                    crate::render::HeldLight::carried(eye, yaw, self.settings.left_handed, hands)
-                })
-                .flatten(),
+            render_scale: f32::from(self.settings.render_scale) / 100.0,
+            look: Default::default(),
             entity_shadows: self.settings.entity_shadows,
             time: scene.time,
             // v1.1 Track 5: `GameRenderer.shouldRenderBlockOutline`: an
@@ -3608,6 +3629,7 @@ impl Game {
             ui_under_blur: blur_from.unwrap_or(0),
         };
         atmosphere.apply(&mut params);
+        params.look = self.look(&params, &self.session);
         // v0.18 Track 7: `--panorama` renders each face as a square 90-degree view.
         if self.panorama_face.is_some() {
             params.hand = None;
@@ -3626,7 +3648,7 @@ impl Game {
         if self.renderer.capture_pending() {
             let m = self.world.mesh_stats();
             log::info!(
-                "Graphics settings: distance={} scale={} enhanced={} improved_fog={} edges={} shadows={:?} reflections={:?} effects={:?} weather={}% mipmaps={} queue_notices={}",
+                "Graphics settings: distance={} scale={} enhanced={} improved_fog={} edges={} shadows={:?} reflections={:?} effects={:?} render_scale={}% weather={}% mipmaps={} queue_notices={}",
                 self.world.render_distance(),
                 self.ui_scale(),
                 self.settings.enhanced_graphics,
@@ -3635,6 +3657,7 @@ impl Game {
                 self.settings.sun_shadows,
                 self.settings.reflections,
                 self.settings.effects,
+                self.settings.render_scale,
                 self.settings.weather_opacity,
                 self.settings.mipmap_levels,
                 self.settings.queue_notifications

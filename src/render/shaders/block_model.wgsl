@@ -98,6 +98,8 @@ fn vs_hand(
     @location(4) tint: vec4<f32>,
 ) -> VsOut {
     var out = transform(pos, uv, layer, light, tint);
+    // Temporal smoothing's jitter is for the world: the hands hold still.
+    out.clip = vec4<f32>(out.clip.xy - g.extra[EXTRA_TEMPORAL].xy * out.clip.w, out.clip.zw);
     out.clip.z = min(out.clip.z, out.clip.w);
     out.dist = vec3<f32>(0.0);
     out.hand = 1u;
@@ -123,12 +125,15 @@ fn glint(uv: vec2<f32>) -> vec3<f32> {
 struct Shaded {
     color: vec3<f32>,
     alpha: f32,
+    // The sun share of the colour (`sun_share` in sun.wgsl), 0 for hands.
+    sun: f32,
 }
 
 fn model_texel(in: VsOut) -> vec4<f32> {
     let layer = in.layer & ~GLINT_FLAG;
-    let dx = dpdx(in.uv);
-    let dy = dpdy(in.uv);
+    // The hands are drawn at the view's full size.
+    let dx = dpdx(in.uv) * select(texel_scale(), 1.0, in.hand != 0u);
+    let dy = dpdy(in.uv) * select(texel_scale(), 1.0, in.hand != 0u);
     if layer >= BIG_BASE {
         return textureSampleGrad(big, blocks_sampler, in.uv, layer - BIG_BASE, dx, dy);
     }
@@ -155,12 +160,34 @@ fn shade_fragment(in: VsOut) -> Shaded {
     // face shade and the sun-facing tint.
     let sky_level = in.light.x * 15.0;
     let block_level = in.light.z * 15.0;
+    let sun = sunlight(select(in.rel, vec3<f32>(0.0), in.hand != 0u),
+                       select(normal, g.sun.xyz, in.hand != 0u), in.light.x, in.light.z);
     let lit = from_srgb(sample_lightmap(block_level, sky_level)) * in.light.y * sun_tint(block_level, sky_level, normal)
-        * sunlight(select(in.rel, vec3<f32>(0.0), in.hand != 0u),
-                   select(normal, g.sun.xyz, in.hand != 0u), in.light.x, in.light.z);
+        * sun;
     var c = tex.rgb * in.tint * select(lit, vec3<f32>(in.light.y), g.shadows.w == PASS_PORTRAIT);
+    var hue = vec3<f32>(1.0);
     if g.detail.w > 0.5 && g.shadows.w != PASS_PORTRAIT {
-        c *= block_hue(select(in.rel, vec3<f32>(0.0), in.hand != 0u), normal, in.light.x, in.light.z);
+        hue = block_hue(select(in.rel, vec3<f32>(0.0), in.hand != 0u), normal, in.light.x, in.light.z);
+        c *= hue;
+    }
+    let sunny = select(c, vec3<f32>(0.0), in.hand != 0u);
+    if g.switches.x > 0.5 && g.shadows.w != PASS_PORTRAIT {
+        c += tex.rgb * in.tint
+            * dynamic_light(select(in.rel, vec3<f32>(0.0), in.hand != 0u), normal, in.light.x, in.light.z);
+    }
+    if g.detail.y > 0.5 && g.shadows.w != PASS_PORTRAIT && in.hand == 0u {
+        // Surface Detail: rain and highlights by the block's family (a
+        // sign's wood, an item's none).
+        let layer = in.layer & ~GLINT_FLAG;
+        var family = MATTE;
+        if layer >= BIG_BASE {
+            family = WOODEN;
+        } else if layer < 8192u {
+            family = surface_kind(layer) & 15u;
+        }
+        // `sun` and `hue` were found at the model itself, as `hand` is 0.
+        c = actor_surface(c, tex.rgb * in.tint, normal, in.rel, in.light.xz, sun.r, family_gloss(family),
+                          FAMILY_BODY[family].y, hue);
     }
     if g.stages.y > 0.5 {
         c += emission(in.layer & ~GLINT_FLAG, tex.rgb * in.tint, in.light.z);
@@ -171,6 +198,7 @@ fn shade_fragment(in: VsOut) -> Shaded {
     var out: Shaded;
     out.color = object_fog(c, in.dist, in.rel);
     out.alpha = tex.a;
+    out.sun = sun_share(sunny, c);
     return out;
 }
 
@@ -180,7 +208,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if s.alpha < 0.5 {
         discard;
     }
-    return vec4<f32>(s.color, 1.0);
+    return vec4<f32>(s.color, material_alpha(0.0, 1.0, s.sun));
 }
 
 // v1.0 gap track 6b: translucent items (stained glass), blended.

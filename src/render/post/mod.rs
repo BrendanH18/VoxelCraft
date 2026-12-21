@@ -6,8 +6,19 @@
 //! storage textures, so the renderer keeps its present device requirements.
 
 mod bloom;
+pub(super) mod clouds;
+pub(super) mod contact;
+pub(super) mod exposure;
+mod focus;
+pub(super) mod haze;
+mod lens;
+mod mist;
+mod motion;
 mod occlusion;
+pub(super) mod reflections;
 mod shafts;
+pub(super) mod temporal;
+mod tint;
 
 use super::{
     DEPTH_FORMAT, FrameParams, Globals, Phase, Quality, RenderStats, Renderer, Viewport, edges,
@@ -16,8 +27,23 @@ use super::{
 };
 
 pub(super) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-/// The most passes a view's stages record, for the GPU timer.
-pub(super) const PASSES: u32 = 24;
+/// The most passes a view records, for the GPU timer: the opaque world,
+/// the translucent world, the hands and the resolve, then each stage's own.
+pub(super) const PASSES: u32 = 4
+    + occlusion::PASSES
+    + contact::PASSES
+    + tint::PASSES
+    + reflections::PASSES
+    + clouds::PASSES
+    + shafts::PASSES
+    + mist::PASSES
+    + haze::PASSES
+    + temporal::PASSES
+    + focus::PASSES
+    + motion::PASSES
+    + bloom::PASSES
+    + exposure::PASSES
+    + lens::PASSES;
 
 /// The HDR image must be drawn to, blended into, filtered and copied.
 pub(super) fn supported(adapter: &wgpu::Adapter) -> bool {
@@ -54,6 +80,36 @@ pub(super) fn inputs(p: &FrameParams, globals: &mut Globals) {
     let wet = if p.dimension.has_sky() { p.rain } else { 0.0 };
     globals.wind = [0.928, 0.371, 0.35 + 0.65 * wet, wet];
     globals.hue = super::hue::eye(p.camera);
+    // Round 2's settings: a level is 0 off, 1 Medium, 2 High; a switch 0
+    // or 1. Nothing reads them until a track's stage or material does.
+    globals.levels =
+        [e.screen_reflections.level(), e.volumetric_clouds.level(), e.volumetric_fog.level(), e.temporal.level()];
+    globals.switches = [
+        f32::from(e.dynamic_lights),
+        f32::from(e.particles),
+        f32::from(e.contact_shadows),
+        f32::from(e.colored_shadows),
+    ];
+    globals.camera =
+        [f32::from(e.eye_adaptation), e.motion_blur.level(), e.depth_of_field.level(), f32::from(e.lens_flare)];
+    globals.look = [e.color_grading.level(), f32::from(e.heat_haze), p.render_scale, 0.0];
+    // Each track fills its own two `extra` slots from `p.look`.
+
+    temporal::track_inputs(p, globals);
+
+    reflections::track_inputs(p, globals);
+
+    haze::track_inputs(p, globals);
+
+    clouds::track_inputs(p, globals);
+
+    exposure::track_inputs(p, globals);
+
+    super::lights::track_inputs(p, globals);
+
+    super::surface::track_inputs(p, globals);
+
+    contact::track_inputs(p, globals);
 }
 
 /// A view's images, the size of its rectangle.
@@ -66,41 +122,121 @@ struct Images {
     size: [u32; 2],
 }
 
+/// What a stage's group 1 holds after fullscreen.wgsl's `image` and
+/// `second`, from binding 2, for [`Kit::layout`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code, reason = "for the round-2 stages; the first to use each variant keeps it")]
+pub(super) enum Input {
+    /// `texture_2d<f32>`, filterable.
+    Image,
+    /// `texture_depth_2d`.
+    Depth,
+    /// A filtering `sampler`.
+    Sampler,
+    /// `texture_3d<f32>`, filterable.
+    Volume,
+}
+
+/// Group 1's room in a stage's pipeline, as [textures, samplers]. With the
+/// effects a device gives a shader stage 19 textures and 4 samplers
+/// (`support::DevicePlan`). The view's group 0 takes 6 and 2, which leaves
+/// 13 and 2 for group 1, fullscreen.wgsl's two images included.
+const ROOM: [u32; 2] = [13, 2];
+
+/// The textures and samplers of a group 1 with `more` after the two images.
+fn room(more: &[Input]) -> [u32; 2] {
+    let samplers = more.iter().filter(|&&input| input == Input::Sampler).count() as u32;
+    [2 + more.len() as u32 - samplers, samplers]
+}
+
+/// A stage's group 1 and its pipeline layout, group 0 being the view's.
+pub(super) struct Layout {
+    group: wgpu::BindGroupLayout,
+    pipeline: wgpu::PipelineLayout,
+}
+
+fn layout(device: &wgpu::Device, view: &wgpu::BindGroupLayout, label: &str, more: &[Input]) -> Layout {
+    let [textures, samplers] = room(more);
+    assert!(
+        textures <= ROOM[0] && samplers <= ROOM[1],
+        "{label}: group 1 has room for {} textures and {} samplers",
+        ROOM[0],
+        ROOM[1]
+    );
+    let texture = |sample_type| wgpu::BindingType::Texture {
+        sample_type,
+        view_dimension: wgpu::TextureViewDimension::D2,
+        multisampled: false,
+    };
+    let entries: Vec<_> = [Input::Image, Input::Image]
+        .iter()
+        .chain(more)
+        .enumerate()
+        .map(|(binding, input)| wgpu::BindGroupLayoutEntry {
+            binding: binding as u32,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: match input {
+                Input::Image => texture(wgpu::TextureSampleType::Float { filterable: true }),
+                Input::Depth => texture(wgpu::TextureSampleType::Depth),
+                Input::Sampler => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                Input::Volume => wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D3,
+                    multisampled: false,
+                },
+            },
+            count: None,
+        })
+        .collect();
+    let group =
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: &entries });
+    let pipeline = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(label),
+        bind_group_layouts: &[Some(view), Some(&group)],
+        immediate_size: 0,
+    });
+    Layout { group, pipeline }
+}
+
 /// What the stages build their passes from.
 pub(super) struct Kit {
     pub device: wgpu::Device,
+    view: wgpu::BindGroupLayout,
     /// Group 0 is the view's, group 1 two images (fullscreen.wgsl).
-    layout: wgpu::PipelineLayout,
-    images: wgpu::BindGroupLayout,
+    images: Layout,
 }
 
 impl Kit {
     fn new(device: &wgpu::Device, view: &wgpu::BindGroupLayout) -> Self {
-        let entry = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let images = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("stage images"),
-            entries: &[entry(0), entry(1)],
-        });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("stage"),
-            bind_group_layouts: &[Some(view), Some(&images)],
-            immediate_size: 0,
-        });
-        Self { device: device.clone(), layout, images }
+        Self { images: layout(device, view, "stage images", &[]), device: device.clone(), view: view.clone() }
+    }
+
+    /// A group 1 for a stage that reads more than two images: `image` and
+    /// `second` at bindings 0 and 1, then `more` from binding 2, which the
+    /// stage's shader declares after fullscreen.wgsl. Build its pipelines
+    /// with [`Self::pipeline_in`] and its groups with [`Self::bind_in`].
+    /// Panics past [`ROOM`].
+    #[allow(dead_code, reason = "for the round-2 stages")]
+    pub fn layout(&self, label: &str, more: &[Input]) -> Layout {
+        layout(&self.device, &self.view, label, more)
     }
 
     /// A pipeline over the whole target from `fs` of a stage's shader.
     pub fn pipeline(
         &self,
+        label: &str,
+        wgsl: &'static str,
+        fs: &str,
+        format: wgpu::TextureFormat,
+        blend: Option<wgpu::BlendState>,
+    ) -> wgpu::RenderPipeline {
+        self.pipeline_in(&self.images, label, wgsl, fs, format, blend)
+    }
+
+    /// [`Self::pipeline`] over a group 1 from [`Self::layout`].
+    pub fn pipeline_in(
+        &self,
+        layout: &Layout,
         label: &str,
         wgsl: &'static str,
         fs: &str,
@@ -113,7 +249,7 @@ impl Kit {
         });
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
-            layout: Some(&self.layout),
+            layout: Some(&layout.pipeline),
             vertex: wgpu::VertexState {
                 module: &module,
                 entry_point: Some("vs_full"),
@@ -154,12 +290,25 @@ impl Kit {
 
     /// Group 1: `image` and `second` in fullscreen.wgsl.
     pub fn bind(&self, image: &wgpu::TextureView, second: &wgpu::TextureView) -> wgpu::BindGroup {
+        self.bind_in(&self.images, image, second, &[])
+    }
+
+    /// A group 1 of `layout`: the two images, then `more` in the order of
+    /// the layout's inputs.
+    pub fn bind_in(
+        &self,
+        layout: &Layout,
+        image: &wgpu::TextureView,
+        second: &wgpu::TextureView,
+        more: &[wgpu::BindingResource<'_>],
+    ) -> wgpu::BindGroup {
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("stage images"),
-            layout: &self.images,
+            layout: &layout.group,
             entries: &[image, second]
                 .map(wgpu::BindingResource::TextureView)
                 .into_iter()
+                .chain(more.iter().cloned())
                 .enumerate()
                 .map(|(i, resource)| wgpu::BindGroupEntry { binding: i as u32, resource })
                 .collect::<Vec<_>>(),
@@ -224,22 +373,50 @@ pub(super) struct Post {
     kit: Kit,
     views: Vec<Images>,
     occlusion: occlusion::Occlusion,
+    contact: contact::Contact,
+    tint: tint::Tint,
+    reflections: reflections::Reflections,
+    clouds: clouds::Clouds,
     shafts: shafts::Shafts,
+    mist: mist::Mist,
+    haze: haze::Haze,
+    temporal: temporal::Temporal,
+    focus: focus::Focus,
+    motion: motion::Motion,
     bloom: bloom::Bloom,
+    exposure: exposure::Exposure,
+    lens: lens::Lens,
     resolve: wgpu::RenderPipeline,
+    /// The resolve's group 1: the view, bloom, then eye adaptation's and
+    /// lens flare's states.
+    resolve_inputs: Layout,
     black: wgpu::TextureView,
 }
 
-pub(super) const RESOLVE_WGSL: &str = view_shader!("passes", "scene", "fullscreen", "resolve");
+pub(super) const RESOLVE_WGSL: &str =
+    view_shader!("passes", "scene", "fullscreen", "camera", "exposure", "lens", "resolve");
 
 impl Post {
     fn new(device: &wgpu::Device, view: &wgpu::BindGroupLayout, output: wgpu::TextureFormat) -> Self {
         let kit = Kit::new(device, view);
+        let resolve_inputs = kit.layout("resolve", &[Input::Image, Input::Image]);
         Self {
             occlusion: occlusion::Occlusion::new(&kit),
+            contact: contact::Contact::new(&kit),
+            tint: tint::Tint::new(&kit),
+            reflections: reflections::Reflections::new(&kit),
+            clouds: clouds::Clouds::new(&kit),
             shafts: shafts::Shafts::new(&kit),
+            mist: mist::Mist::new(&kit),
+            haze: haze::Haze::new(&kit),
+            temporal: temporal::Temporal::new(&kit),
+            focus: focus::Focus::new(&kit),
+            motion: motion::Motion::new(&kit),
             bloom: bloom::Bloom::new(&kit),
-            resolve: kit.pipeline("resolve", RESOLVE_WGSL, "fs_resolve", output, None),
+            exposure: exposure::Exposure::new(&kit),
+            lens: lens::Lens::new(&kit),
+            resolve: kit.pipeline_in(&resolve_inputs, "resolve", RESOLVE_WGSL, "fs_resolve", output, None),
+            resolve_inputs,
             // wgpu clears an image before its first read.
             black: kit.image("no bloom", [1, 1], FORMAT),
             views: Vec::new(),
@@ -252,8 +429,19 @@ impl Post {
         if !self.views.is_empty() {
             self.views.clear();
             self.occlusion.release();
+            self.contact.release();
+            self.tint.release();
+            self.reflections.release();
+            self.clouds.release();
             self.shafts.release();
+            self.mist.release();
+            self.haze.release();
+            self.temporal.release();
+            self.focus.release();
+            self.motion.release();
             self.bloom.release();
+            self.exposure.release();
+            self.lens.release();
         }
     }
 
@@ -291,15 +479,20 @@ impl Renderer {
         world: WorldView<'_>,
     ) {
         let WorldView { slot, vp, output, load, clear, .. } = world;
-        let size = [vp.width, vp.height];
-        let local = Viewport { x: 0, y: 0, ..vp };
+        // The world's images are Render Scale's share of the view, and
+        // temporal smoothing brings them to `full` before the hands.
+        let full = [vp.width, vp.height];
+        let local = temporal::drawn_viewport(p, vp);
+        let size = [local.width, local.height];
         let mut post =
             self.post.take().unwrap_or_else(|| Post::new(&self.device, self.views.layout(), self.frame_format));
         let images = post.images(slot, size);
         self.views.set_scene(&self.device, Some(&images.opaque));
         // Smoothing filters the world into the HDR image before the hands,
         // which stay sharp, and before light spreads over the edges.
-        let target = if p.edge_smoothing {
+        // Temporal smoothing smooths the edges itself, so the filter is off.
+        let smoothing = p.edge_smoothing && p.effects.temporal == Quality::Off;
+        let target = if smoothing {
             self.edges
                 .get_or_insert_with(|| edges::Edges::new(&self.device, FORMAT))
                 .prepare(&self.device, &self.queue, slot, &images.color, &images.depth, local)
@@ -310,48 +503,92 @@ impl Renderer {
             }
             images.color.clone()
         };
-        let depth = |load, store| wgpu::RenderPassDepthStencilAttachment {
-            view: &images.depth,
+        let depth_in = |view, load, store| wgpu::RenderPassDepthStencilAttachment {
+            view,
             depth_ops: Some(wgpu::Operations { load, store }),
             stencil_ops: None,
         };
+        let depth = |load, store| depth_in(&images.depth, load, store);
         {
             let depth = depth(wgpu::LoadOp::Clear(0.0), wgpu::StoreOp::Store);
             let mut pass = world_pass(encoder, Phase::Opaque, &target, clear, depth);
             self.draw_solid(&mut pass, stats);
         }
+        // From here a stage may read the opaque depth (`scene_depth`), and
+        // from the colour copy on its colour (`scene_image`).
         copy(encoder, &images.depth, &images.opaque.1);
-        let stage = Stage { kit: &post.kit, scene: &self.views.scene, color: &target, size, slot, effects: p.effects };
-        if p.effects.ambient_occlusion != Quality::Off {
+        let e = p.effects;
+        let stage = Stage { kit: &post.kit, scene: &self.views.scene, color: &target, size, slot, effects: e };
+        if e.ambient_occlusion != Quality::Off {
             post.occlusion.draw(encoder, &stage);
         }
+        // Contact and coloured shadows read the sun share in the opaque
+        // colour's alpha, so it is copied early for them too.
+        let tint = self.sun.tint_map(slot);
+        if self.sun.shining && (e.contact_shadows || e.colored_shadows) {
+            copy(encoder, &target, &images.opaque.0);
+            if let Some(map) = tint.filter(|_| e.colored_shadows) {
+                post.tint.draw(encoder, &stage, map);
+            }
+            if e.contact_shadows {
+                let tint = tint.map(|map| post.tint.group(&post.kit, slot, map));
+                post.contact.draw(encoder, &stage, tint);
+            }
+        }
         copy(encoder, &target, &images.opaque.0);
+        if e.screen_reflections != Quality::Off {
+            post.reflections.draw(encoder, &stage);
+        }
+        // Volumetric clouds march here and draw in the box clouds' place
+        // among the translucent world.
+        if clouds::active(p) {
+            self.clouds.volume = Some(post.clouds.draw(encoder, &stage));
+        }
         {
             let depth = depth(wgpu::LoadOp::Load, wgpu::StoreOp::Store);
             let mut pass = world_pass(encoder, Phase::Translucent, &target, wgpu::LoadOp::Load, depth);
             self.draw_over(&mut pass, stats, &self.views.scene, &world);
         }
-        if p.effects.light_shafts != Quality::Off && self.sun.shining {
+        if e.light_shafts != Quality::Off && self.sun.shining {
             post.shafts.draw(encoder, &stage);
         }
-        if p.edge_smoothing {
+        if e.volumetric_fog != Quality::Off {
+            post.mist.draw(encoder, &stage, &images.depth, self.hue.levels(slot), self.sun_supported);
+        }
+        if let Some(mode) = haze::mode(p, self.sun.shining) {
+            post.haze.draw(encoder, &stage, mode, self.sun.shining);
+        }
+        if smoothing {
             let edges = self.edges.as_ref().unwrap();
             drop(edges.finish(encoder, slot, &images.color, None, local, clear));
+        }
+        let stage = Stage { color: &images.color, ..stage };
+        // From here the image is the view's full size, and so is `Stage::size`;
+        // the scene images stay at the drawn size (`g.screen.zw`).
+        let (color, hands) = post.temporal.draw(encoder, &stage, &images, full);
+        let stage = Stage { color: &color, size: full, ..stage };
+        if e.depth_of_field != Quality::Off {
+            post.focus.draw(encoder, &stage);
+        }
+        if e.motion_blur != Quality::Off && post.temporal.moving(slot) {
+            post.motion.draw(encoder, &stage);
         }
         if p.hand.is_some() {
             // Hands never touch the world, so they get a fresh depth image
             // in the upper half of its range, as `draw_plain` gives them.
-            let depth = depth(wgpu::LoadOp::Clear(0.0), wgpu::StoreOp::Discard);
-            let mut pass = world_pass(encoder, Phase::Hands, &images.color, wgpu::LoadOp::Load, depth);
+            let depth = depth_in(&hands, wgpu::LoadOp::Clear(0.0), wgpu::StoreOp::Discard);
+            let mut pass = world_pass(encoder, Phase::Hands, &color, wgpu::LoadOp::Load, depth);
             pass.set_viewport(0.0, 0.0, vp.width as f32, vp.height as f32, 0.5, 1.0);
             self.draw_held(&mut pass);
         }
-        let stage = Stage { color: &images.color, ..stage };
-        let glow = match p.effects.bloom {
+        let glow = match e.bloom {
             Quality::Off => None,
             _ => post.bloom.draw(encoder, &stage),
         };
-        let images = post.kit.bind(&images.color, glow.unwrap_or(&post.black));
+        let adapted = if e.eye_adaptation { Some(post.exposure.draw(encoder, &stage)) } else { None };
+        let seen = if e.lens_flare { Some(post.lens.draw(encoder, &stage)) } else { None };
+        let camera = [adapted, seen].map(|state| wgpu::BindingResource::TextureView(state.unwrap_or(&post.black)));
+        let images = post.kit.bind_in(&post.resolve_inputs, &color, glow.unwrap_or(&post.black), &camera);
         {
             let mut pass = color_pass(encoder, Phase::Resolve, output, load);
             pass.set_viewport(vp.x as f32, vp.y as f32, vp.width as f32, vp.height as f32, 0.0, 1.0);
@@ -398,7 +635,19 @@ mod tests {
         for (name, source) in [
             ("occlusion", super::occlusion::WGSL),
             ("shafts", super::shafts::WGSL),
+            ("reflections", super::reflections::WGSL),
+            ("contact and tint", super::contact::WGSL),
+            ("mist", super::mist::WGSL),
+            ("mist without sun maps", super::mist::FLAT_WGSL),
+            ("haze", super::haze::WGSL),
+            ("haze, lit", super::haze::LIT_WGSL),
             ("bloom", super::bloom::WGSL),
+            ("volumetric clouds", super::clouds::WGSL),
+            ("temporal", super::temporal::WGSL),
+            ("motion", super::motion::WGSL),
+            ("focus", super::focus::WGSL),
+            ("exposure", super::exposure::WGSL),
+            ("lens", super::lens::WGSL),
             ("resolve", super::RESOLVE_WGSL),
         ] {
             let module =
@@ -407,5 +656,27 @@ mod tests {
                 .validate(&module)
                 .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
         }
+    }
+
+    /// Group 1's room is what the device plan leaves beside the view's
+    /// group 0, and fullscreen.wgsl's two images count.
+    #[test]
+    fn group_one_fits_beside_the_view() {
+        use super::super::{support, view};
+        use super::Input::{Depth, Image, Sampler};
+        let entries = view::Bindings::entries(true, true);
+        let count = |sampler: bool| {
+            let fragment = entries.iter().filter(|e| e.visibility.contains(wgpu::ShaderStages::FRAGMENT));
+            fragment
+                .filter(|e| match e.ty {
+                    wgpu::BindingType::Texture { .. } => !sampler,
+                    wgpu::BindingType::Sampler(_) => sampler,
+                    _ => false,
+                })
+                .count() as u32
+        };
+        assert_eq!(super::ROOM, [support::fragment_textures(true) - count(false), support::SAMPLERS - count(true)]);
+        assert_eq!(super::room(&[]), [2, 0]);
+        assert_eq!(super::room(&[Depth, Sampler, Image, Sampler]), [4, 2]);
     }
 }

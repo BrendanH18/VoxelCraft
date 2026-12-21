@@ -488,6 +488,7 @@ impl Game {
             "effects": crate::render::Effects::KEYS
                 .map(|key| format!("{key}={}", settings.effects.get(key).unwrap_or_default()))
                 .join(","),
+            "render_scale": settings.render_scale,
             "weather_opacity": settings.weather_opacity,
             "mipmap_levels": settings.mipmap_levels,
             "entity_shadows": settings.entity_shadows,

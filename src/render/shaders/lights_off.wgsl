@@ -1,0 +1,2 @@
+// lights.wgsl on a device without room for the effects' images.
+fn dynamic_light(rel: vec3<f32>, normal: vec3<f32>, sky: f32, block: f32) -> vec3<f32> { return vec3<f32>(0.0); }

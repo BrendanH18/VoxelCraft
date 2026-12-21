@@ -69,11 +69,10 @@ fn water_normal(rel: vec3<f32>) -> vec3<f32> {
 }
 
 // ---------------------------------------------------------------------
-// Water Detail (g.detail.z). Only the level surface of still water, from
-// above and below. Flowing water, falls and every other translucent face
-// keep the older blend in chunk.wgsl.
+// Water Detail (g.detail.z): the surface of still and flowing water from
+// above and below, and falls. Every other translucent face, and the sides
+// of water that no fall or step makes, keep the older blend in chunk.wgsl.
 
-const TAU: f32 = 6.2831853;
 // A source's surface lies 2/16 under its cell's top.
 fn still_water(in: VsOut) -> bool {
     return abs(fract(in.local.y) - 0.875) < 0.02;
@@ -128,6 +127,183 @@ fn waves_at(p: vec2<f32>, footprint: f32, open: f32, rain: f32) -> Waves {
     return w;
 }
 
+// mesh.rs `fluid_data`: a water or lava face's flow and falls. A top has
+// the direction it flows in (bits 0-2, eighths of a turn from +x toward
+// +z), whether it flows, and on which sides a fall lands beside it. A side
+// has whether a fall passes it, whether it rises out of lower water (a
+// step, or the cell a fall lands in) and whether its fall reaches water
+// just below it.
+const FLUID_FLOWS: u32 = 8u;
+const FLUID_FALL: u32 = 16u;
+const FLUID_STEP: u32 = 32u;
+const FLUID_LANDS: u32 = 128u;
+
+fn fluid_data(in: VsOut) -> u32 {
+    return (u32(in.variant.w) >> 10u) & 255u;
+}
+
+// The way a top flows as whole steps on x and z, (1, 0), (1, 1) and so on.
+fn flow_steps(data: u32) -> vec2<f32> {
+    let angle = f32(data & 7u) * 0.7853982;
+    return round(vec2<f32>(cos(angle), sin(angle)) * 1.2);
+}
+
+// A wave that runs down a flow along `a` (whole steps): `c` cycles in 128
+// blocks along and across it, fewer on a diagonal, at about `speed` blocks
+// a second. Its cycles and turns stay whole numbers, as `swell` needs.
+fn downstream(p: vec2<f32>, a: vec2<f32>, c: vec2<f32>, speed: f32) -> vec2<f32> {
+    let k = round(c * select(1.0, 0.70710678, a.x * a.y != 0.0));
+    let cycles = k.x * a + k.y * vec2<f32>(-a.y, a.x);
+    return swell(p, cycles, -round(speed * 28.125 * length(cycles)));
+}
+
+// A flowing surface: rolls across the stream and ripples on them, all
+// running downstream, faster the shorter they are.
+fn flow_waves(p: vec2<f32>, a: vec2<f32>, footprint: f32, rain: f32) -> Waves {
+    var w = Waves(vec2<f32>(0.0), 0.0);
+    let roll = 0.060 * downstream(p, a, vec2<f32>(40.0, 6.0), 1.2);
+    let q = p + roll * 5.0;
+    let a1 = 0.050;
+    let a2 = 0.040 * (1.0 + 0.5 * rain);
+    let k0 = resolved(3.2, footprint);
+    let k1 = resolved(1.8, footprint);
+    let k2 = resolved(1.1, footprint);
+    w.slope = roll * k0;
+    w.slope += a1 * k1 * downstream(q, a, vec2<f32>(71.0, -18.0), 1.6);
+    w.slope += a2 * k2 * downstream(q, a, vec2<f32>(113.0, 37.0), 2.0);
+    var lost = 0.060 * (1.0 - k0) + a1 * (1.0 - k1) + a2 * (1.0 - k2);
+    if g.detail.z > 1.5 {
+        let a3 = 0.030;
+        let k3 = resolved(0.7, footprint);
+        w.slope += a3 * k3 * downstream(q + w.slope * 2.0, a, vec2<f32>(178.0, -51.0), 2.4);
+        lost += a3 * (1.0 - k3);
+    }
+    w.rough = lost;
+    return w;
+}
+
+// The texel `t` (whole texels) less multiples of the camera's wrap.
+fn texel_key(t: vec2<f32>) -> vec2<f32> {
+    return t - 2048.0 * floor(t / 2048.0);
+}
+
+// Foam on a flowing top, a texel wide: dashes run downstream in some of the
+// rows along the flow, 24 texels a second. Rows and dashes wrap with the
+// camera (2048 texels) and the clock (1350 dashes of 64 texels an hour).
+fn flow_foam(p: vec2<f32>, a: vec2<f32>) -> f32 {
+    let t = floor(p * 16.0);
+    let along = dot(t, a);
+    let row = texel_key(vec2<f32>(dot(t, vec2<f32>(-a.y, a.x)), 0.0)).x;
+    let h = hash2(vec2<f32>(row, 7.0));
+    let shift = floor(fract(g.sun.w * 0.375) * 64.0);
+    let m = along - shift + floor(h * 64.0);
+    let run = m - 64.0 * floor(m / 64.0);
+    return select(0.0, 1.0, hash2(vec2<f32>(row, 3.0)) < 0.2 && run < 2.0 + floor(5.0 * fract(h * 7.0)));
+}
+
+// Where a fall lands beside a top (bits 4-7 for +x, -x, +z and -z), the
+// water churns: foam thick by the middle of that edge, broken a block out
+// and rounded at the sides. Each texel boils up and bursts four times a
+// second, in a round of 16 seconds that the clock's hour holds 225 times.
+fn landing_foam(data: u32, p: vec2<f32>, footprint: f32) -> f32 {
+    let f = fract(p);
+    var near = 2.0;
+    if (data & 16u) != 0u { near = min(near, landing_reach(1.0 - f.x, f.y)); }
+    if (data & 32u) != 0u { near = min(near, landing_reach(f.x, f.y)); }
+    if (data & 64u) != 0u { near = min(near, landing_reach(1.0 - f.y, f.x)); }
+    if (data & 128u) != 0u { near = min(near, landing_reach(f.y, f.x)); }
+    if near > 1.5 { return 0.0; }
+    let share = 0.8 * (1.0 - smoothstep(0.05, 0.9, near));
+    let key = texel_key(floor(p * 16.0));
+    let churn = hash2(key + vec2<f32>((floor(g.sun.w * 4.0) % 64.0) * 0.37, 5.0));
+    let dots = select(0.0, 1.0, churn < share);
+    return mix(dots, share, smoothstep(0.025, 0.06, footprint)) * (1.0 - 0.3 * near);
+}
+
+// Blocks from the middle part of an edge, `out` from it and `along` it.
+fn landing_reach(out: f32, along: f32) -> f32 {
+    return length(vec2<f32>(out, max(abs(along - 0.5) - 0.3, 0.0) * 1.2));
+}
+
+// How far a fluid face's texture has moved, in whole texels of its UV (the
+// texture repeats every block, so the shift wraps without a seam). Water
+// runs 0.75 blocks a second along a flowing top (2700 blocks an hour, 1909
+// on each axis of a diagonal) and falls 2 blocks a second; lava drifts
+// 0.07 along a top and 0.44 down a fall, as its plates do (lava.wgsl).
+fn fluid_shift(in: VsOut, data: u32) -> vec2<f32> {
+    let lava = in.layer == 46u;
+    if in.normal.y > 0.5 {
+        if (data & FLUID_FLOWS) == 0u { return vec2<f32>(0.0); }
+        let a = flow_steps(data);
+        let turns = select(select(2700.0, 1909.0, a.x * a.y != 0.0), 256.0, lava);
+        return -a * floor(fract(g.sun.w * turns / 3600.0) * 16.0) / 16.0;
+    }
+    if (data & FLUID_FALL) == 0u { return vec2<f32>(0.0); }
+    let turns = select(7200.0, 1600.0, lava);
+    return vec2<f32>(0.0, -floor(fract(g.sun.w * turns / 3600.0) * 16.0) / 16.0);
+}
+
+// The side of a fall (FLUID_FALL) or of a step down into lower water
+// (FLUID_STEP), over the older blend's colour `base` and alpha. White water
+// streaks down some texel columns at 2 to 4 blocks a second, and the water
+// foams where the fall lands: the top of a face that rises out of the pool
+// it lands in (the rest is under the pool's surface) and the lowest part
+// of one just above it. A step only catches the light a little.
+fn falling_water(in: VsOut, base: vec3<f32>, alpha: f32, data: u32) -> vec4<f32> {
+    let dist = fog_distances(in.rel);
+    let view = normalize(in.rel - eye_at());
+    let footprint = dist.x * g.effects.w / max(abs(dot(view, in.normal)), 0.05);
+    let o = vec2<f32>(vec2<i32>(in.variant.x, in.variant.z) & vec2<i32>(127));
+    let across = dot(o + in.local.xz, vec2<f32>(-in.normal.z, in.normal.x));
+    let height = f32(in.variant.y) + in.local.y;
+    // Whole texels, the columns less multiples of the camera's wrap.
+    let column = texel_key(vec2<f32>(floor(across * 16.0), 0.0)).x;
+    let row = floor(height * 16.0);
+    let h = hash2(vec2<f32>(column, 11.0));
+    let near = 1.0 - smoothstep(0.03, 0.08, footprint);
+    let fall = (data & FLUID_FALL) != 0u;
+    let step = (data & FLUID_STEP) != 0u;
+    // The part of a face rising out of a pool that is over its surface.
+    let rise = fract(height - 1e-4);
+    let above = select(1.0, smoothstep(0.70, 0.80, rise), fall && step);
+
+    // A third of the columns at each speed: 32, 48 or 64 texels a second,
+    // round a period of 32 texels, so 3600, 5400 or 7200 an hour.
+    var streak = 0.0;
+    var sheet = 1.0;
+    if fall {
+        let speed = 1.0 + 0.5 * floor(h * 3.0);
+        let shift = floor(fract(g.sun.w * speed) * 32.0);
+        let m = row + shift + floor(fract(h * 13.0) * 32.0);
+        let run = m - 32.0 * floor(m / 32.0);
+        let long = 3.0 + floor(fract(h * 7.0) * 6.0);
+        let lit = select(0.0, 1.0, fract(h * 29.0) < 0.5 && run < long);
+        streak = mix(lit, 0.14, 1.0 - near) * above;
+        // Each column is a slightly different sheet of water.
+        sheet = mix(0.93 + 0.14 * fract(h * 5.0), 1.0, 1.0 - near);
+    }
+
+    var foot = select(0.0, 0.85 * above, fall && step);
+    if (data & FLUID_LANDS) != 0u {
+        foot = max(foot, 0.75 * (1.0 - smoothstep(0.0, 0.7, rise)));
+    }
+    var foam = 0.0;
+    if foot > 0.0 {
+        // Each texel boils up and bursts six times a second, in a round of
+        // 12 seconds that the clock's hour holds 300 times. Too small to
+        // see, the bursts are a paler, even froth.
+        let beat = floor(g.sun.w * 6.0) % 72.0;
+        let churn = hash2(vec2<f32>(column, row - 1024.0 * floor(row / 1024.0)) * 0.37 + vec2<f32>(beat * 0.61, 2.0));
+        foam = mix(select(0.0, 1.0, churn < foot), foot * 0.7, 1.0 - near) * 0.85;
+    }
+    if step && !fall { sheet *= 1.08; }
+    // Foam scatters more light than the side's shade gives water.
+    let white = vec3<f32>(0.92, 1.0, 1.06) * lighting(in);
+    var color = mix(base * sheet, white, max(streak * 0.45, foam));
+    let cover = mix(alpha, 0.94, max(streak * 0.55, foam));
+    return vec4<f32>(color, cover);
+}
+
 // Rings from raindrops on a one-block grid: one drop at a time in each
 // cell, a new place for each. The clock's hour holds 4000 drops, so the one
 // that falls as it wraps keeps its place. xy is the slope and z the bright
@@ -148,35 +324,6 @@ fn rain_rings(p: vec2<f32>, salt: f32) -> vec3<f32> {
     // Every other drop leaves a lip, once its ring is wider than a texel.
     let seen = step(0.5, hash2(key.yx + salt + drop * 0.53)) * smoothstep(0.1, 0.25, age);
     return vec3<f32>(d / max(r, 0.02) * slope, step(abs(band), 0.5) * fade * seen);
-}
-
-// A drifting sine for the caustics, with whole cycles and turns like
-// `swell`.
-fn drift(p: vec2<f32>, cycles: vec2<f32>, turns: f32, bend: f32) -> f32 {
-    return sin(fract(dot(p, cycles / 128.0) + fract(g.sun.w * turns / 3600.0)) * TAU + bend);
-}
-
-// Light the waves gather on the ground: two nets of thin lines, brightest
-// where they meet. About 0 on average and 1 at a knot.
-//
-// `detailed_water` puts it on the ground it looks down at. An eye under
-// water sees that ground without this surface between, so it gets none.
-// surface.wgsl could add it there (g.fog.x < -4.0) with the same call: `p`
-// is the texel's place in the world, moved along the sun to the surface.
-fn caustics(p: vec2<f32>) -> f32 {
-    let x = drift(p, vec2<f32>(17.0, 23.0), 420.0, 0.0);
-    let z = drift(p, vec2<f32>(-27.0, 14.0), -510.0, 0.0);
-    let left = 1.1 * z - 1.3 * x;
-    let right = 1.1 * z + 1.3 * x;
-    let a = drift(p, vec2<f32>(41.0, 19.0), 360.0, right)
-        + drift(p, vec2<f32>(-23.0, 43.0), -430.0, left)
-        + drift(p, vec2<f32>(-29.0, -37.0), 300.0, left);
-    let b = drift(p, vec2<f32>(37.0, -29.0), -330.0, right + 1.7)
-        + drift(p, vec2<f32>(47.0, 24.0), 400.0, right + 1.7)
-        + drift(p, vec2<f32>(-11.0, -53.0), 280.0, left + 1.7);
-    let line = max(1.0 - 0.7 * min(abs(a), abs(b)), 0.0);
-    let knot = max(1.0 - sqrt(0.5 * (a * a + b * b)), 0.0);
-    return 0.6 * line * line * line * line + 0.7 * knot * knot - 0.22;
 }
 
 // Whether solid ground fills the cell past an edge, looked up in the depth
@@ -360,8 +507,13 @@ fn detailed_water(in: VsOut, texel: vec3<f32>, mean: vec3<f32>) -> vec4<f32> {
     let outdoors = smoothstep(0.80, 0.98, in.light.x) * select(1.0, 0.0, g.environment.x > 0.5);
     let rain = g.params.w * outdoors;
     let open = clamp(g.water.w - 1.0, 0.0, 1.0);
+    // A flowing top's waves run downstream.
+    let data = fluid_data(in);
+    let flows = (data & FLUID_FLOWS) != 0u;
+    let a = flow_steps(data);
 
     var waves = waves_at(p, footprint, open, rain);
+    if flows { waves = flow_waves(p, a, footprint, rain); }
     var lip = 0.0;
     if rain > 0.01 && footprint < 0.12 {
         var rings = rain_rings(p, 0.0) + rain_rings(p + 0.5, 31.0);
@@ -423,9 +575,16 @@ fn detailed_water(in: VsOut, texel: vec3<f32>, mean: vec3<f32>) -> vec4<f32> {
     }
 
     // Counted from a little over half a block, or a stream one block deep
-    // would look like bare sand from above.
-    let depth = bed.length + 0.6;
-    let through = exp(-absorb * depth);
+    // would look like bare sand from above, and a block more for a
+    // stream's churned water. Past six blocks down each block counts for
+    // less, so a deep landmark seen from above still shows as a blue
+    // shape, while a long slant through the water still hides the bed.
+    let depth = bed.length + select(0.6, 1.6, flows);
+    let down = max(deep, 0.0) + 0.6;
+    let soft = min(down, 6.0) + 10.0 * (1.0 - exp(-max(down - 6.0, 0.0) / 10.0));
+    // With no bed drawn there, nothing shows through.
+    let seen = select(depth * soft / down, depth, bed.open);
+    let through = exp(-absorb * seen);
     let depth_tone = 1.0 - exp(-0.24 * depth);
     var color = ground * through + scatter * (0.62 * depth_tone);
 
@@ -447,11 +606,18 @@ fn detailed_water(in: VsOut, texel: vec3<f32>, mean: vec3<f32>) -> vec4<f32> {
 
     var foam = 0.26 * lip;
     if footprint < 0.16 {
-        foam = max(foam, foam_at(in, p, footprint) * (1.0 - smoothstep(0.06, 0.16, footprint)) * 0.42);
+        let near = 1.0 - smoothstep(0.06, 0.16, footprint);
+        foam = max(foam, foam_at(in, p, footprint) * near * 0.42);
+        if flows { foam = max(foam, flow_foam(p, a) * near * 0.22); }
+    }
+    if (data & 0xF0u) != 0u {
+        foam = max(foam, landing_foam(data, p, footprint) * 0.9);
     }
     color = mix(color, vec3<f32>(0.80, 0.88, 0.92) * light, foam);
     if g.environment.x < 0.5 {
-        color += glint(in, view, waves, p, footprint) * access * sky_reach * (1.0 - g.params.w) * direct.g;
+        // Broken water scatters the sun's path.
+        let path = select(1.0, 0.35, flows);
+        color += glint(in, view, waves, p, footprint) * access * sky_reach * (1.0 - g.params.w) * direct.g * path;
     }
 
     let haze = fog_value(dist);

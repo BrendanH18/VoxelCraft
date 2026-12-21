@@ -436,10 +436,12 @@ impl Game {
                 existing.as_ref().and_then(|l| l.props.get("weather")).map(String::as_str),
                 args,
             ),
+            weathering: Default::default(),
             weather_verts: Vec::new(),
             started: now,
             animation_time: args.animation_time,
             dial_wobble: Default::default(),
+            sky_memory: Default::default(),
             last_save: now,
             stats_since: now,
             frames: 0,
@@ -472,6 +474,7 @@ impl Game {
             decor_scene: args.decor.clone(),
             brush_scene: args.brush.clone(),
             gateway_age: args.gateway_age,
+            turn: args.turn.map(|rate| (rate, None)),
             projectile_scene: args.projectiles.clone(),
             open_block: args.open_block,
             drop: args.drop.clone(),
@@ -814,6 +817,8 @@ mod tests {
                 "on",
                 "--weather-opacity",
                 "25",
+                "--render-scale",
+                "70",
                 "--no-vsync",
                 "--improved-fog",
                 "off",
@@ -827,6 +832,7 @@ mod tests {
         assert_eq!((live.sun_shadows, live.reflections), (Quality::Off, Quality::High));
         assert_eq!(live.effects, Effects::all(Quality::Off));
         assert_eq!(live.weather_opacity, 25);
+        assert_eq!(live.render_scale, 70);
         assert!(live.left_handed && live.queue_notifications && live.edge_smoothing);
         live.show_fps = !saved.show_fps;
         flags.edited(&live);
@@ -836,7 +842,7 @@ mod tests {
         // value should persist. Untouched overrides still do not.
         live.reflections = Quality::Off;
         live.sun_shadows = Quality::Medium;
-        // One edited effect doesn't take the other seven with it.
+        // One edited effect doesn't take the others with it.
         live.effects.bloom = Quality::Medium;
         flags.edited(&live);
         live.reflections = Quality::High;

@@ -62,9 +62,12 @@ pub(super) struct DevicePlan {
     pub timestamps: bool,
 }
 
+/// Samplers a shader stage may use, across its groups.
+pub(super) const SAMPLERS: u32 = 4;
+
 /// Count the actual bind group entries. The two largest material
 /// groups share their first two layouts (view and texture arrays).
-fn fragment_textures(effects: bool) -> u32 {
+pub(super) fn fragment_textures(effects: bool) -> u32 {
     let count = |entries: &[wgpu::BindGroupLayoutEntry]| {
         entries
             .iter()
@@ -108,7 +111,7 @@ impl DevicePlan {
             max_bind_groups: 3,
             max_bind_groups_plus_vertex_buffers: 4,
             max_bindings_per_bind_group: atlas::ITEM_OVERFLOW_BINDING + 1,
-            max_samplers_per_shader_stage: 4,
+            max_samplers_per_shader_stage: SAMPLERS,
             max_storage_buffers_per_shader_stage: 2,
             max_storage_buffers_in_vertex_stage: 2,
             max_storage_buffer_binding_size: storage,

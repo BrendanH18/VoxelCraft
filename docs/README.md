@@ -57,6 +57,10 @@ roadmap and recorded checks to assess completeness against the current target.
   [screenshots on Boat](development.md#screenshots-on-boat) that check it.
 - [Enhanced graphics](graphics.md): the effects and their settings, the HDR
   frame, shader inputs, device requirements and the rules an effect follows.
+- Enhanced graphics records, [round 1](verification/2026-12-20-enhanced-graphics.md)
+  and [round 2](verification/2026-12-21-enhanced-graphics-round-2.md): what
+  each effect draws, Classic's unchanged pixels, GPU time per effect on a
+  rented card, and what wasn't checked.
 - [Graphics overhaul](verification/2026-12-13-graphics-overhaul.md)
   shows the changes to windows, hands, sunlight, rivers, characters and
   menus, with the settings, workload measurements and device checks.

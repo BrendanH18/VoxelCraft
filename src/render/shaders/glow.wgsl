@@ -79,3 +79,18 @@ fn emission(layer: u32, albedo: vec3<f32>, block: f32) -> vec3<f32> {
 fn own_light(albedo: vec3<f32>) -> vec3<f32> {
     return albedo * (1.5 * smoothstep(0.25, 0.7, saturation(albedo)) * shining());
 }
+
+// Lit redstone ore draws the unlit ore's layers, so the table can't name
+// it. With Surface Detail and Coloured Light on, surface.wgsl asks the
+// light volume whether the ore's cell gives light and adds this. A test in
+// post/bloom.rs keeps the layers the ores'.
+fn redstone_ore(layer: u32) -> bool {
+    return layer == 188u || layer == 211u;
+}
+fn lit_ore_emission(albedo: vec3<f32>) -> vec3<f32> {
+    let kind = vec3<f32>(1.6, 0.4, 0.55);
+    let peak = max(albedo.r, max(albedo.g, albedo.b));
+    let hot = smoothstep(kind.y, min(kind.y + 0.45, 1.0), peak)
+        * smoothstep(kind.z - 0.12, kind.z + 0.12, saturation(albedo));
+    return albedo * (kind.x * hot * shining());
+}

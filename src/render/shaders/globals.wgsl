@@ -45,7 +45,8 @@ struct Globals {
     // The Enhanced effects (docs/graphics.md). All zero in Classic and on a
     // device without room for them. Levels are 0 off, 1 Medium, 2 High.
     // This view's rectangle in the frame: x, y, width, height in pixels.
-    // Post passes and the world's HDR image start at 0, 0.
+    // Post passes and the world's HDR image start at 0, 0. Below 100 %
+    // Render Scale, zw is the size the world's HDR images are drawn at.
     screen: vec4<f32>,
     // x: waving plants, y: surface detail, z: water detail, w: coloured light.
     detail: vec4<f32>,
@@ -61,14 +62,62 @@ struct Globals {
     // fade, and 1 with the eye in water.
     cascades: array<vec4<f32>, 4>,
     // xyz: the eye's position wrapped to the hue volume, in blocks, so its
-    // fraction is the place in its block. w: a held light's level and colour
-    // packed in one number, 0 for none (hue.wgsl).
+    // fraction is the place in its block. w: unused (round 1's held light,
+    // now a dynamic light).
     hue: vec4<f32>,
-    // x: exposure, yzw: from the eye to the held light.
+    // x: exposure, yzw: unused.
     grade: vec4<f32>,
+    // Round 2 (docs/graphics.md), zero exactly when the fields above are.
+    // x: screen reflections, y: volumetric clouds, z: volumetric fog, w:
+    // temporal smoothing, each 0 off, 1 Medium, 2 High.
+    levels: vec4<f32>,
+    // 0 or 1. x: dynamic lights, y: particle detail, z: contact shadows,
+    // w: coloured shadows.
+    switches: vec4<f32>,
+    // x: eye adaptation (0 or 1), y: motion blur, z: depth of field (levels),
+    // w: lens flare (0 or 1).
+    camera: vec4<f32>,
+    // x: colour grading (level), y: heat haze (0 or 1), z: Render Scale, 1
+    // for the whole view, w: unused.
+    look: vec4<f32>,
+    // The last frame's view_proj in this frame's camera-relative space, for
+    // where a pixel was, without temporal smoothing's jitter. view_proj and
+    // inv_view_proj carry this frame's (g.extra[EXTRA_TEMPORAL].xy, in NDC):
+    // inv_view_proj * (ndc + jitter, depth, 1) is the point at ndc's pixel
+    // middle. Enhanced views only (post/temporal.rs).
+    prev_view_proj: mat4x4<f32>,
+    // Each track's own inputs, two from its EXTRA_ index below.
+    extra: array<vec4<f32>, 16>,
+    // Dynamic lights, two each: xyz camera-relative position, w radius in
+    // blocks; rgb linear colour, its luma the strength, w the level at the
+    // source, 0 to 0.95 (lights.wgsl). Zero for none, after the rest.
+    lights: array<vec4<f32>, 16>,
     damage_min_count: vec4<i32>,
     damage_max: vec4<i32>,
     damage_cells: array<vec4<i32>, 16>,
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
+
+// Globals.extra's slots, two for each round-2 track (render::EXTRA_*).
+const EXTRA_TEMPORAL: u32 = 0u;
+const EXTRA_REFLECTIONS: u32 = 2u;
+const EXTRA_WATER: u32 = 4u;
+const EXTRA_SKY: u32 = 6u;
+const EXTRA_CAMERA: u32 = 8u;
+// Volumetric fog's (render/lights.rs): swamp share, cave dust, the eye's
+// sky light, the share of the fog shown; the eye's x and z wrapped to
+// MIST_WRAP, its y, the dawn mist.
+const EXTRA_LIGHT: u32 = 10u;
+const EXTRA_SURFACES: u32 = 12u;
+const EXTRA_SHADOWS: u32 = 14u;
+// Globals.lights holds this many (render::lights::MAX).
+const MAX_LIGHTS: u32 = 8u;
+
+// Render Scale (T1): a view's own world passes, drawn at a share of its
+// pixels, sample textures as finely as the whole view would, so texels stay
+// sharp. Multiply a texture's UV gradients by this. 1 in Classic, at 100 %
+// and in the sun, mirror and portrait passes.
+fn texel_scale() -> f32 {
+    return select(1.0, g.look.z, g.look.z > 0.0 && g.shadows.w == 0.0);
+}

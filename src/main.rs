@@ -63,6 +63,8 @@ pub struct Args {
     pub reflections: Option<render::Quality>,
     pub edge_smoothing: Option<bool>,
     pub graphics_effects: Option<render::Effects>,
+    /// `--render-scale 50..100`: Render Scale in percent, for the session.
+    pub render_scale: Option<u8>,
     pub weather_opacity: Option<u8>,
     pub queue_notifications: Option<bool>,
     /// v1.9 Track 8: `--improved-fog on|off` (scripted captures read no
@@ -202,6 +204,9 @@ pub struct Args {
     pub animation_time: Option<f32>,
     /// `--still-mobs`: landed mobs hold still facing the camera, for comparable captures.
     pub still_mobs: bool,
+    /// `--turn`: with `--screenshot`, degrees per second the camera turns
+    /// into the captured frame, to show camera motion (Enhanced graphics).
+    pub turn: Option<f32>,
     /// v1.0 second gap round R8b: `--gateway-age`: with `--screenshot`, every
     /// End gateway of the fight takes this age when the world has settled,
     /// so a capture shows its beam (a new gateway's lasts 200 ticks).
@@ -305,6 +310,7 @@ voxelcraft [options]
   --graphics-effects <list>
                     Enhanced effects for this session: off, medium or high, then NAME=VALUE
                     exceptions, as in --graphics-effects off,bloom=high
+  --render-scale <50..100>  Enhanced world resolution in percent of the window, in steps of 5
   --weather-opacity <25..100>  Visibility of falling rain and snow in percent
   --queue-notices <on|off>  Wait for space above containers before showing new notices
   --improved-fog <on|off>  Improved Fog for this session (Video Settings)
@@ -410,6 +416,8 @@ voxelcraft [options]
   --wait <secs>     with --screenshot: keep simulating this long first
   --animation-time <secs>  hold the animation clock (idle animations, clouds, water) at this time, for comparable captures
   --still-mobs      landed mobs stop moving and face the starting camera, for comparable captures
+  --turn <deg/s>    with --screenshot: the camera turns at this rate into the captured frame, which
+                    keeps the --pose view (shows motion blur and temporal smoothing in motion)
   --spawn-effect EFFECT[,SECONDS|infinite[,AMPLIFIER[,FLAGS]]]
                     give the mob of the --spawn before it an effect (as --effect)
   --spawn-trial chainmail|iron|diamond
@@ -486,6 +494,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         reflections: None,
         edge_smoothing: None,
         graphics_effects: None,
+        render_scale: None,
         weather_opacity: None,
         queue_notifications: None,
         improved_fog: None,
@@ -553,6 +562,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         wait: 0.0,
         animation_time: None,
         still_mobs: false,
+        turn: None,
         gateway_age: None,
         burning: false,
         panorama: None,
@@ -665,6 +675,16 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--graphics-effects" => {
                 args.graphics_effects = Some(render::Effects::parse(&value("--graphics-effects")?)?);
+            }
+            "--render-scale" => {
+                let (lo, hi) = app::RENDER_SCALE;
+                args.render_scale = Some(
+                    value("--render-scale")?
+                        .parse::<u8>()
+                        .ok()
+                        .filter(|v| (lo..=hi).contains(v) && v % app::RENDER_SCALE_STEP == 0)
+                        .ok_or("--render-scale: expected 50 to 100 in steps of 5")?,
+                );
             }
             "--graphics" => {
                 args.enhanced_graphics = Some(match value("--graphics")?.as_str() {
@@ -1094,6 +1114,10 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--wait" => args.wait = value("--wait")?.parse().map_err(|_| "bad --wait")?,
             "--still-mobs" => args.still_mobs = true,
+            "--turn" => {
+                let rate = value("--turn")?.parse::<f32>().ok().filter(|r| r.is_finite());
+                args.turn = Some(rate.ok_or("bad --turn")?);
+            }
             "--spawn-effect" => {
                 let last = args.spawn.len().checked_sub(1).ok_or("--spawn-effect follows a --spawn")?;
                 let active = voxelcraft::simulation::effects::Active::parse_option(&value("--spawn-effect")?)?;
@@ -1300,6 +1324,7 @@ impl Args {
         self.spawn_trial.clear();
         self.spawn_villager.clear();
         self.still_mobs = false;
+        self.turn = None;
         self.gateway_age = None;
         self.burning = false;
         self.pose = None;

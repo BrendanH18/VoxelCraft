@@ -893,7 +893,9 @@ impl Title {
             reflections: self.shell.settings.reflections,
             edge_smoothing: self.shell.settings.edge_smoothing,
             effects: self.shell.settings.effects,
-            held_light: None,
+            render_scale: f32::from(self.shell.settings.render_scale) / 100.0,
+            // The title world needs none of round 2's inputs.
+            look: Default::default(),
             entity_shadows: self.shell.settings.entity_shadows,
             sun_dir: sky.sun_dir,
             time: t * 8.0,

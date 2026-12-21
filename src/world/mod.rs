@@ -560,6 +560,9 @@ pub struct World {
     meshes_enabled: bool,
     /// v1.2 Track 9: Biome Blend's radius for meshes and tints.
     biome_blend: u8,
+    /// Round 2 of Enhanced graphics: meshes keep fluids' flow for Water
+    /// Detail ([`crate::mesh::MeshInput::fluid_detail`]).
+    fluid_detail: bool,
     /// v1.7 Track 4 (DEF-05): the resource packs' colour maps the meshes
     /// were made with ([`biome_tint::pack_generation`]).
     pack_tints: u32,
@@ -1210,6 +1213,7 @@ impl World {
             region: None,
             meshes_enabled,
             biome_blend: biome_tint::DEFAULT_BLEND_RADIUS,
+            fluid_detail: false,
             border: Default::default(),
             forced: Default::default(),
             biome_edits: Default::default(),
@@ -1757,6 +1761,16 @@ impl World {
         self.remesh_all();
     }
 
+    /// Round 2 of Enhanced graphics: whether meshes keep fluids' flow and
+    /// falls for Water Detail; a change remeshes every chunk, as Biome
+    /// Blend's does.
+    pub fn set_fluid_detail(&mut self, on: bool) {
+        if on != self.fluid_detail {
+            self.fluid_detail = on;
+            self.remesh_all();
+        }
+    }
+
     /// v1.7 Track 4 (DEF-05): meshes every chunk again when the resource
     /// packs' colour maps changed since the meshes were made (Java's
     /// resource reload ends in `LevelRenderer.allChanged`).
@@ -2279,6 +2293,7 @@ impl World {
             models,
             origin: pos * CHUNK_SIZE_I,
             pack: crate::resource_pack::models::installed(),
+            fluid_detail: self.fluid_detail,
         })
     }
 
