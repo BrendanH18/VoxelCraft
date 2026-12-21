@@ -34,8 +34,9 @@ impl Game {
 }
 
 /// T1: temporal smoothing, Render Scale and motion blur.
-fn temporal(_game: &Game, _params: &FrameParams, _player: &PlayerSession) -> look::Temporal {
-    Default::default()
+fn temporal(game: &Game, _params: &FrameParams, _player: &PlayerSession) -> look::Temporal {
+    let shared = game.agents.host.is_some() || game.lan.host.is_some() || game.lan.client.is_some();
+    look::Temporal { paused: super::pauses_simulation(game.menu.pauses(), shared) }
 }
 
 /// T2: screen reflections.

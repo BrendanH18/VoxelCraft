@@ -32,9 +32,12 @@ fn saw_frame(layer: u32) -> u32 {
 }
 fn sample_block(uv: vec2<f32>, layer_in: u32) -> vec4<f32> {
     let layer = saw_frame(layer_in);
-    if !BLOCK_PAGING { return textureSample(blocks, blocks_sampler, uv, layer); }
-    let dx = dpdx(uv);
-    let dy = dpdy(uv);
+    if !BLOCK_PAGING {
+        if texel_scale() < 1.0 { return textureSampleBias(blocks, blocks_sampler, uv, layer, log2(texel_scale())); }
+        return textureSample(blocks, blocks_sampler, uv, layer);
+    }
+    let dx = dpdx(uv) * texel_scale();
+    let dy = dpdy(uv) * texel_scale();
     let local = layer % PAGE_LAYERS;
     switch layer / PAGE_LAYERS {
         case 1u: { return textureSampleGrad(blocks_1, blocks_sampler, uv, local, dx, dy); }
@@ -723,8 +726,8 @@ struct Texel {
     dy: vec2<f32>,
 };
 fn sample_opaque(in: VsOut) -> Texel {
-    let dx = dpdx(in.uv);
-    let dy = dpdy(in.uv);
+    let dx = dpdx(in.uv) * texel_scale();
+    let dy = dpdy(in.uv) * texel_scale();
     let group = u32(in.variant.w) & 15u;
     var m = 0u;
     if group != 0u {
@@ -839,8 +842,8 @@ fn portal_step() -> f32 {
 fn fs_translucent(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let portal = in.layer == PORTAL_LAYER;
     let step = portal_step();
-    let dx = dpdx(in.uv);
-    let dy = dpdy(in.uv);
+    let dx = dpdx(in.uv) * texel_scale();
+    let dy = dpdy(in.uv) * texel_scale();
     let surface = in.layer == 5u && in.normal.y > 0.5 && (in.variant.w & 512) == 0;
     let underside = !front && surface && in.rel.y > 0.0;
     if !front && !underside { discard; }

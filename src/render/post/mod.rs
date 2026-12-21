@@ -466,15 +466,20 @@ impl Renderer {
         world: WorldView<'_>,
     ) {
         let WorldView { slot, vp, output, load, clear, .. } = world;
-        let size = [vp.width, vp.height];
-        let local = Viewport { x: 0, y: 0, ..vp };
+        // The world's images are Render Scale's share of the view, and
+        // temporal smoothing brings them to `full` before the hands.
+        let full = [vp.width, vp.height];
+        let local = temporal::drawn_viewport(p, vp);
+        let size = [local.width, local.height];
         let mut post =
             self.post.take().unwrap_or_else(|| Post::new(&self.device, self.views.layout(), self.frame_format));
         let images = post.images(slot, size);
         self.views.set_scene(&self.device, Some(&images.opaque));
         // Smoothing filters the world into the HDR image before the hands,
         // which stay sharp, and before light spreads over the edges.
-        let target = if p.edge_smoothing {
+        // Temporal smoothing smooths the edges itself, so the filter is off.
+        let smoothing = p.edge_smoothing && p.effects.temporal == Quality::Off;
+        let target = if smoothing {
             self.edges
                 .get_or_insert_with(|| edges::Edges::new(&self.device, FORMAT))
                 .prepare(&self.device, &self.queue, slot, &images.color, &images.depth, local)
@@ -485,11 +490,12 @@ impl Renderer {
             }
             images.color.clone()
         };
-        let depth = |load, store| wgpu::RenderPassDepthStencilAttachment {
-            view: &images.depth,
+        let depth_in = |view, load, store| wgpu::RenderPassDepthStencilAttachment {
+            view,
             depth_ops: Some(wgpu::Operations { load, store }),
             stencil_ops: None,
         };
+        let depth = |load, store| depth_in(&images.depth, load, store);
         {
             let depth = depth(wgpu::LoadOp::Clear(0.0), wgpu::StoreOp::Store);
             let mut pass = world_pass(encoder, Phase::Opaque, &target, clear, depth);
@@ -530,28 +536,26 @@ impl Renderer {
         if e.heat_haze {
             post.haze.draw(encoder, &stage);
         }
-        if p.edge_smoothing {
-            // TODO(T1): with temporal smoothing on, skip this filter and let
-            // the history smooth the edges. Not yet: it would change the
-            // picture.
+        if smoothing {
             let edges = self.edges.as_ref().unwrap();
             drop(edges.finish(encoder, slot, &images.color, None, local, clear));
         }
         let stage = Stage { color: &images.color, ..stage };
-        if e.temporal != Quality::Off {
-            post.temporal.draw(encoder, &stage);
-        }
+        // From here the image is the view's full size, and so is `Stage::size`;
+        // the scene images stay at the drawn size (`g.screen.zw`).
+        let (color, hands) = post.temporal.draw(encoder, &stage, &images, full);
+        let stage = Stage { color: &color, size: full, ..stage };
         if e.depth_of_field != Quality::Off {
             post.focus.draw(encoder, &stage);
         }
-        if e.motion_blur != Quality::Off {
+        if e.motion_blur != Quality::Off && post.temporal.moving(slot) {
             post.motion.draw(encoder, &stage);
         }
         if p.hand.is_some() {
             // Hands never touch the world, so they get a fresh depth image
             // in the upper half of its range, as `draw_plain` gives them.
-            let depth = depth(wgpu::LoadOp::Clear(0.0), wgpu::StoreOp::Discard);
-            let mut pass = world_pass(encoder, Phase::Hands, &images.color, wgpu::LoadOp::Load, depth);
+            let depth = depth_in(&hands, wgpu::LoadOp::Clear(0.0), wgpu::StoreOp::Discard);
+            let mut pass = world_pass(encoder, Phase::Hands, &color, wgpu::LoadOp::Load, depth);
             pass.set_viewport(0.0, 0.0, vp.width as f32, vp.height as f32, 0.5, 1.0);
             self.draw_held(&mut pass);
         }
@@ -565,7 +569,7 @@ impl Renderer {
         if e.lens_flare {
             post.lens.draw(encoder, &stage);
         }
-        let images = post.kit.bind(&images.color, glow.unwrap_or(&post.black));
+        let images = post.kit.bind(&color, glow.unwrap_or(&post.black));
         {
             let mut pass = color_pass(encoder, Phase::Resolve, output, load);
             pass.set_viewport(vp.x as f32, vp.y as f32, vp.width as f32, vp.height as f32, 0.0, 1.0);
@@ -613,6 +617,8 @@ mod tests {
             ("occlusion", super::occlusion::WGSL),
             ("shafts", super::shafts::WGSL),
             ("bloom", super::bloom::WGSL),
+            ("temporal", super::temporal::WGSL),
+            ("motion", super::motion::WGSL),
             ("resolve", super::RESOLVE_WGSL),
         ] {
             let module =

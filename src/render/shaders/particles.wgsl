@@ -14,9 +14,12 @@ struct Axes { right: vec4<f32>, up: vec4<f32> };
 const BLOCK_PAGING: bool = false;
 const PAGE_LAYERS: u32 = 8192u;
 fn sample_block(uv: vec2<f32>, layer: u32) -> vec4<f32> {
-    if !BLOCK_PAGING { return textureSample(blocks, blocks_sampler, uv, layer); }
-    let dx = dpdx(uv);
-    let dy = dpdy(uv);
+    if !BLOCK_PAGING {
+        if texel_scale() < 1.0 { return textureSampleBias(blocks, blocks_sampler, uv, layer, log2(texel_scale())); }
+        return textureSample(blocks, blocks_sampler, uv, layer);
+    }
+    let dx = dpdx(uv) * texel_scale();
+    let dy = dpdy(uv) * texel_scale();
     let local = layer % PAGE_LAYERS;
     switch layer / PAGE_LAYERS {
         case 1u: { return textureSampleGrad(blocks_1, blocks_sampler, uv, local, dx, dy); }

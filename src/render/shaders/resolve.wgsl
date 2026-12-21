@@ -36,7 +36,7 @@ fn dither(color: vec3<f32>, pixel: vec2<f32>) -> vec3<f32> {
 // leaves the blank lines, so no two tracks change the same lines.
 fn any_effect() -> bool {
     var on = any(g.stages > vec4<f32>(0.0)) || any(g.detail > vec4<f32>(0.0));
-    // T1: temporal smoothing (g.levels.w) and motion blur (g.camera.y).
+    on = on || g.levels.w > 0.0 || g.camera.y > 0.0 || g.look.z < 1.0; // T1, with Render Scale
 
     // T2: screen reflections (g.levels.x).
 
