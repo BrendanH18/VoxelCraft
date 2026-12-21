@@ -13856,6 +13856,188 @@
     [5, 150, 11, 5, 150, 11, "lantern"]
    ],
    "args": ["--graphics", "enhanced"]
+  },
+  {
+   "name": "camera-cave",
+   "group": "camera",
+   "description": "A sealed stone room lit by one torch at the far end, at noon. Eye adaptation lifts the dark room by about a third, and up to half again in darker caves; compare with eyeAdaptation=off.",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "time": 0.25,
+   "pose": [0.5, 150.2, 5.5, 90, -6],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "fill": [
+    [-6, 149, 4, 6, 149, 18, "stone"],
+    [-6, 155, 4, 6, 155, 18, "stone"],
+    [-6, 150, 4, 6, 154, 4, "stone"],
+    [-6, 150, 18, 6, 154, 18, "stone"],
+    [-6, 150, 5, -6, 154, 17, "stone"],
+    [6, 150, 5, 6, 154, 17, "stone"]
+   ],
+   "place": ["0,150,16,torch", "-6,152,12,coal ore", "6,151,10,iron ore", "0,154,12,andesite", "2,149,13,gravel", "-1,150,17,crafting table"],
+   "args": ["--graphics", "enhanced"]
+  },
+  {
+   "name": "camera-snow",
+   "group": "camera",
+   "description": "A field of snow at noon under a clear sky. Eye adaptation takes the glare down a little; compare with eyeAdaptation=off.",
+   "size": [1280, 720],
+   "render_distance": 3,
+   "time": 0.25,
+   "pose": [0.5, 151, 0.5, 90, -20],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "fill": [
+    [-24, 149, -6, 24, 149, 40, "snow"],
+    [-5, 150, 12, -5, 153, 12, "spruce log"],
+    [6, 150, 20, 6, 154, 20, "spruce log"]
+   ],
+   "args": ["--graphics", "enhanced"]
+  },
+  {
+   "name": "camera-sunrise",
+   "group": "camera",
+   "description": "Facing the sun just after sunrise down a river lined with autumn trees, with lens flare on and colour grading on High: the starburst, ghosts across the view, the vignette and the golden hour's warmth.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "time": 0.015,
+   "pose": [335.5, 74, -174.5, 6, 4],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": ["--graphics", "enhanced", "--graphics-effects", "lensFlare=on,colorGrading=high"]
+  },
+  {
+   "name": "camera-sun-edge",
+   "group": "camera",
+   "description": "The low sun half behind an oak log six blocks away. Lens flare dims with the share of the disc that shows.",
+   "size": [1280, 720],
+   "render_distance": 3,
+   "time": 0.04,
+   "pose": [0.5, 151, 0.5, 14, 12],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "fill": [
+    [5, 146, 2, 5, 158, 2, "oak log"]
+   ],
+   "args": ["--graphics", "enhanced", "--graphics-effects", "lensFlare=on"]
+  },
+  {
+   "name": "camera-focus",
+   "group": "camera",
+   "description": "A mossy post three blocks ahead at the crosshair by the river bend, with Depth of Field on High: the post stays sharp, the river and the far trees blur, and the lantern's light opens into bokeh.",
+   "size": [1280, 720],
+   "render_distance": 3,
+   "time": 0.413,
+   "pose": [32.5, 64.2, 70.5, -19, 7],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "fill": [
+    [35, 61, 69, 35, 66, 69, "mossy stone bricks"]
+   ],
+   "place": ["35,67,69,lantern"],
+   "args": ["--graphics", "enhanced", "--graphics-effects", "depthOfField=high"]
+  },
+  {
+   "name": "camera-focus-far",
+   "group": "camera",
+   "description": "The same river bend with the crosshair on the far bank and the post near the right of the view, with Depth of Field on Medium: the post blurs and the far bank stays sharp.",
+   "size": [1280, 720],
+   "render_distance": 3,
+   "time": 0.413,
+   "pose": [32.5, 64.2, 70.5, -40, 3],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "fill": [
+    [35, 61, 69, 35, 66, 69, "mossy stone bricks"]
+   ],
+   "place": ["35,67,69,lantern"],
+   "args": ["--graphics", "enhanced", "--graphics-effects", "depthOfField=medium"]
+  },
+  {
+   "name": "camera-swamp",
+   "group": "camera",
+   "description": "Over the swamp nearest the spawn at noon with colour grading on High: green, a little muted.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "time": 0.25,
+   "pose": [-215, 78, -50, 180, -25],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": ["--graphics", "enhanced", "--graphics-effects", "colorGrading=high"]
+  },
+  {
+   "name": "camera-desert",
+   "group": "camera",
+   "description": "Over the badlands by the desert nearest the spawn at noon with colour grading on High: warm, a little more contrast.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "time": 0.25,
+   "pose": [1000, 95, 80, 90, -25],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": ["--graphics", "enhanced", "--graphics-effects", "colorGrading=high"]
+  },
+  {
+   "name": "camera-ice-spikes",
+   "group": "camera",
+   "description": "Over the ice spikes nearest the spawn at noon with colour grading on High: cool.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "time": 0.25,
+   "pose": [-880, 85, -330, 180, -25],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": ["--graphics", "enhanced", "--graphics-effects", "colorGrading=high"]
+  },
+  {
+   "name": "camera-night",
+   "group": "camera",
+   "description": "Meadows and autumn trees at midnight with colour grading on High: cool moonlight, less colour.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "time": 0.75,
+   "pose": [335.5, 72, -174.5, 83, -8],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": ["--graphics", "enhanced", "--graphics-effects", "colorGrading=high"]
+  },
+  {
+   "name": "camera-storm",
+   "group": "camera",
+   "description": "The same meadows in a thunderstorm at noon with colour grading on High: grey and flat.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "time": 0.25,
+   "weather": "thunder",
+   "pose": [335.5, 72, -174.5, 83, -8],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": ["--graphics", "enhanced", "--graphics-effects", "colorGrading=high"]
+  },
+  {
+   "name": "camera-nether",
+   "group": "camera",
+   "description": "The lava sea in the Crimson Forest with colour grading on High: warmer and deeper.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "dimension": "nether",
+   "pose": [-34.5, 50.4, -54.5, 120, -5],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": ["--graphics", "enhanced", "--graphics-effects", "colorGrading=high"]
+  },
+  {
+   "name": "camera-end",
+   "group": "camera",
+   "description": "The End's main island with colour grading on High: violet.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "dimension": "end",
+   "pose": [60, 90, 0.5, 180, -20],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": ["--graphics", "enhanced", "--graphics-effects", "colorGrading=high"]
   }
  ]
 }
