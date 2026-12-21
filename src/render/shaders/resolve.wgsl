@@ -57,10 +57,16 @@ fn any_effect() -> bool {
 
 // Colour grading (round 2, T5), before the tone curve: the white balance
 // post/exposure.rs chose for the hour, the weather, the biome and the
-// dimension, a gentle S-curve on brightness that holds black, middle grey
-// and white, eases off in the deep shade so night and caves stay readable,
-// and leaves light past white alone, a film's cool shade and warm light, and
-// the saturation it chose.
+// dimension, a gentle S-curve on brightness that holds black, PIVOT and
+// white, eases off in the deep shade so night and caves stay readable, and
+// leaves light past white alone, a film's cool shade and warm light, and the
+// saturation it chose.
+//
+// The square root of the brightness the S-curve turns about: 0.12, a little
+// below middle grey, about where an ordinary daylit view averages, so the
+// curve adds contrast without darkening the view.
+const PIVOT: f32 = 0.35;
+
 fn graded(color: vec3<f32>) -> vec3<f32> {
     let a = g.extra[EXTRA_CAMERA];
     let b = g.extra[EXTRA_CAMERA + 1u];
@@ -70,9 +76,11 @@ fn graded(color: vec3<f32>) -> vec3<f32> {
         return balanced;
     }
     let p = sqrt(min(y, 1.0));
-    let curved = p + b.w * smoothstep(0.0, 0.4, p) * (2.0 * p - 1.0) * p * (1.0 - p) * 2.0;
+    // Zero at black, PIVOT and white, with a slope of 1 + contrast at PIVOT.
+    let s = (p - PIVOT) * p * (1.0 - p) / (PIVOT * (1.0 - PIVOT));
+    let curved = p + b.w * smoothstep(0.0, 0.3, p) * s;
     let lit = select(curved * curved, y, y >= 1.0);
-    let split = 1.0 + 0.3 * b.w * (p - 0.5) * vec3<f32>(1.0, 0.0, -1.0);
+    let split = 1.0 + 0.3 * b.w * (p - PIVOT) * vec3<f32>(1.0, 0.0, -1.0);
     return max(mix(vec3<f32>(lit), balanced * (lit / y) * split, a.w), vec3<f32>(0.0));
 }
 

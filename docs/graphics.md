@@ -312,12 +312,14 @@ warm.
 
 **Colour grading** (`colorGrading`, off by default, Medium at 60% of High;
 `resolve.wgsl`) gives the picture a film's look before the tone curve: a
-gentle S-curve in contrast that eases off in deep shade, cool shadows and
-warm highlights, and a little more saturation. A low sun warms the white
-balance, moonlight cools it and a storm greys it. The biomes round the eye,
-weighted over a 3 × 3 grid of 12-block cells so the mood changes gradually,
-make swamps greener, deserts and badlands warmer and snowy biomes cooler.
-The Nether is warmer and the End violet. The balance keeps white's
+gentle S-curve in contrast, cool shadows and warm highlights, and a little
+more saturation. The curve turns about 0.12 of white, where an ordinary
+daylit view averages, so it adds contrast without darkening the view, and
+eases off in deep shade so night and caves stay readable. A low sun warms
+the white balance, moonlight cools it and a storm greys it. The biomes round
+the eye, weighted over a 3 × 3 grid of 12-block cells so the mood changes
+gradually, make swamps greener, deserts and badlands warmer and snowy biomes
+cooler. The Nether is warmer and the End violet. The balance keeps white's
 brightness, and with grading off the resolve gives the same pixels as
 before.
 
