@@ -870,7 +870,7 @@ impl Game {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use voxelcraft::lan::{Connection, Packet};
 
@@ -882,7 +882,7 @@ mod tests {
 
     /// A server game on a new world in a folder under `target/`, listening
     /// on a free local port.
-    fn open_test_server(name: &str) -> (Game, PathBuf) {
+    pub(in crate::app) fn open_test_server(name: &str) -> (Game, PathBuf) {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("target/test-servers")
             .join(format!("{name}-{}", std::process::id()));
@@ -890,7 +890,7 @@ mod tests {
         (start_test_server(&dir), dir)
     }
 
-    fn start_test_server(dir: &std::path::Path) -> Game {
+    pub(in crate::app) fn start_test_server(dir: &std::path::Path) -> Game {
         let args = crate::parse_args_from(["--server".to_string(), dir.display().to_string()]).unwrap();
         let mut config = Config::new(dir.to_owned());
         config.address = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
@@ -901,12 +901,17 @@ mod tests {
     }
 
     fn join_alex(game: &mut Game) -> Connection {
-        let mut client = Connection::connect(game.lan.host.as_ref().unwrap().address, "Alex").unwrap();
+        join_player(game, "Alex")
+    }
+
+    pub(in crate::app) fn join_player(game: &mut Game, name: &str) -> Connection {
+        let online = game.online_guests().len();
+        let mut client = Connection::connect(game.lan.host.as_ref().unwrap().address, name).unwrap();
         let deadline = Instant::now() + Duration::from_secs(20);
-        while game.online_guests().is_empty() {
+        while game.online_guests().len() == online {
             game.poll_lan();
             let _ = client.poll();
-            assert!(Instant::now() < deadline, "Alex joins");
+            assert!(Instant::now() < deadline, "{name} joins");
             std::thread::sleep(Duration::from_millis(5));
         }
         client
@@ -931,6 +936,7 @@ mod tests {
         s.player.vehicle = Some(cart);
         game.run_console_command("kick Alex");
         assert!(game.online_guests().is_empty());
+        assert!(game.levels[i].entities.cart(cart).is_none(), "a sole rider's vehicle no longer ticks");
         assert!(game.stop_server());
         drop(game);
         let mut game = start_test_server(&dir);
@@ -942,6 +948,60 @@ mod tests {
         assert_eq!((s.player.vehicle, s.spawn_anchor), (Some(cart), Some(anchor)));
         assert!(level.entities.dismount(&level.world, s.id).is_some());
         assert_eq!(level.entities.claim_rider(s.id), None);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_restart_frees_seats_of_a_dead_missing_or_wrong_level_player() {
+        use crate::entity::{PlayerId, minecart::CartKind};
+        use crate::world::terrain::Dimension;
+        use voxelcraft::agent::Agent;
+        let (mut game, dir) = open_test_server("departure-stale");
+        let at = game.session.player.pos;
+        let mut dead = Agent::new(at);
+        dead.session.vitals = crate::simulation::survival::Vitals::restore(0.0, 15.0, None);
+        game.agents.insert("Dead".into(), dead);
+        game.agents.insert("Away".into(), Agent::new(at));
+        game.agents.players.get_mut("Away").unwrap().dimension = Some(Dimension::End);
+        // Emulate a previous level file with stale seats. There is no
+        // host on a dedicated server, even if a desktop save had one.
+        let riders = [game.agents.players["Dead"].id, game.agents.players["Away"].id, PlayerId(9000), PlayerId::HOST];
+        for rider in riders {
+            let cart = game.mobs.entities.spawn_cart(CartKind::Rideable, at);
+            game.mobs.entities.cart_mut(cart).unwrap().rider = Some(rider);
+        }
+        game.agents.insert("Here".into(), Agent::new(at));
+        let here = game.agents.players["Here"].id;
+        let boat = game.mobs.entities.spawn_cart(CartKind::Boat { wood: 0, chest: false }, at);
+        let c = game.mobs.entities.cart_mut(boat).unwrap();
+        (c.rider, c.second_rider) = (Some(here), Some(PlayerId(8000)));
+        assert!(game.stop_server());
+        drop(game);
+        let mut game = start_test_server(&dir);
+        // The server's startup save can already have moved the freed
+        // carts into their unloaded chunk. Read that record back before
+        // checking that the carts survived with no rider.
+        game.world.set_player_centers(&[at]);
+        let chunk = game.world.entity_chunk(at);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !game.world.chunk_loaded(chunk) {
+            game.world.update_background();
+            game.mobs.entities.sync_chunk_entities(&mut game.world);
+            assert!(Instant::now() < deadline, "cart chunk loads");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(game.mobs.entities.minecarts.len(), riders.len());
+        assert!(game.mobs.entities.minecarts.iter().all(|c| !c.occupied()));
+        let _here = join_player(&mut game, "Here");
+        let c = game.mobs.entities.cart(boat).unwrap();
+        assert_eq!((c.rider, c.second_rider), (Some(here), None));
+        assert_eq!(game.agents.players["Here"].agent.session.player.vehicle, Some(boat));
+        let _dead = join_player(&mut game, "Dead");
+        assert_eq!(game.agents.players["Dead"].agent.session.player.vehicle, None);
+        let _away = join_player(&mut game, "Away");
+        let level = &game.levels[game.level_index(Dimension::End).unwrap()];
+        assert_eq!(level.players["Away"].agent.session.player.vehicle, None);
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }

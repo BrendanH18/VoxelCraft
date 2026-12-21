@@ -237,7 +237,7 @@ impl Agents {
     /// the host are in `dimension`.
     #[cfg(test)]
     pub fn serialize(&self, dimension: &str) -> String {
-        let profiles: Vec<_> = self.players.iter().map(|(n, b)| profile(n, b, dimension, None)).collect();
+        let profiles: Vec<_> = self.players.iter().map(|(n, b)| profile(n, b, dimension)).collect();
         serde_json::to_string(&profiles).unwrap()
     }
     /// Restores valid profiles. v1.10 Track 1: each keeps the level it was
@@ -330,9 +330,6 @@ impl Agents {
             agent.session.spawn_point = block_pos("spawn_point");
             agent.session.spawn_anchor = block_pos("spawn_anchor");
             agent.session.restore_spawn_angle(p["spawn_angle"].as_str());
-            if let Some(text) = p["last_death"].as_str() {
-                agent.session.load_last_death(text);
-            }
             if let Some(text) = p["raid_omen_position"].as_str() {
                 agent.session.load_raid_omen(text);
             }
@@ -363,6 +360,9 @@ impl Agents {
                 p["air"].as_f64().unwrap_or(15.0) as f32,
                 None,
             );
+            if let Some(text) = p["last_death"].as_str() {
+                agent.session.load_last_death(text);
+            }
             agent.session.vitals.hunger = crate::simulation::survival::Hunger::restore(
                 p["food"].as_f64().unwrap_or(20.0) as f32,
                 p["saturation"].as_f64().unwrap_or(5.0) as f32,
@@ -422,13 +422,9 @@ pub(super) fn profile_id(p: &Value) -> Option<PlayerId> {
 }
 
 /// Save the player's own level ([`Bot::dimension`]), or the host's.
-pub(super) fn profile(name: &str, b: &Bot, dimension: &str, grid: Option<&crate::crafting::Grid>) -> Value {
+pub(super) fn profile(name: &str, b: &Bot, dimension: &str) -> Value {
     let dimension = b.dimension.map_or(dimension, |d| d.name());
-    let mut inventory = b.agent.session.inventory.clone();
-    inventory.return_stacks(b.agent.session.work.into_iter().flatten());
-    if let Some(grid) = grid {
-        inventory.return_stacks(grid.cells.into_iter().flatten());
-    }
+    let inventory = b.agent.session.inventory_for_save(&b.agent.grid);
     let mode = if b.agent.creative { voxelcraft::rules::GameMode::Creative } else { b.agent.session.mode };
     let mut profile = json!({"name":name,"id":b.id.0,"position":b.agent.session.player.pos.to_array(),"yaw":b.agent.session.player.yaw,"pitch":b.agent.session.player.pitch,"mode":mode.name(),"creative":b.agent.creative,"selected":b.agent.selected,"flying":b.agent.session.player.flying,"time_since_rest":b.agent.session.vitals.time_since_rest,"ticks_frozen":b.agent.session.vitals.ticks_frozen,"warden_spawn_tracker":b.agent.session.vitals.warden.save(),"fall_state":b.agent.session.vitals.fall_state(),"health":b.agent.session.vitals.health,"air":b.agent.session.vitals.air,"food":b.agent.session.vitals.hunger.food,"saturation":b.agent.session.vitals.hunger.saturation,"exhaustion":b.agent.session.vitals.hunger.exhaustion,"xp":b.agent.session.vitals.xp.serialize(),"effects":b.agent.session.vitals.effects.serialize(),"inventory":inventory.serialize(),"ender_chest":b.agent.session.ender.serialize(),"bed":b.agent.session.spawn_bed.map(|p|p.to_array()),"spawn_point":b.agent.session.spawn_point.map(|p|p.to_array()),"spawn_angle":b.agent.session.spawn_angle_to_string(),"last_death":b.agent.session.last_death_to_string(),"raid_omen_position":b.agent.session.raid_omen_to_string(),"stats":b.agent.session.stats.serialize(),"advancements":b.agent.session.advancements.serialize(),"entered_nether_pos":b.agent.session.watch.nether_from_to_string(),"tags":b.agent.session.tags.serialize(),"recipe_book":b.agent.session.recipe_book.serialize(),"shoulders":b.agent.session.shoulders.save(),"dimension":dimension});
     if let Some(anchor) = b.agent.session.spawn_anchor {
@@ -530,10 +526,12 @@ impl Game {
     /// Reconnect a rider when their session and level are both loaded.
     /// Guests in another level claim their seat in `place_returning_guest`.
     pub(super) fn resume_profile(&mut self, name: &str) -> Result<(), &'static str> {
-        if let Some(bot) = self.agents.resume(name, self.dimension.name(), self.session.player.pos)?
-            && bot.dimension.is_none()
+        self.agents.resume(name, self.dimension.name(), self.session.player.pos)?;
+        if let Some(bot) = self.agents.players.get_mut(name)
+            && !bot.active
+            && bot.dimension.is_none_or(|d| d == self.dimension)
         {
-            super::dimension::restore_vehicle(&mut bot.agent.session, &self.mobs.entities);
+            bot.agent.session.player.vehicle = self.mobs.entities.resume_vehicle(bot.id);
         }
         Ok(())
     }
@@ -542,6 +540,12 @@ impl Game {
     fn find_agent(&mut self, name: &str) -> Result<(), String> {
         if self.pads.seated(name) || self.lan_owns(name) {
             return Err("player is controlled by a local gamepad or LAN client".into());
+        }
+        // A refused login must not bring a parked ride back into play.
+        if !self.agents.players.get(name).is_some_and(|b| b.active)
+            && self.agents.players.values().filter(|b| b.active).count() >= 8
+        {
+            return Err("eight agent players already active".into());
         }
         self.resume_profile(name)?;
         if !self.agents.players.contains_key(name) {
@@ -580,12 +584,7 @@ impl Game {
                 // on them.
                 if voxelcraft::commands::handles(&req.command, &self.command_players()) {
                     self.find_agent(&req.player)?;
-                    if !self.agents.players[&req.player].active {
-                        if self.agents.players.values().filter(|b| b.active).count() >= 8 {
-                            return Err("eight agent players already active".into());
-                        }
-                        self.agents.players.get_mut(&req.player).unwrap().active = true;
-                    }
+                    self.agents.players.get_mut(&req.player).unwrap().active = true;
                     let reply = self.run_server_command(Some(&req.player), level, &req.command);
                     self.apply_command_outputs();
                     if !reply.errors.is_empty() {
@@ -603,12 +602,8 @@ impl Game {
                 }
                 self.find_agent(&req.player)?;
                 let sleep = matches!(command, Command::Sleep);
-                let active = self.agents.players.values().filter(|b| b.active).count();
                 let mut bot = self.agents.players.remove(&req.player).unwrap();
                 let result = (|| {
-                    if !bot.active && active >= 8 {
-                        return Err("eight agent players already active".into());
-                    }
                     let observation = matches!(
                         command,
                         Command::Observe(_)
@@ -652,6 +647,7 @@ impl Game {
                             ));
                         }
                         Command::Leave => {
+                            bot.agent.disconnect(&mut self.mobs.entities);
                             bot.active = false;
                             bot.agent.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
                             self.track_leaving(&req.player, Some(&bot.agent.session));
@@ -659,7 +655,6 @@ impl Game {
                                 let _ = reply.send(json!({"ok":false,"error":"player left"}));
                             }
                             bot.agent.remaining = 0;
-                            bot.agent.session.sleeping = None;
                             bot.respawning = false;
                         }
                         // Needs the bot back in the world, as a bed in the
@@ -767,7 +762,16 @@ impl Game {
                 let shown = self.scoreboard.decorated(name).0;
                 lines.push((name.clone(), crate::simulation::death_message::line(&shown, vitals.death.as_deref())));
             }
+            let died = vitals.is_dead() && !bot.announced;
             bot.announced = vitals.is_dead();
+            if died {
+                bot.agent.close_menu(&mut self.mobs.entities);
+                if bot.lan_guest {
+                    self.lan.forget_menu(name);
+                } else {
+                    self.pads.forget_menu(name);
+                }
+            }
             // `ServerPlayer.die` stores `lastDeathLocation` before an
             // immediate or hardcore respawn can clear the dead state.
             bot.agent.session.record_death(&self.world);
@@ -820,6 +824,15 @@ impl Game {
         for bot in self.agents.players.values_mut().filter(|b| b.active) {
             match bot.dimension.take() {
                 Some(d) if d != here => {
+                    // An inactive controller or CLI player may still own
+                    // a parked vehicle in the level they left. A level
+                    // that hasn't opened yet checks the saved dimension
+                    // in restore_rides instead.
+                    if let Some(level) = self.levels.iter_mut().find(|l| l.dimension == d)
+                        && let Some(vehicle) = level.entities.resume_vehicle(bot.id)
+                    {
+                        level.entities.leave_vehicle(bot.id, vehicle);
+                    }
                     bot.agent.session.player.pos = beside;
                     bot.agent.previous_pos = beside;
                     bot.agent.session.player.vel = DVec3::ZERO;
@@ -922,6 +935,8 @@ impl Game {
                 continue;
             }
             let to = sent.iter().find(|(id, _)| *id == bot.id).map(|t| t.1);
+            // A same-level End gateway also relocates local followers.
+            bot.agent.session.stop_riding(&mut self.mobs.entities);
             bot.agent.session.player.pos = to.unwrap_or(self.session.player.pos + DVec3::new(2.0, 0.0, 0.0));
             bot.agent.previous_pos = bot.agent.session.player.pos;
             bot.agent.session.player.vel = DVec3::ZERO;
@@ -971,11 +986,11 @@ mod tests {
             Some(Stack::new(Item::LAPIS_LAZULI, 3)),
             Some(Stack::new(Item::NETHERITE_INGOT, 2)),
         ];
+        agent.grid.cells[0] = Some(Stack::new(Item::DIAMOND, 1));
         agents.insert("Player2".into(), agent);
-        let mut grid = crate::crafting::Grid::new(2);
-        grid.cells[0] = Some(Stack::new(Item::DIAMOND, 1));
         let bot = &agents.players["Player2"];
-        let text = json!([profile("Player2", bot, "overworld", Some(&grid))]).to_string();
+        let grid = &bot.agent.grid;
+        let text = json!([profile("Player2", bot, "overworld")]).to_string();
         let mut restored = Agents::default();
         restored.restore(&text, "overworld", DVec3::ZERO);
         restored.resume("Player2", "overworld", DVec3::ZERO).unwrap();

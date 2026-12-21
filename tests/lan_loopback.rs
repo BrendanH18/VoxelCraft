@@ -34,6 +34,38 @@ fn until(host: &mut HeadlessHost, client: &mut Connection, mut check: impl FnMut
     }
 }
 #[test]
+fn the_harness_releases_a_seat_before_reusing_an_id_and_before_travel() {
+    use voxelcraft::entity::minecart::CartKind;
+    let mut host = fixture();
+    let mut first = Connection::connect(host.address(), "Alex").unwrap();
+    until(&mut host, &mut first, |p| matches!(p, Packet::Welcome { .. }));
+    let id = host.players["Alex"].id;
+    let cart = host.entities.spawn_cart(CartKind::Rideable, host.players["Alex"].player.pos);
+    host.entities.cart_mut(cart).unwrap().rider = Some(id);
+    host.players.get_mut("Alex").unwrap().player.vehicle = Some(cart);
+    first.send(Packet::Disconnect("Leaving".into())).unwrap();
+    first.flush().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while host.players.contains_key("Alex") {
+        host.step().unwrap();
+        assert!(Instant::now() < deadline, "Alex disconnects");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(host.entities.cart(cart).unwrap().rider, None);
+
+    let mut next = Connection::connect(host.address(), "Bo").unwrap();
+    until(&mut host, &mut next, |p| matches!(p, Packet::Welcome { .. }));
+    assert_eq!(host.players["Bo"].id, id);
+    assert_eq!(host.players["Bo"].player.vehicle, None);
+    host.entities.cart_mut(cart).unwrap().rider = Some(id);
+    host.players.get_mut("Bo").unwrap().player.vehicle = Some(cart);
+    next.send(Packet::Command("dimension nether".into())).unwrap();
+    until(&mut host, &mut next, |p| matches!(p, Packet::Welcome { dimension, .. } if dimension == "nether"));
+    assert_eq!(host.entities.cart(cart).unwrap().rider, None);
+    assert_eq!(host.players["Bo"].player.vehicle, None);
+}
+
+#[test]
 fn loopback_handshake_chunk_edit_and_clean_disconnect() {
     let mut host = fixture();
     let start = Instant::now();

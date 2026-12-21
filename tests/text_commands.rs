@@ -448,6 +448,39 @@ fn written_book_pages_are_components() {
     assert_eq!(voxelcraft::inventory::stack_from_str(&saved).flatten(), Some(book));
 }
 
+#[test]
+fn a_forced_ride_survives_chunk_storage_and_disconnect_but_not_teleport() {
+    let mut g = Game::new();
+    g.ok("summon cow 4.5 150 12.5 {NoAI:1b}");
+    g.ok("summon zombie 4.5 151 12.5 {NoAI:1b}");
+    g.ok("ride @e[type=zombie,limit=1] mount @e[type=cow,limit=1]");
+    g.ok("ride @s mount @e[type=zombie,limit=1]");
+    let vehicle = g.ada().player.vehicle.unwrap();
+    let root = g.mob(MobKind::Zombie).riding.unwrap();
+    // Entirely unloaded terrain must not take the ride out from under a
+    // player. Neither end of the chain has conventional mount seats.
+    for mob in &mut g.entities.mobs {
+        mob.pos.x += 32_000.0;
+    }
+    g.entities.sync_chunk_entities(&mut g.world);
+    assert!(g.entities.mount(root).is_some() && g.entities.mount(vehicle).is_some());
+    g.entities.park_vehicle(PlayerId::HOST, vehicle);
+    assert!(g.entities.mount(root).is_none() && g.entities.mount(vehicle).is_none());
+    let mut saved = std::collections::BTreeMap::new();
+    g.entities.save_props(&mut saved);
+    let mut back = Entities::new(2);
+    back.load_props(&saved);
+    assert_eq!(back.mount_for_player(PlayerId::HOST), Some(vehicle));
+    assert_eq!(back.mount(vehicle).unwrap().riding, Some(root));
+    assert_eq!(g.entities.resume_vehicle(PlayerId::HOST), Some(vehicle));
+    g.ok("tp @s 2 150 3");
+    assert_eq!(g.ada().player.vehicle, None);
+    assert_eq!(g.entities.mount(vehicle).unwrap().player_passenger, None);
+    assert_eq!(g.entities.mount(vehicle).unwrap().riding, Some(root));
+    g.entities.sync_chunk_entities(&mut g.world);
+    assert!(g.entities.mount(vehicle).is_none(), "the chunk can now take the vehicle");
+}
+
 /// Item 2: `/ride` seats a player on a mob without a seat and a mob on
 /// any mob, at Java's passenger attachments; getting off puts the rider on
 /// top; the ride is saved with the vehicle.

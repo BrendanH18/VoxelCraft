@@ -36,7 +36,7 @@ impl Screen<'_> {
             Container::Inventory => {
                 craft(4).chain(crate::item::ArmorPiece::ALL.into_iter().map(SlotRef::Armor)).collect()
             }
-            Container::CraftingTable => craft(9).collect(),
+            Container::CraftingTable(_) => craft(9).collect(),
             Container::Furnace(_) => vec![SlotRef::FurnaceInput, SlotRef::FurnaceFuel, SlotRef::FurnaceOutput],
             Container::Brewing(_) => vec![
                 SlotRef::BrewBottle(0),

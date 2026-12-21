@@ -35,11 +35,6 @@ impl Game {
     pub(super) fn can_take_offer(&self, i: usize, offer: Offer) -> bool {
         super::screen::can_take_offer(&self.session, i, offer)
     }
-
-    /// Empties the input slots (closing the screen returns them).
-    pub(super) fn take_work(&mut self) -> Vec<Stack> {
-        self.session.work.iter_mut().filter_map(Option::take).collect()
-    }
 }
 
 /// Java's enchanting screen shows each offer as a few words in the

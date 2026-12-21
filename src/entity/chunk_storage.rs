@@ -30,6 +30,8 @@ use crate::world::World;
 use crate::world::region::Props;
 use crate::world::terrain::Dimension;
 
+mod vehicles;
+
 /// The entities of one unloaded storage chunk (Java's `ChunkEntities`).
 #[derive(Default)]
 pub(super) struct ChunkEntities {
@@ -70,6 +72,9 @@ impl ChunkEntities {
 #[derive(Default)]
 pub(super) struct EntityStorage {
     chunks: FxHashMap<IVec3, ChunkEntities>,
+    /// Vehicles belonging to a logged-out player still use the level's
+    /// existing rider records, but no chunk load may activate them.
+    parked: std::collections::BTreeMap<super::PlayerId, ChunkEntities>,
     /// Beds and job sites claimed by stored villagers, with claim counts.
     beds: FxHashMap<IVec3, u32>,
     jobs: FxHashMap<IVec3, u32>,
@@ -204,7 +209,7 @@ impl EntityStorage {
     pub(super) fn chunks(&self) -> Vec<&ChunkEntities> {
         let mut keys: Vec<_> = self.chunks.keys().copied().collect();
         keys.sort_unstable_by_key(|p| (p.x, p.y, p.z));
-        keys.iter().map(|k| &self.chunks[k]).collect()
+        keys.iter().map(|k| &self.chunks[k]).chain(self.parked.values()).collect()
     }
 
     pub(super) fn mobs(&self) -> impl Iterator<Item = &Mob> {
@@ -276,10 +281,21 @@ impl EntityStorage {
         self.chunks.entry(chunk).or_default()
     }
 
-    pub(super) fn store_mob(&mut self, chunk: IVec3, m: Mob) {
-        add_count(&mut self.meetings, villager_meeting(&m));
-        count_away(&mut self.away, &m, true);
-        if let Some((home, job)) = villager_claims(&m) {
+    pub(super) fn store_mob(&mut self, chunk: IVec3, mut m: Mob) {
+        self.suspend_mob(&mut m);
+        self.entry(chunk).mobs.push(m);
+    }
+
+    fn suspend_mob(&mut self, m: &mut Mob) {
+        // An unavailable merchant cannot own a screen. Retain only the
+        // persistent claims while sleeping in a chunk or on a parked ride.
+        if let Some(v) = m.villager.as_mut() {
+            v.set_customer(None);
+            v.trading = false;
+        }
+        add_count(&mut self.meetings, villager_meeting(m));
+        count_away(&mut self.away, m, true);
+        if let Some((home, job)) = villager_claims(m) {
             for (map, p) in [(&mut self.beds, home), (&mut self.jobs, job)] {
                 if let Some(p) = p {
                     *map.entry(p).or_default() += 1;
@@ -287,7 +303,6 @@ impl EntityStorage {
                 }
             }
         }
-        self.entry(chunk).mobs.push(m);
     }
 
     fn release_claims(&mut self, m: &Mob) {
@@ -388,9 +403,7 @@ impl Entities {
     pub fn sync_chunk_entities(&mut self, world: &mut World) {
         // Normally done before the level file loaded (`recover_ids`).
         self.recover_ids(world);
-        if let Some(ids) = self.storage.superseded.take() {
-            self.drop_superseded(ids);
-        }
+        self.drop_superseded();
         for (_, batches) in world.take_entity_records() {
             self.restore_batches(batches);
         }
@@ -456,7 +469,8 @@ impl Entities {
     /// Drops the level file's copies of the mobs and carts
     /// [`Entities::recover_ids`] found newer copies of; those come back
     /// when their chunks load.
-    fn drop_superseded(&mut self, (uids, carts): (FxHashSet<u32>, FxHashSet<u32>)) {
+    fn drop_superseded(&mut self) {
+        let Some((uids, carts)) = self.storage.superseded.take() else { return };
         let before = self.mobs.len() + self.minecarts.len() + self.storage.len;
         self.mobs.retain(|m| !uids.contains(&m.uid));
         self.minecarts.retain(|c| !carts.contains(&c.id));
@@ -705,6 +719,7 @@ impl Entities {
     }
 
     fn store_unloaded(&mut self, world: &World) {
+        let ancestors = self.ridden_ancestors();
         let away = |p: DVec3| {
             let chunk = world.entity_chunk(p);
             (!world.chunk_loaded(chunk)).then_some(chunk)
@@ -714,7 +729,7 @@ impl Entities {
         let mut stored_carts: FxHashMap<u32, IVec3> = FxHashMap::default();
         unload(
             &mut self.minecarts,
-            |c| if c.rider.is_some() || c.second_rider.is_some() { None } else { away(c.pos) },
+            |c| if c.occupied() || ancestors.contains(&c.id) { None } else { away(c.pos) },
             |chunk, c| {
                 stored_carts.insert(c.id, chunk);
                 storage.entry(chunk).minecarts.push(c);
@@ -725,10 +740,7 @@ impl Entities {
             .iter()
             .filter(|m| super::camel_husk::mob_mount(m.kind))
             .map(|m| {
-                (
-                    super::mounts::MOB_VEHICLE | m.uid,
-                    (world.entity_chunk(m.pos), m.mount.as_ref().is_some_and(|s| s.rider.is_some())),
-                )
+                (super::mounts::MOB_VEHICLE | m.uid, (world.entity_chunk(m.pos), m.player_riders().next().is_some()))
             })
             .collect();
         // R13b: raid members leaving with their chunk, which the raid keeps
@@ -737,6 +749,9 @@ impl Entities {
         unload(
             &mut self.mobs,
             |m| {
+                if m.player_riders().next().is_some() || ancestors.contains(&(super::mounts::MOB_VEHICLE | m.uid)) {
+                    return None;
+                }
                 if let Some(vehicle) = m.riding
                     && let Some(&(chunk, ridden)) = horse_chunks.get(&vehicle)
                 {
@@ -751,9 +766,8 @@ impl Entities {
                         return None;
                     }
                 }
-                let ridden = m.mount.as_ref().is_some_and(|s| s.rider.is_some() || s.passenger.is_some());
                 let perched = m.animal.as_ref().is_some_and(|a| a.perched.is_some());
-                if ridden || perched { None } else { away(m.pos) }
+                if perched { None } else { away(m.pos) }
             },
             |chunk, m| {
                 if let Some(s) = m.illager.as_ref().filter(|_| m.alive())
@@ -1201,6 +1215,36 @@ mod tests {
         uids.sort_unstable();
         uids.dedup();
         assert_eq!(uids.len(), 3, "the cow, the pig and the sheep, each its own uid");
+        drop(w);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_newer_chunk_dismount_wins_before_the_level_can_park_a_saved_ride() {
+        use crate::entity::PlayerId;
+        let dir = std::env::temp_dir().join(format!("voxelcraft-recover-ride-{}", std::process::id()));
+        let mut w = region_world(&dir, [IVec2::new(0, 0)]);
+        let mut e = Entities::new(5);
+        let cart = e.spawn_cart(CartKind::Rideable, at(4.5, 4.5));
+        e.cart_mut(cart).unwrap().rider = Some(PlayerId(3));
+        let props = checkpoint(&mut w, &mut e);
+        // After the last checkpoint, the player leaves and the empty cart
+        // rolls away. Only the unloaded chunk reaches disk before restart.
+        w.load_test_column(IVec2::new(2, 0), GROUND);
+        e.leave_vehicle(PlayerId(3), cart);
+        e.cart_mut(cart).unwrap().pos = at(70.5, 4.5);
+        e.sync_chunk_entities(&mut w);
+        w.unload_test_column(IVec2::new(2, 0));
+        e.sync_chunk_entities(&mut w);
+        drop(w);
+
+        let (mut w, mut e) = reopen(&dir, &props);
+        assert!(e.saved_player_seats().is_empty());
+        assert!(e.resume_vehicle(PlayerId(3)).is_none());
+        w.load_test_column(IVec2::new(2, 0), GROUND);
+        e.sync_chunk_entities(&mut w);
+        assert_eq!(e.minecarts.len(), 1);
+        assert_eq!(e.cart(cart).unwrap().pos, at(70.5, 4.5));
         drop(w);
         let _ = std::fs::remove_dir_all(dir);
     }

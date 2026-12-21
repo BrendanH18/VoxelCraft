@@ -234,6 +234,12 @@ impl Game {
         };
         if let Some(bot) = bot {
             bot.agent.died(entities, keep, vanish);
+            bot.agent.close_menu(entities);
+            if bot.lan_guest {
+                self.lan.forget_menu(&name);
+            } else {
+                self.pads.forget_menu(&name);
+            }
         }
     }
 

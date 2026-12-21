@@ -91,7 +91,7 @@ impl Screen<'_> {
     /// (main grid, then hotbar) with every matching stack until full.
     pub(super) fn select_trade(&mut self, index: usize) {
         let Container::Trading(id) = *self.container else { return };
-        if !self.entities.merchant_in_reach(id, self.session.player.eye(), self.session.entity_screen_range()) {
+        if !self.container.still_valid(self.session, self.world, self.entities) {
             return;
         }
         // A level-up while the screen is open can unlock an explorer map.
@@ -121,7 +121,7 @@ impl Screen<'_> {
     /// appears. Returns the result.
     pub(super) fn take_trade_result(&mut self) -> Option<Stack> {
         let Container::Trading(id) = *self.container else { return None };
-        if !self.entities.merchant_in_reach(id, self.session.player.eye(), self.session.entity_screen_range()) {
+        if !self.container.still_valid(self.session, self.world, self.entities) {
             return None;
         }
         let mut payment = [self.session.work[0], self.session.work[1]];
@@ -287,9 +287,8 @@ impl Game {
     /// Opens trading with a targeted merchant that has offers: Java's new
     /// screen starts on the first offer, scrolled to the top.
     pub(super) fn open_merchant(&mut self, id: u64) {
-        if !self.inventory_open {
+        if !self.inventory_open && self.session.begin_trade(&mut self.mobs.entities, id) {
             self.body.container = Container::Trading(id);
-            self.session.work_choice = None;
             self.work_scroll = 0;
             self.trade_drag = false;
             self.toggle_inventory();

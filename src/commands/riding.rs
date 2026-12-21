@@ -99,6 +99,11 @@ impl Server<'_> {
 
     /// `startRiding(vehicle, force = true)`, where the game has a seat.
     fn start_riding(&mut self, t: Target, l: usize, vk: Key) -> bool {
+        if let Target::Player(i) = t
+            && (self.player_level(i) != Some(l) || self.players[i].session.vitals.is_dead())
+        {
+            return false;
+        }
         let e = &mut *self.levels[l].entities;
         e.ensure_mob_ids();
         let Some(id) = vehicle_id(e, vk) else { return false };

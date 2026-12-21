@@ -347,6 +347,7 @@ impl Entities {
                 || m.creaking.as_ref().is_some_and(|s| s.home.is_some())
                 || m.built
                 || m.riding.is_some()
+                || m.player_riders().next().is_some()
                 || m.convert_left > 0.0
                 || m.villager.as_ref().is_some_and(|v| v.xp > 0)
                 // `Raider.removeWhenFarAway`: never while in a raid.

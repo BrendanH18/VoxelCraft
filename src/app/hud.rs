@@ -1375,7 +1375,7 @@ impl Game {
         };
         let title = match (self.body.container, self.session.mode) {
             _ if mount_name.is_some() => mount_name.as_deref().unwrap_or_default(),
-            (Container::CraftingTable, _) => "Crafting",
+            (Container::CraftingTable(_), _) => "Crafting",
             // v1.1 Track 5: a block entity's custom name titles its screen
             // (`getDisplayName`; a double chest's halves in Java's order).
             (Container::Furnace(p), _) => self.world.container_display_name(p, "Furnace"),

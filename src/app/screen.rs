@@ -12,12 +12,67 @@ use crate::entity::Entities;
 use crate::inventory::{Stack, move_into};
 use crate::item::Item;
 use crate::world::World;
+use crate::world::block::Block;
 use voxelcraft::session::PlayerSession;
 use voxelcraft::session::events::PlayerEvent;
 use voxelcraft::session::storage::{Storage, StorageScreen, StorageSlot};
 
 use super::Container;
 use super::hud::SlotRef;
+
+impl Container {
+    /// A new block at the old coordinates need not be the same kind of
+    /// workstation. An inventory has no block, even after using a table.
+    pub(super) fn matches_block(self, block: Block) -> bool {
+        match self {
+            Self::CraftingTable(_) => block == Block::CRAFTING_TABLE,
+            Self::Chest(_) => crate::world::chest::is_chest(block),
+            Self::EnderChest(_) => crate::world::utilities::ender_chest_of(block).is_some(),
+            Self::Furnace(_) => crate::world::furnace::is_furnace(block),
+            Self::Brewing(_) => block.is_brewing_stand(),
+            Self::Enchanting(_) => block == Block::ENCHANTING_TABLE,
+            Self::Anvil(_) => block.is_anvil(),
+            Self::Grindstone(_) => block.base() == Block::GRINDSTONE,
+            Self::Smithing(_) => block == Block::SMITHING_TABLE,
+            Self::Stonecutter(_) => block.base() == Block::STONECUTTER,
+            Self::Loom(_) => block.base() == Block::LOOM,
+            Self::Cartography(_) => block.base() == Block::CARTOGRAPHY_TABLE,
+            Self::Beacon(_) => block == crate::world::beacon::BEACON,
+            Self::Inventory | Self::Minecart(_) | Self::Trading(_) => false,
+        }
+    }
+
+    /// The same actor and reach check on a tick and before a remote
+    /// click, including after a teleport within this level.
+    pub(super) fn still_valid(self, session: &PlayerSession, world: &World, entities: &Entities) -> bool {
+        match self {
+            Self::Inventory | Self::CraftingTable(None) => true,
+            Self::Trading(id) => {
+                entities.merchant_in_reach(id, session.player.eye(), session.entity_screen_range())
+                    && entities
+                        .merchant(id)
+                        .and_then(|m| m.villager.as_ref())
+                        .is_some_and(|v| v.trading && v.customer == Some(session.id))
+            }
+            Self::Minecart(id) => entities.vehicle_in_reach(id, session.player.eye(), session.entity_screen_range()),
+            Self::CraftingTable(Some(p))
+            | Self::Chest(p)
+            | Self::EnderChest(p)
+            | Self::Furnace(p)
+            | Self::Brewing(p)
+            | Self::Enchanting(p)
+            | Self::Anvil(p)
+            | Self::Grindstone(p)
+            | Self::Smithing(p)
+            | Self::Stonecutter(p)
+            | Self::Loom(p)
+            | Self::Cartography(p)
+            | Self::Beacon(p) => {
+                session.can_keep_using_block(p) && world.get_block(p).is_some_and(|b| self.matches_block(b))
+            }
+        }
+    }
+}
 
 /// Something the clicking player's adapter must do.
 #[derive(Debug, PartialEq)]
@@ -298,7 +353,7 @@ impl Screen<'_> {
                     stack.count -= 1;
                 }
             }
-            Container::Inventory | Container::CraftingTable | Container::Trading(_) => {}
+            Container::Inventory | Container::CraftingTable(_) | Container::Trading(_) => {}
         }
         voxelcraft::session::storage::between_sections(&mut self.session.inventory, from, stack)
     }
@@ -361,7 +416,7 @@ impl Screen<'_> {
             Container::Furnace(p) => {
                 place::place_in_furnace(recipe, self.world.furnace_mut(p)?, inventory, selected, max, creative)
             }
-            Container::Inventory | Container::CraftingTable => {
+            Container::Inventory | Container::CraftingTable(_) => {
                 place::place_in_grid(recipe, self.craft, inventory, selected, max, creative)
             }
             _ => return None,

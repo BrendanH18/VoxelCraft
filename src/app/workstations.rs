@@ -4,8 +4,6 @@
 //! `work_choice`. Every input path (desktop, controller seat, LAN peer)
 //! goes through the shared [`Screen`] transactions here.
 
-use glam::IVec3;
-
 use crate::inventory::{HOTBAR_SLOTS, SLOTS, Stack, move_into};
 use crate::item::Item;
 use crate::render::ui::Ui;
@@ -887,25 +885,13 @@ impl Game {
         let offs = if active { self.work_scroll as f32 / (rows - shown) as f32 } else { 0.0 };
         scroller(ui, x, y + (41.0 * offs).floor(), active);
     }
-
-    /// The block the open workstation screen belongs to is still there and
-    /// in reach.
-    pub(super) fn workstation_gone(&self, pos: IVec3, far: impl Fn(IVec3) -> bool) -> bool {
-        let base = match self.body.container {
-            Container::Stonecutter(_) => Block::STONECUTTER,
-            Container::Loom(_) => Block::LOOM,
-            Container::Cartography(_) => Block::CARTOGRAPHY_TABLE,
-            Container::Beacon(_) => voxelcraft::world::beacon::BEACON,
-            _ => return false,
-        };
-        self.world.get_block(pos).is_none_or(|b| b.base() != base) || far(pos)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::color::DyeColor;
+    use glam::IVec3;
     use voxelcraft::entity::PlayerId;
 
     fn session() -> PlayerSession {

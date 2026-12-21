@@ -73,6 +73,9 @@ pub use command::{
 
 pub struct Agent {
     pub session: crate::session::PlayerSession,
+    /// The player's crafting inputs must be reachable even when a LAN
+    /// connection is being polled or has already gone away.
+    pub grid: crate::crafting::Grid,
     pub previous_pos: DVec3,
     pub creative: bool,
     pub selected: usize,
@@ -117,6 +120,7 @@ impl Agent {
     pub fn new(pos: DVec3) -> Self {
         Self {
             session: crate::session::PlayerSession::new(crate::entity::PlayerId::default(), pos),
+            grid: crate::crafting::Grid::new(2),
             previous_pos: pos,
             creative: false,
             selected: 0,
@@ -152,10 +156,9 @@ impl Agent {
     /// only as a non-interacting spectator.
     pub fn hardcore_spectate(&mut self) {
         if self.session.vitals.is_dead() {
-            self.session.vitals.respawn();
+            self.session.respawn(self.session.player.pos, self.session.player.yaw, self.keep_inventory);
             self.set_mode(GameMode::Spectator);
             self.remaining = 0;
-            self.session.sleeping = None;
         }
     }
 
@@ -257,8 +260,40 @@ impl Agent {
         entities: &mut Entities,
         others: &[DVec3],
     ) -> Result<(), String> {
-        self.limited_crafting = rules.bool("limited_crafting");
+        self.update_rules(rules);
         self.execute(command, world, entities, others)
+    }
+
+    fn update_rules(&mut self, rules: &crate::rules::GameRules) {
+        self.limited_crafting = rules.bool("limited_crafting");
+        self.keep_inventory = rules.bool("keep_inventory");
+        self.pearls_vanish = rules.bool("ender_pearls_vanish_on_death");
+        self.immunity = rules.damage_immunity();
+    }
+
+    pub fn close_menu(&mut self, entities: &mut Entities) {
+        self.session.close_menu(entities, &mut self.grid);
+    }
+
+    /// End interactions before moving this player out of the old level.
+    pub fn leave_level(&mut self, entities: &mut Entities) {
+        self.close_menu(entities);
+        self.session.end_level_actions(entities);
+        self.hold(Default::default(), false, false);
+        self.drawing = false;
+        self.bite = 0;
+        self.remaining = 0;
+    }
+
+    /// As on a level change, except that a sole rider keeps their mount
+    /// for the next login. A dead player never reserves a seat.
+    pub fn disconnect(&mut self, entities: &mut Entities) {
+        if !self.session.vitals.is_dead()
+            && let Some(vehicle) = self.session.player.vehicle.take()
+        {
+            entities.park_vehicle(self.session.id, vehicle);
+        }
+        self.leave_level(entities);
     }
 
     /// Execute immediate actions on the authority; timed inputs complete after real game ticks.
@@ -465,10 +500,14 @@ impl Agent {
             Command::Effect(change) => {
                 let (damage, _) = change.apply(&mut self.session.vitals, "Player")?;
                 self.damage(damage, Cause::MAGIC);
+                if self.session.vitals.is_dead() {
+                    self.drop_everything(entities);
+                }
             }
             Command::Mode(mode) => self.set_mode(mode),
             Command::Teleport(pos, turn) => {
                 command::teleport(&mut self.session.player, pos, turn)?;
+                self.session.stop_riding(entities);
                 self.previous_pos = self.session.player.pos;
                 self.session.player.vel = DVec3::ZERO;
                 self.session.vitals.reset_fall();
@@ -1243,13 +1282,11 @@ impl Agent {
             world.tick_map(stack, self.session.player.pos, self.session.id.0 as u64);
         }
         self.previous_pos = self.session.player.pos;
-        self.keep_inventory = rules.bool("keep_inventory");
-        self.pearls_vanish = rules.bool("ender_pearls_vanish_on_death");
+        self.update_rules(rules);
+        self.session.drop_overflow(entities);
         // The neutral-mob rules, as the host's mob update hands them over.
         entities.neutral_forgive_dead_players = rules.bool("forgive_dead_players");
         entities.neutral_universal_anger = rules.bool("universal_anger");
-        self.immunity = rules.damage_immunity();
-        self.limited_crafting = rules.bool("limited_crafting");
         // Movement alone returning early is not enough: survival, mining,
         // pickups and timed commands must also wait for local terrain.
         let feet = self.session.player.pos.floor().as_ivec3();
@@ -1276,8 +1313,9 @@ impl Agent {
             let _ = self.session.vitals.effects.tick(TICK_SECONDS as f32);
             self.session.cancel_consumption();
             self.session.cancel_mining();
-            entities.dismount(world, self.session.id);
-            self.session.player.vehicle = None;
+            if self.session.player.vehicle.is_some() {
+                self.session.stop_riding(entities);
+            }
             self.remaining = 0;
             self.session.sleeping = None;
             return;
@@ -1501,6 +1539,7 @@ impl Agent {
         if self.session.vitals.is_dead() || self.session.sleeping.is_some() {
             return false;
         }
+        self.session.stop_riding(entities);
         self.session.player.pos = pos;
         self.previous_pos = pos;
         self.session.player.vel = DVec3::ZERO;
@@ -1516,7 +1555,8 @@ impl Agent {
     /// The shared death step: the inventory and some experience spill where
     /// the agent died, unless `keepInventory` is on or it is a spectator.
     fn drop_everything(&mut self, entities: &mut Entities) {
-        self.session.die(entities, self.keep_inventory, Vec::new());
+        let grid = std::mem::replace(&mut self.grid, crate::crafting::Grid::new(2)).take_all();
+        self.session.die(entities, self.keep_inventory, grid);
         // `ThrownEnderpearl.tick` sees the dead owner before any respawn.
         if self.pearls_vanish {
             let id = self.session.id;

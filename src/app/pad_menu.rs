@@ -22,7 +22,6 @@ use super::{Container, Game};
 use crate::inventory::Stack;
 use crate::item::ArmorPiece;
 use crate::render::ui::{Ui, WHITE};
-use crate::world::block::Block;
 use voxelcraft::agent::Command;
 
 /// Controller buttons as menu navigation.
@@ -85,25 +84,6 @@ fn choice_rows(tab: Tab, lists: Lists) -> usize {
 }
 
 impl Tab {
-    /// Whether the workstation this tab was opened for still exists.
-    pub fn matches_block(self, block: Block) -> bool {
-        match self {
-            Tab::Chest(_) | Tab::Vehicle(_) => crate::world::chest::is_chest(block),
-            Tab::EnderChest(_) => crate::world::utilities::ender_chest_of(block).is_some(),
-            Tab::Furnace(_) => crate::world::furnace::is_furnace(block),
-            Tab::Brewing(_) => block.is_brewing_stand(),
-            Tab::Enchanting(_) => block == Block::ENCHANTING_TABLE,
-            Tab::Anvil(_) => block.is_anvil(),
-            Tab::Grindstone(_) => block.base() == Block::GRINDSTONE,
-            Tab::Smithing(_) => block == Block::SMITHING_TABLE,
-            Tab::Stonecutter(_) => block.base() == Block::STONECUTTER,
-            Tab::Loom(_) => block.base() == Block::LOOM,
-            Tab::Cartography(_) => block.base() == Block::CARTOGRAPHY_TABLE,
-            Tab::Beacon(_) => block == crate::world::beacon::BEACON,
-            _ => false,
-        }
-    }
-
     /// The host container screen whose rules this tab follows.
     pub fn container(self) -> Container {
         match self {
@@ -905,14 +885,8 @@ impl Game {
     }
 
     pub(super) fn close_pad_menu(&mut self, name: &str) {
-        let work = self.take_pad_work(name);
         let Some(bot) = self.agents.players.get_mut(name) else { return };
-        let agent = &mut bot.agent;
-        let cursor = agent.session.inventory.cursor.take();
-        agent.session.inventory.return_stacks(cursor.into_iter().chain(work));
-        for stack in agent.session.inventory.take_spill() {
-            self.mobs.entities.throw(stack, agent.session.player.eye(), agent.session.player.forward().as_dvec3());
-        }
+        bot.agent.close_menu(&mut self.mobs.entities);
     }
 
     /// The controller sign editor: the board with its four lines, the
@@ -1445,6 +1419,7 @@ mod tests {
 
     #[test]
     fn workstation_tabs_reject_replacements_of_another_type() {
+        use crate::world::block::Block;
         let cases = [
             (Tab::Chest(IVec3::ZERO), Block::CHEST),
             (Tab::Furnace(IVec3::ZERO), Block::FURNACE),
@@ -1455,13 +1430,13 @@ mod tests {
         ];
         for (tab, expected) in cases {
             for (_, block) in cases {
-                assert_eq!(tab.matches_block(block), block == expected, "{tab:?}: {block:?}");
+                assert_eq!(tab.container().matches_block(block), block == expected, "{tab:?}: {block:?}");
             }
-            assert!(!tab.matches_block(Block::AIR));
+            assert!(!tab.container().matches_block(Block::AIR));
         }
-        assert!(Tab::Anvil(IVec3::ZERO).matches_block(Block::CHIPPED_ANVIL));
-        assert!(Tab::Anvil(IVec3::ZERO).matches_block(Block::DAMAGED_ANVIL));
-        assert!(Tab::Furnace(IVec3::ZERO).matches_block(Block::LIT_FURNACE));
+        assert!(Tab::Anvil(IVec3::ZERO).container().matches_block(Block::CHIPPED_ANVIL));
+        assert!(Tab::Anvil(IVec3::ZERO).container().matches_block(Block::DAMAGED_ANVIL));
+        assert!(Tab::Furnace(IVec3::ZERO).container().matches_block(Block::LIT_FURNACE));
     }
 
     #[test]

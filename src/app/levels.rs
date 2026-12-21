@@ -223,7 +223,7 @@ impl Game {
             EmptyTime::default(),
         ));
         let i = self.levels.len() - 1;
-        self.with_level(i, |g| g.restore_dimension(&props));
+        self.with_level(i, |g| g.restore_dimension(&props, false));
         if let Some(notice) = notice.into_iter().chain(region_notice).reduce(|a, b| format!("{a} {b}")) {
             self.report_load_damage(&notice);
         }
@@ -612,10 +612,6 @@ impl Game {
             || self.credits.is_some()
         {
             return;
-        }
-        // `ServerPlayer.teleport` to another level leaves its vehicle.
-        if self.session.player.vehicle.take().is_some() {
-            self.mobs.entities.dismount(&self.world, crate::entity::PlayerId::HOST);
         }
         self.switch_dimension(to, dimension::Arrival::Pearl { pos });
     }
