@@ -2056,7 +2056,10 @@ impl Game {
             self.lan_command(if self.inventory_open { "close" } else { "inventory" });
             return;
         }
-        if !self.inventory_open && !self.session.mode.can_interact() {
+        if !self.inventory_open
+            && !self.session.mode.can_interact()
+            && !matches!(self.body.container, Container::Chest(_))
+        {
             return;
         }
         if !self.inventory_open
@@ -2712,7 +2715,10 @@ impl Game {
             match self.world.get_block(p) {
                 Some(Block::CRAFTING_TABLE) => self.open_crafting_table(),
                 Some(b) if crate::world::furnace::is_furnace(b) => self.open_furnace(p),
-                Some(b) if crate::world::chest::is_chest(b) => self.open_chest(p),
+                Some(b) if crate::world::chest::is_chest(b) => {
+                    self.session.unpack_loot(&mut self.world, p, self.body.actions.selected);
+                    self.open_chest(p);
+                }
                 Some(b) if b.is_brewing_stand() => self.open_brewing(p),
                 Some(Block::ENCHANTING_TABLE) => self.open_enchanting(p),
                 Some(b) if b.is_anvil() => self.open_anvil(p),

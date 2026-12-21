@@ -589,6 +589,79 @@ fn item_replace_fill_override_and_modify() {
 }
 
 #[test]
+fn command_slot_ranges_are_passive_but_reading_items_rolls_the_addressed_block_once() {
+    let mut g = Game::new();
+    let p = IVec3::new(10, 150, 10);
+    let table = r#"{LootTable:"minecraft:chests/village/village_cartographer",LootTableSeed:42L}"#;
+    g.ok("setblock 10 150 10 chest");
+    g.ok(&format!("data merge block 10 150 10 {table}"));
+    assert!(g.ok("data get block 10 150 10").contains("LootTableSeed"));
+    assert_eq!(g.ok("execute if slots block 10 150 10 container.*"), "Test passed. Count: 27");
+    g.err("item replace entity @s hotbar.0 from block 10 150 10 container.27");
+    g.err("item replace entity @s hotbar.0 from block 10 150 10 container.9 test:missing_modifier");
+    g.ok("item replace entity @s hotbar.1 with stick");
+    let first = r#"{type:"limit_slots",limit:1,slot_source:[{type:"slot_range",source:"this",slots:"hotbar.1"},{type:"slot_range",slots:"container.*"}]}"#;
+    assert_eq!(g.ok(&format!("execute if items block 10 150 10 {first} stick")), "Test passed. Count: 1");
+    assert!(g.world.has_container_loot(p), "enumerating and rejecting slots cannot reach items");
+    g.ok("clone 10 150 10 10 150 10 12 150 10");
+    let copy = p + 2 * IVec3::X;
+    assert_eq!(g.world.container_loot(copy), g.world.container_loot(p));
+    assert!(g.world.has_container_loot(copy));
+    g.ok("item replace entity @s hotbar.0 from block 10 150 10 container.9");
+    assert_eq!(g.ada().slots[0], Some(Stack::new(Item::PAPER, 2)));
+    assert!(!g.world.has_container_loot(p));
+    assert!(g.world.has_container_loot(copy));
+    let data = g.ok("data get block 10 150 10");
+    assert!(data.contains("Items") && !data.contains("LootTable"), "{data}");
+    g.ok("item replace block 10 150 10 container.9 with diamond");
+    assert_eq!(g.ok("execute if items block 10 150 10 container.* paper"), "Test passed. Count: 2");
+    assert_eq!(g.world.chest_slot(p, 9), Some(Stack::new(Item::DIAMOND, 1)));
+    let filtered =
+        r#"{type:"filtered",item_filter:{items:"paper"},slot_source:{type:"slot_range",slots:"container.*"}}"#;
+    assert_eq!(g.ok(&format!("execute if slots block 12 150 10 {filtered}")), "Test passed. Count: 2");
+    assert!(!g.world.has_container_loot(copy));
+    g.ok(&format!("data merge block 10 150 10 {table}"));
+    assert!(g.world.has_container_loot(p));
+    assert_eq!(g.ok("execute if items block 10 150 10 container.* paper"), "Test passed. Count: 4");
+    assert!(!g.world.has_container_loot(p));
+    g.ok(&format!("data merge block 10 150 10 {table}"));
+    g.ok(r#"item modify block 10 150 10 container.9 {type:"minecraft:set_count",count:2,add:true}"#);
+    assert!(!g.world.has_container_loot(p));
+    assert_eq!(g.world.chest_slot(p, 9), Some(Stack::new(Item::PAPER, 4)));
+    assert_eq!(g.world.chest_slot(p, 17), Some(Stack::new(Item::PAPER, 2)));
+}
+
+#[test]
+fn item_on_a_double_chest_only_reads_the_physical_source_or_destination_half() {
+    use voxelcraft::world::{block::Facing, double_chest as dc};
+    let mut g = Game::new();
+    let left = IVec3::new(10, 150, 10);
+    let right = left + IVec3::X;
+    for (p, ty) in [(left, dc::ChestType::Left), (right, dc::ChestType::Right)] {
+        g.world
+            .set_block(p, dc::block(dc::ChestState { kind: dc::Kind::Plain, facing: Facing::North, ty, wet: false }));
+        g.world.set_container_loot(
+            p,
+            Some(voxelcraft::inventory::extra::ContainerLoot {
+                loot_table: "minecraft:chests/village/village_cartographer".into(),
+                seed: 42,
+            }),
+        );
+    }
+    assert_eq!(g.world.container_slots(left), 54);
+    assert_eq!(g.ok("execute if slots block 10 150 10 container.*"), "Test passed. Count: 27");
+    g.ok("item replace entity @s hotbar.0 from block 10 150 10 container.17");
+    assert_eq!(g.ada().slots[0], Some(Stack::new(Item::PAPER, 2)));
+    assert!(!g.world.has_container_loot(left));
+    assert!(g.world.has_container_loot(right));
+    g.ok("item replace block 11 150 10 container.17 with diamond");
+    assert!(!g.world.has_container_loot(right));
+    assert_eq!(g.world.chest_slot(left, 17), Some(Stack::new(Item::DIAMOND, 1)));
+    assert_eq!(g.world.chest_slot(left, 9), Some(Stack::new(Item::PAPER, 2)));
+    assert_eq!(g.world.chest_slot(left, 27 + 17), Some(Stack::new(Item::PAPER, 2)));
+}
+
+#[test]
 fn item_errors() {
     let mut g = Game::new();
     assert_eq!(

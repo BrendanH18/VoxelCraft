@@ -157,19 +157,16 @@ impl World {
         self.custom_name(p).unwrap_or(default)
     }
 
-    /// `LockCode.canUnlock`: whether a player holding `main_hand` (a
-    /// spectator always) may open the block entity at `p`; for a double
-    /// chest, both halves.
+    /// `RandomizableContainerBlockEntity.canOpen` and `LockCode.canUnlock`.
+    /// Spectators bypass locks but cannot generate loot. Check both halves
+    /// before opening either side of a double chest.
     pub fn may_unlock(&self, p: IVec3, main_hand: Option<&Stack>, spectator: bool) -> bool {
         let opens = |c: IVec3| {
-            spectator
-                || self
-                    .kept
-                    .at
-                    .get(&c)
-                    .and_then(|k| k.extra)
-                    .and_then(|e| e.lock.clone())
-                    .is_none_or(|l| l.test(main_hand))
+            if spectator {
+                !self.has_container_loot(c)
+            } else {
+                self.kept(c).extra.and_then(|e| e.get().lock.as_ref()).is_none_or(|l| l.test(main_hand))
+            }
         };
         opens(p) && self.chest_partner(p).is_none_or(opens)
     }
@@ -203,6 +200,7 @@ impl World {
             && super::chest::is_chest(block)
         {
             kept.extra = with_loot(kept.extra, Some(loot));
+            self.chest_contents_changed(p);
         }
         if kept.is_empty() {
             self.kept.at.remove(&p);
@@ -213,12 +211,18 @@ impl World {
 
     /// Keeps the table in step with a block change at `p`: a block entity
     /// replaced or removed leaves its components for the drop that follows.
-    pub(super) fn track_kept(&mut self, p: IVec3, old: Block, new: Block) {
+    pub(super) fn track_kept(&mut self, p: IVec3, old: Block, new: Block, flags: u16) {
         if old == new || same_block_entity(old, new) {
             return;
         }
-        if let Some(k) = self.kept.at.remove(&p) {
+        if let Some(k) = self.kept.at.remove(&p)
+            && flags & super::redstone_order::flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS == 0
+        {
             self.kept.removed.insert(p, (old, k));
+        } else if !self.kept.removed.is_empty() && holder(old).is_some() {
+            // A second, plain block removed at the same cell in one tick
+            // cannot inherit the first drop's unclaimed components.
+            self.kept.removed.remove(&p);
         }
     }
 
@@ -258,8 +262,8 @@ impl World {
             return base;
         }
         let kept = match self.kept.removed.get(&p) {
-            Some((_, k)) => *k,
-            None => self.kept(p),
+            Some((old, k)) if *old == block && self.get_block(p) != Some(block) => *k,
+            _ => self.kept(p),
         };
         if kept.name.as_str().is_some() {
             stack.name = kept.name;
@@ -279,9 +283,9 @@ impl World {
     /// `block` copies onto its own item among `drops[start..]`.
     pub(super) fn copy_kept_components(&mut self, p: IVec3, block: Block, start: usize) {
         let kept = match self.kept.removed.remove(&p) {
-            Some((_, k)) => k,
-            None if self.get_block(p) == Some(block) => self.kept(p),
-            None => return,
+            Some((old, k)) if old == block && self.get_block(p) != Some(block) => k,
+            _ if self.get_block(p) == Some(block) => self.kept(p),
+            _ => return,
         };
         if kept.is_empty() {
             return;
@@ -322,14 +326,26 @@ impl World {
     /// roll (`RandomizableContainer.getLootTable`), kept with its other
     /// components so it saves in the level's `kept` entry.
     pub fn container_loot(&self, p: IVec3) -> Option<ContainerLoot> {
-        self.kept.at.get(&p)?.extra?.get().container_loot.clone()
+        self.container_loot_ref(p).cloned()
+    }
+
+    pub(super) fn container_loot_ref(&self, p: IVec3) -> Option<&ContainerLoot> {
+        self.kept.at.get(&p)?.extra?.get().container_loot.as_ref()
+    }
+
+    /// A metadata check, without copying the table id or reaching its slots.
+    pub fn has_container_loot(&self, p: IVec3) -> bool {
+        self.container_loot_ref(p).is_some()
     }
 
     /// v1.10 Track 7: sets or clears the container at `p`'s loot table
     /// (`setLootTable`); only a `RandomizableContainer` keeps one.
     pub fn set_container_loot(&mut self, p: IVec3, loot: Option<ContainerLoot>) {
-        if loot.is_some() && !self.get_block(p).is_some_and(super::chest::is_chest) {
-            return;
+        if loot.is_some() {
+            if !self.get_block(p).is_some_and(super::chest::is_chest) {
+                return;
+            }
+            self.chest_contents_changed(p);
         }
         let mut kept = self.kept(p);
         kept.extra = with_loot(kept.extra, loot);
@@ -340,15 +356,10 @@ impl World {
         }
     }
 
-    /// v1.10 Track 7: takes the loot table of the container at `p`, or of
-    /// one just removed there, so it rolls once.
+    /// `track_chest` runs before `track_kept` on removal, so a spill also
+    /// takes the live table. A removed shulker box's copy belongs to its
+    /// drop, never to the next container at the same position.
     pub(super) fn take_container_loot(&mut self, p: IVec3) -> Option<ContainerLoot> {
-        if let Some((_, k)) = self.kept.removed.get_mut(&p)
-            && let Some(loot) = k.extra.and_then(|e| e.get().container_loot.clone())
-        {
-            k.extra = with_loot(k.extra, None);
-            return Some(loot);
-        }
         let loot = self.container_loot(p)?;
         self.set_container_loot(p, None);
         Some(loot)

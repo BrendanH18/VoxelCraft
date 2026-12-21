@@ -656,7 +656,7 @@ impl Server<'_> {
             }
             Condition::Slots(slots) => {
                 let (holder, slots) = slots.as_ref();
-                Ok((self.holder_items(s, holder, slots)?.len() as i32, true))
+                Ok((self.holder_slot_count(s, holder, slots)?, true))
             }
             Condition::Stopwatch(id, range) => yes(range.has(self.stopwatch_seconds(id)?)),
             Condition::Blocks(corners, masked) => {

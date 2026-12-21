@@ -616,25 +616,28 @@ pub fn roll_items_at(
     roll_items_dyn(name, rng, biome, &mut resolve)
 }
 
-/// v1.10 Track 7: [`roll_items_at`] with a random of any kind.
-pub(crate) fn roll_items_dyn_at(
-    name: &str,
-    rng: &mut dyn Random,
-    biome: Option<&str>,
-    mut resolve: impl FnMut(Stack) -> Option<Stack>,
-) -> Vec<Stack> {
-    roll_items_dyn(name, rng, biome, &mut resolve)
-}
-
 fn roll_items_dyn(
     name: &str,
     rng: &mut dyn Random,
     biome: Option<&str>,
     resolve: &mut dyn FnMut(Stack) -> Option<Stack>,
 ) -> Vec<Stack> {
+    let env = BiomeEnv(biome.unwrap_or(""));
+    let mut ctx = crate::loot_data::Ctx::new(&env, rng);
+    ctx.origin = biome.map(|_| glam::DVec3::ZERO);
+    roll_items_in(name, &mut ctx, resolve)
+}
+
+/// The structure table's map and item handling with the caller's actual
+/// loot context, including the opener and the container's position.
+pub(super) fn roll_items_in(
+    name: &str,
+    ctx: &mut crate::loot_data::Ctx,
+    resolve: &mut dyn FnMut(Stack) -> Option<Stack>,
+) -> Vec<Stack> {
     let mut items = Vec::new();
     if let Some(table) = loot_table(name) {
-        roll_table(table, rng, resolve, &mut items, 0, biome);
+        roll_table(table, ctx, resolve, &mut items, 0);
     }
     items
 }
@@ -670,46 +673,30 @@ impl crate::loot_data::Env for BiomeEnv<'_> {
     }
 }
 
-/// A loot condition at a position in `biome`, through `loot_data`.
-fn condition_holds(c: &serde_json::Value, biome: &str, rng: &mut dyn Random) -> bool {
-    let Ok(condition) = crate::loot_data::Condition::parse(c) else { return false };
-    let env = BiomeEnv(biome);
-    let mut ctx = crate::loot_data::Ctx::new(&env, rng);
-    ctx.origin = Some(glam::DVec3::ZERO);
-    condition.test(&mut ctx)
-}
-
-/// A pool's condition, through `loot_data` (`random_chance` draws a float).
-fn pool_condition_holds(c: &serde_json::Value, biome: Option<&str>, rng: &mut dyn Random) -> bool {
-    let Ok(condition) = crate::loot_data::Condition::parse(c) else { return false };
-    let env = BiomeEnv(biome.unwrap_or(""));
-    let mut ctx = crate::loot_data::Ctx::new(&env, rng);
-    ctx.origin = biome.map(|_| glam::DVec3::ZERO);
-    condition.test(&mut ctx)
+/// A pool or entry condition, through `loot_data`.
+fn condition_holds(c: &serde_json::Value, ctx: &mut crate::loot_data::Ctx) -> bool {
+    crate::loot_data::Condition::parse(c).is_ok_and(|condition| condition.test(ctx))
 }
 
 /// One function, through `loot_data`: `None` when it empties the stack.
-fn shared_function(m: &serde_json::Value, stack: Stack, rng: &mut dyn Random) -> Option<Stack> {
+fn shared_function(m: &serde_json::Value, stack: Stack, ctx: &mut crate::loot_data::Ctx) -> Option<Stack> {
     let Ok(function) = crate::loot_data::Function::parse(m) else { return Some(stack) };
-    let env = crate::loot_data::NoEnv;
-    let mut ctx = crate::loot_data::Ctx::new(&env, rng);
-    function.apply(Some(stack), &mut ctx)
+    function.apply(Some(stack), ctx)
 }
 
 /// One table's pools; `loot_table` entries recurse with the same random,
 /// as a nested `NestedLootTable` shares its parent's context.
 fn roll_table(
     table: &serde_json::Value,
-    rng: &mut dyn Random,
+    ctx: &mut crate::loot_data::Ctx,
     resolve: &mut dyn FnMut(Stack) -> Option<Stack>,
     items: &mut Vec<Stack>,
     depth: u32,
-    biome: Option<&str>,
 ) {
     for pool in table["pools"].as_array().into_iter().flatten() {
         // Pool conditions this corpus uses: `random_chance` draws a float.
         if let Some(c) = pool.get("condition")
-            && !pool_condition_holds(c, biome, rng)
+            && !condition_holds(c, ctx)
         {
             continue;
         }
@@ -721,14 +708,14 @@ fn roll_table(
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|e| e.get("condition").is_none_or(|c| biome.is_some_and(|b| condition_holds(c, b, rng))))
+            .filter(|e| e.get("condition").is_none_or(|c| ctx.origin.is_some() && condition_holds(c, ctx)))
             .collect();
         if entries.is_empty() {
             continue;
         }
         let weight: u32 = entries.iter().map(|e| e["weight"].as_u64().unwrap_or(1) as u32).sum();
-        for _ in 0..uniform(&pool["rolls"], rng) {
-            let mut roll = if entries.len() == 1 { 0 } else { rng.bounded(weight) };
+        for _ in 0..uniform(&pool["rolls"], ctx.rng) {
+            let mut roll = if entries.len() == 1 { 0 } else { ctx.rng.bounded(weight) };
             let entry = entries
                 .iter()
                 .find(|e| {
@@ -745,13 +732,16 @@ fn roll_table(
                 if depth < 4 {
                     match &entry["value"] {
                         serde_json::Value::String(n) => {
-                            if let Some(nested) = loot_table(&crate::datapack::active::loot_key(n)) {
-                                roll_table(nested, rng, resolve, items, depth + 1, biome);
+                            // A pack can replace a child of a built-in
+                            // chest table. It inherits this same opener,
+                            // luck and random, including for bonus rolls.
+                            if let Some(t) = ctx.registries.and_then(|r| r.loot_tables.get(n)) {
+                                items.extend(t.roll(ctx));
+                            } else if let Some(nested) = loot_table(&crate::datapack::active::loot_key(n)) {
+                                roll_table(nested, ctx, resolve, items, depth + 1);
                             }
                         }
-                        inline @ serde_json::Value::Object(_) => {
-                            roll_table(inline, rng, resolve, items, depth + 1, biome)
-                        }
+                        inline @ serde_json::Value::Object(_) => roll_table(inline, ctx, resolve, items, depth + 1),
                         _ => {}
                     }
                 }
@@ -773,17 +763,19 @@ fn roll_table(
             }
             let mut discard = false;
             for m in mods {
-                if m.get("condition").is_some() {
+                if let Some(c) = m.get("condition")
+                    && !condition_holds(c, ctx)
+                {
                     continue;
-                } // sulfur-cave-only stew effect; stew is unsupported.
+                }
                 match m["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
                     // v1.6 Track 3: through `loot_data`, as a data pack's are.
-                    "set_count" | "set_damage" => match shared_function(m, stack, rng) {
+                    "set_count" | "set_damage" => match shared_function(m, stack, ctx) {
                         Some(changed) => stack = changed,
                         None => discard = true,
                     },
-                    "enchant_randomly" => enchant_random(&mut stack, name, m, rng),
-                    "enchant_with_levels" => enchant_levels(&mut stack, name, m, rng),
+                    "enchant_randomly" => enchant_random(&mut stack, name, m, ctx.rng),
+                    "enchant_with_levels" => enchant_levels(&mut stack, name, m, ctx.rng),
                     // Fixed levels; an enchantment another track has not
                     // added yet leaves this entry blank (integration hook).
                     "set_enchantments" => {
@@ -809,11 +801,11 @@ fn roll_table(
                         }
                     }
                     "set_ominous_bottle_amplifier" => {
-                        let amplifier = uniform(&m["amplifier"], rng).min(4) as u8;
+                        let amplifier = uniform(&m["amplifier"], ctx.rng).min(4) as u8;
                         stack.item = super::trial::ominous_bottle(amplifier);
                     }
                     "set_instrument" => {
-                        stack.item = crate::item::Item(crate::item::Item::GOAT_HORN.0 + rng.bounded(4) as u16);
+                        stack.item = crate::item::Item(crate::item::Item::GOAT_HORN.0 + ctx.rng.bounded(4) as u16);
                     }
                     // v0.16 Track D: an abandoned camp map's `filled_map.*` name,
                     // R7c: as Java's `item_name` where the function targets it.
@@ -855,8 +847,8 @@ fn roll_table(
                     "filtered" => {}
                     "set_stew_effect" => {
                         if let Some(effects) = m["effects"].as_array().filter(|e| !e.is_empty()) {
-                            let e = &effects[rng.bounded(effects.len() as u32) as usize];
-                            let duration = uniform(&e["duration"], rng);
+                            let e = &effects[ctx.rng.bounded(effects.len() as u32) as usize];
+                            let duration = uniform(&e["duration"], ctx.rng);
                             // v1.4 Track 4: the stew keeps the effect drawn.
                             if stack.item == crate::item::Item::SUSPICIOUS_STEW
                                 && let Some(code) = e["type"]
@@ -867,7 +859,7 @@ fn roll_table(
                             }
                         }
                     }
-                    _ => match shared_function(m, stack, rng) {
+                    _ => match shared_function(m, stack, ctx) {
                         Some(changed) => stack = changed,
                         None => discard = true,
                     },

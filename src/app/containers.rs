@@ -18,12 +18,16 @@ impl Game {
 
     /// Right-click on a chest: its 27 slots above the inventory.
     pub(super) fn open_chest(&mut self, pos: IVec3) {
-        if self.inventory_open || self.world.chest(pos).is_none() {
+        // A normal open has unpacked both halves by now. A spectator
+        // may only inspect an inventory that already exists.
+        if self.inventory_open || self.world.chest(pos).is_none() || !self.world.may_unlock(pos, None, true) {
             return;
         }
         self.body.container = Container::Chest(pos);
         self.toggle_inventory();
-        if self.world.get_block(pos).is_some_and(crate::entity::nether::guarded_by_piglins) {
+        if self.session.mode.can_interact()
+            && self.world.get_block(pos).is_some_and(crate::entity::nether::guarded_by_piglins)
+        {
             self.piglins_notice(true);
         }
     }

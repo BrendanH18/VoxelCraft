@@ -67,7 +67,7 @@ pub struct Containers;
 
 impl Containers {
     fn slots(world: &World, p: IVec3) -> usize {
-        world.container_slots(p).min(crate::world::chest::SLOTS)
+        world.get_block(p).map_or(0, crate::world::chest::block_slots)
     }
 }
 

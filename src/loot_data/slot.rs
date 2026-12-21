@@ -190,7 +190,8 @@ impl SlotSource {
 
 /// Reads and writes slots for a [`Slots`] collection (`SlotAccess`).
 pub trait SlotAccess {
-    fn get(&self, slot: SlotRef) -> Option<Stack>;
+    /// The first read of a block inventory can generate its loot.
+    fn get(&mut self, slot: SlotRef) -> Option<Stack>;
     /// Whether the slot took the stack (an armor slot refuses other items).
     fn set(&mut self, slot: SlotRef, stack: Option<Stack>) -> bool;
 }
@@ -206,13 +207,53 @@ pub enum Slots {
 }
 
 impl Slots {
-    /// `itemCopies`: every slot's stack, empty ones included.
-    pub fn items(&self, access: &dyn SlotAccess) -> Vec<Option<Stack>> {
+    /// `SlotCollection.size`: only a filter needs to see the items.
+    pub fn size(&self, access: &mut dyn SlotAccess) -> usize {
         match self {
-            Slots::Of(list) => list.iter().map(|&s| access.get(s)).collect(),
-            Slots::Concat(terms) => terms.iter().flat_map(|t| t.items(access)).collect(),
-            Slots::Filtered(inner, p) => inner.items(access).into_iter().filter(|s| p.test(s.as_ref())).collect(),
-            Slots::Limited(inner, n) => inner.items(access).into_iter().take(*n as usize).collect(),
+            Slots::Of(list) => list.len(),
+            Slots::Concat(terms) => terms.iter().map(|t| t.size(access)).sum(),
+            Slots::Limited(inner, n) => inner.size(access).min((*n).max(0) as usize),
+            Slots::Filtered(..) => {
+                let mut count = 0;
+                self.visit(access, &mut |_| {
+                    count += 1;
+                    true
+                });
+                count
+            }
+        }
+    }
+
+    /// `itemCopies`: every slot's stack, empty ones included.
+    pub fn items(&self, access: &mut dyn SlotAccess) -> Vec<Option<Stack>> {
+        let mut items = Vec::new();
+        self.visit(access, &mut |stack| {
+            items.push(stack);
+            true
+        });
+        items
+    }
+
+    /// The stream stops at a limit, even in the middle of a group. A
+    /// later term can belong to a still-unopened container.
+    fn visit(&self, access: &mut dyn SlotAccess, accept: &mut dyn FnMut(Option<Stack>) -> bool) -> bool {
+        match self {
+            Slots::Of(list) => list.iter().all(|&s| accept(access.get(s))),
+            Slots::Concat(terms) => terms.iter().all(|t| t.visit(access, accept)),
+            Slots::Filtered(inner, p) => inner.visit(access, &mut |s| !p.test(s.as_ref()) || accept(s)),
+            Slots::Limited(inner, n) => {
+                if *n <= 0 {
+                    return true;
+                }
+                let mut remaining = *n;
+                let mut more = true;
+                inner.visit(access, &mut |s| {
+                    more = accept(s);
+                    remaining -= 1;
+                    more && remaining > 0
+                });
+                more
+            }
         }
     }
 
@@ -368,7 +409,7 @@ mod tests {
     struct Nine([Option<Stack>; 9]);
 
     impl SlotAccess for Nine {
-        fn get(&self, (_, i): SlotRef) -> Option<Stack> {
+        fn get(&mut self, (_, i): SlotRef) -> Option<Stack> {
             self.0[i as usize]
         }
         fn set(&mut self, (_, i): SlotRef, stack: Option<Stack>) -> bool {
@@ -424,7 +465,7 @@ mod tests {
             "slot_source": {"type": "limit_slots", "limit": 3, "slot_source": range("container.*")}}))
         .unwrap();
         let slots = source.provide(None, &|_, i| (0..9).contains(&i));
-        assert_eq!(slots.items(&nine()).len(), 2);
+        assert_eq!(slots.items(&mut nine()).len(), 2);
     }
 
     #[test]

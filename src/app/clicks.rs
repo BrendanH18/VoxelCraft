@@ -29,6 +29,11 @@ impl Screen<'_> {
     /// This screen's slots in Java's menu order (`AbstractContainerMenu.slots`):
     /// the container's slots, then the main inventory and the hotbar.
     pub(super) fn menu_slots(&mut self) -> Vec<SlotRef> {
+        // A spectator's screen renders normally but has no clickable
+        // slots for the drag, collect, quick-move, swap or throw paths.
+        if !self.session.mode.can_interact() {
+            return Vec::new();
+        }
         let craft = |n: usize| std::iter::once(SlotRef::CraftResult).chain((0..n).map(SlotRef::Craft));
         let mut out: Vec<SlotRef> = match *self.container {
             // `InventoryMenu`: result, 2x2 grid, armour, then the player's
@@ -169,7 +174,7 @@ impl Screen<'_> {
     /// A number key (`hotbar` 0..8) or the swap-hands key (`None`, button
     /// 40) over `slot` with nothing held (`SWAP`).
     pub(super) fn swap_slot(&mut self, slot: SlotRef, hotbar: Option<usize>) {
-        if self.session.inventory.cursor.is_some() {
+        if !self.session.mode.can_interact() || self.session.inventory.cursor.is_some() {
             return;
         }
         let source = hotbar.map_or(SlotRef::Offhand, SlotRef::Inventory);
@@ -180,7 +185,6 @@ impl Screen<'_> {
             && self.world.crafter(pos).is_some()
             && self.world.chest_slot(pos, i).is_none()
             && self.world.crafter_slot_disabled(pos, i)
-            && self.session.mode != voxelcraft::rules::GameMode::Spectator
             && self.player_slot(source).is_some()
         {
             self.world.set_crafter_slot_enabled(pos, i, true);
@@ -215,7 +219,7 @@ impl Screen<'_> {
     /// the whole stack with the modifier; a result slot is crafted and
     /// thrown, again and again with the modifier while it makes the same item.
     pub(super) fn throw_slot(&mut self, slot: SlotRef, whole: bool) {
-        if self.session.inventory.cursor.is_some() {
+        if !self.session.mode.can_interact() || self.session.inventory.cursor.is_some() {
             return;
         }
         if let SlotRef::Palette(s) = slot {

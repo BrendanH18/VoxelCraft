@@ -577,7 +577,7 @@ impl World {
     }
 
     /// `ComparatorBlock.calculateOutputSignal`.
-    fn comparator_target(&self, p: IVec3, facing: Facing, subtract: bool) -> u8 {
+    fn comparator_target(&mut self, p: IVec3, facing: Facing, subtract: bool) -> u8 {
         let input = self.comparator_input(p, facing);
         let side = self.diode_side(p, facing, false);
         if subtract {
@@ -590,32 +590,32 @@ impl World {
     }
 
     /// `ComparatorBlock.shouldTurnOn`.
-    fn comparator_turns_on(&self, p: IVec3, facing: Facing, subtract: bool) -> bool {
+    fn comparator_turns_on(&mut self, p: IVec3, facing: Facing, subtract: bool) -> bool {
         let input = self.comparator_input(p, facing);
         let side = self.diode_side(p, facing, false);
         input > 0 && (input > side || (input == side && !subtract))
     }
 
     /// `ComparatorBlock.getInputSignal`.
-    fn comparator_input(&self, p: IVec3, facing: Facing) -> u8 {
+    fn comparator_input(&mut self, p: IVec3, facing: Facing) -> u8 {
         let mut input = self.diode_input(p, facing);
         let rear = p - facing.offset();
         // `hasAnalogOutputSignal` decides; `getAnalogOutputSignal` reads it
         // (shelves and chiseled bookshelves by side, `world::wood`), 0 when
         // its block entity holds nothing to read.
-        let signal = |q: IVec3| {
-            let b = self.get_block(q)?;
+        let signal = |world: &mut Self, q: IVec3| {
+            let b = world.get_block(q)?;
             has_analog_output(b).then(|| {
-                self.wood_comparator_signal(q, facing.offset()).or_else(|| self.container_signal(q)).unwrap_or(0)
+                world.wood_comparator_signal(q, facing.offset()).or_else(|| world.container_signal(q)).unwrap_or(0)
             })
         };
-        if let Some(value) = signal(rear) {
+        if let Some(value) = signal(self, rear) {
             input = value;
         } else if input < 15 && self.get_block(rear).is_some_and(conductor) {
             // `ComparatorBlock.getInputSignal`: through a conductor, the larger
             // of the block behind it and an item frame hung on its far side.
             let far = rear - facing.offset();
-            let block = signal(far);
+            let block = signal(self, far);
             let frame = self.redstone.frame_signal.get(&(far, -facing.offset())).copied();
             if let Some(value) = block.max(frame) {
                 input = value;
@@ -665,7 +665,7 @@ impl World {
         }
     }
 
-    pub fn container_signal(&self, p: IVec3) -> Option<u8> {
+    pub fn container_signal(&mut self, p: IVec3) -> Option<u8> {
         if let Some(signal) = self.get_block(p).and_then(|b| self.sculk_comparator(p, b)) {
             return Some(signal);
         }
@@ -719,21 +719,32 @@ impl World {
             return Some(signal);
         }
         fn strength(slots: impl Iterator<Item = Option<crate::inventory::Stack>>, count: usize) -> u8 {
-            let mut fullness = 0.0f64;
-            let mut nonempty = false;
+            let mut fullness = 0.0f32;
             for stack in slots.flatten() {
-                fullness += stack.count as f64 / stack.item.max_stack() as f64;
-                nonempty = true;
+                fullness += stack.count as f32 / stack.max() as f32;
             }
-            ((fullness / count as f64 * 14.0).floor() as u8 + nonempty as u8).min(15)
+            ((fullness / count as f32 * 14.0).floor() as u8).min(14) + u8::from(fullness > 0.0)
         }
         if self.chest(p).is_some() {
             // `ChestBlock.getAnalogOutputSignal` reads no container when blocked.
             if self.get_block(p).and_then(super::double_chest::state).is_some() && !self.chest_opens(p) {
                 return Some(0);
             }
+            // AbstractContainerMenu reads every slot, in right/left order.
+            // Only reach the slots after the blocked check, once per half.
             let count = self.container_slots(p);
-            return Some(strength((0..count).map(|i| self.chest_slot(p, i)), count));
+            let (first, second) = self.chest_halves(p);
+            self.read_chest(first);
+            if let Some(q) = second {
+                self.read_chest(q);
+            }
+            let slots = [Some(first), second]
+                .into_iter()
+                .flatten()
+                .filter_map(|q| self.chest(q))
+                .flat_map(|c| c.slots.iter().copied())
+                .take(count);
+            return Some(strength(slots, count));
         }
         if let Some(f) = self.furnace(p) {
             return Some(strength([f.input, f.fuel, f.output].into_iter(), 3));

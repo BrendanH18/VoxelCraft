@@ -524,9 +524,9 @@ fn nav_for(button: Button) -> Option<Nav> {
 
 impl Pads {
     /// The chests controller players have open.
-    pub(super) fn open_chests(&self) -> impl Iterator<Item = IVec3> + '_ {
+    pub(super) fn open_chests(&self) -> impl Iterator<Item = (&str, IVec3)> + '_ {
         self.seats.iter().filter_map(|s| match s.menu {
-            Some(Menu::Items { tab: Tab::Chest(p) | Tab::EnderChest(p), .. }) => Some(p),
+            Some(Menu::Items { tab: Tab::Chest(p) | Tab::EnderChest(p), .. }) => Some((s.name.as_str(), p)),
             _ => None,
         })
     }
@@ -1336,6 +1336,9 @@ impl Game {
         f: impl FnOnce(&mut super::screen::Screen) -> R,
     ) -> Option<(R, Vec<super::screen::Request>)> {
         let bot = self.agents.players.get_mut(name)?;
+        if !bot.agent.session.mode.can_interact() {
+            return None;
+        }
         let mut screen = super::screen::Screen {
             session: &mut bot.agent.session,
             container,

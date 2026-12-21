@@ -689,32 +689,26 @@ impl World {
         self.shulker_boxes.removed.clear();
     }
 
-    /// The item a box at `p` drops: itself with its contents. Takes the
-    /// slots of a box just removed there, else those of the box still
-    /// standing (explosions and pistons roll the drop first).
+    /// The item a box at `p` drops. A drop consumes any saved slots at
+    /// this position, including a previous box's unclaimed record.
     pub(crate) fn shulker_box_drop(&mut self, p: IVec3, block: Block) -> Option<Stack> {
-        let s = decode(block)?;
-        let slots = match self.shulker_boxes.removed.remove(&p) {
-            Some(chest) => chest.slots,
-            None => self.chests.get(&p).map_or([None; SLOTS], |c| c.slots),
-        };
-        Some(crate::content::shulker_box::with_contents(
-            Stack::new(crate::content::shulker_box::item(s.colour), 1),
-            &slots,
-        ))
+        let stack = self.shulker_box_entity_item(p, block)?;
+        self.shulker_boxes.removed.remove(&p);
+        Some(stack)
     }
 
     /// v1.8 Track 1: [`World::shulker_box_drop`] without consuming the
     /// record of a box just removed.
     pub(crate) fn shulker_box_entity_item(&self, p: IVec3, block: Block) -> Option<Stack> {
         let s = decode(block)?;
-        let slots = match self.shulker_boxes.removed.get(&p) {
-            Some(chest) => chest.slots,
-            None => self.chests.get(&p).map_or([None; SLOTS], |c| c.slots),
-        };
+        // Explosions and pistons roll the drop before removal. Match the
+        // live donor used by copy_kept_components, so a replacement's
+        // pending table cannot also receive a previous box's rolled items.
+        let chest = if self.get_block(p) == Some(block) { self.chest(p) } else { self.shulker_boxes.removed.get(&p) };
+        let slots = chest.map_or(&[None; SLOTS], |c| &c.slots);
         Some(crate::content::shulker_box::with_contents(
             Stack::new(crate::content::shulker_box::item(s.colour), 1),
-            &slots,
+            slots,
         ))
     }
 

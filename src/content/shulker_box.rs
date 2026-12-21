@@ -74,6 +74,9 @@ pub fn with_contents(stack: Stack, slots: &[Option<Stack>]) -> Stack {
 /// (`ClientLanguage`, `DeprecatedTranslationsInfo.applyToMap`).
 pub fn tooltip_lines(stack: &Stack) -> Vec<String> {
     let Some(Payload::Container(slots)) = stack.payload() else { return Vec::new() };
+    if !crate::inventory::extra::shows(stack, "container") {
+        return Vec::new();
+    }
     let items: Vec<&Stack> = slots.iter().flatten().collect();
     let mut out: Vec<String> =
         items.iter().take(TOOLTIP_STACKS).map(|s| format!("{} x {}", s.count, s.display_name())).collect();

@@ -97,6 +97,8 @@ pub enum Used {
     Locked {
         cell: IVec3,
     },
+    /// A spectator asked to view a container that still has a loot table.
+    LootPending,
     /// A villager with no offers was targeted; nothing else happens.
     MerchantRefused,
     Sheep {
@@ -393,7 +395,7 @@ impl PlayerSession {
         entities: &mut Entities,
         ctx: &UseContext,
     ) -> Result<Option<Use>, &'static str> {
-        if !self.mode.can_interact() || self.vitals.is_dead() || self.sleeping.is_some() {
+        if self.vitals.is_dead() || self.sleeping.is_some() {
             return Err("player cannot use items now");
         }
         if slot >= HOTBAR_SLOTS {
@@ -410,12 +412,29 @@ impl PlayerSession {
         // v1.7 Track 5 (DEF-03): `Minecraft.startUseItem` and `mayInteract`:
         // an entity or block under the crosshair outside the world border
         // takes no use, and nothing else is used in its place.
-        let outside = match self.mob_target(world, entities) {
+        let mob = self.mob_target(world, entities);
+        let outside = match mob {
             Some(i) => !world.border.contains_block(entities.mobs[i].pos.floor().as_ivec3()),
             None => self.block_target(world).is_some_and(|(pos, _)| !world.border.contains_block(pos)),
         };
         if outside {
             return Err("that is outside the world border");
+        }
+        if !self.mode.can_interact() {
+            // ServerPlayerGameMode.useItemOn visits only the menu provider
+            // for a spectator. No item use, statistics, vibration or unlock
+            // sound. A blocked chest doesn't offer a menu in the first place.
+            let denied = "player cannot use items now";
+            let (cell, _) = self.block_target(world).filter(|_| !ctx.spare_block && mob.is_none()).ok_or(denied)?;
+            let block = world.get_block(cell).filter(|&b| crate::world::chest::is_chest(b)).ok_or(denied)?;
+            if world.chest(cell).is_none()
+                || (crate::world::double_chest::state(block).is_some() && !world.chest_opens(cell))
+            {
+                return Err(denied);
+            }
+            let used =
+                if world.may_unlock(cell, None, true) { Used::Screen { cell, block } } else { Used::LootPending };
+            return Ok(Some(Use { player: self.id, used, tool_broken: None, off_hand: false }));
         }
         // R15c (ENV-01b): a rider's pick skips its own vehicle
         // ([`Entities::rider_pick`]) for the whole use.

@@ -2,7 +2,7 @@
 //!
 //! A chest, trapped or copper chest, barrel, shulker box, dispenser,
 //! dropper, hopper or crafter can hold a loot table instead of items: set
-//! by `/setblock` or `/data` (`LootTable` and `LootTableSeed`), or by the
+//! by `/data` (`LootTable` and `LootTableSeed`), a structure, or the
 //! `container_loot` component of the item that placed it. The table waits,
 //! saved with the block entity's other components in the level's `kept`
 //! entry, until something first reaches the contents
@@ -10,11 +10,11 @@
 //!
 //! - a player opening the screen (`createMenu`), with the player as
 //!   `THIS_ENTITY` and their luck; for a double chest, both halves;
-//! - a hopper, dropper or dispenser moving items, and any other change
-//!   through [`World::chest_mut`] (`getItem`, `setItem`, `removeItem`);
+//! - a comparator, command, playlist or automation reading inventory
+//!   ([`World::read_chest`]), or a change through [`World::chest_mut`];
 //! - breaking the block, which spills what it rolled
-//!   (`Containers.dropContents`). A shulker box keeps its table unrolled
-//!   on its drop (`copy_components` names `container_loot`).
+//!   (`Containers.dropContents`). A player mining a shulker box rolls it
+//!   before the drop. Other shulker box drops keep the waiting table.
 //!
 //! The roll is Java's `LootTable.fill` with the `chest` context
 //! (`ORIGIN` at the block's centre, optional `THIS_ENTITY`): a seed of 0
@@ -39,39 +39,57 @@ pub struct Opener<'a> {
 }
 
 impl World {
+    /// `getItem` / `isEmpty` on one block entity, without a player. Java's
+    /// crafter overrides both to read its backing list directly. Its menu
+    /// and `setItem` still unpack the table. For a compound container, read
+    /// only the half whose slots the caller actually reached.
+    pub fn read_chest(&mut self, p: IVec3) -> Option<&Chest> {
+        if self.has_container_loot(p) && !self.get_block(p).is_some_and(|b| super::crafter::owns(b.0)) {
+            self.unpack_container_loot(p, None);
+        }
+        self.chest(p)
+    }
+
     /// `unpackLootTable`: rolls the loot table the container at `p` still
     /// has into its empty slots, once. Returns the table's id, for the
     /// `player_generates_container_loot` trigger.
     pub fn unpack_container_loot(&mut self, p: IVec3, opener: Option<&Opener>) -> Option<String> {
-        if self.remote {
+        if self.remote || !self.has_container_loot(p) {
             return None;
         }
         let block = self.get_block(p)?;
         if !super::chest::is_chest(block) {
             return None;
         }
+        let mut chest = *self.chests.get(&p)?;
         let loot = self.take_container_loot(p)?;
-        // A double chest's halves are containers of 27 each.
-        let size = if self.chest_partner(p).is_some() { SLOTS } else { self.container_slots(p).min(SLOTS) };
-        let mut chest = self.chests.get(&p).copied().unwrap_or_default();
-        self.fill_container_loot(&loot, p, opener, size, &mut chest);
-        self.chests.insert(p, chest);
-        self.container_changed(p);
-        Some(loot.loot_table)
-    }
-
-    /// [`World::unpack_container_loot`] with no player, where the game's own
-    /// access reaches the contents. Costs a hash lookup otherwise.
-    pub(super) fn unpack_untouched(&mut self, p: IVec3) {
-        if self.container_loot(p).is_some() {
-            self.unpack_container_loot(p, None);
+        // At a generated bastion site the explicit table supersedes the
+        // old first-open marker, even when automation got here first.
+        if self.generator.dimension == super::terrain::Dimension::Nether {
+            self.unpack_loot(p);
         }
+        let size = super::chest::block_slots(block);
+        self.fill_container_loot(&loot, p, opener, size, &mut chest);
+        if let Some(crafter) = self.crafter(p) {
+            // LootTable.fill writes through CrafterBlockEntity.setItem,
+            // which enables filled slots. Keep untouched ones disabled.
+            for (i, slot) in chest.slots[..size].iter().enumerate() {
+                if slot.is_some() && crafter.disabled(i) {
+                    self.set_crafter_slot_enabled(p, i, true);
+                }
+            }
+        }
+        self.chests.insert(p, chest);
+        self.chest_contents_changed(p);
+        Some(loot.loot_table)
     }
 
     /// A container removed from `p` (not a shulker box): its table rolls
     /// into what spills (`Containers.dropContents` reads every slot).
     pub(super) fn unpack_removed(&mut self, p: IVec3, chest: &mut Chest, size: usize) {
-        if let Some(loot) = self.take_container_loot(p) {
+        if !self.remote
+            && let Some(loot) = self.take_container_loot(p)
+        {
             self.fill_container_loot(&loot, p, None, size.min(SLOTS), chest);
         }
     }
@@ -86,62 +104,66 @@ impl World {
         size: usize,
         chest: &mut Chest,
     ) {
-        let id = loot.loot_table.as_str();
-        let origin = p.as_dvec3() + DVec3::splat(0.5);
-        let seeded = (loot.seed != 0).then(|| LootRandom::new(loot.seed as u64));
-        let table = match crate::datapack::game_loot::lookup(id) {
-            Some(crate::datapack::game_loot::Override::Table(t)) => Some(t),
-            Some(crate::datapack::game_loot::Override::Removed) => return,
-            None => None,
-        };
-        let table = table.or_else(|| {
-            crate::world::loot::builtin_table_key(id)
-                .is_none()
-                .then(|| crate::loot_data::builtin::referenced(id))
-                .flatten()
-        });
-        if let Some(table) = table {
-            // A data table: the pack's, or the game's block and entity ones.
-            let key = table.random_sequence.clone();
-            let world_seed = self.generator.seed;
-            let mut sequence = key.as_deref().map(|k| *self.loot_sequences.get(world_seed, k));
-            let mut fallback = crate::datapack::game_loot::SplitMix(self.roll());
-            let mut seeded = seeded;
-            let rng: &mut dyn Random = match (&mut seeded, &mut sequence) {
-                (Some(r), _) => r,
-                (None, Some(s)) => s,
-                (None, None) => &mut fallback,
-            };
-            let env = crate::datapack::game_loot::WorldEnv(self);
-            let mut ctx = crate::loot_data::Ctx::new(&env, rng);
-            ctx.registries = crate::datapack::game_loot::registries();
-            ctx.origin = Some(origin);
-            if let Some(o) = opener {
-                ctx.this = Some(o.this);
-                ctx.luck = o.luck;
-            }
-            let items = table.roll(&mut ctx);
-            super::loot::fill_dyn(chest, items, ctx.rng, size);
-            if let (Some(k), Some(s)) = (key, sequence) {
-                *self.loot_sequences.get(world_seed, &k) = s;
-            }
-            return;
+        use crate::datapack::game_loot::{self, Override};
+        enum Source {
+            Data(&'static crate::loot_data::table::Table),
+            Structure(String),
         }
-        let Some(key) = crate::world::loot::builtin_table_key(id) else { return };
-        let biome = self.generator.biome_at(p).name();
-        let sequence_key = super::loot::sequence_key(&key);
-        let mut sequence = seeded.is_none().then(|| *self.loot_sequences.get(self.generator.seed, &sequence_key));
-        let mut seeded = seeded;
-        let rng: &mut dyn Random = match (&mut seeded, &mut sequence) {
-            (Some(r), _) => r,
-            (None, Some(s)) => s,
-            (None, None) => return,
+
+        let id = loot.loot_table.as_str();
+        let source = match game_loot::lookup(id) {
+            Some(Override::Table(t)) => Source::Data(t),
+            Some(Override::Removed) => return,
+            None => match super::loot::builtin_table_key(id) {
+                Some(name) => Source::Structure(name),
+                None => {
+                    let Some(t) = crate::loot_data::builtin::table(id) else { return };
+                    Source::Data(t)
+                }
+            },
         };
-        let resolve = |s: Stack| self.maps.explorer_stack(&self.generator, p, s, 50);
-        let items = super::loot::roll_items_dyn_at(&key, rng, Some(biome), resolve);
-        super::loot::fill_dyn(chest, items, rng, size);
-        if let Some(s) = sequence {
-            *self.loot_sequences.get(self.generator.seed, &sequence_key) = s;
+        // Only a zero seed consults the named sequence or the level's
+        // random. A seeded fill must not even create a persistent sequence.
+        let key = match &source {
+            _ if loot.seed != 0 => None,
+            Source::Data(t) => t.random_sequence.clone(),
+            Source::Structure(name) => Some(super::loot::sequence_key(name)),
+        };
+        let seed = self.generator.seed;
+        let mut sequence = key.as_deref().map(|k| *self.loot_sequences.get(seed, k));
+        let mut seeded;
+        let mut fallback;
+        let rng: &mut dyn Random = if loot.seed != 0 {
+            seeded = LootRandom::new(loot.seed as u64);
+            &mut seeded
+        } else if let Some(r) = &mut sequence {
+            r
+        } else {
+            fallback = game_loot::SplitMix(self.roll());
+            &mut fallback
+        };
+
+        // The level supplies the read-only context while the structure
+        // resolver can number explorer maps in the level's map storage.
+        let mut maps = std::mem::take(&mut self.maps);
+        let env = game_loot::WorldEnv(self);
+        let mut ctx = crate::loot_data::Ctx::new(&env, rng);
+        ctx.registries = game_loot::registries();
+        ctx.origin = Some(p.as_dvec3() + DVec3::splat(0.5));
+        if let Some(o) = opener {
+            ctx.this = Some(o.this);
+            ctx.luck = o.luck;
+        }
+        let items = match source {
+            Source::Data(t) => t.roll(&mut ctx),
+            Source::Structure(name) => super::loot::roll_items_in(&name, &mut ctx, &mut |s: Stack| {
+                maps.explorer_stack(&self.generator, p, s, 50)
+            }),
+        };
+        super::loot::fill_dyn(chest, items, ctx.rng, size);
+        self.maps = maps;
+        if let (Some(k), Some(s)) = (key, sequence) {
+            *self.loot_sequences.get(seed, &k) = s;
         }
     }
 }

@@ -12,6 +12,7 @@ use super::wood::entities::SignEntity;
 #[derive(Clone, Default)]
 pub struct Contents {
     chest: Option<super::chest::Chest>,
+    loot: Option<crate::inventory::extra::ContainerLoot>,
     sign: Option<SignEntity>,
     /// v1.5: a command block's command and settings.
     command_block: Option<super::command_block::Entity>,
@@ -33,6 +34,7 @@ impl World {
             return false;
         }
         let flags = flags::UPDATE_CLIENTS
+            | flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS
             | if strict {
                 flags::UPDATE_KNOWN_SHAPE | flags::UPDATE_SUPPRESS_DROPS | flags::UPDATE_SKIP_ON_PLACE
             } else {
@@ -60,11 +62,12 @@ impl World {
         self.break_unsupported_portals(p);
     }
 
-    /// The contents `/clone` copies: a chest's or barrel's items, a
+    /// The contents `/clone` copies: a container's items or waiting table, a
     /// sign's text and a command block's command and settings.
     pub fn contents(&self, p: IVec3) -> Contents {
         Contents {
             chest: self.chest(p).copied(),
+            loot: self.container_loot(p),
             sign: self.wood.sign(p).cloned(),
             command_block: self.command_block(p).cloned(),
         }
@@ -72,9 +75,10 @@ impl World {
 
     pub fn set_contents(&mut self, p: IVec3, contents: &Contents) {
         if let Some(chest) = contents.chest
-            && let Some(there) = self.chest_mut(p)
+            && let Some(there) = self.chest_slots_mut_raw(p)
         {
             *there = chest;
+            self.set_container_loot(p, contents.loot.clone());
         }
         if let Some(sign) = &contents.sign {
             self.put_sign(p, sign.clone());
@@ -90,6 +94,7 @@ impl World {
     /// Whether two cells hold the same contents (`execute if blocks`).
     pub fn same_contents(&self, a: IVec3, b: IVec3) -> bool {
         self.chest(a) == self.chest(b)
+            && self.container_loot_ref(a) == self.container_loot_ref(b)
             && self.wood.sign(a) == self.wood.sign(b)
             && self.command_block(a) == self.command_block(b)
     }

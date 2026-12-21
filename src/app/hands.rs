@@ -224,6 +224,9 @@ impl Actor<'_> {
     /// Use button pressed or released.
     pub fn use_button(&mut self, pressed: bool) {
         if !self.session.mode.can_interact() {
+            if pressed {
+                self.guarded_use(true);
+            }
             return;
         }
         self.body.right_held = pressed;
@@ -559,6 +562,13 @@ impl Actor<'_> {
         let sat_on_cushion = matches!(done.used, Used::Mounted(id) if cushion(id));
         let audio = &mut *self.audio;
         match done.used {
+            Used::LootPending => {
+                let text = voxelcraft::resource_pack::lang::text(
+                    "container.spectatorCantOpen",
+                    "Unable to open. Loot not generated yet.",
+                );
+                self.requests.push(Request::Overlay(text.into_owned()));
+            }
             Used::OpenVehicle(_)
             | Used::OpenMerchant(_)
             | Used::Screen { .. }
