@@ -89,7 +89,7 @@ impl Table {
         let mut out = Vec::new();
         self.roll_raw(ctx, &[], 0, &mut out);
         // A failed evaluation must not deliver a prefix of its rewards.
-        if ctx.remaining_work.is_none() {
+        if ctx.exhausted() {
             out.clear();
         }
         out
@@ -103,7 +103,7 @@ impl Table {
         let mut chain: Vec<&Function> = self.modifier.iter().collect();
         chain.extend_from_slice(outer);
         for pool in &self.pools {
-            if ctx.remaining_work.is_none() {
+            if ctx.exhausted() {
                 return;
             }
             pool.roll(ctx, &chain, depth, out);
@@ -142,7 +142,7 @@ impl Pool {
             return;
         }
         for _ in 0..rolls {
-            if ctx.remaining_work.is_none() {
+            if ctx.exhausted() {
                 return;
             }
             // `addRandomItem`: expand every entry, then pick by weight.
@@ -280,18 +280,8 @@ impl Entry {
             for f in &chain {
                 s = f.apply(s, ctx);
             }
-            if let Some(mut s) = s.filter(|s| known && s.count > 0) {
-                let max = s.item.max_stack().max(1);
-                if out.len() + s.count.div_ceil(max) as usize > 65_536 {
-                    log::warn!("Loot table produced more than 65536 stacks");
-                    ctx.remaining_work = None;
-                    return;
-                }
-                while s.count > max {
-                    out.push(Stack { count: max, ..s });
-                    s.count -= max;
-                }
-                out.push(s);
+            if let Some(s) = s.filter(|s| known && s.count > 0) {
+                ctx.push_reward(out, s);
             }
         };
         match &self.kind {
@@ -322,7 +312,7 @@ impl Entry {
                     _ => tables,
                 };
                 for t in tables {
-                    if ctx.remaining_work.is_none() {
+                    if ctx.exhausted() {
                         return;
                     }
                     // v1.8 Track 1: an id no pack has is Java's built-in

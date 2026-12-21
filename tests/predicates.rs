@@ -377,6 +377,35 @@ fn an_excessive_second_pool_delivers_no_partial_loot_or_random_draws() {
 }
 
 #[test]
+fn a_pool_with_a_weight_sum_above_the_signed_limit_does_not_draw() {
+    let table = Table::parse(&serde_json::json!({"pools":[
+        {"rolls":1,"entries":[
+            {"type":"item","name":"diamond","weight":i32::MAX},
+            {"type":"item","name":"gold_ingot","weight":1}
+        ]},
+        {"rolls":1,"entries":[{"type":"item","name":"stick"}]}
+    ]}))
+    .unwrap();
+    let mut random = Script::default();
+    assert_eq!(table.roll(&mut Ctx::new(&NoEnv, &mut random)), [Stack::new(Item::STICK, 1)]);
+}
+
+#[test]
+fn the_reward_limit_counts_all_pools_and_discards_the_whole_oversized_result() {
+    use serde_json::json;
+    let prize = json!({"type":"item","name":"diamond"});
+    for (extra, expected) in [(1, 65_536), (2, 0)] {
+        let table = Table::parse(&json!({"pools":[
+            {"rolls":65_535,"entries":[prize]},
+            {"rolls":extra,"entries":[prize]}
+        ]}))
+        .unwrap();
+        let mut random = Script::default();
+        assert_eq!(table.roll(&mut Ctx::new(&NoEnv, &mut random)).len(), expected);
+    }
+}
+
+#[test]
 fn tables_roll_their_pools() {
     let counts = |s: &[Stack]| s.iter().map(|s| (s.item, s.count)).collect::<Vec<_>>();
     let stone = item("stone");

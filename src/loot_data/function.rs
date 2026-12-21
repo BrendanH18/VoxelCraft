@@ -359,7 +359,7 @@ impl Function {
             return stack;
         }
         let result = self.run(stack, ctx);
-        if ctx.remaining_work.is_some() { result } else { stack }
+        if ctx.exhausted() { stack } else { result }
     }
 
     fn run(&self, stack: Option<Stack>, ctx: &mut Ctx) -> Option<Stack> {

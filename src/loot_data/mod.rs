@@ -425,7 +425,7 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    fn spend(&mut self, cost: usize) -> bool {
+    pub(crate) fn spend(&mut self, cost: usize) -> bool {
         let Some(remaining) = self.remaining_work else { return false };
         self.remaining_work = remaining.checked_sub(cost);
         if self.remaining_work.is_none() {
@@ -433,6 +433,27 @@ impl<'a> Ctx<'a> {
             return false;
         }
         true
+    }
+
+    pub(crate) fn exhausted(&self) -> bool {
+        self.remaining_work.is_none()
+    }
+
+    /// Apply the same output limit to structure and data-driven tables.
+    /// All nested tables append to the caller's list.
+    pub(crate) fn push_reward(&mut self, out: &mut Vec<Stack>, mut stack: Stack) {
+        const MAX_STACKS: usize = 65_536;
+        let max = stack.item.max_stack().max(1);
+        if out.len() + stack.count.div_ceil(max) as usize > MAX_STACKS {
+            log::warn!("Loot table produced more than {MAX_STACKS} stacks");
+            self.remaining_work = None;
+            return;
+        }
+        while stack.count > max {
+            out.push(Stack { count: max, ..stack });
+            stack.count -= max;
+        }
+        out.push(stack);
     }
 
     /// `pushVisitedElement`: false when the reference is already being

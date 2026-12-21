@@ -304,6 +304,38 @@ impl RolledChest {
 mod tests {
     use super::*;
     #[test]
+    fn structure_loot_skips_unrepresentable_weights_without_consuming_randomness() {
+        let table = serde_json::json!({"pools": [
+            {"rolls": 1, "entries": [
+                {"name": "minecraft:diamond", "weight": 2147483647},
+                {"name": "minecraft:emerald", "weight": 1}
+            ]},
+            {"rolls": 1, "entries": [{"name": "minecraft:stick"}]}
+        ]});
+        let mut rng = LootRandom::new(7);
+        let mut ctx = crate::loot_data::Ctx::new(&BiomeEnv(""), &mut rng);
+        let mut out = Vec::new();
+        roll_table(&table, &mut ctx, &mut Some, &mut out, 0, None);
+        assert_eq!(out, [Stack::new(crate::item::Item::STICK, 1)]);
+        assert_eq!(rng.below(100_000), LootRandom::new(7).below(100_000));
+    }
+
+    #[test]
+    fn structure_loot_rejects_excessive_rolls_before_spending_them() {
+        let table = serde_json::json!({"pools": [
+            {"rolls": 2147483647, "entries": [{"name": "minecraft:stick"}]}
+        ]});
+        let mut rng = LootRandom::new(7);
+        let mut ctx = crate::loot_data::Ctx::new(&BiomeEnv(""), &mut rng);
+        let mut out = Vec::new();
+        roll_table(&table, &mut ctx, &mut Some, &mut out, 0, None);
+        assert!(ctx.exhausted());
+        assert!(out.is_empty());
+        assert_eq!(uniform(&serde_json::json!({"min":0, "max": 4294967295u32}), &mut rng), 0);
+        assert_eq!(uniform(&serde_json::json!(4294967297u64), &mut rng), 0);
+    }
+
+    #[test]
     fn md5_matches_rfc1321() {
         assert_eq!(
             md5(b"abc"),
@@ -451,11 +483,17 @@ fn facts() -> &'static serde_json::Value {
 }
 fn uniform(v: &serde_json::Value, rng: &mut dyn Random) -> u32 {
     if let Some(n) = v.as_u64() {
-        n as u32
+        u32::try_from(n).unwrap_or(0)
     } else {
         let lo = v["min"].as_f64().unwrap_or(0.0).floor() as u32;
         let hi = v["max"].as_f64().unwrap_or(lo as f64).floor() as u32;
-        if lo >= hi { lo } else { lo + rng.bounded(hi - lo + 1) }
+        if lo >= hi {
+            lo
+        } else if hi - lo >= i32::MAX as u32 {
+            0
+        } else {
+            lo + rng.bounded(hi - lo + 1)
+        }
     }
 }
 fn enchant_options(v: &serde_json::Value) -> Vec<&str> {
@@ -642,6 +680,9 @@ pub(super) fn roll_items_in(
     if let Some(table) = loot_table(name, active) {
         roll_table(table, ctx, resolve, &mut items, 0, active);
     }
+    if ctx.exhausted() {
+        items.clear();
+    }
     items
 }
 
@@ -709,10 +750,12 @@ fn roll_table(
         // a biome this generator cannot produce. Java excludes it before
         // summing weights, rather than rolling it as an empty item.
         // Java drops entries whose conditions fail before summing weights.
-        let entries: Vec<_> = pool["entries"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let Some(entries) = pool["entries"].as_array() else { continue };
+        if !ctx.spend(entries.len() + 1) {
+            return;
+        }
+        let entries: Vec<_> = entries
+            .iter()
             .filter(|e| e.get("condition").is_none_or(|c| ctx.origin.is_some() && condition_holds(c, ctx)))
             // These built-in entries have no quality adjustment.
             // Only positive weights participate, including in the test
@@ -726,11 +769,20 @@ fn roll_table(
         if entries.is_empty() {
             continue;
         }
-        let Some(weight) = entries.iter().try_fold(0u32, |n, (_, w)| n.checked_add(*w)) else {
+        let Some(weight) =
+            entries.iter().try_fold(0u32, |n, (_, w)| n.checked_add(*w).filter(|&sum| sum <= i32::MAX as u32))
+        else {
             log::warn!("Loot pool weight exceeds the random source's range");
             continue;
         };
-        for _ in 0..uniform(&pool["rolls"], ctx.rng) {
+        let rolls = uniform(&pool["rolls"], ctx.rng) as usize;
+        if !ctx.spend(rolls.saturating_mul(entries.len())) {
+            return;
+        }
+        for _ in 0..rolls {
+            if ctx.exhausted() {
+                return;
+            }
             let mut roll = if entries.len() == 1 { 0 } else { ctx.rng.bounded(weight) };
             let Some(entry) = entries.iter().find_map(|&(e, w)| {
                 if roll < w {
@@ -753,7 +805,7 @@ fn roll_table(
                                 continue;
                             }
                             if let Some(t) = ctx.registries.and_then(|r| r.loot_tables.get(n)) {
-                                items.extend(t.roll(ctx));
+                                t.roll_raw(ctx, &[], depth + 1, items);
                             } else if let Some(nested) = loot_table(&crate::datapack::active::loot_key(n), active) {
                                 roll_table(nested, ctx, resolve, items, depth + 1, active);
                             }
@@ -885,12 +937,7 @@ fn roll_table(
                 }
             }
             if item.is_some() && !discard && stack.count > 0 {
-                let max = stack.item.max_stack();
-                while stack.count > max {
-                    items.push(Stack { count: max, ..stack });
-                    stack.count -= max;
-                }
-                items.push(stack);
+                ctx.push_reward(items, stack);
             }
         }
     }
