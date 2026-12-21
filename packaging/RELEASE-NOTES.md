@@ -29,6 +29,21 @@ Choose your download:
 
 ## What's new in 1.12.0 (if you're coming from 1.11.0)
 
+### Opening and playing a world
+
+- **Select World** starts on your last world. Press Enter in the search
+  box to play the selected world. You can drag scroll bars, and sliders
+  keep their values visible while you adjust them.
+- The loading screen fades as soon as the game is ready. Nearby terrain
+  gets priority while the world loads, and groups of chunks share the
+  work of generating terrain and lighting it.
+- **Reduce FPS When** can lower the frame rate while you're away. A
+  paused or minimized game also draws fewer frames. A host keeps the
+  world ticking for other players.
+- A failed `/reload` or pack selection change keeps your current data.
+  Check the log, fix the files and try again. If a selected pack is
+  still broken at startup, repair or remove it before opening the world.
+
 ### Graphics
 
 - **Enhanced graphics**, the new default in **Video Settings →
