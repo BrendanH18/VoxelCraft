@@ -498,6 +498,7 @@ impl<W: MobWorld + ?Sized> Dolphin<'_, W> {
     /// `DolphinJumpGoal.canUse`: one in five updates, clear water ahead at
     /// steps 0, 1 and 4 to 7 along the facing, with two cells of air above.
     fn leap_can_use(&mut self) -> bool {
+        use crate::datapack::game_tags::{BlockTag, block_or};
         if self.rng.next_int(reduced(10) as u32) != 0 {
             return false;
         }
@@ -505,7 +506,7 @@ impl<W: MobWorld + ?Sized> Dolphin<'_, W> {
         let base = self.m.pos.floor().as_ivec3();
         [0, 1, 4, 5, 6, 7].iter().all(|&i| {
             let p = base + step * i;
-            self.w.block(p).is_some_and(Block::holds_water)
+            self.w.block(p).is_some_and(|b| b.holds_water() && !block_or(BlockTag::BlocksDolphinJump, b, || false))
                 && self.w.block(p + IVec3::Y) == Some(Block::AIR)
                 && self.w.block(p + IVec3::Y * 2) == Some(Block::AIR)
         })
@@ -708,10 +709,13 @@ impl<W: MobWorld + ?Sized> Dolphin<'_, W> {
 
 /// `ItemTags.FISHES`, which dolphins take from players.
 pub(crate) fn is_fish(item: Item) -> bool {
-    matches!(
-        item,
-        Item::COD | Item::COOKED_COD | Item::SALMON | Item::COOKED_SALMON | Item::PUFFERFISH | Item::TROPICAL_FISH
-    )
+    use crate::datapack::game_tags::{ItemTag, item_or};
+    item_or(ItemTag::Fishes, item, || {
+        matches!(
+            item,
+            Item::COD | Item::COOKED_COD | Item::SALMON | Item::COOKED_SALMON | Item::PUFFERFISH | Item::TROPICAL_FISH
+        )
+    })
 }
 
 impl Entities {

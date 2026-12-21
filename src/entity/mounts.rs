@@ -1290,13 +1290,30 @@ pub fn launch_speed(v: f64) -> f64 {
     lo
 }
 
+/// `isFood` gates the species' own `handleEating`. Horse and llama
+/// nutrition is per item, independent of the items they follow.
+fn food_override(kind: MobKind, item: Item) -> Option<bool> {
+    use crate::datapack::game_tags::{self, ItemTag};
+    let tag = match kind {
+        MobKind::Horse | MobKind::Donkey | MobKind::Mule => ItemTag::HorseFood,
+        MobKind::ZombieHorse => ItemTag::ZombieHorseFood,
+        MobKind::Llama => ItemTag::LlamaFood,
+        MobKind::Camel => ItemTag::CamelFood,
+        MobKind::CamelHusk => ItemTag::CamelHuskFood,
+        _ => return None,
+    };
+    game_tags::item(tag, item)
+}
+
 /// Java `handleEating`: health healed, temper gained and baby growth in ticks.
 pub fn food(kind: MobKind, item: Item) -> Option<(f32, u8, i32)> {
-    if kind == MobKind::SkeletonHorse {
+    let changed = food_override(kind, item);
+    if kind == MobKind::SkeletonHorse || changed == Some(false) {
         return None;
     }
-    if kind == MobKind::ZombieHorse {
-        return (item == Item::from_block(crate::world::block::Block::RED_MUSHROOM)).then_some((3., 3, 0));
+    let mushroom = Item::from_block(crate::world::block::Block::RED_MUSHROOM);
+    if kind == MobKind::ZombieHorse && changed.is_none() {
+        return (item == mushroom).then_some((3., 3, 0));
     }
     let hay = Item::from_block(crate::world::block::Block::HAY_BALE);
     if kind == MobKind::Llama {
@@ -1307,19 +1324,22 @@ pub fn food(kind: MobKind, item: Item) -> Option<(f32, u8, i32)> {
         };
     }
     if kind == MobKind::Camel {
-        return (item == Item::from_block(crate::world::block::Block::CACTUS)).then_some((2., 0, 200));
+        return changed.unwrap_or(item == Item::from_block(crate::world::block::Block::CACTUS)).then_some((2., 0, 200));
     }
     // `#camel_husk_food`: a rabbit's foot heals 2; husks never love or grow.
     if kind == MobKind::CamelHusk {
-        return (item == Item::RABBIT_FOOT).then_some((2., 0, 0));
+        return changed.unwrap_or(item == Item::RABBIT_FOOT).then_some((2., 0, 0));
     }
     Some(match item {
         Item::SUGAR => (1., 3, 600),
         Item::WHEAT => (2., 3, 400),
         Item::APPLE => (3., 3, 1200),
+        // `AbstractHorse.handleEating` is also used by zombie horses.
+        Item::CARROT if changed == Some(true) => (3., 3, 1200),
+        i if i == mushroom && changed == Some(true) => (3., 3, 0),
         Item::GOLDEN_CARROT => (4., 5, 1200),
         Item::GOLDEN_APPLE | Item::ENCHANTED_GOLDEN_APPLE => (10., 10, 4800),
-        i if i == Item::from_block(crate::world::block::Block::HAY_BALE) => (20., 0, 3600),
+        i if i == hay => (20., 0, 3600),
         _ => return None,
     })
 }
@@ -2256,8 +2276,8 @@ impl Entities {
             };
             self.pending_sounds
                 .push(super::EntityEvent::Sound { sound: super::MobSound::Event(cue), pos: m.pos + DVec3::Y });
-        } else if let Some((heal, temper, growth)) = held.and_then(|i| food(kind, i))
-            && equine(kind)
+        } else if equine(kind)
+            && let Some((heal, temper, growth)) = held.and_then(|i| food(kind, i))
         {
             if m.baby && !super::undead_mounts::undead(kind) {
                 m.age = (m.age + growth).min(0);
@@ -2296,6 +2316,10 @@ impl Entities {
                 let pos = m.pos + DVec3::Y;
                 self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::Event(cue), pos });
             }
+        } else if held.is_some_and(|i| food_override(kind, i) == Some(true)) {
+            // A pack can make an item food without giving it an eating
+            // effect. `fedFood` passes the click instead of riding or rearing.
+            return false;
         } else if !m.baby
             && s.rider.is_none()
             && (equine(kind) && (s.tame || held.is_none())

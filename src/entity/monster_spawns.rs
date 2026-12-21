@@ -421,7 +421,7 @@ pub(super) fn valid_spawn_floor(b: Block, kind: MobKind) -> bool {
 /// Java's `isValidEmptySpawnBlock` for the cells a ground mob occupies:
 /// not a full collision block, not a redstone power source, no fluid,
 /// no rails, and nothing that would hurt it.
-pub(super) fn valid_empty_cell(b: Block, kind: MobKind) -> bool {
+pub fn valid_empty_cell(b: Block, kind: MobKind) -> bool {
     valid_empty_cell_dry(b, kind) && !b.is_fluid() && !b.is_waterlogged()
 }
 
@@ -446,17 +446,42 @@ pub(super) fn valid_empty_cell_dry(b: Block, kind: MobKind) -> bool {
                 | Component::Observer { .. }
         )
     );
-    // Java's `isBlockDangerous`: burning blocks (unless fire immune), wither
-    // roses, sweet berry bushes, cactus and powder snow.
-    let burning = b.is_fire() || b.is_lava() || b == Block::MAGMA || b.name() == "campfire";
-    let dangerous = (burning && !kind.fire_immune())
-        || matches!(b.name(), "wither rose" | "sweet berry bush" | "cactus" | "powder snow");
     // `#prevent_mob_spawning_inside` (Java 26.4: `#rails`), as a pack changes it.
     let inside =
         crate::datapack::game_tags::block_or(crate::datapack::game_tags::BlockTag::PreventMobSpawningInside, b, || {
             b.is_rail()
         });
-    !full_collision(b) && !signal && !inside && !dangerous
+    !full_collision(b) && !signal && !inside && !spawn_hazard(b, kind)
+}
+
+/// `EntityType.isBlockDangerous` for spawn checks only. A type with
+/// its own immunity tag does not also inherit the default tag. Keep the
+/// previous hazard test for unchanged entries.
+fn spawn_hazard(b: Block, kind: MobKind) -> bool {
+    use crate::datapack::game_tags::{BlockTag, block, block_or};
+    let burning = block_or(BlockTag::Fire, b, || b.is_fire())
+        || b.is_lava()
+        || b == Block::MAGMA
+        || match block(BlockTag::Campfires, b) {
+            None => b.name() == "campfire",
+            Some(false) => false,
+            Some(true) => crate::world::utilities::campfire::is_lit_campfire(b),
+        };
+    if !(burning && !kind.fire_immune()
+        || matches!(b.name(), "wither rose" | "sweet berry bush" | "cactus" | "powder snow"))
+    {
+        return false;
+    }
+    let immunity = match kind {
+        MobKind::Fox => BlockTag::FoxImmuneTo,
+        MobKind::PolarBear => BlockTag::PolarBearImmuneTo,
+        MobKind::SnowGolem => BlockTag::SnowGolemImmuneTo,
+        MobKind::Stray => BlockTag::StrayImmuneTo,
+        MobKind::Wither => BlockTag::WitherImmuneTo,
+        MobKind::WitherSkeleton => BlockTag::WitherSkeletonImmuneTo,
+        _ => BlockTag::DefaultImmuneTo,
+    };
+    !block_or(immunity, b, || false)
 }
 
 /// v1.0 second gap round R13: `BlockState.entityCanStandOn`: the

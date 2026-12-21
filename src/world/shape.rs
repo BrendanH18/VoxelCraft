@@ -195,7 +195,7 @@ fn connection_exception(n: Block) -> bool {
     n.is_leaves()
         || matches!(n.base(), Block::PUMPKIN | Block::CARVED_PUMPKIN | Block::JACK_O_LANTERN | Block::MELON)
         // R4: and `#shulker_boxes`.
-        || super::shulker_box::owns(n.0)
+        || game_tags::block_or(BlockTag::ShulkerBoxes, n, || super::shulker_box::owns(n.0))
 }
 
 /// Java `BlockState.isFaceSturdy(FULL)` for the face of `n` that points

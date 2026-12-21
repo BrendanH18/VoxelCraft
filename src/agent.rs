@@ -864,7 +864,7 @@ impl Agent {
         let banner = self.session.inventory.get(self.selected).ok_or("selected slot empty")?;
         bp::banner_color(banner.item).ok_or("the held item is not a banner")?;
         let pattern = crate::inventory::components::BannerPattern::from_name(pattern).ok_or("unknown pattern")?;
-        let pattern_item = bp::every_item().find(|&i| bp::provides(i) == Some(pattern));
+        let pattern_item = bp::every_item().find(|&i| bp::loom_pattern(i) == Some(pattern));
         if let Some(item) = pattern_item {
             self.session.inventory.find(item).ok_or("that pattern needs its banner pattern item")?;
         } else if !bp::selectable(None).contains(&pattern) {

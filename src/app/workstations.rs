@@ -423,7 +423,7 @@ pub(super) fn accepts(slot: SlotRef, stack: &Stack) -> bool {
         SlotRef::CutInput => true,
         SlotRef::LoomBanner => bp::banner_color(stack.item).is_some(),
         SlotRef::LoomDye => bp::loom_dye(stack.item).is_some(),
-        SlotRef::LoomPattern => bp::is_pattern_item(stack.item),
+        SlotRef::LoomPattern => bp::loom_pattern(stack.item).is_some(),
         SlotRef::MapInput => voxelcraft::world::maps::has_map_id(stack),
         SlotRef::MapExtra => takes_extra(stack.item),
         SlotRef::BeaconPayment => voxelcraft::world::beacon::is_payment(stack.item),

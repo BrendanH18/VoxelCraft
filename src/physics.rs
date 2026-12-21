@@ -914,6 +914,13 @@ pub fn is_fluid_at<W: BlockSource + ?Sized>(world: &W, p: DVec3) -> bool {
     world.block(p.floor().as_ivec3()).is_some_and(|b| b.is_fluid() || b.is_waterlogged())
 }
 
+/// `LivingEntity.randomTeleport` stops descending at the first such
+/// block. A forbidden or obstructed landing there fails this attempt.
+pub(crate) fn teleport_floor(b: Block) -> bool {
+    use crate::datapack::game_tags::{BlockTag, block_or};
+    block_or(BlockTag::EntitiesCanTeleportTo, b, || b.is_solid())
+}
+
 /// Whether any part of an entity's box touches a block matching `test`.
 /// The epsilon excludes cells whose face is merely flush with the box.
 pub fn touches_block<W: BlockSource + ?Sized>(world: &W, pos: DVec3, shape: Shape, test: fn(Block) -> bool) -> bool {

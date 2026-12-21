@@ -996,9 +996,10 @@ impl PlayerSession {
                 .filter(|k| k.cushion().is_none())
             && let Some((pos, normal)) = self.block_target(world)
         {
-            let cell = if world.get_block(pos).is_some_and(|b| b.is_rail()) { pos } else { pos + normal };
-            let cell =
-                if kind.boat().is_some() && world.get_block(pos).is_some_and(|b| b.is_water()) { pos } else { cell };
+            let on_target = world
+                .get_block(pos)
+                .is_some_and(|b| if kind.boat().is_some() { b.is_water() || b.is_rail() } else { b.in_rails_tag() });
+            let cell = if on_target { pos } else { pos + normal };
             entities.place_cart(world, kind, cell).ok_or("minecarts need an empty rail")?;
             if self.mode.is_survival() {
                 self.inventory.take_one(slot);
@@ -1605,8 +1606,17 @@ impl PlayerSession {
         let source = crate::world::vibration::EventSource::player(self.id, self.player.sneaking);
         // Iron doors and trapdoors pass (`canOpenByHand`), so with an item
         // held its use follows (`redstone_usable` leaves them out).
+        // A newly tagged top instrument that reached block placement
+        // must not be intercepted here by the note block's tuning action.
+        let pass_top = normal == IVec3::Y
+            && held.is_some_and(|item| {
+                use crate::datapack::game_tags::{ItemTag, item_or};
+                item_or(ItemTag::NoteBlockTopInstruments, item, || false)
+            })
+            && world.get_block(pos).is_some_and(crate::world::gadgets::is_note);
         if !ctx.sneaking
             && rings
+            && !pass_top
             && (held.is_none() || world.redstone_usable(pos))
             && world.use_redstone_by(pos, source)
         {
@@ -1806,7 +1816,10 @@ impl PlayerSession {
         };
         // `FlintAndSteelItem.useOn` and `FireChargeItem.useOn` light candles
         // and candle cakes before setting fire to the cell beside them.
-        if matches!(held, Some(Item::FLINT_AND_STEEL | Item::FIRE_CHARGE)) && world.light_candle(pos) {
+        if matches!(held, Some(Item::FLINT_AND_STEEL | Item::FIRE_CHARGE))
+            && world.get_block(pos).is_some_and(crate::world::utilities::campfire::accepts_igniter)
+            && world.light_candle(pos)
+        {
             if held == Some(Item::FIRE_CHARGE) {
                 if survival {
                     self.inventory.take_one(slot);
@@ -2071,7 +2084,7 @@ impl PlayerSession {
                 *tool_broken = Some(item);
             }
         };
-        let open_above = normal != IVec3::NEG_Y && world.get_block(pos + IVec3::Y) == Some(Block::AIR);
+        let open_above = normal != IVec3::NEG_Y && world.get_block(pos + IVec3::Y).is_some_and(Block::in_air_tag);
         if tool == Some(ToolKind::Shovel)
             && crate::datapack::game_tags::block_or(
                 crate::datapack::game_tags::BlockTag::TurnsIntoDirtPath,

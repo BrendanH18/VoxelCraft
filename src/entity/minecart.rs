@@ -1128,11 +1128,11 @@ fn rail_point(world: &World, pos: DVec3) -> Option<DVec3> {
 /// The rail in this cell, or one below when the cart is raised on a slope.
 pub fn rail_cell(world: &World, pos: DVec3) -> Option<(IVec3, Block)> {
     let mut cell = pos.floor().as_ivec3();
-    if world.get_block(cell - IVec3::Y).is_some_and(|b| b.is_rail()) {
+    if world.get_block(cell - IVec3::Y).is_some_and(Block::in_rails_tag) {
         cell.y -= 1;
     }
     let block = world.get_block(cell)?;
-    block.is_rail().then_some((cell, block))
+    (block.is_rail() && block.in_rails_tag()).then_some((cell, block))
 }
 
 fn nudge(world: &World, cell: IVec3, shape: RailShape) -> (f64, f64) {
@@ -1205,8 +1205,8 @@ impl super::Entities {
             }
             return Some(self.spawn_cart(kind, pos));
         }
-        let block = world.get_block(cell).filter(|b| b.is_rail())?;
-        let height = if block.rail_shape()?.is_ascending() { 0.5 } else { 0.0 };
+        let block = world.get_block(cell).filter(|b| b.in_rails_tag())?;
+        let height = if block.rail_shape().is_some_and(|shape| shape.is_ascending()) { 0.5 } else { 0.0 };
         Some(self.spawn_cart(kind, cell.as_dvec3() + DVec3::new(0.5, 0.0625 + height, 0.5)))
     }
 

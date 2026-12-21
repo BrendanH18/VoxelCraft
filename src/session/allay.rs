@@ -1,6 +1,7 @@
 //! Shared actor use, including controller, agent and LAN authoritative actions.
 use super::{PlayerSession, interact::Used};
 use crate::{
+    datapack::game_tags::{ItemTag, item_or},
     entity::{Entities, allay::Sound},
     inventory::Stack,
     item::Item,
@@ -14,7 +15,9 @@ impl PlayerSession {
         }
         let held = self.inventory.get(slot);
         let pos = entities.mobs[i].pos;
-        if held.is_some_and(|s| s.item == Item::AMETHYST_SHARD) && entities.duplicate_allay(i) {
+        if held.is_some_and(|s| item_or(ItemTag::DuplicatesAllays, s.item, || s.item == Item::AMETHYST_SHARD))
+            && entities.duplicate_allay(i)
+        {
             if self.mode.is_survival() {
                 self.inventory.take_one(slot);
             }

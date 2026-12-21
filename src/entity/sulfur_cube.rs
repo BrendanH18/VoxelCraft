@@ -28,6 +28,7 @@
 //! `tests/fixtures/java/26.3/sulfur_cube.json`.
 use super::equipment::Slot;
 use super::{Ctx, Entities, EntityEvent, Mob, MobKind, MobSound, MobWorld, PlayerId};
+use crate::datapack::game_tags::{ItemTag, item_or};
 use crate::inventory::Stack;
 use crate::item::Item;
 use glam::DVec3;
@@ -224,8 +225,8 @@ impl Archetype {
         self == Archetype::Cold
     }
 
-    /// The archetype whose tag holds `item` (`SulfurCube.matchingArchetypes`;
-    /// no item is in two tags). Names this build lacks are skipped.
+    /// Built-in membership only. The vanilla tags are disjoint, a pack's
+    /// need not be (see [`physics_of`]). Names this build lacks are skipped.
     pub fn of(item: Item) -> Option<Archetype> {
         static MAP: std::sync::OnceLock<rustc_hash::FxHashMap<Item, Archetype>> = std::sync::OnceLock::new();
         MAP.get_or_init(|| {
@@ -253,12 +254,12 @@ pub fn resolve(name: &str, english: &str) -> Option<Item> {
 
 /// `#sulfur_cube_swallowable`: every archetype's items.
 pub fn swallowable(item: Item) -> bool {
-    Archetype::of(item).is_some()
+    item_or(ItemTag::SulfurCubeSwallowable, item, || Archetype::of(item).is_some())
 }
 
 /// `#sulfur_cube_food`: slime balls grow babies up.
 pub fn is_food(item: Item) -> bool {
-    item == Item::SLIME_BALL
+    item_or(ItemTag::SulfurCubeFood, item, || item == Item::SLIME_BALL)
 }
 
 /// `#sulfur_cube_with_block_immune_to` (expanded): damage a cube with a
@@ -431,9 +432,67 @@ impl State {
     }
 }
 
-/// The ball archetype of a cube holding `body`.
+/// `SulfurCube.collectEquipmentChanges`: all matching entries apply, in
+/// registry order (resource ids sorted by `ResourceManagerRegistryLoadTask`).
+/// An independently tagged swallowable item can have no archetype at all.
 pub fn physics_of(body: Option<&Stack>) -> Option<Physics> {
-    body.and_then(|s| Archetype::of(s.item)).map(Archetype::physics)
+    use Archetype::*;
+    use ItemTag::*;
+    const ORDER: [(Archetype, ItemTag); 13] = [
+        (Bouncy, SulfurBouncy),
+        (Cold, SulfurCold),
+        (Explosive, SulfurExplosive),
+        (FastFlat, SulfurFastFlat),
+        (FastSliding, SulfurFastSliding),
+        (HighResistance, SulfurHighResistance),
+        (Hot, SulfurHot),
+        (Light, SulfurLight),
+        (Regular, SulfurRegular),
+        (SlowBouncy, SulfurSlowBouncy),
+        (SlowFlat, SulfurSlowFlat),
+        (SlowSliding, SulfurSlowSliding),
+        (Sticky, SulfurSticky),
+    ];
+    let item = body?.item;
+    let builtin = Archetype::of(item);
+    let mut matches = ORDER
+        .into_iter()
+        .filter_map(|(archetype, tag)| item_or(tag, item, || builtin == Some(archetype)).then_some(archetype));
+    let Some(first) = matches.next() else {
+        // A pack can give a body no modifiers at all. Preserve the old
+        // lookup failure for an unrelated stack in the body slot.
+        return (builtin.is_some() || swallowable(item)).then_some(Physics {
+            knockback_resistance: 0.0,
+            explosion_knockback_resistance: 0.0,
+            bounciness: 0.0,
+            friction: 1.0,
+            air_drag: 1.0,
+            buoyant: false,
+            explosion: None,
+            contact_damage: None,
+            knockback: (0.33, 0.06),
+            push_sound: (0.2, 0.5),
+        });
+    };
+    let mut p = first.physics();
+    for archetype in matches {
+        let a = archetype.physics();
+        p.knockback_resistance += a.knockback_resistance;
+        p.bounciness += a.bounciness;
+        p.friction *= a.friction;
+        p.air_drag *= a.air_drag;
+        p.buoyant |= a.buoyant;
+        p.explosion = a.explosion.or(p.explosion);
+        p.contact_damage = a.contact_damage.or(p.contact_damage);
+        p.knockback = a.knockback;
+        p.push_sound = a.push_sound;
+    }
+    // Both resistances use the same additive modifiers, with different
+    // lower bounds. Clamp only after summing (not per archetype).
+    p.explosion_knockback_resistance = p.knockback_resistance.clamp(0.0, 1.0);
+    p.knockback_resistance = p.knockback_resistance.clamp(-2.0, 1.0);
+    p.bounciness = p.bounciness.min(1.0);
+    Some(p)
 }
 
 impl Mob {
@@ -575,7 +634,10 @@ impl Entities {
             return Some(Use::Sheared);
         }
         if swallowable(held.item) {
-            return self.sulfur_swallow(index, Stack::new(held.item, 1)).then_some(Use::Swallowed);
+            // Keep the usual plain block for built-in items. A pack can
+            // also allow tools, which must retain their wear on shearing.
+            let body = if Archetype::of(held.item).is_some() { Stack::new(held.item, 1) } else { held };
+            return self.sulfur_swallow(index, body).then_some(Use::Swallowed);
         }
         if held.item == Item::BUCKET {
             let m = &self.mobs[index];
@@ -770,7 +832,9 @@ impl Entities {
     /// ([`EntityEvent::FrostWalk`]; Frost Walker I's `replace_disk`).
     fn sulfur_frost_walk(&mut self, i: usize, events: &mut Vec<EntityEvent>) {
         let m = &mut self.mobs[i];
-        let cold = m.sulfur_body().and_then(|b| Archetype::of(b.item)).is_some_and(Archetype::freezes_water);
+        let cold = m.sulfur_body().is_some_and(|b| {
+            item_or(ItemTag::SulfurCold, b.item, || Archetype::of(b.item).is_some_and(Archetype::freezes_water))
+        });
         let cell = m.pos.floor().as_ivec3();
         let (on_ground, riding, pos, uid) = (m.on_ground, m.riding.is_some(), m.pos, m.uid);
         let Some(s) = m.sulfur_cube.as_mut() else { return };

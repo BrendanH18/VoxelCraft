@@ -2,6 +2,7 @@
 //! pickup and Java's food/bed/age requirements for resident breeding.
 use super::villager::{Profession, Villager};
 use super::{Entities, MobKind, MobWorld};
+use crate::datapack::game_tags::{ItemTag, item_or};
 use crate::inventory::{Stack, move_into};
 use crate::item::Item;
 use glam::{DVec3, IVec3};
@@ -18,6 +19,10 @@ pub fn food_points(item: Item) -> u16 {
 /// v1.0 gap Track 2g: `ItemTags.VILLAGER_PLANTABLE_SEEDS` (26.3's data
 /// pack): what `HarvestFarmland` plants and `Villager.hasFarmSeeds` looks for.
 pub fn plantable_seed(item: Item) -> bool {
+    item_or(ItemTag::VillagerPlantableSeeds, item, || builtin_seed(item))
+}
+
+fn builtin_seed(item: Item) -> bool {
     matches!(
         item,
         Item::WHEAT_SEEDS
@@ -32,7 +37,11 @@ pub fn plantable_seed(item: Item) -> bool {
 /// v1.0 gap Track 2g: `ItemTags.VILLAGER_PICKS_UP`: the plantable seeds,
 /// bread, wheat and beetroots.
 pub fn picked_up(item: Item) -> bool {
-    plantable_seed(item) || matches!(item, Item::BREAD | Item::WHEAT | Item::BEETROOT)
+    // Nested tags were resolved at install. Replacing #villager_picks_up
+    // can make the pickup list independent of the planting list.
+    item_or(ItemTag::VillagerPicksUp, item, || {
+        builtin_seed(item) || matches!(item, Item::BREAD | Item::WHEAT | Item::BEETROOT)
+    })
 }
 
 /// v1.0 gap Track 2g: `VillagerProfession.requestedItems`: only the
@@ -144,7 +153,7 @@ impl Entities {
                 || item.pickup_delay > 0.0
                 || !(picked_up(item.stack.item)
                     || food_points(item.stack.item) > 0
-                    || item.stack.item == Item::BONE_MEAL)
+                    || requested(Profession::Farmer, item.stack.item))
                 || !world.loaded(item.pos.floor().as_ivec3())
             {
                 continue;

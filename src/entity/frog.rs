@@ -194,7 +194,7 @@ impl Entities {
         let Some(m) = self.mobs.get_mut(index).filter(|m| m.alive() && m.kind == MobKind::Tadpole) else {
             return false;
         };
-        if item != Item::SLIME_BALL || m.frog.as_ref().unwrap().age_locked {
+        if !m.kind.breeding_food(item) || m.frog.as_ref().unwrap().age_locked {
             return false;
         }
         let s = m.frog.as_mut().unwrap();

@@ -189,7 +189,7 @@ impl Mob {
     /// updates: it searches again `reducedTickDelay(200 + nextInt(200))`
     /// updates (200–400 ticks) after the last search.
     pub(super) fn go_to_lava_can_use<W: MobWorld + ?Sized>(&mut self, world: &W, rng: &mut Rng) -> bool {
-        let in_lava = self.nether.as_ref().is_some_and(|n| !n.cold);
+        let in_lava = self.nether.as_ref().is_some_and(|n| n.on_lava);
         let panicking = self.ai == Ai::Panic;
         let speed = self.goal_speed(1.0);
         let Some(n) = self.nether.as_mut() else { return false };
@@ -221,7 +221,7 @@ impl Mob {
     /// no give-up or stay timer: it runs until the strider is in lava or the
     /// lava is gone (Strider's `canContinueToUse`). `None` once it stops.
     pub(super) fn go_to_lava_tick<W: MobWorld + ?Sized>(&mut self, world: &W) -> Option<(Option<DVec3>, f64)> {
-        let in_lava = self.nether.as_ref().is_some_and(|n| !n.cold);
+        let in_lava = self.nether.as_ref().is_some_and(|n| n.on_lava);
         let panicking = self.ai == Ai::Panic;
         let speed = self.goal_speed(1.0);
         let n = self.nether.as_mut()?;
@@ -246,13 +246,17 @@ impl Mob {
         Some((dir, speed))
     }
 
-    /// A strider is cold out of lava (at its feet or just below).
+    /// `Strider.tick`: warmth inside or on a tagged block, and separately
+    /// from lava contact even if a pack removes lava from the block tag.
     pub(super) fn update_strider_cold<W: MobWorld + ?Sized>(&mut self, world: &W) {
+        use crate::datapack::game_tags::{BlockTag, block_or};
         let feet = self.pos.floor().as_ivec3();
-        let warm = |p| world.block(p).is_some_and(|b: Block| b.is_lava());
-        let cold = !warm(feet) && !warm(feet - IVec3::Y);
+        let warm = |b: Block| block_or(BlockTag::StriderWarmBlocks, b, || b.is_lava());
+        let inside = world.block(feet);
+        let below = world.block(feet - IVec3::Y);
         if let Some(n) = self.nether.as_mut() {
-            n.cold = cold;
+            n.on_lava = inside.is_some_and(Block::is_lava) || below.is_some_and(Block::is_lava);
+            n.cold = !inside.is_some_and(|b| b.is_lava() || warm(b)) && !below.is_some_and(warm);
         }
     }
 
@@ -557,7 +561,7 @@ impl Mob {
         let (x, z) = (ahead.x.floor() as i32, ahead.z.floor() as i32);
         let y = (self.pos.y + 0.01).floor() as i32;
         let lava_ahead = (0..=4).any(|dy| world.block(glam::IVec3::new(x, y - dy, z)).is_some_and(|b| b.is_lava()));
-        let on_lava = self.nether.as_ref().is_some_and(|n| !n.cold);
+        let on_lava = self.nether.as_ref().is_some_and(|n| n.on_lava);
         Some(if on_lava { lava_ahead } else { lava_ahead || !super::is_cliff(world, self.pos, dir, self.shape()) })
     }
 

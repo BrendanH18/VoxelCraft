@@ -142,7 +142,8 @@ pub(super) fn inherit(child: &mut Mob, a: &Mob, b: &Mob, rng: &mut Rng) {
     child.health = child.max_health();
 }
 fn edible(item: Item) -> bool {
-    item == Item::from_block(o::BAMBOO) || item == Item::CAKE
+    use crate::datapack::game_tags::{ItemTag, item_or};
+    item_or(ItemTag::PandaEatsFromGround, item, || item == Item::from_block(o::BAMBOO) || item == Item::CAKE)
 }
 pub(super) fn in_box(pos: DVec3, shape: Shape, p: DVec3, other: Shape, xz: f64, y: f64) -> bool {
     (pos.x - p.x).abs() < shape.half_width + other.half_width + xz

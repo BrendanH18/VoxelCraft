@@ -80,30 +80,6 @@ pub struct StepState {
     pub crystal_at: f64,
 }
 
-/// `#combination_step_sound_blocks`: wool and moss carpets, the snow layer,
-/// nether sprouts, crimson and warped roots and resin clumps.
-fn combination_step(b: Block) -> bool {
-    let name = b.name();
-    name.ends_with(" carpet")
-        || matches!(name, "snow layer" | "nether sprouts" | "warped roots" | "crimson roots" | "resin clump")
-}
-
-/// `#inside_step_sound_blocks`: powder snow, sculk veins, glow lichen, lily
-/// pads, small amethyst buds, pink petals, wildflowers and leaf litter.
-fn inside_step(b: Block) -> bool {
-    matches!(
-        b.name(),
-        "powder snow"
-            | "sculk vein"
-            | "glow lichen"
-            | "lily pad"
-            | "small amethyst bud"
-            | "pink petals"
-            | "wildflowers"
-            | "leaf litter"
-    )
-}
-
 /// Interval between hit sounds while mining a block: Java's
 /// `MultiPlayerGameMode.continueDestroyBlock` plays one every fourth tick.
 const HIT_INTERVAL: f64 = 0.2;
@@ -852,18 +828,15 @@ impl Audio {
                 // on in `#inside_step_sound_blocks` or
                 // `#combination_step_sound_blocks` steps instead.
                 let above = world.get_block(below + IVec3::Y).unwrap_or(Block::AIR);
-                if combination_step(above) {
-                    self.block_sound(above, BlockCue::Step, at, 1.0, SoundSource::Players);
+                let step = voxelcraft::entity::mob_steps::player_step(ground, above);
+                self.block_sound(step.primary, BlockCue::Step, at, 1.0, SoundSource::Players);
+                if step.muffled_ground {
                     self.muffled_step(ground, at);
-                } else if inside_step(above) {
-                    self.block_sound(above, BlockCue::Step, at, 1.0, SoundSource::Players);
-                } else {
-                    self.block_sound(ground, BlockCue::Step, at, 1.0, SoundSource::Players);
                 }
                 // `shouldPlayAmethystStepSound`: at most once a second on
                 // `#crystal_sound_blocks`, louder the longer it goes on.
                 let now = self.clock.elapsed().as_secs_f64();
-                if matches!(ground.name(), "block of amethyst" | "budding amethyst") && now >= state.crystal_at + 1.0 {
+                if step.crystal && now >= state.crystal_at + 1.0 {
                     let ticks = ((now - state.crystal_at) * 20.0).min(1.0e6);
                     state.crystal = (state.crystal * 0.997f32.powf(ticks as f32) + 0.07).min(1.0);
                     let pitch = 0.5 + state.crystal * self.uniform() * 1.2;

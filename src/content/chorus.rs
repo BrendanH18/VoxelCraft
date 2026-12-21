@@ -124,9 +124,8 @@ pub fn icon_pixel(i: u16, x: usize, y: usize) -> [u8; 4] {
 }
 
 /// `LivingEntity.randomTeleport` aimed at `(x, y, z)`: down from there to
-/// the first block that blocks motion (`#entities_can_teleport_to`), then
-/// the body must fit there, out of any liquid (Java's
-/// `#consumable_does_not_teleport_to` is empty). Returns the new feet.
+/// the first `#entities_can_teleport_to` block, then the body must fit
+/// there, out of liquid. Returns the new feet.
 ///
 /// v1.2 Track 4: `level.noCollision(aabb)` also asks the entities a box
 /// collides with (`blocked`, `canBeCollidedWith(null)`: boats, living
@@ -137,18 +136,38 @@ pub fn random_teleport(
     shape: Shape,
     blocked: &dyn Fn(DVec3, DVec3) -> bool,
 ) -> Option<DVec3> {
+    world.get_block(target.floor().as_ivec3())?;
+    consumable_landing(world, target, shape, world.min_y(), blocked)
+}
+
+/// Both players and foxes eat chorus fruit. Java's avoidance tag has
+/// no built-in entries but a pack may supply the file.
+pub(crate) fn consumable_landing<W: crate::physics::BlockSource + ?Sized>(
+    world: &W,
+    target: DVec3,
+    shape: Shape,
+    min_y: i32,
+    blocked: impl FnOnce(DVec3, DVec3) -> bool,
+) -> Option<DVec3> {
+    fn forbidden(b: Block) -> bool {
+        use crate::datapack::game_tags::{BlockTag, block};
+        block(BlockTag::ConsumableDoesNotTeleportTo, b) == Some(true)
+    }
     let mut pos = target.floor().as_ivec3();
     let mut y = target.y;
-    world.get_block(pos)?;
-    while pos.y > world.min_y() {
+    while pos.y > min_y {
         pos.y -= 1;
-        let state = world.get_block(pos).unwrap_or(Block::AIR);
-        if state.is_solid() {
+        if let Some(state) = world.block(pos).filter(|&b| crate::physics::teleport_floor(b)) {
+            if forbidden(state) {
+                return None;
+            }
             let to = DVec3::new(target.x, y, target.z);
             let (min, max) = shape.aabb(to);
             let fits = !crate::physics::overlaps_solid(world, to, shape)
                 && !blocked(min, max)
-                && !crate::physics::touches_block(world, to, shape, |b| b.is_fluid() || b.holds_water());
+                && !crate::physics::touches_block(world, to, shape, |b| {
+                    b.is_fluid() || b.holds_water() || forbidden(b)
+                });
             return fits.then_some(to);
         }
         y -= 1.0;

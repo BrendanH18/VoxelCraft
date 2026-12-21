@@ -82,7 +82,8 @@ pub(super) fn spot_ok<W: MobWorld + ?Sized>(
     }
     if kind == MobKind::Ocelot {
         return cell.y >= SEA_LEVEL
-            && (below == Block::GRASS || below.is_leaves())
+            && (below == Block::GRASS
+                || crate::datapack::game_tags::block_or(BlockTag::Leaves, below, || below.is_leaves()))
             && ground_ok(world, kind, cell)
             && rng.next_int(3) != 0;
     }

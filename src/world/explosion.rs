@@ -740,8 +740,9 @@ impl World {
     /// and is never destroyed (`MinecartTNT.getBlockExplosionResistance`
     /// and `shouldBlockExplode`, both on `#rails`).
     pub fn rail_sparing_exploded_cells(&mut self, center: DVec3, radius: f32) -> Vec<IVec3> {
-        let spared =
-            |w: &World, p: IVec3, b: Block| b.is_rail() || w.get_block(p + IVec3::Y).is_some_and(Block::is_rail);
+        let spared = |w: &World, p: IVec3, b: Block| {
+            b.in_rails_tag() || w.get_block(p + IVec3::Y).is_some_and(Block::in_rails_tag)
+        };
         self.exploded_cells_with(
             center,
             radius,

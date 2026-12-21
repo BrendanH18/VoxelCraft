@@ -58,7 +58,10 @@ pub const fn with_snowy(b: Block, snowy: bool) -> Block {
 
 /// `SnowyBlock.isSnowySetting`: the block above is in `#snow`.
 pub fn snow_above(above: Block) -> bool {
-    above == Block::SNOW || ob::snow_layers(above).is_some() || above == super::scaffolding::POWDER_SNOW
+    use crate::datapack::game_tags::{BlockTag, block_or};
+    block_or(BlockTag::Snow, above, || {
+        above == Block::SNOW || ob::snow_layers(above).is_some() || above == super::scaffolding::POWDER_SNOW
+    })
 }
 
 impl super::World {

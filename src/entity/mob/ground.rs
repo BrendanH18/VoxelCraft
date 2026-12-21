@@ -342,6 +342,14 @@ impl Mob {
     /// `getRiddenInput = (0, 0, 1)`, `getRiddenSpeed`, `travelRidden`,
     /// `floatStrider`), on land, lava and in water.
     pub(crate) fn strider_ridden_tick<W: MobWorld + ?Sized>(&mut self, world: &W) {
+        use crate::datapack::game_tags::{BlockTag, block_changed};
+        // Steering bypasses the AI's sample. Refresh a pack's warmth
+        // here too, and restore the ordinary lava result on removal.
+        if block_changed(BlockTag::StriderWarmBlocks) {
+            self.update_strider_cold(world);
+        } else if let Some(n) = self.nether.as_mut() {
+            n.cold = !n.on_lava;
+        }
         let in_water = self.touching_water(world);
         let in_lava = self.touching_lava(world);
         let pushed = self.pushed_by_fluid(false);
@@ -475,12 +483,7 @@ impl Mob {
                 let atan = crate::entity::dragon::mth_atan2(d.z, d.x);
                 let target = (atan * 180.0 / f64::from(std::f32::consts::PI)) as f32 - 90.0;
                 *yrot = swim::rotlerp(*yrot, target, 90.0);
-                let cell = self.pos.floor().as_ivec3();
-                let inside = world.block(cell).is_some_and(|b| {
-                    !b.is_door()
-                        && !matches!(b.shaped(), Some(Shaped::Fence))
-                        && physics::collision_top(world, cell).is_some_and(|top| self.pos.y < cell.y as f64 + top)
-                });
+                let inside = crate::entity::path::jump_out_of_block(world, self.pos);
                 let width = (self.shape().half_width * 2.0) as f32;
                 let step = self.ground_step_height() as f32;
                 // A goal that steers without a path has no node to jump

@@ -1108,6 +1108,27 @@ impl Block {
         matches!(self.shaped(), Some(Shaped::Anvil { .. }))
     }
 
+    /// Anvil menu validity and wear. This doesn't give a block an
+    /// anvil's physical shape, gravity or menu-opening action.
+    pub fn in_anvil_tag(self) -> bool {
+        use crate::datapack::game_tags::{BlockTag, block_or};
+        block_or(BlockTag::Anvil, self, || self.is_anvil())
+    }
+
+    /// A block predicate that explicitly matches the air tag, as distinct
+    /// from empty space for placement, light, collision or fluid flow.
+    pub(crate) fn in_air_tag(self) -> bool {
+        use crate::datapack::game_tags::{BlockTag, block_or};
+        block_or(BlockTag::Air, self, || self == Self::AIR)
+    }
+
+    /// Tag-only queries (e.g. placing a cart) also accept new members
+    /// without a rail shape. Track following still needs a physical rail.
+    pub(crate) fn in_rails_tag(self) -> bool {
+        use crate::datapack::game_tags::{BlockTag, block_or};
+        block_or(BlockTag::Rails, self, || self.is_rail())
+    }
+
     pub fn is_rail(self) -> bool {
         if let Some(c) = self.alias() {
             return c.is_rail();

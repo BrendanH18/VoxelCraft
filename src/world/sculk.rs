@@ -583,12 +583,15 @@ impl World {
         self.schedule_redstone(p, if calibrated { CALIBRATED_ACTIVE_TICKS } else { SENSOR_ACTIVE_TICKS }, 0);
         self.update_neighbors_at(p);
         self.update_neighbors_at(p - IVec3::Y);
-        // `tryResonateVibration`: amethyst blocks beside it re-emit the frequency.
+        // `tryResonateVibration`: resonators beside it re-emit the frequency.
         if (1..=15).contains(&frequency) {
+            use crate::datapack::game_tags::{BlockTag, block_or};
             for d in cb::DIRS {
                 let q = p + d;
-                if let Some(amethyst) = self.get_block(q).filter(|&n| n == super::overworld_blocks::AMETHYST_BLOCK) {
-                    self.emit_game_event(center(q), GameEvent::Resonate(frequency), source, Some(amethyst));
+                if let Some(block) = self.get_block(q).filter(|&n| {
+                    block_or(BlockTag::VibrationResonators, n, || n == super::overworld_blocks::AMETHYST_BLOCK)
+                }) {
+                    self.emit_game_event(center(q), GameEvent::Resonate(frequency), source, Some(block));
                     self.sculk.sounds.push((center(q), SculkSound::Resonate(resonance_pitch(frequency))));
                 }
             }

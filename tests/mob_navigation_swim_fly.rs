@@ -254,6 +254,9 @@ fn striders_walk_lava_seas_in_generated_nether() {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         world.update(at);
+        // Let generated lava flow before asking the striders to navigate.
+        // World::update streams terrain without advancing fluid ticks.
+        world.tick_fluids(0.25);
         if world.loaded_chunks() > 0 && world.is_idle() {
             break;
         }

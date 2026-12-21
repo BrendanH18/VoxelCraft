@@ -139,7 +139,10 @@ impl State {
     }
     /// Parent applies one shears durability and emits Shear when Some is returned.
     pub fn shear(&mut self) -> Option<Stack> {
-        if self.antenna.is_some_and(|s| s.item == crate::item::Item::from(Block::POPPY)) {
+        use crate::datapack::game_tags::{ItemTag, item_or};
+        if self.antenna.is_some_and(|s| {
+            item_or(ItemTag::ShearableFromCopperGolem, s.item, || s.item == crate::item::Item::from(Block::POPPY))
+        }) {
             self.antenna.take()
         } else {
             None

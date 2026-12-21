@@ -80,7 +80,7 @@ impl Game {
                 self.world.get_block(pos) != Some(crate::world::block::Block::ENCHANTING_TABLE) || far(pos)
             }
             // An anvil can break in use, or fall away.
-            Container::Anvil(pos) => !self.world.get_block(pos).is_some_and(|b| b.is_anvil()) || far(pos),
+            Container::Anvil(pos) => !self.world.get_block(pos).is_some_and(Block::in_anvil_tag) || far(pos),
             Container::Grindstone(pos) => {
                 self.world.get_block(pos).is_none_or(|b| b.base() != Block::GRINDSTONE) || far(pos)
             }

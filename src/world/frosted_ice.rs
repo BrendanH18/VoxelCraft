@@ -191,7 +191,7 @@ impl World {
                 if dx * dx + dz * dz >= f64::from(dist * dist) {
                     continue;
                 }
-                if self.get_block(p + IVec3::Y) == Some(Block::AIR)
+                if self.get_block(p + IVec3::Y).is_some_and(Block::in_air_tag)
                     && self.get_block(p) == Some(Block::WATER)
                     && !blocked(p)
                     && self.set_block(p, frosted_ice(0))
