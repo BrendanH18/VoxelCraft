@@ -10,7 +10,7 @@
 //! old map stays in use, with the light direction it was drawn for.
 
 use super::{
-    CHUNK_SIZE, ChunkMesh, DEPTH_FORMAT, FrameParams, Globals, MeshKey, Quality, RenderStats, Renderer,
+    CHUNK_SIZE, ChunkInstance, ChunkMesh, DEPTH_FORMAT, FrameParams, Globals, MeshKey, Quality, RenderStats, Renderer,
     auxiliary::{self, Batch, Faces},
     draws::{Eye, KINDS},
     meshes::Meshes,
@@ -51,6 +51,10 @@ const MOON: f32 = 0.55;
 const MOON_PHASES: [f32; 8] = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75];
 /// What a new moon keeps of a full moon's light: starlight.
 const NEW_MOON: f32 = 0.08;
+/// The format of the tint map: rgb the light, alpha a depth.
+const TINT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// A tint map texel with no clear block: all the light, past any depth.
+const TINT_CLEAR: wgpu::Color = wgpu::Color { r: 1.0, g: 1.0, b: 1.0, a: 4.0 };
 
 /// The moon's light in `phase` (0 full, 4 new, Java's count) next to a full
 /// moon's. Moon shadows follow it, and the moon-facing light in
@@ -569,6 +573,21 @@ struct Atlas {
     far: Far,
     /// Nothing is drawn in it yet.
     blank: bool,
+    /// With coloured shadows on.
+    tint: Option<Tinted>,
+}
+
+/// Sunlight past clear blocks over the nearest map's square, texel for
+/// texel, for coloured shadows (post/tint.rs): rgb what is left of the
+/// light, alpha the depth of the clear face nearest the light less the
+/// eye's (`TINT_EYE` in tint.wgsl), as a half float is finest near zero.
+/// tint_map.wgsl draws it from the translucent terrain the
+/// map holds, and it is redrawn when the map's grid or that terrain changes.
+struct Tinted {
+    view: wgpu::TextureView,
+    cache: Cache,
+    /// Names the image, so a stage knows when to bind it again.
+    id: u64,
 }
 
 #[derive(Default)]
@@ -598,7 +617,27 @@ impl Atlas {
             near: Cache::default(),
             far: Far::new(shape.far),
             blank: true,
+            tint: None,
         }
+    }
+}
+
+impl Tinted {
+    fn new(device: &wgpu::Device, size: u32, id: u64) -> Self {
+        let view = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("sun tint"),
+                size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: TINT_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+            .create_view(&Default::default());
+        Self { view, cache: Cache::default(), id }
     }
 }
 
@@ -615,6 +654,16 @@ pub(super) struct Sun {
     batch: Batch,
     /// The view being drawn has maps to sample.
     pub shining: bool,
+    /// The terrain's layout and shader, for the tint map's pipeline, which
+    /// is made the first time coloured shadows are on.
+    terrain: (wgpu::PipelineLayout, wgpu::ShaderModule),
+    tinting: Option<wgpu::RenderPipeline>,
+    /// The translucent meshes in the nearest map, by page and section, and
+    /// their revisions.
+    clear_meshes: Vec<(u32, MeshKey, u32)>,
+    clear_revisions: Vec<(MeshKey, u64)>,
+    /// Tint maps made so far.
+    tints: u64,
 }
 
 impl Sun {
@@ -633,6 +682,11 @@ impl Sun {
             actors: None,
             batch: Batch::default(),
             shining: false,
+            terrain: (layout.clone(), shader.clone()),
+            tinting: None,
+            clear_meshes: Vec::new(),
+            clear_revisions: Vec::new(),
+            tints: 0,
         }
     }
 
@@ -640,7 +694,17 @@ impl Sun {
         for atlas in self.atlases.iter_mut().flatten() {
             atlas.near.grid = None;
             atlas.far.invalidate();
+            if let Some(tint) = &mut atlas.tint {
+                tint.cache.grid = None;
+            }
         }
+    }
+
+    /// The view's tint map and its name, while coloured shadows are on and
+    /// the sun maps shine.
+    pub fn tint_map(&self, slot: usize) -> Option<(u64, &wgpu::TextureView)> {
+        let tint = self.atlases.get(slot)?.as_ref()?.tint.as_ref()?;
+        self.shining.then_some((tint.id, &tint.view))
     }
 
     pub fn changed_cutout(&mut self, layer: u16) {
@@ -661,7 +725,9 @@ impl Sun {
 
     pub fn bytes(&self) -> u64 {
         let area = |[w, h]: [u32; 2]| u64::from(w) * u64::from(h) * 4;
-        self.atlases.iter().flatten().map(|a| area(a.shape.size())).sum::<u64>()
+        // Four half floats a texel.
+        let tint = |a: &Atlas| a.tint.as_ref().map_or(0, |_| 2 * area([a.shape.tile; 2]));
+        self.atlases.iter().flatten().map(|a| area(a.shape.size()) + tint(a)).sum::<u64>()
             + self.actors.as_ref().map_or(0, |(size, _)| area([*size; 2]))
     }
 }
@@ -739,6 +805,57 @@ pub(super) fn pipeline(
     })
 }
 
+/// The light through clear blocks, into the tint map: the colour
+/// multiplies, and the alpha keeps the depth nearest the light.
+fn tint_pipeline(
+    device: &wgpu::Device,
+    (layout, shader): &(wgpu::PipelineLayout, wgpu::ShaderModule),
+) -> wgpu::RenderPipeline {
+    let blend = wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Zero,
+            dst_factor: wgpu::BlendFactor::Src,
+            operation: wgpu::BlendOperation::Add,
+        },
+        alpha: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Min,
+        },
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("sun tint"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[Some(super::pipelines::CHUNK_INSTANCE)],
+        },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_tint_map"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: TINT_FORMAT,
+                blend: Some(blend),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// The faces of a mesh that face the light, as `ChunkMesh::mask` takes
+/// them (+X -X +Y -Y +Z -Z).
+fn lit_faces(light: Vec3) -> u8 {
+    (0..3).fold(0, |mask, i| mask | 1 << (2 * i + usize::from(light[i] < 0.0)))
+}
+
 /// The tiles to draw this frame, in order.
 #[derive(Default)]
 pub(super) struct Plan {
@@ -746,6 +863,9 @@ pub(super) struct Plan {
     blank: bool,
     parts: Vec<Part>,
     actors: bool,
+    /// The tint map to draw again: each translucent mesh's place, instance
+    /// and face groups.
+    tint: Option<Vec<(u32, u32, u8)>>,
 }
 
 #[derive(Clone, Copy)]
@@ -820,6 +940,49 @@ impl Renderer {
             plan.parts.push(Part { map: 0, tile: 0, first: true });
         }
 
+        // Coloured shadows: the translucent terrain the nearest map holds.
+        let tinted = p.effects.colored_shadows && self.effects_supported;
+        if !tinted {
+            atlas.tint = None;
+        } else {
+            if atlas.tint.is_none() {
+                self.sun.tints += 1;
+                atlas.tint = Some(Tinted::new(&self.device, size, self.sun.tints));
+            }
+            if self.sun.tinting.is_none() {
+                self.sun.tinting = Some(tint_pipeline(&self.device, &self.sun.terrain));
+            }
+            let chosen = &mut self.sun.clear_meshes;
+            chosen.clear();
+            for (place, &key) in self.meshes.keys().iter().enumerate() {
+                let mesh = &self.meshes[place as u32];
+                let quads = &mesh.offsets[super::TRANSLUCENT * 6..super::TRANSLUCENT * 6 + 7];
+                let center = (key.origin().as_dvec3() - camera.eye).as_vec3() + Vec3::splat(CHUNK_SIZE as f32 * 0.5);
+                if quads[0] != quads[6] && projection.intersects(center, Vec3::splat(HALF)) {
+                    chosen.push((mesh.alloc.page, key, place as u32));
+                }
+            }
+            chosen.sort_unstable_by_key(|&(page, key, _)| (page, key.sort_key()));
+            let revisions = &mut self.sun.clear_revisions;
+            revisions.clear();
+            revisions.extend(chosen.iter().map(|&(_, key, place)| (key, self.meshes[place].revision)));
+            if atlas.tint.as_mut().unwrap().cache.update(projection.grid, revisions) {
+                let faces = lit_faces(projection.light);
+                let list = chosen.iter().map(|&(_, key, place)| {
+                    let mesh = &self.meshes[place];
+                    let offset = (key.origin().as_dvec3() - camera.eye).as_vec3();
+                    let instance = instances.len() as u32;
+                    instances.push(ChunkInstance {
+                        offset: offset.to_array(),
+                        origin: key.origin().to_array(),
+                        tints: mesh.tints,
+                    });
+                    (place, instance, mesh.mask(faces, super::TRANSLUCENT))
+                });
+                plan.tint = Some(list.collect());
+            }
+        }
+
         let mark = (self.mesh_revision, self.meshes.keys().len());
         let sight = Sight { eye: camera.eye, light, meshes: &self.meshes, mark };
         // A screenshot shows finished maps, however long that frame takes.
@@ -859,7 +1022,8 @@ impl Renderer {
 
         let mut caster = *globals;
         caster.shadows = [0.0, 0.0, 0.0, super::view::CASTER];
-        let near = (actors || plan.parts.iter().any(|p| p.map == 0)).then_some(projection.matrix);
+        let near =
+            (actors || plan.tint.is_some() || plan.parts.iter().any(|p| p.map == 0)).then_some(projection.matrix);
         for (matrix, uniforms) in [near, farther[0], farther[1]].into_iter().zip(&self.views.casters) {
             if let Some(matrix) = matrix {
                 caster.view_proj = matrix.to_cols_array_2d();
@@ -913,6 +1077,9 @@ impl Renderer {
         } else {
             stats.shadow_hits += 1;
         }
+        if let (Some(list), Some(tint)) = (&plan.tint, &atlas.tint) {
+            stats.shadow_quads += self.draw_tint(encoder, list, &tint.view);
+        }
         if plan.actors {
             let (_, actors) = self.sun.actors.as_ref().unwrap();
             let mut pass = encoder.begin(
@@ -931,6 +1098,53 @@ impl Renderer {
             self.entities.draw_casters(&mut pass);
             self.block_models.draw_casters(&mut pass);
         }
+    }
+
+    /// The translucent terrain into the tint map, from the light and without
+    /// depth, faces toward the light only (tint_map.wgsl).
+    fn draw_tint(
+        &self,
+        encoder: &mut super::submission::Recording,
+        list: &[(u32, u32, u8)],
+        view: &wgpu::TextureView,
+    ) -> u64 {
+        let mut pass = encoder.begin(
+            super::submission::Phase::Tint,
+            wgpu::RenderPassDescriptor {
+                label: Some("sun tint"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(TINT_CLEAR), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            },
+        );
+        let Some(pipeline) = self.sun.tinting.as_ref().filter(|_| !list.is_empty()) else { return 0 };
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &self.views.casters[0].group, &[]);
+        pass.set_bind_group(1, &self.blocks_bg, &[]);
+        pass.set_index_buffer(self.quad_indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.set_vertex_buffer(0, self.instances.slice(..));
+        let (mut page, mut total) = (None, 0);
+        for &(place, instance, mask) in list {
+            let mesh = &self.meshes[place];
+            let offsets = &mesh.offsets[super::TRANSLUCENT * 6..super::TRANSLUCENT * 6 + 7];
+            super::face_runs(offsets, mask, |first, quads| {
+                if page != Some(mesh.alloc.page) {
+                    pass.page(self.arena.bind_group(mesh.alloc.page));
+                    page = Some(mesh.alloc.page);
+                }
+                let base = (mesh.alloc.offset + first) * 4;
+                pass.draw_indexed(0..quads * 6, base as i32, instance..instance + 1);
+                total += u64::from(quads);
+            });
+        }
+        total
     }
 
     /// Solid blocks and leaves. Grass and flowers are smaller than a texel
@@ -1280,6 +1494,21 @@ mod tests {
         assert_eq!(strength(true, true, -1.0, 0.0, 0.0, moon_light(0)), MOON);
         assert!((strength(true, true, -1.0, 0.0, 0.0, moon_light(4)) - MOON * NEW_MOON).abs() < 1e-6);
         assert_eq!(strength(true, true, 1.0, 0.0, 0.0, moon_light(4)), 1.0);
+    }
+
+    /// The tint map's depths, less the eye's, and the faces it draws.
+    #[test]
+    fn the_tint_map_agrees_with_its_shaders_and_draws_the_lit_faces() {
+        let depth = TOWARD / (TOWARD + BEHIND);
+        let eye = format!("const TINT_EYE: f32 = {depth};");
+        assert!(include_str!("shaders/tint.wgsl").contains(&eye), "tint.wgsl: {eye}");
+        let eye = format!("const TINT_MAP_EYE: f32 = {depth};");
+        assert!(include_str!("shaders/tint_map.wgsl").contains(&eye), "tint_map.wgsl: {eye}");
+        assert!(TINT_CLEAR.a as f32 > 1.0 - depth, "the clear depth lies past every face");
+        // +X -X +Y -Y +Z -Z.
+        assert_eq!(lit_faces(NOON), 0b01_0101);
+        assert_eq!(lit_faces(Vec3::new(0.3, -0.9, -0.3)), 0b10_1001);
+        assert_eq!(lit_faces(Vec3::new(-0.6, 0.8, 0.0)), 0b01_0110);
     }
 
     #[test]

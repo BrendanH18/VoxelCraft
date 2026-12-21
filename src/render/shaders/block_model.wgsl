@@ -123,6 +123,8 @@ fn glint(uv: vec2<f32>) -> vec3<f32> {
 struct Shaded {
     color: vec3<f32>,
     alpha: f32,
+    // The sun share of the colour (`sun_share` in sun.wgsl), 0 for hands.
+    sun: f32,
 }
 
 fn model_texel(in: VsOut) -> vec4<f32> {
@@ -162,6 +164,7 @@ fn shade_fragment(in: VsOut) -> Shaded {
     if g.detail.w > 0.5 && g.shadows.w != PASS_PORTRAIT {
         c *= block_hue(select(in.rel, vec3<f32>(0.0), in.hand != 0u), normal, in.light.x, in.light.z);
     }
+    let sunny = select(c, vec3<f32>(0.0), in.hand != 0u);
     if g.switches.x > 0.5 && g.shadows.w != PASS_PORTRAIT {
         c += tex.rgb * in.tint * dynamic_light(select(in.rel, vec3<f32>(0.0), in.hand != 0u), normal);
     }
@@ -174,6 +177,7 @@ fn shade_fragment(in: VsOut) -> Shaded {
     var out: Shaded;
     out.color = object_fog(c, in.dist, in.rel);
     out.alpha = tex.a;
+    out.sun = sun_share(sunny, c);
     return out;
 }
 
@@ -183,7 +187,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if s.alpha < 0.5 {
         discard;
     }
-    return vec4<f32>(s.color, material_alpha(0.0, 1.0));
+    return vec4<f32>(s.color, material_alpha(0.0, 1.0, s.sun));
 }
 
 // v1.0 gap track 6b: translucent items (stained glass), blended.
