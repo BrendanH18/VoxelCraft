@@ -810,7 +810,7 @@ fn screens_fit_every_window() {
     host.offer = Some("Update to 0.12".into());
     let world = worlds::summary(&host.saves, "future").unwrap();
     type Make<'a> = &'a dyn Fn(&Host) -> Box<dyn gui::Dyn<Host>>;
-    let make: [(&str, Make); 8] = [
+    let make: [(&str, Make); 9] = [
         ("title", &|_| Box::new(Home)),
         ("select", &|h| Box::new(SelectWorld::new(h))),
         ("edit", &|_| Box::new(EditWorld::new(&world, Default::default()))),
@@ -820,6 +820,7 @@ fn screens_fit_every_window() {
         // v1.0 Track 1: with and without something to restore from.
         ("recover", &|h| Box::new(super::recover::RecoverWorld::new(h, "future", Default::default()))),
         ("recover-missing", &|h| Box::new(super::recover::RecoverWorld::new(h, "absent", Default::default()))),
+        ("pack-error", &|_| Box::new(pack_error_prompt(Some("future".into()), &"bad file ".repeat(8192)))),
     ];
     for (name, make) in make {
         for size in SIZES {
@@ -857,6 +858,21 @@ fn screens_fit_every_window() {
             }
         }
     }
+}
+
+#[test]
+fn pack_recovery_opens_only_the_chosen_world_and_only_on_confirmation() {
+    let mut host = Host::new("pack-recovery");
+    let mut stack = over_title(pack_error_prompt(Some("garden".into()), "Unknown ingredient"));
+    assert!(click(&mut stack, &mut host, 1).is_none());
+    assert_eq!(stack.depth(), 1);
+    stack.open(pack_error_prompt(Some("garden".into()), "Unknown ingredient"));
+    assert!(stack.nav(&mut host, Nav::Back, SIZE).is_none());
+    assert_eq!(stack.depth(), 1);
+    stack.open(pack_error_prompt(Some("garden".into()), "Unknown ingredient"));
+    assert!(matches!(click(&mut stack, &mut host, 0), Some(Action::SafeMode(d)) if d == "garden"));
+    stack.open(pack_error_prompt(None, "Sample"));
+    assert!(click(&mut stack, &mut host, 0).is_none());
 }
 
 /// v1.0 R17 (UX-05a): Quit Game with an `options.txt` that can't be
