@@ -11,6 +11,7 @@ use glam::IVec3;
 
 use super::World;
 use super::block::Block;
+use crate::datapack::recipes::brewing::Hint;
 use crate::inventory::{Stack, stack_from_str, stack_to_string};
 use crate::item::Item;
 use crate::potion::Potion;
@@ -34,6 +35,7 @@ pub struct BrewingStand {
     /// The ingredient the brew in progress started with; swapping it
     /// stops the brew.
     brewing: Option<Item>,
+    hint: Hint,
     /// Fraction of a tick carried between [`BrewingStand::tick`] calls.
     carry: f32,
 }
@@ -41,6 +43,10 @@ pub struct BrewingStand {
 /// What `ingredient` turns `potion` into: Java's brewing mixes for the
 /// ingredients that exist so far.
 pub fn brew(potion: Potion, ingredient: Item) -> Option<Potion> {
+    brew_item(Item::potion(potion), ingredient)?.as_potion()
+}
+
+fn builtin_mix(potion: Potion, ingredient: Item) -> Option<Potion> {
     let to = |id: &str| Potion::from_id(id);
     let glowstone = Item::GLOWSTONE_DUST;
     match (potion.info().id, ingredient) {
@@ -98,12 +104,25 @@ pub fn brew(potion: Potion, ingredient: Item) -> Option<Potion> {
 /// Whether `item` is used by any brewing mix (the ingredient slot takes
 /// only these).
 pub fn is_ingredient(item: Item) -> bool {
-    item == Item::DRAGON_BREATH || item == Item::GUNPOWDER || Potion::all().any(|p| brew(p, item).is_some())
+    if let Some(active) = crate::datapack::active::active()
+        && let Some(index) = &active.recipes.brewing
+    {
+        return index.reagent(item);
+    }
+    builtin_ingredient(item)
+}
+
+pub(crate) fn builtin_ingredient(item: Item) -> bool {
+    item == Item::DRAGON_BREATH || item == Item::GUNPOWDER || Potion::all().any(|p| builtin_mix(p, item).is_some())
 }
 
 /// What `ingredient` turns the bottle `item` into: gunpowder makes a potion
 /// splash, and the other mixes keep a splash potion splash.
 pub fn brew_item(item: Item, ingredient: Item) -> Option<Item> {
+    brew_stack(Stack::new(item, 1), ingredient).map(|out| out.item)
+}
+
+fn builtin_item(item: Item, ingredient: Item) -> Option<Item> {
     if ingredient == Item::DRAGON_BREATH {
         return item.as_splash_potion().map(|_| Item::LINGERING_POTION);
     }
@@ -111,19 +130,32 @@ pub fn brew_item(item: Item, ingredient: Item) -> Option<Item> {
         return item.as_potion().map(Item::splash_potion);
     }
     if let Some(p) = item.as_splash_potion() {
-        return brew(p, ingredient).map(Item::splash_potion);
+        return builtin_mix(p, ingredient).map(Item::splash_potion);
     }
-    item.as_potion().and_then(|p| brew(p, ingredient)).map(Item::potion)
+    item.as_potion().and_then(|p| builtin_mix(p, ingredient)).map(Item::potion)
 }
 
 /// Brewing preserves the potion component when the container has one.
 pub fn brew_stack(stack: Stack, ingredient: Item) -> Option<Stack> {
+    mix(stack, Stack::new(ingredient, 1), &mut Hint::default())
+}
+
+fn mix(stack: Stack, reagent: Stack, hint: &mut Hint) -> Option<Stack> {
+    if let Some(active) = crate::datapack::active::active()
+        && let Some(index) = &active.recipes.brewing
+    {
+        return index.mix(&active.recipes.recipes, stack, reagent, hint);
+    }
+    builtin_stack(stack, reagent.item)
+}
+
+pub(crate) fn builtin_stack(stack: Stack, ingredient: Item) -> Option<Stack> {
     let output = if ingredient == Item::DRAGON_BREATH {
         stack.item.as_splash_potion().map(Stack::lingering_potion)
     } else if let Some(p) = stack.lingering_contents() {
-        brew(p, ingredient).map(Stack::lingering_potion)
+        builtin_mix(p, ingredient).map(Stack::lingering_potion)
     } else {
-        brew_item(stack.item, ingredient).map(|i| Stack::new(i, 1))
+        builtin_item(stack.item, ingredient).map(|i| Stack::new(i, 1))
     };
     output.map(|out| Stack { item: out.item, entity_data: out.entity_data, count: 1, ..stack })
 }
@@ -132,13 +164,17 @@ pub fn brew_stack(stack: Stack, ingredient: Item) -> Option<Stack> {
 /// Java's `BREWING_INPUTS` recipe property set plus
 /// `#brewing_potion_inputs` (`PotionIngredient.isPotionInput`).
 pub fn fits_bottle_slot(item: Item) -> bool {
-    if let Some(v) = crate::datapack::game_tags::item(crate::datapack::game_tags::ItemTag::BrewingPotionInputs, item) {
-        return v;
-    }
-    if item == Item::LINGERING_POTION {
+    if crate::datapack::game_tags::item(crate::datapack::game_tags::ItemTag::BrewingPotionInputs, item)
+        .unwrap_or(item == Item::GLASS_BOTTLE)
+    {
         return true;
     }
-    item.as_potion().is_some() || item.as_splash_potion().is_some() || item == Item::GLASS_BOTTLE
+    if let Some(active) = crate::datapack::active::active()
+        && let Some(index) = &active.recipes.brewing
+    {
+        return index.input(item);
+    }
+    item.as_potion().is_some() || item.as_splash_potion().is_some() || item == Item::LINGERING_POTION
 }
 
 /// Whether `item` fuels brewing (has Java's `brewing_fuel` component).
@@ -148,9 +184,9 @@ pub fn is_fuel(item: Item) -> bool {
 
 impl BrewingStand {
     /// Whether the ingredient would change at least one bottle.
-    fn can_brew(&self) -> bool {
+    fn can_brew(&mut self) -> bool {
         let Some(ingredient) = self.ingredient else { return false };
-        self.bottles.iter().flatten().any(|b| brew_stack(*b, ingredient.item).is_some())
+        self.bottles.iter().flatten().any(|b| mix(*b, ingredient, &mut self.hint).is_some())
     }
 
     /// `getPotionBits`: bit `i` set while bottle slot `i` holds something.
@@ -221,7 +257,7 @@ impl BrewingStand {
     fn finish(&mut self) {
         let Some(ingredient) = self.ingredient else { return };
         for bottle in self.bottles.iter_mut().flatten() {
-            if let Some(out) = brew_stack(*bottle, ingredient.item) {
+            if let Some(out) = mix(*bottle, ingredient, &mut self.hint) {
                 *bottle = out;
             }
         }
@@ -268,6 +304,7 @@ impl BrewingStand {
             brew_ticks: (brew_left.parse::<f32>().ok().filter(|v| v.is_finite())?.clamp(0.0, BREW_TIME) * 20.0).round()
                 as u16,
             brewing: (brewing != 0).then_some(Item(brewing)).filter(|i| i.is_valid()),
+            hint: Hint::default(),
             carry: 0.0,
         })
     }

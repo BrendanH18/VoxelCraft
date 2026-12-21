@@ -107,6 +107,29 @@ fn roll(name: &str) -> Vec<Stack> {
 }
 
 #[test]
+fn signed_loot_weights_load_and_only_positive_entries_roll_without_luck() {
+    let _held = lock();
+    let world = world_dir("datapacks", "weights");
+    let mut manager = common::install(&world);
+    pack(
+        &world,
+        "weights",
+        &[(
+            "data/demo/loot_table/weights.json",
+            r#"{"pools":[
+        {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond","weight":0,"quality":1}]},
+        {"rolls":1,"entries":[{"type":"minecraft:empty","weight":-1},{"type":"minecraft:empty","weight":0}]},
+        {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond","weight":-2},
+          {"type":"minecraft:item","name":"minecraft:stick"},{"type":"minecraft:empty","weight":0}]}
+    ]}"#,
+        )],
+    );
+    manager.reload_with(&["vanilla", "file/weights"]).unwrap();
+    assert_eq!(roll("demo:weights"), [Stack::new(Item::STICK, 1)]);
+    let _ = std::fs::remove_dir_all(world);
+}
+
+#[test]
 fn pack_loot_tables_and_tags() {
     let _held = lock();
     let world = world_dir("datapacks", "loot");
@@ -629,7 +652,9 @@ fn malformed_reloadable_registries_fail_without_any_install() {
         ("context_int_provider", r#"{"type":"unknown"}"#),
         ("context_float_provider", "{"),
         ("recipe", r#"{"type":"crafting_shapeless","ingredients":[],"result":"gold_ingot"}"#),
+        ("recipe", r#"{"type":"crafting_special_unknown"}"#),
         ("advancement", r#"{"criteria":{}}"#),
+        ("advancement", r#"{"criteria":{"x":{"trigger":"unknown"}}}"#),
         ("advancement", r#"{"criteria":{"a":{"trigger":"tick"}},"requirements":[["b"]]}"#),
         ("dialog", r#"{"type":"unknown"}"#),
         ("dispense_behavior", "{}"),

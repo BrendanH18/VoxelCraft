@@ -722,25 +722,34 @@ fn roll_table(
             .into_iter()
             .flatten()
             .filter(|e| e.get("condition").is_none_or(|c| biome.is_some_and(|b| condition_holds(c, b, rng))))
+            // The structure reader rolls without a player (luck = 0).
+            // Only positive weights participate, including in the test
+            // for a single possible entry that needs no random draw.
+            .filter_map(|e| {
+                let weight = e["weight"].as_i64().unwrap_or(1);
+                let weight = i32::try_from(weight).ok()?;
+                (weight > 0).then_some((e, weight as u32))
+            })
             .collect();
         if entries.is_empty() {
             continue;
         }
-        let weight: u32 = entries.iter().map(|e| e["weight"].as_u64().unwrap_or(1) as u32).sum();
+        let Some(weight) = entries.iter().try_fold(0u32, |n, (_, w)| n.checked_add(*w)) else {
+            log::warn!("Loot pool weight exceeds the random source's range");
+            continue;
+        };
         for _ in 0..uniform(&pool["rolls"], rng) {
             let mut roll = if entries.len() == 1 { 0 } else { rng.bounded(weight) };
-            let entry = entries
-                .iter()
-                .find(|e| {
-                    let w = e["weight"].as_u64().unwrap_or(1) as u32;
-                    if roll < w {
-                        true
-                    } else {
-                        roll -= w;
-                        false
-                    }
-                })
-                .unwrap();
+            let Some(entry) = entries.iter().find_map(|&(e, w)| {
+                if roll < w {
+                    Some(e)
+                } else {
+                    roll -= w;
+                    None
+                }
+            }) else {
+                continue;
+            };
             if entry["type"].as_str() == Some("minecraft:loot_table") {
                 if depth < 4 {
                     match &entry["value"] {

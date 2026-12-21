@@ -135,7 +135,10 @@ impl Pool {
             for e in &self.entries {
                 e.expand(ctx, &mut valid);
             }
-            let total: i32 = valid.iter().map(|v| v.1).sum();
+            let Some(total) = valid.iter().try_fold(0i32, |n, v| n.checked_add(v.1)) else {
+                log::warn!("Loot pool weight exceeds the random source's range");
+                continue;
+            };
             if total == 0 || valid.is_empty() {
                 continue;
             }

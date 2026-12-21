@@ -22,8 +22,17 @@ use super::files::{DataPacks, resolve_tags};
 use super::recipes::Overlay;
 
 /// The tag folders the game reads (`tags/<kind>`; v1.8 Track 2: biome tags).
-pub const TAG_KINDS: [&str; 8] =
-    ["item", "block", "entity_type", "damage_type", "worldgen/biome", "fluid", "block_sound_set", "mob_effect"];
+pub const TAG_KINDS: [&str; 9] = [
+    "item",
+    "block",
+    "entity_type",
+    "damage_type",
+    "worldgen/biome",
+    "fluid",
+    "block_sound_set",
+    "mob_effect",
+    "potion",
+];
 
 /// One install's data.
 pub struct Active {
@@ -112,7 +121,11 @@ pub fn lan_payload() -> (Value, Value) {
             .collect()
     };
     let tags = active().map_or(Value::Object(Default::default()), |a| serde_json::json!(a.tags["item"]));
-    (serde_json::json!({"files": files("recipe"), "tags": tags}), serde_json::json!({"files": files("advancement")}))
+    let potions = active().map_or(Value::Object(Default::default()), |a| serde_json::json!(a.tags["potion"]));
+    (
+        serde_json::json!({"files": files("recipe"), "tags": tags, "potion_tags": potions}),
+        serde_json::json!({"files": files("advancement")}),
+    )
 }
 
 /// v1.8 Track 2: what a LAN guest needs of the installed packs' tags (LAN
@@ -143,6 +156,7 @@ pub fn lan_tags_payload() -> Value {
 pub struct Remote {
     pub recipes: Vec<(String, Vec<u8>, bool)>,
     pub item_tags: BTreeMap<String, Vec<String>>,
+    pub potion_tags: BTreeMap<String, Vec<String>>,
     pub advancements: Vec<(String, Vec<u8>, bool)>,
     /// The host's behaviour tags that differ from the built-in data.
     pub tags: BTreeMap<String, BTreeMap<String, Vec<String>>>,
@@ -167,6 +181,7 @@ impl Remote {
     pub fn set_recipes(&mut self, v: &Value) {
         self.recipes = Self::files(v);
         self.item_tags = serde_json::from_value(v["tags"].clone()).unwrap_or_default();
+        self.potion_tags = serde_json::from_value(v["potion_tags"].clone()).unwrap_or_default();
     }
 
     /// Takes the advancement half of [`lan_payload`].
@@ -192,7 +207,7 @@ impl Remote {
     /// host runs functions and loot).
     pub fn install(&self) {
         let mut active = Active::build(Arc::new(DataPacks::vanilla()));
-        active.recipes = Overlay::build(&self.recipes, &self.item_tags);
+        active.recipes = Overlay::build_in(&self.recipes, &self.item_tags, &self.potion_tags, None);
         for (kind, by_tag) in &self.tags {
             if let Some(resolved) = active.tags.get_mut(kind.as_str()) {
                 for (tag, ids) in by_tag {
@@ -230,6 +245,7 @@ fn exists(kind: &str, id: &str) -> bool {
     match kind {
         "item" => crate::java_registry::registry_names()["items"].get(bare).is_some(),
         "block" => crate::java_registry::registry_names()["blocks"].get(bare).is_some(),
+        "potion" => crate::potion::Potion::from_id(bare).is_some(),
         _ => true,
     }
 }
@@ -269,8 +285,9 @@ pub(super) fn check_overlays(packs: &DataPacks, problems: &mut Vec<String>) {
     let recipes = packs.files("recipe");
     if !recipes.is_empty() {
         let items = resolve_kind(packs, "item");
+        let potions = resolve_kind(packs, "potion");
         for (id, bytes) in recipes {
-            if let Err(e) = super::recipes::parse_in(&id, &bytes, &items, Some(packs)) {
+            if let Err(e) = super::recipes::parse_in(&id, &bytes, &items, &potions, Some(packs)) {
                 problems.push(format!("recipe {id}: {e}"));
             }
         }
@@ -285,7 +302,15 @@ pub(super) fn check_overlays(packs: &DataPacks, problems: &mut Vec<String>) {
             {
                 problems.push(format!("advancement {id}: Only visible roots require and allow a background"));
             }
-            Ok(_) => {}
+            Ok(v) => {
+                for criterion in v["criteria"].as_object().into_iter().flat_map(|cs| cs.values()) {
+                    if let Some(trigger) = criterion["trigger"].as_str()
+                        && !known_trigger(super::bare(trigger))
+                    {
+                        problems.push(format!("advancement {id}: Unknown criterion trigger {trigger}"));
+                    }
+                }
+            }
         }
     }
     for (id, bytes) in packs.files("loot_table") {
@@ -297,6 +322,13 @@ pub(super) fn check_overlays(packs: &DataPacks, problems: &mut Vec<String>) {
             problems.push(format!("loot_table {id}: {e}"));
         }
     }
+}
+
+/// The 26.4 trigger registry also has six criteria outside the events
+/// consumed by the built-in advancement tree. A data pack may use them.
+fn known_trigger(id: &str) -> bool {
+    matches!(id, "any_block_use" | "default_block_use" | "impossible" | "tick" | "used_ender_eye" | "voluntary_exile")
+        || crate::session::events::Trigger::ALL.iter().any(|trigger| trigger.id() == id)
 }
 
 /// The game's table name for a loot table id: `minecraft:chests/x` is
@@ -323,9 +355,9 @@ pub fn check_loot_table(v: &Value) -> Result<(), String> {
         for entry in entries {
             let kind = entry.get("type").and_then(Value::as_str).ok_or("No key type in MapLike")?;
             if let Some(w) = entry.get("weight") {
-                w.as_u64()
-                    .filter(|w| (1..=i32::MAX as u64).contains(w))
-                    .ok_or_else(|| format!("Invalid weight {w}"))?;
+                // UniformContainerBase reads a signed int. An entry can
+                // become eligible only with sufficient luck and quality.
+                w.as_i64().and_then(|w| i32::try_from(w).ok()).ok_or_else(|| format!("Invalid weight {w}"))?;
             }
             let kind = super::bare(kind);
             if !["item", "tag", "loot_table", "empty", "dynamic", "alternatives", "group", "sequence", "slots"]
@@ -343,7 +375,7 @@ pub fn check_loot_table(v: &Value) -> Result<(), String> {
 impl Active {
     fn build(packs: Arc<DataPacks>) -> Self {
         let tags = resolve_kinds(&packs);
-        let mut recipes = Overlay::build_in(&packs.layered("recipe"), &tags["item"], Some(&packs));
+        let mut recipes = Overlay::build_in(&packs.layered("recipe"), &tags["item"], &tags["potion"], Some(&packs));
         let mut loot = BTreeMap::new();
         for (id, bytes, above) in packs.layered("loot_table") {
             let key = loot_key(&id);
