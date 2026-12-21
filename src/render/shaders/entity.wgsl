@@ -382,6 +382,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if g.detail.w > 0.5 && g.shadows.w != PASS_PORTRAIT {
         c *= mix(actor_hue(in.rel, normal, in.light.x, in.torch), vec3<f32>(1.0), in.light.w);
     }
+    if g.switches.x > 0.5 && g.shadows.w != PASS_PORTRAIT {
+        c += base * dynamic_light(in.rel, normal) * (1.0 - in.light.w);
+    }
     if g.stages.y > 0.5 {
         let block = in.material == 2u || in.material == 8u || in.material == 10u;
         c += emission(select(NO_LAYER, in.layer, block), base, in.torch) + own_light(base) * in.light.w;
@@ -393,7 +396,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
     // Material 4 (slime shell) is drawn blended; everything else is opaque
     // (shadows, material 5, returned above).
-    var alpha = select(1.0, 0.62, in.material == 4u);
+    var alpha = select(material_alpha(0.0, 1.0), 0.62, in.material == 4u);
     if in.material == 8u {
         alpha = in.color.a;
     }

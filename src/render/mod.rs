@@ -809,15 +809,42 @@ const CHUNK_WGSL: &str = view_shader!(
     "scene",
     "hue",
     "glow",
-    "surface"
+    "surface",
+    "lights",
+    "materials"
 );
 const OVERLAY_WGSL: &str = view_shader!("overlay", "icons");
-const PARTICLES_WGSL: &str = view_shader!("particles", "sky_common", "icons", "color", "lightmap", "fog");
-const ENTITY_WGSL: &str =
-    view_shader!("entity", "sky_common", "passes", "sun", "icons", "color", "lightmap", "fog", "hue", "glow");
-const MODEL_WGSL: &str =
-    view_shader!("block_model", "sky_common", "passes", "sun", "icons", "color", "lightmap", "fog", "hue", "glow");
-const SKY_WGSL: &str = view_shader!("sky", "sky_common", "color");
+const PARTICLES_WGSL: &str =
+    view_shader!("particles", "sky_common", "icons", "color", "lightmap", "fog", "lights", "materials");
+const ENTITY_WGSL: &str = view_shader!(
+    "entity",
+    "sky_common",
+    "passes",
+    "sun",
+    "icons",
+    "color",
+    "lightmap",
+    "fog",
+    "hue",
+    "glow",
+    "lights",
+    "materials"
+);
+const MODEL_WGSL: &str = view_shader!(
+    "block_model",
+    "sky_common",
+    "passes",
+    "sun",
+    "icons",
+    "color",
+    "lightmap",
+    "fog",
+    "hue",
+    "glow",
+    "lights",
+    "materials"
+);
+const SKY_WGSL: &str = view_shader!("sky", "sky_common", "color", "materials");
 const CLOUDS_WGSL: &str = view_shader!("clouds", "sky_common", "color");
 const WEATHER_WGSL: &str = view_shader!("weather", "sky_common", "color", "lightmap", "fog");
 const BORDER_WGSL: &str = view_shader!("border");
@@ -859,6 +886,7 @@ fn lit_shader(source: &'static str, pages: Option<u32>, inputs: Inputs) -> wgpu:
     without(inputs.shadows, include_str!("shaders/sun.wgsl"), include_str!("shaders/sun_off.wgsl"));
     without(inputs.effects, include_str!("shaders/scene.wgsl"), include_str!("shaders/scene_off.wgsl"));
     without(inputs.effects, include_str!("shaders/hue.wgsl"), include_str!("shaders/hue_off.wgsl"));
+    without(inputs.effects, include_str!("shaders/lights.wgsl"), include_str!("shaders/lights_off.wgsl"));
     wgpu::ShaderSource::Wgsl(source)
 }
 
@@ -2611,7 +2639,10 @@ mod tests {
             assert!(source.contains("let t = clamp((angle - start) / (end - start), 0.0, 1.0);"));
             assert!(source.contains("color = srgb_mix(color, g.fog_color.rgb, t * t * (3.0 - 2.0 * t));"));
         }
-        assert!(SKY_WGSL.contains("return vec4<f32>(sky_background(normalize(far.xyz / far.w)), 1.0);"));
+        assert!(
+            SKY_WGSL
+                .contains("return vec4<f32>(sky_background(normalize(far.xyz / far.w)), material_alpha(0.0, 1.0));")
+        );
         // Java's smoothstep(start, end, angle) with start above end, as the
         // shader writes it out.
         let alpha = |[start, end]: [f32; 2], angle: f32| {

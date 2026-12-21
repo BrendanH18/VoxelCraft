@@ -162,6 +162,9 @@ fn shade_fragment(in: VsOut) -> Shaded {
     if g.detail.w > 0.5 && g.shadows.w != PASS_PORTRAIT {
         c *= block_hue(select(in.rel, vec3<f32>(0.0), in.hand != 0u), normal, in.light.x, in.light.z);
     }
+    if g.switches.x > 0.5 && g.shadows.w != PASS_PORTRAIT {
+        c += tex.rgb * in.tint * dynamic_light(select(in.rel, vec3<f32>(0.0), in.hand != 0u), normal);
+    }
     if g.stages.y > 0.5 {
         c += emission(in.layer & ~GLINT_FLAG, tex.rgb * in.tint, in.light.z);
     }
@@ -180,7 +183,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if s.alpha < 0.5 {
         discard;
     }
-    return vec4<f32>(s.color, 1.0);
+    return vec4<f32>(s.color, material_alpha(0.0, 1.0));
 }
 
 // v1.0 gap track 6b: translucent items (stained glass), blended.

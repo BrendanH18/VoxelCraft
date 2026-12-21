@@ -79,6 +79,10 @@ fn particle(in: Output) -> vec4<f32> {
     if (in.light.w % 4.) > 1.5 { light = vec2<f32>(15.); }
     let lit = from_srgb(sample_lightmap(light.y, light.x));
     var base = texel.rgb * pow(in.color.rgb, vec3<f32>(2.2)) * lit;
+    // Full-bright particles take no more light.
+    if g.switches.x > 0.5 && (in.light.w % 4.) < 1.5 {
+        base += texel.rgb * pow(in.color.rgb, vec3<f32>(2.2)) * dynamic_light(in.rel, vec3<f32>(0.0));
+    }
     if in.rain > 0.5 && g.stages.w > 0.0 {
         // Detailed Sky's rain takes the sky's colour (weather.wgsl), so its
         // splashes do too. The sprite only shades them, darker than a streak
@@ -94,7 +98,7 @@ fn particle(in: Output) -> vec4<f32> {
 @fragment fn fs_main(in: Output) -> @location(0) vec4<f32> {
     let texel = particle(in);
     if texel.a < 0.1 { discard; }
-    return vec4<f32>(texel.rgb, 1.);
+    return vec4<f32>(texel.rgb, material_alpha(0.0, 1.0));
 }
 
 @fragment fn fs_soft(in: Output) -> @location(0) vec4<f32> {
