@@ -340,6 +340,8 @@ struct Game {
     /// Shared Overworld spawn changed by `/setworldspawn`.
     world_spawn: glam::IVec3,
     weather: weather::Weather,
+    /// Surface Detail's wet ground and settled snow, eased toward the weather.
+    weathering: crate::render::look::Weathering,
     weather_verts: Vec<crate::render::weather::WeatherVertex>,
     started: Instant,
     /// `--animation-time`: the animation clock stays here instead of running.

@@ -26,7 +26,7 @@
 // mirror of 0, a roughness of 1 and no sun.
 
 const MATERIAL_NONE: u32 = 0u;
-// Dry terrain, by Surface Detail's family (surface.wgsl): polished stone,
+// Dry terrain, by Surface Detail's family (surface_common.wgsl): polished stone,
 // glazed and ceramic blocks, metal, gems and obsidian, ice.
 const MATERIAL_POLISHED: u32 = 1u;
 const MATERIAL_CERAMIC: u32 = 2u;
@@ -42,7 +42,7 @@ const MATERIAL_GENERIC: u32 = 13u;
 
 // Per class: reflectance facing the viewer, what it gains toward a grazing
 // view (times (1 - cos)^5), roughness, and how much of the reflection takes
-// the surface's colour. The dry classes follow `family_gloss` in surface.wgsl
+// the surface's colour. The dry classes follow `family_gloss` in surface_common.wgsl
 // (gloss.z, then (1 - gloss.z) * min(1, 2 * gloss.y) / 2, then gloss.w), the
 // sky's reflection there, which screen reflections replace: a test reads both
 // tables. Roughness is screen reflections' own.
@@ -60,7 +60,7 @@ const MATERIAL_CLASSES = array<vec4<f32>, 16>(
     vec4<f32>(0.08, 0.46, 0.25, 0.0), // generic
     vec4<f32>(0.25, 0.37, 0.2, 0.0),
     vec4<f32>(0.6, 0.2, 0.25, 1.0));
-// A wet class's FAMILY_BODY.z (surface.wgsl) times how open the ground is.
+// A wet class's FAMILY_BODY.z (surface_common.wgsl) times how open the ground is.
 const MATERIAL_WETNESS = vec4<f32>(0.18, 0.4, 0.65, 0.87);
 
 fn material_class_of(family: u32) -> u32 {

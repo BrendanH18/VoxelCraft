@@ -136,7 +136,7 @@ mod tests {
     use super::*;
 
     const MATERIALS: &str = include_str!("../shaders/materials.wgsl");
-    const SURFACE: &str = include_str!("../shaders/surface.wgsl");
+    const SURFACE: &str = include_str!("../shaders/surface_common.wgsl");
     const SHADER: &str = include_str!("../shaders/reflections.wgsl");
     const CHUNK: &str = include_str!("../shaders/chunk.wgsl");
 
@@ -152,7 +152,7 @@ mod tests {
         v.try_into().unwrap()
     }
 
-    /// `family_gloss`'s return for a family in surface.wgsl.
+    /// `family_gloss`'s return for a family in surface_common.wgsl.
     fn gloss(family: &str) -> [f32; 4] {
         let case = SURFACE.split(&format!("case {family}: {{ return vec4<f32>(")).nth(1).unwrap();
         let v: Vec<f32> = case.split(')').next().unwrap().split(',').map(|n| n.trim().parse().unwrap()).collect();

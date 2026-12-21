@@ -155,15 +155,32 @@ fn shade_fragment(in: VsOut) -> Shaded {
     // face shade and the sun-facing tint.
     let sky_level = in.light.x * 15.0;
     let block_level = in.light.z * 15.0;
+    let sun = sunlight(select(in.rel, vec3<f32>(0.0), in.hand != 0u),
+                       select(normal, g.sun.xyz, in.hand != 0u), in.light.x, in.light.z);
     let lit = from_srgb(sample_lightmap(block_level, sky_level)) * in.light.y * sun_tint(block_level, sky_level, normal)
-        * sunlight(select(in.rel, vec3<f32>(0.0), in.hand != 0u),
-                   select(normal, g.sun.xyz, in.hand != 0u), in.light.x, in.light.z);
+        * sun;
     var c = tex.rgb * in.tint * select(lit, vec3<f32>(in.light.y), g.shadows.w == PASS_PORTRAIT);
+    var hue = vec3<f32>(1.0);
     if g.detail.w > 0.5 && g.shadows.w != PASS_PORTRAIT {
-        c *= block_hue(select(in.rel, vec3<f32>(0.0), in.hand != 0u), normal, in.light.x, in.light.z);
+        hue = block_hue(select(in.rel, vec3<f32>(0.0), in.hand != 0u), normal, in.light.x, in.light.z);
+        c *= hue;
     }
     if g.switches.x > 0.5 && g.shadows.w != PASS_PORTRAIT {
         c += tex.rgb * in.tint * dynamic_light(select(in.rel, vec3<f32>(0.0), in.hand != 0u), normal);
+    }
+    if g.detail.y > 0.5 && g.shadows.w != PASS_PORTRAIT && in.hand == 0u {
+        // Surface Detail: rain and highlights by the block's family (a
+        // sign's wood, an item's none).
+        let layer = in.layer & ~GLINT_FLAG;
+        var family = MATTE;
+        if layer >= BIG_BASE {
+            family = WOODEN;
+        } else if layer < 8192u {
+            family = surface_kind(layer) & 15u;
+        }
+        // `sun` and `hue` were found at the model itself, as `hand` is 0.
+        c = actor_surface(c, tex.rgb * in.tint, normal, in.rel, in.light.xz, sun.r, family_gloss(family),
+                          FAMILY_BODY[family].y, hue);
     }
     if g.stages.y > 0.5 {
         c += emission(in.layer & ~GLINT_FLAG, tex.rgb * in.tint, in.light.z);

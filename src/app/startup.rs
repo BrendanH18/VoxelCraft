@@ -436,6 +436,7 @@ impl Game {
                 existing.as_ref().and_then(|l| l.props.get("weather")).map(String::as_str),
                 args,
             ),
+            weathering: Default::default(),
             weather_verts: Vec::new(),
             started: now,
             animation_time: args.animation_time,

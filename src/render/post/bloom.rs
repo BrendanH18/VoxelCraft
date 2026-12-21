@@ -172,6 +172,45 @@ mod tests {
         assert!(dark.is_empty() && stray.is_empty(), "without a glow: {dark:?}; shared with a dark block: {stray:?}");
     }
 
+    /// The lamps round 2 checked by name glow too, the dimmer ones
+    /// included: furnaces, campfires, candles and the redstone torch from
+    /// their layers, and lit redstone ore, which draws the unlit ore's
+    /// layers, from `redstone_ore`, which Surface Detail asks.
+    #[test]
+    fn the_named_lamps_glow() {
+        use crate::world::block::{Block, STATE_CAPACITY, tex};
+        let lamps = lamps();
+        let shader = include_str!("../shaders/glow.wgsl");
+        let ores = format!("return layer == {}u || layer == {}u;", tex::REDSTONE_ORE, tex::DEEPSLATE_REDSTONE_ORE);
+        assert!(shader.contains(&ores), "redstone_ore names other layers than {ores}");
+        let named = [
+            "lit furnace",
+            "smoker",
+            "blast furnace",
+            "campfire",
+            "soul campfire",
+            "redstone torch",
+            "candle",
+            "redstone ore",
+            "deepslate redstone ore",
+        ];
+        for name in named {
+            let lit: Vec<Block> = (1..STATE_CAPACITY)
+                .map(|id| Block(id as u16))
+                .filter(|b| b.name() == name && b.emission() > 0)
+                .collect();
+            assert!(!lit.is_empty(), "no lit {name}");
+            for block in lit {
+                let tex = block.info().tex;
+                let glows = tex.iter().any(|t| lamps.contains(t))
+                    || (name.ends_with("candle") && lamps.contains(&4108))
+                    || (name.ends_with("redstone ore")
+                        && tex.iter().all(|t| [tex::REDSTONE_ORE, tex::DEEPSLATE_REDSTONE_ORE].contains(t)));
+                assert!(glows, "{name} ({}) has no glow", block.0);
+            }
+        }
+    }
+
     /// Every filter's weights add up to 1, so a glow keeps its strength.
     #[test]
     fn the_filters_keep_the_light() {

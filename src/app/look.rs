@@ -152,9 +152,13 @@ fn lights(_game: &Game, _params: &FrameParams, _player: &PlayerSession) -> look:
     Default::default()
 }
 
-/// T7: surfaces.
-fn surfaces(_game: &Game, _params: &FrameParams, _player: &PlayerSession) -> look::Surfaces {
-    Default::default()
+/// T7: surfaces: how wet and snowy the weather has made open ground, and
+/// where it rains and snows round the eye.
+fn surfaces(game: &Game, params: &FrameParams, _player: &PlayerSession) -> look::Surfaces {
+    if !params.dimension.has_sky() {
+        return Default::default();
+    }
+    look::Surfaces::new(&game.weathering, params.camera, |x, z| game.world.snow_line_at(x, z))
 }
 
 /// T8: contact and coloured shadows.
