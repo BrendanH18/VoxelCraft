@@ -14,12 +14,11 @@
 use std::sync::{Arc, LazyLock};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use glam::{DVec3, IVec3, Vec3};
+use glam::{DVec3, IVec3};
 use rustc_hash::FxHashMap;
 use voxelcraft::atmosphere::linear;
 
 use super::{FrameParams, Globals, Renderer, submission::Uploads};
-use crate::item::Item;
 use crate::world::World;
 use crate::world::block::{Block, STATE_CAPACITY};
 use crate::world::chunk::{CHUNK_SIZE_I, ChunkData, index};
@@ -108,7 +107,7 @@ fn rgb(hex: u32) -> [f32; 3] {
 }
 
 /// The colour of a block's light, linear, its brightest channel 1.
-fn color(block: Block) -> [f32; 3] {
+pub(super) fn color(block: Block) -> [f32; 3] {
     use crate::color::DyeColor;
     use crate::world::{colour_blocks::candle, trial};
     let block = block.canonical();
@@ -647,68 +646,15 @@ impl Hue {
     }
 }
 
-/// A lit item in the player's hand, for [`FrameParams`]. Its light is drawn
-/// and never reaches the world.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct HeldLight {
-    pub at: DVec3,
-    /// 1 to 15, as the block would give off.
-    level: u8,
-    color: [f32; 3],
-}
-
-impl HeldLight {
-    /// The brighter of the main and off hand's items, for a player whose eye
-    /// is at `eye`.
-    pub fn carried(eye: DVec3, yaw: f32, left_handed: bool, hands: [Option<Item>; 2]) -> Option<Self> {
-        let [main, off] = hands.map(|item| item.map_or((0, [1.0; 3]), item_light));
-        let in_off = off.0 > main.0;
-        let (level, color) = if in_off { off } else { main };
-        if level == 0 {
-            return None;
-        }
-        let side = if in_off == left_handed { 1.0 } else { -1.0 };
-        let (sin, cos) = yaw.sin_cos();
-        let ahead = Vec3::new(cos, 0.0, sin);
-        let offset = ahead * 0.35 + ahead.cross(Vec3::Y) * 0.35 * side - Vec3::Y * 0.35;
-        Some(Self { at: eye + offset.as_dvec3(), level, color })
-    }
-
-    /// Level and colour in one number a float holds exactly: 4, 7, 7 and 6
-    /// bits from the lowest. `hue.wgsl` takes them apart.
-    fn code(self) -> f32 {
-        let [r, g, b] = self.color;
-        let part = |v: f32, top: f32| (v.clamp(0.0, 1.0) * top).round() as u32;
-        (u32::from(self.level) | part(r, 127.0) << 4 | part(g, 127.0) << 11 | part(b, 63.0) << 18) as f32
-    }
-}
-
-/// The light an item gives in the hand: its block's, or that of what it is
-/// made of.
-fn item_light(item: Item) -> (u8, [f32; 3]) {
-    let like = |block: Block, level| (level, color(block));
-    match item {
-        Item::LAVA_BUCKET => like(Block::LAVA, 15),
-        Item::GLOW_BERRIES => like(Block::GLOWSTONE, 8),
-        Item::GLOWSTONE_DUST => like(Block::GLOWSTONE, 8),
-        Item::BLAZE_ROD => like(Block::LAVA, 8),
-        _ => match item.places() {
-            Some(block) if block.emission() > 0 => like(block, block.emission()),
-            _ => (0, [1.0; 3]),
-        },
-    }
-}
-
-/// `globals.hue` without a held light: where the eye is in the wrapped
-/// volume. Occlusion finds the block grid by it too, so every view has it.
+/// `globals.hue`: where the eye is in the wrapped volume. Occlusion finds
+/// the block grid by it too, so every view has it.
 pub(super) fn eye(camera: DVec3) -> [f32; 4] {
     let [x, y, z] = camera.to_array().map(|v| v.rem_euclid(f64::from(SPAN)) as f32);
     [x, y, z, 0.0]
 }
 
 impl Renderer {
-    /// Binds the view's volume and fills in a held light: `globals.hue.w`
-    /// and `grade.yzw`, the way to it.
+    /// Binds the view's volume, which Coloured Light reads.
     pub(super) fn prepare_hue(&mut self, slot: usize, p: &FrameParams, globals: &mut Globals, world: Option<&World>) {
         let on = globals.detail[3] > 0.5;
         // A capture shows the finished volume, however fast it was reached.
@@ -720,13 +666,6 @@ impl Renderer {
             self.hue.retain_views(slot);
         }
         self.views.set_hue(&self.device, volume.as_ref());
-        if !on {
-            return;
-        }
-        globals.hue[3] = p.held_light.map_or(0.0, HeldLight::code);
-        if let Some(held) = p.held_light {
-            globals.grade[1..].copy_from_slice(&(held.at - p.camera).as_vec3().to_array());
-        }
     }
 }
 
@@ -1042,30 +981,5 @@ mod tests {
         // A job sent before the move has nothing left to say.
         field.waiting = 1;
         assert!(field.accept(vec![(IVec3::ZERO, Some(Box::new(BLANK)))]).is_empty());
-    }
-
-    #[test]
-    fn a_held_lamp_travels_as_one_exact_float() {
-        let eye = DVec3::new(100.0, 64.0, -20.0);
-        let lit = |hands| HeldLight::carried(eye, 0.0, false, hands);
-        let torch = Item::from_name("torch");
-        let soul = Item::from_name("soul lantern");
-        assert!(torch.is_some() && soul.is_some());
-        assert_eq!(lit([None, Item::from_name("stone")]), None);
-        assert_eq!(lit([torch, soul]).unwrap().level, 14);
-        // Facing +X, the right hand is on +Z.
-        assert!(lit([torch, None]).unwrap().at.z > eye.z && lit([None, torch]).unwrap().at.z < eye.z);
-        assert_eq!(HeldLight::carried(eye, 0.0, true, [None, torch]), lit([torch, None]));
-        assert_eq!(lit([Some(Item::LAVA_BUCKET), None]).unwrap().level, 15);
-        for held in [lit([torch, None]), lit([soul, None]), lit([Some(Item::LAVA_BUCKET), None])] {
-            let held = held.unwrap();
-            let code = held.code();
-            let bits = code as u32;
-            assert_eq!(bits as f32, code);
-            assert_eq!(bits & 15, u32::from(held.level));
-            for (c, (shift, top)) in held.color.into_iter().zip([(4, 127), (11, 127), (18, 63)]) {
-                assert!((((bits >> shift) & top) as f32 / top as f32 - c).abs() < 0.01);
-            }
-        }
     }
 }

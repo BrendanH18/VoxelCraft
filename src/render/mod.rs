@@ -60,9 +60,8 @@ mod gpu_timer;
 pub mod hand;
 pub mod horizon;
 mod hue;
-pub use hue::HeldLight;
 mod item_sprites;
-mod lights;
+pub(crate) mod lights;
 pub mod look;
 mod meshes;
 mod outline;
@@ -347,8 +346,6 @@ pub struct FrameParams {
     pub render_scale: f32,
     /// Round 2's per-track inputs, which the app fills in `app/look.rs`.
     pub look: look::Look,
-    /// A lit item in this view's player's hand.
-    pub held_light: Option<HeldLight>,
     pub medium: voxelcraft::atmosphere::Medium,
     pub entity_shadows: bool,
     /// Seconds since start (animations).
@@ -656,6 +653,8 @@ pub struct Renderer {
     post: Option<post::Post>,
     /// The colour of block light round each view.
     hue: hue::Hue,
+    /// Round 2's dynamic lights, faded per view.
+    lights: lights::Lights,
     // Each split-screen view keeps its own terrain order and GPU copy.
     blends: Vec<blend::Order>,
     ui_pipeline: wgpu::RenderPipeline,
@@ -1259,6 +1258,7 @@ impl Renderer {
             world,
             post: None,
             hue: Default::default(),
+            lights: Default::default(),
             blends: Default::default(),
             ui_pipeline,
             ui_format,
@@ -2185,6 +2185,7 @@ impl Renderer {
             post::inputs(p, &mut globals);
         }
         self.prepare_hue(frame.views, p, &mut globals, world);
+        self.prepare_lights(frame.views, p, &mut globals);
         let lines = self.selection_lines(p);
         // v1.5 Track 6 (DEF-04): this view's player's skin on the arms.
         if let Some(hand) = &p.hand {

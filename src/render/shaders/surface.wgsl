@@ -307,7 +307,7 @@ fn surface_detail(in: VsOut, albedo: vec3<f32>, uv: vec2<f32>, layer: u32, dx: v
     let sky = in.light.x;
     let shadow = sunlight(in.rel, n, sky, in.light.y);
     var light = base_lighting(in) * shadow;
-    if g.switches.x > 0.5 { light += dynamic_light(in.rel, n); }
+    if g.switches.x > 0.5 { light += dynamic_light(in.rel, n, sky, in.light.y); }
 
     // The light that moves: the sun or the moon, where it reaches.
     let moon = g.sun.y < 0.0;

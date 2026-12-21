@@ -691,7 +691,7 @@ fn shaded(in: VsOut, texel: vec4<f32>, uv: vec2<f32>, layer: u32, dx: vec2<f32>,
 
 fn lighting(in: VsOut) -> vec3<f32> {
     let light = base_lighting(in) * sunlight(in.rel, in.normal, in.light.x, in.light.y);
-    if g.switches.x > 0.5 { return light + dynamic_light(in.rel, in.normal); }
+    if g.switches.x > 0.5 { return light + dynamic_light(in.rel, in.normal, in.light.x, in.light.y); }
     return light;
 }
 

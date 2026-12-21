@@ -383,7 +383,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         c *= mix(actor_hue(in.rel, normal, in.light.x, in.torch), vec3<f32>(1.0), in.light.w);
     }
     if g.switches.x > 0.5 && g.shadows.w != PASS_PORTRAIT {
-        c += base * dynamic_light(in.rel, normal) * (1.0 - in.light.w);
+        c += base * dynamic_light(in.rel, normal, in.light.x, in.torch) * (1.0 - in.light.w);
     }
     if g.stages.y > 0.5 {
         let block = in.material == 2u || in.material == 8u || in.material == 10u;

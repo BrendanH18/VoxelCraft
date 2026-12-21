@@ -896,7 +896,6 @@ impl Title {
             render_scale: f32::from(self.shell.settings.render_scale) / 100.0,
             // The title world needs none of round 2's inputs.
             look: Default::default(),
-            held_light: None,
             entity_shadows: self.shell.settings.entity_shadows,
             sun_dir: sky.sun_dir,
             time: t * 8.0,

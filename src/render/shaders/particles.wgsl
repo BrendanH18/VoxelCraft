@@ -81,7 +81,7 @@ fn particle(in: Output) -> vec4<f32> {
     var base = texel.rgb * pow(in.color.rgb, vec3<f32>(2.2)) * lit;
     // Full-bright particles take no more light.
     if g.switches.x > 0.5 && (in.light.w % 4.) < 1.5 {
-        base += texel.rgb * pow(in.color.rgb, vec3<f32>(2.2)) * dynamic_light(in.rel, vec3<f32>(0.0));
+        base += texel.rgb * pow(in.color.rgb, vec3<f32>(2.2)) * dynamic_light(in.rel, vec3<f32>(0.0), in.light.x, in.light.y);
     }
     if in.rain > 0.5 && g.stages.w > 0.0 {
         // Detailed Sky's rain takes the sky's colour (weather.wgsl), so its

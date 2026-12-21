@@ -1,7 +1,7 @@
 // The colour of nearby block light. Levels stay the world's own: this only
 // turns the lightmap's warm white toward the colour of the block that gives
-// the light, and adds the soft light of a lamp in the player's hand. Bound
-// in the world, mirror and scene groups.
+// the light. A lamp in the hand is a dynamic light (lights.wgsl). Bound in
+// the world, mirror and scene groups.
 //
 // One texel a block, wrapped every HUE_SPAN blocks, with a border of one
 // texel for the filter (hue.rs). rgb: the hue, its brightest channel 1, or
@@ -67,18 +67,7 @@ fn actor_hue(rel: vec3<f32>, normal: vec3<f32>, sky: f32, block: f32) -> vec3<f3
 }
 
 fn hue_of(rel: vec3<f32>, normal: vec3<f32>, sky: f32, block: f32, actor: bool) -> vec3<f32> {
-    // The held lamp: hue.w packs its level and colour, grade.yzw is the way
-    // to it. It falls a little faster than a placed one.
-    let code = u32(g.hue.w);
-    var held = 0.0;
-    var facing = 1.0;
-    if code != 0u {
-        let way = g.grade.yzw - rel;
-        let dist = length(way);
-        held = clamp((f32(code & 15u) * 0.95 - 1.1 * dist) / 15.0, 0.0, 1.0);
-        facing = 0.7 + 0.3 * dot(normal, way) / (dist + 0.75);
-    }
-    if max(block, held) < 0.002 { return vec3<f32>(1.0); }
+    if block < 0.002 { return vec3<f32>(1.0); }
 
     // The light with and without the lamps, so daylight, ambient light and
     // Night Vision keep their own colour and take the lamp's share.
@@ -87,12 +76,6 @@ fn hue_of(rel: vec3<f32>, normal: vec3<f32>, sky: f32, block: f32, actor: bool) 
     let now = from_srgb(lightmap(rest + hue_lamp(block)));
     let lamp = hue_luma(now - without);
     let hue = hue_near(rel, normal, block, actor);
-    var lit = mix(now, without + hue.rgb * lamp, hue.a);
-    if held > 0.0 {
-        let tint = vec3<f32>(f32((code >> 4u) & 127u) / 127.0, f32((code >> 11u) & 127u) / 127.0,
-                             f32((code >> 18u) & 63u) / 63.0);
-        let carried = hue_luma(from_srgb(lightmap(rest + hue_lamp(held))) - without) * facing;
-        lit += tint * (max(carried - lamp, 0.0) / hue_luma(tint));
-    }
+    let lit = mix(now, without + hue.rgb * lamp, hue.a);
     return lit / max(now, vec3<f32>(1e-4));
 }

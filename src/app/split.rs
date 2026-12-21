@@ -719,12 +719,6 @@ impl Game {
                 effects: self.settings.effects,
                 render_scale: f32::from(self.settings.render_scale) / 100.0,
                 look: Default::default(),
-                held_light: (a.vitals.visible() && a.mode != voxelcraft::rules::GameMode::Spectator)
-                    .then(|| {
-                        let hands = [a.inventory.get(a.selected), a.inventory.offhand].map(|s| s.map(|s| s.item));
-                        crate::render::HeldLight::carried(eye, a.player.yaw, false, hands)
-                    })
-                    .flatten(),
                 entity_shadows: self.settings.entity_shadows,
                 time: scene.time,
                 highlight,
