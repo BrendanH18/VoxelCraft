@@ -1678,6 +1678,10 @@ impl Game {
         if !present {
             return;
         }
+        if peer.sign_edit.take().is_some() {
+            self.world.cancel_sign_edit(bot.id);
+        }
+        peer.lectern = Default::default();
         let container = match (container, session.player.vehicle) {
             (Container::Inventory, Some(id)) if self.mobs.entities.vehicle_slots(id).is_some_and(|s| !s.is_empty()) => {
                 Container::Minecart(id)
@@ -1702,10 +1706,13 @@ impl Game {
 
     /// Closes a LAN player's screen, returning its grid and work slots.
     fn peer_close(&mut self, peer: &mut Peer) {
-        if peer.open
-            && let Some(bot) = peer.profile.as_ref().and_then(|n| self.agents.players.get_mut(n))
-        {
-            bot.agent.close_menu(&mut self.mobs.entities);
+        if let Some(bot) = peer.profile.as_ref().and_then(|n| self.agents.players.get_mut(n)) {
+            if peer.open {
+                bot.agent.close_menu(&mut self.mobs.entities);
+            }
+            if peer.sign_edit.is_some() {
+                self.world.cancel_sign_edit(bot.id);
+            }
         }
         peer.forget_menu();
     }
@@ -1838,6 +1845,18 @@ impl Game {
             c if c.starts_with("book ") || c.starts_with("lectern ") => {
                 let parsed = Command::parse(c)?;
                 let name = peer.profile.as_deref().unwrap();
+                if let Command::Lectern(pos, _) = &parsed {
+                    if !peer.lectern.reading(*pos, &self.world)
+                        || !self.agents.players[name].agent.session.mode.can_interact()
+                    {
+                        return Err("That lectern isn't open".into());
+                    }
+                    if self.spawn_protection_for(name).is_some_and(|(spawn, radius)| {
+                        super::server_lists::under_spawn_protection(*pos, spawn, radius, true, true, false)
+                    }) {
+                        return Err(format!("{}, {}, {} is under spawn protection", pos.x, pos.y, pos.z));
+                    }
+                }
                 let bot = self.agents.players.get_mut(name).unwrap();
                 if let Command::Book { offhand, .. } = &parsed
                     && !peer.can_edit_book(&bot.agent, *offhand)
@@ -2281,6 +2300,7 @@ impl Game {
                         // `openTextEdit`: only this editor's serial and
                         // four literal lines come back in SignUpdate.
                         Request::Open(Used::EditSign { cell, front }) => {
+                            peer.lectern = Default::default();
                             peer.sign_serial = peer.sign_serial.wrapping_add(1);
                             peer.sign_edit = Some(SignRequest { cell, front, sent: false });
                         }

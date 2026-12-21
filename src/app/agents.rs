@@ -693,13 +693,18 @@ impl Game {
                             }
                             // Review S6: the rules as they are now, not as of the
                             // profile's last tick (a restored profile has had none).
-                            bot.agent.execute_with_rules(
+                            let result = bot.agent.execute_with_rules(
                                 command,
                                 &self.gamerules,
                                 &mut self.world,
                                 &mut self.mobs.entities,
                                 &others,
-                            )?;
+                            );
+                            // The local CLI has no sign editor. A place can
+                            // open one even when it returns a usage error.
+                            // A later explicit sign command claims its own.
+                            self.world.cancel_sign_edit(bot.id);
+                            result?;
                         }
                     }
                     if (bot.agent.remaining > 0 || bot.respawning) && !observation {

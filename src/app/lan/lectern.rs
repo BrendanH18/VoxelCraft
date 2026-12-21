@@ -21,6 +21,13 @@ impl Sender {
         self.sent = None;
     }
 
+    /// A button belongs to the book this guest was shown. The page may
+    /// have changed under them, but a replacement book needs a new open.
+    pub(super) fn reading(&self, pos: IVec3, world: &World) -> bool {
+        self.sent.is_some()
+            && self.reading.is_some_and(|(p, book)| p == pos && world.lectern_at(p).is_some_and(|l| l.book == book))
+    }
+
     pub(super) fn next(&mut self, world: &World, reader: &PlayerSession) -> Option<Packet> {
         let (pos, book) = self.reading?;
         let Some(l) = world
@@ -56,6 +63,65 @@ mod tests {
     use voxelcraft::world::block::Block;
     use voxelcraft::world::chunk::ChunkData;
     use voxelcraft::world::terrain::Generator;
+
+    #[test]
+    fn only_the_guest_reading_this_book_can_press_its_buttons() {
+        use crate::app::server::tests::{join_player, open_test_server};
+        use voxelcraft::world::workstations::LECTERN_BASE;
+
+        let (mut game, dir) = open_test_server("lectern-buttons");
+        let _alex = join_player(&mut game, "Alex");
+        let mut peer = game.lan.peers.pop().unwrap();
+        let pos = IVec3::new(7, 146, 4);
+        let other = pos + IVec3::X;
+        game.world = World::new_remote(game.world.generator.clone(), 2);
+        game.world.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+        game.world_spawn = pos;
+        game.agents.players.get_mut("Alex").unwrap().agent.session.player.pos = pos.as_dvec3();
+        let book = |name: &str| {
+            Stack::new(books::WRITTEN_BOOK, 1).with_payload(Payload::WrittenBook(WrittenBook {
+                pages: vec![name.into(), "Two".into()],
+                resolved: true,
+                ..Default::default()
+            }))
+        };
+        for p in [pos, other] {
+            game.world.set_block(p, Block(LECTERN_BASE));
+            assert!(game.world.place_lectern_book(p, book("One")));
+        }
+        let turn = "lectern 7 146 4 page 1";
+        let take = "lectern 7 146 4 take";
+        assert!(game.remote_command(&mut peer, take).is_err());
+        peer.lectern.open(pos, &game.world);
+        assert!(game.remote_command(&mut peer, turn).is_err());
+        let show = |sender: &mut Sender, g: &crate::app::Game| {
+            sender.open(pos, &g.world);
+            assert!(sender.next(&g.world, &g.agents.players["Alex"].agent.session).is_some());
+        };
+        show(&mut peer.lectern, &game);
+        assert!(game.remote_command(&mut peer, "lectern 8 146 4 take").is_err());
+        game.remote_command(&mut peer, "lectern_close").unwrap();
+        assert!(game.remote_command(&mut peer, take).is_err());
+        show(&mut peer.lectern, &game);
+        game.world.take_lectern_book(pos);
+        assert!(game.world.place_lectern_book(pos, book("Replacement")));
+        assert!(game.remote_command(&mut peer, take).is_err());
+        show(&mut peer.lectern, &game);
+        game.run_console_command("op Steve");
+        for cmd in [take, turn] {
+            assert!(game.remote_command(&mut peer, cmd).unwrap_err().contains("spawn protection"));
+        }
+        assert_eq!(game.world.lectern_at(pos).unwrap().page, 0);
+        game.run_console_command("op Alex");
+        game.remote_command(&mut peer, turn).unwrap();
+        assert_eq!(game.world.lectern_at(pos).unwrap().page, 1);
+        game.remote_command(&mut peer, take).unwrap();
+        assert!(game.world.lectern_at(pos).is_none());
+        assert!(game.world.lectern_at(other).is_some());
+        assert!(game.remote_command(&mut peer, take).is_err());
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn only_the_current_page_crosses_the_wire_and_only_on_changes() {

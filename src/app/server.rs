@@ -1561,6 +1561,20 @@ pub(super) mod tests {
         assert_eq!(game.player_level("Agent"), PermissionLevel::All);
         assert!(game.agents.players["Agent"].agent.session.tags.has("used"));
         assert!(!game.session.tags.has("used"));
+        game.set_allow_commands(true);
+        game.execute_line("/setblock 10 141 10 air");
+        game.execute_line("/setblock 10 141 10 oak_sign");
+        game.set_allow_commands(false);
+        let reply = cli_request(&mut game, "place");
+        assert_eq!(reply["ok"], false, "{reply}");
+        let id = game.agents.players["Agent"].id;
+        for front in [false, true] {
+            assert!(!game.world.editing_sign(id, SIGN_CELL, front));
+        }
+        let reply = cli_request(&mut game, r#"sign 10 141 10 front ["home"]"#);
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(game.world.sign_at(SIGN_CELL).unwrap().1.front.lines[0], "home");
+        assert!(!game.world.editing_sign(id, SIGN_CELL, true));
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }

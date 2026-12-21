@@ -16,6 +16,10 @@ fn offer(cost: Stack, output: Stack, max_uses: u8) -> Offer {
 /// A farmer beside the player with two offers: 2 emeralds for 6 bread and
 /// 20 wheat for an emerald.
 fn setup() -> (PlayerSession, World, Entities, u64) {
+    setup_for(PlayerId::HOST)
+}
+
+fn setup_for(customer: PlayerId) -> (PlayerSession, World, Entities, u64) {
     let mut world = World::new_remote(Arc::new(Generator::new(17)), 2);
     world.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
     let mut entities = Entities::new(17);
@@ -29,7 +33,7 @@ fn setup() -> (PlayerSession, World, Entities, u64) {
     v.offers[0] = Some(offer(Stack::new(Item::EMERALD, 2), Stack::new(Item::BREAD, 6), 16));
     v.offers[1] = Some(offer(Stack::new(Item::WHEAT, 20), Stack::new(Item::EMERALD, 1), 16));
     let id = v.id;
-    let mut session = PlayerSession::new(PlayerId::HOST, DVec3::new(0.5, 64.0, 0.5));
+    let mut session = PlayerSession::new(customer, DVec3::new(0.5, 64.0, 0.5));
     assert!(session.begin_trade(&mut entities, id));
     (session, world, entities, id)
 }
@@ -102,8 +106,7 @@ fn selecting_an_offer_returns_the_payments_and_fills_them_from_the_inventory() {
 
 #[test]
 fn selecting_needs_room_for_both_old_payments_and_a_still_valid_screen() {
-    let (mut session, mut world, mut entities, id) = setup();
-    session.id = PlayerId(21);
+    let (mut session, mut world, mut entities, id) = setup_for(PlayerId(21));
     session.work_choice = Some(1);
     session.work = [Some(Stack::new(Item::WHEAT, 20)), Some(Stack::new(Item::BOOK, 1)), None];
     session.inventory.slots.fill(Some(Stack::new(Item::EMERALD, 64)));
@@ -130,7 +133,15 @@ fn selecting_needs_room_for_both_old_payments_and_a_still_valid_screen() {
         assert_eq!(villager(s.entities, id).offers[0].unwrap().uses, 0);
         assert!(s.entities.orbs.is_empty());
 
-        s.entities.mobs[0].villager.as_mut().unwrap().set_customer(Some(s.session.id));
+        // A cancelled trade (e.g. a raid) is no longer a valid menu
+        // even if another customer hasn't taken the merchant yet.
+        s.entities.mobs[0].villager.as_mut().unwrap().set_customer(None);
+        s.click_slot(SlotRef::TradeResult, false);
+        s.quick_move(SlotRef::TradeResult);
+        assert_eq!(s.session.inventory, before.0);
+        assert_eq!(s.session.work, before.1);
+        assert_eq!(villager(s.entities, id).offers[0].unwrap().uses, 0);
+        assert!(s.session.begin_trade(s.entities, id));
         s.click_slot(SlotRef::TradeResult, true);
         assert_eq!(s.session.inventory.cursor, Some(Stack::new(Item::BREAD, 6)));
         assert_eq!(s.session.work[0], Some(Stack::new(Item::EMERALD, 62)));
