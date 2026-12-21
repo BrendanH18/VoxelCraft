@@ -686,7 +686,7 @@ fn shaded(in: VsOut, texel: vec4<f32>, uv: vec2<f32>, layer: u32, dx: vec2<f32>,
     if g.stages.y > 0.5 {
         color += emission(layer, albedo, in.light.y);
     }
-    return vec4<f32>(apply_fog(color, in.dist, in.rel), material_alpha(0.0, 1.0));
+    return vec4<f32>(apply_fog(color, in.dist, in.rel), material_alpha(0.0, 1.0, 0.0));
 }
 
 fn lighting(in: VsOut) -> vec3<f32> {

@@ -98,7 +98,7 @@ fn particle(in: Output) -> vec4<f32> {
 @fragment fn fs_main(in: Output) -> @location(0) vec4<f32> {
     let texel = particle(in);
     if texel.a < 0.1 { discard; }
-    return vec4<f32>(texel.rgb, material_alpha(0.0, 1.0));
+    return vec4<f32>(texel.rgb, material_alpha(0.0, 1.0, 0.0));
 }
 
 @fragment fn fs_soft(in: Output) -> @location(0) vec4<f32> {
