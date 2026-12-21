@@ -250,16 +250,41 @@ fn wanted(block: Block, pickup: bool) -> bool {
         }
     })
 }
-fn can_place(slots: &[Option<Stack>], cargo: Stack) -> bool {
-    slots.iter().all(Option::is_none) || slots.iter().flatten().any(|s| s.item == cargo.item)
+/// Recheck eligibility on arrival and at the end of the interaction.
+/// A matching stack in the first half can short-circuit both checks.
+fn can_transfer(world: &mut World, p: IVec3, cargo: Option<Stack>) -> bool {
+    let empty = world.chest_is_empty(p);
+    let Some(hand) = cargo else { return !empty };
+    let (first, second) = world.chest_halves(p);
+    empty
+        || [Some(first), second]
+            .into_iter()
+            .flatten()
+            .any(|q| world.read_chest(q).is_some_and(|c| c.slots.iter().flatten().any(|s| s.item == hand.item)))
+}
+
+fn transfer_at(world: &mut World, p: IVec3, cargo: &mut Option<Stack>) -> bool {
+    if !can_transfer(world, p, *cargo) {
+        return false;
+    }
+    // Eligibility applies to the whole chest. Visit slots in order and
+    // stop as soon as the golem has taken or put down its stack.
+    let placing = cargo.is_some();
+    let (first, second) = world.chest_halves(p);
+    for q in [Some(first), second].into_iter().flatten() {
+        if let Some(c) = world.chest_mut(q)
+            && transfer(&mut c.slots, cargo)
+            && (!placing || cargo.is_none())
+        {
+            return true;
+        }
+    }
+    false
 }
 /// Slot-order insertion (including empty slots before later matching stacks).
 /// Eligibility uses item type; merges use every component. Returns exact remainder.
 fn transfer(slots: &mut [Option<Stack>], cargo: &mut Option<Stack>) -> bool {
     if let Some(mut hand) = *cargo {
-        if !can_place(slots, hand) {
-            return false;
-        }
         for slot in slots {
             match slot {
                 None => {
@@ -588,9 +613,7 @@ impl Entities {
                         });
                     }
                     if s.interaction_ticks >= 60 {
-                        let success =
-                            world.with_chest_slots(t.pos, |slots| transfer(slots, &mut s.cargo)).unwrap_or(false);
-                        if success && (s.pose <= 2 || s.cargo.is_none()) {
+                        if transfer_at(world, t.pos, &mut s.cargo) {
                             s.clear_memories();
                         }
                         s.interrupt();
@@ -608,14 +631,7 @@ impl Entities {
                 s.queued = false;
                 let range = if m.nav.path.as_ref().is_some_and(|p| p.is_done()) { 1. } else { 0.5 };
                 if within(world, m, t.pos, m.pos, range) && visible(world, m, m.pos, t.pos) {
-                    let matches = if let Some(cargo) = s.cargo {
-                        let empty = (0..world.container_slots(t.pos)).all(|n| world.chest_slot(t.pos, n).is_none());
-                        empty
-                            || (0..world.container_slots(t.pos))
-                                .any(|n| world.chest_slot(t.pos, n).is_some_and(|a| a.item == cargo.item))
-                    } else {
-                        (0..world.container_slots(t.pos)).any(|n| world.chest_slot(t.pos, n).is_some())
-                    };
+                    let matches = can_transfer(world, t.pos, s.cargo);
                     s.pose = match (s.cargo.is_none(), matches) {
                         (true, true) => 1,
                         (true, false) => 2,

@@ -357,7 +357,7 @@ struct Harness {
     rules: GameRules,
     stations: Vec<Station>,
     open: Option<usize>,
-    /// Item entities the harness picked up off the ground before a blast.
+    /// Items rescued before a blast and potions consumed on launch.
     bin: Vec<Stack>,
     expected: BTreeMap<String, i64>,
     rng: Rng,
@@ -520,8 +520,10 @@ impl Harness {
     // -- building --------------------------------------------------------
 
     fn put(&mut self, p: IVec3, b: Block) {
-        if self.world.get_block(p) == Some(Block::AIR) {
-            self.world.set_block(p, b);
+        if self.world.get_block(p) == Some(Block::AIR) && self.world.set_block(p, b) {
+            // A rebuilt comparator may be beside a surviving inventory.
+            // Give it the same first reading as a player's placement.
+            self.world.redstone_placed_by(p);
         }
     }
 
@@ -691,7 +693,16 @@ impl Harness {
                 *self.expected.entry(key(&Stack::new(Item::BLAZE_POWDER, 1))).or_default() -= 1;
             }
         }
+        let shots = self.entities.potions.len();
         self.world.tick_automation_entities(&mut self.entities);
+        // A dispenser turns a lingering potion into a projectile. Account
+        // for the actual shot exactly once, even if it hits this tick.
+        // Losing the stack without a shot or firing twice still fails.
+        for shot in &self.entities.potions[shots..] {
+            if shot.lingering {
+                self.bin.push(Stack::lingering_potion(shot.potion));
+            }
+        }
         self.entities.sync_chunk_entities(&mut self.world);
         let _ = self.entities.update(TICK_SECONDS, &self.world, &ctx(self.center));
         for (cell, stack) in std::mem::take(&mut self.world.drops) {
@@ -957,7 +968,7 @@ impl Harness {
     fn slot(&mut self) -> StorageSlot {
         let prefer_full = self.rng.chance(75);
         let slots: Vec<StorageSlot> = match self.screen() {
-            Some(s) => {
+            Some(mut s) => {
                 let full: Vec<StorageSlot> = s.slots().into_iter().filter(|&x| s.get(x).is_some()).collect();
                 if s.session.inventory.cursor.is_none() && !full.is_empty() && prefer_full { full } else { s.slots() }
             }
@@ -1337,7 +1348,8 @@ fn fuzz(seeds: std::ops::Range<u64>, steps: usize, random_reloads: bool) {
 #[test]
 fn pool_never_transforms() {
     // Nothing in the pool smelts, and no bottle brews with any ingredient,
-    // so the only items used up are blaze powder loaded as brewing fuel.
+    // so brewing only uses up blaze powder loaded as fuel. The ledger
+    // separately accounts for dispensers shooting lingering potions.
     let mut rng = Rng(1);
     let stacks: Vec<Stack> = (0..400).map(|_| pool(&mut rng)).collect();
     for s in &stacks {

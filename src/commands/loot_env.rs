@@ -253,7 +253,7 @@ impl Env for LevelEnv<'_, '_> {
     }
 
     fn entity_slot(&self, e: &EntityView, i: i32) -> Option<Option<crate::inventory::Stack>> {
-        self.server.slot_get(super::items::Owner::Entity(self.target(e)?), i)
+        self.server.entity_slot(self.target(e)?, i)
     }
 
     fn block_slot(&self, p: IVec3, i: i32) -> Option<Option<crate::inventory::Stack>> {

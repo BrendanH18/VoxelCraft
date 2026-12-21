@@ -45,6 +45,7 @@ pub mod flags {
     pub const UPDATE_KNOWN_SHAPE: u16 = 16;
     pub const UPDATE_SUPPRESS_DROPS: u16 = 32;
     pub const UPDATE_MOVE_BY_PISTON: u16 = 64;
+    pub const UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS: u16 = 256;
     pub const UPDATE_SKIP_ON_PLACE: u16 = 512;
     /// `Block.UPDATE_ALL` (`setBlockAndUpdate`).
     pub const UPDATE_ALL: u16 = UPDATE_NEIGHBORS | UPDATE_CLIENTS;

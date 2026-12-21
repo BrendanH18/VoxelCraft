@@ -420,6 +420,7 @@ pub fn matches(stack: &Stack, query: &str) -> bool {
 pub fn tooltip_text(stack: &Stack) -> Vec<String> {
     use crate::content::{banner_patterns, fireworks, shulker_box, trim};
     let mut lines = vec![stack.display_name().to_string()];
+    lines.extend(crate::inventory::extra::container_loot_line(stack));
     let potion = stack
         .item
         .as_potion()

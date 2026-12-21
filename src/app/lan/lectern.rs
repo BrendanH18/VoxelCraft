@@ -100,6 +100,15 @@ mod tests {
         };
         show(&mut peer.lectern, &game);
         assert!(game.remote_command(&mut peer, "lectern 8 146 4 take").is_err());
+        let session = &mut game.agents.players.get_mut("Alex").unwrap().agent.session;
+        let mode = session.mode;
+        session.mode = crate::app::GameMode::Spectator;
+        assert!(game.remote_command(&mut peer, take).is_err());
+        let session = &mut game.agents.players.get_mut("Alex").unwrap().agent.session;
+        session.mode = mode;
+        session.player.pos = (pos + 40 * IVec3::X).as_dvec3();
+        assert!(game.remote_command(&mut peer, turn).is_err());
+        game.agents.players.get_mut("Alex").unwrap().agent.session.player.pos = pos.as_dvec3();
         game.remote_command(&mut peer, "lectern_close").unwrap();
         assert!(game.remote_command(&mut peer, take).is_err());
         show(&mut peer.lectern, &game);

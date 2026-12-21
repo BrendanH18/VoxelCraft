@@ -216,6 +216,43 @@ fn double_chest_uses_right_half_first_and_queues_both_halves() {
     );
 }
 #[test]
+fn golem_reaches_only_the_half_it_needs_for_pickup_and_deposit() {
+    let mut w = world();
+    let left = IVec3::new(2, 64, 2);
+    let right = left + IVec3::X;
+    let table = crate::inventory::extra::ContainerLoot {
+        loot_table: "minecraft:chests/village/village_cartographer".into(),
+        seed: 42,
+    };
+    for (p, ty) in [(left, double_chest::ChestType::Left), (right, double_chest::ChestType::Right)] {
+        w.set_block(
+            p,
+            double_chest::block(double_chest::ChestState {
+                kind: double_chest::Kind::Copper(Stage::Unaffected),
+                facing: Facing::North,
+                ty,
+                wet: false,
+            }),
+        );
+        w.set_container_loot(p, Some(table.clone()));
+    }
+    let mut e = Entities::new(1);
+    golem(&mut e, DVec3::new(1.5, 64., 2.5));
+    step(&mut e, &mut w, 61);
+    assert_eq!(cargo(&e), Some(Stack::new(Item::PAPER, 2)));
+    assert!(!w.has_container_loot(right));
+    assert!(w.has_container_loot(left));
+    let mut hand = cargo(&e);
+    assert!(transfer_at(&mut w, left, &mut hand));
+    assert!(hand.is_none());
+    assert!(w.has_container_loot(left), "the right half matched and had room");
+    let mut wrong = Some(Stack::new(Item::DIAMOND, 1));
+    assert!(!transfer_at(&mut w, right, &mut wrong));
+    assert!(!w.has_container_loot(left), "checking the remaining slots reaches the left half");
+    assert_eq!(wrong, Some(Stack::new(Item::DIAMOND, 1)));
+}
+
+#[test]
 fn weather_wax_scrape_lightning_and_readiness_do_not_discard_state() {
     let mut s = State::default();
     let mut r = Rng::new(7);

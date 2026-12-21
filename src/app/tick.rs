@@ -198,12 +198,17 @@ impl Game {
                         }),
                 );
         self.world.redstone_contacts_from(players, &self.mobs.entities);
-        // Every chest a player has open, whichever input path opened it.
+        // Spectators view the slots without lifting lids, making sounds
+        // or powering trapped chests, whichever input path opened them.
         let keyboard = match self.body.container {
-            super::Container::Chest(p) if self.inventory_open => Some(p),
+            super::Container::Chest(p) if self.inventory_open && self.session.mode.can_interact() => Some(p),
             _ => None,
         };
-        let open: Vec<_> = keyboard.into_iter().chain(self.pads.open_chests()).chain(self.open_chests()).collect();
+        let pads = self
+            .pads
+            .open_chests()
+            .filter_map(|(name, p)| self.agents.players.get(name)?.agent.session.mode.can_interact().then_some(p));
+        let open: Vec<_> = keyboard.into_iter().chain(pads).chain(self.open_chests()).collect();
         // v0.16 Track B: open shulker boxes lift their lids.
         self.world.set_shulker_viewers(&open);
         // v0.18 Track 9: chest lids and barrel tops, with their sounds.

@@ -190,19 +190,14 @@ impl<'a> Server<'a> {
         let world = &*self.levels[level].world;
         let block = world.get_block(p)?;
         (world.chest(p).is_some() && crate::world::chest::is_chest(block))
-            .then(|| world.container_slots(p).min(crate::world::chest::SLOTS))
+            .then(|| crate::world::chest::block_slots(block))
     }
 
-    /// `SlotProvider.getSlot(i).get()`: `None` where there is no such slot,
-    /// `Some(None)` for an empty one.
-    pub(super) fn slot_get(&self, owner: Owner, i: i32) -> Option<Option<Stack>> {
-        match owner {
-            Owner::Block(level, p) => {
-                let size = self.container_size(level, p)?;
-                let index = usize::try_from(i).ok().filter(|&i| i < size)?;
-                Some(self.levels[level].world.chest(p)?.slots[index])
-            }
-            Owner::Entity(Target::Player(n)) => {
+    /// `SlotProvider.getSlot` on an entity. Checking a block's slot
+    /// numbers uses only its size, without reading any inventory.
+    pub(super) fn entity_slot(&self, target: Target, i: i32) -> Option<Option<Stack>> {
+        match target {
+            Target::Player(n) => {
                 let p = &self.players[n];
                 let inv = &p.session.inventory;
                 match i {
@@ -214,15 +209,22 @@ impl<'a> Server<'a> {
                     _ => Some(inv.armor[armor_index(equipment_slot(i)?)?]),
                 }
             }
-            Owner::Entity(Target::Entity(l, Key::Mob(m))) => {
+            Target::Entity(l, Key::Mob(m)) => {
                 let slot = equipment_slot(i)?;
                 Some(self.levels[l].entities.mobs.get(m)?.equipment.get(slot).copied())
             }
-            Owner::Entity(Target::Entity(l, Key::Item(n))) if i == 0 => {
+            Target::Entity(l, Key::Item(n)) if i == 0 => {
                 let item = self.levels[l].entities.items.get(n)?;
                 Some(Some(item.stack).filter(|s| s.count > 0))
             }
-            Owner::Entity(_) => None,
+            Target::Entity(..) => None,
+        }
+    }
+
+    pub(super) fn slot_exists(&self, owner: Owner, i: i32) -> bool {
+        match owner {
+            Owner::Block(level, p) => self.container_size(level, p).is_some_and(|n| (0..n as i32).contains(&i)),
+            Owner::Entity(target) => self.entity_slot(target, i).is_some(),
         }
     }
 
@@ -231,15 +233,8 @@ impl<'a> Server<'a> {
         let stack = stack.filter(|s| s.count > 0);
         match owner {
             Owner::Block(level, p) => {
-                let Some(size) = self.container_size(level, p) else { return false };
-                let Some(index) = usize::try_from(i).ok().filter(|&i| i < size) else { return false };
-                match self.levels[level].world.chest_mut(p) {
-                    Some(chest) => {
-                        chest.slots[index] = stack;
-                        true
-                    }
-                    None => false,
-                }
+                let Some(index) = usize::try_from(i).ok() else { return false };
+                self.levels[level].world.set_block_chest_slot(p, index, stack)
             }
             Owner::Entity(Target::Player(n)) => {
                 let selected = self.players[n].selected;
@@ -332,8 +327,7 @@ impl<'a> Server<'a> {
     /// `getSlotsFromProvider`: the slots `source` picks from `container`.
     /// `this` is the command source's entity.
     pub(super) fn slots_of(&self, source: &SlotSource, container: Owner, this: Option<Target>) -> Slots {
-        let exists =
-            |h: SlotHolder, i: i32| owner_of(h, container, this).is_some_and(|o| self.slot_get(o, i).is_some());
+        let exists = |h: SlotHolder, i: i32| owner_of(h, container, this).is_some_and(|o| self.slot_exists(o, i));
         source.provide(self.loot.registries, &exists)
     }
 
@@ -354,9 +348,9 @@ impl<'a> Server<'a> {
         modifier: Option<&ArgOf<Function>>,
         require: bool,
     ) -> Result<Vec<Option<Stack>>, String> {
+        let modifier = modifier.map(|m| self.modifier(m)).transpose()?;
         let mut items = self.holder_items(source, holder, arg)?;
         if let Some(m) = modifier {
-            let m = self.modifier(m)?;
             for item in &mut items {
                 *item = self.modify_one(source, &m, *item);
             }
@@ -379,6 +373,25 @@ impl<'a> Server<'a> {
         holder: &Holder,
         arg: &SlotArg,
     ) -> Result<Vec<Option<Stack>>, String> {
+        let mut items = Vec::new();
+        self.visit_holder(source, holder, arg, |slots, access| items.extend(slots.items(access)))?;
+        Ok(items)
+    }
+
+    /// `execute if slots` uses size, not itemCopies.
+    pub(super) fn holder_slot_count(&mut self, source: &Source, holder: &Holder, arg: &SlotArg) -> Result<i32, String> {
+        let mut count = 0;
+        self.visit_holder(source, holder, arg, |slots, access| count += slots.size(access) as i32)?;
+        Ok(count)
+    }
+
+    fn visit_holder(
+        &mut self,
+        source: &Source,
+        holder: &Holder,
+        arg: &SlotArg,
+        mut visit: impl FnMut(&Slots, &mut dyn SlotAccess),
+    ) -> Result<(), String> {
         let slot_source = self.slot_source(arg)?;
         let this = source.entity.filter(|&t| self.exists(t));
         let owners = match holder {
@@ -391,12 +404,11 @@ impl<'a> Server<'a> {
             }
             Holder::Entity(selector) => self.targets(selector, source)?.into_iter().map(Owner::Entity).collect(),
         };
-        let mut items = Vec::new();
         for owner in owners {
             let slots = self.slots_of(&slot_source, owner, this);
-            items.extend(slots.items(&Access { server: self, container: owner, this }));
+            visit(&slots, &mut Access { server: self, container: owner, this });
         }
-        Ok(items)
+        Ok(())
     }
 
     pub(super) fn item(&mut self, source: &Source, cmd: &ItemCmd) -> Result<i32, String> {
@@ -537,8 +549,13 @@ struct Access<'s, 'a> {
 }
 
 impl SlotAccess for Access<'_, '_> {
-    fn get(&self, (h, i): SlotRef) -> Option<Stack> {
-        owner_of(h, self.container, self.this).and_then(|o| self.server.slot_get(o, i)).flatten()
+    fn get(&mut self, (h, i): SlotRef) -> Option<Stack> {
+        match owner_of(h, self.container, self.this)? {
+            // BlockItemAccessor reaches the addressed block entity, never
+            // its partner or the command source as a player opener.
+            Owner::Block(level, p) => self.server.levels[level].world.read_chest(p)?.slots[i as usize],
+            Owner::Entity(target) => self.server.entity_slot(target, i)?,
+        }
     }
     fn set(&mut self, (h, i): SlotRef, stack: Option<Stack>) -> bool {
         owner_of(h, self.container, self.this).is_some_and(|o| self.server.slot_set(o, i, stack))

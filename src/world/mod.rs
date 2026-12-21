@@ -1895,14 +1895,16 @@ impl World {
     }
 
     /// R15d: Java's `/setblock` (`SetBlockCommand.setBlock`, not `strict`):
-    /// the block is placed with `UPDATE_CLIENTS` (its `onPlace` and shape
-    /// updates run, no neighbour updates), then
+    /// the block is placed with `UPDATE_CLIENTS | UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS`
+    /// (its `onPlace` and shape updates run, no neighbour updates), then
     /// `ServerLevel.updateNeighboursOnBlockSet` updates around it. A switch
     /// written in a powered state so updates only its six neighbours, as
     /// Java's does, not the block it hangs on like a toggle.
     pub fn set_block_by_command(&mut self, p: IVec3, block: Block) -> bool {
         let old = self.get_block(p);
-        let flags = redstone_order::flags::UPDATE_CLIENTS | redstone_order::flags::COMMAND;
+        let flags = redstone_order::flags::UPDATE_CLIENTS
+            | redstone_order::flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS
+            | redstone_order::flags::COMMAND;
         let block = match old {
             Some(old) => waterlog::carried(old, block),
             None => block,
@@ -2011,7 +2013,7 @@ impl World {
         self.bubble_changed(p, old, block);
         self.track_automation(p, old, block);
         self.track_furnace(p, old, block);
-        self.track_chest(p, old, block);
+        self.track_chest(p, old, block, flags);
         // v1.9 Track 6: a jukebox's `playlist_mode` follows the chest above.
         self.track_jukebox_playlist(p, old, block);
         self.track_banner(p, old, block);
@@ -2024,7 +2026,7 @@ impl World {
         self.track_sculk(p, old, block);
         self.track_trial(p, old, block);
         self.track_copper_golem_statue(p, block);
-        self.track_kept(p, old, block);
+        self.track_kept(p, old, block, flags);
         self.track_utilities(p, old, block);
         self.track_spawner(p, old, block);
         self.track_village_poi(p, block);

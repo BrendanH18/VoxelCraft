@@ -255,13 +255,35 @@ impl World {
         can_place(kind, slot, item, current, face)
     }
 
-    /// The stack in `slot` of the container at `p`.
-    pub fn container_stack(&self, p: IVec3, slot: usize) -> Option<Stack> {
-        match self.container_kind(p)? {
+    /// `getItem` from the face-accessible container at `p`. Looking up
+    /// its kind or testing an invalid slot never generates loot.
+    pub fn container_stack(&mut self, p: IVec3, slot: usize) -> Option<Stack> {
+        let kind = self.container_kind(p)?;
+        if slot >= size(kind) {
+            return None;
+        }
+        match kind {
+            Kind::Plain { slots: 54 } => self.read_chest_slot(p, slot),
+            Kind::Plain { .. } | Kind::ShulkerBox | Kind::Crafter => self.read_chest(p)?.slots[slot],
+            _ => self.block_stack(p, kind, slot),
+        }
+    }
+
+    /// Read the addressed block entity as part of a loot context. Its
+    /// own table may already be rolling. Never reenter loot generation
+    /// or expose the other half of a double chest here.
+    pub(crate) fn loot_block_slot(&self, p: IVec3, slot: usize) -> Option<Option<Stack>> {
+        let kind = self.container_kind(p)?;
+        let slots = if matches!(kind, Kind::Plain { slots: 54 }) { 27 } else { size(kind) };
+        (slot < slots).then(|| self.block_stack(p, kind, slot))
+    }
+
+    fn block_stack(&self, p: IVec3, kind: Kind, slot: usize) -> Option<Stack> {
+        match kind {
             Kind::ComposterOutput => Some(Stack::new(Item::BONE_MEAL, 1)),
             Kind::ComposterInput | Kind::ComposterFull => None,
             Kind::Jukebox => self.jukebox(p).and_then(|j| j.record),
-            Kind::Plain { .. } | Kind::ShulkerBox | Kind::Crafter => self.chest_slot(p, slot),
+            Kind::Plain { .. } | Kind::ShulkerBox | Kind::Crafter => self.chest(p)?.slots[slot],
             Kind::Furnace => {
                 let f = self.furnace(p)?;
                 [f.input, f.fuel, f.output].get(slot).copied().flatten()

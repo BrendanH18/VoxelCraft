@@ -414,6 +414,16 @@ impl PlayerSession {
             drops && harvest,
         );
         let statue_handled = world.mine_copper_golem_statue(pos, drops && harvest);
+        // ShulkerBoxBlock.playerWillDestroy: a player rolls the box before
+        // its contents are copied to the drop. Creative tests isEmpty first
+        // (no opener). Non-player removal still keeps an unrolled table.
+        if crate::world::shulker_box::owns(block.0) && world.has_container_loot(pos) {
+            if self.mode.is_creative() {
+                world.read_chest(pos);
+            } else {
+                self.generate_container_loot(world, pos, slot);
+            }
+        }
         world.set_block(pos, if melts { Block::WATER } else { Block::AIR });
         // v0.16 Track B: `ShulkerBoxBlock.playerWillDestroy` drops a Creative
         // player's box when it holds something.

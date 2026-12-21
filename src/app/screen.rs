@@ -195,7 +195,7 @@ impl Screen<'_> {
     /// open container and the inventory, or the hotbar and the main grid);
     /// on a crafting result, crafts as many as fit.
     pub(super) fn quick_move(&mut self, slot: SlotRef) {
-        if !self.work_still_valid() || self.workstation_quick_move(slot) {
+        if !self.session.mode.can_interact() || !self.work_still_valid() || self.workstation_quick_move(slot) {
             return;
         }
         match slot {
@@ -488,7 +488,7 @@ impl Screen<'_> {
 
     /// A left (or right) click on a slot of the open container screen.
     pub(super) fn click_slot(&mut self, slot: SlotRef, right: bool) {
-        if !self.work_still_valid() || self.workstation_click(slot, right) {
+        if !self.session.mode.can_interact() || !self.work_still_valid() || self.workstation_click(slot, right) {
             return;
         }
         match Some(slot) {

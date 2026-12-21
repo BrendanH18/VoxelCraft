@@ -551,7 +551,7 @@ impl TooltipDisplay {
     /// without `minecraft:`) show.
     pub fn shows(&self, component: &str) -> bool {
         let short = component.trim_start_matches("minecraft:");
-        !self.hidden_components.iter().any(|c| c.trim_start_matches("minecraft:") == short)
+        !self.hide_tooltip && !self.hidden_components.iter().any(|c| c.trim_start_matches("minecraft:") == short)
     }
 }
 
@@ -571,6 +571,13 @@ pub fn hides_tooltip(stack: &crate::inventory::Stack) -> bool {
 /// `stack` (`TooltipDisplay.shows`).
 pub fn shows(stack: &crate::inventory::Stack, component: &str) -> bool {
     stack.extra.is_none_or(|e| e.tooltip_display.as_ref().is_none_or(|t| t.shows(component)))
+}
+
+/// `SeededContainerLoot.addToTooltip` is independent of the item's type
+/// and of its `container` (already known contents) component.
+pub fn container_loot_line(stack: &crate::inventory::Stack) -> Option<String> {
+    (stack.extra.is_some_and(|e| e.container_loot.is_some()) && shows(stack, "container_loot"))
+        .then(|| crate::resource_pack::lang::text("item.container.loot_table.unknown", "???????").into_owned())
 }
 
 /// v1.8 Track 3: Java's `CustomModelData`: the lists a resource pack's

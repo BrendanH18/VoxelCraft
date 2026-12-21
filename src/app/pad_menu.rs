@@ -1349,12 +1349,15 @@ impl Game {
             self.pad_trade_details(ui, (id, bot.agent.session.id), i, px, py + ph + 18.0);
         }
         if let Some((stack, x, y)) = hovered {
+            let stack =
+                stack.filter(|s| matches!(tab, Tab::Palette(_)) || !voxelcraft::inventory::extra::hides_tooltip(s));
             // v1.0 gap track 6b: a bundle's contents tooltip, with this
             // player's pick (the right stick), as the desktop shows it; Java
             // shows it even while a stack is held.
             if let Some(stack) = stack.filter(|s| voxelcraft::content::bundle::is_bundle(s.item)) {
                 let selected = self.pad_bundle_pick(name);
                 let colour = if stack.enchants.is_empty() { WHITE } else { [0.33, 1.0, 1.0, 1.0] };
+                super::hud::set_tooltip_front(&stack, Vec::new());
                 self.bundle_tooltip_at(ui, stack, selected, colour, (x + 18.0, y + 6.0), dial);
             }
             if let Some(held) = inv.cursor {
@@ -1369,10 +1372,16 @@ impl Game {
                 ui.text(tx, ty, &text, WHITE);
             } else if let Some(stack) = stack {
                 let name = stack.display_name();
-                let tx = (x + 9.0 - Ui::text_width(name) / 2.0).clamp(0.0, (sw - Ui::text_width(name)).max(0.0));
-                let ty = (py + ph + 2.0).min(sh - 10.0);
-                ui.rect(tx - 2.0, ty - 1.0, Ui::text_width(name) + 4.0, 10.0, [0.0, 0.0, 0.0, 0.8]);
+                let loot = voxelcraft::inventory::extra::container_loot_line(&stack);
+                let w = Ui::text_width(name).max(loot.as_deref().map_or(0.0, Ui::text_width));
+                let h = if loot.is_some() { 20.0 } else { 10.0 };
+                let tx = (x + 9.0 - w / 2.0).clamp(0.0, (sw - w).max(0.0));
+                let ty = (py + ph + 2.0).min(sh - h);
+                ui.rect(tx - 2.0, ty - 1.0, w + 4.0, h, [0.0, 0.0, 0.0, 0.8]);
                 ui.text(tx, ty, name, WHITE);
+                if let Some(line) = loot {
+                    ui.text(tx, ty + 10.0, &line, WHITE);
+                }
             }
         }
     }

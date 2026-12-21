@@ -1650,7 +1650,12 @@ impl Game {
 
     pub(super) fn open_chests(&self) -> impl Iterator<Item = IVec3> + '_ {
         // v1.10 Track 1: of the guests in the level swapped in.
-        let here = |p: &&Peer| p.profile.as_ref().is_some_and(|n| self.agents.players.contains_key(n));
+        let here = |p: &&Peer| {
+            p.profile
+                .as_ref()
+                .and_then(|n| self.agents.players.get(n))
+                .is_some_and(|bot| bot.agent.session.mode.can_interact())
+        };
         self.lan.peers.iter().filter(|p| p.open).filter(here).filter_map(|p| match p.body.container() {
             Container::Chest(pos) | Container::EnderChest(pos) => Some(pos),
             _ => None,
@@ -1665,7 +1670,10 @@ impl Game {
         }
         let Some(bot) = self.agents.players.get_mut(&name) else { return };
         let session = &mut bot.agent.session;
-        if session.vitals.is_dead() || !session.mode.can_interact() {
+        if session.vitals.is_dead()
+            || (!session.mode.can_interact()
+                && !matches!(container, Container::Chest(p) if self.world.may_unlock(p, None, true)))
+        {
             return;
         }
         let present = match container {
@@ -1698,6 +1706,7 @@ impl Game {
         peer.body.container = container;
         peer.open = true;
         if let Container::Chest(pos) | Container::EnderChest(pos) = container
+            && session.mode.can_interact()
             && self.world.get_block(pos).is_some_and(crate::entity::nether::guarded_by_piglins)
         {
             self.mobs.entities.piglins_notice(id, at, true, &self.world);
@@ -2073,7 +2082,10 @@ impl Game {
         }
         let Some(name) = peer.profile.clone() else { return Ok(()) };
         let Some(session) = self.agents.players.get(&name).map(|b| &b.agent.session) else { return Ok(()) };
-        if !peer.body.container.still_valid(session, &self.world, &self.mobs.entities) || session.vitals.is_dead() {
+        if !session.mode.can_interact()
+            || !peer.body.container.still_valid(session, &self.world, &self.mobs.entities)
+            || session.vitals.is_dead()
+        {
             return Ok(());
         }
         let (container, mode, size) = (peer.body.container, session.mode, self.agents.players[&name].agent.grid.size);
@@ -2131,7 +2143,10 @@ impl Game {
         }
         let Some(name) = peer.profile.clone() else { return };
         let Some(session) = self.agents.players.get(&name).map(|b| &b.agent.session) else { return };
-        if !peer.body.container.still_valid(session, &self.world, &self.mobs.entities) || session.vitals.is_dead() {
+        if !session.mode.can_interact()
+            || !peer.body.container.still_valid(session, &self.world, &self.mobs.entities)
+            || session.vitals.is_dead()
+        {
             return;
         }
         // During a multipart update the guest can still see slots from before
