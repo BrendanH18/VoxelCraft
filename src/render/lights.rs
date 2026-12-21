@@ -38,6 +38,10 @@ const FADE_OUT: f32 = 0.35;
 const MATCH: f64 = 4.0;
 /// A view not drawn for this long starts again, with its lights in full.
 const STALE: f32 = 0.5;
+/// Seconds over which volumetric fog's inputs at the eye (swamp, cave dust
+/// and sky light) settle, so the air doesn't step as the eye goes under a
+/// roof or into a swamp.
+const AIR_SETTLE: f32 = 1.0;
 
 /// What gives a light, so a light stays with its source from frame to frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -232,10 +236,11 @@ struct Shown {
     wanted: bool,
 }
 
-/// A view's lights.
+/// A view's lights, and volumetric fog's inputs as they settle.
 #[derive(Default)]
 struct View {
     shown: [Option<Shown>; MAX],
+    air: Option<[f32; 3]>,
     last: Option<Instant>,
 }
 
@@ -291,6 +296,15 @@ impl View {
         }
     }
 
+    /// Moves the fog's swamp, cave dust and sky light toward `wanted`, `dt`
+    /// seconds after the last time, and gives them. `None` starts there.
+    fn settle(&mut self, wanted: [f32; 3], dt: Option<f32>) -> [f32; 3] {
+        let k = dt.map_or(1.0, |dt| 1.0 - (-dt / AIR_SETTLE).exp());
+        let air = self.air.map_or(wanted, |air| std::array::from_fn(|i| air[i] + (wanted[i] - air[i]) * k));
+        self.air = Some(air);
+        air
+    }
+
     /// `Globals::lights`, the lights first and zeros after them.
     fn write(&self, camera: DVec3, lights: &mut [[f32; 4]; 2 * MAX]) {
         *lights = [[0.0; 4]; 2 * MAX];
@@ -331,12 +345,17 @@ pub(super) struct Lights {
 
 impl Renderer {
     /// Fills `Globals::lights` for view `slot` from its sources, fading the
-    /// lights that come and go. Only for an Enhanced view with Dynamic
-    /// Lights on: `post::inputs` has set its switch.
+    /// lights that come and go, and settles volumetric fog's inputs at the
+    /// eye. Only for an Enhanced view with Dynamic Lights or the fog on:
+    /// `post::inputs` has set their switches and the fog's inputs.
     pub(super) fn prepare_lights(&mut self, slot: usize, p: &FrameParams, globals: &mut Globals) {
-        if globals.switches[0] < 0.5 {
+        let lights = globals.switches[0] > 0.5;
+        let fog = globals.levels[2] > 0.0;
+        if !lights && !fog {
             return;
         }
+        // A capture shows the air settled, however fast the eye got there.
+        let capture = self.capture_pending();
         let views = &mut self.lights.views;
         if views.len() <= slot {
             views.resize_with(slot + 1, View::default);
@@ -345,8 +364,15 @@ impl Renderer {
         let now = Instant::now();
         let dt = view.last.map(|last| now.duration_since(last).as_secs_f32()).filter(|&dt| dt < STALE);
         view.last = Some(now);
-        view.follow(&p.look.lights.sources, dt);
-        view.write(p.camera, &mut globals.lights);
+        if lights {
+            view.follow(&p.look.lights.sources, dt);
+            view.write(p.camera, &mut globals.lights);
+        }
+        if fog {
+            let inputs = &mut globals.extra_slots(EXTRA_LIGHT)[0];
+            let [swamp, cave, sky] = view.settle([inputs[0], inputs[1], inputs[2]], dt.filter(|_| !capture));
+            inputs[..3].copy_from_slice(&[swamp, cave, sky]);
+        }
     }
 }
 
@@ -356,6 +382,22 @@ mod tests {
 
     fn source(kind: Kind, x: f64, level: f32) -> Source {
         Source { kind, at: DVec3::new(x, 64.0, 0.0), level, color: [1.0, 0.8, 0.5], gain: 1.0 }
+    }
+
+    /// The fog's inputs at the eye don't step: they start where they are
+    /// and then go a share of the way each frame.
+    #[test]
+    fn the_air_settles_over_a_second() {
+        let mut view = View::default();
+        assert_eq!(view.settle([0.0, 0.0, 1.0], None), [0.0, 0.0, 1.0]);
+        let [swamp, cave, sky] = view.settle([1.0, 1.0, 0.0], Some(0.1));
+        let share = 1.0 - (-0.1f32).exp();
+        assert!((swamp - share).abs() < 1e-6 && (cave - share).abs() < 1e-6 && (sky - (1.0 - share)).abs() < 1e-6);
+        for _ in 0..60 {
+            view.settle([1.0, 1.0, 0.0], Some(1.0 / 60.0));
+        }
+        let [swamp, _, sky] = view.air.unwrap();
+        assert!(swamp > 0.6 && swamp < 0.7 && sky < 0.4, "{swamp} {sky}");
     }
 
     #[test]

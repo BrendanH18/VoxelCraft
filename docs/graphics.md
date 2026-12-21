@@ -305,10 +305,11 @@ light and dynamic lights light (`post/mist.rs`, `mist.wgsl`).
   air below the open sky, little in a roofed room and most deep underground.
   The Overworld's first three lie only above the sea's surface (y 63) and
   only as far as the eye is open to the sky, so they fill neither caves nor
-  the sea. 3D value noise anchored to the world shapes them: cells of 16
-  blocks, and of 4 on High within 48 blocks. The noise repeats every 256
-  blocks and drifts 256 blocks an hour, so neither the camera's wrap nor the
-  clock's shows.
+  the sea. What the eye has round it (swamp, sky light, cave dust) settles
+  over about a second, so the air doesn't step as it goes under a roof. 3D
+  value noise anchored to the world shapes them: cells of 16 blocks, and of
+  4 on High within 48 blocks. The noise repeats every 256 blocks and drifts
+  256 blocks an hour, so neither the camera's wrap nor the clock's shows.
 - Light: daylight takes the fog's colour (so thick mist comes to Java's fog
   colour), the sun and the moon scatter forward through one sun-map tap a
   step, and block light reads the hue volume's colour and the light level
