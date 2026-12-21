@@ -756,7 +756,11 @@ the same every run, and the pinned scenes compare like with like.
 for ten minutes and holds `--still-mobs` mobs still on fire, for captures
 of Java's flame; the `burning-mobs` and `burning-player` scenes instead
 set mobs and the player alight the ordinary way (the noon sun, a fire
-block), so they run on older commits too.
+block), so they run on older commits too. `--turn <degrees per second>`
+(capture-only) turns the camera into the captured frame: the frame before
+it is drawn turned back by about one frame's turn, and the capture keeps
+the `--pose` view, so motion blur and temporal smoothing show a camera in
+motion (the `temporal` group).
 
 `python3 tools/compare_captures.py target/captures/<before> target/captures/<after>`
 puts each capture the two folders share side by side (before on the left)

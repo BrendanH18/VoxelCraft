@@ -394,6 +394,8 @@ struct Game {
     brush_scene: Vec<(IVec3, IVec3, u8)>,
     /// R8b: `--gateway-age`, applied once the screenshot's world settles.
     gateway_age: Option<u64>,
+    /// `--turn`: degrees per second, and the yaw of the captured frame.
+    turn: Option<(f32, Option<f32>)>,
     /// v1.0 gap Track 8c: `--projectile` arrows and tridents to stick in blocks.
     projectile_scene: Vec<(bool, IVec3, bool)>,
     /// `--open-block`: a container to open once placements are done.
@@ -2848,6 +2850,13 @@ impl Game {
                     }
                     log::info!("--gateway-age {age}: {} gateways after the scan", fight.gateway_entities.list.len());
                 }
+                // `--turn`: the frame before the capture looks back by about
+                // one frame's turn, and the capture turns into the pose.
+                if let Some((rate, from)) = &mut self.turn {
+                    let yaw = self.session.player.yaw;
+                    *from = Some(yaw);
+                    self.session.player.yaw = yaw - (*rate * self.last_frame.elapsed().as_secs_f32()).to_radians();
+                }
                 self.screenshot_state = 1;
                 false
             }
@@ -2887,6 +2896,9 @@ impl Game {
             1 if self.world_icon.as_ref().is_some_and(|i| !i.done()) && self.screenshot.is_some() => false,
             // Settled for one frame (uploads applied); capture on the next.
             1 => {
+                if let Some((_, Some(yaw))) = self.turn {
+                    self.session.player.yaw = yaw;
+                }
                 self.renderer.request_capture(path);
                 self.screenshot_state = 2;
                 false
