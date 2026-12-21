@@ -12,6 +12,17 @@ use components::{Payload, StackPayload, Trim};
 
 pub const HOTBAR_SLOTS: usize = 9;
 pub const SLOTS: usize = 36;
+/// Ordinary inventory order (hotbar first), as in `Inventory::add_stack`.
+/// A menu's shift-click uses the menu's own slot order instead.
+pub(crate) const SLOT_ORDER: [usize; SLOTS] = {
+    let mut order = [0; SLOTS];
+    let mut i = 0;
+    while i < SLOTS {
+        order[i] = i;
+        i += 1;
+    }
+    order
+};
 /// Java's `Inventory.SLOT_OFFHAND`: the off-hand as a hand slot
 /// ([`Inventory::get`], [`Inventory::wear`], [`Inventory::slot_mut`]).
 pub const OFFHAND: usize = 40;

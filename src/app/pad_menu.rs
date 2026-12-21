@@ -1189,21 +1189,15 @@ impl Game {
             ),
             _ => Default::default(),
         };
-        let anvil = match (tab, work[0]) {
-            (Tab::Grindstone(_), _) => voxelcraft::grindstone::result(work[0], work[1]),
-            (Tab::Anvil(_), Some(left)) => {
-                crate::enchant::anvil_menu(left, work[1], bot.agent.session.anvil_name(), bot.agent.creative)
-            }
-            _ => None,
-        };
+        let anvil = super::screen::anvil_preview(tab.container(), &bot.agent.session);
         let smithing = match tab {
-            Tab::Smithing(_) => crate::smithing::result(work[0], work[1], work[2]).map(|(s, _)| s),
+            Tab::Smithing(_) => bot.agent.session.smithing_preview(),
             _ => None,
         };
-        if let Some(r) = anvil.filter(|_| !matches!(tab, Tab::Grindstone(_))) {
+        if let Some((r, too_expensive)) = anvil.filter(|_| !matches!(tab, Tab::Grindstone(_))) {
             // Java's cost line, beside the anvil's slots.
-            let short = !bot.agent.creative && bot.agent.session.vitals.xp.level < r.cost;
-            let (text, colour) = if !bot.agent.creative && r.cost >= crate::enchant::TOO_EXPENSIVE {
+            let short = !bot.agent.session.mode.is_creative() && bot.agent.session.vitals.xp.level < r.cost;
+            let (text, colour) = if too_expensive {
                 ("Too Expensive!".to_string(), [1.0, 0.38, 0.38, 1.0])
             } else {
                 (format!("Cost: {}", r.cost), if short { [1.0, 0.38, 0.38, 1.0] } else { [0.5, 1.0, 0.13, 1.0] })
@@ -1272,7 +1266,7 @@ impl Game {
                     Slot::Ref(SlotRef::BrewFuel) => brewing.and_then(|b| b.fuel),
                     Slot::Ref(SlotRef::EnchantItem | SlotRef::AnvilLeft) => work[0],
                     Slot::Ref(SlotRef::EnchantLapis | SlotRef::AnvilRight) => work[1],
-                    Slot::Ref(SlotRef::AnvilResult) => anvil.map(|r| r.output),
+                    Slot::Ref(SlotRef::AnvilResult) => anvil.map(|(r, _)| r.output),
                     Slot::Ref(SlotRef::SmithTemplate) => work[0],
                     Slot::Ref(SlotRef::SmithBase) => work[1],
                     Slot::Ref(SlotRef::SmithAddition) => work[2],

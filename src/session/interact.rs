@@ -1001,6 +1001,7 @@ impl PlayerSession {
         }
         if !ctx.sneaking
             && let Some(id) = entities.target_merchant(world, eye, dir, self.entity_reach())
+            && self.can_trade_with(entities, id)
         {
             entities.prepare_merchant_maps(world, id);
             let offers = entities

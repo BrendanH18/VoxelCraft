@@ -636,8 +636,11 @@ fn machines_and_tables_earn_theirs() {
         let key = "adventure/craft_decorated_pot_using_only_sherds";
         assert_eq!(p.has(key, "pot_crafted_using_only_sherds"), done);
     }
-    let template = item("rib armor trim smithing template");
-    p.s.smithed(template, vec![template, item("iron helmet"), item("gold ingot")]);
+    use crate::session::workstations::{Take, Workstation};
+    let table = P + IVec3::Z;
+    p.w.set_block(table, Block::SMITHING_TABLE);
+    p.s.work = ["rib armor trim smithing template", "iron helmet", "gold ingot"].map(|name| Some(item(name)));
+    p.s.take_work_result(Workstation::Smithing(table), Take::Cursor, &mut p.w, &mut p.e).unwrap();
     p.tick();
     let name = "armor_trimmed_minecraft:rib_armor_trim_smithing_template_smithing_trim";
     p.earned("adventure/trim_with_all_exclusive_armor_patterns", name);

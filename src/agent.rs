@@ -705,116 +705,19 @@ impl Agent {
                 }
             }
             Command::Enchanting(i) => self.enchant_at_table(i, world)?,
-            command @ (Command::Anvil(_) | Command::AnvilName(_)) => {
-                let (pos, _) = self.target(world).ok_or("no anvil within reach")?;
-                if !world.get_block(pos).is_some_and(Block::is_anvil) {
-                    return Err("target is not an anvil".into());
-                }
-                let (slot, name) = match &command {
-                    Command::Anvil(slot) => (Some(*slot), None),
-                    Command::AnvilName(name) => (None, Some(name.as_str())),
+            command @ (Command::Anvil(_) | Command::AnvilName(_) | Command::Grindstone(_) | Command::Smithing) => {
+                use crate::session::workstations::HeldWork;
+                let action = match &command {
+                    Command::Anvil(slot) => HeldWork::Combine(*slot),
+                    Command::AnvilName(name) => HeldWork::Rename(name),
+                    Command::Grindstone(slot) => HeldWork::Grind(*slot),
+                    Command::Smithing => HeldWork::Smith,
                     _ => unreachable!(),
                 };
-                if slot == Some(self.selected) {
-                    return Err("pick a different slot for the second item".into());
-                }
-                let left = self.session.inventory.get(self.selected).ok_or("selected slot empty")?;
-                let right = slot.and_then(|slot| self.session.inventory.get(slot));
-                let r = crate::enchant::anvil_menu(left, right, name, self.creative).ok_or("those don't combine")?;
-                if !self.creative && r.cost >= crate::enchant::TOO_EXPENSIVE {
-                    return Err("too expensive".into());
-                }
-                if !self.creative && self.session.vitals.xp.level < r.cost {
-                    return Err(format!("needs level {}", r.cost));
-                }
-                self.session.inventory.slots[self.selected] = Some(r.output);
-                if let Some(slot) = slot {
-                    self.session.inventory.slots[slot] = match (r.uses, right) {
-                        (Some(n), Some(s)) if s.count > n => Some(Stack { count: s.count - n, ..s }),
-                        _ => None,
-                    };
-                }
-                if !self.creative {
-                    self.session.vitals.xp.add_levels(-(r.cost as i64));
-                    crate::enchant::wear_anvil(world, pos);
-                }
+                self.session.work_held(action, self.selected, world, entities)?;
             }
             Command::Trade(index) => {
-                let id = entities
-                    .target_merchant(
-                        world,
-                        self.session.player.eye(),
-                        self.session.player.forward().as_dvec3(),
-                        self.session.entity_reach(),
-                    )
-                    .ok_or("no villager within reach")?;
-                entities.prepare_merchant_maps(world, id);
-                if let Some(i) = index {
-                    let result = entities.trade_output(id, i);
-                    let xp = entities.trade_for(id, i, &mut self.session.inventory, self.session.id)?;
-                    result.into_iter().for_each(|stack| self.session.count_trade(stack));
-                    entities.fill_trades(world);
-                    entities.spawn_xp(self.session.player.pos, xp);
-                }
-            }
-            Command::Grindstone(slot) => {
-                let (pos, _) = self.target(world).ok_or("no grindstone within reach")?;
-                if world.get_block(pos).is_none_or(|b| b.base() != Block::GRINDSTONE) {
-                    return Err("target is not a grindstone".into());
-                }
-                if slot == Some(self.selected) {
-                    return Err("pick a different second slot".into());
-                }
-                let a = self.session.inventory.get(self.selected);
-                let b = slot.and_then(|i| self.session.inventory.get(i));
-                let result = crate::grindstone::result(a, b).ok_or("those don't grind")?;
-                let xp = crate::grindstone::xp(a, b, crate::enchant::roll());
-                self.session.inventory.slots[self.selected] = Some(result.output);
-                if let Some(i) = slot {
-                    self.session.inventory.slots[i] = None;
-                }
-                entities.spawn_xp(pos.as_dvec3() + DVec3::splat(0.5), xp);
-            }
-            Command::Smithing => {
-                let (pos, _) = self.target(world).ok_or("no smithing table within reach")?;
-                if world.get_block(pos) != Some(Block::SMITHING_TABLE) {
-                    return Err("target is not a smithing table".into());
-                }
-                let base = self.session.inventory.get(self.selected).ok_or("selected slot empty")?;
-                // v0.15 Track D: an armor trim template and a trim material
-                // work too; the upgrade template is tried first.
-                let (inv, selected) = (&self.session.inventory, self.selected);
-                let slots = |want: fn(Item) -> bool| {
-                    (0..inv.slots.len()).filter(move |&i| i != selected && inv.get(i).is_some_and(|s| want(s.item)))
-                };
-                let found = slots(crate::smithing::is_template)
-                    .flat_map(|t| slots(crate::smithing::is_addition).map(move |a| (t, a)))
-                    .find_map(|(t, a)| {
-                        let (template, addition) = (inv.get(t).unwrap(), inv.get(a).unwrap());
-                        crate::smithing::result(Some(template), Some(base), Some(addition)).map(|(r, _)| (t, a, r))
-                    });
-                if !inv.slots.iter().flatten().any(|s| crate::smithing::is_template(s.item)) {
-                    return Err("no smithing template".into());
-                }
-                let (template_slot, addition_slot, result) =
-                    found.ok_or("no template and addition in the inventory fit the selected item")?;
-                let inputs = [template_slot, addition_slot].map(|i| self.session.inventory.get(i).unwrap());
-                self.session.smithed(inputs[0], vec![inputs[0], base, inputs[1]]);
-                self.session.inventory.take_one(template_slot);
-                self.session.inventory.take_one(addition_slot);
-                // A stackable base (a pack's smithing transform) gives up one
-                // item; the result goes to the inventory, or is thrown.
-                if base.count > 1 {
-                    self.session.inventory.take_one(self.selected);
-                    let left = self.session.inventory.add_stack(result);
-                    if left > 0 {
-                        let (eye, ahead) = (self.session.player.eye(), self.session.player.forward().as_dvec3());
-                        entities.throw(Stack { count: left, ..result }, eye, ahead);
-                    }
-                } else {
-                    self.session.inventory.slots[self.selected] = Some(result);
-                }
-                self.session.record(PlayerEvent::Crafted(result.item, u32::from(result.count)));
+                self.session.trade_target(world, entities, index)?;
             }
             Command::Sign(pos, front, lines) => self.session.edit_sign(world, pos, front, lines)?,
             Command::Stonecut(output) => self.stonecut(output, world)?,

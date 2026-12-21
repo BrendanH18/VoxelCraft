@@ -714,27 +714,9 @@ impl Game {
                 return Ok(text);
             }
             Command::Trade(index) => {
-                let id = self
-                    .mobs
-                    .entities
-                    .target_merchant(
-                        &self.world,
-                        self.session.player.eye(),
-                        self.session.player.forward().as_dvec3(),
-                        self.session.entity_reach(),
-                    )
-                    .ok_or("no villager within reach")?;
-                if let Some(i) = index {
-                    // As the trading screen does: an offer unlocked since can be an unresolved map.
-                    self.mobs.entities.prepare_merchant_maps(&mut self.world, id);
-                    let result = self.mobs.entities.trade_output(id, i);
-                    let xp = self.mobs.entities.trade_for(id, i, &mut self.session.inventory, self.session.id)?;
-                    result.into_iter().for_each(|stack| self.session.count_trade(stack));
-                    self.mobs.entities.fill_trades(&mut self.world);
-                    self.mobs.entities.spawn_xp(self.session.player.pos, xp);
-                } else {
-                    self.body.container = super::Container::Trading(id);
-                    self.toggle_inventory();
+                let id = self.session.trade_target(&mut self.world, &mut self.mobs.entities, index)?;
+                if index.is_none() {
+                    self.open_merchant(id);
                 }
             }
             Command::Observe(_) => {
