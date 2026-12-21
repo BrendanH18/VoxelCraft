@@ -66,7 +66,9 @@ fn same_block_entity(old: Block, new: Block) -> bool {
         (Some(a), Some(b)) if a == b => {
             old.base() == new.base()
                 || super::copper::same_chest(old, new)
-                || (super::furnace::is_furnace(old) && super::furnace::is_furnace(new))
+                || (super::furnace::is_furnace(old)
+                    && super::furnace::is_furnace(new)
+                    && super::furnace::FurnaceKind::of(old) == super::furnace::FurnaceKind::of(new))
                 || super::skulls::decode(old).zip(super::skulls::decode(new)).is_some_and(|(a, b)| a.kind == b.kind)
         }
         _ => false,
@@ -211,12 +213,12 @@ impl World {
 
     /// Keeps the table in step with a block change at `p`: a block entity
     /// replaced or removed leaves its components for the drop that follows.
-    pub(super) fn track_kept(&mut self, p: IVec3, old: Block, new: Block, flags: u16) {
+    pub(super) fn track_kept(&mut self, p: IVec3, old: Block, new: Block, side_effects: bool) {
         if old == new || same_block_entity(old, new) {
             return;
         }
         if let Some(k) = self.kept.at.remove(&p)
-            && flags & super::redstone_order::flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS == 0
+            && side_effects
         {
             self.kept.removed.insert(p, (old, k));
         } else if !self.kept.removed.is_empty() && holder(old).is_some() {
@@ -282,16 +284,20 @@ impl World {
     /// `copy_components` from the block entity: what the loot table of
     /// `block` copies onto its own item among `drops[start..]`.
     pub(super) fn copy_kept_components(&mut self, p: IVec3, block: Block, start: usize) {
+        // Mining passes the dry state, while the stored and live block
+        // can both be waterlogged. A live replacement takes precedence.
+        let block = block.canonical();
+        let current = self.get_block(p).map(Block::canonical);
         let kept = match self.kept.removed.remove(&p) {
-            Some((old, k)) if old == block && self.get_block(p) != Some(block) => k,
-            _ if self.get_block(p) == Some(block) => self.kept(p),
+            Some((old, k)) if old.canonical() == block && current != Some(block) => k,
+            _ if current == Some(block) => self.kept(p),
             _ => return,
         };
         if kept.is_empty() {
             return;
         }
         let Some(holder) = holder(block) else { return };
-        let own = block.canonical().drop();
+        let own = block.drop();
         // `blocks/crafter` copies nothing; every other table here copies
         // the custom name; `blocks/*shulker_box` the lock too, and
         // `blocks/player_head` the profile and note block sound.

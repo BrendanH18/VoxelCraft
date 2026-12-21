@@ -15,6 +15,111 @@ fn world() -> World {
 
 const P: IVec3 = IVec3::new(3, 10, 3);
 
+#[test]
+fn command_replacement_discards_inventory_and_xp_while_normal_removal_spills_them() {
+    use crate::world::furnace::RecipeUse;
+
+    let mut w = world();
+    w.set_block(P - IVec3::Y, Block::STONE);
+    use crate::world::{jukebox, utilities, wood};
+    for (id, block, item) in [
+        ("furnace", Block::FURNACE, Item::IRON_INGOT),
+        ("brewing_stand", Block::BREWING_STAND, Item::GLASS_BOTTLE),
+        ("lectern", Block::LECTERN, Item::WRITABLE_BOOK),
+        ("campfire", utilities::CAMPFIRE, Item::RAW_BEEF),
+        ("decorated_pot", utilities::DECORATED_POT, Item::EMERALD),
+        ("jukebox", jukebox::JUKEBOX, jukebox::disc_named("music_disc_13").unwrap()),
+        ("oak_shelf", Block(wood::shelves::FIRST), Item::STICK),
+        ("chiseled_bookshelf", wood::bookshelf::CHISELED_BOOKSHELF, Item::BOOK),
+    ] {
+        let stack = Stack::new(item, 1);
+        for suppress in [true, false] {
+            assert!(w.set_block(P, block), "{id}");
+            match id {
+                "lectern" => assert!(w.place_lectern_book(P, stack)),
+                "campfire" => assert!(w.campfire_place_food(P, stack.item)),
+                "decorated_pot" => w.generate_pot_loot(P, stack),
+                "jukebox" => assert!(w.insert_disc(P, stack)),
+                _ => {
+                    w.set_container_stack(P, 0, Some(stack));
+                    assert_eq!(w.container_stack(P, 0), Some(stack), "{id}");
+                }
+            }
+            if id == "furnace" {
+                w.furnace_mut(P).unwrap().recipes_used.push(RecipeUse::builtin(Item::IRON_INGOT, 1.0, 3));
+            }
+            w.drops.clear();
+            w.xp_drops.clear();
+            if suppress {
+                assert!(w.set_block_by_command(P, Block::AIR));
+                assert!(w.drops.is_empty(), "{id}: {:?}", w.drops);
+                assert!(w.xp_drops.is_empty(), "{id}");
+            } else {
+                assert!(w.set_block(P, Block::AIR));
+                let at = if id == "lectern" { P + IVec3::Y } else { P };
+                assert_eq!(w.drops, [(at, stack)], "{id}");
+                if id == "furnace" {
+                    assert_eq!(w.xp_drops, [(P, 3)]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn state_updates_keep_the_inventory_but_different_block_types_start_empty() {
+    use crate::world::{bees, utilities, wood};
+
+    let mut w = world();
+    let ore = Stack::new(Item::IRON_INGOT, 2);
+    let furnace = item_argument::parse(r#"furnace[custom_name="Kitchen"]"#).unwrap();
+    w.set_block(P, Block::FURNACE);
+    w.apply_item_components(P, &furnace);
+    w.furnace_mut(P).unwrap().input = Some(ore);
+    w.set_block_by_command(P, Block::LIT_FURNACE);
+    assert_eq!(w.furnace(P).unwrap().input, Some(ore));
+    assert_eq!(w.custom_name(P), Some("Kitchen"));
+    w.set_block_by_command(P, Block::SMOKER);
+    assert!(w.furnace(P).unwrap().input.is_none());
+    assert!(w.custom_name(P).is_none());
+
+    w.set_block_by_command(P, Block(wood::shelves::FIRST));
+    w.set_container_stack(P, 0, Some(ore));
+    assert!(w.fill_waterlogged(P));
+    assert_eq!(w.container_stack(P, 0), Some(ore));
+    w.place_by_command(P, Block(wood::shelves::FIRST + wood::shelves::STRIDE), false);
+    assert_eq!(w.container_stack(P, 0), None);
+
+    w.place_by_command(P, utilities::CAMPFIRE, true);
+    assert!(w.campfire_place_food(P, Item::RAW_BEEF));
+    assert!(w.douse_campfire(P));
+    assert!(w.campfire_slots(P).is_some());
+    w.place_by_command(P, utilities::SOUL_CAMPFIRE, true);
+    assert!(w.campfire_slots(P).is_none());
+
+    w.place_by_command(P, bees::NEST, true);
+    w.populate_bee_nest(P);
+    assert!(w.beehive(P).unwrap().bees.iter().any(Option::is_some));
+    w.place_by_command(P, bees::HIVE, true);
+    assert!(w.beehive(P).unwrap().bees.iter().all(Option::is_none));
+    assert!(w.drops.is_empty());
+    assert!(w.xp_drops.is_empty());
+}
+
+#[test]
+fn template_placement_preserves_normal_removal_effects_only_without_data_or_strict_mode() {
+    let mut w = world();
+    let book = Stack::new(Item::WRITABLE_BOOK, 1);
+    for (strict, data) in [(false, false), (false, true), (true, false), (true, true)] {
+        w.set_block(P, Block(crate::world::workstations::LECTERN_BASE));
+        assert!(w.place_lectern_book(P, book));
+        w.drops.clear();
+        assert!(w.place_template_block(P, Block::STONE, strict, data));
+        assert_eq!(w.drops.contains(&(P + IVec3::Y, book)), !strict && !data);
+        assert!(w.lectern_at(P).is_none());
+    }
+}
+
 fn loot(table: &str, seed: i64) -> ContainerLoot {
     ContainerLoot { loot_table: table.into(), seed }
 }

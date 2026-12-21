@@ -148,7 +148,7 @@ impl World {
 
     /// Keeps the chest table in step with a block change at `p` (turning a
     /// chest keeps its contents).
-    pub(super) fn track_chest(&mut self, p: IVec3, old: Block, new: Block, flags: u16) {
+    pub(super) fn track_chest(&mut self, p: IVec3, old: Block, new: Block, side_effects: bool) {
         if !is_chest(new) || (is_chest(old) && old.base() != new.base() && !super::copper::same_chest(old, new)) {
             self.chest_positions.remove(&p.to_array());
         }
@@ -159,7 +159,7 @@ impl World {
             && old.base() != new.base()
             && !super::copper::same_chest(old, new)
             && let Some(mut chest) = self.chests.remove(&p)
-            && flags & super::redstone_order::flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS == 0
+            && side_effects
         {
             if super::shulker_box::owns(old.0) {
                 // A box keeps its slots for the drop that carries them.

@@ -56,6 +56,26 @@ fn containers_keep_their_name_and_drop_it() {
 }
 
 #[test]
+fn waterlogged_chest_keeps_its_name_when_loot_is_evaluated_before_or_after_removal() {
+    let named = give(r#"chest[custom_name="Stash"]"#);
+    for remove_first in [false, true] {
+        let mut w = world();
+        place(&mut w, &named);
+        assert!(w.fill_waterlogged(P));
+        let wet = w.get_block(P).unwrap();
+        assert!(wet.is_waterlogged());
+        assert_ne!(wet, wet.canonical());
+        assert_eq!(w.custom_name(P), Some("Stash"));
+        w.drops.clear();
+        if remove_first {
+            w.set_block(P, Block::AIR);
+        }
+        w.spill_with_item(P, wet, None);
+        assert_eq!(w.drops, [(P, named)], "removed before roll: {remove_first}");
+    }
+}
+
+#[test]
 fn a_chest_lock_stays_on_the_block_but_not_its_drop() {
     let mut w = world();
     let chest = give(r#"chest[lock={items:"stick",components:{"minecraft:custom_name":"Key"}}]"#);

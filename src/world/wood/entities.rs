@@ -547,7 +547,7 @@ impl World {
     /// that stays the same family keeps its entity (a sign that turns or
     /// fills with water, a shelf powered or chained); one that goes spills
     /// its items.
-    pub(in crate::world) fn track_wood(&mut self, p: IVec3, old: Block, new: Block) {
+    pub(in crate::world) fn track_wood(&mut self, p: IVec3, old: Block, new: Block, side_effects: bool) {
         if old == new {
             return;
         }
@@ -569,7 +569,7 @@ impl World {
                 self.shelf_power(p);
             }
         }
-        if was == is {
+        if was == is && (was != 2 || old.base() == new.base()) {
             // A rotation or water change keeps this block entity. A
             // different wood or mount is a new sign, with no old grant,
             // click commands or editor.
@@ -589,12 +589,16 @@ impl World {
             }
             2 => {
                 // `Containers.dropContents`, which no rule gates (v1.0 R2).
-                if let Some(items) = self.wood.shelves.remove(&p) {
+                if let Some(items) = self.wood.shelves.remove(&p)
+                    && side_effects
+                {
                     self.drops.extend(items.into_iter().flatten().map(|s| (p, s)));
                 }
             }
             3 => {
-                if let Some(b) = self.wood.bookshelves.remove(&p) {
+                if let Some(b) = self.wood.bookshelves.remove(&p)
+                    && side_effects
+                {
                     self.drops.extend(b.books.into_iter().flatten().map(|s| (p, s)));
                 }
             }

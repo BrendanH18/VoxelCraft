@@ -40,11 +40,21 @@ impl World {
             } else {
                 0
             };
-        let spilled = self.drops.len();
-        let changed = self.edit_exact_flags(p, block, flags);
-        let new = self.drops.split_off(spilled);
-        self.drops.extend(new.into_iter().filter(|(q, _)| *q != p));
-        changed
+        self.edit_exact_flags(p, block, flags)
+    }
+
+    /// StructureTemplate clears a block entity before installing the
+    /// template's data. With no data, ordinary placement uses just
+    /// UPDATE_CLIENTS and lets the old inventory spill. Strict placement
+    /// suppresses side effects in both cases.
+    pub(crate) fn place_template_block(&mut self, p: IVec3, block: Block, strict: bool, has_data: bool) -> bool {
+        if strict || has_data {
+            self.place_by_command(p, block, strict)
+        } else {
+            self.contains_y(p.y)
+                && self.get_block(p).is_some_and(|old| old != block)
+                && self.edit_exact_flags(p, block, flags::UPDATE_CLIENTS)
+        }
     }
 
     /// `updateNeighboursOnBlockSet` for a cell that held `old`, once every

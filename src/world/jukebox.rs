@@ -796,14 +796,14 @@ impl World {
 
     /// Block changes: a jukebox that goes (`preRemoveSideEffects`) pops its
     /// record and stops; a new jukebox gets an empty entity.
-    pub(super) fn track_jukebox(&mut self, p: IVec3, old: Block, new: Block) {
+    pub(super) fn track_jukebox(&mut self, p: IVec3, old: Block, new: Block, side_effects: bool) {
         if is_jukebox(old) && !is_jukebox(new) {
             if let Some(j) = self.jukeboxes.boxes.remove(&p) {
                 if j.playing.is_some() {
                     self.jukebox_events.push((p, JukeboxEvent::Stop));
                 }
                 // `popOutTheItem`: no rule gates it (v1.0 R2).
-                if let Some(record) = j.record {
+                if side_effects && let Some(record) = j.record {
                     self.drops.push((p, record));
                 }
             }

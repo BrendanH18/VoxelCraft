@@ -200,7 +200,7 @@ impl World {
     /// Keeps the tables in step with a block change: a banner that goes
     /// leaves its entity for the drop that follows; a lectern that goes
     /// drops its book (`LecternBlockEntity.preRemoveSideEffects`).
-    pub(super) fn track_workstations(&mut self, p: IVec3, old: Block, new: Block) {
+    pub(super) fn track_workstations(&mut self, p: IVec3, old: Block, new: Block, side_effects: bool) {
         if old == new {
             return;
         }
@@ -218,7 +218,9 @@ impl World {
             self.workstations.removed.insert(p, e);
         }
         if is_lectern(old) && !is_lectern(new) {
-            if let Some(l) = self.workstations.lecterns.remove(&p) {
+            if let Some(l) = self.workstations.lecterns.remove(&p)
+                && side_effects
+            {
                 // `LecternBlockEntity.preRemoveSideEffects`: a plain item
                 // entity, which no rule gates (v1.0 R2).
                 self.drops.push((p + IVec3::Y, l.book));

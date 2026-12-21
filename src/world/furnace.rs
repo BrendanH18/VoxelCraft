@@ -762,11 +762,13 @@ impl World {
     }
 
     /// Keeps the furnace table in step with a block change at `p`.
-    pub(super) fn track_furnace(&mut self, p: IVec3, old: Block, new: Block) {
-        if is_furnace(old) && !is_furnace(new) {
+    pub(super) fn track_furnace(&mut self, p: IVec3, old: Block, new: Block, side_effects: bool) {
+        if is_furnace(old) && (!is_furnace(new) || FurnaceKind::of(old) != FurnaceKind::of(new)) {
             // Contents and stored experience don't depend on `block_drops`
             // (`AbstractFurnaceBlockEntity.preRemoveSideEffects`).
-            if let Some(mut f) = self.furnaces.remove(&p) {
+            if let Some(mut f) = self.furnaces.remove(&p)
+                && side_effects
+            {
                 self.drops.extend(f.take_all().into_iter().map(|s| (p, s)));
                 // `preRemoveSideEffects` pops the tally at the block's centre.
                 // v1.0 second gap round R15: one award per recipe.
@@ -776,7 +778,8 @@ impl World {
                     }
                 }
             }
-        } else if is_furnace(new) {
+        }
+        if is_furnace(new) {
             self.furnaces.entry(p).or_default().kind = FurnaceKind::of(new);
         }
     }

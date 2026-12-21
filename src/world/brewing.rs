@@ -325,10 +325,12 @@ impl World {
     }
 
     /// Keeps the brewing stand table in step with a block change at `p`.
-    pub(super) fn track_brewing_stand(&mut self, p: IVec3, old: Block, new: Block) {
+    pub(super) fn track_brewing_stand(&mut self, p: IVec3, old: Block, new: Block, side_effects: bool) {
         if old.is_brewing_stand() && !new.is_brewing_stand() {
             // Contents don't depend on `block_drops` (`Containers.dropContents`).
-            if let Some(mut stand) = self.brewing_stands.remove(&p) {
+            if let Some(mut stand) = self.brewing_stands.remove(&p)
+                && side_effects
+            {
                 self.drops.extend(stand.take_all().into_iter().map(|s| (p, s)));
             }
         } else if new.is_brewing_stand() {

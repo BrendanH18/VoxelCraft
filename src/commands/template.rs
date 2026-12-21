@@ -546,7 +546,7 @@ impl Server<'_> {
             if info.nbt.is_some() && old == block {
                 world.place_by_command(p, Block::AIR, true);
             }
-            if world.place_by_command(p, block, cmd.strict) {
+            if world.place_template_block(p, block, cmd.strict, info.nbt.is_some()) {
                 placed.push((p, old));
                 if let Some(nbt) = &info.nbt {
                     self.load_block_data(level, p, nbt);

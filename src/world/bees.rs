@@ -228,16 +228,20 @@ impl World {
             }
         }
     }
-    pub(in crate::world) fn track_beehives(&mut self, p: IVec3, old: Block, new: Block) {
-        if hive(old).is_some() && hive(new).is_none() {
+    pub(in crate::world) fn track_beehives(&mut self, p: IVec3, old: Block, new: Block, side_effects: bool) {
+        if let Some((nest, ..)) = hive(old)
+            && hive(new).is_none_or(|h| h.0 != nest)
+        {
             self.beehives.active.remove(&p.to_array());
             self.beehives.flowers.remove(&p.to_array());
             if let Some(h) = self.beehives.hives.remove(&p.to_array())
+                && side_effects
                 && !self.blast_suppresses_bee_release
             {
                 self.beehives.released.extend(h.bees.into_iter().flatten().map(|b| (p, b)));
             }
-        } else if let Some((_, _, honey)) = hive(new) {
+        }
+        if let Some((_, _, honey)) = hive(new) {
             self.beehives.active.insert(p.to_array());
             self.beehives.hives.entry(p.to_array()).or_default().honey = honey;
         }

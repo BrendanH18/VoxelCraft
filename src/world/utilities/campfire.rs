@@ -317,15 +317,16 @@ impl World {
 
     /// A campfire changed: a wet campfire goes out (`placeLiquid` dowses
     /// it), and one that is gone spills its food.
-    pub(super) fn track_campfire(&mut self, p: IVec3, old: Block, new: Block) {
+    pub(super) fn track_campfire(&mut self, p: IVec3, old: Block, new: Block, side_effects: bool) {
         if campfire_of(new).is_some() {
             self.utilities.fires.insert(p);
         } else if campfire_of(old).is_some() {
             self.utilities.fires.remove(&p);
         }
-        if campfire_of(old).is_some()
-            && campfire_of(new).is_none()
+        if let Some(previous) = campfire_of(old)
+            && campfire_of(new).is_none_or(|next| next.soul != previous.soul)
             && let Some(slots) = self.utilities.campfires.remove(&p)
+            && side_effects
         {
             // `Containers.dropContents`, which no rule gates (v1.0 R2).
             self.drops.extend(slots.items.into_iter().flatten().map(|s| (p, s)));
