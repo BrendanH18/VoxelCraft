@@ -98,7 +98,9 @@ struct VsOut {
     @location(8) sun_tint: vec3<f32>,
     // v1.0 final track F3: a normal quad's chunk origin in world blocks and,
     // in w, its random variant group (bits 0-3) and face (bits 4-6); `local`
-    // is the chunk-local position, so the fragment finds its cell.
+    // is the chunk-local position, so the fragment finds its cell. A water
+    // or lava face has its flow and falls in bits 10-17 (water.wgsl
+    // `fluid_data`).
     @location(9) @interpolate(flat) variant: vec4<i32>,
     @location(10) local: vec3<f32>,
     // v1.2 Track 9: the biome tint (`tint_of`): rgb the block's colour
@@ -599,6 +601,13 @@ fn terrain_vertex(vi: u32, offset: vec3<f32>, origin: vec3<i32>, tints: u32) -> 
         out.layer |= ((w1 >> 29u) & 1u) << 12u;
     }
     let flame = flame_layer(out.layer) || pack_flame;
+    // Water and lava keep their flow and falls in their AO bits, inverted
+    // (mesh.rs `fluid_data`), and are lit without AO.
+    var fluid_bits = 0u;
+    if !detail && face < 6u && (out.layer == 5u || out.layer == 46u) {
+        fluid_bits = (~w1 >> 8u) & 255u;
+        ao = 3u;
+    }
     var rel = offset + local;
     // Enhanced wind. The sun's terrain map outlives a frame, so casters stay
     // still, and `local` keeps naming the cell for cracks and variants.
@@ -635,7 +644,8 @@ fn terrain_vertex(vi: u32, offset: vec3<f32>, origin: vec3<i32>, tints: u32) -> 
     // Preserve the owning cell of an offset plant or a model spilling
     // outside its block. A merged surface resolves its cell per pixel.
     let owner = select(0u, (1u << 28u) | ((w0 & 0x3ffffu) << 10u), detail || face >= 6u);
-    out.variant = vec4<i32>(origin, i32(group | (face << 4u) | second | (u32(detail) << 9u) | owner | family_bits(surface)));
+    out.variant = vec4<i32>(origin, i32(group | (face << 4u) | second | (u32(detail) << 9u) | owner | family_bits(surface)
+        | (fluid_bits << 10u)));
     out.local = local;
     // v1.2 Track 9 (owner decision 8): Java's quarter light levels, word 3.
     let quarters = (w3 >> (4u * c)) & 15u;
@@ -853,7 +863,16 @@ fn fs_translucent(in: VsOut, @builtin(front_facing) front: bool) -> @location(0)
     let surface = in.layer == 5u && in.normal.y > 0.5 && (in.variant.w & 512) == 0;
     let underside = !front && surface && in.rel.y > 0.0;
     if !front && !underside { discard; }
-    var tex = sample_block_grad(in.uv + select(vec2<f32>(0.0), vec2<f32>(step, step), portal), in.layer, dx, dy);
+    // Water Detail moves flowing water's and lava's texture with the flow
+    // (water.wgsl `fluid_shift`).
+    let fluid = g.detail.z > 0.5 && (in.variant.w & 512) == 0 && (in.layer == 5u || in.layer == 46u);
+    var flow = 0u;
+    var uv = in.uv;
+    if fluid {
+        flow = fluid_data(in);
+        uv += fluid_shift(in, flow);
+    }
+    var tex = sample_block_grad(uv + select(vec2<f32>(0.0), vec2<f32>(step, step), portal), in.layer, dx, dy);
     if portal {
         let other = textureSampleGrad(blocks, blocks_sampler, in.uv + vec2<f32>(-step, step), PORTAL_LAYER, dx, dy);
         tex = (tex + other) * 0.5;
@@ -866,23 +885,33 @@ fn fs_translucent(in: VsOut, @builtin(front_facing) front: bool) -> @location(0)
         let a = sin(dot(p, vec2<f32>(0.7853982, 0.3926991)) + 0.4188790 * t);
         let b = cos(dot(p, vec2<f32>(-0.3926991, 1.5707963)) - 0.6283185 * t);
         let ripple = round(vec2<f32>(a, b) * 1.7) / 16.0;
-        let hot = sample_block_grad(in.uv + ripple, in.layer, dx, dy);
+        let hot = sample_block_grad(uv + ripple, in.layer, dx, dy);
         let heat = a * b * 0.5 + 0.5;
         tex = vec4<f32>(hot.rgb * mix(vec3<f32>(0.88, 0.63, 0.55), vec3<f32>(1.08, 1.16, 1.06), heat), hot.a);
     }
-    if surface && g.detail.z > 0.5 && has_scene() && still_water(in) {
+    if surface && g.detail.z > 0.5 && has_scene() && (still_water(in) || (flow & FLUID_FLOWS) != 0u) {
         let mean = sample_block_grad(in.uv, in.layer, vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0));
         return detailed_water(in, tex.rgb, mean.rgb);
     }
     var color = damaged(in, apply_tint(tex.rgb, in.tint)) * lighting(in);
     var alpha = tex.a;
+    if fluid && in.layer == 5u && in.normal.y < 0.5 && (flow & (FLUID_FALL | FLUID_STEP)) != 0u {
+        let fall = falling_water(in, color, alpha, flow);
+        return vec4<f32>(apply_fog(fall.rgb, in.dist, in.rel), fall.a);
+    }
     if g.detail.y > 0.5 {
         let iced = clear_surface(in, color, alpha);
         color = iced.rgb;
         alpha = iced.a;
     }
     // Lava and portals.
-    if g.stages.y > 0.5 { color += emission(in.layer, tex.rgb, in.light.y); }
+    var glow = vec3<f32>(0.0);
+    if g.stages.y > 0.5 { glow = emission(in.layer, tex.rgb, in.light.y); }
+    if fluid && in.layer == 46u {
+        color = lava_surface(in, color, glow);
+    } else {
+        color += glow;
+    }
     if underside && g.water.w > 0.5 {
         let cos_theta = clamp(dot(normalize(in.rel), water_normal(in.rel)), 0.0, 1.0);
         // A narrow, brighter window overhead and denser water at grazing

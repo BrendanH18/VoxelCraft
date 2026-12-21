@@ -17364,6 +17364,151 @@
     [-6, 152, 24, -6, 152, 24, "soul torch"]
    ],
    "args": ["--graphics", "enhanced"]
+  },
+  {
+   "name": "waterfall-pool",
+   "group": "flowing-water-lava-haze",
+   "description": "A waterfall off a cliff into a sand-bedded pool at noon, after the water has run for six seconds. Compare the fall and its foot, the foam where it lands and the flowing water on the cliff top.",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "time": 0.3,
+   "wait": 6,
+   "pose": [9.5, 151.5, 9.5, 135, -8],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "fill": [
+    [-10, 144, 4, 10, 148, 26, "stone"],
+    [-8, 145, 8, 8, 145, 19, "sand"],
+    [-8, 146, 8, 8, 148, 19, "water"],
+    [-10, 149, 20, 10, 157, 26, "stone"],
+    [-10, 158, 20, -2, 158, 26, "stone"],
+    [2, 158, 20, 10, 158, 26, "stone"],
+    [-1, 158, 25, 1, 158, 26, "stone"],
+    [0, 158, 23, 0, 158, 23, "water"]
+   ],
+   "args": ["--graphics", "enhanced"]
+  },
+  {
+   "name": "stream-steps",
+   "group": "flowing-water-lava-haze",
+   "description": "A stream on stone between brick walls that runs seven blocks, drops a block and runs on, at noon from its lower end, after eight seconds. Compare the ripples running downstream, the step and its foam.",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "time": 0.3,
+   "wait": 8,
+   "pose": [0.5, 154.5, 6.5, 90, -24],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "fill": [
+    [-3, 149, 4, 3, 149, 30, "stone"],
+    [-2, 150, 18, 2, 150, 30, "stone"],
+    [-3, 150, 4, -3, 152, 30, "stone bricks"],
+    [3, 150, 4, 3, 152, 30, "stone bricks"],
+    [-2, 151, 25, 2, 152, 30, "stone bricks"],
+    [-2, 151, 24, 2, 151, 24, "water"]
+   ],
+   "args": ["--graphics", "enhanced"]
+  },
+  {
+   "name": "lava-pool",
+   "group": "flowing-water-lava-haze",
+   "description": "A lava pool in a stone brick yard, fed by lava that runs off a ledge on the back wall, at noon after twelve seconds. Compare the crust and cracks, the fall, the glow and the air over the lava.",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "time": 0.3,
+   "wait": 12,
+   "pose": [6.5, 152.5, 7.5, 125, -14],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "fill": [
+    [-8, 148, 6, 8, 149, 24, "stone bricks"],
+    [-5, 148, 10, 5, 148, 18, "basalt"],
+    [-5, 149, 10, 5, 149, 18, "lava"],
+    [-8, 150, 24, 8, 156, 24, "stone bricks"],
+    [-1, 150, 21, 1, 152, 23, "stone bricks"],
+    [0, 153, 22, 0, 153, 22, "lava"]
+   ],
+   "args": ["--graphics", "enhanced"]
+  },
+  {
+   "name": "campfire-haze",
+   "group": "flowing-water-lava-haze",
+   "description": "Fire on netherrack and two campfires before a stone brick wall at noon. Compare the air over the flames against the wall.",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "time": 0.3,
+   "pose": [0.5, 151.6, 6.5, 90, -4],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "fill": [
+    [-6, 149, 6, 6, 149, 16, "stone"],
+    [-6, 150, 16, 6, 156, 16, "stone bricks"],
+    [-3, 150, 12, -2, 150, 12, "netherrack"],
+    [-3, 151, 12, -2, 151, 12, "fire"],
+    [2, 150, 12, 3, 150, 12, "campfire"]
+   ],
+   "args": ["--graphics", "enhanced"]
+  },
+  {
+   "name": "lagoon-up",
+   "group": "flowing-water-lava-haze",
+   "description": "Under water in an open 25 x 25 pool seven blocks deep at noon, looking a little up toward the far wall: the light falling through the surface, the round window of sky and the colour of the water.",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "time": 0.3,
+   "pose": [0.5, 142.6, -8.5, 90, 18],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "fill": [
+    [-13, 138, -13, 13, 138, 13, "stone bricks"],
+    [-13, 139, -13, 13, 147, -13, "stone bricks"],
+    [-13, 139, 13, 13, 147, 13, "stone bricks"],
+    [-13, 139, -12, -13, 147, 12, "stone bricks"],
+    [13, 139, -12, 13, 147, 12, "stone bricks"],
+    [-12, 139, -12, 12, 139, 12, "sand"],
+    [-12, 140, -12, 12, 146, 12, "water"],
+    [-4, 140, 5, -3, 146, 6, "stone bricks"],
+    [3, 140, 8, 3, 143, 8, "oak log"],
+    [5, 140, 2, 6, 141, 3, "tube coral block"],
+    [-6, 140, -1, -6, 140, -1, "brain coral block"]
+   ],
+   "args": ["--graphics", "enhanced"]
+  },
+  {
+   "name": "lagoon-floor",
+   "group": "flowing-water-lava-haze",
+   "description": "The same pool from the same place, looking down at its sand bed, a post and coral: the caustics under the surface and the colour of the water with distance.",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "time": 0.3,
+   "pose": [0.5, 142.6, -8.5, 90, -28],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "fill": [
+    [-13, 138, -13, 13, 138, 13, "stone bricks"],
+    [-13, 139, -13, 13, 147, -13, "stone bricks"],
+    [-13, 139, 13, 13, 147, 13, "stone bricks"],
+    [-13, 139, -12, -13, 147, 12, "stone bricks"],
+    [13, 139, -12, 13, 147, 12, "stone bricks"],
+    [-12, 139, -12, 12, 139, 12, "sand"],
+    [-12, 140, -12, 12, 146, 12, "water"],
+    [-4, 140, 5, -3, 146, 6, "stone bricks"],
+    [3, 140, 8, 3, 143, 8, "oak log"],
+    [5, 140, 2, 6, 141, 3, "tube coral block"],
+    [-6, 140, -1, -6, 140, -1, "brain coral block"]
+   ],
+   "args": ["--graphics", "enhanced"]
+  },
+  {
+   "name": "monument-above",
+   "group": "flowing-water-lava-haze",
+   "description": "Thirteen blocks over the deep ocean west of the seed's ocean monument (24, 48, 712) at noon, looking down at it: how much of a landmark twenty blocks under the surface shows through the water.",
+   "size": [1280, 720],
+   "time": 0.3,
+   "pose": [24.5, 76, 668.5, 90, -32],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": ["--graphics", "enhanced"]
   }
  ]
 }

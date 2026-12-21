@@ -18,6 +18,7 @@
 //! | 0    | 31    | flip: triangulate along the other diagonal         |
 //! | 1    | 0-7   | texture layer, low 8 bits                          |
 //! | 1    | 8-15  | ambient occlusion per corner, 2 bits (0 dark .. 3) |
+//! |      |       | (a fluid's: its flow and falls, inverted; [`fluid_data`]) |
 //! | 1    | 16-20 | water surface drop of the upper edge, 1/16 block   |
 //! | 1    | 21-24 | texture layer, high 4 bits (normal and cross quads) |
 //! | 1    | 25-26 | random variant group (v1.0 final track F3)         |
@@ -338,6 +339,10 @@ pub struct MeshInput {
     /// the states they take over ([`crate::resource_pack::models`]); `None`
     /// without packs.
     pub pack: Option<Arc<crate::resource_pack::models::Baked>>,
+    /// Round 2 of Enhanced graphics: water and lava faces keep their flow
+    /// and falls ([`fluid_data`]) for Water Detail. Off, as for Classic,
+    /// they mesh as they always did, quad for quad.
+    pub fluid_detail: bool,
 }
 
 impl MeshInput {
@@ -808,6 +813,84 @@ fn fluid_light(blocks: &[Block], sky: &[u8], blk: &[u8], i: usize, face: usize) 
     let other = if face == 3 { i - D * D } else { i + D * D };
     let (a, b) = (cell_light(blocks, sky, blk, i), cell_light(blocks, sky, blk, other));
     u64::from(a.0.max(b.0) | a.1.max(b.1) << 4) * 0x0101_0101
+}
+
+/// Enhanced graphics' fluid data for a fluid face (`fluid_data` in
+/// `water.wgsl`), only with [`MeshInput::fluid_detail`]: faces with
+/// different data don't merge, so without it fluids mesh as they did. It is
+/// stored inverted in word 1's AO bits, which a fluid leaves at 0xFF, so a
+/// face without any is the quad it was. A top's bits 0-2 are the direction of Java's flow
+/// (`FlowingFluid.getFlow`) in eighths of a turn from +x toward +z, bit 3
+/// says it flows (a source stays still), and bits 4-7 that a fall lands
+/// beside it on +x, -x, +z or -z. A side's bit 4 says a fall passes it (the
+/// same fluid is above), bit 5 that it rises out of lower fluid (the same
+/// fluid is across it: a step, or the cell a fall lands in), and bit 7 that
+/// its fall reaches fluid just below and across it.
+const FLUID_FLOWS: u64 = 1 << 3;
+const FLUID_FALL: u64 = 1 << 4;
+const FLUID_STEP: u64 = 1 << 5;
+const FLUID_LANDS: u64 = 1 << 7;
+/// The fluid data's place in the merge key, above [`FLUID`].
+const FLUID_DATA_SHIFT: u32 = 97;
+
+#[inline]
+fn fluid_data(blocks: &[Block], i: isize, face: usize, strides: [isize; 3]) -> u64 {
+    let at = |o: isize| water_view(blocks[(i + o) as usize]);
+    let b = at(0);
+    let Some(fluid) = b.fluid() else { return 0 };
+    let same = |c: Block| c.fluid() == Some(fluid);
+    let (sx, sy, sz) = (strides[0], strides[1], strides[2]);
+    // `FluidState.getOwnHeight`: lava's three levels step by two.
+    let height = |c: Block| {
+        let step = if fluid == crate::world::block::Fluid::Lava { 2 } else { 1 };
+        if same(c) { f32::from(8 - (c.fluid_level().unwrap_or(0) * step).min(7)) / 9.0 } else { 0.0 }
+    };
+    let sides = [(sx, 1.0f32, 0.0f32), (-sx, -1.0, 0.0), (sz, 0.0, 1.0), (-sz, 0.0, -1.0)];
+    match face {
+        2 => {
+            let mut data = 0;
+            for (k, &(o, _, _)) in sides.iter().enumerate() {
+                if same(at(o)) && same(at(o + sy)) {
+                    data |= 1 << (4 + k);
+                }
+            }
+            if b.fluid_level() == Some(0) && b != fluid.falling() {
+                return data;
+            }
+            let own = height(b);
+            let (mut x, mut z) = (0.0f32, 0.0f32);
+            for (o, dx, dz) in sides {
+                let n = at(o);
+                let g = if same(n) {
+                    own - height(n)
+                } else if n.fluid().is_none() && !n.is_solid() && same(at(o - sy)) {
+                    own - (height(at(o - sy)) - 0.888_888_9)
+                } else {
+                    0.0
+                };
+                x += dx * g;
+                z += dz * g;
+            }
+            if x == 0.0 && z == 0.0 {
+                return data;
+            }
+            let eighth = (z.atan2(x) / std::f32::consts::FRAC_PI_4).round() as i32;
+            data | FLUID_FLOWS | eighth.rem_euclid(8) as u64
+        }
+        3 => 0,
+        _ => {
+            let o = [sx, -sx, 0, 0, sz, -sz][face];
+            let fall = same(at(sy));
+            let mut data = if fall { FLUID_FALL } else { 0 };
+            if same(at(o)) {
+                data |= FLUID_STEP;
+            }
+            if fall && same(at(o - sy)) {
+                data |= FLUID_LANDS;
+            }
+            data
+        }
+    }
 }
 
 /// v1.2 Track 9: the quad record list of one pass. It takes four-word
@@ -1515,7 +1598,7 @@ pub fn build(input: &MeshInput, region: &mut Region) -> MeshData {
     region.copy_light(&input.light);
     let mut tinter = Tinter::new(input);
     let pack = input.pack.as_deref().map(|p| &p.blocks).filter(|p| !p.ids.is_empty());
-    let mut mesh = mesh_region(region, &mut tinter, input.origin, pack);
+    let mut mesh = mesh_region(region, &mut tinter, input.origin, pack, input.fluid_detail);
     // Entry bits saturate at TINT_MAX. Later colours cannot be
     // referenced, even on a chunk with a different tint in every cell.
     tinter.palette.truncate(TINT_MAX as usize);
@@ -1535,6 +1618,7 @@ fn mesh_region(
     tinter: &mut Tinter,
     origin: glam::IVec3,
     pack: Option<&crate::resource_pack::models::Blocks>,
+    fluid_detail: bool,
 ) -> MeshData {
     let blocks = &r.blocks[..];
     let (sky, blk) = (&r.sky[..], &r.block_light[..]);
@@ -1777,7 +1861,13 @@ fn mesh_region(
                                 | drop
                                 | light << LIGHT_SHIFT,
                         ) | u128::from(extra) << WORD3_SHIFT
-                            | if fluid { FLUID } else { 0 };
+                            | if fluid && fluid_detail {
+                                FLUID | u128::from(fluid_data(blocks, i, face, strides)) << FLUID_DATA_SHIFT
+                            } else if fluid {
+                                FLUID
+                            } else {
+                                0
+                            };
                         present[vv] |= 1 << uu;
                     }
                 }
@@ -1823,6 +1913,7 @@ fn mesh_region(
                     }
 
                     let word3 = (key >> WORD3_SHIFT) as u32;
+                    let fluid_data = (key >> FLUID_DATA_SHIFT) as u32 & 0xFF;
                     let key = key as u64 as u128 | key & FLUID;
                     let layer = ((key & 0xFFF) | (key >> LAYER_BIT_12_SHIFT & 1) << 12) as u32;
                     // Fluids have no AO; their upper edge is lowered instead
@@ -1833,6 +1924,8 @@ fn mesh_region(
                         (((key >> AO_SHIFT) & 0xFF) as u32, ((key >> DROP_SHIFT) & 31) as u32)
                     };
                     let flip = flip_corners(corner_ao, (key >> LIGHT_SHIFT) as u32, word3);
+                    // A fluid's AO bits carry its data, inverted ([`fluid_data`]).
+                    let ao_bits = if key & FLUID != 0 { !fluid_data & 0xFF } else { corner_ao };
                     let mut pos = [0u32; 3];
                     pos[d] = (slice + positive as usize) as u32;
                     pos[u] = uu as u32;
@@ -1846,7 +1939,7 @@ fn mesh_region(
                             | (h as u32 - 1) << 26
                             | flip << 31,
                         (layer & 255)
-                            | corner_ao << 8
+                            | ao_bits << 8
                             | drop << 16
                             | (layer >> 8 & 15) << 21
                             | (((key >> GROUP_SHIFT) & 7) as u32) << WORD_GROUP_SHIFT
@@ -2493,8 +2586,14 @@ mod tests {
     /// [`mesh_blocks`], and the blocks the world holds at those cells once
     /// placed (a door's halves pair up, an unpowered iron door shuts).
     fn mesh_placed(blocks: &[([usize; 3], Block)]) -> (MeshData, Vec<Block>) {
+        mesh_placed_with(blocks, false)
+    }
+
+    /// [`mesh_placed`], with Enhanced's fluid data or without.
+    fn mesh_placed_with(blocks: &[([usize; 3], Block)], fluid_detail: bool) -> (MeshData, Vec<Block>) {
         let columns = (-1..=1).flat_map(|z| (-1..=1).map(move |x| glam::IVec2::new(x, z)));
         let mut world = crate::world::lighting::flat_test_world(columns, -64);
+        world.set_fluid_detail(fluid_detail);
         let at = |p: [usize; 3]| glam::IVec3::new(p[0] as i32, 64 + p[1] as i32, p[2] as i32);
         for &(p, b) in blocks {
             world.edit(at(p), b, false);
@@ -3642,6 +3741,62 @@ mod tests {
                 assert!(expected.contains(&c.pos[1]), "{c:?}");
             }
         }
+    }
+
+    /// Enhanced graphics' fluid data ([`fluid_data`]) in the water quads'
+    /// AO bits, inverted: per face, sorted.
+    fn fluid_bits(m: &MeshData, face: u32) -> Vec<u32> {
+        let water = |q: &&[u32; 4]| q[1] & 0xFF == u32::from(crate::world::block::tex::WATER);
+        let mut bits: Vec<_> =
+            m.quads.iter().filter(water).filter(|q| (q[0] >> 18) & 7 == face).map(|q| !(q[1] >> 8) & 0xFF).collect();
+        bits.sort_unstable();
+        bits
+    }
+
+    #[test]
+    fn fluids_carry_their_flow_and_falls() {
+        use crate::world::block::Fluid;
+        let mesh_blocks = |cells: &[([usize; 3], Block)]| mesh_placed_with(cells, true).0;
+        // A fall onto the middle of a pool: the tops round it foam on the
+        // side it lands, and the fall's sides know they pass a fall that
+        // reaches water just below. The fall's own top has nothing.
+        let mut cells = vec![([5, 6, 5], Fluid::Water.falling()), ([5, 7, 5], Fluid::Water.falling())];
+        for x in 4..=6 {
+            for z in 4..=6 {
+                cells.push(([x, 5, z], Block::WATER));
+            }
+        }
+        let m = mesh_blocks(&cells);
+        // Without Water Detail the pool and the fall mesh as they did,
+        // merged across the cells the data tells apart.
+        let classic = mesh_placed(&cells).0;
+        assert!(classic.quads.iter().all(|q| (q[1] >> 8) & 0xFF == 0xFF));
+        assert!(classic.quads.len() <= m.quads.len(), "{} {}", classic.quads.len(), m.quads.len());
+        assert_eq!(fluid_bits(&m, 2), [0, 0, 0, 0, 0, 1 << 4, 1 << 5, 1 << 6, 1 << 7]);
+        // Each side: the pool's and the fall's upper cell, which no fall
+        // passes, the fall's lower cell, and the cell it lands in, which
+        // rises 2/16 out of the pool round it.
+        for face in [0, 1, 4, 5] {
+            let fall = (FLUID_FALL | FLUID_LANDS) as u32;
+            let landing = (FLUID_FALL | FLUID_STEP) as u32;
+            assert_eq!(fluid_bits(&m, face), [0, 0, landing, fall], "{face}");
+        }
+        assert!(fluid_bits(&m, 3).iter().all(|&b| b == 0));
+
+        // Java's flow: down a row of levels toward +x, and between two
+        // sources toward +x and +z.
+        let row = [
+            ([10, 5, 10], Block::WATER),
+            ([11, 5, 10], Block::flowing_water(1)),
+            ([12, 5, 10], Block::flowing_water(2)),
+        ];
+        assert_eq!(fluid_bits(&mesh_blocks(&row), 2), [0, FLUID_FLOWS as u32, FLUID_FLOWS as u32]);
+        let corner = [([19, 5, 20], Block::WATER), ([20, 5, 19], Block::WATER), ([20, 5, 20], Block::flowing_water(1))];
+        assert_eq!(fluid_bits(&mesh_blocks(&corner), 2), [0, 0, FLUID_FLOWS as u32 | 1]);
+
+        // A lone still block has none, so it meshes as it did before.
+        let still = mesh_blocks(&[([5, 5, 5], Block::WATER)]);
+        assert!(still.quads.iter().all(|q| (q[1] >> 8) & 0xFF == 0xFF));
     }
 
     #[test]

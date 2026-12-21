@@ -802,6 +802,8 @@ const CHUNK_WGSL: &str = view_shader!(
     "passes",
     "sun",
     "water",
+    "waves",
+    "lava",
     "color",
     "lightmap",
     "fog",

@@ -555,8 +555,8 @@ impl Renderer {
         if e.volumetric_fog != Quality::Off {
             post.mist.draw(encoder, &stage, &images.depth, self.hue.levels(slot), self.sun_supported);
         }
-        if e.heat_haze {
-            post.haze.draw(encoder, &stage);
+        if let Some(mode) = haze::mode(p, self.sun.shining) {
+            post.haze.draw(encoder, &stage, mode, self.sun.shining);
         }
         if smoothing {
             let edges = self.edges.as_ref().unwrap();
@@ -639,6 +639,8 @@ mod tests {
             ("contact and tint", super::contact::WGSL),
             ("mist", super::mist::WGSL),
             ("mist without sun maps", super::mist::FLAT_WGSL),
+            ("haze", super::haze::WGSL),
+            ("haze, lit", super::haze::LIT_WGSL),
             ("bloom", super::bloom::WGSL),
             ("volumetric clouds", super::clouds::WGSL),
             ("temporal", super::temporal::WGSL),
