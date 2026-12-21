@@ -19,12 +19,21 @@ const SLOTS: usize = 8;
 /// world, edge filter, hands, HUD, six blur passes, menu and the Enhanced
 /// effects, plus an indirect presentation. Rounded up to the next 256-byte
 /// slot boundary (16 passes). A stage that records more passes raises
-/// `post::PASSES`, and this follows.
-pub const MAX_PASSES: u32 = (4 * (10 + super::blur::PASSES as u32 + super::post::PASSES) + 1).next_multiple_of(16);
+/// `post::PASSES`, and this follows, up to what one query set holds. Four
+/// views with every effect at its highest can need a few more passes than
+/// that; such a frame isn't timed (`resolve` drops it), as for any frame
+/// over the budget. Benchmarks draw one view.
+pub const MAX_PASSES: u32 = {
+    let wanted = (4 * (10 + super::blur::PASSES as u32 + super::post::PASSES) + 1).next_multiple_of(16);
+    let room = wgpu::QUERY_SET_MAX_QUERIES / (2 * SLOTS as u32) / 16 * 16;
+    if wanted < room { wanted } else { room }
+};
 /// Queries per slot: a start and an end for each pass.
 const QUERIES_PER_SLOT: u32 = MAX_PASSES * 2;
 // The ring is one query set, which can't grow past WebGPU's limit.
 const _: () = assert!(SLOTS as u32 * QUERIES_PER_SLOT <= wgpu::QUERY_SET_MAX_QUERIES);
+// Two views with every effect on are always timed in full.
+const _: () = assert!(2 * (10 + super::blur::PASSES as u32 + super::post::PASSES) + 1 <= MAX_PASSES);
 /// Bytes between slots in the resolve buffer (its offsets must be aligned).
 const SLOT_STRIDE: u64 =
     (QUERIES_PER_SLOT as u64 * wgpu::QUERY_SIZE as u64).next_multiple_of(wgpu::QUERY_RESOLVE_BUFFER_ALIGNMENT);

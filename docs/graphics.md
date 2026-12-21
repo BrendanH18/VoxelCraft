@@ -20,28 +20,30 @@ voxelcraft --graphics enhanced --graphics-effects off,bloom=high    # one effect
 | `ambientOcclusion` | off, medium, high | Soft contact shade from the view's depth |
 | `bloom` | off, medium, high | Glow round light brighter than the display |
 | `lightShafts` | off, medium, high | Sun and moon light in the air |
-| `waterDetail` | off, medium, high | Refraction, depth colour, foam, waves, caustics; flowing water, falls, lava and the view under water (round 2) |
+| `waterDetail` | off, medium, high | Refraction, depth colour, foam, waves, caustics; flowing water, falls, lava and the view under water |
 | `surfaceDetail` | off, medium, high | Relief, highlights, and rain and snow by biome |
 | `detailedSky` | on, off | Sky, clouds, weather and dimension atmosphere, the moon's phases, shooting stars, rainbows and auroras |
 | `wavingPlants` | on, off | Wind in plants and leaves |
 | `coloredLight` | on, off | Block light takes its source's colour |
 | `screenReflections` | off, medium, high | Glossy blocks and wet ground mirror the world on screen ([Screen reflections](#screen-reflections)) |
 | `volumetricClouds` | off, medium, high | Java's clouds as lit volumes, with Detailed Sky ([Volumetric clouds and the night sky](#volumetric-clouds-and-the-night-sky)) |
-| `volumetricFog` | off, medium, high | Mist, haze and dust that daylight, the sun, lamps and dynamic lights light (round 2) |
-| `dynamicLights` | on, off | Light from held, dropped, burning and glowing things, shots, fireworks, lightning and explosions (round 2) |
-| `particleDetail` | on, off | Glowing and soft-edged particles that take the sun's shadow and the light's colour (round 2) |
-| `contactShadows` | on, off | Small sharp shadows where things meet; needs Sun Shadows (round 2) |
-| `coloredShadows` | on, off | Sunlight through clear blocks takes their colour; needs Sun Shadows (round 2) |
-| `heatHaze` | on, off | Air shimmers over lava and fire, and the view sways under water (round 2) |
+| `volumetricFog` | off, medium, high | Mist, haze and dust that daylight, the sun, lamps and dynamic lights light |
+| `dynamicLights` | on, off | Light from held, dropped, burning and glowing things, shots, fireworks, lightning and explosions |
+| `particleDetail` | on, off | Glowing and soft-edged particles that take the sun's shadow and the light's colour |
+| `contactShadows` | on, off | Small sharp shadows where things meet; needs Sun Shadows |
+| `coloredShadows` | on, off | Sunlight through clear blocks takes their colour; needs Sun Shadows |
+| `heatHaze` | on, off | Air shimmers over lava and fire, and the view sways under water |
 | `eyeAdaptation` | on, off | Exposure eases toward the view's brightness: up to half again in the dark, a little less in glare |
-| `temporalSmoothing` | off, medium, high | Smooth edges and steady detail, gathered over frames; Render Scale's upscaling (round 2) |
-| `motionBlur` | off, medium, high | A short streak along the camera's movement (round 2) |
+| `temporalSmoothing` | off, medium, high | Smooth edges and steady detail, gathered over frames; Render Scale's upscaling |
+| `motionBlur` | off, medium, high | A short streak along the camera's movement |
 | `depthOfField` | off, medium, high | Blur nearer and farther than the crosshair, before the hands |
 | `lensFlare` | on, off | Glare, a starburst and ghosts from the sun and moon, and a slight vignette |
 | `colorGrading` | off, medium, high | A film's contrast and colour, by the hour, weather, biome and dimension |
 
-Round 2's settings are saved and have buttons, but they draw nothing yet
-([Round 2](#round-2)). Old settings files get the defaults: Medium for
+The rows from `screenReflections` down are round 2's
+([Round 2](#round-2)), which also added to Surface Detail, Water Detail and
+Detailed Sky. They are saved and have buttons like the rest. Old settings
+files get the defaults: Medium for
 `screenReflections`, `volumetricClouds` and `volumetricFog`, on for the
 switches except `lensFlare`, and off for `temporalSmoothing`, `motionBlur`,
 `depthOfField`, `lensFlare` and `colorGrading`.
@@ -98,8 +100,7 @@ Enhanced draws it into an HDR image the size of the view
 13. **Resolve**: bloom, exposure, the tone curve and dither, into the view's
     rectangle of the 8-bit frame. The interface draws after it and is never graded.
 
-The round-2 stages are in place and record nothing yet. Each runs only when
-its setting is on. Up to step 8 a stage draws into the image Edge Smoothing
+Each round-2 stage runs only when its setting is on. Up to step 8 a stage draws into the image Edge Smoothing
 filters, if it is on; from step 8 on, into the view's HDR image.
 
 Colours are linear, and 1 is the display's white. The resolve leaves every
@@ -151,8 +152,16 @@ included (`post::ROOM`, checked by a test).
 
 The owner asked for a second round of effects on 2026-12-21
 ([roadmap](roadmap.md#enhanced-graphics-2026-12-21)). Eight tracks share the
-foundation below and fill in one part each. Until a track's effect draws,
-Classic and Enhanced give exactly the pixels they gave before.
+foundation below and fill in one part each. Classic gives exactly the pixels it
+gave before, and so does Enhanced with an effect off, with three intended
+exceptions:
+
+- A held torch's light moved from Coloured Light to Dynamic Lights, so with
+  Dynamic Lights off a held light no longer lights the view.
+- Enhanced lights the night by the moon's phase, whatever the effects
+  ([Contact and coloured shadows](#contact-and-coloured-shadows)).
+- Rain and snow cross-fade through a Blindness or Darkness fade instead of
+  switching in one frame.
 
 ### Settings as uniforms
 
@@ -211,19 +220,20 @@ Data that isn't a setting reaches the renderer in one path:
 | Eye adaptation | T5 | `post/exposure.rs` | `exposure.wgsl` |
 | Lens flare | T5 | `post/lens.rs` | `lens.wgsl` |
 
-Each has `new`, `release` and `draw`, which records nothing yet. The shaders
-are empty and not compiled. A stage that gets code:
+Each has `new`, `release` and `draw`. A stage:
 
 - builds its shader with `view_shader!` and adds it to
   `stage_shaders_parse_and_validate`;
 - raises its own `PASSES` to the passes it records, which `post::PASSES` and
   the GPU timer's `MAX_PASSES` follow, and uses its own `Phase`
-  (`submission.rs`). The timer's query set holds at most 4096 queries, so
-  `post::PASSES` can grow from 24 to 47 before its check fails: 23 more
-  passes for all the stages together;
-- adds its test to `any_effect` in `resolve.wgsl` in place of its comment, so
-  the resolve dithers while it draws. Until then `any_effect` counts only the
-  first round's effects.
+  (`submission.rs`). With every round-2 stage `post::PASSES` is 49, against
+  24 after round 1. The GPU timer (`gpu_timer.rs`, benchmark runs only)
+  reserves passes for four split-screen views up to what one query set
+  holds; four views with every effect at its highest can need a few more,
+  and such a frame isn't timed. A compile-time check keeps two whole views
+  within it;
+- adds its test to `any_effect` in `resolve.wgsl`, so the resolve dithers
+  while it draws.
 
 ### World-shader hooks
 
