@@ -95,7 +95,9 @@ struct VsOut {
     @location(8) sun_tint: vec3<f32>,
     // v1.0 final track F3: a normal quad's chunk origin in world blocks and,
     // in w, its random variant group (bits 0-3) and face (bits 4-6); `local`
-    // is the chunk-local position, so the fragment finds its cell.
+    // is the chunk-local position, so the fragment finds its cell. A water
+    // or lava face has its flow and falls in bits 10-17 (water.wgsl
+    // `fluid_data`).
     @location(9) @interpolate(flat) variant: vec4<i32>,
     @location(10) local: vec3<f32>,
     // v1.2 Track 9: the biome tint (`tint_of`): rgb the block's colour
@@ -596,6 +598,13 @@ fn terrain_vertex(vi: u32, offset: vec3<f32>, origin: vec3<i32>, tints: u32) -> 
         out.layer |= ((w1 >> 29u) & 1u) << 12u;
     }
     let flame = flame_layer(out.layer) || pack_flame;
+    // Water and lava keep their flow and falls in their AO bits, inverted
+    // (mesh.rs `fluid_data`), and are lit without AO.
+    var fluid_bits = 0u;
+    if !detail && face < 6u && (out.layer == 5u || out.layer == 46u) {
+        fluid_bits = (~w1 >> 8u) & 255u;
+        ao = 3u;
+    }
     var rel = offset + local;
     // Enhanced wind. The sun's terrain map outlives a frame, so casters stay
     // still, and `local` keeps naming the cell for cracks and variants.
@@ -632,7 +641,8 @@ fn terrain_vertex(vi: u32, offset: vec3<f32>, origin: vec3<i32>, tints: u32) -> 
     // Preserve the owning cell of an offset plant or a model spilling
     // outside its block. A merged surface resolves its cell per pixel.
     let owner = select(0u, (1u << 28u) | ((w0 & 0x3ffffu) << 10u), detail || face >= 6u);
-    out.variant = vec4<i32>(origin, i32(group | (face << 4u) | second | (u32(detail) << 9u) | owner | family_bits(surface)));
+    out.variant = vec4<i32>(origin, i32(group | (face << 4u) | second | (u32(detail) << 9u) | owner | family_bits(surface)
+        | (fluid_bits << 10u)));
     out.local = local;
     // v1.2 Track 9 (owner decision 8): Java's quarter light levels, word 3.
     let quarters = (w3 >> (4u * c)) & 15u;

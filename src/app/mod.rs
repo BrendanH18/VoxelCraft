@@ -3172,6 +3172,13 @@ impl Game {
         // v1.2 Track 9: Biome Blend (a no-op unless it changed, or this is
         // a new world or dimension).
         self.world.set_biome_blend(self.settings.biome_blend);
+        // Round 2 of Enhanced graphics: fluids' flow for Water Detail, and
+        // Classic's quads without it.
+        self.world.set_fluid_detail(
+            self.settings.enhanced_graphics
+                && self.renderer.effects_supported
+                && self.settings.effects.water != crate::render::Quality::Off,
+        );
         // v1.7 Track 4: and when the packs' colour maps changed.
         self.world.sync_pack_tints();
         // v1.10 Track 6 (PLY-03d): spectators under
