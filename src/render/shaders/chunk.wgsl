@@ -803,7 +803,11 @@ fn damaged(in: VsOut, rgb: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_opaque(in: VsOut) -> @location(0) vec4<f32> {
     let t = sample_opaque(in);
-    return shaded(in, t.color, t.uv, in.layer, t.dx, t.dy, dpdx(in.rel), dpdy(in.rel));
+    // The UV steps are a full view's pixel (`texel_scale`), so the position
+    // steps are too: Surface Detail finds the texture's directions on the
+    // face from the two together.
+    let s = texel_scale();
+    return shaded(in, t.color, t.uv, in.layer, t.dx, t.dy, dpdx(in.rel) * s, dpdy(in.rel) * s);
 }
 
 @fragment
