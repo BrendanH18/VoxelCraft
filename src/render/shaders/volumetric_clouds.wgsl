@@ -207,6 +207,22 @@ fn unpack_cloud(raw: vec4<u32>) -> Cloud {
     return c;
 }
 
+// How much of a surface at camera-relative `rel` has given way to the sky
+// behind it: the render distance's fog, which takes terrain toward that
+// sky (`detailed_fog` in fog.wgsl). The clouds behind show through by the
+// same share, so a hill fading at the edge fades into the deck rather than
+// standing pale in front of it.
+fn sky_share(rel: vec3<f32>) -> f32 {
+    return distance_fog(fog_distances(rel)) * g.stages.w;
+}
+
+// How far the clouds count a surface along `rel` (`depth` its depth): at
+// the surface, or past it once the fog has begun to give it up.
+fn scene_reach(rel: vec3<f32>, depth: f32) -> f32 {
+    if depth <= 0.0 || sky_share(rel) > 0.0 { return 1e9; }
+    return length(rel);
+}
+
 // The ray of the march's pixel `cell`, through the farthest of the four
 // view pixels it covers, so clouds reach behind an edge; the composite
 // keeps them off the nearer side. xyz its way, w how far to the scene.
@@ -216,7 +232,7 @@ fn march_ray(cell: vec2<i32>, eye: vec3<f32>) -> vec4<f32> {
     let b = min(cell * 2 + 1, last);
     let depth = min(min(depth_at(a), depth_at(vec2<i32>(b.x, a.y))), min(depth_at(vec2<i32>(a.x, b.y)), depth_at(b)));
     let ray = position_at((vec2<f32>(cell * 2) + 1.0) / g.screen.zw, depth) - eye;
-    return vec4<f32>(normalize(ray), select(1e9, length(ray), depth > 0.0));
+    return vec4<f32>(normalize(ray), scene_reach(ray, depth));
 }
 
 // A 2 x 2 order without repeats, for the march's start. It is fixed to the
@@ -387,8 +403,9 @@ fn fs_blur_down(in: Full) -> @location(0) vec4<u32> {
 }
 
 // The march at full size: each pixel takes the four half-size results
-// round it, as far as their rays reached as far as its own does, and none
-// whose cloud starts beyond its own surface.
+// round it, as far as their rays reached as far as its own does, and of
+// those whose cloud starts beyond its own surface only the share the fog
+// has given up to the sky.
 @fragment
 fn fs_composite(in: Full) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(in.position.xy);
@@ -397,7 +414,8 @@ fn fs_composite(in: Full) -> @location(0) vec4<f32> {
     let ray = position_at((vec2<f32>(pixel) + 0.5) / g.screen.zw, depth) - eye;
     let dir = normalize(ray);
     let scene = select(1e9, length(ray), depth > 0.0);
-    let span = deck_span(eye, dir, scene);
+    let through = select(0.0, sky_share(ray), depth > 0.0);
+    let span = deck_span(eye, dir, scene_reach(ray, depth));
     if span.y <= span.x { discard; }
     let reach = span.y;
     let at = (vec2<f32>(pixel) - 0.5) * 0.5;
@@ -412,7 +430,7 @@ fn fs_composite(in: Full) -> @location(0) vec4<f32> {
         let share = mix(1.0 - f.x, f.x, f32(o.x)) * mix(1.0 - f.y, f.y, f32(o.y));
         let cloud = unpack_cloud(textureLoad(packed, q, 0));
         let w = share * (alike(reach, reach_of(q, eye)) + 1e-3);
-        let seen = clamp((scene - cloud.front) / max(0.08 * cloud.front, 1.0) + 1.0, 0.0, 1.0);
+        let seen = max(clamp((scene - cloud.front) / max(0.08 * cloud.front, 1.0) + 1.0, 0.0, 1.0), through);
         sum += cloud.light * (w * seen);
         total += w;
     }

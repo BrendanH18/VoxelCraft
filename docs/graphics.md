@@ -152,7 +152,9 @@ included (`post::ROOM`, checked by a test).
 
 The owner asked for a second round of effects on 2026-12-21
 ([roadmap](roadmap.md#enhanced-graphics-2026-12-21)). Eight tracks share the
-foundation below and fill in one part each. Classic gives exactly the pixels it
+foundation below and fill in one part each. The
+[record](verification/2026-12-21-enhanced-graphics-round-2.md) has each
+effect's GPU time and what was checked. Classic gives exactly the pixels it
 gave before, and so does Enhanced with an effect off, with three intended
 exceptions:
 
@@ -545,7 +547,11 @@ before.
   `fs_composite` draws inside the translucent pass where the box clouds
   would (`CloudPass::draw`), so glass, water and rain on either side of the
   deck stay in order. It takes the four nearest results, weighed the same
-  way, and drops any whose cloud starts behind the pixel's surface.
+  way, and drops any whose cloud starts behind the pixel's surface, all but
+  the share the render distance's fog has given up to the sky
+  (`sky_share`). That fog takes terrain toward the sky behind it, so a far
+  hill fades into the deck and doesn't stand pale in front of a storm. The
+  march goes on past such a surface to find the clouds behind it.
 
 | | Medium | High |
 |---|---|---|

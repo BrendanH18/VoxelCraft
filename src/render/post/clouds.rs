@@ -24,7 +24,8 @@ use voxelcraft::atmosphere::{
 use super::super::{DEPTH_FORMAT, EXTRA_SKY, FrameParams, Globals, Quality};
 use super::{Input, Kit, Phase, Recording, Stage};
 
-pub(super) const WGSL: &str = view_shader!("passes", "scene", "fullscreen", "sky_common", "color", "volumetric_clouds");
+pub(super) const WGSL: &str =
+    view_shader!("passes", "scene", "fullscreen", "sky_common", "color", "fog", "volumetric_clouds");
 
 /// The passes `draw` records at most, for the GPU timer (`super::PASSES`):
 /// the march and two blurs. The composite draws inside the translucent
