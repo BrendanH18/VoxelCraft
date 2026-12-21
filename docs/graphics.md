@@ -20,7 +20,7 @@ voxelcraft --graphics enhanced --graphics-effects off,bloom=high    # one effect
 | `ambientOcclusion` | off, medium, high | Soft contact shade from the view's depth |
 | `bloom` | off, medium, high | Glow round light brighter than the display |
 | `lightShafts` | off, medium, high | Sun and moon light in the air |
-| `waterDetail` | off, medium, high | Refraction, depth colour, foam, waves, caustics |
+| `waterDetail` | off, medium, high | Refraction, depth colour, foam, waves, caustics; flowing water, falls, lava and the view under water (round 2) |
 | `surfaceDetail` | off, medium, high | Relief, highlights and wet ground |
 | `detailedSky` | on, off | Sky, clouds, weather and dimension atmosphere |
 | `wavingPlants` | on, off | Wind in plants and leaves |
@@ -32,7 +32,7 @@ voxelcraft --graphics enhanced --graphics-effects off,bloom=high    # one effect
 | `particleDetail` | on, off | Glowing, soft and lit particles (round 2) |
 | `contactShadows` | on, off | Small sharp shadows where things meet (round 2) |
 | `coloredShadows` | on, off | Sunlight through clear blocks takes their colour (round 2) |
-| `heatHaze` | on, off | Air ripples over lava and fire, and under water (round 2) |
+| `heatHaze` | on, off | Air shimmers over lava and fire, and the view sways under water (round 2) |
 | `eyeAdaptation` | on, off | Exposure follows the view's brightness (round 2) |
 | `temporalSmoothing` | off, medium, high | Smoothing over frames, and Render Scale's upscaling (round 2) |
 | `motionBlur` | off, medium, high | Blur when the camera moves fast (round 2) |
@@ -245,7 +245,92 @@ Round 2, in progress (T2).
 
 ### Flowing water, lava and heat haze
 
-Round 2, in progress (T3).
+Water Detail draws flowing water, falls, lava and the view under water;
+Heat Haze (`heatHaze`, on by default) bends the view. Distortion Effects
+(Accessibility) scales the bending, and at 0 turns it off.
+
+**What the mesher passes on.** While Enhanced draws Water Detail, a water
+or lava face keeps its flow in the corner shade bits fluids don't use
+(`fluid_data` in `mesh.rs`, bits 10-17 of `variant.w` in `chunk.wgsl`): on a
+top, Java's flow direction in eighths and the sides a fall lands beside; on
+a side, whether the fluid falls, steps down into lower fluid, or has a fall
+landing on it. Faces with different data don't merge, so the app tells the
+world (`World::set_fluid_detail`), which remeshes when Enhanced or Water
+Detail is turned on or off, as a Biome Blend change does. Otherwise fluids
+mesh quad for quad as before, so Classic's pixels don't change.
+
+**Flowing water and falls.** A flowing top is drawn as still water is, with
+refraction, depth colour and reflections, plus a block of churned water. Its
+waves (`flow_waves`) and its texture (`fluid_shift`, 0.75 blocks a second, a
+texel at a time) run downstream, and short foam dashes run along some of its
+texel rows. A fall's sides (`falling_water`) get white streaks down a third
+of their texel columns at 2, 3 or 4 blocks a second, and foam at its foot:
+the part of the landing cell's side over the pool and the lowest part of the
+face above it. The pool's top churns round where a fall lands. A step down a
+stream only catches a little more light.
+
+**Lava.** With Water Detail on, lava (`lava.wgsl`) cools into plates of crust
+about 1.6 blocks across, each cooling and melting again in two to four
+minutes, with bright cracks round a cooled plate, a lighter middle and a
+darker rim. The plates drift with a flowing top, run down a fall (where less
+of it cools) and wander slowly on a still pool or a Nether sea. Java's lava
+texture stays the base, the crust darkens it, and molten lava and the cracks
+are past display white with Bloom on, so they glow. It is under Water Detail
+because it is the same fluid surface drawn in the same place, and needs no
+setting of its own.
+
+**Under water.** With the eye in water the haze stage draws the view:
+
+- with Heat Haze, a sway of everything seen, at most 1.5 pixels of a
+  1080-pixel view and fixed to the water a few blocks out (even with Water
+  Detail off);
+- a filter over what the game's own fog under water leaves: with the
+  distance seen, red goes first and then green, as the biome's water
+  colour at the eye says, and light from deeper is darker and bluer;
+- caustics on what lies below the surface, the pattern `detailed_water`
+  draws from above, where the sun map lights it;
+- rays: the sun bent through a level surface and gathered in drifting lanes
+  where the waves focus it, in the sun's nearest map. They need Sun Shadows
+  and the sun up, as light shafts do, and are faint where the lanes average
+  out so open water isn't veiled.
+
+`app/look.rs` finds the surface by looking up to 48 blocks above the eye
+through water and waterlogged blocks; with none found, there are no
+caustics or rays. Snell's window, from `detailed_water`'s underside, is
+unchanged.
+
+**Heat haze.** A place on screen is hot when something within 2.5 blocks
+below it (up to a sixth of the view) is hot: red-orange and past display
+white with Bloom on, which lava, fire, campfires and torch flames reach,
+or by its hue alone with Bloom off. The Nether's air is a little hot
+beyond a few blocks. The air there bends the view by up to 2 pixels of a
+1080-pixel view along three sines rising through the world at about a block
+a second, fading out between 32 and 96 blocks. A pixel is never bent onto
+something nearer than the heat, so edges in front stay sharp, and the hands
+and the interface are drawn after. Where nothing is hot the pass copies the
+image exactly. In lava or powder snow the stage draws nothing.
+
+**Patterns.** Every pattern is worked out at its texel's middle on the
+world's 16-texel grid and fixed to the world, with cycles that fit the
+camera's 128-block wrap and turns that fit the clock's hour (tests in
+`water.rs` read them from the shaders). Each fades to its average before its
+texels are smaller than a pixel.
+
+| Mode | Passes | Work a pixel |
+|---|---|---|
+| Out of water, Heat Haze | copy; mask at quarter size; full size | 9 image and depth reads; 1 read and 1 depth read where hot |
+| Under water | copy; rays at half size (with the sun's maps); full size | 12 steps on Medium, 20 on High, of one sun-map tap; 9 reads of the rays, 3 depth reads and a sun-map test |
+
+**Limits.** Stained glass and ice under still water still aren't bent and
+lose their colour, since the bent ray reads the copy of the opaque world
+taken before translucent faces are drawn. From above, past six blocks down
+each block of water counts for less, so a deep landmark's top and lamps show
+a little more, but an ocean monument's lower walls stay hidden, and the far
+sea's darker band is unchanged. With Bloom off, a red-orange block in strong
+light (orange wool, red sand) can shimmer like a hot one. The rays assume a
+level surface, and a fall's side over the pool it lands in is told apart
+from the part under the surface by height alone. Turning Enhanced or Water
+Detail on or off remeshes the loaded chunks.
 
 ### Volumetric clouds and the night sky
 
@@ -273,7 +358,7 @@ Round 2, in progress (T8).
 |---|---|
 | Sun maps, shafts | `sun.rs`, `sun.wgsl`, `post/shafts.rs`, `shafts.wgsl` |
 | Occlusion, bloom, emission, resolve | `post/occlusion.rs`, `post/bloom.rs`, `occlusion.wgsl`, `bloom.wgsl`, `resolve.wgsl`, `glow.wgsl`, `fullscreen.wgsl` |
-| Water | `water.rs`, `water.wgsl`, `fs_translucent` in `chunk.wgsl` |
+| Water, lava, the view under water, heat haze | `water.rs`, `water.wgsl`, `waves.wgsl`, `lava.wgsl`, `fs_translucent` in `chunk.wgsl`, `post/haze.rs`, `haze.wgsl`, `haze_rays.wgsl` |
 | Sky, clouds, weather, atmosphere | `air.rs`, `sky*.wgsl`, `clouds.*`, `weather.*`, `fog.wgsl` |
 | Wind and materials | `surface.wgsl` |
 | Coloured light | `hue.rs`, `hue.wgsl` |
@@ -331,8 +416,10 @@ air stays clear.
 
 ## Water Detail
 
-Only the level surface of still water changes (`still_water`). Flowing water,
-falls and every other translucent face keep the older blend. `detailed_water`
+The level surfaces of still and flowing water change (`detailed_water`), and
+a fall's sides (`falling_water`) and lava (`lava.wgsl`) with them
+([Flowing water, lava and heat haze](#flowing-water-lava-and-heat-haze)).
+Every other translucent face keeps the older blend. `detailed_water`
 draws the opaque world behind the surface along a bent ray, so it needs the
 copies of the opaque colour and depth. `over_scene` then lets translucent
 things behind the water through without bending them.
