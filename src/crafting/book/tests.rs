@@ -7,9 +7,9 @@ fn ids_are_sorted_unique_and_round_trip() {
     assert_eq!(RecipeId::builtin_count(), 1791);
     assert!(data::LEARNABLE.windows(2).all(|w| w[0].id < w[1].id));
     for id in RecipeId::builtin_all() {
-        assert_eq!(RecipeId::from_name(id.name()), Some(id));
+        assert_eq!(RecipeId::from_name(&id.name()), Some(id));
         assert_eq!(RecipeId::from_name(&format!("minecraft:{}", id.name())), Some(id));
-        assert!(!is_special(id.name()));
+        assert!(!is_special(&id.name()));
     }
     assert!(is_special("minecraft:firework_rocket") && is_special("repair_item"));
     assert_eq!(RecipeId::from_name("firework_rocket"), None);
@@ -74,14 +74,14 @@ fn grid_recipe_finds_the_learnable_recipe_and_skips_specials() {
         grid.cells[3] = Some(Stack::new(Item::from_name(log).unwrap(), 1));
         grid_recipe(&grid).map(RecipeId::name)
     };
-    assert_eq!(planks("oak log"), Some("oak_planks"));
-    assert_eq!(planks("birch log"), Some("birch_planks"));
+    assert_eq!(planks("oak log").as_deref(), Some("oak_planks"));
+    assert_eq!(planks("birch log").as_deref(), Some("birch_planks"));
     // Paper and one gunpowder is the learnable `firework_rocket_simple`;
     // a second gunpowder makes it the special `firework_rocket`.
     let mut rocket = Grid::new(2);
     rocket.cells[0] = Some(Stack::new(Item::PAPER, 1));
     rocket.cells[1] = Some(Stack::new(Item::GUNPOWDER, 1));
-    assert_eq!(grid_recipe(&rocket).map(RecipeId::name), Some("firework_rocket_simple"));
+    assert_eq!(grid_recipe(&rocket).map(RecipeId::name).as_deref(), Some("firework_rocket_simple"));
     rocket.cells[2] = Some(Stack::new(Item::GUNPOWDER, 1));
     assert!(rocket.result().is_some());
     assert_eq!(grid_recipe(&rocket), None);

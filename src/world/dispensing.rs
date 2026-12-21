@@ -573,7 +573,7 @@ impl World {
                 super::dispense_behavior::changed(stack.item)
             };
             if let Some(steps) = custom {
-                self.run_dispense_steps(entities, players, p, facing, slot, steps);
+                self.run_dispense_steps(entities, players, p, facing, slot, &steps);
                 continue;
             }
             if dropper {

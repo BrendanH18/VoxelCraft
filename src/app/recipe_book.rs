@@ -895,7 +895,7 @@ impl Game {
                     r.contains(mouse)
                 };
                 overlay_button(ui, r, k < o.craftable, highlighted, furnace);
-                for ((dx, dy), options) in overlay_ingredients(recipe, furnace) {
+                for ((dx, dy), options) in overlay_ingredients(&recipe, furnace) {
                     let stack = Stack::new(options[cycle % options.len()], 1);
                     self.mini_item(ui, (r.x + 2.0 + dx, r.y + 2.0 + dy), stack);
                 }
@@ -1248,7 +1248,7 @@ mod tests {
     fn alternatives_show_each_ingredient_on_a_small_grid() {
         let at = |name: &str, furnace: bool| -> Vec<(f32, f32)> {
             let recipe = RecipeId::from_builtin_name(name).unwrap().recipe().unwrap();
-            overlay_ingredients(recipe, furnace).into_iter().map(|(p, _)| p).collect()
+            overlay_ingredients(&recipe, furnace).into_iter().map(|(p, _)| p).collect()
         };
         assert_eq!(at("stick", false), [(10.0, 3.0), (10.0, 10.0)]);
         assert_eq!(at("mushroom_stew", false), [(3.0, 3.0), (10.0, 3.0), (17.0, 3.0)]);

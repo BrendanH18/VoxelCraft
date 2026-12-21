@@ -400,9 +400,9 @@ fn pack_recipes_in_the_book_unlock_toast_and_save() {
     let gem = RecipeId::from_name("demo:gem_block").expect("listed");
     let quiet = RecipeId::from_name("demo:quiet").unwrap();
     assert!(!gem.is_builtin());
-    assert_eq!((gem.name(), gem.full_name()), ("demo:gem_block", "demo:gem_block".to_string()));
+    assert_eq!((gem.name().as_ref(), gem.full_name()), ("demo:gem_block", "demo:gem_block".to_string()));
     let shown = gem.recipe().expect("in the book");
-    assert_eq!(shown.group, Some("gems"));
+    assert_eq!(shown.group.as_deref(), Some("gems"));
     assert_eq!(shown.result.item, item("emerald_block"));
     let emeralds = grid(&[(0, one("emerald")), (1, one("emerald")), (3, one("emerald")), (4, one("emerald"))]);
     assert_eq!(book::grid_recipe(&emeralds), Some(gem));

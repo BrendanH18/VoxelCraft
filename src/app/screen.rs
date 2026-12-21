@@ -351,10 +351,10 @@ impl Screen<'_> {
         let inventory = &mut self.session.inventory;
         let outcome = match *self.container {
             Container::Furnace(p) => {
-                place::place_in_furnace(recipe, self.world.furnace_mut(p)?, inventory, selected, max, creative)
+                place::place_in_furnace(&recipe, self.world.furnace_mut(p)?, inventory, selected, max, creative)
             }
             Container::Inventory | Container::CraftingTable => {
-                place::place_in_grid(recipe, self.craft, inventory, selected, max, creative)
+                place::place_in_grid(&recipe, self.craft, inventory, selected, max, creative)
             }
             _ => return None,
         };

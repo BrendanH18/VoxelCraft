@@ -89,16 +89,15 @@ impl World {
         let id = loot.loot_table.as_str();
         let origin = p.as_dvec3() + DVec3::splat(0.5);
         let seeded = (loot.seed != 0).then(|| LootRandom::new(loot.seed as u64));
-        let table = match crate::datapack::game_loot::lookup(id) {
-            Some(crate::datapack::game_loot::Override::Table(t)) => Some(t),
-            Some(crate::datapack::game_loot::Override::Removed) => return,
+        let active = crate::datapack::active::active();
+        let registries = active.as_ref().map(|a| &*a.game_loot.registries);
+        let table = match registries {
+            Some(r) if r.removed_tables.contains(id) => return,
+            Some(r) => r.loot_tables.get(id).map(AsRef::as_ref),
             None => None,
         };
         let table = table.or_else(|| {
-            crate::world::loot::builtin_table_key(id)
-                .is_none()
-                .then(|| crate::loot_data::builtin::referenced(id))
-                .flatten()
+            crate::world::loot::builtin_table_key(id).is_none().then(|| crate::loot_data::builtin::table(id)).flatten()
         });
         if let Some(table) = table {
             // A data table: the pack's, or the game's block and entity ones.
@@ -114,7 +113,7 @@ impl World {
             };
             let env = crate::datapack::game_loot::WorldEnv(self);
             let mut ctx = crate::loot_data::Ctx::new(&env, rng);
-            ctx.registries = crate::datapack::game_loot::registries();
+            ctx.registries = registries;
             ctx.origin = Some(origin);
             if let Some(o) = opener {
                 ctx.this = Some(o.this);

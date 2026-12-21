@@ -2587,7 +2587,7 @@ impl Entities {
             // v1.8 Track 1: a pack's `charged_creeper/root`, rolled for each
             // mob killed (`Creeper.killedEntity`: the mob's `ENTITY`
             // context, no player kill) until one drops something.
-            if let Some(over) = pack {
+            if let Some(over) = &pack {
                 let death = self.death_context(Some(i), kind, pos, false, 0);
                 let stacks = self.roll_death(over, &death, pos);
                 headless = stacks.is_empty();
@@ -2722,7 +2722,7 @@ impl Entities {
         let mut death = self.death_context(i, kind, pos, player_kill, looting);
         death.this.flags.on_fire |= burning;
         death.this.flags.baby |= baby;
-        Some(self.roll_death(over, &death, pos))
+        Some(self.roll_death(&over, &death, pos))
     }
 
     /// v1.7 Track 2: a data pack's gameplay table (`gameplay/…`,

@@ -6,7 +6,7 @@
 //! `incorrect_for_*`), which blocks burn forever (`infiniburn_*`), which
 //! mobs Smite hurts, what a plant stands on, what a pig eats. VoxelCraft
 //! answers these from its own compact tables and matches. When a pack
-//! changes one of the tags, [`rebuild`] resolves it once per install into
+//! changes one of the tags, `Tables::build` resolves it once per install into
 //! a per-state, per-item, per-mob or per-biome table of what the pack
 //! *changed* (the ids it added to Java's own tag and the ids it took
 //! out), and the game's check asks that table first; an id whose
@@ -15,15 +15,12 @@
 //! builds nothing and changes nothing.
 //!
 //! A check costs one atomic load while no pack changes a tag the game
-//! reads, and two bit tests more when one does: no name is looked up
-//! outside [`rebuild`]. Each install that changes a tag leaks its tables
-//! (a few tens of KiB), as the pack data itself does.
+//! reads. Otherwise it reads the relevant bits under a short shared lock.
+//! Each install owns its tables.
 
-use std::sync::atomic::{AtomicPtr, Ordering};
+use rustc_hash::{FxHashMap, FxHashSet};
 
-use rustc_hash::FxHashSet;
-
-use super::active::Active;
+use super::active::{self, Active};
 use crate::entity::MobKind;
 use crate::item::Item;
 use crate::world::biome::Biome;
@@ -660,12 +657,12 @@ impl<'a> Diff<'a> {
 /// for the entity types that aren't mobs (arrows, boats, the player).
 struct EntityDelta {
     mobs: Delta,
-    ids: Vec<(String, bool)>,
+    ids: FxHashMap<String, bool>,
 }
 
 /// The installed tables.
 #[derive(Default)]
-struct Tables {
+pub(super) struct Tables {
     entity: Vec<Option<EntityDelta>>,
     block: Vec<Option<Delta>>,
     item: Vec<Option<Delta>>,
@@ -679,13 +676,21 @@ struct Tables {
     swimmable: Option<[bool; 2]>,
 }
 
-static TABLES: AtomicPtr<Tables> = AtomicPtr::new(std::ptr::null_mut());
-
 #[inline]
-fn tables() -> Option<&'static Tables> {
-    // SAFETY: the pointer is null or a `Tables` that `rebuild` leaked, so
-    // it is never freed and never written after it is stored.
-    unsafe { TABLES.load(Ordering::Acquire).as_ref() }
+fn lookup<T>(f: impl FnOnce(&Tables) -> Option<T>) -> Option<T> {
+    active::read(active::TAGS, |a| f(a.tables.as_ref()?))
+}
+
+impl Tables {
+    #[inline]
+    fn block(&self, tag: BlockTag, block: Block) -> Option<bool> {
+        self.block.get(tag as usize)?.as_ref()?.get(usize::from(block.0))
+    }
+
+    #[inline]
+    fn biome(&self, tag: BiomeTag, biome: Biome) -> Option<bool> {
+        self.biome.get(tag as usize)?.as_ref()?.get(biome as usize)
+    }
 }
 
 /// A pack's answer for whether `kind` is in `tag`: `Some` when the packs
@@ -693,14 +698,13 @@ fn tables() -> Option<&'static Tables> {
 /// membership as built in (the caller's own table stands).
 #[inline]
 pub fn entity(tag: EntityTag, kind: MobKind) -> Option<bool> {
-    tables()?.entity.get(tag as usize)?.as_ref()?.mobs.get(kind as usize)
+    lookup(|t| t.entity.get(tag as usize)?.as_ref()?.mobs.get(kind as usize))
 }
 
 /// [`entity`] for an entity type by its Java id (`arrow`, `player`,
 /// `oak_boat`): the types that aren't mobs.
 pub fn entity_id(tag: EntityTag, id: &str) -> Option<bool> {
-    let delta = tables()?.entity.get(tag as usize)?.as_ref()?;
-    delta.ids.iter().find(|(i, _)| i == id).map(|(_, v)| *v)
+    lookup(|t| t.entity.get(tag as usize)?.as_ref()?.ids.get(id).copied())
 }
 
 /// [`entity`] for the player's entity type (`player`).
@@ -730,13 +734,13 @@ pub fn impact_projectile(id: &str, builtin: bool) -> bool {
 /// it as built in.
 #[inline]
 pub fn block(tag: BlockTag, block: Block) -> Option<bool> {
-    tables()?.block.get(tag as usize)?.as_ref()?.get(usize::from(block.0))
+    lookup(|t| t.block(tag, block))
 }
 
 /// Whether a pack changed any block's membership of `tag`.
 #[inline]
 pub fn block_changed(tag: BlockTag) -> bool {
-    tables().is_some_and(|t| t.block.get(tag as usize).is_some_and(Option::is_some))
+    lookup(|t| t.block.get(tag as usize)?.as_ref().map(|_| ())).is_some()
 }
 
 /// `game_tags::block(tag, b)`, else `builtin`.
@@ -751,13 +755,15 @@ pub fn block_or(tag: BlockTag, b: Block, builtin: impl FnOnce() -> bool) -> bool
 /// membership alone, `below` is a block the plant stands on whatever the
 /// tag says, or the plant reads no tag.
 pub fn plant_support(plant: Block, below: Block) -> Option<bool> {
-    let row = *tables()?.plant.as_ref()?.get(usize::from(plant.0))?;
+    let a = active::snapshot(active::TAGS)?;
+    let tables = a.tables.as_ref()?;
+    let row = *tables.plant.as_ref()?.get(usize::from(plant.0))?;
     let (id, tag, reads, also) = *PLANT_SUPPORT.get(usize::from(row).checked_sub(1)?)?;
     let under = crate::commands::blocks::state_java_id(below);
     if under.is_some_and(|u| (also.is_empty() && u == id) || also.contains(&u)) {
         return None;
     }
-    match (reads, block(tag, below)?) {
+    match (reads, tables.block(tag, below)?) {
         (Reads::Only, v) => Some(v),
         (Reads::Or, v) => v.then_some(true),
         (Reads::Not, v) => v.then_some(false),
@@ -769,7 +775,7 @@ pub fn plant_support(plant: Block, below: Block) -> Option<bool> {
 /// pack changes it, else water only.
 #[inline]
 pub fn swimmable(lava: bool) -> bool {
-    match tables().and_then(|t| t.swimmable) {
+    match lookup(|t| t.swimmable) {
         Some(s) => s[usize::from(lava)],
         None => !lava,
     }
@@ -778,7 +784,7 @@ pub fn swimmable(lava: bool) -> bool {
 /// A pack's answer for whether `item` is in `tag`, as [`block`].
 #[inline]
 pub fn item(tag: ItemTag, item: Item) -> Option<bool> {
-    tables()?.item.get(tag as usize)?.as_ref()?.get(usize::from(item.0))
+    lookup(|t| t.item.get(tag as usize)?.as_ref()?.get(usize::from(item.0)))
 }
 
 /// `game_tags::item(tag, item)`, else `builtin`.
@@ -821,26 +827,24 @@ pub fn breeding_tag(kind: MobKind) -> Option<ItemTag> {
 /// A pack's answer for whether `biome` is in `tag`, as [`block`].
 #[inline]
 pub fn biome(tag: BiomeTag, biome: Biome) -> Option<bool> {
-    tables()?.biome.get(tag as usize)?.as_ref()?.get(biome as usize)
+    lookup(|t| t.biome(tag, biome))
 }
 
 /// [`biome`] for a biome by its Java id (`minecraft:` optional).
 pub fn biome_named(tag: BiomeTag, name: &str) -> Option<bool> {
-    tables()?;
-    biome(tag, Biome::from_name(name.strip_prefix("minecraft:").unwrap_or(name))?)
+    lookup(|t| t.biome(tag, Biome::from_name(name.strip_prefix("minecraft:").unwrap_or(name))?))
 }
 
 /// A spawn choice between biome tags that share no biome: the value of
 /// the tag the packs put `biome` in, `fallback` when they took it out of
 /// the tag that gave the game's own choice `builtin`, else `builtin`.
 pub fn biome_pick<T: Copy + PartialEq>(biome: Biome, builtin: T, tags: &[(BiomeTag, T)], fallback: T) -> T {
-    if tables().is_none() {
-        return builtin;
-    }
-    if let Some((_, v)) = tags.iter().find(|(t, _)| self::biome(*t, biome) == Some(true)) {
+    let Some(a) = active::snapshot(active::TAGS) else { return builtin };
+    let Some(tables) = &a.tables else { return builtin };
+    if let Some((_, v)) = tags.iter().find(|(t, _)| tables.biome(*t, biome) == Some(true)) {
         return *v;
     }
-    if tags.iter().any(|(t, v)| *v == builtin && self::biome(*t, biome) == Some(false)) {
+    if tags.iter().any(|(t, v)| *v == builtin && tables.biome(*t, biome) == Some(false)) {
         return fallback;
     }
     builtin
@@ -850,13 +854,12 @@ pub fn biome_pick<T: Copy + PartialEq>(biome: Biome, builtin: T, tags: &[(BiomeT
 /// `dimension` (`DimensionType.infiniburn`), or `None` while the
 /// `infiniburn_*` tags are as built in.
 pub fn infiniburn(below: Block, dimension: crate::world::terrain::Dimension) -> Option<bool> {
-    let table = tables()?.infiniburn.as_ref()?;
     let bit = match dimension {
         crate::world::terrain::Dimension::Overworld => 1,
         crate::world::terrain::Dimension::Nether => 2,
         crate::world::terrain::Dimension::End => 4,
     };
-    Some(table.get(usize::from(below.0)).is_some_and(|b| b & bit != 0))
+    lookup(|t| Some(t.infiniburn.as_ref()?.get(usize::from(below.0)).is_some_and(|b| b & bit != 0)))
 }
 
 const INFINIBURN: [&str; 3] = ["infiniburn_overworld", "infiniburn_nether", "infiniburn_end"];
@@ -889,26 +892,11 @@ fn delta<'a>(diff: &Diff<'_>, bits: usize, id_of: impl Fn(usize) -> Option<&'a s
     out
 }
 
-/// Builds the tables an install's tags need (called by every install;
-/// `None` is the built-in data alone).
-pub fn rebuild(active: Option<&Active>) {
-    let changed = |kind: &str, tag: &str| active.is_some_and(|a| !a.tag_unchanged(kind, tag));
-    // The tool rules.
-    let tool_tags = crate::content::mining::TOOL_TAGS
-        .iter()
-        .copied()
-        .chain(crate::content::mining::TIER_TAGS.iter().map(|(_, t)| *t));
-    let tools = match active {
-        Some(a) if tool_tags.clone().any(|t| changed("block", t)) => {
-            Some(crate::content::mining::PackTools::build(|t| a.tag("block", t)))
-        }
-        _ => None,
-    };
-    crate::content::mining::install_pack_tools(tools);
-
-    let mut out = Tables::default();
-    let mut any = false;
-    if let Some(a) = active {
+impl Tables {
+    /// Resolve behaviour tables before publishing this install.
+    pub(super) fn build(a: &Active) -> Option<Self> {
+        let changed = |kind: &str, tag: &str| !a.tag_unchanged(kind, tag);
+        let mut out = Self::default();
         let diff = |kind: &'static str, tag: &'static str| {
             changed(kind, tag).then(|| {
                 Diff::of(a.tag(kind, tag).unwrap_or(&[]), super::active::builtin_tag(kind, tag).unwrap_or(&[]))
@@ -980,7 +968,7 @@ pub fn rebuild(active: Option<&Active>) {
             let s = a.tag("fluid", "swimmable").unwrap_or(&[]);
             out.swimmable = Some([s.iter().any(|f| f == "water"), s.iter().any(|f| f == "lava")]);
         }
-        any = out.swimmable.is_some()
+        let mut any = out.swimmable.is_some()
             || out.plant.is_some()
             || out.entity.iter().any(Option::is_some)
             || out.block.iter().any(Option::is_some)
@@ -999,9 +987,6 @@ pub fn rebuild(active: Option<&Active>) {
             out.infiniburn = Some(table.into_boxed_slice());
             any = true;
         }
+        any.then_some(out)
     }
-    let leaked: *mut Tables = if any { Box::leak(Box::new(out)) } else { std::ptr::null_mut() };
-    TABLES.store(leaked, Ordering::Release);
-    // v1.9 Track 7: the path types the `pathfinding/*` tags give.
-    crate::entity::path::rebuild_pack_types(active);
 }

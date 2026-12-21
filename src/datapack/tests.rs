@@ -395,7 +395,7 @@ fn pack_recipes_parse_match_and_replace() {
     let Shape::Shaped(w, h, _) = &r.shape else { panic!("{r:?}") };
     assert_eq!((*w, *h), (2, 2));
     let ladder = crate::crafting::book::java_item("ladder").unwrap();
-    assert_eq!(r.result, Some(Stack::new(ladder, 3)));
+    assert_eq!(r.result(), Some(Stack::new(ladder, 3)));
     let oak = crate::crafting::book::java_item("oak_planks").unwrap();
     assert!(r.matches_grid(&grid(&[(4, Item::DIAMOND), (6, oak)])));
     assert!(r.matches_grid(&grid(&[(1, Item::DIAMOND), (5, oak)])), "mirrored");

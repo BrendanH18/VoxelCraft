@@ -22,6 +22,7 @@ use super::events::{Blow, Fact, PlayerEvent, Subject, Trigger};
 use super::interact::Used;
 use super::placement::Outcome;
 use crate::advancement::{self, AdvancementId};
+use crate::datapack::active::{self, Active};
 use crate::enchant::Enchantment;
 use crate::entity::{Entities, MobKind};
 use crate::inventory::Stack;
@@ -202,13 +203,13 @@ fn list<T>(v: &Value, read: impl Fn(&Value) -> Read<T>) -> Read<Vec<T>> {
 }
 
 /// An id, a list of them or a `#tag`, spelled out.
-fn ids(kind: &str, v: &Value) -> Read<Vec<String>> {
+fn ids(packs: Option<&Active>, kind: &str, v: &Value) -> Read<Vec<String>> {
     if v.is_array() {
         return list(v, |v| Ok(text(v)?.to_string()));
     }
     let id = text(v)?;
     match id.strip_prefix('#') {
-        Some(tag) => advancement::tag(kind, tag).ok_or_else(|| format!("unknown {kind} tag {tag}")),
+        Some(tag) => advancement::tag_in(packs, kind, tag).ok_or_else(|| format!("unknown {kind} tag {tag}")),
         None => Ok(vec![id.to_string()]),
     }
 }
@@ -246,11 +247,11 @@ fn dimension(v: &Value) -> Read<Dimension> {
     }
 }
 
-fn items(v: &Value) -> Read<Items> {
+fn items(packs: Option<&Active>, v: &Value) -> Read<Items> {
     let mut out = Items::default();
     for (k, v) in object(v, &["items", "predicates", "components"])? {
         match k {
-            "items" => out.ids = Some(ids("item", v)?),
+            "items" => out.ids = Some(ids(packs, "item", v)?),
             "predicates" => {
                 for (k, v) in object(v, &["enchantments", "jukebox_playable"])? {
                     if k == "jukebox_playable" {
@@ -309,8 +310,8 @@ fn state_ids() -> &'static [&'static str] {
     })
 }
 
-fn blocks(v: &Value) -> Read<Blocks> {
-    let ids = ids("block", v)?;
+fn blocks(packs: Option<&Active>, v: &Value) -> Read<Blocks> {
+    let ids = ids(packs, "block", v)?;
     let java = state_ids();
     for id in &ids {
         if !java.contains(&id.as_str()) {
@@ -362,8 +363,8 @@ fn has_property(b: Block, name: &str, value: &str) -> Read<bool> {
 }
 
 /// `BlockPredicate`: `blocks`, narrowed to the states with `state`.
-fn block_states(which: Option<&Value>, state: Option<&Value>) -> Read<Blocks> {
-    let mut out = blocks(which.ok_or("a block predicate without blocks")?)?;
+fn block_states(packs: Option<&Active>, which: Option<&Value>, state: Option<&Value>) -> Read<Blocks> {
+    let mut out = blocks(packs, which.ok_or("a block predicate without blocks")?)?;
     for (name, value) in state
         .map_or(Ok(None), |s| s.as_object().map(Some).ok_or("block state"))
         .map_or_else(|e: &str| Err(e.to_string()), |m| Ok(m.into_iter().flatten()))?
@@ -379,23 +380,23 @@ fn block_states(which: Option<&Value>, state: Option<&Value>) -> Read<Blocks> {
     Ok(out)
 }
 
-fn place(v: &Value) -> Read<Place> {
+fn place(packs: Option<&Active>, v: &Value) -> Read<Place> {
     match text(&v["type"])? {
         "all_of" => {
             object(v, &["type", "terms"])?;
-            Ok(Place::All(list(&v["terms"], place)?))
+            Ok(Place::All(list(&v["terms"], |v| place(packs, v))?))
         }
         "any_of" => {
             object(v, &["type", "terms"])?;
-            Ok(Place::Any(list(&v["terms"], place)?))
+            Ok(Place::Any(list(&v["terms"], |v| place(packs, v))?))
         }
         "match_tool" => {
             object(v, &["type", "predicate"])?;
-            Ok(Place::Tool(items(&v["predicate"])?))
+            Ok(Place::Tool(items(packs, &v["predicate"])?))
         }
         "match_block" => {
             object(v, &["type", "blocks", "state"])?;
-            Ok(Place::Block(IVec3::ZERO, block_states(v.get("blocks"), v.get("state"))?))
+            Ok(Place::Block(IVec3::ZERO, block_states(packs, v.get("blocks"), v.get("state"))?))
         }
         "location_check" => {
             object(v, &["type", "predicate", "offsetX", "offsetY", "offsetZ"])?;
@@ -406,7 +407,7 @@ fn place(v: &Value) -> Read<Place> {
                 all.push(match k {
                     "block" => {
                         object(v, &["blocks", "state"])?;
-                        Place::Block(offset, block_states(v.get("blocks"), v.get("state"))?)
+                        Place::Block(offset, block_states(packs, v.get("blocks"), v.get("state"))?)
                     }
                     "biomes" => Place::Biome(text(v)?.to_string()),
                     _ => Place::Smokey(flag(v)?),
@@ -419,29 +420,29 @@ fn place(v: &Value) -> Read<Place> {
 }
 
 /// A loot condition about one entity.
-fn test(v: &Value) -> Read<Test> {
+fn test(packs: Option<&Active>, v: &Value) -> Read<Test> {
     match text(&v["type"])? {
         "any_of" => {
             object(v, &["type", "terms"])?;
-            Ok(Test::Any(list(&v["terms"], test)?))
+            Ok(Test::Any(list(&v["terms"], |v| test(packs, v))?))
         }
         "inverted" => {
             object(v, &["type", "term"])?;
-            Ok(Test::Not(Box::new(test(&v["term"])?)))
+            Ok(Test::Not(Box::new(test(packs, &v["term"])?)))
         }
         "entity_properties" => {
             object(v, &["type", "entity", "predicate"])?;
             if text(&v["entity"])? != "this" {
                 return Err(format!("unknown entity {}", v["entity"]));
             }
-            entity(&v["predicate"])
+            entity(packs, &v["predicate"])
         }
         kind => Err(format!("unknown entity condition {kind}")),
     }
 }
 
 /// `EntityPredicate`.
-fn entity(v: &Value) -> Read<Test> {
+fn entity(packs: Option<&Active>, v: &Value) -> Read<Test> {
     const KNOWN: &[&str] = &[
         "entity_type",
         "flags",
@@ -456,12 +457,12 @@ fn entity(v: &Value) -> Read<Test> {
     ];
     let only_kind = |v: &Value| -> Read<Vec<String>> {
         object(v, &["entity_type"])?;
-        ids("entity_type", v.as_object().and_then(|m| m.values().next()).ok_or("an empty entity type")?)
+        ids(packs, "entity_type", v.as_object().and_then(|m| m.values().next()).ok_or("an empty entity type")?)
     };
     let mut all = Vec::new();
     for (k, v) in object(v, KNOWN)? {
         match k {
-            "entity_type" => all.push(Test::Kind(ids("entity_type", v)?)),
+            "entity_type" => all.push(Test::Kind(ids(packs, "entity_type", v)?)),
             "flags" => {
                 for (_, v) in object(v, &["is_baby"])? {
                     all.push(Test::Baby(flag(v)?));
@@ -494,7 +495,7 @@ fn entity(v: &Value) -> Read<Test> {
                         "feet" => Gear::Armor(3),
                         _ => Gear::Body,
                     };
-                    all.push(Test::Gear(gear, items(v)?));
+                    all.push(Test::Gear(gear, items(packs, v)?));
                 }
             }
             "components" => {
@@ -513,7 +514,7 @@ fn entity(v: &Value) -> Read<Test> {
                     if k == "passenger" {
                         passenger = Some(only_kind(v)?);
                     } else {
-                        kind = ids("entity_type", v)?;
+                        kind = ids(packs, "entity_type", v)?;
                     }
                 }
                 all.push(Test::Vehicle { kind, passenger });
@@ -521,7 +522,7 @@ fn entity(v: &Value) -> Read<Test> {
             "stepping_on" => {
                 object(v, &["block"])?;
                 object(&v["block"], &["blocks"])?;
-                all.push(Test::SteppingOn(blocks(&v["block"]["blocks"])?));
+                all.push(Test::SteppingOn(blocks(packs, &v["block"]["blocks"])?));
             }
             "type_specific/player" => {
                 for (_, v) in object(v, &["looking_at"])? {
@@ -544,16 +545,16 @@ fn height(v: &Value) -> Read<Range> {
     range(&v["y"])
 }
 
-fn blow(v: &Value) -> Read<BlowTest> {
+fn blow(packs: Option<&Active>, v: &Value) -> Read<BlowTest> {
     let mut out = BlowTest::default();
     for (k, v) in object(v, &["direct_entity", "tags"])? {
         if k == "direct_entity" {
             for (k, v) in object(v, &["entity_type", "equipment"])? {
                 if k == "entity_type" {
-                    out.direct = Some(ids("entity_type", v)?);
+                    out.direct = Some(ids(packs, "entity_type", v)?);
                 } else {
                     object(v, &["mainhand"])?;
-                    out.weapon = Some(items(&v["mainhand"])?);
+                    out.weapon = Some(items(packs, &v["mainhand"])?);
                 }
             }
             continue;
@@ -562,29 +563,29 @@ fn blow(v: &Value) -> Read<BlowTest> {
             object(v, &["id", "expected"])?;
             let tag =
                 Value::String(format!("#{}", text(&v["id"])?.trim_start_matches('#').trim_start_matches("minecraft:")));
-            Ok((ids("damage_type", &tag)?, flag(&v["expected"])?))
+            Ok((ids(packs, "damage_type", &tag)?, flag(&v["expected"])?))
         })?;
     }
     Ok(out)
 }
 
-fn condition(trigger: Trigger, key: &str, v: &Value) -> Read<Condition> {
+fn condition(packs: Option<&Active>, trigger: Trigger, key: &str, v: &Value) -> Read<Condition> {
     if key != "player" && !trigger.fields().contains(&key) {
         return Err(format!("unknown condition {key}"));
     }
     Ok(match key {
-        "player" => Condition::Player(test(v)?),
-        "entity" | "child" | "source" | "cause" | "projectile" | "bystander" => Condition::Entity(test(v)?),
-        "parent" | "lightning" => Condition::Other(0, test(v)?),
-        "partner" => Condition::Other(1, test(v)?),
-        "victims" => Condition::Victims(list(v, test)?),
+        "player" => Condition::Player(test(packs, v)?),
+        "entity" | "child" | "source" | "cause" | "projectile" | "bystander" => Condition::Entity(test(packs, v)?),
+        "parent" | "lightning" => Condition::Other(0, test(packs, v)?),
+        "partner" => Condition::Other(1, test(packs, v)?),
+        "victims" => Condition::Victims(list(v, |v| test(packs, v))?),
         "unique_entity_types" => Condition::UniqueTypes(v.as_u64().ok_or("unique_entity_types")? as usize),
-        "item" | "fired_from_weapon" => Condition::Item(items(v)?),
-        "items" => Condition::Inventory(list(v, items)?),
-        "ingredients" => Condition::Ingredients(list(v, items)?),
-        "blocks" => Condition::Blocks(blocks(v)?),
-        "location" => Condition::Place(place(v)?),
-        "loot_tables" | "recipes" => Condition::Id(ids(key, v)?),
+        "item" | "fired_from_weapon" => Condition::Item(items(packs, v)?),
+        "items" => Condition::Inventory(list(v, |v| items(packs, v))?),
+        "ingredients" => Condition::Ingredients(list(v, |v| items(packs, v))?),
+        "blocks" => Condition::Blocks(blocks(packs, v)?),
+        "location" => Condition::Place(place(packs, v)?),
+        "loot_tables" | "recipes" => Condition::Id(ids(packs, key, v)?),
         // v1.7 Track 1: `RecipeUnlockedTrigger`'s one recipe.
         "recipe" => Condition::Id(vec![text(v)?.to_string()]),
         "num_bees_inside" | "level" | "signal_strength" | "count" => Condition::Count(match key {
@@ -592,12 +593,12 @@ fn condition(trigger: Trigger, key: &str, v: &Value) -> Read<Condition> {
             "count" => Range { min: range(v)?.min, max: f64::INFINITY },
             _ => range(v)?,
         }),
-        "killing_blow" => Condition::Blow(blow(v)?),
+        "killing_blow" => Condition::Blow(blow(packs, v)?),
         "damage" => {
             let (mut source, mut blocked, mut dealt) = (None, None, Range::ANY);
             for (k, v) in object(v, &["type", "blocked", "dealt"])? {
                 match k {
-                    "type" => source = Some(blow(v)?),
+                    "type" => source = Some(blow(packs, v)?),
                     "blocked" => blocked = Some(flag(v)?),
                     _ => dealt = range(v)?,
                 }
@@ -624,16 +625,20 @@ fn condition(trigger: Trigger, key: &str, v: &Value) -> Read<Condition> {
     })
 }
 
+#[derive(Default)]
+pub(crate) struct Rules(OnceLock<Vec<Vec<Rule>>>);
+
 /// Every criterion, by trigger, for the current advancement tree. A data
 /// pack's criterion this game can't check (a trigger or condition it
 /// doesn't read) is logged and never granted; the built-in tree's must all
 /// read.
-fn rules() -> &'static [Vec<Rule>] {
-    static RULES: advancement::PerTree<Vec<Vec<Rule>>> = std::sync::Mutex::new(None);
-    advancement::per_tree::<Vec<Vec<Rule>>>(&RULES, || {
-        let (rules, problems) = read_rules();
+fn rules<'a>(packs: Option<&'a Active>, tree: &advancement::Table) -> &'a [Vec<Rule>] {
+    static BUILTIN: OnceLock<Vec<Vec<Rule>>> = OnceLock::new();
+    let cache = packs.map_or(&BUILTIN, |a| &a.rules.0);
+    cache.get_or_init(|| {
+        let (rules, problems) = read_rules(packs, tree);
         if !problems.is_empty() {
-            if crate::datapack::active::active().is_some_and(|a| a.advancements().is_some()) {
+            if packs.is_some() {
                 for p in &problems {
                     log::error!("Advancement criterion VoxelCraft can't check, never granted: {p}");
                 }
@@ -645,10 +650,10 @@ fn rules() -> &'static [Vec<Rule>] {
     })
 }
 
-fn read_rules() -> (Vec<Vec<Rule>>, Vec<String>) {
+fn read_rules(packs: Option<&Active>, tree: &advancement::Table) -> (Vec<Vec<Rule>>, Vec<String>) {
     let mut out: Vec<Vec<Rule>> = Trigger::ALL.iter().map(|_| Vec::new()).collect();
     let mut problems = Vec::new();
-    for (i, a) in advancement::all().iter().enumerate() {
+    for (i, a) in tree.iter().enumerate() {
         for (criterion, c) in a.criteria.iter().enumerate() {
             let what = |e: String| format!("{}, {}: {e}", a.key, c.name);
             // `ImpossibleTrigger` (`recipes/root`): never granted, by design.
@@ -664,7 +669,7 @@ fn read_rules() -> (Vec<Vec<Rule>>, Vec<String>) {
                 .as_object()
                 .into_iter()
                 .flatten()
-                .map(|(k, v)| condition(trigger, bare(k), v))
+                .map(|(k, v)| condition(packs, trigger, bare(k), v))
                 .collect::<Read<_>>();
             match conditions {
                 Ok(conditions) => {
@@ -919,6 +924,8 @@ pub struct Watch {
     ticks: u32,
     /// The rules still to earn, by trigger, for `revision` of the progress.
     open: Option<(u32, Vec<Vec<u16>>)>,
+    /// A reload can change rule indices even when progress is identical.
+    packs: u64,
     /// The dimension and body last seen, and where it last was.
     body: Option<(Dimension, u32, DVec3)>,
     /// `ServerPlayer.levitationStartPos`.
@@ -958,7 +965,10 @@ impl PlayerSession {
 
     /// Whether an open criterion has this trigger, for callers on hot paths.
     pub fn wants(&self, t: Trigger) -> bool {
+        // Keep the first events after reload until the next tick rebuilds
+        // the list. The previous install may have had no such criterion.
         self.watch.open.as_ref().is_none_or(|(_, open)| !open[t as usize].is_empty())
+            || active::changed_since(self.watch.packs)
     }
 
     /// The triggers of one use of a held item: `PLACED_BLOCK`,
@@ -1021,15 +1031,22 @@ impl PlayerSession {
     /// This tick's triggers: the events reported since the last, and what
     /// `ServerPlayer.tick` and `doTick` watch.
     pub(super) fn tick_advancements(&mut self, world: &World, entities: &Entities) {
-        if self.watch.open.as_ref().is_none_or(|(r, _)| *r != self.advancements.revision) {
-            let open = rules()
+        let (generation, packs) = active::versioned();
+        let packs = packs.as_deref();
+        let tree = advancement::tree_in(packs);
+        let rules = rules(packs, tree);
+        if self.watch.packs != generation
+            || self.watch.open.as_ref().is_none_or(|(r, _)| *r != self.advancements.revision)
+        {
+            self.watch.packs = generation;
+            let open = rules
                 .iter()
                 .map(|l| {
                     (0..l.len() as u16)
                         .filter(|&i| {
                             let r = &l[i as usize];
-                            let name = &advancement::get(r.id).criteria[r.criterion].name;
-                            !self.advancements.is_done(r.id) && !self.advancements.has(r.id, name)
+                            let name = &tree[r.id.0 as usize].criteria[r.criterion].name;
+                            !self.advancements.is_done_in(tree, r.id) && !self.advancements.has(r.id, name)
                         })
                         .collect()
                 })
@@ -1042,7 +1059,7 @@ impl PlayerSession {
         let view = View { me: self, world, entities, biome: OnceCell::new() };
         for event in &self.events {
             let PlayerEvent::Trigger(fact) = event else { continue };
-            let rules = &rules()[fact.trigger as usize];
+            let rules = &rules[fact.trigger as usize];
             for rule in open[fact.trigger as usize].iter().map(|&i| &rules[i as usize]) {
                 if rule.conditions.iter().all(|c| view.holds(c, fact)) {
                     earned.push(rule);
@@ -1052,26 +1069,30 @@ impl PlayerSession {
         if !earned.is_empty() {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
             for rule in earned {
-                let a = advancement::get(rule.id);
+                let a = &tree[rule.id.0 as usize];
                 // `registerListeners`: a done advancement hears nothing more.
-                if !self.advancements.is_done(rule.id) {
-                    self.advancements.grant(rule.id, &a.criteria[rule.criterion].name, now);
+                if !self.advancements.is_done_in(tree, rule.id) {
+                    self.advancements.grant_in(tree, rule.id, &a.criteria[rule.criterion].name, now);
                 }
             }
         }
-        self.reward_advancements();
+        self.reward_advancements_in(tree);
     }
 
     /// `AdvancementRewards.grant`: the experience of what was just
     /// completed, and (v1.7 Track 1) its recipes; the loot and function
     /// wait for the game ([`advancement::Progress::take_deferred`]).
     pub fn reward_advancements(&mut self) {
+        self.reward_advancements_in(&advancement::all());
+    }
+
+    fn reward_advancements_in(&mut self, tree: &advancement::Table) {
         let reward = self.advancements.take_experience();
         if reward > 0 {
             self.vitals.xp.add_points(i64::from(reward));
         }
         for id in self.advancements.take_rewards() {
-            let rewards = &advancement::get(id).rewards;
+            let rewards = &tree[id.0 as usize].rewards;
             if rewards.needs_server() {
                 self.advancements.defer(id);
             }

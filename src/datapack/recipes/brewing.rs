@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 
 use serde_json::Value;
 
-use super::{PackRecipe, Shape, ingredient, result};
+use super::{PackRecipe, Shape, ingredient};
 use crate::datapack::bare;
 use crate::inventory::Stack;
 use crate::item::Item;
@@ -54,7 +54,7 @@ impl Input {
 pub struct Recipe {
     input: Input,
     reagent: Input,
-    output: Option<Stack>,
+    output_potion: Option<Potion>,
 }
 
 impl Recipe {
@@ -62,19 +62,25 @@ impl Recipe {
         let input = Input::parse(&v["input"], items, potions)?;
         let reagent = Input::parse(&v["reagent"], items, potions)?;
         let template = &v["output"];
-        let mut output = result(template)?;
+        let mut output_potion = None;
         let components = &template["components"];
         if let Some(contents) =
             components.get("minecraft:potion_contents").or_else(|| components.get("potion_contents"))
         {
-            let id = contents.as_str().or_else(|| contents["potion"].as_str()).ok_or("Missing output potion")?;
-            let potion = Potion::from_id(id).ok_or_else(|| format!("Unknown output potion: {id}"))?;
-            if let Some(out) = &mut output {
-                let name = crate::content::advanced_tooltip::java_id(out);
-                crate::loot_data::function::set_potion(out, bare(&name), potion);
+            if let Some(id) = contents.as_str().or_else(|| contents["potion"].as_str()) {
+                output_potion = Some(Potion::from_id(id).ok_or_else(|| format!("Unknown output potion: {id}"))?);
+            } else if !contents.is_object() || contents.get("potion").is_some() {
+                return Err("Invalid potion contents".into());
             }
         }
-        Ok(Self { input, reagent, output })
+        Ok(Self { input, reagent, output_potion })
+    }
+
+    pub(super) fn apply_potion(&self, out: &mut Stack) {
+        if let Some(potion) = self.output_potion {
+            let name = crate::content::advanced_tooltip::java_id(out);
+            crate::loot_data::function::set_potion(out, bare(&name), potion);
+        }
     }
 }
 
@@ -149,7 +155,7 @@ impl Rule {
             Self::Pack(i) => {
                 let Shape::Brewing(recipe) = &recipes.get(i)?.shape else { return None };
                 if recipe.input.accepts(&bottle) && recipe.reagent.accepts(&reagent) {
-                    return recipe.output;
+                    return recipes[i].result();
                 }
             }
         }
@@ -225,8 +231,14 @@ impl Index {
         self.reagents.contains_key(&item.0)
     }
 
-    pub(crate) fn mix(&self, recipes: &[PackRecipe], bottle: Stack, reagent: Stack, last: &mut Hint) -> Option<Stack> {
-        let generation = crate::datapack::generation();
+    pub(crate) fn mix(
+        &self,
+        generation: u64,
+        recipes: &[PackRecipe],
+        bottle: Stack,
+        reagent: Stack,
+        last: &mut Hint,
+    ) -> Option<Stack> {
         if let Some((cached, rule)) = last.0
             && cached == generation
             && let Some(out) = rule.mix(recipes, bottle, reagent)

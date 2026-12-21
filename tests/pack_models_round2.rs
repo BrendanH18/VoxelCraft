@@ -119,7 +119,9 @@ fn item_properties_reach_the_item_renderers() {
     let own_apple = voxelcraft::item::stack_flat_layer(&apple);
     let own_ground = item_display::of(&stick).ground;
 
-    models::install(Some(Arc::new(baked)));
+    let baked = Arc::new(baked);
+    let models_ref = Arc::downgrade(&baked);
+    models::install(Some(baked));
     assert!(models::items_active());
     models::set_scene(Scene::default());
 
@@ -160,15 +162,17 @@ fn item_properties_reach_the_item_renderers() {
         assert_eq!(wand.display.first_person.scale, [0.9; 3]);
         assert_eq!(item_display::held(&stick).first_person.translation, [1.13, 3.2, 1.13]);
     }
-    {
+    let pack_display = {
         let _view = models::enter(ground);
-        assert_eq!(item_display::of(&stick).ground.scale, [1.5, 0.5, 1.5]);
-        assert_ne!(item_display::of(&stick).ground, own_ground);
+        let display = item_display::of(&stick);
+        assert_eq!(display.ground.scale, [1.5, 0.5, 1.5]);
+        assert_ne!(display.ground, own_ground);
         // The dropped wand stands on what its model's lowest point says.
         let wand = item_models::mesh(&stick).unwrap();
         let lowest = wand.lowest(item_display::Context::Ground);
         assert!(lowest.is_finite());
-    }
+        display
+    };
 
     // Stone is a flat sprite: no block model, the block's texture as icon.
     assert_eq!(voxelcraft::item::model_block(&stone), None);
@@ -203,6 +207,8 @@ fn item_properties_reach_the_item_renderers() {
 
     // Taking the pack away gives the game's own drawing back.
     models::install(None);
+    assert!(models_ref.upgrade().is_none());
+    assert_eq!(pack_display.ground.scale, [1.5, 0.5, 1.5]);
     assert!(!models::items_active());
     assert_eq!(models::item_kind(&apple), Kind::Own);
     assert!(!item_models::has_mesh_for(&apple));

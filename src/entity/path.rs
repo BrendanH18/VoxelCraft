@@ -23,15 +23,15 @@
 //! v1.9 Track 7: the per-block types the Java 26.4 `pathfinding/*` block
 //! tags give (open, drop_down, powder_snow, rails, damaging, leaves,
 //! sticky, avoid_in_air, damage_cautious) come from those tags, so a data
-//! pack changes them ([`rebuild_pack_types`]); a state with no Java block
+//! pack changes them ([`pack_types`]); a state with no Java block
 //! keeps the 26.3 rules.
 use rustc_hash::FxHashMap;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicPtr, Ordering};
 
 use glam::{DVec3, IVec3};
 
 use super::MobWorld;
+use crate::datapack::active;
 use crate::datapack::game_tags::BlockTag;
 use crate::physics::{self, BlockSource};
 use crate::world::block::{Block, RenderKind, STATE_CAPACITY, Shaped};
@@ -265,18 +265,12 @@ pub struct Start {
 
 static STATE_TYPES: OnceLock<Box<[PathType]>> = OnceLock::new();
 
-/// v1.9 Track 7: the table [`rebuild_pack_types`] builds when a pack
-/// changes a `pathfinding/*` tag (null otherwise).
-static PACK_TYPES: AtomicPtr<Box<[PathType]>> = AtomicPtr::new(std::ptr::null_mut());
-
 /// Java's per-state path type, from a table built once for every state.
 #[inline]
 pub fn state_type(b: Option<Block>) -> PathType {
     let Some(b) = b else { return PathType::Blocked };
-    // SAFETY: null or a table `rebuild_pack_types` leaked, never freed or
-    // written after it is stored.
-    if let Some(pack) = unsafe { PACK_TYPES.load(Ordering::Acquire).as_ref() } {
-        return pack.get(b.0 as usize).copied().unwrap_or(PathType::Blocked);
+    if let Some(ty) = active::read(active::PATHS, |a| a.paths.as_ref()?.get(b.0 as usize).copied()) {
+        return ty;
     }
     let table = STATE_TYPES.get_or_init(|| {
         let tagged = tagged_types(|tag| crate::datapack::active::builtin_tag("block", tag.name()));
@@ -311,20 +305,12 @@ fn tagged_types<'a>(tag: impl Fn(BlockTag) -> Option<&'a [String]>) -> FxHashMap
     out
 }
 
-/// v1.9 Track 7: rebuilds the path types from the installed packs'
-/// `pathfinding/*` tags when one of them differs from the built-in data
-/// (every install calls it; `None` is the built-in data).
-pub fn rebuild_pack_types(active: Option<&crate::datapack::active::Active>) {
-    let table = active.filter(|a| TAGGED.iter().any(|(tag, _)| !a.tag_unchanged("block", tag.name()))).map(|a| {
+/// Java 26.4's path types, built only if a pack changes a pathfinding tag.
+pub(crate) fn pack_types(a: &active::Active) -> Option<Box<[PathType]>> {
+    TAGGED.iter().any(|(tag, _)| !a.tag_unchanged("block", tag.name())).then(|| {
         let tagged = tagged_types(|tag| a.tag("block", tag.name()));
-        let table: Box<[PathType]> = (0..STATE_CAPACITY as u16).map(|i| classify(Block(i), &tagged)).collect();
-        table
-    });
-    let leaked: *mut Box<[PathType]> = match table {
-        Some(t) => Box::leak(Box::new(t)),
-        None => std::ptr::null_mut(),
-    };
-    PACK_TYPES.store(leaked, Ordering::Release);
+        (0..STATE_CAPACITY as u16).map(|i| classify(Block(i), &tagged)).collect()
+    })
 }
 
 /// `WalkNodeEvaluator.getPathTypeFromState` for one state; `tagged` is

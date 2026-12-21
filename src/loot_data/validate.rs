@@ -582,7 +582,7 @@ mod tests {
         let t =
             table(json!({"pools": [{"rolls": 1, "entries": [{"type": "minecraft:loot_table", "value": "test:t"}]}]}));
         let mut r = Registries::default();
-        r.loot_tables.insert("test:t".into(), t);
+        r.loot_tables.insert("test:t".into(), t.into());
         let problems = loot_data(&r, &BTreeMap::new());
         assert_eq!(
             problems.iter().map(ToString::to_string).collect::<Vec<_>>(),

@@ -141,10 +141,10 @@ pub fn brew_stack(stack: Stack, ingredient: Item) -> Option<Stack> {
 }
 
 fn mix(stack: Stack, reagent: Stack, hint: &mut Hint) -> Option<Stack> {
-    if let Some(active) = crate::datapack::active::active()
+    if let (generation, Some(active)) = crate::datapack::active::versioned()
         && let Some(index) = &active.recipes.brewing
     {
-        return index.mix(&active.recipes.recipes, stack, reagent, hint);
+        return index.mix(generation, &active.recipes.recipes, stack, reagent, hint);
     }
     builtin_stack(stack, reagent.item)
 }

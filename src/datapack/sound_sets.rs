@@ -19,8 +19,9 @@
 //! Only sets a pack changes are kept (the built-in ones are the game's own
 //! table, which the audio plays unchanged): [`changed`] answers for them.
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::{Arc, OnceLock};
+
+use super::active;
 
 use serde_json::Value;
 
@@ -138,56 +139,32 @@ pub fn set_of_sound_type(sound_type: &str) -> Option<&'static str> {
     data.sets.get_key_value(sound_type.to_ascii_lowercase().as_str()).map(|(name, _)| name.as_str())
 }
 
-struct Changed {
-    sets: BTreeMap<String, SoundSet>,
+pub(super) type Sets = BTreeMap<String, Arc<SoundSet>>;
+
+/// A set as the installed packs changed it. Playing a cue can finish
+/// with the same set even if a reload replaces it.
+pub fn changed(name: &str) -> Option<Arc<SoundSet>> {
+    active::read(active::SOUNDS, |a| a.sounds.get(name).cloned())
 }
 
-static CHANGED: AtomicPtr<Changed> = AtomicPtr::new(std::ptr::null_mut());
-
-/// A set as the installed packs changed it; `None` when it is the built-in
-/// one (or no pack has it).
-pub fn changed(name: &str) -> Option<&'static SoundSet> {
-    // SAFETY: null or a value `rebuild` leaked, never freed or written
-    // after it is stored.
-    let changed = unsafe { CHANGED.load(Ordering::Acquire).as_ref() }?;
-    changed.sets.get(name)
-}
-
-/// Every changed set, for a LAN guest ([`lan_payload`]).
-fn changed_all() -> Option<&'static BTreeMap<String, SoundSet>> {
-    // SAFETY: as in `changed`.
-    unsafe { CHANGED.load(Ordering::Acquire).as_ref() }.map(|c| &c.sets)
-}
-
-fn store(sets: BTreeMap<String, SoundSet>) {
-    let leaked: *mut Changed =
-        if sets.is_empty() { std::ptr::null_mut() } else { Box::leak(Box::new(Changed { sets })) };
-    CHANGED.store(leaked, Ordering::Release);
-}
-
-/// Rebuilds the changed sets from the installed packs (every install calls
-/// it; `None` is the built-in data). Returns the files that fail to parse,
-/// which leave the built-in set standing.
-pub fn rebuild(packs: Option<&super::DataPacks>) -> Vec<String> {
-    let mut problems = Vec::new();
-    let mut sets = BTreeMap::new();
-    if let Some(packs) = packs {
-        for (id, bytes) in packs.files("block_sound_set") {
-            let parsed =
-                serde_json::from_slice::<Value>(&bytes).map_err(|e| e.to_string()).and_then(|v| SoundSet::parse(&v));
-            match parsed {
-                Ok(set) => {
-                    let name = super::bare(&id).to_string();
-                    if builtin(&name) != Some(&set) {
-                        sets.insert(name, set);
-                    }
+/// Changed sets for one install. A file that fails to parse leaves the
+/// built-in set standing.
+pub(super) fn build(packs: &super::DataPacks) -> Sets {
+    let mut sets = Sets::new();
+    for (id, bytes) in packs.files("block_sound_set") {
+        let parsed =
+            serde_json::from_slice::<Value>(&bytes).map_err(|e| e.to_string()).and_then(|v| SoundSet::parse(&v));
+        match parsed {
+            Ok(set) => {
+                let name = super::bare(&id).to_string();
+                if builtin(&name) != Some(&set) {
+                    sets.insert(name, Arc::new(set));
                 }
-                Err(e) => problems.push(format!("block_sound_set {id}: {e}")),
             }
+            Err(e) => log::warn!("block_sound_set {id}: {e}"),
         }
     }
-    store(sets);
-    problems
+    sets
 }
 
 /// `BlockSoundSetTags.SOUNDS_WOODEN` (`AbstractHorse.playStepSound`'s
@@ -195,7 +172,8 @@ pub fn rebuild(packs: Option<&super::DataPacks>) -> Vec<String> {
 /// tag (the built-in one when no pack is installed).
 pub fn wooden(set: &str) -> bool {
     let builtin = || super::active::builtin_tag("block_sound_set", "sounds_wooden");
-    let ids = match super::active::active() {
+    let current = active::active();
+    let ids = match &current {
         Some(a) => a.tag("block_sound_set", "sounds_wooden").or_else(builtin),
         None => builtin(),
     };
@@ -206,7 +184,8 @@ pub fn wooden(set: &str) -> bool {
 /// sounds follow the host's packs (`{}` when none changed).
 pub fn lan_payload() -> Value {
     let mut out = serde_json::Map::new();
-    for (name, set) in changed_all().into_iter().flatten() {
+    let current = active::active();
+    for (name, set) in current.iter().flat_map(|a| &a.sounds) {
         let mut v = serde_json::json!({ "volume": set.volume, "pitch": set.pitch });
         for (field, e) in EVENT_FIELDS.iter().zip(&set.events) {
             if let Some(e) = e {
@@ -220,15 +199,14 @@ pub fn lan_payload() -> Value {
 
 /// A LAN guest takes its host's [`lan_payload`] in place of its own
 /// changed sets; entries that fail to parse are dropped.
-pub fn apply_lan_payload(v: &Value) {
-    let sets = v
-        .as_object()
+pub(super) fn from_lan_payload(v: &Value) -> Sets {
+    v.as_object()
         .into_iter()
         .flatten()
         .filter_map(|(name, s)| Some((name.clone(), SoundSet::parse(s).ok()?)))
         .filter(|(name, s)| builtin(name) != Some(s))
-        .collect();
-    store(sets);
+        .map(|(name, set)| (name, Arc::new(set)))
+        .collect()
 }
 
 #[cfg(test)]

@@ -633,8 +633,9 @@ fn roll_items_dyn(
     resolve: &mut dyn FnMut(Stack) -> Option<Stack>,
 ) -> Vec<Stack> {
     let mut items = Vec::new();
-    if let Some(table) = loot_table(name) {
-        roll_table(table, rng, resolve, &mut items, 0, biome);
+    let active = crate::datapack::active::active();
+    if let Some(table) = loot_table(name, active.as_deref()) {
+        roll_table(table, rng, resolve, &mut items, 0, biome, active.as_deref());
     }
     items
 }
@@ -653,12 +654,13 @@ pub fn builtin_table(name: &str) -> bool {
 
 /// A loot table by the game's name for it (`chests/` left off): a data
 /// pack's (v1.6 Track 1) or the built-in one.
-fn loot_table(name: &str) -> Option<&'static serde_json::Value> {
-    if let Some(table) = crate::datapack::active::active().and_then(|a| a.loot_table(name)) {
-        return table;
-    }
-    let table = &facts()["tables"][name];
-    table.is_object().then_some(table)
+fn loot_table<'a>(name: &str, active: Option<&'a crate::datapack::active::Active>) -> Option<&'a serde_json::Value> {
+    active.and_then(|a| a.loot_table(name)).unwrap_or_else(|| builtin_json(name))
+}
+
+/// The finite set of built-in ids the data-driven roller can reference.
+pub(crate) fn builtin_ids() -> impl Iterator<Item = String> {
+    facts()["tables"].as_object().expect("built-in loot tables").keys().map(|key| sequence_key(key))
 }
 
 /// The world a structure table's conditions see: the container's biome at
@@ -705,6 +707,7 @@ fn roll_table(
     items: &mut Vec<Stack>,
     depth: u32,
     biome: Option<&str>,
+    active: Option<&crate::datapack::active::Active>,
 ) {
     for pool in table["pools"].as_array().into_iter().flatten() {
         // Pool conditions this corpus uses: `random_chance` draws a float.
@@ -754,12 +757,12 @@ fn roll_table(
                 if depth < 4 {
                     match &entry["value"] {
                         serde_json::Value::String(n) => {
-                            if let Some(nested) = loot_table(&crate::datapack::active::loot_key(n)) {
-                                roll_table(nested, rng, resolve, items, depth + 1, biome);
+                            if let Some(nested) = loot_table(&crate::datapack::active::loot_key(n), active) {
+                                roll_table(nested, rng, resolve, items, depth + 1, biome, active);
                             }
                         }
                         inline @ serde_json::Value::Object(_) => {
-                            roll_table(inline, rng, resolve, items, depth + 1, biome)
+                            roll_table(inline, rng, resolve, items, depth + 1, biome, active)
                         }
                         _ => {}
                     }

@@ -117,8 +117,8 @@ pub(super) fn is_workstation_slot(slot: SlotRef) -> bool {
 // ---- Shared state -----------------------------------------------------------
 
 /// The stonecutter's recipe list for its input (`getVisibleRecipes`).
-pub(super) fn cut_list(session: &PlayerSession) -> &'static [(Item, u8)] {
-    session.work[0].map_or(&[], |s| stonecutting::menu(s.item))
+pub(super) fn cut_list(session: &PlayerSession) -> voxelcraft::datapack::active::View<[(Item, u8)]> {
+    session.work[0].map_or(voxelcraft::datapack::active::View::Builtin(&[]), |s| stonecutting::menu(s.item))
 }
 
 /// `selectedRecipeIndex`, valid for the current input.

@@ -68,7 +68,7 @@ pub(super) fn tag_argument(r: &mut Reader, at: usize) -> Parse<String> {
 
 /// The biome tags as `#` suggestions, the packs' included.
 pub(super) fn tag_suggestions() -> Vec<String> {
-    super::tags::names(KIND)
+    super::tags::names(crate::datapack::active::active().as_deref(), KIND)
         .map(|t| if t.contains(':') { format!("#{t}") } else { format!("#minecraft:{t}") })
         .collect()
 }

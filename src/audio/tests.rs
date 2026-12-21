@@ -1186,25 +1186,29 @@ fn stop_takes_a_pack_file_by_its_event() {
 /// of that set, and the built-in set plays again once it is gone.
 #[test]
 fn a_pack_block_sound_set_changes_its_blocks_sounds() {
-    use voxelcraft::datapack::sound_sets;
+    use voxelcraft::datapack::active::Remote;
     // The `nether_wart` set, which no other test here plays.
     let wart = (0..voxelcraft::world::block::STATE_CAPACITY as u16)
         .map(Block)
         .find(|&b| block_sounds::sound_type(b).is_some_and(|(n, _)| n == "NETHER_WART"))
         .expect("a nether wart state");
     let (before, gain, pitch) = block_sounds::play(wart, BlockCue::Break).unwrap();
-    sound_sets::apply_lan_payload(&serde_json::json!({
-        "nether_wart": {
-            "volume": 3.0,
-            "pitch": 1.5,
-            "break_sound": "minecraft:block.wood.place",
-            "step_sound": "minecraft:block.amethyst_block.chime"
-        }
-    }));
+    Remote {
+        sound_sets: serde_json::json!({
+            "nether_wart": {
+                "volume": 3.0,
+                "pitch": 1.5,
+                "break_sound": "minecraft:block.wood.place",
+                "step_sound": "minecraft:block.amethyst_block.chime"
+            }
+        }),
+        ..Default::default()
+    }
+    .install();
     let changed = block_sounds::play(wart, BlockCue::Break);
     let step = block_sounds::play(wart, BlockCue::Step);
     let fall = block_sounds::play(wart, BlockCue::Fall);
-    sound_sets::apply_lan_payload(&serde_json::json!({}));
+    Remote::default().install();
     let wood_place = Sound::Block(block_sounds::Family::from_name("wood").unwrap(), BlockCue::Place);
     assert_eq!(changed, Some((wood_place, 2.0 * block_sounds::GAIN[0], 1.5 * 0.8)), "(volume + 1) / 2, pitch * 0.8");
     let chime = Sound::Event(voxelcraft::event_cues::Cue::from_event("block.amethyst_block.chime").unwrap());

@@ -996,7 +996,7 @@ impl Agent {
         }
         let mut grid = crafting::Grid::new(size);
         let creative = self.session.mode.is_creative();
-        match place::place_in_grid(recipe, &mut grid, &mut self.session.inventory, self.selected, max, creative) {
+        match place::place_in_grid(&recipe, &mut grid, &mut self.session.inventory, self.selected, max, creative) {
             Outcome::Filled => {}
             Outcome::Ghost => return Err("missing ingredients".into()),
             Outcome::Unchanged => return Err("no room to place the recipe".into()),

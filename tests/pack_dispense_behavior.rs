@@ -170,7 +170,7 @@ fn a_pack_entry_changes_what_a_dispenser_does_until_reload() {
     let dir = world_dir("default");
     pack(&dir, "placer", &[("data/minecraft/dispense_behavior/default.json", r#"[{"type":"minecraft:place_block"}]"#)]);
     let _m = install(&dir);
-    assert_eq!(dispense_behavior::changed(Item::from_block(Block::STONE)), Some(&[Step::PlaceBlock][..]));
+    assert_eq!(dispense_behavior::changed(Item::from_block(Block::STONE)).as_deref(), Some(&[Step::PlaceBlock][..]));
     let mut w = world();
     let mut e = Entities::new(1);
     let cues = fire(&mut w, &mut e, false, Stack::new(Item::from_block(Block::STONE), 2));

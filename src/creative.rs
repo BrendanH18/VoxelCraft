@@ -345,11 +345,17 @@ pub fn visible_tags(query: &str) -> Vec<VisibleTag> {
         None => (None, query.trim()),
     };
     let mut out = Vec::new();
-    for tag in crate::commands::tags::names("item") {
+    let packs = crate::datapack::active::active();
+    for tag in crate::commands::tags::names(packs.as_deref(), "item") {
         let (tag_namespace, tag_path) = tag.split_once(':').unwrap_or(("minecraft", tag));
         if tag_path.contains(path) && namespace.is_none_or(|n| tag_namespace.contains(n)) {
             let mut members = std::collections::HashSet::new();
-            tag_members(tag, &mut members, 0);
+            if let Some(active) = &packs {
+                // A loaded data pack's tags are already flattened.
+                members.extend(active.tag("item", tag).into_iter().flatten().cloned());
+            } else {
+                tag_members(tag, &mut members, 0);
+            }
             out.push(VisibleTag { id: format!("{tag_namespace}:{tag_path}"), members });
         }
     }
@@ -382,11 +388,6 @@ pub fn tab_titles(catalogue: &Catalogue, stack: &Stack) -> Vec<String> {
 
 /// Every item id item tag `tag` holds, through the tags it names.
 fn tag_members(tag: &str, out: &mut std::collections::HashSet<String>, depth: u8) {
-    if let Some(active) = crate::datapack::active::active() {
-        // A loaded data pack's tags are already flattened.
-        out.extend(active.tag("item", tag).into_iter().flatten().cloned());
-        return;
-    }
     for value in crate::commands::tags::builtin_values("item", tag) {
         match value.strip_prefix('#') {
             Some(inner) if depth < 16 => tag_members(inner, out, depth + 1),

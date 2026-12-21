@@ -505,7 +505,7 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
             let targets = Selector::parse(r, PLAYERS)?;
             r.space()?;
             let at = r.at;
-            r.suggest(at, RecipeId::all().map(RecipeId::name).chain(["*"]));
+            r.suggest(at, RecipeId::all().map(RecipeId::name).chain(["*".into()]));
             if r.eat('*') {
                 return Ok(Cmd::Recipe { give, targets, recipe: None });
             }
@@ -659,7 +659,7 @@ fn item_kind(r: &mut Reader) -> Parse<ItemTest> {
         return Ok(ItemTest::Any);
     }
     if r.eat('#') {
-        r.suggest(r.at, super::tags::names("item"));
+        r.suggest(r.at, super::tags::names(crate::datapack::active::active().as_deref(), "item"));
         let tag = r.id()?.to_string();
         if !super::tags::known("item", &tag) {
             return r.error_at(start, format!("Unknown item tag 'minecraft:{tag}'"));
@@ -810,7 +810,8 @@ fn effect(r: &mut Reader) -> Parse<Cmd> {
     // v1.9 Track 7: 26.4's `ResourceOrTagArgument`: an effect, or `#` and a
     // `mob_effect` tag (the packs' own; Java ships none).
     let at = r.at;
-    let tags = super::tags::names("mob_effect")
+    let packs = crate::datapack::active::active();
+    let tags = super::tags::names(packs.as_deref(), "mob_effect")
         .map(|t| if t.contains(':') { format!("#{t}") } else { format!("#minecraft:{t}") });
     r.suggest(at, Effect::ALL.iter().map(|e| e.id().to_string()).chain(tags));
     let effects = if r.rest().starts_with('#') {

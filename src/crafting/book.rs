@@ -22,9 +22,12 @@ pub mod place;
 pub mod stacked;
 pub mod state;
 
-use std::sync::OnceLock;
+use std::borrow::Cow;
+use std::sync::{Arc, OnceLock};
 
 use super::Grid;
+use crate::datapack::active::{self, View};
+use crate::datapack::recipes::{BookEntry, Overlay};
 use crate::inventory::Stack;
 use crate::item::Item;
 
@@ -228,11 +231,6 @@ impl PackedRaw {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RecipeId(pub u16);
 
-/// The installed packs' recipe layer.
-fn overlay() -> Option<&'static crate::datapack::recipes::Overlay> {
-    crate::datapack::active::active().map(|a| &a.recipes)
-}
-
 impl RecipeId {
     /// Every learnable recipe: the built-in ones in ID order, then the
     /// data packs' new ones.
@@ -247,7 +245,7 @@ impl RecipeId {
 
     /// Every learnable recipe, the packs' included.
     pub fn count() -> usize {
-        data::LEARNABLE.len() + overlay().map_or(0, |o| o.extra_count())
+        data::LEARNABLE.len() + active::read(active::RECIPES, |a| Some(a.recipes.extra_count())).unwrap_or(0)
     }
 
     /// Java 26.3's learnable recipes.
@@ -265,22 +263,26 @@ impl RecipeId {
     }
 
     /// The data pack recipe behind this id, if a pack gives it.
-    pub fn pack(self) -> Option<&'static crate::datapack::recipes::BookEntry> {
-        overlay()?.entry(self)
+    pub fn pack(self) -> Option<Arc<BookEntry>> {
+        active::read(active::RECIPES, |a| a.recipes.shared_entry(self).cloned())
+    }
+
+    fn builtin_name(self) -> &'static str {
+        str_at(data::LEARNABLE[self.0 as usize].id)
     }
 
     /// Java's recipe ID, without `minecraft:` (`oak_planks`, `mypack:gem`).
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> Cow<'static, str> {
         if self.is_builtin() {
-            return str_at(data::LEARNABLE[self.0 as usize].id);
+            return Cow::Borrowed(self.builtin_name());
         }
-        self.pack().map_or("", |e| e.name.as_str())
+        self.pack().map_or(Cow::Borrowed(""), |e| Cow::Owned(e.name.clone()))
     }
 
     /// Java's namespaced ID (`minecraft:oak_planks`).
     pub fn full_name(self) -> String {
         let name = self.name();
-        if name.contains(':') { name.to_string() } else { format!("minecraft:{name}") }
+        if name.contains(':') { name.into_owned() } else { format!("minecraft:{name}") }
     }
 
     /// A built-in learnable recipe by ID, with or without `minecraft:`.
@@ -292,22 +294,25 @@ impl RecipeId {
     /// A learnable recipe by ID, with or without `minecraft:`: a built-in
     /// one or one a data pack adds.
     pub fn from_name(name: &str) -> Option<RecipeId> {
-        Self::from_builtin_name(name).or_else(|| overlay()?.entry_named(name).map(|e| e.id))
+        Self::from_builtin_name(name)
+            .or_else(|| active::read(active::RECIPES, |a| a.recipes.entry_named(name).map(|e| e.id)))
     }
 
     /// The recipe as the book shows it: a data pack's that replaced or
     /// added it, else the built-in one unless a pack broke it; `None` when
     /// VoxelCraft can't make it or no book lists it.
-    pub fn recipe(self) -> Option<&'static BookRecipe> {
-        if let Some(o) = overlay() {
-            if let Some(e) = o.entry(self) {
-                return e.book.as_ref();
-            }
-            if !self.is_builtin() || o.replaced.contains(self.name()) {
-                return None;
-            }
+    pub fn recipe(self) -> Option<View<BookRecipe>> {
+        let current = active::snapshot(active::RECIPES);
+        self.recipe_in(current.as_ref().map(|a| &a.recipes))
+    }
+
+    fn recipe_in(self, overlay: Option<&Overlay>) -> Option<View<BookRecipe>> {
+        if let Some(o) = overlay
+            && (!self.is_builtin() || o.replaced.contains(self.builtin_name()))
+        {
+            return o.book(self).map(View::Shared);
         }
-        self.builtin()
+        self.builtin().map(View::Builtin)
     }
 
     /// The built-in recipe, data packs aside.
@@ -318,7 +323,9 @@ impl RecipeId {
 
     /// A data pack replaced or broke this built-in recipe.
     pub fn replaced(self) -> bool {
-        self.is_builtin() && overlay().is_some_and(|o| o.replaced.contains(self.name()))
+        self.is_builtin()
+            && active::read(active::RECIPES, |a| Some(a.recipes.replaced.contains(self.builtin_name())))
+                .unwrap_or(false)
     }
 
     /// `show_notification`: whether unlocking shows the toast.
@@ -361,7 +368,7 @@ pub struct BookRecipe {
     pub kind: Kind,
     pub category: Category,
     /// The Java group, for grouping into one button.
-    pub group: Option<&'static str>,
+    pub group: Option<Cow<'static, str>>,
     /// Pattern size for shaped recipes; 0 otherwise.
     pub width: usize,
     pub height: usize,
@@ -540,7 +547,7 @@ fn table() -> &'static Table {
                     (y0..=y1).flat_map(|y| (x0..=x1).map(move |x| (x, y))).map(|(x, y)| slots[y * width + x]).collect();
                 (width, height) = (x1 - x0 + 1, y1 - y0 + 1);
             }
-            let group = raw.group;
+            let group = raw.group.map(Cow::Borrowed);
             by_id[i] = Some(recipes.len() as u16);
             recipes.push(BookRecipe {
                 id: RecipeId(i as u16),
@@ -588,7 +595,9 @@ pub fn grid_recipe(grid: &Grid) -> Option<RecipeId> {
         return None;
     }
     // v1.7 Track 1: a data pack's recipe first, as the grid crafts it.
-    if let Some(o) = overlay() {
+    let current = active::snapshot(active::RECIPES);
+    let overlay = current.as_ref().map(|a| &a.recipes);
+    if let Some(o) = overlay {
         if let Some(r) = o.grid_recipe(grid) {
             return o.entry_named(&r.id).map(|e| e.id);
         }
@@ -598,7 +607,7 @@ pub fn grid_recipe(grid: &Grid) -> Option<RecipeId> {
     }
     recipes()
         .iter()
-        .filter(|r| r.kind.is_crafting() && !r.id.replaced())
+        .filter(|r| r.kind.is_crafting() && overlay.is_none_or(|o| !o.replaced.contains(r.id.builtin_name())))
         .filter(|r| match r.kind {
             Kind::Shaped => r.slots.iter().flatten().count() == filled,
             Kind::Shapeless => r.ingredients.len() == filled,
@@ -755,16 +764,24 @@ pub struct Collection {
 
 /// The known recipes the book shows, grouped into buttons per category.
 pub fn collections(book: &RecipeBook) -> Vec<Collection> {
+    let current = active::snapshot(active::RECIPES);
+    collections_in(book, current.as_ref().map(|a| &a.recipes))
+}
+
+fn collections_in(book: &RecipeBook, overlay: Option<&Overlay>) -> Vec<Collection> {
     let mut out: Vec<Collection> = Vec::new();
     let mut groups: Vec<(Category, &str, usize)> = Vec::new();
     // v1.7 Track 1: the data packs' recipes (replacing or added) take
     // their place among the built-in ones in namespaced id order.
-    let mut shown: Vec<&BookRecipe> = book.known().filter_map(RecipeId::recipe).collect();
-    if overlay().is_some_and(|o| o.extra_count() > 0) {
-        shown.sort_by_cached_key(|r| r.id.full_name());
+    let mut shown: Vec<_> = book.known_in(overlay).filter_map(|id| id.recipe_in(overlay)).collect();
+    if let Some(o) = overlay.filter(|o| o.extra_count() > 0) {
+        shown.sort_by_cached_key(|r| match o.entry(r.id) {
+            Some(e) => o.recipes[e.recipe].id.clone(),
+            None => r.id.full_name(),
+        });
     }
-    for recipe in shown {
-        match recipe.group {
+    for recipe in &shown {
+        match recipe.group.as_deref() {
             None => out.push(Collection { category: recipe.category, recipes: vec![recipe.id] }),
             Some(g) => match groups.iter().find(|&&(c, h, _)| c == recipe.category && h == g) {
                 Some(&(_, _, i)) => out[i].recipes.push(recipe.id),
@@ -815,7 +832,9 @@ pub fn page(
     let query = query.trim().to_lowercase();
     let mut out = Vec::new();
     // The search tab lists its categories in `SearchRecipeBookCategory` order.
-    let all = collections(book);
+    let current = active::snapshot(active::RECIPES);
+    let overlay = current.as_ref().map(|a| &a.recipes);
+    let all = collections_in(book, overlay);
     for &category in categories {
         for c in all.iter().filter(|c| c.category == category) {
             let fitting: Vec<RecipeId> = c
@@ -823,7 +842,7 @@ pub fn page(
                 .iter()
                 .copied()
                 .filter(|id| {
-                    let r = id.recipe().expect("collections hold shown recipes");
+                    let r = id.recipe_in(overlay).expect("collections hold shown recipes");
                     match (grid, book_type.cooking()) {
                         (Some(size), None) => r.fits(size),
                         (None, Some(kind)) => r.kind == kind,
@@ -834,13 +853,15 @@ pub fn page(
             if fitting.is_empty() {
                 continue;
             }
-            if !query.is_empty() && !c.recipes.iter().any(|id| matches_query(*id, &query)) {
+            if !query.is_empty()
+                && !c.recipes.iter().any(|id| id.recipe_in(overlay).is_some_and(|r| result_matches(&r, &query)))
+            {
                 continue;
             }
             let craftable: Vec<RecipeId> = fitting
                 .iter()
                 .copied()
-                .filter(|id| available.can_craft(&id.recipe().unwrap().ingredients, 1).is_some())
+                .filter(|id| available.can_craft(&id.recipe_in(overlay).unwrap().ingredients, 1).is_some())
                 .collect();
             out.push(Shown { collection: c.clone(), fitting, craftable });
         }
@@ -854,7 +875,10 @@ pub fn page(
 /// The recipe search: the result's name or Java ID contains every word
 /// (Java's recipe search tree indexes result names and item IDs).
 pub fn matches_query(id: RecipeId, query: &str) -> bool {
-    let Some(recipe) = id.recipe() else { return false };
+    id.recipe().is_some_and(|r| result_matches(&r, query))
+}
+
+fn result_matches(recipe: &BookRecipe, query: &str) -> bool {
     let item = recipe.result.item;
     let name = recipe.result.display_name().to_lowercase();
     let java = table()
