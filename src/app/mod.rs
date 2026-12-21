@@ -346,6 +346,9 @@ struct Game {
     animation_time: Option<f32>,
     /// Compass and clock needles wobbling outside the Overworld.
     dial_wobble: std::cell::Cell<(crate::item::Wobbler, crate::item::Wobbler)>,
+    /// Round 2's sky (T4): how wet the air is after rain, and the cold share
+    /// of the land round the eye (`look::sky`).
+    sky_memory: std::cell::Cell<look::SkyMemory>,
     last_save: Instant,
     // HUD/F3 stats, refreshed twice a second using presented frames.
     stats_since: Instant,
