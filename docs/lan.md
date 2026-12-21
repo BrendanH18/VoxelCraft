@@ -257,7 +257,7 @@ uses the engine's collision physics; acknowledged input is removed, remaining
 inputs replay from the authoritative position/velocity. Remote player/mob
 positions and arrows interpolate between snapshots.
 
-Protocol **21** requires an exact protocol and game-version match (7 since
+Protocol **22** requires an exact protocol and game-version match (7 since
 2026-11-27: a click carries the clicked bundle's selected stack, Java's
 `ServerboundSelectBundleItemPacket`, as one more byte; 8 since 2026-11-30:
 the Map packet carries map images; 9 since 2026-12-01, v1.1: map markers
@@ -273,6 +273,8 @@ v1.5 to v1.10, each release's additions in its records; 19 since
 2026-12-11, v1.11: the status exchange below; 20 since 2026-12-14,
 v1.12: the player list, command suggestions and styled text).
 Protocol 21 adds the list of choices in tag 57 (2026-12-19).
+Protocol 22 carries the [mob appearance fields](verification/2026-12-21-lan-appearance.md)
+in the existing State packet, tag 5 (2026-12-21).
 Each frame starts with a
 little-endian `u32` payload length, followed by a packet byte. Maximum payload:
 256 KiB. Hello includes a `u16` protocol version, game version and profile;
@@ -341,11 +343,16 @@ binary framing:
 - other players as a lite pose: position, look, held item, armor, health,
   sneaking, seat, arm swing and eating. Book and storage contents
   are omitted from other players' equipment;
-- time and weather; nearby mobs as compact rounded arrays, with each mob's look
-  (coat, markings, saddle, armor, carpet, collar, wool, name, lead, fish
-  variant, profession, held weapon, mount health) on first sight and once a
-  second, and mount jump charge every tick; clients derive walk animation from
-  the motion;
+- time, weather and nearby mobs. Each pose includes the mob's age group,
+  animation clock and light. It also carries the active appearance fields,
+  including a cold strider's coat and shiver, a piglin's hands and pose,
+  conversion shake, an enderman's carried block and raised head, and a mount's
+  coat, gear, leather horse armor dye, reins, tail and jump charge. The
+  next pose clears any of these fields it omits. The larger look supplies
+  the name, lead, collar, wool, profession, mount health and other equipment
+  on first sight, after a level or mob kind change and once a second.
+  The host sends the stride at the same times and while hurt. Guests
+  derive the walk from motion in between.
 - boats and minecarts, dropped items, arrows, thrown pearls, potions,
   snowballs, eggs and llama spit, fishing bobbers, eyes of ender, fireballs,
   dragon breath, XP orbs, primed TNT, falling blocks and the Ender Dragon fight
@@ -376,7 +383,9 @@ so boats, minecarts, pigs, striders, horses, llamas and camels work. Snapshots
 are capped (256 mobs, items and arrows, 128 of each other entity) within 160
 blocks; a crowded frame sheds extras, sign and shelf contents (sent again
 next tick), decorations, items, mob looks and then mobs rather than exceeding
-256 KiB.
+256 KiB. Dropping the larger looks leaves the pose fields intact. Dropping
+the whole list clears the guest's mobs. Both cases make the host retry the
+looks on the next snapshot.
 
 The host sends a guest's inventory, cursor and crafting grid on change, independently of
 tick state ([#104](https://github.com/BrendanH18/VoxelCraft/issues/104)).
