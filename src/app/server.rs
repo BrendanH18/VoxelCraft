@@ -931,6 +931,50 @@ mod tests {
     }
 
     #[test]
+    fn frozen_levels_release_closed_merchants_and_tick_only_their_players() {
+        use crate::entity::{Entities, MobKind, PlayerId};
+        use crate::world::terrain::Dimension;
+        use glam::DVec3;
+        use voxelcraft::session::{PlayerSession, stats::Custom};
+
+        let (mut game, dir) = open_test_server("frozen-customers");
+        let pos = game.session.player.pos;
+        game.agents.insert("Alex".into(), voxelcraft::agent::Agent::new(pos));
+        game.agents.players.get_mut("Alex").unwrap().dimension = Some(Dimension::Nether);
+        let _client = join_alex(&mut game);
+        let i = game.level_index(Dimension::Nether).unwrap();
+        let next = PlayerSession::new(PlayerId(99), pos);
+        // Simulate the interval after the old customer has closed the
+        // menu and before the next tick has reconciled the merchant.
+        let closed = |entities: &mut Entities| {
+            entities.spawn(MobKind::Villager, pos + DVec3::X);
+            let merchant = entities.mobs.last_mut().unwrap();
+            merchant.age = 0;
+            let v = merchant.villager.as_mut().unwrap();
+            v.set_customer(Some(PlayerId(42)));
+            v.trading = true;
+            let id = v.id;
+            assert!(!next.can_trade_with(entities, id));
+            id
+        };
+        let here = closed(&mut game.mobs.entities);
+        let there = closed(&mut game.levels[i].entities);
+        let play_time = |g: &Game| g.levels[i].players["Alex"].agent.session.stats.get(Custom::PlayTime);
+        let before = play_time(&game);
+        let clocks = |g: &Game| (g.world.maps.game_ticks, g.levels[i].world.maps.game_ticks);
+        let time = clocks(&game);
+        game.run_console_command("tick freeze");
+        game.tick();
+        assert!(!game.tick_rate.runs_normally());
+        assert_eq!(clocks(&game), time);
+        assert_eq!(play_time(&game), before + 1);
+        assert!(next.can_trade_with(&game.mobs.entities, here));
+        assert!(next.can_trade_with(&game.levels[i].entities, there));
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_returning_guest_reclaims_their_seat_and_respawn_anchor_in_the_nether() {
         use crate::entity::minecart::CartKind;
         use crate::world::terrain::Dimension;

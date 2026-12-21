@@ -43,17 +43,15 @@ impl Game {
         }
         // R13b: villagers' POI tickets in the dimensions they left.
         self.share_foreign_claims();
-        if runs {
-            self.tick_levels(true);
-        }
+        self.tick_levels(true);
         // v1.0 second gap round R8b: the curse's particle ages and goes.
         self.elder_curse = self.elder_curse.map(|a| a + 1).filter(|&a| a < crate::entity::model::CURSE_TICKS);
         self.tick_attended();
         // R16c: the merchant's yes or no as its payment slots change.
         self.trade_notify();
         self.mount_gear_notify();
+        self.tick_levels(false);
         if runs {
-            self.tick_levels(false);
             // v1.5 Track 4: the other levels' command blocks, after their tick.
             self.run_command_blocks();
         }
@@ -224,6 +222,7 @@ impl Game {
         // scheduled functions, entities, block entities and time) waits
         // while the game is frozen (`isEntityFrozen`, `runsNormally`).
         if !runs {
+            self.refresh_trade_customers();
             self.tick_particles();
             return;
         }

@@ -1616,6 +1616,7 @@ impl Game {
             Container::Chest(p) => self.world.chest(p).is_some(),
             Container::Furnace(p) => self.world.furnace(p).is_some(),
             Container::Brewing(p) => self.world.brewing_stand(p).is_some(),
+            Container::Trading(id) => session.begin_trade(&mut self.mobs.entities, id),
             _ => true,
         };
         if !present {
@@ -1957,7 +1958,7 @@ impl Game {
             Container::Loom(p) => near(p, |b| b.base() == Block::LOOM),
             Container::Cartography(p) => near(p, |b| b.base() == Block::CARTOGRAPHY_TABLE),
             Container::Beacon(p) => near(p, |b| b == crate::world::beacon::BEACON),
-            Container::Trading(id) => self.mobs.entities.merchant_in_reach(id, eye, session.entity_screen_range()),
+            Container::Trading(id) => session.can_trade_with(&self.mobs.entities, id),
             Container::Minecart(id) => self.mobs.entities.vehicle_in_reach(id, eye, session.entity_screen_range()),
         }
     }

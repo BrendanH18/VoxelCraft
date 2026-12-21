@@ -61,6 +61,18 @@ fn villager(entities: &Entities, id: u64) -> &Villager {
 }
 
 #[test]
+fn a_second_screen_cannot_claim_the_same_merchant_between_ticks() {
+    let (mut first, _, mut entities, id) = setup();
+    let mut next = PlayerSession::new(PlayerId(12), first.player.pos);
+    assert!(first.begin_trade(&mut entities, id));
+    assert_eq!(villager(&entities, id).customer, Some(first.id));
+    assert!(first.can_trade_with(&entities, id));
+    assert!(!next.begin_trade(&mut entities, id));
+    assert!(!next.can_trade_with(&entities, id));
+    assert_eq!(villager(&entities, id).customer, Some(first.id));
+}
+
+#[test]
 fn selecting_an_offer_returns_the_payments_and_fills_them_from_the_inventory() {
     let (mut session, mut world, mut entities, id) = setup();
     session.inventory.slots[2] = Some(Stack::new(Item::EMERALD, 10));

@@ -17,10 +17,35 @@ enum Purchase {
 }
 
 impl PlayerSession {
-    /// The tick assigns an open screen's customer. A first click can precede
-    /// that tick, but it must never spend against another player's session.
+    /// A one-shot purchase can use an idle merchant. An open screen
+    /// excludes everyone except the player who claimed it.
     pub fn can_trade_with(&self, entities: &Entities, id: u64) -> bool {
         self.merchant_for_player(entities, id).is_some()
+    }
+
+    /// Claim the merchant when a menu actually opens. A second player
+    /// may interact before the next tick, while command-only inspections
+    /// and rejected opens must not leave a customer behind.
+    pub fn begin_trade(&mut self, entities: &mut Entities, id: u64) -> bool {
+        if !self.can_trade_with(entities, id) {
+            return false;
+        }
+        let Some(v) = entities
+            .mobs
+            .iter_mut()
+            .filter(|m| m.alive())
+            .filter_map(|m| m.villager.as_deref_mut())
+            .find(|v| v.id == id)
+        else {
+            return false;
+        };
+        if v.offers.iter().all(Option::is_none) {
+            return false;
+        }
+        v.set_customer(Some(self.id));
+        v.trading = true;
+        self.work_choice = None;
+        true
     }
 
     fn merchant_for_player<'a>(&self, entities: &'a Entities, id: u64) -> Option<&'a Villager> {

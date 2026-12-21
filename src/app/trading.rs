@@ -176,9 +176,8 @@ impl Game {
     /// Opens trading with a targeted merchant that has offers: Java's new
     /// screen starts on the first offer, scrolled to the top.
     pub(super) fn open_merchant(&mut self, id: u64) {
-        if !self.inventory_open {
+        if !self.inventory_open && self.session.begin_trade(&mut self.mobs.entities, id) {
             self.body.container = Container::Trading(id);
-            self.session.work_choice = None;
             self.work_scroll = 0;
             self.trade_drag = false;
             self.toggle_inventory();

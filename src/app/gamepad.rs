@@ -554,11 +554,11 @@ impl Pads {
 }
 impl Game {
     pub(super) fn open_pad_trading(&mut self, id: u64) -> bool {
-        if let Some(seat) = self.pads.seats.first_mut() {
+        if let Some(seat) = self.pads.seats.first_mut()
+            && let Some(bot) = self.agents.players.get_mut(&seat.name)
+            && bot.agent.session.begin_trade(&mut self.mobs.entities, id)
+        {
             seat.open(Menu::items(Tab::Trading(id)));
-            if let Some(bot) = self.agents.players.get_mut(&seat.name) {
-                bot.agent.session.work_choice = None;
-            }
             true
         } else {
             false
@@ -1089,8 +1089,7 @@ impl Game {
                             || !self.mobs.entities.vehicle_in_reach(id, eye, agent.session.entity_screen_range())
                     }
                     Menu::Items { tab: Tab::Trading(id), .. } => {
-                        agent.session.vitals.is_dead()
-                            || !self.mobs.entities.merchant_in_reach(id, eye, agent.session.entity_screen_range())
+                        agent.session.vitals.is_dead() || !agent.session.can_trade_with(&self.mobs.entities, id)
                     }
                     Menu::Items { .. } => agent.session.vitals.is_dead(),
                     // `SignEditScreen.tick`: the editor closes once the sign goes.
@@ -1202,10 +1201,11 @@ impl Game {
             Request::Open(Used::OpenVehicle(id)) => self.pads.seats[i].open(Menu::items(Tab::Vehicle(id))),
             Request::Open(Used::OpenMerchant(id)) => {
                 // v1.0 R17c: a new merchant screen starts on the first offer.
-                if let Some(bot) = self.agents.players.get_mut(&name) {
-                    bot.agent.session.work_choice = None;
+                if let Some(bot) = self.agents.players.get_mut(&name)
+                    && bot.agent.session.begin_trade(&mut self.mobs.entities, id)
+                {
+                    self.pads.seats[i].open(Menu::items(Tab::Trading(id)));
                 }
-                self.pads.seats[i].open(Menu::items(Tab::Trading(id)))
             }
             Request::Open(Used::Screen { cell, .. } | Used::Bed { cell }) => self.pad_use_block(i, cell),
             // v1.1 Track 5: "… is locked!" on the shared screen.

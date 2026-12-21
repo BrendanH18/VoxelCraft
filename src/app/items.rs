@@ -84,9 +84,7 @@ impl Game {
             Container::Grindstone(pos) => {
                 self.world.get_block(pos).is_none_or(|b| b.base() != Block::GRINDSTONE) || far(pos)
             }
-            Container::Trading(id) => {
-                !self.mobs.entities.merchant_in_reach(id, session.player.eye(), session.entity_screen_range())
-            }
+            Container::Trading(id) => !session.can_trade_with(&self.mobs.entities, id),
             Container::Smithing(pos) => self.world.get_block(pos) != Some(Block::SMITHING_TABLE) || far(pos),
             Container::Stonecutter(pos)
             | Container::Loom(pos)
