@@ -465,6 +465,12 @@ fn compute_evaluates_number_providers() {
         g.err(r#"compute default integer {type:"minecraft:mul",inputs:[2147483647,2]}"#),
         "Number provider returned invalid value (integer overflow)"
     );
+    for provider in [r#"{type:"uniform",min:-2147483648,max:2147483647}"#, r#"{type:"binomial",n:2147483647,p:0.5}"#] {
+        assert_eq!(
+            g.err(&format!("compute default integer {provider}")),
+            "Number provider returned invalid value (integer overflow)"
+        );
+    }
     assert_eq!(
         g.err("compute default float demo:missing"),
         "Can't find element 'demo:missing' of type 'minecraft:context_float_provider'"

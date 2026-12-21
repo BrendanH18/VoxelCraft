@@ -73,8 +73,9 @@ use glam::IVec3;
 /// refused.
 /// 21: v1.12 command discovery. Tag 57 returns the replacement offset and
 /// a list of choices instead of one completed line.
-/// 22: mob appearances travel with their level's State poses, including
-/// mount gear, admired items and the flags that drive shaking.
+/// 22: State poses carry mob appearance, including mount gear, admired
+/// items and shaking flags. Tag 60 updates a server-issued sign editor,
+/// and tag 61 sends the current lectern page to its reader.
 pub const PROTOCOL: u16 = 22;
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_FRAME: usize = 256 * 1024;

@@ -272,7 +272,11 @@ impl Game {
         let players = vec![PlayerRef { name: "Ada".into(), selected: 0, session: &mut self.host }];
         let levels =
             vec![LevelRef { dimension: Dimension::Overworld, world: &mut self.world, entities: &mut self.entities }];
+        // As in the game, hold the current registry snapshot for this
+        // entire dispatch. A reload only takes effect after it returns.
+        let loot = self.packs.as_ref().and_then(|_| datapack::game_loot::registries());
         let mut server = Server::new(players, Dimension::Overworld, levels, &self.rules, 7);
+        server.loot.registries = loot.as_deref();
         server.packs = self.packs.as_mut();
         server.run(0, level, line)
     }
@@ -760,6 +764,37 @@ fn a_link_inside_a_pack_refuses_the_whole_pack_without_following_it() {
     assert_eq!(grid(&[(0, "dirt")]).result(), Some(Stack::new(Item::DIAMOND, 1)));
     assert!(PackManager::open_world(&world, game.packs.as_ref().unwrap().config()).is_err());
     std::fs::remove_file(link).unwrap();
+    game.ok("reload");
+    assert_eq!(datapack::generation(), before + 1);
+    let _ = std::fs::remove_dir_all(world);
+}
+
+#[test]
+fn reusing_a_provider_is_valid_until_the_expanded_tree_would_exceed_the_bound() {
+    let _held = lock();
+    let world = world_dir("datapacks", "expansion");
+    pack(&world, "math", &[("data/demo/context_int_provider/0.json", "1")]);
+    let dir = world.join("datapacks/math/data/demo/context_int_provider");
+    let add = |i: u32| {
+        let prev = i - 1;
+        let body = format!(r#"{{"type":"add","inputs":["demo:{prev}","demo:{prev}"]}}"#);
+        std::fs::write(dir.join(format!("{i}.json")), body).unwrap();
+    };
+    for i in 1..=4 {
+        add(i);
+    }
+    let mut game = Game::new(Some(common::install(&world)));
+    let before = datapack::generation();
+    assert_eq!(game.ok("compute default integer demo:4"), "demo:4 returned value 16");
+    for i in 5..=24 {
+        add(i);
+    }
+    assert_eq!(game.err("reload"), RELOAD_FAILED);
+    assert_eq!(datapack::generation(), before);
+    assert_eq!(game.ok("compute default integer demo:4"), "demo:4 returned value 16");
+    for i in 5..=24 {
+        std::fs::remove_file(dir.join(format!("{i}.json"))).unwrap();
+    }
     game.ok("reload");
     assert_eq!(datapack::generation(), before + 1);
     let _ = std::fs::remove_dir_all(world);

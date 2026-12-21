@@ -355,12 +355,11 @@ impl Function {
     /// `LootItemFunction.apply`: the stack after the function, `None` for
     /// an empty one.
     pub fn apply(&self, stack: Option<Stack>, ctx: &mut Ctx) -> Option<Stack> {
-        if let Some(c) = &self.condition
-            && !c.test(ctx)
-        {
+        if !ctx.spend(1) || self.condition.as_ref().is_some_and(|c| !c.test(ctx)) {
             return stack;
         }
-        self.run(stack, ctx)
+        let result = self.run(stack, ctx);
+        if ctx.remaining_work.is_some() { result } else { stack }
     }
 
     fn run(&self, stack: Option<Stack>, ctx: &mut Ctx) -> Option<Stack> {
@@ -496,8 +495,12 @@ impl Function {
                 let count = s.count as i32;
                 let new = match formula {
                     Formula::Binomial { extra, probability } => {
+                        let trials = level.saturating_add(*extra).max(0) as usize;
+                        if !ctx.spend(trials) {
+                            return true;
+                        }
                         let mut c = count;
-                        for _ in 0..level + extra {
+                        for _ in 0..trials {
                             if ctx.rng.float() < *probability {
                                 c += 1;
                             }
@@ -509,7 +512,8 @@ impl Function {
                     }
                     Formula::OreDrops => count,
                     Formula::Uniform { multiplier } => {
-                        count + ctx.rng.bounded((multiplier * level + 1).max(1) as u32) as i32
+                        let bound = multiplier.saturating_mul(level).saturating_add(1).max(1);
+                        count.saturating_add(ctx.rng.bounded(bound as u32) as i32)
                     }
                 };
                 s.count = new.clamp(0, 255) as u8;

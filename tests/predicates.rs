@@ -362,6 +362,21 @@ fn roll<'a>(id: &str, rng: &'a mut Xoroshiro, setup: impl FnOnce(&mut Ctx<'a>)) 
 }
 
 #[test]
+fn an_excessive_second_pool_delivers_no_partial_loot_or_random_draws() {
+    use serde_json::json;
+    let prize = json!({"type":"item","name":"diamond"});
+    for rolls in [json!(i32::MAX), json!({"type":"binomial","n":i32::MAX,"p":0.5})] {
+        let table = Table::parse(&json!({"pools":[
+            {"rolls":1,"entries":[prize]},
+            {"rolls":rolls,"entries":[prize]}
+        ]}))
+        .unwrap();
+        let mut random = Script::default();
+        assert!(table.roll(&mut Ctx::new(&NoEnv, &mut random)).is_empty());
+    }
+}
+
+#[test]
 fn tables_roll_their_pools() {
     let counts = |s: &[Stack]| s.iter().map(|s| (s.item, s.count)).collect::<Vec<_>>();
     let stone = item("stone");
@@ -696,6 +711,22 @@ fn repeated_item_copies_stop_before_the_next_box_would_break_the_save_reader() {
 }
 
 #[test]
+fn replacing_a_loose_stack_twice_uses_the_last_write_even_if_the_first_cleared_it() {
+    use voxelcraft::entity::Rng;
+    use voxelcraft::entity::item::ItemEntity;
+
+    let mut g = Game::new();
+    g.entities.items.push(ItemEntity::new(Stack::new(Item::STICK, 1), FEET, DVec3::ZERO, 0.0, &mut Rng::new(42)));
+    g.ok("item replace entity @s hotbar.1 with emerald");
+    let twice = r#"[{type:"slot_range",slots:"contents"},{type:"slot_range",slots:"contents"}]"#;
+    g.ok(&format!("item replace entity @e[type=item] {twice} from entity @s hotbar.*"));
+    assert_eq!(g.entities.items.len(), 1);
+    assert_eq!(g.entities.items[0].stack, Stack::new(Item::EMERALD, 1));
+    g.ok("item replace entity @e[type=item] contents from entity @s hotbar.0");
+    assert!(g.entities.items.is_empty());
+}
+
+#[test]
 fn command_slot_ranges_are_passive_but_reading_items_rolls_the_addressed_block_once() {
     let mut g = Game::new();
     let p = IVec3::new(10, 150, 10);
@@ -736,6 +767,16 @@ fn command_slot_ranges_are_passive_but_reading_items_rolls_the_addressed_block_o
     assert!(!g.world.has_container_loot(p));
     assert_eq!(g.world.chest_slot(p, 9), Some(Stack::new(Item::PAPER, 4)));
     assert_eq!(g.world.chest_slot(p, 17), Some(Stack::new(Item::PAPER, 2)));
+    g.ok(&format!("data merge block 10 150 10 {table}"));
+    // SlotCollection.Limited.size takes the minimum *after* evaluating
+    // the filtered size, whereas fetching one copy stops before the chest.
+    let range = format!(
+        r#"{{type:"limit_slots",limit:1,slot_source:[{{type:"slot_range",source:"this",slots:"hotbar.1"}},{filtered}]}}"#
+    );
+    g.ok(&format!("execute if items block 10 150 10 {range} stick"));
+    assert!(g.world.has_container_loot(p));
+    assert_eq!(g.ok(&format!("execute if slots block 10 150 10 {range}")), "Test passed. Count: 1");
+    assert!(!g.world.has_container_loot(p));
 }
 
 #[test]

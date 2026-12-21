@@ -5,6 +5,7 @@
 use serde_json::Value;
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::predicate::ItemPred;
 use super::{Registries, Who, field, full_id};
@@ -129,7 +130,7 @@ pub enum SlotHolder {
 pub enum SlotSource {
     Reference(String),
     Group(super::HolderSet<SlotSource>),
-    Filtered(Box<SlotSource>, Box<ItemPred>),
+    Filtered(Box<SlotSource>, Arc<ItemPred>),
     Limit(Box<SlotSource>, u32),
     Range(SlotHolder, String, Vec<i32>),
     Contents(Box<SlotSource>, Component),
@@ -165,7 +166,7 @@ impl SlotSource {
         let inner = || field(v, "slot_source").and_then(Self::parse).map(Box::new);
         Ok(match super::number::kind(v)? {
             "group" => SlotSource::Group(super::HolderSet::parse(field(v, "terms")?, Self::parse)?),
-            "filtered" => SlotSource::Filtered(inner()?, Box::new(ItemPred::parse(field(v, "item_filter")?)?)),
+            "filtered" => SlotSource::Filtered(inner()?, Arc::new(ItemPred::parse(field(v, "item_filter")?)?)),
             "limit_slots" => SlotSource::Limit(
                 inner()?,
                 field(v, "limit")?
@@ -221,7 +222,7 @@ impl SlotSource {
                 }
                 Slots::Concat(terms.iter().map(|t| descend(t, remaining)).collect::<Option<_>>()?)
             }
-            SlotSource::Filtered(inner, p) => Slots::Filtered(Box::new(descend(inner, remaining)?), p.as_ref().clone()),
+            SlotSource::Filtered(inner, p) => Slots::Filtered(Box::new(descend(inner, remaining)?), p.clone()),
             SlotSource::Limit(inner, n) => Slots::Limited(Box::new(descend(inner, remaining)?), *n as i32),
             SlotSource::Range(holder, _, slots) => {
                 *remaining = remaining.checked_sub(slots.len())?;
@@ -247,7 +248,7 @@ pub trait SlotAccess {
 pub enum Slots {
     Of(Vec<SlotRef>),
     Concat(Vec<Slots>),
-    Filtered(Box<Slots>, ItemPred),
+    Filtered(Box<Slots>, Arc<ItemPred>),
     Limited(Box<Slots>, i32),
     Contents(Box<Slots>, Component),
 }
@@ -286,13 +287,27 @@ impl Slots {
     /// A range's size is independent of its items. Filtering and
     /// opening a component require the actual stacks inside the range.
     pub fn size(&self, access: &mut dyn SlotAccess) -> usize {
-        let mut count = 0;
         let remaining = Cell::new(Some(MAX_EXPANSION));
-        self.visit(&mut |s| access.get(s), false, &remaining, &mut |_| {
-            count += 1;
-            true
-        });
+        let count = self.count(&mut |s| access.get(s), &remaining);
         if remaining.get().is_some() { count } else { 0 }
+    }
+
+    fn count(&self, get: &mut dyn FnMut(SlotRef) -> Option<Stack>, remaining: &Cell<Option<usize>>) -> usize {
+        match self {
+            Slots::Of(list) => list.len(),
+            Slots::Concat(terms) => terms.iter().map(|t| t.count(get, remaining)).sum(),
+            // Limited.size clamps the completed count. Its itemCopies
+            // stream, by contrast, stops fetching as soon as it can.
+            Slots::Limited(inner, n) => inner.count(get, remaining).min((*n).max(0) as usize),
+            Slots::Filtered(..) | Slots::Contents(..) => {
+                let mut count = 0;
+                self.visit(get, remaining, &mut |_| {
+                    count += 1;
+                    true
+                });
+                count
+            }
+        }
     }
 
     /// `itemCopies`: every slot's stack, empty ones included.
@@ -303,7 +318,7 @@ impl Slots {
     fn copies(&self, get: &mut dyn FnMut(SlotRef) -> Option<Stack>) -> Vec<Option<Stack>> {
         let mut items = Vec::new();
         let remaining = Cell::new(Some(MAX_EXPANSION));
-        self.visit(get, true, &remaining, &mut |stack| {
+        self.visit(get, &remaining, &mut |stack| {
             items.push(stack);
             true
         });
@@ -320,28 +335,27 @@ impl Slots {
     fn visit(
         &self,
         get: &mut dyn FnMut(SlotRef) -> Option<Stack>,
-        read: bool,
         remaining: &Cell<Option<usize>>,
         accept: &mut dyn FnMut(Option<Stack>) -> bool,
     ) -> bool {
         match self {
-            Slots::Of(list) => list.iter().all(|&s| accept(if read { get(s) } else { None })),
-            Slots::Concat(terms) => terms.iter().all(|t| t.visit(get, read, remaining, accept)),
-            Slots::Filtered(inner, p) => inner.visit(get, true, remaining, &mut |s| !p.test(s.as_ref()) || accept(s)),
+            Slots::Of(list) => list.iter().all(|&s| accept(get(s))),
+            Slots::Concat(terms) => terms.iter().all(|t| t.visit(get, remaining, accept)),
+            Slots::Filtered(inner, p) => inner.visit(get, remaining, &mut |s| !p.test(s.as_ref()) || accept(s)),
             Slots::Limited(inner, n) => {
                 if *n <= 0 {
                     return true;
                 }
                 let mut left = *n;
                 let mut more = true;
-                inner.visit(get, read, remaining, &mut |s| {
+                inner.visit(get, remaining, &mut |s| {
                     more = accept(s);
                     left -= 1;
                     more && left > 0
                 });
                 more && remaining.get().is_some()
             }
-            Slots::Contents(inner, component) => inner.visit(get, true, remaining, &mut |s| {
+            Slots::Contents(inner, component) => inner.visit(get, remaining, &mut |s| {
                 let Some(s) = s else { return true };
                 component.read(s).into_iter().all(|item| {
                     let next = remaining.get().and_then(|n| n.checked_sub(1));
@@ -395,7 +409,7 @@ impl Slots {
                 inner.edit(
                     access,
                     &mut Action::Modify(&mut |a, s| component.edit(s?, a, action, selector)),
-                    &Selector::tracking().0,
+                    &selector.for_owners(),
                 )
             }
         }
@@ -411,9 +425,9 @@ impl Slots {
 #[derive(Clone, Debug)]
 pub enum Selector {
     /// `TrackingSlotSelector`: takes every slot, counting each.
-    Tracking(Rc<Cell<i32>>),
+    Tracking { selected: Rc<Cell<i32>>, bytes_left: Rc<Cell<usize>> },
     /// `FilteringSelector`: the predicate, then the selector inside.
-    Filtering(Box<Selector>, ItemPred),
+    Filtering(Box<Selector>, Arc<ItemPred>),
     /// `LimitingSelector`: the first `limit` slots it meets go to the
     /// selector inside.
     Limiting(Box<Selector>, i32, Rc<Cell<i32>>),
@@ -424,13 +438,27 @@ impl Selector {
     /// empty slots too since Java 26.4 (MC-312967).
     pub fn tracking() -> (Self, Rc<Cell<i32>>) {
         let count = Rc::new(Cell::new(0));
-        (Selector::Tracking(count.clone()), count)
+        let bytes_left = Rc::new(Cell::new(crate::inventory::components::MAX_FIELD));
+        (Selector::Tracking { selected: count.clone(), bytes_left }, count)
+    }
+
+    /// Each component selects its own owners. All levels and all target
+    /// entities share the command's allowance for newly encoded contents.
+    fn for_owners(&self) -> Self {
+        Selector::Tracking { selected: Rc::default(), bytes_left: self.bytes_left().clone() }
+    }
+
+    fn bytes_left(&self) -> &Rc<Cell<usize>> {
+        match self {
+            Selector::Tracking { bytes_left, .. } => bytes_left,
+            Selector::Filtering(inner, _) | Selector::Limiting(inner, ..) => inner.bytes_left(),
+        }
     }
 
     fn try_select(&self, s: Option<&Stack>) -> bool {
         match self {
-            Selector::Tracking(count) => {
-                count.set(count.get() + 1);
+            Selector::Tracking { selected, .. } => {
+                selected.set(selected.get() + 1);
                 true
             }
             Selector::Filtering(inner, p) => p.test(s) && inner.try_select(s),
@@ -445,7 +473,7 @@ impl Selector {
         }
     }
 
-    fn filter(&self, p: ItemPred) -> Self {
+    fn filter(&self, p: Arc<ItemPred>) -> Self {
         Selector::Filtering(Box::new(self.clone()), p)
     }
 
@@ -549,6 +577,33 @@ mod tests {
         slots.replace(&mut access, &mut ItemProvider::cycle(vec![Some(diamond)]), &selector);
         let done = (0..9).filter(|&i| access.0[i] == Some(diamond)).collect();
         (done, taken.get())
+    }
+
+    #[test]
+    fn a_nested_write_charges_all_owners_against_the_same_command_limit() {
+        let mut inventory = nine();
+        let empty = Stack::new(crate::content::bundle::BUNDLE, 1);
+        inventory.0[0] = Some(empty);
+        inventory.0[1] = Some(empty);
+        let prize = Stack::new(Item::EMERALD, 1);
+        let (selector, _) = Selector::tracking();
+        let write = |i, inventory: &mut Nine| {
+            let slots = Slots::Of(vec![(SlotHolder::Container, i)]);
+            let contents = Slots::Contents(Box::new(slots), Component::Bundle);
+            contents.replace(inventory, &mut ItemProvider::of(vec![Some(prize)]), &selector)
+        };
+        let before = selector.bytes_left().get();
+        assert_eq!(write(0, &mut inventory), 1);
+        let cost = before - selector.bytes_left().get();
+        assert!(cost > 1);
+        assert_eq!(cost, inventory.0[0].unwrap().payload.unwrap().field().len());
+        selector.bytes_left().set(cost - 1);
+        assert_eq!(write(1, &mut inventory), 0);
+        assert_eq!(inventory.0[1], Some(empty));
+        selector.bytes_left().set(cost);
+        assert_eq!(write(1, &mut inventory), 1);
+        assert_eq!(inventory.0[1], inventory.0[0]);
+        assert_eq!(selector.bytes_left().get(), 0);
     }
 
     #[test]

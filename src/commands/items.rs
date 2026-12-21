@@ -271,16 +271,17 @@ impl<'a> Server<'a> {
                 }
             }
             Owner::Entity(Target::Entity(l, Key::Item(n))) if i == 0 => {
-                match stack {
-                    Some(s) => match self.levels[l].entities.items.get_mut(n) {
-                        Some(item) => item.stack = s,
-                        None => return false,
-                    },
-                    // An emptied item entity is gone (`ItemEntity.tick`
-                    // discards it).
-                    None => {
-                        self.removed.insert((l, Key::Item(n)));
+                let Some(item) = self.levels[l].entities.items.get_mut(n) else { return false };
+                // ItemEntity.tick discards an entity that is still empty.
+                // A group can address the same slot again in this command.
+                if let Some(s) = stack {
+                    if item.stack.count == 0 {
+                        self.removed.remove(&(l, Key::Item(n)));
                     }
+                    item.stack = s;
+                } else {
+                    item.stack.count = 0;
+                    self.removed.insert((l, Key::Item(n)));
                 }
                 true
             }

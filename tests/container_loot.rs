@@ -111,6 +111,61 @@ fn the_opener_and_luck_reach_a_pack_and_children_of_a_builtin_table() {
 }
 
 #[test]
+fn first_read_uses_the_latest_successful_pack_and_never_rerolls_an_open_chest() {
+    let _held = lock();
+    let dir = world_dir("container-loot", "reload");
+    let change = |reward: &str| {
+        pack(
+            &dir,
+            "loot",
+            &[
+                (
+                    "data/test/loot_table/chest.json",
+                    r#"{"type":"chest","pools":[{"rolls":1,"entries":[{"type":"loot_table","value":"test:reward"}]}]}"#,
+                ),
+                ("data/test/loot_table/reward.json", reward),
+            ],
+        );
+    };
+    let diamond = r#"{"pools":[{"rolls":1,"entries":[{"type":"item","name":"diamond"}]}]}"#;
+    change(diamond);
+    let mut manager = install(&dir);
+    let mut w = world();
+    let second = AT + 3 * IVec3::X;
+    let third = AT + 6 * IVec3::X;
+    for p in [AT, second, third] {
+        w.set_block(p, Block::CHEST);
+        w.set_container_loot(p, waiting("test:chest", 111));
+    }
+    let before = voxelcraft::datapack::generation();
+    let selection = &["vanilla", "file/loot"];
+    change(r#"{"pools":[{"rolls":"test:missing","entries":[]}]}"#);
+    assert!(manager.reload_with(selection).is_err());
+    assert_eq!(voxelcraft::datapack::generation(), before);
+    assert!(w.container_signal(AT).is_some_and(|n| n > 0));
+    assert_eq!(count(&w, AT, Item::DIAMOND), 1);
+    assert!(w.has_container_loot(second));
+
+    change(&diamond.replace("diamond", "emerald"));
+    manager.reload_with(selection).unwrap();
+    assert_eq!(voxelcraft::datapack::generation(), before + 1);
+    assert!(w.container_signal(second).is_some_and(|n| n > 0));
+    assert_eq!(count(&w, second, Item::EMERALD), 1);
+    assert!(w.container_signal(AT).is_some_and(|n| n > 0));
+    assert_eq!(count(&w, AT, Item::DIAMOND), 1);
+    assert_eq!(count(&w, AT, Item::EMERALD), 0);
+
+    manager.reload_with(&["vanilla"]).unwrap();
+    assert!(w.has_container_loot(third));
+    assert_eq!(w.container_signal(third), Some(0));
+    assert!(!w.has_container_loot(third));
+    manager.reload_with(selection).unwrap();
+    assert_eq!(w.container_signal(third), Some(0));
+    assert!(w.loot_sequences.sequences.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_player_placing_a_comparator_reads_the_waiting_barrel_before_the_first_tick() {
     use voxelcraft::world::{block::Facing, redstone_blocks as r};
     let _held = lock();

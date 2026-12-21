@@ -87,26 +87,25 @@ impl Table {
     /// `getRandomItems`: every stack the table yields, split to stack size.
     pub fn roll(&self, ctx: &mut Ctx) -> Vec<Stack> {
         let mut out = Vec::new();
-        self.roll_raw(ctx, &[], 0, &mut |s| {
-            let max = s.item.max_stack().max(1);
-            let mut s = s;
-            while s.count > max {
-                out.push(Stack { count: max, ..s });
-                s.count -= max;
-            }
-            out.push(s);
-        });
+        self.roll_raw(ctx, &[], 0, &mut out);
+        // A failed evaluation must not deliver a prefix of its rewards.
+        if ctx.remaining_work.is_none() {
+            out.clear();
+        }
         out
     }
 
     /// `getRandomItemsRaw`, its stacks passing through `outer` modifiers.
-    pub(crate) fn roll_raw(&self, ctx: &mut Ctx, outer: &[&Function], depth: u32, out: &mut dyn FnMut(Stack)) {
-        if depth > 32 {
+    pub(crate) fn roll_raw(&self, ctx: &mut Ctx, outer: &[&Function], depth: u32, out: &mut Vec<Stack>) {
+        if depth > 32 || !ctx.spend(1) {
             return;
         }
         let mut chain: Vec<&Function> = self.modifier.iter().collect();
         chain.extend_from_slice(outer);
         for pool in &self.pools {
+            if ctx.remaining_work.is_none() {
+                return;
+            }
             pool.roll(ctx, &chain, depth, out);
         }
     }
@@ -128,7 +127,7 @@ impl Pool {
         })
     }
 
-    fn roll(&self, ctx: &mut Ctx, outer: &[&Function], depth: u32, out: &mut dyn FnMut(Stack)) {
+    fn roll(&self, ctx: &mut Ctx, outer: &[&Function], depth: u32, out: &mut Vec<Stack>) {
         if let Some(c) = &self.condition
             && !c.test(ctx)
         {
@@ -138,7 +137,14 @@ impl Pool {
         chain.extend_from_slice(outer);
         let rolls = self.rolls.get(ctx);
         let bonus = (self.bonus_rolls.get(ctx) * ctx.luck).floor() as i32;
-        for _ in 0..rolls.saturating_add(bonus) {
+        let rolls = rolls.saturating_add(bonus).max(0) as usize;
+        if !ctx.spend(rolls) {
+            return;
+        }
+        for _ in 0..rolls {
+            if ctx.remaining_work.is_none() {
+                return;
+            }
             // `addRandomItem`: expand every entry, then pick by weight.
             let mut valid = Vec::new();
             for e in &self.entries {
@@ -217,7 +223,7 @@ impl Entry {
 
     /// `expand`: whether the entry ran; its choices go to `valid`.
     fn expand<'e>(&'e self, ctx: &mut Ctx, valid: &mut Vec<(&'e Entry, i32, Choice)>) -> bool {
-        if !self.can_run(ctx) {
+        if !ctx.spend(1) || !self.can_run(ctx) {
             return false;
         }
         match &self.kind {
@@ -233,7 +239,11 @@ impl Entry {
                 // Each item of the tag is its own choice, of the entry's weight.
                 let w = self.weight(ctx.luck);
                 if w > 0 {
-                    valid.extend(tag_items(ids).into_iter().map(|item| (self, w, Choice::Item(item))));
+                    let items = tag_items(ids);
+                    if !ctx.spend(items.len()) {
+                        return false;
+                    }
+                    valid.extend(items.into_iter().map(|item| (self, w, Choice::Item(item))));
                 }
                 true
             }
@@ -242,6 +252,9 @@ impl Entry {
                 if w > 0
                     && let Some(tables) = tables.resolve(ctx.registries)
                 {
+                    if !ctx.spend(tables.len()) {
+                        return false;
+                    }
                     valid.extend((0..tables.len()).map(|i| (self, w, Choice::Table(i))));
                 }
                 true
@@ -256,16 +269,29 @@ impl Entry {
         }
     }
 
-    fn create(&self, ctx: &mut Ctx, outer: &[&Function], depth: u32, chosen: Choice, out: &mut dyn FnMut(Stack)) {
+    fn create(&self, ctx: &mut Ctx, outer: &[&Function], depth: u32, chosen: Choice, out: &mut Vec<Stack>) {
         let mut chain: Vec<&Function> = self.modifier.iter().collect();
         chain.extend_from_slice(outer);
         let mut emit = |s: Stack, ctx: &mut Ctx, known: bool| {
+            if !ctx.spend(chain.len() + 1) {
+                return;
+            }
             let mut s = Some(s);
             for f in &chain {
                 s = f.apply(s, ctx);
             }
-            if let Some(s) = s.filter(|s| known && s.count > 0) {
-                out(s);
+            if let Some(mut s) = s.filter(|s| known && s.count > 0) {
+                let max = s.item.max_stack().max(1);
+                if out.len() + s.count.div_ceil(max) as usize > 65_536 {
+                    log::warn!("Loot table produced more than 65536 stacks");
+                    ctx.remaining_work = None;
+                    return;
+                }
+                while s.count > max {
+                    out.push(Stack { count: max, ..s });
+                    s.count -= max;
+                }
+                out.push(s);
             }
         };
         match &self.kind {
@@ -296,6 +322,9 @@ impl Entry {
                     _ => tables,
                 };
                 for t in tables {
+                    if ctx.remaining_work.is_none() {
+                        return;
+                    }
                     // v1.8 Track 1: an id no pack has is Java's built-in
                     // table (block, mob, gameplay, chest), rolled in this
                     // context like any other.

@@ -2,9 +2,11 @@
 //! A nested write builds a replacement for its owner. No child slot
 //! outlives the item that supplied it.
 
+use std::cell::Cell;
+
 use super::{Action, Change, Selector};
 use crate::content::{bundle, fireworks::FIREWORK_ROCKET, shulker_box::MAX_CONTAINER_SLOTS};
-use crate::inventory::components::{MAX_FIELD, Payload};
+use crate::inventory::components::Payload;
 use crate::inventory::{Stack, stack_to_string};
 use crate::item::Item;
 use crate::session::ranged::FIREWORK_BOLT;
@@ -82,7 +84,7 @@ impl Component {
         action: &mut Action<A>,
         selector: &Selector,
     ) -> Option<Change> {
-        if !self.writable(owner) {
+        if !self.writable(owner) || selector.bytes_left().get() == 0 {
             return None;
         }
         let mut slots = self.read(owner);
@@ -124,9 +126,9 @@ impl Component {
         let result = match self {
             Self::Container => {
                 slots.truncate(slots.iter().rposition(Option::is_some).map_or(0, |i| i + 1));
-                attach(owner, Payload::Container(slots))?
+                attach(owner, Payload::Container(slots), selector.bytes_left())?
             }
-            Self::Bundle => attach(owner, Payload::Bundle(merged(slots)?))?,
+            Self::Bundle => attach(owner, Payload::Bundle(merged(slots)?), selector.bytes_left())?,
             Self::Projectiles => load_bolt(owner, slots.first().copied().flatten())?,
         };
         Some(Change { stack: Some(result), count })
@@ -156,11 +158,14 @@ fn merged(slots: Vec<Option<Stack>>) -> Option<Vec<Stack>> {
 
 /// A fill can repeat a large nested book or box in every slot. Check
 /// sizes before expanding the shared payloads into the save's JSON.
-fn attach(mut owner: Stack, payload: Payload) -> Option<Stack> {
+fn attach(mut owner: Stack, payload: Payload, bytes_left: &Cell<usize>) -> Option<Stack> {
     if !payload.is_valid() {
         return None;
     }
-    let mut budget = MAX_FIELD;
+    if owner.payload() == Some(&payload) {
+        return Some(owner);
+    }
+    let mut budget = bytes_left.get();
     let mut fits = |s: &Stack| {
         let plain = stack_to_string(Some(Stack { payload: None, ..*s }));
         let bytes = plain.len() + s.payload.map_or(0, |p| p.field().len());
@@ -172,7 +177,13 @@ fn attach(mut owner: Stack, payload: Payload) -> Option<Stack> {
         Payload::Bundle(items) => items.iter().try_for_each(&mut fits)?,
         _ => return None,
     }
-    owner.payload = if payload.is_default() { None } else { Some(payload.intern_with_limit(MAX_FIELD)?) };
+    owner.payload = if payload.is_default() {
+        None
+    } else {
+        let encoded = payload.intern_with_limit(bytes_left.get())?;
+        bytes_left.set(bytes_left.get() - encoded.field().len());
+        Some(encoded)
+    };
     Some(owner)
 }
 

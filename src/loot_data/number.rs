@@ -269,6 +269,9 @@ impl Int {
             // v1.8 Track 6: a data pack's `context_int_provider`.
             Int::Reference(id) => match Self::lookup(ctx.registries, id) {
                 Some(p) if may_follow() => {
+                    if !ctx.spend(1) {
+                        return Err(Overflow);
+                    }
                     let _depth = Depth::enter();
                     p.unsafe_get(ctx)?
                 }
@@ -290,6 +293,9 @@ impl Int {
             Int::Binomial(n, p) => {
                 let n = n.unsafe_get(ctx)?;
                 let p = p.get_or_throw(ctx)?;
+                if !ctx.spend(n.max(0) as usize) {
+                    return Err(Overflow);
+                }
                 let mut result = 0;
                 for _ in 0..n {
                     if ctx.rng.float() < p {
@@ -404,10 +410,10 @@ impl Int {
             },
             Int::Uniform(min, max) => {
                 let (min, max) = (min.unsafe_get(ctx)?, max.unsafe_get(ctx)?);
-                ctx.next_int(min, max)
+                ctx.checked_next_int(min, max).ok_or(Overflow)?
             }
             Int::Weighted(list) => match pick(ctx, list) {
-                Some(i) => i.clone().unsafe_get(ctx)?,
+                Some(i) => i.unsafe_get(ctx)?,
                 None => return Err(Overflow),
             },
         })
@@ -509,6 +515,9 @@ impl Float {
             // v1.8 Track 6: a data pack's `context_float_provider`.
             Float::Reference(id) => match Self::lookup(ctx.registries, id) {
                 Some(p) if may_follow() => {
+                    if !ctx.spend(1) {
+                        return f32::NAN;
+                    }
                     let _depth = Depth::enter();
                     p.unsafe_get(ctx)
                 }

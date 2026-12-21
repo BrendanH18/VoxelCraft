@@ -27,7 +27,7 @@
 
 mod providers;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::condition::Condition;
 use super::function::{Function, Kind, NbtSource, Source};
@@ -244,6 +244,17 @@ fn function_params(k: &Kind) -> u16 {
     }
 }
 
+/// Account for every use of a referenced subtree without traversing it
+/// again. Acyclic groups can still double the runtime work at every level.
+#[derive(Clone, Copy, Default)]
+struct Expansion {
+    references: usize,
+    depth: usize,
+}
+
+const MAX_REFERENCES: usize = 65_536;
+const MAX_DEPTH: usize = 64;
+
 /// A validation in one context (`ValidationContext`).
 pub struct Validator<'a> {
     set: ParamSet,
@@ -251,7 +262,8 @@ pub struct Validator<'a> {
     /// The elements being validated, to catch a loop (`visitedObjects`).
     visited: Vec<String>,
     /// A diamond of references must not multiply the work at every level.
-    checked: BTreeSet<String>,
+    checked: BTreeMap<String, Expansion>,
+    expansion: Expansion,
     constants: BTreeMap<String, Option<bool>>,
     /// Unreachable code still has to bind all named registry elements.
     bindings_only: bool,
@@ -264,7 +276,8 @@ impl<'a> Validator<'a> {
             set,
             registries,
             visited: Vec::new(),
-            checked: BTreeSet::new(),
+            checked: BTreeMap::new(),
+            expansion: Expansion::default(),
             constants: BTreeMap::new(),
             bindings_only: false,
             problems: Vec::new(),
@@ -303,16 +316,32 @@ impl<'a> Validator<'a> {
             self.report(path, true, format!("{id} of type minecraft:{registry} is recursively called"));
             return;
         }
-        if self.visited.len() >= 64 {
+        if self.visited.len() >= MAX_DEPTH {
             self.report(path, true, "Registry reference nesting is too deep".into());
             return;
         }
-        if !self.checked.insert(key.clone()) {
-            return;
+        let subtree = if let Some(&cached) = self.checked.get(&key) {
+            if self.visited.len() + cached.depth > MAX_DEPTH {
+                self.report(path, true, "Registry reference nesting is too deep".into());
+                return;
+            }
+            cached
+        } else {
+            let parent = std::mem::take(&mut self.expansion);
+            self.visited.push(key.clone());
+            check(self, &format!("{path}->{{{id}@minecraft:{registry}}}"), value);
+            self.visited.pop();
+            let nested = std::mem::replace(&mut self.expansion, parent);
+            let subtree = Expansion { references: nested.references.saturating_add(1), depth: nested.depth + 1 };
+            self.checked.insert(key, subtree);
+            subtree
+        };
+        let previous = self.expansion.references;
+        self.expansion.references = previous.saturating_add(subtree.references);
+        self.expansion.depth = self.expansion.depth.max(subtree.depth);
+        if previous <= MAX_REFERENCES && self.expansion.references > MAX_REFERENCES {
+            self.report(path, true, format!("Registry expansion exceeds {MAX_REFERENCES} references"));
         }
-        self.visited.push(key);
-        check(self, &format!("{path}->{{{id}@minecraft:{registry}}}"), value);
-        self.visited.pop();
     }
 
     fn members<'s, T: Member>(&mut self, path: &str, set: &'s HolderSet<T>) -> &'s [T]

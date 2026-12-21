@@ -381,6 +381,9 @@ pub struct Ctx<'a> {
     pub luck: f32,
     /// References being evaluated, to stop a loop (`pushVisitedElement`).
     visiting: Vec<String>,
+    /// Dynamic rolls and trials share one allowance across nested tables.
+    /// A score or stored value can make a tiny table request billions.
+    remaining_work: Option<usize>,
 }
 
 impl<'a> Ctx<'a> {
@@ -407,6 +410,7 @@ impl<'a> Ctx<'a> {
             enchantment_active: None,
             luck: 0.0,
             visiting: Vec::new(),
+            remaining_work: Some(1 << 20),
         }
     }
 
@@ -421,10 +425,20 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    fn spend(&mut self, cost: usize) -> bool {
+        let Some(remaining) = self.remaining_work else { return false };
+        self.remaining_work = remaining.checked_sub(cost);
+        if self.remaining_work.is_none() {
+            log::warn!("Loot evaluation exceeded its work limit");
+            return false;
+        }
+        true
+    }
+
     /// `pushVisitedElement`: false when the reference is already being
     /// evaluated.
     pub(crate) fn enter(&mut self, key: &str) -> bool {
-        if self.visiting.iter().any(|k| k == key) {
+        if !self.spend(1) || self.visiting.len() >= 64 || self.visiting.iter().any(|k| k == key) {
             return false;
         }
         self.visiting.push(key.to_string());
@@ -435,9 +449,18 @@ impl<'a> Ctx<'a> {
         self.visiting.pop();
     }
 
-    /// `Mth.nextInt`.
+    /// `Mth.nextInt` takes a positive signed bound. Reject a range that
+    /// cannot fit before handing the generator a zero or negative bound.
+    fn checked_next_int(&mut self, min: i32, max: i32) -> Option<i32> {
+        if min >= max {
+            return Some(min);
+        }
+        let width = max.checked_sub(min)?.checked_add(1)?;
+        Some(min + self.rng.bounded(width as u32) as i32)
+    }
+
     pub fn next_int(&mut self, min: i32, max: i32) -> i32 {
-        if min >= max { min } else { min + self.rng.bounded((max as i64 - min as i64 + 1) as u32) as i32 }
+        self.checked_next_int(min, max).unwrap_or(0)
     }
 
     /// `Mth.nextFloat`.
