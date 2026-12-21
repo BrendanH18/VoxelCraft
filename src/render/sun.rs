@@ -44,8 +44,20 @@ const STEPS: u32 = 32;
 const REST: u32 = 20;
 /// The lowest light that casts, as the height of its direction.
 const HORIZON: f32 = 0.025;
-/// The moon's deepest shade next to the sun's.
+/// The moon's deepest shade next to the sun's, at full moon.
 const MOON: f32 = 0.55;
+/// How bright the moon is in each phase, full moon first: Java's
+/// `DimensionType.MOON_BRIGHTNESS_PER_PHASE`. Java's light ignores it.
+const MOON_PHASES: [f32; 8] = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75];
+/// What a new moon keeps of a full moon's light: starlight.
+const NEW_MOON: f32 = 0.08;
+
+/// The moon's light in `phase` (0 full, 4 new, Java's count) next to a full
+/// moon's. Moon shadows follow it, and the moon-facing light in
+/// lightmap.wgsl's `daylight_tint` (from `Globals::extra`).
+pub(super) fn moon_light(phase: u8) -> f32 {
+    NEW_MOON + (1.0 - NEW_MOON) * MOON_PHASES[usize::from(phase % 8)]
+}
 
 /// The way to the body that lights the world: the sun, or the moon across
 /// from it at night. None while either is at the horizon.
@@ -95,14 +107,15 @@ pub(super) fn cutout_layers(part: &super::arena::Part<'_>, faces: &super::blend:
     layers.into_boxed_slice()
 }
 
-/// How deep the shade of the body at `sun` (or across from it) is.
-fn strength(enhanced: bool, sky: bool, sun: f32, rain: f32, night_vision: f32) -> f32 {
+/// How deep the shade of the body at `sun` (or across from it) is. `moon`
+/// is the moon's light ([`moon_light`]).
+fn strength(enhanced: bool, sky: bool, sun: f32, rain: f32, night_vision: f32, moon: f32) -> f32 {
     if !enhanced || !sky {
         return 0.0;
     }
     // Keep the accessibility of full Night Vision and the storm lightmap.
     let t = ((sun.abs() - HORIZON) / 0.305).clamp(0.0, 1.0);
-    let body = if sun > 0.0 { 1.0 } else { MOON };
+    let body = if sun > 0.0 { 1.0 } else { MOON * moon };
     body * t * t * (3.0 - 2.0 * t) * (1.0 - rain) * (1.0 - night_vision)
 }
 
@@ -760,7 +773,8 @@ impl Renderer {
     ) -> Option<Plan> {
         self.sun.shining = false;
         let level = if p.enhanced_graphics && self.sun_supported { p.sun_shadows } else { Quality::Off };
-        let strength = strength(p.enhanced_graphics, p.dimension.has_sky(), p.sun_dir.y, p.rain, p.night_vision);
+        let moon = moon_light(p.look.shadows.moon_phase);
+        let strength = strength(p.enhanced_graphics, p.dimension.has_sky(), p.sun_dir.y, p.rain, p.night_vision, moon);
         // The dimension, time, rain, and quality are shared. Night vision
         // and visibility, in contrast, can differ from one eye to another.
         let light = shadow_light(p.sun_dir).filter(|_| level != Quality::Off && p.dimension.has_sky() && p.rain < 1.0);
@@ -1236,20 +1250,36 @@ mod tests {
 
     #[test]
     fn ordinary_light_survives_skyless_dimensions_rain_darkness_and_night_vision() {
-        assert_eq!(strength(true, true, 1.0, 0.0, 0.0), 1.0);
-        assert_eq!(strength(true, true, 1.0, 0.3, 0.0), 0.7);
-        assert_eq!(strength(true, true, 1.0, 1.0, 0.0), 0.0);
-        assert_eq!(strength(true, true, 1.0, 0.0, 1.0), 0.0);
+        assert_eq!(strength(true, true, 1.0, 0.0, 0.0, 1.0), 1.0);
+        assert_eq!(strength(true, true, 1.0, 0.3, 0.0, 1.0), 0.7);
+        assert_eq!(strength(true, true, 1.0, 1.0, 0.0, 1.0), 0.0);
+        assert_eq!(strength(true, true, 1.0, 0.0, 1.0, 1.0), 0.0);
         // Moonlight casts a gentler shadow under the same rules.
-        assert_eq!(strength(true, true, -1.0, 0.0, 0.0), MOON);
-        assert_eq!(strength(true, true, -1.0, 1.0, 0.0), 0.0);
-        assert_eq!(strength(true, true, -1.0, 0.0, 1.0), 0.0);
+        assert_eq!(strength(true, true, -1.0, 0.0, 0.0, 1.0), MOON);
+        assert_eq!(strength(true, true, -1.0, 1.0, 0.0, 1.0), 0.0);
+        assert_eq!(strength(true, true, -1.0, 0.0, 1.0, 1.0), 0.0);
         for horizon in [0.0, HORIZON, -HORIZON] {
-            assert_eq!(strength(true, true, horizon, 0.0, 0.0), 0.0);
+            assert_eq!(strength(true, true, horizon, 0.0, 0.0, 1.0), 0.0);
             assert_eq!(shadow_light(Vec3::new(1.0, horizon, 0.2)), None);
         }
-        assert_eq!(strength(true, false, 1.0, 0.0, 0.0), 0.0);
-        assert_eq!(strength(false, true, 1.0, 0.0, 0.0), 0.0);
+        assert_eq!(strength(true, false, 1.0, 0.0, 0.0, 1.0), 0.0);
+        assert_eq!(strength(false, true, 1.0, 0.0, 0.0, 1.0), 0.0);
+    }
+
+    /// Java's phases: full, waning to new on the fourth night, waxing back.
+    /// A new moon keeps a trace of shade, and the sun ignores the moon.
+    #[test]
+    fn moon_shadows_follow_the_phase_and_a_full_moon_is_unchanged() {
+        assert_eq!(moon_light(0), 1.0);
+        assert_eq!(moon_light(4), NEW_MOON);
+        assert_eq!(moon_light(8), moon_light(0));
+        for phase in 1..4 {
+            assert!(moon_light(phase) < moon_light(phase - 1), "waning in phase {phase}");
+            assert_eq!(moon_light(phase), moon_light(8 - phase), "waxing in phase {}", 8 - phase);
+        }
+        assert_eq!(strength(true, true, -1.0, 0.0, 0.0, moon_light(0)), MOON);
+        assert!((strength(true, true, -1.0, 0.0, 0.0, moon_light(4)) - MOON * NEW_MOON).abs() < 1e-6);
+        assert_eq!(strength(true, true, 1.0, 0.0, 0.0, moon_light(4)), 1.0);
     }
 
     #[test]

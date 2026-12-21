@@ -82,7 +82,11 @@ fn daylight_tint(normal: vec3<f32>) -> vec3<f32> {
     let warm = mix(vec3<f32>(1.0), vec3<f32>(1.12, 0.80, 0.58), dusk);
     // Moonlight takes its blue from `visual/sky_light_color` (the lightmap).
     let tint = select(warm, vec3<f32>(1.0), moon);
-    let diffuse = max(dot(normal, dir), 0.0);
+    // Round 2, T8: the moon's own light follows its phase (render::sun's
+    // `moon_light`, 0 when no view inputs are set, which counts as full).
+    let phase = g.extra[EXTRA_SHADOWS].x;
+    let moonlit = select(1.0, phase, moon && phase > 0.0);
+    let diffuse = max(dot(normal, dir), 0.0) * moonlit;
     return mix(tint * (0.62 + 0.38 * diffuse), vec3<f32>(0.85), g.params.w);
 }
 

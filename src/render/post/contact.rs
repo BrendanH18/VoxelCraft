@@ -8,7 +8,7 @@
 //! shader is `shaders/contact.wgsl`; give it `pub(super) const WGSL` and a line in
 //! `stage_shaders_parse_and_validate` when it gets code.
 
-use super::super::{EXTRA_SHADOWS, FrameParams, Globals};
+use super::super::{EXTRA_SHADOWS, FrameParams, Globals, sun};
 use super::{Kit, Recording, Stage};
 
 /// The passes `draw` records at most, for the GPU timer (`super::PASSES`).
@@ -18,13 +18,23 @@ pub(super) const PASSES: u32 = 0;
 /// moon's phase. The app fills them in
 /// `app/look.rs` (`FrameParams::look.shadows`).
 #[derive(Clone, Debug, Default)]
-pub struct Inputs {}
+pub struct Inputs {
+    /// The moon's phase, 0 (full) to 7, as Java counts it from the day:
+    /// `day_count.rem_euclid(8)`. Moon shadows follow it
+    /// ([`sun::moon_light`]).
+    pub moon_phase: u8,
+}
 
 /// Fills this track's two `Globals::extra` slots from its inputs, for
-/// an Enhanced view (`post::inputs`). Nothing yet.
+/// an Enhanced view (`post::inputs`): x of the first is how brightly the
+/// moon lights the world, 0 to 1, and y its phase.
 pub(super) fn track_inputs(p: &FrameParams, globals: &mut Globals) {
-    let Inputs {} = &p.look.shadows;
-    let _slots = globals.extra_slots(EXTRA_SHADOWS);
+    *globals.extra_slots(EXTRA_SHADOWS) = slots(&p.look.shadows);
+}
+
+fn slots(inputs: &Inputs) -> [[f32; 4]; 2] {
+    let phase = inputs.moon_phase % 8;
+    [[sun::moon_light(phase), f32::from(phase), 0.0, 0.0], [0.0; 4]]
 }
 
 pub(super) struct Contact {}
@@ -38,4 +48,17 @@ impl Contact {
     pub fn release(&mut self) {}
 
     pub fn draw(&mut self, _encoder: &mut Recording, _stage: &Stage<'_>) {}
+}
+
+#[cfg(test)]
+mod tests {
+    /// The moon's light and phase reach the shaders in this track's slots.
+    #[test]
+    fn the_slots_hold_the_moons_light_and_phase() {
+        let slots = |moon_phase| super::slots(&super::Inputs { moon_phase });
+        assert_eq!(slots(0), [[1.0, 0.0, 0.0, 0.0], [0.0; 4]]);
+        assert_eq!(slots(12)[0], [super::sun::moon_light(4), 4.0, 0.0, 0.0]);
+        assert!(slots(4)[0][0] < 0.1);
+        assert_eq!(super::super::super::look::Look::default().shadows.moon_phase, 0, "a full moon until the app says");
+    }
 }
