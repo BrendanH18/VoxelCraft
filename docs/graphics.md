@@ -33,12 +33,12 @@ voxelcraft --graphics enhanced --graphics-effects off,bloom=high    # one effect
 | `contactShadows` | on, off | Small sharp shadows where things meet (round 2) |
 | `coloredShadows` | on, off | Sunlight through clear blocks takes their colour (round 2) |
 | `heatHaze` | on, off | Air ripples over lava and fire, and under water (round 2) |
-| `eyeAdaptation` | on, off | Exposure follows the view's brightness (round 2) |
+| `eyeAdaptation` | on, off | Exposure eases toward the view's brightness: up to half again in the dark, a little less in glare |
 | `temporalSmoothing` | off, medium, high | Smooth edges and steady detail, gathered over frames; Render Scale's upscaling (round 2) |
 | `motionBlur` | off, medium, high | A short streak along the camera's movement (round 2) |
-| `depthOfField` | off, medium, high | Blur away from where the player looks (round 2) |
-| `lensFlare` | on, off | Glare and rings from the sun (round 2) |
-| `colorGrading` | off, medium, high | A film's tone and colour balance (round 2) |
+| `depthOfField` | off, medium, high | Blur nearer and farther than the crosshair, before the hands |
+| `lensFlare` | on, off | Glare, a starburst and ghosts from the sun and moon, and a slight vignette |
+| `colorGrading` | off, medium, high | A film's contrast and colour, by the hour, weather, biome and dimension |
 
 Round 2's settings are saved and have buttons, but they draw nothing yet
 ([Round 2](#round-2)). Old settings files get the defaults: Medium for
@@ -500,7 +500,94 @@ switched in one frame. Detailed Sky's dawn mist is unchanged.
 
 ### Camera
 
-Round 2, in progress (T5).
+Four effects act like a camera's eye, lens and film. They change only the
+picture: the world's light and the interface stay as they are.
+`app/look.rs::camera()` fills `post::exposure::Inputs` (Blindness, the sky
+light at the eye, thunder and the biomes round the eye), and
+`exposure::track_inputs` packs them into `extra` slots 8 and 9: how far eye
+adaptation may brighten, the eye's block, the flare's strength, and the
+grade's saturation, white balance and contrast. `camera.wgsl` holds what the
+stages share, among it the clock each keeps in its state image: whole
+seconds of `g.sun.w` modulo 900 and the fraction in two parts, which f16
+texels keep exactly. A state no frame has written reads as no time, and a
+gap of more than 2 seconds jumps straight to the new value.
+
+**Eye adaptation** (`eyeAdaptation`, on by default; `post/exposure.rs`)
+eases the exposure toward the view's brightness. A 16 × 9 pass takes the
+mean log luminance of each cell from 64 filtered reads. A 2 × 1 pass weighs
+the cells toward the middle and eases the exposure toward the one the view
+wants, in about 0.45 seconds into the light and 2.4 into the dark, and keeps
+it in an image per view slot that the next frame and the resolve read.
+Nothing comes back to the CPU. Daylight keeps its exposure: a view whose
+log-average brightness is between 2^-4.9 and 2^-0.7 of white, from a shaded
+valley to open sky. A darker one brightens by 45% of the stops past that, at
+most 1.5 times underground or indoors, 1.12 under the open night sky, 1.3 in
+the Nether and 1.25 in the End, and not at all under Darkness or Blindness,
+so night and those effects stay dark. A brighter one dims by 35% of the
+stops past it, at most 0.2 stops, which takes the glare off snow at noon. A
+higher Brightness raises the brightness it aims for, so the option still
+lifts the dark, and Night Vision brightens what it measures. The state keeps
+the eye's block (modulo 1021) and dimension, and starts afresh after a jump
+of more than 24 blocks or a change of dimension. With a held animation clock
+(`--animation-time`) it eases a fifth of the way each frame.
+
+**Depth of field** (`depthOfField`, off by default; `post/focus.rs`) blurs
+what is nearer or farther than the crosshair. It runs before the hands, so
+they and the interface stay sharp. A 1 × 1 pass reads the opaque depth at
+the middle and four points round it and eases the focus over 0.2 seconds;
+the sky is at infinity. The blur grows with the difference in dioptres from
+the focus past a small sharp band, up to 6.5 pixels at Medium and 11 at High
+on a 1080-line view, in proportion on others. A half-resolution pass gathers
+24 reads on a golden-angle spiral at Medium, or 56 in a hexagon at High,
+where bright reads weigh more, like a lens's bokeh. A read farther than the
+pixel counts with at most twice the pixel's own blur, so a sharp thing in
+front never smears over what is behind it, while a blurred thing in front
+still spreads over what is in focus (Gustafsson's gather, 2018). A
+full-resolution pass blends the result in where the blur passes about half a
+pixel.
+
+**Lens flare** (`lensFlare`, off by default; `post/lens.rs`) draws glare
+from the sun, and faintly from the moon. A 1 × 1 pass looks at 16 points
+over the disc: a point counts where the opaque world leaves sky and the
+image is as bright as the disc, so walls, leaves, clouds and rain in front
+hide it. The share seen eases over a tenth of a second. The resolve adds a
+glow and a six-point starburst round the disc, a faint ring, six tinted
+ghosts on the line from the disc through the middle of the view, and darkens
+the corners by 8%. It fades with rain, thunder, Darkness and Blindness, and
+is off under water or lava and outside the Overworld. A low sun's flare is
+warm.
+
+**Colour grading** (`colorGrading`, off by default, Medium at 60% of High;
+`resolve.wgsl`) gives the picture a film's look before the tone curve: a
+gentle S-curve in contrast, cool shadows and warm highlights, and a little
+more saturation. The curve turns about 0.12 of white, where an ordinary
+daylit view averages, so it adds contrast without darkening the view, and
+eases off in deep shade so night and caves stay readable. A low sun warms
+the white balance, moonlight cools it and a storm greys it. The biomes round
+the eye, weighted over a 3 × 3 grid of 12-block cells so the mood changes
+gradually, make swamps greener, deserts and badlands warmer and snowy biomes
+cooler. The Nether is warmer and the End violet. The balance keeps white's
+brightness, and with grading off the resolve gives the same pixels as
+before.
+
+All four work from smooth values (means of many reads, the disc's place, the
+depth at the middle) or blur the image, so none adds detail that could
+shimmer.
+
+| Effect | Passes | Images | Reads a pixel |
+|---|---|---|---|
+| Eye adaptation | 2 | 16 × 9, 2 × 1 | 64, then 144 |
+| Depth of field, Medium | 3 | 1 × 1, half, full | 5; 24 colour and depth; 2 |
+| Depth of field, High | 3 | 1 × 1, half, full | 5; 56 colour and depth; 2 |
+| Lens flare | 1, and the resolve | 1 × 1 | 16 |
+| Colour grading | the resolve | | |
+
+Limits: water and other translucent blocks aren't in the opaque depth, so
+depth of field focuses through water. With the plain sky the flare's
+brightness test is weaker, since that disc is barely brighter than a lit
+cloud. A jump by a multiple of 1021 blocks isn't taken for a cut. Eye
+adaptation measures only the view, so standing in shade facing a bright
+field takes the field's exposure.
 
 ### Dynamic lights, volumetric fog and particles
 
