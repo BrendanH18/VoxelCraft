@@ -238,7 +238,8 @@ Review then found two more, both fixed:
   change.
 - A LAN guest's ground never got wet or snowy, since only the host's tick
   moved Surface Detail's weathering. The guest's tick now moves it too, by
-  the host's rain level from each snapshot. Checked by reading the code
+  the host's rain level from each snapshot, and as the host's does it runs
+  during a frozen game's `/tick step`s. Checked by reading the code
   and by the app tests; no LAN session was played.
 
 A second review fixed eleven more, each checked by reading the code
