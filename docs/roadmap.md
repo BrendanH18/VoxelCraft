@@ -139,6 +139,11 @@ build. Hosts, guests and the dedicated server console get help for the
 commands they can use, chat offers a choice of completions, and clicking
 coordinates prepares a teleport for the player to confirm.
 
+**Next three months (owner request, 2026-12-21).** The
+[three milestones](#three-month-build) pick up the open work on the
+unreleased 1.12 build. The release plan has no calendar dates, so the
+months group work by dependency. They set no publication date.
+
 **Plan (owner, 2026-12-11): v1.11 is a dedicated server.** The owner
 approved the [v1.11 plan](#v111-plan-2026-12-11): the real game runs with
 no window and no local player (`voxelcraft --server`), with Java's
@@ -4162,6 +4167,27 @@ Java and doesn't change. World light, saves, IDs, the simulation and the
 LAN protocol are unchanged. Not yet played, and not seen on macOS, Windows
 or integrated graphics. No release number or requirement state changes
 here.
+
+<a id="three-month-build"></a>
+
+**Three-month build, starting 2026-12-21.** The work starts at `86aa3842`.
+The first priority is protecting running worlds and upgrades. The second
+is making the same interactions work for every player. The third is the
+remaining gameplay and pack work below. These are implementation targets.
+The owner's play and publication are separate decisions.
+
+| Month | Scope | Evidence needed |
+| --- | --- | --- |
+| 1 | DEF-05 and UX-05b. Retire replaced pack data once readers finish. Reject broken reloads before changing the live world. Restore release-save coverage and refresh player documentation. | Repeated replacements, readers across reload, failed and repaired packs through local and server commands, upgrade and restart using actual 1.0, 1.8, 1.10 and 1.11 writers. |
+| 2 | [STR-03](restructuring.md#str-03--shared-gameplay-actions-and-session-ownership), PLY-04, AUT-04/05 and MOB-06. Share workstation transactions, clear seats and open inventories on departure, and send missing appearance state to guests. | Compare input paths and inventory totals. Exercise travel, death, disconnect, restart and two ends of a LAN connection. |
+| 3 | MOB-02, BLD-05, AUT-04c, DEF-03 and DEF-05. Use navigation for rams, handle deferred container loot on first access, support sign actions, resolve written pages, apply lore and read more pack tags in gameplay. | Real actions and command sources, obstruction, permissions, persistence, pack additions and removals, and guest behaviour. |
+
+The build reserves LAN tags 59 for mob appearance, 60 for signs and 61
+for books if needed, with one protocol increment for incompatible wire
+changes. It allocates no block, item, state or terrain generation IDs.
+The scope leaves the [v1.12 plan](#v112-plan-2026-12-14)'s outstanding
+owner decisions, independent split-screen dimensions and internet
+hosting outside this build.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
