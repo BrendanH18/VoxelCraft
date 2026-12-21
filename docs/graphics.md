@@ -21,7 +21,7 @@ voxelcraft --graphics enhanced --graphics-effects off,bloom=high    # one effect
 | `bloom` | off, medium, high | Glow round light brighter than the display |
 | `lightShafts` | off, medium, high | Sun and moon light in the air |
 | `waterDetail` | off, medium, high | Refraction, depth colour, foam, waves, caustics |
-| `surfaceDetail` | off, medium, high | Relief, highlights and wet ground |
+| `surfaceDetail` | off, medium, high | Relief, highlights, and rain and snow by biome |
 | `detailedSky` | on, off | Sky, clouds, weather and dimension atmosphere |
 | `wavingPlants` | on, off | Wind in plants and leaves |
 | `coloredLight` | on, off | Block light takes its source's colour |
@@ -261,7 +261,82 @@ Round 2, in progress (T6).
 
 ### Surfaces, round 2
 
-Round 2, in progress (T7).
+Surface Detail draws all of this, with no new setting. Off draws exactly
+what it drew before.
+
+**Relief.** Medium reads a texel's height and its four neighbours'. A
+texel lower than those round it is a crevice and darker, one higher a
+little brighter, so stone, bark and planks keep their relief at noon when
+the sun gives them no slope to light. High sinks the art into whole faces
+of full blocks: the eye's ray walks the texel grid a cell at a time, so a
+dark texel is a floor up to a texel deep and a light one stands up with
+sides of its own. A floor the sun can't reach past a raised texel, up to
+three texels toward it, is in shade. The ray reads the layer the face
+already draws, so atlas layers, variants and connected faces work, and
+nothing changes the depth written. The relief flattens out before a texel
+is smaller than about two pixels and at a grazing angle, and water and
+snow fill it. Leaves, plants and a model's faces keep Medium's relief.
+
+**Rain and snow by biome.** `render/surface.rs` sends the shaders a grid of
+5 by 5 cells of 32 blocks round the eye, lined up with the world. Each cell
+takes the snow line most of five columns in it give (`World::snow_line_at`):
+no weather in a dry biome such as desert, savanna or badlands, snow
+everywhere in a frozen one, or the height at which snow takes over from
+rain, in steps of 4 blocks. The shaders blend between cells. `Weathering`
+follows Java's rain level: open ground wets in about 6 seconds and dries in
+45, and snow settles in 40 and melts in 60. Both stand still while the
+game's ticks are frozen, as the weather does. Where it snows, open ground
+whitens texel by texel, its lowest texels first, on a pattern counted in
+world texels, and reflects and shines no more. It stays a dusting: at its
+deepest a seventh of the texels show through. It is only a picture: no snow
+layer is placed, and the snow melts when the weather clears, where Java's
+stays.
+
+**Materials beyond blocks.** Mobs, players, armour, held things and block
+models get wet in the rain where they see the sky: up to a quarter darker,
+with a sharp sheen. Iron, gold, diamond, netherite, copper and turtle armour
+shine as their metal or shell (chainmail as iron, trims a little), and so do
+the iron golem and an unweathered copper golem. Other mobs, leather and held
+things only get wet. Block models shine by their block's family. Each texel
+leans its own way a little, so a glint lights texels rather than sliding
+across a box. Clear ice in the translucent pass mirrors the sky and catches
+the sun, the moon and lamps. Slime, flames and beams don't change.
+
+**Highlights.** After dark the moon gives highlights in its own pale blue.
+Lamps give them too: on terrain from the side of the face where block
+light grows (`lamp_side` in the vertex shader, kept in an untinted quad's
+`tint.xyz`), on mobs and models from above. With Coloured Light on they
+take the lamp's colour.
+
+**Fixes.** Leaves behind a thin wall no longer glow: they ask whether the
+sun reaches the point just past their own cube instead of one 2.4 blocks
+on. Lit redstone ore draws the unlit ore's art, so it glows when Coloured
+Light's volume says its cell gives light, with Bloom on. Without Coloured
+Light it doesn't glow. The lit furnace, smoker, blast furnace, campfires,
+candles and redstone torch already did, and `post::bloom`'s test
+`the_named_lamps_glow` keeps them glowing.
+
+Texture reads a pixel, up close, on terrain:
+
+| Level | Reads |
+|---|---|
+| Medium | 5 for relief (4 before) |
+| High, whole faces | up to 15: the layer's mean, up to 6 on the ray, 4 for the slope, up to 3 toward the sun and the texel the ray lands on |
+| High, other faces | 8, as before |
+
+Lamp highlights with Coloured Light on add a read of its volume where
+block light reaches, and clear ice adds a `sunlight` lookup. Mobs and models
+add no texture reads: they reuse the shadow and hue their lighting looked up.
+
+Known limits:
+
+- The 32-block cells blur a biome's edge over a cell's width, and a patch
+  of biome smaller than about half a cell takes its neighbours' weather.
+- How wet and how white are one amount for the whole view, eased over
+  time, not per place.
+- Lamp highlights on terrain take one direction a quad, so a lamp in the
+  middle of a long merged face lights it from straight out.
+- The iron golem's vines and flowers shine as its iron does.
 
 ### Contact and coloured shadows
 
@@ -275,7 +350,7 @@ Round 2, in progress (T8).
 | Occlusion, bloom, emission, resolve | `post/occlusion.rs`, `post/bloom.rs`, `occlusion.wgsl`, `bloom.wgsl`, `resolve.wgsl`, `glow.wgsl`, `fullscreen.wgsl` |
 | Water | `water.rs`, `water.wgsl`, `fs_translucent` in `chunk.wgsl` |
 | Sky, clouds, weather, atmosphere | `air.rs`, `sky*.wgsl`, `clouds.*`, `weather.*`, `fog.wgsl` |
-| Wind and materials | `surface.wgsl` |
+| Wind and materials | `surface.wgsl`, `surface_common.wgsl`, `surface.rs`, `surfaces.rs` |
 | Coloured light | `hue.rs`, `hue.wgsl` |
 
 The terrain, entity and model shaders call `sway`, `surface_detail`,
@@ -368,8 +443,8 @@ draws the whole sky, as Improved Fog does in Java.
 ## Wind and materials
 
 The vertex shader looks each layer up once in `surface_kind`, a sorted table
-in `surface.wgsl`, for its family (stone, metal, leaf...) and how it moves.
-The family reaches the fragment shader in free bits of `variant.w`. The test
+in `surface_common.wgsl`, for its family (stone, metal, leaf...) and how it
+moves. The family reaches the fragment shader in free bits of `variant.w`. The test
 `render::surfaces::the_shader_knows_every_layer` works the table out from the
 block registry. When a new block makes it fail, paste in the table it prints,
 and correct the rules in `render/surfaces.rs` if the family is wrong. A layer
@@ -383,8 +458,8 @@ damp but no highlight and no wind.
 - The sun's map is cached and never sways, so movement stays under two texels
   for leaves and about three for the tip of a tall plant in a storm.
 - Relief takes the texture's lightness as height, one tilt per texel, and
-  fades out before a texel is smaller than a pixel. It costs four texture
-  reads a pixel up close, and High adds four for the shade of raised texels.
+  fades out before a texel is smaller than a pixel
+  ([round 2](#surfaces-round-2) has its texture reads).
 - Wet ground needs full sky light, so a roof or a tree keeps it dry. Puddles
   reflect `sky_at`, and after dark the light of nearby lamps, but not the
   blocks around them.
