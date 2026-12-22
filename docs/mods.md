@@ -519,11 +519,12 @@ A mod shows named *lists* of elements. The game keeps them and draws them each
 frame, until the mod changes them, it stops or the world closes.
 Setting a list again with the same contents costs no drawing.
 
-Lists are drawn over the game's own HUD: the hotbar, hearts, sidebar, titles and
-boss bars. Under F3, the fade of sleep, captions, chat, the player list,
-toasts and every screen. Mods are drawn in load order, a mod's lists in the order
-they were first set, and a list's elements in the order they are given, later ones
-on top. F1 hides them. They are clipped to the player's view.
+Lists are drawn over the game's own HUD: the crosshair, hotbar, hearts, sidebar,
+titles and boss bars. They are drawn under F3, the fade of sleep, captions,
+chat, the player list, toasts, the name of a split-screen player in their view
+and every screen. Mods are drawn in load order, a mod's lists in the order they
+were first set, and a list's elements in the order they are given, later ones on
+top. F1 hides them. They are clipped to the player's view.
 
 All distances are GUI pixels, as in Java's GUI: they grow with the GUI Scale
 option. Fractions are allowed, and edges fall on whole pixels of the window.
@@ -731,8 +732,11 @@ the arguments of a `text` element:
 
 ```json
 {"op": "screen.text_size", "text": "Mana", "scale": 2}
-{"ok": {"width": 46.0, "height": 18.0, "lines": 1}}
+{"ok": {"width": 48.0, "height": 18.0, "lines": 1}}
 ```
+
+The width has the gap after the last letter in it, as in Java: a pixel before
+`scale`.
 
 `client.player {seat? | player?}` is what a player's own HUD and F3 screen
 show, seat 0's by default, and nothing else:
