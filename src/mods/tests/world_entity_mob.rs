@@ -1186,6 +1186,25 @@ fn what_operations_cost() {
         json!({"op": "world.find_blocks", "level": HERE, "from": [0, 200, 0], "to": [31, 229, 31],
             "block": vec!["#minecraft:coral_blocks"; 64]})
     });
+    // The dearest test: a block with many states and a property half of them don't have.
+    let properties = crate::commands::blocks::properties;
+    let mut kinds = std::collections::BTreeMap::<&str, Vec<Block>>::new();
+    for b in (1..STATE_CAPACITY as u16).map(Block).filter(|b| !properties(*b).is_empty()) {
+        if let Some(id) = crate::commands::blocks::state_java_id(b) {
+            kinds.entry(id).or_default().push(b);
+        }
+    }
+    let (id, all) = kinds.into_iter().max_by_key(|(_, all)| all.len()).unwrap();
+    let (key, value) = properties(all[0]).pop().unwrap();
+    println!("{} states of {id}, searched for {key}={value}", all.len());
+    for (i, &b) in all.iter().cycle().take(30_000).enumerate() {
+        let i = i as i32;
+        s.world().place_by_command(IVec3::new(i % 32, 200 + i / 1024, i / 32 % 32), b, true);
+    }
+    show(&mut s, "world.find_blocks, 64 tests of a property", 10, &mut |_| {
+        json!({"op": "world.find_blocks", "level": HERE, "from": [0, 200, 0], "to": [31, 229, 31],
+            "block": vec![format!("{id}[{key}={value}]"); 64], "limit": 1})
+    });
     s.ok(json!({"op": "world.set_block", "level": HERE, "pos": [0, 200, 0], "block": "air"}));
     show(&mut s, "world.biome", 200, &mut |i| at("world.biome", [i as i32 % 60, 60, i as i32 / 60]));
     show(&mut s, "world.light", 200, &mut |i| at("world.light", [i as i32 % 60, 61, 0]));
