@@ -843,6 +843,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// v1.13 Track 8: a mod's data stays right above vanilla, whatever is
+    /// chosen, and isn't in what the world will save.
+    #[test]
+    fn a_mods_data_can_be_seen_and_not_moved() {
+        let dir = pack_dir("mods");
+        let mods = dir.with_extension("mods");
+        std::fs::create_dir_all(mods.join("gems/data/gems/recipe")).unwrap();
+        let manifest = br#"{"id": "gems", "name": "Gems", "version": "1.0.0", "api": 1}"#;
+        std::fs::write(mods.join("gems/mod.json"), manifest).unwrap();
+        std::fs::write(mods.join("gems/data/gems/recipe/x.json"), b"{}").unwrap();
+        let installed = voxelcraft::mods::Installed::load(&mods);
+        let config = DataPackConfig { enabled: vec!["vanilla".into(), "file/a".into()], disabled: vec![] };
+        let choice = PackChoice { dir: dir.clone(), config, mods: installed.mods().to_vec() };
+        let screen = DataPacksScreen::new(Rc::default(), choice);
+        let mut m = screen.model.borrow_mut();
+        assert_eq!(m.selected, ["vanilla", "mod/gems", "file/a", "file/b"]);
+        m.unselect("mod/gems");
+        assert!(!m.shift("mod/gems", true) && !m.shift("file/a", false) && !m.can_unselect("mod/gems"));
+        m.unselect("file/b");
+        m.rescan();
+        assert_eq!(m.selected, ["vanilla", "mod/gems", "file/a"]);
+        assert_eq!(
+            (m.config().enabled, m.config().disabled),
+            (vec!["vanilla".into(), "file/a".into()], vec!["file/b".into()])
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&mods);
+    }
+
     /// v1.7 Track 4: the search box filters both lists, and Done loads a
     /// changed selection first, keeping it only when it loads.
     #[test]

@@ -87,7 +87,7 @@ impl Packs {
     /// v1.13 Track 8: puts the mods' assets under the packs or takes them
     /// away. Returns whether that changed anything, when the packs are to
     /// be applied again.
-    fn use_mods(&mut self, on: bool) -> bool {
+    pub(super) fn use_mods(&mut self, on: bool) -> bool {
         let mods = if on { self.mods.as_slice() } else { &[] };
         let changed = self.repo.mods != mods;
         if changed {

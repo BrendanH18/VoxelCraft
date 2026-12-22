@@ -300,6 +300,19 @@ fn a_mods_models_shape_its_block_and_its_item() {
     assert!(stack(&all).has_models());
 }
 
+/// Falling, and moved by a piston, a block is drawn as an item's is.
+#[test]
+fn a_falling_block_keeps_its_front() {
+    gallery();
+    let _turn = turn();
+    let kiln = content::find_state("gallery:kiln").unwrap();
+    assert_eq!(content::property(kiln, "facing"), Some("north"));
+    let east = content::with_property(kiln, "facing", "east").unwrap();
+    let front = content::textures().find(|t| t.1 == "gallery:block/kiln_front").unwrap().0;
+    assert_eq!((east.item_facing(), east.item_facing().info().tex[0]), (east, front));
+    assert_eq!(item("gallery:kiln").block().unwrap().item_facing().info().tex[5], front);
+}
+
 #[test]
 fn an_item_model_of_a_mods_is_its_items() {
     let _turn = {
@@ -335,11 +348,7 @@ fn an_item_model_of_a_mods_is_its_items() {
     let Target::Layer(layer) = blue_layer.target else { panic!() };
     assert!(content::spare_layers().contains(&layer), "{layer}");
     for id in ["gallery:tide_shard", "gallery:glow_tart", "gallery:gauge"] {
-        assert!(
-            matches!(shown(id), models::Shown::Flat { layer: l, .. } if l == layer),
-            "{id}: {:?}",
-            shown(id)
-        );
+        assert!(matches!(shown(id), models::Shown::Flat { layer: l, .. } if l == layer), "{id}: {:?}", shown(id));
     }
     assert!(matches!(shown("gallery:tide_pick"), models::Shown::Own));
     assert_eq!((baked.warnings, TOLD.take()), (vec![], vec![]));

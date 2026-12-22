@@ -126,7 +126,8 @@ functions with the `load` and `tick` tags, dialogs, enchantments, damage types,
 trades and the other registries. As in any pack, the terrain
 (`dimension`, `dimension_type`, `worldgen`) is left out, and of `structure`
 only the `.nbt` files that `/place template` places are read. No `pack.mcmeta`
-is needed or read.
+is needed or read, so the files must have the current format: 129.0 for `data/`
+and 104.0 for `assets/`, Java 26.4's.
 
 Blocks, items and eggs of mods can be named wherever the game's own can:
 

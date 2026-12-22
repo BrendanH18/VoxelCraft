@@ -1293,6 +1293,11 @@ impl Block {
     /// (furnaces, pumpkins, dispensers, hives, observers) is turned to face
     /// north, whatever state the item holds. Anything else draws as it is.
     pub fn item_facing(self) -> Block {
+        // v1.13 Track 8: a mod's item holds the default state, which faces
+        // north; any other is one of the world's, falling or pushed.
+        if crate::mods::content::owns_state(self.0) {
+            return self;
+        }
         use super::redstone_blocks::{self as r, Component};
         match r::component(self) {
             // Pistons' items point up (`piston_inventory`).

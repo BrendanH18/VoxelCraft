@@ -257,6 +257,19 @@ fn safe_mode_runs_no_code_and_keeps_the_data() {
     assert!(f.text("world/level.txt").contains("\nmods=[{\"id\":\"recorder\""));
 }
 
+/// v1.13 Track 8: Safe Mode takes the mods' `assets/` from under the packs,
+/// and the world after it has them again.
+#[test]
+fn safe_mode_leaves_the_mods_assets_out() {
+    let f = Folder::new("safe-assets");
+    f.add("recorder", &recorder(json!({"events": ["server.start"]}), ""));
+    let mods = f.installed();
+    let mut packs = resource_packs::Packs::load(None, &[], &mut settings::Settings::default(), mods.mods());
+    assert!(!packs.use_mods(true), "they count from the start");
+    assert!(packs.use_mods(false) && !packs.use_mods(false));
+    assert!(packs.use_mods(true) && !packs.use_mods(true));
+}
+
 /// Opens a server on a new world, runs it and returns its level file.
 fn level_file(f: &Folder, extra: &[&str]) -> String {
     let mut game = try_start_test_server(&f.0, extra).unwrap();
