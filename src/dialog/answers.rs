@@ -152,15 +152,25 @@ pub fn text_bound(v: &Json) -> usize {
         Json::String(s) => s.len(),
         Json::Array(list) => list.iter().fold(0, |n, v| n.saturating_add(text_bound(v))),
         Json::Object(o) => {
-            let mut n = o.values().fold(0usize, |n, v| n.saturating_add(text_bound(v)));
+            // Each value is read once: a second look at `with` would double
+            // the work at every level of a nested translation.
+            let (mut n, mut longest) = (0usize, 0);
+            for (key, value) in o {
+                match value {
+                    Json::Array(list) if key == "with" => {
+                        for arg in list {
+                            let arg = text_bound(arg);
+                            longest = longest.max(arg);
+                            n = n.saturating_add(arg);
+                        }
+                    }
+                    _ => n = n.saturating_add(text_bound(value)),
+                }
+            }
             if let Some(Json::String(key)) = o.get("translate") {
                 let fallback = o.get("fallback").and_then(Json::as_str);
                 let template = translation(key);
                 let template = template.as_deref().or(fallback).unwrap_or(key);
-                let longest = match o.get("with") {
-                    Some(Json::Array(list)) => list.iter().map(text_bound).max().unwrap_or(0),
-                    _ => 0,
-                };
                 let places = template.bytes().filter(|&b| b == b'%').count();
                 n = n.saturating_add(template.len()).saturating_add(places.saturating_mul(longest));
             }

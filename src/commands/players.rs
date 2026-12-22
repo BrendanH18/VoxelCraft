@@ -249,3 +249,54 @@ impl Server<'_> {
         (result, TextWork { tests, reads: (limits.reads - budget.reads_left()) as u64 })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn every_slot_has_one_name_that_means_it() {
+        let named: Vec<(i32, String)> = (0..600).filter_map(|i| Some((i, player_slot_name(i)?))).collect();
+        assert_eq!(named.len(), 36 + 27 + 2 + 4 + 1);
+        for (i, name) in named {
+            assert_eq!(player_slots(&name), Some(vec![i]), "{name}");
+        }
+        assert_eq!(player_slots("armor.*").map(|s| s.len()), Some(4));
+        for none in ["", "hotbar", "hotbar.9", "saddle", "horse.0", "contents", "contents.99", "villager.3"] {
+            assert!(player_slots(none).is_none_or(|s| s.iter().all(|i| player_slot_name(*i).is_some())), "{none}");
+        }
+        assert_eq!((player_slots("hotbar.9"), player_slots("saddle")), (None, None));
+    }
+
+    /// A template that says its argument over and over is refused before it
+    /// is made, not after.
+    #[test]
+    fn a_mods_text_can_only_grow_so_much() {
+        let generator = std::sync::Arc::new(crate::world::terrain::Generator::new(7));
+        let mut world = crate::world::World::new_headless(generator, Default::default(), 2);
+        let mut entities = crate::entity::Entities::new(7);
+        let rules = crate::rules::GameRules::default();
+        let level =
+            super::super::LevelRef { dimension: Dimension::Overworld, world: &mut world, entities: &mut entities };
+        let mut server = Server::new(Vec::new(), Dimension::Overworld, vec![level], &rules, 7);
+        let limits = TextLimits { tests: 1_000, reads: 4, bytes: 1_000 };
+        let mut resolve = |v: Value| {
+            let read = server.mod_text(&v).unwrap();
+            server.resolve_mod_text(&read, None, IVec3::ZERO, &limits)
+        };
+        let says =
+            |fallback: String, arg: Value| json!({"translate": "no.such.key", "fallback": fallback, "with": [arg]});
+        let (text, work) = resolve(says("%1$s and %1$s".into(), json!("this")));
+        assert_eq!((text.unwrap().as_str(), work.reads), ("this and this", 0));
+        let long = json!({"text": "x".repeat(900)});
+        assert!(resolve(says("%1$s".repeat(2_000), long.clone())).0.is_err());
+        let nested = (0..30).fold(json!("ab"), |v, _| says("%1$s%1$s".into(), v));
+        assert!(resolve(nested).0.is_err());
+        assert!(resolve(json!([long, long])).0.is_err());
+        let reads = |n: usize| Value::Array(vec![json!({"nbt": "a", "storage": "b:c"}); n]);
+        assert_eq!(resolve(reads(4)).1.reads, 4);
+        assert!(resolve(reads(5)).0.is_err());
+    }
+}

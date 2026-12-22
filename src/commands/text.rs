@@ -517,6 +517,14 @@ impl Budget {
         Ok(())
     }
 
+    /// Refuses a translation before it is made: a template can repeat an
+    /// argument for every four bytes of its own.
+    fn translates(&self, template: &str, args: &[Text]) -> Result<(), String> {
+        let places = template.bytes().filter(|&b| b == b'%').count();
+        let longest = args.iter().map(|a| a.len()).max().unwrap_or(0);
+        if places.saturating_mul(longest) > self.bytes { Err("The text is too long".into()) } else { Ok(()) }
+    }
+
     /// Counts text just made, which a component above may repeat.
     fn made(&mut self, text: &str) -> Result<(), String> {
         self.bytes = self.bytes.checked_sub(text.len()).ok_or("The text is too long")?;
@@ -593,6 +601,7 @@ impl Server<'_> {
                         Arg::Component(c) => self.resolve_at(c, source, player, depth + 1, budget)?,
                     });
                 }
+                budget.translates(&template, &args)?;
                 out = Text::translate(&template, &args, &style);
                 budget.made(&out)?;
             }

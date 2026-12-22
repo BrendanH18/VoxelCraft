@@ -403,3 +403,96 @@ fn an_emptied_kept_menu_stays_empty() {
     empty.close(id, None).unwrap();
     assert_eq!(empty.serialize(), None);
 }
+
+/// v1.13 Track 13: a change is made whole or not at all, and says which
+/// real items it took out.
+#[test]
+fn an_update_changes_everything_or_nothing() {
+    let menus = ModMenus::default();
+    let id = menus.create(spec(OnClose::Return)).unwrap();
+    let before = menus.view(id).unwrap();
+    let put = |slot, item: Option<Stack>| SlotChange { slot, rule: None, stack: Some(item) };
+    let rule = |slot, rule| SlotChange { slot, rule: Some(rule), stack: None };
+    let long = Text::from("x".repeat(MAX_TITLE + 1).as_str());
+    for (title, changes, wrong) in [
+        (None, vec![put(0, None), put(9, None)], MenuError::Slot(9)),
+        (None, vec![put(0, None), rule(0, Rule::Locked)], MenuError::Twice(0)),
+        (None, vec![put(0, None), put(1, Some(stack(Item::ARROW, 65)))], MenuError::Count(65)),
+        (None, vec![put(0, None), put(1, Some(stack(Item::ARROW, 0)))], MenuError::Count(0)),
+        (Some(long), vec![put(0, None)], MenuError::Title),
+    ] {
+        assert_eq!(menus.update(id, title, &changes, true), Err(wrong));
+        assert_eq!(menus.view(id).unwrap(), before);
+    }
+    assert_eq!(menus.update(77, None, &[], true), Err(MenuError::NoMenu(77)));
+
+    // A real item comes out where it is replaced or hidden, a picture never.
+    let (arrows, sticks) = (stack(Item::ARROW, 10), stack(Item::STICK, 6));
+    let changes = [
+        put(0, Some(stack(Item::DIAMOND, 1))),
+        rule(1, Rule::Output),
+        rule(2, Rule::Button),
+        rule(3, Rule::Normal),
+        put(4, None),
+    ];
+    let taken = menus.update(id, Some(Text::from("New")), &changes, true).unwrap();
+    assert_eq!(taken, [(0, arrows), (2, sticks)]);
+    let after = menus.view(id).unwrap();
+    assert_eq!(after.title, Text::from("New"));
+    let slots: Vec<_> = after.slots[..5].iter().map(|s| (s.stack.map(|s| s.count), s.rule)).collect();
+    let wanted = [
+        (Some(1), Rule::Normal),
+        (None, Rule::Output),
+        (None, Rule::Button),
+        (None, Rule::Normal),
+        (None, Rule::Button),
+    ];
+    assert_eq!(slots, wanted);
+}
+
+/// v1.13 Track 13: what a kept menu's owner replaces waits in the menu, is
+/// saved with it, and is only so much.
+#[test]
+fn a_kept_menu_keeps_what_is_replaced() {
+    let menus = ModMenus::default();
+    let id = menus.create(spec(OnClose::Keep)).unwrap();
+    let put = |item: Stack| [SlotChange { slot: 0, rule: None, stack: Some(Some(item)) }];
+    let diamond = stack(Item::DIAMOND, 1);
+    menus.update(id, None, &put(diamond), true).unwrap();
+    let kept = |menus: &ModMenus| {
+        let mut all: Vec<_> = menus.kept(MOD, "main").iter().map(|s| (s.item.name().to_owned(), s.count)).collect();
+        all.sort();
+        all
+    };
+    let before = kept(&menus);
+    assert_eq!(before.len(), 3, "the arrows, the diamond and the sticks: {before:?}");
+    assert_eq!(kept(&ModMenus::deserialize(&menus.serialize().unwrap())), before);
+    // For the mod itself nothing waits.
+    let taken = menus.update(id, None, &put(diamond), false).unwrap();
+    assert_eq!(taken, [(0, diamond)]);
+    assert_eq!(kept(&menus), before);
+    for _ in 1..MAX_SPARE {
+        menus.update(id, None, &put(diamond), true).unwrap();
+    }
+    assert_eq!(menus.update(id, None, &put(diamond), true), Err(MenuError::Spare));
+    assert_eq!(menus.kept(MOD, "main").len(), MAX_SPARE + 2);
+}
+
+/// v1.13 Track 13: a flood of clicks pushes out older clicks, not the news
+/// that a menu closed.
+#[test]
+fn a_closed_menu_is_always_reported() {
+    let menus = ModMenus::default();
+    let (shut, open) = (menus.create(spec(OnClose::Drop)).unwrap(), menus.create(spec(OnClose::Drop)).unwrap());
+    let (mut a, mut b) = (player(3), player(4));
+    a.open_mod_menu(&menus, shut).unwrap();
+    b.open_mod_menu(&menus, open).unwrap();
+    assert!(a.close_mod_menu() && !a.close_mod_menu());
+    assert_eq!(a.inventory.take_spill().len(), 2, "dropped, for its adapter to put on the ground");
+    for _ in 0..MAX_EVENTS * 2 {
+        b.mod_menu().unwrap().press(4, Click::Pickup, 0);
+    }
+    let events = menus.take_events();
+    assert_eq!(events.len(), MAX_EVENTS);
+    assert_eq!((events[0].player, events[0].what), (PlayerId(3), What::Closed));
+}
