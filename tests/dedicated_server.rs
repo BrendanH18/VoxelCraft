@@ -542,7 +542,15 @@ fn operators_whitelist_bans_and_kicks_on_a_dedicated_server() {
 
     // Logging in again from elsewhere closes the old connection.
     let mut second = Guest::join_as(server.address, "Steve");
-    assert_eq!(steve.until_disconnected("the duplicate login"), "You logged in from another location");
+    // v1.13 Track 11: the new one has to answer the server's mod list first.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while steve.disconnected.is_none() {
+        second.pump();
+        steve.pump();
+        assert!(Instant::now() < deadline, "timed out waiting for the duplicate login; chat: {:?}", steve.chat);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(steve.disconnected.as_deref(), Some("You logged in from another location"));
     second.until("the second welcome", |g| g.welcomed.is_some());
 
     // The save commands.

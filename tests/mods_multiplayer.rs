@@ -234,8 +234,9 @@ impl Guest {
     }
 
     fn join(address: SocketAddr) -> Self {
-        ours();
-        Self::new(Connection::connect(address, "Alex").unwrap())
+        // As the game does, with the mods' names.
+        let mods = ModList::of(ours(), Side::Client, true);
+        Self::new(Connection::connect_with(address, "Alex", mods).unwrap())
     }
 
     fn pump(&mut self) {
