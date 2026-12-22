@@ -83,7 +83,11 @@ fn a_mod_pays_for_what_it_copies() {
     assert_eq!(s.says(&mods, "clone 5 75 3 6 79 4 7 75 3").len(), 1);
     let line = "clone 5 75 3 8 79 4 5 90 3";
     (0..10).for_each(|_| mods.refill());
-    assert!(s.op(&mods, json!({"op": "command.run", "command": line})).is_err());
+    let mut view = View::default();
+    let request = json!({"op": "command.run", "command": line});
+    let ran = s
+        .server(&mods, |server| mods.call("puppet", Event::Message, request, Some(Access { server, view: &mut view })));
+    assert!(ran.unwrap_err().contains("ran out of fuel"));
     assert!(!mods.is_running("puppet"));
     assert_eq!(s.world.get_block(glam::IVec3::new(5, 90, 3)), Some(Block::AIR), "nothing was copied");
     assert!(s.says(&mods, line)[0].starts_with("Successfully cloned"));
