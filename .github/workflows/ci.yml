@@ -29,6 +29,7 @@ jobs:
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
       refresh: ${{ steps.filter.outputs.refresh }}
+      source: ${{ steps.filter.outputs.source }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,6 +38,10 @@ jobs:
         id: filter
         shell: bash
         run: |
+          # Keep the same cache key across workflow, docs and integration
+          # test edits. Cargo and rustc still check every build input.
+          source=$(git ls-tree HEAD -- src build.rs | git hash-object --stdin)
+          echo "source=$source" >> "$GITHUB_OUTPUT"
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
             # Refresh one platform per main commit. Two generations of
@@ -227,7 +232,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: &compiler-state target/ci/incremental/voxelcraft-*
-          key: ${{ steps.build.outputs.prefix }}${{ github.sha }}
+          key: ${{ steps.build.outputs.prefix }}${{ needs.changes.outputs.source }}
           restore-keys: ${{ steps.build.outputs.prefix }}
       # The terrain tests account for about half of the library run.
       # Both runners use the same libtest substring, one with --skip.
@@ -271,13 +276,18 @@ jobs:
           CARGO_INCREMENTAL: '0'
         run: cargo clippy --profile ci --locked ${{ env.FEATURES }} --all-targets -- -D warnings
       # One writer per cache. Binaries build the ordinary library and,
-      # on desktop, both forms of the client. PRs seed a missing cache, scoped
-      # to that PR. Pushes to main rotate through the four platforms.
+      # on desktop, both forms of the client. Refresh the slowest PR builds
+      # after source edits, otherwise each push repeats the same rebuild.
+      # This writes at most three replacement caches (~1.9 GB) per PR push.
+      # Main rotates platforms. Always seed missing caches.
       - name: Save VoxelCraft compiler state
         if: >-
           (matrix.suite == 'library' || matrix.suite == 'binaries') &&
           steps.incremental.outputs.cache-hit != 'true' &&
-          (needs.changes.outputs.refresh == github.job || !steps.incremental.outputs.cache-matched-key)
+          (!steps.incremental.outputs.cache-matched-key ||
+           needs.changes.outputs.refresh == github.job ||
+           (github.event_name == 'pull_request' &&
+            (github.job == 'macos' || (github.job == 'windows' && matrix.suite == 'library'))))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *compiler-state

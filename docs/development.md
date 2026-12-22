@@ -66,17 +66,22 @@ save and unload cycles. To reproduce both checks on Boat, run
 `scripts/boat-check.sh -- 'bash scripts/ci-persistence.sh'`.
 
 Each platform's test jobs share a dependency cache written by integration.
-Standalone Clippy jobs have separate cache keys. After restoring dependencies, the
-test jobs enable incremental compilation. A second cache holds only
+Standalone Clippy jobs have separate cache keys. After restoring dependencies,
+the test jobs enable incremental compilation. A second cache holds only
 `target/ci/incremental/voxelcraft-*`. The two library test jobs share
 one cache, written by the non-terrain job. Binary and integration jobs
 share the ordinary library's cache, written by the binary job. The platform,
-architecture, toolchain, manifest and lockfile must match. On a miss, the
-job creates a cache scoped to the PR or to `main`. On a hit, pushes to
-`main` refresh one platform per commit in rotation. This limits how much
-space old compiler state takes alongside the dependency caches.
-Cargo still builds the checkout and runs every selected test. A cache miss
-or a large source change can require a full compile.
+architecture, toolchain, manifest and lockfile must match.
+
+The key ends with a hash of the Git entries for `src/` and `build.rs`.
+Jobs prefer a matching snapshot, then fall back to the latest compatible
+one. A missing cache is always seeded. When these sources change, PRs
+refresh the two macOS caches and the Windows library cache. These builds
+were spending several minutes recompiling the same edits on every push.
+Pushes to `main` refresh one platform per commit in rotation. Limiting
+replacement writes leaves room for dependencies. The key only selects
+compiler state. Cargo still builds from the checkout, including changed
+fixtures and embedded assets, and runs every selected test.
 
 Each test job uploads `cargo-test-timings-<platform>-<suite>`. Measure
 wall time from the start of path detection to the last required check,
