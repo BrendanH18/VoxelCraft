@@ -406,11 +406,19 @@ pub(super) struct Joining {
     /// The host's list was looked at, so everything else goes to the game.
     done: bool,
     refusal: Option<Box<Mismatch>>,
+    /// Frames the game sent early (its input goes out every tick), for
+    /// after the list. They count towards what the connection may queue.
+    pub(super) held: Vec<Vec<u8>>,
 }
 
 impl Joining {
     pub(super) fn new(ours: ModList) -> Joining {
-        Joining { ours, host: None, done: false, refusal: None }
+        Joining { ours, host: None, done: false, refusal: None, held: Vec::new() }
+    }
+
+    /// Whether `packet` has to wait until the host has this guest's mods.
+    pub(super) fn holds(&self, packet: &Packet) -> bool {
+        !self.done && !matches!(packet, Packet::Hello { .. } | Packet::Disconnect(_))
     }
 }
 
@@ -447,6 +455,9 @@ impl Connection {
                 // As if the host had said it, and nothing after it.
                 out.push(Packet::Disconnect(reason));
                 return Ok(out);
+            }
+            if let Some(joining) = &mut self.joining {
+                self.write.extend(joining.held.drain(..));
             }
             // A failure shows in the next poll, after what was read.
             let _ = self.flush();

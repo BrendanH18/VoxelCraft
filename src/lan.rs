@@ -1204,7 +1204,11 @@ impl Connection {
             return Err(bad("client is too slow"));
         }
         self.queued += frame.len();
-        self.write.push_back(frame);
+        // v1.13 Track 11: a host reads nothing else before a guest's mods.
+        match &mut self.joining {
+            Some(joining) if joining.holds(&packet) => joining.held.push(frame),
+            _ => self.write.push_back(frame),
+        }
         Ok(())
     }
     pub fn flush(&mut self) -> io::Result<()> {

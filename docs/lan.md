@@ -475,7 +475,9 @@ a list takes the host to have none. The version is checked first, so another
 version gets "Version mismatch" as before and never a new tag. A dedicated
 server also checks bans, the whitelist and room before it sends its list.
 The guest sends its list even if it already knows that it doesn't fit, so that
-the host can log why.
+the host can log why. It sends nothing else before its list: its connection
+keeps what the game sends early and passes it on afterwards, in order. A host
+closes a connection that answers with another packet.
 
 A list is a count (`u8`, at most 64), a hash of the numbering (`u128`, 0
 without custom content), and for each mod:

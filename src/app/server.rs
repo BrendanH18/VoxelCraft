@@ -2073,10 +2073,13 @@ pub(super) mod tests {
         game.agents.players.get_mut("Alex").unwrap().dimension = Some(Dimension::Nether);
         let mut alex = Connection::connect(address, "Alex").unwrap();
         let mut bo = Connection::connect(address, "Bo").unwrap();
-        let _zed = Connection::connect(address, "Zed").unwrap();
+        let mut zed = Connection::connect(address, "Zed").unwrap();
         let deadline = Instant::now() + Duration::from_secs(20);
         while game.online_guests().len() != 3 {
             game.poll_lan();
+            for guest in [&mut alex, &mut bo, &mut zed] {
+                guest.poll().unwrap();
+            }
             assert!(Instant::now() < deadline, "the guests join");
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -2138,6 +2141,9 @@ pub(super) mod tests {
         let deadline = Instant::now() + Duration::from_secs(20);
         while game.online_guests().len() != guests.len() {
             game.poll_lan();
+            for guest in &mut guests {
+                guest.poll().unwrap();
+            }
             assert!(Instant::now() < deadline, "all 20 guests join");
             std::thread::sleep(Duration::from_millis(5));
         }

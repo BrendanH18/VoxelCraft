@@ -440,6 +440,39 @@ fn a_guest_whose_mods_fit_joins_and_the_game_sees_nothing_of_the_exchange() {
     }
 }
 
+/// A game sends its input every tick, however long the host takes.
+#[test]
+fn what_a_guest_sends_early_arrives_after_its_mods() {
+    let mods = list(&[("gems", "1.0.0", Some(1))]);
+    let (mut guest, mut host) = connected(mods.clone());
+    for text in ["one", "two"] {
+        guest.send(Packet::Command(text.into())).unwrap();
+        guest.flush().unwrap();
+    }
+    let (_, done) = decide(&mut host, &mut guest, &mods);
+    assert!(matches!(done, Gated::Join(Packet::Hello { .. })));
+    guest.send(Packet::Command("three".into())).unwrap();
+    let mut got = Vec::new();
+    while got.len() < 3 {
+        let _ = guest.poll().unwrap();
+        got.extend(host.poll().unwrap().into_iter().map(|p| match p {
+            Packet::Command(text) => text,
+            _ => panic!("another packet"),
+        }));
+    }
+    assert_eq!(got, ["one", "two", "three"]);
+    assert_eq!(guest.queued_bytes(), 0);
+    // It counts as queued, so it can't grow without end, and leaving early
+    // doesn't wait for it.
+    let (mut guest, mut host) = connected(mods);
+    let full = (0..1_000_000).find(|_| guest.send(Packet::Command("x".repeat(1_000))).is_err());
+    assert!(full.is_some_and(|n| n < 3_000), "{full:?}");
+    guest.close("Player left");
+    let got = next(&mut host).unwrap();
+    assert!(matches!(&got[..], [Packet::Hello { .. }, ..]));
+    assert!(got[1..].iter().all(|p| matches!(p, Packet::Disconnect(_))));
+}
+
 #[test]
 fn both_sides_refuse_and_nothing_of_the_world_is_sent() {
     let ours = list(&[("gems", "1.0.0", Some(1))]);

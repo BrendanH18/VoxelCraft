@@ -218,7 +218,7 @@ fn the_host_and_split_screen_players_get_theirs_without_the_network() {
     game.tick();
     game.tick_client_mods();
     game.close_mods();
-    assert!(!game.mods.client.is_on() && !game.mods.server.is_on());
+    assert!(!game.mods.client.is_running("relay") && !game.mods.server.is_running("relay"));
 }
 
 /// A guest made of a bare connection, which can send anything.
@@ -351,6 +351,10 @@ fn messages_while_players_join_and_leave_go_nowhere_wrong() {
     assert_eq!(client_op(&mut alex, "relay", json!({"op": "net.has"}))["ok"], false);
     assert_eq!(client_op(&mut alex, "relay", send_op("relay:early", 1))["ok"], 0);
     assert_eq!(server_op(&mut host, "relay", send_op("relay:hello", 1))["ok"], 0);
+    // The game's loop runs meanwhile, and sends its input.
+    for _ in 0..3 {
+        alex.tick_lan_client();
+    }
     pump(&mut host, &mut [&mut alex], |_, g| g[0].lan.welcomed);
     // At once after the join, before the guest has the world.
     assert_eq!(server_op(&mut host, "relay", send_op("relay:hello", 1))["ok"], 1);
@@ -360,7 +364,7 @@ fn messages_while_players_join_and_leave_go_nowhere_wrong() {
     // who left.
     assert_eq!(server_op(&mut host, "relay", send_op("relay:hello", 2))["ok"], 1);
     alex.close_mods();
-    assert!(!alex.mods.client.is_on());
+    assert!(!alex.mods.client.is_running("relay"));
     drop(alex);
     let until = Instant::now() + Duration::from_secs(10);
     while !host.online_guests().is_empty() {
@@ -400,7 +404,7 @@ fn a_guest_that_is_refused_never_is_in_the_game() {
     // Its client code had nobody to talk to, and ends with the game.
     assert_eq!(client_op(&mut guest, "relay", send_op("relay:x", 1))["ok"], 0);
     guest.close_mods();
-    assert!(!guest.mods.client.is_on());
+    assert!(!guest.mods.client.is_running("relay"));
     settle(&mut host, &mut []);
     assert!(host.lan.peers.is_empty());
     // The next one is let in.

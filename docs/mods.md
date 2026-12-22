@@ -586,6 +586,8 @@ src/mods/
   mobs/         custom mob definitions, their eggs, textures and biomes
 src/app/mods.rs the game's side: starting, ticking, draining, saving
 src/app/mods/   the Mods screen, HUD, keys, menus
+src/lan/mods.rs the mod list in the handshake, the comparison, status, messages
+src/app/lan/mods.rs  the messages between the halves, on the game's side
 sdk/rust/       the Rust crate mods are written with (its own workspace)
 sdk/examples/   example mods, built and tested in CI
 ```

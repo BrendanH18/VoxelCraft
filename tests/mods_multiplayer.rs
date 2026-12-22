@@ -49,7 +49,7 @@ const WOLVES: Files = &[
 /// With one, it adds an item.
 const EGGS: Files = &[
     ("eggs/mod.json", r#"{"id": "eggs", "name": "Eggs", "version": "1.0.0", "api": 1}"#),
-    ("eggs/content/mobs/ember_wolf.json", r#"{"base": "minecraft:wolf", "egg": {}}"#),
+    ("eggs/content/mobs/ember_wolf.json", r#"{"name": "Ember Wolf", "base": "minecraft:wolf", "egg": {}}"#),
 ];
 const NEWER_GEMS: Files = &[
     ("gems/mod.json", r#"{"id": "gems", "name": "Gems", "version": "2.0.0", "api": 1}"#),

@@ -22,7 +22,7 @@ fn list(mods: Vec<Entry>) -> ModList {
 
 /// Every kind of mismatch, and more lines than any window has.
 pub(super) fn found() -> Box<Mismatch> {
-    let mut host: Vec<Entry> = (0..20).map(|i| entry(&format!("Missing{i}"), "1.0.0", Some(i))).collect();
+    let mut host: Vec<Entry> = (0..45).map(|i| entry(&format!("Missing{i}"), "1.0.0", Some(i))).collect();
     host.extend([entry("Ores", "2.0.0", Some(50)), entry("Gems", "1.0.0", Some(51))]);
     let long = Entry { name: "W".repeat(64), ..entry("Mine", "0.1.0", Some(52)) };
     let guest = vec![entry("Ores", "1.9.0", Some(50)), entry("Gems", "1.0.0", Some(99)), long];
@@ -123,7 +123,8 @@ fn a_servers_row_says_which_mods_it_has_and_whether_they_fit() {
     );
 
     let modded = tooltips("mods-rows-modded", &servers, list(vec![gems]));
-    let why = |tip: &str| tip.replace('\n', " ").split_once("You can't join: ").map(|(_, w)| w.to_owned());
+    let flat = |tip: &str| tip.split_whitespace().collect::<Vec<_>>().join(" ");
+    let why = |tip: &str| flat(tip).split_once("You can't join: ").map(|(_, w)| w.to_owned());
     assert_eq!(why(&modded[0]).as_deref(), Some("not on the server: gems 1.2.0"));
     assert_eq!(why(&modded[1]).as_deref(), Some("not on the server: gems 1.2.0"));
     assert_eq!(why(&modded[2]), None, "{}", modded[2]);
