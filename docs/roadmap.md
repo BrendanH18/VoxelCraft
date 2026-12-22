@@ -4337,8 +4337,9 @@ track:
 - **Mods' code.** Thrown items, fireballs, rockets, falling blocks and
   lightning have no UUID and so no `entity.spawned`. A guest still sees
   their own chat line when a mod refuses it. A mod isn't told how many
-  events were dropped in a flood. `particle` can't show the kinds the game
-  doesn't draw yet, such as `dust`.
+  events were dropped in a flood. A custom click in chat reaches no mod; only
+  those in dialogs do. `particle` can't show the kinds the game doesn't draw
+  yet, such as `dust`.
 - **The Mods screen.** A change needs a restart of the game, and a mod that
   a player removed for good stays in the world's record.
 
