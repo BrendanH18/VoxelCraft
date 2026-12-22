@@ -136,8 +136,7 @@ jobs:
 
   # The library test harness and the library linked by binaries and
   # integration tests are separate whole-crate compiles. Give each its own
-  # runner and memory budget. Keep desktop binary tests and benchmarks
-  # off the integration path on all three platforms.
+  # runner and memory budget.
   linux:
     name: Linux / ${{ matrix.suite }}
     needs: changes
@@ -148,15 +147,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # --tests would select the library harness again. Pass the literal
-          # glob to Cargo so it also discovers tests/*/main.rs.
+          # Cargo matches target names, including tests/*/main.rs. Give
+          # some integration tests to the shorter binary job. The negated
+          # class includes names starting with a digit or underscore too.
           - suite: integration
-            targets: --test '*'
+            targets: --test '[!a-h]*'
           - suite: binaries
-            targets: --bins
-          - suite: library
+            targets: --bins --test '[a-h]*'
+          - &library
+            suite: library
             targets: --lib
-          - suite: terrain
+          - &terrain
+            suite: terrain
             targets: --lib
           - suite: clippy
     steps: &rust-checks
@@ -227,9 +229,6 @@ jobs:
           path: &compiler-state target/ci/incremental/voxelcraft-*
           key: ${{ steps.build.outputs.prefix }}${{ github.sha }}
           restore-keys: ${{ steps.build.outputs.prefix }}
-      - name: Clippy
-        if: matrix.suite == 'clippy'
-        run: cargo clippy --profile ci --locked ${{ env.FEATURES }} --all-targets -- -D warnings
       # The terrain tests account for about half of the library run.
       # Both runners use the same libtest substring, one with --skip.
       # A higher limit lets rustc reuse untouched modules of the large test
@@ -262,6 +261,15 @@ jobs:
       - name: Validate assets
         if: matrix.suite == 'integration' && github.job == 'linux'
         run: python3 tools/validate_assets.py --executable target/ci/voxelcraft
+      # On macOS keep linting independent of test failures even though
+      # the two checks share a runner.
+      - name: Clippy
+        if: >-
+          !cancelled() && steps.build.outcome == 'success' &&
+          (matrix.suite == 'clippy' || (github.job == 'macos' && matrix.suite == 'binaries'))
+        env:
+          CARGO_INCREMENTAL: '0'
+        run: cargo clippy --profile ci --locked ${{ env.FEATURES }} --all-targets -- -D warnings
       # One writer per cache. Binaries build the ordinary library and,
       # on desktop, both forms of the client. PRs seed a missing cache, scoped
       # to that PR. Pushes to main rotate through the four platforms.
@@ -284,12 +292,23 @@ jobs:
           retention-days: 14
 
   macos:
-    name: macOS / ${{ matrix.suite }}
+    name: macOS / ${{ matrix.suite == 'binaries' && 'binaries + clippy' || matrix.suite }}
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: macos-26
     timeout-minutes: 90
-    strategy: *suites
+    # A fifth Mac can wait several minutes for a free runner. The binary
+    # job has room for Clippy when integration runs the whole test glob.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - *library
+          - *terrain
+          - suite: integration
+            targets: --test '*'
+          - suite: binaries
+            targets: --bins
     steps: *rust-checks
 
   windows:

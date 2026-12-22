@@ -187,8 +187,9 @@ commit, and `main` is protected, so a change merges only with CI green.
 Agents don't run `scripts/boat-check.sh` with no command, or with `--full`,
 before handing work back. CI runs **rustfmt** and checks Linux, macOS,
 Windows and the Linux simulation without client dependencies. All four
-configurations run Clippy, terrain unit tests, other library tests, binary
-tests and integration tests in parallel. The headless binary job also
+configurations split terrain unit tests, other library tests, binary
+tests and integration tests across runners. Clippy has its own runner
+except on macOS, where it shares the binary job. The headless binary job also
 runs the long storage and contraption persistence checks. Each
 required check reports the result of all jobs for its configuration
 ([CI layout and timings](docs/development.md#checks)). CI also runs Ruff, the
@@ -196,16 +197,17 @@ headless benchmark, the asset check, the doc-link check and all
 `tools/test_*.py` files ([ci.yml](.github/workflows/ci.yml)).
 
 CI's Rust checks use these commands, adding `--no-default-features` to the
-headless Clippy and test jobs. Quote the glob so Cargo selects every integration
-target without also building the library test harness.
+headless Clippy and test jobs. Quote both complementary globs so Cargo
+selects every integration target exactly once. On macOS use `--bins` and
+`--test '*'` separately in place of the two commands with glob ranges.
 
 ```sh
 cargo fmt --check
 cargo clippy --profile ci --locked --all-targets -- -D warnings
 cargo test --profile ci --locked --config profile.ci.package.voxelcraft.codegen-units=4096 --lib -- --skip world::terrain::
 cargo test --profile ci --locked --config profile.ci.package.voxelcraft.codegen-units=4096 --lib -- world::terrain::
-cargo test --profile ci --locked --bins
-cargo test --profile ci --locked --test '*'
+cargo test --profile ci --locked --bins --test '[a-h]*'
+cargo test --profile ci --locked --test '[!a-h]*'
 cargo test --profile ci --locked --doc
 ```
 

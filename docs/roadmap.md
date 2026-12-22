@@ -4349,8 +4349,9 @@ feature; they are not a release step.
 
 Source changes go through [the repository's checks](../AGENTS.md#before-handing-work-back):
 targeted checks on Boat while working, then CI's full suite on the pushed
-commit (owner, 2026-11-22). Clippy, library tests, binary tests and integration
-tests run in parallel on Linux, macOS and Windows. Headless Linux also tests
+commit (owner, 2026-11-22). Linux, macOS and Windows run library, binary and
+integration tests in parallel. Clippy shares the binary runner on macOS
+and runs separately elsewhere. Headless Linux also tests
 24,000 storage operations and compares long contraption runs across unloads
 and restarts. The [CI timing target and measurement](development.md#checks)
 include all required checks. Also run the applicable benchmark/player/save checks CI doesn't.

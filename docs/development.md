@@ -16,8 +16,8 @@ cargo fmt --check
 cargo clippy --profile ci --locked --all-targets -- -D warnings
 cargo test --profile ci --locked --config profile.ci.package.voxelcraft.codegen-units=4096 --lib -- --skip world::terrain::
 cargo test --profile ci --locked --config profile.ci.package.voxelcraft.codegen-units=4096 --lib -- world::terrain::
-cargo test --profile ci --locked --bins
-cargo test --profile ci --locked --test '*'
+cargo test --profile ci --locked --bins --test '[a-h]*'
+cargo test --profile ci --locked --test '[!a-h]*'
 cargo test --profile ci --locked --doc
 ```
 
@@ -35,16 +35,24 @@ for `cargo test --profile ci` went from 575 units to 424. The binaries CI
 runs from `target/ci/` (the benchmark, the LAN harness) therefore unwind
 too; only a `--release` build aborts.
 
-Linux, macOS, Windows and headless Linux each use five standard runners in
-parallel. Clippy checks all targets, including examples. Two runners build
+Linux, Windows and headless Linux each use five standard runners in
+parallel. macOS uses four. Clippy checks all targets, including examples.
+Two runners per configuration build
 the library test harness. One runs `world::terrain::` tests, which take
 about half the time, and the other uses the same filter with `--skip`.
 Only these two jobs raise the workspace crate's codegen unit limit to
-4096 so rustc can reuse more unchanged modules after edits. The integration
-job runs integration and doc tests. The quoted `--test '*'` selects every
-integration target, including directory-based tests. Using `--tests` here
-would repeat the library tests. Linux also checks the embedded assets with
+4096 so rustc can reuse more unchanged modules after edits.
+
+On Linux and Windows the binary job also takes integration targets whose
+names start with a lowercase a through h. The integration job takes every
+other name and runs the doc tests. Cargo matches the quoted globs against
+target names, so this also covers directory-based tests. Using `--tests`
+would repeat the library tests. Linux checks the embedded assets with
 `python3 tools/validate_assets.py --executable target/ci/voxelcraft`.
+
+On macOS the binary job runs `--bins` and Clippy. The integration job runs
+`--test '*'` and doc tests. Sharing a runner avoids waiting for a fifth Mac.
+Clippy runs even if a binary test fails.
 
 On desktop the binary job also runs the generation and meshing benchmark
 and isolated audio mixer timing check. Headless Linux adds
@@ -58,7 +66,7 @@ save and unload cycles. To reproduce both checks on Boat, run
 `scripts/boat-check.sh -- 'bash scripts/ci-persistence.sh'`.
 
 Each platform's test jobs share a dependency cache written by integration.
-Clippy caches its metadata separately. After restoring dependencies, the
+Standalone Clippy jobs have separate cache keys. After restoring dependencies, the
 test jobs enable incremental compilation. A second cache holds only
 `target/ci/incremental/voxelcraft-*`. The two library test jobs share
 one cache, written by the non-terrain job. Binary and integration jobs
