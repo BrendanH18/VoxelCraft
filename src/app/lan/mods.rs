@@ -8,6 +8,7 @@ use super::*;
 use std::collections::HashMap;
 use voxelcraft::lan::mods::{ModList, channel_mod};
 use voxelcraft::mods::events::player_uuid;
+use voxelcraft::mods::guests::Acting;
 use voxelcraft::mods::ops::net::{self, Client};
 use voxelcraft::mods::{Mods, Side, limits};
 
@@ -30,6 +31,23 @@ fn send(connection: &mut Connection, m: net::Sent) -> std::io::Result<()> {
 }
 
 impl Game {
+    /// While the answer lives, what happens is this guest's doing
+    /// ([`voxelcraft::mods::guests`]).
+    pub(super) fn mods_act_for(&self, peer: &Peer) -> Acting {
+        let mods = &self.mods.server;
+        let name = peer.profile.as_ref().filter(|_| mods.is_on());
+        mods.acting(name.and_then(|name| self.online_bots().find(|(n, _)| *n == name)).map(|(_, b)| b.id))
+    }
+
+    /// Tells a guest whose line was refused because they do too much, once a
+    /// second at most.
+    pub(super) fn tell_too_much(&self, peer: &mut Peer) {
+        if self.mods.server.was_too_much() && peer.slowed.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
+            peer.slowed = Some(Instant::now());
+            peer.chat_text(&crate::app::mods::red("You're doing too much at once; try again soon"));
+        }
+    }
+
     /// What this host tells guests, status pings and the LAN about its
     /// mods.
     pub(in crate::app) fn hosted_mods(&self) -> ModList {

@@ -131,6 +131,8 @@ impl Gate {
         if let Some(a) = self.asked().filter(|a| a.tick == tick && a.told == told) {
             return a.refused;
         }
+        // It is whoever hits that does too much, not who is hit.
+        let _by = self.mods.acting_owner(told.by);
         let refused = self.mods.ask(Event::EntityHurt, || self.fields(victim(), amount, told));
         *self.asked() = Some(Asked { tick, told, refused });
         refused
@@ -151,6 +153,7 @@ impl Gate {
         if told.cause == DamageType::GenericKill.id() {
             return;
         }
+        let _by = self.mods.acting_owner(told.by);
         self.mods.post(Event::EntityHurt, || {
             let mut fields = self.fields(victim(), amount, told);
             fields["dealt"] = dealt.into();

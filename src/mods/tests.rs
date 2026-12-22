@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 mod commands;
+mod guests;
 mod module_bounds;
 mod net;
 mod review;

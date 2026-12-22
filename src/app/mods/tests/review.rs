@@ -1,7 +1,6 @@
 //! Security review of v1.13: what a hostile mod or guest can do to a real
-//! game. Each test states what should hold and is ignored, since it fails
-//! or only prints a measurement today.
-//! Each needs a process of its own, since what is interned counts for all:
+//! game. An ignored test only prints a measurement, or states what doesn't
+//! hold yet. Each of those needs a process of its own, since what is interned counts for all:
 //! `cargo test --profile ci --locked --bin voxelcraft mods::tests::review::NAME -- --ignored --nocapture`
 
 #[allow(clippy::duplicate_mod)]
@@ -49,8 +48,8 @@ fn command(game: &mut Game, line: &str) -> Value {
     done
 }
 
-/// What `Game::server_step` does for each tick, and the guests' own side.
-fn step(game: &mut Game, guests: &mut [Connection]) {
+/// What `Game::server_step` does for each tick.
+fn step_server(game: &mut Game) {
     game.poll_lan();
     let centers = game.agents.chunk_loading_positions(&game.gamerules);
     game.world.set_player_centers(&centers);
@@ -58,6 +57,11 @@ fn step(game: &mut Game, guests: &mut [Connection]) {
     game.world.update_block_light();
     game.tick();
     game.send_lan_state();
+}
+
+/// [`step_server`] and the guests' own side.
+fn step(game: &mut Game, guests: &mut [Connection]) {
+    step_server(game);
     for guest in guests {
         // Each poll reads 64 packets at most, and a flood has more answers.
         for _ in 0..8 {
@@ -128,58 +132,77 @@ fn a_spawn_point_outside_the_world_is_refused() {
     assert!(answer.is_err());
 }
 
-/// How many ticks a mod that looks at chat lives while guests send as many
-/// lines as the host reads: 64 from each at every poll.
-fn lives(name: &str, spin: u32, guests: usize, polls: usize) -> Option<usize> {
+/// Guests who send 64 lines in each of `polls` polls of each tick, to a mod
+/// that is asked about each.
+fn lives(name: &str, guests: usize, polls: usize) {
     let f = Folder::new(name);
     let init = r#"(drop (call $call (i32.const 0) (i32.const 53)))"#;
-    let event = format!(
-        "(global.set $n (i32.const 0))
+    let event = "(global.set $n (i32.const 0))
          (loop $l (global.set $n (i32.add (global.get $n) (i32.const 1)))
-            (br_if $l (i32.lt_u (global.get $n) (i32.const {spin}))))"
-    );
+            (br_if $l (i32.lt_u (global.get $n) (i32.const 8000))))";
     // `module` has no data, so the request is written byte by byte.
     let request = r#"{"op":"events.subscribe","events":["before.chat"]}   "#;
     assert_eq!(request.len(), 53);
     let text: String =
         request.bytes().enumerate().map(|(i, b)| format!("(i32.store8 (i32.const {i}) (i32.const {b}))")).collect();
-    f.add("filter", &module(&format!("{text}{init}"), &event));
+    f.add("filter", &module(&format!("{text}{init}"), event));
+    f.add("recorder", &recorder(json!({"events": ["chat"]}), ""));
     let mut game = start_test_server(&f.0);
     let mut all: Vec<Connection> = (0..guests).map(|i| join_player(&mut game, &format!("Guest{i}"))).collect();
     step(&mut game, &mut all);
-    assert!(game.mods.server.wants_before(Event::Chat));
-    for tick in 0..400 {
+    let (mut through, mut told) = (0, vec![0; guests]);
+    for tick in 0..60 {
         for _ in 0..polls {
             for guest in &mut all {
                 for i in 0..64 {
                     guest.send(Packet::Chat(format!("{i}"))).unwrap();
                 }
                 guest.flush().unwrap();
-                let _ = guest.poll();
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
             game.poll_lan();
         }
-        step(&mut game, &mut all);
-        if !game.mods.server.is_running("filter") {
-            println!("{guests} guests, {polls} polls a tick, {spin} loops a line: stopped in tick {tick}");
-            return Some(tick);
+        step_server(&mut game);
+        for (guest, told) in all.iter_mut().zip(&mut told) {
+            // Each poll reads 64 packets at most.
+            for packet in (0..8).filter_map(|_| guest.poll().ok()).flatten() {
+                if let Packet::Chat(line) | Packet::StyledChat(line) = packet {
+                    *told += usize::from(line.contains("too much at once"));
+                }
+            }
         }
+        for id in ["filter", "recorder"] {
+            assert!(
+                game.mods.server.is_running(id),
+                "{guests} guests, {polls} polls a tick: {id} stopped in tick {tick}"
+            );
+        }
+        through += game
+            .mods
+            .server
+            .with_me("recorder", |me| {
+                let keys: Vec<String> = me.storage.keys("").map(String::from).collect();
+                keys.iter().filter(|k| me.storage.delete(k)).count()
+            })
+            .unwrap();
+        assert!(!game.mods_refuse_chat("Guest0", "a line the game asks about for nobody's guest"));
     }
-    println!("{guests} guests, {polls} polls a tick, {spin} loops a line: still running after 400 ticks");
-    None
+    let sent = 60 * 64 * guests * polls;
+    println!("{through} of {sent} lines went through; the guests were told {told:?} times");
+    assert!(through > sent / 20 && through < sent * 9 / 10, "{through} of {sent} lines");
+    // Once a second at most.
+    assert!(told.iter().all(|n| (1..10).contains(n)), "{told:?}");
+    assert_eq!(all.len(), game.online_guests().len());
 }
 
 /// Chat has no limit, and a mod that hears `before.chat` pays for each line.
 #[test]
-#[ignore = "review: guests can have a mod stopped"]
 fn guests_who_flood_the_chat_dont_stop_a_mod() {
     // About 40,000 fuel a line: what reading the event as JSON and looking
-    // for a few words takes.
-    let one = lives("review-chat-1", 8_000, 1, 1);
-    let two = lives("review-chat-2", 8_000, 4, 1);
-    let window = lives("review-chat-3", 8_000, 2, 3);
-    assert_eq!((one, two, window), (None, None, None));
+    // for a few words takes. The mod was stopped within ten ticks.
+    lives("review-chat", 4, 1);
+    // As a desktop host does, which polls in every frame.
+    lives("review-chat-frames", 2, 3);
 }
 
 /// `/clone` pays for cells and not for what they hold.

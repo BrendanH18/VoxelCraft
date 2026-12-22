@@ -27,6 +27,8 @@ pub struct Who {
 #[derive(Debug, Default)]
 pub(super) struct Names {
     players: Vec<Who>,
+    /// The players from another computer.
+    guests: Vec<PlayerId>,
     mobs: FxHashMap<(Dimension, u32), (Uuid, u64)>,
 }
 
@@ -50,6 +52,10 @@ impl Names {
         self.players.iter().find(|w| w.id == id)
     }
 
+    pub fn is_guest(&self, id: PlayerId) -> bool {
+        self.guests.contains(&id)
+    }
+
     /// Notes the mobs of a level, and forgets the ones long gone.
     pub fn set_mobs(&mut self, level: Dimension, tick: u64, mobs: impl Iterator<Item = (u32, Uuid)>) {
         for (uid, uuid) in mobs {
@@ -71,7 +77,7 @@ impl Names {
 }
 
 impl super::Mods {
-    fn names(&self) -> Option<std::sync::MutexGuard<'_, Names>> {
+    pub(super) fn names(&self) -> Option<std::sync::MutexGuard<'_, Names>> {
         self.0.as_ref().map(|s| s.names.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
     }
 
@@ -79,6 +85,14 @@ impl super::Mods {
     pub fn set_players<'a>(&self, now: impl Iterator<Item = (PlayerId, &'a str, Dimension)>) {
         if let Some(mut names) = self.names() {
             names.set_players(now);
+        }
+    }
+
+    /// Tells it which of them play over the network ([`super::guests`]).
+    pub fn set_guests(&self, now: impl Iterator<Item = PlayerId>) {
+        if let Some(mut names) = self.names() {
+            names.guests.clear();
+            names.guests.extend(now);
         }
     }
 

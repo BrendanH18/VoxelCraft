@@ -106,6 +106,15 @@ pub const TICK_REFILL: u64 = 10_000_000;
 /// which ones slow the game, averaged over [`SLOW_TICKS`].
 pub const SLOW_MILLIS: f64 = 25.0;
 pub const SLOW_TICKS: u32 = 200;
+/// What one guest may have a mod use at once ([`super::guests`]). More of
+/// what they do is refused, or told to the mod later.
+pub const GUEST_FUEL: u64 = 20_000_000;
+/// What the guests get back of that each tick, together: the other half of
+/// what a mod gets is for everything else.
+pub const GUESTS_REFILL: u64 = TICK_REFILL / 2;
+/// A mod only runs for guests with this much left, so that however many
+/// there are, it has enough for any event of the game's own.
+pub const GUEST_FUEL_LEFT: u64 = EVENT_FUEL + TICK_REFILL;
 /// The most bytes in one request, reply, event or answer.
 pub const MESSAGE_BYTES: usize = 1 << 20;
 
@@ -130,6 +139,10 @@ pub const LOG_FUEL: u64 = 2_000;
 pub const QUEUE: usize = 4_096;
 /// The bytes those events may hold together.
 pub const QUEUE_BYTES: usize = 32 << 20;
+/// How many eighths of both one guest's events may take, and all guests'
+/// together: less than half, which is where messages stop.
+pub const GUEST_QUEUE_EIGHTHS: usize = 1;
+pub const GUESTS_QUEUE_EIGHTHS: usize = 3;
 /// The blocks one mod may watch with `block.changed`.
 pub const WATCHED_BLOCKS: usize = 1_024;
 /// A mod's stored JSON: keys and values together.

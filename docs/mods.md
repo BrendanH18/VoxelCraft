@@ -296,6 +296,29 @@ first cancel wins and the rest aren't asked. A mod never runs inside
 another, so what a mod's own operation does isn't asked about; its after
 event still comes.
 
+**Guests who do too much.** A changed game can send thousands of chat lines,
+clicks or hits a second, and each may run a mod's code. So that nobody can
+stop a mod that way, what a mod uses for the events a guest causes is counted
+for that guest. The mod isn't run for a guest whose count has reached
+20,000,000 fuel, nor for any guest while it has less than 60,000,000 left:
+
+- What the mod listens to with a **before event** is refused, as if the mod had
+  cancelled it. It is never let through without asking. For a chat line or a
+  command the guest is told why, once a second at most.
+- An **after event** waits. The mod hears it in a later tick, with the `tick` it
+  happened in. One guest's events stay in order, but those of others, the
+  guest's own `player.leave` and the ticks may come first. What still waits
+  when the world closes is lost.
+- A **message** from the mod's other half is dropped.
+
+The guests get 5,000,000 of it back each tick, shared by those who have used
+any. So a handler that takes 100,000 can run 200 times at once for one guest,
+and then 50 times a tick for all of them: keep handlers cheap, before events'
+above all. Of the queue, one guest's events may take an eighth and all guests'
+three eighths. The host, split-screen players and the console are nobody's
+guests and are never held up, and nor is what no player is behind. On a
+dedicated server every player is a guest.
+
 | Event | Before | Fields besides `event`, `tick` |
 |---|---|---|
 | `server.start`, `server.stop`, `world.save` | | |
@@ -1314,7 +1337,8 @@ command and says so; the mod goes on.
   that line until the functions are parsed again.
 - **A mod that is busy.** A mod with less fuel than one event may use isn't
   called: the command fails with `The mod Gems is too busy; try again soon`. So
-  players can't get a mod stopped by running its commands.
+  players can't get a mod stopped by running its commands. A guest who has
+  [done too much](#events) reads the same.
 - **No mod runs inside another.** A mod's command run by any mod's
   `command.run` or its functions, its own included, fails with
   `A mod's command can't run while a mod is running`. Put what both need in a
@@ -2277,11 +2301,11 @@ stranger typed. These bounds hold for each mod and player, in both directions:
 | Waiting for a slow connection | 1 MiB, with the world's own packets |
 
 The receiving side counts again, with room for twice as many at once. A mod
-with less than half its fuel left gets no messages until it has more, so
-players can't use up its time. What is over a bound is dropped, with one
-warning in the log, and `net.send` doesn't count it. A message can also be
-lost when a player leaves, so don't rely on one for anything that must be
-saved.
+with less than half its fuel left gets no messages until it has more, and none
+from a guest who has [done too much](#events), so players can't use up its
+time. What is over a bound is dropped, with one warning in the log, and
+`net.send` doesn't count it. A message can also be lost when a player leaves,
+so don't rely on one for anything that must be saved.
 
 ## The Mods screen
 

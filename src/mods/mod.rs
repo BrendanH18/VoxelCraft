@@ -22,6 +22,7 @@ mod commands;
 pub mod content;
 pub mod data;
 pub mod events;
+pub mod guests;
 pub mod hurt;
 pub mod launch;
 pub mod limits;
@@ -55,6 +56,7 @@ pub use ops::{Access, Change, Ctx, View};
 pub use runtime::Me;
 pub use storage::Save;
 
+use crate::entity::PlayerId;
 use crate::world::block::Block;
 use crate::world::terrain::Dimension;
 use events::{Queue, Queued, Wanted};
@@ -129,6 +131,11 @@ struct Shared {
     timer: AtomicU64,
     /// What a mod did is being applied, so nothing is asked about it.
     applying: AtomicBool,
+    /// The number of the guest whose doing all this is, plus one, or 0
+    /// ([`guests`]).
+    acting: AtomicU64,
+    /// Something was refused only because a guest does too much.
+    too_much: AtomicBool,
     names: Mutex<names::Names>,
     queue: Mutex<Queue>,
     running: Mutex<Running>,
@@ -150,11 +157,37 @@ struct Slot {
     state: State,
     /// Fuel left ([`limits::TICK_REFILL`]).
     fuel: u64,
+    /// What of the rest went on guests.
+    debts: guests::Debts,
     /// The time its code and operations took, for the log only: nothing a
     /// mod can see depends on it.
     spent: Duration,
     /// The log was told that messages to it are dropped.
     starved: bool,
+    /// The log was told that guests do too much for it.
+    crowded: bool,
+}
+
+impl Slot {
+    fn new(state: State, fuel: u64) -> Slot {
+        let spent = Duration::ZERO;
+        Slot { state, fuel, debts: Default::default(), spent, starved: false, crowded: false }
+    }
+
+    /// Whether the mod runs for something `guest` did now. It keeps enough
+    /// for what happens without guests, or they could have it stopped.
+    fn serves(&mut self, guest: Option<PlayerId>) -> bool {
+        let Some(guest) = guest else { return true };
+        let serves = self.fuel >= limits::GUEST_FUEL_LEFT && self.debts.allow(guest);
+        if !serves && !std::mem::replace(&mut self.crowded, true) {
+            let id = self.me().id();
+            log::warn!(
+                target: "voxelcraft::mods",
+                "guests do more at once than mod {id} has fuel for; some of it is refused or told to it later"
+            );
+        }
+        serves
+    }
 }
 
 enum State {
@@ -188,7 +221,7 @@ impl Slot {
             State::On(instance) => {
                 let mut me = instance.into_me();
                 me.quiet();
-                Slot { state: State::Off(Box::new(me)), fuel: 0, spent: Duration::ZERO, starved: false }
+                Slot::new(State::Off(Box::new(me)), 0)
             }
             State::Off(_) => self,
         }
@@ -205,6 +238,25 @@ impl Running {
         slot.spent += start.elapsed();
         if let Err(reason) = &done {
             self.stop(at, reason);
+        }
+        done
+    }
+
+    /// [`Running::event`] for something `guest` did, who pays for it.
+    fn event_of(
+        &mut self,
+        guest: Option<PlayerId>,
+        at: usize,
+        text: &str,
+        game: Option<Access>,
+        env: &Env,
+    ) -> Result<Option<Value>, String> {
+        let had = self.slots.get(at).map_or(0, |s| s.fuel);
+        let done = self.event(at, text, game, env);
+        if let Some(guest) = guest
+            && let Some(slot) = self.slots.get_mut(at).filter(|s| s.is_on())
+        {
+            slot.debts.add(guest, had.saturating_sub(slot.fuel));
         }
         done
     }
@@ -285,7 +337,8 @@ impl Shared {
 
     fn push(&self, event: Event, to: Option<&str>, blocks: Option<[Block; 2]>, fields: Value) {
         let text = events::text(event, false, self.tick(), fields);
-        self.queue().push(Queued { event, to: to.map(str::to_owned), text, blocks });
+        let (to, guest) = (to.map(str::to_owned), self.guest());
+        self.queue().push(Queued { event, to, text, blocks, guest, waiting: u64::MAX });
     }
 }
 
@@ -316,6 +369,8 @@ impl Mods {
             tick: AtomicU64::new(0),
             timer: AtomicU64::new(u64::MAX),
             applying: AtomicBool::new(false),
+            acting: AtomicU64::new(0),
+            too_much: AtomicBool::new(false),
             names: Mutex::default(),
             queue: Mutex::default(),
             running: Mutex::default(),
@@ -348,7 +403,7 @@ impl Mods {
                     (State::Off(Box::new(me)), Some(reason))
                 }
             };
-            running.slots.push(Slot { state, fuel: limits::TICK_FUEL, spent: Duration::ZERO, starved: false });
+            running.slots.push(Slot::new(state, limits::TICK_FUEL));
             if let Some(reason) = failed {
                 running.note(running.slots.len() - 1, &reason);
             }
@@ -413,7 +468,10 @@ impl Mods {
     /// whether there was room. It never takes the room of the game's own
     /// events.
     pub fn post_message(&self, id: &str, fields: impl FnOnce() -> Value) -> bool {
-        let room = self.0.as_ref().is_some_and(|s| !s.queue().half_full());
+        let room = self.0.as_ref().is_some_and(|s| {
+            let queue = s.queue();
+            !queue.half_full() && queue.room_for(s.guest(), 0)
+        });
         if room {
             self.post_to(Event::Message, id, fields);
         }
@@ -461,7 +519,9 @@ impl Mods {
 
     /// Asks the mods about something that is about to happen. True means
     /// one of them cancelled it; the rest aren't asked. The mods don't get
-    /// the game. What a mod's own operation does isn't asked about.
+    /// the game. What a mod's own operation does isn't asked about. What a
+    /// guest does who does too much is cancelled without asking
+    /// ([`guests`]).
     #[inline]
     #[must_use = "a cancelled event must not happen"]
     pub fn ask(&self, event: Event, fields: impl FnOnce() -> Value) -> bool {
@@ -480,13 +540,20 @@ impl Mods {
             return false;
         }
         let Some(mut running) = s.running() else { return false };
+        let guest = s.guest();
+        let hears = |slot: &Slot| slot.is_on() && slot.me().subscriptions.before.has(event);
+        let served = running.slots.iter_mut().filter(|slot| hears(slot)).all(|slot| slot.serves(guest));
+        s.too_much.store(!served, Ordering::Relaxed);
+        if !served {
+            return true;
+        }
         let text = events::text(event, true, s.tick(), fields);
         let mut cancelled = false;
         for at in 0..running.slots.len() {
-            if !running.slots[at].me().subscriptions.before.has(event) {
+            if !hears(&running.slots[at]) {
                 continue;
             }
-            if let Ok(Some(answer)) = running.event(at, &text, None, &s.env())
+            if let Ok(Some(answer)) = running.event_of(guest, at, &text, None, &s.env())
                 && answer["cancel"] == Value::Bool(true)
             {
                 cancelled = true;
@@ -517,6 +584,7 @@ impl Mods {
         let Some(mut running) = s.running() else { return };
         for slot in &mut running.slots {
             slot.fuel = (slot.fuel + limits::TICK_REFILL).min(limits::TICK_FUEL);
+            slot.debts.repay();
             slot.me_mut().begin_tick();
         }
         running.report_time();
@@ -529,6 +597,7 @@ impl Mods {
         let Some(mut running) = self.0.as_ref().and_then(|s| s.running()) else { return };
         for slot in &mut running.slots {
             slot.fuel = limits::TICK_FUEL;
+            slot.debts.repay();
             slot.me_mut().begin_tick();
         }
     }
@@ -540,14 +609,22 @@ impl Mods {
     }
 
     /// Delivers what is queued now, in order, then the timers that are due.
-    /// What this causes waits for the next time, so it always ends.
+    /// What this causes waits for the next time, so it always ends, and so
+    /// does what a guest did who does too much ([`guests`]).
     pub fn deliver(&self, mut game: Option<Access>) {
         let Some(s) = &self.0 else { return };
         let Some(mut running) = s.running() else { return };
         let batch = s.queue().take();
         let env = s.env();
-        for queued in &batch {
+        let mut late = Vec::new();
+        for mut queued in batch {
+            let waiting = std::mem::take(&mut queued.waiting);
             for at in 0..running.slots.len() {
+                // There are at most 64.
+                let bit = 1 << (at % limits::MODS);
+                if waiting & bit == 0 || !running.slots[at].is_on() {
+                    continue;
+                }
                 let me = running.slots[at].me();
                 let hears = match (&queued.to, &queued.blocks) {
                     (Some(id), _) => me.id() == id,
@@ -556,19 +633,31 @@ impl Mods {
                             && blocks.is_none_or(|b| b.iter().any(|b| me.subscriptions.watches(*b)))
                     }
                 };
+                if !hears {
+                    continue;
+                }
+                let slot = &mut running.slots[at];
+                let served = slot.serves(queued.guest);
                 // Others send messages, so they can't use up a mod's fuel.
-                if hears && queued.event == Event::Message && running.slots[at].fuel < limits::NET_FUEL_LEFT {
-                    if !std::mem::replace(&mut running.slots[at].starved, true) {
-                        let id = running.slots[at].me().id();
+                if queued.event == Event::Message && (!served || slot.fuel < limits::NET_FUEL_LEFT) {
+                    if !std::mem::replace(&mut slot.starved, true) {
+                        let id = slot.me().id();
                         log::warn!(target: "voxelcraft::mods", "mod {id} is low on fuel; messages to it are dropped");
                     }
                     continue;
                 }
-                if hears {
-                    let _ = running.event(at, &queued.text, game.as_mut().map(Access::lend), &env);
+                if !served {
+                    queued.waiting |= bit;
+                    continue;
                 }
+                let game = game.as_mut().map(Access::lend);
+                let _ = running.event_of(queued.guest, at, &queued.text, game, &env);
+            }
+            if queued.waiting != 0 {
+                late.push(queued);
             }
         }
+        s.queue().put_back(late);
         for at in 0..running.slots.len() {
             // Bounded: a timer never comes due again in the tick it fired.
             while let Some((id, data)) = running.slots[at].me_mut().timers.take_due(env.tick) {

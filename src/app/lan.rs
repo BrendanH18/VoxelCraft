@@ -160,6 +160,8 @@ pub(super) struct Peer {
     gate: voxelcraft::lan::mods::Gate,
     mods: Arc<std::collections::BTreeSet<String>>,
     inbox: voxelcraft::mods::ops::net::Inbox,
+    /// v1.13: when it was last told that it does too much for the mods.
+    slowed: Option<Instant>,
 }
 impl Peer {
     pub(super) fn profile_name(&self) -> Option<&str> {
@@ -290,6 +292,7 @@ impl Peer {
             gate: Default::default(),
             mods: Default::default(),
             inbox: Default::default(),
+            slowed: None,
             connection,
             profile: None,
             connected: Instant::now(),
@@ -1473,6 +1476,8 @@ impl Game {
                     }
                     continue;
                 }
+                // v1.13: what comes of it is the guest's doing.
+                let _by = self.mods_act_for(peer);
                 // v1.10 Track 1: in the level the guest plays in.
                 let flow = match peer.profile.as_deref().and_then(|n| self.place_of(n)) {
                     Some(super::guest_travel::Place::Level(i)) => self.with_level(i, |g| {
@@ -1581,6 +1586,7 @@ impl Game {
                 let clean: String = message.chars().filter(|c| !c.is_control()).take(256).collect();
                 // v1.13 Track 5: a line a mod refuses reaches nobody.
                 if self.mods_refuse_chat(peer.profile.as_deref().unwrap(), &clean) {
+                    self.tell_too_much(peer);
                     return PeerFlow::Keep;
                 }
                 let line = format!("<{}> {clean}", peer.profile.as_deref().unwrap());
@@ -1981,6 +1987,7 @@ impl Game {
                 let name = peer.profile.clone().unwrap_or_default();
                 // v1.13 Track 7: unless a mod refuses it.
                 if !self.command_typed(Some(&name), command) {
+                    self.tell_too_much(peer);
                     return Ok(());
                 }
                 let level = self.player_level(&name);
@@ -2289,6 +2296,7 @@ impl Game {
             let Some(name) = peer.profile.clone() else {
                 continue;
             };
+            let _by = self.mods_act_for(peer);
             // v1.2 Track 5 (PLY-03c): a respawn waiting for its bed's ground.
             if self.agents.players.get(&name).is_some_and(|b| b.active && b.screen_respawn) {
                 self.peer_respawn(peer, &name);

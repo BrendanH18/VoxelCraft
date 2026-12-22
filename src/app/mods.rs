@@ -313,6 +313,8 @@ impl Game {
         let away = self.levels.iter().flat_map(|l| l.players.iter().map(|(n, b)| (b.id, n.as_str(), l.dimension)));
         let between = self.player_trips.iter().map(|t| (t.bot.id, t.name.as_str(), t.to));
         self.mods.server.set_players(host.into_iter().chain(here).chain(away).chain(between));
+        let guests = self.online_bots().filter(|(_, b)| b.lan_guest);
+        self.mods.server.set_guests(guests.map(|(_, b)| b.id));
     }
 
     /// Tells the mods of an attack by `attacker` on another player, unless
@@ -366,6 +368,7 @@ impl Game {
             "blocks": cells.iter().take(BLAST_BLOCKS).map(|&c| pos_json(c)).collect::<Vec<_>>(),
             "block_count": cells.len(),
         });
+        let _by = mods.acting_owner(voxelcraft::simulation::death_message::attacker(cause));
         if mods.ask(Event::Explosion, || fields.clone()) {
             return true;
         }
@@ -451,6 +454,7 @@ impl Game {
         for e in events {
             let Some(name) = self.person_name(e.player) else { continue };
             let player = player_uuid(&name);
+            let _by = self.mods.server.acting_player(e.player);
             match e.what {
                 What::Clicked { slot, button, click } if self.mods.hears(e.player, 1) => {
                     self.mods.server.post_to(Event::MenuClicked, &e.owner, || {
@@ -471,6 +475,7 @@ impl Game {
         for a in answers {
             let Some((owner, number)) = a.dialog else { continue };
             let Some(name) = self.person_name(a.player) else { continue };
+            let _by = self.mods.server.acting_player(a.player);
             let bytes = a.payload.as_ref().map_or(0, voxelcraft::mods::ops::people::weight);
             let cost = 1 + (bytes / limits::INPUT_BYTES) as u32;
             if bytes > limits::PAYLOAD_BYTES || !self.mods.hears(a.player, cost) {
@@ -864,7 +869,7 @@ impl Game {
 }
 
 /// A line of the chat in red.
-fn red(line: &str) -> Text {
+pub(super) fn red(line: &str) -> Text {
     Text::styled(line, Style::color(RED))
 }
 
