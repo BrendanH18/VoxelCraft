@@ -554,8 +554,8 @@ done.
 | level | `"minecraft:overworld"`, `"minecraft:the_nether"` or `"minecraft:the_end"`. A level that isn't loaded is an error, except in `world.is_loaded` |
 | block position | `[x, y, z]`, three whole numbers |
 | place | `[x, y, z]`, three numbers, inside the world and, unless said, in a loaded chunk; it may be above or below the blocks |
-| block | `{"id": ..., "properties": {...}}`, `"id"` or `"id[key=value]"`. Properties left out have the block's defaults |
-| block test | A block, whose properties count only where they are given, or a tag: `"#minecraft:logs"`, `"#minecraft:logs[axis=y]"`. The tags are the 37 the game's `/fill` and `/clone` know, among them `logs`, `leaves`, `dirt`, `sand`, `coral_blocks` and `stone_ore_replaceables`; another is an error |
+| block | `{"id": ..., "properties": {...}}`, `"id"` or `"id[key=value]"`. Properties left out have the block's defaults. They are Java's: `minecraft:repeater[facing=east,delay=3]`. [Some the game doesn't keep](#the-properties-of-the-games-blocks) |
+| block test | A block, whose properties count only where they are given, or a tag: `"#minecraft:logs"`, `"#minecraft:logs[axis=y]"`. The tags are the 37 the game's `/fill` and `/clone` know, among them `logs`, `leaves`, `dirt`, `sand`, `coral_blocks` and `stone_ore_replaceables`; another is an error. [What a test says of a property the game doesn't keep](#the-properties-of-the-games-blocks) |
 | item | `{"id": ..., "count": 1, "components": {...}}` or `"id"` |
 | entity | The UUID of a player in the game or of a loaded entity, in any level. In any case of letters; replies are in lower case |
 | velocity | `[x, y, z]` in blocks a tick, each from -10 to 10 |
@@ -569,6 +569,32 @@ error before anything is done.
 they play from: the host, a controller's seat or a guest, in any level.
 `entity.remove` and `entity.merge_data` refuse them. A player on the way
 between two levels isn't found until they arrive.
+
+#### The properties of the game's blocks
+
+They have Java's names and values, and mean what they do in Java: a piston
+faces the way it pushes, a repeater the side its signal comes in at. Two
+states of a block have different properties. This holds in every operation,
+event and command, in `/setblock` and in data packs.
+
+The game doesn't keep every property Java has. Some it works out from the
+blocks beside, such as the sides a fence joins, and some it doesn't have at
+all, such as whether a barrel is open.
+
+| | A property the game doesn't keep |
+|---|---|
+| in a reply or an event | isn't there |
+| in a block to set | any value Java has is taken and changes nothing: `oak_fence[north=true]` is the oak fence, and joins what is beside it |
+| in a block test, worked out from beside | is asked of the block where it is: `oak_fence[north=true]` finds the fences joined to the north |
+| in a block test, any other | matches no block, whatever the value |
+
+Worked out from beside are the sides of fences, glass panes, bars, walls,
+redstone dust, tripwire and chorus plants, `in_wall` of a fence gate, and
+`facing`, `open` and `hinge` of a door's upper half.
+
+A property the block doesn't have in Java is an error, and so is a value it
+never has. So is one that the game has no state for, of a property it does
+keep: `water[level=12]`.
 
 #### NBT as JSON or SNBT
 
@@ -1153,7 +1179,7 @@ millisecond on a fast server.
 | `world.height` | 8,000 |
 | `world.set_block` | 8,000, and 15,000 more with `"destroy"`. Then 200 for each cell its light is worked out at: about 800,000 for a lamp in the open, up to 3,000,000 for a hole in a wide roof and next to nothing for a stone on the ground. `block_set` pays for its light in the same way |
 | `world.fill` | For each block of the box, changed or not: 5,000, with `"strict"` 1,500, with `"destroy"` 15,000, and 500 more with a filter |
-| `world.find_blocks` | 25 for each block of the box, and 250 for each different block state in it times each block test |
+| `world.find_blocks` | 25 for each block of the box, and 250 for each different block state in it times each block test. Where a test asks for a property that comes from the blocks beside, 1,000 more for each block it could be, times each block test |
 | `world.raycast` | 5,000 and 100 for each block of `distance`. With `entities`, 100 for each entity of the level and a look-up for each in `ignore` |
 | `world.explode` | 100,000 and 100 for each entity of the level. Then 250,000 times the power squared if it breaks blocks, and 60 for each block of the lines from it to every entity within twice its power: (2 × width + 2)² × (2 × height + 2) lines to each |
 | `world.drop_item` | 5,000 and the item's data |

@@ -4324,9 +4324,11 @@ without WebAssembly beyond content files.
 Known gaps of v1.13, for a later version. Each is in the record of its
 track:
 
-- **Older than v1.13.** `/setblock` and `/fill` refuse `facing` on the
-  game's own pistons, dispensers and observers, and the game's own facing
-  blocks may be drawn turned to the north while a piston moves them.
+- **Older than v1.13.** The game doesn't keep every property Java's blocks
+  have, such as a barrel's `open` or the side a torch hangs on; commands take
+  them without effect ([record](verification/2026-12-22-v1.13-track-14-block-properties.md)).
+  The game's own facing blocks may be drawn turned to the north while a piston
+  moves them.
   `/locate` takes 1.5 to 7 seconds for ancient cities, trail ruins and
   trial chambers. A loaded crossbow is named `minecraft:charged_crossbow`,
   which isn't one of Java's ids.
