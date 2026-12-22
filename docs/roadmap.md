@@ -4287,7 +4287,9 @@ Second wave, on tracks 0 and 1:
    and item textures and models; its names in recipes, loot tables, tags,
    commands and creative tabs.
 9. **Mods screen and worlds**: the list with details, errors and switches;
-   the prompt for a world whose mods are missing; Safe Mode.
+   the prompt for a world whose mods are missing; Safe Mode. Implemented,
+   unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.13-track-9-mods-screen-and-worlds.md)).
 10. **Client mods**: HUD, keys and the client half's own operations.
     Implemented, unverified (2026-12-22,
     [record](verification/2026-12-22-v1.13-track-10-client-mods.md)).

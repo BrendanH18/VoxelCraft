@@ -1,7 +1,7 @@
 //! v1.13 Track 10: client code through a real game: its HUD in each view,
 //! its keys, and what is left when it stops.
 
-use super::support::echo;
+use super::support::hud_echo;
 use super::*;
 use crate::app::keys::{Action, Input};
 use crate::app::options::{KeyBinds, OptionsHost};
@@ -23,7 +23,7 @@ impl Folder {
 
     /// The desktop game with one mod that runs these requests at its start.
     fn echoing(&self, requests: &[Value]) -> Game {
-        self.client("echo", &echo(requests));
+        self.client("echo", &hud_echo(requests));
         let mut game = self.desktop(self.installed(), false);
         assert!(game.mods.client.is_running("echo"));
         game.tick_client_mods();
@@ -300,7 +300,7 @@ fn each_seat_has_its_own_hud_and_keys() {
     f.client("puppet", &puppet());
     f.client(
         "echo",
-        &echo(&[
+        &hud_echo(&[
             hud("all", json!({}), rect("#FF0000")),
             key("open", json!({"default": "key.keyboard.k", "pad": "up"})),
         ]),
@@ -431,9 +431,12 @@ fn a_mods_keys_are_in_key_binds_saved_and_kept_while_it_is_away() {
     let f = Folder::new("key-binds");
     f.client(
         "map",
-        &echo(&[key("zoom", json!({"default": "key.keyboard.w"})), key("open", json!({"default": "key.keyboard.k"}))]),
+        &hud_echo(&[
+            key("zoom", json!({"default": "key.keyboard.w"})),
+            key("open", json!({"default": "key.keyboard.k"})),
+        ]),
     );
-    f.client("zz", &echo(&[key("open", json!({"default": "key.keyboard.k"}))]));
+    f.client("zz", &hud_echo(&[key("open", json!({"default": "key.keyboard.k"}))]));
     let mut game = f.desktop(f.installed(), true);
     let list = game.mod_keys();
     assert_eq!(list.iter().map(|k| k.name.as_str()).collect::<Vec<_>>(), ["map:zoom", "map:open", "zz:open"]);
@@ -499,7 +502,7 @@ fn a_mods_keys_are_in_key_binds_saved_and_kept_while_it_is_away() {
 #[test]
 fn a_saved_key_is_the_one_that_works() {
     let f = Folder::new("rebound");
-    f.client("echo", &echo(&[key("open", json!({"default": "key.keyboard.k"}))]));
+    f.client("echo", &hud_echo(&[key("open", json!({"default": "key.keyboard.k"}))]));
     let mut game = f.desktop(f.installed(), false);
     game.settings = settings::Settings::parse("key_echo:open=key.keyboard.j\nrender_distance=2\n");
     down(&mut game, KeyCode::KeyK);
@@ -534,7 +537,7 @@ fn a_player_is_told_of_their_own_game() {
 fn a_guests_own_client_code_runs_on_the_guest() {
     let f = Folder::new("guest-hud");
     f.client("puppet", &puppet());
-    f.client("echo", &echo(&[hud("a", json!({}), json!([{"type": "text", "text": "hi"}]))]));
+    f.client("echo", &hud_echo(&[hud("a", json!({}), json!([{"type": "text", "text": "hi"}]))]));
     let args = crate::parse_args_from(
         ["--join", "127.0.0.1:1", "--profile", "Alex", "--screenshot", "unused.png"].map(String::from),
     )

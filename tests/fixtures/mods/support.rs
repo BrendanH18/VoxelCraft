@@ -31,12 +31,12 @@ pub fn recorder(subscribe: Value, answer: &str) -> Vec<u8> {
 }
 
 /// Client code that runs these requests in `vc_init`, then shows every
-/// event it hears in its HUD (`echo.wat`).
+/// event it hears in its HUD (`hud_echo.wat`).
 #[allow(dead_code)]
-pub fn echo(requests: &[Value]) -> Vec<u8> {
+pub fn hud_echo(requests: &[Value]) -> Vec<u8> {
     let quoted = |v: &Value| v.to_string().replace('\\', "\\\\").replace('"', "\\\"") + "\\00";
     let requests: String = requests.iter().map(quoted).collect();
-    wat::parse_str(include_str!("echo.wat").replace("\"REQUESTS\"", &format!("\"{requests}\""))).unwrap()
+    wat::parse_str(include_str!("hud_echo.wat").replace("\"REQUESTS\"", &format!("\"{requests}\""))).unwrap()
 }
 
 /// A module with every import, one page of memory and these bodies.

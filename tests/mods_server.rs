@@ -78,6 +78,23 @@ impl Server {
         panic!("\"{line}\" never gave \"{text}\"; the server printed:\n{}", self.seen.join("\n"));
     }
 
+    /// Starts it on a world it refuses, and returns what it printed.
+    fn refused(dir: &Path, extra: &[&str]) -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_voxelcraft"))
+            .arg("--server")
+            .arg(dir)
+            .args(["--port", "0"])
+            .args(extra)
+            .env("RUST_LOG", "info")
+            .stdin(Stdio::null())
+            .output()
+            .expect("the server runs");
+        let printed = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{printed}");
+        assert!(!printed.contains("Done ("), "{printed}");
+        printed
+    }
+
     /// Stops it and returns everything it printed.
     fn stop(mut self) -> String {
         self.console("stop");
@@ -123,15 +140,28 @@ fn a_server_plays_a_mods_block_and_mob_and_keeps_them_without_it() {
     server.until("summon gems:ember_wolf 0.5 202 0.5", "Ember Wolf");
     server.stop();
 
+    // v1.13 Track 9: without the mod it says which, and what to do, and
+    // leaves the world alone.
+    let level = fs::read(dir.join("world/level.txt")).unwrap();
+    let printed = Server::refused(&dir, &["--no-mods"]);
+    assert!(printed.contains("mod gems: Gems 1.0.0 isn't installed"), "{printed}");
+    assert!(printed.contains("start with --allow-missing-mods to open the world without them"), "{printed}");
+    assert_eq!(fs::read(dir.join("world/level.txt")).unwrap(), level);
+
     // Without the mod the block and the mob are still there, and a save
     // writes both again.
-    let mut server = Server::start(&dir, &["--no-mods"]);
+    let mut server = Server::start(&dir, &["--no-mods", "--allow-missing-mods"]);
     server.until("execute unless block 0 201 0 air run say still-there", "still-there");
     server.until("fill 0 200 0 0 202 0 dirt replace air", "Successfully filled 1 block");
     server.until("setblock 1 200 0 stone", "Changed the block");
     server.until("execute if entity @e[type=wolf] run say a-wolf", "a-wolf");
     let printed = server.stop();
-    assert!(!printed.contains("mod gems"), "{printed}");
+    assert!(!printed.contains("mod gems 1.0.0 (Gems) loaded"), "{printed}");
+
+    // The world remembers it for as long as it is away.
+    let level = fs::read_to_string(dir.join("world/level.txt")).unwrap();
+    assert!(level.contains(r#"{"id":"gems","missing":true,"name":"Gems","version":"1.0.0"}"#), "{level}");
+    Server::refused(&dir, &["--no-mods"]);
 
     let mut server = Server::start(&dir, &[]);
     server.until("execute if block 0 201 0 gems:ruby_ore run say ruby-again", "ruby-again");

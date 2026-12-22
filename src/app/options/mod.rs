@@ -28,6 +28,7 @@ pub(super) use world::WorldOptions;
 
 use super::gui::{self, Host, Look, OptionList, Rect, Screen, Size, Stack, Step, Widget};
 use super::mods::keys::ModKey;
+use super::mods::screen::{ModDetails, ModList};
 use super::settings::{FOV, Settings};
 use crate::render::ui::Ui;
 use crate::simulation::difficulty::Difficulty;
@@ -140,6 +141,15 @@ pub(super) trait OptionsHost: Host {
     fn upload_ui_image(&mut self, _rect: crate::render::ui::ImageRect, _rgba: &[u8]) {}
     /// Shows a folder in the system's file browser (Open Pack Folder).
     fn open_folder(&mut self, _path: &std::path::Path) {}
+    /// v1.13 Track 9: opens a web page the player agreed to.
+    fn open_link(&mut self, url: &str) {
+        crate::update::install::open_url(url);
+    }
+    /// v1.13 Track 9: the mods of this launch, for the Mods screen and the
+    /// worlds that were made with others.
+    fn installed_mods(&self) -> std::sync::Arc<voxelcraft::mods::Installed> {
+        Default::default()
+    }
     /// v1.7 Track 4: Java's `SystemToast` (a pack copy failure), where the
     /// host shows toasts; logged otherwise.
     fn system_toast(&mut self, title: &str, message: &str) {
@@ -234,6 +244,12 @@ pub(super) fn open_screens<H: OptionsHost>(stack: &mut Stack<H>, name: &str) {
         "language" => stack.open(language::Language::default()),
         // v1.6 Track 4 (DEF-05).
         "resourcepacks" => stack.open(resource_packs::ResourcePacks::default()),
+        // v1.13 Track 9.
+        "mods" => stack.open(ModList::default()),
+        "mod" => {
+            stack.open(ModList::default());
+            stack.open(ModDetails::default());
+        }
         _ => {}
     }
 }
@@ -297,6 +313,7 @@ pub(super) enum Id {
     Accessibility,
     Credits,
     CheckUpdates,
+    Mods,
     Done,
 }
 
@@ -337,6 +354,8 @@ impl<H: OptionsHost> Screen<H> for Options {
             Widget::button(Id::Credits, z, "Credits & Attribution..."),
             Widget::button(Id::CheckUpdates, z, format!("Check for Updates: {}", gui::on_off(s.check_updates)))
                 .tooltip("Look for a newer VoxelCraft release when the game starts."),
+            // v1.13 Track 9: VoxelCraft's own, so after Java's.
+            Widget::button(Id::Mods, z, "Mods..."),
         ]);
         list.done(Widget::button(Id::Done, z, "Done"), size)
     }
@@ -353,6 +372,7 @@ impl<H: OptionsHost> Screen<H> for Options {
             Id::ResourcePacks => return Step::push(resource_packs::ResourcePacks::default()),
             Id::Accessibility => return Step::push(Accessibility),
             Id::Credits => return Step::push(credits::CreditsAndAttribution),
+            Id::Mods => return Step::push(ModList::default()),
             // Takes effect at the next launch's title screen.
             Id::CheckUpdates => change(host, |s| s.check_updates = !s.check_updates),
             Id::Done => return close(host),

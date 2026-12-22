@@ -40,7 +40,7 @@ mod home;
 mod mods_differ;
 mod multiplayer;
 mod optimize;
-mod prompts;
+pub(in crate::app) mod prompts;
 mod recover;
 pub(in crate::app) mod rules;
 mod select;
@@ -48,8 +48,19 @@ mod update;
 pub(in crate::app) mod worlds;
 
 /// `--open-menu` names that start on the title screens.
-pub(super) const TITLE_MENUS: [&str; 10] =
-    ["title", "select", "create", "edit", "recreate", "backup", "pack-error", "multiplayer", "direct", "mods-differ"];
+pub(super) const TITLE_MENUS: [&str; 11] = [
+    "title",
+    "select",
+    "create",
+    "edit",
+    "recreate",
+    "backup",
+    "missing-mods",
+    "pack-error",
+    "multiplayer",
+    "direct",
+    "mods-differ",
+];
 
 /// v1.6 Track 4 (DEF-05): `SplashManager.getSplash` as the title screen
 /// opens. Scripted runs (captures) take the first line and no date's.
@@ -69,9 +80,11 @@ fn pick_splash(scripted: bool) -> Option<String> {
     })
 }
 
-/// Whether the world in `dir` was last saved by a newer VoxelCraft.
-pub(super) fn saved_by_newer(saves_dir: &Path, dir: &str) -> bool {
-    worlds::summary(saves_dir, dir).is_some_and(|w| w.newer().is_some())
+/// Whether the world in `dir` has a question to answer before it opens: it
+/// was last saved by a newer VoxelCraft, or with mods that aren't there.
+pub(super) fn asks_first(saves_dir: &Path, dir: &str, mods: &voxelcraft::mods::Installed) -> bool {
+    use voxelcraft::mods::world::{absent, asks};
+    worlds::summary(saves_dir, dir).is_some_and(|w| w.newer().is_some() || asks(&absent(mods, &w.mods)))
 }
 
 /// A world made on the create screen.
@@ -388,6 +401,10 @@ impl OptionsHost for Title {
     fn open_folder(&mut self, path: &std::path::Path) {
         self.open_path(path);
     }
+
+    fn installed_mods(&self) -> std::sync::Arc<voxelcraft::mods::Installed> {
+        self.shell.mods.clone()
+    }
 }
 
 impl TitleHost for Title {
@@ -599,7 +616,8 @@ impl Title {
     }
 
     /// Opens a world from outside the list (`--world`) the way the list
-    /// does: a world saved by a newer version asks first.
+    /// does: a world saved by a newer version, or with mods that aren't
+    /// there, asks first.
     pub fn confirm_open(&mut self, dir: &str) -> Option<Action> {
         let stale = self.select_world();
         let world = worlds::summary(&self.saves_dir, dir)?;
@@ -639,13 +657,18 @@ impl Title {
                 self.menus.open(screen);
                 self.menus.open(multiplayer::DirectConnect::new(&self.address).saved(saved));
             }
-            "edit" | "recreate" | "backup" => {
+            "edit" | "recreate" | "backup" | "missing-mods" => {
                 let picked = pick();
                 self.show_select();
                 let Some(world) = picked else { return };
                 match name {
                     "edit" => self.menus.open(edit::EditWorld::new(&world, Default::default())),
                     "recreate" => self.menus.open(create::CreateWorld::recreate(&world)),
+                    // As the world's own mods have it.
+                    "missing-mods" => {
+                        let away = voxelcraft::mods::world::absent(&self.shell.mods, &world.mods);
+                        self.menus.open(super::mods::missing::MissingMods::new(&world.dir, away));
+                    }
                     // The newer-version prompt as it looks, whatever the world's version.
                     _ => self.menus.open(prompts::BackupConfirm::downgrade(world, crate::update::Version(9, 9, 9))),
                 }
@@ -978,4 +1001,4 @@ impl Title {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::app) mod tests;

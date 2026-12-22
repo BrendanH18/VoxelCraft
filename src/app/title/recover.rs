@@ -16,7 +16,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use super::{Action, TitleHost, prompts, worlds};
+use super::{TitleHost, prompts, select, worlds};
 use crate::app::gui::{BUTTON_H, Confirm, Notice, Screen, Size, Step, Widget, wrap};
 use crate::render::ui::{Color, Ui};
 use crate::world::storage::Storage;
@@ -124,8 +124,11 @@ impl RecoverWorld {
                 );
                 lines.insert(0, "Recovery was successful!".to_string());
                 Step::replace(
-                    Confirm::new("Recovery done", lines, "Continue", move |_| Step::Out(Action::Play(dir, None)))
-                        .no("Back"),
+                    Confirm::new("Recovery done", lines, "Continue", move |host: &mut H| {
+                        // Read again: the restored file has its own mods.
+                        worlds::summary(host.saves_dir(), &dir).map_or(Step::Stay, |w| select::play(host, &w))
+                    })
+                    .no("Back"),
                 )
             }
             Err(e) => {

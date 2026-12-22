@@ -8,7 +8,7 @@ use glam::DVec3;
 use super::*;
 use crate::mods::ops::hud::{Align, Anchor, Bar, Element, Frame, Hud, Image, Item, List, TextBox, Toward, shown_to};
 use crate::mods::ops::key::Pad;
-use crate::mods::tests::support::{echo, manifest, puppet};
+use crate::mods::tests::support::{hud_echo, manifest, puppet};
 use crate::mods::{Event, Installed, Mods, WorldInfo};
 use crate::text::Text;
 
@@ -551,7 +551,7 @@ fn text_can_be_measured_before_it_is_shown() {
 #[test]
 fn there_is_no_player_in_vc_init_but_everyones_hud_can_be_set() {
     let text = json!([{"type": "text", "text": "hi"}]);
-    let code = echo(&[
+    let code = hud_echo(&[
         json!({"op": "hud.set", "id": "all", "elements": text}),
         json!({"op": "hud.set", "id": "one", "elements": text, "seat": 0}),
     ]);
@@ -572,7 +572,7 @@ fn keys_are_registered_at_the_start_only() {
         }
         request
     };
-    let code = echo(&[
+    let code = hud_echo(&[
         key("open", json!({"name": "Open the map", "default": "key.keyboard.k", "pad": "up"})),
         key("open", json!({"name": "Twice"})),
         key("a.b-c_1", json!({"name": {"text": "Close", "color": "red"}})),
@@ -588,7 +588,7 @@ fn keys_are_registered_at_the_start_only() {
         key("unnamed", json!({"name": null})),
     ]);
     let many: Vec<Value> = (0..70).map(|i| key(&i.to_string(), json!({}))).collect();
-    let f = Folder::new("keys", &[("map", code), ("many", echo(&many)), ("puppet", puppet())]);
+    let f = Folder::new("keys", &[("map", code), ("many", hud_echo(&many)), ("puppet", puppet())]);
 
     // Without a world: the client code's start is run once to learn them.
     let installed = Installed::load(&f.0);
@@ -876,7 +876,7 @@ fn the_examples_of_the_design_are_right() {
 
     // The keys belong to the start, with the others in a message.
     let keys: Vec<Value> = blocks.iter().filter(|b| b[0]["op"] == "key.register").map(|b| b[0].clone()).collect();
-    let f = Folder::new("examples", &[("magic", echo(&keys)), ("puppet", puppet())]);
+    let f = Folder::new("examples", &[("magic", hud_echo(&keys)), ("puppet", puppet())]);
     let (installed, mods) = f.start();
     assert_eq!((keys.len(), installed.client_keys()[0].keys.len()), (1, 1));
     let mut shown = scene();

@@ -253,6 +253,7 @@ fn every_options_screen_fits_and_every_widget_is_reachable() {
     check(KeyBinds::default, "Key Binds");
     check(|| credits::CreditsAndAttribution, "Credits and Attribution");
     check(resource_packs::ResourcePacks::default, "Resource Packs");
+    check(ModList::default, "Mods");
     check_below(language::Language::default, "Language", 17.0);
 }
 

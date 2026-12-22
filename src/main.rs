@@ -29,6 +29,9 @@ pub struct Args {
     pub mods_dir: Option<std::path::PathBuf>,
     /// `--no-mods`: load none.
     pub no_mods: bool,
+    /// v1.13 Track 9: `--allow-missing-mods`: the dedicated server opens
+    /// its world without mods the world was last saved with.
+    pub allow_missing_mods: bool,
     /// Java's dedicated-server recovery switch, vanilla data only.
     pub safe_mode: bool,
     pub host_lan: Option<std::net::SocketAddr>,
@@ -279,7 +282,12 @@ voxelcraft [options]
                            not on Windows), other input lines run as commands
   --port <n>               with --server: listen on this port in place of
                            server-port (0 chooses one)
-  --safeMode               with --server: load only the vanilla data pack
+  --safeMode               with --server: load only the vanilla data pack,
+                           and run no mod's code
+  --allow-missing-mods     with --server: open the world even if mods it was
+                           last saved with are missing, off or refused, or
+                           have another major version; without this the
+                           server says which and doesn't start
   --host-lan <IP:PORT>     open a desktop world to LAN (0.0.0.0:0 chooses a port)
   --join <HOST:PORT>       join a LAN world; never writes its save
   --lan-cheats             with --host-lan: allow LAN players cheat commands
@@ -361,10 +369,11 @@ voxelcraft [options]
                     (screenshots)
   --open-menu <m>   start with a menu open (screenshots): pause, options, skin, video,
                     sound, controls, mouse, keybinds, accessibility, chat, resourcepacks,
-                    language, world or lan in a world; title,
-                    select, create, edit, recreate, backup, pack-error, multiplayer, direct or mods-differ on the
-                    title screens (edit, recreate and backup use --world's save, else
-                    the last played; pack-error and mods-differ show a sample)
+                    language, mods, mod (the first one's page), world or lan in a world; title,
+                    select, create, edit, recreate, backup, missing-mods, pack-error, multiplayer,
+                    direct or mods-differ on the title screens (edit, recreate, backup and
+                    missing-mods use --world's save, else the last played; pack-error and
+                    mods-differ show a sample)
   --open-block x,y,z  open the crafting table, furnace, chest, brewing stand,
                     enchanting table, anvil, smithing table or another
                     workstation, a lectern or a sign's editor after the scene's
@@ -481,6 +490,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         seed: None,
         server: None,
         server_port: None,
+        allow_missing_mods: false,
         safe_mode: false,
         mods_dir: None,
         no_mods: false,
@@ -615,6 +625,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--port" => args.server_port = Some(value("--port")?.parse().map_err(|_| "bad --port number")?),
             "--safeMode" => args.safe_mode = true,
+            "--allow-missing-mods" => args.allow_missing_mods = true,
             "--mods-dir" => args.mods_dir = Some(value("--mods-dir")?.into()),
             "--no-mods" => args.no_mods = true,
             "--host-lan" => args.host_lan = Some(value("--host-lan")?.parse().map_err(|_| "bad --host-lan IP:PORT")?),
@@ -795,7 +806,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--open-menu" => {
                 let m = value("--open-menu")?;
-                const MENUS: [&str; 27] = [
+                const MENUS: [&str; 30] = [
                     "pause",
                     "statistics",
                     "statistics_items",
@@ -811,6 +822,8 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     "chat",
                     "language",
                     "resourcepacks",
+                    "mods",
+                    "mod",
                     "world",
                     "lan",
                     "title",
@@ -819,6 +832,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     "edit",
                     "recreate",
                     "backup",
+                    "missing-mods",
                     "pack-error",
                     "multiplayer",
                     "direct",
@@ -1424,6 +1438,10 @@ fn main() {
     }
     if args.safe_mode && args.server.is_none() {
         eprintln!("--safeMode only works with --server");
+        std::process::exit(2);
+    }
+    if args.allow_missing_mods && args.server.is_none() {
+        eprintln!("--allow-missing-mods only works with --server");
         std::process::exit(2);
     }
     if args.server_port.is_some() && args.server.is_none() {

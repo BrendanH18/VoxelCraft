@@ -573,6 +573,10 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
             return None;
         }
     };
+    // v1.13 Track 9: before the port is taken or anything is written.
+    if !super::mods::server_may_open(args, &mods, &level, existing.as_ref()) {
+        return None;
+    }
     let new = existing.is_none().then(|| config.new_world());
     // Java logs the enum's own name (`GameType.toString`).
     log::info!("Default game type: {}", config.game_mode.name().to_uppercase());

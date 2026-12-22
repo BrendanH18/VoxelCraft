@@ -189,32 +189,52 @@ impl Manifest {
     }
 }
 
-/// A mod a world was last saved with: an entry of `level.txt`'s `mods`.
+/// A mod a world has been saved with: an entry of `level.txt`'s `mods`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorldMod {
     pub id: String,
     pub name: String,
     pub version: Version,
+    /// The world was saved again without it (`"missing": true`), and may
+    /// still hold what it made. The rule is in [`world`](super::world).
+    pub missing: bool,
+    /// The player said not to ask about it again (`"ask": false`).
+    pub settled: bool,
 }
 
-/// The key in `level.txt`, written only while mods are loaded.
+/// The key in `level.txt`, written only when the world has had mods.
 pub const WORLD_KEY: &str = "mods";
 
-/// `level.txt`'s `mods` for these mods.
+/// `level.txt`'s `mods` for these mods. What the world had besides is kept
+/// too: [`world::record`](super::world::record) writes both.
 pub fn world_record<'a>(mods: impl IntoIterator<Item = &'a Manifest>) -> String {
-    let entry = |m: &Manifest| serde_json::json!({"id": m.id, "name": m.name, "version": m.version.to_string()});
-    Value::Array(mods.into_iter().map(entry).collect()).to_string()
+    Value::Array(mods.into_iter().map(|m| record_entry(&m.id, &m.name, m.version)).collect()).to_string()
 }
 
-/// Reads [`world_record`]; entries that aren't one are skipped.
+pub(super) fn record_entry(id: &str, name: &str, version: Version) -> Value {
+    serde_json::json!({"id": id, "name": name, "version": version.to_string()})
+}
+
+/// Reads `level.txt`'s `mods`. Entries that aren't one, and a second one
+/// for the same mod, are skipped. The file may come from anywhere, so names
+/// are held to what a manifest allows.
 pub fn read_world_record(text: &str) -> Vec<WorldMod> {
     let Ok(Value::Array(entries)) = serde_json::from_str(text) else { return Vec::new() };
     let one = |e: &Value| {
         let id = e["id"].as_str().filter(|id| valid_id(id))?.to_owned();
-        let name = e["name"].as_str().unwrap_or(&id).to_owned();
-        Some(WorldMod { version: Version::parse(e["version"].as_str()?)?, id, name })
+        let name = e["name"].as_str().unwrap_or_default();
+        let name: String = name.chars().filter(|c| !c.is_control()).take(limits::NAME_CHARS).collect();
+        Some(WorldMod {
+            version: Version::parse(e["version"].as_str()?)?,
+            name: if name.trim().is_empty() { id.clone() } else { name },
+            id,
+            missing: e["missing"] == true,
+            settled: e["ask"] == false,
+        })
     };
-    entries.iter().filter_map(one).collect()
+    let mut seen = BTreeSet::new();
+    let mods = entries.iter().filter_map(one).filter(|m| seen.insert(m.id.clone()));
+    mods.take(limits::WORLD_MODS).collect()
 }
 
 #[cfg(test)]
@@ -292,7 +312,7 @@ mod tests {
         assert!(!text.contains('\n'));
         assert_eq!(
             read_world_record(&text),
-            [WorldMod { id: "good".into(), name: "A = b".into(), version: m.version }]
+            [WorldMod { id: "good".into(), name: "A = b".into(), version: m.version, missing: false, settled: false }]
         );
         assert!(read_world_record("nonsense").is_empty());
         assert!(read_world_record(r#"[{"id":"../x","version":"1.0.0"},{"id":"ok"},4]"#).is_empty());

@@ -10,13 +10,17 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use voxelcraft::lan::mods::ModList;
 use voxelcraft::mods::events::{level_name, place_json, player_uuid};
-use voxelcraft::mods::manifest::{WORLD_KEY, world_record};
+use voxelcraft::mods::manifest::{WORLD_KEY, WorldMod, read_world_record};
 use voxelcraft::mods::ops::net;
-use voxelcraft::mods::{Access, Change, Event, Installed, Mods, Save, Side, View, WorldInfo};
+use voxelcraft::mods::world::{Why, absent, record};
+use voxelcraft::mods::{Access, Change, Event, Installed, Mods, Save, Side, Stopped, View, WorldInfo, limits, listing};
+use voxelcraft::text::{RED, Style, Text};
 
 mod hud;
 pub(super) mod keys;
+pub(super) mod missing;
 mod scene;
+pub(super) mod screen;
 
 /// The mods of this launch. Unset in tests, which read a folder each time.
 static LAUNCHED: OnceLock<Arc<Installed>> = OnceLock::new();
@@ -96,6 +100,42 @@ pub(super) fn world_in_mods(args: &Args, default: &Path, world: &Path) -> bool {
     folder(args, Some(default)).is_some_and(|mods| parts(world).starts_with(&parts(mods)))
 }
 
+/// v1.13 Track 9: whether a dedicated server may open `world`, which was
+/// last saved with the mods in `level`. There is nobody to ask, so without
+/// `--allow-missing-mods` a mod that isn't there as the world knows it keeps
+/// the server from starting. The log says which, and what to do.
+pub(super) fn server_may_open(args: &Args, mods: &Installed, world: &str, level: Option<&LevelInfo>) -> bool {
+    let saved = level.and_then(|l| l.props.get(WORLD_KEY)).map(|m| read_world_record(m)).unwrap_or_default();
+    let away = absent(mods, &saved);
+    if away.is_empty() {
+        return true;
+    }
+    for a in &away {
+        let reason = match &a.why {
+            Why::Refused(reason) => format!(": {}", listing::plain(reason, limits::REASON_CHARS)),
+            _ => String::new(),
+        };
+        log::warn!("mod {}: {}{reason}", a.saved.id, a.line());
+    }
+    if args.allow_missing_mods {
+        log::warn!(
+            "Opening the world \"{world}\" anyway (--allow-missing-mods). The blocks and items of a missing mod are placeholders until it is back."
+        );
+        return true;
+    }
+    let folder = mods.dir().map_or_else(|| "the mods folder".to_owned(), |d| d.display().to_string());
+    log::error!(
+        "The world \"{world}\" was last saved with the mods above, so the server didn't start, and nothing was changed. Put them in {folder} and turn them on, or start with --allow-missing-mods to open the world without them."
+    );
+    false
+}
+
+/// What the player reads about a stopped mod.
+fn stopped_line(s: &Stopped) -> String {
+    let (name, reason) = (listing::plain(&s.name, limits::NAME_CHARS), listing::plain(&s.reason, limits::REASON_CHARS));
+    format!("The mod {name} was stopped: {reason}")
+}
+
 /// A player the mods were told about.
 struct Seen {
     name: String,
@@ -132,6 +172,12 @@ pub(super) struct WorldMods {
     /// What the client code shows, and its keys.
     hud: hud::ModHud,
     pub keys: keys::Keys,
+    /// The mods the world was last saved with, those it was already
+    /// without included.
+    pub saved: Vec<WorldMod>,
+    /// Stopped mods the player gets a notice about once the world has
+    /// loaded and no other notice is in the corner.
+    untold: Vec<Stopped>,
     /// Who was in the game when the last tick ended.
     seen: Vec<Seen>,
     /// A tick or a delivery is under way, so the game isn't whole.
@@ -140,14 +186,17 @@ pub(super) struct WorldMods {
 
 impl WorldMods {
     /// Starts the code of the installed mods for the world `world`, which
-    /// is `None` on a LAN guest. `run` is false in Safe Mode.
-    pub fn start(installed: Arc<Installed>, world: Option<WorldInfo>, run: bool) -> WorldMods {
+    /// is `None` on a LAN guest. `run` is false in Safe Mode. `saved` is
+    /// the level file's record of its mods.
+    pub fn start(installed: Arc<Installed>, world: Option<WorldInfo>, run: bool, saved: Option<&String>) -> WorldMods {
+        installed.forget_stopped();
         let window = world.as_ref().is_none_or(|w| !w.dedicated);
         let server = world.filter(|_| run).map(|w| Mods::start(&installed, Side::Server, w)).unwrap_or_default();
         let client =
             if run && window { Mods::start(&installed, Side::Client, WorldInfo::default()) } else { Mods::none() };
         let local = Arc::new(ModList::of(&installed, Side::Client, client.is_on()).halves());
         let keys = if client.is_on() { keys::Keys::of(&installed) } else { keys::Keys::none() };
+        let saved = saved.map(|m| read_world_record(m)).unwrap_or_default();
         WorldMods {
             installed,
             server,
@@ -157,6 +206,8 @@ impl WorldMods {
             inbox: Default::default(),
             hud: Default::default(),
             keys,
+            saved,
+            untold: Vec::new(),
             seen: Vec::new(),
             busy: false,
         }
@@ -256,6 +307,14 @@ impl Game {
         for joined in self.mods.seen.iter().filter(|s| missing(&before, s)) {
             self.mods.server.post(Event::PlayerJoin, || joined.fields());
         }
+        // An operator who wasn't here when a mod was stopped.
+        if let Some(server) = &self.server {
+            let ops = self.mods.seen.iter().filter(|s| missing(&before, s) && server.lists.is_op(&s.name));
+            for op in ops {
+                let lines = self.mods.installed.stopped();
+                self.lan.notices.extend(lines.iter().map(|s| (op.name.clone(), red(&stopped_line(s)))));
+            }
+        }
     }
 
     /// Lends the mods the whole game for everything that is waiting, then
@@ -309,19 +368,46 @@ impl Game {
         }
     }
 
-    /// Tells the host about mods that were stopped; the log has them
-    /// already.
+    /// Tells the player about mods that were stopped, once each: a notice
+    /// in the corner, over any screen, and a line in the chat. The Mods
+    /// screen has them until another world opens. On a dedicated server the
+    /// operators read it in the chat; the log has it already.
     fn report_stopped_mods(&mut self) {
         let mut stopped = self.mods.server.take_stopped();
         stopped.extend(self.mods.client.take_stopped());
-        if self.server.is_some() {
+        stopped.retain(|s| self.mods.installed.note_stopped(s));
+        let lines: Vec<String> = stopped.iter().map(stopped_line).collect();
+        if let Some(server) = &self.server {
+            for op in self.online_guests().into_iter().filter(|n| server.lists.is_op(n)) {
+                self.lan.notices.extend(lines.iter().map(|l| (op.clone(), red(l))));
+            }
             return;
         }
-        for s in stopped {
-            let line = format!("The mod {} was stopped: {}", s.name, s.reason);
-            let style = voxelcraft::text::Style::color(voxelcraft::text::RED);
-            self.console.push(voxelcraft::text::Text::styled(&line, style));
+        for line in &lines {
+            self.console.push(red(line));
         }
+        self.mods.untold.append(&mut stopped);
+        // The notice stays for five seconds, which can pass while the world
+        // still streams in. A new one would cut the last one short.
+        let now = Instant::now();
+        let reading = self.system_toast.as_ref().is_some_and(|t| !t.finished(now));
+        if self.mods.untold.is_empty() || !self.placed || reading {
+            return;
+        }
+        let stopped = std::mem::take(&mut self.mods.untold);
+        let (title, message) = match stopped.as_slice() {
+            [one] => (
+                format!("{} was stopped", listing::plain(&one.name, 30)),
+                listing::capital(&listing::plain(&one.reason, 120)),
+            ),
+            all => {
+                let names: Vec<String> = all.iter().take(4).map(|s| listing::plain(&s.name, 20)).collect();
+                let more = if all.len() > names.len() { ", ..." } else { "" };
+                (format!("{} mods were stopped", all.len()), format!("{}{more}", names.join(", ")))
+            }
+        };
+        let message = format!("{message}. See Mods in Options.");
+        self.system_toast = Some(gui::SystemToast::new(&title, &message, now));
     }
 
     /// One client tick of the mods' client code.
@@ -349,9 +435,8 @@ impl Game {
     /// Records the mods in a world's level file, and returns the data of
     /// theirs that has to be written with it.
     pub(super) fn save_mods(&mut self, props: &mut std::collections::BTreeMap<String, String>) -> Save {
-        if !self.mods.installed.is_empty() {
-            let mods = self.mods.installed.mods().iter().map(|m| m.manifest());
-            props.insert(WORLD_KEY.into(), world_record(mods));
+        if let Some(record) = record(&self.mods.installed, &self.mods.saved) {
+            props.insert(WORLD_KEY.into(), record);
         }
         self.mods.server.save()
     }
@@ -384,6 +469,11 @@ impl Game {
         self.send_mod_messages();
         self.mods.server.close();
     }
+}
+
+/// A line of the chat in red.
+fn red(line: &str) -> Text {
+    Text::styled(line, Style::color(RED))
 }
 
 #[cfg(test)]

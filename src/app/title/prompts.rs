@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use crossbeam_channel::Receiver;
 
 use super::worlds::Summary;
-use super::{Action, TitleHost};
+use super::{TitleHost, select};
 use crate::app::gui::{BUTTON_H, GREY, Notice, Screen, Size, Step, Widget, wrap};
 use crate::render::ui::{Color, Ui};
 use crate::update::Version;
@@ -77,17 +77,11 @@ impl<H: TitleHost> Screen<H> for BackupConfirm {
     }
 
     fn activate(&mut self, host: &mut H, id: Id) -> Step<H> {
-        let dir = self.world.dir.clone();
+        let world = self.world.clone();
         match id {
-            Id::Backup => Step::push(backup(host, &self.world.dir, move |_, made: Made| match made {
-                // Pop this prompt too, then load.
-                Ok(_) => Step::Pop.then(Step::Out(Action::Play(dir, None))),
-                Err(e) => Step::replace(Notice::new(
-                    "Backup failed",
-                    vec![e, "The world was not opened. Fix the problem above, then try again.".to_string()],
-                )),
-            })),
-            Id::Skip => Step::Pop.then(Step::Out(Action::Play(dir, None))),
+            // Pop this prompt too, then load.
+            Id::Backup => backup_first(host, &self.world.dir, move |host| Step::Pop.then(select::play(host, &world))),
+            Id::Skip => Step::Pop.then(select::play(host, &world)),
             Id::Cancel => Step::Pop,
         }
     }
@@ -140,6 +134,22 @@ pub(super) fn backup<H: TitleHost>(
         let _ = tx.send(made);
     });
     Waiting { rx, done: Some(Box::new(done)) }
+}
+
+/// Backs up the world in `dir`, then runs `next`, which opens it. If the
+/// backup fails the player is told, and the world stays closed.
+pub(in crate::app) fn backup_first<H: TitleHost>(
+    host: &H,
+    dir: &str,
+    next: impl FnOnce(&mut H) -> Step<H> + 'static,
+) -> Step<H> {
+    Step::push(backup(host, dir, move |host, made: Made| match made {
+        Ok(_) => next(host),
+        Err(e) => Step::replace(Notice::new(
+            "Backup failed",
+            vec![e, "The world was not opened. Fix the problem above, then try again.".to_string()],
+        )),
+    }))
 }
 
 const WAIT_MESSAGE: &str =
