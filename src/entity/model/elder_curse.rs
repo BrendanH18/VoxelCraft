@@ -6,6 +6,7 @@
 //! to 90 down as it fades, at full brightness. The model is the game's own
 //! elder guardian.
 
+use super::skins::blended::{BLENDED_MATERIAL, Mode};
 use super::*;
 use glam::Mat4;
 
@@ -15,8 +16,6 @@ pub const CURSE_TICKS: u32 = 30;
 const SCALE: f32 = 0.425_531_92;
 /// `LivingEntityRenderer`'s lift of a model's origin above the feet.
 const MODEL_LIFT: f32 = 1.501;
-/// Entity material 9: the box colour blended at the alpha in its layer byte.
-const FADED: u8 = 9;
 
 /// The curse's alpha `age` ticks in (`0.05 + 0.5 sin(age / 30 * pi)`).
 pub fn curse_alpha(age: f32) -> f32 {
@@ -55,14 +54,12 @@ pub fn build_elder_curse(age: f32, forward: Vec3, out: &mut EntityMesh) {
     // Light 15728880: full brightness (emissive), every face blended.
     let fade = |v: EntityVertex| EntityVertex {
         pos: to_view.transform_point3(Vec3::from_array(v.pos)).to_array(),
+        color: [255, 255, 255, alpha],
         light: [255, v.light[1], 0, 255],
-        torch: [255, FADED, alpha, 0],
+        torch: [255, BLENDED_MATERIAL, Mode::Over as u8, 0],
         ..v
     };
-    let boxes = scratch.boxes().iter().flat_map(|b| (0..BOX_VERTICES).map(move |i| b.vertex(i)));
-    let all: Vec<EntityVertex> =
-        boxes.chain(scratch.iter().copied()).chain(scratch.translucent().iter().copied()).map(fade).collect();
-    out.translucent_mut().extend(all);
+    out.translucent_mut().extend(scratch.skinned().iter().flat_map(|b| b.expand()).map(fade));
 }
 
 #[cfg(test)]
@@ -87,6 +84,11 @@ mod tests {
         let mut out = EntityMesh::default();
         build_elder_curse(15.0, Vec3::X, &mut out);
         assert!(out.is_empty() && !out.translucent().is_empty());
-        assert!(out.translucent().iter().all(|v| v.torch[1] == FADED && v.torch[2] == 140));
+        // The elder's textured boxes, all of them, at the curse's alpha.
+        assert_eq!(
+            out.translucent().len(),
+            mob_skins::guardian::BONES.iter().map(|b| b.boxes.len() * 36).sum::<usize>()
+        );
+        assert!(out.translucent().iter().all(|v| v.torch[1] == BLENDED_MATERIAL && v.color == [255, 255, 255, 140]));
     }
 }

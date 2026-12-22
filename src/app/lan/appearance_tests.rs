@@ -134,6 +134,7 @@ fn guest_models_follow_live_poses_conversions_and_level_changes() {
     s.rider = Some(PlayerId(42));
     let mut cube = Mob::new(MobKind::MagmaCube, at + DVec3::X * 15.0, 0.0);
     cube.set_size(7);
+    cube.on_ground = true;
     host.mobs.entities.mobs = vec![strider, piglin, horse, cube];
     host.mobs.entities.ensure_mob_ids();
     host.mobs.entities.snapshot_positions();

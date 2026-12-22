@@ -17,6 +17,8 @@ use glam::DVec3;
 
 use super::{Mob, MobKind};
 
+pub mod monsters;
+
 /// The state, every kind's fields in one small block (Java keeps each on
 /// its own entity class).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,6 +89,8 @@ pub struct Anim {
     pub o_lie_tail: f32,
     pub relax: f32,
     pub o_relax: f32,
+    /// v1.14 Track 11: the cubes', breeze's, creaking's and warden's.
+    pub monster: monsters::Monster,
 }
 
 /// v1.0 gap Track 7c: which of the axolotl's `AnimationState`s runs.
@@ -150,6 +154,7 @@ impl Default for Anim {
             o_lie_tail: 0.0,
             relax: 0.0,
             o_relax: 0.0,
+            monster: monsters::Monster::default(),
         }
     }
 }
@@ -191,6 +196,7 @@ impl Mob {
         let (uid, on_ground, in_water, alive) = (self.uid, self.on_ground, self.in_water, self.alive());
         let hunts = self.drowned_swims();
         let (lying, relax) = (self.cat_lying(), self.cat_relax_one());
+        self.tick_monster_anim();
         let a = &mut self.anim;
         if self.kind == MobKind::Cat {
             // R11c: `Cat.handleLieDown`'s `updateLieDownAmount` and

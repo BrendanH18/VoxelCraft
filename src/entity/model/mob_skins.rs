@@ -33,6 +33,17 @@
 //! - [`hoglin`]: the hoglin and zoglin and their young.
 //! - [`strider`]: the strider (warm and cold, its saddle) and its young.
 //!
+//! v1.14 Track 11 adds the monsters and bosses, from Java 26.4.1:
+//!
+//! - [`cubes`]: the slime and the sulfur cube, and the squash and stretch
+//!   they share with the magma cube.
+//! - [`silverfish`], [`phantom`], [`guardian`] (and the elder guardian),
+//!   [`creaking`].
+//! - [`shulker`], in its seventeen colours, and its bullet.
+//! - [`breeze`], [`warden`] and [`wither`], with the layers Java blends over
+//!   them ([`blended_layers`]).
+//! - [`dragon`]: the Ender Dragon, drawn by `dragon_model`.
+//!
 //! Every texture is painted procedurally ([`paint_bones`]): each texel takes
 //! its colour from where it lies on the model at rest (which part and box,
 //! how high, how far forward, which way its face looks). Only which faces of
@@ -46,19 +57,29 @@ use super::rig::{Bone, Rig};
 use super::skins::{self, Image, Rgba, Tex, hash, shade};
 use super::*;
 
+pub(super) mod breeze;
 pub(super) mod camel;
+pub(super) mod creaking;
+pub(super) mod cubes;
+pub(super) mod dragon;
 pub(super) mod ender;
 pub(super) mod equine;
 pub(super) mod farm;
 pub(super) mod fire_mobs;
 pub(super) mod gear;
+pub(super) mod guardian;
 pub(super) mod hoglin;
 pub(super) mod hostile;
 pub(super) mod llama;
 pub(super) mod pasture;
+pub(super) mod phantom;
 pub(super) mod piglin;
+pub(super) mod shulker;
+pub(super) mod silverfish;
 pub(super) mod strider;
 pub(super) mod undead;
+pub(super) mod warden;
+pub(super) mod wither;
 
 /// One texel being painted: where it lies on the model at rest (pixels, y up
 /// from the feet, z forward, +x the mob's left).
@@ -184,7 +205,20 @@ pub(super) fn paint_bones(img: &mut Image, bones: &'static [Bone], mut f: impl F
 
 /// Paints one mob texture (any index from [`skins::CAMEL`] on).
 pub(super) fn paint(t: Tex, img: &mut Image) {
-    if (skins::ENDERMAN..=skins::STRIDER_COLD_BABY).contains(&t) {
+    if skins::is_monster(t) {
+        match t {
+            skins::SLIME..=skins::SULFUR_CUBE_INNER_SMALL => cubes::paint(t, img),
+            skins::SILVERFISH => silverfish::paint(img),
+            skins::PHANTOM | skins::PHANTOM_EYES => phantom::paint(t, img),
+            skins::GUARDIAN | skins::GUARDIAN_ELDER => guardian::paint(t, img),
+            skins::SHULKER..=skins::SHULKER_SPARK => shulker::paint(t, img),
+            skins::BREEZE..=skins::BREEZE_WIND => breeze::paint(t, img),
+            skins::CREAKING | skins::CREAKING_EYES => creaking::paint(t, img),
+            skins::WARDEN..skins::WITHER => warden::paint(t, img),
+            skins::WITHER..=skins::WITHER_ARMOR => wither::paint(t, img),
+            _ => dragon::paint(t, img),
+        }
+    } else if (skins::ENDERMAN..=skins::STRIDER_COLD_BABY).contains(&t) {
         match t {
             skins::ENDERMAN..=skins::ENDERMITE => ender::paint(t, img),
             skins::BLAZE..=skins::MAGMA_CUBE => fire_mobs::paint(t, img),
@@ -208,6 +242,33 @@ pub(super) fn paint(t: Tex, img: &mut Image) {
         hostile::paint(t, img);
     } else {
         farm::paint(t, img);
+    }
+}
+
+/// The parts drawn at full brightness, and seen on an invisible mob.
+pub(super) static EYES: [&[Cuboid]; 5] =
+    [ender::ENDERMAN_EYE_BOXES, hostile::SPIDER_EYE_BOXES, phantom::EYE_BOXES, creaking::EYE_BOXES, breeze::EYE_BOXES];
+
+/// v1.14 Track 11: the layers Java blends over `m`'s body: a slime's or
+/// sulfur cube's shell, a breeze's wind, a warden's glowing layers and a
+/// wither's armour. `draw` takes each part and what to draw its boxes with.
+pub(super) fn blended_layers(
+    m: &Mob,
+    posed: &Parts,
+    time: f32,
+    alpha: f32,
+    draw: &mut dyn FnMut(&Part, &skins::blended::Blend),
+) {
+    match m.kind {
+        MobKind::Slime => cubes::shell(m, posed, draw),
+        MobKind::SulfurCube => {
+            cubes::block_flash(m, posed, alpha, draw);
+            cubes::shell(m, posed, draw);
+        }
+        MobKind::Breeze => breeze::wind(m, time, alpha, draw),
+        MobKind::Warden => warden::glow(m, posed, time, alpha, draw),
+        MobKind::Wither => wither::armor(m, posed, time, draw),
+        _ => {}
     }
 }
 

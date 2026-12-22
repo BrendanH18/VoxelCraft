@@ -487,19 +487,6 @@ pub(super) const fn glass(min: [f32; 3], max: [f32; 3], color: Rgb, noise: u8) -
     Cuboid { min, max, color, noise, translucent: true, pattern: 0, tex: None }
 }
 
-// Java's slime: an opaque 6-unit core with the face, inside a translucent
-// 8-unit shell (`SlimeOuterLayer`).
-const SLIME_BODY: &[Cuboid] = &[
-    cube([-3.06, 1.02, -3.06], [3.06, 7.14, 3.06], [76, 134, 56], 55),
-    cube([-2.0, 4.0, 3.0], [-0.6, 5.4, 3.1], [20, 44, 16], 0),
-    cube([0.6, 4.0, 3.0], [2.0, 5.4, 3.1], [20, 44, 16], 0),
-    cube([-0.4, 2.2, 3.0], [0.4, 3.0, 3.1], [20, 44, 16], 0),
-    // v0.18 Track 6: eye glints in the core.
-    cube([-1.3, 4.9, 3.1], [-0.9, 5.3, 3.15], [180, 220, 160], 0),
-    cube([1.3, 4.9, 3.1], [1.7, 5.3, 3.15], [180, 220, 160], 0),
-    glass([-4.08, 0.0, -4.08], [4.08, 8.16, 4.08], [105, 180, 78], 55),
-];
-
 // ---------------------------------------------------------------- witch
 
 const WITCH_SKIN: Rgb = [142, 168, 118];
@@ -580,33 +567,6 @@ const SNOW_HEAD_BARE: &[Cuboid] = &[
     cube([-2.0, 2.0, 4.0], [2.0, 2.8, 4.1], [32, 32, 36], 0),
 ];
 const SNOW_STICK: &[Cuboid] = &[cube([-0.5, -8.0, -0.5], [0.5, 2.0, 0.5], [120, 78, 42], 16)];
-// ---------------------------------------------------------------- silverfish
-
-const SILVERFISH: Rgb = [138, 138, 146];
-/// Java's seven segments (width, height, depth in pixels), head first.
-const fn segment(w: f32, h: f32, d: f32) -> Cuboid {
-    cube([-w / 2.0, 0.0, -d / 2.0], [w / 2.0, h, d / 2.0], SILVERFISH, 34)
-}
-// v0.18 Track 6 round 4: eyes and mandibles on the head, darker plate
-// edges on the widest segments.
-const SILVERFISH_EDGE: Rgb = [104, 104, 112];
-const SILVERFISH_SEGMENTS: [&[Cuboid]; 7] = [
-    &[
-        segment(3.0, 2.0, 2.0),
-        cube([-1.3, 1.0, 1.0], [-0.6, 1.6, 1.05], [24, 24, 30], 0),
-        cube([0.6, 1.0, 1.0], [1.3, 1.6, 1.05], [24, 24, 30], 0),
-        cube([-1.0, 0.0, 1.0], [-0.6, 0.5, 1.5], [96, 96, 104], 0),
-        cube([0.6, 0.0, 1.0], [1.0, 0.5, 1.5], [96, 96, 104], 0),
-    ],
-    &[segment(4.0, 3.0, 2.0), cube([-2.05, 2.5, -1.05], [2.05, 3.05, -0.6], SILVERFISH_EDGE, 0)],
-    &[segment(6.0, 4.0, 3.0), cube([-3.05, 3.5, -1.55], [3.05, 4.05, -1.0], SILVERFISH_EDGE, 0)],
-    &[segment(3.0, 3.0, 3.0)],
-    &[segment(2.0, 2.0, 3.0)],
-    &[segment(2.0, 1.0, 2.0)],
-    &[segment(1.0, 1.0, 2.0)],
-];
-const SILVERFISH_DEPTHS: [f32; 7] = [2.0, 2.0, 3.0, 3.0, 3.0, 2.0, 2.0];
-
 // ---------------------------------------------------------------- arrow
 
 const ARROW: &[Cuboid] = &[
@@ -729,39 +689,39 @@ mod animals;
 mod aquatic;
 mod babies;
 mod baby_rigs;
+mod beacon_beams;
 mod bee;
-mod breeze;
 mod camel_anim;
 mod captain_banner;
 mod conduit;
 mod copper_golem;
-mod creaking;
 mod elder_curse;
 mod fox_model;
 mod hostiles;
 mod illager;
 mod keyframes;
 mod lectern_book;
+#[cfg(all(test, feature = "client"))]
+mod lineup;
 mod mob_skins;
 mod new_mobs;
 mod passive;
-mod phantom;
 mod rig;
 mod rigged;
-mod shulker;
 mod skin_art;
 pub mod skins;
 mod spawner_display;
 mod villager_outfit;
-mod warden;
-mod wither;
 mod wolf;
 pub(crate) mod worn_head;
+pub use beacon_beams::build_beacon_beams;
 pub use conduit::build_conduits;
 pub use elder_curse::{CURSE_TICKS, build_elder_curse};
 pub use lectern_book::{BOOK_SHEET_LAYER, build_lectern_books, sheet_pixels as lectern_book_sheet};
+pub(super) use mob_skins::dragon::{Flight, HISTORY, build_dragon};
+pub use mob_skins::shulker::build_shulker_bullets;
+pub use mob_skins::wither::build_wither_skulls;
 pub use spawner_display::build_spawner_displays;
-pub use wither::{build_beacon_beams, build_wither_skulls};
 
 /// v1.0 gap Track 7: a limb's rotation as Java's model sets it, `xRot`,
 /// `yRot` and `zRot`, applied as `ModelPart` does (`rotationZYX`). This
@@ -914,16 +874,13 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
     let rx = Quat::from_rotation_x;
     match m.kind {
         MobKind::Bee => bee::pose(m, time, alpha),
-        MobKind::Phantom => phantom::pose(m, time),
         MobKind::SkeletonHorse | MobKind::ZombieHorse | MobKind::Horse | MobKind::Donkey | MobKind::Mule => {
             mob_skins::equine::adult(m, time, alpha)
         }
         MobKind::Llama | MobKind::TraderLlama => mob_skins::llama::adult(m),
         MobKind::Camel | MobKind::CamelHusk => mob_skins::camel::adult(m, alpha),
         MobKind::HappyGhast => new_mobs::happy_ghast(m, time),
-        MobKind::Wither => wither::pose(m, time),
         MobKind::Nautilus | MobKind::ZombieNautilus => new_mobs::nautilus(m, time),
-        MobKind::SulfurCube => new_mobs::sulfur_cube(m),
         MobKind::Cod
         | MobKind::Salmon
         | MobKind::TropicalFish
@@ -955,20 +912,16 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         MobKind::Armadillo => adult_rigs::armadillo::pose(m, alpha),
         MobKind::CopperGolem => copper_golem::pose(m, time),
         MobKind::Sniffer => adult_rigs::sniffer::pose(m, alpha),
-        MobKind::Warden => warden::pose(m, time),
-        MobKind::Creaking => creaking::pose(m, time),
         MobKind::Allay => allay::pose(m, time, alpha),
-        MobKind::Breeze => breeze::pose(m, time, alpha),
         // v1.12 Track 3: the Nether's and the End's mobs, textured.
         MobKind::Endermite => mob_skins::ender::endermite(time),
         MobKind::Enderman => mob_skins::ender::enderman(m, time),
         MobKind::Blaze => mob_skins::fire_mobs::blaze(m, time),
         MobKind::Ghast => mob_skins::fire_mobs::ghast(m, time),
-        MobKind::MagmaCube => mob_skins::fire_mobs::magma_cube(),
+        MobKind::MagmaCube => mob_skins::fire_mobs::magma_cube(m, alpha),
         MobKind::Piglin | MobKind::PiglinBrute | MobKind::ZombifiedPiglin => mob_skins::piglin::piglin(m, time, false),
         MobKind::Hoglin | MobKind::Zoglin => mob_skins::hoglin::hoglin(m, false),
         MobKind::Strider => mob_skins::strider::strider(m, time, false),
-        MobKind::Shulker => shulker::pose(m, time),
         MobKind::Tadpole => passive::tadpole(m, time),
         MobKind::Cow => mob_skins::pasture::cow(m, false),
         MobKind::Sheep => mob_skins::pasture::sheep(m, alpha, false),
@@ -1048,30 +1001,18 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         }
         // v1.10 Track 4: `CreeperModel`, textured.
         MobKind::Creeper => mob_skins::hostile::creeper(m),
-        MobKind::Slime => parts![part(SLIME_BODY, [0.0; 3], Quat::IDENTITY)],
         // v1.10 Track 4: `SpiderModel`, textured, with its eyes.
         MobKind::Spider | MobKind::CaveSpider => mob_skins::hostile::spider(m),
-        MobKind::Silverfish => {
-            // Segments head to tail. v1.0 gap Track 7b: `SilverfishModel`:
-            // segment i turns `cos(ageInTicks * 0.9 + i * 0.15 pi) * pi *
-            // 0.05 * (1 + |i - 2|)` and shifts `sin(..) * pi * 0.2 * |i -
-            // 2|` pixels sideways (Java's turn on this model's sides).
-            let mut z = SILVERFISH_DEPTHS.iter().sum::<f32>() / 2.0;
-            let age = age_ticks(time);
-            SILVERFISH_SEGMENTS
-                .iter()
-                .zip(SILVERFISH_DEPTHS)
-                .enumerate()
-                .map(|(i, (&boxes, d))| {
-                    z -= d / 2.0;
-                    let k = (i as f32 - 2.0).abs();
-                    let phase = age * 0.9 + i as f32 * 0.15 * PI;
-                    let at = [phase.sin() * PI * 0.2 * k, 0.0, z];
-                    z -= d / 2.0;
-                    part(boxes, at, Quat::from_rotation_y(-phase.cos() * PI * 0.05 * (1.0 + k)))
-                })
-                .collect()
-        }
+        // v1.14 Track 11: the monsters and bosses, textured.
+        MobKind::Slime => mob_skins::cubes::slime(m, alpha),
+        MobKind::SulfurCube => mob_skins::cubes::sulfur_cube(m, alpha),
+        MobKind::Silverfish => mob_skins::silverfish::pose(time),
+        MobKind::Phantom => mob_skins::phantom::pose(m, time),
+        MobKind::Shulker => mob_skins::shulker::pose(m, time),
+        MobKind::Breeze => mob_skins::breeze::pose(m, alpha),
+        MobKind::Creaking => mob_skins::creaking::pose(m, alpha),
+        MobKind::Warden => mob_skins::warden::pose(m, time, alpha),
+        MobKind::Wither => mob_skins::wither::pose(m, time),
     }
 }
 
@@ -1211,8 +1152,13 @@ pub fn build<'a>(
             || mob_skins::strider::shaking(m)
             || converting;
         let shake = if shaking { (time * 65.).cos() * 0.02 } else { 0. };
+        // v1.14 Track 11: `CreakingRenderer.extractRenderState`: one that
+        // falls to pieces neither topples nor turns red.
+        let crumbles = m.creaking.as_ref().is_some_and(|s| s.teardown > 0.0);
         let (tilt, origin) = if asleep {
             (-FRAC_PI_2, rel + Vec3::Y * m.shape().half_width as f32)
+        } else if crumbles {
+            (0.0, rel)
         } else {
             (-motion::death_fall(m.death_ticks(alpha as f32)) * motion::flip(m.kind), rel)
         };
@@ -1220,11 +1166,13 @@ pub fn build<'a>(
         // Java's red overlay is on or off: while `hurtTime` runs (10 ticks)
         // and from death on (`hasRedOverlay`).
         // (Counted in whole ticks, as Java's `hurtTime` is.)
-        let hurt = if (m.hurt / motion::TICK).round() > 0.0 || m.dying.is_some_and(|t| t > 0.0) { 1.0 } else { 0.0 };
+        let struck = (m.hurt / motion::TICK).round() > 0.0 || m.dying.is_some_and(|t| t > 0.0);
+        let hurt = if struck && !crumbles { 1.0 } else { 0.0 };
         let light = [(m.sky_light.clamp(0.0, 1.0) * 255.0) as u8, 0, (hurt * 255.0) as u8, 0];
-        // v1.12 Track 3: `BlazeRenderer` and `MagmaCubeRenderer` light them
-        // at block light 15 (`getBlockLightLevel`).
-        let torch = if matches!(m.kind, MobKind::Blaze | MobKind::MagmaCube) {
+        // v1.12 Track 3: `BlazeRenderer`, `MagmaCubeRenderer` and
+        // `WitherBossRenderer` light them at block light 15
+        // (`getBlockLightLevel`).
+        let torch = if matches!(m.kind, MobKind::Blaze | MobKind::MagmaCube | MobKind::Wither) {
             255
         } else {
             (m.block_light.clamp(0.0, 1.0) * 255.0) as u8
@@ -1240,7 +1188,7 @@ pub fn build<'a>(
             } else if m.kind == MobKind::WitherSkeleton {
                 1.2
             } else if m.kind == MobKind::Wither {
-                super::wither::model_scale(m)
+                2.0 * super::wither::model_scale(m)
             } else if m.kind == MobKind::Phantom {
                 1. + m.phantom.as_ref().map_or(0., |p| f32::from(p.size) * 0.15)
             } else if m.kind == MobKind::ElderGuardian {
@@ -1278,29 +1226,20 @@ pub fn build<'a>(
         } else {
             scale
         };
-        let sulfur_fuse = m.sulfur_cube.as_ref().filter(|s| s.primed()).map(|s| s.fuse);
-        let tint = if let Some(fuse) = sulfur_fuse {
-            // `TntRenderer`'s white flash every 5 ticks of the fuse.
-            ([255.0; 3], if (fuse / 5) % 2 == 0 { 0.8 } else { 0.0 })
+        let tint = if m.kind == MobKind::SulfurCube {
+            ([255.0; 3], mob_skins::cubes::fuse_flash(m, alpha as f32))
         } else if m.fuse > 0.0 {
             ([255.0; 3], ((m.fuse * (8.0 + 16.0 * fuse)).sin() * 0.5 + 0.5) * 0.7)
         } else if m.kind == MobKind::Wolf && m.wolf_wet_shade() < 1.0 {
             // R16b: `WolfRenderer.getModelTint`: a wet wolf's fur is drawn at
             // `getWetShade` (0.75, lightening as it shakes).
             ([0.0; 3], 1.0 - m.wolf_wet_shade())
-        } else if let Some(invul) = m.wither.as_ref().map(|s| s.invul).filter(|&t| t > 0) {
-            // `WitherBossRenderer`'s invulnerable skin: blue-white, blinking
-            // over the last 80 ticks.
-            let lit = invul > 80 || invul / 5 % 2 != 1;
-            ([200.0, 220.0, 255.0], if lit { 0.55 } else { 0.0 })
         } else {
             (FIRE, 0.0)
         };
         labels::attachments(m, camera, forward, rel, out);
         aquatic::beam(m, camera, out);
-        // v0.16 Track C: the Wither's armor at half health shimmers like a
-        // charged creeper's.
-        if m.kind == MobKind::Creeper && m.lightning_charged || super::wither::powered(m) {
+        if m.kind == MobKind::Creeper && m.lightning_charged {
             charged_aura(m, rel, time, out);
         }
         passive::tongue(m, camera, out, (light, torch));
@@ -1328,10 +1267,10 @@ pub fn build<'a>(
             let xf = |v: Vec3| origin + body * ((p.pivot + p.rot * (p.stretch * v)) * model_scale) * scale / 16.0;
             // v0.18 Track 6: the part's map and shades, once for all its boxes.
             let frame = (!out.flat).then(|| BoxFrame::new(&xf, rot));
-            // Endermen's and spiders' eyes glow at full brightness
-            // (`EyesLayer`).
-            let eyes = std::ptr::eq(p.boxes, mob_skins::ender::ENDERMAN_EYE_BOXES)
-                || std::ptr::eq(p.boxes, mob_skins::hostile::SPIDER_EYE_BOXES);
+            // Endermen's, spiders' and phantoms' eyes glow at full
+            // brightness (`EyesLayer`), as creakings' and breezes' do
+            // (`LivingEntityEmissiveLayer`, `alwaysVisible`).
+            let eyes = mob_skins::EYES.iter().any(|&e| std::ptr::eq(p.boxes, e));
             let glow = eyes || m.kind == MobKind::GlowSquid;
             let light = if glow { [light[0], 0, light[2], 255] } else { light };
             for (ci, c) in p.boxes.iter().enumerate() {
@@ -1355,7 +1294,6 @@ pub fn build<'a>(
                 }
                 copper_golem::colour(m, &mut cuboid);
                 new_mobs::colour(m, &mut cuboid);
-                shulker::colour(m, &mut cuboid);
                 if m.kind == MobKind::GlowSquid && c.color == [49, 71, 80] {
                     cuboid.color = [44, 161, 151];
                 }
@@ -1366,9 +1304,6 @@ pub fn build<'a>(
                 // v0.18 Track 6: each axolotl variant's own gill colour.
                 if m.kind == MobKind::Axolotl && c.color == aquatic::AXOLOTL_GILL {
                     cuboid.color = aquatic::AXOLOTL_GILLS[m.aquatic.as_ref().map_or(0, |a| a.variant as usize) % 5];
-                }
-                if m.kind == MobKind::ElderGuardian && c.color == [105, 138, 129] {
-                    cuboid.color = [173, 170, 146];
                 }
                 if m.kind == MobKind::TropicalFish && c.color == [245, 155, 45] {
                     const COLORS: [[u8; 3]; 12] = [
@@ -1430,6 +1365,27 @@ pub fn build<'a>(
                     out.glow_only(mark);
                 }
             }
+        }
+        // v1.14 Track 11: what Java blends over the body. An invisible
+        // mob's shell only outlines, if it glows.
+        if visibility == PoseVisibility::Camera && !(invisible && m.kind == MobKind::Warden) {
+            mob_skins::blended_layers(m, &posed, time, alpha as f32, &mut |p, layer| {
+                let hidden = invisible && layer.mode == skins::blended::Mode::Mix;
+                if hidden && !outlined {
+                    return;
+                }
+                let mark = hidden.then(|| out.glow_start().in_color(outline));
+                let xf = |v: Vec3| origin + body * ((p.pivot + p.rot * (p.stretch * v)) * model_scale) * scale / 16.0;
+                let frame = BoxFrame::new(&xf, body * p.rot);
+                // `BreezeWindLayer` and `EnergySwirlLayer` take no overlay.
+                let light = if layer.shaded { light } else { [light[0], 0, 0, light[3]] };
+                for c in p.boxes {
+                    skins::blended::push(out, c, layer, m.custom_def(), &frame, (light, torch));
+                }
+                if let Some(mark) = mark {
+                    out.glow_only(mark);
+                }
+            });
         }
         // Surface Detail's metal highlight on the golems.
         let sheen = match (m.kind, &m.copper_golem) {
@@ -1584,27 +1540,13 @@ pub fn build<'a>(
             // v1.3 Track 1 (PRO-06): `SulfurCubeRenderer`'s `CustomHeadLayer`
             // draws a contained skull (`body` armor slot, or `head` slot)
             // inside the jelly shell with `CUSTOM_HEAD_TRANSFORMS`.
-            if let Some(stack) = worn_head::worn_skull(
-                m.sulfur_body().copied().or_else(|| m.equipment.get(crate::entity::equipment::Slot::Head).copied()),
-            ) {
-                let lit = (f32::from(light[0]) / 255.0, f32::from(torch) / 255.0);
-                // Fit the 8-pixel skull inside the 7.84-pixel jelly shell
-                // (matching `sulfur_block`'s 5.8-pixel interior, centered at y 3.92).
-                const SHELL_FIT: f32 = 0.725;
-                let pivot_y = 10.0 + 1.02 / (worn_head::Transforms::SULFUR_CUBE.vertical_scale * SHELL_FIT);
-                worn_head::draw(
-                    out,
-                    Vec3::new(0.0, pivot_y, 0.0),
-                    Quat::IDENTITY,
-                    stack,
-                    origin,
-                    body,
-                    scale * SHELL_FIT,
-                    lit,
-                    worn_head::Transforms::SULFUR_CUBE,
-                );
+            let lit = (f32::from(light[0]) / 255.0, f32::from(torch) / 255.0);
+            if let Some(stack) = mob_skins::cubes::head(m) {
+                let (pivot, s) = mob_skins::cubes::head_at(&posed);
+                let t = worn_head::Transforms::SULFUR_CUBE;
+                worn_head::draw(out, pivot, Quat::IDENTITY, stack, origin, body, scale * s, lit, t);
             } else {
-                new_mobs::sulfur_block(m, origin, body, scale, (light, torch), out);
+                mob_skins::cubes::sulfur_block(m, &posed, origin, body, scale, lit, out);
             }
         }
         // v1.0 second gap round R12d: `CarriedBlockLayer`.
@@ -1885,8 +1827,6 @@ pub fn build_eyes(eyes: &[super::eye::EnderEye], camera: DVec3, time: f32, alpha
 }
 
 /// Blaze fireballs: a glowing orange cube around a yellow core, tumbling.
-pub use shulker::build_shulker_bullets;
-
 pub fn build_fireballs(
     fireballs: &[super::fireball::Fireball],
     camera: DVec3,

@@ -138,15 +138,14 @@ impl State {
 
     /// What a LAN client draws.
     pub fn look(&self) -> Value {
-        json!({"attach_face": self.attach as u8, "amount": self.amount, "color": self.color.map_or(16, |c| c as u8)})
+        json!({"attach_face": self.attach as u8, "color": self.color.map_or(16, |c| c as u8)})
     }
 
+    /// The lid's place comes with every snapshot (`look::monsters`).
     pub fn apply_look(&mut self, v: &Value) {
         let loaded = Self::load(v);
         self.attach = loaded.attach;
         self.color = loaded.color;
-        self.amount_before = self.amount;
-        self.amount = v["amount"].as_f64().map_or(0.0, |a| a.clamp(0.0, 1.0) as f32);
     }
 
     /// `getPhysicalPeek`: how far the shell has risen, 0..1.

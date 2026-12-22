@@ -263,7 +263,8 @@ mod tests {
         let m = Mob::new(MobKind::Guardian, DVec3::new(0.0, 64.0, 0.0), 0.0);
         // v1.0 second gap round R6: the eye's pivot is Java's (0, 0, -8.25)
         // in the head; the slide is added to it.
-        let at = |p: &Parts| p.iter().find(|p| std::ptr::eq(p.boxes, super::super::aquatic::GUARD_EYE)).unwrap().pivot;
+        let at =
+            |p: &Parts| p.iter().find(|p| std::ptr::eq(p.boxes, super::super::mob_skins::guardian::EYE)).unwrap().pivot;
         let rest = at(&pose(&m, 0.0, 1.0));
         assert!((rest - Vec3::new(0.0, 24.0, 8.25)).length() < 1e-4, "{rest}");
         let eye = |camera: DVec3| {

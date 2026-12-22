@@ -1,6 +1,7 @@
 //! Compact render state for replicated mobs (LAN clients draw what the host simulates).
 //! Only fields models read are sent; gameplay state stays on the host.
 mod appearance;
+mod monsters;
 
 use super::equipment::Slot;
 use super::{Mob, MobKind, villager::Profession};

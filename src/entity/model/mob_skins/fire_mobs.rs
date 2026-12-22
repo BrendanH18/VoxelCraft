@@ -155,11 +155,12 @@ pub(in crate::entity::model) static MAGMA_CUBE_BONES: &[Bone] = &[
     bone(M_CORE, ROOT, ZERO, ZERO),
 ];
 
-/// `MagmaCubeModel.setupAnim` spreads the slices `-(4 - i) * squish *
-/// 1.7` pixels apart as it squishes; this game keeps no squish, so they
-/// stay stacked.
-pub(in crate::entity::model) fn magma_cube() -> Parts {
-    let mut p = Rig::new(MAGMA_CUBE_BONES).parts();
+/// `MagmaCubeModel.setupAnim`: the slices spread as it stretches (v1.14
+/// Track 11).
+pub(in crate::entity::model) fn magma_cube(m: &Mob, alpha: f32) -> Parts {
+    let mut r = Rig::new(MAGMA_CUBE_BONES);
+    super::cubes::squash_magma(&mut r, 0..CORE, m, alpha);
+    let mut p = r.parts();
     p.skin_all(skins::Skin::one(skins::MAGMA_CUBE));
     p
 }
@@ -344,7 +345,7 @@ mod tests {
         assert_eq!(calm[0].skin, skins::Skin::one(skins::GHAST));
         g.charged = true;
         assert_eq!(ghast(&g, 1.0)[3].skin, skins::Skin::one(skins::GHAST_SHOOTING));
-        let cube = magma_cube();
+        let cube = magma_cube(&Mob::new(MobKind::MagmaCube, DVec3::ZERO, 0.0), 1.0);
         assert_eq!(cube.len(), 9);
         assert!((cube[0].pivot.y - 24.0).abs() < 1e-4);
         assert!(cube.iter().all(|p| p.skin == skins::Skin::one(skins::MAGMA_CUBE)));

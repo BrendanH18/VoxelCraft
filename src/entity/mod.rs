@@ -3641,7 +3641,7 @@ impl Entities {
         model::build_bobbers(&self.bobbers, camera, alpha, &mut self.mesh);
         model::build_eyes(&self.eyes, camera, time, alpha, &mut self.mesh);
         model::build_fireballs(&self.fireballs, camera, time, alpha, &mut self.mesh);
-        model::build_wither_skulls(&self.wither_skulls, camera, time, alpha, &mut self.mesh);
+        model::build_wither_skulls(&self.wither_skulls, camera, alpha, &mut self.mesh);
         model::build_shulker_bullets(&self.shulker_bullets, camera, time, alpha, &mut self.mesh);
         // v1.0 gap Track 8d: Java's flame on every other burning projectile
         // (`displayFireAnimation`) over its box: thrown items, pearls,

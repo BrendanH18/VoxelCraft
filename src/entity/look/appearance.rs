@@ -189,6 +189,7 @@ impl Mob {
         {
             v["carried"] = json!(block.0);
         }
+        self.write_monster_appearance(v);
     }
 
     pub(super) fn apply_appearance(&mut self, v: &Value) {
@@ -256,5 +257,6 @@ impl Mob {
                 .map(|id| Block(id as u16))
                 .filter(|b| b.name() != "unknown");
         }
+        self.apply_monster_appearance(v);
     }
 }

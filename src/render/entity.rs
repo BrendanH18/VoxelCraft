@@ -249,7 +249,7 @@ impl EntityPass {
             [caster("vs_box", &instances), caster("vs_skinned", &skinned_instances), caster("vs_main", &vertices)];
         let make = move |device: &wgpu::Device, format| {
             let make = |label, entry_point, buffer: &wgpu::VertexBufferLayout<'static>, blend: bool, cull| {
-                let state = blend.then_some(wgpu::BlendState::ALPHA_BLENDING);
+                let state = blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
                 Self::pipeline(
                     device,
                     &layout,
@@ -342,7 +342,8 @@ impl EntityPass {
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
                 module: shader,
-                entry_point: Some("fs_main"),
+                // v1.14 Track 11: blended colours come times their alpha.
+                entry_point: Some(if blend.is_some() { "fs_blended" } else { "fs_main" }),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
             }),
