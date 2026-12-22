@@ -282,6 +282,42 @@ fn shulker_box_exceptions_alter_connections_and_fence_collision() {
 }
 
 #[test]
+fn anvil_transactions_follow_the_live_tag_for_menus_and_commands() {
+    use voxelcraft::{
+        agent::{Agent, Command},
+        session::workstations::{Take, Workstation},
+    };
+    with_tags("anvil-use", &[("block/anvil", &["stone", "chipped_anvil"])], |pack| {
+        let mut w = world();
+        let mut e = Entities::new(7);
+        let p = IVec3::new(3, 2, 2);
+        w.set_block(p - IVec3::Y, Block::STONE);
+        let mut a = Agent::new(DVec3::new(0.5, 1., 2.5));
+        let item = Some(Stack::new(Item::DIAMOND, 1));
+        a.vitals.xp.add_levels(2);
+        a.inventory.slots[0] = item;
+        w.set_block(p, Block::ANVIL);
+        let command = a.execute(Command::AnvilName("Held".into()), &mut w, &mut e, &[]);
+        assert_eq!(command.is_ok(), !pack, "{command:?}");
+        assert_eq!(a.inventory.get(0).unwrap().name.as_str(), (!pack).then_some("Held"));
+        assert_eq!(a.vitals.xp.level, if pack { 2 } else { 1 });
+
+        // The player opens a real anvil, then the block under the menu changes.
+        w.set_block(p, Block::CHIPPED_ANVIL);
+        let station = Workstation::Anvil(p);
+        station.check(&a, &w).unwrap();
+        a.set_work_input(0, item);
+        assert!(a.set_anvil_name("Menu"));
+        w.set_block(p, Block::STONE);
+        let take = a.take_work_result(station, Take::Cursor, &mut w, &mut e);
+        assert_eq!(take.is_ok(), pack, "{take:?}");
+        assert_eq!(a.work[0], if pack { None } else { item });
+        assert_eq!(a.inventory.cursor.as_ref().map(Stack::display_name), pack.then_some("Menu"));
+        assert_eq!(a.vitals.xp.level, 1);
+    });
+}
+
+#[test]
 fn anvil_tags_control_menu_wear_and_fall_wear_separately_from_impact_damage() {
     use voxelcraft::enchant::{falling_anvil_landing, wear_anvil};
     with_tags("anvil", &[("block/anvil", &["stone", "chipped_anvil"])], |pack| {

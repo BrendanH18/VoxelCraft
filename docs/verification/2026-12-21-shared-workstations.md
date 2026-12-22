@@ -32,6 +32,9 @@ the same screen.
   Material repair spends only what repaired the item. A rename by itself
   leaves the spare. Removing the left input invalidates the typed name
   even if an identical stack goes back before a redraw.
+  Open menus, the controller's rename box and one-shot commands check
+  the live `minecraft:anvil` block tag. Adding a block to the tag does
+  not give that block an action to open a new menu.
 - Grindstone inputs must be damageable or actually enchanted. A command
   requires the held item and any explicitly named second item. Either
   screen slot can supply a single enchanted item. A successful take awards
@@ -159,3 +162,24 @@ CI runs the full suite. There was no push or PR on this implementation
 branch. No windowed client, device, live desktop LAN game or owner play
 was exercised here. The Linux checks do not cover Metal or the other
 platform builds.
+
+## Anvil tag follow-up, 2026-12-22
+
+The [regression test](../../tests/gameplay_tags/surfaces.rs) replaces the
+anvil tag with stone and chipped anvils. On `ad226ae3` a command renamed
+an item at an excluded anvil. With the fix it leaves the item and XP
+alone. An open menu can rename an item after its chipped anvil becomes
+stone. The test covers the host and the guest's tag packet, then checks
+the opposite results on each return to the built-in tag.
+
+The four integration targets passed 67 tests. The application passed
+28 tests, including the controller and LAN workstation adapters. Clippy
+passed with warnings denied.
+
+```sh
+scripts/boat-check.sh -- 'cargo test --profile ci --locked --test gameplay_tags \
+  --test shared_workstations --test anvil_naming --test workstations &&
+cargo test --profile ci --locked --bin voxelcraft -- app::pad_menu:: app::gamepad:: \
+  app::screen:: app::anvil:: app::lan::workstation_tests:: &&
+cargo clippy --profile ci --locked --lib --bin voxelcraft --test gameplay_tags -- -D warnings'
+```

@@ -93,7 +93,7 @@ impl Workstation {
     pub fn check(self, player: &PlayerSession, world: &World) -> Result<(), &'static str> {
         player.check_work_action()?;
         let (pos, accepts, error): (_, fn(Block) -> bool, _) = match self {
-            Self::Anvil(p) => (p, Block::is_anvil, "target is not an anvil"),
+            Self::Anvil(p) => (p, Block::in_anvil_tag, "target is not an anvil"),
             Self::Grindstone(p) => (p, |b| b.base() == Block::GRINDSTONE, "target is not a grindstone"),
             Self::Smithing(p) => (p, |b| b == Block::SMITHING_TABLE, "target is not a smithing table"),
         };

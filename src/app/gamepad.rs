@@ -1056,20 +1056,16 @@ impl Game {
                 agent.session.cancel_consumption();
                 agent.session.cancel_mining();
                 // Screens close on death, and containers when they're gone or out of reach.
+                let tab_gone = |tab: Tab| {
+                    agent.session.vitals.is_dead()
+                        || !tab.container().still_valid(&agent.session, &self.world, &self.mobs.entities)
+                };
                 let gone = match menu {
-                    Menu::Items { tab, .. } => {
-                        agent.session.vitals.is_dead()
-                            || !tab.container().still_valid(&agent.session, &self.world, &self.mobs.entities)
-                    }
+                    Menu::Items { tab, .. } => tab_gone(tab),
+                    Menu::Rename { pos, .. } => tab_gone(Tab::Anvil(pos)),
                     Menu::Sign { cell, front, .. } => {
                         !self.world.editing_sign(agent.session.id, cell, front)
                             || !agent.session.can_keep_editing_sign(cell)
-                    }
-                    // v0.18 Track 2: the anvil's name box goes with the anvil.
-                    Menu::Rename { pos, .. } => {
-                        !self.world.get_block(pos).is_some_and(Block::is_anvil)
-                            || !agent.session.can_keep_using_block(pos)
-                            || agent.session.vitals.is_dead()
                     }
                     Menu::Pause { .. } => false,
                     // v1.5 Track 5: the death screen takes their place.
