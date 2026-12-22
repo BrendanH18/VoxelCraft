@@ -5,7 +5,7 @@
 ## Java reference
 
 <!-- For a change to Java behaviour: where the facts came from (an extractor in tools/,
-     a fixture in tests/fixtures/java/26.3/, the Minecraft Wiki, a side-by-side test),
+     a fixture in tests/fixtures/java/, the Minecraft Wiki, a side-by-side test),
      and anything that still differs. Delete this section if it doesn't apply. -->
 
 ## Checks

@@ -11,7 +11,7 @@
 #
 #   id=$(boat new --no-env --from voxelcraft-javaref --name voxelcraft-<purpose>-java --ttl 1800 --json \
 #       | jq -r 'select(.event=="ready") | .id')
-#   boat exec "$id" 'rg -n "getDestroyProgress" /home/user/java/26.4/client/net/minecraft/world'
+#   boat exec "$id" 'rg -n "getDestroyProgress" /home/user/java/26.4.1/client/net/minecraft/world'
 #   boat delete "$id" --yes
 #
 # Save again after scripts/javaref-build.sh changes (a new reference release, say). A save uses

@@ -9,6 +9,17 @@ pub const HAPPY_GHAST_CAMERA_DISTANCE: f64 = 8.0;
 use crate::physics::{BlockSource, ray_aabb, ray_shape};
 use crate::world::block::Block;
 
+/// Java 26.4.1's `Camera.MAX_FOV`, in degrees (v1.13 Track 2).
+pub const MAX_FOV: f32 = 135.0;
+
+/// `Camera.calculateFov`: the FOV option in degrees times the gameplay
+/// modifier (speed, flying, the bow, FOV Effects), at most [`MAX_FOV`].
+/// Before 26.4.1 Quake Pro reached 165 degrees at full speed, where the near
+/// plane is wide enough to cut into a wall the player touches (MC-313903).
+pub fn view_fov(option: f32, modifier: f32) -> f32 {
+    (option * modifier).min(MAX_FOV)
+}
+
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CameraMode {
     #[default]
@@ -211,6 +222,40 @@ mod tests {
             Some(self.0.iter().find(|(at, _)| *at == p).map_or(Block::AIR, |(_, b)| *b))
         }
     }
+
+    /// Java 26.4.1's `Camera.MAX_FOV` and MC-313903: running over soul soil
+    /// in Soul Speed boots beside a wall. The near plane (`PROJECTION_Z_NEAR`)
+    /// has to stay inside the player's own half width, or it cuts the wall.
+    #[test]
+    fn the_near_plane_stays_inside_a_running_player_at_quake_pro() {
+        use crate::player::{HALF_WIDTH, MoveInput, Player};
+        struct Soul;
+        impl BlockSource for Soul {
+            fn block(&self, p: IVec3) -> Option<Block> {
+                Some(if p.y < 64 { crate::world::nether_biome_blocks::SOUL_SOIL } else { Block::AIR })
+            }
+        }
+        let mut player = Player::new(DVec3::new(0.5, 64.0, 0.5));
+        player.soul.set_level(3);
+        for _ in 0..40 {
+            player.tick(MoveInput { forward: 1.0, sprint: true, ..MoveInput::default() }, &Soul);
+        }
+        assert!(player.soul.active && player.sprinting);
+        let modifier = player.fov_modifier(1.0);
+        // How far the plane's corners are from the eye at 16:9: the most it
+        // can reach sideways, looking any way.
+        let reach = |fov: f32| {
+            let half = (f64::from(fov) / 2.0).to_radians().tan() * 0.05;
+            (half * 16.0 / 9.0).hypot(half).hypot(0.05)
+        };
+        assert!(reach(110.0 * modifier) > HALF_WIDTH, "26.4 cut the wall at {} degrees", 110.0 * modifier);
+        assert_eq!(view_fov(110.0, modifier), 135.0);
+        assert!(reach(MAX_FOV) < HALF_WIDTH);
+        assert_eq!(view_fov(90.0, 1.5), 135.0);
+        assert_eq!(view_fov(89.0, 1.5), 133.5, "nothing below the limit changes");
+        assert_eq!(view_fov(110.0, 0.1), 110.0 * 0.1);
+    }
+
     #[test]
     fn damage_tilt_scales_the_hurt_roll_but_not_the_death_roll() {
         let roll = |m: Mat4| m.transform_vector3(Vec3::X).y;

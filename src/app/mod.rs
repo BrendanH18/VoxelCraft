@@ -35,6 +35,7 @@ mod enchanting;
 mod farming;
 mod flight;
 mod focus_nav;
+mod fov;
 mod frame_limit;
 mod fullscreen;
 mod gamepad;
@@ -3460,18 +3461,7 @@ impl Game {
                 self.settings.view_bobbing,
                 self.settings.damage_tilt,
             ) * self.distortion.warp(alpha as f32, self.settings.distortion);
-            let fov = self.settings.fov.to_radians()
-                * if self.camera.first_person() && self.session.scoping() {
-                    // `getFieldOfViewModifier` returns the spyglass's 0.1
-                    // outright, ignoring FOV Effects.
-                    voxelcraft::content::spyglass::ZOOM_FOV_MODIFIER
-                } else {
-                    fov_effects(
-                        self.session.player.fov_modifier(alpha as f32) * (1.0 - 0.15 * self.bow_power().unwrap_or(0.0)),
-                        self.settings.fov_effects,
-                    )
-                };
-            (forward, effect, fov)
+            (forward, effect, self.view_fov(alpha as f32).to_radians())
         };
         let caster_light =
             scene.caster_light(&self.settings, camera, self.renderer.sun_supported && self.dimension.has_sky());

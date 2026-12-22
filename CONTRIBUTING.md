@@ -17,7 +17,7 @@ difference, fix and doc improvement moves it closer.
   that feels wrong: use the
   [bug report form](https://github.com/BrendanH18/VoxelCraft/issues/new?template=bug_report.yml).
 - **Spot a Java difference.** If something works but not the way it does in
-  Java Edition 26.3, use the
+  Java Edition 26.4.1, use the
   [Java difference form](https://github.com/BrendanH18/VoxelCraft/issues/new?template=java_difference.yml).
   The most useful reports say exactly what Java does.
 - **Fix something.** Issues labelled `good first issue` and `help wanted`
@@ -32,7 +32,7 @@ much code.
 
 ## Ground rules
 
-- **Java Edition 26.3 is the reference.** Match its behaviour, numbers and
+- **Java Edition 26.4.1 is the reference.** Match its behaviour, numbers and
   layouts rather than approximating them, and say in your pull request where
   the facts came from. If an exact match isn't practical, open an issue
   first: a deliberate difference is the maintainer's call, and it gets

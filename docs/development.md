@@ -251,13 +251,13 @@ the work ends:
 id=$(boat new --no-env --from voxelcraft-javaref --name voxelcraft-<purpose>-java --ttl 1800 --json \
     | jq -r 'select(.event=="ready") | .id')
 boat exec "$id" 'cat /home/user/java/README.md'
-boat exec "$id" 'rg -n "getDestroyProgress" /home/user/java/26.4/client/net/minecraft/world'
-boat exec "$id" 'javap -p -constants -classpath /home/user/java/26.4/client.jar net.minecraft.world.entity.player.Player'
+boat exec "$id" 'rg -n "getDestroyProgress" /home/user/java/26.4.1/client/net/minecraft/world'
+boat exec "$id" 'javap -p -constants -classpath /home/user/java/26.4.1/client.jar net.minecraft.world.entity.player.Player'
 boat delete "$id" --yes
 ```
 
-`/home/user/java/<version>/` has one folder per reference release, 26.3 and
-26.4:
+`/home/user/java/<version>/` has one folder per reference release: 26.3,
+26.4 and 26.4.1, the current reference:
 
 | Path | Holds |
 | --- | --- |
@@ -274,8 +274,8 @@ tools in `tools/` take these paths as their arguments once the worktree is
 in the sandbox (`boat push "$id" .`). Nothing under `/home/user/java` is
 VoxelCraft's to commit ([ground rules](../CONTRIBUTING.md#ground-rules)).
 
-`scripts/boat-javaref.sh --save` rebuilds the snapshot in about four
-minutes, using one start. It starts a fresh
+`scripts/boat-javaref.sh --save` rebuilds the snapshot in about five
+minutes for three releases, using one start. It starts a fresh
 sandbox with none of the account's secrets, runs
 [`scripts/javaref-build.sh`](../scripts/javaref-build.sh) there, saves the
 result under the same name and deletes the sandbox. The build script pins
