@@ -94,6 +94,11 @@ Choose your download:
 - Commands, data packs and mods can use every property of every block, such
   as `/setblock ~ ~ ~ repeater[facing=east,delay=3]`. Blocks set without
   properties now face north, as in Java.
+- Placing blocks follows Java more closely. Pillars such as basalt, bone
+  blocks and hay bales lie along the side you put them on from every
+  direction, trapdoors hang from the half of the block you click, and rails
+  start along the way you look. A trapdoor or fence gate placed next to power
+  closes again when the power goes.
 - `/data` and `/setblock` can read and set the mob in a spawner.
 - Dropped items, minecarts, boats, item frames, paintings and armour stands
   keep their UUID when you close the world, and with it their scores.

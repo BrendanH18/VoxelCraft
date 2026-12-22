@@ -37,7 +37,7 @@ use serde_json::Value;
 use super::{
     World,
     automation::Output,
-    block::Block,
+    block::{Block, Facing},
     dispensing::{self, Behaviour},
     redstone_blocks as r,
     vibration::{EventSource, GameEvent},
@@ -598,7 +598,7 @@ impl World {
                 let done = if crate::content::shulker_box::is_shulker_box(stack.item) {
                     self.dispense_shulker_box(front, d, &one)
                 } else {
-                    self.place_dispensed_block(front, stack.item)
+                    self.place_dispensed_block(front, d, stack.item)
                 };
                 if done {
                     self.consume_one(p, slot, stack);
@@ -707,14 +707,52 @@ impl World {
     }
 
     /// `PlaceBlockDispenseBehavior` for a block item other than a shulker
-    /// box: its default state into a replaceable cell in front.
-    fn place_dispensed_block(&mut self, front: IVec3, item: Item) -> bool {
+    /// box: its default state into a replaceable cell in front, a pillar,
+    /// trapdoor or rail turned by the dispenser.
+    fn place_dispensed_block(&mut self, front: IVec3, toward: IVec3, item: Item) -> bool {
         let Some(block) = item.block() else { return false };
-        if !self.get_block(front).is_some_and(|b| b.is_replaceable()) || !self.set_block(front, block) {
+        if !self.get_block(front).is_some_and(|b| b.is_replaceable()) {
             return false;
         }
+        let block = self.dispensed_state(front, toward, block);
+        if !self.set_block(front, block) {
+            return false;
+        }
+        self.redstone_placed_by(front);
         self.emit_block_event(front, GameEvent::BlockPlace, EventSource::NONE, None);
         true
+    }
+
+    /// `getStateForPlacement` of pillars, trapdoors and rails for Java's
+    /// `DirectionalPlaceContext`: it clicks the floor of the cell in front,
+    /// or with nothing below the side the dispenser shoots from, and looks
+    /// its way (north for one that points up or down).
+    fn dispensed_state(&mut self, front: IVec3, toward: IVec3, block: Block) -> Block {
+        use super::copper::{self, Family};
+        let there = self.get_block(front).unwrap_or(Block::AIR);
+        let face = if self.get_block(front - IVec3::Y) == Some(Block::AIR) { toward } else { IVec3::Y };
+        let ctx = crate::session::placement::PlaceContext {
+            clicked: front,
+            clicked_block: there,
+            face,
+            click: DVec3::new(0.5, 0.0, 0.5),
+            at: front,
+            facing: Facing::from_offset(toward).unwrap_or(Facing::North),
+            look: glam::Vec3::NEG_Y,
+            sneaking: false,
+        };
+        let turned = if let Some(trapdoor) = super::mount_states::trapdoor_placed(block, &ctx) {
+            self.placed_redstone_state(front, trapdoor)
+        } else if let Some(rail) = super::rails::placed(block, ctx.facing) {
+            rail
+        } else if copper::state(block).is_some_and(|c| c.family == Family::Chain) {
+            copper::placed(block, &ctx, |_| None).flatten().unwrap_or(block)
+        } else if super::end_blocks::pillar_axis(block).is_some() {
+            super::end_blocks::placed(block, face, None)
+        } else {
+            crate::session::placement::along_side(block, face)
+        };
+        turned.with_water(super::waterlog::holds_source(there))
     }
 }
 
