@@ -314,6 +314,11 @@ impl CommandFunction {
         Ok(lines)
     }
 
+    /// How many of its lines are read again for new arguments.
+    pub(super) fn macros(&self) -> u64 {
+        self.entries.iter().filter(|e| matches!(e, Entry::Macro(..))).count() as u64
+    }
+
     #[cfg(test)]
     pub(super) fn cached(&self) -> usize {
         self.cache.lock().unwrap_or_else(PoisonError::into_inner).len()

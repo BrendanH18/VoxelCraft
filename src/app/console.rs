@@ -362,6 +362,10 @@ impl Game {
             // doesn't exist for them (Java's dispatcher skips nodes
             // whose `requires` fails). A LAN guest's host decides.
             let local_command = self.lan.client.is_none() && (input.starts_with('/') || self.lan.host.is_none());
+            // v1.13 Track 7: unless a mod refuses it.
+            if local_command && !self.command_typed(Some(&self.lan.profile), input) {
+                return;
+            }
             if local_command && !self.host_level().allows(input) {
                 for line in voxelcraft::agent::unknown_command(input) {
                     self.console.push(line);

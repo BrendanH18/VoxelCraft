@@ -261,3 +261,69 @@ pub const TEST_FUEL: u64 = 100;
 /// Each differently styled part of a text.
 pub const PART_FUEL: u64 = 2_000;
 pub const READ_FUEL: u64 = 100_000;
+
+// Commands, scores, sounds and particles.
+
+/// The commands of one mod, and of all of them.
+pub const COMMANDS: usize = 128;
+pub const COMMANDS_ALL: usize = 1_024;
+/// A command's name, and an argument's.
+pub const COMMAND_NAME_CHARS: usize = 32;
+pub const COMMAND_DESCRIPTION_CHARS: usize = 256;
+/// The syntaxes of one command, and the arguments of one of them.
+pub const COMMAND_FORMS: usize = 32;
+pub const COMMAND_ARGS: usize = 16;
+/// The words one command's choices have together, and the length of one.
+pub const COMMAND_CHOICES: usize = 1_024;
+pub const COMMAND_CHOICE_CHARS: usize = 64;
+/// The bytes of a line that runs a mod's command: a command block's most.
+pub const COMMAND_LINE: usize = 32_500;
+/// The players or entities one argument may name.
+pub const COMMAND_ENTITIES: usize = 4_096;
+/// The bytes of a handler's `feedback` as JSON, which a guest's chat can
+/// take, and the characters of its `error`.
+pub const COMMAND_FEEDBACK: usize = 16 << 10;
+pub const COMMAND_ERROR_CHARS: usize = 1_024;
+/// What `command.run` costs before the command runs, each command it runs
+/// (a function's too), and each unit of the work the commands count (testing
+/// an entity is 1, changing a block 16).
+pub const COMMAND_RUN_FUEL: u64 = 20_000;
+pub const COMMAND_FUEL: u64 = 4_000;
+pub const COMMAND_WORK_FUEL: u64 = 300;
+/// Those whose work isn't counted: `/place` (before a template's blocks);
+/// `/datapack`; and `/locate` and `/reload`, which take most of what an
+/// event may use.
+pub const COMMAND_PLACE_FUEL: u64 = 5_000_000;
+pub const COMMAND_SLOW_FUEL: u64 = 20_000_000;
+pub const COMMAND_SLOWEST_FUEL: u64 = 40_000_000;
+/// The work of giving an item, loot, a recipe or an advancement to each
+/// player or entity, and of giving every recipe or advancement.
+pub const COMMAND_EACH_WORK: u64 = 25;
+pub const COMMAND_ALL_WORK: u64 = 1_500;
+/// The mobs, items, minecarts and decorations in the loaded levels before a
+/// mod's command can't add one.
+pub const COMMAND_WORLD_ENTITIES: usize = 4_096;
+/// How much `/data` may store for a mod, in the world's own measure: a value
+/// is 1, and 16 letters of text are 1 more.
+pub const COMMAND_STORAGE_WEIGHT: u64 = 250_000;
+/// The holders and scores a scoreboard may have before a mod can't add one.
+pub const SCORE_HOLDERS: usize = 16_384;
+pub const SCORES: usize = 65_536;
+/// The names a mod's UUID is compared with to find a player who isn't
+/// online: each takes an MD5.
+pub const SCORE_NAMES_TRIED: usize = 2_048;
+/// The objectives a mod may add to.
+pub const SCORE_OBJECTIVES: usize = 1_024;
+/// The length of a holder's or an objective's name.
+pub const SCORE_NAME_CHARS: usize = 64;
+/// The bytes of an objective's title as JSON.
+pub const SCORE_TITLE_BYTES: usize = 4 << 10;
+/// The players a mod may name at once for a sound or a particle.
+pub const EFFECT_PLAYERS: usize = 256;
+/// The sounds one mod may play in a tick, the particles it may ask for in
+/// how many calls, and what each costs.
+pub const SOUNDS_PER_TICK: u32 = 256;
+pub const PARTICLES_PER_TICK: u32 = 16_384;
+pub const PARTICLE_CALLS_PER_TICK: u32 = 256;
+pub const SOUND_FUEL: u64 = 5_000;
+pub const PARTICLE_FUEL: u64 = 5_000;

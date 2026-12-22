@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+mod commands;
 mod module_bounds;
 mod net;
 #[path = "../../tests/fixtures/mods/support.rs"]

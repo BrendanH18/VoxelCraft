@@ -91,6 +91,7 @@ events! {
     PlayerAttack "player.attack" server cancel;
     Chat "chat" server cancel;
     Command "command" server cancel;
+    CommandCalled "command.called" server after;
     BlockBroken "block.broken" server cancel;
     BlockPlaced "block.placed" server cancel;
     BlockUsed "block.used" server cancel;

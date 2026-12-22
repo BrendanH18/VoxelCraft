@@ -70,6 +70,18 @@ impl Functions {
         self.post_reload = true;
     }
 
+    /// v1.13 Track 7: the same functions, parsed again with the commands
+    /// mods have now. Not a reload: the load tag doesn't run again.
+    pub fn parse_again(&mut self, packs: &crate::datapack::DataPacks) {
+        let library = FunctionLibrary::from_files(packs.files("function"), packs.files("tags/function"));
+        // The log has them from the first time.
+        let (before, now) = (self.library.errors.len(), library.errors.len());
+        if now < before {
+            log::info!("{} functions and tags load now that mods have added commands", before - now);
+        }
+        self.library = Arc::new(library);
+    }
+
     /// Whether `#minecraft:load` runs on the next tick.
     pub fn load_due(&self) -> bool {
         self.post_reload

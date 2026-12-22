@@ -8,6 +8,7 @@ use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use voxelcraft::commands::modded;
 use voxelcraft::entity::PlayerId;
 use voxelcraft::lan::mods::ModList;
 use voxelcraft::mods::events::{level_name, place_json, player_uuid};
@@ -193,6 +194,9 @@ pub(super) struct WorldMods {
     inputs: BTreeMap<PlayerId, u32>,
     /// A tick or a delivery is under way, so the game isn't whole.
     busy: bool,
+    /// v1.13 Track 7: the mods' commands the world's functions were parsed
+    /// with ([`modded::changes`]).
+    parsed: u64,
 }
 
 impl WorldMods {
@@ -224,6 +228,9 @@ impl WorldMods {
             sent: BTreeMap::new(),
             inputs: BTreeMap::new(),
             busy: false,
+            // The functions are parsed after this, with what vc_init
+            // registered.
+            parsed: modded::changes(),
         }
     }
 
@@ -255,6 +262,7 @@ impl Game {
         self.share_mods();
         self.mods.server.post(Event::ServerStart, || json!({}));
         self.deliver_mod_events();
+        self.parse_functions_again();
         self.report_stopped_mods();
     }
 
@@ -312,6 +320,7 @@ impl Game {
         self.see_players();
         self.mods.server.post(Event::Tick, || json!({}));
         self.deliver_mod_events();
+        self.parse_functions_again();
         self.send_mod_messages();
         self.report_stopped_mods();
     }
@@ -386,6 +395,47 @@ impl Game {
     fn person_name(&self, id: PlayerId) -> Option<String> {
         let left = || self.mods.people.iter().find(|p| p.id == id).map(|p| p.name.clone());
         self.player_name(id).or_else(left)
+    }
+
+    /// v1.13 Track 7: parses the world's functions again when a mod added a
+    /// command since, which a function may have been left out for.
+    fn parse_functions_again(&mut self) {
+        let changes = modded::changes();
+        if std::mem::replace(&mut self.mods.parsed, changes) != changes {
+            self.functions.parse_again(self.data_packs.packs());
+        }
+    }
+
+    /// v1.13 Track 7: a player (`None`: the dedicated server's console) typed
+    /// a command. Asks the mods, and tells them of it when none refused.
+    /// False: do nothing, and say nothing.
+    pub(super) fn command_typed(&self, player: Option<&str>, line: &str) -> bool {
+        let mods = &self.mods.server;
+        if !mods.wants_before(Event::Command) && !mods.wants(Event::Command) {
+            return true;
+        }
+        let line = line.trim();
+        let line = line.strip_prefix('/').unwrap_or(line);
+        let fields = || {
+            let here = |name| Some((self.dimension, self.agents.players.get(name)?));
+            let away = |name| self.levels.iter().find_map(|l| Some((l.dimension, l.players.get(name)?)));
+            let (level, pos) = match player.map(|name| here(name).or_else(|| away(name))) {
+                None => (Dimension::Overworld, self.world_spawn.as_dvec3()),
+                Some(Some((level, bot))) => (level, bot.agent.session.player.pos),
+                Some(None) => (self.host_dimension_now(), self.session.player.pos),
+            };
+            json!({
+                "player": player.map(player_uuid),
+                "text": line,
+                "level": level_name(level),
+                "pos": place_json(pos),
+            })
+        };
+        if mods.ask(Event::Command, fields) {
+            return false;
+        }
+        mods.post(Event::Command, fields);
+        true
     }
 
     /// Who joined and left since the last tick.
@@ -494,6 +544,16 @@ impl Game {
 
     /// What a batch did besides changing the players and levels.
     pub(super) fn apply_mod_changes(&mut self, view: View) {
+        self.take_mod_view(view);
+        self.apply_command_outputs();
+        // Last, so a player reads what they were sent before they go.
+        self.apply_admin_outputs();
+    }
+
+    /// The part of that which a command does whose mod changed something:
+    /// whoever ran the command applies the outputs, and the next poll of the
+    /// network sees to the kicks.
+    pub(super) fn take_mod_view(&mut self, view: View) {
         self.mods.people = view.people;
         self.mods.sent = view.sent;
         for change in view.changes {
@@ -509,14 +569,11 @@ impl Game {
                 }
             }
         }
-        self.apply_command_outputs();
-        // Last, so a player reads what they were sent before they go.
         for (name, reason) in view.kicks {
             if !self.lan.kicks.iter().any(|(n, _)| *n == name) {
                 self.lan.kicks.push((name, reason));
             }
         }
-        self.apply_admin_outputs();
     }
 
     /// Tells the player about mods that were stopped, once each: a notice

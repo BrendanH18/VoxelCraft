@@ -36,7 +36,7 @@ impl NamedSound {
     }
 
     /// The id without `minecraft:`, or what is wrong with the sound.
-    fn checked(&self) -> Result<String, String> {
+    pub(crate) fn checked(&self) -> Result<String, String> {
         let id = self.event.strip_prefix("minecraft:").unwrap_or(&self.event);
         let (namespace, path) = crate::resource_pack::sounds::split(id);
         if id.len() > MAX_ID || !crate::resource_pack::stack::valid_location(namespace, path) {

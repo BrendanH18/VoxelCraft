@@ -569,6 +569,11 @@ impl Server<'_> {
         }
         let level = self.source_level(source)?;
         let p = self.loaded_block(source, level, *pos)?;
+        // v1.13 Track 7: a mod pays for the change, and for a light's, which
+        // is worked out at once.
+        let light = |b: Block| b.emission();
+        let lit = self.levels[level].world.get_block(p).is_some_and(|old| light(old) != light(block.0));
+        self.mod_pays(|| if lit { super::run::block_cost(200) } else { super::run::block_cost(1) })?;
         let world = &mut *self.levels[level].world;
         let broke = match mode {
             FillMode::Keep if world.get_block(p) != Some(Block::AIR) => return Err("Could not set the block".into()),

@@ -1357,8 +1357,9 @@ impl PermissionLevel {
             }
             "save-all" | "save-on" | "save-off" | "stop" => Self::Owners,
             // `help`, `list` (`players`), `seed` (level 0 on an integrated
-            // server) and everything that isn't a Java command.
-            _ => Self::All,
+            // server) and everything that isn't a Java command. v1.13
+            // Track 7: a mod's command says its own.
+            word => crate::commands::modded::find(word).map_or(Self::All, |c| c.level),
         }
     }
 

@@ -39,6 +39,11 @@ impl CommandStorage {
         }
     }
 
+    /// How much is stored, as [`Compound::weight`] has it.
+    pub fn weight(&self) -> u64 {
+        self.entries.values().map(Compound::weight).sum()
+    }
+
     /// The ids, for suggestions.
     pub fn ids(&self) -> impl Iterator<Item = &str> {
         self.entries.keys().map(String::as_str)
@@ -236,6 +241,8 @@ pub enum Bound {
     BossBar(String, bool, bool),
     /// v1.5 Track 2: the holders, found at this step.
     Score(super::scoreboard::StoreLink),
+    /// v1.13 Track 7: the number a mod's `command.run` returns.
+    Mod(std::rc::Rc<std::cell::Cell<i32>>),
 }
 
 /// `DataAccessor`: one entity's, block entity's or storage's data.
@@ -438,6 +445,7 @@ impl Server<'_> {
                 Ok(())
             }
             Accessor::Storage(id) => {
+                self.storage_room(id, old, &new)?;
                 if let Some(s) = self.storage.as_deref_mut() {
                     s.set(id, new);
                 }
@@ -496,6 +504,8 @@ impl Server<'_> {
             DataCmd::Get(t, None) => {
                 let a = self.accessor(source, t)?;
                 let data = Tag::Compound(self.data_of(&a)?);
+                // v1.13 Track 7: a mod pays for the text, colours and all.
+                self.mod_pays(|| 3 * data.weight())?;
                 self.say_text(self.query(&a, &data), false);
                 Ok(1)
             }
@@ -508,6 +518,8 @@ impl Server<'_> {
                     t if t.is_numeric() => t.as_f64().map_or(0, |v| v.floor() as i32),
                     t => t.collection_len().unwrap_or(0) as i32,
                 };
+                // v1.13 Track 7: a mod pays for the text, colours and all.
+                self.mod_pays(|| 3 * tag.weight())?;
                 self.say_text(self.query(&a, &tag), false);
                 Ok(result)
             }
@@ -669,6 +681,7 @@ impl Server<'_> {
                 }
             }
             Bound::Score(link) => self.store(link, success, result),
+            Bound::Mod(number) => number.set(result),
         }
     }
 

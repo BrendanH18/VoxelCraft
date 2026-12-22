@@ -4282,7 +4282,9 @@ Second wave, on tracks 0 and 1:
 6. **World, entity and mob operations**, custom mob operations included.
 7. **Commands and scores**: commands a mod registers, with typed arguments,
    permission levels, help and suggestions everywhere commands run;
-   `command.run`; scoreboards, sounds and particles.
+   `command.run`; scoreboards, sounds and particles. Implemented,
+   unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.13-track-7-commands-scores.md)).
 8. **Mod packs and art**: a mod's `data/` and `assets/` as packs; its block
    and item textures and models; its names in recipes, loot tables, tags,
    commands and creative tabs. Implemented,

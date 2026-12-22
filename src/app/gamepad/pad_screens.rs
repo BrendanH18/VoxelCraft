@@ -97,6 +97,10 @@ impl Game {
     /// dialog, with its feedback in the chat they share.
     pub(in crate::app) fn run_pad_command(&mut self, name: &str, line: &str) {
         let Some(id) = self.agents.players.get(name).map(|b| b.id) else { return };
+        // v1.13 Track 7: unless a mod refuses it.
+        if !self.command_typed(Some(name), line) {
+            return;
+        }
         let level = self.player_level(name);
         let lines = if !level.allows(line) {
             voxelcraft::agent::unknown_command(line).map(Into::into).into()

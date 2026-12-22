@@ -290,7 +290,8 @@ impl Server<'_> {
     /// `ExecutionContext.runCommandQueue`, then the run is over.
     fn drain(&mut self) {
         self.push_fresh();
-        while !self.exec.stopped() {
+        // v1.13 Track 7: or until a mod's fuel for it is gone.
+        while !self.exec.stopped() && self.allowance != Some(0) {
             let Some(entry) = self.exec.queue.pop_front() else { break };
             self.run_entry(entry);
             self.push_fresh();
@@ -317,6 +318,24 @@ impl Server<'_> {
         self.after_command();
         self.drain();
         result
+    }
+
+    /// v1.13 Track 7: [`Self::run_in_context`] for the number `/execute
+    /// store result` would store of the command: the last one a branch or a
+    /// function of it gave, 0 without any.
+    pub(in crate::commands) fn run_for_number(&mut self, source: &Source, cmd: &Cmd) -> Result<i32, String> {
+        let number = Rc::new(Cell::new(0));
+        let stores = vec![Bound::Mod(number.clone())];
+        let first = self.begin();
+        let result = match cmd {
+            Cmd::Execute(steps, run) => self.chain_with(source, stores, steps, run.as_deref()),
+            cmd => self.chain_with(source, stores, &[], Some(cmd)),
+        };
+        if first {
+            self.after_command();
+            self.drain();
+        }
+        result.map(|_| number.get())
     }
 
     /// `ExecutionContext.queueInitialFunctionCall` and its run.
@@ -406,6 +425,8 @@ impl Server<'_> {
             original.clone()
         };
         for f in functions {
+            // v1.13 Track 7: a mod pays for reading the lines made here.
+            self.mod_pays(|| 8 * f.macros())?;
             let lines = match f.instantiate(arguments) {
                 Ok(lines) => lines,
                 Err(e) => {
