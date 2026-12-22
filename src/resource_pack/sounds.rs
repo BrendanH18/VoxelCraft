@@ -109,6 +109,11 @@ fn registration(v: &Value) -> Result<(bool, Option<String>, Vec<Entry>), String>
     Ok((replace, subtitle, entries))
 }
 
+/// v1.13 Track 4: the weights one pick has added up, by event and depth.
+/// Events naming events that name events would otherwise be added up again
+/// for every path to them, which a pack can make take for ever.
+type Weights = HashMap<(String, u8), u32>;
+
 /// The registered events, by `namespace:path`.
 #[derive(Clone, Debug, Default)]
 pub struct Registry {
@@ -143,7 +148,7 @@ impl Registry {
         let r = self.events.get_mut(&event).expect("registered above");
         for e in entries {
             if let Entry::File(s) = &e
-                && s.file().is_none_or(|(ns, path)| stack.get_pack_file(&ns, &path).is_none())
+                && s.file().is_none_or(|(ns, path)| !stack.has_pack_file(&ns, &path))
             {
                 log::warn!("File {} does not exist, cannot add it to event {event}", s.name);
                 continue;
@@ -155,19 +160,27 @@ impl Registry {
     /// `WeighedSoundEvents.getWeight` (an event entry weighs the events it
     /// names, at most a few deep).
     pub fn weight(&self, event: &str) -> u32 {
-        self.weight_at(event, 0)
+        self.weight_at(event, 0, &mut Weights::new())
     }
 
-    fn weight_at(&self, event: &str, depth: u8) -> u32 {
+    fn weight_at(&self, event: &str, depth: u8, known: &mut Weights) -> u32 {
         let Some(r) = self.events.get(event) else { return 0 };
-        r.entries.iter().map(|e| self.entry_weight(e, depth)).fold(0u32, u32::saturating_add)
+        r.entries.iter().map(|e| self.entry_weight(e, depth, known)).fold(0u32, u32::saturating_add)
     }
 
-    fn entry_weight(&self, e: &Entry, depth: u8) -> u32 {
+    fn entry_weight(&self, e: &Entry, depth: u8, known: &mut Weights) -> u32 {
         match e {
             Entry::Vanilla { weight } => *weight,
             Entry::File(s) => s.weight,
-            Entry::Event(s) if depth < 8 => self.weight_at(&full(&s.name), depth + 1),
+            Entry::Event(s) if depth < 8 => {
+                let key = (full(&s.name), depth + 1);
+                if let Some(&weight) = known.get(&key) {
+                    return weight;
+                }
+                let weight = self.weight_at(&key.0, depth + 1, known);
+                known.insert(key, weight);
+                weight
+            }
             Entry::Event(_) => 0,
         }
     }
@@ -177,18 +190,18 @@ impl Registry {
     /// event's, its volume and pitch multiplied in. `None` when nothing is
     /// registered or every weight is 0.
     pub fn pick(&self, event: &str, mut roll: impl FnMut(u32) -> u32) -> Option<Pick> {
-        self.pick_at(event, &mut roll, 0)
+        self.pick_at(event, &mut roll, 0, &mut Weights::new())
     }
 
-    fn pick_at(&self, event: &str, roll: &mut impl FnMut(u32) -> u32, depth: u8) -> Option<Pick> {
+    fn pick_at(&self, event: &str, roll: &mut impl FnMut(u32) -> u32, depth: u8, known: &mut Weights) -> Option<Pick> {
         let r = self.events.get(event)?;
-        let total = self.weight_at(event, depth);
+        let total = self.weight_at(event, depth, known);
         if total == 0 {
             return None;
         }
         let mut at = roll(total) % total;
         for e in &r.entries {
-            let w = self.entry_weight(e, depth);
+            let w = self.entry_weight(e, depth, known);
             if at >= w {
                 at -= w;
                 continue;
@@ -196,14 +209,17 @@ impl Registry {
             return match e {
                 Entry::Vanilla { .. } => Some(Pick::Vanilla { event: event.to_string(), volume: 1.0, pitch: 1.0 }),
                 Entry::File(s) => Some(Pick::File(s.clone())),
-                Entry::Event(s) => self.pick_at(&full(&s.name), roll, depth + 1).map(|p| p.scaled(s.volume, s.pitch)),
+                Entry::Event(s) => {
+                    self.pick_at(&full(&s.name), roll, depth + 1, known).map(|p| p.scaled(s.volume, s.pitch))
+                }
             };
         }
         None
     }
 }
 
-fn full(id: &str) -> String {
+/// `id` with its namespace, `minecraft` when it has none.
+pub fn full(id: &str) -> String {
     let (ns, path) = split(id);
     format!("{ns}:{path}")
 }
@@ -360,5 +376,31 @@ mod tests {
             reg.pick("minecraft:f", |_| 0),
             Some(Pick::Vanilla { event: "minecraft:e".into(), volume: 0.5, pitch: 1.0 })
         );
+    }
+
+    /// v1.13 Track 4: a pack whose events each name the next many times
+    /// over has more paths than could ever be walked; each event is added
+    /// up once at each depth. An event that names itself ends too.
+    #[test]
+    fn events_naming_events_are_weighed_once() {
+        let mut reg = Registry::default();
+        let event = |name: String, times| Registration {
+            subtitle: None,
+            vanilla: false,
+            entries: vec![Entry::Event(Sound::new(name)); times],
+        };
+        for i in 0..8 {
+            reg.events.insert(format!("p:e{i}"), event(format!("p:e{}", i + 1), 200));
+        }
+        reg.events.insert(
+            "p:e8".into(),
+            Registration { subtitle: None, vanilla: false, entries: vec![Entry::File(Sound::new("p:a".into()))] },
+        );
+        assert_eq!(reg.weight("p:e7"), 200);
+        assert_eq!(reg.weight("p:e6"), 40_000);
+        assert_eq!(reg.weight("p:e0"), u32::MAX, "200 to the 8th, kept within the number");
+        assert!(matches!(reg.pick("p:e0", |n| n - 1), Some(Pick::File(_))));
+        reg.events.insert("p:self".into(), event("p:self".into(), 200));
+        assert_eq!((reg.weight("p:self"), reg.pick("p:self", |_| 0)), (0, None));
     }
 }

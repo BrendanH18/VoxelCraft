@@ -653,12 +653,20 @@ pub enum ResourceOrId {
     Inline(Value),
 }
 
+/// `serde_json` refuses what is in this many lists and objects.
+const JSON_DEPTH: usize = 128;
+
 impl ResourceOrId {
     /// Reads one from the start of `text`, returning how much it took.
     pub fn read(text: &str) -> Result<(Self, usize), String> {
         let first = text.chars().next().ok_or("Expected value")?;
         if first == '{' || first == '[' || first == '"' || first == '\'' || first.is_ascii_digit() || first == '-' {
             let (tag, used) = crate::nbt::parse_prefix(text).map_err(|e| format!("{e:?}"))?;
+            // v1.13: as deep as a file's JSON can be. A loot table takes
+            // much of the stack for each level.
+            if tag.too_deep(crate::nbt::MAX_DEPTH - JSON_DEPTH) {
+                return Err("Resulting NBT too deeply nested".into());
+            }
             return Ok((ResourceOrId::Inline(nbt_json(&tag)), used));
         }
         let end = text.find(|c: char| !(c.is_ascii_alphanumeric() || "_-.:/".contains(c))).unwrap_or(text.len());

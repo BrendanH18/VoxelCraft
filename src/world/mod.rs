@@ -496,6 +496,9 @@ pub struct World {
     pub loot_sequences: loot::RandomSequences,
     /// Tick-local inputs for pack loot text. Not part of a save.
     pub loot_text: Option<Arc<crate::loot_data::lore::GameText>>,
+    /// v1.13 Track 0: what the world tells the mods and asks them. Not
+    /// part of a save.
+    pub mods: crate::mods::Mods,
     workers: Workers,
     chunks: FxHashMap<IVec3, ChunkSlot>,
     columns: FxHashMap<IVec2, Column>,
@@ -511,6 +514,9 @@ pub struct World {
     /// v1.0 Track 3b: where unloaded chunks go (see [`chunk_records`]);
     /// `None` keeps them in memory.
     regions: Option<region::RegionStore>,
+    /// v1.13 Track 1: names of blocks of missing mods that found no
+    /// placeholder, by chunk; empty in nearly every world.
+    unnamed: FxHashMap<IVec3, crate::mods::content::saved::Names>,
     region_records: chunk_records::Records,
     gen_in_flight: FxHashSet<IVec3>,
     /// Chunks in flight that were loaded at once and unloaded again since:
@@ -578,6 +584,8 @@ pub struct World {
     remote: bool,
     light_updates: lighting::LightUpdates,
     sky_updates: lighting::LightUpdates,
+    /// v1.13 Track 6: [`World::light_visits`].
+    light_visits: u64,
     fluids: fluid::FluidState,
     fire: fire::FireState,
     lightning: lightning::State,
@@ -1178,6 +1186,7 @@ impl World {
             maps: Default::default(),
             loot_sequences: Default::default(),
             loot_text: None,
+            mods: Default::default(),
             workers: Workers::new(generator.clone()),
             generator,
             chunks: FxHashMap::default(),
@@ -1186,6 +1195,7 @@ impl World {
             legacy_walls: FxHashSet::default(),
             inhabited: FxHashMap::default(),
             regions: None,
+            unnamed: FxHashMap::default(),
             region_records: Default::default(),
             gen_in_flight: FxHashSet::default(),
             overtaken: FxHashSet::default(),
@@ -1227,6 +1237,7 @@ impl World {
             remote: false,
             light_updates: Default::default(),
             sky_updates: Default::default(),
+            light_visits: 0,
             fluids: Default::default(),
             fire: Default::default(),
             lightning: Default::default(),
@@ -1343,6 +1354,24 @@ impl World {
             .map(|s| s.data.clone())
             .or_else(|| self.saved.get(&cpos).cloned())
             .or_else(|| self.regions.as_ref()?.read(cpos)?.blocks)
+    }
+
+    /// v1.13 Track 1: the name a save gives `block`, the block of a missing
+    /// mod that is or just was at `p` (`gems:lamp[lit=true]`). `None` for
+    /// any other block.
+    pub fn missing_block_name(&self, p: IVec3, block: Block) -> Option<String> {
+        use crate::mods::content::saved;
+        if !saved::is_missing(block) {
+            return None;
+        }
+        let beside = || {
+            let list = self.unnamed.get(&chunk::chunk_of(p))?;
+            let at = chunk::local_of(p).as_usizevec3();
+            let cell = chunk::index(at.x, at.y, at.z) as u16;
+            list.binary_search_by_key(&cell, |(c, _)| *c).ok().map(|i| list[i].1.to_string())
+        };
+        let beside = if block == saved::UNNAMED { beside() } else { None };
+        beside.or_else(|| saved::state_name(block))
     }
 
     /// Lowest block y of this world's dimension.
@@ -1984,6 +2013,7 @@ impl World {
             slot.set_block(l.x as usize, l.y as usize, l.z as usize, block);
             slot.modified = true;
             slot.unsaved = true;
+            self.mods.block_changed(self.generator.dimension, p, old, block);
         }
         // Fire ages are saved state, but all ages have identical geometry
         // and lighting: don't invalidate meshes or copy light snapshots.
@@ -2543,6 +2573,9 @@ impl World {
     /// are scanned, so they keep their delays.
     fn insert_record(&mut self, pos: IVec3, record: region::ChunkRecord, light: InstallLight) {
         let Some(data) = record.blocks.clone() else { return };
+        if let Some(names) = &record.unnamed {
+            self.unnamed.insert(pos, names.clone());
+        }
         self.install_chunk(pos, data.clone(), true, Some(record), None, light);
         self.load_fires(pos, &data);
     }
@@ -3059,6 +3092,13 @@ impl World {
             false,
         )
         .map(|h| (h.cell, h.normal))
+    }
+
+    /// v1.13 Track 6: [`Self::raycast_hit`], stopped by any fluid too
+    /// (`ClipContext.Fluid.ANY`).
+    pub fn raycast_fluids(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<BlockHit> {
+        let hits = |b: Block| b.is_targetable() || b.is_fluid() || b.is_waterlogged() || bubble::is_column(b);
+        self.raycast_by(origin, dir, max_dist, hits, true, false)
     }
 
     /// DDA traversal stopping at the first cell `hits` accepts whose shape

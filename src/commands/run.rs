@@ -1,7 +1,5 @@
 //! What each command does, on a [`Server`].
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use glam::{DVec3, IVec3};
 
 use super::blocks::chunk_loaded;
@@ -15,10 +13,11 @@ use crate::advancement::{self, AdvancementId};
 use crate::agent::command::{EffectChange, XpChange, effect_feedback, from_java_rotation, java_look_at};
 use crate::crafting::book::RecipeId;
 use crate::enchant::{self, Enchantment};
+use crate::entity::custom::Summoned;
 use crate::entity::equipment::Slot;
 use crate::entity::targets::{Key, title_case};
 use crate::entity::trident::Owner;
-use crate::entity::{Entities, MobKind, PlayerId};
+use crate::entity::{Entities, PlayerId};
 use crate::inventory::Stack;
 use crate::particles::{Burst, Request};
 use crate::rules::GameMode;
@@ -34,6 +33,14 @@ const NOT_LOADED: &str = "That position is not loaded";
 pub(super) const BUDGET: u64 = 4_000_000;
 /// What changing or comparing one block costs of it.
 const BLOCK_COST: u64 = 16;
+pub(super) const TOO_MUCH: &str = "The command does too much at once and stopped";
+
+/// v1.13 Track 7: takes the fuel for `n` of work from what a mod allows.
+pub(super) fn pay(allowance: &mut Option<u64>, n: u64) {
+    if let Some(left) = allowance {
+        *left = left.saturating_sub(n.saturating_mul(crate::mods::limits::COMMAND_WORK_FUEL));
+    }
+}
 
 /// Every biome id, for arguments.
 pub fn biomes() -> impl Iterator<Item = &'static str> {
@@ -53,7 +60,7 @@ fn mode_name(mode: GameMode) -> &'static str {
     }
 }
 
-fn cause(kind: DamageType, by: Option<Owner>) -> Cause {
+pub(super) fn cause(kind: DamageType, by: Option<Owner>) -> Cause {
     let known = Cause::KNOWN.iter().find(|c| c.kind == kind);
     known.copied().unwrap_or(Cause::new(kind, "died")).by(by)
 }
@@ -126,11 +133,49 @@ impl Server<'_> {
 
     /// Adds `n` to the command's work, refusing once it is over the budget.
     pub(super) fn spend(&mut self, n: u64) -> Result<(), String> {
-        if self.spent > BUDGET {
-            return Err("The command does too much at once and stopped".into());
+        if self.spent > BUDGET || self.allowance == Some(0) {
+            return Err(TOO_MUCH.into());
         }
-        self.spent += n;
+        self.work(n);
         Ok(())
+    }
+
+    /// Notes `n` of work that is done. v1.13 Track 7: a mod pays for it.
+    pub(super) fn work(&mut self, n: u64) {
+        self.spent += n;
+        pay(&mut self.allowance, n);
+    }
+
+    /// v1.13 Track 7: work only a mod pays for, counted only for one, before
+    /// it is done. The error is for a mod that can't.
+    pub(super) fn mod_pays(&mut self, work: impl FnOnce() -> u64) -> Result<(), String> {
+        if self.allowance.is_some() {
+            let owed = self.owed.take();
+            pay(&mut self.allowance, owed.saturating_add(work()));
+        }
+        if self.allowance == Some(0) { Err(TOO_MUCH.into()) } else { Ok(()) }
+    }
+
+    /// Work that a mod pays with the next it does, where the server is only
+    /// read. [`Self::within`] says how much there may be.
+    pub(super) fn owe(&self, work: u64) {
+        if self.allowance.is_some() {
+            self.owed.set(self.owed.get().saturating_add(work));
+        }
+    }
+
+    /// The most work a thing that only reads the server may do: for a mod
+    /// what it can still pay.
+    pub(super) fn within(&self) -> u64 {
+        match self.allowance {
+            Some(left) => (left / crate::mods::limits::COMMAND_WORK_FUEL).saturating_sub(self.owed.get()).min(BUDGET),
+            None => BUDGET,
+        }
+    }
+
+    /// Whether a mod pays for what runs.
+    pub(super) fn for_mod(&self) -> bool {
+        self.allowance.is_some()
     }
 
     pub(super) fn loaded_level(&self, dimension: Dimension) -> Result<usize, String> {
@@ -143,7 +188,7 @@ impl Server<'_> {
 
     /// The entities of the level player `i` is in (v1.12 Track 1: each
     /// player's own).
-    fn home(&mut self, player: usize) -> Option<&mut Entities> {
+    pub(super) fn home(&mut self, player: usize) -> Option<&mut Entities> {
         let i = self.player_level(player)?;
         Some(&mut *self.levels[i].entities)
     }
@@ -174,6 +219,10 @@ impl Server<'_> {
         // custom commands nothing.
         if !matches!(cmd, Cmd::Execute(..) | Cmd::Function(..)) {
             self.exec.cost();
+        }
+        // v1.13 Track 7: a mod asked for it.
+        if self.allowance.is_some() {
+            self.toll(cmd)?;
         }
         match cmd {
             Cmd::Execute(steps, run) => self.chain(source, steps, run.as_deref()),
@@ -264,9 +313,7 @@ impl Server<'_> {
                 let [yaw, pitch] = rotation.map_or([0.0; 2], |r| resolve_rotation(r, &at));
                 let (yaw, pitch) = (wrap(yaw) as f32, pitch.clamp(-90.0, 90.0) as f32);
                 for &i in &players {
-                    let s = &mut *self.players[i].session;
-                    (s.spawn_bed, s.spawn_anchor, s.spawn_point) = (None, None, Some(p));
-                    s.spawn_angle = [yaw, pitch];
+                    self.set_spawn_point(i, p, [yaw, pitch]);
                 }
                 let who = self.who_players(&players);
                 self.say(format!(
@@ -349,6 +396,8 @@ impl Server<'_> {
             }
             Cmd::Xp { targets, amount, set, levels } => self.xp(source, targets, *amount, *set, *levels),
             Cmd::Score(c) => self.score_command(source, c),
+            // v1.13 Track 7.
+            Cmd::Mod(cmd) => self.mod_command(source, cmd),
             Cmd::XpQuery(target, levels) => {
                 let i = self.players(target, source)?[0];
                 let xp = &self.players[i].session.vitals.xp;
@@ -381,6 +430,17 @@ impl Server<'_> {
     // ---- /execute ---------------------------------------------------------
 
     fn chain(&mut self, source: &Source, steps: &[Step], run: Option<&Cmd>) -> Result<i32, String> {
+        self.chain_with(source, Vec::new(), steps, run)
+    }
+
+    /// v1.13 Track 7: [`Self::chain`], with stores to begin with.
+    pub(super) fn chain_with(
+        &mut self,
+        source: &Source,
+        stores: Vec<super::data::Bound>,
+        steps: &[Step],
+        run: Option<&Cmd>,
+    ) -> Result<i32, String> {
         // v1.5 Track 3: each source's `store` targets, earliest first.
         // v1.6 Track 5: `run` redirects to the dispatcher's root, so `run
         // execute …` goes on with the same chain (`BuildContexts`): its
@@ -400,7 +460,7 @@ impl Server<'_> {
             }
             _ => (steps, run),
         };
-        self.chain_from(vec![*source], vec![Vec::new()], false, steps, run)
+        self.chain_from(vec![*source], vec![stores], false, steps, run)
     }
 
     /// v1.6 Track 2: the chain from `all` on, for these sources (the rest
@@ -554,10 +614,7 @@ impl Server<'_> {
                 if !chunk_loaded(world, cell) {
                     return Err(NOT_LOADED.into());
                 }
-                let top = (world.min_y()..world.max_y())
-                    .rev()
-                    .find(|&y| world.get_block(cell.with_y(y)).is_some_and(|b| blocks_map(*map, b)));
-                let y = top.map_or(world.min_y(), |y| y + 1);
+                let y = column_top(world, *map, cell);
                 one(Source { pos: s.pos.with_y(f64::from(y)), ..*s })
             }
             Step::Rotated(r) => one(Source { rotation: resolve_rotation(*r, &at), ..*s }),
@@ -593,8 +650,16 @@ impl Server<'_> {
             // `chain` resolves a store's holders itself.
             Step::Store(_) => one(*s),
             // v1.6 Track 2.
-            Step::On(relation) => Ok(self.related(s, *relation)),
-            Step::Summon(kind) => one(self.summon_source(s, *kind)?),
+            Step::On(relation) => {
+                // It looks for them among the mobs.
+                let mobs: usize = self.levels.iter().map(|l| l.entities.mobs.len()).sum();
+                self.mod_pays(|| 1 + mobs as u64 / 16)?;
+                Ok(self.related(s, *relation))
+            }
+            Step::Summon(kind) => {
+                self.entity_room()?;
+                one(self.summon_source(s, *kind)?)
+            }
             // `chain_from` queues it.
             Step::IfFunction(..) => one(*s),
         }
@@ -635,7 +700,7 @@ impl Server<'_> {
             Condition::Block(pos, test) => {
                 let level = self.source_level(s)?;
                 let p = self.loaded_block(s, level, *pos)?;
-                yes(self.levels[level].world.get_block(p).is_some_and(|b| test.matches(b)))
+                yes(test.matches_in(self.levels[level].world, p))
             }
             Condition::Biome(pos, id) => {
                 let level = self.source_level(s)?;
@@ -721,7 +786,7 @@ impl Server<'_> {
         Ok([yaw, pitch])
     }
 
-    fn rotate(&mut self, t: Target, rotation: [f64; 2]) {
+    pub(super) fn rotate(&mut self, t: Target, rotation: [f64; 2]) {
         match t {
             Target::Player(i) => {
                 let p = &mut self.players[i].session.player;
@@ -836,7 +901,7 @@ impl Server<'_> {
     }
 
     /// `hurtServer`: whether the target took the hit.
-    fn hurt(&mut self, t: Target, amount: f32, cause: Cause) -> bool {
+    pub(super) fn hurt(&mut self, t: Target, amount: f32, cause: Cause) -> bool {
         let i = match t {
             Target::Entity(l, k) => return self.exists(t) && self.levels[l].entities.hurt_target(k, amount, cause),
             Target::Player(i) => i,
@@ -845,6 +910,7 @@ impl Server<'_> {
             return false;
         }
         let s = &mut *self.players[i].session;
+        s.expect_hit(cause);
         let inv = &s.inventory;
         let (points, toughness) = (inv.armor_points(), inv.armor_toughness());
         let (landed, taken) = s.vitals.hurt(amount, cause, s.mode.invulnerable(), |a| {
@@ -873,7 +939,7 @@ impl Server<'_> {
     }
 
     /// One effect change on one target: whether it took.
-    fn effect_one(&mut self, t: Target, change: EffectChange) -> bool {
+    pub(super) fn effect_one(&mut self, t: Target, change: EffectChange) -> bool {
         match t {
             Target::Player(i) => {
                 let p = &mut self.players[i];
@@ -1029,26 +1095,42 @@ impl Server<'_> {
     ) -> Result<Vec<Target>, String> {
         let mut changed = Vec::new();
         for t in self.targets(targets, source)? {
-            let tags = match t {
-                Target::Player(i) => Some(&mut self.players[i].session.tags),
-                Target::Entity(l, k) => self.levels[l].entities.target_tags_mut(k),
-            };
-            if tags.is_some_and(&change) {
+            if self.tags_mut(t).is_some_and(&change) {
                 changed.push(t);
             }
         }
         Ok(changed)
     }
 
+    pub(super) fn tags_mut(&mut self, t: Target) -> Option<&mut crate::entity::tags::Tags> {
+        match t {
+            Target::Player(i) => Some(&mut self.players[i].session.tags),
+            Target::Entity(l, k) => self.levels[l].entities.target_tags_mut(k),
+        }
+    }
+
     fn summon(
         &mut self,
         source: &Source,
-        kind: Option<MobKind>,
+        mob: Option<Summoned>,
         pos: Position,
         nbt: Option<&crate::nbt::Compound>,
     ) -> Result<i32, String> {
         let level = self.source_level(source)?;
-        let pos = pos.resolve(&self.at(source));
+        let (name, _) = self.summon_at(level, pos.resolve(&self.at(source)), mob, nbt)?;
+        self.say(format!("Summoned new {name}"));
+        Ok(1)
+    }
+
+    /// v1.13 Track 6: `/summon` at a place: the new entity's name, and
+    /// which it is unless it is lightning (`mob` is `None`).
+    pub(super) fn summon_at(
+        &mut self,
+        level: usize,
+        pos: DVec3,
+        mob: Option<Summoned>,
+        nbt: Option<&crate::nbt::Compound>,
+    ) -> Result<(String, Option<Target>), String> {
         if !pos.is_finite() || pos.x.abs().max(pos.z.abs()) >= 30_000_000.0 || pos.y.abs() >= 20_000_000.0 {
             return Err("Invalid position for summon".into());
         }
@@ -1056,12 +1138,15 @@ impl Server<'_> {
         if !chunk_loaded(l.world, pos.floor().as_ivec3()) {
             return Err("Unable to summon entity".into());
         }
-        let name = match kind {
-            Some(kind) if self.peaceful && kind.despawns_in_peaceful() => {
+        Ok(match mob {
+            Some(mob) if self.peaceful && mob.kind.despawns_in_peaceful() => {
                 return Err("Monsters cannot be summoned in Peaceful difficulty".into());
             }
-            Some(kind) => {
+            Some(Summoned { kind, custom }) => {
                 l.entities.spawn(kind, pos);
+                if let Some(def) = custom {
+                    l.entities.dress_last(def);
+                }
                 let key = Key::Mob(l.entities.mobs.len() - 1);
                 // `SummonCommand.createEntity`: `finalizeSpawn` (the biome
                 // coat of a wolf or rabbit) only when no NBT is given.
@@ -1080,7 +1165,7 @@ impl Server<'_> {
                     new.merge(&nbt);
                     self.set_entity_data(t, &old, &new)?;
                 }
-                self.levels[level].entities.target_name(key)
+                (self.levels[level].entities.target_name(key), Some(Target::Entity(level, key)))
             }
             None => {
                 l.entities.summon_lightning(pos, false);
@@ -1091,18 +1176,15 @@ impl Server<'_> {
                 if let Some(bolt) = l.entities.lightning.last_mut() {
                     bolt.silent = nbt.and_then(|n| n.boolean("Silent")).unwrap_or(false);
                 }
-                name.unwrap_or_else(|| "Lightning Bolt".into())
+                (name.unwrap_or_else(|| "Lightning Bolt".into()), None)
             }
-        };
-        self.say(format!("Summoned new {name}"));
-        Ok(1)
+        })
     }
 
     // ---- Players --------------------------------------------------------------
 
     fn advancement(&mut self, source: &Source, grant: bool, who: &Selector, wanted: &Wanted) -> Result<i32, String> {
         let players = self.players(who, source)?;
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let to = self.who_players(&players);
         let title = |id: AdvancementId| format!("[{}]", advancement::get(id).title);
         let (verb, prep, they) =
@@ -1115,12 +1197,7 @@ impl Server<'_> {
             }
             let mut count = 0;
             for &i in &players {
-                let progress = &mut self.players[i].session.advancements;
-                count += i32::from(if grant {
-                    progress.grant(*id, criterion, now)
-                } else {
-                    progress.revoke(*id, criterion)
-                });
+                count += i32::from(self.change_advancement(i, grant, *id, Some(criterion)));
                 self.players[i].session.reward_advancements();
             }
             if count == 0 {
@@ -1134,20 +1211,8 @@ impl Server<'_> {
         let chosen = chosen(wanted);
         let mut count = 0;
         for &i in &players {
-            let progress = &mut self.players[i].session.advancements;
             for &id in &chosen {
-                let due = if grant { !progress.is_done(id) } else { progress.started(id) };
-                if !due {
-                    continue;
-                }
-                for c in &advancement::get(id).criteria {
-                    if grant {
-                        progress.grant(id, &c.name, now);
-                    } else {
-                        progress.revoke(id, &c.name);
-                    }
-                }
-                count += 1;
+                count += i32::from(self.change_advancement(i, grant, id, None));
             }
             self.players[i].session.reward_advancements();
         }
@@ -1177,27 +1242,10 @@ impl Server<'_> {
         most: Option<i32>,
     ) -> Result<i32, String> {
         let players = self.players(targets, source)?;
-        let matches = |s: &Stack| test.matches(s);
         let mut total = 0;
         for &i in &players {
-            let inv = &mut self.players[i].session.inventory;
-            // `clearOrCountMatchingItems`: `-1` takes everything, 0 counts.
-            let mut left = most.unwrap_or(i32::MAX);
-            let slots = inv.slots.iter_mut().chain(&mut inv.armor).chain([&mut inv.offhand, &mut inv.cursor]);
-            for slot in slots {
-                let Some(stack) = slot.as_mut().filter(|s| matches(s)) else { continue };
-                if most == Some(0) {
-                    total += i32::from(stack.count);
-                    continue;
-                }
-                let taken = left.min(i32::from(stack.count));
-                left -= taken;
-                total += taken;
-                stack.count -= taken as u8;
-                if stack.count == 0 {
-                    *slot = None;
-                }
-            }
+            // `-1` takes everything, 0 counts.
+            total += self.take_items(i, |s| test.matches(s), most);
         }
         let who = match &players[..] {
             [one] => format!("player {}", self.players[*one].name),
@@ -1222,20 +1270,10 @@ impl Server<'_> {
         }
         let players = self.players(targets, source)?;
         self.spend(players.len() as u64 * block_cost(i64::from(count / size)))?;
+        self.mod_pays(|| players.len() as u64 * (count / size + 1).max(1) as u64 * stack_work(&stack))?;
         for &i in &players {
-            let mut left = count;
-            while left > 0 {
-                let part = left.min(size);
-                left -= part;
-                let s = &mut *self.players[i].session;
-                let over = s.inventory.add_stack(Stack { count: part as u8, ..stack });
-                let pos = s.player.pos;
-                if over > 0
-                    && let Some(entities) = self.home(i)
-                {
-                    entities.scatter(Stack { count: over, ..stack }, pos);
-                }
-            }
+            let over = self.add_items(i, stack, count);
+            self.scatter_at(i, over);
         }
         // v1.12 Track 6: `commands.give.success.single|multiple`, with the
         // item's display name and the player's.
@@ -1256,11 +1294,9 @@ impl Server<'_> {
         let name = mode_name(mode);
         let mut changed = 0;
         for i in self.players(targets, source)? {
-            if self.players[i].session.mode == mode {
+            if !self.change_mode(i, mode) {
                 continue;
             }
-            self.players[i].session.set_mode(mode);
-            self.outputs.push(Output::Mode(self.id(i), mode));
             changed += 1;
             if source.entity == Some(Target::Player(i)) {
                 self.say(format!("Set own game mode to {name}"));
@@ -1279,15 +1315,7 @@ impl Server<'_> {
         let what = if levels { "levels" } else { "points" };
         let mut changed = 0;
         for &i in &players {
-            let xp = &mut self.players[i].session.vitals.xp;
-            // `setExperiencePoints`: only within the current level.
-            if set && !levels && amount as u32 >= crate::simulation::experience::points_to_next(xp.level) {
-                continue;
-            }
-            changed += 1;
-            if let Some(volume) = (XpChange { set, amount: i64::from(amount), levels }).apply(xp) {
-                self.outputs.push(Output::Chime(self.id(i), volume));
-            }
+            changed += i32::from(self.change_xp(i, XpChange { set, amount: i64::from(amount), levels }));
         }
         if changed == 0 {
             return Err("Cannot set experience points above the maximum points for the player's current level".into());
@@ -1335,6 +1363,29 @@ impl Server<'_> {
             Some(v) => self.players(v, source)?,
             None => (0..self.players.len()).collect(),
         };
+        let shown = Shown {
+            particle: particle.clone(),
+            dimension: source.dimension,
+            pos,
+            delta: *delta,
+            speed: *speed,
+            count: *count,
+            force: *force,
+        };
+        let seen = self.show_particle(&shown, &viewers);
+        if seen == 0 {
+            return Err("The particle was not visible for anybody".into());
+        }
+        self.say(format!("Displaying particle minecraft:{}", id.trim_start_matches("minecraft:")));
+        Ok(seen as i32)
+    }
+
+    /// v1.13 Track 7: shows a particle as `/particle` does, unless none of
+    /// `viewers` is near enough, and returns how many of them are. Anyone
+    /// else near sees it too: a level's particles are everyone's.
+    pub(crate) fn show_particle(&mut self, shown: &Shown, viewers: &[usize]) -> usize {
+        let Shown { particle, dimension, pos, delta, speed, count, force } = shown;
+        let pos = *pos;
         // `ServerLevel.sendParticles`: 32 blocks, 512 forced.
         let reach = if *force { 512.0 } else { 32.0 };
         // v1.12 Track 1: a viewer in the source's level (`sendParticles`
@@ -1342,13 +1393,11 @@ impl Server<'_> {
         let seen = viewers
             .iter()
             .filter(|&&i| {
-                self.in_level(Target::Player(i), source.dimension)
+                self.in_level(Target::Player(i), *dimension)
                     && self.players[i].session.player.pos.floor().distance_squared(pos) < reach * reach
             })
             .count();
-        let Some(level) = self.level_of(source.dimension).filter(|_| seen > 0) else {
-            return Err("The particle was not visible for anybody".into());
-        };
+        let Some(level) = self.level_of(*dimension).filter(|_| seen > 0) else { return 0 };
         // Count 0 is one particle moving by `delta`.
         let speed = f64::from(*speed);
         let still = *count == 0;
@@ -1401,8 +1450,7 @@ impl Server<'_> {
         }
         let particles = &mut self.levels[level].entities.particles;
         made.into_iter().for_each(|request| particles.push(request));
-        self.say(format!("Displaying particle minecraft:{}", id.trim_start_matches("minecraft:")));
-        Ok(seen as i32)
+        seen
     }
 
     fn gaussian(&mut self) -> DVec3 {
@@ -1420,26 +1468,15 @@ impl Server<'_> {
         };
         let players = self.players(targets, source)?;
         let pos = pos.resolve(&self.at(source));
-        // `SoundEvent.getRange` of a variable-range event.
-        let range = 16.0 * f64::from(volume.max(1.0));
         let mut heard = Vec::new();
         for i in players {
-            let p = &self.players[i].session.player;
-            let d = pos - p.pos;
-            let (mut at, mut volume) = (pos, *volume);
             // `player.level() == level`, the source's (v1.12 Track 1: each
             // player's own).
             if self.dimension_of(Target::Player(i)) != source.dimension {
                 continue;
             }
-            if d.length_squared() > range * range {
-                if *min <= 0.0 {
-                    continue;
-                }
-                // Two blocks from the player, towards the sound.
-                at = p.pos + d / d.length() * 2.0;
-                volume = *min;
-            }
+            let player = self.players[i].session.player.pos;
+            let Some((at, volume)) = super::sound::heard(player, pos, *volume, *min) else { continue };
             let sound = sound.trim_start_matches("minecraft:").to_string();
             let played = PlayedSound { sound, source: *kind, pos: at, volume, pitch: *pitch };
             self.outputs.push(Output::Sound(self.id(i), played));
@@ -1454,6 +1491,18 @@ impl Server<'_> {
     }
 }
 
+/// v1.13 Track 7: what [`Server::show_particle`] shows.
+pub(crate) struct Shown {
+    pub particle: Particle,
+    pub dimension: Dimension,
+    pub pos: DVec3,
+    pub delta: DVec3,
+    pub speed: f32,
+    /// 0 is one particle that moves by `delta`.
+    pub count: i32,
+    pub force: bool,
+}
+
 fn wrap(angle: f64) -> f64 {
     (angle + 180.0).rem_euclid(360.0) - 180.0
 }
@@ -1462,6 +1511,15 @@ fn wrap(angle: f64) -> f64 {
 fn facing(at: &At, to: DVec3) -> [f64; 2] {
     let (yaw, pitch) = java_look_at(at.pos + DVec3::Y * at.anchor, to);
     [yaw, pitch]
+}
+
+/// `Level.getHeight`: over the highest block of `cell`'s column that `map`
+/// counts, or the world's lowest cell in an empty one.
+pub(super) fn column_top(world: &crate::world::World, map: Heightmap, cell: IVec3) -> i32 {
+    let top = (world.min_y()..world.max_y())
+        .rev()
+        .find(|&y| world.get_block(cell.with_y(y)).is_some_and(|b| blocks_map(map, b)));
+    top.map_or(world.min_y(), |y| y + 1)
 }
 
 /// `Heightmap.Types.isOpaque`.
@@ -1488,6 +1546,17 @@ fn chosen(wanted: &Wanted) -> Vec<AdvancementId> {
         Wanted::Through(id) => parents(*id).chain([*id]).chain(children(*id)).collect(),
         Wanted::Everything => all().collect(),
     }
+}
+
+/// v1.13: what a mod pays for each copy of something that takes `bytes` in
+/// the save, which is what `/data` costs it to write as many.
+pub(crate) fn copy_work(bytes: usize) -> u64 {
+    3 * bytes as u64 / 16
+}
+
+/// v1.13: [`copy_work`] of a stack.
+pub(crate) fn stack_work(stack: &Stack) -> u64 {
+    copy_work(crate::inventory::stack_to_string(Some(*stack)).len())
 }
 
 /// What each cell of an area costs a command.

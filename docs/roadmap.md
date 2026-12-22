@@ -152,6 +152,15 @@ build. Hosts, guests and the dedicated server console get help for the
 commands they can use, chat offers a choice of completions, and clicking
 coordinates prepares a teleport for the player to confirm.
 
+**Plan (2026-12-22): v1.13 is mods.** The release plan ended at v1.12,
+which waits for the owner's play. The owner asked for "the next big
+thing", built by many agents at once, and left the choice open. The
+integrator chose mod support (DEF-06), the only side feature of
+[§1.4](#14-what-can-follow-10) with nothing built, and wrote the
+[v1.13 plan](#v113-plan-2026-12-22) and the [design](mods.md). The owner
+hasn't reviewed either yet. The plan also takes in Java 26.4.1, released
+on 2026-12-17 ([§1.2](#12-reference-version-policy)).
+
 **Next three months (owner request, 2026-12-21).** The
 [three milestones](#three-month-build) pick up the open work on the
 unreleased 1.12 build. The release plan has no calendar dates, so the
@@ -353,6 +362,17 @@ block state and data or asset file 26.4 changes
 the reference for everything that list doesn't name
 ([v1.9 plan](#v19-plan-2026-12-08)).
 
+Rechecked 2026-12-22 for the v1.13 plan: Mojang's version manifest lists
+26.4.1 as a release (2026-12-17T14:36:40Z), so **Java 26.4.1 is the
+reference version from v1.13**. Its client jar is `c51ee711…` and its
+server jar `20079a47…`. A comparison of every file in both jars
+(`tests/fixtures/java/26.4.1/version_diff.json`) shows no change to a
+registry, block state, recipe, tag, loot table, model, texture or sound,
+so 26.3's and 26.4's fixtures stay the reference. One change applied here:
+the field of view stops at 135 degrees after effects (MC-313903). The
+[v1.13 Track 2 record](verification/2026-12-22-v1.13-track-2-java-26-4-1.md)
+lists every change with its decision.
+
 Recheck the latest stable Java version at milestone planning and before 1.0.
 Record new released core features as explicit scope changes with their
 dependencies and acceptance checks. Resolve those changes before calling
@@ -411,7 +431,7 @@ in the right-hand column stays mandatory for 1.0.
 | Commands | The full command and selector language; selectors, `/execute` and more built in [v1.4](#v14-plan-2026-12-03), scoreboards, teams, `/data`, boss bars and command blocks in [v1.5](#v15-plan-2026-12-04); functions, `/execute on` and the `predicate` option in [v1.6](#v16-plan-2026-12-06); the world border and more commands in [v1.7](#v17-plan-2026-12-07); styled text, the locator bar, dialogs and the command leftovers in [v1.8](#v18-plan-2026-12-07) | The cheat console's testing commands (game mode, rules, time, weather, teleport, give, kill, difficulty, spawn point) |
 | Custom skins | Skin selection and loading; built in [v1.5](#v15-plan-2026-12-04) Track 6 ([record](verification/2026-12-04-v1.5-track-6-custom-skins.md)): 64 × 64 and legacy 64 × 32 PNGs from the data folder's `skins/`, classic or slim arms, saved with the options and sent to LAN peers | The default player models |
 | Resource and data packs | Loading packs; built in [v1.6](#v16-plan-2026-12-06), [v1.7](#v17-plan-2026-12-07) and [v1.8](#v18-plan-2026-12-07) (worldgen files excepted under FE-01 and FE-02) | The built-in Java 26.3 recipes, loot tables and tags they would replace |
-| Mod and plugin APIs | All of it | — |
+| Mod and plugin APIs | All of it; planned as [v1.13](#v113-plan-2026-12-22) ([design](mods.md)) | — |
 
 **Fidelity exception FE-01 — original terrain noise (owner, 2026-10-30).**
 The Overworld keeps VoxelCraft's own noise and terrain algorithms; Java's
@@ -880,6 +900,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.10 | Per-player dimensions and known gaps, round 4 | Post-1.0 | LAN players travel between dimensions on their own (the first multiplayer work after 1.0), issue [#147](https://github.com/BrendanH18/VoxelCraft/issues/147), and the known-gap items that need no owner decision: LAN and UI, mob AI, textured mobs, block and sound polish, commands, packs and loot, and world generation, in eight tracks. See the [v1.10 plan](#v110-plan-2026-12-10) | Implemented, unverified (2026-12-10): plan approved by the owner on 2026-12-10; all eight tracks merged and integrated ([records](#v110-plan-2026-12-10)); version 1.10.0, LAN protocol 18, new worlds on generation 12. [1.10](delivery-records.md#published-updates) shipped on 2026-12-12 UTC with v1.9, fixes from #157 to #164, #173 and #174, and a playtest waiver |
 | v1.11 | Dedicated server | Post-1.0 | The whole game run with no window and no local player (`voxelcraft --server`); Java's `server.properties`, console, logs, autosave and clean stop; operators, whitelist and bans with their commands and permission levels; the Multiplayer screen's saved server list with a status ping. See the [v1.11 plan](#v111-plan-2026-12-11) | Implemented, unverified (2026-12-11): plan approved by the owner on 2026-12-11; all four tracks merged and integrated ([records](#v111-plan-2026-12-11)); version 1.11.0, LAN protocol 19. [1.11](delivery-records.md#published-updates) shipped on 2026-12-12 UTC with the [server reliability follow-up](#v111-server-reliability) and a playtest waiver |
 | v1.12 | A shared world and known gaps, round 5 | Post-1.0 | Commands, selectors and the Tab list across dimensions; dedicated server leftovers (`/locate`, tab completion, Windows console shutdown); textured Nether, End and equine mobs; mob AI, text, command and block polish leftovers; owner decisions 6 and 13; CI issues #184 and #193, in nine tracks. See the [v1.12 plan](#v112-plan-2026-12-14) | Implemented, unverified (2026-12-14): plan approved by the owner on 2026-12-14; all nine tracks merged and integrated ([records](#v112-plan-2026-12-14)); version 1.12.0. The [command discovery follow-up](#v112-command-discovery) introduced protocol 21. The [three-month build](#three-month-build) uses LAN protocol 22. The owner asked for the release on 2026-12-22 ([preparation](delivery-records.md#112-release-preparation)); publication waits for the owner |
+| v1.13 | Mods | Post-1.0 | Mod support (DEF-06): sandboxed WebAssembly mods with events, world, entity and player operations, commands, custom blocks, items and mobs, screens, HUD and keys, bundled data and resource packs, multiplayer checks, a Mods screen, a Rust SDK and example mods; and Java 26.4.1, in fifteen tracks. See the [v1.13 plan](#v113-plan-2026-12-22) | Implemented, unverified (2026-12-22): chosen by the integrator at the owner's request; the owner hasn't reviewed the [design](mods.md). All fifteen tracks merged and integrated, with two reviews ([record](verification/2026-12-22-v1.13-integration.md)); version 1.13.0, LAN protocol 23 |
 
 Notes:
 
@@ -4203,6 +4224,143 @@ terrain generation IDs.
 The scope leaves the [v1.12 plan](#v112-plan-2026-12-14)'s outstanding
 owner decisions, independent split-screen dimensions and internet
 hosting outside this build.
+
+<a id="v113-plan-2026-12-22"></a>
+
+**v1.13 plan: mods (owner request, 2026-12-22).** The owner asked for the
+next big thing, built by a swarm, and left the choice to the integrator.
+Mod and plugin APIs (DEF-06) are the last side feature with nothing built.
+Java Edition has no official mod API, so the [design](mods.md) is a
+VoxelCraft choice. It says what a mod is, what it can do and what it can
+never do, and it is the contract between the tracks. A game without mods
+must behave and save exactly as 1.12 does. Building it while v1.12 waits for
+the owner's play is the one waiting version
+[§7](#7-feature-completion-and-release-policy) allows.
+
+Each track works in its own worktree and Boat sandbox, allocates only from
+its [reservation](architecture.md#v113-track-reservations), checks its work
+with tests (save and reload evidence where state is saved), and writes a
+record under `docs/verification/`. The integrator updates this plan, the
+[inventory](requirements.md) and the release notes, bumps the version to
+1.13.0 and the LAN protocol to 23 once, and merges the tracks into one pull
+request.
+
+First wave, which the others build on or which needs nothing from them:
+
+0. **Runtime and loader**: finding, reading and refusing packages; wasmi
+   with fuel and memory limits; the interface, the operation table, the
+   event queue and before events; `log`, `events`, `storage`, `timer` and
+   `game`; mods started, ticked, saved and stopped by the game and the
+   dedicated server; `--mods-dir`, `--no-mods`, `mods.json`. Implemented,
+   unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.13-track-0-runtime-and-loader.md)).
+1. **Custom blocks and items**: definitions, numbers assigned at launch,
+   the block and item tables filled before anything reads them, behaviour
+   (hardness, tools, shapes, sounds, light, drops, facing), saves by name
+   and placeholders for missing mods. Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.13-track-1-blocks-items.md)); mod
+   blocks and items have no statistics.
+2. **Java 26.4.1**: compare it with 26.4, follow every change and make it
+   the reference. Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.13-track-2-java-26-4-1.md)): only
+   the 135-degree field of view limit applied.
+3. **Custom mobs**: named variants of existing mobs with their own texture,
+   attributes, loot, spawning and spawn egg, steered by scripted intents;
+   the movement speed attribute, which mobs ignored before. Implemented,
+   unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.13-track-3-custom-mobs.md)).
+4. **Screens and sounds the engine lacks**: chest-like menus that belong to
+   no block, for the host, split-screen seats and guests; dialogs shown to
+   and answered by the right split-screen seat; any sound played by its
+   name, a resource pack's own included. Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.13-track-4-menus-dialogs-sounds.md)).
+
+Second wave, on tracks 0 and 1:
+
+5. **Events**: every event of the design, for every kind of player and
+   every level. Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.13-track-5-events.md)).
+6. **World, entity and mob operations**, custom mob operations included.
+   Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.13-track-6-world-entity-mob-operations.md)).
+7. **Commands and scores**: commands a mod registers, with typed arguments,
+   permission levels, help and suggestions everywhere commands run;
+   `command.run`; scoreboards, sounds and particles. Implemented,
+   unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.13-track-7-commands-scores.md)).
+8. **Mod packs and art**: a mod's `data/` and `assets/` as packs; its block
+   and item textures and models; its names in recipes, loot tables, tags,
+   commands and creative tabs. Implemented,
+   unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.13-track-8-packs-and-art.md)).
+9. **Mods screen and worlds**: the list with details, errors and switches;
+   the prompt for a world whose mods are missing; Safe Mode. Implemented,
+   unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.13-track-9-mods-screen-and-worlds.md)).
+10. **Client mods**: HUD, keys and the client half's own operations.
+    Implemented, unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.13-track-10-client-mods.md)).
+11. **Multiplayer**: the mod list in the handshake, clear refusals, messages
+    between a mod's halves, and mods in the server list. Implemented,
+    unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.13-track-11-multiplayer.md)).
+12. **SDK and examples**: the Rust crate, example mods that together use
+    every group, `--check-mod`, a guide for authors and a CI job. The crate
+    has a function for every operation and a type for every event, and there
+    are seven examples. Implemented, unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.13-track-12-sdk.md)).
+13. **Player, dialog and menu operations**, split off from tracks 6 and 10 on
+    2026-12-22 to make them smaller. Implemented, unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.13-track-13-players-dialogs-menus.md)).
+14. **Every block's properties**, added on 2026-12-22 after the integration
+    review found blocks whose states mods couldn't tell apart: commands, data
+    packs and mods name every state of a block by Java's properties, and a
+    block set without properties is Java's default state. Pillars, trapdoors
+    and rails are placed as Java does. Implemented, unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.13-track-14-block-properties.md)).
+
+All fifteen were merged on 2026-12-22. Two reviews of the result, one where
+the tracks meet and one for hostile mods and guests, found 18 faults, all
+fixed ([integration](verification/2026-12-22-v1.13-integration.md)).
+
+Out of scope: native code or JVM mods, Minecraft mod formats, an online mod
+list or downloads, sending mods to guests, new mob bodies and animations,
+custom dimensions and world generation (FE-01, FE-02), and mods written
+without WebAssembly beyond content files.
+
+<a id="v113-known-gaps"></a>
+
+Known gaps of v1.13, for a later version. Each is in the record of its
+track:
+
+- **Older than v1.13.** The game doesn't keep every property Java's blocks
+  have, such as a barrel's `open` or the side a torch hangs on; commands take
+  them without effect ([record](verification/2026-12-22-v1.13-track-14-block-properties.md)).
+  The game's own facing blocks may be drawn turned to the north while a piston
+  moves them. A rail put beside the middle of a straight plain track bends the
+  track, which Java leaves straight (same record).
+  After a teleport into the air the first tick of the fall isn't counted, so
+  a drop of a whole number of blocks can hurt a point less. This hasn't been
+  compared with Java yet
+  ([record](verification/2026-12-22-v1.13-integration.md#ci-on-the-pull-request)).
+  `/locate` takes 1.5 to 7 seconds for ancient cities, trail ruins and
+  trial chambers. A loaded crossbow is named `minecraft:charged_crossbow`,
+  which isn't one of Java's ids.
+- **Mods' content.** The special crafts (decorated pots, firework stars,
+  shield patterns, copied books, extended maps) take the game's own items
+  only. Selectors, entity type tags, advancements and statistics see a
+  custom mob as the kind it is based on. Mods' blocks and items have no
+  statistics, and a spawner can't hold a custom mob.
+- **Mods' code.** Thrown items, fireballs, rockets, falling blocks and
+  lightning have no UUID and so no `entity.spawned`. A guest still sees
+  their own chat line when a mod refuses it. A mod isn't told how many
+  events were dropped in a flood. What happens later because of a guest,
+  such as TNT lit by redstone they placed, doesn't count as their doing, so
+  a mod pays for it itself. A custom click in chat reaches no mod; only
+  those in dialogs do. `particle` can't show the kinds the game doesn't draw
+  yet, such as `dust`.
+- **The Mods screen.** A change needs a restart of the game, and a mod that
+  a player removed for good stays in the world's record.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;

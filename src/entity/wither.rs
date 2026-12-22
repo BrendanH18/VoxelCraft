@@ -704,6 +704,15 @@ impl Entities {
                         Hit::Mob(j) => self.mobs.get(j).map(|m| grown(m.aabb())),
                         Hit::Boss(struck) => boss.box_of(struck),
                     };
+                    self.sculk.flies("wither_skull", Default::default());
+                    let struck = match hit {
+                        Hit::Mob(j) => self.mobs.get(j).map(|m| super::trident::Owner::Mob(m.uid)),
+                        Hit::Player(id) => Some(super::trident::Owner::Player(id)),
+                        _ => None,
+                    };
+                    if hit != Hit::Block {
+                        self.sculk.tell_hit(k.pos, None, struck, source);
+                    }
                     match hit_box {
                         Some((lo, hi)) => {
                             let at = super::projectile::hit_location(k.previous_pos, k.pos, lo, hi);
@@ -749,7 +758,7 @@ impl Entities {
                 if !struck.is_dragon() {
                     // v1.0 gap Track 8b: the crystal's blast names the Wither.
                     let wither = owner.map(|_| super::MobKind::Wither);
-                    let blow = super::dragon::Blow::projectile(damage, false).blamed_on(wither);
+                    let blow = super::dragon::Blow::projectile(damage, false).of("wither_skull").blamed_on(wither);
                     events.push(EntityEvent::DragonStruck { hit: struck, blow, by: None });
                 }
             }
@@ -783,6 +792,8 @@ impl Entities {
             Hit::Mob(j) => {
                 let damage = if owner.is_some() { SKULL_DAMAGE } else { SKULL_MAGIC_DAMAGE };
                 let m = &mut self.mobs[j];
+                let kind = if owner.is_some() { "wither_skull" } else { "magic" };
+                m.expect_hit(kind, k.owner.filter(|_| owner.is_some()).map(super::trident::Owner::Mob));
                 if m.refuses_hit(damage) {
                     return;
                 }
@@ -843,6 +854,7 @@ impl Entities {
             let eye = m.look_eye();
             let push = (eye - center).normalize_or_zero() * knockback;
             m.wither_credit = KILL_CREDIT_SECS;
+            m.expect_hit(BLAST_CAUSE.kind.id(), None);
             if m.blast(damage, push, &mut self.rng) {
                 killed.push((m.kind, m.pos));
             }

@@ -1,0 +1,7 @@
+{
+  "name": "Polished Copycat",
+  "textures": {
+    "all": "minecraft:block/polished_andesite",
+    "end": "gallery:block/nothing_here"
+  }
+}

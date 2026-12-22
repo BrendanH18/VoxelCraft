@@ -382,6 +382,8 @@ pub struct Vitals {
     /// The damage type of the hit that killed the player, while it is known
     /// (not saved: a restored dead player keeps only the text).
     killed_by: Option<super::damage::DamageType>,
+    /// v1.13 Track 5: who dealt that hit, or else has the kill credit.
+    pub(crate) slain_by: Option<crate::entity::trident::Owner>,
     /// v1.0 gap Track 8f: the player the death message names ("was slain
     /// by" them) until the game puts in their profile name
     /// ([`Vitals::name_killer`]). v1.0 gap Track 8g: any attacker, mob or
@@ -429,11 +431,14 @@ pub struct Vitals {
     /// v1.8 Track 6: Fire Protection levels worn at the last tick, for
     /// [`Vitals::ignite`]'s `burning_time`. Not saved.
     pub fire_protection: u32,
+    /// v1.13 Track 5: the mods that hear of hits, while one does. Not saved.
+    pub(crate) gate: Option<Box<crate::mods::hurt::Gate>>,
 }
 
 impl Default for Vitals {
     fn default() -> Self {
         Self {
+            gate: None,
             attributes: Default::default(),
             fire_protection: 0,
             health: MAX_HEALTH,
@@ -460,6 +465,7 @@ impl Default for Vitals {
             previous_fall_y: None,
             death: None,
             killed_by: None,
+            slain_by: None,
             killer: None,
             combat: Default::default(),
             credit_player: None,
@@ -762,6 +768,11 @@ impl Vitals {
         if cause.is(Tag::IsFire) && self.effects.has(super::effects::Effect::FireResistance) {
             return (0.0, 0.0);
         }
+        // v1.13 Track 5: a mod may refuse a hit that would land.
+        let within = self.since_damage < INVULNERABLE && !cause.is(Tag::BypassesCooldown);
+        if !(within && amount <= self.last_damage) && self.mods_refuse(amount, cause) {
+            return (0.0, 0.0);
+        }
         // v1.9 Track 7: Java 26.4's `#bypasses_cooldown` (`generic_kill`)
         // skips the hurt cooldown.
         let landed = if self.since_damage < INVULNERABLE && !cause.is(Tag::BypassesCooldown) {
@@ -837,6 +848,7 @@ impl Vitals {
             let (death, killer) = self.combat.death_message(cause, self.kill_credit());
             self.death = Some(death);
             self.killed_by = Some(cause.kind);
+            self.slain_by = super::death_message::attacker(cause).or(self.kill_credit());
             self.killer = killer;
             self.time_since_rest = 0;
         }
@@ -846,6 +858,7 @@ impl Vitals {
         if self.effects.has(super::effects::Effect::Infested) {
             self.infested_hits = self.infested_hits.saturating_add(1);
         }
+        self.mods_hear_hit(amount, lost, cause);
         (landed, taken)
     }
 

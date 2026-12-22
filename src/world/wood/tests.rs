@@ -285,7 +285,8 @@ fn switches_place_on_every_mount_and_keep_their_family() {
             assert!(matches!(r::component(twin), Some(Component::Button { mount: m, .. }) if m == mount));
         }
         if f < 7 {
-            let t = r::placed(switches::trapdoor(f), IVec3::NEG_Y, Facing::North);
+            let ceiling = crate::session::placement::PlaceContext::clicking(IVec3::NEG_Y);
+            let t = crate::world::mount_states::trapdoor_placed(switches::trapdoor(f), &ceiling).unwrap();
             assert!(matches!(r::component(t), Some(Component::Trapdoor { top: true, iron: false, .. })));
             assert_eq!(nb::switch_oak(t.0).map(|(_, w)| w), Some(wood));
         }

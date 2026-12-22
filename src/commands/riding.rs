@@ -12,6 +12,8 @@
 //! ([`crate::session::PlayerSession::follow_camera`]), as
 //! `ServerPlayer.tick` snaps a spectator to its camera.
 
+use rustc_hash::FxHashMap;
+
 use super::reader::{Parse, Reader};
 use super::selector::{ENTITY, PLAYER, Selector, itself};
 use super::{Server, Source, Target};
@@ -72,7 +74,7 @@ fn vehicle_id(e: &crate::entity::Entities, k: Key) -> Option<u32> {
 
 impl Server<'_> {
     /// `Entity.getVehicle`.
-    fn vehicle_of(&self, t: Target) -> Option<Target> {
+    pub(super) fn vehicle_of(&self, t: Target) -> Option<Target> {
         let (l, id) = match t {
             Target::Player(i) => (self.player_level(i)?, self.players[i].session.player.vehicle?),
             Target::Entity(l, Key::Mob(i)) => (l, self.levels[l].entities.mobs[i].riding?),
@@ -81,20 +83,30 @@ impl Server<'_> {
         self.levels[l].entities.vehicle_key(id).map(|k| Target::Entity(l, k))
     }
 
-    /// `getSelfAndPassengers` reaching `vehicle`.
+    /// `getSelfAndPassengers` reaching `vehicle`, which isn't a player. It
+    /// goes from there down, since any number can ride on each other.
     fn carries(&self, t: Target, vehicle: Target) -> bool {
         if t == vehicle {
             return true;
         }
-        let Target::Entity(l, k) = t else { return false };
-        let e = &self.levels[l].entities;
-        let passengers = e.related(k, crate::entity::relations::Relation::Passengers);
-        passengers.into_iter().any(|p| match p {
-            crate::entity::relations::Related::Entity(pk) => self.carries(Target::Entity(l, pk), vehicle),
-            crate::entity::relations::Related::Player(id) => {
-                self.players.iter().position(|p| p.session.id == id).is_some_and(|i| Target::Player(i) == vehicle)
+        let (Target::Entity(l, k), Target::Entity(vl, Key::Mob(v))) = (t, vehicle) else { return false };
+        let e = &*self.levels[l].entities;
+        let Some(wanted) = vehicle_id(e, k).filter(|_| l == vl) else { return false };
+        let mob = &e.mobs[v];
+        let Some(mut under) = mob.riding.filter(|_| mob.alive()) else { return false };
+        if under == wanted {
+            return true;
+        }
+        let living = e.mobs.iter().filter(|m| m.alive());
+        let rides: FxHashMap<u32, Option<u32>> = living.map(|m| (MOB_VEHICLE | m.uid, m.riding)).collect();
+        for _ in 0..rides.len() {
+            match rides.get(&under) {
+                Some(Some(next)) if *next == wanted => return true,
+                Some(Some(next)) => under = *next,
+                _ => return false,
             }
-        })
+        }
+        false
     }
 
     /// `startRiding(vehicle, force = true)`, where the game has a seat.
@@ -188,28 +200,73 @@ impl Server<'_> {
         }
     }
 
+    /// v1.13 Track 6: `/ride <t> mount <v>`.
+    pub(super) fn mount(&mut self, t: Target, v: Target) -> Result<(), String> {
+        if let Some(current) = self.vehicle_of(t) {
+            return Err(format!("{} is already riding {}", self.display_name(t), self.display_name(current)));
+        }
+        if matches!(v, Target::Player(_)) {
+            return Err("Players can't be ridden".into());
+        }
+        if self.carries(t, v) {
+            return Err("Can't mount entity on itself or any of its passengers".into());
+        }
+        if self.dimension_of(t) != self.dimension_of(v) {
+            return Err("Can't mount entity in different dimension".into());
+        }
+        let Target::Entity(l, vk) = v else { unreachable!("a player was refused") };
+        if !self.start_riding(t, l, vk) {
+            return Err(format!("{} couldn't start riding {}", self.display_name(t), self.display_name(v)));
+        }
+        self.moved(t);
+        Ok(())
+    }
+
+    /// v1.13 Track 6: `/ride <t> dismount`, for one that rides
+    /// ([`Self::vehicle_of`]).
+    pub(super) fn dismount(&mut self, t: Target) {
+        match t {
+            Target::Player(i) => {
+                let l = self.player_level(i).expect("the vehicle's level");
+                let id = self.players[i].session.id;
+                let level = &mut self.levels[l];
+                let at = level.entities.dismount(&*level.world, id);
+                let s = &mut *self.players[i].session;
+                if let Some(pos) = at {
+                    s.player.pos = pos;
+                }
+                s.player.vehicle = None;
+                s.player.vel = glam::DVec3::ZERO;
+            }
+            Target::Entity(l, Key::Mob(m)) => {
+                // v1.12 Track 6: off a mob without a seat, onto the
+                // middle of its top (`getDismountLocationForPassenger`).
+                let e = &mut *self.levels[l].entities;
+                let top = e.mobs[m]
+                    .riding
+                    .and_then(|v| e.mount(v))
+                    .filter(|v| v.mount.is_none())
+                    .map(crate::entity::passengers::dismount);
+                let rider = &mut e.mobs[m];
+                rider.riding = None;
+                if let Some(top) = top {
+                    rider.pos = top;
+                }
+            }
+            _ => {}
+        }
+        self.moved(t);
+    }
+
     pub(super) fn ride(&mut self, source: &Source, cmd: &RideCmd) -> Result<i32, String> {
+        // Who rides on what is looked for among the mobs, a few times over.
+        let mobs: usize = self.levels.iter().map(|l| l.entities.mobs.len()).sum();
+        self.mod_pays(|| mobs as u64 / 4)?;
         match cmd {
             RideCmd::Mount(target, vehicle) => {
                 let t = self.target(target, source)?;
                 let v = self.target(vehicle, source)?;
-                if let Some(current) = self.vehicle_of(t) {
-                    return Err(format!("{} is already riding {}", self.display_name(t), self.display_name(current)));
-                }
-                if matches!(v, Target::Player(_)) {
-                    return Err("Players can't be ridden".into());
-                }
-                if self.carries(t, v) {
-                    return Err("Can't mount entity on itself or any of its passengers".into());
-                }
-                if self.dimension_of(t) != self.dimension_of(v) {
-                    return Err("Can't mount entity in different dimension".into());
-                }
-                let Target::Entity(l, vk) = v else { unreachable!("a player was refused") };
-                if !self.start_riding(t, l, vk) {
-                    return Err(format!("{} couldn't start riding {}", self.display_name(t), self.display_name(v)));
-                }
-                self.moved(t);
+                self.mount(t, v)?;
                 self.say(format!("{} started riding {}", self.display_name(t), self.display_name(v)));
                 Ok(1)
             }
@@ -219,37 +276,7 @@ impl Server<'_> {
                     return Err(format!("{} is not riding any vehicle", self.display_name(t)));
                 };
                 let vehicle = self.display_name(v);
-                match t {
-                    Target::Player(i) => {
-                        let l = self.player_level(i).expect("the vehicle's level");
-                        let id = self.players[i].session.id;
-                        let level = &mut self.levels[l];
-                        let at = level.entities.dismount(&*level.world, id);
-                        let s = &mut *self.players[i].session;
-                        if let Some(pos) = at {
-                            s.player.pos = pos;
-                        }
-                        s.player.vehicle = None;
-                        s.player.vel = glam::DVec3::ZERO;
-                    }
-                    Target::Entity(l, Key::Mob(m)) => {
-                        // v1.12 Track 6: off a mob without a seat, onto the
-                        // middle of its top (`getDismountLocationForPassenger`).
-                        let e = &mut *self.levels[l].entities;
-                        let top = e.mobs[m]
-                            .riding
-                            .and_then(|v| e.mount(v))
-                            .filter(|v| v.mount.is_none())
-                            .map(crate::entity::passengers::dismount);
-                        let rider = &mut e.mobs[m];
-                        rider.riding = None;
-                        if let Some(top) = top {
-                            rider.pos = top;
-                        }
-                    }
-                    _ => {}
-                }
-                self.moved(t);
+                self.dismount(t);
                 self.say(format!("{} stopped riding {vehicle}", self.display_name(t)));
                 Ok(1)
             }

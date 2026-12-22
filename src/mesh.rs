@@ -542,6 +542,7 @@ fn emissive(b: Block) -> bool {
 fn light_classes() -> &'static [u8] {
     static CLASSES: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
     CLASSES.get_or_init(|| {
+        crate::mods::content::seal();
         (0..crate::world::block::STATE_CAPACITY)
             .map(|id| {
                 let b = Block(id as u16);
@@ -1081,6 +1082,7 @@ const SWEEP_HIDES: u8 = 4;
 fn sweep_classes() -> &'static [u8] {
     static CLASSES: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
     CLASSES.get_or_init(|| {
+        crate::mods::content::seal();
         (0..crate::world::block::STATE_CAPACITY)
             .map(|id| {
                 let b = Block(id as u16);
@@ -1141,7 +1143,10 @@ impl Look {
 
     fn table() -> &'static [Self] {
         static LOOKS: std::sync::OnceLock<Box<[Look]>> = std::sync::OnceLock::new();
-        LOOKS.get_or_init(|| (0..crate::world::block::STATE_CAPACITY).map(|id| Self::of(Block(id as u16))).collect())
+        LOOKS.get_or_init(|| {
+            crate::mods::content::seal();
+            (0..crate::world::block::STATE_CAPACITY).map(|id| Self::of(Block(id as u16))).collect()
+        })
     }
 }
 
@@ -2845,7 +2850,8 @@ mod tests {
         let mut world = crate::world::lighting::flat_test_world(columns, -64);
         let states: Vec<Block> = (1..crate::world::block::STATE_CAPACITY as u16)
             .map(Block)
-            .filter(|&b| b.kind() != RenderKind::Invisible && crate::commands::blocks::java_id(b) != "air")
+            .filter(|&b| b.kind() != RenderKind::Invisible && !crate::mods::content::owns_state(b.0))
+            .filter(|&b| crate::commands::blocks::java_id(b) != "air")
             .collect();
         let cells: Vec<glam::IVec3> = (66..94)
             .step_by(2)

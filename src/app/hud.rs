@@ -154,7 +154,7 @@ impl Game {
         let mut ui = Ui::with_scale(w as f32, h as f32, self.ui_scale());
         let (sw, sh) = ui.size();
         // v1.8 Track 5: `keybind` components show these keys.
-        self.settings.keys.publish();
+        self.settings.keys.publish(self.mods.keys.list());
 
         if self.session.player.head_in_water(&self.world) {
             ui.rect(0.0, 0.0, sw, sh, [0.05, 0.15, 0.4, 0.3]);
@@ -274,6 +274,8 @@ impl Game {
             let fills = self.boss_bar_lerp.borrow_mut().at(&shown, now);
             super::boss_bars::custom_bars_ui(&mut ui, &shown, &fills, sw, sh, bar_y);
         }
+        // v1.13 Track 10: mods' HUDs, over the game's own.
+        self.mods_hud_ui(&mut ui, &self.lan.profile, || self.dial_of(&self.session.player));
         if hud && self.show_debug {
             self.debug_ui(&mut ui);
         }
@@ -1074,6 +1076,10 @@ impl Game {
         if let Container::Beacon(_) = self.body.container {
             return super::beacon::TOP_H;
         }
+        // v1.13 Track 4: a mod's menu has 1 to 6 rows (`ChestMenu`).
+        if let Some(rows) = self.mod_menu_rows() {
+            return rows as f32 * SLOT + 14.0;
+        }
         match self.open_container_count() {
             5 => return SLOT + 14.0,
             // A double chest's six rows (`ContainerScreen`, 54 slots).
@@ -1182,6 +1188,12 @@ impl Game {
             // columns right of the mount.
             for (i, x, y) in screen.slots() {
                 out.push((SlotRef::Chest(i), px + x - 1.0, py + y - 1.0));
+            }
+            self.top_h()
+        } else if let Container::Mod(_) = self.body.container {
+            for i in 0..self.open_container_count() {
+                let (col, row) = ((i % 9) as f32, (i / 9) as f32);
+                out.push((SlotRef::Chest(i), px + 7.0 + col * SLOT, py + 18.0 + row * SLOT));
             }
             self.top_h()
         } else if matches!(self.body.container, Container::Chest(_) | Container::Minecart(_)) {
@@ -1397,7 +1409,8 @@ impl Game {
             (Container::Stonecutter(_) | Container::Loom(_) | Container::Cartography(_) | Container::Beacon(_), _) => {
                 self.workstation_title()
             }
-            (Container::Trading(_), _) => "",
+            // A mod's styled title is drawn below.
+            (Container::Trading(_) | Container::Mod(_), _) => "",
             (Container::Inventory, GameMode::Survival) => "Inventory",
             (Container::Inventory, GameMode::Creative) => "Creative",
             (Container::Inventory, GameMode::Adventure) => "Adventure Inventory",
@@ -1415,6 +1428,10 @@ impl Game {
         } else if let Container::Beacon(_) = self.body.container {
             // R14: `BeaconScreen.extractLabels` draws only its two power
             // labels, no title.
+        } else if let Container::Mod(id) = self.body.container {
+            let title = self.session.mod_menu_as(id).map(|m| m.title()).unwrap_or_default();
+            let title = super::mod_menus::title_line(&title, PANEL_W as i32 - 16);
+            ui.styled_with(px + 8.0, py + 6.0, &title, style::srgb(token::TITLE_TEXT), false, 1.0);
         } else {
             style::title(ui, px + 8.0, py + 6.0, title);
         }
@@ -1432,7 +1449,8 @@ impl Game {
             self.smithing_ui(ui, px, py);
         } else if super::workstations::is_workstation(self.body.container) {
             self.workstation_ui(ui, px, py);
-        } else if self.has_top_section() && !matches!(self.body.container, Container::Chest(_) | Container::Minecart(_))
+        } else if self.has_top_section()
+            && !matches!(self.body.container, Container::Chest(_) | Container::Minecart(_) | Container::Mod(_))
         {
             // v0.18 Track 2: the arrow toward the result (Java's 24 x 16,
             // the survival inventory's smaller), filling with a furnace's
@@ -1455,7 +1473,7 @@ impl Game {
             }
         }
         let py = py + self.top_h();
-        if matches!(self.body.container, Container::Chest(_) | Container::Minecart(_)) {
+        if matches!(self.body.container, Container::Chest(_) | Container::Minecart(_) | Container::Mod(_)) {
             style::title(ui, px + 8.0, py + 6.0, "Inventory");
         }
         if self.shows_armor() {
@@ -1542,6 +1560,10 @@ impl Game {
                     draw_decorations(ui, x, y, stack, false);
                     let n = stack.count.to_string();
                     ui.text(x + 17.0 - Ui::text_width(&n), y + 9.0, &n, YELLOW);
+                } else if matches!(self.body.container, Container::Mod(_)) {
+                    // v1.13 Track 4: its counts can be prices, so they show
+                    // in Creative too.
+                    draw_stack(ui, x, y, stack, true, self.dial_of(&self.session.player));
                 } else {
                     self.stack_ui(ui, x, y, stack);
                 }
@@ -1677,6 +1699,9 @@ impl Game {
         }
         if let (Container::Chest(p), SlotRef::Chest(i)) = (self.body.container, slot) {
             return self.world.chest_slot(p, i);
+        }
+        if let (Container::Mod(id), SlotRef::Chest(i)) = (self.body.container, slot) {
+            return self.session.mod_menu_as(id)?.stack(i);
         }
         if super::workstations::is_workstation_slot(slot) {
             return self.workstation_slot(slot);
@@ -2257,7 +2282,8 @@ impl Game {
             (false, format!("Seed: {}", self.world.generator.seed)),
         ]);
         let reduced = self.gamerules.bool("reduced_debug_info");
-        let left = debug_lines(left, reduced);
+        // v1.13 Track 3: a mod's mob under the crosshair.
+        let left = debug_lines(left.into_iter().chain(self.custom_mob_line().map(|l| (false, l))), reduced);
         let right = debug_lines(right, reduced);
 
         for (i, line) in left.iter().enumerate() {

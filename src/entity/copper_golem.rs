@@ -528,7 +528,7 @@ impl Entities {
                 } else {
                     s.unreachable_ttl -= 1;
                 }
-                if m.leash.is_some() || (m.ai == super::mob::Ai::Panic && m.ai_timer > 0.) || m.burning {
+                if m.leash.is_some() || (m.ai == super::mob::Ai::Panic && m.ai_timer > 0.) || m.burning || m.steered() {
                     s.interrupt();
                     continue;
                 }

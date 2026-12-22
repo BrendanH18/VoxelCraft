@@ -38,6 +38,7 @@ pub mod conduit_hunt;
 pub mod copper_golem;
 pub mod creaking;
 pub mod crystal;
+pub mod custom;
 mod diagnostics;
 pub mod dragon;
 mod dragon_model;
@@ -67,10 +68,12 @@ mod m3_restart_tests;
 pub mod minecart;
 mod mob;
 pub use mob::Illusion;
+pub use mob::intent;
 pub mod mob_anim;
 pub mod mob_combat;
 mod mob_index;
 pub mod mob_steps;
+pub(crate) mod mod_events;
 pub mod model;
 mod monster_spawns;
 pub mod mooshroom;
@@ -116,6 +119,7 @@ mod spawn_rules;
 mod spawning;
 pub mod sulfur_cube;
 pub mod tags;
+mod target_state;
 pub mod targets;
 pub mod thrown;
 mod tipped_arrow;
@@ -393,6 +397,8 @@ pub enum EntityEvent {
     /// the projectile's source; it is never returned.
     ProjectileLanded {
         pos: DVec3,
+        /// v1.13 Track 5: the mob or player it hit, for `projectile.hit`.
+        on: Option<trident::Owner>,
     },
     /// Shared block impact for target blocks, touched redstone ore and
     /// candles a burning arrow lights.
@@ -1212,6 +1218,11 @@ pub trait MobWorld: BlockSource {
     fn cave_biome(&self, p: IVec3) -> crate::world::terrain::Biome {
         self.biome(p.x, p.z)
     }
+    /// v1.13 Track 3: the id of the biome at a block in any dimension, with
+    /// what `/fillbiome` set.
+    fn biome_id(&self, p: IVec3) -> &'static str {
+        self.nether_biome_at(p).map_or_else(|| self.cave_biome(p).name(), |b| b.name())
+    }
     /// Java 26.3's gameplay/snow_golem_melts environment attribute.
     fn snow_golem_melts(&self, p: IVec3) -> bool {
         self.nether_biome(p.x, p.z).is_some() || self.cave_biome(p).snow_golem_melts()
@@ -1347,6 +1358,9 @@ impl MobWorld for World {
     }
     fn cave_biome(&self, p: IVec3) -> crate::world::terrain::Biome {
         self.biome_at(p)
+    }
+    fn biome_id(&self, p: IVec3) -> &'static str {
+        self.biome_name_at(p)
     }
     fn in_fortress(&self, p: IVec3) -> bool {
         self.generator.in_fortress(p)
@@ -1719,6 +1733,8 @@ pub const DEPARTED_MAX: usize = 64;
 
 pub struct Entities {
     pub mobs: Vec<Mob>,
+    /// v1.13 Track 3: the intents mods gave this level's mobs.
+    steering: mob::intent::Steering,
     /// v1.4: what mobs and projectiles saw players do, for the players'
     /// advancements.
     pub reports: crate::session::events::Reports,
@@ -1842,6 +1858,10 @@ pub struct Entities {
     pub(crate) loot_players: Vec<(PlayerId, crate::loot_data::EntityView)>,
     /// Shared with the level only while a pack resolves loot text.
     pub loot_text: Option<std::sync::Arc<crate::loot_data::lore::GameText>>,
+    /// v1.13 Track 0: what the entities tell the mods and ask them.
+    pub mods: crate::mods::Mods,
+    /// v1.13 Track 5: the entities the mods were told of.
+    told: Option<mod_events::Census>,
     /// R13b: the POI tickets villagers in other dimensions hold here.
     pub(super) foreign_claims: Vec<villager_poi::AwayClaim>,
     next_villager_id: u64,
@@ -2068,6 +2088,7 @@ impl Entities {
 
     pub fn new(seed: u64) -> Self {
         Self {
+            steering: Default::default(),
             mobs: Vec::new(),
             reports: Default::default(),
             fangs: Vec::new(),
@@ -2130,6 +2151,8 @@ impl Entities {
             trade_sequences: None,
             loot_players: Vec::new(),
             loot_text: None,
+            mods: Default::default(),
+            told: None,
             foreign_claims: Vec::new(),
             next_villager_id: 1,
             raids: Default::default(),
@@ -2274,7 +2297,7 @@ impl Entities {
 
     fn attacker_of(m: &Mob) -> crate::simulation::death_message::Attacker {
         crate::simulation::death_message::Attacker {
-            name: m.name.as_str().map_or_else(|| crate::simulation::death_message::mob_name(m.kind), str::to_string),
+            name: m.shown_name(),
             weapon: m.equipment.main_hand().and_then(|s| s.name.as_str()).map(str::to_string),
             alive: m.alive(),
         }
@@ -2575,6 +2598,7 @@ impl Entities {
                 weapon: None,
             });
             let before = m.health;
+            m.expect_hit(if by.is_some() { "player_explosion" } else { "explosion" }, by);
             let dead = m.blast(damage, push, &mut self.rng);
             if dead {
                 killed.push((i, m.kind, m.pos, m.burning));
@@ -2707,29 +2731,26 @@ impl Entities {
         baby: bool,
     ) -> Option<Vec<crate::inventory::Stack>> {
         use crate::datapack::game_loot as pack;
-        if !pack::any_under("entities") {
-            return None;
-        }
-        let over = pack::lookup(&pack::mob_table(kind))?;
+        // v1.13 Track 3: a custom mob's own table. As for a mob summoned
+        // with a `DeathLootTable`, one nothing defines drops nothing; one of
+        // the game's own drops what that kind does (below).
+        let own = self.custom_loot_table(kind, pos);
+        let over = match own {
+            Some(id) => match pack::lookup(id) {
+                None if custom::drops_of(id).is_some() => return None,
+                None => return Some(Vec::new()),
+                Some(over) => over,
+            },
+            None if !pack::any_under("entities") => return None,
+            None => pack::lookup(&pack::mob_table(kind))?,
+        };
         if baby && nether::babies_drop_nothing(kind) {
             return Some(Vec::new());
         }
         // v1.8 Track 1: the whole context: the mob, the killing damage's
         // type and entities (a mob, a projectile's shooter, a player) with
         // their equipment and effects, the player who last hurt it.
-        // The mob that just died there: of the dead mobs of its kind at
-        // `pos`, the one dead the shortest time, the latest on a tie (an
-        // earlier corpse may still lie there).
-        let i = self
-            .mobs
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| m.kind == kind && !m.alive() && m.pos.distance_squared(pos) < 0.01)
-            .min_by(|(a, x), (b, y)| {
-                let (x, y) = (x.dying.unwrap_or(0.0), y.dying.unwrap_or(0.0));
-                x.total_cmp(&y).then(b.cmp(a))
-            })
-            .map(|(i, _)| i);
+        let i = self.dead_mob_at(kind, pos);
         let mut death = self.death_context(i, kind, pos, player_kill, looting);
         death.this.flags.on_fire |= burning;
         death.this.flags.baby |= baby;
@@ -2877,6 +2898,8 @@ impl Entities {
         if pack.is_some() || (baby && nether::babies_drop_nothing(kind)) {
             return;
         }
+        // v1.13 Track 3: a custom mob whose table is another kind's.
+        let kind = self.custom_loot_table(kind, pos).and_then(custom::drops_of).unwrap_or(kind);
         // Large slimes only split. Tiny magma cubes drop nothing; sizes 2 and 4 drop cream.
         if (kind == MobKind::Slime && size > 1) || (kind == MobKind::MagmaCube && size == 1) {
             return;
@@ -3090,6 +3113,7 @@ impl Entities {
         inventory: &mut crate::inventory::Inventory,
     ) -> Vec<crate::inventory::Stack> {
         let mut picked = Vec::new();
+        let (mods, level) = (&self.mods, self.dimension);
         self.items.retain_mut(|item| {
             if item.pickup_delay > 0.0 || !item.touches_player(player) || item.owner.is_some_and(|o| Some(o) != id) {
                 return true;
@@ -3097,6 +3121,9 @@ impl Entities {
             let left = inventory.add_stack(item.stack);
             if left < item.stack.count {
                 picked.push(item.stack);
+                if let Some(id) = id {
+                    Self::tell_pickup(mods, level, id, item, item.stack.count - left);
+                }
             }
             item.stack.count = left;
             left > 0
@@ -4140,9 +4167,11 @@ impl Entities {
         // returns false before blaming anyone (v1.10 Track 3: after the
         // kind's own entry, the guardian's stroll).
         mob.hurt_server_entry();
-        if mob.refuses_hit(damage) {
+        mob.expect_hit(mob.blow.map_or("player_attack", |b| b.damage), Some(trident::Owner::Player(owner)));
+        if mob.turns_hit_away(damage, true) {
             return None;
         }
+        mob.expect_hit(mob.blow.map_or("player_attack", |b| b.damage), Some(trident::Owner::Player(owner)));
         let kind = mob.kind;
         // v0.15 Track E: the killer a raid credits as a hero.
         mob.player_hit_by(owner);
@@ -4262,7 +4291,12 @@ impl Entities {
         let extra = crate::knockback::attack_strength(0.0, u32::from(knockback), sprint_knockback);
         // Fire Aspect is a post-attack effect: a hit `hurtServer` refuses
         // (the hurt cooldown, v1.0 gap Track 8d) sets nothing alight.
-        let landed = !self.mobs[index].refuses_hit(damage);
+        // v1.13 Track 5: nor does a hit a mod refuses do anything else.
+        let blow = if smash > 0.0 { "mace_smash" } else { "player_attack" };
+        if self.mobs[index].refused_by_mods(damage, blow, Some(trident::Owner::Player(owner))) {
+            return (None, false);
+        }
+        let landed = !self.mobs[index].refuses_hit_itself(damage);
         if fire > 0.0 && landed {
             self.mobs[index].ignite(fire);
         }
@@ -4371,7 +4405,10 @@ impl Entities {
                 Some(ratio) => crate::knockback::sweep_damage_at(base, ratio, bonus, strength),
                 None => sweep_damage(base, level, bonus, strength),
             };
-            if fire > 0.0 && !self.mobs[i].refuses_hit(damage) {
+            if self.mobs[i].refused_by_mods(damage, "player_attack", Some(trident::Owner::Player(owner))) {
+                continue;
+            }
+            if fire > 0.0 && !self.mobs[i].refuses_hit_itself(damage) {
                 self.mobs[i].ignite(fire);
             }
             // `hurtServer`'s push away from the attacker, then the sweep's along its facing.

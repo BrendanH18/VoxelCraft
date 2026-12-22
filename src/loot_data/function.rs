@@ -602,8 +602,7 @@ impl Function {
                 let Some(state) = &ctx.block_state else { return true };
                 // The properties of `block`'s state definition that the
                 // broken state has (`hasProperty`).
-                let known = crate::java_registry::block(short_id(block), "")
-                    .map(|b| crate::commands::blocks::properties(b).into_iter().map(|(k, _)| k).collect::<Vec<_>>());
+                let known = crate::commands::blocks::property_names(short_id(block));
                 let copied: Vec<(&str, &str)> = properties
                     .iter()
                     .filter(|p| known.as_ref().is_none_or(|k| k.iter().any(|n| n == p)))

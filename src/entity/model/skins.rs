@@ -25,6 +25,9 @@ use glam::{Quat, Vec3};
 
 use super::{BoxFrame, Cuboid, EntityMesh, EntityVertex, Rgb};
 
+mod coat;
+pub use coat::{Layer, coat, layer};
+
 /// The mob atlas's size in texels.
 pub const ATLAS_W: usize = 1024;
 /// v1.5 Track 1: twice as tall for the wolf coats. v1.12 Track 4: twice
@@ -549,6 +552,16 @@ impl Skin {
     fn origins(self) -> [u32; 4] {
         self.0.map(|t| if t == NO_LAYER { NO_ORIGIN } else { packed(t) })
     }
+
+    /// v1.13 Track 3: [`Self::origins`] of a custom mob, whose own texture
+    /// takes the place of its base's coat.
+    fn origins_of(self, mob: Option<&crate::mods::mobs::Definition>) -> [u32; 4] {
+        let Some(mob) = mob else { return self.origins() };
+        self.0.map(|t| match t {
+            NO_LAYER => NO_ORIGIN,
+            t => crate::mods::mobs::textures::origin(mob, t).unwrap_or(packed(t)),
+        })
+    }
 }
 
 // ------------------------------------------------------------ the UV net
@@ -741,7 +754,7 @@ pub(super) fn push(
     out: &mut EntityMesh,
     c: &Cuboid,
     tex: &TexBox,
-    skin: Skin,
+    (skin, mob): (Skin, Option<&crate::mods::mobs::Definition>),
     frame: &BoxFrame,
     (light, torch): ([u8; 4], u8),
     tint: ([f32; 3], f32),
@@ -753,7 +766,7 @@ pub(super) fn push(
         min: [c.min[0], c.min[1], c.min[2], f32::from(tex.uv[0])],
         max: [c.max[0], c.max[1], c.max[2], f32::from(tex.uv[1])],
         net: [tex.size[0], tex.size[1], tex.size[2], if tex.mirror { 1.0 } else { 0.0 }],
-        skins: skin.origins(),
+        skins: skin.origins_of(mob),
         color: [colour[0], colour[1], colour[2], tint_layers(skin)],
         light: [light[0], torch, light[2], light[3]],
         shade: [s[0], s[1], s[2], s[3], s[4], s[5], 0, 0],
@@ -897,7 +910,8 @@ pub fn atlas() -> &'static [u8] {
 /// The atlas texel at `(x, y)`.
 pub fn atlas_texel(x: i32, y: i32) -> Rgba {
     if x < 0 || y < 0 || x as usize >= ATLAS_W || y as usize >= ATLAS_H {
-        return [0; 4];
+        // v1.13 Track 3: custom mobs' textures lie below.
+        return crate::mods::mobs::textures::texel(x, y);
     }
     let i = (y as usize * ATLAS_W + x as usize) * 4;
     let a = atlas();
@@ -1097,7 +1111,7 @@ mod tests {
             &mut out,
             &c,
             &tex,
-            Skin::layers(&[Some(RABBIT), Some(RABBIT_TOAST)]),
+            (Skin::layers(&[Some(RABBIT), Some(RABBIT_TOAST)]), None),
             &frame,
             ([255, 0, 0, 0], 0),
             ([0.0; 3], 0.0),
@@ -1116,7 +1130,7 @@ mod tests {
         assert!((out[36].uv[1] - out[0].uv[1] - (ty - oy)).abs() < 1e-4);
         // The instanced form carries the same box and net.
         let mut gpu = EntityMesh::default();
-        push(&mut gpu, &c, &tex, Skin::one(RABBIT), &frame, ([255, 0, 0, 0], 0), ([0.0; 3], 0.0));
+        push(&mut gpu, &c, &tex, (Skin::one(RABBIT), None), &frame, ([255, 0, 0, 0], 0), ([0.0; 3], 0.0));
         assert_eq!(gpu.skinned().len(), 1);
         assert_eq!(gpu.skinned()[0].tex(), tex);
         assert!(gpu.is_empty() && gpu.boxes().is_empty());

@@ -21,6 +21,12 @@ use super::chunk::{CHUNK_VOLUME, ChunkData};
 /// that use no states newer than they know.
 const MAGIC: &[u8; 4] = b"VXC4";
 const V3_MAGIC: &[u8; 4] = b"VXC3";
+/// v1.13 Track 1: written only when a chunk holds blocks of mods. A chunk's
+/// record is a `u8` 0 and VXC4's runs, or a `u8` 1 and the names and runs of
+/// a version 2 region record.
+const NAMED_MAGIC: &[u8; 4] = b"VXC5";
+/// Every header this build reads.
+const KNOWN: [&[u8]; 5] = [MAGIC, V3_MAGIC, V2_MAGIC, LEGACY_MAGIC, NAMED_MAGIC];
 const V3_CAPACITY: u16 = 16384;
 const V2_MAGIC: &[u8; 4] = b"VXC2";
 const V2_CAPACITY: u16 = 4096;
@@ -219,13 +225,15 @@ impl Storage {
         buf.extend_from_slice(V2_MAGIC);
         buf.extend_from_slice(&(chunks.len() as u32).to_le_bytes());
         let mut max_id = 0;
+        let mut mods = false;
         for (pos, data) in chunks {
             for c in pos.to_array() {
                 buf.extend_from_slice(&c.to_le_bytes());
             }
             let rle = encode(data);
-            max_id =
-                rle.as_chunks::<4>().0.iter().map(|run| u16::from_le_bytes([run[2], run[3]])).fold(max_id, u16::max);
+            let ids = || rle.as_chunks::<4>().0.iter().map(|run| u16::from_le_bytes([run[2], run[3]]));
+            max_id = ids().fold(max_id, u16::max);
+            mods |= ids().any(crate::mods::content::owns_state);
             buf.extend_from_slice(&(rle.len() as u32).to_le_bytes());
             buf.extend_from_slice(&rle);
         }
@@ -234,6 +242,9 @@ impl Storage {
             buf[..4].copy_from_slice(MAGIC);
         } else if max_id >= V2_CAPACITY {
             buf[..4].copy_from_slice(V3_MAGIC);
+        }
+        if mods {
+            buf = named_chunks(chunks);
         }
 
         // Write to temp files then rename so a crash never leaves a torn save.
@@ -258,7 +269,7 @@ impl Storage {
         };
         // Only another build's format is kept here; a damaged file of a
         // known format was copied aside when it was loaded.
-        if [&MAGIC[..], V3_MAGIC, V2_MAGIC, LEGACY_MAGIC].contains(&header.as_slice()) || !header.starts_with(b"VXC") {
+        if KNOWN.contains(&header.as_slice()) || !header.starts_with(b"VXC") {
             return Ok(());
         }
         let to = self.unused_name(&format!("chunks.bin.unknown-{}", unix_secs()));
@@ -519,6 +530,24 @@ struct Partial {
     reason: &'static str,
 }
 
+/// v1.13 Track 1: a `chunks.bin` for chunks with blocks of mods.
+fn named_chunks(chunks: &[(IVec3, Arc<ChunkData>)]) -> Vec<u8> {
+    let mut buf = NAMED_MAGIC.to_vec();
+    buf.extend_from_slice(&(chunks.len() as u32).to_le_bytes());
+    for (pos, data) in chunks {
+        for c in pos.to_array() {
+            buf.extend_from_slice(&c.to_le_bytes());
+        }
+        let named = super::region::encode_named(data);
+        let kind = named.is_some() as u8;
+        let body = named.unwrap_or_else(|| encode(data));
+        buf.extend_from_slice(&(body.len() as u32 + 1).to_le_bytes());
+        buf.push(kind);
+        buf.extend_from_slice(&body);
+    }
+    buf
+}
+
 /// Every chunk record of a `chunks.bin`. On damage it returns the records
 /// read intact: it stops where the file is cut off and skips a record whose
 /// runs don't make a chunk, since the record's length still says where the
@@ -526,7 +555,7 @@ struct Partial {
 fn parse_chunks(buf: &[u8]) -> Result<SavedChunks, Partial> {
     let mut partial = Partial { chunks: FxHashMap::default(), saved: 0, known_format: false, reason: "" };
     let header = buf.get(0..4).unwrap_or(buf);
-    partial.known_format = [&MAGIC[..], V3_MAGIC, V2_MAGIC, LEGACY_MAGIC].contains(&header);
+    partial.known_format = KNOWN.contains(&header);
     if !partial.known_format {
         partial.reason = "its header is unreadable";
         return Err(partial);
@@ -551,7 +580,12 @@ fn parse_chunks(buf: &[u8]) -> Result<SavedChunks, Partial> {
             return Err(partial);
         };
         at += len as usize;
-        match decode(rle, legacy) {
+        let chunk = match (header == NAMED_MAGIC, rle) {
+            (false, _) | (true, [0, ..]) => decode(&rle[usize::from(header == NAMED_MAGIC)..], legacy),
+            (true, [1, names @ ..]) => super::region::decode_named(names),
+            (true, _) => None,
+        };
+        match chunk {
             Some(chunk) => {
                 partial.chunks.insert(IVec3::new(x as i32, y as i32, z as i32), Arc::new(chunk));
             }
@@ -599,7 +633,8 @@ pub(super) fn decode(rle: &[u8], legacy: bool) -> Option<ChunkData> {
         let block = if Block(id) == super::gadgets::LEGACY_BONE_BLOCK {
             super::nether_biome_blocks::BONE_BLOCK
         } else {
-            Block(id)
+            // v1.13 Track 1: no save has a mod's block by number.
+            crate::mods::content::saved::block_from_number(id)
         };
         blocks.get_mut(i..i + n)?.fill(block);
         i += n;

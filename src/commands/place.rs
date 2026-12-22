@@ -60,7 +60,9 @@ pub fn parse(r: &mut Reader) -> Parse<PlaceCmd> {
             Ok(PlaceCmd::Structure(id, at(r)?))
         }
         _ => {
-            r.suggest(r.at, super::template::ids());
+            if r.offers(r.at) {
+                r.suggest(r.at, super::template::ids());
+            }
             let id = full(r.id()?);
             Ok(PlaceCmd::Template(Box::new(super::template::parse(r, id)?)))
         }

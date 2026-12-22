@@ -287,6 +287,8 @@ impl EntityStorage {
     }
 
     fn suspend_mob(&mut self, m: &mut Mob) {
+        // v1.13: a mod's intent ends when the mob leaves.
+        m.end_intent();
         // An unavailable merchant cannot own a screen. Retain only the
         // persistent claims while sleeping in a chunk or on a parked ride.
         if let Some(v) = m.villager.as_mut() {
@@ -335,7 +337,7 @@ impl EntityStorage {
 /// v1.0 round 2 R1: the projectiles and primed TNT
 /// ([`super::saved_projectiles::KEYS`]) too, as Java's `EntityStorage`
 /// writes every saved entity of the chunk.
-pub const RECORD_KEYS: [&str; 22] = [
+pub const RECORD_KEYS: [&str; 26] = [
     "potion_clouds",
     "items",
     "orbs",
@@ -360,6 +362,12 @@ pub const RECORD_KEYS: [&str; 22] = [
     "orb_tags",
     "decor_tags",
     "minecart_tags",
+    // v1.13 Track 6: `holder::KEYS`. Without them an item, orb, decoration
+    // or minecart was another one once its chunk had unloaded.
+    "item_uuids",
+    "orb_uuids",
+    "decor_uuids",
+    "minecart_uuids",
 ];
 
 /// The claims `village_upkeep` counts for a villager.
@@ -401,6 +409,7 @@ impl Entities {
     /// chunk isn't loaded move into storage. Bounded by the live entities and
     /// the chunks that just loaded; stored entities are never visited.
     pub fn sync_chunk_entities(&mut self, world: &mut World) {
+        self.tell_mods(false);
         // Normally done before the level file loaded (`recover_ids`).
         self.recover_ids(world);
         self.drop_superseded();
@@ -419,6 +428,7 @@ impl Entities {
             let batches = self.serialize_stored(chunks);
             world.store_entities(batches);
         }
+        self.tell_mods(true);
     }
 
     /// Reads the mob uids and cart ids saved in the region records written
@@ -1017,6 +1027,9 @@ mod tests {
         e.sync_chunk_entities(&mut w);
         let before: Vec<String> = e.mobs.iter().filter(|m| m.pos.x >= 64.0).map(state).collect();
         let items = e.items.len() + e.orbs.len() + e.minecarts.len();
+        let uuid = |n: u128| super::super::holder::Uuid(n);
+        (e.items[0].uuid, e.orbs[0].uuid) = (uuid(5), uuid(6));
+        (e.minecarts[0].uuid, e.minecarts[1].uuid) = (uuid(7), uuid(8));
         let shots = |e: &Entities| {
             let mut v: Vec<String> = e.arrows.iter().map(|a| a.save().to_string()).collect();
             v.extend(e.tnt.iter().map(|t| t.save().to_string()));
@@ -1057,6 +1070,11 @@ mod tests {
         assert_eq!(e.items.len() + e.orbs.len() + e.minecarts.len(), items);
         let live = e.mobs.len() + e.items.len() + e.orbs.len() + e.minecarts.len() + e.arrows.len() + e.tnt.len();
         assert_eq!(live, count + 1, "everything, and the cow that stayed");
+        let kept: Vec<_> = e.items.iter().map(|i| i.uuid).chain(e.orbs.iter().map(|o| o.uuid)).collect();
+        assert_eq!(kept, [uuid(5), uuid(6)], "the UUIDs that commands and mods know them by");
+        let mut carts: Vec<_> = e.minecarts.iter().map(|c| c.uuid).collect();
+        carts.sort_unstable();
+        assert_eq!(carts, [uuid(7), uuid(8)]);
         assert_eq!(shots(&e), projectiles, "the arrow and the TNT's fuse as they were");
         assert!(e.storage.disk.beds.is_empty() && e.storage.disk.jobs.is_empty(), "the villager has its claims again");
         assert_eq!(e.stored_index_to_string(), "");

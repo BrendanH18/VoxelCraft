@@ -343,6 +343,7 @@ src/
                      default world icon (art.rs)
     world_icon.rs    taking a world's icon.png on its first visit
     settings.rs      options file (per-user data folder: saves/options.txt)
+    mods.rs          mods in a world: starting, ticking, lending the game, saving
     weather.rs       rain/snow render geometry
     mobs.rs          mob glue: melee, loot, explosions, entity events, --spawn
     items.rs         dropped items: spawning, pickup, throwing, death drops
@@ -353,6 +354,11 @@ src/
     farming.rs       hoe tilling, bone meal, trampling farmland
     doors.rs         doors, ladders and gates: placing, opening, breaking
     hand.rs          first-person hand animation: swings, item switches, bob
+  mods/              sandboxed WebAssembly mods (docs/mods.md): packages, the
+                     runtime, events, stored data; ops/ has the operations,
+                     content/ the blocks and items, mobs/ the custom mobs,
+                     check.rs --check-mod. The crate mods are written with
+                     is a workspace of its own, sdk/ (sdk/README.md)
   inventory.rs       inventory slots, stacking, saved container overflow
   crafting.rs        crafting grids and recipes
   crafting/book/     v0.18 recipe book: Java recipe IDs and categories,
@@ -475,7 +481,8 @@ runs silently.
 wgpu and winit (graphics and windowing), cpal (audio output), glam (math),
 bytemuck, crossbeam-channel, rustc-hash, png, pollster, log and
 env_logger. The text font is VoxelCraft's own (`src/font.rs` and
-`assets/font/glyphs.txt`, v0.18); `font8x8` was dropped with it.
+`assets/font/glyphs.txt`, v0.18); `font8x8` was dropped with it. wasmi runs
+the code of [mods](mods.md) (v1.13), without its default features.
 
 ## Release ID reservations (v0.9–v0.19)
 
@@ -2093,6 +2100,37 @@ serial. Tag 61 carries a [lectern page](verification/2026-12-21-books-lore.md).
 Tag 62 remains unused. No content, terrain generation or saved enum
 numbers were allocated. The optional sign `sx:` record supplements the
 old text records. Book resolution and lore use the existing stack fields.
+
+### v1.13 track reservations
+
+Reserved on 2026-12-22 for the [v1.13 plan](roadmap.md#v113-plan-2026-12-22).
+The rules of the v1.12 reservations apply. The three `mods` ranges are not
+content numbers: they are handed out at launch, differ between sets of mods
+and are never saved ([design](mods.md#custom-blocks-and-items)), so no
+release may register content in them. States 23373–24575 were the unused end
+of v0.12's copper reservation. States 24512–24575 and item 8191 are kept from
+mods for the placeholders of what isn't installed; item 8191 is also the
+number every mod item has in a save, next to its name
+([format](saves.md#blocks-and-items-of-mods)).
+
+| Block states | Item IDs | Texture layers | LAN tags | Track |
+| --- | --- | --- | --- | --- |
+| 23373–24575 (mods) | 4096–8191 (mods) | 5747–6770 (mods; 5747 is the placeholder) | — | 1. Custom blocks and items |
+| 32620–32639 | 2301–2310 | 5670–5700 | — | 2. Java 26.4.1 |
+| — | — | — | 67 | 3. Custom mobs |
+| — | — | — | 68–70 | 4. Screens and sounds |
+| — | — | fills the mods range | — | 8. Mod packs and art |
+| — | — | — | 71–72 | 10. Client mods |
+| — | — | — | 62–66 | 11. Multiplayer (used 62–64: the host's mods, the guest's mods, a mod's message; 65 and 66 free) |
+| 32640 up | 2276–2279, 2281–2284, 2311–4095, 8192 up | 5701–5746, 6771 up | 33–41, 43–49, 73 up | Integrator |
+
+Used (2026-12-22, the [track records](roadmap.md#v113-plan-2026-12-22)):
+Track 1's three mods ranges, with their placeholders, and Track 11's LAN
+tags 62 (the host's mods), 63 (the guest's mods) and 64 (a mod's message).
+Every other block state, item ID, texture layer and LAN tag above stays
+unregistered: Java 26.4.1 added no content, and mods' menus and custom
+mobs travel in the State packet (5). The
+[LAN protocol](lan.md#authority-and-wire-format) is 23.
 
 ## Assessment branch ID reservations
 

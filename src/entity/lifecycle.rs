@@ -73,12 +73,13 @@ impl Entities {
     /// v1.4: `LivingEntity.die` for the mobs [`Entities::tell_pet_deaths`]
     /// is about to tell of, and for dragons: `killedEntity` for the player
     /// whose hit it was, `awardKillScore` for the one with the kill credit.
-    fn count_kills(&mut self) {
+    pub(super) fn count_kills(&mut self) {
         use crate::session::{
             events::{Deed, PlayerEvent},
             stats::Custom,
         };
         self.deeds.age();
+        self.tell_mob_deaths();
         for m in &self.mobs {
             if m.dying.is_none() || m.death_told || m.health > 0.0 {
                 continue;
@@ -89,6 +90,10 @@ impl Entities {
             if let Some(player) = m.killed_by().map(|(player, _)| player).or(m.killer) {
                 self.deeds.push(player, Deed::Stat(Custom::MobKills));
             }
+        }
+        let slain = self.fight.as_ref().and_then(|f| f.dragon.as_ref()).filter(|d| d.slain.is_some());
+        if let Some(d) = slain {
+            self.tell_dragon_death(d);
         }
         let fight = self.fight.as_mut().and_then(|f| f.dragon.as_mut());
         for d in fight.into_iter().chain(self.wild_dragons.dragons.iter_mut().map(|w| &mut w.dragon)) {
@@ -186,6 +191,8 @@ impl Entities {
             }
         }
         self.difficulty = difficulty;
+        // v1.13 Track 3: who follows a mod's intent this tick.
+        self.aim_intents(ctx);
         // R18: the loaded columns' inhabited time, for local difficulty.
         let inhabited = &mut self.inhabited;
         inhabited.clear();
@@ -455,6 +462,7 @@ impl Entities {
                         } else {
                             child.set_size(dead.size / 2);
                         }
+                        child.inherit_custom(&dead, &dead);
                         self.mobs.push(child);
                     }
                 }
@@ -764,6 +772,7 @@ impl Entities {
                 }
                 let before = f.pos;
                 let from = events.len();
+                sculk.flies(if f.large { "fireball" } else { "small_fireball" }, Default::default());
                 let keep = f.update(dt, world, ctx, mobs, &carts, &boss, &mut events);
                 if let (Some(i), Some(super::trident::Owner::Player(by))) = (f.struck.take(), f.owner) {
                     hits.push((i, by));
@@ -825,6 +834,8 @@ impl Entities {
                 let was_stuck = a.is_stuck();
                 let before = a.pos;
                 let from = tick.events.len();
+                let uuid = sculk.name_projectile(&mut a.uuid);
+                sculk.flies(if a.spectral { "spectral_arrow" } else { "arrow" }, uuid);
                 let keep = a.update(&mut tick, &others, Some(&mut targets));
                 // v1.12 Track 5: a shulker this arrow hit reacts inside the
                 // hit, before the next arrow flies.
@@ -854,6 +865,7 @@ impl Entities {
                     return true;
                 }
                 let from = tick.events.len();
+                sculk.flies("ender_pearl", Default::default());
                 let keep = p.update(&mut tick, gateways.as_deref_mut());
                 if tick.events.len() > from {
                     super::shulker::react_to_hits(tick.mobs, world, tick.rng, sculk, tick.events, &mut born);
@@ -873,6 +885,7 @@ impl Entities {
                     return true;
                 }
                 let from = tick.events.len();
+                sculk.flies(if p.lingering { "lingering_potion" } else { "splash_potion" }, Default::default());
                 let keep = p.update(&mut tick);
                 if tick.events.len() > from {
                     super::shulker::react_to_hits(tick.mobs, world, tick.rng, sculk, tick.events, &mut born);
@@ -893,6 +906,7 @@ impl Entities {
                 if t.too_high(ctx.dimension, tick.events) {
                     return false;
                 }
+                sculk.flies(t.kind.java_id(), Default::default());
                 let keep = t.update(&mut tick, &self.mob_index);
                 if tick.events.len() > from {
                     super::shulker::react_to_hits(tick.mobs, world, tick.rng, sculk, tick.events, &mut born);

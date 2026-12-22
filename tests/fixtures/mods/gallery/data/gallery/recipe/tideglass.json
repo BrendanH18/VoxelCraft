@@ -1,0 +1,9 @@
+{
+  "type": "minecraft:smelting",
+  "ingredient": "gallery:tide_shard",
+  "result": {
+    "id": "gallery:tideglass"
+  },
+  "experience": 0.2,
+  "cookingtime": 100
+}

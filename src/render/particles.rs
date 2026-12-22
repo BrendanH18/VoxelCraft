@@ -273,8 +273,12 @@ impl Renderer {
                 Texture::Sprite(s) => ((s as usize * FRAMES + (t * (FRAMES - 1) as f32) as usize) as f32, 0.0),
                 // v1.9 Track 3: a sprite kept for life (the freezing particle's).
                 Texture::Frame(layer) => (f32::from(layer), 0.0),
-                // v1.0 gap Track 2g: the item icon array.
-                Texture::Item(layer) => (f32::from(layer), 4.0),
+                // v1.0 gap Track 2g: the item icon array, or the block
+                // layer the item is drawn from.
+                Texture::Item(layer) => match super::tex::item_index(layer) {
+                    Some(i) => (f32::from(i), 4.0),
+                    None => (f32::from(layer), 1.0),
+                },
             };
             let scale =
                 if matches!(p.texture, Texture::Block(_) | Texture::Item(_) | Texture::Leaf { .. } | Texture::Frame(_))
@@ -291,7 +295,7 @@ impl Renderer {
                     use crate::mesh::material::Coverage;
                     self.block_models.blends(layer as u16, Coverage::block(b) == Coverage::Blend)
                 }
-                Texture::Item(i) => self.block_models.blends(super::tex::ITEM_BASE + i, false),
+                Texture::Item(i) => self.block_models.blends(i, false),
                 _ => matches!(
                     p.style,
                     Kind::Smoke

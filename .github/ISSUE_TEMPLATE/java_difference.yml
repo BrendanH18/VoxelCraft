@@ -1,11 +1,11 @@
 name: Java difference
-description: Something that works, but not the way it does in Minecraft Java Edition 26.3.
+description: Something that works, but not the way it does in Minecraft Java Edition 26.4.1.
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        VoxelCraft follows Java Edition 26.3, so a difference is a bug unless it's deliberate. Please [search existing issues](https://github.com/BrendanH18/VoxelCraft/issues?q=is%3Aissue) first.
+        VoxelCraft follows Java Edition 26.4.1, so a difference is a bug unless it's deliberate. Please [search existing issues](https://github.com/BrendanH18/VoxelCraft/issues?q=is%3Aissue) first.
 
         Some differences are deliberate: the Overworld and Nether are VoxelCraft's own terrain (a Java seed won't give the same world), the art and sound are original, and some [side features](https://github.com/BrendanH18/VoxelCraft/blob/main/docs/roadmap.md#14-what-can-follow-10) aren't in yet. The [requirement inventory](https://github.com/BrendanH18/VoxelCraft/blob/main/docs/requirements.md) lists the known differences, if you'd like to check.
   - type: input
@@ -34,8 +34,8 @@ body:
     id: source
     attributes:
       label: How do you know?
-      description: Optional. A side-by-side test in Java 26.3, a Minecraft Wiki page, a Mojang changelog or a comparison screenshot all help.
-      placeholder: e.g. I tried it in Java 26.3 myself, or a wiki link
+      description: Optional. A side-by-side test in Java 26.4.1, a Minecraft Wiki page, a Mojang changelog or a comparison screenshot all help.
+      placeholder: e.g. I tried it in Java 26.4.1 myself, or a wiki link
   - type: input
     id: version
     attributes:

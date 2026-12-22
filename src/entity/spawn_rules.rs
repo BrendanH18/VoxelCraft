@@ -181,7 +181,7 @@ fn ground_placement(below: Block, at: Block, above: Block, kind: MobKind) -> boo
         && monster_spawns::valid_empty_cell(above, kind)
 }
 
-fn ground_ok<W: MobWorld + ?Sized>(world: &W, kind: MobKind, cell: IVec3) -> bool {
+pub(super) fn ground_ok<W: MobWorld + ?Sized>(world: &W, kind: MobKind, cell: IVec3) -> bool {
     let Some(below) = world.block(cell - IVec3::Y) else { return false };
     let Some(at) = world.block(cell) else { return false };
     let Some(above) = world.block(cell + IVec3::Y) else { return false };

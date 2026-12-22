@@ -7,10 +7,12 @@ use glam::DVec3;
 use serde_json::{Value, json};
 use voxelcraft::agent::{Command, PermissionLevel};
 use voxelcraft::commands::display::Titles;
+use voxelcraft::commands::sound::NamedSound;
 use voxelcraft::commands::{LevelRef, Output, PlayedSound, PlayerRef, Reply, Server, TitleChange};
 use voxelcraft::entity::PlayerId;
 
 use super::Game;
+use super::dialogs::Incoming;
 use super::dimension::Arrival;
 use super::levels;
 use crate::audio::SoundSource;
@@ -136,6 +138,8 @@ impl Game {
         // v1.11 Track 0: a dedicated server has no host among its players,
         // so no selector finds one.
         let no_host = !self.has_host();
+        // v1.13 Track 7: what a mod sees when a command calls it.
+        let view = voxelcraft::commands::modded::any().then(|| self.mod_view());
         // v1.11 Track 2: its `max-players` and `function-permission-level`.
         let limits = self.server.as_ref().map(|s| {
             let config = &s.config;
@@ -185,7 +189,12 @@ impl Game {
             places.push(place);
         }
         let runner = match (player, runner) {
-            (Some(_), None) => return None,
+            (Some(_), None) => {
+                if let Some(view) = view {
+                    self.mods.sent = view.sent;
+                }
+                return None;
+            }
             (_, runner) => runner.unwrap_or(if no_host { voxelcraft::commands::SERVER_CALLER } else { 0 }),
         };
         loaded.sort_by_key(|l| levels::order(l.dimension));
@@ -232,7 +241,11 @@ impl Game {
         server.dialogs = Some(&self.dialogs.registry);
         server.loot.day_time = Some(self.day_count * 24_000 + (self.day_time * 24_000.0).round() as i64);
         server.loot.thundering = self.weather.thundering;
+        // v1.13 Track 7.
+        server.mods = self.mods.server.clone();
+        server.mod_view = view;
         let result = f(&mut server, runner);
+        let view = server.mod_view.take();
         self.command_outputs.append(&mut server.outputs);
         // v1.12 Track 6: `log_admin_commands`: a dedicated server's console
         // is its log; the desktop game keeps none.
@@ -244,6 +257,10 @@ impl Game {
         }
         self.command_seed =
             self.command_seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        // v1.13 Track 7: what the mods it called changed.
+        if let Some(view) = view {
+            self.take_mod_view(view);
+        }
         self.apply_data_pack_reload();
         Some(result)
     }
@@ -364,6 +381,8 @@ impl Game {
     /// The other half: what the commands just run do outside the world.
     pub(super) fn apply_command_outputs(&mut self) {
         let mut travels = Vec::new();
+        // v1.13 Track 4: the last sound played here, and for whom.
+        let mut played: Option<(PlayerId, PlayedSound)> = None;
         let mut outputs = std::mem::take(&mut self.command_outputs);
         // v1.12 Track 1: what waited for the top level goes first.
         if !self.unattended && !self.across.deferred.is_empty() {
@@ -388,7 +407,13 @@ impl Game {
                     Screen::None => {}
                 },
                 Output::Sound(id, sound) => match self.screen_of(id) {
-                    Screen::Here => self.play_command_sound(&sound),
+                    // v1.13 Track 4: split-screen players share the
+                    // speakers, which play a sound for all of them once.
+                    Screen::Here if played.as_ref().is_some_and(|(who, last)| *who != id && *last == sound) => {}
+                    Screen::Here => {
+                        self.play_command_sound(&sound);
+                        played = Some((id, sound));
+                    }
                     Screen::Guest(i) => self.lan.peers[i].show(sound_to_json(&sound)),
                     Screen::None => {}
                 },
@@ -417,14 +442,26 @@ impl Game {
                     }
                 }
                 // v1.8 Track 7: `/dialog show` and `/dialog clear`.
-                Output::Dialog(id, shown) => match self.screen_of(id) {
-                    Screen::Here => match shown {
-                        Some(s) => self.show_dialog(s.dialog),
-                        None => self.clear_dialog(),
-                    },
-                    Screen::Guest(i) => self.lan.peers[i].send_dialog(shown.map(|s| s.to_lan())),
-                    Screen::None => {}
-                },
+                Output::Dialog(id, shown) => {
+                    // v1.13 Track 13: whose answer it will be.
+                    self.note_dialog(id, shown.as_ref());
+                    match self.screen_of(id) {
+                        // v1.13 Track 4: a controller player's in their own view.
+                        Screen::Here if let Some(name) = self.seat_of(id) => {
+                            let shown = shown.map_or(Incoming::Clear, |s| Incoming::Show(s.dialog));
+                            self.pads.give_dialog(&name, shown);
+                        }
+                        Screen::Here => match shown {
+                            Some(s) => self.show_dialog(s.dialog),
+                            None => self.clear_dialog(),
+                        },
+                        Screen::Guest(i) => self.lan.peers[i].send_dialog(shown.map(|s| s.to_lan())),
+                        Screen::None => {}
+                    }
+                }
+                // v1.13 Track 13: a mod's menu, opened or closed.
+                Output::Menu(id) => self.follow_mod_menu(id),
+                Output::Explode(blast) => self.mod_blast(&blast),
                 Output::SignCustom(name, key, payload) => self.received_custom_action(Some(&name), key, payload),
                 Output::Moved(PlayerId::HOST) => self.previous_eye = self.session.player.eye(),
                 Output::Moved(id) => {
@@ -575,6 +612,12 @@ impl Game {
         }
     }
 
+    /// v1.13 Track 4: the controller player `id` is, at this computer.
+    fn seat_of(&self, id: PlayerId) -> Option<String> {
+        let (_, name) = self.spot_of(id).filter(|_| id != PlayerId::HOST)?;
+        self.pads.seated(name).then(|| name.to_owned())
+    }
+
     fn screen_of(&self, id: PlayerId) -> Screen {
         if id == PlayerId::HOST {
             return Screen::Here;
@@ -587,17 +630,41 @@ impl Game {
         self.lan.peers.iter().position(|p| p.profile_name() == Some(name)).map_or(Screen::None, Screen::Guest)
     }
 
-    /// `/playsound` on this computer alone. Events the game has no sound
-    /// for are silent, as an unknown event is in Java.
+    /// `/playsound` on this computer alone. v1.13 Track 4: of any event the
+    /// game or a loaded resource pack has; others are silent, as an unknown
+    /// event is in Java.
     fn play_command_sound(&mut self, s: &PlayedSound) {
-        let Some(sound) = Sound::all().find(|known| known.java_event().as_deref() == Some(s.sound.as_str())) else {
-            return;
-        };
         let source = SoundSource::ALL.get(s.source).copied().unwrap_or(SoundSource::Master);
-        // The tap would copy it to every guest.
-        let tap = self.audio.tap.take();
-        self.audio.play_in(source, sound, Some(s.pos), s.volume, (s.pitch, s.pitch));
-        self.audio.tap = tap;
+        self.audio.play_named(source, &s.sound, Some(s.pos), s.volume, s.pitch);
+    }
+
+    /// v1.13 Track 4: plays a sound event by name for one player or for
+    /// everyone (`None`), at a place in a level or where each of them is
+    /// (`None`), and returns how many heard it
+    /// ([`voxelcraft::commands::Server::play_named`]). It works in every
+    /// level, for the host, split-screen players and LAN guests.
+    #[allow(dead_code)] // The mod host's `effect.sound`.
+    pub(super) fn play_named_sound(
+        &mut self,
+        player: Option<PlayerId>,
+        at: Option<(Dimension, DVec3)>,
+        sound: &NamedSound,
+    ) -> Result<usize, String> {
+        if self.lan.client.is_some() {
+            return Err("only the server plays sounds for players".into());
+        }
+        let heard = self.with_command_server(None, |server, _| server.play_named(player, at, sound));
+        self.apply_command_outputs();
+        heard.unwrap_or(Ok(0))
+    }
+
+    /// v1.13 Track 4: `/stopsound` for one player or everyone (`None`).
+    #[allow(dead_code)] // The mod host's.
+    pub(super) fn stop_named_sound(&mut self, player: Option<PlayerId>, source: Option<usize>, event: Option<&str>) {
+        if self.lan.client.is_none() {
+            self.with_command_server(None, |server, _| server.stop_named(player, source, event));
+            self.apply_command_outputs();
+        }
     }
 
     /// v1.7 Track 6: `/stopsound` on this computer: the sounds of a
@@ -614,14 +681,10 @@ impl Game {
             }
             return;
         };
-        let id = id.strip_prefix("minecraft:").unwrap_or(id);
         if music {
-            self.audio.stop_music(Some(id));
+            self.audio.stop_music(Some(id.strip_prefix("minecraft:").unwrap_or(id)));
         }
-        // Events the game has no sound for are playing nowhere.
-        for known in Sound::all().filter(|known| known.java_event().as_deref() == Some(id)) {
-            self.audio.stop(source, Some(known));
-        }
+        self.audio.stop_named(source, id);
     }
 
     /// What the host showed or played this guest alone.
@@ -722,6 +785,8 @@ fn world_only(command: &Command) -> bool {
     )
 }
 
+#[cfg(test)]
+mod sound_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

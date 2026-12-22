@@ -268,6 +268,8 @@ impl Entities {
                 return;
             }
         }
+        let by = super::trident::Owner::Mob(self.mobs[attacker].uid);
+        self.mobs[victim].expect_hit("mob_attack", Some(by));
         if self.mobs[victim].damage(damage, Some(dir * 6.0 + DVec3::Y * up), &mut self.rng) {
             events.push(EntityEvent::MobKilled {
                 kind: victim_kind,

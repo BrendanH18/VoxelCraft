@@ -244,18 +244,28 @@ impl BlockPredicate {
     /// `matches(BlockInWorld)`: the state, then `nbt` against the block
     /// entity's data (`saveWithFullMetadata`), if any.
     pub fn matches_with(&self, b: Block, data: Option<crate::nbt::Compound>) -> bool {
+        self.matches_view(b, &|| crate::datapack::game_loot::block_view(b), data)
+    }
+
+    /// [`Self::matches_with`] for a block whose state `view` gives.
+    fn matches_view(
+        &self,
+        b: Block,
+        view: &dyn Fn() -> crate::loot_data::BlockView,
+        data: Option<crate::nbt::Compound>,
+    ) -> bool {
         use crate::world::java_feature as jf;
         let blocks = match &self.blocks {
             None => true,
             Some(BlockSet::Ids(ids)) => ids.iter().any(|id| jf::is_block(id, b)),
-            Some(BlockSet::Tag(tag)) => jf::in_tag(tag, b),
+            Some(BlockSet::Tag(tag)) => crate::commands::tags::block_tagged(tag, b),
         };
         blocks
             && self.state.as_deref().is_none_or(|s| {
                 serde_json::from_str::<Value>(s)
                     .ok()
                     .and_then(|v| crate::loot_data::predicate::StatePred::parse(&v).ok())
-                    .is_some_and(|p| p.matches(&crate::datapack::game_loot::block_view(b)))
+                    .is_some_and(|p| p.matches(&view()))
             })
             && self.nbt.as_deref().is_none_or(|n| {
                 crate::nbt::parse(n).is_ok_and(|want| {
@@ -387,14 +397,17 @@ impl AdventurePredicate {
     /// v1.10 Track 6: `test(BlockInWorld)` at `pos`, the block entity's
     /// data read only when a predicate's `nbt` needs it.
     pub fn test_at(&self, world: &crate::world::World, pos: glam::IVec3) -> bool {
+        use crate::datapack::game_loot::{block_view, block_view_at};
         use crate::loot_data::Env;
         let Some(b) = world.get_block(pos) else { return false };
+        // v1.13 Track 14: with what the blocks beside it decide.
+        let view = || block_view_at(world, pos).unwrap_or_else(|| block_view(b));
         let mut data: Option<Option<crate::nbt::Compound>> = None;
         self.0.iter().any(|p| {
             if p.requires_nbt() && data.is_none() {
                 data = Some(crate::datapack::game_loot::WorldEnv(world).block_entity_nbt(pos));
             }
-            p.matches_with(b, data.clone().flatten())
+            p.matches_view(b, &view, data.clone().flatten())
         })
     }
 
@@ -469,6 +482,10 @@ pub struct Extra {
     /// v1.12 Track 6: `lore` (`ItemLore`): up to [`MAX_LORE`] lines, each a
     /// text component as JSON, even when it still contains a selector.
     pub lore: Vec<String>,
+    /// v1.13 Track 1: the id (`gems:ruby`) of the item a
+    /// [`MISSING_ITEM`](crate::mods::content::MISSING_ITEM) stands for. Not
+    /// a component: the stack's text has it in a field of its own.
+    pub missing: Option<String>,
 }
 
 /// v1.12 Track 6: `ItemLore.MAX_LINES`.
@@ -826,18 +843,20 @@ impl Extra {
         if self.is_default() {
             return Ok(None);
         }
-        static TABLE: OnceLock<Mutex<HashMap<&'static str, &'static Interned>>> = OnceLock::new();
+        type Key = (Option<&'static str>, &'static str);
+        static TABLE: OnceLock<Mutex<HashMap<Key, &'static Interned>>> = OnceLock::new();
         let field = super::components::encode64(&serde_json::to_vec(&self.to_json()).expect("extra JSON"));
         if field.len() > limit {
             return Err(());
         }
         let mut table = TABLE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(&found) = table.get(field.as_str()) {
+        if let Some(&found) = table.get(&(self.missing.as_deref(), field.as_str())) {
             return Ok(Some(StackExtra(found)));
         }
+        crate::interned::keep(3 * field.len());
         let head_name = self.profile.as_ref().map(|p| format!("{}'s head", p.name));
         let interned: &'static Interned = Box::leak(Box::new(Interned { extra: self, field, head_name }));
-        table.insert(interned.field.as_str(), interned);
+        table.insert((interned.extra.missing.as_deref(), interned.field.as_str()), interned);
         Ok(Some(StackExtra(interned)))
     }
 }
@@ -885,6 +904,14 @@ impl StackExtra {
         &self.0.field
     }
 
+    /// [`Self::field`] for a stack's text: `None` when there is only
+    /// [`Extra::missing`], which that has elsewhere.
+    pub fn stack_field(self) -> Option<&'static str> {
+        let e = self.get();
+        let bare = e.missing.is_some() && Extra { missing: None, ..e.clone() }.is_default();
+        (!bare).then_some(self.0.field.as_str())
+    }
+
     /// Reads a saved field.
     pub fn from_field(text: &str) -> Option<Option<StackExtra>> {
         if text.len() > super::components::MAX_FIELD {
@@ -916,9 +943,19 @@ pub fn with_extra(stack: crate::inventory::Stack, f: impl FnOnce(&mut Extra)) ->
 /// `lore`.
 pub fn lore_lines(stack: &crate::inventory::Stack) -> Vec<crate::text::Text> {
     use crate::text::{DARK_PURPLE, Style};
-    let Some(e) = stack.extra.filter(|_| shows(stack, "lore")) else { return Vec::new() };
+    if !shows(stack, "lore") {
+        return Vec::new();
+    }
     let style = Style::color(DARK_PURPLE).with_italic(true);
-    e.lore.iter().map(|l| crate::text::decode(l).under(&style)).collect()
+    // v1.13 Track 1: a mod item's own lore is its default component.
+    let own = |list: &[String]| list.iter().map(|l| crate::text::Text::from(l.as_str()).under(&style)).collect();
+    if stack.missing().is_some() {
+        return own(&["From a mod that isn't installed".to_owned()]);
+    }
+    match stack.extra.filter(|e| !e.lore.is_empty()) {
+        Some(e) => e.lore.iter().map(|l| crate::text::decode(l).under(&style)).collect(),
+        None => crate::mods::content::item_type(stack.item).map_or_else(Vec::new, |t| own(&t.def.lore)),
+    }
 }
 
 pub fn tooltip_lines(stack: &crate::inventory::Stack) -> Vec<(String, bool)> {

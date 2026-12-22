@@ -4,7 +4,8 @@
 //! we describe the forms they actually accept, including desktop commands.
 
 use voxelcraft::agent::PermissionLevel;
-use voxelcraft::text::{RED, Text};
+use voxelcraft::commands::modded;
+use voxelcraft::text::{GRAY, RED, Text};
 
 use super::Game;
 use super::server_admin::{Caller, DEDICATED};
@@ -47,6 +48,17 @@ impl Game {
         roots
     }
 
+    /// v1.13 Track 7: [`Game::available_commands`] and the mods', which go
+    /// by the names [`modded::words`] offers for what is typed.
+    pub(super) fn command_words(&self, level: PermissionLevel, caller: Caller<'_>, typed: &str) -> Vec<String> {
+        let mut words: Vec<String> = self.available_commands(level, caller).into_iter().map(str::to_owned).collect();
+        if modded::any() {
+            words.extend(modded::words(typed).into_iter().filter(|w| level.allows(w)));
+            words.sort_unstable();
+        }
+        words
+    }
+
     /// As for the other commands, errors reach even a player with feedback
     /// off. The console always hears its own successes.
     pub(super) fn help_command(&self, level: PermissionLevel, caller: Caller<'_>, input: &str) -> Option<Vec<Text>> {
@@ -56,15 +68,29 @@ impl Game {
         }
         let roots = self.available_commands(level, caller);
         let requested = words.next().map(|word| word.strip_prefix('/').unwrap_or(word));
-        if requested.is_some_and(|root| !roots.contains(&root)) || words.next().is_some() {
+        // v1.13 Track 7.
+        let added = requested.and_then(modded::find).filter(|c| c.level <= level && words.clone().next().is_none());
+        if added.is_none() && requested.is_some_and(|root| !roots.contains(&root)) || words.next().is_some() {
             return Some(vec![Text::colored("Unknown command or insufficient permissions", RED)]);
         }
         if caller != Caller::Server && !self.gamerules.bool("send_command_feedback") {
             return Some(Vec::new());
         }
+        if let (Some(command), Some(root)) = (added, requested) {
+            let about = (!command.description.is_empty()).then(|| Text::colored(&command.description, GRAY));
+            return Some(command.usage().iter().map(|args| usage(root, args)).chain(about).collect());
+        }
         Some(match requested {
             Some(root) => forms(root, level, caller).iter().map(|args| usage(root, args)).collect(),
-            None => roots.into_iter().map(|root| overview(root, forms(root, level, caller))).collect(),
+            None => {
+                let ours = |root: &str| overview(root, forms(root, level, caller));
+                let theirs = |root: &str, command: &modded::ModCommand| {
+                    let forms = command.usage();
+                    overview(root, &forms.iter().map(String::as_str).collect::<Vec<_>>())
+                };
+                let words = self.command_words(level, caller, "");
+                words.iter().map(|w| modded::find(w).map_or_else(|| ours(w), |c| theirs(w, &c))).collect()
+            }
         })
     }
 }
@@ -312,6 +338,15 @@ fn forms(root: &str, level: PermissionLevel, caller: Caller<'_>) -> &'static [&'
 mod tests {
     use super::*;
     use voxelcraft::lan::{Packet, chat_packet};
+
+    /// v1.13 Track 7: a mod can't take the name of any of them.
+    #[test]
+    fn every_command_of_the_game_is_kept_from_mods() {
+        let roots = voxelcraft::commands::roots().iter().chain(&HOST).chain(&DEDICATED).chain(&["help", "kick"]);
+        for root in roots {
+            assert!(modded::reserved(root), "{root}");
+        }
+    }
 
     #[test]
     fn all_registered_commands_have_usage_that_fits_chat_and_the_wire() {

@@ -28,7 +28,9 @@ own protocol; it does not connect to vanilla Minecraft servers.
    which places the ingredients.
 
 The Multiplayer list shows each discovered world's name, address and player
-count, and flags a world that needs a different VoxelCraft version.
+count, and flags a world that needs a different VoxelCraft version. A world
+with [mods](#mods) also shows how many it has, and their names in its tooltip;
+it is red if this game's mods don't fit.
 
 The local profile is stored in `lan-profile.txt` beside `saves`. Names contain
 1–24 letters, digits or underscores. The same profile reconnects to its
@@ -91,6 +93,7 @@ no window, no sound and no host player.
 
 ```sh
 voxelcraft --server [DIR] [--port 25565] [--seed N] [--safeMode]
+           [--mods-dir FOLDER] [--no-mods] [--allow-missing-mods]
 ```
 
 It opens the world in `DIR/world` (the current folder by default), or
@@ -127,6 +130,15 @@ starts with only the built-in data. Saving can remove progress tied to
 missing packs. An ordinary restart can discover the packs again.
 While the server is running, a failed `/reload` keeps the previous data
 and selection for every player.
+
+[Mods](mods.md) in `DIR/mods` run on the server (v1.13). If the world was
+last saved with a mod that is now missing, turned off or refused, or has
+another major version, the server logs each one and doesn't start, and
+nothing is changed. Put the mod back, or start with `--allow-missing-mods` to
+open the world without it: its blocks and items are placeholders until the
+mod is back, and its code doesn't run. The option is needed at each start for
+as long as a mod is missing. A mod that is stopped while the server runs is in
+the log, and operators read it in the chat, also when they join later.
 
 ### server.properties
 
@@ -265,7 +277,7 @@ uses the engine's collision physics; acknowledged input is removed, remaining
 inputs replay from the authoritative position/velocity. Remote player/mob
 positions and arrows interpolate between snapshots.
 
-Protocol **22** requires an exact protocol and game-version match (7 since
+Protocol **23** requires an exact protocol and game-version match (7 since
 2026-11-27: a click carries the clicked bundle's selected stack, Java's
 `ServerboundSelectBundleItemPacket`, as one more byte; 8 since 2026-11-30:
 the Map packet carries map images; 9 since 2026-12-01, v1.1: map markers
@@ -285,7 +297,10 @@ Protocol 22 carries the [mob appearance fields](verification/2026-12-21-lan-appe
 in the existing State packet, tag 5, and adds
 [sign updates](verification/2026-12-21-sign-interactions.md) on tag 60 and
 [lectern pages](verification/2026-12-21-books-lore.md) on tag 61
-(2026-12-21). Use the same build on both ends.
+(2026-12-21). Protocol 23 (2026-12-22, v1.13) adds the
+[exchange of mods](#mods) on tags 62 and 63 and a mod's messages on tag 64,
+and carries mods' menus and custom mobs in the existing State packet. Use
+the same build on both ends.
 Each frame starts with a
 little-endian `u32` payload length, followed by a packet byte. Maximum payload:
 256 KiB. Hello includes a `u16` protocol version, game version and profile;
@@ -455,8 +470,71 @@ only the first 32 profiles, so saving a larger world with an older build
 can discard later profiles. An incomplete handshake expires after
 5 seconds, inactive sockets after 15 seconds, and held input after 0.5 seconds.
 Shutdown drains pending ordered frames with a 100 ms deadline before closing.
+
+The game keeps each different item name, book and set of item components in
+memory until it closes. So a guest's books, commands, anvil names, command
+block edits and dialog answers may add 8 MiB of them at once, about 20 full
+books, and 32 KiB more each second. All guests together may add 64 MiB at once
+and 64 KiB each second, whatever names they join with. Past that the guest reads
+`That is too much new text; wait a while` and these wait; everything else they
+do goes on.
+
 While clients are connected the host logs `LAN stats` every ten seconds: tick
 time and bandwidth.
+
+### Mods
+
+v1.13 Track 11
+([record](verification/2026-12-22-v1.13-track-11-multiplayer.md)). The
+handshake is Hello, Host Mods, Guest Mods, Welcome. The host answers a
+Hello that has its protocol and game version with its mod list (tag 62), the
+guest answers with its own (tag 63), and only then does the host admit it.
+A host without mods sends an empty list. A guest that gets a Welcome without
+a list takes the host to have none. The version is checked first, so another
+version gets "Version mismatch" as before and never a new tag. A dedicated
+server also checks bans, the whitelist and room before it sends its list.
+The guest sends its list even if it already knows that it doesn't fit, so that
+the host can log why. It sends nothing else before its list: its connection
+keeps what the game sends early and passes it on afterwards, in order. A host
+closes a connection that answers with another packet.
+
+A list is a count (`u8`, at most 64), a hash of the numbering (`u128`, 0
+without custom content), and for each mod:
+
+| Field | Form |
+|---|---|
+| flags | `u8`: 1 adds blocks or items, 2 has code for this side to talk to; others are refused |
+| id, name, version | `u16` byte length and UTF-8, at most 32, 256 and 256 bytes |
+| definitions | `u128`, only with flag 1: the hash of the mod's block and item definitions |
+
+Numbers are little-endian. The numbering hash covers every registered state
+and item in order. A wrong length, a count that isn't true, an id that isn't
+one or comes twice, and bytes left over end the connection. Names and versions
+lose control characters, `§` and direction marks and are cut to 64 characters
+when they are read; a name with nothing left becomes the id.
+
+Both sides compare the lists as [Mods](mods.md#multiplayer) describes
+(`src/lan/mods.rs`). The one that refuses sends Disconnect with a reason of at
+most 1,000 bytes. A mismatch looks like this in the host's log:
+
+```
+Alex can't join, their mods don't match: missing gems 1.2.0; not on the server: ores 0.3.0
+```
+
+Mod Message (tag 64) goes both ways after Welcome: the channel (`u16` length
+and at most 97 bytes) and JSON text, the rest of the frame, at most 32 KiB.
+A frame outside these bounds ends its own connection, like any bad
+frame. Text that isn't JSON, a mod the receiver lacks and anything over the
+message bounds are dropped. A side with more than 1 MiB queued for the other
+sends no more messages until that has gone out.
+
+The status JSON has a `mods` key if the host has any:
+`{"count": 2, "content": "<32 hex digits>", "list": [{"id", "name", "version",
+"content"}, ...]}`. The top `content` is one hash over the mods with blocks or
+items and the numbering, missing when there are none; two games fit exactly
+when theirs are equal. `list` is missing with `hide-online-players=true`. LAN
+announcements add `[M]2/<32 hex digits>[/M]`, or `[M]2[/M]` without custom
+content; the names come from one status request to each such game.
 
 ## Headless verification
 
@@ -469,6 +547,8 @@ player who runs it alone through a Nether portal's trip there (the exit
 portal found or built once that ground has loaded), each snapshot names the
 player's `dimension`, and with `--save` each profile keeps its level
 (`tests/lan_dimensions.rs`).
+It has no [mods](#mods), so a host with custom blocks or items refuses it, and
+as a host it refuses a guest that has some.
 
 ```sh
 cargo run --release --no-default-features --bin voxelcraft-lan -- \

@@ -20,6 +20,10 @@ pub fn is_template(item: Item) -> bool {
 
 /// The Netherite upgrade's bases: diamond gear.
 pub fn is_upgrade_base(item: Item) -> bool {
+    // v1.13 Track 1: a mod's tool only borrows its tier.
+    if crate::mods::content::owns_item(item.0) {
+        return false;
+    }
     matches!(item.as_tool(), Some((_, Tier::Diamond)))
         || matches!(item.as_armor(), Some((_, ArmorMaterial::Diamond)))
         || item == crate::weapons::spear(Tier::Diamond)
@@ -82,6 +86,7 @@ pub fn upgrade(template: Stack, base: Stack, addition: Stack) -> Option<Stack> {
         return Some(Stack { item, count: 1, ..base });
     }
     let item = match base.item.as_tool() {
+        _ if !is_upgrade_base(base.item) => return None,
         Some((kind, Tier::Diamond)) => Item::tool(kind, Tier::Netherite),
         _ => match base.item.as_armor() {
             Some((piece, ArmorMaterial::Diamond)) => Item::armor(piece, ArmorMaterial::Netherite),

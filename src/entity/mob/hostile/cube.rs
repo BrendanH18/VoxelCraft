@@ -94,7 +94,37 @@ impl Mob {
     /// `getAttackDamage`: the `attack_damage` attribute (the size), a magma
     /// cube's plus 2.
     fn cube_attack_damage(&self) -> f32 {
-        f32::from(self.size) + if self.kind == MobKind::MagmaCube { 2.0 } else { 0.0 }
+        self.attack_base(self.cube_melee().0)
+    }
+
+    /// The attack its size gives, and what a death by it says.
+    pub(crate) fn cube_melee(&self) -> (f32, crate::simulation::damage::Cause) {
+        let size = f32::from(self.size);
+        let cause = crate::simulation::damage::Cause::mob;
+        match self.kind {
+            MobKind::MagmaCube => (size + 2.0, cause("was slain by a magma cube")),
+            _ => (size, cause("was slain by a slime")),
+        }
+    }
+
+    /// v1.13 Track 3: one tick of an intent's way to `at`, as the attack
+    /// goal heads for its target, jumping out of a liquid as the float goal
+    /// does.
+    pub(crate) fn cube_head_for<W: MobWorld + ?Sized>(
+        &mut self,
+        world: &W,
+        at: DVec3,
+        modifier: f64,
+        hurry: bool,
+        rng: &mut Rng,
+    ) {
+        self.cube_look_at(at);
+        let yrot = self.yrot();
+        self.cube_set_direction(yrot, hurry);
+        if self.cube_in_liquid(world) && rng.next_f32() < 0.8 {
+            self.jump = true;
+        }
+        self.cube_set_wanted(modifier);
     }
 
     /// `AbstractCubeMob.setSize`'s movement speed: `0.2F + 0.1F * size`.
@@ -258,11 +288,7 @@ impl Mob {
                 player: t.id,
                 damage,
                 knockback: knockback.as_vec3(),
-                cause: crate::simulation::damage::Cause::mob(if self.kind == MobKind::MagmaCube {
-                    "was slain by a magma cube"
-                } else {
-                    "was slain by a slime"
-                }),
+                cause: self.cube_melee().1,
             });
             events.push(EntityEvent::OwnerHurt { player: t.id, attacker: self.uid });
             let cue = crate::entity::mob_steps::StepCue::SlimeAttack;
@@ -320,7 +346,7 @@ impl Mob {
         self.head_yaw = 0.0;
         let mut zza = 0.0;
         if alive && c.move_to {
-            let speed = c.speed_modifier * attr;
+            let speed = c.speed_modifier * attr * self.speed_ratio();
             let c = self.cube_mut();
             c.move_to = false;
             if self.on_ground {

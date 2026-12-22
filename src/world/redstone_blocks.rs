@@ -472,9 +472,6 @@ fn placed_oak(b: Block, normal: glam::IVec3, toward: Facing) -> Block {
         }
         Some(Component::Observer { .. }) => observer(toward.opposite() as u8, false),
         Some(Component::IronDoor { .. }) => iron_door(toward, false, false),
-        Some(Component::Trapdoor { iron, .. }) => {
-            trapdoor(Facing::from_offset(normal).unwrap_or(toward), false, normal == glam::IVec3::NEG_Y, iron)
-        }
         _ => b,
     }
 }

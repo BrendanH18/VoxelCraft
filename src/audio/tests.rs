@@ -130,7 +130,7 @@ fn play(gain: f32, pos: Option<[f32; 3]>) -> Command {
 }
 
 fn play_in(source: SoundSource, gain: f32, pos: Option<[f32; 3]>) -> Command {
-    Command::Play { sound: Sound::Click, variant: 0, gain, pitch: 1.0, source, pos, range: 0.0 }
+    Command::Play { sound: Sound::Click, variant: 0, gain, pitch: 1.0, source, pos, range: 0.0, event: None }
 }
 
 #[test]
@@ -223,6 +223,7 @@ fn horns_and_discs_reach_java_s_linear_range() {
             source: SoundSource::Records,
             pos,
             range: 0.0,
+            event: None,
         })
         .unwrap();
         let mut out = vec![0.0; 2 * 512];
@@ -244,6 +245,7 @@ fn horns_and_discs_reach_java_s_linear_range() {
         source: SoundSource::Records,
         pos: Some([65.0, 0.0, 0.0]),
         range: 0.0,
+        event: None,
     })
     .unwrap();
     mixer.render(&mut vec![0.0; 2 * 512], 2);
@@ -432,6 +434,7 @@ fn mix_a_busy_second(mut each: impl FnMut(&Mixer, &[f32])) -> std::time::Duratio
                 source: SoundSource::Blocks,
                 pos,
                 range: 0.0,
+                event: None,
             });
         }
         tx.send(Command::Listener { pos: [0.0, 0.0, block as f32 * 0.01], yaw: 0.3 }).unwrap();
@@ -877,6 +880,7 @@ fn the_audio_thread_renders_a_first_use_then_plays_it() {
         source: SoundSource::Players,
         pos: None,
         range: 0.0,
+        event: None,
     };
     synth_tx.send(Synth { sound: step, play: Some(play) }).unwrap();
     let forwarded = mixer_rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the play was passed on");
@@ -907,6 +911,7 @@ fn the_mixer_skips_a_lazy_sound_that_isnt_ready() {
         source: SoundSource::Players,
         pos: None,
         range: 0.0,
+        event: None,
     })
     .unwrap();
     mixer.render(&mut [0.0; 512], 2);
@@ -1135,10 +1140,10 @@ fn stop_takes_a_sources_voices_then_a_sounds() {
     tx.send(Command::Stop { source: Some(SoundSource::Ui), sound: None }).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 1);
-    tx.send(Command::Stop { source: Some(SoundSource::Ui), sound: Some(Sound::Click) }).unwrap();
+    tx.send(Command::Stop { source: Some(SoundSource::Ui), sound: Some(Sound::Click.into()) }).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 1, "the Blocks voice isn't a UI sound");
-    tx.send(Command::Stop { source: None, sound: Some(Sound::Click) }).unwrap();
+    tx.send(Command::Stop { source: None, sound: Some(Sound::Click.into()) }).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 0);
 }
@@ -1161,18 +1166,18 @@ fn stop_takes_a_pack_file_by_its_event() {
         source: SoundSource::Ui,
         pos: None,
         range: 16.0,
-        event: Sound::Click,
+        event: Sound::Click.into(),
     };
     tx.send(pack()).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 1);
-    tx.send(Command::Stop { source: None, sound: Some(Sound::Thunder) }).unwrap();
+    tx.send(Command::Stop { source: None, sound: Some(Sound::Thunder.into()) }).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 1, "another event's stop");
-    tx.send(Command::Stop { source: Some(SoundSource::Blocks), sound: Some(Sound::Click) }).unwrap();
+    tx.send(Command::Stop { source: Some(SoundSource::Blocks), sound: Some(Sound::Click.into()) }).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 1, "another category's stop");
-    tx.send(Command::Stop { source: None, sound: Some(Sound::Click) }).unwrap();
+    tx.send(Command::Stop { source: None, sound: Some(Sound::Click.into()) }).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 0);
     tx.send(pack()).unwrap();

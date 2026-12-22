@@ -112,7 +112,10 @@ impl Entities {
                 }
             }
             if m.kind == MobKind::Goat {
-                self.tick_goat_ram(i, dt, w, ctx, events);
+                // v1.13 Track 3: a goat a mod steers doesn't ram.
+                if !m.steered() {
+                    self.tick_goat_ram(i, dt, w, ctx, events);
+                }
                 let m = &mut self.mobs[i];
                 let a = m.animal.as_mut().unwrap();
                 // v1.0 gap Track 2g: `CountDownCooldownTicks` on

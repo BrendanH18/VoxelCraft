@@ -18,6 +18,7 @@ use glam::IVec3;
 
 use super::PlayerSession;
 use super::events::PlayerEvent;
+use super::menus::{Click, OpenMenu, Rule};
 use crate::entity::Entities;
 use crate::inventory::{HOTBAR_SLOTS, Inventory, SLOTS, Stack, click_slot, move_into};
 use crate::item::Item;
@@ -37,6 +38,9 @@ pub enum Storage {
     Vehicle(u32),
     /// The acting player's own ender inventory.
     Ender,
+    /// v1.13 Track 4: the mod menu of this id the acting player has open
+    /// ([`super::menus`]).
+    Mod(u32),
 }
 
 /// A slot of a storage screen: the player's 36 inventory slots (hotbar
@@ -44,7 +48,8 @@ pub enum Storage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StorageSlot {
     Inventory(usize),
-    /// Slot `i` of a [`Storage::Block`], [`Storage::Vehicle`] or [`Storage::Ender`].
+    /// Slot `i` of a [`Storage::Block`], [`Storage::Vehicle`],
+    /// [`Storage::Ender`] or [`Storage::Mod`].
     Container(usize),
     FurnaceInput,
     FurnaceFuel,
@@ -103,6 +108,10 @@ pub fn toss_cursor(session: &mut PlayerSession, entities: &mut Entities, one: bo
     }
     let Some(stack) = session.inventory.cursor else { return false };
     let count = if one { 1 } else { stack.count };
+    // v1.13 Track 5: a stack a mod refuses to drop stays where it is.
+    if session.refuses_drop(Stack { count, ..stack }) {
+        return false;
+    }
     session.inventory.cursor = stack.with_count(stack.count - count);
     toss(session, entities, Stack { count, ..stack });
     true
@@ -113,6 +122,9 @@ pub fn toss_cursor(session: &mut PlayerSession, entities: &mut Entities, one: bo
 pub fn drop_slot(session: &mut PlayerSession, entities: &mut Entities, slot: usize, whole: bool) -> Option<Stack> {
     let stack = session.inventory.slots[slot]?;
     let count = if whole { stack.count } else { 1 };
+    if session.refuses_drop(Stack { count, ..stack }) {
+        return None;
+    }
     session.inventory.slots[slot] = stack.with_count(stack.count - count);
     let thrown = Stack { count, ..stack };
     toss(session, entities, thrown);
@@ -123,6 +135,7 @@ pub fn drop_slot(session: &mut PlayerSession, entities: &mut Entities, slot: usi
 /// as an item entity.
 pub fn toss(session: &mut PlayerSession, entities: &mut Entities, stack: Stack) {
     session.record(PlayerEvent::Dropped(stack, u32::from(stack.count)));
+    session.tell_dropped(stack);
     entities.throw_by(session.id, stack, session.player.eye(), session.player.forward().as_dvec3());
 }
 
@@ -154,8 +167,27 @@ impl StorageScreen<'_> {
             Storage::Block(p) if self.world.chest(p).is_some() => self.world.container_slots(p),
             Storage::Vehicle(id) => self.entities.vehicle_slots(id).map_or(0, <[_]>::len),
             Storage::Ender => crate::world::chest::SLOTS,
+            Storage::Mod(id) => self.mod_menu(id).map_or(0, OpenMenu::len),
             _ => 0,
         }
+    }
+
+    /// The open mod menu, unless its owner has closed it.
+    fn mod_menu(&self, id: u32) -> Option<&OpenMenu> {
+        self.session.menu.as_ref().filter(|m| m.id() == id && m.is_open())
+    }
+
+    /// v1.13 Track 4: whether `slot` is a mod menu's button, the click then
+    /// reported to its owner and used up.
+    pub fn press(&self, slot: StorageSlot, click: Click, button: u8) -> bool {
+        let (StorageSlot::Container(i), Storage::Mod(id)) = (slot, self.storage) else { return false };
+        self.mod_menu(id).is_some_and(|m| m.press(i, click, button))
+    }
+
+    /// `Slot.mayPickup`: false for a mod menu's locked slots and buttons.
+    pub fn may_pickup(&self, slot: StorageSlot) -> bool {
+        let (StorageSlot::Container(i), Storage::Mod(id)) = (slot, self.storage) else { return true };
+        self.mod_menu(id).and_then(|m| m.rule(i)).is_some_and(Rule::may_pickup)
     }
 
     /// Every slot of this screen: the storage's, then the inventory's.
@@ -189,6 +221,7 @@ impl StorageScreen<'_> {
                 self.entities.vehicle_slots(id).and_then(|s| s.get(i).copied().flatten())
             }
             (StorageSlot::Container(i), Storage::Ender) => self.session.ender.slots.get(i).copied().flatten(),
+            (StorageSlot::Container(i), Storage::Mod(id)) => self.mod_menu(id)?.stack(i),
             (StorageSlot::FurnaceInput, Storage::Furnace(p)) => self.world.furnace(p)?.input,
             (StorageSlot::FurnaceFuel, Storage::Furnace(p)) => self.world.furnace(p)?.fuel,
             (StorageSlot::FurnaceOutput, Storage::Furnace(p)) => self.world.furnace(p)?.output,
@@ -218,6 +251,11 @@ impl StorageScreen<'_> {
                 }
             }
             (StorageSlot::Container(i), Storage::Ender) => self.session.ender.slots[i] = stack,
+            (StorageSlot::Container(i), Storage::Mod(id)) => {
+                if let Some(menu) = self.mod_menu(id) {
+                    menu.set_stack(i, stack);
+                }
+            }
             (StorageSlot::FurnaceInput, Storage::Furnace(p)) => {
                 if let Some(f) = self.world.furnace_mut(p) {
                     f.set_input(stack);
@@ -276,6 +314,9 @@ impl StorageScreen<'_> {
         }
         match (slot, self.storage) {
             (StorageSlot::Container(i), Storage::Vehicle(id)) => self.entities.vehicle_accepts(id, i, stack.item),
+            (StorageSlot::Container(i), Storage::Mod(id)) => {
+                self.mod_menu(id).and_then(|m| m.rule(i)).is_some_and(Rule::may_place)
+            }
             // `ShulkerBoxSlot.mayPlace`; v0.17 Track C1: `CrafterSlot.mayPlace`.
             (StorageSlot::Container(i), Storage::Block(p)) => {
                 self.world.container_accepts(p, stack) && !self.world.crafter_slot_disabled(p, i)
@@ -334,6 +375,9 @@ impl StorageScreen<'_> {
     }
 
     fn container_click(&mut self, i: usize, right: bool) {
+        if self.press(StorageSlot::Container(i), Click::Pickup, u8::from(right)) {
+            return;
+        }
         let cursor = &mut self.session.inventory.cursor;
         match self.storage {
             Storage::Vehicle(id) => {
@@ -346,6 +390,11 @@ impl StorageScreen<'_> {
             Storage::Ender => {
                 if let Some(slot) = self.session.ender.slots.get_mut(i) {
                     click_slot(slot, cursor, right);
+                }
+            }
+            Storage::Mod(id) => {
+                if let Some(menu) = self.session.menu.as_ref().filter(|m| m.id() == id && m.is_open()) {
+                    menu.click(i, cursor, right);
                 }
             }
             Storage::Block(pos)
@@ -468,7 +517,11 @@ impl StorageScreen<'_> {
     /// Shift-click (`QUICK_MOVE`): the whole stack in `slot` moves to the
     /// other side, as each menu's `quickMoveStack` does.
     pub fn quick_move(&mut self, slot: StorageSlot) {
-        if !self.session.mode.can_interact() || !self.has(slot) {
+        if !self.session.mode.can_interact()
+            || !self.has(slot)
+            || self.press(slot, Click::QuickMove, 0)
+            || !self.may_pickup(slot)
+        {
             return;
         }
         let Some(stack) = self.get(slot) else { return };
@@ -530,6 +583,8 @@ impl StorageScreen<'_> {
                 let order: Vec<usize> = (0..crate::world::chest::SLOTS).collect();
                 Some(move_into(stack, &mut self.session.ender.slots, &order))
             }
+            // `ChestMenu.quickMoveStack`: what doesn't fit stays put.
+            Storage::Mod(id) => Some(self.mod_menu(id).map_or(Some(stack), |m| m.insert(stack))),
             Storage::Block(p) => {
                 // v0.16 Track B: a shulker box doesn't move into a shulker box.
                 if !self.world.container_accepts(p, &stack) {
@@ -600,6 +655,8 @@ impl StorageScreen<'_> {
             || hotbar >= HOTBAR_SLOTS
             || !self.has(slot)
             || slot == StorageSlot::Inventory(hotbar)
+            || self.press(slot, Click::Swap, hotbar as u8)
+            || !self.may_pickup(slot)
         {
             return;
         }
@@ -661,9 +718,15 @@ impl StorageScreen<'_> {
         if !self.session.mode.can_interact() || self.session.inventory.cursor.is_some() || !self.has(slot) {
             return None;
         }
+        if self.press(slot, Click::Throw, u8::from(whole)) || !self.may_pickup(slot) {
+            return None;
+        }
         let stack = self.get(slot)?;
         let bottle = self.potion(slot);
         let count = if whole { stack.count } else { 1 };
+        if self.session.refuses_drop(Stack { count, ..stack }) {
+            return None;
+        }
         self.set(slot, stack.with_count(stack.count - count));
         self.took_potion(slot, bottle);
         let thrown = Stack { count, ..stack };

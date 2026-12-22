@@ -13,6 +13,7 @@
 use crate::inventory::Stack;
 use crate::inventory::clicks::{self, Cells, Drag};
 use crate::item::Item;
+use voxelcraft::session::menus::{Click, OFFHAND_KEY};
 use voxelcraft::session::storage as st;
 
 use super::Container;
@@ -50,7 +51,7 @@ impl Screen<'_> {
                 SlotRef::BrewIngredient,
                 SlotRef::BrewFuel,
             ],
-            Container::Chest(_) | Container::EnderChest(_) | Container::Minecart(_) => {
+            Container::Chest(_) | Container::EnderChest(_) | Container::Minecart(_) | Container::Mod(_) => {
                 let n = self.storage().map_or(0, |s| s.container_len());
                 (0..n).map(SlotRef::Chest).collect()
             }
@@ -145,7 +146,8 @@ impl Screen<'_> {
     /// A double click on `slot` with a stack held (`PICKUP_ALL`).
     pub(super) fn pickup_all(&mut self, slot: SlotRef, right: bool) {
         // MerchantMenu.canTakeItemForPickAll excludes the whole menu.
-        if matches!(*self.container, Container::Trading(_)) {
+        if matches!(*self.container, Container::Trading(_)) || self.menu_button(slot, Click::PickupAll, u8::from(right))
+        {
             return;
         }
         let mut cursor = self.session.inventory.cursor;
@@ -179,6 +181,9 @@ impl Screen<'_> {
     /// 40) over `slot` with nothing held (`SWAP`).
     pub(super) fn swap_slot(&mut self, slot: SlotRef, hotbar: Option<usize>) {
         if !self.session.mode.can_interact() || self.session.inventory.cursor.is_some() {
+            return;
+        }
+        if self.menu_button(slot, Click::Swap, hotbar.map_or(OFFHAND_KEY, |key| key as u8)) {
             return;
         }
         let source = hotbar.map_or(SlotRef::Offhand, SlotRef::Inventory);
@@ -223,17 +228,26 @@ impl Screen<'_> {
     /// the whole stack with the modifier; a result slot is crafted and
     /// thrown, again and again with the modifier while it makes the same item.
     pub(super) fn throw_slot(&mut self, slot: SlotRef, whole: bool) {
-        if !self.session.mode.can_interact() || self.session.inventory.cursor.is_some() {
+        if !self.session.mode.can_interact()
+            || self.session.inventory.cursor.is_some()
+            || self.menu_button(slot, Click::Throw, u8::from(whole))
+        {
             return;
         }
         if let SlotRef::Palette(s) = slot {
             let stack = Stack { count: if whole { s.max() } else { 1 }, ..s };
-            st::toss(self.session, self.entities, stack);
+            if !self.session.refuses_drop(stack) {
+                st::toss(self.session, self.entities, stack);
+            }
             return;
         }
         if is_result(slot) {
             let mut first: Option<Item> = None;
             for _ in 0..64 {
+                // v1.13 Track 5: what a mod won't have dropped isn't made.
+                if self.slot_now(slot).is_some_and(|s| self.session.refuses_drop(s)) {
+                    break;
+                }
                 self.click_slot(slot, false);
                 let Some(taken) = self.session.inventory.cursor.take() else { break };
                 st::toss(self.session, self.entities, taken);
@@ -253,7 +267,11 @@ impl Screen<'_> {
             if !c.may_pickup(i) {
                 return None;
             }
-            c.take(i, if whole { s.count } else { 1 })
+            let count = if whole { s.count } else { 1 };
+            if c.screen.session.refuses_drop(Stack { count, ..s }) {
+                return None;
+            }
+            c.take(i, count)
         });
         if let Some(t) = thrown {
             st::toss(self.session, self.entities, t);
@@ -483,7 +501,7 @@ impl Cells for MenuCells<'_, '_> {
     fn may_pickup(&mut self, i: usize) -> bool {
         match self.slots[i] {
             SlotRef::Armor(p) => self.screen.session.inventory.can_unequip(p, self.creative()),
-            _ => true,
+            slot => self.screen.menu_gives(slot),
         }
     }
 
@@ -692,6 +710,7 @@ impl super::Game {
         for s in slots {
             if section(s) == same
                 && real_slot(s)
+                && self.with_screen(|screen| screen.menu_gives(s))
                 && self.slot_stack(s).is_some_and(|st| clicks::quick_replace(Some(st), &last, true))
                 && let Some(code) = super::lan::encode_slot(s)
             {

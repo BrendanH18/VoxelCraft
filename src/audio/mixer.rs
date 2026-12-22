@@ -41,6 +41,21 @@ pub const MAX_OTHERS: usize = 3;
 const MAX_PAN: f32 = 0.75;
 const LIMIT: f32 = 0.9;
 
+/// v1.13 Track 4: what `/stopsound` knows a playing sound by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// The event of one of the game's sounds.
+    Own(Sound),
+    /// An event only the resource packs have ([`super::pack::PackSounds::named`]).
+    Named(u32),
+}
+
+impl From<Sound> for Event {
+    fn from(sound: Sound) -> Self {
+        Event::Own(sound)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Command {
     Play {
@@ -58,6 +73,8 @@ pub enum Command {
         /// or 0 for the sound's own ([`Sound::java_range`]); a play louder
         /// than 1 carries farther.
         range: f32,
+        /// v1.13 Track 4: the event it plays for, when not its own.
+        event: Option<Event>,
     },
     Listener {
         pos: [f32; 3],
@@ -110,7 +127,7 @@ pub enum Command {
     /// sound or of the records category.
     Stop {
         source: Option<SoundSource>,
-        sound: Option<Sound>,
+        sound: Option<Event>,
     },
     /// R18: pauses (true) or resumes the sound instances, as Java's
     /// `SoundEngine.pause` does for the pause screen.
@@ -129,7 +146,7 @@ pub enum Command {
         pos: Option<[f32; 3]>,
         range: f32,
         /// v1.8 Track 6: the event it plays for, which `/stopsound` names.
-        event: Sound,
+        event: Event,
     },
 }
 
@@ -141,6 +158,12 @@ pub type PackBuffers = (u32, Arc<Vec<Vec<f32>>>);
 pub enum RecordCommand {
     /// Plays `feed` at `pos` (`Records`, heard to `range` blocks).
     Start { id: u64, feed: super::record::Feed, gain: f32, pos: [f32; 3], range: f32 },
+    /// v1.13 Track 4: plays `feed` for an event named by a command, in its
+    /// category; `None` at the listener.
+    Play { feed: super::record::Feed, gain: f32, source: SoundSource, pos: Option<[f32; 3]>, range: f32, event: Event },
+    /// v1.13 Track 4: `/stopsound` for those plays ([`Command::Stop`]). It
+    /// comes this way so that one played after it isn't stopped with them.
+    StopPlayed { source: Option<SoundSource>, event: Option<Event> },
     /// Stops record `id` (it fades over one block).
     Stop(u64),
     /// Stops every record (leaving a world).
@@ -152,7 +175,8 @@ const MAX_RECORDS: usize = 8;
 
 /// A playing record: its feed, resampled from [`RATE`] to the output.
 struct Record {
-    id: u64,
+    /// Its jukebox's ([`super::record::id`]).
+    id: Option<u64>,
     feed: super::record::Feed,
     voice: Voice,
     /// The two samples the output lies between, and where.
@@ -168,7 +192,8 @@ struct Voice {
     /// v1.6 Track 4: `buf` is one of the resource packs' buffers.
     pack: bool,
     /// v1.8 Track 6: a pack buffer's event (`/stopsound` names it).
-    event: Option<Sound>,
+    /// v1.13 Track 4: or one of the game's sounds' that plays for another.
+    event: Option<Event>,
     pos: f64,
     step: f64,
     gain: f32,
@@ -504,41 +529,57 @@ impl Mixer {
     fn take_records(&mut self) {
         let Some(rx) = &self.records_rx else { return };
         while let Ok(cmd) = rx.try_recv() {
-            match cmd {
+            let start = match cmd {
                 RecordCommand::Start { id, feed, gain, pos, range } => {
                     // A jukebox plays one record: a new one replaces it.
-                    for r in self.records.iter_mut().filter(|r| r.id == id) {
+                    for r in self.records.iter_mut().filter(|r| r.id == Some(id)) {
                         r.stopping = true;
                     }
-                    if self.records.len() >= MAX_RECORDS || gain.is_nan() {
-                        continue;
+                    Some((Some(id), feed, gain, SoundSource::Records, Some(pos), range, None))
+                }
+                RecordCommand::Play { feed, gain, source, pos, range, event } => {
+                    Some((None, feed, gain, source, pos, range, Some(event)))
+                }
+                RecordCommand::StopPlayed { source, event } => {
+                    for r in self.records.iter_mut().filter(|r| r.id.is_none()) {
+                        let v = &r.voice;
+                        if source.is_none_or(|s| s.index() as u8 == v.source) && (event.is_none() || event == v.event) {
+                            r.stopping = true;
+                        }
                     }
-                    let voice = Voice {
-                        buf: 0,
-                        pack: false,
-                        event: None,
-                        pos: 0.0,
-                        step: 1.0,
-                        gain: gain.clamp(0.0, 1.0),
-                        spatial: Some(pos),
-                        range: range.max(1.0),
-                        source: SoundSource::Records.index() as u8,
-                        cur: (0.0, 0.0),
-                        ears: Ears::default(),
-                    };
-                    self.records.push(Record { id, feed, voice, a: 0.0, b: 0.0, phase: 0.0, stopping: false });
+                    None
                 }
                 RecordCommand::Stop(id) => {
-                    for r in self.records.iter_mut().filter(|r| r.id == id) {
+                    for r in self.records.iter_mut().filter(|r| r.id == Some(id)) {
                         r.stopping = true;
                     }
+                    None
                 }
                 RecordCommand::StopAll => {
                     for r in &mut self.records {
                         r.stopping = true;
                     }
+                    None
                 }
+            };
+            let Some((id, feed, gain, source, pos, range, event)) = start else { continue };
+            if self.records.len() >= MAX_RECORDS || gain.is_nan() {
+                continue;
             }
+            let voice = Voice {
+                buf: 0,
+                pack: false,
+                event,
+                pos: 0.0,
+                step: 1.0,
+                gain: gain.clamp(0.0, 1.0),
+                spatial: pos,
+                range: range.max(1.0),
+                source: source.index() as u8,
+                cur: (0.0, 0.0),
+                ears: Ears::default(),
+            };
+            self.records.push(Record { id, feed, voice, a: 0.0, b: 0.0, phase: 0.0, stopping: false });
         }
     }
 
@@ -570,6 +611,12 @@ impl Mixer {
     #[cfg(test)]
     pub fn active_voices(&self) -> usize {
         self.voices.iter().filter(|v| v.is_some()).count()
+    }
+
+    /// The records and streamed sounds playing (not fading out).
+    #[cfg(test)]
+    pub fn active_records(&self) -> usize {
+        self.records.iter().filter(|r| !r.stopping).count()
     }
 
     /// R18: the sound instances playing (not fading out).
@@ -604,8 +651,8 @@ impl Mixer {
 
     pub fn apply(&mut self, cmd: Command) {
         match cmd {
-            Command::Play { sound, variant, gain, pitch, source, pos, range } => {
-                self.play(sound, variant, gain, pitch, source, pos, range)
+            Command::Play { sound, variant, gain, pitch, source, pos, range, event } => {
+                self.play(sound, variant, gain, pitch, source, pos, range, event)
             }
             Command::Listener { pos, yaw } => {
                 self.listener = pos;
@@ -662,7 +709,7 @@ impl Mixer {
         source: SoundSource,
         pos: Option<[f32; 3]>,
         range: f32,
-        event: Sound,
+        event: Event,
     ) {
         if generation != self.pack.0 || self.pack.1.get(buf as usize).is_none_or(|b| b.len() < 2) {
             return;
@@ -695,10 +742,13 @@ impl Mixer {
     }
 
     /// [`Command::Stop`].
-    fn stop(&mut self, source: Option<SoundSource>, sound: Option<Sound>) {
-        let bufs = sound.map(|s| {
-            let (first, count) = self.bank.variants(s);
-            first..first + count
+    fn stop(&mut self, source: Option<SoundSource>, sound: Option<Event>) {
+        let bufs = sound.map(|e| match e {
+            Event::Own(s) => {
+                let (first, count) = self.bank.variants(s);
+                first..first + count
+            }
+            Event::Named(_) => 0..0,
         });
         let hit = |v: &Voice| {
             source.is_none_or(|s| s.index() as u8 == v.source)
@@ -718,9 +768,10 @@ impl Mixer {
                 i.stopping = true;
             }
         }
-        // A pack's records name no game sound.
+        // A pack's records name no game sound; what a command streamed
+        // stops by [`RecordCommand::StopPlayed`].
         if sound.is_none() && source.is_none_or(|s| s == SoundSource::Records) {
-            for r in &mut self.records {
+            for r in self.records.iter_mut().filter(|r| r.id.is_some()) {
                 r.stopping = true;
             }
         }
@@ -797,6 +848,7 @@ impl Mixer {
         source: SoundSource,
         pos: Option<[f32; 3]>,
         range: f32,
+        event: Option<Event>,
     ) {
         let (start, count) = self.bank.variants(sound);
         if count == 0 || gain.is_nan() || pitch.is_nan() || gain <= 0.0 || pitch <= 0.0 {
@@ -817,7 +869,7 @@ impl Mixer {
         let mut voice = Voice {
             buf: start as u16 + idx,
             pack: false,
-            event: None,
+            event,
             pos: 0.0,
             step: pitch as f64 * RATE as f64 / self.out_rate as f64,
             gain,

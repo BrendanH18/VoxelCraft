@@ -19,7 +19,9 @@ use std::time::Instant;
 use super::worlds::{self, Summary};
 use super::{Action, TitleHost, create, edit, prompts};
 use crate::app::gui::{BUTTON_H, Confirm, Look, Notice, Rect, Screen, Size, Step, TextField, Widget, fit, style};
+use crate::app::mods::missing::{self, MissingMods};
 use crate::render::ui::{Color, Ui, WHITE, rgb};
+use voxelcraft::mods::world::{Absent, absent};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::app) enum Id {
@@ -49,10 +51,13 @@ const LINE_GREY: Color = rgb(style::token::MENU_DIM);
 /// `ChatFormatting.RED`, which a hardcore world's mode has too (Java's
 /// 0xFFFF0000 is hard to read over a dark backdrop).
 const RED: Color = [1.0, 0.33, 0.33, 1.0];
+const YELLOW: Color = rgb(style::token::YELLOW_TEXT);
 
 pub(in crate::app) struct SelectWorld {
     search: TextField,
     worlds: Vec<Summary>,
+    /// v1.13 Track 9: for each of them, the mods it is without.
+    away: Vec<Vec<Absent>>,
     /// The selected world's folder.
     selected: Option<String>,
     last_click: Option<(usize, Instant)>,
@@ -72,13 +77,22 @@ impl SelectWorld {
 
     fn with_search<H: TitleHost>(host: &H, search: &str) -> Self {
         host.forget_icons();
+        let (worlds, away) = Self::read(host);
         Self {
             search: TextField::with_text(search, SEARCH_MAX).hint("Search..."),
-            worlds: worlds::list(host.saves_dir()),
+            worlds,
+            away,
             selected: None,
             last_click: None,
             stale: Rc::default(),
         }
+    }
+
+    fn read<H: TitleHost>(host: &H) -> (Vec<Summary>, Vec<Vec<Absent>>) {
+        let worlds = worlds::list(host.saves_dir());
+        let installed = host.installed_mods();
+        let away = worlds.iter().map(|w| absent(&installed, &w.mods)).collect();
+        (worlds, away)
     }
 
     /// Worlds the search lets through, as indices.
@@ -100,7 +114,7 @@ impl SelectWorld {
 
     fn reload<H: TitleHost>(&mut self, host: &H) {
         host.forget_icons();
-        self.worlds = worlds::list(host.saves_dir());
+        (self.worlds, self.away) = Self::read(host);
         self.last_click = None;
     }
 
@@ -163,6 +177,15 @@ pub(super) fn open<H: TitleHost>(host: &H, world: &Summary, stale: Rc<Cell<bool>
     }
     match world.newer() {
         Some(version) => Step::push(prompts::BackupConfirm::downgrade(world.clone(), version)),
+        None => play(host, &world),
+    }
+}
+
+/// v1.13 Track 9: opens a world once its other questions are answered,
+/// asking first if it would be without a mod it was saved with.
+pub(super) fn play<H: TitleHost>(host: &H, world: &Summary) -> Step<H> {
+    match MissingMods::ask(&world.dir, &host.installed_mods(), &world.mods) {
+        Some(question) => Step::push(question),
         None => Step::Out(Action::Play(world.dir.clone(), None)),
     }
 }
@@ -188,6 +211,8 @@ impl<H: TitleHost> Screen<H> for SelectWorld {
                 row = row.tooltip(format!("Its level.txt can't be read: {e}"));
             } else if world.newer().is_some() {
                 row = row.tooltip("World was saved in a newer version,\nand loading it could cause problems!");
+            } else if let Some((_, mods)) = missing::mark(&self.away[i]) {
+                row = row.tooltip(mods);
             }
             out.push(row);
         }
@@ -311,14 +336,14 @@ impl<H: TitleHost> Screen<H> for SelectWorld {
         let text_x = cx + 38.0;
         let room = x + w - 6.0 - text_x;
         ui.text(text_x, cy + 2.0, &fit(&world.name, room), WHITE);
-        draw_segments(ui, text_x, cy + 13.0, room, &info(world));
+        draw_segments(ui, text_x, cy + 13.0, room, &info(world, &self.away[i]));
         ui.text(text_x, cy + 23.0, &fit(&world.folder_and_date(), room), LINE_GREY);
     }
 }
 
 /// The second line (Java's third): game mode, then notes, then the version
 /// that saved it where that isn't this one.
-fn info(world: &Summary) -> Vec<(String, Color)> {
+fn info(world: &Summary, away: &[Absent]) -> Vec<(String, Color)> {
     if world.locked {
         return vec![("Locked by another running instance of VoxelCraft.".into(), RED)];
     }
@@ -328,6 +353,11 @@ fn info(world: &Summary) -> Vec<(String, Color)> {
     }
     let mode = if world.hardcore { RED } else { LINE_GREY };
     let mut out = vec![(world.mode_name().to_string(), mode)];
+    // Second, so a long line isn't cut before it.
+    if let Some((mark, _)) = missing::mark(away) {
+        out.push((", ".into(), LINE_GREY));
+        out.push((mark.into(), YELLOW));
+    }
     // v1.0 R17d: `LevelSummary.createInfo`'s `selectWorld.commands`.
     if world.commands {
         out.push((", Commands".into(), LINE_GREY));

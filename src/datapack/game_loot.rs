@@ -158,6 +158,15 @@ pub fn any_under(folder: &str) -> bool {
     active::read(active::LOOT, |a| Some(a.game_loot.folders.contains(folder))).unwrap_or(false)
 }
 
+/// Whether a pack may have a table for `block`: any of the game's blocks'
+/// tables, or for a mod's block that its definition says `loot`.
+pub fn any_for(block: crate::world::block::Block) -> bool {
+    if crate::mods::content::owns_state(block.0) {
+        return crate::mods::content::loot_table(block).is_some();
+    }
+    any_under("blocks") || block == crate::world::redstone_blocks::MOVING
+}
+
 pub fn text_scope() -> loot_data::lore::Scope {
     active::read(active::LOOT, |a| Some(a.game_loot.text_scope)).unwrap_or_default()
 }
@@ -237,7 +246,26 @@ impl Random for SplitMix {
 pub fn block_view(b: crate::world::block::Block) -> BlockView {
     BlockView {
         id: loot_data::full_id(crate::commands::blocks::java_id(b)),
-        properties: crate::commands::blocks::properties(b).into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+        properties: crate::commands::blocks::properties(b)
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    }
+}
+
+/// v1.13 Track 14: [`block_view`] of the block at `p`, with the properties it
+/// has from the blocks beside it.
+pub fn block_view_at(world: &World, p: IVec3) -> Option<BlockView> {
+    world.get_block(p).map(|b| view_among(world, p, b))
+}
+
+/// [`block_view_at`] for a block that is, or was, `b`.
+fn view_among(world: &World, p: IVec3, b: crate::world::block::Block) -> BlockView {
+    let beside = |d: IVec3| world.get_block(p + d).unwrap_or(crate::world::block::Block::AIR);
+    let properties = crate::commands::blocks::properties_at(b, &beside);
+    BlockView {
+        id: loot_data::full_id(crate::commands::blocks::java_id(b)),
+        properties: properties.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
     }
 }
 
@@ -254,7 +282,7 @@ impl Env for WorldEnv<'_> {
         self.0.loot_text.as_deref()
     }
     fn block(&self, p: IVec3) -> Option<BlockView> {
-        self.0.get_block(p).map(block_view)
+        block_view_at(self.0, p)
     }
 
     fn fluid(&self, p: IVec3) -> Option<BlockView> {
@@ -334,10 +362,11 @@ impl World {
     /// drops stand. The table's own random sequence is used where it
     /// names one (`LootTable.randomSequence`), else the world's random.
     pub fn pack_block_drops(&mut self, p: IVec3, block: crate::world::block::Block, how: Break) -> Option<Vec<Stack>> {
-        if !any_under("blocks") {
+        if !any_for(block) {
             return None;
         }
-        let id = format!("minecraft:blocks/{}", crate::commands::blocks::java_id(block));
+        // v1.13 Track 1: a mod's block has its table in the mod's own data.
+        let id = crate::mods::content::loot_table(block).unwrap_or_else(|| crate::commands::blocks::loot_table(block));
         let over = lookup(&id)?;
         let sequence = match &over {
             Override::Table { table, .. } => table.random_sequence.as_deref(),
@@ -369,7 +398,7 @@ impl World {
             roll(&over, &env, random, |ctx| {
                 ctx.origin = Some(p.as_dvec3() + 0.5);
                 ctx.tool = Some(how.tool);
-                ctx.block_state = Some(block_view(block));
+                ctx.block_state = Some(view_among(env.0, p, block));
                 ctx.block_entity = Some(p);
                 ctx.block_entity_item = donor;
                 ctx.explosion_radius = how.explosion_radius;
@@ -412,7 +441,7 @@ impl World {
         let drops = {
             let env = WorldEnv(self);
             roll_in(&over, &env, Some((&mut sequences, seed)), &mut fallback, |ctx| {
-                ctx.block_state = Some(block_view(state));
+                ctx.block_state = Some(view_among(env.0, p, state));
                 ctx.origin = Some(p.as_dvec3() + 0.5);
                 ctx.block_entity = entity.then_some(p);
                 ctx.block_entity_item = donor;

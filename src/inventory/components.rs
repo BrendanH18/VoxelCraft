@@ -524,6 +524,7 @@ impl Payload {
         if let Some(&found) = table.get(field.as_str()) {
             return Some(StackPayload(found));
         }
+        crate::interned::keep(3 * field.len());
         let interned: &'static Interned = Box::leak(Box::new(Interned { payload: self, field }));
         table.insert(interned.field.as_str(), interned);
         Some(StackPayload(interned))

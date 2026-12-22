@@ -1226,6 +1226,10 @@ impl Item {
     }
 
     pub fn info(self) -> ItemInfo {
+        // v1.13 Track 1: the mods' items.
+        if crate::mods::content::owns_item(self.0) {
+            return crate::mods::content::item_info(self);
+        }
         // v0.16 Track A: chorus fruit, popped chorus fruit and the shulker shell.
         if let Some(info) = crate::content::chorus::item_info(self) {
             return info;
@@ -1498,6 +1502,8 @@ impl Item {
             } else if crate::world::shulker_box::owns(b.0) {
                 // `Items.SHULKER_BOX` and `DYED_SHULKER_BOX`: `stacksTo(1)`.
                 1
+            } else if let Some(ty) = crate::mods::content::block_type(b) {
+                ty.def.max_stack
             } else {
                 crate::world::colour_blocks::max_stack(b).unwrap_or(64)
             };
@@ -1589,6 +1595,10 @@ impl Item {
     /// Dropped Netherite materials and gear survive fire and lava (but
     /// still despawn).
     pub fn fire_resistant(self) -> bool {
+        // v1.13 Track 1: a mod's tool only borrows its tier.
+        if crate::mods::content::owns_item(self.0) {
+            return false;
+        }
         matches!(self, Self::NETHERITE_SCRAP | Self::NETHERITE_INGOT)
             || matches!(self.block(), Some(Block::ANCIENT_DEBRIS | Block::NETHERITE_BLOCK))
             || matches!(self.as_tool(), Some((_, Tier::Netherite)))
@@ -1617,6 +1627,9 @@ impl Item {
 
     /// Uses before breaking, for tools and armor.
     pub fn durability(self) -> Option<u16> {
+        if crate::mods::content::owns_item(self.0) {
+            return crate::mods::content::item_type(self).map(|t| t.def.durability).filter(|&d| d > 0);
+        }
         if let Some(durability) = crate::weapons::durability(self) {
             return Some(durability);
         }
@@ -1688,6 +1701,9 @@ impl Item {
 
     /// Java's `FoodProperties.canAlwaysEat`: edible even when full.
     pub fn always_edible(self) -> bool {
+        if let Some(ty) = crate::mods::content::item_type(self) {
+            return ty.def.food.is_some_and(|f| f.can_always_eat);
+        }
         matches!(
             self,
             Item::GOLDEN_APPLE
@@ -1702,7 +1718,8 @@ impl Item {
     /// registrations are pinned so far: the chainmail pieces and the
     /// Bottle o' Enchanting.
     pub fn is_uncommon(self) -> bool {
-        crate::world::skulls::kind_of_item(self).is_some_and(|k| k.rarity() == 1)
+        crate::mods::content::rarity(self) == Some(crate::mods::content::define::Rarity::Uncommon)
+            || crate::world::skulls::kind_of_item(self).is_some_and(|k| k.rarity() == 1)
             // v0.16 Track F: `Items.CONDUIT`.
             || self == Item::from_block(crate::world::conduit::CONDUIT)
             || self == Item::EXPERIENCE_BOTTLE
@@ -1723,6 +1740,7 @@ impl Item {
     pub fn is_rare(self) -> bool {
         // v0.16 Track C: `Items.WITHER_SKELETON_SKULL`, `NETHER_STAR` and `BEACON`.
         self == Item::WITHER_SKULL
+            || crate::mods::content::rarity(self) == Some(crate::mods::content::define::Rarity::Rare)
             || self == crate::entity::wither::NETHER_STAR
             || self == Item::from_block(crate::world::beacon::BEACON)
             || self == Item::ENCHANTED_GOLDEN_APPLE
@@ -1748,6 +1766,7 @@ impl Item {
         matches!(self, Item::ENCHANTED_GOLDEN_APPLE | Item::EXPERIENCE_BOTTLE | Item::WRITTEN_BOOK)
             || self == crate::entity::wither::NETHER_STAR
             || self == crate::entity::crystal::END_CRYSTAL
+            || crate::mods::content::item_type(self).is_some_and(|t| t.def.glint)
     }
 
     /// The equipment slot this goes on (`Equippable.slot`): armor its
@@ -1762,6 +1781,7 @@ impl Item {
     /// Track C's dragon head.
     pub fn is_epic(self) -> bool {
         self == crate::content::elytra::ELYTRA
+            || crate::mods::content::rarity(self) == Some(crate::mods::content::define::Rarity::Epic)
             // v1.0 round 2 R1: `Items.MACE` and `Blocks.HEAVY_CORE` are
             // `Rarity.EPIC` (the weapons' own rule, which the HUD never read).
             || crate::weapons::is_epic(self)
@@ -1823,6 +1843,10 @@ impl Item {
     /// Texture layer of the flat inventory icon (non-block items only), in
     /// the item icon range from `tex::ITEM_BASE`.
     pub fn icon_layer(self) -> Option<u16> {
+        if crate::mods::content::owns_item(self.0) {
+            let ty = crate::mods::content::item_type(self);
+            return Some(ty.map_or(crate::mods::content::MISSING_LAYER, |t| t.layer));
+        }
         // v1.0 gap track 6b: block items Java draws as sprites of their own.
         if let Some(i) = crate::content::block_item_sprites::index(self) {
             return Some(tex::item_layer(block_item_icon_base() + i));
@@ -1870,6 +1894,10 @@ impl Item {
 
     pub fn from_name(name: &str) -> Option<Item> {
         let name = name.strip_prefix("minecraft:").unwrap_or(name);
+        // v1.13 Track 1: only the mods' names have a namespace here.
+        if name.contains(':') {
+            return crate::mods::content::find_item(name);
+        }
         // Keep the original player-facing label, while resolving the reference ID.
         if name == "bamboo_block" {
             return Some(Item::from_block(crate::world::overworld_blocks::BAMBOO_BLOCK));
@@ -1992,6 +2020,8 @@ impl Item {
             .chain([crate::content::spawn_egg::FROSTBITE])
             // v1.9 Track 6: the Flurry disc, appended.
             .chain([crate::world::jukebox::FLURRY])
+            // v1.13 Track 1: the mods' items, after every one of the game's.
+            .chain(crate::mods::content::items().iter().map(|t| t.item))
     }
 
     /// Everything a creative player can pick from: blocks, then items.
@@ -2004,11 +2034,15 @@ impl Item {
         Block::legacy_palette()
             .map(Item::from_block)
             .chain(Item::all_items().filter(|&i| i != Self::CHARGED_CROSSBOW))
-            .filter(move |&i| !late(i))
+            // v1.13 Track 1: the mods' come last of all.
+            .filter(move |&i| !late(i) && !crate::mods::content::owns_item(i.0))
             // v1.9 Track 1: appended after every item (LAN palette codes),
             // with Track 2's ice blocks.
             .chain(Block::appended_palette().map(Item::from_block))
             .chain(Self::late_potions())
+            // v1.13 Track 1.
+            .chain(crate::mods::content::blocks().iter().map(|t| Item::from_block(t.default_state())))
+            .chain(crate::mods::content::items().iter().map(|t| t.item))
     }
 
     /// v1.9 Track 3: the Freezing potions, then their splash potions.

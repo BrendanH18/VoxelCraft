@@ -35,6 +35,7 @@ mod enchanting;
 mod farming;
 mod flight;
 mod focus_nav;
+mod fov;
 mod frame_limit;
 mod fullscreen;
 mod gamepad;
@@ -58,6 +59,8 @@ mod look;
 pub(crate) mod mac_quit;
 mod menu;
 mod mobs;
+mod mod_menus;
+pub(crate) mod mods;
 mod options;
 mod pacing;
 mod pad_menu;
@@ -202,11 +205,15 @@ pub(crate) enum Container {
     Cartography(IVec3),
     /// v0.16 Track C: a beacon's power screen.
     Beacon(IVec3),
+    /// v1.13 Track 4: a mod's menu ([`mod_menus`]), which has no block.
+    Mod(u32),
 }
 
 struct Game {
     /// v1.10 Track 2 (UX-03b): the loading overlay while it shows.
     loading: Option<loading::Overlay>,
+    /// v1.13 Track 0: the mods running in this world.
+    mods: mods::WorldMods,
     session: voxelcraft::session::PlayerSession,
     /// Exclusive claim on the open save (`session.lock`), released when the game closes.
     session_lock: Option<SessionLock>,
@@ -525,6 +532,10 @@ struct Game {
     /// v1.5 Track 3: `/bossbar`'s bars, saved with the world (the host's;
     /// a LAN guest draws the ones in its snapshots).
     boss_bars: voxelcraft::bossbar::BossBars,
+    /// v1.13 Track 4: every mod's menus, and those waiting for the levels
+    /// to be back in place before they show.
+    mod_menus: voxelcraft::session::menus::ModMenus,
+    waiting_menus: Vec<(crate::entity::PlayerId, u32)>,
     /// v1.6 Track 1: the world's data packs (the built-in data alone for a
     /// LAN guest, which uses the host's).
     data_packs: voxelcraft::datapack::PackManager,
@@ -623,9 +634,10 @@ impl App {
         self.play_with_packs(shell, world_dir, new, false);
     }
 
-    fn play_with_packs(&mut self, shell: Shell, world_dir: &str, new: Option<title::NewWorld>, safe_mode: bool) {
+    fn play_with_packs(&mut self, mut shell: Shell, world_dir: &str, new: Option<title::NewWorld>, safe_mode: bool) {
         let scripted = self.args.screenshot.is_some() || self.args.bench_render || self.args.benchmark_scene.is_some();
-        let (data, lock) = match self.prepare_world(world_dir, new.as_ref(), safe_mode, scripted) {
+        let opened = self.prepare_world(world_dir, new.as_ref(), safe_mode, scripted, &shell.mods);
+        let (data, lock) = match opened {
             Ok(loaded) => loaded,
             Err(failure) => {
                 use startup::OpenFailure;
@@ -658,16 +670,19 @@ impl App {
                 return;
             }
         };
+        shell.show_mod_assets(!safe_mode);
         let mut game = Game::start(shell, &self.args, &self.saves_dir, world_dir, new, data);
         game.session_lock = lock;
         game.apply_settings();
+        game.open_mods();
         self.args.clear_one_shot();
         self.title = None;
         self.game = Some(game);
     }
 
     fn join_lan(&mut self, connection: voxelcraft::lan::Connection, profile: String) {
-        let shell = self.title.take().expect("title screen").into_shell();
+        let mut shell = self.title.take().expect("title screen").into_shell();
+        shell.show_mod_assets(true);
         self.args.join = Some("connected".into());
         let mut game = Game::start(shell, &self.args, &self.saves_dir, "lan-client", None, startup::WorldData::guest());
         game.lan.client = Some(connection);
@@ -690,6 +705,7 @@ impl App {
         game.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
         // v1.6 Track 5: the leave scores before the save.
         game.track_scores();
+        game.close_mods();
         game.save();
         let options_error = game.save_settings().err();
         game.close_lan("Server closed");
@@ -758,6 +774,12 @@ impl Gpu {
     fn get_mut(&mut self) -> Option<&mut Renderer> {
         self.0.as_mut()
     }
+
+    /// The window's size; with none, the size Java's opens at, so what is
+    /// laid out in it still works.
+    fn size(&self) -> (u32, u32) {
+        self.0.as_ref().map_or((854, 480), |r| r.size())
+    }
 }
 
 impl From<Renderer> for Gpu {
@@ -798,6 +820,8 @@ pub(crate) struct Shell {
     gilrs: Option<gilrs::Gilrs>,
     /// v1.10 Track 2 (UX-03b): the loading overlay while it shows.
     loading: Option<loading::Overlay>,
+    /// v1.13 Track 0: the mods read at launch.
+    mods: Arc<voxelcraft::mods::Installed>,
 }
 
 impl Shell {
@@ -852,6 +876,10 @@ impl ApplicationHandler for App {
         let to_title = self.args.open_menu.as_deref().is_some_and(|m| title::TITLE_MENUS.contains(&m))
             || self.args.benchmark_scene.as_deref() == Some("title");
         let scripted = self.args.screenshot.is_some() || self.args.bench_render || self.args.benchmark_scene.is_some();
+        // v1.13 Track 0: before the renderer and the block tables.
+        let root = self.saves_dir.parent().unwrap_or(&self.saves_dir);
+        let mods = mods::load(&self.args, (!scripted).then(|| root.join("mods")).as_deref());
+        voxelcraft::resource_pack::mods::load_mobs(mods.mods());
         if to_title || (self.args.world.is_none() && !self.args.new_world && !scripted) {
             title::preload_panorama();
         }
@@ -938,6 +966,12 @@ impl ApplicationHandler for App {
         if self.args.data_dir.is_some() {
             updates.restart_args.extend(["--data-dir".into(), root.as_os_str().to_owned()]);
         }
+        if let Some(dir) = &self.args.mods_dir {
+            updates.restart_args.extend(["--mods-dir".into(), dir.as_os_str().to_owned()]);
+        }
+        if self.args.no_mods {
+            updates.restart_args.push("--no-mods".into());
+        }
         if let Some(dir) = &self.args.update_source {
             updates.restart_args.extend(["--update-source".into(), dir.as_os_str().to_owned()]);
         }
@@ -951,7 +985,8 @@ impl ApplicationHandler for App {
         // `--resource-pack`'s), applied before the first screen.
         // v1.8 Track 4: in the saved language (`--lang`'s for this session).
         voxelcraft::resource_pack::lang::set_selected(self.args.lang.as_deref().unwrap_or(settings.lang.as_str()));
-        let mut packs = resource_packs::Packs::load(settings_path.as_deref(), &self.args.resource_packs, &mut settings);
+        let session = &self.args.resource_packs;
+        let mut packs = resource_packs::Packs::load(settings_path.as_deref(), session, &mut settings, mods.mods());
         // Before any chunk is meshed: no remesh needed.
         packs.apply(&mut renderer, &mut audio);
         crate::launch::mark("resource packs");
@@ -968,6 +1003,7 @@ impl ApplicationHandler for App {
             packs,
             gilrs,
             loading,
+            mods,
         };
         if let Some(address) = self.args.join.clone() {
             let mut title = title::Title::new(shell, &self.saves_dir);
@@ -976,9 +1012,13 @@ impl ApplicationHandler for App {
             return;
         }
         match self.args.world.clone() {
-            // A world saved by a newer version asks first, as from the list.
+            // A world saved by a newer version, or with mods that aren't
+            // there, asks first, as from the list.
             Some(world)
-                if !to_title && !scripted && !self.args.new_world && title::saved_by_newer(&self.saves_dir, &world) =>
+                if !to_title
+                    && !scripted
+                    && !self.args.new_world
+                    && title::asks_first(&self.saves_dir, &world, &shell.mods) =>
             {
                 let mut title = title::Title::new(shell, &self.saves_dir);
                 match title.confirm_open(&world) {
@@ -1233,9 +1273,15 @@ impl ApplicationHandler for App {
                     // v1.11 Track 2: refused before joining (a ban, the
                     // whitelist, a full server) is a failed connection.
                     let joined = game.lan.welcomed;
+                    // v1.13 Track 11: this game found that its mods aren't
+                    // the host's.
+                    let refusal = game.lan.client.as_mut().and_then(|c| c.take_refusal());
                     self.quit_to_title();
                     if let Some(title) = self.title.as_mut() {
-                        title.connection_error(reason, joined);
+                        match refusal {
+                            Some(found) => title.mods_differ(&found),
+                            None => title.connection_error(reason, joined),
+                        }
                     }
                     return;
                 }
@@ -1276,6 +1322,7 @@ impl ApplicationHandler for App {
         {
             game.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
             game.track_scores();
+            game.close_mods();
             game.save();
             // Already logged; the game is closing, so there's no screen to show it on.
             let _ = game.save_settings();
@@ -1375,6 +1422,7 @@ impl Game {
             packs,
             pads,
             loading,
+            mods,
             ..
         } = self;
         if let Some(renderer) = renderer.get_mut() {
@@ -1391,6 +1439,7 @@ impl Game {
             packs,
             gilrs: pads.into_gilrs(),
             loading,
+            mods: mods.installed,
         }
     }
 
@@ -1442,6 +1491,7 @@ impl Game {
     /// to it, as Java's `KeyMapping.click` does.
     fn on_press(&mut self, input: keys::Input) {
         let bindings = self.settings.keys;
+        let playing = self.keys_play();
         // v1.8 Track 7: Quick Actions and the game mode switch share G by
         // default; the Quick Actions dialog, when the data packs give one,
         // takes the press.
@@ -1455,6 +1505,9 @@ impl Game {
                 continue;
             }
             self.press(action);
+        }
+        if playing {
+            self.press_mod_keys(input);
         }
     }
 
@@ -1752,6 +1805,7 @@ impl Game {
         if self.gamerules.damage_immunity().blocks(cause) {
             return (0.0, 0.0);
         }
+        self.session.expect_hit(cause);
         let invulnerable = self.session.mode.invulnerable();
         let (points, toughness) = self.session.armor();
         let inv = &self.session.inventory;
@@ -1835,11 +1889,13 @@ impl Game {
         toward: Option<glam::DVec3>,
         disables: bool,
     ) -> (f32, bool) {
+        let cause = cause.into();
         if let Some(toward) = toward {
             let slot = self.body.actions.selected;
+            self.session.expect_hit(cause);
             let hit = self.session.shield_intercept_by(slot, amount, toward, disables);
             if hit.blocked {
-                self.session.report_blocked(cause.into());
+                self.session.report_blocked(cause);
                 self.session.shield_sounds(hit, &mut self.mobs.entities);
                 if hit.broke {
                     self.show_popup("Shield broke");
@@ -2224,7 +2280,7 @@ impl Game {
         let creative_cell = matches!(slot, Some(hud::SlotRef::Palette(_) | hud::SlotRef::Destroy));
         if self.modifiers.shift_key() && (self.session.inventory.cursor.is_none() || creative_cell) {
             if let Some(slot) = slot {
-                self.quick_move(slot);
+                self.quick_move(slot, right);
             }
             // `BundleMouseActions.onSlotClicked`: a quick move clears it.
             self.bundle_selection = None;
@@ -2268,10 +2324,10 @@ impl Game {
         self.bundle_clicked(click);
     }
 
-    fn quick_move(&mut self, slot: hud::SlotRef) {
+    fn quick_move(&mut self, slot: hud::SlotRef, right: bool) {
         // `lastQuickMoved`, for a shift double-click.
         self.screen_mouse.last_quick_moved = self.slot_stack(slot);
-        self.with_screen(|s| s.quick_move(slot));
+        self.with_screen(|s| s.quick_move_with(slot, right));
     }
 
     /// Scrolls a workstation's list by whole rows (the creative screen
@@ -2285,6 +2341,16 @@ impl Game {
     /// onto an empty cursor.
     fn creative_clone(&mut self) {
         if self.lan.client.is_some() {
+            // v1.13 Track 4: the host answers a click on a mod's menu.
+            if let Container::Mod(_) = self.body.container
+                && let Some(code) = self.slot_under_cursor().and_then(lan::encode_slot)
+            {
+                self.lan_command(&format!("slot_clone {code}"));
+            }
+            return;
+        }
+        if let (Container::Mod(_), Some(slot)) = (self.body.container, self.slot_under_cursor()) {
+            self.with_screen(|s| s.clone_slot(slot));
             return;
         }
         // `CLONE` takes any slot's stack for a player with infinite
@@ -3172,6 +3238,7 @@ impl Game {
         let now = Instant::now();
         self.poll_lan();
         self.poll_agents();
+        self.poll_mods();
         // v1.0 final F6: Chat Delay's held lines (`ChatListener.tick`).
         self.console.release(self.settings.chat.delay);
         // v1.0 final track F1: the drag's preview for this frame's slots.
@@ -3210,6 +3277,7 @@ impl Game {
         let idle = ticks_in(self.clock.paused()) - ticks_in(before);
         if idle > 0 {
             self.session.stats.add(voxelcraft::session::stats::Custom::TotalWorldTime, idle);
+            self.idle_mods();
         }
         let dt = if paused { 0.0 } else { elapsed.as_secs_f64().min(0.25) };
         self.update_credits(elapsed.as_secs_f32().min(0.25));
@@ -3285,6 +3353,7 @@ impl Game {
             self.client_ticks += 1;
             self.titles.tick();
             self.locator_client_tick();
+            self.tick_client_mods();
             if self.lan.client.is_some() {
                 self.tick_lan_client();
             } else {
@@ -3460,18 +3529,7 @@ impl Game {
                 self.settings.view_bobbing,
                 self.settings.damage_tilt,
             ) * self.distortion.warp(alpha as f32, self.settings.distortion);
-            let fov = self.settings.fov.to_radians()
-                * if self.camera.first_person() && self.session.scoping() {
-                    // `getFieldOfViewModifier` returns the spyglass's 0.1
-                    // outright, ignoring FOV Effects.
-                    voxelcraft::content::spyglass::ZOOM_FOV_MODIFIER
-                } else {
-                    fov_effects(
-                        self.session.player.fov_modifier(alpha as f32) * (1.0 - 0.15 * self.bow_power().unwrap_or(0.0)),
-                        self.settings.fov_effects,
-                    )
-                };
-            (forward, effect, fov)
+            (forward, effect, self.view_fov(alpha as f32).to_radians())
         };
         let caster_light =
             scene.caster_light(&self.settings, camera, self.renderer.sun_supported && self.dimension.has_sky());

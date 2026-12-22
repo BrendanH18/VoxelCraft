@@ -9,7 +9,9 @@ use crate::item::Item;
 use glam::Vec3;
 use std::net::Ipv4Addr;
 
-fn join(dir: &Path, host: &mut Game, name: &str) -> Game {
+mod custom_mobs;
+
+pub(super) fn join(dir: &Path, host: &mut Game, name: &str) -> Game {
     let address = host.lan.host.as_ref().unwrap().address;
     let args = crate::parse_args_from([
         "--join".into(),
@@ -24,13 +26,14 @@ fn join(dir: &Path, host: &mut Game, name: &str) -> Game {
     let shell = Shell {
         renderer: Gpu::none(),
         audio: crate::audio::Audio::silent(),
-        packs: Packs::load(None, &[], &mut settings),
+        packs: Packs::load(None, &[], &mut settings, &[]),
         settings,
         settings_path: None,
         session_options: Default::default(),
         updates: crate::update::Updater::new(dir, crate::update::Source::GitHub, false),
         gilrs: None,
         loading: None,
+        mods: Default::default(),
     };
     let mut guest = Game::start(shell, &args, dir, "lan-client", None, crate::app::startup::WorldData::guest());
     guest.lan.client = Some(Connection::connect(address, name).unwrap());
@@ -42,7 +45,7 @@ fn join(dir: &Path, host: &mut Game, name: &str) -> Game {
 }
 
 #[track_caller]
-fn pump(host: &mut Game, guest: &mut Game, done: impl Fn(&Game) -> bool) {
+pub(super) fn pump(host: &mut Game, guest: &mut Game, done: impl Fn(&Game) -> bool) {
     let until = Instant::now() + Duration::from_secs(20);
     while !done(guest) {
         host.poll_lan();
@@ -54,12 +57,24 @@ fn pump(host: &mut Game, guest: &mut Game, done: impl Fn(&Game) -> bool) {
 }
 
 #[track_caller]
-fn send(host: &mut Game, guest: &mut Game) {
+pub(super) fn send(host: &mut Game, guest: &mut Game) {
     // Advance a marker in State without touching the guest's caches.
     let marker = (guest.day_time + 0.125).fract();
     host.day_time = marker;
     host.send_lan_state();
     pump(host, guest, |g| g.lan.ready && g.day_time == marker);
+}
+
+/// Waits until the host has read what the guest sent, and the guest sees the
+/// result. The answer to `/list` tells: another line, such as that the guest
+/// joined, may still have been on its way.
+#[track_caller]
+pub(super) fn settle(host: &mut Game, guest: &mut Game) {
+    let answers = |g: &Game| g.console.lines.iter().filter(|l| l.as_str().contains(" players online: ")).count();
+    let before = answers(guest);
+    guest.lan_command("/list");
+    pump(host, guest, |g| answers(g) > before);
+    send(host, guest);
 }
 
 fn mesh(game: &mut Game, eye: DVec3) -> &model::EntityMesh {
@@ -68,7 +83,7 @@ fn mesh(game: &mut Game, eye: DVec3) -> &model::EntityMesh {
     game.mobs.entities.mesh(&game.world.maps, eye, Vec3::X, 100.0, 0.0, 0.5)
 }
 
-fn open(dir: &Path) -> Game {
+pub(super) fn open(dir: &Path) -> Game {
     let args = crate::parse_args_from(["--server".into(), dir.display().to_string()]).unwrap();
     let mut config = server::Config::new(dir.to_owned());
     config.address = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
@@ -79,7 +94,7 @@ fn open(dir: &Path) -> Game {
     server::open(&args, config).unwrap()
 }
 
-fn pair(test: &str) -> (PathBuf, Game, Game) {
+pub(super) fn pair(test: &str) -> (PathBuf, Game, Game) {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("target/test-servers")
         .join(format!("lan-appearance-{test}-{}", std::process::id()));

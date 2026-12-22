@@ -44,7 +44,10 @@ pub(super) fn run(server: &mut Server, caller: PlayerId, line: String) -> Result
         }
         _ => 1,
     };
-    server.outputs.push(Output::World(caller, WorldCommand(line)));
+    let line = WorldCommand(line);
+    // v1.13 Track 7: a mod's own reports to nobody.
+    let quiet = server.allowance.is_some();
+    server.outputs.push(if quiet { Output::SilentWorld(caller, line) } else { Output::World(caller, line) });
     Ok(result)
 }
 

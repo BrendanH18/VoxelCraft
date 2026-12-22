@@ -415,7 +415,10 @@ pub enum BlockTint {
 /// colours, which their art is drawn in.
 pub fn block_tint(b: Block) -> BlockTint {
     static TABLE: OnceLock<Box<[BlockTint]>> = OnceLock::new();
-    TABLE.get_or_init(|| (0..STATE_CAPACITY).map(|id| block_tint_of(Block(id as u16))).collect())[usize::from(b.0)]
+    TABLE.get_or_init(|| {
+        crate::mods::content::seal();
+        (0..STATE_CAPACITY).map(|id| block_tint_of(Block(id as u16))).collect()
+    })[usize::from(b.0)]
 }
 
 fn block_tint_of(b: Block) -> BlockTint {

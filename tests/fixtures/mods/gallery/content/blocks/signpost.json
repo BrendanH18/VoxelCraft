@@ -1,0 +1,14 @@
+{
+  "name": "Signpost Block",
+  "textures": {
+    "north": "gallery:block/signpost_north",
+    "south": "gallery:block/signpost_south",
+    "east": "gallery:block/signpost_east",
+    "west": "gallery:block/signpost_west",
+    "up": "gallery:block/signpost_up",
+    "down": "gallery:block/signpost_down"
+  },
+  "hardness": 1.5,
+  "tool": "pickaxe",
+  "requires_tool": true
+}

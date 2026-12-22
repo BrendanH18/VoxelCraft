@@ -170,15 +170,17 @@ jobs:
     steps: &rust-checks
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *firewall
-      - name: Install missing Linux audio/windowing headers
-        if: github.job == 'linux'
+      - &linux-headers
+        name: Install missing Linux audio/windowing headers
+        if: github.job == 'linux' || github.job == 'mods'
         run: |
           if ! pkg-config --exists alsa libudev fontconfig freetype2; then
             echo "::notice::Socket Firewall Free does not cover apt-get."
             sudo env PATH="$PATH" sfw apt-get update
             sudo env PATH="$PATH" sfw apt-get install -y libasound2-dev libudev-dev libfontconfig1-dev libfreetype6-dev pkg-config
           fi
-      - name: Use lld linker on Linux when available
+      - &linux-lld
+        name: Use lld linker on Linux when available
         if: runner.os == 'Linux'
         run: |
           if command -v ld.lld >/dev/null 2>&1; then
@@ -352,6 +354,39 @@ jobs:
     strategy: *suites
     steps: *rust-checks
 
+  # The crate mods are written with and the example mods (docs/modding.md):
+  # their own checks, then the game loads and plays what was built.
+  mods:
+    name: Mod SDK and examples
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *firewall
+      - *linux-headers
+      - *linux-lld
+      - *read-rust
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-11-15 (no release tags)
+        with:
+          toolchain: ${{ steps.rust.outputs.toolchain }}
+          components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
+      # The game's dependencies as the Linux tests built them. The SDK has
+      # only a few of its own.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-linux-test
+          save-if: false
+      - name: Fetch the game's locked dependencies
+        run: sfw cargo fetch --locked --target x86_64-unknown-linux-gnu
+      - name: Run Cargo offline
+        run: echo "CARGO_NET_OFFLINE=true" >> "$GITHUB_ENV"
+      # The script fetches the SDK's own crates through the firewall.
+      - name: Build, check and play the mods
+        run: scripts/build-mods.sh --test
+
   # A push that changes Rust saves new caches beside the old ones. Keep the
   # last used of each kind. This job runs none of the repository's code, so
   # the jobs that do never hold a token that can delete caches.
@@ -388,7 +423,7 @@ jobs:
   # a failed matrix cannot turn into a skipped (passing) required check.
   required:
     name: ${{ matrix.check }}
-    needs: [changes, linux, macos, windows, headless]
+    needs: [changes, linux, macos, windows, headless, mods]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -408,8 +443,11 @@ jobs:
       - name: Require every suite unless the PR is documentation-only
         env:
           RESULT: ${{ needs[matrix.platform].result }}
+          # The mods have no required check of their own, so Linux's needs them.
+          MODS: ${{ matrix.platform == 'linux' && needs.mods.result || needs[matrix.platform].result }}
         run: |
           test "${{ needs.changes.result }}" = success
+          test "$MODS" = "$RESULT"
           case "${{ needs.changes.outputs.rust }}" in
             true) test "$RESULT" = success ;;
             false) test "$RESULT" = skipped ;;

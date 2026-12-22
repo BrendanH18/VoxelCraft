@@ -461,9 +461,25 @@ impl Selector {
         let mut spent = 0;
         let mut rng = server.rng.clone();
         let found = self.find_with(server, source, &mut rng, &mut spent);
-        server.spent += spent;
+        server.work(spent);
         server.rng = rng;
+        // v1.13 Track 7: what a mod pays beyond that for the slow tests, and
+        // for what the command does with each it finds.
+        // The command itself says when that was too much.
+        let each = server.each;
+        let _ = server.mod_pays(|| self.slow() * spent + each * found.len() as u64);
         found
+    }
+
+    /// The work of its slow tests for each entity, beyond the 1 that
+    /// [`Self::find_with`] counts.
+    pub(super) fn slow(&self) -> u64 {
+        let slow = |test: &Test| match test {
+            Test::Nbt(..) => 12,
+            Test::Predicate(..) => 3,
+            _ => 0,
+        };
+        self.tests.iter().map(slow).sum()
     }
 
     /// Item modifiers borrow the level read-only while rolling loot. A
@@ -482,6 +498,7 @@ impl Selector {
             // Track 1: a player in a level is one of its entities, by its
             // offline UUID (`UUIDUtil.createOfflinePlayerUUID`).
             if self.uuid {
+                *spent += server.look;
                 let uuid = crate::entity::holder::Uuid::parse(&name.to_ascii_lowercase());
                 let found = uuid.and_then(|u| {
                     let mut levels = server.levels.iter().enumerate();

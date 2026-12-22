@@ -567,6 +567,8 @@ impl Server<'_> {
         if found.is_empty() {
             return Err("No entity was found".into());
         }
+        // v1.13 Track 7: a mod pays for what is done with each.
+        self.mod_pays(|| 3 * found.len() as u64)?;
         Ok(found)
     }
 
@@ -595,7 +597,8 @@ impl Server<'_> {
         self.players.iter().any(|p| p.name == holder).then(|| self.board().decorated_text(holder))
     }
 
-    pub(super) fn score_command(&mut self, source: &Source, cmd: &ScoreCmd) -> Result<i32, String> {
+    pub(crate) fn score_command(&mut self, source: &Source, cmd: &ScoreCmd) -> Result<i32, String> {
+        self.score_room(cmd)?;
         match cmd {
             ScoreCmd::ObjectivesList => {
                 let list: Vec<String> = self.board().objectives().iter().map(|o| o.formatted()).collect();
@@ -839,6 +842,7 @@ impl Server<'_> {
                 let mut tracker = Tracker::default();
                 for t in &targets {
                     self.spend(sources.len() as u64)?;
+                    self.mod_pays(|| 3 * sources.len() as u64)?;
                     for s in &sources {
                         let a = self.board_mut().entry(t, target_objective).value;
                         let b = self.board_mut().entry(s, source_objective).value;
@@ -953,6 +957,7 @@ impl Server<'_> {
                         None => return Err("An entity is required to run this command here".into()),
                     },
                 };
+                self.team_work(members.len())?;
                 let mut tracker = Tracker::default();
                 for m in &members {
                     let joined = self.board_mut().join(m, name);
@@ -967,6 +972,7 @@ impl Server<'_> {
             }
             ScoreCmd::TeamLeave(who) => {
                 let members = self.resolve(who, source, true)?;
+                self.team_work(members.len())?;
                 let mut tracker = Tracker::default();
                 for m in &members {
                     let left = self.board_mut().leave(m);
@@ -1098,6 +1104,7 @@ impl Server<'_> {
 
     /// `storeValue`'s modifier: the holders, found at this step.
     pub(super) fn store_link(&mut self, s: &Source, store: &Store) -> Result<StoreLink, String> {
+        self.may_score(&store.holders, &store.objective)?;
         let holders = self.resolve(&store.holders, s, true)?;
         self.objective(&store.objective, false)?;
         Ok(StoreLink { result: store.result, holders, objective: store.objective.clone() })

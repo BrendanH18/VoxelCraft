@@ -346,6 +346,11 @@ impl Game {
                 self.console.history.remove(0);
             }
             self.console.history.push(input.clone());
+            // v1.13 Track 5: a mod can refuse what the host says to others.
+            let chat = !input.starts_with('/') && self.lan.host.is_some() && self.lan.client.is_none();
+            if chat && self.mods_refuse_chat(&self.lan.profile, &input) {
+                return;
+            }
             self.console.push(input.clone());
             self.execute_line(&input);
         }
@@ -362,6 +367,10 @@ impl Game {
             // doesn't exist for them (Java's dispatcher skips nodes
             // whose `requires` fails). A LAN guest's host decides.
             let local_command = self.lan.client.is_none() && (input.starts_with('/') || self.lan.host.is_none());
+            // v1.13 Track 7: unless a mod refuses it.
+            if local_command && !self.command_typed(Some(&self.lan.profile), input) {
+                return;
+            }
             if local_command && !self.host_level().allows(input) {
                 for line in voxelcraft::agent::unknown_command(input) {
                     self.console.push(line);
@@ -554,6 +563,12 @@ impl Game {
             Command::SummonLightning(pos) => {
                 self.mobs.entities.summon_lightning(pos.resolve(self.session.player.pos)?, false);
                 return Ok("Summoned lightning bolt".into());
+            }
+            Command::SummonCustom(mob, pos) => {
+                let at = pos.resolve(self.session.player.pos)?;
+                let i = self.mobs.entities.spawn_custom(mob, at);
+                self.mobs.entities.finalize_biome_variant(&self.world, i, at.floor().as_ivec3());
+                return Ok(format!("Summoned {} at {:.1} {:.1} {:.1}", mob.name, at.x, at.y, at.z));
             }
             Command::Summon(kind, pos, rabbit) => {
                 let at = pos.resolve(self.session.player.pos)?;

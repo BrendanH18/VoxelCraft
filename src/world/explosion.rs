@@ -625,6 +625,7 @@ struct Tables {
 }
 
 static TABLES: LazyLock<Tables> = LazyLock::new(|| {
+    crate::mods::content::seal();
     let mut resistance: FxHashMap<&str, f32> = FxHashMap::default();
     for &(value, names) in RESISTANCE {
         for &name in names {
@@ -640,6 +641,11 @@ static TABLES: LazyLock<Tables> = LazyLock::new(|| {
     };
     for i in 0..STATE_CAPACITY {
         let b = Block(i as u16);
+        // v1.13 Track 1: a mod's own number, and no loot rule of its own.
+        if crate::mods::content::owns_state(b.0) {
+            tables.resistance[i] = b.blast_resistance();
+            continue;
+        }
         // Waxing changes neither resistance nor the loot table's explosion
         // policy. Reuse the mirrored unwaxed family's named rules.
         let reference = super::copper::state(b)
@@ -728,6 +734,15 @@ fn resistance_against(b: Block) -> Option<f32> {
 }
 
 impl World {
+    /// v1.13 Track 5: what `find` finds with the world's random numbers,
+    /// which are left as they were: a look at a blast before it goes off.
+    pub fn foresee<R>(&mut self, find: impl FnOnce(&mut World) -> R) -> R {
+        let rng = self.rng;
+        let found = find(self);
+        self.rng = rng;
+        found
+    }
+
     /// `ServerExplosion.calculateExplodedPositions`, shuffled as
     /// `interactWithBlocks` breaks them. Rays stop at the world's top and
     /// bottom and at unloaded chunks. Exploded cells may be air.
@@ -939,18 +954,30 @@ impl World {
             self.settle(p);
         }
         if fire {
-            for &p in cells {
-                if self.roll().is_multiple_of(3)
-                    && self.get_block(p) == Some(Block::AIR)
-                    && self.get_block(p - IVec3::Y).is_some_and(Block::is_opaque)
-                {
-                    let flame = self.fire_state(p, 0);
-                    self.edit(p, flame, false);
-                }
-            }
+            self.create_fire(cells);
         }
         self.update_block_light();
         removed.len()
+    }
+
+    /// `ServerExplosion.createFire`.
+    fn create_fire(&mut self, cells: &[IVec3]) {
+        for &p in cells {
+            if self.roll().is_multiple_of(3)
+                && self.get_block(p) == Some(Block::AIR)
+                && self.get_block(p - IVec3::Y).is_some_and(Block::is_opaque)
+            {
+                let flame = self.fire_state(p, 0);
+                self.edit(p, flame, false);
+            }
+        }
+    }
+
+    /// v1.13: the fires of a blast that breaks no blocks, in the `cells` it
+    /// would have broken.
+    pub fn set_blast_fires(&mut self, cells: &[IVec3]) {
+        self.create_fire(cells);
+        self.update_block_light();
     }
 
     /// The drops of `block` at `p` caught in an explosion: an empty-handed

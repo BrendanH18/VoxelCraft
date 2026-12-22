@@ -242,8 +242,8 @@ impl Game {
         let (look_pos, _) = self.camera.view(&self.world, p.eye(), p.forward());
         let (yaw, pitch) = p.java_rotation();
         let front = self.camera == voxelcraft::camera::CameraMode::Front;
-        let fov = self.settings.fov
-            * super::fov_effects(self.session.player.fov_modifier(1.0), self.settings.fov_effects).max(0.1);
+        let modifier = super::fov_effects(p.fov_modifier(1.0), self.settings.fov_effects).max(0.1);
+        let fov = voxelcraft::camera::view_fov(self.settings.fov, modifier);
         BarView {
             waypoints: &self.locator.here,
             xp: self.locator.xp,

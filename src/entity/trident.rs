@@ -417,7 +417,12 @@ impl Trident {
             }
             // v1.1 Track 6 (AUT-01b): `Projectile.onHit`'s `projectile_land`
             // at the hit location (`findHitEntity`'s point on the grown box).
-            events.push(super::projectile::landed(self.pos));
+            let landed = super::projectile::landed(self.pos);
+            events.push(match target {
+                Hit::Mob(i) => landed.on_mob(&mobs[i]),
+                Hit::Player(id, ..) => landed.on_player(id),
+                Hit::Boss(hit) => landed.on_boss(hit),
+            });
             self.hit_entity(tick, target, effects);
             return true;
         }
@@ -524,6 +529,7 @@ impl Trident {
                     mob.teleport_pending = true;
                     return;
                 }
+                mob.expect_hit("trident", self.owner);
                 let hurt = if super::projectile::refuses_arrow(mob, damage) {
                     false
                 } else {
@@ -602,7 +608,7 @@ impl Trident {
             // happens, it bounces back below (`projectileReceivesSideEffectsOnHit`).
             // Channeling never strikes: the End has no thunder.
             Hit::Boss(hit) => {
-                let blow = super::dragon::Blow::arrow(tr::BASE_DAMAGE, owner_player.is_some());
+                let blow = super::dragon::Blow::arrow(tr::BASE_DAMAGE, owner_player.is_some()).of("trident");
                 // v1.0 gap Track 8b: a perched dragon's scales set it alight
                 // for a second (`igniteForSeconds(1)`: it's an `AbstractArrow`).
                 if boss.scorches(hit, blow) {
@@ -956,12 +962,19 @@ impl super::Entities {
                 }
                 let was_in_ground = t.in_ground;
                 let from = tick.events.len();
+                let flying = t.vel;
+                let uuid = sculk.name_projectile(&mut t.uuid);
+                sculk.flies("trident", uuid);
                 let keep = t.update(&mut tick, &mut effects);
                 // v1.1 Track 6 (AUT-01b): an entity hit, at its hit location.
                 sculk.land_on_entities(tick.events, from, t.event_source());
                 // `Projectile.onHit`: `projectile_land` where it stuck.
                 if keep && !was_in_ground && t.in_ground {
                     sculk.post(t.pos, crate::world::vibration::GameEvent::ProjectileLand, t.event_source(), None);
+                    // It stops 0.05 short of the block on each axis.
+                    let ahead = flying.normalize_or_zero() * 0.01 + flying.signum() * 0.05;
+                    let cell = (t.pos + ahead).floor().as_ivec3();
+                    sculk.tell_hit(t.pos, world.block(cell).map(|b| (cell, b)), None, t.event_source());
                 }
                 keep
             });
@@ -1000,9 +1013,20 @@ impl super::Entities {
         creative: bool,
         mut give: impl FnMut(Stack) -> bool,
     ) -> bool {
+        self.collect_tridents_by(id, feet, shape, creative, |_, stack| give(stack))
+    }
+
+    pub(super) fn collect_tridents_by(
+        &mut self,
+        id: PlayerId,
+        feet: DVec3,
+        shape: crate::physics::Shape,
+        creative: bool,
+        mut give: impl FnMut(&Trident, Stack) -> bool,
+    ) -> bool {
         let mut taken = false;
         self.tridents.retain(|t| match t.touch(id, feet, shape, creative) {
-            Some(Some(stack)) if give(stack) => {
+            Some(Some(stack)) if give(t, stack) => {
                 taken = true;
                 false
             }

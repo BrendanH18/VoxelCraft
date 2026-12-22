@@ -140,6 +140,11 @@ impl Entities {
         let (knockback_level, fire) = crate::mining::weapon_extras(Some(stab.held));
         let mut out = Stabbed::default();
         let old_health = self.mobs[index].health;
+        // v1.13 Track 5: a stab a mod refuses leaves no trace.
+        let by = Some(super::trident::Owner::Player(stab.owner));
+        if stab.damage.is_some_and(|d| self.mobs[index].refused_by_mods(d + magic, "player_attack", by)) {
+            return Stabbed::default();
+        }
         if let Some(damage) = stab.damage {
             self.animals_owner_attack(index, stab.owner);
             let pushes = [

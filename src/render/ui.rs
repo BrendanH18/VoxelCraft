@@ -56,6 +56,11 @@ pub fn pack_icon_slot(slot: usize) -> ImageRect {
     ImageRect { x: 512 + (slot % 8) as u32 * 64, y: (slot / 8) as u32 * 64, w: 64, h: 64 }
 }
 
+/// v1.13 Track 10: room for the pictures of mods' HUDs: beside the book
+/// and below it.
+pub const MOD_IMAGES: [ImageRect; 2] =
+    [ImageRect { x: 146, y: 512, w: 878, h: 180 }, ImageRect { x: 0, y: 692, w: 1024, h: 332 }];
+
 pub type Color = [f32; 4];
 pub const WHITE: Color = [1.0, 1.0, 1.0, 1.0];
 

@@ -3,10 +3,18 @@ fn main() {
     embed_assets();
     embed_mining_tags();
     embed_recipe_book();
+    embed_tagged_recipes();
     embed_minified_json();
     println!("cargo:rerun-if-env-changed=VOXELCRAFT_BUILD_REVISION");
     if let Ok(revision) = std::env::var("VOXELCRAFT_BUILD_REVISION") {
         println!("cargo:rustc-env=VOXELCRAFT_BUILD_REVISION={revision}");
+    }
+    // The game runs on the main thread. Linux and macOS give it 8 MiB of
+    // stack, and Windows only what the program asks for, 1 MiB by default:
+    // little for the values that commands and data packs nest in each other.
+    let target = |what: &str| std::env::var(format!("CARGO_CFG_TARGET_{what}")).unwrap_or_default();
+    if target("OS") == "windows" && target("ENV") == "msvc" {
+        println!("cargo:rustc-link-arg-bins=/STACK:8388608");
     }
     println!("cargo:rerun-if-changed=packaging/icons/VoxelCraft.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
@@ -348,6 +356,85 @@ fn embed_recipe_book() {
         .expect("write recipe book table");
 }
 
+/// v1.13 Track 8: the learnable recipes that name an item tag, or are learned
+/// by holding one, as `[id, [ingredient tags], [unlock tags], recipe]`, with
+/// each recipe written as a data pack's file (null without an ingredient
+/// tag). `datapack::recipes::tagged` reads it only when a pack changed a tag.
+fn embed_tagged_recipes() {
+    use serde_json::{Map, Value, json};
+    use std::{collections::BTreeSet, fs, path::PathBuf};
+    let read = |path: &str| -> Value {
+        serde_json::from_str(&fs::read_to_string(path).unwrap_or_else(|_| panic!("read {path}")))
+            .unwrap_or_else(|_| panic!("parse {path}"))
+    };
+    // The fixtures `embed_recipe_book` watches.
+    let recipes = read("tests/fixtures/java/26.4/recipes.json");
+    let book = read("tests/fixtures/java/26.4/recipe_book.json");
+    fn tags(value: &Value, out: &mut BTreeSet<String>) {
+        match value {
+            Value::String(s) => out.extend(s.strip_prefix('#').map(String::from)),
+            Value::Array(list) => list.iter().for_each(|v| tags(v, out)),
+            Value::Object(map) => map.values().for_each(|v| tags(v, out)),
+            _ => {}
+        }
+    }
+    let mut rows = Vec::new();
+    for (id, fact) in book["learnable"].as_object().expect("learnable recipes") {
+        let kind = fact["type"].as_str().expect("recipe type");
+        let shape = recipes["recipes"][kind][id].as_object().unwrap_or_else(|| panic!("{id}: no {kind} shape"));
+        let (mut named, mut unlock) = (BTreeSet::new(), BTreeSet::new());
+        // A pattern's rows are letters, `#` among them; an armor trim's names no item.
+        for (key, value) in shape.iter().filter(|(key, _)| *key != "pattern") {
+            assert!(key != "result" || !value.to_string().contains('#'), "{id}: a tag as the result");
+            tags(value, &mut named);
+        }
+        tags(&book["unlocks"][id]["items"], &mut unlock);
+        if named.is_empty() && unlock.is_empty() {
+            continue;
+        }
+        let mut file = Map::new();
+        for (key, value) in shape {
+            if !matches!(key.as_str(), "result" | "count" | "components") {
+                file.insert(key.clone(), value.clone());
+            }
+        }
+        file.insert("type".into(), json!(kind));
+        // `crafting_misc` is `misc` in the file; the smithing table, the
+        // stonecutter and the campfire have one category and need none.
+        let category = match fact["category"].as_str().expect("category") {
+            "crafting_building_blocks" => Some("building"),
+            "crafting_redstone" => Some("redstone"),
+            "crafting_equipment" => Some("equipment"),
+            "crafting_misc" | "furnace_misc" | "blast_furnace_misc" => Some("misc"),
+            "furnace_blocks" | "blast_furnace_blocks" => Some("blocks"),
+            "furnace_food" | "smoker_food" => Some("food"),
+            _ => None,
+        };
+        if let Some(category) = category {
+            file.insert("category".into(), json!(category));
+        }
+        if let Some(group) = fact.get("group") {
+            file.insert("group".into(), group.clone());
+        }
+        if let Some(notify) = fact.get("notify") {
+            file.insert("show_notification".into(), notify.clone());
+        }
+        if kind != "smithing_trim" {
+            let mut result = Map::new();
+            for (from, to) in [("result", "id"), ("count", "count"), ("components", "components")] {
+                if let Some(value) = shape.get(from).filter(|v| !v.is_null()) {
+                    result.insert(to.into(), value.clone());
+                }
+            }
+            file.insert("result".into(), Value::Object(result));
+        }
+        let file = if named.is_empty() { Value::Null } else { Value::Object(file) };
+        rows.push(json!([id, named, unlock, file]));
+    }
+    let out = PathBuf::from(std::env::var("OUT_DIR").expect("build output")).join("tagged_recipes.min.json");
+    fs::write(out, Value::Array(rows).to_string()).expect("write tagged recipes");
+}
+
 /// Strip indentation and whitespace from JSON fixtures embedded into the binary.
 fn embed_minified_json() {
     use std::{fs, path::PathBuf};
@@ -364,6 +451,8 @@ fn embed_minified_json() {
         ("tests/fixtures/java/26.3/advancements.json", "advancements.min.json"),
         ("tests/fixtures/java/26.4/advancements.json", "advancements_26_4.min.json"),
         ("tests/fixtures/java/26.4/packs_commands.json", "packs_commands.min.json"),
+        // v1.13 Track 14: every block's properties, for `commands::blocks`.
+        ("tests/fixtures/java/26.4.1/block_states.json", "block_states.min.json"),
     ] {
         println!("cargo:rerun-if-changed={src}");
         let parsed: serde_json::Value =

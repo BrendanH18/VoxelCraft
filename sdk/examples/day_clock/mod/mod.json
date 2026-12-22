@@ -1,0 +1,11 @@
+{
+  "id": "day_clock",
+  "name": "Day Clock",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Each player's game is told the day and the weather.",
+  "authors": ["The VoxelCraft contributors"],
+  "license": "MIT OR Apache-2.0",
+  "server": "day_clock.wasm",
+  "client": "day_clock.wasm"
+}

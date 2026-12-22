@@ -116,6 +116,8 @@ pub struct JabReach {
     pub extra: f32,
     /// Fire Aspect's seconds of fire.
     pub fire: f32,
+    /// The spear's slot.
+    pub slot: usize,
 }
 
 /// v1.1 Track 3: one tick of a spear's charge past its delay
@@ -366,6 +368,10 @@ impl PlayerSession {
         if self.vitals.refuses_zero_hit(cause, creative) {
             return ZeroHit::Refused;
         }
+        self.expect_hit(cause);
+        if self.vitals.mods_refuse(0.0, cause) {
+            return ZeroHit::Refused;
+        }
         self.sleeping = None;
         // A push points from the player to its source (`Push::projectile`:
         // against the projectile's motion), as an arrow's block reads it.
@@ -375,6 +381,7 @@ impl PlayerSession {
             return ZeroHit::Blocked;
         }
         self.vitals.zero_hit(cause, creative);
+        self.vitals.mods_hear_hit(0.0, 0.0, cause);
         self.player.animation.hurt_direction = 0.0;
         self.shoved(pushes, jitter);
         ZeroHit::Landed
@@ -487,7 +494,7 @@ impl PlayerSession {
             return Err("player view is unavailable");
         }
         let stack = self.inventory.get(slot);
-        if stack.is_some_and(|s| s.count == 0 || s.count > s.item.max_stack()) {
+        if stack.is_some_and(|s| s.count == 0 || s.count > s.max()) {
             return Err("invalid held stack");
         }
         // The server refuses attacks with an item that needs a minimum charge.
@@ -527,6 +534,32 @@ impl PlayerSession {
             self.reset_attack_strength();
             return Ok(Outcome::Missed { player: self.id });
         };
+        // v1.13 Track 5: a mod can refuse the attack before anything changes.
+        if self.mods.is_on() {
+            use super::mod_events::{Struck, struck_in_fight};
+            use crate::entity::targets::Key;
+            let at = eye + dir * reach;
+            let struck = match target {
+                Target::FenceKnot => Struck::Nameless("leash_knot", at),
+                Target::Cart => {
+                    let cart_reach = crate::entity::minecart::interaction_reach(world, eye, dir, reach);
+                    let cart = entities.cart_ray(eye, dir, cart_reach);
+                    cart.map_or(Struck::Nameless("minecart", at), |i| Struck::Entity(Key::Cart(i)))
+                }
+                Target::Decor(_) => {
+                    let decor = entities.decor_ray(eye, dir, reach);
+                    decor.map_or(Struck::Nameless("item_frame", at), |(i, _)| Struck::Entity(Key::Decor(i)))
+                }
+                Target::Fireball => Struck::Nameless("fireball", at),
+                Target::Fight => entities
+                    .fight_raycast(eye, dir, reach)
+                    .map_or(Struck::Nameless("ender_dragon", at), |(hit, _)| struck_in_fight(entities, hit, at)),
+                Target::Mob(i) => Struck::Entity(Key::Mob(i)),
+            };
+            if self.attack_refused(entities, struck, slot) {
+                return Err(super::mod_events::REFUSED);
+            }
+        }
 
         // Java `Player.attack`, evaluated before the charge restarts.
         let strength = self.attack_strength(slot, 0.5);
@@ -928,6 +961,11 @@ impl PlayerSession {
             if self.inventory.get(slot).is_none() {
                 break;
             }
+            // v1.13 Track 5: a mod can spare it.
+            let struck = super::mod_events::Struck::Entity(crate::entity::targets::Key::Mob(i));
+            if self.attack_refused(entities, struck, slot) {
+                continue;
+            }
             let stab = crate::entity::weapon_hits::Stab {
                 held: self.inventory.get(slot).unwrap_or(stack),
                 damage: Some(base),
@@ -1004,6 +1042,7 @@ impl PlayerSession {
             extra: crate::knockback::DEFAULT_STRENGTH as f32
                 + knockback::attack_strength(self.attack_knockback(), u32::from(knockback_level), false),
             fire,
+            slot,
         });
         Outcome::Jab {
             player: self.id,

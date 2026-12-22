@@ -399,7 +399,7 @@ pub mod tex {
         ];
         // v0.15 Track D's frosted ice (layers 4000..4004) and Track F's
         // explorer maps (4056..4066) set the count.
-        const ENDS2: [u32; 23] = [
+        const ENDS2: [u32; 24] = [
             super::super::frosted_ice::TEX_END as u32,
             super::super::explorer_maps::TEX_END as u32,
             // v0.16 Track A (layers 529..541), and R8b's gateway beam (541).
@@ -444,6 +444,8 @@ pub mod tex {
             super::super::ice_calcite::TEX_END as u32,
             // v1.12 Track 4: the mount screen's empty-slot sprites (5667..5670).
             crate::content::mount_slots::TEX_END as u32,
+            // v1.13 Track 1: the mods' layers (5747..6771), painted at launch.
+            crate::mods::content::LAST_LAYER as u32 + 1,
         ];
         let mut max = 0;
         let mut i = 0;
@@ -976,6 +978,10 @@ impl Block {
     /// [`Block::shaped`] worked out from the state, which asks each family
     /// of blocks in turn.
     fn decode_shaped(self) -> Option<Shaped> {
+        // v1.13 Track 1: a mod's boxes ([`crate::mods::content::shape`]).
+        if crate::mods::content::owns_state(self.0) {
+            return (self.kind() == RenderKind::Shaped).then_some(Shaped::Custom);
+        }
         // v0.16 Track A: End rods and chorus are custom; purpur stairs and
         // slabs are the shared shapes.
         if super::end_blocks::owns(self.0) {
@@ -1287,6 +1293,11 @@ impl Block {
     /// (furnaces, pumpkins, dispensers, hives, observers) is turned to face
     /// north, whatever state the item holds. Anything else draws as it is.
     pub fn item_facing(self) -> Block {
+        // v1.13 Track 8: a mod's item holds the default state, which faces
+        // north; any other is one of the world's, falling or pushed.
+        if crate::mods::content::owns_state(self.0) {
+            return self;
+        }
         use super::redstone_blocks::{self as r, Component};
         match r::component(self) {
             // Pistons' items point up (`piston_inventory`).
@@ -1548,6 +1559,7 @@ impl Block {
             Some(table) => table,
             None if BUILDING.with(|b| b.get()) => return self.base_uncached(),
             None => {
+                crate::mods::content::seal();
                 BUILDING.with(|b| b.set(true));
                 let table =
                     TABLE.get_or_init(|| (0..STATE_CAPACITY as u16).map(|id| Block(id).base_uncached()).collect());
@@ -1560,6 +1572,10 @@ impl Block {
 
     /// [`Block::base`] worked out from the block families.
     fn base_uncached(self) -> Block {
+        // v1.13 Track 1: a mod's block, whose first state is its default.
+        if crate::mods::content::owns_state(self.0) {
+            return crate::mods::content::block_type(self).map_or(self, |t| t.default_state());
+        }
         // v1.2 Track 8's states: as their originals.
         if super::vines::owns(self.0) {
             return super::overworld_blocks::VINE;
@@ -1715,6 +1731,10 @@ impl Block {
 
     /// The same block facing `facing` (unchanged if it has no front).
     pub fn with_facing(self, facing: Facing) -> Block {
+        if crate::mods::content::owns_state(self.0) {
+            let way = ["south", "north", "east", "west"][facing as usize];
+            return crate::mods::content::with_property(self, "facing", way).unwrap_or(self);
+        }
         if let Some((_, phase, wet)) = super::cave_blocks::calibrated_of(self) {
             return super::cave_blocks::calibrated_sensor(facing, phase, wet);
         }
@@ -1821,6 +1841,11 @@ impl Block {
     fn slot(self) -> usize {
         let i = self.0 as usize;
         debug_assert!(i < STATE_CAPACITY);
+        // The entries `fill_mod_states` writes must not have been read.
+        #[cfg(debug_assertions)]
+        if crate::mods::content::owns_state(self.0) {
+            crate::mods::content::seal();
+        }
         i
     }
 
@@ -1994,6 +2019,12 @@ impl Block {
 
     /// What breaking this block yields in survival.
     pub fn drop(self) -> Option<Item> {
+        // v1.13 Track 1: a loot table's drops are `World::spill_block`'s.
+        if crate::mods::content::owns_state(self.0) {
+            use crate::mods::content::{block_type, define::Drops};
+            let itself = block_type(self).is_none_or(|t| t.def.drops == Drops::Itself);
+            return itself.then(|| Item::from_block(self.base()));
+        }
         if let Some(drop) = super::jukebox::drop(self) {
             return drop;
         }
@@ -2193,6 +2224,9 @@ impl Block {
     /// Java's blast resistance (`explosionResistance`), which weakens an
     /// explosion's rays (see [`super::explosion`]).
     pub fn blast_resistance(self) -> f32 {
+        if crate::mods::content::owns_state(self.0) {
+            return crate::mods::content::block_type(self).map_or(3.0, |t| t.def.resistance);
+        }
         // Unlike water, a bubble column has no strength at all.
         if super::bubble::is_column(self) {
             return 0.0;
@@ -2204,6 +2238,10 @@ impl Block {
     /// held item can harvest the block and 5x when it can't, divided by the
     /// tool's speed (see `crate::mining`). Infinite for unbreakable blocks.
     pub fn hardness(self) -> f32 {
+        // v1.13 Track 1: a placeholder is as easy to break as dirt.
+        if crate::mods::content::owns_state(self.0) {
+            return crate::mods::content::block_type(self).map_or(0.5, |t| t.def.hardness);
+        }
         if let Some(h) = super::jukebox::hardness(self) {
             return h;
         }
@@ -2495,6 +2533,9 @@ impl Block {
 
     /// The tool kind that mines this block faster.
     pub fn best_tool(self) -> Option<ToolKind> {
+        if crate::mods::content::owns_state(self.0) {
+            return crate::mods::content::block_type(self)?.def.tool;
+        }
         if let Some(tool) = super::end_blocks::best_tool(self) {
             return tool;
         }
@@ -2713,6 +2754,9 @@ impl Block {
     /// Pickaxe harvest level needed for any drop (0 wood or gold, 1 stone,
     /// 2 iron, 3 diamond); `None` if a bare hand will do.
     pub fn harvest_level(self) -> Option<u8> {
+        if crate::mods::content::owns_state(self.0) {
+            return crate::mods::content::block_type(self)?.def.level;
+        }
         if super::jukebox::owns(self.0) {
             return None;
         }
@@ -3007,6 +3051,10 @@ impl Block {
 
     /// Sand, gravel and the dragon egg fall when nothing holds them up.
     pub fn has_gravity(self) -> bool {
+        // v1.13 Track 1: a placeholder stays where the save has it.
+        if crate::mods::content::owns_state(self.0) {
+            return crate::mods::content::block_type(self).is_some_and(|t| t.def.gravity);
+        }
         if let Some(c) = self.alias() {
             return c.has_gravity();
         }
@@ -3019,6 +3067,10 @@ impl Block {
     /// Whether this block can rest on `below`. Plants need soil and torches
     /// a full block; everything else stays put.
     pub fn can_stay_on(self, below: Block) -> bool {
+        // v1.13 Track 1: a mod's block needs no support.
+        if crate::mods::content::owns_state(self.0) {
+            return true;
+        }
         // v1.8 Track 2: the plant's support tag, when a pack changed it.
         if let Some(ok) = crate::datapack::game_tags::plant_support(self, below) {
             return ok;
@@ -3139,17 +3191,31 @@ impl Block {
     }
 
     pub fn name(self) -> &'static str {
+        // v1.13 Track 1: a mod's block goes by its id, `gems:ruby_ore`.
+        if crate::mods::content::owns_state(self.0) {
+            return crate::mods::content::block_name(self);
+        }
         // SAFETY: `slot` is < STATE_CAPACITY for every id the game constructs.
         unsafe { NAMES.get_unchecked(self.slot()) }
     }
 
     /// Looks a block up by name (spaces or underscores).
     pub fn from_name(name: &str) -> Option<Block> {
+        // v1.13 Track 1: `gems:ruby_ore` is a mod's block. No name of the
+        // game's own has a colon.
+        if name.contains(':') {
+            return crate::mods::content::find_state(name);
+        }
         static BY_NAME: std::sync::OnceLock<rustc_hash::FxHashMap<&'static str, Block>> = std::sync::OnceLock::new();
         let names = BY_NAME.get_or_init(|| {
+            crate::mods::content::seal();
             let mut names = rustc_hash::FxHashMap::default();
             // Names shared by several states resolve to the first visible state.
-            for b in (0..STATE_CAPACITY as u16).map(Block).filter(|b| b.kind() != RenderKind::Invisible) {
+            for b in (0..STATE_CAPACITY as u16)
+                .filter(|&id| !crate::mods::content::owns_state(id))
+                .map(Block)
+                .filter(|b| b.kind() != RenderKind::Invisible)
+            {
                 names.entry(b.name()).or_insert_with(|| {
                     if super::copper_golem_statue::owns(b.0)
                         || super::end_blocks::is_end_rod(b)
@@ -4132,9 +4198,104 @@ const INFO_2: [BlockInfo; INFO_PART] = info_part(2 * INFO_PART);
 #[allow(long_running_const_eval, clippy::large_const_arrays)]
 const INFO_3: [BlockInfo; INFO_PART] = info_part(3 * INFO_PART);
 
-/// Hot per-state block metadata (16 bytes, no pointers -> lives in `.rodata`
-/// with zero dynamic relocations and twice the cache density).
-pub static INFO: [BlockInfo; STATE_CAPACITY] = {
+/// A table with an entry per block state. The game's own states are filled in
+/// by the compiler and never change. The states of mods
+/// ([`crate::mods::content::FIRST_STATE`] on) are written once at launch, by
+/// [`fill_mod_states`].
+///
+/// v1.13 Track 1: the wrapper has the layout of the array and an indexed read
+/// is the same single load, so the hot lookups cost what they did. It only
+/// moves the table from read-only memory to writable memory.
+#[repr(transparent)]
+pub struct StateTable<T>(std::cell::UnsafeCell<[T; STATE_CAPACITY]>);
+
+// SAFETY: threads share it to read. The one writer, `fill_mod_states`, is
+// unsafe, and its caller promises that nothing reads or refers to the entries
+// it writes until it is done.
+unsafe impl<T: Sync> Sync for StateTable<T> {}
+
+impl<T: Copy> StateTable<T> {
+    const fn new(entries: [T; STATE_CAPACITY]) -> Self {
+        Self(std::cell::UnsafeCell::new(entries))
+    }
+
+    /// # Safety
+    /// `i` must be below [`STATE_CAPACITY`].
+    #[inline(always)]
+    pub unsafe fn get_unchecked(&self, i: usize) -> &T {
+        // SAFETY: in bounds by the caller's promise. It refers to this entry
+        // alone, so a reference to one of the game's own states says nothing
+        // about the entries `fill_mod_states` writes.
+        unsafe { &*self.0.get().cast::<T>().add(i) }
+    }
+
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &T> {
+        // SAFETY: `i` is in bounds.
+        (0..STATE_CAPACITY).map(|i| unsafe { self.get_unchecked(i) })
+    }
+
+    /// # Safety
+    /// `i` must be below [`STATE_CAPACITY`], and nothing may read or refer to
+    /// entry `i` before this returns.
+    unsafe fn write(&self, i: usize, entry: T) {
+        // SAFETY: in bounds, and unshared, by the caller's promise.
+        unsafe { self.0.get().cast::<T>().add(i).write(entry) }
+    }
+}
+
+impl<T: Copy> std::ops::Index<usize> for StateTable<T> {
+    type Output = T;
+
+    #[inline]
+    fn index(&self, i: usize) -> &T {
+        assert!(i < STATE_CAPACITY);
+        // SAFETY: checked above.
+        unsafe { self.get_unchecked(i) }
+    }
+}
+
+/// v1.13 Track 1: one state's entries in the tables below.
+#[derive(Clone, Copy)]
+pub(crate) struct ModState {
+    pub info: BlockInfo,
+    pub emission: u8,
+    pub opacity: u8,
+    /// [`Block::uses_shape_for_light_occlusion`].
+    pub shape_light: bool,
+}
+
+/// v1.13 Track 1: writes the entries of the mods' states, one for each from
+/// [`crate::mods::content::FIRST_STATE`].
+///
+/// # Safety
+/// Nothing may have read an entry of those states, or read one on another
+/// thread before this returns.
+pub(crate) unsafe fn fill_mod_states(states: &[ModState]) {
+    let first = usize::from(crate::mods::content::FIRST_STATE);
+    for (i, s) in states.iter().take(crate::mods::content::STATES).enumerate() {
+        let i = first + i;
+        // SAFETY: the mods' range ends below `STATE_CAPACITY`, and the caller
+        // promises that no one else has these entries.
+        unsafe {
+            INFO.write(i, s.info);
+            EMISSION.write(i, s.emission);
+            LIGHT_OPACITY.write(i, s.opacity);
+            SHAPE_LIGHT.write(i, s.shape_light);
+            OPAQUE.write(i, matches!(s.info.kind, RenderKind::Opaque));
+        }
+    }
+}
+
+/// What the compiler knows of [`INFO`]: a table that is written at launch
+/// can't be read while compiling.
+const OWN_INFO: &[BlockInfo; STATE_CAPACITY] = &OWN_INFO_TABLE;
+
+/// Hot per-state block metadata (16 bytes, no pointers, so no dynamic
+/// relocations and twice the cache density).
+pub static INFO: StateTable<BlockInfo> = StateTable::new(OWN_INFO_TABLE);
+
+#[allow(clippy::large_const_arrays)]
+const OWN_INFO_TABLE: [BlockInfo; STATE_CAPACITY] = {
     let parts = [INFO_0, INFO_1, INFO_2, INFO_3];
     let mut arr = [make(0).info; STATE_CAPACITY];
     let mut i = 0;
@@ -4148,6 +4309,7 @@ pub static INFO: [BlockInfo; STATE_CAPACITY] = {
 /// Cold per-state display names, built once on first use instead of emitting
 /// 32,768 string pointers and dynamic relocations in `.data.rel.ro`/`.rela.dyn`.
 static NAMES: std::sync::LazyLock<Box<[&'static str; STATE_CAPACITY]>> = std::sync::LazyLock::new(|| {
+    crate::mods::content::seal();
     let mut names: Box<[&'static str; STATE_CAPACITY]> =
         vec![""; STATE_CAPACITY].into_boxed_slice().try_into().unwrap();
     for (i, slot) in names.iter_mut().enumerate() {
@@ -4158,14 +4320,18 @@ static NAMES: std::sync::LazyLock<Box<[&'static str; STATE_CAPACITY]>> = std::sy
 
 /// [`Block::shaped`] of every state, worked out once: collision, climbing and
 /// movement ask it of several cells for every mob on every tick.
-static SHAPED: std::sync::LazyLock<Box<[Option<Shaped>]>> =
-    std::sync::LazyLock::new(|| (0..STATE_CAPACITY as u16).map(|id| Block(id).decode_shaped()).collect());
+static SHAPED: std::sync::LazyLock<Box<[Option<Shaped>]>> = std::sync::LazyLock::new(|| {
+    crate::mods::content::seal();
+    (0..STATE_CAPACITY as u16).map(|id| Block(id).decode_shaped()).collect()
+});
 
 /// A yes-or-no question about a block answered for every state, one bit each.
 pub struct StateSet(Box<[u64; STATE_CAPACITY / 64]>);
 
 impl StateSet {
+    #[track_caller]
     pub fn of(test: impl Fn(Block) -> bool) -> Self {
+        crate::mods::content::seal();
         let mut bits = Box::new([0; STATE_CAPACITY / 64]);
         for id in (0..STATE_CAPACITY).filter(|&id| test(Block(id as u16))) {
             bits[id / 64] |= 1 << (id % 64);
@@ -4213,7 +4379,7 @@ const fn shape_blocks_light(id: u16) -> bool {
 /// Emission has no positional dependency; avoid decoding orientation/forms
 /// for every cell of the lighting region. The exhaustive test below keeps
 /// this table equivalent to the original base-state lookup.
-static EMISSION: [u8; STATE_CAPACITY] = {
+static EMISSION: StateTable<u8> = StateTable::new({
     let mut arr = [0; STATE_CAPACITY];
     let mut i = 0;
     while i < STATE_CAPACITY {
@@ -4221,7 +4387,7 @@ static EMISSION: [u8; STATE_CAPACITY] = {
         i += 1;
     }
     arr
-};
+});
 
 /// Per-state emission for [`EMISSION`]. A BLD-04f partner glows like its
 /// original, except dry sea pickles (`SeaPickleBlock.isDead`), which don't.
@@ -4274,7 +4440,7 @@ const fn emission_of(i: usize) -> u8 {
 
 /// [`shape_blocks_light`] per state: light and heightmap code ask for
 /// every transparent cell, so it must not decode forms per call.
-static SHAPE_LIGHT: [bool; STATE_CAPACITY] = {
+static SHAPE_LIGHT: StateTable<bool> = StateTable::new({
     let mut arr = [false; STATE_CAPACITY];
     let mut i = 0;
     while i < STATE_CAPACITY {
@@ -4282,7 +4448,7 @@ static SHAPE_LIGHT: [bool; STATE_CAPACITY] = {
         i += 1;
     }
     arr
-};
+});
 
 const fn opacity_part(start: usize) -> [u8; INFO_PART] {
     let mut arr = [15u8; INFO_PART];
@@ -4304,7 +4470,7 @@ const OPACITY_2: [u8; INFO_PART] = opacity_part(2 * INFO_PART);
 #[allow(long_running_const_eval, clippy::large_const_arrays)]
 const OPACITY_3: [u8; INFO_PART] = opacity_part(3 * INFO_PART);
 
-static LIGHT_OPACITY: [u8; STATE_CAPACITY] = {
+static LIGHT_OPACITY: StateTable<u8> = StateTable::new({
     let parts = [OPACITY_0, OPACITY_1, OPACITY_2, OPACITY_3];
     let mut arr = [15u8; STATE_CAPACITY];
     let mut i = 0;
@@ -4313,7 +4479,7 @@ static LIGHT_OPACITY: [u8; STATE_CAPACITY] = {
         i += 1;
     }
     arr
-};
+});
 
 /// Per-state dampening for [`LIGHT_OPACITY`] (Java `getLightDampening`).
 const fn opacity_of(i: usize) -> u8 {
@@ -4328,7 +4494,7 @@ const fn opacity_of(i: usize) -> u8 {
     if let Some(opacity) = super::stone_blocks::opacity(i as u16) {
         return opacity;
     }
-    match INFO[i].kind {
+    match OWN_INFO[i].kind {
         // Eight snow layers have a full occlusion shape. Other dry
         // partial blocks have zero dampening; their shared faces, rather
         // than whole cells, block light (BlockBehaviour / LightEngine).
@@ -4345,15 +4511,15 @@ const fn opacity_of(i: usize) -> u8 {
     }
 }
 
-static OPAQUE: [bool; STATE_CAPACITY] = {
+static OPAQUE: StateTable<bool> = StateTable::new({
     let mut arr = [false; STATE_CAPACITY];
     let mut i = 0;
     while i < STATE_CAPACITY {
-        arr[i] = matches!(INFO[i].kind, RenderKind::Opaque);
+        arr[i] = matches!(OWN_INFO[i].kind, RenderKind::Opaque);
         i += 1;
     }
     arr
-};
+});
 
 /// v1.0 gap track 6: block items Java 26.3 draws as a flat sprite of one of
 /// the block's own textures (`item/generated` with a `block/...` layer, from

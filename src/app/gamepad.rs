@@ -163,6 +163,9 @@ struct Seat {
     /// `menu` is [`Menu::Screens`], and the menu they go back to.
     screens: super::gui::Stack<Game>,
     screens_back: Option<Menu>,
+    /// v1.13 Track 4: a dialog to show in this player's view, or their
+    /// dialog to close, on the next frame.
+    dialog: Option<super::dialogs::Incoming>,
     /// Left-stick menu direction and when it next repeats.
     nav: Option<(Nav, Instant)>,
     body: Body,
@@ -252,6 +255,7 @@ impl Seat {
             menu: None,
             screens: Default::default(),
             screens_back: None,
+            dialog: None,
             nav: None,
             body: Body::default(),
             message: None,
@@ -427,6 +431,21 @@ pub(super) struct Pads {
 }
 
 impl Pads {
+    /// v1.13 Track 4: opens `menu` in seat `name`'s view.
+    pub(super) fn show(&mut self, name: &str, menu: Menu) {
+        if let Some(seat) = self.seats.iter_mut().find(|s| s.name == name) {
+            seat.open(menu);
+        }
+    }
+
+    /// v1.13 Track 13: the mod menu in seat `name`'s view.
+    pub(super) fn mod_menu(&self, name: &str) -> Option<u32> {
+        match self.seats.iter().find(|s| s.name == name)?.menu {
+            Some(Menu::Items { tab: Tab::Mod(id), .. }) => Some(id),
+            _ => None,
+        }
+    }
+
     /// Discard the previous screen's held input even when the next level
     /// has a container of the same kind at the same coordinates.
     pub(super) fn forget_menu(&mut self, name: &str) {
@@ -486,6 +505,16 @@ impl Pads {
     /// Whether a local controller plays as this profile.
     pub fn seated(&self, name: &str) -> bool {
         self.seats.iter().any(|s| s.name == name)
+    }
+
+    /// The profiles local controllers play as.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.seats.iter().map(|s| s.name.as_str())
+    }
+
+    /// Whether a controller plays as `name` with no screen open.
+    pub fn plays(&self, name: &str) -> bool {
+        self.seats.iter().any(|s| s.name == name && s.menu.is_none())
     }
 }
 
@@ -598,6 +627,8 @@ impl Game {
         let mut closing = Vec::new();
         let mut pad_screens = Vec::new();
         let mut skip_credits = false;
+        // v1.13 Track 10: for the mods' keys.
+        let mut mod_buttons = Vec::new();
         while let Some(event) = gilrs.next_event() {
             self.frame_limit.input();
             if self.credits.is_some() {
@@ -608,6 +639,17 @@ impl Game {
                 }
             }
             let seat = self.pads.seats.iter_mut().find(|s| s.id == Some(event.id));
+            if let Some(seat) = &seat {
+                match event.event {
+                    EventType::ButtonPressed(b, _) => mod_buttons.push((seat.name.clone(), b, seat.menu.is_none())),
+                    EventType::ButtonReleased(b, _) => mod_buttons.push((seat.name.clone(), b, false)),
+                    EventType::Disconnected => {
+                        let all = [Button::DPadUp, Button::DPadLeft, Button::DPadRight];
+                        mod_buttons.extend(all.map(|b| (seat.name.clone(), b, false)));
+                    }
+                    _ => {}
+                }
+            }
             match (event.event, seat) {
                 (EventType::ButtonPressed(Button::Start, _), None) => joins.push(event.id),
                 // A controller that hasn't joined drives the host's open menus.
@@ -741,6 +783,9 @@ impl Game {
         if skip_credits {
             self.skip_credits();
         }
+        for (name, button, down) in mod_buttons {
+            self.mod_pad_button(&name, button, down);
+        }
         for id in joins {
             match self.join_pad(Some(id)) {
                 Ok(name) => popups.push(format!("{name} joined")),
@@ -830,7 +875,7 @@ impl Game {
     }
 
     /// Free the seat and its view. The profile stays saved for next time.
-    fn leave_pad(&mut self, name: &str) {
+    pub(super) fn leave_pad(&mut self, name: &str) {
         self.pads.seats.retain(|s| s.name != name);
         self.split.follow.retain(|n| n != name);
         if let Some(bot) = self.agents.players.get_mut(name) {
@@ -839,6 +884,24 @@ impl Game {
             bot.agent.disconnect(&mut self.mobs.entities);
         }
         self.track_leaving(name, None);
+    }
+
+    /// The last controller's button goes down or up in the next tick:
+    /// `attack`, or else `use`.
+    #[cfg(test)]
+    pub(super) fn press_pad(&mut self, attack: bool, pressed: bool) {
+        let press = match (attack, pressed) {
+            (true, true) => Press::MineDown,
+            (true, false) => Press::MineUp,
+            (false, true) => Press::UseDown,
+            (false, false) => Press::UseUp,
+        };
+        self.pads.seats.last_mut().unwrap().presses.push(press);
+    }
+
+    #[cfg(test)]
+    pub(super) fn press_pad_drop(&mut self) {
+        self.pads.seats.last_mut().unwrap().presses.push(Press::DropOne);
     }
 
     /// `--pad-player`: seat an unplugged controller player holding a copy
@@ -916,10 +979,7 @@ impl Game {
         let Some(mut menu) = self.pads.seats[i].menu else { return false };
         let tab = match menu {
             Menu::Items { tab, .. } => tab,
-            Menu::Screens => {
-                self.pad_screen_nav(name, nav);
-                return false;
-            }
+            Menu::Screens => return self.pad_screen_nav(name, nav),
             Menu::Pause { .. }
             | Menu::Sign { .. }
             | Menu::Rename { .. }
@@ -1418,6 +1478,10 @@ impl Game {
                 }
                 return;
             }
+            // v1.13 Track 4: a button reports it.
+            SlotKey::Clone if matches!(container, Container::Mod(_)) => {
+                self.agent_screen(name, &mut container, |s| s.clone_slot(slot));
+            }
             SlotKey::Clone => {
                 let stack = self.pad_slot_stack(name, tab, cursor);
                 if let Some(bot) = self.agents.players.get_mut(name) {
@@ -1483,7 +1547,7 @@ impl Game {
         let selected = self.pad_bundle_pick(name);
         let done = self.agent_screen(name, &mut container, |s| {
             if quick {
-                s.quick_move(slot);
+                s.quick_move_with(slot, right);
                 None
             } else {
                 s.click_slot_selected(slot, right, selected)
@@ -1537,6 +1601,9 @@ impl Game {
         let s = &mut bot.agent.session;
         let Some(stack) = s.inventory.slots[slot] else { return };
         let count = if whole_stack { stack.count } else { 1 };
+        if s.refuses_drop(Stack { count, ..stack }) {
+            return;
+        }
         s.inventory.slots[slot] = (stack.count > count).then_some(Stack { count: stack.count - count, ..stack });
         body.actions.reset();
         s.cancel_mining();
@@ -1619,6 +1686,8 @@ impl Game {
     }
 }
 
+#[cfg(test)]
+mod seat_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

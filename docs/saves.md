@@ -22,6 +22,7 @@ Each world is a folder `saves/<name>` in the player data folder:
 | `chunks.bin` | Before 1.0: the overworld chunks the player changed, run-length encoded. 1.0 reads it and moves its chunks into the region files at the first save |
 | `chunks.bin_old` | The `chunks.bin` that first save moved into region files, kept unchanged, from 1.0 |
 | `nether/`, `end/` | The same `level.txt`, `level.txt_old`, `region/` and (before 1.0) `chunks.bin` for each other dimension |
+| `mods/<id>.json` | What a [mod](mods.md) stored in this world, one file for each mod that did (v1.13); `level.txt`'s `mods` lists the mods it was last saved with and the [ones that are away](#a-worlds-mods) |
 | `icon.png` | The world's picture in Select World |
 | `session.lock` | Held while a game has the world open (Java's `session.lock`) |
 
@@ -72,7 +73,9 @@ position, then the blocks (a flag, then `chunks.bin`'s `VXC4` runs), the
 block entities as the level file's keys and texts, the water, lava and
 bubble-column cells and the fire cells with their delays, and the entity
 batches (each a list of the level file's entity keys). `world::region`
-documents each field.
+documents each field. A chunk that holds a [mod's
+blocks](#blocks-and-items-of-mods) is written as payload version 2, which
+adds the names of those blocks.
 
 **Writing.** Unloading a chunk queues its record; an I/O thread (Java's
 `IOWorker`) writes it, and a chunk read while its record waits gets the
@@ -172,6 +175,87 @@ and [command and clone tests](../tests/nbt_data.rs).
 A scripted run (screenshots, benchmarks) reads region files but never
 writes them, and a LAN client has none.
 
+## Blocks and items of mods
+
+From 1.13 [mods](mods.md#custom-blocks-and-items) can add blocks and items.
+They get their numbers when the game starts, so another set of mods gives
+other numbers. Saves therefore hold their names and never a number. Whatever
+holds nothing of a mod is written byte for byte as 1.12 wrote it
+([test](../tests/save_bytes.rs)), so a world without mod content still opens
+in 1.12.
+
+| Where | Without mod content | With it |
+| --- | --- | --- |
+| A chunk record | payload version 1 | payload version 2: after the blocks' flag byte 1 comes a `u32` count of names, then each name as a `u32` length and UTF-8 text such as `gems:lamp[facing=north,lit=true]`. In the runs, an id from 32768 up means the name at `id - 32768`. The other fields are those of version 1 |
+| `chunks.bin`, which is only written when the region folder can't be used | header `VXC4` | header `VXC5`: each chunk's bytes start with a `u8`. 0 is followed by `VXC4` runs, 1 by the names and runs of a version 2 record |
+| An item stack (inventories, chests, bundles, dropped items, `hotbars.txt`) | the item's number, its count and its components | the number 8191, which no item has, and the token `gems.ruby` in the field of the `item_name` component: `8191:3:0::0::0:~:~:~:~:~:gems.ruby`. A stack that also has that component writes its key after the token and a `.` |
+| A falling block, a block a piston is moving, a block an enderman carries | the state's number | the token `gems.lamp/facing.north/lit.true` where the number stands |
+
+A token is the name with `.` for `:` and `=`, and `/` before each property,
+since the text records are split at `:`, `,`, `;` and `|`. Ids and property
+names can't hold a `.` or a `/`.
+
+**Names that lead nowhere.** When a mod is missing or no longer has the
+block or item, its name becomes a placeholder:
+
+- A **block** becomes a purple and black cube. It can be seen, walked on and
+  broken, but not pushed by a piston. It is written back under the name it
+  was read with, properties included. Broken, it drops an item that keeps
+  the block's name.
+- An **item** becomes an unusable purple and black one. Its token, count and
+  components stay as they were, so the saved text is the same with and
+  without the mod. Placeholders don't merge into one stack.
+- When the mod is back, the next load finds the name again and the block or
+  item is itself.
+- A **changed block** is matched property by property: a value the new
+  version still has is kept, and any other property takes its default.
+
+The last 64 of the mods' block states are kept for placeholders, and the
+states no mod took serve too. Each distinct block name in the save takes one
+until the game closes. When none is left, the game says so in its log. The
+chunk's other missing blocks then all show the same placeholder and their
+names are kept beside the chunk, so region records still write every one
+back. Three things lose the name in that case only: a block copied by a
+command, a chunk written to `chunks.bin`, and a falling, pushed or carried
+block (16 states are held back for those, so this takes a further 16 names).
+
+### A world's mods
+
+`level.txt`'s `mods` line is a JSON list with an entry for each mod:
+
+```text
+mods=[{"id":"gems","name":"Gems","version":"1.2.0"},{"ask":false,"id":"bees","missing":true,"name":"Bees","version":"0.3.0"}]
+```
+
+- The loaded mods come first, in load order, with `id`, `name` and `version`.
+- Then comes every other mod the world was ever saved with, with
+  `"missing": true` and the version it last had. A save never drops one,
+  since the world may still hold its blocks, items, mobs or stored data.
+- `"ask": false` means the player chose not to be asked about that missing
+  mod again. The entry loses both keys when the mod is loaded at a save.
+- A world that never had a mod has no line, so it is written as 1.12 wrote
+  it. An entry without a valid id or version is ignored, and the first of two
+  with one id counts. At most 1,024 are read.
+
+[Opening a world without its mods](mods.md#worlds-and-safety) says when the
+game asks. A release before 1.13 doesn't know the line and leaves it out of
+its next save, as it does with every key it doesn't know.
+
+### Numbers from the mods' ranges
+
+A number from the mods' ranges in a save was never written by any release.
+A block state there becomes a placeholder, and an item leaves its slot
+empty.
+
+**In 1.12 and older.** A chunk with mod blocks has a payload version 1.12
+doesn't know, so 1.12 reads it as [damaged](#interrupted-and-damaged-saves):
+it regenerates that chunk, tells the player, and keeps a copy of the region
+file. A `VXC5` file is kept aside as `chunks.bin.unknown-<secs>`. A stack of
+a mod's item leaves its slot empty and the rest of the container loads, as
+for any item 1.12 doesn't know. Falling, pushed and carried mod blocks are
+skipped. The next save in 1.12 then drops all of these, so take the backup
+the game offers before going back.
+
 ## Which saves open
 
 - **Every tagged build from v0.8.0 to v0.18** has a fixture world in
@@ -270,6 +354,8 @@ states:
   invisible, non-solid placeholder and is written back unchanged, so the
   block returns if the world goes back to a build that knows it. Java turns
   it into air instead; this is a deliberate difference.
+- A **block or item of a mod** that isn't installed becomes a placeholder
+  that keeps its name ([blocks and items of mods](#blocks-and-items-of-mods)).
 - A state id outside the format's range makes that chunk record malformed:
   the chunk regenerates and the player is told (see
   [recovery](#interrupted-and-damaged-saves)).
@@ -361,18 +447,23 @@ Bug** button is left out.
 - Block state ids, item ids, and every enum ordering a save stores are
   append-only. New content takes new ids from a reserved range; a retired id
   keeps its meaning and is never reused.
-- The `chunks.bin` record layout and the meaning of `VXC1` to `VXC4`. A new
+- The `chunks.bin` record layout and the meaning of `VXC1` to `VXC5`. A new
   layout takes a new header, which older builds keep aside unread. 1.0 still
   reads every `chunks.bin` it promises to open.
 - The region file layout of [file version 1](#region-files), its `region/`
   folder and `r.<x>.<z>.vxr` names, the record frame (`VXK1`, length,
-  checksum) and payload version 1, and the meaning of the keys a record
+  checksum) and payload versions 1 and 2, and the meaning of the keys a record
   holds (the level file's). A new layout takes a new file or payload
   version; a newer file version is left alone, a newer payload regenerates
   its chunk.
 - `region_chunks`, `fluid_ticks`, `stored_index`, `entity_ids` and
   `save_generation` keep their meaning in the level file, and bytes 12–19
   of a region file's header theirs.
+- The keys of an entry in [`mods`](#a-worlds-mods), and that a missing mod's
+  entry stays.
+- How a mod's blocks and items are [named](#blocks-and-items-of-mods). Their
+  numbers (states 23373–24575, items 4096–8191) are never saved and no
+  release gives them to content of its own.
 - The file names in [the table above](#what-a-world-is-on-disk) and the
   `key=value` form of `level.txt` and `options.txt`. An existing key keeps
   its meaning and value format; new data goes in new keys; a retired key's

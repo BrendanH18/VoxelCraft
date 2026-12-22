@@ -17,6 +17,7 @@ struct Table {
 }
 
 static TABLE: LazyLock<Table> = LazyLock::new(|| {
+    crate::mods::content::seal();
     let mut table = Table { states: [0; STATE_CAPACITY], faces: vec![[[0; 4]; 6]] };
     // Thousands of stairs and slab states share a few dozen shapes; build
     // each shape's face masks once.
@@ -26,7 +27,9 @@ static TABLE: LazyLock<Table> = LazyLock::new(|| {
         if !block.uses_shape_for_light_occlusion() {
             continue;
         }
-        let boxes = if matches!(block.shaped(), Some(super::block::Shaped::Stairs(_) | super::block::Shaped::Slab)) {
+        let boxes = if crate::mods::content::owns_state(id as u16)
+            || matches!(block.shaped(), Some(super::block::Shaped::Stairs(_) | super::block::Shaped::Slab))
+        {
             shape::shape(block, |_| Block::AIR, Block::AIR)
         } else {
             Boxes::from_box(Box16 { min: [0; 3], max: [16, 16 - block.top_drop(), 16] })
@@ -40,7 +43,9 @@ static TABLE: LazyLock<Table> = LazyLock::new(|| {
             table.faces.push(faces);
             table.faces.len() - 1
         });
-        let index = u8::try_from(index).expect("light shape table exceeds byte index");
+        // v1.13 Track 1: the game's own shapes fit (a test counts them); mods
+        // may bring more, and a shape past the last index stops no light.
+        let index = u8::try_from(index).unwrap_or(0);
         shapes.push((boxes, index));
         table.states[id] = index;
     }
@@ -102,6 +107,12 @@ mod tests {
     use super::*;
     use crate::world::block::Facing;
     use crate::world::overworld_blocks::{SNOW_LAYER, snow_layer};
+
+    /// v1.13 Track 1: an index is a byte, and the mods' shapes share it.
+    #[test]
+    fn the_games_own_shapes_leave_room_for_the_mods() {
+        assert!(TABLE.faces.len() <= 128, "{} shapes", TABLE.faces.len());
+    }
 
     #[test]
     fn slabs_snow_and_soil_only_cover_their_boundary_faces() {

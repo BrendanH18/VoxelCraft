@@ -281,6 +281,8 @@ impl Entities {
             let pos = self.mobs[j].pos;
             self.mobs[i].frog.as_mut().unwrap().sounds |= 1 << FrogSound::Eat as u8;
             let attacker = self.mobs[i].pos;
+            let frog = super::trident::Owner::Mob(self.mobs[i].uid);
+            self.mobs[j].expect_hit("mob_attack", Some(frog));
             self.mobs[j].damage_pushed(10.0, &[crate::knockback::Push::hurt(attacker, pos)], &mut self.rng);
             if self.mobs[j].alive() {
                 continue;
@@ -307,7 +309,7 @@ impl Entities {
         }
         for i in 0..self.mobs.len() {
             let m = &self.mobs[i];
-            if m.kind != MobKind::Frog || !m.alive() || !m.simulation_active || !m.frog_can_hunt() {
+            if m.kind != MobKind::Frog || !m.alive() || !m.simulation_active || !m.frog_can_hunt() || m.steered() {
                 continue;
             }
             let s = m.frog.as_ref().unwrap();

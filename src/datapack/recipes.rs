@@ -15,6 +15,7 @@
 //! a [`RecipeId`] the book, `/recipe` and the unlock rules use.
 
 pub mod brewing;
+pub mod tagged;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -177,6 +178,9 @@ pub struct Overlay {
     /// `minecraft:recipes/`) a pack replaced or removed, whose built-in
     /// unlock criteria no longer apply.
     pub replaced_advancements: BTreeSet<String>,
+    /// v1.13 Track 8: built-in recipes an item teaches because a pack put
+    /// it in a tag their unlock criterion names ([`tagged::unlocks`]).
+    pub unlocks: HashMap<Item, Vec<RecipeId>>,
 }
 
 /// Java's item ids VoxelCraft knows of (`registry_names.json`).
@@ -230,6 +234,10 @@ fn ingredient(v: &Value, tags: &BTreeMap<String, Vec<String>>) -> Result<Vec<Ite
 fn java_item(id: &str) -> Result<Option<Item>, String> {
     let full = super::files::full_id(id).ok_or_else(|| format!("Not a valid resource location: {id}"))?;
     let bare = super::bare(&full);
+    // v1.13 Track 8: a mod's item.
+    if let Some(item) = crate::mods::content::find_item(&full) {
+        return Ok(Some(item));
+    }
     if !full.starts_with("minecraft:") || !java_item_exists(bare) {
         return Err(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: {full}"));
     }
@@ -628,6 +636,7 @@ impl Overlay {
         out.brewing = brewing::Index::build(&out.recipes, &out.replaced);
         out.index_book();
         out.menus = out.changes_stonecutting().then(Mutex::default);
+        out.unlocks = tagged::unlocks(tags);
         out
     }
 
@@ -662,7 +671,10 @@ impl Overlay {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.recipes.is_empty() && self.replaced.is_empty() && self.replaced_advancements.is_empty()
+        self.recipes.is_empty()
+            && self.replaced.is_empty()
+            && self.replaced_advancements.is_empty()
+            && self.unlocks.is_empty()
     }
 
     /// The entry of a recipe id, if a pack gives it.

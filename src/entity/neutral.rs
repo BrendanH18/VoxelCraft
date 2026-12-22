@@ -192,7 +192,7 @@ impl Entities {
         if !alerts_same_type(kind) {
             return;
         }
-        let r = follow_range(kind).unwrap_or(16.0);
+        let r = self.mobs[index].target_range(follow_range(kind).unwrap_or(16.0));
         let reach = DVec3::new(r, 10.0, r);
         let (lo, hi) = (pos - reach, pos + DVec3::ONE + reach);
         for (j, m) in self.mobs.iter_mut().enumerate() {
@@ -262,7 +262,7 @@ impl Entities {
                 continue;
             }
             let m = &self.mobs[i];
-            let range = follow_range(m.kind).unwrap_or(16.0);
+            let range = m.target_range(follow_range(m.kind).unwrap_or(16.0));
             let eye = m.look_eye();
             let owner = m.animal.as_ref().and_then(|a| a.owner);
             // Every kind's start conditions are `TargetingConditions.forCombat()`,

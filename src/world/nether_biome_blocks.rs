@@ -684,7 +684,8 @@ mod tests {
             let placed = r::placed(w.button(), IVec3::X, Facing::North);
             assert_eq!(switch_oak(placed.0).map(|(_, wood)| wood), Some(i as u16));
             assert!(matches!(r::component(placed), Some(Component::Button { mount: 3, wood: true, .. })));
-            let trapdoor = r::placed(w.trapdoor(), IVec3::NEG_Y, Facing::East);
+            let ceiling = crate::session::placement::PlaceContext::clicking(IVec3::NEG_Y);
+            let trapdoor = crate::world::mount_states::trapdoor_placed(w.trapdoor(), &ceiling).unwrap();
             assert_eq!(r::base(trapdoor), Some(w.trapdoor()));
             assert_eq!(keep_wood(w.pressure_plate(), r::plate(1, 15)).0, w.pressure_plate().0 + 1);
         }

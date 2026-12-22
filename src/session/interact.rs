@@ -447,6 +447,11 @@ impl PlayerSession {
                 if world.may_unlock(cell, None, true) { Used::Screen { cell, block } } else { Used::LootPending };
             return Ok(Some(Use { player: self.id, used, tool_broken: None, off_hand: false }));
         }
+        // v1.13 Track 5: a mod can refuse the click, here if the button's own
+        // press didn't ask already.
+        if self.click_is_new() && self.click_refused(slot, world, entities, ctx.spare_block) {
+            return Err(super::mod_events::REFUSED);
+        }
         // R15c (ENV-01b): a rider's pick skips its own vehicle
         // ([`Entities::rider_pick`]) for the whole use.
         entities.rider_pick = self.player.vehicle;
@@ -468,6 +473,8 @@ impl PlayerSession {
         let main = self.use_chain(slot, world, entities, ctx, &mut tool_broken);
         let (mut used, main_error) = match main {
             Ok(used) => (used, None),
+            // v1.13 Track 5: a click a mod refused ends there.
+            Err(e) if self.use_is_refused() => return Err(e),
             Err(e) => (None, Some(e)),
         };
         // Java tries the off-hand when the main hand's use passes; a held use
@@ -493,7 +500,9 @@ impl PlayerSession {
             && off.item != Item::SHIELD
         {
             self.inventory.swap_offhand(slot);
+            self.clicks.off = true;
             let result = self.use_chain(slot, world, entities, ctx, &mut tool_broken);
+            self.clicks.off = false;
             self.inventory.swap_offhand(slot);
             if result.as_ref().is_ok_and(|u| *u == Some(Used::BrushStarted)) {
                 self.brushing.off = true;
@@ -565,6 +574,12 @@ impl PlayerSession {
             }
             self.entity_use_event(world, entities, u, target);
         }
+        // v1.13 Track 5: the held item's turn, unless the block takes the click.
+        let click = if used.is_none() && !ctx.spare_block && self.mods.is_on() {
+            self.click_item(slot, world, ctx.sneaking)?
+        } else {
+            None
+        };
         if used.is_none()
             && !ctx.spare_block
             && self.inventory.get(slot).is_some_and(|s| s.item == Item::BRUSH)
@@ -582,7 +597,11 @@ impl PlayerSession {
         // `startUseItem`'s `useItemOn` has no vehicle check, only
         // `isHandsBusy` (above).
         if used.is_none() && !ctx.spare_block {
-            used = self.use_block(slot, world, entities, ctx, tool_broken)?;
+            let result = self.use_block(slot, world, entities, ctx, tool_broken);
+            self.tell_item_click(click, matches!(result, Ok(Some(_))));
+            used = result?;
+        } else {
+            self.tell_item_click(click, true);
         }
         if let Some(u) = used {
             self.count_use(u, held, block, mob, entities);

@@ -24,6 +24,7 @@ impl Game {
     /// One fixed gameplay step. Rendering and worker polling never
     /// change the amount of simulation time advanced here.
     pub(super) fn tick(&mut self) {
+        self.begin_mod_tick();
         // v1.7 Track 5: `TickRateManager.tick` starts the server tick; a
         // frozen game runs only its players.
         self.tick_rate.tick();
@@ -49,6 +50,7 @@ impl Game {
         // v1.0 second gap round R8b: the curse's particle ages and goes.
         self.elder_curse = self.elder_curse.map(|a| a + 1).filter(|&a| a < crate::entity::model::CURSE_TICKS);
         self.tick_attended();
+        self.mod_level_tick();
         // R16c: the merchant's yes or no as its payment slots change.
         self.trade_notify();
         self.mount_gear_notify();
@@ -60,6 +62,7 @@ impl Game {
         // v1.12 Track 1: what commands run in the levels did for players'
         // screens and players of other levels.
         self.flush_deferred_commands();
+        self.show_waiting_menus();
         self.take_pearl_trip();
         // v1.10 Track 1: guests' trips between levels: pearls that landed
         // in another, then the arrivals whose ground has loaded.
@@ -71,6 +74,8 @@ impl Game {
         // v1.8 Track 7: the locator bar's waypoints, where this tick left
         // everyone.
         self.tick_waypoints();
+        // v1.13 Track 0: the whole game is in place, so mods hear the tick.
+        self.end_mod_tick();
     }
 
     /// The host's level's tick, with the host's own.
@@ -696,6 +701,7 @@ impl Game {
             self.client_ticks += 1;
             self.titles.tick();
             self.locator_client_tick();
+            self.tick_client_mods();
             let started = std::time::Instant::now();
             self.tick();
             self.respawn_if_due();

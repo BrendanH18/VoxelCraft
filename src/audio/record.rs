@@ -65,9 +65,30 @@ impl Drop for Feed {
     }
 }
 
+/// v1.13 Track 4: the most decoders running at once. The mixer plays eight
+/// feeds ([`super::mixer`]), and some decoders are still ending.
+const MAX_DECODERS: usize = 16;
+
+/// A decoder's place among [`MAX_DECODERS`], given up when dropped.
+struct Place(Arc<AtomicUsize>);
+
+impl Place {
+    fn take(taken: &Arc<AtomicUsize>) -> Option<Place> {
+        let more = |n| (n < MAX_DECODERS).then_some(n + 1);
+        taken.try_update(Ordering::Relaxed, Ordering::Relaxed, more).ok().map(|_| Place(Arc::clone(taken)))
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 /// Starts decoding `sound` from `stack` on a thread of its own; the mixer
-/// plays the returned feed.
-pub fn start(stack: Arc<Stack>, sound: PackSound) -> Feed {
+/// plays the returned feed. With [`MAX_DECODERS`] of `running` already the
+/// feed is empty.
+fn start(stack: Arc<Stack>, sound: PackSound, running: &Arc<AtomicUsize>) -> Feed {
     let ring = Arc::new(Ring {
         samples: (0..CAPACITY).map(|_| AtomicU32::new(0)).collect(),
         head: AtomicUsize::new(0),
@@ -75,8 +96,14 @@ pub fn start(stack: Arc<Stack>, sound: PackSound) -> Feed {
         running: AtomicBool::new(true),
         done: AtomicBool::new(false),
     });
+    let Some(place) = Place::take(running) else {
+        log::debug!("too many records are playing for {}", sound.name);
+        ring.done.store(true, Ordering::Release);
+        return Feed { ring };
+    };
     let writer = Arc::clone(&ring);
     let spawned = std::thread::Builder::new().name("record".into()).spawn(move || {
+        let _place = place;
         let opened = file_bytes(&stack, &sound)
             .ok_or_else(|| "missing".to_string())
             .and_then(|bytes| Track::open(bytes, sound.stream, RATE as u32, sound.volume, sound.pitch));
@@ -127,13 +154,20 @@ pub enum Choice {
 
 /// The selected packs' `music_disc.*` events and where their files are.
 pub struct Records {
-    pub stack: Arc<Stack>,
+    stack: Arc<Stack>,
     registry: Registry,
+    /// How many of their decoders run.
+    decoders: Arc<AtomicUsize>,
 }
 
 impl Records {
     pub fn new(stack: Arc<Stack>, registry: Registry) -> Self {
-        Records { stack, registry }
+        Records { stack, registry, decoders: Arc::default() }
+    }
+
+    /// Starts decoding one of the packs' files ([`start`]).
+    pub fn start(&self, sound: PackSound) -> Feed {
+        start(Arc::clone(&self.stack), sound, &self.decoders)
     }
 
     /// What song `id`'s record (`music_disc.<id>`) plays this time.
@@ -194,11 +228,21 @@ mod tests {
         assert!(!ring.running.load(Ordering::Relaxed), "dropping the feed stops the decoder");
     }
 
+    /// v1.13 Track 4: however many are asked for, only so many run.
+    #[test]
+    fn decoders_are_bounded_and_give_their_place_back() {
+        let taken = Arc::default();
+        let places: Vec<_> = (0..1000).filter_map(|_| Place::take(&taken)).collect();
+        assert_eq!(places.len(), MAX_DECODERS);
+        drop(places);
+        assert!(Place::take(&taken).is_some());
+    }
+
     #[test]
     fn a_missing_file_ends_at_once() {
         let mut s = PackSound::new("minecraft:records/none".into());
         s.stream = true;
-        let feed = start(Arc::new(Stack::vanilla()), s);
+        let feed = start(Arc::new(Stack::vanilla()), s, &Arc::default());
         let t = std::time::Instant::now();
         while !feed.ended() && t.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(1));

@@ -304,11 +304,12 @@ impl RecipeBook {
                         self.unlock(id);
                     }
                 }
-                if let Some(ids) = now[i].and_then(|s| c.by_item.get(&s.item)) {
-                    for &id in ids {
-                        if applies(id) {
-                            self.unlock(id);
-                        }
+                let Some(item) = now[i].map(|s| s.item) else { continue };
+                // v1.13 Track 8: and those of the tags a pack put it in.
+                let tagged = current.as_ref().and_then(|a| a.recipes.unlocks.get(&item));
+                for &id in c.by_item.get(&item).into_iter().chain(tagged).flatten() {
+                    if applies(id) {
+                        self.unlock(id);
                     }
                 }
             }

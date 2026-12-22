@@ -24,13 +24,18 @@ pub fn validate_world_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn prepare(override_dir: Option<&Path>) -> io::Result<PathBuf> {
-    let root = match override_dir {
-        Some(path) => std::path::absolute(path)?,
+/// The data folder, whether or not it exists yet.
+pub fn root(override_dir: Option<&Path>) -> io::Result<PathBuf> {
+    match override_dir {
+        Some(path) => std::path::absolute(path),
         None => dirs::data_local_dir()
-            .ok_or_else(|| io::Error::other("no per-user data directory; use --data-dir <dir>"))?
-            .join("VoxelCraft"),
-    };
+            .ok_or_else(|| io::Error::other("no per-user data directory; use --data-dir <dir>"))
+            .map(|dir| dir.join("VoxelCraft")),
+    }
+}
+
+pub fn prepare(override_dir: Option<&Path>) -> io::Result<PathBuf> {
+    let root = root(override_dir)?;
     fs::create_dir_all(&root)?;
     // Explicit data folders are isolated, especially for automated captures/tests.
     if override_dir.is_none() {

@@ -1,0 +1,13 @@
+{
+  "name": "Tide Pig",
+  "base": "minecraft:pig",
+  "texture": "gallery:entity/tide_pig",
+  "health": 14,
+  "loot_table": "gallery:entities/tide_pig",
+  "egg": {
+    "colors": [
+      "#38868e",
+      "#cef0e8"
+    ]
+  }
+}

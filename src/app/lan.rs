@@ -22,6 +22,7 @@ use voxelcraft::agent::{Agent, Command};
 use voxelcraft::entity::player_model::ModelParts;
 use voxelcraft::entity::player_skin::{ArmModel, PlayerSkin};
 use voxelcraft::entity::{MobKind, motion};
+use voxelcraft::interned;
 use voxelcraft::lan::{Connection, Input, Listener, Packet};
 use voxelcraft::session::stats::Custom;
 
@@ -31,6 +32,12 @@ mod appearance_tests;
 mod departure_tests;
 mod inventory;
 mod lectern;
+#[cfg(test)]
+mod menu_tests;
+mod menus;
+#[cfg(test)]
+mod mod_event_tests;
+mod mods;
 mod pack_parts;
 mod scoreboard_parts;
 use voxelcraft::lan::maps;
@@ -95,6 +102,10 @@ pub(super) struct Peer {
     sign_edit: Option<SignRequest>,
     /// Keep counting even after the editor is closed.
     sign_serial: u32,
+    /// v1.13 Track 4: counts the mod menus opened for this client, and the
+    /// last of them it says it is looking at.
+    menu_serial: u32,
+    menu_shown: u32,
     /// A held book to open once the inventory arrives, and its serial.
     book_open: (Option<usize>, u32),
     lectern: lectern::Sender,
@@ -145,6 +156,13 @@ pub(super) struct Peer {
     /// v1.11 Track 2: a handshake that waits one poll for the same
     /// player's old connection to be closed (Java's duplicate login).
     retry_hello: Option<Packet>,
+    /// v1.13 Track 11: its handshake, until its mods are known; the mods
+    /// whose client code runs there; and the messages from them.
+    gate: voxelcraft::lan::mods::Gate,
+    mods: Arc<std::collections::BTreeSet<String>>,
+    inbox: voxelcraft::mods::ops::net::Inbox,
+    /// v1.13: when it was last told that it does too much for the mods.
+    slowed: Option<Instant>,
 }
 impl Peer {
     pub(super) fn profile_name(&self) -> Option<&str> {
@@ -230,9 +248,16 @@ impl Peer {
         let _ = self.connection.send(Packet::Chat(line.into()));
     }
 
-    /// Adds to what the next snapshot shows this player alone.
+    /// Adds to what the next snapshot shows this player alone. A guest
+    /// reads 64 of these. v1.13 Track 13: a title, subtitle, action bar,
+    /// clear, reset or times takes the place of the one before it, which
+    /// nobody would have seen, so the last of each always fits.
     pub(super) fn show(&mut self, what: Value) {
-        if self.shown.len() < 64 {
+        const TITLES: [&str; 6] = ["clear", "reset", "title", "subtitle", "actionbar", "times"];
+        if what[0].as_str().is_some_and(|kind| TITLES.contains(&kind)) {
+            self.shown.retain(|s| s[0] != what[0]);
+            self.shown.push(what);
+        } else if self.shown.len() < 64 - TITLES.len() {
             self.shown.push(what);
         }
     }
@@ -265,6 +290,10 @@ impl Peer {
             address,
             last_action: Instant::now(),
             retry_hello: None,
+            gate: Default::default(),
+            mods: Default::default(),
+            inbox: Default::default(),
+            slowed: None,
             connection,
             profile: None,
             connected: Instant::now(),
@@ -285,6 +314,8 @@ impl Peer {
             wood_sent: None,
             sign_edit: None,
             sign_serial: 0,
+            menu_serial: 0,
+            menu_shown: 0,
             book_open: (None, 0),
             lectern: Default::default(),
             command_edit: None,
@@ -328,6 +359,9 @@ fn parse_client_info(command: &str) -> Option<(ModelParts, bool)> {
 
 #[derive(Default)]
 pub(super) struct Lan {
+    /// v1.13: what guests have had the game keep until it closes
+    /// ([`voxelcraft::interned`]). Leaving and joining again doesn't clear it.
+    keeping: interned::Guests,
     /// Host ticks with peers, to refresh mob looks once a second.
     look_ticks: u32,
     /// v1.0 R17c: the Skin Customization parts and Main Hand a guest last
@@ -424,6 +458,8 @@ pub(super) struct Lan {
     /// The active sign editor request this client opened. A later
     /// snapshot revokes it if the sign, editor or permission changed.
     pub(super) sign_serial: Option<u32>,
+    /// v1.13 Track 4: the last mod menu this client opened.
+    menu_serial: u32,
     /// The last held book request this client opened.
     book_serial: u32,
     pub(super) lectern: Option<super::books::RemotePage>,
@@ -580,6 +616,24 @@ impl Game {
             .collect()
     }
 }
+
+/// Whether a guest's packet can bring item names and components the game
+/// hasn't met, each of which it keeps until it closes. A command's line can
+/// as soon as it is read, also one that is refused then.
+fn names_data(packet: &Packet) -> bool {
+    match packet {
+        Packet::Book { .. }
+        | Packet::CommandBlock(_)
+        | Packet::CommandSuggestion { .. }
+        | Packet::CustomClick { .. } => true,
+        Packet::Command(c) => {
+            let typed = c.starts_with('/') || c.starts_with("book ") || c.starts_with("commandblock ");
+            typed || super::anvil::parse_rename(c).is_some()
+        }
+        _ => false,
+    }
+}
+
 impl Drop for Lan {
     fn drop(&mut self) {
         for peer in &mut self.peers {
@@ -929,6 +983,7 @@ impl Game {
             motd: self.world_name.clone(),
             max_players: voxelcraft::lan::MAX_PLAYERS,
             favicon: self.world_icon.as_ref().and_then(|i| voxelcraft::lan::status::load_favicon(i.path())),
+            mods: self.hosted_mods(),
         };
         let port = self.lan.host.as_ref().unwrap().address.port();
         let message = format!("Local game hosted on port {port}");
@@ -1194,6 +1249,8 @@ impl Game {
                         };
                         self.receive_lan_dialog(shown);
                     }
+                    // v1.13 Track 11: from a mod's other half.
+                    Packet::ModMessage { channel, data } => self.host_mod_message(&channel, &data),
                     Packet::Disconnect(reason) => {
                         self.lan.lost = Some(reason);
                         break;
@@ -1212,7 +1269,7 @@ impl Game {
             // (Java's has no `LanServerPinger`).
             if has_host {
                 let players = 1 + self.lan.peers.iter().filter(|p| p.profile.is_some()).count();
-                host.announce(&self.world_name, players);
+                host.announce(&self.world_name, players, &self.lan.status.mods);
             }
             // v1.11 Track 2: a dedicated server's `max-players` replaces the
             // LAN's 8; connections past it are told the server is full when
@@ -1303,6 +1360,30 @@ impl Game {
                         }
                         voxelcraft::lan::status::Answer::Join => {}
                     }
+                    // v1.13 Track 11: a guest this server would turn away
+                    // isn't told its mods, and only one whose mods fit goes
+                    // on.
+                    if peer.gate.is_fresh()
+                        && let Ok(name) = voxelcraft::lan::handshake(&packet)
+                        && let Err(reason) = self.server_admission(name, peer.address)
+                    {
+                        peer.connection.close(&reason);
+                        peer.dead = true;
+                        break;
+                    }
+                    let name = peer.gate.name().unwrap_or_default().to_owned();
+                    let packet = match peer.gate.answer(&mut peer.connection, packet, &self.lan.status.mods) {
+                        voxelcraft::lan::mods::Gated::Wait => continue,
+                        voxelcraft::lan::mods::Gated::Join(hello) => hello,
+                        voxelcraft::lan::mods::Gated::Refused { reason, line } => {
+                            if let Some(line) = line {
+                                log::info!("{name} can't join, their mods don't match: {line}");
+                            }
+                            peer.connection.close(&reason);
+                            peer.dead = true;
+                            break;
+                        }
+                    };
                     // v1.11 Track 2: on a dedicated server the same player
                     // joining again closes the old connection, once the new
                     // one may join (`disconnectAllPlayersWithProfile`).
@@ -1401,6 +1482,7 @@ impl Game {
                                 );
                             }
                             peer.profile = Some(name.clone());
+                            peer.mods = Arc::new(peer.gate.mods.halves());
                             peer.last_action = Instant::now();
                             if let Some(ip) = peer.address {
                                 self.lan.addresses.insert(name.clone(), ip);
@@ -1416,6 +1498,8 @@ impl Game {
                     }
                     continue;
                 }
+                // v1.13: what comes of it is the guest's doing.
+                let _by = self.mods_act_for(peer);
                 // v1.10 Track 1: in the level the guest plays in.
                 let flow = match peer.profile.as_deref().and_then(|n| self.place_of(n)) {
                     Some(super::guest_travel::Place::Level(i)) => self.with_level(i, |g| {
@@ -1492,6 +1576,25 @@ impl Game {
 
     /// A packet from a guest that has joined, in the level it plays in.
     fn peer_packet(&mut self, peer: &mut Peer, packet: Packet) -> PeerFlow {
+        if !names_data(&packet) {
+            return self.guest_packet(peer, packet);
+        }
+        // v1.13: a guest who has the game keep too much waits.
+        let name = peer.profile.clone().unwrap_or_default();
+        let now = Instant::now();
+        if !self.lan.keeping.may_add(&name, now) {
+            if !matches!(packet, Packet::CommandSuggestion { .. }) {
+                let _ = peer.connection.send(Packet::Chat("Error: That is too much new text; wait a while".into()));
+            }
+            return PeerFlow::Keep;
+        }
+        let before = interned::kept_here();
+        let flow = self.guest_packet(peer, packet);
+        self.lan.keeping.added(&name, interned::kept_here() - before, now);
+        flow
+    }
+
+    fn guest_packet(&mut self, peer: &mut Peer, packet: Packet) -> PeerFlow {
         // v1.11 Track 2: chat, commands, clicks and edits are actions
         // (`resetLastActionTime`); a view distance or skin setting isn't.
         let action = match &packet {
@@ -1522,6 +1625,11 @@ impl Game {
             }
             Packet::Chat(message) => {
                 let clean: String = message.chars().filter(|c| !c.is_control()).take(256).collect();
+                // v1.13 Track 5: a line a mod refuses reaches nobody.
+                if self.mods_refuse_chat(peer.profile.as_deref().unwrap(), &clean) {
+                    self.tell_too_much(peer);
+                    return PeerFlow::Keep;
+                }
                 let line = format!("<{}> {clean}", peer.profile.as_deref().unwrap());
                 self.broadcast_chat(&line);
             }
@@ -1536,6 +1644,8 @@ impl Game {
                     let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
                 }
             }
+            // v1.13 Track 11: from a mod's client half.
+            Packet::ModMessage { channel, data } => self.guest_mod_message(peer, &channel, &data),
             // A guest's chat edit or Tab, completed at its level.
             Packet::CommandSuggestion { id, command } => {
                 let name = peer.profile.clone().unwrap_or_default();
@@ -1614,9 +1724,13 @@ impl Game {
                 self.credits_done(&name);
                 PeerFlow::Keep
             }
-            p @ (Packet::Input(_) | Packet::Chat(_) | Packet::Skin { .. } | Packet::CommandSuggestion { .. }) => {
-                self.peer_packet(peer, p)
-            }
+            // v1.13 Track 13: and a dialog is answered as anywhere.
+            p @ (Packet::Input(_)
+            | Packet::Chat(_)
+            | Packet::Skin { .. }
+            | Packet::CommandSuggestion { .. }
+            | Packet::ModMessage { .. }
+            | Packet::CustomClick { .. }) => self.peer_packet(peer, p),
             Packet::Disconnect(_) => PeerFlow::Leave(None),
             _ => PeerFlow::Keep,
         }
@@ -1809,10 +1923,12 @@ impl Game {
             c if c.starts_with("drag ")
                 || c.starts_with("collect ")
                 || c.starts_with("slot_swap ")
+                || c.starts_with("slot_clone ")
                 || c.starts_with("slot_throw ") =>
             {
                 self.remote_screen_click(peer, c)?
             }
+            c if peer.note_menu_shown(c) => {}
             "swap" => {
                 let name = peer.profile.clone().unwrap_or_default();
                 self.agent_hands(&name, &mut peer.body, |h| {
@@ -1910,6 +2026,11 @@ impl Game {
                 // v1.11 Track 2: on a dedicated server, the guest's operator
                 // level (`ops.json`).
                 let name = peer.profile.clone().unwrap_or_default();
+                // v1.13 Track 7: unless a mod refuses it.
+                if !self.command_typed(Some(&name), command) {
+                    self.tell_too_much(peer);
+                    return Ok(());
+                }
                 let level = self.player_level(&name);
                 // `SeedCommand`: everyone's on an integrated server, level 2
                 // on a dedicated one.
@@ -2077,7 +2198,7 @@ impl Game {
         if numbers.is_empty() || numbers.len() > 64 {
             return Err("Bad slot".into());
         }
-        if !peer.open {
+        if !peer.open || peer.menu_unseen() {
             return Ok(());
         }
         let Some(name) = peer.profile.clone() else { return Ok(()) };
@@ -2113,6 +2234,11 @@ impl Game {
                 };
                 self.agent_screen(&name, &mut container, |s| s.swap_slot(slot, key))
             }
+            // v1.13 Track 4: the middle button on a mod's menu.
+            ("slot_clone", _) if matches!(container, Container::Mod(_)) => {
+                let Some(slot) = decode(numbers[0]) else { return Ok(()) };
+                self.agent_screen(&name, &mut container, |s| s.clone_slot(slot))
+            }
             ("slot_throw", _) => {
                 let Some(slot) = decode(numbers[0]) else { return Ok(()) };
                 let whole = numbers.get(1) == Some(&1);
@@ -2138,7 +2264,7 @@ impl Game {
         revision: u32,
         selected: Option<usize>,
     ) {
-        if !peer.open {
+        if !peer.open || peer.menu_unseen() {
             return;
         }
         let Some(name) = peer.profile.clone() else { return };
@@ -2178,7 +2304,7 @@ impl Game {
         let mut container = peer.body.container;
         let done = self.agent_screen(&name, &mut container, |s| {
             if quick {
-                s.quick_move(slot)
+                s.quick_move_with(slot, right)
             } else {
                 s.click_slot_selected(slot, right, selected);
             }
@@ -2211,6 +2337,7 @@ impl Game {
             let Some(name) = peer.profile.clone() else {
                 continue;
             };
+            let _by = self.mods_act_for(peer);
             // v1.2 Track 5 (PLY-03c): a respawn waiting for its bed's ground.
             if self.agents.players.get(&name).is_some_and(|b| b.active && b.screen_respawn) {
                 self.peer_respawn(peer, &name);
@@ -2816,6 +2943,8 @@ impl Game {
                     json!({"kind":"vehicle","id":id,"slots":slots,"chest":mount.is_some_and(|s| s.chest),
                         "strength":mount.map_or(3, |s| s.strength)})
                 }
+                // v1.13 Track 4.
+                Container::Mod(id) => peer.menu_json(bot.agent.session.mod_menu_as(id)),
                 Container::CraftingTable(_) => json!({"kind":"crafting"}),
                 Container::Inventory => json!({"kind":"inventory"}),
             };
@@ -3543,7 +3672,11 @@ impl Game {
         {
             self.world.take_lent_chest(lent);
         }
+        if c["kind"] != "mod" {
+            self.session.show_lan_menu(None);
+        }
         self.body.container = match (c["kind"].as_str(), pos) {
+            (Some("mod"), _) => self.receive_lan_menu(c),
             (Some("chest"), Some(p)) => {
                 if let Some(text) = c["state"].as_str() {
                     self.world.load_chests(&format!("{},{},{}={text}", p.x, p.y, p.z));
@@ -3975,7 +4108,12 @@ fn decode_slot(slot: u16, container: Container, mode: GameMode, grid_size: usize
         0..=35 => Some(SlotRef::Inventory(slot as usize)),
         100..=108 if (slot - 100) < (grid_size * grid_size) as u16 => Some(SlotRef::Craft((slot - 100) as usize)),
         109 => Some(SlotRef::CraftResult),
-        200..=253 if matches!(container, Container::Chest(_) | Container::EnderChest(_) | Container::Minecart(_)) => {
+        200..=253
+            if matches!(
+                container,
+                Container::Chest(_) | Container::EnderChest(_) | Container::Minecart(_) | Container::Mod(_)
+            ) =>
+        {
             Some(SlotRef::Chest((slot - 200) as usize))
         }
         500..=504 if matches!(container, Container::Brewing(_)) => Some(match slot {
@@ -4136,7 +4274,7 @@ pub(super) enum PlayerRef {
 }
 
 impl Game {
-    fn player(&self, who: &PlayerRef) -> Option<&voxelcraft::session::PlayerSession> {
+    pub(super) fn player(&self, who: &PlayerRef) -> Option<&voxelcraft::session::PlayerSession> {
         match who {
             PlayerRef::Host => Some(&self.session),
             PlayerRef::Agent(name) => self.agents.players.get(name).map(|b| &b.agent.session),
@@ -4211,6 +4349,9 @@ impl Game {
             .filter(|who| self.teams_allow_hit(who, attacker))
             .collect();
         for who in struck {
+            if self.mods_refuse_attack(attacker, &who, reach.slot) {
+                continue;
+            }
             self.hurt_player_ref(&who, reach.damage, (reach.origin, reach.yaw, reach.extra), reach.fire, attacker);
         }
     }
@@ -4257,6 +4398,9 @@ impl Game {
             let Some(stab) = self.player_mut(attacker).and_then(|s| s.charge_contact(reach, id, motion)) else {
                 continue;
             };
+            if self.mods_refuse_attack(attacker_id, &who, reach.slot) {
+                continue;
+            }
             let hurt = stab.damage.is_some_and(|damage| {
                 self.hurt_player_ref(&who, damage, (reach.origin, reach.yaw, 0.0), stab.fire, attacker_id)
                     .is_some_and(|(_, _, landed)| landed)
@@ -4533,6 +4677,12 @@ impl Game {
         if me.cannot_attack_with(slot, 5) {
             return false;
         }
+        // v1.13 Track 5: a mod can refuse the attack before anything changes.
+        let by = me.id;
+        if self.mods_refuse_attack(by, &target, slot) {
+            return true;
+        }
+        let Some(me) = self.player_mut(attacker) else { return false };
         let strength = me.attack_strength(slot, 0.5);
         me.reset_attack_strength();
         let strong = strength > 0.9;

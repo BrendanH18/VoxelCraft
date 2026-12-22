@@ -51,7 +51,7 @@ pub fn parse(arg: &str) -> Result<Stack, String> {
     let item = Item::from_name(id).ok_or_else(|| format!("unknown item: {id}"))?;
     let mut stack = Stack::new(item, 1);
     let Some(body) = components else { return Ok(stack) };
-    let mut p = Snbt { s: body.as_bytes(), i: 0 };
+    let mut p = Snbt { s: body.as_bytes(), i: 0, depth: 0 };
     let mut extra = crate::inventory::extra::Extra::default();
     let mut kept: Vec<(String, Value)> = Vec::new();
     p.ws();
@@ -139,7 +139,7 @@ fn with_kept(stack: Stack, kept: &[(String, Value)]) -> Result<Stack, String> {
 /// v1.4 Track 5: one SNBT value at the start of `text` as JSON, and where it
 /// ends (`SnbtGrammar`, which text components are read with).
 pub fn snbt(text: &str) -> Result<(Value, usize), String> {
-    let mut p = Snbt { s: text.as_bytes(), i: 0 };
+    let mut p = Snbt { s: text.as_bytes(), i: 0, depth: 0 };
     let value = p.value()?;
     Ok((value, p.i))
 }
@@ -149,6 +149,10 @@ pub fn snbt(text: &str) -> Result<(Value, usize), String> {
 struct Snbt<'a> {
     s: &'a [u8],
     i: usize,
+    /// v1.13: the compounds and lists it is in. Each takes some of the
+    /// thread's stack, here and wherever the value goes, so a value in
+    /// [`crate::nbt::MAX_DEPTH`] of them is refused, as in NBT.
+    depth: usize,
 }
 
 impl Snbt<'_> {
@@ -224,6 +228,20 @@ impl Snbt<'_> {
 
     fn value(&mut self) -> Result<Value, String> {
         self.ws();
+        if self.depth >= crate::nbt::MAX_DEPTH {
+            return Err("Resulting NBT too deeply nested".into());
+        }
+        if !matches!(self.peek(), Some(b'{' | b'[')) {
+            return self.scalar();
+        }
+        self.depth += 1;
+        let value = self.nested();
+        self.depth -= 1;
+        value
+    }
+
+    /// A compound or a list.
+    fn nested(&mut self) -> Result<Value, String> {
         match self.peek() {
             Some(b'{') => {
                 self.i += 1;
@@ -250,7 +268,7 @@ impl Snbt<'_> {
                     }
                 }
             }
-            Some(b'[') => {
+            _ => {
                 self.i += 1;
                 let mut list = Vec::new();
                 self.ws();
@@ -271,16 +289,19 @@ impl Snbt<'_> {
                     }
                 }
             }
-            Some(b'"' | b'\'') => self.quoted().map(Value::String),
-            _ => {
-                let word = self.bare().ok_or("expected a value")?;
-                Ok(match word.as_str() {
-                    "true" => Value::Bool(true),
-                    "false" => Value::Bool(false),
-                    w => number(w).unwrap_or(Value::String(word)),
-                })
-            }
         }
+    }
+
+    fn scalar(&mut self) -> Result<Value, String> {
+        if let Some(b'"' | b'\'') = self.peek() {
+            return self.quoted().map(Value::String);
+        }
+        let word = self.bare().ok_or("expected a value")?;
+        Ok(match word.as_str() {
+            "true" => Value::Bool(true),
+            "false" => Value::Bool(false),
+            w => number(w).unwrap_or(Value::String(word)),
+        })
     }
 }
 
@@ -318,6 +339,33 @@ mod tests {
         let plain = parse(r#"stick[custom_name="Gilded Rod"]"#).unwrap();
         assert_ne!(plain.name, s.name);
         assert!(!plain.name.text().unwrap().is_styled());
+    }
+
+    /// v1.13: what is nested too deeply is an error, for an item, a text
+    /// and a dialog alike, and not the end of the thread's stack. The
+    /// deepest value there can be goes all the way into an item and its save.
+    #[test]
+    fn values_nested_too_deeply_are_refused() {
+        const MOST: usize = crate::nbt::MAX_DEPTH - 1;
+        let lists = |n: usize| format!("{}1{}", "[".repeat(n), "]".repeat(n));
+        let compounds = |n: usize| format!("{}1{}", "{a:".repeat(n), "}".repeat(n));
+        let run = move || {
+            for nested in [&lists as &dyn Fn(usize) -> String, &compounds] {
+                assert!(snbt(&nested(MOST)).is_ok());
+                for n in [MOST + 1, 30_000, 1_000_000] {
+                    assert_eq!(snbt(&nested(n)).unwrap_err(), "Resulting NBT too deeply nested");
+                }
+            }
+            let item = |n: usize| parse(&format!("stone[custom_data={{a:{}}}]", lists(n)));
+            let deep = item(MOST - 1).unwrap();
+            let saved = crate::inventory::stack_to_string(Some(deep));
+            assert_eq!(crate::inventory::stack_from_str(&saved).unwrap(), Some(deep));
+            assert!(item(MOST).is_err());
+            let text = snbt(&lists(MOST).replace('1', "words")).unwrap().0;
+            assert_eq!(crate::text::from_json(&text).unwrap().as_str(), "words");
+        };
+        // Half of what the main thread has.
+        std::thread::Builder::new().stack_size(4 << 20).spawn(run).unwrap().join().unwrap();
     }
 
     #[test]
@@ -369,7 +417,7 @@ mod tests {
                 .map(Block)
                 .find(|&b| {
                     crate::commands::blocks::state_java_id(b) == Some("oak_log")
-                        && crate::commands::blocks::properties(b).iter().any(|(k, v)| *k == "axis" && v == axis)
+                        && crate::commands::blocks::properties(b).iter().any(|(k, v)| *k == "axis" && *v == axis)
                 })
                 .unwrap()
         };

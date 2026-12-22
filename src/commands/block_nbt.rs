@@ -15,7 +15,8 @@
 //! signs' `front_text`, `back_text`, `is_waxed` and `allow_op_features`, and command blocks'
 //! `Command`, `CustomName`, `SuccessCount`, `TrackOutput`, `LastOutput`,
 //! `UpdateLastExecution`, `LastExecution`, `powered`, `auto` and
-//! `conditionMet` (v1.5 integration), and lecterns' `Book` and `Page`.
+//! `conditionMet` (v1.5 integration), lecterns' `Book` and `Page`, and
+//! (v1.13 Track 6) monster spawners' `SpawnData`.
 //! Other block entities
 //! answer "The target block is not a block entity".
 
@@ -43,7 +44,8 @@ pub trait BlockEntityNbt: Sync {
 }
 
 /// Every kind, in the order they are asked.
-pub static PROVIDERS: &[&dyn BlockEntityNbt] = &[&Containers, &Signs, &CommandBlocks, &super::books::Lecterns];
+pub static PROVIDERS: &[&dyn BlockEntityNbt] =
+    &[&Containers, &Signs, &CommandBlocks, &super::books::Lecterns, &super::spawner_nbt::Spawners];
 
 /// Only admit inline data for a block whose provider can load it. Keep
 /// rejecting data on unsupported blocks before changing the world.
@@ -52,6 +54,7 @@ pub(super) fn accepts_input(block: Block) -> bool {
         || world::wood::signs::sign(block).is_some()
         || world::command_block::owns(block.0)
         || world::workstations::is_lectern(block)
+        || block == Block::SPAWNER
 }
 
 /// Reject an unsupported lock before the command changes a block or
@@ -59,6 +62,9 @@ pub(super) fn accepts_input(block: Block) -> bool {
 pub(super) fn check_input(block: Block, data: &Compound) -> Result<(), String> {
     if world::chest::is_chest(block) {
         Containers::lock(data)?;
+    }
+    if block == Block::SPAWNER {
+        super::spawner_nbt::wanted(data)?;
     }
     Ok(())
 }

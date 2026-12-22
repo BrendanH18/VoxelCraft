@@ -328,6 +328,7 @@ impl Agent {
                     | Command::Rotate(..)
                     | Command::SpawnPoint(..)
                     | Command::Summon(..)
+                    | Command::SummonCustom(..)
                     | Command::SummonLightning(..)
                     | Command::Clear
                     | Command::Kill
@@ -484,6 +485,11 @@ impl Agent {
                 }
             }
             Command::SummonLightning(pos) => entities.summon_lightning(pos.resolve(self.session.player.pos)?, false),
+            Command::SummonCustom(mob, pos) => {
+                let at = pos.resolve(self.session.player.pos)?;
+                let i = entities.spawn_custom(mob, at);
+                entities.finalize_biome_variant(&*world, i, at.floor().as_ivec3());
+            }
             Command::Summon(kind, pos, rabbit) => {
                 let at = pos.resolve(self.session.player.pos)?;
                 entities.spawn(kind, at);
@@ -795,7 +801,11 @@ impl Agent {
                 }
             }
             Command::Drop => {
-                let stack = self.session.inventory.slots[self.selected].take().ok_or("selected slot empty")?;
+                let stack = self.session.inventory.slots[self.selected].ok_or("selected slot empty")?;
+                if self.session.refuses_drop(stack) {
+                    return Err(crate::session::mod_events::REFUSED.into());
+                }
+                self.session.inventory.slots[self.selected] = None;
                 crate::session::storage::toss(&mut self.session, entities, stack);
             }
             Command::Respawn => {
@@ -1423,8 +1433,8 @@ impl Agent {
         let (id, feet, shape) = (self.session.id, self.session.player.pos, self.session.player.collision_shape());
         let creative = self.session.mode.is_creative();
         let inventory = &mut self.session.inventory;
-        entities.collect_tridents(id, feet, shape, creative, |stack| inventory.add_stack(stack) == 0);
-        for stack in entities.collect_arrow_stacks(self.session.player.pos) {
+        entities.take_tridents(id, feet, shape, creative, inventory);
+        for stack in entities.take_arrow_stacks(id, feet, inventory) {
             let left = self.session.inventory.add_stack(stack);
             if left > 0 {
                 let mut stack = stack;
@@ -1647,6 +1657,7 @@ impl Agent {
         if self.immunity.blocks(cause) {
             return (0.0, 0.0);
         }
+        self.session.expect_hit(cause);
         let invulnerable = self.creative || self.session.mode.invulnerable();
         let (points, toughness) = self.session.armor();
         let inv = &self.session.inventory;
@@ -1689,6 +1700,7 @@ impl Agent {
     /// disable and break sounds play.
     fn shielded(&mut self, amount: f32, cause: Cause, toward: DVec3, entities: &mut Entities) -> bool {
         let disables = entities.hit_disables_shield(cause);
+        self.session.expect_hit(cause);
         let hit = self.session.shield_intercept_by(self.selected, amount, toward, disables);
         self.session.shield_sounds(hit, entities);
         if hit.blocked {
@@ -1984,10 +1996,11 @@ impl Agent {
                     Err("the cursor holds a stack".to_string())
                 } else {
                     let mut cells = InventoryCells { inventory: inv, creative };
-                    let thrown = match cells.get(i) {
-                        Some(st) if cells.may_pickup(i) => cells.take(i, if all { st.count } else { 1 }),
-                        _ => None,
-                    };
+                    let stack = cells.get(i).filter(|_| cells.may_pickup(i));
+                    let count = stack.map_or(0, |s| if all { s.count } else { 1 });
+                    let kept = stack.is_some_and(|s| self.session.refuses_drop(Stack { count, ..s }));
+                    let mut cells = InventoryCells { inventory: &mut self.session.inventory, creative };
+                    let thrown = stack.filter(|_| !kept).and_then(|_| cells.take(i, count));
                     if let Some(t) = thrown {
                         crate::session::storage::toss(&mut self.session, entities, t);
                     }

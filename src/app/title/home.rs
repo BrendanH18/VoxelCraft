@@ -1,8 +1,9 @@
 //! Java's title screen (`TitleScreen`): the logo, Singleplayer, Multiplayer,
 //! then Options... and Quit Game side by side, with the version in the
-//! bottom-left corner. VoxelCraft has no Realms, so its row and the icon row
-//! under it (Friends, Language, Accessibility) are left out and the rows
-//! close up, evenly spaced. The update offer sits in the bottom-right
+//! bottom-left corner. VoxelCraft has no Realms, so Mods has its row (v1.13
+//! Track 9), where Java's mod loaders put theirs too. The icon row under it
+//! (Friends, Language, Accessibility) is left out and the rows close up,
+//! evenly spaced. The update offer sits in the bottom-right
 //! corner, where Java puts its copyright line. v0.18 Track 7: VoxelCraft's
 //! own pixel-art wordmark (`art.rs`) takes Java's logo place, 30 GUI pixels
 //! down and centred, over the panorama with no overlay (Java 26.3's
@@ -10,6 +11,7 @@
 
 use super::{TitleHost, art, create, select};
 use crate::app::gui::{BUTTON_H, BUTTON_W, Screen, Size, Step, Widget};
+use crate::app::mods::screen::ModList;
 use crate::app::options;
 use crate::render::ui::{Ui, WHITE};
 
@@ -17,6 +19,7 @@ use crate::render::ui::{Ui, WHITE};
 pub(in crate::app) enum Id {
     Singleplayer,
     Multiplayer,
+    Mods,
     Options,
     Quit,
     Update,
@@ -43,7 +46,7 @@ impl Home {
     /// Java's `height / 4 + 48`, raised on short windows so the buttons
     /// stay clear of the version line and the update button.
     fn top((_, sh): Size) -> f32 {
-        (sh / 4.0 + 48.0).min(sh - 112.0).max(64.0).floor()
+        (sh / 4.0 + 48.0).min(sh - 116.0).max(64.0).floor()
     }
 }
 
@@ -61,8 +64,9 @@ impl<H: TitleHost> Screen<H> for Home {
         let mut out = vec![
             Widget::button(Id::Singleplayer, [cx - 100.0, y, BUTTON_W, BUTTON_H], "Singleplayer").primary(),
             Widget::button(Id::Multiplayer, [cx - 100.0, y + 24.0, BUTTON_W, BUTTON_H], "Multiplayer"),
-            Widget::button(Id::Options, [cx - 100.0, y + 48.0, HALF_W, BUTTON_H], "Options..."),
-            Widget::button(Id::Quit, [cx + 2.0, y + 48.0, HALF_W, BUTTON_H], "Quit Game"),
+            Widget::button(Id::Mods, [cx - 100.0, y + 48.0, BUTTON_W, BUTTON_H], "Mods"),
+            Widget::button(Id::Options, [cx - 100.0, y + 72.0, HALF_W, BUTTON_H], "Options..."),
+            Widget::button(Id::Quit, [cx + 2.0, y + 72.0, HALF_W, BUTTON_H], "Quit Game"),
         ];
         if let Some(label) = host.update_offer() {
             out.push(Widget::button(Id::Update, [sw - UPDATE_W - 2.0, sh - BUTTON_H - 2.0, UPDATE_W, BUTTON_H], label));
@@ -78,6 +82,7 @@ impl<H: TitleHost> Screen<H> for Home {
                 if worlds.is_empty() { Step::push(create::CreateWorld::new()) } else { Step::push(worlds) }
             }
             Id::Multiplayer => host.multiplayer(),
+            Id::Mods => Step::push(ModList::default()),
             Id::Options => Step::push(options::Options),
             Id::Quit => quit(host),
             Id::Update => host.updates(),

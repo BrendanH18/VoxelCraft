@@ -221,7 +221,7 @@ impl Entities {
         match key {
             Key::Mob(i) => {
                 let Some(m) = self.mobs.get(i) else { return String::new() };
-                m.name.as_str().map_or_else(|| title_case(m.kind.name()), str::to_string)
+                m.shown_name()
             }
             Key::Item(i) => self.items.get(i).map(|e| title_case(e.stack.display_name())).unwrap_or_default(),
             Key::Tnt(_) => "Primed TNT".into(),
@@ -371,6 +371,7 @@ impl Entities {
                 let Some(m) = self.mobs.get_mut(i) else { return true };
                 // `generic_kill` is `#bypasses_invulnerability`.
                 m.undead_mount.protection = 0.0;
+                m.note_kill(&self.mods, self.dimension);
                 m.hit_cause = Some(Cause::GENERIC_KILL);
                 let mut killed = m.damage_bypassing_wolf_armor(f32::MAX, None, &mut self.rng);
                 m.hit_cause = None;
@@ -400,7 +401,9 @@ impl Entities {
         let Some(m) = self.mobs.get_mut(i) else { return false };
         m.hit_cause = Some(cause);
         m.hurt_server_entry();
-        if m.refuses_hit(amount) {
+        m.meet_mods(&self.mods, self.dimension);
+        m.end_hit();
+        if m.turns_hit_away(amount, false) {
             m.hit_cause = None;
             return false;
         }
@@ -434,6 +437,8 @@ impl Entities {
         // From the back, so earlier places stay good.
         for key in keys.into_iter().rev() {
             match key {
+                // v1.13 Track 6: `/kill` lets a mob die, a mod may discard it.
+                Key::Mob(i) => self.discard_mob(i),
                 Key::Item(i) if i < self.items.len() => drop(self.items.remove(i)),
                 Key::Orb(i) if i < self.orbs.len() => drop(self.orbs.remove(i)),
                 Key::Cart(i) if i < self.minecarts.len() => {

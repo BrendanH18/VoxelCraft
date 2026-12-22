@@ -53,8 +53,9 @@ pub enum Texture {
     /// The renderer resolves the block's particle icon, independently of mesh packing.
     Block(Block),
     Sprite(u16),
-    /// v1.0 gap Track 2g: a layer of the item icon array (Java's item
-    /// atlas sprite for `ItemParticleOption`).
+    /// v1.0 gap Track 2g: the item's picture (Java's item atlas sprite for
+    /// `ItemParticleOption`), a layer as `Item::icon_layer` gives it: an
+    /// item icon, or a block layer for the items drawn from one.
     Item(u16),
     /// R16b: a falling leaf's own sprite (`layer` in the sprite array), in
     /// the colour of `tint`'s leaves where it grows (`TintedLeavesProvider`'s

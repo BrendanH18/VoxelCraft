@@ -1,0 +1,10 @@
+{
+  "id": "bell_shop",
+  "name": "Bell Shop",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Ring a bell and spend your emeralds.",
+  "authors": ["The VoxelCraft contributors"],
+  "license": "MIT OR Apache-2.0",
+  "server": "bell_shop.wasm"
+}

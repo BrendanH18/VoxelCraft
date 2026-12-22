@@ -174,7 +174,7 @@ pub(super) fn upkeep(m: &mut Mob, dt: f32) -> bool {
     // R16b: the pufferfish puffs in `Entities::pufferfish_upkeep`.
     if m.kind == MobKind::Axolotl && a.play_dead > 0.0 {
         a.play_dead -= dt;
-        m.health = (m.health + dt * 0.4).min(m.kind.max_health());
+        m.health = (m.health + dt * 0.4).min(m.max_health());
         m.stop_navigation();
         return true;
     }
@@ -506,6 +506,10 @@ impl Entities {
         let Some((i, _)) = self.raycast(eye, dir, distance) else { return false };
         let m = &self.mobs[i];
         let Some(item) = bucket_item(m.kind) else { return false };
+        // v1.13 Track 3: the bucket would let out the base.
+        if m.custom().is_some() {
+            return false;
+        }
         let mut filled = Stack::new(item, 1);
         filled.entity_data = 1
             | ((m.aquatic.as_ref().unwrap().variant as u32) << 1)

@@ -108,7 +108,9 @@ pub(super) fn holder(r: &mut Reader) -> Parse<Holder> {
 /// inline.
 pub(super) fn slot_arg(r: &mut Reader) -> Parse<SlotArg> {
     let start = r.at;
-    r.suggest(start, slot::names());
+    if r.offers(start) {
+        r.suggest(start, slot::names());
+    }
     let word = r.rest().split(char::is_whitespace).next().unwrap_or("");
     if let Some(slots) = slot::range(word) {
         r.at += word.len();
@@ -231,6 +233,12 @@ impl<'a> Server<'a> {
     /// `SlotAccess.set`: whether the slot took the stack.
     pub(super) fn slot_set(&mut self, owner: Owner, i: i32, stack: Option<Stack>) -> bool {
         let stack = stack.filter(|s| s.count > 0);
+        // v1.13: a mod pays for each copy.
+        if let Some(s) = &stack
+            && self.mod_pays(|| super::run::stack_work(s)).is_err()
+        {
+            return false;
+        }
         match owner {
             Owner::Block(level, p) => {
                 let Some(index) = usize::try_from(i).ok() else { return false };

@@ -9,7 +9,7 @@
 use glam::IVec3;
 
 use super::World;
-use super::block::{Block, RailShape, RenderKind};
+use super::block::{Block, Facing, RailShape, RenderKind};
 
 pub const POWERED_RAIL: Block = Block(1471);
 pub const DETECTOR_RAIL: Block = Block(1483);
@@ -83,6 +83,13 @@ pub fn with_power(b: Block, powered: bool) -> Block {
         Some((shape, k)) => special(k, shape, powered),
         None => b,
     }
+}
+
+/// `BaseRailBlock.getStateForPlacement`, for every kind: the rail `raw` lies
+/// along the way the player looks until its neighbours bend it.
+pub fn placed(raw: Block, look: Facing) -> Option<Block> {
+    let shape = if matches!(look, Facing::East | Facing::West) { RailShape::EastWest } else { RailShape::NorthSouth };
+    kind(raw).map(|_| with_shape(raw, shape))
 }
 
 /// Item and drop form of a special rail: unpowered, north_south.
@@ -275,8 +282,9 @@ impl World {
     }
 
     /// Java `RailState.place`: choose the shape from the neighbours, then
-    /// re-join the rails it now touches.
-    fn rail_place(&mut self, pos: IVec3, block: Block) {
+    /// re-join the rails it now touches. A rail just put down (`first`)
+    /// joins them even if it keeps the shape it was placed with.
+    fn rail_place(&mut self, pos: IVec3, block: Block, first: bool) {
         let Some(previous) = block.rail_shape() else { return };
         let straight = kind(block) != Some(RailKind::Plain);
         let me = RailState::new(pos, previous, straight);
@@ -335,10 +343,11 @@ impl World {
                 }
             }
         }
-        let shape = self.lift(shape.unwrap_or(previous), pos);
+        // With nothing to join, the shape it has stays, and doesn't climb.
+        let shape = shape.map_or(previous, |s| self.lift(s, pos));
         let placed = with_shape(block, shape);
         let me = RailState::new(pos, shape, straight);
-        if placed != block {
+        if first || placed != block {
             self.edit(pos, placed, false);
             for &c in &me.conns[..me.n] {
                 let Some(mut other) = self.rail_state_near(c) else { continue };
@@ -451,15 +460,16 @@ impl World {
         !across && (self.redstone_power(p) > 0 || self.rail_chain_powered(p, shape, forward, depth + 1))
     }
 
-    /// Re-evaluates a rail after a neighbour changed: support, shape, power.
-    pub(super) fn rail_update(&mut self, p: IVec3, b: Block) {
+    /// Re-evaluates a rail that was just put down (`first`, Java's `onPlace`)
+    /// or whose neighbour changed: support, shape, power.
+    pub(super) fn rail_update(&mut self, p: IVec3, b: Block, first: bool) {
         let Some(shape) = b.rail_shape() else { return };
         if self.rail_unsupported(p, shape) {
             self.spill_block(p, b);
             self.edit(p, Block::AIR, false);
             return;
         }
-        self.rail_place(p, b);
+        self.rail_place(p, b, first);
         let Some(b) = self.get_block(p).filter(|b| b.is_rail()) else { return };
         if !matches!(kind(b), Some(RailKind::Powered | RailKind::Activator)) {
             return;

@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "building",
+  "ingredients": [
+    "#gallery:tiles_from"
+  ],
+  "result": {
+    "id": "gallery:slate_tile",
+    "count": 4
+  }
+}

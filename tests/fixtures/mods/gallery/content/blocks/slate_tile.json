@@ -1,0 +1,17 @@
+{
+  "name": "Slate Tile",
+  "textures": {
+    "all": "gallery:block/slate_tile"
+  },
+  "shape": [
+    [
+      0,
+      0,
+      0,
+      16,
+      8,
+      16
+    ]
+  ],
+  "hardness": 1.5
+}

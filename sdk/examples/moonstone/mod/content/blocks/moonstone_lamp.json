@@ -1,0 +1,8 @@
+{
+  "name": "Moonstone Lamp",
+  "textures": { "all": "moonstone:block/moonstone_lamp" },
+  "hardness": 0.3,
+  "sound": "glass",
+  "light": 14,
+  "item": { "tab": "functional_blocks" }
+}

@@ -298,7 +298,8 @@ impl Mob {
         in_water: bool,
         alive: bool,
     ) {
-        let speed_attr = movement_speed(self.kind) * self.effects.speed_factor();
+        let ratio = self.speed_ratio();
+        let speed_attr = movement_speed(self.kind) * self.effects.speed_factor() * ratio;
         if alive && self.nautilus_controlled() {
             let s = self.mount.as_mut().unwrap();
             // `getRiddenInput`: unscaled strafe, climb and forward.
@@ -337,7 +338,7 @@ impl Mob {
                 self.cry_after = Some(self.voice_cue(cue));
             }
             let ridden =
-                if in_water { RIDDEN_SPEED_IN_WATER } else { RIDDEN_SPEED_ON_LAND } * movement_speed(self.kind);
+                if in_water { RIDDEN_SPEED_IN_WATER } else { RIDDEN_SPEED_ON_LAND } * movement_speed(self.kind) * ratio;
             self.move_ctl.cur = ridden;
             self.nautilus_travel(world, dm, input, in_water);
             return;
@@ -583,6 +584,7 @@ impl Entities {
         }
         let effect_refresh = n.ticks.is_multiple_of(EFFECT_REFRESH_RATE);
         if dry {
+            m.expect_hit("dry_out", None);
             m.damage(DRY_OUT_DAMAGE, None, &mut self.rng);
         }
         // `applyEffects`: Breath of the Nautilus for a player first passenger.
@@ -616,7 +618,10 @@ impl Entities {
                 m.restrict = Some((cell, radius));
             }
         }
-        self.nautilus_fight(i, world, ctx, in_water, events);
+        // v1.13 Track 3: one a mod steers doesn't charge.
+        if !self.mobs[i].steered() {
+            self.nautilus_fight(i, world, ctx, in_water, events);
+        }
     }
 
     /// `NautilusAi.findNearestValidAttackTarget` and `ChargeAttack`.
@@ -704,8 +709,10 @@ impl Entities {
     fn nautilus_charge_hit(&mut self, i: usize, c: Charge, events: &mut Vec<EntityEvent>) {
         let m = &self.mobs[i];
         let (damage, cause) = m.kind.melee();
+        let damage = m.with_attribute_changes("attack_damage", f64::from(m.attack_base(damage))) as f32;
         let speed = if m.kind == MobKind::ZombieNautilus { ZOMBIE_CHARGE_SPEED } else { CHARGE_SPEED };
-        let factor = (speed as f32 * movement_speed(m.kind) as f32).clamp(0.2, 2.0) * CHARGE_KNOCKBACK;
+        let factor =
+            (speed as f32 * (movement_speed(m.kind) * m.speed_ratio()) as f32).clamp(0.2, 2.0) * CHARGE_KNOCKBACK;
         let push = c.velocity.normalize_or_zero() * f64::from(factor) * 8.0 + DVec3::Y * 4.0;
         match c.target {
             ChargeTarget::Player(player) => {
@@ -714,6 +721,8 @@ impl Entities {
             ChargeTarget::Mob(uid) => {
                 if let Some(j) = self.mobs.iter().position(|o| o.uid == uid) {
                     let mut rng = Rng::new(u64::from(uid) ^ 0x6e61_7574);
+                    let by = super::trident::Owner::Mob(self.mobs[i].uid);
+                    self.mobs[j].expect_hit("mob_attack", Some(by));
                     self.mobs[j].damage(damage, Some(push), &mut rng);
                 }
             }

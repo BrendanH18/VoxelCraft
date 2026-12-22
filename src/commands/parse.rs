@@ -13,7 +13,7 @@ use crate::agent::command::EffectChange;
 use crate::agent::item_argument;
 use crate::crafting::book::RecipeId;
 use crate::enchant::Enchantment;
-use crate::entity::MobKind;
+use crate::entity::custom::{Summoned, full_id};
 use crate::inventory::Stack;
 use crate::particles::Kind as ParticleKind;
 use crate::rules::GameMode;
@@ -120,7 +120,7 @@ pub enum Step {
     /// v1.6 Track 2: `on <relation>`.
     On(crate::entity::relations::Relation),
     /// v1.6 Track 2: `summon <entity>` (`None` a lightning bolt).
-    Summon(Option<MobKind>),
+    Summon(Option<Summoned>),
     /// v1.6 Track 2: `if|unless function <name>`.
     IfFunction(bool, super::function::FunctionRef),
 }
@@ -247,7 +247,7 @@ pub enum Cmd {
     },
     Spawnpoint(Selector, Position, Option<Rotation>),
     /// The type (`None` for lightning), where, and v1.5 Track 3's NBT.
-    Summon(Option<MobKind>, Position, Option<crate::nbt::Compound>),
+    Summon(Option<Summoned>, Position, Option<crate::nbt::Compound>),
     TagAdd(Selector, String),
     TagRemove(Selector, String),
     TagList(Selector),
@@ -299,6 +299,8 @@ pub enum Cmd {
     Dialog(Box<super::dialog::DialogCmd>),
     /// v1.12 Track 2: `/locate`.
     Locate(super::locate::Locate),
+    /// v1.13 Track 7: a command a mod registered.
+    Mod(Box<super::modded::ModCmd>),
 }
 
 pub(super) const ROOTS: [&str; 69] = [
@@ -409,10 +411,17 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
     r.command_start = r.at;
     if !r.rest().starts_with("minecraft:") {
         r.suggest(r.at, ROOTS);
+        // v1.13 Track 7.
+        if super::modded::any() && r.offers(r.at) {
+            r.suggest(r.at, super::modded::words(r.rest()));
+        }
     }
     let start = r.at;
     let word = r.token();
     if !ROOTS.contains(&word) {
+        if let Some(command) = super::modded::find(word) {
+            return super::modded::parse(command, r);
+        }
         return r.error_at(start, "Unknown or incomplete command. See below for error");
     }
     match word {
@@ -513,7 +522,10 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
             let id = r.id()?;
             match RecipeId::from_name(id) {
                 Some(recipe) => Ok(Cmd::Recipe { give, targets, recipe: Some(recipe) }),
-                None => r.error_at(at, format!("Can't find element 'minecraft:{id}' of type 'minecraft:recipe'")),
+                None => r.error_at(
+                    at,
+                    format!("Can't find element '{}' of type 'minecraft:recipe'", crate::loot_data::full_id(id)),
+                ),
             }
         }
         "rotate" => {
@@ -556,11 +568,11 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
         "summon" => {
             r.space()?;
             let at = r.at;
-            r.suggest(at, MobKind::ALL.iter().map(|k| k.name().replace(' ', "_")).chain(["lightning_bolt".into()]));
+            r.suggest(at, Summoned::ids().chain(["lightning_bolt".into()]));
             let id = r.id()?;
-            let kind = MobKind::from_name(id);
+            let kind = Summoned::from_id(id);
             if kind.is_none() && id != "lightning_bolt" {
-                return r.error_at(at, format!("Can't find element 'minecraft:{id}' of type 'minecraft:entity_type'"));
+                return r.error_at(at, format!("Can't find element '{}' of type 'minecraft:entity_type'", full_id(id)));
             }
             let pos = if r.more()? { Position::parse(r, true, false)? } else { super::reader::HERE };
             let nbt = if r.more()? { Some(super::nbt_path::compound(r)?) } else { None };
@@ -622,18 +634,23 @@ pub fn dimension_id(d: Dimension) -> &'static str {
     }
 }
 
+/// Java's items, then the mods' by their whole ids (v1.13 Track 8).
+fn suggest_items(r: &mut Reader, at: usize) {
+    r.suggest(at, crate::java_registry::registry_names()["items"].as_object().into_iter().flat_map(|m| m.keys()));
+    r.suggest(at, crate::mods::content::item_ids().map(|(id, _)| id));
+}
+
 /// `ItemArgument`.
 pub(super) fn item(r: &mut Reader) -> Parse<Stack> {
     let start = r.at;
-    r.suggest(start, crate::java_registry::registry_names()["items"].as_object().into_iter().flat_map(|m| m.keys()));
+    suggest_items(r, start);
     let text = &r.rest()[..item_argument::token_end(r.rest())];
     if text.is_empty() {
         return r.incomplete();
     }
     let id = text.split('[').next().unwrap_or(text);
     if crate::java_registry::item(id, "").is_none() && crate::item::Item::from_name(id).is_none() {
-        let id = id.trim_start_matches("minecraft:");
-        return r.error_at(start, format!("Unknown item 'minecraft:{id}'"));
+        return r.error_at(start, format!("Unknown item '{}'", crate::loot_data::full_id(id)));
     }
     match item_argument::parse(text) {
         Ok(stack) => {
@@ -644,7 +661,7 @@ pub(super) fn item(r: &mut Reader) -> Parse<Stack> {
     }
 }
 
-fn item_test(r: &mut Reader) -> Parse<ItemTest> {
+pub(super) fn item_test(r: &mut Reader) -> Parse<ItemTest> {
     let item = item_kind(r)?;
     // v1.8 Track 6: `ComponentPredicateParser`'s `[…]`.
     if r.peek() == Some('[') {
@@ -663,14 +680,14 @@ fn item_kind(r: &mut Reader) -> Parse<ItemTest> {
         r.suggest(r.at, super::tags::names(crate::datapack::active::active().as_deref(), "item"));
         let tag = r.id()?.to_string();
         if !super::tags::known("item", &tag) {
-            return r.error_at(start, format!("Unknown item tag 'minecraft:{tag}'"));
+            return r.error_at(start, format!("Unknown item tag '{}'", crate::loot_data::full_id(&tag)));
         }
         return Ok(ItemTest::Tag(tag));
     }
-    r.suggest(start, crate::java_registry::registry_names()["items"].as_object().into_iter().flat_map(|m| m.keys()));
+    suggest_items(r, start);
     let id = r.id()?;
     let Some(item) = crate::java_registry::item(id, "").or_else(|| crate::item::Item::from_name(id)) else {
-        return r.error_at(start, format!("Unknown item 'minecraft:{id}'"));
+        return r.error_at(start, format!("Unknown item '{}'", crate::loot_data::full_id(id)));
     };
     Ok(ItemTest::Item(crate::content::advanced_tooltip::java_id(&Stack::new(item, 1))))
 }
@@ -690,7 +707,10 @@ fn advancement(r: &mut Reader) -> Parse<Cmd> {
     r.suggest(at, advancement::all().iter().map(|a| a.key.as_str()));
     let key = r.id()?;
     let Some(id) = advancement::by_key(key) else {
-        return r.error_at(at, format!("Can't find element 'minecraft:{key}' of type 'minecraft:advancement'"));
+        return r.error_at(
+            at,
+            format!("Can't find element '{}' of type 'minecraft:advancement'", crate::loot_data::full_id(key)),
+        );
     };
     let wanted = match what {
         "from" => Wanted::From(id),
@@ -1028,7 +1048,9 @@ fn condition(r: &mut Reader) -> Parse<Condition> {
             let at = r.at;
             r.suggest(at, super::run::biomes());
             // v1.8 Track 2: `ResourceOrTagArgument`'s tag half.
-            r.suggest(at, super::fillbiome::tag_suggestions());
+            if r.offers(at) {
+                r.suggest(at, super::fillbiome::tag_suggestions());
+            }
             if r.eat('#') {
                 return Ok(Condition::Biome(pos, format!("#{}", super::fillbiome::tag_argument(r, at)?)));
             }
@@ -1323,6 +1345,8 @@ impl Cmd {
             Cmd::Waypoint(_) | Cmd::Dialog(_) => level >= PermissionLevel::Gamemasters,
             // v1.12 Track 2: `LEVEL_GAMEMASTERS`.
             Cmd::Locate(_) => level >= PermissionLevel::Gamemasters,
+            // v1.13 Track 7.
+            Cmd::Mod(cmd) => cmd.allowed(level),
             _ => true,
         }
     }

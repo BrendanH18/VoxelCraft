@@ -219,7 +219,7 @@ impl Rocket {
 }
 
 /// The first mob or player box the segment `from..to` passes through,
-/// with how far along it (0..1).
+/// with how far along it (0..1) and whose it is.
 fn first_hit(
     from: DVec3,
     to: DVec3,
@@ -227,25 +227,25 @@ fn first_hit(
     players: &[super::Target],
     skip: Option<PlayerId>,
     shooter: Option<u32>,
-) -> Option<f64> {
+) -> Option<(f64, super::trident::Owner)> {
     let dir = to - from;
     let grow = DVec3::splat(SHAPE.half_width);
-    let mut best: Option<f64> = None;
-    let mut consider = |min: DVec3, max: DVec3| {
+    let mut best = None;
+    let mut consider = |min: DVec3, max: DVec3, who| {
         if let Some(t) = crate::physics::ray_aabb(from, dir, min - grow, max + grow)
             && t <= 1.0
-            && best.is_none_or(|b| t < b)
+            && best.is_none_or(|(b, _)| t < b)
         {
-            best = Some(t);
+            best = Some((t, who));
         }
     };
     for m in mobs.iter().filter(|m| m.alive() && Some(m.uid) != shooter) {
         let (min, max) = m.aabb();
-        consider(min, max);
+        consider(min, max, super::trident::Owner::Mob(m.uid));
     }
     for p in players.iter().filter(|p| p.alive && !p.spectator && Some(p.id) != skip) {
         let (min, max) = p.shape.aabb(p.pos);
-        consider(min, max);
+        consider(min, max, super::trident::Owner::Player(p.id));
     }
     best
 }
@@ -339,8 +339,8 @@ impl Entities {
                 // living, so a crystal stands).
                 let entity_hit =
                     first_hit(r.pos, r.pos + movement, &self.mobs, &ctx.players, skip.or(r.owner), r.shooter)
-                        .map(|_| ())
-                        .or_else(|| boss.raycast(r.pos, movement, 1.0, true).map(|_| ()));
+                        .map(|(_, who)| Some(who))
+                        .or_else(|| boss.raycast(r.pos, movement, 1.0, true).map(|_| None));
                 let (mut pos, mut vel) = (r.pos, movement);
                 let hit = crate::physics::move_box(world, &mut pos, &mut vel, movement, SHAPE);
                 let block_hit = hit.on_ground || hit.ceiling || hit.horizontal;
@@ -352,6 +352,7 @@ impl Entities {
                 // campfire or primes TNT (`onProjectileHit`); v1.0 R2: any
                 // rocket, an impact projectile, breaks a chorus flower or a
                 // decorated pot.
+                let mut block_cell = None;
                 if block_hit {
                     let toward = if hit.on_ground {
                         -DVec3::Y * 0.05
@@ -361,6 +362,7 @@ impl Entities {
                         movement.with_y(0.0).normalize_or_zero() * (SHAPE.half_width + 0.05)
                     };
                     let cell = (pos + toward).floor().as_ivec3();
+                    block_cell = Some(cell);
                     if r.burning() || world.block(cell).is_some_and(super::projectile::breaks_on_impact) {
                         events.push(super::projectile::block_hit(
                             cell,
@@ -377,6 +379,12 @@ impl Entities {
                 r.vel = movement;
                 if entity_hit.is_some() || (block_hit && !r.explosions().is_empty()) {
                     burst = true;
+                    // v1.13 Track 5: `projectile.hit`, for a hit that ends it.
+                    self.sculk.flies("firework_rocket", Default::default());
+                    let cell = block_cell.filter(|_| entity_hit.is_none());
+                    let block = cell.and_then(|c| Some((c, world.block(c)?)));
+                    let source = super::sculk_events::Sculk::projectile_source(r.owner, r.shooter);
+                    self.sculk.tell_hit(r.pos, block, entity_hit.flatten(), source);
                 }
             }
             if r.life == 0 {
@@ -460,7 +468,11 @@ impl Entities {
             if let Some(damage) = burst_damage(stars, feet.distance(r.pos))
                 && sees(feet, super::dragon::WILD_SHAPE.height)
             {
-                events.push(EntityEvent::DragonStruck { hit, blow: super::dragon::Blow::explosion(damage), by: owner });
+                events.push(EntityEvent::DragonStruck {
+                    hit,
+                    blow: super::dragon::Blow::explosion(damage).of("fireworks"),
+                    by: owner,
+                });
             }
         }
         for i in 0..self.mobs.len() {
@@ -482,6 +494,7 @@ impl Entities {
             // to the victim, which `knockback` turns into a pull toward it.
             let push = crate::knockback::Push::hurt(m.pos, r.pos);
             let before = m.health;
+            m.expect_hit("fireworks", owner.map(super::trident::Owner::Player));
             let killed = m.damage_pushed(damage, &[push], &mut self.rng);
             if killed || m.health < before {
                 events.push(EntityEvent::MobShot {

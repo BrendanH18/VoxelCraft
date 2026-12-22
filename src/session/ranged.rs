@@ -198,17 +198,29 @@ impl PlayerSession {
         if self.block_takes_use(slot, world, self.player.sneaking) {
             return None;
         }
-        let held = self.inventory.get(slot).map(|s| s.item);
+        let stack = self.inventory.get(slot);
+        let held = stack.map(|s| s.item);
+        // v1.13 Track 5: a mod can refuse the draw before it starts.
         if held == Some(Item::CHARGED_CROSSBOW) {
+            if self.refuses_item(stack, slot == OFFHAND, None) {
+                return None;
+            }
             return Some(self.fire_crossbow(slot, entities));
         }
         if self.can_charge_weapon(slot, world) {
+            if self.refuses_item(stack, slot == OFFHAND, None) {
+                return None;
+            }
+            // A trident is used when it is thrown, a spear from now on.
+            if stack.is_some_and(|s| crate::weapons::is_spear(s.item)) {
+                self.tell_item_used(stack, slot == OFFHAND, None, true);
+            }
             return Some(self.start_weapon_charge(slot));
         }
         if slot != OFFHAND {
             self.ranged.main = None;
         }
-        if !self.can_draw(slot, world) {
+        if !self.can_draw(slot, world) || self.refuses_item(stack, slot == OFFHAND, None) {
             return None;
         }
         self.ranged.draw = Some((slot, 0));
@@ -271,7 +283,12 @@ impl PlayerSession {
         if held == Some(Item::CROSSBOW) && ticks + 1 >= charge {
             self.ranged.draw = None;
             self.use_vibration(entities, crate::world::vibration::GameEvent::ItemInteractFinish);
-            return self.load_crossbow(slot);
+            let crossbow = self.inventory.get(slot);
+            let shot = self.load_crossbow(slot);
+            if shot.is_some() {
+                self.tell_item_used(crossbow, slot == OFFHAND, None, true);
+            }
+            return shot;
         }
         self.ranged.draw = Some((slot, ticks + 1));
         // R16c: `onUseTick`'s charging sounds, by the share of the charge
@@ -306,7 +323,8 @@ impl PlayerSession {
             return None;
         }
         let survival = self.mode.is_survival();
-        let enchants = self.inventory.get(slot).map_or(Default::default(), |s| s.enchants);
+        let bow = self.inventory.get(slot);
+        let enchants = bow.map_or(Default::default(), |s| s.enchants);
         // Infinity needs one arrow but never uses it up (the shot can't be
         // picked up, like Creative's).
         let ammo = self.arrow_ammo().map(|(_, s)| s);
@@ -330,6 +348,7 @@ impl PlayerSession {
         if survival {
             self.vitals.hunger.exhaust(survival::EXHAUST_ATTACK);
         }
+        self.tell_item_used(bow, slot == OFFHAND, None, true);
         self.record(super::events::PlayerEvent::Used(Item::BOW));
         Some(self.shot(Ranged::ArrowShot { from: eye, power }, broken))
     }
@@ -408,6 +427,7 @@ impl PlayerSession {
     /// Multishot looses three arrows and every arrow wears the crossbow by one
     /// (`ProjectileWeaponItem.shoot`); Piercing lets each pass through mobs.
     fn fire_crossbow(&mut self, slot: usize, entities: &mut Entities) -> Shot {
+        self.tell_item_used(self.inventory.get(slot), slot == OFFHAND, None, true);
         self.record(super::events::PlayerEvent::Used(Item::CROSSBOW));
         let survival = self.mode.is_survival();
         let (eye, forward) = (self.player.eye(), self.player.forward().as_dvec3());

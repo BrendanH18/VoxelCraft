@@ -154,7 +154,8 @@ impl Game {
 }
 
 /// Every registered item: the Java 26.3 item ids the game resolves, then
-/// the game's own items no id stands for, each item once, with its label.
+/// the game's own items no id stands for, then the mods', each item once,
+/// with its label.
 fn registered() -> Vec<(String, Item)> {
     let reference = voxelcraft::java_registry::registry_names();
     let mut seen = std::collections::HashSet::new();
@@ -167,10 +168,12 @@ fn registered() -> Vec<(String, Item)> {
             out.push((id.clone(), item));
         }
     }
-    for item in Item::all_items() {
+    for item in Item::all_items().filter(|i| !voxelcraft::mods::content::owns_item(i.0)) {
         if seen.insert(item) {
             out.push((item.name().replace(' ', "_"), item));
         }
     }
+    // v1.13 Track 8: with `--mods-dir`, the mods' items come last.
+    out.extend(voxelcraft::mods::content::item_ids().map(|(id, item)| (id.to_owned(), item)));
     out
 }

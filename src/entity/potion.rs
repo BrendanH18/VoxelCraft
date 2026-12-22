@@ -221,7 +221,7 @@ impl ThrownPotion {
             // v1.0 gap Track 4c: an End crystal or a dragon part stops it
             // too (it has no `onHitEntity`: a crystal survives).
             if let Some(struck) = boss.hit_at(next, true) {
-                events.push(boss.box_of(struck).map_or_else(|| super::projectile::landed(next), at));
+                events.push(boss.box_of(struck).map_or_else(|| super::projectile::landed(next), at).on_boss(struck));
                 self.shatter(tick);
                 return false;
             }
@@ -243,7 +243,14 @@ impl ThrownPotion {
                         .find(|t| t.alive && t.contains(next) && (left || self.owner != Some(t.id)))
                         .map(|t| t.aabb()),
                 };
-                events.push(hit_box.map_or_else(|| super::projectile::landed(next), at));
+                let landed = hit_box.map_or_else(|| super::projectile::landed(next), at);
+                let who =
+                    ctx.players.iter().find(|t| t.alive && t.contains(next) && (left || self.owner != Some(t.id)));
+                events.push(match (hit_mob, who) {
+                    (Some(i), _) => landed.on_mob(&mobs[i]),
+                    (None, Some(t)) => landed.on_player(t.id),
+                    (None, None) => landed,
+                });
                 if self.lingering {
                     if let Some(i) = hit_mob {
                         self.pos = mobs[i].pos;
@@ -429,6 +436,7 @@ fn splash_dragons(
             match effect {
                 Effect::InstantDamage => {
                     let blow = super::dragon::Blow::projectile(instant_amount(6.0, amplifier, scale), owner.is_some());
+                    let blow = blow.of("indirect_magic");
                     events.push(EntityEvent::DragonStruck { hit, blow, by: owner });
                 }
                 Effect::InstantHealth => {
@@ -556,6 +564,7 @@ pub(super) fn splash_by<W: ?Sized>(
                     mob.player_hit_by(owner);
                 }
                 let (kind, burning, at) = (mob.kind, mob.burning, mob.pos);
+                mob.expect_hit("indirect_magic", owner.map(super::trident::Owner::Player));
                 let killed = mob.damage_bypassing_wolf_armor(amount, None, rng);
                 if owner.is_some() {
                     events.push(EntityEvent::MobShot { kind, pos: at, killed, burning, player_kill: true, owner });

@@ -138,6 +138,7 @@ impl Mob {
         if let Some(s) = &self.wither {
             v["wither"] = json!({"invul": s.invul, "heads": s.head_rot.map(|(y, p)| [y, p])});
         }
+        self.custom_look(&mut v);
         if let Some(name) = self.name.as_str() {
             v["name"] = json!(name);
         }
@@ -365,6 +366,7 @@ impl Mob {
         self.burning = v["burning"] == true;
         self.ticks_frozen = v["ticks_frozen"].as_u64().map_or(0, |t| t.min(140) as u16);
         self.name = StackName::from_record(&v["name"], &v["name_text"]);
+        self.apply_custom_look(v);
         self.leash_pos = v["leash"].as_array().and_then(|a| {
             let p = DVec3::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?);
             p.is_finite().then_some(p)

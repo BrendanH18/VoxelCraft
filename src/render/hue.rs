@@ -158,7 +158,10 @@ fn seed(block: Block) -> Light {
     light
 }
 
-static SEEDS: LazyLock<Box<[Light]>> = LazyLock::new(|| (0..STATE_CAPACITY as u16).map(|id| seed(Block(id))).collect());
+static SEEDS: LazyLock<Box<[Light]>> = LazyLock::new(|| {
+    voxelcraft::mods::content::seal();
+    (0..STATE_CAPACITY as u16).map(|id| seed(Block(id))).collect()
+});
 
 /// What is left of a lane `i` units under the strongest.
 static FADE: LazyLock<[f32; 256]> = LazyLock::new(|| std::array::from_fn(|i| DECAY.powf(i as f32 / f32::from(UNITS))));

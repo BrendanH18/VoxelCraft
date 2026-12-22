@@ -100,6 +100,7 @@ impl Mob {
         if self.mount.as_ref().is_some_and(|s| s.forward <= 0.0) {
             self.gallop_steps = 0;
         }
+        let ratio = self.speed_ratio();
         let Some(s) = self.mount.as_mut() else { return };
         // `LivingEntity.aiStep`: tiny motion is dropped. The mount's own
         // float jump (`FloatGoal`, the camel brain's `Swim`) sets `jumping`
@@ -142,6 +143,7 @@ impl Mob {
                     let power = camel::JUMP_STRENGTH as f32 * crate::player::travel::jump_factor(below) + boost;
                     let along =
                         camel::DASH_HORIZONTAL * scale * camel::MOVEMENT_SPEED * block_speed_factor(world, self.pos);
+                    let along = along * ratio as f32;
                     let flat = DVec3::new(f64::from(-sin), 0.0, f64::from(cos)).normalize_or_zero();
                     dm += flat * f64::from(along)
                         + DVec3::Y * (f64::from(camel::DASH_VERTICAL * scale) * f64::from(power));
@@ -171,7 +173,7 @@ impl Mob {
         let bonus = if camel && s.rider_sprinting() && s.dash_cooldown == 0 { camel::RUNNING_SPEED_BONUS } else { 0.0 };
         // R11: `getAttributeValue(MOVEMENT_SPEED)` carries the mount's own
         // Speed and Slowness (`ADD_MULTIPLIED_TOTAL` modifiers).
-        let attribute = (s.speed * self.effects.speed_factor()) as f32;
+        let attribute = (s.speed * self.effects.speed_factor() * ratio) as f32;
         let speed = f64::from(attribute + bonus);
         self.move_ctl.cur = speed;
         let from_y = self.pos.y;

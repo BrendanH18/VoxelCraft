@@ -37,11 +37,31 @@ pub struct Reader<'a> {
     /// v1.7 Track 6: ids the world has (functions, stopwatches), for
     /// suggestions; `None` offers none.
     pub known: Option<&'a super::Known>,
+    /// v1.13 Track 6: whether nobody asks for the suggestions. Going through
+    /// every block's id for them takes longer than setting one.
+    quiet: bool,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(text: &'a str, players: &'a [String]) -> Self {
-        Self { text, at: 0, players, suggestions: None, command_start: 0, depth: 0, known: None }
+        Self { text, at: 0, players, suggestions: None, command_start: 0, depth: 0, known: None, quiet: false }
+    }
+
+    /// A reader of text no player is typing: it makes no suggestions.
+    pub fn quiet(text: &'a str) -> Self {
+        Self::quiet_among(text, &[])
+    }
+
+    /// The same where `players` are online.
+    pub fn quiet_among(text: &'a str, players: &'a [String]) -> Self {
+        Self { quiet: true, ..Self::new(text, players) }
+    }
+
+    /// Whether words offered from `start` could be suggested, for a caller
+    /// that has to put the list together first: a long line would make it
+    /// once for each of its arguments.
+    pub fn offers(&self, start: usize) -> bool {
+        !self.quiet && !self.text[start.min(self.text.len())..].contains(char::is_whitespace)
     }
 
     pub fn rest(&self) -> &'a str {
@@ -98,10 +118,10 @@ impl<'a> Reader<'a> {
     /// Offers `words` for what is typed from `start` to the end, when the
     /// end is still inside this argument.
     pub fn suggest<S: AsRef<str>>(&mut self, start: usize, words: impl IntoIterator<Item = S>) {
-        let typed = &self.text[start.min(self.text.len())..];
-        if typed.contains(char::is_whitespace) {
+        if !self.offers(start) {
             return;
         }
+        let typed = &self.text[start.min(self.text.len())..];
         // Some registries supply bare paths, others fully qualified ids.
         // Preserve an explicit namespace exactly once in the input.
         let path = typed.strip_prefix("minecraft:");

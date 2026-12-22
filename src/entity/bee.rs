@@ -437,7 +437,8 @@ fn bee_tick<W: MobWorld + ?Sized>(m: &mut Mob, world: &W, wish: Option<DVec3>, s
         let forward = DVec3::new(m.yaw.cos() as f64, 0., m.yaw.sin() as f64);
         // `(float) (speedModifier × MOVEMENT_SPEED)` on the ground,
         // `FLYING_SPEED` in the air.
-        let cur = f64::from(((if m.on_ground { 0.3_f32 } else { 0.6_f32 }) as f64 * speed) as f32);
+        let ratio = if m.on_ground { m.speed_ratio() } else { m.flying_ratio() };
+        let cur = f64::from(((if m.on_ground { 0.3_f32 } else { 0.6_f32 }) as f64 * speed * ratio) as f32);
         let horizontal = dir.x.hypot(dir.z);
         let up = if dir.y.abs() > 1e-5 || horizontal > 1e-5 {
             let pitch = -dir.y.atan2(horizontal) as f32;

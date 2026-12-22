@@ -137,7 +137,7 @@ impl Mob {
             if let Some(dir) = wish {
                 let yaw = dir.z.atan2(dir.x) as f32;
                 self.yaw = turn_toward(self.yaw, yaw, std::f32::consts::FRAC_PI_2);
-                let input = path::java_speed(speed) * self.effects.speed_factor();
+                let input = path::java_speed(speed) * self.effects.speed_factor() * self.speed_ratio();
                 dm += DVec3::new(f64::from(self.yaw.cos()), 0.0, f64::from(self.yaw.sin())) * input * 0.02;
             }
             if physics::is_fluid_at(w, self.pos + DVec3::Y * 0.4) && rng.next_f32() < 0.8 {

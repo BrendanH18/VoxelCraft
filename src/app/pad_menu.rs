@@ -66,6 +66,8 @@ pub(super) enum Tab {
     Cartography(IVec3),
     /// v0.16 Track C: the payment slot, power buttons and Done on the first row.
     Beacon(IVec3),
+    /// v1.13 Track 4: a mod's menu ([`super::mod_menus`]).
+    Mod(u32),
 }
 
 /// The first row of each v0.15 workstation tab.
@@ -101,6 +103,7 @@ impl Tab {
             Tab::Loom(p) => Container::Loom(p),
             Tab::Cartography(p) => Container::Cartography(p),
             Tab::Beacon(p) => Container::Beacon(p),
+            Tab::Mod(id) => Container::Mod(id),
             _ => Container::Inventory,
         }
     }
@@ -240,11 +243,14 @@ impl Default for Lists {
     }
 }
 
+/// The button that takes a controller player out of the game.
+pub(super) const LEAVE: &str = "Leave game";
+
 /// Java's Game Menu has Advancements and Statistics under Back to Game
 /// (`PauseScreen.createPauseMenu`); v1.5 Track 5 gave controller players
 /// them. v1.6 Track 6: Skin... chooses their own skin, as Options... →
 /// Skin Customization does for the player at the keyboard.
-const PAUSE_CHOICES: [&str; 5] = ["Resume", "Advancements", "Statistics", "Skin...", "Leave game"];
+const PAUSE_CHOICES: [&str; 5] = ["Resume", "Advancements", "Statistics", "Skin...", LEAVE];
 
 /// v1.6 Track 6: the pause menu's title's top, its choices 20 pixels
 /// under it and 22 apart, in a view `sh` high: as before Skin... was
@@ -312,7 +318,7 @@ impl Menu {
     pub fn items(tab: Tab) -> Self {
         // Start on the hotbar, or the first entry of a list.
         let row = match tab {
-            Tab::Crafting | Tab::Palette(_) | Tab::Trading(_) => 0,
+            Tab::Crafting | Tab::Palette(_) | Tab::Trading(_) | Tab::Mod(_) => 0,
             _ => rows(tab, Lists::default()) - 1,
         };
         Menu::Items { tab, col: 0, row }
@@ -341,6 +347,8 @@ impl Menu {
                     *self = Menu::Screens;
                     Action::None
                 }
+                // v1.13 Track 4: Enter, for a dialog's box of several lines.
+                _ if nav == Nav::Rb => Action::Type('\n'),
                 action => action,
             },
             // `DeathScreen`: its buttons stacked, Escape does nothing. The
@@ -475,11 +483,12 @@ pub(super) fn keyboard_on(layout: &Layout, nav: Nav, (col, row): &mut (usize, us
 /// Inventory and furnace: a top row (armor, or the furnace's input, fuel
 /// and output), three main rows, hotbar. Chest: three chest rows, then the
 /// player's. Lists: nine to a row.
-fn container_cols(lists: Lists) -> usize {
-    if lists.container == 9 { 3 } else { COLS }
+fn container_cols(tab: Tab, lists: Lists) -> usize {
+    // v1.13 Track 4: a mod's one row stays a row.
+    if lists.container == 9 && !matches!(tab, Tab::Mod(_)) { 3 } else { COLS }
 }
-fn container_rows(lists: Lists) -> usize {
-    lists.container.div_ceil(container_cols(lists))
+fn container_rows(tab: Tab, lists: Lists) -> usize {
+    lists.container.div_ceil(container_cols(tab, lists))
 }
 fn rows(tab: Tab, lists: Lists) -> usize {
     match tab {
@@ -495,7 +504,7 @@ fn rows(tab: Tab, lists: Lists) -> usize {
         // v1.0 R17c: two rows of offers, the payments and result, then the
         // inventory.
         Tab::Trading(_) => 7,
-        Tab::Chest(_) | Tab::EnderChest(_) | Tab::Vehicle(_) => container_rows(lists) + 4,
+        Tab::Chest(_) | Tab::EnderChest(_) | Tab::Vehicle(_) | Tab::Mod(_) => container_rows(tab, lists) + 4,
         Tab::Crafting => lists.crafts.div_ceil(COLS),
         Tab::Palette(_) => lists.palette.div_ceil(COLS),
     }
@@ -517,8 +526,9 @@ fn item_row_gap(tab: Tab, lists: Lists, r: usize) -> f32 {
             4.0 * ((r >= 1) as u8 + (r > k) as u8 + (r >= 4 + k) as u8) as f32
         }
         Tab::Trading(_) => 4.0 * ((r >= 2) as u8 + (r >= 3) as u8 + (r >= 6) as u8) as f32,
-        Tab::Chest(_) | Tab::EnderChest(_) | Tab::Vehicle(_) => {
-            4.0 * ((r >= container_rows(lists)) as u8 + (r >= container_rows(lists) + 3) as u8) as f32
+        Tab::Chest(_) | Tab::EnderChest(_) | Tab::Vehicle(_) | Tab::Mod(_) => {
+            let own = container_rows(tab, lists);
+            4.0 * ((r >= own) as u8 + (r >= own + 3) as u8) as f32
         }
         Tab::Crafting | Tab::Palette(_) => 0.0,
     }
@@ -541,8 +551,8 @@ fn row_len(tab: Tab, row: usize, lists: Lists) -> usize {
     let list = match tab {
         Tab::Trading(_) if row < 2 => return 5,
         Tab::Trading(_) if row == 2 => return TRADE.len(),
-        Tab::Chest(_) | Tab::EnderChest(_) | Tab::Vehicle(_) if row < container_rows(lists) => {
-            return (lists.container - row * container_cols(lists)).min(container_cols(lists));
+        Tab::Chest(_) | Tab::EnderChest(_) | Tab::Vehicle(_) | Tab::Mod(_) if row < container_rows(tab, lists) => {
+            return (lists.container - row * container_cols(tab, lists)).min(container_cols(tab, lists));
         }
         // v1.0 second gap round R3: the four armor slots and the off-hand.
         Tab::Inventory if row == 0 => return ArmorPiece::ALL.len() + 1,
@@ -612,11 +622,16 @@ fn slot(tab: Tab, col: usize, row: usize, lists: Lists) -> Slot {
         | Tab::Grindstone(_)
         | Tab::Smithing(_)
         | Tab::Beacon(_) => inv(COLS * row + col),
-        Tab::Chest(_) | Tab::EnderChest(_) | Tab::Vehicle(_) if row < container_rows(lists) => {
-            Slot::Ref(SlotRef::Chest(container_cols(lists) * row + col))
+        Tab::Chest(_) | Tab::EnderChest(_) | Tab::Vehicle(_) | Tab::Mod(_) => {
+            let own = container_rows(tab, lists);
+            if row < own {
+                Slot::Ref(SlotRef::Chest(container_cols(tab, lists) * row + col))
+            } else if row == own + 3 {
+                inv(col)
+            } else {
+                inv(COLS * (row - own + 1) + col)
+            }
         }
-        Tab::Chest(_) | Tab::EnderChest(_) | Tab::Vehicle(_) if row == container_rows(lists) + 3 => inv(col),
-        Tab::Chest(_) | Tab::EnderChest(_) | Tab::Vehicle(_) => inv(COLS * (row - container_rows(lists) + 1) + col),
         Tab::Crafting => Slot::Recipe(COLS * row + col),
         Tab::Palette(_) => Slot::Palette(COLS * row + col),
     }
@@ -687,6 +702,11 @@ impl Game {
         }
     }
 
+    /// v1.13 Track 4: controller player `name`'s open mod menu.
+    fn pad_mod_menu(&self, name: &str, id: u32) -> Option<&voxelcraft::session::menus::OpenMenu> {
+        self.agents.players.get(name)?.agent.session.mod_menu_as(id)
+    }
+
     /// List lengths for `name`'s screens.
     pub(super) fn pad_lists(&self, name: &str, tab: Tab) -> Lists {
         let creative = self.agents.players.get(name).is_some_and(|b| b.agent.creative);
@@ -702,6 +722,7 @@ impl Game {
             container: match tab {
                 Tab::Chest(p) => self.world.container_slots(p),
                 Tab::Vehicle(id) => self.mobs.entities.vehicle_slots(id).map_or(0, |s| s.len()),
+                Tab::Mod(id) => self.pad_mod_menu(name, id).map_or(0, |m| m.len()),
                 _ => 27,
             },
         }
@@ -854,6 +875,7 @@ impl Game {
                 Tab::Vehicle(id) => self.mobs.entities.vehicle_slots(id).and_then(|s| s.get(i).copied().flatten()),
                 Tab::Chest(pos) => self.world.chest_slot(pos, i),
                 Tab::EnderChest(_) => bot.agent.session.ender.slots.get(i).copied().flatten(),
+                Tab::Mod(id) => bot.agent.session.mod_menu_as(id)?.stack(i),
                 _ => None,
             },
             Slot::Palette(i) => match tab {
@@ -1088,6 +1110,7 @@ impl Game {
             container: match tab {
                 Tab::Chest(p) => self.world.container_slots(p),
                 Tab::Vehicle(id) => self.mobs.entities.vehicle_slots(id).map_or(0, |s| s.len()),
+                Tab::Mod(id) => self.pad_mod_menu(name, id).map_or(0, |m| m.len()),
                 _ => 27,
             },
         };
@@ -1138,6 +1161,12 @@ impl Game {
             Tab::Loom(_) => "Loom  (banner, dye, pattern, result; then patterns)",
             Tab::Cartography(_) => "Cartography Table  (map, paper/map/glass pane, result)",
             Tab::Beacon(_) => "Beacon  (payment, powers, done)",
+            Tab::Mod(id) => {
+                let title = bot.agent.session.mod_menu_as(id).map(|m| m.title()).unwrap_or_default();
+                let title = super::mod_menus::title_line(&title, pw as i32 - 12);
+                ui.styled(px + 6.0, py + 5.0, &title, WHITE);
+                ""
+            }
         };
         ui.text(px + 6.0, py + 5.0, title, WHITE);
         let chest = match tab {
@@ -1188,7 +1217,7 @@ impl Game {
         for r in first..first + shown {
             for c in 0..row_len(tab, r, lists) {
                 let offset = if matches!(tab, Tab::Chest(_) | Tab::EnderChest(_) | Tab::Vehicle(_))
-                    && r < container_rows(lists)
+                    && r < container_rows(tab, lists)
                 {
                     if lists.container == 9 {
                         54.0
@@ -1228,6 +1257,8 @@ impl Game {
                             self.mobs.entities.vehicle_slots(id).and_then(|s| s.get(i).copied().flatten())
                         } else if let Tab::Chest(pos) = tab {
                             self.world.chest_slot(pos, i)
+                        } else if let Tab::Mod(id) = tab {
+                            bot.agent.session.mod_menu_as(id).and_then(|m| m.stack(i))
                         } else {
                             chest.and_then(|ch| ch.slots[i])
                         }
@@ -1623,7 +1654,7 @@ mod tests {
                 menu.press(Nav::Right, lists);
                 assert!(matches!(menu.slot(lists),Some(Slot::Ref(SlotRef::Chest(i))) if i<n));
             }
-            for _ in 0..container_rows(lists) {
+            for _ in 0..container_rows(Tab::Chest(IVec3::ZERO), lists) {
                 menu.press(Nav::Down, lists);
             }
             assert!(matches!(menu.slot(lists),Some(Slot::Ref(SlotRef::Inventory(i))) if (9..18).contains(&i)));

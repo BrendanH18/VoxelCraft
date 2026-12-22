@@ -1,17 +1,18 @@
-VoxelCraft 1.12.0 loads worlds several times faster, starts sooner, and
-gives Enhanced graphics sun shadows, reflections, glowing light, moving
-water and clouds with depth. Horses, llamas and Nether and End mobs have
-new textured models, and commands and the Tab list reach players in every
-dimension. Signs, books, item lore and mob names can be styled, and
-dedicated servers run `/locate`, complete commands with Tab and save when
-their Windows console closes.
+VoxelCraft 1.13.0 can be changed with **mods**. A mod can add blocks,
+items, mobs, commands, menus and things on your screen, or change how the
+game plays. Mods run in a sandbox: they can't read your files or use the
+internet. Nothing changes in your worlds if you don't install any.
 
-**Update the host and all players together.** 1.12.0 can't join a world or
-server running 1.11.0, or the other way round. Choose **Update and
+**Update the host and all players together.** 1.13.0 can't join a world or
+server running 1.12.0, or the other way round. Choose **Update and
 Restart** on the title screen in 0.10.0 or later. From 0.9.0 or earlier,
-install by hand. Back up your worlds before upgrading.
+install by hand. Back up your worlds before upgrading, and before you add
+or remove a mod.
 
-**Enhanced graphics needs more graphics power than before.** Its new
+If you're coming from 1.11.0, this also includes 1.12.0's faster loading
+and Enhanced graphics.
+
+**Enhanced graphics needs more graphics power than 1.11.0 did.** Its
 effects are on after you upgrade, unless you play with Classic. If the
 game runs slower, open **Video Settings** and set **Effects** to OFF, lower
 **Render Scale**, or switch **Graphics** to Classic.
@@ -32,8 +33,75 @@ contains no Minecraft code or assets.
 
 Choose your download:
 
-- **Windows 10/11 x64:** `VoxelCraft-1.12.0-windows-x64-Setup.exe`
-- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.12.0-macos-apple-silicon.dmg`
+- **Windows 10/11 x64:** `VoxelCraft-1.13.0-windows-x64-Setup.exe`
+- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.13.0-macos-apple-silicon.dmg`
+
+## What's new in 1.13.0 (if you're coming from 1.12.0)
+
+### Playing with mods
+
+- Choose **Mods** on the title screen or in **Options**, then **Open Mods
+  Folder**. Put a mod's folder or `.zip` file in it and restart the game.
+- The **Mods** screen lists each mod with what it adds, what it needs and
+  anything that went wrong. You can turn mods on and off there. That counts
+  from the next start.
+- A mod can bring:
+  - blocks, items and named kinds of the game's mobs, with their own
+    pictures, names, recipes, loot and spawn eggs
+  - commands, which work in chat, command blocks and functions and appear
+    in `/help`
+  - menus, dialogs, things drawn on your screen and keys, which you can
+    change in **Controls**
+  - its own data pack and resource pack contents.
+- A mod that crashes, takes too long or uses too much memory is stopped. The
+  game goes on and tells you why.
+- **When a mod is missing** the game asks before it opens a world that used
+  it, and offers to make a backup. The mod's blocks and items stay in the
+  world as placeholders and come back with the mod. **Safe Mode** opens a
+  world without running any mod.
+- Mods can do a lot to a world, such as breaking blocks and running
+  commands. Install the ones you trust.
+
+### Mods in multiplayer
+
+- To join a world or server you need the same mods with blocks or items as
+  the host, in the same version. If yours don't fit, you see which ones are
+  missing or different. The multiplayer screen shows a server's mods before
+  you join.
+- For mods that only add commands, rules or menus, the host is the only one
+  who needs them.
+- A dedicated server reads mods from the `mods` folder in its data folder.
+  `--mods-dir` names another and `--no-mods` turns them off. It doesn't start
+  with a world whose mods are missing unless you add `--allow-missing-mods`.
+
+### Making mods
+
+- A mod with blocks, items and recipes needs only text files and pictures.
+  Mods with code are WebAssembly, and there's a Rust library for them.
+  [Making a mod](https://github.com/BrendanH18/VoxelCraft/blob/main/docs/modding.md)
+  goes from an empty folder to a mod that runs, and the source code has
+  example mods.
+- `voxelcraft --check-mod <folder or zip>` tells you what is wrong with a mod
+  without opening the game.
+
+### Everything else
+
+- The game now follows **Java Edition 26.4.1**. Speed widens your view to
+  135 degrees at most, which you'll only notice with **FOV** above 90.
+- `/attribute` on a mob's movement speed now changes how fast it moves.
+- Data packs that add items to a tag such as `minecraft:planks` now change
+  the game's own recipes, too.
+- Commands, data packs and mods can use every property of every block, such
+  as `/setblock ~ ~ ~ repeater[facing=east,delay=3]`. Blocks set without
+  properties now face north, as in Java.
+- Placing blocks follows Java more closely. Pillars such as basalt, bone
+  blocks and hay bales lie along the side you put them on from every
+  direction, trapdoors hang from the half of the block you click, and rails
+  start along the way you look. A trapdoor or fence gate placed next to power
+  closes again when the power goes.
+- `/data` and `/setblock` can read and set the mob in a spawner.
+- Dropped items, minecarts, boats, item frames, paintings and armour stands
+  keep their UUID when you close the world, and with it their scores.
 
 ## What's new in 1.12.0 (if you're coming from 1.11.0)
 
@@ -1431,7 +1499,7 @@ new giant trees.
 
 The [requirement inventory](https://github.com/BrendanH18/VoxelCraft/blob/main/docs/requirements.md)
 tracks differences from Minecraft Java Edition, including the Java 26.4
-changes. Here are some you may notice.
+and 26.4.1 changes. Here are some you may notice.
 
 - VoxelCraft uses its own world generation and original structure designs.
   The same seed produces different terrain in Minecraft. To see all the
@@ -1444,6 +1512,9 @@ changes. Here are some you may notice.
 - Enhanced's new effects were mostly checked on Linux. If something looks
   wrong or runs slowly on your Windows PC or Mac, turn that effect off or
   choose Classic, and please report it.
+- Mods made for Minecraft (Forge, Fabric, NeoForge, plugins) don't work.
+  A mod can't add a new shape or animation for a mob, a dimension or its
+  own terrain, and mods aren't downloaded or updated for you.
 - Streaming in new terrain quickly can still cause an occasional long
   frame. If a high render distance runs slowly, lower Render Distance or
   Cloud Distance, or set Clouds to Fast or Off.
@@ -1461,7 +1532,7 @@ changes. Here are some you may notice.
 Players on 0.10.0 or later get this version from the title screen. Install
 it by hand if you're on 0.9.0 or earlier; later versions then arrive in game.
 
-1.12.0 opens worlds and options saved from 0.8.0 onward. Worlds keep the
+1.13.0 opens worlds and options saved from 0.8.0 onward. Worlds keep the
 terrain generator they were created with. For worlds from before 1.0.0,
 the first save moves terrain into region files and keeps the original
 `chunks.bin` as `chunks.bin_old`.
@@ -1470,7 +1541,9 @@ the first save moves terrain into region files and keeps the original
 copy the whole world folder, including its dimension folders. To go back,
 restore that copy. Older versions can lose new player and world data,
 including guest profiles after the first 32 in versions before 1.11.0.
-Versions before 1.0.0 also can't read region files.
+Versions before 1.0.0 also can't read region files. Versions before 1.13.0
+lose the blocks and items of mods, and the list of mods a world was played
+with.
 
 ## Installing
 

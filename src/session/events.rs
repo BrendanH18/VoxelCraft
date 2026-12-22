@@ -299,14 +299,22 @@ impl PlayerSession {
     pub fn record(&mut self, event: impl Into<PlayerEvent>) {
         let event = event.into();
         self.stats.record(&event);
+        if let PlayerEvent::Crafted(item, count) = event {
+            self.tell_crafted(item, count);
+        }
         self.events.push(event);
     }
 
     /// `ItemEntity.playerTouch` for the items this player touches: what fits
     /// goes into the inventory. Returns whether anything did.
     pub fn pick_up_items(&mut self, entities: &mut Entities) -> bool {
+        let _by = entities.mods.acting_player(self.id);
+        let refused = entities.refuse_pickups(self.id, self.player.pos, &self.inventory);
         entities.report_pickups(self.id, self.player.pos, &self.inventory);
         let picked = entities.pick_up_items_by(self.id, self.player.pos, &mut self.inventory);
+        if refused {
+            entities.release_refused_items();
+        }
         for &stack in &picked {
             // The whole stack counts, even when only part of it fits.
             self.record(PlayerEvent::PickedUp(stack, u32::from(stack.count)));
@@ -316,9 +324,18 @@ impl PlayerSession {
 
     /// `Equippable.swapWithEquipmentSlot`: puts the held armour on.
     pub fn equip_held(&mut self, slot: usize, world: &World) -> bool {
-        let held = self.inventory.get(slot).map(|s| s.item);
+        let stack = self.inventory.get(slot);
+        let held = stack.map(|s| s.item);
+        // v1.13 Track 5: a mod is asked once it is sure to go on.
+        if self.mods.wants_before(crate::mods::Event::ItemUsed)
+            && crate::survival_items::equip_armor(&self.player, &mut self.inventory.clone(), slot, self.mode, world)
+            && self.refuses_item(stack, false, None)
+        {
+            return false;
+        }
         let did = crate::survival_items::equip_armor(&self.player, &mut self.inventory, slot, self.mode, world);
         if let Some(item) = held.filter(|_| did) {
+            self.tell_item_used(stack, false, None, true);
             self.record(PlayerEvent::Used(item));
         }
         did

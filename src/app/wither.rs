@@ -38,15 +38,23 @@ impl Game {
     /// v1.0 gap Track 8e: `owner` is the Wither behind it (the blast's
     /// source, or the skull's owner), which TNT it sets off takes as its own.
     pub(super) fn wither_explode(&mut self, center: DVec3, power: f32, dangerous: bool, owner: Option<u32>) {
+        let source = voxelcraft::rules::ExplosionSource::Mob;
+        let blast = self.gamerules.explosion(source);
+        let find = |world: &mut crate::world::World| {
+            if blast.destroys_blocks { world.wither_exploded_cells(center, power, dangerous) } else { Vec::new() }
+        };
+        // v1.13 Track 5: a mod can refuse the whole blast.
+        let by = owner.map(crate::entity::trident::Owner::Mob);
+        if self.mods_refuse_blast(center, power, source, wither::BLAST_CAUSE.by(by), find) {
+            return;
+        }
         self.world.emit_game_event(
             center,
             crate::world::vibration::GameEvent::Explode,
             crate::world::vibration::EventSource::NONE,
             None,
         );
-        let blast = self.gamerules.explosion(voxelcraft::rules::ExplosionSource::Mob);
-        let cells =
-            if blast.destroys_blocks { self.world.wither_exploded_cells(center, power, dangerous) } else { Vec::new() };
+        let cells = find(&mut self.world);
         let mut events = Vec::new();
         self.mobs.entities.wither_blast_mobs(&self.world, center, power, blast.destroys_blocks, &mut events);
         let cause = wither::BLAST_CAUSE;
@@ -74,7 +82,7 @@ impl Game {
             self.world.detonate(&cells, power, self.gamerules.bool("block_drops"), blast.drop_decay, false);
         }
         for (cell, short_fuse) in std::mem::take(&mut self.world.primed_tnt) {
-            self.mobs.entities.prime_tnt(cell, short_fuse, owner.map(crate::entity::trident::Owner::Mob));
+            self.mobs.entities.prime_tnt(cell, short_fuse, by);
         }
         self.audio.play(Sound::Explosion, Some(center), 1.0, (0.9, 1.05));
         for e in events {

@@ -144,7 +144,7 @@ impl PlayerSession {
             return Err("player terrain or view is unavailable");
         }
         let held = self.inventory.get(slot);
-        if held.is_some_and(|s| s.count == 0 || s.count > s.item.max_stack()) {
+        if held.is_some_and(|s| s.count == 0 || s.count > s.max()) {
             return Err("invalid held stack");
         }
         // Held input survives a missed ray or adapter error. Re-aiming is a
@@ -346,6 +346,14 @@ impl PlayerSession {
         rules: &GameRules,
     ) -> Outcome {
         let held = self.inventory.get(slot);
+        // v1.13 Track 5: a mod can refuse it before anything has changed. The
+        // block stays, as when the server disagrees with the digging.
+        if self.refuses_break(pos, block, held) {
+            self.mining.target = None;
+            self.mining.progress = 0.;
+            self.mining.delay = DESTROY_DELAY_TICKS;
+            return Outcome::Hit { player: self.id, cell: pos, block, progress: 0. };
+        }
         let survival = self.mode.is_survival();
         let drops = survival && rules.bool("block_drops");
         let harvest = mining::can_harvest(block, held.map(|s| s.item));
@@ -480,6 +488,7 @@ impl PlayerSession {
         } else {
             None
         };
+        self.tell_broken(pos, block, held);
         Outcome::Broken { player: self.id, cell: pos, block, tool_broken }
     }
 }

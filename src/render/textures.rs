@@ -126,6 +126,11 @@ pub fn mob_pattern_pixel(layer: u16, x: usize, y: usize) -> Rgba {
 }
 
 pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
+    // v1.13 Track 1: the mods' layers show Java's missing texture
+    // (`MissingTextureAtlasSprite`) until their own art is put there.
+    if (voxelcraft::mods::content::MISSING_LAYER..=voxelcraft::mods::content::LAST_LAYER).contains(&layer) {
+        return if (x < SIZE / 2) == (y < SIZE / 2) { [0, 0, 0, 255] } else { [0xF8, 0, 0xF8, 255] };
+    }
     // v1.8 Track 4: the grass-tinted items' layers: a grass layer's art in
     // the colour Java gives those items.
     if let Some(source) = voxelcraft::content::grass_items::source(layer) {
@@ -1146,6 +1151,18 @@ pub fn texel(layer: u16, x: usize, y: usize) -> Rgba {
         None => pixel(layer, x, y),
     }
 }
+
+/// A picture of one layer's size, drawn texel by texel.
+fn drawn(at: impl Fn(usize, usize) -> Rgba) -> voxelcraft::resource_pack::textures::Image {
+    let px = (0..SIZE * SIZE).map(|i| at(i % SIZE, i / SIZE)).collect();
+    voxelcraft::resource_pack::textures::Image { w: SIZE, h: SIZE, px }
+}
+
+/// v1.13 Track 8: the game's own art, for the mods that ask for it.
+pub const OWN: voxelcraft::resource_pack::mods::Own<'static> = voxelcraft::resource_pack::mods::Own {
+    layer: &|layer| drawn(|x, y| texel(layer, x, y)),
+    egg: &|[base, spots]| drawn(|x, y| super::item_sprites::pixel(crate::item::Sprite::SpawnEgg(base, spots), x, y)),
+};
 
 /// RGBA8 data for every mip level of the block texture array; each level
 /// contains all layers back to back, ready for `write_texture`.

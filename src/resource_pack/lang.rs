@@ -341,10 +341,26 @@ pub fn item_key(item: crate::item::Item) -> Option<&'static str> {
     KEYS.get(&item).map(String::as_str)
 }
 
+/// v1.13 Track 8: what the language files call a mod's block or item
+/// (`block.gems.ruby_ore`, `item.gems.ruby`), where they have a name for it.
+pub fn mod_title(item: crate::item::Item) -> Option<String> {
+    use crate::mods::content::{block_item_type, item_type};
+    let named = |kind: &str, id: &str| get(&format!("{kind}.{}", id.replace([':', '/'], ".")));
+    match block_item_type(item) {
+        Some(block) => named("block", block.id),
+        None => named("item", item_type(item)?.id),
+    }
+}
+
 /// A stack's name as the tooltip and hotbar show it: a pack's text for
 /// the item's own name, else `capitalized` (the game's English, or the
 /// stack's custom name).
 pub fn stack_title(stack: &crate::inventory::Stack, capitalized: String) -> String {
+    // v1.13 Track 8: a mod's item, unless the stack has a name of its own.
+    if let Some(title) = crate::mods::content::title(stack.item) {
+        let own = stack.display_name() == title;
+        return own.then(|| mod_title(stack.item)).flatten().unwrap_or(capitalized);
+    }
     if !any() || stack.display_name() != stack.item.name() {
         return capitalized;
     }

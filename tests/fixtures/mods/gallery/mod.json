@@ -1,0 +1,8 @@
+{
+  "id": "gallery",
+  "name": "The Gallery",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "One of everything a mod can add without code.",
+  "license": "MIT OR Apache-2.0"
+}

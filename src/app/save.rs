@@ -50,8 +50,10 @@ impl Game {
             self.last_save = Instant::now();
             return;
         }
+        self.before_mod_save();
         self.settle_crystal_hits();
         let mut props = std::collections::BTreeMap::new();
+        let mods = self.save_mods(&mut props);
         props.insert("loot_sequences".into(), self.world.loot_sequences.serialize());
         props.insert("maps".into(), self.world.maps.serialize());
         // v1.5 Track 3: written only once there is something to keep.
@@ -68,6 +70,10 @@ impl Game {
         }
         if !self.boss_bars.is_empty() {
             props.insert("custom_boss_events".into(), self.boss_bars.serialize());
+        }
+        // v1.13 Track 4: what mods' kept menus hold.
+        if let Some(kept) = self.mod_menus.serialize() {
+            props.insert(MOD_MENUS_KEY.into(), kept);
         }
         // v1.6 Track 1: Java's `DataPacks` (`Enabled`, `Disabled`).
         props.insert("datapacks".into(), self.data_packs.config().serialize());
@@ -194,7 +200,7 @@ impl Game {
         // reported though the level swapped in saves.
         let background_saved = self.save_background_levels(seed);
         if self.world.writes_records() {
-            self.save_regions(seed, props, wait, background_saved);
+            self.save_regions(seed, props, mods, wait, background_saved);
             self.last_save = Instant::now();
             return;
         }
@@ -213,6 +219,9 @@ impl Game {
         }
         let chunks = self.world.modified_chunks();
         // The overworld saves with the player; the Nether in its own folder.
+        // A mod's file that can't be written is an error of this save, but
+        // the world is saved all the same.
+        let mods = mods.write();
         let result = match self.dimension {
             Dimension::Overworld => {
                 props.extend(self.dimension_props());
@@ -228,7 +237,7 @@ impl Game {
                 })
             }
         };
-        match result {
+        match result.and(mods) {
             Ok(()) => {
                 if background_saved {
                     self.save_error = None;
@@ -249,6 +258,9 @@ impl Game {
         self.last_save = Instant::now();
     }
 }
+
+/// v1.13 Track 4: the level file's key for what mods' kept menus hold.
+pub(super) const MOD_MENUS_KEY: &str = "mod_menus";
 
 /// v1.11 Track 0: the level file's keys that belong to the host player,
 /// which a dedicated server doesn't write.
@@ -303,6 +315,7 @@ impl Game {
         &mut self,
         seed: u64,
         mut props: std::collections::BTreeMap<String, String>,
+        mods: voxelcraft::mods::Save,
         wait: bool,
         background_saved: bool,
     ) {
@@ -325,11 +338,15 @@ impl Game {
         };
         let Some(store) = self.world.regions() else { return };
         store.after_writes(move || {
+            // A mod's file that can't be written is an error of this save,
+            // but the world is saved all the same.
+            let mods = mods.write();
             dimension.save_level(&own)?;
             if let Some(level) = player_level {
                 root.save_level(&level)?;
             }
-            dimension.retire_chunks_file()
+            dimension.retire_chunks_file()?;
+            mods
         });
         let result = if wait { self.world.flush_regions() } else { Ok(()) };
         match result {

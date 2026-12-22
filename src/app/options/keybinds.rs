@@ -3,13 +3,18 @@
 //! Reset button. Clicking a binding and then pressing a key or mouse button
 //! rebinds it; Escape unbinds it, as in Java. Bindings shared with another
 //! action show in yellow brackets with a stripe beside them, and their
-//! tooltip names the other actions.
+//! tooltip names the other actions. v1.13 Track 10: the keys of mods follow,
+//! under each mod's name.
+
+use std::cell::OnceCell;
+use std::sync::Arc;
 
 use winit::keyboard::KeyCode;
 
 use super::{OptionsHost, change, close};
 use crate::app::gui::{self, BUTTON_H, FOOTER, HEADER, Look, Raw, Rect, Screen, Size, Step, Widget};
-use crate::app::keys::{Action, Category, Input};
+use crate::app::keys::{Action, Bindings, Category, Input};
+use crate::app::mods::keys::ModKey;
 use crate::render::ui::{Color, Ui, WHITE};
 
 /// Java's `KeyBindsList` row: 340 wide, 20 high.
@@ -27,20 +32,35 @@ pub(in crate::app) enum Id {
     Name(Action),
     Change(Action),
     Reset(Action),
+    /// v1.13 Track 10: a mod's name, over the first of its keys, and the
+    /// widgets of a mod's key, by their numbers in [`KeyBinds::mods`].
+    Mod(usize),
+    ModName(usize),
+    ModChange(usize),
+    ModReset(usize),
     ResetAll,
     Done,
+}
+
+/// What a row binds.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Row {
+    Action(Action),
+    Mod(usize),
 }
 
 pub(in crate::app) struct KeyBinds {
     /// Java's order: by category, then name.
     order: Vec<Action>,
+    /// v1.13 Track 10: the mods' keys, asked for once.
+    mods: OnceCell<Arc<[ModKey]>>,
     /// The binding waiting for a key (`KeyBindsScreen.selectedKey`).
-    selected: Option<Action>,
+    selected: Option<Row>,
 }
 
 impl Default for KeyBinds {
     fn default() -> Self {
-        Self { order: Action::sorted(), selected: None }
+        Self { order: Action::sorted(), mods: OnceCell::new(), selected: None }
     }
 }
 
@@ -51,10 +71,56 @@ fn row_span(sw: f32) -> (f32, f32) {
 }
 
 impl KeyBinds {
-    /// "This key is also used for:" and the other actions, if any.
-    fn conflict_tooltip<H: OptionsHost>(host: &H, action: Action) -> Option<String> {
-        let names: Vec<&str> = host.settings().keys.conflicts(action).map(|a| a.label()).collect();
-        (!names.is_empty()).then(|| format!("This key is also used for:\n{}", names.join(", ")))
+    fn mods<H: OptionsHost>(&self, host: &H) -> &[ModKey] {
+        self.mods.get_or_init(|| host.mod_keys())
+    }
+
+    fn mod_key(&self, i: usize) -> Option<&ModKey> {
+        self.mods.get()?.get(i)
+    }
+
+    /// What else the row's key does.
+    fn conflicts(&self, keys: &Bindings, row: Row) -> Vec<&str> {
+        let mods = self.mods.get().map_or(&[][..], |m| m);
+        match row {
+            Row::Action(a) => {
+                let own = keys.conflicts(a).map(|a| a.label());
+                own.chain(keys.mods_on(keys.get(a), mods).map(|k| k.label.as_str())).collect()
+            }
+            Row::Mod(i) => {
+                let Some(key) = mods.get(i) else { return Vec::new() };
+                let input = keys.get_mod(key);
+                let others = keys.mods_on(input, mods).filter(|k| k.name != key.name);
+                keys.actions(input).map(|a| a.label()).chain(others.map(|k| k.label.as_str())).collect()
+            }
+        }
+    }
+
+    /// One binding's name, key and Reset button at `y`.
+    fn row(
+        &self,
+        keys: &Bindings,
+        row: Row,
+        [name, change, reset]: [Id; 3],
+        (left, w, y): (f32, f32, f32),
+    ) -> [Widget<Id>; 3] {
+        let reset_x = left + w - RESET_W;
+        let change_x = reset_x - 5.0 - CHANGE_W;
+        let mut button = Widget::custom(change, [change_x, y, CHANGE_W, BUTTON_H]).scrolling();
+        // "This key is also used for:" and the others, if any.
+        let others = self.conflicts(keys, row);
+        if !others.is_empty() {
+            button = button.tooltip(format!("This key is also used for:\n{}", others.join(", ")));
+        }
+        let default = match row {
+            Row::Action(a) => keys.is_default(a),
+            Row::Mod(i) => self.mod_key(i).is_none_or(|k| keys.get_mod(k) == k.default),
+        };
+        [
+            Widget::custom(name, [left, y, change_x - 8.0 - left, ROW_H]).enabled(false).scrolling(),
+            button,
+            Widget::button(reset, [reset_x, y, RESET_W, BUTTON_H], "Reset").enabled(!default).scrolling(),
+        ]
     }
 }
 
@@ -76,8 +142,8 @@ impl<H: OptionsHost> Screen<H> for KeyBinds {
 
     fn widgets(&self, host: &H, (sw, sh): Size) -> Vec<Widget<Id>> {
         let keys = &host.settings().keys;
+        let mods = self.mods(host);
         let (left, w) = row_span(sw);
-        let right = left + w;
         let mut y = HEADER + 4.0;
         let mut out = Vec::new();
         let mut category = None;
@@ -90,54 +156,69 @@ impl<H: OptionsHost> Screen<H> for KeyBinds {
                 );
                 y += ROW_H;
             }
-            let reset_x = right - RESET_W;
-            let change_x = reset_x - 5.0 - CHANGE_W;
-            out.push(
-                Widget::custom(Id::Name(action), [left, y, change_x - 8.0 - left, ROW_H]).enabled(false).scrolling(),
-            );
-            let mut change = Widget::custom(Id::Change(action), [change_x, y, CHANGE_W, BUTTON_H]).scrolling();
-            if let Some(tip) = Self::conflict_tooltip(host, action) {
-                change = change.tooltip(tip);
+            let ids = [Id::Name(action), Id::Change(action), Id::Reset(action)];
+            out.extend(self.row(keys, Row::Action(action), ids, (left, w, y)));
+            y += ROW_H;
+        }
+        let mut of = None;
+        for (i, key) in mods.iter().enumerate() {
+            if of != Some(&key.mod_id) {
+                of = Some(&key.mod_id);
+                out.push(Widget::heading(Id::Mod(i), [left, y, w, ROW_H], key.mod_name.as_str()).scrolling());
+                y += ROW_H;
             }
-            out.push(change);
-            out.push(
-                Widget::button(Id::Reset(action), [reset_x, y, RESET_W, BUTTON_H], "Reset")
-                    .enabled(!keys.is_default(action))
-                    .scrolling(),
-            );
+            out.extend(self.row(keys, Row::Mod(i), [Id::ModName(i), Id::ModChange(i), Id::ModReset(i)], (left, w, y)));
             y += ROW_H;
         }
         let fy = (sh - FOOTER + (FOOTER - BUTTON_H) / 2.0).floor();
         let fx = ((sw - 2.0 * FOOTER_W - 8.0) / 2.0).floor();
-        out.push(Widget::button(Id::ResetAll, [fx, fy, FOOTER_W, BUTTON_H], "Reset Keys").enabled(!keys.all_default()));
+        out.push(
+            Widget::button(Id::ResetAll, [fx, fy, FOOTER_W, BUTTON_H], "Reset Keys").enabled(!keys.all_reset(mods)),
+        );
         out.push(Widget::button(Id::Done, [fx + FOOTER_W + 8.0, fy, FOOTER_W, BUTTON_H], "Done"));
         out
     }
 
     fn activate(&mut self, host: &mut H, id: Id) -> Step<H> {
         match id {
-            Id::Change(action) => self.selected = Some(action),
+            Id::Change(action) => self.selected = Some(Row::Action(action)),
             Id::Reset(action) => change(host, |s| s.keys.reset(action)),
-            Id::ResetAll => change(host, |s| s.keys = Default::default()),
+            Id::ModChange(i) => self.selected = Some(Row::Mod(i)),
+            Id::ModReset(i) => {
+                if let Some(key) = self.mod_key(i) {
+                    change(host, |s| s.keys.reset_mod(key));
+                }
+            }
+            Id::ResetAll => {
+                let mods = self.mods(host);
+                change(host, |s| s.keys.reset_all(mods));
+            }
             Id::Done => {
                 self.selected = None;
                 return close(host);
             }
-            Id::Category(_) | Id::Name(_) => {}
+            Id::Category(_) | Id::Name(_) | Id::Mod(_) | Id::ModName(_) => {}
         }
         Step::Stay
     }
 
     /// While a binding waits, the next key or mouse button goes to it.
     fn raw(&mut self, host: &mut H, input: Raw) -> Option<Step<H>> {
-        let action = self.selected?;
+        let row = self.selected?;
         let input = match input {
             Raw::Key(KeyCode::Escape) => Input::Unbound,
             Raw::Key(code) => Input::Key(code),
             Raw::Mouse(button) => Input::Mouse(button),
         };
         if input.bindable() {
-            change(host, |s| s.keys.set(action, input));
+            match row {
+                Row::Action(action) => change(host, |s| s.keys.set(action, input)),
+                Row::Mod(i) => {
+                    if let Some(key) = self.mod_key(i) {
+                        change(host, |s| s.keys.set_mod(key, input));
+                    }
+                }
+            }
             self.selected = None;
         }
         Some(Step::Stay)
@@ -158,12 +239,28 @@ impl<H: OptionsHost> Screen<H> for KeyBinds {
                 let [x, y, _, h] = rect;
                 ui.text(x, y + ((h - 8.0) / 2.0).floor(), action.label(), WHITE);
             }
-            Id::Change(action) => {
+            // A mod may have given a longer name than there is room for.
+            Id::ModName(i) => {
+                if let Some(key) = self.mod_key(i) {
+                    let [x, y, w, h] = rect;
+                    let ty = y + ((h - 8.0) / 2.0).floor();
+                    ui.text_clipped(x, ty, &key.label, WHITE, (x, x + w));
+                }
+            }
+            Id::Change(_) | Id::ModChange(_) => {
                 gui::draw_button(ui, rect, "", look);
-                let key = keys.get(action).display();
-                let conflict = keys.conflicts(action).next().is_some();
+                let (row, input) = match id {
+                    Id::Change(action) => (Row::Action(action), keys.get(action)),
+                    Id::ModChange(i) => {
+                        let Some(key) = self.mod_key(i) else { return };
+                        (Row::Mod(i), keys.get_mod(key))
+                    }
+                    _ => return,
+                };
+                let key = input.display();
+                let conflict = !self.conflicts(keys, row).is_empty();
                 let main = gui::text_color(look);
-                let parts: Vec<(&str, Color)> = if self.selected == Some(action) {
+                let parts: Vec<(&str, Color)> = if self.selected == Some(row) {
                     vec![("> ", YELLOW), (&key, WHITE), (" <", YELLOW)]
                 } else if conflict {
                     vec![("[ ", YELLOW), (&key, WHITE), (" ]", YELLOW)]
@@ -186,7 +283,7 @@ impl<H: OptionsHost> Screen<H> for KeyBinds {
                 let ty = y + ((h - 8.0) / 2.0).floor();
                 for (i, (text, colour)) in parts.iter().enumerate() {
                     ui.text(pen, ty, text, *colour);
-                    if i == 1 && self.selected == Some(action) {
+                    if i == 1 && self.selected == Some(row) {
                         // Underlined while it waits for a key.
                         ui.rect(pen, ty + 9.0, Ui::text_width(text) - 1.0, 1.0, WHITE);
                     }

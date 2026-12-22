@@ -57,7 +57,7 @@ use crate::world::biome_tint::TintKind;
 use crate::world::block::{Block, RenderKind, STATE_CAPACITY};
 
 mod items;
-mod state;
+pub(crate) mod state;
 
 pub use items::*;
 pub use state::{Derived, Props, TintSource, redstone_colour, stored, tint_sources};
@@ -78,6 +78,17 @@ pub const TEX2_END: u16 = 5329;
 /// Faces the terrain shader's table can name past the game's own (a quad's
 /// face index has 18 bits).
 pub const MAX_FACES: usize = (1 << 18) - 8192;
+
+// v1.13 Track 8: Java has no limits of its own here. These are far past what
+// a real pack holds and keep a mod's few kilobytes from asking for hours.
+
+/// The elements of one model.
+const MAX_ELEMENTS: usize = 8192;
+/// The models one block state can choose from, its multipart parts' together.
+const MAX_CHOICES: usize = 2048;
+/// The texture slots all models inherit together, each counted once for
+/// every model it reaches.
+const MAX_SLOTS: usize = 1 << 22;
 
 // --------------------------------------------------------------------------
 // Java's own files
@@ -117,6 +128,11 @@ pub trait Files {
     /// baked too, for stacks whose `item_model` component names them.
     fn item_ids(&self) -> Vec<String> {
         Vec::new()
+    }
+    /// v1.13 Track 8: whether mods are among the packs, whose textures then
+    /// use the layers no mod's block or item has.
+    fn has_mods(&self) -> bool {
+        false
     }
 }
 
@@ -161,6 +177,10 @@ impl Files for Stack {
             self.list("items", ".json").into_iter().map(|(ns, path)| format!("{ns}:{path}")).collect();
         ids.sort();
         ids
+    }
+
+    fn has_mods(&self) -> bool {
+        Stack::has_mods(self)
     }
 }
 
@@ -467,6 +487,9 @@ impl Model {
             }
         }
         let elements = match v.get("elements") {
+            Some(Value::Array(a)) if a.len() > MAX_ELEMENTS => {
+                return Err(format!("{} elements are more than {MAX_ELEMENTS}", a.len()));
+            }
             Some(Value::Array(a)) => Some(Arc::new(a.iter().map(parse_element).collect::<Result<Vec<_>, _>>()?)),
             Some(_) => return Err("elements must be a list".into()),
             None => None,
@@ -533,18 +556,38 @@ impl Resolved {
     }
 }
 
+/// Gives each slot of `refs` the sprite its references lead to. One that
+/// leads nowhere or round in a circle stays without. Each reference is
+/// followed once.
+fn follow_references(refs: &HashMap<String, String>, values: &mut HashMap<String, (String, bool)>) {
+    let mut done: std::collections::HashSet<&str> = Default::default();
+    for slot in refs.keys() {
+        let mut path: Vec<&str> = Vec::new();
+        let mut at = slot.as_str();
+        while let Some(next) = refs.get(at).filter(|_| !values.contains_key(at) && done.insert(at)) {
+            path.push(at);
+            at = next;
+        }
+        if let Some(found) = values.get(at).cloned() {
+            values.extend(path.into_iter().map(|slot| (slot.to_string(), found.clone())));
+        }
+    }
+}
+
 /// Reads and resolves models, each file once.
 pub struct Resolver<'a, F: Files + ?Sized> {
     files: &'a F,
     models: HashMap<String, Option<Arc<Model>>>,
     resolved: HashMap<String, Option<Arc<Resolved>>>,
+    /// How many of [`MAX_SLOTS`] are left.
+    slots: usize,
     /// Problems met, for the log.
     pub warnings: Vec<String>,
 }
 
 impl<'a, F: Files + ?Sized> Resolver<'a, F> {
     pub fn new(files: &'a F) -> Self {
-        Resolver { files, models: HashMap::new(), resolved: HashMap::new(), warnings: Vec::new() }
+        Resolver { files, models: HashMap::new(), resolved: HashMap::new(), slots: MAX_SLOTS, warnings: Vec::new() }
     }
 
     fn model(&mut self, id: &str) -> Option<Arc<Model>> {
@@ -597,6 +640,12 @@ impl<'a, F: Files + ?Sized> Resolver<'a, F> {
                 None => break,
             }
         }
+        let slots = chain.iter().map(|m| m.textures.len() + m.display.len()).sum::<usize>();
+        let Some(left) = self.slots.checked_sub(slots) else {
+            self.warnings.push(format!("model {id}: left out, since the models before it have too many textures"));
+            return None;
+        };
+        self.slots = left;
         // `TextureSlots.Resolver`: the root's slots first, each model's
         // over its parents'; then references resolved until none change.
         let mut values: HashMap<String, (String, bool)> = HashMap::new();
@@ -615,20 +664,7 @@ impl<'a, F: Files + ?Sized> Resolver<'a, F> {
                 }
             }
         }
-        loop {
-            let mut changed = false;
-            refs.retain(|slot, target| match values.get(target).cloned() {
-                Some(v) => {
-                    values.insert(slot.clone(), v);
-                    changed = true;
-                    false
-                }
-                None => true,
-            });
-            if !changed {
-                break;
-            }
-        }
+        follow_references(&refs, &mut values);
         let mut display = HashMap::new();
         for m in chain.iter().rev() {
             for (k, t) in &m.display {
@@ -852,7 +888,7 @@ fn choices(v: &Value) -> Vec<Choice> {
         })
     };
     match v {
-        Value::Array(a) => a.iter().filter_map(one).collect(),
+        Value::Array(a) => a.iter().filter_map(one).take(MAX_CHOICES).collect(),
         o => one(o).into_iter().collect(),
     }
 }
@@ -903,11 +939,16 @@ pub fn select(def: &Value, props: &Properties) -> Option<Selected> {
         return (!c.is_empty()).then_some(Selected::Variants(c));
     }
     let parts = def.get("multipart")?.as_array()?;
+    let mut count = 0;
     let picked: Vec<Vec<Choice>> = parts
         .iter()
         .filter(|p| p.get("when").is_none_or(|w| when_matches(w, props)))
         .map(|p| choices(&p["apply"]))
         .filter(|c| !c.is_empty())
+        .take_while(|c| {
+            count += c.len();
+            count <= MAX_CHOICES
+        })
         .collect();
     Some(Selected::Multipart(picked))
 }
@@ -924,11 +965,17 @@ pub const PASS_TRANSLUCENT: u8 = Coverage::Blend as u8;
 /// game's art, or a pack's texture already written into it by
 /// [`super::textures`]), or a reserved layer holding a pack's texture.
 #[derive(Default)]
-struct Layers {
+pub(super) struct Layers {
     #[cfg(feature = "client")]
     by_key: HashMap<(String, Option<TintKind>), u16>,
     #[cfg(feature = "client")]
     next: u16,
+    /// v1.13 Track 8: the layers of the mods' blocks and items by texture
+    /// id, which `resource_pack::mods` fills, and those none of them has.
+    #[cfg(feature = "client")]
+    of_mods: HashMap<&'static str, u16>,
+    #[cfg(feature = "client")]
+    spare: std::ops::Range<u16>,
     /// The pack textures for the reserved layers.
     #[cfg(feature = "client")]
     images: Vec<super::textures::Override>,
@@ -967,16 +1014,29 @@ impl LayerTint {
 }
 
 impl Layers {
-    fn new() -> Layers {
+    #[cfg_attr(not(feature = "client"), allow(unused_variables))]
+    fn new(mods: bool) -> Layers {
         Layers {
             #[cfg(feature = "client")]
             next: TEX,
+            #[cfg(feature = "client")]
+            of_mods: crate::mods::content::textures().filter(|_| mods).map(|(layer, id)| (id, layer)).collect(),
+            #[cfg(feature = "client")]
+            spare: if mods { crate::mods::content::spare_layers() } else { 0..0 },
             ..Default::default()
         }
     }
 
+    /// The next free layer for `sprite`. What isn't Minecraft's goes among
+    /// the mods' layers while they are packs, so a mod with many models
+    /// leaves the player's packs their own.
     #[cfg(feature = "client")]
-    fn reserve(next: &mut u16) -> Option<u16> {
+    fn reserve(next: &mut u16, spare: &mut std::ops::Range<u16>, sprite: &str) -> Option<u16> {
+        if !sprite.starts_with("minecraft:")
+            && let Some(layer) = spare.next()
+        {
+            return Some(layer);
+        }
         if *next == MISSING {
             *next = TEX2;
         }
@@ -1000,7 +1060,7 @@ impl Layers {
             let Some((name, tint)) = self.cutouts.get(&face.layer) else { continue };
             let variant = variants.entry(face.layer).or_insert_with(|| {
                 let sprite = self.decoded[name].as_ref()?;
-                let layer = Self::reserve(&mut self.next)?;
+                let layer = Self::reserve(&mut self.next, &mut self.spare, name)?;
                 self.images.push(sprite.cutout_layer(layer, *tint));
                 Some(layer)
             });
@@ -1013,7 +1073,7 @@ impl Layers {
     }
 
     /// The game layer that draws Java's texture `name` (`block/stone`).
-    fn game_layer(name: &str, blocks: bool) -> Option<u16> {
+    pub(super) fn game_layer(name: &str, blocks: bool) -> Option<u16> {
         let targets = super::textures::map().textures.get(name)?;
         // A sprite several items draw (`item/apple`) is the named item's
         // own icon first.
@@ -1056,6 +1116,8 @@ impl Layers {
         let game = if ns == "minecraft" { Self::game_layer(path, face.is_some()) } else { None };
         #[cfg(feature = "client")]
         {
+            // The mods' own layers hold their art as it is.
+            let game = game.or_else(|| self.of_mods.get(sprite).copied().filter(|_| tint == LayerTint::None));
             let decoded = self.decoded.entry(sprite.to_string()).or_insert_with(|| {
                 let file = format!("textures/{path}.png");
                 let bytes = files.pack_bytes(ns, &file)?;
@@ -1085,7 +1147,7 @@ impl Layers {
                 let key = (sprite.to_string(), tint.kind());
                 if let Some(&layer) = self.by_key.get(&key) {
                     layer
-                } else if let Some(layer) = Self::reserve(&mut self.next) {
+                } else if let Some(layer) = Self::reserve(&mut self.next, &mut self.spare, sprite) {
                     self.by_key.insert(key, layer);
                     self.images.push(decoded.clone().at(layer, String::new(), tint.kind()));
                     layer
@@ -1102,7 +1164,9 @@ impl Layers {
             if mixed {
                 self.cutouts.entry(layer).or_insert_with(|| {
                     let kind = match named {
-                        Some(_) => super::textures::map().textures[path].tint,
+                        Some(_) => {
+                            super::textures::map().textures.get(path).filter(|_| ns == "minecraft").and_then(|t| t.tint)
+                        }
                         None => tint.kind(),
                     };
                     (sprite.to_string(), kind)
@@ -1406,6 +1470,11 @@ impl BlockBaker {
         if let Some(r) = self.by_model.get(&key) {
             return *r;
         }
+        // Nothing more fits, so nothing more is worked out.
+        if self.blocks.faces.len() >= MAX_FACES {
+            self.overflow += 1;
+            return None;
+        }
         let r = resolver.resolve(&choice.model).map(|model| {
             let start = self.blocks.faces.len() as u32;
             let no_ao = !model.ambient_occlusion;
@@ -1488,7 +1557,7 @@ impl Baked {
 /// Bakes what `files` (the selected packs over Java's own) change. Without
 /// any pack, nothing.
 pub fn load(stack: &Stack) -> Baked {
-    if !stack.has_packs() {
+    if !stack.has_models() {
         return Baked::default();
     }
     bake_all(stack)
@@ -1497,8 +1566,11 @@ pub fn load(stack: &Stack) -> Baked {
 /// [`load`] over any [`Files`].
 pub fn bake_all<F: Files + ?Sized>(files: &F) -> Baked {
     let mut resolver = Resolver::new(files);
-    let mut layers = Layers::new();
+    let mut layers = Layers::new(files.has_mods());
     let mut blocks = BlockBaker::default();
+    // v1.13 Track 8: what a mod's block shows by default, for its item.
+    let mut shown: HashMap<&'static str, String> = HashMap::new();
+    crate::mods::content::seal();
     blocks.blocks.state = vec![0; STATE_CAPACITY];
     let mut defs: HashMap<&'static str, Option<(Arc<Value>, bool)>> = HashMap::new();
     let mut taken: std::collections::BTreeSet<&'static str> = Default::default();
@@ -1517,7 +1589,8 @@ pub fn bake_all<F: Files + ?Sized>(files: &F) -> Baked {
         let Some((def, def_from_pack)) = defs
             .entry(id)
             .or_insert_with(|| {
-                files.json("minecraft", &format!("blockstates/{id}.json")).map(|(v, p)| (Arc::new(v), p))
+                let (ns, path) = split_id(id);
+                files.json(ns, &format!("blockstates/{path}.json")).map(|(v, p)| (Arc::new(v), p))
             })
             .clone()
         else {
@@ -1532,13 +1605,19 @@ pub fn bake_all<F: Files + ?Sized>(files: &F) -> Baked {
             if !from_pack {
                 continue;
             }
+            if let Some(ty) = crate::mods::content::block_type(b)
+                && ty.default_state() == b
+                && let Some(first) = selected.choices().next()
+            {
+                shown.insert(id, first.model.clone());
+            }
             let index = blocks.state_model(&mut resolver, &mut layers, files, b, &sources, selected);
             blocks.blocks.state[usize::from(state)] = index;
             taken.insert(id);
             continue;
         };
-        // A fence, wall, pane, wire, string, gate or chorus plant: one
-        // model per combination of the properties the mesher works out.
+        // A fence, wall, pane, wire, string, gate, chorus plant or door's
+        // upper half: one model per combination of the properties the mesher works out.
         let from_pack = def_from_pack
             || *names_pack_model.entry(id).or_insert_with(|| {
                 let mut models = Vec::new();
@@ -1568,7 +1647,7 @@ pub fn bake_all<F: Files + ?Sized>(files: &F) -> Baked {
     }
 
     let mut item_warnings = Vec::new();
-    let items = items::bake_items(files, &mut resolver, &mut layers, &mut item_warnings);
+    let items = items::bake_items(files, &mut resolver, &mut layers, &shown, &mut item_warnings);
     #[cfg(feature = "client")]
     layers.separate_cutouts(&mut blocks.blocks.faces);
 

@@ -312,6 +312,7 @@ impl Mob {
             floating: self.in_water && self.kind.floats(),
             riding: self.riding.is_some(),
             speed,
+            pace: self.changed_speed(),
         }
     }
 

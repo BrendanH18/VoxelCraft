@@ -1,0 +1,9 @@
+{
+  "id": "moonstone",
+  "name": "Moonstone",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "A pale stone, and a lamp made of it.",
+  "authors": ["The VoxelCraft contributors"],
+  "license": "MIT OR Apache-2.0"
+}

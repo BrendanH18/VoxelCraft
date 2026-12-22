@@ -777,7 +777,7 @@ impl Mob {
                 let travel = wanted - self.pos;
                 if self.ghast_can_reach(world, travel) {
                     // `FLYING_SPEED` 0.06 times 5/3.
-                    *dm += travel.normalize_or_zero() * (0.06 * 5.0 / 3.0);
+                    *dm += travel.normalize_or_zero() * (0.06 * 5.0 / 3.0 * self.flying_ratio());
                 } else {
                     self.move_ctl.wanted = None;
                 }
@@ -814,7 +814,7 @@ impl Mob {
             Some(dir) => {
                 let r = rotlerp(self.yrot(), yaw_to(dir), 90.0);
                 self.set_yrot(r);
-                self.move_ctl.cur = path::java_speed(speed) * self.effects.speed_factor();
+                self.move_ctl.cur = path::java_speed(speed) * self.effects.speed_factor() * self.speed_ratio();
             }
             None => self.move_ctl.cur = 0.0,
         }
@@ -836,7 +836,7 @@ impl Mob {
     /// `speedModifier * getAttributeValue(MOVEMENT_SPEED)`: the wanted speed
     /// with Speed and Slowness applied to the attribute.
     pub(crate) fn target_speed(&self) -> f64 {
-        self.move_ctl.speed * self.effects.speed_factor()
+        self.move_ctl.speed * self.effects.speed_factor() * self.speed_ratio()
     }
 
     /// Point the move control at `wanted` at the ground speed `speed`

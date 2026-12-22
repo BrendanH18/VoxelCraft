@@ -122,12 +122,15 @@ impl Game {
         let roots = self.available_commands(level, caller);
         let root_options = |typed: &str| {
             let lower = typed.to_ascii_lowercase();
-            let words = roots.iter().filter(|w| w.starts_with(&lower)).map(|w| w.to_string()).collect();
-            (input.len() - typed.len(), words)
+            // v1.13 Track 7: the mods' among them.
+            let words = self.command_words(level, caller, typed);
+            (input.len() - typed.len(), words.into_iter().filter(|w| w.starts_with(&lower)).collect())
         };
         let (start, mut words) = match line.split_once(' ') {
             None => root_options(line),
-            Some((root, _)) if !roots.contains(&root) => return None,
+            Some((root, _)) if !roots.contains(&root) && voxelcraft::commands::modded::find(root).is_none() => {
+                return None;
+            }
             Some(("help", rest)) => {
                 let typed = rest.trim_start();
                 root_options(typed.strip_prefix('/').unwrap_or(typed))

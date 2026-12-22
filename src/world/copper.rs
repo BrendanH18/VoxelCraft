@@ -1,5 +1,5 @@
 //! v0.12/v0.15 copper (BLD-01c): unwaxed and waxed stages of Java 26.3's
-//! copper families, ids 22528–24575 and waxed mirror 29696–30719
+//! copper families, ids 22528–23372 and waxed mirror 29696–30719
 //! (docs/architecture.md, "v0.12 track
 //! reservations"). Java classes: `WeatheringCopper`, `ChangeOverTimeBlock`,
 //! the `WeatheringCopper*Block`s, `CopperBulbBlock`, `LightningRodBlock`,
@@ -44,8 +44,10 @@ use crate::session::placement::PlaceContext;
 
 /// First id of the copper reservation.
 pub const FIRST: u16 = 22528;
-/// Last id of the reservation (docs/architecture.md).
-pub const RESERVED_LAST: u16 = 24575;
+/// Last id of the reservation (docs/architecture.md). v1.13 Track 1: it ran
+/// to 24575 until the unused end became the mods' states.
+pub const RESERVED_LAST: u16 = 23372;
+const _: () = assert!(RESERVED_LAST + 1 == crate::mods::content::FIRST_STATE);
 /// v0.15 waxed mirror; the torch has no waxed form. Unused rod locals
 /// remain reserved in both layouts. The original block 231 maps to FIRST.
 pub const WAXED_FIRST: u16 = 29696;
@@ -173,7 +175,7 @@ impl Family {
 
 /// One past the last id this module lays out.
 pub const END: u16 = Family::Torch.origin() + Family::Torch.stride();
-const _: () = assert!(END - 1 <= RESERVED_LAST, "copper overflows 22528–24575");
+const _: () = assert!(END - 1 <= RESERVED_LAST, "copper overflows 22528–23372");
 const COUNT: usize = (END - FIRST) as usize;
 
 /// Stairs and slabs are `slab_stair_states` families from this index, one per stage.

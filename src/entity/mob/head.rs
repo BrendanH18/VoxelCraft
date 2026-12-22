@@ -832,7 +832,10 @@ impl Mob {
             return;
         }
         self.look_ready();
-        if brain(self.kind) {
+        // v1.13 Track 3: an intent says where it looks.
+        if self.steered() {
+            self.head.running = None;
+        } else if brain(self.kind) {
             self.brain_looks(world, ctx, rng);
         } else if crate::entity::mounts::camel_like(self.kind) {
             self.camel_random_look(rng);

@@ -17,7 +17,9 @@ pub mod hands;
 pub mod interact;
 mod jukebox;
 mod lodestone;
+pub mod menus;
 pub mod mining;
+pub mod mod_events;
 pub mod placement;
 pub mod raid;
 pub mod ranged;
@@ -47,6 +49,10 @@ pub struct PlayerSession {
     pub inventory: Inventory,
     pub vitals: Vitals,
     pub mode: GameMode,
+    /// v1.13 Track 0: what this player's actions tell the mods and ask them.
+    pub mods: crate::mods::Mods,
+    /// v1.13 Track 5: what the mods said of the current click.
+    clicks: mod_events::Clicks,
     /// Transient workstation inputs are owned by the player, not a device.
     pub work: [Option<Stack>; 3],
     /// v0.15 Track B: the stonecutter recipe (`selectedRecipeIndex`) or loom
@@ -153,6 +159,8 @@ pub struct PlayerSession {
     /// left-hand stack it was typed for. Not saved: Java's menu forgets it
     /// when the screen closes or the left input changes.
     anvil_name: Option<(Stack, String)>,
+    /// v1.13 Track 4: the mod menu this player has open.
+    menu: Option<menus::OpenMenu>,
 }
 
 /// Where a sleeper lay down: the bed's head block and the spot on it.
@@ -452,6 +460,8 @@ impl PlayerSession {
             inventory: Inventory::default(),
             vitals: Vitals::default(),
             mode: GameMode::Survival,
+            mods: Default::default(),
+            clicks: Default::default(),
             work: [None; 3],
             work_choice: None,
             work_input: None,
@@ -492,6 +502,7 @@ impl PlayerSession {
             watch: Default::default(),
             recipe_book: Default::default(),
             anvil_name: None,
+            menu: None,
             shoulders: Default::default(),
             camera: None,
             waypoint_icon: Default::default(),
@@ -507,6 +518,8 @@ impl PlayerSession {
             inventory,
             vitals,
             mode,
+            mods: Default::default(),
+            clicks: Default::default(),
             work: [None; 3],
             work_choice: None,
             work_input: None,
@@ -547,6 +560,7 @@ impl PlayerSession {
             watch: Default::default(),
             recipe_book: Default::default(),
             anvil_name: None,
+            menu: None,
             shoulders: Default::default(),
             camera: None,
             waypoint_icon: Default::default(),
@@ -576,6 +590,7 @@ impl PlayerSession {
         if self.death_counted {
             return;
         }
+        self.tell_death();
         self.count_death(entities);
         self.record_death_in(entities.dimension);
         let pos = self.player.pos;
@@ -585,13 +600,16 @@ impl PlayerSession {
         // Oozing); the effects themselves end with the respawn.
         entities.player_death_effects(&self.vitals.effects, pos);
         self.vitals.infested_hits = 0;
+        // v1.13 Track 4: an open mod menu's items, as the grid's.
+        let (back, dropped) = self.leave_mod_menu();
         if keep_inventory || self.mode == GameMode::Spectator {
-            self.inventory.return_stacks(extra);
+            self.inventory.return_stacks(extra.into_iter().chain(back));
+            dropped.into_iter().for_each(|s| self.inventory.spill_stack(s));
             self.drop_overflow(entities);
             return;
         }
         let stacks = self.inventory.take_all().into_iter().chain(self.work.iter_mut().filter_map(Option::take));
-        for stack in stacks.chain(extra) {
+        for stack in stacks.chain(extra).chain(back).chain(dropped) {
             if !stack.active_enchants().has(crate::enchant::Enchantment::VanishingCurse) {
                 entities.scatter(stack, pos);
             }

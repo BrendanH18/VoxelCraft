@@ -227,7 +227,7 @@ impl Mob {
     /// bonus on the base, then the zombie bonus on the total.
     pub fn follow_range(&self) -> f64 {
         let a = self.attributes();
-        let base = self.kind.follow_range_base();
+        let base = self.target_range(self.kind.follow_range_base());
         let (lo, hi) = FOLLOW_RANGE_RANGE;
         let value = ((base + base * a.follow_spawn_bonus) * (1.0 + a.zombie_follow_bonus)).clamp(lo, hi);
         // v1.8 Track 6: with `/attribute`'s changes.
@@ -358,6 +358,10 @@ impl Entities {
                 continue;
             }
             self.spawn(kind, pos);
+            // v1.13 Track 3: `getType().create`: more of the same.
+            if let Some(def) = self.mobs[index].custom_def() {
+                self.dress_last(def);
+            }
             let new = self.mobs.len() - 1;
             let added = &mut self.mobs[new];
             added.persistent = false;

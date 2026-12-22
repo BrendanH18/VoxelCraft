@@ -273,6 +273,7 @@ pub fn state_type(b: Option<Block>) -> PathType {
         return ty;
     }
     let table = STATE_TYPES.get_or_init(|| {
+        crate::mods::content::seal();
         let tagged = tagged_types(|tag| crate::datapack::active::builtin_tag("block", tag.name()));
         (0..STATE_CAPACITY as u16).map(|i| classify(Block(i), &tagged)).collect()
     });
@@ -308,6 +309,7 @@ fn tagged_types<'a>(tag: impl Fn(BlockTag) -> Option<&'a [String]>) -> FxHashMap
 /// Java 26.4's path types, built only if a pack changes a pathfinding tag.
 pub(crate) fn pack_types(a: &active::Active) -> Option<Box<[PathType]>> {
     TAGGED.iter().any(|(tag, _)| !a.tag_unchanged("block", tag.name())).then(|| {
+        crate::mods::content::seal();
         let tagged = tagged_types(|tag| a.tag("block", tag.name()));
         (0..STATE_CAPACITY as u16).map(|i| classify(Block(i), &tagged)).collect()
     })
@@ -1432,6 +1434,10 @@ pub struct Mover {
     pub riding: bool,
     /// Ground speed in blocks per second (VoxelCraft's speed unit).
     pub speed: f64,
+    /// What a changed `movement_speed` makes of the mob's speed (1 when
+    /// nothing changed it; v1.13 Track 3): `doStuckDetection` reads
+    /// `mob.getSpeed()`, so a slowed mob isn't given up on.
+    pub pace: f64,
 }
 
 impl Mover {
@@ -1732,11 +1738,11 @@ impl Navigation {
         {
             path.next += 1;
         }
-        self.stuck_detection(at);
+        self.stuck_detection(at, mover.pace);
     }
 
-    fn stuck_detection(&mut self, at: DVec3) {
-        let speed = java_speed(self.speed);
+    fn stuck_detection(&mut self, at: DVec3, pace: f64) {
+        let speed = java_speed(self.speed) * pace;
         if self.tick - self.last_stuck_check > 100 {
             let effective = if speed >= 1.0 { speed } else { speed * speed };
             let threshold = effective * 100.0 * 0.25;
@@ -2017,6 +2023,7 @@ mod tests {
             floating: false,
             riding: false,
             speed: 2.0,
+            pace: 1.0,
         };
         let mut nav = Navigation::default();
         assert!(nav.walk_to(&w, &c, &mover, IVec3::new(8, 64, 0), 0));
@@ -2047,6 +2054,7 @@ mod tests {
             floating: false,
             riding: false,
             speed: 2.0,
+            pace: 1.0,
         };
         let mut nav = Navigation { delayed_recompute: true, ..Default::default() };
         for _ in 0..21 {
@@ -2068,6 +2076,7 @@ mod tests {
             floating: false,
             riding: false,
             speed: 2.0,
+            pace: 1.0,
         };
         assert_eq!(nav.tick(&w, &c, &mover), Some(DVec3::new(4.0, 4.0, 0.0)));
         mover.pos = DVec3::new(4.5, 7.0, 0.5);
@@ -2311,6 +2320,7 @@ mod tests {
             floating: false,
             riding: false,
             speed: 2.4,
+            pace: 1.0,
         };
         assert!(nav.walk_to(&w, &caps, &mover, IVec3::new(4, 64, 0), 0));
         let mut ticks = 0;
@@ -2335,6 +2345,7 @@ mod tests {
             floating: false,
             riding: false,
             speed: 2.4,
+            pace: 1.0,
         };
         assert!(nav.walk_to(&w, &caps, &mover, IVec3::new(10, 64, 0), 0));
         let mut ticks = 0;

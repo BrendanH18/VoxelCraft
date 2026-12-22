@@ -127,7 +127,8 @@ Captions, Menu Background Blur, Text Background Opacity and Text
 Background, Chat Text Opacity, Line Spacing, Chat Delay, View Bobbing,
 Distortion Effects, FOV Effects, Darkness Pulsing, Damage Tilt, Hide Sky
 Flashes, Panorama Scroll Speed, Queue Notices), Credits &
-Attribution; and Check for Updates. Render Distance is shown in Java's
+Attribution; Check for Updates; and [Mods](mods.md#the-mods-screen), which is
+on the title screen too. Render Distance is shown in Java's
 16-block chunks. As in Java 26.3, Difficulty and its lock are on the pause
 menu's **World Options...** screen, where a change waits for Apply Changes
 and locking asks first (Cancel drops the change); a LAN guest sees no

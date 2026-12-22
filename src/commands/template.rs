@@ -502,6 +502,14 @@ impl Server<'_> {
         // Java checks the box before it is turned, as here; a file's size
         // may be any int.
         self.chunks_loaded(level, pos, pos.wrapping_add(template.size))?;
+        // v1.13 Track 7: a mod pays for its blocks and entities first.
+        self.mod_pays(|| {
+            let blocks = template.palettes.first().map_or(&[][..], Vec::as_slice);
+            let data = blocks.iter().filter_map(|b| b.nbt.as_ref()).chain(template.entities.iter().map(|e| &e.nbt));
+            super::run::block_cost(blocks.len() as i64)
+                + 100 * template.entities.len() as u64
+                + 3 * data.map(Compound::weight).sum::<u64>()
+        })?;
         if !self.put_template(level, pos, &template, cmd) {
             return Err("Failed to place template".into());
         }

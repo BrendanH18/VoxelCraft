@@ -300,8 +300,15 @@ fn table() -> &'static Table {
             names.iter().map(|(id, n)| (id.as_str(), n.as_str().unwrap_or(""))),
         );
         let blocks = &fixture["block_sound_types"];
+        voxelcraft::mods::content::seal();
         let by_state = (0..STATE_CAPACITY)
             .map(|i| {
+                // v1.13 Track 1: a mod's block names its material itself; a
+                // placeholder sounds like stone.
+                if voxelcraft::mods::content::owns_state(i as u16) {
+                    let sound = voxelcraft::mods::content::sound(Block(i as u16));
+                    return index.get(sound).copied().unwrap_or(u16::MAX);
+                }
                 let name = Block(i as u16).name();
                 ids.get(name).and_then(|id| blocks[id].as_str()).and_then(|t| index.get(t).copied()).unwrap_or(u16::MAX)
             })
@@ -1051,4 +1058,18 @@ pub fn render_container(cue: ContainerCue, rng: &mut Rng) -> Vec<f32> {
         mix_into(&mut out, &air, 0.8, 0);
     }
     dsp::finish(out, 0.55)
+}
+
+#[cfg(test)]
+mod tests {
+    /// v1.13 Track 1: a mod's block may name any type of the table, and no
+    /// other, though the check that says so runs without the audio code.
+    #[test]
+    fn mods_may_name_exactly_these_sound_types() {
+        let mut names: Vec<&str> = super::table().types.iter().map(|(name, _)| name.as_str()).collect();
+        names.sort_unstable();
+        let mut offered = voxelcraft::mods::content::SOUND_TYPES.to_vec();
+        offered.sort_unstable();
+        assert_eq!(offered, names);
+    }
 }

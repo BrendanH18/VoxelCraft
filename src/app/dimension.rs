@@ -83,7 +83,15 @@ pub(super) fn parse_owed_portals(text: &str) -> Vec<OwedPortal> {
 }
 
 /// Level properties that belong to one dimension rather than the player.
-pub(super) const DIMENSION_KEYS: [&str; 56] = [
+pub(super) const DIMENSION_KEYS: [&str; 62] = [
+    // v1.13 Track 6: `holder::KEYS`, `CRYSTAL_KEY` and `CRYSTAL_TAGS_KEY`.
+    // Without them commands and mods lost those entities at a restart.
+    "item_uuids",
+    "orb_uuids",
+    "decor_uuids",
+    "minecart_uuids",
+    "crystal_uuids",
+    "crystal_tags",
     // v1.4 Track 5: `saved_motion::TAG_KEYS`.
     "item_tags",
     "orb_tags",
@@ -493,6 +501,8 @@ impl Game {
     /// Sets up a freshly loaded dimension's containers and items.
     pub(super) fn restore_dimension(&mut self, props: &BTreeMap<String, String>, resume_host: bool) {
         self.mobs.entities.dimension = self.dimension;
+        self.world.mods = self.mods.server.clone();
+        self.mobs.entities.mods = self.mods.server.clone();
         self.tickets = props
             .get(super::levels::TICKETS_KEY)
             .map_or_else(Default::default, |t| voxelcraft::world::tickets::Tickets::load(t));
@@ -1550,6 +1560,22 @@ mod tests {
             props.insert(key.to_string(), "1".to_string());
         }
         assert_eq!(dimension_props(&props), props);
+    }
+
+    /// v1.13 Track 6: the lists written once an entity has a UUID.
+    #[test]
+    fn entity_uuids_stay_with_their_dimension() {
+        let mut entities = crate::entity::Entities::new(1);
+        entities.spawn_xp(DVec3::new(0.5, 90.0, 0.5), 3);
+        entities.orbs[0].uuid = crate::entity::holder::Uuid(5);
+        entities.crystals.spawn(DVec3::new(0.5, 90.0, 0.5), None, false, false);
+        entities.crystals.list[0].uuid = crate::entity::holder::Uuid(6);
+        let mut props = BTreeMap::new();
+        entities.save_props(&mut props);
+        assert_eq!(dimension_props(&props), props);
+        for key in crate::entity::holder::KEYS.into_iter().chain([crate::entity::holder::CRYSTAL_KEY]) {
+            assert!(DIMENSION_KEYS.contains(&key), "{key}");
+        }
     }
 
     #[test]

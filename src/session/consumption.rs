@@ -115,7 +115,7 @@ impl PlayerSession {
             return Err("selected slot out of range");
         }
         let held = self.inventory.get(slot).ok_or("selected slot empty")?;
-        if held.count == 0 || held.count > held.item.max_stack() {
+        if held.count == 0 || held.count > held.max() {
             return Err("invalid held stack");
         }
         let duration = crate::content::consumption::ticks(held.item).ok_or("selected item is not food or a drink")?;
@@ -156,6 +156,10 @@ impl PlayerSession {
         let held = self.inventory.get(slot).expect("validated held stack");
         let key = Some((slot, held.item));
         if self.consumption.key != key {
+            // v1.13 Track 5: a mod can refuse it before the first bite.
+            if self.refuses_item(Some(held), self.clicks.off, None) {
+                return Err(super::mod_events::REFUSED);
+            }
             // v1.0 Track 9: `startUsingItem` posts `item_interact_start`.
             self.consumption = State { key, ticks: 0, duration };
             self.use_vibration(entities, Use::ItemInteractStart);
@@ -167,6 +171,7 @@ impl PlayerSession {
             return Ok(Step { progress: self.consumption_progress(), completed: None, effects });
         }
         self.cancel_consumption();
+        self.tell_item_used(Some(held), self.clicks.off, None, true);
         self.record(super::events::PlayerEvent::Used(held.item));
         self.record(Trigger::ConsumeItem.item(held));
         let mut magic_damage = 0.;

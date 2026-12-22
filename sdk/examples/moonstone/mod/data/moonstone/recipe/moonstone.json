@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": ["minecraft:quartz", "minecraft:quartz", "minecraft:glowstone_dust"],
+  "result": { "id": "moonstone:moonstone", "count": 2 }
+}

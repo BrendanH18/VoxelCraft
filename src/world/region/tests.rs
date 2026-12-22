@@ -29,6 +29,7 @@ fn full(pos: IVec3) -> ChunkRecord {
         bubbles: vec![],
         fires: vec![(IVec3::new(10, 11, 12), 33)],
         entities: vec![props(&[("items", "a;b"), ("villagers", "{\"mobs\":[]}")]), props(&[("orbs", "o")])],
+        unnamed: None,
     }
 }
 
@@ -63,13 +64,46 @@ fn records_round_trip_and_reject_damage() {
     longer.push(0);
     assert!(decode(pos, &longer).is_err(), "trailing bytes");
     let mut newer = payload;
-    newer[0] = RECORD_VERSION + 1;
+    newer[0] = NAMED_VERSION + 1;
     assert_eq!(decode(pos, &newer).err(), Some("it is from a newer version"));
+    // v1.13 Track 1: version 2 has names before the runs, which this lacks.
+    newer[0] = NAMED_VERSION;
+    assert!(decode(pos, &newer).is_err());
     // A record without blocks regenerates them.
     let state_only = ChunkRecord { blocks: None, ..full(pos) };
     same(&decode(pos, &encode(pos, &state_only)).unwrap(), &state_only);
     assert!(ChunkRecord::default().is_empty());
     assert!(!state_only.is_empty());
+}
+
+/// v1.13 Track 1: a record with names of blocks, cut anywhere or with any
+/// one byte changed, loads or is refused. What loads can be written again.
+#[test]
+fn damage_to_a_record_with_names_never_panics() {
+    let pos = IVec3::new(-17, -2, 33);
+    let state = |name| saved::state_from_name(name, saved::Keep::Cell).unwrap();
+    let (lamp, ore) = (state("lost_mod:light[facing=up,lit=true]"), state("lost_mod:ore"));
+    let record = ChunkRecord { blocks: Some(chunk(Block::STONE, &[(7, lamp), (8, ore), (900, lamp)])), ..full(pos) };
+    let payload = encode(pos, &record);
+    assert_eq!(payload[0], NAMED_VERSION);
+    let read = decode(pos, &payload).unwrap();
+    same(&read, &record);
+    assert_eq!(encode(pos, &read), payload);
+    for cut in 0..payload.len() {
+        assert!(decode(pos, &payload[..cut]).is_err(), "cut at {cut}");
+    }
+    let mut loaded = 0;
+    for i in 0..payload.len() {
+        for flip in [1, 0x80, 0xff] {
+            let mut damaged = payload.clone();
+            damaged[i] ^= flip;
+            if let Ok(read) = decode(pos, &damaged) {
+                same(&decode(pos, &encode(pos, &read)).unwrap(), &read);
+                loaded += 1;
+            }
+        }
+    }
+    assert!(loaded > 0, "some damage only changes what is there");
 }
 
 #[test]

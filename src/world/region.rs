@@ -43,6 +43,7 @@ use glam::{IVec2, IVec3};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::chunk::ChunkData;
+use crate::mods::content::saved::{self, Unnamed};
 
 /// The folder inside a dimension's folder that holds its region files.
 pub const REGION_DIR: &str = "region";
@@ -60,6 +61,10 @@ pub const FILE_VERSION: u32 = 1;
 const RECORD_MAGIC: &[u8; 4] = b"VXK1";
 /// The payload version [`encode`] writes.
 pub const RECORD_VERSION: u8 = 1;
+/// v1.13 Track 1: the one it writes for a chunk with blocks of mods.
+pub const NAMED_VERSION: u8 = 2;
+/// The most names a version 2 record may have: one for every cell.
+const MAX_NAMES: usize = super::chunk::CHUNK_VOLUME;
 /// Chunks whose patches may wait for the I/O thread before queueing more
 /// waits for it.
 pub const MAX_PENDING: usize = 4096;
@@ -75,6 +80,8 @@ pub type Props = Vec<(String, String)>;
 pub struct ChunkRecord {
     /// The blocks, for a chunk the player changed; `None` regenerates them.
     pub blocks: Option<Arc<ChunkData>>,
+    /// v1.13 Track 1: the names of its cells without a placeholder.
+    pub unnamed: Unnamed,
     /// Its block entities, as the level file's keys hold them (one entry
     /// per system with anything in this chunk).
     pub state: Props,
@@ -130,6 +137,8 @@ impl StateParts {
 #[derive(Clone, Default)]
 pub struct Patch {
     pub blocks: Option<Option<Arc<ChunkData>>>,
+    /// v1.13 Track 1: belongs to `blocks`, and is only read with it.
+    pub unnamed: Unnamed,
     pub state: Option<StateParts>,
     pub entities: Option<Vec<Props>>,
     pub append: Vec<Props>,
@@ -139,9 +148,10 @@ pub struct Patch {
 impl Patch {
     /// The whole record, replacing whatever is on disk.
     pub fn replace(record: ChunkRecord) -> Self {
-        let ChunkRecord { blocks, state, water, lava, bubbles, fires, entities } = record;
+        let ChunkRecord { blocks, unnamed, state, water, lava, bubbles, fires, entities } = record;
         Self {
             blocks: Some(blocks),
+            unnamed,
             state: Some(StateParts { state, water, lava, bubbles, fires }),
             entities: Some(entities),
             append: Vec::new(),
@@ -159,6 +169,7 @@ impl Patch {
         self.generation = self.generation.max(later.generation);
         if later.blocks.is_some() {
             self.blocks = later.blocks;
+            self.unnamed = later.unnamed;
         }
         if later.state.is_some() {
             self.state = later.state;
@@ -174,6 +185,7 @@ impl Patch {
     fn apply(&self, record: &mut ChunkRecord) {
         if let Some(blocks) = &self.blocks {
             record.blocks = blocks.clone();
+            record.unnamed = self.unnamed.clone();
         }
         if let Some(s) = &self.state {
             record.state = s.state.clone();
@@ -230,6 +242,32 @@ fn put_str(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(s.as_bytes());
 }
 
+/// v1.13 Track 1: the block names of a version 2 record.
+fn put_names(out: &mut Vec<u8>, names: &[String]) {
+    out.extend_from_slice(&(names.len() as u32).to_le_bytes());
+    for name in names {
+        put_str(out, name);
+    }
+}
+
+/// The blocks a version 2 record holds, from its names to its runs, for a
+/// `chunks.bin` with blocks of mods. `None` without any.
+pub(super) fn encode_named(data: &ChunkData) -> Option<Vec<u8>> {
+    let (names, runs) = saved::name_runs(&super::storage::encode(data), &None)?;
+    let mut out = Vec::with_capacity(runs.len() + 64);
+    put_names(&mut out, &names);
+    out.extend_from_slice(&(runs.len() as u32).to_le_bytes());
+    out.extend_from_slice(&runs);
+    Some(out)
+}
+
+/// Reads [`encode_named`]. Names without a placeholder left aren't kept.
+pub(super) fn decode_named(buf: &[u8]) -> Option<ChunkData> {
+    let mut r = Reader { buf, at: 0 };
+    let (blocks, _) = r.named_blocks()?;
+    (r.at == buf.len()).then_some(blocks)
+}
+
 fn put_props(out: &mut Vec<u8>, props: &Props) {
     out.extend_from_slice(&(props.len() as u32).to_le_bytes());
     for (k, v) in props {
@@ -257,18 +295,29 @@ fn put_cells(out: &mut Vec<u8>, cells: &[IVec3]) {
 /// - water, lava and bubble-column cells: each a `u32` count of three `i32`s;
 /// - fire ticks: `u32` count, then three `i32`s and a `u32` delay each;
 /// - entity batches: `u32` count, then each as the block entity list is.
+///
+/// Version 2 (v1.13 Track 1), only for a chunk with blocks of mods, whose
+/// numbers change from run to run: after the `u8` 1 come a `u32` count of
+/// block names, each a `u32` length and UTF-8 bytes
+/// (`gems:lamp[facing=north,lit=true]`), and a run's id from 32768 up is the
+/// name at `id - 32768`. The rest is as in version 1.
 pub fn encode(pos: IVec3, record: &ChunkRecord) -> Vec<u8> {
+    let runs = record.blocks.as_ref().map(|b| super::storage::encode(b));
+    let named = runs.as_ref().and_then(|runs| saved::name_runs(runs, &record.unnamed));
     let mut out = Vec::with_capacity(256);
-    out.push(RECORD_VERSION);
+    out.push(if named.is_some() { NAMED_VERSION } else { RECORD_VERSION });
     for v in pos.to_array() {
         out.extend_from_slice(&v.to_le_bytes());
     }
-    match &record.blocks {
-        Some(blocks) => {
+    let (names, runs) = named.map_or((None, runs), |(names, runs)| (Some(names), Some(runs)));
+    match &runs {
+        Some(runs) => {
             out.push(1);
-            let runs = super::storage::encode(blocks);
+            if let Some(names) = &names {
+                put_names(&mut out, names);
+            }
             out.extend_from_slice(&(runs.len() as u32).to_le_bytes());
-            out.extend_from_slice(&runs);
+            out.extend_from_slice(runs);
         }
         None => out.push(0),
     }
@@ -330,21 +379,34 @@ impl Reader<'_> {
         let n = self.len()?;
         (0..n).map(|_| self.cell()).collect()
     }
+    fn named_blocks(&mut self) -> Option<(ChunkData, Unnamed)> {
+        let n = self.len().filter(|&n| n <= MAX_NAMES)?;
+        let names = (0..n).map(|_| self.str()).collect::<Option<Vec<_>>>()?;
+        let n = self.len()?;
+        let (blocks, beside) = saved::read_named_runs(&names, self.take(n)?)?;
+        Some((ChunkData::from_dense(blocks.into_boxed_slice().try_into().ok()?), beside))
+    }
 }
 
 /// Reads [`encode`]'s payload for the chunk at `pos`.
 pub fn decode(pos: IVec3, payload: &[u8]) -> Result<ChunkRecord, &'static str> {
     let mut r = Reader { buf: payload, at: 0 };
     let version = r.u8().ok_or("it is empty")?;
-    if version != RECORD_VERSION {
+    if version != RECORD_VERSION && version != NAMED_VERSION {
         return Err("it is from a newer version");
     }
     let bad = "a chunk record is malformed";
     if r.cell().ok_or(bad)? != pos {
         return Err("a chunk record is in the wrong place");
     }
+    let mut unnamed = None;
     let blocks = match r.u8().ok_or(bad)? {
         0 => None,
+        1 if version == NAMED_VERSION => {
+            let (blocks, beside) = r.named_blocks().ok_or(bad)?;
+            unnamed = beside;
+            Some(Arc::new(blocks))
+        }
         1 => {
             let n = r.len().ok_or(bad)?;
             let runs = r.take(n).ok_or(bad)?;
@@ -363,7 +425,7 @@ pub fn decode(pos: IVec3, payload: &[u8]) -> Result<ChunkRecord, &'static str> {
     if r.at != payload.len() {
         return Err(bad);
     }
-    Ok(ChunkRecord { blocks, state, water, lava, bubbles, fires, entities })
+    Ok(ChunkRecord { blocks, unnamed, state, water, lava, bubbles, fires, entities })
 }
 
 /// What opening a damaged region file found.

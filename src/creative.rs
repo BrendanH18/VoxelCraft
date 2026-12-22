@@ -120,16 +120,25 @@ impl Catalogue {
             let tags = visible_tags(tag);
             return all.filter(|&i| tags.iter().any(|t| t.holds(&self.search_ids[i as usize]))).collect();
         }
-        let text = |i: u16| self.search_text[i as usize].as_str();
+        // v1.13 Track 8: a mod's item is found by its name in the player's
+        // language too, which the list can't hold: the language can change.
+        let shown = |i: u16, text: &str| {
+            self.search_ids[i as usize].contains(':')
+                && crate::resource_pack::lang::mod_title(self.search[i as usize].item)
+                    .is_some_and(|t| t.to_lowercase().contains(text))
+        };
+        let holds = |i: u16, text: &str| self.search_text[i as usize].contains(text) || shown(i, text);
         match query.split_once(':') {
-            None => all.filter(|&i| text(i).contains(query.as_str())).collect(),
+            None => all.filter(|&i| holds(i, &query)).collect(),
             Some((namespace, path)) => {
                 let (namespace, path) = (namespace.trim(), path.trim());
-                // Every stack the game has is a `minecraft:` item.
-                if !"minecraft".contains(namespace) {
-                    return Vec::new();
-                }
-                all.filter(|&i| self.search_ids[i as usize].contains(path) || text(i).contains(path)).collect()
+                // Every stack of the game's own is a `minecraft:` item.
+                all.filter(|&i| {
+                    let id = self.search_ids[i as usize].as_str();
+                    let (space, id) = id.split_once(':').unwrap_or(("minecraft", id));
+                    space.contains(namespace) && (id.contains(path) || holds(i, path))
+                })
+                .collect()
             }
         }
     }
@@ -302,6 +311,18 @@ fn build(json: &str, operator: bool) -> Catalogue {
             search,
             id,
         });
+    }
+    // v1.13 Track 1: the mods' blocks, then their items, end the tabs they
+    // name, in the order of their numbers. The operators' tab stays empty
+    // for everyone else.
+    use crate::mods::content;
+    let named = content::blocks().iter().map(|b| (b.def.tab, Item::from_block(b.default_state())));
+    for (tab, item) in named.chain(content::items().iter().map(|i| (i.def.tab, i.item))) {
+        let shown = |t: &&mut Tab| t.kind == Kind::Category && (operator || t.id != "op_blocks");
+        if let Some(t) = tabs.iter_mut().filter(shown).find(|t| Some(t.id.as_str()) == tab) {
+            t.items.push(Stack::new(item, 1));
+            t.search.push(Stack::new(item, 1));
+        }
     }
     let mut search: Vec<Stack> = Vec::new();
     for t in &tabs {

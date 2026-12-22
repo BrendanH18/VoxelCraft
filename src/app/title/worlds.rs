@@ -9,6 +9,7 @@ use crate::app::GameMode;
 use crate::simulation::difficulty::Difficulty;
 use crate::update::Version;
 use crate::world::storage::{Storage, VERSION_KEY};
+use voxelcraft::mods::manifest::{WORLD_KEY, WorldMod, read_world_record};
 
 const NAME_MAX: usize = 32;
 
@@ -34,6 +35,9 @@ pub(in crate::app) struct Summary {
     /// The version that last saved it, as written (`0.11.0`); `None` for
     /// worlds saved before v0.11 recorded it.
     pub version: Option<String>,
+    /// v1.13 Track 9: the mods it was last saved with, and those it has
+    /// been without since.
+    pub mods: Vec<WorldMod>,
     /// Open in another VoxelCraft window.
     pub locked: bool,
     /// Why `level.txt` couldn't be read; the rest are then defaults.
@@ -116,6 +120,7 @@ pub(in crate::app) fn summary(saves_dir: &Path, dir: &str) -> Option<Summary> {
         legacy: prop("terrain").and_then(|v| v.parse::<u8>().ok()).is_none_or(|v| v < 2),
         played,
         version: prop(VERSION_KEY),
+        mods: prop(WORLD_KEY).map(|m| read_world_record(&m)).unwrap_or_default(),
         locked: storage.locked_elsewhere(),
         unreadable,
         dir: dir.to_string(),

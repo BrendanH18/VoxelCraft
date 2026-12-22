@@ -146,6 +146,10 @@ pub struct Repository {
     /// Packs read from these paths too (the game's `--resource-pack`, for
     /// one session), as if they were in the folder.
     pub extra: Vec<PathBuf>,
+    /// v1.13 Track 8: the mods whose `assets/` lie right above the game's
+    /// own resources, in load order. They aren't packs the player picks, so
+    /// the screen doesn't list them and the options don't save them.
+    pub mods: Vec<std::sync::Arc<crate::mods::Mod>>,
 }
 
 impl Repository {

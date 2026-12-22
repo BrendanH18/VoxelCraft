@@ -31,7 +31,7 @@ use super::parse::Cmd;
 use super::reader::{Parse, Reader};
 use super::{SERVER_CALLER, Server, Source, Target};
 use crate::agent::PermissionLevel;
-use crate::entity::MobKind;
+use crate::entity::custom::{Summoned, full_id};
 use crate::entity::relations::{Related, Relation};
 use crate::entity::targets::Key;
 use crate::nbt::{Compound, Tag};
@@ -68,6 +68,22 @@ impl Functions {
     pub fn replace_library(&mut self, library: FunctionLibrary) {
         self.library = Arc::new(library);
         self.post_reload = true;
+    }
+
+    /// v1.13 Track 7: the same functions, parsed again with the commands
+    /// mods have now. Not a reload: the load tag doesn't run again. Returns
+    /// the bytes that were parsed.
+    pub fn parse_again(&mut self, packs: &crate::datapack::DataPacks) -> usize {
+        let (functions, tags) = (packs.files("function"), packs.files("tags/function"));
+        let bytes = functions.iter().chain(&tags).map(|(_, text)| text.len()).sum();
+        let library = FunctionLibrary::from_files(functions, tags);
+        // The log has them from the first time.
+        let (before, now) = (self.library.errors.len(), library.errors.len());
+        if now < before {
+            log::info!("{} functions and tags load now that mods have added commands", before - now);
+        }
+        self.library = Arc::new(library);
+        bytes
     }
 
     /// Whether `#minecraft:load` runs on the next tick.
@@ -225,13 +241,13 @@ pub(super) fn relation(r: &mut Reader) -> Parse<Relation> {
 }
 
 /// `/execute summon <entity>`: `None` for a lightning bolt.
-pub(super) fn summonable(r: &mut Reader) -> Parse<Option<MobKind>> {
+pub(super) fn summonable(r: &mut Reader) -> Parse<Option<Summoned>> {
     let at = r.at;
-    r.suggest(at, MobKind::ALL.iter().map(|k| k.name().replace(' ', "_")).chain(["lightning_bolt".into()]));
+    r.suggest(at, Summoned::ids().chain(["lightning_bolt".into()]));
     let id = r.id()?;
-    let kind = MobKind::from_name(id);
+    let kind = Summoned::from_id(id);
     if kind.is_none() && id != "lightning_bolt" {
-        return r.error_at(at, format!("Can't find element 'minecraft:{id}' of type 'minecraft:entity_type'"));
+        return r.error_at(at, format!("Can't find element '{}' of type 'minecraft:entity_type'", full_id(id)));
     }
     Ok(kind)
 }
@@ -426,8 +442,8 @@ impl Server<'_> {
 
     /// `/execute summon`: a new entity where the source is, which becomes
     /// the source (`SummonCommand.createEntity` with no NBT).
-    pub(super) fn summon_source(&mut self, s: &Source, kind: Option<MobKind>) -> Result<Source, String> {
-        let Some(kind) = kind else {
+    pub(super) fn summon_source(&mut self, s: &Source, mob: Option<Summoned>) -> Result<Source, String> {
+        let Some(Summoned { kind, custom }) = mob else {
             return Err("Lightning bolts can't run commands here".into());
         };
         let level = self.source_level(s)?;
@@ -444,6 +460,9 @@ impl Server<'_> {
         }
         let l = &mut self.levels[level];
         l.entities.spawn(kind, pos);
+        if let Some(def) = custom {
+            l.entities.dress_last(def);
+        }
         let i = l.entities.mobs.len() - 1;
         l.entities.finalize_biome_variant(&*l.world, i, pos.floor().as_ivec3());
         Ok(Source { entity: Some(Target::Entity(level, Key::Mob(i))), ..*s })
