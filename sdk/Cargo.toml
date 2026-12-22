@@ -1,0 +1,13 @@
+# The crate mods are written with, and the example mods. A workspace of its
+# own: nothing here is part of the game's build.
+[workspace]
+resolver = "3"
+members = ["rust", "examples/rainy_day", "examples/day_clock"]
+
+# What docs/modding.md recommends for a mod: small code that still runs well.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

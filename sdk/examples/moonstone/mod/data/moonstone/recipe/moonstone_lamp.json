@@ -1,0 +1,7 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "building",
+  "key": { "#": "moonstone:moonstone" },
+  "pattern": ["##", "##"],
+  "result": { "id": "moonstone:moonstone_lamp", "count": 1 }
+}

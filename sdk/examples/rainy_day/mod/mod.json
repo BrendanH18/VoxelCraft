@@ -1,0 +1,10 @@
+{
+  "id": "rainy_day",
+  "name": "Rainy Day",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Every seventh day it rains until the evening.",
+  "authors": ["The VoxelCraft contributors"],
+  "license": "MIT OR Apache-2.0",
+  "server": "rainy_day.wasm"
+}

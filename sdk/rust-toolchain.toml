@@ -1,0 +1,8 @@
+# The channel of ../rust-toolchain.toml (scripts/build-mods.sh checks that they
+# are the same) with the target mods are compiled to. It is only here, so
+# ordinary work on the game never downloads it.
+[toolchain]
+channel = "1.100.0"
+components = ["clippy", "rustfmt"]
+targets = ["wasm32-unknown-unknown"]
+profile = "minimal"
