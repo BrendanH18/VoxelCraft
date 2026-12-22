@@ -898,7 +898,10 @@ impl Command {
             });
         }
         let item = |name: &str| Item::from_name(name).ok_or_else(|| format!("unknown item: {name}"));
-        let block = |name: &str| Block::from_name(name).map(crate::world::wood::signs::command_default).ok_or_else(bad);
+        let block = |name: &str| {
+            let named = Block::from_name(name).map(crate::world::wood::signs::command_default);
+            named.map(crate::world::petals::command_default).ok_or_else(bad)
+        };
         let xyz = |x: &str, y: &str, z: &str| -> Result<DVec3, String> {
             let v = DVec3::new(number(x)?, number(y)?, number(z)?);
             if v.abs().max_element() > 30_000_000.0 {

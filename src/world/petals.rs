@@ -101,6 +101,12 @@ pub const fn with_facing(b: Block, facing: Facing) -> Option<Block> {
     }
 }
 
+/// Java's default state of a block named without properties. Pink petals'
+/// first state is the full bed worlds have; their default is one segment.
+pub(crate) fn command_default(b: Block) -> Block {
+    if b == PINK_PETALS { block(b, Facing::North, 1) } else { b }
+}
+
 /// `SegmentableBlock.canBeReplaced`: whether placing `item_block` on a cell
 /// that holds `existing` adds a segment to it. A player who holds sneak
 /// puts a new bed beside it instead.

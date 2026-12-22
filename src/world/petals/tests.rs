@@ -26,6 +26,10 @@ fn every_facing_and_amount_has_one_state_and_the_old_ones_keep_theirs() {
     // What generation places, and every world has: the full bed.
     assert_eq!(state(PINK_PETALS), Some(Petals { family: PINK_PETALS, facing: Facing::North, amount: 4 }));
     assert_eq!(state(Block::GRASS), None);
+    // A command that names no properties means one flower.
+    let typed = crate::agent::Command::parse("setblock 1 2 3 pink_petals").unwrap();
+    let one = block(PINK_PETALS, Facing::North, 1);
+    assert!(matches!(typed, crate::agent::Command::SetBlock(_, b) if b == one), "{typed:?}");
 }
 
 /// `SegmentableBlock.getShapeCalculator`: `box(0, 0, 0, 8, h, 8)` turned for

@@ -72,6 +72,11 @@ pub const fn alias(id: u16) -> Option<u16> {
     Some(if id >= SOUL_FIRST { SOUL_TORCH.0 } else { Block::TORCH.0 })
 }
 
+/// `lightLevel`: 14, and soul fire's 10.
+pub const fn emission(id: u16) -> u8 {
+    if id >= SOUL_FIRST { 10 } else { 14 }
+}
+
 pub const fn registry(id: u16) -> (&'static str, RenderKind, [u16; 6]) {
     if id >= SOUL_FIRST {
         ("soul wall torch", RenderKind::Shaped, [tex::SOUL_TORCH; 6])

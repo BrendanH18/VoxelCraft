@@ -4447,29 +4447,22 @@ const fn emission_of(i: usize) -> u8 {
             _ if super::frog_blocks::owns(i as u16) => super::frog_blocks::emission(i as u16),
             _ if super::trial::owns(i as u16) => super::trial::emission(i as u16),
             _ if super::end_blocks::owns(i as u16) => super::end_blocks::emission(i as u16),
-            12726 => 15,                                // beacon
-            30848..=30849 => super::conduit::LIGHT,     // conduit
-            22 | 37..=41 | 165..=180 | 208 | 210 => 15, // glowstone, lava, fire, portals
-            36 => 14,                                   // torch
-            // v1.14 Track 1: on a wall, 14 or soul fire's 10.
-            _ if super::wall_torches::owns(i as u16) => {
-                if i as u16 >= super::wall_torches::SOUL_FIRST {
-                    10
-                } else {
-                    14
-                }
-            }
-            46 | 50..=52 | 913..=916 | 921..=924 => 13, // lit furnace, every facing
-            104 => 11,                                  // Nether portal
-            _ if super::portal::owns(i as u16) => 11,   // ... along X or Z
-            200..=207 | 209 => 1,                       // portal frames and dragon egg
-            213 => 7,                                   // enchanting table
-            1152 | 1154 | 1156 | 1158 | 1160 => 7,      // lit redstone torches
-            1435..=1436 => 9,                           // glowing redstone ores
-            1211 => 15,                                 // lit redstone lamp
-            957..=960 => 15,                            // jack o'lanterns
+            _ if super::wall_torches::owns(i as u16) => super::wall_torches::emission(i as u16),
+            12726 => 15,                                            // beacon
+            30848..=30849 => super::conduit::LIGHT,                 // conduit
+            22 | 37..=41 | 165..=180 | 208 | 210 => 15,             // glowstone, lava, fire, portals
+            36 => 14,                                               // torch
+            46 | 50..=52 | 913..=916 | 921..=924 => 13,             // lit furnace, every facing
+            104 => 11,                                              // Nether portal
+            _ if super::portal::owns(i as u16) => 11,               // ... along X or Z
+            200..=207 | 209 => 1,                                   // portal frames and dragon egg
+            213 => 7,                                               // enchanting table
+            1152 | 1154 | 1156 | 1158 | 1160 => 7,                  // lit redstone torches
+            1435..=1436 => 9,                                       // glowing redstone ores
+            1211 => 15,                                             // lit redstone lamp
+            957..=960 => 15,                                        // jack o'lanterns
             7920..=7927 => super::mount_states::emission(i as u16), // lanterns
-            812 => 3,                                   // magma
+            812 => 3,                                               // magma
             1600..=1687 => super::nether_biome_blocks::emission(i as u16),
             1800 => 10, // crying obsidian
             1900..=2076 | 2400..=2415 => super::overworld_blocks::emission(i as u16),
