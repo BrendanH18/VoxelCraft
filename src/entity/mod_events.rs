@@ -600,6 +600,16 @@ impl Sculk {
         (self.flying, self.met) = ((kind, uuid), None);
     }
 
+    /// The UUID of a projectile that has one in Java too, given to it now if
+    /// the mods will want it.
+    #[inline]
+    pub(super) fn name_projectile(&self, uuid: &mut Uuid) -> Uuid {
+        if self.mods.is_some() && !uuid.is_some() {
+            *uuid = new_uuid();
+        }
+        *uuid
+    }
+
     /// Keeps which block the projectile in flight met, from the events of
     /// its update.
     #[inline]
@@ -681,6 +691,56 @@ mod tests {
             assert!(seen.insert(u));
             assert_eq!((u.0 >> 76) & 0xF, 4, "version 4");
             assert_eq!((u.0 >> 62) & 0b11, 0b10, "the IETF variant");
+        }
+    }
+
+    #[test]
+    fn the_dragon_can_be_spared_and_its_hits_and_death_are_told() {
+        use crate::entity::dragon::{Blow, Fight, Hit, Part};
+        use crate::mods::tests::{Folder, heard, support::recorder};
+        for refused in [false, true] {
+            let f = Folder::new(if refused { "dragon-spared" } else { "dragon-hurt" });
+            let events = json!({"events": ["before.entity.hurt", "entity.hurt", "entity.died"]});
+            f.code("recorder", &recorder(events, if refused { r#"{"cancel":true}"# } else { "" }));
+            let mods = f.start();
+            mods.set_players(std::iter::once((PlayerId::HOST, "Ann", Dimension::End)));
+            let mut e = Entities::new(5);
+            (e.mods, e.dimension) = (mods.clone(), Dimension::End);
+            e.fight = Some(Fight::new(&crate::world::end::EndGen::new(7)));
+            e.tell_mods(false);
+            let health = |e: &Entities| e.fight.as_ref().unwrap().dragon.as_ref().unwrap().health;
+            let before = health(&e);
+            let blow = Blow { by: Some(PlayerId::HOST), ..Blow::melee(12.0) };
+            assert_eq!(e.fight.as_mut().unwrap().strike(Hit::Dragon(Part::Head), blow), !refused);
+            mods.deliver(None);
+            let told = heard(&mods, "recorder");
+            assert_eq!(
+                (&told[0]["event"], &told[0]["type"], &told[0]["cause"], &told[0]["amount"], &told[0]["level"]),
+                (
+                    &json!("before.entity.hurt"),
+                    &json!("minecraft:ender_dragon"),
+                    &json!("minecraft:player_attack"),
+                    &json!(12.0),
+                    &json!("minecraft:the_end")
+                )
+            );
+            assert_eq!(told[0]["attacker"], mods.player_json(PlayerId::HOST));
+            if refused {
+                assert_eq!((told.len(), health(&e)), (1, before));
+                continue;
+            }
+            assert_eq!(told[1]["event"], "entity.hurt");
+            assert_eq!(told[1]["dealt"].as_f64(), Some(f64::from(before - health(&e))));
+            assert!(e.kill_target(Key::Dragon));
+            e.count_kills();
+            e.count_kills();
+            mods.deliver(None);
+            let told = heard(&mods, "recorder").split_off(2);
+            assert_eq!(told.len(), 1, "{told:?}");
+            assert_eq!(
+                (&told[0]["event"], &told[0]["cause"]),
+                (&json!("entity.died"), &json!("minecraft:generic_kill"))
+            );
         }
     }
 

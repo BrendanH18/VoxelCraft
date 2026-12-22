@@ -73,7 +73,7 @@ impl Entities {
     /// v1.4: `LivingEntity.die` for the mobs [`Entities::tell_pet_deaths`]
     /// is about to tell of, and for dragons: `killedEntity` for the player
     /// whose hit it was, `awardKillScore` for the one with the kill credit.
-    fn count_kills(&mut self) {
+    pub(super) fn count_kills(&mut self) {
         use crate::session::{
             events::{Deed, PlayerEvent},
             stats::Custom,
@@ -838,7 +838,8 @@ impl Entities {
                 let was_stuck = a.is_stuck();
                 let before = a.pos;
                 let from = tick.events.len();
-                sculk.flies(if a.spectral { "spectral_arrow" } else { "arrow" }, a.uuid);
+                let uuid = sculk.name_projectile(&mut a.uuid);
+                sculk.flies(if a.spectral { "spectral_arrow" } else { "arrow" }, uuid);
                 let keep = a.update(&mut tick, &others, Some(&mut targets));
                 // v1.12 Track 5: a shulker this arrow hit reacts inside the
                 // hit, before the next arrow flies.

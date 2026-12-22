@@ -963,7 +963,8 @@ impl super::Entities {
                 let was_in_ground = t.in_ground;
                 let from = tick.events.len();
                 let flying = t.vel;
-                sculk.flies("trident", t.uuid);
+                let uuid = sculk.name_projectile(&mut t.uuid);
+                sculk.flies("trident", uuid);
                 let keep = t.update(&mut tick, &mut effects);
                 // v1.1 Track 6 (AUT-01b): an entity hit, at its hit location.
                 sculk.land_on_entities(tick.events, from, t.event_source());

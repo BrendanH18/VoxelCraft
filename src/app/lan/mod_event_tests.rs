@@ -671,6 +671,92 @@ fn using_an_item() {
 }
 
 #[test]
+fn items_that_are_held_and_let_go() {
+    use voxelcraft::weapons::TRIDENT;
+    let events = json!({"events": ["before.item.used", "item.used", "projectile.hit"]});
+    for refused in [false, true] {
+        let mut p = Play::new("drawn", events.clone(), if refused { &["before.item.used"] } else { &[] });
+        for who in EVERYONE {
+            let up = p.feet(who) + DVec3::new(0.0, 8.5, -1.0);
+            for (x, z) in (-1..2).flat_map(|x| (-1..2).map(move |z| (x, z))) {
+                p.host.world.set_block(up.floor().as_ivec3() + IVec3::new(x, 0, z), Block::STONE);
+            }
+            for (item, flies) in [
+                (Item::BOW, Some("minecraft:arrow")),
+                (Item::CROSSBOW, None),
+                (TRIDENT, Some("minecraft:trident")),
+                (Item::SPYGLASS, None),
+            ] {
+                let e = &mut p.host.mobs.entities;
+                (e.arrows, e.tridents) = Default::default();
+                p.give(who, Stack::new(item, 1));
+                p.session(who).inventory.slots[1] = Some(Stack::new(Item::ARROW, 4));
+                p.look(who, up);
+                p.tick(20);
+                p.settle();
+                p.heard();
+                let before = p.traces(who);
+                p.button(who, false, true);
+                let first = p.heard();
+                assert_eq!(first[0]["event"], "before.item.used", "{who:?} {item:?}");
+                p.tick(30);
+                p.button(who, false, false);
+                p.tick(10);
+                let heard: Vec<_> = first.into_iter().chain(p.heard()).collect();
+                if refused {
+                    assert!(names(&heard).iter().all(|n| *n == "before.item.used"), "{who:?} {item:?} {heard:?}");
+                    assert_eq!(p.traces(who), before, "{who:?} {item:?}");
+                    let e = &p.host.mobs.entities;
+                    assert!(e.arrows.is_empty() && e.tridents.is_empty(), "{who:?} {item:?}");
+                    continue;
+                }
+                let mut wanted = vec!["before.item.used", "item.used"];
+                wanted.extend(flies.map(|_| "projectile.hit"));
+                assert_eq!(names(&heard), wanted, "{who:?} {item:?} {heard:?}");
+                assert_eq!((&heard[1]["acted"], &heard[1]["item"]), (&json!(true), &heard[0]["item"]), "{who:?}");
+                if let Some(kind) = flies {
+                    let hit = &heard[2];
+                    assert_eq!((&hit["type"], &hit["owner"]), (&json!(kind), &who.uuid()), "{who:?}");
+                    assert_eq!((&hit["block"]["id"], &hit["entity"]), (&json!("minecraft:stone"), &Value::Null));
+                    assert!(hit["projectile"].is_string(), "{hit}");
+                }
+            }
+        }
+        p.guest_agrees();
+    }
+}
+
+#[test]
+fn a_spear_is_an_attack_on_each_mob_it_reaches() {
+    let events = json!({"events": ["before.player.attack", "player.attack", "entity.hurt"]});
+    for refused in [false, true] {
+        let mut p = Play::new("spear", events.clone(), if refused { &["before.player.attack"] } else { &[] });
+        for who in EVERYONE {
+            p.host.mobs.entities.mobs.clear();
+            let at = p.cell(who).as_dvec3() + DVec3::new(0.5, 0.0, -0.4);
+            p.command(&format!("summon cow {} {} {} {{NoAI:1b}}", at.x, at.y, at.z));
+            p.give(who, Stack::new(voxelcraft::weapons::spear(Tier::Iron), 1));
+            p.look(who, at + DVec3::Y * 0.7);
+            p.tick(25);
+            p.settle();
+            p.heard();
+            let before = p.traces(who);
+            p.click(who, true);
+            let heard = p.heard();
+            assert_eq!(heard[0]["event"], "before.player.attack", "{who:?}");
+            assert_eq!((&heard[0]["type"], &heard[0]["player"]), (&json!("minecraft:cow"), &who.uuid()));
+            assert_eq!(heard[0]["item"]["id"], "minecraft:iron_spear");
+            if refused {
+                assert_eq!(heard.len(), 1, "{who:?} {heard:?}");
+                assert_eq!(p.traces(who), before, "{who:?}");
+            } else {
+                assert_eq!(names(&heard), ["before.player.attack", "player.attack", "entity.hurt"], "{who:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn dropping_and_picking_up_items() {
     let events = json!({"events": [
         "before.item.dropped", "item.dropped", "before.item.picked_up", "item.picked_up"

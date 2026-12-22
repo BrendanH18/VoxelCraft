@@ -256,7 +256,8 @@ exist is `null`.
   that saves the player means there is no death.
 - `chat` is a line said to the other players, by the host or by a guest. In a
   world that isn't open to others every line is a command, so there is no
-  chat. `/say`, `/me` and `/msg` are commands. A refused line reaches nobody.
+  chat. `/say`, `/me` and `/msg` are commands. A refused line reaches nobody
+  else, but a guest who typed it still sees their own echo of it.
 
 ### Blocks
 
@@ -304,8 +305,9 @@ exist is `null`.
   bows, crossbows, tridents, shields and spyglasses that is before the player
   starts. `item.used` then comes when it is done, with `acted` true: the food
   is eaten, the arrow is shot, the shield is up. For any other item it comes with
-  the click, and `acted` says whether the game did something. Mods' own items
-  come with `acted` false. `on` is the position of the block in reach, or `null`.
+  the click, and `acted` says whether the game did something. A mod's own
+  item that is neither food nor a block has nothing to do, so its `acted` is
+  false. `on` is the position of the block in reach, or `null`.
 - A refused click ends there, for both hands, and nothing is used up. It is asked
   again when a held button repeats.
 - `item.dropped` is what a player throws. Before it is asked about, the stack
