@@ -284,8 +284,7 @@ crack stages and 25-health ingot repairs. Player-built golems never attack
 players; other golems retaliate. They target nearby hostiles except creepers.
 Creepers do not flee golems in Java. Snow golems throw snowballs that leave
 their source correctly and do not award player-kill loot/XP; they suffer water
-and heat damage. Snow layers now exist (1 to 8), but snow golems do not yet
-leave snow-layer trails.
+and heat damage, and leave a trail of snow layers under `mob_griefing`.
 
 Village summoning requires sleep in the last 24000 ticks, no recently
 detected golem, and three such villagers in the asking villager's box grown
@@ -297,8 +296,9 @@ spherical golem sensor rather than the complete Java brain memory/sensor
 scheduling. Snow golem melting now follows Java 26.3's biome environment attribute: deserts,
 all badlands and savanna variants, plus the Nether dimension. Cave biomes override
 the surface biome. The extracted `mob_integrations.json` fixture and damage tests
-cover the heat locations; the retained once-a-second heat damage cadence still
-differs from Java's per-tick hurt attempts.
+cover the heat locations. Since v1.14 a golem that melts is hurt every tick as
+in Java, which its hurt cooldown lets through every tenth tick, so it lasts a
+second and a half ([record](verification/2026-12-22-v1.14-track-5-small-mob-rules.md)).
 
 Zombies/husks/drowned attack villagers. Fatal attacks infect on Normal (50%)
 and Hard (100%); Easy/Peaceful never infect. Natural zombies everywhere have
@@ -361,7 +361,7 @@ roll (26/51/76 percent) and a further one-in-ten roll, resetting to 25 on
 success or when no player is alive. Attempts choose a living player and prefer a bell within 48 blocks;
 ten candidate ground locations within 48 blocks need clear spawn space.
 Two trader llamas attempt nearby spawns, follow their merchant through a
-reused ID index, and share its despawn lifetime. Trader event spawning is
+reused ID index, and share its despawn lifetime until somebody keeps them. Trader event spawning is
 independent of difficulty, gated by doMobSpawning and doTraderSpawning.
 
 Traders offer Java 26.3's two `buying`, two `uncommon` and five `common`
@@ -378,8 +378,10 @@ survive saves. Models and robes are original procedural geometry.
 Remaining simplifications: entries naming absent items are redrawn, shared resident
 navigation, merchant-linked trader llamas now render the existing procedural lead rope
 (including after save/reload and through mob replicas); physical merchant-lead
-breaking remains simplified. Trader llamas have no
-spitting/taming/riding, and no held potion/milk model.
+breaking remains simplified. No held potion/milk model is drawn. Since v1.14 a
+trader llama is a llama ([boats and riding](mounts.md#llamas-and-camels),
+[record](verification/2026-12-22-v1.14-track-5-small-mob-rules.md)): it can be taken from its merchant, tamed and
+kept.
 Java 26.3's only excluded trader biome is `the_void` (`without_wandering_trader_spawns`),
 which cannot generate here, so no exclusion is needed. A trader
 can remain frozen in a loaded chunk beyond the common 128-block activation

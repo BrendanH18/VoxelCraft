@@ -795,11 +795,11 @@ session there, as if you had just come through a portal.
 | Cow | 10 | like pigs | 1–3 raw beef, 0–2 leather |
 | Sheep | 8 | like pigs | 1 wool |
 | Chicken | 4 | like pigs; flutters down instead of falling | 1 raw chicken, 0–2 feathers |
-| Zombie | 20 | chases within 24 blocks, hits for 3 every second; burns in sunlight | 0–2 rotten flesh |
+| Zombie | 20 | chases within 24 blocks, hits for 3 every second; burns in sunlight; a baby may ride a chicken | 0–2 rotten flesh |
 | Skeleton | 20 | keeps 5–10 blocks away, strafes, and shoots arrows (about 3 damage) when it can see you; burns in sunlight | 0–2 bones, 0–2 arrows |
-| Creeper | 20 | walks up and lights a 1.5 s fuse within 3 blocks (kept lit within 7); a fall adds 1.5 ticks a block to the fuse (to 0.25 s short of going off), which then burns down; explodes for up to 43 damage over 6 blocks, destroying blocks (not bedrock, obsidian or fluids) | 0–2 gunpowder |
-| Spider | 16 | fast; climbs walls; hunts only in the dark or after being hit, bites for 2 | 0–2 string |
-| Zombified piglin | 20 | Nether only, in packs; ignores you until you hit one, then the whole pack within 32 blocks chases you for 30 s and strikes with gold swords for 5 | 0–1 rotten flesh, 0–1 gold nuggets |
+| Creeper | 20 | walks up and lights a 1.5 s fuse within 3 blocks (kept lit within 7); flint and steel or a fire charge lights it for good; a fall adds 1.5 ticks a block to the fuse (to 0.25 s short of going off), which then burns down; explodes for up to 43 damage over 6 blocks, destroying blocks (not bedrock, obsidian or fluids) | 0–2 gunpowder |
+| Spider | 16 | fast; climbs walls; hunts only in the dark or after being hit, bites for 2; one in a hundred carries a skeleton | 0–2 string |
+| Zombified piglin | 20 | the Nether, in packs, and now and then out of an Overworld portal with a player within 128 blocks (more on harder difficulties); ignores you until you hit one, then the whole pack within 32 blocks chases you for 30 s and strikes with gold swords for 5 | 0–1 rotten flesh, 0–1 gold nuggets |
 | Enderman | 40 | 2.9 blocks tall; rare at night in the Overworld and Nether, common in the End. Neutral until hit or until you look it in the eyes (within 64 blocks), then screams, opens its jaw and hits for 7. Freezes while you watch it (up close it teleports away), teleports toward you from more than 16 blocks, dodges arrows and tridents by teleporting (they fly on, and a burning arrow sets it alight), is hurt by water and rain, and wanders off by teleporting in daylight | 0–1 ender pearls |
 | Blaze | 20 | Nether fortresses: from spawner cages and inside fortress pieces in groups of 2-3. Hovers, glows while charging, then fires bursts of three fireballs (5 damage, setting you alight) and hits for 6 up close; hurt by water and rain, immune to fire and lava | 0–1 blaze rods |
 | Silverfish | 8 | strongholds: from the portal room's spawner; small and quick, chases and nibbles for 1 | nothing |
@@ -813,6 +813,11 @@ Wolves, cats, parrots, foxes, rabbits and goats, breeding and leads are
 covered in [animals](animals.md); horses, donkeys, mules, llamas, camels,
 saddled pigs and striders, and boats in [boats and riding](mounts.md);
 fish, dolphins, axolotls, turtles and guardians in [aquatic mobs](aquatic-mobs.md).
+
+On October 31, by the computer's calendar, a quarter of the zombies and
+skeletons that spawn wear a carved pumpkin or, one time in ten, a jack
+o'lantern. It never drops. `VOXELCRAFT_DATE=10-31` in the environment plays
+that day on any other.
 
 Animals spawn on sky-exposed grass in herds (up to 4 of each kind). Overworld
 monsters spawn as Java Edition's do: wherever it is dark enough, caves included,

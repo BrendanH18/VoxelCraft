@@ -113,8 +113,8 @@ these additional uses.
 ## Still open
 
 - **Unwired Track 7 keys.** VoxelCraft's creeper has a proximity fuse but
-  lacks Java's persistent player-ignition action. `creeper_igniters` remains
-  open. `cauldrons` still does not raise path nodes in
+  lacked Java's persistent player-ignition action; v1.14 Track 5 added it and
+  `creeper_igniters` ([record](2026-12-22-v1.14-track-5-small-mob-rules.md)). `cauldrons` still does not raise path nodes in
   `PathNavigation.trimPath`. The vehicle-in-portal dismount fallback for
   `portals` and the separate world-generation tag consumers remain open.
   The two tree tags above cover only parrot flight and ocelot spawning.
@@ -133,7 +133,7 @@ these additional uses.
   source. Only additions to `blocks_dolphin_jump` alter the existing
   water check. It still needs water and two clear spaces above it.
 - **Item and block capabilities.** There is no new per-item nutrition
-  table. In particular the ordinary horse's missing carrot effect remains.
+  table. The ordinary horse's missing carrot effect came with v1.14 Track 5.
   `bee_growables` can suppress existing crop growth. It cannot provide
   growth steps for additions.
   The game still requires a plantable item, a crop with a growth step,

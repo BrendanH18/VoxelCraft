@@ -40,9 +40,18 @@ shivering slowdown. Sneak dismounts onto a nearby clear position away from lava.
 Horses spawn in plains/savannas, donkeys also in meadows; mules can be
 summoned. Use an empty hand to mount an untamed adult. Failed taming
 attempts add five temper, making later attempts more likely to succeed.
-Hearts indicate success. Wheat, sugar and apples heal and raise temper;
+Hearts indicate success. Wheat, sugar, apples, red mushrooms and (since
+v1.14) carrots heal and raise temper;
 golden carrots and apples are stronger. Hay heals twenty health points.
-Feeding foals speeds their twenty-minute growth.
+Feeding foals speeds their twenty-minute growth. One bite can do several of
+these at once, and food that does none of them stays in the hand
+([record](verification/2026-12-22-v1.14-track-5-small-mob-rules.md)).
+
+A rider whose eyes go under water leaves a mount in Java's
+`#dismounts_underwater`: horses, donkeys, mules, zombie horses, llamas,
+camels, pigs, striders, chickens, spiders, ravagers and happy ghasts (v1.14).
+The rider of a skeleton horse, a camel husk, a nautilus, a boat or a minecart
+stays on. The same goes for mobs that ride.
 
 A tamed horse needs a saddle for steering. Use horse armor to equip it;
 leather armor crafts from seven leather, while iron/gold/diamond armor and
@@ -107,6 +116,14 @@ others within nine blocks fall in behind it as a caravan of up to ten, each
 following the one ahead until it is ridden, led itself, or left 16 blocks
 behind. Foals take a random strength up to the
 stronger parent's (rarely one more) and a parent's coat.
+
+Trader llamas are llamas in all of this since v1.14: a random coat and
+strength under the merchant's blue decor, tamed by riding, a chest, a carpet
+in place of the decor, breeding with their kind and with llamas. While the
+merchant leads one nobody gets on it. Use a lead of your own or shears on it to
+take it from the merchant. It still leaves when its merchant's time is up,
+unless it is tamed, on a lead, ridden or named. A trader llama from an older save opens as it was: creamy, wild,
+and with one point of strength.
 
 Camels live in desert villages and need no taming: saddle one to steer it.
 Two players can ride; the rear rider moves forward when the front one gets
