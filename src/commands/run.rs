@@ -148,6 +148,15 @@ impl Server<'_> {
         pay(&mut self.allowance, n);
     }
 
+    /// v1.13 Track 7: work only a mod pays for, counted only for one, before
+    /// it is done. The error is for a mod that can't.
+    pub(super) fn mod_pays(&mut self, work: impl FnOnce() -> u64) -> Result<(), String> {
+        if self.allowance.is_some() {
+            pay(&mut self.allowance, work());
+        }
+        if self.allowance == Some(0) { Err(TOO_MUCH.into()) } else { Ok(()) }
+    }
+
     pub(super) fn loaded_level(&self, dimension: Dimension) -> Result<usize, String> {
         self.level_of(dimension).ok_or_else(|| NOT_LOADED.into())
     }
@@ -626,7 +635,10 @@ impl Server<'_> {
             Step::Store(_) => one(*s),
             // v1.6 Track 2.
             Step::On(relation) => Ok(self.related(s, *relation)),
-            Step::Summon(kind) => one(self.summon_source(s, *kind)?),
+            Step::Summon(kind) => {
+                self.entity_room()?;
+                one(self.summon_source(s, *kind)?)
+            }
             // `chain_from` queues it.
             Step::IfFunction(..) => one(*s),
         }

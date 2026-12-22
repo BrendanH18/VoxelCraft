@@ -751,6 +751,11 @@ impl Scoreboard {
         (self.scores.len(), self.scores.values().map(BTreeMap::len).sum())
     }
 
+    /// How many holders have a score, without counting the scores.
+    pub fn holder_count(&self) -> usize {
+        self.scores.len()
+    }
+
     /// `getTrackedPlayers`: every holder with a score entry, sorted (Java's
     /// order is a hash map's).
     pub fn holders(&self) -> Vec<String> {

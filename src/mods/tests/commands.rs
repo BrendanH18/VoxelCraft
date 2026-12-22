@@ -8,6 +8,7 @@ use glam::{DVec3, IVec2};
 
 use super::*;
 use crate::agent::{PermissionLevel, unknown_command};
+use crate::commands::data::CommandStorage;
 use crate::commands::function::{FunctionLibrary, Functions, Schedule};
 use crate::commands::{Output, PlayerRef, Reply, offline_uuid};
 use crate::entity::targets::Key;
@@ -27,6 +28,7 @@ struct Scene {
     rules: GameRules,
     board: Scoreboard,
     functions: Functions,
+    storage: CommandStorage,
     players: Vec<(&'static str, PlayerSession)>,
     outputs: Vec<Output>,
 }
@@ -45,6 +47,7 @@ impl Scene {
             rules: GameRules::default(),
             board: Scoreboard::default(),
             functions: Functions::default(),
+            storage: CommandStorage::default(),
             players: vec![("Ada", host), ("Bo", guest)],
             outputs: Vec::new(),
         }
@@ -57,6 +60,7 @@ impl Scene {
         let level = LevelRef { dimension: Dimension::Overworld, world: &mut self.world, entities: &mut self.entities };
         let mut server = Server::new(players, Dimension::Overworld, vec![level], &self.rules, 7);
         (server.scoreboard, server.functions) = (Some(&mut self.board), Some(&mut self.functions));
+        server.storage = Some(&mut self.storage);
         (server.mods, server.mod_view) = (mods.clone(), Some(View::default()));
         let out = f(&mut server);
         self.outputs = std::mem::take(&mut server.outputs);
@@ -677,6 +681,114 @@ fn a_mod_pays_for_what_its_commands_do() {
 }
 
 #[test]
+fn a_mod_pays_for_the_work_the_commands_dont_count() {
+    let f = Folder::new("pays-more");
+    f.code("puppet", &puppet());
+    let mods = f.start();
+    let mut s = Scene::new();
+    for i in 0..60 {
+        s.cow(f64::from(i % 10) * 0.5);
+    }
+    let cost = |s: &mut Scene, line: &str| {
+        (0..10).for_each(|_| mods.refill());
+        let before = fuel(&mods, "puppet");
+        let reply = s.op(&mods, json!({"op": "command.run", "command": line})).unwrap();
+        assert!(!reply["errors"].to_string().contains("too much"), "{line}: {reply}");
+        before - fuel(&mods, "puppet")
+    };
+    s.functions(&[("macro", &"$scoreboard objectives add $(a) dummy\n".repeat(50)), ("plain", "say hello")]);
+    // Each does much more than the one before it.
+    for (little, much) in [
+        ("setblock 3 75 3 stone", "setblock 3 75 3 glowstone"),
+        ("execute if entity @e[type=cow]", "execute if entity @e[type=cow,nbt={OnGround:5b}]"),
+        ("tellraw Ada \"cows\"", "tellraw Ada {\"selector\":\"@e[type=cow]\"}"),
+        ("give Ada stone", "give @a stone"),
+        ("recipe give Ada minecraft:stone_bricks", "recipe give Ada *"),
+        ("xp add Ada 1", "summon cow 8 61 8 {Health:5f}"),
+        ("spreadplayers 8 8 0 8 false Ada", "spreadplayers 8 8 1 30 false @e[type=cow]"),
+        ("function t:plain", "function t:macro {a:1}"),
+        ("xp add Ada 1", "place feature minecraft:oak 5 61 5"),
+        ("place feature minecraft:oak 5 61 5", "locate biome minecraft:plains"),
+    ] {
+        let (a, b) = (cost(&mut s, little), cost(&mut s, much));
+        assert!(b > a + a / 6, "{little} is {a}, {much} is {b}");
+    }
+    // Three searches take seconds, which no fuel pays for.
+    for name in ["ancient_city", "trail_ruins", "trial_chambers"] {
+        let line = format!("locate structure {name}");
+        let reply = s.op(&mods, json!({"op": "command.run", "command": line})).unwrap();
+        let no = format!("A mod can't look for minecraft:{name}: the search would stop the game");
+        assert_eq!(reply, json!({"result": 0, "feedback": [], "errors": [no]}));
+    }
+}
+
+/// What a mod's commands leave in the world is bounded; what others do isn't.
+#[test]
+fn a_mods_commands_dont_fill_the_world() {
+    let f = Folder::new("fills");
+    f.code("puppet", &puppet());
+    let mods = f.start();
+    let mut s = Scene::new();
+    let run = |s: &mut Scene, line: &str| {
+        (0..10).for_each(|_| mods.refill());
+        let mut reply = s.op(&mods, json!({"op": "command.run", "command": line})).unwrap();
+        (reply["result"].as_i64().unwrap(), reply["errors"].take())
+    };
+
+    // Storage: the same large list under one name after another.
+    s.says(&mods, "data merge storage t:s {a:[1,2,3,4,5,6,7,8]}");
+    (0..12).for_each(|_| drop(s.says(&mods, "data modify storage t:s a append from storage t:s a[]")));
+    let copy = |i: usize| format!("data modify storage t:s{i} a set from storage t:s a");
+    let mut names = 0;
+    let full = loop {
+        match run(&mut s, &copy(names)) {
+            (0, errors) => break errors,
+            _ => names += 1,
+        }
+        assert!(names < 100);
+    };
+    assert_eq!(full, json!([format!("Command storage is too full for a mod to add to t:s{names}")]));
+    // Each weighs 32,768, and the first was there before.
+    assert_eq!(names, 6);
+    assert_eq!(run(&mut s, "data modify storage t:s0 b set value 1").1, json!([]), "there is a little room");
+    assert_eq!(run(&mut s, "data remove storage t:s0 a").1, json!([]), "it may take away");
+    assert_eq!(run(&mut s, &copy(names)).1, json!([]));
+    assert_eq!(s.says(&mods, &copy(0)).len(), 1, "a player may");
+    assert!(s.storage.weight() > limits::COMMAND_STORAGE_WEIGHT);
+
+    // Scores: a world keeps 65,536 when it is loaded.
+    s.says(&mods, "scoreboard objectives add n dummy");
+    s.server(&mods, |g| (0..limits::SCORE_HOLDERS).for_each(|i| g.board_mut().set(&format!("h{i}"), "n", 1, None)));
+    let no = json!(["The scoreboard has too many scores for a mod to add one"]);
+    assert_eq!(run(&mut s, "scoreboard players set new n 1"), (0, no.clone()));
+    assert_eq!(run(&mut s, "scoreboard players set h7 n 5"), (5, json!([])));
+    assert_eq!(run(&mut s, "execute store result score new n run list").1, no);
+    for name in ["o", "p", "q"] {
+        s.says(&mods, &format!("scoreboard objectives add {name} dummy"));
+        s.server(&mods, |g| (0..16_000).for_each(|i| g.board_mut().set(&format!("h{i}"), name, 1, None)));
+    }
+    s.says(&mods, "scoreboard objectives add r dummy");
+    assert_eq!(run(&mut s, "scoreboard players set h7 r 1"), (1, json!([])), "it has a score, and there is room");
+    assert_eq!(run(&mut s, "scoreboard players set * r 1"), (0, no.clone()));
+    assert_eq!(s.score("h9", "r"), None);
+    // The scoreboard's names are too many to look for a player's UUID in.
+    let asked = s.op(&mods, json!({"op": "score.get", "objective": "n", "holder": offline_uuid("h9")}));
+    assert!(asked.as_ref().is_err_and(|e| e.contains("give the name")), "{asked:?}");
+    assert_eq!(s.says(&mods, "scoreboard players set new n 1"), ["Set [n] for new to 1"], "a player may");
+
+    // Entities.
+    for i in 0..limits::COMMAND_WORLD_ENTITIES - 1 {
+        s.cow((i % 10) as f64);
+    }
+    assert_eq!(run(&mut s, "summon cow 8 61 8"), (1, json!([])));
+    let no = json!(["There are too many entities for a mod to add one"]);
+    for line in ["summon cow 8 61 8", "execute summon cow run list", "loot spawn 8 61 8 loot minecraft:entities/cow"] {
+        assert_eq!(run(&mut s, line), (0, no.clone()), "{line}");
+    }
+    assert_eq!(s.says(&mods, "summon cow 8 61 8"), ["Summoned new Cow"]);
+}
+
+#[test]
 fn a_command_too_big_for_a_mods_fuel_ends_and_stops_it() {
     for line in ["function t:forever", "execute as @e as @e as @e as @e run try_me", "fill -16 70 -16 15 101 15 stone"]
     {
@@ -804,6 +916,7 @@ fn a_scoreboard_a_mod_filled_takes_no_more_from_it() {
     let mods = f.start();
     let mut s = Scene::new();
     s.says(&mods, "scoreboard objectives add n dummy");
+    s.says(&mods, "scoreboard objectives add t trigger");
     s.server(&mods, |g| {
         for i in 0..limits::SCORE_HOLDERS {
             g.board_mut().set(&format!("h{i}"), "n", 1, None);
@@ -963,4 +1076,299 @@ fn a_mod_plays_only_so_many_sounds_in_a_tick() {
     assert_eq!(s.op(&mods, play.clone()), Err("a mod can play 256 sounds in a tick".into()));
     mods.begin_tick();
     assert!(s.op(&mods, play).is_ok());
+}
+
+/// What the work behind the operations costs in real time, for the numbers
+/// in `limits.rs`: about 0.5 ms for each million of fuel. Run with
+/// `cargo test --profile ci --lib mods::tests::commands::how_long -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn how_long_the_work_takes() {
+    let f = Folder::new("time-commands");
+    f.code("puppet", &puppet());
+    let mut mods = f.start();
+    let mut s = Scene::new();
+    for i in 0..200 {
+        s.cow(f64::from(i % 20) * 0.3);
+    }
+    s.says(&mods, "scoreboard objectives add n dummy");
+    s.server(&mods, |g| (0..5000).for_each(|i| g.board_mut().set(&format!("h{i}"), "n", 1, None)));
+    s.functions(&[
+        ("f", &"scoreboard players add x n 1\n".repeat(1000)),
+        ("g", &"execute as @a run tag @s add x\n".repeat(500)),
+    ]);
+    let run = |line: &str| json!({"op": "command.run", "command": line});
+    let here = json!(FEET.to_array());
+    let level = "minecraft:overworld";
+    let requests = [
+        run("list"),
+        run("scoreboard players add x n 1"),
+        run("scoreboard players operation x n += h7 n"),
+        run("scoreboard players list"),
+        run("scoreboard players reset h9"),
+        run("nothing_like_it"),
+        run("give Ada diamond_sword 1"),
+        run("tellraw @a {\"text\":\"hello\",\"color\":\"red\"}"),
+        run("effect give @a speed 1 1"),
+        run("execute if entity @e[type=cow]"),
+        run("execute as @e run execute if entity @e[type=pig]"),
+        run("execute as @e at @s run execute if block ~ ~-1 ~ stone"),
+        run("data get entity Ada"),
+        run("data get entity @e[type=cow,limit=1]"),
+        run("tag @e add seen"),
+        run("tp @e[type=cow] ~ ~ ~"),
+        run("summon cow 8 61 8"),
+        run("spreadplayers 8 8 1 8 false @e[type=cow]"),
+        run("fill 0 70 0 15 85 15 stone"),
+        run("fill 0 70 0 15 85 15 air"),
+        run("fill 0 70 0 15 85 15 glowstone"),
+        run("fill 0 70 0 15 85 15 chest"),
+        run("fill 0 70 0 15 85 15 air"),
+        run("clone 0 55 0 15 60 15 0 90 0"),
+        run("fillbiome 0 60 0 15 75 15 minecraft:desert"),
+        run("setblock 3 75 3 stone"),
+        run("setblock 3 75 3 air"),
+        run("function t:f"),
+        run("function t:g"),
+        run("place feature minecraft:oak 5 61 5"),
+        run("place structure minecraft:village_plains 5 61 5"),
+        run("locate structure minecraft:village_plains"),
+        run("locate structure minecraft:mansion"),
+        run("locate biome minecraft:mushroom_fields"),
+        run("loot give Ada loot minecraft:chests/simple_dungeon"),
+        run("recipe give Ada *"),
+        run("advancement grant Ada everything"),
+        run("advancement revoke Ada everything"),
+        run("particle flame 8 61 8 1 1 1 0 1000"),
+        run("playsound minecraft:block.bell.use master @a"),
+        json!({"op": "score.get", "objective": "n", "holder": "h5"}),
+        json!({"op": "score.set", "objective": "n", "holder": "h5", "value": 3}),
+        json!({"op": "score.set", "objective": "n", "holder": "brand_new", "value": 3}),
+        json!({"op": "score.get", "objective": "n", "holder": offline_uuid("h4999")}),
+        json!({"op": "score.objective", "action": "list"}),
+        json!({"op": "score.objective", "action": "create", "name": "more"}),
+        json!({"op": "score.objective", "action": "remove", "name": "more"}),
+        json!({"op": "score.display", "slot": "sidebar", "objective": "n"}),
+        json!({"op": "effect.sound", "sound": "block.bell.use"}),
+        json!({"op": "effect.stop_sound"}),
+        json!({"op": "effect.particle", "particle": "flame", "level": level, "pos": here, "count": 1}),
+        json!({"op": "effect.particle", "particle": "flame", "level": level, "pos": here, "count": 1000}),
+        json!({"op": "effect.particle", "particle": "heart", "level": level, "pos": here, "count": 16_384}),
+    ];
+    let ops = requests.len();
+    // Then each of these a hundred times in a function, whose text nobody
+    // reads: the command's own price.
+    s.says(&mods, r#"data merge storage t:s {list:[1,2,3,4,5,6,7,8,9],m:{a:1b,b:"two"}}"#);
+    let in_functions = [
+        "scoreboard players add x n 1",
+        "scoreboard players set new n 1",
+        "scoreboard players operation x n += h7 n",
+        "execute if score x n matches 5..",
+        "give Ada stone",
+        "clear Ada stone 1",
+        "item replace entity Ada hotbar.0 with diamond_sword[custom_name='Edge']",
+        "loot give Ada loot minecraft:chests/simple_dungeon",
+        "loot spawn 8 61 8 loot minecraft:entities/zombie",
+        "recipe give Ada *",
+        "recipe take Ada *",
+        "advancement grant Ada everything",
+        "advancement revoke Ada everything",
+        "xp add Ada 1",
+        "effect give Ada speed 1 1",
+        "effect clear Ada",
+        "enchant Ada sharpness",
+        "attribute Ada max_health get",
+        "attribute Ada max_health base set 20",
+        "gamemode survival Ada",
+        "tag Ada add x",
+        "tag Ada list",
+        "tellraw Ada {\"text\":\"hello\",\"color\":\"red\"}",
+        "tellraw Ada {\"selector\":\"@e[type=cow]\"}",
+        "title Ada actionbar \"x\"",
+        "say hello",
+        "msg Ada hello",
+        "data get entity Ada",
+        "data get entity Ada Pos[0]",
+        "data get entity @e[type=cow,limit=1]",
+        "data modify storage t:s copy set from entity Ada",
+        "data modify storage t:s m.a set value 5b",
+        "data modify storage t:s list append from storage t:s m",
+        "data get storage t:s",
+        "execute if data entity Ada {OnGround:1b}",
+        "execute if entity @e[type=cow,nbt={OnGround:5b}]",
+        "execute if entity @e[type=cow,limit=1,sort=nearest]",
+        "execute if entity @e[type=cow,limit=1,sort=random]",
+        "execute if entity @e[type=cow,scores={n=5}]",
+        "execute if entity @e[type=cow,predicate=t:none]",
+        "execute if block 8 60 8 stone",
+        "execute if blocks 0 55 0 15 60 15 0 90 0 all",
+        "execute if biome 8 61 8 plains",
+        "execute if items entity Ada container.* stone",
+        "execute positioned over motion_blocking if entity @p",
+        "execute summon cow run tag @s add new",
+        "summon cow 8 61 8",
+        "summon zombie 8 61 8 {Health:5f,CustomName:'x'}",
+        "tp Ada ~ ~ ~",
+        "tp Ada ~ ~ ~ facing entity @n[type=cow]",
+        "rotate Ada 0 0",
+        "ride Ada dismount",
+        "spawnpoint Ada",
+        "setblock 3 75 3 stone",
+        "setblock 3 75 3 chest{Items:[{Slot:0b,id:'stone'}]}",
+        "setblock 3 75 3 air",
+        "fill 0 70 0 3 73 3 stone",
+        "fill 0 70 0 3 73 3 air",
+        "particle flame 8 61 8 1 1 1 0 1000",
+        "particle flame 8 61 8 1 1 1 0 10",
+        "playsound minecraft:block.bell.use master @a 8 61 8",
+        "stopsound @a",
+        "random value 1..100",
+        "compute 1 + 2",
+        "schedule function t:f 5t",
+        "schedule clear t:f",
+        "bossbar list",
+        "team list",
+        "team add red",
+        "team join red Ada",
+        "trigger n",
+        "forceload query",
+        "worldborder get",
+        "tick query",
+        "waypoint list",
+        "stopwatch create t:w",
+        "stopwatch query t:w",
+        "dialog clear Ada",
+        "swing Ada",
+        "damage Ada 0.01",
+        "kill @e[type=pig]",
+        "function t:empty",
+        "function t:macro {a:1}",
+        "return run list",
+        "time add 1",
+        "weather clear",
+        "gamerule keep_inventory",
+        "difficulty",
+        "list",
+        "seed",
+        "me waves",
+        // Two lines that undo each other, so that each changes something.
+        "recipe give Ada *\nrecipe take Ada *",
+        "advancement grant Ada everything\nadvancement revoke Ada everything",
+        "setblock 3 75 3 stone\nsetblock 3 75 3 air",
+        "setblock 3 75 3 redstone_block\nsetblock 3 75 3 air",
+        "setblock 3 75 3 glowstone\nsetblock 3 75 3 air",
+        "fill 0 70 0 3 73 3 stone\nfill 0 70 0 3 73 3 air",
+        "fill 0 70 0 3 73 3 glowstone\nfill 0 70 0 3 73 3 air",
+        "fill 0 70 0 3 73 3 water\nfill 0 70 0 3 73 3 air",
+        "fill 0 70 0 3 73 3 chest\nfill 0 70 0 3 73 3 air",
+        "scoreboard players add * n 1",
+        "scoreboard players operation x n += * n",
+        "scoreboard players operation @a n += @e n",
+        "scoreboard players enable * t",
+        "team join red *\nteam leave *",
+        "execute store result score * n run list",
+        "scoreboard players list x",
+        "execute if data entity Ada {OnGround:1b} run list",
+        "tellraw @a [{\"score\":{\"name\":\"x\",\"objective\":\"n\"}},{\"nbt\":\"Pos\",\"entity\":\"@e[type=cow]\"}]",
+        "place feature oak 5 61 5",
+        "locate biome deep_dark",
+        "particle flame 8 61 8 1 1 1 0 2000000000",
+        "spreadplayers 8 8 1 8 false @a",
+        "effect give @e speed 1 1\neffect clear @e",
+        "fillbiome 0 60 0 3 63 3 desert\nfillbiome 0 60 0 3 63 3 plains",
+        "tag Ada add x\ntag Ada remove x",
+        "team join red Ada\nteam leave Ada",
+        "scoreboard objectives add q dummy\nscoreboard objectives remove q",
+        "bossbar add t:b \"x\"\nbossbar set t:b players @a\nbossbar remove t:b",
+        "forceload add 0 0\nforceload remove 0 0",
+        "gamemode creative Ada\ngamemode survival Ada",
+        "attribute Ada max_health modifier add t:m 1 add_value\nattribute Ada max_health modifier remove t:m",
+        "fillbiome 0 60 0 15 75 15 minecraft:desert",
+        "fillbiome 0 60 0 15 75 15 minecraft:plains",
+    ];
+    // What has one price however long it takes, by itself.
+    let mut slow: Vec<(f64, String)> = Vec::new();
+    let mut time = |name: String, work: &mut dyn FnMut()| {
+        let start = std::time::Instant::now();
+        work();
+        slow.push((start.elapsed().as_secs_f64() * 1000.0, name));
+    };
+    use crate::commands::locate::{Locate, STRUCTURES, search};
+    use crate::world::terrain::{Biome, Dimension, Generator};
+    let from = glam::IVec3::new(8, 61, 8);
+    for level in [Dimension::Overworld, Dimension::Nether, Dimension::End] {
+        let generator = Generator::with_generation(3, level, crate::world::terrain::Generation::LATEST);
+        // Three aren't for mods: each takes seconds.
+        for name in STRUCTURES.into_iter().filter(|n| !["ancient_city", "trail_ruins", "trial_chambers"].contains(n)) {
+            let what = Locate::Structure(name.into());
+            time(format!("{level:?} {name}"), &mut || _ = search(&generator, level, from, &what));
+        }
+        for &biome in Biome::ALL.iter().filter(|_| level == Dimension::Overworld) {
+            let what = Locate::Biome(biome);
+            time(format!("{level:?} {what:?}"), &mut || _ = search(&generator, level, from, &what));
+        }
+        for &biome in crate::world::nether_biome::NetherBiome::ALL.iter().filter(|_| level == Dimension::Nether) {
+            let what = Locate::NetherBiome(biome);
+            time(format!("{level:?} {what:?}"), &mut || _ = search(&generator, level, from, &what));
+        }
+    }
+    for name in crate::world::World::feature_names() {
+        time(format!("feature {name}"), &mut || _ = s.world.place_feature(name, from));
+    }
+    slow.sort_by(|a, b| b.0.total_cmp(&a.0));
+    slow.iter().take(12).for_each(|(millis, name)| println!("{millis:8.3} ms alone: {name}"));
+    let requests: Vec<Value> =
+        requests.into_iter().chain(in_functions.iter().map(|_| run("function t:many"))).collect();
+    for (i, request) in requests.into_iter().enumerate() {
+        let mut text = request.to_string().chars().take(90).collect::<String>();
+        if let Some(line) = i.checked_sub(ops).map(|i| in_functions[i]) {
+            let many = 100;
+            let files = [("many", format!("{line}\n").repeat(many)), ("empty", String::new())];
+            let mut files: Vec<(String, Vec<u8>)> =
+                files.map(|(id, text)| (format!("t:{id}"), text.into_bytes())).into();
+            files.push(("t:macro".into(), b"$scoreboard players add x n $(a)".to_vec()));
+            files.push(("t:f".into(), b"list".to_vec()));
+            let library = FunctionLibrary::from_files(files, Vec::new());
+            if !library.errors.is_empty() {
+                println!("{line}: {:?}", library.errors);
+                continue;
+            }
+            s.functions = Functions::new(library, Schedule::default());
+            text = format!("{many} x {line}");
+        }
+        // The first time changes something; the best of the others may not.
+        let mut runs: Vec<(f64, u64)> = Vec::new();
+        let mut said = String::new();
+        for _ in 0..3 {
+            for _ in 0..10 {
+                mods.begin_tick();
+            }
+            let before = fuel(&mods, "puppet");
+            let start = std::time::Instant::now();
+            let mut view = View::default();
+            let wanted = request.clone();
+            let reply = s.server(&mods, |server| {
+                mods.call("puppet", Event::Message, wanted, Some(Access { server, view: &mut view }))
+            });
+            let millis = start.elapsed().as_secs_f64() * 1000.0;
+            said = format!("{reply:?}").chars().skip(17).take(100).collect();
+            if !mods.is_running("puppet") {
+                println!("{:8.3} ms/M {millis:8.3} ms {text} stopped it: {said}", millis / 50.0);
+                mods = f.start();
+                runs.clear();
+                break;
+            }
+            runs.push((millis, before - fuel(&mods, "puppet")));
+        }
+        if runs.is_empty() {
+            continue;
+        }
+        let first = runs[0];
+        let best = runs[1..].iter().copied().fold((f64::MAX, 0), |a, b| if b.0 < a.0 { b } else { a });
+        let each = |(millis, cost): (f64, u64)| millis / cost.max(1) as f64 * 1e6;
+        println!("{:8.3} {:8.3} ms/M {:8.3} ms {:>10} {text} | {said}", each(first), each(best), best.0, best.1);
+        s.entities.particles.drain().for_each(drop);
+        s.entities.mobs.truncate(200);
+        s.entities.items.clear();
+    }
 }

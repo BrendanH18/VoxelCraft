@@ -578,6 +578,8 @@ impl Server<'_> {
             }
             Content::Selector { selector, separator, .. } => {
                 let found = self.optional(selector, source)?;
+                // v1.13 Track 7: a mod pays for the names.
+                self.mod_pays(|| 6 * found.len() as u64)?;
                 // `ComponentUtils.DEFAULT_SEPARATOR`: a grey comma.
                 let sep = match separator {
                     Some(s) => self.resolve_at(s, source, player, depth + 1, budget)?,
@@ -598,6 +600,7 @@ impl Server<'_> {
                     // v1.13 Track 7: a few short components can each show a
                     // whole storage.
                     self.spend(values.iter().map(Tag::weight).sum())?;
+                    self.mod_pays(|| 12 * values.len() as u64)?;
                     // `ComponentUtils.DEFAULT_NO_STYLE_SEPARATOR`.
                     let sep = match separator {
                         Some(s) => self.resolve_at(s, source, player, depth + 1, budget)?,

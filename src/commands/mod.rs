@@ -601,6 +601,9 @@ pub struct Server<'a> {
     nested: u32,
     /// The fuel left for a mod's `command.run`; `None` when no mod asked.
     allowance: Option<u64>,
+    /// The work a mod pays for each player or entity the running command
+    /// names ([`Self::toll`]).
+    each: u64,
 }
 
 /// The most feedback lines one command keeps: the chat's own history.
@@ -656,6 +659,7 @@ impl<'a> Server<'a> {
             mod_view: None,
             nested: 0,
             allowance: None,
+            each: 0,
         }
     }
 

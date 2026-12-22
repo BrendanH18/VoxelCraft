@@ -425,6 +425,8 @@ impl Server<'_> {
             original.clone()
         };
         for f in functions {
+            // v1.13 Track 7: a mod pays for reading the lines made here.
+            self.mod_pays(|| 8 * f.macros())?;
             let lines = match f.instantiate(arguments) {
                 Ok(lines) => lines,
                 Err(e) => {

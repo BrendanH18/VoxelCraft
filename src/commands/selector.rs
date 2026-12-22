@@ -463,6 +463,18 @@ impl Selector {
         let found = self.find_with(server, source, &mut rng, &mut spent);
         server.work(spent);
         server.rng = rng;
+        // v1.13 Track 7: what a mod pays beyond that for the slow tests, and
+        // for what the command does with each it finds.
+        // The command itself says when that was too much.
+        let each = server.each;
+        let _ = server.mod_pays(|| {
+            let slow = |test: &Test| match test {
+                Test::Nbt(..) => 12,
+                Test::Predicate(..) => 3,
+                _ => 0,
+            };
+            self.tests.iter().map(slow).sum::<u64>() * spent + each * found.len() as u64
+        });
         found
     }
 

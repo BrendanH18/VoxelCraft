@@ -265,7 +265,14 @@ impl Server<'_> {
         let mut least = f64::from(f32::MAX);
         let mut round = 0;
         let mut spent = 0;
+        // v1.13 Track 7: a round looks at each pair, 40 in about the time of
+        // one unit of work.
+        let pairs = (spots.len() * spots.len() / 40 + 1) as u64;
         while round < ROUNDS && collisions {
+            super::run::pay(&mut self.allowance, pairs);
+            if self.allowance == Some(0) {
+                return Err(super::run::TOO_MUCH.into());
+            }
             collisions = false;
             least = f64::from(f32::MAX);
             for i in 0..spots.len() {
@@ -311,7 +318,7 @@ impl Server<'_> {
                 if ground.sections > spent {
                     let new = ground.sections - spent;
                     spent = ground.sections;
-                    if self.spent > super::run::BUDGET || self.allowance == Some(0) {
+                    if self.spent > super::run::BUDGET {
                         return Err(super::run::TOO_MUCH.into());
                     }
                     self.spent += new * SECTION_COST;

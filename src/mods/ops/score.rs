@@ -14,7 +14,7 @@ pub static GROUP: Group = Group {
     ops: &[op("get", get), op("set", set), op("add", add), op("objective", objective), op("display", display)],
 };
 
-const FUEL: u64 = 4_000;
+const FUEL: u64 = 6_000;
 
 /// `score.get {objective, holder}`: the score, or null without one.
 fn get(ctx: &mut Ctx, args: &Args) -> OpResult {
@@ -152,10 +152,24 @@ fn named(ctx: &mut Ctx, args: &Args) -> Result<(String, String), OpError> {
             let name = values::target_uuid(server, entity).ok_or("that entity can't have a score")?;
             return Ok((name, objective));
         }
-        // An entity that isn't loaded, or a player who isn't online.
+        // An entity that isn't loaded is there by its UUID.
         let holders = server.board().holders();
-        ctx.charge(1_000 * holders.len() as u64)?;
-        let known = holders.into_iter().find(|h| *h == uuid.to_string() || same(uuid, h));
+        ctx.charge(100 * holders.len() as u64)?;
+        let id = uuid.to_string();
+        if holders.contains(&id) {
+            return Ok((id, objective));
+        }
+        // A player who isn't online is there by name, and each name has to
+        // be made into its UUID to compare them.
+        let names: Vec<String> = holders.into_iter().filter(|name| player_name(name)).collect();
+        if names.len() > limits::SCORE_NAMES_TRIED {
+            return Err(
+                "nobody online has that UUID, and the scoreboard has too many names to find whose it is: give the name"
+                    .into(),
+            );
+        }
+        ctx.charge(5_000 * names.len() as u64)?;
+        let known = names.into_iter().find(|name| same(uuid, name));
         return Ok((known.ok_or("no player, loaded entity or score has that UUID")?, objective));
     }
     let good = !name.starts_with('@') && name != "*" && !name.contains(|c: char| c.is_whitespace() || c.is_control());
@@ -170,6 +184,11 @@ fn named(ctx: &mut Ctx, args: &Args) -> Result<(String, String), OpError> {
     let server = ctx.server()?;
     let player = modded::player(server, name).filter(|_| !name.starts_with('#'));
     Ok((player.map_or_else(|| name.to_owned(), |i| server.players[i].name.clone()), objective))
+}
+
+/// Whether a player could be called that.
+fn player_name(name: &str) -> bool {
+    (1..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 /// Whether `uuid` is the player's who is called `name`.

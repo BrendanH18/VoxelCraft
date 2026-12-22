@@ -124,16 +124,33 @@ pub const COMMAND_ENTITIES: usize = 4_096;
 pub const COMMAND_FEEDBACK: usize = 16 << 10;
 pub const COMMAND_ERROR_CHARS: usize = 1_024;
 /// What `command.run` costs before the command runs, each command it runs
-/// (a function's too), each unit of the work the commands count (testing an
-/// entity is 1, changing a block 16), and one that counts none and takes
-/// long: `/locate`, `/place`, `/reload` and `/datapack`.
-pub const COMMAND_RUN_FUEL: u64 = 50_000;
+/// (a function's too), and each unit of the work the commands count (testing
+/// an entity is 1, changing a block 16).
+pub const COMMAND_RUN_FUEL: u64 = 20_000;
 pub const COMMAND_FUEL: u64 = 4_000;
 pub const COMMAND_WORK_FUEL: u64 = 300;
+/// Those whose work isn't counted: `/place` (before a template's blocks);
+/// `/datapack`; and `/locate` and `/reload`, which take most of what an
+/// event may use.
+pub const COMMAND_PLACE_FUEL: u64 = 5_000_000;
 pub const COMMAND_SLOW_FUEL: u64 = 20_000_000;
+pub const COMMAND_SLOWEST_FUEL: u64 = 40_000_000;
+/// The work of giving an item, loot, a recipe or an advancement to each
+/// player or entity, and of giving every recipe or advancement.
+pub const COMMAND_EACH_WORK: u64 = 25;
+pub const COMMAND_ALL_WORK: u64 = 1_500;
+/// The mobs, items, minecarts and decorations in the loaded levels before a
+/// mod's command can't add one.
+pub const COMMAND_WORLD_ENTITIES: usize = 4_096;
+/// How much `/data` may store for a mod, in the world's own measure: a value
+/// is 1, and 16 letters of text are 1 more.
+pub const COMMAND_STORAGE_WEIGHT: u64 = 250_000;
 /// The holders and scores a scoreboard may have before a mod can't add one.
 pub const SCORE_HOLDERS: usize = 16_384;
 pub const SCORES: usize = 65_536;
+/// The names a mod's UUID is compared with to find a player who isn't
+/// online: each takes an MD5.
+pub const SCORE_NAMES_TRIED: usize = 2_048;
 /// The objectives a mod may add to.
 pub const SCORE_OBJECTIVES: usize = 1_024;
 /// The length of a holder's or an objective's name.

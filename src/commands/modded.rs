@@ -20,15 +20,24 @@ use rustc_hash::FxHashMap;
 use serde_json::{Map, Value, json};
 
 use super::blocks::BlockArg;
-use super::parse::{Cmd, ROOTS};
+use super::datapack::DataPackCmd;
+use super::locate::Locate;
+use super::parse::{Cmd, ROOTS, Wanted};
 use super::reader::{Parse, Position, Reader, SyntaxError, error_lines};
+use super::scoreboard::{Holders, ScoreCmd};
 use super::selector::{ENTITIES, ENTITY, PLAYER, PLAYERS, Selector};
 use super::{SERVER_CALLER, Server, Source, Target};
 use crate::agent::PermissionLevel;
+use crate::entity::Entities;
 use crate::inventory::Stack;
 use crate::mods::{Access, limits, values};
+use crate::nbt::Compound;
 use crate::world::block::Block;
 use crate::world::terrain::Dimension;
+
+/// The structures whose search builds each one it looks at: seconds of work
+/// a mod's fuel can't pay for.
+const SLOW_SEARCHES: [&str; 3] = ["ancient_city", "trail_ruins", "trial_chambers"];
 
 /// What an argument takes.
 #[derive(Clone, Debug, PartialEq)]
@@ -702,12 +711,119 @@ impl Server<'_> {
     /// their own.
     pub(super) fn toll(&mut self, cmd: &Cmd) -> Result<(), String> {
         let fuel = match cmd {
-            Cmd::Locate(_) | Cmd::Place(_) | Cmd::DataPack(_) => limits::COMMAND_SLOW_FUEL,
+            Cmd::Locate(Locate::Structure(name)) if SLOW_SEARCHES.contains(&name.as_str()) => {
+                return Err(format!("A mod can't look for minecraft:{name}: the search would stop the game"));
+            }
+            Cmd::Locate(_) | Cmd::DataPack(DataPackCmd::Reload) => limits::COMMAND_SLOWEST_FUEL,
+            Cmd::DataPack(_) => limits::COMMAND_SLOW_FUEL,
+            Cmd::Place(_) => limits::COMMAND_PLACE_FUEL,
             _ => limits::COMMAND_FUEL,
         };
+        self.each = match cmd {
+            Cmd::Recipe { recipe: None, .. } | Cmd::Advancement { wanted: Wanted::Everything, .. } => {
+                limits::COMMAND_ALL_WORK
+            }
+            Cmd::Give(..)
+            | Cmd::Item(_)
+            | Cmd::Loot(_)
+            | Cmd::Spread(_)
+            | Cmd::Recipe { .. }
+            | Cmd::Advancement { .. } => limits::COMMAND_EACH_WORK,
+            _ => 0,
+        };
+        let more = match cmd {
+            Cmd::Give(..) | Cmd::Item(_) | Cmd::Loot(_) | Cmd::Summon(_, _, Some(_)) => limits::COMMAND_EACH_WORK,
+            _ => 0,
+        };
+        let fuel = fuel + more * limits::COMMAND_WORK_FUEL;
+        if matches!(cmd, Cmd::Summon(..) | Cmd::Give(..) | Cmd::Loot(_)) {
+            self.entity_room()?;
+        }
         let left = self.allowance.unwrap_or(u64::MAX);
         self.allowance = Some(left.saturating_sub(fuel));
         if left < fuel { Err(super::run::TOO_MUCH.into()) } else { Ok(()) }
+    }
+
+    /// Whether a mod's command may add an entity to the game.
+    pub(super) fn entity_room(&self) -> Result<(), String> {
+        let count = |e: &Entities| e.mobs.len() + e.items.len() + e.minecarts.len() + e.decor.len();
+        if self.allowance.is_some()
+            && self.levels.iter().map(|l| count(l.entities)).sum::<usize>() >= limits::COMMAND_WORLD_ENTITIES
+        {
+            return Err("There are too many entities for a mod to add one".into());
+        }
+        Ok(())
+    }
+
+    /// Whether a mod's command may do `cmd`: a world keeps only so many
+    /// scores ([`crate::scoreboard::Scoreboard::from_json`]).
+    pub(super) fn score_room(&mut self, cmd: &ScoreCmd) -> Result<(), String> {
+        match cmd {
+            ScoreCmd::Set(who, name, _)
+            | ScoreCmd::Add(who, name, _)
+            | ScoreCmd::Remove(who, name, _)
+            | ScoreCmd::Enable(who, name)
+            | ScoreCmd::DisplayName(who, name, _)
+            | ScoreCmd::DisplayFormat(who, name, _)
+            | ScoreCmd::Operation(who, name, ..) => self.may_score(who, name),
+            // Each holder may have a score of it.
+            ScoreCmd::ObjectivesRemove(_) => {
+                let holders = self.board().holder_count() as u64;
+                self.mod_pays(|| holders / 7)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) fn may_score(&mut self, who: &Holders, objective: &str) -> Result<(), String> {
+        if self.allowance.is_none() {
+            return Ok(());
+        }
+        let board = self.board();
+        let holders = board.holder_count();
+        // How many scores it could add, and whether to a new holder.
+        let (new, stranger) = match who {
+            Holders::Name(name) if board.score(name, objective).is_some() => return Ok(()),
+            Holders::Name(name) => (1, board.scores_of(name).is_empty()),
+            Holders::Selector(_) => (limits::COMMAND_WORLD_ENTITIES, true),
+            Holders::All => (holders, false),
+        };
+        let full = "The scoreboard has too many scores for a mod to add one";
+        if stranger && holders >= limits::SCORE_HOLDERS {
+            return Err(full.into());
+        }
+        // Counting them looks at each holder.
+        if holders * board.objectives().len() + new > limits::SCORES {
+            self.mod_pays(|| holders as u64 / 15)?;
+            if self.board().counts().1 + new > limits::SCORES {
+                return Err(full.into());
+            }
+        }
+        Ok(())
+    }
+
+    /// A mod pays for taking `holders` out of their teams, each of which is
+    /// looked through.
+    pub(super) fn team_work(&mut self, holders: usize) -> Result<(), String> {
+        if self.allowance.is_none() {
+            return Ok(());
+        }
+        let most = self.board().teams().iter().map(|t| t.members.len()).max().unwrap_or(0);
+        self.mod_pays(|| holders as u64 * (1 + most as u64 / 10))
+    }
+
+    /// Whether a mod's command may store `new` at `id`: it is all kept in
+    /// memory and saved.
+    pub(super) fn storage_room(&mut self, id: &str, old: &Compound, new: &Compound) -> Result<(), String> {
+        if self.allowance.is_none() || new.weight() <= old.weight() {
+            return Ok(());
+        }
+        let all = self.storage.as_ref().map_or(0, |s| s.weight());
+        self.mod_pays(|| all / 20)?;
+        if all + new.weight() > old.weight() + limits::COMMAND_STORAGE_WEIGHT {
+            return Err(format!("Command storage is too full for a mod to add to {id}"));
+        }
+        Ok(())
     }
 
     /// Takes an entity out of the game for a mod: at once, or when the
