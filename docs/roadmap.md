@@ -4253,7 +4253,8 @@ First wave, which the others build on or which needs nothing from them:
 4. **Screens and sounds the engine lacks**: chest-like menus that belong to
    no block, for the host, split-screen seats and guests; dialogs shown to
    and answered by the right split-screen seat; any sound played by its
-   name, a resource pack's own included.
+   name, a resource pack's own included. Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.13-track-4-menus-dialogs-sounds.md)).
 
 Second wave, on tracks 0 and 1:
 
