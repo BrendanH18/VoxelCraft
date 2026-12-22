@@ -360,6 +360,12 @@ impl Queue {
         self.events.is_empty()
     }
 
+    /// Whether half of it is taken, which is where messages from other
+    /// computers stop: the rest is for what happens in the game.
+    pub fn half_full(&self) -> bool {
+        self.events.len() >= limits::QUEUE / 2 || self.bytes > limits::QUEUE_BYTES / 2
+    }
+
     /// Everything waiting. What these events cause waits for the next time,
     /// so two mods can't keep each other going for ever.
     pub fn take(&mut self) -> VecDeque<Queued> {

@@ -140,6 +140,8 @@ struct Slot {
     /// The time its code and operations took, for the log only: nothing a
     /// mod can see depends on it.
     spent: Duration,
+    /// The log was told that messages to it are dropped.
+    starved: bool,
 }
 
 enum State {
@@ -173,7 +175,7 @@ impl Slot {
             State::On(instance) => {
                 let mut me = instance.into_me();
                 me.quiet();
-                Slot { state: State::Off(Box::new(me)), fuel: 0, spent: Duration::ZERO }
+                Slot { state: State::Off(Box::new(me)), fuel: 0, spent: Duration::ZERO, starved: false }
             }
             State::Off(_) => self,
         }
@@ -329,7 +331,7 @@ impl Mods {
                     (State::Off(Box::new(me)), Some(reason))
                 }
             };
-            running.slots.push(Slot { state, fuel: limits::TICK_FUEL, spent: Duration::ZERO });
+            running.slots.push(Slot { state, fuel: limits::TICK_FUEL, spent: Duration::ZERO, starved: false });
             if let Some(reason) = failed {
                 running.note(running.slots.len() - 1, &reason);
             }
@@ -380,6 +382,22 @@ impl Mods {
         {
             s.push(event, Some(id), None, fields());
         }
+    }
+
+    /// Whether the mod `id` has code here, running or stopped.
+    pub fn has(&self, id: &str) -> bool {
+        self.0.as_ref().is_some_and(|s| s.mods.iter().any(|m| m.id() == id))
+    }
+
+    /// Queues a `message` from a mod's other half ([`ops::net`]) and says
+    /// whether there was room. It never takes the room of the game's own
+    /// events.
+    pub fn post_message(&self, id: &str, fields: impl FnOnce() -> Value) -> bool {
+        let room = self.0.as_ref().is_some_and(|s| !s.queue().half_full());
+        if room {
+            self.post_to(Event::Message, id, fields);
+        }
+        room
     }
 
     /// Queues `block.changed` for the mods that watch either block.
@@ -487,6 +505,14 @@ impl Mods {
                             && blocks.is_none_or(|b| b.iter().any(|b| me.subscriptions.watches(*b)))
                     }
                 };
+                // Others send messages, so they can't use up a mod's fuel.
+                if hears && queued.event == Event::Message && running.slots[at].fuel < limits::NET_FUEL_LEFT {
+                    if !std::mem::replace(&mut running.slots[at].starved, true) {
+                        let id = running.slots[at].me().id();
+                        log::warn!(target: "voxelcraft::mods", "mod {id} is low on fuel; messages to it are dropped");
+                    }
+                    continue;
+                }
                 if hears {
                     let _ = running.event(at, &queued.text, game.as_mut().map(Access::lend), &env);
                 }

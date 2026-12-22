@@ -654,6 +654,7 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
     // Every chunk the main level holds is a server's: none is meshed.
     game.world.set_background(true);
     game.lan.host = Some(listener);
+    game.lan.status.mods = game.hosted_mods();
     game.open_mods();
     log::info!("Done ({:.3}s)! For help, type \"help\"", started.elapsed().as_secs_f64());
     // `initServer` ends with a full save (`saveEverything(false, true, true)`).
@@ -798,6 +799,7 @@ impl Game {
             motd: server.config.motd.clone(),
             max_players: server.config.max_players as usize,
             favicon: server.config.server_icon.clone(),
+            mods: std::mem::take(&mut self.lan.status.mods),
         };
     }
 
@@ -2071,10 +2073,13 @@ pub(super) mod tests {
         game.agents.players.get_mut("Alex").unwrap().dimension = Some(Dimension::Nether);
         let mut alex = Connection::connect(address, "Alex").unwrap();
         let mut bo = Connection::connect(address, "Bo").unwrap();
-        let _zed = Connection::connect(address, "Zed").unwrap();
+        let mut zed = Connection::connect(address, "Zed").unwrap();
         let deadline = Instant::now() + Duration::from_secs(20);
         while game.online_guests().len() != 3 {
             game.poll_lan();
+            for guest in [&mut alex, &mut bo, &mut zed] {
+                guest.poll().unwrap();
+            }
             assert!(Instant::now() < deadline, "the guests join");
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -2136,6 +2141,9 @@ pub(super) mod tests {
         let deadline = Instant::now() + Duration::from_secs(20);
         while game.online_guests().len() != guests.len() {
             game.poll_lan();
+            for guest in &mut guests {
+                guest.poll().unwrap();
+            }
             assert!(Instant::now() < deadline, "all 20 guests join");
             std::thread::sleep(Duration::from_millis(5));
         }

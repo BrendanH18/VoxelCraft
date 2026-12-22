@@ -37,6 +37,8 @@ struct Session {
     statistics_wanted: bool,
     /// v1.11 Track 3: the status ping this connection is, if it is one.
     status: super::status::Exchange,
+    /// v1.13 Track 11: its handshake, until its mods are known.
+    gate: super::mods::Gate,
 }
 pub struct HeadlessHost {
     listener: Listener,
@@ -116,7 +118,13 @@ impl HeadlessHost {
             levels: Vec::new(),
             dimensions: BTreeMap::new(),
             arriving: BTreeMap::new(),
-            status: super::status::Info { motd: "A VoxelCraft Server".into(), max_players: MAX_PLAYERS, favicon: None },
+            status: super::status::Info {
+                motd: "A VoxelCraft Server".into(),
+                max_players: MAX_PLAYERS,
+                favicon: None,
+                // v1.13 Track 11: what a guest needs, too.
+                mods: super::mods::ModList::registered(),
+            },
         })
     }
 
@@ -306,6 +314,7 @@ impl HeadlessHost {
                 advancements_sent: None,
                 statistics_wanted: false,
                 status: Default::default(),
+                gate: Default::default(),
             });
         }
         let mut sessions = std::mem::take(&mut self.sessions);
@@ -328,6 +337,18 @@ impl HeadlessHost {
                         super::status::Answer::Closed => return false,
                         super::status::Answer::Join => {}
                     }
+                    // v1.13 Track 11: the version first, then the mods.
+                    let packet = match s.gate.answer(&mut s.connection, packet, &self.status.mods) {
+                        super::mods::Gated::Wait => continue,
+                        super::mods::Gated::Join(hello) => hello,
+                        super::mods::Gated::Refused { reason, line } => {
+                            if let Some(line) = line {
+                                log::info!("LAN harness: refused a guest over mods: {line}");
+                            }
+                            s.connection.close(&reason);
+                            return false;
+                        }
+                    };
                     let name = match handshake(&packet) {
                         Ok(n) => n.to_owned(),
                         Err(e) => {

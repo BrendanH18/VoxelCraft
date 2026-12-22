@@ -16,6 +16,7 @@ use std::sync::mpsc;
 use std::time::Instant;
 
 use glam::{DVec3, Vec3};
+use voxelcraft::lan::mods::{Mismatch, ModList};
 use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
 use winit::keyboard::ModifiersState;
 use winit::window::CursorGrabMode;
@@ -36,6 +37,7 @@ mod create;
 pub(in crate::app) mod data_packs;
 mod edit;
 mod home;
+mod mods_differ;
 mod multiplayer;
 mod optimize;
 mod prompts;
@@ -46,8 +48,8 @@ mod update;
 pub(in crate::app) mod worlds;
 
 /// `--open-menu` names that start on the title screens.
-pub(super) const TITLE_MENUS: [&str; 9] =
-    ["title", "select", "create", "edit", "recreate", "backup", "pack-error", "multiplayer", "direct"];
+pub(super) const TITLE_MENUS: [&str; 10] =
+    ["title", "select", "create", "edit", "recreate", "backup", "pack-error", "multiplayer", "direct", "mods-differ"];
 
 /// v1.6 Track 4 (DEF-05): `SplashManager.getSplash` as the title screen
 /// opens. Scripted runs (captures) take the first line and no date's.
@@ -148,6 +150,10 @@ pub(in crate::app) trait TitleHost: OptionsHost<Out = Action> + Sized {
     /// The Local Profile name other players see.
     fn profile(&self) -> &str;
     fn set_profile(&mut self, name: &str);
+    /// v1.13 Track 11: this game's mods, as a server is told them.
+    fn mods(&self) -> ModList {
+        ModList::default()
+    }
     /// The last address typed on Direct Connection.
     fn address(&self) -> &str;
     fn set_address(&mut self, address: &str);
@@ -427,6 +433,10 @@ impl TitleHost for Title {
         self.profile = name.to_string();
     }
 
+    fn mods(&self) -> ModList {
+        ModList::of(&self.shell.mods, voxelcraft::mods::Side::Client, true)
+    }
+
     fn address(&self) -> &str {
         &self.address
     }
@@ -614,6 +624,7 @@ impl Title {
                 self.menus.open(create::CreateWorld::new());
             }
             "multiplayer" => self.show_multiplayer(),
+            "mods-differ" => self.mods_differ(&mods_differ::sample()),
             "direct" => {
                 // As the Direct Connection button opens it: sharing the
                 // Multiplayer screen's list, so the address it keeps isn't
@@ -686,6 +697,12 @@ impl Title {
         // Java's `DisconnectedScreen` (`disconnect.lost`, `gui.toMenu`).
         let title = if joined { "Connection Lost" } else { "Failed to connect to the server" };
         self.menus.open(Notice::new(title, reason.lines().map(str::to_string).collect()).button("Back to Server List"));
+    }
+
+    /// v1.13 Track 11: the server's mods and this game's don't go together.
+    pub fn mods_differ(&mut self, found: &Mismatch) {
+        self.show_multiplayer();
+        self.menus.open(mods_differ::ModsDiffer::new(found));
     }
 
     pub fn show_multiplayer(&mut self) {

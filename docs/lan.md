@@ -28,7 +28,9 @@ own protocol; it does not connect to vanilla Minecraft servers.
    which places the ingredients.
 
 The Multiplayer list shows each discovered world's name, address and player
-count, and flags a world that needs a different VoxelCraft version.
+count, and flags a world that needs a different VoxelCraft version. A world
+with [mods](#mods) also shows how many it has, and their names in its tooltip;
+it is red if this game's mods don't fit.
 
 The local profile is stored in `lan-profile.txt` beside `saves`. Names contain
 1–24 letters, digits or underscores. The same profile reconnects to its
@@ -461,6 +463,60 @@ Shutdown drains pending ordered frames with a 100 ms deadline before closing.
 While clients are connected the host logs `LAN stats` every ten seconds: tick
 time and bandwidth.
 
+### Mods
+
+v1.13 Track 11
+([record](verification/2026-12-22-v1.13-track-11-multiplayer.md)). The
+handshake is Hello, Host Mods, Guest Mods, Welcome. The host answers a
+Hello that has its protocol and game version with its mod list (tag 62), the
+guest answers with its own (tag 63), and only then does the host admit it.
+A host without mods sends an empty list. A guest that gets a Welcome without
+a list takes the host to have none. The version is checked first, so another
+version gets "Version mismatch" as before and never a new tag. A dedicated
+server also checks bans, the whitelist and room before it sends its list.
+The guest sends its list even if it already knows that it doesn't fit, so that
+the host can log why. It sends nothing else before its list: its connection
+keeps what the game sends early and passes it on afterwards, in order. A host
+closes a connection that answers with another packet.
+
+A list is a count (`u8`, at most 64), a hash of the numbering (`u128`, 0
+without custom content), and for each mod:
+
+| Field | Form |
+|---|---|
+| flags | `u8`: 1 adds blocks or items, 2 has code for this side to talk to; others are refused |
+| id, name, version | `u16` byte length and UTF-8, at most 32, 256 and 256 bytes |
+| definitions | `u128`, only with flag 1: the hash of the mod's block and item definitions |
+
+Numbers are little-endian. The numbering hash covers every registered state
+and item in order. A wrong length, a count that isn't true, an id that isn't
+one or comes twice, and bytes left over end the connection. Names and versions
+lose control characters, `§` and direction marks and are cut to 64 characters
+when they are read; a name with nothing left becomes the id.
+
+Both sides compare the lists as [Mods](mods.md#multiplayer) describes
+(`src/lan/mods.rs`). The one that refuses sends Disconnect with a reason of at
+most 1,000 bytes. A mismatch looks like this in the host's log:
+
+```
+Alex can't join, their mods don't match: missing gems 1.2.0; not on the server: ores 0.3.0
+```
+
+Mod Message (tag 64) goes both ways after Welcome: the channel (`u16` length
+and at most 97 bytes) and JSON text, the rest of the frame, at most 32 KiB.
+A frame outside these bounds ends its own connection, like any bad
+frame. Text that isn't JSON, a mod the receiver lacks and anything over the
+message bounds are dropped. A side with more than 1 MiB queued for the other
+sends no more messages until that has gone out.
+
+The status JSON has a `mods` key if the host has any:
+`{"count": 2, "content": "<32 hex digits>", "list": [{"id", "name", "version",
+"content"}, ...]}`. The top `content` is one hash over the mods with blocks or
+items and the numbering, missing when there are none; two games fit exactly
+when theirs are equal. `list` is missing with `hide-online-players=true`. LAN
+announcements add `[M]2/<32 hex digits>[/M]`, or `[M]2[/M]` without custom
+content; the names come from one status request to each such game.
+
 ## Headless verification
 
 The device-free protocol exerciser uses real `World` streaming, `Agent` physics
@@ -472,6 +528,8 @@ player who runs it alone through a Nether portal's trip there (the exit
 portal found or built once that ground has loaded), each snapshot names the
 player's `dimension`, and with `--save` each profile keeps its level
 (`tests/lan_dimensions.rs`).
+It has no [mods](#mods), so a host with custom blocks or items refuses it, and
+as a host it refuses a guest that has some.
 
 ```sh
 cargo run --release --no-default-features --bin voxelcraft-lan -- \

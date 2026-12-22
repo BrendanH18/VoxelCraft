@@ -1264,9 +1264,15 @@ impl ApplicationHandler for App {
                     // v1.11 Track 2: refused before joining (a ban, the
                     // whitelist, a full server) is a failed connection.
                     let joined = game.lan.welcomed;
+                    // v1.13 Track 11: this game found that its mods aren't
+                    // the host's.
+                    let refusal = game.lan.client.as_mut().and_then(|c| c.take_refusal());
                     self.quit_to_title();
                     if let Some(title) = self.title.as_mut() {
-                        title.connection_error(reason, joined);
+                        match refusal {
+                            Some(found) => title.mods_differ(&found),
+                            None => title.connection_error(reason, joined),
+                        }
                     }
                     return;
                 }

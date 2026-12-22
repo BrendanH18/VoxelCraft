@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
+use super::mods::{Listed, ModList};
 use super::{Connection, GAME_VERSION, MAX_FRAME, MAX_STATUS_JSON, PROTOCOL, Packet};
 use crate::text::Text;
 
@@ -48,8 +49,8 @@ pub const REQUEST_HANDLED: &str = "Status request has been handled";
 /// `ServerStatus.Favicon`'s prefix.
 const FAVICON_PREFIX: &str = "data:image/png;base64,";
 
-/// What a host says about itself: its message of the day, player limit
-/// and favicon (the bytes of a 64 x 64 PNG). The desktop host fills it
+/// What a host says about itself: its message of the day, player limit,
+/// favicon (the bytes of a 64 x 64 PNG) and mods. The desktop host fills it
 /// from the world (its name, as the LAN advertisement uses it, and its
 /// `icon.png`); the headless host from its fields.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -58,6 +59,8 @@ pub struct Info {
     pub motd: String,
     pub max_players: usize,
     pub favicon: Option<Vec<u8>>,
+    /// v1.13 Track 11: the mods it lists in a guest's handshake too.
+    pub mods: ModList,
 }
 
 impl Info {
@@ -81,11 +84,13 @@ impl Info {
             let j = next(i + 1);
             sample.swap(i, j);
         }
-        self.status_with_sample(players.len(), sample)
+        Status { mods: Listed::of(&self.mods, true), ..self.status_with_sample(players.len(), sample) }
     }
 
     /// `MinecraftServer.buildPlayerStatus` keeps both counts when
-    /// `hide-online-players` makes the sample empty.
+    /// `hide-online-players` makes the sample empty. v1.13 Track 11: a
+    /// server that hides its players hides its mods' names with them; how
+    /// many there are, and whether a player's mods fit, stays.
     pub fn status_with_sample(&self, online: usize, sample: Vec<String>) -> Status {
         Status {
             // `Component.nullToEmpty(motd)`: a literal, sent as a plain
@@ -94,6 +99,7 @@ impl Info {
             players: Some(Players { max: self.max_players as i32, online: online as i32, sample }),
             version: Some(Version { name: GAME_VERSION.into(), protocol: i32::from(PROTOCOL) }),
             favicon: self.favicon.clone(),
+            mods: Listed::of(&self.mods, false),
         }
     }
 }
@@ -107,6 +113,9 @@ pub struct Status {
     pub version: Option<Version>,
     /// A PNG, as the server sent it.
     pub favicon: Option<Vec<u8>>,
+    /// v1.13 Track 11: the server's mods; `None` when it has none. Not one of
+    /// Java's fields, which ignores it.
+    pub mods: Option<Listed>,
 }
 
 /// `ServerStatus.Players`; the sample holds names.
@@ -153,6 +162,9 @@ impl Status {
             o.insert("version".into(), json!({"name": v.name, "protocol": v.protocol}));
         }
         o.insert("enforcesSecureChat".into(), Value::Bool(false));
+        if let Some(mods) = &self.mods {
+            o.insert("mods".into(), mods.to_json());
+        }
         let without = Value::Object(o.clone()).to_string();
         let Some(icon) = &self.favicon else { return without };
         o.insert("favicon".into(), Value::String(format!("{FAVICON_PREFIX}{}", base64_encode(icon))));
@@ -185,7 +197,8 @@ impl Status {
             .and_then(Value::as_str)
             .and_then(|s| base64_decode(&s.strip_prefix(FAVICON_PREFIX)?.replace('\n', "")));
         let description = o.get("description").and_then(crate::text::from_json).unwrap_or_default();
-        Ok(Self { description, players, version, favicon })
+        let mods = o.get("mods").and_then(Listed::from_json);
+        Ok(Self { description, players, version, favicon, mods })
     }
 }
 
@@ -508,7 +521,8 @@ mod tests {
 
     #[test]
     fn packets_encode_and_decode() {
-        let status = Info { motd: "§aHello".into(), max_players: 9, favicon: Some(vec![1, 2, 3]) }.status(&names(2), 7);
+        let status = Info { motd: "§aHello".into(), max_players: 9, favicon: Some(vec![1, 2, 3]), ..Info::default() }
+            .status(&names(2), 7);
         for packet in [Packet::StatusRequest, Packet::StatusResponse(status.to_json()), Packet::Ping(u64::MAX - 3)] {
             let bytes = packet.encode().unwrap();
             assert_eq!(u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize, bytes.len() - 4);
@@ -526,7 +540,12 @@ mod tests {
 
     #[test]
     fn status_json_is_javas_and_reads_back() {
-        let info = Info { motd: "A §lbold§r server".into(), max_players: 20, favicon: Some(vec![0x89, b'P', 7]) };
+        let info = Info {
+            motd: "A §lbold§r server".into(),
+            max_players: 20,
+            favicon: Some(vec![0x89, b'P', 7]),
+            ..Info::default()
+        };
         let status = info.status(&names(3), 1);
         let v: Value = serde_json::from_str(&status.to_json()).unwrap();
         assert_eq!(v["version"], json!({"name": GAME_VERSION, "protocol": PROTOCOL}));
@@ -535,6 +554,7 @@ mod tests {
         assert_eq!(v["players"]["sample"][0]["id"].as_str().unwrap().len(), 36);
         assert_eq!(v["description"], json!("A §lbold§r server"));
         assert_eq!(v["favicon"], json!("data:image/png;base64,iVAH"));
+        assert_eq!(v.get("mods"), None, "nothing about mods without any");
         let back = Status::from_json(&status.to_json()).unwrap();
         assert_eq!(back, Status { description: crate::text::from_json(&v["description"]).unwrap(), ..status.clone() });
         assert!(back.version.as_ref().unwrap().compatible());

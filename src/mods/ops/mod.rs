@@ -40,6 +40,7 @@
 
 pub mod events;
 pub mod game;
+pub mod net;
 pub mod storage;
 pub mod timer;
 
@@ -61,7 +62,7 @@ pub mod prelude {
 }
 
 /// Every group. Order doesn't matter.
-static GROUPS: &[&Group] = &[&events::GROUP, &game::GROUP, &storage::GROUP, &timer::GROUP];
+static GROUPS: &[&Group] = &[&events::GROUP, &game::GROUP, &net::GROUP, &storage::GROUP, &timer::GROUP];
 
 pub struct Group {
     /// What comes before the dot.
@@ -148,6 +149,9 @@ pub struct View {
     pub thundering: bool,
     /// The game rules, with what this batch changed.
     pub rules: GameRules,
+    /// The players' games and the mods each runs client code of
+    /// ([`net`]).
+    pub clients: Arc<Vec<net::Client>>,
     /// What to apply, at most one of each kind ([`View::change`]).
     pub changes: Vec<Change>,
 }

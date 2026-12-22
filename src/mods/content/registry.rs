@@ -476,11 +476,35 @@ pub fn definitions_hash(pack: &ContentPack) -> String {
             text.push('\n');
         }
     }
-    // FNV-1a, 128 bits.
-    let hash = text.bytes().fold(0x6c62_272e_07bb_0142_62b8_2175_6295_c58d_u128, |hash, byte| {
+    format!("{:032x}", hash(&text))
+}
+
+/// FNV-1a, 128 bits: the same on every platform.
+pub(crate) fn hash(text: &str) -> u128 {
+    text.bytes().fold(0x6c62_272e_07bb_0142_62b8_2175_6295_c58d_u128, |hash, byte| {
         (hash ^ u128::from(byte)).wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b)
-    });
-    format!("{hash:032x}")
+    })
+}
+
+/// A hash of the numbers the registered states and items have, in order,
+/// and 0 when nothing is registered. Chunks and inventories travel as these
+/// numbers, so a host and a guest compare it besides the mods themselves.
+pub fn numbering_hash() -> u128 {
+    REGISTRY.get().map_or(0, numbering)
+}
+
+fn numbering(reg: &Registry) -> u128 {
+    if reg.blocks.is_empty() && reg.items.is_empty() {
+        return 0;
+    }
+    let mut text = String::new();
+    for b in &reg.blocks {
+        text.push_str(&format!("{} {}+{} {:?}\n", b.id, b.first, b.states, b.properties));
+    }
+    for i in &reg.items {
+        text.push_str(&format!("{} {}\n", i.id, i.item.0));
+    }
+    hash(&text)
 }
 
 /// JSON with its keys sorted and no spaces.
@@ -705,6 +729,28 @@ mod tests {
             pack("jems", &[("ore", r#"{"light": 3, "hardness": 2.5}"#), ("lamp", "{}")], &[]),
         ] {
             assert_ne!(definitions_hash(&a), definitions_hash(&other));
+        }
+    }
+
+    #[test]
+    fn the_numbering_hash_sees_every_number_and_not_the_order_given() {
+        let gems = pack("gems", &[("lamp", r#"{"properties": {"lit": ["false", "true"]}}"#)], &[("ruby", "{}")]);
+        let alloys = pack("alloys", &[("bronze", "{}")], &[]);
+        let of = |packs: &[ContentPack]| numbering(&build(packs).0);
+        assert_eq!(of(&[]), 0);
+        assert_eq!(of(&[pack("gems", &[], &[])]), 0);
+        let both = of(&[gems.clone(), alloys.clone()]);
+        assert_ne!(both, 0);
+        assert_eq!(both, of(&[alloys.clone(), gems.clone()]));
+        // What a block looks like moves no number.
+        assert_eq!(both, of(&[gems.clone(), pack("alloys", &[("bronze", r#"{"light": 3}"#)], &[])]));
+        for other in [
+            vec![gems.clone()],
+            vec![gems.clone(), alloys.clone(), pack("tin", &[], &[("tin", "{}")])],
+            vec![gems.clone(), pack("alloys", &[("bronzf", "{}")], &[])],
+            vec![pack("gems", &[("lamp", r#"{"properties": {"lit": ["true", "false"]}}"#)], &[("ruby", "{}")]), alloys],
+        ] {
+            assert_ne!(both, of(&other));
         }
     }
 

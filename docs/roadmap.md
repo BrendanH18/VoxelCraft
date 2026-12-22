@@ -4290,7 +4290,9 @@ Second wave, on tracks 0 and 1:
    the prompt for a world whose mods are missing; Safe Mode.
 10. **Client mods**: HUD, keys and the client half's own operations.
 11. **Multiplayer**: the mod list in the handshake, clear refusals, messages
-    between a mod's halves, and mods in the server list.
+    between a mod's halves, and mods in the server list. Implemented,
+    unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.13-track-11-multiplayer.md)).
 12. **SDK and examples**: the Rust crate, example mods that together use
     every group, `--check-mod`, a guide for authors and a CI job.
 13. **Player, dialog and menu operations**, split off from tracks 6 and 10 on

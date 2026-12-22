@@ -51,3 +51,27 @@ pub fn module(init: &str, event: &str) -> Vec<u8> {
     ))
     .unwrap()
 }
+
+/// A mod that runs an event that is an operation, as [`puppet`] does, and
+/// stores any other under the next of the keys 0000, 0001, ...
+#[allow(dead_code)] // For one of the two files that include this.
+pub fn keeper() -> Vec<u8> {
+    relay(r#"{"op":"storage.set","key":"0000","value":"#)
+}
+
+/// As [`keeper`], but it sends the event to its other half on the channel
+/// `<id>:echo`.
+#[allow(dead_code)]
+pub fn echo(id: &str) -> Vec<u8> {
+    relay(&format!(r#"{{"op":"net.send","channel":"{id}:echo","data":"#))
+}
+
+#[allow(dead_code)]
+fn relay(prefix: &str) -> Vec<u8> {
+    let digits = prefix.find("0000").map_or(0, |i| 8192 + i);
+    let text = include_str!("relay.wat")
+        .replace("\"PREFIX\"", &format!("\"{}\"", prefix.replace('"', "\\\"")))
+        .replace("LENGTH", &prefix.len().to_string())
+        .replace("DIGITS", &digits.to_string());
+    wat::parse_str(text).unwrap()
+}

@@ -100,3 +100,23 @@ pub const TIMER_BYTES: usize = 1 << 20;
 pub const LOG_LINES: u32 = 100;
 pub const LOG_LINES_PER_TICK: u32 = 2;
 pub const LOG_CHARS: usize = 1_024;
+
+// The network ([`super::ops::net`]).
+
+/// The JSON of one `net.send`.
+pub const NET_BYTES: usize = 32 << 10;
+/// The name in a channel, after the mod's id.
+pub const NET_CHANNEL_CHARS: usize = 64;
+/// The messages and bytes a mod may send one player each tick, and get from
+/// one, if it did more before.
+pub const NET_MESSAGES_PER_TICK: u32 = 16;
+pub const NET_BYTES_PER_TICK: u32 = 64 << 10;
+/// What it may send at once after sending little.
+pub const NET_MESSAGES: u32 = 64;
+pub const NET_BYTES_AT_ONCE: u32 = 256 << 10;
+/// A message from the other side only reaches a mod with this much fuel
+/// left, so that no flood of them can use a mod up and have it stopped.
+pub const NET_FUEL_LEFT: u64 = TICK_FUEL / 2;
+/// Bytes waiting for a slow connection past which mod messages to it are
+/// dropped, well before the connection itself is.
+pub const NET_WAITING_BYTES: usize = 1 << 20;

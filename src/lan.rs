@@ -1,6 +1,7 @@
 //! VoxelCraft LAN protocol. Nonblocking, bounded TCP; all simulation stays on the authority.
 pub mod headless;
 pub mod maps;
+pub mod mods;
 pub mod server_list;
 pub mod status;
 pub mod travel;
@@ -305,6 +306,20 @@ pub enum Packet {
     SignUpdate {
         serial: u32,
         lines: [String; 4],
+    },
+    /// v1.13 Track 11: the host's mods, its answer to a [`Packet::Hello`] it
+    /// has nothing against ([`mods`]). Tag 62.
+    HostMods(mods::ModList),
+    /// v1.13 Track 11: the guest's mods, its answer to
+    /// [`Packet::HostMods`]. The host's is [`Packet::Welcome`]. Tag 63.
+    GuestMods(mods::ModList),
+    /// v1.13 Track 11: `net.send` from one half of a mod to the other, both
+    /// ways: the channel, `mod_id:name`, and the JSON, at most
+    /// [`NET_BYTES`](crate::mods::limits::NET_BYTES). The host names the
+    /// player it came from itself. Tag 64.
+    ModMessage {
+        channel: String,
+        data: String,
     },
 }
 
@@ -725,6 +740,14 @@ impl Packet {
                     None => out.push(0),
                 }
             }
+            Self::HostMods(list) | Self::GuestMods(list) => {
+                out.push(if matches!(self, Self::HostMods(_)) { 62 } else { 63 });
+                list.write(&mut out)?;
+            }
+            Self::ModMessage { channel, data } => {
+                out.push(64);
+                mods::write_message(&mut out, channel, data)?;
+            }
         }
         if out.len() > MAX_FRAME {
             return Err(bad("frame too large"));
@@ -1050,6 +1073,9 @@ impl Packet {
                 check_lectern(open, page, count, &text)?;
                 Self::LecternPage { pos, open, page, count, text }
             }
+            62 => Self::HostMods(mods::ModList::read(&mut r)?),
+            63 => Self::GuestMods(mods::ModList::read(&mut r)?),
+            64 => mods::read_message(&mut r)?,
             _ => return Err(bad("unknown packet")),
         };
         if !r.0.is_empty() {
@@ -1119,6 +1145,8 @@ pub struct Connection {
     /// Set by [`Connection::close`]: the socket now belongs to the
     /// lingering close, so this side does no more I/O on it.
     closed: bool,
+    /// v1.13 Track 11: on a guest, its part of the exchange of mods.
+    joining: Option<mods::Joining>,
 }
 impl Connection {
     pub fn new(stream: TcpStream) -> io::Result<Self> {
@@ -1134,14 +1162,21 @@ impl Connection {
             sent_bytes: 0,
             received_bytes: 0,
             closed: false,
+            joining: None,
         })
     }
+    /// Joins a host as `profile`, with the mods this process registered.
     pub fn connect(address: SocketAddr, profile: &str) -> io::Result<Self> {
+        Self::connect_with(address, profile, mods::ModList::registered())
+    }
+    /// v1.13 Track 11: joins a host as `profile`, with these mods.
+    pub fn connect_with(address: SocketAddr, profile: &str, mods: mods::ModList) -> io::Result<Self> {
         if !crate::control::valid_name(profile) {
             return Err(bad("profile must contain 1..24 letters, digits or underscores"));
         }
         let stream = TcpStream::connect_timeout(&address, Duration::from_secs(3))?;
         let mut c = Self::new(stream)?;
+        c.joining = Some(mods::Joining::new(mods));
         c.send(Packet::Hello { protocol: PROTOCOL, version: GAME_VERSION.into(), profile: profile.into() })?;
         c.flush()?;
         Ok(c)
@@ -1169,7 +1204,11 @@ impl Connection {
             return Err(bad("client is too slow"));
         }
         self.queued += frame.len();
-        self.write.push_back(frame);
+        // v1.13 Track 11: a host reads nothing else before a guest's mods.
+        match &mut self.joining {
+            Some(joining) if joining.holds(&packet) => joining.held.push(frame),
+            _ => self.write.push_back(frame),
+        }
         Ok(())
     }
     pub fn flush(&mut self) -> io::Result<()> {
@@ -1208,11 +1247,12 @@ impl Connection {
         }
         if let Err(e) = self.flush() {
             return match self.read_packets() {
-                Ok(packets) if !packets.is_empty() => Ok(packets),
+                Ok(packets) if !packets.is_empty() => self.join(packets),
                 _ => Err(e),
             };
         }
-        self.read_packets()
+        let packets = self.read_packets()?;
+        self.join(packets)
     }
 
     fn read_packets(&mut self) -> io::Result<Vec<Packet>> {
@@ -1370,14 +1410,17 @@ impl Listener {
             Err(e) => Err(e),
         }
     }
-    /// Multicasts the world's name, port, player count (host included) and game version.
-    pub fn announce(&mut self, name: &str, players: usize) {
+    /// Multicasts the world's name, port, player count (host included) and
+    /// game version, and with mods their number and what they need of a
+    /// guest ([`mods::Listed`]).
+    pub fn announce(&mut self, name: &str, players: usize, mods: &mods::ModList) {
         if self.last_announce.elapsed() < Duration::from_millis(1500) {
             return;
         }
         self.last_announce = Instant::now();
+        let mods = mods::Listed::of(mods, false).map(|m| m.to_tag()).unwrap_or_default();
         let text = format!(
-            "[VX1][MOTD]{}[/MOTD][AD]{}[/AD][P]{}/{}[/P][V]{}[/V]",
+            "[VX1][MOTD]{}[/MOTD][AD]{}[/AD][P]{}/{}[/P][V]{}[/V]{mods}",
             name.chars().filter(|c| !c.is_control() && *c != '[' && *c != ']').take(64).collect::<String>(),
             self.address.port(),
             players.min(MAX_PLAYERS),
@@ -1398,12 +1441,15 @@ pub struct Advertisement {
     pub players: Option<(usize, usize)>,
     /// The host's game version; joining needs an exact match.
     pub version: Option<String>,
+    /// v1.13 Track 11: how many mods it has and who can join, when it has any.
+    pub mods: Option<mods::Listed>,
     pub seen: Instant,
 }
 
-/// Parses `[VX1][MOTD]name[/MOTD][AD]port[/AD]` plus optional `[P]n/max[/P][V]version[/V]`.
-/// A parsed announcement: world name, port, players/max and game version.
-pub type Announcement = (String, u16, Option<(usize, usize)>, Option<String>);
+/// Parses `[VX1][MOTD]name[/MOTD][AD]port[/AD]` plus optional
+/// `[P]n/max[/P][V]version[/V][M]mods[/M]`.
+/// A parsed announcement: world name, port, players/max, game version and mods.
+pub type Announcement = (String, u16, Option<(usize, usize)>, Option<String>, Option<mods::Listed>);
 
 pub fn parse_advertisement(text: &str) -> Option<Announcement> {
     let (name, rest) = text.strip_prefix("[VX1][MOTD]")?.split_once("[/MOTD][AD]")?;
@@ -1415,7 +1461,8 @@ pub fn parse_advertisement(text: &str) -> Option<Announcement> {
         Some((n.parse().ok()?, max.parse().ok()?))
     });
     let version = tag("[V]", "[/V]").map(|v| v.chars().filter(|c| !c.is_control()).take(32).collect());
-    Some((name.chars().filter(|c| !c.is_control()).take(64).collect(), port, players, version))
+    let mods = tag("[M]", "[/M]").and_then(mods::Listed::from_tag);
+    Some((name.chars().filter(|c| !c.is_control()).take(64).collect(), port, players, version, mods))
 }
 pub struct Discovery {
     socket: UdpSocket,
@@ -1437,11 +1484,11 @@ impl Discovery {
             let Ok(text) = std::str::from_utf8(&buf[..n]) else {
                 continue;
             };
-            let Some((name, port, players, version)) = parse_advertisement(text) else {
+            let Some((name, port, players, version, mods)) = parse_advertisement(text) else {
                 continue;
             };
             let address = SocketAddr::new(from.ip(), port);
-            let ad = Advertisement { address, name, players, version, seen: Instant::now() };
+            let ad = Advertisement { address, name, players, version, mods, seen: Instant::now() };
             // Keep each server's place in the list, so a focused row stays on it.
             if let Some(known) = self.servers.iter_mut().find(|s| s.address == address) {
                 *known = ad;
@@ -1700,13 +1747,14 @@ mod tests {
     }
     #[test]
     fn advertisements_carry_player_count_and_version_and_accept_the_old_form() {
-        let (name, port, players, version) =
+        let (name, port, players, version, mods) =
             parse_advertisement("[VX1][MOTD]My World[/MOTD][AD]25565[/AD][P]3/9[/P][V]0.7.0[/V]").unwrap();
         assert_eq!(
             (name.as_str(), port, players, version.as_deref()),
             ("My World", 25565, Some((3, 9)), Some("0.7.0"))
         );
-        let (_, port, players, version) = parse_advertisement("[VX1][MOTD]Old[/MOTD][AD]4000[/AD]").unwrap();
+        assert_eq!(mods, None);
+        let (_, port, players, version, _) = parse_advertisement("[VX1][MOTD]Old[/MOTD][AD]4000[/AD]").unwrap();
         assert_eq!((port, players, version), (4000, None, None));
         assert!(parse_advertisement("[VX1][MOTD]Bad[/MOTD][AD]0[/AD]").is_none());
         assert!(parse_advertisement("hello").is_none());

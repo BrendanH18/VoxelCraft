@@ -498,6 +498,11 @@ impl Pads {
     pub fn seated(&self, name: &str) -> bool {
         self.seats.iter().any(|s| s.name == name)
     }
+
+    /// The profiles local controllers play as.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.seats.iter().map(|s| s.name.as_str())
+    }
 }
 
 /// What a controller player's view shows of their hands and bed.
