@@ -4,8 +4,11 @@
 //!
 //! It knows the operations of [`storage`](crate::storage),
 //! [`timer`](crate::timer), [`net`](crate::net) and
-//! [`event`](crate::event), and [`game::side`](crate::game::side). For any
-//! other the test says what it returns ([`Game::reply`]).
+//! [`event`](crate::event), and [`game::side`](crate::game::side). It takes
+//! what is shown to players, and one with full health is at the window
+//! ([`client::player`](crate::client::player),
+//! [`screen::info`](crate::screen::info)). For anything else the test says
+//! what it returns ([`Game::reply`]).
 //!
 //! ```
 //! use voxelcraft_mod::event::ServerStart;
@@ -50,6 +53,8 @@ struct Fake {
     stored: BTreeMap<String, Value>,
     timers: Vec<Timer>,
     made: u32,
+    /// The menus and dialogs that were shown.
+    shown: u32,
     tick: u64,
     subscribed: BTreeSet<String>,
     sent: Vec<Value>,
@@ -74,6 +79,13 @@ thread_local! {
 fn with<R>(f: impl FnOnce(&mut Fake) -> R) -> R {
     FAKE.with_borrow_mut(f)
 }
+
+/// The player at the window: the UUID the game has for "Tester".
+const TESTER: &str = "f3d28cb0-7225-3cb1-baeb-2dadd2be89ae";
+
+/// The events that come without a subscription.
+const UNASKED: [&str; 7] =
+    ["timer", "message", "menu.clicked", "menu.closed", "dialog.answered", "key.pressed", "key.released"];
 
 /// A game with one mod in it. There is one in each thread, and `cargo test`
 /// gives each test a thread, so tests don't see each other's.
@@ -137,9 +149,32 @@ impl Game {
         with(|f| f.replies.insert(op.to_owned(), Rc::new(reply)));
     }
 
+    /// What `op` returns from now on: what this game would return, with these
+    /// fields changed.
+    ///
+    /// ```
+    /// use voxelcraft_mod::testing::Game;
+    /// use voxelcraft_mod::{client, json};
+    ///
+    /// let mut game = Game::new();
+    /// game.reply_with("client.player", json!({"health": 3.0, "held": {"id": "minecraft:bread"}}));
+    /// let me = client::player(0).unwrap();
+    /// assert_eq!((me.health, me.max_health), (3.0, 20.0));
+    /// ```
+    pub fn reply_with(&mut self, op: &str, changes: Value) {
+        let name = op.to_owned();
+        self.reply(op, move |args| {
+            let mut reply = with(|f| f.run(&name, args))?;
+            for (key, value) in changes.as_object().into_iter().flatten() {
+                reply[key] = value.clone();
+            }
+            Ok(reply)
+        });
+    }
+
     /// Hands the mod an event if it is subscribed to it, and returns its
-    /// answer. A `timer` and a `message` need no subscription. `tick` may be
-    /// left out.
+    /// answer. A `timer`, a `message` and what comes from the mod's own
+    /// menus, dialogs and keys need no subscription. `tick` may be left out.
     pub fn send(&mut self, mut event: Value) -> Answer {
         let name = event["event"].as_str().expect("an event has a name").to_owned();
         let heard = with(|f| {
@@ -148,7 +183,7 @@ impl Game {
             }
             f.pending = event.to_string().into_bytes();
             f.cancelled = false;
-            f.subscribed.contains(&name) || name == "timer" || name == "message"
+            f.subscribed.contains(&name) || UNASKED.contains(&&*name)
         });
         if heard {
             run::event(with(|f| f.pending.len()));
@@ -266,6 +301,31 @@ impl Fake {
                 args["to"].as_array().map_or(1, Vec::len).into()
             }
             "net.has" => true.into(),
+            "menu.show" if !args["menu"].is_null() => json!({"menu": args["menu"]}),
+            "menu.show" | "dialog.show" => {
+                self.shown += 1;
+                json!({op.trim_end_matches(".show"): self.shown})
+            }
+            "player.message" | "player.actionbar" | "player.title" | "menu.close" | "dialog.close" => {
+                args["players"].as_array().map_or(1, Vec::len).into()
+            }
+            // There is room for everything.
+            "player.give" => json!({"given": args["count"], "dropped": 0, "left": 0}),
+            "hud.set" | "key.register" => Value::Null,
+            "hud.remove" | "hud.clear" => true.into(),
+            "client.player" => json!({
+                "seat": 0, "player": TESTER, "name": "Tester", "world": "Test", "guest": false, "fps": 60.0,
+                "level": "minecraft:overworld", "game_mode": "survival", "health": 20.0, "max_health": 20.0,
+                "absorption": 0.0, "food": 20, "armor": 0, "air": 300, "max_air": 300,
+                "experience": {"level": 0, "progress": 0.0}, "selected": 0, "held": null, "offhand": null,
+                "reduced": false, "pos": [0.5, 64.0, 0.5], "rotation": [0.0, 0.0], "biome": "minecraft:plains",
+                "light": {"block": 0, "sky": 15}, "time": {"day": 0, "time": 6000},
+                "target_block": null, "target_entity": null,
+            }),
+            "screen.info" => json!({
+                "seat": 0, "width": 427.0, "height": 240.0, "scale": 2.0, "screen": null, "hud": true,
+                "debug": false, "language": "en_us", "seats": [{"seat": 0, "player": TESTER, "name": "Tester"}],
+            }),
             _ => return Err(format!("the test's game has no \"{op}\"; give it one with Game::reply")),
         })
     }

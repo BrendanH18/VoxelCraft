@@ -15,7 +15,7 @@ have
 
 This guide writes code in Rust, with the crate `voxelcraft-mod` from
 [`sdk/rust`](../sdk/rust/README.md). [Other languages](#other-languages) work
-too. Three finished mods are in [`sdk/examples`](../sdk/README.md).
+too. Finished mods are in [`sdk/examples`](../sdk/README.md).
 
 ## Where things are
 
@@ -289,8 +289,9 @@ of the handler's parameter says which event it is for. An event that has no
 type in the crate yet is heard by its name:
 `on.named("explosion", |_, e| ...)`.
 
-**Operations** are functions in the crate's modules: `storage`, `timer`,
-`game`, `net`. One without a function there runs by its name:
+**Operations** are functions in the crate's modules, such as `storage`,
+`timer`, `game`, `net` and those for [players and their
+screens](#players-and-their-screens). One without a function there runs by its name:
 `call("game.time", json!({}))`. [The reference](mods.md#operations) has them
 all. Each returns a `Result`. Hand an error back with `?`: the crate writes it
 to the log, and the mod goes on.
@@ -304,6 +305,235 @@ and set timers. For anything else wait for the event `ServerStart`.
 
 `cargo doc --open -p voxelcraft-mod`, in your mod's folder, opens the crate's
 documentation. Everything in it has an example.
+
+## Players and their screens
+
+Server code talks to players, changes what they have, and opens menus and
+dialogs for them. Everyone sees those, also players without the mod. Client
+code draws on the HUD, has keys of its own and knows what its player sees.
+Two finished mods show most of it:
+[`bell_shop`](../sdk/examples/bell_shop/README.md) is a shop, and
+[`way_back`](../sdk/examples/way_back/README.md) leads back to a place.
+
+In all of it, a function has the operation's name and takes what it needs.
+Where there is more to say, its last argument is a value you build:
+`player::title(who, "Welcome")` does, and so does
+`player::title(who, Title::new("Welcome").subtitle("Mind the bell"))`.
+
+### Players and text
+
+A player is a `Uuid`, which every event about a player has. What only shows
+something takes a list of them too, or `Everyone`.
+
+```rust
+use voxelcraft_mod::player::{self, Everyone, Take, Title};
+use voxelcraft_mod::text::{Action, Color, Text};
+use voxelcraft_mod::{Item, Result, Uuid};
+
+fn sell_a_cake(buyer: Uuid) -> Result {
+    // All five, or none if there are fewer.
+    let paid = player::take(buyer, Take::new("minecraft:emerald").count(5).whole())?;
+    if paid.taken == 0 {
+        player::actionbar(buyer, Text::new("That is 5 emeralds").color(Color::RED))?;
+        return Ok(());
+    }
+    let cake = Item::new("minecraft:cake").named(Text::new("The Cake").color(Color::GOLD)).lore(["It's real"]);
+    player::give_or_drop(buyer, cake)?;
+    player::title(buyer, Title::new("Enjoy!").times(5, 40, 10))?;
+    let name = player::get(buyer)?.name;
+    let more = Text::new("[me too]").underlined().hover("Say it").click(Action::suggest_command("Me too!"));
+    player::message(Everyone, Text::new(name).bold().push(" bought the cake ").push(more))?;
+    Ok(())
+}
+```
+
+- `Text` is Java's text component. Anything that takes one takes a plain `&str`
+  or `String` as well. `Text::translate` shows words in the reader's language.
+- `give` returns what fitted. `give_or_drop` puts the rest on the ground.
+- `Take::new` finds items as `/clear` does, also by tag and component. A named
+  item comes back from the game with its name written in another way, so to
+  find it again use `Take::exactly(item)`, not `==`.
+- `player` also has inventories, experience, hunger, game modes, advancements,
+  spawn points and `kick`.
+- What changes a dead player's items or body is an error until they respawn.
+
+### Menus
+
+A menu is a chest screen with one to six rows. Slots count from 0 at the top
+left, nine to a row. An item in a `button` slot can't be taken, and a click on
+it comes to the mod.
+
+```rust
+use voxelcraft_mod::event::{MenuClicked, PlayerJoin};
+use voxelcraft_mod::menu::{self, Change, Kind, Menu};
+use voxelcraft_mod::player::{self, GameMode};
+use voxelcraft_mod::{Handlers, Item, Result};
+
+voxelcraft_mod::entry!(server = start);
+
+fn start(on: &mut Handlers) -> Result {
+    on.event(|_, e: PlayerJoin| -> Result {
+        let choose = Menu::new(1)
+            .title("How do you want to play?")
+            .rest(Kind::Locked)
+            .button(3, Item::new("minecraft:iron_sword").named("Survival"))
+            .button(5, Item::new("minecraft:grass_block").named("Creative"));
+        menu::show(e.player, choose)?;
+        Ok(())
+    });
+    on.event(|_, e: MenuClicked| -> Result {
+        let mode = if e.slot == 3 { GameMode::Survival } else { GameMode::Creative };
+        player::set_game_mode(e.player, mode)?;
+        menu::update(e.menu, Change::new().item(4, Item::new("minecraft:lime_dye").named("Done")))?;
+        Ok(())
+    });
+    Ok(())
+}
+```
+
+- A slot is `Normal` unless you say otherwise: players put things in and take
+  them out. `Output` only gives, `Locked` only shows, and `Button` is for
+  clicks. `rest` is for the slots that aren't named.
+- `menu::get` reads what is in the slots. What players leave in a menu goes
+  back to the last one who looked, or on the ground with `drop_items`. With
+  `keep` the menu's contents are saved with the world under a name.
+- `menu::share` shows an open menu to more players. All see the same slots.
+- `MenuClosed` comes when a player no longer looks, for whatever reason.
+
+### Dialogs
+
+A dialog has text, things to fill in and buttons. A button's `answer` sends
+what was filled in to the mod, by the names the inputs were given.
+
+```rust
+use serde::Deserialize;
+use voxelcraft_mod::dialog::{self, Button, Checkbox, Dialog, Slider, TextBox};
+use voxelcraft_mod::event::{DialogAnswered, PlayerJoin};
+use voxelcraft_mod::{Handlers, Result, player};
+
+/// What comes back.
+#[derive(Deserialize)]
+struct Party {
+    name: String,
+    guests: u32,
+    cake: bool,
+}
+
+voxelcraft_mod::entry!(server = start);
+
+fn start(on: &mut Handlers) -> Result {
+    on.event(|_, e: PlayerJoin| -> Result {
+        let form = Dialog::confirm("A party", Button::new("Plan it").answer("party"), "Another day")
+            .body("Who is it for, and how many will come?")
+            .input(TextBox::new("name", "Name").max_length(20))
+            .input(Slider::new("guests", "Guests", 1..=12).step(1).initial(4))
+            .input(Checkbox::new("cake", "With cake").ticked());
+        dialog::show(e.player, form)?;
+        Ok(())
+    });
+    on.event(|_, e: DialogAnswered| -> Result {
+        let party: Party = e.read()?;
+        // A changed game can send anything.
+        if !(1..=12).contains(&party.guests) {
+            return Err("that many don't fit".into());
+        }
+        let cake = if party.cake { "with cake" } else { "without cake" };
+        player::message(e.player, format!("A party for {}, {} guests, {cake}", party.name, party.guests))?;
+        Ok(())
+    });
+    Ok(())
+}
+```
+
+- `notice` has one button, `confirm` two and `choices` as many as you like.
+  `list` leads to other dialogs.
+- With several buttons or dialogs, look at `e.id`: it is what `answer` was
+  given. `answer_with` sends values of the button's own along.
+- An answer comes from the player's game. So check what matters, and look up
+  prices and rights in the mod.
+- Closing a dialog without a button that answers tells the mod nothing.
+- A `click` with `Action::answer` works in a dialog's text. In chat it reaches
+  no mod; there use `Action::run_command`.
+
+### Keys
+
+Client code registers its keys in its start function. The player finds them
+under Options, Controls, Key Binds and can change them. A key can also be on
+up, left or right of a controller's D-pad.
+
+```rust
+use voxelcraft_mod::event::{KeyPressed, KeyReleased};
+use voxelcraft_mod::key::{self, Key, Pad};
+use voxelcraft_mod::{Handlers, Result, info};
+
+voxelcraft_mod::entry!(client = start);
+
+fn start(on: &mut Handlers) -> Result {
+    key::register(Key::new("whistle", "Whistle").starts_on("key.keyboard.j").pad(Pad::Up))?;
+    on.event(|_, e: KeyPressed| info!("{} pressed {}", e.player, e.id));
+    on.event(|_, e: KeyReleased| info!("{} let go of {}", e.player, e.id));
+    Ok(())
+}
+```
+
+A key does something only in the player's own game. To change the world, send
+a message to the server half, as [`net`](mods.md#multiplayer) does, and let it
+decide whether the player may.
+
+### Drawing on the HUD
+
+A `List` of things hangs from a corner, an edge or the middle of the view. The
+game draws it in each frame until the mod sets another list with the same id or
+removes it.
+
+```rust
+use voxelcraft_mod::event::Tick;
+use voxelcraft_mod::hud::{self, Anchor, Bar, Icon, Label, List, Rect};
+use voxelcraft_mod::text::Color;
+use voxelcraft_mod::{Handlers, Item, Result, client};
+
+voxelcraft_mod::entry!(client = start);
+
+fn start(on: &mut Handlers) -> Result {
+    on.event(|_, _: Tick| draw());
+    Ok(())
+}
+
+/// How much air is left, while there is less than all of it.
+fn draw() -> Result {
+    let me = client::player(0)?;
+    if me.air == me.max_air {
+        hud::remove("air")?;
+        return Ok(());
+    }
+    let list = List::new(Anchor::Left)
+        .offset(4, 0)
+        .draw(Rect::new(80, 20).color(Color::BLACK.opacity(0.5)))
+        .draw(Icon::new(Item::new("minecraft:pufferfish")).at(2, 2))
+        .draw(Label::new("Air").at(21, 2))
+        .draw(Bar::new(55, f64::from(me.air) / f64::from(me.max_air)).at(21, 13).color(Color::AQUA));
+    hud::set("air", list)
+}
+```
+
+- Distances are in the pixels of the GUI Scale option. A thing's place is its
+  top left corner, counted from the list's. Later things cover earlier ones.
+- Setting the same list again in every tick costs next to nothing.
+- There are also `Image`s of your own, from `assets/<id>/textures/`.
+- In split screen each player has a HUD: `set_for` names one, by the `player`
+  that key events have, and `set` is for everyone at this window.
+
+### What the player's game knows
+
+`client::player` has what a player's own HUD and F3 screen show: health, food,
+what they hold, where they are and what they look at. `pos`, `rotation` and
+others are `None` in a world with the game rule `reduced_debug_info`.
+`screen::info` has the size of the view, which screen is open and who plays at
+this window, and `screen::text_size` measures text before you draw a box
+around it.
+
+Client code knows nothing else about the world. Let the server half
+[send](mods.md#multiplayer) what it needs.
 
 ## When it doesn't work
 
@@ -351,7 +581,7 @@ mod until it is opened again.
 | `the event has another form than expected: ...` (in the log) | The mod was built with a crate of another version than the game |
 
 A handler that never runs is usually for the other half (client code hears
-only `tick`, `timer` and `message`), or was never given to `on`.
+only `tick`, `timer`, `message` and its keys), or was never given to `on`.
 
 If a handler reports that an operation can't be used in a before event, do
 that work in the event itself, after it has happened.
@@ -376,7 +606,7 @@ To compare: an event whose handler runs an operation or two costs 40,000 to
 `--check-mod` prints what the start costs. [The reference](mods.md#the-webassembly-interface)
 has every limit.
 
-With the profile above, a mod is 150 to 200 KB. `opt-level = 3` runs a little
+With the profile above, a mod is 150 to 260 KB. `opt-level = 3` runs a little
 faster and is a fifth larger. A debug build has 6 to 7 MB and needs about
 three times the fuel. It works too, but use it only to look for a mistake.
 

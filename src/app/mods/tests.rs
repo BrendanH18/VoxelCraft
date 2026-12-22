@@ -3,6 +3,7 @@
 
 mod commands;
 mod examples;
+mod examples_ui;
 mod net;
 mod people;
 #[path = "../../../tests/fixtures/mods/support.rs"]

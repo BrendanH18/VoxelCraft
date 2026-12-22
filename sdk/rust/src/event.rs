@@ -11,10 +11,12 @@
 //! for one that also has a `before.` form, and `blocks` for one that needs a
 //! list of blocks. `tick` is added to each.
 
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
+use crate::dialog::DialogId;
+use crate::menu::{Click, MenuId};
 use crate::timer::TimerId;
 use crate::{Block, BlockPos, Level, Result, Uuid, Vec3, call_as};
 
@@ -183,6 +185,77 @@ events! {
         #[serde(default)]
         data: Value,
     }
+
+    /// A player clicked a button of one of the mod's own menus
+    /// ([`menu`](crate::menu)). Comes without a subscription.
+    after "menu.clicked" MenuClicked {
+        /// Who clicked.
+        player: Uuid,
+        /// The menu.
+        menu: MenuId,
+        /// The menu's name.
+        name: String,
+        /// The button's slot.
+        slot: usize,
+        /// How it was clicked.
+        click: Click,
+        /// Which mouse button or key it was: see [`Click`].
+        button: u8,
+    }
+
+    /// A player no longer looks at one of the mod's own menus, for whatever
+    /// reason. Comes without a subscription.
+    after "menu.closed" MenuClosed {
+        /// Who looked.
+        player: Uuid,
+        /// The menu.
+        menu: MenuId,
+        /// The menu's name.
+        name: String,
+    }
+
+    /// A player used a button of one of the mod's own dialogs that answers
+    /// ([`dialog`](crate::dialog)). Comes without a subscription. What it
+    /// says is untrusted: check it.
+    after "dialog.answered" DialogAnswered {
+        /// Who answered.
+        player: Uuid,
+        /// The dialog.
+        dialog: DialogId,
+        /// The button's id, as the mod gave it. One without a `:` has
+        /// `minecraft:` in front in the game's own form of the event.
+        #[serde(deserialize_with = "own_id")]
+        id: String,
+        /// What was filled in, under the keys of the inputs, with what the
+        /// button adds.
+        #[serde(default)]
+        payload: Value,
+    }
+
+    /// A player pressed one of the mod's own keys while playing
+    /// ([`key`](crate::key)). Client code only. Comes without a
+    /// subscription.
+    after "key.pressed" KeyPressed {
+        /// The key's id.
+        id: String,
+        /// The number of the player's seat at this window.
+        seat: u32,
+        /// Who pressed it.
+        player: Uuid,
+    }
+
+    /// A player let go of one of the mod's own keys, or something opened
+    /// over the game. Follows each [`KeyPressed`]. Client code only. Comes
+    /// without a subscription.
+    after "key.released" KeyReleased {
+        /// The key's id.
+        id: String,
+        /// The number of the player's seat at this window. It is 0 for one who
+        /// left while holding the key, so go by `player`.
+        seat: u32,
+        /// Who had pressed it.
+        player: Uuid,
+    }
 }
 
 impl Timer {
@@ -198,6 +271,30 @@ impl Message {
     pub fn read<T: DeserializeOwned>(&self) -> Result<T> {
         Ok(T::deserialize(&self.data)?)
     }
+}
+
+impl DialogAnswered {
+    /// What was filled in, in a type of yours: a field for each input. A
+    /// slider's number can be a whole one if it is on one. An error means
+    /// something else came.
+    pub fn read<T: DeserializeOwned>(&self) -> Result<T> {
+        let mut payload = self.payload.clone();
+        for value in payload.as_object_mut().into_iter().flat_map(|o| o.values_mut()) {
+            // A slider at 3 comes as 3.0, which isn't a `u32` to serde. Each
+            // whole number up to 2^53 has an exact `f64`.
+            let whole = |n: &f64| n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_992.0;
+            if let Some(n) = value.as_f64().filter(|n| value.is_f64() && whole(n)) {
+                *value = (n as i64).into();
+            }
+        }
+        Ok(T::deserialize(payload)?)
+    }
+}
+
+/// A button's id without the namespace that Java adds.
+fn own_id<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let id = String::deserialize(d)?;
+    Ok(id.strip_prefix("minecraft:").map(str::to_owned).unwrap_or(id))
 }
 
 /// An event's name.

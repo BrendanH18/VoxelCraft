@@ -8,10 +8,20 @@ use std::time::{Duration, Instant};
 
 impl Folder {
     /// Installs an example. None, with a message, where none are built.
-    fn example(self, name: &str) -> Option<Folder> {
+    pub(super) fn example(self, name: &str) -> Option<Folder> {
+        self.built("", name)
+    }
+
+    /// Installs a mod of `sdk/checks`, which the script puts beside the
+    /// examples.
+    pub(super) fn check(self, name: &str) -> Option<Folder> {
+        self.built("../checks", name)
+    }
+
+    fn built(self, beside: &str, name: &str) -> Option<Folder> {
         let named = std::env::var_os("VC_MOD_EXAMPLES").map(PathBuf::from);
         let default = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("sdk/target/mods");
-        let from = named.clone().unwrap_or(default).join(name);
+        let from = named.clone().unwrap_or(default).join(beside).join(name);
         if !from.is_dir() {
             // CI names the folder, and then has to have them.
             assert!(named.is_none(), "{} isn't there", from.display());
@@ -29,7 +39,7 @@ impl Folder {
 
 /// What the mods of this process wrote to the log, with the thread that
 /// ran them, since tests run beside each other.
-fn logged(id: &str) -> Vec<String> {
+pub(super) fn logged(id: &str) -> Vec<String> {
     type Lines = Mutex<Vec<(std::thread::ThreadId, String)>>;
     static LINES: Lines = Mutex::new(Vec::new());
     static SET: OnceLock<()> = OnceLock::new();
