@@ -92,6 +92,12 @@ fn rotation_arg(args: &Args, name: &str) -> Result<Option<[f64; 2]>, OpError> {
     }
 }
 
+/// How many entities mods may still add to the level player `i` is in.
+pub(super) fn room(server: &Server, i: usize) -> usize {
+    let level = server.level_of(server.dimension_of(Target::Player(i)));
+    level.map_or(0, |l| ENTITIES.saturating_sub(loaded(server.levels[l].entities)))
+}
+
 /// Refuses to add to a level that is full of entities.
 pub(super) fn room_for_one(ctx: &mut Ctx, level: usize) -> Result<(), OpError> {
     if loaded(ctx.server()?.levels[level].entities) >= ENTITIES {

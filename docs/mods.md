@@ -1737,7 +1737,7 @@ the bar from 0 to 1. `selected` is the hotbar slot, 0 to 8.
 - `player.give`: `given` went in the inventory. What didn't fit is `left`, and
   the mod's to deal with, or with `drop` on the ground at the player's feet
   and in `dropped`. The three add up to `count`. Between levels nothing can be
-  dropped, so it is in `left`.
+  dropped, nor in a level with 8,192 entities loaded, so it is in `left`.
 - `player.take`: `item` as text is what `/clear` takes: `minecraft:arrow`,
   `#minecraft:logs`, `*`, with or without `[component tests]`. As an object it
   must be the same item with the same components; its `count` is only the
