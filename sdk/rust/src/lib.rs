@@ -46,6 +46,9 @@
 //! - [`event`] has a type for each event.
 //! - [`storage`], [`timer`], [`game`] and [`net`] each hold the operations of
 //!   the group with that name.
+//! - [`player`], [`menu`] and [`dialog`] are for server code and do things
+//!   with players and their screens. [`client`], [`screen`], [`hud`] and
+//!   [`key`] are for client code. [`text`] has the words they all show.
 //! - [`call`] runs any operation, also one that has no function here yet.
 //! - [`Block`], [`Item`], [`BlockPos`], [`Vec3`], [`Level`] and [`Uuid`] are
 //!   the forms events and operations use.
@@ -60,18 +63,26 @@
 //! is opened again. The world itself plays on.
 
 mod call;
+pub mod client;
+pub mod dialog;
 pub mod event;
 pub mod game;
+pub mod hud;
+pub mod key;
 mod log;
+pub mod menu;
 pub mod net;
+pub mod player;
 mod random;
 mod raw;
 #[doc(hidden)]
 pub mod run;
+pub mod screen;
 mod state;
 pub mod storage;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod testing;
+pub mod text;
 pub mod timer;
 mod types;
 
