@@ -93,21 +93,13 @@ jobs:
           mode: firewall-free
       - run: sfw uvx ruff@0.17.6 check
       - run: sfw uvx ruff@0.17.6 format --check
-      - name: Benchmark gate tool tests
-        run: python3 -m unittest tools/test_benchmark_scenes.py
-      - name: Comparison scene tool tests
-        run: python3 -m unittest tools/test_capture_scenes.py
+      - name: Python tool tests
+        run: python3 -m unittest discover -s tools -p 'test_*.py' -v
       - name: Documentation links
-        run: |
-          python3 -m unittest tools/test_check_doc_links.py
-          python3 tools/check_doc_links.py
+        run: python3 tools/check_doc_links.py
       # Every feature the build-5000 campaign claims is counted once, with evidence.
       - name: Campaign ledger
-        run: |
-          python3 -m unittest tools/test_campaign_ledger.py
-          python3 tools/campaign_ledger.py
-      - name: javap helper tests
-        run: python3 -m unittest tools/test_javap_util.py
+        run: python3 tools/campaign_ledger.py
 
   # On Windows Schannel cannot verify revocation for the firewall's
   # local certificate. Fetch the Windows crates once through the same
@@ -139,7 +131,8 @@ jobs:
 
   # The library test harness and the library linked by binaries and
   # integration tests are separate whole-crate compiles. Give each its own
-  # runner and memory budget. Windows splits the binaries out below.
+  # runner and memory budget. Keep desktop binary tests and benchmarks
+  # off the integration path on all three platforms.
   linux:
     name: Linux / ${{ matrix.suite }}
     needs: changes
@@ -153,8 +146,9 @@ jobs:
           # --tests would select the library harness again. Pass the literal
           # glob to Cargo so it also discovers tests/*/main.rs.
           - suite: integration
-            targets: --bins --test '*'
-            binaries: true
+            targets: --test '*'
+          - suite: binaries
+            targets: --bins
           - suite: library
             targets: --lib
           - suite: clippy
@@ -203,8 +197,26 @@ jobs:
           host=$(rustc -vV | sed -n 's/^host: //p')
           sfw cargo fetch --locked --target "$host"
       - name: Run Cargo offline
+        id: build
         shell: bash
-        run: echo "CARGO_NET_OFFLINE=true" >> "$GITHUB_ENV"
+        run: |
+          echo "CARGO_NET_OFFLINE=true" >> "$GITHUB_ENV"
+          # rust-cache disables incremental builds and prunes them on save.
+          # Keep its dependency cache independent of rustc's workspace state.
+          if [[ "${{ matrix.suite }}" != clippy ]]; then
+            echo "CARGO_INCREMENTAL=1" >> "$GITHUB_ENV"
+            echo "prefix=rustc-v1-${{ github.job }}-${{ runner.arch }}-${{ matrix.suite == 'library' && 'lib' || 'app' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock') }}-" >> "$GITHUB_OUTPUT"
+          fi
+      # Restore only rustc's reusable work. Cargo must still rebuild and
+      # run the current checkout's executables, even on an exact cache hit.
+      - name: Restore VoxelCraft compiler state
+        if: matrix.suite != 'clippy'
+        id: incremental
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &compiler-state target/ci/incremental/voxelcraft-*
+          key: ${{ steps.build.outputs.prefix }}${{ github.sha }}
+          restore-keys: ${{ steps.build.outputs.prefix }}
       - name: Clippy
         if: matrix.suite == 'clippy'
         run: cargo clippy --profile ci --locked ${{ env.FEATURES }} --all-targets -- -D warnings
@@ -218,15 +230,31 @@ jobs:
         if: matrix.suite == 'integration' && github.job == 'headless'
         run: cargo run --profile ci --locked --no-default-features --example headless
       - name: Headless generation/meshing benchmark
-        if: matrix.binaries && github.job != 'headless'
+        if: matrix.suite == 'binaries'
         run: cargo run --profile ci --locked -- --bench --rd 4
       # Keep the mixer's 250 ms wall-clock check isolated from other tests (#193).
       - name: Audio mixer timing
-        if: matrix.binaries && github.job != 'headless'
+        if: matrix.suite == 'binaries'
         run: cargo test --profile ci --locked --bin voxelcraft audio::tests::mixer_is_cheap -- --exact --ignored --nocapture
+      - name: Long storage and contraption persistence tests
+        if: matrix.suite == 'integration' && github.job == 'headless'
+        run: bash scripts/ci-persistence.sh
       - name: Validate assets
         if: matrix.suite == 'integration' && github.job == 'linux'
         run: python3 tools/validate_assets.py --executable target/ci/voxelcraft
+      # One writer per cache. Desktop binaries build the ordinary library
+      # and both forms of the client. PRs only seed a missing cache, scoped
+      # to that PR. Pushes to main refresh the shared baseline.
+      - name: Save VoxelCraft compiler state
+        if: >-
+          (matrix.suite == 'library' || matrix.suite == 'binaries' ||
+           (matrix.suite == 'integration' && github.job == 'headless')) &&
+          steps.incremental.outputs.cache-hit != 'true' &&
+          (github.event_name == 'push' || !steps.incremental.outputs.cache-matched-key)
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *compiler-state
+          key: ${{ steps.incremental.outputs.cache-primary-key }}
       - name: Upload Cargo test timings
         if: ${{ !cancelled() && matrix.suite != 'clippy' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -251,20 +279,7 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     runs-on: windows-latest
     timeout-minutes: 90
-    # Building the client test executable and running the benchmark at
-    # the end of the integration job put Windows over the time budget.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - suite: integration
-            targets: --test '*'
-          - suite: binaries
-            targets: --bins
-            binaries: true
-          - suite: library
-            targets: --lib
-          - suite: clippy
+    strategy: *suites
     steps: *rust-checks
 
   headless:
@@ -275,7 +290,15 @@ jobs:
     timeout-minutes: 60
     env:
       FEATURES: --no-default-features
-    strategy: *suites
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: integration
+            targets: --bins --test '*'
+          - suite: library
+            targets: --lib
+          - suite: clippy
     steps: *rust-checks
 
   # Branch protection expects these four names. Run even on failure so
