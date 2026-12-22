@@ -350,10 +350,15 @@ the reference for everything that list doesn't name
 ([v1.9 plan](#v19-plan-2026-12-08)).
 
 Rechecked 2026-12-22 for the v1.13 plan: Mojang's version manifest lists
-**26.4.1** as a release (2026-12-17T14:36:40Z), after four release
-candidates. v1.13 Track 2 compares it with 26.4 and follows what changed;
-until its record says so, 26.4 stays the reference
-([v1.13 plan](#v113-plan-2026-12-22)).
+26.4.1 as a release (2026-12-17T14:36:40Z), so **Java 26.4.1 is the
+reference version from v1.13**. Its client jar is `c51ee711…` and its
+server jar `20079a47…`. A comparison of every file in both jars
+(`tests/fixtures/java/26.4.1/version_diff.json`) shows no change to a
+registry, block state, recipe, tag, loot table, model, texture or sound,
+so 26.3's and 26.4's fixtures stay the reference. One change applied here:
+the field of view stops at 135 degrees after effects (MC-313903). The
+[v1.13 Track 2 record](verification/2026-12-22-v1.13-track-2-java-26-4-1.md)
+lists every change with its decision.
 
 Recheck the latest stable Java version at milestone planning and before 1.0.
 Record new released core features as explicit scope changes with their
@@ -4239,7 +4244,9 @@ First wave, which the others build on or which needs nothing from them:
    (hardness, tools, shapes, sounds, light, drops, facing), saves by name
    and placeholders for missing mods.
 2. **Java 26.4.1**: compare it with 26.4, follow every change and make it
-   the reference.
+   the reference. Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.13-track-2-java-26-4-1.md)): only
+   the 135-degree field of view limit applied.
 3. **Custom mobs**: named variants of existing mobs with their own texture,
    attributes, loot, spawning and spawn egg, steered by scripted intents;
    the movement speed attribute, which mobs ignore today.
