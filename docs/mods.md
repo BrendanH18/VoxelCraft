@@ -1,6 +1,6 @@
 # Mods
 
-[← Back to VoxelCraft](../README.md) · [Documentation index](README.md) · [Architecture](architecture.md) · [v1.13 plan](roadmap.md#v113-plan-2026-12-22)
+[← Back to VoxelCraft](../README.md) · [Documentation index](README.md) · [Making a mod](modding.md) · [Architecture](architecture.md) · [v1.13 plan](roadmap.md#v113-plan-2026-12-22)
 
 This is the design contract for VoxelCraft's mod support (DEF-06, v1.13).
 Every track of the [v1.13 plan](roadmap.md#v113-plan-2026-12-22) builds
@@ -35,6 +35,9 @@ track's verification record says so:
 - The Mods screen, `mods.json`'s switches, worlds whose mods are away and
   `--allow-missing-mods`:
   [Track 9](verification/2026-12-22-v1.13-track-9-mods-screen-and-worlds.md).
+- The Rust crate for mods, three examples, `--check-mod` and the
+  [author's guide](modding.md):
+  [Track 12](verification/2026-12-22-v1.13-track-12-sdk.md).
 
 A track that has to change this contract edits this file in the same commit
 and says so in its record.
@@ -123,6 +126,11 @@ turned off are listed in `mods.json` beside the folder, as
 `{"off": ["some_mod"]}`. Mods are read once, at launch, because their blocks
 and items must exist before anything reads the block tables. Turning one on or
 off takes effect at the next launch.
+
+`voxelcraft --check-mod <folder or zip>...` reads mods as a launch does and
+prints what each one adds and imports, every warning and mistake with its file
+and field, and what its `vc_init` costs, which it runs without a world. It
+needs no display, writes nothing and exits with 1 when something is wrong.
 
 ### Its data
 
@@ -242,10 +250,11 @@ charges fuel for the work it asks for. The log says which mods take the time
 when all of them together need more than 25 ms of each tick. Requests, replies and answers are at most
 1 MiB. Calls go 4,096 deep at most, and a function table has 65,536 entries
 at most. A mod that runs out of fuel, grows past its memory limit or goes too
-deep is stopped. A module may have one memory, with 32-bit addresses, and
-10,000 functions, 1,000 data segments and 1,000 globals; functions shorter
-than 40 bytes on average are refused. The numbers live in one place in
-`limits.rs`, except this last group, which is wasmi's strict set.
+deep is stopped. A module may have one memory, with 32-bit addresses, and at
+most 50,000 functions, 1,000 globals, 1,000 data segments, 1,000 element
+segments and 100 tables. A function may have 32 parameters and 32 results.
+Functions shorter than 40 bytes on average are refused, which only a module
+made to be slow to compile has. The numbers live in one place, `limits.rs`.
 
 ## Events
 
@@ -321,7 +330,7 @@ add groups without touching each other's.
 | `events` | `subscribe`, `unsubscribe` |
 | `storage` | `get`, `set`, `delete`, `keys`: JSON values saved with the world, 4 MiB a mod. Server code only |
 | `timer` | `after {ticks, data?}`, `every {ticks, data?}` (both return an `id`), `cancel {id}`: in server ticks, delivered as `timer`. They aren't saved; set them again when the world opens |
-| `game` | `info`, `mods`, `rule`, `set_rule`, `time`, `set_time`, `weather`, `set_weather`, `difficulty` |
+| `game` | `info`, `mods`, `side`, `rule`, `set_rule`, `time`, `set_time`, `weather`, `set_weather`, `difficulty` |
 | `world` | `block`, `set_block`, `fill`, `state_id`, `block_data`, `set_block_data`, `biome`, `light`, `height`, `is_loaded`, `raycast`, `explode`, `drop_item`, `find_blocks` |
 | `entity` | `get`, `find`, `summon`, `remove`, `teleport`, `velocity`, `hurt`, `heal`, `data`, `merge_data`, `effect`, `clear_effect`, `attribute`, `set_attribute`, `tag`, `untag`, `ride` |
 | `player` | `list`, `get`, `message`, `actionbar`, `title`, `give`, `take`, `inventory`, `set_slot`, `game_mode`, `experience`, `hunger`, `advancement`, `spawn_point`, `kick`: see [Players](#players) |
@@ -338,7 +347,8 @@ add groups without touching each other's.
 | `client` | `player` |
 
 `game.info` returns `game`, `api`, `tick`, `world`, `seed` (as text, since
-JSON numbers can't hold every seed), `dedicated` and `hardcore`. `game.time`
+JSON numbers can't hold every seed), `dedicated` and `hardcore`. `game.side`
+returns `server` or `client`, so that one file can be both halves. `game.time`
 returns `time` (0 to 23,999), `day` and `game_time`; `game.set_time {time}`
 sets the time of the current day. `game.set_weather {weather, ticks?}` takes
 `clear`, `rain` or `thunder`. Rules go by `/gamerule`'s names.

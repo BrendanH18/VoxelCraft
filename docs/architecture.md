@@ -356,7 +356,9 @@ src/
     hand.rs          first-person hand animation: swings, item switches, bob
   mods/              sandboxed WebAssembly mods (docs/mods.md): packages, the
                      runtime, events, stored data; ops/ has the operations,
-                     content/ the blocks and items, mobs/ the custom mobs
+                     content/ the blocks and items, mobs/ the custom mobs,
+                     check.rs --check-mod. The crate mods are written with
+                     is a workspace of its own, sdk/ (sdk/README.md)
   inventory.rs       inventory slots, stacking, saved container overflow
   crafting.rs        crafting grids and recipes
   crafting/book/     v0.18 recipe book: Java recipe IDs and categories,

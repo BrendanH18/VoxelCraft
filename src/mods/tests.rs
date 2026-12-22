@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+mod module_bounds;
 mod net;
 #[path = "../../tests/fixtures/mods/support.rs"]
 pub(super) mod support;
@@ -755,6 +756,7 @@ fn world_operations_are_errors_without_the_game() {
     let info = op(&mods, json!({"op": "game.info"}), None).unwrap();
     assert_eq!((&info["seed"], &info["world"], &info["api"]), (&json!("7"), &json!("Test"), &json!(1)));
     assert_eq!(op(&mods, json!({"op": "game.mods"}), None).unwrap()[0]["id"], "puppet");
+    assert_eq!(op(&mods, json!({"op": "game.side"}), None), Ok(json!("server")));
     for bad in [json!({}), json!({"op": 5}), json!({"op": "nothing"}), json!({"op": "game.nothing"})] {
         assert!(op(&mods, bad, None).is_err());
     }
@@ -933,6 +935,7 @@ fn the_client_half_has_its_own_instance_and_operations() {
     assert_eq!((mods.side(), mods.is_running("server_only")), (Some(Side::Client), false));
     assert!(op(&mods, json!({"op": "storage.set", "key": "a", "value": 1}), None).unwrap_err().contains("server code"));
     assert!(op(&mods, json!({"op": "game.time"}), None).unwrap_err().contains("server code"));
+    assert_eq!(op(&mods, json!({"op": "game.side"}), None), Ok(json!("client")));
     assert_eq!(op(&mods, json!({"op": "timer.after", "ticks": 5}), None), Ok(json!(1)));
     assert!(op(&mods, json!({"op": "events.subscribe", "events": ["block.broken"]}), None).is_err());
     assert_eq!(op(&mods, json!({"op": "events.subscribe", "events": ["tick"]}), None), Ok(Value::Null));

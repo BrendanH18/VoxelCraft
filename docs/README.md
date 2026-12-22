@@ -43,6 +43,7 @@ roadmap and recorded checks to assess completeness against the current target.
 
 ## Engineering and delivery
 
+- [Making a mod](modding.md): from an empty folder to a mod that runs.
 - [Mods](mods.md): the design of v1.13's sandboxed mods, being built.
 - [Agent instructions](../AGENTS.md) and [engineering guide](agent-guide.md).
 - [Architecture](architecture.md), [development tools](development.md) and

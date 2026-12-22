@@ -1,6 +1,7 @@
 //! Mods through real games: a dedicated server with a guest, a desktop
 //! world, a LAN guest's own game, and what they leave on disk.
 
+mod examples;
 mod net;
 mod people;
 #[path = "../../../tests/fixtures/mods/support.rs"]

@@ -1,0 +1,7 @@
+{
+  "name": "Moonstone",
+  "texture": "moonstone:item/moonstone",
+  "rarity": "uncommon",
+  "lore": ["It glows a little in the dark."],
+  "tab": "ingredients"
+}
