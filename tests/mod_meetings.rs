@@ -134,7 +134,7 @@ fn a_mods_things_go_through_the_games_machines_and_come_back() {
 
     // A piston pushes it and a sticky one pulls it back, as it was turned.
     let lamp = "gems:lamp[facing=south,lit=true]";
-    s.run("setblock 0 200 0 sticky_piston");
+    s.run("setblock 0 200 0 sticky_piston[facing=south]");
     s.run(&format!("setblock 0 200 1 {lamp}"));
     s.run("setblock 0 201 0 redstone_block");
     s.holds("it was pushed", &format!("if block 0 200 2 {lamp}"));
@@ -143,10 +143,10 @@ fn a_mods_things_go_through_the_games_machines_and_come_back() {
     s.run("setblock 0 200 0 air");
 
     // A dispenser throws the item and uses the egg.
-    s.run(r#"setblock 6 200 2 dispenser{Items:[{Slot:0b,id:"gems:ruby",count:1}]}"#);
+    s.run(r#"setblock 6 200 2 dispenser[facing=south]{Items:[{Slot:0b,id:"gems:ruby",count:1}]}"#);
     s.run("setblock 7 200 2 redstone_block");
     s.holds("it was thrown", r#"if entity @e[type=item,nbt={Item:{id:"gems:ruby"}}]"#);
-    s.run(r#"setblock 10 200 2 dispenser{Items:[{Slot:0b,id:"gems:wolf_spawn_egg",count:1}]}"#);
+    s.run(r#"setblock 10 200 2 dispenser[facing=south]{Items:[{Slot:0b,id:"gems:wolf_spawn_egg",count:1}]}"#);
     s.run("setblock 11 200 2 redstone_block");
     s.holds("a wolf came out", "if entity @e[type=wolf]");
     s.until("data get entity @e[type=wolf,limit=1]", "Ember Wolf has");
@@ -180,7 +180,7 @@ fn a_mods_things_go_through_the_games_machines_and_come_back() {
     // Away: the same machines on what stands for them.
     let mut s = Server::start(&dir, &["--no-mods", "--allow-missing-mods"]);
     s.holds("it is still there", "unless block 1 200 6 air");
-    s.run("setblock 1 200 5 piston");
+    s.run("setblock 1 200 5 piston[facing=south]");
     s.run("setblock 1 201 5 redstone_block");
     s.holds("it doesn't move", "unless block 1 200 6 air");
     s.until("clone 3 200 6 3 200 6 3 200 10", "Successfully cloned");
@@ -228,11 +228,11 @@ fn control_the_machines_without_mods() {
     s.run("forceload add 0 0 31 15");
     s.until("setblock 0 199 0 stone", "Changed the block");
     s.until("fill 0 199 0 31 199 15 stone", "Successfully filled");
-    s.run("setblock 0 200 0 sticky_piston");
+    s.run("setblock 0 200 0 sticky_piston[facing=south]");
     s.run("setblock 0 200 1 gold_block");
     s.run("setblock 0 201 0 redstone_block");
     s.holds("it was pushed", "if block 0 200 2 gold_block");
-    s.run(r#"setblock 6 200 2 dispenser{Items:[{Slot:0b,id:"diamond",count:1}]}"#);
+    s.run(r#"setblock 6 200 2 dispenser[facing=south]{Items:[{Slot:0b,id:"diamond",count:1}]}"#);
     s.run("setblock 7 200 2 redstone_block");
     s.holds("it was thrown", "if entity @e[type=item]");
     s.run("setblock 14 200 2 chest");
