@@ -8,6 +8,8 @@
 | [`examples/moonstone/`](examples/moonstone/README.md) | A block, an item and two recipes, without code |
 | [`examples/rainy_day/`](examples/rainy_day/README.md) | Server code that acts on the world and remembers something |
 | [`examples/day_clock/`](examples/day_clock/README.md) | Server code and client code that talk to each other |
+| [`examples/treasure_hunt/`](examples/treasure_hunt/README.md) | A compass that finds buried chests: events, blocks, scores and sounds |
+| [`examples/bodyguard/`](examples/bodyguard/README.md) | A golem that follows and fights: a command, mobs and a before event |
 
 Start with the [author's guide](../docs/modding.md). It goes from an empty
 folder to a mod that runs.

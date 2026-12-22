@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "bodyguard"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "voxelcraft-mod",
+]
+
+[[package]]
 name = "day_clock"
 version = "1.0.0"
 dependencies = [
@@ -100,6 +108,13 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "treasure_hunt"
+version = "1.0.0"
+dependencies = [
+ "voxelcraft-mod",
 ]
 
 [[package]]
