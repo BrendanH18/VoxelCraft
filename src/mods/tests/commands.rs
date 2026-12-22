@@ -654,6 +654,69 @@ fn what_a_handler_removes_doesnt_trip_the_command_that_called_it() {
     assert_eq!(alive, 0);
 }
 
+/// The SDK's types are made from the contract, so its examples have to be
+/// right: each request in these sections works and is answered with what
+/// follows it, or something of the same form.
+#[test]
+fn the_contracts_examples_work() {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/mods.md")).unwrap();
+    // Its people are the scene's.
+    let text = text.replace(&offline_uuid("Notch"), &offline_uuid("Ada")).replace("Alex", "Ada");
+    let start = text.find("\n## Commands\n").unwrap();
+    let sections = &text[start..text.find("\n## Custom blocks and items\n").unwrap()];
+    let examples: Vec<Value> = sections
+        .split("```json\n")
+        .skip(1)
+        .flat_map(|block| {
+            let json = block.split("```").next().unwrap();
+            serde_json::Deserializer::from_str(json).into_iter().map(|v| v.unwrap()).collect::<Vec<Value>>()
+        })
+        .collect();
+    let f = Folder::new("examples");
+    f.code("puppet", &puppet());
+    let mods = f.start();
+    let mut s = Scene::new();
+    s.says(&mods, "scoreboard objectives add gems dummy");
+    // The names of what an object has, all the way down.
+    fn form(v: &Value) -> Value {
+        match v {
+            Value::Object(o) => o.iter().map(|(k, v)| (k.clone(), form(v))).collect(),
+            Value::Array(a) => a.first().map_or(json!([]), |v| json!([form(v)])),
+            Value::String(_) => json!(""),
+            Value::Number(_) => json!(0),
+            other => other.clone(),
+        }
+    }
+    let (mut ran, mut answered) = (0, 0);
+    for (i, request) in examples.iter().enumerate().filter(|(_, v)| v["op"].is_string()) {
+        if request["action"] == "create" {
+            s.says(&mods, "scoreboard objectives remove gems");
+        }
+        mods.refill();
+        let reply = s.op(&mods, request.clone()).unwrap_or_else(|e| panic!("{request}: {e}"));
+        ran += 1;
+        let Some(wanted) = examples.get(i + 1).and_then(|v| v.get("ok")) else { continue };
+        answered += 1;
+        // Its level isn't in this scene.
+        if request["op"] != "command.run" {
+            assert_eq!(form(&reply), form(wanted), "{request}");
+        }
+    }
+    assert!(ran >= 10 && answered >= 9, "{ran} ran, {answered} were answered");
+    // With its own `/heal`.
+    drop(mods);
+    // An answer, and events with the fields that are sent.
+    let of = |name: &str| examples.iter().find(|v| v["event"] == name).unwrap();
+    let f = Folder::new("examples-called");
+    let heal = examples.iter().find(|v| v["name"] == "heal").unwrap();
+    let answer = examples.iter().find(|v| v.get("feedback").is_some_and(Value::is_object)).unwrap();
+    f.code("gems", &commander(std::slice::from_ref(heal), &[], &answer.to_string(), ""));
+    let mods = f.start();
+    assert_eq!(s.says(&mods, "heal Ada 4"), ["Healed 1 player"]);
+    assert_eq!(form(&heard(&mods, "gems")[0]), form(of("command.called")));
+    assert_eq!(of("before.command").as_object().unwrap().len(), 6);
+}
+
 #[test]
 fn a_mod_pays_for_what_its_commands_do() {
     let f = Folder::new("pays");

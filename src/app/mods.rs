@@ -230,11 +230,12 @@ impl Game {
         let line = line.trim();
         let line = line.strip_prefix('/').unwrap_or(line);
         let fields = || {
-            let bot = player.and_then(|name| self.agents.players.get(name));
-            let (level, pos) = match (player, bot) {
-                (None, _) => (Dimension::Overworld, self.world_spawn.as_dvec3()),
-                (Some(_), Some(bot)) => (self.dimension, bot.agent.session.player.pos),
-                (Some(_), None) => (self.host_dimension_now(), self.session.player.pos),
+            let here = |name| Some((self.dimension, self.agents.players.get(name)?));
+            let away = |name| self.levels.iter().find_map(|l| Some((l.dimension, l.players.get(name)?)));
+            let (level, pos) = match player.map(|name| here(name).or_else(|| away(name))) {
+                None => (Dimension::Overworld, self.world_spawn.as_dvec3()),
+                Some(Some((level, bot))) => (level, bot.agent.session.player.pos),
+                Some(None) => (self.host_dimension_now(), self.session.player.pos),
             };
             json!({
                 "player": player.map(player_uuid),

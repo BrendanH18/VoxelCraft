@@ -20,9 +20,12 @@ track's verification record says so:
 - Custom mobs:
   [Track 3](verification/2026-12-22-v1.13-track-3-custom-mobs.md), without the
   `mob` operations.
-- The menus, dialogs and sounds the `menu`, `dialog` and `effect` operations
-  will use:
+- The menus and dialogs the `menu` and `dialog` operations will use, and the
+  sounds behind `effect`:
   [Track 4](verification/2026-12-22-v1.13-track-4-menus-dialogs-sounds.md).
+- The `command`, `score` and `effect` operations, with the events
+  `command.called`, `before.command` and `command`:
+  [Track 7](verification/2026-12-22-v1.13-track-7-commands-scores.md).
 
 A track that has to change this contract edits this file in the same commit
 and says so in its record.
@@ -194,7 +197,8 @@ event still comes.
 | `player.join`, `player.leave`, `player.respawn` | | `player`, `name` |
 | `player.changed_level` | | `player`, `from`, `to` |
 | `chat` | yes | `player`, `text` |
-| `command` | yes | `player` or none, `text` |
+| `command` | yes | `player` or null for the console, `text`: a [line someone typed](#commands-that-are-typed) |
+| `command.called` | | a command of the mod's own runs; no subscription needed, and it is [answered](#when-a-command-runs) |
 | `block.broken` | yes | `player`, `block`, `tool` |
 | `block.placed` | yes | `player`, `block` |
 | `block.used` | yes | `player`, `block`, `face`, `hand`, `item` |
@@ -237,7 +241,7 @@ add groups without touching each other's.
 | `player` | `list`, `get`, `message`, `actionbar`, `title`, `give`, `take`, `inventory`, `set_slot`, `game_mode`, `experience`, `hunger`, `advancement`, `spawn_point`, `kick` |
 | `command` | `register`, `run` |
 | `score` | `get`, `set`, `add`, `objective`, `display` |
-| `effect` | `sound`, `particle` |
+| `effect` | `sound`, `stop_sound`, `particle` |
 | `mob` | `intent`, `clear_intent`, `variant` (custom mobs) |
 | `dialog`, `menu` | `show`, `close`, `update` |
 | `net` | `send` (server to one client or all; client to server) |
@@ -249,9 +253,299 @@ returns `time` (0 to 23,999), `day` and `game_time`; `game.set_time {time}`
 sets the time of the current day. `game.set_weather {weather, ticks?}` takes
 `clear`, `rain` or `thunder`. Rules go by `/gamerule`'s names.
 
-`command.run` runs any command the shared parser knows, as the server or as a
-player, and returns `{result, feedback, errors}`. The operator commands of a
-dedicated server (`/op`, `/ban`, `/stop` and the rest) are not reachable.
+## Commands
+
+`command.register` adds a command. It works at any time, also in `vc_init`,
+and the command is there until the mod stops.
+
+```json
+{"op": "command.register", "name": "heal", "description": "Heals players",
+ "permission": 2,
+ "args": [
+   {"name": "who", "type": "players"},
+   {"name": "amount", "type": "number", "min": 0.5, "max": 1024, "optional": true}
+ ]}
+```
+
+```json
+{"ok": {"names": ["heal", "gems:heal"]}}
+```
+
+| Argument | Default | |
+|---|---|---|
+| `name` | needed | 1 to 32 of `a-z`, `0-9`, `_` and `-`, a letter first |
+| `description` | none | one line of up to 256 characters, for `/help` |
+| `permission` | 0 | the level it needs: 0 everyone, 1 moderators, 2 gamemasters (cheats), 3 admins, 4 owners |
+| `args` | none | the arguments, up to 16 |
+| `forms` | | in place of `args`: 1 to 32 lists of arguments, each a way to write the command |
+
+`names` is what it can be typed as. `/<mod id>:<name>` always works. `/<name>`
+does when no command of the game has the name and no other mod had it first;
+when that mod stops, the next one gets it. A mod can't replace a command of the
+game: names of a dedicated server's own commands (`op`, `stop`, ...) are the
+game's too, wherever the world runs. A mod can have 128 commands and all mods
+1,024. The same name twice from one mod is an error.
+
+### Arguments
+
+Each argument is `{"name", "type"}` with what its type takes. The name is 1 to
+32 letters, digits, `_`, `-`, `.` and `+`, once in a form. With
+`"optional": true` it may be left out; only optional arguments can follow one,
+and nothing can follow a `greedy`.
+
+| Type | What is typed | What the mod gets |
+|---|---|---|
+| `literal` | the argument's own name | `true` |
+| `word` | letters, digits, `_`, `-`, `.` and `+` | text |
+| `text` | one such word, or anything in quotes | text |
+| `greedy` | the rest of the line | text |
+| `int` | a whole number, from `min` to `max` | number |
+| `number` | a number, from `min` to `max` | number |
+| `bool` | `true` or `false` | true or false |
+| `choice` | one of `choices`: words without spaces, up to 64 characters each and 1,024 in a command | text |
+| `player` | a name, UUID or selector for one player | UUID |
+| `players` | the same for any number | list of UUIDs |
+| `entity` | a name, UUID or selector for one player or entity | UUID |
+| `entities` | the same for any number, 4,096 at most | list of UUIDs |
+| `pos` | `1 64 -3`, `~ ~1 ~`, `^ ^ ^2`; whole x and z are a block's middle | `[x, y, z]` |
+| `block_pos` | the same, a block | `[x, y, z]`, whole numbers |
+| `block` | `oak_log[axis=x]` | a block |
+| `item` | `diamond_sword[custom_name='Edge']` | an item with the count 1 |
+
+The parser's own readers read them, so they are typed, suggested and refused
+in the same words as in the game's commands. `min` and `max` can both be left
+out. As in the game, someone below level 2 can type a name but no selector, and
+an argument that finds nobody fails the command before the mod hears of it.
+
+With `forms` the first that fits the whole line is used, so a subcommand is a
+`literal`:
+
+```json
+{"op": "command.register", "name": "shop", "forms": [
+  [{"name": "open", "type": "literal"}],
+  [{"name": "price", "type": "literal"}, {"name": "item", "type": "item"},
+   {"name": "gems", "type": "int", "min": 1, "max": 999}]
+]}
+```
+
+### Where it works
+
+A mod's command works wherever the game's do: chat of the host, split-screen
+players and LAN guests (who don't need the mod), a dedicated server's console,
+command blocks, functions, `/schedule`, `/execute ... run` and `return run`.
+`/help` lists it, and it has suggestions and red error text as it is typed. To
+someone below its level it doesn't exist.
+
+- A function is parsed when it is loaded, before `vc_init` or after. When a
+  mod's command comes or goes, all functions are parsed again at the end of the
+  tick; that isn't a `/reload`, so `#minecraft:load` doesn't run again. A
+  function that uses a command nobody has doesn't load, and it does once the
+  command is there. Functions have level 2, so one that uses a command of level
+  3 or 4 doesn't load either.
+- A LAN guest who clicks a text or dialog button that runs a mod's command is
+  asked to confirm it first, since their own game doesn't know the command.
+
+### When a command runs
+
+The mod gets `command.called` at once, in the middle of the command, and can
+use every operation:
+
+```json
+{"event": "command.called", "tick": 1200, "command": "heal",
+ "args": {"who": ["b50ad385-829d-3141-a216-7e7d7539ba7f"], "amount": 4.0},
+ "player": "b50ad385-829d-3141-a216-7e7d7539ba7f", "permission": 2,
+ "level": "minecraft:overworld", "pos": [8.5, 61.0, 8.5], "rotation": [90.0, 0.0]}
+```
+
+- `command` is the name it was registered with. `args` has each argument that
+  was given, by name.
+- `player` or `entity` is who runs it, as `/execute as` says. The console,
+  and a command block have neither.
+- `level`, `pos` and `rotation` (yaw, pitch) are where it runs, as
+  `/execute in`, `at` and `rotated` say. `permission` is the level it runs at.
+
+The answer is the command's result:
+
+```json
+{"result": 1, "feedback": {"text": "Healed 1 player", "color": "green"}}
+```
+
+| Answer | Default | |
+|---|---|---|
+| `result` | 1 | a whole number: what `/execute store result` stores |
+| `feedback` | none | text or a text component, up to 16 KiB, for whoever ran it only |
+| `error` | none | text, up to 1,024 characters: the command fails with it, its result is 0 and the rest is ignored |
+
+No answer, or `null`, is a success with the result 1. A wrong answer (a
+`result` that isn't whole, a `feedback` that isn't a component) fails the
+command and says so; the mod goes on.
+
+- **A mod that is stopped by its handler** (a trap, no fuel, an answer that
+  isn't JSON) fails the command with `The mod Gems was stopped: ...`. Its
+  commands are gone from then on. A function that was parsed with one skips
+  that line until the functions are parsed again.
+- **A mod that is busy.** A mod with less fuel than one event may use isn't
+  called: the command fails with `The mod Gems is too busy; try again soon`. So
+  players can't get a mod stopped by running its commands.
+- **No mod runs inside another.** A mod's command run by any mod's
+  `command.run` or its functions, its own included, fails with
+  `A mod's command can't run while a mod is running`. Put what both need in a
+  function of your code.
+
+### Commands that are typed
+
+`before.command` and `command` are about lines that a player or a dedicated
+server's console typed: in chat, on a split-screen player's keyboard, by a CLI
+agent, or by clicking text. `text` is the line without its slash. They come for
+every line, also a wrong one and the game's `/stop`. If a mod cancels it,
+nothing happens and nothing is shown. Commands inside functions and command
+blocks, and those of `command.run`, aren't asked about or told.
+
+```json
+{"event": "before.command", "tick": 1200, "text": "time set day",
+ "player": "b50ad385-829d-3141-a216-7e7d7539ba7f",
+ "level": "minecraft:overworld", "pos": [8.5, 61.0, 8.5]}
+```
+
+### Running commands
+
+```json
+{"op": "command.run", "command": "execute if entity @e[type=cow,distance=..10]",
+ "as": "b50ad385-829d-3141-a216-7e7d7539ba7f",
+ "at": {"level": "minecraft:the_nether", "pos": [0.5, 64, 0.5], "rotation": [0, 0]}}
+```
+
+```json
+{"ok": {"result": 3, "feedback": ["Test passed. Count: 3"], "errors": []}}
+```
+
+| Argument | Default | |
+|---|---|---|
+| `command` | needed | one line of up to 32,500 bytes, with or without the slash |
+| `as` | the server | the UUID of a player or loaded entity, who `@s` is |
+| `at` | where `as` is, or the world spawn | any of `level`, `pos` and `rotation` |
+
+`result` is what `/execute store result` would store, 0 when it failed.
+`feedback` is what the command said, up to 100 lines, and `errors` what
+it says in red. Nobody else reads either. As in the game, a failing
+command inside a function says nothing, and `time`, `weather`, `gamerule` and
+`difficulty` say nothing here, since the game changes them just after.
+
+It always has the server's rights, whoever `as` is. So a mod with commands can
+do to a world what an operator can. It can't reach a dedicated server's own
+commands (`/op`, `/deop`, `/ban`, `/pardon`, `/kick`, `/whitelist`, `/stop`,
+`/save-all`, `/publish` and the rest): they aren't in the parser that this,
+`/execute`, functions and command blocks use. `/datapack create`, which writes
+files, is refused too.
+
+**What it costs.** 20,000 fuel, 4,000 for each command that runs (each line of
+a function is one), and then the work it does: about 300 for each entity looked
+at and 4,800 for each block changed. A mod that hasn't enough is stopped, as
+everywhere, and the command ends there; what it did so far stays. `/place`
+costs 5,000,000 and a template's blocks, `/datapack` 20,000,000, and `/locate`
+and `/reload` 40,000,000, most of what an event may use.
+
+**What it can't do**, so that a mistake doesn't end the game:
+
+- look for `ancient_city`, `trail_ruins` or `trial_chambers`, which takes
+  seconds;
+- add an entity or item when the loaded levels have 4,096, a score when the
+  scoreboard has 65,536 or 16,384 holders, or to `/data`'s storage when it
+  holds 250,000 values (16 letters of text count as one more).
+
+What its commands leave behind, such as a command block or a scheduled
+function, is the game's from then on: it costs the mod nothing and has the
+game's limits.
+
+## Scores
+
+The `score` operations change the world's scoreboard with the code of
+`/scoreboard`, so what is shown, teams and the save follow. Nobody is told.
+
+| Operation | Reply |
+|---|---|
+| `score.get {objective, holder}` | the score, or `null` when it has none |
+| `score.set {objective, holder, value}` | the score |
+| `score.add {objective, holder, value}` | the new score; one that wasn't there was 0. `value` may be below 0, and it wraps around as in Java |
+| `score.objective {action: "create", name, criterion?, title?}` | `true`, or `false` when there is one with that name |
+| `score.objective {action: "remove", name}` | `true`, or `false` when there is none |
+| `score.objective {action: "list"}` | `[{"name", "criterion", "title", "display"}]` |
+| `score.display {slot, objective?}` | whether it changed; without `objective` the slot shows nothing |
+
+```json
+{"op": "score.add", "objective": "gems", "holder": "Alex", "value": 5}
+{"ok": 12}
+{"op": "score.objective", "action": "create", "name": "gems", "title": {"text": "Gems", "color": "green"}}
+{"ok": true}
+{"op": "score.objective", "action": "list"}
+{"ok": [{"name": "gems", "criterion": "dummy", "title": {"text": "", "extra": [{"text": "Gems", "color": "green"}]}, "display": "integer"}]}
+{"op": "score.display", "slot": "sidebar", "objective": "gems"}
+{"ok": true}
+```
+
+- `holder` is a player's name (in any case while they are online) or UUID, a
+  loaded entity's UUID, or any other name of up to 64 characters without
+  spaces, such as `#total`. Selectors and `*` are for `command.run`. A player
+  who isn't online is found by UUID only if they have a score, and not when more
+  than 2,048 names have one; give the name then.
+- `value` is a whole number of 32 bits. An objective whose `criterion` the game
+  counts itself (`health`) can't be set.
+- `name` is 1 to 64 letters, digits, `_`, `-`, `.` and `+`. `criterion` is as
+  for `/scoreboard`, `dummy` without it. `title` is text or a component of up
+  to 4 KiB, the name without it. `list` gives a plain one as text and a styled
+  one as a component with its parts in `extra`. `display` is `integer` or
+  `hearts`.
+- `slot` is `list`, `sidebar`, `below_name` or `sidebar.team.<colour>`.
+- A mod can't add an objective when there are 1,024, or a score when the
+  scoreboard has 65,536, or a holder when it has 16,384.
+
+## Sounds and particles
+
+What `/playsound`, `/stopsound` and `/particle` do, for the host, split-screen
+players and LAN guests.
+
+```json
+{"op": "effect.sound", "sound": "minecraft:block.bell.use", "level": "minecraft:overworld", "pos": [8.5, 61, 8.5], "volume": 2}
+{"ok": 3}
+```
+
+| `effect.sound` | Default | |
+|---|---|---|
+| `sound` | needed | an id of up to 256 bytes, also one that only a resource pack has. A player whose game doesn't know it hears nothing |
+| `level` and `pos`, or `entity` | each player's own place | where it is; `entity` is a UUID, and the sound stays where that entity is now |
+| `players` | everyone | up to 256 names or UUIDs of players in the game |
+| `category` | `master` | `master`, `music`, `record`, `weather`, `block`, `hostile`, `neutral`, `player`, `ambient` or `ui` |
+| `volume` | 1 | 0 or more. Above 1 it is heard farther away, 16 blocks for each |
+| `pitch` | 1 | 0 to 2; below 0.5 sounds like 0.5 |
+| `min_volume` | 0 | 0 to 1: how loud those too far away hear it |
+
+The reply is how many players it was played to. A mod can play 256 sounds in a
+tick.
+
+`effect.stop_sound {sound?, category?, players?}` stops one sound, one
+category's or, with neither, every sound, and returns `null`.
+
+```json
+{"op": "effect.stop_sound", "category": "music", "players": ["Alex"]}
+{"ok": null}
+{"op": "effect.particle", "particle": "flame", "level": "minecraft:overworld", "pos": [8.5, 62, 8.5], "delta": [0.5, 0.5, 0.5], "count": 20}
+{"ok": 2}
+```
+
+| `effect.particle` | Default | |
+|---|---|---|
+| `particle` | needed | as `/particle` takes it, with its options: `flame`, `block{block_state:"minecraft:stone"}` |
+| `level`, `pos` | needed | |
+| `delta` | `[0, 0, 0]` | how far they spread; with a `count` of 0, the way one particle flies |
+| `speed` | 0 | 0 or more |
+| `count` | 1 | 0 to 16,384 |
+| `force` | `false` | seen from 512 blocks away in place of 32 |
+| `players` | everyone | up to 256 names or UUIDs: who has to be near |
+
+The reply is how many of `players` are near enough; with none, nothing is
+shown. The particles are the level's, so others who are near see them too. A
+mod can show 16,384 particles in 256 calls in a tick. A kind the game doesn't
+draw yet (`dust`) is an error that says so.
 
 ## Custom blocks and items
 
