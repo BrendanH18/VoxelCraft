@@ -555,6 +555,12 @@ impl Game {
                 self.mobs.entities.summon_lightning(pos.resolve(self.session.player.pos)?, false);
                 return Ok("Summoned lightning bolt".into());
             }
+            Command::SummonCustom(mob, pos) => {
+                let at = pos.resolve(self.session.player.pos)?;
+                let i = self.mobs.entities.spawn_custom(mob, at);
+                self.mobs.entities.finalize_biome_variant(&self.world, i, at.floor().as_ivec3());
+                return Ok(format!("Summoned {} at {:.1} {:.1} {:.1}", mob.name, at.x, at.y, at.z));
+            }
             Command::Summon(kind, pos, rabbit) => {
                 let at = pos.resolve(self.session.player.pos)?;
                 self.mobs.entities.spawn(kind, at);

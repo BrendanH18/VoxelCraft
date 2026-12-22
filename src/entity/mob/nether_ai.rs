@@ -358,6 +358,7 @@ impl Mob {
             // `Hoglin.doHurtTarget`: `attackAnimationRemainingTicks = 10`.
             self.attack_anim = if tusks { 10.0 * crate::entity::motion::TICK } else { 0.35 };
             let (base, cause) = self.kind.melee();
+            let base = self.attack_base(base);
             // v1.0 second gap round R3: `mobAttack(this)` names the attacker,
             // whose axe (a brute's) disables a shield and whose tusks (a
             // hoglin's, a zoglin's) toss a player who blocks them.

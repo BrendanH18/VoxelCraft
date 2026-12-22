@@ -24,6 +24,7 @@
 //! (parched, Track C).
 
 use super::category::{self, MobCategory};
+use super::custom::spawning::{self as custom, Entry};
 use super::*;
 use crate::world::block::StateSet;
 use crate::world::terrain::Biome;
@@ -698,7 +699,7 @@ impl Entities {
         let mut spawned = 0;
         for _ in 0..3 {
             let (mut x, mut z) = (start.x, start.z);
-            let mut entry: Option<&'static MonsterSpawn> = None;
+            let mut entry: Option<Entry> = None;
             let mut group = PackGroup::default();
             let mut steps = (self.rng.next_f32() * 4.0).ceil() as u32;
             let mut step = 0;
@@ -732,16 +733,19 @@ impl Entities {
                         }
                         let here =
                             super::spawning::spawn_list(world, category, rules.dimension, cell, structures, biome);
-                        list = Some(here);
-                        let Some(e) = pick(here, &mut self.rng) else {
+                        let own = custom::list_at(world, category, rules.dimension, cell, structures);
+                        let e = custom::pick(here, own.as_ref(), &mut self.rng);
+                        list = Some((here, own));
+                        let Some(e) = e else {
                             break;
                         };
                         entry = Some(e);
-                        steps = e.min + self.rng.next_int(e.max - e.min + 1);
+                        let (min, max) = e.group();
+                        steps = min + self.rng.next_int(max - min + 1);
                         e
                     }
                 };
-                let Some(kind) = e.mob.kind() else { break };
+                let Some(kind) = e.kind() else { break };
                 // `isValidSpawnPostitionForType`: no monster spawns where it
                 // would despawn at once.
                 let far = kind.category().despawn_distance();
@@ -749,12 +753,20 @@ impl Entities {
                     continue;
                 }
                 // Placement first: it rejects most cells without a biome lookup.
-                if !super::spawn_rules::spot_ok(world, kind, cell, rules, &mut self.rng)
-                    || !list
-                        .unwrap_or_else(|| {
-                            super::spawning::spawn_list(world, category, rules.dimension, cell, structures, None)
-                        })
-                        .contains(e)
+                let spot = match e.custom() {
+                    None => super::spawn_rules::spot_ok(world, kind, cell, rules, &mut self.rng),
+                    Some(def) => custom::spot_ok(world, def, cell, rules, &mut self.rng),
+                };
+                if !spot
+                    || {
+                        let (here, own) = list.unwrap_or_else(|| {
+                            (
+                                super::spawning::spawn_list(world, category, rules.dimension, cell, structures, None),
+                                custom::list_at(world, category, rules.dimension, cell, structures),
+                            )
+                        });
+                        !e.is_in(here, own.as_ref())
+                    }
                     || (rules.dimension == Dimension::Nether
                         && !self.nether_cost_allows_in(world, &mut state.nether, kind, cell))
                 {
@@ -763,6 +775,9 @@ impl Entities {
                 let before = self.mobs.len();
                 self.spawn_natural(kind, pos, world.cave_biome(cell), &mut group);
                 self.natural_jockeys(world, world.cave_biome(cell));
+                if let Some(def) = e.custom() {
+                    self.dress_natural(before, def);
+                }
                 // A jockey or horseman re-seats every mob rider (`position_mob_riders`),
                 // which can move mobs already charged: read them all again.
                 if self.mobs.len() > before + 1 {

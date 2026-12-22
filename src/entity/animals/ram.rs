@@ -353,7 +353,7 @@ impl Mob {
 
     fn ram_damage(&self) -> f32 {
         let d = attributes::by_id("attack_damage").unwrap();
-        let base = if self.is_baby() { 1.0 } else { 2.0 };
+        let base = if self.is_baby() { 1.0 } else { f64::from(self.attack_base(2.0)) };
         self.attribute_with_base(d, base) as f32
     }
 }

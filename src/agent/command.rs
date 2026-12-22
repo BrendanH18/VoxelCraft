@@ -71,6 +71,8 @@ pub enum Command {
     /// (`{RabbitType:99}`, the killer bunny); a tag skips the random
     /// variant, as Java's `finalizeSpawn` is skipped.
     Summon(crate::entity::MobKind, PositionSpec, Option<u8>),
+    /// v1.13 Track 3: a mod's custom mob.
+    SummonCustom(&'static crate::mods::mobs::Definition, PositionSpec),
     SummonLightning(PositionSpec),
     Mode(GameMode),
     /// v1.0 R17d: Java's `/defaultgamemode` (`DefaultGameModeCommands`):
@@ -1050,6 +1052,16 @@ impl Command {
             ["summon", "lightning_bolt" | "minecraft:lightning_bolt", x, y, z] => {
                 Self::SummonLightning(PositionSpec::parse(x, y, z)?)
             }
+            ["summon", name, at @ ..]
+                if matches!(at.len(), 0 | 3)
+                    && let Some(mob) = crate::mods::mobs::find(name) =>
+            {
+                let at = match at {
+                    [x, y, z] => PositionSpec::parse(x, y, z)?,
+                    _ => PositionSpec([Coordinate::Relative(0.0); 3]),
+                };
+                Self::SummonCustom(mob, at)
+            }
             ["summon", name] => Self::Summon(
                 crate::entity::MobKind::from_name(name).ok_or_else(bad)?,
                 PositionSpec([Coordinate::Relative(0.0), Coordinate::Relative(0.0), Coordinate::Relative(0.0)]),
@@ -1235,6 +1247,7 @@ impl Command {
                 | Self::Clear
                 | Self::Kill
                 | Self::Summon(..)
+                | Self::SummonCustom(..)
                 | Self::SummonLightning(..)
                 | Self::Mode(..)
                 | Self::DefaultGameMode(..)

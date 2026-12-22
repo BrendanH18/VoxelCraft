@@ -712,6 +712,8 @@ impl Entities {
             s.carry += dt.clamp(0.0, 0.25) * 20.0;
             let ticks = s.carry.floor() as u32;
             s.carry -= f64::from(ticks);
+            // v1.13 Track 3: its brain rests while a mod steers it.
+            let ticks = if self.mobs[i].steered() { 0 } else { ticks };
             let mut removed = false;
             for _ in 0..ticks {
                 if self.warden_tick(i, &mut s, w, ctx, now) {

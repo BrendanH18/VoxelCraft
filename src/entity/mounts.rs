@@ -1596,6 +1596,7 @@ pub(super) fn control<W: super::MobWorld + ?Sized>(
         return (mob.nautilus_controlled() && mob.alive()).then_some((None, 0.));
     }
     let max_health = mob.max_health();
+    let steered = mob.steered();
     let s = mob.mount.as_mut()?;
     if mob.health <= 0.0 {
         s.rider = None;
@@ -1639,6 +1640,10 @@ pub(super) fn control<W: super::MobWorld + ?Sized>(
     // (`isImmobile`): its AI doesn't run and it walks nowhere.
     if s.immobile() && !s.controlled() {
         return Some((None, 0.));
+    }
+    // v1.13 Track 3: a mod's intent takes the place of its own goals.
+    if steered {
+        return None;
     }
     // A caravan llama walks after the one ahead, keeping about two blocks back.
     // R11b: a registered llama runs `LlamaFollowCaravanGoal` instead.
@@ -2532,7 +2537,7 @@ impl Entities {
     /// `getDisplayName`: the custom name, else the kind's.
     pub fn mount_name(&self, id: u32) -> Option<String> {
         let m = self.mount(id)?;
-        Some(m.name.as_str().map_or_else(
+        Some(m.name.as_str().or(m.custom().and_then(|c| c.name())).map_or_else(
             || {
                 let name = m.kind.name();
                 let mut out = String::with_capacity(name.len());

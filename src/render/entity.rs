@@ -113,6 +113,49 @@ impl EntityPass {
         ]
     }
 
+    /// The mob atlas, with v1.13 Track 3's custom mobs' textures below it as
+    /// far as the GPU's largest texture reaches.
+    fn atlas(device: &wgpu::Device, queue: &super::submission::Uploads) -> wgpu::Texture {
+        use crate::entity::model::skins::{ATLAS_H, ATLAS_W, atlas};
+        let custom = voxelcraft::mods::mobs::textures::layout(device.limits().max_texture_dimension_2d as usize);
+        if custom.left_out > 0 {
+            log::warn!("no room for {} custom mob textures: those mobs look like their base", custom.left_out);
+        }
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("mob atlas"),
+            size: wgpu::Extent3d { width: ATLAS_W as u32, height: custom.height as u32, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let write = |[x, y]: [usize; 2], [w, h]: [usize; 2], pixels: &[u8]| {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d { x: x as u32, y: y as u32, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(w as u32 * 4),
+                    rows_per_image: Some(h as u32),
+                },
+                wgpu::Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
+            );
+        };
+        write([0, 0], [ATLAS_W, ATLAS_H], atlas());
+        for (at, sheet) in custom.placed {
+            write(at, sheet.size(), sheet.pixels());
+        }
+        texture
+    }
+
     pub(super) fn new(
         device: &wgpu::Device,
         queue: &super::submission::Uploads,
@@ -163,33 +206,8 @@ impl EntityPass {
             texture.size(),
         );
         // v1.2 Track 10: the mob atlas, painted once at startup.
-        let atlas = {
-            use crate::entity::model::skins::{ATLAS_H, ATLAS_W, atlas};
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("mob atlas"),
-                size: wgpu::Extent3d { width: ATLAS_W as u32, height: ATLAS_H as u32, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            });
-            queue.write_texture(
-                texture.as_image_copy(),
-                atlas(),
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(ATLAS_W as u32 * 4),
-                    rows_per_image: Some(ATLAS_H as u32),
-                },
-                texture.size(),
-            );
-            let view = texture.create_view(&Default::default());
-            (texture, view)
-        };
-        let (atlas_texture, atlas) = atlas;
+        let atlas_texture = Self::atlas(device, queue);
+        let atlas = atlas_texture.create_view(&Default::default());
         let skin = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("humanoid skin"),
             layout: &skin_layout,

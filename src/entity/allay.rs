@@ -444,7 +444,8 @@ pub(super) fn travel<W: MobWorld + ?Sized>(m: &mut Mob, dt: f64, world: &W, wish
     } else {
         f64::from(0.1_f32)
     };
-    let speed = attribute * m.effects.speed_factor() * modifier;
+    let ratio = if m.on_ground { m.speed_ratio() } else { m.flying_ratio() };
+    let speed = attribute * m.effects.speed_factor() * modifier * ratio;
     if let Some(dir) = wish {
         let yaw = dir.z.atan2(dir.x) as f32;
         let turn = (yaw - m.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;

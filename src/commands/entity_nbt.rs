@@ -244,6 +244,9 @@ fn game_type(mode: GameMode) -> i32 {
 
 /// The most health a mob can have now.
 fn max_health(m: &Mob) -> f32 {
+    if m.custom_def().is_some() {
+        return m.max_health();
+    }
     if m.kind.is_cube() {
         f32::from(m.size).powi(2)
     } else {

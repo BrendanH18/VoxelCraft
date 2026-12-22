@@ -464,7 +464,7 @@ impl Mob {
         let controlled = alive && self.happy_ghast_controlled();
         if controlled {
             let s = self.mount.as_ref().unwrap();
-            input = ridden_input(s.forward, s.strafe, s.look_pitch, s.ascend);
+            input = ridden_input(s.forward, s.strafe, s.look_pitch, s.ascend) * self.flying_ratio();
             // `tickRidden`: turn 8% of the way to the rider's yaw.
             let rider_yrot = s.yaw.to_degrees() - 90.0;
             let yrot = self.yrot();
@@ -511,7 +511,7 @@ impl Mob {
                 let target = (d.z.atan2(d.x).to_degrees() as f32) - 90.0;
                 let yrot = self.yrot();
                 self.set_yrot(yrot + super::mob::swim::wrap_degrees(target - yrot).clamp(-90.0, 90.0));
-                let fly = self.move_ctl.speed * FLYING_SPEED * self.effects.speed_factor();
+                let fly = self.move_ctl.speed * FLYING_SPEED * self.effects.speed_factor() * self.flying_ratio();
                 let horizontal = d.x.hypot(d.z);
                 let up = if d.y.abs() > 1e-5 || horizontal > 1e-5 { if d.y > 0.0 { fly } else { -fly } } else { 0.0 };
                 input = DVec3::new(0.0, up, fly);

@@ -771,6 +771,8 @@ pub(super) fn save(m: &Mob) -> Value {
     if let Some(a) = m.attributes.as_deref().filter(|a| !a.is_empty()) {
         v["attributes"] = a.to_json();
     }
+    // v1.13 Track 3: the custom mob it is, by id.
+    m.save_custom(&mut v);
     // v1.8 Track 7.
     if let Some(icon) = m.waypoint_icon.as_deref().filter(|i| i.has_data()) {
         v[crate::waypoints::ICON_KEY] = icon.to_json();
@@ -833,6 +835,7 @@ pub(super) fn load(m: &mut Mob, v: &Value) {
     m.uuid = v["uuid"].as_str().and_then(super::holder::Uuid::parse).unwrap_or_default();
     m.attributes =
         v.get("attributes").map(super::attributes::Attributes::from_json).filter(|a| !a.is_empty()).map(Box::new);
+    m.load_custom(v);
     m.waypoint_icon = v
         .get(crate::waypoints::ICON_KEY)
         .and_then(crate::waypoints::Icon::from_json)

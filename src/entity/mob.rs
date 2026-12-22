@@ -44,6 +44,7 @@ pub(super) mod hazards;
 pub(crate) mod head;
 pub(crate) mod hostile;
 mod illager;
+pub mod intent;
 mod navigate;
 pub(crate) use navigate::{is_sand, manhattan_box};
 mod fish;
@@ -58,6 +59,7 @@ mod raider;
 pub(crate) mod registered;
 pub(crate) mod selector;
 pub(crate) mod spear;
+pub(in crate::entity) mod speed;
 mod sulfur_cube;
 pub(crate) mod swim;
 mod trader_goals;
@@ -1387,6 +1389,11 @@ pub struct Mob {
     pub(crate) team: Option<u16>,
     /// v1.7 Track 6: what `/attribute` changed, saved with the identity.
     pub attributes: Option<Box<super::attributes::Attributes>>,
+    /// v1.13 Track 3: the custom mob it is (`entity::custom`), saved by id.
+    pub custom: Option<Box<crate::mods::mobs::Custom>>,
+    /// v1.13 Track 3: what a mod's code asked of it (`mob::intent`; not
+    /// saved).
+    pub(crate) intent: Option<Box<intent::Steered>>,
     /// v1.8 Track 7: the locator bar icon `/waypoint modify` set, saved
     /// with the identity as `locator_bar_icon` when it has data.
     pub waypoint_icon: Option<Box<crate::waypoints::Icon>>,
@@ -1877,6 +1884,8 @@ impl Mob {
             uuid: Default::default(),
             team: None,
             attributes: None,
+            custom: None,
+            intent: None,
             waypoint_icon: None,
             portal_cooldown: 0,
             simulation_active: true,
@@ -2113,7 +2122,12 @@ impl Mob {
     }
 
     pub(super) fn melee_attack(&self) -> (f32, Cause) {
-        let (base, cause) = self.kind.melee();
+        let (base, cause) = match self.kind {
+            // v1.13 Track 3: a steered cube's blow (`getAttackDamage`).
+            MobKind::Slime | MobKind::MagmaCube => self.cube_melee(),
+            kind => kind.melee(),
+        };
+        let base = self.attack_base(base);
         let strength = if self.convert_left > 0.0 { 3.0 } else { 0.0 };
         let weakness = if self.weakness_left > 0.0 { 4.0 } else { 0.0 };
         // Java adds the main-hand item's attack modifier to the zombified
@@ -2420,6 +2434,7 @@ impl Mob {
             || self.armadillo.as_ref().is_some_and(|s| s.scared() && amount <= 1.0)
             // `primeTime` makes a lit sulfur cube permanently invulnerable.
             || self.sulfur_cube.as_ref().is_some_and(|s| s.primed())
+            || self.custom_refuses_hit()
             || self.cooldown_refuses(amount)
     }
 
@@ -2722,7 +2737,7 @@ impl Mob {
         };
         // R16c: `IronGolem.hurtServer`: `IRON_GOLEM_DAMAGE` (1, 1) when a hit
         // moves it to another `Crackiness.GOLEM` level (0.75, 0.5, 0.25).
-        let max = self.kind.max_health();
+        let max = self.own_max_health();
         let cracks = |health: f32| [0.75, 0.5, 0.25].iter().filter(|&&f| health / max < f).count();
         let cracked = cracks(self.health);
         self.health -= self.effects.absorb(amount);
@@ -2918,7 +2933,7 @@ impl Mob {
         if self.creaking.as_ref().is_some_and(|s| s.home.is_some()) {
             return;
         }
-        if !self.kind.fire_immune() && !self.in_water {
+        if !self.fire_immune() && !self.in_water {
             // `igniteForTicks` clears the freeze when it lengthens the fire.
             if self.fire_left < secs {
                 self.clear_freeze();
@@ -3316,6 +3331,7 @@ impl Mob {
             self.neutral_universal = false;
         }
         self.attack_cooldown -= dtf;
+        self.drop_outgrown_custom();
         self.player_hit_left = (self.player_hit_left - dtf).max(0.0);
         self.wither_credit = (self.wither_credit - dtf).max(0.0);
         // v0.16 Track C: `WitherRoseBlock.entityInside` (not in Peaceful;
@@ -3392,7 +3408,7 @@ impl Mob {
         // v1.0 gap Track 3b: the camel brain's look memory, before its
         // idle behaviours pick (`SetWalkTargetFromLookTarget` reads it).
         let body_yaw = self.yaw;
-        if self.dying.is_none() {
+        if self.dying.is_none() && !self.steered() {
             for _ in 0..((dtf / super::motion::TICK).round() as u32).max(1) {
                 self.camel_look(world, ctx, rng);
             }
@@ -3813,6 +3829,10 @@ impl Mob {
         rng: &mut Rng,
         events: &mut Vec<EntityEvent>,
     ) -> (Option<DVec3>, f64) {
+        // v1.13 Track 3: a mod's intent takes the place of its own goals.
+        if self.steered() {
+            return self.follow_intent(dt, world, ctx, rng, events);
+        }
         if self.creaking.is_some() {
             return self.creaking_think(world, ctx, rng, events);
         }
@@ -4113,7 +4133,8 @@ impl Mob {
                     t.id == id
                         && t.targetable
                         && t.alive
-                        && t.pos.distance_squared(self.pos) <= t.detection_range_for(CHASE_RANGE, self.kind).powi(2)
+                        && t.pos.distance_squared(self.pos)
+                            <= t.detection_range_for(self.target_range(CHASE_RANGE), self.kind).powi(2)
                 })
             })
         } else if self.kind.is_hostile() && self.nether.is_none() {
@@ -4121,7 +4142,7 @@ impl Mob {
                 MobKind::CaveSpider | MobKind::Slime | MobKind::MagmaCube => 16.,
                 _ => CHASE_RANGE,
             };
-            ctx.nearest_detectable_target(self.pos, range)
+            ctx.nearest_detectable_target(self.pos, self.target_range(range))
         } else {
             ctx.nearest_target(self.pos)
         };
@@ -4152,6 +4173,7 @@ impl Mob {
             // set the target outside the goal, at once.
             let sent = self.reinforce_target;
             let forced = target.filter(|t| sent == Some(t.id) || self.provoked > 0.0);
+            let range = if self.kind.is_zombie() { range } else { self.target_range(range) };
             self.chase_schedule(world, ctx, forced, aggressive, range, height, full, rng)
         } else {
             target
@@ -4549,7 +4571,7 @@ impl Mob {
             self.offset_timer = 5.0;
             self.height_offset = rng.triangle(0.5, 6.891) as f32;
         }
-        let Some(&target) = self.java_target(world, ctx, rng, BLAZE_RANGE, full, |_| true) else {
+        let Some(&target) = self.java_target(world, ctx, rng, self.target_range(BLAZE_RANGE), full, |_| true) else {
             if self.ai == Ai::Chase {
                 // `BlazeAttackGoal.stop`.
                 self.ai = Ai::Idle;
@@ -4602,7 +4624,7 @@ impl Mob {
             }
             return Some(toward);
         }
-        if d2 < BLAZE_RANGE * BLAZE_RANGE && sees {
+        if d2 < self.target_range(BLAZE_RANGE).powi(2) && sees {
             if self.attack_cooldown <= 0.0 {
                 self.attack_step += 1;
                 match self.attack_step {
@@ -4656,7 +4678,9 @@ impl Mob {
             self.ghast_float(rng);
         }
         let y = self.pos.y;
-        let target = self.java_target(world, ctx, rng, GHAST_RANGE, full, |t| (t.pos.y - y).abs() <= 4.0).copied();
+        let target = self
+            .java_target(world, ctx, rng, self.target_range(GHAST_RANGE), full, |t| (t.pos.y - y).abs() <= 4.0)
+            .copied();
         let Some(target) = target else {
             if self.ai == Ai::Chase {
                 self.ai = Ai::Idle;
@@ -4884,8 +4908,11 @@ impl Mob {
         wish: Option<DVec3>,
         speed: f64,
     ) {
+        // v1.13 Track 3: a ground speed goes with the attribute's square
+        // (`path::ground_speed`); a cube's here goes with the attribute.
+        let ratio = self.speed_ratio();
         let effect_speed = self.effects.speed_factor();
-        let speed = speed * effect_speed;
+        let speed = speed * effect_speed * ratio * ratio;
         if self.kind == MobKind::Strider && self.walk_on_lava(dt, world, wish, speed) {
             return;
         }
@@ -4896,7 +4923,7 @@ impl Mob {
             physics::is_fluid_at(world, self.pos + DVec3::new(0.0, 0.3, 0.0))
         };
         let hopping = self.kind.is_cube();
-        let speed = if hopping { (0.2 + 0.1 * self.size as f64) * 10.0 * effect_speed } else { speed };
+        let speed = if hopping { (0.2 + 0.1 * self.size as f64) * 10.0 * effect_speed * ratio } else { speed };
         let wish = if hopping && self.on_ground && self.hop_left > 0.0 { None } else { wish };
         if hopping && self.on_ground && self.alive() && self.hop_left <= 0.0 {
             self.vel.y = 8.4 + if self.kind == MobKind::MagmaCube { 2.0 * self.size as f64 } else { 0.0 };
@@ -5191,7 +5218,7 @@ impl Mob {
         let in_fire = physics::touches_block(world, self.pos, self.shape(), Block::is_fire);
         let body_protected = matches!(self.kind, MobKind::ZombieHorse | MobKind::ZombieNautilus)
             && self.mount.as_ref().is_some_and(|s| s.slots[1].is_some());
-        let sunburn = self.kind.burns_in_sun()
+        let sunburn = self.burns_in_sun()
             && !body_protected
             && ctx.daylight > BURN_DAYLIGHT
             && !ctx.raining
@@ -5204,7 +5231,7 @@ impl Mob {
         if in_lava || in_fire {
             self.clear_freeze();
         }
-        if self.kind.fire_immune() {
+        if self.fire_immune() {
             self.fire_left = 0.0;
         } else if in_lava {
             self.fire_left = 15.0;
@@ -5228,7 +5255,7 @@ impl Mob {
             self.damage_from(1.0, Cause::DROWN, rng);
         }
         self.burning = self.alive() && self.fire_left > 0.0;
-        if self.kind == MobKind::Blaze {
+        if self.kind == MobKind::Blaze && self.fire_immune() {
             // A charging blaze is wreathed in flames.
             self.burning = self.alive() && self.charged;
             return;

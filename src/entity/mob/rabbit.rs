@@ -261,7 +261,7 @@ impl Mob {
             } else if h.op == Op::MoveTo || h.op == Op::Jumping {
                 h.set_speed_modifier(h.next, in_water);
             }
-            let attribute = MOVEMENT_SPEED * self.effects.speed_factor();
+            let attribute = MOVEMENT_SPEED * self.effects.speed_factor() * self.speed_ratio();
             match h.op {
                 Op::MoveTo => {
                     h.op = Op::Wait;

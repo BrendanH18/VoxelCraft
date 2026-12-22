@@ -516,7 +516,7 @@ impl Mob {
         // R12d: `Enderman.setTarget` adds `SPEED_MODIFIER_ATTACKING`
         // (+0.15) while it has a target.
         if self.kind == MobKind::Enderman && self.hostile_target().is_some() {
-            return movement_speed(self.kind) + f64::from(0.15_f32);
+            return movement_speed(self.kind) + self.speed_extra();
         }
         match &self.mount {
             Some(s) if super::super::mounts::equine(self.kind) && s.speed > 0.0 => s.speed,
@@ -540,7 +540,7 @@ impl Mob {
             MobKind::Axolotl if !self.in_water => {
                 self.attribute_speed() * if modifier <= 0.2 { modifier } else { 0.15 } * 0.5
             }
-            MobKind::Turtle if !self.in_water => 0.875 * 0.06 + 0.125 * raw,
+            MobKind::Turtle if !self.in_water => 0.875 * 0.06 + 0.125 * raw * self.changed_speed(),
             _ => raw,
         };
         path::ground_speed(raw)

@@ -422,9 +422,9 @@ impl Mob {
                     // to Java's (`move_ctl.speed` is modifier × 0.2).
                     let modifier = self.move_ctl.speed / MOVEMENT_SPEED;
                     let speed = if self.on_ground {
-                        f64::from((modifier * MOVEMENT_SPEED * self.effects.speed_factor()) as f32)
+                        f64::from((modifier * MOVEMENT_SPEED * self.effects.speed_factor() * self.speed_ratio()) as f32)
                     } else {
-                        f64::from((modifier * FLYING_SPEED) as f32)
+                        f64::from((modifier * FLYING_SPEED * self.flying_ratio()) as f32)
                     };
                     self.move_ctl.cur = speed;
                     let horizontal = d.x.hypot(d.z);

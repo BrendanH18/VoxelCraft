@@ -4249,7 +4249,9 @@ First wave, which the others build on or which needs nothing from them:
    the 135-degree field of view limit applied.
 3. **Custom mobs**: named variants of existing mobs with their own texture,
    attributes, loot, spawning and spawn egg, steered by scripted intents;
-   the movement speed attribute, which mobs ignore today.
+   the movement speed attribute, which mobs ignored before. Implemented,
+   unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.13-track-3-custom-mobs.md)).
 4. **Screens and sounds the engine lacks**: chest-like menus that belong to
    no block, for the host, split-screen seats and guests; dialogs shown to
    and answered by the right split-screen seat; any sound played by its

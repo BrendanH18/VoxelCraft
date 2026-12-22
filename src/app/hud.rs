@@ -2280,7 +2280,8 @@ impl Game {
             (false, format!("Seed: {}", self.world.generator.seed)),
         ]);
         let reduced = self.gamerules.bool("reduced_debug_info");
-        let left = debug_lines(left, reduced);
+        // v1.13 Track 3: a mod's mob under the crosshair.
+        let left = debug_lines(left.into_iter().chain(self.custom_mob_line().map(|l| (false, l))), reduced);
         let right = debug_lines(right, reduced);
 
         for (i, line) in left.iter().enumerate() {

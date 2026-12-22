@@ -9,6 +9,8 @@ use crate::item::Item;
 use glam::Vec3;
 use std::net::Ipv4Addr;
 
+mod custom_mobs;
+
 fn join(dir: &Path, host: &mut Game, name: &str) -> Game {
     let address = host.lan.host.as_ref().unwrap().address;
     let args = crate::parse_args_from([

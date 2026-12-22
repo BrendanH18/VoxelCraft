@@ -328,6 +328,7 @@ impl Agent {
                     | Command::Rotate(..)
                     | Command::SpawnPoint(..)
                     | Command::Summon(..)
+                    | Command::SummonCustom(..)
                     | Command::SummonLightning(..)
                     | Command::Clear
                     | Command::Kill
@@ -484,6 +485,11 @@ impl Agent {
                 }
             }
             Command::SummonLightning(pos) => entities.summon_lightning(pos.resolve(self.session.player.pos)?, false),
+            Command::SummonCustom(mob, pos) => {
+                let at = pos.resolve(self.session.player.pos)?;
+                let i = entities.spawn_custom(mob, at);
+                entities.finalize_biome_variant(&*world, i, at.floor().as_ivec3());
+            }
             Command::Summon(kind, pos, rabbit) => {
                 let at = pos.resolve(self.session.player.pos)?;
                 entities.spawn(kind, at);

@@ -307,7 +307,7 @@ impl Entities {
         }
         for i in 0..self.mobs.len() {
             let m = &self.mobs[i];
-            if m.kind != MobKind::Frog || !m.alive() || !m.simulation_active || !m.frog_can_hunt() {
+            if m.kind != MobKind::Frog || !m.alive() || !m.simulation_active || !m.frog_can_hunt() || m.steered() {
                 continue;
             }
             let s = m.frog.as_ref().unwrap();

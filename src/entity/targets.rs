@@ -221,7 +221,7 @@ impl Entities {
         match key {
             Key::Mob(i) => {
                 let Some(m) = self.mobs.get(i) else { return String::new() };
-                m.name.as_str().map_or_else(|| title_case(m.kind.name()), str::to_string)
+                m.shown_name()
             }
             Key::Item(i) => self.items.get(i).map(|e| title_case(e.stack.display_name())).unwrap_or_default(),
             Key::Tnt(_) => "Primed TNT".into(),
