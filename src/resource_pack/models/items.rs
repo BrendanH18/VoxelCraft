@@ -826,6 +826,9 @@ impl Cx<'_> {
     /// stack itself.
     fn walk<'a>(&'a self, node: &'a Node, above: Mat4, out: &mut Vec<Part<'a>>) -> bool {
         let under = |t: &Option<Mat4>| t.map_or(above, |t| above * t);
+        if out.len() >= MAX_PARTS {
+            return true;
+        }
         match node {
             Node::Empty => true,
             Node::Own => false,
@@ -907,6 +910,9 @@ impl Cx<'_> {
         let mut quads = Vec::new();
         let mut lift = 0.0;
         for part in &parts {
+            if quads.len() >= MAX_SHOWN {
+                break;
+            }
             let own = part.leaf.matrix(context);
             let mut m = part.local;
             if own != base {
@@ -1278,6 +1284,8 @@ fn missing_leaf() -> Leaf {
 struct ItemBaker {
     items: Items,
     leaves: HashMap<String, usize>,
+    /// How many quads the leaves hold.
+    quads: usize,
     warnings: Vec<String>,
 }
 
@@ -1475,6 +1483,10 @@ impl ItemBaker {
         }
         let i = match resolver.resolve(id) {
             None => 0,
+            Some(_) if self.quads >= MAX_QUADS => {
+                self.warnings.push(format!("item model {id}: left out, since the item models before it are too large"));
+                0
+            }
             Some(model) => {
                 let shape = if model.has_elements() {
                     Shape::Quads(item_quads(&model, layers, files))
@@ -1504,6 +1516,9 @@ impl ItemBaker {
                 } else {
                     Shape::Quads(Vec::new())
                 };
+                if let Shape::Quads(quads) = &shape {
+                    self.quads += quads.len();
+                }
                 self.items.leaves.push(Leaf { shape, display: display_of(&model), front_light: model.front_light });
                 self.items.leaves.len() - 1
             }
@@ -1552,23 +1567,56 @@ fn item_quads<F: Files + ?Sized>(model: &Resolved, layers: &mut Layers, files: &
         .collect()
 }
 
+/// v1.13 Track 8: the quads all item models keep together, and those one
+/// stack is drawn with. Java has no limit; a pack comes nowhere near.
+const MAX_QUADS: usize = 1 << 20;
+const MAX_SHOWN: usize = 1 << 15;
+/// The models one stack is put together from.
+const MAX_PARTS: usize = 256;
+
+/// The definition of a mod's item that has no file in `items/`: the model
+/// under its name in `models/item/`, or for a block what its blockstates
+/// file shows by default (`shown`). Without either the game draws the item
+/// from its own definition.
+fn mod_definition<F: Files + ?Sized>(
+    id: &str,
+    resolver: &mut Resolver<F>,
+    shown: &HashMap<&'static str, String>,
+) -> Option<Value> {
+    let (ns, path) = super::split_id(id);
+    let named = format!("{ns}:item/{path}");
+    let model = if resolver.resolve(&named).is_some() { named } else { shown.get(id)?.clone() };
+    Some(serde_json::json!({"model": {"type": "minecraft:model", "model": model}}))
+}
+
 /// Parses and bakes every item definition a pack supplies or changes.
+/// `shown` is the model of each mod block a blockstates file shapes.
 pub(super) fn bake_items<F: Files + ?Sized>(
     files: &F,
     resolver: &mut Resolver<F>,
     layers: &mut Layers,
+    shown: &HashMap<&'static str, String>,
     warnings: &mut Vec<String>,
 ) -> Items {
-    let mut baker = ItemBaker { items: Items::default(), leaves: HashMap::new(), warnings: Vec::new() };
+    let mut baker = ItemBaker { items: Items::default(), leaves: HashMap::new(), quads: 0, warnings: Vec::new() };
     baker.items.leaves.push(missing_leaf());
     let registry = crate::java_registry::registry_names();
     let mut ids: Vec<String> = super::vanilla().items.keys().map(|k| format!("minecraft:{k}")).collect();
     ids.extend(files.item_ids());
+    // v1.13 Track 8: the mods' items, which may have only a model.
+    let mods: HashMap<&str, Item> = match files.has_mods() {
+        true => crate::mods::content::item_ids().collect(),
+        false => HashMap::new(),
+    };
+    ids.extend(mods.keys().map(|id| id.to_string()));
     ids.sort();
     ids.dedup();
     for id in ids {
         let (ns, path) = super::split_id(&id);
-        let Some((def, def_from_pack)) = files.json(ns, &format!("items/{path}.json")) else { continue };
+        let found = files.json(ns, &format!("items/{path}.json")).or_else(|| {
+            mods.contains_key(id.as_str()).then(|| mod_definition(&id, resolver, shown)).flatten().map(|v| (v, true))
+        });
+        let Some((def, def_from_pack)) = found else { continue };
         let mut models = Vec::new();
         leaf_ids(&def["model"], &mut models);
         let from_pack = def_from_pack || models.iter().any(|m| resolver.resolve(m).is_some_and(|r| r.from_pack));
@@ -1584,6 +1632,8 @@ pub(super) fn bake_items<F: Files + ?Sized>(
             if let Some(item) = crate::java_registry::item(path, english.unwrap_or("")) {
                 baker.items.by_item.entry(item.0).or_insert(index);
             }
+        } else if let Some(item) = mods.get(id.as_str()) {
+            baker.items.by_item.insert(item.0, index);
         }
     }
     if baker.items.defs.is_empty() {
@@ -1720,9 +1770,10 @@ mod tests {
         let paint = Image { w: 16, h: 16, px: vec![[255, 0, 0, 255]; 256] };
         pack.0.insert("demo/textures/item/red.png".into(), encode_png(&paint));
         for (next, expected) in [(TEX2_END - 1, 1), (TEX2_END, 0)] {
-            let mut layers = Layers::new();
+            let mut layers = Layers::new(false);
             layers.next = next;
-            let mut baker = ItemBaker { items: Items::default(), leaves: HashMap::new(), warnings: Vec::new() };
+            let mut baker =
+                ItemBaker { items: Items::default(), leaves: HashMap::new(), quads: 0, warnings: Vec::new() };
             baker.leaf("demo:item/fruit", &mut Resolver::new(&pack), &mut layers, &pack);
             assert_eq!(baker.items.masks.len(), expected);
             assert!(!baker.items.masks.contains_key(&MISSING));

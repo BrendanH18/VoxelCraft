@@ -88,7 +88,8 @@ impl Candidate {
 impl PackManager {
     /// Explicit recovery. Keep the pack folder available to commands,
     /// but load only vanilla and leave the disabled list empty so a
-    /// repaired pack can be discovered on the next ordinary open.
+    /// repaired pack can be discovered on the next ordinary open. No
+    /// mod's data counts either (v1.13 Track 8), after a `/reload` too.
     pub fn safe_mode(dir: &std::path::Path) -> Self {
         let mut manager = Self::none();
         manager.repository = Repository::new(Some(dir.join(super::DATAPACK_DIR)));
@@ -103,8 +104,9 @@ impl PackManager {
     pub fn open_world(
         dir: &std::path::Path,
         saved: &DataPackConfig,
+        mods: &[Arc<crate::mods::Mod>],
     ) -> Result<(Self, Arc<Registries>, Registry), Vec<String>> {
-        let mut manager = Self::open(Some(dir), saved);
+        let mut manager = Self::open_with(Some(dir), saved, mods);
         let mut problems = manager.repository.discovery_problems(&saved.enabled);
         manager.packs.check_static_registries(&mut problems);
         let (loot, dialogs) = manager.packs.validate_reload(&mut problems);

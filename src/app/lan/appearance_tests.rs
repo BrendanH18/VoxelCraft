@@ -26,7 +26,7 @@ fn join(dir: &Path, host: &mut Game, name: &str) -> Game {
     let shell = Shell {
         renderer: Gpu::none(),
         audio: crate::audio::Audio::silent(),
-        packs: Packs::load(None, &[], &mut settings),
+        packs: Packs::load(None, &[], &mut settings, &[]),
         settings,
         settings_path: None,
         session_options: Default::default(),

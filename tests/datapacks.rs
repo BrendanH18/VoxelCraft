@@ -715,7 +715,7 @@ fn an_unsupported_trim_recipe_does_not_block_unrelated_valid_data() {
     g.ok("reload");
     assert!(RecipeId::from_name("demo:stars").is_none());
     assert!(RecipeId::from_name("demo:gem").is_some());
-    assert!(PackManager::open_world(&world, g.packs.as_ref().unwrap().config()).is_ok());
+    assert!(PackManager::open_world(&world, g.packs.as_ref().unwrap().config(), &[]).is_ok());
     let file = world.join("datapacks/custom/data/demo/trim_pattern/stars.json");
     std::fs::write(&file, "{}").unwrap();
     assert_eq!(g.err("reload"), RELOAD_FAILED);
@@ -762,7 +762,7 @@ fn a_link_inside_a_pack_refuses_the_whole_pack_without_following_it() {
     assert_eq!(game.err("reload"), RELOAD_FAILED);
     assert_eq!(datapack::generation(), before);
     assert_eq!(grid(&[(0, "dirt")]).result(), Some(Stack::new(Item::DIAMOND, 1)));
-    assert!(PackManager::open_world(&world, game.packs.as_ref().unwrap().config()).is_err());
+    assert!(PackManager::open_world(&world, game.packs.as_ref().unwrap().config(), &[]).is_err());
     std::fs::remove_file(link).unwrap();
     game.ok("reload");
     assert_eq!(datapack::generation(), before + 1);

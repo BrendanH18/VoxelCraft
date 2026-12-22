@@ -305,6 +305,10 @@ fn state_ids() -> &'static [&'static str] {
             names.keys().map(|id| (bare(id), bare(id))).collect();
         (0..STATE_CAPACITY)
             .map(|i| {
+                // v1.13 Track 8: a mod's block has its whole id.
+                if let Some(t) = crate::mods::content::block_type(Block(i as u16)) {
+                    return t.id;
+                }
                 by_name.get(Block(i as u16).name()).and_then(|id| interned.get(id.as_str()).copied()).unwrap_or("")
             })
             .collect()

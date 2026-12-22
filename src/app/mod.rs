@@ -634,9 +634,10 @@ impl App {
         self.play_with_packs(shell, world_dir, new, false);
     }
 
-    fn play_with_packs(&mut self, shell: Shell, world_dir: &str, new: Option<title::NewWorld>, safe_mode: bool) {
+    fn play_with_packs(&mut self, mut shell: Shell, world_dir: &str, new: Option<title::NewWorld>, safe_mode: bool) {
         let scripted = self.args.screenshot.is_some() || self.args.bench_render || self.args.benchmark_scene.is_some();
-        let (data, lock) = match self.prepare_world(world_dir, new.as_ref(), safe_mode, scripted) {
+        let opened = self.prepare_world(world_dir, new.as_ref(), safe_mode, scripted, &shell.mods);
+        let (data, lock) = match opened {
             Ok(loaded) => loaded,
             Err(failure) => {
                 use startup::OpenFailure;
@@ -669,8 +670,7 @@ impl App {
                 return;
             }
         };
-        let mut shell = shell;
-        shell.set_safe_mode(safe_mode);
+        shell.show_mod_assets(!safe_mode);
         let mut game = Game::start(shell, &self.args, &self.saves_dir, world_dir, new, data);
         game.session_lock = lock;
         game.apply_settings();
@@ -682,7 +682,7 @@ impl App {
 
     fn join_lan(&mut self, connection: voxelcraft::lan::Connection, profile: String) {
         let mut shell = self.title.take().expect("title screen").into_shell();
-        shell.set_safe_mode(false);
+        shell.show_mod_assets(true);
         self.args.join = Some("connected".into());
         let mut game = Game::start(shell, &self.args, &self.saves_dir, "lan-client", None, startup::WorldData::guest());
         game.lan.client = Some(connection);
@@ -825,14 +825,6 @@ pub(crate) struct Shell {
 }
 
 impl Shell {
-    /// v1.13 Track 9: for the world about to open, whether it is in Safe
-    /// Mode, which has none of the mods' assets.
-    fn set_safe_mode(&mut self, on: bool) {
-        if self.packs.set_safe_mode(on) {
-            self.packs.apply(&mut self.renderer, &mut self.audio);
-        }
-    }
-
     /// Pushes the options the title screen can change to the renderer and audio.
     fn apply_settings(&mut self) {
         self.session_options.edited(&self.settings);
@@ -887,6 +879,7 @@ impl ApplicationHandler for App {
         // v1.13 Track 0: before the renderer and the block tables.
         let root = self.saves_dir.parent().unwrap_or(&self.saves_dir);
         let mods = mods::load(&self.args, (!scripted).then(|| root.join("mods")).as_deref());
+        voxelcraft::resource_pack::mods::load_mobs(mods.mods());
         if to_title || (self.args.world.is_none() && !self.args.new_world && !scripted) {
             title::preload_panorama();
         }
@@ -992,7 +985,8 @@ impl ApplicationHandler for App {
         // `--resource-pack`'s), applied before the first screen.
         // v1.8 Track 4: in the saved language (`--lang`'s for this session).
         voxelcraft::resource_pack::lang::set_selected(self.args.lang.as_deref().unwrap_or(settings.lang.as_str()));
-        let mut packs = resource_packs::Packs::load(settings_path.as_deref(), &self.args.resource_packs, &mut settings);
+        let session = &self.args.resource_packs;
+        let mut packs = resource_packs::Packs::load(settings_path.as_deref(), session, &mut settings, mods.mods());
         // Before any chunk is meshed: no remesh needed.
         packs.apply(&mut renderer, &mut audio);
         crate::launch::mark("resource packs");

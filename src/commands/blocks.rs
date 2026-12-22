@@ -11,6 +11,7 @@ use super::parse::Cmd;
 use super::reader::{Parse, Reader};
 use super::{Server, Source};
 use crate::java_registry::{self, registry_names};
+use crate::loot_data::full_id;
 use crate::world::block::{Block, Facing, RailShape, STATE_CAPACITY, Shaped};
 use crate::world::slab_stair_states::{self, SlabType, StairShape};
 use crate::world::terrain::Dimension;
@@ -272,6 +273,7 @@ fn read_properties(r: &mut Reader, block: &str, known: Option<Block>) -> Parse<P
 fn read_block(r: &mut Reader) -> Parse<(String, Block)> {
     let at = r.at;
     r.suggest(at, registry_names()["blocks"].as_object().into_iter().flat_map(|m| m.keys()));
+    r.suggest(at, crate::mods::content::blocks().iter().map(|t| t.id));
     let id = r.id()?.trim_start_matches("minecraft:").to_string();
     let english = registry_names()["blocks"][&id].as_str().unwrap_or("");
     let found = match id.as_str() {
@@ -282,7 +284,7 @@ fn read_block(r: &mut Reader) -> Parse<(String, Block)> {
     };
     match found {
         Some(b) => Ok((id, signs::command_default(b))),
-        None => r.error_at(at, format!("Unknown block type 'minecraft:{id}'")),
+        None => r.error_at(at, format!("Unknown block type '{}'", full_id(&id))),
     }
 }
 
@@ -315,7 +317,7 @@ impl BlockArg {
             return r.error("Tags aren't allowed here; only actual blocks are");
         }
         let (id, mut block) = read_block(r)?;
-        let name = format!("minecraft:{id}");
+        let name = full_id(&id);
         let at = r.at;
         for (key, value) in read_properties(r, &name, Some(block))? {
             let Some(next) = with_property(block, &key, &value) else {
@@ -347,7 +349,7 @@ pub fn state_codec(v: &serde_json::Value, key: &str) -> Result<Block, String> {
     let mut r = Reader::new(id, &[]);
     let (_, mut block) = read_block(&mut r).map_err(|e| e.message)?;
     if !r.rest().is_empty() {
-        return Err(format!("Unknown block type 'minecraft:{}'", id.trim_start_matches("minecraft:")));
+        return Err(format!("Unknown block type '{}'", full_id(id)));
     }
     for (key, value) in properties.into_iter().flatten() {
         if let Some(next) = value.as_str().and_then(|value| with_property(block, key, value)) {
@@ -370,14 +372,14 @@ impl BlockTest {
         let at = r.at;
         let out = if r.eat('#') {
             let id = r.id()?.trim_start_matches("minecraft:").to_string();
-            if !java_feature::knows_tag(&id) {
-                return r.error_at(at, format!("Unknown block tag 'minecraft:{id}'"));
+            if !super::tags::block_tag_known(&id) {
+                return r.error_at(at, format!("Unknown block tag '{}'", full_id(&id)));
             }
-            let properties = read_properties(r, &format!("#minecraft:{id}"), None)?;
+            let properties = read_properties(r, &format!("#{}", full_id(&id)), None)?;
             Self { id, tag: true, properties }
         } else {
             let (id, block) = read_block(r)?;
-            let name = format!("minecraft:{id}");
+            let name = full_id(&id);
             let at = r.at;
             let properties = read_properties(r, &name, Some(block))?;
             for (key, value) in &properties {
@@ -392,7 +394,7 @@ impl BlockTest {
 
     pub fn matches(&self, b: Block) -> bool {
         let block = if self.tag {
-            java_feature::in_tag(&self.id, b)
+            super::tags::block_tagged(&self.id, b)
         } else {
             java_id(b) == self.id
                 || (self.id.contains("wall_") || self.id.ends_with("_air")) && java_feature::is_block(&self.id, b)

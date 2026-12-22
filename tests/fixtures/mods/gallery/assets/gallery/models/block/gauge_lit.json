@@ -1,0 +1,6 @@
+{
+  "parent": "gallery:block/gauge",
+  "textures": {
+    "pipe": "gallery:block/ember_vent"
+  }
+}

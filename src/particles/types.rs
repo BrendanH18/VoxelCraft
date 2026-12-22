@@ -1146,7 +1146,7 @@ impl System {
     /// block's particle texture.
     fn item_particle(&mut self, pos: DVec3, vel: DVec3, item: crate::item::Item) {
         let texture = match item.icon_layer() {
-            Some(layer) => Texture::Item(layer.saturating_sub(crate::world::block::tex::ITEM_BASE)),
+            Some(layer) => Texture::Item(layer),
             None => match item.block() {
                 Some(b) if b != Block::AIR => Texture::Block(b),
                 _ => return,
@@ -1286,7 +1286,7 @@ mod tests {
                 &world,
             );
         }
-        let layer = crate::item::Item::SNOWBALL.icon_layer().unwrap() - crate::world::block::tex::ITEM_BASE;
+        let layer = crate::item::Item::SNOWBALL.icon_layer().unwrap();
         let mut n = 0;
         for p in system.pool.iter() {
             assert!(matches!(p.texture, Texture::Item(l) if l == layer));
@@ -1306,6 +1306,15 @@ mod tests {
             &world,
         );
         assert!(system.pool.iter().all(|p| matches!(p.texture, Texture::Block(Block::STONE))));
+        // v1.13 Track 8: an item drawn from a block layer (an End crystal, a
+        // mod's items) crumbles into that picture, not the first icon.
+        let mut system = System::new(3);
+        let crystal = crate::entity::crystal::END_CRYSTAL;
+        let layer = crystal.icon_layer().unwrap();
+        assert!(layer < crate::world::block::tex::ITEM_BASE);
+        system.request(Request::Item { pos: DVec3::new(0.0, 150.0, 0.0), vel, item: crystal }, Setting::All, &world);
+        assert_eq!(system.pool.iter().count(), 1);
+        assert!(system.pool.iter().all(|p| matches!(p.texture, Texture::Item(l) if l == layer)));
         let mut system = System::new(3);
         system.request(
             Request::Item { pos: DVec3::ZERO, vel, item: crate::item::Item::SNOWBALL },

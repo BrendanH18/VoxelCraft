@@ -248,7 +248,7 @@ impl BlockPredicate {
         let blocks = match &self.blocks {
             None => true,
             Some(BlockSet::Ids(ids)) => ids.iter().any(|id| jf::is_block(id, b)),
-            Some(BlockSet::Tag(tag)) => jf::in_tag(tag, b),
+            Some(BlockSet::Tag(tag)) => crate::commands::tags::block_tagged(tag, b),
         };
         blocks
             && self.state.as_deref().is_none_or(|s| {

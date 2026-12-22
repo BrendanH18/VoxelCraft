@@ -513,7 +513,10 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
             let id = r.id()?;
             match RecipeId::from_name(id) {
                 Some(recipe) => Ok(Cmd::Recipe { give, targets, recipe: Some(recipe) }),
-                None => r.error_at(at, format!("Can't find element 'minecraft:{id}' of type 'minecraft:recipe'")),
+                None => r.error_at(
+                    at,
+                    format!("Can't find element '{}' of type 'minecraft:recipe'", crate::loot_data::full_id(id)),
+                ),
             }
         }
         "rotate" => {
@@ -622,18 +625,23 @@ pub fn dimension_id(d: Dimension) -> &'static str {
     }
 }
 
+/// Java's items, then the mods' by their whole ids (v1.13 Track 8).
+fn suggest_items(r: &mut Reader, at: usize) {
+    r.suggest(at, crate::java_registry::registry_names()["items"].as_object().into_iter().flat_map(|m| m.keys()));
+    r.suggest(at, crate::mods::content::item_ids().map(|(id, _)| id));
+}
+
 /// `ItemArgument`.
 pub(super) fn item(r: &mut Reader) -> Parse<Stack> {
     let start = r.at;
-    r.suggest(start, crate::java_registry::registry_names()["items"].as_object().into_iter().flat_map(|m| m.keys()));
+    suggest_items(r, start);
     let text = &r.rest()[..item_argument::token_end(r.rest())];
     if text.is_empty() {
         return r.incomplete();
     }
     let id = text.split('[').next().unwrap_or(text);
     if crate::java_registry::item(id, "").is_none() && crate::item::Item::from_name(id).is_none() {
-        let id = id.trim_start_matches("minecraft:");
-        return r.error_at(start, format!("Unknown item 'minecraft:{id}'"));
+        return r.error_at(start, format!("Unknown item '{}'", crate::loot_data::full_id(id)));
     }
     match item_argument::parse(text) {
         Ok(stack) => {
@@ -663,14 +671,14 @@ fn item_kind(r: &mut Reader) -> Parse<ItemTest> {
         r.suggest(r.at, super::tags::names(crate::datapack::active::active().as_deref(), "item"));
         let tag = r.id()?.to_string();
         if !super::tags::known("item", &tag) {
-            return r.error_at(start, format!("Unknown item tag 'minecraft:{tag}'"));
+            return r.error_at(start, format!("Unknown item tag '{}'", crate::loot_data::full_id(&tag)));
         }
         return Ok(ItemTest::Tag(tag));
     }
-    r.suggest(start, crate::java_registry::registry_names()["items"].as_object().into_iter().flat_map(|m| m.keys()));
+    suggest_items(r, start);
     let id = r.id()?;
     let Some(item) = crate::java_registry::item(id, "").or_else(|| crate::item::Item::from_name(id)) else {
-        return r.error_at(start, format!("Unknown item 'minecraft:{id}'"));
+        return r.error_at(start, format!("Unknown item '{}'", crate::loot_data::full_id(id)));
     };
     Ok(ItemTest::Item(crate::content::advanced_tooltip::java_id(&Stack::new(item, 1))))
 }
@@ -690,7 +698,10 @@ fn advancement(r: &mut Reader) -> Parse<Cmd> {
     r.suggest(at, advancement::all().iter().map(|a| a.key.as_str()));
     let key = r.id()?;
     let Some(id) = advancement::by_key(key) else {
-        return r.error_at(at, format!("Can't find element 'minecraft:{key}' of type 'minecraft:advancement'"));
+        return r.error_at(
+            at,
+            format!("Can't find element '{}' of type 'minecraft:advancement'", crate::loot_data::full_id(key)),
+        );
     };
     let wanted = match what {
         "from" => Wanted::From(id),

@@ -169,3 +169,58 @@ fn a_server_plays_a_mods_block_and_mob_and_keeps_them_without_it() {
     server.stop();
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// v1.13 Track 8: the mod's `data/` is a data pack on a server, which reads
+/// none of its `assets/`.
+#[test]
+fn a_server_runs_a_mods_data_and_reads_no_assets() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("mods-server-data-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("mods")).unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mods/gallery");
+    copy(&fixture, &dir.join("mods/gallery"));
+    // Anything that read this would say so in the log.
+    let broken = "assets/gallery/textures/block/kiln_front.png";
+    fs::write(dir.join("mods/gallery").join(broken), b"no picture").unwrap();
+    fs::write(dir.join("server.properties"), "white-list=false\npause-when-empty-seconds=0\nlevel-seed=1\n").unwrap();
+
+    let mut server = Server::start(&dir, &[]);
+    server.until("datapack list enabled", "[mod/gallery (mod)]");
+    server.until("datapack disable \"mod/gallery\"", "belongs to a mod and can't be disabled!");
+    // `minecraft:load` ran the mod's function, and `minecraft:tick` does.
+    server.until("scoreboard objectives list", "gallery");
+    server.console("forceload add 0 0");
+    server.until("setblock 0 200 0 gallery:kiln", "Changed the block");
+    server.until("execute if block 0 200 0 #gallery:glazed run say it-is-glazed", "it-is-glazed");
+    server.until("execute positioned 0 201 0 if predicate gallery:on_glazed run say on-it", "on-it");
+    server.console("setblock 0 200 0 air destroy");
+    server.until("execute if entity @e[type=item] run say it-dropped", "it-dropped");
+    server.until("reload", "Reload");
+    server.until("datapack list enabled", "[mod/gallery (mod)]");
+    let printed = server.stop();
+    assert!(!printed.contains("assets/"), "{printed}");
+    let level = fs::read_dir(&dir).unwrap().flatten().map(|e| e.path().join("world.dat"));
+    let level = level.filter_map(|p| fs::read(p).ok()).next();
+    assert!(level.is_none_or(|bytes| !String::from_utf8_lossy(&bytes).contains("mod/gallery")), "not the world's pack");
+
+    // Safe Mode: none of its data, and its block all the same.
+    let mut server = Server::start(&dir, &["--safeMode"]);
+    server.until("setblock 0 200 0 gallery:kiln", "Changed the block");
+    server.until("execute if block 0 200 0 gallery:kiln run say still-a-kiln", "still-a-kiln");
+    server.until("execute if block 0 200 0 #gallery:glazed", "Unknown block tag");
+    let from = server.seen.len();
+    server.until("datapack list enabled", "data pack(s) enabled");
+    assert!(!server.seen[from..].join("\n").contains("mod/gallery"), "{}", server.seen.join("\n"));
+    server.stop();
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap().flatten() {
+        match entry.path() {
+            path if path.is_dir() => copy(&path, &to.join(entry.file_name())),
+            path => drop(fs::copy(path, to.join(entry.file_name())).unwrap()),
+        }
+    }
+}

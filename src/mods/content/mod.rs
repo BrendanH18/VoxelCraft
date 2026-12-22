@@ -20,7 +20,7 @@ pub use sounds::NAMES as SOUND_TYPES;
 pub use registry::{
     BlockType, ContentMod, ContentPack, ItemType, ModReport, RegisterError, Report, block_type, blocks,
     definitions_hash, examine, find_block, find_item, item_type, items, mods, properties, property, register,
-    registered, seal, textures, with_property,
+    registered, seal, spare_layers, textures, with_property,
 };
 
 use crate::item::{Item, ItemInfo, ItemKind, Sprite};
@@ -81,6 +81,12 @@ pub fn block_item_type(item: Item) -> Option<&'static BlockType> {
 /// The registered block with id `gems:ruby_ore` in its default state.
 pub fn find_state(id: &str) -> Option<Block> {
     find_block(id).map(BlockType::default_state)
+}
+
+/// Every registered item with its id, the blocks' items first.
+pub fn item_ids() -> impl Iterator<Item = (&'static str, Item)> {
+    let blocks = blocks().iter().map(|b| (b.id, Item::from_block(b.default_state())));
+    blocks.chain(items().iter().map(|i| (i.id, i.item)))
 }
 
 /// What the rest of the game calls a block of the mods' range: its id,

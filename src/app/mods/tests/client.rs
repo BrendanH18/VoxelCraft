@@ -260,9 +260,13 @@ fn pictures_of_packs_go_into_the_atlas_and_make_room() {
     }
     let image = |id: &str| json!({"type": "image", "texture": id, "width": 10, "height": 10});
     f.client("puppet", &puppet());
+    f.put("mods/puppet/assets/puppet/textures/gui/own.png", &picture(24, 12));
+    for i in 0..8 {
+        f.put(&format!("mods/puppet/assets/puppet/textures/big/{i}.png"), &picture(1024, 1024));
+    }
     let mut game = f.desktop(f.installed(), false);
     let mut settings = settings::Settings::default();
-    game.packs = resource_packs::Packs::load(None, &[f.0.join("pack")], &mut settings);
+    game.packs = resource_packs::Packs::load(None, &[f.0.join("pack")], &mut settings, game.mods.installed.mods());
     let show = |game: &mut Game, ids: &[String]| {
         let elements: Vec<Value> = ids.iter().map(|id| image(id)).collect();
         game.mods.client.post_to(Event::Message, "puppet", || hud("a", json!({}), json!(elements)));
@@ -291,6 +295,21 @@ fn pictures_of_packs_go_into_the_atlas_and_make_room() {
     // Five at once don't: one shows as missing, until there is room.
     assert_eq!(show(&mut game, &big(0, 5)).len(), 4);
     assert_eq!(show(&mut game, &big(4, 5)).len(), 1);
+
+    // The mod's own assets are under the packs, except in Safe Mode.
+    let own = ["puppet:gui/own".to_owned()];
+    let at = show(&mut game, &own);
+    assert_eq!(at.iter().map(|r| (r[2] - r[0], r[3] - r[1])).collect::<Vec<_>>(), [(24, 12)]);
+    // However often they take each other's place, they stay: what is read
+    // again doesn't count towards the limit of all mods' pictures.
+    let turns = voxelcraft::mods::limits::ASSET_PIXELS / (4 * 1024 * 1024) + 2;
+    for turn in 0..turns as usize {
+        let four: Vec<String> = (0..4).map(|i| format!("puppet:big/{}", i + turn % 2 * 4)).collect();
+        assert_eq!(show(&mut game, &four).len(), 4, "turn {turn}");
+    }
+    assert!(game.packs.use_mods(false));
+    game.packs.apply(&mut game.renderer, &mut game.audio);
+    assert!(show(&mut game, &own).is_empty());
 }
 
 #[test]

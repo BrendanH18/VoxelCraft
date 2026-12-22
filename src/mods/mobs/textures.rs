@@ -124,6 +124,14 @@ pub fn layout(max_side: usize) -> Layout {
     out
 }
 
+/// The picture the `index`th custom mob or its baby was given, and its place
+/// in the atlas, where a resource pack's picture may go in its stead.
+pub fn sheet(index: usize, baby: bool) -> Option<([usize; 2], &'static Sheet)> {
+    let sheet = super::all().get(index)?.links.sheets[usize::from(baby)].get()?;
+    let origin = sheet.origin.load(Ordering::Relaxed);
+    (origin != NO_ORIGIN).then_some(([(origin & 0xffff) as usize, (origin >> 16) as usize], sheet))
+}
+
 /// The atlas origin a custom mob draws the base's texture `t` from: its own
 /// texture for the coat, nothing for markings over it, and `None` where the
 /// base's stays.

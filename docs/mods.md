@@ -15,8 +15,10 @@ track's verification record says so:
   `storage`, `timer` and `game` operations, for worlds of every kind:
   [Track 0](verification/2026-12-22-v1.13-track-0-runtime-and-loader.md).
 - Custom blocks and items, their saves and placeholders:
-  [Track 1](verification/2026-12-22-v1.13-track-1-blocks-items.md). Their
-  textures are still the placeholder.
+  [Track 1](verification/2026-12-22-v1.13-track-1-blocks-items.md).
+- A mod's `data/` and `assets/` as packs: textures, models, sounds, names,
+  recipes, loot and tags:
+  [Track 8](verification/2026-12-22-v1.13-track-8-packs-and-art.md).
 - Custom mobs:
   [Track 3](verification/2026-12-22-v1.13-track-3-custom-mobs.md), without the
   `mob` operations.
@@ -30,7 +32,6 @@ track's verification record says so:
 - The Mods screen, `mods.json`'s switches, worlds whose mods are away and
   `--allow-missing-mods`:
   [Track 9](verification/2026-12-22-v1.13-track-9-mods-screen-and-worlds.md).
-  Safe Mode has its switch, but packs of mods aren't loaded yet.
 
 A track that has to change this contract edits this file in the same commit
 and says so in its record.
@@ -119,6 +120,82 @@ turned off are listed in `mods.json` beside the folder, as
 `{"off": ["some_mod"]}`. Mods are read once, at launch, because their blocks
 and items must exist before anything reads the block tables. Turning one on or
 off takes effect at the next launch.
+
+### Its data
+
+A mod's `data/` is a data pack, `mod/<id>` in `/datapack list`. It is always
+on: `/datapack disable` refuses it, the data pack screen shows it but can't
+move it, and `/reload` reads its files again. It lies over the game's own data
+and under the packs of the world, in the order the mods load, so a world's
+pack can change what a mod does. It may use any namespace, `minecraft` too. A
+world's save doesn't list it.
+
+Everything a [data pack](gameplay.md#resource-and-data-packs) can hold works
+the same: recipes, loot tables, item modifiers, predicates, advancements, tags,
+functions with the `load` and `tick` tags, dialogs, enchantments, damage types,
+trades and the other registries. As in any pack, the terrain
+(`dimension`, `dimension_type`, `worldgen`) is left out, and of `structure`
+only the `.nbt` files that `/place template` places are read. No `pack.mcmeta`
+is needed or read, so the files must have the current format: 129.0 for `data/`
+and 104.0 for `assets/`, Java 26.4's.
+
+Blocks, items and eggs of mods can be named wherever the game's own can:
+
+| Where | What happens |
+|---|---|
+| Recipes of every kind | As ingredients, in ingredient tags and as results. The recipe book shows them |
+| Loot tables | As entries, in functions and in conditions. A block with `"drops": "loot"` uses `<mod>:blocks/<name>`, a mob its `loot_table` |
+| Block and item tags | The game's rules read them: `minecraft:mineable/pickaxe` and `minecraft:needs_iron_tool` add to the definition's own `tool` and `level`, and `minecraft:pig_food` feeds pigs. The game's own recipes take what is in their tags, so a block in `minecraft:planks` makes sticks and doors. The few crafts with code of their own (decorated pots, fireworks, shield patterns, copied books) take only the game's items |
+| Predicates, item predicates, advancements | By id and by tag |
+| Commands | `/give`, `/clear`, `/setblock`, `/fill`, `/clone`, `/item`, `/loot`, `/execute if`, with the properties a block has, and Tab completes them |
+
+A mistake in a file is reported as any pack's is: a world whose data can't be
+read doesn't open, and the message names the mod; a `/reload` that fails keeps
+the old data. `--safeMode` starts a server without the mods' data.
+
+A text file may have 2 MiB, any other 16 MiB and a mod's `data/` 64 MiB. A
+LAN guest plays by the data its host sends, not by its own mods'.
+
+### Its assets
+
+A mod's `assets/` is a resource pack that lies right over the game's own
+resources, under the packs the player picks, so a resource pack can replace
+anything of a mod under the same path. It may use any namespace: a mod can use
+another mod's pictures and, under `minecraft`, change the game's. The Resource
+Packs screen doesn't list it. A dedicated server doesn't read `assets/`.
+
+| File in `assets/<namespace>/` | What it is for |
+|---|---|
+| `textures/<path>.png` | The picture of texture `<namespace>:<path>`, which definitions and models name |
+| `textures/<path>.png.mcmeta` | Animates that picture, as in Java |
+| `textures/item/<mob>_spawn_egg.png` | A custom mob's egg. Without it the egg is drawn in its colours |
+| `textures/entity/...png` | Whatever a mob's `texture` names, and `<texture>_baby` |
+| `blockstates/<name>.json`, `models/...json` | A block's model, in place of what its definition says |
+| `items/<name>.json` | An item's or a block's item's model definition |
+| `models/item/<name>.json` | The same without a definition. Without either, a block with a blockstates file has its default state's model as its item |
+| `lang/<code>.json` | Names: `block.<mod>.<name>`, `item.<mod>.<name>`, `entity.<mod>.<mob>`, and any key the mod's texts use. The player's language, then `en_us`, then the definition's `name` |
+| `sounds.json`, `sounds/...ogg` | Sound events. `chime` in `assets/gems/sounds.json` is `gems:chime` |
+| Anything else a resource pack may hold | As in a [resource pack](gameplay.md#resource-and-data-packs) |
+
+- A picture may have any size. As in a resource pack, one of up to 16 x 16
+  is drawn at 16 x 16 and a larger one at 32 x 32. A mob's picture has the
+  size or at least the proportions of its base's and is fitted to it.
+- `minecraft:block/stone` in a definition shows the game's own picture, or the
+  resource pack's.
+- A picture that is missing or can't be read shows the purple and black one,
+  and the log has one line that names the file. A mob without its picture
+  looks like its base.
+- Pictures no block or item definition names, but a model does, use what is
+  left of the mods' texture layers, then those of the resource packs.
+- Break and landing particles show the definition's `east` picture (the
+  `side` or `all` one), also when a model replaces it.
+- Mob pictures are read once, at launch. Everything else is read again when the
+  resource packs are applied, with **Done** on their screen.
+
+Limits: a JSON file 2 MiB, any other 16 MiB, a picture 4,194,304 pixels
+(2048 x 2048). All mods together: 32 MiB of JSON, 67,108,864 pixels, 64 MiB of
+animation frames and 20 minutes of sound kept in memory. What is over a limit
+is left out and named in the log.
 
 ## The WebAssembly interface
 
@@ -297,7 +374,7 @@ Definitions are read once at launch. Ids are `mod_id:file_name`.
 - `shape`: `cube`, `cross`, `none` or a list of boxes in sixteenths
   (`[[0, 0, 0, 16, 8, 16]]`, eight at most). `render`: `opaque`, `cutout` or
   `translucent`. A blockstates file in the mod's `assets/` replaces the
-  generated model.
+  generated model. [Its assets](#its-assets) says where pictures come from.
 - `hardness` -1 is a block that can't be broken. `level` (`wood`, `stone`,
   `copper`, `iron`, `gold`, `diamond` or `netherite`) only counts with
   `requires_tool`. `sound` is one of Java's block sound types in lower case
@@ -353,8 +430,7 @@ or stack without mod content is written exactly as before, so a world that
 never used mods stays readable by 1.12. [Saves](saves.md#blocks-and-items-of-mods)
 has the formats.
 
-**What mod content doesn't do yet.** It has no statistics of its own. Tags,
-recipes and loot tables that name it need the mod's data pack.
+**What mod content doesn't do yet.** It has no statistics of its own.
 
 ## Custom mobs
 
@@ -394,9 +470,9 @@ and what it may be, and the mod's other files still load.
   that mob drops. Experience and worn gear are the base's.
 - `texture`: replaces the base's own coat in every climate, colour and mood.
   What lies over the coat (a collar, a saddle, armour, a villager's clothes,
-  wool, glowing eyes) stays; a horse's markings go. The picture has the size
-  of the base's. A baby uses `<texture>_baby`, and the base's when there is
-  none. A mob the game still draws in coloured boxes takes no texture and
+  wool, glowing eyes) stays; a horse's markings go. The picture has the
+  proportions of the base's and is fitted to its size. A baby uses
+  `<texture>_baby`, and the base's when there is none. A mob the game still draws in coloured boxes takes no texture and
   looks like its base.
 - `spawn`: 1 to 64 biomes or biome tags, a `weight` of 1–1000 beside Java's
   own entries, and a `group` of 1–16 (one mob without it). Java's caps, pack
@@ -406,7 +482,8 @@ and what it may be, and the mod's other files still load.
   replaces the biome's. Bases Java never spawns by itself (golems, villagers,
   the allay) refuse `spawn`.
 - `egg`: an item `mod_id:<mob>_spawn_egg` on the creative tab `tab`, with the
-  base's egg's colours or its own, `"colors": ["#3a1a10", "#ff8a2a"]`. On a
+  base's egg's colours or its own, `"colors": ["#3a1a10", "#ff8a2a"]`, unless
+  the mod has a picture `item/<mob>_spawn_egg`. On a
   spawner it spawns the mob in front, since a spawner holds the game's mobs.
 
 **What becomes of one.** Growing up and taming keep it. Two of the same custom
@@ -899,7 +976,8 @@ A dedicated server has nobody to ask. It logs each such mod and refuses to
 start unless `--allow-missing-mods` is given, whatever `"ask"` says.
 
 Safe Mode loads the world with no mod code
-and no mod packs, but keeps blocks and items. A mod's storage is saved in
+and no mod packs, but keeps blocks and items: they show the missing texture
+and their definitions' names, and custom mobs keep their pictures. A mod's storage is saved in
 `<world>/mods/<id>.json` and stays there while the mod is away. If that file
 can't be read, or is a symbolic link, the mod isn't started in that world and
 the file is left alone.
@@ -912,6 +990,7 @@ src/mods/
   limits.rs     every limit above
   manifest.rs   mod.json, ids, versions
   package.rs    folders and zips, read safely
+  packs.rs      data/ and assets/ as packs, within their limits
   loader.rs     discovery, order, refusals, mods.json
   listing.rs    what the Mods screen shows of each package, made safe
   world.rs      a world's mods against this launch's, and their record
@@ -923,6 +1002,7 @@ src/mods/
   ops/          one file per operation group, and the table of them
   content/      block and item definitions; the registry; saves
   mobs/         custom mob definitions, their eggs, textures and biomes
+src/resource_pack/mods.rs  the pictures of mod blocks, items, eggs and mobs
 src/app/mods.rs the game's side: starting, ticking, draining, saving
 src/app/mods/   the Mods screen, menus; client code's HUD (hud.rs), keys
                 (keys.rs) and what it knows of the players (scene.rs)

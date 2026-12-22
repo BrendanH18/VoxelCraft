@@ -622,6 +622,13 @@ pub fn textures() -> impl Iterator<Item = (u16, &'static str)> {
     list.iter().enumerate().map(|(i, t)| (MISSING_LAYER + 1 + i as u16, t.as_str()))
 }
 
+/// The layers no registered content has. The mods' models use them for
+/// textures their definitions don't name.
+pub fn spare_layers() -> std::ops::Range<u16> {
+    let used = REGISTRY.get().map_or(0, |r| r.textures.len()) as u16;
+    MISSING_LAYER + 1 + used..MISSING_LAYER + LAYERS as u16
+}
+
 /// States the registered blocks take, from [`FIRST_STATE`].
 pub(super) fn states_used() -> usize {
     REGISTRY.get().map_or(0, |r| r.by_state.len())

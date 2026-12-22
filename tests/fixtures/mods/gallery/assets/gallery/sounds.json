@@ -1,0 +1,11 @@
+{
+  "chime": {
+    "subtitle": "gallery.chime",
+    "sounds": [
+      {
+        "name": "gallery:chime",
+        "volume": 0.8
+      }
+    ]
+  }
+}

@@ -32,14 +32,14 @@ fn open(dir: &Path, release: Release) -> Game {
         .unwrap();
     let storage = Storage::new(dir.join("world"));
     let level = crate::app::read_level(&storage, false).unwrap();
-    let data = crate::app::startup::WorldData::open(&storage, level, None).unwrap();
+    let data = crate::app::startup::WorldData::open(&storage, level, None, &Default::default()).unwrap();
     Game::start(shell(dir), &args, dir, "world", None, data)
 }
 
 fn shell(dir: &Path) -> Shell {
     let path = dir.join("options.txt");
     let mut settings = settings::Settings::load(&path);
-    let packs = resource_packs::Packs::load(None, &[], &mut settings);
+    let packs = resource_packs::Packs::load(None, &[], &mut settings, &[]);
     Shell {
         renderer: Gpu::none(),
         audio: crate::audio::Audio::silent(),
@@ -87,12 +87,12 @@ fn failed_new_attempt_preserves_the_next_selected_world_and_drops_its_packs_on_e
     let mut app = crate::app::App::new(args, dir.clone());
     assert!(app.args.new_world);
     assert!(matches!(
-        app.prepare_world("broken", None, false, false),
+        app.prepare_world("broken", None, false, false, &Default::default()),
         Err(crate::app::startup::OpenFailure::Packs { can_recover: false, .. })
     ));
     assert!(!app.args.new_world && app.args.seed.is_none());
     assert!(Storage::new(dir.join("broken")).lock().is_ok());
-    let (data, lock) = app.prepare_world("world", None, false, false).unwrap();
+    let (data, lock) = app.prepare_world("world", None, false, false, &Default::default()).unwrap();
     // Skip capturing the cursor on a headless renderer.
     app.args.screenshot = Some("unused.png".into());
     let mut game = Game::start(shell(&dir), &app.args, &dir, "world", None, data);

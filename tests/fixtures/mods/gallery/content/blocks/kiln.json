@@ -1,0 +1,17 @@
+{
+  "name": "Glazing Kiln",
+  "textures": {
+    "side": "gallery:block/kiln_side",
+    "front": "gallery:block/kiln_front",
+    "end": "gallery:block/kiln_top"
+  },
+  "facing": "horizontal",
+  "hardness": 2,
+  "tool": "pickaxe",
+  "requires_tool": true,
+  "light": 9,
+  "drops": "loot",
+  "item": {
+    "tab": "functional_blocks"
+  }
+}

@@ -39,6 +39,27 @@ pub const WORLD_MODS: usize = 1024;
 /// The characters shown of the reason a mod was refused or stopped.
 pub const REASON_CHARS: usize = 512;
 
+// A mod's `data/` and `assets/`.
+
+/// One JSON file, function or `.mcmeta`.
+pub const PACK_TEXT_BYTES: usize = 2 << 20;
+/// Any other file: a picture, a sound, a structure.
+pub const PACK_FILE_BYTES: usize = 16 << 20;
+/// Everything in one mod's `data/`.
+pub const DATA_BYTES: u64 = 64 << 20;
+/// The pixels of one picture: 2048 x 2048, or 64 x 64 with 1024 frames.
+pub const PICTURE_PIXELS: u64 = 1 << 22;
+/// What all mods' assets may take each time the packs are applied: JSON
+/// read, pixels decoded and the bytes of animation frames kept.
+pub const ASSET_TEXT_BYTES: u64 = 32 << 20;
+pub const ASSET_PIXELS: u64 = 1 << 26;
+pub const ASSET_FRAME_BYTES: u64 = 64 << 20;
+/// The seconds of sound all mods may keep decoded. A streamed sound isn't
+/// kept.
+pub const ASSET_SOUND_SECONDS: f32 = 1_200.0;
+/// The lines the log gets about one mod's assets.
+pub const PACK_WARNINGS: usize = 64;
+
 // Code.
 
 /// An instance's memory in MiB when its manifest doesn't say.

@@ -4285,7 +4285,9 @@ Second wave, on tracks 0 and 1:
    `command.run`; scoreboards, sounds and particles.
 8. **Mod packs and art**: a mod's `data/` and `assets/` as packs; its block
    and item textures and models; its names in recipes, loot tables, tags,
-   commands and creative tabs.
+   commands and creative tabs. Implemented,
+   unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.13-track-8-packs-and-art.md)).
 9. **Mods screen and worlds**: the list with details, errors and switches;
    the prompt for a world whose mods are missing; Safe Mode. Implemented,
    unverified (2026-12-22,

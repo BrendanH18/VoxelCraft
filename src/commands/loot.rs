@@ -195,8 +195,14 @@ impl Server<'_> {
                     Target::Entity(l, Key::Mob(i)) => Some(self.levels[l].entities.mobs[i].kind),
                     Target::Entity(..) => return Err(format!("Entity {} has no loot table", self.name(target))),
                 };
-                let id =
-                    format!("minecraft:entities/{}", full_id(&self.type_of(target)).trim_start_matches("minecraft:"));
+                // v1.13 Track 8: a custom mob's own table, where it has one.
+                let custom = match target {
+                    Target::Entity(l, Key::Mob(i)) => self.levels[l].entities.mobs[i].custom_def(),
+                    _ => None,
+                };
+                let id = custom.and_then(|d| d.loot_table.clone()).unwrap_or_else(|| {
+                    format!("minecraft:entities/{}", full_id(&self.type_of(target)).trim_start_matches("minecraft:"))
+                });
                 let roll = PackRoll {
                     this: Some(target),
                     killer: source.entity.filter(|&t| self.exists(t)),
@@ -223,7 +229,8 @@ impl Server<'_> {
                 if block == crate::world::block::Block::AIR || block.is_water() || block.is_lava() {
                     return Err(format!("Block {} has no loot table", crate::entity::targets::title_case(name)));
                 }
-                let id = format!("minecraft:blocks/{}", name.trim_start_matches("minecraft:"));
+                let id = crate::mods::content::loot_table(block)
+                    .unwrap_or_else(|| format!("minecraft:blocks/{}", name.trim_start_matches("minecraft:")));
                 let tool = self.tool(source, *tool)?;
                 let drops = match self.pack_table(&id) {
                     Some(table) => {

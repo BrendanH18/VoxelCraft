@@ -491,6 +491,10 @@ impl Pictures {
     fn forget(&mut self) {
         self.known.clear();
         self.shelves.clear();
+        // The mods' pictures are read again, which they have a limit for.
+        if let Some(packs) = &self.packs {
+            packs.refill();
+        }
         (self.full, self.crowded) = (false, false);
         self.epoch += 1;
         self.unread = true;

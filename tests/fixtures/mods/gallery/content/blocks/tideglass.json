@@ -1,0 +1,12 @@
+{
+  "name": "Tideglass",
+  "textures": {
+    "all": "gallery:block/tideglass"
+  },
+  "render": "translucent",
+  "hardness": 0.3,
+  "sound": "glass",
+  "item": {
+    "tab": "colored_blocks"
+  }
+}

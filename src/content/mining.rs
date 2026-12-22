@@ -235,7 +235,9 @@ impl PackTools {
     /// engine's own family table, as the built-in one does.
     pub fn build<'t>(tag: impl Fn(&str) -> Option<&'t [String]>) -> Self {
         let set = |name: &str| -> rustc_hash::FxHashSet<String> {
-            tag(name).unwrap_or(&[]).iter().map(|id| id.replace('_', " ")).collect()
+            // v1.13 Track 8: a mod's block is named by its id.
+            let named = |id: &String| if id.contains(':') { id.clone() } else { id.replace('_', " ") };
+            tag(name).unwrap_or(&[]).iter().map(named).collect()
         };
         let bits = [
             PICKAXE,
@@ -259,7 +261,20 @@ impl PackTools {
             let block = Block(id as u16);
             let name = reference_name(block.base());
             let mut f = tagged.iter().filter(|(_, n)| n.contains(name)).fold(0, |all, (bit, _)| all | bit);
-            let wrong = tiers.iter().filter(|(_, n)| n.contains(name)).fold(0, |all, (bit, _)| all | bit);
+            let mut wrong = tiers.iter().filter(|(_, n)| n.contains(name)).fold(0, |all, (bit, _)| all | bit);
+            // v1.13 Track 8: what a mod's block says of itself stands, and
+            // the tags add to it.
+            if (f != 0 || wrong != 0) && crate::mods::content::owns_state(block.0) {
+                f |= match block.best_tool() {
+                    Some(ToolKind::Pickaxe) => PICKAXE,
+                    Some(ToolKind::Axe) => AXE,
+                    Some(ToolKind::Shovel) => SHOVEL,
+                    Some(ToolKind::Hoe) => HOE,
+                    Some(ToolKind::Sword) | None => 0,
+                };
+                let level = block.harvest_level().unwrap_or(0);
+                wrong |= TIER_TAGS.iter().filter(|(t, _)| t.level() < level).fold(0, |all, (t, _)| all | tier_bit(*t));
+            }
             if f != 0 || wrong != 0 || builtin_tool_flags(block) & KNOWN != 0 {
                 f |= KNOWN;
             }
