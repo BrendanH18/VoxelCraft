@@ -523,7 +523,8 @@ impl<S: 'static> Command<S> {
     }
 
     /// [`Command::run`] for `/<name> <words>` with these arguments. `words`
-    /// is one word, or several with spaces between them.
+    /// is one word, or several with spaces between them. No argument can have
+    /// the name of one of them.
     pub fn sub<A: Args, R: IntoReply>(
         &mut self,
         words: &str,
@@ -541,9 +542,15 @@ impl<S: 'static> Command<S> {
     }
 
     pub(crate) fn register(&self) -> Result {
-        let wrong = |what| Err(Error::new(format!("the command {}: {what}", self.name)));
+        let wrong = |what: &str| Err(Error::new(format!("the command {}: {what}", self.name)));
         if self.forms.is_empty() {
             return wrong("nothing runs; give it a function with `run` or `sub`");
+        }
+        for form in &self.forms {
+            let mut names = BTreeSet::new();
+            if let Some(twice) = form.names().find(|name| !names.insert(*name)) {
+                return wrong(&format!("one way to write it has \"{twice}\" twice; an argument needs another name"));
+            }
         }
         // The game only says which arguments it was given.
         let mut shapes = BTreeSet::new();
