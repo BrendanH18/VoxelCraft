@@ -602,6 +602,15 @@ cargo run --release -- --world screenshots --new --seed 42 --creative \
     --pose 0.5,92,0.5,0,-8 --wait 1.5 --screenshot mobs.png
 ```
 
+A world the run creates can be of another type: `--world-type <id>` takes
+Java's preset ids (`large_biomes`, `amplified`, `flat`,
+`single_biome_surface`, `debug_all_block_states`), with a flat preset or its
+shared text after `=` (`flat=redstone_ready`, `flat=bedrock,3*dirt,grass_block;plains`)
+or the biome (`single_biome_surface=desert`). `--no-structures` turns Generate
+Structures off and `--bonusChest` asks for a bonus chest. Like `--seed`, they
+don't change a world that is there. A server takes its type from
+[`server.properties`](lan.md#serverproperties).
+
 For UI captures, add `--f3` for the debug overlay, `--open-inventory` for
 the inventory, `--open-recipe-book` for the recipe book (in the inventory, or
 beside a crafting table opened with `--open-block`; `--recipe-alternatives

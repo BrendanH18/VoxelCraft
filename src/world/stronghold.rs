@@ -776,7 +776,7 @@ impl RingBiomes for super::terrain::Generator {
     }
 
     fn allowed(&self) -> bool {
-        self.allows(StructureSet::Strongholds)
+        self.dimension == super::terrain::Dimension::Overworld && self.allows(StructureSet::Strongholds)
     }
 
     fn depths(&self) -> (i32, i32) {

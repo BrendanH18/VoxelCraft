@@ -92,7 +92,7 @@ runs the whole game as a dedicated server, as Java's `DedicatedServer` does:
 no window, no sound and no host player.
 
 ```sh
-voxelcraft --server [DIR] [--port 25565] [--seed N] [--safeMode]
+voxelcraft --server [DIR] [--port 25565] [--seed N] [--bonusChest] [--safeMode]
            [--mods-dir FOLDER] [--no-mods] [--allow-missing-mods]
 ```
 
@@ -159,6 +159,9 @@ and a command that needs to update the file fails.
 | `server-ip`, `server-port` | every interface, `25565` | Where the server listens; `--port` overrides `server-port`. `0` picks a free port, which the log names. |
 | `level-name` | `world` | The world's folder in `DIR`. |
 | `level-seed` | random | The seed of a new world: a number, or text hashed as the Create World screen hashes it. |
+| `level-type` | `minecraft:normal` | The type of a new world, by the id of Java's world preset: `minecraft:normal`, `minecraft:flat`, `minecraft:large_biomes`, `minecraft:amplified`, `minecraft:single_biome_surface` or `minecraft:debug_all_block_states`. Any other makes a `minecraft:normal` world and a warning in the log. |
+| `generator-settings` | `{}` | A flat world's layers, biome and structures, as Java's JSON has them. Mistakes in it are logged and left out, and without `layers` it is Java's own flat world (bedrock, two of dirt and grass, with villages and strongholds); text that is no JSON object keeps the server from starting, as in Java, and so does a biome the game can't generate. |
+| `generate-structures` | `true` | Off, a new world has no villages, strongholds, fortresses or other structures. |
 | `gamemode` | `survival` | The default game mode, set at every start: new players join in it. |
 | `force-gamemode` | `false` | On, every player joins in the default game mode, and `/defaultgamemode` moves everyone online. |
 | `difficulty` | `easy` | The server reads this at every start and writes changes made with `/difficulty` back to the file. Hardcore stays Hard. |
@@ -172,9 +175,13 @@ and a command that needs to update the file fails.
 | `motd`, `max-players`, `white-list`, `enforce-whitelist`, `op-permission-level`, `function-permission-level`, `spawn-protection`, `player-idle-timeout` | `A Minecraft Server`, `20`, `true`, `false`, `4`, `2`, `16`, `0` | The server list's status, and the operators and admission [below](#operators-whitelist-and-bans). Java 26.4 turns the whitelist **on** in a new file. |
 | `online-mode` | `false` | Always written `false`: VoxelCraft has no accounts. |
 
+`level-seed`, `level-type`, `generator-settings`, `generate-structures`,
+`hardcore` and the `--bonusChest` option matter only when the server creates
+its world ([record](verification/2026-12-22-v1.14-track-0-world-options.md)).
+A world that is there keeps what it was made with.
+
 The other keys (`enable-rcon`, `enable-query`, the `resource-pack` keys,
-`management-server-*`, `generate-structures`, `level-type`,
-`initial-enabled-packs` and the rest) are written with Java's defaults and
+`management-server-*`, `initial-enabled-packs` and the rest) are written with Java's defaults and
 ignored. Java 26.4 has no `pvp` or `enable-command-block` key: they are the
 `pvp` and `command_blocks_work` game rules. Players can hurt each other on
 a server (the `pvp` rule's default, which VoxelCraft doesn't store yet),
@@ -304,7 +311,12 @@ the same build on both ends.
 Each frame starts with a
 little-endian `u32` payload length, followed by a packet byte. Maximum payload:
 256 KiB. Hello includes a `u16` protocol version, game version and profile;
-Welcome supplies seed, dimension and player ID. Input contains a sequence,
+Welcome supplies seed, dimension and player ID, and from v1.14 the world's
+[type and structures](saves.md#a-worlds-type-and-options): a text of at most
+60,000 bytes, empty for a default world, else
+`{"generate_structures":…,"generator":…}`. The guest's own generator takes
+them for what the host doesn't send, such as biomes and the sea level, and a
+guest that can't read them leaves. Input contains a sequence,
 four `f32` values (yaw/pitch/forward/right), button bits and selected slot.
 Nonfinite values, movement outside −1…1, unknown buttons/slots, malformed RLE
 and out-of-range block states are rejected. Text is bounded to 1024 bytes.

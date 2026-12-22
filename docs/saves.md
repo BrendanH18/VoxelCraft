@@ -16,7 +16,7 @@ Each world is a folder `saves/<name>` in the player data folder:
 
 | File | What it holds |
 | --- | --- |
-| `level.txt` | `key=value` lines: the seed, the player and everything global, the containers, block entities and entities of the overworld chunks that were loaded when it was saved (`region_chunks` names those chunks), the version that saved it (`version`, from v0.11) and the world generator (`worldgen`, from v0.13) |
+| `level.txt` | `key=value` lines: the seed, the player and everything global, the containers, block entities and entities of the overworld chunks that were loaded when it was saved (`region_chunks` names those chunks), the version that saved it (`version`, from v0.11), the world generator (`worldgen`, from v0.13) and, when it isn't a default world, its [type and options](#a-worlds-type-and-options) (from v1.14) |
 | `level.txt_old` | The `level.txt` the last save replaced (Java's `level.dat_old`), from 1.0 |
 | `region/r.<x>.<z>.vxr` | The overworld's chunk records, one file per region of 16 x 16 columns (see [region files](#region-files)), from 1.0 |
 | `chunks.bin` | Before 1.0: the overworld chunks the player changed, run-length encoded. 1.0 reads it and moves its chunks into the region files at the first save |
@@ -256,6 +256,36 @@ for any item 1.12 doesn't know. Falling, pushed and carried mod blocks are
 skipped. The next save in 1.12 then drops all of these, so take the backup
 the game offers before going back.
 
+## A world's type and options
+
+From v1.14 ([record](verification/2026-12-22-v1.14-track-0-world-options.md))
+`level.txt` names what a world was created with, in three keys. Each is
+written only when the world differs from a default one, so an ordinary
+world's files stay as they were.
+
+| Key | What it holds | Without it |
+| --- | --- | --- |
+| `world_type` | The world type, as the Overworld's generator in Java's world presets is written: `{"type":"minecraft:flat","settings":{…}}` for Superflat, with its layers, biome, lakes, features and structures as Java's flat settings have them; `minecraft:noise` with a `biome_source` and `settings` for Large Biomes, Amplified and Single Biome; `{"type":"minecraft:debug"}` for Debug Mode | Default |
+| `generate_structures` | `false` when Generate Structures was off | On |
+| `bonus_chest` | `pending` until the bonus chest stands, then `placed` | None was asked for |
+
+Everything is by name, and blocks of mods can be layers. The options hold
+for all of the world's dimensions and never change: chunks nobody has changed
+aren't saved, so unexplored land depends on them as it does on the seed. The
+game, the dedicated server and Optimize World read them before they write
+anything. If one can't be read, names something this version doesn't know or
+asks for a biome it can't generate, **the world doesn't open** and nothing in
+it is changed. The error says what is wrong.
+
+**An older VoxelCraft ignores these keys.** v1.13 and earlier open such a
+world as an ordinary one: explored and built land is what was saved, but
+every chunk nobody has changed comes out as Default land, so a flat world
+grows hills beside its buildings, and structures are back. Its first save
+also drops the three keys, and from then on the world is a Default one in
+every version. The only guard is the question every world from a newer
+version asks (Downgrading a world is not supported): choose **Create Backup
+and Load** there, or restore the keys from a backup's `level.txt`.
+
 ## Which saves open
 
 - **Every tagged build from v0.8.0 to v0.18** has a fixture world in
@@ -471,6 +501,10 @@ Bug** button is left out.
 - A world's generator: `worldgen` numbers are never reused or changed, a new
   generator takes a new number, and each old generator's output stays pinned
   by its chunk hash tests.
+- The names and form of [`world_type`, `generate_structures` and
+  `bonus_chest`](#a-worlds-type-and-options), that they are missing in a
+  default world, and what the generator makes of each type once a release has
+  made worlds of it.
 - The `version` key, written by every save.
 - Every [published release from 1.0 on](#published-release-fixtures) adds
   a fixture made by its own build to `tests/fixtures/saves/`.

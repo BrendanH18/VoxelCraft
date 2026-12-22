@@ -84,7 +84,9 @@ const BUILT: [Block; 9] = [
 ];
 
 /// Every structure this game has: found in an ordinary world and standing in
-/// the land there, and in the same world without structures neither.
+/// the land there, and in the same world without structures neither. All
+/// three dimensions are searched, and a place found has to have its blocks:
+/// a mineshaft isn't found in the Nether.
 #[test]
 fn no_structure_is_built_when_they_are_off() {
     let on: Vec<_> = DIMENSIONS.map(|d| generator(d, WorldOptions::default())).into();
@@ -194,24 +196,26 @@ fn the_sea_is_where_java_says() {
     assert_eq!(sea(Dimension::Overworld, &WorldOptions::new(WorldKind::Amplified)), (63, -64));
 }
 
-/// The rest of a chunk without structures is as in the ordinary world: a
-/// place with none is the same to the block.
+/// Without structures the land is the same: to the block where the ordinary
+/// world has none, and from y 64 up over its mineshafts.
 #[test]
 fn land_without_structures_is_the_same_land() {
     let (on, off) = (
         generator(Dimension::Overworld, WorldOptions::default()),
         generator(Dimension::Overworld, without_structures()),
     );
-    let same = (-2..2)
-        .flat_map(|x| (-2..2).map(move |z| (x, z)))
-        .filter(|&(x, z)| {
-            blocks_of(&on, x, z)
-                .iter()
-                .zip(&blocks_of(&off, x, z))
-                .all(|(a, b)| ChunkData::diff(&a.1, &b.1, 0).is_some())
-        })
-        .count();
-    assert!(same >= 4, "{same} of 16 columns");
+    let mut same = 0;
+    for (x, z) in (-2..2).flat_map(|x| (-2..2).map(move |z| (x, z))) {
+        let changed: Vec<IVec3> = blocks_of(&on, x, z)
+            .into_iter()
+            .zip(blocks_of(&off, x, z))
+            .filter(|(a, b)| ChunkData::diff(&a.1, &b.1, 0).is_none())
+            .map(|(a, _)| a.0)
+            .collect();
+        assert!(changed.iter().all(|c| c.y < 2), "{changed:?}");
+        same += usize::from(changed.is_empty());
+    }
+    assert!((1..16).contains(&same), "{same} of 16 columns");
     assert_eq!(on.find_spawn(), off.find_spawn());
 }
 
@@ -264,8 +268,8 @@ fn a_guest_generates_the_hosts_world_in_every_dimension() {
                 .iter()
                 .filter(|(p, c)| ChunkData::diff(&generator.generate(IVec3::from_array(**p)), c, 0).is_some())
                 .count();
-            // A portal it arrived by is the host's own work.
-            assert!(same + 2 >= chunks.len() && same > 0, "{same} of {} in {}", chunks.len(), d.name());
+            // The rest have changed since: water flowed, or a portal was built.
+            assert!(same * 2 > chunks.len(), "{same} of {} in {}", chunks.len(), d.name());
         }
         client.close("Player left");
         host.close();

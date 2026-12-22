@@ -742,6 +742,31 @@ fn recreate_fills_create_new_world_from_the_world() {
     assert!(future.commands && new.unwrap().allow_commands);
 }
 
+/// v1.14 Track 0: Re-Create keeps the old world's type, structures and
+/// bonus chest (`WorldCreationUiState`'s settings of the world), and the new
+/// world gets a chest of its own.
+#[test]
+fn recreate_keeps_the_worlds_type() {
+    use crate::world::world_type::{WorldKind, WorldOptions};
+    let mut host = Host::new("recreate-type");
+    host.world(
+        "sky",
+        "name=Sky\nworld_type={\"type\":\"minecraft:debug\"}\ngenerate_structures=false\nbonus_chest=placed\n",
+        1,
+    );
+    let world = worlds::summary(&host.saves, "sky").unwrap();
+    let mut stack = over_title(CreateWorld::recreate(&world));
+    let (_, new) = played(key(&mut stack, &mut host, KeyCode::Enter)).unwrap();
+    let new = new.unwrap();
+    assert_eq!(new.options, WorldOptions { kind: WorldKind::Debug, structures: false });
+    assert!(new.bonus_chest);
+    // A world made on the screen as it opens is a default one.
+    let mut stack = over_title(CreateWorld::new());
+    let (_, new) = played(key(&mut stack, &mut host, KeyCode::Enter)).unwrap();
+    let new = new.unwrap();
+    assert_eq!((new.options, new.bonus_chest), (WorldOptions::default(), false));
+}
+
 #[test]
 fn create_new_world_cycles_modes_and_switches_tabs() {
     let mut host = Host::new("create");

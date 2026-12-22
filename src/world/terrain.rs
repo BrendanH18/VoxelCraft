@@ -533,7 +533,7 @@ impl super::mineshaft::ShaftTerrain for Generator {
     }
 
     fn allowed(&self) -> bool {
-        self.allows(StructureSet::Mineshafts)
+        self.dimension == Dimension::Overworld && self.allows(StructureSet::Mineshafts)
     }
 
     fn sea_level(&self) -> i32 {

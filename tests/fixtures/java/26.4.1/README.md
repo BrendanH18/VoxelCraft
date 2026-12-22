@@ -59,3 +59,28 @@ Run it in `/home/user/java` as above:
 python3 -I extract_java_block_states.py 26.4.1/server.jar 26.4.1/generated/reports \
     --output block_states.json
 ```
+
+## `world_types.json`
+
+What makes a world's type, from the server jar's data
+(`data/minecraft`): the names of the structure sets and biomes, the nine
+flat world presets and the order their screen shows them in (the tag
+`flat_level_generator_preset/visible`), and the Overworld's generator in
+each world preset. `src/world/world_type/tests.rs` compares the game's own
+lists with it
+([record](../../../../docs/verification/2026-12-22-v1.14-track-0-world-options.md)).
+Names, layer heights and switches only; no Mojang code or assets.
+
+Run it in `/home/user/java/26.4.1/server/data/minecraft` as above, with
+Bash and `jq`:
+
+```sh
+names() { ls "worldgen/$1" | sed 's/\.json$//' | jq -R . | jq -s .; }
+each() { jq -n "[inputs | {(input_filename | split(\"/\")[-1] | rtrimstr(\".json\")): $2}] | add" worldgen/"$1"/*.json; }
+jq -nS --argjson sets "$(names structure_set)" --argjson biomes "$(names biome)" \
+    --argjson visible "$(jq .values tags/worldgen/flat_level_generator_preset/visible.json)" \
+    --argjson flat "$(each flat_level_generator_preset .)" \
+    --argjson worlds "$(each world_preset '.dimensions["minecraft:overworld"].generator')" \
+    '{structure_sets: $sets, biomes: $biomes, visible_flat_presets: $visible, flat_presets: $flat, overworld_generators: $worlds}' \
+    > world_types.json
+```

@@ -132,8 +132,9 @@ pub enum Packet {
         generation: u8,
         dimension: String,
         id: u32,
-        /// v1.14 Track 0: the world's type and structures, which the guest
-        /// generates the untouched chunks from.
+        /// v1.14 Track 0: the world's type and structures. The host sends
+        /// every chunk; the guest's own generator answers for the rest, such
+        /// as biomes, their colours and the sea level.
         options: Arc<WorldOptions>,
     },
     Input(Input),

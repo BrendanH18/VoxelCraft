@@ -39,10 +39,9 @@ pub(in crate::app) struct Summary {
     /// v1.13 Track 9: the mods it was last saved with, and those it has
     /// been without since.
     pub mods: Vec<WorldMod>,
-    /// v1.14 Track 0: its type and structures, which Re-Create carries
-    /// over (`WorldCreationContext`), and whether it was made with a bonus
-    /// chest. Options that can't be read, whose world doesn't open, are a
-    /// default world's here.
+    /// v1.14 Track 0: its type and structures, and whether it was made with
+    /// a bonus chest, which Re-Create carries over. Options that can't be
+    /// read, whose world doesn't open, are a default world's here.
     pub options: WorldOptions,
     pub bonus_chest: bool,
     /// Open in another VoxelCraft window.
