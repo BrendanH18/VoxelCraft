@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 #[path = "../../tests/fixtures/mods/support.rs"]
-mod support;
+pub(super) mod support;
 
 use super::*;
 use crate::commands::{LevelRef, Server};
@@ -18,7 +18,7 @@ use crate::world::terrain::Generator;
 use support::{manifest, module, puppet, recorder};
 
 /// A mods folder of its own, removed at the end.
-struct Folder(PathBuf);
+pub(super) struct Folder(PathBuf);
 
 impl Drop for Folder {
     fn drop(&mut self) {
@@ -27,7 +27,7 @@ impl Drop for Folder {
 }
 
 impl Folder {
-    fn new(name: &str) -> Folder {
+    pub(super) fn new(name: &str) -> Folder {
         let dir = std::env::temp_dir().join(format!("vc-mods-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("mods")).unwrap();
@@ -35,11 +35,11 @@ impl Folder {
         Folder(dir)
     }
 
-    fn mods(&self) -> PathBuf {
+    pub(super) fn mods(&self) -> PathBuf {
         self.0.join("mods")
     }
 
-    fn put(&self, path: &str, bytes: &[u8]) -> &Folder {
+    pub(super) fn put(&self, path: &str, bytes: &[u8]) -> &Folder {
         let path = self.mods().join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, bytes).unwrap();
@@ -47,7 +47,7 @@ impl Folder {
     }
 
     /// A mod folder named after its id.
-    fn add(&self, id: &str, more: Value) -> &Folder {
+    pub(super) fn add(&self, id: &str, more: Value) -> &Folder {
         self.put(&format!("{id}/mod.json"), &manifest(id, more))
     }
 
@@ -56,7 +56,7 @@ impl Folder {
         self.add(id, json!({"server": "server.wasm"})).put(&format!("{id}/server.wasm"), wasm)
     }
 
-    fn load(&self) -> Installed {
+    pub(super) fn load(&self) -> Installed {
         Installed::load(&self.mods())
     }
 

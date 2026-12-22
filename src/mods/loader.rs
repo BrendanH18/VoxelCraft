@@ -9,8 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
+use super::Stopped;
 use super::limits;
 use super::manifest::{Manifest, valid_id};
 use super::package::Package;
@@ -32,6 +33,11 @@ impl Mod {
     pub fn id(&self) -> &str {
         &self.package.manifest.id
     }
+
+    /// The name of its folder or zip, as [`Refused::file`] has it.
+    pub fn file(&self) -> String {
+        file_name(self.package.path())
+    }
 }
 
 /// A package that didn't load, and why.
@@ -50,7 +56,12 @@ pub struct Installed {
     mods: Vec<Arc<Mod>>,
     refused: Vec<Refused>,
     off: Vec<Manifest>,
+    /// The packages that opened and are off or refused, without their code,
+    /// so the Mods screen can show what is in them.
+    aside: Vec<Arc<Mod>>,
     warnings: Vec<(String, String)>,
+    /// What the open world stopped, or the last one. Clones share it.
+    stopped: Arc<Mutex<Vec<Stopped>>>,
 }
 
 fn file_name(path: &Path) -> String {
@@ -100,28 +111,32 @@ impl Installed {
         let mut found: BTreeMap<String, Vec<Package>> = BTreeMap::new();
         for path in files {
             match Package::open(&path) {
-                Ok(p) if switches.is_off(p.id()) => installed.off.push(p.manifest),
+                Ok(p) if switches.is_off(p.id()) => {
+                    installed.off.push(p.manifest.clone());
+                    installed.put_aside(p);
+                }
                 Ok(p) => found.entry(p.id().to_owned()).or_default().push(p),
                 Err((manifest, reason)) => {
                     installed.refused.push(Refused { file: file_name(&path), manifest: manifest.map(|m| *m), reason });
                 }
             }
         }
-        let mut refuse = |p: &Package, reason: String| {
+        let mut refuse = |p: Package, reason: String| {
             installed.refused.push(Refused { file: file_name(p.path()), manifest: Some(p.manifest.clone()), reason });
+            installed.put_aside(p);
         };
         let mut mods = BTreeMap::new();
         for (id, mut copies) in found {
             if copies.len() > 1 {
                 let files: Vec<String> = copies.iter().map(|p| file_name(p.path())).collect();
-                for p in &copies {
+                for p in copies {
                     refuse(p, format!("{} have the same id, \"{id}\"; keep one", files.join(" and ")));
                 }
                 continue;
             }
             let Some(package) = copies.pop() else { continue };
             if mods.len() >= limits::MODS {
-                refuse(&package, format!("only {} mods can be loaded at once", limits::MODS));
+                refuse(package, format!("only {} mods can be loaded at once", limits::MODS));
                 continue;
             }
             let m = &package.manifest;
@@ -139,7 +154,7 @@ impl Installed {
                 (Ok(server), Ok(client)) => {
                     mods.insert(id, Arc::new(Mod { package, server, client }));
                 }
-                (Err(e), _) | (_, Err(e)) => refuse(&package, e),
+                (Err(e), _) | (_, Err(e)) => refuse(package, e),
             }
         }
         installed.settle(mods);
@@ -186,13 +201,53 @@ impl Installed {
     pub fn refuse(&mut self, id: &str, reason: impl Into<String>) {
         let Some(at) = self.mods.iter().position(|m| m.id() == id) else { return };
         let gone = self.mods.remove(at);
-        self.refuse_mod(&gone, reason.into());
+        self.refuse_mod(gone, reason.into());
         let rest = std::mem::take(&mut self.mods).into_iter().map(|m| (m.id().to_owned(), m)).collect();
         self.settle(rest);
     }
 
-    fn refuse_mod(&mut self, m: &Mod, reason: String) {
+    fn refuse_mod(&mut self, m: Arc<Mod>, reason: String) {
         self.refused.push(Refused { file: file_name(m.package.path()), manifest: Some(m.manifest().clone()), reason });
+        match Arc::try_unwrap(m) {
+            Ok(m) => self.put_aside(m.package),
+            Err(shared) => self.aside.push(shared),
+        }
+    }
+
+    fn put_aside(&mut self, package: Package) {
+        self.aside.push(Arc::new(Mod { package, server: None, client: None }));
+    }
+
+    /// The package of a mod that is off or was refused, by the name of its
+    /// folder or zip, if it opened.
+    pub fn aside(&self, file: &str) -> Option<&Arc<Mod>> {
+        self.aside.iter().find(|m| m.file() == file)
+    }
+
+    /// Every package that is off or was refused and opened.
+    pub(super) fn all_aside(&self) -> &[Arc<Mod>] {
+        &self.aside
+    }
+
+    /// Keeps why a mod was stopped, for as long as the player may ask.
+    /// Whether this is news: the two halves of a mod often stop alike.
+    pub fn note_stopped(&self, stopped: &Stopped) -> bool {
+        let mut all = self.stopped.lock().unwrap_or_else(PoisonError::into_inner);
+        let new = !all.contains(stopped);
+        if new {
+            all.push(stopped.clone());
+        }
+        new
+    }
+
+    /// The mods stopped in the open world, or in the last one, in order.
+    pub fn stopped(&self) -> Vec<Stopped> {
+        self.stopped.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Another world opens, where they all run again.
+    pub fn forget_stopped(&self) {
+        self.stopped.lock().unwrap_or_else(PoisonError::into_inner).clear();
     }
 
     /// Drops the mods whose requirements aren't met or that wait for each
@@ -202,7 +257,7 @@ impl Installed {
             let unmet = mods.values().find_map(|m| Some((m.id().to_owned(), self.unmet(m, &mods)?)));
             if let Some((id, reason)) = unmet {
                 if let Some(m) = mods.remove(&id) {
-                    self.refuse_mod(&m, reason);
+                    self.refuse_mod(m, reason);
                 }
                 continue;
             }
@@ -216,7 +271,7 @@ impl Installed {
                     round.push(cycle[0].clone());
                     for id in &cycle {
                         if let Some(m) = mods.remove(id) {
-                            self.refuse_mod(&m, format!("these mods wait for each other: {}", round.join(" → ")));
+                            self.refuse_mod(m, format!("these mods wait for each other: {}", round.join(" → ")));
                         }
                     }
                 }
@@ -347,17 +402,31 @@ impl Switches {
         self.off.contains(id)
     }
 
-    /// Turns a mod on or off and writes the file.
+    /// Turns a mod on or off and writes the file. After an error nothing
+    /// has changed, here or on disk. A file that couldn't be read isn't
+    /// replaced, since what it says about other mods would be lost.
     pub fn set(&mut self, id: &str, on: bool) -> io::Result<()> {
-        if on {
-            self.off.remove(id);
-        } else {
-            self.off.insert(id.to_owned());
+        if let Some(trouble) = &self.trouble {
+            return Err(io::Error::other(format!("{trouble}. Repair or delete that file first")));
         }
-        let Some(file) = &self.file else { return Ok(()) };
-        let tmp = file.with_extension("json.tmp");
-        let text = serde_json::json!({"off": self.off}).to_string();
-        crate::world::storage::create_replacing(&tmp)?.write_all(text.as_bytes())?;
-        fs::rename(&tmp, file)
+        let mut off = self.off.clone();
+        if on {
+            off.remove(id);
+        } else {
+            off.insert(id.to_owned());
+        }
+        if let Some(file) = &self.file {
+            let tmp = file.with_extension("json.tmp");
+            let text = serde_json::json!({"off": off}).to_string();
+            crate::world::storage::create_replacing(&tmp)
+                .and_then(|mut f| f.write_all(text.as_bytes()))
+                .and_then(|()| fs::rename(&tmp, file))
+                .map_err(|e| {
+                    let _ = fs::remove_file(&tmp);
+                    io::Error::new(e.kind(), format!("can't write {}: {e}", file.display()))
+                })?;
+        }
+        self.off = off;
+        Ok(())
     }
 }

@@ -17,8 +17,9 @@ pub const MANIFEST_BYTES: usize = 64 << 10;
 pub const MODULE_BYTES: usize = 16 << 20;
 /// One block, item or mob definition.
 pub const CONTENT_BYTES: usize = 64 << 10;
-/// `icon.png`.
+/// `icon.png`, and the most pixels it is wide or high.
 pub const ICON_BYTES: usize = 1 << 20;
+pub const ICON_SIDE: u32 = 128;
 /// The files of one package, together, once inflated.
 pub const PACKAGE_BYTES: u64 = 256 << 20;
 /// The files in one package.
@@ -33,6 +34,10 @@ pub const NAME_CHARS: usize = 64;
 pub const DESCRIPTION_CHARS: usize = 1024;
 /// The entries in a manifest's `authors`, `requires` or `after`.
 pub const MANIFEST_LIST: usize = 64;
+/// The mods read from a world's `level.txt`, missing ones included.
+pub const WORLD_MODS: usize = 1024;
+/// The characters shown of the reason a mod was refused or stopped.
+pub const REASON_CHARS: usize = 512;
 
 // Code.
 
