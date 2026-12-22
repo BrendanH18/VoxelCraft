@@ -6856,7 +6856,7 @@ mod tests {
             matches!(
                 m.kind,
                 MobKind::ZombifiedPiglin | MobKind::Enderman | MobKind::MagmaCube | MobKind::Ghast | MobKind::Piglin
-            )
+            ) || m.chicken_jockey()
         }));
     }
 

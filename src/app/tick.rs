@@ -427,7 +427,8 @@ impl Game {
                 .and_then(|id| self.mobs.entities.cart(id))
                 .is_some_and(|c| c.kind.cushion().is_some());
             if self.session.player.vehicle.is_some()
-                && (input.descend || self.mobs.entities.rider_sinks(&self.world, &self.session.player))
+                && (input.descend
+                    || self.mobs.entities.rider_sinks(&self.world, &self.session.player, crate::entity::PlayerId::HOST))
                 && let Some(pos) = self.mobs.entities.dismount(&self.world, crate::entity::PlayerId::HOST)
             {
                 // `Cushion.removePassenger`: `CUSHION_GET_UP` (1, 1).

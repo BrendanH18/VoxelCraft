@@ -1245,7 +1245,7 @@ impl Agent {
         input.using_item = self.bite > 0 || self.session.using_item();
         let before = self.session.player.pos;
         if self.session.player.vehicle.is_some()
-            && (input.descend || entities.rider_sinks(world, &self.session.player))
+            && (input.descend || entities.rider_sinks(world, &self.session.player, self.session.id))
             && let Some(pos) = entities.dismount(world, self.session.id)
         {
             self.session.player.pos = pos;

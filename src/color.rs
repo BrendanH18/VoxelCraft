@@ -177,6 +177,25 @@ mod tests {
 #[cfg(test)]
 mod sheep_tests {
     use super::*;
+    /// v1.14 Track 5: `SheepColorSpawnRules`' three tables.
+    #[test]
+    fn sheep_colours_follow_the_climate() {
+        use crate::content::farm_variant::FarmVariant;
+        use DyeColor::*;
+        for (climate, weights) in [
+            (FarmVariant::Temperate, [(Black, 5), (Gray, 5), (LightGray, 5), (Brown, 3), (White, 82)]),
+            (FarmVariant::Warm, [(Gray, 5), (LightGray, 5), (White, 5), (Black, 3), (Brown, 82)]),
+            (FarmVariant::Cold, [(LightGray, 5), (Gray, 5), (White, 5), (Brown, 3), (Black, 82)]),
+        ] {
+            for (color, weight) in weights {
+                let n = (0..100).filter(|&roll| DyeColor::natural_sheep(roll, 1).in_climate(climate) == color).count();
+                assert_eq!(n, weight, "{color:?} in {climate:?}");
+            }
+            // The pink one in 500 of the common colour is pink everywhere.
+            assert_eq!(DyeColor::natural_sheep(99, 0).in_climate(climate), Pink);
+        }
+    }
+
     #[test]
     fn java_natural_sheep_distribution_is_exact() {
         let mut counts = [0; 16];

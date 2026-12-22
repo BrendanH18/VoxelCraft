@@ -475,7 +475,11 @@ impl Player {
     /// Java's `isEyeInFluid(WATER)`: the eye is below the water surface in
     /// its cell (`getHeightForCamera`).
     pub fn head_in_water<W: physics::BlockSource + ?Sized>(&self, world: &W) -> bool {
-        let eye = self.eye();
+        Self::eye_in_water(world, self.eye())
+    }
+
+    /// The same for an eye at `eye`.
+    pub(crate) fn eye_in_water<W: physics::BlockSource + ?Sized>(world: &W, eye: DVec3) -> bool {
         let p = eye.floor().as_ivec3();
         world.block(p).and_then(fluid_at).is_some_and(|c| {
             c.fluid == crate::world::block::Fluid::Water

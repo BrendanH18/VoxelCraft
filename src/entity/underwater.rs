@@ -11,7 +11,7 @@
 //! changes nothing here: this game's carts have no entity type of their own
 //! in the tag tables.
 
-use super::{Entities, MobKind, MobWorld};
+use super::{Entities, MobKind, MobWorld, PlayerId};
 use crate::datapack::game_tags::{self, EntityTag};
 use crate::player::Player;
 use crate::world::World;
@@ -37,11 +37,17 @@ pub fn dismounts(kind: MobKind) -> bool {
 }
 
 impl Entities {
-    /// Whether the water takes `player` off its mount this tick.
-    pub fn rider_sinks(&self, world: &World, player: &Player) -> bool {
-        player.vehicle.is_some_and(|v| self.mount(v).is_some_and(|m| dismounts(m.kind)))
-            && player.head_in_water(world)
-            && !player.eye_in_bubble_column(world)
+    /// Whether the water takes `player`, whose id is `id`, off its mount
+    /// this tick: by its eyes on the seat, where it may be on its way to.
+    pub fn rider_sinks(&self, world: &World, player: &Player, id: PlayerId) -> bool {
+        let Some(vehicle) = player.vehicle else { return false };
+        if !self.mount(vehicle).is_some_and(|m| dismounts(m.kind)) {
+            return false;
+        }
+        let Some(seat) = self.mount_seat(vehicle, id) else { return false };
+        let eye = seat + (player.eye() - player.pos);
+        Player::eye_in_water(world, eye)
+            && !world.get_block(eye.floor().as_ivec3()).is_some_and(crate::world::bubble::is_column)
     }
 
     /// The same for mobs that ride: a jockey's spider, chicken or horse
@@ -77,8 +83,8 @@ mod tests {
     fn the_built_in_mounts_are_javas() {
         let java = crate::commands::tags::builtin_values("entity_type", EntityTag::DismountsUnderwater.name());
         for kind in MobKind::ALL {
-            let id = format!("minecraft:{}", super::super::draw_distance::java_name(kind));
-            assert_eq!(dismounts(kind), java.iter().any(|v| *v == id), "{id}");
+            let id = super::super::draw_distance::java_name(kind);
+            assert_eq!(dismounts(kind), java.contains(&id.as_str()), "{id}");
         }
     }
 }

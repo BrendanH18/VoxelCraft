@@ -1281,6 +1281,30 @@ mod tests {
         assert_eq!(rect.min, IVec3::new(-29_999_984, world.portal_max_y() - LEDGE_BELOW_TOP, -29_999_984));
     }
 
+    /// v1.14 Track 5: `NetherPortalBlock.randomTick` draws
+    /// `nextInt(2000)`, and only in the Overworld.
+    #[test]
+    fn a_portals_random_tick_draws_for_a_piglin() {
+        let p = IVec3::new(1, 2, 3);
+        let headless = |d| World::new_headless(Arc::new(Generator::for_dimension(1, d)), Default::default(), 2);
+        let mut overworld = headless(Dimension::Overworld);
+        let mut drawn = [0; PIGLIN_DRAWS as usize];
+        for _ in 0..400_000 {
+            overworld.tick_portal(p);
+            for (at, draw) in std::mem::take(&mut overworld.portal_piglins) {
+                assert_eq!(at, p);
+                drawn[draw as usize] += 1;
+            }
+        }
+        // 200 each.
+        assert!(drawn.iter().all(|n| (130..=270).contains(n)), "{drawn:?}");
+        let mut nether = headless(Dimension::Nether);
+        for _ in 0..50_000 {
+            nether.tick_portal(p);
+        }
+        assert!(nether.portal_piglins.is_empty());
+    }
+
     #[test]
     fn the_portal_search_spirals_out_like_java() {
         let s = spiral(IVec3::ZERO, 1);

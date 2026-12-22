@@ -564,6 +564,15 @@ mod tests {
             e.spawn(MobKind::SnowGolem, DVec3::new(0.5, 1., 0.5));
             e.snow_golems(&world);
             assert_eq!(e.mobs[0].health, if melts { 3. } else { 4. }, "{biome:?}, nether={nether}");
+            // v1.14 Track 5: hurt every tick, which its cooldown lets
+            // through each tenth: hits in ticks 1, 11, 21 and 31.
+            let mut e = Entities::new(1);
+            e.spawn(MobKind::SnowGolem, DVec3::new(0.5, 1., 0.5));
+            let gone = (1..=60).find(|_| {
+                e.update(0.05, &world, &ctx(DVec3::new(9., 1., 0.5), false));
+                !e.mobs[0].alive()
+            });
+            assert_eq!(gone, melts.then_some(31), "{biome:?}, nether={nether}");
         }
     }
 
