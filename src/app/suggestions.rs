@@ -94,7 +94,9 @@ impl Game {
     pub(super) fn request_suggestions(&mut self, tab: bool) {
         self.console.clear_suggestions();
         let input = &self.console.input;
-        if !wants_suggestions(input) || self.settings.chat.visibility == ChatVisibility::Hidden {
+        // v1.14 Track 9: with Command Suggestions off, only Tab asks.
+        let asked = tab || self.settings.chat.suggestions;
+        if !asked || !wants_suggestions(input) || self.settings.chat.visibility == ChatVisibility::Hidden {
             return;
         }
         if self.lan.client.is_some() {

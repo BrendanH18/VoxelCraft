@@ -41,12 +41,51 @@ pub(super) struct Console {
     pub pending_suggestion: Option<Pending>,
     pub suggestion_id: u32,
     pub suggestions: Option<Picker>,
+    /// v1.14 Track 9: `ChatComponent.latestDraft`, what was typed when the
+    /// chat last closed without sending it.
+    pub unsent: Option<String>,
+    /// The draft this chat opened with. While the input is still that, it
+    /// shows grey and Backspace clears it (`ChatScreen.isDraft`).
+    pub restored: Option<String>,
 }
 
 /// v1.0 final F6: the chat lines `ChatComponent` keeps (`MAX_CHAT_HISTORY`).
 pub(super) const CHAT_HISTORY: usize = 100;
 
 impl Console {
+    /// v1.14 Track 9: `ChatScreen.removed`: what was typed becomes the
+    /// draft when the chat was interrupted, or on Escape with Save Unsent
+    /// Chats on. A blank line, or the lone `/` the chat opens with, isn't one.
+    pub fn leave(&mut self, interrupted: bool, save_drafts: bool) {
+        let blank = matches!(self.input.trim(), "" | "/");
+        self.unsent = ((interrupted || save_drafts) && !blank).then(|| self.input.clone());
+        self.restored = None;
+    }
+
+    /// `ChatComponent.createScreen`: the draft goes back into the input.
+    /// Open Command takes only a draft that is a command.
+    fn restore_draft(&mut self, chat: bool) {
+        self.restored = self.unsent.clone().filter(|d| chat || d.starts_with('/'));
+        if let Some(draft) = &self.restored {
+            self.input = draft.clone();
+        }
+    }
+
+    /// Whether the input is still the draft it opened with.
+    pub fn is_draft(&self) -> bool {
+        self.restored.as_deref() == Some(self.input.as_str())
+    }
+
+    /// v1.14 Track 9: `ChatComponent.clearMessages(false)`, F3+D: the
+    /// lines go, those Chat Delay holds back too; what was typed stays.
+    pub fn clear_lines(&mut self) {
+        self.lines.clear();
+        self.added.clear();
+        self.queue.clear();
+        self.scroll = 0;
+        self.new_since_scroll = false;
+    }
+
     /// Adds a line to the scrollback and the chat, keeping the last 100.
     /// A player scrolled back keeps their place (`ChatComponent.addMessage`
     /// scrolls one more and marks the scroll bar).
@@ -323,6 +362,7 @@ impl Game {
         self.console.open = true;
         self.console.input =
             if chat && (self.lan.host.is_some() || self.lan.client.is_some()) { String::new() } else { "/".into() };
+        self.console.restore_draft(chat);
         self.keys.clear();
         self.body.left_held = false;
         self.body.right_held = false;
@@ -466,6 +506,7 @@ impl Game {
         match code {
             KeyCode::Escape => {
                 self.console.clear_suggestions();
+                self.console.leave(false, self.settings.chat.drafts);
                 self.console.open = false;
                 // `ChatComponent.resetChatScroll` when the chat closes.
                 self.console.scroll = 0;
@@ -476,7 +517,14 @@ impl Game {
                 self.console.clear_suggestions();
                 let input = std::mem::replace(&mut self.console.input, "/".into());
                 self.console.history_index = None;
+                self.console.unsent = None;
+                self.console.restored = None;
                 self.submit_line(input);
+            }
+            // `ChatScreen.keyPressed`: Backspace drops a whole draft.
+            KeyCode::Backspace if self.console.is_draft() => {
+                self.console.input.clear();
+                self.console.restored = None;
             }
             KeyCode::Backspace => {
                 if self.console.input.pop().is_some() {
@@ -892,6 +940,39 @@ mod tests {
         c.release(0.0);
         assert_eq!((c.lines.len(), c.queue.len()), (3, 0), "a zero delay flushes the queue");
         assert!(is_player_chat("<Alex> hi") && !is_player_chat("Set the time to 1000"));
+    }
+
+    /// v1.14 Track 9: `ChatScreen.shouldDiscardDraft` and
+    /// `ChatMethod.isDraftRestorable`.
+    #[test]
+    fn unsent_chats_come_back_as_javas_drafts() {
+        let typed = |input: &str| Console { open: true, input: input.into(), ..Console::default() };
+        let mut c = typed("hello there");
+        c.leave(false, false);
+        assert_eq!(c.unsent, None, "Escape drops it with the option off");
+        let mut c = typed("hello there");
+        c.leave(true, false);
+        assert_eq!(c.unsent.as_deref(), Some("hello there"), "an interrupted chat always keeps it");
+        for blank in ["", "  ", "/"] {
+            let mut c = typed(blank);
+            c.leave(false, true);
+            assert_eq!(c.unsent, None, "{blank:?}");
+        }
+        let mut c = typed("hello there");
+        c.leave(false, true);
+        c.input = "/".into();
+        c.restore_draft(false);
+        assert_eq!((c.input.as_str(), c.is_draft()), ("/", false), "Open Command leaves a message alone");
+        c.restore_draft(true);
+        assert_eq!((c.input.as_str(), c.is_draft()), ("hello there", true));
+        c.input.push('!');
+        assert!(!c.is_draft(), "an edit makes it the player's line again");
+        let mut c = typed("/time set day");
+        c.leave(false, true);
+        for chat in [false, true] {
+            c.restore_draft(chat);
+            assert_eq!(c.input, "/time set day");
+        }
     }
 
     /// v1.0 final F6: rows wrap to Width over Chat Text Size, and Chat's

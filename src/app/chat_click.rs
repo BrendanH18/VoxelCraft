@@ -350,6 +350,7 @@ impl Game {
                     voxelcraft::dialog::parse_ref(&value, 0).ok().and_then(|r| self.dialogs.registry.resolve(&r));
                 if let Some(d) = shown {
                     // The dialog takes the chat screen's place.
+                    self.console.leave(true, self.settings.chat.drafts);
                     self.console.open = false;
                     self.console.scroll = 0;
                     self.console.new_since_scroll = false;

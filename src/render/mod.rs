@@ -73,6 +73,7 @@ pub mod portrait;
 mod post;
 #[cfg(test)]
 mod shader_equivalence;
+pub mod shot;
 pub mod signs;
 mod surface;
 pub mod textures;
@@ -704,6 +705,8 @@ pub struct Renderer {
     /// frames so drawing allocates nothing once it has grown.
     instance_scratch: Vec<ChunkInstance>,
     capture: Capture,
+    /// v1.14 Track 9: a player's screenshot ([`shot`]).
+    shot: shot::Request,
     /// v0.18 Track 7: the next frame's first view is copied for a world icon.
     icon_requested: bool,
     /// v0.18 Track 7: why the requested icon couldn't be copied, for
@@ -1311,6 +1314,7 @@ impl Renderer {
             nearest: Vec::new(),
             instance_scratch: Vec::new(),
             capture: Capture::Idle,
+            shot: Default::default(),
             icon_requested: false,
             icon_error: None,
             icon_cancels: 0,
@@ -2035,7 +2039,7 @@ impl Renderer {
         let acquire_start = std::time::Instant::now();
         let acquired = self.acquire();
         let acquire_ms = acquire_start.elapsed().as_secs_f64() * 1000.0;
-        let copying = self.capture_pending() || self.icon_requested;
+        let copying = self.capture_pending() || self.icon_requested || self.shot_asked();
         self.hidden = matches!(acquired, Acquisition::Unavailable);
         let frame = match acquired {
             Acquisition::Window(surface) => Some(surface),
@@ -2452,6 +2456,9 @@ impl Renderer {
             );
             let result = self.read_target(frame.view.texture());
             self.capture.complete(result);
+        }
+        if self.shot_asked() {
+            self.copy_shot(frame.view.texture());
         }
         if let Some(timer) = &mut self.gpu_timer
             && let Some(commands) = timer.resolve(&self.device, self.stats.passes)

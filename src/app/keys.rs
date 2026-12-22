@@ -33,6 +33,8 @@ pub(super) enum Category {
     Inventory,
     /// v0.18 Track 4: `KeyMapping.Category.CREATIVE`.
     Creative,
+    /// v1.14 Track 9: `KeyMapping.Category.SPECTATOR`.
+    Spectator,
     Debug,
     VoxelCraft,
 }
@@ -46,6 +48,7 @@ impl Category {
             Category::Gameplay => "Gameplay",
             Category::Inventory => "Inventory",
             Category::Creative => "Creative Mode",
+            Category::Spectator => "Spectator",
             Category::Debug => "Debug",
             Category::VoxelCraft => "VoxelCraft",
         }
@@ -111,9 +114,30 @@ pub(super) enum Action {
     /// v1.9 Track 8: Java 26.4's `keyRepeatRecipeOrTrade` (R), appended so
     /// saved bindings keep their order.
     RepeatRecipeOrTrade,
+    /// v1.14 Track 9: Java 26.4.1's screenshot, camera, spectator and debug
+    /// keys, appended so saved bindings keep their order. The debug ones
+    /// only work with the debug modifier held ([`Action::with_modifier`]).
+    Screenshot,
+    SmoothCamera,
+    SpectatorEffects,
+    SpectatorOutlines,
+    SpectatorHotbar,
+    ReloadChunks,
+    ShowHitboxes,
+    ClearChat,
+    ShowChunkBorders,
+    CopyData,
+    CycleSpectator,
+    SwitchGameMode,
+    DebugOptions,
+    FocusPause,
+    DumpTextures,
+    ReloadPacks,
+    CopyLocation,
+    DumpVersion,
 }
 
-pub(super) const COUNT: usize = Action::RepeatRecipeOrTrade as usize + 1;
+pub(super) const COUNT: usize = Action::DumpVersion as usize + 1;
 
 /// One row of the table: save name, label, category and default.
 struct Spec {
@@ -182,6 +206,25 @@ const SPECS: [Spec; COUNT] = [
     spec("key.quickActions", "Quick Actions", C::Misc, key(KeyCode::KeyG)),
     // Java 26.4 `Options`: HID usage 21 (R), `KeyMapping.Category.INVENTORY`.
     spec("key.repeatRecipeOrTrade", "Repeat Recipe/Trade", C::Inventory, key(KeyCode::KeyR)),
+    // v1.14 Track 9: Java 26.4.1's `Options.keyScreenshot` to `keyDebugDumpVersion`.
+    spec("key.screenshot", "Take Screenshot", C::Misc, key(KeyCode::F2)),
+    spec("key.smoothCamera", "Toggle Cinematic Camera", C::Misc, Input::Unbound),
+    spec("key.toggleSpectatorShaderEffects", "Toggle Spectator Shader Effects", C::Misc, key(KeyCode::F4)),
+    spec("key.spectatorOutlines", "Highlight Players", C::Spectator, Input::Unbound),
+    spec("key.spectatorHotbar", "Select On Hotbar", C::Spectator, Input::Mouse(MouseButton::Middle)),
+    spec("key.debug.reloadChunk", "Reload Chunks", C::Debug, key(KeyCode::KeyA)),
+    spec("key.debug.showHitboxes", "Show Hitboxes", C::Debug, key(KeyCode::KeyB)),
+    spec("key.debug.clearChat", "Clear Chat", C::Debug, key(KeyCode::KeyD)),
+    spec("key.debug.showChunkBorders", "Show Chunk Boundaries", C::Debug, key(KeyCode::KeyG)),
+    spec("key.debug.copyRecreateCommand", "Copy Data", C::Debug, key(KeyCode::KeyI)),
+    spec("key.debug.spectate", "Cycle Spectator", C::Debug, key(KeyCode::KeyN)),
+    spec("key.debug.switchGameMode", "Game Mode Switcher", C::Debug, key(KeyCode::F4)),
+    spec("key.debug.debugOptions", "Debug Options", C::Debug, key(KeyCode::F6)),
+    spec("key.debug.focusPause", "Toggle Lost Focus Pause", C::Debug, key(KeyCode::KeyP)),
+    spec("key.debug.dumpDynamicTextures", "Dump Dynamic Textures", C::Debug, key(KeyCode::KeyS)),
+    spec("key.debug.reloadResourcePacks", "Reload Resource Packs", C::Debug, key(KeyCode::KeyT)),
+    spec("key.debug.copyLocation", "Copy Location", C::Debug, key(KeyCode::KeyC)),
+    spec("key.debug.dumpVersion", "Dump Version Info", C::Debug, key(KeyCode::KeyV)),
 ];
 
 impl Action {
@@ -230,6 +273,24 @@ impl Action {
             Advancements,
             QuickActions,
             RepeatRecipeOrTrade,
+            Screenshot,
+            SmoothCamera,
+            SpectatorEffects,
+            SpectatorOutlines,
+            SpectatorHotbar,
+            ReloadChunks,
+            ShowHitboxes,
+            ClearChat,
+            ShowChunkBorders,
+            CopyData,
+            CycleSpectator,
+            SwitchGameMode,
+            DebugOptions,
+            FocusPause,
+            DumpTextures,
+            ReloadPacks,
+            CopyLocation,
+            DumpVersion,
         ]
     };
 
@@ -248,6 +309,11 @@ impl Action {
     }
     pub fn default_input(self) -> Input {
         self.spec().default
+    }
+    /// v1.14 Track 9: a debug key, which only works while the debug
+    /// modifier is held (`KeyboardHandler.handleDebugKeys`).
+    pub fn with_modifier(self) -> bool {
+        self.category() == Category::Debug && !matches!(self, Action::DebugOverlay | Action::DebugModifier)
     }
     /// The hotbar slot (0..9) a hotbar action selects.
     pub fn hotbar(self) -> Option<usize> {
@@ -695,7 +761,8 @@ mod tests {
         assert_eq!(Action::QuickActions.category(), Category::Misc);
         assert_eq!(
             b.actions(Input::Key(KeyCode::KeyG)).collect::<Vec<_>>(),
-            vec![Action::GameMode, Action::QuickActions]
+            vec![Action::GameMode, Action::QuickActions, Action::ShowChunkBorders],
+            "chunk borders only with the debug modifier"
         );
         assert!(b.conflicts(Action::QuickActions).next().is_none());
     }
@@ -738,6 +805,48 @@ mod tests {
         let mut text = String::new();
         b.serialize(&mut text);
         assert!(text.contains("key_key.debug.modifier=key.keyboard.f4"), "{text}");
+    }
+
+    /// v1.14 Track 9: names, defaults and labels from Java 26.4.1's
+    /// `Options` and `en_us.json`.
+    #[test]
+    fn screenshot_spectator_and_debug_keys_are_javas() {
+        let b = Bindings::default();
+        let table = [
+            (Action::Screenshot, "key.screenshot", "F2", "Take Screenshot", Category::Misc),
+            (Action::SmoothCamera, "key.smoothCamera", "Not Bound", "Toggle Cinematic Camera", Category::Misc),
+            (
+                Action::SpectatorEffects,
+                "key.toggleSpectatorShaderEffects",
+                "F4",
+                "Toggle Spectator Shader Effects",
+                Category::Misc,
+            ),
+            (Action::SpectatorOutlines, "key.spectatorOutlines", "Not Bound", "Highlight Players", Category::Spectator),
+            (Action::SpectatorHotbar, "key.spectatorHotbar", "Middle Button", "Select On Hotbar", Category::Spectator),
+            (Action::ReloadChunks, "key.debug.reloadChunk", "A", "Reload Chunks", Category::Debug),
+            (Action::ShowHitboxes, "key.debug.showHitboxes", "B", "Show Hitboxes", Category::Debug),
+            (Action::ClearChat, "key.debug.clearChat", "D", "Clear Chat", Category::Debug),
+            (Action::ShowChunkBorders, "key.debug.showChunkBorders", "G", "Show Chunk Boundaries", Category::Debug),
+            (Action::CopyData, "key.debug.copyRecreateCommand", "I", "Copy Data", Category::Debug),
+            (Action::CycleSpectator, "key.debug.spectate", "N", "Cycle Spectator", Category::Debug),
+            (Action::SwitchGameMode, "key.debug.switchGameMode", "F4", "Game Mode Switcher", Category::Debug),
+            (Action::DebugOptions, "key.debug.debugOptions", "F6", "Debug Options", Category::Debug),
+            (Action::FocusPause, "key.debug.focusPause", "P", "Toggle Lost Focus Pause", Category::Debug),
+            (Action::DumpTextures, "key.debug.dumpDynamicTextures", "S", "Dump Dynamic Textures", Category::Debug),
+            (Action::ReloadPacks, "key.debug.reloadResourcePacks", "T", "Reload Resource Packs", Category::Debug),
+            (Action::CopyLocation, "key.debug.copyLocation", "C", "Copy Location", Category::Debug),
+            (Action::DumpVersion, "key.debug.dumpVersion", "V", "Dump Version Info", Category::Debug),
+        ];
+        for (action, name, key, label, category) in table {
+            assert_eq!((action.name(), action.label(), action.category()), (name, label, category));
+            assert_eq!(b.get(action).display(), key, "{name}");
+            assert_eq!(action.with_modifier(), category == Category::Debug, "{name}");
+        }
+        assert!(Action::AdvancedTooltips.with_modifier());
+        assert!(!Action::DebugOverlay.with_modifier() && !Action::DebugModifier.with_modifier());
+        // `KeyMapping.Category.SORT_ORDER`: Spectator between Creative and Debug.
+        assert!(Category::Creative < Category::Spectator && Category::Spectator < Category::Debug);
     }
 
     #[test]

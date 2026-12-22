@@ -103,6 +103,10 @@ pub enum ClickEvent {
     ShowDialog(String),
     /// `custom`: the id and its payload as SNBT, if any.
     Custom(String, Option<String>),
+    /// v1.14 Track 9: `open_file`, for the game's own lines about files it
+    /// wrote. As in Java it is never read from text (`allowFromServer`), so
+    /// no pack, command or host can make one.
+    OpenFile(std::path::PathBuf),
 }
 
 impl ClickEvent {
@@ -115,6 +119,7 @@ impl ClickEvent {
             Self::CopyToClipboard(_) => "copy_to_clipboard",
             Self::ShowDialog(_) => "show_dialog",
             Self::Custom(..) => "custom",
+            Self::OpenFile(_) => "open_file",
         }
     }
 

@@ -107,7 +107,13 @@ impl Console {
     pub(in crate::app) fn draw_input(&self, ui: &mut Ui) {
         let (w, h) = ui.size();
         let shown = &self.input[input_start(&self.input, w)..];
-        ui.text(4.0, h - 12.0, shown, WHITE);
+        if self.is_draft() {
+            // v1.14 Track 9: `ChatScreen.formatChat`: grey and italic.
+            let style = voxelcraft::text::Style::color(voxelcraft::text::GRAY).with_italic(true);
+            ui.styled(4.0, h - 12.0, &voxelcraft::text::Text::styled(shown, &style), WHITE);
+        } else {
+            ui.text(4.0, h - 12.0, shown, WHITE);
+        }
         let x = 4.0 + font::width(shown) as f32;
         if let Some(picker) = &self.suggestions {
             picker.draw(ui, &self.input);

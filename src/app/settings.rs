@@ -321,6 +321,12 @@ pub struct Settings {
     /// text's `open_url` clicks.
     pub chat_links: bool,
     pub chat_links_prompt: bool,
+    /// v1.14 Track 9: `pauseOnLostFocus` (F3+P, on): switching away from
+    /// the window opens the pause menu.
+    pub pause_on_lost_focus: bool,
+    /// v1.14 Track 9: Reduced Debug Info (`reducedDebugInfo`, off): the
+    /// `reduced_debug_info` game rule's limits for this player alone.
+    pub reduced_debug_info: bool,
     /// v1.10 Track 2 (UX-03b): Monochrome Logo
     /// (`darkMojangStudiosBackground`, off): the loading overlay's
     /// background black instead of the brand red (`LoadingOverlay`).
@@ -436,6 +442,12 @@ pub struct ChatOptions {
     pub height_focused: f32,
     /// Unfocused Height (`chatHeightUnfocused`, 90 pixels).
     pub height_unfocused: f32,
+    /// v1.14 Track 9: Command Suggestions (`autoSuggestions`, on): the list
+    /// opens as a command is typed; Tab opens it either way.
+    pub suggestions: bool,
+    /// v1.14 Track 9: Save Unsent Chats (`saveChatDrafts`, off): Escape
+    /// keeps what was typed for the next time the chat opens.
+    pub drafts: bool,
 }
 
 impl Default for ChatOptions {
@@ -450,6 +462,8 @@ impl Default for ChatOptions {
             width: 1.0,
             height_focused: 1.0,
             height_unfocused: CHAT_HEIGHT_UNFOCUSED_DEFAULT,
+            suggestions: true,
+            drafts: false,
         }
     }
 }
@@ -681,6 +695,8 @@ impl Default for Settings {
             directional_audio: false,
             chat_links: true,
             chat_links_prompt: true,
+            pause_on_lost_focus: true,
+            reduced_debug_info: false,
             monochrome_logo: false,
             darkness_effect_scale: 1.0,
             voice_volume: 1.0,
@@ -876,6 +892,10 @@ impl Settings {
             "directionalAudio" => flag(&mut self.directional_audio),
             "chatLinks" => flag(&mut self.chat_links),
             "chatLinksPrompt" => flag(&mut self.chat_links_prompt),
+            "pauseOnLostFocus" => flag(&mut self.pause_on_lost_focus),
+            "reducedDebugInfo" => flag(&mut self.reduced_debug_info),
+            "autoSuggestions" => flag(&mut self.chat.suggestions),
+            "saveChatDrafts" => flag(&mut self.chat.drafts),
             "darkMojangStudiosBackground" => flag(&mut self.monochrome_logo),
             "darknessEffectScale" => {
                 self.darkness_effect_scale = num().map_or(self.darkness_effect_scale, |v| v as f32)
@@ -1025,6 +1045,11 @@ impl Settings {
         out.push_str(&format!(
             "directionalAudio={}\nchatLinks={}\nchatLinksPrompt={}\ndarkMojangStudiosBackground={}\n",
             self.directional_audio, self.chat_links, self.chat_links_prompt, self.monochrome_logo
+        ));
+        // v1.14 Track 9.
+        out.push_str(&format!(
+            "pauseOnLostFocus={}\nreducedDebugInfo={}\nautoSuggestions={}\nsaveChatDrafts={}\n",
+            self.pause_on_lost_focus, self.reduced_debug_info, self.chat.suggestions, self.chat.drafts
         ));
         let c = &self.chat;
         out.push_str(&format!(
@@ -1832,6 +1857,8 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
             directional_audio: true,
             chat_links: false,
             chat_links_prompt: false,
+            pause_on_lost_focus: false,
+            reduced_debug_info: true,
             monochrome_logo: true,
             darkness_effect_scale: 0.5,
             voice_volume: 0.25,
@@ -1846,6 +1873,8 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
                 width: 0.5,
                 height_focused: 0.25,
                 height_unfocused: 0.75,
+                suggestions: false,
+                drafts: true,
             },
             model_parts: voxelcraft::entity::player_model::ModelParts(0b010_1010),
             sound_device: SoundDevice::new("USB Audio Device = Speakers"),
