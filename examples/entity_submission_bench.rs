@@ -18,7 +18,7 @@ use glam::{DVec3, Vec3};
 use voxelcraft::entity::model::EntityVertex;
 use voxelcraft::entity::{Ctx, Entities, MobKind, PlayerId, Target};
 use voxelcraft::inventory::Stack;
-use voxelcraft::simulation::TICK_SECONDS;
+use voxelcraft::simulation::{TICK_SECONDS, difficulty::Difficulty};
 use voxelcraft::world::World;
 use voxelcraft::world::terrain::{Dimension, Generator};
 
@@ -94,7 +94,7 @@ fn main() {
     // Let them land and spread out.
     for _ in 0..40 {
         entities.snapshot_positions();
-        entities.update(TICK_SECONDS, &world, &ctx);
+        entities.update_difficulty(TICK_SECONDS, &world, &ctx, Difficulty::Normal);
     }
     let ground = spawn.y.max(f64::from(generator.column(spawn.x as i32, spawn.z as i32).height));
     let mut scratch = Vec::new();

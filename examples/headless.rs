@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use glam::DVec3;
 use voxelcraft::entity::{Ctx, Entities, PlayerId, Target};
 use voxelcraft::player::{MoveInput, Player};
-use voxelcraft::simulation::{self, TICK_SECONDS, survival::Vitals, weather::Weather};
+use voxelcraft::simulation::{self, TICK_SECONDS, difficulty::Difficulty, survival::Vitals, weather::Weather};
 use voxelcraft::world::{
     World,
     terrain::{Dimension, Generator},
@@ -58,7 +58,7 @@ fn main() {
             spawning: dimension != Dimension::End,
             dimension,
         };
-        entities.update(TICK_SECONDS, &world, &ctx);
+        entities.update_difficulty(TICK_SECONDS, &world, &ctx, Difficulty::Normal);
         world.update(player.pos);
         assert!(!world.has_mesh_updates());
     }
