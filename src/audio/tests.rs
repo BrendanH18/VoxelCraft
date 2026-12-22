@@ -7,14 +7,6 @@ use super::sounds::{Call, ContainerCue, Material, Voice, material};
 use super::*;
 use crate::world::gadgets::Instrument;
 
-/// Held by the tests that change or check the process's active pack sound
-/// sets, which run on threads of one process.
-static SOUND_SETS: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn sound_sets() -> std::sync::MutexGuard<'static, ()> {
-    SOUND_SETS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
 fn bank() -> Arc<Bank> {
     static BANK: OnceLock<Arc<Bank>> = OnceLock::new();
     BANK.get_or_init(|| Arc::new(Bank::synthesize())).clone()
@@ -734,7 +726,6 @@ fn planting_a_crop_makes_a_sound() {
 fn blocks_play_their_own_java_sound_types() {
     use super::block_sounds::{Family, GAIN, has_recipe, play, sound_type};
     use crate::world::block::{Block, STATE_CAPACITY};
-    let _sets = sound_sets();
     for (name, java) in [
         ("stone", "STONE"),
         ("deepslate", "DEEPSLATE"),
@@ -1201,7 +1192,10 @@ fn stop_takes_a_pack_file_by_its_event() {
 #[test]
 fn a_pack_block_sound_set_changes_its_blocks_sounds() {
     use voxelcraft::datapack::active::Remote;
-    let _sets = sound_sets();
+    // `blocks_play_their_own_java_sound_types` plays every set.
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
     let wart = (0..voxelcraft::world::block::STATE_CAPACITY as u16)
         .map(Block)
         .find(|&b| block_sounds::sound_type(b).is_some_and(|(n, _)| n == "NETHER_WART"))

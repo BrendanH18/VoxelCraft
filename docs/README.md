@@ -8,7 +8,7 @@
 - The [three-month build](roadmap.md#three-month-build) and its
   [integration record](verification/2026-12-21-three-month-build.md)
   cover pack recovery, released saves, multiplayer and gameplay changes
-  in the 1.12 development build.
+  in 1.12.
 - [v0.18 presentation and performance scope](roadmap.md#v020-scope-presentation-and-performance):
   the graphics/UI review, work order and validation needs within M7.
 - [Requirement inventory](requirements.md): every core requirement as its own row,

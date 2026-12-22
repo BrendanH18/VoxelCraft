@@ -1,12 +1,20 @@
-VoxelCraft 1.12.0 brings sun shadows and water reflections, textured
-horses, llamas and Nether and End mobs, and commands and a Tab list
-that reach players in every dimension. Signs, books, item lore and mob
-names can be styled, and dedicated servers run `/locate`, complete
-commands with Tab and save when their Windows console closes.
+VoxelCraft 1.12.0 loads worlds several times faster, starts sooner, and
+gives Enhanced graphics sun shadows, reflections, glowing light, moving
+water and clouds with depth. Horses, llamas and Nether and End mobs have
+new textured models, and commands and the Tab list reach players in every
+dimension. Signs, books, item lore and mob names can be styled, and
+dedicated servers run `/locate`, complete commands with Tab and save when
+their Windows console closes.
 
-**Update the host and all players together.** Choose **Update and Restart**
-on the title screen in 0.10.0 or later. From 0.9.0 or earlier, install
-by hand. Back up your worlds before upgrading.
+**Update the host and all players together.** 1.12.0 can't join a world or
+server running 1.11.0, or the other way round. Choose **Update and
+Restart** on the title screen in 0.10.0 or later. From 0.9.0 or earlier,
+install by hand. Back up your worlds before upgrading.
+
+**Enhanced graphics needs more graphics power than before.** Its new
+effects are on after you upgrade, unless you play with Classic. If the
+game runs slower, open **Video Settings** and set **Effects** to OFF, lower
+**Render Scale**, or switch **Graphics** to Classic.
 
 **Old worlds and Allow Cheats.** A world last saved by 0.18.0 or earlier
 now opens with Allow Cheats off unless it's a Creative world, as in
@@ -31,6 +39,12 @@ Choose your download:
 
 ### Opening and playing a world
 
+- **Faster loading.** On our Linux test machines the Overworld loaded 6 to
+  16 times faster, with the biggest gain at long render distances. The
+  Nether and the End gained less. The game started in about a third of
+  the time, and a paused world used about a tenth of the processor time.
+- Menus have a plainer look, with each option's name on the left and its
+  value on the right.
 - **Select World** starts on your last world. Press Enter in the search
   box to play the selected world. You can drag scroll bars, and sliders
   keep their values visible while you adjust them.
@@ -59,10 +73,27 @@ Choose your download:
 
 ### Graphics
 
-- **Enhanced graphics**, the new default in **Video Settings →
-  Graphics**, adds sun shadows, reflections in rivers and lakes, and an
-  optional Edge Smoothing pass. **Sun Shadows** and **Reflections** each
-  have Off, Medium and High. **Classic** keeps the old light and water.
+- **Enhanced graphics**, the default in **Video Settings → Graphics**, now
+  has shadows from the sun and moon, reflections in rivers and lakes, and
+  the effects below, with a button for each kind. **Classic** keeps the
+  simpler light and water.
+  - **Light:** lamps, lava and the sun glow, block light takes the colour
+    of its source, sunlight shows in the air, and held, dropped and
+    burning things light what's around them.
+  - **Water and heat:** waves, foam, flowing streams and falls, crusted
+    lava, and air that ripples over fire.
+  - **Sky:** clouds with depth, mist and fog, the moon's phases, shooting
+    stars, rainbows and auroras.
+  - **Surfaces:** relief and shine on blocks, wet ground in the rain,
+    reflections in polished blocks, and plants that move in the wind.
+- **Effects** sets these together: OFF, Default or High. High also turns
+  on **Temporal Smoothing**. **Motion Blur**, **Depth of Field**, **Lens
+  Flare**, **Color Grading** and **Edge Smoothing** are off until you choose
+  them.
+- **Render Scale** draws an Enhanced world at 50 to 100% of the window's
+  resolution. Lower is faster, and menus and text stay sharp.
+- If your graphics device can't draw the effects, their buttons read
+  Unavailable and Enhanced draws without them.
 - Large builds full of fences, panes and other detailed blocks no longer
   stop the game from drawing.
 - Glass, water and other see-through blocks draw in the right order in
@@ -70,10 +101,6 @@ Choose your download:
   the items in your hands draw correctly against windows.
 - **Rain and Snow** can be faded to 25%, and **Improved Fog** adds a
   gradual haze into the sky.
-- The **Enhanced** settings include flowing water, coloured light,
-  cloud and sky detail, surface reflections and moving plants. Adjust
-  **Render Scale** and temporal smoothing separately from the menus
-  and text, which stay at the window's resolution.
 - The inventory shows your character wearing their armour and holding
   their items.
 - New original art for village blocks, cows, mooshrooms, chickens,
@@ -185,7 +212,7 @@ Choose your download:
   `%LOCALAPPDATA%\Programs\VoxelCraft\voxelcraft.exe`. On a Mac it's
   `/Applications/VoxelCraft.app/Contents/MacOS/voxelcraft`. Players join
   with **Direct Connection** or from the server list.
-  See the [server guide](https://github.com/BrendanH18/VoxelCraft/blob/1.11/docs/lan.md#dedicated-server).
+  See the [server guide](https://github.com/BrendanH18/VoxelCraft/blob/1.12/docs/lan.md#dedicated-server).
 - **`server.properties`**, written with Java 26.4's defaults on first
   start, sets the port, the message of the day, the world's name and
   seed, the game mode, difficulty, Hardcore, the view and simulation
@@ -212,8 +239,8 @@ Choose your download:
   logs what happens in Java's format, also to `logs/latest.log`; older
   logs are compressed by day. The world saves every five minutes, when
   everyone has left for a minute, and on `stop` (on a Mac also on
-  Ctrl+C). On Windows, type `stop` before closing the window, or the
-  last minutes aren't saved.
+  Ctrl+C). On Windows, 1.11.0 needed `stop` before you closed the
+  window. 1.12.0 also saves on Ctrl+C and when the window closes.
 - **Host only on a trusted network.** Players choose their own names.
   The whitelist checks names, and anyone can use an allowed name, even
   an operator's. There is no account authentication or encryption.
@@ -1414,6 +1441,9 @@ changes. Here are some you may notice.
   Data packs can't change world generation.
 - Click and hover actions on a written book page are saved, but the
   reader cannot activate them yet.
+- Enhanced's new effects were mostly checked on Linux. If something looks
+  wrong or runs slowly on your Windows PC or Mac, turn that effect off or
+  choose Classic, and please report it.
 - Streaming in new terrain quickly can still cause an occasional long
   frame. If a high render distance runs slowly, lower Render Distance or
   Cloud Distance, or set Clouds to Fast or Off.

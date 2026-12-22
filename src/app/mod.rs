@@ -590,7 +590,7 @@ pub struct App {
 /// Run tests which replace the process-wide pack registries in a fresh
 /// process, without racing ordinary tests that assume vanilla data.
 #[cfg(test)]
-fn isolated_pack_test() -> bool {
+pub(crate) fn isolated_pack_test() -> bool {
     const CHILD: &str = "VC_TEST_PACK_CHILD";
     let test = std::thread::current();
     let name = test.name().unwrap();
