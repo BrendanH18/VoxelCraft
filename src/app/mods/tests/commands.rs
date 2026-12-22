@@ -551,7 +551,8 @@ fn a_blast_of_a_mods_command_is_told_but_not_asked() {
     let mut game = start_test_server(&f.0);
     let _alex = join(&mut game, "Alex");
     game.world.load_test_column(glam::IVec2::ZERO, 60);
-    let at = glam::IVec3::new(8, 59, 8);
+    // Each blast goes off inside the block looked at, which it breaks.
+    let at = glam::IVec3::new(8, 60, 8);
     let air = Some(voxelcraft::world::block::Block::AIR);
     let heard = |game: &Game| -> Vec<String> {
         let events = game.mods.server.with_me("guard", |me| {
@@ -562,7 +563,7 @@ fn a_blast_of_a_mods_command_is_told_but_not_asked() {
     };
     // The guard refuses the game's own.
     let cause = voxelcraft::simulation::damage::Cause::TNT;
-    game.explode(at.as_dvec3() + 1.5, 3.0, cause, false);
+    game.explode(at.as_dvec3() + 0.5, 3.0, cause, false);
     assert_ne!(game.world.get_block(at), air);
     assert_eq!(heard(&game), ["before.explosion"]);
     assert_eq!(console(&mut game, "boom"), Vec::<String>::new());
