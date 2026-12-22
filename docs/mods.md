@@ -1264,7 +1264,9 @@ someone below its level it doesn't exist.
 
 - A function is parsed when it is loaded, before `vc_init` or after. When a
   mod's command comes or goes, all functions are parsed again at the end of the
-  tick; that isn't a `/reload`, so `#minecraft:load` doesn't run again. A
+  tick, or once 5 seconds have passed since the last time (and a tick more for
+  every 8 KiB of functions), so register a mod's commands together. That isn't
+  a `/reload`, so `#minecraft:load` doesn't run again. A
   function that uses a command nobody has doesn't load, and it does once the
   command is there. Functions have level 2, so one that uses a command of level
   3 or 4 doesn't load either.

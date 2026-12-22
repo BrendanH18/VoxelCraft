@@ -41,7 +41,7 @@ fn gems(f: &Folder) {
 fn tries(game: &Game) -> Vec<(String, Option<String>)> {
     let events = game.mods.server.with_me("gems", |me| {
         let keys: Vec<String> = me.storage.keys("").map(str::to_owned).collect();
-        keys.iter().map(|k| me.storage.get(k).unwrap().clone()).collect::<Vec<_>>()
+        keys.iter().map(|k| me.storage.get(k).unwrap()).collect::<Vec<_>>()
     });
     let text = |v: &Value| v.as_str().map(str::to_owned);
     let events = events.unwrap();
@@ -405,12 +405,28 @@ fn functions_find_a_command_before_and_after_it_is_there() {
     console(&mut game, "function t:early");
     assert_eq!(count(&game, "early"), 2);
 
-    // Gone with the mod, as if the pack had been read without it.
+    // Gone with the mod, as if the pack had been read without it, but not
+    // at once: they were parsed a moment ago.
     game.mods.server.stop("gems", "enough");
     assert_eq!(console(&mut game, "function t:early"), ["Running function t:early"]);
     game.tick();
+    assert!(game.mods.parse_in > 0);
+    assert_eq!(console(&mut game, "function t:early"), ["Running function t:early"]);
+    while game.mods.parse_in > 0 {
+        game.tick();
+    }
     assert_eq!(console(&mut game, "function t:early")[0], "Unknown function t:early");
     assert!(!console(&mut game, "function t:ours")[0].starts_with("Unknown"));
+
+    // A mod that adds one in every tick has them parsed no more often.
+    let (mut parsed, mut last) = (0, game.mods.parse_in);
+    for i in 0..120 {
+        ask(&game, register(&format!("more{i}"), json!({})));
+        game.tick();
+        parsed += u32::from(game.mods.parse_in > last);
+        last = game.mods.parse_in;
+    }
+    assert_eq!(parsed, 2);
     assert!(game.stop_server());
 }
 

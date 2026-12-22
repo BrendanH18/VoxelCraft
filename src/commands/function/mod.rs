@@ -71,15 +71,19 @@ impl Functions {
     }
 
     /// v1.13 Track 7: the same functions, parsed again with the commands
-    /// mods have now. Not a reload: the load tag doesn't run again.
-    pub fn parse_again(&mut self, packs: &crate::datapack::DataPacks) {
-        let library = FunctionLibrary::from_files(packs.files("function"), packs.files("tags/function"));
+    /// mods have now. Not a reload: the load tag doesn't run again. Returns
+    /// the bytes that were parsed.
+    pub fn parse_again(&mut self, packs: &crate::datapack::DataPacks) -> usize {
+        let (functions, tags) = (packs.files("function"), packs.files("tags/function"));
+        let bytes = functions.iter().chain(&tags).map(|(_, text)| text.len()).sum();
+        let library = FunctionLibrary::from_files(functions, tags);
         // The log has them from the first time.
         let (before, now) = (self.library.errors.len(), library.errors.len());
         if now < before {
             log::info!("{} functions and tags load now that mods have added commands", before - now);
         }
         self.library = Arc::new(library);
+        bytes
     }
 
     /// Whether `#minecraft:load` runs on the next tick.

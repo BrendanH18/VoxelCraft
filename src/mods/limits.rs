@@ -270,6 +270,10 @@ pub const READ_FUEL: u64 = 100_000;
 /// The commands of one mod, and of all of them.
 pub const COMMANDS: usize = 128;
 pub const COMMANDS_ALL: usize = 1_024;
+/// The ticks after the functions were parsed for a new command before they
+/// are again, and one more for each so many bytes of functions.
+pub const PARSE_TICKS: u32 = 100;
+pub const PARSE_BYTES_PER_TICK: usize = 8 << 10;
 /// A command's name, and an argument's.
 pub const COMMAND_NAME_CHARS: usize = 32;
 pub const COMMAND_DESCRIPTION_CHARS: usize = 256;

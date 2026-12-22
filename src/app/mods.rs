@@ -204,8 +204,10 @@ pub(super) struct WorldMods {
     /// A tick or a delivery is under way, so the game isn't whole.
     busy: bool,
     /// v1.13 Track 7: the mods' commands the world's functions were parsed
-    /// with ([`modded::changes`]).
+    /// with ([`modded::changes`]), and the ticks until they may be parsed
+    /// again.
     parsed: u64,
+    parse_in: u32,
 }
 
 impl WorldMods {
@@ -240,6 +242,7 @@ impl WorldMods {
             // The functions are parsed after this, with what vc_init
             // registered.
             parsed: modded::changes(),
+            parse_in: 0,
         }
     }
 
@@ -272,6 +275,8 @@ impl Game {
         self.mods.server.post(Event::ServerStart, || json!({}));
         self.deliver_mod_events();
         self.parse_functions_again();
+        // The first command a mod adds later doesn't wait for this one.
+        self.mods.parse_in = 0;
         self.report_stopped_mods();
     }
 
@@ -487,11 +492,18 @@ impl Game {
     }
 
     /// v1.13 Track 7: parses the world's functions again when a mod added a
-    /// command since, which a function may have been left out for.
+    /// command since, which a function may have been left out for. A mod can
+    /// do that in every tick, so there is a while between two times, longer
+    /// for functions that take longer ([`limits::PARSE_TICKS`]).
     fn parse_functions_again(&mut self) {
+        self.mods.parse_in = self.mods.parse_in.saturating_sub(1);
+        if self.mods.parse_in > 0 {
+            return;
+        }
         let changes = modded::changes();
         if std::mem::replace(&mut self.mods.parsed, changes) != changes {
-            self.functions.parse_again(self.data_packs.packs());
+            let bytes = self.functions.parse_again(self.data_packs.packs());
+            self.mods.parse_in = limits::PARSE_TICKS + (bytes / limits::PARSE_BYTES_PER_TICK) as u32;
         }
     }
 
