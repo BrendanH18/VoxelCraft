@@ -3,12 +3,13 @@
 //! out from where the entity is and was, so a guest needs no word from the
 //! host.
 
-use glam::DVec3;
+use glam::{DVec3, Vec3Swizzles};
 
 use super::types::random_vec;
 use super::{Burst, Detail, Kind, Request, Setting, System};
 use crate::entity::{Entities, Mob, MobKind, dragon::Phase};
 use crate::physics::Shape;
+use crate::player::{HALF_WIDTH, Player};
 use crate::world::{World, block::Block};
 
 /// `Entity.getRandomX(1)`, `getRandomY() + up` and `getRandomZ(1)`: `count`
@@ -34,18 +35,57 @@ pub fn sprint_dust(world: &World, pos: DVec3, width: f64, movement: DVec3, dice:
     Some(Request::Sprint { pos: DVec3::new(x, pos.y + 0.1, z), vel, cell, block })
 }
 
-/// `LivingEntity.checkFallDamage`: the dust of the block under `feet`
+/// `LivingEntity.checkFallDamage`: the dust of the `block` under `feet`
 /// thrown up where something fell with `power` (`calculateFallPower`: the
-/// distance over what it falls safely, times its fall damage multiplier).
-pub fn landing_dust(world: &World, feet: DVec3, power: f64) -> Option<Request> {
+/// distance over what it falls safely).
+pub fn landing_dust(block: Option<Block>, feet: DVec3, power: f64) -> Option<Request> {
     let power = power.floor();
-    let cell = (feet - DVec3::Y * 0.2).floor().as_ivec3();
     if power <= 0.0 {
         return None;
     }
-    let block = world.get_block(cell).filter(|&b| b != Block::AIR && !b.is_fluid())?;
+    let block = block.filter(|&b| b != Block::AIR && !b.is_fluid())?;
     let scale = (f64::from(0.2f32) + power / 15.0).min(2.5);
     Some(Request::Blocks { pos: feet, block, count: (150.0 * scale) as u16, spread: DVec3::ZERO, speed: 0.15 })
+}
+
+/// What a player's landing `fallen` blocks down kicks up, from the block
+/// that holds them: [`landing_dust`], and more after a mace's smash
+/// (`ServerPlayer.checkFallDamage`'s `spawnExtraParticlesOnFall`).
+pub fn player_landing(player: &mut Player, fallen: f64, power: f64, world: &mut World) {
+    if fallen <= 0.0 || player.vehicle.is_some() {
+        return;
+    }
+    let below = player.on_pos(&*world, 0.2);
+    let block = world.get_block(below);
+    if std::mem::take(&mut player.smash_dust)
+        && let Some(block) = block
+    {
+        world.particles.push(Request::Blocks {
+            pos: below.as_dvec3() + DVec3::new(0.5, 1.0, 0.5),
+            block,
+            count: (50.0 * fallen).clamp(0.0, 200.0) as u16,
+            spread: DVec3::splat(0.3),
+            speed: 0.15,
+        });
+    }
+    // Where the block is beside the feet, from its edge.
+    let mut feet = player.pos;
+    if below.xz() != feet.floor().as_ivec3().xz() {
+        let middle = below.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+        let off = feet - middle;
+        let most = off.x.abs().max(off.z.abs());
+        feet = (middle + off / most * 0.5).with_y(feet.y);
+    }
+    if let Some(dust) = landing_dust(block, feet, power) {
+        world.particles.push(dust);
+    }
+}
+
+/// `Player.damageStatsAndHearts`: a dark heart for every two points a
+/// player's blow over 2 took, from the `middle` of what it hit.
+pub fn damage_hearts(middle: DVec3, dealt: f32) -> Option<Request> {
+    let spread = DVec3::new(0.1, 0.0, 0.1);
+    (dealt > 2.0).then(|| Request::Burst(Burst::sent(Kind::DamageIndicator, middle, (dealt * 0.5) as u16, spread, 0.2)))
 }
 
 impl System {
@@ -230,6 +270,44 @@ impl System {
         self.flame_ticks = if flaming { self.flame_ticks.saturating_add(1) } else { 0 };
     }
 
+    /// `WitherBoss.aiStep`: smoke at each head, its armour's motes and the
+    /// swirl of its charge.
+    fn wither(&mut self, m: &Mob, setting: Setting) {
+        use crate::entity::wither::{head_pos, powered};
+        for head in 0..3 {
+            let head = head_pos(m.pos, m.yrot(), head);
+            let at = head + self.nudge(0.3);
+            self.add(Kind::Smoke, at, DVec3::ZERO, setting);
+            if powered(m) && self.rng.next_int(4) == 0 {
+                let at = head + self.nudge(0.3);
+                self.burst(Burst::new(Kind::Effect, at, 1).tinted([0.7, 0.7, 0.5, 1.0]), setting);
+            }
+        }
+        if m.wither.as_ref().is_some_and(|s| s.invul > 0) {
+            for _ in 0..3 {
+                let at = m.pos + self.nudge(1.0).with_y(self.unit() * 3.3);
+                self.burst(Burst::new(Kind::Effect, at, 1).tinted([0.7, 0.7, 0.9, 1.0]), setting);
+            }
+        }
+    }
+
+    /// `Entity.baseTick`'s sprint particle for a player, `movement` a tick.
+    /// Every client makes everyone's, so none is sent.
+    pub fn sprinting(&mut self, world: &World, player: &Player, movement: DVec3, setting: Setting) {
+        let wet = |b: Block| b.holds_water() || b.is_lava();
+        if !player.sprinting
+            || player.crouching
+            || player.vehicle.is_some()
+            || world.get_block(player.pos.floor().as_ivec3()).is_none_or(wet)
+        {
+            return;
+        }
+        let dice = [self.unit(), self.unit()];
+        if let Some(dust) = sprint_dust(world, player.pos, HALF_WIDTH * 2.0, movement, dice) {
+            self.request(dust, setting, world);
+        }
+    }
+
     /// The client tick of one mob.
     fn mob_motes(&mut self, world: &World, m: &Mob, setting: Setting) {
         let shape = m.shape();
@@ -305,6 +383,18 @@ impl System {
                     self.request(dust, setting, world);
                 }
             }
+            // `Witch.handleEntityEvent(15)`, which `aiStep` sends one tick in
+            // 1,333: the count's limit is drawn anew each time round.
+            MobKind::Witch if self.rng.next_f32() < 7.5e-4 => {
+                let top = m.pos + DVec3::Y * (height + 0.5);
+                let mut made = 0;
+                while made < self.rng.next_int(35) + 10 {
+                    let at = top + self.nudge(0.13);
+                    self.add(Kind::Witch, at, DVec3::ZERO, setting);
+                    made += 1;
+                }
+            }
+            MobKind::Wither => self.wither(m, setting),
             _ => {}
         }
         // `SpellcasterIllager.tick`: motes in the spell's colour at both

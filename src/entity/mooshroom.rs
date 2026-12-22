@@ -224,7 +224,6 @@ impl Entities {
             if consume {
                 s.stew = code;
             }
-            let kind = if consume { crate::particles::Kind::Effect } else { crate::particles::Kind::Smoke };
             // R16b: a flower it takes: `MOOSHROOM_EAT` at 2 and 1.
             if consume {
                 let at = m.pos + glam::DVec3::Y;
@@ -233,11 +232,17 @@ impl Entities {
                     pos: at,
                 });
             }
-            self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(
-                kind,
-                m.pos + glam::DVec3::Y,
-                if consume { 4 } else { 2 },
-            )));
+            // `sendParticles(.., 0.5, 0, 0.5, 0.2, ALTERNATIVE_WITH_SPEED)`:
+            // up to half a block off its middle and rising.
+            let middle = m.pos + glam::DVec3::Y * m.shape().height * 0.5;
+            use crate::particles::{Burst, Kind, Request};
+            let (kind, count) = if consume { (Kind::Effect, 4) } else { (Kind::Smoke, 2) };
+            for _ in 0..count {
+                let mut r = || f64::from(self.rng.next_f32());
+                let at = middle + glam::DVec3::new(r() * 0.5, 0.0, r() * 0.5);
+                let puff = Burst::one(kind, at, glam::DVec3::Y * r() * 0.2);
+                self.particles.push(Request::Burst(puff));
+            }
             return Some(Use::Feed { consume });
         }
         None

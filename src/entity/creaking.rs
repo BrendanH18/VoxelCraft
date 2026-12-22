@@ -1,6 +1,7 @@
 //! Heart binding, lifecycle and resin production for Java 26.3 creakings.
 use super::{Ctx, Entities, MobKind, Rng};
 use crate::{
+    particles::{Burst, Detail, Event, Kind, Request},
     simulation::difficulty::Difficulty,
     world::{
         World,
@@ -42,6 +43,22 @@ impl State {
         self.can_move = v["move"].as_bool().unwrap_or(true);
         self.teardown = v["teardown"].as_f64().unwrap_or(0.).clamp(0., 2.3) as f32;
     }
+}
+/// `CreakingHeartBlockEntity.emitParticles`: a wisp between anywhere in the
+/// creaking `m` and anywhere in its heart's cell, orange `to_creaking` and
+/// grey back.
+fn trail(m: &super::Mob, heart: IVec3, to_creaking: bool, rng: &mut Rng) -> Request {
+    let mut within = |min: DVec3, size: DVec3| {
+        min + size * DVec3::new(f64::from(rng.next_f32()), f64::from(rng.next_f32()), f64::from(rng.next_f32()))
+    };
+    let (min, max) = m.aabb();
+    let (body, cell) = (within(min, max - min), within(heart.as_dvec3(), DVec3::ONE));
+    let (from, to, color) = if to_creaking { (cell, body, [252, 120, 18]) } else { (body, cell, [95, 95, 95]) };
+    let ticks = 10 + rng.next_int(40) as u16;
+    let [r, g, b] = color.map(|c| c as f32 / 255.0);
+    let mut wisp = Burst::new(Kind::Trail, from, 1).with(Detail::Target { to, ticks }).tinted([r, g, b, 1.0]);
+    wisp.forced = true;
+    Request::Burst(wisp)
 }
 fn shuffled(rng: &mut Rng) -> [usize; 6] {
     let mut a = [0, 1, 2, 3, 4, 5];
@@ -147,6 +164,9 @@ impl Entities {
                         }
                     }
                     h.emitter = 5.;
+                    for _ in 0..20 {
+                        w.particles.push(trail(m, p, false, &mut self.rng));
+                    }
                 }
                 // R16b: `CreakingHeartBlockEntity.serverTick`: every 10 ticks
                 // of the resin trail, `CREAKING_HEART_HURT` from a point moving
@@ -162,18 +182,10 @@ impl Entities {
                     let sound = super::MobSound::EventWith(cue, (volume * 1000.0) as u16, 1000);
                     sounds.push(super::EntityEvent::Sound { sound, pos: at });
                 }
-                if h.emitter > 2.5 {
-                    let from = m.pos + DVec3::Y * 1.35;
-                    let to = p.as_dvec3() + DVec3::splat(0.5);
-                    for j in 0..3 {
-                        let pos = from.lerp(to, (j as f64 + f64::from(self.rng.next_f32())) / 3.);
-                        let mut particle =
-                            crate::particles::Particle::new(pos, crate::particles::Texture::Block(heart::RESIN_BLOCK));
-                        particle.size = 0.035;
-                        particle.velocity = (to - pos) * 1.5;
-                        particle.physics = false;
-                        particle.lifetime = 10;
-                        w.particles.push(crate::particles::Request::Particle(particle));
+                // The first 50 of its 100 ticks, one wisp each way.
+                if emitter_ticks > 50 {
+                    for to_creaking in [true, false] {
+                        w.particles.push(trail(m, p, to_creaking, &mut self.rng));
                     }
                 }
                 h.signal = 15
@@ -252,6 +264,8 @@ impl Entities {
             if s.teardown > 0. {
                 s.teardown += dt as f32;
                 if s.teardown > 2.25 {
+                    let pos = m.pos + DVec3::Y * m.shape().height * 0.5;
+                    self.particles.push(Request::Event { pos, event: Event::CreakingFalls, data: 0 });
                     m.health = 0.;
                     m.dying = Some(1.);
                 }

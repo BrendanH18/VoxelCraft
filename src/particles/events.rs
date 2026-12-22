@@ -8,8 +8,13 @@ use glam::{DVec3, IVec3};
 
 use super::blocks::{SIDES, full_block, vault_flame};
 use super::types::random_vec;
-use super::{Burst, Detail, Kind, Setting, System};
+use super::{BlockOption, Burst, Detail, Kind, Setting, System, Texture};
 use crate::world::World;
+
+/// The most pieces a smash throws up (Java's level event says 750).
+const SMASH_LIMIT: u32 = 750;
+/// Across, not up.
+const FLAT: DVec3 = DVec3::new(1.0, 0.0, 1.0);
 
 /// What happened at a block. The order is what LAN guests are sent, so
 /// append only.
@@ -63,10 +68,27 @@ pub enum Event {
     InstantSplash,
     /// 2009: a wet sponge drying out.
     SpongeDries,
+    /// 2013: a mace's smash: `data` pieces of the block it lands on.
+    Smash,
+    /// `CampfireBlock.dowse`: `data` 1 for a signal fire.
+    CampfireDowse,
+    /// `AbstractCubeMob.tick`: a slime, magma cube or sulfur cube landing,
+    /// `data` its width in hundredths of a block.
+    SlimeLand,
+    MagmaLand,
+    GooLand,
+    /// `EvokerFangs.tick`: the sparks as they bite.
+    Fangs,
+    /// Entity event 67: something drowning.
+    Drown,
+    /// 3018: a cobweb spun by Weaving.
+    Cobweb,
+    /// `Creaking.tearDown`: a creaking falling to bits.
+    CreakingFalls,
 }
 
 impl Event {
-    pub const ALL: [Event; 24] = [
+    pub const ALL: [Event; 33] = [
         Event::Sparks,
         Event::SparksAlong,
         Event::WaxOn,
@@ -91,6 +113,15 @@ impl Event {
         Event::Splash,
         Event::InstantSplash,
         Event::SpongeDries,
+        Event::Smash,
+        Event::CampfireDowse,
+        Event::SlimeLand,
+        Event::MagmaLand,
+        Event::GooLand,
+        Event::Fangs,
+        Event::Drown,
+        Event::Cobweb,
+        Event::CreakingFalls,
     ];
 
     /// How far off it is seen: 128 blocks where Java's particle types
@@ -105,7 +136,8 @@ impl Event {
             | Event::SculkCharge
             | Event::TrialDetect
             | Event::TrialDetectOminous
-            | Event::TrialOminous => 128.0,
+            | Event::TrialOminous
+            | Event::CampfireDowse => 128.0,
             _ => 32.0,
         }
     }
@@ -249,7 +281,83 @@ impl System {
                     self.burst(mote, setting);
                 }
             }
+            Event::Smash => {
+                let Some(block) = world.get_block(cell) else { return };
+                // `spawnSmashAttackParticles`: over the block's top.
+                let top = centre + DVec3::Y * 0.5;
+                let count = data.min(SMASH_LIMIT);
+                for _ in 0..count / 3 {
+                    let (pos, vel) = (top + self.nudge(0.5) * FLAT, self.nudge(0.2));
+                    self.block_option(BlockOption::Pillar, pos, vel, block, setting);
+                }
+                for i in 0..(f64::from(count) / 1.5) as u32 {
+                    let (sin, cos) = f64::from(i).sin_cos();
+                    let pos = top + DVec3::new(cos, 0.0, sin) * 3.5 + self.nudge(0.5) * FLAT;
+                    let vel = self.nudge(0.05);
+                    self.block_option(BlockOption::Pillar, pos, vel, block, setting);
+                }
+            }
+            Event::CampfireDowse => {
+                for _ in 0..20 {
+                    self.campfire_puff(cell, data == 1, true, setting);
+                }
+            }
+            Event::SlimeLand | Event::MagmaLand | Event::GooLand => {
+                // As wide again as the cube, a ring of half its reach.
+                let size = f64::from(data.min(1200)) / 50.0;
+                for _ in 0..(size * 16.0).ceil() as u32 {
+                    let (sin, cos) = (self.unit() * std::f64::consts::TAU).sin_cos();
+                    let out = size * 0.5 * (self.unit() * 0.5 + 0.5);
+                    let at = pos + DVec3::new(sin * out, 0.0, cos * out);
+                    match event {
+                        Event::MagmaLand => self.add(Kind::Flame, at, still, setting),
+                        _ if !self.accept(setting, false, false) => {}
+                        Event::SlimeLand => self.item_particle(at, still, crate::item::Item::SLIME_BALL),
+                        _ => self.goo(at),
+                    }
+                }
+            }
+            Event::Fangs => {
+                for _ in 0..12 {
+                    let r = random_vec(&mut self.rng);
+                    let at = pos + DVec3::new(r.x * 0.5 - 0.25, 1.05 + r.y, r.z * 0.5 - 0.25);
+                    let r = random_vec(&mut self.rng);
+                    let vel = DVec3::new(r.x * 0.6 - 0.3, 0.3 + r.y * 0.3, r.z * 0.6 - 0.3);
+                    self.add(Kind::Crit, at, vel, setting);
+                }
+            }
+            Event::Drown => {
+                for _ in 0..8 {
+                    let offset = random_vec(&mut self.rng) - random_vec(&mut self.rng);
+                    self.add(Kind::Bubble, pos + offset, still, setting);
+                }
+            }
+            Event::Cobweb => {
+                for _ in 0..10 {
+                    let at = base + random_vec(&mut self.rng);
+                    let vel = self.nudge(0.02);
+                    self.add(Kind::Poof, at, vel, setting);
+                }
+            }
+            Event::CreakingFalls => {
+                // Its box is 0.9 by 2.7: 0.3 of that is the deviation. The
+                // wood's texture is the log's bark.
+                use crate::world::{creaking as heart, overworld_blocks::PALE_OAK_LOG};
+                let heart = heart::block(0, heart::Activity::Awake, false);
+                for (block, count) in [(PALE_OAK_LOG, 100), (heart, 10)] {
+                    for _ in 0..count {
+                        let at = pos + self.nudge(0.3) * DVec3::new(0.9, 2.7, 0.9);
+                        self.block_option(BlockOption::Crumble, at, still, block, setting);
+                    }
+                }
+            }
         }
+    }
+
+    /// `SULFUR_CUBE_GOO`: a crumb as an item's, of the cube's yellow slime.
+    fn goo(&mut self, pos: DVec3) {
+        let texture = Texture::Cell(super::sheet::Set::Generic, 0);
+        self.crumb(pos, DVec3::ZERO, texture, [0.86, 0.78, 0.3, 1.0]);
     }
 
     /// Anywhere within `reach` of `centre` along each axis.

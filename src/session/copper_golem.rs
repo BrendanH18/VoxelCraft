@@ -3,6 +3,7 @@ use super::{
     PlayerSession,
     interact::{UseContext, Used},
 };
+use crate::particles::{Event, Request};
 use crate::{
     datapack::game_tags::{ItemTag, item_or},
     entity::{Entities, copper_golem::Sound},
@@ -54,14 +55,12 @@ impl PlayerSession {
             if self.mode.is_survival() {
                 self.inventory.take_one(slot);
             }
-            world.copper_interaction_particles(cell, [1., 0.7, 0.2, 1.]);
+            world.particles.push(Request::event(cell, Event::WaxOn, 0));
             Used::Waxed { cell }
         } else if axe(held.item) && state.scrape() {
             wear = true;
-            world.copper_interaction_particles(
-                cell,
-                if was_waxed { [1., 0.8, 0.3, 1.] } else { [0.42, 0.82, 0.74, 1.] },
-            );
+            let event = if was_waxed { Event::WaxOff } else { Event::Scrape };
+            world.particles.push(Request::event(cell, event, 0));
             Used::Scraped { cell, wax_off: was_waxed }
         } else if state.equip_antenna(Stack { count: 1, ..held }).is_some() {
             if self.mode.is_survival() {

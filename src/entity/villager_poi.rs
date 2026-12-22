@@ -26,6 +26,8 @@ use glam::{DVec3, IVec3};
 
 use super::villager::{MEETING_TICKETS, Profession, block_dist_sqr, poi_stream_order};
 use super::{Entities, MobKind, MobWorld, Rng};
+use crate::particles::{Kind, about_body};
+use crate::physics::Shape;
 use crate::world::block::Block;
 
 /// A POI's place in Java's stream ([`poi_stream_order`]).
@@ -609,10 +611,8 @@ impl Entities {
     /// Entity event 14: `addParticlesAroundSelf(HAPPY_VILLAGER)`, five
     /// particles around the villager, a block up.
     fn happy_villager(&mut self, pos: DVec3, height: f64) {
-        use crate::particles;
-        let mut b = particles::Burst::new(particles::Kind::HappyVillager, pos + DVec3::Y * (height * 0.5 + 1.0), 5);
-        b.spread = DVec3::new(0.6, height, 0.6);
-        self.particles.push(particles::Request::Burst(b));
+        let shape = Shape { height, ..MobKind::Villager.shape() };
+        self.particles.push(about_body(Kind::HappyVillager, pos, shape, 5, 1.0));
     }
 }
 

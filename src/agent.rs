@@ -1330,6 +1330,7 @@ impl Agent {
         let source = self.session.event_source();
         self.session.count_fall(hurts.landed);
         world.player_landed(self.session.player.pos, self.session.player.collision_shape(), hurts.landed, source);
+        crate::particles::player_landing(&mut self.session.player, hurts.landed, hurts.landing_power, world);
         if hurts.fall > 0.0 || hurts.landed > 0.0 {
             let on = world.get_block((self.session.player.pos - DVec3::Y * 0.2).floor().as_ivec3());
             self.emit(Event::Landed { damage: hurts.fall, landed: hurts.landed, on });

@@ -129,7 +129,25 @@ pub fn fall_damage(kind: MobKind, distance: f64, modifier: f32, jump_boost: u32)
     damage.max(0) as f32
 }
 
+/// v1.14 Track 8: `LivingEntity.calculateFallPower` in whole blocks, none
+/// for a fall within the `safe` distance.
+pub(super) fn landing_power(distance: f64, safe: f64) -> u16 {
+    (distance + 1.0e-6 - safe).clamp(0.0, 1000.0) as u16
+}
+
 impl Mob {
+    /// Its `SAFE_FALL_DISTANCE`, with Jump Boost's and `/attribute`'s changes.
+    pub(super) fn safe_fall(&self) -> f64 {
+        self.changed_attribute("safe_fall_distance").unwrap_or_else(|| {
+            let base = if super::super::mounts::equine(self.kind) {
+                super::equine::SAFE_FALL
+            } else {
+                safe_fall_distance(self.kind)
+            };
+            base + f64::from(self.effects.jump_boost())
+        })
+    }
+
     /// v1.8 Track 6: [`fall_damage`] with `/attribute`'s changes to
     /// `safe_fall_distance` and `fall_damage_multiplier`.
     pub(crate) fn fall_damage(&self, distance: f64, modifier: f32) -> f32 {
@@ -234,8 +252,10 @@ impl Mob {
         }
     }
 
-    /// R11: a landing after `distance` blocks on farmland (`fallOn`).
+    /// R11: a landing after `distance` blocks on farmland (`fallOn`), and
+    /// v1.14 Track 8 the dust it throws up.
     pub(crate) fn note_landing(&mut self, below: Option<Block>, distance: f64) {
+        self.landing_power = landing_power(distance, self.safe_fall());
         if distance > 0.0 && below.is_some_and(Block::is_farmland) {
             self.trample = Some((super::super::item::below_pos(self.pos), distance));
         }

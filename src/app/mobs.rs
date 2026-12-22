@@ -1057,13 +1057,13 @@ impl Game {
                         bot.agent.session.axolotl_support(pos);
                     }
                 }
-                EntityEvent::PotionSplashed { pos, colour } => {
-                    let mut burst = crate::particles::Burst::new(crate::particles::Kind::Effect, pos, 40);
-                    burst.spread = DVec3::splat(0.4);
-                    burst.velocity_spread = DVec3::splat(0.12);
-                    burst.color =
-                        Some([colour[0] as f32 / 255.0, colour[1] as f32 / 255.0, colour[2] as f32 / 255.0, 1.0]);
-                    self.world.particles.push(crate::particles::Request::Burst(burst));
+                EntityEvent::PotionSplashed { pos, colour, instant } => {
+                    use crate::particles::{Event, Request};
+                    // v1.14 Track 8: level events 2002 and 2007.
+                    let event = if instant { Event::InstantSplash } else { Event::Splash };
+                    let [r, g, b] = colour.map(u32::from);
+                    let cell = pos.floor().as_ivec3();
+                    self.world.particles.push(Request::event(cell, event, r << 16 | g << 8 | b));
                     // `SPLASH_POTION_BREAK` plays in `NEUTRAL` (R16b: its own
                     // event, no longer the glass's break).
                     self.audio.play_event(voxelcraft::event_cues::Cue::SplashPotionBreak, Some(pos), None);

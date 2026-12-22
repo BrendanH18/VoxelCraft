@@ -162,6 +162,21 @@ impl Game {
         self.particles.block_entities(&self.world, centers, setting);
         self.particles.entities(&self.world, &self.mobs.entities, centers, setting);
         self.particles.conduits(&self.world, &self.mobs.entities, centers, setting);
+        // v1.14 Track 8: everyone's sprint dust; a guest's copy of another
+        // player has no motion of its own, so theirs is how far they came.
+        let spectator = voxelcraft::rules::GameMode::Spectator;
+        if self.session.mode != spectator && !self.session.vitals.is_dead() {
+            let player = &self.session.player;
+            self.particles.sprinting(&self.world, player, player.vel / 20.0, setting);
+        }
+        for bot in self.agents.players.values().filter(|b| b.active && !b.agent.session.vitals.is_dead()) {
+            let player = &bot.agent.session.player;
+            if bot.agent.session.mode != spectator
+                && centers.iter().any(|p| p.distance_squared(player.pos) <= 32.0 * 32.0)
+            {
+                self.particles.sprinting(&self.world, player, player.pos - bot.agent.previous_pos, setting);
+            }
+        }
         self.particles.effects(self.session.player.pos, &self.session.vitals.effects, setting);
         for bot in self.agents.players.values().filter(|b| b.active && !b.agent.session.vitals.is_dead()) {
             if centers.iter().any(|p| p.distance_squared(bot.agent.session.player.pos) <= 32.0 * 32.0) {

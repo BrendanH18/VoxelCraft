@@ -608,6 +608,8 @@ impl Game {
             self.damage_player_armored(hurts.freeze, Cause::FREEZE);
         }
         self.trample(hurts.landed);
+        let player = &mut self.session.player;
+        crate::particles::player_landing(player, hurts.landed, hurts.landing_power, &mut self.world);
         self.session.count_fall(hurts.landed);
         // R16: the landing's sounds, as `causeFallDamage` (or powder snow's
         // `fallOn`) plays them.

@@ -480,7 +480,6 @@ impl Entities {
             if s.tick_count % 10 == 0 {
                 w.health = (w.health + 10.0).min(MAX_HEALTH);
             }
-            self.wither_particles(i);
             return;
         }
         let w_pos = self.mobs[i].pos;
@@ -582,7 +581,6 @@ impl Entities {
             let w = &mut self.mobs[i];
             w.health = (w.health + 1.0).min(MAX_HEALTH);
         }
-        self.wither_particles(i);
     }
 
     /// `performRangedAttack(head, x, y, z, dangerous)`: a skull from the
@@ -595,32 +593,6 @@ impl Entities {
         let uid = w.uid;
         self.wither_skulls.push(Skull::new(from, dir, dangerous, Some(uid)));
         self.sculk.shot(from, crate::world::vibration::EventSource::mob(uid));
-    }
-
-    /// The Wither's smoke at each head, its armor's motes and the charge's
-    /// swirl (`aiStep`'s particles, a few a tick).
-    fn wither_particles(&mut self, i: usize) {
-        let w = &self.mobs[i];
-        let (pos, yrot) = (w.pos, w.yrot());
-        let charging = w.wither.as_ref().is_some_and(|s| s.invul > 0);
-        let armored = powered(w);
-        for h in 0..3 {
-            let mut smoke = crate::particles::Burst::new(crate::particles::Kind::Smoke, head_pos(pos, yrot, h), 1);
-            smoke.spread = DVec3::splat(0.3);
-            self.particles.push(crate::particles::Request::Burst(smoke));
-            if armored && self.rng.next_int(4) == 0 {
-                let mut b = crate::particles::Burst::new(crate::particles::Kind::Effect, head_pos(pos, yrot, h), 1);
-                b.spread = DVec3::splat(0.3);
-                b.color = Some([0.7, 0.7, 0.5, 1.0]);
-                self.particles.push(crate::particles::Request::Burst(b));
-            }
-        }
-        if charging {
-            let mut b = crate::particles::Burst::new(crate::particles::Kind::Effect, pos + DVec3::Y * 1.65, 3);
-            b.spread = DVec3::new(1.0, 1.65, 1.0);
-            b.color = Some([0.7, 0.7, 0.9, 1.0]);
-            self.particles.push(crate::particles::Request::Burst(b));
-        }
     }
 
     /// The Wither's `FlyingPathNavigation.tick` after its goals set or

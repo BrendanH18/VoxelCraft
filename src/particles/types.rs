@@ -763,6 +763,7 @@ impl System {
 
     /// Forty angles, two inward speeds: the ring from level event 2003.
     fn eye_break(&mut self, pos: DVec3, setting: Setting) {
+        self.shards(pos, crate::item::Item::EYE_OF_ENDER, setting);
         for i in 0..40 {
             let angle = i as f64 * std::f64::consts::PI / 20.0;
             let (c, s) = (angle.cos(), angle.sin());
@@ -1328,7 +1329,7 @@ impl System {
     /// `TerrainParticle.createTerrainParticle` draws nothing for air or a
     /// moving piston; `block_marker`'s type overrides the particle limiter
     /// (`ParticleType(true)`), so the particles setting never drops it.
-    fn block_option(&mut self, kind: BlockOption, pos: DVec3, vel: DVec3, block: Block, setting: Setting) {
+    pub(super) fn block_option(&mut self, kind: BlockOption, pos: DVec3, vel: DVec3, block: Block, setting: Setting) {
         let forced = kind == BlockOption::Marker;
         if block == Block::AIR || block == crate::world::redstone_blocks::MOVING || !self.accept(setting, forced, false)
         {
@@ -1397,7 +1398,13 @@ impl System {
                 _ => return,
             },
         };
+        self.crumb(pos, vel, texture, [1.0; 4]);
+    }
+
+    /// `BreakingItemParticle` of `texture`, in `color`.
+    pub(super) fn crumb(&mut self, pos: DVec3, vel: DVec3, texture: Texture, color: [f32; 4]) {
         let mut p = Particle::new(pos, texture);
+        p.color = color;
         p.gravity = 1.0;
         p.size = 0.05 * self.rng.range(1.0, 2.0);
         p.velocity = java_velocity(&mut self.rng, DVec3::ZERO) * 0.1 + vel;

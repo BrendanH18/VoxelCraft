@@ -508,15 +508,9 @@ impl System {
     /// `CampfireBlockEntity.particleTick`: 11 ticks in 100, two or three
     /// puffs of smoke; and a wisp from each cooking item one tick in five.
     fn campfire(&mut self, world: &World, p: IVec3, signal: bool, setting: Setting) {
-        let base = p.as_dvec3();
         if self.rng.next_f32() < 0.11 {
             for _ in 0..self.rng.next_int(2) + 2 {
-                // `CampfireBlock.makeParticles`.
-                let mut third = || self.unit() / 3.0 * if self.rng.chance(0.5) { 1.0 } else { -1.0 };
-                let (x, z) = (third(), third());
-                let pos = base + DVec3::new(0.5 + x, self.unit() + self.unit(), 0.5 + z);
-                let kind = if signal { Kind::SignalSmoke } else { Kind::CampfireSmoke };
-                self.add(kind, pos, DVec3::new(0.0, 0.07, 0.0), setting);
+                self.campfire_puff(p, signal, false, setting);
             }
         }
         if setting == Setting::Minimal {
@@ -528,6 +522,21 @@ impl System {
                     self.add(Kind::Smoke, spot, DVec3::new(0.0, 5.0e-4, 0.0), setting);
                 }
             }
+        }
+    }
+
+    /// `CampfireBlock.makeParticles`: a puff of the column, and one of
+    /// ordinary smoke with it where the fire is `dowsed`.
+    pub(super) fn campfire_puff(&mut self, p: IVec3, signal: bool, dowsed: bool, setting: Setting) {
+        let mut within = |share: f64| 0.5 + self.unit() / share * if self.rng.chance(0.5) { 1.0 } else { -1.0 };
+        let (x, z) = (within(3.0), within(3.0));
+        let (low_x, low_z) = (within(4.0), within(4.0));
+        let base = p.as_dvec3();
+        let up = self.unit() + self.unit();
+        let kind = if signal { Kind::SignalSmoke } else { Kind::CampfireSmoke };
+        self.add(kind, base + DVec3::new(x, up, z), DVec3::Y * 0.07, setting);
+        if dowsed {
+            self.add(Kind::Smoke, base + DVec3::new(low_x, 0.4, low_z), DVec3::Y * 0.005, setting);
         }
     }
 

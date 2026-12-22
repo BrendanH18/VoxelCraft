@@ -409,11 +409,8 @@ impl Entities {
         self.spawn(MobKind::Allay, pos);
         self.mobs.last_mut().unwrap().allay.as_mut().unwrap().duplication_ticks = 6000;
         self.pending_sounds.push(EntityEvent::Sound { sound: super::MobSound::Allay(Sound::Duplicate), pos });
-        self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(
-            crate::particles::Kind::Heart,
-            pos + DVec3::Y * 0.5,
-            3,
-        )));
+        let shape = MobKind::Allay.shape();
+        self.particles.push(crate::particles::about_body(crate::particles::Kind::Heart, pos, shape, 3, 0.5));
         true
     }
 }

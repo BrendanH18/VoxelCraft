@@ -698,13 +698,7 @@ impl World {
         self.edit(p, cb::sculk_shrieker(true, can_summon, wet), false);
         self.schedule_redstone(p, SHRIEKING_TICKS, 0);
         self.sculk.sounds.push((center(p), SculkSound::Shriek));
-        self.particles.push(crate::particles::Request::Burst({
-            let mut b = crate::particles::Burst::new(crate::particles::Kind::Effect, center(p) + DVec3::Y * 0.5, 6);
-            b.spread = DVec3::new(0.2, 0.1, 0.2);
-            b.velocity = DVec3::new(0.0, 0.08, 0.0);
-            b.color = Some([0.24, 0.75, 0.78, 1.0]);
-            b
-        }));
+        self.particles.push(crate::particles::Request::event(p, crate::particles::Event::Shriek, 0));
         self.emit_game_event(center(p), GameEvent::Shriek, source, None);
     }
 
@@ -936,10 +930,9 @@ impl World {
         self.schedule_redstone(q, BLOOM_TICKS, 0);
         self.sculk.sounds.push((center(q), SculkSound::Bloom));
         // `ParticleTypes.SCULK_SOUL`, two over the top.
-        let mut burst = crate::particles::Burst::new(crate::particles::Kind::SoulFlame, center(q) + DVec3::Y * 0.65, 2);
-        burst.spread = DVec3::new(0.2, 0.0, 0.2);
-        burst.velocity = DVec3::new(0.0, 0.03, 0.0);
-        self.particles.push(crate::particles::Request::Burst(burst));
+        let (top, spread) = (center(q) + DVec3::Y * 0.65, DVec3::new(0.2, 0.0, 0.2));
+        let souls = crate::particles::Burst::sent(crate::particles::Kind::SculkSoul, top, 2, spread, 0.0);
+        self.particles.push(crate::particles::Request::Burst(souls));
         true
     }
 

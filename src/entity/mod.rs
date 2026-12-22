@@ -524,6 +524,8 @@ pub enum EntityEvent {
     PotionSplashed {
         pos: DVec3,
         colour: [u8; 3],
+        /// v1.14 Track 8: `Potion.hasInstantEffects`: the brighter burst.
+        instant: bool,
     },
     /// R14: a splash or lingering water bottle hit the solid `cell` on its
     /// `face` (`AbstractThrownPotion.onHitBlock`): the world puts out fire,

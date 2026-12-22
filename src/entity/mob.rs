@@ -1433,6 +1433,9 @@ pub struct Mob {
     pub(crate) forced_age_timer: u8,
     /// Forced-growth particles due since the last particle pass.
     pub(crate) forced_sparkles: u8,
+    /// v1.14 Track 8: whole blocks past its safe fall of a landing whose
+    /// dust hasn't been thrown up yet. Not saved.
+    pub(crate) landing_power: u16,
     /// Java slime size (1, 2 or 4).
     pub size: u8,
     /// A baby zombie: half size and 50% faster.
@@ -1913,6 +1916,7 @@ impl Mob {
             forced_age: 0,
             forced_age_timer: 0,
             forced_sparkles: 0,
+            landing_power: 0,
             size: 1,
             baby: false,
             grow: 0.0,
@@ -5192,6 +5196,7 @@ impl Mob {
             }
             if landed {
                 let fallen = s.fall_distance;
+                self.landing_power = hazards::landing_power(fallen, self.safe_fall());
                 // R16: `AbstractHorse.causeFallDamage`'s landing sound.
                 if super::mounts::equine(self.kind) && fallen > 1.0 {
                     self.horse_landed = true;

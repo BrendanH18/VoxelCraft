@@ -16,6 +16,7 @@ use super::nether::Foe;
 use super::{Ctx, Entities, EntityEvent, Mob, MobKind, MobSound, MobWorld, Rng};
 use crate::inventory::Stack;
 use crate::item::{Item, Tier, ToolKind};
+use crate::particles::{Event, Request};
 use crate::physics::Shape;
 use crate::simulation::damage::{Cause, DamageType};
 use crate::world::block::Block;
@@ -1090,7 +1091,8 @@ impl Entities {
 
     /// After the mobs moved: the actions their goals asked for (summons,
     /// fangs, `wololo`, roars, shield stuns), the fangs' ticks and bites,
-    /// spell and stun particles and riders on ravagers.
+    /// and riders on ravagers. (The spells' and stuns' particles are each
+    /// client's: `particles::bodies`.)
     pub(super) fn illager_after<W: MobWorld + ?Sized>(
         &mut self,
         dt: f64,
@@ -1101,27 +1103,8 @@ impl Entities {
         let _ = world;
         let mut work = Vec::new();
         for (i, m) in self.mobs.iter_mut().enumerate() {
-            let (alive, pos, yaw, height) = (m.alive(), m.pos, m.yaw, m.shape().height);
             let Some(s) = &mut m.illager else { continue };
             work.extend(s.actions.drain(..).map(|a| (i, a)));
-            if s.casting_spell() && alive {
-                let [red, green, blue] = s.spell.colour();
-                let side = yaw + std::f32::consts::FRAC_PI_2;
-                let side_dir = DVec3::new(f64::from(side.cos()), 0.0, f64::from(side.sin()));
-                for side in [-1.0, 1.0] {
-                    let at = pos + side_dir * 0.6 * side + DVec3::Y * 1.8;
-                    let mut burst = crate::particles::Burst::new(crate::particles::Kind::Effect, at, 1);
-                    burst.color = Some([red, green, blue, 1.0]);
-                    self.particles.push(crate::particles::Request::Burst(burst));
-                }
-            }
-            if s.stun_tick > 0 && alive && self.rng.next_int(6) == 0 {
-                let mut burst =
-                    crate::particles::Burst::new(crate::particles::Kind::Effect, pos + DVec3::Y * (height - 0.3), 1);
-                burst.spread = DVec3::splat(0.3);
-                burst.color = Some([0.498, 0.514, 0.573, 1.0]);
-                self.particles.push(crate::particles::Request::Burst(burst));
-            }
         }
         for (i, action) in work {
             match action {
@@ -1299,6 +1282,11 @@ impl Entities {
                         events.push(EntityEvent::Sound { sound: MobSound::Illager(Cue::Fangs), pos: f.pos });
                     }
                     f.life -= 1;
+                    // v1.14 Track 8: `lifeTicks` 14, as the jaws close.
+                    if f.life == 14 {
+                        let bite = Request::Event { pos: f.pos, event: Event::Fangs, data: 0 };
+                        self.particles.push(bite);
+                    }
                     if f.life < 0 {
                         self.fangs.swap_remove(k);
                         continue;

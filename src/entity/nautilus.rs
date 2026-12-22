@@ -15,6 +15,7 @@ use super::{Ctx, Entities, EntityEvent, Mob, MobKind, MobWorld, PlayerId, Rng};
 use crate::datapack::game_tags::{ItemTag, item_or};
 use crate::inventory::Stack;
 use crate::item::Item;
+use crate::particles::{Kind, about_body};
 use crate::session::events::Trigger;
 use crate::simulation::effects::Effect;
 use glam::DVec3;
@@ -460,12 +461,8 @@ impl Entities {
                 }
                 m.reports.push((player, Trigger::TameAnimal.entity(m.subject())));
             } else {
-                let p = m.pos + DVec3::Y * 0.7;
-                self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(
-                    crate::particles::Kind::Smoke,
-                    p,
-                    7,
-                )));
+                let smoke = about_body(Kind::Smoke, m.pos, m.shape(), 7, 0.5);
+                self.particles.push(smoke);
             }
             return Some(Use::Tamed { tamed, bucket });
         }

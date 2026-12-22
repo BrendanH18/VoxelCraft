@@ -1175,10 +1175,9 @@ impl Entities {
         let dir = delta.normalize_or_zero();
         let steps = delta.length().floor() as i32 + 7;
         for k in 1..steps {
-            let mut b = crate::particles::Burst::new(crate::particles::Kind::Effect, source + dir * f64::from(k), 1);
-            b.color = Some([0.55, 0.85, 0.95, 1.0]);
-            b.forced = true;
-            w.particles.push(crate::particles::Request::Burst(b));
+            let at = source + dir * f64::from(k);
+            let boom = crate::particles::Burst::new(crate::particles::Kind::SonicBoom, at, 1);
+            w.particles.push(crate::particles::Request::Burst(boom));
         }
         let uid = m.uid;
         self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Warden(Cue::SonicBoom), pos: source });

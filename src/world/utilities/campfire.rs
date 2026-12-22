@@ -200,9 +200,18 @@ impl World {
     /// food stays on it.
     pub fn douse_campfire(&mut self, p: IVec3) -> bool {
         match self.get_block(p).and_then(campfire_of) {
-            Some(c) if c.lit => self.set_block(p, campfire(Campfire { lit: false, ..c })),
+            Some(c) if c.lit => {
+                self.campfire_dowsed(p, c.signal);
+                self.set_block(p, campfire(Campfire { lit: false, ..c }))
+            }
             _ => false,
         }
+    }
+
+    /// `CampfireBlock.dowse`'s puff of smoke.
+    fn campfire_dowsed(&mut self, p: IVec3, signal: bool) {
+        use crate::particles::{Event, Request};
+        self.particles.push(Request::event(p, Event::CampfireDowse, u32::from(signal)));
     }
 
     /// One tick of every campfire in a block-ticking chunk: lit ones cook
@@ -336,6 +345,11 @@ impl World {
             && c.wet
         {
             self.edit_exact(p, campfire(Campfire { lit: false, ..c }), true);
+            // `placeLiquid` dowses one that was burning; one placed in water
+            // never lit.
+            if side_effects && campfire_of(old).is_some_and(|previous| previous.lit) {
+                self.campfire_dowsed(p, c.signal);
+            }
         }
     }
 

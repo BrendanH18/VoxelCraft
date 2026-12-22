@@ -638,12 +638,8 @@ impl Entities {
             m.reports.push((player, Trigger::TameAnimal.entity(m.subject())));
             self.animal_hearts(index);
         } else {
-            let pos = self.mobs[index].pos;
-            self.particles.push(particles::Request::Burst(particles::Burst::new(
-                particles::Kind::Smoke,
-                pos + DVec3::Y * 0.7,
-                7,
-            )));
+            let m = &self.mobs[index];
+            self.particles.push(particles::about_body(particles::Kind::Smoke, m.pos, m.shape(), 7, 0.5));
         }
         true
     }
@@ -685,12 +681,11 @@ impl Entities {
         self.eating_sound(index);
         Some(true)
     }
+    /// Entity events 7 and 18 (`TamableAnimal.spawnTamingParticles`,
+    /// `Animal.handleEntityEvent`): seven hearts about it.
     pub(super) fn animal_hearts(&mut self, index: usize) {
         let m = &self.mobs[index];
-        let mut b = particles::Burst::new(particles::Kind::Heart, m.pos + DVec3::Y * (m.shape().height + 0.25), 7);
-        b.spread = DVec3::new(m.shape().half_width, 0.3, m.shape().half_width);
-        b.velocity_spread = DVec3::splat(0.02);
-        self.particles.push(particles::Request::Burst(b));
+        self.particles.push(particles::about_body(particles::Kind::Heart, m.pos, m.shape(), 7, 0.5));
     }
     /// Creates a species-appropriate baby; mounts can reuse this and then
     /// apply their own attribute/variant inheritance. Does not feed parents.
@@ -814,7 +809,7 @@ impl Entities {
                     pos + DVec3::Y * (shape.height * 0.5 + 0.5),
                     1,
                 );
-                b.spread = DVec3::new(shape.half_width * 2.0, shape.height, shape.half_width * 2.0);
+                b.spread = DVec3::new(shape.half_width * 2.0, shape.height * 0.5, shape.half_width * 2.0);
                 self.particles.push(particles::Request::Burst(b));
             }
             let m = &mut self.mobs[i];

@@ -1837,6 +1837,7 @@ impl Entities {
             }
             s.spit_time = 40;
             let spit = super::thrown::Thrown::spit(mouth, target, m.uid, &mut self.rng);
+            let spit_vel = spit.vel / 20.0;
             self.sculk.shot(mouth, crate::world::vibration::EventSource::mob(m.uid));
             // R16c: `Llama.spit`'s `LLAMA_SPIT` (1, `1 ± 0.2`) at the llama.
             let at = m.pos;
@@ -1855,10 +1856,12 @@ impl Entities {
                 s.spit_at = None;
             }
             self.thrown.push(spit);
-            let mut b = crate::particles::Burst::new(crate::particles::Kind::Poof, mouth, 4);
-            b.velocity_spread = DVec3::splat(0.01);
-            b.color = Some([0.95, 0.95, 0.9, 1.0]);
-            self.particles.push(crate::particles::Request::Burst(b));
+            // `LlamaSpit.recreateFromPacket`: seven drops along its way.
+            for i in 0..7 {
+                let way = spit_vel * DVec3::new(0.4 + 0.1 * f64::from(i), 1.0, 0.4 + 0.1 * f64::from(i));
+                let drop = crate::particles::Burst::one(crate::particles::Kind::Spit, mouth, way);
+                self.particles.push(crate::particles::Request::Burst(drop));
+            }
         }
         // Caravans (`LlamaFollowCaravanGoal`, llamas and trader llamas): per
         // llama its uid, position, whether it is leashed (a trader llama on

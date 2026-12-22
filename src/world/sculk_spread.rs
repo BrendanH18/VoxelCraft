@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use super::World;
 use super::block::Block;
 use super::cave_blocks::{self as cb, DIRS, Multiface, Phase};
+use crate::particles::{Event, Request};
 
 /// `SculkSpreader.MAX_CHARGE`.
 pub const MAX_CHARGE: i32 = 1000;
@@ -190,6 +191,8 @@ impl World {
         };
         let mut processed: Vec<Cursor> = Vec::with_capacity(cursors.len());
         let mut at: Vec<(IVec3, usize)> = Vec::new();
+        // v1.14 Track 8: Java's `chargeMap`, the charge standing on each cell.
+        let mut charges: Vec<(IVec3, i32)> = Vec::new();
         for mut c in cursors.drain(..) {
             let d = (c.pos - origin).abs();
             if d.x.max(d.y).max(d.z) > MAX_CURSOR_DISTANCE {
@@ -197,7 +200,12 @@ impl World {
             }
             self.update_cursor(&mut c, origin);
             if c.charge <= 0 {
+                self.particles.push(Request::event(c.pos, Event::SculkCharge, 0));
                 continue;
+            }
+            match charges.iter_mut().find(|(p, _)| *p == c.pos) {
+                Some((_, charge)) => *charge += c.charge,
+                None => charges.push((c.pos, c.charge)),
             }
             match at.iter().position(|&(p, _)| p == c.pos) {
                 None => {
@@ -218,6 +226,15 @@ impl World {
                         }
                     }
                 }
+            }
+        }
+        // Level event 3006: the wisps over the faces the charge runs on, more
+        // for more of it.
+        for (pos, charge) in charges {
+            let faces = at.iter().find(|&&(p, _)| p == pos).and_then(|&(_, k)| processed[k].facings);
+            if let Some(faces) = faces {
+                let wisps = ((charge as f32).ln_1p() / 2.3) as u32 + 1;
+                self.particles.push(Request::event(pos, Event::SculkCharge, wisps << 6 | u32::from(faces)));
             }
         }
         if let Some(e) = self.sculk.entities.get_mut(&origin.to_array()) {

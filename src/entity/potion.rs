@@ -295,7 +295,8 @@ impl ThrownPotion {
     }
 
     fn shatter<W: ?Sized>(&self, tick: &mut ProjectileTick<'_, W>) {
-        tick.events.push(EntityEvent::PotionSplashed { pos: self.pos, colour: self.potion.colour() });
+        let (pos, colour, instant) = (self.pos, self.potion.colour(), self.potion.has_instant_effects());
+        tick.events.push(EntityEvent::PotionSplashed { pos, colour, instant });
         // R14: `AbstractThrownPotion.onHit`: `affectEntitiesAround` for
         // every potion (only water does anything), then `onHitAsPotion`
         // only when it has effects: a lingering water, awkward, mundane or

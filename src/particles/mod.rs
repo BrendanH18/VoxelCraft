@@ -18,7 +18,7 @@ mod motions;
 mod providers;
 pub mod sheet;
 mod types;
-pub use bodies::{about_body, landing_dust, sprint_dust};
+pub use bodies::{about_body, damage_hearts, landing_dust, player_landing, sprint_dust};
 pub use events::{Event, side_data};
 pub use firework::Spark;
 pub use motions::{Facing, Own};
@@ -823,6 +823,10 @@ impl Default for Requests {
 }
 
 impl Requests {
+    pub fn extend(&mut self, requests: impl IntoIterator<Item = Request>) {
+        requests.into_iter().for_each(|r| self.push(r));
+    }
+
     pub fn push(&mut self, request: Request) {
         if self.0.len() == REQUEST_CAPACITY {
             self.0.pop_front();

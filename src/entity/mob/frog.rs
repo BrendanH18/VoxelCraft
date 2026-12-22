@@ -187,6 +187,7 @@ impl Mob {
         }
         let below = w.block((self.pos - DVec3::Y * 0.05).floor().as_ivec3());
         let distance = std::mem::take(&mut s.fall_distance);
+        self.landing_power = super::hazards::landing_power(distance, self.safe_fall());
         // v1.0 gap Track 1: the landing block's `fallOn` (hay, slime, a
         // dripstone tip) and `Frog.calculateFallDamage`'s 5 less, as for
         // every other mob.

@@ -446,17 +446,8 @@ impl World {
             return out.then_some(Dowsed::Candle);
         }
         if super::utilities::campfire_of(b).is_some_and(|c| c.lit) {
-            // Level event 1009 (`FIRE_EXTINGUISH` with smoke), then
-            // `CampfireBlock.dowse` and `LIT=false`; the food stays.
-            for i in 0..8 {
-                let mut smoke = crate::particles::Burst::new(
-                    crate::particles::Kind::LargeSmoke,
-                    p.as_dvec3() + DVec3::new(0.25 + f64::from(i % 2) * 0.5, 0.5, 0.25 + f64::from(i / 4) * 0.5),
-                    1,
-                );
-                smoke.velocity = DVec3::new(0.0, 0.05, 0.0);
-                self.particles.push(crate::particles::Request::Burst(smoke));
-            }
+            // Level event 1009 (`FIRE_EXTINGUISH`), then `CampfireBlock.dowse`
+            // (its smoke comes with it) and `LIT=false`; the food stays.
             let source = owner.map_or(EventSource::NONE, |id| EventSource::player(id, false));
             self.emit_block_event(p, GameEvent::BlockChange, source, None);
             return self.douse_campfire(p).then_some(Dowsed::Campfire);

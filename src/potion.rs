@@ -131,6 +131,11 @@ impl Potion {
         self.effects().next().is_some()
     }
 
+    /// v1.14 Track 8: `Potion.hasInstantEffects`.
+    pub fn has_instant_effects(self) -> bool {
+        self.effects().any(|(effect, ..)| effect.is_instant())
+    }
+
     /// R14: the 26.3 potion tags `douses_fire`, `extinguishes_entities`,
     /// `hurts_water_sensitive_entities` and `rehydrates_axolotls`, each
     /// holding only `minecraft:water`.
