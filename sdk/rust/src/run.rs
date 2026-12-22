@@ -147,7 +147,7 @@ impl<S: 'static> Handlers<S> {
 
     /// Adds the command `/<name>`, which players type like any of the game's.
     /// What is returned says how it is written and what it runs; the module
-    /// [`command`](crate::command) has all about it.
+    /// [`command`] has all about it.
     ///
     /// ```
     /// use voxelcraft_mod::command::{Caller, player};

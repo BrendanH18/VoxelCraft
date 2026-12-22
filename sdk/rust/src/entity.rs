@@ -4,7 +4,7 @@
 //! An entity is known by its [`Uuid`]. Players are entities in every
 //! function here, but can't be removed and have no data to merge into.
 //! Anyone who has left, and anything whose chunk isn't loaded, is an
-//! [`Error`](crate::Error).
+//! [`Error`].
 //!
 //! Server code only, from [`ServerStart`](crate::event::ServerStart) on, and
 //! not in before events.

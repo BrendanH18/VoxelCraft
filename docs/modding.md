@@ -387,8 +387,8 @@ fn call_for_help(_: &mut (), e: EntityHurt) -> Result {
 
 - `entity::find` returns up to 64 entities, or as many as `limit` says up to
   512, each with its kind, place, health and tags. `entity::get` looks at one.
-- `entity::summon` returns the new one's UUID. `.data(json!({...}))` is the NBT
-  of `/summon`.
+- `entity::summon` makes a mob and returns its UUID. `.data(json!({...}))` is
+  the NBT of `/summon`.
 - `entity::hurt(who, amount).kind("minecraft:magic").by(attacker)` is what
   `/damage` does. The damage type decides whether armour helps.
 - A tag (`entity::tag`) stays with an entity when the world is saved. That is

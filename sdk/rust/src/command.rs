@@ -639,7 +639,7 @@ pub fn line(line: &str) -> Line {
 }
 
 request! {
-    /// A command to be run: what [`line`] returns.
+    /// A command to be run: what [`line()`] returns.
     Line = "command.run" -> Ran
 }
 

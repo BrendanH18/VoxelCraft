@@ -14,10 +14,20 @@ use voxelcraft::rules::GameMode;
 
 impl Folder {
     /// Installs an example. None, with a message, where none are built.
-    fn example(self, name: &str) -> Option<Folder> {
+    pub(super) fn example(self, name: &str) -> Option<Folder> {
+        self.built("", name)
+    }
+
+    /// Installs a mod of `sdk/checks`, which the script puts beside the
+    /// examples.
+    pub(super) fn check(self, name: &str) -> Option<Folder> {
+        self.built("../checks", name)
+    }
+
+    fn built(self, beside: &str, name: &str) -> Option<Folder> {
         let named = std::env::var_os("VC_MOD_EXAMPLES").map(PathBuf::from);
         let default = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("sdk/target/mods");
-        let from = named.clone().unwrap_or(default).join(name);
+        let from = named.clone().unwrap_or(default).join(beside).join(name);
         if !from.is_dir() {
             // CI names the folder, and then has to have them.
             assert!(named.is_none(), "{} isn't there", from.display());
@@ -143,16 +153,7 @@ fn stage(f: &Folder) -> Game {
     game.mouse_grabbed = true;
     game.session.set_mode(GameMode::Survival);
     stand(&mut game, STAGE.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
-    let ready = |g: &Game| {
-        let corners = [(-33, -33), (-33, 33), (33, -33), (33, 33)];
-        corners.iter().all(|&(x, z)| g.world.get_block(STAGE + IVec3::new(x, 0, z)).is_some())
-    };
-    let until = Instant::now() + Duration::from_secs(60);
-    while !ready(&game) {
-        assert!(Instant::now() < until, "the land loads");
-        stream(&mut game);
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    settle(&mut game);
     for (x, z) in (-8..9).flat_map(|x| (-8..9).map(move |z| (x, z))) {
         game.world.set_block(STAGE + IVec3::new(x, -1, z), Block::STONE);
     }
@@ -163,6 +164,17 @@ fn stage(f: &Folder) -> Game {
 }
 
 const STAGE: IVec3 = IVec3::new(8, 200, 8);
+
+/// Waits until the land around the stage is loaded, from top to bottom.
+fn settle(game: &mut Game) {
+    let steps = [-33, -16, 0, 16, 33];
+    let until = Instant::now() + Duration::from_secs(60);
+    while !steps.iter().all(|x| steps.iter().all(|z| game.world.column_loaded(STAGE.x + x, STAGE.z + z))) {
+        assert!(Instant::now() < until, "the land loads");
+        stream(game);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
 
 fn stream(game: &mut Game) {
     game.world.set_player_centers(&[game.session.player.pos]);
@@ -196,6 +208,10 @@ fn treasure_hunt_buries_rings_and_counts() {
         let n = |i: usize| at[i].as_i64().unwrap() as i32;
         Some(IVec3::new(n(0), n(1), n(2)))
     };
+    let start = |g: &mut Game| {
+        stand(g, STAGE.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
+        settle(g);
+    };
     let compass = |g: &mut Game| {
         g.session.inventory.slots[0] = Some(Stack::new(Item::COMPASS, 1));
         g.session.player.pitch = 1.2;
@@ -204,10 +220,10 @@ fn treasure_hunt_buries_rings_and_counts() {
         g.poll_mods();
     };
     for count in 1..=3 {
-        stand(&mut game, STAGE.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
+        start(&mut game);
         assert_eq!(waiting(&game), None);
         compass(&mut game);
-        let chest = waiting(&game).expect("a treasure");
+        let chest = waiting(&game).unwrap_or_else(|| panic!("no treasure: {:?}", logged("treasure_hunt")));
         let away = (chest - STAGE).with_y(0).as_dvec3().length();
         assert!((10.0..34.0).contains(&away), "{chest}");
         assert_eq!(game.world.get_block(chest).map(|b| b.base()), Some(Block::CHEST));
@@ -242,7 +258,7 @@ fn treasure_hunt_buries_rings_and_counts() {
     assert!(log[5].starts_with("treasure number 3 for "), "{log:?}");
 
     // A hunt goes on in the world that is opened again.
-    stand(&mut game, STAGE.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
+    start(&mut game);
     compass(&mut game);
     let chest = waiting(&game);
     assert!(chest.is_some());
@@ -296,16 +312,18 @@ fn bodyguard_follows_fights_and_is_remembered() {
     game.run_console_command(&format!("damage {golem} 5 minecraft:player_attack by Host"));
     assert_eq!(guard(&game).unwrap().1, health);
     let cow = STAGE.as_dvec3() + DVec3::new(-5.5, 0.0, -5.5);
-    game.run_console_command(&format!("summon cow {} {} {}", cow.x, cow.y, cow.z));
+    // The land below has cows of its own.
+    game.run_console_command(&format!("summon cow {} {} {} {{Tags:[\"foe\"]}}", cow.x, cow.y, cow.z));
     game.tick();
-    let cows = |g: &Game| g.mobs.entities.mobs.iter().filter(|m| m.kind == MobKind::Cow && m.alive()).count();
-    game.run_console_command(&format!("damage {golem} 5 minecraft:mob_attack by @e[type=cow,limit=1]"));
+    let foes = |g: &Game| g.mobs.entities.mobs.iter().filter(|m| m.tags.has("foe") && m.alive()).count();
+    assert_eq!(foes(&game), 1);
+    game.run_console_command(&format!("damage {golem} 5 minecraft:mob_attack by @e[tag=foe,limit=1]"));
     assert_eq!(guard(&game).unwrap().1, health - 5.0);
 
     // A golem lets a cow be, until the cow hurts whom it guards.
-    assert!(!play(&mut game, 100, &|g| cows(g) == 0));
-    game.run_console_command("damage Host 2 minecraft:mob_attack by @e[type=cow,limit=1]");
-    assert!(play(&mut game, 600, &|g| cows(g) == 0), "it fights");
+    assert!(!play(&mut game, 100, &|g| foes(g) == 0));
+    game.run_console_command("damage Host 2 minecraft:mob_attack by @e[tag=foe,limit=1]");
+    assert!(play(&mut game, 600, &|g| foes(g) == 0), "it fights");
     assert!(play(&mut game, 400, &|g| guard(g).unwrap().0.distance(corner) < 5.0), "and comes back");
 
     // The world opens again: it has the same guard.
@@ -322,4 +340,51 @@ fn bodyguard_follows_fights_and_is_remembered() {
     assert_eq!(kept.unwrap(), Some(json!({})));
     game.close_mods();
     assert_eq!(logged("bodyguard"), [""; 0]);
+}
+
+/// Runs every function the crate has for worlds, entities, mobs, commands,
+/// scores and effects (`sdk/checks/worlds`).
+#[test]
+fn every_function_for_worlds_and_entities_works_in_the_game() {
+    let Some(f) = Folder::new("worlds").check("worlds") else { return };
+    assert_eq!(logged("worlds"), [""; 0]);
+    let mut game = stage(&f);
+    // The weather and the time stay as they are, and nobody is hurt.
+    game.session.set_mode(GameMode::Creative);
+    let say = |game: &mut Game, line: &str| -> String {
+        for _ in 0..5 {
+            stream(game);
+            game.tick();
+            game.poll_mods();
+            stand(game, STAGE.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
+        }
+        types(game, line)
+    };
+    let mut said = Vec::new();
+    for part in ["world", "entity", "mob", "score", "effect", "command", "blast", "crater"] {
+        let answer = say(&mut game, &format!("/worlds do {part}"));
+        if answer != "fine" {
+            said.push(format!("{part}: {answer}"));
+        }
+    }
+    assert_eq!(said, [""; 0], "{:?}", logged("worlds"));
+    let find = "/worlds find @s @a @e[tag=kept,limit=1] @e[tag=kept] ~ ~1 ~ ~ ~-1 ~ oak_log[axis=x] diamond";
+    assert_eq!(say(&mut game, find), "fine");
+    let read = r#"/worlds read one-word "two words" -3 0.5 true b so and the rest"#;
+    let values = r#"("one-word", "two words", -3, 0.5, true, "b", true, "and the rest")"#;
+    assert_eq!(say(&mut game, read), values);
+    assert_eq!(say(&mut game, "/worlds maybe"), "(None, None)");
+    assert_eq!(say(&mut game, "/worlds maybe 7"), "(Some(7), None)");
+    assert_eq!(say(&mut game, "/worlds maybe 7 up"), r#"(Some(7), Some("up"))"#);
+    let events =
+        ["block.changed", "command", "entity.died", "entity.hurt", "entity.removed", "entity.spawned", "explosion"];
+    assert_eq!(say(&mut game, "/worlds heard"), format!("{{{}}}", events.map(|e| format!("{e:?}")).join(", ")));
+    // The mod refuses this one, and nobody is told.
+    let lines = game.console.lines.len();
+    game.execute_line("/worlds never");
+    game.poll_mods();
+    assert_eq!(game.console.lines.len(), lines);
+    assert!(game.mods.server.is_running("worlds"));
+    assert_eq!(logged("worlds"), [""; 0]);
+    game.close_mods();
 }

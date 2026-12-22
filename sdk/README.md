@@ -10,6 +10,7 @@
 | [`examples/day_clock/`](examples/day_clock/README.md) | Server code and client code that talk to each other |
 | [`examples/treasure_hunt/`](examples/treasure_hunt/README.md) | A compass that finds buried chests: events, blocks, scores and sounds |
 | [`examples/bodyguard/`](examples/bodyguard/README.md) | A golem that follows and fights: a command, mobs and a before event |
+| [`checks/`](checks/worlds/src/lib.rs) | Mods that only test the crate in the real game |
 
 Start with the [author's guide](../docs/modding.md). It goes from an empty
 folder to a mod that runs.

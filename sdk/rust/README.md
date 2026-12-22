@@ -95,6 +95,7 @@ Give each public item a line of documentation and, where it isn't obvious, a
 short example: the examples are compiled and run. `tests/fake_game.rs` tests
 the crate against a game made of canned replies, `tests/fake_world.rs` compares
 what the functions send with the examples of `docs/mods.md`, and
-`tests/fake_events.rs` reads events that the game really sent.
+`tests/fake_events.rs` reads events that the game really sent. The mods in
+`sdk/checks` run every function in the real game.
 
 MIT OR Apache-2.0.
