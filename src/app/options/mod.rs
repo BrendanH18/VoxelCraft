@@ -18,6 +18,8 @@ mod world;
 
 pub(super) use accessibility::Accessibility;
 pub(super) use controls::{Controls, MouseSettings};
+#[cfg(test)]
+pub(super) use keybinds::Id as KeyBindsId;
 pub(super) use keybinds::KeyBinds;
 pub(super) use skin::ChooseSkin;
 pub(super) use sound::MusicAndSounds;
@@ -25,6 +27,7 @@ pub(super) use video::VideoSettings;
 pub(super) use world::WorldOptions;
 
 use super::gui::{self, Host, Look, OptionList, Rect, Screen, Size, Stack, Step, Widget};
+use super::mods::keys::ModKey;
 use super::settings::{FOV, Settings};
 use crate::render::ui::Ui;
 use crate::simulation::difficulty::Difficulty;
@@ -146,6 +149,10 @@ pub(super) trait OptionsHost: Host {
     /// or split-screen profile `seat`: read it again even if it's the one
     /// already chosen (it may have been fixed since it failed).
     fn skin_chosen(&mut self, _seat: Option<usize>) {}
+    /// v1.13 Track 10: the keys of mods, for Key Binds.
+    fn mod_keys(&self) -> std::sync::Arc<[ModKey]> {
+        std::sync::Arc::new([])
+    }
 }
 
 /// Changes the settings, applying them if anything changed.

@@ -12,6 +12,8 @@ use std::fs;
 use std::path::PathBuf;
 use support::{manifest, module, puppet, recorder};
 
+mod client;
+
 /// A server folder under `target/`, removed at the end.
 struct Folder(PathBuf);
 

@@ -4,10 +4,15 @@
 //! goes through this table; only Escape stays fixed, as in Java.
 //!
 //! Bindings are saved in `options.txt` as `key_<name>=<key>` lines with
-//! Java's names on both sides (`key_key.forward=key.keyboard.w`).
+//! Java's names on both sides (`key_key.forward=key.keyboard.w`), a mod's
+//! key as `key_<mod>:<key>=<key>`.
+
+use std::sync::Arc;
 
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
+
+use super::mods::keys::{ModKey, Saved};
 
 /// A key or mouse button an action can be bound to.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -268,12 +273,13 @@ impl Action {
 
 /// The key each action is bound to, indexed by [`Action`]. Looking a binding
 /// up is an array index, so the per-tick input path doesn't allocate.
+/// v1.13 Track 10: with the keys of mods that aren't on their defaults.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) struct Bindings([Input; COUNT]);
+pub(super) struct Bindings([Input; COUNT], pub(super) Saved);
 
 impl Default for Bindings {
     fn default() -> Self {
-        Self(std::array::from_fn(|i| Action::ALL[i].default_input()))
+        Self(std::array::from_fn(|i| Action::ALL[i].default_input()), Saved::default())
     }
 }
 
@@ -299,16 +305,18 @@ impl Bindings {
     }
 
     /// v1.8 Track 5: hands these bindings to [`voxelcraft::text::key_name`]
-    /// when they change, so every `keybind` component drawn shows them.
-    pub fn publish(&self) {
-        static LAST: std::sync::Mutex<Option<Bindings>> = std::sync::Mutex::new(None);
+    /// when they change, so every `keybind` component drawn shows them, and
+    /// the keys of `mods`.
+    pub fn publish(&self, mods: &Arc<[ModKey]>) {
+        static LAST: std::sync::Mutex<Option<(Bindings, Arc<[ModKey]>)>> = std::sync::Mutex::new(None);
         let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-        if *last == Some(*self) {
+        if last.as_ref().is_some_and(|(keys, of)| keys == self && Arc::ptr_eq(of, mods)) {
             return;
         }
-        *last = Some(*self);
+        *last = Some((*self, mods.clone()));
+        let own = Action::ALL.iter().map(|&a| (a.name().to_string(), self.get(a).display()));
         voxelcraft::text::set_key_names(
-            Action::ALL.iter().map(|&a| (a.name().to_string(), self.get(a).display())).collect(),
+            own.chain(mods.iter().map(|k| (k.name.clone(), self.get_mod(k).display()))).collect(),
         );
     }
 
@@ -348,7 +356,9 @@ impl Bindings {
     /// Reads one `key_<name>` line; false if `key` names no action.
     pub fn parse_line(&mut self, key: &str, value: &str) -> bool {
         let Some(name) = key.strip_prefix("key_") else { return false };
-        let Some(action) = Action::ALL.into_iter().find(|a| a.name() == name) else { return false };
+        let Some(action) = Action::ALL.into_iter().find(|a| a.name() == name) else {
+            return self.1.read(name, value);
+        };
         if let Some(input) = Input::parse(value) {
             self.set(action, input);
         }
@@ -368,10 +378,14 @@ impl Bindings {
         }
     }
 
-    /// One `key_<name>=<key>` line per action.
+    /// One `key_<name>=<key>` line per action, then one per mod's key that
+    /// isn't on its default.
     pub fn serialize(&self, out: &mut String) {
         for action in Action::ALL {
             out.push_str(&format!("key_{}={}\n", action.name(), self.get(action).name()));
+        }
+        for (name, input) in self.1.all() {
+            out.push_str(&format!("key_{name}={}\n", input.name()));
         }
     }
 }

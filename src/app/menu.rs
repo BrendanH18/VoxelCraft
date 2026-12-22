@@ -121,6 +121,10 @@ impl OptionsHost for Game {
         self.skins.reread(seat);
     }
 
+    fn mod_keys(&self) -> std::sync::Arc<[super::mods::keys::ModKey]> {
+        self.mods.keys.list().clone()
+    }
+
     fn difficulty(&self) -> Option<options::WorldDifficulty> {
         // A LAN client's difficulty is the host's: nothing here would change it.
         if self.lan.client.is_some() {
