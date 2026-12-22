@@ -240,8 +240,8 @@ fn face(row: i32, col: i32) -> Rgb {
         (6, 3) => mix(SKIN_SHADE, BROW, 0.3),
         (7, 1..=2) => mix(SKIN, SKIN_SHADE, 0.85),
         (8, 1..=2) => mix(SKIN, SKIN_SHADE, 0.35),
-        // A long flat mouth on both sides of the nose.
-        (9, 1..=2) => mix(BROW, SKIN_SHADE, 0.45),
+        // The corners of a flat mouth show on both sides of the nose.
+        (9, 2) => mix(BROW, SKIN_SHADE, 0.5),
         (9, _) => mix(SKIN, SKIN_SHADE, 0.6),
         _ => SKIN,
     }
@@ -471,4 +471,232 @@ fn texel(t: Tex, at: &At) -> Option<Rgba> {
 /// Paints an illager's texture.
 pub(super) fn paint(t: Tex, img: &mut Image) {
     paint_bones(img, ILLAGER_BONES, |at| texel(t, at));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{assert_model, assert_painted, assert_turn, held_at, mesh, opaque};
+    use super::*;
+    use crate::entity::equipment::Slot;
+    use crate::entity::illager::{Spell, State};
+    use crate::entity::model::skins::Face;
+    use crate::inventory::Stack;
+    use crate::item::{Item, Tier, ToolKind};
+    use glam::DVec3;
+
+    const ALL: [Face; 6] = [Face::Down, Face::Up, Face::West, Face::North, Face::East, Face::South];
+    const KINDS: [(MobKind, Tex); 4] = [
+        (MobKind::Pillager, skins::PILLAGER),
+        (MobKind::Vindicator, skins::VINDICATOR),
+        (MobKind::Evoker, skins::EVOKER),
+        (MobKind::Illusioner, skins::ILLUSIONER),
+    ];
+
+    fn illager(kind: MobKind, hand: Option<Item>, change: impl FnOnce(&mut State)) -> Mob {
+        let mut m = Mob::new(kind, DVec3::ZERO, 0.0);
+        m.equipment.set(Slot::MainHand, hand.map(|i| Stack::new(i, 1)));
+        change(m.illager.as_mut().unwrap());
+        m
+    }
+
+    fn axe() -> Option<Item> {
+        Some(Item::tool(ToolKind::Axe, Tier::Iron))
+    }
+
+    /// `IllagerModel.createBodyLayer`.
+    #[test]
+    fn illagers_are_java_s_textured_model() {
+        let sleeve = |x, mirror| ([x, -2.0, -2.0], [4.0, 8.0, 4.0], [44, 22], 0.0, mirror);
+        let limb = |x, y, uv, mirror| ([x, y, -2.0], [4.0, 12.0, 4.0], uv, 0.0, mirror);
+        assert_model(
+            ILLAGER_BONES,
+            &[
+                (
+                    ROOT,
+                    ZERO,
+                    ZERO,
+                    &[
+                        ([-4.0, 0.0, -3.0], [8.0, 12.0, 6.0], [16, 20], 0.0, false),
+                        ([-4.0, 0.0, -3.0], [8.0, 20.0, 6.0], [0, 38], 0.5, false),
+                    ],
+                ),
+                (ROOT, [2.0, 12.0, 0.0], ZERO, &[limb(-2.0, 0.0, [0, 22], true)]),
+                (ROOT, [-2.0, 12.0, 0.0], ZERO, &[limb(-2.0, 0.0, [0, 22], false)]),
+                (ROOT, [5.0, 2.0, 0.0], ZERO, &[limb(-1.0, -2.0, [40, 46], true)]),
+                (ROOT, [-5.0, 2.0, 0.0], ZERO, &[limb(-3.0, -2.0, [40, 46], false)]),
+                (ROOT, ZERO, ZERO, &[([-4.0, -10.0, -4.0], [8.0, 10.0, 8.0], [0, 0], 0.0, false)]),
+                (5, [0.0, -2.0, 0.0], ZERO, &[([-1.0, -1.0, -6.0], [2.0, 4.0, 2.0], [24, 0], 0.0, false)]),
+                (5, ZERO, ZERO, &[([-4.0, -10.0, -4.0], [8.0, 12.0, 8.0], [32, 0], 0.45, false)]),
+                (
+                    ROOT,
+                    [0.0, 3.0, -1.0],
+                    [-0.75, 0.0, 0.0],
+                    &[
+                        sleeve(-8.0, false),
+                        ([-4.0, 2.0, -2.0], [8.0, 4.0, 4.0], [40, 38], 0.0, false),
+                        sleeve(4.0, true),
+                    ],
+                ),
+            ],
+        );
+    }
+
+    /// Under the coat everything is covered. Each coat is cut as Java's:
+    /// the pillager's straps and skirt, the vindicator's open waistcoat and
+    /// the casters' robe; only the illusioner has a hood, and the pillager
+    /// no folded arms.
+    #[test]
+    fn illager_coats_are_open_where_java_s_are() {
+        for (_, t) in KINDS {
+            let mut clear = vec![(BODY, 1, Face::Up)];
+            clear.extend(ALL.iter().filter(|_| t != skins::ILLUSIONER).map(|&f| (HOOD, 0, f)));
+            match t {
+                skins::PILLAGER => {
+                    clear.push((BODY, 1, Face::Down));
+                    clear.extend((0..3).flat_map(|cube| ALL.map(|f| (FOLDED, cube, f))));
+                }
+                skins::ILLUSIONER => clear.push((HOOD, 0, Face::Up)),
+                _ => {}
+            }
+            assert_painted(t, ILLAGER_BONES, &clear);
+            for c in [L_HEAD, L_NOSE, L_LEFT_LEG, L_RIGHT_LEG, L_LEFT_ARM, L_RIGHT_ARM, &L_BODY[..1]] {
+                assert!(ALL.iter().all(|&f| opaque(t, &c[0], f) == 1.0), "{}", skins::java_path(t));
+            }
+        }
+        let robe = [(Face::Down, 0.25), (Face::West, 1.0), (Face::North, 0.88), (Face::South, 0.97)];
+        let close = |t, c: &Cuboid, cut: &[(Face, f32)]| {
+            for &(face, want) in cut {
+                let got = opaque(t, c, face);
+                assert!((got - want).abs() < 0.1, "{} {face:?}: {got}, Java {want}", skins::java_path(t));
+            }
+        };
+        close(skins::EVOKER, &L_BODY[1], &robe);
+        close(skins::ILLUSIONER, &L_BODY[1], &robe);
+        let waistcoat = [(Face::Down, 0.25), (Face::West, 0.65), (Face::North, 0.53), (Face::South, 0.65)];
+        close(skins::VINDICATOR, &L_BODY[1], &waistcoat);
+        close(skins::PILLAGER, &L_BODY[1], &[(Face::West, 0.38), (Face::North, 0.30), (Face::South, 0.40)]);
+        let hood = [(Face::Down, 1.0), (Face::West, 0.68), (Face::North, 0.35), (Face::South, 0.88)];
+        close(skins::ILLUSIONER, &L_HOOD[0], &hood);
+    }
+
+    /// Each kind wears its own texture; only the illusioner draws its hood
+    /// (`IllusionerRenderer`'s `getHat().visible`); folded arms and free
+    /// ones never show together, and the humanoid order holds either way.
+    #[test]
+    fn illagers_show_their_own_skin_and_one_pair_of_arms() {
+        for (kind, t) in KINDS {
+            let m = illager(kind, None, |_| {});
+            let p = pose(&m, 0.0, 0.0);
+            assert!(p.iter().all(|p| p.skin == skins::Skin::one(t)), "{kind:?}");
+            assert_eq!(find(&p, L_HOOD).is_some(), kind == MobKind::Illusioner);
+            let folded = find(&p, L_FOLDED).is_some();
+            assert_eq!(folded, kind != MobKind::Pillager);
+            for (arm, boxes) in [(LEFT_ARM, L_LEFT_ARM), (RIGHT_ARM, L_RIGHT_ARM)] {
+                assert_eq!(find(&p, boxes).is_some(), !folded);
+                assert!((p[arm].pivot.y - 22.0).abs() < 1e-4);
+            }
+            assert!(std::ptr::eq(p[HEAD].boxes, L_HEAD));
+        }
+    }
+
+    /// `IllagerModel.setupAnim`'s arm poses, at age 0 where every wave is
+    /// at its height.
+    #[test]
+    fn illager_arms_follow_the_arm_pose() {
+        let turned = |m: &Mob, right: [f32; 3], left: [f32; 3]| {
+            let p = pose(m, 0.0, 0.0);
+            assert_turn(&p[RIGHT_ARM], right);
+            assert_turn(&p[LEFT_ARM], left);
+            assert!(find(&p, L_FOLDED).is_none());
+        };
+        // `swingWeaponDown` and `animateZombieArms`, each with `bobArms`.
+        let m = illager(MobKind::Vindicator, axe(), |s| s.aggressive = true);
+        turned(&m, [-1.734_955_8, PI / 20.0, 0.1], [0.5, -PI / 20.0, -0.1]);
+        let m = illager(MobKind::Vindicator, None, |s| s.aggressive = true);
+        turned(&m, [-PI / 1.5, -0.1, 0.1], [-PI / 1.5, 0.1, -0.1]);
+        for kind in [MobKind::Evoker, MobKind::Illusioner] {
+            let m = illager(kind, None, |s| (s.spell, s.spell_ticks) = (Spell::Fangs, 20));
+            turned(&m, [0.25, 0.0, PI * 0.75], [0.25, 0.0, -PI * 0.75]);
+        }
+        let mut m = illager(MobKind::Illusioner, Some(Item::BOW), |s| s.aggressive = true);
+        m.head_yaw = 0.3;
+        turned(&m, [-FRAC_PI_2, 0.2, 0.0], [-0.942_477_9, -0.1, FRAC_PI_2]);
+        let mut m = illager(MobKind::Pillager, Some(Item::CROSSBOW), |_| {});
+        m.head_yaw = 0.3;
+        turned(&m, [-FRAC_PI_2 + 0.1, 0.0, 0.0], [-1.5, 0.9, 0.0]);
+        // Drawing back over the crossbow's 25 ticks.
+        for (ticks, x, y) in [(0, -0.970_796_35, 0.4), (25, -FRAC_PI_2, 0.85), (90, -FRAC_PI_2, 0.85)] {
+            let load = |s: &mut State| (s.charging_crossbow, s.use_ticks) = (true, ticks);
+            let m = illager(MobKind::Pillager, Some(Item::CROSSBOW), load);
+            turned(&m, [-0.970_796_35, -0.8, 0.0], [x, y, 0.0]);
+        }
+        let m = illager(MobKind::Vindicator, axe(), |s| s.raider.celebrating = true);
+        turned(&m, [0.05, 0.0, 2.670_354], [0.05, 0.0, -PI * 0.75]);
+        let mut m = illager(MobKind::Pillager, None, |_| {});
+        (m.limb_phase, m.limb_amp) = (0.0, 0.5);
+        turned(&m, [-0.5, 0.0, 0.0], [0.5, 0.0, 0.0]);
+    }
+
+    /// The legs take half a humanoid's stride, and on a ravager's back they
+    /// are Java's riding legs.
+    #[test]
+    fn illagers_walk_at_half_stride_and_sit_astride() {
+        let mut m = illager(MobKind::Evoker, None, |_| {});
+        (m.limb_phase, m.limb_amp) = (0.0, 1.0);
+        let p = pose(&m, 0.0, 0.0);
+        assert_turn(&p[RIGHT_LEG], [0.7, 0.0, 0.0]);
+        assert_turn(&p[LEFT_LEG], [-0.7, 0.0, 0.0]);
+        let mut m = illager(MobKind::Pillager, None, |_| {});
+        m.riding = Some(9);
+        let p = pose(&m, 0.0, 0.0);
+        assert_turn(&p[RIGHT_LEG], [-1.413_716_7, PI / 10.0, 0.078_539_82]);
+        assert_turn(&p[LEFT_LEG], [-1.413_716_7, -PI / 10.0, -0.078_539_82]);
+        assert_turn(&p[RIGHT_ARM], [-PI / 5.0, 0.0, 0.0]);
+        assert_turn(&p[LEFT_ARM], [-PI / 5.0, 0.0, 0.0]);
+    }
+
+    /// The renderers' item layers: the vindicator's axe comes out with its
+    /// temper, the casters' items while they cast, the pillager's crossbow
+    /// always; each in the right hand.
+    #[test]
+    fn illagers_show_their_weapons_when_java_s_do() {
+        let shown = |kind, item, change: fn(&mut State)| {
+            let out = mesh(&illager(kind, item, change));
+            for held in out.held_items() {
+                let mid = held_at(held, Vec3::splat(0.5));
+                assert!(mid.z < 2.0, "{kind:?} holds it on its right: {mid}");
+            }
+            out.held_items().len()
+        };
+        let cast: fn(&mut State) = |s| (s.spell, s.spell_ticks) = (Spell::Fangs, 20);
+        let angry: fn(&mut State) = |s| s.aggressive = true;
+        let calm: fn(&mut State) = |_| {};
+        assert_eq!([calm, angry].map(|f| shown(MobKind::Vindicator, axe(), f)), [0, 1]);
+        assert_eq!([calm, angry, cast].map(|f| shown(MobKind::Evoker, axe(), f)), [0, 0, 1]);
+        assert_eq!([calm, angry, cast].map(|f| shown(MobKind::Illusioner, Some(Item::BOW), f)), [0, 1, 1]);
+        assert_eq!([calm, angry].map(|f| shown(MobKind::Pillager, Some(Item::CROSSBOW), f)), [1, 1]);
+    }
+
+    /// A raid captain of any kind carries the ominous banner on its head,
+    /// which turns with it.
+    #[test]
+    fn a_captain_s_banner_stands_on_the_textured_head() {
+        for (kind, _) in KINDS {
+            let mut m = illager(kind, None, |_| {});
+            crate::entity::raid::make_captain(&mut m);
+            let foot = |m: &Mob| {
+                let out = mesh(m);
+                let [banner] = out.held_items() else { panic!("{kind:?}: one banner") };
+                assert!(crate::content::banner_patterns::is_ominous(&banner.stack));
+                let (foot, top) =
+                    (held_at(banner, Vec3::new(0.5, 0.0, 0.5)), held_at(banner, Vec3::new(0.5, 1.0, 0.5)));
+                assert!((22.5..34.0).contains(&foot.y) && top.y > foot.y + 8.0, "{kind:?}: {foot} to {top}");
+                foot
+            };
+            assert!(foot(&m).x < 0.0, "behind the face");
+            m.head_yaw = FRAC_PI_2;
+            let turned = foot(&m);
+            assert!(turned.x.abs() < 0.1 && turned.z.abs() > 0.1, "{turned}");
+        }
+    }
 }

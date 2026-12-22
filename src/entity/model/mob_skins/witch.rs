@@ -317,3 +317,130 @@ fn witch_texel(at: &At) -> Option<Rgba> {
 pub(super) fn paint(img: &mut Image) {
     paint_bones(img, WITCH_BONES, witch_texel);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{assert_model, assert_painted, assert_turn, held_at, mesh, opaque};
+    use super::*;
+    use crate::entity::equipment::Slot;
+    use crate::entity::model::skins::Face;
+    use crate::item::Item;
+    use crate::potion::Potion;
+    use glam::DVec3;
+
+    fn witch() -> Mob {
+        Mob::new(MobKind::Witch, DVec3::ZERO, 0.0)
+    }
+
+    /// `WitchModel.createBodyLayer` over `VillagerModel.createBodyModel`.
+    #[test]
+    fn the_witch_is_java_s_textured_model() {
+        let sleeve = |x, mirror| ([x, -2.0, -2.0], [4.0, 8.0, 4.0], [44, 22], 0.0, mirror);
+        let leg = |mirror| ([-2.0, 0.0, -2.0], [4.0, 12.0, 4.0], [0, 22], 0.0, mirror);
+        assert_model(
+            WITCH_BONES,
+            &[
+                (ROOT, ZERO, ZERO, &[([-4.0, -10.0, -4.0], [8.0, 10.0, 8.0], [0, 0], 0.0, false)]),
+                (0, [0.0, -2.0, 0.0], ZERO, &[([-1.0, -1.0, -6.0], [2.0, 4.0, 2.0], [24, 0], 0.0, false)]),
+                (1, [0.0, -2.0, 0.0], ZERO, &[([0.0, 3.0, -6.75], [1.0; 3], [0, 0], -0.25, false)]),
+                (0, [-5.0, -10.03125, -5.0], ZERO, &[(ZERO, [10.0, 2.0, 10.0], [0, 64], 0.0, false)]),
+                (
+                    3,
+                    [1.75, -4.0, 2.0],
+                    [-0.052_359_88, 0.0, 0.026_179_94],
+                    &[(ZERO, [7.0, 4.0, 7.0], [0, 76], 0.0, false)],
+                ),
+                (4, [1.75, -4.0, 2.0], [-0.104_719_76, 0.0, 0.052_359_88], &[(ZERO, [4.0; 3], [0, 87], 0.0, false)]),
+                (
+                    5,
+                    [1.75, -2.0, 2.0],
+                    [-0.209_439_51, 0.0, 0.104_719_76],
+                    &[(ZERO, [1.0, 2.0, 1.0], [0, 95], 0.25, false)],
+                ),
+                (
+                    ROOT,
+                    ZERO,
+                    ZERO,
+                    &[
+                        ([-4.0, 0.0, -3.0], [8.0, 12.0, 6.0], [16, 20], 0.0, false),
+                        ([-4.0, 0.0, -3.0], [8.0, 20.0, 6.0], [0, 38], 0.5, false),
+                    ],
+                ),
+                (
+                    ROOT,
+                    [0.0, 3.0, -1.0],
+                    [-0.75, 0.0, 0.0],
+                    &[
+                        sleeve(-8.0, false),
+                        sleeve(4.0, true),
+                        ([-4.0, 2.0, -2.0], [8.0, 4.0, 4.0], [40, 38], 0.0, false),
+                    ],
+                ),
+                (ROOT, [-2.0, 12.0, 0.0], ZERO, &[leg(false)]),
+                (ROOT, [2.0, 12.0, 0.0], ZERO, &[leg(true)]),
+            ],
+        );
+    }
+
+    /// The witch's texture is whole but for the robe over it, which is open
+    /// where Java's is: below, over all but the shoulders above, and at the
+    /// throat, the nape and the foot.
+    #[test]
+    fn the_witch_s_robe_is_open_where_java_s_is() {
+        assert_painted(skins::WITCH, WITCH_BONES, &[(BODY, 1, Face::Up)]);
+        for (face, want) in [
+            (Face::Down, 0.25),
+            (Face::West, 1.0),
+            (Face::North, 140.0 / 160.0),
+            (Face::East, 1.0),
+            (Face::South, 156.0 / 160.0),
+        ] {
+            let got = opaque(skins::WITCH, &W_BODY[1], face);
+            assert!((got - want).abs() < 0.01, "{face:?}: {got}");
+        }
+    }
+
+    /// `WitchModel.setupAnim`: the nose twitches by the witch's own pace,
+    /// and lifts forward while she holds something; the legs take half a
+    /// humanoid's stride.
+    #[test]
+    fn a_witch_s_nose_twitches_and_lifts_for_the_bottle() {
+        let mut m = witch();
+        m.uid = 14;
+        // 100 ticks at 0.04 a tick.
+        let p = pose(&m, 5.0);
+        assert!(p.iter().all(|p| p.skin == skins::Skin::one(skins::WITCH)));
+        assert_turn(&p[NOSE], [4f32.sin() * 4.5f32.to_radians(), 0.0, 4f32.cos() * 2.5f32.to_radians()]);
+        assert!(p[NOSE].pivot.distance(Vec3::new(0.0, 26.0, 0.0)) < 1e-4);
+        assert_ne!(pose(&m, 5.5)[NOSE].rot, p[NOSE].rot);
+        m.show_witch_potion(Potion::from_id("healing"));
+        let p = pose(&m, 5.0);
+        assert_turn(&p[NOSE], [-0.9, 0.0, 4f32.cos() * 2.5f32.to_radians()]);
+        assert!(p[NOSE].pivot.distance(Vec3::new(0.0, 23.0, 1.5)) < 1e-4);
+        (m.limb_phase, m.limb_amp) = (0.0, 1.0);
+        let p = pose(&m, 5.0);
+        assert_turn(&p[RIGHT_LEG], [0.7, 0.0, 0.0]);
+        assert_turn(&p[LEFT_LEG], [-0.7, 0.0, 0.0]);
+    }
+
+    /// `WitchItemLayer`: the potion she drinks hangs before her face from
+    /// her nose; anything else lies in her folded arms.
+    #[test]
+    fn a_witch_drinks_from_her_nose_and_folds_her_arms_round_the_rest() {
+        let mut m = witch();
+        assert!(mesh(&m).held_items().is_empty());
+        m.show_witch_potion(Potion::from_id("healing"));
+        let out = mesh(&m);
+        let [bottle] = out.held_items() else { panic!("one bottle") };
+        assert_eq!(bottle.stack.item.as_potion(), Potion::from_id("healing"));
+        let mid = held_at(bottle, Vec3::splat(0.5));
+        assert!(mid.x > 3.5 && mid.z.abs() < 2.0 && (16.0..28.0).contains(&mid.y), "{mid}");
+        m.show_witch_potion(None);
+        assert!(mesh(&m).held_items().is_empty());
+        m.equipment.set(Slot::MainHand, Some(Stack::new(Item::STICK, 1)));
+        let out = mesh(&m);
+        let [stick] = out.held_items() else { panic!("one stick") };
+        let mid = held_at(stick, Vec3::splat(0.5));
+        assert!(mid.x > 3.0 && mid.z.abs() < 3.0 && (12.0..21.0).contains(&mid.y), "{mid}");
+    }
+}

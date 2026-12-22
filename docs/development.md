@@ -553,7 +553,11 @@ use the [per-user data folder](releases.md#player-data-and-old-saves); add
 `--spawn`, `~` for the y coordinate means the terrain surface
 (`--spawn allay,x,y,z,item` also gives the allay an item to hold, any other
 mob that item in its main hand, `--spawn kind,x,y,z,baby` spawns a baby and
-`--spawn wolf,x,y,z[,baby],rusty:tame` picks a wolf's coat, tame or angry);
+`--spawn wolf,x,y,z[,baby],rusty:tame` picks a wolf's coat, tame or angry;
+with `--still-mobs`, `--spawn kind,x,y,z,side` or `back` turns any mob, and
+words such as `iron_golem,x,y,z,cracked:side` or `witch,x,y,z,drink` show a
+golem's, witch's or illager's passing states, all listed in
+`src/entity/capture_look.rs`);
 `--place` also
 takes a raw block id instead of a name, for oriented states such as stairs
 facing east. Placing the lower half of a double plant (tall flowers, tall

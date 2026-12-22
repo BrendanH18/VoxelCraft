@@ -1062,6 +1062,12 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                         }
                     }
                     armor
+                } else if parts.len() == 5 && parts[4] != "captain" && entity::capture_look::is_look(kind, parts[4]) {
+                    // v1.14 Track 10: `kind,x,y,z,look[:look]`, a golem's
+                    // cracks, a witch drinking, a ravager's roar and the
+                    // like, or any mob from its `side` or `back`.
+                    args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
+                    None
                 } else if parts.len() == 5 && parts[4] == "captain" {
                     // R13b: a raid or patrol captain (`--spawn pillager,x,y,z,captain`).
                     args.spawn_captain.push(args.spawn.len());

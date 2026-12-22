@@ -137,3 +137,57 @@ fn texel(at: &At) -> Option<Rgba> {
 pub(super) fn paint(img: &mut Image) {
     paint_bones(img, FANG_BONES, texel);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{assert_model, assert_painted, assert_turn};
+    use super::*;
+    use crate::entity::model::skins::Face;
+
+    /// `EvokerFangsModel.createBodyLayer`; the jaws are open on one side.
+    #[test]
+    fn the_fangs_are_java_s_textured_model() {
+        let jaw = (ZERO, [4.0, 14.0, 8.0], [40, 0], 0.0, false);
+        assert_model(
+            FANG_BONES,
+            &[
+                (ROOT, [-5.0, 24.0, -5.0], ZERO, &[(ZERO, [10.0, 12.0, 10.0], [0, 0], 0.0, false)]),
+                (0, [6.5, 0.0, 1.0], [0.0, 0.0, 2.042_035], &[jaw]),
+                (0, [3.5, 0.0, 9.0], [0.0, PI, 4.241_150_4], &[jaw]),
+            ],
+        );
+        assert_painted(skins::EVOKER_FANGS, FANG_BONES, &[(UPPER, 0, Face::West), (LOWER, 0, Face::West)]);
+    }
+
+    /// `EvokerFangsModel.setupAnim`: the root rises out of the ground, the
+    /// jaws are shut by half way, and the last tenth shrinks it away.
+    #[test]
+    fn the_fangs_rise_bite_and_shrink() {
+        // Before the bite the root's top is 4 pixels under the ground.
+        let start = pose(0.0);
+        assert!((start[BASE].pivot.y + 4.0).abs() < 1e-4, "{}", start[BASE].pivot.y);
+        assert_turn(&start[UPPER], [0.0, 0.0, PI - 0.35 * PI]);
+        assert_turn(&start[LOWER], [0.0, PI, PI + 0.35 * PI]);
+        let shut = pose(0.5);
+        assert_turn(&shut[UPPER], [0.0, 0.0, PI]);
+        let up = (0.5 + (0.5f32 * 2.7).sin()) * 7.2 - 4.0;
+        assert!((shut[BASE].pivot.y - up).abs() < 1e-3, "{}", shut[BASE].pivot.y);
+        assert_eq!(shut[BASE].stretch, glam::Mat3::IDENTITY);
+        let half_gone = pose(0.95);
+        assert!((half_gone[BASE].stretch.x_axis.x - 0.5).abs() < 1e-3);
+        assert!(half_gone.iter().all(|p| p.skin == skins::Skin::one(skins::EVOKER_FANGS)));
+    }
+
+    /// A fang is a few of the textured boxes, and nothing before its own
+    /// bite starts.
+    #[test]
+    fn fangs_draw_as_textured_boxes() {
+        let mut fangs = [Fang::new(DVec3::new(2.0, 0.0, 0.0), 0.0, 5, 0), Fang::new(DVec3::ZERO, 0.0, 0, 0)];
+        let mut out = EntityMesh::default();
+        build(&fangs, DVec3::ZERO, &mut out);
+        assert!(out.skinned().is_empty(), "both still wait");
+        (fangs[0].warmup, fangs[0].life) = (-1, 12);
+        build(&fangs, DVec3::ZERO, &mut out);
+        assert_eq!((out.skinned().len(), out.boxes().len(), out.len()), (3, 0, 0));
+    }
+}

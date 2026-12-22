@@ -212,3 +212,122 @@ fn texel(charging: bool, at: &At) -> Option<Rgba> {
 pub(super) fn paint(t: Tex, img: &mut Image) {
     paint_bones(img, VEX_BONES, |at| texel(t == skins::VEX_CHARGING, at));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{assert_model, assert_painted, assert_turn, held_at, mesh, opaque};
+    use super::*;
+    use crate::entity::equipment::Slot;
+    use crate::entity::model::skins::Face;
+    use crate::inventory::Stack;
+    use crate::item::{Item, Tier, ToolKind};
+    use glam::DVec3;
+
+    fn vex(charging: bool) -> Mob {
+        let mut m = Mob::new(MobKind::Vex, DVec3::ZERO, 0.0);
+        m.equipment.set(Slot::MainHand, None);
+        m.illager.as_mut().unwrap().charging = charging;
+        m
+    }
+
+    /// `VexModel.createBodyLayer` under its root's 2.5-pixel rise.
+    #[test]
+    fn the_vex_is_java_s_textured_model() {
+        let wing = |mirror| (ZERO, [0.0, 5.0, 8.0], [16, 14], 0.0, mirror);
+        assert_model(
+            VEX_BONES,
+            &[
+                (
+                    ROOT,
+                    [0.0, 17.5, 0.0],
+                    ZERO,
+                    &[
+                        ([-1.5, 0.0, -1.0], [3.0, 4.0, 2.0], [0, 10], 0.0, false),
+                        ([-1.5, 1.0, -1.0], [3.0, 5.0, 2.0], [0, 16], -0.2, false),
+                    ],
+                ),
+                (ROOT, [0.0, 17.5, 0.0], ZERO, &[([-2.5, -5.0, -2.5], [5.0; 3], [0, 0], 0.0, false)]),
+                (0, [-1.75, 0.25, 0.0], ZERO, &[([-1.25, -0.5, -1.0], [2.0, 4.0, 2.0], [23, 0], -0.1, false)]),
+                (0, [1.75, 0.25, 0.0], ZERO, &[([-0.75, -0.5, -1.0], [2.0, 4.0, 2.0], [23, 6], -0.1, false)]),
+                (0, [0.5, 1.0, 1.0], ZERO, &[wing(true)]),
+                (0, [-0.5, 1.0, 1.0], ZERO, &[wing(false)]),
+            ],
+        );
+    }
+
+    /// Both textures are clear where Java's are: under the body, at the
+    /// tail's ends, and all but the 25 texels of a wing's one drawn side.
+    #[test]
+    fn vex_textures_are_clear_where_java_s_are() {
+        for t in [skins::VEX, skins::VEX_CHARGING] {
+            assert_painted(
+                t,
+                VEX_BONES,
+                &[
+                    (BODY, 0, Face::Up),
+                    (BODY, 1, Face::Down),
+                    (BODY, 1, Face::Up),
+                    (LEFT_WING, 0, Face::East),
+                    (RIGHT_WING, 0, Face::East),
+                ],
+            );
+            assert_eq!(opaque(t, &V_RIGHT_WING[0], Face::West), 25.0 / 40.0);
+            for face in [Face::Down, Face::Up, Face::West, Face::North, Face::East, Face::South] {
+                assert_eq!(opaque(t, &V_HEAD[0], face), 1.0);
+                assert_eq!(opaque(t, &V_RIGHT_ARM[0], face), 1.0);
+            }
+        }
+    }
+
+    /// `VexModel.setupAnim`: calm it leans forward with its arms out;
+    /// charging it straightens in its red skin, both hands forward, or the
+    /// sword arm thrown up and over. The wings never stop.
+    #[test]
+    fn a_vex_reddens_and_raises_its_arms_to_charge() {
+        let calm = pose(&vex(false), 0.0);
+        assert!(calm.iter().all(|p| p.skin == skins::Skin::one(skins::VEX)));
+        assert_turn(&calm[BODY], [PI / 20.0, 0.0, 0.0]);
+        let on_body = |p: &Parts, i: usize| Part { rot: p[BODY].rot.inverse() * p[i].rot, ..p[i] };
+        // `cos(0) * 0.1` of bob.
+        assert_turn(&on_body(&calm, RIGHT_ARM), [0.0, 0.0, PI / 5.0 + 0.1]);
+        assert_turn(&on_body(&calm, LEFT_ARM), [0.0, 0.0, -PI / 5.0 - 0.1]);
+        let beat = 1.099_557_4 + 16.2f32.to_radians();
+        assert_turn(&on_body(&calm, LEFT_WING), [0.471_238_88, beat, -0.471_238_88]);
+        assert_turn(&on_body(&calm, RIGHT_WING), [0.471_238_88, -beat, 0.471_238_88]);
+        assert_ne!(pose(&vex(false), 0.1)[LEFT_WING].rot, calm[LEFT_WING].rot);
+        let mut m = vex(true);
+        let bare = pose(&m, 0.0);
+        assert!(bare.iter().all(|p| p.skin == skins::Skin::one(skins::VEX_CHARGING)));
+        assert_turn(&bare[BODY], ZERO);
+        assert_turn(&bare[RIGHT_ARM], [-1.221_730_5, PI / 12.0, -0.471_238_88 - 0.1]);
+        assert_turn(&bare[LEFT_ARM], [-1.221_730_5, -PI / 12.0, 0.471_238_88 + 0.1]);
+        m.equipment.set(Slot::MainHand, Some(Stack::new(Item::tool(ToolKind::Sword, Tier::Iron), 1)));
+        let armed = pose(&m, 0.0);
+        assert_turn(&armed[RIGHT_ARM], [PI * 7.0 / 6.0, PI / 12.0, -0.471_238_88 - 0.1]);
+        assert_turn(&armed[LEFT_ARM], [0.0, 0.0, -PI / 5.0 - 0.1]);
+    }
+
+    /// `VexRenderer.getBlockLightLevel` is 15, `VexModel.translateToHand`
+    /// holds the sword at 0.55.
+    #[test]
+    fn a_vex_is_lit_from_within_and_holds_a_small_sword() {
+        let mut m = vex(false);
+        (m.sky_light, m.block_light) = (0.0, 0.0);
+        let out = mesh(&m);
+        assert!(out.held_items().is_empty());
+        assert!(out.skinned().iter().all(|b| b.light[1] == 255 && b.light[3] == 0));
+        let sword = Stack::new(Item::tool(ToolKind::Sword, Tier::Iron), 1);
+        m.equipment.set(Slot::MainHand, Some(sword));
+        let out = mesh(&m);
+        let [held] = out.held_items() else { panic!("one sword") };
+        assert_eq!(held.block_light, 1.0);
+        // A pillager's hand holds the same sword at the illagers' 0.9375.
+        let mut p = Mob::new(MobKind::Pillager, DVec3::ZERO, 0.0);
+        p.equipment.set(Slot::MainHand, Some(sword));
+        let full = mesh(&p);
+        let size = |i: &HeldItemModel| i.transform.x_axis.truncate().length();
+        assert!((size(held) / size(&full.held_items()[0]) - 0.55 / 0.9375).abs() < 1e-3);
+        let mid = held_at(held, Vec3::splat(0.5));
+        assert!(mid.z < 0.0 && mid.length() < 16.0, "in the right hand: {mid}");
+    }
+}

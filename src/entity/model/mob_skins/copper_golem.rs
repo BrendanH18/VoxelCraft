@@ -345,3 +345,165 @@ pub(super) fn paint(t: Tex, img: &mut Image) {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{assert_model, assert_painted, assert_turn, held_at, mesh, opaque};
+    use super::*;
+    use crate::entity::model::skins::Face;
+    use crate::inventory::Stack;
+    use crate::item::Item;
+    use crate::simulation::effects::Effect;
+    use crate::world::block::Block;
+    use crate::world::copper::Stage;
+    use glam::DVec3;
+
+    const STAGES: [Stage; 4] = [Stage::Unaffected, Stage::Exposed, Stage::Weathered, Stage::Oxidized];
+
+    fn golem(change: impl FnOnce(&mut crate::entity::copper_golem::State)) -> Mob {
+        let mut m = Mob::new(MobKind::CopperGolem, DVec3::ZERO, 0.0);
+        change(m.copper_golem.as_mut().unwrap());
+        m
+    }
+
+    /// `CopperGolemModel.createBodyLayer` (the mesh moved 24 down), and
+    /// the head once more for the eyes.
+    #[test]
+    fn the_copper_golem_is_java_s_textured_model() {
+        let limb = |x, y, size, uv| ([x, y, -2.0], size, uv, 0.0, false);
+        assert_model(
+            BONES,
+            &[
+                (ROOT, [0.0, 19.0, 0.0], ZERO, &[([-4.0, -6.0, -3.0], [8.0, 6.0, 6.0], [0, 15], 0.0, false)]),
+                (
+                    0,
+                    [0.0, -6.0, 0.0],
+                    ZERO,
+                    &[
+                        ([-4.0, -5.0, -5.0], [8.0, 5.0, 10.0], [0, 0], 0.015, false),
+                        ([-1.0, -2.0, -6.0], [2.0, 3.0, 2.0], [56, 0], 0.0, false),
+                        ([-1.0, -9.0, -1.0], [2.0, 4.0, 2.0], [37, 8], -0.015, false),
+                        ([-2.0, -13.0, -2.0], [4.0; 3], [37, 0], -0.015, false),
+                    ],
+                ),
+                (ROOT, [0.0, 19.0, 0.0], ZERO, &[limb(-4.0, 0.0, [4.0, 5.0, 4.0], [0, 27])]),
+                (ROOT, [0.0, 19.0, 0.0], ZERO, &[limb(0.0, 0.0, [4.0, 5.0, 4.0], [16, 27])]),
+                (0, [-4.0, -6.0, 0.0], ZERO, &[limb(-3.0, -1.0, [3.0, 10.0, 4.0], [36, 16])]),
+                (0, [4.0, -6.0, 0.0], ZERO, &[limb(0.0, -1.0, [3.0, 10.0, 4.0], [50, 16])]),
+                (1, ZERO, ZERO, &[([-4.0, -5.0, -5.0], [8.0, 5.0, 10.0], [0, 0], 0.03, false)]),
+            ],
+        );
+    }
+
+    /// Every face is covered at every stage, and the eyes layers have only
+    /// their eight texels on the front of the head, as Java's do.
+    #[test]
+    fn copper_golem_textures_cover_it_and_the_eyes_are_eight_texels() {
+        for stage in 0..4 {
+            assert_painted(skins::COPPER_GOLEM + stage, BONES, &[]);
+            for face in [Face::Down, Face::Up, Face::West, Face::North, Face::East, Face::South] {
+                for c in BONES.iter().flat_map(|b| b.boxes) {
+                    assert_eq!(opaque(skins::COPPER_GOLEM + stage, c, face), 1.0, "stage {stage} {face:?}");
+                }
+                let eyes = opaque(skins::COPPER_GOLEM_EYES + stage, &EYE_BOXES[0], face);
+                assert_eq!(eyes, if face == Face::North { 8.0 / 40.0 } else { 0.0 }, "stage {stage} {face:?}");
+            }
+        }
+    }
+
+    /// Each weathering stage wears its own texture and eyes. The eyes are
+    /// at full brightness however dark it is, and vanish with an invisible
+    /// golem.
+    #[test]
+    fn each_stage_has_its_own_skin_and_bright_eyes() {
+        for (i, stage) in STAGES.into_iter().enumerate() {
+            let mut m = golem(|s| s.stage = stage);
+            (m.sky_light, m.block_light) = (0.0, 0.0);
+            let p = pose(&m, 1.0);
+            assert_eq!(p.len(), BONES.len());
+            assert_eq!(p[EYES].skin, skins::Skin::one(skins::COPPER_GOLEM_EYES + i as Tex));
+            assert!(p.iter().take(EYES).all(|p| p.skin == skins::Skin::one(skins::COPPER_GOLEM + i as Tex)));
+            assert_eq!((p[EYES].pivot, p[EYES].rot), (p[HEAD].pivot, p[HEAD].rot));
+            let out = mesh(&m);
+            let (body, eyes) = out.skinned().split_at(out.skinned().len() - 1);
+            assert_eq!(eyes[0].light[3], 255);
+            assert!(body.iter().all(|b| b.light[3] == 0));
+            // Surface Detail's highlight dulls with the metal.
+            let sheen = if i < 2 { SHEEN_COPPER } else { SHEEN_POLISH };
+            assert!(out.skinned().iter().all(|b| b.shade[7] == sheen));
+            m.effects.add(Effect::Invisibility, 0, 100);
+            assert!(mesh(&m).skinned().is_empty());
+        }
+    }
+
+    /// `CopperGolemAnimation`'s walks: full strength at 0.4 of a walk,
+    /// opposite arms and legs; carrying, both arms are held out before it
+    /// even at a standstill.
+    #[test]
+    fn a_copper_golem_waddles_and_carries_with_both_arms() {
+        let mut m = golem(|_| {});
+        (m.limb_phase, m.limb_amp) = (0.0, 0.4);
+        let r = |d: [f32; 3]| d.map(f32::to_radians);
+        let p = pose(&m, 1.0);
+        assert_turn(&p[BODY], r([10.0, 15.0, 0.0]));
+        assert_turn(&p[RIGHT_LEG], r([-60.0, 0.0, 0.0]));
+        assert_turn(&p[LEFT_LEG], r([60.0, 0.0, 0.0]));
+        let on_body = |i: usize| Part { rot: p[BODY].rot.inverse() * p[i].rot, ..p[i] };
+        assert_turn(&on_body(HEAD), r([-10.0, 0.0, 0.0]));
+        assert_turn(&on_body(RIGHT_ARM), r([70.0, 0.0, 0.0]));
+        assert_turn(&on_body(LEFT_ARM), r([-80.0, 0.0, 0.0]));
+        let mut m = golem(|s| s.cargo = Some(Stack::new(Item::DIAMOND, 1)));
+        let p = pose(&m, 1.0);
+        assert_turn(&p[RIGHT_ARM], [-0.872_664_63, -0.113_446_4, -0.064_577_185]);
+        assert_turn(&p[LEFT_ARM], [-0.872_664_63, 0.113_446_4, 0.064_577_185]);
+        (m.limb_phase, m.limb_amp) = (0.0, 0.4);
+        assert_turn(&pose(&m, 1.0)[RIGHT_LEG], r([-30.0, 0.0, 0.0]));
+    }
+
+    /// The idle spin (3.5 s): the body rocks to one side then the other,
+    /// and the head goes right round; then the four reaches into a chest,
+    /// each its own.
+    #[test]
+    fn a_copper_golem_spins_its_head_and_reaches_four_ways() {
+        let r = |y: f32| [0.0, y.to_radians(), 0.0];
+        // Ten ticks in (`spin_ticks` is 1 on the first), then thirty.
+        for (ticks, body, head) in [(1, 0.0, 0.0), (11, -35.0, -35.0), (31, 35.0, 335.0), (61, 0.0, 360.0)] {
+            let p = pose(&golem(|s| s.spin_ticks = ticks), 0.0);
+            assert_turn(&p[BODY], r(body));
+            assert_turn(&p[HEAD], r(head));
+        }
+        let reach = |n, ticks| pose(&golem(|s| (s.pose, s.interaction_ticks) = (n, ticks)), 0.0);
+        let arms = |n| [10, 20, 30, 40, 50].map(|t| (reach(n, t)[RIGHT_ARM].rot, reach(n, t)[LEFT_ARM].rot));
+        for a in 0..5 {
+            for b in 0..a {
+                assert_ne!(arms(a), arms(b), "poses {a} and {b}");
+            }
+        }
+        // `GETTING_ITEM` outranks a spin.
+        let both = pose(&golem(|s| (s.pose, s.interaction_ticks, s.spin_ticks) = (1, 30, 11)), 0.0);
+        assert_eq!(both[HEAD].rot, reach(1, 30)[HEAD].rot);
+    }
+
+    /// `translateToHand`: the cargo is out before it, at just over half size while it reaches; `BlockDecorationLayer` stands a
+    /// poppy on the bulb of the rod.
+    #[test]
+    fn a_copper_golem_shows_its_cargo_and_its_rod_s_block() {
+        assert!(mesh(&golem(|_| {})).held_items().is_empty());
+        let cargo = Some(Stack::new(Item::DIAMOND, 1));
+        let out = mesh(&golem(|s| s.cargo = cargo));
+        let [item] = out.held_items() else { panic!("one item") };
+        assert_eq!(item.stack.item, Item::DIAMOND);
+        let mid = held_at(item, Vec3::splat(0.5));
+        assert!(mid.x > 5.0 && mid.z.abs() < 2.0 && (2.0..12.0).contains(&mid.y), "between its hands: {mid}");
+        let reaching = mesh(&golem(|s| (s.cargo, s.pose, s.interaction_ticks) = (cargo, 1, 25)));
+        let size = |i: &HeldItemModel| i.transform.x_axis.truncate().length();
+        assert!((size(&reaching.held_items()[0]) / size(item) - 0.55).abs() < 1e-3);
+        let out = mesh(&golem(|s| s.antenna = Some(Stack::new(Block::POPPY, 1))));
+        let [poppy] = out.held_items() else { panic!("one poppy") };
+        assert_eq!(poppy.block, Some(Block::POPPY));
+        let (foot, top) = (held_at(poppy, Vec3::new(0.5, 0.0, 0.5)), held_at(poppy, Vec3::new(0.5, 1.0, 0.5)));
+        // The bulb's top is 24 pixels up.
+        assert!(foot.distance(Vec3::new(0.0, 23.0, 0.0)) < 1e-3, "{foot}");
+        assert!(top.distance(Vec3::new(0.0, 39.0, 0.0)) < 1e-3, "{top}");
+    }
+}

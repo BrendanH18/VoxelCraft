@@ -24,6 +24,7 @@ mod bell;
 mod bobber;
 pub mod breeze;
 mod bubble_splash;
+pub mod capture_look;
 pub(crate) mod cat_spawner;
 pub mod category;
 mod chunk_storage;
@@ -2014,6 +2015,8 @@ pub struct Entities {
     pub still: Option<DVec3>,
     /// v1.0 gap Track 8d: `--burning`: still mobs hold still on fire.
     pub still_burning: bool,
+    /// v1.14 Track 10: the looks still mobs (by uid) keep (`capture_look`).
+    still_looks: Vec<(u32, String)>,
     /// Updates since `still` was set, after which fliers hold still too.
     still_ticks: u32,
     /// v0.18 Track 6: this frame's shadow casters, kept to reuse the allocation.
@@ -2219,6 +2222,7 @@ impl Entities {
             mesh: model::EntityMesh::default(),
             still: None,
             still_burning: false,
+            still_looks: Vec::new(),
             still_ticks: 0,
             casters: Vec::new(),
             poses: Vec::new(),

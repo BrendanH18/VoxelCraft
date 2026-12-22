@@ -357,22 +357,29 @@ fn face(c: Rgb, row: i32, col: i32) -> Rgb {
 }
 
 /// Draws a crack layer: lines wandering in from the edges of every face
-/// but the nose's. A deeper level keeps the lines of the ones before it,
-/// longer, and adds its own.
+/// but the nose's, and never over the eyes. A deeper level keeps the lines
+/// of the ones before it, longer, and adds its own, as long as enough of
+/// the face stays whole.
 fn paint_cracks(level: i32, img: &mut Image) {
-    const CORE: Rgb = [58, 42, 32];
+    const CORE: Rgb = [66, 50, 40];
     const CHIP: Rgb = [128, 92, 62];
     const BRIGHT: Rgb = [186, 178, 164];
     for (bone, b) in IRON_GOLEM_BONES.iter().enumerate() {
         for (cube, c) in b.boxes.iter().enumerate().filter(|&(cube, _)| (bone, cube) != (HEAD, 1)) {
             let tex = c.tex.expect("textured");
             for face in 0..6 {
-                let [x0, y0, w, h] = skins::rect(skins::face_at(face, tex.mirror), &tex).map(|v| v as i32);
+                let side = skins::face_at(face, tex.mirror);
+                let [x0, y0, w, h] = skins::rect(side, &tex).map(|v| v as i32);
+                let eyes = |x: i32, y: i32| {
+                    bone == HEAD && side == skins::Face::North && (4..=6).contains(&y) && (1..=6).contains(&x)
+                };
                 let roll = |line: i32, i: i32| hash(line * 37 + i, (bone * 16 + cube * 8 + face) as i32, 0xC4AC);
-                let lines = (w * h / 45).clamp(1, 5) + level * (w * h / 40).clamp(1, 5);
+                let lines = (w * h / 80).clamp(1, 3) + level * (w * h / 60).clamp(1, 3);
+                let mut room = w * h * [12, 18, 25][level as usize] / 100;
                 for line in 0..lines {
-                    // From the top or the foot of the face, or a side.
-                    let along = roll(line, 0);
+                    // From the top or the foot of the face, or a side, and
+                    // away from its corners.
+                    let along = 0.15 + 0.7 * roll(line, 0);
                     let (mut x, mut y, dx, dy): (i32, i32, i32, i32) = match (roll(line, 1) * 4.0) as i32 {
                         0 => ((along * w as f32) as i32, 0, 0, 1),
                         1 => ((along * w as f32) as i32, h - 1, 0, -1),
@@ -381,15 +388,17 @@ fn paint_cracks(level: i32, img: &mut Image) {
                     };
                     let long = 2 + ((0.25 + 0.35 * roll(line, 2)) * w.max(h).min(14) as f32) as i32 + level;
                     for step in 0..long {
-                        if !(0..w).contains(&x) || !(0..h).contains(&y) {
+                        if room == 0 || !(0..w).contains(&x) || !(0..h).contains(&y) || eyes(x, y) {
                             break;
                         }
+                        room -= i32::from(img.get(x0 + x, y0 + y)[3] == 0);
                         let end = step + 2 >= long;
                         img.set(x0 + x, y0 + y, shade(if end { CHIP } else { CORE }, 1.0));
                         // A bright chipped lip beside the wider part.
                         let (lx, ly) = (x + dy.abs(), y + dx.abs());
                         if !end
-                            && roll(line, 40 + step) > 0.55
+                            && roll(line, 40 + step) > 0.72
+                            && !eyes(lx, ly)
                             && (0..w).contains(&lx)
                             && (0..h).contains(&ly)
                             && img.get(x0 + lx, y0 + ly)[3] == 0
@@ -402,7 +411,7 @@ fn paint_cracks(level: i32, img: &mut Image) {
                         }
                         let turn = roll(line, 10 + step);
                         let aside = if turn < 0.3 { -1 } else { i32::from(turn > 0.7) };
-                        if aside == 0 || roll(line, 25 + step) > 0.5 {
+                        if aside == 0 || roll(line, 25 + step) > 0.25 {
                             (x, y) = (x + dx, y + dy);
                         }
                         (x, y) = (x + aside * dy.abs(), y + aside * dx.abs());
@@ -457,5 +466,227 @@ pub(super) fn paint(t: Tex, img: &mut Image) {
         skins::IRON_GOLEM => paint_bones(img, IRON_GOLEM_BONES, |at| Some(iron_texel(at))),
         skins::SNOW_GOLEM => paint_bones(img, SNOW_GOLEM_BONES, |at| Some(snow_texel(at))),
         _ => paint_cracks(i32::from(t - skins::IRON_GOLEM_CRACKS), img),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{assert_model, assert_painted, assert_turn, held_at, mesh, opaque};
+    use super::*;
+    use crate::entity::model::skins::Face;
+    use crate::simulation::effects::Effect;
+    use glam::DVec3;
+
+    fn mob(kind: MobKind) -> Mob {
+        Mob::new(kind, DVec3::ZERO, 0.0)
+    }
+
+    /// `IronGolemModel.createBodyLayer` and `SnowGolemModel.
+    /// createBodyLayer`, number for number.
+    #[test]
+    fn golems_are_java_s_textured_models() {
+        let arm = |x, uv| ([x, -2.5, -3.0], [4.0, 30.0, 6.0], uv, 0.0, false);
+        let leg = |uv, mirror| ([-3.5, -3.0, -3.0], [6.0, 16.0, 5.0], uv, 0.0, mirror);
+        assert_model(
+            IRON_GOLEM_BONES,
+            &[
+                (
+                    ROOT,
+                    [0.0, -7.0, 0.0],
+                    ZERO,
+                    &[
+                        ([-9.0, -2.0, -6.0], [18.0, 12.0, 11.0], [0, 40], 0.0, false),
+                        ([-4.5, 10.0, -3.0], [9.0, 5.0, 6.0], [0, 70], 0.5, false),
+                    ],
+                ),
+                (ROOT, [5.0, 11.0, 0.0], ZERO, &[leg([60, 0], true)]),
+                (ROOT, [-4.0, 11.0, 0.0], ZERO, &[leg([37, 0], false)]),
+                (ROOT, [0.0, -7.0, 0.0], ZERO, &[arm(9.0, [60, 58])]),
+                (ROOT, [0.0, -7.0, 0.0], ZERO, &[arm(-13.0, [60, 21])]),
+                (
+                    ROOT,
+                    [0.0, -7.0, -2.0],
+                    ZERO,
+                    &[
+                        ([-4.0, -12.0, -5.5], [8.0, 10.0, 8.0], [0, 0], 0.0, false),
+                        ([-1.0, -5.0, -7.5], [2.0, 4.0, 2.0], [24, 0], 0.0, false),
+                    ],
+                ),
+            ],
+        );
+        let stick = ([-1.0, 0.0, -1.0], [12.0, 2.0, 2.0], [32, 0], -0.5, false);
+        assert_model(
+            SNOW_GOLEM_BONES,
+            &[
+                (ROOT, [0.0, 4.0, 0.0], ZERO, &[([-4.0, -8.0, -4.0], [8.0; 3], [0, 0], -0.5, false)]),
+                (ROOT, [5.0, 6.0, 1.0], [0.0, 0.0, 1.0], &[stick]),
+                (ROOT, [-5.0, 6.0, -1.0], [0.0, PI, -1.0], &[stick]),
+                (ROOT, [0.0, 13.0, 0.0], ZERO, &[([-5.0, -10.0, -5.0], [10.0; 3], [0, 16], -0.5, false)]),
+                (ROOT, [0.0, 24.0, 0.0], ZERO, &[([-6.0, -12.0, -6.0], [12.0; 3], [0, 36], -0.5, false)]),
+            ],
+        );
+    }
+
+    /// The golems' own textures cover every face; the crack layers only
+    /// break them, more as the golem weakens, and leave the nose whole as
+    /// Java's do.
+    #[test]
+    fn golem_textures_cover_the_body_and_cracks_grow() {
+        const ALL: [Face; 6] = [Face::Down, Face::Up, Face::West, Face::North, Face::East, Face::South];
+        for (t, bones) in [(skins::IRON_GOLEM, IRON_GOLEM_BONES), (skins::SNOW_GOLEM, SNOW_GOLEM_BONES)] {
+            assert_painted(t, bones, &[]);
+            for c in bones.iter().flat_map(|b| b.boxes) {
+                assert!(ALL.iter().all(|&f| opaque(t, c, f) == 1.0), "{}", skins::java_path(t));
+            }
+        }
+        let mut last = 0.0;
+        for t in skins::IRON_GOLEM_CRACKS..skins::IRON_GOLEM_CRACKS + 3 {
+            let mut total = 0.0;
+            for (i, b) in IRON_GOLEM_BONES.iter().enumerate() {
+                for (j, c) in b.boxes.iter().enumerate() {
+                    for face in ALL {
+                        let part = opaque(t, c, face);
+                        assert!(part <= 0.4, "{} hides part {i} {face:?}: {part}", skins::java_path(t));
+                        assert!((i, j) != (HEAD, 1) || part == 0.0, "the nose is whole");
+                        total += part;
+                    }
+                }
+            }
+            assert!(total > last, "{} breaks it further", skins::java_path(t));
+            last = total;
+        }
+    }
+
+    /// `Crackiness.GOLEM.byFraction`: a layer below three quarters, half
+    /// and a quarter of its health, none at the threshold itself.
+    #[test]
+    fn an_iron_golem_cracks_as_it_weakens() {
+        let mut m = mob(MobKind::IronGolem);
+        assert_eq!(m.max_health(), 100.0);
+        for (health, level) in [
+            (100.0, None),
+            (75.0, None),
+            (74.9, Some(0)),
+            (50.0, Some(0)),
+            (49.9, Some(1)),
+            (25.0, Some(1)),
+            (24.9, Some(2)),
+            (0.0, Some(2)),
+        ] {
+            m.health = health;
+            let want =
+                skins::Skin::layers(&[Some(skins::IRON_GOLEM), level.map(|l: Tex| skins::IRON_GOLEM_CRACKS + l)]);
+            assert!(iron_golem(&m).iter().all(|p| p.skin == want), "at {health}");
+        }
+    }
+
+    /// `IronGolemModel.setupAnim`: both arms swing from overhead when it
+    /// hits, one is held out with the poppy, and otherwise they swing with
+    /// the walk, the whole golem rolling 6.5 degrees each way.
+    #[test]
+    fn an_iron_golem_hits_offers_a_poppy_and_rolls_as_it_walks() {
+        let mut m = mob(MobKind::IronGolem);
+        for (ticks, x) in [(10.0, -0.5), (7.5, -2.0), (5.0, -3.5)] {
+            m.attack_anim = ticks * motion::TICK;
+            let p = iron_golem(&m);
+            assert_turn(&p[RIGHT_ARM], [x, 0.0, 0.0]);
+            assert_turn(&p[LEFT_ARM], [x, 0.0, 0.0]);
+        }
+        m.attack_anim = 0.0;
+        m.set_offer_flower_tick(300);
+        let p = iron_golem(&m);
+        assert_turn(&p[RIGHT_ARM], [-0.8 - 0.025 / 7.0, 0.0, 0.0]);
+        assert_turn(&p[LEFT_ARM], ZERO);
+        m.set_offer_flower_tick(0);
+        // At the start of a stride the wave is 1.
+        (m.limb_phase, m.limb_amp) = (0.0, 1.0);
+        let lean = |p: &Parts| (p[BODY].rot * Vec3::Y).x;
+        let p = iron_golem(&m);
+        let upright = p[BODY].rot.inverse();
+        for (i, x) in [(RIGHT_ARM, 1.3), (LEFT_ARM, -1.7), (RIGHT_LEG, -1.5), (LEFT_LEG, 1.5)] {
+            let unrolled = Part { rot: upright * p[i].rot, ..p[i] };
+            assert_turn(&unrolled, [x, 0.0, 0.0]);
+        }
+        let first = lean(&p);
+        assert!((first.abs() - (6.5 * 2.75f32 / 3.25).to_radians().sin()).abs() < 1e-4, "{first}");
+        m.limb_phase = 6.5;
+        assert!((lean(&iron_golem(&m)) + first).abs() < 1e-4, "and back to the other side");
+        m.limb_amp = 0.0;
+        assert_eq!(lean(&iron_golem(&m)), 0.0, "standing still it is upright");
+    }
+
+    /// `IronGolemFlowerLayer`: the poppy, half a block across, stands in
+    /// front of the golem beyond the fist of its raised right arm.
+    #[test]
+    fn an_iron_golem_holds_its_poppy_out() {
+        let mut m = mob(MobKind::IronGolem);
+        assert!(mesh(&m).held_items().is_empty());
+        m.set_offer_flower_tick(300);
+        let out = mesh(&m);
+        let [poppy] = out.held_items() else { panic!("one poppy") };
+        assert_eq!(poppy.block, Some(Block::POPPY));
+        let (foot, top) = (held_at(poppy, Vec3::new(0.5, 0.0, 0.5)), held_at(poppy, Vec3::new(0.5, 1.0, 0.5)));
+        assert!((foot.distance(top) - 8.0).abs() < 1e-3);
+        // The fist is 27.5 pixels down the arm, 11 to the golem's right.
+        let p = iron_golem(&m);
+        let fist = p[RIGHT_ARM].pivot + p[RIGHT_ARM].rot * Vec3::new(-11.0, -27.5, 0.0);
+        let fist = Vec3::new(fist.z, fist.y, fist.x);
+        assert!((foot.z - -11.0).abs() < 1.0 && foot.distance(fist) < 14.0, "{foot} by the fist {fist}");
+        assert!(top.y > foot.y + 4.0, "it stands up: {foot} to {top}");
+    }
+
+    /// `SnowGolemModel.setupAnim`: the upper snowball turns a quarter as
+    /// far as the head, and the sticks ride round with it, drooping.
+    #[test]
+    fn a_snow_golem_s_arms_go_round_with_its_middle() {
+        let mut m = mob(MobKind::SnowGolem);
+        let p = snow_golem(&m);
+        assert!(p.iter().all(|p| p.skin == skins::Skin::one(skins::SNOW_GOLEM)));
+        for (i, side) in [(SNOW_LEFT_ARM, 1.0), (SNOW_RIGHT_ARM, -1.0)] {
+            assert!(p[i].pivot.distance(Vec3::new(side * 5.0, 18.0, 0.0)) < 1e-4);
+            let along = p[i].rot * Vec3::X;
+            assert!(along.distance(Vec3::new(side * 1f32.cos(), -1f32.sin(), 0.0)) < 1e-4, "{along}");
+        }
+        m.head_yaw = 0.8;
+        let p = snow_golem(&m);
+        assert_turn(&p[SNOW_HEAD], [0.0, 0.8, 0.0]);
+        assert_turn(&p[SNOW_UPPER], [0.0, 0.2, 0.0]);
+        assert_turn(&p[SNOW_LOWER], ZERO);
+        let (sin, cos) = 0.2f32.sin_cos();
+        assert!(p[SNOW_LEFT_ARM].pivot.distance(Vec3::new(5.0 * cos, 18.0, 5.0 * sin)) < 1e-4);
+        assert!(p[SNOW_RIGHT_ARM].pivot.distance(Vec3::new(-5.0 * cos, 18.0, -5.0 * sin)) < 1e-4);
+    }
+
+    /// `SnowGolemHeadLayer`: a carved pumpkin ten pixels across over the
+    /// head with its face forward, until shears take it; an invisible
+    /// golem's shows only as an outline, and only when it glows.
+    #[test]
+    fn a_snow_golem_wears_its_pumpkin_until_sheared() {
+        let mut m = mob(MobKind::SnowGolem);
+        let out = mesh(&m);
+        let [pumpkin] = out.held_items() else { panic!("one pumpkin") };
+        assert_eq!(pumpkin.block, Some(Block::CARVED_PUMPKIN.with_facing(Facing::North)));
+        let mid = held_at(pumpkin, Vec3::splat(0.5));
+        assert!(mid.distance(Vec3::new(0.0, 25.5, 0.0)) < 1e-3, "{mid}");
+        // The face of a pumpkin looking north is its z = 0 side.
+        let face = held_at(pumpkin, Vec3::new(0.5, 0.5, 0.0));
+        assert!(face.distance(Vec3::new(5.0, 25.5, 0.0)) < 1e-3, "{face}");
+        let top = held_at(pumpkin, Vec3::new(0.5, 1.0, 0.5));
+        assert!(top.distance(Vec3::new(0.0, 30.5, 0.0)) < 1e-3, "{top}");
+        assert!(out.glow_boxes().is_empty());
+        m.effects.add(Effect::Glowing, 0, 100);
+        let out = mesh(&m);
+        assert_eq!((out.held_items().len(), out.glow_boxes().len()), (1, 1));
+        assert_eq!(out.glow_skinned().len(), out.skinned().len());
+        m.effects.add(Effect::Invisibility, 0, 100);
+        let out = mesh(&m);
+        assert_eq!((out.held_items().len(), out.glow_boxes().len()), (0, 1));
+        m.sheared = true;
+        let out = mesh(&m);
+        assert_eq!((out.held_items().len(), out.glow_boxes().len()), (0, 0));
+        assert!(out.skinned().is_empty() && !out.glow_skinned().is_empty());
+        let mut hidden = mob(MobKind::SnowGolem);
+        hidden.effects.add(Effect::Invisibility, 0, 100);
+        assert!(mesh(&hidden).held_items().is_empty());
     }
 }

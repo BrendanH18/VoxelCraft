@@ -847,7 +847,8 @@ impl State {
             self.attack_tick,
             self.stun_tick,
             self.roar_tick,
-            self.spell_ticks
+            self.spell_ticks,
+            self.use_ticks
         ])
     }
 
@@ -862,6 +863,7 @@ impl State {
         self.stun_tick = int(6);
         self.roar_tick = int(7);
         self.spell_ticks = int(8);
+        self.use_ticks = int(9) as u32;
     }
 }
 

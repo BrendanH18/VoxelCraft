@@ -347,3 +347,117 @@ fn texel(at: &At) -> Option<Rgba> {
 pub(super) fn paint(img: &mut Image) {
     paint_bones(img, RAVAGER_BONES, texel);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{assert_model, assert_painted, assert_turn, opaque};
+    use super::*;
+    use crate::entity::model::skins::Face;
+    use glam::DVec3;
+
+    fn ravager(change: impl FnOnce(&mut crate::entity::illager::State)) -> Mob {
+        let mut m = Mob::new(MobKind::Ravager, DVec3::ZERO, 0.0);
+        change(m.illager.as_mut().unwrap());
+        m
+    }
+
+    /// `RavagerModel.createBodyLayer`.
+    #[test]
+    fn the_ravager_is_java_s_textured_model() {
+        let horn = |mirror| ([0.0, -14.0, -2.0], [2.0, 14.0, 4.0], [74, 55], 0.0, mirror);
+        let leg = |uv, mirror| ([-4.0, 0.0, -4.0], [8.0, 37.0, 8.0], uv, 0.0, mirror);
+        assert_model(
+            RAVAGER_BONES,
+            &[
+                (ROOT, [0.0, -7.0, 5.5], ZERO, &[([-5.0, -1.0, -18.0], [10.0, 10.0, 18.0], [68, 73], 0.0, false)]),
+                (
+                    0,
+                    [0.0, 16.0, -17.0],
+                    ZERO,
+                    &[
+                        ([-8.0, -20.0, -14.0], [16.0, 20.0, 16.0], [0, 0], 0.0, false),
+                        ([-2.0, -6.0, -18.0], [4.0, 8.0, 4.0], [0, 0], 0.0, false),
+                    ],
+                ),
+                (1, [-10.0, -14.0, -8.0], [1.099_557_4, 0.0, 0.0], &[horn(false)]),
+                (1, [8.0, -14.0, -8.0], [1.099_557_4, 0.0, 0.0], &[horn(true)]),
+                (1, [0.0, -2.0, 2.0], ZERO, &[([-8.0, 0.0, -16.0], [16.0, 3.0, 16.0], [0, 36], 0.0, false)]),
+                (
+                    ROOT,
+                    [0.0, 1.0, 2.0],
+                    [FRAC_PI_2, 0.0, 0.0],
+                    &[
+                        ([-7.0, -10.0, -7.0], [14.0, 16.0, 20.0], [0, 55], 0.0, false),
+                        ([-6.0, 6.0, -7.0], [12.0, 13.0, 18.0], [0, 91], 0.0, false),
+                    ],
+                ),
+                (ROOT, [-8.0, -13.0, 18.0], ZERO, &[leg([96, 0], false)]),
+                (ROOT, [8.0, -13.0, 18.0], ZERO, &[leg([96, 0], true)]),
+                (ROOT, [-8.0, -13.0, -5.0], ZERO, &[leg([64, 0], false)]),
+                (ROOT, [8.0, -13.0, -5.0], ZERO, &[leg([64, 0], true)]),
+            ],
+        );
+    }
+
+    /// The texture is whole but for the mouth: the head is open below and
+    /// between its teeth, the jaw above and between its own (this game's
+    /// has more teeth in front than Java's).
+    #[test]
+    fn the_ravager_s_mouth_is_open_where_java_s_is() {
+        assert_painted(skins::RAVAGER, RAVAGER_BONES, &[(HEAD, 0, Face::Up), (MOUTH, 0, Face::Down)]);
+        for (c, face, want) in [
+            (&R_HEAD[0], Face::West, 0.96),
+            (&R_HEAD[0], Face::North, 0.95),
+            (&R_HEAD[0], Face::Down, 1.0),
+            (&R_HEAD[0], Face::South, 1.0),
+            (&R_MOUTH[0], Face::Up, 1.0),
+            (&R_MOUTH[0], Face::West, 0.77),
+            (&R_MOUTH[0], Face::South, 1.0),
+        ] {
+            let got = opaque(skins::RAVAGER, c, face);
+            assert!((got - want).abs() < 0.1, "{face:?}: {got}, Java {want}");
+        }
+        for (i, b) in RAVAGER_BONES.iter().enumerate().filter(|(i, _)| ![HEAD, MOUTH].contains(i)) {
+            for face in [Face::Down, Face::Up, Face::West, Face::North, Face::East, Face::South] {
+                assert!(b.boxes.iter().all(|c| opaque(skins::RAVAGER, c, face) == 1.0), "part {i} {face:?}");
+            }
+        }
+    }
+
+    /// `RavagerModel.setupAnim`: the bite's lunge and snap, the stunned
+    /// droop and sway, the roar's dropped jaw, and the short stride.
+    #[test]
+    fn a_ravager_bites_reels_roars_and_walks() {
+        let rest = pose(&ravager(|_| {}), 0.0);
+        assert_eq!(rest.len(), RAVAGER_BONES.len());
+        assert!(rest.iter().all(|p| p.skin == skins::Skin::one(skins::RAVAGER)));
+        let jaw = |p: &Parts| Part { rot: p[HEAD].rot.inverse() * p[MOUTH].rot, ..p[MOUTH] };
+        assert_turn(&jaw(&rest), [PI * 0.01, 0.0, 0.0]);
+        assert!(rest[NECK].pivot.distance(Vec3::new(0.0, 31.0, -5.5)) < 1e-4);
+        // Ten ticks left: the neck 12 pixels back from the lunge's reach.
+        for (left, z, open) in [
+            (10, 5.5, 1.5f32.sin() * PI * 0.4),
+            (6, -6.5 + 0.2f32.powi(3) * 12.0, 0.5f32.sin() * PI * 0.4),
+            (5, -6.5, PI / 20.0),
+        ] {
+            let p = pose(&ravager(|s| s.attack_tick = left), 0.0);
+            assert!((p[NECK].pivot.z + z).abs() < 1e-3, "{left} left: {}", p[NECK].pivot.z);
+            assert_turn(&jaw(&p), [open, 0.0, 0.0]);
+        }
+        let stunned = pose(&ravager(|s| s.stun_tick = 20), 0.0);
+        assert_turn(&stunned[NECK], [0.219_911_49, 0.0, 0.0]);
+        assert!((stunned[NECK].pivot.x - 5f32.sin() * 3.0).abs() < 1e-4);
+        assert_turn(&jaw(&stunned), [PI * 0.05, 0.0, 0.0]);
+        // Half way through, the jaw is `sin(pi / 8)` of a right angle open.
+        let roaring = pose(&ravager(|s| s.roar_tick = 10), 0.0);
+        assert_turn(&jaw(&roaring), [FRAC_PI_2 * (PI / 8.0).sin(), 0.0, 0.0]);
+        let mut m = ravager(|_| {});
+        (m.limb_phase, m.limb_amp, m.head_yaw) = (0.0, 1.0, 0.5);
+        let p = pose(&m, 0.0);
+        for (i, x) in [(RIGHT_HIND, 0.4), (LEFT_HIND, -0.4), (RIGHT_FRONT, -0.4), (LEFT_FRONT, 0.4)] {
+            assert_turn(&p[i], [x, 0.0, 0.0]);
+        }
+        assert_turn(&p[HEAD], [0.0, 0.5, 0.0]);
+        assert_turn(&p[NECK], ZERO);
+    }
+}

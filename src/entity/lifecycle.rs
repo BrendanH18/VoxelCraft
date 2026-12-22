@@ -473,6 +473,9 @@ impl Entities {
                 && (self.mobs[i].on_ground || self.still_ticks > 10)
             {
                 self.mobs[i].hold_still(world, face);
+                if let Some((_, spec)) = self.still_looks.iter().find(|(uid, _)| *uid == self.mobs[i].uid) {
+                    self.mobs[i].keep_capture_look(spec);
+                }
                 self.mobs[i].burning = self.still_burning;
                 i += 1;
                 continue;

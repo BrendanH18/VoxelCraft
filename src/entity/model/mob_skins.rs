@@ -434,4 +434,69 @@ pub(super) mod tests {
             }
         }
     }
+
+    /// One of Java's parts: its parent's place in the table ([`ROOT`] for
+    /// the root), its `PartPose` offset and rotation, and its boxes
+    /// `(origin, size, texOffs, CubeDeformation, mirror)`.
+    pub type JavaPart<'a> = (u8, [f32; 3], [f32; 3], &'a [JavaBox]);
+    pub type JavaBox = ([f32; 3], [f32; 3], [i16; 2], f32, bool);
+
+    /// `bones` is Java's part tree: every part's parent, offset and turn,
+    /// and every box's place, size, growth, net and mirroring.
+    pub fn assert_model(bones: &[Bone], java: &[JavaPart]) {
+        assert_eq!(bones.len(), java.len(), "part count");
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4);
+        for (i, (b, &(parent, at, rot, boxes))) in bones.iter().zip(java).enumerate() {
+            assert_eq!(b.parent, parent, "part {i}'s parent");
+            assert!(near(b.at, at), "part {i}: at {:?}, not {at:?}", b.at);
+            assert!(near(b.rot, rot), "part {i}: turned {:?}, not {rot:?}", b.rot);
+            let nets: Vec<_> = boxes.iter().map(|&(o, s, uv, ..)| (o, s, uv)).collect();
+            assert_nets(std::slice::from_ref(b), &nets);
+            for (c, &(o, size, _, grown, mirrored)) in b.boxes.iter().zip(boxes) {
+                assert_eq!(c.tex.unwrap().mirror, mirrored, "part {i} {o:?}: mirrored");
+                let wide: [f32; 3] = std::array::from_fn(|k| c.max[k] - c.min[k]);
+                assert!(near(wide, size.map(|s| s + 2.0 * grown)), "part {i} {o:?}: {wide:?} across");
+            }
+        }
+    }
+
+    /// Every face of every box of `bones` with any area has texels in `t`,
+    /// but for the `(part, box, face)`s Java leaves clear.
+    pub fn assert_painted(t: Tex, bones: &[Bone], clear: &[(usize, usize, skins::Face)]) {
+        use skins::Face::*;
+        for (i, b) in bones.iter().enumerate() {
+            for (j, c) in b.boxes.iter().enumerate() {
+                for face in [Down, Up, West, North, East, South] {
+                    let [_, _, w, h] = skins::rect(face, &c.tex.unwrap());
+                    if w * h > 0.0 {
+                        let bare = clear.contains(&(i, j, face));
+                        let got = opaque(t, c, face);
+                        assert_eq!(got == 0.0, bare, "{} part {i} box {j} {face:?}: {got}", skins::java_path(t));
+                    }
+                }
+            }
+        }
+    }
+
+    /// A mesh of `m` alone, seen from outside, and how each held item lies
+    /// in it.
+    pub fn mesh(m: &Mob) -> EntityMesh {
+        let mut out = EntityMesh::default();
+        assert_eq!(build(std::slice::from_ref(m), glam::DVec3::NEG_X * 8.0, Vec3::X, 100.0, 1.0, &mut out), 1);
+        out
+    }
+
+    /// Where a held item's own point `p` lies, in pixels from the mob's
+    /// feet: ahead of it, up, and to its left.
+    pub fn held_at(item: &HeldItemModel, p: Vec3) -> Vec3 {
+        let v = (item.transform.transform_point3(p) - Vec3::X * 8.0) * 16.0;
+        Vec3::new(v.x, v.y, -v.z)
+    }
+
+    /// A part's turn is Java's `(xRot, yRot, zRot)`.
+    #[track_caller]
+    pub fn assert_turn(p: &Part, java: [f32; 3]) {
+        let want = super::super::rig::java_quat(java);
+        assert!(p.rot.dot(want).abs() > 1.0 - 1e-5, "{} is not {java:?}", p.rot);
+    }
 }

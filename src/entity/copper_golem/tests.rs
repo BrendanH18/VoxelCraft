@@ -633,3 +633,45 @@ fn a_sitting_cat_keeps_a_chest_shut() {
     w.set_sitting_cat_cells(e.sitting_cat_cells());
     assert!(w.chest_opens(p), "nor one sitting elsewhere");
 }
+
+/// v1.14 Track 10: `CopperGolem.setupAnimationStates` starts the head's
+/// spin ten ticks before `aiStep` plays its sound, and the animation runs
+/// its 3.5 seconds once.
+#[test]
+fn an_idle_golem_s_head_spins_just_before_it_is_heard() {
+    let mut w = world();
+    let mut e = Entities::new(9);
+    golem(&mut e, DVec3::new(1.5, 64., 2.5));
+    fn state(e: &mut Entities) -> &mut State {
+        e.mobs.last_mut().unwrap().copper_golem.as_mut().unwrap()
+    }
+    // How often the spin is heard in `n` ticks, with nothing to fetch.
+    let mut heard = |e: &mut Entities, n: usize| {
+        let mut spins = 0;
+        for _ in 0..n {
+            state(e).cooldown = 100;
+            let events = e.update_world(0.05, &mut w, &ctx(), Difficulty::Normal);
+            spins += events
+                .iter()
+                .filter(|v| matches!(v, EntityEvent::Sound { sound: MobSound::CopperGolem(Sound::Spin, _), .. }))
+                .count();
+        }
+        spins
+    };
+    let at = |e: &mut Entities| (state(e).spin, state(e).spin_ticks);
+    state(&mut e).spin = 12;
+    assert_eq!((heard(&mut e, 1), at(&mut e)), (0, (11, 0)));
+    assert_eq!((heard(&mut e, 1), at(&mut e)), (0, (10, 1)));
+    assert_eq!((heard(&mut e, 10), at(&mut e)), (0, (0, 11)));
+    assert_eq!(heard(&mut e, 1), 1);
+    let (next, ticks) = at(&mut e);
+    assert!((210..250).contains(&next) && ticks == 12, "{next} {ticks}");
+    assert_eq!((heard(&mut e, 58), at(&mut e).1), (0, SPIN_TICKS));
+    assert_eq!((heard(&mut e, 1), at(&mut e).1), (0, 0));
+    // Reaching into a chest cuts a spin short.
+    let s = state(&mut e);
+    (s.spin, s.spin_ticks, s.pose) = (5, 6, 1);
+    assert_eq!(heard(&mut e, 1), 0);
+    let (next, ticks) = at(&mut e);
+    assert!((210..250).contains(&next) && ticks == 0, "{next} {ticks}");
+}

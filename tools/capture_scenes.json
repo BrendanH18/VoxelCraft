@@ -7801,6 +7801,284 @@
    ]
   },
   {
+   "name": "mobs-still-iron-golems",
+   "group": "mobs",
+   "description": "v1.14 Track 10, on Java 26.4.1's textured models, pinned with --still-mobs and facing the camera unless turned; from the left: an iron golem, one offering its poppy, one from its side, then the three crack layers, low to high",
+   "pose": [0.5, 151.4, 13.0, 90, -3],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     30,
+     "grass"
+    ]
+   ],
+   "place": [],
+   "spawn": [
+    "iron_golem,5,151,17",
+    "iron_golem,3,151,17,flower",
+    "iron_golem,1,151,17,side",
+    "iron_golem,-1,151,17,chipped",
+    "iron_golem,-3,151,17,cracked",
+    "iron_golem,-5,151,17,broken"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-still-copper-golems",
+   "group": "mobs",
+   "description": "v1.14 Track 10, on Java 26.4.1's textured models, pinned with --still-mobs and facing the camera unless turned; from the left: a copper golem in its four weathering stages, one from its side, one carrying a diamond, one with a poppy on its rod, one reaching into a chest, and a chicken for scale",
+   "pose": [0.5, 151.2, 13.4, 90, -10],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     30,
+     "grass"
+    ]
+   ],
+   "place": [],
+   "spawn": [
+    "copper_golem,4,151,16",
+    "copper_golem,3,151,16,exposed",
+    "copper_golem,2,151,16,weathered",
+    "copper_golem,1,151,16,oxidized",
+    "copper_golem,0,151,16,side",
+    "copper_golem,-1,151,16,cargo",
+    "copper_golem,-2,151,16,poppy",
+    "copper_golem,-3,151,16,reach",
+    "chicken,-4,151,16"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-still-snow-golems-witches",
+   "group": "mobs",
+   "description": "v1.14 Track 10, on Java 26.4.1's textured models, pinned with --still-mobs and facing the camera unless turned; from the left: a snow golem in its pumpkin, one from its side and one shorn of it, a witch, one from her side, one drinking, and a villager for scale",
+   "pose": [0.5, 151.3, 13.0, 90, -5],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     30,
+     "grass"
+    ]
+   ],
+   "place": [],
+   "spawn": [
+    "snow_golem,5,151,17",
+    "snow_golem,3,151,17,side",
+    "snow_golem,1,151,17,sheared",
+    "witch,-1,151,17",
+    "witch,-2,151,17,side",
+    "witch,-4,151,17,drink",
+    "villager,-5,151,17,plains"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-still-illagers",
+   "group": "mobs",
+   "description": "v1.14 Track 10, on Java 26.4.1's textured models, pinned with --still-mobs and facing the camera unless turned; from the left, each from the front and then its side: a pillager, a vindicator, an evoker and an illusioner, and a zombie for scale",
+   "pose": [0.5, 151.3, 13.0, 90, -5],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     30,
+     "grass"
+    ]
+   ],
+   "place": [],
+   "spawn": [
+    "pillager,5,151,17",
+    "pillager,4,151,17,side",
+    "vindicator,2,151,17",
+    "vindicator,1,151,17,side",
+    "evoker,0,151,17",
+    "evoker,-1,151,17,side",
+    "illusioner,-2,151,17",
+    "illusioner,-3,151,17,side",
+    "zombie,-5,151,17"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-still-illagers-acting",
+   "group": "mobs",
+   "description": "v1.14 Track 10, on Java 26.4.1's textured models, pinned with --still-mobs and facing the camera unless turned; from the left: a pillager loading its crossbow, a vindicator attacking, an evoker casting, an illusioner drawing its bow, a vex, one charging and one from its side, and a raid captain with its banner",
+   "pose": [0.5, 151.3, 13.0, 90, -5],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     30,
+     "grass"
+    ]
+   ],
+   "place": [],
+   "spawn": [
+    "pillager,5,151,17,load",
+    "vindicator,3,151,17,attack",
+    "evoker,2,151,17,cast",
+    "illusioner,0,151,17,attack",
+    "vex,-1,151,16",
+    "vex,-2,151,16,charge",
+    "vex,-3,151,16,side",
+    "vindicator,-5,151,17,captain"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-still-ravagers",
+   "group": "mobs",
+   "description": "v1.14 Track 10, on Java 26.4.1's textured models, pinned with --still-mobs and facing the camera unless turned; from the left: a ravager, one roaring, one from its side, and a cow for scale",
+   "pose": [0.5, 151.8, 12.0, 90, -6],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     30,
+     "grass"
+    ]
+   ],
+   "place": [],
+   "spawn": [
+    "ravager,5,151,17",
+    "ravager,2,151,17,roar",
+    "ravager,-2,151,17,side",
+    "cow,-6,151,17"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-still-golems-illagers-night",
+   "group": "mobs",
+   "description": "v1.14 Track 10, on Java 26.4.1's textured models, pinned with --still-mobs and facing the camera unless turned; at midnight with two torches: from the left, a ravager, a vindicator captain, an evoker casting, a vex, a witch, a copper golem, a snow golem and an iron golem; the copper golem's eyes and the vex stay bright",
+   "pose": [0.5, 151.8, 12.5, 90, -6],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     30,
+     "grass"
+    ]
+   ],
+   "place": [
+    "4,151,16,torch",
+    "-5,151,16,torch"
+   ],
+   "spawn": [
+    "ravager,6,151,18",
+    "vindicator,3,151,18,captain",
+    "evoker,2,151,18,cast",
+    "vex,0,151,16,charge",
+    "witch,-1,151,18",
+    "copper_golem,-2,151,16,weathered",
+    "snow_golem,-4,151,18",
+    "iron_golem,-6,151,18"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
    "name": "mobs-still-nether-babies",
    "group": "mobs",
    "description": "v1.12 Track 3: the Nether mobs' young on their textured baby models at noon, pinned with --still-mobs and facing the camera; on screen right to left: a baby piglin, a baby zombified piglin, a hoglin piglet, a zoglin piglet, a baby strider in a lava cell and a cold baby strider on the grass",

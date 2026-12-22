@@ -279,3 +279,92 @@ fn only_bounded_render_fields_cross_the_wire() {
         assert_eq!(enderman.carried_block, None);
     }
 }
+
+/// v1.14 Track 10: an illager's arms, a vex's charge and a ravager's bite
+/// last less than the second between full looks, so they come with every
+/// pose.
+#[test]
+fn illager_poses_reach_guests_between_refreshes() {
+    use crate::entity::illager::{Spell, State};
+    let act = |kind, weapon: Option<Item>, set: fn(&mut State)| {
+        let (mut host, mut guest) = (mob(kind), mob(kind));
+        host.equipment.set(Slot::MainHand, weapon.map(|i| Stack::new(i, 1)));
+        host.sky_light = 0.4;
+        transfer(&host, &mut guest, true);
+        let calm = mesh(&guest);
+        set(host.illager.as_mut().unwrap());
+        transfer(&host, &mut guest, false);
+        assert_ne!(calm.skinned(), mesh(&guest).skinned(), "{kind:?} acts");
+        let acting = guest.illager.as_ref().unwrap().look();
+        assert_eq!(acting, host.illager.as_ref().unwrap().look());
+        // A host from before this track sends no arms with the pose.
+        let mut row = json!({});
+        host.write_lan_look(&mut row, false);
+        row.as_object_mut().unwrap().remove("illager");
+        guest.apply_lan_look(&row);
+        assert_eq!(guest.illager.as_ref().unwrap().look(), acting);
+        host.illager = mob(kind).illager;
+        transfer(&host, &mut guest, false);
+        assert_eq!(calm.skinned(), mesh(&guest).skinned(), "{kind:?} is calm again");
+    };
+    let sword = Item::tool(ToolKind::Sword, Tier::Iron);
+    act(MobKind::Pillager, Some(Item::CROSSBOW), |s| (s.charging_crossbow, s.use_ticks) = (true, 15));
+    act(MobKind::Vindicator, Some(Item::tool(ToolKind::Axe, Tier::Iron)), |s| s.aggressive = true);
+    act(MobKind::Evoker, None, |s| (s.spell, s.spell_ticks) = (Spell::Fangs, 40));
+    act(MobKind::Illusioner, Some(Item::BOW), |s| s.aggressive = true);
+    act(MobKind::Vex, Some(sword), |s| s.charging = true);
+    act(MobKind::Ravager, None, |s| s.attack_tick = 6);
+    act(MobKind::Ravager, None, |s| s.stun_tick = 30);
+    act(MobKind::Ravager, None, |s| s.roar_tick = 10);
+}
+
+/// v1.14 Track 10: the golems' and the witch's quick poses, and what the
+/// copper golem carries, on the guest's side.
+#[test]
+fn golem_and_witch_poses_reach_guests_between_refreshes() {
+    let (mut host, mut guest) = (mob(MobKind::IronGolem), mob(MobKind::IronGolem));
+    transfer(&host, &mut guest, true);
+    let calm = mesh(&guest);
+    host.attack_anim = 0.35;
+    transfer(&host, &mut guest, false);
+    assert_ne!(calm.skinned(), mesh(&guest).skinned());
+
+    let (mut host, mut guest) = (mob(MobKind::CopperGolem), mob(MobKind::CopperGolem));
+    let s = host.copper_golem.as_mut().unwrap();
+    s.stage = crate::world::copper::Stage::Weathered;
+    s.cargo = Some(Stack::new(Item::DIAMOND, 3));
+    s.antenna = Some(Stack::new(Block::POPPY, 1));
+    transfer(&host, &mut guest, true);
+    let calm = mesh(&guest);
+    assert_eq!(calm.held_items().len(), 2);
+    for (pose, reach, spin) in [(1, 25, 0), (4, 60, 0), (0, 0, 31), (0, 0, 70)] {
+        let s = host.copper_golem.as_mut().unwrap();
+        (s.pose, s.interaction_ticks, s.spin_ticks) = (pose, reach, spin);
+        transfer(&host, &mut guest, false);
+        let s = guest.copper_golem.as_ref().unwrap();
+        assert_eq!((s.pose, s.interaction_ticks, s.spin_ticks), (pose, reach, spin));
+    }
+    // Out of range from a hostile host: held to the longest of each.
+    guest.apply_lan_look(&json!({"golem": [255, 255, 255]}));
+    let s = guest.copper_golem.as_ref().unwrap();
+    assert_eq!((s.pose, s.interaction_ticks, s.spin_ticks), (4, 60, copper_golem::SPIN_TICKS));
+    mesh(&guest);
+    guest.apply_lan_look(&json!({"golem": [-1, "x", null]}));
+    let s = guest.copper_golem.as_ref().unwrap();
+    assert_eq!((s.pose, s.interaction_ticks, s.spin_ticks), (0, 0, 0));
+
+    let (mut host, mut guest) = (mob(MobKind::Witch), mob(MobKind::Witch));
+    transfer(&host, &mut guest, true);
+    let calm = mesh(&guest);
+    assert!(calm.held_items().is_empty());
+    host.show_witch_potion(Potion::from_id("fire_resistance"));
+    transfer(&host, &mut guest, false);
+    assert_eq!(guest.witch_potion(), Potion::from_id("fire_resistance"));
+    assert_eq!(mesh(&guest).held_items().len(), 1);
+    assert_ne!(calm.skinned(), mesh(&guest).skinned(), "her nose lifts");
+    host.show_witch_potion(None);
+    transfer(&host, &mut guest, false);
+    assert_eq!(calm.skinned(), mesh(&guest).skinned());
+    guest.apply_lan_look(&json!({"drink": "no_such_potion"}));
+    assert_eq!(guest.witch_potion(), None);
+}
