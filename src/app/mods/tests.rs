@@ -205,13 +205,25 @@ fn a_mod_that_hangs_is_stopped_and_the_others_and_the_world_go_on() {
     assert!(told[0].contains("ran out of fuel"));
     let toast = game.system_toast.take().expect("a notice");
     assert_eq!(toast.lines().0, ["hangs was stopped"]);
-    assert!(toast.lines().1.concat().contains("ran out of fuel"), "{:?}", toast.lines());
+    assert!(toast.lines().1.concat().starts_with("It ran out of fuel"), "{:?}", toast.lines());
     game.tick();
     assert!(game.system_toast.is_none(), "not again");
     assert_eq!(game.mods.installed.stopped().len(), 1, "the Mods screen still has it");
+    // Two more that stop while a notice is up wait for it, and share one.
+    game.system_toast = Some(gui::SystemToast::new("Another", "", Instant::now()));
+    let stopped = |id: &str| Stopped { id: id.into(), name: id.to_uppercase(), reason: "it failed".into() };
+    game.mods.untold = vec![stopped("one"), stopped("two")];
+    game.tick();
+    assert_eq!(game.system_toast.as_ref().unwrap().lines().0, ["Another"]);
+    let past = Instant::now().checked_sub(Duration::from_secs(10)).unwrap();
+    game.system_toast = Some(gui::SystemToast::new("Another", "", past));
+    game.tick();
+    let toast = game.system_toast.take().expect("a notice for both");
+    assert_eq!(toast.lines().0, ["2 mods were stopped"]);
+    assert!(toast.lines().1.concat().starts_with("ONE, TWO."), "{:?}", toast.lines());
     game.close_mods();
     game.save();
-    assert_eq!(f.stored("recorder").len(), 4);
+    assert_eq!(f.stored("recorder").len(), 6);
 }
 
 #[test]

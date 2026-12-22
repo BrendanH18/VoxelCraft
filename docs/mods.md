@@ -524,9 +524,10 @@ its warnings, licence, homepage, id and file. A homepage has to be `http` or
   128 x 128 and 1 MiB, checked before it is decoded. Any other gives a plain
   tile and a line in the log.
 - A mod that is stopped while a world is open gives one notice in the corner
-  and one line in the chat for each reason. Its page has the reason until
-  another world opens. A dedicated server's operators read the line in the
-  chat, also those who join later.
+  and one line in the chat for each reason. The notice waits until the world
+  has loaded and the last notice is gone, and names the mods that stopped
+  since. The mod's page has the reason until another world opens. A dedicated
+  server's operators read the line in the chat, also those who join later.
 
 ## Worlds and safety
 

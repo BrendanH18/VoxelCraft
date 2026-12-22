@@ -513,7 +513,7 @@ fn write_switch<H: OptionsHost>(shared: &Shared, id: &str, on: bool) -> Step<H> 
     }
 }
 
-/// "3 blocks, 1 item, server code".
+/// "3 blocks, 1 item, server code", or "Server code" alone.
 fn adds(m: &Listed) -> String {
     let adds = m.adds();
     let count = |n: usize, what: &str| match n {
@@ -532,7 +532,7 @@ fn adds(m: &Listed) -> String {
         has(adds.assets, "assets"),
     ];
     let all: Vec<String> = all.into_iter().flatten().collect();
-    if all.is_empty() { "Nothing".into() } else { all.join(", ") }
+    if all.is_empty() { "Nothing".into() } else { listing::capital(&all.join(", ")) }
 }
 
 impl<H: OptionsHost> Screen<H> for ModDetails {

@@ -161,7 +161,7 @@ pub(super) struct WorldMods {
     /// without included.
     pub saved: Vec<WorldMod>,
     /// Stopped mods the player gets a notice about once the world has
-    /// loaded.
+    /// loaded and no other notice is in the corner.
     untold: Vec<Stopped>,
     /// Who was in the game when the last tick ended.
     seen: Vec<Seen>,
@@ -348,13 +348,18 @@ impl Game {
         }
         self.mods.untold.append(&mut stopped);
         // The notice stays for five seconds, which can pass while the world
-        // still streams in.
-        if self.mods.untold.is_empty() || !self.placed {
+        // still streams in. A new one would cut the last one short.
+        let now = Instant::now();
+        let reading = self.system_toast.as_ref().is_some_and(|t| !t.finished(now));
+        if self.mods.untold.is_empty() || !self.placed || reading {
             return;
         }
         let stopped = std::mem::take(&mut self.mods.untold);
         let (title, message) = match stopped.as_slice() {
-            [one] => (format!("{} was stopped", listing::plain(&one.name, 30)), listing::plain(&one.reason, 120)),
+            [one] => (
+                format!("{} was stopped", listing::plain(&one.name, 30)),
+                listing::capital(&listing::plain(&one.reason, 120)),
+            ),
             all => {
                 let names: Vec<String> = all.iter().take(4).map(|s| listing::plain(&s.name, 20)).collect();
                 let more = if all.len() > names.len() { ", ..." } else { "" };
@@ -362,7 +367,7 @@ impl Game {
             }
         };
         let message = format!("{message}. See Mods in Options.");
-        self.system_toast = Some(gui::SystemToast::new(&title, &message, Instant::now()));
+        self.system_toast = Some(gui::SystemToast::new(&title, &message, now));
     }
 
     /// One client tick of the mods' client code.

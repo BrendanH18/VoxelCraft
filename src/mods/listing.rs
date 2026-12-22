@@ -37,6 +37,12 @@ pub fn plain(text: &str, most: usize) -> String {
     out
 }
 
+/// `text` with a capital, for the start of a line.
+pub fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+}
+
 /// What became of a package when the game started.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Launch {
@@ -272,6 +278,7 @@ mod tests {
         assert_eq!(plain("12345", 5), "12345");
         // Nothing but what goes, for longer than anything is looked at.
         assert_eq!(plain(&"\u{200b}".repeat(1 << 20), 5), "");
+        assert_eq!(["", "it", "\u{e9}t\u{e9}"].map(capital), ["", "It", "\u{c9}t\u{e9}"]);
     }
 
     #[test]
