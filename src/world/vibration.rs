@@ -688,6 +688,13 @@ impl World {
         // tramples one, and the turtle's `TURTLE_LAY_EGG` as it lays.
         if eggs {
             self.block_cue_sound(cell, crate::event_cues::Cue::TurtleEggBreak);
+            // v1.14 Track 5: and level event 2001, the last egg's from
+            // `destroyBlock` ([`World::set_block`] made its particles).
+            if to == Block::AIR {
+                self.queue_break_sound(cell, from);
+            } else {
+                self.destroy_effects(cell, from);
+            }
         } else if from == Block::AIR && super::overworld_blocks::egg_count(to).is_some() {
             self.block_cue_sound(cell, crate::event_cues::Cue::TurtleLayEgg);
         }

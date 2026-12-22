@@ -319,6 +319,11 @@ impl Entities {
             if m.on_ground {
                 if watch.peak.is_some_and(|peak| peak > m.pos.y + 1e-6) && !m.in_water {
                     w.emit_game_event(m.pos, GameEvent::HitGround, source, support);
+                    // v1.14 Track 5: `TurtleEggBlock.fallOn`.
+                    use crate::world::turtle_trample as eggs;
+                    if !m.effects.has(crate::simulation::effects::Effect::SlowFalling) {
+                        w.tread_on_turtle_eggs(below, eggs::FALL_ODDS, || eggs::mob_falls_on(m.kind, griefing));
+                    }
                 }
                 watch.peak = None;
             } else if !m.in_water {

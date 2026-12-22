@@ -773,8 +773,11 @@ impl Entities {
                     continue;
                 }
                 let before = self.mobs.len();
-                self.spawn_natural(kind, pos, world.cave_biome(cell), &mut group);
-                self.natural_jockeys(world, world.cave_biome(cell));
+                let biome = world.cave_biome(cell);
+                self.spawn_natural(kind, pos, biome, &mut group);
+                self.natural_jockeys(world, biome, &mut group);
+                // v1.14 Track 5: skeletons on spiders, babies on chickens.
+                self.add_company(Some(biome), before);
                 if let Some(def) = e.custom() {
                     self.dress_natural(before, def);
                 }
@@ -830,6 +833,7 @@ impl Entities {
             m.baby = true;
             m.age = super::animals::BABY_AGE;
         }
+        self.share_babies(self.mobs.len() - 1, group);
         group.size += 1;
         let Some(m) = self.mobs.last_mut() else { return };
         // The first member picks the horse coat, llama colour, rabbit or fox
@@ -855,6 +859,10 @@ impl Entities {
 pub(super) struct PackGroup {
     pub variant: Option<u8>,
     pub size: u32,
+    /// v1.14 Track 5: `Zombie.ZombieGroupData.isBaby`.
+    pub baby: Option<bool>,
+    /// v1.14 Track 5: `Spider.SpiderEffectsGroupData.effect`, once rolled.
+    pub spider: Option<Option<crate::simulation::effects::Effect>>,
 }
 
 #[cfg(test)]

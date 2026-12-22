@@ -60,6 +60,7 @@ pub(crate) mod registered;
 pub(crate) mod selector;
 pub(crate) mod spear;
 pub(in crate::entity) mod speed;
+pub(crate) mod steering;
 mod sulfur_cube;
 pub(crate) mod swim;
 mod trader_goals;
@@ -1829,6 +1830,12 @@ pub struct Mob {
     /// A strider a zombified piglin rider steers (never saved; refreshed
     /// every update).
     pub(crate) mob_steered: bool,
+    /// v1.14 Track 5: what this passenger asks of its mount, or this mount
+    /// was asked for (`mob::steering`; never saved).
+    pub(crate) steer: Option<steering::Steer>,
+    /// v1.14 Track 5: whether a snow golem melts in the block it was in
+    /// last (never saved).
+    pub(crate) melts: Option<(IVec3, bool)>,
     /// Ticks since it was last hurt (`HURT_BY` lasts 40), and where a baby
     /// piglin walks to mount (`Mount`); never saved.
     pub(crate) hurt_age: u32,
@@ -2109,6 +2116,8 @@ impl Mob {
             walking: Default::default(),
             hunt_charge: false,
             mob_steered: false,
+            steer: None,
+            melts: None,
             hurt_age: u32::MAX,
             damage_cooldown: 0,
             ticks_frozen: 0,
@@ -3466,6 +3475,11 @@ impl Mob {
                 .unwrap_or_else(|| self.think(dtf, world, ctx, rng, events))
         };
         let (wish, speed) = self.camel_hold(world, wish, speed);
+        // v1.14 Track 5: a jockey's goals drive its mount.
+        let (wish, speed) = self.follow_steer((wish, speed));
+        if self.riding.is_some() && self.alive() {
+            self.leave_steer(wish, speed);
+        }
         // v1.0 gap Track 2c: the idle look goals and brain look behaviours,
         // after the mob's other goals took their flags.
         if self.dying.is_none() {
@@ -3809,7 +3823,7 @@ impl Mob {
             self.baby = self.age < 0;
         }
         self.advance_animal_age(dtf);
-        if self.alive() && self.kind == MobKind::Chicken && self.age >= 0 {
+        if self.alive() && self.kind == MobKind::Chicken && self.age >= 0 && !self.chicken_jockey() {
             self.egg_timer -= dtf;
             if self.egg_timer <= 0.0 {
                 self.egg_timer = rng.range(300.0, 600.0);

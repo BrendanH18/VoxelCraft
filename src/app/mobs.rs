@@ -504,6 +504,7 @@ impl Game {
                 fight.gateway_entities.placed(g);
             }
         }
+        self.mobs.entities.halloween = voxelcraft::special_dates::is_halloween();
         self.mobs.entities.moon_brightness =
             [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75][self.day_count.rem_euclid(8) as usize];
         self.mobs.entities.clock_time =

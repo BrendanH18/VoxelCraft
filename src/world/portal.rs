@@ -273,7 +273,25 @@ pub fn exit_position(rect: PortalRect, along_x: bool, offset: DVec3, width: f64,
     if along_x { min + DVec3::new(right, up, forward) } else { min + DVec3::new(forward, up, right) }
 }
 
+/// v1.14 Track 5: `NetherPortalBlock.randomTick`: `random.nextInt(2000)`.
+pub const PIGLIN_ONE_IN: u64 = 2000;
+/// The most difficulties let a draw through: Hard's number.
+const PIGLIN_DRAWS: u64 = 3;
+
 impl World {
+    /// v1.14 Track 5: a portal block's random tick in the Overworld
+    /// (`NETHER_PORTAL_SPAWNS_PIGLINS`) draws for a zombified piglin; the
+    /// mob pass checks the rest ([`crate::entity`]'s `portal_piglins`).
+    pub(super) fn tick_portal(&mut self, p: IVec3) {
+        if self.generator.dimension != Dimension::Overworld || self.portal_piglins.len() >= 64 {
+            return;
+        }
+        let draw = self.roll() % PIGLIN_ONE_IN;
+        if draw < PIGLIN_DRAWS {
+            self.portal_piglins.push((p, draw as u8));
+        }
+    }
+
     fn is(&self, p: IVec3, b: Block) -> bool {
         self.get_block(p) == Some(b)
     }

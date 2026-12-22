@@ -29,6 +29,7 @@ mod recovery;
 mod soul_speed_tests;
 pub mod stats;
 pub mod storage;
+mod treading;
 mod weapons;
 mod wood;
 pub mod workstations;
@@ -88,6 +89,9 @@ pub struct PlayerSession {
     /// last world tick, taken as it landed (as mobs are hit) and applied by
     /// the next vitals tick.
     pub stalactite: f32,
+    /// v1.14 Track 5: where a dedicated server's spawn protection keeps this
+    /// player from trampling (the spawn and the radius); the server sets it.
+    pub protected_spawn: Option<(IVec3, u32)>,
     /// The player's ender chest contents (`PlayerEnderChestContainer`),
     /// shared by every ender chest and saved with the player.
     pub ender: crate::world::chest::Chest,
@@ -475,6 +479,7 @@ impl PlayerSession {
             last_death: None,
             death_recorded: false,
             stalactite: 0.0,
+            protected_spawn: None,
             ender: Default::default(),
             respawns: 0,
             death_credit: None,
@@ -533,6 +538,7 @@ impl PlayerSession {
             last_death: None,
             death_recorded: false,
             stalactite: 0.0,
+            protected_spawn: None,
             ender: Default::default(),
             respawns: 0,
             death_credit: None,

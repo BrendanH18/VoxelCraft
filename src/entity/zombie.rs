@@ -363,6 +363,8 @@ impl Entities {
                 self.dress_last(def);
             }
             let new = self.mobs.len() - 1;
+            // v1.14 Track 5: `finalizeSpawn(REINFORCEMENT)`'s baby may ride.
+            self.finalize_company(Some(world.cave_biome(cell)), new);
             let added = &mut self.mobs[new];
             added.persistent = false;
             added.attrs_mut().callee_charge = true;

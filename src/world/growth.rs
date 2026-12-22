@@ -107,6 +107,8 @@ enum RandomRule {
     Vine,
     /// v1.13 Track 1: a mod's block with `random_ticks`.
     Mod,
+    /// v1.14 Track 5: `NetherPortalBlock.randomTick`.
+    Portal,
 }
 
 /// The rule for `b`: fire and lava first, then the first matching growth rule.
@@ -172,6 +174,7 @@ fn growth_rule(b: Block) -> RandomRule {
         b if b.as_crop().is_some() => RandomRule::Crop,
         b if super::crops::stem(b).is_some() => RandomRule::Stem,
         b if b.wart_age().is_some_and(|a| a < 3) => RandomRule::Wart,
+        b if super::portal::is_portal(b) => RandomRule::Portal,
         _ => RandomRule::None,
     }
 }
@@ -716,6 +719,7 @@ impl World {
             }
             // `RedStoneOreBlock.randomTick`: a lit ore goes dark.
             RandomRule::GlowingOre => self.extinguish_ore(p, b),
+            RandomRule::Portal => self.tick_portal(p),
             RandomRule::Cane => self.tick_cane(p, b),
             RandomRule::Eyeblossom => {
                 // R16b: a random tick's change plays the long switch sound.

@@ -307,11 +307,15 @@ impl Entities {
         self.tick_llamas(world, ctx);
         // v1.1 Track 4: the snow golems' throws.
         self.snow_golem_throws();
+        self.snow_golems(world);
+        self.drop_sunken_riders(world);
         self.tick_undead_mounts(dt, world, ctx);
         self.piglin_rides(world, ctx);
         self.sense_goals(world);
         // v1.0 gap Track 2c: what the mobs' look goals and brains see.
         self.sense_looks(world);
+        // v1.14 Track 5: spiders and chickens go where their riders want.
+        self.steer_jockeys();
         self.sense_schools();
         self.sense_dolphins(world, &moved);
         // v0.16 Track C: the Wither's server AI before the mobs move.
@@ -339,7 +343,7 @@ impl Entities {
                     | MobKind::SnowGolem
                     | MobKind::WanderingTrader
                     | MobKind::TraderLlama
-            ) || m.kind.never_distance_despawns()
+            ) || m.kind.never_distance_despawns() && !m.chicken_jockey()
                 || m.kind == MobKind::Warden
                 // v0.16 Track C: `WitherBoss.checkDespawn` only leaves in Peaceful.
                 || m.kind == MobKind::Wither

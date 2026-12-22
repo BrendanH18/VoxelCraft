@@ -75,6 +75,9 @@ pub struct State {
     pub shaking: bool,
     pub shake: f32,
     pub(crate) pet_ticks: u32,
+    /// v1.14 Track 5: `Chicken.isChickenJockey` (saved as `chicken_jockey`,
+    /// only when set).
+    pub chicken_jockey: bool,
 }
 
 /// R11b: Java 26.3's non-classic sound variants (`cow_sound_variant`,
@@ -200,6 +203,7 @@ impl State {
             shaking: false,
             shake: 0.0,
             pet_ticks: 0,
+            chicken_jockey: false,
         }
     }
 }
@@ -964,10 +968,15 @@ pub(super) fn save(a: &State) -> Value {
     if a.more_carrot_ticks > 0 {
         v["more_carrot_ticks"] = json!(a.more_carrot_ticks);
     }
+    // v1.14 Track 5: written only when set.
+    if a.chicken_jockey {
+        v["chicken_jockey"] = json!(true);
+    }
     v
 }
 pub(super) fn load(a: &mut State, v: &Value) {
     a.sound_variant = v["sound_variant"].as_str().and_then(FarmVoice::from_name);
+    a.chicken_jockey = v["chicken_jockey"].as_bool().unwrap_or(false);
     a.more_carrot_ticks = v["more_carrot_ticks"].as_i64().unwrap_or(0).clamp(0, 1 << 20) as i32;
     let timer =
         |key: &str, max: f32| v[key].as_f64().filter(|f| f.is_finite()).unwrap_or(0.0).clamp(0.0, max as f64) as f32;
@@ -1571,7 +1580,12 @@ impl Entities {
             m.health = m.max_health();
         }
         // v0.15 Track D: `VariantUtils.selectVariantToSpawn` by biome.
-        m.set_farm_variant(crate::content::farm_variant::for_biome(biome.name()));
+        let climate = crate::content::farm_variant::for_biome(biome.name());
+        m.set_farm_variant(climate);
+        // v1.14 Track 5: `Sheep.finalizeSpawn`'s wool, by the same climates.
+        if m.kind == MobKind::Sheep {
+            m.wool_color = m.wool_color.in_climate(climate);
+        }
         let a = m.animal.as_mut().unwrap();
         if m.kind == MobKind::Fox {
             let builtin = matches!(biome, SnowyTaiga | Grove | IceCaves) as u8;

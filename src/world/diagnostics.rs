@@ -89,6 +89,7 @@ impl World {
             ("events.potent", self.potent_events.len()),
             ("events.potent_settle", self.potent_settle.len()),
             ("events.hatched_turtles", self.hatched_turtles.len()),
+            ("events.portal_piglins", self.portal_piglins.len()),
             ("events.hatched_tadpoles", self.hatched_tadpoles.len()),
             ("events.sniffer_eggs", self.sniffer_egg_events.len()),
             ("events.dried_ghasts", self.dried_ghast_events.len()),

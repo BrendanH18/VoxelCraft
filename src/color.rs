@@ -131,6 +131,26 @@ impl DyeColor {
             _ => Self::White,
         }
     }
+    /// v1.14 Track 5: Java 26.4.1's `SheepColorSpawnRules`: the colour a
+    /// [`DyeColor::natural_sheep`] roll gives in `climate`. The weights are
+    /// the same everywhere (5, 5, 5, 3 and 82 with a pink one in 500); a
+    /// climate only changes which colour each stands for. Temperate sheep
+    /// are mostly white, warm ones brown and cold ones black.
+    pub const fn in_climate(self, climate: crate::content::farm_variant::FarmVariant) -> Self {
+        use crate::content::farm_variant::FarmVariant as V;
+        match (climate, self) {
+            (V::Warm, Self::Black) => Self::Gray,
+            (V::Warm, Self::Gray) => Self::LightGray,
+            (V::Warm, Self::LightGray) => Self::White,
+            (V::Warm, Self::Brown) => Self::Black,
+            (V::Warm, Self::White) => Self::Brown,
+            (V::Cold, Self::Black) => Self::LightGray,
+            (V::Cold, Self::Gray) => Self::Gray,
+            (V::Cold, Self::LightGray) => Self::White,
+            (V::Cold, Self::White) => Self::Black,
+            (_, own) => own,
+        }
+    }
     pub fn sheep_rgb(self) -> [u8; 3] {
         if self == Self::White { [230; 3] } else { self.rgb().map(|v| (v as f32 * 0.75) as u8) }
     }

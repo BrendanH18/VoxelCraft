@@ -239,7 +239,7 @@ pub struct PlayerAppearance {
     /// R11f: the parrots on the left and right shoulders, by variant
     /// (`ParrotOnShoulderLayer`).
     pub shoulders: [Option<u8>; 2],
-    /// v1.1 Track 5 (PRO-06): a head or skull in the head slot, drawn by
+    /// v1.1 Track 5 (PRO-06): a head, skull or pumpkin in the head slot, drawn by
     /// `CustomHeadLayer` (shown on an invisible player too).
     pub head: Option<crate::inventory::Stack>,
     /// v1.5 Track 6 (DEF-04): the player's skin: its layer of the entity
@@ -850,7 +850,7 @@ pub fn build_player(
     }
     draw_armor(out, &parts, &appearance.armor, origin, body, PLAYER_SCALE, light);
     // v1.1 Track 5 (PRO-06): `AvatarRenderer`'s `CustomHeadLayer`.
-    if let Some(stack) = super::model::worn_head::worn_skull(appearance.head) {
+    if let Some(stack) = super::model::worn_head::worn_on_head(appearance.head) {
         let (head, t) = (&parts[0], super::model::worn_head::Transforms::DEFAULT);
         super::model::worn_head::draw(out, head.pivot, head.rot, stack, origin, body, PLAYER_SCALE, lighting, t);
     }

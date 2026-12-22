@@ -447,6 +447,10 @@ impl Entities {
         let m = &mut self.mobs[i];
         m.yaw = self.rng.range(0.0, std::f32::consts::TAU);
         m.persistent = true;
+        if potential.finalize {
+            // v1.14 Track 5: a spider's skeleton, a baby's chicken.
+            self.finalize_company(Some(world.cave_biome(pos.floor().as_ivec3())), i);
+        }
         if let Some(table) = potential.equipment {
             equip(&mut self.mobs[i], table, &mut self.rng);
         }

@@ -1470,7 +1470,8 @@ pub fn build<'a>(
             // v1.1 Track 5 + v1.3 Track 1 (PRO-06): `CustomHeadLayer` draws a
             // worn head or skull on both adults and babies (`HumanoidMobRenderer`,
             // piglins' and zombie villagers' own transforms).
-            if let Some(stack) = worn_head::worn_skull(m.equipment.get(crate::entity::equipment::Slot::Head).copied()) {
+            if let Some(stack) = worn_head::worn_on_head(m.equipment.get(crate::entity::equipment::Slot::Head).copied())
+            {
                 let head = if m.is_baby() {
                     let p = posed[5];
                     (p.pivot, p.rot)
@@ -1541,7 +1542,7 @@ pub fn build<'a>(
                 m.kind,
                 MobKind::Pillager | MobKind::Vindicator | MobKind::Evoker | MobKind::Illusioner | MobKind::CopperGolem
             ))
-            && let Some(stack) = worn_head::worn_skull(m.equipment.get(crate::entity::equipment::Slot::Head).copied())
+            && let Some(stack) = worn_head::worn_on_head(m.equipment.get(crate::entity::equipment::Slot::Head).copied())
         {
             let head = if m.kind == MobKind::CopperGolem {
                 posed.get(1).copied()

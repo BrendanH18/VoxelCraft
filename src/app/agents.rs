@@ -776,6 +776,7 @@ impl Game {
                 let find = |id| watched.iter().find(|w| w.0 == id).map(|w| (w.1, w.2));
                 bot.agent.session.follow_camera(&self.mobs.entities, find, sneaking);
             }
+            bot.agent.session.protected_spawn = self.spawn_protection_for(name);
             bot.agent.tick_rules(&mut self.world, &mut self.mobs.entities, self.difficulty, &self.gamerules);
             // v1.0 gap Track 8f: the message names the killer and the
             // player by their profile names, and goes to every chat.

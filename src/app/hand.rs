@@ -239,8 +239,11 @@ impl HandAnim {
             left_handed: false,
             // R11f: likewise the shoulder parrots.
             shoulders: [None; 2],
-            // v1.1 Track 5 (PRO-06): a worn head or skull.
-            head: worn[0].filter(|s| crate::world::skulls::kind_of_item(s.item).is_some()),
+            // v1.1 Track 5 (PRO-06): a worn head or skull, or (v1.14
+            // Track 5) a pumpkin.
+            head: worn[0].filter(|s| {
+                crate::world::skulls::kind_of_item(s.item).is_some() || crate::world::pumpkin_blocks::worn(s.item)
+            }),
             // v1.5 Track 6 (DEF-04): likewise the skin (`Game::update_skins`).
             skin: Default::default(),
         }

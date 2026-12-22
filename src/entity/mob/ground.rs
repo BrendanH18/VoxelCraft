@@ -86,6 +86,26 @@ pub(crate) struct Ground {
     colliders: Vec<Collider>,
 }
 
+impl Ground {
+    /// v1.14 Track 5: what a passenger's goals asked of its move control,
+    /// for the mount it drives (`mob::steering`).
+    pub(super) fn take_orders(&mut self) -> (Operation, DVec3, bool) {
+        (std::mem::take(&mut self.op), self.wanted, std::mem::take(&mut self.fresh))
+    }
+
+    /// The same orders, to this mount's move control. A jump under way ends
+    /// by itself (`Operation::Jumping`), as when navigation asks.
+    pub(super) fn give_orders(&mut self, op: Operation, wanted: DVec3, fresh: bool) {
+        if fresh {
+            self.wanted = wanted;
+            self.fresh = true;
+        }
+        if op != Operation::Wait && self.op != Operation::Jumping {
+            self.op = op;
+        }
+    }
+}
+
 impl MobKind {
     /// Kinds that walk with [`Mob::ground_tick`] when nothing else moves
     /// them (out of water and lava, not steered, not riding). Swimmers,
