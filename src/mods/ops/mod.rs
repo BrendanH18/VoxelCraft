@@ -11,7 +11,7 @@
 //!
 //!    pub static GROUP: Group = Group { name: "world", ops: &[op("height", height)] };
 //!
-//!    /// `world.height {level, x, z}`: the lowest free block of a column.
+//!    /// `world.height {level, x, z}`: the highest block of a column that stops light.
 //!    fn height(ctx: &mut Ctx, args: &Args) -> OpResult {
 //!        let (level, x, z) = (args.level("level")?, args.int("x")?, args.int("z")?);
 //!        ctx.charge(200)?;
