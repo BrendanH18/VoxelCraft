@@ -672,7 +672,7 @@ impl Server<'_> {
             Condition::Block(pos, test) => {
                 let level = self.source_level(s)?;
                 let p = self.loaded_block(s, level, *pos)?;
-                yes(self.levels[level].world.get_block(p).is_some_and(|b| test.matches(b)))
+                yes(test.matches_in(self.levels[level].world, p))
             }
             Condition::Biome(pos, id) => {
                 let level = self.source_level(s)?;

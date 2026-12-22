@@ -393,6 +393,9 @@ pub const FILTER_FUEL: u64 = 500;
 /// of entity in the level, tested against each kind looked for.
 pub const FIND_FUEL: u64 = 25;
 pub const TEST_FUEL: u64 = 250;
+/// v1.13 Track 14: each block that the blocks beside it decide about, for
+/// each block test.
+pub const BESIDE_FUEL: u64 = 1_000;
 pub const BIOME_FUEL: u64 = 5_000;
 pub const LIGHT_FUEL: u64 = 2_000;
 pub const HEIGHT_FUEL: u64 = 8_000;

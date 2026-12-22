@@ -57,7 +57,7 @@ use crate::world::biome_tint::TintKind;
 use crate::world::block::{Block, RenderKind, STATE_CAPACITY};
 
 mod items;
-mod state;
+pub(crate) mod state;
 
 pub use items::*;
 pub use state::{Derived, Props, TintSource, redstone_colour, stored, tint_sources};
@@ -1616,8 +1616,8 @@ pub fn bake_all<F: Files + ?Sized>(files: &F) -> Baked {
             taken.insert(id);
             continue;
         };
-        // A fence, wall, pane, wire, string, gate or chorus plant: one
-        // model per combination of the properties the mesher works out.
+        // A fence, wall, pane, wire, string, gate, chorus plant or door's
+        // upper half: one model per combination of the properties the mesher works out.
         let from_pack = def_from_pack
             || *names_pack_model.entry(id).or_insert_with(|| {
                 let mut models = Vec::new();

@@ -229,8 +229,7 @@ impl Server<'_> {
                 if block == crate::world::block::Block::AIR || block.is_water() || block.is_lava() {
                     return Err(format!("Block {} has no loot table", crate::entity::targets::title_case(name)));
                 }
-                let id = crate::mods::content::loot_table(block)
-                    .unwrap_or_else(|| format!("minecraft:blocks/{}", name.trim_start_matches("minecraft:")));
+                let id = crate::mods::content::loot_table(block).unwrap_or_else(|| super::blocks::loot_table(block));
                 let tool = self.tool(source, *tool)?;
                 let drops = match self.pack_table(&id) {
                     Some(table) => {

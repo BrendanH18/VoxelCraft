@@ -5,6 +5,7 @@
 use glam::{DVec3, IVec3};
 
 use super::prelude::*;
+use crate::commands::blocks::Answer;
 use crate::commands::mod_api::{self, FillMode, Heightmap, NEVER, Write};
 use crate::commands::{Blast, Output, Target, block_nbt};
 use crate::inventory::Stack;
@@ -509,24 +510,43 @@ fn find_blocks(ctx: &mut Ctx, args: &Args) -> OpResult {
     let rows = (a.z..=b.z).flat_map(|z| (a.y..=b.y).map(move |y| (y, z)));
     let cells = rows.flat_map(|(y, z)| (a.x..=b.x).map(move |x| IVec3::new(x, y, z)));
     // Each state in the box is tested once.
-    let mut there = vec![false; STATE_CAPACITY];
+    let mut there = vec![0u32; STATE_CAPACITY];
     let world = &ctx.server()?.levels[l].world;
     for block in cells.clone().filter_map(|p| world.get_block(p)) {
         if let Some(there) = there.get_mut(usize::from(block.0)) {
-            *there = true;
+            *there += 1;
         }
     }
-    let states = there.iter().filter(|t| **t).count() as u64;
+    let states = there.iter().filter(|n| **n > 0).count() as u64;
     ctx.charge(states * tests.len() as u64 * TEST_FUEL)?;
-    let mut any = false;
-    for (state, there) in there.iter_mut().enumerate().filter(|(_, there)| **there) {
-        *there = tests.iter().any(|t| t.matches(Block(state as u16)));
-        any |= *there;
+    let mut answers = vec![Answer::No; STATE_CAPACITY];
+    let (mut any, mut unsure) = (false, 0);
+    for (state, n) in there.iter().enumerate().filter(|(_, n)| **n > 0) {
+        for test in &tests {
+            match test.answer(Block(state as u16)) {
+                Answer::Yes => {
+                    answers[state] = Answer::Yes;
+                    break;
+                }
+                Answer::AskNeighbours => answers[state] = Answer::AskNeighbours,
+                Answer::No => {}
+            }
+        }
+        any |= answers[state] != Answer::No;
+        if answers[state] == Answer::AskNeighbours {
+            unsure += u64::from(*n);
+        }
     }
     if !any {
         return Ok(json!([]));
     }
+    // v1.13 Track 14: what a fence joins is asked of each fence.
+    ctx.charge(unsure * tests.len() as u64 * BESIDE_FUEL)?;
     let world = &ctx.server()?.levels[l].world;
-    let is_wanted = |p: &IVec3| world.get_block(*p).and_then(|b| there.get(usize::from(b.0))) == Some(&true);
+    let is_wanted = |p: &IVec3| match world.get_block(*p).and_then(|b| answers.get(usize::from(b.0))) {
+        Some(Answer::Yes) => true,
+        Some(Answer::AskNeighbours) => tests.iter().any(|t| t.matches_in(world, *p)),
+        _ => false,
+    };
     Ok(cells.filter(is_wanted).take(limit).map(values::pos_json).collect())
 }
