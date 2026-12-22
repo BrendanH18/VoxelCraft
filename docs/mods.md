@@ -250,18 +250,22 @@ or `{"error": "text"}`. A wrong argument is an error, never a trap. A bad
 pointer is a trap. Where an operation needs the world and has none, `call`
 gives an error and `block_get` and `block_set` give -1.
 
-**Limits.** Fuel, not time, so a mod behaves alike everywhere. One event may
-use 50,000,000. A mod can have 100,000,000 at most and gets 10,000,000 back
-each tick, so it can do a lot now and then but not in every tick. An operation
-charges fuel for the work it asks for. The log says which mods take the time
-when all of them together need more than 25 ms of each tick. Requests, replies and answers are at most
-1 MiB. Calls go 4,096 deep at most, and a function table has 65,536 entries
-at most. A mod that runs out of fuel, grows past its memory limit or goes too
-deep is stopped. A module may have one memory, with 32-bit addresses, and at
-most 50,000 functions, 1,000 globals, 1,000 data segments, 1,000 element
-segments and 100 tables. A function may have 32 parameters and 32 results.
-Functions shorter than 40 bytes on average are refused, which only a module
-made to be slow to compile has. The numbers live in one place, `limits.rs`.
+**Limits.** Fuel, not time, so a mod behaves alike everywhere. A million is
+about half a millisecond on a fast server for ordinary code and most
+operations, a few for the slowest, and up to 17 for code made to be slow, such
+as loads from all over a large memory: a player who installs a mod trusts it
+not to slow the game. One event may use 50,000,000. A mod can have 100,000,000
+at most and gets 10,000,000 back each tick, so it can do a lot now and then but
+not in every tick. An operation charges fuel for the work it asks for. The log
+says which mods take the time when all of them together need more than 25 ms of
+each tick. Requests, replies and answers are at most 1 MiB. Calls go 4,096 deep
+at most, and a function table has 65,536 entries at most. A mod that runs out
+of fuel, grows past its memory limit or goes too deep is stopped. A module may
+have one memory, with 32-bit addresses, and at most 50,000 functions, 1,000
+globals, 1,000 data segments, 1,000 element segments and 100 tables. A function
+may have 32 parameters and 32 results. Functions shorter than 40 bytes on
+average are refused, which only a module made to be slow to compile has. The
+numbers live in one place, `limits.rs`.
 
 ## Events
 
@@ -1147,8 +1151,7 @@ again. The reply is null.
 #### What they cost
 
 A call costs 1,000 fuel and 8 for each byte of the request and of the reply.
-On top of that comes what the operation does. A million is about half a
-millisecond on a fast server.
+On top of that comes what the operation does.
 
 | Operation | Fuel |
 |---|---|
@@ -1162,8 +1165,8 @@ millisecond on a fast server.
 | `world.raycast` | 5,000 and 100 for each block of `distance`. With `entities`, 100 for each entity of the level and a look-up for each in `ignore` |
 | `world.explode` | 100,000 and 100 for each entity of the level. Then 250,000 times the power squared if it breaks blocks, and 60 for each block of the lines from it to every entity within twice its power: (2 × width + 2)² × (2 × height + 2) lines to each |
 | `world.drop_item` | 5,000 and the item's data |
-| Data | 10,000 each time it is made: once to read, three times to change. 400 for each tag then, 1,000 more for each that is written, and 20 for each byte of SNBT given |
-| An entity's UUID, looked up | 10 for each loaded entity of every level and 640 for each player |
+| Data | 10,000 each time it is made: once to read, three times to change. 400 for each tag then, 1,000 more for each that is written, and 40 for each byte of SNBT given |
+| An entity's UUID, looked up | 10 for each loaded entity of every level and 640 for each player. Every operation that takes one pays it, also for the `as` of `command.run` and a UUID in a command or a text component. Where only players are looked for it is less |
 | `entity.get` | 5,000 and 5 for each mob of the level |
 | `entity.find` | 100 for each entity of the level, what `entity.get` costs for each one returned, and 250 for each kind of entity there times each `type` |
 | `entity.summon` | 10,000 and the data |
@@ -1361,12 +1364,15 @@ commands (`/op`, `/deop`, `/ban`, `/pardon`, `/kick`, `/whitelist`, `/stop`,
 `/execute`, functions and command blocks use. `/datapack create`, which writes
 files, is refused too.
 
-**What it costs.** 20,000 fuel, 4,000 for each command that runs (each line of
-a function is one), and then the work it does: about 300 for each entity looked
-at and 4,800 for each block changed. A mod that hasn't enough is stopped, as
-everywhere, and the command ends there; what it did so far stays. `/place`
-costs 5,000,000 and a template's blocks, `/datapack` 20,000,000, and `/locate`
-and `/reload` 40,000,000, most of what an event may use.
+**What it costs.** 20,000 fuel and 40 for each byte of the line, 4,000 for each
+command that runs (each line of a function is one), and then the work it does:
+about 300 for each entity looked at and 4,800 for each block changed. A
+function's macro lines are read again each time: 2,400 for each and 40 for each
+of its bytes. A UUID costs [a look-up](#what-they-cost), and `/ride` 75 for
+each mob of the levels. A mod that hasn't enough is stopped, as everywhere, and
+the command ends there; what it did so far stays. `/place` costs 5,000,000 and
+a template's blocks, `/datapack` 20,000,000, and `/locate` and `/reload`
+40,000,000, most of what an event may use.
 
 **What it can't do**, so that a mistake doesn't end the game:
 

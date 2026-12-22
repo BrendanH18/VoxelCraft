@@ -426,7 +426,7 @@ impl Server<'_> {
         };
         for f in functions {
             // v1.13 Track 7: a mod pays for reading the lines made here.
-            self.mod_pays(|| 8 * f.macros())?;
+            self.mod_pays(|| f.reading(arguments))?;
             let lines = match f.instantiate(arguments) {
                 Ok(lines) => lines,
                 Err(e) => {

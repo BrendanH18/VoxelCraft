@@ -85,7 +85,9 @@ pub fn parse(r: &mut Reader) -> Parse<FillBiomeCmd> {
         r.literal(&["replace"])?;
         r.space()?;
         let at = r.at;
-        r.suggest(at, tag_suggestions());
+        if r.offers(at) {
+            r.suggest(at, tag_suggestions());
+        }
         if r.eat('#') {
             filter = BiomeFilter::Tag(tag_argument(r, at)?);
         } else {

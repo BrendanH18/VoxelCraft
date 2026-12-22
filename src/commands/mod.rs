@@ -626,6 +626,12 @@ pub struct Server<'a> {
     /// The work a mod pays for each player or entity the running command
     /// names ([`Self::toll`]).
     each: u64,
+    /// v1.13: the work a mod's command or text counts for each entity it
+    /// names by UUID; 0 when no mod asked.
+    look: u64,
+    /// Work a mod still has to pay, done where nothing could be charged
+    /// ([`Self::owe`]).
+    owed: std::cell::Cell<u64>,
 }
 
 /// The most feedback lines one command keeps: the chat's own history.
@@ -682,6 +688,8 @@ impl<'a> Server<'a> {
             nested: 0,
             allowance: None,
             each: 0,
+            look: 0,
+            owed: Default::default(),
         }
     }
 

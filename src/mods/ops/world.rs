@@ -366,7 +366,7 @@ fn raycast(ctx: &mut Ctx, args: &Args) -> OpResult {
     }
     if entities {
         let server = ctx.server()?;
-        let fuel = super::entity::scan_fuel(server, l) + ignore.len() as u64 * super::entity::look_fuel(server);
+        let fuel = super::entity::scan_fuel(server, l) + ignore.len() as u64 * values::look_fuel(server);
         ctx.charge(fuel)?;
         let server = ctx.server()?;
         let ignored: Vec<Target> = ignore.iter().filter_map(|id| values::find_target(server, id)).collect();

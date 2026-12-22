@@ -21,6 +21,7 @@ use crate::agent::PermissionLevel;
 use crate::agent::command::XpChange;
 use crate::inventory::Stack;
 use crate::loot_data::slot;
+use crate::mods::values;
 use crate::rules::GameMode;
 use crate::text::Text;
 use crate::world::terrain::Dimension;
@@ -242,10 +243,13 @@ impl Server<'_> {
             level: PermissionLevel::Gamemasters,
         };
         let start = BUDGET.saturating_sub(limits.tests);
+        let look = values::look_fuel(self) / crate::mods::limits::SELECTOR_TEST_FUEL;
+        let looked = std::mem::replace(&mut self.look, look);
         let before = std::mem::replace(&mut self.spent, start);
         let mut budget = text::Budget::new(limits.reads, limits.bytes);
         let result = self.resolve_within(&t.component, &source, reader.map(Target::Player), &mut budget);
         let tests = std::mem::replace(&mut self.spent, before) - start;
+        self.look = looked;
         (result, TextWork { tests, reads: (limits.reads - budget.reads_left()) as u64 })
     }
 }

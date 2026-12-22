@@ -1,6 +1,5 @@
-//! Security review of v1.13: what a hostile mod can make the game do. Each
-//! test states what should hold and is ignored, since it fails or only
-//! prints a measurement today.
+//! Security review of v1.13: what a hostile mod can make the game do. An
+//! ignored test only prints a measurement, or states what doesn't hold yet.
 //! `cargo test --profile ci --locked --lib mods::tests::review -- --ignored --nocapture --test-threads 1`
 
 use std::time::Instant;
@@ -52,6 +51,7 @@ fn cost(name: &str, request: Value, times: u32, entities: usize, players: usize)
     let refs = refs.map(|(i, session)| PlayerRef { name: format!("Player{i}"), selected: 0, session }).collect();
     let rules = GameRules::default();
     let mut board = Scoreboard::default();
+    board.add_objective("x", crate::scoreboard::Criterion::Dummy, "x");
     let level = LevelRef { dimension: Dimension::Overworld, world: &mut world, entities: &mut all };
     let mut server = Server::new(refs, Dimension::Overworld, vec![level], &rules, 7);
     server.scoreboard = Some(&mut board);
@@ -69,23 +69,54 @@ fn cost(name: &str, request: Value, times: u32, entities: usize, players: usize)
 
 const NOBODY: &str = "12345678-1234-4234-8234-123456789abc";
 
-/// Looking an entity up by UUID goes through every one there is, and only
-/// some operations charge for that.
+/// Looking an entity up by UUID goes through every one there is, and an
+/// operation that does pays for that, whoever finds it.
 #[test]
-#[ignore = "review: uncharged UUID look-ups"]
 fn looking_for_an_entity_is_paid_for_everywhere() {
-    let charged = cost("look-get", json!({"op": "entity.get", "entity": NOBODY}), 100, 8_000, 1);
-    let run = cost("look-run", json!({"op": "command.run", "command": "x", "as": NOBODY}), 2_000, 8_000, 1);
-    let sound = cost(
-        "look-sound",
+    let run = |line: &str| json!({"op": "command.run", "command": line});
+    let requests = [
+        json!({"op": "entity.get", "entity": NOBODY}),
+        json!({"op": "command.run", "command": "x", "as": NOBODY}),
         json!({"op": "effect.sound", "sound": "ui.button.click", "entity": NOBODY}),
-        2_000,
-        8_000,
-        1,
-    );
-    let each = |(ms, fuel): (f64, f64)| ms / fuel;
-    assert!(each(run) < 5.0 * each(charged), "command.run: {:.0} ms a million", each(run));
-    assert!(each(sound) < 5.0 * each(charged), "effect.sound: {:.0} ms a million", each(sound));
+        json!({"op": "score.get", "holder": NOBODY, "objective": "x"}),
+        json!({"op": "score.set", "holder": NOBODY, "objective": "x", "value": 1}),
+        run(&format!("kill {NOBODY}")),
+        run(&format!("execute as {NOBODY} run seed")),
+        run(&format!("execute as {NOBODY} at {NOBODY} if entity {NOBODY} run seed")),
+        run(&format!("damage {NOBODY} 1")),
+        json!({"op": "player.message", "all": true, "text": {"selector": NOBODY}}),
+    ];
+    for (i, request) in requests.into_iter().enumerate() {
+        let used = |entities| cost(&format!("look-{i}-{entities}"), request.clone(), 5, entities, 1).1 * 1e6 / 5.0;
+        let each = ((used(3_000) - used(0)) / 3_000.0).round();
+        assert!(each >= limits::LOOK_FUEL as f64, "{request}: {each} fuel for each entity");
+    }
+}
+
+/// A lore line may choose entities, and the item's functions only read the
+/// game: that is paid for as well.
+#[test]
+fn entities_an_item_names_are_paid_for() {
+    let lore = vec![r#"{selector:"@e[type=pig]"}"#; 50].join(",");
+    let lore = format!(r#"{{type:"set_lore",entity:"this",mode:"append",lore:[{lore}]}}"#);
+    let table = format!(r#"{{pools:[{{rolls:1,entries:[{{type:"item",name:"stone",modifier:{lore}}}]}}]}}"#);
+    let line = format!("execute as @p run loot spawn 8 70 8 loot {table}");
+    let request = json!({"op": "command.run", "command": line});
+    let used = |entities| cost(&format!("lore-{entities}"), request.clone(), 1, entities, 1).1 * 1e6;
+    let each = (used(2_000) - used(0)) / 2_000.0;
+    assert!(each >= 50.0 * limits::COMMAND_WORK_FUEL as f64, "{each} fuel for each entity");
+}
+
+/// A long line takes time to read, and so do a function's macro lines each
+/// time it runs.
+#[test]
+fn the_length_of_a_line_is_paid_for() {
+    let used = |n: usize| {
+        let line = format!("say {}", "a ".repeat(n));
+        cost(&format!("length-{n}"), json!({"op": "command.run", "command": line}), 5, 0, 1).1 * 1e6 / 5.0
+    };
+    let each = (used(10_000) - used(0)) / 20_000.0;
+    assert!(each >= limits::LINE_FUEL as f64, "{each} fuel a byte");
 }
 
 /// `/ride` for the lowest of a tower of pigs: milliseconds, and fuel in
@@ -124,19 +155,28 @@ fn ride_with(height: usize) -> (f64, f64) {
     (millis, used)
 }
 
-/// `/ride` looks through every rider for the vehicle, and each looks at
-/// every mob for its own. `entity.ride` has a limit; the command has none.
+/// `/ride` looks for the riders among all mobs. `entity.ride` has a limit;
+/// the command has none, as in Java.
 #[test]
-#[ignore = "review: towers of riders"]
 fn mounting_a_tower_is_paid_for() {
-    let took = [100, 1_000, 4_000].map(ride_with).map(|(millis, used)| millis / used);
-    assert!(took[2] < 5.0 * took[0], "{took:.0?} ms a million");
+    let [low, high] = [100, 4_000].map(|height| ride_with(height).1 * 1e6);
+    let each = (high - low) / 3_900.0;
+    assert!(each >= limits::COMMAND_WORK_FUEL as f64 / 4.0, "{each} fuel for each mob");
 }
 
-/// A long command line that fails at its end is read for the bytes alone.
+/// The game's main thread has 1 MiB of stack on Windows, which 5,875 riders
+/// on each other once took.
 #[test]
-#[ignore = "review: a measurement of parsing"]
-fn how_long_command_lines_take_to_read() {
+fn a_tower_of_all_the_mobs_there_may_be_is_climbed() {
+    let ride = || ride_with(limits::ENTITIES - 10);
+    std::thread::Builder::new().stack_size(1 << 20).spawn(ride).unwrap().join().unwrap();
+}
+
+/// A long command line that fails at its end is read for the bytes alone,
+/// and long JSON is kept or not.
+#[test]
+#[ignore = "a measurement of parsing"]
+fn how_long_long_requests_take_to_read() {
     let long = |start: &str, part: &str, end: &str| {
         let n = (32_400 - start.len() - end.len()) / part.len();
         format!("{start}{}{end}", part.repeat(n))
@@ -160,6 +200,14 @@ fn how_long_command_lines_take_to_read() {
     for (i, line) in lines.iter().enumerate() {
         cost(&format!("line-{i}"), json!({"op": "command.run", "command": line}), 20, 0, 1);
     }
+    for (i, one) in [json!({"": 0}), json!([0]), json!(0), json!("")].into_iter().enumerate() {
+        // As much as fits in the mod's one page of memory.
+        let list = vec![one.clone(); 60_000 / (one.to_string().len() + 1)];
+        for times in [1, 40] {
+            let set = json!({"op": "storage.set", "key": "k", "value": list});
+            cost(&format!("json-{i}-{times}"), set, times, 0, 1);
+        }
+    }
 }
 
 /// Lines with `n` lists or compounds in each other.
@@ -180,8 +228,6 @@ fn deep(kind: &str, n: usize) -> String {
             let body = json!([{"type": "item", "item": item}]);
             json!({"inline": {"type": "minecraft:notice", "title": "", "body": body}}).to_string()
         }
-        // Pigs on each other, and no line.
-        "tower" => String::new(),
         _ => unreachable!("{kind}"),
     }
 }
@@ -197,10 +243,6 @@ fn child_runs_a_deep_line() {
     let (kind, n, stack) = (next(), next().parse().unwrap(), next().parse().unwrap());
     let line = deep(&kind, n);
     let run = move || {
-        if kind == "tower" {
-            ride_with(n);
-            return;
-        }
         if kind == "function" {
             let files = vec![("t:deep".to_owned(), line.into_bytes())];
             let library = crate::commands::function::FunctionLibrary::from_files(files, Vec::new());
@@ -233,20 +275,14 @@ fn deep_command_lines_dont_end_the_game() {
         done.status.success()
     };
     let mut ended = Vec::new();
-    for kind in
-        ["tellraw", "item", "item-closed", "nbt", "path", "selector", "predicate", "function", "lan-dialog", "tower"]
-    {
+    for kind in ["tellraw", "item", "item-closed", "nbt", "path", "selector", "predicate", "function", "lan-dialog"] {
         let bytes = match kind {
             "lan-dialog" => crate::lan::MAX_DIALOG_JSON,
             // The longest line there may be has two million.
             "function" => 1_900_000,
             _ => 32_400,
         };
-        let most = match kind {
-            // The entities a mod can fill a level with.
-            "tower" => 8_000,
-            _ => (bytes - deep(kind, 0).len()) / (deep(kind, 1).len() - deep(kind, 0).len()),
-        };
+        let most = (bytes - deep(kind, 0).len()) / (deep(kind, 1).len() - deep(kind, 0).len());
         for (name, stack) in [("1 MiB", 1 << 20), ("8 MiB", 8 << 20)] {
             if survives(kind, most, stack) {
                 println!("{kind}: {most} deep is fine with {name}");

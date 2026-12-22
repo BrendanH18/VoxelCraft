@@ -49,7 +49,19 @@ impl<'a> Reader<'a> {
 
     /// A reader of text no player is typing: it makes no suggestions.
     pub fn quiet(text: &'a str) -> Self {
-        Self { quiet: true, ..Self::new(text, &[]) }
+        Self::quiet_among(text, &[])
+    }
+
+    /// The same where `players` are online.
+    pub fn quiet_among(text: &'a str, players: &'a [String]) -> Self {
+        Self { quiet: true, ..Self::new(text, players) }
+    }
+
+    /// Whether words offered from `start` could be suggested, for a caller
+    /// that has to put the list together first: a long line would make it
+    /// once for each of its arguments.
+    pub fn offers(&self, start: usize) -> bool {
+        !self.quiet && !self.text[start.min(self.text.len())..].contains(char::is_whitespace)
     }
 
     pub fn rest(&self) -> &'a str {
@@ -106,10 +118,10 @@ impl<'a> Reader<'a> {
     /// Offers `words` for what is typed from `start` to the end, when the
     /// end is still inside this argument.
     pub fn suggest<S: AsRef<str>>(&mut self, start: usize, words: impl IntoIterator<Item = S>) {
-        let typed = &self.text[start.min(self.text.len())..];
-        if self.quiet || typed.contains(char::is_whitespace) {
+        if !self.offers(start) {
             return;
         }
+        let typed = &self.text[start.min(self.text.len())..];
         // Some registries supply bare paths, others fully qualified ids.
         // Preserve an explicit namespace exactly once in the input.
         let path = typed.strip_prefix("minecraft:");
