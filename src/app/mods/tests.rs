@@ -182,7 +182,7 @@ fn a_mod_that_hangs_is_stopped_and_the_others_and_the_world_go_on() {
     let request = r#"{"op":"events.subscribe","events":["tick"]}"#;
     assert_eq!(request.len(), 43);
     // Writes its request byte by byte, then loops for ever at a tick.
-    let stores: String = (request.bytes().chain([b' ']).enumerate())
+    let stores: String = (request.bytes().chain(*b" ").enumerate())
         .map(|(i, b)| format!("(i32.store8 (i32.const {}) (i32.const {b}))", 1024 + i))
         .collect();
     f.add("hangs", &module(&(stores + subscribe), "(loop $l (br $l))"));
