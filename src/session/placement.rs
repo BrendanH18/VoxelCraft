@@ -510,6 +510,8 @@ impl PlayerSession {
                             || below.is_some_and(crate::world::sugar_cane::is_cane)
                             || world.cane_has_water(at))
                         && (!block.is_mushroom() || world.mushroom_survives(at))
+                        // v1.14 Track 2: `CactusBlock.canSurvive`'s open sides.
+                        && (block != Block::CACTUS || world.cactus_survives(at))
                         // `CropBlock.canSurvive`: seeds need light 8.
                         && (!crate::world::crops::needs_light(block) || world.crop_has_light(at));
                     if !support || !world.redstone_supported(at, block) {
@@ -552,6 +554,12 @@ impl PlayerSession {
         let watered =
             |world: &World, at: IVec3, b: Block| b.with_water(world.get_block(at).is_some_and(waterlog::holds_source));
         block = watered(world, cell, block);
+        // v1.14 Track 2: `LeavesBlock.getStateForPlacement` (`persistent`) and
+        // `PathBlock.getStateForPlacement` (dirt under a solid block).
+        block = crate::world::leaves::placed(block);
+        if block == Block::DIRT_PATH && !world.path_survives(cell) {
+            block = Block::DIRT;
+        }
         let partner = partner.map(|(at, b)| (at, watered(world, at, b)));
         block = crate::world::wall_states::reshaped(block, |d| world.get_block(cell + d).unwrap_or(Block::AIR));
         // v1.2 Track 8: `SnowyBlock.getStateForPlacement`: grass, podzol and

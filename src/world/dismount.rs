@@ -34,7 +34,7 @@ pub fn is_block_dangerous(b: Block) -> bool {
         || super::utilities::campfire::is_lit_campfire(b)
         || b == super::utilities::LAVA_CAULDRON
         || b == super::wither_rose::WITHER_ROSE
-        || b == Block::CACTUS
+        || b.canonical() == Block::CACTUS
         || b.name() == "sweet berry bush"
         || b == super::scaffolding::POWDER_SNOW
 }

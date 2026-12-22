@@ -2127,7 +2127,7 @@ impl PlayerSession {
             && crate::datapack::game_tags::block_or(
                 crate::datapack::game_tags::BlockTag::TurnsIntoDirtPath,
                 block,
-                || matches!(block, Block::GRASS | Block::DIRT | Block::SNOWY_GRASS),
+                || flattens(block),
             )
             && open_above
             && world.set_block(pos, Block::DIRT_PATH)
@@ -2159,10 +2159,15 @@ impl PlayerSession {
             if crate::datapack::game_tags::block_or(
                 crate::datapack::game_tags::BlockTag::TurnsIntoFarmland,
                 block,
-                || matches!(block, Block::GRASS | Block::DIRT),
+                || matches!(block, Block::GRASS | Block::SNOWY_GRASS | Block::DIRT_PATH | Block::DIRT),
             ) && open_above
                 && world.set_block(pos, Block::FARMLAND)
             {
+                wear(self);
+                return Some(Used::Tilled { cell: pos });
+            }
+            // v1.14 Track 2: coarse dirt becomes dirt first.
+            if block == crate::world::overworld_blocks::COARSE_DIRT && open_above && world.set_block(pos, Block::DIRT) {
                 wear(self);
                 return Some(Used::Tilled { cell: pos });
             }
@@ -2241,6 +2246,13 @@ impl PlayerSession {
         }
         None
     }
+}
+
+/// `#turns_into_dirt_path`: what a shovel makes a path of.
+fn flattens(b: Block) -> bool {
+    use crate::world::overworld_blocks::{COARSE_DIRT, MYCELIUM, PODZOL, ROOTED_DIRT};
+    let b = crate::world::snowy::snowy_of(b).map_or(b, |(plain, _)| plain);
+    matches!(b, Block::GRASS | Block::DIRT | PODZOL | COARSE_DIRT | MYCELIUM | ROOTED_DIRT)
 }
 
 /// The item pick-block (middle click) looks for: crops give seeds, and

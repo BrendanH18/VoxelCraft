@@ -641,8 +641,19 @@ fn wood(b: Block, d: Block) -> Option<Vec<Pair>> {
     if let Some(age) = world::overworld_blocks::propagule_age(d) {
         return Some(vec![("age", number(age)), ("hanging", "true")]);
     }
-    if let Some((age, leaves)) = world::overworld_blocks::bamboo_stalk(b) {
-        return Some(vec![("age", number(age)), ("leaves", ["none", "small", "large"][usize::from(leaves.min(2))])]);
+    if let Some((age, leaves, stage)) = world::growth_states::bamboo(b) {
+        let leaves = ["none", "small", "large"][usize::from(leaves.min(2))];
+        return Some(vec![("age", number(age)), ("leaves", leaves), ("stage", number(stage))]);
+    }
+    // v1.14 Track 2: how far a leaf is from a log is known only of one that is
+    // too far (`growth_states::Leaf`).
+    if let Some(kind) = world::growth_states::leaf(b) {
+        use world::growth_states::Leaf;
+        return Some(match kind {
+            Leaf::Natural => vec![("persistent", "false")],
+            Leaf::Persistent => vec![("persistent", "true")],
+            Leaf::CutOff => vec![("distance", "7"), ("persistent", "false")],
+        });
     }
     None
 }
@@ -849,6 +860,7 @@ fn plants(b: Block, d: Block) -> Option<Vec<Pair>> {
         .or_else(|| ob::berry_age(b))
         .or_else(|| world::sniffer_plants::torch_age(b))
         .or_else(|| world::sugar_cane::age(b))
+        .or_else(|| world::growth_states::cactus_age(b))
         .or_else(|| world::end_blocks::flower_age(b))
         .or_else(|| world::nether_biome_blocks::Vine::of(b).and_then(|(_, age)| age));
     age.map(|age| vec![("age", number(age))])

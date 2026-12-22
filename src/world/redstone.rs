@@ -996,6 +996,13 @@ impl World {
         if super::scaffolding::is_scaffolding(b) {
             return self.tick_scaffolding(p);
         }
+        // v1.14 Track 2: `CactusBlock.tick` and `PathBlock.tick`.
+        if super::growth_states::cactus_age(b).is_some() {
+            return self.cactus_scheduled_tick(p, b);
+        }
+        if b == Block::DIRT_PATH {
+            return self.path_to_dirt(p);
+        }
         if super::gadgets::is_hook(b) {
             return self.hook_tick(p);
         }
@@ -1641,6 +1648,9 @@ impl World {
                             || family == i64::from(super::eyeblossom::CLOSED.0)
                             || u16::try_from(family).is_ok_and(super::archaeology::owns)
                             || family == i64::from(super::scaffolding::SCAFFOLDING.0)
+                            // v1.14 Track 2: a cactus or path about to give way.
+                            || family == i64::from(Block::CACTUS.0)
+                            || family == i64::from(Block::DIRT_PATH.0)
                             // A pending coral death (`CoralPlantBlock.tryScheduleDieTick`).
                             || u16::try_from(family)
                                 .is_ok_and(|f| super::overworld_flora::live_coral_plant(Block(f))))
@@ -1816,6 +1826,9 @@ impl World {
     /// `updateShape` of `b` at `p` for its neighbour at `p + toward`, with
     /// the shape update's flags and `updateLimit` for `updateOrDestroy`.
     pub(super) fn redstone_shape_update(&mut self, p: IVec3, b: Block, toward: IVec3, flags: u16, limit: u16) {
+        if self.growth_shape_update(p, b, toward, flags, limit) {
+            return;
+        }
         match r::component(b) {
             // v1.0 second gap round R15: `RepeaterBlock.updateShape`: from
             // any side off its own axis (up and down too) it stores

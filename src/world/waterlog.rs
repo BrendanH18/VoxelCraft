@@ -68,6 +68,10 @@ pub const fn pair(id: u16) -> Option<(u16, bool)> {
     if let Some(p) = super::model_states::water_pair(id) {
         return Some(p);
     }
+    // v1.14 Track 2: persistent and cut-off leaves.
+    if let Some(p) = super::growth_states::water_pair(id) {
+        return Some(p);
+    }
     family_pair(id)
 }
 
@@ -238,6 +242,11 @@ pub const fn canonical(id: u16) -> u16 {
     }
     if super::ice_calcite::owns(id) {
         return super::ice_calcite::canonical(id);
+    }
+    // v1.14 Track 2: persistent and cut-off leaves, aged cacti and bamboo
+    // that has stopped growing.
+    if super::growth_states::owns(id) {
+        return super::growth_states::canonical(id);
     }
     if id >= FIRST && id < FIRST + COUNT { CANONICAL[(id - FIRST) as usize] } else { id }
 }

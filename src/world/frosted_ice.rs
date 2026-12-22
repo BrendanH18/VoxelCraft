@@ -79,7 +79,7 @@ impl World {
             for d in FACES {
                 let q = p + d;
                 if self.get_block(q).is_some_and(|b| owns(b.0)) && self.frosted_neighbours(q, NEIGHBORS_TO_MELT) {
-                    self.melt_frosted_ice(q);
+                    self.melt_ice(q);
                 }
             }
         }
@@ -147,15 +147,16 @@ impl World {
             );
             false
         } else {
-            self.melt_frosted_ice(p);
+            self.melt_ice(p);
             true
         }
     }
 
-    /// `IceBlock.melt`: water, or nothing where water evaporates (the Nether).
+    /// `IceBlock.melt`, of any ice: water, or nothing where water evaporates
+    /// (the Nether).
     /// v1.9 Track 2: Java 26.4 posts `block_destroy` with the melted state
     /// first, in either case.
-    fn melt_frosted_ice(&mut self, p: IVec3) {
+    pub(super) fn melt_ice(&mut self, p: IVec3) {
         let Some(old) = self.get_block(p) else { return };
         self.post_destroyed(p, old);
         let into =

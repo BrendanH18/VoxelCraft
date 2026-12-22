@@ -111,10 +111,12 @@ fn a_block_without_properties_is_javas_default_state() {
 
 /// States that keep fewer properties than their block's others: from older
 /// saves, beds without `facing` and a portal and a bone block without `axis`,
-/// and redstone dust whose sides the blocks beside it decide (only a dot
-/// keeps them). What they keep may name one that keeps more.
+/// leaves whose `distance` nobody has worked out, and redstone dust whose
+/// sides the blocks beside it decide (only a dot keeps them). What they keep
+/// may name one that keeps more.
 fn keeps_less(b: Block) -> bool {
-    matches!(b.0, 98 | 99 | 592..=623 | 104 | 1581 | 1100..=1115)
+    use crate::world::growth_states::{Leaf, leaf};
+    matches!(b.0, 98 | 99 | 592..=623 | 104 | 1581 | 1100..=1115) || leaf(b) == Some(Leaf::Natural)
 }
 
 /// Every state is what its whole name says, whichever state of its block a

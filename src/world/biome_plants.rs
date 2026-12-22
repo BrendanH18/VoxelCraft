@@ -186,8 +186,8 @@ pub fn can_stay_on(block: Block, below: Block) -> Option<bool> {
                 || below.stained_terracotta_color().is_some()
         }
         10008 => below == TALL_DRY_GRASS,
-        // A cactus flower sits on a cactus or any solid block.
-        _ => below == Block::CACTUS || below.is_opaque(),
+        // v1.14 Track 2: `CactusFlowerBlock.mayPlaceOn`.
+        _ => super::cactus::flower_stands_on(below),
     })
 }
 

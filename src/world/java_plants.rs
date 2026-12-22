@@ -52,7 +52,6 @@ const SKIPPED: [&str; 6] = [
 
 /// One placed patch feature.
 struct Patch {
-    #[cfg_attr(not(test), allow(dead_code))]
     name: String,
     biomes: Vec<Biome>,
     placement: Vec<Step>,
@@ -177,6 +176,46 @@ fn patches() -> &'static Patches {
     })
 }
 
+/// The placed patches of the features tagged `#can_spawn_from_bone_meal`
+/// (`flower_default`, `flower_plain`, `wildflower` and so on), but for the
+/// pale garden's, which isn't a patch here.
+const BONE_MEAL: [&str; 9] = [
+    "flower_default",
+    "flower_warm",
+    "flower_flower_forest",
+    "flower_swamp",
+    "flower_plains",
+    "flower_meadow",
+    "flower_cherry",
+    "wildflowers_birch_forest",
+    "wildflowers_meadow",
+];
+
+impl Generator {
+    /// v1.14 Track 2: one flower that bone meal brings up at `p` in `biome`:
+    /// any of `BiomeGenerationSettings.getBoneMealFeatures`, evenly, and the
+    /// plant its provider gives there, with a double plant's upper half.
+    pub(in crate::world) fn bone_meal_flower(biome: Biome, p: IVec3, rng: &mut Rng) -> Option<Plant> {
+        if biome == Biome::PaleGarden {
+            return Some((crate::world::eyeblossom::CLOSED, None));
+        }
+        let table = patches();
+        let mut flowers = [None; 2];
+        let mut n = 0;
+        for &i in table.by_biome.get(&biome)? {
+            let patch = &table.patches[i];
+            if n < flowers.len()
+                && BONE_MEAL.contains(&patch.name.as_str())
+                && let Feature::SimpleBlock(to_place) = &patch.feature
+            {
+                flowers[n] = Some(to_place);
+                n += 1;
+            }
+        }
+        if n == 0 { None } else { flowers[rng.below(n as u32) as usize]?.sample(p, rng) }
+    }
+}
+
 /// A list in the fixtures, empty when it's missing.
 fn list(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
@@ -253,7 +292,7 @@ impl Int {
 }
 
 /// A plant: its block and, for a double plant, its upper half.
-type Plant = (Block, Option<Block>);
+pub(in crate::world) type Plant = (Block, Option<Block>);
 
 /// A Java block state (an id, or an id with properties) as the engine's
 /// block, with its upper half for double plants.

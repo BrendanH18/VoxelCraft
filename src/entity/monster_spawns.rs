@@ -499,7 +499,7 @@ pub(super) fn entity_can_stand_on(b: Block) -> bool {
 /// v1.0 second gap round R13: `BlockState.isSolid` (`calculateSolid`): a
 /// collision shape whose bounds average at least 0.7291667 of a block
 /// across their three sides, or are a full block high.
-pub(super) fn legacy_solid(b: Block) -> bool {
+pub(crate) fn legacy_solid(b: Block) -> bool {
     use crate::world::shape;
     let boxes = shape::collision_or_cube(b, |_| Block::AIR, Block::AIR, shape::Above::NONE);
     let s = boxes.as_slice();

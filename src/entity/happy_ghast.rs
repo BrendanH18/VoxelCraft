@@ -654,7 +654,7 @@ pub fn avoids(b: crate::world::block::Block) -> bool {
         return v;
     }
     use crate::world::block::Block;
-    b == Block::CACTUS
+    b.canonical() == Block::CACTUS
         || b == Block::MAGMA
         || b.is_fire()
         || matches!(b.name(), "sweet berry bush" | "wither rose")

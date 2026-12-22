@@ -321,7 +321,8 @@ impl World {
             }
             let above = p + IVec3::Y;
             match self.get_block(above) {
-                Some(a) if !a.can_stay_on(b) => {
+                // A cactus breaks on its own tick (`CactusBlock.updateShape`).
+                Some(a) if !a.can_stay_on(b) && super::growth_states::cactus_age(a).is_none() => {
                     // A plant or torch that just lost its support pops off;
                     // kelp and seagrass leave their water behind.
                     self.edit(above, if a.is_waterlogged() { Block::WATER } else { Block::AIR }, true);

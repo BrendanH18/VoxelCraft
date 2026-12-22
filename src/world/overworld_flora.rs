@@ -17,11 +17,6 @@ pub(super) fn live_coral_plant(b: Block) -> bool {
         || matches!(super::utilities::wall_fan_of(b), Some((_, false, _, _)))
 }
 
-/// A bamboo shoot or stalk of either age.
-fn is_bamboo(b: Block) -> bool {
-    matches!(ob::thick_bamboo(b.canonical()).0, 2022..=2025)
-}
-
 impl World {
     /// Re-checks the plants around a changed cell: hanging plants need what
     /// they hang from, wall plants their wall, double plants both halves.
@@ -295,16 +290,6 @@ impl World {
                     self.edit(p, ob::cocoa(age + 1, wall), true);
                 }
             }
-            // Bamboo shoots and stalks grow up one in three ticks, to 12-16 tall.
-            2022..=2025 => {
-                if self.one_in(3) && self.get_block(p + IVec3::Y) == Some(Block::AIR) && self.lit_enough(p + IVec3::Y) {
-                    let height =
-                        (0..16).take_while(|&d| self.get_block(p - IVec3::Y * d).is_some_and(is_bamboo)).count();
-                    if height < 12 + (self.roll() % 5) as usize {
-                        self.grow_bamboo(p);
-                    }
-                }
-            }
             // Budding amethyst (Java `BuddingAmethystBlock.randomTick`): one
             // tick in five, a random one of the six faces starts a small bud
             // facing out of it or grows the bud already facing that way.
@@ -391,39 +376,6 @@ impl World {
         self.growth_light(p, false) >= 9
     }
 
-    /// Adds one stalk on top of the bamboo at `p` (v1.0 gap track 6c:
-    /// Java's rules, with the stalks' `age`). A shoot
-    /// (`BambooSaplingBlock.growBamboo`) puts a thin stalk with small leaves
-    /// above itself and becomes a bare thin stalk under it (its
-    /// `updateShape`). A stalk (`BambooStalkBlock.growBamboo`) puts one with
-    /// small leaves above a bare stalk, or with large ones above a leafy
-    /// stalk, which then has small leaves and the stalk under it none; the
-    /// new stalk is thick (`age=1`) above a thick one or once the stalk is
-    /// three tall, so a grown shoot's lowest three stay thin.
-    fn grow_bamboo(&mut self, p: IVec3) {
-        let top = p + IVec3::Y;
-        let Some(here) = self.get_block(p).map(|b| b.canonical()) else { return };
-        if here == ob::BAMBOO_SAPLING {
-            self.edit(top, ob::bamboo(0, 1), true);
-            self.edit(p, ob::bamboo(0, 0), true);
-            return;
-        }
-        let stalk = |b: Option<Block>| b.map(Block::canonical).and_then(ob::bamboo_stalk);
-        let (below, two_below) = (stalk(self.get_block(p - IVec3::Y)), stalk(self.get_block(p - IVec3::Y * 2)));
-        let leaves = match below {
-            Some((age, l)) if l != 0 => {
-                if let Some((two_age, _)) = two_below {
-                    self.edit(p - IVec3::Y, ob::bamboo(age, 1), true);
-                    self.edit(p - IVec3::Y * 2, ob::bamboo(two_age, 0), true);
-                }
-                2
-            }
-            _ => 1,
-        };
-        let age = if stalk(Some(here)).is_some_and(|(a, _)| a == 1) || two_below.is_some() { 1 } else { 0 };
-        self.edit(top, ob::bamboo(age, leaves), true);
-    }
-
     /// Bone meal on one of this module's blocks (`None`: not ours).
     pub(super) fn overworld_bone_meal(&mut self, p: IVec3, b: Block) -> Option<bool> {
         // v1.2 Track 8: kelp and cave vines by their ages.
@@ -449,43 +401,11 @@ impl World {
             // Azaleas grow `TreeGrower.AZALEA`'s tree 45% of the time
             // (v1.0 second gap round R7c: Java's `azalea_tree` feature).
             1940 | 1941 => self.azalea_bone_meal(p),
-            // Moss spreads over nearby stone and dirt, with plants on top.
-            1907 => {
-                for _ in 0..24 {
-                    let r = self.roll();
-                    let q = p + IVec3::new((r % 7) as i32 - 3, (r / 7 % 3) as i32 - 1, (r / 21 % 7) as i32 - 3);
-                    let Some(g) = self.get_block(q) else { continue };
-                    let mossable =
-                        matches!(g, Block::STONE | Block::DIRT | Block::GRASS | Block::DEEPSLATE | Block::TUFF)
-                            || g == Block::GRANITE
-                            || g == Block::DIORITE
-                            || g == Block::ANDESITE;
-                    if mossable && self.get_block(q + IVec3::Y) == Some(Block::AIR) {
-                        self.edit(q, ob::MOSS_BLOCK, true);
-                        let roll = self.roll() % 10;
-                        if roll < 3 {
-                            let plant = [ob::MOSS_CARPET, Block::TALL_GRASS, ob::AZALEA][(roll % 3) as usize];
-                            self.edit(q + IVec3::Y, plant, true);
-                        }
-                    }
-                }
-                true
-            }
             // Seagrass becomes tall seagrass if there is water above.
             1962 => {
                 if self.get_block(p + IVec3::Y) == Some(Block::WATER) {
                     self.edit(p, ob::TALL_SEAGRASS, true);
                     self.edit(p + IVec3::Y, ob::TALL_SEAGRASS_TOP, true);
-                    true
-                } else {
-                    false
-                }
-            }
-            // Sea pickles on coral spread more pickles around them.
-            // Dry pickles are dead (`SeaPickleBlock.isDead`) and don't grow.
-            1965..=1968 => {
-                if let Some(n) = ob::pickle_count(b).filter(|&n| n < 4 && real.is_waterlogged()) {
-                    self.edit(p, ob::sea_pickles(n + 1), true);
                     true
                 } else {
                     false
@@ -502,18 +422,7 @@ impl World {
                 true
             }
             2070..=2073 => false,
-            2022..=2025 => {
-                let mut top = p;
-                while self.get_block(top + IVec3::Y).is_some_and(is_bamboo) {
-                    top += IVec3::Y;
-                }
-                if self.get_block(top + IVec3::Y) == Some(Block::AIR) {
-                    self.grow_bamboo(top);
-                    true
-                } else {
-                    false
-                }
-            }
+            2022..=2025 => self.bamboo_bone_meal(p, real),
             // Small dripleaf grows into a big one; big dripleaf grows taller
             // (v1.0 second gap round R6c: Java's heights, facing and water).
             1952 | 1953 => {
@@ -909,38 +818,6 @@ mod tests {
             crate::world::java_feature::upper_half(small_dripleaf(Facing::West, false, true)),
             Some(small_dripleaf(Facing::West, true, false))
         );
-    }
-
-    /// v1.0 gap track 6c: bamboo grows by Java's `growBamboo`: a shoot
-    /// becomes a bare thin stalk under a thin one with small leaves, the
-    /// stalk is thin up to three tall and thick above, the top two carry
-    /// large leaves over one with small, the rest none, and a thin stalk follows the rules
-    /// of the thick one (it survives on its kind and drops bamboo).
-    #[test]
-    fn bamboo_grows_thin_then_thick_with_javas_leaves() {
-        let mut w = world();
-        let at = IVec3::new(6, 70, 6);
-        w.set_block(at - IVec3::Y, Block::GRASS);
-        w.set_block(at, ob::BAMBOO_SAPLING);
-        let stalk = |w: &World, dy: i32| w.get_block(at + IVec3::Y * dy).and_then(ob::bamboo_stalk);
-        w.grow_bamboo(at);
-        assert_eq!((stalk(&w, 0), stalk(&w, 1)), (Some((0, 0)), Some((0, 1))));
-        w.grow_bamboo(at + IVec3::Y);
-        assert_eq!(stalk(&w, 2), Some((0, 1)), "still thin: nothing two below the top");
-        w.grow_bamboo(at + IVec3::Y * 2);
-        assert_eq!(stalk(&w, 3), Some((1, 2)), "thick once three tall");
-        assert_eq!((stalk(&w, 2), stalk(&w, 1), stalk(&w, 0)), (Some((0, 1)), Some((0, 1)), Some((0, 0))));
-        w.grow_bamboo(at + IVec3::Y * 3);
-        let column: Vec<_> = (0..5).map(|dy| stalk(&w, dy).unwrap()).collect();
-        assert_eq!(column, [(0, 0), (0, 0), (0, 1), (1, 2), (1, 2)]);
-        w.grow_bamboo(at + IVec3::Y * 4);
-        let column: Vec<_> = (0..6).map(|dy| stalk(&w, dy).unwrap()).collect();
-        assert_eq!(column, [(0, 0), (0, 0), (0, 0), (1, 1), (1, 2), (1, 2)]);
-        // A thin stalk survives on the stalk below and breaks into bamboo
-        // when it loses its ground, as the thick one does.
-        w.set_block(at - IVec3::Y, Block::AIR);
-        assert_eq!(w.get_block(at), Some(Block::AIR));
-        assert!(w.drops.iter().any(|(_, s)| s.item == Item::from_block(ob::BAMBOO)));
     }
 
     /// v1.0 gap track 6c: `BambooStalkBlock.getStateForPlacement`.
