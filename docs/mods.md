@@ -23,6 +23,9 @@ track's verification record says so:
 - The menus, dialogs and sounds the `menu`, `dialog` and `effect` operations
   will use:
   [Track 4](verification/2026-12-22-v1.13-track-4-menus-dialogs-sounds.md).
+- Client code's HUD, keys and what it knows of its player: the `hud`, `key`,
+  `screen` and `client` operations and the `key` events:
+  [Track 10](verification/2026-12-22-v1.13-track-10-client-mods.md).
 
 A track that has to change this contract edits this file in the same commit
 and says so in its record.
@@ -40,7 +43,8 @@ and says so in its record.
 3. **The host decides.** Server code runs only where the world is simulated:
    single-player, the LAN host and the dedicated server. A LAN guest never
    runs it. Client code runs in each player's own game and can only draw,
-   listen to its keys and send messages to its server half.
+   listen to its keys, read what its player's own screen shows and send
+   messages to its server half.
 4. **Nothing installed costs nothing.** Every hook starts with one cheap
    check that is false when no mod listens.
 5. **Release builds abort on panic**, so no mod input may reach a panic. Host
@@ -211,6 +215,7 @@ event still comes.
 | `projectile.hit` | | `projectile`, `block` or none |
 | `explosion` | yes | `power`, `blocks` |
 | `dialog.answered`, `menu.clicked`, `menu.closed` | | see [Screens](#screens) |
+| `key.pressed`, `key.released` | | client code only, to the mod whose key it is; no subscription needed: `id`, `seat`, `player`. See [Keys](#keys) |
 | `message` | | `player`, `channel`, `data` (from the client half) |
 
 A before event named in the "Before" column is `before.<name>`.
@@ -241,7 +246,10 @@ add groups without touching each other's.
 | `mob` | `intent`, `clear_intent`, `variant` (custom mobs) |
 | `dialog`, `menu` | `show`, `close`, `update` |
 | `net` | `send` (server to one client or all; client to server) |
-| `hud`, `key`, `screen` | client only |
+| `hud` | `set`, `remove`, `clear`. Client code only, as are the next three: [Client code](#client-code) |
+| `key` | `register` |
+| `screen` | `info`, `text_size` |
+| `client` | `player` |
 
 `game.info` returns `game`, `api`, `tick`, `world`, `seed` (as text, since
 JSON numbers can't hold every seed), `dedicated` and `hardcore`. `game.time`
@@ -480,10 +488,279 @@ Dialogs and menus work for the host, split-screen players and LAN guests with
 no mod installed. A split-screen player's opens in their own view and is
 answered as that player.
 
-Client code draws a HUD as a list of rectangles, text, items and images
-(`hud.set`), anchored to a corner or edge and clipped to the view. The game
-keeps the list and redraws it, and never calls the mod while drawing. F1
-hides it. `key.register` adds a rebindable key to Options → Controls.
+Menus and dialogs come from server code. Client code can't open a screen of its
+own.
+
+## Client code
+
+A mod's client half runs in the game of each player who has the mod: in
+single-player, on the LAN host, and on a guest of a LAN world or a dedicated
+server, for the guest's own mods. A dedicated server runs none. It hears `tick`
+once a client tick, its timers, its keys and, from its server half, `message`.
+Those are also the only times it runs: it is never called while the game draws.
+It has no storage and can't ask about the world.
+
+**Seats.** A window has one player at the keyboard and up to three more in split
+screen. Each is a *seat* with a view of its own. One instance of the client code
+serves all of them. Seat 0 is the keyboard's player and 1, 2 and 3 are the others
+in the order of their views. When one leaves, or is in another level and
+has no view, those after it move up, so keep the player's UUID to remember
+someone. Operations that take a seat take
+`"seat": 1` or `"player": "<uuid>"`, not both. A seat or player that isn't at
+this window is an error.
+
+There is no player in `vc_init`, so an operation that names or reads a seat
+is an error there. `hud.set` without a seat works. Every operation here may be
+used in any event.
+
+### HUD
+
+A mod shows named *lists* of elements. The game keeps them and draws them each
+frame, until the mod changes them, it stops or the world closes.
+Setting a list again with the same contents costs no drawing.
+
+Lists are drawn over the game's own HUD: the hotbar, hearts, sidebar, titles and
+boss bars. Under F3, the fade of sleep, captions, chat, the player list,
+toasts and every screen. Mods are drawn in load order, a mod's lists in the order
+they were first set, and a list's elements in the order they are given, later ones
+on top. F1 hides them. They are clipped to the player's view.
+
+All distances are GUI pixels, as in Java's GUI: they grow with the GUI Scale
+option. Fractions are allowed, and edges fall on whole pixels of the window.
+
+`hud.set` puts a list in place of the one with that id. Reply: `null`.
+
+| Argument | Default | |
+|---|---|---|
+| `id` | required | 1 to 64 characters |
+| `elements` | required | The elements below. An empty list shows nothing |
+| `anchor` | `"top_left"` | `top_left`, `top`, `top_right`, `left`, `center`, `right`, `bottom_left`, `bottom` or `bottom_right` of the view |
+| `x`, `y` | 0 | How far the list is from that edge, inward: from the right edge leftward and from the bottom upward. From the middle, rightward and downward. -4096 to 4096 |
+| `width`, `height` | what its elements take, from (0, 0) | The size of the box that is placed at the anchor, 0 to 8192. It doesn't clip. Give it to keep a list still while its text changes |
+| `seat` or `player` | every seat | Whose view. A list for every seat is also for those who join later |
+
+Elements are placed from the top left corner of that box. A list for one seat is
+shown there in place of every seat's list with that id; an empty one hides it.
+Setting a list for every seat removes the seats' own with that id. A seat's
+lists go when its player leaves the window.
+
+```json
+{"op": "hud.set", "id": "mana", "anchor": "bottom_left", "x": 4, "y": 4, "elements": [
+  {"type": "rect", "width": 90, "height": 22, "color": "#80000000", "border": "#FFFFFF"},
+  {"type": "item", "x": 3, "y": 3, "item": {"id": "minecraft:lapis_lazuli", "count": 12}},
+  {"type": "text", "x": 23, "y": 3, "text": {"text": "Mana", "bold": true}, "color": "aqua"},
+  {"type": "bar", "x": 23, "y": 13, "width": 60, "value": 0.6, "color": "#3366FF"}
+]}
+```
+
+`hud.remove {id, seat? | player?}` removes a list: without a seat, the one for
+every seat and the seats' own; with one, only that seat's own. Reply: whether
+there was one.
+
+```json
+{"op": "hud.remove", "id": "mana"}
+```
+
+`hud.clear {seat? | player?}` does the same for all of the mod's lists. Reply:
+whether there were any.
+
+```json
+{"op": "hud.clear", "seat": 1}
+```
+
+**Elements.** Each has a `type`, and `x` and `y` from -4096 to 4096 (default
+0). Sizes are 0 to 8192. A colour is `"#RRGGBB"`, `"#AARRGGBB"` with its opacity
+first, or one of Java's sixteen names such as `"dark_red"`. One element that is
+wrong refuses the whole request, and the error names it
+(`elements[3]: "color" must be ...`).
+
+`rect`: a filled rectangle, a border or both.
+
+| Field | Default | |
+|---|---|---|
+| `width`, `height` | required | |
+| `color` | none | The inside. One of `color` and `border` is needed |
+| `border` | none | Drawn inside the rectangle's edges |
+| `border_width` | 1 | 0 to 8192; at most half the rectangle is border |
+
+```json
+{"type": "rect", "x": 2, "y": 2, "width": 80, "height": 20, "color": "#80000000", "border": "gold"}
+```
+
+`text`:
+
+| Field | Default | |
+|---|---|---|
+| `text` | required | Text or a text component as in `/tellraw`, up to 1,024 characters. `keybind` shows the player's key, a mod's own as `"<mod_id>:<key id>"`. `translate` is filled in when the list is set. Click and hover events do nothing |
+| `color` | `"white"` | Where the component has no colour of its own. Its opacity is the whole text's |
+| `shadow` | `true` | |
+| `align` | `"left"` | `x` is each line's left end, `center` its middle or `right` its right end |
+| `scale` | 1 | 0.25 to 16 |
+| `wrap` | none | Breaks lines wider than this, 1 to 8192, measured before `scale`. A newline always breaks |
+
+```json
+{"type": "text", "x": 40, "y": 6, "text": {"text": "Press ", "extra": [{"keybind": "magic:cast"}]}, "align": "center"}
+```
+
+A line is 9 high before `scale`. The game's font has Latin letters only; any
+other character is drawn as a box, as everywhere in the game.
+
+`item`: an item as in a slot, 16 by 16 before `scale`.
+
+| Field | Default | |
+|---|---|---|
+| `item` | required | An item, not an empty one |
+| `scale` | 1 | 0.25 to 16 |
+| `decorations` | `true` | With its count and its damage bar |
+
+```json
+{"type": "item", "x": 4, "y": 4, "item": {"id": "minecraft:diamond_sword", "components": {"minecraft:damage": 300}}}
+```
+
+`image`: a picture, or part of one, stretched to `width` by `height`.
+
+| Field | Default | |
+|---|---|---|
+| `texture` | required | A texture's id without `textures/` and `.png`: `"magic:gui/orb"` is `assets/magic/textures/gui/orb.png` in the mod or a resource pack. Of the game's own, the `block/` and `item/` ones |
+| `width`, `height` | 16 | |
+| `part` | the whole picture | `[x, y, width, height]` in the picture's pixels, each 0 to 1024. What is outside the picture is left off. The game's own count as 16 by 16 |
+| `color` | `"white"` | Multiplies the picture, its opacity too |
+
+```json
+{"type": "image", "texture": "magic:gui/orb", "width": 24, "height": 24, "part": [0, 0, 32, 32], "color": "#C0FFFFFF"}
+```
+
+A picture may be 1,024 by 1,024 pixels; one with a side over 320 is shown in less
+detail. An animated one shows its first frame. It appears within a few ticks of
+being named. One that doesn't exist or can't be read is the purple and black
+square, with a line in the log. All mods' pictures share an area of 1,024 by 332
+and one of 878 by 180 pixels; those that no list shows any more make room, and
+what still doesn't fit is the purple and black square.
+
+`bar`: a rectangle that is filled part of the way.
+
+| Field | Default | |
+|---|---|---|
+| `width` | required | |
+| `height` | 5 | |
+| `value` | required | How full it is, 0 to 1. Less or more counts as 0 or 1 |
+| `color` | `"white"` | The full part |
+| `background` | `"black"` | The empty part |
+| `border`, `border_width` | none, 1 | As for `rect`. The bar is inside it |
+| `toward` | `"right"` | `right`, `left`, `up` or `down` |
+
+```json
+{"type": "bar", "width": 60, "value": 0.6, "color": "#3366FF", "background": "#80000000", "toward": "right"}
+```
+
+**Limits.** A mod may have 64 lists, with 1,024 elements, 128 items among them
+and 4,096 characters of text together. All mods together may have 4,096, 512
+and 16,384. A request over one of these is an error and changes nothing. An
+item's components may be 16 KiB of JSON and 16 levels deep, and all the
+different ones a mod shows while the world is open 1 MiB; damage doesn't count.
+One view draws up to 8,192 quads for a mod and 16,384 for all (a character of
+text is one, or more with a shadow or in bold), covering the view up to 8 times
+for a mod and 24 for all. The lists past that aren't drawn, and the log says so
+once.
+
+### Keys
+
+`key.register` adds a key, in `vc_init` only. Reply: `null`.
+
+| Argument | Default | |
+|---|---|---|
+| `id` | required | `[a-z0-9_.-]{1,64}`, unique in the mod |
+| `name` | required | What the player reads in Key Binds: text or a text component, 1 to 64 characters on one line, without its styles |
+| `default` | none: not bound | Java's name for a key or mouse button: `"key.keyboard.k"`, `"key.keyboard.left.alt"`, `"key.mouse.4"`. One that doesn't exist, and Escape, leave the key unbound, with a line in the log |
+| `pad` | none | The button for players with a controller: `"up"`, `"left"` or `"right"` on the D-pad. They can't change it |
+
+```json
+{"op": "key.register", "id": "cast", "name": "Cast a Spell", "default": "key.keyboard.k", "pad": "up"}
+```
+
+A mod may have 64 keys. They are in Options → Controls → Key Binds under the
+mod's name, after the game's own, and are rebound and reset like those. A key
+that another binding uses is marked on both, even when both are on their defaults,
+and pressing it does both. "Reset Keys" resets the keys of the mods that are
+there. A changed key is saved in `options.txt` as `key_<mod_id>:<id>=<key>` and
+stays there while the mod is away; 1,024 are kept at most.
+
+`key.pressed` is sent when a player presses the key while playing, and
+`key.released` when they let go. Nothing is sent while a screen, the chat or the
+death screen is open. If one opens while the key is held, or the player leaves,
+`key.released` comes at the next client tick. Every `key.pressed` is
+followed by one `key.released`, unless the world closes first.
+
+```json
+{"event": "key.pressed", "tick": 812, "id": "cast", "seat": 0, "player": "<uuid>"}
+{"event": "key.released", "tick": 815, "id": "cast", "seat": 0, "player": "<uuid>"}
+```
+
+### What it knows
+
+`screen.info {seat? | player?}` describes a view, seat 0's by default:
+
+```json
+{"op": "screen.info", "seat": 0}
+{"ok": {
+  "seat": 0, "width": 427.0, "height": 240.0, "scale": 2.0,
+  "screen": null, "hud": true, "debug": false, "language": "en_us",
+  "seats": [{"seat": 0, "player": "<uuid>", "name": "Alex"}]
+}}
+```
+
+- `width` and `height` are the view's in GUI pixels, and `scale` the pixels of
+  the window in one of them. A small split-screen view may have a smaller
+  scale than the option says.
+- `screen` is the kind of screen that is open, or null: `inventory`,
+  `crafting`, `furnace`, `chest`, `brewing`, `enchanting`, `anvil`,
+  `grindstone`, `merchant`, `smithing`, `stonecutter`, `loom`, `cartography`,
+  `beacon`, `mod_menu`, `sign`, `book`, `dialog`, `chat`, `death`, `credits`,
+  or `menu` for the pause menu, options and anything else.
+- `hud` is false while F1 hides the HUD, and `debug` true while F3 is shown.
+- `language` is the code of the game's language, and `seats` everyone at the
+  window.
+
+`screen.text_size {text, wrap?, scale?}` says how much room a text takes, with
+the arguments of a `text` element:
+
+```json
+{"op": "screen.text_size", "text": "Mana", "scale": 2}
+{"ok": {"width": 46.0, "height": 18.0, "lines": 1}}
+```
+
+`client.player {seat? | player?}` is what a player's own HUD and F3 screen
+show, seat 0's by default, and nothing else:
+
+```json
+{"op": "client.player"}
+{"ok": {
+  "seat": 0, "player": "<uuid>", "name": "Alex",
+  "world": "New World", "guest": false, "fps": 120.0,
+  "level": "minecraft:overworld", "game_mode": "survival",
+  "health": 17.0, "max_health": 20.0, "absorption": 0.0, "food": 18, "armor": 7,
+  "air": 300, "max_air": 300, "experience": {"level": 5, "progress": 0.25},
+  "selected": 0, "held": {"id": "minecraft:diamond_pickaxe", "count": 1}, "offhand": null,
+  "reduced": false,
+  "pos": [12.5, 64.0, -3.25], "rotation": [90.0, -12.5], "biome": "minecraft:plains",
+  "light": {"block": 7, "sky": 15}, "time": {"day": 2, "time": 6000},
+  "target_block": {"pos": [12, 63, -5], "block": {"id": "minecraft:stone", "properties": {}}},
+  "target_entity": {"type": "minecraft:pig", "name": "Pig"}
+}}
+```
+
+- `world` is the world's name; for a `guest` it is the server's address.
+- `health` and `absorption` are in half hearts, `food` in half icons, `air` in
+  ticks. `selected` is the hotbar slot, 0 to 8.
+- `rotation` is Java's yaw and pitch in degrees. `light` is at the player's
+  feet, as in F3. `biome` is null where the terrain isn't loaded yet.
+- `target_block` and `target_entity` are what the crosshair is on within reach,
+  or null. An invisible mob or player isn't told.
+- When the game rule `reduced_debug_info` is on, `reduced` is true and the
+  fields after it are null.
+
+Both `screen.info` and `client.player` show the game as it was when the events of
+this tick were handed out.
 
 ## Multiplayer
 
@@ -528,7 +805,8 @@ src/mods/
   content/      block and item definitions; the registry; saves
   mobs/         custom mob definitions, their eggs, textures and biomes
 src/app/mods.rs the game's side: starting, ticking, draining, saving
-src/app/mods/   the Mods screen, HUD, keys, menus
+src/app/mods/   the Mods screen, menus; client code's HUD (hud.rs), keys
+                (keys.rs) and what it knows of the players (scene.rs)
 sdk/rust/       the Rust crate mods are written with (its own workspace)
 sdk/examples/   example mods, built and tested in CI
 ```
