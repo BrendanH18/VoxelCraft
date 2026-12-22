@@ -264,11 +264,6 @@ impl Args {
         self.0.contains_key(name)
     }
 
-    /// Every argument, for one that is an object of its own beside others.
-    pub fn all(&self) -> &Map<String, Value> {
-        &self.0
-    }
-
     /// Any JSON; an argument left out is null.
     pub fn value(&self, name: &str) -> Value {
         self.0.get(name).cloned().unwrap_or(Value::Null)

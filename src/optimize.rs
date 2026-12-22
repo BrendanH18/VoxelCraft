@@ -65,7 +65,7 @@ pub fn dimension_colour(d: Dimension) -> u32 {
 /// they are; and the projectiles `Entities::save_props` writes). They are
 /// dropped before [`state_props`] writes them, so a key a save leaves out
 /// when it has nothing to say doesn't keep its old value.
-pub const STATE_KEYS: [&str; 50] = [
+pub const STATE_KEYS: [&str; 56] = [
     "furnaces",
     "chests",
     "items",
@@ -119,6 +119,13 @@ pub const STATE_KEYS: [&str; 50] = [
     "kept",
     // v1.5 Track 4.
     "command_blocks",
+    // v1.13 Track 6.
+    "item_uuids",
+    "orb_uuids",
+    "decor_uuids",
+    "minecart_uuids",
+    "crystal_uuids",
+    "crystal_tags",
 ];
 
 /// `UpgradeProgress`'s stages, as `UpgradeStatusTranslator` names them.

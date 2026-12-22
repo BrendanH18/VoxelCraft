@@ -86,6 +86,13 @@ impl Tags {
         true
     }
 
+    /// What [`Tags::add`] of each word in turn makes, without keeping every
+    /// set on the way.
+    pub fn of<'a>(words: impl Iterator<Item = &'a str>) -> Self {
+        let mut seen = HashSet::new();
+        Self::intern(words.filter(|w| valid(w) && seen.insert(*w)).take(MAX).collect())
+    }
+
     /// `Entity.removeTag`: whether it was there.
     pub fn remove(&mut self, tag: &str) -> bool {
         if !self.has(tag) {
@@ -147,5 +154,9 @@ mod tests {
         let mut full = Tags::deserialize(&many.join(","));
         assert_eq!(full.len(), MAX);
         assert!(!full.add("one_more"));
+        // Those that don't count take no place.
+        let odd = ["t1", "no good", "", "t1"].into_iter().chain(many.iter().map(String::as_str)).chain(["late"]);
+        assert_eq!(Tags::of(odd), full);
+        assert!(Tags::of([""].into_iter()).is_empty());
     }
 }

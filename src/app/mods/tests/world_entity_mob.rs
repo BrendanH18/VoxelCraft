@@ -3,9 +3,9 @@
 //! in both kinds of level, what a save keeps, and thousands of odd requests.
 
 use super::*;
-use crate::lan::Connection;
 use glam::IVec3;
 use voxelcraft::commands::offline_uuid;
+use voxelcraft::lan::Connection;
 
 const HERE: &str = "minecraft:overworld";
 const NETHER: &str = "minecraft:the_nether";
@@ -33,14 +33,19 @@ fn ok(game: &mut Game, request: Value) -> Value {
     run(game, request).unwrap_or_else(|e| panic!("{shown}: {e}"))
 }
 
-/// Ticks until the blocks around a place are in.
+/// Keeps the blocks around a place loaded, and ticks until they are in.
 fn load(game: &mut Game, guest: &mut Option<Connection>, level: &str, pos: [i32; 3]) {
+    let [x, _, z] = pos;
+    let forceload = format!("forceload add {} {} {} {}", x - 24, z - 24, x + 24, z + 24);
+    game.run_console_command(&format!("execute in {level} run {forceload}"));
     let around = |x: i32, z: i32| json!([pos[0] + x, pos[1], pos[2] + z]);
     let start = Instant::now();
     loop {
         let there = [(-12, -12), (12, -12), (-12, 12), (12, 12)]
             .map(|(x, z)| ok(game, json!({"op": "world.is_loaded", "level": level, "pos": around(x, z)})) == true);
         if there == [true; 4] {
+            // The entities of a chunk come in the tick after its blocks.
+            step(game, guest);
             return;
         }
         assert!(start.elapsed().as_secs() < 60, "{level} {pos:?} loads");
@@ -49,8 +54,23 @@ fn load(game: &mut Game, guest: &mut Option<Connection>, level: &str, pos: [i32;
     }
 }
 
+/// Ticks until nobody is between two levels.
+fn arrive(game: &mut Game, guest: &mut Option<Connection>) {
+    let start = Instant::now();
+    while !game.player_trips.is_empty() {
+        assert!(start.elapsed().as_secs() < 60, "they arrive");
+        step(game, guest);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// What `Game::server_step` does for each tick, and the guest's own side.
 fn step(game: &mut Game, guest: &mut Option<Connection>) {
     game.poll_lan();
+    let centers = game.agents.chunk_loading_positions(&game.gamerules);
+    game.world.set_player_centers(&centers);
+    game.world.update_background();
+    game.world.update_block_light();
     game.tick();
     if let Some(guest) = guest {
         let _ = guest.poll();
@@ -75,7 +95,7 @@ fn server(name: &str) -> (Folder, Game) {
 
 /// The block column the server's spawn is in, high up.
 fn high(game: &Game) -> [i32; 3] {
-    let spawn = game.world_spawn.floor().as_ivec3();
+    let spawn = game.world_spawn;
     [spawn.x, 200, spawn.z]
 }
 
@@ -122,19 +142,23 @@ fn a_guest_is_an_entity_like_any_other() {
 
     // To another level, where everything still reaches them.
     ok(&mut game, on("teleport", json!({"pos": [8.5, 100, 8.5], "level": NETHER})));
-    let start = Instant::now();
-    while ok(&mut game, on("get", json!({})))["level"] != NETHER || !game.player_trips.is_empty() {
-        assert!(start.elapsed().as_secs() < 60, "Alex arrives");
-        step(&mut game, &mut alex);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    assert!(run(&mut game, on("get", json!({}))).unwrap_err().contains("no player"), "on the way");
+    arrive(&mut game, &mut alex);
     let stand = floor(&mut game, &mut alex, NETHER, [8, 100, 8]);
     ok(&mut game, on("teleport", json!({"pos": stand})));
     step(&mut game, &mut alex);
     let there = ok(&mut game, on("get", json!({})));
     assert_eq!((&there["level"], &there["pos"]), (&json!(NETHER), &json!(stand)));
-    assert_eq!((&there["tags"], &there["health"]), (&json!(["vip"]), &json!(17.0)));
-    assert_eq!(ok(&mut game, on("hurt", json!({"amount": 1, "type": "magic"}))), true);
+    assert_eq!(there["tags"], json!(["vip"]));
+    // They heal by themselves as well while chunks load.
+    let health = there["health"].as_f64().unwrap();
+    assert!((17.0..=20.0).contains(&health), "{health}");
+    // Past the ticks in which the last hit protects from another.
+    for _ in 0..20 {
+        step(&mut game, &mut alex);
+    }
+    assert_eq!(ok(&mut game, on("hurt", json!({"amount": 5, "type": "magic"}))), true);
+    let health = ok(&mut game, on("get", json!({})))["health"].as_f64().unwrap();
     let found = ok(&mut game, json!({"op": "entity.find", "level": NETHER, "tag": "vip"}));
     assert_eq!(found[0]["uuid"], json!(id));
     assert_eq!(ok(&mut game, json!({"op": "entity.find", "level": HERE, "tag": "vip"})), json!([]));
@@ -147,7 +171,9 @@ fn a_guest_is_an_entity_like_any_other() {
     step(&mut game, &mut alex);
     let there = ok(&mut game, on("get", json!({})));
     assert_eq!((&there["level"], &there["tags"]), (&json!(NETHER), &json!(["vip"])));
-    assert_eq!((&there["max_health"], &there["health"]), (&json!(40.0), &json!(16.0)));
+    assert_eq!(there["max_health"], 40.0);
+    let after = there["health"].as_f64().unwrap();
+    assert!((health..health + 2.0).contains(&after), "{health}, then {after}");
     assert_eq!(ok(&mut game, on("clear_effect", json!({"effect": "jump_boost"}))), true);
     assert!(game.stop_server());
 }
@@ -189,12 +215,7 @@ fn the_host_and_a_controllers_player_are_too() {
     // The guest alone goes to the other level.
     ok(&mut game, json!({"op": "entity.teleport", "entity": players[2], "pos": [0, 100, 0], "level": NETHER}));
     let level = |game: &mut Game, id: &str| ok(game, json!({"op": "entity.get", "entity": id}))["level"].clone();
-    let start = Instant::now();
-    while !game.player_trips.is_empty() {
-        assert!(start.elapsed().as_secs() < 60);
-        step(&mut game, &mut alex);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    arrive(&mut game, &mut alex);
     assert_eq!([&players[0], &players[2]].map(|id| level(&mut game, id)), [HERE, NETHER]);
 }
 
@@ -203,18 +224,19 @@ fn a_blast_breaks_hurts_and_credits_in_either_level() {
     let (_f, mut game) = server("op-blast");
     let mut alex = Some(join_player(&mut game, "Alex"));
     game.open_level(Dimension::Nether);
-    // A level nobody is in loads around what a command keeps loaded.
-    game.run_console_command("execute in minecraft:the_nether run forceload add -16 -16 32 32");
     let at = high(&game);
     for (level, at) in [(HERE, at), (NETHER, [8, 100, 8])] {
         let stand = floor(&mut game, &mut alex, level, at);
+        // Enough that some of it surely drops: a blast destroys two in three.
+        let (from, to) = ([at[0] - 5, at[1] - 4, at[2] - 5], [at[0] + 5, at[1] - 1, at[2] + 5]);
+        ok(&mut game, json!({"op": "world.fill", "level": level, "from": from, "to": to, "block": "netherrack"}));
         let block = |x: i32| json!({"op": "world.block", "level": level, "pos": [at[0] + x, at[1] - 1, at[2]]});
         let cow =
             json!({"op": "entity.summon", "level": level, "pos": [stand[0] + 2.0, stand[1], stand[2]], "type": "cow"});
         let cow = ok(&mut game, cow);
         let mut blast = json!({"op": "world.explode", "level": level, "pos": stand, "power": 3, "break_blocks": false});
         ok(&mut game, blast.clone());
-        assert_eq!(ok(&mut game, block(0))["id"], "minecraft:stone", "{level}");
+        assert_eq!(ok(&mut game, block(0))["id"], "minecraft:netherrack", "{level}");
         let health =
             |game: &mut Game| run(game, json!({"op": "entity.get", "entity": cow})).map(|e| e["health"].as_f64());
         assert!(health(&mut game).unwrap() < Some(10.0), "{level}: it hurts all the same");
@@ -224,11 +246,13 @@ fn a_blast_breaks_hurts_and_credits_in_either_level() {
         ok(&mut game, blast);
         assert_eq!(ok(&mut game, block(0))["id"], "minecraft:air", "{level}");
         assert!(health(&mut game).unwrap_or(Some(0.0)) <= Some(0.0), "{level}: it died");
+        // Drops are thrown at the next tick.
+        step(&mut game, &mut alex);
         let near = json!({"op": "entity.find", "level": level, "type": "item", "center": stand, "radius": 12});
         assert_ne!(ok(&mut game, near), json!([]), "{level}: blocks dropped");
         let (from, to) = ([at[0] - 8, at[1] - 1, at[2] - 8], [at[0] + 8, at[1] + 3, at[2] + 8]);
         let fire = json!({"op": "world.find_blocks", "level": level, "from": from, "to": to,
-            "block": "#minecraft:fire"});
+            "block": ["fire", "soul_fire"]});
         assert_ne!(ok(&mut game, fire), json!([]), "{level}: it set fires");
     }
 }
@@ -384,7 +408,7 @@ fn odd(dice: &mut Dice, name: &str, at: [i32; 3], ids: &[Value]) -> Value {
             _ => json!(["minecraft:stone", null, 3]),
         };
     }
-    let mut near = |dice: &mut Dice, by: usize| {
+    let near = |dice: &mut Dice, by: usize| {
         let mut n = |i: usize| at[i] + dice.below(2 * by + 1) as i32 - by as i32;
         [n(0), n(1), n(2)]
     };
@@ -439,6 +463,7 @@ fn odd(dice: &mut Dice, name: &str, at: [i32; 3], ids: &[Value]) -> Value {
         "velocity" | "add" if dice.below(3) > 0 => {
             json!([dice.below(21) as f64 - 10.0, dice.below(21) as f64 - 10.0, dice.below(9) as f64 / 7.0])
         }
+        "velocity" => json!([0, 1e9, 0]),
         "add" => json!({"id": "odd:mod", "amount": dice.below(20001) as f64 - 10000.0, "operation": "add_value"}),
         "rotation" => json!([dice.below(2000) as f64 - 1000.0, dice.below(200) as f64 - 100.0]),
         "distance" => json!(dice.below(300)),

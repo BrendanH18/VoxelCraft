@@ -10,9 +10,9 @@ use crate::commands::{Output, PlayerRef, offline_uuid};
 use crate::entity::PlayerId;
 use crate::mods::limits;
 use crate::session::PlayerSession;
-use crate::world::block::Block;
+use crate::world::block::{Block, STATE_CAPACITY};
 
-/// Flat at y 60, nine columns of each level around the origin: x and z from
+/// Flat, with its first air at y 60: nine columns of each level around the origin: x and z from
 /// -32 to 63.
 struct Scene {
     mods: Mods,
@@ -21,6 +21,8 @@ struct Scene {
     players: Vec<(&'static str, PlayerSession)>,
     rules: GameRules,
     outputs: Vec<Output>,
+    /// The game gives each batch another too.
+    seed: u64,
 }
 
 const HERE: &str = "minecraft:overworld";
@@ -34,7 +36,7 @@ impl Scene {
             let mut world =
                 World::new_headless(Arc::new(Generator::for_dimension(7, dimension)), Default::default(), 2);
             for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
-                world.load_test_column(IVec2::new(x, z), 60);
+                world.load_test_column(IVec2::new(x, z), 59);
             }
             (dimension, world, Entities::new(7))
         };
@@ -46,7 +48,19 @@ impl Scene {
             players: vec![("Host", player(1, 0.5)), ("Alex", player(2, 4.5))],
             rules: GameRules::default(),
             outputs: Vec::new(),
+            seed: 7,
         }
+    }
+
+    /// Puts data in a block without a mod's bounds.
+    fn set_data(&mut self, pos: [i32; 3], data: &Value) {
+        let levels = self.levels.iter_mut();
+        let levels = levels.map(|(d, world, entities)| LevelRef { dimension: *d, world, entities }).collect();
+        let mut server = Server::new(Vec::new(), Dimension::Overworld, levels, &self.rules, 1);
+        let p = IVec3::from_array(pos);
+        let old = crate::commands::block_nbt::block_data(server.levels[0].world, p).unwrap();
+        let new = crate::mods::data::merged(&old, data).unwrap();
+        assert_eq!(server.mod_set_block_data(0, p, &old, new), Ok(true));
     }
 
     fn op(&mut self, request: Value) -> Result<Value, String> {
@@ -54,8 +68,9 @@ impl Scene {
         let players = players.map(|(name, session)| PlayerRef { name: (*name).into(), selected: 0, session }).collect();
         let levels = self.levels.iter_mut();
         let levels = levels.map(|(d, world, entities)| LevelRef { dimension: *d, world, entities }).collect();
-        let mut server = Server::new(players, Dimension::Overworld, levels, &self.rules, 7);
+        let mut server = Server::new(players, Dimension::Overworld, levels, &self.rules, self.seed);
         let mut view = View::default();
+        self.seed += 2;
         self.mods.refill();
         let result = op(&self.mods, request, Some(Access { server: &mut server, view: &mut view }));
         self.outputs.append(&mut server.outputs);
@@ -146,7 +161,7 @@ fn a_block_is_read_and_set_like_the_command() {
     assert_eq!(s.ok(with(&with(&set, "mode", json!("keep")), "block", json!("stone"))), false);
     assert_eq!(s.block([1, 60, 1]), "minecraft:oak_stairs");
     assert_eq!(s.ok(with(&with(&set, "mode", json!("destroy")), "block", json!("stone"))), true);
-    assert_eq!(s.entities().items.len(), 1, "it dropped");
+    assert_eq!(s.world().drops.len(), 1, "it dropped");
     // Neighbours hear of it, except in strict.
     s.put([1, 61, 1], "torch");
     assert_eq!(s.ok(with(&with(&set, "mode", json!("strict")), "block", json!("air"))), true);
@@ -185,6 +200,35 @@ fn a_block_is_read_and_set_like_the_command() {
     s.no(json!({"op": "world.block", "level": HERE, "pos": [-33, 60, 0]}), "isn't loaded");
 }
 
+/// A block that changes the light is charged for every cell it reaches, and
+/// the same each time.
+#[test]
+fn a_block_costs_what_its_light_does() {
+    let mut s = Scene::new("w-light");
+    s.world().settle_light();
+    let mut cost = |pos: [i32; 3], block: &str| {
+        s.put(pos, block);
+        limits::TICK_FUEL - s.mods.0.as_ref().unwrap().running().unwrap().slots[0].fuel
+    };
+    let stone = cost([5, 60, 5], "stone");
+    let lamp = cost([5, 80, 5], "glowstone");
+    // It lights every cell up to 14 steps away.
+    assert!(lamp > stone + 3_000 * limits::LIGHT_CELL_FUEL, "{stone}, {lamp}");
+    assert!(lamp < limits::EVENT_FUEL / 20, "{lamp}");
+    let dark = cost([5, 80, 5], "air");
+    assert!(dark > stone + 3_000 * limits::LIGHT_CELL_FUEL, "{dark}");
+    assert_eq!(cost([5, 80, 5], "glowstone"), lamp);
+    // The light of a fill waits for the tick, and isn't the next block's.
+    let roof = json!({"op": "world.fill", "level": HERE, "from": [0, 90, 0], "to": [31, 90, 31], "block": "stone"});
+    s.ok(roof);
+    assert!(!s.world().light_settled());
+    let mut cost = |pos: [i32; 3], block: &str| {
+        s.put(pos, block);
+        limits::TICK_FUEL - s.mods.0.as_ref().unwrap().running().unwrap().slots[0].fuel
+    };
+    assert_eq!(cost([5, 60, 9], "air"), cost([5, 60, 9], "air"));
+}
+
 #[test]
 fn a_fill_is_the_commands_and_bounded() {
     let mut s = Scene::new("w-fill");
@@ -199,7 +243,7 @@ fn a_fill_is_the_commands_and_bounded() {
     assert_eq!(s.ok(with(&with(&glass, "mode", json!("hollow")), "block", json!("dirt"))), 100);
     assert_eq!((s.block([2, 61, 2]), s.block([0, 60, 0])), ("minecraft:air".into(), "minecraft:dirt".into()));
     assert_eq!(s.ok(with(&with(&fill, "mode", json!("destroy")), "block", json!("air"))), 82);
-    assert_eq!(s.entities().items.len(), 82);
+    assert_eq!(s.world().drops.len(), 82);
     assert_eq!(s.ok(with(&fill, "mode", json!("strict"))), 100);
 
     // The largest box, whatever it does, leaves the mod running.
@@ -211,11 +255,19 @@ fn a_fill_is_the_commands_and_bounded() {
     assert_eq!(s.ok(large.clone()), most);
     let filtered = with(&with(&large, "filter", json!("stone")), "block", json!("dirt"));
     assert_eq!(s.ok(filtered.clone()), most);
-    assert_eq!(s.ok(with(&with(&filtered, "mode", json!("destroy")), "filter", json!("dirt"))), 0);
-    assert!(s.mods.is_running("puppet"));
+    // Breaking what was there costs more, so fewer can be.
+    let broken = limits::DESTROY_BLOCKS as i32;
+    assert_eq!(broken % (side * side), 0);
+    s.world().drops.clear();
+    let destroy =
+        with(&with(&with(&filtered, "mode", json!("destroy")), "filter", json!("dirt")), "to", box_of(broken));
+    assert_eq!(s.ok(destroy.clone()), broken, "each broke and was put back");
+    assert_eq!(s.world().drops.len(), broken as usize);
+    s.no(with(&destroy, "to", box_of(broken + side * side)), "is the most");
     s.no(with(&large, "to", box_of(most + side * side)), "is the most");
     s.no(with(&large, "to", json!([i32::MAX, i32::MAX, i32::MAX])), "is the most");
-    let ends = with(&with(&large, "from", json!([i32::MIN, i32::MIN, i32::MIN])), "to", json!([i32::MAX; 3]));
+    let ends =
+        with(&with(&large, "from", json!([i32::MIN, i32::MIN, i32::MIN])), "to", json!([i32::MAX, i32::MAX, i32::MAX]));
     s.no(ends, "is the most");
     s.rules.set("max_block_modifications", "99").unwrap();
     s.no(fill.clone(), "99 is the most");
@@ -259,7 +311,7 @@ fn data_written_back_changes_nothing() {
             r#"{front_text:{messages:["a","","{\"b\"}","d"],color:"red",has_glowing_text:1b},is_waxed:1b}"#.into(),
         ),
         ("spawner", r#"{SpawnData:{entity:{id:"minecraft:cave_spider"}}}"#.into()),
-        ("furnace", r#"{Items:[{Slot:0b,id:"minecraft:iron_ore",count:3}]}"#.into()),
+        ("hopper", r#"{Items:[{Slot:4b,id:"minecraft:iron_ore",count:3}],TransferCooldown:5}"#.into()),
     ];
     for (x, (block, data)) in blocks.iter().enumerate() {
         let (a, b) = ([x as i32 * 2, 60, 8], [x as i32 * 2, 60, 12]);
@@ -308,6 +360,45 @@ fn data_written_back_changes_nothing() {
             assert_ne!(twin, id);
         }
     }
+}
+
+/// Too much data at once is an error, in something a player filled as well,
+/// and never the end of the mod.
+#[test]
+fn data_is_bounded() {
+    let mut s = Scene::new("w-muchdata");
+    s.put([0, 60, 0], "chest");
+    let boxes = |boxes: usize, lines: usize| {
+        let sword = |slot: usize| {
+            json!({"slot": slot, "item": {"id": "minecraft:iron_sword", "count": 1, "components": {
+                "minecraft:damage": slot, "minecraft:lore": vec!["a"; lines]}}})
+        };
+        let held: Vec<Value> = (0..27).map(sword).collect();
+        let shulker = |slot: usize| json!({"Slot": slot, "id": "minecraft:shulker_box", "count": 1, "components": {"minecraft:container": held}});
+        json!({"Items": (0..boxes).map(shulker).collect::<Vec<_>>()})
+    };
+    let read = json!({"op": "world.block_data", "level": HERE, "pos": [0, 60, 0]});
+    let write = json!({"op": "world.set_block_data", "level": HERE, "pos": [0, 60, 0]});
+    // About as much as goes, changed as a whole.
+    assert_eq!(s.ok(with(&write, "data", boxes(20, 18))), true);
+    let most = s.ok(with(&read, "as", json!("snbt")));
+    let weight = crate::mods::values::weight(&s.ok(read.clone()));
+    assert!(weight > limits::DATA_WRITTEN * 9 / 10 && weight <= limits::DATA_WRITTEN, "{weight}");
+    assert_eq!(s.ok(with(&write, "data", boxes(20, 17))), true);
+    assert_eq!(s.ok(with(&write, "data", most)), true);
+    s.no(with(&write, "data", boxes(27, 18)), "\"data\": that is");
+    let barrel =
+        json!({"op": "world.set_block", "level": HERE, "pos": [2, 60, 0], "block": "barrel", "data": boxes(27, 18)});
+    s.no(barrel, "\"data\": that is");
+    // More than can be written, and more than can be read.
+    s.set_data([0, 60, 0], &boxes(27, 18));
+    s.ok(read.clone());
+    s.no(with(&write, "data", json!({"CustomName": "Box"})), "can be changed");
+    s.set_data([0, 60, 0], &boxes(27, 90));
+    s.no(read, "is the most to read");
+    let heavy = json!({"id": "stone", "components": {"minecraft:lore": vec!["a"; limits::DATA_WRITTEN as usize]}});
+    let drop = json!({"op": "world.drop_item", "level": HERE, "pos": [0, 62, 0], "item": heavy});
+    s.no(drop, "\"item\": that is");
 }
 
 #[test]
@@ -389,7 +480,7 @@ fn a_place_tells_its_biome_light_and_height() {
     assert_eq!(s.ok(at("world.light", json!([0, 61, 0])))["block"], 14);
     let height = json!({"op": "world.height", "level": HERE, "x": 5, "z": 5});
     assert_eq!(s.ok(height.clone()), 60);
-    s.put([5, 70, 5], "oak_leaves[persistent=true]");
+    s.put([5, 70, 5], "oak_leaves");
     s.put([5, 72, 5], "short_grass");
     let map = |m: &str| with(&height, "map", json!(m));
     assert_eq!(s.ok(map("motion_blocking")), 71);
@@ -632,10 +723,10 @@ fn entities_are_found_by_what_they_are_and_where() {
     let (host, alex) = (offline_uuid("Host"), offline_uuid("Alex"));
     assert_eq!(ids(find.clone()), [&host, &alex, &zombie, &husk, &cow].map(String::clone));
     assert_eq!(ids(with(&find, "level", json!(NETHER))), [""; 0]);
-    assert_eq!(ids(with(&find, "type", json!("zombie"))), [zombie.clone()]);
+    assert_eq!(ids(with(&find, "type", json!("zombie"))), [zombie.as_str()]);
     assert_eq!(ids(with(&find, "type", json!("#minecraft:undead"))), [zombie.clone(), husk.clone()]);
     assert_eq!(ids(with(&find, "type", json!(["cow", "minecraft:player"]))), [&host, &alex, &cow].map(String::clone));
-    assert_eq!(ids(with(&find, "tag", json!("mine"))), [cow.clone()]);
+    assert_eq!(ids(with(&find, "tag", json!("mine"))), [cow.as_str()]);
     assert_eq!(ids(with(&find, "limit", json!(2))).len(), 2);
     let near = with(&find, "center", json!([20, 60, 0]));
     assert_eq!(ids(near.clone())[..2], [husk.clone(), zombie.clone()]);
@@ -644,7 +735,7 @@ fn entities_are_found_by_what_they_are_and_where() {
     assert_eq!(ids(with(&near, "radius", json!(10))), [husk.clone(), zombie.clone()]);
     assert_eq!(ids(with(&near, "radius", json!(0))), [""; 0]);
     let boxed = with(&with(&find, "from", json!([12, 70, 5])), "to", json!([9, 50, -5]));
-    assert_eq!(ids(boxed), [zombie.clone()]);
+    assert_eq!(ids(boxed), [zombie.as_str()]);
     // The dead aren't found.
     s.ok(json!({"op": "entity.hurt", "entity": cow, "amount": 1000}));
     assert_eq!(s.ok(with(&find, "type", json!("cow"))), json!([]));
@@ -959,6 +1050,30 @@ fn only_state_id_works_without_the_game() {
     }
 }
 
+/// The SDK's types are made from the reference in `docs/mods.md`: each
+/// operation is there, and its example is JSON with arguments the text names.
+#[test]
+fn every_operation_is_in_the_reference_with_an_example() {
+    let text = include_str!("../../../docs/mods.md");
+    for group in [&crate::mods::ops::world::GROUP, &crate::mods::ops::entity::GROUP, &crate::mods::ops::mob::GROUP] {
+        for o in group.ops {
+            let name = format!("{}.{}", group.name, o.name);
+            let (_, part) = text.split_once(&format!("**`{name}`**")).unwrap_or_else(|| panic!("{name} isn't there"));
+            let part = part.split("\n**`").next().unwrap();
+            let example = part.split("```json\n").nth(1).and_then(|e| e.split("\n```").next()).unwrap_or_default();
+            let lines: Vec<Value> = example.lines().map(|l| serde_json::from_str(l).expect(&name)).collect();
+            assert!(!lines.is_empty() && lines.len().is_multiple_of(2), "{name}: a request and a reply");
+            for pair in lines.chunks(2) {
+                assert_eq!(pair[0]["op"], name);
+                assert!(pair[1].get("ok").is_some(), "{name}");
+                for key in pair[0].as_object().unwrap().keys().filter(|k| *k != "op") {
+                    assert!(part.contains(&format!("`{key}`")), "{name}: {key}");
+                }
+            }
+        }
+    }
+}
+
 /// Prints what the dearest operations take and what they are charged, for
 /// the numbers in `limits.rs`:
 /// `cargo test --release --lib -- --ignored --nocapture what_operations_cost`.
@@ -986,36 +1101,71 @@ fn what_operations_cost() {
     let at = |op: &str, pos: [i32; 3]| json!({"op": op, "level": HERE, "pos": pos});
     show(&mut s, "nothing (world.is_loaded)", 200, &mut |_| at("world.is_loaded", [0, 60, 0]));
     show(&mut s, "world.block", 200, &mut |_| at("world.block", [0, 59, 0]));
-    show(&mut s, "world.set_block", 200, &mut |i| {
-        with(&at("world.set_block", [i as i32 % 60, 80, 3]), "block", json!("stone"))
-    });
-    show(&mut s, "world.set_block, a lamp", 100, &mut |i| {
-        with(&at("world.set_block", [i as i32 % 20, 90, 9]), "block", json!(["glowstone", "air"][i as usize % 2]))
+    // On and off again, so each changes something.
+    let set = |s: &mut Scene, what: &str, pos: [i32; 3], block: &str| {
+        show(s, &format!("world.set_block, {what}"), 101, &mut |i| {
+            with(&at("world.set_block", pos), "block", json!([block, "air"][i as usize % 2]))
+        });
+    };
+    set(&mut s, "stone on the ground", [5, 60, 5], "stone");
+    set(&mut s, "stone high up", [5, 100, 5], "stone");
+    set(&mut s, "glass", [5, 60, 5], "glass");
+    set(&mut s, "a lamp in the open", [5, 80, 5], "glowstone");
+    set(&mut s, "a lamp in the ground", [5, 40, 5], "glowstone");
+    set(&mut s, "a torch on the ground", [5, 60, 5], "torch");
+    // A roof of 32 by 32 with one hole.
+    s.ok(json!({"op": "world.fill", "level": HERE, "from": [0, 75, 0], "to": [31, 75, 31], "block": "stone"}));
+    set(&mut s, "a hole in a roof", [16, 75, 16], "stone");
+    show(&mut s, "world.state_id", 100, &mut |_| json!({"op": "world.state_id", "block": "oak_stairs[half=top]"}));
+    show(&mut s, "world.set_block, nothing changes", 100, &mut |_| {
+        with(&at("world.set_block", [5, 60, 5]), "block", json!("air"))
     });
     let levels = limits::FILL_BLOCKS as i32 / 1024;
     let fill = |block: &str, mode: &str| {
         json!({"op": "world.fill", "level": HERE, "from": [0, 100, 0], "to": [31, 99 + levels, 31],
             "block": block, "mode": mode})
     };
-    show(&mut s, "world.fill, the most, stone and dirt", 8, &mut |i| {
-        fill(["stone", "dirt"][i as usize % 2], "replace")
-    });
-    show(&mut s, "world.fill, the most, stairs", 8, &mut |i| {
-        fill(["oak_stairs", "stone_stairs[half=top]"][i as usize % 2], "replace")
-    });
-    show(&mut s, "world.fill, the most, light and dark", 8, &mut |i| {
-        fill(["glowstone", "air"][i as usize % 2], "replace")
-    });
-    show(&mut s, "world.fill, the most, water and air", 8, &mut |i| fill(["water", "air"][i as usize % 2], "replace"));
-    show(&mut s, "world.fill, the most, chests and air", 8, &mut |i| fill(["chest", "air"][i as usize % 2], "replace"));
-    show(&mut s, "world.fill, the most, strict", 8, &mut |i| fill(["stone", "dirt"][i as usize % 2], "strict"));
-    show(&mut s, "world.fill, the most, nothing changes", 8, &mut |_| fill("dirt", "replace"));
+    for (what, blocks, mode) in [
+        ("stone and dirt", ["stone", "dirt"], "replace"),
+        ("stairs", ["oak_stairs", "stone_stairs[half=top]"], "replace"),
+        ("lamps and air", ["glowstone", "air"], "replace"),
+        ("water and air", ["water", "air"], "replace"),
+        ("chests and air", ["chest", "air"], "replace"),
+        ("stone and air", ["stone", "air"], "replace"),
+        ("strict", ["stone", "dirt"], "strict"),
+        ("nothing changes", ["dirt", "dirt"], "replace"),
+    ] {
+        // What its light takes at the next tick is besides.
+        let (mut light, mut cells) = (Vec::new(), 0);
+        show(&mut s, &format!("world.fill, the most, {what}"), 7, &mut |i| fill(blocks[i as usize % 2], mode));
+        for i in 0..6 {
+            s.world().settle_light();
+            s.ok(fill(blocks[i % 2], mode));
+            let (start, before) = (std::time::Instant::now(), s.world().light_visits());
+            s.world().settle_light();
+            light.push(start.elapsed().as_secs_f64() * 1e3);
+            cells = cells.max(s.world().light_visits() - before);
+        }
+        light.sort_by(f64::total_cmp);
+        println!("    then its light: {:.3} to {:.3} ms, at most {cells} cells", light[0], light[5]);
+    }
     show(&mut s, "world.fill, the most, filtered", 8, &mut |i| {
-        with(&fill(["stone", "dirt"][i as usize % 2], "replace"), "filter", json!("#minecraft:mineable/pickaxe"))
+        with(&fill(["coarse_dirt", "dirt"][i as usize % 2], "replace"), "filter", json!("#minecraft:dirt"))
     });
     s.ok(fill("stone", "replace"));
-    show(&mut s, "world.fill, the most, destroy", 1, &mut |_| fill("air", "destroy"));
-    s.entities().items.clear();
+    for thick in [1, limits::DESTROY_BLOCKS as i32 / 1024] {
+        for mode in ["replace", "destroy"] {
+            show(&mut s, &format!("world.fill, {} blocks, {mode}", thick * 1024), 5, &mut |i| {
+                let to = json!([31, 99 + thick, 31]);
+                with(&fill(["andesite", "diorite"][i as usize % 2], mode), "to", to)
+            });
+            s.world().drops.clear();
+        }
+    }
+    show(&mut s, "world.set_block, destroy", 32, &mut |i| {
+        with(&with(&at("world.set_block", [i as i32, 107, 0]), "block", json!("air")), "mode", json!("destroy"))
+    });
+    s.world().drops.clear();
     show(
         &mut s,
         "world.find_blocks, the most, none there",
@@ -1026,6 +1176,17 @@ fn what_operations_cost() {
         json!({"op": "world.find_blocks", "level": HERE, "from": [-32, 0, -32], "to": [31, 63, 31],
             "block": vec!["#minecraft:logs"; 64], "limit": 4096})
     });
+    // Far more different states than anyone builds with, and none of the kinds.
+    let known = |b: &Block| crate::commands::blocks::state_java_id(*b).is_some_and(|id| !id.contains("coral"));
+    let mut states = (1..STATE_CAPACITY as u16).map(Block).filter(known).take(2_000).cycle();
+    for p in (0..30_000).map(|i| IVec3::new(i % 32, 200 + i / 1024, i / 32 % 32)) {
+        s.world().place_by_command(p, states.next().unwrap(), true);
+    }
+    show(&mut s, "world.find_blocks, many states, 64 tags", 10, &mut |_| {
+        json!({"op": "world.find_blocks", "level": HERE, "from": [0, 200, 0], "to": [31, 229, 31],
+            "block": vec!["#minecraft:coral_blocks"; 64]})
+    });
+    s.ok(json!({"op": "world.set_block", "level": HERE, "pos": [0, 200, 0], "block": "air"}));
     show(&mut s, "world.biome", 200, &mut |i| at("world.biome", [i as i32 % 60, 60, i as i32 / 60]));
     show(&mut s, "world.light", 200, &mut |i| at("world.light", [i as i32 % 60, 61, 0]));
     show(
@@ -1039,6 +1200,16 @@ fn what_operations_cost() {
     show(&mut s, "world.raycast, 130 across, fluids", 100, &mut |_| {
         with(&with(&ray([1, 0, 1]), "fluids", json!(true)), "distance", json!(130))
     });
+    // Past the open half of a row of slabs.
+    for x in -31..=60 {
+        s.put([x, 61, 50], "stone_slab[type=top]");
+    }
+    show(
+        &mut s,
+        "world.raycast, 90 under slabs",
+        100,
+        &mut |_| json!({"op": "world.raycast", "level": HERE, "from": [-31.5, 61.25, 50.5], "direction": [1, 0, 0], "distance": 90}),
+    );
     let summon = |kind: &str| json!({"op": "entity.summon", "level": HERE, "pos": [0.5, 61, 0.5], "type": kind});
     for kind in ["pig", "zombie", "wolf", "horse", "villager", "ghast"] {
         show(&mut s, &format!("entity.summon, a {kind}"), 100, &mut |_| summon(kind));
@@ -1053,7 +1224,7 @@ fn what_operations_cost() {
         "minecraft:custom_name": format!("Sword {slot}"), "minecraft:lore": ["One line", "and another"]}}})
     };
     let inner: Vec<Value> = (0..27).map(stack).collect();
-    let boxes: Vec<Value> = (0..27)
+    let boxes: Vec<Value> = (0..20)
         .map(|slot| {
             json!({"Slot": slot, "id": "minecraft:shulker_box", "count": 1,
             "components": {"minecraft:container": inner}})
@@ -1061,11 +1232,11 @@ fn what_operations_cost() {
         .collect();
     s.put([5, 60, 5], "chest");
     let read = at("world.block_data", [5, 60, 5]);
-    show(&mut s, "world.set_block_data, 729 swords", 1, &mut |_| {
+    show(&mut s, "world.set_block_data, 540 swords", 1, &mut |_| {
         with(&at("world.set_block_data", [5, 60, 5]), "data", json!({"Items": boxes}))
     });
-    show(&mut s, "world.block_data, 729 swords", 10, &mut |_| read.clone());
-    show(&mut s, "world.block_data, 729 swords, SNBT", 10, &mut |_| with(&read, "as", json!("snbt")));
+    show(&mut s, "world.block_data, 540 swords", 10, &mut |_| read.clone());
+    show(&mut s, "world.block_data, 540 swords, SNBT", 10, &mut |_| with(&read, "as", json!("snbt")));
     let (json_form, snbt) = (s.ok(read.clone()), s.ok(with(&read, "as", json!("snbt"))));
     println!("  {} bytes of JSON, {} of SNBT", json_form.to_string().len(), snbt.as_str().unwrap().len());
     for (name, v) in [("JSON", json_form), ("SNBT", snbt)] {
@@ -1090,6 +1261,14 @@ fn what_operations_cost() {
     show(&mut s, "entity.tag, with up to 1,024", 1023, &mut |i| {
         with(&on("entity.tag"), "tag", json!(format!("tag-number-{i}")))
     });
+    show(&mut s, "entity.untag, of 1,023", 100, &mut |i| {
+        with(&on("entity.untag"), "tag", json!(format!("tag-number-{i}")))
+    });
+    let long: Vec<String> = (0..400).map(|i| format!("{i:0>256}")).collect();
+    s.ok(with(&on("entity.merge_data"), "data", json!({"Tags": long})));
+    show(&mut s, "entity.tag, with 400 of 256 characters", 50, &mut |i| {
+        with(&on("entity.tag"), "tag", json!(format!("{i:x>256}")))
+    });
     let tags: Vec<String> = (0..1024).map(|i| format!("other-{i}")).collect();
     show(&mut s, "entity.merge_data, 1,024 tags", 3, &mut |i| {
         with(&on("entity.merge_data"), "data", json!({"Tags": tags, "Air": i}))
@@ -1107,6 +1286,7 @@ fn what_operations_cost() {
     let find = json!({"op": "entity.find", "level": HERE, "center": [0, 60, 0], "limit": 1});
     show(&mut s, "entity.find, one", 20, &mut |_| find.clone());
     show(&mut s, "entity.find, one of 64 tags", 20, &mut |_| with(&find, "type", json!(vec!["#minecraft:undead"; 64])));
+    show(&mut s, "entity.find, one of a type", 20, &mut |_| with(&find, "type", json!("minecraft:zombie")));
     show(&mut s, "entity.find, 64", 20, &mut |_| with(&find, "limit", json!(64)));
     show(&mut s, "entity.find, 512", 5, &mut |_| with(&find, "limit", json!(512)));
     show(&mut s, "world.raycast at entities", 20, &mut |_| with(&ray([0, 1, 0]), "entities", json!(true)));
@@ -1115,4 +1295,55 @@ fn what_operations_cost() {
         found.as_array().unwrap().iter().map(|e| e["uuid"].clone()).collect()
     };
     show(&mut s, "entity.remove", 20, &mut |i| json!({"op": "entity.remove", "entity": ids[i as usize]}));
+
+    // The library's part of a blast; the players' and the sound are little.
+    println!("blasts of the world and its entities, without the request:");
+    let middle = |mut took: Vec<f64>| {
+        took.sort_by(f64::total_cmp);
+        took[took.len() / 2]
+    };
+    let center = DVec3::new(16.5, 122.5, 16.5);
+    for (name, power) in ["stone", "dirt", "oak_leaves", "slime_block"]
+        .into_iter()
+        .flat_map(|b| [4.0_f32, 8.0, limits::EXPLOSION_POWER as f32].map(|power| (b, power)))
+    {
+        let reach = power as i32 + 6;
+        let block = crate::mods::values::read_block(&json!(name)).unwrap();
+        let (mut took, mut broke) = (Vec::new(), 0);
+        for _ in 0..5 {
+            let world = s.world();
+            let c = center.floor().as_ivec3();
+            for x in -reach..=reach {
+                for (y, z) in (-reach..=reach).flat_map(|y| (-reach..=reach).map(move |z| (y, z))) {
+                    world.place_by_command(c + IVec3::new(x, y, z), block, true);
+                }
+            }
+            let start = std::time::Instant::now();
+            let cells = world.exploded_cells(center, power);
+            broke = world.detonate_with_bee_release(&cells, power, true, true, false, false);
+            took.push(start.elapsed().as_secs_f64() * 1e3);
+            world.drops.clear();
+        }
+        let took = middle(took);
+        let unit = took / f64::from(power * power) * 2e6;
+        println!("{name}, power {power}: {took:.3} ms, {broke} broke; {unit:.0} fuel by its power squared");
+    }
+    for kind in [crate::entity::MobKind::Zombie, crate::entity::MobKind::Ghast] {
+        let (_, world, entities) = &mut s.levels[1];
+        for i in 0..100 {
+            entities.spawn(kind, DVec3::new(f64::from(i % 10) * 0.5, 80.0, 12.0 + f64::from(i / 10) * 0.5));
+        }
+        let start = std::time::Instant::now();
+        entities.explode_by(world, DVec3::new(2.0, 80.0, 0.0), 8.0, (false, false), None);
+        let took = start.elapsed().as_secs_f64() * 1e3;
+        let lines: f64 = entities
+            .mobs
+            .iter()
+            .map(|m| (m.pos.distance(DVec3::new(2.0, 80.0, 0.0)), m.aabb()))
+            .filter(|(d, _)| *d <= 16.0)
+            .map(|(d, (min, max))| (2.0 * (max - min) + 2.0).element_product() * d)
+            .sum();
+        println!("100 of {kind:?}: {took:.3} ms, {:.1} fuel for each block of line", took * 2e6 / lines);
+        entities.mobs.clear();
+    }
 }

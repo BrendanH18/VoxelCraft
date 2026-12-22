@@ -82,6 +82,17 @@ pub fn read_item(v: &Value) -> Result<Option<Stack>, String> {
     Ok(Some(stack))
 }
 
+/// How much there is in a mod's JSON, counted as
+/// [`Tag::weight`](crate::nbt::Tag::weight) counts the NBT it becomes.
+pub fn weight(v: &Value) -> u64 {
+    1 + match v {
+        Value::Array(list) => list.iter().map(weight).sum(),
+        Value::Object(map) => map.iter().map(|(k, v)| k.len() as u64 / 16 + weight(v)).sum(),
+        Value::String(text) => text.len() as u64 / 16,
+        _ => 0,
+    }
+}
+
 /// Whether the session has room for more different item names, components
 /// and tags, which stay until the game closes ([`crate::interned`]). Every
 /// operation that can make one asks first.
@@ -96,7 +107,7 @@ pub fn room() -> Result<(), String> {
 /// properties left out. An unknown block, property or value is an error.
 pub fn read_block(v: &Value) -> Result<Block, String> {
     let text = block_text(v)?;
-    let mut r = Reader::new(&text, &[]);
+    let mut r = Reader::quiet(&text);
     let block = BlockArg::parse(&mut r).map_err(|e| e.message)?;
     if !r.rest().is_empty() {
         return Err(format!("\"{text}\" isn't a block"));
@@ -108,7 +119,7 @@ pub fn read_block(v: &Value) -> Result<Block, String> {
 /// are given, or a tag's (`"#minecraft:logs"`, `"#minecraft:logs[axis=y]"`).
 pub fn read_block_test(v: &Value) -> Result<BlockTest, String> {
     let text = block_text(v)?;
-    let mut r = Reader::new(&text, &[]);
+    let mut r = Reader::quiet(&text);
     let test = BlockTest::parse(&mut r).map_err(|e| e.message)?;
     if !r.rest().is_empty() {
         return Err(format!("\"{text}\" isn't a block or a block tag"));

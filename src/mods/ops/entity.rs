@@ -2,10 +2,13 @@
 //! commands' own (`/summon`, `/teleport`, `/damage`, `/effect`, `/data`,
 //! `/attribute`, `/tag`, `/ride`), through [`crate::commands::mod_api`].
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use glam::DVec3;
 
 use super::prelude::*;
-use super::world::{changed_data, check_place, level_index, new_data, place, wants_snbt, wrong};
+use super::world::{changed_data, check_place, level_index, new_data, place, shown_data, wants_snbt, wrong};
 use crate::agent::command::EffectChange;
 use crate::commands::function::identifier;
 use crate::commands::{Server, Target, mod_api};
@@ -15,8 +18,7 @@ use crate::entity::holder::Uuid;
 use crate::entity::targets::Key;
 use crate::entity::{Entities, tags};
 use crate::mods::limits::*;
-use crate::mods::{data, mobs, values};
-use crate::nbt::Tag;
+use crate::mods::{mobs, values};
 use crate::simulation::damage::DamageType;
 use crate::simulation::effects::{self, Effect};
 
@@ -48,10 +50,16 @@ fn loaded(entities: &Entities) -> usize {
     entities.targets().size_hint().0
 }
 
-/// What looking at every entity of these levels costs.
-pub(super) fn scan_fuel(server: &Server, levels: &[usize]) -> u64 {
-    let entities: usize = levels.iter().map(|&l| loaded(server.levels[l].entities)).sum();
-    (entities + server.players.len()) as u64 * SCAN_FUEL
+/// What looking at every entity of a level costs.
+pub(super) fn scan_fuel(server: &Server, level: usize) -> u64 {
+    (loaded(server.levels[level].entities) + server.players.len()) as u64 * SCAN_FUEL
+}
+
+/// What finding one by its UUID costs.
+pub(super) fn look_fuel(server: &Server) -> u64 {
+    // A player's UUID is made from their name each time.
+    let looks = server.levels.iter().map(|l| loaded(l.entities)).sum::<usize>() + 64 * server.players.len();
+    looks as u64 * LOOK_FUEL
 }
 
 /// The player or loaded entity whose UUID the argument is, in any level.
@@ -64,10 +72,8 @@ pub(super) fn opt_target(ctx: &mut Ctx, args: &Args, name: &str) -> Result<Optio
     let Some(v) = args.get(name) else { return Ok(None) };
     let uuid = v.as_str().filter(|id| id.len() == 36 && Uuid::parse(&id.to_ascii_lowercase()).is_some());
     let uuid = uuid.ok_or_else(|| wrong(name, "it must be a player's or an entity's UUID"))?;
-    let server = ctx.server()?;
-    // A player's UUID is made from their name each time.
-    let looks = server.levels.iter().map(|l| loaded(l.entities)).sum::<usize>() + 64 * server.players.len();
-    ctx.charge(looks as u64 * LOOK_FUEL)?;
+    let fuel = look_fuel(ctx.server()?);
+    ctx.charge(fuel)?;
     let found = values::find_target(ctx.server()?, uuid);
     found.map(Some).ok_or_else(|| wrong(name, "no player and no loaded entity has that UUID"))
 }
@@ -234,17 +240,22 @@ fn find(ctx: &mut Ctx, args: &Args) -> OpResult {
         _ => return Err(wrong("sort", "it must be nearest, furthest or none")),
     };
     let l = level_index(ctx, level)?;
-    let fuel = scan_fuel(ctx.server()?, &[l]);
+    let fuel = scan_fuel(ctx.server()?, l);
     ctx.charge(fuel)?;
 
     let server = ctx.server()?;
+    // Each type there is tested once: a tag takes long to look through.
+    let tested = RefCell::new(HashMap::new());
     let is_kind = |t: Target| {
         let kind = server.type_of(t);
         let own = custom_id(server, t);
-        kinds.iter().any(|k| match k {
-            Kind::Id(id) => *id == kind || own == Some(id),
-            Kind::Tag(tag) => mod_api::in_type_tag(tag, &kind),
-        })
+        let test = || {
+            kinds.iter().any(|k| match k {
+                Kind::Id(id) => *id == kind || own == Some(id),
+                Kind::Tag(tag) => mod_api::in_type_tag(tag, &kind),
+            })
+        };
+        *tested.borrow_mut().entry(own.unwrap_or(&kind).to_owned()).or_insert_with(test)
     };
     let fits = |t: &Target| {
         let at = server.placement(*t);
@@ -264,8 +275,9 @@ fn find(ctx: &mut Ctx, args: &Args) -> OpResult {
         by.sort_by(|a, b| if nearest { a.0.total_cmp(&b.0) } else { b.0.total_cmp(&a.0) });
         found = by.into_iter().map(|(_, t)| t).take(limit).collect();
     }
-    let fuel = found.iter().map(|&t| record_fuel(server, t)).sum();
-    ctx.charge(fuel)?;
+    let fuel: u64 = found.iter().map(|&t| record_fuel(server, t)).sum();
+    let tests = tested.borrow().len() * kinds.len();
+    ctx.charge(fuel + tests as u64 * TEST_FUEL)?;
     let server = ctx.server()?;
     Ok(found.into_iter().map(|t| record(server, t)).collect())
 }
@@ -386,8 +398,7 @@ fn entity_data(ctx: &mut Ctx, args: &Args) -> OpResult {
     let t = target(ctx, args, "entity")?;
     ctx.charge(DATA_BASE_FUEL)?;
     let found = ctx.server()?.mod_entity_data(t);
-    ctx.charge(found.weight() * DATA_FUEL)?;
-    Ok(data::show(found, snbt))
+    shown_data(ctx, "entity", found, snbt)
 }
 
 /// `entity.merge_data {entity, data}`: whether anything changed.
@@ -400,19 +411,10 @@ fn merge_data(ctx: &mut Ctx, args: &Args) -> OpResult {
     // Read before, written, and read again to tell what changed.
     ctx.charge(3 * DATA_BASE_FUEL)?;
     let old = ctx.server()?.mod_entity_data(t);
-    ctx.charge(2 * old.weight() * DATA_FUEL)?;
-    let new = changed_data(ctx, "data", &old, change)?;
-    if new == old {
-        return Ok(false.into());
-    }
+    let Some(new) = changed_data(ctx, &old, change)? else { return Ok(false.into()) };
     if new.get("Pos") != old.get("Pos") {
         let pos = new.vec3("Pos").ok_or_else(|| wrong("data", "its Pos must be three numbers"))?;
         check_place(ctx.server()?.levels[l].world, "data", DVec3::from_array(pos))?;
-    }
-    if let Some(Tag::List(tags)) = new.get("Tags") {
-        // Each tag it has is looked at again for each it gets.
-        let count = tags.len().min(tags::MAX) as u64;
-        ctx.charge(count * count * TAG_FUEL)?;
     }
     let changed = ctx.server()?.mod_set_entity_data(t, &old, new).map_err(|e| wrong("data", e))?;
     Ok(changed.into())
@@ -493,6 +495,8 @@ fn set_attribute(ctx: &mut Ctx, args: &Args) -> OpResult {
     }
     let remove = args.opt_str("remove")?.map(|id| modifier_id("remove", id)).transpose()?;
     let add = args.get("add").map(read_modifier).transpose()?;
+    let held = ctx.server()?.mod_attributes(t).map_or(0, |a| a.modifiers(d.id).len());
+    ctx.charge(held as u64 * MODIFIER_FUEL)?;
     let server = ctx.server()?;
     show_attribute(server, t, d)?;
     let held = server.mod_attributes(t).map_or(&[][..], |a| a.modifiers(d.id));
@@ -547,12 +551,17 @@ fn tag_arg(args: &Args) -> Result<&str, OpError> {
     Ok(tag)
 }
 
+/// What making a set of about these tags costs.
+fn tags_fuel(has: tags::Tags) -> u64 {
+    has.iter().map(|t| TAG_FUEL + t.len() as u64 * TAG_BYTE_FUEL).sum()
+}
+
 /// `entity.tag {entity, tag}`: whether the tag is new.
 fn tag(ctx: &mut Ctx, args: &Args) -> OpResult {
     let t = target(ctx, args, "entity")?;
     let tag = tag_arg(args)?;
     let has = ctx.server()?.tags(t);
-    ctx.charge(ENTITY_FUEL + has.len() as u64 * TAG_FUEL)?;
+    ctx.charge(ENTITY_FUEL + tags_fuel(has))?;
     if has.has(tag) {
         return Ok(false.into());
     }
@@ -569,7 +578,7 @@ fn untag(ctx: &mut Ctx, args: &Args) -> OpResult {
     let t = target(ctx, args, "entity")?;
     let tag = tag_arg(args)?;
     let has = ctx.server()?.tags(t);
-    ctx.charge(ENTITY_FUEL + has.len() as u64 * TAG_FUEL)?;
+    ctx.charge(ENTITY_FUEL + tags_fuel(has))?;
     if !has.has(tag) {
         return Ok(false.into());
     }

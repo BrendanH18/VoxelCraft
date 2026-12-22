@@ -689,8 +689,24 @@ impl World {
         let mut budget = Budget::unlimited();
         self.run_light(Layer::Block, &mut budget);
         self.run_light(Layer::Sky, &mut budget);
+        self.light_visits += u64::from(budget.visits);
         self.invalidate_light_meshes();
         self.flush_sync_meshes();
+    }
+
+    /// v1.13 Track 6: the cells [`World::update_block_light`] has worked at
+    /// since the level opened. What a mod's change of a block adds is what
+    /// its light cost, and the same each time once the light was settled
+    /// ([`World::settle_light`]).
+    pub fn light_visits(&self) -> u64 {
+        self.light_visits
+    }
+
+    /// Resolves the light that waits, if any does.
+    pub fn settle_light(&mut self) {
+        if !self.light_settled() {
+            self.update_block_light();
+        }
     }
 
     /// Resolve pending light for roughly `budget` of wall time, then stop with the

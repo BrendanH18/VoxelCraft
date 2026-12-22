@@ -18,8 +18,9 @@ track's verification record says so:
   [Track 1](verification/2026-12-22-v1.13-track-1-blocks-items.md). Their
   textures are still the placeholder.
 - Custom mobs:
-  [Track 3](verification/2026-12-22-v1.13-track-3-custom-mobs.md), without the
-  `mob` operations.
+  [Track 3](verification/2026-12-22-v1.13-track-3-custom-mobs.md).
+- The `world`, `entity` and `mob` operations:
+  [Track 6](verification/2026-12-22-v1.13-track-6-world-entity-mob-operations.md).
 - The menus, dialogs and sounds the `menu`, `dialog` and `effect` operations
   will use:
   [Track 4](verification/2026-12-22-v1.13-track-4-menus-dialogs-sounds.md).
@@ -249,9 +250,648 @@ returns `time` (0 to 23,999), `day` and `game_time`; `game.set_time {time}`
 sets the time of the current day. `game.set_weather {weather, ticks?}` takes
 `clear`, `rain` or `thunder`. Rules go by `/gamerule`'s names.
 
+`world`, `entity` and `mob` are written out in full
+[below](#world-entity-and-mob-operations).
+
 `command.run` runs any command the shared parser knows, as the server or as a
 player, and returns `{result, feedback, errors}`. The operator commands of a
 dedicated server (`/op`, `/ban`, `/stop` and the rest) are not reachable.
+
+### World, entity and mob operations
+
+Server code only, and all but `world.state_id` need the whole game, so not in
+`vc_init` or a before event. Each does what the command of the same purpose
+does, by its own code: `/setblock`, `/fill`, `/data`, `/loot spawn`,
+`/summon`, `/teleport`, `/damage`, `/effect`, `/attribute`, `/tag` and
+`/ride`, without the permission and without the chat line.
+
+**What the arguments are.** An argument not marked optional must be there.
+Null is the same as leaving one out, except where null has a meaning, which
+is said. An argument the operation doesn't know is ignored. An error names
+the argument, as in `"pos": that place isn't loaded`, and then nothing was
+done.
+
+| Form | JSON |
+|---|---|
+| level | `"minecraft:overworld"`, `"minecraft:the_nether"` or `"minecraft:the_end"`. A level that isn't loaded is an error, except in `world.is_loaded` |
+| block position | `[x, y, z]`, three whole numbers |
+| place | `[x, y, z]`, three numbers, inside the world and, unless said, in a loaded chunk; it may be above or below the blocks |
+| block | `{"id": ..., "properties": {...}}`, `"id"` or `"id[key=value]"`. Properties left out have the block's defaults |
+| block test | A block, whose properties count only where they are given, or a tag: `"#minecraft:logs"`, `"#minecraft:logs[axis=y]"`. The tags are the 37 the game's `/fill` and `/clone` know, among them `logs`, `leaves`, `dirt`, `sand`, `coral_blocks` and `stone_ore_replaceables`; another is an error |
+| item | `{"id": ..., "count": 1, "components": {...}}` or `"id"` |
+| entity | The UUID of a player in the game or of a loaded entity, in any level. In any case of letters; replies are in lower case |
+| velocity | `[x, y, z]` in blocks a tick, each from -10 to 10 |
+| rotation | `[yaw, pitch]` in degrees as in F3, the pitch from -90 (up) to 90. Any yaw up to a million either way; replies have -180 to 180 |
+| data | NBT, as [below](#nbt-as-json-or-snbt) |
+
+Only loaded chunks are read or changed. A box that is not all loaded is an
+error before anything is done.
+
+**Players** are entities in every operation of the `entity` group, wherever
+they play from: the host, a controller's seat or a guest, in any level.
+`entity.remove` and `entity.merge_data` refuse them. A player on the way
+between two levels isn't found until they arrive.
+
+#### NBT as JSON or SNBT
+
+`world.block_data` and `entity.data` give what `/data get` shows. JSON has no
+tag types, so `"as": "snbt"` asks for the exact text instead, for example
+`{Health:20.0f}`. The setters take an object or SNBT text, whichever suits.
+
+- It is merged in, as `/data merge` does: an object goes into the object
+  there, and anything else, lists included, replaces what was there.
+- In JSON a value takes the type of what it replaces, so writing back what
+  was read changes nothing in either form. Where nothing was, a whole number
+  is an int, another number a double, and true and false are bytes.
+- In JSON null takes the key away. SNBT can't say that.
+- Keys the game doesn't keep are ignored, as `/data` ignores them.
+- An object may have 1,024 keys and go 120 deep. Numbers must be finite.
+- One read gives at most 65,536 tags and one write takes at most 16,384, into
+  something that has at most 16,384. Every value counts as one, a string as one more for
+  each 16 characters, and an array for its length. Twenty shulker boxes full
+  of enchanted, named swords are about 14,000. More is an error.
+- An entity's UUID can't be changed. `Motion` is only kept for mobs, items
+  and orbs; `entity.velocity` works for the rest too.
+
+#### `world`
+
+**`world.block`** The block at a position.
+
+| Argument | |
+|---|---|
+| `level` | level |
+| `pos` | block position |
+
+```json
+{"op": "world.block", "level": "minecraft:overworld", "pos": [10, 64, -3]}
+{"ok": {"id": "minecraft:oak_log", "properties": {"axis": "y"}}}
+```
+
+**`world.set_block`** Sets a block as `/setblock` does, with neighbour updates
+and light. The reply is whether anything changed.
+
+| Argument | |
+|---|---|
+| `level` | level |
+| `pos` | block position |
+| `block` | block |
+| `mode` | optional: `"replace"` (the default), `"destroy"` (the old block breaks and drops), `"keep"` (only into air) or `"strict"` (no neighbour updates) |
+| `data` | optional: data for a block that keeps some; an error for another |
+
+```json
+{"op": "world.set_block", "level": "minecraft:overworld", "pos": [10, 64, -3], "block": "minecraft:chest[facing=east]", "data": {"Items": [{"Slot": 0, "id": "minecraft:apple", "count": 3}]}}
+{"ok": true}
+```
+
+**`world.fill`** Fills a box as `/fill` does. The reply is how many blocks
+changed; 0 is no error.
+
+| Argument | |
+|---|---|
+| `level` | level |
+| `from`, `to` | block positions of any two opposite corners. The box has at most 8,192 blocks, 2,048 with the mode `"destroy"`, or the game rule `max_block_modifications` if that is lower |
+| `block` | block |
+| `mode` | optional: `"replace"` (the default), `"destroy"`, `"hollow"` (a shell, air inside), `"keep"`, `"outline"` (a shell, the inside as it was) or `"strict"` |
+| `filter` | optional: block test; only these are replaced. Not with `"keep"` |
+
+It costs the same whether blocks change or not. Light settles in the ticks
+after a large fill.
+
+```json
+{"op": "world.fill", "level": "minecraft:overworld", "from": [0, 64, 0], "to": [9, 67, 9], "block": "minecraft:glass", "mode": "outline"}
+{"ok": 272}
+```
+
+**`world.state_id`** The number `block_get` and `block_set` use for a block
+state in this run of the game. It works at any time, so `vc_init` can ask.
+
+| Argument | |
+|---|---|
+| `block` | block |
+
+```json
+{"op": "world.state_id", "block": "minecraft:stone"}
+{"ok": 1}
+```
+
+**`world.block_data`** A block entity's data, or null for a block that keeps
+none.
+
+| Argument | |
+|---|---|
+| `level` | level |
+| `pos` | block position |
+| `as` | optional: `"json"` (the default) or `"snbt"` |
+
+```json
+{"op": "world.block_data", "level": "minecraft:overworld", "pos": [10, 64, -3]}
+{"ok": {"id": "minecraft:chest", "x": 10, "y": 64, "z": -3, "Items": [{"Slot": 0, "id": "minecraft:apple", "count": 3}]}}
+```
+
+**`world.set_block_data`** Merges data into a block that keeps some. The reply
+is whether anything changed.
+
+| Argument | |
+|---|---|
+| `level` | level |
+| `pos` | block position |
+| `data` | data |
+
+```json
+{"op": "world.set_block_data", "level": "minecraft:overworld", "pos": [10, 64, -3], "data": {"CustomName": "Loot"}}
+{"ok": true}
+```
+
+The blocks that keep data are the containers with slots of their own (chests,
+barrels, shulker boxes, dispensers, droppers, hoppers and crafters), signs,
+lecterns, command blocks and spawners, the ones `/data` knows. Furnaces,
+brewing stands, banners, skulls and the rest aren't among them yet. A spawner
+keeps `SpawnData.entity.id`, one of the game's own mobs. Its delays,
+counts and ranges are the same for every spawner and aren't part of its data.
+
+**`world.biome`** The biome's id.
+
+| Argument | |
+|---|---|
+| `level` | level |
+| `pos` | block position |
+
+```json
+{"op": "world.biome", "level": "minecraft:overworld", "pos": [10, 64, -3]}
+{"ok": "minecraft:plains"}
+```
+
+**`world.light`** The light at a position, each from 0 to 15: `block` from
+blocks, `sky` from the sky at noon, and `now`, the brighter of the two at this
+time of day and weather. `sky` and `now` are null where the game has no light
+for the place yet.
+
+| Argument | |
+|---|---|
+| `level` | level |
+| `pos` | block position |
+
+```json
+{"op": "world.light", "level": "minecraft:overworld", "pos": [10, 65, -3]}
+{"ok": {"block": 0, "sky": 15, "now": 4}}
+```
+
+**`world.height`** The y just above the highest block of a column, or the
+bottom of the level where there is none.
+
+| Argument | |
+|---|---|
+| `level` | level |
+| `x`, `z` | whole numbers |
+| `map` | optional, which blocks count: `"motion_blocking"` (the default: what stops movement, and fluids), `"motion_blocking_no_leaves"`, `"ocean_floor"` (not fluids) or `"world_surface"` (all but air) |
+
+```json
+{"op": "world.height", "level": "minecraft:overworld", "x": 10, "z": -3}
+{"ok": 64}
+```
+
+**`world.is_loaded`** Whether the block at a position can be read and changed.
+False, not an error, outside the world and in a level that isn't loaded.
+
+| Argument | |
+|---|---|
+| `level` | level |
+| `pos` | block position |
+
+```json
+{"op": "world.is_loaded", "level": "minecraft:the_nether", "pos": [0, 64, 0]}
+{"ok": false}
+```
+
+**`world.raycast`** The first thing a straight line meets, or null. It goes by
+the blocks' outlines, as a player's crosshair does.
+
+| Argument | |
+|---|---|
+| `level` | level |
+| `from` | place |
+| `direction` | three numbers of any length, not all 0 |
+| `distance` | optional: 0 to 256 blocks, 64 by default |
+| `fluids` | optional: true to stop at water and lava. False by default |
+| `entities` | optional: true to meet players, mobs, minecarts, boats, decorations and End crystals too; not items, orbs or projectiles, spectators or the dead. False by default |
+| `ignore` | optional: up to 16 entities it goes through, for one that looks along it. One that has gone is no error |
+
+It is an error if the line leaves the loaded chunks before it meets a block.
+
+```json
+{"op": "world.raycast", "level": "minecraft:overworld", "from": [0.5, 65.5, 0.5], "direction": [1, 0, 0]}
+{"ok": {"hit": "block", "pos": [10, 65, 0], "block": {"id": "minecraft:stone"}, "face": "west", "point": [10.0, 65.5, 0.5], "distance": 9.5}}
+{"op": "world.raycast", "level": "minecraft:overworld", "from": [0.5, 65.5, 0.5], "direction": [1, 0, 0], "entities": true}
+{"ok": {"hit": "entity", "entity": "5b3b6b3e-6c3f-4c5e-9d0a-0f2f3f1c9d11", "type": "minecraft:pig", "point": [4.05, 65.5, 0.5], "distance": 3.55}}
+```
+
+`face` is `down`, `up`, `north`, `south`, `west` or `east`, and null when the
+line began inside the block.
+
+**`world.explode`** A blast, which goes off once the mods have had this
+delivery's events. Its damage, knockback, drops and kills are the usual ones,
+and the game rules for explosions hold. The reply is null.
+
+| Argument | |
+|---|---|
+| `level` | level |
+| `pos` | place |
+| `power` | 0 to 12: a creeper's is 3, TNT's 4, a bed's in the Nether 5 |
+| `fire` | optional: true to set fires. False by default |
+| `break_blocks` | optional: false to leave every block. True by default |
+| `by` | optional: entity, who gets the blame and the credit |
+
+```json
+{"op": "world.explode", "level": "minecraft:overworld", "pos": [0.5, 64, 0.5], "power": 4, "by": "5b3b6b3e-6c3f-4c5e-9d0a-0f2f3f1c9d11"}
+{"ok": null}
+```
+
+**`world.drop_item`** Drops an item. The reply is the item entity's UUID.
+
+| Argument | |
+|---|---|
+| `level` | level |
+| `pos` | place |
+| `item` | item, not empty |
+| `velocity` | optional: velocity. By default it hops up a little, to a random side |
+| `pickup_delay` | optional: ticks before it can be picked up, 0 to 32,767, 10 by default; 32,767 is never |
+
+A level with 8,192 entities loaded takes no more from mods.
+
+```json
+{"op": "world.drop_item", "level": "minecraft:overworld", "pos": [0.5, 65, 0.5], "item": {"id": "minecraft:diamond", "count": 3}}
+{"ok": "0b8f8a4e-2f0c-4e55-8f4e-6b1f3f2f7a10"}
+```
+
+**`world.find_blocks`** Where blocks are in a box: a list of block positions,
+from the lowest z, then the lowest y, then the lowest x.
+
+| Argument | |
+|---|---|
+| `level` | level |
+| `from`, `to` | block positions of any two opposite corners. The box has at most 262,144 blocks (64 × 64 × 64) |
+| `block` | block test, or a list of 1 to 64 of them, any of which will do |
+| `limit` | optional: the most to return, 1 to 4,096, 64 by default |
+
+It costs by the size of the box, not by what is found.
+
+```json
+{"op": "world.find_blocks", "level": "minecraft:overworld", "from": [-16, 0, -16], "to": [15, 63, 15], "block": ["minecraft:diamond_ore", "#minecraft:logs"]}
+{"ok": [[3, 12, -9], [4, 12, -9]]}
+```
+
+#### `entity`
+
+**`entity.get`** What there is to know about an entity. Every key is always
+there, and null where the entity has no such thing.
+
+| Argument | |
+|---|---|
+| `entity` | entity |
+
+```json
+{"op": "entity.get", "entity": "5b3b6b3e-6c3f-4c5e-9d0a-0f2f3f1c9d11"}
+{"ok": {"uuid": "5b3b6b3e-6c3f-4c5e-9d0a-0f2f3f1c9d11", "type": "embers:ember_wolf", "base": "minecraft:wolf", "name": "Ember Wolf", "level": "minecraft:overworld", "pos": [0.5, 64.0, 0.5], "rotation": [90.0, 0.0], "velocity": [0.0, 0.0, 0.0], "health": 30.0, "max_health": 30.0, "on_ground": true, "tags": ["boss"], "age": 0, "passengers": [], "vehicle": null}}
+```
+
+| Key | |
+|---|---|
+| `uuid` | Its UUID |
+| `type` | Its type's id; a custom mob's own |
+| `base` | For a custom mob, the id of the mob it is made from |
+| `name` | A player's name, its custom name, or its type's English name |
+| `level`, `pos`, `rotation` | Where it is, by its feet, and where it looks |
+| `velocity` | In blocks a tick; null for a decoration, an End crystal and the ender dragon |
+| `health`, `max_health` | For players, mobs and the dragon |
+| `on_ground` | For players, mobs, minecarts and boats |
+| `tags` | The tags `/tag` lists |
+| `age` | For an animal or a villager, Java's `Age`: below 0 the ticks until a baby grows up, above 0 until it can breed. For an item or an orb, its ticks in the world |
+| `passengers` | The entities riding it |
+| `vehicle` | What it rides |
+
+**`entity.find`** The living players and loaded entities that fit everything
+given, each as `entity.get` tells of it.
+
+| Argument | |
+|---|---|
+| `level` | level |
+| `type` | optional: a type's id or tag, or a list of 1 to 64 of them. A custom mob goes by its own id and by its base's; the id `minecraft:player` finds players. A type or tag that doesn't exist is an error |
+| `tag` | optional: a tag it has |
+| `from`, `to` | optional, both or neither: three numbers each, two opposite corners of a box that its hitbox touches |
+| `center` | optional: three numbers |
+| `radius` | optional, with `center`: how far its feet may be from there, 0 or more |
+| `limit` | optional: the most to return, 1 to 512, 64 by default |
+| `sort` | optional: `"nearest"` or `"furthest"` from `center`, or `"none"`. Nearest first by default with a `center`, else none |
+
+Without a sort, players come first and the rest in no order to rely on.
+
+```json
+{"op": "entity.find", "level": "minecraft:overworld", "type": "#minecraft:undead", "center": [0, 64, 0], "radius": 16, "limit": 1}
+{"ok": [{"uuid": "0b8f8a4e-2f0c-4e55-8f4e-6b1f3f2f7a10", "type": "minecraft:zombie", "base": null, "name": "Zombie", "level": "minecraft:overworld", "pos": [3.5, 64.0, 1.5], "rotation": [0.0, 0.0], "velocity": [0.0, -0.0784, 0.0], "health": 20.0, "max_health": 20.0, "on_ground": true, "tags": [], "age": null, "passengers": [], "vehicle": null}]}
+```
+
+**`entity.summon`** Summons a mob, a custom one too. The reply is its UUID, or
+null for lightning, which is over at once.
+
+| Argument | |
+|---|---|
+| `level` | level |
+| `pos` | place, for its feet |
+| `type` | a mob's id or `"minecraft:lightning_bolt"`, which is what the game's `/summon` knows |
+| `data` | optional: data, merged into the new mob's. Its `Pos` is ignored |
+| `rotation` | optional: rotation |
+
+A monster is refused in Peaceful. A level with 8,192 entities loaded
+takes no more from mods.
+
+```json
+{"op": "entity.summon", "level": "minecraft:overworld", "pos": [0.5, 64, 0.5], "type": "minecraft:zombie", "data": {"CustomName": "Bob", "PersistenceRequired": true}}
+{"ok": "0b8f8a4e-2f0c-4e55-8f4e-6b1f3f2f7a10"}
+```
+
+**`entity.remove`** Takes an entity out of its level: it doesn't die, so there
+is no loot, no experience and no `entity.died`. Whatever rode it stands. A
+player and the ender dragon are refused. The reply is null.
+
+| Argument | |
+|---|---|
+| `entity` | entity |
+
+```json
+{"op": "entity.remove", "entity": "0b8f8a4e-2f0c-4e55-8f4e-6b1f3f2f7a10"}
+{"ok": null}
+```
+
+**`entity.teleport`** Moves an entity. The reply is null.
+
+| Argument | |
+|---|---|
+| `entity` | entity |
+| `pos` | place. For a player it needn't be loaded: it loads around them |
+| `level` | optional: level, its own by default. Only a player can go to another, and gets there once the event is over |
+| `rotation` | optional: rotation, as it was by default |
+
+```json
+{"op": "entity.teleport", "entity": "5b3b6b3e-6c3f-4c5e-9d0a-0f2f3f1c9d11", "pos": [100.5, 70, 0.5], "rotation": [180, 0]}
+{"ok": null}
+```
+
+**`entity.velocity`** Reads an entity's velocity, or sets it, or adds to it.
+The reply is the velocity it has then.
+
+| Argument | |
+|---|---|
+| `entity` | entity, but not a decoration, an End crystal or the ender dragon |
+| `velocity` | optional: velocity, its new one |
+| `add` | optional, instead: velocity to add; the sum is kept from -10 to 10 each way |
+
+```json
+{"op": "entity.velocity", "entity": "5b3b6b3e-6c3f-4c5e-9d0a-0f2f3f1c9d11", "add": [0, 0.8, 0]}
+{"ok": [0.0, 0.8, 0.0]}
+```
+
+**`entity.hurt`** Hurts an entity as `/damage` does. The reply is whether it
+took any: not while it is immune, in Creative and so on.
+
+| Argument | |
+|---|---|
+| `entity` | entity |
+| `amount` | 0 to 1,000,000; a heart is 2 |
+| `type` | optional: a damage type's id, `"minecraft:generic"` by default |
+| `by` | optional: entity, who did it |
+
+```json
+{"op": "entity.hurt", "entity": "0b8f8a4e-2f0c-4e55-8f4e-6b1f3f2f7a10", "amount": 6, "type": "minecraft:magic", "by": "5b3b6b3e-6c3f-4c5e-9d0a-0f2f3f1c9d11"}
+{"ok": true}
+```
+
+**`entity.heal`** Heals a living player or mob, never over its most. The reply
+is its health then.
+
+| Argument | |
+|---|---|
+| `entity` | entity |
+| `amount` | 0 to 1,000,000 |
+
+```json
+{"op": "entity.heal", "entity": "0b8f8a4e-2f0c-4e55-8f4e-6b1f3f2f7a10", "amount": 4}
+{"ok": 18.0}
+```
+
+**`entity.data`** An entity's data, a player's too.
+
+| Argument | |
+|---|---|
+| `entity` | entity |
+| `as` | optional: `"json"` (the default) or `"snbt"` |
+
+```json
+{"op": "entity.data", "entity": "0b8f8a4e-2f0c-4e55-8f4e-6b1f3f2f7a10", "as": "snbt"}
+{"ok": "{Health:20.0f,CustomName:\"Bob\"}"}
+```
+
+**`entity.merge_data`** Merges data into an entity's. The reply is whether
+anything changed. A player is refused, and so is a new `Pos` that isn't
+loaded.
+
+| Argument | |
+|---|---|
+| `entity` | entity |
+| `data` | data |
+
+```json
+{"op": "entity.merge_data", "entity": "0b8f8a4e-2f0c-4e55-8f4e-6b1f3f2f7a10", "data": {"NoAI": true}}
+{"ok": true}
+```
+
+**`entity.effect`** Gives a living player or mob an effect as `/effect give`
+does. The reply is whether it took: not one it is immune to, nor a weaker one
+than it has.
+
+| Argument | |
+|---|---|
+| `entity` | entity |
+| `effect` | an effect's id |
+| `ticks` | optional: how long, 1 to 20,000,000. By default 600, or 1 for an instant effect |
+| `infinite` | optional: true for one without an end, whatever `ticks` says |
+| `amplifier` | optional: 0 to 255, one less than the level shown. 0 by default |
+| `particles` | optional: false to hide them. True by default |
+
+```json
+{"op": "entity.effect", "entity": "5b3b6b3e-6c3f-4c5e-9d0a-0f2f3f1c9d11", "effect": "minecraft:speed", "ticks": 200, "amplifier": 1}
+{"ok": true}
+```
+
+**`entity.clear_effect`** Ends one effect, or every one. The reply is whether
+there was any to end.
+
+| Argument | |
+|---|---|
+| `entity` | entity |
+| `effect` | optional: an effect's id |
+
+```json
+{"op": "entity.clear_effect", "entity": "5b3b6b3e-6c3f-4c5e-9d0a-0f2f3f1c9d11"}
+{"ok": true}
+```
+
+**`entity.attribute`** An attribute of a player or a mob. `value` is what
+counts, with the modifiers of its gear and effects; `modifiers` are those that
+commands and mods gave it. An error for an entity that has no such attribute.
+
+| Argument | |
+|---|---|
+| `entity` | entity |
+| `attribute` | an attribute's id |
+
+```json
+{"op": "entity.attribute", "entity": "5b3b6b3e-6c3f-4c5e-9d0a-0f2f3f1c9d11", "attribute": "minecraft:max_health"}
+{"ok": {"value": 24.0, "base": 20.0, "default": 20.0, "modifiers": [{"id": "my_mod:boost", "amount": 4.0, "operation": "add_value"}]}}
+```
+
+**`entity.set_attribute`** Changes an attribute: first the base, then `remove`,
+then `add`. The reply is what `entity.attribute` tells then.
+
+| Argument | |
+|---|---|
+| `entity` | entity |
+| `attribute` | an attribute's id |
+| `base` | optional: the new base, -1,000,000 to 1,000,000. The value stays in the attribute's own range |
+| `reset` | optional, instead: true for the default base |
+| `remove` | optional: a modifier's id. No error if it isn't there |
+| `add` | optional: `{"id", "amount", "operation"}`, in place of one with the same id. The id is of 256 characters at most, the amount from -10,000 to 10,000 and the operation `"add_value"`, `"add_multiplied_base"` or `"add_multiplied_total"` |
+
+It leaves at most 64 modifiers on one attribute.
+
+```json
+{"op": "entity.set_attribute", "entity": "5b3b6b3e-6c3f-4c5e-9d0a-0f2f3f1c9d11", "attribute": "minecraft:max_health", "add": {"id": "my_mod:boost", "amount": 4, "operation": "add_value"}}
+{"ok": {"value": 24.0, "base": 20.0, "default": 20.0, "modifiers": [{"id": "my_mod:boost", "amount": 4.0, "operation": "add_value"}]}}
+```
+
+**`entity.tag`** Gives an entity a tag. The reply is whether it is new. An
+entity holds 1,024.
+
+| Argument | |
+|---|---|
+| `entity` | entity |
+| `tag` | 1 to 256 letters (a–z, A–Z), digits, `_`, `-`, `.` and `+` |
+
+```json
+{"op": "entity.tag", "entity": "5b3b6b3e-6c3f-4c5e-9d0a-0f2f3f1c9d11", "tag": "vip"}
+{"ok": true}
+```
+
+**`entity.untag`** Takes a tag away. The reply is whether it was there.
+
+| Argument | |
+|---|---|
+| `entity` | entity |
+| `tag` | as for `entity.tag` |
+
+```json
+{"op": "entity.untag", "entity": "5b3b6b3e-6c3f-4c5e-9d0a-0f2f3f1c9d11", "tag": "vip"}
+{"ok": true}
+```
+
+**`entity.ride`** Sets an entity on another as `/ride` does, or takes it off.
+The reply is whether anything changed; what `/ride` refuses is an error.
+
+| Argument | |
+|---|---|
+| `entity` | entity, the rider |
+| `vehicle` | entity in the same level, not a player; or null, which must be there, to get off |
+
+At most 16 entities ride on each other.
+
+```json
+{"op": "entity.ride", "entity": "5b3b6b3e-6c3f-4c5e-9d0a-0f2f3f1c9d11", "vehicle": "0b8f8a4e-2f0c-4e55-8f4e-6b1f3f2f7a10"}
+{"ok": true}
+{"op": "entity.ride", "entity": "5b3b6b3e-6c3f-4c5e-9d0a-0f2f3f1c9d11", "vehicle": null}
+{"ok": true}
+```
+
+#### `mob`
+
+These take a living mob; a player or anything else is an error. What they do
+is under [Custom mobs](#custom-mobs).
+
+**`mob.intent`** Has a mob do something in place of its own goals. The reply is
+null.
+
+| Argument | |
+|---|---|
+| `entity` | entity, a mob |
+| `move_to` | three numbers or an entity: go there |
+| `look_at` | three numbers or an entity |
+| `attack` | entity |
+| `stop` | true: stand still |
+| `speed` | optional, with `move_to` and `attack`: above 0, up to 4, 1 by default |
+| `within` | optional, with `move_to`: how near is near enough, 0.5 to 64, 1.5 by default |
+
+Exactly one of `move_to`, `look_at`, `attack` and `stop`, and `speed` and
+`within` only where they belong.
+
+```json
+{"op": "mob.intent", "entity": "0b8f8a4e-2f0c-4e55-8f4e-6b1f3f2f7a10", "move_to": [10, 64, -3], "speed": 1.2}
+{"ok": null}
+```
+
+**`mob.clear_intent`** The mob is its own again. The reply is whether it had
+an intent.
+
+| Argument | |
+|---|---|
+| `entity` | entity, a mob |
+
+```json
+{"op": "mob.clear_intent", "entity": "0b8f8a4e-2f0c-4e55-8f4e-6b1f3f2f7a10"}
+{"ok": true}
+```
+
+**`mob.variant`** Makes a mob a custom one made from the same base, or its base
+again. The reply is null.
+
+| Argument | |
+|---|---|
+| `entity` | entity, a mob |
+| `variant` | a custom mob's id; or null, which must be there, for the base |
+
+```json
+{"op": "mob.variant", "entity": "0b8f8a4e-2f0c-4e55-8f4e-6b1f3f2f7a10", "variant": "embers:ghoul"}
+{"ok": null}
+```
+
+#### What they cost
+
+A call costs 1,000 fuel and 8 for each byte of the request and of the reply.
+On top of that comes what the operation does. A million is about half a
+millisecond on a fast server.
+
+| Operation | Fuel |
+|---|---|
+| `world.is_loaded` | 100 |
+| `world.block`, `world.light`, `world.state_id` | 2,000 |
+| `world.biome` | 5,000 |
+| `world.height` | 8,000 |
+| `world.set_block` | 8,000, and 15,000 more with `"destroy"`. Then 200 for each cell its light is worked out at: about 800,000 for a lamp in the open, up to 3,000,000 for a hole in a wide roof and next to nothing for a stone on the ground. `block_set` pays for its light in the same way |
+| `world.fill` | For each block of the box, changed or not: 5,000, with `"strict"` 1,500, with `"destroy"` 15,000, and 500 more with a filter |
+| `world.find_blocks` | 25 for each block of the box, and 250 for each different block state in it times each block test |
+| `world.raycast` | 5,000 and 100 for each block of `distance`. With `entities`, 100 for each entity of the level and a look-up for each in `ignore` |
+| `world.explode` | 100,000 and 100 for each entity of the level. Then 250,000 times the power squared if it breaks blocks, and 60 for each block of the lines from it to every entity within twice its power: (2 × width + 2)² × (2 × height + 2) lines to each |
+| `world.drop_item` | 5,000 and the item's data |
+| Data | 10,000 each time it is made: once to read, three times to change. 400 for each tag then, 1,000 more for each that is written, and 20 for each byte of SNBT given |
+| An entity's UUID, looked up | 10 for each loaded entity of every level and 640 for each player |
+| `entity.get` | 5,000 and 5 for each mob of the level |
+| `entity.find` | 100 for each entity of the level, what `entity.get` costs for each one returned, and 250 for each kind of entity there times each `type` |
+| `entity.summon` | 10,000 and the data |
+| `entity.set_attribute` | 5,000 and 1,500 for each modifier it has |
+| `entity.tag`, `entity.untag` | 5,000, and for each tag it has 40 and 2 for each character |
+| The rest of `entity` and `mob` | 5,000 |
+
+An event that would need more fuel than the mod has left stops the mod, so
+split large work over ticks: two of the largest fills don't fit in one event.
+The light after a fill, or after a block set with `"strict"`, is worked out in
+the ticks that follow and isn't charged.
 
 ## Custom blocks and items
 
@@ -524,6 +1164,7 @@ src/mods/
   events.rs     event names, subscriptions, the queue, before events
   storage.rs    a mod's saved data
   values.rs     blocks, items, players and entities as JSON
+  data.rs       NBT as JSON or SNBT, and merging it
   ops/          one file per operation group, and the table of them
   content/      block and item definitions; the registry; saves
   mobs/         custom mob definitions, their eggs, textures and biomes

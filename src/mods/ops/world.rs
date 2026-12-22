@@ -7,10 +7,12 @@ use glam::{DVec3, IVec3};
 use super::prelude::*;
 use crate::commands::mod_api::{self, FillMode, Heightmap, NEVER, Write};
 use crate::commands::{Blast, Output, Target, block_nbt};
+use crate::inventory::Stack;
 use crate::mods::limits::*;
 use crate::mods::{data, values};
+use crate::nbt::Compound;
 use crate::world::World;
-use crate::world::block::STATE_CAPACITY;
+use crate::world::block::{Block, STATE_CAPACITY};
 use crate::world::terrain::Dimension;
 
 pub static GROUP: Group = Group {
@@ -107,7 +109,7 @@ fn state_id(ctx: &mut Ctx, args: &Args) -> OpResult {
 /// `world.set_block {level, pos, block, mode?, data?}`: whether anything
 /// changed.
 fn set_block(ctx: &mut Ctx, args: &Args) -> OpResult {
-    ctx.charge(BLOCK_READ_FUEL + BLOCK_SET_FUEL)?;
+    ctx.charge(PLACE_FUEL)?;
     let block = values::read_block(&args.value("block")).map_err(|e| wrong("block", e))?;
     let write = match args.opt_str("mode")?.unwrap_or("replace") {
         "replace" => Write { mode: FillMode::Replace, strict: false },
@@ -122,31 +124,76 @@ fn set_block(ctx: &mut Ctx, args: &Args) -> OpResult {
         Some(v) => Some(new_data(ctx, "data", v)?),
     };
     let (l, p) = cell(ctx, args, "pos")?;
-    let changed = ctx.server()?.mod_set_block(l, p, block, data.as_ref(), write)?;
-    Ok(changed.into())
+    if matches!(write.mode, FillMode::Destroy) {
+        ctx.charge(DESTROY_FUEL)?;
+    }
+    let server = ctx.server()?;
+    // Written strictly, its light waits for the tick, as a fill's does.
+    if !write.strict {
+        server.levels[l].world.settle_light();
+    }
+    let before = server.levels[l].world.light_visits();
+    let changed = server.mod_set_block(l, p, block, data.as_ref(), write);
+    let light = server.levels[l].world.light_visits() - before;
+    ctx.charge(light * LIGHT_CELL_FUEL)?;
+    Ok(changed?.into())
 }
 
 /// Reads data for something new and charges for making it.
-pub(super) fn new_data(ctx: &mut Ctx, name: &str, v: &Value) -> Result<crate::nbt::Compound, OpError> {
+pub(super) fn new_data(ctx: &mut Ctx, name: &str, v: &Value) -> Result<Compound, OpError> {
     values::room()?;
     ctx.charge(text_fuel(v))?;
     let data = data::read(v).map_err(|e| wrong(name, e))?;
-    ctx.charge(data.weight() * DATA_FUEL)?;
+    ctx.charge(writable(name, data.weight())? * (DATA_FUEL + DATA_WRITE_FUEL))?;
     Ok(data)
 }
 
-/// Reads a change to `old` and charges for making and applying it.
-pub(super) fn changed_data(
-    ctx: &mut Ctx,
-    name: &str,
-    old: &crate::nbt::Compound,
-    v: &Value,
-) -> Result<crate::nbt::Compound, OpError> {
+/// How much data there is, if a mod may write as much.
+fn writable(name: &str, weight: u64) -> Result<u64, OpError> {
+    if weight > DATA_WRITTEN {
+        return Err(wrong(name, format_args!("that is {weight} tags of data, and {DATA_WRITTEN} is the most")));
+    }
+    Ok(weight)
+}
+
+/// The stack that the argument `name` is, and charges for making it: its
+/// components are data like any other.
+pub(super) fn item_arg(ctx: &mut Ctx, args: &Args, name: &str) -> Result<Option<Stack>, OpError> {
+    let item = args.value(name);
+    ctx.charge(writable(name, values::weight(&item))? * (DATA_FUEL + DATA_WRITE_FUEL))?;
+    values::read_item(&item).map_err(|e| wrong(name, e))
+}
+
+/// `data` as the arguments ask for it, or an error when it is too much, and
+/// what making it cost.
+pub(super) fn shown_data(ctx: &mut Ctx, name: &str, data: Compound, snbt: bool) -> OpResult {
+    let weight = data.weight();
+    ctx.charge(weight.min(DATA_READ) * DATA_FUEL)?;
+    if weight > DATA_READ {
+        return Err(wrong(name, format_args!("it has {weight} tags of data, and {DATA_READ} is the most to read")));
+    }
+    Ok(data::show(data, snbt))
+}
+
+/// Reads a change to `old`, which was just made and will be again to tell
+/// what changed, and charges for that and for writing it. None when it
+/// changes nothing.
+pub(super) fn changed_data(ctx: &mut Ctx, old: &Compound, v: &Value) -> Result<Option<Compound>, OpError> {
+    let weight = old.weight();
+    ctx.charge(2 * weight.min(DATA_WRITTEN) * DATA_FUEL)?;
+    if weight > DATA_WRITTEN {
+        return Err(format!("it has {weight} tags of data, and only {DATA_WRITTEN} can be changed").into());
+    }
     values::room()?;
     ctx.charge(text_fuel(v))?;
-    let new = data::merged(old, v).map_err(|e| wrong(name, e))?;
-    ctx.charge(new.weight() * DATA_FUEL)?;
-    Ok(new)
+    let new = data::merged(old, v).map_err(|e| wrong("data", e))?;
+    let weight = writable("data", new.weight())?;
+    ctx.charge(weight * DATA_FUEL)?;
+    if new == *old {
+        return Ok(None);
+    }
+    ctx.charge(weight * DATA_WRITE_FUEL)?;
+    Ok(Some(new))
 }
 
 /// SNBT is read again after the request was.
@@ -178,12 +225,13 @@ fn fill(ctx: &mut Ctx, args: &Args) -> OpResult {
         "strict" => (FillMode::Replace, true),
         _ => return Err(wrong("mode", "it must be replace, destroy, hollow, keep, outline or strict")),
     };
-    let rule = i64::from(ctx.server()?.rules.int("max_block_modifications"));
-    let (l, a, b, volume) = cuboid(ctx, args, rule.min(FILL_BLOCKS))?;
-    let each = match mode {
-        FillMode::Destroy => DESTROY_FUEL,
-        _ => FILL_FUEL,
+    let (most, each) = match mode {
+        FillMode::Destroy => (DESTROY_BLOCKS, DESTROY_FUEL),
+        _ if strict => (FILL_BLOCKS, STRICT_FUEL),
+        _ => (FILL_BLOCKS, FILL_FUEL),
     };
+    let rule = i64::from(ctx.server()?.rules.int("max_block_modifications"));
+    let (l, a, b, volume) = cuboid(ctx, args, rule.min(most))?;
     ctx.charge(volume * (each + if filter.is_some() { FILTER_FUEL } else { 0 }))?;
     let count = ctx.server()?.mod_fill(l, [a, b], block, filter.as_ref(), Write { mode, strict })?;
     Ok(count.into())
@@ -215,9 +263,10 @@ fn block_data(ctx: &mut Ctx, args: &Args) -> OpResult {
     let (l, p) = cell(ctx, args, "pos")?;
     // A container's stacks are made into NBT first and weighed after.
     ctx.charge(DATA_BASE_FUEL)?;
-    let Some(found) = block_nbt::block_data(ctx.server()?.levels[l].world, p) else { return Ok(Value::Null) };
-    ctx.charge(found.weight() * DATA_FUEL)?;
-    Ok(data::show(found, snbt))
+    match block_nbt::block_data(ctx.server()?.levels[l].world, p) {
+        Some(found) => shown_data(ctx, "pos", found, snbt),
+        None => Ok(Value::Null),
+    }
 }
 
 /// `world.set_block_data {level, pos, data}`: whether anything changed.
@@ -228,11 +277,7 @@ fn set_block_data(ctx: &mut Ctx, args: &Args) -> OpResult {
     ctx.charge(3 * DATA_BASE_FUEL)?;
     let old = block_nbt::block_data(ctx.server()?.levels[l].world, p);
     let old = old.ok_or_else(|| wrong("pos", "the block there keeps no data"))?;
-    ctx.charge(2 * old.weight() * DATA_FUEL)?;
-    let new = changed_data(ctx, "data", &old, change)?;
-    if new == old {
-        return Ok(false.into());
-    }
+    let Some(new) = changed_data(ctx, &old, change)? else { return Ok(false.into()) };
     let changed = ctx.server()?.mod_set_block_data(l, p, &old, new).map_err(|e| wrong("data", e))?;
     Ok(changed.into())
 }
@@ -320,7 +365,8 @@ fn raycast(ctx: &mut Ctx, args: &Args) -> OpResult {
         return Err("the ray leaves the loaded chunks before it meets anything".into());
     }
     if entities {
-        let fuel = super::entity::scan_fuel(ctx.server()?, &[l]) * (1 + ignore.len() as u64);
+        let server = ctx.server()?;
+        let fuel = super::entity::scan_fuel(server, l) + ignore.len() as u64 * super::entity::look_fuel(server);
         ctx.charge(fuel)?;
         let server = ctx.server()?;
         let ignored: Vec<Target> = ignore.iter().filter_map(|id| values::find_target(server, id)).collect();
@@ -407,9 +453,13 @@ fn explode(ctx: &mut Ctx, args: &Args) -> OpResult {
     let (fire, breaks_blocks) = (args.bool_or("fire", false)?, args.bool_or("break_blocks", true)?);
     let (l, pos) = place(ctx, args, "pos")?;
     let by = super::entity::opt_target(ctx, args, "by")?;
-    ctx.charge(EXPLODE_FUEL + (power * power * power) as u64 * EXPLODE_POWER_FUEL)?;
-    let fuel = super::entity::scan_fuel(ctx.server()?, &[l]);
-    ctx.charge(fuel)?;
+    let fuel = super::entity::scan_fuel(ctx.server()?, l);
+    ctx.charge(fuel + EXPLODE_FUEL)?;
+    if breaks_blocks {
+        ctx.charge((power * power * EXPLODE_POWER_FUEL as f64) as u64)?;
+    }
+    let lines = lines_to_entities(ctx.server()?, l, pos, power);
+    ctx.charge((lines * EXPLODE_LINE_FUEL as f64) as u64)?;
     let server = ctx.server()?;
     let by = by.and_then(|by| server.mod_owner(by));
     let level = server.levels[l].dimension;
@@ -417,12 +467,22 @@ fn explode(ctx: &mut Ctx, args: &Args) -> OpResult {
     Ok(Value::Null)
 }
 
+/// How many blocks long the lines are together that a blast is seen by
+/// (`ServerExplosion.getSeenPercent`): one to every half block of everything
+/// near it.
+fn lines_to_entities(server: &crate::commands::Server, l: usize, pos: DVec3, power: f64) -> f64 {
+    let level = server.levels[l].dimension;
+    let players = (0..server.players.len()).map(Target::Player).filter(|&t| server.in_level(t, level));
+    let others = server.levels[l].entities.targets().map(|k| Target::Entity(l, k));
+    let near = players.chain(others).map(|t| server.placement(t)).filter(|at| at.pos.distance(pos) <= 2.0 * power);
+    near.map(|at| (2.0 * (at.aabb.1 - at.aabb.0) + 2.0).element_product() * at.pos.distance(pos)).sum()
+}
+
 /// `world.drop_item {level, pos, item, velocity?, pickup_delay?}`: the new
 /// item entity's UUID.
 fn drop_item(ctx: &mut Ctx, args: &Args) -> OpResult {
     ctx.charge(DROP_FUEL)?;
-    let item = values::read_item(&args.value("item")).map_err(|e| wrong("item", e))?;
-    let item = item.ok_or_else(|| wrong("item", "there is nothing to drop"))?;
+    let item = item_arg(ctx, args, "item")?.ok_or_else(|| wrong("item", "there is nothing to drop"))?;
     let velocity = args.get("velocity").map(|_| super::entity::velocity_arg(args, "velocity")).transpose()?;
     let delay = args.int_or("pickup_delay", 0, NEVER, 10)?;
     let (l, pos) = place(ctx, args, "pos")?;
@@ -445,25 +505,28 @@ fn find_blocks(ctx: &mut Ctx, args: &Args) -> OpResult {
     let tests = tests.map_err(|e| wrong("block", e))?;
     let limit = args.int_or("limit", 1, FIND_FOUND, 64)? as usize;
     let (l, a, b, volume) = cuboid(ctx, args, FIND_BLOCKS)?;
-    // Each kind of block in the box is tested once.
-    ctx.charge(FIND_BASE_FUEL * tests.len() as u64 + volume * FIND_FUEL)?;
+    ctx.charge(volume * FIND_FUEL)?;
+    let rows = (a.z..=b.z).flat_map(|z| (a.y..=b.y).map(move |y| (y, z)));
+    let cells = rows.flat_map(|(y, z)| (a.x..=b.x).map(move |x| IVec3::new(x, y, z)));
+    // Each state in the box is tested once.
+    let mut there = vec![false; STATE_CAPACITY];
     let world = &ctx.server()?.levels[l].world;
-    let mut known = vec![None; STATE_CAPACITY];
-    let mut found = Vec::new();
-    'all: for z in a.z..=b.z {
-        for y in a.y..=b.y {
-            for x in a.x..=b.x {
-                let p = IVec3::new(x, y, z);
-                let Some(block) = world.get_block(p) else { continue };
-                let Some(known) = known.get_mut(usize::from(block.0)) else { continue };
-                if *known.get_or_insert_with(|| tests.iter().any(|t| t.matches(block))) {
-                    found.push(values::pos_json(p));
-                    if found.len() == limit {
-                        break 'all;
-                    }
-                }
-            }
+    for block in cells.clone().filter_map(|p| world.get_block(p)) {
+        if let Some(there) = there.get_mut(usize::from(block.0)) {
+            *there = true;
         }
     }
-    Ok(found.into())
+    let states = there.iter().filter(|t| **t).count() as u64;
+    ctx.charge(states * tests.len() as u64 * TEST_FUEL)?;
+    let mut any = false;
+    for (state, there) in there.iter_mut().enumerate().filter(|(_, there)| **there) {
+        *there = tests.iter().any(|t| t.matches(Block(state as u16)));
+        any |= *there;
+    }
+    if !any {
+        return Ok(json!([]));
+    }
+    let world = &ctx.server()?.levels[l].world;
+    let is_wanted = |p: &IVec3| world.get_block(*p).and_then(|b| there.get(usize::from(b.0))) == Some(&true);
+    Ok(cells.filter(is_wanted).take(limit).map(values::pos_json).collect())
 }

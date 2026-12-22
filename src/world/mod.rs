@@ -584,6 +584,8 @@ pub struct World {
     remote: bool,
     light_updates: lighting::LightUpdates,
     sky_updates: lighting::LightUpdates,
+    /// v1.13 Track 6: [`World::light_visits`].
+    light_visits: u64,
     fluids: fluid::FluidState,
     fire: fire::FireState,
     lightning: lightning::State,
@@ -1235,6 +1237,7 @@ impl World {
             remote: false,
             light_updates: Default::default(),
             sky_updates: Default::default(),
+            light_visits: 0,
             fluids: Default::default(),
             fire: Default::default(),
             lightning: Default::default(),

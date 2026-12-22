@@ -30,10 +30,11 @@ fn mob(ctx: &mut Ctx, args: &Args) -> Result<(usize, Uuid), OpError> {
 /// the mob does in place of its own goals.
 fn intent(ctx: &mut Ctx, args: &Args) -> OpResult {
     let (l, uuid) = mob(ctx, args)?;
-    let mut wanted = args.all().clone();
-    wanted.remove("entity");
-    // Null is the same as leaving it out, as everywhere.
-    wanted.retain(|_, v| !v.is_null());
+    // As everywhere, null is the same as leaving it out, and what the
+    // operation doesn't know is ignored.
+    let keys = ["move_to", "look_at", "attack", "stop", "speed", "within"];
+    let wanted: serde_json::Map<String, Value> =
+        keys.iter().filter_map(|k| Some((k.to_string(), args.get(k)?.clone()))).collect();
     let server = ctx.server()?;
     let player = |id: Uuid| {
         let found = server.players.iter().find(|p| Uuid::parse(&offline_uuid(&p.name)) == Some(id));
