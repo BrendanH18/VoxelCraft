@@ -114,6 +114,8 @@ enum Spared {
     Nothing,
     Rails,
     NetherPortals,
+    /// Every block (`ExplosionInteraction.NONE`).
+    Everything,
 }
 
 impl Game {
@@ -1110,22 +1112,10 @@ impl Game {
                     self.explosion_event(center, power, cause, credit_player)
                 }
                 EntityEvent::CartExplosion { center, power, spares_rails } => {
-                    self.world.emit_game_event(
-                        center,
-                        crate::world::vibration::GameEvent::Explode,
-                        crate::world::vibration::EventSource::NONE,
-                        None,
-                    );
                     let spared = if spares_rails { Spared::Rails } else { Spared::Nothing };
                     self.explode_blocks(center, power, Cause::TNT, false, true, spared);
                 }
                 EntityEvent::PortalTntExplosion { center, power, cause, credit_player } => {
-                    self.world.emit_game_event(
-                        center,
-                        crate::world::vibration::GameEvent::Explode,
-                        crate::world::vibration::EventSource::NONE,
-                        None,
-                    );
                     self.explode_blocks(center, power, cause, credit_player, true, Spared::NetherPortals);
                 }
                 EntityEvent::WindBurst(burst) => self.wind_burst(&burst),
@@ -1843,13 +1833,7 @@ impl Game {
                 EntityEvent::ExitPortal { active } => self.world.set_exit_portal(active, false),
                 EntityEvent::RespawnPillar { index } => self.respawn_pillar(index),
                 EntityEvent::QuietBlast { center, power } => {
-                    self.world.emit_game_event(
-                        center,
-                        crate::world::vibration::GameEvent::Explode,
-                        crate::world::vibration::EventSource::NONE,
-                        None,
-                    );
-                    self.explode_with(center, power, Cause::END_CRYSTAL, false, false);
+                    self.explode_blocks(center, power, Cause::END_CRYSTAL, false, true, Spared::Everything);
                 }
                 // v1.9 Track 4: the sulfur cube's cold archetype.
                 EntityEvent::FrostWalk { feet, level, by } => {
@@ -2151,59 +2135,55 @@ impl Game {
     /// An entity's [`EntityEvent::Explosion`]: `ServerExplosion.explode`
     /// posts `explode` at its centre, then the blast.
     fn explosion_event(&mut self, center: DVec3, power: f32, cause: Cause, credit_player: bool) {
-        self.world.emit_game_event(
-            center,
-            crate::world::vibration::GameEvent::Explode,
-            crate::world::vibration::EventSource::NONE,
-            None,
-        );
-        self.explode(center, power, cause, credit_player);
+        self.explode_blocks(center, power, cause, credit_player, true, Spared::Nothing);
     }
 
     /// Blows a hole in the world and hurts everything around `center`.
     /// `cause` completes the death message, as for [`Game::damage_player`].
     pub(super) fn explode(&mut self, center: DVec3, power: f32, cause: Cause, credit_player: bool) {
-        self.explode_with(center, power, cause, credit_player, true);
+        self.explode_blocks(center, power, cause, credit_player, false, Spared::Nothing);
     }
 
-    /// [`Game::explode`], breaking no blocks unless `breaks_blocks`
-    /// (`ExplosionInteraction.NONE`).
-    pub(super) fn explode_with(
-        &mut self,
-        center: DVec3,
-        power: f32,
-        cause: Cause,
-        credit_player: bool,
-        breaks_blocks: bool,
-    ) {
-        self.explode_blocks(center, power, cause, credit_player, breaks_blocks, Spared::Nothing);
-    }
-
-    /// [`Game::explode_with`] with the blocks the blast spares: a primed TNT
+    /// [`Game::explode`] with the blocks the blast spares: a primed TNT
     /// minecart's leaves rails and the blocks under them
     /// (`MinecartTNT.getBlockExplosionResistance`, `shouldBlockExplode`),
     /// TNT that came through a portal its Nether portal blocks (R8b).
+    /// `vibrates` posts the `explode` game event first.
     fn explode_blocks(
         &mut self,
         center: DVec3,
         power: f32,
         cause: Cause,
         credit_player: bool,
-        breaks_blocks: bool,
+        vibrates: bool,
         spared: Spared,
     ) {
         // `ServerLevel.explode`: the interaction decides whether blocks break
         // and whether their drops decay.
         let mut blast = self.gamerules.explosion(voxelcraft::rules::ExplosionSource::of(cause));
-        blast.destroys_blocks &= breaks_blocks;
+        blast.destroys_blocks &= spared != Spared::Everything;
+        let find = |world: &mut crate::world::World| match (blast.destroys_blocks, spared) {
+            (false, _) | (_, Spared::Everything) => Vec::new(),
+            (true, Spared::Nothing) => world.exploded_cells(center, power),
+            (true, Spared::Rails) => world.rail_sparing_exploded_cells(center, power),
+            (true, Spared::NetherPortals) => world.portal_sparing_exploded_cells(center, power),
+        };
+        // v1.13 Track 5: a mod can refuse the whole blast.
+        let source = voxelcraft::rules::ExplosionSource::of(cause);
+        if self.mods_refuse_blast(center, power, source, cause, find) {
+            return;
+        }
+        if vibrates {
+            self.world.emit_game_event(
+                center,
+                crate::world::vibration::GameEvent::Explode,
+                crate::world::vibration::EventSource::NONE,
+                None,
+            );
+        }
         // `ServerExplosion.explode`: find the cells, hurt entities while the
         // walls about to go still shield them, then break the blocks.
-        let cells = match (blast.destroys_blocks, spared) {
-            (false, _) => Vec::new(),
-            (true, Spared::Nothing) => self.world.exploded_cells(center, power),
-            (true, Spared::Rails) => self.world.rail_sparing_exploded_cells(center, power),
-            (true, Spared::NetherPortals) => self.world.portal_sparing_exploded_cells(center, power),
-        };
+        let cells = find(&mut self.world);
         // v1.0 gap Track 8f: whoever was behind the blast (TNT's owner, a
         // ghast) is the attacker of every mob and player it hurts.
         let flags = (credit_player, blast.destroys_blocks);
@@ -2278,13 +2258,8 @@ impl Game {
         let Some(p) = self.world.generator.end().and_then(|e| e.pillars().get(index).copied()) else { return };
         self.world.clear_spike_top(&p);
         let center = DVec3::new(f64::from(p.x) + 0.5, f64::from(p.top), f64::from(p.z) + 0.5);
-        self.world.emit_game_event(
-            center,
-            crate::world::vibration::GameEvent::Explode,
-            crate::world::vibration::EventSource::NONE,
-            None,
-        );
-        self.explode(center, crate::entity::dragon::PILLAR_BLAST, Cause::EXPLOSION, false);
+        let power = crate::entity::dragon::PILLAR_BLAST;
+        self.explode_blocks(center, power, Cause::EXPLOSION, false, true, Spared::Nothing);
         self.world.build_spike(&p);
         let beam = Some(crate::entity::dragon::RESPAWN_BEAM);
         self.mobs.entities.crystals.spawn(p.crystal(), beam, true, true);

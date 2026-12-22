@@ -50,7 +50,6 @@ pub(crate) enum Struck {
     Entity(Key),
     /// One that has no UUID.
     Nameless(&'static str, DVec3),
-    Player(PlayerId, DVec3),
 }
 
 /// A click with an item that neither an entity nor a block took.
@@ -361,8 +360,17 @@ impl PlayerSession {
                 (uuid, kind, at.pos)
             }
             Struck::Nameless(kind, pos) => (Value::Null, format!("minecraft:{kind}").into(), pos),
-            Struck::Player(id, pos) => (self.mods.player_json(id), "minecraft:player".into(), pos),
         };
+        self.refuses_attack(entity, kind, pos, slot)
+    }
+
+    /// The same for an attack on another player, whom only the game sees.
+    pub fn attack_on_player_refused(&self, target: PlayerId, pos: DVec3, slot: usize) -> bool {
+        is_heard(self, Event::PlayerAttack)
+            && self.refuses_attack(self.mods.player_json(target), "minecraft:player".into(), pos, slot)
+    }
+
+    fn refuses_attack(&self, entity: Value, kind: Value, pos: DVec3, slot: usize) -> bool {
         let fields = done_by(
             self,
             json!({

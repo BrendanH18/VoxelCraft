@@ -116,6 +116,8 @@ pub struct JabReach {
     pub extra: f32,
     /// Fire Aspect's seconds of fire.
     pub fire: f32,
+    /// The spear's slot.
+    pub slot: usize,
 }
 
 /// v1.1 Track 3: one tick of a spear's charge past its delay
@@ -1040,6 +1042,7 @@ impl PlayerSession {
             extra: crate::knockback::DEFAULT_STRENGTH as f32
                 + knockback::attack_strength(self.attack_knockback(), u32::from(knockback_level), false),
             fire,
+            slot,
         });
         Outcome::Jab {
             player: self.id,

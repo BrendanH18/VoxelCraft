@@ -2,7 +2,7 @@
 //! world, a LAN guest's own game, and what they leave on disk.
 
 #[path = "../../../tests/fixtures/mods/support.rs"]
-mod support;
+pub(in crate::app) mod support;
 
 use super::*;
 use crate::app::server::tests::{join_player, start_test_server, try_start_test_server};
@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use support::{manifest, module, puppet, recorder};
 
 /// A server folder under `target/`, removed at the end.
-struct Folder(PathBuf);
+pub(in crate::app) struct Folder(pub PathBuf);
 
 impl Drop for Folder {
     fn drop(&mut self) {
@@ -22,7 +22,7 @@ impl Drop for Folder {
 }
 
 impl Folder {
-    fn new(name: &str) -> Folder {
+    pub(in crate::app) fn new(name: &str) -> Folder {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("target/test-mods")
             .join(format!("{name}-{}", std::process::id()));
@@ -38,7 +38,7 @@ impl Folder {
     }
 
     /// A mod whose one module is both halves.
-    fn add(&self, id: &str, wasm: &[u8]) {
+    pub(in crate::app) fn add(&self, id: &str, wasm: &[u8]) {
         self.put(&format!("mods/{id}/mod.json"), &manifest(id, json!({"server": "m.wasm", "client": "m.wasm"})));
         self.put(&format!("mods/{id}/m.wasm"), wasm);
     }

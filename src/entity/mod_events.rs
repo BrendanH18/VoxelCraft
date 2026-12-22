@@ -623,4 +623,75 @@ mod tests {
             assert_eq!((u.0 >> 62) & 0b11, 0b10, "the IETF variant");
         }
     }
+
+    /// Twenty seconds of fights and shots on flat ground, written down.
+    fn play(mods: Option<&Mods>) -> Vec<String> {
+        use crate::entity::{Arrow, Ctx, Target};
+        let world = crate::physics::test_util::Grid::flat(10);
+        let mut e = Entities::new(11);
+        if let Some(mods) = mods {
+            e.mods = mods.clone();
+            let host = (PlayerId::HOST, "Ann", Dimension::Overworld);
+            mods.set_players(std::iter::once(host));
+        }
+        let at = |x: f64, z: f64| DVec3::new(x + 0.5, 11.0, z + 0.5);
+        for i in 0..6 {
+            let x = f64::from(i) * 2.0;
+            e.spawn(MobKind::Zombie, at(x, 6.0));
+            e.spawn(MobKind::Skeleton, at(x, 9.0));
+            e.spawn(MobKind::Villager, at(x, 3.0));
+            e.spawn(MobKind::Chicken, at(x, 1.0));
+        }
+        e.spawn(MobKind::IronGolem, at(5.0, 5.0));
+        e.prime_tnt(IVec3::new(5, 11, 12), false, None);
+        let ctx = Ctx {
+            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+            players: vec![Target::new(PlayerId::HOST, at(3.0, -4.0), false)],
+            daylight: 0.0,
+            spawning: false,
+            raining: false,
+            dimension: Dimension::Overworld,
+        };
+        let mut log = Vec::new();
+        for tick in 0..400 {
+            if tick % 40 == 0 {
+                e.arrows.push(Arrow::shot(at(0.0, 1.0), DVec3::X, 1.0, true));
+                e.throw(Stack::new(crate::item::Item::BONE, 2), at(3.0, 3.0), DVec3::X);
+            }
+            let events = e.update(0.05, &world, &ctx);
+            e.tell_mods(false);
+            log.push(format!("{events:?}"));
+        }
+        log.extend(e.mobs.iter().map(|m| format!("{:?} {} {} {} {}", m.kind, m.pos, m.vel, m.health, m.yaw)));
+        log.extend(e.items.iter().map(|i| format!("{:?} {} {}", i.stack, i.pos, i.age)));
+        log.push(format!("{:?} {}", e.arrows.iter().map(|a| a.pos).collect::<Vec<_>>(), e.rng.range(0.0, 1.0)));
+        log
+    }
+
+    #[test]
+    fn a_mod_that_only_listens_changes_nothing() {
+        use crate::mods::tests::support::recorder;
+        let all: Vec<String> = Event::ALL
+            .iter()
+            .filter(|e| **e != Event::Timer && e.heard_by(crate::mods::Side::Server))
+            .flat_map(|e| [Some(e.name().to_owned()), e.has_before().then(|| format!("before.{}", e.name()))])
+            .flatten()
+            .collect();
+        let f = crate::mods::tests::Folder::new("only-listens");
+        f.code("recorder", &recorder(json!({"events": all, "blocks": ["minecraft:stone"]}), ""));
+        let mods = f.start();
+        assert!(mods.is_running("recorder") && mods.wants_hurt());
+        let (without, with) = (play(None), play(Some(&mods)));
+        for (i, (a, b)) in without.iter().zip(&with).enumerate() {
+            assert_eq!(a, b, "line {i}");
+        }
+        assert_eq!(without.len(), with.len());
+        mods.deliver(None);
+        let heard = crate::mods::tests::heard(&mods, "recorder");
+        for name in
+            ["entity.spawned", "entity.removed", "before.entity.hurt", "entity.hurt", "entity.died", "projectile.hit"]
+        {
+            assert!(heard.iter().any(|e| e["event"] == name), "{name} was heard");
+        }
+    }
 }

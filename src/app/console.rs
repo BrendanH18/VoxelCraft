@@ -346,6 +346,11 @@ impl Game {
                 self.console.history.remove(0);
             }
             self.console.history.push(input.clone());
+            // v1.13 Track 5: a mod can refuse what the host says to others.
+            let chat = !input.starts_with('/') && self.lan.host.is_some() && self.lan.client.is_none();
+            if chat && self.mods_refuse_chat(&self.lan.profile, &input) {
+                return;
+            }
             self.console.push(input.clone());
             self.execute_line(&input);
         }

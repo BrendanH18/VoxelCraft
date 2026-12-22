@@ -1995,7 +1995,7 @@ impl Agent {
                 if cursor.is_some() {
                     Err("the cursor holds a stack".to_string())
                 } else {
-                    let cells = InventoryCells { inventory: inv, creative };
+                    let mut cells = InventoryCells { inventory: inv, creative };
                     let stack = cells.get(i).filter(|_| cells.may_pickup(i));
                     let count = stack.map_or(0, |s| if all { s.count } else { 1 });
                     let kept = stack.is_some_and(|s| self.session.refuses_drop(Stack { count, ..s }));

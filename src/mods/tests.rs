@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 #[path = "../../tests/fixtures/mods/support.rs"]
-mod support;
+pub(crate) mod support;
 
 use super::*;
 use crate::commands::{LevelRef, Server};
@@ -18,7 +18,7 @@ use crate::world::terrain::Generator;
 use support::{manifest, module, puppet, recorder};
 
 /// A mods folder of its own, removed at the end.
-struct Folder(PathBuf);
+pub(crate) struct Folder(PathBuf);
 
 impl Drop for Folder {
     fn drop(&mut self) {
@@ -27,7 +27,7 @@ impl Drop for Folder {
 }
 
 impl Folder {
-    fn new(name: &str) -> Folder {
+    pub(crate) fn new(name: &str) -> Folder {
         let dir = std::env::temp_dir().join(format!("vc-mods-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("mods")).unwrap();
@@ -52,7 +52,7 @@ impl Folder {
     }
 
     /// A mod with this server code.
-    fn code(&self, id: &str, wasm: &[u8]) -> &Folder {
+    pub(crate) fn code(&self, id: &str, wasm: &[u8]) -> &Folder {
         self.add(id, json!({"server": "server.wasm"})).put(&format!("{id}/server.wasm"), wasm)
     }
 
@@ -61,7 +61,7 @@ impl Folder {
     }
 
     /// Loads every mod, all of which must be fine, and starts them.
-    fn start(&self) -> Mods {
+    pub(crate) fn start(&self) -> Mods {
         let installed = self.load();
         assert_eq!(installed.refused(), []);
         Mods::start(&installed, Side::Server, self.world())
@@ -81,7 +81,7 @@ impl Folder {
 }
 
 /// What a [`recorder`] heard, in order.
-fn heard(mods: &Mods, id: &str) -> Vec<Value> {
+pub(crate) fn heard(mods: &Mods, id: &str) -> Vec<Value> {
     mods.with_me(id, |me| {
         let keys: Vec<String> = me.storage.keys("").map(str::to_owned).collect();
         keys.iter().map(|k| me.storage.get(k).unwrap().clone()).collect()

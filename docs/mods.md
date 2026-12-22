@@ -186,40 +186,204 @@ first cancel wins and the rest aren't asked. A mod never runs inside
 another, so what a mod's own operation does isn't asked about; its after
 event still comes.
 
-| Event | Before | Fields besides `level` and `pos` |
+| Event | Before | Fields besides `event`, `tick` |
 |---|---|---|
 | `server.start`, `server.stop`, `world.save` | | |
-| `tick` | | every server tick; `level.tick` per level (not while `/tick freeze` holds). Client code hears `tick` too, once a client tick |
+| `tick` | | every server tick. Client code hears it too, once a client tick |
+| `level.tick` | | `level`; not while `/tick freeze` holds |
 | `timer` | | `id`, `data`: a timer of the mod's own; no subscription needed |
-| `player.join`, `player.leave`, `player.respawn` | | `player`, `name` |
-| `player.changed_level` | | `player`, `from`, `to` |
-| `chat` | yes | `player`, `text` |
+| `player.join`, `player.leave`, `player.respawn` | | `level`, `pos`, `player`, `name` |
+| `player.changed_level` | | `level`, `pos`, `player`, `name`, `from`, `to` |
+| `chat` | yes | `level`, `pos`, `player`, `name`, `text` |
 | `command` | yes | `player` or none, `text` |
-| `block.broken` | yes | `player`, `block`, `tool` |
-| `block.placed` | yes | `player`, `block` |
-| `block.used` | yes | `player`, `block`, `face`, `hand`, `item` |
-| `block.changed` | | `from`, `to`; needs a `blocks` list in the subscription |
-| `block.random_tick`, `block.neighbour` | | a mod's own blocks only |
-| `item.used` | yes | `player`, `item`, `hand` |
-| `entity.used` | yes | `player`, `entity`, `item`, `hand` |
-| `entity.spawned`, `entity.removed` | | `entity`, `type`, `loaded` |
-| `entity.hurt` | yes | `entity`, `amount`, `cause`, `attacker` |
-| `entity.died` | | `entity`, `type`, `killer` |
-| `player.died` | | `player`, `cause`, `killer` |
-| `player.attack` | yes | `player`, `entity` |
-| `item.dropped`, `item.picked_up`, `item.crafted` | drop, pick-up | `player`, `item` |
-| `projectile.hit` | | `projectile`, `block` or none |
-| `explosion` | yes | `power`, `blocks` |
+| `block.broken` | yes | `level`, `pos`, `player`, `block`, `tool` |
+| `block.placed` | yes | `level`, `pos`, `player`, `block`, `item` |
+| `block.used` | yes | `level`, `pos`, `player`, `block`, `face`, `item`, `hand`, `sneaking` |
+| `block.changed` | | `level`, `pos`, `from`, `to`; needs a `blocks` list in the subscription |
+| `block.random_tick`, `block.neighbour` | | `level`, `pos`, `block`; a mod's own blocks only |
+| `item.used` | yes | `level`, `pos`, `player`, `item`, `hand`, `on`, `sneaking`; after it also `acted` |
+| `entity.used` | yes | `level`, `pos`, `player`, `entity`, `type`, `item`, `hand`, `sneaking` |
+| `entity.spawned`, `entity.removed` | | `level`, `pos`, `entity`, `type`, `loaded` |
+| `entity.hurt` | yes | `level`, `pos`, `entity`, `type`, `amount`, `cause`, `attacker`; after it also `dealt` |
+| `entity.died` | | `level`, `pos`, `entity`, `type`, `cause`, `killer` |
+| `player.died` | | `level`, `pos`, `player`, `name`, `cause`, `killer` |
+| `player.attack` | yes | `level`, `pos`, `player`, `entity`, `type`, `item` |
+| `item.dropped` | yes | `level`, `pos`, `player`, `item` |
+| `item.picked_up` | yes | `level`, `pos`, `player`, `item`, `entity` |
+| `item.crafted` | | `level`, `pos`, `player`, `item` |
+| `projectile.hit` | | `level`, `pos`, `projectile`, `type`, `owner`, `block`, `block_pos`, `entity` |
+| `explosion` | yes | `level`, `pos`, `power`, `kind`, `cause`, `source`, `blocks`, `block_count` |
 | `dialog.answered`, `menu.clicked`, `menu.closed` | | see [Screens](#screens) |
 | `message` | | `player`, `channel`, `data` (from the client half) |
 
-A before event named in the "Before" column is `before.<name>`.
+A before event named in the "Before" column is `before.<name>`, with the same
+fields unless the table says otherwise. A field is always there; what doesn't
+exist is `null`.
 
-`player.join` and `player.leave` compare who is there at the end of each tick
-with the tick before. When a world closes, everyone leaves, then
-`server.stop` comes, then the world and the mods' data are saved.
-`world.save` comes before every other save, except the one a host's trip to
-another level makes in the middle of a tick; the data is saved then too.
+| Field | What it holds |
+|---|---|
+| `level` | the level it happened in, `"minecraft:overworld"` |
+| `pos` | where: a block's position in whole numbers for `block.*`, the entity's feet for `entity.*` and `player.attack`, the item for `item.picked_up`, the centre for `explosion`, the point hit for `projectile.hit`, otherwise the player's feet |
+| `player`, `entity`, `projectile` | a UUID. `projectile` is `null` for one that has no UUID: only arrows and tridents have one |
+| `attacker`, `killer`, `owner`, `source` | the UUID of the player or mob behind it, or `null` |
+| `type` | the entity's type, `"minecraft:cow"` or `"minecraft:player"` |
+| `cause` | Java's damage type, `"minecraft:fall"` |
+| `block`, `from`, `to` | a block; in `projectile.hit`, `null` when it hit an entity |
+| `item`, `tool` | a stack, or `null` for an empty hand |
+| `hand` | `"main"` or `"off"` |
+| `face` | the side of the block that was clicked: `down`, `up`, `north`, `south`, `west`, `east` |
+| `sneaking`, `loaded`, `acted` | `true` or `false` |
+| `amount`, `dealt`, `power` | numbers; health is in points, two a heart |
+
+### Players
+
+```json
+{"event": "player.changed_level", "tick": 812, "level": "minecraft:the_nether", "pos": [8.5, 71.0, 8.5],
+ "player": "5627dd98-e6be-3c21-b8a8-e92344183641", "name": "Steve",
+ "from": "minecraft:overworld", "to": "minecraft:the_nether"}
+```
+
+- Joining, leaving, respawning and changing level are found at the end of each
+  tick by comparing with the tick before. Someone on the way to another level
+  is told of on arrival. When a world closes, everyone leaves, then
+  `server.stop` comes, then the world and the mods' data are saved.
+  `world.save` comes before every other save, except the one a host's trip to
+  another level makes in the middle of a tick; the data is saved then too.
+- `player.died` comes once for each death, and `entity.died` with it. A totem
+  that saves the player means there is no death.
+- `chat` is a line said to the other players, by the host or by a guest. In a
+  world that isn't open to others every line is a command, so there is no
+  chat. `/say`, `/me` and `/msg` are commands. A refused line reaches nobody.
+
+### Blocks
+
+```json
+{"event": "before.block.used", "tick": 90, "level": "minecraft:overworld", "pos": [10, 63, -4],
+ "player": "5627dd98-e6be-3c21-b8a8-e92344183641", "block": {"id": "minecraft:stone", "properties": {}},
+ "face": "up", "item": {"id": "minecraft:oak_planks", "count": 5}, "hand": "main", "sneaking": false}
+```
+
+- `block.broken` and `block.placed` are what players do by hand. `pos` is the
+  block itself. `block` is what stands there before it breaks, or what is
+  placed. `item` is the stack before one of it is used up. Buckets, flint and
+  steel and the like are `item.used`. For all other changes use
+  `block.changed`.
+- A refused block breaks for nobody: it stays, the tool isn't worn, and digging
+  starts over.
+- `block.changed` comes for every real change of a block, whatever made it:
+  players, commands, pistons, fluids, fire, blasts, growth, redstone, mods. The
+  same block again is no change, and neither is a new or loaded chunk. The mod
+  gets it when `from` or `to` is in its list, for any state of that block. It
+  can't be refused.
+- `block.random_tick` and `block.neighbour` go to the mod whose block it is,
+  if it subscribed. Random ticks need `"random_ticks": true` in the block's
+  definition. `block.neighbour` is Java's `neighborChanged`: one of the six
+  blocks around it changed, or one of them sent a redstone update, so one change
+  can bring several.
+
+### Clicks and items
+
+```json
+{"event": "item.used", "tick": 131, "level": "minecraft:overworld", "pos": [9.5, 64.0, -2.5],
+ "player": "5627dd98-e6be-3c21-b8a8-e92344183641", "item": {"id": "minecraft:snowball", "count": 3},
+ "hand": "main", "on": null, "sneaking": false, "acted": true}
+```
+
+- A press of the use button goes to the entity in reach (`entity.used`), or
+  else to the block (`block.used`), and then to the held item (`item.used`)
+  if neither took it. A door takes the click; stone doesn't. While the button is
+  held the click repeats every 4 ticks, as in Java, and each is an event.
+- `block.used` and `entity.used` come whether or not anything came of the
+  click, so a mod can give plain blocks and mobs a use. A click is one event for
+  both hands: `hand` is `off` only when the main hand is empty and the other
+  isn't.
+- `before.item.used` comes before a held item does anything. For food, drinks,
+  bows, crossbows, tridents, shields and spyglasses that is before the player
+  starts. `item.used` then comes when it is done, with `acted` true: the food
+  is eaten, the arrow is shot, the shield is up. For any other item it comes with
+  the click, and `acted` says whether the game did something. Mods' own items
+  come with `acted` false. `on` is the position of the block in reach, or `null`.
+- A refused click ends there, for both hands, and nothing is used up. It is asked
+  again when a held button repeats.
+- `item.dropped` is what a player throws. Before it is asked about, the stack
+  is still where it was, and a refused one stays. Items that fall because a
+  death, a full inventory or a closed screen lets them go aren't asked about.
+- `item.picked_up` has the part of the stack that fits, and `entity` is the
+  item lying there. A refused one stays, and is asked about again in each tick
+  the player touches it. Arrows and tridents that are picked up count too.
+- `item.crafted` has the id and count of what was taken from a crafting grid,
+  without components.
+
+### Entities
+
+```json
+{"event": "entity.hurt", "tick": 340, "level": "minecraft:overworld", "pos": [3.5, 64.0, 7.5],
+ "entity": "0f1c0f5e-52a0-4d0b-9b0e-6a4f2a0c1b11", "type": "minecraft:cow",
+ "amount": 7.0, "cause": "minecraft:player_attack",
+ "attacker": "5627dd98-e6be-3c21-b8a8-e92344183641", "dealt": 7.0}
+```
+
+- Players are entities here too, with the type `minecraft:player`, except that
+  they don't spawn and aren't removed: they join and leave.
+- `amount` is the hit before armour, enchantments, effects and absorption, and
+  after the difficulty and a critical hit. `dealt` is the health and absorption
+  it took.
+- A hit is asked about after the game's own refusals (the half second after a
+  hit, creative mode, a totem's immunity) and before a shield, so nothing is
+  worn when it is refused. A hit a shield stops hurts nobody and has no after
+  event. In the half second after a hit only a stronger one counts, and `amount`
+  is its whole strength. A refused hit doesn't push, burn or wear anything; a
+  refused explosion hit still pushes. `/kill` (`generic_kill`) can't be refused
+  and has no `entity.hurt`.
+- `entity.spawned` and `entity.removed` are found at the end of each tick, so
+  one that comes and goes within a tick has neither. `loaded` is true when the
+  entity only came or went with its chunk, a portal or its rider, and for all
+  that are there when the world opens. One entity spawns once: afterwards it
+  only comes and goes with `loaded`.
+- Entities with a UUID are reported: mobs, players, items, arrows, tridents,
+  boats and minecarts, item frames, paintings and armour stands, orbs, primed
+  TNT and the End's crystals and dragon. Thrown items, fireballs, rockets, falling blocks,
+  lightning and summoned extra dragons have none.
+- `entity.died` comes for mobs and players when they die. `killer` is who gets
+  the credit: the attacker, or the player who hit it shortly before.
+- `player.attack` is a player's attack before the hit, with the attack button, a
+  spear or a riptide trident. It comes for things that have no health too, such as
+  a minecart or an item frame. `entity` is `null` when that has no UUID. The other
+  mobs a sweep hits only have `entity.hurt`.
+
+### Projectiles and explosions
+
+```json
+{"event": "projectile.hit", "tick": 77, "level": "minecraft:overworld", "pos": [12.0, 65.2, 3.4],
+ "projectile": "c9b2b1b0-3a55-4a6e-8f43-0a0f7a1e2d3c", "type": "minecraft:arrow",
+ "owner": "5627dd98-e6be-3c21-b8a8-e92344183641",
+ "block": {"id": "minecraft:oak_log", "properties": {"axis": "y"}}, "block_pos": [12, 65, 3], "entity": null}
+```
+
+```json
+{"event": "before.explosion", "tick": 501, "level": "minecraft:overworld", "pos": [0.5, 64.06, 0.5],
+ "power": 4.0, "kind": "tnt", "cause": "minecraft:player_explosion",
+ "source": "5627dd98-e6be-3c21-b8a8-e92344183641", "blocks": [[0, 63, 0], [1, 63, 0]], "block_count": 2}
+```
+
+- `projectile.hit` comes for arrows, tridents, snowballs, eggs, ender pearls,
+  potions, wind charges, fireballs, wither skulls, shulker bullets, llama spit
+  and rockets that burst on something. The dragon's fireballs don't have it.
+- `kind` of an explosion is what the game rules go by: `tnt` (and TNT
+  minecarts), `mob` (creepers, ghasts, the Wither) or `block` (beds, respawn
+  anchors, End crystals).
+- `blocks` are the blocks it will break, nearest first, at most 4,096 of them.
+  `block_count` is how many there are. With `mob_griefing` off, a creeper's list
+  is empty.
+- A refused explosion does nothing at all: no broken block, no hurt, no push, no
+  sound. What exploded is gone all the same. Wind charges and the mace's wind
+  burst aren't explosions here.
+
+### Floods
+
+A lot can happen in one tick, such as a big `/fill` of a watched block. The queue
+keeps the first 4,096 events, and the mod can't tell how many were lost. Watch
+as few blocks as you can, and don't count on every event.
 
 ## Operations
 

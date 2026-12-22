@@ -1,0 +1,1177 @@
+//! v1.13 Track 5: the events of real play. One game has a host, a
+//! controller's seat and a guest, whose own windowless game is joined over
+//! a socket, and all three do the same things.
+
+use serde_json::json;
+
+use super::appearance_tests::{join, open, pump, send};
+use super::*;
+use crate::app::mods::tests::Folder;
+use crate::app::mods::tests::support::recorder;
+use crate::entity::{MobKind, PlayerId};
+use crate::item::{ArmorMaterial, ArmorPiece, Item, Tier, ToolKind};
+use voxelcraft::rules::GameMode;
+use voxelcraft::session::PlayerSession;
+
+const SEAT: &str = "Player2";
+const GUEST: &str = "Alex";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Who {
+    Host,
+    Seat,
+    Guest,
+}
+
+const EVERYONE: [Who; 3] = [Who::Host, Who::Seat, Who::Guest];
+
+impl Who {
+    fn name(self) -> &'static str {
+        match self {
+            Who::Host => "Host",
+            Who::Seat => SEAT,
+            Who::Guest => GUEST,
+        }
+    }
+
+    fn uuid(self) -> Value {
+        json!(voxelcraft::commands::offline_uuid(self.name()))
+    }
+
+    fn player(self) -> PlayerRef {
+        if self == Who::Host { PlayerRef::Host } else { PlayerRef::Agent(self.name().into()) }
+    }
+}
+
+/// The game, on a stone floor high in the air where each player has a
+/// place of their own.
+struct Play {
+    host: Game,
+    guest: Game,
+    seat: Body,
+    base: IVec3,
+    _folder: Folder,
+}
+
+impl Play {
+    /// `listen` is what the mod "recorder" subscribes to. The mod "refuser"
+    /// cancels every event of `refuse`; it is asked after the recorder.
+    fn new(test: &str, listen: Value, refuse: &[&str]) -> Play {
+        let folder = Folder::new(&format!("events-{test}"));
+        folder.add("recorder", &recorder(listen, ""));
+        if !refuse.is_empty() {
+            folder.add("refuser", &recorder(json!({"events": refuse}), r#"{"cancel":true}"#));
+        }
+        let mut host = open(&folder.0);
+        let guest = join(&folder.0, &mut host, GUEST);
+        // From here on it is a desktop game open to LAN.
+        host.server = None;
+        host.lan.profile = "Host".into();
+        host.virtual_pad("");
+        let mut play = Play { host, guest, seat: Body::default(), base: IVec3::ZERO, _folder: folder };
+        play.host.mouse_grabbed = true;
+        play.guest.mouse_grabbed = true;
+        for rule in ["spawn_mobs false", "random_tick_speed 0", "natural_health_regeneration false"] {
+            play.command(&format!("gamerule {rule}"));
+        }
+        let at = play.session(Who::Guest).player.pos.floor().as_ivec3();
+        play.base = IVec3::new((at.x & !15) + 8, 200, (at.z & !15) + 8);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while play.host.world.get_block(play.base).is_none() {
+            play.host.tick();
+            assert!(Instant::now() < deadline, "the chunk loads");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for p in play.around() {
+            let floor = p.y == play.base.y - 1;
+            play.host.world.set_block(p, if floor { Block::STONE } else { Block::AIR });
+        }
+        for who in EVERYONE {
+            play.session(who).set_mode(GameMode::Survival);
+            play.stand(who);
+        }
+        play.host.tick();
+        play.settle();
+        play.heard();
+        play
+    }
+
+    /// The floor and the air over it.
+    fn around(&self) -> Vec<IVec3> {
+        let b = self.base;
+        let cells = (-1..5).flat_map(|y| (-7..8).flat_map(move |z| (-7..8).map(move |x| IVec3::new(x, y, z))));
+        cells.map(|d| b + d).collect()
+    }
+
+    fn feet(&self, who: Who) -> DVec3 {
+        let x = [-5, 0, 5][who as usize];
+        (self.base + IVec3::new(x, 0, 4)).as_dvec3() + DVec3::new(0.5, 0.0, 0.5)
+    }
+
+    /// The cell in front of a player.
+    fn cell(&self, who: Who) -> IVec3 {
+        self.feet(who).floor().as_ivec3() - IVec3::Z * 2
+    }
+
+    fn stand(&mut self, who: Who) {
+        let feet = self.feet(who);
+        let p = &mut self.session(who).player;
+        (p.pos, p.vel, p.on_ground) = (feet, DVec3::ZERO, true);
+    }
+
+    fn session(&mut self, who: Who) -> &mut PlayerSession {
+        match who {
+            Who::Host => &mut self.host.session,
+            _ => &mut self.host.agents.players.get_mut(who.name()).unwrap().agent.session,
+        }
+    }
+
+    /// Empty hands but for `stack`.
+    fn give(&mut self, who: Who, stack: impl Into<Option<Stack>>) {
+        let s = self.session(who);
+        s.inventory = Default::default();
+        s.inventory.slots[0] = stack.into();
+    }
+
+    fn look(&mut self, who: Who, at: DVec3) {
+        let eye = self.session(who).player.eye();
+        let d = (at - eye).normalize();
+        let (yaw, pitch) = (d.z.atan2(d.x) as f32, d.y.asin() as f32);
+        let p = if who == Who::Guest { &mut self.guest.session.player } else { &mut self.session(who).player };
+        (p.yaw, p.pitch) = (yaw, pitch);
+    }
+
+    /// The top of the floor where the player's cell is.
+    fn look_at_floor(&mut self, who: Who) {
+        let c = self.cell(who).as_dvec3();
+        self.look(who, c + DVec3::new(0.5, 0.0, 0.5));
+    }
+
+    fn look_at_cell(&mut self, who: Who) {
+        let c = self.cell(who).as_dvec3();
+        self.look(who, c + DVec3::splat(0.5));
+    }
+
+    /// The host has read what the guest sent, and the guest sees the result.
+    #[track_caller]
+    fn settle(&mut self) {
+        self.guest.lan_command("/list");
+        let seen = self.guest.console.lines.len();
+        pump(&mut self.host, &mut self.guest, |g| g.console.lines.len() > seen);
+        send(&mut self.host, &mut self.guest);
+    }
+
+    /// The Attack or Use button goes down or up, as each player's own does.
+    #[track_caller]
+    fn button(&mut self, who: Who, attack: bool, pressed: bool) {
+        match who {
+            Who::Host if attack => self.host.attack_button(pressed),
+            Who::Host => self.host.use_button(pressed),
+            Who::Seat => {
+                let mut hit = false;
+                if attack && pressed {
+                    let (slot, sprint, interact) = self.host.agent_attack_context(SEAT);
+                    hit = interact && self.host.attack_lan_player(&who.player(), slot, sprint);
+                }
+                self.host.agent_hands(SEAT, &mut self.seat, |h| {
+                    if attack { h.attack_button(pressed, hit) } else { h.use_button(pressed) }
+                });
+            }
+            Who::Guest => {
+                if attack {
+                    self.guest.attack_button(pressed);
+                } else {
+                    self.guest.use_button(pressed);
+                }
+                self.settle();
+                self.host.tick();
+                self.settle();
+            }
+        }
+    }
+
+    fn click(&mut self, who: Who, attack: bool) {
+        self.button(who, attack, true);
+        self.button(who, attack, false);
+    }
+
+    fn tick(&mut self, n: usize) {
+        for _ in 0..n {
+            self.host.agent_hands(SEAT, &mut self.seat, |h| h.act(true, 0.05, false));
+            self.host.tick();
+            self.host.poll_lan();
+        }
+    }
+
+    fn command(&mut self, line: &str) {
+        for text in self.host.run_console_command(line) {
+            let text = text.into_string();
+            assert!(!text.contains("rror") && !text.contains("nknown"), "{line}: {text}");
+        }
+    }
+
+    /// What the mod heard since the last time, delivered now.
+    fn heard(&mut self) -> Vec<Value> {
+        self.host.poll_mods();
+        heard(&self.host, "recorder")
+    }
+
+    /// All that an action could leave behind: the player, the blocks around,
+    /// and the entities.
+    fn traces(&mut self, who: Who) -> Vec<String> {
+        let s = self.session(who);
+        let stats = s.stats.serialize();
+        let stats: Vec<_> = stats.split(',').filter(|s| !s.contains("time")).collect();
+        let v = &s.vitals;
+        let player = [
+            s.inventory.serialize(),
+            stats.join(","),
+            s.advancements.serialize(),
+            v.xp.serialize(),
+            v.effects.serialize(),
+            format!("{} {:?}", v.health, (v.hunger.food, v.hunger.saturation, v.hunger.exhaustion)),
+            format!("{:?} {}", v.burning(), s.attack_strength(0, 0.0)),
+        ];
+        let blocks: Vec<_> = self.around().iter().map(|&p| self.host.world.get_block(p).unwrap().0).collect();
+        let e = &self.host.mobs.entities;
+        let mobs: Vec<_> = e.mobs.iter().map(|m| (m.kind, m.health, m.animal.as_ref().map(|a| a.love))).collect();
+        let items: Vec<_> = e.items.iter().map(|i| i.stack).collect();
+        player.into_iter().chain([format!("{blocks:?}"), format!("{mobs:?}"), format!("{items:?}")]).collect()
+    }
+
+    /// The guest's own game shows the same block and inventory as the host's.
+    #[track_caller]
+    fn guest_agrees(&mut self) {
+        self.settle();
+        let cell = self.cell(Who::Guest);
+        assert_eq!(self.guest.world.get_block(cell), self.host.world.get_block(cell));
+        let real = self.session(Who::Guest).inventory.serialize();
+        assert_eq!(self.guest.session.inventory.serialize(), real);
+    }
+}
+
+/// Takes what a recorder has stored.
+fn heard(game: &Game, id: &str) -> Vec<Value> {
+    let taken = game.mods.server.with_me(id, |me| {
+        let keys: Vec<String> = me.storage.keys("").map(String::from).collect();
+        let mut all = Vec::new();
+        for k in keys {
+            all.push(me.storage.get(&k).cloned().unwrap());
+            me.storage.delete(&k);
+        }
+        all
+    });
+    taken.expect("the mod runs")
+}
+
+fn names(events: &[Value]) -> Vec<&str> {
+    events.iter().map(|e| e["event"].as_str().unwrap()).collect()
+}
+
+/// An event without the tick it came in.
+fn untimed(e: &Value) -> Value {
+    let mut e = e.clone();
+    e.as_object_mut().unwrap().remove("tick").expect("every event has its tick");
+    e
+}
+
+fn block_item(b: Block, count: u8) -> Stack {
+    Stack::new(Item::from(b), count)
+}
+
+#[test]
+fn breaking_a_block() {
+    let events = json!({"events": ["before.block.broken", "block.broken"]});
+    for refused in [false, true] {
+        let mut p = Play::new("broken", events.clone(), if refused { &["before.block.broken"] } else { &[] });
+        for who in EVERYONE {
+            let cell = p.cell(who);
+            p.host.world.set_block(cell, Block::TNT);
+            p.give(who, Stack::new(Item::STICK, 3));
+            p.look_at_cell(who);
+            p.tick(1);
+            p.settle();
+            p.heard();
+            let before = p.traces(who);
+            p.click(who, true);
+            let heard = p.heard();
+            let mut wanted = json!({
+                "event": "before.block.broken", "level": "minecraft:overworld", "pos": cell.to_array(),
+                "player": who.uuid(), "block": {"id": "minecraft:tnt", "properties": {"unstable": "false"}},
+                "tool": {"id": "minecraft:stick", "count": 3},
+            });
+            assert_eq!(untimed(&heard[0]), wanted, "{who:?}");
+            if refused {
+                assert_eq!(heard.len(), 1, "{who:?} {heard:?}");
+                assert_eq!(p.traces(who), before, "{who:?}");
+            } else {
+                wanted["event"] = "block.broken".into();
+                assert_eq!(untimed(&heard[1]), wanted, "{who:?}");
+                assert_eq!(heard.len(), 2);
+                assert_eq!(p.host.world.get_block(cell), Some(Block::AIR));
+            }
+        }
+        p.guest_agrees();
+    }
+}
+
+#[test]
+fn a_block_that_takes_time_is_asked_about_when_it_would_break_and_can_be_dug_again() {
+    let mut p = Play::new("digging", json!({"events": ["before.block.broken"]}), &["before.block.broken"]);
+    let cell = p.cell(Who::Host);
+    p.host.world.set_block(cell, Block::DIRT);
+    p.give(Who::Host, None);
+    p.look_at_cell(Who::Host);
+    p.button(Who::Host, true, true);
+    p.tick(5);
+    assert_eq!(p.heard().len(), 0, "still digging");
+    p.tick(40);
+    let asked = p.heard().len();
+    assert!((1..=3).contains(&asked), "once for each time it is dug through: {asked}");
+    assert_eq!(p.host.world.get_block(cell), Some(Block::DIRT));
+    assert_eq!(p.host.session.stats.serialize().matches("mined").count(), 0);
+}
+
+#[test]
+fn using_and_placing_a_block() {
+    let events = json!({"events": [
+        "before.block.used", "block.used", "before.item.used", "item.used", "before.block.placed", "block.placed"
+    ]});
+    let order =
+        ["before.block.used", "block.used", "before.item.used", "before.block.placed", "block.placed", "item.used"];
+    for refuse in [None, Some("before.block.used"), Some("before.item.used"), Some("before.block.placed")] {
+        let mut p = Play::new("placed", events.clone(), refuse.as_slice());
+        for who in EVERYONE {
+            let cell = p.cell(who);
+            p.give(who, block_item(Block::PLANKS, 5));
+            p.look_at_floor(who);
+            p.tick(1);
+            p.settle();
+            p.heard();
+            let before = p.traces(who);
+            p.click(who, false);
+            let heard = p.heard();
+            let stack = json!({"id": "minecraft:oak_planks", "count": 5});
+            let used = json!({
+                "event": "before.block.used", "level": "minecraft:overworld", "pos": (cell - IVec3::Y).to_array(),
+                "player": who.uuid(), "block": {"id": "minecraft:stone", "properties": {}}, "face": "up",
+                "hand": "main", "item": stack, "sneaking": false,
+            });
+            assert_eq!(untimed(&heard[0]), used, "{who:?}");
+            if let Some(refuse) = refuse {
+                let end = order.iter().position(|o| *o == refuse).unwrap();
+                let mut wanted = order[..=end].to_vec();
+                if refuse == "before.block.placed" {
+                    wanted.push("item.used");
+                    assert_eq!(heard.last().unwrap()["acted"], false);
+                }
+                assert_eq!(names(&heard), wanted, "{who:?}");
+                assert_eq!(p.traces(who), before, "{who:?} {refuse}");
+                continue;
+            }
+            assert_eq!(names(&heard), order, "{who:?}");
+            let placed = json!({
+                "event": "block.placed", "level": "minecraft:overworld", "pos": cell.to_array(),
+                "player": who.uuid(), "block": {"id": "minecraft:oak_planks", "properties": {}}, "item": stack,
+            });
+            assert_eq!(untimed(&heard[4]), placed, "{who:?}");
+            let item = &heard[5];
+            assert_eq!((&item["item"], &item["acted"], &item["hand"]), (&stack, &json!(true), &json!("main")));
+            assert_eq!(item["on"], json!((cell - IVec3::Y).to_array()));
+            assert_eq!(p.host.world.get_block(cell), Some(Block::PLANKS));
+            assert_eq!(p.session(who).inventory.slots[0].unwrap().count, 4);
+        }
+        p.guest_agrees();
+    }
+}
+
+#[test]
+fn a_block_that_answers_a_click_takes_it_from_the_item() {
+    let events = json!({"events": ["before.block.used", "block.used", "before.item.used", "item.used"]});
+    for refused in [false, true] {
+        let mut p = Play::new("lever", events.clone(), if refused { &["before.block.used"] } else { &[] });
+        for who in EVERYONE {
+            let cell = p.cell(who);
+            p.command(&format!("setblock {} {} {} oak_door[half=lower]", cell.x, cell.y, cell.z));
+            p.give(who, Stack::new(Item::APPLE, 1));
+            p.look_at_cell(who);
+            p.tick(1);
+            p.settle();
+            p.heard();
+            let before = p.traces(who);
+            p.click(who, false);
+            let heard = p.heard();
+            if refused {
+                assert_eq!(names(&heard), ["before.block.used"], "{who:?}");
+                assert_eq!(p.traces(who), before, "{who:?}");
+            } else {
+                assert_eq!(names(&heard), ["before.block.used", "block.used"], "{who:?}");
+                assert_ne!(p.traces(who), before, "the door opened");
+            }
+        }
+        p.guest_agrees();
+    }
+}
+
+#[test]
+fn using_and_attacking_an_entity() {
+    let events = json!({"events": [
+        "before.entity.used", "entity.used", "before.player.attack", "player.attack", "before.entity.hurt", "entity.hurt"
+    ]});
+    for refuse in [&[][..], &["before.entity.used", "before.player.attack"], &["before.entity.hurt"]] {
+        let mut p = Play::new("entity-used", events.clone(), refuse);
+        for who in EVERYONE {
+            p.host.mobs.entities.mobs.clear();
+            let at = p.cell(who).as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+            p.host.mobs.entities.spawn(MobKind::Cow, at);
+            p.host.mobs.entities.mobs[0].age = 0;
+            p.give(who, Stack::new(Item::WHEAT, 2));
+            p.look(who, at + DVec3::Y * 0.7);
+            p.tick(1);
+            // It doesn't walk off between the clicks.
+            let cow = &mut p.host.mobs.entities.mobs[0];
+            (cow.pos, cow.vel) = (at, DVec3::ZERO);
+            p.settle();
+            p.heard();
+            let uuid = json!(p.host.mobs.entities.mobs[0].uuid.to_string());
+            let before = p.traces(who);
+            p.click(who, false);
+            let heard = p.heard();
+            assert_eq!(heard[0]["event"], "before.entity.used", "{who:?}");
+            for (k, v) in [
+                ("player", who.uuid()),
+                ("entity", uuid.clone()),
+                ("type", json!("minecraft:cow")),
+                ("item", json!({"id": "minecraft:wheat", "count": 2})),
+                ("hand", json!("main")),
+                ("sneaking", json!(false)),
+                ("level", json!("minecraft:overworld")),
+            ] {
+                assert_eq!(heard[0][k], v, "{who:?} {k}");
+            }
+            if refuse.contains(&"before.entity.used") {
+                assert_eq!(heard.len(), 1, "{who:?}");
+                assert_eq!(p.traces(who), before, "{who:?}");
+            } else {
+                assert_eq!(names(&heard), ["before.entity.used", "entity.used"], "{who:?}");
+                assert_eq!(p.session(who).inventory.slots[0].unwrap().count, 1, "{who:?} fed it");
+            }
+
+            let sword = Stack::new(Item::tool(ToolKind::Sword, Tier::Iron), 1);
+            p.give(who, sword);
+            p.tick(20);
+            let cow = &mut p.host.mobs.entities.mobs[0];
+            (cow.pos, cow.vel) = (at, DVec3::ZERO);
+            p.settle();
+            p.heard();
+            let before = p.traces(who);
+            p.click(who, true);
+            let heard = p.heard();
+            assert_eq!(heard[0]["event"], "before.player.attack", "{who:?}");
+            assert_eq!(
+                (&heard[0]["player"], &heard[0]["entity"], &heard[0]["type"], &heard[0]["item"]["id"]),
+                (&who.uuid(), &uuid, &json!("minecraft:cow"), &json!("minecraft:iron_sword"))
+            );
+            if refuse.contains(&"before.player.attack") {
+                assert_eq!(heard.len(), 1, "{who:?} {heard:?}");
+                assert_eq!(p.traces(who), before, "{who:?}");
+                continue;
+            }
+            assert_eq!(names(&heard)[..3], ["before.player.attack", "player.attack", "before.entity.hurt"]);
+            let hurt = &heard[2];
+            assert_eq!(
+                (&hurt["entity"], &hurt["attacker"], &hurt["cause"]),
+                (&uuid, &who.uuid(), &json!("minecraft:player_attack"))
+            );
+            assert!(hurt["amount"].as_f64().unwrap() > 5.0, "{hurt}");
+            let cow = &p.host.mobs.entities.mobs[0];
+            if refuse.is_empty() {
+                assert_eq!(names(&heard)[3..], ["entity.hurt"], "{who:?}");
+                assert!(cow.health < 10.0);
+                assert_eq!(p.session(who).inventory.slots[0].unwrap().damage, 1);
+            } else {
+                assert_eq!(heard.len(), 3, "{who:?} {heard:?}");
+                assert_eq!((cow.health, cow.vel), (10.0, DVec3::ZERO), "{who:?}");
+                assert_eq!(p.session(who).inventory.slots[0], Some(sword), "{who:?}");
+            }
+        }
+        p.guest_agrees();
+    }
+}
+
+#[test]
+fn using_an_item() {
+    let events = json!({"events": ["before.item.used", "item.used", "projectile.hit"]});
+    for refused in [false, true] {
+        let mut p = Play::new("item-used", events.clone(), if refused { &["before.item.used"] } else { &[] });
+        for who in EVERYONE {
+            // A snowball leaves the hand at once.
+            p.give(who, Stack::new(Item::SNOWBALL, 3));
+            p.look_at_floor(who);
+            p.session(who).player.sneaking = false;
+            // The floor is out of reach of the click, so there is no block.
+            let up = p.feet(who) + DVec3::new(0.0, 6.0, -1.0);
+            p.look(who, up);
+            p.tick(1);
+            p.settle();
+            p.heard();
+            let before = p.traces(who);
+            p.click(who, false);
+            let heard = p.heard();
+            let fields = json!({
+                "event": "before.item.used", "level": "minecraft:overworld", "player": who.uuid(),
+                "pos": heard[0]["pos"], "item": {"id": "minecraft:snowball", "count": 3},
+                "hand": "main", "on": null, "sneaking": false,
+            });
+            assert_eq!(untimed(&heard[0]), fields, "{who:?}");
+            if refused {
+                assert_eq!(names(&heard), ["before.item.used"], "{who:?}");
+                assert_eq!(p.traces(who), before, "{who:?}");
+                assert!(p.host.mobs.entities.thrown.is_empty());
+            } else {
+                assert_eq!(names(&heard)[..2], ["before.item.used", "item.used"], "{who:?}");
+                assert_eq!(heard[1]["acted"], true);
+                assert_eq!(p.session(who).inventory.slots[0].unwrap().count, 2);
+                p.tick(60);
+                let hit = p.heard();
+                assert_eq!(names(&hit), ["projectile.hit"], "{who:?}");
+                assert_eq!((&hit[0]["type"], &hit[0]["owner"]), (&json!("minecraft:snowball"), &who.uuid()));
+            }
+
+            // An apple is told of when it is eaten.
+            p.give(who, Stack::new(Item::APPLE, 3));
+            p.session(who).vitals.hunger.food = 10.0;
+            p.look(who, up);
+            p.tick(1);
+            p.settle();
+            p.heard();
+            p.button(who, false, true);
+            assert_eq!(names(&p.heard()), ["before.item.used"], "{who:?}");
+            p.tick(40);
+            p.button(who, false, false);
+            let heard = p.heard();
+            let left = p.session(who).inventory.slots[0].unwrap().count;
+            if refused {
+                assert!(names(&heard).iter().all(|n| *n == "before.item.used"), "{who:?} {heard:?}");
+                assert!(!p.session(who).consuming());
+                assert_eq!((left, p.session(who).vitals.hunger.food), (3, 10.0), "{who:?}");
+            } else {
+                let eaten: Vec<_> = heard.iter().filter(|e| e["event"] == "item.used").collect();
+                assert_eq!(eaten.len(), 1, "{who:?} {heard:?}");
+                assert_eq!((&eaten[0]["item"]["id"], &eaten[0]["acted"]), (&json!("minecraft:apple"), &json!(true)));
+                assert_eq!((left, p.session(who).vitals.hunger.food), (2, 14.0), "{who:?}");
+            }
+        }
+        p.guest_agrees();
+    }
+}
+
+#[test]
+fn dropping_and_picking_up_items() {
+    let events = json!({"events": [
+        "before.item.dropped", "item.dropped", "before.item.picked_up", "item.picked_up"
+    ]});
+    for refused in [false, true] {
+        let refuse: &[_] = if refused { &["before.item.dropped", "before.item.picked_up"] } else { &[] };
+        let mut p = Play::new("dropped", events.clone(), refuse);
+        for who in EVERYONE {
+            p.host.mobs.entities.items.clear();
+            p.give(who, Stack::new(Item::DIAMOND, 7));
+            p.settle();
+            p.heard();
+            let before = p.traces(who);
+            match who {
+                Who::Host => p.host.drop_selected(false),
+                Who::Seat => p.host.drop_agent_selected(SEAT, &mut p.seat, false),
+                Who::Guest => {
+                    p.guest.drop_selected(false);
+                    p.settle();
+                }
+            }
+            let heard = p.heard();
+            let one = json!({"id": "minecraft:diamond", "count": 1});
+            assert_eq!(
+                (&heard[0]["event"], &heard[0]["player"], &heard[0]["item"]),
+                (&json!("before.item.dropped"), &who.uuid(), &one)
+            );
+            if refused {
+                assert_eq!(heard.len(), 1, "{who:?}");
+                assert_eq!(p.traces(who), before, "{who:?}");
+            } else {
+                assert_eq!(names(&heard), ["before.item.dropped", "item.dropped"], "{who:?}");
+                assert_eq!(p.session(who).inventory.slots[0].unwrap().count, 6);
+                assert_eq!(p.host.mobs.entities.items.len(), 1);
+            }
+
+            p.host.mobs.entities.items.clear();
+            let feet = p.feet(who);
+            p.host.mobs.entities.throw(Stack::new(Item::EMERALD, 5), feet, DVec3::ZERO);
+            let item = &mut p.host.mobs.entities.items[0];
+            (item.pos, item.vel, item.pickup_delay) = (feet, DVec3::ZERO, 0.0);
+            let before = p.session(who).inventory.serialize();
+            p.tick(3);
+            let heard = p.heard();
+            assert_eq!(
+                (&heard[0]["event"], &heard[0]["player"], &heard[0]["item"]),
+                (&json!("before.item.picked_up"), &who.uuid(), &json!({"id": "minecraft:emerald", "count": 5}))
+            );
+            assert!(heard[0]["entity"].is_string());
+            if refused {
+                assert!(names(&heard).iter().all(|n| *n == "before.item.picked_up"), "{who:?}");
+                assert_eq!(p.session(who).inventory.serialize(), before, "{who:?}");
+                let items = &p.host.mobs.entities.items;
+                assert_eq!((items.len(), items[0].stack.count, items[0].pickup_delay), (1, 5, 0.0));
+            } else {
+                assert_eq!(names(&heard), ["before.item.picked_up", "item.picked_up"], "{who:?}");
+                assert_eq!(heard[1]["entity"], heard[0]["entity"]);
+                assert!(p.host.mobs.entities.items.is_empty());
+            }
+        }
+        p.guest_agrees();
+    }
+}
+
+#[test]
+fn crafting() {
+    let mut p = Play::new("crafted", json!({"events": ["item.crafted"]}), &[]);
+    for who in EVERYONE {
+        p.give(who, None);
+        let craft = |s: &mut crate::app::screen::Screen| {
+            s.session.inventory.cursor = Some(block_item(Block::LOG, 1));
+            s.click_slot(SlotRef::Craft(0), false);
+            assert!(s.session.inventory.cursor.is_none());
+            s.click_slot(SlotRef::CraftResult, false);
+            assert_eq!(s.session.inventory.cursor.take().unwrap().count, 4);
+        };
+        if who == Who::Host {
+            p.host.with_screen(craft);
+        } else {
+            p.host.agent_screen(who.name(), &mut Container::Inventory, craft).unwrap();
+        }
+        let heard = p.heard();
+        assert_eq!(names(&heard), ["item.crafted"], "{who:?}");
+        assert_eq!(heard[0]["player"], who.uuid());
+        assert_eq!(heard[0]["item"], json!({"id": "minecraft:oak_planks", "count": 4}));
+    }
+}
+
+#[test]
+fn hurting_a_player() {
+    let events = json!({"events": ["before.entity.hurt", "entity.hurt", "entity.died", "player.died"]});
+    for refused in [false, true] {
+        let mut p = Play::new("hurt", events.clone(), if refused { &["before.entity.hurt"] } else { &[] });
+        p.command("difficulty normal");
+        let far = (p.base + IVec3::new(0, 0, -6)).as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+        p.host.mobs.entities.spawn(MobKind::Cow, far);
+        p.tick(1);
+        let cow = json!(p.host.mobs.entities.mobs[0].uuid.to_string());
+        for who in EVERYONE {
+            p.give(who, None);
+            let chestplate = Item::armor(ArmorPiece::Chestplate, ArmorMaterial::Iron);
+            p.session(who).inventory.armor[1] = Some(Stack::new(chestplate, 1));
+            p.session(who).inventory.offhand = Some(Stack::new(Item::TOTEM_OF_UNDYING, 1));
+            p.tick(12);
+            p.settle();
+            p.heard();
+            let before = p.traces(who);
+            let by = "by @e[type=cow,limit=1]";
+            p.command(&format!("damage {} 6 minecraft:mob_attack {by}", who.name()));
+            let heard = p.heard();
+            let mut wanted = json!({
+                "event": "before.entity.hurt", "level": "minecraft:overworld", "pos": heard[0]["pos"],
+                "entity": who.uuid(), "type": "minecraft:player", "amount": 6.0,
+                "cause": "minecraft:mob_attack", "attacker": cow,
+            });
+            assert_eq!(untimed(&heard[0]), wanted, "{who:?}");
+            let health = p.session(who).vitals.health;
+            if refused {
+                assert_eq!(heard.len(), 1, "{who:?} {heard:?}");
+                assert_eq!(p.traces(who), before, "{who:?}");
+            } else {
+                wanted["event"] = "entity.hurt".into();
+                wanted["dealt"] = heard[1]["dealt"].clone();
+                assert_eq!(untimed(&heard[1]), wanted, "{who:?}");
+                let dealt = heard[1]["dealt"].as_f64().unwrap() as f32;
+                assert!(dealt > 0.0 && dealt < 6.0, "after armour: {dealt}");
+                assert_eq!(health, 20.0 - dealt, "{who:?}");
+                // The hurt cooldown refuses a hit as strong by itself.
+                p.command(&format!("damage {} 6 minecraft:mob_attack {by}", who.name()));
+                assert_eq!(p.heard().len(), 0, "{who:?}");
+            }
+
+            // A deadly hit: a totem saves the player, and nobody has died.
+            p.tick(12);
+            p.heard();
+            p.command(&format!("damage {} 500 minecraft:generic", who.name()));
+            p.tick(1);
+            let heard = p.heard();
+            let totem = p.session(who).inventory.offhand;
+            assert_eq!(heard[0]["attacker"], Value::Null);
+            if refused {
+                assert_eq!(names(&heard), ["before.entity.hurt"], "{who:?}");
+                assert!(totem.is_some() && p.session(who).vitals.health == 20.0, "{who:?}");
+                // `/kill` isn't damage a mod can refuse.
+                p.command(&format!("kill {}", who.name()));
+                p.tick(1);
+                assert_eq!(names(&p.heard()), ["player.died", "entity.died"], "{who:?}");
+                continue;
+            }
+            assert_eq!(names(&heard), ["before.entity.hurt", "entity.hurt"], "{who:?}");
+            assert!(totem.is_none() && !p.session(who).vitals.is_dead(), "{who:?}");
+            p.tick(12);
+            p.command(&format!("damage {} 500 minecraft:mob_attack {by}", who.name()));
+            p.tick(1);
+            let heard = p.heard();
+            assert_eq!(
+                names(&heard),
+                ["before.entity.hurt", "entity.hurt", "player.died", "entity.died"],
+                "{who:?} {heard:?}"
+            );
+            let died = &heard[2];
+            assert_eq!(
+                (&died["player"], &died["name"], &died["cause"], &died["killer"]),
+                (&who.uuid(), &json!(who.name()), &json!("minecraft:mob_attack"), &cow)
+            );
+            let died = &heard[3];
+            assert_eq!(
+                (&died["entity"], &died["type"], &died["cause"], &died["killer"]),
+                (&who.uuid(), &json!("minecraft:player"), &json!("minecraft:mob_attack"), &cow)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_raised_shield_works_as_before_and_a_refused_hit_never_reaches_it() {
+    let events = json!({"events": ["before.entity.hurt", "entity.hurt"]});
+    for refused in [false, true] {
+        let mut p = Play::new("shield", events.clone(), if refused { &["before.entity.hurt"] } else { &[] });
+        p.command("difficulty normal");
+        for who in EVERYONE {
+            p.host.mobs.entities.mobs.clear();
+            let front = p.cell(who).as_dvec3() + DVec3::new(0.5, 0.0, -0.5);
+            p.host.mobs.entities.spawn(MobKind::Cow, front);
+            p.give(who, Stack::new(Item::SHIELD, 1));
+            let eye = p.session(who).player.eye();
+            p.look(who, eye - DVec3::Z * 5.0 + DVec3::Y * 2.0);
+            p.tick(1);
+            p.button(who, false, true);
+            p.tick(8);
+            p.heard();
+            p.command(&format!("damage {} 9 minecraft:mob_attack by @e[type=cow,limit=1]", who.name()));
+            let heard = p.heard();
+            assert_eq!(p.session(who).vitals.health, 20.0, "{who:?}");
+            let wear = p.session(who).inventory.slots[0].unwrap().damage;
+            assert_eq!(names(&heard), ["before.entity.hurt"], "{who:?}: a blocked hit hurts nobody");
+            assert_eq!(wear, if refused { 0 } else { 10 }, "{who:?}");
+            p.button(who, false, false);
+        }
+    }
+}
+
+#[test]
+fn respawning_and_changing_level() {
+    let events = json!({"events": ["player.respawn", "player.changed_level", "player.join", "player.leave"]});
+    let mut p = Play::new("travel", events, &[]);
+    let wait = |p: &mut Play, event: &str, who: Who| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            p.tick(1);
+            let heard = p.heard();
+            if !heard.is_empty() {
+                assert_eq!(names(&heard), [event], "{who:?}");
+                break heard.into_iter().next().unwrap();
+            }
+            assert!(Instant::now() < deadline, "{who:?} {event}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    for who in [Who::Seat, Who::Guest, Who::Host] {
+        p.command(&format!("kill {}", who.name()));
+        p.tick(1);
+        assert_eq!(p.heard().len(), 0, "{who:?} is dead, not gone");
+        match who {
+            Who::Host => p.host.respawn(),
+            Who::Seat => {
+                let bot = p.host.agents.players.get_mut(SEAT).unwrap();
+                bot.screen_respawn = true;
+                p.host.drive_pads(0.05);
+            }
+            Who::Guest => {
+                p.guest.lan_command("respawn");
+                p.settle();
+            }
+        }
+        let e = wait(&mut p, "player.respawn", who);
+        assert_eq!((&e["player"], &e["name"]), (&who.uuid(), &json!(who.name())));
+        assert_eq!(e["level"], "minecraft:overworld");
+        let pos = p.session(who).player.pos;
+        assert!((e["pos"][0].as_f64().unwrap() - pos.x).abs() < 2.0, "{who:?} stands there: {e} {pos}");
+
+        p.command(&format!("execute in minecraft:the_nether run tp {} 8 80 8", who.name()));
+        let e = wait(&mut p, "player.changed_level", who);
+        assert_eq!((&e["player"], &e["from"]), (&who.uuid(), &json!("minecraft:overworld")));
+        assert_eq!((&e["to"], &e["level"]), (&json!("minecraft:the_nether"), &json!("minecraft:the_nether")));
+    }
+}
+
+#[test]
+fn chatting() {
+    for refused in [false, true] {
+        let events = json!({"events": ["before.chat", "chat"]});
+        let mut p = Play::new("chat", events, if refused { &["before.chat"] } else { &[] });
+        for who in [Who::Host, Who::Guest] {
+            let shown = |g: &Game| g.console.lines.iter().filter(|l| l.contains(&format!("<{}>", who.name()))).count();
+            let game = if who == Who::Host { &mut p.host } else { &mut p.guest };
+            game.submit_line("hello there".into());
+            p.settle();
+            let heard = p.heard();
+            assert_eq!(
+                (&heard[0]["event"], &heard[0]["player"], &heard[0]["name"], &heard[0]["text"]),
+                (&json!("before.chat"), &who.uuid(), &json!(who.name()), &json!("hello there"))
+            );
+            if refused {
+                assert_eq!(heard.len(), 1);
+                assert_eq!((shown(&p.host), shown(&p.guest)), (0, 0), "{who:?}");
+            } else {
+                assert_eq!(names(&heard), ["before.chat", "chat"]);
+                assert_eq!((shown(&p.host), shown(&p.guest)), (1, 1), "{who:?}");
+            }
+        }
+        // Commands aren't chat.
+        p.host.submit_line("/seed".into());
+        assert_eq!(p.heard().len(), 0);
+    }
+}
+
+#[test]
+fn players_attack_each_other() {
+    let events = json!({"events": ["before.player.attack", "player.attack", "entity.hurt"]});
+    for refused in [false, true] {
+        let mut p = Play::new("pvp", events.clone(), if refused { &["before.player.attack"] } else { &[] });
+        p.host.lan.pvp = true;
+        for (who, other) in [(Who::Host, Who::Guest), (Who::Guest, Who::Seat), (Who::Seat, Who::Host)] {
+            for w in EVERYONE {
+                p.stand(w);
+            }
+            let at = p.cell(who).as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+            p.session(other).player.pos = at;
+            p.give(who, Stack::new(Item::STICK, 1));
+            p.look(who, at + DVec3::Y);
+            p.tick(12);
+            p.session(other).player.pos = at;
+            p.settle();
+            p.heard();
+            let (mine, theirs) = (p.traces(who), p.traces(other));
+            p.click(who, true);
+            let heard = p.heard();
+            assert_eq!(
+                (&heard[0]["event"], &heard[0]["player"], &heard[0]["entity"], &heard[0]["type"]),
+                (&json!("before.player.attack"), &who.uuid(), &other.uuid(), &json!("minecraft:player")),
+            );
+            if refused {
+                assert_eq!(heard.len(), 1, "{who:?} {heard:?}");
+                assert_eq!((p.traces(who), p.traces(other)), (mine, theirs), "{who:?}");
+            } else {
+                assert_eq!(names(&heard), ["before.player.attack", "player.attack", "entity.hurt"], "{who:?}");
+                assert_eq!((&heard[2]["entity"], &heard[2]["attacker"]), (&other.uuid(), &who.uuid()));
+                assert!(p.session(other).vitals.health < 20.0);
+                p.session(other).vitals.health = 20.0;
+            }
+        }
+    }
+}
+
+#[test]
+fn a_blast_names_the_blocks_it_breaks_and_can_be_refused() {
+    let events = json!({"events": ["before.explosion", "explosion", "entity.hurt"]});
+    for refused in [false, true] {
+        let mut p = Play::new("explosion", events.clone(), if refused { &["before.explosion"] } else { &[] });
+        let middle = p.base + IVec3::new(0, 1, -4);
+        for d in [IVec3::X, IVec3::NEG_X, IVec3::Z * 2, IVec3::NEG_Z] {
+            p.host.world.set_block(middle + d, Block::DIRT);
+        }
+        p.host.mobs.entities.spawn(MobKind::Cow, middle.as_dvec3() + DVec3::new(3.0, 0.0, 0.0));
+        p.tick(20);
+        p.heard();
+        let before = p.traces(Who::Seat);
+        let blocks =
+            |p: &Play| -> Vec<_> { p.around().into_iter().map(|c| (c, p.host.world.get_block(c).unwrap())).collect() };
+        let was = blocks(&p);
+        let c = middle.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+        p.command(&format!("summon tnt {} {} {} {{fuse:1}}", c.x, c.y, c.z));
+        p.tick(3);
+        let heard = p.heard();
+        let e = &heard[0];
+        assert_eq!(
+            (&e["event"], &e["level"], &e["power"], &e["kind"], &e["cause"], &e["source"]),
+            (
+                &json!("before.explosion"),
+                &json!("minecraft:overworld"),
+                &json!(4.0),
+                &json!("tnt"),
+                &json!("minecraft:explosion"),
+                &Value::Null
+            )
+        );
+        let named: Vec<IVec3> = serde_json::from_value::<Vec<[i32; 3]>>(e["blocks"].clone())
+            .unwrap()
+            .into_iter()
+            .map(IVec3::from_array)
+            .collect();
+        assert_eq!(e["block_count"], named.len());
+        assert!(named.len() > 10, "{e}");
+        if refused {
+            assert_eq!(heard.len(), 1);
+            assert_eq!(p.traces(Who::Seat), before);
+            continue;
+        }
+        let mut same = untimed(e);
+        same["event"] = "explosion".into();
+        assert_eq!(untimed(&heard[1]), same);
+        assert!(names(&heard).contains(&"entity.hurt"));
+        // Exactly what it said, the falling dirt aside.
+        let gone: Vec<IVec3> = was.into_iter().zip(blocks(&p)).filter(|(a, b)| a.1 != b.1).map(|(a, _)| a.0).collect();
+        let mut named: Vec<IVec3> = named;
+        named.sort_by_key(|c| (c.y, c.z, c.x));
+        assert_eq!(gone, named);
+    }
+}
+
+#[test]
+fn a_changed_block_is_told_of_whatever_changed_it() {
+    let watch = json!({"events": ["block.changed"], "blocks": ["minecraft:gold_block", "minecraft:fire"]});
+    let mut p = Play::new("changed", watch, &[]);
+    let at = p.cell(Who::Host);
+    let gold = json!({"id": "minecraft:gold_block", "properties": {}});
+    let air = json!({"id": "minecraft:air", "properties": {}});
+    let changed = |pos: IVec3, from: &Value, to: &Value| json!({"event": "block.changed", "level": "minecraft:overworld", "pos": pos.to_array(), "from": from, "to": to});
+    // A command.
+    p.command(&format!("setblock {} {} {} gold_block", at.x, at.y, at.z));
+    let heard = p.heard();
+    assert_eq!(heard.iter().map(untimed).collect::<Vec<_>>(), [changed(at, &air, &gold)]);
+    // The same block again, and one nobody watches.
+    p.command(&format!("setblock {} {} {} dirt", at.x + 1, at.y, at.z));
+    p.host.world.set_block(at, Block::GOLD_BLOCK);
+    assert_eq!(p.heard().len(), 0);
+    // A player digs it.
+    p.give(Who::Host, None);
+    p.session(Who::Host).set_mode(GameMode::Creative);
+    p.look_at_cell(Who::Host);
+    p.click(Who::Host, true);
+    assert_eq!(p.heard().iter().map(untimed).collect::<Vec<_>>(), [changed(at, &gold, &air)]);
+    // A piston pushes it.
+    let (b, y) = (p.base, p.base.y);
+    p.command(&format!("setblock {} {y} {} gold_block", b.x, b.z - 3));
+    p.command(&format!("setblock {} {y} {} piston[facing=east]", b.x - 1, b.z - 3));
+    p.heard();
+    p.command(&format!("setblock {} {y} {} redstone_block", b.x - 2, b.z - 3));
+    p.tick(6);
+    let moved = p.heard();
+    let (first, last) = (moved.first().unwrap(), moved.last().unwrap());
+    assert_eq!((&first["from"], &first["pos"]), (&gold, &json!([b.x, y, b.z - 3])));
+    assert_eq!((&last["to"], &last["pos"]), (&gold, &json!([b.x + 1, y, b.z - 3])));
+    // A fire comes and goes out by itself.
+    p.command(&format!("setblock {} {y} {} fire", b.x + 4, b.z - 3));
+    p.command(&format!("fill {} {y} {} {} {y} {} water", b.x + 5, b.z - 3, b.x + 5, b.z - 3));
+    p.tick(10);
+    let fire = p.heard();
+    assert!(fire.len() >= 2, "{fire:?}");
+    assert_eq!(fire.last().unwrap()["from"]["id"], "minecraft:fire");
+    // A blast.
+    p.command(&format!("fill {} {y} {} {} {y} {} gold_block", b.x - 1, b.z, b.x + 1, b.z));
+    assert_eq!(p.heard().len(), 3);
+    p.command(&format!("summon tnt {} {} {} {{fuse:1}}", b.x, y + 1, b.z));
+    p.tick(3);
+    let blown = p.heard();
+    assert!(!blown.is_empty() && blown.iter().all(|e| e["from"] == gold && e["to"] == air), "{blown:?}");
+}
+
+#[test]
+fn new_and_loaded_chunks_change_no_block() {
+    let watch = json!({"events": ["block.changed"], "blocks": ["minecraft:deepslate", "minecraft:grass_block"]});
+    let mut p = Play::new("generated", watch, &[]);
+    let there = p.session(Who::Guest).player.pos + DVec3::new(400.0, 0.0, 0.0);
+    p.session(Who::Guest).player.pos = there;
+    let cell = there.floor().as_ivec3().with_y(0);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while p.host.world.get_block(cell).is_none() {
+        p.session(Who::Guest).player.pos = there;
+        p.tick(1);
+        assert!(Instant::now() < deadline, "the land there loads");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(p.heard(), Vec::<Value>::new());
+}
+
+#[test]
+fn entities_come_and_go_once() {
+    let events = json!({"events": ["entity.spawned", "entity.removed", "entity.died"]});
+    let mut p = Play::new("spawned", events, &[]);
+    p.host.mobs.entities.mobs.clear();
+    p.host.mobs.entities.items.clear();
+    p.tick(2);
+    p.heard();
+    let (b, c) = (p.base, p.base.as_dvec3() + DVec3::new(0.5, 0.0, -3.5));
+    p.command(&format!("summon cow {} {} {} {{NoAI:1b}}", c.x, c.y, c.z));
+    p.tick(3);
+    let heard = p.heard();
+    let uuid = heard[0]["entity"].clone();
+    assert_eq!(names(&heard), ["entity.spawned"], "once");
+    assert_eq!(
+        (&heard[0]["type"], &heard[0]["loaded"], &heard[0]["level"]),
+        (&json!("minecraft:cow"), &json!(false), &json!("minecraft:overworld"))
+    );
+    assert_eq!(uuid, p.host.mobs.entities.mobs[0].uuid.to_string());
+
+    // It leaves with its chunk and comes back with it, the same entity.
+    let column = crate::world::chunk::chunk_of(b).xz();
+    p.host.world.unload_test_column(column);
+    p.host.mobs.entities.sync_chunk_entities(&mut p.host.world);
+    let heard = p.heard();
+    assert_eq!(names(&heard), ["entity.removed"]);
+    assert_eq!((&heard[0]["entity"], &heard[0]["loaded"]), (&uuid, &json!(true)));
+    p.host.world.load_test_column(column, b.y - 1);
+    p.host.mobs.entities.sync_chunk_entities(&mut p.host.world);
+    p.tick(1);
+    let heard = p.heard();
+    assert_eq!(names(&heard), ["entity.spawned"], "{heard:?}");
+    assert_eq!((&heard[0]["entity"], &heard[0]["loaded"]), (&uuid, &json!(true)));
+
+    p.command("kill @e[type=cow]");
+    p.tick(40);
+    let heard = p.heard();
+    assert_eq!(heard[0]["event"], "entity.died");
+    assert_eq!(
+        (&heard[0]["entity"], &heard[0]["cause"], &heard[0]["killer"]),
+        (&uuid, &json!("minecraft:generic_kill"), &Value::Null)
+    );
+    let gone: Vec<_> = heard.iter().filter(|e| e["entity"] == uuid && e["event"] == "entity.removed").collect();
+    assert_eq!(gone.len(), 1);
+    assert_eq!(gone[0]["loaded"], false);
+    // What it dropped is new.
+    for e in heard.iter().filter(|e| e["event"] == "entity.spawned") {
+        assert_eq!(e["loaded"], false);
+    }
+}
+
+#[test]
+fn a_flood_fills_the_queue_and_the_game_goes_on() {
+    let listen = json!({
+        "events": ["block.changed", "explosion", "entity.spawned", "entity.removed", "entity.hurt", "entity.died"],
+        "blocks": ["minecraft:gold_block", "minecraft:tnt"],
+    });
+    let mut p = Play::new("floods", listen, &[]);
+    let b = p.base;
+    let area = |y0: i32, y1: i32| format!("{} {} {} {} {} {}", b.x - 7, b.y + y0, b.z - 7, b.x + 7, b.y + y1, b.z + 7);
+    p.command(&format!("fill {} gold_block", area(10, 59)));
+    let heard = p.heard();
+    assert_eq!(heard.len(), 4096, "of 11,250; the first ones, and the rest are lost");
+    assert!(heard.iter().all(|e| e["to"]["id"] == "minecraft:gold_block"));
+    p.command(&format!("fill {} air", area(10, 59)));
+    assert_eq!(p.heard().len(), 4096);
+    // The next one comes through again.
+    p.command(&format!("setblock {} {} {} gold_block", b.x, b.y + 20, b.z));
+    assert_eq!(p.heard().len(), 1);
+
+    // A chain of 450 blasts.
+    p.command(&format!("fill {} tnt", area(10, 11)));
+    p.heard();
+    p.command(&format!("summon tnt {} {} {} {{fuse:1}}", b.x, b.y + 12, b.z));
+    let mut blasts = 0;
+    for _ in 0..30 {
+        p.tick(10);
+        blasts += p.heard().iter().filter(|e| e["event"] == "explosion").count();
+    }
+    assert_eq!(blasts, 451);
+
+    // A mob farm.
+    for i in 0..600 {
+        let at = b.as_dvec3() + DVec3::new(f64::from(i % 12) - 5.5, 0.0, f64::from(i / 12 % 12) - 5.5);
+        p.host.mobs.entities.spawn(MobKind::Chicken, at);
+    }
+    p.tick(1);
+    let heard = p.heard();
+    assert_eq!(
+        heard.iter().filter(|e| e["type"] == "minecraft:chicken" && e["event"] == "entity.spawned").count(),
+        600
+    );
+    p.command("kill @e[type=chicken]");
+    let (mut died, mut gone) = (0, 0);
+    for _ in 0..5 {
+        p.tick(10);
+        for e in p.heard().iter().filter(|e| e["type"] == "minecraft:chicken") {
+            died += usize::from(e["event"] == "entity.died");
+            gone += usize::from(e["event"] == "entity.removed");
+        }
+    }
+    assert_eq!((died, gone), (600, 600));
+}
+
+#[test]
+fn a_huge_blast_names_the_nearest_blocks_and_how_many_there_are() {
+    let mut p = Play::new("huge", json!({"events": ["explosion"]}), &[]);
+    let center = p.base.with_y(10).as_dvec3() + DVec3::splat(0.5);
+    p.host.explode(center, 45.0, voxelcraft::simulation::damage::Cause::TNT, false);
+    let heard = p.heard();
+    let blocks: Vec<[i32; 3]> = serde_json::from_value(heard[0]["blocks"].clone()).unwrap();
+    let count = heard[0]["block_count"].as_u64().unwrap();
+    assert_eq!(blocks.len(), 4096);
+    assert!(count > 4096, "{count}");
+    let away = |c: &[i32; 3]| (IVec3::from_array(*c).as_dvec3() + DVec3::splat(0.5)).distance(center);
+    assert!(blocks.is_sorted_by(|a, b| away(a) <= away(b)));
+}
+
+#[test]
+fn what_a_mod_does_is_told_but_not_asked() {
+    use crate::app::mods::tests::support::module;
+    let at = IVec3::new(8, 200, 8);
+    // One mod copies the block under the cell with the quick calls, and
+    // another hears of it.
+    let cell = |y: i32| format!("(i32.const 0) (i32.const {}) (i32.const {y}) (i32.const {})", at.x, at.z);
+    let copy = format!("(drop (call $block_set {} (call $block_get {})))", cell(at.y), cell(at.y - 1));
+    let folder = Folder::new("events-own");
+    folder.add("copier", &module("", &copy));
+    let listen = json!({"events": ["block.changed"], "blocks": ["minecraft:gold_block"]});
+    folder.add("recorder", &recorder(listen, ""));
+    let mut host = open(&folder.0);
+    let _guest = join(&folder.0, &mut host, GUEST);
+    host.run_console_command(&format!("tp {GUEST} {} {} {}", at.x, at.y, at.z));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while host.world.get_block(at).is_none() {
+        host.tick();
+        assert!(Instant::now() < deadline, "the chunk loads");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    host.world.set_block(at - IVec3::Y, Block::GOLD_BLOCK);
+    host.poll_mods();
+    heard(&host, "recorder");
+    host.mods.server.post_to(voxelcraft::mods::Event::Message, "copier", || json!({}));
+    host.poll_mods();
+    assert_eq!(host.world.get_block(at), Some(Block::GOLD_BLOCK), "the mod's doing");
+    // What a delivery causes comes with the next one.
+    host.poll_mods();
+    let told = heard(&host, "recorder");
+    assert_eq!(names(&told), ["block.changed"]);
+    assert_eq!(told[0]["pos"], json!(at.to_array()));
+}
+
+#[test]
+fn what_is_applied_after_the_mods_ran_isnt_asked_about() {
+    let events = json!({"events": ["before.entity.hurt", "entity.hurt", "before.explosion", "explosion"]});
+    let mut p = Play::new("applied", events, &["before.entity.hurt", "before.explosion"]);
+    let blast = |p: &mut Play| {
+        let at = p.feet(Who::Seat) - DVec3::Z * 4.0;
+        p.host.explode(at, 2.0, voxelcraft::simulation::damage::Cause::TNT, false);
+    };
+    p.command(&format!("damage {GUEST} 3 minecraft:generic"));
+    blast(&mut p);
+    assert_eq!(names(&p.heard()), ["before.entity.hurt", "before.explosion"], "a player's doing is refused");
+    p.host.mods.server.set_applying(true);
+    p.command(&format!("damage {GUEST} 3 minecraft:generic"));
+    blast(&mut p);
+    p.host.mods.server.set_applying(false);
+    let heard = p.heard();
+    assert!(names(&heard).iter().all(|n| !n.starts_with("before.")), "{heard:?}");
+    assert!(names(&heard).contains(&"entity.hurt") && names(&heard).contains(&"explosion"));
+}
