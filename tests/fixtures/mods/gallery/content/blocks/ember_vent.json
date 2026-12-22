@@ -1,0 +1,8 @@
+{
+  "name": "Ember Vent",
+  "textures": {
+    "all": "gallery:block/ember_vent"
+  },
+  "light": 12,
+  "gravity": true
+}

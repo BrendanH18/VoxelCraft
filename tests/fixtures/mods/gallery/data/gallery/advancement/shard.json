@@ -1,0 +1,22 @@
+{
+  "display": {
+    "icon": {
+      "id": "gallery:tide_shard"
+    },
+    "title": "Low Tide",
+    "description": "Pick up a tide shard",
+    "background": "minecraft:block/prismarine_bricks"
+  },
+  "criteria": {
+    "has": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "gallery:tide_shard"
+          }
+        ]
+      }
+    }
+  }
+}

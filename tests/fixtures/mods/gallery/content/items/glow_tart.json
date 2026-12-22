@@ -1,0 +1,9 @@
+{
+  "name": "Glow Tart",
+  "texture": "gallery:item/glow_tart",
+  "food": {
+    "nutrition": 5,
+    "saturation": 6.0
+  },
+  "tab": "food_and_drinks"
+}

@@ -1,0 +1,13 @@
+{
+  "name": "Moonbell",
+  "textures": {
+    "cross": "gallery:block/moonbell"
+  },
+  "shape": "cross",
+  "render": "cutout",
+  "hardness": 0,
+  "sound": "grass",
+  "item": {
+    "tab": "natural_blocks"
+  }
+}

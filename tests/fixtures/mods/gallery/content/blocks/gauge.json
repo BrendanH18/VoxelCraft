@@ -1,0 +1,26 @@
+{
+  "name": "Brass Gauge",
+  "textures": {
+    "all": "gallery:block/gauge"
+  },
+  "facing": "horizontal",
+  "shape": [
+    [
+      2,
+      0,
+      2,
+      14,
+      14,
+      14
+    ]
+  ],
+  "properties": {
+    "lit": [
+      "false",
+      "true"
+    ]
+  },
+  "item": {
+    "tab": "redstone_blocks"
+  }
+}

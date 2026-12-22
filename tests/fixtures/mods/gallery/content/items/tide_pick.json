@@ -1,0 +1,15 @@
+{
+  "name": "Tide Pick",
+  "texture": "gallery:item/tide_pick",
+  "max_stack": 1,
+  "durability": 700,
+  "rarity": "uncommon",
+  "tool": {
+    "kind": "pickaxe",
+    "level": "iron",
+    "speed": 7.0,
+    "damage": 4.0,
+    "attack_speed": 1.2
+  },
+  "tab": "tools_and_utilities"
+}
