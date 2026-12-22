@@ -231,7 +231,7 @@ exist is `null`.
 | `type` | the entity's type, `"minecraft:cow"` or `"minecraft:player"` |
 | `cause` | Java's damage type, `"minecraft:fall"` |
 | `block`, `from`, `to` | a block; in `projectile.hit`, `null` when it hit an entity |
-| `item`, `tool` | a stack, or `null` for an empty hand |
+| `item`, `tool` | a stack, or `null` for an empty hand. `item.used` has it as it was before the use |
 | `hand` | `"main"` or `"off"` |
 | `face` | the side of the block that was clicked: `down`, `up`, `north`, `south`, `west`, `east` |
 | `sneaking`, `loaded`, `acted` | `true` or `false` |

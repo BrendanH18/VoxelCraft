@@ -366,6 +366,7 @@ impl PlayerSession {
         if stack.damage.saturating_add(1) >= max {
             return None;
         }
+        self.tell_item_used(Some(stack), false, None, true);
         let survival = self.mode.is_survival();
         // `hurtWithoutBreaking(1)`: Unbreaking may spare it; it never breaks here.
         if survival
@@ -375,7 +376,6 @@ impl PlayerSession {
             s.damage = (s.damage + 1).min(max - 1);
         }
         let stack = self.inventory.get(slot)?;
-        self.tell_item_used(Some(stack), false, None, true);
         self.record(super::events::PlayerEvent::Used(stack.item));
         let eye = self.player.eye();
         if strength == 0.0 {
