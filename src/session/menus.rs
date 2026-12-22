@@ -267,6 +267,9 @@ struct Menu {
     viewers: Vec<Viewer>,
     /// Kept items with no slot in this menu's present shape.
     spare: Spare,
+    /// It came with items of its own, so once emptied it stays empty
+    /// ([`Menu::to_keep`]).
+    stocked: bool,
 }
 
 struct Viewer {
@@ -305,6 +308,14 @@ impl Menu {
 
     fn kept(&self) -> Kept {
         Kept { slots: self.real().collect(), spare: self.spare.clone() }
+    }
+
+    /// What to put away for the next menu of this name. An emptied menu
+    /// that came with items is remembered as empty: forgetting it would
+    /// hand its first items out again.
+    fn to_keep(&self) -> Option<Kept> {
+        let kept = self.kept();
+        (self.stocked || !kept.is_empty()).then_some(kept)
     }
 
     /// Puts kept items back where they were; one whose slot is gone or
@@ -365,8 +376,7 @@ impl State {
     }
 
     fn put_away(&mut self, menu: Menu) {
-        let kept = menu.kept();
-        if !kept.is_empty() {
+        if let Some(kept) = menu.to_keep() {
             self.kept.insert((menu.owner, menu.name), kept);
         }
     }
@@ -421,6 +431,7 @@ impl ModMenus {
         let mut rules: Vec<_> = spec.slots.iter().map(|s| s.rule).collect();
         stacks.resize(len, None);
         rules.resize(len, Rule::Normal);
+        let stocked = spec.slots.iter().any(|s| s.rule.may_pickup() && s.stack.is_some());
         let mut menu = Menu {
             owner: spec.owner.into(),
             name: spec.name.into(),
@@ -430,6 +441,7 @@ impl ModMenus {
             on_close: spec.on_close,
             viewers: Vec::new(),
             spare: Spare::default(),
+            stocked,
         };
         if menu.on_close == OnClose::Keep {
             let same = |m: &Menu| m.on_close == OnClose::Keep && m.owner == menu.owner && m.name == menu.name;
@@ -438,7 +450,10 @@ impl ModMenus {
             }
             let key = (menu.owner.clone(), menu.name.clone());
             match s.kept.remove(&key) {
-                Some(kept) => menu.put_back(kept),
+                Some(kept) => {
+                    menu.stocked |= kept.is_empty();
+                    menu.put_back(kept);
+                }
                 None if s.kept.len() >= MAX_KEPT => return Err(MenuError::Full),
                 None => {}
             }
@@ -531,12 +546,9 @@ impl ModMenus {
     pub fn serialize(&self) -> Option<String> {
         let s = self.lock();
         let open = s.menus.values().filter(|m| m.on_close == OnClose::Keep);
-        let open: Vec<_> = open.map(|m| ((m.owner.clone(), m.name.clone()), m.kept())).collect();
+        let open: Vec<_> = open.filter_map(|m| Some(((m.owner.clone(), m.name.clone()), m.to_keep()?))).collect();
         let mut entries = s.unread.clone();
         for ((owner, name), kept) in s.kept.iter().chain(open.iter().map(|(k, v)| (k, v))) {
-            if kept.is_empty() {
-                continue;
-            }
             let slots: Vec<_> = kept.slots.iter().map(|(i, s)| json!([i, stack_to_string(Some(*s))])).collect();
             let spare = kept.spare.stacks.iter().map(|s| stack_to_string(Some(*s)));
             let spare: Vec<_> = spare.chain(kept.spare.unread.iter().cloned()).collect();
@@ -557,10 +569,7 @@ impl ModMenus {
                         s.unread.push(entry);
                         continue;
                     };
-                    let kept = read_kept(&entry);
-                    if !kept.is_empty() {
-                        s.kept.insert((owner, name), kept);
-                    }
+                    s.kept.insert((owner, name), read_kept(&entry));
                 }
             }
             _ => log::error!("The world's kept mod menus can't be read, so they start empty"),
@@ -742,6 +751,7 @@ impl OpenMenu {
             on_close: OnClose::Return,
             viewers: Vec::new(),
             spare: Spare::default(),
+            stocked: false,
         };
         let menus = ModMenus::default();
         menus.lock().menus.insert(id, menu);

@@ -372,3 +372,34 @@ fn a_guests_copy_shows_the_menu_and_shrugs_off_nonsense() {
     let odd = OpenMenu::from_lan(&odd, PlayerId(9)).unwrap();
     assert_eq!(odd.slot(0), Some(Slot { stack: None, rule: Rule::Locked }));
 }
+
+/// A kept menu's first items are given once: taking them all and coming
+/// back, or reloading the world, finds it empty.
+#[test]
+fn an_emptied_kept_menu_stays_empty() {
+    let mut entities = Entities::new(42);
+    let mut menus = ModMenus::default();
+    let gift = MenuSpec { name: "gift".into(), ..spec(OnClose::Keep) };
+    for visit in 0..3 {
+        let id = menus.create(gift.clone()).unwrap();
+        let slots = menus.view(id).unwrap().slots;
+        let real: Vec<usize> =
+            (0..slots.len()).filter(|&i| slots[i].rule.may_pickup() && slots[i].stack.is_some()).collect();
+        assert_eq!(real.is_empty(), visit > 0, "visit {visit}: {real:?}");
+        let mut p = player(3);
+        p.open_mod_menu(&menus, id).unwrap();
+        for i in real {
+            menus.set_slot(id, i, Slot::new(slots[i].rule, None)).unwrap();
+        }
+        // Saved while open or put away, it is still known to be empty.
+        let open = ModMenus::deserialize(&menus.serialize().unwrap());
+        assert_eq!(open.kept(MOD, "gift"), []);
+        p.close_menu(&mut entities, &mut Grid::new(2));
+        menus = ModMenus::deserialize(&menus.serialize().unwrap());
+    }
+    // One that never had items of its own leaves nothing behind.
+    let empty = ModMenus::default();
+    let id = empty.create(MenuSpec { slots: Vec::new(), ..gift }).unwrap();
+    empty.close(id, None).unwrap();
+    assert_eq!(empty.serialize(), None);
+}

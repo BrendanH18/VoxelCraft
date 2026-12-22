@@ -299,7 +299,8 @@ slots then goes where the menu's `on_close` says:
 - `return`: to that last player, or on the ground where it doesn't fit;
 - `drop`: on the ground by that player;
 - `keep`: put away with the world, and back in the slots the next time the mod
-  makes a menu with the same name.
+  makes a menu with the same name. The items the mod makes such a menu with
+  are only its first ones: once players have emptied it, it stays empty.
 
 `menu.clicked` has `player`, `menu`, `slot`, `click` and `button`, and is sent
 for `button` slots only. `click` is one of Java's click types: `pickup`,
