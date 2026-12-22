@@ -23,8 +23,11 @@ use voxelcraft::inventory::Stack;
 use voxelcraft::item::{Item, Tier, ToolKind};
 use voxelcraft::mining;
 use voxelcraft::mods::{Installed, Mod, content, launch, mobs};
+use voxelcraft::player::EYE_HEIGHT;
 use voxelcraft::rules::GameRules;
 use voxelcraft::session::PlayerSession;
+use voxelcraft::session::interact::{UseContext, Used};
+use voxelcraft::session::placement::Outcome;
 use voxelcraft::world::World;
 use voxelcraft::world::block::Block;
 use voxelcraft::world::chunk::ChunkData;
@@ -122,6 +125,24 @@ impl Game {
     fn err(&mut self, line: &str) -> String {
         let reply = self.reply(line);
         reply.errors.first().unwrap_or_else(|| panic!("{line} worked: {reply:?}")).clone()
+    }
+
+    /// The host uses `item` on the front of a stone, as a player's right
+    /// click does.
+    fn place_ahead(&mut self, item: Item) {
+        let stone = IVec3::new(8, 151, 5);
+        self.world.set_block(stone, Block::STONE);
+        self.world.set_block(stone + IVec3::Z, Block::AIR);
+        self.host.inventory.slots[0] = Some(Stack::new(item, 1));
+        let at = stone.as_dvec3() + DVec3::new(0.5, 0.5, 1.0) - (FEET + DVec3::Y * EYE_HEIGHT);
+        self.host.player.pos = FEET;
+        self.host.player.yaw = at.z.atan2(at.x) as f32;
+        self.host.player.pitch = at.normalize().y.asin() as f32;
+        let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
+        let used = self.host.use_held(0, &mut self.world, &mut self.entities, &ctx);
+        let used = used.map(|u| u.map(|u| u.used));
+        assert!(matches!(used, Ok(Some(Used::Placed(Outcome::Placed { .. })))), "{used:?}");
+        assert_eq!(self.world.get_block(stone + IVec3::Z).map(|b| b.base()), item.block().map(|b| b.base()));
     }
 
     fn held(&self) -> Vec<(&'static str, u8)> {
@@ -382,6 +403,13 @@ fn advancements_hear_of_a_mods_items() {
     g.ok("give @s gallery:slate_tile");
     g.host.tick_recipe_book(&g.world);
     assert!(g.host.recipe_book.knows(stick), "holding a plank teaches sticks");
+    // Placing another block is not placing the kiln.
+    let placed = advancement::by_key("gallery:place_kiln").expect("loaded");
+    for (id, done) in [("gallery:slate_tile", false), ("gallery:kiln", true)] {
+        g.place_ahead(item(id));
+        g.host.tick_progress(&g.world, &g.entities);
+        assert_eq!(g.host.advancements.is_done(placed), done, "{id}");
+    }
     std::fs::remove_dir_all(world).unwrap();
 }
 
