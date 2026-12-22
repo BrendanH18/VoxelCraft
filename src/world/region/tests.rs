@@ -76,6 +76,36 @@ fn records_round_trip_and_reject_damage() {
     assert!(!state_only.is_empty());
 }
 
+/// v1.13 Track 1: a record with names of blocks, cut anywhere or with any
+/// one byte changed, loads or is refused. What loads can be written again.
+#[test]
+fn damage_to_a_record_with_names_never_panics() {
+    let pos = IVec3::new(-17, -2, 33);
+    let state = |name| saved::state_from_name(name, saved::Keep::Cell).unwrap();
+    let (lamp, ore) = (state("lost_mod:light[facing=up,lit=true]"), state("lost_mod:ore"));
+    let record = ChunkRecord { blocks: Some(chunk(Block::STONE, &[(7, lamp), (8, ore), (900, lamp)])), ..full(pos) };
+    let payload = encode(pos, &record);
+    assert_eq!(payload[0], NAMED_VERSION);
+    let read = decode(pos, &payload).unwrap();
+    same(&read, &record);
+    assert_eq!(encode(pos, &read), payload);
+    for cut in 0..payload.len() {
+        assert!(decode(pos, &payload[..cut]).is_err(), "cut at {cut}");
+    }
+    let mut loaded = 0;
+    for i in 0..payload.len() {
+        for flip in [1, 0x80, 0xff] {
+            let mut damaged = payload.clone();
+            damaged[i] ^= flip;
+            if let Ok(read) = decode(pos, &damaged) {
+                same(&decode(pos, &encode(pos, &read)).unwrap(), &read);
+                loaded += 1;
+            }
+        }
+    }
+    assert!(loaded > 0, "some damage only changes what is there");
+}
+
 #[test]
 fn every_row_of_every_dimension_has_its_own_slot() {
     use crate::world::terrain::Dimension;

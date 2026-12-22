@@ -111,7 +111,7 @@ mod tests {
                 // The box on the front stays under the front face.
                 let b = turn.turned([4, 4, 0, 12, 12, 1]);
                 let axis = turn.face(5) / 2;
-                let depth = if turn.face(5) % 2 == 0 { (15, 16) } else { (0, 1) };
+                let depth = if turn.face(5).is_multiple_of(2) { (15, 16) } else { (0, 1) };
                 assert_eq!((b.min[axis], b.max[axis]), depth, "{value}");
             }
         }
