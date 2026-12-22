@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU32;
 
 use serde_json::{Value, json};
 
@@ -23,7 +24,8 @@ use crate::world::World;
 use crate::world::terrain::Generator;
 use support::{manifest, module, puppet, recorder};
 
-/// A mods folder of its own, removed at the end.
+/// A mods folder of its own, removed at the end. Two tests may give theirs
+/// the same name.
 pub(crate) struct Folder(PathBuf);
 
 impl Drop for Folder {
@@ -34,7 +36,9 @@ impl Drop for Folder {
 
 impl Folder {
     pub(crate) fn new(name: &str) -> Folder {
-        let dir = std::env::temp_dir().join(format!("vc-mods-{name}-{}", std::process::id()));
+        static MADE: AtomicU32 = AtomicU32::new(0);
+        let n = MADE.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("vc-mods-{name}-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("mods")).unwrap();
         fs::create_dir_all(dir.join("world")).unwrap();
@@ -84,6 +88,14 @@ impl Folder {
         assert_eq!(installed.refused().len(), 1, "{:?}", installed.refused());
         installed.refused()[0].reason.clone()
     }
+}
+
+#[test]
+fn folders_of_one_name_are_apart() {
+    let [mine, other] = ["same", "same"].map(Folder::new);
+    mine.put("kept.txt", b"");
+    drop(other);
+    assert!(mine.mods().join("kept.txt").is_file());
 }
 
 /// What a [`recorder`] heard, in order.

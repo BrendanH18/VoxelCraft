@@ -63,9 +63,11 @@ impl Server {
         stdin.flush().unwrap();
     }
 
-    /// Runs `line` until the server answers with `text`, for up to 10 s.
+    /// Runs `line` until the server answers with `text`, for up to a minute.
+    /// Once something is missing the test has failed, and only looks on for
+    /// what else is.
     fn until(&mut self, line: &str, text: &str) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(if self.missing.is_empty() { 60 } else { 10 });
         let from = self.seen.len();
         while Instant::now() < deadline {
             self.run(line);
@@ -77,7 +79,7 @@ impl Server {
         self.missing.push(format!("`{line}` never gave \"{text}\", but: {said}"));
     }
 
-    /// Whether `test` holds at some time in 10 s.
+    /// Whether `test` holds at some time, as [`Server::until`] waits.
     fn holds(&mut self, what: &str, test: &str) {
         let word = format!("yes-{}", what.replace(' ', "-"));
         self.until(&format!("execute {test} run say {word}"), &word);

@@ -30,6 +30,8 @@ def embedded():
     return found
 
 
+# Boat gets the files without the repository.
+@unittest.skipUnless((ROOT / ".git").exists(), "not a Git checkout")
 class LineEndings(unittest.TestCase):
     def test_files_that_tests_compare_are_the_same_on_windows(self):
         paths = embedded() | set(git("ls-files", "-z", "tests/fixtures", "assets").split("\0")[:-1])

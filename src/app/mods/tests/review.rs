@@ -149,6 +149,7 @@ fn lives(name: &str, guests: usize, polls: usize) {
     let mut all: Vec<Connection> = (0..guests).map(|i| join_player(&mut game, &format!("Guest{i}"))).collect();
     step(&mut game, &mut all);
     let (mut through, mut told) = (0, vec![0; guests]);
+    let started = Instant::now();
     for tick in 0..60 {
         for _ in 0..polls {
             for guest in &mut all {
@@ -188,8 +189,9 @@ fn lives(name: &str, guests: usize, polls: usize) {
     let sent = 60 * 64 * guests * polls;
     println!("{through} of {sent} lines went through; the guests were told {told:?} times");
     assert!(through > sent / 20 && through < sent * 9 / 10, "{through} of {sent} lines");
-    // Once a second at most.
-    assert!(told.iter().all(|n| (1..10).contains(n)), "{told:?}");
+    // Once a second at most, by the clock, however long the ticks take.
+    let most = started.elapsed().as_secs() as usize + 1;
+    assert!(told.iter().all(|n| (1..=most).contains(n)), "{told:?} in {most} s");
     assert_eq!(all.len(), game.online_guests().len());
 }
 

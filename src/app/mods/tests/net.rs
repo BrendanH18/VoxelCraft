@@ -271,21 +271,19 @@ fn a_guest_that_floods_or_talks_nonsense_troubles_nobody_else() {
         assert!(Instant::now() < until);
         all(&mut host, &mut flood, &mut alex);
     }
-    // Then as fast as the connection takes them.
+    // Then as fast as the connection takes them, for two seconds or, where
+    // that is slower, until it is a flood and the host has read enough of it.
     let started = Instant::now();
+    let kept = |host: &Game| heard(&host.mods.server, "relay").len() - 1;
     let mut sent = 0;
-    while started.elapsed() < Duration::from_secs(2) {
-        while flood.send(message("relay:flood", "\"x\"")).is_ok() && sent % 500 != 499 {
-            sent += 1;
-        }
-        sent += 1;
+    while started.elapsed() < Duration::from_secs(2) || sent <= 5_000 || kept(&host) < 128 {
+        assert!(started.elapsed() < Duration::from_secs(60), "{} of {sent} came through", kept(&host));
+        sent += (0..500).take_while(|_| flood.send(message("relay:flood", "\"x\"")).is_ok()).count();
         all(&mut host, &mut flood, &mut alex);
     }
+    let kept = kept(&host);
     let ticks = (started.elapsed().as_millis() / 50) as usize + 1;
-    let kept = heard(&host.mods.server, "relay").len() - 1;
-    assert!(sent > 5_000, "only {sent} were sent");
     assert!(kept <= 128 + 16 * ticks, "{kept} of {sent} came through");
-    assert!(kept >= 128, "{kept} of {sent} came through");
     assert!(host.mods.server.is_running("relay"));
 
     // Another player's messages have their own room.
@@ -327,19 +325,26 @@ fn broken_frames_cost_only_their_sender() {
                 stream.write_all(&join).unwrap();
             }
             stream.write_all(bytes).unwrap();
-            // Ended by the host, well before any timeout.
+            // Ended by the host for that, and not after 5 s because nobody
+            // joined, which it says, or 15 s because nothing more came.
             stream.set_nonblocking(true).unwrap();
-            let until = Instant::now() + Duration::from_secs(3);
+            let until = Instant::now() + Duration::from_secs(10);
+            let (mut said, mut buf) = (Vec::new(), [0; 4096]);
             loop {
                 assert!(Instant::now() < until, "case {i}, joined: {joined}");
                 step(&mut host, &mut [&mut alex]);
-                match stream.read(&mut [0; 4096]) {
+                match stream.read(&mut buf) {
                     Ok(0) => break,
+                    Ok(n) => said.extend_from_slice(&buf[..n]),
                     Err(e) if e.kind() != ErrorKind::WouldBlock => break,
                     _ => std::thread::sleep(Duration::from_millis(1)),
                 }
             }
+            let said = String::from_utf8_lossy(&said);
+            assert!(!said.contains("Handshake timed out"), "case {i}, joined: {joined}");
             assert_eq!(host.online_guests(), ["Alex"]);
+            // The host gives up a guest who says nothing for 15 s.
+            alex.lan_send(Packet::Input(Default::default()));
         }
     }
     assert_eq!(client_op(&mut alex, "relay", send_op("relay:me", 1))["ok"], 1);

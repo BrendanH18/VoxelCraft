@@ -277,8 +277,6 @@ impl Game {
 
 #[cfg(test)]
 mod tests {
-    use std::net::{Ipv4Addr, SocketAddr};
-    use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
     use voxelcraft::agent::Agent;
@@ -286,34 +284,7 @@ mod tests {
 
     use super::*;
     use crate::app::guest_travel::Place;
-
-    /// A dedicated server on a new world under `target/`, as
-    /// `server.rs`' tests open one.
-    fn open_server(name: &str) -> (Game, PathBuf) {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("target/test-servers")
-            .join(format!("{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let args = crate::parse_args_from(["--server".to_string(), dir.display().to_string()]).unwrap();
-        let mut config = super::super::server::Config::new(dir.clone());
-        config.address = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
-        config.seed = Some(1);
-        config.white_list = false;
-        (super::super::server::open(&args, config).expect("the server opens"), dir)
-    }
-
-    fn join(game: &mut Game, name: &str) -> Connection {
-        let online = game.online_guests().len();
-        let mut client = Connection::connect(game.lan.host.as_ref().unwrap().address, name).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while game.online_guests().len() == online {
-            game.poll_lan();
-            let _ = client.poll();
-            assert!(Instant::now() < deadline, "{name} joins");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        client
-    }
+    use crate::app::server::tests::{join_player as join, open_test_server as open_server};
 
     /// Polls until `client` gets a packet `want` accepts.
     #[track_caller]

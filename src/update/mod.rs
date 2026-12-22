@@ -400,6 +400,24 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
+
+    /// Waits until a lock that was just let go is free, and takes it. A
+    /// program that another test starts at the same moment holds a copy of
+    /// every open file until it runs its own code, and with it the lock.
+    /// [`lock_file`]'s answer must not unlock when it is dropped: the Mac
+    /// watcher inherits the locked file that way.
+    #[track_caller]
+    pub(super) fn lock_once_free(path: &Path) -> std::fs::File {
+        let until = Instant::now() + Duration::from_secs(60);
+        loop {
+            match lock_file(path) {
+                Ok(lock) => return lock,
+                Err(e) => assert!(Instant::now() < until, "{} is never let go: {e}", path.display()),
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("voxelcraft-updater-{name}-{}", std::process::id()));
@@ -450,14 +468,15 @@ mod tests {
     }
 
     fn settle(updater: &mut Updater, skip: Option<Version>) {
-        for _ in 0..500 {
+        let until = Instant::now() + Duration::from_secs(60);
+        loop {
             updater.poll(skip);
             if !matches!(updater.state, State::Checking(_)) {
                 return;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            assert!(Instant::now() < until, "check never finished");
+            std::thread::sleep(Duration::from_millis(10));
         }
-        panic!("check never finished");
     }
 
     #[test]
@@ -520,7 +539,14 @@ mod tests {
         drop(busy);
         let mut updater = Updater::new(&root, Source::Folder(root.clone()), false);
         updater.auto = true;
-        updater.after_start();
+        // A start while the lock is held changes nothing, so the next one
+        // tells. `lock_once_free` says who may still hold it.
+        let until = Instant::now() + Duration::from_secs(60);
+        while updater.notice.is_none() {
+            assert!(Instant::now() < until, "the failed update is reported");
+            updater.after_start();
+            std::thread::sleep(Duration::from_millis(20));
+        }
         assert!(updater.notice.as_deref().unwrap().contains("didn't finish"));
         assert!(!updater.auto, "a failed update isn't retried automatically");
         let mut updater = Updater::new(&root, Source::Folder(root.clone()), false);
@@ -586,7 +612,8 @@ mod tests {
         tx.send(Msg::Done(install::Prepared::Windows { installer: "/nonexistent".into() }, vec![lock])).unwrap();
         updater.poll(None);
         assert!(matches!(updater.state, State::Available(_)), "offered again, not ready to install");
-        assert!(lock_file(&root.join("updates").join("update.lock")).is_ok(), "the lock was released");
+        // The lock was released.
+        lock_once_free(&root.join("updates").join("update.lock"));
         std::fs::remove_dir_all(root).unwrap();
     }
 

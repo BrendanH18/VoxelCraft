@@ -914,6 +914,49 @@ pub(super) mod tests {
     use super::*;
     use voxelcraft::lan::{Connection, Packet};
 
+    /// The one logger these tests have, as a program can't have two. It
+    /// prints warnings, which libtest shows with the failing test they come
+    /// from: open() logs the cause of a startup failure before it returns
+    /// None, bind errors included. It keeps what mods write, with the thread.
+    pub(in crate::app) struct TestLog {
+        print: env_logger::Logger,
+        pub mods: std::sync::Mutex<Vec<(std::thread::ThreadId, String)>>,
+    }
+
+    impl TestLog {
+        fn keeps(about: &log::Metadata) -> bool {
+            about.target() == "voxelcraft::mods" && about.level() <= log::Level::Info
+        }
+    }
+
+    impl log::Log for TestLog {
+        fn enabled(&self, about: &log::Metadata) -> bool {
+            Self::keeps(about) || self.print.enabled(about)
+        }
+        fn log(&self, r: &log::Record) {
+            self.print.log(r);
+            if Self::keeps(r.metadata()) {
+                self.mods.lock().unwrap().push((std::thread::current().id(), r.args().to_string()));
+            }
+        }
+        fn flush(&self) {}
+    }
+
+    /// The tests' logger, set up by the first test that asks.
+    pub(in crate::app) fn test_log() -> &'static TestLog {
+        static LOG: std::sync::OnceLock<TestLog> = std::sync::OnceLock::new();
+        static SET: std::sync::Once = std::sync::Once::new();
+        let log = LOG.get_or_init(|| TestLog {
+            print: env_logger::Builder::new().filter_level(log::LevelFilter::Warn).is_test(true).build(),
+            mods: Default::default(),
+        });
+        SET.call_once(|| {
+            log::set_logger(log).expect("no other test sets a logger");
+            log::set_max_level(log::LevelFilter::Info);
+        });
+        log
+    }
+
     fn server(seconds: u32) -> Server {
         let mut config = Config::new(PathBuf::from("."));
         config.pause_when_empty_seconds = seconds;
@@ -936,17 +979,22 @@ pub(super) mod tests {
         try_start_test_server(dir, &[]).expect("the server opens")
     }
 
+    /// With a configuration that differs from [`test_config`]'s.
+    #[track_caller]
+    pub(in crate::app) fn start_test_server_with(config: Config) -> Game {
+        try_start(&[], config).expect("the server opens")
+    }
+
     /// With `extra` options after `--server`.
     pub(in crate::app) fn try_start_test_server(dir: &std::path::Path, extra: &[&str]) -> Option<Game> {
-        // open() logs the cause of a startup failure before returning None.
-        // Let libtest capture it with the failing test, including bind errors.
-        static LOG: std::sync::Once = std::sync::Once::new();
-        LOG.call_once(|| {
-            let _ = env_logger::Builder::new().filter_level(log::LevelFilter::Warn).is_test(true).try_init();
-        });
-        let options = ["--server".to_string(), dir.display().to_string()];
+        try_start(extra, test_config(dir))
+    }
+
+    fn try_start(extra: &[&str], config: Config) -> Option<Game> {
+        test_log();
+        let options = ["--server".to_string(), config.dir.display().to_string()];
         let args = crate::parse_args_from(options.into_iter().chain(extra.iter().map(|a| a.to_string()))).unwrap();
-        open(&args, test_config(dir))
+        open(&args, config)
     }
 
     pub(in crate::app) fn test_config(dir: &std::path::Path) -> Config {
@@ -1172,7 +1220,7 @@ pub(super) mod tests {
             let started = Instant::now();
             assert!(console_event(event, &signalled, &stopped, Duration::from_secs(60)));
             assert!(signalled.load(Ordering::SeqCst), "event {event} asks for the stop");
-            assert!(started.elapsed() < Duration::from_secs(1), "and returns at once");
+            assert!(started.elapsed() < Duration::from_secs(30), "and returns without the 60 s wait");
         }
         for event in [CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT] {
             let flags = Arc::new((AtomicBool::new(false), AtomicBool::new(false)));

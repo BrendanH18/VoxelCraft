@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use glam::IVec3;
 use serde_json::Value;
@@ -177,11 +177,10 @@ fn a_world_open_elsewhere_is_not_touched_and_cancel_stops_between_chunks() {
     assert!(dir.join("chunks.bin").exists(), "nothing changed");
     // The thread reports the stages to the screen.
     let progress = optimize::start(dir.clone(), false);
-    for _ in 0..500 {
-        if progress.finished() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+    let until = Instant::now() + Duration::from_secs(60);
+    while !progress.finished() {
+        assert!(Instant::now() < until, "the thread ends");
+        std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(progress.stage(), Stage::Finished);
     assert!(progress.converted() > 0);

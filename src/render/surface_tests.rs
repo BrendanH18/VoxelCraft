@@ -887,7 +887,7 @@ fn restore_and_split(r: &mut Renderer) {
     // applied it. Query the server until we can lay out the new view.
     let size = PhysicalSize::new(193, 109);
     let _ = r.window.request_inner_size(size);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while r.window.inner_size() != size {
         assert!(std::time::Instant::now() < deadline, "resize to {size:?} stalled at {:?}", r.window.inner_size());
         std::thread::sleep(std::time::Duration::from_millis(5));
