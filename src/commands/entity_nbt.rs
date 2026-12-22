@@ -45,7 +45,7 @@ use crate::rules::GameMode;
 use crate::simulation::effects::{Active, Effect, INFINITE};
 
 /// Mob kinds that are Java `AgeableMob`s and keep `Age`.
-fn ageable(kind: MobKind) -> bool {
+pub(crate) fn ageable(kind: MobKind) -> bool {
     kind.has_animal_state()
         || matches!(
             kind,

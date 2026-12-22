@@ -270,6 +270,20 @@ impl Game {
         }
     }
 
+    /// v1.13 Track 6: sets off a mod's blast in its level, as an entity's
+    /// goes off. Nothing where the level has gone since.
+    pub(super) fn mod_blast(&mut self, blast: &voxelcraft::commands::Blast) {
+        use voxelcraft::entity::trident::Owner;
+        use voxelcraft::simulation::damage::Cause;
+        let by_player = matches!(blast.by, Some(Owner::Player(_)));
+        let cause = if by_player { Cause::PLAYER_EXPLOSION } else { Cause::EXPLOSION }.by(blast.by);
+        if blast.level == self.dimension {
+            self.explode_for_mod(blast, cause, by_player);
+        } else if let Some(i) = self.level_index(blast.level) {
+            self.with_level(i, |g| g.explode_for_mod(blast, cause, by_player));
+        }
+    }
+
     /// Tells the host about mods that were stopped; the log has them
     /// already.
     fn report_stopped_mods(&mut self) {

@@ -38,10 +38,13 @@
 //! command's do, or [`View::change`]. What a group keeps for a mod goes in
 //! `ctx.me.ext`, which is dropped when the mod stops.
 
+pub mod entity;
 pub mod events;
 pub mod game;
+pub mod mob;
 pub mod storage;
 pub mod timer;
+pub mod world;
 
 use std::sync::Arc;
 
@@ -61,7 +64,8 @@ pub mod prelude {
 }
 
 /// Every group. Order doesn't matter.
-static GROUPS: &[&Group] = &[&events::GROUP, &game::GROUP, &storage::GROUP, &timer::GROUP];
+static GROUPS: &[&Group] =
+    &[&entity::GROUP, &events::GROUP, &game::GROUP, &mob::GROUP, &storage::GROUP, &timer::GROUP, &world::GROUP];
 
 pub struct Group {
     /// What comes before the dot.
@@ -73,7 +77,7 @@ pub type Run = fn(&mut Ctx, &Args) -> OpResult;
 pub type OpResult = Result<Value, OpError>;
 
 pub struct Op {
-    name: &'static str,
+    pub(super) name: &'static str,
     run: Run,
     needs_game: bool,
     server: bool,
@@ -253,6 +257,16 @@ impl Args {
     /// The argument, or `None` when it is missing or null.
     pub fn get(&self, name: &str) -> Option<&Value> {
         self.0.get(name).filter(|v| !v.is_null())
+    }
+
+    /// Whether the argument is there, null or not.
+    pub fn has(&self, name: &str) -> bool {
+        self.0.contains_key(name)
+    }
+
+    /// Every argument, for one that is an object of its own beside others.
+    pub fn all(&self) -> &Map<String, Value> {
+        &self.0
     }
 
     /// Any JSON; an argument left out is null.

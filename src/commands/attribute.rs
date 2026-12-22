@@ -91,7 +91,7 @@ pub(super) fn parse(r: &mut Reader) -> Parse<AttrCmd> {
 impl Server<'_> {
     /// The attribute holder behind a target (`getLivingEntity`): players
     /// and mobs.
-    fn attribute_holder(&self, t: Target) -> Option<Holder> {
+    pub(super) fn attribute_holder(&self, t: Target) -> Option<Holder> {
         match t {
             Target::Player(_) => Some(Holder::Player),
             Target::Entity(l, Key::Mob(i)) => {
@@ -102,7 +102,7 @@ impl Server<'_> {
         }
     }
 
-    fn attributes_of(&self, t: Target) -> Option<&Attributes> {
+    pub(super) fn attributes_of(&self, t: Target) -> Option<&Attributes> {
         match t {
             Target::Player(i) => Some(&self.players[i].session.vitals.attributes),
             Target::Entity(l, Key::Mob(i)) => self.levels[l].entities.mobs[i].attributes.as_deref(),
@@ -110,7 +110,7 @@ impl Server<'_> {
         }
     }
 
-    fn change_attributes(&mut self, t: Target, f: impl FnOnce(&mut Attributes) -> bool) -> bool {
+    pub(super) fn change_attributes(&mut self, t: Target, f: impl FnOnce(&mut Attributes) -> bool) -> bool {
         match t {
             Target::Player(i) => {
                 let s = &mut *self.players[i].session;
@@ -180,7 +180,7 @@ impl Server<'_> {
     }
 
     /// `getAttributeValue`.
-    fn attribute_value(&self, t: Target, d: &Def, default: f64) -> f64 {
+    pub(super) fn attribute_value(&self, t: Target, d: &Def, default: f64) -> f64 {
         if let Target::Player(i) = t {
             let s = &self.players[i].session;
             // What the game computes with its own modifiers in.

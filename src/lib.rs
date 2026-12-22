@@ -25,6 +25,7 @@ pub mod equipment;
 pub mod event_cues;
 pub mod font;
 pub mod grindstone;
+pub mod interned;
 pub mod inventory;
 pub mod item;
 pub mod java_registry;

@@ -18,6 +18,7 @@
 //! operation waits for the next delivery, and its before form isn't asked.
 
 pub mod content;
+pub mod data;
 pub mod events;
 pub mod launch;
 pub mod limits;

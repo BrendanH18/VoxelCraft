@@ -41,6 +41,8 @@ impl Tags {
         if let Some(&set) = table.sets.get(&key) {
             return Self(Some(set));
         }
+        // Each word's place in the set, and at worst the word itself.
+        crate::interned::keep(2 * key.len() + 16 * words.len());
         let set: Vec<&'static str> = words
             .into_iter()
             .map(|w| match table.words.get(w) {

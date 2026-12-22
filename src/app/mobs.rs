@@ -116,6 +116,19 @@ enum Spared {
     NetherPortals,
 }
 
+/// v1.13 Track 6: what a blast does to the blocks it reaches.
+#[derive(Clone, Copy)]
+struct Breaks {
+    blocks: bool,
+    spared: Spared,
+    /// It sets fires whatever its cause.
+    fire: bool,
+}
+
+impl Breaks {
+    const ALL: Breaks = Breaks { blocks: true, spared: Spared::Nothing, fire: false };
+}
+
 impl Game {
     /// Game loot runs inside the world or entities' mutable tick, where
     /// lending them the command server would alias the same level. Share
@@ -1114,7 +1127,7 @@ impl Game {
                         None,
                     );
                     let spared = if spares_rails { Spared::Rails } else { Spared::Nothing };
-                    self.explode_blocks(center, power, Cause::TNT, false, true, spared);
+                    self.explode_blocks(center, power, Cause::TNT, false, Breaks { spared, ..Breaks::ALL });
                 }
                 EntityEvent::PortalTntExplosion { center, power, cause, credit_player } => {
                     self.world.emit_game_event(
@@ -1123,7 +1136,8 @@ impl Game {
                         crate::world::vibration::EventSource::NONE,
                         None,
                     );
-                    self.explode_blocks(center, power, cause, credit_player, true, Spared::NetherPortals);
+                    let breaks = Breaks { spared: Spared::NetherPortals, ..Breaks::ALL };
+                    self.explode_blocks(center, power, cause, credit_player, breaks);
                 }
                 EntityEvent::WindBurst(burst) => self.wind_burst(&burst),
                 // v0.16 Track C: the Wither's blasts, broken blocks and roses.
@@ -2173,26 +2187,33 @@ impl Game {
         credit_player: bool,
         breaks_blocks: bool,
     ) {
-        self.explode_blocks(center, power, cause, credit_player, breaks_blocks, Spared::Nothing);
+        self.explode_blocks(center, power, cause, credit_player, Breaks { blocks: breaks_blocks, ..Breaks::ALL });
+    }
+
+    /// v1.13 Track 6: a mod's blast in the level swapped in
+    /// ([`Game::mod_blast`]): [`Game::explosion_event`], which may set fires
+    /// or leave the blocks.
+    pub(super) fn explode_for_mod(&mut self, blast: &voxelcraft::commands::Blast, cause: Cause, credit_player: bool) {
+        self.world.emit_game_event(
+            blast.pos,
+            crate::world::vibration::GameEvent::Explode,
+            crate::world::vibration::EventSource::NONE,
+            None,
+        );
+        let breaks = Breaks { blocks: blast.breaks_blocks, fire: blast.fire, ..Breaks::ALL };
+        self.explode_blocks(blast.pos, blast.power, cause, credit_player, breaks);
     }
 
     /// [`Game::explode_with`] with the blocks the blast spares: a primed TNT
     /// minecart's leaves rails and the blocks under them
     /// (`MinecartTNT.getBlockExplosionResistance`, `shouldBlockExplode`),
     /// TNT that came through a portal its Nether portal blocks (R8b).
-    fn explode_blocks(
-        &mut self,
-        center: DVec3,
-        power: f32,
-        cause: Cause,
-        credit_player: bool,
-        breaks_blocks: bool,
-        spared: Spared,
-    ) {
+    fn explode_blocks(&mut self, center: DVec3, power: f32, cause: Cause, credit_player: bool, breaks: Breaks) {
+        let spared = breaks.spared;
         // `ServerLevel.explode`: the interaction decides whether blocks break
         // and whether their drops decay.
         let mut blast = self.gamerules.explosion(voxelcraft::rules::ExplosionSource::of(cause));
-        blast.destroys_blocks &= breaks_blocks;
+        blast.destroys_blocks &= breaks.blocks;
         // `ServerExplosion.explode`: find the cells, hurt entities while the
         // walls about to go still shield them, then break the blocks.
         let cells = match (blast.destroys_blocks, spared) {
@@ -2244,7 +2265,7 @@ impl Game {
         }
         if blast.destroys_blocks {
             // TNT never sets fires, whoever lit it (its text may name a ghast).
-            let fire = !cause.tnt && self.gamerules.explosion_fire(cause.text);
+            let fire = breaks.fire || !cause.tnt && self.gamerules.explosion_fire(cause.text);
             let drops = self.gamerules.bool("block_drops");
             // R4: beds and respawn anchors blow up with no source entity
             // (`level.explode(null, ...)`), which snow's loot needs.

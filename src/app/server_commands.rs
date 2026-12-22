@@ -440,6 +440,7 @@ impl Game {
                     Screen::Guest(i) => self.lan.peers[i].send_dialog(shown.map(|s| s.to_lan())),
                     Screen::None => {}
                 },
+                Output::Explode(blast) => self.mod_blast(&blast),
                 Output::SignCustom(name, key, payload) => self.received_custom_action(Some(&name), key, payload),
                 Output::Moved(PlayerId::HOST) => self.previous_eye = self.session.player.eye(),
                 Output::Moved(id) => {

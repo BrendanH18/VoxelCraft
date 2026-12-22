@@ -3090,6 +3090,13 @@ impl World {
         .map(|h| (h.cell, h.normal))
     }
 
+    /// v1.13 Track 6: [`Self::raycast_hit`], stopped by any fluid too
+    /// (`ClipContext.Fluid.ANY`).
+    pub fn raycast_fluids(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<BlockHit> {
+        let hits = |b: Block| b.is_targetable() || b.is_fluid() || b.is_waterlogged() || bubble::is_column(b);
+        self.raycast_by(origin, dir, max_dist, hits, true, false)
+    }
+
     /// DDA traversal stopping at the first cell `hits` accepts whose shape
     /// the ray meets. With `sources`, a waterlogged cell is also met by its
     /// water's surface (`FlowingFluid.getShape`: a full cell under more
