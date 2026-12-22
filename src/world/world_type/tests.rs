@@ -269,7 +269,7 @@ fn options_that_cannot_be_read_are_refused() {
     // Biomes the generator doesn't know yet, in words for the player.
     let error =
         with(TYPE_KEY, &WorldKind::SingleBiome(BiomeName::parse("nether_wastes").unwrap()).to_json().to_string());
-    assert_eq!(error, "this version can't generate an Overworld of the biome minecraft:nether_wastes");
+    assert_eq!(error, "world_type: this version can't generate an Overworld of the biome minecraft:nether_wastes");
     let settings = FlatSettings { biome: BiomeName::parse("the_end").unwrap(), ..Default::default() };
     assert!(WorldOptions::new(WorldKind::Flat(settings)).check().unwrap_err().contains("minecraft:the_end"));
 }

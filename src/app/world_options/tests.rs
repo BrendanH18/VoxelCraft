@@ -268,8 +268,13 @@ fn a_servers_world_reaches_its_guests() {
     let until = Instant::now() + Duration::from_secs(60);
     while guest.dimension != Dimension::Nether {
         assert!(Instant::now() < until, "Alex reaches the Nether");
+        // As `Game::server_step`.
         host.poll_lan();
+        let centers = host.agents.chunk_loading_positions(&host.gamerules);
+        host.world.set_player_centers(&centers);
+        host.world.update_background();
         host.tick();
+        host.send_lan_state();
         guest.poll_lan();
         assert!(guest.lan.lost.is_none(), "{:?}", guest.lan.lost);
         std::thread::sleep(Duration::from_millis(5));

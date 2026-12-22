@@ -376,7 +376,7 @@ impl WorldOptions {
             Some(other) => return Err(format!("{STRUCTURES_KEY}: {other:?} is neither true nor false")),
         };
         let options = Self { kind, structures };
-        options.check()?;
+        options.check().map_err(|e| format!("{TYPE_KEY}: {e}"))?;
         Ok(options)
     }
 
