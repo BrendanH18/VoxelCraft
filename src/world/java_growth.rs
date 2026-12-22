@@ -115,6 +115,10 @@ impl Growing<'_> {
 }
 
 impl Level for Growing<'_> {
+    fn stands(&self, plant: Block, below: Block) -> bool {
+        super::plant_soils::stands_on(plant, below)
+    }
+
     fn get(&mut self, p: IVec3) -> Block {
         if !self.inside(p.y) {
             return Block::AIR;

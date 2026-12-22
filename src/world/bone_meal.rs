@@ -18,6 +18,7 @@ use super::block::Block;
 use super::java_feature::{self as jf, JavaRandom};
 use super::java_growth::Growing;
 use super::overworld_blocks as ob;
+use super::plant_soils::stands_on;
 use super::redstone_order::flags;
 use super::structure::Rng;
 use super::terrain::Dimension;
@@ -100,7 +101,7 @@ impl World {
     fn grow_tall(&mut self, p: IVec3, b: Block) -> bool {
         let tall = if b == Block::FERN { ob::LARGE_FERN } else { ob::DOUBLE_TALL_GRASS };
         let above = p + IVec3::Y;
-        if !self.room_at(above) || !self.get_block(p - IVec3::Y).is_some_and(|below| tall.can_stay_on(below)) {
+        if !self.room_at(above) || !self.get_block(p - IVec3::Y).is_some_and(|below| stands_on(tall, below)) {
             return false;
         }
         // The upper half first, so the lower one finds it.
@@ -111,7 +112,7 @@ impl World {
     /// `BonemealableBlock.findSpreadableNeighbourPos` and the plant there.
     fn spread_beside(&mut self, p: IVec3, plant: Block) -> bool {
         let free = |w: &World, q: IVec3| {
-            w.get_block(q) == Some(Block::AIR) && w.get_block(q - IVec3::Y).is_some_and(|b| plant.can_stay_on(b))
+            w.get_block(q) == Some(Block::AIR) && w.get_block(q - IVec3::Y).is_some_and(|b| stands_on(plant, b))
         };
         let sides = HORIZONTAL.map(|d| free(self, p + d).then_some(p + d));
         // The first free one of a shuffled four is any free one.

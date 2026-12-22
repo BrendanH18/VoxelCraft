@@ -141,6 +141,7 @@ mod overworld_flora;
 pub mod pale_garden;
 pub mod piston;
 pub mod plant_ages;
+pub mod plant_soils;
 pub mod poplar_trees;
 pub mod portal;
 pub mod potent_sulfur;

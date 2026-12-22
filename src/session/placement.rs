@@ -505,7 +505,7 @@ impl PlayerSession {
                     let support = world
                         .chorus_placement_ok(at, block)
                         .or_else(|| world.overworld_placement_ok(at, block))
-                        .unwrap_or_else(|| below.is_some_and(|b| block.can_stay_on(b)))
+                        .unwrap_or_else(|| below.is_some_and(|b| crate::world::plant_soils::stands_on(block, b)))
                         && (block != Block::SUGAR_CANE
                             || below.is_some_and(crate::world::sugar_cane::is_cane)
                             || world.cane_has_water(at))

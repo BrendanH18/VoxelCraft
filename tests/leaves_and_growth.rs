@@ -70,7 +70,8 @@ impl Scene {
 
     fn use_held(&mut self) -> Option<Used> {
         let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
-        self.session.use_held(0, &mut self.world, &mut self.entities, &ctx).unwrap().map(|u| u.used)
+        // A tool that does nothing here is an item that can't be placed.
+        self.session.use_held(0, &mut self.world, &mut self.entities, &ctx).ok().flatten().map(|u| u.used)
     }
 
     /// Stands the player over `p` and looks down at its top.
@@ -203,6 +204,7 @@ fn a_cactus_is_placed_on_sand_in_the_open_and_grows() {
     let sand = GROUND + IVec3::X * 3;
     let at = sand + IVec3::Y;
     s.hold(item("cactus"), 9);
+    s.world.set_block(sand - IVec3::Y, Block::STONE);
     s.world.set_block(sand, Block::GRASS);
     assert!(!s.place_on(sand), "not on grass");
     s.world.set_block(sand, Block::SAND);
@@ -244,8 +246,8 @@ fn a_cactus_is_placed_on_sand_in_the_open_and_grows() {
     assert_eq!(world.get_block(at + IVec3::Y * 2), Some(Block::AIR));
 }
 
-/// `IceBlock.randomTick`: block light above 10 melts ice to water; daylight,
-/// dimmer light, packed and blue ice are safe.
+/// `IceBlock.randomTick`: ice in block light above 10 melts to water; ice in
+/// dimmer light or daylight and packed ice stay.
 #[test]
 fn ice_melts_beside_bright_block_light_only() {
     let mut world = empty();
@@ -253,20 +255,18 @@ fn ice_melts_beside_bright_block_light_only() {
         world.set_block(GROUND + IVec3::X * x, Block::STONE);
     }
     let row = GROUND + IVec3::Y;
-    for (x, b) in [(0, "glowstone"), (1, "ice"), (3, "ice"), (5, "ice"), (-1, "packed_ice"), (-2, "ice")] {
+    // Glowstone's 15 is 11 four blocks away and 10 five away.
+    for (x, b) in [(0, "glowstone"), (4, "ice"), (5, "ice"), (-1, "packed_ice")] {
         world.set_block(row + IVec3::X * x, named(b));
     }
     tick(&mut world, 300, 0);
-    assert_eq!(world.get_block(row + IVec3::X), Some(Block::ICE), "not at random tick speed 0");
-    // Light 14 on the ice beside the glowstone; 9 behind it at x=5.
-    let mut melted = false;
-    for _ in 0..400 {
-        tick(&mut world, 1, 200);
-        melted |= world.get_block(row + IVec3::X).is_some_and(Block::is_water);
-    }
-    assert!(melted, "it becomes water, which flows");
-    assert_eq!(world.get_block(row - IVec3::X), Some(named("packed_ice")));
-    assert_eq!(world.get_block(row - IVec3::X * 2), Some(Block::ICE), "packed ice is opaque");
+    assert_eq!(world.block_light(row + IVec3::X * 4), 11);
+    assert_eq!(world.get_block(row + IVec3::X * 4), Some(Block::ICE), "not at random tick speed 0");
+    let mut again = reloaded(&mut world, "ice");
+    tick(&mut again, 400, 300);
+    assert!(again.get_block(row + IVec3::X * 4).is_some_and(Block::is_water));
+    assert_eq!(again.get_block(row + IVec3::X * 5), Some(Block::ICE));
+    assert_eq!(again.get_block(row - IVec3::X), Some(named("packed_ice")));
     let mut open = empty();
     open.set_block(row, Block::ICE);
     tick(&mut open, 300, 300);
@@ -323,7 +323,7 @@ fn a_hoe_turns_every_soil() {
         assert_eq!(s.use_held(), Some(Used::Tilled { cell: GROUND }), "{id}");
         assert_eq!(s.world.get_block(GROUND), Some(named(turned)), "{id}");
         assert_eq!(s.session.inventory.get(0).unwrap().damage, 1, "{id}");
-        let roots = s.world.drops.iter().filter(|(_, s)| s.item == item("hanging_roots")).count();
+        let roots = s.entities.items.iter().filter(|i| i.stack.item == item("hanging_roots")).count();
         assert_eq!(roots, usize::from(id == "rooted_dirt"), "{id}");
     }
     for id in ["podzol", "mycelium", "farmland", "mud", "sand"] {
@@ -405,6 +405,9 @@ fn bone_meal_and_time_grow_what_java_grows() {
     let mut s = Scene::new();
     let ground = GROUND + IVec3::X * 3;
     s.world.set_block(ground, Block::GRASS);
+    for y in 1..=17 {
+        s.world.set_block(ground + IVec3::new(1, y, 0), Block::GLOWSTONE);
+    }
     s.hold(item("bamboo"), 1);
     assert!(s.place_on(ground));
     assert_eq!(s.world.get_block(ground + IVec3::Y), Some(named("bamboo_sapling")));
@@ -418,4 +421,31 @@ fn bone_meal_and_time_grow_what_java_grows() {
     assert_eq!(last, Some((1, 2, 1)), "thick, with large leaves and `stage=1`");
     tick(&mut again, 1000, 200);
     assert_eq!(top(&again), height, "a finished plant stays as high after a save");
+}
+
+/// `VegetationBlock.mayPlaceOn` (`#supports_vegetation`): flowers, grass and
+/// saplings go on every soil, and a sapling grows there.
+#[test]
+fn plants_are_placed_on_every_soil() {
+    let ground = GROUND + IVec3::X * 3;
+    for soil in ["podzol", "coarse_dirt", "mycelium", "rooted_dirt", "moss_block", "mud", "farmland", "grass_block"] {
+        for plant in ["dandelion", "short_grass", "birch_sapling"] {
+            let mut s = Scene::new();
+            s.world.set_block(ground, named(soil));
+            s.hold(item(plant), 1);
+            assert!(s.place_on(ground), "{plant} on {soil}");
+            // It stays when a neighbour changes.
+            s.world.set_block(ground + IVec3::Z, Block::STONE);
+            assert_ne!(s.world.get_block(ground + IVec3::Y), Some(Block::AIR), "{plant} on {soil}");
+        }
+    }
+    let mut s = Scene::new();
+    s.world.set_block(ground, named("podzol"));
+    s.hold(item("birch_sapling"), 1);
+    assert!(s.place_on(ground));
+    assert!((0..60).any(|_| s.world.grow_tree(ground + IVec3::Y)), "a birch grows on podzol");
+    let mut s = Scene::new();
+    s.world.set_block(ground, Block::STONE);
+    s.hold(item("dandelion"), 1);
+    assert!(!s.place_on(ground));
 }

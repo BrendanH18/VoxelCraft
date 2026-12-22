@@ -156,6 +156,7 @@ fn with_property_gives_the_state_that_has_it() {
                 let to = with_property(b, key, value);
                 let right = match by_name.get(&(id, text(&asked))) {
                     _ if keeps_less(b) => to.is_some_and(|to| holds(to, &asked)),
+                    Some(&there) if keeps && keeps_less(there) => to.is_some_and(|to| holds(to, &asked)),
                     Some(&there) if keeps => {
                         found += 1;
                         to == Some(there)

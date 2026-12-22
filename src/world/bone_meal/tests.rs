@@ -113,8 +113,10 @@ fn grass_gets_short_grass_tall_grass_and_the_biomes_flowers() {
             }
         }
         let (short, tall) = (seen.remove("short_grass").unwrap_or(0), seen.remove("tall_grass").unwrap_or(0));
-        assert!((800..=3600).contains(&short), "{biome}: {short} short grass in 40 uses");
-        assert!(tall > 0 && tall < short / 4, "{biome}: {tall} tall grass to {short} short");
+        // Java's rule played out 2,000 times on a flat field: 17.7 short
+        // grass, 2.4 tall (two blocks each) and 2.9 flowers a use.
+        assert!((590..=830).contains(&short), "{biome}: {short} short grass in 40 uses");
+        assert!((110..=280).contains(&tall), "{biome}: {tall} halves of tall grass");
         let mut found: Vec<&str> = seen.keys().copied().collect();
         for id in &found {
             assert!(flowers.contains(id), "{biome}: {id}");
@@ -122,7 +124,7 @@ fn grass_gets_short_grass_tall_grass_and_the_biomes_flowers() {
         found.sort_unstable();
         assert_eq!(found.is_empty(), flowers.is_empty(), "{biome}");
         let total: usize = seen.values().sum();
-        assert!(total < short / 3, "{biome}: {total} flowers to {short} short grass");
+        assert!(flowers.is_empty() || (55..=175).contains(&total), "{biome}: {total} flowers");
         if default == flowers {
             assert_eq!(found, default, "{biome}");
             assert!(seen["poppy"] > seen["dandelion"], "{biome}: weights 2 and 1");
@@ -159,8 +161,14 @@ fn moss_spreads_with_its_own_plants() {
     {
         let mut most = 0;
         let mut seen: FxHashMap<&str, usize> = FxHashMap::default();
+        let mut w = field(Block::STONE, "plains");
         for _ in 0..60 {
-            let mut w = field(Block::STONE, "plains");
+            clear(&mut w);
+            for x in -4..=4 {
+                for z in -4..=4 {
+                    w.edit_exact(P + IVec3::new(x, 0, z), Block::STONE, false);
+                }
+            }
             w.edit_exact(P, moss, false);
             assert!(w.apply_bone_meal(P));
             let spread: Vec<IVec3> = (-12..=12)
@@ -179,7 +187,7 @@ fn moss_spreads_with_its_own_plants() {
         for id in seen.keys() {
             assert!(allowed.contains(id), "{name}: {id}");
         }
-        assert!(seen.len() >= 3, "{name}: {seen:?}");
+        assert_eq!(seen.len(), allowed.len(), "{name}: {seen:?}");
     }
     // Planks aren't `#moss_replaceable`.
     let mut w = field(Block::PLANKS, "plains");
@@ -235,8 +243,8 @@ fn plants_grow_taller_or_spread_to_a_free_side() {
 fn sea_pickles_fill_up_and_scatter_over_coral() {
     let coral = crate::java_registry::block("tube_coral_block", "").unwrap();
     let mut spread = 0;
+    let mut w = field(coral, "warm_ocean");
     for _ in 0..60 {
-        let mut w = field(coral, "warm_ocean");
         for x in -4..=4 {
             for z in -4..=4 {
                 w.edit_exact(P + IVec3::new(x, 1, z), Block::WATER, false);

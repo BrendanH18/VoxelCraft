@@ -1,20 +1,24 @@
-use std::sync::Arc;
+use glam::IVec2;
 
 use super::*;
 use crate::item::Item;
-use crate::world::chunk::ChunkData;
+use crate::world::lighting::flat_test_world;
 use crate::world::overworld_blocks::BAMBOO;
-use crate::world::terrain::Generator;
 
 const P: IVec3 = IVec3::new(6, 70, 6);
 
 fn world() -> World {
-    let mut w = World::new_headless(Arc::new(Generator::new(5)), Default::default(), 2);
-    for y in w.generator.dimension.chunk_rows() {
-        w.insert_chunk(IVec3::new(0, y, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
-    }
+    let mut w = flat_test_world((-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec2::new(x, z))), P.y - 1);
     w.set_block(P - IVec3::Y, Block::GRASS);
+    w.update_block_light();
     w
+}
+
+/// Nothing but a bare thin stalk on the grass.
+fn start_again(w: &mut World) {
+    for y in 0..20 {
+        w.edit_exact(P + IVec3::Y * y, if y == 0 { bamboo_state(0, 0, 0) } else { Block::AIR }, false);
+    }
 }
 
 /// Age and leaves from the ground up.
@@ -52,9 +56,9 @@ fn bamboo_thickens_to_the_ground_and_moves_its_leaves_up() {
 #[test]
 fn bamboo_ends_at_twelve_to_sixteen() {
     let mut heights = [0; 17];
+    let mut w = world();
     for _ in 0..300 {
-        let mut w = world();
-        w.set_block(P, bamboo_state(0, 0, 0));
+        start_again(&mut w);
         loop {
             let height = column(&w).len();
             let top = P + IVec3::Y * (height as i32 - 1);
@@ -114,8 +118,8 @@ fn bone_meal_adds_one_or_two_stalks() {
         w.edit_exact(P + IVec3::Y * y, if y < 3 { bamboo_state(0, 0, 0) } else { Block::STONE }, false);
     }
     assert!(!w.apply_bone_meal(P), "no room");
+    start_again(&mut w);
     w.edit_exact(P, BAMBOO_SAPLING, false);
-    w.edit_exact(P + IVec3::Y, Block::AIR, false);
     assert!(w.apply_bone_meal(P));
     assert_eq!(column(&w), [(0, 0), (0, 1)]);
 }

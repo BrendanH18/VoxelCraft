@@ -627,6 +627,9 @@ Worked out from beside are the sides of fences, glass panes, bars, walls,
 redstone dust, tripwire and chorus plants, `in_wall` of a fence gate, and
 `facing`, `open` and `hinge` of a door's upper half.
 
+Leaves have `persistent`, and `distance` only at 7: too far from a log and
+about to decay. `oak_leaves[distance=3]` is a leaf that isn't.
+
 A property the block doesn't have in Java is an error, and so is a value it
 never has. So is one that the game has no state for, of a property it does
 keep: `water[level=12]`.

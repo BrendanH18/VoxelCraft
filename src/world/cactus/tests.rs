@@ -11,6 +11,7 @@ fn world() -> World {
     for y in w.generator.dimension.chunk_rows() {
         w.insert_chunk(IVec3::new(0, y, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
     }
+    w.set_block(P - IVec3::Y * 2, Block::STONE);
     w.set_block(P - IVec3::Y, Block::SAND);
     w
 }
@@ -114,7 +115,8 @@ fn a_cactus_stands_only_in_the_open_on_sand() {
         ("white_carpet", true),
         ("short_grass", true),
         ("water", true),
-        ("ladder", false),
+        ("ladder", true),
+        ("chest", false),
         ("oak_sign", false),
         ("glass", false),
         ("cactus", false),

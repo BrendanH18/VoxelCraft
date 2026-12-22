@@ -187,6 +187,11 @@ pub trait Level {
     fn generation(&self) -> crate::world::terrain::Generation {
         crate::world::terrain::Generation::LATEST
     }
+    /// v1.14 Track 2: whether `plant` stands on `below`. A running world
+    /// takes every soil of the plant's tag ([`super::plant_soils`]).
+    fn stands(&self, plant: Block, below: Block) -> bool {
+        plant.can_stay_on(below)
+    }
 }
 
 /// Java's `BlockState.isAir`.
@@ -699,7 +704,7 @@ pub fn survives(b: Block, level: &mut dyn Level, p: IVec3) -> bool {
     if c == ob::AZALEA || c == ob::FLOWERING_AZALEA {
         return b.can_stay_on(below) || below == Block::CLAY || below == ob::MOSS_BLOCK || ob::dirt_like(below);
     }
-    b.can_stay_on(below)
+    level.stands(b, below)
 }
 
 /// The engine's multiface block for Java's `sculk_vein` / `glow_lichen`.
