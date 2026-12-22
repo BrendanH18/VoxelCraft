@@ -343,6 +343,7 @@ src/
                      default world icon (art.rs)
     world_icon.rs    taking a world's icon.png on its first visit
     settings.rs      options file (per-user data folder: saves/options.txt)
+    mods.rs          mods in a world: starting, ticking, lending the game, saving
     weather.rs       rain/snow render geometry
     mobs.rs          mob glue: melee, loot, explosions, entity events, --spawn
     items.rs         dropped items: spawning, pickup, throwing, death drops
@@ -353,6 +354,8 @@ src/
     farming.rs       hoe tilling, bone meal, trampling farmland
     doors.rs         doors, ladders and gates: placing, opening, breaking
     hand.rs          first-person hand animation: swings, item switches, bob
+  mods/              sandboxed WebAssembly mods (docs/mods.md): packages, the
+                     runtime, events, stored data; ops/ has the operations
   inventory.rs       inventory slots, stacking, saved container overflow
   crafting.rs        crafting grids and recipes
   crafting/book/     v0.18 recipe book: Java recipe IDs and categories,
@@ -475,7 +478,8 @@ runs silently.
 wgpu and winit (graphics and windowing), cpal (audio output), glam (math),
 bytemuck, crossbeam-channel, rustc-hash, png, pollster, log and
 env_logger. The text font is VoxelCraft's own (`src/font.rs` and
-`assets/font/glyphs.txt`, v0.18); `font8x8` was dropped with it.
+`assets/font/glyphs.txt`, v0.18); `font8x8` was dropped with it. wasmi runs
+the code of [mods](mods.md) (v1.13), without its default features.
 
 ## Release ID reservations (v0.9–v0.19)
 

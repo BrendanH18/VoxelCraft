@@ -8,9 +8,15 @@ against it. Minecraft Java Edition has no official mod API, so this is a
 VoxelCraft choice with nothing in Java to match. A game with no mods
 installed behaves exactly as before.
 
-**Status: design, 2026-12-22.** Nothing below is implemented until a track's
-verification record says so. A track that has to change this contract edits
-this file in the same commit and says so in its record.
+**Status: design, 2026-12-22, being built.** A part is implemented once a
+track's verification record says so:
+
+- Packages, the WebAssembly interface, the event queue and the `events`,
+  `storage`, `timer` and `game` operations, for worlds of every kind:
+  [Track 0](verification/2026-12-22-v1.13-track-0-runtime-and-loader.md).
+
+A track that has to change this contract edits this file in the same commit
+and says so in its record.
 
 ## Principles
 
@@ -78,16 +84,21 @@ A mod may have any subset, so a mod of blocks and recipes needs no code.
 
 Mods load in dependency order, then by id. A mod whose requirement is
 missing, too old or itself refused is refused with the reason. Limits:
-`mod.json` 64 KiB, a module 16 MiB, a content file 64 KiB, 64 mods.
-Symbolic links and paths that leave the package are refused.
+`mod.json` 64 KiB, a module 16 MiB, a content file 64 KiB, 64 mods; a
+package 256 MiB, 16,384 files and 16 folders deep. Symbolic links and paths
+that leave the package are refused. Two packages with one id are both
+refused, and so are mods that wait for each other. The log has a line for
+each mod that loaded, was refused or is off.
 
 **Where:** `<data folder>/mods` on the desktop and `DIR/mods` for
 `--server DIR`. `--mods-dir <folder>` uses another folder and `--no-mods`
-loads none. Scripted runs (screenshots, benchmarks) load none unless
-`--mods-dir` is given. A new mod is on. Mods the player turned off are listed
-in `mods.json` beside the folder. Mods are read once, at launch, because
-their blocks and items must exist before anything reads the block tables.
-Turning one on or off takes effect at the next launch.
+loads none, whatever else is given. Scripted runs (screenshots, benchmarks)
+load none unless `--mods-dir` is given. A server's world can't be inside its
+mods folder, so `level-name=mods` is refused. A new mod is on. Mods the player turned off are listed
+in `mods.json` beside the folder, as `{"off": ["some_mod"]}`. Mods are read
+once, at launch, because their blocks and items must exist before anything
+reads the block tables. Turning one on or off takes effect at the next
+launch.
 
 ## The WebAssembly interface
 
@@ -100,8 +111,8 @@ The module exports:
 | Export | Meaning |
 |---|---|
 | `memory` | Its linear memory |
-| `vc_api() -> i32` | The API version it was built for, 1 |
-| `vc_init()` | Called once after instantiation; subscribe and register here |
+| `vc_api() -> i32` | The API version it was built for, 1; it may call nothing |
+| `vc_init()` | Called once after instantiation; subscribe and register here. It has no world yet: `server.start` is the first event that does |
 | `vc_event(len)` | An event of `len` bytes is pending; `read` it |
 
 The host provides these in module `voxelcraft`:
@@ -114,42 +125,55 @@ The host provides these in module `voxelcraft`:
 | `log(level, ptr, len)` | 0 error, 1 warning, 2 info, 3 debug; to the game log with the mod's id |
 | `block_get(level, x, y, z) -> i32` | The block state number, or -1 where nothing is loaded |
 | `block_set(level, x, y, z, state) -> i32` | 1 if it changed, 0 if not, -1 where it can't |
-| `random() -> i64` | The mod's own generator, seeded from the world's seed and the mod's id |
+| `random() -> i64` | The mod's own generator, seeded from the world's seed and the mod's id, from the start each time the world opens. Client code's doesn't depend on the world |
 
 `level` is 0 Overworld, 1 Nether, 2 End. State numbers are valid for this
 run only. Save names, never numbers.
 
 A call is `{"op": "group.name", ...arguments}`. The reply is `{"ok": value}`
 or `{"error": "text"}`. A wrong argument is an error, never a trap. A bad
-pointer is a trap.
+pointer is a trap. Where an operation needs the world and has none, `call`
+gives an error and `block_get` and `block_set` give -1.
 
 **Limits.** Fuel, not time, so a mod behaves alike everywhere: 50,000,000 per
 event and 100,000,000 per tick over all its events, and an operation charges
-fuel for the work it asks for. Requests and replies are at most 1 MiB. A mod
-that runs out is stopped. The numbers live in one place in `limits.rs`.
+fuel for the work it asks for. Requests, replies and answers are at most
+1 MiB. Calls go 4,096 deep at most, and a function table has 65,536 entries
+at most. A mod that runs out of fuel, grows past its memory limit or goes too
+deep is stopped. A module may have one memory, with 32-bit addresses, and
+10,000 functions, 1,000 data segments and 1,000 globals; functions shorter
+than 40 bytes on average are refused. The numbers live in one place in
+`limits.rs`, except this last group, which is wasmi's strict set.
 
 ## Events
 
 `events.subscribe {"events": [...]}` in `vc_init` names what a mod wants;
-nothing else is sent. An event is `{"event": "block.broken", "tick": n, ...}`.
+nothing else is sent. An event is `{"event": "block.broken", "tick": n, ...}`,
+where `tick` counts the server's ticks since the world opened. `block.changed`
+also needs `"blocks": ["minecraft:stone", ...]` there. A list with an event or
+block that doesn't exist is refused whole.
 Players and entities are given by UUID, positions as `[x, y, z]`, levels as
 `minecraft:overworld`, blocks as `{"id": "...", "properties": {...}}`.
 
 **After events** are queued where they happen and delivered in order when the
 whole game is in place: at the end of the server tick and after network
-messages are read. Handlers can use every operation. The queue holds 4,096;
-more are dropped with one warning.
+messages are read. Handlers can use every operation. The queue holds 4,096
+events and 32 MiB; more are dropped with one warning. What a handler causes
+is queued for the next delivery, so a delivery always ends.
 
 **Before events** (`before.*`) are delivered at once, while the game is in the
 middle of the action. The handler answers `{"cancel": true}` to refuse it, or
 nothing. It may use only its own memory, `log`, `random`, `storage.*` and
 `timer.*`. Everything else is an error there. If several mods listen, the
-first cancel wins and the rest aren't asked.
+first cancel wins and the rest aren't asked. A mod never runs inside
+another, so what a mod's own operation does isn't asked about; its after
+event still comes.
 
 | Event | Before | Fields besides `level` and `pos` |
 |---|---|---|
 | `server.start`, `server.stop`, `world.save` | | |
-| `tick` | | every server tick; `level.tick` per level |
+| `tick` | | every server tick; `level.tick` per level (not while `/tick freeze` holds). Client code hears `tick` too, once a client tick |
+| `timer` | | `id`, `data`: a timer of the mod's own; no subscription needed |
 | `player.join`, `player.leave`, `player.respawn` | | `player`, `name` |
 | `player.changed_level` | | `player`, `from`, `to` |
 | `chat` | yes | `player`, `text` |
@@ -174,6 +198,12 @@ first cancel wins and the rest aren't asked.
 
 A before event named in the "Before" column is `before.<name>`.
 
+`player.join` and `player.leave` compare who is there at the end of each tick
+with the tick before. When a world closes, everyone leaves, then
+`server.stop` comes, then the world and the mods' data are saved.
+`world.save` comes before every other save, except the one a host's trip to
+another level makes in the middle of a tick; the data is saved then too.
+
 ## Operations
 
 Each group is one file under `src/mods/ops/`, listed in one table, so tracks
@@ -182,8 +212,8 @@ add groups without touching each other's.
 | Group | Operations |
 |---|---|
 | `events` | `subscribe`, `unsubscribe` |
-| `storage` | `get`, `set`, `delete`, `keys`: JSON values saved with the world, 4 MiB a mod |
-| `timer` | `after`, `every`, `cancel`: in server ticks, delivered as `timer` |
+| `storage` | `get`, `set`, `delete`, `keys`: JSON values saved with the world, 4 MiB a mod. Server code only |
+| `timer` | `after {ticks, data?}`, `every {ticks, data?}` (both return an `id`), `cancel {id}`: in server ticks, delivered as `timer`. They aren't saved; set them again when the world opens |
 | `game` | `info`, `mods`, `rule`, `set_rule`, `time`, `set_time`, `weather`, `set_weather`, `difficulty` |
 | `world` | `block`, `set_block`, `fill`, `state_id`, `block_data`, `set_block_data`, `biome`, `light`, `height`, `is_loaded`, `raycast`, `explode`, `drop_item`, `find_blocks` |
 | `entity` | `get`, `find`, `summon`, `remove`, `teleport`, `velocity`, `hurt`, `heal`, `data`, `merge_data`, `effect`, `clear_effect`, `attribute`, `set_attribute`, `tag`, `untag`, `ride` |
@@ -195,6 +225,12 @@ add groups without touching each other's.
 | `dialog`, `menu` | `show`, `close`, `update` |
 | `net` | `send` (server to one client or all; client to server) |
 | `hud`, `key`, `screen` | client only |
+
+`game.info` returns `game`, `api`, `tick`, `world`, `seed` (as text, since
+JSON numbers can't hold every seed), `dedicated` and `hardcore`. `game.time`
+returns `time` (0 to 23,999), `day` and `game_time`; `game.set_time {time}`
+sets the time of the current day. `game.set_weather {weather, ticks?}` takes
+`clear`, `rain` or `thunder`. Rules go by `/gamerule`'s names.
 
 `command.run` runs any command the shared parser knows, as the server or as a
 player, and returns `{result, feedback, errors}`. The operator commands of a
@@ -300,12 +336,16 @@ hides it. `key.register` adds a rebindable key to Options → Controls.
 
 ## Worlds and safety
 
-`level.txt` records the mods a world was last saved with. Opening it without
+`level.txt` records the mods a world was last saved with, as
+`mods=[{"id": ..., "name": ..., "version": ...}]` in load order, and has no
+such line without mods. Opening it without
 one of them, or with a different major version, asks first and offers a
 backup. A dedicated server logs it and refuses to start unless
 `--allow-missing-mods` is given. Safe Mode loads the world with no mod code
 and no mod packs, but keeps blocks and items. A mod's storage is saved in
-`<world>/mods/<id>.json` and stays there while the mod is away.
+`<world>/mods/<id>.json` and stays there while the mod is away. If that file
+can't be read, or is a symbolic link, the mod isn't started in that world and
+the file is left alone.
 
 ## Code layout
 
