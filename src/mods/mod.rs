@@ -22,12 +22,14 @@ mod commands;
 pub mod content;
 pub mod data;
 pub mod events;
+pub mod hurt;
 pub mod launch;
 pub mod limits;
 pub mod listing;
 pub mod loader;
 pub mod manifest;
 pub mod mobs;
+pub mod names;
 pub mod ops;
 pub mod package;
 pub mod packs;
@@ -39,7 +41,7 @@ pub mod world;
 use std::any::{Any, TypeId};
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -125,6 +127,9 @@ struct Shared {
     tick: AtomicU64,
     /// The tick the next timer is due, `u64::MAX` without one.
     timer: AtomicU64,
+    /// What a mod did is being applied, so nothing is asked about it.
+    applying: AtomicBool,
+    names: Mutex<names::Names>,
     queue: Mutex<Queue>,
     running: Mutex<Running>,
     /// What client code shares with the window.
@@ -271,7 +276,8 @@ impl Shared {
             changed |= std::mem::take(&mut slot.me_mut().subscriptions.changed);
         }
         if changed {
-            self.wanted.refresh(running.slots.iter().map(|s| &s.me().subscriptions));
+            let named = running.slots.iter().map(|s| (s.me().id(), &s.me().subscriptions));
+            self.wanted.refresh(named);
         }
         let next = running.slots.iter().filter_map(|s| s.me().timers.next()).min();
         self.timer.store(next.unwrap_or(u64::MAX), Ordering::Relaxed);
@@ -309,6 +315,8 @@ impl Mods {
             wanted: Wanted::default(),
             tick: AtomicU64::new(0),
             timer: AtomicU64::new(u64::MAX),
+            applying: AtomicBool::new(false),
+            names: Mutex::default(),
             queue: Mutex::default(),
             running: Mutex::default(),
             local: Default::default(),
@@ -412,6 +420,28 @@ impl Mods {
         room
     }
 
+    /// Queues what happened to a mod's own block, for that mod alone and
+    /// only if it subscribed.
+    #[inline]
+    pub fn post_own(&self, event: Event, level: Dimension, pos: IVec3, block: Block) {
+        if self.wants(event) {
+            self.post_own_now(event, level, pos, block);
+        }
+    }
+
+    fn post_own_now(&self, event: Event, level: Dimension, pos: IVec3, block: Block) {
+        let Some(s) = &self.0 else { return };
+        let Some(id) = content::block_type(block).and_then(|t| t.id.split(':').next()) else { return };
+        if s.wanted.by(id, event) {
+            let fields = json!({
+                "level": events::level_name(level),
+                "pos": events::pos_json(pos),
+                "block": events::block_json(block),
+            });
+            s.push(event, Some(id), None, fields);
+        }
+    }
+
     /// Queues `block.changed` for the mods that watch either block.
     #[inline]
     pub fn block_changed(&self, level: Dimension, pos: IVec3, from: Block, to: Block) {
@@ -438,8 +468,17 @@ impl Mods {
         self.wants_before(event) && self.ask_now(event, fields())
     }
 
+    /// While this is on nothing is asked: what the mods did is being
+    /// applied, after they ran. Returns whether it was on.
+    pub fn set_applying(&self, on: bool) -> bool {
+        self.0.as_ref().is_some_and(|s| s.applying.swap(on, Ordering::Relaxed))
+    }
+
     fn ask_now(&self, event: Event, fields: Value) -> bool {
         let Some(s) = &self.0 else { return false };
+        if s.applying.load(Ordering::Relaxed) {
+            return false;
+        }
         let Some(mut running) = s.running() else { return false };
         let text = events::text(event, true, s.tick(), fields);
         let mut cancelled = false;
@@ -603,4 +642,4 @@ impl Mods {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -537,3 +537,40 @@ fn a_mod_runs_commands_in_the_real_game() {
     assert!(game.agents.players["Alex"].agent.session.tags.iter().any(|t| t == "seen"));
     assert!(game.mods.server.is_running("gems"));
 }
+
+/// The contract: what a mod does isn't asked about, also when its command
+/// does it and whoever ran the command applies it.
+#[test]
+fn a_blast_of_a_mods_command_is_told_but_not_asked() {
+    let f = Folder::new("boom");
+    let level = "minecraft:overworld";
+    let boom = json!({"op": "world.explode", "level": level, "pos": [8.5, 60.5, 8.5], "power": 3});
+    f.add("boomer", &commander(&[register("boom", json!({}))], &[boom], "", ""));
+    let ask = json!({"op": "events.subscribe", "events": ["before.explosion", "explosion"]});
+    f.add("guard", &commander(&[ask], &[], r#"{"cancel": true}"#, ""));
+    let mut game = start_test_server(&f.0);
+    let _alex = join(&mut game, "Alex");
+    game.world.load_test_column(glam::IVec2::ZERO, 60);
+    let at = glam::IVec3::new(8, 59, 8);
+    let air = Some(voxelcraft::world::block::Block::AIR);
+    let heard = |game: &Game| -> Vec<String> {
+        let events = game.mods.server.with_me("guard", |me| {
+            let keys: Vec<String> = me.storage.keys("").map(str::to_owned).collect();
+            keys.iter().map(|k| me.storage.get(k).unwrap()["event"].as_str().unwrap().to_owned()).collect()
+        });
+        events.unwrap()
+    };
+    // The guard refuses the game's own.
+    let cause = voxelcraft::simulation::damage::Cause::TNT;
+    game.explode(at.as_dvec3() + 1.5, 3.0, cause, false);
+    assert_ne!(game.world.get_block(at), air);
+    assert_eq!(heard(&game), ["before.explosion"]);
+    assert_eq!(console(&mut game, "boom"), Vec::<String>::new());
+    assert_eq!(game.world.get_block(at), air);
+    game.poll_mods();
+    assert_eq!(heard(&game), ["before.explosion", "explosion"]);
+    // And it does so again afterwards.
+    let next = at - glam::IVec3::Y * 8;
+    game.explode(next.as_dvec3() + 0.5, 3.0, cause, false);
+    assert_ne!(game.world.get_block(next), air);
+}

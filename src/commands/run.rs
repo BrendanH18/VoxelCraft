@@ -882,6 +882,7 @@ impl Server<'_> {
             return false;
         }
         let s = &mut *self.players[i].session;
+        s.expect_hit(cause);
         let inv = &s.inventory;
         let (points, toughness) = (inv.armor_points(), inv.armor_toughness());
         let (landed, taken) = s.vitals.hurt(amount, cause, s.mode.invulnerable(), |a| {

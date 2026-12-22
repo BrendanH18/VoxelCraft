@@ -4278,7 +4278,8 @@ First wave, which the others build on or which needs nothing from them:
 Second wave, on tracks 0 and 1:
 
 5. **Events**: every event of the design, for every kind of player and
-   every level.
+   every level. Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.13-track-5-events.md)).
 6. **World, entity and mob operations**, custom mob operations included.
    Implemented, unverified (2026-12-22,
    [record](verification/2026-12-22-v1.13-track-6-world-entity-mob-operations.md)).

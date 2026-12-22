@@ -73,6 +73,7 @@ pub mod mob_anim;
 pub mod mob_combat;
 mod mob_index;
 pub mod mob_steps;
+pub(crate) mod mod_events;
 pub mod model;
 mod monster_spawns;
 pub mod mooshroom;
@@ -396,6 +397,8 @@ pub enum EntityEvent {
     /// the projectile's source; it is never returned.
     ProjectileLanded {
         pos: DVec3,
+        /// v1.13 Track 5: the mob or player it hit, for `projectile.hit`.
+        on: Option<trident::Owner>,
     },
     /// Shared block impact for target blocks, touched redstone ore and
     /// candles a burning arrow lights.
@@ -1857,6 +1860,8 @@ pub struct Entities {
     pub loot_text: Option<std::sync::Arc<crate::loot_data::lore::GameText>>,
     /// v1.13 Track 0: what the entities tell the mods and ask them.
     pub mods: crate::mods::Mods,
+    /// v1.13 Track 5: the entities the mods were told of.
+    told: Option<mod_events::Census>,
     /// R13b: the POI tickets villagers in other dimensions hold here.
     pub(super) foreign_claims: Vec<villager_poi::AwayClaim>,
     next_villager_id: u64,
@@ -2147,6 +2152,7 @@ impl Entities {
             loot_players: Vec::new(),
             loot_text: None,
             mods: Default::default(),
+            told: None,
             foreign_claims: Vec::new(),
             next_villager_id: 1,
             raids: Default::default(),
@@ -2592,6 +2598,7 @@ impl Entities {
                 weapon: None,
             });
             let before = m.health;
+            m.expect_hit(if by.is_some() { "player_explosion" } else { "explosion" }, by);
             let dead = m.blast(damage, push, &mut self.rng);
             if dead {
                 killed.push((i, m.kind, m.pos, m.burning));
@@ -3106,6 +3113,7 @@ impl Entities {
         inventory: &mut crate::inventory::Inventory,
     ) -> Vec<crate::inventory::Stack> {
         let mut picked = Vec::new();
+        let (mods, level) = (&self.mods, self.dimension);
         self.items.retain_mut(|item| {
             if item.pickup_delay > 0.0 || !item.touches_player(player) || item.owner.is_some_and(|o| Some(o) != id) {
                 return true;
@@ -3113,6 +3121,9 @@ impl Entities {
             let left = inventory.add_stack(item.stack);
             if left < item.stack.count {
                 picked.push(item.stack);
+                if let Some(id) = id {
+                    Self::tell_pickup(mods, level, id, item, item.stack.count - left);
+                }
             }
             item.stack.count = left;
             left > 0
@@ -4156,9 +4167,11 @@ impl Entities {
         // returns false before blaming anyone (v1.10 Track 3: after the
         // kind's own entry, the guardian's stroll).
         mob.hurt_server_entry();
-        if mob.refuses_hit(damage) {
+        mob.expect_hit(mob.blow.map_or("player_attack", |b| b.damage), Some(trident::Owner::Player(owner)));
+        if mob.turns_hit_away(damage, true) {
             return None;
         }
+        mob.expect_hit(mob.blow.map_or("player_attack", |b| b.damage), Some(trident::Owner::Player(owner)));
         let kind = mob.kind;
         // v0.15 Track E: the killer a raid credits as a hero.
         mob.player_hit_by(owner);
@@ -4278,7 +4291,12 @@ impl Entities {
         let extra = crate::knockback::attack_strength(0.0, u32::from(knockback), sprint_knockback);
         // Fire Aspect is a post-attack effect: a hit `hurtServer` refuses
         // (the hurt cooldown, v1.0 gap Track 8d) sets nothing alight.
-        let landed = !self.mobs[index].refuses_hit(damage);
+        // v1.13 Track 5: nor does a hit a mod refuses do anything else.
+        let blow = if smash > 0.0 { "mace_smash" } else { "player_attack" };
+        if self.mobs[index].refused_by_mods(damage, blow, Some(trident::Owner::Player(owner))) {
+            return (None, false);
+        }
+        let landed = !self.mobs[index].refuses_hit_itself(damage);
         if fire > 0.0 && landed {
             self.mobs[index].ignite(fire);
         }
@@ -4387,7 +4405,10 @@ impl Entities {
                 Some(ratio) => crate::knockback::sweep_damage_at(base, ratio, bonus, strength),
                 None => sweep_damage(base, level, bonus, strength),
             };
-            if fire > 0.0 && !self.mobs[i].refuses_hit(damage) {
+            if self.mobs[i].refused_by_mods(damage, "player_attack", Some(trident::Owner::Player(owner))) {
+                continue;
+            }
+            if fire > 0.0 && !self.mobs[i].refuses_hit_itself(damage) {
                 self.mobs[i].ignite(fire);
             }
             // `hurtServer`'s push away from the attacker, then the sweep's along its facing.

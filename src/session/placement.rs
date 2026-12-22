@@ -556,6 +556,10 @@ impl PlayerSession {
         block = world.placed_repeater(cell, block);
         // R15c: the other redstone `getStateForPlacement` states.
         block = world.placed_redstone_state(cell, block);
+        // v1.13 Track 5: a mod can refuse it before anything has changed.
+        if self.refuses_place(cell, block, held) {
+            return Err(super::mod_events::REFUSED);
+        }
         world.touch_redstone_ore(hit);
         if kind == Kind::Block {
             world.before_overworld_place(cell, block);
@@ -592,6 +596,7 @@ impl PlayerSession {
             crate::world::vibration::EventSource::player(self.id, self.player.sneaking),
             Some(block),
         );
+        self.tell_placed(cell, block, held);
         Ok(Outcome::Placed { player: self.id, cell, block, kind })
     }
 }

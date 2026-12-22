@@ -34,6 +34,8 @@ mod lectern;
 #[cfg(test)]
 mod menu_tests;
 mod menus;
+#[cfg(test)]
+mod mod_event_tests;
 mod mods;
 mod pack_parts;
 mod scoreboard_parts;
@@ -1577,6 +1579,10 @@ impl Game {
             }
             Packet::Chat(message) => {
                 let clean: String = message.chars().filter(|c| !c.is_control()).take(256).collect();
+                // v1.13 Track 5: a line a mod refuses reaches nobody.
+                if self.mods_refuse_chat(peer.profile.as_deref().unwrap(), &clean) {
+                    return PeerFlow::Keep;
+                }
                 let line = format!("<{}> {clean}", peer.profile.as_deref().unwrap());
                 self.broadcast_chat(&line);
             }
@@ -4219,7 +4225,7 @@ pub(super) enum PlayerRef {
 }
 
 impl Game {
-    fn player(&self, who: &PlayerRef) -> Option<&voxelcraft::session::PlayerSession> {
+    pub(super) fn player(&self, who: &PlayerRef) -> Option<&voxelcraft::session::PlayerSession> {
         match who {
             PlayerRef::Host => Some(&self.session),
             PlayerRef::Agent(name) => self.agents.players.get(name).map(|b| &b.agent.session),
@@ -4294,6 +4300,9 @@ impl Game {
             .filter(|who| self.teams_allow_hit(who, attacker))
             .collect();
         for who in struck {
+            if self.mods_refuse_attack(attacker, &who, reach.slot) {
+                continue;
+            }
             self.hurt_player_ref(&who, reach.damage, (reach.origin, reach.yaw, reach.extra), reach.fire, attacker);
         }
     }
@@ -4340,6 +4349,9 @@ impl Game {
             let Some(stab) = self.player_mut(attacker).and_then(|s| s.charge_contact(reach, id, motion)) else {
                 continue;
             };
+            if self.mods_refuse_attack(attacker_id, &who, reach.slot) {
+                continue;
+            }
             let hurt = stab.damage.is_some_and(|damage| {
                 self.hurt_player_ref(&who, damage, (reach.origin, reach.yaw, 0.0), stab.fire, attacker_id)
                     .is_some_and(|(_, _, landed)| landed)
@@ -4616,6 +4628,12 @@ impl Game {
         if me.cannot_attack_with(slot, 5) {
             return false;
         }
+        // v1.13 Track 5: a mod can refuse the attack before anything changes.
+        let by = me.id;
+        if self.mods_refuse_attack(by, &target, slot) {
+            return true;
+        }
+        let Some(me) = self.player_mut(attacker) else { return false };
         let strength = me.attack_strength(slot, 0.5);
         me.reset_attack_strength();
         let strong = strength > 0.9;

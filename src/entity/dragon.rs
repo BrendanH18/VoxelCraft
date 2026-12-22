@@ -230,6 +230,8 @@ pub struct Dragon {
     /// v1.4: the last player to hurt it and its tick then (`lastHurtByPlayer`),
     /// for the kill; taken once it is dying.
     credit: Option<(PlayerId, u32)>,
+    /// v1.13 Track 5: the way to the mods, while one listens.
+    pub(super) gate: Option<Box<super::mod_events::MobGate>>,
 }
 
 /// v1.0 second gap round R12: one tick of `EnderDragon.aiStep`'s
@@ -1488,6 +1490,7 @@ impl super::Entities {
                 let mut bite = |m: &mut super::Mob, damage: f32| {
                     m.hit_cause = Some(crate::simulation::damage::Cause::ENDER_DRAGON);
                     let push = crate::knockback::Push::hurt(strike.pos, m.pos);
+                    m.expect_hit("mob_attack", Some(DRAGON_OWNER));
                     // R12b: a hit `hurtServer` takes sets `lastHurtByMob`
                     // (the dragon) and its timestamp.
                     let landed = !m.refuses_hit(damage);
@@ -1694,11 +1697,18 @@ pub struct Blow {
     pub blame: Option<super::MobKind>,
     /// v1.4: the player behind it, who is credited with the kill.
     pub by: Option<PlayerId>,
+    /// v1.13 Track 5: Java's id of the damage type, which mods hear.
+    pub cause: &'static str,
 }
 
 impl Blow {
-    const fn new(damage: f32, player: bool) -> Self {
-        Self { damage, player, explosion: false, perch_proof: false, fire: false, blame: None, by: None }
+    const fn new(damage: f32, player: bool, cause: &'static str) -> Self {
+        Self { damage, player, explosion: false, perch_proof: false, fire: false, blame: None, by: None, cause }
+    }
+
+    /// The same blow with damage type `cause`.
+    pub const fn of(self, cause: &'static str) -> Self {
+        Self { cause, ..self }
     }
 
     /// The same blow from mob `kind`, if any.
@@ -1708,53 +1718,53 @@ impl Blow {
 
     /// A player's melee hit.
     pub const fn melee(damage: f32) -> Self {
-        Self::new(damage, true)
+        Self::new(damage, true, "player_attack")
     }
 
     /// v1.0 gap Track 2d: a mob's hit (a spear stab): it lands, but only a
     /// player's or an explosion takes health.
     pub const fn mob(damage: f32) -> Self {
-        Self::new(damage, false)
+        Self::new(damage, false, "mob_attack")
     }
 
     /// An arrow's or a trident's hit; `player` when a player shot it.
     pub const fn arrow(damage: f32, player: bool) -> Self {
-        Self { perch_proof: true, ..Self::new(damage, player) }
+        Self { perch_proof: true, ..Self::new(damage, player, "arrow") }
     }
 
     /// A snowball's, egg's or ender pearl's hit (`DamageSources.thrown`, no
     /// damage).
     pub const fn thrown(player: bool) -> Self {
-        Self { perch_proof: true, ..Self::new(0.0, player) }
+        Self { perch_proof: true, ..Self::new(0.0, player, "thrown") }
     }
 
     /// v1.9: an ice ball's hit (`IceBall.onHitEntity`: `thrown` damage of
     /// `IceBall.getDamage`, from its speed), which a perched dragon shrugs
     /// off as it does a snowball's.
     pub const fn ice_ball(damage: f32, player: bool) -> Self {
-        Self { perch_proof: true, ..Self::new(damage, player) }
+        Self { perch_proof: true, ..Self::new(damage, player, "thrown") }
     }
 
     /// Any other projectile's hit (`mobProjectile`, `spit`, `witherSkull`).
     pub const fn projectile(damage: f32, player: bool) -> Self {
-        Self::new(damage, player)
+        Self::new(damage, player, "mob_projectile")
     }
 
     /// A wind charge's hit (`AbstractWindCharge.onHitEntity`, 1 damage of
     /// `wind_charge`, which a perched dragon shrugs off whoever threw it in
     /// 26.4). `player`: a player threw it.
     pub const fn wind_charge(player: bool) -> Self {
-        Self { perch_proof: true, ..Self::new(super::wind::HIT_DAMAGE, player) }
+        Self { perch_proof: true, ..Self::new(super::wind::HIT_DAMAGE, player, "wind_charge") }
     }
 
     /// An explosion or a firework's blast.
     pub const fn explosion(damage: f32) -> Self {
-        Self { explosion: true, ..Self::new(damage, false) }
+        Self { explosion: true, ..Self::new(damage, false, "explosion") }
     }
 
     /// A fireball's direct hit (`DamageTypes.FIREBALL`).
     pub const fn fire(damage: f32, player: bool) -> Self {
-        Self { fire: true, ..Self::new(damage, player) }
+        Self { fire: true, ..Self::new(damage, player, "fireball") }
     }
 }
 
@@ -1907,6 +1917,7 @@ impl Dragon {
             ambient: 0,
             cry: None,
             credit: None,
+            gate: None,
         };
         d.place_parts();
         d
@@ -2033,7 +2044,15 @@ impl Dragon {
             return false;
         }
         if blow.player || blow.explosion {
-            self.hurt_by(part, damage, true);
+            // v1.13 Track 5: a mod is asked about what would take health.
+            let waits = self.immune.0 > 0 && part_damage(part, damage) <= self.immune.1;
+            if !waits && self.mods_refuse_blow(blow) {
+                return false;
+            }
+            let before = self.health;
+            if self.hurt_by(part, damage, true) {
+                self.tell_blow(blow, before - self.health);
+            }
             if self.phase == Phase::Dying {
                 let credit = self.credit.filter(|&(_, at)| self.ticks.wrapping_sub(at) <= 100);
                 self.slain = Some((blow.by, blow.by.or(credit.map(|(player, _)| player))));
@@ -2047,6 +2066,9 @@ impl Dragon {
         if self.health > 0.0 {
             self.set_phase(Phase::Dying);
             self.health = 0.0;
+            // v1.13 Track 5: its death is told; nobody is credited.
+            self.slain = Some((None, None));
+            self.note_kill();
         }
     }
 
@@ -3169,6 +3191,7 @@ impl super::Entities {
                 }
                 let damage = if m.kind == super::MobKind::Witch { c.damage * 0.15 } else { c.damage };
                 m.hit_cause = Some(crate::simulation::damage::Cause::DRAGON_BREATH.by(Some(DRAGON_OWNER)));
+                m.expect_hit("indirect_magic", Some(DRAGON_OWNER));
                 let landed = !m.refuses_hit(damage);
                 let push = crate::knockback::Push::hurt(c.pos, m.pos);
                 let killed = m.damage_pushed(damage, &[push], rng);

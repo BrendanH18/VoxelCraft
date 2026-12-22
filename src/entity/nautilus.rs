@@ -584,6 +584,7 @@ impl Entities {
         }
         let effect_refresh = n.ticks.is_multiple_of(EFFECT_REFRESH_RATE);
         if dry {
+            m.expect_hit("dry_out", None);
             m.damage(DRY_OUT_DAMAGE, None, &mut self.rng);
         }
         // `applyEffects`: Breath of the Nautilus for a player first passenger.
@@ -720,6 +721,8 @@ impl Entities {
             ChargeTarget::Mob(uid) => {
                 if let Some(j) = self.mobs.iter().position(|o| o.uid == uid) {
                     let mut rng = Rng::new(u64::from(uid) ^ 0x6e61_7574);
+                    let by = super::trident::Owner::Mob(self.mobs[i].uid);
+                    self.mobs[j].expect_hit("mob_attack", Some(by));
                     self.mobs[j].damage(damage, Some(push), &mut rng);
                 }
             }

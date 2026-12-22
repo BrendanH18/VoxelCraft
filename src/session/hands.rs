@@ -72,7 +72,7 @@ pub struct ShieldHit {
 }
 
 /// Items whose right-click starts a held use, which the off-hand never overrides.
-fn claims_use(item: Item, can_eat: bool) -> bool {
+pub(super) fn claims_use(item: Item, can_eat: bool) -> bool {
     item == Item::SHIELD
         || item.is_drink()
         || (item.food().is_some() && can_eat)
@@ -106,6 +106,12 @@ impl PlayerSession {
             return false;
         }
         let Some(hand) = self.shield_hand(slot) else { return false };
+        let off = hand == Hand::Off;
+        let shield = if off { self.inventory.offhand } else { self.inventory.get(slot) };
+        if self.refuses_item(shield, off, None) {
+            return false;
+        }
+        self.tell_item_used(shield, off, None, true);
         self.hands.raised = Some(hand);
         self.hands.ticks = 0;
         true
@@ -155,6 +161,12 @@ impl PlayerSession {
         } else {
             return false;
         };
+        let off = hand == Hand::Off;
+        let glass = if off { self.inventory.offhand } else { self.inventory.get(slot) };
+        if self.refuses_item(glass, off, None) {
+            return false;
+        }
+        self.tell_item_used(glass, off, None, true);
         self.hands.scoping = Some((hand, 0));
         self.record(super::events::PlayerEvent::Used(Item::SPYGLASS));
         true
@@ -257,7 +269,8 @@ impl PlayerSession {
     /// Attacks from behind (more than 90 degrees off the view) and ones
     /// without a source are not blocked. Wear and breakage are handled here.
     pub fn shield_intercept(&mut self, slot: usize, amount: f32, toward: DVec3) -> ShieldHit {
-        if amount <= 0.0 || !self.shield_faces(toward) {
+        // v1.13 Track 5: a hit a mod refuses never reaches the shield.
+        if amount <= 0.0 || !self.shield_faces(toward) || self.vitals.mods_refuse_expected(amount) {
             return ShieldHit::default();
         }
         let mut hit = ShieldHit { blocked: true, broke: false, disabled: false };
@@ -451,7 +464,9 @@ impl PlayerSession {
             return self.tick_consumption(slot, active, entities);
         }
         self.inventory.swap_offhand(slot);
+        self.clicks.off = true;
         let result = self.tick_consumption(slot, active, entities);
+        self.clicks.off = false;
         self.inventory.swap_offhand(slot);
         self.hands.eating_off = result.is_ok() && self.consuming();
         result

@@ -34,7 +34,7 @@ pub struct Fireball {
     dir: DVec3,
     age: f32,
     /// Ghast fireball: explodes and can be deflected.
-    large: bool,
+    pub(super) large: bool,
     /// A player punched this fireball, so the blast counts as their kill.
     deflected: bool,
     /// v1.0 gap Track 8e: its owner (`Projectile.owner`): the blaze or ghast
@@ -183,7 +183,7 @@ impl Fireball {
             };
             self.pos = next;
             if let Some(hit) = ctx.players.iter().find(|t| t.targetable && t.contains(next)) {
-                events.push(at(hit.aabb()));
+                events.push(at(hit.aabb()).on_player(hit.id));
                 self.impact(Some(hit), events);
                 return false;
             }
@@ -192,7 +192,7 @@ impl Fireball {
             // fireball is spent all the same, and a ghast's bursts there.
             if let Some(t) = ctx.players.iter().find(|t| t.invulnerable && t.alive && !t.spectator && t.contains(next))
             {
-                events.push(at(t.aabb()));
+                events.push(at(t.aabb()).on_player(t.id));
                 if self.large {
                     self.impact(None, events);
                 }
@@ -228,7 +228,7 @@ impl Fireball {
             // blaze's is simply gone (`SmallFireball` sets no block alight
             // when it hits an entity).
             if let Some(struck) = boss.hit_at(next, true) {
-                events.push(boss.box_of(struck).map_or_else(|| super::projectile::landed(next), at));
+                events.push(boss.box_of(struck).map_or_else(|| super::projectile::landed(next), at).on_boss(struck));
                 if self.large {
                     self.impact(None, events);
                 }
@@ -243,7 +243,7 @@ impl Fireball {
                     next.cmpge(min).all() && next.cmple(max).all()
                 })
             {
-                events.push(at(m.aabb()));
+                events.push(at(m.aabb()).on_mob(m));
                 self.struck = Some(i);
                 self.impact(None, events);
                 return false;
@@ -417,7 +417,7 @@ mod tests {
             assert!(f.pos.x < 21.0, "stopped at the player");
             // v1.1 Track 6 (AUT-01b): the hit lands on the player's box.
             assert!(
-                matches!(events.first(), Some(EntityEvent::ProjectileLanded { pos }) if (pos.x - 20.2).abs() < 1e-6)
+                matches!(events.first(), Some(EntityEvent::ProjectileLanded { pos, .. }) if (pos.x - 20.2).abs() < 1e-6)
             );
             events.remove(0);
             if large {
@@ -439,7 +439,7 @@ mod tests {
             while f.update(0.05, &world, &ctx(vec![]), &[], &[cart], &Default::default(), &mut events) {}
             assert!(f.pos.x < 10.6, "stopped at the cart");
             // v1.1 Track 6 (AUT-01b): the hit lands on the cart's near face.
-            assert_eq!(events.remove(0), EntityEvent::ProjectileLanded { pos: DVec3::new(9.5, 11.0, 0.5) });
+            assert_eq!(events.remove(0), EntityEvent::ProjectileLanded { pos: DVec3::new(9.5, 11.0, 0.5), on: None });
             if large {
                 assert!(matches!(events.as_slice(), [EntityEvent::Explosion { .. }]), "{events:?}");
             } else {

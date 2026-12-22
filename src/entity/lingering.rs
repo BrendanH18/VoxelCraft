@@ -237,6 +237,7 @@ impl Cloud {
                 if let Some(owner) = self.owner {
                     m.player_hit_by(owner);
                 }
+                m.expect_hit("indirect_magic", self.owner.map(super::trident::Owner::Player));
                 // Magic bypasses wolf armor (`BYPASSES_WOLF_ARMOR`).
                 let killed = m.damage_bypassing_wolf_armor(
                     if m.kind == MobKind::Witch { amount * 0.15 } else { amount },
@@ -272,7 +273,7 @@ impl Cloud {
             let amount = (1u32 << amp.min(20)) as f32;
             match effect {
                 Effect::InstantDamage => {
-                    let blow = super::dragon::Blow::projectile(3. * amount, self.owner.is_some());
+                    let blow = super::dragon::Blow::projectile(3. * amount, self.owner.is_some()).of("indirect_magic");
                     events.push(EntityEvent::DragonStruck { hit, blow, by: self.owner });
                 }
                 Effect::InstantHealth => events.push(EntityEvent::DragonHealed { hit, amount: 2. * amount }),

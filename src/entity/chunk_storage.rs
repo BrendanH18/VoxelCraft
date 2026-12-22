@@ -407,6 +407,7 @@ impl Entities {
     /// chunk isn't loaded move into storage. Bounded by the live entities and
     /// the chunks that just loaded; stored entities are never visited.
     pub fn sync_chunk_entities(&mut self, world: &mut World) {
+        self.tell_mods(false);
         // Normally done before the level file loaded (`recover_ids`).
         self.recover_ids(world);
         self.drop_superseded();
@@ -425,6 +426,7 @@ impl Entities {
             let batches = self.serialize_stored(chunks);
             world.store_entities(batches);
         }
+        self.tell_mods(true);
     }
 
     /// Reads the mob uids and cart ids saved in the region records written

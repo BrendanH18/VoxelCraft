@@ -978,6 +978,7 @@ impl Entities {
                 }
             }
             for _ in 0..starve {
+                m.expect_hit("starve", None);
                 if m.damage_bypassing_wolf_armor(VEX_STARVE_DAMAGE, None, &mut self.rng) {
                     events.push(EntityEvent::MobKilled {
                         kind: m.kind,
@@ -1223,6 +1224,7 @@ impl Entities {
             }
             if !is_illager(m.kind) {
                 let (kind, pos, burning) = (m.kind, m.pos, m.burning);
+                m.expect_hit("mob_attack", Some(super::trident::Owner::Mob(uid)));
                 if m.damage(RAVAGER_ROAR_DAMAGE, None, &mut self.rng) {
                     let player_kill = m.player_hit_left > 0.0;
                     events.push(EntityEvent::MobKilled { kind, pos, burning, player_kill, looting: 0 });
@@ -1333,6 +1335,10 @@ impl Entities {
             // v1.0 second gap round R12: `indirectMagic(fangs, evoker)`
             // takes `hurtServer`'s default push away from the fangs (an
             // ownerless `magic` bite is `#no_knockback`).
+            match owner {
+                Some((uid, _)) => m.expect_hit("indirect_magic", Some(super::trident::Owner::Mob(uid))),
+                None => m.expect_hit("magic", None),
+            }
             if owner.is_some() && !m.refuses_hit(FANG_DAMAGE) && m.full_hit() {
                 m.knock_back(crate::knockback::Push::hurt(fang.pos, pos), &mut self.rng);
             }

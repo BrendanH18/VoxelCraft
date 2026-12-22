@@ -11,13 +11,14 @@ use std::sync::OnceLock;
 use voxelcraft::commands::modded;
 use voxelcraft::entity::PlayerId;
 use voxelcraft::lan::mods::ModList;
-use voxelcraft::mods::events::{level_name, place_json, player_uuid};
+use voxelcraft::mods::events::{level_name, place_json, player_uuid, pos_json};
 use voxelcraft::mods::manifest::{WORLD_KEY, WorldMod, read_world_record};
 use voxelcraft::mods::ops::net;
 use voxelcraft::mods::ops::people::{Kind, Person};
 use voxelcraft::mods::world::{Why, absent, record};
 use voxelcraft::mods::{Access, Change, Event, Installed, Mods, Save, Side, Stopped, View, WorldInfo, limits, listing};
 use voxelcraft::session::menus::What;
+use voxelcraft::simulation::damage::Cause;
 use voxelcraft::text::{RED, Style, Text};
 
 mod hud;
@@ -25,6 +26,9 @@ pub(super) mod keys;
 pub(super) mod missing;
 mod scene;
 pub(super) mod screen;
+
+/// The most blocks an `explosion` event names. TNT breaks about 150.
+const BLAST_BLOCKS: usize = 4096;
 
 /// The mods of this launch. Unset in tests, which read a folder each time.
 static LAUNCHED: OnceLock<Arc<Installed>> = OnceLock::new();
@@ -145,6 +149,11 @@ struct Seen {
     name: String,
     level: Dimension,
     pos: DVec3,
+    /// How often they have respawned.
+    respawns: u32,
+    /// On the way to another place: their level and respawn are told of
+    /// once they are there.
+    travelling: bool,
 }
 
 impl Seen {
@@ -288,6 +297,83 @@ impl Game {
         }
         self.world.mods = mods.clone();
         self.mobs.entities.mods = mods.clone();
+        self.name_players();
+    }
+
+    /// Tells the mods' code who is who, for events about a player from
+    /// where only their number is known.
+    fn name_players(&self) {
+        let host = self.has_host().then(|| (self.session.id, self.lan.profile.as_str(), self.host_dimension_now()));
+        let here = self.agents.players.iter().map(|(n, b)| (b.id, n.as_str(), self.dimension));
+        let away = self.levels.iter().flat_map(|l| l.players.iter().map(|(n, b)| (b.id, n.as_str(), l.dimension)));
+        let between = self.player_trips.iter().map(|t| (t.bot.id, t.name.as_str(), t.to));
+        self.mods.server.set_players(host.into_iter().chain(here).chain(away).chain(between));
+    }
+
+    /// Tells the mods of an attack by `attacker` on another player, unless
+    /// one of them refuses it.
+    pub(super) fn mods_refuse_attack(
+        &self,
+        attacker: voxelcraft::entity::PlayerId,
+        target: &lan::PlayerRef,
+        slot: usize,
+    ) -> bool {
+        if !self.mods.server.is_on() {
+            return false;
+        }
+        let bots = self.agents.players.values().map(|b| &b.agent.session);
+        let by = std::iter::once(&self.session).chain(bots).find(|s| s.id == attacker);
+        let Some((by, target)) = by.zip(self.player(target)) else { return false };
+        by.attack_on_player_refused(target.id, target.player.pos, slot)
+    }
+
+    /// A blast about to go off: tells the mods, unless one of them refuses
+    /// it. `find` finds the blocks it breaks.
+    pub(super) fn mods_refuse_blast(
+        &mut self,
+        center: DVec3,
+        power: f32,
+        source: voxelcraft::rules::ExplosionSource,
+        cause: Cause,
+        find: impl FnOnce(&mut World) -> Vec<IVec3>,
+    ) -> bool {
+        let mods = &self.mods.server;
+        if !mods.wants(Event::Explosion) && !mods.wants_before(Event::Explosion) {
+            return false;
+        }
+        let mut cells = self.world.foresee(find);
+        cells.retain(|&c| self.world.get_block(c).is_some_and(|b| b != Block::AIR));
+        cells.sort_by(|a, b| {
+            let away = |c: &IVec3| (c.as_dvec3() + DVec3::splat(0.5)).distance_squared(center);
+            away(a).total_cmp(&away(b)).then_with(|| a.to_array().cmp(&b.to_array()))
+        });
+        let fields = json!({
+            "level": level_name(self.dimension),
+            "pos": place_json(center),
+            "power": power,
+            "kind": match source {
+                voxelcraft::rules::ExplosionSource::Mob => "mob",
+                voxelcraft::rules::ExplosionSource::Tnt => "tnt",
+                voxelcraft::rules::ExplosionSource::Block => "block",
+            },
+            "cause": format!("minecraft:{}", cause.kind.id()),
+            "source": mods.owner_json(self.dimension, voxelcraft::simulation::death_message::attacker(cause)),
+            "blocks": cells.iter().take(BLAST_BLOCKS).map(|&c| pos_json(c)).collect::<Vec<_>>(),
+            "block_count": cells.len(),
+        });
+        if mods.ask(Event::Explosion, || fields.clone()) {
+            return true;
+        }
+        mods.post(Event::Explosion, || fields);
+        false
+    }
+
+    /// The entities that came and went in every level.
+    fn tell_entities(&mut self) {
+        self.mobs.entities.tell_mods(false);
+        for level in &mut self.levels {
+            level.entities.tell_mods(false);
+        }
     }
 
     /// The start of a server tick.
@@ -317,6 +403,8 @@ impl Game {
             return;
         }
         self.mods.busy = false;
+        self.share_mods();
+        self.tell_entities();
         self.see_players();
         self.mods.server.post(Event::Tick, || json!({}));
         self.deliver_mod_events();
@@ -328,6 +416,7 @@ impl Game {
     /// After the network's messages were read. A dialog can pause the game,
     /// so what is answered in it, and what comes of that, is all here.
     pub(super) fn poll_mods(&mut self) {
+        self.share_mods();
         self.note_screen_events();
         if self.mods.server.pending() {
             self.deliver_mod_events();
@@ -438,20 +527,70 @@ impl Game {
         true
     }
 
-    /// Who joined and left since the last tick.
-    fn see_players(&mut self) {
+    /// Everyone in the game, wherever they are.
+    fn players_now(&self) -> Vec<Seen> {
         let mut now = Vec::new();
         if self.has_host() {
-            let (level, pos) = (self.host_dimension_now(), self.session.player.pos);
-            now.push(Seen { name: self.lan.profile.clone(), level, pos });
+            now.push(Seen {
+                name: self.lan.profile.clone(),
+                level: self.host_dimension_now(),
+                pos: self.session.player.pos,
+                respawns: self.session.respawns,
+                travelling: self.arrival.is_some(),
+            });
         }
         let here = self.agents.players.iter().map(|(n, b)| (self.dimension, n, b));
         let away = self.levels.iter().flat_map(|l| l.players.iter().map(|(n, b)| (l.dimension, n, b)));
-        let between = self.player_trips.iter().map(|t| (t.to, &t.name, &t.bot));
-        for (level, name, bot) in here.chain(away).chain(between).filter(|(.., b)| b.active) {
-            now.push(Seen { name: name.clone(), level, pos: bot.agent.session.player.pos });
+        let there = here.chain(away).map(|(level, name, bot)| (level, name, bot, false));
+        let between = self.player_trips.iter().map(|t| (t.to, &t.name, &t.bot, true));
+        for (level, name, bot, travelling) in there.chain(between).filter(|(_, _, b, _)| b.active) {
+            let s = &bot.agent.session;
+            now.push(Seen { name: name.clone(), level, pos: s.player.pos, respawns: s.respawns, travelling });
         }
-        let before = std::mem::replace(&mut self.mods.seen, now);
+        now
+    }
+
+    /// A line a player says to the others: tells the mods, unless one of
+    /// them refuses it.
+    pub(super) fn mods_refuse_chat(&self, name: &str, text: &str) -> bool {
+        let mods = &self.mods.server;
+        if !mods.wants(Event::Chat) && !mods.wants_before(Event::Chat) {
+            return false;
+        }
+        let Some(who) = self.players_now().into_iter().find(|s| s.name == name) else { return false };
+        let mut fields = who.fields();
+        fields["text"] = text.into();
+        if mods.ask(Event::Chat, || fields.clone()) {
+            return true;
+        }
+        mods.post(Event::Chat, || fields);
+        false
+    }
+
+    /// Who joined, left, respawned and changed level since the last tick.
+    fn see_players(&mut self) {
+        let mut now = self.players_now();
+        let before = std::mem::take(&mut self.mods.seen);
+        let mods = &self.mods.server;
+        for s in &mut now {
+            let Some(was) = before.iter().find(|o| o.name == s.name) else { continue };
+            if s.travelling {
+                (s.level, s.respawns) = (was.level, was.respawns);
+                continue;
+            }
+            if s.respawns != was.respawns {
+                mods.post(Event::PlayerRespawn, || s.fields());
+            }
+            if s.level != was.level {
+                mods.post(Event::PlayerChangedLevel, || {
+                    let mut fields = s.fields();
+                    fields["from"] = level_name(was.level).into();
+                    fields["to"] = level_name(s.level).into();
+                    fields
+                });
+            }
+        }
+        self.mods.seen = now;
         let missing = |from: &'_ [Seen], s: &Seen| !from.iter().any(|o| o.name == s.name);
         for left in before.iter().filter(|s| missing(&self.mods.seen, s)) {
             self.mods.server.post(Event::PlayerLeave, || left.fields());
@@ -481,7 +620,10 @@ impl Game {
         let mods = self.mods.server.clone();
         let mut view = self.mod_view();
         self.with_command_server(None, |server, _| mods.deliver(Some(Access { server, view: &mut view })));
+        // The mods aren't running any more, but this is still their doing.
+        mods.set_applying(true);
         self.apply_mod_changes(view);
+        mods.set_applying(false);
         self.mods.busy = false;
     }
 
@@ -580,14 +722,18 @@ impl Game {
     /// goes off. Nothing where the level has gone since.
     pub(super) fn mod_blast(&mut self, blast: &voxelcraft::commands::Blast) {
         use voxelcraft::entity::trident::Owner;
-        use voxelcraft::simulation::damage::Cause;
         let by_player = matches!(blast.by, Some(Owner::Player(_)));
         let cause = if by_player { Cause::PLAYER_EXPLOSION } else { Cause::EXPLOSION }.by(blast.by);
+        // Also when the mod's command set it off, whose outputs are applied
+        // by whoever ran it.
+        let mods = self.mods.server.clone();
+        let applying = mods.set_applying(true);
         if blast.level == self.dimension {
             self.explode_for_mod(blast, cause, by_player);
         } else if let Some(i) = self.level_index(blast.level) {
             self.with_level(i, |g| g.explode_for_mod(blast, cause, by_player));
         }
+        mods.set_applying(applying);
     }
 
     /// Tells the player about mods that were stopped, once each: a notice
@@ -711,4 +857,4 @@ fn red(line: &str) -> Text {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

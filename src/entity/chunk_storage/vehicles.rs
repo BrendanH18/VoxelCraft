@@ -80,6 +80,7 @@ impl Entities {
             self.leave_vehicle(player, vehicle);
             return;
         }
+        self.tell_mods(false);
         let mut parked = ChunkEntities {
             mobs: self.mobs.extract_if(.., |m| tree.contains(&(MOB_VEHICLE | m.uid))).collect(),
             minecarts: self.minecarts.extract_if(.., |c| tree.contains(&c.id)).collect(),
@@ -89,16 +90,19 @@ impl Entities {
             self.storage.suspend_mob(m);
         }
         self.storage.parked.insert(player, parked);
+        self.tell_mods(true);
     }
 
     /// Reattach the original objects and IDs only in their own level.
     pub fn resume_vehicle(&mut self, player: PlayerId) -> Option<u32> {
         if let Some(parked) = self.storage.parked.remove(&player) {
+            self.tell_mods(false);
             for m in &parked.mobs {
                 self.storage.release_claims(m);
             }
             self.mobs.extend(parked.mobs);
             self.minecarts.extend(parked.minecarts);
+            self.tell_mods(true);
         }
         self.mount_for_player(player).or_else(|| self.claim_rider(player))
     }

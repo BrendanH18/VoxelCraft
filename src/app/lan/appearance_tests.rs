@@ -11,7 +11,7 @@ use std::net::Ipv4Addr;
 
 mod custom_mobs;
 
-fn join(dir: &Path, host: &mut Game, name: &str) -> Game {
+pub(super) fn join(dir: &Path, host: &mut Game, name: &str) -> Game {
     let address = host.lan.host.as_ref().unwrap().address;
     let args = crate::parse_args_from([
         "--join".into(),
@@ -71,7 +71,7 @@ fn mesh(game: &mut Game, eye: DVec3) -> &model::EntityMesh {
     game.mobs.entities.mesh(&game.world.maps, eye, Vec3::X, 100.0, 0.0, 0.5)
 }
 
-fn open(dir: &Path) -> Game {
+pub(super) fn open(dir: &Path) -> Game {
     let args = crate::parse_args_from(["--server".into(), dir.display().to_string()]).unwrap();
     let mut config = server::Config::new(dir.to_owned());
     config.address = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));

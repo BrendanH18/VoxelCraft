@@ -255,6 +255,9 @@ impl World {
     fn run_neighbor_changed(&mut self, p: IVec3) {
         let Some(b) = self.get_block(p) else { return };
         self.record(|_| Traced::Neighbor(p, b));
+        if crate::mods::content::owns_state(b.0) {
+            self.mods.post_own(crate::mods::Event::BlockNeighbour, self.generator.dimension, p, b);
+        }
         if !super::redstone::participates(b) {
             return;
         }

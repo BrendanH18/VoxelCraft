@@ -1805,6 +1805,7 @@ impl Game {
         if self.gamerules.damage_immunity().blocks(cause) {
             return (0.0, 0.0);
         }
+        self.session.expect_hit(cause);
         let invulnerable = self.session.mode.invulnerable();
         let (points, toughness) = self.session.armor();
         let inv = &self.session.inventory;
@@ -1888,11 +1889,13 @@ impl Game {
         toward: Option<glam::DVec3>,
         disables: bool,
     ) -> (f32, bool) {
+        let cause = cause.into();
         if let Some(toward) = toward {
             let slot = self.body.actions.selected;
+            self.session.expect_hit(cause);
             let hit = self.session.shield_intercept_by(slot, amount, toward, disables);
             if hit.blocked {
-                self.session.report_blocked(cause.into());
+                self.session.report_blocked(cause);
                 self.session.shield_sounds(hit, &mut self.mobs.entities);
                 if hit.broke {
                     self.show_popup("Shield broke");

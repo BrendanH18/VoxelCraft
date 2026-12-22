@@ -734,6 +734,15 @@ fn resistance_against(b: Block) -> Option<f32> {
 }
 
 impl World {
+    /// v1.13 Track 5: what `find` finds with the world's random numbers,
+    /// which are left as they were: a look at a blast before it goes off.
+    pub fn foresee<R>(&mut self, find: impl FnOnce(&mut World) -> R) -> R {
+        let rng = self.rng;
+        let found = find(self);
+        self.rng = rng;
+        found
+    }
+
     /// `ServerExplosion.calculateExplodedPositions`, shuffled as
     /// `interactWithBlocks` breaks them. Rays stop at the world's top and
     /// bottom and at unloaded chunks. Exploded cells may be air.

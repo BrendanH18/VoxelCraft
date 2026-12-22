@@ -177,8 +177,10 @@ fn towards(look: glam::Vec3) -> glam::IVec3 {
 }
 
 /// A random tick reached a mod's block that asked for them. The block does
-/// nothing by itself; the event track tells the mod from here.
-pub(crate) fn random_tick(_world: &mut World, _p: glam::IVec3, _b: Block) {}
+/// nothing by itself; its mod is told.
+pub(crate) fn random_tick(world: &mut World, p: glam::IVec3, b: Block) {
+    world.mods.post_own(super::Event::BlockRandomTick, world.generator.dimension, p, b);
+}
 
 /// The Java `SoundType` of a block of the mods' range.
 pub fn sound(b: Block) -> &'static str {

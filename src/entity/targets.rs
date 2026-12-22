@@ -371,6 +371,7 @@ impl Entities {
                 let Some(m) = self.mobs.get_mut(i) else { return true };
                 // `generic_kill` is `#bypasses_invulnerability`.
                 m.undead_mount.protection = 0.0;
+                m.note_kill(&self.mods, self.dimension);
                 m.hit_cause = Some(Cause::GENERIC_KILL);
                 let mut killed = m.damage_bypassing_wolf_armor(f32::MAX, None, &mut self.rng);
                 m.hit_cause = None;
@@ -400,7 +401,9 @@ impl Entities {
         let Some(m) = self.mobs.get_mut(i) else { return false };
         m.hit_cause = Some(cause);
         m.hurt_server_entry();
-        if m.refuses_hit(amount) {
+        m.meet_mods(&self.mods, self.dimension);
+        m.end_hit();
+        if m.turns_hit_away(amount, false) {
             m.hit_cause = None;
             return false;
         }
