@@ -65,8 +65,16 @@ The contraption test checks four clocks and a sugar cane farm across longer
 save and unload cycles. To reproduce both checks on Boat, run
 `scripts/boat-check.sh -- 'bash scripts/ci-persistence.sh'`.
 
-Each platform's test jobs share a dependency cache written by integration.
-Standalone Clippy jobs have separate cache keys. After restoring dependencies,
+Each platform's test jobs share a dependency cache. The integration job
+writes it, except on macOS, where the binary job does because it also builds
+Clippy's metadata. Standalone Clippy jobs have separate cache keys. Before
+saving, `Swatinem/rust-cache` runs `cargo metadata` to list the dependencies
+to keep. By then Cargo is offline, so every job fetches the crates of all
+platforms, not only its own. With any missing, the command fails and the
+action saves an empty cache under a key that is never written again, as the
+first Clippy caches were. A step in each job checks that the command works.
+
+After restoring dependencies,
 the test jobs enable incremental compilation. A second cache holds only
 `target/ci/incremental/voxelcraft-*`. The two library test jobs share
 one cache, written by the non-terrain job. Binary and integration jobs
@@ -86,6 +94,16 @@ several minutes recompiling the same edits on every push. Pushes to
 `main` refresh one platform per commit in rotation. Exact hits skip the
 save step. Limiting writes leaves room for the dependency caches.
 
+GitHub keeps 10 GB of caches per repository and evicts the least recently
+used. Only a pull request's own runs can read what it saved, so the **Cache
+cleanup** workflow deletes those caches when it closes. Release builds don't
+save caches for tags, which no other tag can read.
+
+Integration tests that tick mobs in a synthetic world call
+`Entities::update`, which takes any `MobWorld` as `dyn` and is compiled once
+in the library. `Entities::update_difficulty` is generic, so each new world
+type that calls it compiles the whole mob simulation again.
+
 Each test job uploads `cargo-test-timings-<platform>-<suite>`. Measure
 wall time from the start of path detection to the last required check,
 including setup and cache transfers. The two successful PRs since the
@@ -103,7 +121,7 @@ GitHub's heading-anchor rules. It prints each broken link as
 changed file feeds the build or tests, such as `docs/game-rules.md`.
 CI fetches locked crates through Socket Firewall and runs the checks
 offline with `--locked`. Windows can't check certificate revocation for
-the firewall's local proxy, so one Linux job fetches the Windows target
+the firewall's local proxy, so one Linux job fetches the crates
 and shares only the registry index and crate archives with the five
 Windows jobs. Commit `Cargo.lock` changes with the code that needs them.
 The **Security** workflow

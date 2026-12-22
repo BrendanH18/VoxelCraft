@@ -60,6 +60,8 @@ jobs:
         with:
           key: release-${{ matrix.platform }}
           cache-on-failure: true
+          # No other tag or branch can read a cache saved for a tag.
+          save-if: ${{ !startsWith(github.ref, 'refs/tags/') }}
       - name: Check version tag
         shell: bash
         run: python3 packaging/check-version.py
