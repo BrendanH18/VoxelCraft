@@ -3,6 +3,31 @@
 //! A handler's parameter says which event it is for
 //! ([`Handlers::event`](crate::Handlers::event)). An event without a type
 //! here is heard by its name ([`Handlers::named`](crate::Handlers::named)).
+//! Those that can be refused have their type for both: before they happen
+//! ([`Handlers::before`](crate::Handlers::before)) and after. A command of the
+//! mod's own is no event here but a function
+//! ([`Handlers::command`](crate::Handlers::command)).
+//!
+//! ```
+//! use voxelcraft_mod::event::{BlockUsed, EntityHurt};
+//! use voxelcraft_mod::{Answer, Handlers, Result, effect, world};
+//!
+//! fn start(on: &mut Handlers) -> Result {
+//!     // Nobody gets hurt by falling.
+//!     on.before(|_, e: &EntityHurt| {
+//!         if e.cause == "minecraft:fall" && e.is_player() { Answer::Cancel } else { Answer::Allow }
+//!     });
+//!     // A bell rings where someone clicks on gold.
+//!     on.event(|_, e: BlockUsed| -> Result {
+//!         if e.block.id == "minecraft:gold_block" {
+//!             effect::sound("minecraft:block.bell.use").at(e.level, e.pos.center()).run()?;
+//!         }
+//!         Ok(())
+//!     });
+//!     Ok(())
+//! }
+//! # voxelcraft_mod::testing::Game::server(start);
+//! ```
 //!
 //! # Adding an event to this crate
 //!
@@ -16,7 +41,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::timer::TimerId;
-use crate::{Block, BlockPos, Level, Result, Uuid, Vec3, call_as};
+use crate::{Block, BlockPos, Face, Hand, Item, Level, Result, Uuid, Vec3, call_as};
 
 /// A type that is one of the game's events.
 pub trait EventType: DeserializeOwned + 'static {
@@ -150,12 +175,372 @@ events! {
         pos: Vec3,
     }
 
-    /// Something a player says in chat.
+    /// Something a player says in chat, in a world that is open to others.
     cancel "chat" Chat {
         /// Who says it.
         player: Uuid,
+        /// Their name.
+        name: String,
+        /// Where they are.
+        level: Level,
+        /// Where their feet are.
+        pos: Vec3,
         /// What.
         text: String,
+    }
+
+    /// A player is back after dying.
+    after "player.respawn" PlayerRespawn {
+        /// The player.
+        player: Uuid,
+        /// The player's name.
+        name: String,
+        /// The level they are in now.
+        level: Level,
+        /// Where their feet are now.
+        pos: Vec3,
+    }
+
+    /// A player has arrived in another level.
+    after "player.changed_level" PlayerChangedLevel {
+        /// The player.
+        player: Uuid,
+        /// The player's name.
+        name: String,
+        /// The level they are in now, the same as `to`.
+        level: Level,
+        /// Where their feet are now.
+        pos: Vec3,
+        /// The level they were in.
+        from: Level,
+        /// The level they are in now.
+        to: Level,
+    }
+
+    /// A player has died. There is an [`EntityDied`] for it too.
+    after "player.died" PlayerDied {
+        /// The player.
+        player: Uuid,
+        /// The player's name.
+        name: String,
+        /// Where they died.
+        level: Level,
+        /// Where their feet were.
+        pos: Vec3,
+        /// The type of the damage, such as `minecraft:fall`.
+        cause: String,
+        /// The player or mob that gets the credit.
+        killer: Option<Uuid>,
+    }
+
+    /// A player attacks something. Also what has no health, such as a
+    /// minecart. Before and after the attack, not after the hit: that is
+    /// [`EntityHurt`].
+    cancel "player.attack" PlayerAttack {
+        /// Who attacks.
+        player: Uuid,
+        /// The level they are in.
+        level: Level,
+        /// Where the feet of what they attack are.
+        pos: Vec3,
+        /// What they attack. `None` for the few things without a UUID, such
+        /// as a fireball.
+        entity: Option<Uuid>,
+        /// Its type, such as `minecraft:cow`.
+        #[serde(rename = "type")]
+        kind: String,
+        /// What they hold.
+        item: Option<Item>,
+    }
+
+    /// Someone typed a command, one of the game's or of a mod's, whether it
+    /// exists or not. Those of command blocks and functions aren't told of.
+    cancel "command" CommandTyped {
+        /// Who typed it. `None` for a dedicated server's console.
+        player: Option<Uuid>,
+        /// The line without its slash.
+        text: String,
+        /// Where the player is.
+        level: Level,
+        /// Where the player's feet are.
+        pos: Vec3,
+    }
+
+    /// A player breaks a block by hand. For any other way there is
+    /// [`BlockChanged`].
+    cancel "block.broken" BlockBroken {
+        /// Who breaks it.
+        player: Uuid,
+        /// The level it is in.
+        level: Level,
+        /// Its place.
+        pos: BlockPos,
+        /// The block, as it was.
+        block: Block,
+        /// What the player holds.
+        tool: Option<Item>,
+    }
+
+    /// A player places a block by hand.
+    cancel "block.placed" BlockPlaced {
+        /// Who places it.
+        player: Uuid,
+        /// The level it is in.
+        level: Level,
+        /// Its place.
+        pos: BlockPos,
+        /// The block, as it stands then.
+        block: Block,
+        /// The stack it comes from, before one is used up.
+        item: Item,
+    }
+
+    /// A player presses the use button on a block, whether or not that does
+    /// anything. While they hold it, this comes again every 4 ticks.
+    cancel "block.used" BlockUsed {
+        /// Who clicks.
+        player: Uuid,
+        /// The level it is in.
+        level: Level,
+        /// Its place.
+        pos: BlockPos,
+        /// The block.
+        block: Block,
+        /// The side they click on.
+        face: Face,
+        /// What they hold.
+        item: Option<Item>,
+        /// The hand it is in. The off hand only counts when the main one is
+        /// empty.
+        hand: Hand,
+        /// Whether they sneak.
+        sneaking: bool,
+    }
+
+    /// One of the mod's own blocks has a random tick. Needs `"random_ticks":
+    /// true` in the block's file.
+    after "block.random_tick" BlockRandomTick {
+        /// The level it is in.
+        level: Level,
+        /// Its place.
+        pos: BlockPos,
+        /// The block.
+        block: Block,
+    }
+
+    /// Something next to one of the mod's own blocks changed, or sent a
+    /// redstone signal. One change can bring several of these.
+    after "block.neighbour" BlockNeighbour {
+        /// The level it is in.
+        level: Level,
+        /// The place of the mod's block.
+        pos: BlockPos,
+        /// The mod's block.
+        block: Block,
+    }
+
+    /// A player uses what they hold, when neither an entity nor a block took
+    /// the click. It is asked about when it starts, and told of once the food
+    /// is eaten or the arrow is shot.
+    cancel "item.used" ItemUsed {
+        /// Who uses it.
+        player: Uuid,
+        /// The level they are in.
+        level: Level,
+        /// Where their feet are.
+        pos: Vec3,
+        /// The stack, as it was before.
+        item: Item,
+        /// The hand it is in.
+        hand: Hand,
+        /// The block they look at, if one is in reach.
+        on: Option<BlockPos>,
+        /// Whether they sneak.
+        sneaking: bool,
+        /// Whether the game did something with it. Always false before it
+        /// happens.
+        #[serde(default)]
+        acted: bool,
+    }
+
+    /// A player throws an item down.
+    cancel "item.dropped" ItemDropped {
+        /// Who throws it.
+        player: Uuid,
+        /// The level they are in.
+        level: Level,
+        /// Where their feet are.
+        pos: Vec3,
+        /// What they throw.
+        item: Item,
+    }
+
+    /// A player picks an item up. One that is refused stays, and is asked
+    /// about again in each tick they touch it.
+    cancel "item.picked_up" ItemPickedUp {
+        /// Who picks it up.
+        player: Uuid,
+        /// The level it is in.
+        level: Level,
+        /// Where it lies.
+        pos: Vec3,
+        /// What they take, which is less than what lies there when no more
+        /// fits.
+        item: Item,
+        /// The item that lies there, as an entity.
+        entity: Uuid,
+    }
+
+    /// A player took something from a crafting grid.
+    after "item.crafted" ItemCrafted {
+        /// Who made it.
+        player: Uuid,
+        /// The level they are in.
+        level: Level,
+        /// Where their feet are.
+        pos: Vec3,
+        /// What they made and how many, without its components.
+        item: Item,
+    }
+
+    /// A player presses the use button on an entity, whether or not that
+    /// does anything. While they hold it, this comes again every 4 ticks.
+    cancel "entity.used" EntityUsed {
+        /// Who clicks.
+        player: Uuid,
+        /// The level they are in.
+        level: Level,
+        /// Where the entity's feet are.
+        pos: Vec3,
+        /// The entity.
+        entity: Uuid,
+        /// Its type, such as `minecraft:villager`.
+        #[serde(rename = "type")]
+        kind: String,
+        /// What they hold.
+        item: Option<Item>,
+        /// The hand it is in. The off hand only counts when the main one is
+        /// empty.
+        hand: Hand,
+        /// Whether they sneak.
+        sneaking: bool,
+    }
+
+    /// An entity is in the world now. Found at the end of each tick. Players
+    /// join instead.
+    after "entity.spawned" EntitySpawned {
+        /// The entity.
+        entity: Uuid,
+        /// Its type, such as `minecraft:cow`.
+        #[serde(rename = "type")]
+        kind: String,
+        /// The level it is in.
+        level: Level,
+        /// Where its feet are.
+        pos: Vec3,
+        /// It isn't new: it came with its chunk or through a portal, or was
+        /// there when the world opened.
+        loaded: bool,
+    }
+
+    /// An entity isn't in the world any more. Found at the end of each tick.
+    /// Players leave instead.
+    after "entity.removed" EntityRemoved {
+        /// The entity.
+        entity: Uuid,
+        /// Its type, such as `minecraft:cow`.
+        #[serde(rename = "type")]
+        kind: String,
+        /// The level it was in.
+        level: Level,
+        /// Where its feet were.
+        pos: Vec3,
+        /// It isn't gone for good: it left with its chunk or through a
+        /// portal.
+        loaded: bool,
+    }
+
+    /// A player or a mob is hurt. Not by `/kill`, nor when a shield stops the
+    /// hit.
+    cancel "entity.hurt" EntityHurt {
+        /// Who is hurt.
+        entity: Uuid,
+        /// Their type, such as `minecraft:cow` or `minecraft:player`.
+        #[serde(rename = "type")]
+        kind: String,
+        /// The level they are in.
+        level: Level,
+        /// Where their feet are.
+        pos: Vec3,
+        /// How strong the hit is, two a heart, before armour and effects.
+        amount: f64,
+        /// The type of the damage, such as `minecraft:player_attack`.
+        cause: String,
+        /// The player or mob behind it.
+        attacker: Option<Uuid>,
+        /// What it took from their health. 0 before it happens.
+        #[serde(default)]
+        dealt: f64,
+    }
+
+    /// A player or a mob has died.
+    after "entity.died" EntityDied {
+        /// Who.
+        entity: Uuid,
+        /// Their type, such as `minecraft:cow` or `minecraft:player`.
+        #[serde(rename = "type")]
+        kind: String,
+        /// The level they were in.
+        level: Level,
+        /// Where their feet were.
+        pos: Vec3,
+        /// The type of the damage, such as `minecraft:lava`.
+        cause: String,
+        /// The player or mob that gets the credit.
+        killer: Option<Uuid>,
+    }
+
+    /// An arrow, a snowball or another projectile hit something.
+    after "projectile.hit" ProjectileHit {
+        /// The projectile. `None` for all but arrows and tridents, which have
+        /// no UUID.
+        projectile: Option<Uuid>,
+        /// Its type, such as `minecraft:arrow`.
+        #[serde(rename = "type")]
+        kind: String,
+        /// The level it is in.
+        level: Level,
+        /// Where it hit.
+        pos: Vec3,
+        /// The player or mob that shot it.
+        owner: Option<Uuid>,
+        /// The block it hit. `None` when it hit an entity.
+        block: Option<Block>,
+        /// The place of that block.
+        block_pos: Option<BlockPos>,
+        /// The entity it hit.
+        entity: Option<Uuid>,
+    }
+
+    /// Something explodes. One that is refused does nothing at all, but what
+    /// exploded is gone.
+    cancel "explosion" Explosion {
+        /// The level it is in.
+        level: Level,
+        /// Its middle.
+        pos: Vec3,
+        /// Its power. A creeper's is 3, TNT's 4.
+        power: f64,
+        /// What the game rules count it as.
+        kind: ExplosionKind,
+        /// The type of its damage, such as `minecraft:explosion`.
+        cause: String,
+        /// The player or mob behind it.
+        source: Option<Uuid>,
+        /// The blocks it breaks, the nearest first, at most 4,096.
+        blocks: Vec<BlockPos>,
+        /// How many blocks it breaks.
+        block_count: u32,
     }
 
     /// One of the blocks a mod watches came or went
@@ -182,6 +567,32 @@ events! {
         /// What was sent.
         #[serde(default)]
         data: Value,
+    }
+}
+
+/// What an [`Explosion`] comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExplosionKind {
+    /// A creeper, a ghast's fireball or the wither.
+    Mob,
+    /// TNT.
+    Tnt,
+    /// A bed or a respawn anchor in the wrong level, or an End crystal.
+    Block,
+}
+
+impl EntityHurt {
+    /// Whether it is a player.
+    pub fn is_player(&self) -> bool {
+        self.kind == "minecraft:player"
+    }
+}
+
+impl EntityDied {
+    /// Whether it was a player.
+    pub fn is_player(&self) -> bool {
+        self.kind == "minecraft:player"
     }
 }
 

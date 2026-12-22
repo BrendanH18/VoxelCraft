@@ -46,9 +46,12 @@
 //! - [`event`] has a type for each event.
 //! - [`storage`], [`timer`], [`game`] and [`net`] each hold the operations of
 //!   the group with that name.
+//! - [`world`], [`entity`], [`mob`], [`score`] and [`effect`] do too, and
+//!   [`command`] has the mod's own commands besides.
 //! - [`call`] runs any operation, also one that has no function here yet.
 //! - [`Block`], [`Item`], [`BlockPos`], [`Vec3`], [`Level`] and [`Uuid`] are
-//!   the forms events and operations use.
+//!   the forms events and operations use, with [`Rotation`], [`Face`] and
+//!   [`Hand`].
 //! - [`info!`], [`warn!`], [`error!`] and [`debug!`] write to the game's log.
 //! - [`testing`] runs a mod in an ordinary `cargo test`, without the game.
 //!
@@ -60,20 +63,26 @@
 //! is opened again. The world itself plays on.
 
 mod call;
+pub mod command;
+pub mod effect;
+pub mod entity;
 pub mod event;
 pub mod game;
 mod log;
+pub mod mob;
 pub mod net;
 mod random;
 mod raw;
 #[doc(hidden)]
 pub mod run;
+pub mod score;
 mod state;
 pub mod storage;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod testing;
 pub mod timer;
 mod types;
+pub mod world;
 
 pub use call::{Error, Result, call, call_as};
 #[doc(hidden)]
@@ -83,7 +92,7 @@ pub use random::{chance, random, random_below, random_float};
 pub use run::{Answer, Handlers, Outcome};
 pub use serde_json::{Value, json};
 pub use state::{State, block_get, block_set};
-pub use types::{Block, BlockPos, Item, Level, Uuid, Vec3};
+pub use types::{Block, BlockPos, Face, Hand, Item, Level, Rotation, Uuid, Vec3};
 
 /// The version of the mod interface this crate speaks: `api` in `mod.json`.
 pub const API: i32 = 1;

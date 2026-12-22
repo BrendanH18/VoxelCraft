@@ -202,7 +202,10 @@ mod tests {
             "level": "minecraft:overworld", "pos": [0.5, 64.0, 0.5]
         }));
         assert_eq!(game.stored("Alex"), Some(json!(5)));
-        let said = game.send(json!({"event": "before.chat", "player": Uuid(1), "text": "a creeper!"}));
+        let said = game.send(json!({
+            "event": "before.chat", "player": Uuid(1), "name": "Alex", "text": "a creeper!",
+            "level": "minecraft:overworld", "pos": [0.5, 64.0, 0.5]
+        }));
         assert_eq!(said, Answer::Cancel);
     }
 }

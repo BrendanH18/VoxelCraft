@@ -4,8 +4,9 @@
 //!
 //! It knows the operations of [`storage`](crate::storage),
 //! [`timer`](crate::timer), [`net`](crate::net) and
-//! [`event`](crate::event), and [`game::side`](crate::game::side). For any
-//! other the test says what it returns ([`Game::reply`]).
+//! [`event`](crate::event), and [`game::side`](crate::game::side), and runs
+//! the mod's commands ([`Game::run_command`]). For any other operation the
+//! test says what it returns ([`Game::reply`]).
 //!
 //! ```
 //! use voxelcraft_mod::event::ServerStart;
@@ -34,9 +35,10 @@ use std::rc::Rc;
 
 use serde_json::{Value, json};
 
+use crate::command;
 use crate::game::Side;
 use crate::run::{self, Start};
-use crate::{Answer, BlockPos, Level, Log, State};
+use crate::{Answer, BlockPos, Level, Log, State, Uuid};
 
 type Reply = Rc<dyn Fn(&Value) -> Result<Value, String>>;
 
@@ -45,7 +47,7 @@ struct Fake {
     client: bool,
     /// The event or reply `read` hands over.
     pending: Vec<u8>,
-    cancelled: bool,
+    answer: Value,
     log: Vec<(Log, String)>,
     stored: BTreeMap<String, Value>,
     timers: Vec<Timer>,
@@ -138,8 +140,8 @@ impl Game {
     }
 
     /// Hands the mod an event if it is subscribed to it, and returns its
-    /// answer. A `timer` and a `message` need no subscription. `tick` may be
-    /// left out.
+    /// answer. A `timer`, a `message` and a command need no subscription.
+    /// `tick` may be left out.
     pub fn send(&mut self, mut event: Value) -> Answer {
         let name = event["event"].as_str().expect("an event has a name").to_owned();
         let heard = with(|f| {
@@ -147,13 +149,56 @@ impl Game {
                 event["tick"] = f.tick.into();
             }
             f.pending = event.to_string().into_bytes();
-            f.cancelled = false;
-            f.subscribed.contains(&name) || name == "timer" || name == "message"
+            f.answer = Value::Null;
+            f.subscribed.contains(&name) || matches!(&*name, "timer" | "message" | "command.called")
         });
         if heard {
             run::event(with(|f| f.pending.len()));
         }
-        if with(|f| f.cancelled) { Answer::Cancel } else { Answer::Allow }
+        if with(|f| f.answer["cancel"] == true) { Answer::Cancel } else { Answer::Allow }
+    }
+
+    /// Runs one of the mod's commands as the game does once it has read the
+    /// line, for a player or for the console, with every permission. `args`
+    /// has the values by name, as `docs/mods.md` lists them, and `true` for
+    /// each word of a [`sub`](command::Command::sub). Returns what the mod
+    /// answered.
+    ///
+    /// ```
+    /// use voxelcraft_mod::command::{Reply, int};
+    /// use voxelcraft_mod::testing::Game;
+    /// use voxelcraft_mod::{Handlers, Result, json};
+    ///
+    /// fn start(on: &mut Handlers) -> Result {
+    ///     on.command("add").sub("two", int("to", ..), |_, _, n| format!("That is {}", n + 2));
+    ///     Ok(())
+    /// }
+    ///
+    /// let mut game = Game::server(start);
+    /// let said = game.run_command("add", None, json!({"two": true, "to": 3}));
+    /// assert_eq!(said, Ok(Reply::new().feedback("That is 5")));
+    /// ```
+    pub fn run_command(
+        &mut self,
+        name: &str,
+        player: impl Into<Option<Uuid>>,
+        args: Value,
+    ) -> Result<command::Reply, String> {
+        let mut event = json!({
+            "event": "command.called", "command": name, "args": args, "permission": 4,
+            "level": Level::Overworld, "pos": [0.0, 64.0, 0.0], "rotation": [0.0, 0.0],
+        });
+        if let Some(player) = player.into() {
+            event["player"] = json!(player);
+        }
+        self.send(event);
+        match with(|f| f.answer.take()) {
+            Value::Null => panic!("the mod has no command {name:?}"),
+            Value::Object(mut answer) if answer.contains_key("error") => {
+                Err(answer["error"].take().as_str().expect("an error is text").to_owned())
+            }
+            answer => Ok(serde_json::from_value(answer).expect("the answer to a command")),
+        }
     }
 
     /// Lets this many ticks pass, with their `tick` events and the mod's
@@ -266,6 +311,7 @@ impl Fake {
                 args["to"].as_array().map_or(1, Vec::len).into()
             }
             "net.has" => true.into(),
+            "command.register" => json!({"names": [args["name"]]}),
             _ => return Err(format!("the test's game has no \"{op}\"; give it one with Game::reply")),
         })
     }
@@ -299,8 +345,8 @@ pub(crate) mod raw {
     }
 
     pub fn answer(answer: &[u8]) {
-        let answer: Value = serde_json::from_slice(answer).expect("an answer is JSON");
-        with(|f| f.cancelled = answer["cancel"] == true);
+        let answer = serde_json::from_slice(answer).expect("an answer is JSON");
+        with(|f| f.answer = answer);
     }
 
     pub fn log(level: i32, line: &str) {
