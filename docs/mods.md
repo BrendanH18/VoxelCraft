@@ -105,8 +105,9 @@ A mod may have any subset, so a mod of blocks and recipes needs no code.
 }
 ```
 
-- `id`: `[a-z][a-z0-9_]{1,31}`, unique, and not `minecraft`, `voxelcraft` or
-  `mod`. It is the namespace of the mod's content.
+- `id`: `[a-z][a-z0-9_]{1,31}`, unique, and not `minecraft`, `voxelcraft`,
+  `mod` or a name Windows keeps for a device (`con`, `prn`, `aux`, `nul`,
+  `com0`–`com9`, `lpt0`–`lpt9`). It is the namespace of the mod's content.
 - `version`: `major.minor.patch`. `requires` names the lowest version it
   accepts, with the same major version. `after` only orders loading.
 - `api`: the API version, 1. The game refuses a version it doesn't know.
@@ -978,9 +979,12 @@ loaded.
 | `data` | data |
 
 ```json
-{"op": "entity.merge_data", "entity": "0b8f8a4e-2f0c-4e55-8f4e-6b1f3f2f7a10", "data": {"NoAI": true}}
+{"op": "entity.merge_data", "entity": "0b8f8a4e-2f0c-4e55-8f4e-6b1f3f2f7a10", "data": {"Health": 10}}
 {"ok": true}
 ```
+
+A key the game doesn't keep, such as `NoAI`, changes nothing. To make a mob
+stand still, use `mob.intent` with `"stop": true`.
 
 **`entity.effect`** Gives a living player or mob an effect as `/effect give`
 does. The reply is whether it took: not one it is immune to, nor a weaker one

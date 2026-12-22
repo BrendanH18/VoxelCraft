@@ -655,9 +655,9 @@ impl Server<'_> {
                     budget.nbt_values += 1;
                     let values = self.nbt_values(source, from, path, budget)?;
                     // v1.13 Track 7: a few short components can each show a
-                    // whole storage.
-                    self.spend(values.iter().map(Tag::weight).sum())?;
-                    self.mod_pays(|| 12 * values.len() as u64)?;
+                    // whole storage. Reading it has counted already, so only
+                    // a mod pays for this too.
+                    self.mod_pays(|| values.iter().map(Tag::weight).sum::<u64>() + 12 * values.len() as u64)?;
                     // `ComponentUtils.DEFAULT_NO_STYLE_SEPARATOR`.
                     let sep = match separator {
                         Some(s) => self.resolve_at(s, source, player, depth + 1, budget)?,

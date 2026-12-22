@@ -219,7 +219,10 @@ impl Game {
         }
         let chunks = self.world.modified_chunks();
         // The overworld saves with the player; the Nether in its own folder.
-        let result = mods.write().and_then(|()| match self.dimension {
+        // A mod's file that can't be written is an error of this save, but
+        // the world is saved all the same.
+        let mods = mods.write();
+        let result = match self.dimension {
             Dimension::Overworld => {
                 props.extend(self.dimension_props());
                 let player = self.host_place();
@@ -233,8 +236,8 @@ impl Game {
                     self.storage.save_level(&LevelInfo { seed, player, props })
                 })
             }
-        });
-        match result {
+        };
+        match result.and(mods) {
             Ok(()) => {
                 if background_saved {
                     self.save_error = None;
@@ -335,12 +338,15 @@ impl Game {
         };
         let Some(store) = self.world.regions() else { return };
         store.after_writes(move || {
-            mods.write()?;
+            // A mod's file that can't be written is an error of this save,
+            // but the world is saved all the same.
+            let mods = mods.write();
             dimension.save_level(&own)?;
             if let Some(level) = player_level {
                 root.save_level(&level)?;
             }
-            dimension.retire_chunks_file()
+            dimension.retire_chunks_file()?;
+            mods
         });
         let result = if wait { self.world.flush_regions() } else { Ok(()) };
         match result {

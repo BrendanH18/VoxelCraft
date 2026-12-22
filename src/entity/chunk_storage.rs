@@ -287,6 +287,8 @@ impl EntityStorage {
     }
 
     fn suspend_mob(&mut self, m: &mut Mob) {
+        // v1.13: a mod's intent ends when the mob leaves.
+        m.end_intent();
         // An unavailable merchant cannot own a screen. Retain only the
         // persistent claims while sleeping in a chunk or on a parked ride.
         if let Some(v) = m.villager.as_mut() {

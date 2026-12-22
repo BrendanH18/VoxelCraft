@@ -579,7 +579,7 @@ fn uuid_of(who: Who) -> Uuid {
 }
 
 impl Mob {
-    fn end_intent(&mut self) {
+    pub(in crate::entity) fn end_intent(&mut self) {
         let on = self.steered();
         self.intent = None;
         if on {

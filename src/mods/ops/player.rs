@@ -421,7 +421,8 @@ fn spawn_point(ctx: &mut Ctx, args: &Args) -> OpResult {
         (s.spawn_bed, s.spawn_anchor, s.spawn_point, s.spawn_angle) = (None, None, None, [0.0; 2]);
     } else if args.get("pos").is_some() {
         let pos = args.block_pos("pos")?;
-        if !Dimension::Overworld.contains_y(pos.y) || pos.x.abs() > 30_000_000 || pos.z.abs() > 30_000_000 {
+        let far = |n: i32| n.unsigned_abs() > 30_000_000;
+        if !Dimension::Overworld.contains_y(pos.y) || far(pos.x) || far(pos.z) {
             return Err("\"pos\" is outside the world".into());
         }
         let angle = |name: &str, most: f64| match args.num_or(name, 0.0)? {

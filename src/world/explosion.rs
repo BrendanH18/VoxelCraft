@@ -954,18 +954,30 @@ impl World {
             self.settle(p);
         }
         if fire {
-            for &p in cells {
-                if self.roll().is_multiple_of(3)
-                    && self.get_block(p) == Some(Block::AIR)
-                    && self.get_block(p - IVec3::Y).is_some_and(Block::is_opaque)
-                {
-                    let flame = self.fire_state(p, 0);
-                    self.edit(p, flame, false);
-                }
-            }
+            self.create_fire(cells);
         }
         self.update_block_light();
         removed.len()
+    }
+
+    /// `ServerExplosion.createFire`.
+    fn create_fire(&mut self, cells: &[IVec3]) {
+        for &p in cells {
+            if self.roll().is_multiple_of(3)
+                && self.get_block(p) == Some(Block::AIR)
+                && self.get_block(p - IVec3::Y).is_some_and(Block::is_opaque)
+            {
+                let flame = self.fire_state(p, 0);
+                self.edit(p, flame, false);
+            }
+        }
+    }
+
+    /// v1.13: the fires of a blast that breaks no blocks, in the `cells` it
+    /// would have broken.
+    pub fn set_blast_fires(&mut self, cells: &[IVec3]) {
+        self.create_fire(cells);
+        self.update_block_light();
     }
 
     /// The drops of `block` at `p` caught in an explosion: an empty-handed

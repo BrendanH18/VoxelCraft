@@ -2178,7 +2178,9 @@ impl Game {
         // and whether their drops decay.
         let mut blast = self.gamerules.explosion(voxelcraft::rules::ExplosionSource::of(cause));
         blast.destroys_blocks &= breaks.blocks;
-        let find = |world: &mut crate::world::World| match (blast.destroys_blocks, breaks.spared) {
+        // TNT never sets fires, whoever lit it (its text may name a ghast).
+        let fire = breaks.fire || !cause.tnt && self.gamerules.explosion_fire(cause.text);
+        let find = |world: &mut crate::world::World, wanted: bool| match (wanted, breaks.spared) {
             (false, _) => Vec::new(),
             (true, Spared::Nothing) => world.exploded_cells(center, power),
             (true, Spared::Rails) => world.rail_sparing_exploded_cells(center, power),
@@ -2186,7 +2188,7 @@ impl Game {
         };
         // v1.13 Track 5: a mod can refuse the whole blast.
         let source = voxelcraft::rules::ExplosionSource::of(cause);
-        if self.mods_refuse_blast(center, power, source, cause, find) {
+        if self.mods_refuse_blast(center, power, source, cause, |w| find(w, blast.destroys_blocks)) {
             return;
         }
         if breaks.vibrates {
@@ -2198,8 +2200,9 @@ impl Game {
             );
         }
         // `ServerExplosion.explode`: find the cells, hurt entities while the
-        // walls about to go still shield them, then break the blocks.
-        let cells = find(&mut self.world);
+        // walls about to go still shield them, then break the blocks and set
+        // the fires, which a blast that leaves the blocks has too.
+        let cells = find(&mut self.world, blast.destroys_blocks || fire);
         // v1.0 gap Track 8f: whoever was behind the blast (TNT's owner, a
         // ghast) is the attacker of every mob and player it hurts.
         let flags = (credit_player, blast.destroys_blocks);
@@ -2242,8 +2245,6 @@ impl Game {
             }
         }
         if blast.destroys_blocks {
-            // TNT never sets fires, whoever lit it (its text may name a ghast).
-            let fire = breaks.fire || !cause.tnt && self.gamerules.explosion_fire(cause.text);
             let drops = self.gamerules.bool("block_drops");
             // R4: beds and respawn anchors blow up with no source entity
             // (`level.explode(null, ...)`), which snow's loot needs.
@@ -2256,6 +2257,8 @@ impl Game {
                 let releases_bees = cause.tnt || cause.text == Cause::CREEPER.text;
                 self.world.detonate_with_bee_release(&cells, power, drops, blast.drop_decay, fire, releases_bees);
             }
+        } else if fire {
+            self.world.set_blast_fires(&cells);
         }
         // TNT caught in the blast goes off soon after, lit by whoever was
         // behind it (`TntBlock.wasExploded`: `explosion.getIndirectSourceEntity()`,

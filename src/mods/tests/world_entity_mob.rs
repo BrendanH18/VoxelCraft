@@ -1366,3 +1366,15 @@ fn what_operations_cost() {
         entities.mobs.clear();
     }
 }
+
+/// `i32::abs` wraps for the lowest number, so the bounds don't use it.
+#[test]
+fn a_spawn_point_at_the_lowest_whole_number_is_outside_the_world() {
+    let mut s = Scene::new("review-spawn");
+    let alex = offline_uuid("Alex");
+    let at = |x: i32, z: i32| json!({"op": "player.spawn_point", "player": alex, "pos": [x, 64, z]});
+    s.no(at(30_000_001, 0), "outside the world");
+    s.no(at(i32::MIN + 1, 0), "outside the world");
+    s.no(at(i32::MIN, 0), "outside the world");
+    s.no(at(0, i32::MIN), "outside the world");
+}

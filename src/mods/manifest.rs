@@ -61,13 +61,17 @@ pub struct Manifest {
     pub memory_mib: u32,
 }
 
-/// Whether `id` names a mod: `[a-z][a-z0-9_]{1,31}` and not one of the
-/// game's own namespaces.
+/// Whether `id` names a mod: `[a-z][a-z0-9_]{1,31}`, not one of the game's
+/// own namespaces and nothing Windows keeps for its devices, as the mod's
+/// data is saved in a file of that name.
 pub fn valid_id(id: &str) -> bool {
     (2..=32).contains(&id.len())
         && id.as_bytes()[0].is_ascii_lowercase()
         && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-        && !matches!(id, "minecraft" | "voxelcraft" | "mod")
+        && !matches!(id, "minecraft" | "voxelcraft" | "mod" | "con" | "prn" | "aux" | "nul")
+        && !["com", "lpt"]
+            .iter()
+            .any(|port| id.strip_prefix(port).is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit()))
 }
 
 fn text(map: &Map<String, Value>, key: &str, most: usize) -> Result<Option<String>, String> {
@@ -278,6 +282,10 @@ mod tests {
         for id in ["a", "Upper", "1abc", "mod", "minecraft", "voxelcraft", "has-dash", "ünicode", &"a".repeat(33)] {
             assert!(with("id", json!(id)).contains("can't be a mod's id"), "{id}");
         }
+        for id in ["con", "prn", "aux", "nul", "com1", "lpt9"] {
+            assert!(with("id", json!(id)).contains("can't be a mod's id"), "{id}");
+        }
+        assert!(["cone", "com", "com10", "lpt_1", "null"].into_iter().all(valid_id));
         for version in ["1", "1.0", "1.0.0.0", "1.0.x", "1..0", "+1.0.0", "99999999999.0.0", "-1.0.0"] {
             assert!(with("version", json!(version)).contains("major.minor.patch"), "{version}");
         }

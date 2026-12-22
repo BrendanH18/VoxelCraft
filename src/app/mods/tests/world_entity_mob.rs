@@ -557,3 +557,5 @@ fn odd_requests_leave_the_game_running_and_the_world_whole() {
     assert!(game.mods.server.is_running("puppet"));
     assert!(game.stop_server(), "and again");
 }
+
+mod review;

@@ -151,12 +151,15 @@ impl Save {
     }
 
     /// Writes each file beside the old one and moves it into place. What
-    /// fails is tried again at the next save.
+    /// fails keeps nothing else from being written, and is tried again at
+    /// the next save. The error is the first one's.
     pub fn write(&self) -> io::Result<()> {
+        let mut result = Ok(());
         for one in &self.0 {
-            one.write().map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", one.file.display())))?;
+            let written = one.write().map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", one.file.display())));
+            result = result.and(written);
         }
-        Ok(())
+        result
     }
 }
 
@@ -189,6 +192,24 @@ mod tests {
 
     fn save(s: &Storage) -> Save {
         Save(s.unsaved().into_iter().collect())
+    }
+
+    #[test]
+    fn a_file_that_cant_be_written_keeps_no_other_from_it() {
+        let world = world("stuck");
+        let [mut stuck, mut fine] = ["stuck", "fine"].map(|id| Storage::open(&world, id).unwrap());
+        stuck.set("a", json!(1)).unwrap();
+        fine.set("a", json!(2)).unwrap();
+        let both = Save([&stuck, &fine].into_iter().filter_map(Storage::unsaved).collect());
+        let blocker = world.join("mods/stuck.json.tmp");
+        fs::create_dir_all(blocker.join("full")).unwrap();
+        assert!(both.write().unwrap_err().to_string().contains("stuck.json"));
+        assert_eq!(Storage::open(&world, "fine").unwrap().get("a"), Some(&json!(2)));
+        assert!(save(&fine).is_empty() && !save(&stuck).is_empty(), "the next save tries it again");
+        fs::remove_dir_all(blocker).unwrap();
+        save(&stuck).write().unwrap();
+        assert_eq!(Storage::open(&world, "stuck").unwrap().get("a"), Some(&json!(1)));
+        fs::remove_dir_all(world).unwrap();
     }
 
     #[test]
