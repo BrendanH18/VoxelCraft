@@ -444,6 +444,8 @@ fn embed_minified_json() {
         ("tests/fixtures/java/26.3/advancements.json", "advancements.min.json"),
         ("tests/fixtures/java/26.4/advancements.json", "advancements_26_4.min.json"),
         ("tests/fixtures/java/26.4/packs_commands.json", "packs_commands.min.json"),
+        // v1.13 Track 14: every block's properties, for `commands::blocks`.
+        ("tests/fixtures/java/26.4.1/block_states.json", "block_states.min.json"),
     ] {
         println!("cargo:rerun-if-changed={src}");
         let parsed: serde_json::Value =
