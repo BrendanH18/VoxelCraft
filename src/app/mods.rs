@@ -197,7 +197,7 @@ impl Game {
         let mods = self.mods.server.clone();
         let mut view = self.mod_view();
         self.with_command_server(None, |server, _| mods.deliver(Some(Access { server, view: &mut view })));
-        self.apply_mod_changes(view.changes);
+        self.apply_mod_changes(view);
         self.apply_command_outputs();
         self.mods.busy = false;
     }
@@ -209,22 +209,21 @@ impl Game {
             day_time: self.day_count.saturating_mul(24_000).saturating_add((self.day_time * 24_000.0).round() as i64),
             raining: self.weather.raining,
             thundering: self.weather.thundering,
+            rules: self.gamerules.clone(),
             changes: Vec::new(),
         }
     }
 
-    pub(super) fn apply_mod_changes(&mut self, changes: Vec<Change>) {
-        for change in changes {
+    pub(super) fn apply_mod_changes(&mut self, view: View) {
+        for change in view.changes {
             match change {
                 Change::DayTime(ticks) => {
                     self.day_count = ticks.div_euclid(24_000);
                     self.day_time = ticks.rem_euclid(24_000) as f64 / 24_000.0;
                 }
                 Change::Weather(rain, thunder, ticks) => self.weather.command(rain, thunder, ticks),
-                Change::Rule(name, value) => {
-                    if let Err(e) = self.gamerules.set(&name, &value) {
-                        log::warn!("a mod's game rule {name}={value}: {e}");
-                    }
+                Change::Rules => {
+                    self.gamerules = view.rules.clone();
                     self.world.set_tile_drops(self.gamerules.bool("block_drops"));
                 }
             }

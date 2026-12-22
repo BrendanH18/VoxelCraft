@@ -42,22 +42,10 @@ fn mods(ctx: &mut Ctx, _: &Args) -> OpResult {
 /// `game.rule {name}`: true, false or a number.
 fn rule(ctx: &mut Ctx, args: &Args) -> OpResult {
     let name = args.str("name")?;
-    let rules = rules_now(ctx)?;
-    match rules.get(name).ok_or_else(|| GameRules::unknown(name))? {
+    match ctx.view()?.rules.get(name).ok_or_else(|| GameRules::unknown(name))? {
         RuleValue::Bool(on) => Ok(on.into()),
         RuleValue::Int(n) => Ok(n.into()),
     }
-}
-
-/// The rules with this batch's changes.
-fn rules_now(ctx: &mut Ctx) -> Result<GameRules, OpError> {
-    let mut rules = ctx.server()?.rules.clone();
-    for change in &ctx.view()?.changes {
-        if let Change::Rule(name, value) = change {
-            let _ = rules.set(name, value);
-        }
-    }
-    Ok(rules)
 }
 
 /// `game.set_rule {name, value}`.
@@ -68,8 +56,9 @@ fn set_rule(ctx: &mut Ctx, args: &Args) -> OpResult {
         Some(Value::Number(_)) => args.int("value")?.to_string(),
         _ => return Err("\"value\" must be true, false or a whole number".into()),
     };
-    rules_now(ctx)?.set(name, &value)?;
-    ctx.view()?.changes.push(Change::Rule(name.to_owned(), value));
+    let view = ctx.view()?;
+    view.rules.set(name, &value)?;
+    view.change(Change::Rules);
     Ok(Value::Null)
 }
 
@@ -88,7 +77,7 @@ fn set_time(ctx: &mut Ctx, args: &Args) -> OpResult {
     let time = i64::from(args.int_in("time", 0, 23_999)?);
     let view = ctx.view()?;
     view.day_time = view.day_time.div_euclid(24_000) * 24_000 + time;
-    view.changes.push(Change::DayTime(view.day_time));
+    view.change(Change::DayTime(view.day_time));
     Ok(Value::Null)
 }
 
@@ -114,7 +103,7 @@ fn set_weather(ctx: &mut Ctx, args: &Args) -> OpResult {
     let ticks = args.get("ticks").map(|_| args.int_in("ticks", 1, 1_000_000)).transpose()?;
     let view = ctx.view()?;
     (view.raining, view.thundering) = (rain, thunder);
-    view.changes.push(Change::Weather(rain, thunder, ticks));
+    view.change(Change::Weather(rain, thunder, ticks));
     Ok(Value::Null)
 }
 

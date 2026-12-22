@@ -589,6 +589,7 @@ fn operations_change_the_game_and_read_it_back() {
         assert_eq!(op(json!({"op": "game.time"})).unwrap()["time"], 13_000);
         assert!(op(json!({"op": "game.set_time", "time": 24_000})).is_err());
         assert_eq!(op(json!({"op": "game.weather"})), Ok(json!("clear")));
+        op(json!({"op": "game.set_weather", "weather": "rain"})).unwrap();
         op(json!({"op": "game.set_weather", "weather": "thunder", "ticks": 600})).unwrap();
         assert_eq!(op(json!({"op": "game.weather"})), Ok(json!("thunder")));
         assert!(op(json!({"op": "game.set_weather", "weather": "snow"})).is_err());
@@ -601,12 +602,28 @@ fn operations_change_the_game_and_read_it_back() {
     });
     assert_eq!(
         view.changes,
-        [
-            Change::DayTime(3 * 24_000 + 13_000),
-            Change::Weather(true, true, Some(600)),
-            Change::Rule("keep_inventory".into(), "true".into())
-        ]
+        [Change::DayTime(3 * 24_000 + 13_000), Change::Weather(true, true, Some(600)), Change::Rules],
+        "one of each kind, however often a mod asks"
     );
+    assert!(view.rules.bool("keep_inventory"));
+}
+
+/// Asking for replies too long to give, over and over, costs what making
+/// them does.
+#[test]
+fn replies_that_are_too_long_cost_fuel_too() {
+    let f = Folder::new("long-replies");
+    f.code("puppet", &puppet());
+    let mods = f.start();
+    let long = "x".repeat(250);
+    for i in 0..5_000 {
+        mods.with_me("puppet", |me| me.storage.set(&format!("{long}{i}"), json!(0)).unwrap());
+    }
+    let keys = json!({"op": "storage.keys"});
+    assert_eq!(op(&mods, keys.clone(), None), Err("the reply is longer than 1 MiB".into()));
+    let asked = (1..=20).find(|_| mods.call("puppet", Event::Message, keys.clone(), None).is_err());
+    assert!(asked.is_some_and(|n| n > 2), "{asked:?}");
+    assert!(!mods.is_running("puppet"));
 }
 
 #[test]

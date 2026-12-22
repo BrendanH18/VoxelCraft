@@ -35,7 +35,7 @@
 //! arithmetic; every number and length comes from the mod); [`Ctx::charge`]
 //! before the work, in proportion to it; bound what one call can do and
 //! return. The game's effects go through `ctx.server()?.outputs`, as a
-//! command's do, or a [`Change`]. What a group keeps for a mod goes in
+//! command's do, or [`View::change`]. What a group keeps for a mod goes in
 //! `ctx.me.ext`, which is dropped when the mod stops.
 
 pub mod events;
@@ -51,6 +51,7 @@ use serde_json::{Map, Value, json};
 use super::runtime::{Env, Me};
 use super::{Mod, Side, WorldInfo, limits};
 use crate::commands::{LevelRef, Server};
+use crate::rules::GameRules;
 use crate::world::terrain::Dimension;
 
 /// What an operation file needs.
@@ -145,19 +146,31 @@ pub struct View {
     pub day_time: i64,
     pub raining: bool,
     pub thundering: bool,
+    /// The game rules, with what this batch changed.
+    pub rules: GameRules,
+    /// What to apply, at most one of each kind ([`View::change`]).
     pub changes: Vec<Change>,
 }
 
+impl View {
+    /// Notes a change, in place of an earlier one of its kind. So however
+    /// often a mod asks, there is little to apply.
+    pub fn change(&mut self, change: Change) {
+        self.changes.retain(|c| std::mem::discriminant(c) != std::mem::discriminant(&change));
+        self.changes.push(change);
+    }
+}
+
 /// What a batch changes outside the players and levels
-/// (`Game::apply_mod_change` in `src/app/mods.rs`).
+/// (`Game::apply_mod_changes` in `src/app/mods.rs`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     /// The new [`View::day_time`].
     DayTime(i64),
     /// Rain, thunder and for how many ticks.
     Weather(bool, bool, Option<i32>),
-    /// A game rule and its new value.
-    Rule(String, String),
+    /// [`View::rules`] are the new rules.
+    Rules,
 }
 
 /// What an operation works with.
@@ -343,12 +356,10 @@ pub(super) fn run(ctx: &mut Ctx, request: Option<&[u8]>) -> Result<Vec<u8>, OpEr
         Err(OpError::Message(text)) => Ok(json!({"error": text}).to_string().into_bytes()),
         Err(OpError::OutOfFuel) => Err(OpError::OutOfFuel),
     };
-    let mut bytes = reply(result)?;
-    if bytes.len() > limits::MESSAGE_BYTES {
-        bytes = reply(Err(too_long("reply")))?;
-    }
+    let bytes = reply(result)?;
+    // Also for one that is too long: the work was done.
     ctx.charge(limits::BYTE_FUEL * bytes.len() as u64)?;
-    Ok(bytes)
+    if bytes.len() > limits::MESSAGE_BYTES { reply(Err(too_long("reply"))) } else { Ok(bytes) }
 }
 
 fn dispatch(ctx: &mut Ctx, request: &[u8]) -> OpResult {
