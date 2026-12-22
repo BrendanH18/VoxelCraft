@@ -620,7 +620,7 @@ To compare: an event whose handler runs an operation or two costs 40,000 to
 `--check-mod` prints what the start costs. [The reference](mods.md#the-webassembly-interface)
 has every limit.
 
-With the profile above, a mod is 150 to 200 KB. `opt-level = 3` runs a little
+With the profile above, a mod is 150 to 300 KB. `opt-level = 3` runs a little
 faster and is a fifth larger. A debug build has 6 to 7 MB and needs about
 three times the fuel. It works too, but use it only to look for a mistake.
 
