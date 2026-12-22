@@ -4638,10 +4638,26 @@ mod tests {
         }
         /// WORLD_SURFACE counts explicit non-air blocks such as glass roofs.
         fn world_surface(&self, x: i32, z: i32) -> Option<i32> {
-            let placed =
-                self.blocks.iter().filter(|(p, b)| p.x == x && p.z == z && **b != Block::AIR).map(|(p, _)| p.y);
-            Some(placed.fold(self.floor_y - 1, i32::max))
+            Some(self.surface_height(x, z))
         }
+    }
+
+    #[test]
+    fn grid_world_surface_tracks_roof_edits_per_column() {
+        let mut grid = Grid::flat(41);
+        let roof = IVec3::new(-2, 60, 3);
+        assert_eq!(grid.world_surface(-2, 3), Some(40));
+        grid.set(roof, Block::GLASS);
+        grid.set(roof - IVec3::Y * 5, Block::STONE);
+        grid.set(roof + IVec3::X + IVec3::Y, Block::STONE);
+        assert_eq!(grid.world_surface(-2, 3), Some(60));
+        assert_eq!(grid.surface(-2, 3), Some(40));
+        grid.set(roof, Block::AIR);
+        assert_eq!(grid.world_surface(-2, 3), Some(55));
+        grid.set(roof - IVec3::Y * 5, Block::AIR);
+        grid.set(roof - IVec3::Y * 30, Block::STONE);
+        assert_eq!(grid.world_surface(-2, 3), Some(40));
+        assert_eq!(grid.world_surface(-1, 3), Some(61));
     }
 
     /// v1.0 final F8: a named creeper gone in its own blast is still named

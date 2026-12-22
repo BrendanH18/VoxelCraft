@@ -206,7 +206,10 @@ mod tests {
     use crate::world::{chunk::ChunkData, terrain::Generator};
     use std::sync::Arc;
     fn world() -> World {
-        let mut w = World::new_headless(Arc::new(Generator::new(263)), Default::default(), 2);
+        // Each rod state needs fresh ticks and blocks in the same seeded column.
+        static GENERATOR: std::sync::LazyLock<Arc<Generator>> =
+            std::sync::LazyLock::new(|| Arc::new(Generator::new(263)));
+        let mut w = World::new_headless(GENERATOR.clone(), Default::default(), 2);
         for y in w.generator.dimension.chunk_rows() {
             w.insert_chunk(IVec3::new(0, y, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
         }
@@ -247,12 +250,12 @@ mod tests {
                     assert_eq!(rod_signal(b, -back, true), Some(0));
                     let scheduled = w.redstone_to_string();
                     w.load_redstone(&scheduled);
-                    for _ in 0..7 {
+                    for tick in 1..=7 {
                         w.tick_redstone();
+                        assert_eq!(w.get_block(p), Some(b), "tick {tick}, {stage:?}, local {local}");
                     }
-                    assert!(rod(w.get_block(p).unwrap()).unwrap().local >= 12);
                     w.tick_redstone();
-                    assert_eq!(rod(w.get_block(p).unwrap()).unwrap().local, local);
+                    assert_eq!(w.get_block(p), Some(copper::block(Family::Rod, Stage::Unaffected, local)));
                 }
             }
         }

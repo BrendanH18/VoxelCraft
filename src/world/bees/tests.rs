@@ -20,7 +20,9 @@ fn beside() -> (glam::DVec3, glam::DVec3) {
     standing(P.as_dvec3() + glam::DVec3::new(0.5, 0.0, 3.0))
 }
 fn world() -> World {
-    let mut w = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+    // Every trial gets a fresh world and RNG, but the same terrain and structures.
+    static GENERATOR: std::sync::LazyLock<Arc<Generator>> = std::sync::LazyLock::new(|| Arc::new(Generator::new(7)));
+    let mut w = World::new_headless(GENERATOR.clone(), Default::default(), 2);
     for y in 4..6 {
         w.insert_chunk(IVec3::new(0, y, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
     }
