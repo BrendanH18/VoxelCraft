@@ -51,6 +51,13 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: none
+          # A table of counts about the scan itself, which raises no alerts.
+          # It took 19 of the Rust scan's 30 minutes, and once the mods were
+          # added it hadn't finished after 42.
+          config: |
+            query-filters:
+              - exclude:
+                  id: rust/summary/summary-statistics
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}
