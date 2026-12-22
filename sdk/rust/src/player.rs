@@ -34,7 +34,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Value, json};
 
 use crate::text::Text;
-use crate::{BlockPos, Error, Item, Level, Result, Uuid, Vec3, call_as};
+use crate::{BlockPos, Error, Item, Level, Result, Rotation, Uuid, Vec3, call_as};
 
 /// Who reads something: a player, a list of players, or [`Everyone`].
 #[diagnostic::on_unimplemented(
@@ -145,7 +145,7 @@ pub struct Player {
     /// Where their feet are.
     pub pos: Vec3,
     /// 20 for ten hearts.
-    pub health: f32,
+    pub health: f64,
     /// They are dead and haven't respawned.
     pub dead: bool,
     /// Their game mode.
@@ -171,21 +171,20 @@ pub struct Details {
     pub in_level: bool,
     /// Where their feet are.
     pub pos: Vec3,
-    /// Where they look, in Java's degrees: yaw (0 is south, 90 west) and
-    /// pitch (90 is down).
-    pub rotation: [f32; 2],
+    /// Where they look.
+    pub rotation: Rotation,
     /// 20 for ten hearts.
-    pub health: f32,
+    pub health: f64,
     /// What it is when they are well.
-    pub max_health: f32,
+    pub max_health: f64,
     /// They are dead and haven't respawned.
     pub dead: bool,
     /// Their game mode.
     pub game_mode: GameMode,
     /// 20 for ten drumsticks.
-    pub food: f32,
+    pub food: f64,
     /// How much of their food lasts longer.
-    pub saturation: f32,
+    pub saturation: f64,
     /// Their experience.
     pub experience: Experience,
     /// The hotbar slot in their hand, from 0.
@@ -600,7 +599,7 @@ pub struct Experience {
     /// The points since that level began.
     pub points: u32,
     /// How full the bar is, 0 to 1.
-    pub progress: f32,
+    pub progress: f64,
     /// All points since the player last died.
     pub total: u32,
 }
@@ -638,11 +637,11 @@ pub fn set_levels(player: Uuid, levels: u32) -> Result<Experience> {
 #[non_exhaustive]
 pub struct Hunger {
     /// 0 to 20, for ten drumsticks.
-    pub food: f32,
+    pub food: f64,
     /// What goes before the food does, 0 to as much as the food.
-    pub saturation: f32,
+    pub saturation: f64,
     /// What running and jumping add to. At 4 it takes one of the others.
-    pub exhaustion: f32,
+    pub exhaustion: f64,
 }
 
 /// How hungry a player is.
@@ -656,12 +655,12 @@ pub fn set_food(player: Uuid, food: u32) -> Result<Hunger> {
 }
 
 /// Sets a player's saturation, 0 to 20. It gets no higher than their food.
-pub fn set_saturation(player: Uuid, saturation: f32) -> Result<Hunger> {
+pub fn set_saturation(player: Uuid, saturation: f64) -> Result<Hunger> {
     call_as("player.hunger", json!({"player": player, "saturation": saturation}))
 }
 
 /// Sets a player's exhaustion, 0 to 4.
-pub fn set_exhaustion(player: Uuid, exhaustion: f32) -> Result<Hunger> {
+pub fn set_exhaustion(player: Uuid, exhaustion: f64) -> Result<Hunger> {
     call_as("player.hunger", json!({"player": player, "exhaustion": exhaustion}))
 }
 
@@ -732,9 +731,9 @@ pub struct SpawnPoint {
     /// The place.
     pub pos: BlockPos,
     /// Which way they look then, in degrees.
-    pub yaw: f32,
+    pub yaw: f64,
     /// How far down they look then, in degrees.
-    pub pitch: f32,
+    pub pitch: f64,
 }
 
 /// Where a player respawns, or `None` for the world's spawn.
@@ -742,18 +741,18 @@ pub fn spawn_point(player: Uuid) -> Result<Option<SpawnPoint>> {
     call_as("player.spawn_point", json!({"player": player}))
 }
 
-/// Makes a player respawn at a place in the Overworld, looking this way (yaw
-/// and pitch in degrees) or south.
+/// Makes a player respawn at a place in the Overworld, looking this way or
+/// south.
 ///
 /// ```no_run
-/// use voxelcraft_mod::{BlockPos, player};
+/// use voxelcraft_mod::{BlockPos, Rotation, player};
 /// # fn f(player: voxelcraft_mod::Uuid) -> voxelcraft_mod::Result {
 /// player::set_spawn_point(player, BlockPos::new(0, 100, 0), None)?;
-/// player::set_spawn_point(player, BlockPos::new(0, 100, 0), [90.0, 0.0])?;
+/// player::set_spawn_point(player, BlockPos::new(0, 100, 0), Rotation::new(90.0, 0.0))?;
 /// # Ok(()) }
 /// ```
-pub fn set_spawn_point(player: Uuid, pos: BlockPos, rotation: impl Into<Option<[f32; 2]>>) -> Result {
-    let [yaw, pitch] = rotation.into().unwrap_or_default();
+pub fn set_spawn_point(player: Uuid, pos: BlockPos, rotation: impl Into<Option<Rotation>>) -> Result {
+    let Rotation { yaw, pitch } = rotation.into().unwrap_or_default();
     let args = json!({"player": player, "pos": pos, "yaw": yaw, "pitch": pitch});
     call_as::<Option<SpawnPoint>>("player.spawn_point", args).map(drop)
 }

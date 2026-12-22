@@ -14,7 +14,7 @@ use voxelcraft_mod::menu::{self, Change, Click, Menu, MenuId, OnClose};
 use voxelcraft_mod::player::{self, Everyone, GameMode, Slot, SpawnKind, Take, Title};
 use voxelcraft_mod::testing::Game;
 use voxelcraft_mod::text::{Action, Color, Hover, Text};
-use voxelcraft_mod::{BlockPos, Handlers, Item, Level, Result, Uuid, Value, Vec3, info, json};
+use voxelcraft_mod::{BlockPos, Handlers, Item, Level, Result, Rotation, Uuid, Value, Vec3, info, json};
 
 const ALEX: Uuid = Uuid(0x0f1e2d3c_4b5a_6978_8796_a5b4c3d2e1f0);
 const SAM: Uuid = Uuid(5);
@@ -72,7 +72,10 @@ fn a_player_is_described() {
     long.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
     let (sent, alex) = ask("player.get", long, || player::get(ALEX));
     assert_eq!(sent, json!({"player": ALEX}));
-    assert_eq!((alex.rotation, alex.max_health, alex.food, alex.saturation), ([90.0, -12.5], 20.0, 18.0, 2.5));
+    assert_eq!(
+        (alex.rotation, alex.max_health, alex.food, alex.saturation),
+        (Rotation::new(90.0, -12.5), 20.0, 18.0, 2.5)
+    );
     assert_eq!((alex.experience.level, alex.experience.points, alex.experience.total), (5, 3, 58));
     assert_eq!((alex.selected, alex.sneaking, alex.on_ground), (4, true, true));
     assert_eq!((alex.main_hand, alex.off_hand), (Some(Item::new("minecraft:bread").count(3)), None));
@@ -200,7 +203,7 @@ fn advancements_spawn_points_and_kicks() {
     let pos = BlockPos::new(1, 64, -2);
     let (sent, ()) = ask("player.spawn_point", bed.clone(), || player::set_spawn_point(ALEX, pos, None));
     assert_eq!(sent, json!({"player": ALEX, "pos": [1, 64, -2], "yaw": 0.0, "pitch": 0.0}));
-    let (sent, ()) = ask("player.spawn_point", bed, || player::set_spawn_point(ALEX, pos, [90.0, 5.0]));
+    let (sent, ()) = ask("player.spawn_point", bed, || player::set_spawn_point(ALEX, pos, Rotation::new(90.0, 5.0)));
     assert_eq!(sent, json!({"player": ALEX, "pos": [1, 64, -2], "yaw": 90.0, "pitch": 5.0}));
     let (sent, ()) = ask("player.spawn_point", json!(null), || player::clear_spawn_point(ALEX));
     assert_eq!(sent, json!({"player": ALEX, "clear": true}));

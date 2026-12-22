@@ -4305,11 +4305,10 @@ Second wave, on tracks 0 and 1:
     unverified (2026-12-22,
     [record](verification/2026-12-22-v1.13-track-11-multiplayer.md)).
 12. **SDK and examples**: the Rust crate, example mods that together use
-    every group, `--check-mod`, a guide for authors and a CI job. The crate's
-    core, three examples, the check, the guide and the job are implemented,
-    unverified (2026-12-22,
-    [record](verification/2026-12-22-v1.13-track-12-sdk.md)); the other
-    groups follow once tracks 5 to 7 are merged.
+    every group, `--check-mod`, a guide for authors and a CI job. The crate
+    has a function for every operation and a type for every event, and there
+    are seven examples. Implemented, unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.13-track-12-sdk.md)).
 13. **Player, dialog and menu operations**, split off from tracks 6 and 10 on
     2026-12-22 to make them smaller. Implemented, unverified (2026-12-22,
     [record](verification/2026-12-22-v1.13-track-13-players-dialogs-menus.md)).

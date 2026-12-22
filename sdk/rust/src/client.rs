@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::player::GameMode;
-use crate::{Block, BlockPos, Item, Level, Result, Uuid, Vec3, call_as};
+use crate::{Block, BlockPos, Item, Level, Result, Rotation, Uuid, Vec3, call_as};
 
 /// Which of the players at this window. There is one, and up to three more in
 /// split screen: a number from 0, or the player's [`Uuid`]. The numbers
@@ -59,17 +59,17 @@ pub struct Player {
     /// They play on someone else's world.
     pub guest: bool,
     /// How many frames are drawn in a second.
-    pub fps: f32,
+    pub fps: f64,
     /// The level they are in.
     pub level: Level,
     /// Their game mode.
     pub game_mode: GameMode,
     /// 20 for ten hearts.
-    pub health: f32,
+    pub health: f64,
     /// What it is when they are well.
-    pub max_health: f32,
+    pub max_health: f64,
     /// The golden hearts on top.
-    pub absorption: f32,
+    pub absorption: f64,
     /// 20 for ten drumsticks.
     pub food: u32,
     /// 20 for ten pieces of armour.
@@ -91,9 +91,8 @@ pub struct Player {
     pub reduced: bool,
     /// Where their feet are.
     pub pos: Option<Vec3>,
-    /// Where they look, in Java's degrees: yaw (0 is south, 90 west) and
-    /// pitch (90 is down).
-    pub rotation: Option<[f32; 2]>,
+    /// Where they look.
+    pub rotation: Option<Rotation>,
     /// The biome, such as `minecraft:plains`. Also `None` where nothing is
     /// loaded yet.
     pub biome: Option<String>,
@@ -114,7 +113,7 @@ pub struct Experience {
     /// The number over the hotbar.
     pub level: i32,
     /// How full the bar is, 0 to 1.
-    pub progress: f32,
+    pub progress: f64,
 }
 
 /// How light a place is, each 0 to 15.

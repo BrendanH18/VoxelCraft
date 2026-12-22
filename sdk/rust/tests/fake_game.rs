@@ -23,6 +23,13 @@ fn join(name: &str) -> voxelcraft_mod::Value {
     })
 }
 
+fn chat(text: &str) -> voxelcraft_mod::Value {
+    json!({
+        "event": "before.chat", "player": ALEX, "name": "Alex", "text": text,
+        "level": "minecraft:overworld", "pos": [0.5, 64.0, 0.5]
+    })
+}
+
 #[derive(Default)]
 struct Hall {
     names: Vec<String>,
@@ -59,7 +66,6 @@ fn handlers_subscribe_and_run_in_order() {
 #[test]
 fn a_before_event_is_answered() {
     let mut game = Game::server(hall);
-    let chat = |text: &str| json!({"event": "before.chat", "player": ALEX, "text": text});
     assert_eq!(game.send(chat("hello")), Answer::Allow);
     assert_eq!(game.send(chat("a spoiler")), Answer::Cancel);
     assert_eq!(game.send(chat("hello again")), Answer::Allow);
@@ -77,8 +83,7 @@ fn an_error_in_a_handler_is_logged_and_the_mod_goes_on() {
     game.reply("world.explode", |_| Err("too dangerous".into()));
     game.send(join("Alex"));
     assert_eq!(game.log(), ["player.join: world.explode: too dangerous", "Alex"]);
-    let chat = json!({"event": "before.chat", "player": ALEX, "text": ""});
-    assert_eq!(game.send(chat), Answer::Allow, "an error refuses nothing");
+    assert_eq!(game.send(chat("")), Answer::Allow, "an error refuses nothing");
     assert_eq!(game.trouble()[1], "before.chat: no idea");
     // An event of another form than this crate knows.
     game.send(json!({"event": "player.join", "name": 5}));

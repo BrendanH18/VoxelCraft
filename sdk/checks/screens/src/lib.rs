@@ -14,7 +14,7 @@ use voxelcraft_mod::key::{self, Key, Pad};
 use voxelcraft_mod::menu::{self, Change, Kind, Menu, OnClose};
 use voxelcraft_mod::player::{self, Everyone, GameMode, Slot, SpawnKind, Take, Title};
 use voxelcraft_mod::text::{Action, Color, Hover, Text};
-use voxelcraft_mod::{BlockPos, Handlers, Item, Level, Result, Uuid, client, info, json, screen};
+use voxelcraft_mod::{BlockPos, Handlers, Item, Level, Result, Rotation, Uuid, client, info, json, screen};
 
 voxelcraft_mod::entry!(server = server, client = client_half);
 
@@ -180,7 +180,7 @@ fn numbers(p: Uuid) -> Result {
     assert!(player::grant_advancement(p, id)?.done);
 
     let at = BlockPos::new(3, 70, -4);
-    player::set_spawn_point(p, at, [90.0, 10.0])?;
+    player::set_spawn_point(p, at, Rotation::new(90.0, 10.0))?;
     let there = player::spawn_point(p)?.ok_or("no spawn point")?;
     assert_eq!((there.kind, there.level, there.pos), (SpawnKind::Point, Level::Overworld, at));
     assert_eq!((there.yaw, there.pitch), (90.0, 10.0));

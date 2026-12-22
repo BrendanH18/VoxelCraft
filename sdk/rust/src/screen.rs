@@ -79,11 +79,11 @@ pub struct Info {
     /// Whose it is.
     pub seat: u32,
     /// How wide it is, in the pixels a [`hud`](crate::hud) is measured in.
-    pub width: f32,
+    pub width: f64,
     /// How high it is.
-    pub height: f32,
+    pub height: f64,
     /// How many pixels of the window are in one of those.
-    pub scale: f32,
+    pub scale: f64,
     /// What is open in it.
     pub screen: Option<Screen>,
     /// The HUD is shown. F1 hides it, the mod's too.
@@ -116,9 +116,9 @@ pub fn info(seat: impl Into<Seat>) -> Result<Info> {
 #[non_exhaustive]
 pub struct TextSize {
     /// The longest line, with the gap after its last letter.
-    pub width: f32,
+    pub width: f64,
     /// All lines, 9 for each.
-    pub height: f32,
+    pub height: f64,
     /// How many lines it is.
     pub lines: u32,
 }

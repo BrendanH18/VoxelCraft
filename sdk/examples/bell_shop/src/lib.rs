@@ -4,11 +4,11 @@
 
 use serde::Deserialize;
 use voxelcraft_mod::dialog::{self, Button, Dialog, Slider};
-use voxelcraft_mod::event::{DialogAnswered, MenuClicked};
+use voxelcraft_mod::event::{BlockUsed, DialogAnswered, MenuClicked};
 use voxelcraft_mod::menu::{self, Change, Kind, Menu};
 use voxelcraft_mod::player::{self, Take};
 use voxelcraft_mod::text::{Color, Text};
-use voxelcraft_mod::{Handlers, Item, Result, Uuid, Value, json, random_below};
+use voxelcraft_mod::{Handlers, Item, Result, Uuid, json, random_below};
 
 const MONEY: &str = "minecraft:emerald";
 /// The slot that shows what the player has.
@@ -47,18 +47,18 @@ const GOODS: [Good; 4] = [
 voxelcraft_mod::entry!(server = start);
 
 fn start(on: &mut Handlers) -> Result {
-    on.named("block.used", |_, e| used(e));
+    on.event(|_, e: BlockUsed| used(e));
     on.event(|_, e: MenuClicked| clicked(e));
     on.event(|_, e: DialogAnswered| answered(e));
     Ok(())
 }
 
 /// Someone clicked a block: a bell opens the shop.
-fn used(e: Value) -> Result {
-    if e["block"]["id"] != "minecraft:bell" {
+fn used(e: BlockUsed) -> Result {
+    if e.block.id != "minecraft:bell" {
         return Ok(());
     }
-    let buyer = Uuid::deserialize(&e["player"])?;
+    let buyer = e.player;
     let mut shop = Menu::new(3).title("What can I get you?").rest(Kind::Locked).item(PURSE, purse(buyer)?);
     for good in &GOODS {
         let icon = Item::new(good.icon).named(Text::new(good.name).color(Color::YELLOW));
@@ -136,6 +136,7 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use std::rc::Rc;
+    use voxelcraft_mod::Value;
     use voxelcraft_mod::testing::Game;
 
     const ALEX: Uuid = Uuid(5);
@@ -152,8 +153,14 @@ mod tests {
             Ok(json!({"taken": taken, "left": purse.get()}))
         });
         game.reply("menu.update", |_| Ok(json!({"replaced": []})));
-        game.send(json!({"event": "block.used", "player": ALEX, "block": {"id": "minecraft:bell"}}));
+        used(&mut game, "minecraft:bell");
         (game, has)
+    }
+
+    /// Alex clicks on a block.
+    fn used(game: &mut Game, block: &str) {
+        game.send(json!({"event": "block.used", "player": ALEX, "level": "minecraft:overworld", "pos": [0, 64, 0],
+            "block": {"id": block}, "face": "up", "item": null, "hand": "main", "sneaking": false}));
     }
 
     fn click(game: &mut Game, slot: usize, button: u8) {
@@ -186,7 +193,7 @@ mod tests {
         click(&mut game, PURSE, 0);
         assert!(calls(&mut game, "player.give").is_empty());
         assert_eq!((has.get(), game.trouble()), (1, vec![]));
-        game.send(json!({"event": "block.used", "player": ALEX, "block": {"id": "minecraft:stone"}}));
+        used(&mut game, "minecraft:stone");
         assert!(calls(&mut game, "menu.show").is_empty());
     }
 

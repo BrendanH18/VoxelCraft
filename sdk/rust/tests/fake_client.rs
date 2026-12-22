@@ -11,7 +11,7 @@ use voxelcraft_mod::player::GameMode;
 use voxelcraft_mod::screen::{self, Screen};
 use voxelcraft_mod::testing::Game;
 use voxelcraft_mod::text::{Color, Text};
-use voxelcraft_mod::{Block, BlockPos, Handlers, Item, Level, Result, Uuid, Value, Vec3, info, json};
+use voxelcraft_mod::{Block, BlockPos, Handlers, Item, Level, Result, Rotation, Uuid, Value, Vec3, info, json};
 
 const ALEX: Uuid = Uuid(0x0f1e2d3c_4b5a_6978_8796_a5b4c3d2e1f0);
 
@@ -207,7 +207,7 @@ fn the_player_at_the_window_is_described() {
     assert_eq!((me.health, me.max_health, me.absorption, me.food, me.armor), (17.5, 20.0, 4.0, 18, 7));
     assert_eq!((me.air, me.max_air, me.experience.level, me.experience.progress), (-20, 300, 5, 0.25));
     assert_eq!((me.selected, me.held, me.offhand), (8, Some(Item::new("minecraft:bread")), None));
-    assert_eq!((me.pos, me.rotation), (Some(Vec3::new(0.5, 64.0, 0.5)), Some([90.0, -12.5])));
+    assert_eq!((me.pos, me.rotation), (Some(Vec3::new(0.5, 64.0, 0.5)), Some(Rotation::new(90.0, -12.5))));
     assert_eq!(me.biome.as_deref(), Some("minecraft:plains"));
     let (light, time) = (me.light.unwrap(), me.time.unwrap());
     assert_eq!((light.block, light.sky, time.day, time.time), (7, 15, 2, 6000));

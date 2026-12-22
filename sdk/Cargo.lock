@@ -11,6 +11,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bodyguard"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "voxelcraft-mod",
+]
+
+[[package]]
 name = "day_clock"
 version = "1.0.0"
 dependencies = [
@@ -119,6 +127,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "treasure_hunt"
+version = "1.0.0"
+dependencies = [
+ "voxelcraft-mod",
+]
+
+[[package]]
 name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -134,6 +149,13 @@ dependencies = [
 
 [[package]]
 name = "way_back"
+version = "1.0.0"
+dependencies = [
+ "voxelcraft-mod",
+]
+
+[[package]]
+name = "worlds"
 version = "1.0.0"
 dependencies = [
  "voxelcraft-mod",

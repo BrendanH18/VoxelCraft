@@ -59,8 +59,8 @@ impl WayBack {
         self.places.retain(|player, _| here.iter().any(|seat| seat.player == *player));
         for (player, (level, place)) in &self.places {
             let me = client::player(*player)?;
-            let (Some(pos), Some([yaw, _])) = (me.pos, me.rotation) else { continue };
-            let there = (me.level == *level).then(|| (pos.distance(*place), turn(pos, yaw.into(), *place)));
+            let (Some(pos), Some(look)) = (me.pos, me.rotation) else { continue };
+            let there = (me.level == *level).then(|| (pos.distance(*place), turn(pos, look.yaw, *place)));
             hud::set_for(*player, POINTER, pointer(there, *level)?)?;
         }
         Ok(())
@@ -89,7 +89,7 @@ fn pointer(there: Option<(f64, f64)>, level: Level) -> Result<List> {
         },
     };
     let words = Label::new(words).at(WIDTH / 2.0, 19).align(Align::Center);
-    let width = f64::from(screen::text_size(&words)?.width) + 6.0;
+    let width = screen::text_size(&words)?.width + 6.0;
     let shade = Color::BLACK.opacity(0.5);
     let mut list = List::new(Anchor::Top)
         .offset(0, 4)

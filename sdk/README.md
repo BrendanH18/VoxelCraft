@@ -10,7 +10,9 @@
 | [`examples/day_clock/`](examples/day_clock/README.md) | Server code and client code that talk to each other |
 | [`examples/bell_shop/`](examples/bell_shop/README.md) | Server code with a menu, a dialog and players who pay |
 | [`examples/way_back/`](examples/way_back/README.md) | Client code with a key and something on the HUD |
-| [`checks/`](checks/screens/src/lib.rs) | Mods that only test the crate in the real game |
+| [`examples/treasure_hunt/`](examples/treasure_hunt/README.md) | A compass that finds buried chests: events, blocks, scores and sounds |
+| [`examples/bodyguard/`](examples/bodyguard/README.md) | A golem that follows and fights: a command, mobs and a before event |
+| [`checks/`](checks/) | Mods that only test the crate in the real game: [`screens`](checks/screens/src/lib.rs) and [`worlds`](checks/worlds/src/lib.rs) |
 
 Start with the [author's guide](../docs/modding.md). It goes from an empty
 folder to a mod that runs.

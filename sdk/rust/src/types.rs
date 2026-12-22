@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::ops::{Add, Sub};
+use std::ops::{Add, Mul, Sub};
 use std::str::FromStr;
 
 use serde::de::Error as _;
@@ -120,6 +120,13 @@ impl Item {
     pub fn with(mut self, component: impl Into<String>, value: impl Into<Value>) -> Item {
         self.components.insert(component.into(), value.into());
         self
+    }
+}
+
+impl From<&str> for Item {
+    /// One of `minecraft:bread`.
+    fn from(id: &str) -> Item {
+        Item::new(id)
     }
 }
 
@@ -254,6 +261,107 @@ impl Sub for Vec3 {
     fn sub(self, o: Vec3) -> Vec3 {
         Vec3::new(self.x - o.x, self.y - o.y, self.z - o.z)
     }
+}
+
+impl Mul<f64> for Vec3 {
+    type Output = Vec3;
+
+    /// As far that way, times `by`.
+    fn mul(self, by: f64) -> Vec3 {
+        Vec3::new(self.x * by, self.y * by, self.z * by)
+    }
+}
+
+/// Where something looks, in degrees as F3 shows them.
+///
+/// ```
+/// use voxelcraft_mod::{Rotation, Vec3, json};
+///
+/// let east = Rotation::new(-90.0, 0.0);
+/// assert!(east.direction().distance(Vec3::new(1.0, 0.0, 0.0)) < 1e-9);
+/// assert_eq!(json!(east), json!([-90.0, 0.0]));
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(from = "[f64; 2]", into = "[f64; 2]")]
+pub struct Rotation {
+    /// Around: 0 is south, 90 west, 180 north and -90 east.
+    pub yaw: f64,
+    /// Up and down: -90 is straight up, 90 straight down.
+    pub pitch: f64,
+}
+
+impl Rotation {
+    /// These two angles.
+    pub const fn new(yaw: f64, pitch: f64) -> Rotation {
+        Rotation { yaw, pitch }
+    }
+
+    /// One block that way.
+    pub fn direction(self) -> Vec3 {
+        let ((sin, cos), (down, flat)) = (self.yaw.to_radians().sin_cos(), self.pitch.to_radians().sin_cos());
+        Vec3::new(-sin * flat, -down, cos * flat)
+    }
+}
+
+impl From<[f64; 2]> for Rotation {
+    fn from([yaw, pitch]: [f64; 2]) -> Rotation {
+        Rotation { yaw, pitch }
+    }
+}
+
+impl From<Rotation> for [f64; 2] {
+    fn from(r: Rotation) -> [f64; 2] {
+        [r.yaw, r.pitch]
+    }
+}
+
+/// A side of a block.
+///
+/// ```
+/// use voxelcraft_mod::{BlockPos, Face};
+///
+/// let clicked = BlockPos::new(4, 64, 4);
+/// assert_eq!(clicked + Face::Up.offset(), clicked.up(1));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Face {
+    /// The bottom.
+    Down,
+    /// The top.
+    Up,
+    /// Towards smaller z.
+    North,
+    /// Towards larger z.
+    South,
+    /// Towards smaller x.
+    West,
+    /// Towards larger x.
+    East,
+}
+
+impl Face {
+    /// The way to the block at this side.
+    pub const fn offset(self) -> BlockPos {
+        match self {
+            Face::Down => BlockPos::new(0, -1, 0),
+            Face::Up => BlockPos::new(0, 1, 0),
+            Face::North => BlockPos::new(0, 0, -1),
+            Face::South => BlockPos::new(0, 0, 1),
+            Face::West => BlockPos::new(-1, 0, 0),
+            Face::East => BlockPos::new(1, 0, 0),
+        }
+    }
+}
+
+/// One of a player's hands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Hand {
+    /// The one with the selected slot of the hotbar.
+    Main,
+    /// The other.
+    Off,
 }
 
 /// One of the world's three levels.

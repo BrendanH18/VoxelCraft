@@ -291,7 +291,7 @@ impl Color {
     /// The same colour, from 0 for one that can't be seen to 1. Only a HUD
     /// has colours one can see through.
     #[must_use]
-    pub const fn opacity(self, opacity: f32) -> Color {
+    pub const fn opacity(self, opacity: f64) -> Color {
         // Rounded, and what is outside becomes 0 or 255.
         let alpha = (opacity * 255.0 + 0.5) as u8;
         Color(self.0 & 0x00FF_FFFF | (alpha as u32) << 24)

@@ -1,0 +1,10 @@
+{
+  "id": "treasure_hunt",
+  "name": "Treasure Hunt",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "A compass that rings higher the nearer you are to a buried treasure.",
+  "authors": ["The VoxelCraft contributors"],
+  "license": "MIT OR Apache-2.0",
+  "server": "treasure_hunt.wasm"
+}

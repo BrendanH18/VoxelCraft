@@ -41,7 +41,7 @@ track's verification record says so:
 - The Mods screen, `mods.json`'s switches, worlds whose mods are away and
   `--allow-missing-mods`:
   [Track 9](verification/2026-12-22-v1.13-track-9-mods-screen-and-worlds.md).
-- The Rust crate for mods, three examples, `--check-mod` and the
+- The Rust crate for mods, seven examples, `--check-mod` and the
   [author's guide](modding.md):
   [Track 12](verification/2026-12-22-v1.13-track-12-sdk.md).
 

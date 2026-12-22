@@ -609,7 +609,7 @@ impl Choice {
     }
 }
 
-/// A number to pick by sliding. Its answer is an `f32`, or a whole number if
+/// A number to pick by sliding. Its answer is an `f64`, or a whole number if
 /// its [`step`](Slider::step) only allows those.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Slider {
