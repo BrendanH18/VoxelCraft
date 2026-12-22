@@ -210,7 +210,7 @@ event still comes.
 | `item.dropped`, `item.picked_up`, `item.crafted` | drop, pick-up | `player`, `item` |
 | `projectile.hit` | | `projectile`, `block` or none |
 | `explosion` | yes | `power`, `blocks` |
-| `dialog.answered`, `menu.clicked`, `menu.closed` | | see [Screens](#screens) |
+| `dialog.answered`, `menu.clicked`, `menu.closed` | | only for the mod it belongs to, with no subscription: see [What a mod hears](#what-a-mod-hears) |
 | `message` | | `player`, `channel`, `data` (from the client half) |
 
 A before event named in the "Before" column is `before.<name>`.
@@ -234,12 +234,13 @@ add groups without touching each other's.
 | `game` | `info`, `mods`, `rule`, `set_rule`, `time`, `set_time`, `weather`, `set_weather`, `difficulty` |
 | `world` | `block`, `set_block`, `fill`, `state_id`, `block_data`, `set_block_data`, `biome`, `light`, `height`, `is_loaded`, `raycast`, `explode`, `drop_item`, `find_blocks` |
 | `entity` | `get`, `find`, `summon`, `remove`, `teleport`, `velocity`, `hurt`, `heal`, `data`, `merge_data`, `effect`, `clear_effect`, `attribute`, `set_attribute`, `tag`, `untag`, `ride` |
-| `player` | `list`, `get`, `message`, `actionbar`, `title`, `give`, `take`, `inventory`, `set_slot`, `game_mode`, `experience`, `hunger`, `advancement`, `spawn_point`, `kick` |
+| `player` | `list`, `get`, `message`, `actionbar`, `title`, `give`, `take`, `inventory`, `set_slot`, `game_mode`, `experience`, `hunger`, `advancement`, `spawn_point`, `kick`: see [Players](#players) |
 | `command` | `register`, `run` |
 | `score` | `get`, `set`, `add`, `objective`, `display` |
 | `effect` | `sound`, `particle` |
 | `mob` | `intent`, `clear_intent`, `variant` (custom mobs) |
-| `dialog`, `menu` | `show`, `close`, `update` |
+| `menu` | `show`, `get`, `update`, `close`: see [Menus](#menus) |
+| `dialog` | `show`, `close`: see [Dialogs](#dialogs) |
 | `net` | `send` (server to one client or all; client to server) |
 | `hud`, `key`, `screen` | client only |
 
@@ -438,12 +439,132 @@ or not, in place of its own goals:
   steered.
 - It is not saved: a mob that is unloaded and comes back has none.
 
+## Players
+
+The `player` operations work on everyone in the game: the host, split-screen
+players, LAN guests, a dedicated server's players and command-line agents, in
+every loaded level. A player is named by UUID. Each operation is done when it
+answers. Only what is on screens, and a kick, follow after the events being
+delivered.
+
+An operation for one player takes `"player": uuid`. One marked *several* takes
+exactly one of `"player": uuid`, `"players": [uuid, ...]` (256 at most) and,
+where it says so, `"all": true`. A player who doesn't exist is an error, and
+then nothing happened for the others either.
+
+*Dead players* can be looked up, sent text and dialogs, kicked, and have their
+game mode, advancements and spawn point changed. `give`, `take`, `set_slot`, a
+change with `experience` or `hunger` and `menu.show` are errors, `"Alex is
+dead"`, until they respawn. *Players between levels* (also a host watching the
+End credits) can do everything but have items put on the ground and be shown a
+menu. *Agents* have no screen: text for `players` or `all` skips them, and
+menus and dialogs for them are errors.
+
+**Text** (`text`, `title`, `reason`...) is a string or one of Java's text
+components, with `translate`, `score`, `selector` and `nbt` filled in for each
+reader, by the server at the world's spawn. As JSON, and once filled in, it is
+8 KiB at most; a title, subtitle, action bar or menu title 2 KiB. One text
+reads the NBT of 16 things at most. All mods together can send one player
+128 KiB of text and dialogs each tick; more is an error, and nobody of that
+operation gets it.
+
+`player.list` returns everyone, the host first and the rest by name, each as
+the short form of `player.get`:
+
+```json
+{"op": "player.get", "player": "5627dd98-e6be-3c21-b8a8-e92344183641"}
+
+{"player": "5627dd98-e6be-3c21-b8a8-e92344183641", "name": "Steve", "kind": "guest",
+ "permission": 0, "level": "minecraft:overworld", "in_level": true, "pos": [8.5, 71.0, -3.2],
+ "health": 20.0, "dead": false, "game_mode": "survival",
+
+ "rotation": [90.0, 12.5], "max_health": 20.0, "food": 20.0, "saturation": 5.0,
+ "experience": {"level": 3, "points": 4, "progress": 0.31, "total": 31},
+ "selected": 0, "sneaking": false, "sprinting": false, "flying": false, "on_ground": true,
+ "main_hand": {"id": "minecraft:diamond_sword", "count": 1}, "off_hand": null}
+```
+
+The first block is the short form. `kind` is `host`, `seat` (split screen),
+`guest` (over the network, so also every player of a dedicated server) or
+`agent`. `permission` is Java's permission level, 0 to 4. `in_level` is false
+between levels, when `level` is where they go. `rotation` is yaw and pitch in
+Java's degrees. `experience.points` are those since the last level, `progress`
+the bar from 0 to 1. `selected` is the hotbar slot, 0 to 8.
+
+| Operation | Arguments (default) | Reply |
+|---|---|---|
+| `player.message` | *several*, `all`; `text` | how many players |
+| `player.actionbar` | *several*, `all`; `text` | how many players |
+| `player.title` | *several*, `all`; at least one of `title`, `subtitle`, `times` `[fade in, stay, fade out]` in ticks (0 to 1,000,000), `clear` (false), `reset` (false) | how many players |
+| `player.give` | `item`; `count` (the item's; 1 to 100 stacks), `drop` (false) | `{"given", "dropped", "left"}` |
+| `player.take` | `item`; `count` (the item's, or 1; 0 to 1,000,000), `all` (false), `whole` (false) | `{"taken", "left"}` |
+| `player.inventory` | `slots` (all but the ender chest) | `{slot: item or null}` |
+| `player.set_slot` | `slot`, `item` | the item that was there, or null |
+| `player.game_mode` | `mode` (as it is): `survival`, `creative`, `adventure`, `spectator` | the game mode |
+| `player.experience` | `points` or `levels`, `set` (false) | `experience` as in `player.get` |
+| `player.hunger` | `food` (0 to 20, whole), `saturation` (0 to 20), `exhaustion` (0 to 4) | `{"food", "saturation", "exhaustion"}` |
+| `player.advancement` | `advancement`; `grant` (as it is), `criterion` (all) | `{"done", "changed", "criteria": {name: true or false}}` |
+| `player.spawn_point` | `pos` `[x, y, z]` with `yaw` (0) and `pitch` (0), or `clear`; neither only asks | `{"kind", "level", "pos", "yaw", "pitch"}` or null |
+| `player.kick` | `reason` ("Kicked by an operator"; 1,024 bytes) | null |
+
+- `player.message` is a line of chat. The host and split-screen players share
+  one chat, so a line that is the same for all of them is there once. `title`
+  does `reset`, `clear`, `times`, `subtitle` and `title` in that order.
+- `player.give`: `given` went in the inventory. What didn't fit is `left`, and
+  the mod's to deal with, or with `drop` on the ground at the player's feet
+  and in `dropped`. The three add up to `count`. Between levels nothing can be
+  dropped, so it is in `left`.
+- `player.take`: `item` as text is what `/clear` takes: `minecraft:arrow`,
+  `#minecraft:logs`, `*`, with or without `[component tests]`. As an object it
+  must be the same item with the same components; its `count` is only the
+  default for `count`. It takes from the inventory, armor, off hand and
+  cursor, not from the ender chest or an open screen. `taken` can be fewer
+  than `count`, unless `whole`, which takes all of them or none. `left` is how
+  many matching items are still there. `count` 0 only counts.
+- Slots go by Java's names: `hotbar.0` to `hotbar.8`, `inventory.0` to
+  `inventory.26`, `armor.head`, `armor.chest`, `armor.legs`, `armor.feet`,
+  `weapon.mainhand` (the selected hotbar slot), `weapon.offhand`,
+  `player.cursor` and `enderchest.0` to `enderchest.26`. `player.inventory`
+  also takes ranges: `hotbar.*`, `armor.*`, `enderchest.*`. Armor in a slot it
+  can't be worn in is an error, except on the head, as with `/item`.
+- `player.set_slot`: the item that was there is gone from the player: the mod
+  has it now. `item` must be there; null empties the slot.
+- `player.experience` adds, or with `set` sets, points or levels, as
+  `/experience` does. Without either it only answers. So do `player.hunger`,
+  `player.advancement` and `player.game_mode` without a change. Saturation is
+  never more than the food.
+- `player.spawn_point` sets a point in the Overworld, as `/spawnpoint` does.
+  `kind` is `point`, `bed` or `anchor`. Null is the world's spawn.
+- `player.kick` works for `guest` players only. The host, a split-screen
+  player (it plays at the host's computer) and an agent are errors. The player
+  leaves after the events being delivered, with what was sent to them before.
+
+```json
+{"op": "player.message", "all": true, "text": {"text": "The shop is open", "color": "gold"}}
+{"op": "player.actionbar", "player": "5627dd98-...", "text": "3 coins"}
+{"op": "player.title", "players": ["5627dd98-..."], "title": "Day 3", "times": [10, 40, 10]}
+{"op": "player.give", "player": "5627dd98-...", "item": {"id": "minecraft:arrow", "count": 64}, "drop": true}
+{"given": 40, "dropped": 24, "left": 0}
+{"op": "player.take", "player": "5627dd98-...", "item": "minecraft:emerald", "count": 5, "whole": true}
+{"taken": 5, "left": 2}
+{"op": "player.inventory", "player": "5627dd98-...", "slots": ["armor.*", "weapon.offhand"]}
+{"armor.chest": null, "armor.feet": null, "armor.head": {"id": "minecraft:iron_helmet", "count": 1}, "armor.legs": null, "weapon.offhand": null}
+{"op": "player.set_slot", "player": "5627dd98-...", "slot": "hotbar.0", "item": "minecraft:compass"}
+{"op": "player.game_mode", "player": "5627dd98-...", "mode": "adventure"}
+{"op": "player.experience", "player": "5627dd98-...", "levels": -1}
+{"op": "player.hunger", "player": "5627dd98-...", "food": 20, "saturation": 5}
+{"op": "player.advancement", "player": "5627dd98-...", "advancement": "minecraft:story/mine_stone", "grant": true}
+{"done": true, "changed": true, "criteria": {"get_stone": true}}
+{"op": "player.spawn_point", "player": "5627dd98-...", "pos": [0, 70, 0], "yaw": 90}
+{"op": "player.kick", "player": "5627dd98-...", "reason": "The round is over"}
+```
+
 ## Screens
 
 `dialog.show` uses Java's data-driven [dialogs](gameplay.md): text, items,
 inputs and buttons. A button whose action is `custom` or `dynamic/custom`
-sends `dialog.answered` with `player`, the action's `id` and its `payload`,
-which for `dynamic/custom` holds the inputs' values. As in Java, a button with
+sends `dialog.answered` with `player`, the `dialog`'s number, the action's
+`id` and its `payload`, which for `dynamic/custom` holds the inputs' values. As in Java, a button with
 another action, and closing a dialog that has no exit action, sends nothing.
 
 `menu.show` opens a chest-like menu of 1 to 6 rows of nine. A menu has an
@@ -467,18 +588,123 @@ slots then goes where the menu's `on_close` says:
   makes a menu with the same name. The items the mod makes such a menu with
   are only its first ones: once players have emptied it, it stays empty.
 
-`menu.clicked` has `player`, `menu`, `slot`, `click` and `button`, and is sent
-for `button` slots only. `click` is one of Java's click types: `pickup`,
+`menu.clicked` has `player`, `menu`, `name`, `slot`, `click` and `button`, and
+is sent for `button` slots only. `click` is one of Java's click types: `pickup`,
 `quick_move`, `swap`, `clone`, `throw` or `pickup_all`. A double click sends
 `pickup` twice and then `pickup_all`. `button` is 0 left or 1 right, for
 `swap` the hotbar slot (0 to 8, or 40 for the off hand), for `throw` 1 with
 the whole stack, and 2 for `clone`, which only Creative players send.
-`menu.closed` has `player` and `menu`, once for each player who was looking.
+`menu.closed` has `player`, `menu` and `name`, once for each player who was
+looking.
 
 A player who is dead, a spectator or between levels can't be shown a menu.
 Dialogs and menus work for the host, split-screen players and LAN guests with
 no mod installed. A split-screen player's opens in their own view and is
 answered as that player.
+
+### Menus
+
+`menu.show` makes a menu and opens it for one or several players, in place of
+the screen they have open. Everyone gets it, or nobody and an error. The
+menu's number is the mod's to keep: other mods' menus are "there is no menu".
+
+| Operation | Arguments (default) | Reply |
+|---|---|---|
+| `menu.show` | `player` or `players`; `rows` (1 to 6), `title` (none), `slots` (none), `rest` (`normal`): the kind of the slots not in `slots`, `on_close` (`return`), `name` (`menu`; needed for `keep`; 128 bytes) | `{"menu": number}` |
+| `menu.show` | `player` or `players`; `menu`: one of the mod's own that is open, for more players | `{"menu": number}` |
+| `menu.get` | `menu` | `{"name", "title", "rows", "on_close", "players", "slots"}` |
+| `menu.update` | `menu`; `title`, `slots` or both; `take` (false) | `{"replaced": [{"slot", "item"}, ...]}` |
+| `menu.close` | `menu`; `player` or `players` (everyone who looks) | how many looked |
+
+An entry of `slots` is `{"slot": 0 to rows × 9 - 1, "kind", "item"}`, from the
+top left. In `menu.show` a `kind` left out is `rest`. In `menu.update` a
+`kind` or `item` left out stays as it is, and `"item": null` empties the slot;
+where the kind changes between one that holds real items (`normal`, `output`)
+and one that shows a picture (`locked`, `button`) without a new `item`, the
+slot is emptied, so a picture never becomes an item. A slot named twice is an
+error. `menu.get` lists every slot, and in `players` who looks, the longest
+first.
+
+```json
+{"op": "menu.show", "player": "5627dd98-...", "rows": 1, "title": "Shop", "rest": "locked", "slots": [
+  {"slot": 0, "kind": "normal"},
+  {"slot": 8, "kind": "button", "item": {"id": "minecraft:emerald", "components": {"minecraft:custom_name": "Buy"}}}]}
+{"menu": 7}
+{"op": "menu.get", "menu": 7}
+{"name": "menu", "title": "Shop", "rows": 1, "on_close": "return", "players": ["5627dd98-..."],
+ "slots": [{"slot": 0, "kind": "normal", "item": {"id": "minecraft:diamond", "count": 3}}, ...]}
+{"op": "menu.update", "menu": 7, "take": true, "slots": [{"slot": 0, "item": {"id": "minecraft:diamond", "count": 2}}]}
+{"replaced": [{"slot": 0, "item": {"id": "minecraft:diamond", "count": 3}}]}
+{"op": "menu.close", "menu": 7}
+```
+
+**No item is lost.** `menu.update` answers with the real items it put
+something else in place of, as they were at that moment: a player may have
+moved them since the mod last looked. They have gone where the menu's
+`on_close` says, as if it had closed: to the player who has looked the longest
+(what doesn't fit drops), on the ground by them, or away with the menu's kept
+items. With `"take": true` they are the mod's instead, and gone unless it does
+something with them. That is how a mod takes a payment: read the slot with
+`menu.get`, put back one fewer with `take`, and give the goods. A kept menu
+holds 256 replaced stacks at most; then `menu.update` is an error until it
+closes.
+
+Every player shown a menu gets one `menu.closed`, however it ended: they
+closed it, died, left the level or the game, were shown another menu, or the
+mod closed it. Showing a menu again to a player who has it open changes
+nothing. When several look, the last to go settles the items; `menu.close` for
+everyone leaves them to the one who has looked the longest. When a mod is
+stopped, and when the world closes, its menus close and the items go the same
+way. There can be 1,024 menus at once and 1,024 kept ones, of all mods.
+
+### Dialogs
+
+| Operation | Arguments (default) | Reply |
+|---|---|---|
+| `dialog.show` | `player` or `players`; `dialog`: Java's dialog JSON, or the id of one from a data pack | `{"dialog": number}` |
+| `dialog.close` | `player` or `players`; `dialog` (any of the mod's) | how many players it was closed for |
+
+`dialog.show` takes the place of a dialog that is open. Everyone gets it, or
+nobody and an error. The number is this showing's, counted by each mod for
+itself. A dialog is 64 KiB at most, as JSON and in the text it shows.
+`dialog.close` closes the dialog this mod showed the player last, or its
+waiting screen (`after_action` `wait_for_response`), and never another's. It
+also counts a player who has closed it, since Java's client doesn't say so.
+
+```json
+{"op": "dialog.show", "player": "5627dd98-...", "dialog": {"type": "minecraft:confirmation", "title": "Buy a sword?",
+  "yes": {"label": "Yes", "action": {"type": "custom", "id": "shop:buy", "payload": {"item": "sword"}}},
+  "no": {"label": "No"}}}
+{"dialog": 3}
+{"op": "dialog.close", "player": "5627dd98-...", "dialog": 3}
+1
+```
+
+Only the mod that showed a dialog hears its answer, and only for an `id` that
+one of its buttons, or of the dialogs they open, sends. It hears one answer
+for each showing; with `after_action` `none` the dialog stays open and can be
+answered again. An answer that was on its way when the mod showed the same
+player another dialog with the same `id` counts for the new one.
+
+### What a mod hears
+
+These events go to the mod whose menu or dialog it is, with no subscription.
+Subscribing to them does nothing: a mod never hears about another's.
+
+```json
+{"event": "menu.clicked", "tick": 90, "player": "5627dd98-...", "menu": 7, "name": "menu", "slot": 8, "click": "pickup", "button": 0}
+{"event": "menu.closed", "tick": 95, "player": "5627dd98-...", "menu": 7, "name": "menu"}
+{"event": "dialog.answered", "tick": 99, "player": "5627dd98-...", "dialog": 3, "id": "shop:buy", "payload": {"item": "sword"}}
+```
+
+`payload` is what the player's game sent, or null, and a changed game can send
+anything: check it. It is 64 KiB at most. Of one player's clicks and answers,
+40 reach the mods at once and one more each tick; an answer counts one more
+for every 2 KiB. The rest are dropped, but `menu.closed` never is. A dialog
+can pause a single-player game: its answer is delivered all the same, and
+`tick` stands still meanwhile.
+
+### The HUD and keys
 
 Client code draws a HUD as a list of rectangles, text, items and images
 (`hud.set`), anchored to a corner or edge and clipped to the view. The game
