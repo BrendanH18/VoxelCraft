@@ -139,9 +139,9 @@ fn halves_talk_between_a_server_and_its_guests() {
     assert!(own.mods.client.is_running("mine") && !host.mods.server.has("mine"));
     let [a, s, b] = ["Alex", "Sam", "Bare"].map(player_uuid);
     let nobody = player_uuid("Nobody");
-    for (player, has) in [(&a, true), (&s, true), (&b, false), (&nobody, false)] {
-        let reply = server_op(&mut host, "relay", json!({"op": "net.has", "player": player}));
-        assert_eq!(reply["ok"], has, "{player}");
+    for (name, has) in [("Alex", true), ("Sam", true), ("Bare", false), ("Nobody", false)] {
+        let reply = server_op(&mut host, "relay", json!({"op": "net.has", "player": player_uuid(name)}));
+        assert_eq!(reply["ok"], has, "{name}");
     }
     assert_eq!(client_op(&mut alex, "relay", json!({"op": "net.has"}))["ok"], true);
 

@@ -875,9 +875,9 @@ fn the_living_are_hurt_and_healed() {
     let mut s = Scene::new("e-hurt");
     let pig = s.summon("pig", [0.5, 60.0, 0.5]);
     let alex = offline_uuid("Alex");
-    for (id, most) in [(&pig, 10.0), (&alex, 20.0)] {
+    for (who, id, most) in [("the pig", &pig, 10.0), ("Alex", &alex, 20.0)] {
         let hurt = json!({"op": "entity.hurt", "entity": id, "amount": 4});
-        assert_eq!(s.ok(hurt.clone()), true, "{id}");
+        assert_eq!(s.ok(hurt.clone()), true, "{who}");
         assert_eq!(s.get(id)["health"], most - 4.0);
         assert_eq!(s.ok(json!({"op": "entity.heal", "entity": id, "amount": 1.5})), most - 2.5);
         assert_eq!(s.ok(json!({"op": "entity.heal", "entity": id, "amount": 1e6})), most);

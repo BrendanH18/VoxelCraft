@@ -4,7 +4,7 @@
 
 use serde_json::json;
 
-use super::appearance_tests::{join, open, pump, send};
+use super::appearance_tests::{join, open, settle};
 use super::*;
 use crate::app::mods::tests::Folder;
 use crate::app::mods::tests::support::recorder;
@@ -163,10 +163,7 @@ impl Play {
     /// The host has read what the guest sent, and the guest sees the result.
     #[track_caller]
     fn settle(&mut self) {
-        self.guest.lan_command("/list");
-        let seen = self.guest.console.lines.len();
-        pump(&mut self.host, &mut self.guest, |g| g.console.lines.len() > seen);
-        send(&mut self.host, &mut self.guest);
+        settle(&mut self.host, &mut self.guest);
     }
 
     /// The Attack or Use button goes down or up, as each player's own does.

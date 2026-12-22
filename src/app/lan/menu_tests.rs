@@ -4,18 +4,10 @@
 use voxelcraft::commands::dialog::Shown;
 use voxelcraft::session::menus::{Click, MenuSpec, Rule, Slot, What};
 
-use super::appearance_tests::{pair, pump, send};
+use super::appearance_tests::{pair, pump, send, settle};
 use super::*;
 use crate::inventory::Stack;
 use crate::item::Item;
-
-/// Waits until the host has read what the guest sent.
-fn settle(host: &mut Game, guest: &mut Game) {
-    guest.lan_command("/list");
-    let seen = guest.console.lines.len();
-    pump(host, guest, |g| g.console.lines.len() > seen);
-    send(host, guest);
-}
 
 #[test]
 fn a_guest_sees_a_mod_menu_clicks_it_and_loses_it() {
@@ -37,7 +29,9 @@ fn a_guest_sees_a_mod_menu_clicks_it_and_loses_it() {
         ..Default::default()
     };
     let id = host.mod_menus.create(spec).unwrap();
-    // The inventory is open when the menu takes its place.
+    // The inventory is open when the menu takes its place. A line that was on
+    // its way already isn't the answer that is waited for.
+    host.run_console_command("say late");
     guest.toggle_inventory();
     settle(&mut host, &mut guest);
     assert!(guest.inventory_open);

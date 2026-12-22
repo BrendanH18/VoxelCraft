@@ -65,6 +65,18 @@ pub(super) fn send(host: &mut Game, guest: &mut Game) {
     pump(host, guest, |g| g.lan.ready && g.day_time == marker);
 }
 
+/// Waits until the host has read what the guest sent, and the guest sees the
+/// result. The answer to `/list` tells: another line, such as that the guest
+/// joined, may still have been on its way.
+#[track_caller]
+pub(super) fn settle(host: &mut Game, guest: &mut Game) {
+    let answers = |g: &Game| g.console.lines.iter().filter(|l| l.as_str().contains(" players online: ")).count();
+    let before = answers(guest);
+    guest.lan_command("/list");
+    pump(host, guest, |g| answers(g) > before);
+    send(host, guest);
+}
+
 fn mesh(game: &mut Game, eye: DVec3) -> &model::EntityMesh {
     // The normal render path interpolates the pose, including the swing
     // and walk, before submitting the model and its held items.
