@@ -47,6 +47,8 @@ pub struct PlayerSession {
     pub inventory: Inventory,
     pub vitals: Vitals,
     pub mode: GameMode,
+    /// v1.13 Track 0: what this player's actions tell the mods and ask them.
+    pub mods: crate::mods::Mods,
     /// Transient workstation inputs are owned by the player, not a device.
     pub work: [Option<Stack>; 3],
     /// v0.15 Track B: the stonecutter recipe (`selectedRecipeIndex`) or loom
@@ -452,6 +454,7 @@ impl PlayerSession {
             inventory: Inventory::default(),
             vitals: Vitals::default(),
             mode: GameMode::Survival,
+            mods: Default::default(),
             work: [None; 3],
             work_choice: None,
             work_input: None,
@@ -507,6 +510,7 @@ impl PlayerSession {
             inventory,
             vitals,
             mode,
+            mods: Default::default(),
             work: [None; 3],
             work_choice: None,
             work_input: None,

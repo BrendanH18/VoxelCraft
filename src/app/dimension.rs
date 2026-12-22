@@ -493,6 +493,8 @@ impl Game {
     /// Sets up a freshly loaded dimension's containers and items.
     pub(super) fn restore_dimension(&mut self, props: &BTreeMap<String, String>, resume_host: bool) {
         self.mobs.entities.dimension = self.dimension;
+        self.world.mods = self.mods.server.clone();
+        self.mobs.entities.mods = self.mods.server.clone();
         self.tickets = props
             .get(super::levels::TICKETS_KEY)
             .map_or_else(Default::default, |t| voxelcraft::world::tickets::Tickets::load(t));

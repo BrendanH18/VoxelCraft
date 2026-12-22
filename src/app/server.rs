@@ -512,6 +512,7 @@ pub fn run(args: &Args, dir: PathBuf) -> i32 {
             log::warn!("Can't keep up! Is the server overloaded? Running {ms}ms or {ticks} ticks behind");
         }
         game.poll_lan();
+        game.poll_mods();
         // v1.11 Track 2: a guest's `/stop`.
         if game.server_stopping() {
             break;
@@ -539,6 +540,15 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
         return None;
     }
     let level = config.level_name.clone();
+    // v1.13 Track 0: before anything reads the block tables.
+    let mods_dir = config.dir.join("mods");
+    if super::mods::world_in_mods(args, &mods_dir, &config.dir.join(&level)) {
+        log::error!(
+            "level-name can't be \"{level}\": that is the server's mods folder. Rename the world's folder and change level-name in server.properties, or start with --no-mods."
+        );
+        return None;
+    }
+    let mods = super::mods::load(args, Some(&mods_dir));
     let storage = Storage::new(config.dir.join(&level));
     if let Some(e) = super::linked_world(storage.dir(), &level) {
         log::error!("{e}");
@@ -619,6 +629,7 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
         packs,
         gilrs: None,
         loading: None,
+        mods,
     };
     let mut game = Game::start(shell, args, &config.dir, &level, new, data);
     game.session_lock = Some(lock);
@@ -643,6 +654,7 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
     // Every chunk the main level holds is a server's: none is meshed.
     game.world.set_background(true);
     game.lan.host = Some(listener);
+    game.open_mods();
     log::info!("Done ({:.3}s)! For help, type \"help\"", started.elapsed().as_secs_f64());
     // `initServer` ends with a full save (`saveEverything(false, true, true)`).
     game.save_everything(false);
@@ -706,6 +718,7 @@ impl Game {
         let Some(server) = self.server.as_mut() else { return };
         match server.step(players, sprinting) {
             Step::Paused { first } => {
+                self.mods.server.refill();
                 if first {
                     let seconds = server.config.pause_when_empty_seconds;
                     log::info!("Server empty for {seconds} seconds, pausing");
@@ -865,6 +878,7 @@ impl Game {
     /// the desktop game quits in). False when the world couldn't be saved.
     pub(super) fn stop_server(&mut self) -> bool {
         log::info!("Stopping server");
+        self.close_mods();
         log::info!("Saving players");
         log::info!("Saving worlds");
         self.log_level_saves();
@@ -907,17 +921,23 @@ pub(super) mod tests {
     }
 
     pub(in crate::app) fn start_test_server(dir: &std::path::Path) -> Game {
-        try_start_test_server(dir).expect("the server opens")
+        try_start_test_server(dir, &[]).expect("the server opens")
     }
 
-    fn try_start_test_server(dir: &std::path::Path) -> Option<Game> {
-        let args = crate::parse_args_from(["--server".to_string(), dir.display().to_string()]).unwrap();
+    /// With `extra` options after `--server`.
+    pub(in crate::app) fn try_start_test_server(dir: &std::path::Path, extra: &[&str]) -> Option<Game> {
+        let options = ["--server".to_string(), dir.display().to_string()];
+        let args = crate::parse_args_from(options.into_iter().chain(extra.iter().map(|a| a.to_string()))).unwrap();
+        open(&args, test_config(dir))
+    }
+
+    pub(in crate::app) fn test_config(dir: &std::path::Path) -> Config {
         let mut config = Config::new(dir.to_owned());
         config.address = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         config.seed = Some(1);
         // Java 26.4's `white-list` is on by default; these guests aren't on it.
         config.white_list = false;
-        open(&args, config)
+        config
     }
 
     fn join_alex(game: &mut Game) -> Connection {
@@ -1250,12 +1270,12 @@ pub(super) mod tests {
         let saved = fs::read(&level).unwrap();
         let before_restart = generation();
         fs::write(tree.join("earlier.json"), "{").unwrap();
-        assert!(try_start_test_server(&dir).is_none(), "a broken pack must not start a partial world");
+        assert!(try_start_test_server(&dir, &[]).is_none(), "a broken pack must not start a partial world");
         assert_eq!(fs::read(&level).unwrap(), saved);
         assert_eq!(generation(), before_restart);
         fs::write(tree.join("earlier.json"), entry).unwrap();
         fs::write(pack.join("pack.mcmeta"), "broken").unwrap();
-        assert!(try_start_test_server(&dir).is_none(), "a saved selection cannot silently disappear");
+        assert!(try_start_test_server(&dir, &[]).is_none(), "a saved selection cannot silently disappear");
         assert_eq!(fs::read(&level).unwrap(), saved);
         assert_eq!(generation(), before_restart);
         fs::write(pack.join("pack.mcmeta"), new_pack_mcmeta("reload test")).unwrap();
@@ -1294,7 +1314,7 @@ pub(super) mod tests {
         assert!(safe.stop_server());
         drop(safe);
         assert_eq!(fs::read_to_string(tree.join("earlier.json")).unwrap(), "{");
-        assert!(try_start_test_server(&dir).is_none(), "safe mode must be explicit at each failed open");
+        assert!(try_start_test_server(&dir, &[]).is_none(), "safe mode must be explicit at each failed open");
         fs::write(tree.join("earlier.json"), entry).unwrap();
         let game = start_test_server(&dir);
         assert!(by_key("demo:progress").is_some());

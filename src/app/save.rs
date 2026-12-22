@@ -50,8 +50,10 @@ impl Game {
             self.last_save = Instant::now();
             return;
         }
+        self.before_mod_save();
         self.settle_crystal_hits();
         let mut props = std::collections::BTreeMap::new();
+        let mods = self.save_mods(&mut props);
         props.insert("loot_sequences".into(), self.world.loot_sequences.serialize());
         props.insert("maps".into(), self.world.maps.serialize());
         // v1.5 Track 3: written only once there is something to keep.
@@ -194,7 +196,7 @@ impl Game {
         // reported though the level swapped in saves.
         let background_saved = self.save_background_levels(seed);
         if self.world.writes_records() {
-            self.save_regions(seed, props, wait, background_saved);
+            self.save_regions(seed, props, mods, wait, background_saved);
             self.last_save = Instant::now();
             return;
         }
@@ -213,7 +215,7 @@ impl Game {
         }
         let chunks = self.world.modified_chunks();
         // The overworld saves with the player; the Nether in its own folder.
-        let result = match self.dimension {
+        let result = mods.write().and_then(|()| match self.dimension {
             Dimension::Overworld => {
                 props.extend(self.dimension_props());
                 let player = self.host_place();
@@ -227,7 +229,7 @@ impl Game {
                     self.storage.save_level(&LevelInfo { seed, player, props })
                 })
             }
-        };
+        });
         match result {
             Ok(()) => {
                 if background_saved {
@@ -303,6 +305,7 @@ impl Game {
         &mut self,
         seed: u64,
         mut props: std::collections::BTreeMap<String, String>,
+        mods: voxelcraft::mods::Save,
         wait: bool,
         background_saved: bool,
     ) {
@@ -325,6 +328,7 @@ impl Game {
         };
         let Some(store) = self.world.regions() else { return };
         store.after_writes(move || {
+            mods.write()?;
             dimension.save_level(&own)?;
             if let Some(level) = player_level {
                 root.save_level(&level)?;

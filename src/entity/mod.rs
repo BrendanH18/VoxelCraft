@@ -1842,6 +1842,8 @@ pub struct Entities {
     pub(crate) loot_players: Vec<(PlayerId, crate::loot_data::EntityView)>,
     /// Shared with the level only while a pack resolves loot text.
     pub loot_text: Option<std::sync::Arc<crate::loot_data::lore::GameText>>,
+    /// v1.13 Track 0: what the entities tell the mods and ask them.
+    pub mods: crate::mods::Mods,
     /// R13b: the POI tickets villagers in other dimensions hold here.
     pub(super) foreign_claims: Vec<villager_poi::AwayClaim>,
     next_villager_id: u64,
@@ -2130,6 +2132,7 @@ impl Entities {
             trade_sequences: None,
             loot_players: Vec::new(),
             loot_text: None,
+            mods: Default::default(),
             foreign_claims: Vec::new(),
             next_villager_id: 1,
             raids: Default::default(),

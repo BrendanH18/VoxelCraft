@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+#[path = "../../tests/fixtures/mods/support.rs"]
+mod support;
+
 use super::*;
 use crate::commands::{LevelRef, Server};
 use crate::entity::Entities;
@@ -12,6 +15,7 @@ use crate::resource_pack::zip;
 use crate::rules::GameRules;
 use crate::world::World;
 use crate::world::terrain::Generator;
+use support::{manifest, module, puppet, recorder};
 
 /// A mods folder of its own, removed at the end.
 struct Folder(PathBuf);
@@ -20,14 +24,6 @@ impl Drop for Folder {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
-}
-
-fn manifest(id: &str, more: Value) -> Vec<u8> {
-    let mut m = json!({"id": id, "version": "1.0.0", "api": 1});
-    for (k, v) in more.as_object().unwrap() {
-        m[k] = v.clone();
-    }
-    m.to_string().into_bytes()
 }
 
 impl Folder {
@@ -84,51 +80,12 @@ impl Folder {
     }
 }
 
-fn puppet() -> Vec<u8> {
-    wat::parse_str(include_str!("../../tests/fixtures/mods/puppet.wat")).unwrap()
-}
-
-/// A mod that stores what it hears; `answer` may be empty.
-fn recorder(subscribe: Value, answer: &str) -> Vec<u8> {
-    let quoted = |s: &str| s.replace('"', "\\\"");
-    let mut request = json!({"op": "events.subscribe"});
-    for (k, v) in subscribe.as_object().unwrap() {
-        request[k] = v.clone();
-    }
-    let text = include_str!("../../tests/fixtures/mods/recorder.wat")
-        .replace("\"SUBSCRIBE\"", &format!("\"{}\"", quoted(&request.to_string())))
-        .replace("\"ANSWER\"", &format!("\"{}\"", quoted(answer)));
-    wat::parse_str(text).unwrap()
-}
-
 /// What a [`recorder`] heard, in order.
 fn heard(mods: &Mods, id: &str) -> Vec<Value> {
     mods.with_me(id, |me| {
         let keys: Vec<String> = me.storage.keys("").map(str::to_owned).collect();
         keys.iter().map(|k| me.storage.get(k).unwrap().clone()).collect()
     })
-    .unwrap()
-}
-
-/// A module with every import, one page of memory and these bodies.
-fn module(init: &str, event: &str) -> Vec<u8> {
-    wat::parse_str(format!(
-        r#"(module
-            (import "voxelcraft" "call" (func $call (param i32 i32) (result i32)))
-            (import "voxelcraft" "read" (func $read (param i32 i32) (result i32)))
-            (import "voxelcraft" "answer" (func $answer (param i32 i32)))
-            (import "voxelcraft" "log" (func $log (param i32 i32 i32)))
-            (import "voxelcraft" "block_get" (func $block_get (param i32 i32 i32 i32) (result i32)))
-            (import "voxelcraft" "block_set" (func $block_set (param i32 i32 i32 i32 i32) (result i32)))
-            (import "voxelcraft" "random" (func $random (result i64)))
-            (memory (export "memory") 1)
-            (global $n (mut i32) (i32.const 0))
-            (func $deep (param i32) (result i32)
-                (i32.add (call $deep (i32.add (local.get 0) (i32.const 1))) (i32.const 1)))
-            (func (export "vc_api") (result i32) (i32.const 1))
-            (func (export "vc_init") {init})
-            (func (export "vc_event") (param $len i32) {event}))"#
-    ))
     .unwrap()
 }
 
