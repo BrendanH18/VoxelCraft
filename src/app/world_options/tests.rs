@@ -5,13 +5,13 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use voxelcraft::lan::Packet;
+use voxelcraft::lan::{Connection, Packet};
 use voxelcraft::mods::Installed;
 use voxelcraft::optimize;
 
 use super::*;
 use crate::app::mods::tests::Folder;
-use crate::app::server::tests::{join_player, test_config};
+use crate::app::server::tests::test_config;
 use crate::app::startup::WorldData;
 use crate::app::title::worlds::summary;
 use crate::app::{App, Game};
@@ -282,7 +282,8 @@ fn a_servers_world_reaches_its_guests() {
     assert_eq!((guest.world.generator.dimension, kind_of(&guest)), (Dimension::Nether, &sandy()));
 
     // Another guest's first packet carries them too.
-    let mut bo = join_player(&mut host, "Bo");
+    let mut bo = Connection::connect(host.lan.host.as_ref().unwrap().address, "Bo").unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
     let options = loop {
         assert!(Instant::now() < until, "Bo is welcomed");
         host.poll_lan();
