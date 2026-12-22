@@ -308,7 +308,7 @@ fn pictures_of_packs_go_into_the_atlas_and_make_room() {
         assert_eq!(show(&mut game, &four).len(), 4, "turn {turn}");
     }
     assert!(game.packs.use_mods(false));
-    game.packs.apply(&mut game.renderer, &mut game.audio);
+    game.packs.note_applied();
     assert!(show(&mut game, &own).is_empty());
 }
 

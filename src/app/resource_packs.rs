@@ -92,6 +92,13 @@ impl Packs {
         changed
     }
 
+    /// What [`Packs::apply`] does for those who keep packs open, for the
+    /// games of tests, which have no renderer.
+    #[cfg(test)]
+    pub(super) fn note_applied(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+    }
+
     /// The Resource Packs screen's Done (`PackSelectionScreen.onClose` and
     /// `Options.updateResourcePacks`): `repo` (the screen's copy, read
     /// again while it was open) with the screen's lists as the selection,
