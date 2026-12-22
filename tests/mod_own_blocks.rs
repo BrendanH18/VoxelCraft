@@ -2,7 +2,6 @@
 //! mod whose block it is hears, and only when it subscribed.
 
 #[path = "mod_content/gems.rs"]
-#[allow(dead_code)]
 mod gems;
 #[path = "fixtures/mods/support.rs"]
 #[allow(dead_code)]
@@ -76,7 +75,7 @@ fn a_mod_hears_of_its_own_blocks_only() {
         "event": "block.neighbour", "tick": 0, "level": "minecraft:overworld", "pos": [8, 140, 8],
         "block": {"id": "gems:crystal", "properties": {}},
     });
-    assert_eq!(events, [own.clone()]);
+    assert_eq!(events, std::slice::from_ref(&own));
     // Next to nothing of a mod's.
     w.set_block(at + IVec3::X * 4, Block::STONE);
     assert!(heard(&mods, "gems").is_empty());

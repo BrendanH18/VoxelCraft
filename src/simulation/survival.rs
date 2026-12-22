@@ -382,6 +382,8 @@ pub struct Vitals {
     /// The damage type of the hit that killed the player, while it is known
     /// (not saved: a restored dead player keeps only the text).
     killed_by: Option<super::damage::DamageType>,
+    /// v1.13 Track 5: who dealt that hit, or else has the kill credit.
+    pub(crate) slain_by: Option<crate::entity::trident::Owner>,
     /// v1.0 gap Track 8f: the player the death message names ("was slain
     /// by" them) until the game puts in their profile name
     /// ([`Vitals::name_killer`]). v1.0 gap Track 8g: any attacker, mob or
@@ -463,6 +465,7 @@ impl Default for Vitals {
             previous_fall_y: None,
             death: None,
             killed_by: None,
+            slain_by: None,
             killer: None,
             combat: Default::default(),
             credit_player: None,
@@ -845,6 +848,7 @@ impl Vitals {
             let (death, killer) = self.combat.death_message(cause, self.kill_credit());
             self.death = Some(death);
             self.killed_by = Some(cause.kind);
+            self.slain_by = super::death_message::attacker(cause).or(self.kill_credit());
             self.killer = killer;
             self.time_since_rest = 0;
         }

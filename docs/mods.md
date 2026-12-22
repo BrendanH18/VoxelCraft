@@ -247,7 +247,8 @@ exist is `null`.
 
 - Joining, leaving, respawning and changing level are found at the end of each
   tick by comparing with the tick before. Someone on the way to another level
-  is told of on arrival. When a world closes, everyone leaves, then
+  is told of on arrival. Split-screen players travel with the host, and each of
+  them has the event. When a world closes, everyone leaves, then
   `server.stop` comes, then the world and the mods' data are saved.
   `world.save` comes before every other save, except the one a host's trip to
   another level makes in the middle of a tick; the data is saved then too.

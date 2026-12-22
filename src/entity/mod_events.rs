@@ -117,6 +117,7 @@ impl Entities {
                 d.meet_mods(&self.mods, level);
             }
         }
+        self.tell_mob_deaths();
         for i in 0..self.mobs.len() {
             self.give_uuid(Key::Mob(i));
         }
@@ -168,8 +169,26 @@ impl Entities {
         (uuid.to_string().into(), type_id(self, key).into())
     }
 
-    /// `entity.died` for a mob whose death is being counted, once each.
-    pub(super) fn tell_mob_death(&self, m: &Mob) {
+    /// `entity.died` for the mobs that died since the last call, once each
+    /// and before what they dropped is told of.
+    pub(super) fn tell_mob_deaths(&mut self) {
+        if !self.mods.wants(Event::EntityDied) {
+            return;
+        }
+        for i in 0..self.mobs.len() {
+            let m = &self.mobs[i];
+            let told = m.death_told || m.gate.as_ref().is_some_and(|g| g.died);
+            if m.dying.is_none() || m.health > 0.0 || told {
+                continue;
+            }
+            self.tell_mob_death(m);
+            if let Some(g) = &mut self.mobs[i].gate {
+                g.died = true;
+            }
+        }
+    }
+
+    fn tell_mob_death(&self, m: &Mob) {
         self.mods.post(Event::EntityDied, || {
             let last = m.gate.as_ref().and_then(|g| g.last).or(m.last_cause.map(Told::from));
             let told = last.unwrap_or(Told::new("generic", None));
@@ -356,12 +375,14 @@ pub(crate) struct MobGate {
     unhurt: Option<Unhurt>,
     /// The last hit that landed, for its death.
     pub last: Option<Told>,
+    /// Its death was told.
+    died: bool,
 }
 
 impl MobGate {
     fn meet(slot: &mut Option<Box<MobGate>>, mods: &Mods, level: Dimension) {
         if slot.as_ref().is_none_or(|g| g.gate.level() != level) {
-            *slot = Some(Box::new(MobGate { gate: Gate::new(mods, level), unhurt: None, last: None }));
+            *slot = Some(Box::new(MobGate { gate: Gate::new(mods, level), unhurt: None, last: None, died: false }));
         }
     }
 }
@@ -576,7 +597,46 @@ impl Sculk {
     /// Which projectile moves now, for [`Sculk::tell_hit`].
     #[inline]
     pub(super) fn flies(&mut self, kind: &'static str, uuid: Uuid) {
-        self.flying = (kind, uuid);
+        (self.flying, self.met) = ((kind, uuid), None);
+    }
+
+    /// Keeps which block the projectile in flight met, from the events of
+    /// its update.
+    #[inline]
+    pub(super) fn note_block_met(&mut self, events: &[EntityEvent], from: usize) {
+        if self.mods.is_some() {
+            self.met = events.iter().skip(from).rev().find_map(|e| match e {
+                EntityEvent::ProjectileBlockHit { cell, pos, .. } => Some((*cell, *pos)),
+                _ => None,
+            });
+        }
+    }
+
+    /// `projectile.hit` for one that ended at `pos`, on the way `heading`.
+    /// `struck` is the block the vibration names, if it found one.
+    #[inline]
+    pub(super) fn tell_landing<W: crate::physics::BlockSource + ?Sized>(
+        &mut self,
+        world: &W,
+        pos: DVec3,
+        heading: DVec3,
+        struck: Option<(IVec3, Block)>,
+        source: EventSource,
+    ) {
+        if self.mods.is_none() {
+            return;
+        }
+        let there = |c: IVec3| world.block(c).map(|b| (c, b));
+        if let Some((cell, at)) = self.met.take() {
+            return self.tell_hit(at, there(cell), None, source);
+        }
+        // Most stop short of the block they were about to enter.
+        let step = heading.normalize_or_zero() * 0.1;
+        let ahead = || {
+            let cells = (1..=10).map(|i| (pos + step * f64::from(i)).floor().as_ivec3());
+            cells.filter_map(there).find(|(_, b)| b.is_solid())
+        };
+        self.tell_hit(pos, struck.or_else(ahead), None, source);
     }
 
     /// `projectile.hit`: the projectile in flight met a block, or an entity.

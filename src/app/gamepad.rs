@@ -852,6 +852,24 @@ impl Game {
         self.track_leaving(name, None);
     }
 
+    /// The last controller's button goes down or up in the next tick:
+    /// `attack`, or else `use`.
+    #[cfg(test)]
+    pub(super) fn press_pad(&mut self, attack: bool, pressed: bool) {
+        let press = match (attack, pressed) {
+            (true, true) => Press::MineDown,
+            (true, false) => Press::MineUp,
+            (false, true) => Press::UseDown,
+            (false, false) => Press::UseUp,
+        };
+        self.pads.seats.last_mut().unwrap().presses.push(press);
+    }
+
+    #[cfg(test)]
+    pub(super) fn press_pad_drop(&mut self) {
+        self.pads.seats.last_mut().unwrap().presses.push(Press::DropOne);
+    }
+
     /// `--pad-player`: seat an unplugged controller player holding a copy
     /// of the host's inventory, with a screen open.
     pub(super) fn virtual_pad(&mut self, screen: &str) {

@@ -80,6 +80,8 @@ pub struct Sculk {
     pub(super) mods: Option<(crate::mods::Mods, crate::world::terrain::Dimension)>,
     /// The projectile in flight now: its type and UUID.
     pub(super) flying: (&'static str, super::holder::Uuid),
+    /// The block it met and where, as its own update found it.
+    pub(super) met: Option<(IVec3, DVec3)>,
 }
 
 impl Sculk {
@@ -133,7 +135,7 @@ impl Sculk {
                     .into_iter()
                     .find_map(|c| world.block(c).filter(|b| b.is_solid()).map(|b| (c, b)))
             });
-        self.tell_hit(pos, struck, None, source);
+        self.tell_landing(world, pos, heading, struck, source);
         match struck {
             Some((cell, block)) => {
                 let center = cell.as_dvec3() + DVec3::splat(0.5);
@@ -154,6 +156,7 @@ impl Sculk {
         from: usize,
         source: EventSource,
     ) -> usize {
+        self.note_block_met(events, from);
         let mut landed = 0;
         let mut i = from.min(events.len());
         while i < events.len() {

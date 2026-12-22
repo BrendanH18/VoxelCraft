@@ -120,7 +120,7 @@ impl PlayerSession {
         }
         let Some(who) = self.mods.player(self.id) else { return };
         let cause = self.vitals.killed_by().map_or("generic", |k| k.id());
-        let killer = self.vitals.killer.as_ref().map(|k| k.owner);
+        let killer = self.vitals.slain_by;
         let level = who.level;
         self.mods.post(Event::PlayerDied, || {
             json!({

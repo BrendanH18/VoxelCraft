@@ -79,11 +79,11 @@ impl Entities {
             stats::Custom,
         };
         self.deeds.age();
+        self.tell_mob_deaths();
         for m in &self.mobs {
             if m.dying.is_none() || m.death_told || m.health > 0.0 {
                 continue;
             }
-            self.tell_mob_death(m);
             if let Some(player) = m.killer {
                 self.deeds.push(player, Deed::Event(PlayerEvent::Killed(m.kind)));
             }

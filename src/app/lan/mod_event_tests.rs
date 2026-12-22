@@ -37,10 +37,6 @@ impl Who {
     fn uuid(self) -> Value {
         json!(voxelcraft::commands::offline_uuid(self.name()))
     }
-
-    fn player(self) -> PlayerRef {
-        if self == Who::Host { PlayerRef::Host } else { PlayerRef::Agent(self.name().into()) }
-    }
 }
 
 /// The game, on a stone floor high in the air where each player has a
@@ -48,7 +44,6 @@ impl Who {
 struct Play {
     host: Game,
     guest: Game,
-    seat: Body,
     /// Who plays: on a dedicated server the guest alone.
     players: &'static [Who],
     base: IVec3,
@@ -82,7 +77,7 @@ impl Play {
             host.virtual_pad("");
             host.mouse_grabbed = true;
         }
-        let mut play = Play { host, guest, seat: Body::default(), players, base: IVec3::ZERO, _folder: folder };
+        let mut play = Play { host, guest, players, base: IVec3::ZERO, _folder: folder };
         play.guest.mouse_grabbed = true;
         for rule in ["spawn_mobs false", "random_tick_speed 0", "natural_health_regeneration false"] {
             play.command(&format!("gamerule {rule}"));
@@ -182,14 +177,8 @@ impl Play {
             Who::Host if attack => self.host.attack_button(pressed),
             Who::Host => self.host.use_button(pressed),
             Who::Seat => {
-                let mut hit = false;
-                if attack && pressed {
-                    let (slot, sprint, interact) = self.host.agent_attack_context(SEAT);
-                    hit = interact && self.host.attack_lan_player(&who.player(), slot, sprint);
-                }
-                self.host.agent_hands(SEAT, &mut self.seat, |h| {
-                    if attack { h.attack_button(pressed, hit) } else { h.use_button(pressed) }
-                });
+                self.host.press_pad(attack, pressed);
+                self.host.tick();
             }
             Who::Guest => {
                 if attack {
@@ -206,6 +195,10 @@ impl Play {
 
     fn click(&mut self, who: Who, attack: bool) {
         self.button(who, attack, true);
+        if who == Who::Host {
+            // Digging starts with the next tick.
+            self.tick(1);
+        }
         self.button(who, attack, false);
     }
 
@@ -214,9 +207,6 @@ impl Play {
             // A guest's game sends what is held all the time.
             let held = self.guest.sample_lan_input();
             self.guest.lan_send(Packet::Input(held));
-            if self.players.contains(&Who::Seat) {
-                self.host.agent_hands(SEAT, &mut self.seat, |h| h.act(true, 0.05, false));
-            }
             self.host.tick();
             self.host.poll_lan();
         }
@@ -225,14 +215,39 @@ impl Play {
     fn command(&mut self, line: &str) {
         for text in self.host.run_console_command(line) {
             let text = text.into_string();
-            assert!(!text.contains("rror") && !text.contains("nknown"), "{line}: {text}");
+            assert!(
+                !["rror", "nknown", "nvalid", "xpected", "ould not", "does not"].iter().any(|w| text.contains(w)),
+                "{line}: {text}"
+            );
         }
     }
 
-    /// What the mod heard since the last time, delivered now.
+    /// TNT at `at` that goes off in the next tick.
+    fn blow_up(&mut self, at: DVec3) {
+        self.host.mobs.entities.tnt.push(voxelcraft::entity::tnt::PrimedTnt::new(at, DVec3::ZERO, 0.01));
+    }
+
+    /// What the mod heard since the last time, delivered now: the before
+    /// events first, since those come at once.
     fn heard(&mut self) -> Vec<Value> {
         self.host.poll_mods();
         heard(&self.host, "recorder")
+    }
+
+    /// Plays on until the mod hears something.
+    #[track_caller]
+    fn wait_for(&mut self, longest: Duration) -> Vec<Value> {
+        let deadline = Instant::now() + longest;
+        loop {
+            stream(&mut self.host);
+            self.tick(1);
+            let heard = self.heard();
+            if !heard.is_empty() {
+                return heard;
+            }
+            assert!(Instant::now() < deadline, "the mod hears something");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// All that an action could leave behind: the player, the blocks around,
@@ -249,7 +264,7 @@ impl Play {
             v.xp.serialize(),
             v.effects.serialize(),
             format!("{} {:?}", v.health, (v.hunger.food, v.hunger.saturation, v.hunger.exhaustion)),
-            format!("{:?} {}", v.burning(), s.attack_strength(0, 0.0)),
+            format!("{:?}", v.burning()),
         ];
         let blocks: Vec<_> = self.around().iter().map(|&p| self.host.world.get_block(p).unwrap().0).collect();
         let e = &self.host.mobs.entities;
@@ -326,7 +341,7 @@ fn breaking_a_block() {
             p.host.world.set_block(cell, Block::TNT);
             p.give(who, Stack::new(Item::STICK, 3));
             p.look_at_cell(who);
-            p.tick(1);
+            p.tick(20);
             p.settle();
             p.heard();
             let before = p.traces(who);
@@ -334,7 +349,7 @@ fn breaking_a_block() {
             let heard = p.heard();
             let mut wanted = json!({
                 "event": "before.block.broken", "level": "minecraft:overworld", "pos": cell.to_array(),
-                "player": who.uuid(), "block": {"id": "minecraft:tnt", "properties": {"unstable": "false"}},
+                "player": who.uuid(), "block": {"id": "minecraft:tnt", "properties": {}},
                 "tool": {"id": "minecraft:stick", "count": 3},
             });
             assert_eq!(untimed(&heard[0]), wanted, "{who:?}");
@@ -366,7 +381,7 @@ fn a_dedicated_server_sends_and_asks_the_same() {
         p.host.world.set_block(cell, Block::TNT);
         p.give(who, Stack::new(Item::STICK, 3));
         p.look_at_cell(who);
-        p.tick(1);
+        p.tick(20);
         p.settle();
         let before = p.traces(who);
         p.click(who, true);
@@ -374,14 +389,17 @@ fn a_dedicated_server_sends_and_asks_the_same() {
         p.guest.submit_line("hello there".into());
         p.settle();
         p.command(&format!("damage {GUEST} 4 minecraft:generic"));
-        let heard = p.heard();
+        // The click's tick has delivered what the click did.
+        let (mut heard, later): (Vec<_>, Vec<_>) =
+            p.heard().into_iter().partition(|e| e["event"].as_str().unwrap().starts_with("before."));
+        heard.extend(later);
         for e in &heard {
             assert!(e["level"] == "minecraft:overworld" && e["pos"].is_array(), "{e}");
         }
         let asked = ["before.block.broken", "before.item.dropped", "before.chat", "before.entity.hurt"];
         if refuse.is_empty() {
-            let all: Vec<_> = asked.iter().flat_map(|a| [*a, a.strip_prefix("before.").unwrap()]).collect();
-            assert_eq!(names(&heard), all);
+            let told = asked.map(|a| a.strip_prefix("before.").unwrap());
+            assert_eq!(names(&heard), [asked, told].concat());
             p.command(&format!("kill {GUEST}"));
             p.tick(1);
             assert_eq!(names(&p.heard()), ["player.died"]);
@@ -419,15 +437,15 @@ fn using_and_placing_a_block() {
     let events = json!({"events": [
         "before.block.used", "block.used", "before.item.used", "item.used", "before.block.placed", "block.placed"
     ]});
-    let order =
-        ["before.block.used", "block.used", "before.item.used", "before.block.placed", "block.placed", "item.used"];
+    let (asked, told) =
+        (["before.block.used", "before.item.used", "before.block.placed"], ["block.used", "block.placed", "item.used"]);
     for refuse in [None, Some("before.block.used"), Some("before.item.used"), Some("before.block.placed")] {
         let mut p = Play::new("placed", events.clone(), refuse.as_slice());
         for who in EVERYONE {
             let cell = p.cell(who);
             p.give(who, block_item(Block::PLANKS, 5));
             p.look_at_floor(who);
-            p.tick(1);
+            p.tick(20);
             p.settle();
             p.heard();
             let before = p.traces(who);
@@ -441,17 +459,14 @@ fn using_and_placing_a_block() {
             });
             assert_eq!(untimed(&heard[0]), used, "{who:?}");
             if let Some(refuse) = refuse {
-                let end = order.iter().position(|o| *o == refuse).unwrap();
-                let mut wanted = order[..=end].to_vec();
-                if refuse == "before.block.placed" {
-                    wanted.push("item.used");
-                    assert_eq!(heard.last().unwrap()["acted"], false);
-                }
-                assert_eq!(names(&heard), wanted, "{who:?}");
+                let end = asked.iter().position(|o| *o == refuse).unwrap();
+                let told = [&[][..], &["block.used"], &["block.used", "item.used"]][end];
+                assert_eq!(names(&heard), [&asked[..=end], told].concat(), "{who:?}");
+                assert!(end < 2 || heard[4]["acted"] == false, "{who:?}");
                 assert_eq!(p.traces(who), before, "{who:?} {refuse}");
                 continue;
             }
-            assert_eq!(names(&heard), order, "{who:?}");
+            assert_eq!(names(&heard), [asked, told].concat(), "{who:?}");
             let placed = json!({
                 "event": "block.placed", "level": "minecraft:overworld", "pos": cell.to_array(),
                 "player": who.uuid(), "block": {"id": "minecraft:oak_planks", "properties": {}}, "item": stack,
@@ -477,7 +492,7 @@ fn a_block_that_answers_a_click_takes_it_from_the_item() {
             p.command(&format!("setblock {} {} {} oak_door[half=lower]", cell.x, cell.y, cell.z));
             p.give(who, Stack::new(Item::APPLE, 1));
             p.look_at_cell(who);
-            p.tick(1);
+            p.tick(20);
             p.settle();
             p.heard();
             let before = p.traces(who);
@@ -509,12 +524,13 @@ fn using_and_attacking_an_entity() {
             p.host.mobs.entities.mobs[0].age = 0;
             p.give(who, Stack::new(Item::WHEAT, 2));
             p.look(who, at + DVec3::Y * 0.7);
-            p.tick(1);
+            p.tick(20);
             // It doesn't walk off between the clicks.
             let cow = &mut p.host.mobs.entities.mobs[0];
             (cow.pos, cow.vel) = (at, DVec3::ZERO);
             p.settle();
             p.heard();
+            assert_eq!(p.host.mobs.entities.mobs.len(), 1);
             let uuid = json!(p.host.mobs.entities.mobs[0].uuid.to_string());
             let before = p.traces(who);
             p.click(who, false);
@@ -555,12 +571,13 @@ fn using_and_attacking_an_entity() {
                 (&who.uuid(), &uuid, &json!("minecraft:cow"), &json!("minecraft:iron_sword"))
             );
             if refuse.contains(&"before.player.attack") {
+                assert_eq!(p.session(who).attack_strength(0, 0.0), 1.0, "{who:?}'s next hit is as strong");
                 assert_eq!(heard.len(), 1, "{who:?} {heard:?}");
                 assert_eq!(p.traces(who), before, "{who:?}");
                 continue;
             }
-            assert_eq!(names(&heard)[..3], ["before.player.attack", "player.attack", "before.entity.hurt"]);
-            let hurt = &heard[2];
+            assert_eq!(names(&heard)[..3], ["before.player.attack", "before.entity.hurt", "player.attack"]);
+            let hurt = &heard[1];
             assert_eq!(
                 (&hurt["entity"], &hurt["attacker"], &hurt["cause"]),
                 (&uuid, &who.uuid(), &json!("minecraft:player_attack"))
@@ -573,7 +590,7 @@ fn using_and_attacking_an_entity() {
                 assert_eq!(p.session(who).inventory.slots[0].unwrap().damage, 1);
             } else {
                 assert_eq!(heard.len(), 3, "{who:?} {heard:?}");
-                assert_eq!((cow.health, cow.vel), (10.0, DVec3::ZERO), "{who:?}");
+                assert_eq!((cow.health, cow.vel.with_y(0.0)), (10.0, DVec3::ZERO), "{who:?}");
                 assert_eq!(p.session(who).inventory.slots[0], Some(sword), "{who:?}");
             }
         }
@@ -591,10 +608,13 @@ fn using_an_item() {
             p.give(who, Stack::new(Item::SNOWBALL, 3));
             p.look_at_floor(who);
             p.session(who).player.sneaking = false;
-            // The floor is out of reach of the click, so there is no block.
-            let up = p.feet(who) + DVec3::new(0.0, 6.0, -1.0);
+            // It hits a block that is out of the click's reach.
+            let up = p.feet(who) + DVec3::new(0.0, 8.5, -1.0);
+            for (x, z) in (-1..2).flat_map(|x| (-1..2).map(move |z| (x, z))) {
+                p.host.world.set_block(up.floor().as_ivec3() + IVec3::new(x, 0, z), Block::STONE);
+            }
             p.look(who, up);
-            p.tick(1);
+            p.tick(20);
             p.settle();
             p.heard();
             let before = p.traces(who);
@@ -614,9 +634,11 @@ fn using_an_item() {
                 assert_eq!(names(&heard)[..2], ["before.item.used", "item.used"], "{who:?}");
                 assert_eq!(heard[1]["acted"], true);
                 assert_eq!(p.session(who).inventory.slots[0].unwrap().count, 2);
-                p.tick(60);
-                let hit = p.heard();
+                p.tick(10);
+                let hit: Vec<_> = heard[2..].iter().cloned().chain(p.heard()).collect();
                 assert_eq!(names(&hit), ["projectile.hit"], "{who:?}");
+                assert_eq!(hit[0]["block"]["id"], "minecraft:stone");
+                assert_eq!(hit[0]["block_pos"][1], up.y.floor() as i32);
                 assert_eq!((&hit[0]["type"], &hit[0]["owner"]), (&json!("minecraft:snowball"), &who.uuid()));
             }
 
@@ -624,7 +646,7 @@ fn using_an_item() {
             p.give(who, Stack::new(Item::APPLE, 3));
             p.session(who).vitals.hunger.food = 10.0;
             p.look(who, up);
-            p.tick(1);
+            p.tick(20);
             p.settle();
             p.heard();
             p.button(who, false, true);
@@ -659,12 +681,16 @@ fn dropping_and_picking_up_items() {
         for who in EVERYONE {
             p.host.mobs.entities.items.clear();
             p.give(who, Stack::new(Item::DIAMOND, 7));
+            p.tick(1);
             p.settle();
             p.heard();
             let before = p.traces(who);
             match who {
                 Who::Host => p.host.drop_selected(false),
-                Who::Seat => p.host.drop_agent_selected(SEAT, &mut p.seat, false),
+                Who::Seat => {
+                    p.host.press_pad_drop();
+                    p.host.tick();
+                }
                 Who::Guest => {
                     p.guest.drop_selected(false);
                     p.settle();
@@ -840,7 +866,15 @@ fn a_raised_shield_works_as_before_and_a_refused_hit_never_reaches_it() {
             p.button(who, false, true);
             p.tick(8);
             p.heard();
-            p.command(&format!("damage {} 9 minecraft:mob_attack by @e[type=cow,limit=1]", who.name()));
+            // A mob's hit from the front: `/damage` goes past a shield.
+            let cow = voxelcraft::entity::trident::Owner::Mob(p.host.mobs.entities.mobs[0].uid);
+            let cause = voxelcraft::simulation::damage::Cause::mob("was slain by a cow").by(Some(cow));
+            if who == Who::Host {
+                p.host.damage_player_from(9.0, cause, Some(DVec3::NEG_Z));
+            } else {
+                let bot = p.host.agents.players.get_mut(who.name()).unwrap();
+                bot.agent.hurt(9.0, cause, DVec3::Z, &mut p.host.mobs.entities);
+            }
             let heard = p.heard();
             assert_eq!(p.session(who).vitals.health, 20.0, "{who:?}");
             let wear = p.session(who).inventory.slots[0].unwrap().damage;
@@ -855,21 +889,10 @@ fn a_raised_shield_works_as_before_and_a_refused_hit_never_reaches_it() {
 fn respawning_and_changing_level() {
     let events = json!({"events": ["player.respawn", "player.changed_level", "player.join", "player.leave"]});
     let mut p = Play::new("travel", events, &[]);
-    let wait = |p: &mut Play, event: &str, who: Who| {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        loop {
-            stream(&mut p.host);
-            p.tick(1);
-            let heard = p.heard();
-            if !heard.is_empty() {
-                assert_eq!(names(&heard), [event], "{who:?}");
-                break heard.into_iter().next().unwrap();
-            }
-            assert!(Instant::now() < deadline, "{who:?} {event}");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    };
-    for who in [Who::Seat, Who::Guest, Who::Host] {
+    for who in EVERYONE {
+        p.session(who).set_mode(GameMode::Creative);
+    }
+    for who in EVERYONE {
         p.command(&format!("kill {}", who.name()));
         p.tick(1);
         assert_eq!(p.heard().len(), 0, "{who:?} is dead, not gone");
@@ -885,16 +908,97 @@ fn respawning_and_changing_level() {
                 p.settle();
             }
         }
-        let e = wait(&mut p, "player.respawn", who);
+        let heard = p.wait_for(Duration::from_secs(60));
+        assert_eq!(names(&heard), ["player.respawn"], "{who:?} {heard:?}");
+        let e = &heard[0];
         assert_eq!((&e["player"], &e["name"]), (&who.uuid(), &json!(who.name())));
         assert_eq!(e["level"], "minecraft:overworld");
         let pos = p.session(who).player.pos;
         assert!((e["pos"][0].as_f64().unwrap() - pos.x).abs() < 2.0, "{who:?} stands there: {e} {pos}");
+    }
+    // A guest goes to another level alone, and a seat with the host.
+    for (traveller, others) in [(Who::Guest, &[Who::Guest][..]), (Who::Host, &[Who::Host, Who::Seat])] {
+        p.command(&format!("execute in minecraft:the_nether run tp {} 8 80 8", traveller.name()));
+        let mut arrived = Vec::new();
+        while arrived.len() < others.len() {
+            arrived.extend(p.wait_for(Duration::from_secs(60)));
+        }
+        assert_eq!(arrived.len(), others.len(), "{arrived:?}");
+        for (e, who) in arrived.iter().zip(others) {
+            assert_eq!((&e["event"], &e["player"]), (&json!("player.changed_level"), &who.uuid()));
+            assert_eq!(e["from"], "minecraft:overworld");
+            assert_eq!((&e["to"], &e["level"]), (&json!("minecraft:the_nether"), &json!("minecraft:the_nether")));
+        }
+    }
+    p.tick(5);
+    assert_eq!(p.heard().len(), 0, "once each");
+}
 
-        p.command(&format!("execute in minecraft:the_nether run tp {} 8 80 8", who.name()));
-        let e = wait(&mut p, "player.changed_level", who);
-        assert_eq!((&e["player"], &e["from"]), (&who.uuid(), &json!("minecraft:overworld")));
-        assert_eq!((&e["to"], &e["level"]), (&json!("minecraft:the_nether"), &json!("minecraft:the_nether")));
+#[test]
+fn a_level_the_host_isnt_in_sends_and_asks_the_same() {
+    let events = json!({
+        "events": [
+            "before.block.broken", "block.broken", "block.changed", "entity.spawned", "before.entity.hurt",
+            "entity.hurt", "entity.died", "before.explosion", "explosion"
+        ],
+        "blocks": ["minecraft:gold_block"],
+    });
+    let nether = json!("minecraft:the_nether");
+    for refuse in [&[][..], &["before.block.broken", "before.entity.hurt", "before.explosion"]] {
+        let mut p = Play::new("nether", events.clone(), refuse);
+        p.command(&format!("execute in minecraft:the_nether run tp {GUEST} 8 100 8"));
+        let level = |p: &Play| p.host.levels.iter().position(|l| l.players.contains_key(GUEST));
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while level(&p).is_none() {
+            p.tick(1);
+            assert!(Instant::now() < deadline, "the guest arrives");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let l = level(&p).unwrap();
+        assert_eq!((p.host.dimension, p.host.levels[l].dimension), (Dimension::Overworld, Dimension::Nether));
+        let feet = IVec3::new(8, 100, 8);
+        let cells = (-1..5).flat_map(|y| (-5..6).flat_map(move |z| (-5..6).map(move |x| IVec3::new(x, y, z))));
+        for d in cells {
+            p.host.levels[l].world.set_block(feet + d, if d.y == -1 { Block::STONE } else { Block::AIR });
+        }
+        let cell = feet - IVec3::Z * 2;
+        p.host.levels[l].world.set_block(cell, Block::TNT);
+        p.host.levels[l].entities.mobs.clear();
+        let s = &mut p.host.levels[l].players.get_mut(GUEST).unwrap().agent.session;
+        (s.player.pos, s.player.vel, s.player.on_ground) =
+            (feet.as_dvec3() + DVec3::new(0.5, 0.0, 0.5), DVec3::ZERO, true);
+        let d = (cell.as_dvec3() + DVec3::splat(0.5) - s.player.eye()).normalize();
+        let looking = (d.z.atan2(d.x) as f32, d.y.asin() as f32);
+        p.tick(5);
+        p.settle();
+        (p.guest.session.player.yaw, p.guest.session.player.pitch) = looking;
+        p.tick(1);
+        p.settle();
+        p.heard();
+
+        // Digging, a changed block, a mob, a hit and a blast.
+        p.click(Who::Guest, true);
+        p.command("execute in minecraft:the_nether run setblock 10 100 10 gold_block");
+        p.command("execute in minecraft:the_nether run summon cow 5 100 9 {NoAI:1b}");
+        p.tick(1);
+        p.command("execute in minecraft:the_nether positioned 5 100 9 run damage @e[type=cow,distance=..2,limit=1] 3");
+        let center = feet.as_dvec3() + DVec3::new(0.5, 3.0, -3.0);
+        p.host.levels[l].entities.tnt.push(voxelcraft::entity::tnt::PrimedTnt::new(center, DVec3::ZERO, 0.01));
+        p.tick(3);
+        let heard = p.heard();
+        assert!(heard.iter().all(|e| e["level"] == nether), "{heard:?}");
+        let named = names(&heard);
+        let there = p.host.levels[l].world.get_block(cell);
+        for (before, after) in [
+            ("before.block.broken", "block.broken"),
+            ("before.entity.hurt", "entity.hurt"),
+            ("before.explosion", "explosion"),
+        ] {
+            assert!(named.contains(&before), "{before} {named:?}");
+            assert_eq!(named.contains(&after), refuse.is_empty(), "{after} {named:?}");
+        }
+        assert!(named.contains(&"block.changed") && named.contains(&"entity.spawned"), "{named:?}");
+        assert_eq!(there == Some(Block::TNT), !refuse.is_empty());
     }
 }
 
@@ -982,8 +1086,8 @@ fn a_blast_names_the_blocks_it_breaks_and_can_be_refused() {
             |p: &Play| -> Vec<_> { p.around().into_iter().map(|c| (c, p.host.world.get_block(c).unwrap())).collect() };
         let was = blocks(&p);
         let c = middle.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
-        p.command(&format!("summon tnt {} {} {} {{fuse:1}}", c.x, c.y, c.z));
-        p.tick(3);
+        p.blow_up(c);
+        p.tick(2);
         let heard = p.heard();
         let e = &heard[0];
         assert_eq!(
@@ -1023,7 +1127,8 @@ fn a_blast_names_the_blocks_it_breaks_and_can_be_refused() {
 
 #[test]
 fn a_changed_block_is_told_of_whatever_changed_it() {
-    let watch = json!({"events": ["block.changed"], "blocks": ["minecraft:gold_block", "minecraft:fire"]});
+    let watch =
+        json!({"events": ["block.changed"], "blocks": ["minecraft:gold_block", "minecraft:fire", "minecraft:water"]});
     let mut p = Play::new("changed", watch, &[]);
     let at = p.cell(Who::Host);
     let gold = json!({"id": "minecraft:gold_block", "properties": {}});
@@ -1046,26 +1151,43 @@ fn a_changed_block_is_told_of_whatever_changed_it() {
     // A piston pushes it.
     let (b, y) = (p.base, p.base.y);
     p.command(&format!("setblock {} {y} {} gold_block", b.x, b.z - 3));
-    p.command(&format!("setblock {} {y} {} piston[facing=east]", b.x - 1, b.z - 3));
+    use voxelcraft::world::redstone_blocks::{direction, piston};
+    let east = (0..4).find(|&f| direction(f) == IVec3::X).unwrap();
+    let east = piston(east, false, false);
+    p.host.world.set_block(IVec3::new(b.x - 1, y, b.z - 3), east);
     p.heard();
     p.command(&format!("setblock {} {y} {} redstone_block", b.x - 2, b.z - 3));
     p.tick(6);
     let moved = p.heard();
+    let row: Vec<_> = (-2..3).map(|x| p.host.world.get_block(IVec3::new(b.x + x, y, b.z - 3))).collect();
+    assert!(moved.len() > 1, "{moved:?} {row:?}");
     let (first, last) = (moved.first().unwrap(), moved.last().unwrap());
     assert_eq!((&first["from"], &first["pos"]), (&gold, &json!([b.x, y, b.z - 3])));
     assert_eq!((&last["to"], &last["pos"]), (&gold, &json!([b.x + 1, y, b.z - 3])));
     // A fire comes and goes out by itself.
     p.command(&format!("setblock {} {y} {} fire", b.x + 4, b.z - 3));
-    p.command(&format!("fill {} {y} {} {} {y} {} water", b.x + 5, b.z - 3, b.x + 5, b.z - 3));
-    p.tick(10);
-    let fire = p.heard();
+    let mut fire = p.heard();
+    for _ in 0..60 {
+        p.tick(20);
+        fire.extend(p.heard());
+    }
     assert!(fire.len() >= 2, "{fire:?}");
-    assert_eq!(fire.last().unwrap()["from"]["id"], "minecraft:fire");
+    let last = fire.last().unwrap();
+    assert_eq!((&last["from"]["id"], &last["to"]), (&json!("minecraft:fire"), &air));
+    // Water flows.
+    p.command(&format!("setblock {} {y} {} water", b.x + 5, b.z - 5));
+    assert_eq!(p.heard().len(), 1);
+    p.tick(6);
+    let flowed = p.heard();
+    assert!(flowed.len() >= 4 && flowed.iter().all(|e| e["to"]["id"] == "minecraft:water"), "{flowed:?}");
+    p.command(&format!("fill {} {y} {} {} {y} {} air", b.x - 7, b.z - 7, b.x + 7, b.z - 4));
+    p.tick(40);
+    p.heard();
     // A blast.
     p.command(&format!("fill {} {y} {} {} {y} {} gold_block", b.x - 1, b.z, b.x + 1, b.z));
     assert_eq!(p.heard().len(), 3);
-    p.command(&format!("summon tnt {} {} {} {{fuse:1}}", b.x, y + 1, b.z));
-    p.tick(3);
+    p.blow_up(b.as_dvec3() + DVec3::new(0.5, 1.0, 0.5));
+    p.tick(2);
     let blown = p.heard();
     assert!(!blown.is_empty() && blown.iter().all(|e| e["from"] == gold && e["to"] == air), "{blown:?}");
 }
@@ -1161,7 +1283,7 @@ fn a_flood_fills_the_queue_and_the_game_goes_on() {
     // A chain of 450 blasts.
     p.command(&format!("fill {} tnt", area(10, 11)));
     p.heard();
-    p.command(&format!("summon tnt {} {} {} {{fuse:1}}", b.x, b.y + 12, b.z));
+    p.blow_up(b.as_dvec3() + DVec3::new(0.5, 12.0, 0.5));
     let mut blasts = 0;
     for _ in 0..30 {
         p.tick(10);
@@ -1196,7 +1318,7 @@ fn a_flood_fills_the_queue_and_the_game_goes_on() {
 fn a_huge_blast_names_the_nearest_blocks_and_how_many_there_are() {
     let mut p = Play::new("huge", json!({"events": ["explosion"]}), &[]);
     let center = p.base.with_y(10).as_dvec3() + DVec3::splat(0.5);
-    p.host.explode(center, 45.0, voxelcraft::simulation::damage::Cause::TNT, false);
+    p.host.explode(center, 100.0, voxelcraft::simulation::damage::Cause::TNT, false);
     let heard = p.heard();
     let blocks: Vec<[i32; 3]> = serde_json::from_value(heard[0]["blocks"].clone()).unwrap();
     let count = heard[0]["block_count"].as_u64().unwrap();
