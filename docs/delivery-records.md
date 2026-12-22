@@ -23,17 +23,31 @@ requirement's current state.
 - [Release plan status of v0.8 to v0.13](#release-plan-status-of-v08-to-v013),
   as the roadmap's table recorded it before the cells were shortened.
 
-## 1.12 development build
+## 1.12 release preparation
 
 The [v1.12 tracks](roadmap.md#v112-plan-2026-12-14) and the
 [three-month build](verification/2026-12-21-three-month-build.md)
 are implementation records. The latter follows up on pack replacement,
 save upgrades, shared player actions and the gameplay gaps found after
 the December 14 integration. The [release notes](../packaging/RELEASE-NOTES.md)
-also cover the loading and idle changes and the
-[second round of Enhanced graphics](verification/2026-12-21-enhanced-graphics-round-2.md).
-The build still needs the release process and owner decision. No tag,
-package or publication is recorded here for 1.12.
+also cover the [loading](verification/2026-12-16-loading-ticks-and-drawing.md)
+and [launch and menu](verification/2026-12-17-launch-and-menus.md) changes and
+the [first](verification/2026-12-20-enhanced-graphics.md) and
+[second](verification/2026-12-21-enhanced-graphics-round-2.md) rounds of
+Enhanced graphics.
+
+The owner asked on 2026-12-22 for the release to be cut. The `1.12` tag
+belongs on the merge of this change, and its build creates a private
+draft. [CI](https://github.com/BrendanH18/VoxelCraft/actions/runs/50993757485)
+and [CodeQL](https://github.com/BrendanH18/VoxelCraft/actions/runs/50993757423)
+passed on `f20fbd59`, the last code change before it. Publishing is a
+separate owner decision. With the request, the owner didn't say to publish
+or that they had played 1.12. Players have 1.12 only once it's listed
+under [Published updates](#published-updates).
+
+The records above leave these unchecked: Enhanced's new effects on Metal,
+Direct3D 12 and integrated graphics, frame times on the reference Mac, and
+ordinary play.
 
 ## Published updates
 
