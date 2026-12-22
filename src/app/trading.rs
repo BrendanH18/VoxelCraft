@@ -142,7 +142,7 @@ impl Game {
         {
             if let Some(cue) = voxelcraft::combat_cues::Cue::equip(item) {
                 sounds.push(MobSound::MobEquip(cue, false));
-            } else if kind == voxelcraft::entity::MobKind::Llama {
+            } else if kind.is_llama() {
                 sounds.push(MobSound::Event(voxelcraft::event_cues::Cue::LlamaSwag));
             }
         }

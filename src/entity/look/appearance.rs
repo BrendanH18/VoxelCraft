@@ -67,7 +67,7 @@ fn body(kind: MobKind, v: &Value) -> Option<Stack> {
         MobKind::Horse | MobKind::SkeletonHorse | MobKind::ZombieHorse => {
             matches!(item.body_armor(), Some((crate::equipment::BodyArmor::Horse, _)))
         }
-        MobKind::Llama => mounts::is_carpet(item),
+        MobKind::Llama | MobKind::TraderLlama => mounts::is_carpet(item),
         MobKind::HappyGhast => crate::content::harness::colour(item).is_some(),
         k if nautilus::is_nautilus(k) => nautilus::wears(item),
         _ => false,

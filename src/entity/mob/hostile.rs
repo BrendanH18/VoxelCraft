@@ -1077,8 +1077,11 @@ impl Mob {
     /// `Creeper.tick`: the swell follows `swellDir` each tick (the primed
     /// hiss as it starts), and the creeper explodes once it reaches
     /// `maxSwell` (30 ticks). `fuse` keeps the swell in seconds, as saved.
-    fn creeper_swell(&mut self, events: &mut Vec<EntityEvent>) {
+    pub(super) fn creeper_swell(&mut self, events: &mut Vec<EntityEvent>) {
         const MAX_SWELL: f32 = super::FUSE_TIME;
+        // `isIgnited`: `setSwellDir(1)` every tick, over what its
+        // `SwellGoal` set after the last.
+        self.swelling |= self.ignited;
         if self.swelling && self.fuse == 0.0 {
             events.push(EntityEvent::Sound { sound: MobSound::Fuse, pos: self.pos });
             events.push(EntityEvent::Vibration {

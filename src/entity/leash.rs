@@ -408,10 +408,13 @@ impl Entities {
         if held.is_some_and(|s| s.item == Item::LEAD) && m.can_be_leashed(controlled) {
             if m.leash.is_some() {
                 self.drop_leash(index, true);
+            } else {
+                self.take_from_trader(index);
             }
             let m = &mut self.mobs[index];
             m.leash = Some(Leash::Player(player));
-            m.persistent = true;
+            // v1.14 Track 5: a lead keeps a trader llama only while it is on.
+            m.persistent |= m.kind != MobKind::TraderLlama;
             if let Some(a) = &mut m.animal {
                 a.perched = None;
             }
@@ -478,7 +481,17 @@ impl Entities {
         for &i in &tied {
             self.drop_leash(i, true);
         }
-        let dropped = leashed || !tied.is_empty();
+        // v1.14 Track 5: the lead between a merchant and its llamas, cut at
+        // either end.
+        let led = match self.mobs[index].villager.as_ref().filter(|_| self.mobs[index].trader.is_some()) {
+            Some(v) => self.led_by_merchant(v.id),
+            None => Vec::new(),
+        };
+        let mut from_trader = self.take_from_trader(index);
+        for i in led {
+            from_trader |= self.take_from_trader(i);
+        }
+        let dropped = leashed || from_trader || !tied.is_empty();
         if dropped {
             // R11: `SHEARS_SNIP` at the mob's block.
             let cell = self.mobs[index].pos.floor();
@@ -844,7 +857,7 @@ pub(super) fn load(m: &mut Mob, v: &Value) {
     m.name = StackName::from_record(&v["name"], &v["name_text"]);
     m.player_passenger = v["player_passenger"].as_u64().and_then(|p| u32::try_from(p).ok()).map(super::PlayerId);
     m.leash = load_leash(&v["leash"]);
-    if m.name.as_str().is_some() || m.leash.is_some() {
+    if m.name.as_str().is_some() || m.leash.is_some() && m.kind != MobKind::TraderLlama {
         m.persistent = true;
     }
 }

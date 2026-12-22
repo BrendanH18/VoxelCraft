@@ -152,6 +152,10 @@ tag_enum! {
         /// `BrittleIceBlock.shouldEntityIncreaseCracking`: who never cracks
         /// brittle ice.
         DoesNotBreakBrittleIce => "does_not_break_brittle_ice",
+        // v1.14 Track 5.
+        /// `Entity.dismountsUnderwater`: the vehicles a rider leaves once
+        /// its eyes are under water.
+        DismountsUnderwater => "dismounts_underwater",
     }
 }
 
@@ -560,6 +564,8 @@ tag_enum! {
         DousesCampfires => "douses_campfires",
         LoomDyes => "loom_dyes",
         LoomPatterns => "loom_patterns",
+        // v1.14 Track 5: `Creeper.mobInteract`.
+        CreeperIgniters => "creeper_igniters",
     }
 }
 

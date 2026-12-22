@@ -369,7 +369,7 @@ impl Entities {
             let idle_out = super::raid::no_action_time(m) > 600
                 && near.is_some_and(|d| d > calm * calm)
                 && (!patrolling || near.is_some_and(|d| d > super::raid::PATROL_DESPAWN_SQR));
-            let gone = m.trader.as_ref().is_some_and(|t| t.despawn <= 0.0)
+            let gone = m.trader_leaves()
                 || m.dying.is_some_and(|t| t >= mob::DEATH_TIME)
                 || !resident
                     && (near.is_some_and(|d| d > far * far) || idle_out && self.rng.chance(dt as f32 * 20.0 / 800.0));

@@ -1734,6 +1734,9 @@ impl Entities {
                     if let Some(uid) = m.enderman_angry_mob().filter(|_| m.kind == MobKind::IronGolem) {
                         saved["anger_mob"] = json!(uid);
                     }
+                    if m.kind == MobKind::TraderLlama {
+                        super::trader_llama::save(m, &mut saved);
+                    }
                     if m.attributes() != super::zombie::Attrs::default() {
                         saved["attributes"] = m.attrs.save();
                     }
@@ -1866,6 +1869,9 @@ impl Entities {
                         m.trader = Some(Box::new(super::wandering_trader::Trader::load(&a["trader"], p)?));
                     }
                     m.health = health.min(kind.max_health());
+                    if kind == MobKind::TraderLlama {
+                        super::trader_llama::load(&mut m, a, health)?;
+                    }
                     m.built = a["built"].as_bool().unwrap_or(false);
                     m.sheared = a["sheared"].as_bool().unwrap_or(false);
                     // v1.2 integration: a player-built iron golem never

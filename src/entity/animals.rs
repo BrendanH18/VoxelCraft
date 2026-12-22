@@ -240,7 +240,7 @@ impl MobKind {
                 matches!(food, Item::GOLDEN_CARROT | Item::GOLDEN_APPLE | Item::ENCHANTED_GOLDEN_APPLE)
                     && super::mounts::food(self, food).is_some()
             }
-            Self::Llama => {
+            Self::Llama | Self::TraderLlama => {
                 food == Item::from_block(crate::world::block::Block::HAY_BALE)
                     && super::mounts::food(self, food).is_some()
             }
@@ -278,20 +278,20 @@ impl MobKind {
                 | Self::Horse
                 | Self::Donkey
                 | Self::Llama
+                | Self::TraderLlama
                 | Self::Camel
                 | Self::Nautilus
         )
     }
     /// R11: Java's `Animal` class (`instanceof Animal`, which a boat's seat
     /// reads): the breedable kinds and the other `Animal` subclasses
-    /// (mules, trader llamas, undead horses, camel husks, parrots, polar
-    /// bears, zombie nautiluses, happy ghasts).
+    /// (mules, undead horses, camel husks, parrots, polar bears, zombie
+    /// nautiluses, happy ghasts).
     pub fn is_java_animal(self) -> bool {
         self.is_breedable()
             || matches!(
                 self,
                 Self::Mule
-                    | Self::TraderLlama
                     | Self::SkeletonHorse
                     | Self::ZombieHorse
                     | Self::CamelHusk
@@ -301,9 +301,15 @@ impl MobKind {
                     | Self::HappyGhast
             )
     }
-    /// Mates must match, except that a horse and a donkey make a mule.
+    /// Mates must match, except that a horse and a donkey make a mule. A
+    /// llama courts trader llamas too, never the other way around
+    /// (`BreedGoal`'s partner class is the animal's own).
     pub fn can_mate_with(self, other: MobKind) -> bool {
-        self == other || matches!((self, other), (Self::Horse, Self::Donkey) | (Self::Donkey, Self::Horse))
+        self == other
+            || matches!(
+                (self, other),
+                (Self::Horse, Self::Donkey) | (Self::Donkey, Self::Horse) | (Self::Llama, Self::TraderLlama)
+            )
     }
 }
 /// `AgeableMob.getSpeedUpSecondsWhenFeeding`: `(int)(ticks / 20 * 0.1F)`.
@@ -322,7 +328,9 @@ impl Mob {
                     && !a.sitting
                     && !a.pregnant
                     && (!matches!(self.kind, MobKind::Cat | MobKind::Wolf) || a.owner.is_some())
-                    && (!super::mounts::equine(self.kind) || self.mount.as_ref().is_some_and(|s| s.tame))
+                    // `AbstractHorse.canParent`: tamed and at full health.
+                    && (!super::mounts::equine(self.kind)
+                        || self.mount.as_ref().is_some_and(|s| s.tame) && self.health >= self.max_health())
             })
     }
     /// Feeding a baby removes 10% of its remaining growth time, rounded to
@@ -494,6 +502,14 @@ impl Entities {
         // Untamed horses and foals take food through the mount rules (temper, healing, growth).
         if super::mounts::equine(m.kind) && (m.baby || !m.mount.as_ref().is_some_and(|s| s.tame)) {
             return None;
+        }
+        // v1.14 Track 5: and grown ones too, unless somebody rides them
+        // (`Animal.mobInteract` then).
+        if super::mount_feeding::feeds(m.kind)
+            && let Some(item) = food
+            && !m.mount.as_ref().is_some_and(|s| s.ridden())
+        {
+            return self.feed_mount(index, item, player).filter(|used| *used);
         }
         let (tame, owned) = {
             let a = m.animal.as_ref()?;
@@ -707,7 +723,8 @@ impl Entities {
         biome: Option<crate::world::terrain::Biome>,
     ) -> Mob {
         let (a, b) = (&self.mobs[first], &self.mobs[second]);
-        let kind = if a.kind == b.kind { a.kind } else { MobKind::Mule };
+        // `Llama.makeNewLlama`: the courting parent's own kind.
+        let kind = if a.kind == b.kind || a.kind.is_llama() { a.kind } else { MobKind::Mule };
         let mut child = Mob::new(kind, a.pos, self.rng.range(0.0, std::f32::consts::TAU));
         child.inherit_custom(a, b);
         super::mounts::inherit(&mut child, a, b, &mut self.rng);
@@ -831,7 +848,7 @@ impl Entities {
             let mate = |b: &Mob| {
                 b.simulation_active
                     && b.uid != m.uid
-                    && b.kind.can_mate_with(m.kind)
+                    && m.kind.can_mate_with(b.kind)
                     && b.ready_to_breed()
                     && b.ai != super::mob::Ai::Panic
             };

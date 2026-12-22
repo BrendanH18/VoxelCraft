@@ -1618,6 +1618,9 @@ pub struct Mob {
     /// A creeper's `swellDir > 0`: its `SwellGoal` is running, so the fuse
     /// burns up rather than down. Not saved, as in Java.
     pub swelling: bool,
+    /// v1.14 Track 5: a creeper lit by hand (`DATA_IS_IGNITED`, saved as
+    /// `ignited`): its swell only goes up.
+    pub ignited: bool,
     /// Seconds a hit spider stays angry in daylight.
     pub(super) provoked: f32,
     pub(super) ai: Ai,
@@ -1907,7 +1910,7 @@ impl Mob {
             nether: super::nether::NetherMob::for_kind(kind),
             aquatic: kind.is_aquatic().then(|| Box::new(super::aquatic::State::new())),
             uid: 0,
-            persistent: super::mounts::equine(kind) && kind != MobKind::CamelHusk
+            persistent: super::mounts::equine(kind) && !matches!(kind, MobKind::CamelHusk | MobKind::TraderLlama)
                 || matches!(kind, MobKind::Tadpole | MobKind::CopperGolem | MobKind::Allay),
             age_locked: false,
             forced_age: 0,
@@ -2028,6 +2031,7 @@ impl Mob {
             light_timer: 0.0,
             fuse: 0.0,
             swelling: false,
+            ignited: false,
             bee: (kind == MobKind::Bee).then(super::bee::State::default),
             provoked: 0.0,
             blocked: false,
@@ -2249,9 +2253,7 @@ impl Mob {
     /// never for horses, llamas and camels (`AbstractHorse`), happy ghasts
     /// or phantoms, which override it.
     pub(crate) fn on_climbable<W: BlockSource + ?Sized>(&self, world: &W) -> bool {
-        if super::mounts::equine(self.kind)
-            || matches!(self.kind, MobKind::TraderLlama | MobKind::HappyGhast | MobKind::Phantom)
-        {
+        if super::mounts::equine(self.kind) || matches!(self.kind, MobKind::HappyGhast | MobKind::Phantom) {
             return false;
         }
         let at = self.pos.floor().as_ivec3();
@@ -5054,7 +5056,6 @@ impl Mob {
                 // v1.0 gap Track 3b: `AbstractHorse.onClimbable` is false:
                 // horses, llamas and camels never climb.
                 && !super::mounts::equine(self.kind)
-                && self.kind != MobKind::TraderLlama
                 && world.block(self.pos.floor().as_ivec3()).is_some_and(Block::is_climbable)
             {
                 // Java `LivingEntity.handleOnClimbable`: a mob inside a ladder or vine slides at

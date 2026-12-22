@@ -167,6 +167,20 @@ pub fn use_animal_target(item_use: ItemUse<'_>, world: &World, entities: &mut En
         }
         return true;
     }
+    // v1.14 Track 5: `Creeper.mobInteract`.
+    if let Some(lit) = entities.light_creeper(index, held) {
+        use crate::entity::creeper::Lit;
+        match lit {
+            _ if creative => {}
+            Lit::Spent => {
+                inventory.take_one(slot);
+            }
+            Lit::Worn => {
+                inventory.wear(slot, 1);
+            }
+        }
+        return true;
+    }
     // v0.16 Track D: `SulfurCube.mobInteract`.
     if let Some(used) = entities.use_sulfur_cube(index, held) {
         use crate::entity::sulfur_cube::Use;

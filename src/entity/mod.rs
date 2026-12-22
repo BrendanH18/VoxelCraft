@@ -37,6 +37,7 @@ pub mod camel_husk;
 pub mod conduit_hunt;
 pub mod copper_golem;
 pub mod creaking;
+pub mod creeper;
 pub mod crystal;
 pub mod custom;
 mod diagnostics;
@@ -78,6 +79,7 @@ pub mod model;
 mod monster_spawns;
 pub mod mooshroom;
 pub mod motion;
+mod mount_feeding;
 pub mod mounts;
 pub mod nautilus;
 pub mod nether;
@@ -124,6 +126,7 @@ pub mod targets;
 pub mod thrown;
 mod tipped_arrow;
 pub mod tnt;
+mod trader_llama;
 pub mod trial;
 pub mod trident;
 pub mod undead_mounts;
@@ -2338,8 +2341,8 @@ impl Entities {
     pub fn spawn(&mut self, kind: MobKind, pos: DVec3) {
         let yaw = self.rng.range(0.0, TAU);
         let mut mob = Mob::new(kind, pos, yaw);
-        mob.persistent =
-            kind.has_animal_state() || matches!(kind, MobKind::Tadpole | MobKind::CopperGolem | MobKind::Allay);
+        mob.persistent = kind.has_animal_state() && kind != MobKind::TraderLlama
+            || matches!(kind, MobKind::Tadpole | MobKind::CopperGolem | MobKind::Allay);
         if let Some(s) = &mut mob.mount {
             **s = mounts::State::new(kind, &mut self.rng);
             mob.health = s.max_health;
@@ -2353,9 +2356,6 @@ impl Entities {
         }
         if kind == MobKind::WanderingTrader {
             mob.villager.as_mut().unwrap().trader_stock(&mut self.rng);
-        }
-        if kind == MobKind::TraderLlama {
-            mob.health = (15 + self.rng.next_int(16)) as f32;
         }
         if kind == MobKind::Sheep {
             let roll = self.rng.next_int(100);
