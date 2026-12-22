@@ -341,10 +341,10 @@ fn hostile_menus_are_refused() {
     let made = (0..MAX_MENUS + 5).filter(|_| with(|_| ()).is_ok()).count();
     assert!(made < MAX_MENUS);
     assert_eq!(with(|_| ()), Err(MenuError::Full));
-    for _ in 0..MAX_EVENTS * 2 {
+    for _ in 0..MAX_CLICKS * 2 {
         m.press(0, Click::Pickup, 0);
     }
-    assert_eq!(menus.take_events().len(), MAX_EVENTS);
+    assert_eq!(menus.take_events().len(), MAX_CLICKS);
 }
 
 #[test]
@@ -478,10 +478,10 @@ fn a_kept_menu_keeps_what_is_replaced() {
     assert_eq!(menus.kept(MOD, "main").len(), MAX_SPARE + 2);
 }
 
-/// v1.13 Track 13: a flood of clicks pushes out older clicks, not the news
-/// that a menu closed.
+/// v1.13 Track 13: a flood of clicks pushes out the player's own older
+/// clicks, not another's and not the news that a menu closed.
 #[test]
-fn a_closed_menu_is_always_reported() {
+fn a_flood_of_clicks_pushes_out_nobody_elses() {
     let menus = ModMenus::default();
     let (shut, open) = (menus.create(spec(OnClose::Drop)).unwrap(), menus.create(spec(OnClose::Drop)).unwrap());
     let (mut a, mut b) = (player(3), player(4));
@@ -489,10 +489,20 @@ fn a_closed_menu_is_always_reported() {
     b.open_mod_menu(&menus, open).unwrap();
     assert!(a.close_mod_menu() && !a.close_mod_menu());
     assert_eq!(a.inventory.take_spill().len(), 2, "dropped, for its adapter to put on the ground");
-    for _ in 0..MAX_EVENTS * 2 {
-        b.mod_menu().unwrap().press(4, Click::Pickup, 0);
+    a.open_mod_menu(&menus, open).unwrap();
+    a.mod_menu().unwrap().press(4, Click::Pickup, 0);
+    for button in 0..3 {
+        for _ in 0..MAX_CLICKS {
+            b.mod_menu().unwrap().press(4, Click::Pickup, button);
+        }
     }
     let events = menus.take_events();
-    assert_eq!(events.len(), MAX_EVENTS);
+    assert_eq!(events.len(), 2 + MAX_CLICKS);
     assert_eq!((events[0].player, events[0].what), (PlayerId(3), What::Closed));
+    assert_eq!(events[1].player, PlayerId(3));
+    let last = |e: &MenuEvent| e.player == PlayerId(4) && matches!(e.what, What::Clicked { button: 2, .. });
+    assert!(events[2..].iter().all(last), "their newest");
+    // Read once, they start again.
+    b.mod_menu().unwrap().press(4, Click::Pickup, 0);
+    assert_eq!(menus.take_events().len(), 1);
 }

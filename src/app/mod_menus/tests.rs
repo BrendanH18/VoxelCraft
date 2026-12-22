@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use glam::DVec3;
 use voxelcraft::agent::Agent;
 use voxelcraft::lan::{Connection, Packet};
-use voxelcraft::session::menus::{MAX_EVENTS, MenuSpec, OnClose, Slot, What};
+use voxelcraft::session::menus::{MAX_CLICKS, MenuSpec, OnClose, Slot, What};
 
 use super::*;
 use crate::app::dimension::Arrival;
@@ -627,11 +627,11 @@ fn a_guests_stale_or_hostile_clicks_do_nothing() {
     assert_eq!(p.session("Alex").inventory.cursor, Some(stack(Item::ARROW, 10)), "its own clicks count");
 
     // A flood of clicks leaves the newest events, and no more.
-    for _ in 0..MAX_EVENTS + 50 {
+    for _ in 0..MAX_CLICKS + 50 {
         p.game().agent_screen("Alex", &mut Container::Mod(id), |s| s.throw_slot(SlotRef::Chest(4), false));
         p.session("Alex").mod_menu().unwrap().press(4, Click::Pickup, 0);
     }
-    assert_eq!(p.events().len(), MAX_EVENTS);
+    assert_eq!(p.events().len(), MAX_CLICKS);
 }
 
 /// A menu asked for in the middle of a level's tick opens after it, and

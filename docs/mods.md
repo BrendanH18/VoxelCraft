@@ -1926,9 +1926,9 @@ Subscribing to them does nothing: a mod never hears about another's.
 `payload` is what the player's game sent, or null, and a changed game can send
 anything: check it. It is 64 KiB at most. Of one player's clicks and answers,
 40 reach the mods at once and one more each tick; an answer counts one more
-for every 2 KiB. The rest are dropped, but `menu.closed` never is. A dialog
-can pause a single-player game: its answer is delivered all the same, and
-`tick` stands still meanwhile.
+for every 2 KiB. The rest are dropped, but `menu.closed` never is, and one
+player's clicks never push out another's. A dialog can pause a single-player
+game: its answer is delivered all the same, and `tick` stands still meanwhile.
 
 Menus and dialogs come from server code. Client code can't open a screen of its
 own.

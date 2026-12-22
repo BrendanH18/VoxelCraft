@@ -35,9 +35,10 @@ pub const MAX_KEPT: usize = 1024;
 pub const MAX_NAME: usize = 128;
 /// The longest title, in bytes of component JSON.
 pub const MAX_TITLE: usize = 2048;
-/// The most clicks waiting to be read; the oldest go first. A closed menu
-/// is always reported.
-pub const MAX_EVENTS: usize = 1024;
+/// The most clicks of one player waiting to be read, more than reach the
+/// mods in a tick ([`crate::mods::limits::INPUTS`]); their oldest go first,
+/// never another player's. A closed menu is always reported.
+pub const MAX_CLICKS: usize = 64;
 /// The most stacks an open [`OnClose::Keep`] menu holds outside its slots
 /// before its owner can't replace any more ([`ModMenus::update`]).
 pub const MAX_SPARE: usize = 256;
@@ -382,6 +383,8 @@ struct State {
     menus: BTreeMap<u32, Menu>,
     last: u32,
     events: VecDeque<MenuEvent>,
+    /// How many of them are each player's clicks.
+    clicks: BTreeMap<PlayerId, usize>,
     kept: BTreeMap<(Arc<str>, Arc<str>), Kept>,
     /// Saved entries this version can't read, saved again as they were.
     unread: Vec<Value>,
@@ -391,10 +394,14 @@ impl State {
     fn report(&mut self, id: u32, player: PlayerId, what: What) {
         let Some(menu) = self.menus.get(&id) else { return };
         let event = MenuEvent { menu: id, owner: menu.owner.clone(), name: menu.name.clone(), player, what };
-        if self.events.len() >= MAX_EVENTS
-            && let Some(oldest) = self.events.iter().position(|e| e.what != What::Closed)
-        {
-            self.events.remove(oldest);
+        if event.what != What::Closed {
+            let clicks = self.clicks.entry(player).or_default();
+            if *clicks < MAX_CLICKS {
+                *clicks += 1;
+            } else {
+                let oldest = self.events.iter().position(|e| e.player == player && e.what != What::Closed);
+                oldest.and_then(|at| self.events.remove(at));
+            }
         }
         self.events.push_back(event);
     }
@@ -610,7 +617,9 @@ impl ModMenus {
 
     /// What has happened since the last call, oldest first.
     pub fn take_events(&self) -> Vec<MenuEvent> {
-        self.lock().events.drain(..).collect()
+        let mut s = self.lock();
+        s.clicks.clear();
+        s.events.drain(..).collect()
     }
 
     /// The items put away under this owner and name, or in the open menu.
