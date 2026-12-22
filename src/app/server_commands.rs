@@ -7,6 +7,7 @@ use glam::DVec3;
 use serde_json::{Value, json};
 use voxelcraft::agent::{Command, PermissionLevel};
 use voxelcraft::commands::display::Titles;
+use voxelcraft::commands::sound::NamedSound;
 use voxelcraft::commands::{LevelRef, Output, PlayedSound, PlayerRef, Reply, Server, TitleChange};
 use voxelcraft::entity::PlayerId;
 
@@ -364,6 +365,8 @@ impl Game {
     /// The other half: what the commands just run do outside the world.
     pub(super) fn apply_command_outputs(&mut self) {
         let mut travels = Vec::new();
+        // v1.13 Track 4: the last sound played here, and for whom.
+        let mut played: Option<(PlayerId, PlayedSound)> = None;
         let mut outputs = std::mem::take(&mut self.command_outputs);
         // v1.12 Track 1: what waited for the top level goes first.
         if !self.unattended && !self.across.deferred.is_empty() {
@@ -388,7 +391,13 @@ impl Game {
                     Screen::None => {}
                 },
                 Output::Sound(id, sound) => match self.screen_of(id) {
-                    Screen::Here => self.play_command_sound(&sound),
+                    // v1.13 Track 4: split-screen players share the
+                    // speakers, which play a sound for all of them once.
+                    Screen::Here if played.as_ref().is_some_and(|(who, last)| *who != id && *last == sound) => {}
+                    Screen::Here => {
+                        self.play_command_sound(&sound);
+                        played = Some((id, sound));
+                    }
                     Screen::Guest(i) => self.lan.peers[i].show(sound_to_json(&sound)),
                     Screen::None => {}
                 },
@@ -587,17 +596,41 @@ impl Game {
         self.lan.peers.iter().position(|p| p.profile_name() == Some(name)).map_or(Screen::None, Screen::Guest)
     }
 
-    /// `/playsound` on this computer alone. Events the game has no sound
-    /// for are silent, as an unknown event is in Java.
+    /// `/playsound` on this computer alone. v1.13 Track 4: of any event the
+    /// game or a loaded resource pack has; others are silent, as an unknown
+    /// event is in Java.
     fn play_command_sound(&mut self, s: &PlayedSound) {
-        let Some(sound) = Sound::all().find(|known| known.java_event().as_deref() == Some(s.sound.as_str())) else {
-            return;
-        };
         let source = SoundSource::ALL.get(s.source).copied().unwrap_or(SoundSource::Master);
-        // The tap would copy it to every guest.
-        let tap = self.audio.tap.take();
-        self.audio.play_in(source, sound, Some(s.pos), s.volume, (s.pitch, s.pitch));
-        self.audio.tap = tap;
+        self.audio.play_named(source, &s.sound, Some(s.pos), s.volume, s.pitch);
+    }
+
+    /// v1.13 Track 4: plays a sound event by name for one player or for
+    /// everyone (`None`), at a place in a level or where each of them is
+    /// (`None`), and returns how many heard it
+    /// ([`voxelcraft::commands::Server::play_named`]). It works in every
+    /// level, for the host, split-screen players and LAN guests.
+    #[allow(dead_code)] // The mod host's `effect.sound`.
+    pub(super) fn play_named_sound(
+        &mut self,
+        player: Option<PlayerId>,
+        at: Option<(Dimension, DVec3)>,
+        sound: &NamedSound,
+    ) -> Result<usize, String> {
+        if self.lan.client.is_some() {
+            return Err("only the server plays sounds for players".into());
+        }
+        let heard = self.with_command_server(None, |server, _| server.play_named(player, at, sound));
+        self.apply_command_outputs();
+        heard.unwrap_or(Ok(0))
+    }
+
+    /// v1.13 Track 4: `/stopsound` for one player or everyone (`None`).
+    #[allow(dead_code)] // The mod host's.
+    pub(super) fn stop_named_sound(&mut self, player: Option<PlayerId>, source: Option<usize>, event: Option<&str>) {
+        if self.lan.client.is_none() {
+            self.with_command_server(None, |server, _| server.stop_named(player, source, event));
+            self.apply_command_outputs();
+        }
     }
 
     /// v1.7 Track 6: `/stopsound` on this computer: the sounds of a
@@ -614,14 +647,10 @@ impl Game {
             }
             return;
         };
-        let id = id.strip_prefix("minecraft:").unwrap_or(id);
         if music {
-            self.audio.stop_music(Some(id));
+            self.audio.stop_music(Some(id.strip_prefix("minecraft:").unwrap_or(id)));
         }
-        // Events the game has no sound for are playing nowhere.
-        for known in Sound::all().filter(|known| known.java_event().as_deref() == Some(id)) {
-            self.audio.stop(source, Some(known));
-        }
+        self.audio.stop_named(source, id);
     }
 
     /// What the host showed or played this guest alone.
@@ -722,6 +751,8 @@ fn world_only(command: &Command) -> bool {
     )
 }
 
+#[cfg(test)]
+mod sound_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

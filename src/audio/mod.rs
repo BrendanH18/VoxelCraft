@@ -355,7 +355,7 @@ impl Audio {
                     // `forJukeboxSong`: volume 4, so heard 4 times the
                     // entry's attenuation distance.
                     let range = 4.0 * sound.attenuation as f32;
-                    let feed = record::start(Arc::clone(&records.stack), sound);
+                    let feed = records.start(sound);
                     let at = (pos.as_dvec3() + DVec3::splat(0.5)).as_vec3().to_array();
                     let start = mixer::RecordCommand::Start { id: record::id(pos), feed, gain: 1.0, pos: at, range };
                     if tx.try_send(start).is_err() {
@@ -492,9 +492,18 @@ impl Audio {
         // of its entries by weight: the game's own sound or a pack's file.
         if let Some(pick) = self.pack.as_ref().and_then(|p| p.pick(sound, &mut self.rng)) {
             match pick {
-                pack::Choice::Own { volume, pitch: p } => {
+                pack::Choice::Own { sound: picked, volume, pitch: p } => {
                     gain *= volume;
                     pitch *= p;
+                    // v1.13 Track 4: another event's sound, for this one.
+                    if picked != sound {
+                        self.play_own(picked, source, pos, gain, pitch.clamp(0.5, 2.0), range, Some(sound.into()));
+                        return;
+                    }
+                }
+                pack::Choice::Stream(file) => {
+                    self.play_stream(file, source, pos, gain, pitch, sound.into());
+                    return;
                 }
                 pack::Choice::File { buf, volume, pitch: p, attenuation } => {
                     let generation = self.pack.as_ref().map_or(0, |s| s.generation);
@@ -511,19 +520,149 @@ impl Audio {
                         source,
                         pos,
                         range,
-                        event: sound,
+                        event: sound.into(),
                     });
                     return;
                 }
             }
         }
         let pos = pos.map(|p| p.as_vec3().to_array());
-        let play = Command::Play { sound, variant, gain, pitch, source, pos, range };
+        let play = Command::Play { sound, variant, gain, pitch, source, pos, range, event: None };
         if Bank::lazy(sound) && !self.bank.is_ready(sound) {
             // First use: the audio thread renders it, then plays it.
             self.request(Synth { sound, play: Some(play) });
         } else {
             self.send(play);
+        }
+    }
+
+    /// v1.13 Track 4: plays `sound` for `event` (`None`: its own).
+    #[allow(clippy::too_many_arguments)]
+    fn play_own(
+        &mut self,
+        sound: Sound,
+        source: SoundSource,
+        pos: Option<DVec3>,
+        gain: f32,
+        pitch: f32,
+        range: f32,
+        event: Option<mixer::Event>,
+    ) {
+        let variant = self.rng.next_u32();
+        let pos = pos.map(|p| p.as_vec3().to_array());
+        let play = Command::Play { sound, variant, gain, pitch, source, pos, range, event };
+        if Bank::lazy(sound) && !self.bank.is_ready(sound) {
+            self.request(Synth { sound, play: Some(play) });
+        } else {
+            self.send(play);
+        }
+    }
+
+    /// v1.13 Track 4: plays a pack's file as it is decoded, for `event`.
+    fn play_stream(
+        &mut self,
+        mut file: voxelcraft::resource_pack::sounds::Sound,
+        source: SoundSource,
+        pos: Option<DVec3>,
+        volume: f32,
+        pitch: f32,
+        event: mixer::Event,
+    ) {
+        let (Some(records), Some(tx)) = (&self.records, &self.records_tx) else { return };
+        let gain = volume * file.volume;
+        let range = gain.max(1.0) * file.attenuation as f32;
+        // The mixer's voice has the volume; the decoder keeps the pitch
+        // within 0.5 to 2.
+        file.volume = 1.0;
+        file.pitch *= pitch;
+        let feed = records.start(file);
+        let pos = pos.map(|p| p.as_vec3().to_array());
+        if tx.try_send(mixer::RecordCommand::Play { feed, gain, source, pos, range, event }).is_err() {
+            log::warn!("the audio thread didn't take a sound");
+        }
+    }
+
+    /// v1.13 Track 4: plays sound event `event` by name on this computer
+    /// alone, as Java's `SoundEngine.play` does: the game's own sound for
+    /// it, or an entry of the resource packs' by weight. `volume` above 1
+    /// carries it farther and no louder, and the pitch stays within 0.5 to
+    /// 2. An event neither the game nor a pack has is silent.
+    pub fn play_named(&mut self, source: SoundSource, event: &str, pos: Option<DVec3>, volume: f32, pitch: f32) {
+        if self.suppressed || self.away || !volume.is_finite() || volume <= 0.0 || !pitch.is_finite() {
+            return;
+        }
+        if pos.is_some_and(|p| !p.is_finite()) {
+            return;
+        }
+        let event = voxelcraft::resource_pack::sounds::full(event);
+        let own = pack::own(&event);
+        let choice = match self.pack.as_ref().and_then(|p| p.pick_named(&event, &mut self.rng)) {
+            Some(choice) => choice,
+            None => match own {
+                Some(sound) => pack::Choice::Own { sound, volume: 1.0, pitch: 1.0 },
+                None => return,
+            },
+        };
+        // What it plays at 1, and how far that carries.
+        let (scale, distance) = match &choice {
+            pack::Choice::Own { sound, volume, .. } => (*volume, sound.java_range() / sound.java_loudness().max(1.0)),
+            pack::Choice::File { volume, attenuation, .. } => (*volume, *attenuation),
+            pack::Choice::Stream(file) => (file.volume, file.attenuation as f32),
+        };
+        let loudness = volume * scale;
+        if loudness.is_nan() || loudness <= 0.0 {
+            return;
+        }
+        let range = loudness.max(1.0) * distance;
+        if self.show_subtitles && !self.muted {
+            let time = self.clock.elapsed().as_secs_f64();
+            // A pack that registers the event anew gives its caption, or
+            // none.
+            let (text, own) = match self.pack.as_ref().and_then(|p| p.subtitle_named(&event)) {
+                Some(key) => (key.map(|k| voxelcraft::resource_pack::lang::text(k, k).into_owned()), None),
+                None => (None, own),
+            };
+            self.subtitles.play_named(text, own, range, pos.unwrap_or(self.listener), pos.is_none(), time);
+        }
+        if self.muted || self.tx.is_none() {
+            return;
+        }
+        // What `/stopsound` stops it by.
+        let number = || self.pack.as_ref().and_then(|p| p.number(&event)).map(mixer::Event::Named);
+        let Some(tag) = own.map(mixer::Event::Own).or_else(number) else { return };
+        match choice {
+            pack::Choice::Own { sound, pitch: p, .. } => {
+                let (gain, pitch) = (loudness.min(1.0), (pitch * p).clamp(0.5, 2.0));
+                self.play_own(sound, source, pos, gain, pitch, range, (own != Some(sound)).then_some(tag));
+            }
+            pack::Choice::File { buf, pitch: p, .. } => {
+                let generation = self.pack.as_ref().map_or(0, |s| s.generation);
+                let pos = pos.map(|p| p.as_vec3().to_array());
+                let (gain, pitch) = (loudness, pitch * p);
+                self.send(Command::PlayPack { buf, generation, gain, pitch, source, pos, range, event: tag });
+            }
+            pack::Choice::Stream(file) => self.play_stream(file, source, pos, volume, pitch, tag),
+        }
+    }
+
+    /// v1.13 Track 4: `/stopsound` for an event by name on this computer.
+    pub fn stop_named(&mut self, source: Option<SoundSource>, event: &str) {
+        let event = voxelcraft::resource_pack::sounds::full(event);
+        // Several of the game's sounds can stand for one event.
+        if let Some(java) = event.strip_prefix("minecraft:") {
+            for sound in Sound::all().filter(|s| s.java_event().as_deref() == Some(java)) {
+                self.stop(source, Some(sound));
+            }
+        }
+        if let Some(number) = self.pack.as_ref().and_then(|p| p.number(&event)) {
+            self.stop_event(source, Some(mixer::Event::Named(number)));
+        }
+    }
+
+    fn stop_event(&mut self, source: Option<SoundSource>, event: Option<mixer::Event>) {
+        self.send(Command::Stop { source, sound: event });
+        if let Some(tx) = &self.records_tx {
+            let _ = tx.try_send(mixer::RecordCommand::StopPlayed { source, event });
         }
     }
 
@@ -706,7 +845,7 @@ impl Audio {
     /// v1.7 Track 6: `/stopsound` on this computer ([`Command::Stop`]).
     pub fn stop(&mut self, source: Option<SoundSource>, sound: Option<Sound>) {
         self.instances.silence(source, sound);
-        self.send(Command::Stop { source, sound });
+        self.stop_event(source, sound.map(Into::into));
     }
 
     /// v1.8 Track 6: `/stopsound` on the music stream: the playing track
@@ -1282,5 +1421,7 @@ pub(crate) mod device {
     }
 }
 
+#[cfg(test)]
+pub(crate) mod named_tests;
 #[cfg(test)]
 mod tests;

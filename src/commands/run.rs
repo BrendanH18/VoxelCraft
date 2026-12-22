@@ -1420,26 +1420,15 @@ impl Server<'_> {
         };
         let players = self.players(targets, source)?;
         let pos = pos.resolve(&self.at(source));
-        // `SoundEvent.getRange` of a variable-range event.
-        let range = 16.0 * f64::from(volume.max(1.0));
         let mut heard = Vec::new();
         for i in players {
-            let p = &self.players[i].session.player;
-            let d = pos - p.pos;
-            let (mut at, mut volume) = (pos, *volume);
             // `player.level() == level`, the source's (v1.12 Track 1: each
             // player's own).
             if self.dimension_of(Target::Player(i)) != source.dimension {
                 continue;
             }
-            if d.length_squared() > range * range {
-                if *min <= 0.0 {
-                    continue;
-                }
-                // Two blocks from the player, towards the sound.
-                at = p.pos + d / d.length() * 2.0;
-                volume = *min;
-            }
+            let player = self.players[i].session.player.pos;
+            let Some((at, volume)) = super::sound::heard(player, pos, *volume, *min) else { continue };
             let sound = sound.trim_start_matches("minecraft:").to_string();
             let played = PlayedSound { sound, source: *kind, pos: at, volume, pitch: *pitch };
             self.outputs.push(Output::Sound(self.id(i), played));

@@ -172,6 +172,22 @@ impl Subtitles {
         self.play_line(false, text.into(), range, at, false, 1.0, time);
     }
 
+    /// v1.13 Track 4: an event played by name, heard to `range` blocks,
+    /// captioned with a resource pack's `text` or else with `sound`'s.
+    pub fn play_named(
+        &mut self,
+        text: Option<String>,
+        sound: Option<Sound>,
+        range: f32,
+        at: DVec3,
+        relative: bool,
+        time: f64,
+    ) {
+        let own = || Some(caption(texts().by_sound.get(sound?.key()).copied().flatten()?.0));
+        let Some(text) = text.map(Arc::from).or_else(own) else { return };
+        self.play_line(false, text, range, at, relative, 1.0, time);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn play_line(
         &mut self,

@@ -7,6 +7,14 @@ use super::sounds::{Call, ContainerCue, Material, Voice, material};
 use super::*;
 use crate::world::gadgets::Instrument;
 
+/// Held by the tests that change or check the process's active pack sound
+/// sets, which run on threads of one process.
+static SOUND_SETS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn sound_sets() -> std::sync::MutexGuard<'static, ()> {
+    SOUND_SETS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn bank() -> Arc<Bank> {
     static BANK: OnceLock<Arc<Bank>> = OnceLock::new();
     BANK.get_or_init(|| Arc::new(Bank::synthesize())).clone()
@@ -130,7 +138,7 @@ fn play(gain: f32, pos: Option<[f32; 3]>) -> Command {
 }
 
 fn play_in(source: SoundSource, gain: f32, pos: Option<[f32; 3]>) -> Command {
-    Command::Play { sound: Sound::Click, variant: 0, gain, pitch: 1.0, source, pos, range: 0.0 }
+    Command::Play { sound: Sound::Click, variant: 0, gain, pitch: 1.0, source, pos, range: 0.0, event: None }
 }
 
 #[test]
@@ -223,6 +231,7 @@ fn horns_and_discs_reach_java_s_linear_range() {
             source: SoundSource::Records,
             pos,
             range: 0.0,
+            event: None,
         })
         .unwrap();
         let mut out = vec![0.0; 2 * 512];
@@ -244,6 +253,7 @@ fn horns_and_discs_reach_java_s_linear_range() {
         source: SoundSource::Records,
         pos: Some([65.0, 0.0, 0.0]),
         range: 0.0,
+        event: None,
     })
     .unwrap();
     mixer.render(&mut vec![0.0; 2 * 512], 2);
@@ -432,6 +442,7 @@ fn mix_a_busy_second(mut each: impl FnMut(&Mixer, &[f32])) -> std::time::Duratio
                 source: SoundSource::Blocks,
                 pos,
                 range: 0.0,
+                event: None,
             });
         }
         tx.send(Command::Listener { pos: [0.0, 0.0, block as f32 * 0.01], yaw: 0.3 }).unwrap();
@@ -723,6 +734,7 @@ fn planting_a_crop_makes_a_sound() {
 fn blocks_play_their_own_java_sound_types() {
     use super::block_sounds::{Family, GAIN, has_recipe, play, sound_type};
     use crate::world::block::{Block, STATE_CAPACITY};
+    let _sets = sound_sets();
     for (name, java) in [
         ("stone", "STONE"),
         ("deepslate", "DEEPSLATE"),
@@ -877,6 +889,7 @@ fn the_audio_thread_renders_a_first_use_then_plays_it() {
         source: SoundSource::Players,
         pos: None,
         range: 0.0,
+        event: None,
     };
     synth_tx.send(Synth { sound: step, play: Some(play) }).unwrap();
     let forwarded = mixer_rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the play was passed on");
@@ -907,6 +920,7 @@ fn the_mixer_skips_a_lazy_sound_that_isnt_ready() {
         source: SoundSource::Players,
         pos: None,
         range: 0.0,
+        event: None,
     })
     .unwrap();
     mixer.render(&mut [0.0; 512], 2);
@@ -1135,10 +1149,10 @@ fn stop_takes_a_sources_voices_then_a_sounds() {
     tx.send(Command::Stop { source: Some(SoundSource::Ui), sound: None }).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 1);
-    tx.send(Command::Stop { source: Some(SoundSource::Ui), sound: Some(Sound::Click) }).unwrap();
+    tx.send(Command::Stop { source: Some(SoundSource::Ui), sound: Some(Sound::Click.into()) }).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 1, "the Blocks voice isn't a UI sound");
-    tx.send(Command::Stop { source: None, sound: Some(Sound::Click) }).unwrap();
+    tx.send(Command::Stop { source: None, sound: Some(Sound::Click.into()) }).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 0);
 }
@@ -1161,18 +1175,18 @@ fn stop_takes_a_pack_file_by_its_event() {
         source: SoundSource::Ui,
         pos: None,
         range: 16.0,
-        event: Sound::Click,
+        event: Sound::Click.into(),
     };
     tx.send(pack()).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 1);
-    tx.send(Command::Stop { source: None, sound: Some(Sound::Thunder) }).unwrap();
+    tx.send(Command::Stop { source: None, sound: Some(Sound::Thunder.into()) }).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 1, "another event's stop");
-    tx.send(Command::Stop { source: Some(SoundSource::Blocks), sound: Some(Sound::Click) }).unwrap();
+    tx.send(Command::Stop { source: Some(SoundSource::Blocks), sound: Some(Sound::Click.into()) }).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 1, "another category's stop");
-    tx.send(Command::Stop { source: None, sound: Some(Sound::Click) }).unwrap();
+    tx.send(Command::Stop { source: None, sound: Some(Sound::Click.into()) }).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 0);
     tx.send(pack()).unwrap();
@@ -1187,7 +1201,7 @@ fn stop_takes_a_pack_file_by_its_event() {
 #[test]
 fn a_pack_block_sound_set_changes_its_blocks_sounds() {
     use voxelcraft::datapack::active::Remote;
-    // The `nether_wart` set, which no other test here plays.
+    let _sets = sound_sets();
     let wart = (0..voxelcraft::world::block::STATE_CAPACITY as u16)
         .map(Block)
         .find(|&b| block_sounds::sound_type(b).is_some_and(|(n, _)| n == "NETHER_WART"))
