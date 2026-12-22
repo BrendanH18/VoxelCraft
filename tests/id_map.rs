@@ -60,8 +60,7 @@ fn the_mods_ranges_hold_nothing_of_the_games_own() {
     assert!(!content::registered(), "this binary registers no mods");
     for id in content::FIRST_STATE..=content::LAST_STATE {
         assert_eq!(INFO[usize::from(id)].kind, RenderKind::Invisible, "state {id} belongs to mods");
-        let name = if Block(id) == content::saved::UNNAMED { "missing block" } else { "unknown" };
-        assert_eq!(Block(id).name(), name);
+        assert_eq!(Block(id).name(), "unknown");
     }
     for id in content::FIRST_ITEM..=content::LAST_ITEM {
         assert!(!Item(id).is_valid() || Item(id) == content::MISSING_ITEM, "item {id} belongs to mods");

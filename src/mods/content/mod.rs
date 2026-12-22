@@ -85,10 +85,10 @@ pub fn find_state(id: &str) -> Option<Block> {
 
 /// What the rest of the game calls a block of the mods' range: its id,
 /// never its English name, so nothing that goes by an English name takes it
-/// for one of the game's own.
+/// for one of the game's own. Without an id it is "unknown", as every number
+/// without a block is.
 pub fn block_name(b: Block) -> &'static str {
-    // A state no mod took is "unknown", as every number without a block is.
-    saved::block_id(b).unwrap_or(if b == saved::UNNAMED { "missing block" } else { "unknown" })
+    saved::block_id(b).unwrap_or("unknown")
 }
 
 /// The English name players see for a block or item of the mods' ranges.
@@ -101,7 +101,7 @@ pub fn title(item: Item) -> Option<&'static str> {
         return Some(ty.title);
     }
     if owns_block_item(item) {
-        return Some(block_name(Block(item.0 - crate::item::BLOCK_ITEM_BASE)));
+        return Some(saved::block_id(Block(item.0 - crate::item::BLOCK_ITEM_BASE)).unwrap_or("missing block"));
     }
     owns_item(item.0).then_some("missing item")
 }

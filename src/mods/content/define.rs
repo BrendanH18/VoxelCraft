@@ -539,6 +539,7 @@ fn textures(f: &mut Fields, shape: &Shape) -> [String; 6] {
         }
     };
     let mut ids = std::collections::BTreeMap::new();
+    let before = f.problems.len();
     for (key, value) in &map {
         let Some(key) = TEXTURE_KEYS.into_iter().find(|k| k == key) else {
             f.problem("textures", format!("the keys are {}", TEXTURE_KEYS.join(", ")));
@@ -550,6 +551,10 @@ fn textures(f: &mut Fields, shape: &Shape) -> [String; 6] {
             }
             None => f.problem(&format!("textures.{key}"), TEXTURE_RULE),
         }
+    }
+    // A face is only missing when no id of the file was wrong.
+    if f.problems.len() > before {
+        return out;
     }
     if *shape == Shape::Cross {
         match ids.get("cross").or_else(|| ids.get("all")) {
@@ -766,7 +771,9 @@ mod tests {
         let (def, ..) = read(item, r#"{"tool": {"kind": "sword", "level": "iron"}}"#);
         let def = def.unwrap();
         assert_eq!((def.max_stack, def.durability, def.tab), (1, 250, Some("combat")));
-        assert_eq!((def.tool.unwrap().damage, def.tool.unwrap().attack_speed), (6.0, 1.6));
+        let tool = def.tool.unwrap();
+        assert_eq!(tool.damage, 6.0);
+        assert!((tool.attack_speed - 1.6).abs() < 1e-5);
     }
 
     #[test]

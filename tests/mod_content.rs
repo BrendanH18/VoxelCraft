@@ -551,3 +551,60 @@ fn a_lan_guest_sees_and_places_custom_blocks() {
     }
     assert_eq!(host.world.get_block(placed), seen.get_block(placed));
 }
+
+/// `chunks.bin`, which only stands in for the region folder, names mod
+/// blocks too, and damage to it never becomes a block or a crash.
+#[test]
+fn chunks_bin_names_the_blocks_of_mods() {
+    use voxelcraft::mods::content::saved;
+    use voxelcraft::world::storage::{LevelInfo, Storage};
+    mods();
+    let dir = std::env::temp_dir().join(format!("voxelcraft-mod-chunks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("chunks.bin");
+    let storage = Storage::new(&dir);
+    let level = LevelInfo { seed: 7, player: None, props: Default::default() };
+    let mut mixed = ChunkData::Uniform(Block::STONE);
+    let lamp = with("gems:lamp", &[("lit", "true"), ("facing", "west")]);
+    mixed.set(1, 2, 3, lamp);
+    mixed.set(4, 5, 6, block("gems:ruby_ore"));
+    let plain = Arc::new(ChunkData::Uniform(Block::DIRT));
+    let chunks = [(IVec3::new(1, 4, 2), Arc::new(mixed)), (IVec3::new(2, 4, 2), plain)];
+    storage.save(&level, &chunks).unwrap();
+    let bytes = std::fs::read(&file).unwrap();
+    assert_eq!(&bytes[..4], b"VXC5");
+    let text = "gems:lamp[colour=red,facing=west,lit=true]";
+    let at = bytes.windows(text.len()).position(|w| w == text.as_bytes()).expect("the name");
+    let cells = |at: IVec3| {
+        let chunk = &storage.load_chunks().unwrap()[&at];
+        [chunk.get(1, 2, 3), chunk.get(4, 5, 6), chunk.get(0, 0, 0)]
+    };
+    assert_eq!(cells(chunks[0].0), [lamp, block("gems:ruby_ore"), Block::STONE]);
+    assert_eq!(cells(chunks[1].0), [Block::DIRT; 3]);
+
+    // Without the lamp's mod the name stays, and is written back the same.
+    let mut other = bytes.clone();
+    other[at..at + 4].copy_from_slice(b"gone");
+    std::fs::write(&file, &other).unwrap();
+    let [gone, ore, _] = cells(chunks[0].0);
+    assert!(saved::is_missing(gone) && ore == block("gems:ruby_ore"));
+    assert_eq!(saved::state_name(gone).unwrap(), text.replace("gems", "gone"));
+    let loaded: Vec<_> = chunks.iter().map(|(p, _)| (*p, storage.load_chunks().unwrap()[p].clone())).collect();
+    storage.save(&level, &loaded).unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), other);
+
+    // Cut anywhere or with any one byte changed, it loads or it doesn't.
+    let kept = |bytes: &[u8]| {
+        std::fs::write(&file, bytes).unwrap();
+        storage.load_chunks().map(|c| c.len()).unwrap_or(0)
+    };
+    assert!((0..bytes.len()).all(|n| kept(&bytes[..n]) == 0));
+    for i in 4..bytes.len() {
+        for flip in [1, 0x80, 0xff] {
+            let mut damaged = bytes.clone();
+            damaged[i] ^= flip;
+            kept(&damaged);
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
