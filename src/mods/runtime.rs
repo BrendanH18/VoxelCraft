@@ -488,7 +488,7 @@ fn serve(store: &mut Store<Host>, game: &mut Option<Access>, env: &Env) -> Resul
     match host.request.take() {
         Some(Request::Call(request)) => {
             let mut ctx = Ctx::new(&mut host.me, game.as_mut().map(Access::lend), env, fuel);
-            let reply = ops::run(&mut ctx, request.as_deref());
+            let reply = crate::interned::for_a_mod(|| ops::run(&mut ctx, request.as_deref()));
             let left = ctx.fuel_left();
             host.pending = reply.map_err(|_| NO_FUEL.to_owned())?;
             let len = host.pending.len() as i32;

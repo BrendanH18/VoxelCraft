@@ -267,6 +267,12 @@ may have 32 parameters and 32 results. Functions shorter than 40 bytes on
 average are refused, which only a module made to be slow to compile has. The
 numbers live in one place, `limits.rs`.
 
+The game keeps each different item name, set of item components and set of
+entity tags in memory until it closes. All mods together may make 128 MiB of
+them, about a million short names. After that, operations that could make
+another, `command.run` among them, answer with an error until the game
+restarts. What players write isn't counted.
+
 ## Events
 
 `events.subscribe {"events": [...]}` in `vc_init` names what a mod wants;
@@ -583,8 +589,8 @@ done.
 | level | `"minecraft:overworld"`, `"minecraft:the_nether"` or `"minecraft:the_end"`. A level that isn't loaded is an error, except in `world.is_loaded` |
 | block position | `[x, y, z]`, three whole numbers |
 | place | `[x, y, z]`, three numbers, inside the world and, unless said, in a loaded chunk; it may be above or below the blocks |
-| block | `{"id": ..., "properties": {...}}`, `"id"` or `"id[key=value]"`. Properties left out have the block's defaults |
-| block test | A block, whose properties count only where they are given, or a tag: `"#minecraft:logs"`, `"#minecraft:logs[axis=y]"`. The tags are the 37 the game's `/fill` and `/clone` know, among them `logs`, `leaves`, `dirt`, `sand`, `coral_blocks` and `stone_ore_replaceables`; another is an error |
+| block | `{"id": ..., "properties": {...}}`, `"id"` or `"id[key=value]"`. Properties left out have the block's defaults. They are Java's: `minecraft:repeater[facing=east,delay=3]`. [Some the game doesn't keep](#the-properties-of-the-games-blocks) |
+| block test | A block, whose properties count only where they are given, or a tag: `"#minecraft:logs"`, `"#minecraft:logs[axis=y]"`. The tags are the 37 the game's `/fill` and `/clone` know, among them `logs`, `leaves`, `dirt`, `sand`, `coral_blocks` and `stone_ore_replaceables`; another is an error. [What a test says of a property the game doesn't keep](#the-properties-of-the-games-blocks) |
 | item | `{"id": ..., "count": 1, "components": {...}}` or `"id"` |
 | entity | The UUID of a player in the game or of a loaded entity, in any level. In any case of letters; replies are in lower case |
 | velocity | `[x, y, z]` in blocks a tick, each from -10 to 10 |
@@ -598,6 +604,32 @@ error before anything is done.
 they play from: the host, a controller's seat or a guest, in any level.
 `entity.remove` and `entity.merge_data` refuse them. A player on the way
 between two levels isn't found until they arrive.
+
+#### The properties of the game's blocks
+
+They have Java's names and values, and mean what they do in Java: a piston
+faces the way it pushes, a repeater the side its signal comes in at. Two
+states of a block have different properties. This holds in every operation,
+event and command, in `/setblock` and in data packs.
+
+The game doesn't keep every property Java has. Some it works out from the
+blocks beside, such as the sides a fence joins, and some it doesn't have at
+all, such as whether a barrel is open.
+
+| | A property the game doesn't keep |
+|---|---|
+| in a reply or an event | isn't there |
+| in a block to set | any value Java has is taken and changes nothing: `oak_fence[north=true]` is the oak fence, and joins what is beside it |
+| in a block test, worked out from beside | is asked of the block where it is: `oak_fence[north=true]` finds the fences joined to the north |
+| in a block test, any other | matches no block, whatever the value |
+
+Worked out from beside are the sides of fences, glass panes, bars, walls,
+redstone dust, tripwire and chorus plants, `in_wall` of a fence gate, and
+`facing`, `open` and `hinge` of a door's upper half.
+
+A property the block doesn't have in Java is an error, and so is a value it
+never has. So is one that the game has no state for, of a property it does
+keep: `water[level=12]`.
 
 #### NBT as JSON or SNBT
 
@@ -1184,7 +1216,7 @@ On top of that comes what the operation does.
 | `world.height` | 8,000 |
 | `world.set_block` | 8,000, and 15,000 more with `"destroy"`. Then 200 for each cell its light is worked out at: about 800,000 for a lamp in the open, up to 3,000,000 for a hole in a wide roof and next to nothing for a stone on the ground. `block_set` pays for its light in the same way |
 | `world.fill` | For each block of the box, changed or not: 5,000, with `"strict"` 1,500, with `"destroy"` 15,000, and 500 more with a filter |
-| `world.find_blocks` | 25 for each block of the box, and 250 for each different block state in it times each block test |
+| `world.find_blocks` | 25 for each block of the box, and 250 for each different block state in it times each block test. Where a test asks for a property that comes from the blocks beside, 1,000 more for each block it could be, times each block test |
 | `world.raycast` | 5,000 and 100 for each block of `distance`. With `entities`, 100 for each entity of the level and a look-up for each in `ignore` |
 | `world.explode` | 100,000 and 200 for each entity of the level. Then 250,000 times the power squared if it breaks blocks, and 60 for each block of the lines from it to every entity within twice its power: (2 × width + 2)² × (2 × height + 2) lines to each. It goes off after the event, and what has come near by then is paid for at that time. If that is more than half of the fuel the mod has left, the explosion is left out, and the log says so once |
 | `world.drop_item` | 5,000 and the item's data |
@@ -1395,10 +1427,13 @@ command that runs (each line of a function is one), and then the work it does:
 about 300 for each entity looked at and 4,800 for each block changed. A
 function's macro lines are read again each time: 2,400 for each and 40 for each
 of its bytes. A UUID costs [a look-up](#what-they-cost), and `/ride` 75 for
-each mob of the levels. A mod that hasn't enough is stopped, as everywhere, and
-the command ends there; what it did so far stays. `/place` costs 5,000,000 and
-a template's blocks, `/datapack` 20,000,000, and `/locate` and `/reload`
-40,000,000, most of what an event may use.
+each mob of the levels. Putting something in more places costs what it takes in
+the save as well, about 56 for each byte: `/clone` and `/place template` pay
+for chests' items, signs' text and command blocks' commands, and `/give`,
+`/item` and `/loot` for each stack's components. A mod that hasn't enough is
+stopped, as everywhere, and the command ends there; what it did so far stays.
+`/place` costs 5,000,000 and a template's blocks, `/datapack` 20,000,000, and
+`/locate` and `/reload` 40,000,000, most of what an event may use.
 
 **What it can't do**, so that a mistake doesn't end the game:
 
@@ -1761,7 +1796,9 @@ the bar from 0 to 1. `selected` is the hotbar slot, 0 to 8.
 - `player.give`: `given` went in the inventory. What didn't fit is `left`, and
   the mod's to deal with, or with `drop` on the ground at the player's feet
   and in `dropped`. The three add up to `count`. Between levels nothing can be
-  dropped, nor in a level with 8,192 entities loaded, so it is in `left`.
+  dropped, nor in a level with 8,192 entities loaded, so it is in `left`. Each
+  stack costs 500 fuel, 5,000 more with `drop`, and about 56 for each byte the
+  item takes in the save.
 - `player.take`: `item` as text is what `/clear` takes: `minecraft:arrow`,
   `#minecraft:logs`, `*`, with or without `[component tests]`. As an object it
   must be the same item with the same components; its `count` is only the

@@ -231,8 +231,7 @@ impl Server<'_> {
                 if block == crate::world::block::Block::AIR || block.is_water() || block.is_lava() {
                     return Err(format!("Block {} has no loot table", crate::entity::targets::title_case(name)));
                 }
-                let id = crate::mods::content::loot_table(block)
-                    .unwrap_or_else(|| format!("minecraft:blocks/{}", name.trim_start_matches("minecraft:")));
+                let id = crate::mods::content::loot_table(block).unwrap_or_else(|| super::blocks::loot_table(block));
                 let tool = self.tool(source, *tool)?;
                 let drops = match self.pack_table(&id) {
                     Some(table) => {
@@ -386,9 +385,12 @@ impl Server<'_> {
         drops: &[Stack],
     ) -> Result<Vec<Option<Stack>>, String> {
         let mut used = Vec::new();
+        // v1.13: a mod pays for each copy (`slot_set` counts those it puts).
+        let copies = |n: usize| move || n as u64 * drops.iter().map(super::run::stack_work).sum::<u64>();
         match target {
             LootTarget::Give(selector) => {
                 let players = self.players(selector, source)?;
+                self.mod_pays(copies(players.len()))?;
                 for drop in drops {
                     for &i in &players {
                         let session = &mut *self.players[i].session;
@@ -403,6 +405,7 @@ impl Server<'_> {
             LootTarget::Insert(pos) => {
                 let (level, p) = self.container_at(source, *pos)?;
                 let size = self.container_size(level, p).unwrap_or(0);
+                self.mod_pays(copies(1))?;
                 for drop in drops {
                     let Some(chest) = self.levels[level].world.chest_mut(p) else { break };
                     if distribute(&mut chest.slots[..size], *drop) {
@@ -442,6 +445,7 @@ impl Server<'_> {
             LootTarget::Spawn(pos) => {
                 let level = self.source_level(source)?;
                 let at = pos.resolve(&self.at(source));
+                self.mod_pays(copies(1))?;
                 for drop in drops {
                     self.pop_item(level, at, *drop, None, crate::entity::item::PICKUP_DELAY);
                     used.push(Some(*drop));

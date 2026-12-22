@@ -5,9 +5,8 @@
 //! wall's sides, redstone dust's lines). A pack's blockstate file names
 //! both, so a state's model is found from:
 //!
-//! - [`stored`]: [`crate::commands::blocks::properties`] and the
-//!   properties this module adds for the states whose models depend on
-//!   them (a vine's faces, a wall's post, redstone power, a stem's age);
+//! - [`stored`]: [`crate::commands::blocks::properties`], with Java's
+//!   default for each property the game doesn't keep;
 //! - [`Derived`]: the connection properties of the blocks listed there,
 //!   one model per combination, picked by the mesher from the neighbours
 //!   with the functions the game's own shapes use ([`Derived::combo`]);
@@ -49,51 +48,14 @@ const fn dir_name(d: Dir) -> &'static str {
     }
 }
 
-/// The Java properties the game keeps in the state `b`.
+/// The Java properties of the state `b`: those the game keeps, and Java's
+/// defaults for the others, which its blockstate files may name too. Those
+/// [`Derived`] adds are left out.
 pub fn stored(b: Block) -> Props {
-    let mut out = crate::commands::blocks::properties(b);
-    let d = b.canonical();
-    let mut add = |k: &'static str, v: String| {
-        if !out.iter().any(|(name, _)| *name == k) {
-            out.push((k, v));
-        }
-    };
-    // `VineBlock`: a face per wall and the ceiling.
-    if let Some(mask) = crate::world::vines::faces(d) {
-        for f in Facing::ALL {
-            add(facing_name(f), flag(mask & crate::world::vines::bit(f) != 0));
-        }
-        add("up", flag(mask & crate::world::vines::UP != 0));
-    }
-    // `MultifaceBlock`: glow lichen, sculk veins and resin clumps.
-    if let Some((_, faces, _)) = crate::world::cave_blocks::multiface_of(d) {
-        for (bit, name) in ["down", "up", "north", "south", "west", "east"].into_iter().enumerate() {
-            add(name, flag(faces & (1 << bit) != 0));
-        }
-    }
-    if let Some(up) = crate::world::wall_states::up(d) {
-        add("up", flag(up));
-    }
-    if let Some(crate::world::redstone_blocks::Component::Wire(power)) = crate::world::redstone_blocks::component(d) {
-        add("power", power.to_string());
-    }
-    if let Some((powered, attached, disarmed)) = crate::world::gadgets::wire_state(d) {
-        add("powered", flag(powered));
-        add("attached", flag(attached));
-        add("disarmed", flag(disarmed));
-    }
-    if let Some((_, age, attached)) = crate::world::crops::stem(d) {
-        match attached {
-            Some(facing) => add("facing", facing_name(facing).into()),
-            None => add("age", age.to_string()),
-        }
-    }
-    if let Some(bits) = crate::world::model_states::bottles(d) {
-        for i in 0..3 {
-            add(["has_bottle_0", "has_bottle_1", "has_bottle_2"][i], flag(bits & (1 << i) != 0));
-        }
-    }
-    out
+    let of_kind = Derived::of(b).map_or(&[][..], Derived::names);
+    let kept = crate::commands::blocks::properties(b);
+    let all = kept.into_iter().chain(crate::commands::blocks::unkept_defaults(b));
+    all.filter(|(k, _)| !of_kind.contains(k)).map(|(k, v)| (k, v.to_owned())).collect()
 }
 
 /// The blocks whose connection properties the game works out from their
@@ -115,13 +77,16 @@ pub enum Derived {
     Gate,
     /// `ChorusPlantBlock`: all six directions.
     Chorus,
+    /// `DoorBlock`'s upper half: `facing`, `open` and `hinge`, which the
+    /// lower half keeps.
+    Door,
 }
 
 const WALL_SIDES: [&str; 3] = ["none", "low", "tall"];
 const WIRE_SIDES: [&str; 3] = ["none", "side", "up"];
 
 impl Derived {
-    pub const ALL: [Derived; 7] = [
+    pub const ALL: [Derived; 8] = [
         Derived::Fence,
         Derived::Pane,
         Derived::Wall,
@@ -129,7 +94,18 @@ impl Derived {
         Derived::Tripwire,
         Derived::Gate,
         Derived::Chorus,
+        Derived::Door,
     ];
+
+    /// The names of the properties it gives.
+    pub const fn names(self) -> &'static [&'static str] {
+        match self {
+            Derived::Gate => &["in_wall"],
+            Derived::Chorus => &["down", "up", "north", "south", "west", "east"],
+            Derived::Door => &["facing", "open", "hinge"],
+            _ => &["south", "north", "east", "west"],
+        }
+    }
 
     /// The kind of `b`, if its model depends on its neighbours.
     pub fn of(b: Block) -> Option<Derived> {
@@ -139,6 +115,7 @@ impl Derived {
             Some(Shaped::Pane) => return Some(Derived::Pane),
             Some(Shaped::Wall) => return Some(Derived::Wall),
             Some(Shaped::Gate { .. }) => return Some(Derived::Gate),
+            Some(Shaped::Door { upper: true, .. }) => return Some(Derived::Door),
             _ => {}
         }
         if matches!(
@@ -156,7 +133,7 @@ impl Derived {
     /// How many combinations of its properties there are.
     pub const fn combos(self) -> usize {
         match self {
-            Derived::Fence | Derived::Pane | Derived::Tripwire => 16,
+            Derived::Fence | Derived::Pane | Derived::Tripwire | Derived::Door => 16,
             Derived::Wall | Derived::Wire => 81,
             Derived::Gate => 2,
             Derived::Chorus => 64,
@@ -180,6 +157,12 @@ impl Derived {
                 }
             }
             Derived::Gate => out.push(("in_wall", flag(combo != 0))),
+            Derived::Door => {
+                // The game's facing is the side the closed door is on.
+                out.push(("facing", facing_name(Facing::ALL[combo & 3].opposite()).into()));
+                out.push(("open", flag(combo & 4 != 0)));
+                out.push(("hinge", if combo & 8 != 0 { "right" } else { "left" }.into()));
+            }
             Derived::Chorus => {
                 for (bit, d) in Dir::ALL.into_iter().enumerate() {
                     out.push((dir_name(d), flag(combo >> bit & 1 != 0)));
@@ -226,6 +209,16 @@ impl Derived {
                 let Some(Shaped::Gate { facing, .. }) = b.shaped() else { return 0 };
                 let wall = |f: Facing| matches!(side(f).shaped(), Some(Shaped::Wall));
                 usize::from(wall(facing.clockwise()) || wall(facing.counter_clockwise()))
+            }
+            Derived::Door => {
+                let below = at(IVec3::NEG_Y).canonical();
+                let lower = match below.shaped() {
+                    Some(Shaped::Door { upper: false, .. }) => below,
+                    _ => b,
+                };
+                let Some(Shaped::Door { facing, open, .. }) = lower.shaped() else { return 0 };
+                let right = crate::world::mount_states::is_right_hinge(lower);
+                facing as usize | usize::from(open) << 2 | usize::from(right) << 3
             }
             Derived::Chorus => Dir::ALL.into_iter().enumerate().fold(0, |acc, (bit, d)| {
                 acc | usize::from(crate::world::end_blocks::chorus_connects(d, at(d.offset()).canonical())) << bit

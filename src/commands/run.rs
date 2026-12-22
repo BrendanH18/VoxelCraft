@@ -700,7 +700,7 @@ impl Server<'_> {
             Condition::Block(pos, test) => {
                 let level = self.source_level(s)?;
                 let p = self.loaded_block(s, level, *pos)?;
-                yes(self.levels[level].world.get_block(p).is_some_and(|b| test.matches(b)))
+                yes(test.matches_in(self.levels[level].world, p))
             }
             Condition::Biome(pos, id) => {
                 let level = self.source_level(s)?;
@@ -1270,6 +1270,7 @@ impl Server<'_> {
         }
         let players = self.players(targets, source)?;
         self.spend(players.len() as u64 * block_cost(i64::from(count / size)))?;
+        self.mod_pays(|| players.len() as u64 * (count / size + 1).max(1) as u64 * stack_work(&stack))?;
         for &i in &players {
             let over = self.add_items(i, stack, count);
             self.scatter_at(i, over);
@@ -1545,6 +1546,17 @@ fn chosen(wanted: &Wanted) -> Vec<AdvancementId> {
         Wanted::Through(id) => parents(*id).chain([*id]).chain(children(*id)).collect(),
         Wanted::Everything => all().collect(),
     }
+}
+
+/// v1.13: what a mod pays for each copy of something that takes `bytes` in
+/// the save, which is what `/data` costs it to write as many.
+pub(crate) fn copy_work(bytes: usize) -> u64 {
+    3 * bytes as u64 / 16
+}
+
+/// v1.13: [`copy_work`] of a stack.
+pub(crate) fn stack_work(stack: &Stack) -> u64 {
+    copy_work(crate::inventory::stack_to_string(Some(*stack)).len())
 }
 
 /// What each cell of an area costs a command.

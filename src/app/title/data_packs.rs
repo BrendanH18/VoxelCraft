@@ -648,7 +648,8 @@ fn check_in_background(repo: Repository) -> std::sync::mpsc::Receiver<Vec<String
     let check = move || voxelcraft::datapack::DataPacks::load(&repo).validation_problems();
     let worker = {
         let (tx, check) = (tx.clone(), check.clone());
-        std::thread::Builder::new().name("data pack check".into()).spawn(move || {
+        // As much stack as the main thread has, where a world opens with them.
+        std::thread::Builder::new().name("data pack check".into()).stack_size(8 << 20).spawn(move || {
             let _ = tx.send(check());
         })
     };

@@ -212,7 +212,9 @@ fn give(ctx: &mut Ctx, args: &Args) -> OpResult {
     let count = args.int_or("count", 1, 100 * size, i32::from(stack.count))?;
     let drop = args.bool_or("drop", false)?;
     let stacks = (count as u64).div_ceil(size as u64);
-    ctx.charge(stacks * (500 + if drop { limits::DROP_FUEL } else { 0 }))?;
+    // Each stack is a copy, as `/give` makes them.
+    let copy = crate::commands::run::stack_work(&stack) * limits::COMMAND_WORK_FUEL;
+    ctx.charge(stacks * (500 + copy + if drop { limits::DROP_FUEL } else { 0 }))?;
     let server = ctx.server()?;
     let mut over = server.add_items(i, stack, count);
     let sum = |stacks: &[Stack]| stacks.iter().map(|s| i32::from(s.count)).sum::<i32>();

@@ -900,7 +900,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.10 | Per-player dimensions and known gaps, round 4 | Post-1.0 | LAN players travel between dimensions on their own (the first multiplayer work after 1.0), issue [#147](https://github.com/BrendanH18/VoxelCraft/issues/147), and the known-gap items that need no owner decision: LAN and UI, mob AI, textured mobs, block and sound polish, commands, packs and loot, and world generation, in eight tracks. See the [v1.10 plan](#v110-plan-2026-12-10) | Implemented, unverified (2026-12-10): plan approved by the owner on 2026-12-10; all eight tracks merged and integrated ([records](#v110-plan-2026-12-10)); version 1.10.0, LAN protocol 18, new worlds on generation 12. [1.10](delivery-records.md#published-updates) shipped on 2026-12-12 UTC with v1.9, fixes from #157 to #164, #173 and #174, and a playtest waiver |
 | v1.11 | Dedicated server | Post-1.0 | The whole game run with no window and no local player (`voxelcraft --server`); Java's `server.properties`, console, logs, autosave and clean stop; operators, whitelist and bans with their commands and permission levels; the Multiplayer screen's saved server list with a status ping. See the [v1.11 plan](#v111-plan-2026-12-11) | Implemented, unverified (2026-12-11): plan approved by the owner on 2026-12-11; all four tracks merged and integrated ([records](#v111-plan-2026-12-11)); version 1.11.0, LAN protocol 19. [1.11](delivery-records.md#published-updates) shipped on 2026-12-12 UTC with the [server reliability follow-up](#v111-server-reliability) and a playtest waiver |
 | v1.12 | A shared world and known gaps, round 5 | Post-1.0 | Commands, selectors and the Tab list across dimensions; dedicated server leftovers (`/locate`, tab completion, Windows console shutdown); textured Nether, End and equine mobs; mob AI, text, command and block polish leftovers; owner decisions 6 and 13; CI issues #184 and #193, in nine tracks. See the [v1.12 plan](#v112-plan-2026-12-14) | Implemented, unverified (2026-12-14): plan approved by the owner on 2026-12-14; all nine tracks merged and integrated ([records](#v112-plan-2026-12-14)); version 1.12.0. The [command discovery follow-up](#v112-command-discovery) introduced protocol 21. The [three-month build](#three-month-build) uses LAN protocol 22. The owner asked for the release on 2026-12-22 ([preparation](delivery-records.md#112-release-preparation)); publication waits for the owner |
-| v1.13 | Mods | Post-1.0 | Mod support (DEF-06): sandboxed WebAssembly mods with events, world, entity and player operations, commands, custom blocks, items and mobs, screens, HUD and keys, bundled data and resource packs, multiplayer checks, a Mods screen, a Rust SDK and example mods; and Java 26.4.1, in fourteen tracks. See the [v1.13 plan](#v113-plan-2026-12-22) | In progress (2026-12-22): chosen by the integrator at the owner's request; the owner hasn't reviewed the design |
+| v1.13 | Mods | Post-1.0 | Mod support (DEF-06): sandboxed WebAssembly mods with events, world, entity and player operations, commands, custom blocks, items and mobs, screens, HUD and keys, bundled data and resource packs, multiplayer checks, a Mods screen, a Rust SDK and example mods; and Java 26.4.1, in fifteen tracks. See the [v1.13 plan](#v113-plan-2026-12-22) | In progress (2026-12-22): chosen by the integrator at the owner's request; the owner hasn't reviewed the design |
 
 Notes:
 
@@ -4312,6 +4312,12 @@ Second wave, on tracks 0 and 1:
 13. **Player, dialog and menu operations**, split off from tracks 6 and 10 on
     2026-12-22 to make them smaller. Implemented, unverified (2026-12-22,
     [record](verification/2026-12-22-v1.13-track-13-players-dialogs-menus.md)).
+14. **Every block's properties**, added on 2026-12-22 after the integration
+    review found blocks whose states mods couldn't tell apart: commands, data
+    packs and mods name every state of a block by Java's properties, and a
+    block set without properties is Java's default state. Implemented,
+    unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.13-track-14-block-properties.md)).
 
 Out of scope: native code or JVM mods, Minecraft mod formats, an online mod
 list or downloads, sending mods to guests, new mob bodies and animations,
@@ -4323,9 +4329,11 @@ without WebAssembly beyond content files.
 Known gaps of v1.13, for a later version. Each is in the record of its
 track:
 
-- **Older than v1.13.** `/setblock` and `/fill` refuse `facing` on the
-  game's own pistons, dispensers and observers, and the game's own facing
-  blocks may be drawn turned to the north while a piston moves them.
+- **Older than v1.13.** The game doesn't keep every property Java's blocks
+  have, such as a barrel's `open` or the side a torch hangs on; commands take
+  them without effect ([record](verification/2026-12-22-v1.13-track-14-block-properties.md)).
+  The game's own facing blocks may be drawn turned to the north while a piston
+  moves them.
   `/locate` takes 1.5 to 7 seconds for ancient cities, trail ruins and
   trial chambers. A loaded crossbow is named `minecraft:charged_crossbow`,
   which isn't one of Java's ids.

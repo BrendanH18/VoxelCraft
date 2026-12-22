@@ -398,8 +398,8 @@ pub const DATA_KEYS: usize = 1_024;
 /// [`Tag::weight`]: crate::nbt::Tag::weight
 pub const DATA_READ: u64 = 65_536;
 pub const DATA_WRITTEN: u64 = 16_384;
-/// The different item names, components and entity tags the game may have
-/// met since it started before mods can make no more: they stay in memory.
+/// The different item names, components and entity tags all mods together may
+/// make until the game closes: they stay in memory.
 pub const INTERNED_BYTES: usize = 128 << 20;
 
 pub const BLOCK_READ_FUEL: u64 = 2_000;
@@ -416,6 +416,9 @@ pub const FILTER_FUEL: u64 = 500;
 /// of entity in the level, tested against each kind looked for.
 pub const FIND_FUEL: u64 = 25;
 pub const TEST_FUEL: u64 = 250;
+/// v1.13 Track 14: each block that the blocks beside it decide about, for
+/// each block test.
+pub const BESIDE_FUEL: u64 = 1_000;
 pub const BIOME_FUEL: u64 = 5_000;
 pub const LIGHT_FUEL: u64 = 2_000;
 pub const HEIGHT_FUEL: u64 = 8_000;

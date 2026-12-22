@@ -7,6 +7,7 @@ use super::World;
 use super::block::Block;
 use super::redstone_order::flags;
 use super::wood::entities::SignEntity;
+use crate::inventory::Stack;
 
 /// What a cell keeps besides its block, for `/clone`.
 #[derive(Clone, Default)]
@@ -28,6 +29,22 @@ impl Contents {
             && self.kept.is_empty()
             && self.sign.is_none()
             && self.command_block.is_none()
+    }
+
+    /// v1.13: about how many bytes they take in the save. A copy takes as
+    /// many again, and a stack's own data is in memory only once.
+    pub(crate) fn saved_bytes(&self) -> usize {
+        let stack = |s: &Stack| crate::inventory::stack_to_string(Some(*s)).len();
+        let kept = self.kept.name.as_str().map_or(0, str::len) + self.kept.extra.map_or(0, |e| e.field().len());
+        let text = |t: &Option<String>| t.as_ref().map_or(0, String::len);
+        self.chest.iter().flat_map(|c| c.slots.iter().flatten()).map(stack).sum::<usize>()
+            + self.lectern.as_ref().map_or(0, |l| stack(&l.book))
+            + kept
+            + self.sign.as_ref().map_or(0, SignEntity::saved_bytes)
+            + self
+                .command_block
+                .as_ref()
+                .map_or(0, |c| c.base.command.len() + text(&c.base.custom_name) + text(&c.base.last_output))
     }
 }
 

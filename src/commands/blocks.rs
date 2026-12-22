@@ -12,16 +12,28 @@ use super::reader::{Parse, Reader};
 use super::{Server, Source};
 use crate::java_registry::{self, registry_names};
 use crate::loot_data::full_id;
-use crate::world::block::{Block, Facing, RailShape, STATE_CAPACITY, Shaped};
-use crate::world::slab_stair_states::{self, SlabType, StairShape};
+use crate::resource_pack::models::state::Derived;
+use crate::world::block::{Block, STATE_CAPACITY};
+use crate::world::slab_stair_states::{self, SlabType};
 use crate::world::terrain::Dimension;
-use crate::world::wood::signs::{self, Mount};
 use crate::world::{self, java_feature};
+
+#[cfg(test)]
+mod facing_tests;
+#[cfg(test)]
+mod placing_tests;
+mod states;
+#[cfg(test)]
+mod states_tests;
+#[cfg(test)]
+mod timing_tests;
+
+pub use states::unkept_defaults;
+use states::{Asked, Refused};
 
 struct Ids {
     /// Java's id of each state.
     by_state: Vec<Option<&'static str>>,
-    states: FxHashMap<&'static str, Vec<u16>>,
 }
 
 fn ids() -> &'static Ids {
@@ -32,20 +44,22 @@ fn ids() -> &'static Ids {
         let names = || names.into_iter().flatten().map(|(id, n)| (id.as_str(), n.as_str().unwrap_or("")));
         let by_name = java_registry::state_java_ids(names());
         let known: FxHashMap<&str, &'static str> = names().map(|(id, _)| (id, id)).collect();
-        let mut states: FxHashMap<&'static str, Vec<u16>> = FxHashMap::default();
         let by_state = (0..STATE_CAPACITY as u16)
             .map(|i| {
-                let id = match Block(i) {
-                    Block::AIR => "air",
+                use world::redstone_blocks::Component;
+                match Block(i) {
+                    Block::AIR => Some("air"),
                     // v1.13 Track 1: a mod's block has its whole id.
-                    b if crate::mods::content::owns_state(i) => crate::mods::content::block_type(b)?.id,
-                    b => by_name.get(b.name()).and_then(|id| known.get(id.as_str())).copied()?,
-                };
-                states.entry(id).or_default().push(i);
-                Some(id)
+                    b if crate::mods::content::owns_state(i) => Some(crate::mods::content::block_type(b)?.id),
+                    // Java's torch on a wall is a block of its own.
+                    b if matches!(world::redstone_blocks::component(b), Some(Component::Torch { mount: 1.., .. })) => {
+                        known.get("redstone_wall_torch").copied()
+                    }
+                    b => by_name.get(b.name()).and_then(|id| known.get(id.as_str())).copied(),
+                }
             })
             .collect();
-        Ids { by_state, states }
+        Ids { by_state }
     })
 }
 
@@ -61,191 +75,126 @@ pub fn java_id(b: Block) -> &'static str {
     state_java_id(b).unwrap_or("air")
 }
 
-fn pillar(b: Block, axis: IVec3) -> Option<Block> {
-    world::wood::axis_placed(b, axis)
-        .or_else(|| world::stone_blocks::axis_placed(b, axis))
-        .or_else(|| world::nether_biome_blocks::axis_placed(b, axis))
-        .or_else(|| world::ice_calcite::axis_placed(b, axis))
+/// v1.13 Track 14: the id of a block's loot table. A torch, sign, banner,
+/// head or coral fan on a wall has the one of the block it is on the floor
+/// (`Properties.overrideLootTable` in `Blocks`).
+pub fn loot_table(b: Block) -> String {
+    format!("minecraft:blocks/{}", java_id(b).trim_start_matches("minecraft:").replace("wall_", ""))
 }
 
-fn facing_name(f: Facing) -> &'static str {
-    match f {
-        Facing::South => "south",
-        Facing::North => "north",
-        Facing::East => "east",
-        Facing::West => "west",
-    }
-}
-
-/// The Java properties the game keeps for a block.
-pub fn properties(b: Block) -> Vec<(&'static str, String)> {
+/// The Java properties the game keeps for a block, by name. One it works out
+/// from the blocks beside it, or doesn't keep at all, isn't among them.
+pub fn properties(b: Block) -> Vec<(&'static str, &'static str)> {
     if crate::mods::content::owns_state(b.0) {
-        return crate::mods::content::properties(b).into_iter().map(|(k, v)| (k, v.to_string())).collect();
+        return crate::mods::content::properties(b);
     }
+    states::properties(b)
+}
+
+/// v1.13 Track 14: [`properties`] of a block in the world, with those the game
+/// works out from the blocks beside it (`beside` gives them by their offset):
+/// what a fence, pane, wall, redstone dust, string or chorus plant joins,
+/// whether a gate is in a wall, and what a door's upper half has of its lower.
+pub fn properties_at(b: Block, beside: &dyn Fn(IVec3) -> Block) -> Vec<(&'static str, String)> {
     let mut out: Vec<(&'static str, String)> = Vec::new();
-    let flag = |v: bool| v.to_string();
-    if b.waterloggable() {
-        out.push(("waterlogged", flag(b.is_waterlogged())));
+    if let Some(kind) = Derived::of(b) {
+        kind.props(kind.combo(b, beside), &mut out);
     }
-    if let Some((facing, has_book, powered)) = world::workstations::lectern(b.0) {
-        out.push(("facing", facing_name(facing).into()));
-        out.push(("has_book", flag(has_book)));
-        out.push(("powered", flag(powered)));
-        return out;
-    }
-    if let Some(sign) = signs::sign(b) {
-        match sign.mount {
-            Mount::Standing { rotation } => out.push(("rotation", rotation.to_string())),
-            Mount::Hanging { rotation, attached } => {
-                out.push(("rotation", rotation.to_string()));
-                out.push(("attached", flag(attached)));
-            }
-            Mount::Wall { facing } | Mount::WallHanging { facing } => {
-                out.push(("facing", facing_name(facing).into()));
-            }
-        }
-        return out;
-    }
-    let d = b.canonical();
-    let id = java_id(b);
-    if let Some(s) = slab_stair_states::stairs(d) {
-        let shape = match s.shape {
-            StairShape::Straight => "straight",
-            StairShape::InnerLeft => "inner_left",
-            StairShape::InnerRight => "inner_right",
-            StairShape::OuterLeft => "outer_left",
-            StairShape::OuterRight => "outer_right",
-        };
-        // The game's facing is the low step's side, Java's the tall one's.
-        out.push(("facing", facing_name(s.facing.opposite()).into()));
-        out.push(("half", if s.top { "top" } else { "bottom" }.into()));
-        out.push(("shape", shape.into()));
-        return out;
-    }
-    if let Some(s) = slab_stair_states::slab(d) {
-        let kind = match s.kind {
-            SlabType::Top => "top",
-            SlabType::Bottom => "bottom",
-            SlabType::Double => "double",
-        };
-        out.push(("type", kind.into()));
-        return out;
-    }
-    if let Some(axis) =
-        [(IVec3::X, "x"), (IVec3::Y, "y"), (IVec3::Z, "z")].into_iter().find(|a| pillar(d, a.0) == Some(d))
-    {
-        out.push(("axis", axis.1.into()));
-        return out;
-    }
-    match d.shaped() {
-        Some(Shaped::Door { facing, open, upper }) => {
-            out.push(("facing", facing_name(facing.opposite()).into()));
-            out.push(("half", if upper { "upper" } else { "lower" }.into()));
-            out.push(("open", flag(open)));
-        }
-        Some(Shaped::Gate { facing, open }) => {
-            out.push(("facing", facing_name(facing.opposite()).into()));
-            out.push(("open", flag(open)));
-        }
-        _ if id.ends_with("anvil") => {
-            if let Some((_, facing)) = world::model_states::anvil(d) {
-                out.push(("facing", facing_name(facing).into()));
-            }
-        }
-        _ => {
-            if let Some((_, facing)) = d.oriented() {
-                out.push(("facing", facing_name(facing).into()));
-            }
+    for (key, value) in properties(b) {
+        if !out.iter().any(|(k, _)| *k == key) {
+            out.push((key, value.to_owned()));
         }
     }
-    let name = d.name();
-    if ["furnace", "smoker", "blast_furnace", "redstone_ore", "deepslate_redstone_ore"].contains(&id) {
-        out.push(("lit", flag(name.starts_with("lit "))));
-    }
-    if let Some(world::redstone_blocks::Component::Lamp(lit)) = world::redstone_blocks::component(d) {
-        out.push(("lit", flag(lit)));
-    }
-    if id == "grass_block" {
-        out.push(("snowy", flag(name == "snowy grass")));
-    }
-    // v1.9 Track 6: Java 26.4's jukebox states.
-    if world::jukebox::is_jukebox(b) {
-        out.push(("has_record", flag(world::jukebox::has_record(b))));
-        out.push(("playlist_mode", flag(world::jukebox::playlist_mode(b))));
-    }
-    let numbers = [
-        ("age", d.crop_stage().or_else(|| d.wart_age()).or_else(|| d.fire_age())),
-        ("bites", d.cake_bites()),
-        ("layers", world::overworld_blocks::snow_layers(d)),
-        ("moisture", world::farmland::moisture(d)),
-        ("level", world::composter::level(d).or_else(|| d.fluid_level())),
-        // v1.8 Track 1: a beehive's or bee nest's honey (`copy_state`,
-        // `block_state_property`).
-        ("honey_level", world::bees::hive(b).map(|(_, _, honey)| honey)),
-    ];
-    out.extend(numbers.into_iter().filter_map(|(k, v)| Some((k, v?.to_string()))));
-    if let Some(shape) = d.rail_shape() {
-        let shape = match shape {
-            RailShape::NorthSouth => "north_south",
-            RailShape::EastWest => "east_west",
-            RailShape::AscendingEast => "ascending_east",
-            RailShape::AscendingWest => "ascending_west",
-            RailShape::AscendingNorth => "ascending_north",
-            RailShape::AscendingSouth => "ascending_south",
-            RailShape::SouthEast => "south_east",
-            RailShape::SouthWest => "south_west",
-            RailShape::NorthWest => "north_west",
-            RailShape::NorthEast => "north_east",
-        };
-        out.push(("shape", shape.into()));
-    }
+    out.sort_by_key(|(key, _)| *key);
     out
+}
+
+/// The names of the properties Java's block `id` has.
+pub fn property_names(id: &str) -> Option<Vec<&'static str>> {
+    Some(Asked::new(id)?.names().collect())
 }
 
 /// v1.8 Track 6: `NbtUtils.readBlockState` for a Java id and its
 /// properties: an unknown block is air, and a property or value the game's
-/// block doesn't keep leaves it as it is.
+/// block doesn't have leaves it as it is.
 pub(super) fn from_java_state(id: &str, props: &[(String, String)]) -> Block {
-    let Ok((_, mut block)) = read_block(&mut Reader::new(id, &[])) else { return Block::AIR };
+    let Ok((_, mut named)) = read_block(&mut Reader::new(id, &[])) else { return Block::AIR };
     for (key, value) in props {
-        if let Some(next) = with_property(block, key, value) {
-            block = next;
-        }
+        let _ = named.ask(key, value);
     }
-    block
+    named.nearest()
 }
 
-/// `b` with one property changed, if it takes the value.
-fn with_property(b: Block, key: &str, value: &str) -> Option<Block> {
+/// `b` with one property changed, if it takes the value. A property of its
+/// Java block that the state doesn't keep takes any of its values and
+/// changes nothing.
+pub fn with_property(b: Block, key: &str, value: &str) -> Option<Block> {
     if crate::mods::content::owns_state(b.0) {
         return crate::mods::content::with_property(b, key, value);
     }
-    let mut want = properties(b);
-    let slot = want.iter_mut().find(|(k, _)| *k == key)?;
-    if slot.1 == value {
-        return Some(b);
+    states::with_property(b, key, value)
+}
+
+/// A block an argument names, taking its properties one at a time.
+enum Named {
+    Java(Asked),
+    /// A mod's block, or one of the game's that Java doesn't have.
+    Other(Block),
+}
+
+impl Named {
+    fn names(&self) -> Vec<&'static str> {
+        match self {
+            Named::Java(asked) => asked.names().collect(),
+            Named::Other(b) => properties(*b).into_iter().map(|(k, _)| k).collect(),
+        }
     }
-    slot.1 = value.to_string();
-    ids().states.get(java_id(b))?.iter().map(|&i| Block(i)).find(|s| properties(*s) == want)
+
+    fn ask(&mut self, key: &str, value: &str) -> Result<(), Refused> {
+        match self {
+            Named::Java(asked) => asked.ask(key, value),
+            Named::Other(b) => {
+                *b = with_property(*b, key, value).ok_or(Refused::Value)?;
+                Ok(())
+            }
+        }
+    }
+
+    /// The game's state for it, or which of the properties has a value none
+    /// of its states has.
+    fn block(&self) -> Result<Block, usize> {
+        match self {
+            Named::Java(asked) => asked.block(),
+            Named::Other(b) => Ok(*b),
+        }
+    }
+
+    /// [`Self::block`] without the properties no state has.
+    fn nearest(self) -> Block {
+        match self {
+            Named::Java(asked) => asked.nearest(),
+            Named::Other(b) => b,
+        }
+    }
 }
 
 type Properties = Vec<(String, String)>;
 
 /// `[key=value,…]` after a block id or tag.
-fn read_properties(r: &mut Reader, block: &str, known: Option<Block>) -> Parse<Properties> {
+fn read_properties(r: &mut Reader, block: &str, known: Option<&Named>) -> Parse<Properties> {
     let mut out: Properties = Vec::new();
     if !r.eat('[') {
         return Ok(out);
     }
     r.eat_spaces();
-    let known = known.map(properties);
+    let known = known.map(Named::names);
     while r.peek().is_some_and(|c| c != ']') {
         let at = r.at;
         if let Some(known) = &known {
-            r.suggest(at, known.iter().map(|(k, _)| format!("{k}=")));
+            r.suggest(at, known.iter().map(|k| format!("{k}=")));
         }
         let key = r.string()?;
-        if known.as_ref().is_some_and(|k| !k.iter().any(|(k, _)| **k == *key)) {
+        if known.as_ref().is_some_and(|known| !known.contains(&key.as_str())) {
             return r.error_at(at, format!("Block {block} does not have property '{key}'"));
         }
         if out.iter().any(|(k, _)| *k == key) {
@@ -270,20 +219,26 @@ fn read_properties(r: &mut Reader, block: &str, known: Option<Block>) -> Parse<P
     Ok(out)
 }
 
-fn read_block(r: &mut Reader) -> Parse<(String, Block)> {
+/// The error for a value Java's block, or the game's, never has.
+fn not_accepted<T>(r: &Reader, at: usize, block: &str, (key, value): &(String, String)) -> Parse<T> {
+    r.error_at(at, format!("Block {block} does not accept '{value}' for {key} property"))
+}
+
+fn read_block(r: &mut Reader) -> Parse<(String, Named)> {
     let at = r.at;
     r.suggest(at, registry_names()["blocks"].as_object().into_iter().flat_map(|m| m.keys()));
     r.suggest(at, crate::mods::content::blocks().iter().map(|t| t.id));
     let id = r.id()?.trim_start_matches("minecraft:").to_string();
+    if let Some(asked) = Asked::new(&id) {
+        return Ok((id, Named::Java(asked)));
+    }
     let english = registry_names()["blocks"][&id].as_str().unwrap_or("");
-    let found = match id.as_str() {
-        "air" | "cave_air" | "void_air" => Some(Block::AIR),
-        "lectern" => Some(world::workstations::lectern_state(Facing::North, false, false)),
-        _ => java_registry::block(&id, english)
-            .or_else(|| ids().states.get(id.as_str()).and_then(|s| s.first()).map(|&i| Block(i))),
-    };
-    match found {
-        Some(b) => Ok((id, signs::command_default(b))),
+    match java_registry::block(&id, english) {
+        // A name of the game's own for a block Java names otherwise.
+        Some(b) => match state_java_id(b).and_then(Asked::new) {
+            Some(asked) => Ok((id, Named::Java(asked))),
+            None => Ok((id, Named::Other(b))),
+        },
         None => r.error_at(at, format!("Unknown block type '{}'", full_id(&id))),
     }
 }
@@ -316,16 +271,19 @@ impl BlockArg {
         if r.peek() == Some('#') {
             return r.error("Tags aren't allowed here; only actual blocks are");
         }
-        let (id, mut block) = read_block(r)?;
+        let (id, mut named) = read_block(r)?;
         let name = full_id(&id);
         let at = r.at;
-        for (key, value) in read_properties(r, &name, Some(block))? {
-            let Some(next) = with_property(block, &key, &value) else {
-                return r.error_at(at, format!("Block {name} does not accept '{value}' for {key} property"));
-            };
-            block = next;
+        let given = read_properties(r, &name, Some(&named))?;
+        for pair in &given {
+            if named.ask(&pair.0, &pair.1).is_err() {
+                return not_accepted(r, at, &name, pair);
+            }
         }
-        Ok(Self(block))
+        match named.block() {
+            Ok(block) => Ok(Self(block)),
+            Err(i) => not_accepted(r, at, &name, &given[i]),
+        }
     }
 }
 
@@ -347,16 +305,16 @@ pub fn state_codec(v: &serde_json::Value, key: &str) -> Result<Block, String> {
         _ => return Err(format!("No key {key}")),
     };
     let mut r = Reader::new(id, &[]);
-    let (_, mut block) = read_block(&mut r).map_err(|e| e.message)?;
+    let (_, mut named) = read_block(&mut r).map_err(|e| e.message)?;
     if !r.rest().is_empty() {
         return Err(format!("Unknown block type '{}'", full_id(id)));
     }
     for (key, value) in properties.into_iter().flatten() {
-        if let Some(next) = value.as_str().and_then(|value| with_property(block, key, value)) {
-            block = next;
+        if let Some(value) = value.as_str() {
+            let _ = named.ask(key, value);
         }
     }
-    Ok(block)
+    Ok(named.nearest())
 }
 
 /// `BlockPredicateArgument`.
@@ -378,13 +336,13 @@ impl BlockTest {
             let properties = read_properties(r, &format!("#{}", full_id(&id)), None)?;
             Self { id, tag: true, properties }
         } else {
-            let (id, block) = read_block(r)?;
+            let (id, mut named) = read_block(r)?;
             let name = full_id(&id);
             let at = r.at;
-            let properties = read_properties(r, &name, Some(block))?;
-            for (key, value) in &properties {
-                if with_property(block, key, value).is_none() {
-                    return r.error_at(at, format!("Block {name} does not accept '{value}' for {key} property"));
+            let properties = read_properties(r, &name, Some(&named))?;
+            for pair in &properties {
+                if named.ask(&pair.0, &pair.1).is_err() {
+                    return not_accepted(r, at, &name, pair);
                 }
             }
             Self { id, tag: false, properties }
@@ -392,19 +350,81 @@ impl BlockTest {
         refuse_nbt(r, out)
     }
 
-    pub fn matches(&self, b: Block) -> bool {
-        let block = if self.tag {
-            super::tags::block_tagged(&self.id, b)
-        } else {
-            java_id(b) == self.id
-                || (self.id.contains("wall_") || self.id.ends_with("_air")) && java_feature::is_block(&self.id, b)
-        };
-        if !block || self.properties.is_empty() {
-            return block;
-        }
-        let has = properties(b);
-        self.properties.iter().all(|(k, v)| has.iter().any(|(hk, hv)| *hk == k.as_str() && hv == v))
+    fn has_properties(&self) -> bool {
+        !self.properties.is_empty()
     }
+
+    fn is_block(&self, b: Block) -> bool {
+        if self.tag {
+            return super::tags::block_tagged(&self.id, b);
+        }
+        java_id(b) == self.id
+            // Blocks of Java's that the game has as another: a torch on a
+            // wall, a cave's air.
+            || matches!(self.id.as_str(), "wall_torch" | "soul_wall_torch" | "cave_air" | "void_air")
+                && java_feature::is_block(&self.id, b)
+    }
+
+    /// v1.13 Track 14: what the test says of `b` before looking at the blocks
+    /// beside it. A property the game doesn't keep, and can't work out, is no
+    /// match whatever its value.
+    pub fn answer(&self, b: Block) -> Answer {
+        if !self.is_block(b) {
+            return Answer::No;
+        }
+        let mut answer = Answer::Yes;
+        for (key, value) in &self.properties {
+            if Derived::of(b).is_some_and(|kind| kind.names().contains(&key.as_str())) {
+                answer = Answer::AskNeighbours;
+            } else if kept_value(b, key) != Some(value.as_str()) {
+                return Answer::No;
+            }
+        }
+        answer
+    }
+
+    /// Whether `b` matches where it is; `beside` gives the blocks around it by
+    /// their offset.
+    pub fn matches_at(&self, b: Block, beside: &dyn Fn(IVec3) -> Block) -> bool {
+        match self.answer(b) {
+            Answer::Yes => true,
+            Answer::No => false,
+            Answer::AskNeighbours => {
+                let Some(kind) = Derived::of(b) else { return false };
+                let mut has = Vec::new();
+                kind.props(kind.combo(b, beside), &mut has);
+                let of_kind = kind.names();
+                let asked = self.properties.iter().filter(|(key, _)| of_kind.contains(&key.as_str()));
+                asked.into_iter().all(|(key, value)| has.iter().any(|(k, v)| *k == key.as_str() && v == value))
+            }
+        }
+    }
+
+    /// [`Self::matches_at`] for the block at `p`.
+    pub fn matches_in(&self, world: &world::World, p: IVec3) -> bool {
+        world.get_block(p).is_some_and(|b| self.matches_at(b, &|d| world.get_block(p + d).unwrap_or(Block::AIR)))
+    }
+}
+
+/// What a [`BlockTest`] says of a block state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Yes,
+    No,
+    /// The blocks beside it decide ([`BlockTest::matches_at`]).
+    AskNeighbours,
+}
+
+/// The value of a property `b` keeps, or that all blocks like it have.
+fn kept_value(b: Block, key: &str) -> Option<&'static str> {
+    if crate::mods::content::owns_state(b.0) {
+        return crate::mods::content::property(b, key);
+    }
+    states::property(b, key).or_else(|| {
+        // `SlabBlock.canPlaceLiquid`: a double slab takes no water.
+        let double = key == "waterlogged" && slab_stair_states::slab_type(b) == Some(SlabType::Double);
+        double.then_some("false")
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -551,15 +571,26 @@ impl Server<'_> {
         if !area.loaded(world) {
             return Err(NOT_LOADED.into());
         }
+        // `BlockState.updateNeighbourShapes`: in Java too a fence lets go of
+        // the one before it as soon as that is filled, but not in strict
+        // mode, so there the filter sees them all first.
+        let before: Option<Vec<bool>> = filter
+            .filter(|f| strict && f.has_properties())
+            .map(|f| area.cells().map(|p| f.matches_in(world, p)).collect());
         // Ordinary command writes already defer their meshes. The destroy
         // mode uses the synchronous break path for particles, drops and
         // neighbours, so also group any immediate meshes it requests.
         let count = world.with_deferred_meshing(|world| {
             let mut changed = Vec::new();
             let mut count = 0;
-            for p in area.cells() {
+            for (i, p) in area.cells().enumerate() {
                 let Some(old) = world.get_block(p) else { continue };
-                if mode == FillMode::Keep && old != Block::AIR || filter.is_some_and(|f| !f.matches(old)) {
+                let wanted = match (&before, filter) {
+                    (Some(before), _) => before[i],
+                    (None, Some(f)) => f.matches_in(world, p),
+                    (None, None) => true,
+                };
+                if mode == FillMode::Keep && old != Block::AIR || !wanted {
                     continue;
                 }
                 let shell = p.cmpeq(area.min).any() || p.cmpeq(area.max).any();
@@ -662,12 +693,19 @@ impl Server<'_> {
             let copied = match mask {
                 Mask::All => true,
                 Mask::NotAir => b != Block::AIR,
-                Mask::Matching(test) => test.matches(b),
+                Mask::Matching(test) => test.matches_in(world, p),
             };
             if !copied {
                 continue;
             }
             let contents = world.contents(p);
+            // v1.13: a mod also pays for what is in them, before the next.
+            if self.allowance.is_some() && !contents.is_empty() {
+                super::run::pay(&mut self.allowance, super::run::copy_work(contents.saved_bytes()));
+                if self.allowance == Some(0) {
+                    return Err(super::run::TOO_MUCH.into());
+                }
+            }
             let order = match contents.is_empty() {
                 false => 1,
                 true if b.is_solid() => 0,
@@ -758,7 +796,7 @@ mod tests {
         for id in registry_names()["blocks"].as_object().unwrap().keys() {
             let mut r = Reader::new(id, &[]);
             let Ok(BlockArg(b)) = BlockArg::parse(&mut r) else { continue };
-            if !BlockTest::parse(&mut Reader::new(id, &[])).is_ok_and(|t| t.matches(b)) {
+            if !BlockTest::parse(&mut Reader::new(id, &[])).is_ok_and(|t| t.answer(b) == Answer::Yes) {
                 wrong.push(format!("{id} -> {} ({})", b.name(), java_id(b)));
             }
         }
@@ -777,7 +815,7 @@ mod tests {
         assert_eq!(java_id(lamp), "away_mod:lamp");
         assert_eq!(java_id(saved::UNNAMED), "voxelcraft:unknown_block");
         let air = BlockTest::parse(&mut Reader::new("air", &[])).ok().unwrap();
-        assert!(air.matches(Block::AIR));
-        assert!(!air.matches(lamp) && !air.matches(saved::UNNAMED));
+        assert!(air.answer(Block::AIR) == Answer::Yes);
+        assert!(air.answer(lamp) == Answer::No && air.answer(saved::UNNAMED) == Answer::No);
     }
 }
