@@ -5,6 +5,7 @@ mod commands;
 mod examples;
 mod net;
 mod people;
+mod review;
 #[path = "../../../tests/fixtures/mods/support.rs"]
 pub(in crate::app) mod support;
 mod world_entity_mob;

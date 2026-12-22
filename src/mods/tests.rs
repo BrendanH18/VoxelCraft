@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 mod commands;
 mod module_bounds;
 mod net;
+mod review;
 #[path = "../../tests/fixtures/mods/support.rs"]
 pub(crate) mod support;
 mod world_entity_mob;
