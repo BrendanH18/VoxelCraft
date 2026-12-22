@@ -67,6 +67,7 @@ mod meshes;
 mod outline;
 mod pack_textures;
 pub mod panorama;
+mod particle_sheet;
 pub mod particles;
 mod pipelines;
 pub mod portrait;
@@ -1731,17 +1732,6 @@ impl Renderer {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         })
-    }
-
-    /// A 16x16 texture array of `layers` layers with the given mip levels.
-    fn create_texture_array(
-        device: &wgpu::Device,
-        queue: &submission::Uploads,
-        label: &str,
-        layers: u32,
-        mips: Vec<Vec<u8>>,
-    ) -> wgpu::TextureView {
-        Self::create_sized_texture_array(device, queue, label, textures::SIZE as u32, layers, &mips)
     }
 
     /// A `size` x `size` texture array of `layers` layers with the given

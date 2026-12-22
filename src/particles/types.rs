@@ -89,6 +89,94 @@ pub enum Kind {
     /// icicle drips (`IcicleBlock.getDripParticle`): the generic sprite in
     /// the block's colour, spinning as it falls.
     FallingDust,
+    /// v1.14 Track 8: `dust` and `dust_color_transition`, redstone's and an
+    /// active sculk sensor's, in their options' colours and scale
+    /// ([`super::Detail::Dust`]). From here on the providers are
+    /// `particles::providers`'.
+    Dust,
+    DustTransition,
+    /// `campfire_cosy_smoke` and `campfire_signal_smoke`.
+    CampfireSmoke,
+    SignalSmoke,
+    /// `white_smoke` (crafters, dried ghasts) and `dust_plume` (decorated
+    /// pots).
+    WhiteSmoke,
+    DustPlume,
+    /// `cloud` and a panda's `sneeze`.
+    Cloud,
+    Sneeze,
+    /// `snowflake` (powder snow) and a llama's `spit`.
+    Snowflake,
+    Spit,
+    /// `dripping_obsidian_tear`, `falling_obsidian_tear` and
+    /// `landing_obsidian_tear`.
+    ObsidianTear,
+    FallingTear,
+    LandingTear,
+    /// `falling_spore_blossom` and `spore_blossom_air`.
+    SporeFall,
+    SporeAir,
+    /// Plain water's drip (`dripping_water`), and the drops `/particle` can
+    /// start falling or lying: `falling_water`, `falling_lava`,
+    /// `landing_lava`, the honey ones and `falling_nectar`.
+    DrippingWater,
+    FallingWater,
+    FallingLava,
+    LandingLava,
+    DrippingHoney,
+    FallingHoney,
+    LandingHoney,
+    FallingNectar,
+    /// `underwater`, `mycelium` and `dolphin`.
+    Underwater,
+    Mycelium,
+    Dolphin,
+    /// `pause_mob_growth` and `reset_mob_growth`.
+    PauseGrowth,
+    ResetGrowth,
+    Firefly,
+    /// `electric_spark`, `glow`, `scrape`, `wax_on` and `wax_off`
+    /// (`GlowParticle`).
+    ElectricSpark,
+    Glow,
+    Scrape,
+    WaxOn,
+    WaxOff,
+    /// `fishing`, a fish's ripple coming to the bobber.
+    Fishing,
+    /// `damage_indicator`: the dark hearts of a hard hit.
+    DamageIndicator,
+    /// `witch`, `instant_effect`, `infested`, `raid_omen` and `trial_omen`
+    /// (`SpellParticle`).
+    Witch,
+    InstantEffect,
+    Infested,
+    RaidOmen,
+    TrialOmen,
+    /// `sculk_charge`, `sculk_charge_pop` and `sculk_soul`.
+    SculkCharge,
+    SculkChargePop,
+    SculkSoul,
+    /// `small_flame` (candles) and `copper_fire_flame`.
+    SmallFlame,
+    CopperFlame,
+    /// A warden's `sonic_boom`, a shrieker's `shriek`, a sensor's
+    /// `vibration` and an eyeblossom's or creaking's `trail`.
+    SonicBoom,
+    Shriek,
+    Vibration,
+    Trail,
+    /// `trial_spawner_detection`, its ominous one, `vault_connection` and
+    /// `ominous_spawning`.
+    TrialDetection,
+    OminousDetection,
+    VaultConnection,
+    OminousSpawning,
+    /// `reverse_portal` (charged respawn anchors).
+    ReversePortal,
+    /// `bubble_pop` and `small_gust`.
+    BubblePop,
+    SmallGust,
 }
 
 /// v1.12 Track 6: the `BlockParticleOption` types `/particle` draws besides
@@ -127,7 +215,7 @@ pub fn dust_color(b: Block) -> [f32; 4] {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 41] = [
+    pub const ALL: [Kind; 98] = [
         Kind::Smoke,
         Kind::LargeSmoke,
         Kind::Rain,
@@ -169,6 +257,63 @@ impl Kind {
         Kind::Gust,
         Kind::Freezing,
         Kind::FallingDust,
+        Kind::Dust,
+        Kind::DustTransition,
+        Kind::CampfireSmoke,
+        Kind::SignalSmoke,
+        Kind::WhiteSmoke,
+        Kind::DustPlume,
+        Kind::Cloud,
+        Kind::Sneeze,
+        Kind::Snowflake,
+        Kind::Spit,
+        Kind::ObsidianTear,
+        Kind::FallingTear,
+        Kind::LandingTear,
+        Kind::SporeFall,
+        Kind::SporeAir,
+        Kind::DrippingWater,
+        Kind::FallingWater,
+        Kind::FallingLava,
+        Kind::LandingLava,
+        Kind::DrippingHoney,
+        Kind::FallingHoney,
+        Kind::LandingHoney,
+        Kind::FallingNectar,
+        Kind::Underwater,
+        Kind::Mycelium,
+        Kind::Dolphin,
+        Kind::PauseGrowth,
+        Kind::ResetGrowth,
+        Kind::Firefly,
+        Kind::ElectricSpark,
+        Kind::Glow,
+        Kind::Scrape,
+        Kind::WaxOn,
+        Kind::WaxOff,
+        Kind::Fishing,
+        Kind::DamageIndicator,
+        Kind::Witch,
+        Kind::InstantEffect,
+        Kind::Infested,
+        Kind::RaidOmen,
+        Kind::TrialOmen,
+        Kind::SculkCharge,
+        Kind::SculkChargePop,
+        Kind::SculkSoul,
+        Kind::SmallFlame,
+        Kind::CopperFlame,
+        Kind::SonicBoom,
+        Kind::Shriek,
+        Kind::Vibration,
+        Kind::Trail,
+        Kind::TrialDetection,
+        Kind::OminousDetection,
+        Kind::VaultConnection,
+        Kind::OminousSpawning,
+        Kind::ReversePortal,
+        Kind::BubblePop,
+        Kind::SmallGust,
     ];
 
     pub fn sprite(self) -> u16 {
@@ -212,6 +357,9 @@ impl Kind {
             Self::Freezing => 30,
             // v1.10 Track 5: Java's `falling_dust` draws the generic sprites.
             Self::FallingDust => 0,
+            // v1.14 Track 8: its provider picks the sprite
+            // ([`super::sheet`]).
+            _ => 0,
         }
     }
 
@@ -223,12 +371,28 @@ impl Kind {
     pub fn life_scale(self, t: f32) -> f32 {
         match self {
             Kind::Portal => 1.0 - (1.0 - t).powi(2),
-            Kind::Flame | Kind::SoulFlame => 1.0 - t * t * 0.5,
+            Kind::Flame | Kind::SoulFlame | Kind::SmallFlame | Kind::CopperFlame => 1.0 - t * t * 0.5,
             Kind::Lava => 1.0 - t * t,
             Kind::Smoke | Kind::LargeSmoke => 1.0 - t,
-            Kind::Crit | Kind::MagicCrit | Kind::Heart | Kind::Angry | Kind::DragonBreath | Kind::FallingDust => {
-                (t * 32.0).clamp(0.0, 1.0)
-            }
+            // v1.14 Track 8: and dust, white smoke, plumes, clouds, damage
+            // indicators and the trial spawner's detection flames.
+            Kind::Crit
+            | Kind::MagicCrit
+            | Kind::Heart
+            | Kind::Angry
+            | Kind::DragonBreath
+            | Kind::FallingDust
+            | Kind::Dust
+            | Kind::DustTransition
+            | Kind::WhiteSmoke
+            | Kind::DustPlume
+            | Kind::Cloud
+            | Kind::Sneeze
+            | Kind::DamageIndicator
+            | Kind::TrialDetection
+            | Kind::OminousDetection => (t * 32.0).clamp(0.0, 1.0),
+            Kind::Shriek => (t * 0.75).clamp(0.0, 1.0),
+            Kind::ReversePortal => 1.0 - t / 1.5,
             _ => 1.0,
         }
     }
@@ -252,6 +416,11 @@ pub struct Burst {
     pub color: Option<[f32; 4]>,
     pub forced: bool,
     pub important: bool,
+    /// v1.14 Track 8: `spread` is a standard deviation, as the distances of
+    /// `ServerLevel.sendParticles` are, rather than a box's half size.
+    pub gaussian: bool,
+    /// v1.14 Track 8: what the particle type's options say.
+    pub detail: Option<super::Detail>,
 }
 
 impl Burst {
@@ -266,7 +435,30 @@ impl Burst {
             color: None,
             forced: false,
             important: false,
+            gaussian: false,
+            detail: None,
         }
+    }
+
+    /// v1.14 Track 8: `ServerLevel.sendParticles(kind, pos, count, dist,
+    /// speed)`: gaussian offsets of `dist` and motions of `speed`.
+    pub fn sent(kind: Kind, pos: DVec3, count: u16, dist: DVec3, speed: f64) -> Self {
+        Self { spread: dist, gaussian: true, velocity_spread: DVec3::splat(speed), ..Self::new(kind, pos, count) }
+    }
+
+    /// v1.14 Track 8: one particle moving at `velocity` (`addParticle`).
+    pub fn one(kind: Kind, pos: DVec3, velocity: DVec3) -> Self {
+        Self { velocity, ..Self::new(kind, pos, 1) }
+    }
+
+    /// v1.14 Track 8: with the options `detail`.
+    pub fn with(self, detail: super::Detail) -> Self {
+        Self { detail: Some(detail), ..self }
+    }
+
+    /// v1.14 Track 8: in `color`.
+    pub fn tinted(self, color: [f32; 4]) -> Self {
+        Self { color: Some(color), ..self }
     }
 }
 
@@ -317,6 +509,13 @@ pub struct System {
     /// `animateTick` played its ambience (one time in 200, at the block's
     /// corner), and whether it drags down (the whirlpool).
     pub bubble_sounds: Vec<(DVec3, bool)>,
+    /// v1.14 Track 8: whether it thunders, as the game last said, for
+    /// lightning rods.
+    pub thundering: bool,
+    /// v1.14 Track 8: the ticks counted here, for what happens every few.
+    pub(super) game_time: u64,
+    /// v1.14 Track 8: how long a perched dragon has been breathing.
+    pub(super) flame_ticks: u16,
     /// v1.0 second gap round R15: `BubbleColumnAmbientSoundHandler`'s
     /// `wasInBubbleColumn` for the local player (`None` before its first
     /// tick).
@@ -348,6 +547,9 @@ impl System {
             drip_sounds: Vec::new(),
             block_sounds: Vec::new(),
             bubble_sounds: Vec::new(),
+            thundering: false,
+            game_time: 0,
+            flame_ticks: 0,
             in_bubble_column: None,
         }
     }
@@ -432,10 +634,7 @@ impl System {
             Request::Explosion { pos, large } => {
                 // Explosion types override the normal options limiter in Java.
                 if large {
-                    if self.explosions.len() == 256 {
-                        self.explosions.pop_front();
-                    }
-                    self.explosions.push_back(Emitter { pos, age: 0 });
+                    self.explosion(pos);
                 } else {
                     let mut b = Burst::new(Kind::Explosion, pos, 1);
                     b.forced = true;
@@ -465,6 +664,20 @@ impl System {
                     self.fireworks.push_back(super::firework::Starter::new(pos, vel, &f.explosions));
                 }
             }
+            Request::Event { pos, event, data } => self.event(pos, event, data, setting, world),
+            Request::Blocks { pos, block, count, spread, speed } => {
+                if block == Block::AIR || block.is_fluid() {
+                    return;
+                }
+                for _ in 0..count {
+                    if self.accept(setting, false, false) {
+                        let at = pos + self.nudge(1.0) * spread;
+                        let vel = self.nudge(speed);
+                        let p = self.terrain(at, pos.floor(), block, vel);
+                        self.pool.spawn(p);
+                    }
+                }
+            }
             Request::Composter { cell } => self.composter_fill(cell, setting, world),
             Request::Growth { cell, count, bone_meal } => self.growth(cell, count, bone_meal, setting, world),
             Request::Honey { pos, count, .. } => {
@@ -476,6 +689,14 @@ impl System {
                 }
             }
         }
+    }
+
+    /// `explosion_emitter` at `pos`.
+    pub(super) fn explosion(&mut self, pos: DVec3) {
+        if self.explosions.len() == 256 {
+            self.explosions.pop_front();
+        }
+        self.explosions.push_back(Emitter { pos, age: 0 });
     }
 
     /// v1.0 gap Track 2h: `ComposterBlock.handleFill`'s ten `composter`
@@ -594,6 +815,7 @@ impl System {
     }
 
     pub fn tick(&mut self, world: &World, setting: Setting) {
+        self.game_time = self.game_time.wrapping_add(1);
         self.pool.tick(world);
         // v1.0 gap track 6e: a dripstone drop landed: water leaves Java's
         // `SPLASH` (no velocity given) where it fell, and both sound.
@@ -699,11 +921,18 @@ impl System {
     }
 
     pub fn burst(&mut self, b: Burst, setting: Setting) {
+        // v1.14 Track 8: some types are made whatever the setting.
+        let forced = b.forced || b.kind.overrides_limiter();
         for _ in 0..b.count.min(super::CAPACITY as u16) {
-            if !self.accept(setting, b.forced, b.important) {
+            if !self.accept(setting, forced, b.important) {
                 continue;
             }
-            let pos = b.pos + (random_vec(&mut self.rng) * 2.0 - DVec3::ONE) * b.spread;
+            let offset = if b.gaussian {
+                super::providers::gaussian_vec(&mut self.rng)
+            } else {
+                random_vec(&mut self.rng) * 2.0 - DVec3::ONE
+            };
+            let pos = b.pos + offset * b.spread;
             let velocity = if b.velocity_spread == DVec3::ZERO {
                 b.velocity
             } else {
@@ -714,6 +943,9 @@ impl System {
             let mut p = self.make(b.kind, pos, velocity);
             if let Some(color) = b.color {
                 p.color = color;
+            }
+            if let Some(detail) = b.detail {
+                detail.apply(&mut self.rng, &mut p);
             }
             self.pool.spawn(p);
         }
@@ -774,10 +1006,11 @@ impl System {
                 p.pos += (random_vec(rng) - random_vec(rng)) * 0.05;
                 p.previous = p.pos;
                 p.lifetime = (8.0 / rng.range(0.2, 1.0)) as u16 + 4;
-                // `EmissiveRisingParticle`: `scale(1.5F)`, full bright.
+                // `EmissiveRisingParticle`: `scale(1.5F)`. v1.14 Track 8:
+                // `soul`'s `Provider` leaves it unlit; only `sculk_soul`'s
+                // `EmissiveProvider` glows.
                 if kind == Kind::Soul {
                     p.size *= 1.5;
-                    p.emissive = true;
                 }
             }
             Kind::Lava => {
@@ -789,7 +1022,8 @@ impl System {
                 p.size *= rng.range(0.2, 2.2);
                 p.lifetime = (16.0 / rng.range(0.2, 1.0)) as u16;
             }
-            Kind::LavaDrip | Kind::WaterDrip => {
+            // v1.14 Track 8: plain water's drip lands without a sound.
+            Kind::LavaDrip | Kind::WaterDrip | Kind::DrippingWater | Kind::DrippingHoney => {
                 // Hang for 40 ticks (gravity 0.06 * 0.02, then *0.02 friction),
                 // fall with gravity 0.06, and sit as the landing particle.
                 p.motion = Motion::DripHang;
@@ -799,10 +1033,18 @@ impl System {
                 p.successor_lifetime = (64.0 / rng.range(0.2, 1.0)) as u16;
                 p.landing_lifetime = (16.0 / rng.range(0.2, 1.0)) as u16;
                 // `DripstoneWaterHangProvider`'s (0.2, 0.3, 1).
-                p.color = if kind == Kind::WaterDrip { [0.2, 0.3, 1.0, 1.0] } else { [1.0, 1.0, 0.5, 1.0] };
+                p.color = if kind == Kind::LavaDrip { [1.0, 1.0, 0.5, 1.0] } else { [0.2, 0.3, 1.0, 1.0] };
                 p.size = 0.05;
                 p.collision_size = 0.01;
                 p.dripstone = kind == Kind::WaterDrip;
+                if kind == Kind::DrippingWater {
+                    p.style = Kind::WaterDrip;
+                } else if kind == Kind::DrippingHoney {
+                    p.style = Kind::LavaDrip;
+                    p.honey = true;
+                    p.lifetime = 100;
+                    p.color = [0.622, 0.508, 0.082, 1.0];
+                }
             }
             Kind::Splash | Kind::Rain => {
                 p.motion = Motion::Splash;
@@ -880,16 +1122,8 @@ impl System {
                 p.color = [c * 0.9, c * 0.9, c, 1.0];
                 p.lifetime = 30 + (rng.next_f32() * 10.0) as u16;
             }
-            Kind::Effect => {
-                p.physics = false;
-                p.friction = 0.96;
-                p.gravity = -0.1;
-                p.velocity.y *= 0.2;
-                p.velocity.x *= 0.1;
-                p.velocity.z *= 0.1;
-                p.size *= 0.75;
-                p.lifetime = (8.0 / rng.range(0.2, 1.0)) as u16;
-            }
+            // v1.14 Track 8: `SpellParticle` as the witch's and the others.
+            Kind::Effect => super::providers::spell(rng, &mut p, velocity),
             Kind::DragonBreath => {
                 p.physics = false;
                 p.friction = 0.96;
@@ -929,10 +1163,19 @@ impl System {
                 p.color = [0.97, 0.97, 0.97, 1.0];
             }
             Kind::Heart | Kind::Angry => {
-                p.velocity *= 0.01;
-                p.velocity.y += 0.1;
-                p.size *= 0.75;
+                // `HeartParticle`: the given motion ignored, friction 0.86,
+                // no collisions, half as big again as the base size (v1.14
+                // Track 8; it was half that before); an angry villager's
+                // half a block up.
+                p.velocity = java_velocity(rng, DVec3::ZERO) * 0.01 + DVec3::Y * 0.1;
+                p.friction = 0.86;
+                p.physics = false;
+                p.size *= 1.5;
                 p.lifetime = 16;
+                if kind == Kind::Angry {
+                    p.pos.y += 0.5;
+                    p.previous = p.pos;
+                }
                 p.color = if kind == Kind::Heart { [1.0, 0.1, 0.1, 1.0] } else { [1.0; 4] };
             }
             Kind::SweepAttack => {
@@ -1067,8 +1310,10 @@ impl System {
                     p.color = [0.729_411_8, 0.694_117_67, 0.760_784_3, 1.0];
                 }
             }
+            // v1.14 Track 8.
+            _ => super::providers::own(rng, &mut p, kind, velocity),
         }
-        if matches!(kind, Kind::Crit | Kind::MagicCrit) {
+        if matches!(kind, Kind::Crit | Kind::MagicCrit | Kind::DamageIndicator) {
             p.age = 1;
             p.velocity.y -= 0.02;
             p.pos += p.velocity;
@@ -1144,7 +1389,7 @@ impl System {
     /// gravity 1, half the usual size, white, and a random quarter of the
     /// item's sprite (`uo`, `vo` up to 3 of 4); block items show their
     /// block's particle texture.
-    fn item_particle(&mut self, pos: DVec3, vel: DVec3, item: crate::item::Item) {
+    pub(super) fn item_particle(&mut self, pos: DVec3, vel: DVec3, item: crate::item::Item) {
         let texture = match item.icon_layer() {
             Some(layer) => Texture::Item(layer),
             None => match item.block() {
@@ -1239,7 +1484,7 @@ fn in_block_height(world: &World, cell: IVec3) -> f64 {
     f64::from(world.outline(cell).1[1])
 }
 
-fn java_velocity(rng: &mut Rng, supplied: DVec3) -> DVec3 {
+pub(super) fn java_velocity(rng: &mut Rng, supplied: DVec3) -> DVec3 {
     let v = supplied + (random_vec(rng) * 2.0 - DVec3::ONE) * 0.4;
     let speed = (rng.next_f32() + rng.next_f32() + 1.0) as f64 * 0.15 * 0.4;
     v.normalize_or(DVec3::Y) * speed + DVec3::Y * 0.1

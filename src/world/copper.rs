@@ -759,6 +759,12 @@ fn lantern(c: Copper, hanging: bool) -> Block {
     encode(Copper { local: hanging as u16 * 2, ..c })
 }
 
+/// v1.14 Track 8: the way a lightning rod points, or `None` for any other
+/// block.
+pub fn rod_axis(b: Block) -> Option<IVec3> {
+    state(b).filter(|c| c.family == Family::Rod).map(|c| rod_direction(c.local))
+}
+
 /// Lightning rod direction index: up, down, then [`Facing::ALL`].
 pub(crate) fn rod_direction(local: u16) -> IVec3 {
     match local % 6 {

@@ -75,7 +75,8 @@ pub struct State {
     /// Respawn anchors used outside the Nether this tick, for the host to
     /// blow up whichever player used them.
     anchor_blasts: Vec<IVec3>,
-    /// Every campfire in loaded chunks, lit or not, for smoke.
+    /// Every campfire in loaded chunks, lit or not, for smoke; v1.14 Track
+    /// 8: and every other block with a client tick (spawners, vaults).
     fires: rustc_hash::FxHashSet<IVec3>,
     /// Where a player's ender inventory is lent into the chest table for an
     /// open ender chest screen (whatever block is there now).

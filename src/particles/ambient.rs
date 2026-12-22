@@ -120,11 +120,7 @@ impl System {
                     self.block_sound(pos + DVec3::splat(0.5), crate::event_cues::Cue::CandleAmbient, volume, pitch);
                 }
             }
-            if self.accept(setting, false, false) {
-                let mut flame = self.make(Kind::Flame, pos, DVec3::ZERO);
-                flame.size *= 0.5;
-                self.pool.spawn(flame);
-            }
+            self.burst(Burst::new(Kind::SmallFlame, pos, 1), setting);
         }
     }
 
@@ -200,9 +196,10 @@ impl System {
                     self.block_sound(centre, C::FireflyBushIdle, 1.0, 1.0);
                 }
             }
-            Block::LIT_FURNACE | Block::LIT_BLAST_FURNACE | Block::LIT_SMOKER => {
+            // v1.14 Track 8: whichever way they face.
+            _ if matches!(block.base(), Block::LIT_FURNACE | Block::LIT_BLAST_FURNACE | Block::LIT_SMOKER) => {
                 if self.rng.next_f32() < 0.1 {
-                    let cue = match block {
+                    let cue = match block.base() {
                         Block::LIT_FURNACE => C::FurnaceFireCrackle,
                         Block::LIT_BLAST_FURNACE => C::BlastFurnaceFireCrackle,
                         _ => C::SmokerSmoke,
@@ -338,9 +335,18 @@ impl System {
     pub fn animate_block(&mut self, world: &World, cell: IVec3, setting: Setting) {
         let Some(block) = world.get_block(cell) else { return };
         self.animate_sounds(world, cell, block);
-        if setting == Setting::Minimal {
+        // v1.14 Track 8: Minimal keeps one in fifteen of a bubble column's
+        // and of potent sulfur's bubbles (`addAlwaysVisibleParticle`), and
+        // every spark of a lightning rod.
+        if setting == Setting::Minimal
+            && !crate::world::bubble::is_column(block)
+            && crate::world::gen5_blocks::potent_state(block).is_none()
+            && crate::world::copper::rod_axis(block).is_none()
+        {
             return;
         }
+        self.block_particles(world, cell, block, setting);
+        self.fluid_particles(world, cell, block, setting);
         let base = cell.as_dvec3();
         if let Some(fluid) = dripstone_drip(world, cell, block) {
             // `PointedDripstoneBlock.animateTick`: 12% of a free-hanging tip's
@@ -427,14 +433,6 @@ impl System {
                 let pitch = 0.9 + self.rng.next_f32() * 0.15;
                 self.block_sound(base, crate::event_cues::Cue::LavaAmbient, volume, pitch);
             }
-            if self.rng.chance(0.1)
-                && world.get_block(cell - IVec3::Y).is_some_and(|b| b.is_opaque() && b.height() == 1.0)
-                && world.get_block(cell - IVec3::Y * 2) == Some(Block::AIR)
-            {
-                let mut pos = base + random_vec(&mut self.rng);
-                pos.y = base.y - 1.05;
-                self.burst(Burst::new(Kind::LavaDrip, pos, 1), setting);
-            }
         } else if block.is_nether_portal() {
             // `animateTick`: the whoosh one time in 100, at the block's centre.
             if self.rng.next_int(100) == 0 && self.portal_sounds.len() < 16 {
@@ -466,13 +464,17 @@ impl System {
             // `BUBBLE_COLUMN_UP`s rising at 0.04, one at the cell's middle
             // bottom and one anywhere in it.
             if down {
-                self.burst(Burst::new(Kind::CurrentDown, base + DVec3::new(0.5, 0.8, 0.0), 1), setting);
+                let mut b = Burst::new(Kind::CurrentDown, base + DVec3::new(0.5, 0.8, 0.0), 1);
+                b.important = true;
+                self.burst(b, setting);
             } else {
                 let mut b = Burst::new(Kind::BubbleColumnUp, base + DVec3::new(0.5, 0.0, 0.5), 1);
+                b.important = true;
                 b.velocity = DVec3::new(0.0, 0.04, 0.0);
                 self.burst(b, setting);
                 let r = DVec3::new(self.rng.next_f32() as f64, self.rng.next_f32() as f64, self.rng.next_f32() as f64);
                 let mut b = Burst::new(Kind::BubbleColumnUp, base + r, 1);
+                b.important = true;
                 b.velocity = DVec3::new(0.0, 0.04, 0.0);
                 self.burst(b, setting);
             }
@@ -486,6 +488,7 @@ impl System {
                     let pos = base + DVec3::Y + random_vec(&mut self.rng);
                     let mut b = Burst::new(Kind::Bubble, pos, 1);
                     b.color = Some(crate::world::potent_sulfur::BUBBLE_COLOUR);
+                    b.important = true;
                     self.burst(b, setting);
                 }
                 if self.rng.next_int(10) == 0 && self.gas_sounds.len() < 16 {
@@ -752,7 +755,7 @@ impl System {
         }
     }
 
-    fn unit(&mut self) -> f64 {
+    pub(super) fn unit(&mut self) -> f64 {
         self.rng.next_f32() as f64
     }
 
@@ -873,6 +876,7 @@ impl System {
 
     pub fn entities(&mut self, world: &World, entities: &Entities, centers: &[DVec3], setting: Setting) {
         let near = |pos: DVec3| centers.iter().any(|&center| pos.distance_squared(center) <= 32.0 * 32.0);
+        self.bodies(world, entities, near, setting);
         for mob in &entities.mobs {
             if !near(mob.pos) || !mob.alive() {
                 continue;

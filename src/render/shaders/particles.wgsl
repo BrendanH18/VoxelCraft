@@ -55,13 +55,28 @@ struct Output {
     let off = vec2<f32>((c.x * 2. - 1.) * size, (1. - c.y * 2.) * size);
     let cr = cos(roll.x); let sr = sin(roll.x);
     let turned = vec2<f32>(off.x * cr - off.y * sr, off.x * sr + off.y * cr);
-    let pos = center + axes.right.xyz * turned.x + axes.up.xyz * turned.y;
+    var quad = axes.right.xyz * turned.x + axes.up.xyz * turned.y;
+    // v1.14 Track 8 (`turn` in render/particles.rs): a quad that stands
+    // upright and only turns about, and one with its own way to face: its
+    // sway, then its pitch, then its yaw.
+    if roll.w > 1.5 {
+        let cs = cos(roll.y); let ss = sin(roll.y);
+        let pitch = (roll.w - 2.) * 6.2831853;
+        let cp = cos(pitch); let sp = sin(pitch);
+        let a = vec3<f32>(off.x * cs, off.y, -off.x * ss);
+        let b = vec3<f32>(a.x, a.y * cp - a.z * sp, a.y * sp + a.z * cp);
+        quad = vec3<f32>(b.x * cr + b.z * sr, b.y, b.z * cr - b.x * sr);
+    } else if roll.w > 0.5 {
+        let across = axes.right.xz / max(length(axes.right.xz), 0.0001);
+        quad = vec3<f32>(across.x * turned.x, turned.y, across.y * turned.x);
+    }
+    let pos = center + quad;
     var out: Output;
     out.clip = g.view_proj * vec4<f32>(pos, 1.);
     out.uv = mix(uv.xy, uv.zw, c);
     out.color = color; out.light = light; out.dist = fog_distances(center);
     out.rel = pos;
-    out.rain = roll.y + 2. * round(clamp(roll.z, 0., 4.) * 16.);
+    out.rain = select(roll.y, 0., roll.w > 1.5) + 2. * round(clamp(roll.z, 0., 4.) * 16.);
     return out;
 }
 

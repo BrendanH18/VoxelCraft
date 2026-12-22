@@ -348,6 +348,9 @@ tag_enum! {
         WashedAwayByFluids => "washed_away_by_fluids",
         /// `LavaFluid.randomTick`: what stops lava's climb toward fuel.
         BlocksLavaFireSpread => "blocks_lava_fire_spread",
+        /// v1.14 Track 8: `ClientLevel.trySpawnDripParticles`: what no drip
+        /// comes through.
+        Impermeable => "impermeable",
         /// `IceBlock.playerDestroy`: what broken ice leaves water over.
         IceMeltsWhenDestroyedAbove => "ice_melts_when_destroyed_above",
         // DEF-05: what blocks do to nearby mobs, sensors and fluids.

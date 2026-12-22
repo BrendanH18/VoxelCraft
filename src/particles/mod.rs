@@ -10,9 +10,19 @@ use crate::physics::{self, BlockSource, Shape};
 use crate::world::block::Block;
 
 mod ambient;
+mod blocks;
+mod bodies;
+mod events;
 mod firework;
+mod motions;
+mod providers;
+pub mod sheet;
 mod types;
+pub use bodies::{about_body, landing_dust, sprint_dust};
+pub use events::{Event, side_data};
 pub use firework::Spark;
+pub use motions::{Facing, Own};
+pub use providers::{DUST_SCALE, Detail, REDSTONE, SCULK, wire_color};
 pub use types::{BlockOption, BlockSound, Burst, Kind, System, dust_color};
 
 pub const CAPACITY: usize = 16_384;
@@ -68,6 +78,10 @@ pub enum Texture {
     /// that keeps the sprite its provider picked for life
     /// (`SpriteSet.get(random)`) instead of ageing through the frames.
     Frame(u16),
+    /// v1.14 Track 8: a set of the sheet's sprites, by age.
+    Sheet(sheet::Set),
+    /// v1.14 Track 8: one of the sheet's sprites.
+    Cell(sheet::Set, u8),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -105,6 +119,8 @@ pub enum Motion {
     FallingDust {
         rot_speed: f32,
     },
+    /// v1.14 Track 8: one of the motions in `particles::motions`.
+    Own(Own),
 }
 
 /// A single particle request. Sizes are billboard half-widths, not collision sizes.
@@ -146,6 +162,9 @@ pub struct Particle {
     pub roll_o: f32,
     pub spin: f32,
     pub spin_accel: f32,
+    /// v1.14 Track 8: the colour it has turned to by the end of its life
+    /// (`DustColorTransitionParticle`).
+    pub fade_to: Option<[f32; 3]>,
     /// Set by the tick a dripstone drop lands in, for [`Pool::tick`].
     landed: bool,
     stopped: bool,
@@ -183,6 +202,7 @@ impl Particle {
             roll_o: 0.0,
             spin: 0.0,
             spin_accel: 0.0,
+            fade_to: None,
             landed: false,
             stopped: false,
             on_ground: false,
@@ -192,8 +212,17 @@ impl Particle {
 
     fn tick<W: BlockSource + ?Sized>(&mut self, world: &W) -> bool {
         self.previous = self.pos;
+        // v1.14 Track 8: a shriek's later rings wait their turn.
+        if let Motion::Own(Own::Shriek { delay: delay @ 1.. }) = self.motion {
+            self.motion = Motion::Own(Own::Shriek { delay: delay - 1 });
+            return true;
+        }
         if self.age >= self.lifetime {
-            if self.motion == Motion::DripHang {
+            if let Motion::Own(own) = self.motion
+                && own.renew(self)
+            {
+                // It goes on as something else.
+            } else if self.motion == Motion::DripHang {
                 self.motion = Motion::Normal;
                 self.age = 0;
                 self.lifetime = self.successor_lifetime;
@@ -287,6 +316,10 @@ impl Particle {
             Motion::Bubble => self.velocity.y -= 0.04 * self.gravity,
             Motion::Splash => self.velocity.y -= self.gravity,
             Motion::Normal => self.velocity.y -= 0.04 * self.gravity,
+            Motion::Own(own) => match own.before(self) {
+                motions::Step::Move => {}
+                motions::Step::Moved(kept) => return kept,
+            },
         }
         if self.motion == Motion::Splash && self.on_ground {
             self.random_state = self.random_state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -360,7 +393,9 @@ impl Particle {
                 self.pos += delta;
             }
         }
-        if matches!(self.texture, Texture::Sprite(_)) && matches!(self.style, Kind::Crit | Kind::MagicCrit) {
+        if matches!(self.texture, Texture::Sprite(_) | Texture::Sheet(_))
+            && matches!(self.style, Kind::Crit | Kind::MagicCrit | Kind::DamageIndicator)
+        {
             self.color[1] *= 0.96;
             self.color[2] *= 0.9;
         }
@@ -371,11 +406,11 @@ impl Particle {
             self.velocity.x *= 1.1;
             self.velocity.z *= 1.1;
         }
+        if self.style.speeds_up() && self.pos.y == self.previous.y {
+            self.velocity.x *= 1.1;
+            self.velocity.z *= 1.1;
+        }
         if self.style == Kind::DragonBreath {
-            if self.pos.y == self.previous.y {
-                self.velocity.x *= 1.1;
-                self.velocity.z *= 1.1;
-            }
             self.velocity.x *= self.friction;
             self.velocity.z *= self.friction;
         } else {
@@ -423,6 +458,9 @@ impl Particle {
                 .is_some_and(|b| b.is_fluid() && self.pos.y.fract() < 1.0 - b.fluid_drop() as f64 / 16.0)
         {
             return false;
+        }
+        if let Motion::Own(own) = self.motion {
+            return own.after(self, world);
         }
         true
     }
@@ -540,7 +578,27 @@ pub enum Request {
         from: IVec3,
         to: IVec3,
     },
+    /// v1.14 Track 8: one of Java's level events that make particles, at
+    /// `pos` (a block's centre), with the event's `data`.
+    Event {
+        pos: DVec3,
+        event: Event,
+        data: u32,
+    },
+    /// v1.14 Track 8: `ServerLevel.sendParticles` of `count` `block`
+    /// particles: `spread` and `speed` are standard deviations.
+    Blocks {
+        pos: DVec3,
+        block: Block,
+        count: u16,
+        spread: DVec3,
+        speed: f64,
+    },
 }
+
+/// v1.14 Track 8: the most particles one [`Request::Blocks`] makes: the
+/// hardest landing's 2.5 × 150.
+const BLOCKS_LIMIT: u16 = 375;
 
 /// v1.0 gap Track 2g: `LivingEntity.spawnItemParticles(stack, count)`, for
 /// eating (`Consumable.emitParticlesAndSounds`: 5 a chew, 16 on finishing)
@@ -569,6 +627,11 @@ pub fn living_item_particles(
 }
 
 impl Request {
+    /// v1.14 Track 8: `event` at the block `cell`.
+    pub fn event(cell: IVec3, event: Event, data: u32) -> Request {
+        Request::Event { pos: cell.as_dvec3() + DVec3::splat(0.5), event, data }
+    }
+
     /// Where the effect happens, for range checks.
     pub fn pos(&self) -> DVec3 {
         match self {
@@ -583,6 +646,8 @@ impl Request {
             | Request::Item { pos, .. }
             | Request::Sprint { pos, .. }
             | Request::BlockOption { pos, .. }
+            | Request::Event { pos, .. }
+            | Request::Blocks { pos, .. }
             | Request::Firework { pos, .. } => *pos,
             Request::EntityTeleport { new, .. } => *new,
             Request::BlockTeleport { from, .. } => from.as_dvec3() + DVec3::splat(0.5),
@@ -603,7 +668,8 @@ impl Request {
             Request::Burst(b) | Request::Tracking(b) => json!({
                 "t": if matches!(self, Request::Burst(_)) { "b" } else { "t" },
                 "k": b.kind as u8, "p": v(b.pos), "v": v(b.velocity), "s": v(b.spread), "vs": v(b.velocity_spread),
-                "n": b.count, "c": b.color, "f": b.forced, "i": b.important,
+                "n": b.count, "c": b.color, "f": b.forced, "i": b.important, "g": b.gaussian,
+                "x": b.detail.map(Detail::to_json),
             }),
             Request::Explosion { pos, large } => json!({"t": "x", "p": v(*pos), "l": large}),
             Request::GustEmitter { pos, large } => json!({"t": "ge", "p": v(*pos), "l": large}),
@@ -629,6 +695,10 @@ impl Request {
                 json!({"t": "et", "o": v(*old), "p": v(*new), "w": width, "h": height})
             }
             Request::BlockTeleport { from, to } => json!({"t": "bt", "p": c(*from), "d": c(*to)}),
+            Request::Event { pos, event, data } => json!({"t": "ev", "p": v(*pos), "k": *event as u8, "d": data}),
+            Request::Blocks { pos, block, count, spread, speed } => {
+                json!({"t": "bs", "p": v(*pos), "b": block.0, "n": count, "s": v(*spread), "v": speed})
+            }
         })
     }
 
@@ -667,6 +737,10 @@ impl Request {
                 });
                 b.forced = j["f"] == true;
                 b.important = j["i"] == true;
+                b.gaussian = j["g"] == true;
+                if !j["x"].is_null() {
+                    b.detail = Some(Detail::from_json(&j["x"])?);
+                }
                 if t == "b" { Request::Burst(b) } else { Request::Tracking(b) }
             }
             "x" => Request::Explosion { pos: v("p")?, large: j["l"] == true },
@@ -708,6 +782,18 @@ impl Request {
                 height: (j["h"].as_f64()? as f32).clamp(0.0, 16.0),
             },
             "bt" => Request::BlockTeleport { from: c("p")?, to: c("d")? },
+            "ev" => Request::Event {
+                pos: v("p")?,
+                event: *Event::ALL.get(usize::try_from(j["k"].as_u64()?).ok()?)?,
+                data: u32::try_from(j["d"].as_u64()?).ok()?,
+            },
+            "bs" => Request::Blocks {
+                pos: v("p")?,
+                block: block()?,
+                count: u16::try_from(j["n"].as_u64()?).ok()?.min(BLOCKS_LIMIT),
+                spread: v("s")?.clamp(DVec3::ZERO, DVec3::splat(8.0)),
+                speed: j["v"].as_f64()?.clamp(0.0, 4.0),
+            },
             "gr" => Request::Growth {
                 cell: c("p")?,
                 count: u8::try_from(j["n"].as_u64()?).ok()?.min(64),
@@ -772,6 +858,9 @@ pub struct Pool {
     /// whether each was lava.
     /// R16b: and whether it was a dripstone's (which sounds).
     pub(super) landed: Vec<(DVec3, bool, bool, bool)>,
+    /// v1.14 Track 8: how many drifting spore blossom motes there are
+    /// (`ParticleLimit.SPORE_BLOSSOM`), as of the last tick.
+    pub(super) spores: usize,
 }
 
 impl Default for Pool {
@@ -780,12 +869,14 @@ impl Default for Pool {
             particles: VecDeque::with_capacity(CAPACITY),
             trails: Vec::with_capacity(TRAIL_CAPACITY),
             landed: Vec::with_capacity(LANDED_CAPACITY),
+            spores: 0,
         }
     }
 }
 
 impl Pool {
     pub fn spawn(&mut self, particle: Particle) {
+        self.spores += usize::from(particle.style == Kind::SporeAir);
         if self.particles.len() == CAPACITY {
             self.particles.pop_front();
         }
@@ -794,6 +885,7 @@ impl Pool {
 
     pub fn clear(&mut self) {
         self.particles.clear();
+        self.spores = 0;
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Particle> {
@@ -803,8 +895,11 @@ impl Pool {
     pub fn tick<W: BlockSource + ?Sized>(&mut self, world: &W) {
         let mut trails = std::mem::take(&mut self.trails);
         let landed = &mut self.landed;
+        self.spores = 0;
+        let spores = &mut self.spores;
         self.particles.retain_mut(|p| {
             let keep = p.tick(world);
+            *spores += usize::from(keep && p.style == Kind::SporeAir);
             if p.landed {
                 p.landed = false;
                 if landed.len() < LANDED_CAPACITY {

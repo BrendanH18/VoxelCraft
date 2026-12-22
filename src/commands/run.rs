@@ -1404,11 +1404,13 @@ impl Server<'_> {
         let n = (*count).clamp(1, 16_384) as u16;
         let request = |pos: DVec3, vel: DVec3| match particle {
             Particle::Explosion(large) => Request::Explosion { pos, large: *large },
+            Particle::GustEmitter(large) => Request::GustEmitter { pos, large: *large },
             Particle::Item(item) => Request::Item { pos, vel, item: *item },
             Particle::Block(b) => Request::Sprint { pos, vel, cell: pos.floor().as_ivec3(), block: b.0 },
             // v1.12 Track 6.
             Particle::BlockOption(kind, block) => Request::BlockOption { kind: *kind, pos, vel, block: *block },
-            Particle::Plain(_) | Particle::FallingDust(_) => {
+            Particle::Plain(_) | Particle::FallingDust(_) | Particle::Detailed(..) => {
+                let mut detail = None;
                 let (kind, color) = match particle {
                     // v1.12 Track 6: `FallingDustParticle.Provider`, in the
                     // block's dust colour.
@@ -1416,14 +1418,22 @@ impl Server<'_> {
                         (crate::particles::Kind::FallingDust, Some(crate::particles::dust_color(*b)))
                     }
                     Particle::Plain(kind) => (*kind, None),
+                    // v1.14 Track 8.
+                    Particle::Detailed(kind, d, color) => {
+                        detail = Some(*d);
+                        (*kind, *color)
+                    }
                     _ => unreachable!("a burst"),
                 };
                 let mut burst = Burst::new(kind, pos, n);
                 burst.color = color;
+                burst.detail = detail;
                 burst.forced = *force;
                 if still {
                     burst.velocity = vel;
                 } else {
+                    // v1.14 Track 8: a standard deviation, as Java's is.
+                    burst.gaussian = true;
                     burst.spread = *delta;
                     burst.velocity_spread = DVec3::splat(speed);
                 }
@@ -1437,7 +1447,7 @@ impl Server<'_> {
             b != crate::world::block::Block::AIR && (b == crate::world::redstone_blocks::MOVING || b.is_fluid())
         };
         let hidden = matches!(particle, Particle::FallingDust(b) if invisible(*b));
-        if still || matches!(particle, Particle::Plain(_) | Particle::FallingDust(_)) {
+        if still || matches!(particle, Particle::Plain(_) | Particle::FallingDust(_) | Particle::Detailed(..)) {
             if !hidden {
                 made.push(request(pos, *delta * speed));
             }

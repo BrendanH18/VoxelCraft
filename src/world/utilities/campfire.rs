@@ -134,6 +134,14 @@ pub(crate) fn is_lit_campfire(b: Block) -> bool {
     }
 }
 
+/// v1.14 Track 8: whether `b` is a block whose block entity ticks on the
+/// client to make particles: a campfire, a mob spawner, a trial spawner or
+/// a vault.
+pub(crate) fn client_ticks(b: Block) -> bool {
+    use crate::world::trial;
+    b == Block::SPAWNER || campfire_of(b).is_some() || trial::spawner(b).is_some() || trial::vault(b).is_some()
+}
+
 /// Fire damage a lit campfire deals to whoever stands in it (Java's
 /// `fireDamage`: 1 for a campfire, 2 for a soul campfire).
 pub fn damage(b: Block) -> Option<f32> {
@@ -199,14 +207,14 @@ impl World {
 
     /// One tick of every campfire in a block-ticking chunk: lit ones cook
     /// (`cookTick`), unlit ones let their progress cool by two
-    /// (`cooldownTick`); cooked food drops at the fire. Lit ones smoke.
+    /// (`cooldownTick`); cooked food drops at the fire. Their smoke is each
+    /// client's (`particles::blocks`).
     pub(super) fn tick_campfires(&mut self) {
-        if self.utilities.campfires.is_empty() && self.utilities.fires.is_empty() {
+        if self.utilities.campfires.is_empty() {
             return;
         }
         let mut done = Vec::new();
         let mut finished = Vec::new();
-        let mut smoke = Vec::new();
         let positions: Vec<IVec3> = self.utilities.campfires.keys().copied().collect();
         for p in positions {
             if !self.activity.contains(p, true) {
@@ -251,29 +259,40 @@ impl World {
                 Some(b),
             );
         }
-        for &p in &self.utilities.fires {
-            if self.activity.contains(p, true)
-                && let Some(c) = self.get_block(p).and_then(campfire_of)
-                && c.lit
-            {
-                smoke.push((p, c.signal));
-            }
-        }
-        for (p, signal) in smoke {
-            self.campfire_smoke(p, signal);
-        }
     }
 
-    /// Indexes the campfires of a chunk being loaded, for their smoke
-    /// (`CampfireBlockEntity.particleTick` runs for every lit one).
+    /// v1.14 Track 8: where the loaded blocks with a client tick are
+    /// ([`client_ticks`]), lit or not.
+    pub fn client_ticking(&self) -> impl Iterator<Item = IVec3> + '_ {
+        self.utilities.fires.iter().copied()
+    }
+
+    /// v1.14 Track 8: where the food cooking over the campfire at `p` lies
+    /// (`CampfireBlockEntity.particleTick`): 5/16 out and as far aside,
+    /// slot by slot round from the way it faces.
+    pub fn cooking_spots(&self, p: IVec3) -> [Option<DVec3>; 4] {
+        let (Some(slots), Some(fire)) = (self.campfire_slots(p), self.get_block(p).and_then(campfire_of)) else {
+            return [None; 4];
+        };
+        std::array::from_fn(|slot| {
+            slots.items[slot]?;
+            // Java's direction `slot` quarter turns clockwise of FACING,
+            // and the one clockwise of that.
+            let turned = |turns: usize| (0..turns % 4).fold(fire.facing.offset(), |d, _| IVec3::new(-d.z, 0, d.x));
+            let offset = (turned(slot + 1) - turned(slot)).as_dvec3() * 0.3125;
+            Some(p.as_dvec3() + DVec3::splat(0.5) + offset)
+        })
+    }
+
+    /// Indexes the blocks of a chunk being loaded that have a client tick
+    /// ([`client_ticks`]), for their particles.
     pub(in crate::world) fn register_campfires(&mut self, cpos: IVec3, data: &crate::world::chunk::ChunkData) {
         use crate::world::chunk::{CHUNK_SIZE, ChunkData};
         let may_hold = match data {
-            ChunkData::Uniform(b) => campfire_of(*b).is_some(),
-            ChunkData::Bytes(_) => false,
-            ChunkData::Paletted { palette, len, .. } => {
-                palette[..*len as usize].iter().any(|&b| campfire_of(b).is_some())
-            }
+            ChunkData::Uniform(b) => client_ticks(*b),
+            // Of these only a spawner's id fits a byte.
+            ChunkData::Bytes(cells) => cells.contains(&(Block::SPAWNER.0 as u8)),
+            ChunkData::Paletted { palette, len, .. } => palette[..*len as usize].iter().any(|&b| client_ticks(b)),
             ChunkData::Dense(_) => true,
         };
         if !may_hold {
@@ -283,7 +302,7 @@ impl World {
         for y in 0..CHUNK_SIZE {
             for z in 0..CHUNK_SIZE {
                 for x in 0..CHUNK_SIZE {
-                    if campfire_of(data.get(x, y, z)).is_some() {
+                    if client_ticks(data.get(x, y, z)) {
                         self.utilities.fires.insert(base + IVec3::new(x as i32, y as i32, z as i32));
                     }
                 }
@@ -291,36 +310,17 @@ impl World {
         }
     }
 
-    /// Drops the campfire index of a chunk leaving memory.
+    /// Drops the client tick index of a chunk leaving memory.
     pub(in crate::world) fn forget_campfires(&mut self, cpos: IVec3) {
         self.utilities.fires.retain(|p| crate::world::chunk::chunk_of(*p) != cpos);
-    }
-
-    /// `CampfireBlockEntity.particleTick`: 11% of ticks, two or three puffs
-    /// rise from the fire, much higher for a signal fire.
-    fn campfire_smoke(&mut self, p: IVec3, signal: bool) {
-        use crate::particles::{Burst, Kind, Request};
-        if self.roll() % 100 >= 11 {
-            return;
-        }
-        let n = 2 + self.roll() % 2;
-        for _ in 0..n {
-            let jitter = |r: u64| (r % 1000) as f64 / 1000.0 / 3.0 * if r.is_multiple_of(2) { 1.0 } else { -1.0 };
-            let (a, b, c) = (self.roll(), self.roll(), self.roll());
-            let pos = p.as_dvec3() + DVec3::new(0.5 + jitter(a), 0.6 + (b % 1000) as f64 / 1000.0, 0.5 + jitter(c));
-            let mut burst = Burst::new(Kind::LargeSmoke, pos, 1);
-            burst.velocity = DVec3::new(0.0, if signal { 0.14 } else { 0.07 }, 0.0);
-            burst.forced = true;
-            self.particles.push(Request::Burst(burst));
-        }
     }
 
     /// A campfire changed: a wet campfire goes out (`placeLiquid` dowses
     /// it), and one that is gone spills its food.
     pub(super) fn track_campfire(&mut self, p: IVec3, old: Block, new: Block, side_effects: bool) {
-        if campfire_of(new).is_some() {
+        if client_ticks(new) {
             self.utilities.fires.insert(p);
-        } else if campfire_of(old).is_some() {
+        } else if client_ticks(old) {
             self.utilities.fires.remove(&p);
         }
         if let Some(previous) = campfire_of(old)

@@ -196,6 +196,14 @@ impl Mob {
         let duration = if self.kind == MobKind::ElderGuardian { 3.0 } else { 4.0 };
         (a.beam.is_some() && a.charge > 0.0).then(|| (a.charge / duration).clamp(0.0, 1.0))
     }
+
+    /// v1.14 Track 8: a charging guardian's beam, from its eye to its
+    /// target's middle, for the bubbles along it.
+    pub fn guardian_beam(&self) -> Option<(glam::DVec3, glam::DVec3)> {
+        let a = self.aquatic.as_ref()?;
+        let end = a.beam.filter(|_| a.charge > 0.0)?;
+        Some((self.pos + glam::DVec3::Y * self.shape().height * 0.5, end))
+    }
 }
 
 fn stroll_roll(m: &Mob, rng: &mut Rng, interval: u32) -> bool {

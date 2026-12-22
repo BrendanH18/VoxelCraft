@@ -981,6 +981,11 @@ impl World {
         Self::with_meshing(generator, saved, distance, false)
     }
 
+    /// v1.14 Track 8: whether this is a guest's copy of its host's level.
+    pub fn is_remote(&self) -> bool {
+        self.remote
+    }
+
     /// Rendering replica: terrain only arrives from the LAN authority.
     pub fn new_remote(generator: Arc<Generator>, distance: i32) -> Self {
         let mut world = Self::new(generator, FxHashMap::default(), distance);

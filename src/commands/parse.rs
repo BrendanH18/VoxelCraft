@@ -137,6 +137,11 @@ pub enum Particle {
     /// v1.12 Track 6: `block_marker`, `dust_pillar` or `block_crumble` of
     /// a block state.
     BlockOption(crate::particles::BlockOption, crate::world::block::Block),
+    /// v1.14 Track 8: a type with options of its own (`dust`, `trail`...),
+    /// and the colour they give it, if any.
+    Detailed(ParticleKind, crate::particles::Detail, Option<[f32; 4]>),
+    /// v1.14 Track 8: `gust_emitter_large` or `gust_emitter_small`.
+    GustEmitter(bool),
 }
 
 /// v1.9 Track 7: `/effect` as Java 26.4 has it (`EffectCommands` with a

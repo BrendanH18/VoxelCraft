@@ -46,6 +46,7 @@ impl Game {
 
     pub(super) fn tick_particles(&mut self) {
         let setting = self.settings.particles;
+        self.particles.thundering = self.weather.is_thundering();
         self.particles.tick(&self.world, setting);
         self.bubble_column_entry_sound();
         let mut centers = [self.session.player.pos; super::split::MAX_VIEWS];
@@ -61,7 +62,9 @@ impl Game {
                 Request::Break { cell, .. } | Request::Hit { cell, .. } => (cell.as_dvec3(), 128.0),
                 // v1.0 gap Track 2h: level events' ordinary particles.
                 Request::Composter { cell } | Request::Growth { cell, .. } => (cell.as_dvec3(), 32.0),
-                Request::Burst(b) | Request::Tracking(b) => (b.pos, if b.forced { 128.0 } else { 32.0 }),
+                Request::Burst(b) | Request::Tracking(b) => {
+                    (b.pos, if b.forced || b.kind.overrides_limiter() { 128.0 } else { 32.0 })
+                }
                 // v1.2 Track 7: a gust emitter overrides the limiter, as an
                 // explosion's does.
                 Request::Explosion { pos, .. } | Request::GustEmitter { pos, .. } => (*pos, 128.0),
@@ -80,6 +83,9 @@ impl Game {
                 Request::BlockOption { pos, kind, .. } => {
                     (*pos, if *kind == voxelcraft::particles::BlockOption::Marker { 128.0 } else { 32.0 })
                 }
+                // v1.14 Track 8.
+                Request::Event { pos, event, .. } => (*pos, event.range()),
+                Request::Blocks { pos, .. } => (*pos, 32.0),
             };
             centers.iter().any(|center| pos.distance_squared(*center) <= radius * radius)
         };
@@ -153,6 +159,7 @@ impl Game {
             let cue = voxelcraft::world::potent_sulfur::Cue::NoxiousGas;
             self.audio.play(crate::audio::Sound::Geyser(cue), Some(pos), 1.0, (1.0, 1.0));
         }
+        self.particles.block_entities(&self.world, centers, setting);
         self.particles.entities(&self.world, &self.mobs.entities, centers, setting);
         self.particles.conduits(&self.world, &self.mobs.entities, centers, setting);
         self.particles.effects(self.session.player.pos, &self.session.vitals.effects, setting);

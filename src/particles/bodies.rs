@@ -1,0 +1,339 @@
+//! v1.14 Track 8: what entities give off as they go: the `addParticle`
+//! calls of Java 26.4.1's client-side entity ticks. Each client works them
+//! out from where the entity is and was, so a guest needs no word from the
+//! host.
+
+use glam::DVec3;
+
+use super::types::random_vec;
+use super::{Burst, Detail, Kind, Request, Setting, System};
+use crate::entity::{Entities, Mob, MobKind, dragon::Phase};
+use crate::physics::Shape;
+use crate::world::{World, block::Block};
+
+/// `Entity.getRandomX(1)`, `getRandomY() + up` and `getRandomZ(1)`: `count`
+/// particles about a body at `pos`, drifting by a gaussian 0.02 each way,
+/// as entity events make hearts, sparkles and smoke.
+pub fn about_body(kind: Kind, pos: DVec3, shape: Shape, count: u16, up: f64) -> Request {
+    let mut b = Burst::new(kind, pos + DVec3::Y * (shape.height * 0.5 + up), count);
+    b.spread = DVec3::new(shape.half_width * 2.0, shape.height * 0.5, shape.half_width * 2.0);
+    b.velocity_spread = DVec3::splat(0.02);
+    Request::Burst(b)
+}
+
+/// `Entity.spawnSprintParticle`: a crumb of the block under `pos` kicked
+/// up behind something `width` wide moving at `movement` a tick, `dice`
+/// its two draws.
+pub fn sprint_dust(world: &World, pos: DVec3, width: f64, movement: DVec3, dice: [f64; 2]) -> Option<Request> {
+    // `getOnPosLegacy`: 0.2 below the feet.
+    let cell = (pos - DVec3::Y * 0.2).floor().as_ivec3();
+    let block = world.get_block(cell).filter(|&b| b != Block::AIR && !b.is_fluid())?;
+    let x = pos.x + (dice[0] - 0.5) * width;
+    let z = pos.z + (dice[1] - 0.5) * width;
+    let vel = DVec3::new(movement.x * -4.0, 1.5, movement.z * -4.0);
+    Some(Request::Sprint { pos: DVec3::new(x, pos.y + 0.1, z), vel, cell, block })
+}
+
+/// `LivingEntity.checkFallDamage`: the dust of the block under `feet`
+/// thrown up where something fell with `power` (`calculateFallPower`: the
+/// distance over what it falls safely, times its fall damage multiplier).
+pub fn landing_dust(world: &World, feet: DVec3, power: f64) -> Option<Request> {
+    let power = power.floor();
+    let cell = (feet - DVec3::Y * 0.2).floor().as_ivec3();
+    if power <= 0.0 {
+        return None;
+    }
+    let block = world.get_block(cell).filter(|&b| b != Block::AIR && !b.is_fluid())?;
+    let scale = (f64::from(0.2f32) + power / 15.0).min(2.5);
+    Some(Request::Blocks { pos: feet, block, count: (150.0 * scale) as u16, spread: DVec3::ZERO, speed: 0.15 })
+}
+
+impl System {
+    /// The trails and motes of `entities` `near` a view.
+    pub(super) fn bodies(
+        &mut self,
+        world: &World,
+        entities: &Entities,
+        near: impl Fn(DVec3) -> bool,
+        setting: Setting,
+    ) {
+        // Only dragons' breath and explosions show on Minimal.
+        self.dragons(entities, &near, setting);
+        self.potion_clouds(entities, &near, setting);
+        if setting == Setting::Minimal {
+            return;
+        }
+        for mob in entities.mobs.iter().filter(|m| near(m.pos) && m.alive()) {
+            self.mob_motes(world, mob, setting);
+        }
+        // `PrimedTnt.tick`.
+        for t in entities.tnt.iter().filter(|t| near(t.pos)) {
+            self.add(Kind::Smoke, t.pos + DVec3::Y * 0.5, DVec3::ZERO, setting);
+        }
+        self.arrows(world, entities, &near, setting);
+        // `AbstractHurtingProjectile.createParticleTrail`: fireballs and
+        // skulls smoke, a dragon's fireball breathes, wind charges don't.
+        let smoking = entities.fireballs.iter().map(|f| (f.pos, f.previous_pos, Kind::Smoke));
+        let skulls = entities.wither_skulls.iter().map(|k| (k.pos, k.previous_pos, Kind::Smoke));
+        let fight = entities.fight.iter().flat_map(|f| f.fireballs.iter());
+        let breathing =
+            fight.chain(&entities.wild_dragons.fireballs).map(|f| (f.pos, f.previous_pos, Kind::DragonBreath));
+        for (pos, previous, kind) in smoking.chain(skulls).chain(breathing).filter(|(pos, ..)| near(*pos)) {
+            self.wake(world, pos, previous, setting);
+            self.add(kind, pos + DVec3::Y * 0.5, DVec3::ZERO, setting);
+        }
+        // `ThrowableProjectile.applyInertia` and tridents (`AbstractArrow`).
+        let thrown = entities.thrown.iter().map(|t| (t.pos, t.previous_pos));
+        let pearls = entities.pearls.iter().map(|p| (p.pos, p.previous_pos));
+        let potions = entities.potions.iter().map(|p| (p.pos, p.previous_pos));
+        let tridents = entities.tridents.iter().filter(|t| !t.in_ground).map(|t| (t.pos, t.previous_pos));
+        for (pos, previous) in thrown.chain(pearls).chain(potions).chain(tridents).filter(|(pos, _)| near(*pos)) {
+            self.wake(world, pos, previous, setting);
+        }
+        // `OminousItemSpawner.tickClient`.
+        for s in entities.item_spawners.iter().filter(|s| near(s.pos) && s.age.is_multiple_of(5)) {
+            self.ominous_item(s.pos, setting);
+        }
+    }
+
+    /// `OminousItemSpawner.addParticles`: one to three wisps flying in.
+    pub(super) fn ominous_item(&mut self, pos: DVec3, setting: Setting) {
+        for _ in 0..1 + self.rng.next_int(3) {
+            let from = (self.nudge(1.0) - self.nudge(1.0)) * 0.4;
+            self.add(Kind::OminousSpawning, pos, from, setting);
+        }
+    }
+
+    /// `Projectile.addBubbleParticles`: four bubbles just behind a
+    /// projectile in water, moving with it.
+    fn wake(&mut self, world: &World, pos: DVec3, previous: DVec3, setting: Setting) {
+        let movement = pos - previous;
+        if movement != DVec3::ZERO && in_water(world, previous) {
+            let mut bubbles = Burst::one(Kind::Bubble, previous - movement * 0.25, movement);
+            bubbles.count = 4;
+            self.burst(bubbles, setting);
+        }
+    }
+
+    fn arrows(&mut self, world: &World, entities: &Entities, near: &impl Fn(DVec3) -> bool, setting: Setting) {
+        for a in entities.arrows.iter().filter(|a| near(a.pos)) {
+            let movement = a.pos - a.previous_pos;
+            // A guest's copy only shows it by not moving.
+            let stuck = a.is_stuck() || movement == DVec3::ZERO;
+            if !stuck {
+                self.wake(world, a.pos, a.previous_pos, setting);
+                // `AbstractArrow.tick`: a critical one's sparks along the way
+                // it moved this tick, thrown back.
+                if a.critical {
+                    for i in 0..4 {
+                        let at = a.previous_pos + movement * (f64::from(i) / 4.0);
+                        self.add(Kind::Crit, at, -movement + DVec3::Y * 0.2, setting);
+                    }
+                }
+                // `SpectralArrow.tick`.
+                if a.spectral {
+                    self.add(Kind::Effect, a.pos, DVec3::ZERO, setting);
+                }
+            }
+            // `Arrow.makeParticle`: two a tick in the potion's colour in
+            // flight, then one every five.
+            if let Some(color) = a.tip_colour().filter(|_| !a.spectral) {
+                let count = if stuck { u32::from(self.game_time.is_multiple_of(5)) } else { 2 };
+                for _ in 0..count {
+                    // `getRandomX(0.5)` of a box half a block each way.
+                    let offset = random_vec(&mut self.rng) - DVec3::new(0.5, 0.0, 0.5);
+                    let mote = Burst::new(Kind::Effect, a.pos + offset * 0.5, 1).tinted(rgb(color));
+                    self.burst(mote, setting);
+                }
+            }
+        }
+    }
+
+    /// `AreaEffectCloud.clientTick` of a lingering potion: over its first
+    /// ten ticks two motes at its middle half the time, one in two of them
+    /// white, then as many as its area in blocks, all in the potion's
+    /// colour.
+    fn potion_clouds(&mut self, entities: &Entities, near: &impl Fn(DVec3) -> bool, setting: Setting) {
+        for cloud in entities.clouds.iter().filter(|c| near(c.pos)) {
+            let waiting = cloud.age < 10;
+            if waiting && self.rng.chance(0.5) {
+                continue;
+            }
+            let (count, radius) = if waiting {
+                (2, 0.2)
+            } else {
+                ((std::f32::consts::PI * cloud.radius * cloud.radius).ceil() as u32, f64::from(cloud.radius))
+            };
+            for _ in 0..count.min(256) {
+                let (sin, cos) = (self.unit() * std::f64::consts::TAU).sin_cos();
+                let distance = self.unit().sqrt() * radius;
+                let white = waiting && self.rng.chance(0.5);
+                let color = if white { [1.0; 4] } else { rgb(cloud.potion.colour()) };
+                let at = cloud.pos + DVec3::new(cos * distance, 0.0, sin * distance);
+                let mut mote = Burst::new(Kind::Effect, at, 1).tinted(color);
+                mote.important = true;
+                self.burst(mote, setting);
+            }
+        }
+    }
+
+    /// `EnderDragon.aiStep` and `tickDeath` and the phases' `doClientTick`:
+    /// the explosions round a dying dragon, and the breath of one landing
+    /// or perched.
+    fn dragons(&mut self, entities: &Entities, near: &impl Fn(DVec3) -> bool, setting: Setting) {
+        let fight = entities.fight.iter().filter_map(|f| f.dragon.as_ref().map(|d| (d, Some(f.podium))));
+        let wild = entities.wild_dragons.dragons.iter().map(|w| (&w.dragon, None));
+        let mut flaming = false;
+        for (d, podium) in fight.chain(wild) {
+            // Its explosions are seen from any distance.
+            if d.death_ticks > 0 {
+                let mut round = || (random_vec(&mut self.rng) - DVec3::splat(0.5)) * DVec3::new(8.0, 4.0, 8.0);
+                let (one, big) = (round(), round());
+                let centre = d.pos + DVec3::Y * 2.0;
+                self.burst(Burst::new(Kind::Explosion, centre + one, 1), setting);
+                if d.death_ticks % 10 == 1 || (180..=200).contains(&d.death_ticks) {
+                    self.explosion(centre + big);
+                }
+                continue;
+            }
+            let ticks = self.flame_ticks + 1;
+            // `getHeadLookVector`: nose down as it nears the egg, half up
+            // where it sits (Java's look runs out of the dragon's back).
+            let (pitch, mouthfuls, fall, share) = match d.phase {
+                Phase::Landing => {
+                    let egg = podium.map_or(d.pos, |p| p.as_dvec3() + DVec3::splat(0.5));
+                    (-45.0 / (egg.distance(d.pos) / 4.0).max(1.0), 1, 0.3, 1.0)
+                }
+                Phase::SittingFlaming => {
+                    flaming = true;
+                    if ticks >= 10 || !ticks.is_multiple_of(2) {
+                        continue;
+                    }
+                    (-45.0, 6, 0.6, 0.0)
+                }
+                _ => continue,
+            };
+            if !near(d.pos) {
+                continue;
+            }
+            let look = d.look(pitch as f32);
+            let movement = (d.pos - d.previous_pos) * share;
+            for _ in 0..8 {
+                let at = d.head() + self.nudge(0.5);
+                for step in 0..mouthfuls {
+                    let along = if mouthfuls == 1 { 1.0 } else { f64::from(step) };
+                    let vel = look * DVec3::new(-0.08 * along, -fall, -0.08 * along) + movement;
+                    self.burst(Burst::one(Kind::DragonBreath, at, vel).with(Detail::Power(1.0)), setting);
+                }
+            }
+        }
+        self.flame_ticks = if flaming { self.flame_ticks.saturating_add(1) } else { 0 };
+    }
+
+    /// The client tick of one mob.
+    fn mob_motes(&mut self, world: &World, m: &Mob, setting: Setting) {
+        let shape = m.shape();
+        let (width, height) = (shape.half_width * 2.0, shape.height);
+        // `getViewVector`, and `yRot`'s cosine and sine as Java has them.
+        let (sin, cos) = f64::from(m.yaw).sin_cos();
+        let ahead = DVec3::new(cos, 0.0, sin);
+        let aside = DVec3::new(sin, 0.0, -cos);
+        let movement = m.pos - m.previous_pos;
+        match m.kind {
+            // `GlowSquid.aiStep`: `getRandomX(0.6)`.
+            MobKind::GlowSquid => {
+                let r = random_vec(&mut self.rng) * 2.0 - DVec3::new(1.0, 0.0, 1.0);
+                let at = m.pos + r * DVec3::new(width * 0.6, height * 0.5, width * 0.6);
+                self.add(Kind::Glow, at, DVec3::ZERO, setting);
+            }
+            // `Phantom.tick`: from both wing tips, up and down with them.
+            MobKind::Phantom => {
+                let ticks = f64::from((m.uid % 4096) * 3 + m.tick_count % 4096);
+                let beat = ((ticks * 7.448_451f64).to_radians() + std::f64::consts::PI).cos();
+                let up = DVec3::Y * (0.3 + beat * 0.45) * height * 2.5;
+                for side in [1.0, -1.0] {
+                    self.add(Kind::Mycelium, m.pos + up + aside * width * 1.48 * side, DVec3::ZERO, setting);
+                }
+            }
+            // `Guardian.aiStep`: a wake as it swims and bubbles along its
+            // beam.
+            MobKind::Guardian | MobKind::ElderGuardian => {
+                if movement.length_squared() > 1.0e-4 && in_water(world, m.pos) {
+                    for _ in 0..2 {
+                        let r = random_vec(&mut self.rng) - DVec3::new(0.5, 0.0, 0.5);
+                        let at = m.pos + r * DVec3::new(width, height, width) - ahead * 1.5;
+                        self.add(Kind::Bubble, at, DVec3::ZERO, setting);
+                    }
+                }
+                if let (Some(scale), Some((from, to))) = (m.guardian_beam_scale(), m.guardian_beam()) {
+                    let (scale, way) = (f64::from(scale), to - from);
+                    let (length, mut along) = (way.length(), self.unit());
+                    // At most two dozen: a beam is 15 blocks long and the
+                    // steps never under 0.8.
+                    for _ in 0..24 {
+                        if along >= length {
+                            break;
+                        }
+                        along += 1.8 - scale + self.unit() * (1.7 - scale);
+                        self.add(Kind::Bubble, from + way / length * along, DVec3::ZERO, setting);
+                    }
+                }
+            }
+            // `Dolphin.tick`: a dolphin at speed.
+            MobKind::Dolphin => {
+                if movement.length_squared() > 0.03 && in_water(world, m.pos) {
+                    let back = 1.2 - self.unit() * 0.7;
+                    for side in [0.3, -0.3, 0.3, -0.3] {
+                        self.add(Kind::Dolphin, m.pos - ahead * back + aside * side, DVec3::ZERO, setting);
+                    }
+                }
+            }
+            // `AbstractNautilus.spawnBubbles`: from its mouth, more as it
+            // goes faster.
+            MobKind::Nautilus | MobKind::ZombieNautilus => {
+                let speed = movement.length();
+                if in_water(world, m.pos) && self.unit() < (speed * 2.0).clamp(0.15, 1.0) {
+                    let spread = self.unit() * 0.8 * (1.0 + speed);
+                    let vel = (random_vec(&mut self.rng) - DVec3::splat(0.5)) * spread;
+                    self.add(Kind::Bubble, m.pos + DVec3::Y * 0.25 - ahead * 1.1, vel, setting);
+                }
+            }
+            // `IronGolem.canSpawnSprintParticle`: one step in five.
+            MobKind::IronGolem if movement.with_y(0.0).length_squared() > 2.5e-7 && self.rng.next_int(5) == 0 => {
+                let dice = [self.unit(), self.unit()];
+                if let Some(dust) = sprint_dust(world, m.pos, width, movement, dice) {
+                    self.request(dust, setting, world);
+                }
+            }
+            _ => {}
+        }
+        // `SpellcasterIllager.tick`: motes in the spell's colour at both
+        // hands, which wave; and `Ravager.stunEffect`.
+        let Some(s) = &m.illager else { return };
+        if s.casting_spell() {
+            let wave = (f64::from(m.tick_count) * 0.6662).cos() * 0.25;
+            let (sin, cos) = (f64::from(m.body_yaw) - std::f64::consts::FRAC_PI_2 + wave).sin_cos();
+            let [r, g, b] = s.spell.colour();
+            for side in [0.6, -0.6] {
+                let hand = m.pos + DVec3::new(cos * side, 1.8, sin * side);
+                self.burst(Burst::new(Kind::Effect, hand, 1).tinted([r, g, b, 1.0]), setting);
+            }
+        }
+        if s.stun_tick > 0 && self.rng.next_int(6) == 0 {
+            let (sin, cos) = f64::from(m.body_yaw).sin_cos();
+            let mut about = || self.unit() * 0.6 - 0.3;
+            let (x, z) = (about(), about());
+            let at = m.pos + DVec3::new(cos * width + x, height - 0.3, sin * width + z);
+            self.burst(Burst::new(Kind::Effect, at, 1).tinted([0.498, 0.514, 0.573, 1.0]), setting);
+        }
+    }
+}
+
+fn rgb(color: [u8; 3]) -> [f32; 4] {
+    let [r, g, b] = color.map(|c| f32::from(c) / 255.0);
+    [r, g, b, 1.0]
+}
+
+fn in_water(world: &World, pos: DVec3) -> bool {
+    world.get_block(pos.floor().as_ivec3()).is_some_and(Block::holds_water)
+}

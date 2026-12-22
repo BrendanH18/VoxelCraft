@@ -2689,6 +2689,12 @@ impl Dragon {
         part_center(self, Part::Head)
     }
 
+    /// v1.14 Track 8: `getHeadLookVector` pitched `x_rot` degrees, which
+    /// Java points out of its back.
+    pub fn look(&self, x_rot: f32) -> DVec3 {
+        view_vector(x_rot, self.yaw)
+    }
+
     /// Java's part offsets, from the yaw and recent heights.
     fn place_parts(&mut self) {
         let r = self.yaw.to_radians();
