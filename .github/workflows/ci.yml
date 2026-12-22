@@ -28,9 +28,9 @@ jobs:
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
+      refresh: ${{ steps.filter.outputs.refresh }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'pull_request'
         with:
           fetch-depth: 0
       - name: Check if PR is strictly docs/config-only
@@ -39,6 +39,11 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
+            # Refresh one platform per main commit. Two generations of
+            # all eight compiler caches would evict the dependency builds.
+            platforms=(linux macos windows headless)
+            commits=$(git rev-list --first-parent --count HEAD)
+            echo "refresh=${platforms[commits % ${#platforms[@]}]}" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           base="${{ github.event.pull_request.base.sha }}"
@@ -196,16 +201,19 @@ jobs:
         run: |
           host=$(rustc -vV | sed -n 's/^host: //p')
           sfw cargo fetch --locked --target "$host"
-      - name: Run Cargo offline
+      - name: Configure offline builds and compiler cache
         id: build
         shell: bash
+        env:
+          HARNESS: ${{ matrix.suite == 'library' && 'lib' || 'app' }}
+          INPUTS_HASH: ${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock') }}
         run: |
           echo "CARGO_NET_OFFLINE=true" >> "$GITHUB_ENV"
           # rust-cache disables incremental builds and prunes them on save.
           # Keep its dependency cache independent of rustc's workspace state.
           if [[ "${{ matrix.suite }}" != clippy ]]; then
             echo "CARGO_INCREMENTAL=1" >> "$GITHUB_ENV"
-            echo "prefix=rustc-v1-${{ github.job }}-${{ runner.arch }}-${{ matrix.suite == 'library' && 'lib' || 'app' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock') }}-" >> "$GITHUB_OUTPUT"
+            echo "prefix=rustc-v1-$GITHUB_JOB-$RUNNER_ARCH-$HARNESS-$INPUTS_HASH-" >> "$GITHUB_OUTPUT"
           fi
       # Restore only rustc's reusable work. Cargo must still rebuild and
       # run the current checkout's executables, even on an exact cache hit.
@@ -244,13 +252,13 @@ jobs:
         run: python3 tools/validate_assets.py --executable target/ci/voxelcraft
       # One writer per cache. Desktop binaries build the ordinary library
       # and both forms of the client. PRs only seed a missing cache, scoped
-      # to that PR. Pushes to main refresh the shared baseline.
+      # to that PR. Pushes to main rotate through the four platforms.
       - name: Save VoxelCraft compiler state
         if: >-
           (matrix.suite == 'library' || matrix.suite == 'binaries' ||
            (matrix.suite == 'integration' && github.job == 'headless')) &&
           steps.incremental.outputs.cache-hit != 'true' &&
-          (github.event_name == 'push' || !steps.incremental.outputs.cache-matched-key)
+          (needs.changes.outputs.refresh == github.job || !steps.incremental.outputs.cache-matched-key)
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *compiler-state

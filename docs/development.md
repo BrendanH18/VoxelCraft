@@ -15,7 +15,8 @@ The Rust checks are split as follows.
 cargo fmt --check
 cargo clippy --profile ci --locked --all-targets -- -D warnings
 cargo test --profile ci --locked --lib
-cargo test --profile ci --locked --bins --test '*'
+cargo test --profile ci --locked --bins
+cargo test --profile ci --locked --test '*'
 cargo test --profile ci --locked --doc
 ```
 
@@ -33,37 +34,46 @@ for `cargo test --profile ci` went from 575 units to 424. The binaries CI
 runs from `target/ci/` (the benchmark, the LAN harness) therefore unwind
 too; only a `--release` build aborts.
 
-Linux, macOS and Linux with `--no-default-features` each use three standard
-runners in parallel. Clippy checks all targets, including examples. The
-library job builds and runs the unit test harness. The integration job
-builds the ordinary library for the binaries, integration tests and doc
-tests. The quoted `--test '*'` selects all integration targets, including
-directory-based tests. Using `--tests` here would build and run the library
-harness a second time. This split also keeps the two whole-crate compiles
-off the same 7 GB macOS runner.
+Linux, macOS and Windows each use four standard runners in parallel.
+Clippy checks all targets, including examples. The library job builds and
+runs the unit test harness. The binary job runs the binary tests, generation
+and meshing benchmark and isolated audio mixer timing check. The integration
+job runs integration and doc tests. The quoted `--test '*'` selects every
+integration target, including directory-based tests. Using `--tests` here
+would build and run the library harness a second time. Linux also checks the
+embedded assets with `python3 tools/validate_assets.py --executable target/ci/voxelcraft`.
 
-Windows uses a fourth runner for the binary tests (`--bins`), benchmark and
-audio mixer check. This builds the ordinary library on two runners but
-lets the Windows integration job run `--test '*'` and `--doc` independently.
+Linux with `--no-default-features` combines `--bins --test '*'` on one
+runner. It runs the `headless` example and the [long persistence tests](../scripts/ci-persistence.sh).
+Four independent processes each check ten storage seeds, covering seeds
+100–139 with 600 operations each, including random unloads and restarts.
+The contraption test checks four clocks and a sugar cane farm across longer
+save and unload cycles. To reproduce both checks on Boat, run
+`scripts/boat-check.sh -- 'bash scripts/ci-persistence.sh'`.
 
-Each platform's test jobs restore the same dependency cache. Only the
-integration job saves it. Clippy caches its metadata separately. Each test job uploads
-`cargo-test-timings-<platform>-<suite>`. To compare runs, measure from the
-start of path detection to the last required check, including setup and
-cache transfers. The median over the five successful PR runs before the
-split ([198](https://github.com/BrendanH18/VoxelCraft/actions/runs/49968694902)
-through [202](https://github.com/BrendanH18/VoxelCraft/actions/runs/50614574786))
-was 47 min 2 s. The target is half that time.
+Each platform's test jobs share a dependency cache written by integration.
+Clippy caches its metadata separately. After restoring dependencies, the
+test jobs enable incremental compilation. A second cache holds only
+`target/ci/incremental/voxelcraft-*`. The library harness has its own
+cache. Binary and integration jobs share the ordinary library's cache,
+written by the desktop binary job or headless integration job. The platform,
+architecture, toolchain, manifest and lockfile must match. On a miss, the
+job creates a cache scoped to the PR or to `main`. On a hit, pushes to
+`main` refresh one platform per commit in rotation. This limits how much
+space old compiler state takes alongside the dependency caches.
+Cargo still builds the checkout and runs every selected test. A cache miss
+or a large source change can require a full compile.
 
-Each desktop job that tests binaries also runs the generation and meshing
-benchmark and the isolated audio mixer timing check. The Linux job checks the
-built binary's embedded assets with
-`python3 tools/validate_assets.py --executable target/ci/voxelcraft`.
-The headless integration job runs the `headless` example.
+Each test job uploads `cargo-test-timings-<platform>-<suite>`. Measure
+wall time from the start of path detection to the last required check,
+including setup and cache transfers. The two successful PRs since the
+previous split took [21 min 25 s](https://github.com/BrendanH18/VoxelCraft/actions/runs/50856309716)
+and [23 min 2 s](https://github.com/BrendanH18/VoxelCraft/actions/runs/50988793950).
+The December 22 target is half their median, about 11 min 7 s with warm caches.
 
 The **ruff** job lints and format-checks the Python tools with
 `sfw uvx ruff@0.17.6 check` and `sfw uvx ruff@0.17.6 format --check`
-(settings in `ruff.toml`). It also runs the Python tool tests, campaign
+(settings in `ruff.toml`). It also runs `python3 -m unittest discover -s tools -p 'test_*.py'`, the campaign
 ledger and `python3 tools/check_doc_links.py`. The link checker validates
 relative links and `#anchor` targets in tracked Markdown files using
 GitHub's heading-anchor rules. It prints each broken link as
@@ -72,7 +82,7 @@ changed file feeds the build or tests, such as `docs/game-rules.md`.
 CI fetches locked crates through Socket Firewall and runs the checks
 offline with `--locked`. Windows can't check certificate revocation for
 the firewall's local proxy, so one Linux job fetches the Windows target
-and shares only the registry index and crate archives with the three
+and shares only the registry index and crate archives with the four
 Windows jobs. Commit `Cargo.lock` changes with the code that needs them.
 The **Security** workflow
 runs `cargo audit --deny warnings` weekly and on pull requests that change `Cargo.toml`,

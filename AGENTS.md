@@ -187,23 +187,25 @@ commit, and `main` is protected, so a change merges only with CI green.
 Agents don't run `scripts/boat-check.sh` with no command, or with `--full`,
 before handing work back. CI runs **rustfmt** and checks Linux, macOS,
 Windows and the Linux simulation without client dependencies. Each
-configuration runs Clippy, library tests and binary/integration tests in
-parallel. Windows runs binary and integration tests separately. Each
+desktop platform runs Clippy, library tests, binary tests and integration
+tests in parallel. Headless Linux combines binary and integration tests
+and also runs the long storage and contraption persistence checks. Each
 required check reports the result of all jobs for its configuration
 ([CI layout and timings](docs/development.md#checks)). CI also runs Ruff, the
-headless benchmark, the asset check, the doc-link check and the Python tool
-tests it names ([ci.yml](.github/workflows/ci.yml)).
+headless benchmark, the asset check, the doc-link check and all
+`tools/test_*.py` files ([ci.yml](.github/workflows/ci.yml)).
 
 CI's Rust checks use these commands, adding `--no-default-features` to the
-headless Clippy and test jobs. On Windows, `--bins` and `--test '*'` run
-in separate jobs. Quote the glob so Cargo selects every integration
+headless Clippy and test jobs. Only headless combines `--bins` and
+`--test '*'` in one command. Quote the glob so Cargo selects every integration
 target without also building the library test harness.
 
 ```sh
 cargo fmt --check
 cargo clippy --profile ci --locked --all-targets -- -D warnings
 cargo test --profile ci --locked --lib
-cargo test --profile ci --locked --bins --test '*'
+cargo test --profile ci --locked --bins
+cargo test --profile ci --locked --test '*'
 cargo test --profile ci --locked --doc
 ```
 
@@ -250,15 +252,10 @@ cross-crate link-time optimisation. Only shipped builds use `--release`.
    Boat's Linux; work from the job's log. A full run (`scripts/boat-check.sh`
    or `--full`) is only for reproducing a CI failure a narrower command
    can't, or for checks CI doesn't run.
-3. These aren't in CI, so they stay required before hand-off:
-   - a new `tools/test_*.py`: CI runs only the tool test files `ci.yml`
-     names (`test_benchmark_scenes.py`, `test_capture_scenes.py`,
-     `test_check_doc_links.py`, `test_campaign_ledger.py` and
-     `test_javap_util.py`), so run a new
-     one on Boat until it's added there;
-   - the relevant visual and persistence checks below. CI runs the
-     headless generation and meshing benchmark; scripted scenes and
-     screenshots stay on this Mac. No frame-time run is required.
+3. Run the relevant visual and persistence checks below that CI doesn't
+   cover. CI runs the headless generation and meshing benchmark. Scripted
+   scenes and screenshots follow the platform guidance above. No frame-time
+   run is required.
 
 The hand-off report names the targeted checks that ran, with their
 commands and results, and says CI is the full check (with its result on
