@@ -192,7 +192,7 @@ fn deep(kind: &str, n: usize) -> String {
             format!("loot give @s loot {{pools:[{{rolls:1,entries:[{one_of}{{type:empty}}{}]}}]}}", "]}".repeat(n))
         }
         "number" => {
-            let sum = "{type:sum,summands:[".repeat(n);
+            let sum = "{type:add,inputs:[".repeat(n);
             format!("item modify entity @s weapon {{type:set_count,count:{sum}1{}}}", "]}".repeat(n))
         }
         "box" => {
