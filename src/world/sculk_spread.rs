@@ -80,7 +80,7 @@ pub fn replaceable(b: Block) -> bool {
     if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::SculkReplaceable, b) {
         return v;
     }
-    let b = b.canonical();
+    let b = super::turned_blocks::plain(b.canonical());
     if matches!(
         b,
         Block::STONE

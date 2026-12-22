@@ -266,7 +266,8 @@ pub fn bamboo_outline(b: Block) -> Option<(DVec3, DVec3)> {
 }
 
 /// v1.2 Track 6 (BLD-01c): `WallTorchBlock.getShape` (copper and redstone
-/// wall torches; `RedstoneWallTorchBlock` takes it too): `boxZ(5, 3, 13,
+/// wall torches; `RedstoneWallTorchBlock` takes it too; v1.14 Track 1:
+/// torches and soul torches): `boxZ(5, 3, 13,
 /// 11, 16)` turned to the torch's facing, 5 pixels wide and centred on half
 /// pixels, which `shape::Box16` can't hold. Relative to the cell.
 pub fn wall_torch_outline(b: Block) -> Option<(DVec3, DVec3)> {
@@ -274,7 +275,7 @@ pub fn wall_torch_outline(b: Block) -> Option<(DVec3, DVec3)> {
     use super::redstone_blocks::{Component, component};
     let facing = super::copper::wall_torch_facing(b).or_else(|| match component(b) {
         Some(Component::Torch { mount: m @ 1..=4, .. }) => Some(Facing::ALL[usize::from(m - 1)]),
-        _ => None,
+        _ => super::wall_torches::state(b).map(|(_, facing)| facing),
     })?;
     // Facing south (against the north wall), then a quarter turn clockwise
     // seen from above, `(x, z) -> (16 - z, x)`, per step to the facing.
@@ -320,6 +321,10 @@ mod tests {
             for lit in [false, true] {
                 let redstone = super::super::redstone_blocks::torch(i as u8 + 1, lit);
                 assert_eq!(wall_torch_outline(redstone), expect, "redstone {f:?}");
+            }
+            for soul in [false, true] {
+                let torch = super::super::wall_torches::block(soul, f);
+                assert_eq!(wall_torch_outline(torch), expect, "{torch:?} {f:?}");
             }
         }
         assert_eq!(wall_torch_outline(super::super::redstone_blocks::torch(0, true)), None);

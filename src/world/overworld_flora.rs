@@ -454,7 +454,7 @@ impl World {
                 for _ in 0..24 {
                     let r = self.roll();
                     let q = p + IVec3::new((r % 7) as i32 - 3, (r / 7 % 3) as i32 - 1, (r / 21 % 7) as i32 - 3);
-                    let Some(g) = self.get_block(q) else { continue };
+                    let Some(g) = self.get_block(q).map(super::turned_blocks::plain) else { continue };
                     let mossable =
                         matches!(g, Block::STONE | Block::DIRT | Block::GRASS | Block::DEEPSLATE | Block::TUFF)
                             || g == Block::GRANITE
@@ -553,10 +553,6 @@ impl World {
                 let (lower, _) = ob::double_of(b).unwrap();
                 // `TallFlowerBlock.performBonemeal`'s `popResource` (v1.0 R2).
                 self.pop_resource(p, Stack::new(lower, 1));
-                true
-            }
-            2029 => {
-                self.pop_resource(p, Stack::new(ob::PINK_PETALS, 1));
                 true
             }
             // Saplings (2014..=2017) use the shared `apply_bone_meal` arm,

@@ -3890,11 +3890,14 @@ impl Game {
         // v1.8 Track 3: a resource pack's model of the state, its random
         // variant seeded as Java seeds it and tinted for the biome there.
         let packed = voxelcraft::resource_pack::models::installed().is_some_and(|p| !p.blocks.ids.is_empty());
+        // v1.14 Track 1: without a pack it still marks a block of the world's,
+        // which keeps its state where an item turns to its model's facing.
         let loose = |seed: IVec3, at: DVec3| {
-            packed.then(|| voxelcraft::resource_pack::models::Loose {
+            Some(voxelcraft::resource_pack::models::Loose {
                 seed: seed.to_array(),
                 biome: voxelcraft::world::biome_tint::TintKind::ALL.map(|k| {
-                    self.world.biome_tint(at.x.floor() as i32, at.z.floor() as i32, k).unwrap_or(k.reference())
+                    let tint = || self.world.biome_tint(at.x.floor() as i32, at.z.floor() as i32, k);
+                    packed.then(tint).flatten().unwrap_or(k.reference())
                 }),
             })
         };

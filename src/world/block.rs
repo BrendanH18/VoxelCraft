@@ -399,7 +399,7 @@ pub mod tex {
         ];
         // v0.15 Track D's frosted ice (layers 4000..4004) and Track F's
         // explorer maps (4056..4066) set the count.
-        const ENDS2: [u32; 24] = [
+        const ENDS2: [u32; 25] = [
             super::super::frosted_ice::TEX_END as u32,
             super::super::explorer_maps::TEX_END as u32,
             // v0.16 Track A (layers 529..541), and R8b's gateway beam (541).
@@ -444,6 +444,8 @@ pub mod tex {
             super::super::ice_calcite::TEX_END as u32,
             // v1.12 Track 4: the mount screen's empty-slot sprites (5667..5670).
             crate::content::mount_slots::TEX_END as u32,
+            // v1.14 Track 1: petal stems and pillars on their side (5670..5676).
+            super::super::turned_blocks::t::END as u32,
             // v1.13 Track 1: the mods' layers (5747..6771), painted at launch.
             crate::mods::content::LAST_LAYER as u32 + 1,
         ];
@@ -1023,7 +1025,7 @@ impl Block {
         if self == super::frog_blocks::FROGSPAWN {
             return Some(Shaped::Custom);
         }
-        if super::cave_blocks::is_custom(self) {
+        if super::cave_blocks::is_custom(self) || super::wall_torches::owns(self.0) {
             return Some(Shaped::Custom);
         }
         // v1.9 Track 2: ice crystals (an amethyst cluster's shape).
@@ -1463,6 +1465,11 @@ impl Block {
         let c = super::bed_facing::original(c.0).unwrap_or(c);
         // A hung bell answers as the floor bell of its facing (v1.2 Track 6).
         let c = super::bell_states::alias(c.0).map_or(c, Block);
+        // v1.14 Track 1: a torch on a wall answers as the standing torch of
+        // its kind, and a pillar on its side, an open barrel and a turned
+        // bed of petals as the state they were turned or filled from.
+        let c = super::wall_torches::alias(c.0).map_or(c, Block);
+        let c = super::turned_blocks::alias(c.0).or(super::petals::alias(c.0)).map_or(c, Block);
         (c != self).then_some(c)
     }
 
@@ -1795,6 +1802,13 @@ impl Block {
         }
         // v1.2 Track 6: a hung bell keeps its attachment.
         if let Some(b) = super::bell_states::with_facing(self, facing) {
+            return b;
+        }
+        // v1.14 Track 1: torches on walls, and petals keeping their amount.
+        if let Some(b) = super::wall_torches::with_facing(self, facing)
+            .or_else(|| super::turned_blocks::with_facing(self, facing))
+            .or_else(|| super::petals::with_facing(self, facing))
+        {
             return b;
         }
         if let Some(c) = self.alias() {
@@ -3023,6 +3037,8 @@ impl Block {
         }
         self.is_replaceable()
             || (self.kind() == RenderKind::Cross && self != Block::COBWEB)
+            // v1.14 Track 1: petals and leaf litter are `noCollision`.
+            || super::petals::state(self).is_some()
             || self.is_rail()
             || super::copper::is_wall_torch(self)
             || matches!(
@@ -3095,6 +3111,11 @@ impl Block {
         }
         if let Some(ok) = super::gen5_blocks::can_stay_on(self, below) {
             return ok;
+        }
+        // v1.14 Track 1: a torch on a wall needs nothing below it
+        // (`World::drop_unsupported_wall_torches` asks for its wall).
+        if super::wall_torches::owns(self.0) {
+            return true;
         }
         if self.alias().is_some() || below.alias().is_some() {
             return self.alias().unwrap_or(self).can_stay_on(below.alias().unwrap_or(below));
@@ -3724,7 +3745,22 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
     if let Some(original) = super::bell_states::alias(id) {
         return make(original);
     }
+    // v1.14 Track 1: pillars on their side and open barrels look up as the
+    // state they were turned from, with their own faces; turned petals as
+    // the north ones of their amount.
+    if let Some(original) = super::turned_blocks::alias(id) {
+        let mut raw = make(original);
+        if let Some(tex) = super::turned_blocks::faces(id) {
+            raw.tex = tex;
+            raw.info.tex = tex;
+        }
+        return raw;
+    }
+    if let Some(original) = super::petals::alias(id) {
+        return make(original);
+    }
     let (name, kind, tex) = match id {
+        id if super::wall_torches::owns(id) => super::wall_torches::registry(id),
         id if super::trial::owns(id) => super::trial::registry(id),
         id if super::copper_golem_statue::owns(id) => match super::copper_golem_statue::registry(id) {
             Some(info) => info,
@@ -4083,7 +4119,12 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
         239 => ("tuff", Opaque, all(tex::TUFF)),
         240 => ("calcite", Opaque, all(tex::CALCITE)),
         241 => ("smooth stone", Opaque, all(tex::SMOOTH_STONE)),
-        242 => ("deepslate", Opaque, all(tex::DEEPSLATE)),
+        // v1.14 Track 1: Java's `cube_column`, with its own ends.
+        242 => (
+            "deepslate",
+            Opaque,
+            column(tex::DEEPSLATE, super::turned_blocks::t::DEEPSLATE_TOP, super::turned_blocks::t::DEEPSLATE_TOP),
+        ),
         243 => ("cobbled deepslate", Opaque, all(tex::COBBLED_DEEPSLATE)),
         244 => ("polished deepslate", Opaque, all(tex::POLISHED_DEEPSLATE)),
         245 => ("deepslate coal ore", Opaque, all(tex::DEEPSLATE_COAL_ORE)),
@@ -4155,7 +4196,9 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
         || super::ice_blocks::translucent_solid(id))
         && id != 208
         && id != 210
-        && !super::cave_blocks::passable(id);
+        && !super::cave_blocks::passable(id)
+        // v1.14 Track 1: torches on walls are `noCollision`.
+        && !super::wall_torches::owns(id);
     let info = BlockInfo {
         kind,
         solid: solid && !(id >= 7936 && id <= 7968) && id != super::frog_blocks::FROGSPAWN.0,
@@ -4404,21 +4447,29 @@ const fn emission_of(i: usize) -> u8 {
             _ if super::frog_blocks::owns(i as u16) => super::frog_blocks::emission(i as u16),
             _ if super::trial::owns(i as u16) => super::trial::emission(i as u16),
             _ if super::end_blocks::owns(i as u16) => super::end_blocks::emission(i as u16),
-            12726 => 15,                                            // beacon
-            30848..=30849 => super::conduit::LIGHT,                 // conduit
-            22 | 37..=41 | 165..=180 | 208 | 210 => 15,             // glowstone, lava, fire, portals
-            36 => 14,                                               // torch
-            46 | 50..=52 | 913..=916 | 921..=924 => 13,             // lit furnace, every facing
-            104 => 11,                                              // Nether portal
-            _ if super::portal::owns(i as u16) => 11,               // ... along X or Z
-            200..=207 | 209 => 1,                                   // portal frames and dragon egg
-            213 => 7,                                               // enchanting table
-            1152 | 1154 | 1156 | 1158 | 1160 => 7,                  // lit redstone torches
-            1435..=1436 => 9,                                       // glowing redstone ores
-            1211 => 15,                                             // lit redstone lamp
-            957..=960 => 15,                                        // jack o'lanterns
+            12726 => 15,                                // beacon
+            30848..=30849 => super::conduit::LIGHT,     // conduit
+            22 | 37..=41 | 165..=180 | 208 | 210 => 15, // glowstone, lava, fire, portals
+            36 => 14,                                   // torch
+            // v1.14 Track 1: on a wall, 14 or soul fire's 10.
+            _ if super::wall_torches::owns(i as u16) => {
+                if i as u16 >= super::wall_torches::SOUL_FIRST {
+                    10
+                } else {
+                    14
+                }
+            }
+            46 | 50..=52 | 913..=916 | 921..=924 => 13, // lit furnace, every facing
+            104 => 11,                                  // Nether portal
+            _ if super::portal::owns(i as u16) => 11,   // ... along X or Z
+            200..=207 | 209 => 1,                       // portal frames and dragon egg
+            213 => 7,                                   // enchanting table
+            1152 | 1154 | 1156 | 1158 | 1160 => 7,      // lit redstone torches
+            1435..=1436 => 9,                           // glowing redstone ores
+            1211 => 15,                                 // lit redstone lamp
+            957..=960 => 15,                            // jack o'lanterns
             7920..=7927 => super::mount_states::emission(i as u16), // lanterns
-            812 => 3,                                               // magma
+            812 => 3,                                   // magma
             1600..=1687 => super::nether_biome_blocks::emission(i as u16),
             1800 => 10, // crying obsidian
             1900..=2076 | 2400..=2415 => super::overworld_blocks::emission(i as u16),

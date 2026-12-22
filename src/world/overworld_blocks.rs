@@ -921,7 +921,7 @@ pub fn sapling_stage_one(b: Block) -> Option<Block> {
 pub fn dirt_like(b: Block) -> bool {
     matches!(b, Block::GRASS | Block::DIRT | Block::SNOWY_GRASS)
         || b.is_farmland()
-        || matches!(b.0, 1900..=1904 | 1907 | 1908 | 2021)
+        || matches!(super::turned_blocks::plain(b).0, 1900..=1904 | 1907 | 1908 | 2021)
 }
 
 fn sturdy(b: Block) -> bool {

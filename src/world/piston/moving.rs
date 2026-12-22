@@ -250,7 +250,7 @@ impl World {
                         if landed == Block::AIR { super::events::flags::ALL } else { super::events::flags::PLACED };
                     self.edit_exact_flags(p, landed, flags);
                     self.landed_shape_updates(p, landed);
-                    self.neighbor_changed_at(p);
+                    self.neighbor_changed_from(p, m.moved);
                     self.settle(p);
                     self.flush_redstone_changes();
                 }
@@ -318,7 +318,7 @@ impl World {
             if !m.source {
                 self.landed_shape_updates(p, landed);
             }
-            self.neighbor_changed_at(p);
+            self.neighbor_changed_from(p, landed);
         }
     }
 

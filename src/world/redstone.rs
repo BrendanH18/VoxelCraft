@@ -1406,7 +1406,10 @@ impl World {
                 continue;
             }
             self.redstone.queued.remove(&p);
-            self.neighbor_changed_at(p);
+            // Java has no such refresh, so it passes the block itself: a rail
+            // that loads keeps the shape it was saved with.
+            let Some(b) = self.get_block(p) else { continue };
+            self.neighbor_changed_from(p, b);
         }
     }
 
@@ -1911,11 +1914,11 @@ impl World {
         // straight-only rail (powered, detector, activator).
         if let Some(shape) = old.rail_shape().filter(|_| !moved) {
             if shape.is_ascending() {
-                self.update_neighbors_at(p + IVec3::Y);
+                self.update_neighbors_from(p + IVec3::Y, old);
             }
             if rails::is_special(old) {
-                self.update_neighbors_at(p);
-                self.update_neighbors_at(p - IVec3::Y);
+                self.update_neighbors_from(p, old);
+                self.update_neighbors_from(p - IVec3::Y, old);
             }
         }
         match r::component(old) {

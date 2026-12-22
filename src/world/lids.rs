@@ -5,7 +5,9 @@
 //! Chests, trapped chests, copper chests and ender chests swing their lid
 //! open by 0.1 a tick while anyone has them open and shut it by 0.1 a tick
 //! after the last viewer leaves; the renderer eases the angle with
-//! `1 - (1 - openness)^3`. A barrel shows its open top while in use. The
+//! `1 - (1 - openness)^3`. A barrel has no lid that moves: its block takes
+//! Java's `open` state, whose model shows the open top, while it is in use
+//! (`BarrelBlockEntity.updateBlockState`, v1.14 Track 1). The
 //! first viewer arriving and the last leaving play the container's open and
 //! close sounds (volume 0.5, pitch 0.9 to 1.0, `BLOCKS`): a chest at its
 //! centre, a double chest once between its halves, a barrel at its open
@@ -15,7 +17,9 @@
 //! nothing per tick or per frame. A container in this table is left out of
 //! its chunk mesh and drawn as a block-entity model instead; entering and
 //! leaving the table remeshes that chunk once. Lids aren't saved: like
-//! Java's, every container loads shut.
+//! Java's, every container loads shut. A barrel saved while open shuts as
+//! soon as it is back, as Java's scheduled `recheckOpen` finds nobody at it
+//! ([`World::register_open_barrels`]).
 
 use glam::{DVec3, IVec3, Vec3};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -112,15 +116,6 @@ pub struct Lids {
     pub cues: Vec<Cue>,
 }
 
-/// Facing of a barrel's open top.
-fn barrel_facing(b: Block) -> Option<IVec3> {
-    match b {
-        super::village_blocks::BARREL_UP => Some(IVec3::Y),
-        super::village_blocks::BARREL_DOWN => Some(IVec3::NEG_Y),
-        b => super::village_blocks::oriented(b.0).filter(|(base, _)| *base == Block::BARREL).map(|(_, f)| f.offset()),
-    }
-}
-
 impl World {
     /// Who has which container open this tick, from every input path,
     /// players and copper golems alike: lids start opening or closing and
@@ -151,6 +146,14 @@ impl World {
                     && self.lids.cues.len() < 64
                 {
                     self.lids.cues.push(Cue { pos, container, open });
+                }
+                if container == Container::Barrel {
+                    // `BarrelBlockEntity.onOpen` and `onClose`: `setBlock` with
+                    // every update, which an observer beside it sees.
+                    if let Some(turned) = super::turned_blocks::barrel_with(block, open).filter(|&b| b != block) {
+                        self.edit(p, turned, true);
+                    }
+                    continue;
                 }
                 let entered = !self.lids.lids.contains_key(&p);
                 self.lids.lids.entry(p).or_default().should_be_open = open;
@@ -196,7 +199,32 @@ impl World {
 
     /// Whether the barrel at `p` shows its open top (Java's `open` state).
     pub fn barrel_open(&self, p: IVec3) -> bool {
-        self.lids.open.contains(&p)
+        self.get_block(p).and_then(super::turned_blocks::barrel).is_some_and(|(open, _)| open)
+    }
+
+    /// v1.14 Track 1: counts the barrels a loaded chunk holds open as in use
+    /// until [`World::set_container_viewers`] next looks, which shuts those
+    /// nobody has open. One look at the chunk's palette for every other
+    /// chunk.
+    pub(super) fn register_open_barrels(&mut self, cpos: IVec3, data: &super::chunk::ChunkData) {
+        use super::chunk::{CHUNK_SIZE, CHUNK_SIZE_I, ChunkData};
+        let open = |b: &Block| super::turned_blocks::barrel(*b).is_some_and(|(open, _)| open);
+        let any = match data {
+            ChunkData::Uniform(b) => open(b),
+            // Byte ids are all below 256.
+            ChunkData::Bytes(_) => false,
+            ChunkData::Paletted { palette, len, .. } => palette[..usize::from(*len)].iter().any(open),
+            ChunkData::Dense(v) => v.iter().any(open),
+        };
+        if !any {
+            return;
+        }
+        for i in 0..CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE {
+            let (x, y, z) = (i % CHUNK_SIZE, i / (CHUNK_SIZE * CHUNK_SIZE), i / CHUNK_SIZE % CHUNK_SIZE);
+            if open(&data.get(x, y, z)) {
+                self.lids.open.insert(cpos * CHUNK_SIZE_I + IVec3::new(x as i32, y as i32, z as i32));
+            }
+        }
     }
 
     /// Containers drawn as models instead of in their chunk mesh: in use or
@@ -277,7 +305,7 @@ fn sound_position(b: Block, p: IVec3) -> Option<DVec3> {
             }
         };
     }
-    if let Some(f) = barrel_facing(b) {
+    if let Some((_, f)) = super::turned_blocks::barrel(b) {
         return Some(centre + f.as_dvec3() * 0.5);
     }
     Some(centre)
@@ -295,22 +323,6 @@ pub fn chest_model(b: Block) -> Option<(Facing, Bounds)> {
     }
     // `EnderChestBlock.SHAPE`: `Block.column(14, 0, 14)`.
     super::utilities::ender_chest_of(b).map(|(f, _)| (f, ([1, 0, 1], [15, 14, 15])))
-}
-
-/// A barrel's face textures with its open end showing the open top.
-pub fn barrel_faces(b: Block) -> Option<[u16; 6]> {
-    let f = barrel_facing(b)?;
-    let face = match (f.x, f.y, f.z) {
-        (1, _, _) => 0,
-        (-1, _, _) => 1,
-        (_, 1, _) => 2,
-        (_, -1, _) => 3,
-        (_, _, 1) => 4,
-        _ => 5,
-    };
-    let mut tex = b.info().tex;
-    tex[face] = BARREL_OPEN_TEX;
-    Some(tex)
 }
 
 /// One textured quad of a chest model, in the cell's 0..1 coordinates.

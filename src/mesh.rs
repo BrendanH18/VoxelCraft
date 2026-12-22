@@ -177,14 +177,32 @@ pub fn face_uv(face: usize, p: [f32; 3]) -> [f32; 2] {
 /// the jar's `*_trapdoor_bottom` maps them; end rods, as `end_rod` does),
 /// shifted into one texture repeat (0..=1).
 pub fn item_face_uvs(block: Block, face: usize, min: [u8; 3], max: [u8; 3], uv: [[f32; 2]; 4]) -> [[f32; 2]; 4] {
+    let (lo, hi) = face_rect(face, min, max);
+    turned_uvs(java_uv::item_face_transform(block.canonical(), face, lo, hi), uv)
+}
+
+/// v1.14 Track 1: [`item_face_uvs`] for the placed state `block`, which a
+/// falling or pushed block keeps: a trapdoor's rims by its own facing, half
+/// and whether it is open, an end rod's sides by the way it points.
+pub fn placed_face_uvs(block: Block, face: usize, min: [u8; 3], max: [u8; 3], uv: [[f32; 2]; 4]) -> [[f32; 2]; 4] {
+    let (lo, hi) = face_rect(face, min, max);
+    turned_uvs(java_uv::placed_face_transform(block.canonical(), face, lo, hi), uv)
+}
+
+/// The flat rectangle (sixteenths) of the face `face` of the box
+/// `min`..`max`.
+fn face_rect(face: usize, min: [u8; 3], max: [u8; 3]) -> ([u8; 3], [u8; 3]) {
     let d = face / 2;
     let (mut lo, mut hi) = (min, max);
     let depth = if face.is_multiple_of(2) { max[d] } else { min[d] };
     lo[d] = depth;
     hi[d] = depth;
-    let Some((sym, offset)) = java_uv::item_face_transform(block.canonical(), face, lo, hi) else {
-        return uv;
-    };
+    (lo, hi)
+}
+
+/// `uv` under one of Java's transforms, shifted into one texture repeat.
+fn turned_uvs(transform: Option<(u32, [f32; 2])>, uv: [[f32; 2]; 4]) -> [[f32; 2]; 4] {
+    let Some((sym, offset)) = transform else { return uv };
     let mut out = uv.map(|t| java_uv::apply(sym, offset, t));
     for a in 0..2 {
         let shift = out.iter().map(|t| t[a]).fold(f32::MAX, f32::min);
@@ -1445,7 +1463,7 @@ fn push_java_faces(
         }
         let base = u32::from(b.info().tex[dir]);
         let layer = jm.layer(b, f, base);
-        let tint = tinter.bits(b, layer, x, z);
+        let tint = if jm.untinted(f) { 0 } else { tinter.bits(b, layer, x, z) };
         let (ao, light, extra) = if emissive(b) {
             // v1.10 Track 5 (ENV-05): `prepareQuadFlat` reads the
             // block's own (emissive) state: full bright.

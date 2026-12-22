@@ -3,7 +3,7 @@
 //! textures. The fungi, roots, sprouts, vines, doors and trapdoors are drawn
 //! by the material generator (v1.0 Track 10).
 
-use super::{Rgba, SIZE, rnd, shade};
+use super::{Rgba, SIZE, rnd};
 use crate::world::block::tex;
 
 const CLEAR: Rgba = [0, 0, 0, 0];
@@ -14,13 +14,9 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
         l if (tex::SOUL_FIRE_0..tex::SOUL_FIRE_0 + tex::FIRE_FRAMES as u16).contains(&l) => {
             soul_fire((l - tex::SOUL_FIRE_0) as usize, x, y, r)
         }
-        tex::SOUL_TORCH => match (x, y) {
-            (7..=8, 4) => [200, 255, 255, 255],
-            (7..=8, 5) => [93, 232, 236, 255],
-            (7..=8, 6) => [40, 160, 200, 255],
-            (7..=8, 7..=15) => shade([138, 106, 62], if x == 7 { 1.0 } else { 0.78 }),
-            _ => CLEAR,
-        },
+        tex::SOUL_TORCH => {
+            super::torch_pixel(x, y, [[214, 255, 255], [156, 246, 248], [93, 232, 236], [44, 176, 214]], None)
+        }
         _ => {
             // Unused reserved layers: the usual missing-texture checkerboard.
             if (x / 4 + y / 4).is_multiple_of(2) { [255, 0, 255, 255] } else { [0, 0, 0, 255] }

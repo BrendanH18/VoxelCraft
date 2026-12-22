@@ -293,6 +293,7 @@ impl World {
         self.drop_unhung_lantern(p);
         self.update_bells(p);
         self.drop_unsupported_copper(p);
+        self.drop_unsupported_wall_torches(p);
         self.drop_unhung_colour_blocks(p);
         self.solidify_nearby_powder(p);
         self.update_nether_vines(p);

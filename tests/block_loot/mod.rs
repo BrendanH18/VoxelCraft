@@ -237,9 +237,8 @@ fn property(b: Block, java: &str, prop: &str) -> String {
         // VoxelCraft's pale moss carpet is the bottom carpet only.
         "bottom" => flag(true),
         "cracked" => flag(utilities::decorated_pot_of(b).is_some_and(|(_, cracked, _)| cracked)),
-        // Pink petals are one petal per state; wildflowers and leaf litter
-        // keep their count in the state.
-        "flower_amount" => voxelcraft::world::biome_plants::segments(b).map_or(1, |(_, n)| n).to_string(),
+        // v1.14 Track 1: pink petals keep their count in the state too.
+        "flower_amount" => voxelcraft::world::biome_plants::segments(b).map_or_else(missing, |(_, n)| n).to_string(),
         "segment_amount" => voxelcraft::world::biome_plants::segments(b).map_or_else(missing, |(_, n)| n).to_string(),
         "layers" => ob::snow_layers(b).unwrap_or_else(missing).to_string(),
         "level" => composter::level(b).unwrap_or_else(missing).to_string(),

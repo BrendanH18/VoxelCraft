@@ -70,12 +70,10 @@ fn a_blocks_states_have_different_properties() {
 
 /// Blocks of Java's whose default state the game hasn't got, and what stands
 /// for it.
-const NOT_DEFAULT: [(&str, &str); 8] = [
+const NOT_DEFAULT: [(&str, &str); 6] = [
     // The game has these only as another block.
     ("cave_air", "air"),
     ("void_air", "air"),
-    ("wall_torch", "torch"),
-    ("soul_wall_torch", "soul_torch"),
     // Java's default is on no side at all, which is never in a world.
     ("glow_lichen", "glow_lichen[down=true]"),
     ("resin_clump", "resin_clump[down=true]"),

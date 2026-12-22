@@ -384,7 +384,9 @@ pub(super) fn spawn_spot<W: MobWorld + ?Sized>(
             if w.block_light(p) != 0
                 || super::sky_light(w, pos) > 0.0
                 || !(1..=5).any(|dy| {
-                    w.block(p - IVec3::Y * dy).is_some_and(|b| matches!(b, Block::STONE | Block::DEEPSLATE))
+                    w.block(p - IVec3::Y * dy).is_some_and(|b| {
+                        matches!(crate::world::turned_blocks::plain(b), Block::STONE | Block::DEEPSLATE)
+                    })
                 }) =>
         {
             return None;

@@ -84,10 +84,21 @@ pub const fn deepslate_axis(b: Block) -> Option<u16> {
 }
 
 /// `InfestedBlock.isCompatibleHostBlock` with `infestedStateByHost`: the
-/// infested state a silverfish turns `b` into. VoxelCraft's deepslate has
-/// one state, so it becomes the upright infested deepslate.
+/// infested state a silverfish turns `b` into. Deepslate keeps its axis
+/// (`getNewStateWithProperties`).
 pub fn infested(b: Block) -> Option<Block> {
+    use super::turned_blocks::{axis, plain};
+    if plain(b) == Block::DEEPSLATE {
+        return axis(b).map(|axis| Block(INFESTED_DEEPSLATE.0 + axis));
+    }
     HOSTS.iter().position(|&h| h == b).map(|i| Block(FIRST + i as u16))
+}
+
+/// `InfestedBlock.hostStateByInfested`: the state an infested block turns
+/// back into when its silverfish leaves it, deepslate along the same axis.
+pub fn host_state(b: Block) -> Option<Block> {
+    let host = host(b)?;
+    Some(deepslate_axis(b).map_or(host, |axis| super::turned_blocks::along(host, axis)))
 }
 
 /// The item block (`Block::base`): the upright deepslate for its axes.
@@ -98,7 +109,15 @@ pub const fn base(id: u16) -> Option<Block> {
 /// Name, render kind and textures: the host's looks.
 pub const fn registry(id: u16) -> Option<(&'static str, RenderKind, [u16; 6])> {
     match kind(id) {
-        Some(i) => Some((NAMES[i], RenderKind::Opaque, super::block::make(HOSTS[i].0).tex)),
+        Some(i) => {
+            // v1.14 Track 1: deepslate on its side looks it.
+            let host = match deepslate_axis(Block(id)) {
+                Some(axis) => super::turned_blocks::along(HOSTS[i], axis),
+                None => HOSTS[i],
+            };
+            let raw = super::block::make(host.0);
+            Some((NAMES[i], RenderKind::Opaque, raw.tex))
+        }
         None => None,
     }
 }

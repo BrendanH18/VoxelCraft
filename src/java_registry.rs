@@ -23,8 +23,6 @@ pub fn block_alias(id: &str) -> Option<&'static str> {
         "wheat" => "wheat crops",
         "carrots" => "carrot crops",
         "potatoes" => "potato crops",
-        "wall_torch" => "torch",
-        "soul_wall_torch" => "soul torch",
         "redstone_wall_torch" => "redstone torch",
         "iron_chain" => "chain",
         _ => return None,
@@ -136,8 +134,9 @@ pub fn state_java_ids<'a>(
         }
     }
     for &(id, english) in &ids {
-        // Wall torches are states of VoxelCraft's torches: the torch keeps the name.
-        if let Some(alias) = block_alias(id).filter(|_| !id.ends_with("wall_torch")) {
+        // The redstone wall torch is a state of VoxelCraft's redstone torch,
+        // which keeps the name.
+        if let Some(alias) = block_alias(id).filter(|_| id != "redstone_wall_torch") {
             by_name.insert(alias.to_string(), id.to_string());
         }
         by_name.entry(english.to_lowercase()).or_insert_with(|| id.to_string());

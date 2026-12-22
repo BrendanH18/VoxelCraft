@@ -26,6 +26,7 @@ use std::sync::LazyLock;
 use crate::mesh::material::Coverage;
 use crate::world::biome_tint::{BlockTint, TintKind, block_tint};
 use crate::world::block::{Block, STATE_CAPACITY, tex};
+use crate::world::turned_blocks::t as turned;
 
 /// Where a texture goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -86,10 +87,15 @@ pub const GUI: &[(&str, u16)] = &[
     ("gui/sprites/hud/air", tex::BUBBLE),
 ];
 
-/// Block textures no model face names (fluids are drawn from their own
-/// layers): Java's still water and lava.
-const EXTRA_BLOCKS: &[(&str, u16, Option<TintKind>)] =
-    &[("block/water_still", tex::WATER, Some(TintKind::Water)), ("block/lava_still", tex::LAVA, None)];
+/// Block textures no face of a cell names: still water and lava, which are
+/// drawn from their own layers, and the stems inside a flower bed.
+const EXTRA_BLOCKS: &[(&str, u16, Option<TintKind>)] = &[
+    ("block/water_still", tex::WATER, Some(TintKind::Water)),
+    ("block/lava_still", tex::LAVA, None),
+    // v1.14 Track 1: the stems the flower beds' blooms stand on.
+    ("block/pink_petals_stem", turned::PINK_PETALS_STEM, Some(TintKind::Grass)),
+    ("block/wildflowers_stem", turned::WILDFLOWERS_STEM, Some(TintKind::Grass)),
+];
 
 impl Map {
     fn claim(&mut self, claimed: &mut HashMap<Target, String>, name: &str, target: Target, tint: Option<TintKind>) {

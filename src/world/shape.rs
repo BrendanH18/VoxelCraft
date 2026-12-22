@@ -585,6 +585,7 @@ fn shape_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below: Bl
             return super::copper_golem_statue::mesh(s);
         }
         Some(Shaped::Custom) if super::copper::owns(block.0) => super::copper::boxes(block, &mut out),
+        Some(Shaped::Custom) if let Some(boxes) = super::wall_torches::boxes(block) => return boxes,
         Some(Shaped::Custom) => super::overworld_blocks::boxes(block).unwrap_or(&[]).iter().for_each(|&b| out.push(b)),
         Some(Shaped::Hook { facing }) => out.push_turned(
             &[
@@ -743,6 +744,10 @@ fn outline_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below: 
         return super::copper_golem_statue::collision();
     }
     if let Some(boxes) = super::copper::outline(block) {
+        return boxes;
+    }
+    // v1.14 Track 1: torches on walls; petals and leaf litter.
+    if let Some(boxes) = super::wall_torches::outline(block).or_else(|| super::petals::outline(block)) {
         return boxes;
     }
     if block.shaped().is_some() {
@@ -951,6 +956,8 @@ fn collision_or_cube_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, be
         // and cactus collision.
         _ if let Some(chest) = super::double_chest::shape(block) => out.push(chest),
         Block::CACTUS | Block::HONEY_BLOCK => out.push(b([1, 0, 1], [15, 15, 15])),
+        // v1.14 Track 1: petals and leaf litter are `noCollision`.
+        _ if super::petals::state(block).is_some() => {}
         _ if block.is_solid() => out.push(b([0, 0, 0], [16, 16 - block.top_drop(), 16])),
         _ => {}
     }
@@ -1052,6 +1059,8 @@ fn collision_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below
             return super::copper_golem_statue::collision();
         }
         Some(Shaped::Custom) if super::copper::owns(block.0) => super::copper::collision(block, &mut out),
+        // v1.14 Track 1: `noCollision`.
+        Some(Shaped::Custom) if super::wall_torches::owns(block.0) => {}
         Some(Shaped::Custom) if super::wood::owns(block.0) => return super::wood::collision(block).unwrap_or(out),
         Some(Shaped::Custom) if let Some(boxes) = super::gen5_blocks::shelf_boxes(block) => return boxes,
         Some(Shaped::Custom) if let Some(boxes) = super::colour_blocks::collision(block) => return boxes,
@@ -1094,6 +1103,19 @@ fn collision_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below
 /// 2026-11-27 the dropped and framed models drew those as full cubes.
 pub fn item_boxes(block: Block) -> Boxes {
     let boxes = item_shape(block);
+    if boxes.is_empty() { Boxes::from_box(Box16 { min: [0; 3], max: [16, 16 - block.top_drop(), 16] }) } else { boxes }
+}
+
+/// v1.14 Track 1: the boxes of `block` as a falling or pushed block draws
+/// it: the shape of its own state with nothing beside it, as Java's
+/// `MovingBlockRenderState` answers air for every neighbour. Unlike
+/// [`item_boxes`], stairs, slabs and trapdoors keep the way they faced.
+pub fn placed_boxes(block: Block) -> Boxes {
+    if crate::mods::content::owns_state(block.0) {
+        return crate::mods::content::shape(block);
+    }
+    let block = block.canonical();
+    let boxes = shape(block, |_| Block::AIR, Block::AIR);
     if boxes.is_empty() { Boxes::from_box(Box16 { min: [0; 3], max: [16, 16 - block.top_drop(), 16] }) } else { boxes }
 }
 

@@ -359,9 +359,8 @@ impl BlockTest {
             return super::tags::block_tagged(&self.id, b);
         }
         java_id(b) == self.id
-            // Blocks of Java's that the game has as another: a torch on a
-            // wall, a cave's air.
-            || matches!(self.id.as_str(), "wall_torch" | "soul_wall_torch" | "cave_air" | "void_air")
+            // Blocks of Java's that the game has as another: a cave's air.
+            || matches!(self.id.as_str(), "cave_air" | "void_air")
                 && java_feature::is_block(&self.id, b)
     }
 

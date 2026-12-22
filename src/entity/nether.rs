@@ -570,6 +570,7 @@ fn piglin_repellent_block(b: Block) -> bool {
     let fire = utilities::campfire_of(b).filter(|c| c.soul);
     block_or(BlockTag::PiglinRepellents, b, || {
         matches!(b, nb::SOUL_FIRE | nb::SOUL_TORCH)
+            || crate::world::wall_torches::state(b).is_some_and(|(soul, _)| soul)
             || mount_states::lantern_of(b).is_some_and(|l| l.soul)
             || fire.is_some()
     }) && fire.is_none_or(|c| c.lit)

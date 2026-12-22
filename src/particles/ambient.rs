@@ -9,7 +9,7 @@ use crate::simulation::{
     weather::{Precipitation, precipitation},
 };
 use crate::world::nether_biome::{Ambient, NetherBiome};
-use crate::world::{World, block::Block, nether_biome_blocks::SOUL_TORCH};
+use crate::world::{World, block::Block, nether_biome_blocks::SOUL_TORCH, wall_torches};
 use glam::{DVec2, DVec3, IVec2, IVec3};
 
 /// R16b: the first sprite layer of the falling leaves' original sprites
@@ -390,9 +390,12 @@ impl System {
             self.leaf_drip(world, cell, setting);
             self.falling_leaves(world, cell, block, setting);
         }
-        if block == Block::TORCH || block == SOUL_TORCH {
-            let pos = base + DVec3::new(0.5, 0.7, 0.5);
-            let flame = if block == SOUL_TORCH { Kind::SoulFlame } else { Kind::Flame };
+        let on_wall = wall_torches::state(block);
+        if block == Block::TORCH || block == SOUL_TORCH || on_wall.is_some() {
+            // v1.14 Track 1: a torch on a wall burns at its tilted tip.
+            let pos = base + wall_torches::flame_place(on_wall.map(|(_, facing)| facing));
+            let soul = block == SOUL_TORCH || on_wall.is_some_and(|(soul, _)| soul);
+            let flame = if soul { Kind::SoulFlame } else { Kind::Flame };
             self.burst(Burst::new(Kind::Smoke, pos, 1), setting);
             self.burst(Burst::new(flame, pos, 1), setting);
         } else if let Some(d) = crate::world::end_blocks::rod_facing(block) {

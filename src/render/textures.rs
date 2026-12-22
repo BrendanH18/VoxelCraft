@@ -39,6 +39,8 @@ mod overworld;
 pub(super) mod pottery;
 #[path = "stone_textures.rs"]
 mod stone;
+#[path = "turned_textures.rs"]
+mod turned;
 #[path = "utility_textures.rs"]
 mod utility;
 #[path = "wood_textures.rs"]
@@ -58,6 +60,27 @@ fn rnd(layer: u16, x: usize, y: usize, variation: i32) -> f32 {
 fn shade(c: [u8; 3], f: f32) -> Rgba {
     let s = |v: u8| (v as f32 * f).clamp(0.0, 255.0) as u8;
     [s(c[0]), s(c[1]), s(c[2]), 255]
+}
+
+/// v1.14 Track 1: a torch as Java's `template_torch` and
+/// `template_torch_wall` read its texture: a flame two texels square (rows 6
+/// and 7, which the model's top shows too) over a stick down to the tile's
+/// foot, whose first texel is charred or, on a copper torch, a band of
+/// metal. `flame` is lit from its upper left.
+fn torch_pixel(x: usize, y: usize, flame: [[u8; 3]; 4], band: Option<[u8; 3]>) -> Rgba {
+    if !(7..=8).contains(&x) || y < 6 {
+        return [0; 4];
+    }
+    if y < 8 {
+        let [r, g, b] = flame[(y - 6) * 2 + x - 7];
+        return [r, g, b, 255];
+    }
+    let light = if x == 7 { 1.0 } else { 0.78 };
+    match band {
+        Some(metal) if y == 8 => shade(metal, light * 1.05),
+        None if y == 8 => shade([98, 72, 42], light),
+        _ => shade([138, 106, 62], light),
+    }
 }
 
 fn noisy(layer: u16, x: usize, y: usize, c: [u8; 3], amount: f32) -> Rgba {
@@ -200,6 +223,10 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     // v1.12 Track 4: the mount screen's empty-slot sprites (5667..5670).
     if voxelcraft::content::mount_slots::is_sprite(layer) {
         return voxelcraft::content::mount_slots::pixel(layer, x, y);
+    }
+    // v1.14 Track 1: petal stems and pillars on their side (5670..5676).
+    if turned::owns(layer) {
+        return turned::pixel(layer, x, y);
     }
     // v1.8 Track 7: the locator bar's and dialogs' sprites (5457..5489).
     if (voxelcraft::waypoints::art::TEX..voxelcraft::waypoints::art::TEX_END).contains(&layer) {
@@ -626,13 +653,7 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
             let border = x == 0 || y == 0 || x == SIZE - 1 || y == SIZE - 1;
             shade([88, 150, 58], if border { 0.75 } else { 0.95 + r * 0.1 })
         }
-        tex::TORCH => match (x, y) {
-            (7..=8, 5) => [255, 250, 210, 255],
-            (7..=8, 4) => [255, 216, 90, 255],
-            (7..=8, 6) => [255, 160, 40, 255],
-            (7..=8, 7..=15) => shade([138, 106, 62], if x == 7 { 1.0 } else { 0.78 }),
-            _ => [0, 0, 0, 0],
-        },
+        tex::TORCH => torch_pixel(x, y, [[255, 248, 200], [255, 224, 120], [255, 192, 72], [250, 150, 44]], None),
         tex::LAVA => {
             // Molten cells: bright yellow-orange centres, darker red crust between.
             let pts = points(layer, 8);

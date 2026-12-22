@@ -36,8 +36,7 @@ pub struct BlockModel {
     pub patterns: Option<voxelcraft::inventory::components::StackPayload>,
     /// v0.16 Track B: a placed shulker box's lid, 0 shut to 1 open; the
     /// block is then drawn as `ShulkerBoxRenderer` draws it. v0.18 Track 9:
-    /// a chest's lid the same way (`ChestRenderer`), and a barrel in use with
-    /// its open top.
+    /// a chest's lid the same way (`ChestRenderer`).
     pub lid: Option<f32>,
     /// v1.0 final track F3: a shaking bell's body turned about x and z
     /// (radians, `BellModel.setupAnim`) about its pivot (`world::bell`).
@@ -66,7 +65,8 @@ pub struct BlockModel {
     pub transform: Option<glam::Mat4>,
     /// v1.8 Track 3: a block of the world (falling, moved by a piston,
     /// primed TNT), drawn with a resource pack's model of its state where
-    /// a pack has one.
+    /// a pack has one. v1.14 Track 1: set for every such block, which keeps
+    /// the facing and axis of its state; an item has none.
     pub loose: Option<voxelcraft::resource_pack::models::Loose>,
 }
 
@@ -297,12 +297,11 @@ fn model_vertices(
             quad_vertices(out, m, &crate::world::skulls::quads(s, anim), min);
             return;
         }
-        // v0.18 Track 9: a barrel in use shows its open top.
-        // An item's front faces north, as Java's item models have it.
-        let tex = m
-            .lid
-            .and_then(|_| crate::world::lids::barrel_faces(m.block))
-            .unwrap_or_else(|| if m.lid.is_none() { m.block.item_facing() } else { m.block }.info().tex);
+        // An item's front faces north, as Java's item models have it. v1.14
+        // Track 1: a falling or pushed block keeps the way it faced and lay
+        // (`PistonHeadRenderer.createMovingBlock`).
+        let placed = m.loose.is_some() || m.lid.is_some();
+        let tex = if placed { m.block } else { m.block.item_facing() }.info().tex;
         let (sin, cos) = m.yaw.sin_cos();
         // Unit-cube corner -> camera-relative position, turned about the centre.
         let place = |c: Vec3| match m.orient {
@@ -327,7 +326,8 @@ fn model_vertices(
             |corners: [Vec3; 4], layer: u16, shade: f32, face: usize, bx: Option<([u8; 3], [u8; 3])>, swung: bool| {
                 let mut uvs = corners.map(|c| crate::mesh::face_uv(face, c.to_array()));
                 if let Some((lo, hi)) = bx {
-                    uvs = crate::mesh::item_face_uvs(m.block, face, lo, hi, uvs);
+                    let turn = if placed { crate::mesh::placed_face_uvs } else { crate::mesh::item_face_uvs };
+                    uvs = turn(m.block, face, lo, hi, uvs);
                 }
                 for i in [0, 1, 2, 2, 3, 0] {
                     let c = corners[i];
@@ -402,8 +402,9 @@ fn model_vertices(
             }
             return;
         }
-        // Falling blocks and every item model share the item's boxes.
-        let boxes = shape::item_boxes(m.block);
+        // Every item model shares the item's boxes; a falling or pushed
+        // block has its own, as it stands alone.
+        let boxes = if placed { shape::placed_boxes(m.block) } else { shape::item_boxes(m.block) };
         for (i, bx) in boxes.as_slice().iter().enumerate() {
             // Candle wicks, the beacon's plinth and core: their own layers.
             let tex = shape::item_box_layer(m.block, i).map_or(tex, |l| [l; 6]);

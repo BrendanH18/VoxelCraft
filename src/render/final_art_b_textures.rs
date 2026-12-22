@@ -73,13 +73,6 @@ impl Quad<'_> {
             }
         }
     }
-
-    fn line(&mut self, (x0, y0): (i32, i32), (x1, y1): (i32, i32), c: Px) {
-        let steps = (x1 - x0).abs().max((y1 - y0).abs()).max(1);
-        for t in 0..=steps {
-            self.set(x0 + (x1 - x0) * t / steps, y0 + (y1 - y0) * t / steps, c);
-        }
-    }
 }
 
 // ---- Flat ground plants ---------------------------------------------------
@@ -132,63 +125,67 @@ fn lily_pad() -> Tile {
     img.tile()
 }
 
-/// A small four-petalled bloom, centred on `(x, y)`.
-const BLOOM: [&str; 5] = ["  l  ", " hlm ", "lhcms", " mms ", "  s  "];
+/// Blooms as the flower beds' model holds them up (v1.14 Track 1): a large
+/// one of four petals round its eye, and a small one.
+const BLOOM: [&str; 5] = [" h l ", "hlmlm", " lcm ", "lmmsm", " m s "];
+const BUD: [&str; 3] = [" h ", "lcm", " s "];
 
-/// Pink petals seen from above: clusters of four-petalled blooms joined by
-/// thin stems, with a few fallen petals.
+/// Where the blooms of each segment stand, in the order of [`QUADRANTS`]
+/// (north-west, north-east, south-east, south-west), centred on the stems
+/// of Java's `flowerbed_1` to `flowerbed_4` models: three small ones on the
+/// first and third segments, one large one on the others. The model draws
+/// each quadrant at a height of its own, so nothing crosses between them.
+const BLOOMS: [&[(i32, i32)]; 4] = [&[(4, 1), (1, 5), (6, 6)], &[(3, 3)], &[(4, 6), (6, 2), (1, 1)], &[(4, 3)]];
+
+/// The blooms of segment `k` through `q`, in the colour `colour` gives each.
+fn blooms(q: &mut Quad, k: usize, colour: impl Fn(usize) -> (Five, Px)) {
+    for (i, &(x, y)) in BLOOMS[k].iter().enumerate() {
+        let (s, eye) = colour(i);
+        let mut key = keys(&s).to_vec();
+        key.push(('c', eye));
+        if BLOOMS[k].len() == 1 {
+            q.stamp(x - 2, y - 2, &BLOOM, &key);
+        } else {
+            q.stamp(x - 1, y - 1, &BUD, &key);
+        }
+    }
+}
+
+/// Pink petals seen from above: four-petalled blooms over their stems, with
+/// a few loose petals about them. Four quadrants, one per segment.
 fn pink_petals() -> Tile {
     let p = five([236, 146, 186]);
-    let g = shades([70, 120, 46]);
-    let centre = [184, 74, 126];
+    let pale = five([246, 176, 206]);
     let mut img = Img::new();
-    for (a, b) in [((3, 3), (6, 8)), ((6, 8), (2, 12)), ((10, 2), (12, 10)), ((12, 10), (8, 13)), ((6, 8), (12, 10))] {
-        img.line(a, b, g[1]);
-    }
-    for (x, y) in [(4, 6), (9, 10), (11, 6), (4, 10)] {
-        img.set(x, y, g[2]);
-        img.set(x + 1, y, g[0]);
-    }
-    let key = [('h', p[4]), ('l', p[3]), ('m', p[2]), ('s', p[1]), ('c', centre)];
-    for (x, y) in [(3, 3), (10, 2), (6, 8), (12, 10), (2, 12), (8, 13)] {
-        img.stamp(x - 2, y - 2, &BLOOM, &key);
-    }
-    for (x, y) in [(14, 4), (1, 7), (14, 14), (5, 15)] {
-        img.set(x, y, p[3]);
-        img.set(x + 1, y, p[1]);
+    const LOOSE: [&[(i32, i32)]; 4] = [&[(1, 1), (4, 4)], &[(7, 6), (0, 6)], &[(2, 5)], &[(0, 7), (7, 0)]];
+    for (k, &(ox, oy)) in QUADRANTS.iter().enumerate() {
+        let mut q = Quad { img: &mut img, ox, oy };
+        blooms(&mut q, k, |i| if i == 1 { (pale, [214, 96, 146]) } else { (p, [184, 74, 126]) });
+        for &(x, y) in LOOSE[k] {
+            q.set(x, y, p[3]);
+        }
     }
     img.tile()
 }
 
 /// Wildflowers with `count` segments (1-4): each segment fills one
-/// quadrant with stems, leaves and small blooms in yellow, white and a pale
-/// violet. A higher count keeps every texel of the lower ones.
+/// quadrant with blooms in yellow, white and a pale violet and a leaf or
+/// two. A higher count keeps every texel of the lower ones.
 fn wildflowers(count: usize) -> Tile {
     let g = five([72, 126, 48]);
-    let blooms = [five([238, 204, 58]), five([232, 230, 222]), five([186, 160, 226])];
+    let colours = [five([238, 204, 58]), five([232, 230, 222]), five([186, 160, 226])];
     let mut img = Img::new();
-    // Per quadrant: stems (from, to), leaves, then blooms (x, y, colour).
-    type Seg = (&'static [((i32, i32), (i32, i32))], &'static [(i32, i32)], &'static [(i32, i32, usize)]);
-    const SEGMENTS: [Seg; 4] = [
-        (&[((1, 7), (2, 2)), ((4, 7), (5, 4))], &[(2, 5), (4, 6)], &[(2, 2, 0), (5, 4, 1)]),
-        (&[((2, 7), (2, 3)), ((5, 7), (6, 1))], &[(3, 5), (5, 4)], &[(2, 3, 1), (6, 1, 0)]),
-        (&[((1, 7), (1, 2)), ((4, 7), (5, 5)), ((6, 7), (6, 3))], &[(2, 6)], &[(1, 2, 0), (5, 5, 2), (6, 3, 1)]),
-        (&[((3, 7), (2, 3)), ((5, 7), (6, 5))], &[(4, 5), (1, 6)], &[(2, 3, 2), (6, 5, 0)]),
-    ];
+    const COLOURS: [[usize; 3]; 4] = [[0, 1, 0], [1, 1, 1], [2, 0, 1], [0, 0, 0]];
+    const LEAVES: [&[(i32, i32)]; 4] = [&[(1, 2), (4, 4)], &[(6, 5), (0, 1)], &[(2, 4), (4, 3)], &[(0, 5), (7, 5)]];
     for (k, &(ox, oy)) in QUADRANTS.iter().enumerate().take(count) {
-        let (stems, leaves, heads) = SEGMENTS[k];
         let mut q = Quad { img: &mut img, ox, oy };
-        for &(a, b) in stems {
-            q.line(a, b, g[1]);
-        }
-        for &(x, y) in leaves {
+        for &(x, y) in LEAVES[k] {
             q.stamp(x, y, &["lm", "ms"], &keys(&g));
         }
-        for &(x, y, c) in heads {
-            let s = &blooms[c];
-            q.stamp(x - 1, y - 1, &[" l ", "lhm", " s "], &keys(s));
-            q.set(x, y, [226, 170, 40]);
-        }
+        blooms(&mut q, k, |i| {
+            let c = COLOURS[k][i];
+            (colours[c], if c == 0 { [204, 132, 30] } else { [226, 170, 40] })
+        });
     }
     img.tile()
 }
