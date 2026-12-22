@@ -24,6 +24,7 @@ mod bell;
 mod bobber;
 pub mod breeze;
 mod bubble_splash;
+mod capture_look;
 pub(crate) mod cat_spawner;
 pub mod category;
 mod chunk_storage;

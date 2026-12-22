@@ -138,6 +138,9 @@ impl Canvas {
     }
 
     fn mesh(&mut self, out: &EntityMesh) {
+        let boxes = out.boxes().iter().flat_map(|b| (0..BOX_VERTICES).map(|i| b.vertex(i)));
+        let solid: Vec<EntityVertex> = boxes.chain(out.skinned().iter().flat_map(|b| b.expand())).collect();
+        self.vertices(&solid, true);
         self.vertices(&out[..], true);
         self.vertices(out.translucent(), false);
     }
@@ -188,7 +191,7 @@ fn row(name: &str, mobs: Vec<(Mob, f32, f32)>, tall: f32, up: f64) {
     let target = DVec3::new(0.0, f64::from(tall) * 0.45, 0.0);
     let mut c = Canvas::new(w * 2, h * 2, eye, target, fov);
     c.ground(0.0, 14);
-    let mut out = EntityMesh::flat();
+    let mut out = EntityMesh::default();
     build(&placed, eye, (target - eye).as_vec3().normalize(), 400.0, 1.0, &mut out);
     c.mesh(&out);
     c.save(name);
@@ -335,7 +338,7 @@ fn lineup() {
         ("dragon-dying", DVec3::new(12.0, 5.0, -18.0), Some(0.6)),
     ] {
         let mut c = Canvas::new(2400, 1400, eye, DVec3::new(0.0, 1.0, 0.0), 45.0);
-        let mut out = EntityMesh::flat();
+        let mut out = EntityMesh::default();
         build_dragon(&mut out, &flight(None, death), (-eye).as_vec3(), (255, 0));
         c.mesh(&out);
         c.save(name);

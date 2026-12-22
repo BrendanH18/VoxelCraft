@@ -1664,6 +1664,7 @@ mod tests {
         assert!((0.4..0.6).contains(&g_base), "copper golem base: {g_base}");
         // Sulfur cube (`SulfurCubeRenderer.CUSTOM_HEAD_TRANSFORMS`), from `Slot::Body`.
         let mut cube = Mob::new(MobKind::SulfurCube, DVec3::new(10.0, 64.0, 0.0), 0.0);
+        cube.set_sulfur_size(2);
         cube.equipment.set(crate::entity::equipment::Slot::Body, Some(skull));
         let out = mesh(&cube);
         assert_eq!(worn(&out), 1, "sulfur cube");

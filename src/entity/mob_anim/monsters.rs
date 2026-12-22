@@ -53,6 +53,8 @@ pub struct Monster {
     /// values (0 to 10).
     pub tendril: [u8; 2],
     pub heart: [u8; 2],
+    /// A capture scene's turn from the camera, degrees (`--still-mobs`).
+    pub held_turn: f32,
 }
 
 impl Monster {

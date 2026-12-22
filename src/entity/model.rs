@@ -1153,11 +1153,11 @@ pub fn build<'a>(
             || converting;
         let shake = if shaking { (time * 65.).cos() * 0.02 } else { 0. };
         // v1.14 Track 11: `CreakingRenderer.extractRenderState`: one that
-        // falls to pieces neither topples nor turns red.
-        let crumbles = m.creaking.as_ref().is_some_and(|s| s.teardown > 0.0);
+        // tears apart neither topples nor turns red.
+        let tearing = m.creaking.as_ref().is_some_and(|s| s.teardown > 0.0);
         let (tilt, origin) = if asleep {
             (-FRAC_PI_2, rel + Vec3::Y * m.shape().half_width as f32)
-        } else if crumbles {
+        } else if tearing {
             (0.0, rel)
         } else {
             (-motion::death_fall(m.death_ticks(alpha as f32)) * motion::flip(m.kind), rel)
@@ -1167,7 +1167,7 @@ pub fn build<'a>(
         // and from death on (`hasRedOverlay`).
         // (Counted in whole ticks, as Java's `hurtTime` is.)
         let struck = (m.hurt / motion::TICK).round() > 0.0 || m.dying.is_some_and(|t| t > 0.0);
-        let hurt = if struck && !crumbles { 1.0 } else { 0.0 };
+        let hurt = if struck && !tearing { 1.0 } else { 0.0 };
         let light = [(m.sky_light.clamp(0.0, 1.0) * 255.0) as u8, 0, (hurt * 255.0) as u8, 0];
         // v1.12 Track 3: `BlazeRenderer`, `MagmaCubeRenderer` and
         // `WitherBossRenderer` light them at block light 15
@@ -1270,7 +1270,7 @@ pub fn build<'a>(
             // Endermen's, spiders' and phantoms' eyes glow at full
             // brightness (`EyesLayer`), as creakings' and breezes' do
             // (`LivingEntityEmissiveLayer`, `alwaysVisible`).
-            let eyes = mob_skins::EYES.iter().any(|&e| std::ptr::eq(p.boxes, e));
+            let eyes = mob_skins::eyes(p.boxes);
             let glow = eyes || m.kind == MobKind::GlowSquid;
             let light = if glow { [light[0], 0, light[2], 255] } else { light };
             for (ci, c) in p.boxes.iter().enumerate() {
@@ -2632,19 +2632,29 @@ mod tests {
     }
 
     #[test]
-    fn slime_shells_are_the_only_translucent_entity_faces_and_follow_the_core() {
+    fn a_jelly_shell_is_one_blended_box_round_its_core() {
         let build_one = |kind| {
             let mob = Mob::new(kind, DVec3::new(3.0, 0.0, 0.0), 0.0);
-            let mut out = EntityMesh::flat();
+            let mut out = EntityMesh::default();
             build(std::slice::from_ref(&mob), DVec3::ZERO, Vec3::X, 100.0, 1.0, &mut out);
             out
         };
-        let slime = build_one(MobKind::Slime);
-        let first = slime.iter().position(|v| v.torch[1] == 4).expect("slime shell is translucent");
-        assert_eq!(slime.len() - first, 36, "one six-face shell box");
-        assert!(slime[first..].iter().all(|v| v.torch[1] == 4), "shell is emitted after the core and face");
+        let bounds = |verts: &[EntityVertex]| {
+            let points = || verts.iter().map(|v| Vec3::from_array(v.pos));
+            (points().fold(Vec3::MAX, Vec3::min), points().fold(Vec3::MIN, Vec3::max))
+        };
+        for (kind, solid) in [(MobKind::Slime, 4), (MobKind::SulfurCube, 1)] {
+            let cube = build_one(kind);
+            assert_eq!(cube.skinned().len(), solid, "{kind:?}'s core and face");
+            let shell = cube.translucent();
+            assert_eq!(shell.len(), 36, "one six-face shell box");
+            assert!(shell.iter().all(|v| v.torch[1] == skins::blended::BLENDED_MATERIAL));
+            let core: Vec<EntityVertex> = cube.skinned().iter().flat_map(|b| b.expand()).collect();
+            let ((lo, hi), (near, far)) = (bounds(&core), bounds(shell));
+            assert!(near.cmplt(lo).all() && far.cmpgt(hi).all(), "{kind:?}: {lo} {hi} in {near} {far}");
+        }
         for kind in [MobKind::MagmaCube, MobKind::Pig, MobKind::Zombie] {
-            assert!(build_one(kind).iter().all(|v| v.torch[1] != 4), "{kind:?}");
+            assert!(build_one(kind).translucent().is_empty(), "{kind:?}");
         }
     }
 
@@ -2853,6 +2863,9 @@ mod tests {
                     kind,
                     MobKind::Horse | MobKind::Donkey | MobKind::Mule | MobKind::SkeletonHorse | MobKind::ZombieHorse
                 ) && (0.0..0.002).contains(&lo.y);
+            // v1.14 Track 11: a slime's shell keeps just off the ground
+            // (`AbstractCubeMobRenderer.downscaleSlightly`).
+            let hovers = hovers || kind == MobKind::Slime && (0.0..0.002).contains(&lo.y);
             // The cutout overgarment extends below the bare foot by its
             // deformation. Check that exact extent too, including clear texels.
             let hem = match kind {
@@ -2887,6 +2900,9 @@ mod tests {
                     // v1.0 gap Track 7e: `ZombieVillagerModel` isn't scaled
                     // like the villager's: its 10-pixel head tops 34 pixels.
                     MobKind::ZombieVillager => 0.175,
+                    // v1.14 Track 11: `SilverfishModel`'s plates stand 8
+                    // pixels, above its 0.3 box.
+                    MobKind::Silverfish => 0.5 - 0.3,
                     // R16b: a flat pufferfish's box is half its type's 0.7
                     // (`getScale`).
                     MobKind::Pufferfish => -0.35,
@@ -2915,13 +2931,18 @@ mod tests {
                 };
             assert!((hi.y - h).abs() < 0.15, "{kind:?} top {} vs box {h}", hi.y);
             assert!(
-                // A sulfur cube (and, from v1.12 Track 3, `MagmaCubeModel`'s
-                // 8-pixel slices) is a plain cube with no head to lead; the
+                // A slime, a sulfur cube and `MagmaCubeModel`'s 8-pixel
+                // slices are plain cubes with no head to lead; the
                 // vex's arms hang at its sides (Track 7b).
                 hi.x > if kind.is_aquatic()
                     || matches!(
                         kind,
-                        MobKind::Bat | MobKind::Allay | MobKind::SulfurCube | MobKind::MagmaCube | MobKind::Vex
+                        MobKind::Bat
+                            | MobKind::Allay
+                            | MobKind::Slime
+                            | MobKind::SulfurCube
+                            | MobKind::MagmaCube
+                            | MobKind::Vex
                     ) {
                     10.05
                 } else {

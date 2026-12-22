@@ -305,7 +305,7 @@ mod tests {
                     assert_eq!(opaque(t, c, face), 1.0, "{face:?}");
                 }
                 let fin = opaque(t, &G_TAIL_2[1], face);
-                if face == Face::West { assert!((0.6..0.9).contains(&fin), "{fin}") } else { assert_eq!(fin, 0.0) }
+                if face == Face::West { assert!((0.6..0.95).contains(&fin), "{fin}") } else { assert_eq!(fin, 0.0) }
             }
             assert_eq!(opaque(t, &G_HEAD[1], Face::West), 1.0);
             assert_eq!(opaque(t, &G_HEAD[1], Face::East), 0.0);

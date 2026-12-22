@@ -65,7 +65,7 @@ fn lit(m: &Mob) -> bool {
 
 /// `CreakingModel.setupAnim`: its head's look, its walk while nobody holds
 /// it still, then its attack, its flinch from a blow it shrugs off and its
-/// falling to pieces.
+/// twitching as it tears apart.
 pub(in crate::entity::model) fn pose(m: &Mob, alpha: f32) -> Parts {
     let mut r = Rig::new(BONES);
     r.look(HEAD, m);
@@ -256,7 +256,7 @@ mod tests {
     }
 
     /// Asleep its eyes are dark, awake they glow, and torn down they
-    /// flicker while it falls to pieces.
+    /// flicker while it twitches and sags forward.
     #[test]
     fn its_eyes_glow_awake_and_flicker_as_it_falls() {
         let mut m = Mob::new(MobKind::Creaking, DVec3::ZERO, 0.0);
@@ -274,7 +274,7 @@ mod tests {
         assert_eq!(seen, [true, true], "lit and dark by turns");
         let fallen = pose(&m, 1.0);
         let arm = |p: &Parts| p[find(p, C_RIGHT_ARM).unwrap()].pivot;
-        assert!((arm(&fallen) - arm(&whole)).length() > 2.0, "{} {}", arm(&fallen), arm(&whole));
+        assert!((arm(&fallen) - arm(&whole)).length() > 1.5, "{} {}", arm(&fallen), arm(&whole));
     }
 
     /// Watched, it stops mid-stride.

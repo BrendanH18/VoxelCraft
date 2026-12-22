@@ -245,9 +245,13 @@ pub(super) fn paint(t: Tex, img: &mut Image) {
     }
 }
 
-/// The parts drawn at full brightness, and seen on an invisible mob.
-pub(super) static EYES: [&[Cuboid]; 5] =
-    [ender::ENDERMAN_EYE_BOXES, hostile::SPIDER_EYE_BOXES, phantom::EYE_BOXES, creaking::EYE_BOXES, breeze::EYE_BOXES];
+/// Whether `boxes` are an eyes layer: drawn at full brightness, and seen on
+/// an invisible mob.
+pub(super) fn eyes(boxes: &[Cuboid]) -> bool {
+    [ender::ENDERMAN_EYE_BOXES, hostile::SPIDER_EYE_BOXES, phantom::EYE_BOXES, creaking::EYE_BOXES, breeze::EYE_BOXES]
+        .iter()
+        .any(|&e| std::ptr::eq(boxes, e))
+}
 
 /// v1.14 Track 11: the layers Java blends over `m`'s body: a slime's or
 /// sulfur cube's shell, a breeze's wind, a warden's glowing layers and a

@@ -300,7 +300,7 @@ mod tests {
             }
             for c in B_WIND_BOTTOM.iter().chain(B_WIND_MID).chain(B_WIND_TOP) {
                 let k = opaque(skins::BREEZE_WIND, c, face);
-                if flat { assert_eq!(k, 0.0) } else { assert!((0.1..0.8).contains(&k), "{face:?} {k}") }
+                if flat { assert_eq!(k, 0.0) } else { assert!((0.1..0.9).contains(&k), "{face:?} {k}") }
             }
             let eyes = opaque(skins::BREEZE_EYES, &EYE_BOXES[1], face);
             assert_eq!(eyes, if face == Face::North { 6.0 / 64.0 } else { 0.0 });

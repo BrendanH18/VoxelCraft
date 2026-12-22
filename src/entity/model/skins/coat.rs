@@ -176,9 +176,9 @@ mod tests {
                 m.baby = baby;
                 if baby {
                     m.age = -24000;
-                    if kind == MobKind::SulfurCube {
-                        m.set_sulfur_size(1);
-                    }
+                }
+                if kind == MobKind::SulfurCube {
+                    m.set_sulfur_size(if baby { 1 } else { 2 });
                 }
                 let worn: Vec<Tex> = pose(&m, 0.0, 1.0).iter().flat_map(|p| p.skin.textures()).collect();
                 let coats: Vec<Tex> =

@@ -207,7 +207,8 @@ pub struct Args {
     /// a spawned villager's or zombie villager's type, job and level (by
     /// index), for the capture scenes' outfits; R11b: a farm animal's
     /// climate variant (`cold`, `warm` or `temperate`); v1.12 Track 4: a
-    /// mount's look ([`entity::mounts::Look`]).
+    /// mount's look ([`entity::mounts::Look`]); v1.14 Track 11: a monster's
+    /// or boss's ([`entity::Mob::pose_monster_for_capture`]).
     pub spawn_villager: Vec<(usize, String)>,
     /// Seconds to keep running after loading before `--screenshot`.
     pub wait: f64,
@@ -1045,6 +1046,9 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 // donkey's, mule's, undead horse's or llama's coat,
                 // markings, saddle, chest, armor or carpet.
                 let mount_look = |p: &str| entity::mounts::Look::parse(kind, p).is_some();
+                // v1.14 Track 11: `kind,x,y,z,look`, a monster's or boss's
+                // turn, size, colour or state.
+                let monster_look = |p: &str| entity::Mob::new(kind, glam::DVec3::ZERO, 0.0).pose_monster_for_capture(p);
                 let armor = if villager && parts[4..].iter().any(|p| dressed(p)) {
                     // v1.0 gap Track 7e: a villager's type (with `baby`, a
                     // zombie villager's armor material or a held item).
@@ -1113,7 +1117,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     // sitting or lying pose, for the capture scenes.
                     args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
                     None
-                } else if parts.len() == 5 && (wolf_coat(parts[4]) || mount_look(parts[4])) {
+                } else if parts.len() == 5 && (wolf_coat(parts[4]) || mount_look(parts[4]) || monster_look(parts[4])) {
                     args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
                     None
                 } else if parts.len() == 5

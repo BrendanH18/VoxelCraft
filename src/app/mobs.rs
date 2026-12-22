@@ -367,6 +367,13 @@ impl Game {
             {
                 look.apply(mount);
             }
+            // v1.14 Track 11: a monster's or boss's look, for the capture
+            // scenes.
+            if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
+                && let Some(mob) = self.mobs.entities.mobs.last_mut()
+            {
+                mob.pose_monster_for_capture(spec);
+            }
             // R11c: a tame cat sitting or lying, for the capture scenes.
             if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
                 && matches!(spec.as_str(), "sitting" | "lying")

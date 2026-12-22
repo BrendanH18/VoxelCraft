@@ -3095,7 +3095,7 @@ impl Mob {
     /// `face`, its limbs and head at rest and its lighting current.
     pub fn hold_still<W: MobWorld + ?Sized>(&mut self, world: &W, face: DVec3) {
         let to = face - self.pos;
-        self.yaw = to.z.atan2(to.x) as f32;
+        self.yaw = to.z.atan2(to.x) as f32 + self.anim.monster.held_turn.to_radians();
         (self.head_yaw, self.head_pitch, self.limb_amp, self.vel) = (0.0, 0.0, 0.0, DVec3::ZERO);
         (self.burning, self.hurt) = (false, 0.0);
         let at = self.pos + DVec3::new(0.0, self.shape().height * 0.6, 0.0);
