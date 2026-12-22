@@ -44,15 +44,6 @@ impl super::Shell {
     }
 }
 
-/// v1.13 Track 8: gives the custom mobs their pictures. Before the renderer
-/// makes the mob atlas, so before the player's packs, which are put over them
-/// when they are applied.
-pub(crate) fn load_mob_pictures(mods: &[Arc<Mod>]) {
-    if voxelcraft::mods::mobs::any() {
-        resource_pack::mods::load_mobs(&Stack::open(&Repository { mods: mods.to_vec(), ..Default::default() }));
-    }
-}
-
 impl Packs {
     /// The packs folder beside `options.txt` (none for scripted runs) and
     /// `session`'s packs, with the selection `settings` saved, which is

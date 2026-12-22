@@ -168,7 +168,7 @@ fn registered() -> Vec<(String, Item)> {
             out.push((id.clone(), item));
         }
     }
-    for item in Item::all_items() {
+    for item in Item::all_items().filter(|i| !voxelcraft::mods::content::owns_item(i.0)) {
         if seen.insert(item) {
             out.push((item.name().replace(' ', "_"), item));
         }

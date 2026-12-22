@@ -879,7 +879,7 @@ impl ApplicationHandler for App {
         // v1.13 Track 0: before the renderer and the block tables.
         let root = self.saves_dir.parent().unwrap_or(&self.saves_dir);
         let mods = mods::load(&self.args, (!scripted).then(|| root.join("mods")).as_deref());
-        resource_packs::load_mob_pictures(mods.mods());
+        voxelcraft::resource_pack::mods::load_mobs(mods.mods());
         if to_title || (self.args.world.is_none() && !self.args.new_world && !scripted) {
             title::preload_panorama();
         }

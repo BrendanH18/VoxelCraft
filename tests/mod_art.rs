@@ -68,7 +68,7 @@ fn gallery() -> &'static [Arc<Mod>] {
         let mut installed = Installed::load(fixture().parent().unwrap());
         launch::register(&mut installed).expect("nothing read the tables before");
         assert_eq!(installed.mods().len(), 1, "{:?}", installed.refused());
-        mods::load_mobs(&stack(installed.mods()));
+        mods::load_mobs(installed.mods());
         mobs::textures::layout(16384);
         installed
     })

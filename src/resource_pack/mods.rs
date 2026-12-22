@@ -13,11 +13,13 @@
 //! renderer: [`load_mobs`] comes before it.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::models::Layers;
+use super::repository::Repository;
 use super::stack::{Found, Stack};
 use super::textures::{Image, Override, Sprite, Target, decode_png, map};
-use crate::mods::{content, mobs};
+use crate::mods::{Mod, content, mobs};
 
 /// Draws the game's own art, which the renderer has.
 pub struct Own<'a> {
@@ -134,8 +136,15 @@ fn load_mob_overrides(stack: &Stack, out: &mut Vec<Override>) {
 
 /// Gives every custom mob its picture and its baby's, before the renderer
 /// makes the mob atlas. Without one a mob looks like its base. Only at
-/// launch: the atlas takes each picture once.
-pub fn load_mobs(stack: &Stack) {
+/// launch: the atlas takes each picture once. The player's packs are put
+/// over them later, when they are applied.
+pub fn load_mobs(mods: &[Arc<Mod>]) {
+    if !mobs::any() {
+        return;
+    }
+    let mut repo = Repository::new(None);
+    repo.mods = mods.to_vec();
+    let stack = Stack::open(&repo);
     for mob in mobs::all() {
         for baby in [false, true] {
             let Some((ns, path)) = mob_file(mob, baby) else { continue };
