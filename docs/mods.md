@@ -1186,7 +1186,7 @@ On top of that comes what the operation does.
 | `world.fill` | For each block of the box, changed or not: 5,000, with `"strict"` 1,500, with `"destroy"` 15,000, and 500 more with a filter |
 | `world.find_blocks` | 25 for each block of the box, and 250 for each different block state in it times each block test |
 | `world.raycast` | 5,000 and 100 for each block of `distance`. With `entities`, 100 for each entity of the level and a look-up for each in `ignore` |
-| `world.explode` | 100,000 and 100 for each entity of the level. Then 250,000 times the power squared if it breaks blocks, and 60 for each block of the lines from it to every entity within twice its power: (2 × width + 2)² × (2 × height + 2) lines to each |
+| `world.explode` | 100,000 and 200 for each entity of the level. Then 250,000 times the power squared if it breaks blocks, and 60 for each block of the lines from it to every entity within twice its power: (2 × width + 2)² × (2 × height + 2) lines to each. It goes off after the event, and what has come near by then is paid for at that time. If that is more than half of the fuel the mod has left, the explosion is left out, and the log says so once |
 | `world.drop_item` | 5,000 and the item's data |
 | Data | 10,000 each time it is made: once to read, three times to change. 400 for each tag then, 1,000 more for each that is written, and 40 for each byte of SNBT given |
 | An entity's UUID, looked up | 10 for each loaded entity of every level and 640 for each player. Every operation that takes one pays it, also for the `as` of `command.run` and a UUID in a command or a text component. Where only players are looked for it is less |

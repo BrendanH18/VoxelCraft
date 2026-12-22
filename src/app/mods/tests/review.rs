@@ -406,54 +406,55 @@ fn entities_stay_finite_and_load_again() {
     assert_eq!(wrong, Vec::<String>::new());
 }
 
-/// A blast is paid for by who stands near it when it is asked for, and goes
-/// off when the event is over: whoever is moved there in between is free.
+/// Blasts go off when the mod's event is over, and it may have moved a crowd
+/// there since it paid for them. It pays for that then, or they are left
+/// out.
 #[test]
-#[ignore = "review: explosions cost what is near them later"]
 fn blasts_are_paid_for_by_who_they_reach() {
-    let mut took = Vec::new();
-    for (name, first) in [("review-blast-paid", true), ("review-blast-free", false)] {
-        let f = Folder::new(name);
-        f.add("puppet", &puppet());
-        // Where the spawn is isn't known yet, so high above the origin.
-        let blast = json!({"op": "world.explode", "level": HERE, "pos": [8.5, 200.0, 8.5], "power": 12.0, "break_blocks": false});
-        let gather = json!({"op": "command.run", "command": "tp @e[tag=crowd] 8.5 205 8.5"});
-        let mut all = vec![blast; 130];
-        all.insert(if first { 0 } else { all.len() }, gather);
-        f.add("bomber", &commander(&[], &all, "", ""));
-        let mut game = start_test_server(&f.0);
-        let mut guests = [join_player(&mut game, "Alex")];
-        command(&mut game, "forceload add -16 -16 31 31");
-        for _ in 0..200 {
-            step(&mut game, &mut guests);
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        for _ in 0..2_000 {
-            command(&mut game, "summon pig 8.5 260 8.5 {Tags:[\"crowd\"],NoAI:1b,NoGravity:1b}");
-        }
-        // Else the first blast kills them all.
-        command(&mut game, "effect give @e[tag=crowd] resistance infinite 4");
-        let mods = game.mods.server.clone();
+    let f = Folder::new("review-blasts");
+    f.add("puppet", &puppet());
+    // Where the spawn is isn't known yet, so high above the origin.
+    let blast =
+        json!({"op": "world.explode", "level": HERE, "pos": [8.5, 200.0, 8.5], "power": 12.0, "break_blocks": false});
+    let gather = json!({"op": "command.run", "command": "tp @e[tag=crowd] 8.5 205 8.5"});
+    let mut all = vec![blast; BLASTS];
+    all.push(gather);
+    f.add("bomber", &commander(&[], &all, "", ""));
+    f.add("recorder", &recorder(json!({"events": ["explosion"]}), ""));
+    const BLASTS: usize = 40;
+    let mut game = start_test_server(&f.0);
+    let mut guests = [join_player(&mut game, "Alex")];
+    command(&mut game, "forceload add 0 0 15 15");
+    for _ in 0..200 {
+        step(&mut game, &mut guests);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let mods = game.mods.server.clone();
+    let bomb = |game: &mut Game| {
         mods.refill();
         let start = Instant::now();
         let mut view = game.mod_view();
-        let done = game.with_command_server(None, |server, _| {
+        game.with_command_server(None, |server, _| {
             mods.call("bomber", Event::Message, json!({}), Some(Access { server, view: &mut view }))
-        });
-        let event = start.elapsed().as_secs_f64() * 1000.0;
-        // Which sets off the blasts.
-        let start = Instant::now();
+        })
+        .unwrap()
+        .unwrap();
         game.apply_mod_changes(view);
-        let after = start.elapsed().as_secs_f64() * 1000.0;
-        println!("{name}: the event took {event:.0} ms ({done:?}) and its blasts {after:.0} ms");
-        let crowd = |game: &Game| {
-            let all = game.mobs.entities.mobs.iter().filter(|m| m.tags.has("crowd"));
-            format!("{} of the crowd are alive", all.filter(|m| m.alive()).count())
-        };
-        println!("{}", crowd(&game));
-        took.push(after);
+        println!("{:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
+        let before = mods.with_me("recorder", |me| me.storage.keys("").count()).unwrap();
+        game.deliver_mod_events();
+        mods.with_me("recorder", |me| me.storage.keys("").count()).unwrap() - before
+    };
+    assert_eq!(bomb(&mut game), BLASTS, "all of them, with nobody near");
+    for _ in 0..500 {
+        command(&mut game, "summon pig 8.5 260 8.5 {Tags:[\"crowd\"],NoAI:1b,NoGravity:1b}");
     }
-    assert!(took[1] < 500.0, "{:.0} ms after one event", took[1]);
+    // Else the first blast kills them all.
+    command(&mut game, "effect give @e[tag=crowd] resistance infinite 4");
+    let done = bomb(&mut game);
+    // Each takes 8 million fuel now.
+    assert!((1..BLASTS / 2).contains(&done), "{done} went off");
+    assert!(game.mods.server.is_running("bomber"));
 }
 
 /// The books a guest writes are kept until the game closes as well, and the

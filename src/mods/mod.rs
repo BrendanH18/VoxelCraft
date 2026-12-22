@@ -164,6 +164,9 @@ struct Slot {
     spent: Duration,
     /// The log was told that messages to it are dropped.
     starved: bool,
+    /// The log was told that something it asked for wasn't done
+    /// ([`Mods::pay`]).
+    broke: bool,
     /// The log was told that guests do too much for it.
     crowded: bool,
 }
@@ -171,7 +174,7 @@ struct Slot {
 impl Slot {
     fn new(state: State, fuel: u64) -> Slot {
         let spent = Duration::ZERO;
-        Slot { state, fuel, debts: Default::default(), spent, starved: false, crowded: false }
+        Slot { state, fuel, debts: Default::default(), spent, starved: false, broke: false, crowded: false }
     }
 
     /// Whether the mod runs for something `guest` did now. It keeps enough
@@ -600,6 +603,21 @@ impl Mods {
             slot.debts.repay();
             slot.me_mut().begin_tick();
         }
+    }
+
+    /// Takes fuel for something a mod asked for whose price is only known
+    /// after its event, and says whether it had enough: at most half of what
+    /// is left, so that this alone never leaves it none for its next event.
+    pub fn pay(&self, id: &str, fuel: u64, what: &str) -> bool {
+        let Some(mut running) = self.0.as_ref().and_then(|s| s.running()) else { return false };
+        let Some(slot) = running.slots.iter_mut().find(|s| s.is_on() && s.me().id() == id) else { return false };
+        let enough = fuel <= slot.fuel / 2;
+        if enough {
+            slot.fuel -= fuel;
+        } else if !std::mem::replace(&mut slot.broke, true) {
+            log::warn!(target: "voxelcraft::mods", "mod {id} is low on fuel; {what} it asked for was left out");
+        }
+        enough
     }
 
     /// Whether [`Mods::deliver`] has anything to do, so the game is only

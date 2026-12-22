@@ -166,3 +166,18 @@ fn messages_of_a_guest_over_the_limit_are_dropped() {
     assert_eq!(send(1, 1), one);
     assert_eq!(send(2, 3), 3);
 }
+
+/// What is only paid for afterwards takes at most half of what is left.
+#[test]
+fn paying_later_never_stops_a_mod() {
+    let f = Folder::new("pay-later");
+    f.code("puppet", &puppet());
+    let mods = f.start();
+    let had = fuel(&mods, "puppet");
+    assert!(mods.pay("puppet", had / 2, "a test"));
+    assert_eq!(fuel(&mods, "puppet"), had - had / 2);
+    assert!(!mods.pay("puppet", had / 2, "a test"));
+    assert_eq!(fuel(&mods, "puppet"), had - had / 2, "nothing is taken for what isn't done");
+    assert!(!mods.pay("nobody", 1, "a test"));
+    assert!(mods.is_running("puppet"));
+}

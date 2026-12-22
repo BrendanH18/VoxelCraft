@@ -736,9 +736,16 @@ impl Game {
     }
 
     /// v1.13 Track 6: sets off a mod's blast in its level, as an entity's
-    /// goes off. Nothing where the level has gone since.
+    /// goes off. Nothing where the level has gone since, or when the mod
+    /// can't pay for everyone who came near after it asked.
     pub(super) fn mod_blast(&mut self, blast: &voxelcraft::commands::Blast) {
         use voxelcraft::entity::trident::Owner;
+        let power = f64::from(blast.power);
+        let now = self.with_command_server(None, |server, _| server.blast_fuel(blast.level, blast.pos, power));
+        let more = now.unwrap_or(0).saturating_sub(blast.paid);
+        if more > 0 && !self.mods.server.pay(&blast.asked_by, more, "an explosion") {
+            return;
+        }
         let by_player = matches!(blast.by, Some(Owner::Player(_)));
         let cause = if by_player { Cause::PLAYER_EXPLOSION } else { Cause::EXPLOSION }.by(blast.by);
         // Also when the mod's command set it off, whose outputs are applied

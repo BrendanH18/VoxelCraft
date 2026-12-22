@@ -453,29 +453,20 @@ fn explode(ctx: &mut Ctx, args: &Args) -> OpResult {
     let (fire, breaks_blocks) = (args.bool_or("fire", false)?, args.bool_or("break_blocks", true)?);
     let (l, pos) = place(ctx, args, "pos")?;
     let by = super::entity::opt_target(ctx, args, "by")?;
-    let fuel = super::entity::scan_fuel(ctx.server()?, l);
-    ctx.charge(fuel + EXPLODE_FUEL)?;
+    ctx.charge(EXPLODE_FUEL)?;
     if breaks_blocks {
         ctx.charge((power * power * EXPLODE_POWER_FUEL as f64) as u64)?;
     }
-    let lines = lines_to_entities(ctx.server()?, l, pos, power);
-    ctx.charge((lines * EXPLODE_LINE_FUEL as f64) as u64)?;
+    let level = ctx.server()?.levels[l].dimension;
+    // Whoever comes near until it goes off is paid for then.
+    let paid = ctx.server()?.blast_fuel(level, pos, power);
+    ctx.charge(paid)?;
+    let asked_by = ctx.me.id().to_owned();
     let server = ctx.server()?;
     let by = by.and_then(|by| server.mod_owner(by));
-    let level = server.levels[l].dimension;
-    server.outputs.push(Output::Explode(Blast { level, pos, power: power as f32, fire, breaks_blocks, by }));
+    let blast = Blast { level, pos, power: power as f32, fire, breaks_blocks, by, asked_by, paid };
+    server.outputs.push(Output::Explode(blast));
     Ok(Value::Null)
-}
-
-/// How many blocks long the lines are together that a blast is seen by
-/// (`ServerExplosion.getSeenPercent`): one to every half block of everything
-/// near it.
-fn lines_to_entities(server: &crate::commands::Server, l: usize, pos: DVec3, power: f64) -> f64 {
-    let level = server.levels[l].dimension;
-    let players = (0..server.players.len()).map(Target::Player).filter(|&t| server.in_level(t, level));
-    let others = server.levels[l].entities.targets().map(|k| Target::Entity(l, k));
-    let near = players.chain(others).map(|t| server.placement(t)).filter(|at| at.pos.distance(pos) <= 2.0 * power);
-    near.map(|at| (2.0 * (at.aabb.1 - at.aabb.0) + 2.0).element_product() * at.pos.distance(pos)).sum()
 }
 
 /// `world.drop_item {level, pos, item, velocity?, pickup_delay?}`: the new

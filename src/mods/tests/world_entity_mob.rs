@@ -571,8 +571,8 @@ fn a_blast_waits_for_the_game_and_items_drop() {
     let mut s = Scene::new("w-blast");
     let blast = json!({"op": "world.explode", "level": HERE, "pos": [0.5, 60, 0.5], "power": 4});
     assert_eq!(s.ok(with(&blast, "by", json!(offline_uuid("Alex")))), Value::Null);
-    let [Output::Explode(b)] = s.outputs[..] else { panic!("{:?}", s.outputs) };
-    assert_eq!((b.power, b.fire, b.breaks_blocks), (4.0, false, true));
+    let [Output::Explode(b)] = &s.outputs[..] else { panic!("{:?}", s.outputs) };
+    assert_eq!((b.power, b.fire, b.breaks_blocks, &*b.asked_by), (4.0, false, true, "puppet"));
     assert_eq!(b.by, Some(crate::entity::trident::Owner::Player(PlayerId(2))));
     for (name, bad) in [
         ("power", json!(16.5)),
