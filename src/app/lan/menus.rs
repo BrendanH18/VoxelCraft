@@ -8,7 +8,7 @@ use voxelcraft::session::menus::OpenMenu;
 
 use super::super::across_levels::Spot;
 use super::super::{Container, Game};
-use super::Peer;
+use super::{Peer, welcome_peer};
 
 /// The guest's command once a menu is on its screen, with its serial.
 const SHOWN: &str = "menu_shown ";
@@ -72,6 +72,12 @@ impl Game {
         }
         self.peer_close(peer);
         let Some(bot) = self.agents.players.get_mut(name) else { return };
+        // A guest who has just arrived in this level is welcomed to it with
+        // the tick's snapshot, which clears its screen: that comes first.
+        if peer.dimension != self.dimension {
+            let generator = &self.world.generator;
+            welcome_peer(peer, bot, generator.seed, generator.generation.number(), self.dimension);
+        }
         bot.agent.session.put_mod_menu(menu);
         self.peer_open(peer, Container::Mod(id));
         if peer.open {
