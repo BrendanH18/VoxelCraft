@@ -451,9 +451,10 @@ fn trapdoors_act_as_oak_trapdoors_on_their_own_copper() {
     let b = w.get_block(P).unwrap();
     assert!(matches!(r::component(b), Some(Component::Trapdoor { open: true, .. })));
     assert_eq!(state(b).map(|c| c.stage), Some(Stage::Oxidized));
-    // Placement takes the clicked face like the oak trapdoor.
-    let placed = r::placed(trapdoor, IVec3::NEG_Y, Facing::North);
-    assert!(matches!(r::component(placed), Some(Component::Trapdoor { top: true, .. })));
+    // It is placed like the oak trapdoor, here under a ceiling.
+    let ceiling = crate::session::placement::PlaceContext::clicking(IVec3::NEG_Y);
+    let placed = crate::world::mount_states::trapdoor_placed(trapdoor, &ceiling).unwrap();
+    assert!(matches!(r::component(placed), Some(Component::Trapdoor { facing: Facing::South, top: true, .. })));
     assert_eq!(state(placed).map(|c| c.stage), Some(Stage::Oxidized));
 }
 

@@ -426,7 +426,7 @@ fn attach_survives(get: &impl Fn(IVec3) -> Option<Block>, at: IVec3, face: Attac
 }
 
 /// The state the item `raw` places at `ctx.at` for the mounted families of
-/// this module and redstone torches: `None` if `raw` is not one of them,
+/// this module, redstone torches and trapdoors: `None` if `raw` is not one of them,
 /// `Some(None)` if no direction can hold it.
 pub fn placed(raw: Block, ctx: &PlaceContext, get: impl Fn(IVec3) -> Option<Block>) -> Option<Option<Block>> {
     let at = ctx.at;
@@ -480,8 +480,21 @@ pub fn placed(raw: Block, ctx: &PlaceContext, get: impl Fn(IVec3) -> Option<Bloc
             });
             Some(mount.map(|m| r::torch(m, true)))
         }
+        r::Component::Trapdoor { .. } => Some(trapdoor_placed(raw, ctx)),
         _ => None,
     }
+}
+
+/// `TrapDoorBlock.getStateForPlacement`: against a side it hinges there, in
+/// the half clicked. On a floor, under a ceiling or in place of a plant it
+/// faces the player. `World::placed_redstone_state` opens it beside power.
+pub fn trapdoor_placed(raw: Block, ctx: &PlaceContext) -> Option<Block> {
+    let Some(r::Component::Trapdoor { iron, .. }) = r::component(raw) else { return None };
+    let (facing, top) = match Facing::from_offset(ctx.face).filter(|_| ctx.at != ctx.clicked) {
+        Some(side) => (side, ctx.click.y > 0.5),
+        None => (ctx.facing.opposite(), ctx.face != IVec3::Y),
+    };
+    Some(nb::keep_wood(raw, r::trapdoor(facing, false, top, iron)))
 }
 
 // ---- Grindstones -------------------------------------------------------

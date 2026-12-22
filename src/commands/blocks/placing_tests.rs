@@ -258,24 +258,6 @@ const NOT_PLACED: [(&str, &str); 11] = [
     ("redstone_wire", "has sides, not a way"),
 ];
 
-/// Where the game's own placement isn't Java's, whatever the state is called
-/// (`docs/verification/2026-12-22-v1.13-track-14-block-properties.md`).
-fn placed_otherwise(id: &str, key: &str, a: Aim) -> bool {
-    match key {
-        // `TrapDoorBlock`: the upper half of a side hangs it from the top.
-        "half" => id.ends_with("_trapdoor") && a.face.y == 0 && a.high,
-        // `BaseRailBlock`: along the look.
-        "shape" => id.ends_with("rail") && a.look.x != 0,
-        // `Block::with_facing(Facing::South)` answers with the block's first
-        // state, so a pillar put on a south side stands upright.
-        "axis" => a.face == S && !LOGS.iter().any(|end| id.ends_with(end)),
-        _ => false,
-    }
-}
-
-/// The pillars that `world::wood` turns, which are right on every side.
-const LOGS: [&str; 4] = ["_log", "_wood", "bamboo_block", "quartz_pillar"];
-
 #[test]
 fn a_players_placement_has_javas_properties() {
     let names = registry_names();
@@ -283,7 +265,7 @@ fn a_players_placement_has_javas_properties() {
         serde_json::from_str(include_str!("../../../tests/fixtures/java/26.4/item_components.json")).unwrap();
     let mut wrong: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut placed: BTreeSet<&str> = BTreeSet::new();
-    let (mut not_kept, mut otherwise) = (BTreeSet::new(), BTreeSet::new());
+    let mut not_kept = BTreeSet::new();
     let mut world = World::new_remote(Arc::new(Generator::new(7)), 2);
     for id in items["items"].as_object().unwrap().keys() {
         let id = id.as_str();
@@ -319,10 +301,7 @@ fn a_players_placement_has_javas_properties() {
                     not_kept.insert(format!("{is} {key}"));
                     continue;
                 };
-                let right = *there == value;
-                if placed_otherwise(is, key, aim) && !right {
-                    otherwise.insert(is);
-                } else if !right {
+                if *there != value {
                     let text = format!("{aim:?}: {} {has:?}, Java {key}={value}", b.0);
                     wrong.entry(is.to_owned()).or_default().push(text);
                 }
@@ -334,7 +313,6 @@ fn a_players_placement_has_javas_properties() {
     let has_way = |id: &&str| states::java_properties(id).iter().any(|(p, _)| WAYS.contains(p));
     let missed: Vec<_> = states::java_blocks().into_iter().filter(has_way).filter(|id| !placed.contains(id)).collect();
     println!("{} blocks placed; not placed: {missed:?}", placed.len());
-    println!("{} not as Java places them: {otherwise:?}", otherwise.len());
     assert!(lines.is_empty(), "{}:\n{}", lines.len(), lines.join("\n"));
     assert_eq!(not_kept.into_iter().collect::<Vec<_>>(), NOT_KEPT);
     let unknown: Vec<_> = missed.into_iter().filter(|id| !NOT_PLACED.iter().any(|(known, _)| known == id)).collect();

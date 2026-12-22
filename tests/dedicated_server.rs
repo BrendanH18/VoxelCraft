@@ -151,6 +151,8 @@ struct Guest {
     name: String,
     client: Connection,
     sequence: u32,
+    /// Where it looks, what it holds and the buttons it has down.
+    input: Input,
     welcomed: Option<String>,
     chunks: usize,
     /// The day time and position of the last snapshot, and the names of
@@ -175,6 +177,7 @@ impl Guest {
             disconnected: None,
             client,
             sequence: 0,
+            input: Input::default(),
             welcomed: None,
             chunks: 0,
             time: None,
@@ -219,7 +222,7 @@ impl Guest {
         }
         if self.welcomed.is_some() {
             self.sequence += 1;
-            self.client.send(Packet::Input(Input { sequence: self.sequence, ..Default::default() })).unwrap();
+            self.client.send(Packet::Input(Input { sequence: self.sequence, ..self.input })).unwrap();
         }
     }
 
@@ -377,6 +380,95 @@ impl Guest {
         guest.until("the welcome", |g| g.welcomed.is_some() && g.pos.is_some());
         guest
     }
+}
+
+/// v1.13 Track 14: a guest's look and the height it clicks at reach the
+/// server's placement: the half of a trapdoor, the way of a rail and the axis
+/// of a pillar (`tests/look_placement.rs` has every case).
+#[test]
+fn a_guests_look_and_click_say_how_its_blocks_lie() {
+    let dir = server_dir("placing");
+    let mut server = Server::start(&dir);
+    let mut guest = Guest::welcomed(server.address, NAME);
+    let mut asked = 0;
+    // Runs `line` until the server answers with `text`: a chunk that is
+    // still loading makes a command fail.
+    let until = |server: &mut Server, guest: &mut Guest, line: &str, text: &str| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !{
+            server.console(line);
+            let wait = Instant::now() + Duration::from_millis(500);
+            let mut found = false;
+            while !found && Instant::now() < wait {
+                guest.pump();
+                if let Ok(got) = server.lines.recv_timeout(Duration::from_millis(10)) {
+                    found = got.contains(text);
+                    server.seen.push(got);
+                }
+            }
+            found
+        } {
+            assert!(Instant::now() < deadline, "{line:?} never gave {text:?}:\n{}", server.seen.join("\n"));
+        }
+    };
+    until(&mut server, &mut guest, "forceload add -1 -1 0 0", "");
+    for cell in ["0 199 0", "1 199 0", "2 200 0", "2 201 0", "0 201 -3"] {
+        until(&mut server, &mut guest, &format!("setblock {cell} stone"), "Changed the block");
+    }
+    until(&mut server, &mut guest, &format!("gamemode creative {NAME}"), "");
+    until(&mut server, &mut guest, &format!("tp {NAME} 0.5 200 0.5"), "Teleported");
+    for item in ["oak_trapdoor", "bone_block", "rail"] {
+        until(&mut server, &mut guest, &format!("give {NAME} {item}"), "Gave 1");
+    }
+    guest.until("the landing", |g| g.pos.is_some_and(|p| (p.y - 200.0).abs() < 0.01));
+    // The eye is 1.62 above the feet. The wall is 1.5 to the east, the other
+    // stone's south side 2.5 to the north.
+    let (east, north) = (0.0, -std::f32::consts::FRAC_PI_2);
+    let down = |by: f32, over: f32| -(by / over).atan();
+    for (selected, yaw, pitch, cell, wanted) in [
+        (0, east, 0.0, "1 201 0", "oak_trapdoor[facing=west,half=top]"),
+        (0, east, down(0.4, 1.5), "1 201 0", "oak_trapdoor[facing=west,half=bottom]"),
+        (1, north, 0.0, "0 201 -2", "bone_block[axis=z]"),
+        (2, east, down(1.62, 1.0), "1 200 0", "rail[shape=east_west]"),
+    ] {
+        guest.input = Input { selected, yaw, pitch, ..guest.input };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let placed = 'placed: loop {
+            assert!(Instant::now() < deadline, "no {wanted}:\n{}", server.seen.join("\n"));
+            for (button, command) in [(16, "use_down"), (0, "use_up")] {
+                guest.input.buttons = button;
+                guest.pump();
+                guest.client.send(Packet::Command(command.into())).unwrap();
+                let wait = Instant::now() + Duration::from_millis(200);
+                while Instant::now() < wait {
+                    guest.pump();
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+            asked += 1;
+            server.console(&format!("execute if block {cell} air run say nothing-{asked}"));
+            server.console(&format!("execute if block {cell} {wanted} run say right-{asked}"));
+            server.console(&format!("say asked-{asked}"));
+            let mut nothing = false;
+            loop {
+                let line = server.wait_reading("the answer", &mut [&mut guest], |l| l.contains(&format!("-{asked}")));
+                if line.contains("right-") {
+                    break 'placed true;
+                } else if line.contains("asked-") {
+                    break;
+                }
+                nothing |= line.contains("nothing-");
+            }
+            if !nothing {
+                break false;
+            }
+        };
+        assert!(placed, "{cell} isn't {wanted}:\n{}", server.seen.join("\n"));
+        until(&mut server, &mut guest, &format!("setblock {cell} air"), "Changed the block");
+    }
+    guest.leave();
+    server.stop();
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

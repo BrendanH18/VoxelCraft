@@ -762,7 +762,7 @@ impl World {
     pub(super) fn redstone_update(&mut self, p: IVec3) {
         let Some(b) = self.get_block(p) else { return };
         if b.is_rail() {
-            return self.rail_update(p, b);
+            return self.rail_update(p, b, false);
         }
         if super::gadgets::is_note(b) {
             return self.note_neighbour(p, b);
@@ -2002,7 +2002,7 @@ impl World {
             // straight rail's own `neighborChanged`); a detector rail then
             // `checkPressed`.
             _ if new.is_rail() => {
-                self.rail_update(p, new);
+                self.rail_update(p, new, true);
                 if let Some(b) = self.get_block(p).filter(|&b| rails::kind(b) == Some(rails::RailKind::Detector)) {
                     let occupied = self.redstone.contacts.get(&p).is_some_and(|c| c.carts > 0);
                     self.detector_check_pressed(p, b, occupied);
@@ -2059,7 +2059,6 @@ impl World {
         match r::component(block) {
             Some(Component::Lamp(_)) => return if powered { Block(1211) } else { r::LAMP },
             Some(Component::Trapdoor { facing, top, iron, .. }) => {
-                self.set_placed_power(p, powered);
                 return keep_wood(block, r::trapdoor(facing, powered, top, iron));
             }
             _ => {}
@@ -2067,7 +2066,6 @@ impl World {
         if block.is_gate()
             && let Some(Shaped::Gate { facing, open }) = block.shaped()
         {
-            self.set_placed_power(p, powered);
             return if open != powered { block.toggled(facing) } else { block };
         }
         if let Some(s) = super::crafter::decode(block) {
@@ -2085,7 +2083,9 @@ impl World {
     /// R15c: `Block.setPlacedBy` after a player places the block at `p`
     /// (`BlockItem.place`; `/setblock` doesn't run it): a repeater or
     /// comparator that should turn on ticks in 1 (`DiodeBlock`); a tripwire
-    /// hook calculates its line (R15d).
+    /// hook calculates its line (R15d). A trapdoor or gate that
+    /// [`World::placed_redstone_state`] opened keeps its `POWERED`, which
+    /// setting the block forgot, so it closes when the power goes.
     pub fn redstone_placed_by(&mut self, p: IVec3) {
         let Some(b) = self.get_block(p) else { return };
         // R15d: `TripWireHookBlock.setPlacedBy`: `calculateState`.
@@ -2101,19 +2101,17 @@ impl World {
             Some(Component::Comparator { facing, subtract, on: false }) => {
                 self.comparator_turns_on(p, facing, subtract)
             }
+            Some(Component::Trapdoor { open: true, .. }) => {
+                self.redstone.powered.insert(p);
+                false
+            }
             _ => false,
         };
+        if b.is_gate() && matches!(b.shaped(), Some(Shaped::Gate { open: true, .. })) {
+            self.redstone.powered.insert(p);
+        }
         if turn_on {
             self.schedule_redstone(p, 1, priority::NORMAL);
-        }
-    }
-
-    /// The stored `POWERED` of a placed trapdoor or gate.
-    fn set_placed_power(&mut self, p: IVec3, powered: bool) {
-        if powered {
-            self.redstone.powered.insert(p);
-        } else {
-            self.redstone.powered.remove(&p);
         }
     }
 }

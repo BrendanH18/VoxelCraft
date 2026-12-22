@@ -126,3 +126,47 @@ fn statue_use_prevents_food_and_drink_start_but_sneaking_passes() {
         }
     }
 }
+
+/// v1.13 Track 14: the use button (mouse, controller, split screen, and a
+/// host's LAN guests) places by the click's height and the player's look.
+#[test]
+fn the_use_button_places_trapdoors_rails_and_pillars_as_java() {
+    use voxelcraft::datapack::game_loot::block_view;
+    let stone = IVec3::new(10, 140, 10);
+    let (south, top) = (DVec3::new(10.5, 140.7, 11.0), DVec3::new(10.5, 141.0, 10.5));
+    let mut audio = Audio::new(true, 0., "");
+    for (item, eye, point, side, wanted) in [
+        ("oak trapdoor", south + DVec3::Z * 2.0, south, IVec3::Z, ("half", "top")),
+        ("bone block", south + DVec3::Z * 2.0, south, IVec3::Z, ("axis", "z")),
+        ("rail", top + DVec3::new(-1.5, 2.5, 0.0), top, IVec3::Y, ("shape", "east_west")),
+        ("powered rail", top + DVec3::new(1.5, 2.5, 0.0), top, IVec3::Y, ("shape", "east_west")),
+    ] {
+        let mut world = World::new_remote(Arc::new(Generator::new(263)), 2);
+        world.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+        world.set_block(stone, Block::STONE);
+        let direction = (point - eye).normalize();
+        let mut session = PlayerSession::new(PlayerId::HOST, eye - DVec3::Y * EYE_HEIGHT);
+        session.player.yaw = direction.z.atan2(direction.x) as f32;
+        session.player.pitch = direction.y.asin() as f32;
+        session.inventory.slots[0] = Some(Stack::new(Item::from_name(item).unwrap(), 1));
+        let mut actor = Actor {
+            session: &mut session,
+            body: &mut Body::default(),
+            hand: &mut HandAnim::default(),
+            world: &mut world,
+            entities: &mut Entities::new(263),
+            audio: &mut audio,
+            gamerules: &GameRules::default(),
+            sneaking: false,
+            sprinting: false,
+            others: &[],
+            requests: Vec::new(),
+            protected_spawn: None,
+        };
+        actor.use_button(true);
+        actor.use_button(false);
+        let there = block_view(actor.world.get_block(stone + side).unwrap());
+        assert_eq!(there.property(wanted.0), Some(wanted.1), "{item}: {there:?}");
+        assert_eq!(actor.session.inventory.get(0), None, "{item} was used up");
+    }
+}

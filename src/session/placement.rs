@@ -51,6 +51,24 @@ pub struct PlaceContext {
     pub sneaking: bool,
 }
 
+#[cfg(test)]
+impl PlaceContext {
+    /// A player looking north clicks the middle of `face` of a stone at the
+    /// origin.
+    pub(crate) fn clicking(face: IVec3) -> Self {
+        Self {
+            clicked: IVec3::ZERO,
+            clicked_block: Block::STONE,
+            face,
+            click: DVec3::splat(0.5) + face.as_dvec3() * 0.5,
+            at: face,
+            facing: Facing::North,
+            look: glam::Vec3::NEG_Z,
+            sneaking: false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Placed { player: PlayerId, cell: IVec3, block: Block, kind: Kind },
@@ -426,21 +444,13 @@ impl PlayerSession {
                         // do above (a copper chest's search for a partner
                         // finds no chest in a box either way).
                         mounted.ok_or("block cannot survive here")?
+                    } else if let Some(rail) = crate::world::rails::placed(raw, ctx.facing) {
+                        rail
                     } else {
-                        let raw = crate::world::creaking::placed(raw, normal);
-                        // v1.9 Track 1: the calcite pillar's axis.
-                        let raw = crate::world::ice_calcite::placed(raw, normal);
                         // v0.16 Track A: purpur pillar axes and End rod facings.
                         let raw = crate::world::end_blocks::placed(raw, normal, world.get_block(hit));
-                        // v0.16 Track E: infested deepslate's axis.
-                        let raw = crate::world::infested::placed(raw, normal).unwrap_or(raw);
-                        let raw = crate::world::frog_blocks::placed(raw, normal);
-                        let block = ob::placed(raw, normal).unwrap_or(raw);
-                        let block = crate::world::village_blocks::placed(
-                            crate::world::nether_blocks::placed(block, normal),
-                            normal,
-                        )
-                        .with_facing(facing);
+                        let block = ob::placed(raw, normal).unwrap_or(raw).with_facing(facing);
+                        let block = along_side(block, normal);
                         let block =
                             crate::world::redstone_blocks::placed_with_look(block, normal, self.player.forward());
                         let block = crate::world::village_blocks::placed_with_look(block, self.player.forward());
@@ -599,6 +609,18 @@ impl PlayerSession {
         self.tell_placed(cell, block, held);
         Ok(Outcome::Placed { player: self.id, cell, block, kind })
     }
+}
+
+/// `RotatedPillarBlock.getStateForPlacement` and those like it (chains, hay,
+/// creaking hearts, infested deepslate): a pillar lies along the axis of the
+/// clicked side, `normal`. It comes after [`Block::with_facing`], which gives
+/// a block without a front its first, upright state when it faces south.
+pub(crate) fn along_side(block: Block, normal: IVec3) -> Block {
+    let block = crate::world::creaking::placed(block, normal);
+    let block = crate::world::ice_calcite::placed(block, normal);
+    let block = crate::world::infested::placed(block, normal).unwrap_or(block);
+    let block = crate::world::frog_blocks::placed(block, normal);
+    crate::world::village_blocks::placed(crate::world::nether_blocks::placed(block, normal), normal)
 }
 
 /// World-space collision boxes `block` would have at `cell`.

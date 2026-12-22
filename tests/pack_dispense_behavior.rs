@@ -195,6 +195,46 @@ fn a_pack_entry_changes_what_a_dispenser_does_until_reload() {
     assert_eq!(e.items.len(), 1, "back to the plain drop");
 }
 
+/// v1.13 Track 14: `place_block` places by `DirectionalPlaceContext`: on the
+/// floor in front, or with none on the side the dispenser shoots from, and
+/// along its way.
+#[test]
+fn place_block_turns_pillars_trapdoors_and_rails_with_the_dispenser() {
+    let _g = lock();
+    let dir = world_dir("turned");
+    pack(&dir, "placer", &[("data/minecraft/dispense_behavior/default.json", r#"[{"type":"minecraft:place_block"}]"#)]);
+    let _m = install(&dir);
+    for (name, floor, wanted) in [
+        ("bone block", true, &[("axis", "y")][..]),
+        ("bone block", false, &[("axis", "x")]),
+        ("oak log", false, &[("axis", "x")]),
+        ("purpur pillar", false, &[("axis", "x")]),
+        ("copper chain", false, &[("axis", "x")]),
+        ("oak trapdoor", true, &[("facing", "west"), ("half", "bottom"), ("open", "false")]),
+        ("oak trapdoor", false, &[("facing", "west"), ("half", "top"), ("open", "false")]),
+        ("rail", true, &[("shape", "east_west")]),
+        ("powered rail", true, &[("shape", "east_west")]),
+    ] {
+        for water in [false, true] {
+            let mut w = world();
+            if !floor {
+                w.set_block(FRONT - IVec3::Y, Block::AIR);
+            }
+            if water {
+                w.set_block(FRONT, Block::WATER);
+            }
+            let mut e = Entities::new(1);
+            fire(&mut w, &mut e, false, Stack::new(Item::from_name(name).unwrap(), 1));
+            let has = datapack::game_loot::block_view(w.get_block(FRONT).unwrap());
+            for (key, value) in wanted {
+                assert_eq!(has.property(key), Some(*value), "{name}, floor {floor}, water {water}: {has:?}");
+            }
+            let wet = has.property("waterlogged");
+            assert!(wet.is_none_or(|v| v == water.to_string()), "{name}, water {water}: {has:?}");
+        }
+    }
+}
+
 /// Behaviours run in order: a failing one passes the item on, a stopping
 /// failure (a full respawn anchor) ends the dispense with the item kept.
 #[test]
