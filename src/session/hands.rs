@@ -19,9 +19,13 @@ use glam::DVec3;
 use super::PlayerSession;
 use crate::{
     enchant,
-    inventory::{HOTBAR_SLOTS, Stack},
+    inventory::{
+        HOTBAR_SLOTS, Stack,
+        own::{Blocks, Protection},
+    },
     item::Item,
     knockback,
+    simulation::damage::DamageType,
     simulation::effects::Effect,
 };
 
@@ -41,12 +45,16 @@ pub enum Hand {
 #[derive(Default)]
 pub(super) struct State {
     raised: Option<Hand>,
+    /// What the raised stack blocks and how (`blocks_attacks`).
+    blocks: Option<Blocks>,
+    /// What the hit being resolved is ([`PlayerSession::expect_hit`]).
+    pub(super) hit_kind: Option<DamageType>,
     ticks: u32,
     cooldown: u32,
     /// Eating from the off-hand (see [`PlayerSession::tick_consumption_either`]).
     pub(super) eating_off: bool,
-    /// The attack being resolved comes from an axe, which disables a shield it hits.
-    axe: bool,
+    /// Seconds the attack being resolved disables a shield for: an axe's 5.
+    disables: f32,
     /// Shared device hands ticked the shield this step (see
     /// [`PlayerSession::tick_blocking_unless_ticked`]).
     ticked: bool,
@@ -60,7 +68,7 @@ pub(super) struct State {
 }
 
 /// What a shield did to one attack.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ShieldHit {
     /// The attack was stopped: no damage, no knockback.
     pub blocked: bool,
@@ -69,13 +77,26 @@ pub struct ShieldHit {
     /// v1.0 second gap round R3: the attacker's axe disabled the shield
     /// (`BlocksAttacks.disable`, which plays its `disabled_sound`).
     pub disabled: bool,
+    /// v1.14 Track 6: the damage a stack with weaker `blocks_attacks` of its
+    /// own lets through. A shield lets none.
+    pub left: f32,
+    /// Its `blocks_attacks`, when it isn't a shield's, for the sounds.
+    pub own: Option<&'static crate::inventory::own::BlocksAttacks>,
 }
 
-/// Items whose right-click starts a held use, which the off-hand never overrides.
-pub(super) fn claims_use(item: Item, can_eat: bool) -> bool {
-    item == Item::SHIELD
-        || item.is_drink()
-        || (item.food().is_some() && can_eat)
+impl ShieldHit {
+    /// Nothing of the attack is left.
+    pub fn stopped(&self) -> bool {
+        self.blocked && self.left <= 0.0
+    }
+}
+
+/// Stacks whose right-click starts a held use, which the off-hand never
+/// overrides; `consumes` when it is one its holder can eat or drink now.
+pub(super) fn claims_use(stack: &Stack, consumes: bool) -> bool {
+    let item = stack.item;
+    consumes
+        || stack.blocks_attacks().is_some()
         || matches!(item, Item::BOW | Item::CROSSBOW | Item::CHARGED_CROSSBOW | Item::SPYGLASS)
         || item == crate::weapons::TRIDENT
         || crate::weapons::is_spear(item)
@@ -85,34 +106,39 @@ impl PlayerSession {
     /// The hand whose shield a right-click raises: a shield in the main hand, else one in the off-hand
     /// when the main hand's item does not claim the use.
     pub fn shield_hand(&self, slot: usize) -> Option<Hand> {
-        let main = self.inventory.get(slot).map(|s| s.item);
-        if main == Some(Item::SHIELD) {
+        // `Item.use` tries `consumable`, then `equippable`, before
+        // `blocks_attacks`.
+        let blocks = |s: &Stack| s.blocks_attacks().is_some() && !self.consumes(s) && s.equip_piece().is_none();
+        let main = self.inventory.get(slot);
+        if main.is_some_and(|s| blocks(&s)) {
             return Some(Hand::Main);
         }
-        let off = self.inventory.offhand.map(|s| s.item);
-        let claimed = main.is_some_and(|i| claims_use(i, self.can_eat(i)));
-        (off == Some(Item::SHIELD) && !claimed).then_some(Hand::Off)
+        let claimed = main.is_some_and(|s| claims_use(&s, self.consumes(&s)));
+        (self.inventory.offhand.is_some_and(|s| blocks(&s)) && !claimed).then_some(Hand::Off)
+    }
+
+    /// Whether `stack` waits before it can block again: a disabled shield,
+    /// or its group's cooldown.
+    fn cannot_raise(&self, stack: &Stack) -> bool {
+        stack.item == Item::SHIELD && self.hands.cooldown > 0 || self.vitals.cooldowns.on(stack)
     }
 
     /// Starts raising a shield after a right-click nothing else answered.
     /// Refused while the shield is disabled or no shield is in reach.
     pub fn start_blocking(&mut self, slot: usize) -> bool {
-        if self.hands.cooldown > 0
-            || self.hands.raised.is_some()
-            || self.vitals.is_dead()
-            || self.sleeping.is_some()
-            || !self.mode.can_interact()
+        if self.hands.raised.is_some() || self.vitals.is_dead() || self.sleeping.is_some() || !self.mode.can_interact()
         {
             return false;
         }
         let Some(hand) = self.shield_hand(slot) else { return false };
         let off = hand == Hand::Off;
         let shield = if off { self.inventory.offhand } else { self.inventory.get(slot) };
-        if self.refuses_item(shield, off, None) {
+        if shield.is_some_and(|s| self.cannot_raise(&s)) || self.refuses_item(shield, off, None) {
             return false;
         }
         self.tell_item_used(shield, off, None, true);
         self.hands.raised = Some(hand);
+        self.hands.blocks = shield.and_then(|s| s.blocks_attacks());
         self.hands.ticks = 0;
         true
     }
@@ -124,11 +150,12 @@ impl PlayerSession {
         self.hands.ticked = true;
         self.hands.cooldown = self.hands.cooldown.saturating_sub(1);
         let Some(hand) = self.hands.raised else { return };
-        let there = match hand {
-            Hand::Main => self.inventory.get(slot).is_some_and(|s| s.item == Item::SHIELD),
-            Hand::Off => self.inventory.offhand.is_some_and(|s| s.item == Item::SHIELD),
+        let raised = match hand {
+            Hand::Main => self.inventory.get(slot),
+            Hand::Off => self.inventory.offhand,
         };
-        if !held || !there || self.hands.cooldown > 0 || self.vitals.is_dead() {
+        let there = raised.is_some_and(|s| s.blocks_attacks() == self.hands.blocks && !self.cannot_raise(&s));
+        if !held || !there || self.vitals.is_dead() {
             self.stop_blocking();
         } else {
             self.hands.ticks = self.hands.ticks.saturating_add(1);
@@ -155,7 +182,7 @@ impl PlayerSession {
         let hand = if main == Some(Item::SPYGLASS) {
             Hand::Main
         } else if self.inventory.offhand.is_some_and(|s| s.item == Item::SPYGLASS)
-            && !main.is_some_and(|i| claims_use(i, self.can_eat(i)))
+            && !self.inventory.get(slot).is_some_and(|s| claims_use(&s, self.consumes(&s)))
         {
             Hand::Off
         } else {
@@ -230,6 +257,7 @@ impl PlayerSession {
 
     pub fn stop_blocking(&mut self) {
         self.hands.raised = None;
+        self.hands.blocks = None;
         self.hands.ticks = 0;
     }
 
@@ -240,7 +268,11 @@ impl PlayerSession {
 
     /// Java's `isBlocking`: raised for at least [`SHIELD_DELAY`] ticks.
     pub fn blocking(&self) -> bool {
-        self.hands.raised.is_some() && self.hands.ticks >= SHIELD_DELAY
+        let delay = match self.hands.blocks {
+            Some(Blocks::Own(own)) => own.delay_ticks(),
+            _ => SHIELD_DELAY,
+        };
+        self.hands.raised.is_some() && self.hands.ticks >= delay
     }
 
     /// Ticks left before a disabled shield can be raised again.
@@ -256,12 +288,57 @@ impl PlayerSession {
     /// An axe hit (`Player.disableShield`): a raised shield is lowered and
     /// cannot be raised for [`DISABLE_TICKS`]. Returns whether it was blocking.
     pub fn disable_shield(&mut self) -> bool {
-        let was = self.blocking();
-        if was {
-            self.stop_blocking();
-            self.hands.cooldown = DISABLE_TICKS;
+        self.disable_blocker(0, DISABLE_TICKS as f32 / 20.0)
+    }
+
+    /// `BlocksAttacks.disable`: what is raised (in hotbar slot `slot`, or
+    /// the off hand) is lowered for `seconds`, scaled by its own
+    /// `disable_cooldown_scale`, with its whole cooldown group.
+    fn disable_blocker(&mut self, slot: usize, seconds: f32) -> bool {
+        if !self.blocking() {
+            return false;
         }
-        was
+        let raised = match self.hands.raised {
+            Some(Hand::Off) => self.inventory.offhand,
+            _ => self.inventory.get(slot),
+        };
+        let ticks = match self.hands.blocks {
+            Some(Blocks::Own(own)) => own.disabled_ticks(seconds),
+            _ => crate::loot_data::number::java_round(seconds * 20.0).max(0) as u32,
+        };
+        if ticks == 0 {
+            return false;
+        }
+        self.stop_blocking();
+        match raised.filter(|s| s.own().is_some_and(|o| o.blocks_attacks.is_some() || o.use_cooldown.is_some())) {
+            Some(stack) => self.vitals.cooldowns.start(&stack, ticks),
+            None => self.hands.cooldown = ticks,
+        }
+        true
+    }
+
+    /// How much of `amount` what is raised blocks of a hit from `toward`
+    /// (`BlocksAttacks.resolveBlockedDamage`).
+    fn blocked_damage(&self, amount: f32, toward: DVec3) -> f32 {
+        if !self.blocking() {
+            return 0.0;
+        }
+        let Some(Blocks::Own(own)) = self.hands.blocks else {
+            return if self.shield_faces(toward) { amount } else { 0.0 };
+        };
+        let kind = self.hands.hit_kind.unwrap_or(DamageType::Generic);
+        if own.bypassed_by.as_ref().is_some_and(|types| types.holds_damage(kind)) {
+            return 0.0;
+        }
+        own.blocked(kind, amount, self.angle_to(toward))
+    }
+
+    /// The horizontal angle between the view and `toward`, in radians.
+    fn angle_to(&self, toward: DVec3) -> f64 {
+        let flat = DVec3::new(toward.x, 0.0, toward.z).normalize_or_zero();
+        let view = self.player.forward().as_dvec3();
+        let facing = DVec3::new(view.x, 0.0, view.z).normalize_or_zero();
+        flat.dot(facing).clamp(-1.0, 1.0).acos()
     }
 
     /// Lets a raised shield take an attack of `amount` half hearts from the
@@ -270,27 +347,39 @@ impl PlayerSession {
     /// without a source are not blocked. Wear and breakage are handled here.
     pub fn shield_intercept(&mut self, slot: usize, amount: f32, toward: DVec3) -> ShieldHit {
         // v1.13 Track 5: a hit a mod refuses never reaches the shield.
-        if amount <= 0.0 || !self.shield_faces(toward) || self.vitals.mods_refuse_expected(amount) {
+        let blocked = if amount > 0.0 { self.blocked_damage(amount, toward) } else { 0.0 };
+        if blocked <= 0.0 || self.vitals.mods_refuse_expected(amount) {
             return ShieldHit::default();
         }
-        let mut hit = ShieldHit { blocked: true, broke: false, disabled: false };
+        let own = match self.hands.blocks {
+            Some(Blocks::Own(own)) => Some(own),
+            _ => None,
+        };
+        let mut hit = ShieldHit { blocked: true, left: amount - blocked, own, ..Default::default() };
         // v1.3 Track 4 (PLY-03a): `Stats.DAMAGE_BLOCKED_BY_SHIELD`, in tenths.
-        let tenths = if amount > 0.0 && amount < f32::MAX { (amount * 10.0).round() as u32 } else { 0 };
+        let tenths = if blocked < f32::MAX { (blocked * 10.0).round() as u32 } else { 0 };
         self.stats.add(super::stats::Custom::DamageBlockedByShield, tenths);
         // `BlocksAttacks.hurtBlockingItem`.
-        self.record(super::events::PlayerEvent::Used(Item::SHIELD));
-        let axe = std::mem::take(&mut self.hands.axe);
-        if amount >= WEAR_THRESHOLD && self.mode.is_survival() {
-            let points = 1 + amount.floor() as u16;
-            let hand = self.hands.raised.expect("blocking implies raised");
+        let hand = self.hands.raised.expect("blocking implies raised");
+        let raised = if hand == Hand::Off { self.inventory.offhand } else { self.inventory.get(slot) };
+        self.record(super::events::PlayerEvent::Used(raised.map_or(Item::SHIELD, |s| s.item)));
+        let disables = std::mem::take(&mut self.hands.disables);
+        let points = match own {
+            Some(own) => own.wear(blocked).min(u32::from(u16::MAX)) as u16,
+            None if blocked >= WEAR_THRESHOLD => 1 + blocked.floor() as u16,
+            None => 0,
+        };
+        if points > 0 && self.mode.is_survival() {
             let cell = match hand {
                 Hand::Main => &mut self.inventory.slots[slot],
                 Hand::Off => &mut self.inventory.offhand,
             };
-            if let Some(s) = cell {
+            if let Some(s) = cell
+                && let Some(most) = s.durability()
+            {
                 let worn = (0..points).filter(|_| enchant::wears(s.enchants, false, enchant::roll())).count() as u16;
                 s.damage = s.damage.saturating_add(worn);
-                if s.damage >= Item::SHIELD.durability().unwrap_or(u16::MAX) {
+                if s.damage >= most {
                     *cell = None;
                     hit.broke = true;
                 }
@@ -299,8 +388,9 @@ impl PlayerSession {
                 self.stop_blocking();
             }
         }
-        if axe {
-            hit.disabled = self.disable_shield();
+        // `LivingEntity.applyItemBlocking`: a projectile disables nothing.
+        if disables > 0.0 {
+            hit.disabled = self.disable_blocker(slot, disables);
         }
         hit
     }
@@ -322,14 +412,14 @@ impl PlayerSession {
     /// (`LivingEntity.getSecondsToDisableBlocking`: an axe's 5 seconds,
     /// which `Player.blockUsingItem` passes to `BlocksAttacks.disable`):
     /// a mob's axe as much as a player's.
-    pub fn shield_intercept_by(&mut self, slot: usize, amount: f32, toward: DVec3, disables: bool) -> ShieldHit {
+    pub fn shield_intercept_by(&mut self, slot: usize, amount: f32, toward: DVec3, disables: f32) -> ShieldHit {
         // A LAN player's axe marks the hit beforehand ([`Self::axe_incoming`]).
-        if disables {
-            self.axe_incoming(true);
+        if disables > 0.0 {
+            self.axe_incoming(disables);
         }
         let hit = self.shield_intercept(slot, amount, toward);
-        if disables {
-            self.axe_incoming(false);
+        if disables > 0.0 {
+            self.axe_incoming(0.0);
         }
         hit
     }
@@ -347,6 +437,13 @@ impl PlayerSession {
         let at = self.player.pos;
         if hit.broke {
             entities.combat_sound(Cue::ShieldBreak, at);
+        }
+        if let Some(own) = hit.own {
+            let disabled = own.disabled_sound.as_deref().filter(|_| hit.disabled);
+            for sound in [disabled, own.block_sound.as_deref()].into_iter().flatten() {
+                entities.named_sound(sound, at);
+            }
+            return;
         }
         if hit.disabled {
             entities.combat_sound(Cue::ShieldBreak, at);
@@ -373,10 +470,11 @@ impl PlayerSession {
         self.record(Fact { blow, ..Trigger::EntityHurtPlayer.fact() });
     }
 
-    /// Marks the next attack on this player as an axe's (`Player.canDisableShield`),
-    /// or clears the mark once the attack has been resolved.
-    pub fn axe_incoming(&mut self, axe: bool) {
-        self.hands.axe = axe;
+    /// Marks the next attack on this player as one that disables blocking for
+    /// some seconds (an axe's 5), or clears the mark (0) once the attack has
+    /// been resolved.
+    pub fn axe_incoming(&mut self, seconds: f32) {
+        self.hands.disables = seconds;
     }
 
     /// Swap-item-with-offhand: also ends whatever the hands were doing.
@@ -402,9 +500,10 @@ impl PlayerSession {
         if !self.vitals.is_dead() || self.vitals.killed_by().is_some_and(|t| t.is(DamageTag::BypassesInvulnerability)) {
             return false;
         }
-        let taken: Option<Stack> = if self.inventory.get(slot).is_some_and(|s| s.item == Item::TOTEM_OF_UNDYING) {
+        let saves = |s: Stack| s.death_protection().is_some();
+        let taken: Option<Stack> = if self.inventory.get(slot).is_some_and(saves) {
             self.inventory.slots[slot].take()
-        } else if self.inventory.offhand.is_some_and(|s| s.item == Item::TOTEM_OF_UNDYING) {
+        } else if self.inventory.offhand.is_some_and(saves) {
             self.inventory.offhand.take()
         } else {
             None
@@ -425,6 +524,13 @@ impl PlayerSession {
         self.vitals.killer = None;
         self.vitals.totems_used = self.vitals.totems_used.wrapping_add(1);
         self.vitals.health = 1.0;
+        // v1.14 Track 6: `DeathProtection.applyEffects` of its own.
+        if let Some(Protection::Own(effects)) = totem.death_protection() {
+            // Instant Damage among them falls inside the lethal hit's own
+            // immunity.
+            let _ = self.apply_effects(effects, crate::enchant::roll());
+            return true;
+        }
         self.vitals.effects.clear();
         for (effect, amplifier, ticks) in
             [(Effect::Regeneration, 1, 900), (Effect::Absorption, 1, 100), (Effect::FireResistance, 0, 800)]
@@ -438,7 +544,7 @@ impl PlayerSession {
     /// Whether the off-hand holds an item that could be eaten or drunk now,
     /// and the main hand's item (a shield, bow or food) doesn't claim the use.
     fn offhand_consumable(&mut self, slot: usize) -> bool {
-        if self.inventory.get(slot).is_some_and(|s| claims_use(s.item, self.can_eat(s.item))) {
+        if self.inventory.get(slot).is_some_and(|s| claims_use(&s, self.consumes(&s))) {
             return false;
         }
         self.inventory.swap_offhand(slot);
@@ -516,6 +622,14 @@ impl PlayerSession {
         };
         let stack = if slot == OFFHAND { self.inventory.offhand } else { self.inventory.get(slot) }?;
         Some((stack, used, duration))
+    }
+
+    /// v1.14 Track 6: what an eat or drink would use right now
+    /// ([`Self::consumable_in_hands`]), as its consumable has it.
+    pub fn meal_in_hands(&mut self, slot: usize) -> Option<crate::content::consumption::Meal> {
+        let off = self.consumption_duration(slot).is_err() && (self.hands.eating_off || self.offhand_consumable(slot));
+        let stack = if off { self.inventory.offhand } else { self.inventory.get(slot) }?;
+        crate::content::consumption::meal(&stack).filter(|_| off || self.consumption_duration(slot).is_ok())
     }
 
     /// The item an eat or drink would use right now: the main hand's if it

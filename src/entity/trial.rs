@@ -605,6 +605,7 @@ impl Entities {
                 let mut arrow = super::Arrow::dispensed(s.pos, down * 1.1 * 20.0);
                 arrow.potion = s.item.arrow_potion();
                 arrow.tipped = arrow.potion.is_some();
+                arrow.with_own(&s.item);
                 arrow.spectral = item == crate::item::Item::SPECTRAL_ARROW;
                 self.arrows.push(arrow);
             } else if item == crate::item::Item::FIRE_CHARGE {
@@ -612,6 +613,7 @@ impl Entities {
             } else if let Some(potion) = s.item.lingering_contents() {
                 let mut thrown = super::potion::ThrownPotion::new(potion, None, s.pos, down * 10.0);
                 thrown.lingering = true;
+                thrown.own = super::brew::own(&s.item);
                 self.potions.push(thrown);
             } else {
                 for _ in 0..s.item.count {

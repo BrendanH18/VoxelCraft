@@ -1770,11 +1770,15 @@ impl Item {
     }
 
     /// The equipment slot this goes on (`Equippable.slot`): armor its
-    /// piece, a mob head the head (`equippableUnswappable(HEAD)`).
-    /// Unlike [`Item::equip_piece`], heads can't be swapped on by using
+    /// piece, a mob head the head (`equippableUnswappable(HEAD)`), and
+    /// since v1.14 a carved pumpkin (`Items.CARVED_PUMPKIN`).
+    /// Unlike [`Item::equip_piece`], those can't be swapped on by using
     /// them, only placed in the slot.
     pub fn wear_slot(self) -> Option<ArmorPiece> {
-        self.equip_piece().or_else(|| crate::world::skulls::kind_of_item(self).map(|_| ArmorPiece::Helmet))
+        self.equip_piece().or_else(|| {
+            let pumpkin = self.block().is_some_and(|b| b.base() == crate::world::block::Block::CARVED_PUMPKIN);
+            (pumpkin || crate::world::skulls::kind_of_item(self).is_some()).then_some(ArmorPiece::Helmet)
+        })
     }
 
     /// Java's `Rarity.EPIC` (light purple names): v0.16 Track B's elytra and

@@ -1778,7 +1778,7 @@ pub(super) fn piglin_can_replace(m: &Mob, new: &Stack, slot: super::equipment::S
             return np;
         }
     }
-    let (na, ca) = (super::mob_combat::attack_modifier(new.item), super::mob_combat::attack_modifier(current.item));
+    let (na, ca) = (super::mob_combat::attack_modifier(new), super::mob_combat::attack_modifier(current));
     if na != ca { na > ca } else { replaces_equal(new, current) }
 }
 
@@ -1786,7 +1786,7 @@ pub(super) fn piglin_can_replace(m: &Mob, new: &Stack, slot: super::equipment::S
 /// `None`. An armor piece its slot won't take goes in an empty main hand.
 pub(super) fn piglin_equip_slot(m: &Mob, stack: &Stack) -> Option<super::equipment::Slot> {
     use super::equipment::Slot;
-    let mut slot = super::mob_combat::slot_for(stack.item);
+    let mut slot = super::mob_combat::slot_for(m.kind, stack);
     let mut replace = piglin_can_replace(m, stack, slot);
     if slot.is_armor() && !replace {
         slot = Slot::MainHand;
@@ -1826,7 +1826,7 @@ pub(super) fn piglin_wants(m: &Mob, stack: &Stack) -> bool {
         && !is_loved(item)
         && item != Item::GOLD_NUGGET
         && !is_food(item)
-        && piglin_can_replace(m, stack, super::mob_combat::slot_for(item))
+        && piglin_can_replace(m, stack, super::mob_combat::slot_for(m.kind, stack))
 }
 
 impl Entities {

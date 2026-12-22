@@ -730,7 +730,9 @@ impl Inventory {
 
     /// Java `Equippable.swapWithEquipmentSlot`: Creative copies into an
     /// empty equipment slot and may remove Binding; otherwise the old piece
-    /// becomes the held stack. Identical components do not swap.
+    /// becomes the held stack. Identical components do not swap. From a
+    /// larger stack one goes on and the old piece into the inventory; Java
+    /// drops it where there is no room, here nothing swaps then.
     pub fn equip_in_mode(&mut self, slot: usize, creative: bool) -> bool {
         let Some(held) = self.get(slot) else { return false };
         let Some(piece) = held.equip_piece() else { return false };
@@ -742,6 +744,20 @@ impl Inventory {
             })
         {
             return false;
+        }
+        if held.count > 1 {
+            if let Some(worn) = worn {
+                let mut roomy = self.clone();
+                if roomy.add_stack(worn) > 0 {
+                    return false;
+                }
+                *self = roomy;
+            }
+            self.armor[piece as usize] = Some(Stack { count: 1, ..held });
+            if !creative {
+                self.take_one(slot);
+            }
+            return true;
         }
         self.armor[piece as usize] = Some(held);
         self.slots[slot] = if creative && worn.is_none() { Some(held) } else { worn };

@@ -64,8 +64,8 @@ impl Mob {
     /// (`Item.Properties.axe`, 5 seconds) is. A vindicator's iron axe, a
     /// piglin brute's golden axe and any axe a mob picked up disable the
     /// shield they hit.
-    pub fn disables_blocking(&self) -> bool {
-        self.weapon_item().and_then(Item::as_tool).is_some_and(|(kind, _)| kind == crate::item::ToolKind::Axe)
+    pub fn disables_blocking(&self) -> f32 {
+        self.main_hand().map_or(0.0, |s| s.disables_blocking_for())
     }
 
     /// What the main-hand weapon adds to a melee hit: its attack damage
@@ -76,7 +76,9 @@ impl Mob {
     /// sensitive to neither.
     pub fn weapon_attack_bonus(&self) -> f32 {
         let Some(stack) = self.main_hand() else { return 0.0 };
-        let modifier = crate::mining::attack_damage(Some(stack.item)) - 1.0;
+        // v1.14 Track 6: a stack's own modifiers are the mob's attribute's
+        // (`Mob::sync_gear`), and the item's then don't count.
+        let modifier = crate::mining::attack_damage(stack.stat_item()) - 1.0;
         modifier + crate::enchant::damage_bonus(stack.active_enchants(), Creature::Other)
     }
 
@@ -92,23 +94,56 @@ impl Mob {
         self.main_hand().map_or(0.0, |s| 4.0 * f32::from(s.active_enchants().level(Enchantment::FireAspect)))
     }
 
+    /// v1.14 Track 6: `LivingEntity.detectEquipmentUpdates` for the stacks
+    /// with `attribute_modifiers` of their own. Nothing is looked at in a
+    /// mob that wears and holds nothing.
+    pub(super) fn sync_gear(&mut self) {
+        let animal = self.mount.as_ref().map_or([None; 2], |s| [s.slots[0], s.slots[1]]);
+        if self.equipment.is_empty() && animal == [None; 2] && self.attributes.is_none() {
+            return;
+        }
+        let worn = Slot::ALL.map(|slot| {
+            let own = match slot {
+                Slot::Saddle => animal[0].as_ref(),
+                Slot::Body => animal[1].as_ref(),
+                _ => None,
+            };
+            own.or_else(|| self.equipment.get(slot))
+        });
+        let has = |s: &Option<&Stack>| s.is_some_and(|s| s.own_modifiers().is_some());
+        if self.attributes.is_none() && !worn.iter().any(has) {
+            return;
+        }
+        let mut attributes = self.attributes.take().unwrap_or_default();
+        let changed = attributes.wear(worn);
+        self.attributes = (!attributes.is_empty()).then_some(attributes);
+        if changed {
+            self.health = self.health.min(self.max_health());
+        }
+    }
+
     /// The worn humanoid armor stacks (head, chest, legs, feet).
     pub(crate) fn worn_stacks(&self) -> [Option<Stack>; 4] {
         [Slot::Head, Slot::Chest, Slot::Legs, Slot::Feet].map(|slot| {
-            self.equipment
-                .get(slot)
-                .copied()
-                .filter(|s| s.item.as_armor().is_some_and(|(p, _)| Slot::of_piece(p) == slot))
+            self.equipment.get(slot).copied().filter(|s| s.as_armor().is_some_and(|(p, _)| Slot::of_piece(p) == slot))
         })
     }
 
     /// The `ARMOR` and `ARMOR_TOUGHNESS` the worn humanoid armor adds.
     pub fn worn_armor(&self) -> (u32, f32) {
-        self.worn_stacks()
+        let (points, toughness) = self
+            .worn_stacks()
             .iter()
             .flatten()
-            .filter_map(|s| s.item.as_armor())
-            .fold((0, 0.0), |(p, t), (piece, m)| (p + u32::from(m.defense(piece)), t + m.toughness()))
+            .filter_map(|s| s.as_armor())
+            .fold((0, 0.0), |(p, t), (piece, m)| (p + u32::from(m.defense(piece)), t + m.toughness()));
+        if self.attributes.is_none() {
+            return (points, toughness);
+        }
+        (
+            self.with_attribute_changes("armor", f64::from(points)).floor() as u32,
+            self.with_attribute_changes("armor_toughness", f64::from(toughness)) as f32,
+        )
     }
 }
 
@@ -122,10 +157,24 @@ pub fn after_worn_armor(m: &Mob, amount: f32, cause: Cause) -> f32 {
     crate::simulation::survival::armor_reduce_with(amount, points, toughness, m.armor_effectiveness)
 }
 
-/// `LivingEntity.getEquipmentSlotForItem`: an armor piece goes in its slot,
-/// anything else in the main hand.
-pub fn slot_for(item: Item) -> Slot {
-    item.as_armor().map_or(Slot::MainHand, |(piece, _)| Slot::of_piece(piece))
+/// `LivingEntity.getEquipmentSlotForItem` for a `kind`: what is worn goes
+/// in its slot, anything else in the main hand.
+pub fn slot_for(kind: MobKind, stack: &Stack) -> Slot {
+    let piece = match stack.own() {
+        None => stack.item.wear_slot(),
+        Some(_) => stack.wear_slot_of(&crate::entity::draw_distance::java_name(kind)),
+    };
+    piece.map_or(Slot::MainHand, Slot::of_piece)
+}
+
+/// `getApproximateAttributeWith` of a stack whose own modifiers take the
+/// place of its item's: what they add to `attribute` in `slot`.
+fn own_attribute(stack: &Stack, attribute: &str, slot: Slot) -> Option<f32> {
+    let own = stack.own_modifiers()?;
+    let adds = own.iter().filter(|m| {
+        m.attribute == attribute && m.slot.holds(slot) && m.operation == super::attributes::Operation::AddValue
+    });
+    Some(adds.map(|m| m.amount as f32).sum())
 }
 
 /// `getPreferredWeaponType`: `#pillager_preferred_weapons`,
@@ -161,15 +210,19 @@ pub fn prefers(kind: MobKind, item: Item) -> Option<bool> {
 
 /// `getApproximateAttributeWith(stack, ATTACK_DAMAGE, MAINHAND)` less the
 /// shared base: the item's attack damage modifier.
-pub(crate) fn attack_modifier(item: Item) -> f32 {
-    crate::mining::attack_damage(Some(item)) - 1.0
+pub(crate) fn attack_modifier(stack: &Stack) -> f32 {
+    own_attribute(stack, "attack_damage", Slot::MainHand)
+        .unwrap_or_else(|| crate::mining::attack_damage(Some(stack.item)) - 1.0)
 }
 
 /// The `ARMOR` and `ARMOR_TOUGHNESS` a stack gives in `slot`.
-fn armor_in(item: Item, slot: Slot) -> (u32, f32) {
-    match item.as_armor() {
-        Some((piece, m)) if Slot::of_piece(piece) == slot => (u32::from(m.defense(piece)), m.toughness()),
-        _ => (0, 0.0),
+fn armor_in(stack: &Stack, slot: Slot) -> (f32, f32) {
+    if let Some(armor) = own_attribute(stack, "armor", slot) {
+        return (armor, own_attribute(stack, "armor_toughness", slot).unwrap_or(0.0));
+    }
+    match stack.item.as_armor() {
+        Some((piece, m)) if Slot::of_piece(piece) == slot => (f32::from(m.defense(piece)), m.toughness()),
+        _ => (0.0, 0.0),
     }
 }
 
@@ -200,8 +253,8 @@ pub fn can_replace(kind: MobKind, new: &Stack, current: Option<&Stack>, slot: Sl
         if current.enchants.has(Enchantment::BindingCurse) {
             return false;
         }
-        let (nd, nt) = armor_in(new.item, slot);
-        let (cd, ct) = armor_in(current.item, slot);
+        let (nd, nt) = armor_in(new, slot);
+        let (cd, ct) = armor_in(current, slot);
         return if nd != cd {
             nd > cd
         } else if nt != ct {
@@ -221,7 +274,7 @@ pub fn can_replace(kind: MobKind, new: &Stack, current: Option<&Stack>, slot: Sl
             return true;
         }
     }
-    let (n, c) = (attack_modifier(new.item), attack_modifier(current.item));
+    let (n, c) = (attack_modifier(new), attack_modifier(current));
     if n != c { n > c } else { can_replace_equal(new, current) }
 }
 
@@ -247,7 +300,7 @@ pub fn wants(kind: MobKind, item: Item, baby: bool, riding: bool) -> bool {
 /// `None` when the mob doesn't take it. An armor piece the slot won't take
 /// may go in an empty main hand instead.
 pub fn equip_slot(m: &Mob, stack: &Stack) -> Option<Slot> {
-    let mut slot = slot_for(stack.item);
+    let mut slot = slot_for(m.kind, stack);
     let mut replace = can_replace(m.kind, stack, m.equipment.get(slot), slot);
     if slot.is_armor() && !replace {
         slot = Slot::MainHand;
@@ -260,12 +313,14 @@ impl Entities {
     /// v1.0 second gap round R3: whether a hit with `cause` on a player is a
     /// mob's melee attack (`mobAttack`, never a projectile) by a mob whose
     /// weapon disables blocking ([`Mob::disables_blocking`]), so a shield
-    /// that stops it is disabled (`Player.blockUsingItem`).
-    pub fn hit_disables_shield(&self, cause: Cause) -> bool {
-        let Some(crate::entity::trident::Owner::Mob(uid)) = cause.by else { return false };
-        cause.kind == DamageType::MobAttack
-            && !cause.is(DamageTag::IsProjectile)
-            && self.mobs.iter().find(|m| m.uid == uid).is_some_and(Mob::disables_blocking)
+    /// that stops it is disabled (`Player.blockUsingItem`), and for how many
+    /// seconds; 0 for no such hit.
+    pub fn hit_disables_shield(&self, cause: Cause) -> f32 {
+        let Some(crate::entity::trident::Owner::Mob(uid)) = cause.by else { return 0.0 };
+        if cause.kind != DamageType::MobAttack || cause.is(DamageTag::IsProjectile) {
+            return 0.0;
+        }
+        self.mobs.iter().find(|m| m.uid == uid).map_or(0.0, Mob::disables_blocking)
     }
 
     /// v1.0 second gap round R3: whether the attacker behind `cause`
@@ -282,6 +337,12 @@ impl Entities {
                 .iter()
                 .find(|m| m.uid == uid)
                 .is_some_and(|m| matches!(m.kind, MobKind::Hoglin | MobKind::Zoglin) && !m.baby)
+    }
+
+    /// v1.14 Track 6: queues a player's sound by its event's name at `pos`,
+    /// which every player near enough hears.
+    pub fn named_sound(&mut self, event: &'static str, pos: DVec3) {
+        self.pending_sounds.push(EntityEvent::Sound { sound: super::MobSound::Named(event), pos });
     }
 
     /// v1.0 second gap round R3: queues a combat sound (an attack, a

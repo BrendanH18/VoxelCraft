@@ -27,9 +27,9 @@ impl Entities {
             "pearls": self.pearls.iter().filter(|p| near(p.pos)).take(MAX).map(|p| pair(p.pos, p.previous_pos)).collect::<Vec<_>>(),
             // v1.0 gap Track 8d: which of those burn (Java's flame on them).
             "pearls_fire": self.pearls.iter().filter(|p| near(p.pos)).take(MAX).enumerate().filter(|(_, p)| p.burning()).map(|(i, _)| i).collect::<Vec<_>>(),
-            "potion_clouds": self.clouds.iter().filter(|c|near(c.pos)).take(MAX).map(super::lingering::Cloud::save).collect::<Vec<_>>(),
+            "potion_clouds": self.clouds.iter().filter(|c|near(c.pos)).take(MAX).map(super::lingering::Cloud::for_guests).collect::<Vec<_>>(),
             "potions": self.potions.iter().filter(|p| near(p.pos)).take(MAX)
-                .map(|p| json!({"at": pair(p.pos, p.previous_pos), "potion": p.potion.0,"lingering":p.lingering,"fire":p.burning()})).collect::<Vec<_>>(),
+                .map(|p| json!({"at": pair(p.pos, p.previous_pos), "potion": p.potion.0,"lingering":p.lingering,"fire":p.burning(),"colour":super::brew::for_guests(p.own)})).collect::<Vec<_>>(),
             "tridents": self.tridents.iter().filter(|t| near(t.pos)).take(MAX)
                 .map(|t| json!({"at": pair(t.pos, t.previous_pos), "dir": t.dir.to_array(), "foil": t.foil(), "stuck": t.in_ground, "fire": t.burning()})).collect::<Vec<_>>(),
             "thrown": self.thrown.iter().filter(|t| near(t.pos)).take(MAX)
@@ -94,6 +94,7 @@ impl Entities {
                 let potion = crate::potion::Potion(index as u8);
                 let mut thrown = ThrownPotion::replica(potion, p, q);
                 thrown.lingering = e["lingering"] == true;
+                thrown.own = super::brew::from_host(&e["colour"]);
                 thrown.set_burning(e["fire"] == true);
                 Some(thrown)
             })

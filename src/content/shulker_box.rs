@@ -78,8 +78,11 @@ pub fn tooltip_lines(stack: &Stack) -> Vec<String> {
         return Vec::new();
     }
     let items: Vec<&Stack> = slots.iter().flatten().collect();
-    let mut out: Vec<String> =
-        items.iter().take(TOOLTIP_STACKS).map(|s| format!("{} x {}", s.count, s.display_name())).collect();
+    let mut out: Vec<String> = items
+        .iter()
+        .take(TOOLTIP_STACKS)
+        .map(|s| format!("{} x {}", s.count, super::tooltip::hover_name(s).words()))
+        .collect();
     if items.len() > TOOLTIP_STACKS {
         out.push(format!("and {} more...", items.len() - TOOLTIP_STACKS));
     }

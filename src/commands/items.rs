@@ -167,7 +167,7 @@ pub(super) enum Owner {
 fn fits(slot: Slot, stack: Option<&Stack>) -> bool {
     match (slot, stack) {
         (Slot::Head | Slot::MainHand | Slot::OffHand, _) | (_, None) => true,
-        (_, Some(s)) => crate::world::dispensing::equippable(s.item).map_or(Slot::MainHand, |e| e.slot) == slot,
+        (_, Some(s)) => crate::world::dispensing::equippable_of(s).map_or(Slot::MainHand, |e| e.slot) == slot,
     }
 }
 

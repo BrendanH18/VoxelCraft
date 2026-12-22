@@ -1,6 +1,11 @@
 //! Lingering potion components and Java AreaEffectCloud's bounded lifetime.
 use super::{Ctx, Entities, EntityEvent, Mob, MobKind, PlayerId, Rng};
-use crate::{inventory::Stack, item::Item, potion::Potion, simulation::effects::Effect};
+use crate::{
+    inventory::Stack,
+    item::Item,
+    potion::Potion,
+    simulation::effects::{Active, Effect},
+};
 use glam::DVec3;
 use serde_json::{Value, json};
 
@@ -56,6 +61,9 @@ impl Stack {
 pub struct Cloud {
     pub pos: DVec3,
     pub potion: Potion,
+    /// v1.14 Track 6: the stack that left it, where it held more than
+    /// `potion` ([`super::brew`]).
+    pub own: Option<Stack>,
     pub owner: Option<PlayerId>,
     pub radius: f32,
     pub age: u32,
@@ -102,7 +110,7 @@ fn section_order(stamps: &[(u64, glam::IVec3, u64)], key: u64, pos: DVec3) -> (i
 }
 impl Cloud {
     pub fn new(pos: DVec3, potion: Potion, owner: Option<PlayerId>) -> Self {
-        Self { pos, potion, owner, radius: 3., age: 0, clock: 0., victims: Vec::new(), portal_cooldown: 0 }
+        Self { pos, potion, own: None, owner, radius: 3., age: 0, clock: 0., victims: Vec::new(), portal_cooldown: 0 }
     }
     /// v1.0 second gap round R8b: its box (`AreaEffectCloud.getDimensions`:
     /// `scalable(radius * 2, 0.5)`), for the portal step.
@@ -114,6 +122,16 @@ impl Cloud {
         min.y < self.pos.y + 0.5
             && max.y > self.pos.y
             && pos.with_y(0.).distance_squared(self.pos.with_y(0.)) <= f64::from(self.radius).powi(2)
+    }
+    /// `forEachEffect` with the lingering potion's `potion_duration_scale`,
+    /// a quarter unless the stack had its own.
+    fn effects(&self) -> impl Iterator<Item = Active> + use<> {
+        let scale = super::brew::scale(self.own, 0.25);
+        super::brew::effects(self.own, Some(self.potion)).map(move |a| a.scaled(scale))
+    }
+    /// The colour of its motes.
+    pub fn colour(&self) -> [u8; 3] {
+        super::brew::colour(self.own).unwrap_or_else(|| self.potion.colour())
     }
     fn dose(&mut self, key: u64) -> bool {
         if self.victims.iter().any(|&(id, until)| id == key && until > self.age) {
@@ -152,7 +170,7 @@ impl Cloud {
                 continue;
             }
             self.victims.retain(|&(_, until)| until > self.age);
-            if self.potion.effects().next().is_none() {
+            if self.effects().next().is_none() {
                 self.victims.clear();
                 continue;
             }
@@ -191,7 +209,8 @@ impl Cloud {
         if !self.contains(t.pos, min, max) || !self.dose(u64::from(t.id.0)) {
             return;
         }
-        for (effect, amplifier, ticks) in self.potion.effects() {
+        for active in self.effects() {
+            let Active { effect, amplifier, .. } = active;
             if effect.is_instant() {
                 let base = if effect == Effect::InstantDamage { 3. } else { -2. };
                 events.push(EntityEvent::PlayerMagic {
@@ -204,14 +223,14 @@ impl Cloud {
                     amount: base * (1u32 << amplifier.min(20)) as f32,
                 });
             } else {
-                events.push(EntityEvent::PlayerEffect { player: t.id, effect, amplifier, ticks: (ticks / 4).max(1) });
+                events.push(EntityEvent::potion_effect(t.id, active));
             }
         }
     }
     /// A mob that can take one of the effects, in reach and not dosed
     /// within its delay, takes them.
     fn dose_mob(&mut self, m: &mut Mob, rng: &mut Rng, events: &mut Vec<EntityEvent>) {
-        if !self.potion.effects().any(|(e, _, _)| m.kind.accepts_potion_effect(e)) {
+        if !self.effects().any(|a| m.kind.accepts_potion_effect(a.effect)) {
             return;
         }
         let (min, max) = m.aabb();
@@ -219,14 +238,15 @@ impl Cloud {
             return;
         }
         let undead = m.kind.inverted_healing();
-        for (effect, amp, ticks) in self.potion.effects() {
+        for active in self.effects() {
+            let Active { effect, amplifier: amp, ticks, .. } = active;
             if !m.kind.accepts_potion_effect(effect) {
                 continue;
             }
             if !effect.is_instant() {
-                m.effects.add(effect, amp, (ticks / 4).max(1));
+                m.effects.add_instance(active);
                 if effect == Effect::Weakness {
-                    m.weakness_left = m.weakness_left.max((ticks / 4) as f32 / 20.);
+                    m.weakness_left = m.weakness_left.max(ticks as f32 / 20.);
                 }
                 continue;
             }
@@ -262,14 +282,14 @@ impl Cloud {
     /// (`EnderDragon.addEffect` refuses the rest), and only a player's
     /// cloud takes its health.
     fn dose_dragon(&mut self, (hit, feet): (super::dragon::Hit, DVec3), events: &mut Vec<EntityEvent>) {
-        if !self.potion.effects().any(|(e, _, _)| e.is_instant()) {
+        if !self.effects().any(|a| a.effect.is_instant()) {
             return;
         }
         let (min, max) = super::dragon::WILD_SHAPE.aabb(feet);
         if !self.contains(feet, min, max) || !self.dose(dragon_key(hit)) {
             return;
         }
-        for (effect, amp, _) in self.potion.effects() {
+        for Active { effect, amplifier: amp, .. } in self.effects() {
             let amount = (1u32 << amp.min(20)) as f32;
             match effect {
                 Effect::InstantDamage => {
@@ -282,7 +302,17 @@ impl Cloud {
         }
     }
     pub fn save(&self) -> Value {
-        json!({"pos":self.pos.to_array(),"potion":self.potion.0,"owner":self.owner.map(|p|p.0),"radius":self.radius,"age":self.age,"clock":self.clock,"victims":self.victims,"portal_cooldown":self.portal_cooldown})
+        let mut v = self.for_guests();
+        if let Some(v) = v.as_object_mut() {
+            v.remove("colour");
+        }
+        super::brew::save(self.own, &mut v);
+        v
+    }
+    /// What a guest draws it from: as saved, with its colour for the stack
+    /// that gives it one.
+    pub(super) fn for_guests(&self) -> Value {
+        json!({"colour":super::brew::for_guests(self.own),"pos":self.pos.to_array(),"potion":self.potion.0,"owner":self.owner.map(|p|p.0),"radius":self.radius,"age":self.age,"clock":self.clock,"victims":self.victims,"portal_cooldown":self.portal_cooldown})
     }
     pub fn load(v: &Value) -> Option<Self> {
         let pos = v["pos"].as_array().filter(|a| a.len() == 3)?;
@@ -293,6 +323,7 @@ impl Cloud {
         let p = v["potion"].as_u64().filter(|i| *i < Potion::COUNT as u64)?;
         let mut s =
             Self::new(pos, Potion(p as u8), v["owner"].as_u64().and_then(|i| u32::try_from(i).ok()).map(PlayerId));
+        s.own = super::brew::load(v).or_else(|| super::brew::from_host(&v["colour"]));
         s.radius = v["radius"].as_f64().filter(|x| x.is_finite() && (0.5..=3.).contains(x))? as f32;
         s.age = v["age"].as_u64()?.min(610) as u32;
         s.portal_cooldown = super::portal_travel::saved_cooldown(&v["portal_cooldown"]);

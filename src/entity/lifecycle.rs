@@ -959,8 +959,10 @@ impl Entities {
             }
         }
         for e in &events {
-            if let EntityEvent::LingeringCloud { pos, potion, owner } = *e {
-                self.clouds.push(super::lingering::Cloud::new(pos, potion, owner));
+            if let EntityEvent::LingeringCloud { pos, potion, own, owner } = *e {
+                let mut cloud = super::lingering::Cloud::new(pos, potion, owner);
+                cloud.own = own;
+                self.clouds.push(cloud);
             }
         }
         events.retain(|e| !matches!(e, EntityEvent::LingeringCloud { .. }));

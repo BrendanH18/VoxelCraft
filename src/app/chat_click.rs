@@ -429,23 +429,9 @@ pub(super) fn hover_tooltip(ui: &mut Ui, lines: &[Text], (mx, my): (f32, f32)) {
     if lines.is_empty() {
         return;
     }
-    let (sw, sh) = ui.size();
-    let w = lines.iter().map(Ui::styled_width).fold(0.0, f32::max);
-    let h = 10.0 * lines.len() as f32 + if lines.len() > 1 { 2.0 } else { 0.0 } - 2.0;
-    let mut x = (mx + 12.0).floor();
-    if x + w > sw {
-        x = (mx - 24.0 - w).max(4.0).floor();
-    }
-    let mut y = (my - 12.0).floor();
-    if y + h + 3.0 > sh {
-        y = (sh - h - 3.0).floor();
-    }
-    style::tooltip_box(ui, x, y, w, h);
-    let mut ty = y;
-    for (i, line) in lines.iter().enumerate() {
-        ui.styled(x, ty, line, WHITE);
-        ty += 10.0 + if i == 0 { 2.0 } else { 0.0 };
-    }
+    let (w, h) = super::tooltips::size(lines);
+    let at = super::tooltips::beside((mx, my), ui.size(), w, h);
+    super::tooltips::draw(ui, lines, at);
 }
 
 #[cfg(test)]

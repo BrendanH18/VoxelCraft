@@ -147,7 +147,7 @@ impl ItemEntity {
         self.age += dtf;
         self.pickup_delay = (self.pickup_delay - dtf).max(0.0);
         if self.age >= LIFETIME
-            || (!self.stack.item.fire_resistant()
+            || (self.stack.hurt_by(crate::simulation::damage::DamageType::InFire)
                 && physics::touches_block(world, self.pos, SHAPE, |b| b.is_lava() || b.is_fire()))
         {
             return false;

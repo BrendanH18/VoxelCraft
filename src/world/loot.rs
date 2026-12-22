@@ -551,7 +551,7 @@ pub(crate) fn enchant_with_cost(
     options: &serde_json::Value,
     rng: &mut dyn Random,
 ) {
-    let mut enchantability = crate::enchant::enchantability(stack.item);
+    let mut enchantability = stack.enchantability();
     if enchantability == 0 && (name.ends_with("_spear") || name.ends_with("_sword")) {
         enchantability = match name.split('_').next().unwrap_or("") {
             "wooden" => 15,

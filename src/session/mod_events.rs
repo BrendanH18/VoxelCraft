@@ -94,6 +94,7 @@ impl PlayerSession {
     /// before `Vitals::hurt` hears of it. Costs one check without mods.
     #[inline]
     pub fn expect_hit(&mut self, cause: Cause) {
+        self.hands.hit_kind = Some(cause.kind);
         if self.mods.wants_hurt() {
             self.expect_hit_now(cause);
         } else if self.vitals.gate.is_some() {
@@ -306,7 +307,9 @@ impl PlayerSession {
     /// What came of [`PlayerSession::click_item`]. Food, a bow and the like
     /// are told of once they are used, not when the button goes down.
     pub(super) fn tell_item_click(&self, click: Option<ItemClick>, acted: bool) {
-        if let Some(c) = click.filter(|c| acted || !super::hands::claims_use(c.stack.item, true)) {
+        if let Some(c) = click.filter(|c| {
+            acted || !super::hands::claims_use(&c.stack, crate::content::consumption::meal(&c.stack).is_some())
+        }) {
             self.tell_item_used(Some(c.stack), self.clicks.off, c.on, acted);
         }
     }

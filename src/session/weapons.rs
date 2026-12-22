@@ -317,14 +317,15 @@ impl PlayerSession {
     /// What every landed stab costs: wear and exhaustion, and the slowed,
     /// unsprinting attacker after an extra knockback.
     fn after_stab(&mut self, slot: usize, knocked: bool) {
-        self.count_hit(self.inventory.get(slot).map(|s| s.item));
+        let stack = self.inventory.get(slot);
+        self.count_hit(stack);
         if knocked {
             self.player.vel = crate::knockback::slow_attacker(self.player.vel);
             self.player.sprinting = false;
         }
         if self.mode.is_survival() {
             self.vitals.hunger.exhaust(crate::simulation::survival::EXHAUST_ATTACK);
-            let _ = self.inventory.wear(slot, 1);
+            let _ = self.inventory.wear(slot, stack.map_or(0, |s| s.attack_wear()));
         }
     }
 

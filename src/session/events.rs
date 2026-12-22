@@ -324,6 +324,9 @@ impl PlayerSession {
 
     /// `Equippable.swapWithEquipmentSlot`: puts the held armour on.
     pub fn equip_held(&mut self, slot: usize, world: &World) -> bool {
+        if self.item_cooling_down(slot) {
+            return false;
+        }
         let stack = self.inventory.get(slot);
         let held = stack.map(|s| s.item);
         // v1.13 Track 5: a mod is asked once it is sure to go on.
@@ -342,9 +345,9 @@ impl PlayerSession {
     }
 
     /// `ItemStack.hurtEnemy`: hitting a living target with a weapon uses it.
-    pub fn count_hit(&mut self, held: Option<Item>) {
-        if let Some(item) = held.filter(|&i| crate::mining::wear(i, true) > 0) {
-            self.record(PlayerEvent::Used(item));
+    pub fn count_hit(&mut self, held: Option<Stack>) {
+        if let Some(stack) = held.filter(Stack::is_weapon) {
+            self.record(PlayerEvent::Used(stack.item));
         }
     }
 

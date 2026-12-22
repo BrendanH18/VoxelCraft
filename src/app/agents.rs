@@ -440,7 +440,7 @@ pub(super) fn profile(name: &str, b: &Bot, dimension: &str) -> Value {
     }
     // v1.7 Track 6: `/attribute`'s base values and modifiers.
     let attributes = &b.agent.session.vitals.attributes;
-    if !attributes.is_empty() {
+    if !attributes.unsaved() {
         profile["attributes"] = attributes.to_json();
     }
     // v1.8 Track 7: the locator bar icon, when it has data.

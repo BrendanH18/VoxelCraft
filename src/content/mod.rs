@@ -29,6 +29,7 @@ pub mod mount_slots;
 pub mod placement;
 pub mod spawn_egg;
 pub mod spyglass;
+pub mod tooltip;
 pub mod trim;
 // v1.5 Track 1: wolf coats.
 pub mod wolf_variant;

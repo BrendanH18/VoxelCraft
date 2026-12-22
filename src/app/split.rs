@@ -843,6 +843,7 @@ impl Game {
         }
         let hud = super::hud::HudPlayer {
             inventory: &a.inventory,
+            armor: a.session.armor().0,
             vitals: &a.vitals,
             selected: a.selected,
             survival: !a.creative,

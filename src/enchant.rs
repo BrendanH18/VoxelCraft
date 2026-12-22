@@ -922,13 +922,33 @@ pub fn bookshelves(world: &crate::world::World, table: glam::IVec3) -> u32 {
 
 /// Whether the enchanting table takes this stack (one unenchanted item).
 pub fn table_accepts(stack: Stack) -> bool {
-    enchantability(stack.item) > 0 && stack.enchants.is_empty()
+    Enchantee::from(stack).value > 0 && stack.enchants.is_empty()
+}
+
+/// v1.14 Track 6: what is being enchanted: the item, and how readily it
+/// takes enchantments (`Enchantable.value`), which a stack may say itself.
+#[derive(Clone, Copy, Debug)]
+pub struct Enchantee {
+    item: Item,
+    value: u32,
+}
+
+impl From<Item> for Enchantee {
+    fn from(item: Item) -> Self {
+        Self { item, value: enchantability(item) }
+    }
+}
+
+impl From<Stack> for Enchantee {
+    fn from(stack: Stack) -> Self {
+        Self { item: stack.item, value: stack.enchantability() }
+    }
 }
 
 /// Java's `getEnchantmentCost`: the level cost of offer `slot` (0..3) with
 /// `bookshelves` around the table.
-fn offer_cost(rng: &mut JavaRandom, slot: usize, bookshelves: u32, item: Item) -> u32 {
-    if enchantability(item) == 0 {
+fn offer_cost(rng: &mut JavaRandom, slot: usize, bookshelves: u32, item: Enchantee) -> u32 {
+    if item.value == 0 {
         return 0;
     }
     let shelves = bookshelves.min(15) as i32;
@@ -1002,11 +1022,13 @@ fn weighted_pick<R: crate::world::loot::Random>(rng: &mut R, list: &[(Enchantmen
 /// `cost` levels.
 fn select<R: crate::world::loot::Random>(
     rng: &mut R,
-    item: Item,
+    item: impl Into<Enchantee>,
     cost: u32,
     options: Options,
 ) -> Vec<(Enchantment, u8)> {
-    let ench = enchantability(item) as i32;
+    let Enchantee { item, value } = item.into();
+    // `Enchantable` holds any positive int; past this nothing changes.
+    let ench = value.min(1 << 20) as i32;
     let mut picked = Vec::new();
     if ench == 0 {
         return picked;
@@ -1034,14 +1056,14 @@ fn select<R: crate::world::loot::Random>(
 
 /// Java's `getEnchantmentList`: what offer `slot` will apply, seeded by the
 /// player's enchantment seed. A book loses one of several at random.
-pub fn offer_enchants(seed: i32, item: Item, slot: usize, cost: u32) -> Vec<(Enchantment, u8)> {
+pub fn offer_enchants(seed: i32, item: impl Into<Enchantee>, slot: usize, cost: u32) -> Vec<(Enchantment, u8)> {
     let mut rng = JavaRandom::new(seed.wrapping_add(slot as i32) as i64);
-    offer_list(&mut rng, item, cost)
+    offer_list(&mut rng, item.into(), cost)
 }
 
-fn offer_list(rng: &mut JavaRandom, item: Item, cost: u32) -> Vec<(Enchantment, u8)> {
+fn offer_list(rng: &mut JavaRandom, item: Enchantee, cost: u32) -> Vec<(Enchantment, u8)> {
     let mut list = select(rng, item, cost, Options::Table);
-    if item == Item::BOOK && list.len() > 1 {
+    if item.item == Item::BOOK && list.len() > 1 {
         list.remove(rng.next_bounded(list.len() as i32) as usize);
     }
     list
@@ -1092,7 +1114,8 @@ pub struct Offer {
 
 /// Java's `EnchantmentMenu.slotsChanged`: the offers for `item` with
 /// `bookshelves` around the table.
-pub fn offers(seed: i32, item: Item, bookshelves: u32) -> [Offer; 3] {
+pub fn offers(seed: i32, item: impl Into<Enchantee>, bookshelves: u32) -> [Offer; 3] {
+    let item = item.into();
     let mut rng = JavaRandom::new(seed as i64);
     let mut out = [Offer::default(); 3];
     for (slot, o) in out.iter_mut().enumerate() {
@@ -1172,7 +1195,7 @@ pub fn anvil_menu(left: Stack, right: Option<Stack>, name: Option<&str>, creativ
         let book = right.item == Item::ENCHANTED_BOOK;
         let max = left.durability();
         if let Some(max) = max
-            && repairs(left.item, right.item)
+            && left.own_repair(&right).unwrap_or_else(|| repairs(left.item, right.item))
         {
             let mut fix = out.damage.min(max / 4);
             if fix == 0 {

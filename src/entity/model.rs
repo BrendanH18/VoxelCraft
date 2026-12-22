@@ -756,7 +756,7 @@ mod villager_outfit;
 mod warden;
 mod wither;
 mod wolf;
-pub(crate) mod worn_head;
+pub mod worn_head;
 pub use conduit::build_conduits;
 pub use elder_curse::{CURSE_TICKS, build_elder_curse};
 pub use lectern_book::{BOOK_SHEET_LAYER, build_lectern_books, sheet_pixels as lectern_book_sheet};
@@ -1470,7 +1470,7 @@ pub fn build<'a>(
             // v1.1 Track 5 + v1.3 Track 1 (PRO-06): `CustomHeadLayer` draws a
             // worn head or skull on both adults and babies (`HumanoidMobRenderer`,
             // piglins' and zombie villagers' own transforms).
-            if let Some(stack) = worn_head::worn_skull(m.equipment.get(crate::entity::equipment::Slot::Head).copied()) {
+            if let Some(stack) = worn_head::worn_item(m.equipment.get(crate::entity::equipment::Slot::Head).copied()) {
                 let head = if m.is_baby() {
                     let p = posed[5];
                     (p.pivot, p.rot)
@@ -1541,7 +1541,9 @@ pub fn build<'a>(
                 m.kind,
                 MobKind::Pillager | MobKind::Vindicator | MobKind::Evoker | MobKind::Illusioner | MobKind::CopperGolem
             ))
-            && let Some(stack) = worn_head::worn_skull(m.equipment.get(crate::entity::equipment::Slot::Head).copied())
+            && let Some(stack) = worn_head::worn_item(m.equipment.get(crate::entity::equipment::Slot::Head).copied())
+            // Drawn above.
+            && (villager_like || captain_banner::worn_banner(m).is_none())
         {
             let head = if m.kind == MobKind::CopperGolem {
                 posed.get(1).copied()
@@ -1855,7 +1857,7 @@ pub fn build_fireworks(rockets: &[super::firework::Rocket], camera: DVec3, alpha
 pub fn build_potions(potions: &[super::potion::ThrownPotion], camera: DVec3, alpha: f64, out: &mut EntityMesh) {
     for p in potions {
         let rel = (p.previous_pos.lerp(p.pos, alpha) - camera).as_vec3();
-        let colour = p.potion.colour();
+        let colour = p.colour();
         let flask = [
             cube([-2.0, -2.0, -2.0], [2.0, 2.0, 2.0], colour, 16),
             cube([-1.0, 2.0, -1.0], [1.0, 3.5, 1.0], [150, 150, 158], 8),
@@ -2480,7 +2482,7 @@ fn charged_aura(m: &Mob, rel: Vec3, time: f32, out: &mut EntityMesh) {
 /// Deterministic original motes for lingering area-effect clouds.
 pub fn build_clouds(clouds: &[super::lingering::Cloud], camera: DVec3, out: &mut EntityMesh) {
     for c in clouds {
-        let colour = c.potion.colour();
+        let colour = c.colour();
         for i in 0..24 {
             let angle = i as f32 * 2.399963 + c.age as f32 * 0.045;
             let r = c.radius * ((i as f32 + 0.5) / 24.).sqrt();

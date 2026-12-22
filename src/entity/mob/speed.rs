@@ -106,7 +106,7 @@ impl Mob {
     }
 
     fn work_out_speed(&self) -> f64 {
-        let changes = self.attributes.as_deref().filter(|a| a.instance("movement_speed").is_some());
+        let changes = self.attributes.as_deref().filter(|a| a.touches("movement_speed"));
         if changes.is_none() && self.custom_def().is_none_or(|d| d.speed.is_none()) {
             return 1.0;
         }

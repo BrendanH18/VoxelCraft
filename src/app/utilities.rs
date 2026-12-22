@@ -219,7 +219,7 @@ impl Game {
         }
         let (Some(d), Some(held)) = (entities.decor.last_mut(), held) else { return };
         let stack = voxelcraft::inventory::Stack::new(held, 1);
-        match decor::stand_slot(held) {
+        match decor::stand_slot(&stack) {
             Some(piece) if d.kind == decor::Kind::Stand => d.armor[piece as usize] = Some(stack),
             _ if matches!(d.kind, decor::Kind::Frame { .. }) => d.item = Some(stack),
             _ => log::warn!("--decor {pos}: a {} can't hold {}", item.name(), held.name()),

@@ -318,7 +318,7 @@ impl Cells for InventoryCells<'_> {
     }
 
     fn may_place(&mut self, i: usize, stack: &Stack) -> bool {
-        Self::piece(Self::ORDER[i]).is_none_or(|p| stack.item.wear_slot() == Some(p))
+        Self::piece(Self::ORDER[i]).is_none_or(|p| stack.wear_slot() == Some(p))
     }
 
     fn may_pickup(&mut self, i: usize) -> bool {

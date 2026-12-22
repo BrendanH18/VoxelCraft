@@ -106,6 +106,7 @@ pub use crate::simulation::survival;
 pub(crate) use settings::{RENDER_SCALE, RENDER_SCALE_STEP};
 pub use voxelcraft::rules::GameMode;
 mod title;
+mod tooltips;
 mod weather;
 // v1.7 Track 5: the world border's wall and warning.
 mod wither;
@@ -1767,7 +1768,7 @@ impl Game {
     /// draws it: in its rarity's colour, italic when custom (v1.8 Track 5).
     fn show_selected_name(&mut self) {
         if let Some(s) = self.session.inventory.get(self.body.actions.selected) {
-            self.popup = (item_title(&s).in_color(rarity_rgb(&s)), Instant::now());
+            self.popup = (item_title(&s).in_color(s.rarity().color()), Instant::now());
         }
     }
 
@@ -1874,7 +1875,7 @@ impl Game {
         cause: impl Into<voxelcraft::simulation::damage::Cause>,
         toward: Option<glam::DVec3>,
     ) -> f32 {
-        self.damage_player_shielded(amount, cause, toward, false).0
+        self.damage_player_shielded(amount, cause, toward, 0.0).0
     }
 
     /// v1.0 second gap round R3: [`Game::damage_player_from`] for a living
@@ -1887,9 +1888,10 @@ impl Game {
         amount: f32,
         cause: impl Into<voxelcraft::simulation::damage::Cause>,
         toward: Option<glam::DVec3>,
-        disables: bool,
+        disables: f32,
     ) -> (f32, bool) {
         let cause = cause.into();
+        let mut amount = amount;
         if let Some(toward) = toward {
             let slot = self.body.actions.selected;
             self.session.expect_hit(cause);
@@ -1900,7 +1902,10 @@ impl Game {
                 if hit.broke {
                     self.show_popup("Shield broke");
                 }
-                return (0.0, true);
+                if hit.stopped() {
+                    return (0.0, true);
+                }
+                amount = hit.left;
             }
         }
         (self.damage_player_armored(amount, cause), false)
@@ -3166,7 +3171,10 @@ impl Game {
             items::shot_sound(&mut self.audio, shot.ranged);
         }
         let aiming = self.attacking();
-        self.with_hands(|hands| hands.act(acting, dt, aiming));
+        self.with_hands(|hands| {
+            hands.finish_teleport();
+            hands.act(acting, dt, aiming);
+        });
     }
 
     /// v1.0 R2: the host's `ServerPlayerGameMode.tick`, every tick after
@@ -4031,28 +4039,7 @@ fn capitalize(s: &str) -> String {
 /// otherwise (`ItemStack.getStyledHoverName`); the caller's colour is the
 /// rarity's.
 fn item_title(stack: &crate::inventory::Stack) -> voxelcraft::text::Text {
-    if let Some(name) = stack.name.text() {
-        return name.under(&voxelcraft::text::Style::italic());
-    }
-    voxelcraft::text::Text::plain(voxelcraft::resource_pack::lang::stack_title(stack, capitalize(stack.display_name())))
-}
-
-/// v1.8 Track 5: a stack's `Rarity.color()` as its tooltip draws it: epic
-/// light purple, rare or enchanted aqua (an enchanted book stays yellow),
-/// uncommon yellow, else white.
-fn rarity_rgb(stack: &crate::inventory::Stack) -> u32 {
-    use voxelcraft::text::{AQUA, LIGHT_PURPLE, WHITE, YELLOW};
-    if stack.item.is_epic() {
-        LIGHT_PURPLE
-    } else if stack.item == Item::ENCHANTED_BOOK {
-        YELLOW
-    } else if stack.item.is_rare() || !stack.enchants.is_empty() {
-        AQUA
-    } else if stack.item.is_uncommon() {
-        YELLOW
-    } else {
-        WHITE
-    }
+    voxelcraft::content::tooltip::title(stack)
 }
 
 /// Single-player pause, as Java's integrated server pauses only while it is

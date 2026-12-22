@@ -72,68 +72,8 @@ pub type Patch = BTreeMap<&'static str, Option<String>>;
 // The values
 // ---------------------------------------------------------------------------
 
-/// `EquipmentSlot`, in Java's order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GearSlot {
-    Mainhand,
-    Offhand,
-    Feet,
-    Legs,
-    Chest,
-    Head,
-    Body,
-    Saddle,
-}
-
-impl GearSlot {
-    pub const ALL: [GearSlot; 8] = [
-        GearSlot::Mainhand,
-        GearSlot::Offhand,
-        GearSlot::Feet,
-        GearSlot::Legs,
-        GearSlot::Chest,
-        GearSlot::Head,
-        GearSlot::Body,
-        GearSlot::Saddle,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            GearSlot::Mainhand => "mainhand",
-            GearSlot::Offhand => "offhand",
-            GearSlot::Feet => "feet",
-            GearSlot::Legs => "legs",
-            GearSlot::Chest => "chest",
-            GearSlot::Head => "head",
-            GearSlot::Body => "body",
-            GearSlot::Saddle => "saddle",
-        }
-    }
-
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|s| s.name() == name)
-    }
-
-    /// The armor slot of a player or a mob this is.
-    pub fn piece(self) -> Option<ArmorPiece> {
-        match self {
-            GearSlot::Head => Some(ArmorPiece::Helmet),
-            GearSlot::Chest => Some(ArmorPiece::Chestplate),
-            GearSlot::Legs => Some(ArmorPiece::Leggings),
-            GearSlot::Feet => Some(ArmorPiece::Boots),
-            _ => None,
-        }
-    }
-
-    pub fn of_piece(piece: ArmorPiece) -> Self {
-        match piece {
-            ArmorPiece::Helmet => GearSlot::Head,
-            ArmorPiece::Chestplate => GearSlot::Chest,
-            ArmorPiece::Leggings => GearSlot::Legs,
-            ArmorPiece::Boots => GearSlot::Feet,
-        }
-    }
-}
+/// `EquipmentSlot`.
+pub use crate::entity::equipment::Slot as GearSlot;
 
 /// `EquipmentSlotGroup`, in Java's order, which is the order of a tooltip's
 /// headings.
@@ -193,7 +133,7 @@ impl SlotGroup {
         use GearSlot as S;
         match self {
             SlotGroup::Any => true,
-            SlotGroup::Hand => matches!(slot, S::Mainhand | S::Offhand),
+            SlotGroup::Hand => matches!(slot, S::MainHand | S::OffHand),
             SlotGroup::Armor => matches!(slot, S::Feet | S::Legs | S::Chest | S::Head | S::Body),
             one => one.name() == slot.name(),
         }
@@ -408,6 +348,11 @@ impl Equippable {
     /// `canBeEquippedBy`.
     pub fn worn_by(&self, entity: &str) -> bool {
         self.allowed_entities.as_ref().is_none_or(|s| s.holds_entity(entity))
+    }
+
+    /// The sound event of it going on.
+    pub fn equip_sound(&self) -> &str {
+        self.equip_sound.as_deref().unwrap_or("item.armor.equip_generic")
     }
 }
 
@@ -1313,6 +1258,12 @@ impl PotionContents {
         self.effects().next().is_some()
     }
 
+    /// `forEachEffect` with a `potion_duration_scale`
+    /// (`MobEffectInstance.withScaledDuration`): at least a tick each.
+    pub fn scaled(&self, scale: f32) -> impl Iterator<Item = Active> {
+        self.effects().map(move |a| a.scaled(scale))
+    }
+
     /// `getColorOr`: its own colour, or its visible effects' mixed by
     /// level, or `otherwise`.
     pub fn colour_or(&self, otherwise: [u8; 3]) -> [u8; 3] {
@@ -1423,7 +1374,7 @@ impl Stack {
     }
 
     /// This stack with the component as its item has it.
-    fn without_own(self, id: &str) -> Stack {
+    pub(crate) fn without_own(self, id: &str) -> Stack {
         if self.extra.is_none_or(|e| !e.own.contains_key(id)) {
             return self;
         }
@@ -1596,9 +1547,9 @@ impl Stack {
         self.item.as_armor().filter(|_| self.own_modifiers().is_none())
     }
 
-    /// The item whose attack damage and speed it has: none (a bare hand's)
-    /// when its own modifiers replace them.
-    pub fn attack_item(&self) -> Option<Item> {
+    /// The item, where its numbers (attack damage and speed, an animal's
+    /// armor) count: none when the stack's own modifiers replace them.
+    pub fn stat_item(&self) -> Option<Item> {
         self.own_modifiers().is_none().then_some(self.item)
     }
 
@@ -1688,6 +1639,16 @@ impl Stack {
         own.repairable.as_ref().map(|s| s.holds_item(&crate::content::advanced_tooltip::java_id(with)))
     }
 
+    /// `enchantable`: how readily an enchanting table takes it, 0 for not
+    /// at all.
+    pub fn enchantability(&self) -> u32 {
+        match self.own() {
+            Some(o) if o.removes("enchantable") => 0,
+            Some(Own { enchantable: Some(value), .. }) => *value,
+            _ => crate::enchant::enchantability(self.item),
+        }
+    }
+
     /// `weapon`: its own, `Some(None)` where it takes the item's away.
     pub fn own_weapon(&self) -> Option<Option<Weapon>> {
         let own = self.own()?;
@@ -1695,6 +1656,59 @@ impl Stack {
             return Some(None);
         }
         own.weapon.map(Some)
+    }
+
+    /// Whether it has a `weapon` component, so that a hit uses it.
+    pub fn is_weapon(&self) -> bool {
+        self.own_weapon().map_or_else(|| crate::mining::wear(self.item, true) > 0, |own| own.is_some())
+    }
+
+    /// `Weapon.itemDamagePerAttack` for a hit on a mob or player with it.
+    pub fn attack_wear(&self) -> u16 {
+        match self.own_weapon() {
+            Some(own) => own.map_or(0, |w| w.item_damage_per_attack.min(u32::from(u16::MAX)) as u16),
+            None => crate::mining::wear(self.item, true),
+        }
+    }
+
+    /// Its own `use_cooldown`; `Some(None)` where it takes the item's away.
+    pub fn own_cooldown(&self) -> Option<Option<&'static UseCooldown>> {
+        let own = self.own()?;
+        if own.removes("use_cooldown") {
+            return Some(None);
+        }
+        own.use_cooldown.as_ref().map(Some)
+    }
+
+    /// `LivingEntity.getSecondsToDisableBlocking` with it in hand: how long
+    /// its hit keeps a shield down. An axe's is five seconds.
+    pub fn disables_blocking_for(&self) -> f32 {
+        match self.own_weapon() {
+            Some(own) => own.map_or(0.0, |w| w.disable_blocking_for_seconds),
+            None => {
+                let axe = self.item.as_tool().is_some_and(|(kind, _)| kind == crate::item::ToolKind::Axe);
+                if axe { 5.0 } else { 0.0 }
+            }
+        }
+    }
+
+    /// What holding use with it blocks, if anything (`blocks_attacks`).
+    pub fn blocks_attacks(&self) -> Option<Blocks> {
+        match self.own() {
+            Some(o) if o.removes("blocks_attacks") => None,
+            Some(Own { blocks_attacks: Some(own), .. }) => Some(Blocks::Own(own)),
+            _ => (self.item == Item::SHIELD).then_some(Blocks::Shield),
+        }
+    }
+
+    /// `use_remainder`: what is left of one that was used up.
+    pub fn remainder(&self) -> Option<Stack> {
+        match self.own() {
+            Some(o) if o.removes("use_remainder") => None,
+            Some(Own { use_remainder: Some(left), .. }) => Some(*left),
+            _ if self.item.as_potion().is_some() => Some(Stack::new(Item::GLASS_BOTTLE, 1)),
+            _ => self.item.remainder().map(|i| Stack::new(i, 1)),
+        }
     }
 
     /// The potion its item or its number tells: a potion's, a splash
@@ -1777,6 +1791,14 @@ impl Stack {
             }),
         }
     }
+}
+
+/// What [`Stack::blocks_attacks`] says.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Blocks {
+    /// The shield's (`Items.SHIELD`), whose numbers the session has.
+    Shield,
+    Own(&'static BlocksAttacks),
 }
 
 /// What [`Stack::death_protection`] does.

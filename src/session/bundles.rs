@@ -60,11 +60,10 @@ impl PlayerSession {
         // The off hand's bundle is used only when the main hand's item has
         // no use of its own that comes first (as for the brush).
         let off = self.inventory.offhand.map(|s| s.item).filter(|&i| bundle::is_bundle(i))?;
-        let main_uses = main.is_some_and(|i| {
-            i == Item::SHIELD
-                || i.food().is_some() && self.can_eat(i)
-                || i.is_drink()
-                || matches!(i, Item::BOW | Item::CROSSBOW | Item::CHARGED_CROSSBOW | Item::BRUSH)
+        let main_uses = self.inventory.get(slot).is_some_and(|s| {
+            s.blocks_attacks().is_some()
+                || self.consumes(&s)
+                || matches!(s.item, Item::BOW | Item::CROSSBOW | Item::CHARGED_CROSSBOW | Item::BRUSH)
         });
         (!main_uses).then_some((true, off))
     }

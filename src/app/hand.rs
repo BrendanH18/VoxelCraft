@@ -230,7 +230,7 @@ impl HandAnim {
             glowing: vitals.effects.glowing() && vitals.death_time().is_none(),
             // Set where the player's name is known (`getTeamColor`).
             outline: None,
-            elytra: worn[1].is_some_and(|s| s.item == voxelcraft::content::elytra::ELYTRA),
+            elytra: voxelcraft::content::elytra::shows_wings(worn[1]),
             burning: vitals.burning(),
             view: glam::Vec3::ZERO,
             // The host's own come from its settings where its model is drawn.
@@ -239,8 +239,9 @@ impl HandAnim {
             left_handed: false,
             // R11f: likewise the shoulder parrots.
             shoulders: [None; 2],
-            // v1.1 Track 5 (PRO-06): a worn head or skull.
-            head: worn[0].filter(|s| crate::world::skulls::kind_of_item(s.item).is_some()),
+            // v1.1 Track 5 (PRO-06): a worn head or skull; v1.14 Track 6: or
+            // anything else the head slot shows as an item.
+            head: crate::entity::model::worn_head::worn_item(worn[0]),
             // v1.5 Track 6 (DEF-04): likewise the skin (`Game::update_skins`).
             skin: Default::default(),
         }

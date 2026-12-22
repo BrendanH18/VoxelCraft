@@ -78,18 +78,7 @@ pub(super) fn item_name(stack: &Stack) -> String {
 /// rarity's colour (`Rarity.color()`: epic light purple, rare or
 /// enchanted aqua, uncommon yellow, else white), showing the item on hover.
 pub(super) fn item_display(stack: &Stack) -> crate::text::Text {
-    use crate::text::{AQUA, HoverEvent, LIGHT_PURPLE, Style, Text, WHITE, YELLOW};
-    let rgb = if stack.item.is_epic() {
-        LIGHT_PURPLE
-    } else if stack.item == crate::item::Item::ENCHANTED_BOOK {
-        YELLOW
-    } else if stack.item.is_rare() || !stack.enchants.is_empty() {
-        AQUA
-    } else if stack.item.is_uncommon() {
-        YELLOW
-    } else {
-        WHITE
-    };
+    use crate::text::{HoverEvent, Style, Text};
     let name = match stack.name.text() {
         Some(name) => name.under(&Style::italic()),
         None => Text::plain(title_case(stack.display_name())),
@@ -99,7 +88,7 @@ pub(super) fn item_display(stack: &Stack) -> crate::text::Text {
     let mut out = Text::plain("[");
     out.append(&name);
     out.append(&Text::plain("]"));
-    out.under(&Style::color(rgb).with_hover(hover))
+    out.under(&Style::color(stack.rarity().color()).with_hover(hover))
 }
 
 impl Server<'_> {
@@ -911,8 +900,8 @@ impl Server<'_> {
         }
         let s = &mut *self.players[i].session;
         s.expect_hit(cause);
+        let (points, toughness) = s.armor();
         let inv = &s.inventory;
-        let (points, toughness) = (inv.armor_points(), inv.armor_toughness());
         let (landed, taken) = s.vitals.hurt(amount, cause, s.mode.invulnerable(), |a| {
             let (a, _) = crate::simulation::damage::after_armor(a, cause, points, toughness);
             enchant::protect(a, &inv.armor, cause)

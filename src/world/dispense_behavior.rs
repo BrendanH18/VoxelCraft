@@ -499,8 +499,7 @@ impl World {
                 }
             }
             Step::Equip => {
-                let done =
-                    dispensing::equippable(stack.item).is_some() && entities.equip_dispensed(front, one, players);
+                let done = dispensing::equippable_of(&stack).is_some() && entities.equip_dispensed(front, one, players);
                 if done {
                     self.consume_one(p, slot, stack);
                 }

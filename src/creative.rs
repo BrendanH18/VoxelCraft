@@ -430,39 +430,14 @@ pub fn matches(stack: &Stack, query: &str) -> bool {
 }
 
 /// v1.12 Track 7: the lines of `stack`'s tooltip as the creative screen
-/// shows them with advanced tooltips off (`ItemStack.getTooltipLines` with
-/// `TooltipFlag.NORMAL.asCreative()`, which `SessionSearchTrees
-/// .updateCreativeTooltips` indexes for the search tab; the item id is
-/// an advanced line, so only `namespace:path` searches read it): the name,
-/// then what the game's tooltips add (`app::hud`'s `stack_tooltip`): a
-/// potion's effects, an armor trim's upgrade, a shulker box's contents, a
-/// firework's flight and stars, a decorated pot's sides, enchantments, a
-/// banner's or shield's layers, and `can_break` and `can_place_on`.
+/// shows them with advanced tooltips off and no player
+/// (`ItemStack.getTooltipLines` with `TooltipFlag.NORMAL.asCreative()`,
+/// which `SessionSearchTrees.updateCreativeTooltips` indexes for the search
+/// tab; the item id is an advanced line, so only `namespace:path` searches
+/// read it).
 pub fn tooltip_text(stack: &Stack) -> Vec<String> {
-    use crate::content::{banner_patterns, fireworks, shulker_box, trim};
-    let mut lines = vec![stack.display_name().to_string()];
-    lines.extend(crate::inventory::extra::container_loot_line(stack));
-    let potion = stack
-        .item
-        .as_potion()
-        .or(stack.item.as_splash_potion())
-        .or(stack.lingering_contents())
-        .or(stack.arrow_potion());
-    if let Some(potion) = potion {
-        lines.extend(potion.describe_lines());
-    } else {
-        lines.extend(trim::tooltip_lines(stack).into_iter().map(|(line, _)| line));
-        lines.extend(shulker_box::tooltip_lines(stack));
-        lines.extend(fireworks::tooltip_lines(stack));
-        lines.extend(crate::world::utilities::pots::tooltip_lines(stack));
-        let enchants = if stack.item == Item::ENCHANTED_BOOK { "stored_enchantments" } else { "enchantments" };
-        if crate::inventory::extra::shows(stack, enchants) {
-            lines.extend(stack.enchants.lines().into_iter().map(|(line, _)| line));
-        }
-        lines.extend(banner_patterns::layer_lines(stack));
-    }
-    lines.extend(crate::inventory::extra::tooltip_lines(stack).into_iter().map(|(line, _)| line));
-    lines
+    use crate::content::tooltip::{Viewer, words};
+    words(stack, &Viewer { creative: true, ..Viewer::default() })
 }
 
 /// What the search tab matches a stack by: its creative tooltip's lines

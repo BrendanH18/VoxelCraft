@@ -24,6 +24,10 @@ pub struct Arrow {
     /// True even for an empty tipped arrow (no potion component).
     pub tipped: bool,
     pub potion: Option<crate::potion::Potion>,
+    /// v1.14 Track 6: the stack it was, where that has components of its
+    /// own (`AbstractArrow.pickupItemStack`): its contents and what is
+    /// picked up again.
+    pub own: Option<crate::inventory::Stack>,
     pub custom_effect: Option<(crate::simulation::effects::Effect, u8, u32)>,
     /// v0.15 Track D: a spectral arrow (`SpectralArrow`), which gives what
     /// it hits Glowing for 200 ticks and picks up as a spectral arrow.
@@ -155,6 +159,7 @@ impl Arrow {
             portal_cooldown: 0,
             tipped: false,
             potion: None,
+            own: None,
             custom_effect: None,
             spectral: false,
             pos: from,
@@ -189,7 +194,7 @@ impl Arrow {
     /// saved, as in Java.
     pub(super) fn save(&self) -> serde_json::Value {
         use super::saved_projectiles::v3;
-        serde_json::json!({
+        let mut v = serde_json::json!({
             "pos": v3(self.pos),
             "motion": v3(self.vel),
             "dir": [self.dir.x, self.dir.y, self.dir.z],
@@ -219,7 +224,9 @@ impl Arrow {
             "uuid": super::holder::save(self.uuid),
             // v1.12 Track 6: Java's `Tags`, once it has any.
             "tags": super::tags::save(self.tags),
-        })
+        });
+        super::brew::save(self.own, &mut v);
+        v
     }
 
     /// v1.1 Track 3: `AbstractArrow.soundEvent`, which `onHitEntity` and
@@ -268,6 +275,7 @@ impl Arrow {
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             tipped: v["tipped"].as_bool().unwrap_or(false),
             potion: v["potion"].as_str().and_then(crate::potion::Potion::from_id),
+            own: super::brew::saved(v),
             custom_effect,
             spectral: v["spectral"].as_bool().unwrap_or(false),
             pos,
@@ -309,6 +317,7 @@ impl Arrow {
             portal_cooldown: 0,
             tipped: false,
             potion: None,
+            own: None,
             custom_effect: None,
             spectral: false,
             pos: eye + dir * 0.3,
@@ -416,7 +425,8 @@ impl Arrow {
                 return true;
             }
             // Arrow.tick clears potion contents at 600 in-ground ticks.
-            if self.age >= 30.0 - 1e-3 && (self.potion.is_some() || self.custom_effect.is_some()) {
+            if self.age >= 30.0 - 1e-3 && self.is_filled() {
+                self.own = None;
                 self.potion = None;
                 self.custom_effect = None;
                 self.tipped = false;
@@ -835,7 +845,7 @@ impl Arrow {
                     let sound = super::MobSound::Event(crate::event_cues::Cue::ArrowHitPlayer);
                     events.push(EntityEvent::Sound { sound, pos: self.pos });
                 }
-                if self.potion.is_some() || self.custom_effect.is_some() || self.spectral {
+                if self.is_filled() || self.spectral {
                     events.push(EntityEvent::ArrowEffectsStart { player: hit.id });
                     self.effects_on_player(hit.id, events);
                     events.push(EntityEvent::ArrowEffectsEnd);

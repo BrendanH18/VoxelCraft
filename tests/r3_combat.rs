@@ -193,9 +193,9 @@ fn axe_wielding_mobs_disable_shields() {
         .set(voxelcraft::entity::equipment::Slot::MainHand, Some(Stack::new(Item::tool(ToolKind::Axe, Tier::Iron), 1)));
     let zombie = spawn(&mut e, MobKind::Zombie, 6.5, 5.5);
     let by = |i: usize| Cause::mob("was slain by").by(Some(voxelcraft::entity::trident::Owner::Mob(e.mobs[i].uid)));
-    assert!(e.hit_disables_shield(by(vindicator)));
-    assert!(!e.hit_disables_shield(by(zombie)));
-    assert!(!e.hit_disables_shield(Cause::mob("was slain by")), "no attacker named");
+    assert_eq!(e.hit_disables_shield(by(vindicator)), 5.0);
+    assert_eq!(e.hit_disables_shield(by(zombie)), 0.0);
+    assert_eq!(e.hit_disables_shield(Cause::mob("was slain by")), 0.0, "no attacker named");
     raised_shield(&mut s);
     let hit = s.shield_intercept_by(0, 5.0, DVec3::X, e.hit_disables_shield(by(vindicator)));
     assert!(hit.blocked && hit.disabled, "{hit:?}");
@@ -210,7 +210,7 @@ fn axe_wielding_mobs_disable_shields() {
 fn a_piglin_brutes_axe_disables_shields_too() {
     let (_, _, mut e) = scene();
     let brute = spawn(&mut e, MobKind::PiglinBrute, 6.5, 4.5);
-    assert!(e.mobs[brute].disables_blocking(), "{:?}", e.mobs[brute].weapon_item());
+    assert_eq!(e.mobs[brute].disables_blocking(), 5.0, "{:?}", e.mobs[brute].weapon_item());
 }
 
 /// `DamageReduction.resolve` blocks up to and including 90 degrees off the view.
@@ -340,7 +340,8 @@ fn the_equip_watcher_plays_for_slot_changes_only() {
     s.inventory.armor[0] = Some(Stack::new(Item::armor(ArmorPiece::Helmet, ArmorMaterial::Iron), 1));
     assert!(s.newly_equipped().is_empty(), "the first tick, a world just loaded");
     s.inventory.armor[1] = Some(Stack::new(voxelcraft::equipment::chainmail(ArmorPiece::Chestplate), 1));
-    assert_eq!(s.newly_equipped(), vec![voxelcraft::equipment::chainmail(ArmorPiece::Chestplate)]);
+    let on: Vec<_> = s.newly_equipped().into_iter().map(|s| s.item).collect();
+    assert_eq!(on, vec![voxelcraft::equipment::chainmail(ArmorPiece::Chestplate)]);
     s.inventory.armor[0].as_mut().unwrap().damage += 3;
     assert!(s.newly_equipped().is_empty(), "wear isn't an equip");
     s.inventory.armor[1] = None;

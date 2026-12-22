@@ -10,6 +10,8 @@ use crate::audio::sounds::{Call, Sound, Voice};
 use crate::entity::{self, Entities, EntityEvent, MobKind, MobSound, PlayerId, Target};
 use crate::physics;
 use crate::simulation::damage::Cause;
+use voxelcraft::commands::SOUND_SOURCES;
+use voxelcraft::commands::sound::NamedSound;
 
 use super::Game;
 
@@ -843,7 +845,8 @@ impl Game {
                     self.session.expect_hit(Cause::SONIC_BOOM);
                     let shield = self.session.shield_intercept(slot, damage, toward);
                     self.session.shield_sounds(shield, &mut self.mobs.entities);
-                    if !shield.blocked && self.damage_player(damage, Cause::SONIC_BOOM) > 0.0
+                    let damage = if shield.blocked { shield.left } else { damage };
+                    if !shield.stopped() && self.damage_player(damage, Cause::SONIC_BOOM) > 0.0
                     {
                         let resistance = self.session.knockback_resistance();
                         self.session.player.vel += crate::simulation::survival::knockback_taken(
@@ -964,7 +967,8 @@ impl Game {
                         if let Some(shield) = shield {
                             bot.agent.session.shield_sounds(shield, &mut self.mobs.entities);
                         }
-                        let blocked = shield.is_some_and(|s| s.blocked);
+                        let blocked = shield.is_some_and(|s| s.stopped());
+                        let damage = shield.filter(|s| s.blocked).map_or(damage, |s| s.left);
                         let hit = !blocked
                             && bot.agent.hurt(damage, Cause::BEE_STING, DVec3::ZERO, &mut self.mobs.entities) > 0.;
                         if hit && poison > 0 {
@@ -1045,6 +1049,26 @@ impl Game {
                         && !elder_curse_held(&bot.agent.session.vitals.effects, effect, amplifier, ticks)
                     {
                         let damage = bot.agent.session.vitals.apply_effect(effect, amplifier, ticks);
+                        if damage > 0.0 {
+                            bot.agent.hurt(damage, Cause::MAGIC, DVec3::ZERO, &mut self.mobs.entities);
+                        }
+                    }
+                }
+                EntityEvent::PlayerActive { player, active } => {
+                    if !arrow_effects.allows() {
+                        continue;
+                    }
+                    if player == PlayerId::HOST {
+                        if self.session.mode.is_survival() {
+                            let damage = self.session.vitals.give_effect(active).0;
+                            if damage > 0.0 {
+                                self.damage_player(damage, Cause::MAGIC);
+                            }
+                        }
+                    } else if let Some(bot) = self.agents.by_id_mut(player)
+                        && bot.agent.session.mode.is_survival()
+                    {
+                        let damage = bot.agent.session.vitals.give_effect(active).0;
                         if damage > 0.0 {
                             bot.agent.hurt(damage, Cause::MAGIC, DVec3::ZERO, &mut self.mobs.entities);
                         }
@@ -1541,6 +1565,14 @@ impl Game {
                             continue;
                         }
                         // v1.0 second gap round R3: attack, shield and equip sounds.
+                        MobSound::Named(event) => {
+                            // Everyone near enough hears it by name, as
+                            // `/playsound` plays it.
+                            let players = SOUND_SOURCES.iter().position(|s| *s == "player").unwrap_or(0);
+                            let sound = NamedSound::new(event, players);
+                            let _ = self.play_named_sound(None, Some((self.dimension, pos)), &sound);
+                            continue;
+                        }
                         MobSound::Combat(cue) => {
                             let sound = Sound::Combat(cue);
                             self.audio.play_in(sound.source(), sound, Some(pos), cue.volume(), cue.pitch());
