@@ -10,6 +10,7 @@ mod module_bounds;
 mod net;
 #[path = "../../tests/fixtures/mods/support.rs"]
 pub(super) mod support;
+mod world_entity_mob;
 
 use super::*;
 use crate::commands::{LevelRef, Server};

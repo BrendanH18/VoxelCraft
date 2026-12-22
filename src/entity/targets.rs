@@ -434,6 +434,8 @@ impl Entities {
         // From the back, so earlier places stay good.
         for key in keys.into_iter().rev() {
             match key {
+                // v1.13 Track 6: `/kill` lets a mob die, a mod may discard it.
+                Key::Mob(i) => self.discard_mob(i),
                 Key::Item(i) if i < self.items.len() => drop(self.items.remove(i)),
                 Key::Orb(i) if i < self.orbs.len() => drop(self.orbs.remove(i)),
                 Key::Cart(i) if i < self.minecarts.len() => {

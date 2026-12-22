@@ -49,14 +49,15 @@ impl ItemName {
         if key.is_empty() || key.len() > 96 || !key.bytes().all(ok) {
             return None;
         }
-        static TABLE: std::sync::OnceLock<std::sync::Mutex<Vec<&'static (String, String)>>> =
-            std::sync::OnceLock::new();
+        type Table = rustc_hash::FxHashMap<&'static str, &'static (String, String)>;
+        static TABLE: std::sync::OnceLock<std::sync::Mutex<Table>> = std::sync::OnceLock::new();
         let mut table = TABLE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(&found) = table.iter().find(|e| e.0 == key) {
+        if let Some(&found) = table.get(key) {
             return Some(Self(found));
         }
+        crate::interned::keep(2 * key.len());
         let entry: &'static (String, String) = Box::leak(Box::new((key.to_owned(), english(key))));
-        table.push(entry);
+        table.insert(&entry.0, entry);
         Some(Self(entry))
     }
 
@@ -121,6 +122,7 @@ impl StackName {
         }
         // Names are few (typed at anvils, read from saves) and live for the
         // session.
+        crate::interned::keep(text.len());
         let text: &'static str = Box::leak(text.to_owned().into_boxed_str());
         names.0.push(text);
         let id = names.0.len() as u32;
@@ -150,6 +152,7 @@ impl StackName {
         if let Some(&id) = names.1.get(key.as_str()) {
             return Some(Self(id));
         }
+        crate::interned::keep(3 * key.len());
         let plain: &'static str = Box::leak(text.as_str().to_owned().into_boxed_str());
         let key: &'static str = Box::leak(key.into_boxed_str());
         names.0.push(plain);

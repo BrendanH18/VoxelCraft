@@ -502,12 +502,17 @@ fn serve(store: &mut Store<Host>, game: &mut Option<Access>, env: &Env) -> Resul
             (Some(world), Some(block)) => {
                 let old = world.get_block(pos);
                 // Writing what is there already does nothing at all.
-                Ok(i32::from(
-                    old != Some(block) && {
-                        world.set_block_by_command(pos, block);
-                        world.get_block(pos) != old
-                    },
-                ))
+                if old == Some(block) {
+                    return Ok(0);
+                }
+                world.settle_light();
+                let before = world.light_visits();
+                world.set_block_by_command(pos, block);
+                let changed = world.get_block(pos) != old;
+                // One lamp in the open costs as much as hundreds of stones.
+                let light = (world.light_visits() - before) * limits::LIGHT_CELL_FUEL;
+                store.set_fuel(fuel.checked_sub(light).ok_or(NO_FUEL)?).map_err(|e| e.to_string())?;
+                Ok(i32::from(changed))
             }
             _ => Ok(-1),
         },

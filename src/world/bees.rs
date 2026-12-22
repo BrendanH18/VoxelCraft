@@ -67,7 +67,10 @@ impl HiveItem {
             std::sync::OnceLock::new();
         let mut values = VALUES.get_or_init(Default::default).lock().unwrap();
         let key = self.to_hex();
-        values.entry(key).or_insert_with(|| Box::leak(Box::new(self)))
+        values.entry(key).or_insert_with_key(|key| {
+            crate::interned::keep(3 * key.len());
+            Box::leak(Box::new(self))
+        })
     }
 
     pub fn save(&self) -> Value {

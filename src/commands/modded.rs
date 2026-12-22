@@ -825,17 +825,6 @@ impl Server<'_> {
         }
         Ok(())
     }
-
-    /// Takes an entity out of the game for a mod: at once, or when the
-    /// command that called the mod is done ([`Server::exists`] is false
-    /// from now on). Never take one out of its level's lists yourself while
-    /// commands may run: they hold others by their place.
-    pub fn remove_entity(&mut self, target: Target) {
-        if let Target::Entity(l, key) = target {
-            self.removed.insert((l, key));
-            self.finish();
-        }
-    }
 }
 
 #[cfg(test)]

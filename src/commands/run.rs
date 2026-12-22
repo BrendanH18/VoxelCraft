@@ -60,7 +60,7 @@ fn mode_name(mode: GameMode) -> &'static str {
     }
 }
 
-fn cause(kind: DamageType, by: Option<Owner>) -> Cause {
+pub(super) fn cause(kind: DamageType, by: Option<Owner>) -> Cause {
     let known = Cause::KNOWN.iter().find(|c| c.kind == kind);
     known.copied().unwrap_or(Cause::new(kind, "died")).by(by)
 }
@@ -591,10 +591,7 @@ impl Server<'_> {
                 if !chunk_loaded(world, cell) {
                     return Err(NOT_LOADED.into());
                 }
-                let top = (world.min_y()..world.max_y())
-                    .rev()
-                    .find(|&y| world.get_block(cell.with_y(y)).is_some_and(|b| blocks_map(*map, b)));
-                let y = top.map_or(world.min_y(), |y| y + 1);
+                let y = column_top(world, *map, cell);
                 one(Source { pos: s.pos.with_y(f64::from(y)), ..*s })
             }
             Step::Rotated(r) => one(Source { rotation: resolve_rotation(*r, &at), ..*s }),
@@ -761,7 +758,7 @@ impl Server<'_> {
         Ok([yaw, pitch])
     }
 
-    fn rotate(&mut self, t: Target, rotation: [f64; 2]) {
+    pub(super) fn rotate(&mut self, t: Target, rotation: [f64; 2]) {
         match t {
             Target::Player(i) => {
                 let p = &mut self.players[i].session.player;
@@ -876,7 +873,7 @@ impl Server<'_> {
     }
 
     /// `hurtServer`: whether the target took the hit.
-    fn hurt(&mut self, t: Target, amount: f32, cause: Cause) -> bool {
+    pub(super) fn hurt(&mut self, t: Target, amount: f32, cause: Cause) -> bool {
         let i = match t {
             Target::Entity(l, k) => return self.exists(t) && self.levels[l].entities.hurt_target(k, amount, cause),
             Target::Player(i) => i,
@@ -913,7 +910,7 @@ impl Server<'_> {
     }
 
     /// One effect change on one target: whether it took.
-    fn effect_one(&mut self, t: Target, change: EffectChange) -> bool {
+    pub(super) fn effect_one(&mut self, t: Target, change: EffectChange) -> bool {
         match t {
             Target::Player(i) => {
                 let p = &mut self.players[i];
@@ -1069,15 +1066,18 @@ impl Server<'_> {
     ) -> Result<Vec<Target>, String> {
         let mut changed = Vec::new();
         for t in self.targets(targets, source)? {
-            let tags = match t {
-                Target::Player(i) => Some(&mut self.players[i].session.tags),
-                Target::Entity(l, k) => self.levels[l].entities.target_tags_mut(k),
-            };
-            if tags.is_some_and(&change) {
+            if self.tags_mut(t).is_some_and(&change) {
                 changed.push(t);
             }
         }
         Ok(changed)
+    }
+
+    pub(super) fn tags_mut(&mut self, t: Target) -> Option<&mut crate::entity::tags::Tags> {
+        match t {
+            Target::Player(i) => Some(&mut self.players[i].session.tags),
+            Target::Entity(l, k) => self.levels[l].entities.target_tags_mut(k),
+        }
     }
 
     fn summon(
@@ -1088,7 +1088,20 @@ impl Server<'_> {
         nbt: Option<&crate::nbt::Compound>,
     ) -> Result<i32, String> {
         let level = self.source_level(source)?;
-        let pos = pos.resolve(&self.at(source));
+        let (name, _) = self.summon_at(level, pos.resolve(&self.at(source)), mob, nbt)?;
+        self.say(format!("Summoned new {name}"));
+        Ok(1)
+    }
+
+    /// v1.13 Track 6: `/summon` at a place: the new entity's name, and
+    /// which it is unless it is lightning (`mob` is `None`).
+    pub(super) fn summon_at(
+        &mut self,
+        level: usize,
+        pos: DVec3,
+        mob: Option<Summoned>,
+        nbt: Option<&crate::nbt::Compound>,
+    ) -> Result<(String, Option<Target>), String> {
         if !pos.is_finite() || pos.x.abs().max(pos.z.abs()) >= 30_000_000.0 || pos.y.abs() >= 20_000_000.0 {
             return Err("Invalid position for summon".into());
         }
@@ -1096,7 +1109,7 @@ impl Server<'_> {
         if !chunk_loaded(l.world, pos.floor().as_ivec3()) {
             return Err("Unable to summon entity".into());
         }
-        let name = match mob {
+        Ok(match mob {
             Some(mob) if self.peaceful && mob.kind.despawns_in_peaceful() => {
                 return Err("Monsters cannot be summoned in Peaceful difficulty".into());
             }
@@ -1123,7 +1136,7 @@ impl Server<'_> {
                     new.merge(&nbt);
                     self.set_entity_data(t, &old, &new)?;
                 }
-                self.levels[level].entities.target_name(key)
+                (self.levels[level].entities.target_name(key), Some(Target::Entity(level, key)))
             }
             None => {
                 l.entities.summon_lightning(pos, false);
@@ -1134,11 +1147,9 @@ impl Server<'_> {
                 if let Some(bolt) = l.entities.lightning.last_mut() {
                     bolt.silent = nbt.and_then(|n| n.boolean("Silent")).unwrap_or(false);
                 }
-                name.unwrap_or_else(|| "Lightning Bolt".into())
+                (name.unwrap_or_else(|| "Lightning Bolt".into()), None)
             }
-        };
-        self.say(format!("Summoned new {name}"));
-        Ok(1)
+        })
     }
 
     // ---- Players --------------------------------------------------------------
@@ -1470,6 +1481,15 @@ fn wrap(angle: f64) -> f64 {
 fn facing(at: &At, to: DVec3) -> [f64; 2] {
     let (yaw, pitch) = java_look_at(at.pos + DVec3::Y * at.anchor, to);
     [yaw, pitch]
+}
+
+/// `Level.getHeight`: over the highest block of `cell`'s column that `map`
+/// counts, or the world's lowest cell in an empty one.
+pub(super) fn column_top(world: &crate::world::World, map: Heightmap, cell: IVec3) -> i32 {
+    let top = (world.min_y()..world.max_y())
+        .rev()
+        .find(|&y| world.get_block(cell.with_y(y)).is_some_and(|b| blocks_map(map, b)));
+    top.map_or(world.min_y(), |y| y + 1)
 }
 
 /// `Heightmap.Types.isOpaque`.

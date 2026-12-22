@@ -4280,6 +4280,8 @@ Second wave, on tracks 0 and 1:
 5. **Events**: every event of the design, for every kind of player and
    every level.
 6. **World, entity and mob operations**, custom mob operations included.
+   Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.13-track-6-world-entity-mob-operations.md)).
 7. **Commands and scores**: commands a mod registers, with typed arguments,
    permission levels, help and suggestions everywhere commands run;
    `command.run`; scoreboards, sounds and particles. Implemented,

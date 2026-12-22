@@ -188,7 +188,7 @@ pub(super) struct WorldMods {
     /// left since still has a name.
     people: Vec<Person>,
     /// The bytes sent to each player in this tick ([`View::sent`]).
-    sent: BTreeMap<PlayerId, usize>,
+    pub(super) sent: BTreeMap<PlayerId, usize>,
     /// How much of [`limits::INPUTS`] each player has used. It goes down by
     /// one each tick.
     inputs: BTreeMap<PlayerId, u32>,
@@ -573,6 +573,20 @@ impl Game {
             if !self.lan.kicks.iter().any(|(n, _)| *n == name) {
                 self.lan.kicks.push((name, reason));
             }
+        }
+    }
+
+    /// v1.13 Track 6: sets off a mod's blast in its level, as an entity's
+    /// goes off. Nothing where the level has gone since.
+    pub(super) fn mod_blast(&mut self, blast: &voxelcraft::commands::Blast) {
+        use voxelcraft::entity::trident::Owner;
+        use voxelcraft::simulation::damage::Cause;
+        let by_player = matches!(blast.by, Some(Owner::Player(_)));
+        let cause = if by_player { Cause::PLAYER_EXPLOSION } else { Cause::EXPLOSION }.by(blast.by);
+        if blast.level == self.dimension {
+            self.explode_for_mod(blast, cause, by_player);
+        } else if let Some(i) = self.level_index(blast.level) {
+            self.with_level(i, |g| g.explode_for_mod(blast, cause, by_player));
         }
     }
 

@@ -13,7 +13,7 @@
 use serde_json::{Map, Value, json};
 
 use super::events;
-use crate::commands::blocks::BlockArg;
+use crate::commands::blocks::{BlockArg, BlockTest};
 use crate::commands::reader::Reader;
 use crate::commands::{Server, Target, entity_nbt, offline_uuid, stack_nbt};
 use crate::entity::holder::Uuid;
@@ -70,6 +70,7 @@ pub fn read_item(v: &Value) -> Result<Option<Stack>, String> {
     let mut tag = crate::nbt::Compound::new();
     tag.put("id", stack_nbt::json_tag(&json!(id)));
     if let Some(components) = components {
+        room()?;
         tag.put("components", stack_nbt::json_tag(components));
     }
     let mut stack = entity_nbt::stack_from_tag(&tag).ok_or_else(|| format!("there is no item \"{id}\""))?;
@@ -81,9 +82,53 @@ pub fn read_item(v: &Value) -> Result<Option<Stack>, String> {
     Ok(Some(stack))
 }
 
+/// How much there is in a mod's JSON, counted as
+/// [`Tag::weight`](crate::nbt::Tag::weight) counts the NBT it becomes.
+pub fn weight(v: &Value) -> u64 {
+    1 + match v {
+        Value::Array(list) => list.iter().map(weight).sum(),
+        Value::Object(map) => map.iter().map(|(k, v)| k.len() as u64 / 16 + weight(v)).sum(),
+        Value::String(text) => text.len() as u64 / 16,
+        _ => 0,
+    }
+}
+
+/// Whether the session has room for more different item names, components
+/// and tags, which stay until the game closes ([`crate::interned`]). Every
+/// operation that can make one asks first.
+pub fn room() -> Result<(), String> {
+    if crate::interned::kept() < super::limits::INTERNED_BYTES {
+        return Ok(());
+    }
+    Err("the game keeps too many different item names, components and tags to take more before it restarts".into())
+}
+
 /// The block state a mod named, with the block's defaults for the
 /// properties left out. An unknown block, property or value is an error.
 pub fn read_block(v: &Value) -> Result<Block, String> {
+    let text = block_text(v)?;
+    let mut r = Reader::quiet(&text);
+    let block = BlockArg::parse(&mut r).map_err(|e| e.message)?;
+    if !r.rest().is_empty() {
+        return Err(format!("\"{text}\" isn't a block"));
+    }
+    Ok(block.0)
+}
+
+/// Which blocks a mod means: a block, whose properties count only where they
+/// are given, or a tag's (`"#minecraft:logs"`, `"#minecraft:logs[axis=y]"`).
+pub fn read_block_test(v: &Value) -> Result<BlockTest, String> {
+    let text = block_text(v)?;
+    let mut r = Reader::quiet(&text);
+    let test = BlockTest::parse(&mut r).map_err(|e| e.message)?;
+    if !r.rest().is_empty() {
+        return Err(format!("\"{text}\" isn't a block or a block tag"));
+    }
+    Ok(test)
+}
+
+/// `id[key=value,…]` for either form a mod writes a block in.
+fn block_text(v: &Value) -> Result<String, String> {
     let text = match v {
         Value::String(text) => text.clone(),
         Value::Object(o) => {
@@ -110,16 +155,12 @@ pub fn read_block(v: &Value) -> Result<Block, String> {
     if text.len() > MAX_NAME {
         return Err("a block's name is too long".into());
     }
-    let mut r = Reader::new(&text, &[]);
-    let block = BlockArg::parse(&mut r).map_err(|e| e.message)?;
-    if !r.rest().is_empty() {
-        return Err(format!("\"{text}\" isn't a block"));
-    }
-    Ok(block.0)
+    Ok(text)
 }
 
 /// The player or loaded entity with a UUID, in any level. A player between
-/// levels isn't found.
+/// levels isn't found, nor an entity that this command took out already
+/// ([`Server::exists`]).
 pub fn find_target(server: &Server, uuid: &str) -> Option<Target> {
     let wanted = Uuid::parse(&uuid.to_ascii_lowercase())?;
     let player = server.players.iter().position(|p| Uuid::parse(&offline_uuid(&p.name)) == Some(wanted));
@@ -128,7 +169,9 @@ pub fn find_target(server: &Server, uuid: &str) -> Option<Target> {
         return here.then_some(Target::Player(i));
     }
     let mut levels = server.levels.iter().enumerate();
-    levels.find_map(|(l, level)| level.entities.find_uuid(wanted).map(|k| Target::Entity(l, k)))
+    levels.find_map(|(l, level)| {
+        level.entities.find_uuid(wanted).map(|k| Target::Entity(l, k)).filter(|t| server.exists(*t))
+    })
 }
 
 /// A player's or an entity's UUID. An entity that has none gets one, as

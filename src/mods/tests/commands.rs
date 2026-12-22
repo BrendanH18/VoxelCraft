@@ -654,6 +654,38 @@ fn what_a_handler_removes_doesnt_trip_the_command_that_called_it() {
     assert_eq!(alive, 0);
 }
 
+#[test]
+fn what_a_handler_removed_is_gone_for_it_at_once() {
+    let mut s = Scene::new();
+    s.cow(2.0);
+    s.cow(3.0);
+    s.says(&Mods::none(), "scoreboard objectives add n dummy");
+    s.says(&Mods::none(), "scoreboard players set @e[type=cow] n 1");
+    let cows = s.cows();
+    let level = "minecraft:overworld";
+    let run = [
+        json!({"op": "entity.remove", "entity": cows[0]}),
+        json!({"op": "entity.get", "entity": cows[0]}),
+        json!({"op": "entity.find", "level": level, "type": "cow"}),
+        json!({"op": "world.raycast", "level": level, "from": [8.5, 61.5, 8.5], "direction": [1, 0, 0],
+               "distance": 8, "entities": true, "ignore": [offline_uuid("Ada"), offline_uuid("Bo")]}),
+    ];
+    let f = Folder::new("removed");
+    f.code("gems", &commander(&[register("try", json!({}))], &run, "", ""));
+    let mods = f.start();
+    // The command holds both cows by their place, so none is taken out yet.
+    assert_eq!(s.says(&mods, "execute as @e[type=cow,sort=furthest] run try"), Vec::<String>::new());
+    let heard = heard(&mods, "gems");
+    assert_eq!(heard[0]["entity"], cows[1], "{heard:?}");
+    assert_eq!(heard[1], json!({"ok": null}));
+    assert!(heard[2]["error"].as_str().unwrap().contains("no loaded entity has that UUID"), "{}", heard[2]);
+    let found = heard[3]["ok"].as_array().unwrap();
+    assert_eq!(found.iter().map(|e| &e["uuid"]).collect::<Vec<_>>(), [&cows[1]]);
+    assert_eq!(heard[4]["ok"]["entity"], cows[1], "{}", heard[4]);
+    assert_eq!(s.entities.mobs.len(), 1);
+    assert_eq!(s.cows(), [cows[1].clone()]);
+}
+
 /// The SDK's types are made from the contract, so its examples have to be
 /// right: each request in these sections works and is answered with what
 /// follows it, or something of the same form.

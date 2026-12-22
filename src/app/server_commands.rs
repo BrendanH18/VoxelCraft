@@ -461,6 +461,7 @@ impl Game {
                 }
                 // v1.13 Track 13: a mod's menu, opened or closed.
                 Output::Menu(id) => self.follow_mod_menu(id),
+                Output::Explode(blast) => self.mod_blast(&blast),
                 Output::SignCustom(name, key, payload) => self.received_custom_action(Some(&name), key, payload),
                 Output::Moved(PlayerId::HOST) => self.previous_eye = self.session.player.eye(),
                 Output::Moved(id) => {

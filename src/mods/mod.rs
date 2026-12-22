@@ -20,6 +20,7 @@
 pub mod check;
 mod commands;
 pub mod content;
+pub mod data;
 pub mod events;
 pub mod launch;
 pub mod limits;

@@ -72,7 +72,7 @@ fn vehicle_id(e: &crate::entity::Entities, k: Key) -> Option<u32> {
 
 impl Server<'_> {
     /// `Entity.getVehicle`.
-    fn vehicle_of(&self, t: Target) -> Option<Target> {
+    pub(super) fn vehicle_of(&self, t: Target) -> Option<Target> {
         let (l, id) = match t {
             Target::Player(i) => (self.player_level(i)?, self.players[i].session.player.vehicle?),
             Target::Entity(l, Key::Mob(i)) => (l, self.levels[l].entities.mobs[i].riding?),
@@ -188,28 +188,70 @@ impl Server<'_> {
         }
     }
 
+    /// v1.13 Track 6: `/ride <t> mount <v>`.
+    pub(super) fn mount(&mut self, t: Target, v: Target) -> Result<(), String> {
+        if let Some(current) = self.vehicle_of(t) {
+            return Err(format!("{} is already riding {}", self.display_name(t), self.display_name(current)));
+        }
+        if matches!(v, Target::Player(_)) {
+            return Err("Players can't be ridden".into());
+        }
+        if self.carries(t, v) {
+            return Err("Can't mount entity on itself or any of its passengers".into());
+        }
+        if self.dimension_of(t) != self.dimension_of(v) {
+            return Err("Can't mount entity in different dimension".into());
+        }
+        let Target::Entity(l, vk) = v else { unreachable!("a player was refused") };
+        if !self.start_riding(t, l, vk) {
+            return Err(format!("{} couldn't start riding {}", self.display_name(t), self.display_name(v)));
+        }
+        self.moved(t);
+        Ok(())
+    }
+
+    /// v1.13 Track 6: `/ride <t> dismount`, for one that rides
+    /// ([`Self::vehicle_of`]).
+    pub(super) fn dismount(&mut self, t: Target) {
+        match t {
+            Target::Player(i) => {
+                let l = self.player_level(i).expect("the vehicle's level");
+                let id = self.players[i].session.id;
+                let level = &mut self.levels[l];
+                let at = level.entities.dismount(&*level.world, id);
+                let s = &mut *self.players[i].session;
+                if let Some(pos) = at {
+                    s.player.pos = pos;
+                }
+                s.player.vehicle = None;
+                s.player.vel = glam::DVec3::ZERO;
+            }
+            Target::Entity(l, Key::Mob(m)) => {
+                // v1.12 Track 6: off a mob without a seat, onto the
+                // middle of its top (`getDismountLocationForPassenger`).
+                let e = &mut *self.levels[l].entities;
+                let top = e.mobs[m]
+                    .riding
+                    .and_then(|v| e.mount(v))
+                    .filter(|v| v.mount.is_none())
+                    .map(crate::entity::passengers::dismount);
+                let rider = &mut e.mobs[m];
+                rider.riding = None;
+                if let Some(top) = top {
+                    rider.pos = top;
+                }
+            }
+            _ => {}
+        }
+        self.moved(t);
+    }
+
     pub(super) fn ride(&mut self, source: &Source, cmd: &RideCmd) -> Result<i32, String> {
         match cmd {
             RideCmd::Mount(target, vehicle) => {
                 let t = self.target(target, source)?;
                 let v = self.target(vehicle, source)?;
-                if let Some(current) = self.vehicle_of(t) {
-                    return Err(format!("{} is already riding {}", self.display_name(t), self.display_name(current)));
-                }
-                if matches!(v, Target::Player(_)) {
-                    return Err("Players can't be ridden".into());
-                }
-                if self.carries(t, v) {
-                    return Err("Can't mount entity on itself or any of its passengers".into());
-                }
-                if self.dimension_of(t) != self.dimension_of(v) {
-                    return Err("Can't mount entity in different dimension".into());
-                }
-                let Target::Entity(l, vk) = v else { unreachable!("a player was refused") };
-                if !self.start_riding(t, l, vk) {
-                    return Err(format!("{} couldn't start riding {}", self.display_name(t), self.display_name(v)));
-                }
-                self.moved(t);
+                self.mount(t, v)?;
                 self.say(format!("{} started riding {}", self.display_name(t), self.display_name(v)));
                 Ok(1)
             }
@@ -219,37 +261,7 @@ impl Server<'_> {
                     return Err(format!("{} is not riding any vehicle", self.display_name(t)));
                 };
                 let vehicle = self.display_name(v);
-                match t {
-                    Target::Player(i) => {
-                        let l = self.player_level(i).expect("the vehicle's level");
-                        let id = self.players[i].session.id;
-                        let level = &mut self.levels[l];
-                        let at = level.entities.dismount(&*level.world, id);
-                        let s = &mut *self.players[i].session;
-                        if let Some(pos) = at {
-                            s.player.pos = pos;
-                        }
-                        s.player.vehicle = None;
-                        s.player.vel = glam::DVec3::ZERO;
-                    }
-                    Target::Entity(l, Key::Mob(m)) => {
-                        // v1.12 Track 6: off a mob without a seat, onto the
-                        // middle of its top (`getDismountLocationForPassenger`).
-                        let e = &mut *self.levels[l].entities;
-                        let top = e.mobs[m]
-                            .riding
-                            .and_then(|v| e.mount(v))
-                            .filter(|v| v.mount.is_none())
-                            .map(crate::entity::passengers::dismount);
-                        let rider = &mut e.mobs[m];
-                        rider.riding = None;
-                        if let Some(top) = top {
-                            rider.pos = top;
-                        }
-                    }
-                    _ => {}
-                }
-                self.moved(t);
+                self.dismount(t);
                 self.say(format!("{} stopped riding {vehicle}", self.display_name(t)));
                 Ok(1)
             }

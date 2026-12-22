@@ -840,6 +840,7 @@ impl Extra {
         if let Some(&found) = table.get(&(self.missing.as_deref(), field.as_str())) {
             return Ok(Some(StackExtra(found)));
         }
+        crate::interned::keep(3 * field.len());
         let head_name = self.profile.as_ref().map(|p| format!("{}'s head", p.name));
         let interned: &'static Interned = Box::leak(Box::new(Interned { extra: self, field, head_name }));
         table.insert((interned.extra.missing.as_deref(), interned.field.as_str()), interned);

@@ -7,6 +7,7 @@ mod net;
 mod people;
 #[path = "../../../tests/fixtures/mods/support.rs"]
 mod support;
+mod world_entity_mob;
 
 use super::*;
 use crate::app::server::tests::{join_player, start_test_server, try_start_test_server};

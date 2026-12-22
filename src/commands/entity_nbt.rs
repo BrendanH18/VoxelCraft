@@ -45,7 +45,7 @@ use crate::rules::GameMode;
 use crate::simulation::effects::{Active, Effect, INFINITE};
 
 /// Mob kinds that are Java `AgeableMob`s and keep `Age`.
-fn ageable(kind: MobKind) -> bool {
+pub(crate) fn ageable(kind: MobKind) -> bool {
     kind.has_animal_state()
         || matches!(
             kind,
@@ -517,20 +517,12 @@ impl Server<'_> {
         let Target::Entity(l, key) = t else { return Err("Unable to modify player data".into()) };
         let entities = &mut *self.levels[l].entities;
         if changed(old, new, "Tags") {
-            let words: Vec<&str> = new
-                .list("Tags")
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|w| match w {
-                    Tag::String(s) => Some(s.as_str()),
-                    _ => None,
-                })
-                .collect();
+            let words = new.list("Tags").unwrap_or_default().iter().filter_map(|w| match w {
+                Tag::String(s) => Some(s.as_str()),
+                _ => None,
+            });
             if let Some(tags) = entities.target_tags_mut(key) {
-                *tags = crate::entity::tags::Tags::default();
-                for w in words {
-                    tags.add(w);
-                }
+                *tags = crate::entity::tags::Tags::of(words);
             }
         }
         if changed(old, new, "Rotation") {

@@ -210,8 +210,25 @@ impl Compound {
 impl FromIterator<(String, Tag)> for Compound {
     fn from_iter<I: IntoIterator<Item = (String, Tag)>>(iter: I) -> Self {
         let mut out = Compound::new();
+        // v1.13 Track 6: looking through the keys for each new one takes
+        // seconds once a mod's or a pack's text has tens of thousands.
+        const FEW: usize = 64;
+        let mut places = rustc_hash::FxHashMap::default();
         for (k, v) in iter {
-            out.put(k, v);
+            if out.len() < FEW {
+                out.put(k, v);
+                continue;
+            }
+            if places.is_empty() {
+                places.extend(out.keys().enumerate().map(|(i, k)| (k.to_owned(), i)));
+            }
+            match places.get(&k) {
+                Some(&i) => out.entries[i].1 = v,
+                None => {
+                    places.insert(k.clone(), out.entries.len());
+                    out.entries.push((k, v));
+                }
+            }
         }
         out
     }

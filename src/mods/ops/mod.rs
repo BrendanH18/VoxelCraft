@@ -42,11 +42,13 @@ pub mod client;
 pub mod command;
 pub mod dialog;
 pub mod effect;
+pub mod entity;
 pub mod events;
 pub mod game;
 pub mod hud;
 pub mod key;
 pub mod menu;
+pub mod mob;
 pub mod net;
 pub mod people;
 pub mod player;
@@ -54,6 +56,7 @@ pub mod score;
 pub mod screen;
 pub mod storage;
 pub mod timer;
+pub mod world;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -82,17 +85,20 @@ static GROUPS: &[&Group] = &[
     &command::GROUP,
     &dialog::GROUP,
     &effect::GROUP,
+    &entity::GROUP,
     &events::GROUP,
     &game::GROUP,
     &hud::GROUP,
     &key::GROUP,
     &menu::GROUP,
+    &mob::GROUP,
     &net::GROUP,
     &player::GROUP,
     &score::GROUP,
     &screen::GROUP,
     &storage::GROUP,
     &timer::GROUP,
+    &world::GROUP,
 ];
 
 pub struct Group {
@@ -105,7 +111,7 @@ pub type Run = fn(&mut Ctx, &Args) -> OpResult;
 pub type OpResult = Result<Value, OpError>;
 
 pub struct Op {
-    name: &'static str,
+    pub(super) name: &'static str,
     run: Run,
     needs_game: bool,
     server: bool,
@@ -312,6 +318,11 @@ impl Args {
     /// The argument, or `None` when it is missing or null.
     pub fn get(&self, name: &str) -> Option<&Value> {
         self.0.get(name).filter(|v| !v.is_null())
+    }
+
+    /// Whether the argument is there, null or not.
+    pub fn has(&self, name: &str) -> bool {
+        self.0.contains_key(name)
     }
 
     /// Any JSON; an argument left out is null.

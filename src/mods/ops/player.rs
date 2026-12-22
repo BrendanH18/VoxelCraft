@@ -17,7 +17,7 @@ use crate::commands::players::{player_slot_name, player_slots, read_item_test};
 use crate::commands::{Output, Server, Target, TitleChange};
 use crate::inventory::Stack;
 use crate::mods::limits;
-use crate::mods::values::{level_name, place_json, player_uuid, pos_json};
+use crate::mods::values::{level_name, place_json, player_uuid, pos_json, room};
 use crate::rules::GameMode;
 use crate::text::Text;
 use crate::world::terrain::Dimension;
@@ -231,6 +231,7 @@ fn take(ctx: &mut Ctx, args: &Args) -> OpResult {
         Value::String(text) if text.len() > limits::TEXT_BYTES => return Err("\"item\" is too long".into()),
         Value::String(text) => {
             ctx.charge(limits::ITEM_FUEL + 50 * text.len() as u64)?;
+            room()?;
             (Some(read_item_test(text)?), None)
         }
         v => (None, Some(people::item(ctx, v)?.ok_or("\"item\" is empty")?)),

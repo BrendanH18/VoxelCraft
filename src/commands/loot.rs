@@ -2,7 +2,7 @@
 //! fishing roll, a kill or a mined block, given to players, put in a
 //! container or an entity's slots, or spawned in the world.
 
-use glam::{DVec3, IVec3};
+use glam::IVec3;
 
 use super::items::{ArgOf, resource_or_id};
 use super::loot_env::PackRoll;
@@ -441,21 +441,7 @@ impl Server<'_> {
                 let level = self.source_level(source)?;
                 let at = pos.resolve(&self.at(source));
                 for drop in drops {
-                    // `new ItemEntity(level, x, y, z, stack)`: up 0.2 and
-                    // up to 0.1 sideways a tick.
-                    let vel = DVec3::new(
-                        f64::from(self.rng.next_f32()) * 4.0 - 2.0,
-                        4.0,
-                        f64::from(self.rng.next_f32()) * 4.0 - 2.0,
-                    );
-                    let item = crate::entity::item::ItemEntity::new(
-                        *drop,
-                        at,
-                        vel,
-                        crate::entity::item::PICKUP_DELAY,
-                        &mut self.rng,
-                    );
-                    self.levels[level].entities.items.push(item);
+                    self.pop_item(level, at, *drop, None, crate::entity::item::PICKUP_DELAY);
                     used.push(Some(*drop));
                 }
             }

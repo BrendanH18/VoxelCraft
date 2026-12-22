@@ -192,6 +192,9 @@ fn run(ctx: &mut Ctx, args: &Args) -> OpResult {
         }
         Some(_) => return Err("\"at\" must be an object with \"level\", \"pos\" or \"rotation\"".into()),
     }
+    // A line can name items and tags without end, also through a function's
+    // macros.
+    values::room()?;
     ctx.charge(limits::COMMAND_RUN_FUEL)?;
     let fuel = ctx.fuel_left();
     let ran = ctx.server()?.run_for_mod(&source, line, fuel);

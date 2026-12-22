@@ -360,7 +360,7 @@ pub fn state_codec(v: &serde_json::Value, key: &str) -> Result<Block, String> {
 }
 
 /// `BlockPredicateArgument`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BlockTest {
     id: String,
     tag: bool,
@@ -486,6 +486,11 @@ pub(super) fn chunk_loaded(world: &world::World, p: IVec3) -> bool {
     world.is_loaded(p.with_y(p.y.clamp(world.min_y(), world.max_y() - 1)))
 }
 
+/// v1.13 Track 6: [`Area::loaded`] for the box between two corners.
+pub(super) fn area_loaded(world: &world::World, a: IVec3, b: IVec3) -> bool {
+    Area::new(a, b).loaded(world)
+}
+
 impl Server<'_> {
     /// `BlockPosArgument.getLoadedBlockPos`.
     pub(super) fn loaded_block(
@@ -494,10 +499,14 @@ impl Server<'_> {
         level: usize,
         pos: super::reader::Position,
     ) -> Result<IVec3, String> {
-        let p = pos.block(&self.at(source));
+        self.loaded_cell(level, pos.block(&self.at(source)))
+    }
+
+    /// v1.13 Track 6: [`Self::loaded_block`] for a cell.
+    pub(super) fn loaded_cell(&self, level: usize, p: IVec3) -> Result<IVec3, String> {
         let world = &self.levels[level].world;
         // `isInWorldBounds`: the world border's furthest reach.
-        let inside = p.x.abs().max(p.z.abs()) <= 30_000_000;
+        let inside = p.x.unsigned_abs().max(p.z.unsigned_abs()) <= 30_000_000;
         if inside && world.contains_y(p.y) && !chunk_loaded(world, p) {
             return Err(NOT_LOADED.into());
         }
@@ -514,8 +523,27 @@ impl Server<'_> {
     pub(super) fn fill(&mut self, source: &Source, cmd: &Cmd) -> Result<i32, String> {
         let Cmd::Fill { corners, block, mode, filter, strict } = cmd else { unreachable!("a fill") };
         let level = self.source_level(source)?;
-        let area =
-            Area::new(self.loaded_block(source, level, corners[0])?, self.loaded_block(source, level, corners[1])?);
+        let corners = [self.loaded_block(source, level, corners[0])?, self.loaded_block(source, level, corners[1])?];
+        let count = self.fill_blocks(level, corners, block.0, *mode, filter.as_ref(), *strict)?;
+        if count == 0 {
+            return Err("No blocks were filled".into());
+        }
+        self.say(format!("Successfully filled {count} block(s)"));
+        Ok(count)
+    }
+
+    /// v1.13 Track 6: `/fill` between two loaded corners: how many blocks
+    /// it changed.
+    pub(super) fn fill_blocks(
+        &mut self,
+        level: usize,
+        corners: [IVec3; 2],
+        block: Block,
+        mode: FillMode,
+        filter: Option<&BlockTest>,
+        strict: bool,
+    ) -> Result<i32, String> {
+        let area = Area::new(corners[0], corners[1]);
         area.check(self.most_blocks())?;
         self.spend(super::run::block_cost(area.volume()))?;
         let world = &mut *self.levels[level].world;
@@ -531,17 +559,17 @@ impl Server<'_> {
             let mut count = 0;
             for p in area.cells() {
                 let Some(old) = world.get_block(p) else { continue };
-                if *mode == FillMode::Keep && old != Block::AIR || filter.as_ref().is_some_and(|f| !f.matches(old)) {
+                if mode == FillMode::Keep && old != Block::AIR || filter.is_some_and(|f| !f.matches(old)) {
                     continue;
                 }
                 let shell = p.cmpeq(area.min).any() || p.cmpeq(area.max).any();
                 let block = match mode {
                     FillMode::Outline if !shell => continue,
                     FillMode::Hollow if !shell => Block::AIR,
-                    _ => block.0,
+                    _ => block,
                 };
-                let broke = *mode == FillMode::Destroy && world.destroy_block(p, true);
-                let placed = world.place_by_command(p, block, *strict);
+                let broke = mode == FillMode::Destroy && world.destroy_block(p, true);
+                let placed = world.place_by_command(p, block, strict);
                 if placed {
                     changed.push((p, old));
                 }
@@ -554,10 +582,6 @@ impl Server<'_> {
             }
             count
         });
-        if count == 0 {
-            return Err("No blocks were filled".into());
-        }
-        self.say(format!("Successfully filled {count} block(s)"));
         Ok(count)
     }
 
@@ -574,31 +598,45 @@ impl Server<'_> {
         let light = |b: Block| b.emission();
         let lit = self.levels[level].world.get_block(p).is_some_and(|old| light(old) != light(block.0));
         self.mod_pays(|| if lit { super::run::block_cost(200) } else { super::run::block_cost(1) })?;
-        let world = &mut *self.levels[level].world;
-        let broke = match mode {
-            FillMode::Keep if world.get_block(p) != Some(Block::AIR) => return Err("Could not set the block".into()),
-            FillMode::Destroy => world.destroy_block(p, true),
-            _ => false,
-        };
-        let mut changed = if world.get_block(p) == Some(block.0) {
-            false
-        } else if *strict {
-            world.place_by_command(p, block.0, true)
-        } else {
-            world.set_block_by_command(p, block.0)
-        };
-        if let Some(data) = data
-            // Placement can waterlog the block or join a chest to its neighbour.
-            && world.get_block(p).is_some_and(|placed| java_id(placed) == java_id(block.0))
-        {
-            changed |= self.place_block_data(level, p, data);
-        }
-        // Breaking a block to leave air counts (`destroy` with air).
-        if !changed && !(broke && block.0 == Block::AIR) {
+        if !self.change_block(level, p, block.0, data.as_ref(), *mode, *strict) {
             return Err("Could not set the block".into());
         }
         self.say(format!("Changed the block at {}, {}, {}", p.x, p.y, p.z));
         Ok(1)
+    }
+
+    /// v1.13 Track 6: `/setblock` at a loaded cell, with data that
+    /// [`super::block_nbt::check_input`] took: whether anything changed.
+    pub(super) fn change_block(
+        &mut self,
+        level: usize,
+        p: IVec3,
+        block: Block,
+        data: Option<&crate::nbt::Compound>,
+        mode: FillMode,
+        strict: bool,
+    ) -> bool {
+        let world = &mut *self.levels[level].world;
+        let broke = match mode {
+            FillMode::Keep if world.get_block(p) != Some(Block::AIR) => return false,
+            FillMode::Destroy => world.destroy_block(p, true),
+            _ => false,
+        };
+        let mut changed = if world.get_block(p) == Some(block) {
+            false
+        } else if strict {
+            world.place_by_command(p, block, true)
+        } else {
+            world.set_block_by_command(p, block)
+        };
+        if let Some(data) = data
+            // Placement can waterlog the block or join a chest to its neighbour.
+            && world.get_block(p).is_some_and(|placed| java_id(placed) == java_id(block))
+        {
+            changed |= self.place_block_data(level, p, data);
+        }
+        // Breaking a block to leave air counts (`destroy` with air).
+        changed || broke && block == Block::AIR
     }
 
     pub(super) fn clone_blocks(&mut self, source: &Source, cmd: &Cmd) -> Result<i32, String> {

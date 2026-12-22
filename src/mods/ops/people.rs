@@ -215,7 +215,7 @@ pub fn texts(ctx: &mut Ctx, args: &Args, name: &str, readers: &[usize], most: us
         let limits = TextLimits { tests: limits::TEXT_TESTS, reads: limits::TEXT_READS, bytes: 4 * most };
         let (text, work) = ctx.server()?.resolve_mod_text(&read, reader, spawn, &limits);
         let TextWork { tests, reads } = work;
-        ctx.charge(tests * limits::TEST_FUEL + reads * limits::READ_FUEL)?;
+        ctx.charge(tests * limits::SELECTOR_TEST_FUEL + reads * limits::READ_FUEL)?;
         let text = text.map_err(|e| format!("\"{name}\": {e}"))?;
         // A selector's names each carry the player's UUID.
         ctx.charge(10 * text.len() as u64 + limits::PART_FUEL * text.spans().count() as u64)?;

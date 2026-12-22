@@ -433,7 +433,7 @@ impl Server<'_> {
     }
 
     /// `DataAccessor.setData`, the data having been `old`.
-    fn set_data(&mut self, a: &Accessor, old: &Compound, new: Compound) -> Result<(), String> {
+    pub(super) fn set_data(&mut self, a: &Accessor, old: &Compound, new: Compound) -> Result<(), String> {
         self.spend(new.weight())?;
         match a {
             Accessor::Entity(t) => self.set_entity_data(*t, old, &new),

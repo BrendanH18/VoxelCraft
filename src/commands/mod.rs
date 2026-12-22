@@ -31,6 +31,8 @@ pub mod function;
 mod items;
 mod loot;
 mod loot_env;
+// v1.13 Track 6.
+pub(crate) mod mod_api;
 pub mod nbt_path;
 pub mod parse;
 mod place;
@@ -44,6 +46,7 @@ pub mod scoreboard;
 pub mod selector;
 mod sign;
 pub mod sound;
+mod spawner_nbt;
 mod spread;
 pub(crate) mod stack_nbt;
 pub mod stopwatch;
@@ -397,6 +400,20 @@ pub enum Output {
     /// v1.13 Track 13: a mod opened a menu for this player, or closed the
     /// one they had ([`PlayerSession::mod_menu`]): their screen follows.
     Menu(PlayerId),
+    /// v1.13 Track 6: a blast a mod set off (`world.explode`).
+    Explode(Blast),
+}
+
+/// v1.13 Track 6: `Level.explode`, as [`Output::Explode`] asks for it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Blast {
+    pub level: Dimension,
+    pub pos: DVec3,
+    pub power: f32,
+    pub fire: bool,
+    pub breaks_blocks: bool,
+    /// Who is behind it.
+    pub by: Option<crate::entity::trident::Owner>,
 }
 
 impl Output {
