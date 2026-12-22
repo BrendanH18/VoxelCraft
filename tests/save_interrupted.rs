@@ -142,6 +142,22 @@ fn a_cut_off_or_empty_level_file_is_refused_then_restored_from_its_kept_copy() {
 }
 
 #[test]
+fn a_cut_off_backup_is_refused_and_both_level_files_stay_untouched() {
+    let dir = temp("bad-backup");
+    let storage = Storage::new(&dir);
+    let current = b"seed=77\nname=interrupted";
+    let old = b"seed=77\nname=earlier";
+    std::fs::write(dir.join(LEVEL_FILE), current).unwrap();
+    std::fs::write(dir.join(LEVEL_OLD), old).unwrap();
+
+    assert_eq!(storage.restore_level_from_old("failed").unwrap_err().kind(), ErrorKind::InvalidData);
+    assert_eq!(std::fs::read(dir.join(LEVEL_FILE)).unwrap(), current);
+    assert_eq!(std::fs::read(dir.join(LEVEL_OLD)).unwrap(), old);
+    assert!(files(&dir, "level.txt_corrupted_").is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_missing_level_file_beside_saved_chunks_is_not_an_empty_folder() {
     let dir = temp("missing-level");
     let storage = Storage::new(&dir);
@@ -152,6 +168,49 @@ fn a_missing_level_file_beside_saved_chunks_is_not_an_empty_folder() {
     assert!(storage.has_chunks_without_level(), "the game refuses it rather than starting over it");
     assert!(storage.restore_level_from_old("x").is_err(), "nothing kept to restore from");
     assert_eq!(storage.load_chunks().unwrap().len(), 3, "the chunks are untouched");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn overlapping_region_entries_are_repaired_without_rewriting_the_surviving_chunks() {
+    use voxelcraft::world::region::{ChunkRecord, Patch, RegionStore, SECTOR, slot_of};
+    let dir = temp("overlap");
+    let regions = dir.join("region");
+    let (store, _) = RegionStore::open(&regions, true).unwrap();
+    store.queue(chunks(Block::GOLD_BLOCK).into_iter().map(|(pos, blocks)| {
+        let record = ChunkRecord { blocks: Some(blocks), ..Default::default() };
+        (pos, Patch { generation: 7, ..Patch::replace(record) })
+    }));
+    store.flush().unwrap();
+    drop(store);
+
+    // The middle slot now points at the first chunk's sectors too.
+    let path = regions.join("r.0.0.vxr");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let entry = |pos| SECTOR as usize + slot_of(pos) * 8;
+    let first = entry(IVec3::ZERO);
+    bytes.copy_within(first..first + 8, entry(IVec3::X));
+    std::fs::write(&path, &bytes).unwrap();
+
+    let (store, damage) = RegionStore::open(&regions, true).unwrap();
+    assert_eq!(damage.len(), 1);
+    let d = &damage[0];
+    assert_eq!((d.saved, d.kept, d.reason), (3, 2, "two records overlap"));
+    assert!(store.read(IVec3::X).is_none());
+    // Saving just the level must still repair the table before the save completes.
+    let storage = Storage::new(&dir);
+    store.after_writes(move || storage.save_level(&level("recovered")));
+    store.flush().unwrap();
+    assert_eq!(Storage::new(&dir).load_level().unwrap().props["name"], "recovered");
+    // Check before dropping the writer, which would also repair the table.
+    let (reopened, damage) = RegionStore::open(&regions, false).unwrap();
+    assert!(damage.is_empty());
+    assert_eq!(reopened.chunks_written_after(6), [IVec3::ZERO, 2 * IVec3::X]);
+    assert_eq!(reopened.read(IVec3::ZERO).unwrap().blocks.unwrap().uniform(), Some(Block::STONE));
+    assert_eq!(reopened.read(2 * IVec3::X).unwrap().blocks.unwrap().uniform(), Some(Block::GOLD_BLOCK));
+    assert_eq!(std::fs::read(d.kept_as.as_ref().unwrap()).unwrap(), bytes);
+    drop(reopened);
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

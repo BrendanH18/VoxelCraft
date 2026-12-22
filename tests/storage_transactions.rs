@@ -1522,7 +1522,8 @@ fn hopper_fed_furnaces_keep_cooking() {
 }
 
 /// Bottle slots keep a potion's components (its name, a lingering potion's
-/// contents), by click and by shift-click. They used to keep only the item.
+/// contents), by click, shift-click and hotbar swap. They used to keep only
+/// the item.
 #[test]
 fn bottle_slots_keep_potion_components() {
     let (mut w, mut e, mut s) = bench();
@@ -1536,6 +1537,26 @@ fn bottle_slots_keep_potion_components() {
     screen(&mut w, &mut e, &mut s, Storage::Brewing(p)).quick_move(StorageSlot::Inventory(4));
     let stand = w.brewing_stand(p).unwrap();
     assert_eq!(stand.bottles, [Some(named), Some(lingering), None]);
+
+    // Only one bottle fits per swap. The first displaced potion fills the
+    // last inventory slot, so the second must drop exactly once.
+    let bottles = Stack::new(Item::GLASS_BOTTLE, 3).with_name("Empty").unwrap();
+    s.inventory.slots.fill(Some(Stack::new(Item::DIAMOND, 64)));
+    s.inventory.slots[4] = Some(bottles);
+    s.inventory.slots[9] = None;
+    let mut expected = s.inventory.slots;
+    screen(&mut w, &mut e, &mut s, Storage::Brewing(p)).swap(StorageSlot::BrewBottle(0), 4);
+    expected[4] = Some(Stack { count: 2, ..bottles });
+    expected[9] = Some(named);
+    assert_eq!(s.inventory.slots, expected);
+    assert!(e.items.is_empty());
+    screen(&mut w, &mut e, &mut s, Storage::Brewing(p)).swap(StorageSlot::BrewBottle(1), 4);
+    let one = Some(Stack { count: 1, ..bottles });
+    expected[4] = one;
+    assert_eq!(s.inventory.slots, expected);
+    assert_eq!(w.brewing_stand(p).unwrap().bottles, [one, one, None]);
+    assert_eq!(e.items.len(), 1);
+    assert_eq!(e.items[0].stack, lingering);
 }
 
 /// The storage screens follow Java's menus where they used to differ.
