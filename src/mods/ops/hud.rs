@@ -471,7 +471,8 @@ fn grows_to(v: &Value) -> usize {
         Value::String(s) => s.len(),
         Value::Array(list) => all(list),
         Value::Object(o) => {
-            let mut size = 0usize;
+            // Its own, however little it says.
+            let mut size = 16usize;
             for (key, v) in o {
                 size = size.saturating_add(match (key.as_str(), v) {
                     ("with", _) => 0,
@@ -488,10 +489,14 @@ fn grows_to(v: &Value) -> usize {
                 let holes = |t: &str| t.bytes().filter(|b| *b == b'%').count();
                 let holes = holes(key).max(template.as_deref().map_or(0, holes)).max(fallback.map_or(0, holes));
                 let with = o.get("with").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-                let longest = with.iter().map(grows_to).max().unwrap_or(0);
+                // Each is looked at once: they nest.
+                let (mut together, mut longest) = (0usize, 0);
+                for grown in with.iter().map(grows_to) {
+                    (together, longest) = (together.saturating_add(grown), longest.max(grown));
+                }
                 size = size
                     .saturating_add(template.map_or(0, |t| t.len()))
-                    .saturating_add(all(with))
+                    .saturating_add(together)
                     .saturating_add(holes.saturating_mul(longest));
             }
             size
