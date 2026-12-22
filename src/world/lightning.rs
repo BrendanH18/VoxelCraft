@@ -261,6 +261,40 @@ mod tests {
         }
     }
     #[test]
+    fn restarting_mid_pulse_keeps_each_rods_remaining_ticks() {
+        let mut w = world();
+        let first = IVec3::new(8, 140, 8);
+        let second = first + IVec3::X * 5;
+        let dry = copper::block(Family::Rod, Stage::Unaffected, 0);
+        let wet = copper::encode(Copper { family: Family::Rod, stage: Stage::Oxidized, local: 7, waxed: true });
+        w.set_block(first, dry);
+        w.set_block(second, wet);
+        w.lightning_strike_blocks(first.as_dvec3() + glam::DVec3::new(0.5, 1., 0.5));
+        for _ in 0..3 {
+            w.tick_redstone();
+        }
+        w.lightning_strike_blocks(second.as_dvec3() + glam::DVec3::new(0.5, 1., 0.5));
+        for _ in 0..4 {
+            w.tick_redstone();
+        }
+
+        // Placing a powered rod schedules a new eight-tick pulse. Loading
+        // the saved ticks must replace those deadlines with one and four.
+        let mut restored = world();
+        for p in [first, second] {
+            let powered = w.get_block(p).unwrap();
+            assert_eq!(rod_signal(powered, IVec3::X, false), Some(15));
+            restored.set_block(p, powered);
+        }
+        restored.load_redstone(&w.redstone_to_string());
+        for tick in 1..=4 {
+            restored.tick_redstone();
+            assert_eq!(restored.get_block(first), Some(dry));
+            let expected = if tick < 4 { w.get_block(second) } else { Some(wet) };
+            assert_eq!(restored.get_block(second), expected, "tick {tick}");
+        }
+    }
+    #[test]
     fn waxed_copper_stays_waxed_and_unoxidised_neighbours_still_clean() {
         let mut w = world();
         let p = IVec3::new(8, 140, 8);

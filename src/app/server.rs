@@ -898,6 +898,7 @@ pub(super) mod tests {
 
     /// A server game on a new world in a folder under `target/`, listening
     /// on a free local port.
+    #[track_caller]
     pub(in crate::app) fn open_test_server(name: &str) -> (Game, PathBuf) {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("target/test-servers")
@@ -906,11 +907,18 @@ pub(super) mod tests {
         (start_test_server(&dir), dir)
     }
 
+    #[track_caller]
     pub(in crate::app) fn start_test_server(dir: &std::path::Path) -> Game {
         try_start_test_server(dir).expect("the server opens")
     }
 
     fn try_start_test_server(dir: &std::path::Path) -> Option<Game> {
+        // open() logs the cause of a startup failure before returning None.
+        // Let libtest capture it with the failing test, including bind errors.
+        static LOG: std::sync::Once = std::sync::Once::new();
+        LOG.call_once(|| {
+            let _ = env_logger::Builder::new().filter_level(log::LevelFilter::Warn).is_test(true).try_init();
+        });
         let args = crate::parse_args_from(["--server".to_string(), dir.display().to_string()]).unwrap();
         let mut config = Config::new(dir.to_owned());
         config.address = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
