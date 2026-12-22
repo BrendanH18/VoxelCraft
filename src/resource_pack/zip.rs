@@ -27,6 +27,8 @@ struct Entry {
     compressed: u32,
     size: u32,
     local: u32,
+    /// v1.13 Track 0: stored as a Unix symbolic link.
+    link: bool,
 }
 
 /// An opened archive: its entries by name.
@@ -85,6 +87,9 @@ impl Zip {
             let name_len = u16_at(&dir, at + 28).ok_or("bad zip")? as usize;
             let extra_len = u16_at(&dir, at + 30).ok_or("bad zip")? as usize;
             let comment_len = u16_at(&dir, at + 32).ok_or("bad zip")? as usize;
+            // The high half of the external attributes is a Unix file mode.
+            let mode = u32_at(&dir, at + 38).ok_or("bad zip")? >> 16;
+            let link = mode & 0o170_000 == 0o120_000;
             let local = u32_at(&dir, at + 42).ok_or("bad zip")?;
             let name = dir.get(at + 46..at + 46 + name_len).ok_or("bad zip")?;
             at += 46 + name_len + extra_len + comment_len;
@@ -94,7 +99,15 @@ impl Zip {
                 continue;
             }
             let name = String::from_utf8_lossy(name).replace('\\', "/");
-            entries.entry(name).or_insert(Entry { method, crc, encrypted: flags & 1 != 0, compressed, size, local });
+            entries.entry(name).or_insert(Entry {
+                method,
+                crc,
+                encrypted: flags & 1 != 0,
+                compressed,
+                size,
+                local,
+                link,
+            });
         }
         Ok(Zip { path: path.to_path_buf(), entries })
     }
@@ -113,6 +126,12 @@ impl Zip {
     /// isn't read.
     pub fn size(&self, name: &str) -> Option<usize> {
         Some(self.entries.get(name)?.size as usize)
+    }
+
+    /// v1.13 Track 0: whether entry `name` is a symbolic link, whose bytes
+    /// are the path it points to.
+    pub fn is_link(&self, name: &str) -> bool {
+        self.entries.get(name).is_some_and(|e| e.link)
     }
 
     /// The bytes of entry `name`, if it is there and can be read.
