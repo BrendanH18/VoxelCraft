@@ -72,7 +72,8 @@ saving, `Swatinem/rust-cache` runs `cargo metadata` to list the dependencies
 to keep. By then Cargo is offline, so every job fetches the crates of all
 platforms, not only its own. With any missing, the command fails and the
 action saves an empty cache under a key that is never written again, as the
-first Clippy caches were. A step in each job checks that the command works.
+first Clippy caches were. Each job that writes one first checks that the
+command works.
 
 After restoring dependencies,
 the test jobs enable incremental compilation. A second cache holds only

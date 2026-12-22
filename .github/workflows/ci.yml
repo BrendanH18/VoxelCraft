@@ -228,7 +228,9 @@ jobs:
       # rust-cache lists the dependencies to keep with this command, offline
       # by then. If a crate for any platform is missing it fails, and the
       # action quietly saves an empty cache.
+      # Only the jobs that write one need it: this matches `save-if` above.
       - name: Check that the dependency cache can be saved
+        if: matrix.suite == 'clippy' || matrix.suite == (github.job == 'macos' && 'binaries' || 'integration')
         shell: bash
         run: cargo metadata --all-features --format-version 1 > /dev/null
       # Restore only rustc's reusable work. Cargo must still rebuild and
