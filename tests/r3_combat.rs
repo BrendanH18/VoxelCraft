@@ -15,7 +15,7 @@ use voxelcraft::{
         PlayerSession,
         combat::{Outcome, Target},
     },
-    simulation::damage::Cause,
+    simulation::damage::{Cause, DamageType},
     world::{World, block::Block, chunk::ChunkData, terrain::Generator},
 };
 
@@ -364,11 +364,11 @@ fn fire_spares_netherite_and_hits_never_wear_the_elytra() {
     inv.armor[0] = Some(Stack::new(Item::armor(ArmorPiece::Helmet, ArmorMaterial::Netherite), 1));
     inv.armor[1] = Some(Stack::new(voxelcraft::content::elytra::ELYTRA, 1));
     inv.armor[3] = Some(Stack::new(Item::armor(ArmorPiece::Boots, ArmorMaterial::Iron), 1));
-    inv.wear_armor_by(40.0, true);
+    inv.wear_armor_by(40.0, DamageType::InFire);
     assert_eq!(inv.armor[0].unwrap().damage, 0, "netherite resists fire");
     assert_eq!(inv.armor[1].unwrap().damage, 0, "the elytra");
     assert!(inv.armor[3].unwrap().damage > 0, "iron burns");
-    inv.wear_armor_by(40.0, false);
+    inv.wear_armor_by(40.0, DamageType::MobAttack);
     assert!(inv.armor[0].unwrap().damage > 0, "netherite wears from other hits");
     assert_eq!(inv.armor[1].unwrap().damage, 0, "the elytra still");
 }

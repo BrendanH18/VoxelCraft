@@ -663,8 +663,11 @@ impl Game {
         hand.translucent = held.as_ref().is_some_and(crate::item::translucent);
         // v1.8 Track 3: the renderer asks a resource pack's model for the
         // hand it draws in; here any stack a pack draws may be a mesh.
-        let packed =
-            |s: &Stack| voxelcraft::resource_pack::models::item_kind(s) != voxelcraft::resource_pack::models::Kind::Own;
+        // v1.14 Track 6: and so is a potion in a colour of its own.
+        let packed = |s: &Stack| {
+            voxelcraft::resource_pack::models::item_kind(s) != voxelcraft::resource_pack::models::Kind::Own
+                || voxelcraft::content::potion_icons::colour(s).is_some()
+        };
         hand.mesh = held.filter(|s| {
             packed(s)
                 || voxelcraft::content::item_models::has_mesh(s.item)

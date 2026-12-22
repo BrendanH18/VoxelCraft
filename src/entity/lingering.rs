@@ -560,13 +560,24 @@ mod tests {
         assert_eq!(dosed(DVec3::new(16.2, 64.0, -0.1), DVec3::new(16.2, 64.0, 0.1), true), (true, false));
     }
 
+    /// v1.14 Track 6: `BrewingRecipe.assemble` makes its `output` anew
+    /// (26.4.1), so a bottle's name goes with the bottle; contents of its
+    /// own brew by the potion they name, and not at all without one.
     #[test]
-    fn brewing_preserves_custom_components_while_changing_potion_contents() {
+    fn brewing_makes_a_new_bottle_from_the_potion_it_reads() {
         let p = Potion::from_id("poison").unwrap();
         let s = Stack::new(Item::splash_potion(p), 1).with_name("Night mist").unwrap();
         let lingering = brew_stack(s, Item::DRAGON_BREATH).unwrap();
-        let long = brew_stack(lingering, Item::REDSTONE).unwrap();
-        assert_eq!(long.name.as_str(), Some("Night mist"));
-        assert_eq!(long.lingering_contents(), Potion::from_id("long_poison"));
+        assert_eq!(lingering, Stack::lingering_potion(p));
+        assert_eq!(brew_stack(lingering, Item::REDSTONE).unwrap().lingering_contents(), Potion::from_id("long_poison"));
+        let own = crate::agent::item_argument::parse;
+        let named = own("potion[potion_contents={potion:\"poison\",custom_color:255}]").unwrap();
+        assert_eq!(
+            brew_stack(named, Item::REDSTONE),
+            Some(Stack::new(Item::potion(Potion::from_id("long_poison").unwrap()), 1))
+        );
+        let bare = own("potion[potion_contents={custom_effects:[{id:\"speed\",duration:20}]}]").unwrap();
+        assert_eq!(brew_stack(bare, Item::NETHER_WART), None);
+        assert_eq!(brew_stack(bare, Item::GUNPOWDER), None);
     }
 }

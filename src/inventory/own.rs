@@ -1395,6 +1395,15 @@ impl Stack {
         self
     }
 
+    /// `ImbueRecipe.assemble`: this tipped arrow with the contents of `potion`.
+    pub fn imbued_with(self, potion: &Stack) -> Stack {
+        let arrow = self.of_potion(potion.potion_contents().and_then(|c| c.potion));
+        match potion.extra.and_then(|e| e.own.get("potion_contents").cloned()) {
+            Some(contents) => super::extra::with_extra(arrow, |e| _ = e.own.insert("potion_contents", contents)),
+            None => arrow,
+        }
+    }
+
     /// `ItemStack.validateStrict`: what is wrong with its size.
     pub fn check_size(&self) -> Result<(), String> {
         let own = self.own();

@@ -804,14 +804,13 @@ impl Cx<'_> {
                 }
                 _ => rgb_bytes(*default),
             },
+            // `Potion.calculate`: `PotionContents.getColorOr`.
             Tint::Potion { default } => {
-                let potion = stack
-                    .item
-                    .as_potion()
-                    .or_else(|| stack.item.as_splash_potion())
-                    .or_else(|| stack.lingering_contents())
-                    .or_else(|| stack.arrow_potion());
-                potion.map_or(rgb_bytes(*default), |p| p.colour())
+                let default = rgb_bytes(*default);
+                stack.potion_contents().map_or(default, |c| match c.potion {
+                    Some(p) if c.is_plain() => p.colour(),
+                    _ => c.colour_or(default),
+                })
             }
             Tint::Team { default } => {
                 rgb_bytes(self.scene.team.filter(|_| self.view.holder == Holder::Player).unwrap_or(*default))
@@ -959,7 +958,7 @@ enum Wanted {
 /// facing south at z 8.5 and north at 7.5 (sixteenths), `lift` further
 /// out, and with the sprite's opaque pixels (`mask`) a strip along every
 /// edge between an opaque pixel and a clear one.
-fn sprite_quads(layer: u16, mask: Option<&[u16; 16]>, lift: f32, quad: &mut dyn FnMut(Quad)) {
+pub(crate) fn sprite_quads(layer: u16, mask: Option<&[u16; 16]>, lift: f32, quad: &mut dyn FnMut(Quad)) {
     let (front, back) = (8.5 / 16.0 + lift, 7.5 / 16.0 - lift);
     let p = |x: f32, y: f32, z: f32| Vec3::new(x / 16.0, 1.0 - y / 16.0, z);
     let full = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];

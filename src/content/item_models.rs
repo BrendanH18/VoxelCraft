@@ -71,6 +71,10 @@ pub fn mesh(stack: &Stack) -> Option<Mesh> {
     if stack.item == Item::SHIELD {
         return Some(Mesh { quads: shield(stack), display: SHIELD });
     }
+    // v1.14 Track 6: a potion in a colour of its own.
+    if let Some(m) = super::potion_icons::mesh(stack) {
+        return Some(m);
+    }
     match stack.item.block() {
         // v1.4 Track 4: `DecoratedPotSpecialRenderer`, the pot with its sides.
         Some(crate::world::utilities::DECORATED_POT) => {
@@ -192,7 +196,7 @@ pub fn has_mesh_for(stack: &Stack) -> bool {
     match crate::resource_pack::models::item_kind(stack) {
         Kind::Mesh | Kind::Nothing => true,
         Kind::Flat => false,
-        Kind::Own => has_mesh(stack.item),
+        Kind::Own => has_mesh(stack.item) || super::potion_icons::colour(stack).is_some(),
     }
 }
 

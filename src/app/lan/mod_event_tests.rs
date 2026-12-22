@@ -723,7 +723,9 @@ fn items_that_are_held_and_let_go() {
                     p.tick(10);
                     let heard = p.heard();
                     assert_eq!(names(&heard), ["before.item.used", "item.used", "projectile.hit"], "{who:?}");
-                    assert_eq!(heard[0]["item"]["id"], "minecraft:charged_crossbow");
+                    assert_eq!(heard[0]["item"]["id"], "minecraft:crossbow");
+                    let loaded = &heard[0]["item"]["components"]["minecraft:charged_projectiles"];
+                    assert_eq!(loaded[0]["id"], "minecraft:arrow", "{}", heard[0]["item"]);
                     assert_eq!((&heard[2]["type"], &heard[2]["owner"]), (&json!("minecraft:arrow"), &who.uuid()));
                 }
             }

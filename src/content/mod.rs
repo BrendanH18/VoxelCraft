@@ -27,6 +27,7 @@ pub mod model_art;
 /// v1.12 Track 4: the mount screen's empty-slot sprites.
 pub mod mount_slots;
 pub mod placement;
+pub mod potion_icons;
 pub mod spawn_egg;
 pub mod spyglass;
 pub mod tooltip;

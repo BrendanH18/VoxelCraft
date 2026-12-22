@@ -399,7 +399,7 @@ pub mod tex {
         ];
         // v0.15 Track D's frosted ice (layers 4000..4004) and Track F's
         // explorer maps (4056..4066) set the count.
-        const ENDS2: [u32; 24] = [
+        const ENDS2: [u32; 25] = [
             super::super::frosted_ice::TEX_END as u32,
             super::super::explorer_maps::TEX_END as u32,
             // v0.16 Track A (layers 529..541), and R8b's gateway beam (541).
@@ -444,6 +444,8 @@ pub mod tex {
             super::super::ice_calcite::TEX_END as u32,
             // v1.12 Track 4: the mount screen's empty-slot sprites (5667..5670).
             crate::content::mount_slots::TEX_END as u32,
+            // v1.14 Track 6: potions in a colour of their own (5685..5690).
+            crate::content::potion_icons::TEX_END as u32,
             // v1.13 Track 1: the mods' layers (5747..6771), painted at launch.
             crate::mods::content::LAST_LAYER as u32 + 1,
         ];

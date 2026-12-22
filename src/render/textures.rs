@@ -197,6 +197,10 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     if (crate::world::crafter::TEX..crate::world::crafter::TEX_END).contains(&layer) {
         return crate::world::crafter::pixel(layer, x, y);
     }
+    // v1.14 Track 6: the parts of a potion in a colour of its own (5685..5690).
+    if let Some((sprite, tinted)) = voxelcraft::content::potion_icons::part(layer) {
+        return super::item_sprites::potion_part(sprite, tinted, x, y);
+    }
     // v1.12 Track 4: the mount screen's empty-slot sprites (5667..5670).
     if voxelcraft::content::mount_slots::is_sprite(layer) {
         return voxelcraft::content::mount_slots::pixel(layer, x, y);

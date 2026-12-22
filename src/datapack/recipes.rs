@@ -1054,7 +1054,7 @@ impl PackRecipe {
                 let mut out = self.result()?;
                 if let Some(p) = potion_of(source) {
                     if out.item == Item::TIPPED_ARROW {
-                        out = Stack { count: out.count, ..Stack::tipped_arrow(p, out.count) };
+                        out = Stack::new(Item::TIPPED_ARROW, out.count).imbued_with(&source);
                     } else {
                         let name = crate::content::advanced_tooltip::java_id(&out);
                         crate::loot_data::function::set_potion(&mut out, &name, p);

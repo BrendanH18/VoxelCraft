@@ -315,7 +315,7 @@ mod tests {
             let p = Potion::from_id(potion).unwrap();
             let mut player_arrow = Arrow::shot(DVec3::ZERO, DVec3::X, 1., true);
             player_arrow.potion = Some(p);
-            assert_eq!(player_arrow.effects().next().unwrap().2, p.effects().next().unwrap().2 / 8);
+            assert_eq!(player_arrow.effects().next().unwrap().ticks, p.effects().next().unwrap().2 / 8);
         }
     }
     /// v1.1 Track 3: a mob's custom-effect arrow takes its effect's colour

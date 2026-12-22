@@ -62,6 +62,7 @@ fn allowed_json(a: Allowed) -> Value {
         Allowed::NautilusArmor => "#can_wear_nautilus_armor".into(),
         Allowed::Saddle => "#can_equip_saddle".into(),
         Allowed::Wolf => serde_json::json!(["wolf"]),
+        Allowed::Own(_) => unreachable!("only a stack has these"),
     }
 }
 
