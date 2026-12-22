@@ -2132,6 +2132,40 @@ unregistered: Java 26.4.1 added no content, and mods' menus and custom
 mobs travel in the State packet (5). The
 [LAN protocol](lan.md#authority-and-wire-format) is 23.
 
+### v1.14 track reservations
+
+Reserved on 2026-12-22 for the [v1.14 plan](roadmap.md#v114-plan-2026-12-22).
+The rules of the v1.12 reservations apply: allocate only inside your row,
+record what you used in your verification record, and leave the rest
+unregistered. The integrator makes appended orderings (sound cues, particle
+kinds, mob kinds, mob atlas textures) contiguous in landing order and sets the
+LAN protocol to 24. Every track may add optional fields to the State packet
+(5). Block states end at 32764, because 32765–32767 are test shapes and an item
+id of `0x8000` and up is a block. 32704–32764 are kept for the
+[v1.15 proposal](roadmap.md#v115-proposal)'s technical blocks.
+
+| Block states | Item IDs | Texture layers | LAN tags | Track |
+| --- | --- | --- | --- | --- |
+| — | — | — | 33 | 0. World options |
+| 32550–32611 | — | 5670–5679 | — | 1. Blocks that hang, lie and turn |
+| 32612–32699 | — | 5680–5684 | — | 2. Leaves and growth |
+| 32700–32703 | — | — | — | 3. Hazards, lava and the void |
+| — | — | — | 34 | 4. Nights |
+| — | — | — | 35 | 5. Small mob rules |
+| — | 2286–2295 | 5685–5689 | 36 | 6. Items and tooltips |
+| — | — | 5690–5694 | 37 | 7. Hands, view and HUD |
+| — | — | 5695–5704 | 38 | 8. Particles |
+| — | — | — | 39 | 9. Keys, debugging and spectators |
+| — | — | mob atlas only | — | 10–13. Textured mobs |
+| — | — | — | — | 14–18 |
+| 32704 up | 2276–2279, 2281–2284, 2296–4095, 8192 up | 5705–5746, 6771 up | 40, 41, 43–49, 65, 66, 73 up | Integrator |
+
+The mob atlas ([`skins.rs`](../src/entity/model/skins.rs), 1024 × 2048) is
+shared by tracks 10 to 13. Each appends one run of textures after
+`STRIDER_COLD_BABY`, keeps its sizes, paths and paint in modules of its own
+and raises `ATLAS_H` only as far as its own textures need. The integrator joins
+the runs in the order 10, 11, 12, 13 and sets the final height.
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating
