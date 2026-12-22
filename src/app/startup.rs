@@ -26,7 +26,7 @@ impl App {
         new: Option<&title::NewWorld>,
         safe_mode: bool,
         scripted: bool,
-    ) -> Result<(WorldData, Option<std::fs::File>), OpenFailure> {
+    ) -> Result<(WorldData, Option<SessionLock>), OpenFailure> {
         WorldData::read(self, world_dir, new, safe_mode, scripted).inspect_err(|_| self.args.clear_one_shot())
     }
 }
@@ -47,7 +47,7 @@ impl WorldData {
         new: Option<&title::NewWorld>,
         safe_mode: bool,
         scripted: bool,
-    ) -> Result<(Self, Option<std::fs::File>), OpenFailure> {
+    ) -> Result<(Self, Option<SessionLock>), OpenFailure> {
         let path = app.saves_dir.join(world_dir);
         if let Some(e) = linked_world(&path, world_dir) {
             return Err(OpenFailure::Access(e));

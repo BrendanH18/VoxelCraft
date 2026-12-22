@@ -82,9 +82,6 @@ fn kill_then_respawn_in_one_poll_drops_the_cursor_and_grid_once_and_frees_the_ri
 
 #[test]
 fn a_shared_boat_keeps_its_other_player_then_waits_for_its_sole_rider_across_restart() {
-    if !crate::app::isolated_test() {
-        return;
-    }
     let (mut game, dir) = open_test_server("departure-boat");
     let mut alex = join_player(&mut game, "Alex");
     let _bo = join_player(&mut game, "Bo");
@@ -124,9 +121,6 @@ fn a_shared_boat_keeps_its_other_player_then_waits_for_its_sole_rider_across_res
 
 #[test]
 fn a_chest_boat_click_followed_by_disconnect_saves_the_cursor_and_cargo_separately() {
-    if !crate::app::isolated_test() {
-        return;
-    }
     let (mut game, dir) = open_test_server("departure-cargo");
     let mut alex = join_player(&mut game, "Alex");
     let s = &mut game.agents.players.get_mut("Alex").unwrap().agent.session;
@@ -299,9 +293,6 @@ fn a_merchant_changes_hands_on_host_death_and_guest_departure_without_a_mob_tick
 
 #[test]
 fn keep_inventory_returns_payments_and_releases_only_the_dead_guests_trade() {
-    if !crate::app::isolated_test() {
-        return;
-    }
     let (mut game, dir) = open_test_server("departure-trade");
     game.gamerules.set("keep_inventory", "true").unwrap();
     let _alex = join_player(&mut game, "Alex");
@@ -384,9 +375,6 @@ fn a_controller_cannot_take_an_away_guests_profile() {
 
 #[test]
 fn an_online_save_of_a_full_inventory_drops_its_overflow_once_after_restart() {
-    if !crate::app::isolated_test() {
-        return;
-    }
     let (mut game, dir) = open_test_server("departure-online-save");
     let mut alex = join_player(&mut game, "Alex");
     open_grid(&mut game, &mut alex);

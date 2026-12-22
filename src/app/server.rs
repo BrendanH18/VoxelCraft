@@ -1013,9 +1013,6 @@ pub(super) mod tests {
         use crate::entity::minecart::CartKind;
         use crate::world::terrain::Dimension;
 
-        if !crate::app::isolated_test() {
-            return;
-        }
         let (mut game, dir) = open_test_server("rider");
         game.agents.insert("Alex".into(), voxelcraft::agent::Agent::new(game.session.player.pos));
         game.agents.players.get_mut("Alex").unwrap().dimension = Some(Dimension::Nether);
@@ -1051,9 +1048,6 @@ pub(super) mod tests {
         use crate::entity::{PlayerId, minecart::CartKind};
         use crate::world::terrain::Dimension;
         use voxelcraft::agent::Agent;
-        if !crate::app::isolated_test() {
-            return;
-        }
         let (mut game, dir) = open_test_server("departure-stale");
         let storage = Storage::new(dir.join("world"));
         assert!(storage.locked_elsewhere(), "the running server holds the world");
@@ -1209,7 +1203,7 @@ pub(super) mod tests {
         use voxelcraft::agent::Agent;
         use voxelcraft::datapack::{generation, repository::new_pack_mcmeta};
 
-        if !crate::app::isolated_test() {
+        if !crate::app::isolated_pack_test() {
             return;
         }
         let (mut game, dir) = open_test_server("pack-reload");

@@ -1188,7 +1188,7 @@ fn stop_takes_a_pack_file_by_its_event() {
 fn a_pack_block_sound_set_changes_its_blocks_sounds() {
     use voxelcraft::datapack::active::Remote;
     // `blocks_play_their_own_java_sound_types` plays every set.
-    if !crate::app::isolated_test() {
+    if !crate::app::isolated_pack_test() {
         return;
     }
     let wart = (0..voxelcraft::world::block::STATE_CAPACITY as u16)

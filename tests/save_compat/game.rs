@@ -57,7 +57,7 @@ fn shell(dir: &Path) -> Shell {
 fn failed_new_attempt_preserves_the_next_selected_world_and_drops_its_packs_on_exit() {
     use std::fs;
     use voxelcraft::datapack::{active, repository::new_pack_mcmeta};
-    if !crate::app::isolated_test() {
+    if !crate::app::isolated_pack_test() {
         return;
     }
     let dir = std::env::temp_dir().join(format!("vc-open-after-error-{}", std::process::id()));
@@ -226,9 +226,6 @@ fn edit(game: &mut Game, release: Release) {
 
 #[test]
 fn release_saves_upgrade_with_players_and_reopen_after_edits() {
-    if !crate::app::isolated_test() {
-        return;
-    }
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/saves");
     for &release in releases::RELEASES {
         let tag = release.tag;

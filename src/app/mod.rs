@@ -129,7 +129,7 @@ use crate::render::{FrameParams, Renderer};
 use crate::simulation::difficulty::Difficulty;
 use crate::world::World;
 use crate::world::block::Block;
-use crate::world::storage::{LevelInfo, Storage};
+use crate::world::storage::{LevelInfo, SessionLock, Storage};
 use crate::world::terrain::{Dimension, Generation, Generator};
 use voxelcraft::rules::GameRules;
 
@@ -209,7 +209,7 @@ struct Game {
     loading: Option<loading::Overlay>,
     session: voxelcraft::session::PlayerSession,
     /// Exclusive claim on the open save (`session.lock`), released when the game closes.
-    session_lock: Option<std::fs::File>,
+    session_lock: Option<SessionLock>,
     agents: agents::Agents,
     lan: lan::Lan,
     split: split::Split,
@@ -579,12 +579,11 @@ pub struct App {
     pacing: pacing::Pacing,
 }
 
-/// Run this test alone in a fresh process. Pack changes affect process-wide
-/// registries. Server restarts also need isolation: a concurrent process
-/// launch can briefly inherit the world's lock before exec on Unix.
+/// Run tests which replace the process-wide pack registries in a fresh
+/// process, without racing ordinary tests that assume vanilla data.
 #[cfg(test)]
-pub(crate) fn isolated_test() -> bool {
-    const CHILD: &str = "VC_TEST_CHILD";
+pub(crate) fn isolated_pack_test() -> bool {
+    const CHILD: &str = "VC_TEST_PACK_CHILD";
     let test = std::thread::current();
     let name = test.name().unwrap();
     if std::env::var(CHILD).as_deref() == Ok(name) {
