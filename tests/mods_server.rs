@@ -160,7 +160,7 @@ fn a_server_plays_a_mods_block_and_mob_and_keeps_them_without_it() {
 
     // The world remembers it for as long as it is away.
     let level = fs::read_to_string(dir.join("world/level.txt")).unwrap();
-    assert!(level.contains(r#"{"id":"gems","name":"Gems","version":"1.0.0","missing":true}"#), "{level}");
+    assert!(level.contains(r#"{"id":"gems","missing":true,"name":"Gems","version":"1.0.0"}"#), "{level}");
     Server::refused(&dir, &["--no-mods"]);
 
     let mut server = Server::start(&dir, &[]);

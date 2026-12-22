@@ -912,8 +912,8 @@ fn quit_game_asks_when_options_cannot_be_saved() {
     host.options_error = Some("saves/options.txt: Read-only file system".into());
     let mut stack = Stack::with_clipboard(Box::new(Memory::default()));
     stack.open(Home);
-    // Home's buttons: Singleplayer, Multiplayer, Options..., Quit Game.
-    const QUIT: usize = 3;
+    // Home's buttons: Singleplayer, Multiplayer, Mods, Options..., Quit Game.
+    const QUIT: usize = 4;
     assert!(click(&mut stack, &mut host, QUIT).is_none(), "doesn't quit without asking");
     assert_eq!(stack.depth(), 2);
     // Quit Anyway and Cancel.

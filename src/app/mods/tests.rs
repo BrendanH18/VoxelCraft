@@ -189,11 +189,15 @@ fn a_mod_that_hangs_is_stopped_and_the_others_and_the_world_go_on() {
     f.add("hangs", &module(&(stores + subscribe), "(loop $l (br $l))"));
     f.add("recorder", &recorder(json!({"events": ["tick"]}), ""));
     let mut game = f.desktop(f.installed(), true);
+    game.placed = false;
     // Its client half stops as well, on its own.
     for _ in 0..3 {
         game.tick();
         game.tick_client_mods();
     }
+    assert!(game.system_toast.is_none(), "the world is still loading");
+    game.placed = true;
+    game.tick_client_mods();
     assert!(!game.mods.server.is_running("hangs") && game.mods.server.is_running("recorder"));
     assert!(!game.mods.client.is_running("hangs") && game.mods.client.is_running("recorder"));
     let told: Vec<_> = game.console.lines.iter().filter(|l| l.contains("The mod hangs was stopped")).collect();

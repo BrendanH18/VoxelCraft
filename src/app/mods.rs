@@ -160,6 +160,9 @@ pub(super) struct WorldMods {
     /// The mods the world was last saved with, those it was already
     /// without included.
     pub saved: Vec<WorldMod>,
+    /// Stopped mods the player gets a notice about once the world has
+    /// loaded.
+    untold: Vec<Stopped>,
     /// Who was in the game when the last tick ended.
     seen: Vec<Seen>,
     /// A tick or a delivery is under way, so the game isn't whole.
@@ -177,7 +180,7 @@ impl WorldMods {
         let client =
             if run && window { Mods::start(&installed, Side::Client, WorldInfo::default()) } else { Mods::none() };
         let saved = saved.map(|m| read_world_record(m)).unwrap_or_default();
-        WorldMods { installed, server, client, saved, seen: Vec::new(), busy: false }
+        WorldMods { installed, server, client, saved, untold: Vec::new(), seen: Vec::new(), busy: false }
     }
 }
 
@@ -333,9 +336,6 @@ impl Game {
         let mut stopped = self.mods.server.take_stopped();
         stopped.extend(self.mods.client.take_stopped());
         stopped.retain(|s| self.mods.installed.note_stopped(s));
-        if stopped.is_empty() {
-            return;
-        }
         let lines: Vec<String> = stopped.iter().map(stopped_line).collect();
         if let Some(server) = &self.server {
             for op in self.online_guests().into_iter().filter(|n| server.lists.is_op(n)) {
@@ -346,6 +346,13 @@ impl Game {
         for line in &lines {
             self.console.push(red(line));
         }
+        self.mods.untold.append(&mut stopped);
+        // The notice stays for five seconds, which can pass while the world
+        // still streams in.
+        if self.mods.untold.is_empty() || !self.placed {
+            return;
+        }
+        let stopped = std::mem::take(&mut self.mods.untold);
         let (title, message) = match stopped.as_slice() {
             [one] => (format!("{} was stopped", listing::plain(&one.name, 30)), listing::plain(&one.reason, 120)),
             all => {

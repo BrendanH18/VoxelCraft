@@ -96,7 +96,7 @@ fn back_up_and_open_makes_the_games_backup_first() {
     click(&mut stack, &mut host, backup);
     assert!(tick_until(&mut stack, &mut host, |s, h| s.peek(h, SIZE).0.slots.len() == 1).is_none());
     key(&mut stack, &mut host, KeyCode::Escape);
-    assert_eq!(stack.depth(), 3, "back at the question");
+    assert_eq!(stack.depth(), 2, "back at the list, as after the other question");
 }
 
 #[test]

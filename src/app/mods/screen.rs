@@ -338,8 +338,9 @@ impl<H: OptionsHost> Screen<H> for ModList {
         ui.text(text_x, y + 4.0, &name, WHITE);
         ui.text(text_x + Ui::text_width(&name), y + 4.0, &version, DIM);
         let authors = m.authors();
-        let by = if authors.is_empty() { m.file.clone() } else { format!("by {authors}") };
-        ui.text(text_x, y + 14.0, &fit(&by, room), DIM);
+        if !authors.is_empty() {
+            ui.text(text_x, y + 14.0, &fit(&format!("by {authors}"), room), DIM);
+        }
         let stopped = host.installed_mods().stopped();
         let (state, color) = state_text(m, &shared.switches.borrow(), &stopped);
         let why = match (&m.launch, m.state(&shared.switches.borrow(), &stopped)) {
@@ -348,7 +349,8 @@ impl<H: OptionsHost> Screen<H> for ModList {
             _ => String::new(),
         };
         let line = plain(&format!("{state}{why}"), limits::NAME_CHARS * 2);
-        ui.text(text_x, y + 24.0, &fit(&line, room), color);
+        let line_y = if authors.is_empty() { 14.0 } else { 24.0 };
+        ui.text(text_x, y + line_y, &fit(&line, room), color);
     }
 }
 
@@ -368,7 +370,8 @@ enum Part {
     /// The icon with the version, the authors and the state.
     Head,
     Heading(&'static str),
-    Lines(Vec<String>, Color),
+    /// Lines of a text, and whether it ends with them.
+    Lines(Vec<String>, Color, bool),
 }
 
 impl Part {
@@ -376,9 +379,24 @@ impl Part {
         match self {
             Part::Head => ICON + 4.0,
             Part::Heading(_) => 12.0,
-            Part::Lines(lines, _) => lines.len() as f32 * LINE,
+            Part::Lines(lines, ..) => lines.len() as f32 * LINE,
         }
     }
+
+    /// The room below it, none inside a text.
+    fn gap(&self) -> f32 {
+        if matches!(self, Part::Lines(_, _, false)) { 0.0 } else { 2.0 }
+    }
+}
+
+/// A text in pieces short enough to scroll through one at a time.
+fn pieces(text: &str, color: Color) -> Vec<Part> {
+    let lines = lines(text, ROW_W - 8.0);
+    let mut out: Vec<Part> = lines.chunks(STEP_LINES).map(|l| Part::Lines(l.to_vec(), color, false)).collect();
+    if let Some(Part::Lines(_, _, ends)) = out.last_mut() {
+        *ends = true;
+    }
+    out
 }
 
 /// One mod's page.
@@ -408,11 +426,7 @@ impl ModDetails {
         let switches = shared.switches.borrow();
         let stopped = host.installed_mods().stopped();
         let mut out = vec![Part::Head];
-        let mut text = |text: &str, color: Color| {
-            for part in lines(text, ROW_W - 8.0).chunks(STEP_LINES) {
-                out.push(Part::Lines(part.to_vec(), color));
-            }
-        };
+        let mut text = |text: &str, color: Color| out.extend(pieces(text, color));
         if m.is_switched(&switches) {
             text("Restart the game to apply this.", YELLOW);
         }
@@ -436,11 +450,7 @@ impl ModDetails {
                 return;
             }
             out.push(Part::Heading(heading));
-            for (entry, color) in entries {
-                for part in lines(&entry, ROW_W - 8.0).chunks(STEP_LINES) {
-                    out.push(Part::Lines(part.to_vec(), color));
-                }
-            }
+            out.extend(entries.iter().flat_map(|(entry, color)| pieces(entry, *color)));
         };
         if m.package.is_some() {
             section("Adds", vec![(adds(m), WHITE)]);
@@ -541,7 +551,7 @@ impl<H: OptionsHost> Screen<H> for ModDetails {
             let heading = matches!(part, Part::Heading(_));
             y += if heading { 6.0 } else { 0.0 };
             let rect = [x + 4.0, y, ROW_W - 8.0, part.height()];
-            y += part.height() + 2.0;
+            y += part.height() + part.gap();
             out.push(match part {
                 Part::Heading(text) => Widget::heading(PageId::Part(i), rect, text).scrolling(),
                 _ => Widget::custom(PageId::Part(i), rect).scrolling(),
@@ -630,7 +640,7 @@ impl<H: OptionsHost> Screen<H> for ModDetails {
                     at += LINE;
                 }
             }
-            Some(Part::Lines(lines, color)) => {
+            Some(Part::Lines(lines, color, _)) => {
                 for (i, line) in lines.iter().enumerate() {
                     ui.text(x, y + i as f32 * LINE, line, *color);
                 }

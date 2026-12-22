@@ -224,7 +224,7 @@ block (16 states are held back for those, so this takes a further 16 names).
 `level.txt`'s `mods` line is a JSON list with an entry for each mod:
 
 ```text
-mods=[{"id":"gems","name":"Gems","version":"1.2.0"},{"id":"bees","name":"Bees","version":"0.3.0","missing":true,"ask":false}]
+mods=[{"id":"gems","name":"Gems","version":"1.2.0"},{"ask":false,"id":"bees","missing":true,"name":"Bees","version":"0.3.0"}]
 ```
 
 - The loaded mods come first, in load order, with `id`, `name` and `version`.

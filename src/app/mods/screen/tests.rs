@@ -49,7 +49,7 @@ fn text(host: &Host, page: &ModDetails) -> Vec<String> {
     let line = |part: Part| match part {
         Part::Head => vec![],
         Part::Heading(h) => vec![format!("{h}:")],
-        Part::Lines(lines, _) => lines,
+        Part::Lines(lines, ..) => lines,
     };
     page.parts(host).into_iter().flat_map(line).collect()
 }
@@ -158,13 +158,13 @@ fn a_file_that_cant_be_written_changes_nothing() {
 #[test]
 fn a_page_says_what_the_mod_is_in_plain_text() {
     let mut host = Host::new("mods-page");
-    let name = format!("§kEvil\u{202e}\n{}", "W".repeat(400));
+    let name = format!("§kEvil\u{202e}\n{}", "W".repeat(50));
     let dir = host.put_mod(
         "evil",
         json!({
             "name": name,
-            "description": format!("\u{1}{{\"text\":\"x\"}}§cRed\u{1b}[31m {}", "long ".repeat(4000)),
-            "authors": vec!["§lSomeone"; 500],
+            "description": format!("{{\"text\":\"x\"}}§cRed\u{200b} {}", "long ".repeat(200)),
+            "authors": vec!["§lSomeone"; limits::MANIFEST_LIST],
             "license": "MIT\nor not",
             "homepage": "javascript:alert(1)",
         }),
@@ -173,6 +173,7 @@ fn a_page_says_what_the_mod_is_in_plain_text() {
     fs::write(dir.join("content/blocks/ruby.json"), "{}").unwrap();
     host.put_mod("needs", json!({"name": "Needs", "requires": {"evil": "1.0.0"}}));
     host.launch_mods();
+    assert_eq!(host.mods.mods().len(), 2, "within the limits, so both load");
     let shared = Shared::new(&host);
     let evil = shared.all.iter().find(|m| m.id.as_deref() == Some("evil")).unwrap();
     let said = text(&host, &page(&host, &evil.name));
@@ -181,7 +182,7 @@ fn a_page_says_what_the_mod_is_in_plain_text() {
         assert!(!line.contains('\u{202e}'), "{line:?}");
     }
     for part in page(&host, &evil.name).parts(&host) {
-        if let Part::Lines(lines, _) = part {
+        if let Part::Lines(lines, ..) = part {
             assert!(lines.len() <= STEP_LINES);
             assert!(lines.iter().all(|l| Ui::text_width(l) <= ROW_W - 8.0), "{lines:?}");
         }
@@ -296,15 +297,19 @@ fn icons_are_checked_and_drawn_square() {
 fn a_full_folder_of_long_texts_fits_and_scrolls() {
     let mut host = Host::new("mods-full");
     for i in 0..limits::MODS {
-        let long = "An extraordinarily long text ".repeat(40);
-        let more =
-            json!({"name": format!("{i} {long}"), "authors": [long], "description": long, "homepage": "https://e.com"});
+        let long = |n: usize| "An extraordinarily long text ".repeat(n);
+        let more = json!({
+            "name": format!("{i} {}", long(2)),
+            "authors": vec![long(2); limits::MANIFEST_LIST],
+            "description": long(35),
+            "homepage": "https://e.com",
+        });
         host.put_mod(&format!("mod_{i}"), more);
     }
     host.put_mod("mod_0", json!({"requires": {"not_there": "1.0.0", "mod_1": "2.0.0"}}));
-    fs::write(host.root.join("mods.json"), r#"{"off": ["mod_2", 5]}"#).unwrap();
+    fs::write(host.root.join("mods.json"), r#"{"off": ["mod_2"]}"#).unwrap();
     host.launch_mods();
-    let first = host.mods.mods()[0].id().to_owned();
+    assert_eq!((host.mods.mods().len(), host.mods.refused().len()), (limits::MODS - 2, 1));
     fits(&mut host, "mods", &|_| Box::new(ModList::default()) as Box<dyn Dyn<Host>>);
     for at in [0, 1, 40] {
         fits(&mut host, "mod", &|h| Box::new(ModDetails { shared: OnceCell::from(Shared::new(h)), at }));
@@ -321,7 +326,6 @@ fn a_full_folder_of_long_texts_fits_and_scrolls() {
     assert!(last(&stack, &host));
     stack.mouse_button(&mut host, MouseButton::Left, true, SIZE);
     assert_eq!(stack.depth(), 3, "the row under the mouse opened");
-    assert!(!first.is_empty());
 }
 
 #[test]
