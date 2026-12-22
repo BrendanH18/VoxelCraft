@@ -359,7 +359,7 @@ use every operation:
 
 - `command` is the name it was registered with. `args` has each argument that
   was given, by name.
-- `player` or `entity` is who runs it, as `/execute as` says. The console,
+- `player` or `entity` is who runs it, as `/execute as` says. The console
   and a command block have neither.
 - `level`, `pos` and `rotation` (yaw, pitch) are where it runs, as
   `/execute in`, `at` and `rotated` say. `permission` is the level it runs at.
