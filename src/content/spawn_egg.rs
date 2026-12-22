@@ -81,12 +81,17 @@ pub enum Spawns {
     Mob(MobKind),
     /// An Ender Dragon no fight owns.
     EnderDragon,
+    /// v1.13 Track 3: a mod's custom mob.
+    Custom(&'static crate::mods::mobs::Definition),
 }
 
 /// What the spawn egg `item` makes.
 pub fn spawns(item: Item) -> Option<Spawns> {
     if item == ENDER_DRAGON {
         return Some(Spawns::EnderDragon);
+    }
+    if let Some(mob) = crate::mods::mobs::eggs::of(item) {
+        return Some(Spawns::Custom(mob));
     }
     mob(item).map(Spawns::Mob)
 }
@@ -182,8 +187,14 @@ pub const EGGS: [Egg; 87] = [
     entry("wither spawn egg", MobKind::Wither, [51, 52, 52], [146, 146, 146], false, Baby::None),
 ];
 
-/// The egg data of a spawn egg item.
+/// The egg data of a spawn egg item. A custom mob's egg (v1.13 Track 3)
+/// follows the rules of its base's.
 pub fn egg_of(item: Item) -> Option<&'static Egg> {
+    own_egg(item).or_else(|| own_egg(egg(crate::mods::mobs::eggs::of(item)?.base)?))
+}
+
+/// The data of one of the game's own eggs.
+fn own_egg(item: Item) -> Option<&'static Egg> {
     if item == FROSTBITE {
         return Some(&FROSTBITE_EGG);
     }
@@ -192,12 +203,12 @@ pub fn egg_of(item: Item) -> Option<&'static Egg> {
 
 /// The mob a spawn egg item makes.
 pub fn mob(item: Item) -> Option<MobKind> {
-    egg_of(item).map(|e| e.kind)
+    own_egg(item).map(|e| e.kind)
 }
 
 /// Whether `item` is a spawn egg.
 pub fn is_spawn_egg(item: Item) -> bool {
-    egg_of(item).is_some() || item == ENDER_DRAGON
+    egg_of(item).is_some() || item == ENDER_DRAGON || crate::mods::mobs::eggs::of(item).is_some()
 }
 
 /// The spawn egg for `kind`, if Java has one (the illusioner has none).
@@ -229,7 +240,7 @@ pub(crate) fn item_info(item: Item) -> Option<ItemInfo> {
             sprite: Sprite::SpawnEgg(ENDER_DRAGON_BASE, ENDER_DRAGON_SPOTS),
         });
     }
-    let e = egg_of(item)?;
+    let e = own_egg(item)?;
     Some(ItemInfo {
         name: e.name,
         kind: ItemKind::Material,

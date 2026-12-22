@@ -109,7 +109,9 @@ impl Entities {
         let origin = chunk * 16;
         let biome = world.biome(origin.x, origin.y);
         let list = spawn_lists::biome_list(biome, MobCategory::Creature);
-        if list.is_empty() {
+        // v1.13 Track 3: custom mobs join the herds.
+        let own = custom::spawning::list(MobCategory::Creature, || biome.name());
+        if list.is_empty() && own.is_none() {
             return;
         }
         // Java seeds each chunk's herds from the world seed (`setDecorationSeed`),
@@ -118,7 +120,7 @@ impl Entities {
             ^ (chunk.x as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
             ^ (chunk.y as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
         let shared = std::mem::replace(&mut self.rng, Rng::new(seed));
-        self.generation_herds(world, chunk, biome, list);
+        self.generation_herds(world, chunk, biome, (list, own));
         self.rng = shared;
     }
 
@@ -127,7 +129,7 @@ impl Entities {
         world: &W,
         chunk: glam::IVec2,
         biome: crate::world::terrain::Biome,
-        list: &'static [monster_spawns::MonsterSpawn],
+        (list, own): (&'static [monster_spawns::MonsterSpawn], Option<crate::mods::mobs::spawning::List>),
     ) {
         let origin = chunk * 16;
         let rules = monster_spawns::SpawnRules {
@@ -136,11 +138,12 @@ impl Entities {
             moon: self.moon_brightness,
         };
         while self.rng.next_f32() < spawn_lists::generation_probability(biome) {
-            let Some(entry) = monster_spawns::pick(list, &mut self.rng) else { break };
-            let count = entry.min + self.rng.next_int(entry.max - entry.min + 1);
+            let Some(entry) = custom::spawning::pick(list, own.as_ref(), &mut self.rng) else { break };
+            let (min, max) = entry.group();
+            let count = min + self.rng.next_int(max - min + 1);
             let (mut x, mut z) = (origin.x + self.rng.next_int(16) as i32, origin.y + self.rng.next_int(16) as i32);
             let (start_x, start_z) = (x, z);
-            let Some(kind) = entry.mob.kind() else { continue };
+            let Some(kind) = entry.kind() else { continue };
             let mut group = monster_spawns::PackGroup::default();
             for _ in 0..count {
                 for _ in 0..4 {
@@ -160,10 +163,17 @@ impl Entities {
                         cell.y as f64,
                         (z as f64).clamp(origin.y as f64 + width, (origin.y + 16) as f64 - width),
                     );
-                    let ok = spawn_rules::spot_ok(world, kind, pos.floor().as_ivec3(), rules, &mut self.rng)
-                        && !physics::overlaps_solid(world, pos, kind.shape());
+                    let feet = pos.floor().as_ivec3();
+                    let ok = match entry.custom() {
+                        None => spawn_rules::spot_ok(world, kind, feet, rules, &mut self.rng),
+                        Some(def) => custom::spawning::spot_ok(world, def, feet, rules, &mut self.rng),
+                    } && !physics::overlaps_solid(world, pos, kind.shape());
                     if ok {
+                        let before = self.mobs.len();
                         self.spawn_natural(kind, pos, biome, &mut group);
+                        if let Some(def) = entry.custom() {
+                            self.dress_natural(before, def);
+                        }
                     }
                     x += self.rng.next_int(5) as i32 - self.rng.next_int(5) as i32;
                     z += self.rng.next_int(5) as i32 - self.rng.next_int(5) as i32;
@@ -252,6 +262,34 @@ pub(super) fn spawn_list<W: MobWorld + ?Sized>(
     structures: &[std::sync::Arc<crate::world::temples::Built>],
     biome: Option<crate::world::terrain::Biome>,
 ) -> &'static [monster_spawns::MonsterSpawn] {
+    if let Some(list) = structure_list(world, category, dimension, cell, structures) {
+        return list;
+    }
+    match dimension {
+        Dimension::Nether => spawn_lists::dimension_list(
+            world.nether_biome_at(cell).unwrap_or(crate::world::nether_biome::NetherBiome::NetherWastes),
+            category,
+        ),
+        Dimension::End => spawn_lists::end_list(category),
+        Dimension::Overworld => {
+            let biome = biome.unwrap_or_else(|| world.cave_biome(cell));
+            if category == category::MobCategory::Monster {
+                monster_spawns::monster_list(biome)
+            } else {
+                spawn_lists::biome_list(biome, category)
+            }
+        }
+    }
+}
+
+/// The list a structure at `cell` puts in place of its biome's.
+pub(super) fn structure_list<W: MobWorld + ?Sized>(
+    world: &W,
+    category: category::MobCategory,
+    dimension: Dimension,
+    cell: IVec3,
+    structures: &[std::sync::Arc<crate::world::temples::Built>],
+) -> Option<&'static [monster_spawns::MonsterSpawn]> {
     use crate::world::temples::Kind;
     use category::MobCategory as C;
     use monster_spawns::{JavaMonster as J, e};
@@ -276,38 +314,34 @@ pub(super) fn spawn_list<W: MobWorld + ?Sized>(
                 || (world.block(cell - IVec3::Y) == Some(crate::world::block::Block::NETHER_BRICKS)
                     && world.in_fortress_bounds(cell)))
         {
-            return &FORTRESS;
+            return Some(&FORTRESS);
         }
-        return spawn_lists::dimension_list(
-            world.nether_biome_at(cell).unwrap_or(crate::world::nether_biome::NetherBiome::NetherWastes),
-            category,
-        );
+        return None;
     }
     if dimension == Dimension::End {
-        return spawn_lists::end_list(category);
+        return None;
     }
     // `ancient_city.json`: every category's override is empty over the
     // city's full bounding box.
     if world.in_ancient_city(cell) {
-        return &[];
+        return Some(&[]);
     }
     // Trial chambers' `spawn_overrides` empty every category inside a piece.
     if world.in_trial_chamber(cell) {
-        return &[];
+        return Some(&[]);
     }
     for b in structures {
         if !b.spawns.contains(cell) {
             continue;
         }
         match (b.kind, category) {
-            (Kind::SwampHut, C::Monster) => return &WITCH,
-            (Kind::SwampHut, C::Creature) => return &CAT,
-            (Kind::Monument, C::Monster) => return &GUARDIAN,
-            (Kind::Monument, C::UndergroundWaterCreature | C::Axolotls) => return &[],
-            (Kind::Outpost, C::Monster) => return &PILLAGER,
+            (Kind::SwampHut, C::Monster) => return Some(&WITCH),
+            (Kind::SwampHut, C::Creature) => return Some(&CAT),
+            (Kind::Monument, C::Monster) => return Some(&GUARDIAN),
+            (Kind::Monument, C::UndergroundWaterCreature | C::Axolotls) => return Some(&[]),
+            (Kind::Outpost, C::Monster) => return Some(&PILLAGER),
             _ => {}
         }
     }
-    let biome = biome.unwrap_or_else(|| world.cave_biome(cell));
-    if category == C::Monster { monster_spawns::monster_list(biome) } else { spawn_lists::biome_list(biome, category) }
+    None
 }

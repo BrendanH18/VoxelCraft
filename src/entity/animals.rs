@@ -631,7 +631,7 @@ impl Entities {
                 a.sitting = true;
             }
             if kind == MobKind::Wolf {
-                m.health = 40.0;
+                m.health = m.own_max_health();
             }
             m.persistent = true;
             m.reports.push((player, Trigger::TameAnimal.entity(m.subject())));
@@ -708,11 +708,13 @@ impl Entities {
         let (a, b) = (&self.mobs[first], &self.mobs[second]);
         let kind = if a.kind == b.kind { a.kind } else { MobKind::Mule };
         let mut child = Mob::new(kind, a.pos, self.rng.range(0.0, std::f32::consts::TAU));
+        child.inherit_custom(a, b);
         super::mounts::inherit(&mut child, a, b, &mut self.rng);
         child.age = BABY_AGE;
         child.baby = true;
         child.persistent = true;
         child.wool_color = inherit_color(a.wool_color, b.wool_color, &mut self.rng);
+        let tame_wolf_health = child.custom_health().unwrap_or(40.0);
         if let Some(c) = child.animal.as_mut() {
             let chosen = if self.rng.chance(0.5) { a } else { b };
             c.owner = chosen.animal.as_ref().and_then(|a| a.owner);
@@ -726,7 +728,7 @@ impl Entities {
                 c.horn_kind = self.rng.next_int(4) as u8 + if c.screaming { 4 } else { 0 };
             }
             if child.kind == MobKind::Wolf && c.owner.is_some() {
-                child.health = 40.0;
+                child.health = tame_wolf_health;
             }
             // R16b: `Wolf.getBreedOffspring` picks the pup a sound variant
             // (a cat's kitten keeps the classic set), from a roll of its own
@@ -1234,7 +1236,9 @@ impl Mob {
     /// `/attribute` and Health Boost. Java 1.21 tamed wolves have 40
     /// health; wild wolves have eight.
     pub fn own_max_health(&self) -> f32 {
-        if let Some(s) = &self.mount {
+        if let Some(health) = self.custom_health() {
+            health
+        } else if let Some(s) = &self.mount {
             // A horse's own rolled maximum (`AbstractHorse.randomizeAttributes`).
             s.max_health
         } else if self.panda.as_ref().is_some_and(|s| s.variant() == super::panda::Gene::Weak) {
@@ -1257,8 +1261,9 @@ impl Mob {
         super::attributes::Holder::Mob {
             kind: self.kind.name(),
             max_health: f64::from(self.own_max_health()),
-            movement_speed: Some(self.attribute_speed()),
+            movement_speed: Some(self.custom_speed_base()),
             jump_strength: self.mount.as_ref().map(|s| s.jump),
+            custom: self.custom_def(),
         }
     }
 
@@ -1274,7 +1279,10 @@ impl Mob {
     /// Evaluate the same modifiers when the mob has its own base value
     /// (for example, the weaker ram of a baby goat).
     fn attribute_with_base(&self, d: &super::attributes::Def, default: f64) -> f64 {
-        let own = self.effects.attribute_modifiers(d.id);
+        let mut own = self.effects.attribute_modifiers(d.id);
+        if d.id == "movement_speed" {
+            own.push((self.speed_extra(), super::attributes::Operation::AddValue));
+        }
         match self.attributes.as_deref() {
             None => super::attributes::calculate(d, default, own.into_iter()),
             Some(a) => a.value(d, default, &own),

@@ -170,6 +170,8 @@ pub enum Holder {
         max_health: f64,
         movement_speed: Option<f64>,
         jump_strength: Option<f64>,
+        /// v1.13 Track 3: the custom mob it is, whose file sets some bases.
+        custom: Option<&'static crate::mods::mobs::Definition>,
     },
 }
 
@@ -185,8 +187,13 @@ impl Holder {
                 }
                 living.then_some(d.default)
             }
-            Holder::Mob { kind, max_health, movement_speed, jump_strength } => {
-                let base = kind_base(kind, d);
+            Holder::Mob { kind, max_health, movement_speed, jump_strength, custom } => {
+                let own = custom.and_then(|c| match d.id {
+                    "attack_damage" => c.attack,
+                    "follow_range" => c.follow_range,
+                    _ => None,
+                });
+                let base = own.or_else(|| kind_base(kind, d));
                 match d.id {
                     "max_health" => Some(*max_health),
                     "movement_speed" => movement_speed.or(base).or(Some(d.default)),
@@ -460,16 +467,29 @@ mod tests {
         assert_eq!(get(Holder::Player, "block_interaction_range"), Some(4.5));
         assert_eq!(get(Holder::Player, "waypoint_receive_range"), Some(6.0e7));
         assert_eq!(get(Holder::Player, "follow_range"), None);
-        let zombie = Holder::Mob { kind: "zombie", max_health: 20.0, movement_speed: Some(0.23), jump_strength: None };
+        let zombie = Holder::Mob {
+            kind: "zombie",
+            max_health: 20.0,
+            movement_speed: Some(0.23),
+            jump_strength: None,
+            custom: None,
+        };
         assert_eq!(get(zombie, "follow_range"), Some(35.0));
         assert_eq!(get(zombie, "attack_damage"), Some(3.0));
         assert_eq!(get(zombie, "armor"), Some(2.0));
         assert_eq!(get(zombie, "spawn_reinforcements"), Some(0.0));
         assert_eq!(get(zombie, "luck"), None);
-        let pig = Holder::Mob { kind: "pig", max_health: 10.0, movement_speed: None, jump_strength: None };
+        let pig =
+            Holder::Mob { kind: "pig", max_health: 10.0, movement_speed: None, jump_strength: None, custom: None };
         assert_eq!(get(pig, "attack_damage"), None, "Java's pig has no attack damage");
         assert_eq!(get(pig, "movement_speed"), Some(0.25));
-        let horse = Holder::Mob { kind: "horse", max_health: 22.0, movement_speed: None, jump_strength: Some(0.6) };
+        let horse = Holder::Mob {
+            kind: "horse",
+            max_health: 22.0,
+            movement_speed: None,
+            jump_strength: Some(0.6),
+            custom: None,
+        };
         assert_eq!(get(horse, "max_health"), Some(22.0));
         assert_eq!(get(horse, "jump_strength"), Some(0.6));
         assert_eq!(get(horse, "safe_fall_distance"), Some(6.0));

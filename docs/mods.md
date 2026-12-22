@@ -269,9 +269,83 @@ A custom mob is a named variant of an existing mob, not a new body:
 ```
 
 It keeps its base's model, sounds and behaviour except where the file or the
-mod's code says otherwise. `mob.intent` steers one (`move_to`, `look_at`,
-`attack`, `stop`) until it is cleared. `/summon` accepts its id. If the mod is
-missing the mob is saved unchanged and seen as its base.
+mod's code says otherwise. Only `name` and `base` are needed; a field left
+out keeps the base's value. A file that is wrong is refused with the field
+and what it may be, and the mod's other files still load.
+
+- `base`: any of the game's mobs except the ender dragon (its parts and path
+  belong to the End's fight) and the wither (its health runs its shield, boss
+  bar and attacks).
+- `name`: 1 to 64 characters, no formatting codes. It is what death messages,
+  `/summon` and F3 say. As for any mob, only a name tag shows a name over its
+  head.
+- `health` 1–1024, `attack` 0–2048, `follow_range` 1–128. For slimes, magma
+  cubes and sulfur cubes the numbers are the large one's, and smaller ones
+  keep Java's proportions. A wolf's health is the same wild and tame.
+- `speed` 0–1, as Java's `movement_speed` (a zombie's is 0.23), in the air
+  too. Bats, phantoms, vexes, squid, glow squid and shulkers move at a pace of
+  their own and refuse it. A horse's replaces its random speed.
+- `loot_table`: a data pack's table, or the mod's own from its `data/`. A
+  table nothing defines drops nothing. `minecraft:entities/<mob>` drops what
+  that mob drops. Experience and worn gear are the base's.
+- `texture`: replaces the base's own coat in every climate, colour and mood.
+  What lies over the coat (a collar, a saddle, armour, a villager's clothes,
+  wool, glowing eyes) stays; a horse's markings go. The picture has the size
+  of the base's. A baby uses `<texture>_baby`, and the base's when there is
+  none. A mob the game still draws in coloured boxes takes no texture and
+  looks like its base.
+- `spawn`: 1 to 64 biomes or biome tags, a `weight` of 1–1000 beside Java's
+  own entries, and a `group` of 1–16 (one mob without it). Java's caps, pack
+  walk and distances apply, and the light its base's category needs: dark for
+  monsters, light for animals. Rules Java has for one species only (wolves on
+  grass, slimes in slime chunks) don't. A structure's own spawn list still
+  replaces the biome's. Bases Java never spawns by itself (golems, villagers,
+  the allay) refuse `spawn`.
+- `egg`: an item `mod_id:<mob>_spawn_egg` on the creative tab `tab`, with the
+  base's egg's colours or its own, `"colors": ["#3a1a10", "#ff8a2a"]`. On a
+  spawner it spawns the mob in front, since a spawner holds the game's mobs.
+
+**What becomes of one.** Growing up and taming keep it. Two of the same custom
+mob have a custom baby; any other pair has the base's. A split slime and a
+zombie's reinforcements are custom too. A conversion (a zombie that drowns, a
+pig struck by lightning) makes Java's mob and ends it. Eggs it lays or spawns
+hatch as the base, an allay's copy is the base, and a bucket doesn't pick one
+up.
+
+**Saves.** The mob's record keeps the id beside its attributes. If the mod is
+missing the mob is saved unchanged and plays as its base, with the base's
+health and name, and turns back when the mod returns. `/summon` accepts the
+id. A LAN guest is sent the id and the name, so one without the mod sees the
+base under the right name.
+
+**Mod code.** `mob.variant` makes a mob a custom one of the same base, or its
+base again, keeping its share of health. `mob.intent` steers any mob, custom
+or not, in place of its own goals:
+
+```json
+{ "move_to": [10, 64, -3], "speed": 1.2, "within": 1.5 }
+{ "look_at": "<uuid>" }
+{ "attack": "<uuid>", "speed": 1.3 }
+{ "stop": true }
+```
+
+- A place is three numbers or an entity's UUID. `speed` is a goal's modifier
+  on the mob's own speed, above 0 and up to 4, and `within` 0.5–64 blocks.
+- It holds until `mob.clear_intent`, another intent, or it can't go on: the
+  mob dies or leaves, whoever it names dies, leaves or can't be attacked, or
+  the mob gets nowhere for ten seconds. Then the mob is its own again.
+- It uses the navigation and move controls of the mob's own goals. Ghasts,
+  happy ghasts and nautiluses go in a straight line.
+- `attack` is a melee blow once a second with the mob's own damage, whatever
+  the mob does by itself. A mob with no attack damage is refused unless its
+  file gives it some, and so is a creeper.
+- It waits while a rider steers the mob, and while it sleeps, sits on its
+  owner's order, trades, or is dug in, rolled up or frozen. A lead holds
+  it, and its ten seconds don't run out meanwhile. A mob that rides something
+  looks and hits but doesn't walk.
+- Bats, phantoms, vexes, squid, glow squid, shulkers and the wither can't be
+  steered.
+- It is not saved: a mob that is unloaded and comes back has none.
 
 ## Screens
 
@@ -320,7 +394,8 @@ src/mods/
   events.rs     event names, subscriptions, the queue, before events
   storage.rs    a mod's saved data
   ops/          one file per operation group, and the table of them
-  content/      block, item and mob definitions; the registry; saves
+  content/      block and item definitions; the registry; saves
+  mobs/         custom mob definitions, their eggs, textures and biomes
 src/app/mods.rs the game's side: starting, ticking, draining, saving
 src/app/mods/   the Mods screen, HUD, keys, menus
 sdk/rust/       the Rust crate mods are written with (its own workspace)

@@ -12,7 +12,8 @@ impl Mob {
         let input = if let Some(dir) = wish.filter(|_| self.alive()) {
             let target = dir.z.atan2(dir.x) as f32;
             self.yaw = turn_toward(self.yaw, target, std::f32::consts::FRAC_PI_2);
-            self.move_ctl.cur = crate::entity::path::java_speed(speed) * self.effects.speed_factor();
+            self.move_ctl.cur =
+                crate::entity::path::java_speed(speed) * self.effects.speed_factor() * self.speed_ratio();
             // v1.2 Track 3: `MoveControl` sets `zza` after `applyInput`'s
             // 0.98, so the input is the speed itself.
             DVec3::Z * self.move_ctl.cur

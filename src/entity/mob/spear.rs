@@ -225,7 +225,7 @@ impl Entities {
             let forward = head.dot(m.vel) / TICK_RATE;
             let range = spear::mob_range();
             let block = spear::block_distance(world, eye, head, range.reach(forward));
-            let base = m.kind.melee().0;
+            let base = m.attack_base(m.kind.melee().0);
             let enchants = m.main_hand().map(|s| s.active_enchants()).unwrap_or_default();
             let sharpness = crate::enchant::damage_bonus(enchants, crate::enchant::Creature::Other);
             let extra = crate::knockback::attack_strength(m.attack_knockback(), 0, false);

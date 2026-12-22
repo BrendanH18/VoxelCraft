@@ -1770,6 +1770,7 @@ impl Entities {
             } else {
                 m.move_ctl.target.is_none() && m.illager.as_ref().is_some_and(|s| s.foe_at.is_none())
             };
+            let banner_range = m.target_range(super::illager::follow_range(kind));
             let Some(s) = &mut m.illager else { continue };
             let in_village = self.raids.villages.is_village(pos);
             let raid = s.raider.raid.and_then(|id| self.raids.raids.iter().find(|r| r.id == id));
@@ -1799,7 +1800,7 @@ impl Entities {
                 && can_lead(kind)
                 && !leaders.contains(&(r.raid.unwrap_or(0), r.wave))
             {
-                let range = super::illager::follow_range(kind);
+                let range = banner_range;
                 r.banner_target = banners
                     .iter()
                     .copied()

@@ -13,7 +13,7 @@ use crate::agent::command::EffectChange;
 use crate::agent::item_argument;
 use crate::crafting::book::RecipeId;
 use crate::enchant::Enchantment;
-use crate::entity::MobKind;
+use crate::entity::custom::{Summoned, full_id};
 use crate::inventory::Stack;
 use crate::particles::Kind as ParticleKind;
 use crate::rules::GameMode;
@@ -120,7 +120,7 @@ pub enum Step {
     /// v1.6 Track 2: `on <relation>`.
     On(crate::entity::relations::Relation),
     /// v1.6 Track 2: `summon <entity>` (`None` a lightning bolt).
-    Summon(Option<MobKind>),
+    Summon(Option<Summoned>),
     /// v1.6 Track 2: `if|unless function <name>`.
     IfFunction(bool, super::function::FunctionRef),
 }
@@ -247,7 +247,7 @@ pub enum Cmd {
     },
     Spawnpoint(Selector, Position, Option<Rotation>),
     /// The type (`None` for lightning), where, and v1.5 Track 3's NBT.
-    Summon(Option<MobKind>, Position, Option<crate::nbt::Compound>),
+    Summon(Option<Summoned>, Position, Option<crate::nbt::Compound>),
     TagAdd(Selector, String),
     TagRemove(Selector, String),
     TagList(Selector),
@@ -556,11 +556,11 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
         "summon" => {
             r.space()?;
             let at = r.at;
-            r.suggest(at, MobKind::ALL.iter().map(|k| k.name().replace(' ', "_")).chain(["lightning_bolt".into()]));
+            r.suggest(at, Summoned::ids().chain(["lightning_bolt".into()]));
             let id = r.id()?;
-            let kind = MobKind::from_name(id);
+            let kind = Summoned::from_id(id);
             if kind.is_none() && id != "lightning_bolt" {
-                return r.error_at(at, format!("Can't find element 'minecraft:{id}' of type 'minecraft:entity_type'"));
+                return r.error_at(at, format!("Can't find element '{}' of type 'minecraft:entity_type'", full_id(id)));
             }
             let pos = if r.more()? { Position::parse(r, true, false)? } else { super::reader::HERE };
             let nbt = if r.more()? { Some(super::nbt_path::compound(r)?) } else { None };

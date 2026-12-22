@@ -639,7 +639,8 @@ impl Entities {
             let body = if Archetype::of(held.item).is_some() { Stack::new(held.item, 1) } else { held };
             return self.sulfur_swallow(index, body).then_some(Use::Swallowed);
         }
-        if held.item == Item::BUCKET {
+        // v1.13 Track 3: a bucket would let out a custom mob's base.
+        if held.item == Item::BUCKET && self.mobs[index].custom().is_none() {
             let m = &self.mobs[index];
             let mut filled = Stack::new(BUCKET, 1);
             filled.entity_data = bucket_data(m);

@@ -57,6 +57,7 @@ impl Entities {
     pub fn egg_spawns_allowed(&self, spawns: Spawns) -> bool {
         match spawns {
             Spawns::Mob(kind) => self.egg_can_spawn(kind),
+            Spawns::Custom(mob) => self.egg_can_spawn(mob.base),
             Spawns::EnderDragon => self.difficulty != Difficulty::Peaceful || spawn_egg::ENDER_DRAGON_PEACEFUL,
         }
     }
@@ -76,6 +77,12 @@ impl Entities {
         match spawns {
             Spawns::Mob(kind) => {
                 self.spawn_from_egg_stack(world, kind, stack, cell, try_move_down, moved_up).map(|i| self.mobs[i].pos)
+            }
+            // v1.13 Track 3: a custom mob, as its base's egg makes the base.
+            Spawns::Custom(mob) => {
+                let i = self.spawn_from_egg_stack(world, mob.base, stack, cell, try_move_down, moved_up)?;
+                self.dress_last(mob);
+                Some(self.mobs[i].pos)
             }
             Spawns::EnderDragon => self.spawn_dragon_from_egg(world, cell, try_move_down, moved_up),
         }
@@ -201,6 +208,12 @@ impl Entities {
     ) -> Option<usize> {
         let e = spawn_egg::egg_of(stack.item)?;
         let parent = self.mobs.get(index).filter(|m| m.alive() && m.kind == e.kind)?;
+        // v1.13 Track 3: a custom mob is a type of its own, so its egg makes
+        // babies on it alone, and its base's egg passes on.
+        let custom = crate::mods::mobs::eggs::of(stack.item);
+        if parent.custom_def().map(|d| &d.id) != custom.map(|d| &d.id) {
+            return None;
+        }
         let (kind, pos) = (parent.kind, parent.pos);
         let mut baby = match e.baby {
             Baby::None => return None,
@@ -233,6 +246,9 @@ impl Entities {
             baby.set_wolf_variant(v);
         }
         self.mobs.push(baby);
+        if let Some(mob) = custom {
+            self.dress_last(mob);
+        }
         Some(self.mobs.len() - 1)
     }
 }

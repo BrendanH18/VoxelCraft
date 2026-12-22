@@ -345,7 +345,7 @@ impl Mob {
                 if let Some(potion) = crate::potion::Potion::from_id(self.drinking) {
                     for (effect, amplifier, ticks) in potion.effects() {
                         let outcome = self.effects.add(effect, amplifier, ticks);
-                        self.health = (self.health + outcome.heal).min(self.kind.max_health());
+                        self.health = (self.health + outcome.heal).min(self.own_max_health());
                     }
                 }
             }
@@ -356,7 +356,7 @@ impl Mob {
             "water_breathing"
         } else if rng.next_f32() < 0.15 && self.burning && !self.effects.has(Effect::FireResistance) {
             "fire_resistance"
-        } else if rng.next_f32() < 0.05 && self.health < self.kind.max_health() {
+        } else if rng.next_f32() < 0.05 && self.health < self.own_max_health() {
             "healing"
         } else if rng.next_f32() < 0.5
             && target.is_some_and(|t| t.distance_squared(self.pos) > 121.0)

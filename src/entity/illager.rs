@@ -1057,7 +1057,7 @@ impl Entities {
             return;
         }
         let (kind, pos) = (m.kind, m.pos);
-        let range = follow_range(kind);
+        let range = m.target_range(follow_range(kind));
         for (j, m) in self.mobs.iter_mut().enumerate() {
             if !m.alive() || m.kind != kind || foe == Foe::Mob(m.uid) {
                 continue;

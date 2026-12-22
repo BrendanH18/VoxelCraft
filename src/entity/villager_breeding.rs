@@ -266,6 +266,9 @@ impl Entities {
                 baby.age = -24000;
                 baby.baby = true;
                 baby.villager.as_mut().unwrap().home = Some(bed);
+                if let [parents @ .., baby] = self.mobs.as_mut_slice() {
+                    baby.inherit_custom(&parents[i], &parents[j]);
+                }
                 self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(
                     crate::particles::Kind::Heart,
                     pos + DVec3::Y,

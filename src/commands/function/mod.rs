@@ -31,7 +31,7 @@ use super::parse::Cmd;
 use super::reader::{Parse, Reader};
 use super::{SERVER_CALLER, Server, Source, Target};
 use crate::agent::PermissionLevel;
-use crate::entity::MobKind;
+use crate::entity::custom::{Summoned, full_id};
 use crate::entity::relations::{Related, Relation};
 use crate::entity::targets::Key;
 use crate::nbt::{Compound, Tag};
@@ -225,13 +225,13 @@ pub(super) fn relation(r: &mut Reader) -> Parse<Relation> {
 }
 
 /// `/execute summon <entity>`: `None` for a lightning bolt.
-pub(super) fn summonable(r: &mut Reader) -> Parse<Option<MobKind>> {
+pub(super) fn summonable(r: &mut Reader) -> Parse<Option<Summoned>> {
     let at = r.at;
-    r.suggest(at, MobKind::ALL.iter().map(|k| k.name().replace(' ', "_")).chain(["lightning_bolt".into()]));
+    r.suggest(at, Summoned::ids().chain(["lightning_bolt".into()]));
     let id = r.id()?;
-    let kind = MobKind::from_name(id);
+    let kind = Summoned::from_id(id);
     if kind.is_none() && id != "lightning_bolt" {
-        return r.error_at(at, format!("Can't find element 'minecraft:{id}' of type 'minecraft:entity_type'"));
+        return r.error_at(at, format!("Can't find element '{}' of type 'minecraft:entity_type'", full_id(id)));
     }
     Ok(kind)
 }
@@ -426,8 +426,8 @@ impl Server<'_> {
 
     /// `/execute summon`: a new entity where the source is, which becomes
     /// the source (`SummonCommand.createEntity` with no NBT).
-    pub(super) fn summon_source(&mut self, s: &Source, kind: Option<MobKind>) -> Result<Source, String> {
-        let Some(kind) = kind else {
+    pub(super) fn summon_source(&mut self, s: &Source, mob: Option<Summoned>) -> Result<Source, String> {
+        let Some(Summoned { kind, custom }) = mob else {
             return Err("Lightning bolts can't run commands here".into());
         };
         let level = self.source_level(s)?;
@@ -444,6 +444,9 @@ impl Server<'_> {
         }
         let l = &mut self.levels[level];
         l.entities.spawn(kind, pos);
+        if let Some(def) = custom {
+            l.entities.dress_last(def);
+        }
         let i = l.entities.mobs.len() - 1;
         l.entities.finalize_biome_variant(&*l.world, i, pos.floor().as_ivec3());
         Ok(Source { entity: Some(Target::Entity(level, Key::Mob(i))), ..*s })

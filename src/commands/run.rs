@@ -15,10 +15,11 @@ use crate::advancement::{self, AdvancementId};
 use crate::agent::command::{EffectChange, XpChange, effect_feedback, from_java_rotation, java_look_at};
 use crate::crafting::book::RecipeId;
 use crate::enchant::{self, Enchantment};
+use crate::entity::custom::Summoned;
 use crate::entity::equipment::Slot;
 use crate::entity::targets::{Key, title_case};
 use crate::entity::trident::Owner;
-use crate::entity::{Entities, MobKind, PlayerId};
+use crate::entity::{Entities, PlayerId};
 use crate::inventory::Stack;
 use crate::particles::{Burst, Request};
 use crate::rules::GameMode;
@@ -1043,7 +1044,7 @@ impl Server<'_> {
     fn summon(
         &mut self,
         source: &Source,
-        kind: Option<MobKind>,
+        mob: Option<Summoned>,
         pos: Position,
         nbt: Option<&crate::nbt::Compound>,
     ) -> Result<i32, String> {
@@ -1056,12 +1057,15 @@ impl Server<'_> {
         if !chunk_loaded(l.world, pos.floor().as_ivec3()) {
             return Err("Unable to summon entity".into());
         }
-        let name = match kind {
-            Some(kind) if self.peaceful && kind.despawns_in_peaceful() => {
+        let name = match mob {
+            Some(mob) if self.peaceful && mob.kind.despawns_in_peaceful() => {
                 return Err("Monsters cannot be summoned in Peaceful difficulty".into());
             }
-            Some(kind) => {
+            Some(Summoned { kind, custom }) => {
                 l.entities.spawn(kind, pos);
+                if let Some(def) = custom {
+                    l.entities.dress_last(def);
+                }
                 let key = Key::Mob(l.entities.mobs.len() - 1);
                 // `SummonCommand.createEntity`: `finalizeSpawn` (the biome
                 // coat of a wolf or rabbit) only when no NBT is given.

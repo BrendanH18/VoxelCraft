@@ -146,11 +146,11 @@ impl Mob {
     /// `(float) (speedModifier × MOVEMENT_SPEED)` for a ground speed in
     /// blocks a second (see [`path::ground_speed`]): Speed, Slowness, a
     /// cold strider's `SUFFOCATING_MODIFIER` and Soul Speed's bonus are
-    /// attribute modifiers, so they scale this speed.
+    /// attribute modifiers, so they scale this speed, as a changed
+    /// `movement_speed` does (v1.13 Track 3, `mob::speed`).
     fn ground_speed_attribute(&self, speed: f64) -> f32 {
-        let base = super::goals::movement_speed(self.kind);
-        let soul = if base > 0.0 { (base + f64::from(self.speed_add())) / base } else { 1.0 };
-        (path::java_speed(speed) * self.effects.speed_factor() * self.speed_factor() * soul) as f32
+        let own = self.based_speed_factor();
+        (path::java_speed(speed) * self.effects.speed_factor() * self.speed_factor() * own) as f32
     }
 
     /// Java's `yRot`, kept exact between ticks while nothing else turned
@@ -223,8 +223,8 @@ impl Mob {
                 g.op = Operation::Wait;
                 g.fresh = false;
                 let base = super::goals::movement_speed(self.kind);
-                let soul = if base > 0.0 { (base + f64::from(self.speed_add())) / base } else { 1.0 };
-                let speed_mod = (0.25 * base * self.effects.speed_factor() * self.speed_factor() * soul) as f32;
+                let own = self.based_speed_factor();
+                let speed_mod = (0.25 * base * self.effects.speed_factor() * self.speed_factor() * own) as f32;
                 let mut f = forwards;
                 let mut r = right;
                 let mut len = (f * f + r * r).sqrt();
@@ -387,8 +387,8 @@ impl Mob {
         // `Strider.getRiddenSpeed`: `MOVEMENT_SPEED` (0.175, with cold
         // modifier 0.66, effects and Soul Speed) × (cold ? 0.66 : 1) × boost.
         let base = super::goals::movement_speed(MobKind::Strider);
-        let soul = if base > 0.0 { (base + f64::from(self.speed_add())) / base } else { 1.0 };
-        let attr = base * self.effects.speed_factor() * self.speed_factor() * soul;
+        let own = self.based_speed_factor();
+        let attr = base * self.effects.speed_factor() * self.speed_factor() * own;
         g.speed = (attr * if cold { 0.66 } else { 1.0 } * boost) as f32;
         g.op = Operation::Wait;
         g.fresh = false;

@@ -178,6 +178,21 @@ impl Game {
         self.mobs.entities.raycast(eye, dir, block_dist.min(self.session.entity_reach())).map(|(i, _)| i)
     }
 
+    /// v1.13 Track 3: the F3 screen's line for a mod's mob under the
+    /// crosshair: its name, id, base and health. Nothing for any other mob,
+    /// so the screen is Java's without mods.
+    pub(super) fn custom_mob_line(&self) -> Option<String> {
+        let mobs = &self.mobs.entities.mobs;
+        if mobs.iter().all(|m| m.custom().is_none()) {
+            return None;
+        }
+        let m = &mobs[self.mob_target()?];
+        let base = m.kind.name().replace(' ', "_");
+        let missing = if m.custom_def().is_some() { "" } else { ", mod missing" };
+        let (health, max) = (m.health, m.max_health());
+        Some(format!("Mob: {} ({}, a {base}{missing}) {health:.1} / {max:.1}", m.shown_name(), m.custom_id()?))
+    }
+
     /// The host's sprint state for an attack.
     pub(super) fn sprinting_for_attack(&self) -> bool {
         self.session.player.sprinting

@@ -190,6 +190,8 @@ impl Entities {
             }
         }
         self.difficulty = difficulty;
+        // v1.13 Track 3: who follows a mod's intent this tick.
+        self.aim_intents(ctx);
         // R18: the loaded columns' inhabited time, for local difficulty.
         let inhabited = &mut self.inhabited;
         inhabited.clear();
@@ -459,6 +461,7 @@ impl Entities {
                         } else {
                             child.set_size(dead.size / 2);
                         }
+                        child.inherit_custom(&dead, &dead);
                         self.mobs.push(child);
                     }
                 }

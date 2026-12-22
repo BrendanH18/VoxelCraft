@@ -1416,7 +1416,7 @@ pub fn build<'a>(
                             &own
                         }
                     };
-                    skins::push(out, &cuboid, tex, p.skin, frame, (light, torch), tint);
+                    skins::push(out, &cuboid, tex, (p.skin, m.custom_def()), frame, (light, torch), tint);
                     if let Some(mark) = hidden_from {
                         out.glow_only(mark);
                     }
