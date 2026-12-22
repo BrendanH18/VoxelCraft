@@ -1187,7 +1187,10 @@ fn stop_takes_a_pack_file_by_its_event() {
 #[test]
 fn a_pack_block_sound_set_changes_its_blocks_sounds() {
     use voxelcraft::datapack::active::Remote;
-    // The `nether_wart` set, which no other test here plays.
+    // `blocks_play_their_own_java_sound_types` plays every set.
+    if !crate::app::isolated_test() {
+        return;
+    }
     let wart = (0..voxelcraft::world::block::STATE_CAPACITY as u16)
         .map(Block)
         .find(|&b| block_sounds::sound_type(b).is_some_and(|(n, _)| n == "NETHER_WART"))

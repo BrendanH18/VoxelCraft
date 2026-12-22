@@ -583,7 +583,7 @@ pub struct App {
 /// registries. Server restarts also need isolation: a concurrent process
 /// launch can briefly inherit the world's lock before exec on Unix.
 #[cfg(test)]
-fn isolated_test() -> bool {
+pub(crate) fn isolated_test() -> bool {
     const CHILD: &str = "VC_TEST_CHILD";
     let test = std::thread::current();
     let name = test.name().unwrap();
