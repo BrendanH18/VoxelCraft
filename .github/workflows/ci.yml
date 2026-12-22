@@ -287,7 +287,8 @@ jobs:
       # One writer per cache. Binaries build the ordinary library and,
       # on desktop, both forms of the client. Refresh the slowest PR builds
       # after source edits, otherwise each push repeats the same rebuild.
-      # This writes at most three replacement caches (~1.9 GB) per PR push.
+      # This writes at most four replacement caches (~2.7 GB) per PR push,
+      # and `prune-caches` deletes the ones they replace.
       # Main rotates platforms. Saving a new or updated cache requires
       # all earlier steps in the writing job to succeed.
       - name: Save VoxelCraft compiler state
@@ -297,7 +298,7 @@ jobs:
           (!steps.incremental.outputs.cache-matched-key ||
            needs.changes.outputs.refresh == github.job ||
            (github.event_name == 'pull_request' &&
-            (github.job == 'macos' || (github.job == 'windows' && matrix.suite == 'library'))))
+            (github.job == 'macos' || github.job == 'windows')))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *compiler-state
@@ -350,6 +351,38 @@ jobs:
       FEATURES: --no-default-features
     strategy: *suites
     steps: *rust-checks
+
+  # A push that changes Rust saves new caches beside the old ones. Keep the
+  # last used of each kind. This job runs none of the repository's code, so
+  # the jobs that do never hold a token that can delete caches.
+  prune-caches:
+    name: Delete outdated caches
+    needs: [changes, linux, macos, windows, headless]
+    if: >-
+      !cancelled() && needs.changes.outputs.rust == 'true' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete all but the last used cache of each kind
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: refs/pull/${{ github.event.pull_request.number }}/merge
+        # A key ends with hashes of its inputs. Without them it names the kind.
+        run: |
+          gh cache list --ref "$REF" --limit 1000 --json id,key,lastAccessedAt --jq '
+            map(select(.key | startswith("rustc-v1-") or startswith("v0-rust-")))
+            | group_by(.key | sub("(-[0-9a-f]{8,})+$"; ""))[]
+            | sort_by(.lastAccessedAt)[:-1][] | "\(.id) \(.key)"' |
+          while read -r id key; do
+            echo "Deleting $key"
+            gh cache delete "$id"
+          done
 
   # Branch protection expects these four names. Run even on failure so
   # a failed matrix cannot turn into a skipped (passing) required check.

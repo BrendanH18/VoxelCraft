@@ -90,14 +90,16 @@ embedded assets, and runs every selected test.
 The library and binary jobs save compiler state only if their earlier
 steps succeed. A failed test in either job skips that job's save step.
 On a cache miss, the job creates a snapshot. On a fallback hit, PRs
-refresh both macOS caches and the Windows library cache to avoid spending
+refresh both macOS caches and both Windows caches to avoid spending
 several minutes recompiling the same edits on every push. Pushes to
 `main` refresh one platform per commit in rotation. Exact hits skip the
 save step. Limiting writes leaves room for the dependency caches.
 
 GitHub keeps 10 GB of caches per repository and evicts the least recently
-used. Only a pull request's own runs can read what it saved, so the **Cache
-cleanup** workflow deletes those caches when it closes. Release builds don't
+used. After the test jobs of a pull request finish, `prune-caches` keeps the
+last used cache of each kind and deletes the ones it replaced. Only a pull
+request's own runs can read what it saved, so the **Cache cleanup** workflow
+deletes the rest when it closes. Release builds don't
 save caches for tags, which no other tag can read.
 
 Integration tests that tick mobs in a synthetic world call
