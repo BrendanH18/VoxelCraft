@@ -11,6 +11,7 @@ mod allay;
 pub mod combat;
 pub mod consumption;
 mod copper_golem;
+mod departure;
 pub mod events;
 pub mod hands;
 pub mod interact;
@@ -28,6 +29,7 @@ pub mod stats;
 pub mod storage;
 mod weapons;
 mod wood;
+pub mod workstations;
 use glam::{DVec3, IVec3};
 
 use crate::{
@@ -123,6 +125,9 @@ pub struct PlayerSession {
     /// v1.5 Track 4: an operator (permission level 2 or more), set by the
     /// game each tick; never saved.
     pub operator: bool,
+    /// A use that reached a sign on the server. Never saved or received
+    /// from a client. The command dispatcher consumes it once.
+    sign_click: Option<Box<wood::SignClick>>,
     /// v1.4: advancement progress, saved as `advancements`.
     pub advancements: crate::advancement::Progress,
     /// v1.4: what this player did since the last [`Self::tick_progress`].
@@ -480,6 +485,7 @@ impl PlayerSession {
             ridden: None,
             tags: Default::default(),
             operator: false,
+            sign_click: None,
             advancements: Default::default(),
             events: Vec::new(),
             reports_seen: events::Reports::now(),
@@ -534,6 +540,7 @@ impl PlayerSession {
             ridden: None,
             tags: Default::default(),
             operator: false,
+            sign_click: None,
             advancements: Default::default(),
             events: Vec::new(),
             reports_seen: events::Reports::now(),
@@ -561,13 +568,16 @@ impl PlayerSession {
     /// (an adapter's crafting grid) drop where it died, except Curse of
     /// Vanishing items, with `min(7 × level, 100)` experience. Kept,
     /// `extra` goes back into the inventory as Java's closing grid does.
-    /// Leaving a vehicle is the adapter's job.
     pub fn die(&mut self, entities: &mut Entities, keep_inventory: bool, extra: Vec<Stack>) {
+        self.end_level_actions(entities);
+        self.release_customer(entities);
+        // A fatal hit can be observed both by the damage handler and at
+        // the end of the same tick. Only the first runs the death effects.
+        if self.death_counted {
+            return;
+        }
         self.count_death(entities);
-        self.cancel_consumption();
-        self.cancel_mining();
-        self.sleeping = None;
-        self.sleep_spot = None;
+        self.record_death_in(entities.dimension);
         let pos = self.player.pos;
         // `tellNeutralMobsThatIDied`, gated on `forgive_dead_players`.
         entities.player_died(self.id, pos);
@@ -576,12 +586,8 @@ impl PlayerSession {
         entities.player_death_effects(&self.vitals.effects, pos);
         self.vitals.infested_hits = 0;
         if keep_inventory || self.mode == GameMode::Spectator {
-            for stack in extra {
-                let left = self.inventory.add_stack(stack);
-                if left > 0 {
-                    entities.scatter(Stack { count: left, ..stack }, pos);
-                }
-            }
+            self.inventory.return_stacks(extra);
+            self.drop_overflow(entities);
             return;
         }
         let stacks = self.inventory.take_all().into_iter().chain(self.work.iter_mut().filter_map(Option::take));
@@ -734,6 +740,7 @@ impl PlayerSession {
         self.vitals.respawn();
         self.sync_attributes();
         self.death_counted = false;
+        self.death_recorded = false;
         if keep_inventory || self.mode == GameMode::Spectator {
             self.vitals.xp = xp;
         } else {

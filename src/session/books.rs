@@ -45,7 +45,7 @@ impl PlayerSession {
 
     /// The lectern at `pos`, if this player can use it (`stillValid`: the
     /// block's within reach and it holds a book).
-    fn usable_lectern(&self, world: &World, pos: IVec3) -> Result<(), &'static str> {
+    pub fn usable_lectern(&self, world: &World, pos: IVec3) -> Result<(), &'static str> {
         world.lectern_at(pos).ok_or("there is no book on a lectern there")?;
         let centre = pos.as_dvec3() + glam::DVec3::splat(0.5);
         if self.player.eye().distance(centre) > self.block_reach() + 4.0 {

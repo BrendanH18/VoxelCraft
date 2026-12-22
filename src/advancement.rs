@@ -6,10 +6,12 @@
 //! the screen and toasts only read [`all`] and [`Progress`].
 
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{Value, json};
 
+use crate::datapack::active::{self, View};
 use crate::item::Item;
 
 /// An index into [`all`]. Not saved: saves use [`Advancement::key`].
@@ -109,7 +111,10 @@ impl Rewards {
 #[derive(Debug)]
 pub struct Table {
     list: Vec<Advancement>,
-    tags: Value,
+    key: usize,
+    // Client views are owned by this tree, including while a reader
+    // finishes preparing one after another tree has been installed.
+    views: Mutex<BTreeMap<usize, Arc<dyn std::any::Any + Send + Sync>>>,
 }
 
 /// The built-in tree's data (`advancements.json`). v1.9 Track 3: Java
@@ -147,39 +152,51 @@ fn adventuring_time_26_4(data: &mut Value) {
     old["requirements"] = new["requirements"].clone();
 }
 
-fn table() -> &'static Table {
-    if let Some(t) = crate::datapack::active::active().and_then(|a| a.advancements()) {
-        return t;
-    }
+pub(crate) fn builtin() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        Table::build(vanilla_data()["advancements"].as_object().expect("advancements"), &vanilla_data()["tags"])
-    })
+    TABLE.get_or_init(|| Table::build(vanilla_data()["advancements"].as_object().expect("advancements")))
 }
 
-/// Which advancement tree is current: changes when data packs change it, so
-/// a view holding [`AdvancementId`]s knows they no longer apply.
-pub fn tree_key() -> usize {
-    std::ptr::from_ref(table()) as usize
-}
+impl std::ops::Deref for Table {
+    type Target = [Advancement];
 
-/// The cache [`per_tree`] keeps a value in.
-pub type PerTree<T> = std::sync::Mutex<Option<(usize, &'static T)>>;
-
-/// A value built from the current advancement tree, rebuilt (and the old
-/// one leaked) when data packs change the tree. For views such as the
-/// screen's layout and the trigger rules.
-pub fn per_tree<T: Send + Sync + 'static>(cell: &'static PerTree<T>, build: impl FnOnce() -> T) -> &'static T {
-    let key = tree_key();
-    let mut cached = cell.lock().unwrap_or_else(|e| e.into_inner());
-    match *cached {
-        Some((k, v)) if k == key => v,
-        _ => {
-            let v: &'static T = Box::leak(Box::new(build()));
-            *cached = Some((key, v));
-            v
-        }
+    fn deref(&self) -> &[Advancement] {
+        &self.list
     }
+}
+
+/// A tree's identity is independent of its allocation address. A view
+/// storing [`AdvancementId`]s must rebuild if this changes.
+pub fn tree_key() -> usize {
+    all().key
+}
+
+/// Holds the built-in value and identifies the corresponding view in a
+/// pack tree. Only the built-in value lives for the process's lifetime.
+pub type PerTree<T> = OnceLock<T>;
+
+/// Build from one immutable tree, even if a reload races the builder.
+/// A cache miss never holds a lock while calling client code. The tree
+/// owns the result, so store derived values without a handle back to it.
+pub fn per_tree<T: Send + Sync + 'static>(
+    cell: &'static PerTree<T>,
+    build: impl FnOnce(&[Advancement]) -> T,
+) -> View<T> {
+    let tree = all();
+    if let View::Builtin(table) = tree {
+        return View::Builtin(cell.get_or_init(|| build(table)));
+    }
+    // The cell is a unique, permanent static, never a recycled tree address.
+    let slot = std::ptr::from_ref(cell) as usize;
+    let views = || tree.views.lock().unwrap_or_else(|e| e.into_inner());
+    let cached = views().get(&slot).cloned();
+    let view = cached.unwrap_or_else(|| {
+        let new = Arc::new(build(&tree));
+        // If another builder won, drop our value after releasing the lock.
+        let mut guard = views();
+        guard.entry(slot).or_insert_with(|| new.clone()).clone()
+    });
+    View::Shared(view.downcast::<T>().expect("one view type per static cell"))
 }
 
 /// The tags the built-in advancement criteria name, resolved, for the
@@ -197,9 +214,16 @@ pub fn builtin_tags(kind: &str) -> Vec<(String, Vec<String>)> {
 }
 
 impl Table {
+    /// Resolve an id within this snapshot. Its indices can be used with
+    /// this same table even after another install has become current.
+    pub fn by_key(&self, key: &str) -> Option<AdvancementId> {
+        let key = key.trim_start_matches("minecraft:");
+        self.binary_search_by(|a| a.key.as_str().cmp(key)).ok().map(|i| AdvancementId(i as u16))
+    }
+
     /// The tree from `advancements.json`-shaped entries by key (ordered).
     /// Every parent must be among them.
-    fn build(map: &serde_json::Map<String, Value>, tags: &Value) -> Self {
+    fn build(map: &serde_json::Map<String, Value>) -> Self {
         let ids: BTreeMap<&str, AdvancementId> =
             map.keys().enumerate().map(|(i, k)| (k.as_str(), AdvancementId(i as u16))).collect();
         let names = &crate::java_registry::registry_names()["items"];
@@ -248,7 +272,8 @@ impl Table {
                 }
             })
             .collect();
-        Table { list, tags: tags.clone() }
+        static NEXT_KEY: AtomicUsize = AtomicUsize::new(1);
+        Table { list, key: NEXT_KEY.fetch_add(1, Ordering::Relaxed), views: Mutex::default() }
     }
 
     /// The built-in tree with data packs' `advancement` files over it
@@ -331,7 +356,7 @@ impl Table {
                 map.remove(&last);
             }
         }
-        Self::build(&map, &vanilla_data()["tags"])
+        Self::build(&map)
     }
 }
 
@@ -341,9 +366,30 @@ pub fn recipe_advancements() -> &'static std::collections::BTreeSet<&'static str
     SET.get_or_init(|| crate::crafting::book::RecipeId::builtin_all().map(|id| id.raw().unlock.advancement).collect())
 }
 
+/// The tree corresponding to one snapshot, including the built-in
+/// fallback when an install only changes other data.
+pub(crate) fn tree_in(packs: Option<&active::Active>) -> &Table {
+    packs.and_then(active::Active::advancements).unwrap_or_else(|| builtin())
+}
+
 /// Every advancement, ordered by key.
-pub fn all() -> &'static [Advancement] {
-    &table().list
+pub fn all() -> View<Table> {
+    active::read(active::ADVANCEMENTS, |a| a.tree()).map_or_else(|| View::Builtin(builtin()), View::Shared)
+}
+
+/// A single advancement and the tree that owns its strings and criteria.
+#[derive(Clone, Debug)]
+pub struct Entry {
+    tree: View<Table>,
+    id: AdvancementId,
+}
+
+impl std::ops::Deref for Entry {
+    type Target = Advancement;
+
+    fn deref(&self) -> &Advancement {
+        &self.tree[self.id.0 as usize]
+    }
 }
 
 impl Advancement {
@@ -395,14 +441,13 @@ pub fn announcement_lines(
         .collect()
 }
 
-pub fn get(id: AdvancementId) -> &'static Advancement {
-    &all()[id.0 as usize]
+pub fn get(id: AdvancementId) -> Entry {
+    Entry { tree: all(), id }
 }
 
 /// By Java's id, with or without `minecraft:`.
 pub fn by_key(key: &str) -> Option<AdvancementId> {
-    let key = key.trim_start_matches("minecraft:");
-    all().binary_search_by(|a| a.key.as_str().cmp(key)).ok().map(|i| AdvancementId(i as u16))
+    all().by_key(key)
 }
 
 /// Whether `kind` (`item`, `entity_type`, `block`, `damage_type`) tag `tag`,
@@ -413,16 +458,20 @@ pub fn tagged(kind: &str, tag: &str, id: &str) -> bool {
     if let Some(a) = crate::datapack::active::active() {
         return a.tag(kind, tag).is_some_and(|l| l.iter().any(|v| v == id));
     }
-    table().tags[kind][tag].as_array().is_some_and(|l| l.iter().any(|v| v == id))
+    vanilla_data()["tags"][kind][tag].as_array().is_some_and(|l| l.iter().any(|v| v == id))
 }
 
 /// Everything in such a tag.
 pub fn tag(kind: &str, tag: &str) -> Option<Vec<String>> {
+    tag_in(active::active().as_deref(), kind, tag)
+}
+
+pub(crate) fn tag_in(packs: Option<&active::Active>, kind: &str, tag: &str) -> Option<Vec<String>> {
     let tag = tag.trim_start_matches('#').trim_start_matches("minecraft:");
-    if let Some(a) = crate::datapack::active::active() {
+    if let Some(a) = packs {
         return a.tag(kind, tag).map(<[String]>::to_vec);
     }
-    Some(table().tags[kind][tag].as_array()?.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+    Some(vanilla_data()["tags"][kind][tag].as_array()?.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
 }
 
 /// One player's progress (`PlayerAdvancements`).
@@ -445,19 +494,43 @@ pub struct Progress {
 }
 
 impl Progress {
+    /// Rebind obtained criteria and queued events by name. Leave the
+    /// accrued experience alone and never grant a completion twice.
+    pub(crate) fn rebind(&mut self, old: &[String]) {
+        let remap = |id: AdvancementId| by_key(old.get(usize::from(id.0))?);
+        self.done = std::mem::take(&mut self.done)
+            .into_iter()
+            .filter_map(|(id, mut criteria)| {
+                let next = remap(id)?;
+                let advancement = get(next);
+                criteria.retain(|name, _| advancement.criteria.iter().any(|c| &c.name == name));
+                (!criteria.is_empty()).then_some((next, criteria))
+            })
+            .collect();
+        for events in [&mut self.completed, &mut self.rewards, &mut self.deferred] {
+            *events = events.drain(..).filter_map(remap).collect();
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     /// `PlayerAdvancements.award`: grants one criterion. Returns whether it
     /// was new. Completing the advancement queues it for [`Self::take_completed`].
     pub fn grant(&mut self, id: AdvancementId, criterion: &str, now: u64) -> bool {
-        let Some(c) = get(id).criteria.iter().find(|c| c.name == criterion) else { return false };
-        let before = self.is_done(id);
+        self.grant_in(&all(), id, criterion, now)
+    }
+
+    pub(crate) fn grant_in(&mut self, tree: &Table, id: AdvancementId, criterion: &str, now: u64) -> bool {
+        let Some(a) = tree.get(id.0 as usize) else { return false };
+        let Some(c) = a.criteria.iter().find(|c| c.name == criterion) else { return false };
+        let before = self.is_done_in(tree, id);
         if self.done.entry(id).or_default().insert(c.name.clone(), now).is_some() {
             return false;
         }
         self.revision = self.revision.wrapping_add(1);
-        if !before && self.is_done(id) {
+        if !before && self.is_done_in(tree, id) {
             self.completed.push(id);
-            self.experience += get(id).experience;
-            if get(id).rewards != Rewards::default() {
+            self.experience += a.experience;
+            if a.rewards != Rewards::default() {
                 self.rewards.push(id);
             }
         }
@@ -479,13 +552,21 @@ impl Progress {
 
     /// `AdvancementProgress.isDone`.
     pub fn is_done(&self, id: AdvancementId) -> bool {
-        let (done, total) = self.groups(id);
+        self.is_done_in(&all(), id)
+    }
+
+    pub(crate) fn is_done_in(&self, tree: &Table, id: AdvancementId) -> bool {
+        let (done, total) = self.groups_in(tree, id);
         done == total
     }
 
     /// Completed and total requirement groups: the bar and the `3/10` text.
     pub fn groups(&self, id: AdvancementId) -> (usize, usize) {
-        let a = get(id);
+        self.groups_in(&all(), id)
+    }
+
+    fn groups_in(&self, tree: &Table, id: AdvancementId) -> (usize, usize) {
+        let a = &tree[id.0 as usize];
         let met = |g: &&Vec<usize>| g.iter().any(|&i| self.has(id, &a.criteria[i].name));
         (a.requirements.iter().filter(met).count(), a.requirements.len())
     }
@@ -523,8 +604,13 @@ impl Progress {
 
     /// `{"story/root": {"crafting_table": 1764800000}}`.
     pub fn serialize(&self) -> String {
-        let map: serde_json::Map<String, Value> =
-            self.done.iter().filter(|(_, d)| !d.is_empty()).map(|(id, d)| (get(*id).key.clone(), json!(d))).collect();
+        let tree = all();
+        let map: serde_json::Map<String, Value> = self
+            .done
+            .iter()
+            .filter(|(_, d)| !d.is_empty())
+            .map(|(id, d)| (tree[id.0 as usize].key.clone(), json!(d)))
+            .collect();
         Value::Object(map).to_string()
     }
 
@@ -532,10 +618,11 @@ impl Progress {
     pub fn deserialize(text: &str) -> Self {
         let mut out = Self::default();
         if let Ok(Value::Object(map)) = serde_json::from_str(text) {
+            let tree = all();
             for (key, criteria) in &map {
-                let (Some(id), Some(criteria)) = (by_key(key), criteria.as_object()) else { continue };
+                let (Some(id), Some(criteria)) = (tree.by_key(key), criteria.as_object()) else { continue };
                 for (name, at) in criteria {
-                    out.grant(id, name, at.as_u64().unwrap_or(0));
+                    out.grant_in(&tree, id, name, at.as_u64().unwrap_or(0));
                 }
             }
         }
@@ -554,7 +641,7 @@ mod tests {
     fn the_tree_is_complete_and_progress_round_trips() {
         // v1.9 Track 4: 26.4 adds What Goes Around Comes Around.
         assert_eq!(all().len(), 127);
-        for a in all() {
+        for a in all().iter() {
             assert!(a.icon.is_some(), "{}: icon", a.key);
             assert!(!a.title.is_empty() && !a.requirements.is_empty(), "{}", a.key);
         }

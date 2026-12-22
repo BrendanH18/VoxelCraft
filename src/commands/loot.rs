@@ -307,7 +307,7 @@ impl Server<'_> {
         }
     }
 
-    fn pack_table(&self, id: &str) -> Option<Table> {
+    fn pack_table(&self, id: &str) -> Option<std::sync::Arc<Table>> {
         self.loot.registries.and_then(|r| r.loot_tables.get(id)).cloned()
     }
 
@@ -424,7 +424,7 @@ impl Server<'_> {
                     // count stops there rather than counting on.
                     for i in 0..count.unwrap_or(drops.len() as i32).min(LAST_SLOT_ID + 1 - start) {
                         let item = drops.get(i as usize).copied();
-                        if self.slot_get(owner, start + i).is_some() && self.slot_set(owner, start + i, item) {
+                        if self.slot_exists(owner, start + i) && self.slot_set(owner, start + i, item) {
                             used.push(item);
                         }
                     }

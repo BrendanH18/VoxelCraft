@@ -98,6 +98,9 @@ pub fn swap_in_inventory(inventory: &mut Inventory, slot: usize, hotbar: usize) 
 /// Clicking off the screen throws the held stack (or one item of it).
 /// Returns whether anything was thrown.
 pub fn toss_cursor(session: &mut PlayerSession, entities: &mut Entities, one: bool) -> bool {
+    if !session.mode.can_interact() {
+        return false;
+    }
     let Some(stack) = session.inventory.cursor else { return false };
     let count = if one { 1 } else { stack.count };
     session.inventory.cursor = stack.with_count(stack.count - count);
@@ -172,10 +175,16 @@ impl StorageScreen<'_> {
     }
 
     /// The stack in `slot`, if the slot exists on this screen.
-    pub fn get(&self, slot: StorageSlot) -> Option<Stack> {
+    pub fn get(&mut self, slot: StorageSlot) -> Option<Stack> {
         match (slot, self.storage) {
             (StorageSlot::Inventory(i), _) => self.session.inventory.slots.get(i).copied().flatten(),
-            (StorageSlot::Container(i), Storage::Block(p)) if i < self.container_len() => self.world.chest_slot(p, i),
+            (StorageSlot::Container(i), Storage::Block(p)) if i < self.container_len() => {
+                if self.session.mode.can_interact() {
+                    self.world.read_chest_slot(p, i)
+                } else {
+                    self.world.may_unlock(p, None, true).then(|| self.world.chest_slot(p, i)).flatten()
+                }
+            }
             (StorageSlot::Container(i), Storage::Vehicle(id)) => {
                 self.entities.vehicle_slots(id).and_then(|s| s.get(i).copied().flatten())
             }
@@ -195,6 +204,9 @@ impl StorageScreen<'_> {
     /// Writes `slot` (`Container.setItem`), waking comparators; a new
     /// furnace input restarts its cook as in `AbstractFurnaceBlockEntity.setItem`.
     pub fn set(&mut self, slot: StorageSlot, stack: Option<Stack>) {
+        if !self.session.mode.can_interact() {
+            return;
+        }
         match (slot, self.storage) {
             (StorageSlot::Inventory(i), _) => self.session.inventory.slots[i] = stack,
             (StorageSlot::Container(i), Storage::Block(p)) => {
@@ -282,13 +294,16 @@ impl StorageScreen<'_> {
 
     /// A left (or right) click on `slot` with the cursor stack (`PICKUP`).
     pub fn click(&mut self, slot: StorageSlot, right: bool) {
+        if !self.session.mode.can_interact() {
+            return;
+        }
         let bottle = self.potion(slot);
         self.click_in(slot, right);
         self.took_potion(slot, bottle);
     }
 
     /// The potion in a brewing stand's bottle slot (a water bottle counts).
-    fn potion(&self, slot: StorageSlot) -> Option<Stack> {
+    fn potion(&mut self, slot: StorageSlot) -> Option<Stack> {
         let StorageSlot::BrewBottle(_) = slot else { return None };
         self.get(slot).filter(|s| s.item != Item::GLASS_BOTTLE)
     }
@@ -453,7 +468,7 @@ impl StorageScreen<'_> {
     /// Shift-click (`QUICK_MOVE`): the whole stack in `slot` moves to the
     /// other side, as each menu's `quickMoveStack` does.
     pub fn quick_move(&mut self, slot: StorageSlot) {
-        if !self.has(slot) {
+        if !self.session.mode.can_interact() || !self.has(slot) {
             return;
         }
         let Some(stack) = self.get(slot) else { return };
@@ -493,6 +508,9 @@ impl StorageScreen<'_> {
     /// `None` when the stack moves between the hotbar and the main grid
     /// instead.
     pub fn quick_move_in(&mut self, stack: Stack) -> Option<Option<Stack>> {
+        if !self.session.mode.can_interact() {
+            return Some(Some(stack));
+        }
         match self.storage {
             Storage::Vehicle(id) => {
                 if self.entities.vehicle_slots(id).is_none() {
@@ -578,7 +596,11 @@ impl StorageScreen<'_> {
     /// The number key `hotbar` (0..9) over `slot` (`SWAP`): the hotbar
     /// stack and the slot's trade places, as far as the slot allows.
     pub fn swap(&mut self, slot: StorageSlot, hotbar: usize) {
-        if hotbar >= HOTBAR_SLOTS || !self.has(slot) || slot == StorageSlot::Inventory(hotbar) {
+        if !self.session.mode.can_interact()
+            || hotbar >= HOTBAR_SLOTS
+            || !self.has(slot)
+            || slot == StorageSlot::Inventory(hotbar)
+        {
             return;
         }
         let source = self.session.inventory.slots[hotbar];
@@ -636,7 +658,7 @@ impl StorageScreen<'_> {
     /// The drop key over `slot` (`THROW`), with nothing held: one item, or
     /// the whole stack. Returns what was thrown.
     pub fn throw(&mut self, slot: StorageSlot, whole: bool) -> Option<Stack> {
-        if self.session.inventory.cursor.is_some() || !self.has(slot) {
+        if !self.session.mode.can_interact() || self.session.inventory.cursor.is_some() || !self.has(slot) {
             return None;
         }
         let stack = self.get(slot)?;

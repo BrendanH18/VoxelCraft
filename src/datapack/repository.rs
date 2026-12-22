@@ -171,6 +171,15 @@ pub struct Repository {
     selected: Vec<String>,
     /// Why entries of the folder aren't packs, from the last discovery.
     pub warnings: Vec<String>,
+    /// A failed directory read is different from an empty directory.
+    /// An invalid entry only matters if the world was using that pack.
+    failed: DiscoveryErrors,
+}
+
+#[derive(Clone, Debug, Default)]
+struct DiscoveryErrors {
+    directory: Option<String>,
+    entries: BTreeMap<String, String>,
 }
 
 impl Repository {
@@ -187,10 +196,34 @@ impl Repository {
     /// selection that still exists (required packs added).
     pub fn reload(&mut self) {
         let current = std::mem::take(&mut self.selected);
-        let (available, warnings) = discover(self.dir.as_deref());
+        let (available, warnings) = discover(self.dir.as_deref(), &mut self.failed);
         self.available = available;
         self.warnings = warnings;
         self.selected = self.rebuild_selected(&current);
+    }
+
+    /// Refresh the choices for `/datapack list` while keeping every
+    /// enabled pack's metadata until a successful reload replaces it.
+    /// In particular a broken pack must still be possible to disable.
+    pub(crate) fn refresh_available(&mut self) {
+        let (mut available, warnings) = discover(self.dir.as_deref(), &mut self.failed);
+        for id in &self.selected {
+            if let Some(pack) = self.available.get(id) {
+                available.insert(id.clone(), pack.clone());
+            }
+        }
+        self.available = available;
+        self.warnings = warnings;
+    }
+
+    pub(super) fn discovery_problems(&self, selected: &[String]) -> Vec<String> {
+        let mut errors: Vec<_> = self.failed.directory.iter().cloned().collect();
+        for id in selected {
+            if let Some(reason) = self.failed.entries.get(id) {
+                errors.push(format!("Could not read pack {id}: {reason}"));
+            }
+        }
+        errors
     }
 
     /// `PackRepository.setSelected`.
@@ -314,8 +347,16 @@ impl Repository {
         let current = self.selected.clone();
         self.reload();
         let mut selected = current;
-        for id in self.available.keys() {
+        for (id, pack) in &self.available {
             if !disabled.contains(id) && !selected.contains(id) {
+                let missing = pack.missing_features();
+                if !missing.is_empty() {
+                    log::warn!(
+                        "Found new data pack {id}, but can't load it due to missing features {}",
+                        missing.join(", ")
+                    );
+                    continue;
+                }
                 selected.push(id.clone());
             }
         }
@@ -325,27 +366,42 @@ impl Repository {
 
 /// The built-in pack and every pack of `dir` (`ServerPacksSource`,
 /// `FolderRepositorySource.loadPacks`), with why other entries were skipped.
-fn discover(dir: Option<&Path>) -> (BTreeMap<String, Pack>, Vec<String>) {
+fn discover(dir: Option<&Path>, failed: &mut DiscoveryErrors) -> (BTreeMap<String, Pack>, Vec<String>) {
+    *failed = DiscoveryErrors::default();
     let mut out = BTreeMap::new();
     let mut warnings = Vec::new();
     let vanilla = Pack::vanilla();
     out.insert(vanilla.id.clone(), vanilla);
     let Some(dir) = dir else { return (out, warnings) };
-    if let Err(e) = std::fs::create_dir_all(dir) {
-        warnings.push(format!("Failed to list packs in {}: {e}", dir.display()));
-        return (out, warnings);
-    }
-    let entries = match std::fs::read_dir(dir) {
+    let entries = match std::fs::create_dir_all(dir).and_then(|()| std::fs::read_dir(dir)) {
         Ok(entries) => entries,
         Err(e) => {
-            warnings.push(format!("Failed to list packs in {}: {e}", dir.display()));
+            let error = format!("Failed to list packs in {}: {e}", dir.display());
+            failed.directory = Some(error.clone());
+            warnings.push(error);
             return (out, warnings);
         }
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                let error = format!("Failed to list packs in {}: {e}", dir.display());
+                failed.directory = Some(error.clone());
+                warnings.push(error);
+                continue;
+            }
+        };
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some((location, meta)) = detect(&path, &mut warnings) else { continue };
+        let (location, meta) = match detect(&path) {
+            Ok(pack) => pack,
+            Err(reason) => {
+                failed.entries.insert(format!("file/{name}"), reason.clone());
+                warnings.push(reason);
+                continue;
+            }
+        };
         match format::read(&meta) {
             Ok(m) => {
                 warnings.extend(m.warnings.iter().map(|w| format!("file/{name}: {w}")));
@@ -365,7 +421,10 @@ fn discover(dir: Option<&Path>) -> (BTreeMap<String, Pack>, Vec<String>) {
                 };
                 out.insert(pack.id.clone(), pack);
             }
-            Err(e) => warnings.push(format!("{e} in pack file/{name}")),
+            Err(e) => {
+                failed.entries.insert(format!("file/{name}"), e.to_string());
+                warnings.push(format!("{e} in pack file/{name}"));
+            }
         }
     }
     (out, warnings)
@@ -373,38 +432,28 @@ fn discover(dir: Option<&Path>) -> (BTreeMap<String, Pack>, Vec<String>) {
 
 /// `PackDetector.detectPackResources`: a folder with a `pack.mcmeta`, or a
 /// `.zip` file; with the metadata's bytes.
-fn detect(path: &Path, warnings: &mut Vec<String>) -> Option<(Location, Vec<u8>)> {
-    let meta = std::fs::metadata(path).ok()?;
+fn detect(path: &Path) -> Result<(Location, Vec<u8>), String> {
+    // Apply the same default DirectoryValidator rule as drag-and-drop.
+    // Never discover a partial pack by skipping just the linked files.
+    use crate::resource_pack::drop::{Shape, shape};
+    if shape(path) == Shape::Symlink {
+        return Err(format!("Ignoring pack with a symbolic link: {}", path.display()));
+    }
+    let meta = std::fs::symlink_metadata(path).map_err(|e| format!("Cannot inspect {}: {e}", path.display()))?;
     if meta.is_dir() {
         let mcmeta = path.join("pack.mcmeta");
         if !mcmeta.is_file() {
-            warnings.push(format!("Found non-pack entry '{}', ignoring", path.display()));
-            return None;
+            return Err(format!("Found non-pack entry '{}' without pack.mcmeta, ignoring", path.display()));
         }
-        match std::fs::read(&mcmeta) {
-            Ok(bytes) => Some((Location::Folder(path.to_path_buf()), bytes)),
-            Err(e) => {
-                warnings.push(format!("Failed to read properties of '{}', ignoring: {e}", path.display()));
-                None
-            }
-        }
+        let bytes = std::fs::read(&mcmeta).map_err(|e| format!("Failed to read {}: {e}", mcmeta.display()))?;
+        Ok((Location::Folder(path.to_path_buf()), bytes))
     } else if meta.is_file() && path.extension().is_some_and(|e| e == "zip") {
-        match super::zip::mcmeta(path) {
-            Ok(mcmeta) => match mcmeta {
-                Some(bytes) => Some((Location::Zip(path.to_path_buf()), bytes)),
-                None => {
-                    warnings.push(format!("Missing metadata in pack {}", path.display()));
-                    None
-                }
-            },
-            Err(e) => {
-                warnings.push(format!("Failed to open pack {}: {e}", path.display()));
-                None
-            }
-        }
+        let bytes = super::zip::mcmeta(path)
+            .map_err(|e| format!("Failed to open pack {}: {e}", path.display()))?
+            .ok_or_else(|| format!("Missing metadata in pack {}", path.display()))?;
+        Ok((Location::Zip(path.to_path_buf()), bytes))
     } else {
-        warnings.push(format!("Found non-pack entry '{}', ignoring", path.display()));
-        None
+        Err(format!("Found non-pack entry '{}', ignoring", path.display()))
     }
 }
 

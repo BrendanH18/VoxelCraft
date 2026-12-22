@@ -3,6 +3,7 @@
 //! entity|storage|bossbar` and `if|unless data` (`ExecuteCommand`).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use glam::IVec3;
 
@@ -18,7 +19,9 @@ const UNCHANGED: &str = "Nothing changed. The specified properties already have 
 /// nothing in it isn't kept.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CommandStorage {
-    entries: BTreeMap<String, Compound>,
+    // Gameplay loot can borrow the tick's storage while it mutates a
+    // level. A read-only snapshot never copies the stored NBT.
+    entries: Arc<BTreeMap<String, Compound>>,
 }
 
 impl CommandStorage {
@@ -28,10 +31,11 @@ impl CommandStorage {
     }
 
     pub fn set(&mut self, id: &str, data: Compound) {
+        let entries = Arc::make_mut(&mut self.entries);
         if data.is_empty() {
-            self.entries.remove(id);
+            entries.remove(id);
         } else {
-            self.entries.insert(id.to_string(), data);
+            entries.insert(id.to_string(), data);
         }
     }
 
@@ -427,7 +431,10 @@ impl Server<'_> {
         match a {
             Accessor::Entity(t) => self.set_entity_data(*t, old, &new),
             Accessor::Block(l, p) => {
-                super::block_nbt::set_block_data(self.levels[*l].world, *p, &new);
+                if let Some(block) = self.levels[*l].world.get_block(*p) {
+                    super::block_nbt::check_input(block, &new)?;
+                }
+                self.load_block_data(*l, *p, &new);
                 Ok(())
             }
             Accessor::Storage(id) => {

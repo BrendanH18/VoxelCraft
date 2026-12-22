@@ -56,6 +56,26 @@ fn containers_keep_their_name_and_drop_it() {
 }
 
 #[test]
+fn waterlogged_chest_keeps_its_name_when_loot_is_evaluated_before_or_after_removal() {
+    let named = give(r#"chest[custom_name="Stash"]"#);
+    for remove_first in [false, true] {
+        let mut w = world();
+        place(&mut w, &named);
+        assert!(w.fill_waterlogged(P));
+        let wet = w.get_block(P).unwrap();
+        assert!(wet.is_waterlogged());
+        assert_ne!(wet, wet.canonical());
+        assert_eq!(w.custom_name(P), Some("Stash"));
+        w.drops.clear();
+        if remove_first {
+            w.set_block(P, Block::AIR);
+        }
+        w.spill_with_item(P, wet, None);
+        assert_eq!(w.drops, [(P, named)], "removed before roll: {remove_first}");
+    }
+}
+
+#[test]
 fn a_chest_lock_stays_on_the_block_but_not_its_drop() {
     let mut w = world();
     let chest = give(r#"chest[lock={items:"stick",components:{"minecraft:custom_name":"Key"}}]"#);
@@ -148,6 +168,27 @@ fn double_chests_show_the_right_halfs_name_then_the_left_halfs() {
     assert!(w.may_unlock(right, Some(&Stack::new(Item::STICK, 1)), false));
     w.lock_refused(right);
     assert_eq!(w.lock_sounds, [right.as_dvec3() + glam::DVec3::new(0.0, 0.5, 0.5)]);
+}
+
+#[test]
+fn a_styled_container_name_survives_reload_and_mining_with_a_plain_legacy_fallback() {
+    let named = give(r#"barrel[custom_name={text:"Seeds",color:"gold"}]"#);
+    assert!(named.name.styled_json().is_some());
+    let mut placed = world();
+    place(&mut placed, &named);
+    let saved = placed.kept_to_string();
+    let mut other = world();
+    other.set_block(P, Block::BARREL);
+    other.load_kept(&saved);
+    assert_eq!(other.kept(P).name, named.name);
+    let drops = mine(&mut other);
+    assert_eq!(drops.iter().find(|s| s.item == named.item).unwrap().name, named.name);
+
+    let old = serde_json::json!([[P.to_array(), "Seeds", null]]).to_string();
+    let mut legacy = world();
+    legacy.load_kept(&old);
+    assert_eq!(legacy.custom_name(P), Some("Seeds"));
+    assert_eq!(legacy.kept_to_string(), old);
 }
 
 #[test]

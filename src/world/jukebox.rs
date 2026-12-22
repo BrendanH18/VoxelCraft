@@ -654,10 +654,10 @@ impl World {
     /// v1.10 Track 7: the slots of the playlist container above the
     /// jukebox at `p` (`getContainerSize`: 27, or a hopper's 5, a
     /// dispenser's or crafter's 9).
-    fn playlist_slots(&self, p: IVec3) -> Option<Vec<Option<Stack>>> {
+    fn playlist_slots(&self, p: IVec3) -> Option<&[Option<Stack>]> {
         let above = p + IVec3::Y;
-        let size = self.container_slots(above).min(super::chest::SLOTS);
-        Some(self.chest(above)?.slots[..size].to_vec())
+        let size = super::chest::block_slots(self.get_block(above)?);
+        Some(&self.chest(above)?.slots[..size])
     }
 
     /// `JukeboxBlockEntity.shouldLoop`: the record is a disc and the
@@ -677,7 +677,7 @@ impl World {
             return None;
         }
         let start = self.jukebox(p).and_then(|j| j.playlist).unwrap_or(-1);
-        next_playlist_slot(&self.playlist_slots(p)?, start)
+        next_playlist_slot(self.playlist_slots(p)?, start)
     }
 
     /// The jukebox's playlist position (`ContainerData` slot 0, -1 for
@@ -745,18 +745,23 @@ impl World {
     /// `#jukebox_containers` until the block above changes).
     fn advance_playlist(&mut self, p: IVec3, replay: bool) {
         let above = p + IVec3::Y;
-        if !self.jukebox_playlist_container(p) {
+        if self.remote || !self.jukebox_playlist_container(p) {
             return;
         }
-        let Some(slots) = self.playlist_slots(p) else { return };
-        let Some(j) = self.jukeboxes.boxes.get_mut(&p) else { return };
-        let next = next_playlist_slot(&slots, j.playlist.unwrap_or(-1));
-        j.playlist = next.map(|i| i as i32);
+        let Some(j) = self.jukebox(p) else { return };
         let record = j.record;
+        let start = j.playlist.unwrap_or(-1);
+        // Only a live playlist advance reads the inventory. Mode changes
+        // and the HUD's Playing Next preview must leave the table alone.
+        self.read_chest(above);
+        let Some(slots) = self.playlist_slots(p) else { return };
+        let next = next_playlist_slot(slots, start);
+        let disc = next.and_then(|i| slots[i]);
+        self.set_jukebox_playlist(p, next.map(|i| i as i32));
         match next {
             Some(i) => {
                 self.set_chest_slot(above, i, record);
-                self.set_the_item(p, slots[i]);
+                self.set_the_item(p, disc);
             }
             None if replay => self.set_the_item(p, record),
             None => {}
@@ -791,14 +796,14 @@ impl World {
 
     /// Block changes: a jukebox that goes (`preRemoveSideEffects`) pops its
     /// record and stops; a new jukebox gets an empty entity.
-    pub(super) fn track_jukebox(&mut self, p: IVec3, old: Block, new: Block) {
+    pub(super) fn track_jukebox(&mut self, p: IVec3, old: Block, new: Block, side_effects: bool) {
         if is_jukebox(old) && !is_jukebox(new) {
             if let Some(j) = self.jukeboxes.boxes.remove(&p) {
                 if j.playing.is_some() {
                     self.jukebox_events.push((p, JukeboxEvent::Stop));
                 }
                 // `popOutTheItem`: no rule gates it (v1.0 R2).
-                if let Some(record) = j.record {
+                if side_effects && let Some(record) = j.record {
                     self.drops.push((p, record));
                 }
             }

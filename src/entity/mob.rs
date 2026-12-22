@@ -45,7 +45,7 @@ pub(crate) mod head;
 pub(crate) mod hostile;
 mod illager;
 mod navigate;
-pub(crate) use navigate::is_sand;
+pub(crate) use navigate::{is_sand, manhattan_box};
 mod fish;
 mod fox;
 /// v1.9 Track 3: Java 26.4's freeze on mobs.
@@ -2342,6 +2342,18 @@ impl Mob {
 
     pub fn aabb(&self) -> (DVec3, DVec3) {
         self.shape().aabb(self.pos)
+    }
+
+    /// Detection range for a living mob in a nearest-visible sensor.
+    /// As for players, worn armour makes an invisible mob easier to see.
+    pub(super) fn detection_range(&self, range: f64) -> f64 {
+        let visible = if self.effects.has(crate::simulation::effects::Effect::Invisibility) {
+            let worn = self.equipment.worn().iter().flatten().count() as f32;
+            0.7 * f64::from((worn / 4.0).max(0.1))
+        } else {
+            1.0
+        };
+        (visible * range).max(2.0)
     }
 
     pub fn alive(&self) -> bool {

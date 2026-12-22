@@ -8,21 +8,27 @@
 //! `Command`, `auto`, `powered`, `conditionMet`, `SuccessCount`,
 //! `LastOutput`, `TrackOutput`).
 //!
-//! Kept here: containers' `Items` (chests, trapped and copper chests,
-//! barrels, shulker boxes, dispensers, droppers, hoppers and crafters) and
-//! signs' `front_text`, `back_text` and `is_waxed`, and command blocks'
+//! Containers keep `Items` or a waiting `LootTable` and `LootTableSeed`,
+//! plus `CustomName` and `lock`. This covers chests, trapped and copper
+//! chests, barrels, shulker boxes, dispensers, droppers, hoppers and crafters.
+//! Other supported fields include
+//! signs' `front_text`, `back_text`, `is_waxed` and `allow_op_features`, and command blocks'
 //! `Command`, `CustomName`, `SuccessCount`, `TrackOutput`, `LastOutput`,
 //! `UpdateLastExecution`, `LastExecution`, `powered`, `auto` and
-//! `conditionMet` (v1.5 integration). Other block entities
+//! `conditionMet` (v1.5 integration), and lecterns' `Book` and `Page`.
+//! Other block entities
 //! answer "The target block is not a block entity".
 
 use glam::IVec3;
 
 use super::entity_nbt::{stack_from_tag_over, stack_tag};
 use crate::color::DyeColor;
+use crate::inventory::StackName;
+use crate::inventory::extra::{Extra, ItemPredicate};
 use crate::nbt::{Compound, Tag};
-use crate::world::World;
+use crate::world::block::Block;
 use crate::world::wood::entities::SignText;
+use crate::world::{self, World};
 
 /// One kind of block entity, as `/data` sees it.
 pub trait BlockEntityNbt: Sync {
@@ -37,7 +43,25 @@ pub trait BlockEntityNbt: Sync {
 }
 
 /// Every kind, in the order they are asked.
-pub static PROVIDERS: &[&dyn BlockEntityNbt] = &[&Containers, &Signs, &CommandBlocks];
+pub static PROVIDERS: &[&dyn BlockEntityNbt] = &[&Containers, &Signs, &CommandBlocks, &super::books::Lecterns];
+
+/// Only admit inline data for a block whose provider can load it. Keep
+/// rejecting data on unsupported blocks before changing the world.
+pub(super) fn accepts_input(block: Block) -> bool {
+    world::chest::is_chest(block)
+        || world::wood::signs::sign(block).is_some()
+        || world::command_block::owns(block.0)
+        || world::workstations::is_lectern(block)
+}
+
+/// Reject an unsupported lock before the command changes a block or
+/// clears its contents. An invalid predicate must never become no lock.
+pub(super) fn check_input(block: Block, data: &Compound) -> Result<(), String> {
+    if world::chest::is_chest(block) {
+        Containers::lock(data)?;
+    }
+    Ok(())
+}
 
 fn provider(world: &World, p: IVec3) -> Option<(&'static dyn BlockEntityNbt, &'static str)> {
     PROVIDERS.iter().find_map(|k| k.id(world, p).map(|id| (*k, id)))
@@ -62,12 +86,44 @@ pub fn set_block_data(world: &mut World, p: IVec3, data: &Compound) -> bool {
     true
 }
 
+impl super::Server<'_> {
+    /// Command and template writes have the whole server available as
+    /// the block entity loads. A following command must see frozen pages.
+    pub(super) fn load_block_data(&mut self, level: usize, p: IVec3, data: &Compound) {
+        let l = &mut self.levels[level];
+        let before = l.world.lectern_at(p).copied();
+        if set_block_data(l.world, p, data) && l.world.lectern_at(p).is_some() {
+            let dimension = l.dimension;
+            self.resolve_lectern_book(dimension, p);
+        }
+        let world = &mut *self.levels[level].world;
+        if before != world.lectern_at(p).copied() {
+            world.container_changed(p);
+        }
+    }
+
+    /// BlockInput.place compares the loaded data with the old contents,
+    /// even for an identical block state. The container path compares its
+    /// stored slots and pending table directly, without unpacking loot or
+    /// serialising possibly large nested stacks.
+    pub(super) fn place_block_data(&mut self, level: usize, p: IVec3, data: &Compound) -> bool {
+        let world = &mut *self.levels[level].world;
+        if world.get_block(p).is_some_and(world::chest::is_chest) {
+            return Containers::replace(world, p, data);
+        }
+        let Some((kind, _)) = provider(world, p) else { return false };
+        let before = kind.save(world, p);
+        self.load_block_data(level, p, data);
+        before != kind.save(self.levels[level].world, p)
+    }
+}
+
 /// Chest-backed containers.
 pub struct Containers;
 
 impl Containers {
     fn slots(world: &World, p: IVec3) -> usize {
-        world.container_slots(p).min(crate::world::chest::SLOTS)
+        world.get_block(p).map_or(0, crate::world::chest::block_slots)
     }
 }
 
@@ -94,6 +150,13 @@ impl BlockEntityNbt for Containers {
 
     fn save(&self, world: &World, p: IVec3) -> Compound {
         let mut out = Compound::new();
+        let kept = world.kept(p);
+        if let Some(name) = kept.name.text() {
+            out.put("CustomName", crate::text::to_tag(&name));
+        }
+        if let Some(lock) = kept.extra.and_then(|e| e.get().lock.as_ref()) {
+            out.put("lock", super::stack_nbt::json_tag(&lock.to_json()));
+        }
         // v1.10 Track 7: `trySaveLootTable`: a table still to roll saves
         // as `LootTable` (and a seed other than 0 as `LootTableSeed`) in
         // place of the items.
@@ -121,8 +184,23 @@ impl BlockEntityNbt for Containers {
     }
 
     fn load(&self, world: &mut World, p: IVec3, data: &Compound) {
+        Self::replace(world, p, data);
+    }
+}
+
+impl Containers {
+    fn lock(data: &Compound) -> Result<Option<ItemPredicate>, String> {
+        let Some(tag) = data.get("lock") else { return Ok(None) };
+        let predicate = ItemPredicate::from_json(&super::stack_nbt::tag_json(tag))
+            .map_err(|e| format!("Invalid container lock: {e}"))?;
+        Ok((!predicate.is_empty()).then_some(predicate))
+    }
+
+    fn replace(world: &mut World, p: IVec3, data: &Compound) -> bool {
+        let Some(chest) = world.chest(p) else { return false };
+        let Ok(lock) = Self::lock(data) else { return false };
         let n = Self::slots(world, p);
-        let old = world.chest(p).map(|c| c.slots).unwrap_or([None; crate::world::chest::SLOTS]);
+        let old = chest.slots;
         let mut slots = [None; crate::world::chest::SLOTS];
         // v1.10 Track 7: `tryLoadLootTable`: a `LootTable` replaces the
         // items, which stay empty until it rolls.
@@ -133,27 +211,29 @@ impl BlockEntityNbt for Containers {
                 seed: data.get("LootTableSeed").and_then(Tag::as_i64).unwrap_or(0),
             })
         });
-        if loot.is_some() {
-            world.set_container_loot(p, loot);
-            if let Some(chest) = world.chest_slots_mut_raw(p)
-                && chest.slots != slots
-            {
-                chest.slots = slots;
-            }
-            return;
-        }
-        world.set_container_loot(p, None);
-        for entry in data.list("Items").unwrap_or_default().iter().filter_map(Tag::as_compound) {
-            let slot = entry.int("Slot").unwrap_or(-1) as i8 as i32 & 0xFF;
-            if (slot as usize) < n {
-                slots[slot as usize] = stack_from_tag_over(old[slot as usize].as_ref(), entry);
+        if loot.is_none() {
+            for entry in data.list("Items").unwrap_or_default().iter().filter_map(Tag::as_compound) {
+                let slot = entry.int("Slot").unwrap_or(-1) as i8 as i32 & 0xFF;
+                if (slot as usize) < n {
+                    slots[slot as usize] = stack_from_tag_over(old[slot as usize].as_ref(), entry);
+                }
             }
         }
-        if let Some(chest) = world.chest_mut(p)
-            && chest.slots != slots
-        {
+        let name = data
+            .get("CustomName")
+            .and_then(crate::text::from_tag)
+            .and_then(|name| StackName::styled(&name))
+            .unwrap_or_default();
+        let extra = Extra { lock, container_loot: loot, ..Extra::default() }.intern();
+        let kept = world::kept::Kept { name, extra };
+        if old == slots && world.kept(p) == kept {
+            return false;
+        }
+        world.store_kept(p, kept);
+        if let Some(chest) = world.chest_slots_mut_raw(p) {
             chest.slots = slots;
         }
+        true
     }
 }
 
@@ -166,24 +246,57 @@ fn color_name(c: DyeColor) -> String {
 
 fn text_tag(t: &SignText) -> Tag {
     let mut out = Compound::new();
-    // v1.12 Track 6: components (`ComponentSerialization.CODEC`), styles kept.
-    out.put("messages", Tag::List((0..4).map(|i| crate::text::to_tag(&t.line_text(i))).collect()));
+    // Keep the authored component structure. A renderer's flattened runs
+    // would turn root actions into inert children on the next /data merge.
+    out.put("messages", Tag::List((0..4).map(|i| super::stack_nbt::json_tag(&t.message(i))).collect()));
+    if let Some(filtered) = &t.filtered {
+        out.put("filtered_messages", Tag::List(filtered.iter().map(super::stack_nbt::json_tag).collect()));
+    }
     out.put("color", Tag::String(color_name(t.color)));
     out.put("has_glowing_text", Tag::bool(t.glowing));
     Tag::Compound(out)
 }
 
-/// `SignText.DIRECT_CODEC`: missing keys keep the sign's defaults.
+/// Component flags are booleans in JSON and byte tags in NBT. Preserve
+/// them across edits without changing numbers in arbitrary click payloads.
+fn message_json(tag: &Tag) -> serde_json::Value {
+    use serde_json::Value;
+    fn flags(v: &mut Value) {
+        match v {
+            Value::Array(a) => a.iter_mut().for_each(flags),
+            Value::Object(o) => {
+                for key in ["bold", "italic", "underlined", "strikethrough", "obfuscated"] {
+                    if let Some(n) = o.get(key).and_then(Value::as_i64) {
+                        o.insert(key.into(), Value::Bool(n != 0));
+                    }
+                }
+                for key in ["extra", "with", "separator"] {
+                    if let Some(child) = o.get_mut(key) {
+                        flags(child);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut value = super::stack_nbt::tag_json(tag);
+    flags(&mut value);
+    value
+}
+
+/// SignText.CODEC requires four messages. A malformed optional filtered
+/// list is ignored independently of the raw messages.
 fn text_from(tag: Option<&Compound>) -> SignText {
     let mut out = SignText::default();
     let Some(tag) = tag else { return out };
-    // v1.12 Track 6: each message a component with its styles.
-    for (i, message) in tag.list("messages").unwrap_or_default().iter().take(4).enumerate() {
-        let text = match message {
-            Tag::String(s) => crate::text::Text::plain(s.clone()),
-            other => crate::text::from_tag(other).unwrap_or_default(),
-        };
-        out.set_line_text(i, &text);
+    let Some(messages) = tag.list("messages").filter(|list| list.len() == 4) else { return out };
+    for (i, message) in messages.iter().enumerate() {
+        if out.set_message(i, message_json(message)).is_none() {
+            return SignText::default();
+        }
+    }
+    if let Some(messages) = tag.list("filtered_messages").filter(|list| list.len() == 4) {
+        out.set_filtered(std::array::from_fn(|i| message_json(&messages[i])));
     }
     if let Some(name) = tag.string("color")
         && let Some(c) = DyeColor::ALL.into_iter().find(|c| color_name(*c) == name)
@@ -207,6 +320,9 @@ impl BlockEntityNbt for Signs {
             out.put("front_text", text_tag(&sign.front));
             out.put("back_text", text_tag(&sign.back));
             out.put("is_waxed", Tag::bool(sign.waxed));
+            if sign.allow_op_features {
+                out.put("allow_op_features", Tag::bool(true));
+            }
         }
         out
     }
@@ -216,6 +332,7 @@ impl BlockEntityNbt for Signs {
         sign.front = text_from(data.compound("front_text"));
         sign.back = text_from(data.compound("back_text"));
         sign.waxed = data.boolean("is_waxed").unwrap_or(false);
+        sign.allow_op_features = data.boolean("allow_op_features").unwrap_or(false);
         if world.wood_entities().sign(p) != Some(&sign) {
             world.put_sign(p, sign);
         }

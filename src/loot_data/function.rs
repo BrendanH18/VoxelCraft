@@ -1,8 +1,8 @@
 //! `LootItemFunction`: Java 26.3's `LootItemFunctions`, the types an item
 //! modifier file, a loot table's `functions` and `/item modify` use.
 //!
-//! A function whose component the game's stacks don't keep (lore,
-//! attribute modifiers, book content, fireworks, banner patterns,
+//! A function whose component the game's stacks don't keep (attribute
+//! modifiers, book content, fireworks, banner patterns,
 //! container contents, custom model data, tooltip display) leaves the stack
 //! as it was; the verification record lists them. v1.8 Track 1: stacks
 //! keep `custom_data`, and `copy_components`, `copy_state`,
@@ -36,7 +36,7 @@ pub enum Formula {
 pub enum Kind {
     /// An item modifier named by id.
     Reference(String),
-    Sequence(Vec<Function>),
+    Sequence(super::HolderSet<Function>),
     SetCount(Int, bool),
     SetItem(String),
     /// `enchant_with_levels`: the levels and the raw options.
@@ -50,6 +50,7 @@ pub enum Kind {
     /// `custom_name` or `item_name`, from text or an entity's name.
     /// v1.8 Track 5: the name's component JSON, kept for its styles.
     SetName(Option<Value>, Option<Who>, bool),
+    SetLore(super::lore::SetLore),
     CopyName(Option<Who>),
     ExplorationMap(Value),
     SetStewEffect(Vec<(String, Int)>),
@@ -58,7 +59,7 @@ pub enum Kind {
     ApplyBonus(String, Formula),
     ExplosionDecay,
     SetPotion(String),
-    SetRandomPotion(Option<Vec<String>>),
+    SetRandomPotion(Option<super::Ids>),
     SetInstrument(String),
     SetComponents(serde_json::Map<String, Value>),
     SetOminousBottleAmplifier(Int),
@@ -204,10 +205,9 @@ impl Function {
     pub fn parse(v: &Value) -> Result<Self, String> {
         match v {
             Value::String(id) => Ok(Function { condition: None, kind: Kind::Reference(full_id(id)) }),
-            Value::Array(list) => Ok(Function {
-                condition: None,
-                kind: Kind::Sequence(list.iter().map(Function::parse).collect::<Result<_, _>>()?),
-            }),
+            Value::Array(_) => {
+                Ok(Function { condition: None, kind: Kind::Sequence(super::HolderSet::parse(v, Function::parse)?) })
+            }
             _ => Self::typed(v),
         }
     }
@@ -228,14 +228,7 @@ impl Function {
         let who = |k: &str| v.get(k).map(super::Who::parse).transpose();
         let t = kind(v)?;
         let kind = match t {
-            "sequence" => Kind::Sequence(
-                field(v, "functions")?
-                    .as_array()
-                    .ok_or("Not a list")?
-                    .iter()
-                    .map(Function::parse)
-                    .collect::<Result<_, _>>()?,
-            ),
+            "sequence" => Kind::Sequence(super::HolderSet::parse(field(v, "functions")?, Function::parse)?),
             "set_count" => Kind::SetCount(int("count")?, opt_bool(v, "add", false)?),
             "set_item" => Kind::SetItem(full_id(string(v, "item")?)),
             "enchant_with_levels" => {
@@ -271,6 +264,7 @@ impl Function {
                     Some(o) => return Err(format!("Unknown set_name target: {o}")),
                 },
             ),
+            "set_lore" => Kind::SetLore(super::lore::SetLore::parse(v)?),
             "copy_name" => Kind::CopyName(match string(v, "source")? {
                 "block_entity" => None,
                 _ => Some(super::Who::parse(field(v, "source")?)?),
@@ -304,13 +298,7 @@ impl Function {
             }
             "explosion_decay" => Kind::ExplosionDecay,
             "set_potion" => Kind::SetPotion(full_id(string(v, "id")?)),
-            "set_random_potion" => Kind::SetRandomPotion(match v.get("options") {
-                None => None,
-                Some(o) => Some(match super::Ids::parse(o)? {
-                    super::Ids::List(l) => l,
-                    super::Ids::Tag(t) => return Err(format!("Unknown potion tag: {t}")),
-                }),
-            }),
+            "set_random_potion" => Kind::SetRandomPotion(v.get("options").map(super::Ids::parse).transpose()?),
             "set_instrument" => Kind::SetInstrument(string(v, "options")?.to_string()),
             "set_components" => Kind::SetComponents(field(v, "components")?.as_object().ok_or("Not a map")?.clone()),
             "set_ominous_bottle_amplifier" => Kind::SetOminousBottleAmplifier(int("amplifier")?),
@@ -349,7 +337,6 @@ impl Function {
             | "set_contents"
             | "modify_contents"
             | "set_loot_table"
-            | "set_lore"
             | "fill_player_head"
             | "set_banner_pattern"
             | "set_random_dyes"
@@ -368,12 +355,11 @@ impl Function {
     /// `LootItemFunction.apply`: the stack after the function, `None` for
     /// an empty one.
     pub fn apply(&self, stack: Option<Stack>, ctx: &mut Ctx) -> Option<Stack> {
-        if let Some(c) = &self.condition
-            && !c.test(ctx)
-        {
+        if !ctx.spend(1) || self.condition.as_ref().is_some_and(|c| !c.test(ctx)) {
             return stack;
         }
-        self.run(stack, ctx)
+        let result = self.run(stack, ctx);
+        if ctx.exhausted() { stack } else { result }
     }
 
     fn run(&self, stack: Option<Stack>, ctx: &mut Ctx) -> Option<Stack> {
@@ -389,7 +375,9 @@ impl Function {
                 ctx.leave();
                 out
             }
-            Kind::Sequence(list) => list.iter().fold(stack, |s, f| f.apply(s, ctx)),
+            Kind::Sequence(list) => {
+                list.resolve(ctx.registries).unwrap_or_default().iter().fold(stack, |s, f| f.apply(s, ctx))
+            }
             Kind::Filtered(filter, pass, fail) => {
                 let next = if filter.test(stack.as_ref()) { pass } else { fail };
                 match next {
@@ -476,6 +464,7 @@ impl Function {
                     }
                 }
             }
+            Kind::SetLore(lore) => lore.apply(s, ctx),
             Kind::CopyName(who) => {
                 if let Some(name) = who.and_then(|w| ctx.entity(w)).and_then(|e| e.custom_name.clone()) {
                     s.name = crate::inventory::StackName::new(&name).unwrap_or_default();
@@ -506,8 +495,12 @@ impl Function {
                 let count = s.count as i32;
                 let new = match formula {
                     Formula::Binomial { extra, probability } => {
+                        let trials = level.saturating_add(*extra).max(0) as usize;
+                        if !ctx.spend(trials) {
+                            return true;
+                        }
                         let mut c = count;
-                        for _ in 0..level + extra {
+                        for _ in 0..trials {
                             if ctx.rng.float() < *probability {
                                 c += 1;
                             }
@@ -519,7 +512,8 @@ impl Function {
                     }
                     Formula::OreDrops => count,
                     Formula::Uniform { multiplier } => {
-                        count + ctx.rng.bounded((multiplier * level + 1).max(1) as u32) as i32
+                        let bound = multiplier.saturating_mul(level).saturating_add(1).max(1);
+                        count.saturating_add(ctx.rng.bounded(bound as u32) as i32)
                     }
                 };
                 s.count = new.clamp(0, 255) as u8;
@@ -542,8 +536,14 @@ impl Function {
                 }
             }
             Kind::SetRandomPotion(options) => {
-                let all: Vec<crate::potion::Potion> = match options {
-                    Some(ids) => ids.iter().filter_map(|i| crate::potion::Potion::from_id(i)).collect(),
+                let all: std::borrow::Cow<'_, [crate::potion::Potion]> = match options {
+                    Some(super::Ids::List(ids)) => {
+                        ids.iter().filter_map(|i| crate::potion::Potion::from_id(i)).collect()
+                    }
+                    Some(super::Ids::Tag(tag)) => {
+                        let Some(all) = ctx.registries.and_then(|r| r.potion_tags.get(tag)) else { return true };
+                        std::borrow::Cow::Borrowed(all)
+                    }
                     None => crate::potion::Potion::all().collect(),
                 };
                 if !all.is_empty() {

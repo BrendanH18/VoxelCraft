@@ -304,6 +304,38 @@ impl RolledChest {
 mod tests {
     use super::*;
     #[test]
+    fn structure_loot_skips_unrepresentable_weights_without_consuming_randomness() {
+        let table = serde_json::json!({"pools": [
+            {"rolls": 1, "entries": [
+                {"name": "minecraft:diamond", "weight": 2147483647},
+                {"name": "minecraft:emerald", "weight": 1}
+            ]},
+            {"rolls": 1, "entries": [{"name": "minecraft:stick"}]}
+        ]});
+        let mut rng = LootRandom::new(7);
+        let mut ctx = crate::loot_data::Ctx::new(&BiomeEnv(""), &mut rng);
+        let mut out = Vec::new();
+        roll_table(&table, &mut ctx, &mut Some, &mut out, 0, None);
+        assert_eq!(out, [Stack::new(crate::item::Item::STICK, 1)]);
+        assert_eq!(rng.below(100_000), LootRandom::new(7).below(100_000));
+    }
+
+    #[test]
+    fn structure_loot_rejects_excessive_rolls_before_spending_them() {
+        let table = serde_json::json!({"pools": [
+            {"rolls": 2147483647, "entries": [{"name": "minecraft:stick"}]}
+        ]});
+        let mut rng = LootRandom::new(7);
+        let mut ctx = crate::loot_data::Ctx::new(&BiomeEnv(""), &mut rng);
+        let mut out = Vec::new();
+        roll_table(&table, &mut ctx, &mut Some, &mut out, 0, None);
+        assert!(ctx.exhausted());
+        assert!(out.is_empty());
+        assert_eq!(uniform(&serde_json::json!({"min":0, "max": 4294967295u32}), &mut rng), 0);
+        assert_eq!(uniform(&serde_json::json!(4294967297u64), &mut rng), 0);
+    }
+
+    #[test]
     fn md5_matches_rfc1321() {
         assert_eq!(
             md5(b"abc"),
@@ -451,11 +483,17 @@ fn facts() -> &'static serde_json::Value {
 }
 fn uniform(v: &serde_json::Value, rng: &mut dyn Random) -> u32 {
     if let Some(n) = v.as_u64() {
-        n as u32
+        u32::try_from(n).unwrap_or(0)
     } else {
         let lo = v["min"].as_f64().unwrap_or(0.0).floor() as u32;
         let hi = v["max"].as_f64().unwrap_or(lo as f64).floor() as u32;
-        if lo >= hi { lo } else { lo + rng.bounded(hi - lo + 1) }
+        if lo >= hi {
+            lo
+        } else if hi - lo >= i32::MAX as u32 {
+            0
+        } else {
+            lo + rng.bounded(hi - lo + 1)
+        }
     }
 }
 fn enchant_options(v: &serde_json::Value) -> Vec<&str> {
@@ -616,25 +654,34 @@ pub fn roll_items_at(
     roll_items_dyn(name, rng, biome, &mut resolve)
 }
 
-/// v1.10 Track 7: [`roll_items_at`] with a random of any kind.
-pub(crate) fn roll_items_dyn_at(
-    name: &str,
-    rng: &mut dyn Random,
-    biome: Option<&str>,
-    mut resolve: impl FnMut(Stack) -> Option<Stack>,
-) -> Vec<Stack> {
-    roll_items_dyn(name, rng, biome, &mut resolve)
-}
-
 fn roll_items_dyn(
     name: &str,
     rng: &mut dyn Random,
     biome: Option<&str>,
     resolve: &mut dyn FnMut(Stack) -> Option<Stack>,
 ) -> Vec<Stack> {
+    let env = BiomeEnv(biome.unwrap_or(""));
+    let mut ctx = crate::loot_data::Ctx::new(&env, rng);
+    ctx.origin = biome.map(|_| glam::DVec3::ZERO);
+    let active = crate::datapack::active::active();
+    ctx.registries = active.as_ref().map(|a| &*a.game_loot.registries);
+    roll_items_in(name, &mut ctx, active.as_deref(), resolve)
+}
+
+/// The structure table's map and item handling with the caller's actual
+/// loot context, including the opener and the container's position.
+pub(super) fn roll_items_in(
+    name: &str,
+    ctx: &mut crate::loot_data::Ctx,
+    active: Option<&crate::datapack::active::Active>,
+    resolve: &mut dyn FnMut(Stack) -> Option<Stack>,
+) -> Vec<Stack> {
     let mut items = Vec::new();
-    if let Some(table) = loot_table(name) {
-        roll_table(table, rng, resolve, &mut items, 0, biome);
+    if let Some(table) = loot_table(name, active) {
+        roll_table(table, ctx, resolve, &mut items, 0, active);
+    }
+    if ctx.exhausted() {
+        items.clear();
     }
     items
 }
@@ -653,12 +700,13 @@ pub fn builtin_table(name: &str) -> bool {
 
 /// A loot table by the game's name for it (`chests/` left off): a data
 /// pack's (v1.6 Track 1) or the built-in one.
-fn loot_table(name: &str) -> Option<&'static serde_json::Value> {
-    if let Some(table) = crate::datapack::active::active().and_then(|a| a.loot_table(name)) {
-        return table;
-    }
-    let table = &facts()["tables"][name];
-    table.is_object().then_some(table)
+fn loot_table<'a>(name: &str, active: Option<&'a crate::datapack::active::Active>) -> Option<&'a serde_json::Value> {
+    active.and_then(|a| a.loot_table(name)).unwrap_or_else(|| builtin_json(name))
+}
+
+/// The finite set of built-in ids the data-driven roller can reference.
+pub(crate) fn builtin_ids() -> impl Iterator<Item = String> {
+    facts()["tables"].as_object().expect("built-in loot tables").keys().map(|key| sequence_key(key))
 }
 
 /// The world a structure table's conditions see: the container's biome at
@@ -670,46 +718,31 @@ impl crate::loot_data::Env for BiomeEnv<'_> {
     }
 }
 
-/// A loot condition at a position in `biome`, through `loot_data`.
-fn condition_holds(c: &serde_json::Value, biome: &str, rng: &mut dyn Random) -> bool {
-    let Ok(condition) = crate::loot_data::Condition::parse(c) else { return false };
-    let env = BiomeEnv(biome);
-    let mut ctx = crate::loot_data::Ctx::new(&env, rng);
-    ctx.origin = Some(glam::DVec3::ZERO);
-    condition.test(&mut ctx)
-}
-
-/// A pool's condition, through `loot_data` (`random_chance` draws a float).
-fn pool_condition_holds(c: &serde_json::Value, biome: Option<&str>, rng: &mut dyn Random) -> bool {
-    let Ok(condition) = crate::loot_data::Condition::parse(c) else { return false };
-    let env = BiomeEnv(biome.unwrap_or(""));
-    let mut ctx = crate::loot_data::Ctx::new(&env, rng);
-    ctx.origin = biome.map(|_| glam::DVec3::ZERO);
-    condition.test(&mut ctx)
+/// A pool or entry condition, through `loot_data`.
+fn condition_holds(c: &serde_json::Value, ctx: &mut crate::loot_data::Ctx) -> bool {
+    crate::loot_data::Condition::parse(c).is_ok_and(|condition| condition.test(ctx))
 }
 
 /// One function, through `loot_data`: `None` when it empties the stack.
-fn shared_function(m: &serde_json::Value, stack: Stack, rng: &mut dyn Random) -> Option<Stack> {
+fn shared_function(m: &serde_json::Value, stack: Stack, ctx: &mut crate::loot_data::Ctx) -> Option<Stack> {
     let Ok(function) = crate::loot_data::Function::parse(m) else { return Some(stack) };
-    let env = crate::loot_data::NoEnv;
-    let mut ctx = crate::loot_data::Ctx::new(&env, rng);
-    function.apply(Some(stack), &mut ctx)
+    function.apply(Some(stack), ctx)
 }
 
 /// One table's pools; `loot_table` entries recurse with the same random,
 /// as a nested `NestedLootTable` shares its parent's context.
 fn roll_table(
     table: &serde_json::Value,
-    rng: &mut dyn Random,
+    ctx: &mut crate::loot_data::Ctx,
     resolve: &mut dyn FnMut(Stack) -> Option<Stack>,
     items: &mut Vec<Stack>,
     depth: u32,
-    biome: Option<&str>,
+    active: Option<&crate::datapack::active::Active>,
 ) {
     for pool in table["pools"].as_array().into_iter().flatten() {
         // Pool conditions this corpus uses: `random_chance` draws a float.
         if let Some(c) = pool.get("condition")
-            && !pool_condition_holds(c, biome, rng)
+            && !condition_holds(c, ctx)
         {
             continue;
         }
@@ -717,40 +750,68 @@ fn roll_table(
         // a biome this generator cannot produce. Java excludes it before
         // summing weights, rather than rolling it as an empty item.
         // Java drops entries whose conditions fail before summing weights.
-        let entries: Vec<_> = pool["entries"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|e| e.get("condition").is_none_or(|c| biome.is_some_and(|b| condition_holds(c, b, rng))))
+        let Some(entries) = pool["entries"].as_array() else { continue };
+        if !ctx.spend(entries.len() + 1) {
+            return;
+        }
+        let entries: Vec<_> = entries
+            .iter()
+            .filter(|e| e.get("condition").is_none_or(|c| ctx.origin.is_some() && condition_holds(c, ctx)))
+            // These built-in entries have no quality adjustment.
+            // Only positive weights participate, including in the test
+            // for a single possible entry that needs no random draw.
+            .filter_map(|e| {
+                let weight = e["weight"].as_i64().unwrap_or(1);
+                let weight = i32::try_from(weight).ok()?;
+                (weight > 0).then_some((e, weight as u32))
+            })
             .collect();
         if entries.is_empty() {
             continue;
         }
-        let weight: u32 = entries.iter().map(|e| e["weight"].as_u64().unwrap_or(1) as u32).sum();
-        for _ in 0..uniform(&pool["rolls"], rng) {
-            let mut roll = if entries.len() == 1 { 0 } else { rng.bounded(weight) };
-            let entry = entries
-                .iter()
-                .find(|e| {
-                    let w = e["weight"].as_u64().unwrap_or(1) as u32;
-                    if roll < w {
-                        true
-                    } else {
-                        roll -= w;
-                        false
-                    }
-                })
-                .unwrap();
+        let Some(weight) =
+            entries.iter().try_fold(0u32, |n, (_, w)| n.checked_add(*w).filter(|&sum| sum <= i32::MAX as u32))
+        else {
+            log::warn!("Loot pool weight exceeds the random source's range");
+            continue;
+        };
+        let rolls = uniform(&pool["rolls"], ctx.rng) as usize;
+        if !ctx.spend(rolls.saturating_mul(entries.len())) {
+            return;
+        }
+        for _ in 0..rolls {
+            if ctx.exhausted() {
+                return;
+            }
+            let mut roll = if entries.len() == 1 { 0 } else { ctx.rng.bounded(weight) };
+            let Some(entry) = entries.iter().find_map(|&(e, w)| {
+                if roll < w {
+                    Some(e)
+                } else {
+                    roll -= w;
+                    None
+                }
+            }) else {
+                continue;
+            };
             if entry["type"].as_str() == Some("minecraft:loot_table") {
                 if depth < 4 {
                     match &entry["value"] {
                         serde_json::Value::String(n) => {
-                            if let Some(nested) = loot_table(&crate::datapack::active::loot_key(n)) {
-                                roll_table(nested, rng, resolve, items, depth + 1, biome);
+                            // A pack can replace a child of a built-in
+                            // chest table. It inherits this same opener,
+                            // luck and random, including for bonus rolls.
+                            if ctx.registries.is_some_and(|r| r.removed_tables.contains(n)) {
+                                continue;
+                            }
+                            if let Some(t) = ctx.registries.and_then(|r| r.loot_tables.get(n)) {
+                                t.roll_raw(ctx, &[], depth + 1, items);
+                            } else if let Some(nested) = loot_table(&crate::datapack::active::loot_key(n), active) {
+                                roll_table(nested, ctx, resolve, items, depth + 1, active);
                             }
                         }
                         inline @ serde_json::Value::Object(_) => {
-                            roll_table(inline, rng, resolve, items, depth + 1, biome)
+                            roll_table(inline, ctx, resolve, items, depth + 1, active)
                         }
                         _ => {}
                     }
@@ -773,17 +834,19 @@ fn roll_table(
             }
             let mut discard = false;
             for m in mods {
-                if m.get("condition").is_some() {
+                if let Some(c) = m.get("condition")
+                    && !condition_holds(c, ctx)
+                {
                     continue;
-                } // sulfur-cave-only stew effect; stew is unsupported.
+                }
                 match m["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
                     // v1.6 Track 3: through `loot_data`, as a data pack's are.
-                    "set_count" | "set_damage" => match shared_function(m, stack, rng) {
+                    "set_count" | "set_damage" => match shared_function(m, stack, ctx) {
                         Some(changed) => stack = changed,
                         None => discard = true,
                     },
-                    "enchant_randomly" => enchant_random(&mut stack, name, m, rng),
-                    "enchant_with_levels" => enchant_levels(&mut stack, name, m, rng),
+                    "enchant_randomly" => enchant_random(&mut stack, name, m, ctx.rng),
+                    "enchant_with_levels" => enchant_levels(&mut stack, name, m, ctx.rng),
                     // Fixed levels; an enchantment another track has not
                     // added yet leaves this entry blank (integration hook).
                     "set_enchantments" => {
@@ -809,11 +872,11 @@ fn roll_table(
                         }
                     }
                     "set_ominous_bottle_amplifier" => {
-                        let amplifier = uniform(&m["amplifier"], rng).min(4) as u8;
+                        let amplifier = uniform(&m["amplifier"], ctx.rng).min(4) as u8;
                         stack.item = super::trial::ominous_bottle(amplifier);
                     }
                     "set_instrument" => {
-                        stack.item = crate::item::Item(crate::item::Item::GOAT_HORN.0 + rng.bounded(4) as u16);
+                        stack.item = crate::item::Item(crate::item::Item::GOAT_HORN.0 + ctx.rng.bounded(4) as u16);
                     }
                     // v0.16 Track D: an abandoned camp map's `filled_map.*` name,
                     // R7c: as Java's `item_name` where the function targets it.
@@ -855,8 +918,8 @@ fn roll_table(
                     "filtered" => {}
                     "set_stew_effect" => {
                         if let Some(effects) = m["effects"].as_array().filter(|e| !e.is_empty()) {
-                            let e = &effects[rng.bounded(effects.len() as u32) as usize];
-                            let duration = uniform(&e["duration"], rng);
+                            let e = &effects[ctx.rng.bounded(effects.len() as u32) as usize];
+                            let duration = uniform(&e["duration"], ctx.rng);
                             // v1.4 Track 4: the stew keeps the effect drawn.
                             if stack.item == crate::item::Item::SUSPICIOUS_STEW
                                 && let Some(code) = e["type"]
@@ -867,19 +930,14 @@ fn roll_table(
                             }
                         }
                     }
-                    _ => match shared_function(m, stack, rng) {
+                    _ => match shared_function(m, stack, ctx) {
                         Some(changed) => stack = changed,
                         None => discard = true,
                     },
                 }
             }
             if item.is_some() && !discard && stack.count > 0 {
-                let max = stack.item.max_stack();
-                while stack.count > max {
-                    items.push(Stack { count: max, ..stack });
-                    stack.count -= max;
-                }
-                items.push(stack);
+                ctx.push_reward(items, stack);
             }
         }
     }

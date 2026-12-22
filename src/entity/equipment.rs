@@ -368,8 +368,13 @@ impl Equipment {
     /// The `equipment` save value: slot name to stack, chainmail pieces as
     /// `"chainmail"` (`"chainmail*"` enchanted).
     pub fn save(&self) -> Value {
+        self.save_slots(Slot::ALL)
+    }
+
+    /// A LAN pose may already carry a slot's visible item separately.
+    pub(super) fn save_slots(&self, slots: impl IntoIterator<Item = Slot>) -> Value {
         let mut out = Map::new();
-        for slot in Slot::ALL {
+        for slot in slots {
             if let Some(stack) = self.get(slot) {
                 out.insert(slot.name().into(), json!(stack_to_string(Some(*stack))));
             }

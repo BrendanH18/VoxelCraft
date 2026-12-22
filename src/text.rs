@@ -1187,9 +1187,14 @@ pub fn styled_line(text: &Text) -> String {
 /// (one that doesn't start with the marker and a component's JSON object
 /// or list, so plain text that happens to start with U+0001 stays plain).
 pub fn read_styled_line(line: &str) -> Option<Text> {
+    from_json(&line_component(line)?)
+}
+
+/// Keep components intact while moving pages through inventory, NBT and
+/// saves. Reading them as display text here would lose unresolved contents.
+pub(crate) fn line_component(line: &str) -> Option<Value> {
     let json = line.strip_prefix(STYLED_LINE).filter(|j| j.starts_with('{') || j.starts_with('['))?;
-    let value: Value = serde_json::from_str(json).ok()?;
-    from_json(&value)
+    serde_json::from_str(json).ok()
 }
 
 /// The JSON text of [`to_json`].

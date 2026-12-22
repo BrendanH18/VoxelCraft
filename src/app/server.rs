@@ -556,11 +556,14 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
             return None;
         }
     };
-    if let Some(e) = super::unreadable_level(&storage, false) {
-        log::error!("Can't open the world \"{level}\": {e}; nothing was changed");
-        return None;
-    }
-    let new = (!storage.exists()).then(|| config.new_world());
+    let existing = match super::read_level(&storage, false) {
+        Ok(level) => level,
+        Err(e) => {
+            log::error!("Can't open the world \"{level}\": {e}; nothing was changed");
+            return None;
+        }
+    };
+    let new = existing.is_none().then(|| config.new_world());
     // Java logs the enum's own name (`GameType.toString`).
     log::info!("Default game type: {}", config.game_mode.name().to_uppercase());
     // Java names the address before it binds; this names the port bound,
@@ -587,6 +590,17 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
     );
     log::info!("Preparing level \"{level}\"");
     let started = Instant::now();
+    let data = if args.safe_mode {
+        super::startup::WorldData::safe_mode(&storage, existing)
+    } else {
+        match super::startup::WorldData::open(&storage, existing, new.as_ref()) {
+            Ok(data) => data,
+            Err(e) => {
+                log::error!("Can't open the world \"{level}\": {e} You can use --safeMode to load only vanilla.");
+                return None;
+            }
+        }
+    };
     // `view-distance` and `simulation-distance`, clamped as `ChunkMap`
     // does (2–32); LAN guests also stop at `LAN_VIEW_MAX`.
     let mut settings = settings::Settings {
@@ -606,7 +620,7 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
         gilrs: None,
         loading: None,
     };
-    let mut game = Game::start(shell, args, &config.dir, &level, new);
+    let mut game = Game::start(shell, args, &config.dir, &level, new, data);
     game.session_lock = Some(lock);
     game.console.echo = true;
     // `initServer`: `gamemode` is the world's default game mode at every
@@ -870,7 +884,9 @@ impl Game {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
+    mod books_lore;
+
     use super::*;
     use voxelcraft::lan::{Connection, Packet};
 
@@ -882,7 +898,7 @@ mod tests {
 
     /// A server game on a new world in a folder under `target/`, listening
     /// on a free local port.
-    fn open_test_server(name: &str) -> (Game, PathBuf) {
+    pub(in crate::app) fn open_test_server(name: &str) -> (Game, PathBuf) {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("target/test-servers")
             .join(format!("{name}-{}", std::process::id()));
@@ -890,26 +906,98 @@ mod tests {
         (start_test_server(&dir), dir)
     }
 
-    fn start_test_server(dir: &std::path::Path) -> Game {
+    pub(in crate::app) fn start_test_server(dir: &std::path::Path) -> Game {
+        try_start_test_server(dir).expect("the server opens")
+    }
+
+    fn try_start_test_server(dir: &std::path::Path) -> Option<Game> {
         let args = crate::parse_args_from(["--server".to_string(), dir.display().to_string()]).unwrap();
         let mut config = Config::new(dir.to_owned());
         config.address = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         config.seed = Some(1);
         // Java 26.4's `white-list` is on by default; these guests aren't on it.
         config.white_list = false;
-        open(&args, config).expect("the server opens")
+        open(&args, config)
     }
 
     fn join_alex(game: &mut Game) -> Connection {
-        let mut client = Connection::connect(game.lan.host.as_ref().unwrap().address, "Alex").unwrap();
+        join_player(game, "Alex")
+    }
+
+    pub(in crate::app) fn join_player(game: &mut Game, name: &str) -> Connection {
+        let online = game.online_guests().len();
+        let mut client = Connection::connect(game.lan.host.as_ref().unwrap().address, name).unwrap();
         let deadline = Instant::now() + Duration::from_secs(20);
-        while game.online_guests().is_empty() {
+        while game.online_guests().len() == online {
             game.poll_lan();
             let _ = client.poll();
-            assert!(Instant::now() < deadline, "Alex joins");
+            assert!(Instant::now() < deadline, "{name} joins");
             std::thread::sleep(Duration::from_millis(5));
         }
         client
+    }
+
+    pub(in crate::app) fn test_merchant(entities: &mut crate::entity::Entities, pos: glam::DVec3) -> u64 {
+        use crate::entity::villager::{Profession, level_offers};
+        entities.spawn(crate::entity::MobKind::Villager, pos);
+        let merchant = entities.mobs.last_mut().unwrap();
+        merchant.age = 0;
+        let v = merchant.villager.as_mut().unwrap();
+        v.profession = Profession::Farmer;
+        v.offers[0] = Some(level_offers(Profession::Farmer, 1)[0]);
+        v.id
+    }
+
+    #[test]
+    fn frozen_levels_release_closed_merchants_and_tick_only_their_players() {
+        use crate::entity::{Entities, PlayerId};
+        use crate::world::terrain::Dimension;
+        use glam::DVec3;
+        use voxelcraft::session::{PlayerSession, stats::Custom};
+
+        let (mut game, dir) = open_test_server("frozen-customers");
+        let pos = game.session.player.pos;
+        game.agents.insert("Alex".into(), voxelcraft::agent::Agent::new(pos));
+        game.agents.players.get_mut("Alex").unwrap().dimension = Some(Dimension::Nether);
+        let _client = join_alex(&mut game);
+        let i = game.level_index(Dimension::Nether).unwrap();
+        let next = PlayerSession::new(PlayerId(99), pos);
+        game.run_console_command("tick freeze");
+        let closed = |entities: &mut Entities| {
+            let id = test_merchant(entities, pos + DVec3::X);
+            let mut customer = PlayerSession::new(PlayerId(42), pos);
+            assert!(customer.begin_trade(entities, id));
+            assert!(!next.can_trade_with(entities, id));
+            customer.close_menu(entities, &mut voxelcraft::crafting::Grid::new(2));
+            assert!(next.can_trade_with(entities, id), "releases immediately, before the next tick");
+            id
+        };
+        let here = closed(&mut game.mobs.entities);
+        let there = closed(&mut game.levels[i].entities);
+        let play_time = |g: &Game| g.levels[i].players["Alex"].agent.session.stats.get(Custom::PlayTime);
+        let before = play_time(&game);
+        let clocks = |g: &Game| (g.world.maps.game_ticks, g.levels[i].world.maps.game_ticks);
+        let time = clocks(&game);
+        game.tick();
+        assert!(!game.tick_rate.runs_normally());
+        assert_eq!(clocks(&game), time);
+        assert_eq!(play_time(&game), before + 1);
+        assert!(next.can_trade_with(&game.mobs.entities, here));
+        assert!(next.can_trade_with(&game.levels[i].entities, there));
+        // A guest teleported beyond the loaded area must get new terrain
+        // while the rest of the level, including the clock, stays frozen.
+        let far = DVec3::new(8192.5, 64.0, 8192.5);
+        game.levels[i].players.get_mut("Alex").unwrap().agent.session.player.pos = far;
+        assert!(!game.levels[i].world.column_loaded(8192, 8192));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !game.levels[i].world.column_loaded(8192, 8192) {
+            assert!(Instant::now() < deadline, "the frozen Nether streams around Alex");
+            game.tick();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(clocks(&game), time);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -931,6 +1019,7 @@ mod tests {
         s.player.vehicle = Some(cart);
         game.run_console_command("kick Alex");
         assert!(game.online_guests().is_empty());
+        assert!(game.levels[i].entities.cart(cart).is_none(), "a sole rider's vehicle no longer ticks");
         assert!(game.stop_server());
         drop(game);
         let mut game = start_test_server(&dir);
@@ -942,6 +1031,60 @@ mod tests {
         assert_eq!((s.player.vehicle, s.spawn_anchor), (Some(cart), Some(anchor)));
         assert!(level.entities.dismount(&level.world, s.id).is_some());
         assert_eq!(level.entities.claim_rider(s.id), None);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_restart_frees_seats_of_a_dead_missing_or_wrong_level_player() {
+        use crate::entity::{PlayerId, minecart::CartKind};
+        use crate::world::terrain::Dimension;
+        use voxelcraft::agent::Agent;
+        let (mut game, dir) = open_test_server("departure-stale");
+        let at = game.session.player.pos;
+        let mut dead = Agent::new(at);
+        dead.session.vitals = crate::simulation::survival::Vitals::restore(0.0, 15.0, None);
+        game.agents.insert("Dead".into(), dead);
+        game.agents.insert("Away".into(), Agent::new(at));
+        game.agents.players.get_mut("Away").unwrap().dimension = Some(Dimension::End);
+        // Emulate a previous level file with stale seats. There is no
+        // host on a dedicated server, even if a desktop save had one.
+        let riders = [game.agents.players["Dead"].id, game.agents.players["Away"].id, PlayerId(9000), PlayerId::HOST];
+        for rider in riders {
+            let cart = game.mobs.entities.spawn_cart(CartKind::Rideable, at);
+            game.mobs.entities.cart_mut(cart).unwrap().rider = Some(rider);
+        }
+        game.agents.insert("Here".into(), Agent::new(at));
+        let here = game.agents.players["Here"].id;
+        let boat = game.mobs.entities.spawn_cart(CartKind::Boat { wood: 0, chest: false }, at);
+        let c = game.mobs.entities.cart_mut(boat).unwrap();
+        (c.rider, c.second_rider) = (Some(here), Some(PlayerId(8000)));
+        assert!(game.stop_server());
+        drop(game);
+        let mut game = start_test_server(&dir);
+        // The server's startup save can already have moved the freed
+        // carts into their unloaded chunk. Read that record back before
+        // checking that the carts survived with no rider.
+        game.world.set_player_centers(&[at]);
+        let chunk = game.world.entity_chunk(at);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !game.world.chunk_loaded(chunk) {
+            game.world.update_background();
+            game.mobs.entities.sync_chunk_entities(&mut game.world);
+            assert!(Instant::now() < deadline, "cart chunk loads");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(game.mobs.entities.minecarts.len(), riders.len());
+        assert!(game.mobs.entities.minecarts.iter().all(|c| !c.occupied()));
+        let _here = join_player(&mut game, "Here");
+        let c = game.mobs.entities.cart(boat).unwrap();
+        assert_eq!((c.rider, c.second_rider), (Some(here), None));
+        assert_eq!(game.agents.players["Here"].agent.session.player.vehicle, Some(boat));
+        let _dead = join_player(&mut game, "Dead");
+        assert_eq!(game.agents.players["Dead"].agent.session.player.vehicle, None);
+        let _away = join_player(&mut game, "Away");
+        let level = &game.levels[game.level_index(Dimension::End).unwrap()];
+        assert_eq!(level.players["Away"].agent.session.player.vehicle, None);
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1038,6 +1181,127 @@ mod tests {
         }
     }
 
+    /// Run this server in its own process. Other server tests open
+    /// vanilla worlds and would reset the process-wide pack registries.
+    #[test]
+    fn reload_across_levels_is_atomic_for_the_console_and_operator() {
+        use crate::world::terrain::Dimension;
+        use std::fs;
+        use std::sync::Arc;
+        use voxelcraft::advancement::by_key;
+        use voxelcraft::agent::Agent;
+        use voxelcraft::datapack::{generation, repository::new_pack_mcmeta};
+
+        if !crate::app::isolated_pack_test() {
+            return;
+        }
+        let (mut game, dir) = open_test_server("pack-reload");
+        let pack = game.data_packs.dir().unwrap().join("test");
+        let tree = pack.join("data/demo/advancement");
+        fs::create_dir_all(&tree).unwrap();
+        fs::write(pack.join("pack.mcmeta"), new_pack_mcmeta("reload test")).unwrap();
+        let entry = r#"{"criteria":{"found":{"trigger":"minecraft:impossible"}}}"#;
+        fs::write(tree.join("progress.json"), entry).unwrap();
+        let console =
+            |game: &mut Game| game.run_console_command("reload").into_iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        assert_eq!(console(&mut game), ["Reloading!"]);
+        let first = by_key("demo:progress").unwrap();
+        game.agents.insert("Alex".into(), Agent::new(game.session.player.pos));
+        game.agents.players.get_mut("Alex").unwrap().dimension = Some(Dimension::Nether);
+        let mut client = join_alex(&mut game);
+        let i = game.level_index(Dimension::Nether).unwrap();
+        let session = &mut game.levels[i].players.get_mut("Alex").unwrap().agent.session;
+        assert!(session.advancements.grant(first, "found", 123));
+        let old = generation();
+        let packs = game.data_packs.packs().clone();
+        let library = game.functions.library.clone();
+        let starts = ["Unknown or incomplete command", "Reload failed", "Reloading!"];
+        assert!(guest_reply(&mut game, &mut client, "/reload", &starts).starts_with(starts[0]));
+        game.run_console_command("op Alex");
+        fs::write(tree.join("earlier.json"), "{").unwrap();
+        let failed = "Reload failed; keeping old data";
+        assert_eq!(console(&mut game), [failed]);
+        assert_eq!(guest_reply(&mut game, &mut client, "/reload", &starts).to_string(), failed);
+        assert!(Arc::ptr_eq(&packs, game.data_packs.packs()));
+        assert!(Arc::ptr_eq(&library, &game.functions.library));
+        assert_eq!(generation(), old);
+        assert!(game.levels[i].players["Alex"].agent.session.advancements.is_done(first));
+
+        // The operator runs in the Nether, while the server has the
+        // Overworld held aside. Insert an id before Alex's earned one.
+        fs::write(tree.join("earlier.json"), entry).unwrap();
+        assert_eq!(guest_reply(&mut game, &mut client, "/reload", &starts).to_string(), "Reloading!");
+        assert_eq!(generation(), old + 1);
+        assert!(!Arc::ptr_eq(&library, &game.functions.library));
+        assert!(game.functions.load_due());
+        let check = |game: &Game| {
+            let now = by_key("demo:progress").unwrap();
+            assert_ne!(now, first);
+            let i = game.level_index(Dimension::Nether).unwrap();
+            let progress = &game.levels[i].players["Alex"].agent.session.advancements;
+            assert!(progress.is_done(now));
+            assert!(!progress.is_done(by_key("demo:earlier").unwrap()));
+        };
+        check(&game);
+        assert!(game.stop_server());
+        drop(client);
+        drop(game);
+        let level = pack.parent().unwrap().parent().unwrap().join("level.txt");
+        let saved = fs::read(&level).unwrap();
+        let before_restart = generation();
+        fs::write(tree.join("earlier.json"), "{").unwrap();
+        assert!(try_start_test_server(&dir).is_none(), "a broken pack must not start a partial world");
+        assert_eq!(fs::read(&level).unwrap(), saved);
+        assert_eq!(generation(), before_restart);
+        fs::write(tree.join("earlier.json"), entry).unwrap();
+        fs::write(pack.join("pack.mcmeta"), "broken").unwrap();
+        assert!(try_start_test_server(&dir).is_none(), "a saved selection cannot silently disappear");
+        assert_eq!(fs::read(&level).unwrap(), saved);
+        assert_eq!(generation(), before_restart);
+        fs::write(pack.join("pack.mcmeta"), new_pack_mcmeta("reload test")).unwrap();
+        let mut game = start_test_server(&dir);
+        let _client = join_alex(&mut game);
+        check(&game);
+        drop(game);
+        // Explicit vanilla-only recovery still opens the same save and
+        // keeps the files in place. A fixed pack is found on normal open.
+        fs::write(tree.join("earlier.json"), "{").unwrap();
+        let args =
+            crate::parse_args_from(["--server".to_owned(), dir.display().to_string(), "--safeMode".into()]).unwrap();
+        let mut config = Config::new(dir.clone());
+        config.address = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        let mut safe = open(&args, config).unwrap();
+        assert!(by_key("demo:progress").is_none());
+        assert_eq!(safe.data_packs.config(), &voxelcraft::datapack::DataPackConfig::default());
+        assert_eq!(safe.data_packs.dir().as_deref(), pack.parent());
+        {
+            use voxelcraft::inventory::Stack;
+            use voxelcraft::item::Item;
+            use voxelcraft::loot_data::{Ctx, Function, NoEnv};
+            use voxelcraft::potion::Potion;
+            use voxelcraft::world::loot::LootRandom;
+            let brew = Function::parse(&serde_json::json!({
+                "type":"set_random_potion", "options":"#minecraft:tradeable"
+            }))
+            .unwrap();
+            let mut rng = LootRandom::new(4);
+            let mut ctx = Ctx::new(&NoEnv, &mut rng);
+            ctx.registries = Some(&safe.loot_registries);
+            let water = Item::potion(Potion::WATER);
+            let brewed = brew.apply(Some(Stack::new(water, 1)), &mut ctx).unwrap();
+            assert_ne!(brewed.item, water, "Safe Mode includes built-in potion tags before /reload");
+        }
+        assert!(safe.stop_server());
+        drop(safe);
+        assert_eq!(fs::read_to_string(tree.join("earlier.json")).unwrap(), "{");
+        assert!(try_start_test_server(&dir).is_none(), "safe mode must be explicit at each failed open");
+        fs::write(tree.join("earlier.json"), entry).unwrap();
+        let game = start_test_server(&dir);
+        assert!(by_key("demo:progress").is_some());
+        drop(game);
+        let _ = fs::remove_dir_all(dir);
+    }
+
     /// Read all the replies, even when an operator's help spans more
     /// than one socket poll. A final /list marks the end of the batch.
     #[track_caller]
@@ -1066,6 +1330,253 @@ mod tests {
             assert!(Instant::now() < deadline, "missing reply to {commands:?}: {lines:?}");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// Ordinary sign use over the socket. The /list reply is a barrier:
+    /// the server has the new input before we drive this tick's hands.
+    fn sign_input(game: &mut Game, client: &mut Connection, sequence: u32, buttons: u8, north: bool) {
+        let yaw = if north { std::f32::consts::FRAC_PI_2 } else { -std::f32::consts::FRAC_PI_2 };
+        let input = voxelcraft::lan::Input { sequence, buttons, yaw, ..Default::default() };
+        client.send(Packet::Input(input)).unwrap();
+        help_replies(game, client, &[]);
+        game.drive_lan(0.05);
+    }
+
+    const SIGN: &str = r#"setblock 10 141 10 oak_sign{allow_op_features:true,front_text:{messages:[{text:"Use",click_event:{action:"run_command",command:"tag @s add used"}},{text:"",click_event:{action:"run_command",command:"tellraw @s 'Welcome'"}},{text:"",click_event:{action:"run_command",command:"time set noon"}},""]}}"#;
+    const SIGN_CELL: glam::IVec3 = glam::IVec3::new(10, 141, 10);
+
+    fn sign_terrain(game: &mut Game) {
+        use std::sync::Arc;
+        use voxelcraft::world::{World, block::Block, chunk::ChunkData};
+        // A fixed sky chunk gives each player an unobstructed ray.
+        game.world = World::new_remote(game.world.generator.clone(), 2);
+        game.world.receive_chunk(glam::IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+        game.world.set_block(SIGN_CELL - glam::IVec3::Y, Block::STONE);
+        game.world_spawn = SIGN_CELL;
+    }
+
+    fn back_editor(game: &mut Game, client: &mut Connection) -> (u32, serde_json::Value) {
+        game.send_lan_state();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            for packet in client.poll().unwrap() {
+                if let Packet::State(state) = packet {
+                    let edit = &state["sign_edit"];
+                    assert_eq!(edit["pos"], serde_json::json!(SIGN_CELL.to_array()));
+                    assert_eq!(edit["front"], false);
+                    return (edit["serial"].as_u64().unwrap() as u32, state);
+                }
+            }
+            assert!(Instant::now() < deadline, "no sign editor request");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn sign_click_and_edit_use_the_dedicated_guests_real_input_and_permissions() {
+        let (mut game, dir) = open_test_server("sign-guest");
+        let mut alex = join_alex(&mut game);
+        sign_terrain(&mut game);
+        let bot = game.agents.players.get_mut("Alex").unwrap();
+        bot.agent.session.player.pos = glam::DVec3::new(10.5, 140., 8.);
+        let id = bot.id;
+        assert_eq!(game.player_level("Alex"), PermissionLevel::All);
+        let denied = help_replies(&mut game, &mut alex, &[&format!("/{SIGN}")]);
+        assert!(denied.iter().any(|l| l.starts_with("Unknown or incomplete command")), "{denied:?}");
+        assert!(game.world.sign_at(SIGN_CELL).is_none());
+        let reply = game.run_console_command(SIGN);
+        assert!(reply[0].starts_with("Changed the block"), "{reply:?}");
+        alex.send(Packet::SignUpdate { serial: 1, lines: Default::default() }).unwrap();
+        let denied = help_replies(
+            &mut game,
+            &mut alex,
+            &["/data merge block 10 141 10 {allow_op_features:false}", r#"sign 10 141 10 back ["fake"]"#],
+        );
+        assert!(denied.iter().any(|l| l.contains("isn't open for editing")), "{denied:?}");
+        assert!(denied.iter().any(|l| l.contains("Unknown LAN action")), "{denied:?}");
+        let sign = game.world.sign_at(SIGN_CELL).unwrap().1;
+        assert!(sign.allow_op_features() && sign.back.lines[0].is_empty());
+
+        // A non-op cannot use a sign under spawn protection. Disabling
+        // that protection still gives Alex no permission to author one.
+        game.run_console_command("op Ada");
+        assert!(game.spawn_protection_for("Alex").is_some());
+        sign_input(&mut game, &mut alex, 1, 16, true);
+        assert!(!game.agents.players["Alex"].agent.session.tags.has("used"));
+        sign_input(&mut game, &mut alex, 2, 0, true);
+        game.server.as_mut().unwrap().config.spawn_protection = 0;
+        let before = game.console.lines.clone();
+        game.day_time = 0.75;
+        sign_input(&mut game, &mut alex, 3, 16, true);
+        assert!(game.agents.players["Alex"].agent.session.tags.has("used"));
+        assert_eq!(game.player_level("Alex"), PermissionLevel::All);
+        assert_eq!(game.day_time, 0.25);
+        assert_eq!(game.console.lines, before, "no operator echo for silent commands");
+        assert_eq!(help_replies(&mut game, &mut alex, &[]), ["Welcome"]);
+        assert!(!game.world.editing_sign(id, SIGN_CELL, true));
+
+        // The editable reverse grants exactly one submission for that
+        // side. JSON inside the typed string is literal, even on an
+        // enabled sign.
+        sign_input(&mut game, &mut alex, 4, 0, false);
+        game.agents.players.get_mut("Alex").unwrap().agent.session.player.pos.z = 13.;
+        sign_input(&mut game, &mut alex, 5, 16, false);
+        assert!(game.world.editing_sign(id, SIGN_CELL, false));
+        // Even a correctly guessed serial cannot submit before the host
+        // sends the editor.
+        alex.send(Packet::SignUpdate { serial: 1, lines: Default::default() }).unwrap();
+        let early = help_replies(&mut game, &mut alex, &[]);
+        assert!(early.iter().any(|line| line.contains("isn't open for editing")));
+        let (serial, _) = back_editor(&mut game, &mut alex);
+        let typed = r#"{"text":"fake","click_event":{"action":"run_command","command":"/tag @s add forged"}}"#;
+        let lines = [typed.into(), "x".repeat(384), "y".repeat(384), "z".repeat(384)];
+        alex.send(Packet::SignUpdate { serial: serial.wrapping_sub(1), lines: Default::default() }).unwrap();
+        alex.send(Packet::SignUpdate { serial, lines: lines.clone() }).unwrap();
+        alex.send(Packet::SignUpdate { serial, lines: Default::default() }).unwrap();
+        let errors = help_replies(&mut game, &mut alex, &[]);
+        assert_eq!(errors.iter().filter(|l| l.contains("isn't open for editing")).count(), 2, "{errors:?}");
+        let sign = game.world.sign_at(SIGN_CELL).unwrap().1;
+        assert_eq!(sign.front.lines[0], "Use");
+        assert_eq!(sign.back.lines, lines);
+        sign_input(&mut game, &mut alex, 6, 0, false);
+        sign_input(&mut game, &mut alex, 7, 16, false);
+        assert!(!game.agents.players["Alex"].agent.session.tags.has("forged"));
+        assert!(game.world.editing_sign(id, SIGN_CELL, false));
+        alex.send(Packet::SignUpdate { serial, lines: Default::default() }).unwrap();
+        let errors = help_replies(&mut game, &mut alex, &[]);
+        assert!(errors.iter().any(|l| l.contains("isn't open for editing")));
+        assert_eq!(game.world.sign_at(SIGN_CELL).unwrap().1.back.lines, lines);
+        game.agents.players.get_mut("Alex").unwrap().agent.session.player.pos.x += 30.;
+        sign_input(&mut game, &mut alex, 8, 0, false);
+        assert!(!game.world.editing_sign(id, SIGN_CELL, false));
+        game.agents.players.get_mut("Alex").unwrap().agent.session.player.pos.x -= 30.;
+        sign_input(&mut game, &mut alex, 9, 16, false);
+        let (serial, _) = back_editor(&mut game, &mut alex);
+        game.server.as_mut().unwrap().config.spawn_protection = 16;
+        alex.send(Packet::SignUpdate { serial, lines: Default::default() }).unwrap();
+        help_replies(&mut game, &mut alex, &[]);
+        assert!(!game.world.editing_sign(id, SIGN_CELL, false));
+        assert_eq!(game.world.sign_at(SIGN_CELL).unwrap().1.back.lines, lines);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sign_editor_typing_enter_and_escape_send_the_guests_four_lines() {
+        use super::super::gui::{Key, Stack};
+        use super::super::sign_edit::SignEdit;
+        use winit::keyboard::KeyCode;
+        let (mut game, dir) = open_test_server("sign-keys");
+        let mut alex = join_alex(&mut game);
+        sign_terrain(&mut game);
+        game.run_console_command(SIGN);
+        let pos = glam::DVec3::new(10.5, 140., 13.);
+        game.agents.players.get_mut("Alex").unwrap().agent.session.player.pos = pos;
+        sign_input(&mut game, &mut alex, 1, 16, false);
+        let (serial, state) = back_editor(&mut game, &mut alex);
+
+        // A second game drives the window-independent sign menu. The
+        // optional nearby wood snapshot and chunk can both be absent.
+        let (mut guest, other_dir) = open_test_server("sign-client");
+        guest.server = None;
+        sign_terrain(&mut guest);
+        guest.session.player.pos = pos;
+        guest.lan.client = Some(alex);
+        guest.lan.sign_serial = Some(serial);
+        assert!(guest.world.sign_at(SIGN_CELL).is_none());
+        let mut menu = Stack::default();
+        let size = (640., 360.);
+        menu.open(SignEdit::from_lan(serial, &state["sign_edit"]).unwrap());
+        menu.tick(&mut guest, size);
+        for line in ["North", "South", "East", "West"] {
+            let key = Key { text: Some(line.to_string()), ..Key::new(KeyCode::KeyN) };
+            menu.key(&mut guest, &key, size);
+            menu.key(&mut guest, &Key::new(KeyCode::Enter), size);
+        }
+        assert!(menu.is_open());
+        menu.key(&mut guest, &Key::new(KeyCode::Escape), size);
+        assert!(!menu.is_open());
+        assert!(help_replies(&mut game, guest.lan.client.as_mut().unwrap(), &[]).is_empty());
+        let entity = game.world.sign_at(SIGN_CELL).unwrap().1;
+        assert_eq!(entity.back.lines, ["North", "South", "East", "West"]);
+        assert_eq!(entity.front.lines[0], "Use");
+        assert!(entity.allow_op_features());
+        drop(guest);
+        drop(game);
+        let _ = std::fs::remove_dir_all(other_dir);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sign_click_from_the_desktop_and_shared_hands_uses_the_clicking_player() {
+        let (mut game, dir) = open_test_server("sign-desktop");
+        game.server = None;
+        game.lan.profile = "Host".into();
+        game.console.echo = false;
+        sign_terrain(&mut game);
+        game.set_allow_commands(true);
+        game.execute_line("/setblock 10 141 10 oak_sign");
+        assert_eq!(
+            game.world.sign_at(SIGN_CELL).unwrap().0.mount,
+            voxelcraft::world::wood::signs::Mount::Standing { rotation: 8 }
+        );
+        game.execute_line(&format!("/{SIGN}"));
+        assert!(game.world.sign_at(SIGN_CELL).unwrap().1.allow_op_features());
+        game.set_allow_commands(false);
+        game.session.player.pos = glam::DVec3::new(10.5, 140., 8.);
+        game.session.player.yaw = std::f32::consts::FRAC_PI_2;
+        game.session.player.pitch = 0.;
+        game.with_hands(|hands| hands.use_button(true));
+        assert!(game.session.tags.has("used"));
+        assert_eq!(game.console.lines.back().unwrap(), "Welcome");
+        game.with_hands(|hands| hands.use_button(false));
+        let mut agent = voxelcraft::agent::Agent::new(game.session.player.pos);
+        agent.session.player.yaw = game.session.player.yaw;
+        agent.session.player.pitch = 0.;
+        game.agents.insert("Bo".into(), agent);
+        game.agents.players.get_mut("Bo").unwrap().active = true;
+        let mut body = super::super::gamepad::Body::default();
+        game.agent_hands("Bo", &mut body, |hands| hands.use_button(true)).unwrap();
+        assert!(game.agents.players["Bo"].agent.session.tags.has("used"));
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sign_click_via_the_cli_place_action_runs_as_that_agent_without_agent_cheats() {
+        let (mut game, dir) = open_test_server("sign-cli");
+        game.server = None;
+        sign_terrain(&mut game);
+        game.set_allow_commands(true);
+        game.execute_line(&format!("/{SIGN}"));
+        game.set_allow_commands(false);
+        game.agents.cheats = false;
+        let mut bot = voxelcraft::agent::Agent::new(glam::DVec3::new(10.5, 140., 8.));
+        bot.session.player.yaw = std::f32::consts::FRAC_PI_2;
+        bot.session.player.pitch = 0.;
+        game.agents.insert("Agent".into(), bot);
+        game.agents.players.get_mut("Agent").unwrap().active = true;
+        let reply = cli_request(&mut game, "place");
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(game.player_level("Agent"), PermissionLevel::All);
+        assert!(game.agents.players["Agent"].agent.session.tags.has("used"));
+        assert!(!game.session.tags.has("used"));
+        game.set_allow_commands(true);
+        game.execute_line("/setblock 10 141 10 air");
+        game.execute_line("/setblock 10 141 10 oak_sign");
+        game.set_allow_commands(false);
+        let reply = cli_request(&mut game, "place");
+        assert_eq!(reply["ok"], false, "{reply}");
+        let id = game.agents.players["Agent"].id;
+        for front in [false, true] {
+            assert!(!game.world.editing_sign(id, SIGN_CELL, front));
+        }
+        let reply = cli_request(&mut game, r#"sign 10 141 10 front ["home"]"#);
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(game.world.sign_at(SIGN_CELL).unwrap().1.front.lines[0], "home");
+        assert!(!game.world.editing_sign(id, SIGN_CELL, true));
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1234,18 +1745,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    #[test]
-    fn help_for_a_cli_agent_still_returns_the_agent_protocol_reply() {
+    fn cli_request(game: &mut Game, command: &str) -> serde_json::Value {
         use std::io::{BufReader, Write};
         use voxelcraft::control::{Host, VERSION, read_response};
-        let (mut game, dir) = open_test_server("agent-help");
-        game.server = None;
-        game.agents.cheats = true;
-        game.lan.cheats = false;
         let host = Host::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), None).unwrap();
         let mut agent = std::net::TcpStream::connect(host.address).unwrap();
         agent.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-        let request = serde_json::json!({"version": VERSION, "player": "Agent", "command": "help"});
+        let request = serde_json::json!({"version": VERSION, "player": "Agent", "command": command});
         writeln!(agent, "{request}").unwrap();
         let deadline = Instant::now() + Duration::from_secs(20);
         while host.requests.is_empty() {
@@ -1255,7 +1761,17 @@ mod tests {
         game.agents.host = Some(host);
         game.poll_agents();
         let line = read_response(&mut BufReader::new(agent)).unwrap().unwrap();
-        let reply: serde_json::Value = serde_json::from_str(&line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    #[test]
+    fn help_for_a_cli_agent_still_returns_the_agent_protocol_reply() {
+        use voxelcraft::control::VERSION;
+        let (mut game, dir) = open_test_server("agent-help");
+        game.server = None;
+        game.agents.cheats = true;
+        game.lan.cheats = false;
+        let reply = cli_request(&mut game, "help");
         assert_eq!(reply, serde_json::json!({"version": VERSION, "ok": true, "help": voxelcraft::agent::HELP}));
         assert_eq!(game.player_level("Agent"), PermissionLevel::Gamemasters);
         drop(game);

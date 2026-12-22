@@ -486,14 +486,15 @@ impl World {
     pub fn dispensed_cart_pos(&self, p: IVec3, step: IVec3) -> Option<DVec3> {
         let front = p + step;
         let block = self.get_block(front)?;
-        let y_offset = if let Some(shape) = block.rail_shape() {
-            if shape.is_ascending() { 0.6 } else { 0.1 }
+        let slope = |b: Block| b.rail_shape().is_some_and(|shape| shape.is_ascending());
+        let y_offset = if block.in_rails_tag() {
+            if slope(block) { 0.6 } else { 0.1 }
         } else {
             if block != Block::AIR {
                 return None;
             }
-            let shape = self.get_block(front - IVec3::Y)?.rail_shape()?;
-            if step != IVec3::NEG_Y && shape.is_ascending() { -0.4 } else { -0.9 }
+            let below = self.get_block(front - IVec3::Y).filter(|b| b.in_rails_tag())?;
+            if step != IVec3::NEG_Y && slope(below) { -0.4 } else { -0.9 }
         };
         let centre = p.as_dvec3() + DVec3::splat(0.5);
         let d = step.as_dvec3();
@@ -506,7 +507,10 @@ impl World {
     /// counts (and wears the flint and steel); only TNT that can't explode
     /// fails.
     pub(super) fn ignite_dispensed_block(&mut self, front: IVec3) -> bool {
-        if self.ignite(front) || self.light_campfire(front) || self.light_candle(front) {
+        if self.ignite(front)
+            || (self.get_block(front).is_some_and(super::utilities::campfire::accepts_igniter)
+                && (self.light_campfire(front) || self.light_candle(front)))
+        {
             return true;
         }
         if self.get_block(front) == Some(Block::TNT) {
@@ -563,7 +567,9 @@ impl World {
             let Some(r::Component::Dispenser { dropper, .. }) = self.get_block(p).and_then(r::component) else {
                 continue;
             };
-            if self.container_stack(p, slot) != Some(stack) {
+            // This is an identity check on a previous dispense, not a
+            // new read of a replacement dispenser's inventory.
+            if self.has_container_loot(p) || self.chest_slot(p, slot) != Some(stack) {
                 continue;
             }
             // v1.9 Track 7: a pack's entry for the item (or the dropper).
@@ -573,7 +579,7 @@ impl World {
                 super::dispense_behavior::changed(stack.item)
             };
             if let Some(steps) = custom {
-                self.run_dispense_steps(entities, players, p, facing, slot, steps);
+                self.run_dispense_steps(entities, players, p, facing, slot, &steps);
                 continue;
             }
             if dropper {

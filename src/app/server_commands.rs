@@ -113,6 +113,18 @@ impl Game {
             .unwrap_or_else(|| Reply { errors: vec!["player is not in the game".into()], ..Reply::default() })
     }
 
+    /// Lend the real player list and levels to a sign, just as for chat.
+    /// Guest effects wait until drive_lan has restored all the peers.
+    pub(super) fn run_sign_click(&mut self, player: Option<&str>, defer: bool) {
+        if self.lan.client.is_some() {
+            return;
+        }
+        self.with_command_server(player, |server, runner| server.run_sign_click(runner));
+        if !defer {
+            self.apply_command_outputs();
+        }
+    }
+
     /// v1.5 Track 4: runs `f` on the commands' view of the game, as
     /// `player` (`None` the host), keeping its effects. `None` when that
     /// player isn't in the game.
@@ -251,31 +263,24 @@ impl Game {
         // guest's command or reward) waits until `with_level` has put every
         // level back, so every player's progress is read back over the new
         // tree.
-        if self.unattended {
+        if self.unattended || !self.data_packs.reload_pending() {
             return;
         }
-        let Some(ids) = self.data_packs.take_request() else { return };
-        let host = self.session.advancements.serialize();
-        // By player ID: a split-screen seat may share a name with a guest
-        // in another level.
-        let bots: std::collections::HashMap<PlayerId, String> =
-            self.every_bot_mut().map(|(_, b)| (b.id, b.agent.session.advancements.serialize())).collect();
-        self.data_packs.reload_with(&ids);
+        let previous = voxelcraft::datapack::PreviousIds::capture();
+        let Some(resources) = self.data_packs.commit_reload() else { return };
         // v1.6 integration: the packs' functions replace the library, and
         // `#minecraft:load` runs again on the next tick.
-        self.functions
-            .replace_library(voxelcraft::commands::function::FunctionLibrary::from_packs(self.data_packs.packs()));
-        self.loot_registries = voxelcraft::loot_data::Registries::from_packs(self.data_packs.packs());
-        self.rebuild_dialogs();
+        self.functions.replace_library(resources.functions);
+        self.loot_registries = resources.loot;
+        self.dialogs.registry = resources.dialogs;
         self.toasts.forget_advancements();
         for toasts in self.split.toasts.values_mut() {
             toasts.forget_advancements();
         }
-        self.session.advancements = voxelcraft::advancement::Progress::deserialize(&host);
+        self.recipe_book.packs_changed();
+        previous.rebind(&mut self.session);
         for (_, bot) in self.every_bot_mut() {
-            if let Some(text) = bots.get(&bot.id) {
-                bot.agent.session.advancements = voxelcraft::advancement::Progress::deserialize(text);
-            }
+            previous.rebind(&mut bot.agent.session);
         }
     }
 
@@ -420,6 +425,7 @@ impl Game {
                     Screen::Guest(i) => self.lan.peers[i].send_dialog(shown.map(|s| s.to_lan())),
                     Screen::None => {}
                 },
+                Output::SignCustom(name, key, payload) => self.received_custom_action(Some(&name), key, payload),
                 Output::Moved(PlayerId::HOST) => self.previous_eye = self.session.player.eye(),
                 Output::Moved(id) => {
                     if let Screen::Guest(i) = self.screen_of(id)
@@ -454,6 +460,13 @@ impl Game {
                 Output::Hurt(id, dead) => {
                     if dead {
                         self.command_death(id);
+                    }
+                }
+                Output::SilentWorld(_, line) => {
+                    if let Ok(c) = Command::parse(&line.0)
+                        && world_only(&c)
+                    {
+                        let _ = self.host_command(c);
                     }
                 }
                 Output::World(id, line) => {

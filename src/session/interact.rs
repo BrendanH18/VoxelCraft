@@ -97,6 +97,8 @@ pub enum Used {
     Locked {
         cell: IVec3,
     },
+    /// A spectator asked to view a container that still has a loot table.
+    LootPending,
     /// A villager with no offers was targeted; nothing else happens.
     MerchantRefused,
     Sheep {
@@ -263,6 +265,13 @@ pub enum Used {
         cell: IVec3,
         front: bool,
     },
+    /// An actionable or waxed sign consumed the use without opening an
+    /// editor. The sign's actions stay on the server.
+    SignUsed {
+        cell: IVec3,
+        waxed: bool,
+        hanging: bool,
+    },
     /// A dye, ink sac or glow ink sac recoloured or lit a sign's text.
     SignInked {
         cell: IVec3,
@@ -351,7 +360,10 @@ impl PlayerSession {
         let held = self.inventory.get(slot).map(|s| s.item);
         let Some((pos, _)) = self.block_target(world) else { return false };
         // v1.0 R15b (ENV-01b): riders too (`useItemOn` has no vehicle check).
-        if world.get_block(pos).and_then(crate::world::copper_golem_statue::decode).is_some() {
+        if world.get_block(pos).is_some_and(|block| {
+            crate::world::copper_golem_statue::decode(block).is_some()
+                || crate::world::wood::signs::sign(block).is_some()
+        }) {
             return !(sneaking && (held.is_some() || self.inventory.offhand.is_some()));
         }
         crate::content::interaction::block_use_precedes_stack(
@@ -393,7 +405,8 @@ impl PlayerSession {
         entities: &mut Entities,
         ctx: &UseContext,
     ) -> Result<Option<Use>, &'static str> {
-        if !self.mode.can_interact() || self.vitals.is_dead() || self.sleeping.is_some() {
+        self.sign_click = None;
+        if self.vitals.is_dead() || self.sleeping.is_some() {
             return Err("player cannot use items now");
         }
         if slot >= HOTBAR_SLOTS {
@@ -410,12 +423,29 @@ impl PlayerSession {
         // v1.7 Track 5 (DEF-03): `Minecraft.startUseItem` and `mayInteract`:
         // an entity or block under the crosshair outside the world border
         // takes no use, and nothing else is used in its place.
-        let outside = match self.mob_target(world, entities) {
+        let mob = self.mob_target(world, entities);
+        let outside = match mob {
             Some(i) => !world.border.contains_block(entities.mobs[i].pos.floor().as_ivec3()),
             None => self.block_target(world).is_some_and(|(pos, _)| !world.border.contains_block(pos)),
         };
         if outside {
             return Err("that is outside the world border");
+        }
+        if !self.mode.can_interact() {
+            // ServerPlayerGameMode.useItemOn visits only the menu provider
+            // for a spectator. No item use, statistics, vibration or unlock
+            // sound. A blocked chest doesn't offer a menu in the first place.
+            let denied = "player cannot use items now";
+            let (cell, _) = self.block_target(world).filter(|_| !ctx.spare_block && mob.is_none()).ok_or(denied)?;
+            let block = world.get_block(cell).filter(|&b| crate::world::chest::is_chest(b)).ok_or(denied)?;
+            if world.chest(cell).is_none()
+                || (crate::world::double_chest::state(block).is_some() && !world.chest_opens(cell))
+            {
+                return Err(denied);
+            }
+            let used =
+                if world.may_unlock(cell, None, true) { Used::Screen { cell, block } } else { Used::LootPending };
+            return Ok(Some(Use { player: self.id, used, tool_broken: None, off_hand: false }));
         }
         // R15c (ENV-01b): a rider's pick skips its own vehicle
         // ([`Entities::rider_pick`]) for the whole use.
@@ -985,9 +1015,10 @@ impl PlayerSession {
                 .filter(|k| k.cushion().is_none())
             && let Some((pos, normal)) = self.block_target(world)
         {
-            let cell = if world.get_block(pos).is_some_and(|b| b.is_rail()) { pos } else { pos + normal };
-            let cell =
-                if kind.boat().is_some() && world.get_block(pos).is_some_and(|b| b.is_water()) { pos } else { cell };
+            let on_target = world
+                .get_block(pos)
+                .is_some_and(|b| if kind.boat().is_some() { b.is_water() || b.is_rail() } else { b.in_rails_tag() });
+            let cell = if on_target { pos } else { pos + normal };
             entities.place_cart(world, kind, cell).ok_or("minecarts need an empty rail")?;
             if self.mode.is_survival() {
                 self.inventory.take_one(slot);
@@ -1001,6 +1032,7 @@ impl PlayerSession {
         }
         if !ctx.sneaking
             && let Some(id) = entities.target_merchant(world, eye, dir, self.entity_reach())
+            && self.can_trade_with(entities, id)
         {
             entities.prepare_merchant_maps(world, id);
             let offers = entities
@@ -1593,8 +1625,17 @@ impl PlayerSession {
         let source = crate::world::vibration::EventSource::player(self.id, self.player.sneaking);
         // Iron doors and trapdoors pass (`canOpenByHand`), so with an item
         // held its use follows (`redstone_usable` leaves them out).
+        // A newly tagged top instrument that reached block placement
+        // must not be intercepted here by the note block's tuning action.
+        let pass_top = normal == IVec3::Y
+            && held.is_some_and(|item| {
+                use crate::datapack::game_tags::{ItemTag, item_or};
+                item_or(ItemTag::NoteBlockTopInstruments, item, || false)
+            })
+            && world.get_block(pos).is_some_and(crate::world::gadgets::is_note);
         if !ctx.sneaking
             && rings
+            && !pass_top
             && (held.is_none() || world.redstone_usable(pos))
             && world.use_redstone_by(pos, source)
         {
@@ -1680,6 +1721,13 @@ impl PlayerSession {
         }
         if let Some(used) = self.use_wood_block(slot, world, ctx.sneaking) {
             return Ok(Some(used));
+        }
+        // A noneditable side or a different player's editor passes. An
+        // empty hand and sign applicators have no placement to try.
+        if held.is_none_or(super::wood::sign_applicator)
+            && world.get_block(pos).and_then(crate::world::wood::signs::sign).is_some()
+        {
+            return Ok(None);
         }
         // Containers open on right-click; sneaking builds against them.
         if !ctx.sneaking {
@@ -1787,7 +1835,10 @@ impl PlayerSession {
         };
         // `FlintAndSteelItem.useOn` and `FireChargeItem.useOn` light candles
         // and candle cakes before setting fire to the cell beside them.
-        if matches!(held, Some(Item::FLINT_AND_STEEL | Item::FIRE_CHARGE)) && world.light_candle(pos) {
+        if matches!(held, Some(Item::FLINT_AND_STEEL | Item::FIRE_CHARGE))
+            && world.get_block(pos).is_some_and(crate::world::utilities::campfire::accepts_igniter)
+            && world.light_candle(pos)
+        {
             if held == Some(Item::FIRE_CHARGE) {
                 if survival {
                     self.inventory.take_one(slot);
@@ -2052,7 +2103,7 @@ impl PlayerSession {
                 *tool_broken = Some(item);
             }
         };
-        let open_above = normal != IVec3::NEG_Y && world.get_block(pos + IVec3::Y) == Some(Block::AIR);
+        let open_above = normal != IVec3::NEG_Y && world.get_block(pos + IVec3::Y).is_some_and(Block::in_air_tag);
         if tool == Some(ToolKind::Shovel)
             && crate::datapack::game_tags::block_or(
                 crate::datapack::game_tags::BlockTag::TurnsIntoDirtPath,

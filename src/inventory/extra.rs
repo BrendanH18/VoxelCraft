@@ -467,7 +467,7 @@ pub struct Extra {
     /// the default (shown, nothing hidden).
     pub tooltip_display: Option<TooltipDisplay>,
     /// v1.12 Track 6: `lore` (`ItemLore`): up to [`MAX_LORE`] lines, each a
-    /// text component as its JSON ([`crate::text::encode`]).
+    /// text component as JSON, even when it still contains a selector.
     pub lore: Vec<String>,
 }
 
@@ -551,7 +551,7 @@ impl TooltipDisplay {
     /// without `minecraft:`) show.
     pub fn shows(&self, component: &str) -> bool {
         let short = component.trim_start_matches("minecraft:");
-        !self.hidden_components.iter().any(|c| c.trim_start_matches("minecraft:") == short)
+        !self.hide_tooltip && !self.hidden_components.iter().any(|c| c.trim_start_matches("minecraft:") == short)
     }
 }
 
@@ -571,6 +571,13 @@ pub fn hides_tooltip(stack: &crate::inventory::Stack) -> bool {
 /// `stack` (`TooltipDisplay.shows`).
 pub fn shows(stack: &crate::inventory::Stack, component: &str) -> bool {
     stack.extra.is_none_or(|e| e.tooltip_display.as_ref().is_none_or(|t| t.shows(component)))
+}
+
+/// `SeededContainerLoot.addToTooltip` is independent of the item's type
+/// and of its `container` (already known contents) component.
+pub fn container_loot_line(stack: &crate::inventory::Stack) -> Option<String> {
+    (stack.extra.is_some_and(|e| e.container_loot.is_some()) && shows(stack, "container_loot"))
+        .then(|| crate::resource_pack::lang::text("item.container.loot_table.unknown", "???????").into_owned())
 }
 
 /// v1.8 Track 3: Java's `CustomModelData`: the lists a resource pack's
@@ -747,9 +754,9 @@ impl Extra {
                 }
                 self.lore = lines
                     .iter()
-                    .map(|l| crate::text::from_json(l).map(|t| crate::text::encode(&t)))
-                    .collect::<Option<_>>()
-                    .ok_or("lore: not a text component")?;
+                    .map(|line| crate::commands::text::item::component(line.clone()).map(|v| v.to_string()))
+                    .collect::<Result<_, _>>()
+                    .map_err(|e| format!("lore: not a text component: {e}"))?;
             }
             _ => return Ok(false),
         }
@@ -789,7 +796,8 @@ impl Extra {
             o.insert("tooltip_display".into(), t.to_json());
         }
         if !self.lore.is_empty() {
-            let lines: Vec<Value> = self.lore.iter().map(|l| crate::text::to_json(&crate::text::decode(l))).collect();
+            let lines: Vec<Value> =
+                self.lore.iter().map(|l| serde_json::from_str(l).unwrap_or_else(|_| json!(l))).collect();
             o.insert("lore".into(), Value::Array(lines));
         }
         Value::Object(o)
@@ -807,21 +815,30 @@ impl Extra {
 
     /// Interns these components; `None` when there are none.
     pub fn intern(self) -> Option<StackExtra> {
+        self.intern_with_limit(usize::MAX).ok().flatten()
+    }
+
+    /// Distinguish clearing the last component from exceeding a saved
+    /// field limit, without interning an unusable expanded value.
+    pub(crate) fn intern_with_limit(self, limit: usize) -> Result<Option<StackExtra>, ()> {
         use std::collections::HashMap;
         use std::sync::{Mutex, OnceLock};
         if self.is_default() {
-            return None;
+            return Ok(None);
         }
         static TABLE: OnceLock<Mutex<HashMap<&'static str, &'static Interned>>> = OnceLock::new();
         let field = super::components::encode64(&serde_json::to_vec(&self.to_json()).expect("extra JSON"));
+        if field.len() > limit {
+            return Err(());
+        }
         let mut table = TABLE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
         if let Some(&found) = table.get(field.as_str()) {
-            return Some(StackExtra(found));
+            return Ok(Some(StackExtra(found)));
         }
         let head_name = self.profile.as_ref().map(|p| format!("{}'s head", p.name));
         let interned: &'static Interned = Box::leak(Box::new(Interned { extra: self, field, head_name }));
         table.insert(interned.field.as_str(), interned);
-        Some(StackExtra(interned))
+        Ok(Some(StackExtra(interned)))
     }
 }
 

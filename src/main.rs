@@ -11,7 +11,7 @@ mod update;
 
 use voxelcraft::{
     color, crafting, enchant, entity, inventory, item, knockback, mesh, mining, particles, physics, player, simulation,
-    smithing, weapons, world,
+    weapons, world,
 };
 
 use winit::event_loop::{ControlFlow, EventLoop};
@@ -24,6 +24,8 @@ pub struct Args {
     /// `--port <n>` with `--server`: the port in place of 25565 (0 chooses a
     /// free one), as Java's server's `--port` overrides `server-port`.
     pub server_port: Option<u16>,
+    /// Java's dedicated-server recovery switch, vanilla data only.
+    pub safe_mode: bool,
     pub host_lan: Option<std::net::SocketAddr>,
     pub join: Option<String>,
     pub profile: Option<String>,
@@ -272,6 +274,7 @@ voxelcraft [options]
                            not on Windows), other input lines run as commands
   --port <n>               with --server: listen on this port in place of
                            server-port (0 chooses one)
+  --safeMode               with --server: load only the vanilla data pack
   --host-lan <IP:PORT>     open a desktop world to LAN (0.0.0.0:0 chooses a port)
   --join <HOST:PORT>       join a LAN world; never writes its save
   --lan-cheats             with --host-lan: allow LAN players cheat commands
@@ -351,12 +354,13 @@ voxelcraft [options]
   --open-menu <m>   start with a menu open (screenshots): pause, options, skin, video,
                     sound, controls, mouse, keybinds, accessibility, chat, resourcepacks,
                     language, world or lan in a world; title,
-                    select, create, edit, recreate, backup, multiplayer or direct on the
+                    select, create, edit, recreate, backup, pack-error, multiplayer or direct on the
                     title screens (edit, recreate and backup use --world's save, else
-                    the last played)
+                    the last played; pack-error shows a sample without opening a save)
   --open-block x,y,z  open the crafting table, furnace, chest, brewing stand,
                     enchanting table, anvil, smithing table or another
-                    workstation, or a sign's editor, once loaded (screenshots)
+                    workstation, a lectern or a sign's editor after the scene's
+                    placements and --command lines (screenshots)
   --place x,y,z,b   set a block once loaded (repeatable; y may be ~ for the
                     terrain surface, e.g. 0,~,0,water; b may be a raw block id)
   --command <line>  run a console command once the scene is placed
@@ -469,6 +473,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         seed: None,
         server: None,
         server_port: None,
+        safe_mode: false,
         host_lan: None,
         join: None,
         profile: None,
@@ -599,6 +604,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 args.server = Some(dir.into());
             }
             "--port" => args.server_port = Some(value("--port")?.parse().map_err(|_| "bad --port number")?),
+            "--safeMode" => args.safe_mode = true,
             "--host-lan" => args.host_lan = Some(value("--host-lan")?.parse().map_err(|_| "bad --host-lan IP:PORT")?),
             "--join" => args.join = Some(value("--join")?),
             "--profile" => {
@@ -777,7 +783,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--open-menu" => {
                 let m = value("--open-menu")?;
-                const MENUS: [&str; 25] = [
+                const MENUS: [&str; 26] = [
                     "pause",
                     "statistics",
                     "statistics_items",
@@ -801,6 +807,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     "edit",
                     "recreate",
                     "backup",
+                    "pack-error",
                     "multiplayer",
                     "direct",
                 ];
@@ -1393,6 +1400,10 @@ fn main() {
     };
     if args.update_now && args.update_source.is_none() {
         eprintln!("--update-now only works with --update-source");
+        std::process::exit(2);
+    }
+    if args.safe_mode && args.server.is_none() {
+        eprintln!("--safeMode only works with --server");
         std::process::exit(2);
     }
     if args.server_port.is_some() && args.server.is_none() {

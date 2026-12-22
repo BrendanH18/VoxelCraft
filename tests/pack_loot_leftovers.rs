@@ -107,7 +107,7 @@ fn pack_block_tags_join_fences_and_walls_and_change_vines_and_ice() {
     // `IceBlock.playerDestroy`: the block below melts the ice into water.
     assert!(voxelcraft::content::mining::ice_support(Block::POPPY));
 
-    manager.reload_with(&["vanilla"]);
+    manager.reload_with(&["vanilla"]).unwrap();
     assert!(!fence_connects(Block::OAK_FENCE, Block::NETHER_BRICK_FENCE, east));
     assert!(!wall_connects(Block::OAK_FENCE, east));
     assert!(voxelcraft::world::overworld_blocks::VINE.can_glide_through());
@@ -143,7 +143,7 @@ fn pack_item_tags_change_enchantability_and_repair_materials() {
     assert!(enchant::repairs(iron_pick, Item::STICK));
     assert!(!enchant::repairs(iron_pick, Item::IRON_INGOT));
 
-    manager.reload_with(&["vanilla"]);
+    manager.reload_with(&["vanilla"]).unwrap();
     assert!(!ItemSet::Sweeping.contains(Item::STICK));
     assert!(enchant::repairs(iron_pick, Item::IRON_INGOT));
     let _ = std::fs::remove_dir_all(&dir);
@@ -188,7 +188,7 @@ fn a_container_rolls_a_pack_table_when_first_reached_with_its_opener() {
     let mut want = vec![Item::DIAMOND, Item::EMERALD];
     want.sort_by_key(|i| i.0);
     assert_eq!(got, want);
-    manager.reload_with(&["vanilla"]);
+    manager.reload_with(&["vanilla"]).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -214,6 +214,6 @@ fn a_table_using_what_its_context_lacks_fails_validation() {
         ["loot data at {test:tooled@minecraft:loot_table}.pools[0].entries[0].modifier: [Error] Parameters \
           [<parameter minecraft:tool>] are not provided in this context"]
     );
-    manager.reload_with(&["vanilla"]);
+    manager.reload_with(&["vanilla"]).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }

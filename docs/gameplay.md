@@ -190,19 +190,68 @@ later missing or isn't a skin, the game uses the default skin. Split-screen
 players after the first wear the default skin. `--skin <png>` and
 `--skin-model wide|slim` choose a skin for one session without saving it.
 
-Resource packs (v1.6) go in the `resourcepacks` folder beside `saves`, as
-folders or `.zip` files with a `pack.mcmeta`, as in Java 26.3 (resource pack
-format 97.1; packs made for other versions are marked Incompatible and ask
-before they're used). Options → **Resource Packs...** lists them: click a
-pack's icon to select it, and the arrows on a selected pack's icon remove
-it or move it up or down (Enter and Shift+Up/Down do the same); higher packs
-win. **Open Pack Folder** opens the folder, and **Done** applies the packs.
-Packs replace block, item, mob and HUD heart, food and air textures, sounds
-(`sounds.json` and `.ogg` files), English text (item names, subtitles) and
-the title screen's splashes; block and item model files aren't read. The
-order is saved in `options.txt` as `resourcePacks` and
-`incompatibleResourcePacks`. `--resource-pack <folder or zip>` adds a pack
-for one session without saving it.
+### Resource and data packs
+
+**Resource packs** change what you see and hear on your own machine.
+Put a folder or ZIP containing `pack.mcmeta` in `resourcepacks` next to
+`saves`, or use **Options → Resource Packs... → Open Pack Folder**.
+Select a pack by its icon and move it with the arrows. Higher packs win.
+**Done** applies and saves your choices. The game asks before using an
+incompatible format. The current resource pack format is 104.0.
+
+A pack can supply textures, animations, block and item models, sounds,
+music, translations and title splashes. Some special models and rendering
+properties are still unsupported. To try a pack for one session, use
+`--resource-pack <folder or zip>`.
+
+**Data packs** belong to a world. Choose them when creating the world or
+put a folder or ZIP containing `pack.mcmeta` in that world's `datapacks`
+folder. The current data pack format is 129.0. The game reads recipes,
+loot tables, tags, functions, advancements and dialogs. Packs cannot
+replace the terrain generator. On a server, the host chooses the packs.
+
+With command access, use `/datapack list` to see the current selection.
+For a pack folder called `tools`, use `/datapack disable "file/tools"` or
+`/datapack enable "file/tools"`. Use `/reload` to pick up edits and new
+packs. A failed reload keeps the running world on the previous selection
+and data. The log identifies the problem. Repair the files before
+restarting, since the game reads the files on disk when it opens a world.
+A bad function or an unused, unreadable tag can be left out individually.
+
+If the world won't open, choose **Back**, fix or move the broken pack
+out of `datapacks`, then open the world again. **Safe Mode** can open
+an existing world with only the built-in data. Back up the whole save
+first. Saving in Safe Mode can lose progress tied to missing packs.
+Server operators can use [the same recovery option](lan.md#dedicated-server).
+On the next ordinary start the game can discover packs in the folder again.
+
+Packs can supply brewing recipes, change what animals eat and which
+blocks support particular plants, and add lore to loot. The
+[gameplay tag record](verification/2026-12-21-gameplay-tags.md) lists the
+actions that read tags and the remaining exceptions.
+
+### Signs and books
+
+Use an unwaxed sign to edit the side you're facing. Only one player can
+edit a sign at a time. A normal edit writes plain text. A map author
+can give a sign an action with a command. See the
+[sign examples](verification/2026-12-21-sign-interactions.md#authoring-and-use)
+for the available actions and who may set them.
+
+A written book can include names and scores. Opening it resolves the
+pages once with the reader's permissions. A copy placed on a lectern
+resolves at the block. Everyone reading that lectern sees the same page,
+and turning it updates the other readers. Picking the book back up keeps
+the resolved text.
+
+Map authors can put a book on a lectern or assign loot to a barrel in
+one `/setblock` command. An inline tag replaces the stored data, including
+any items. Use `/data merge block` for partial edits. Copying a chest
+with `/clone` keeps its name, lock and pending loot. Copying a lectern
+keeps the book and its open page. See the
+[placement examples](verification/2026-12-21-three-month-build.md#placing-a-block-with-stored-data).
+
+### Menus and frame rate
 
 Menu Background Blur (Java's 0 to 10, default 5; 0 is OFF) blurs the
 world and HUD behind the pause menu, Options and the other menus, with
@@ -476,7 +525,11 @@ compact counter.
 - Break, place and pick blocks, with a selection outline and hotbar
 - Chests (8 planks in a ring): right-click to open 27 slots of storage
   above your inventory. Their contents are saved with the world and drop
-  when the chest is broken. Chests and furnaces face you when placed
+  when the chest is broken. Chests and furnaces face you when placed.
+  If a chest has a pending loot table, opening it rolls the contents
+  once. A hopper, comparator or item command can get there first.
+  Spectators can view a filled chest but can't trigger a pending roll
+  or move items. A shulker box with pending loot shows a tooltip hint.
 - Dropped items, like Minecraft's: mined blocks, mob loot, furnace
   contents, plants that pop off or wash away, and a third of what an
   explosion destroys drop as small spinning blocks or item icons (extra

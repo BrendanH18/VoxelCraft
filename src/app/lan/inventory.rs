@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::crafting::Grid;
-use crate::inventory::{HOTBAR_SLOTS, Inventory, SLOTS, Stack, components, stack_from_str, stack_to_string};
+use crate::inventory::{HOTBAR_SLOTS, Inventory, OFFHAND, SLOTS, Stack, components, stack_from_str, stack_to_string};
 use voxelcraft::lan::{INVENTORY_PART_BYTES, Packet};
 
 const MAX_INVENTORY_BYTES: usize = 32 * 1024 * 1024;
@@ -22,17 +22,18 @@ fn fields(text: &str) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
-fn displayed_stack(slot: &mut Option<Stack>, payload_budget: &mut usize) {
-    if let Some(stack) = slot
-        && let Some(payload) = stack.payload
-    {
-        let bytes = payload.field().len();
-        if bytes > components::MAX_FIELD || bytes > *payload_budget {
-            stack.payload = None;
-        } else {
-            *payload_budget -= bytes;
+fn displayed_stack(slot: &mut Option<Stack>, budget: &mut usize) {
+    let Some(stack) = slot else { return };
+    let mut reserve = |bytes: usize| {
+        if bytes > components::MAX_FIELD || bytes > *budget {
+            return false;
         }
-    }
+        *budget -= bytes;
+        true
+    };
+    stack.payload = stack.payload.filter(|p| reserve(p.field().len()));
+    // A lore component can also fill an entire saved field.
+    stack.extra = stack.extra.filter(|e| reserve(e.field().len()));
 }
 
 #[derive(Default)]
@@ -45,9 +46,22 @@ pub(super) struct Sender {
     large: Vec<Arc<str>>,
     pub(super) revision: u32,
     multipart_revision: Option<u32>,
+    preferred_book: Option<usize>,
 }
 
 impl Sender {
+    /// Large books in earlier slots may have exhausted the last
+    /// transfer's budget. Re-send with the reader's book first, without
+    /// interrupting an update that is still in flight.
+    pub(super) fn prefer_book(&mut self, slot: usize) {
+        if slot < HOTBAR_SLOTS || slot == OFFHAND {
+            self.preferred_book = Some(slot);
+            if self.captured.as_ref().is_some_and(|inv| !self.held_matches(slot, inv)) {
+                self.captured = None;
+            }
+        }
+    }
+
     pub(super) fn current(&self, inventory: &Inventory) -> bool {
         self.remaining.len() == 0 && self.captured.as_ref() == Some(inventory)
     }
@@ -89,11 +103,13 @@ impl Sender {
                 .chain(carried.armor)
                 .chain(std::iter::once(carried.offhand))
                 .chain(grid.cells)
-                .map(|slot| stack_to_string(slot.map(|stack| Stack { payload: None, ..stack })).len())
+                .map(|slot| stack_to_string(slot.map(|stack| Stack { payload: None, extra: None, ..stack })).len())
                 .sum();
             let mut budget = (MAX_INVENTORY_BYTES - 128 * MAX_FIELDS).saturating_sub(metadata_bytes);
             // Reserve pages for held books before spending the budget on storage.
-            for slot in carried.slots[..HOTBAR_SLOTS].iter_mut().chain(std::iter::once(&mut carried.offhand)) {
+            let hands = (0..HOTBAR_SLOTS).chain(std::iter::once(OFFHAND));
+            for index in self.preferred_book.into_iter().chain(hands.filter(|i| Some(*i) != self.preferred_book)) {
+                let slot = carried.slot_mut(index);
                 if slot.as_ref().is_some_and(|s| voxelcraft::content::books::lectern_book(s.item)) {
                     displayed_stack(slot, &mut budget);
                 }
@@ -186,8 +202,11 @@ mod tests {
         let mut shown = inventory.clone();
         let mut budget = 0;
         displayed_stack(&mut shown.offhand, &mut budget);
-        let sender = Sender { captured: Some(inventory.clone()), shown: Some(shown), ..Sender::default() };
+        let mut sender = Sender { captured: Some(inventory.clone()), shown: Some(shown), ..Sender::default() };
         assert!(!sender.held_matches(voxelcraft::session::books::OFFHAND_SLOT, &inventory));
+        sender.prefer_book(OFFHAND);
+        assert!(sender.next(&inventory, Grid::new(2)).is_some());
+        assert!(sender.held_matches(OFFHAND, &inventory));
     }
 
     #[test]

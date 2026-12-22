@@ -1,5 +1,134 @@
 //! World startup and restoration; the application only coordinates screens.
 use super::*;
+
+#[derive(Debug)]
+pub(super) enum OpenFailure {
+    Access(String),
+    Level(String),
+    Packs { error: String, can_recover: bool },
+}
+
+impl OpenFailure {
+    pub(super) fn message(&self) -> &str {
+        match self {
+            Self::Access(e) | Self::Level(e) | Self::Packs { error: e, .. } => e,
+        }
+    }
+}
+
+impl App {
+    /// Keep one-shot options through a successful load for `Game::start`.
+    /// An unsuccessful attempt consumes them too, particularly `--new`:
+    /// the next world selected must open with its own settings and files.
+    pub(super) fn prepare_world(
+        &mut self,
+        world_dir: &str,
+        new: Option<&title::NewWorld>,
+        safe_mode: bool,
+        scripted: bool,
+    ) -> Result<(WorldData, Option<std::fs::File>), OpenFailure> {
+        WorldData::read(self, world_dir, new, safe_mode, scripted).inspect_err(|_| self.args.clear_one_shot())
+    }
+}
+
+/// Everything read from the level file and its pack selection before the
+/// game can start writing a world or replacing process-wide registries.
+pub(super) struct WorldData {
+    existing: Option<LevelInfo>,
+    data_packs: voxelcraft::datapack::PackManager,
+    loot: Arc<voxelcraft::loot_data::Registries>,
+    dialogs: voxelcraft::dialog::Registry,
+}
+
+impl WorldData {
+    fn read(
+        app: &App,
+        world_dir: &str,
+        new: Option<&title::NewWorld>,
+        safe_mode: bool,
+        scripted: bool,
+    ) -> Result<(Self, Option<std::fs::File>), OpenFailure> {
+        let path = app.saves_dir.join(world_dir);
+        if let Some(e) = linked_world(&path, world_dir) {
+            return Err(OpenFailure::Access(e));
+        }
+        let storage = Storage::new(path);
+        // One process per save. Scripted captures and benchmarks can share
+        // a read-only world with the game.
+        let lock = match storage.lock() {
+            Ok(file) => Some(file),
+            Err(_) if scripted => None,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                return Err(OpenFailure::Access(format!(
+                    "\"{world_dir}\" is open in another VoxelCraft window. Close it there, then try again."
+                )));
+            }
+            Err(e) => {
+                return Err(OpenFailure::Access(format!(
+                    "Can't open \"{world_dir}\": {e}. Check that the saves folder can be written, then try again."
+                )));
+            }
+        };
+        let replacing = new.is_some() || app.args.new_world || app.args.join.is_some();
+        let existing = read_level(&storage, replacing).map_err(OpenFailure::Level)?;
+        let can_recover = existing.is_some();
+        let data = if app.args.join.is_some() {
+            Self::guest()
+        } else if safe_mode {
+            if !can_recover {
+                return Err(OpenFailure::Access(format!("The save for {world_dir} is missing.")));
+            }
+            Self::safe_mode(&storage, existing)
+        } else {
+            Self::open(&storage, existing, new).map_err(|error| OpenFailure::Packs { error, can_recover })?
+        };
+        Ok((data, lock))
+    }
+
+    /// A LAN guest starts with vanilla data. Its world is never read
+    /// from local saves. A complete host install follows over the wire.
+    pub(super) fn guest() -> Self {
+        Self {
+            existing: None,
+            data_packs: voxelcraft::datapack::PackManager::none(),
+            loot: Default::default(),
+            dialogs: voxelcraft::dialog::Registry::builtin(),
+        }
+    }
+
+    pub(super) fn safe_mode(storage: &Storage, existing: Option<LevelInfo>) -> Self {
+        log::warn!("Safe Mode: loading only the vanilla data pack");
+        let data_packs = voxelcraft::datapack::PackManager::safe_mode(storage.dir());
+        let loot = Arc::new(voxelcraft::loot_data::Registries::from_packs(data_packs.packs()));
+        Self { existing, data_packs, loot, dialogs: voxelcraft::dialog::Registry::builtin() }
+    }
+
+    pub(super) fn open(
+        storage: &Storage,
+        existing: Option<LevelInfo>,
+        new: Option<&title::NewWorld>,
+    ) -> Result<Self, String> {
+        use voxelcraft::datapack::{DATAPACK_DIR, DataPackConfig, PackManager};
+        let load = |saved: &DataPackConfig| {
+            PackManager::open_world(storage.dir(), saved).map_err(|problems| {
+                log::error!("Data pack validation failed:\n{}", problems.join("\n"));
+                format!("{} Fix or remove the broken pack in {DATAPACK_DIR} and try again.", problems[0])
+            })
+        };
+        let (data_packs, loot, dialogs) = if let Some(choice) = new.and_then(|n| n.data_packs.as_ref()) {
+            copy_new_packs(&choice.dir, &storage.dir().join(DATAPACK_DIR), || load(&choice.config))?
+        } else {
+            let saved = existing
+                .as_ref()
+                .and_then(|level| level.props.get("datapacks"))
+                .map(|text| DataPackConfig::deserialize(text))
+                .unwrap_or_default();
+            load(&saved)?
+        };
+        Ok(Self { existing, data_packs, loot, dialogs })
+    }
+}
+
 impl Game {
     /// Loads the world saved in `saves_dir/world_dir`, or creates it (also
     /// when `new` describes a world made on the title screen).
@@ -9,23 +138,13 @@ impl Game {
         saves_dir: &std::path::Path,
         world_dir: &str,
         new: Option<title::NewWorld>,
+        data: WorldData,
     ) -> Game {
         let Shell { renderer, audio, settings, settings_path, session_options, updates, packs, gilrs, loading } = shell;
         // v0.18 Track 4: saved hotbars live beside `options.txt`, like Java's `hotbar.nbt`.
         let hotbars_path = settings_path.as_ref().map(|_| saves_dir.join("hotbars.txt"));
         let storage = Storage::new(saves_dir.join(world_dir));
-        let existing = if args.join.is_some() || args.new_world || new.is_some() || !storage.exists() {
-            None
-        } else {
-            match storage.load_level() {
-                Ok(level) => Some(level),
-                Err(e) => {
-                    // `App::play` refuses unreadable levels; this is a file changed since.
-                    log::error!("failed to load level, starting fresh: {e}");
-                    None
-                }
-            }
-        };
+        let WorldData { existing, data_packs, loot, dialogs } = data;
         // `--new` replaces the save, so the old world's Nether must not carry
         // over into the new one. Scripted runs never write saves.
         if args.join.is_none() && args.new_world && settings_path.is_some() {
@@ -55,7 +174,7 @@ impl Game {
                 },
             );
         let root_props = existing.as_ref().map(|l| l.props.clone()).unwrap_or_default();
-        let data_packs = open_data_packs(args, &storage, new.as_ref(), &root_props);
+        data_packs.install();
         // v1.11 Track 0: a dedicated server's main level is always the
         // Overworld; the host's saved level doesn't apply (it has no host).
         let saved_dimension = root_props
@@ -556,9 +675,9 @@ impl Game {
                     .map(|s| voxelcraft::commands::function::Schedule::deserialize(s))
                     .unwrap_or_default(),
             ),
-            loot_registries: voxelcraft::loot_data::Registries::from_packs(data_packs.packs()),
+            loot_registries: loot,
             locator: Default::default(),
-            dialogs: super::dialogs::Dialogs::new(data_packs.packs()),
+            dialogs: super::dialogs::Dialogs::new(dialogs),
             server: None,
             server_saving_off: false,
             boss_bars: root_props
@@ -610,7 +729,7 @@ impl Game {
                 stack.map_id = game.world.maps.create(data, crate::item::Item::FILLED_MAP).map_id;
             }
         }
-        game.restore_dimension(&dimension_props);
+        game.restore_dimension(&dimension_props, args.server.is_none() && args.join.is_none());
         game.load_owned_pearls(&root_props);
         // v1.0 final F11: the other dimensions whose tickets are still
         // running, or that something waits for, run in the background.
@@ -718,49 +837,45 @@ fn world_generation(existing: Option<&LevelInfo>) -> Generation {
         .map_or(Generation::LATEST, |level| Generation::from_prop(level.props.get(Generation::KEY).map(String::as_str)))
 }
 
-/// v1.6 Track 1: the world's data packs (`MinecraftServer
-/// .configurePackRepository`), installed before anything reads
-/// advancements, recipes or loot tables. A new world from Create New
-/// World takes the packs chosen there (copied from their temporary
-/// folder); a world saved without a `datapacks` key has the built-in data
-/// alone. A LAN guest uses the host's data, so only the built-in data.
-fn open_data_packs(
-    args: &Args,
-    storage: &Storage,
-    new: Option<&title::NewWorld>,
-    root_props: &std::collections::BTreeMap<String, String>,
-) -> voxelcraft::datapack::PackManager {
-    use voxelcraft::datapack::{DATAPACK_DIR, DataPackConfig, PackManager};
-    let packs = if args.join.is_some() {
-        PackManager::none()
-    } else {
-        let saved = match new.and_then(|n| n.data_packs.as_ref()) {
-            Some(choice) => {
-                let target = storage.dir().join(DATAPACK_DIR);
-                if let Err(e) = copy_dir(&choice.dir, &target) {
-                    log::warn!("Failed to copy datapacks to world {}: {e}", target.display());
-                }
-                let _ = std::fs::remove_dir_all(&choice.dir);
-                choice.config.clone()
-            }
-            None => root_props.get("datapacks").map(|t| DataPackConfig::deserialize(t)).unwrap_or_default(),
-        };
-        PackManager::open(Some(storage.dir()), &saved)
-    };
-    packs.install();
-    packs
+/// Only a newly created destination is ours to remove on failure. Never
+/// merge a new world's temporary selection into an existing pack folder.
+fn copy_new_packs<T>(
+    from: &std::path::Path,
+    to: &std::path::Path,
+    load: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let copy_error = |e| format!("Failed to copy data packs to {}: {e}", to.display());
+    let result = std::fs::create_dir(to).map_err(copy_error).and_then(|()| {
+        let checked = copy_dir(from, to).map_err(copy_error).and_then(|()| load());
+        if checked.is_err()
+            && let Err(e) = std::fs::remove_dir_all(to)
+        {
+            log::warn!("Could not remove incomplete pack folder {}: {e}", to.display());
+        }
+        checked
+    });
+    if let Err(e) = std::fs::remove_dir_all(from) {
+        log::warn!("Could not remove temporary pack folder {}: {e}", from.display());
+    }
+    result
 }
 
 /// `CreateWorldScreen.copyBetweenDirs`.
 fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    if crate::world::storage::is_link(from) || crate::world::storage::is_link(to) {
+        return Err(std::io::Error::other("Data pack folders cannot be symbolic links"));
+    }
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
         let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
             copy_dir(&entry.path(), &target)?;
-        } else {
+        } else if kind.is_file() && !crate::world::storage::is_link(&target) {
             std::fs::copy(entry.path(), &target)?;
+        } else {
+            return Err(std::io::Error::other(format!("Not a regular data pack file: {}", entry.path().display())));
         }
     }
     Ok(())
@@ -772,6 +887,33 @@ mod tests {
 
     fn args(list: &[&str]) -> Args {
         crate::parse_args_from(list.iter().map(|s| s.to_string())).unwrap()
+    }
+
+    #[test]
+    fn world_creation_cleans_up_a_failed_pack_copy_without_touching_an_existing_folder() {
+        use std::fs;
+        let work = std::env::temp_dir().join(format!("vc-copy-packs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&work);
+        let temp = work.join("selection");
+        let dest = work.join("datapacks");
+        fs::create_dir_all(&temp).unwrap();
+        fs::write(temp.join("bad.zip"), b"bad").unwrap();
+        let error = copy_new_packs(&temp, &dest, || {
+            assert!(dest.join("bad.zip").is_file());
+            Err::<(), _>("bad metadata".to_owned())
+        });
+        assert_eq!(error.unwrap_err(), "bad metadata");
+        assert!(!dest.exists() && !temp.exists());
+        assert!(copy_new_packs(&temp, &dest, || Ok(())).is_err(), "source vanished");
+        assert!(!dest.exists());
+        fs::create_dir(&temp).unwrap();
+        fs::write(temp.join("pack.zip"), b"new").unwrap();
+        fs::create_dir(&dest).unwrap();
+        fs::write(dest.join("pack.zip"), b"original").unwrap();
+        assert!(copy_new_packs(&temp, &dest, || Ok(())).is_err());
+        assert_eq!(fs::read(dest.join("pack.zip")).unwrap(), b"original");
+        assert!(!temp.exists());
+        fs::remove_dir_all(work).unwrap();
     }
 
     #[test]

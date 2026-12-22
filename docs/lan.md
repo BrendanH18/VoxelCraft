@@ -90,7 +90,7 @@ runs the whole game as a dedicated server, as Java's `DedicatedServer` does:
 no window, no sound and no host player.
 
 ```sh
-voxelcraft --server [DIR] [--port 25565] [--seed N]
+voxelcraft --server [DIR] [--port 25565] [--seed N] [--safeMode]
 ```
 
 It opens the world in `DIR/world` (the current folder by default), or
@@ -119,6 +119,14 @@ SIGTERM on macOS and Linux, and Ctrl+C, Ctrl+Break and closing the console
 window on Windows (v1.12 Track 2). Windows ends a closed console's process
 about five seconds after the close, saved or not, so on a large world type
 `stop` instead of closing the window.
+
+If a selected data pack prevents the world from loading, the server
+reports the error and stops. Back up the world and repair the pack or
+move it out of the world's `datapacks` folder. The optional `--safeMode`
+starts with only the built-in data. Saving can remove progress tied to
+missing packs. An ordinary restart can discover the packs again.
+While the server is running, a failed `/reload` keeps the previous data
+and selection for every player.
 
 ### server.properties
 
@@ -257,7 +265,7 @@ uses the engine's collision physics; acknowledged input is removed, remaining
 inputs replay from the authoritative position/velocity. Remote player/mob
 positions and arrows interpolate between snapshots.
 
-Protocol **21** requires an exact protocol and game-version match (7 since
+Protocol **22** requires an exact protocol and game-version match (7 since
 2026-11-27: a click carries the clicked bundle's selected stack, Java's
 `ServerboundSelectBundleItemPacket`, as one more byte; 8 since 2026-11-30:
 the Map packet carries map images; 9 since 2026-12-01, v1.1: map markers
@@ -273,6 +281,11 @@ v1.5 to v1.10, each release's additions in its records; 19 since
 2026-12-11, v1.11: the status exchange below; 20 since 2026-12-14,
 v1.12: the player list, command suggestions and styled text).
 Protocol 21 adds the list of choices in tag 57 (2026-12-19).
+Protocol 22 carries the [mob appearance fields](verification/2026-12-21-lan-appearance.md)
+in the existing State packet, tag 5, and adds
+[sign updates](verification/2026-12-21-sign-interactions.md) on tag 60 and
+[lectern pages](verification/2026-12-21-books-lore.md) on tag 61
+(2026-12-21). Use the same build on both ends.
 Each frame starts with a
 little-endian `u32` payload length, followed by a packet byte. Maximum payload:
 256 KiB. Hello includes a `u16` protocol version, game version and profile;
@@ -341,11 +354,16 @@ binary framing:
 - other players as a lite pose: position, look, held item, armor, health,
   sneaking, seat, arm swing and eating. Book and storage contents
   are omitted from other players' equipment;
-- time and weather; nearby mobs as compact rounded arrays, with each mob's look
-  (coat, markings, saddle, armor, carpet, collar, wool, name, lead, fish
-  variant, profession, held weapon, mount health) on first sight and once a
-  second, and mount jump charge every tick; clients derive walk animation from
-  the motion;
+- time, weather and nearby mobs. Each pose includes the mob's age group,
+  animation clock and light. It also carries the active appearance fields,
+  including a cold strider's coat and shiver, a piglin's hands and pose,
+  conversion shake, an enderman's carried block and raised head, and a mount's
+  coat, gear, leather horse armor dye, reins, tail and jump charge. The
+  next pose clears any of these fields it omits. The larger look supplies
+  the name, lead, collar, wool, profession, mount health and other equipment
+  on first sight, after a level or mob kind change and once a second.
+  The host sends the stride at the same times and while hurt. Guests
+  derive the walk from motion in between.
 - boats and minecarts, dropped items, arrows, thrown pearls, potions,
   snowballs, eggs and llama spit, fishing bobbers, eyes of ender, fireballs,
   dragon breath, XP orbs, primed TNT, falling blocks and the Ender Dragon fight
@@ -366,17 +384,39 @@ binary framing:
 - an overlay message for the player, once: the "… is locked!" of a lock
   that refused them (Java's `sendOverlayMessage`, v1.2);
 - a request to open the sign editor (Java's `openTextEdit`) after the player
-  places or uses a sign. The client answers Done with
-  `sign x y z front|back ["line", ...]`, which the host accepts only for the
-  side it opened, once, through the same reach and build checks as every
-  player.
+  places or uses a sign. The first request supplies the text, colour, side
+  and a serial. Later snapshots keep the serial while the edit remains
+  valid. Done sends `SignUpdate` with the serial and four literal lines,
+  each limited to 384 UTF-16 units. The host owns the position and side,
+  checks the editor, permissions, reach, wax and spawn protection again,
+  then consumes the request. A command or custom action on a sign runs
+  from the server's saved text. A guest's ordinary edits cannot add one.
+
+When a guest reads a lectern, the host sends the current page, page count,
+position and open flag on tag 61. Page changes update a reader in reach.
+The host closes the reader when the book is replaced or removed, or access
+ends. Page and take requests require that guest to be reading that book
+at that position. The server checks reach, game mode and spawn protection
+again. Held books travel with the guest's inventory before the open request.
+
+After a pack change, the host sends behaviour tags, block sound sets,
+recipes, advancements and dialogs in that order (tags 22, 42, 15, 16, 30).
+The [transfer code](../src/app/lan/pack_parts.rs) splits each payload into
+parts of at most 128 KiB. The guest keeps its prior install through the
+last dialog part. A missing, repeated or out-of-order kind fails the
+transfer. A payload above 32 MiB gets an explicit placeholder so the
+guest can clear that kind and report it. Recipe and advancement progress
+wait for the matching install. If another reload happens during a
+transfer, the current one finishes before the newest one starts.
 
 Seated clients take their position from the host instead of predicting walking,
 so boats, minecarts, pigs, striders, horses, llamas and camels work. Snapshots
 are capped (256 mobs, items and arrows, 128 of each other entity) within 160
 blocks; a crowded frame sheds extras, sign and shelf contents (sent again
 next tick), decorations, items, mob looks and then mobs rather than exceeding
-256 KiB.
+256 KiB. Dropping the larger looks leaves the pose fields intact. Dropping
+the whole list clears the guest's mobs. Both cases make the host retry the
+looks on the next snapshot.
 
 The host sends a guest's inventory, cursor and crafting grid on change, independently of
 tick state ([#104](https://github.com/BrendanH18/VoxelCraft/issues/104)).

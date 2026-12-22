@@ -916,7 +916,10 @@ fn teleport<W: MobWorld + ?Sized>(
             continue;
         }
         let Some(face) = attachable_face(world, target) else { continue };
-        if world.block(target + face.offset()) == Some(Block::BEDROCK) {
+        if world.block(target + face.offset()).is_some_and(|b| {
+            use crate::datapack::game_tags::{BlockTag, block_or};
+            block_or(BlockTag::ShulkerDoesNotTeleportTo, b, || b == Block::BEDROCK)
+        }) {
             continue;
         }
         let from = mobs[i].pos;

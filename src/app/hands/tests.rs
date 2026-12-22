@@ -9,6 +9,46 @@ use voxelcraft::{
 };
 
 #[test]
+fn spectator_use_reports_waiting_loot_and_only_opens_after_a_real_read() {
+    let mut world = World::new_headless(Arc::new(Generator::new(42)), Default::default(), 2);
+    world.load_test_column(glam::IVec2::ZERO, 0);
+    let cell = IVec3::new(8, 145, 8);
+    world.set_block(cell, Block::BARREL);
+    world.set_container_loot(
+        cell,
+        Some(voxelcraft::inventory::extra::ContainerLoot {
+            loot_table: "minecraft:chests/village/village_cartographer".into(),
+            seed: 42,
+        }),
+    );
+    let mut session = PlayerSession::new(PlayerId::HOST, DVec3::new(6.5, 144., 8.5));
+    session.set_mode(voxelcraft::rules::GameMode::Spectator);
+    let mut actor = Actor {
+        session: &mut session,
+        body: &mut Body::default(),
+        hand: &mut HandAnim::default(),
+        world: &mut world,
+        entities: &mut Entities::new(42),
+        audio: &mut Audio::new(true, 0., ""),
+        gamerules: &GameRules::default(),
+        sneaking: false,
+        sprinting: false,
+        others: &[],
+        requests: Vec::new(),
+        protected_spawn: None,
+    };
+    actor.use_button(true);
+    actor.use_button(false);
+    assert_eq!(actor.requests, [Request::Overlay("Unable to open. Loot not generated yet.".to_owned())]);
+    assert!(actor.world.has_container_loot(cell));
+    assert!(!actor.body.right_held);
+    assert_eq!(actor.world.container_signal(cell), Some(1));
+    actor.requests.clear();
+    actor.use_button(true);
+    assert_eq!(actor.requests, [Request::Open(Used::Screen { cell, block: Block::BARREL })]);
+}
+
+#[test]
 fn statue_use_prevents_food_and_drink_start_but_sneaking_passes() {
     let mut audio = Audio::new(true, 0., "");
     for item in [Item::APPLE, Item::HONEY_BOTTLE] {

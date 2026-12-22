@@ -140,7 +140,10 @@ fn discovery_ordering_and_the_saved_lists() {
     assert_eq!(config.enabled, repo.selected_ids());
     assert!(config.disabled.is_empty());
     assert!(log.contains(&"Found new data pack file/a, loading it automatically".to_string()));
-    assert!(repo.warnings.iter().any(|w| w.starts_with("Found non-pack entry") && w.ends_with("junk', ignoring")));
+    let junk = dir.join("junk");
+    assert!(
+        repo.warnings.contains(&format!("Found non-pack entry '{}' without pack.mcmeta, ignoring", junk.display()))
+    );
     let pack = repo.pack("file/c.zip").unwrap();
     assert_eq!(
         (pack.chat_link(), pack.extended_description()),
@@ -395,7 +398,7 @@ fn pack_recipes_parse_match_and_replace() {
     let Shape::Shaped(w, h, _) = &r.shape else { panic!("{r:?}") };
     assert_eq!((*w, *h), (2, 2));
     let ladder = crate::crafting::book::java_item("ladder").unwrap();
-    assert_eq!(r.result, Some(Stack::new(ladder, 3)));
+    assert_eq!(r.result(), Some(Stack::new(ladder, 3)));
     let oak = crate::crafting::book::java_item("oak_planks").unwrap();
     assert!(r.matches_grid(&grid(&[(4, Item::DIAMOND), (6, oak)])));
     assert!(r.matches_grid(&grid(&[(1, Item::DIAMOND), (5, oak)])), "mirrored");
@@ -485,7 +488,15 @@ fn loot_tables_and_advancements_read_as_the_game_needs() {
     assert!(check_loot_table(&ok).is_ok());
     let bad = |t: &str| check_loot_table(&serde_json::from_str(t).unwrap()).unwrap_err();
     assert!(bad(r#"{"pools":[{"entries":[]}]}"#).contains("rolls"));
-    assert!(bad(r#"{"pools":[{"rolls":1,"entries":[{"type":"item","weight":0}]}]}"#).contains("Invalid weight"));
+    // Effective weights at or below zero are skipped at roll time.
+    for weight in [i32::MIN, -1, 0, i32::MAX] {
+        let mut valid = ok.clone();
+        valid["pools"][0]["entries"][0]["weight"] = weight.into();
+        check_loot_table(&valid).unwrap();
+    }
+    assert!(
+        bad(r#"{"pools":[{"rolls":1,"entries":[{"type":"item","weight":2147483648}]}]}"#).contains("Invalid weight")
+    );
     assert!(bad(r#"{"pools":[{"rolls":1,"entries":[{"type":"wat"}]}]}"#).contains("loot_pool_entry_type"));
     // Advancements take `advancements.json`'s shape, with Java's defaults.
     let vanilla = serde_json::json!({"story/mine_stone": {"display": {"title": "Stone Age", "description": "Mine Stone with your new Pickaxe"}}});

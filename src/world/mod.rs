@@ -494,6 +494,8 @@ pub struct World {
     pub generator: Arc<Generator>,
     pub maps: maps::MapStorage,
     pub loot_sequences: loot::RandomSequences,
+    /// Tick-local inputs for pack loot text. Not part of a save.
+    pub loot_text: Option<Arc<crate::loot_data::lore::GameText>>,
     workers: Workers,
     chunks: FxHashMap<IVec3, ChunkSlot>,
     columns: FxHashMap<IVec2, Column>,
@@ -1063,7 +1065,7 @@ impl World {
             self.light_block_changed(p, old, block, old_light);
             self.reheight_and_remesh(p, old, block, false);
             self.track_banner(p, old, block);
-            self.track_workstations(p, old, block);
+            self.track_workstations(p, old, block, false);
             self.track_shulker_box(p, old, block);
         }
         self.update_block_light();
@@ -1175,6 +1177,7 @@ impl World {
             looted: Default::default(),
             maps: Default::default(),
             loot_sequences: Default::default(),
+            loot_text: None,
             workers: Workers::new(generator.clone()),
             generator,
             chunks: FxHashMap::default(),
@@ -1892,14 +1895,16 @@ impl World {
     }
 
     /// R15d: Java's `/setblock` (`SetBlockCommand.setBlock`, not `strict`):
-    /// the block is placed with `UPDATE_CLIENTS` (its `onPlace` and shape
-    /// updates run, no neighbour updates), then
+    /// the block is placed with `UPDATE_CLIENTS | UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS`
+    /// (its `onPlace` and shape updates run, no neighbour updates), then
     /// `ServerLevel.updateNeighboursOnBlockSet` updates around it. A switch
     /// written in a powered state so updates only its six neighbours, as
     /// Java's does, not the block it hangs on like a toggle.
     pub fn set_block_by_command(&mut self, p: IVec3, block: Block) -> bool {
         let old = self.get_block(p);
-        let flags = redstone_order::flags::UPDATE_CLIENTS | redstone_order::flags::COMMAND;
+        let flags = redstone_order::flags::UPDATE_CLIENTS
+            | redstone_order::flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS
+            | redstone_order::flags::COMMAND;
         let block = match old {
             Some(old) => waterlog::carried(old, block),
             None => block,
@@ -2001,28 +2006,32 @@ impl World {
         self.track_frog_blocks(p, old, block);
         self.track_sniffer_egg(p, old, block);
         self.track_frosted_ice(p, old, block);
-        self.track_jukebox(p, old, block);
+        // LevelChunk.setBlockState removes the old block entity even when
+        // a command suppresses its preRemoveSideEffects. Apply this at
+        // the source so neither off-cell drops nor stored XP escape.
+        let side_effects = flags & redstone_order::flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS == 0;
+        self.track_jukebox(p, old, block, side_effects);
         if old != block {
             self.scaffolding_changed(p);
         }
         self.bubble_changed(p, old, block);
         self.track_automation(p, old, block);
-        self.track_furnace(p, old, block);
-        self.track_chest(p, old, block);
+        self.track_furnace(p, old, block, side_effects);
+        self.track_chest(p, old, block, side_effects);
         // v1.9 Track 6: a jukebox's `playlist_mode` follows the chest above.
         self.track_jukebox_playlist(p, old, block);
         self.track_banner(p, old, block);
-        self.track_workstations(p, old, block);
-        self.track_brewing_stand(p, old, block);
-        self.track_wood(p, old, block);
-        self.track_beehives(p, old, block);
+        self.track_workstations(p, old, block, side_effects);
+        self.track_brewing_stand(p, old, block, side_effects);
+        self.track_wood(p, old, block, side_effects);
+        self.track_beehives(p, old, block, side_effects);
         self.track_archaeology(p, old, block);
         self.track_creaking_heart(p, block);
         self.track_sculk(p, old, block);
         self.track_trial(p, old, block);
         self.track_copper_golem_statue(p, block);
-        self.track_kept(p, old, block);
-        self.track_utilities(p, old, block);
+        self.track_kept(p, old, block, side_effects);
+        self.track_utilities(p, old, block, side_effects);
         self.track_spawner(p, old, block);
         self.track_village_poi(p, block);
         if composter::level(block) == Some(7) {

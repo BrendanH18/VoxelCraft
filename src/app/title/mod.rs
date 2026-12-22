@@ -46,8 +46,8 @@ mod update;
 pub(in crate::app) mod worlds;
 
 /// `--open-menu` names that start on the title screens.
-pub(super) const TITLE_MENUS: [&str; 8] =
-    ["title", "select", "create", "edit", "recreate", "backup", "multiplayer", "direct"];
+pub(super) const TITLE_MENUS: [&str; 9] =
+    ["title", "select", "create", "edit", "recreate", "backup", "pack-error", "multiplayer", "direct"];
 
 /// v1.6 Track 4 (DEF-05): `SplashManager.getSplash` as the title screen
 /// opens. Scripted runs (captures) take the first line and no date's.
@@ -92,8 +92,34 @@ pub(crate) struct NewWorld {
 pub(super) enum Action {
     /// Load the save folder, creating it as described if `Some`.
     Play(String, Option<NewWorld>),
+    /// A failed ordinary load can be retried with vanilla data only.
+    SafeMode(String),
     Join(voxelcraft::lan::Connection, String),
     Quit,
+}
+
+/// A loader diagnostic can quote an entire invalid data file. Keep the
+/// complete explanation in the log and leave space for the warning and
+/// both answers even on a 320 by 180 UI. A capture has no save to open.
+fn pack_error_prompt<H: TitleHost>(dir: Option<String>, reason: &str) -> gui::Confirm<H> {
+    use voxelcraft::resource_pack::{lang, strings};
+    let mut lines = gui::wrap(&reason.trim().chars().take(320).collect::<String>(), 270.);
+    if lines.len() > 4 {
+        lines.truncate(3);
+        lines.push("...".into());
+    }
+    lines.push(lang::text("datapackFailure.title", "Safe Mode loads only the vanilla data pack.").into_owned());
+    lines.push(
+        lang::text("voxelcraft.datapackFailure.progress", "Saving can remove progress that depends on missing packs.")
+            .into_owned(),
+    );
+    gui::Confirm::new(
+        strings::get("dataPack.validation.failed"),
+        lines,
+        lang::text("datapackFailure.safeMode", "Safe Mode"),
+        move |_| dir.map_or(Step::Stay, |d| Step::Out(Action::SafeMode(d))),
+    )
+    .no(lang::text("gui.back", "Back"))
 }
 
 /// What the title's world screens need from the app.
@@ -543,6 +569,10 @@ impl Title {
         self.menus.open(Notice::new(title, vec![reason]));
     }
 
+    pub fn pack_error(&mut self, dir: &str, reason: String) {
+        self.menus.open(pack_error_prompt(Some(dir.to_owned()), &reason));
+    }
+
     /// Shows that `options.txt` couldn't be written, over whatever is open.
     pub fn options_error(&mut self, reason: String) {
         self.menus.open(super::options::save_failed(reason));
@@ -573,6 +603,12 @@ impl Title {
         };
         match name {
             "select" => self.show_select(),
+            "pack-error" => {
+                self.show_select();
+                self.menus.open(pack_error_prompt(None,
+                    "file/garden: Unknown recipe ingredient garden:seed. Fix or remove the broken pack in datapacks and try again.",
+                ));
+            }
             "create" => {
                 self.show_select();
                 self.menus.open(create::CreateWorld::new());

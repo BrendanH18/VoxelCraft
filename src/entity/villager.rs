@@ -1,7 +1,7 @@
 //! Persistent villagers, POI claims, daily work/rest and atomic merchant transactions.
 //! Java 26.3's trades are in `villager_trades` ([`trades`]); offers naming items
 //! the game lacks are redrawn like ones Java discards.
-use crate::inventory::{Inventory, SLOTS, Stack, move_into, stack_from_str, stack_to_string};
+use crate::inventory::{Inventory, SLOT_ORDER, SLOTS, Stack, move_into, stack_from_str, stack_to_string};
 use crate::item::Item;
 use crate::session::events::Trigger;
 use crate::world::block::Block;
@@ -691,51 +691,72 @@ impl Villager {
         inv: &mut Inventory,
         owner: super::PlayerId,
     ) -> Result<u32, &'static str> {
+        let mut slots = inv.slots;
+        let mut payment = self.payment_from_inventory(index, &mut slots, owner)?;
+        let output = self.offers[index].unwrap().output;
+        if move_into(output, &mut slots, &SLOT_ORDER).is_some() {
+            return Err("inventory full");
+        }
+        let (_, xp) = self.take_from_payment(&mut payment, Some(index), owner).ok_or("missing trade payment")?;
+        inv.slots = slots;
+        Ok(xp)
+    }
+
+    /// Reserve the two costs for one specific offer on a scratch inventory.
+    /// The caller discards the scratch slots on any error, including a
+    /// result that doesn't fit. Both costs draw from the same shrinking set.
+    pub(crate) fn payment_from_inventory(
+        &self,
+        index: usize,
+        slots: &mut [Option<Stack>; SLOTS],
+        owner: super::PlayerId,
+    ) -> Result<[Option<Stack>; 2], &'static str> {
         let offer = self.offers.get(index).copied().flatten().ok_or("no such offer")?;
         if !offer.stocked() {
             return Err("offer out of stock");
         }
         // An explorer map whose destination `prepare_merchant_maps` hasn't
         // found yet (an offer unlocked while the screen was open) isn't sold.
-        if offer.output.item.is_map() && offer.output.item != Item::MAP && offer.output.map_id.is_none() {
+        if !map_ready(offer.output) {
             return Err("map not ready");
         }
-        let mut slots = inv.slots;
-        for cost in [Some(self.priced_for(offer, owner)), offer.second].into_iter().flatten() {
+        let mut payment = [Some(self.priced_for(offer, owner)), offer.second];
+        for cost in payment.iter_mut().flatten() {
+            // Each cost must fit in one payment slot. Named and plain
+            // items can both pay it, but can't be combined in that slot.
+            let stack = slots
+                .iter()
+                .flatten()
+                .find(|s| {
+                    pays(s, cost)
+                        && (1..=s.max()).contains(&cost.count)
+                        && slots
+                            .iter()
+                            .flatten()
+                            .filter(|t| t.stacks_with(s) && t.count <= t.max())
+                            .map(|t| u16::from(t.count))
+                            .sum::<u16>()
+                            >= u16::from(cost.count)
+                })
+                .copied()
+                .ok_or("missing trade payment")?;
+            *cost = Stack { count: cost.count, ..stack };
             let mut left = cost.count;
-            for s in &mut slots {
-                if let Some(stack) = s
-                    && pays(stack, &cost)
+            for slot in slots.iter_mut() {
+                if let Some(s) = *slot
+                    && s.stacks_with(cost)
+                    && (1..=s.max()).contains(&s.count)
                 {
-                    let n = left.min(stack.count);
+                    let n = left.min(s.count);
+                    *slot = s.with_count(s.count - n);
                     left -= n;
-                    stack.count -= n;
-                    if stack.count == 0 {
-                        *s = None
-                    }
                     if left == 0 {
                         break;
                     }
                 }
             }
-            if left > 0 {
-                return Err("missing trade payment");
-            }
         }
-        const ORDER: [usize; SLOTS] = {
-            let mut a = [0; SLOTS];
-            let mut i = 0;
-            while i < SLOTS {
-                a[i] = i;
-                i += 1;
-            }
-            a
-        };
-        if move_into(offer.output, &mut slots, &ORDER).is_some() {
-            return Err("inventory full");
-        }
-        inv.slots = slots;
-        Ok(self.notify_trade(index, owner))
+        Ok(payment)
     }
 
     /// v1.0 R17c: `MerchantOffer.satisfiedBy(buyA, buyB)` for offer
@@ -1007,6 +1028,13 @@ pub fn schedule_activity(tick: u32, baby: bool) -> Activity {
 /// `VillagerData.NEXT_LEVEL_XP_THRESHOLDS`: the XP that ends each level.
 pub const LEVEL_XP: [u16; 5] = [0, 10, 70, 150, 250];
 
+/// The tag filters which of the existing home POIs can be used for sleep.
+/// Adding a block to it doesn't register a POI.
+pub(super) fn sleepable(b: crate::world::block::Block) -> bool {
+    use crate::datapack::game_tags::{BlockTag, block_or};
+    block_or(BlockTag::VillagersCanSleepOnBed, b, || b.is_bed())
+}
+
 /// Where a sleeping villager lies: the head half's centre on top of the mattress, turned so
 /// the body stretches toward the foot (Java's `SLEEPING` pose; the renderer lays the head
 /// toward the pillow). `None` if the bed's foot half cannot be found.
@@ -1119,13 +1147,17 @@ impl Entities {
     /// Java `AbstractVillager.stillValid`: alive, able to trade, and its box
     /// within `range` of the eye.
     pub fn merchant_in_reach(&self, id: u64, eye: DVec3, range: f64) -> bool {
-        self.merchant(id).is_some_and(|m| {
-            let (min, max) = m.aabb();
-            matches!(m.kind, MobKind::Villager | MobKind::WanderingTrader)
-                && crate::physics::box_distance_squared(eye, min, max) < range * range
-                && m.age >= 0
-                && !m.villager.as_ref().unwrap().sleeping
-        })
+        self.reachable_merchant(id, eye, range).is_some()
+    }
+    pub(crate) fn reachable_merchant(&self, id: u64, eye: DVec3, range: f64) -> Option<&Villager> {
+        let m = self.merchant(id)?;
+        let (min, max) = m.aabb();
+        let v = m.villager.as_deref()?;
+        (matches!(m.kind, MobKind::Villager | MobKind::WanderingTrader)
+            && crate::physics::box_distance_squared(eye, min, max) < range * range
+            && m.age >= 0
+            && !v.sleeping)
+            .then_some(v)
     }
     /// v1.4: what merchant `id`'s offer `index` gives.
     pub fn trade_output(&self, id: u64, index: usize) -> Option<Stack> {
@@ -1150,6 +1182,9 @@ impl Entities {
             return Err("villager cannot trade now");
         }
         let v = m.villager.as_mut().unwrap();
+        if v.customer.is_some_and(|customer| customer != owner) {
+            return Err("villager is trading with another player");
+        }
         let level = v.level;
         let traded = v.trade_for(index, inv, owner);
         // R16c: this path puts the offer's payment in and takes the result
@@ -1652,7 +1687,8 @@ impl Entities {
                 && !v.trading
                 && let Some(p) = v.home
             {
-                v.sleeping = m.pos.distance_squared(p.as_dvec3() + DVec3::new(0.5, 0.6, 0.5)) < 2.25;
+                v.sleeping = m.pos.distance_squared(p.as_dvec3() + DVec3::new(0.5, 0.6, 0.5)) < 2.25
+                    && world.block(p).is_some_and(sleepable);
             }
             if v.sleeping {
                 v.last_slept = Some(now);

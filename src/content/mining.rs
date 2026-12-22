@@ -1,4 +1,5 @@
 //! Reference-backed block tags used by the shared mining transaction.
+use crate::datapack::active;
 use crate::item::ToolKind;
 use crate::world::block::{Block, STATE_CAPACITY};
 use std::sync::OnceLock;
@@ -75,10 +76,8 @@ const SHEARS_MINOR_BIT: u16 = 1 << 9;
 /// Per-state Tool component inputs, resolved once from the reference tags,
 /// or from a data pack's tags while one changes them (v1.7 Track 2).
 fn tool_flags(block: Block) -> u16 {
-    if let Some(pack) = pack_tools() {
-        return pack.flags.get(usize::from(block.0)).copied().unwrap_or(0);
-    }
-    builtin_tool_flags(block)
+    active::read(active::TOOLS, |a| Some(a.tools.as_ref()?.flags.get(usize::from(block.0)).copied().unwrap_or(0)))
+        .unwrap_or_else(|| builtin_tool_flags(block))
 }
 
 /// Java 26.4 blocks in `#mineable/pickaxe` that the 26.3 tool-rule fixture
@@ -218,25 +217,17 @@ pub struct PackTools {
     incorrect: Box<[u8]>,
 }
 
-static PACK_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static PACK_TOOLS: std::sync::RwLock<Option<&'static PackTools>> = std::sync::RwLock::new(None);
-
-fn pack_tools() -> Option<&'static PackTools> {
-    if !PACK_ON.load(std::sync::atomic::Ordering::Acquire) {
-        return None;
-    }
-    *PACK_TOOLS.read().unwrap_or_else(|e| e.into_inner())
-}
-
-/// Installs the tables a pack's tags give (`None`: the built-in ones).
-/// Each install leaks its table (about 96 KiB), as the pack data does.
-pub fn install_pack_tools(tools: Option<PackTools>) {
-    let leaked = tools.map(|t| &*Box::leak(Box::new(t)));
-    *PACK_TOOLS.write().unwrap_or_else(|e| e.into_inner()) = leaked;
-    PACK_ON.store(leaked.is_some(), std::sync::atomic::Ordering::Release);
-}
-
 impl PackTools {
+    /// Unchanged tool tags keep the built-in fast path.
+    pub(crate) fn for_packs(a: &active::Active) -> Option<Self> {
+        TOOL_TAGS
+            .iter()
+            .copied()
+            .chain(TIER_TAGS.iter().map(|(_, t)| *t))
+            .any(|t| !a.tag_unchanged("block", t))
+            .then(|| Self::build(|t| a.tag("block", t)))
+    }
+
     /// The tables from resolved block tags (`tag` gives a tag's ids without
     /// `minecraft:`). A state whose block is in no tool rule tag keeps the
     /// engine's own family table, as the built-in one does.
@@ -288,7 +279,7 @@ impl PackTools {
 /// block's harvest level, or a data pack's `incorrect_for_<tier>_tool`
 /// tags while a pack changes the tool tags (v1.7 Track 2).
 pub fn tier_harvests(block: Block, tier: crate::item::Tier, level: u8) -> bool {
-    if let Some(ok) = pack_tools().and_then(|p| p.tier_ok(block, tier)) {
+    if let Some(ok) = active::read(active::TOOLS, |a| a.tools.as_ref()?.tier_ok(block, tier)) {
         return ok;
     }
     tier.level() >= level

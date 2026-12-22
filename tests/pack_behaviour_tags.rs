@@ -90,9 +90,13 @@ fn the_built_in_tags_build_no_tables_and_change_nothing() {
     assert!(datapack::active::active().is_some(), "the pack is installed");
     assert_eq!(any_table(), None, "a pack that changes no tag");
     assert_eq!(datapack::active::lan_tags_payload(), serde_json::json!({}));
-    // Every tag the game reads resolves from the built-in data as Java's
-    // data pack has it, so the game's own tables answer for all of them.
+    // Every tag the game reads resolves as Java's built-in data has it.
+    // 26.4 declares the consumable avoidance key without shipping a file.
     for (kind, tag) in game_tags::read_tags() {
+        if (kind, tag) == ("block", "consumable_does_not_teleport_to") {
+            assert!(datapack::active::builtin_tag(kind, tag).is_none());
+            continue;
+        }
         assert!(datapack::active::builtin_tag(kind, tag).is_some(), "{kind} tag {tag} isn't in the built-in data");
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -145,7 +149,7 @@ fn pack_block_tags_change_plants_climbing_and_blocks_until_reload() {
     assert!(voxelcraft::world::end_blocks::supports_chorus(Block::STONE));
     assert!(!voxelcraft::world::end_blocks::supports_chorus_flower(Block::STONE));
 
-    manager.reload_with(&["vanilla"]);
+    manager.reload_with(&["vanilla"]).unwrap();
     assert!(!Block::POPPY.can_stay_on(Block::STONE));
     assert!(!Block::DEAD_BUSH.can_stay_on(Block::STONE));
     assert!(Block::SUGAR_CANE.can_stay_on(Block::SAND));
@@ -193,7 +197,7 @@ fn pack_item_and_entity_tags_change_foods_piglins_and_mounts_until_reload() {
     assert_eq!(game_tags::entity(EntityTag::Raiders, MobKind::Cow), Some(true));
     assert_eq!(game_tags::entity(EntityTag::Raiders, MobKind::Pillager), None);
 
-    manager.reload_with(&["vanilla"]);
+    manager.reload_with(&["vanilla"]).unwrap();
     assert!(!MobKind::Cow.breeding_food(Item::STICK));
     assert!(!voxelcraft::entity::nether::is_loved(Item::STICK));
     assert!(voxelcraft::world::beacon::is_payment(Item::DIAMOND));
@@ -270,7 +274,7 @@ fn pack_biome_tags_reach_fillbiome_execute_predicates_and_spawns() {
         voxelcraft::content::wolf_variant::for_biome("savanna")
     );
 
-    manager.reload_with(&["vanilla"]);
+    manager.reload_with(&["vanilla"]).unwrap();
     assert!(!voxelcraft::loot_data::tagged("worldgen/biome", "#minecraft:is_savanna", "plains"));
     let gone = run(&mut world, "execute if biome 1 141 1 #demo:here");
     assert!(gone.errors[0].starts_with("Can't find tag 'demo:here'"));

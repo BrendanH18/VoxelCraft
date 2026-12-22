@@ -1,0 +1,11 @@
+{
+  "tag": "1.0",
+  "commit": "c329f5c3672b2907992d35f9f73cba731c749a16",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "worldgen": 7,
+  "sha256": {
+    "world/level.txt": "de66d2f34d0fbcdb934a10ba088f41e0e28a3e7217158c3594ed378c97912695",
+    "world/region/r.0.0.vxr": "380253a034723d732003ee8e6852e3ed62becc47acf2c15531d354c09d83df50",
+    "options.txt": "203c775bc1fe0e15ece8fd844ffad98d2857100b1e736f24103785ad87511c40"
+  }
+}

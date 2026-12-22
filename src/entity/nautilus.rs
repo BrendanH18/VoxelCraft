@@ -12,6 +12,7 @@
 //! unless armored and carry the drowned that spawn on them.
 use super::mob::swim::{TICK, move_relative, wrap_degrees};
 use super::{Ctx, Entities, EntityEvent, Mob, MobKind, MobWorld, PlayerId, Rng};
+use crate::datapack::game_tags::{ItemTag, item_or};
 use crate::inventory::Stack;
 use crate::item::Item;
 use crate::session::events::Trigger;
@@ -91,21 +92,29 @@ pub fn wears(item: Item) -> bool {
 
 /// `#nautilus_taming_items`.
 pub fn taming_item(item: Item) -> bool {
-    matches!(item, Item::PUFFERFISH | Item::PUFFERFISH_BUCKET)
+    item_or(ItemTag::NautilusTamingItems, item, || matches!(item, Item::PUFFERFISH | Item::PUFFERFISH_BUCKET))
 }
 
 /// `#nautilus_bucket_food`: eaten from the bucket, which becomes a water bucket.
 pub fn bucket_food(item: Item) -> bool {
+    item_or(ItemTag::NautilusBucketFood, item, || builtin_bucket(item))
+}
+
+fn builtin_bucket(item: Item) -> bool {
     matches!(item, Item::PUFFERFISH_BUCKET | Item::COD_BUCKET | Item::SALMON_BUCKET | Item::TROPICAL_FISH_BUCKET)
 }
 
 /// `#nautilus_food`: `#fishes` (raw and cooked cod and salmon, tropical
 /// fish, pufferfish) and the fish buckets.
 pub fn food(item: Item) -> bool {
-    matches!(item, Item::COD | Item::SALMON | Item::TROPICAL_FISH | Item::PUFFERFISH)
-        || item == Item::COOKED_COD
-        || item == Item::COOKED_SALMON
-        || bucket_food(item)
+    // The installed tag already resolves its nested tags. A replacement
+    // may keep a fish as food while taking away its bucket remainder.
+    item_or(ItemTag::NautilusFood, item, || {
+        matches!(
+            item,
+            Item::COD | Item::SALMON | Item::TROPICAL_FISH | Item::PUFFERFISH | Item::COOKED_COD | Item::COOKED_SALMON
+        ) || builtin_bucket(item)
+    })
 }
 
 /// Where its one rider sits.

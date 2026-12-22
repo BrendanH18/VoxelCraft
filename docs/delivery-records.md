@@ -23,6 +23,18 @@ requirement's current state.
 - [Release plan status of v0.8 to v0.13](#release-plan-status-of-v08-to-v013),
   as the roadmap's table recorded it before the cells were shortened.
 
+## 1.12 development build
+
+The [v1.12 tracks](roadmap.md#v112-plan-2026-12-14) and the
+[three-month build](verification/2026-12-21-three-month-build.md)
+are implementation records. The latter follows up on pack replacement,
+save upgrades, shared player actions and the gameplay gaps found after
+the December 14 integration. The [release notes](../packaging/RELEASE-NOTES.md)
+also cover the loading and idle changes and the
+[second round of Enhanced graphics](verification/2026-12-21-enhanced-graphics-round-2.md).
+The build still needs the release process and owner decision. No tag,
+package or publication is recorded here for 1.12.
+
 ## Published updates
 
 The [latest public download](https://github.com/BrendanH18/VoxelCraft/releases/latest)

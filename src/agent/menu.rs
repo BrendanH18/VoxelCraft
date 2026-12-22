@@ -154,7 +154,19 @@ mod tests {
         // The host keeps this command for its screens.
         assert!(a.execute(Command::parse("slot menu click 0").unwrap(), &mut world, &mut entities, &[]).is_err());
         // A spectator's clicks are ignored, as `handleContainerClick` does.
+        world.set_container_loot(
+            pos,
+            Some(crate::inventory::extra::ContainerLoot {
+                loot_table: "minecraft:chests/village/village_cartographer".into(),
+                seed: 42,
+            }),
+        );
         a.set_mode(GameMode::Spectator);
         assert!(a.menu_target(&mut world, &mut entities).is_err());
+        assert!(world.has_container_loot(pos));
+        a.set_mode(GameMode::Survival);
+        assert_eq!(a.menu_target(&mut world, &mut entities), Ok(MenuTarget::Storage(pos)));
+        assert!(!world.has_container_loot(pos));
+        assert_eq!(world.chest_slot(pos, 9), Some(crate::inventory::Stack::new(crate::item::Item::PAPER, 2)));
     }
 }

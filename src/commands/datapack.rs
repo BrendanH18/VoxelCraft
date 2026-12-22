@@ -1,10 +1,8 @@
 //! v1.6 Track 1: `/datapack` (`DataPackCommand`) and `/reload`
 //! (`ReloadCommand`) over the world's [`PackManager`](crate::datapack::PackManager).
 //!
-//! Like Java, enabling or disabling a pack and `/reload` ask for a reload
-//! once the command is done (`ReloadCommand.reloadPacks`); the game runs
-//! it after the command (`PackManager::take_request`, then
-//! `reload_with`).
+//! Check the candidate while we can still answer the command's caller.
+//! The game commits the prepared data after the command finishes.
 
 use super::reader::{Parse, Reader};
 use super::{Server, Source};
@@ -87,7 +85,7 @@ impl Server<'_> {
         let Some(manager) = self.packs.as_deref_mut() else {
             return Err("Data packs aren't available here".into());
         };
-        let repo = &mut manager.repository;
+        let repo = manager.command_repository();
         // `DataPackCommand.getPack`.
         let pack =
             |repo: &crate::datapack::Repository, id: &str, enabling: bool| -> Result<crate::datapack::Pack, String> {
@@ -126,7 +124,7 @@ impl Server<'_> {
                     }
                 }
                 let n = list.len() as i32;
-                manager.request_reload(list);
+                manager.request_reload(Some(&list))?;
                 self.say(format!("Enabling data pack {}", p.chat_link()));
                 Ok(n)
             }
@@ -135,12 +133,12 @@ impl Server<'_> {
                 let mut list = repo.selected_ids().to_vec();
                 list.retain(|s| *s != p.id);
                 let n = list.len() as i32;
-                manager.request_reload(list);
+                manager.request_reload(Some(&list))?;
                 self.say(format!("Disabling data pack {}", p.chat_link()));
                 Ok(n)
             }
             DataPackCmd::List(which) => {
-                repo.reload();
+                repo.refresh_available();
                 let mut lines = Vec::new();
                 let mut total = 0;
                 if matches!(which, Listed::All | Listed::Enabled) {
@@ -176,9 +174,7 @@ impl Server<'_> {
                 Ok(1)
             }
             DataPackCmd::Reload => {
-                let disabled = manager.config().disabled.clone();
-                let list = manager.repository.discover_new(&disabled);
-                manager.request_reload(list);
+                manager.request_reload(None)?;
                 self.say("Reloading!".to_string());
                 Ok(0)
             }

@@ -22,6 +22,8 @@ use crate::item::{ArmorMaterial, ArmorPiece, Item, Tier};
 use crate::world::block::Block;
 use crate::world::terrain::Dimension;
 
+mod retreat;
+
 /// Seconds a piglin admires gold before bartering (Java's 119 ticks).
 pub const ADMIRE_TIME: f32 = 119.0 / 20.0;
 /// Seconds an angered piglin holds a grudge (Java's 600 ticks).
@@ -68,8 +70,6 @@ const PACIFY_TIME: f32 = 10.0;
 const SCAN_INTERVAL: f32 = 1.0;
 /// A hoglin holds a grudge for Java's 200-tick attack memory.
 const HOGLIN_ANGER: f32 = 10.0;
-/// Java's 5-20 s retreats.
-const RETREAT: (f32, f32) = (5.0, 20.0);
 /// Baby hoglins trail adults further than 5 blocks off (Java's 5-16).
 const FOLLOW_ADULT: f64 = 5.0;
 /// Most stacks a piglin's pocket holds (Java's inventory has 8 slots).
@@ -152,6 +152,15 @@ pub enum Foe {
     Mob(u32),
 }
 
+/// SetWalkTargetAwayFrom reads a block, AVOID_TARGET or the nearest
+/// adult piglin. Only the latter two move between sensor updates.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Flee {
+    Repellent(DVec3),
+    Threat(Foe, DVec3),
+    AdultPiglin(u32, DVec3),
+}
+
 /// What a nether mob decided to do at its last look around.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Goal {
@@ -161,8 +170,7 @@ pub(super) enum Goal {
         foe: Foe,
         pos: DVec3,
     },
-    /// Keep away from this point.
-    Flee(DVec3),
+    Flee(Flee),
     /// Walk to a wanted item lying here.
     Fetch(DVec3),
     /// Head back toward this point (a brute's bastion).
@@ -207,18 +215,21 @@ pub struct NetherMob {
     pub(super) universal_pick: bool,
     pub(super) flee_from: Option<Foe>,
     pub(super) flee_left: f32,
+    /// Visible adult peers and the rival count used when a hit lands.
+    group: retreat::Group,
     pub(super) goal: Goal,
     pub(super) sense_timer: f32,
     pub(super) admire_disabled: f32,
     pub(super) hunt_cooldown: f32,
     pub(super) ate: f32,
-    /// Hoglins: seconds left passive after seeing a repellent and the
-    /// nearest one seen; hoglins: seconds to the next block scan.
+    /// Hoglins' remaining passive time, and both species' repellent sensor.
     pub(super) pacified: f32,
     pub(super) repellent: Option<DVec3>,
     pub(super) scan_timer: f32,
-    /// Striders: out of lava, shivering and slowed.
+    /// Striders: shivering and slowed. Packs can warm a strider on dry land.
     pub(super) cold: bool,
+    /// Actual lava underfoot, for path selection independently of warmth.
+    pub(super) on_lava: bool,
     /// Striders: the running `StriderGoToLavaGoal`, and ticks until it may
     /// search again (`MoveToBlockGoal.nextStartTick`). Goal state, never saved.
     pub(super) lava_goal: Option<LavaGoal>,
@@ -238,8 +249,6 @@ pub struct NetherMob {
     pub(super) celebrate_at: DVec3,
     /// Java's `DANCING` memory (hoglin kills only, one in ten): the piglin dances there.
     pub dancing: bool,
-    /// Where the last target stood and whether it was a hoglin, to tell if it died.
-    pub(super) prey: Option<(DVec3, bool)>,
     /// v1.0 gap Track 2: a baby piglin's riding memories (not saved).
     pub(super) ride: super::piglin_ride::Ride,
     /// v1.0 gap Track 2b: the piglin's spear behaviours and `SPEAR_*`
@@ -267,6 +276,7 @@ impl NetherMob {
                     universal_pick: false,
                     flee_from: None,
                     flee_left: 0.0,
+                    group: Default::default(),
                     goal: Goal::None,
                     sense_timer: 0.0,
                     admire_disabled: 0.0,
@@ -276,6 +286,8 @@ impl NetherMob {
                     repellent: None,
                     scan_timer: 0.0,
                     cold: false,
+                    // Before the first AI sample striders start warm.
+                    on_lava: true,
                     lava_goal: None,
                     lava_next_start: 0,
                     charge: 0.0,
@@ -286,7 +298,6 @@ impl NetherMob {
                     celebrate_left: 0.0,
                     celebrate_at: DVec3::ZERO,
                     dancing: false,
-                    prey: None,
                     ride: Default::default(),
                     spear: Default::default(),
                 })
@@ -301,6 +312,26 @@ impl NetherMob {
 
     pub fn is_admiring(&self) -> bool {
         self.offhand.is_some()
+    }
+
+    /// Entity trackers read the current position every tick. A lost
+    /// target forces a new choice before a walk, shot or hit can use it.
+    fn refresh_goal(&mut self, team: Option<u16>, view: &[Seen], ctx: &Ctx) -> bool {
+        let (foe, pos) = match &mut self.goal {
+            Goal::Attack { foe: Foe::Player(id), .. }
+                if team.is_some() && ctx.players.iter().any(|t| t.id == *id && player_allied(team, t)) =>
+            {
+                return false;
+            }
+            Goal::Flee(Flee::Threat(..)) if self.flee_left <= 0.0 => return false,
+            Goal::Attack { foe, pos } | Goal::Flee(Flee::Threat(foe, pos)) => (*foe, pos),
+            Goal::Flee(Flee::AdultPiglin(uid, pos)) => (Foe::Mob(*uid), pos),
+            _ => return true,
+        };
+        let Some((current, eye)) = locate_view(foe, view, ctx) else { return false };
+        *pos = current;
+        self.foe_eye = eye;
+        true
     }
 
     /// Java's "idle" piglin, the only kind a chest or gold block upsets:
@@ -532,29 +563,29 @@ pub fn is_hoglin_repellent(block: Block) -> bool {
     block.is_nether_portal() || named.iter().any(|b| b.base() == block.base())
 }
 
-/// Nearest hoglin repellent around `cell`, scanning Java's box.
-fn find_repellent<W: MobWorld + ?Sized>(world: &W, cell: IVec3) -> Option<DVec3> {
-    let (h, v) = REPEL_RANGE;
-    let mut best: Option<(i32, IVec3)> = None;
-    for dy in -v..=v {
-        for dz in -h..=h {
-            for dx in -h..=h {
-                let p = cell + IVec3::new(dx, dy, dz);
-                let d = dx * dx + dy * dy + dz * dz;
-                if best.is_none_or(|(bd, _)| d < bd) && world.block(p).is_some_and(is_hoglin_repellent) {
-                    best = Some((d, p));
-                }
-            }
-        }
-    }
-    best.map(|(_, p)| p.as_dvec3() + DVec3::splat(0.5))
+fn piglin_repellent_block(b: Block) -> bool {
+    use crate::datapack::game_tags::{BlockTag, block_or};
+    use crate::world::{mount_states, nether_biome_blocks as nb, utilities};
+    let fire = utilities::campfire_of(b).filter(|c| c.soul);
+    block_or(BlockTag::PiglinRepellents, b, || {
+        matches!(b, nb::SOUL_FIRE | nb::SOUL_TORCH)
+            || mount_states::lantern_of(b).is_some_and(|l| l.soul)
+            || fire.is_some()
+    }) && fire.is_none_or(|c| c.lit)
 }
 
-/// Adult piglins and adult hoglins within 16 blocks of `pos` (Java's
-/// visible-adult counts; sight lines aren't checked).
-fn adult_counts(view: &[Seen], pos: DVec3) -> (usize, usize) {
-    let near = view.iter().filter(|s| !s.baby && s.pos.distance_squared(pos) <= ANGER_RANGE * ANGER_RANGE);
-    near.fold((0, 0), |(p, h), s| (p + is_piglin(s.kind) as usize, h + (s.kind == MobKind::Hoglin) as usize))
+/// Both sensors choose in Manhattan order. The avoid behaviour measures
+/// distance and direction from the bottom centre of the chosen block.
+fn find_repellent<W: MobWorld + ?Sized>(world: &W, cell: IVec3, kind: MobKind) -> Option<DVec3> {
+    let test = if kind == MobKind::Hoglin { is_hoglin_repellent } else { piglin_repellent_block };
+    static OFFSETS: std::sync::OnceLock<Vec<IVec3>> = std::sync::OnceLock::new();
+    let (h, v) = REPEL_RANGE;
+    OFFSETS
+        .get_or_init(|| super::mob::manhattan_box(h, v, h).collect())
+        .iter()
+        .map(|&offset| cell + offset)
+        .find(|&p| world.block(p).is_some_and(test))
+        .map(|p| p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5))
 }
 
 /// A living mob as nether mobs see it during one update.
@@ -566,10 +597,34 @@ pub(super) struct Seen {
     pub baby: bool,
     /// `getEyeHeight` (Track 2d).
     pub eye: f64,
+    /// Range at which an observer with the normal 16-block sensor can see it.
+    visible_range: f64,
     /// A hoglin piglins may hunt.
     pub huntable: bool,
     /// v1.12 Track 5: its scoreboard team (`getTeam`).
     pub team: Option<u16>,
+}
+
+impl From<&Mob> for Seen {
+    fn from(m: &Mob) -> Self {
+        Self {
+            uid: m.uid,
+            kind: m.kind,
+            pos: m.pos,
+            baby: m.baby,
+            eye: m.eye_height(),
+            visible_range: m.detection_range(ANGER_RANGE),
+            huntable: m.kind == MobKind::Hoglin && m.nether.as_ref().is_some_and(|n| !n.cannot_hunt),
+            team: m.team,
+        }
+    }
+}
+
+impl Seen {
+    fn visible<W: MobWorld + ?Sized>(&self, w: &W, pos: DVec3, eye: DVec3) -> bool {
+        self.pos.distance_squared(pos) <= self.visible_range * self.visible_range
+            && super::mob::line_of_sight(w, eye, self.pos + DVec3::Y * self.eye)
+    }
 }
 
 /// `Piglin.createSpawnWeapon` and `ZombifiedPiglin.populateDefaultEquipmentSlots`
@@ -655,30 +710,53 @@ impl Entities {
         if !any {
             return;
         }
-        self.nether_view.extend(self.mobs.iter().filter(|m| m.alive()).map(|m| Seen {
-            uid: m.uid,
-            kind: m.kind,
-            pos: m.pos,
-            baby: m.baby,
-            eye: m.eye_height(),
-            huntable: m.kind == MobKind::Hoglin && m.nether.as_ref().is_some_and(|n| !n.cannot_hunt),
-            team: m.team,
-        }));
+        let mut fallen = Vec::new();
+        for m in self.mobs.iter().filter(|m| m.simulation_active) {
+            if m.alive() {
+                self.nether_view.push(Seen::from(m));
+            } else {
+                fallen.push((m.uid, m.pos, m.kind));
+            }
+        }
         let (mobs, view, items, rng) = (&mut self.mobs, &self.nether_view, &self.items, &mut self.rng);
         let allow_pickup = self.villager_griefing;
         let mut hunts = Vec::new();
         for m in mobs.iter_mut() {
-            if !world.entity_ticking(m.pos.floor().as_ivec3()) {
+            if m.nether.is_none() || !m.alive() || !world.entity_ticking(m.pos.floor().as_ivec3()) {
                 continue;
             }
-            let alive = m.alive();
-            let Some(n) = m.nether.as_mut() else { continue };
+            let n = m.nether.as_mut().unwrap();
             n.sense_timer -= dt;
-            if n.sense_timer > 0.0 || !alive {
+            if n.sense_timer > 0.0 && n.refresh_goal(m.team, view, ctx) {
                 continue;
+            }
+            // StartCelebratingIfTargetDead needs a confirmed death. A lost
+            // tracker, including one outside entity-ticking chunks, is not a kill.
+            if m.kind == MobKind::Piglin
+                && let Goal::Attack { foe, .. } = n.goal
+            {
+                let death = match foe {
+                    Foe::Player(id) => ctx.players.iter().find(|t| t.id == id && !t.alive).map(|t| (t.pos, false)),
+                    Foe::Mob(id) => {
+                        fallen.iter().find(|(u, _, _)| *u == id).map(|(_, at, k)| (*at, *k == MobKind::Hoglin))
+                    }
+                };
+                if let Some((at, hoglin)) = death.filter(|(at, _)| at.distance_squared(m.pos) <= 32.0 * 32.0) {
+                    n.celebrate_left = CELEBRATION_TIME;
+                    n.celebrate_at = at;
+                    n.dancing = hoglin && rng.chance(DANCE_CHANCE);
+                }
             }
             // Spread the looks so the work doesn't land on one tick.
             n.sense_timer = SENSE_INTERVAL * rng.range(0.8, 1.2);
+            if matches!(m.kind, MobKind::Hoglin | MobKind::Piglin) {
+                n.scan_timer -= SENSE_INTERVAL;
+                if n.scan_timer <= 0.0 {
+                    n.scan_timer = SCAN_INTERVAL;
+                    n.repellent = find_repellent(world, m.pos.floor().as_ivec3(), m.kind);
+                }
+                m.scan_adults(world, view);
+            }
             match m.kind {
                 MobKind::Hoglin => sense_hoglin(m, view, world, ctx),
                 MobKind::Zoglin => sense_zoglin(m, view, world, ctx),
@@ -688,6 +766,10 @@ impl Entities {
                         hunts.push((m.pos, m.uid, prey));
                     }
                 }
+            }
+            let n = m.nether.as_mut().unwrap();
+            if !n.refresh_goal(m.team, view, ctx) {
+                n.goal = Goal::None;
             }
         }
         // Java's `StartHuntingHoglin`: the piglins around a hunter join in
@@ -773,6 +855,9 @@ impl Entities {
             for (target, attacker, damage, knockback, melee) in hits {
                 let Some(i) = self.mobs.iter().position(|m| m.uid == target && m.alive()) else { continue };
                 let (kind, pos, burning) = (self.mobs[i].kind, self.mobs[i].pos, self.mobs[i].burning);
+                if melee && kind == MobKind::Piglin {
+                    self.hoglin_strike(attacker, target, pos);
+                }
                 // v0.16 Track H: `WitherBoss.hurtServer` refuses hits from
                 // `#wither_friends`; any other hit feeds its `HurtByTargetGoal`.
                 if kind == MobKind::Wither {
@@ -956,10 +1041,11 @@ impl Entities {
     /// what it was admiring, then a baby runs and alerts the adults while an
     /// adult fights back alongside the adults around it.
     pub(super) fn nether_hurt(&mut self, index: usize, foe: Foe) {
-        let attacker = match foe {
-            Foe::Mob(a) => self.nether_view.iter().find(|s| s.uid == a).map(|s| s.kind),
+        let seen = match foe {
+            Foe::Mob(a) => self.nether_view.iter().find(|s| s.uid == a).copied(),
             Foe::Player(_) => None,
         };
+        let attacker = seen.map(|s| s.kind);
         // v1.12 Track 5: `Sensor.isEntityAttackable` (the hoglin's
         // `maybeRetaliate`) and `isEntityAttackableIgnoringLineOfSight` (the
         // piglin's) refuse an attacker the mob `isAlliedTo`.
@@ -979,15 +1065,14 @@ impl Entities {
             MobKind::Hoglin => {
                 n.pacified = 0.0;
                 n.sense_timer = 0.0;
-                let (piglins, hoglins) = adult_counts(&self.nether_view, pos);
-                if baby || is_piglin_kind(attacker) && piglins > hoglins {
-                    // Java's `retreatFromNearestTarget`.
-                    n.flee_from = Some(foe);
-                    n.flee_left = self.rng.range(RETREAT.0, RETREAT.1);
+                if baby {
+                    m.start_retreat(foe, &mut self.rng);
+                } else if attacker == Some(MobKind::Piglin) && n.flee_left > 0.0 {
+                    return;
                 } else if attacker != Some(MobKind::Hoglin) && attackable {
                     n.anger(foe);
                     n.foe_left = HOGLIN_ANGER;
-                    self.broadcast_hoglins(pos, foe, uid);
+                    self.broadcast_hoglins(index, foe);
                 }
                 return;
             }
@@ -1000,16 +1085,6 @@ impl Entities {
         // Java `wasHurtBy` erases `CELEBRATE_LOCATION` and `DANCING`.
         n.celebrate_left = 0.0;
         n.dancing = false;
-        // Outnumbered by the hoglin's herd, a piglin backs off instead.
-        if attacker == Some(MobKind::Hoglin) && !baby {
-            let (piglins, hoglins) = adult_counts(&self.nether_view, pos);
-            if hoglins > piglins {
-                n.flee_from = Some(foe);
-                n.flee_left = self.rng.range(RETREAT.0, RETREAT.1);
-                n.foe = None;
-                return;
-            }
-        }
         // Interrupted admiring: no barter; anything but currency is kept.
         // A lethal hit leaves the offhand intact for the death-loot path.
         let interrupted = if alive { n.offhand.take() } else { None };
@@ -1022,6 +1097,17 @@ impl Entities {
         if matches!(foe, Foe::Player(_)) {
             n.admire_disabled = ADMIRE_DISABLED_TIME;
         }
+        if kind == MobKind::Piglin
+            && !baby
+            && n.group.outnumbered()
+            && let Some(s) = seen.filter(|s| s.kind == MobKind::Hoglin)
+        {
+            self.retreat_together(index, foe, s.pos);
+            if let Some(stack) = overflow {
+                self.throw_from_mob(stack, pos, None);
+            }
+            return;
+        }
         // `maybeRetaliate` under `universal_anger`: angry at the nearest
         // visible player (the attacker if none), and every adult piglin
         // around turns on the player nearest it.
@@ -1029,6 +1115,7 @@ impl Entities {
         if baby {
             n.flee_from = Some(foe);
             n.flee_left = BABY_FLEE_TIME;
+            n.foe = None;
         } else if attackable {
             n.anger(foe);
         }
@@ -1037,6 +1124,9 @@ impl Entities {
             n.universal_pick = true;
         }
         n.sense_timer = 0.0;
+        if baby {
+            m.stop_brain_walk();
+        }
         if let Some(stack) = overflow {
             self.throw_from_mob(stack, pos, None);
         }
@@ -1082,17 +1172,12 @@ impl Entities {
         }
     }
 
-    /// Java's hoglin `broadcastAttackTarget`: adult hoglins around `pos`
+    /// Java's hoglin `broadcastAttackTarget`: visible adult hoglins
     /// that aren't pacified or busy join the attack.
-    fn broadcast_hoglins(&mut self, pos: DVec3, foe: Foe, except: u32) {
-        let r2 = ANGER_RANGE * ANGER_RANGE;
+    fn broadcast_hoglins(&mut self, index: usize, foe: Foe) {
         let allied = self.allied_teams(foe);
-        for m in &mut self.mobs {
-            if m.kind != MobKind::Hoglin || m.baby || m.uid == except || !m.alive() {
-                continue;
-            }
-            if m.pos.distance_squared(pos) <= r2
-                && !allied(m.team)
+        self.for_visible_peers(index, |m, _| {
+            if !allied(m.team)
                 && let Some(n) = m.nether.as_mut()
                 && n.foe.is_none()
                 && n.pacified <= 0.0
@@ -1101,7 +1186,7 @@ impl Entities {
                 n.foe_left = HOGLIN_ANGER;
                 n.sense_timer = 0.0;
             }
-        }
+        });
     }
 
     /// Java's `broadcastAngerTarget`: adult piglins around `pos` that aren't
@@ -1793,36 +1878,6 @@ fn sense<W: MobWorld + ?Sized>(
     let eye = m.look_eye();
     let n = m.nether.as_mut()?;
     let locate = |foe: Foe| locate(foe, view, ctx);
-    // Java's `StartCelebratingIfTargetDead`: a dead attack target sets the celebrate
-    // location for 300 ticks; hoglin kills sometimes start a dance.
-    if let Goal::Attack { foe, .. } = n.goal {
-        n.foe_eye = match foe {
-            Foe::Player(id) => ctx.players.iter().find(|t| t.id == id).map_or(1.2, |t| t.eye_height()),
-            Foe::Mob(u) => view.iter().find(|s| s.uid == u).map_or(1.2, |s| s.eye),
-        };
-    }
-    if let Goal::Attack { foe, pos: last } = n.goal
-        && !brute
-    {
-        match locate(foe) {
-            Some(at) => {
-                let hoglin = matches!(foe, Foe::Mob(u) if view.iter().any(|s| s.uid == u && s.kind == MobKind::Hoglin));
-                n.prey = Some((at, hoglin));
-            }
-            None => {
-                let (at, hoglin) = n.prey.take().unwrap_or((last, false));
-                let gone = match foe {
-                    Foe::Player(id) => ctx.players.iter().any(|t| t.id == id && !t.alive),
-                    Foe::Mob(_) => true,
-                };
-                if gone && at.distance_squared(pos) <= 32.0 * 32.0 {
-                    n.celebrate_left = CELEBRATION_TIME;
-                    n.celebrate_at = at;
-                    n.dancing = hoglin && rng.chance(DANCE_CHANCE);
-                }
-            }
-        }
-    }
     // `setAngerTargetToNearestTargetablePlayerIfFound`, which also sets
     // `UNIVERSAL_ANGER` (only `universal_anger` asks for it).
     if std::mem::take(&mut n.universal_pick)
@@ -1861,10 +1916,43 @@ fn sense<W: MobWorld + ?Sized>(
         n.goal = Goal::Fetch(at);
         return None;
     }
+    let distance = |s: &&Seen| s.pos.distance_squared(pos);
+    let nearest = |kind: fn(MobKind) -> bool| {
+        view.iter()
+            .filter(|s| s.uid != uid && kind(s.kind) && s.visible(world, pos, eye))
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+    };
+    let zombified = if brute { None } else { nearest(is_zombified) };
     if n.flee_left > 0.0
-        && let Some(at) = n.flee_from.and_then(locate)
+        && let Some(foe) = n.flee_from
     {
-        n.goal = Goal::Flee(at);
+        // PiglinAi.wantsToStopFleeing reads the same visible memories
+        // that started the retreat, including the identities of undead.
+        let stop = match foe {
+            Foe::Mob(id) => view.iter().find(|s| s.uid == id).is_none_or(|s| {
+                is_zombified(s.kind) && zombified.is_none_or(|z| z.uid != id)
+                    || s.kind == MobKind::Hoglin && !n.group.outnumbered()
+            }),
+            Foe::Player(_) => false,
+        };
+        if !stop && let Some(at) = locate(foe) {
+            n.goal = Goal::Flee(Flee::Threat(foe, at));
+            return None;
+        }
+        n.flee_left = 0.0;
+        n.flee_from = None;
+    }
+    let nemesis = nearest(|kind| matches!(kind, MobKind::WitherSkeleton | MobKind::Wither));
+    let avoid = zombified.filter(|s| s.pos.distance_squared(pos) < AVOID_ZOMBIFIED.powi(2)).or(if baby {
+        nemesis
+    } else {
+        None
+    });
+    if let Some(s) = avoid {
+        let foe = Foe::Mob(s.uid);
+        n.flee_from = Some(foe);
+        n.flee_left = (100 + rng.next_int(41)) as f32 / 20.0;
+        n.goal = Goal::Flee(Flee::Threat(foe, s.pos));
         return None;
     }
     // v1.12 Track 5: `findNearestValidAttackTarget` passes over an
@@ -1877,11 +1965,6 @@ fn sense<W: MobWorld + ?Sized>(
         n.goal = Goal::Attack { foe, pos: at };
         return None;
     }
-    let near = |s: &&Seen, r: f64| s.uid != uid && s.pos.distance_squared(pos) <= r * r;
-    if !brute && let Some(z) = view.iter().find(|s| is_zombified(s.kind) && near(s, AVOID_ZOMBIFIED)) {
-        n.goal = Goal::Flee(z.pos);
-        return None;
-    }
     if !baby {
         // `findNearestValidAttackTarget`: with `UNIVERSAL_ANGER`, a piglin
         // goes for the nearest visible player, gold or not (brutes don't).
@@ -1892,6 +1975,12 @@ fn sense<W: MobWorld + ?Sized>(
             n.goal = Goal::Attack { foe: Foe::Player(t.id), pos: t.pos };
             return None;
         }
+        // Regular piglins put a visible nemesis before an unarmoured
+        // player. Brutes check players first.
+        if !brute && let Some(s) = nemesis {
+            n.goal = Goal::Attack { foe: Foe::Mob(s.uid), pos: s.pos };
+            return None;
+        }
         // Players in sight: for piglins, only those without gold armor
         // (v1.12 Track 5: and, through `isEntityAttackable`, not on its
         // team).
@@ -1899,7 +1988,7 @@ fn sense<W: MobWorld + ?Sized>(
             .players
             .iter()
             .filter(|t| {
-                t.targetable
+                attackable_player(t)
                     && !player_allied(team, t)
                     && (brute || !t.gold_armor)
                     && t.pos.distance_squared(pos)
@@ -1908,17 +1997,14 @@ fn sense<W: MobWorld + ?Sized>(
                             if brute { MobKind::PiglinBrute } else { MobKind::Piglin },
                         )
                         .powi(2)
-                    && super::mob::line_of_sight(world, eye, t.pos + DVec3::Y * 1.5)
+                    && super::mob::line_of_sight(world, eye, t.eye())
             })
             .min_by(|a, b| a.pos.distance_squared(pos).total_cmp(&b.pos.distance_squared(pos)));
         if let Some(t) = player {
             n.goal = Goal::Attack { foe: Foe::Player(t.id), pos: t.pos };
             return None;
         }
-        // Wither skeletons are piglins' nemesis.
-        // Java reads `NEAREST_VISIBLE_*` memories: both need a clear sight line.
-        let sees = |s: &&Seen| super::mob::line_of_sight(world, eye, s.pos + DVec3::Y * 1.0);
-        if let Some(s) = view.iter().find(|s| s.kind == MobKind::WitherSkeleton && near(s, ANGER_RANGE) && sees(s)) {
+        if let Some(s) = nemesis {
             n.goal = Goal::Attack { foe: Foe::Mob(s.uid), pos: s.pos };
             return None;
         }
@@ -1928,13 +2014,18 @@ fn sense<W: MobWorld + ?Sized>(
             && n.hunt_cooldown <= 0.0
             && let Some(s) = view
                 .iter()
-                .find(|s| s.kind == MobKind::Hoglin && !s.baby && s.huntable && near(s, ANGER_RANGE) && sees(s))
+                .filter(|s| s.kind == MobKind::Hoglin && !s.baby && s.huntable && s.visible(world, pos, eye))
+                .min_by(|a, b| distance(a).total_cmp(&distance(b)))
         {
             n.anger(Foe::Mob(s.uid));
             n.hunt_cooldown = rng.range(30.0, 120.0);
             n.goal = Goal::Attack { foe: Foe::Mob(s.uid), pos: s.pos };
             return Some(s.uid);
         }
+    }
+    if let Some(r) = n.repellent.filter(|r| r.distance_squared(pos) < 8.0 * 8.0) {
+        n.goal = Goal::Flee(Flee::Repellent(r));
+        return None;
     }
     // The celebrate activity: walk to where the foe fell (2 blocks of slack, 4 while dancing).
     if n.celebrate_left > 0.0 && !brute {
@@ -1968,9 +2059,19 @@ fn foe_allied(team: Option<u16>, foe: Foe, view: &[Seen], ctx: &Ctx) -> bool {
 
 /// Where a foe is now: a targetable player, or a living mob in `view`.
 fn locate(foe: Foe, view: &[Seen], ctx: &Ctx) -> Option<DVec3> {
+    locate_view(foe, view, ctx).map(|(at, _)| at)
+}
+
+fn attackable_player(t: &super::Target) -> bool {
+    t.targetable && t.alive && !t.spectator && !t.invulnerable
+}
+
+fn locate_view(foe: Foe, view: &[Seen], ctx: &Ctx) -> Option<(DVec3, f64)> {
     match foe {
-        Foe::Player(id) => ctx.players.iter().find(|t| t.id == id && t.targetable).map(|t| t.pos),
-        Foe::Mob(u) => view.iter().find(|s| s.uid == u).map(|s| s.pos),
+        Foe::Player(id) => {
+            ctx.players.iter().find(|t| t.id == id && attackable_player(t)).map(|t| (t.pos, t.eye_height()))
+        }
+        Foe::Mob(u) => view.iter().find(|s| s.uid == u).map(|s| (s.pos, s.eye)),
     }
 }
 
@@ -1987,54 +2088,48 @@ fn visible_player<'a, W: MobWorld + ?Sized>(
     ctx.players
         .iter()
         .filter(|t| {
-            t.targetable
+            attackable_player(t)
                 && !player_allied(team, t)
                 && t.pos.distance_squared(pos) <= t.detection_range(ANGER_RANGE).powi(2)
-                && super::mob::line_of_sight(world, eye, t.pos + DVec3::Y * 1.5)
+                && super::mob::line_of_sight(world, eye, t.eye())
         })
         .min_by(|a, b| a.pos.distance_squared(pos).total_cmp(&b.pos.distance_squared(pos)))
 }
 
-/// One look around for the hoglin `m` (Java's `HoglinAi`): steer clear of
-/// repellents and of outnumbering piglins, keep up a grudge, charge the
-/// nearest visible player, and as a baby trail the adults.
+/// A hoglin's active retreat and its slower idle avoidance of adult
+/// piglins are separate behaviours.
 fn sense_hoglin<W: MobWorld + ?Sized>(m: &mut Mob, view: &[Seen], world: &W, ctx: &Ctx) {
     let (pos, baby, uid, team) = (m.pos, m.baby, m.uid, m.team);
-    let eye = pos + DVec3::Y * (m.shape().height * 0.8);
+    let eye = m.look_eye();
     let Some(n) = m.nether.as_mut() else { return };
-    n.scan_timer -= SENSE_INTERVAL;
-    if n.scan_timer <= 0.0 {
-        n.scan_timer = SCAN_INTERVAL;
-        n.repellent = find_repellent(world, pos.floor().as_ivec3());
-        if n.repellent.is_some() {
-            n.pacified = PACIFY_TIME;
-        }
-    }
     if let Some(foe) = n.foe
         && locate(foe, view, ctx).is_none_or(|p| p.distance_squared(pos) > 32.0 * 32.0)
     {
         n.foe = None;
     }
     if let Some(r) = n.repellent {
-        n.goal = Goal::Flee(r);
+        // BecomePassiveIfMemoryPresent requires PACIFIED to be absent.
+        if n.pacified <= 0.0 {
+            n.pacified = PACIFY_TIME;
+            n.foe = None;
+        }
+        n.goal = Goal::Flee(Flee::Repellent(r));
         return;
     }
-    if n.flee_left > 0.0
-        && let Some(at) = n.flee_from.and_then(|f| locate(f, view, ctx))
-    {
-        n.goal = Goal::Flee(at);
-        return;
-    }
-    let (piglins, hoglins) = adult_counts(view, pos);
-    if !baby
-        && piglins > hoglins
-        && let Some(p) = view.iter().find(|s| is_piglin(s.kind) && !s.baby && s.pos.distance_squared(pos) <= 256.0)
-    {
-        n.goal = Goal::Flee(p.pos);
-        return;
+    if n.flee_left > 0.0 {
+        if (baby || n.group.outnumbered())
+            && let Some(foe) = n.flee_from
+            && let Some(at) = locate(foe, view, ctx)
+        {
+            n.goal = Goal::Flee(Flee::Threat(foe, at));
+            return;
+        }
+        n.flee_left = 0.0;
+        n.flee_from = None;
     }
     if n.pacified <= 0.0 {
         if let Some(foe) = n.foe
+            && !foe_allied(team, foe, view, ctx)
             && let Some(at) = locate(foe, view, ctx)
         {
             n.goal = Goal::Attack { foe, pos: at };
@@ -2046,10 +2141,23 @@ fn sense_hoglin<W: MobWorld + ?Sized>(m: &mut Mob, view: &[Seen], world: &W, ctx
         }
     }
     n.goal = Goal::None;
+    if !baby
+        && let Some(s) = view
+            .iter()
+            .filter(|s| {
+                s.kind == MobKind::Piglin
+                    && !s.baby
+                    && s.pos.distance_squared(pos) < 8.0 * 8.0
+                    && s.visible(world, pos, eye)
+            })
+            .min_by(|a, b| a.pos.distance_squared(pos).total_cmp(&b.pos.distance_squared(pos)))
+    {
+        n.goal = Goal::Flee(Flee::AdultPiglin(s.uid, s.pos));
+    }
     if baby
         && let Some(adult) = view
             .iter()
-            .filter(|s| s.kind == MobKind::Hoglin && !s.baby && s.uid != uid)
+            .filter(|s| s.kind == MobKind::Hoglin && !s.baby && s.uid != uid && s.visible(world, pos, eye))
             .min_by(|a, b| a.pos.distance_squared(pos).total_cmp(&b.pos.distance_squared(pos)))
         && (FOLLOW_ADULT * FOLLOW_ADULT..=ANGER_RANGE * ANGER_RANGE).contains(&adult.pos.distance_squared(pos))
     {
@@ -2075,9 +2183,10 @@ pub(super) fn lava_spot<W: MobWorld + ?Sized>(world: &W, x: i32, z: i32) -> Opti
 /// but creepers and other zoglins is a target (Java's `Zoglin.isTargetable`).
 fn sense_zoglin<W: MobWorld + ?Sized>(m: &mut Mob, view: &[Seen], world: &W, ctx: &Ctx) {
     let (pos, uid, team) = (m.pos, m.uid, m.team);
-    let eye = pos + DVec3::Y * (m.shape().height * 0.8);
+    let eye = m.look_eye();
     let Some(n) = m.nether.as_mut() else { return };
     if let Some(foe) = n.foe
+        && !foe_allied(team, foe, view, ctx)
         && let Some(at) = locate(foe, view, ctx).filter(|p| p.distance_squared(pos) <= 32.0 * 32.0)
     {
         n.goal = Goal::Attack { foe, pos: at };
@@ -2088,10 +2197,10 @@ fn sense_zoglin<W: MobWorld + ?Sized>(m: &mut Mob, view: &[Seen], world: &W, ctx
         .iter()
         .filter(|s| {
             s.uid != uid
-                && !matches!(s.kind, MobKind::Zoglin | MobKind::Creeper)
+                && !matches!(s.kind, MobKind::Zoglin | MobKind::Creeper | MobKind::Ghast)
                 // v1.12 Track 5: `Sensor.isEntityAttackable`'s `isAlliedTo`.
                 && !(team.is_some() && s.team == team)
-                && s.pos.distance_squared(pos) <= ANGER_RANGE * ANGER_RANGE
+                && s.visible(world, pos, eye)
         })
         .min_by(|a, b| a.pos.distance_squared(pos).total_cmp(&b.pos.distance_squared(pos)))
         .map(|s| (Foe::Mob(s.uid), s.pos));
@@ -2100,12 +2209,7 @@ fn sense_zoglin<W: MobWorld + ?Sized>(m: &mut Mob, view: &[Seen], world: &W, ctx
         .into_iter()
         .flatten()
         .min_by(|a, b| a.1.distance_squared(pos).total_cmp(&b.1.distance_squared(pos)));
-    n.goal = match target {
-        // Players were only picked if seen.
-        Some((foe @ Foe::Player(_), at)) => Goal::Attack { foe, pos: at },
-        Some((foe, at)) if super::mob::line_of_sight(world, eye, at + DVec3::Y) => Goal::Attack { foe, pos: at },
-        _ => Goal::None,
-    };
+    n.goal = target.map_or(Goal::None, |(foe, pos)| Goal::Attack { foe, pos });
 }
 
 pub(crate) fn save_mob(m: &Mob) -> Value {
@@ -3733,6 +3837,131 @@ mod tests {
     }
 
     #[test]
+    fn attacks_track_moving_targets_between_scans_and_clear_invalid_ones() {
+        use crate::entity::mob::brain_walk::WalkTo;
+        let w = Grid::flat(10);
+        let mut e = Entities::new(19);
+        let i = swordsman(&mut e);
+        e.mobs[i].set_nether_weapon(Weapon::Crossbow);
+        e.mobs[i].on_ground = true;
+        let mut c = nether(vec![player(DVec3::new(10.5, 10., 0.5))]);
+        e.update(0.05, &w, &c);
+        assert!(matches!(e.mobs[i].walking.walk.map(|w| w.to), Some(WalkTo::Player(_))));
+        c.players[0].pos.z += 4.;
+        e.nether_sense(0.05, &w, &c);
+        assert!(matches!(e.mobs[i].nether.as_ref().unwrap().goal,
+            Goal::Attack { pos, .. } if pos == c.players[0].pos));
+        c.players[0].spectator = true;
+        e.update(0.05, &w, &c);
+        assert_eq!(e.mobs[i].nether.as_ref().unwrap().goal, Goal::None);
+        assert!(!matches!(e.mobs[i].walking.walk.map(|w| w.to), Some(WalkTo::Player(_))));
+
+        e.spawn(MobKind::WitherSkeleton, DVec3::new(4.5, 10., 0.5));
+        e.nether_sense(1., &w, &c);
+        let uid = e.mobs[1].uid;
+        let foe = Foe::Mob(uid);
+        assert_eq!(e.mobs[i].nether.as_ref().unwrap().foe_eye, e.mobs[1].eye_height());
+        e.mobs[1].pos.z += 2.;
+        e.nether_sense(0.05, &w, &c);
+        assert_eq!(e.mobs[i].nether.as_ref().unwrap().goal, Goal::Attack { foe, pos: e.mobs[1].pos });
+        e.mobs.pop();
+        e.nether_sense(0.05, &w, &c);
+        let n = e.mobs[i].nether.as_ref().unwrap();
+        assert_eq!(n.goal, Goal::None);
+        assert_eq!(n.celebrate_left, 0.0);
+    }
+
+    #[test]
+    fn zoglin_selects_among_visible_targets_before_comparing_distance() {
+        let mut w = Grid::flat(10);
+        let mut e = Entities::new(19);
+        let at = DVec3::new(0.5, 10., 0.5);
+        e.spawn(MobKind::Zoglin, at);
+        e.spawn(MobKind::Cow, at + DVec3::Z * 3.);
+        e.spawn(MobKind::Ghast, at + DVec3::X * 2.);
+        e.spawn(MobKind::Pig, at - DVec3::X * 5.);
+        for y in 10..=12 {
+            w.set(IVec3::new(0, y, 2), Block::STONE);
+        }
+        let c = nether(vec![player(at - DVec3::Z * 7.)]);
+        e.mobs[3].effects.add(crate::simulation::effects::Effect::Invisibility, 0, 40);
+        e.nether_sense(0.05, &w, &c);
+        assert!(matches!(e.mobs[0].nether.as_ref().unwrap().goal, Goal::Attack { foe: Foe::Player(_), .. }));
+        e.mobs[3].effects.clear();
+        e.mobs[0].nether.as_mut().unwrap().sense_timer = 0.;
+        e.nether_sense(0.05, &w, &c);
+        assert_eq!(
+            e.mobs[0].nether.as_ref().unwrap().goal,
+            Goal::Attack { foe: Foe::Mob(e.mobs[3].uid), pos: e.mobs[3].pos }
+        );
+        e.mobs[3].simulation_active = false;
+        e.nether_sense(0.05, &w, &c);
+        assert_eq!(
+            e.mobs[0].nether.as_ref().unwrap().goal,
+            Goal::Attack { foe: Foe::Player(PlayerId::HOST), pos: c.players[0].pos }
+        );
+    }
+
+    #[test]
+    fn piglins_flee_the_nearest_visible_zombified_mob_and_track_it_outside_the_trigger() {
+        let mut w = Grid::flat(10);
+        let mut e = Entities::new(31);
+        let i = swordsman(&mut e);
+        let at = e.mobs[i].pos;
+        e.spawn(MobKind::ZombifiedPiglin, at + DVec3::Z * 3.);
+        e.spawn(MobKind::Zoglin, at + DVec3::X * 6.);
+        for y in 10..=12 {
+            w.set(IVec3::new(0, y, 2), Block::STONE);
+        }
+        let c = nether(vec![]);
+        e.nether_sense(0.05, &w, &c);
+        assert_eq!(e.mobs[i].nether.as_ref().unwrap().goal, Goal::None);
+        e.mobs[2].pos.x -= 0.01;
+        e.nether_sense(1., &w, &c);
+        let foe = Foe::Mob(e.mobs[2].uid);
+        let n = e.mobs[i].nether.as_ref().unwrap();
+        assert_eq!(n.goal, Goal::Flee(Flee::Threat(foe, e.mobs[2].pos)));
+        assert!((5.0..=7.0).contains(&n.flee_left));
+        e.mobs[2].pos.x += 3.;
+        e.nether_sense(0.05, &w, &c);
+        assert_eq!(e.mobs[i].nether.as_ref().unwrap().goal, Goal::Flee(Flee::Threat(foe, e.mobs[2].pos)));
+        e.mobs.pop();
+        e.nether_sense(0.05, &w, &c);
+        assert_eq!(e.mobs[i].nether.as_ref().unwrap().goal, Goal::None);
+    }
+
+    #[test]
+    fn repellents_use_manhattan_order_and_hoglin_pacification_expires() {
+        use crate::world::block::Facing;
+        use crate::world::utilities::{Campfire, campfire};
+        let mut w = Grid::flat(10);
+        let at = IVec3::new(0, 10, 0);
+        let c = nether(vec![]);
+        let fire = |lit| campfire(Campfire { soul: true, lit, wet: false, signal: false, facing: Facing::North });
+        w.set(at + IVec3::X, fire(false));
+        w.set(at + IVec3::new(2, 0, 2), crate::world::nether_biome_blocks::SOUL_TORCH);
+        w.set(at + IVec3::X * 3, fire(true));
+        let mut e = Entities::new(8);
+        let p = swordsman(&mut e);
+        e.nether_sense(0.05, &w, &c);
+        assert_eq!(e.mobs[p].nether.as_ref().unwrap().goal, Goal::Flee(Flee::Repellent(DVec3::new(3.5, 10., 0.5))));
+        let mut e = Entities::new(8);
+        let h = hoglin_at(&mut e, 0.5, false);
+        w.set(at - IVec3::X * 3, Block::NETHER_PORTAL);
+        e.update(0.05, &w, &c);
+        assert!(e.mobs[h].nether.as_ref().unwrap().pacified > 9.0);
+        for _ in 0..40 {
+            e.update(0.05, &w, &c);
+        }
+        assert!(e.mobs[h].nether.as_ref().unwrap().pacified < 8.0, "sensing it again does not restart the timer");
+        w.set(at - IVec3::X * 3, Block::AIR);
+        for _ in 0..240 {
+            e.update(0.05, &w, &c);
+        }
+        assert_eq!(e.mobs[h].nether.as_ref().unwrap().pacified, 0.0);
+    }
+
+    #[test]
     fn fleeing_hoglins_walk_a_target_away_and_finish_it() {
         // v1.12 Track 5 (MOB-02a): `SetWalkTargetAwayFrom` sets a walk
         // target (the repellent's at 1.0) that `MoveToTargetSink` walks,
@@ -3766,6 +3995,96 @@ mod tests {
     }
 
     #[test]
+    fn adult_hoglins_retreat_on_their_own_strike_and_only_call_visible_adults() {
+        use crate::entity::mob::brain_walk::{Walk, WalkTo};
+        let mut w = Grid::flat(10);
+        let mut e = Entities::new(23);
+        let c = nether(vec![]);
+        let sender = hoglin_at(&mut e, 0.5, false);
+        let peer = hoglin_at(&mut e, -2.5, false);
+        let hidden = hoglin_at(&mut e, 0.5, false);
+        e.mobs[hidden].pos.z -= 4.0;
+        let baby = hoglin_at(&mut e, -4.5, true);
+        for y in 10..=12 {
+            w.set(IVec3::new(0, y, -2), Block::STONE);
+        }
+        let piglin = e.mobs.len();
+        for x in [2., 4., 6.] {
+            let i = swordsman(&mut e);
+            e.mobs[i].pos.x = x;
+            e.mobs[i].nether.as_mut().unwrap().cannot_hunt = true;
+        }
+        e.nether_sense(0.05, &w, &c);
+        let attacker = e.mobs[sender].uid;
+        let target = e.mobs[piglin].uid;
+        let foe = Foe::Mob(target);
+        e.nether_hurt(sender, foe);
+        let n = e.mobs[sender].nether.as_ref().unwrap();
+        assert_eq!(n.foe, Some(foe));
+        assert_eq!(n.flee_from, None, "the hurt alone starts a fight");
+        assert_eq!(e.mobs[peer].nether.as_ref().unwrap().foe, Some(foe));
+        assert_eq!(e.mobs[hidden].nether.as_ref().unwrap().foe, None);
+        let pos = e.mobs[piglin].pos;
+        e.mobs[sender].set_walk(Some(Walk { to: WalkTo::Point(pos), speed: 1.0, close: 0 }));
+        let closer = Foe::Player(PlayerId::HOST);
+        let at = e.mobs[peer].pos + DVec3::Z;
+        e.mobs[peer].nether.as_mut().unwrap().goal = Goal::Attack { foe: closer, pos: at };
+        e.resolve_mob_hits(&mut vec![EntityEvent::MobHit {
+            attacker,
+            target,
+            damage: 1.0,
+            knockback: DVec3::ZERO,
+            melee: true,
+        }]);
+        for (i, expected) in [(sender, Some(foe)), (peer, Some(closer)), (hidden, None), (baby, None)] {
+            let n = e.mobs[i].nether.as_ref().unwrap();
+            assert_eq!(n.flee_from, expected, "hoglin {i}");
+            if expected.is_some() {
+                assert!(n.foe.is_none() && !e.mobs[i].walk_pending());
+                assert!((5.0..=20.0).contains(&n.flee_left));
+            }
+        }
+        e.nether_sense(0.05, &w, &c);
+        assert!(matches!(e.mobs[sender].nether.as_ref().unwrap().goal, Goal::Flee(Flee::Threat(f, _)) if f == foe));
+        e.mobs.pop();
+        e.nether_sense(1., &w, &c);
+        assert_eq!(e.mobs[sender].nether.as_ref().unwrap().flee_left, 0.0, "equal numbers");
+    }
+
+    #[test]
+    fn brutes_count_for_piglins_but_only_ordinary_adults_join_a_retreat() {
+        let w = Grid::flat(10);
+        let c = nether(vec![]);
+        let mut e = Entities::new(15);
+        let piglin = swordsman(&mut e);
+        let peer = swordsman(&mut e);
+        e.mobs[peer].pos.z += 2.;
+        for m in &mut e.mobs {
+            m.nether.as_mut().unwrap().cannot_hunt = true;
+        }
+        let brute = e.mobs.len();
+        e.spawn(MobKind::PiglinBrute, DVec3::new(0.5, 10., 4.5));
+        let attacker = e.mobs.len();
+        for x in [1.5, 3., 4.5] {
+            hoglin_at(&mut e, x, false);
+        }
+        e.nether_sense(0.05, &w, &c);
+        let foe = Foe::Mob(e.mobs[attacker].uid);
+        e.nether_hurt(piglin, foe);
+        assert_eq!(e.mobs[piglin].nether.as_ref().unwrap().foe, Some(foe), "three against three");
+        hoglin_at(&mut e, 6., false);
+        e.nether_sense(1., &w, &c);
+        e.nether_hurt(piglin, foe);
+        for i in [piglin, peer] {
+            let n = e.mobs[i].nether.as_ref().unwrap();
+            assert_eq!(n.flee_from, Some(foe));
+            assert!(n.foe.is_none());
+            assert!((30.0..=120.0).contains(&n.hunt_cooldown));
+        }
+        assert_eq!(e.mobs[brute].nether.as_ref().unwrap().flee_from, None);
+    }
+
+    #[test]
     fn hit_hoglins_rally_the_herd_and_babies_run() {
         let world = Grid::flat(10);
         let mut far = player(DVec3::new(40.0, 10.0, 0.5));
@@ -3781,7 +4100,7 @@ mod tests {
         assert_eq!(e.mobs[b].nether.as_ref().unwrap().foe, Some(Foe::Player(PlayerId::HOST)));
         assert_eq!(e.mobs[c].nether.as_ref().unwrap().foe, None, "babies aren't rallied");
         e.attack(c, DVec3::X, 1.0);
-        assert!(e.mobs[c].nether.as_ref().unwrap().flee_left >= RETREAT.0);
+        assert!((5.0..=20.0).contains(&e.mobs[c].nether.as_ref().unwrap().flee_left));
     }
 
     #[test]

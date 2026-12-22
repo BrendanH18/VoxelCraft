@@ -17,10 +17,13 @@
 //! player takes from the output or the furnace is broken; hoppers take the
 //! output without it.
 
+use std::sync::Arc;
+
 use glam::IVec3;
 
 use super::World;
 use super::block::Block;
+use crate::datapack::active;
 use crate::inventory::{Stack, stack_from_str, stack_to_string};
 use crate::item::Item;
 
@@ -63,9 +66,13 @@ impl FurnaceKind {
     /// The cooking recipe for `item` here: its result, `cookingtime` and
     /// `experience` (v1.7 Track 1: a data pack's own).
     pub fn recipe(self, item: Item) -> Option<CookRecipe> {
+        self.recipe_in(item, active::snapshot(active::RECIPES).as_deref())
+    }
+
+    fn recipe_in(self, item: Item, packs: Option<&active::Active>) -> Option<CookRecipe> {
         // v1.6 Track 1: a data pack's cooking recipe, or a built-in one a
         // pack replaced.
-        if let Some(a) = crate::datapack::active::active() {
+        if let Some(a) = packs {
             use crate::datapack::recipes::Cooking;
             let kind = match self {
                 Self::Normal => Cooking::Smelting,
@@ -149,12 +156,12 @@ pub struct CookRecipe {
 /// [`recipe_key`]'s item, which stands for exactly one 26.3 recipe; a data
 /// pack's recipe (v1.8 Track 6) by its own id in `pack`, so two pack
 /// recipes with one input and result keep a tally each.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct RecipeUse {
     pub recipe: Item,
     /// The data pack recipe's id (`ns:path`); `None` for a built-in recipe
     /// and for an entry saved before v1.8.
-    pub pack: Option<&'static str>,
+    pub pack: Option<Arc<str>>,
     pub xp: f32,
     pub count: u32,
 }
@@ -169,24 +176,11 @@ impl RecipeUse {
     /// recipe as it stands (`getRecipesToAwardAndPopExperience` looks each
     /// id up), and one no pack has any more pays nothing (`None`).
     fn experience(&self) -> Option<f32> {
-        match self.pack {
+        match self.pack.as_deref() {
             None => Some(self.xp),
             Some(id) => crate::datapack::active::active()?.recipes.cooking_experience(id),
         }
     }
-}
-
-/// Recipe ids are kept for the session (the tally is `Copy` and compared
-/// every furnace tick); one allocation per distinct pack recipe id.
-fn intern_recipe_id(id: &str) -> &'static str {
-    static SEEN: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
-    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(t) = seen.iter().find(|t| **t == id) {
-        return t;
-    }
-    let t: &'static str = Box::leak(id.to_owned().into_boxed_str());
-    seen.push(t);
-    t
 }
 
 /// A recipe id's characters (`[a-z0-9_.-]` and `/` in the path), with one
@@ -480,10 +474,11 @@ impl Furnace {
 
     /// `setRecipeUsed`: one more of the recipe. A pack recipe's entry is
     /// found by its id alone, a built-in one's by its item.
-    fn record(&mut self, recipe: Item, pack: Option<&'static str>, xp: f32) {
-        match self.recipes_used.iter_mut().find(|r| r.pack == pack && (pack.is_some() || r.recipe == recipe)) {
+    fn record(&mut self, recipe: Item, pack: Option<&str>, xp: f32) {
+        match self.recipes_used.iter_mut().find(|r| r.pack.as_deref() == pack && (pack.is_some() || r.recipe == recipe))
+        {
             Some(r) => r.count = r.count.saturating_add(1),
-            None => self.recipes_used.push(RecipeUse { recipe, pack, xp, count: 1 }),
+            None => self.recipes_used.push(RecipeUse { recipe, pack: pack.map(Arc::from), xp, count: 1 }),
         }
     }
 
@@ -499,7 +494,9 @@ impl Furnace {
         let has_input = self.input.is_some();
         let has_fuel = self.fuel.is_some();
         if is_lit || has_fuel && has_input {
-            let recipe = self.input.and_then(|input| Some((input, self.kind.recipe(input.item)?)));
+            // The recipe index and its saved name must come from the same install.
+            let packs = active::snapshot(active::RECIPES);
+            let recipe = self.input.and_then(|input| Some((input, self.kind.recipe_in(input.item, packs.as_deref())?)));
             match recipe {
                 Some((input, r)) if self.can_burn(r.result) => {
                     if !is_lit {
@@ -536,10 +533,7 @@ impl Furnace {
                             self.cook = 0;
                             self.cook_total = cook_ticks_for(r.time, self.speed);
                             self.burn(input, r.result);
-                            let pack = r.pack.and_then(|i| {
-                                let id = crate::datapack::active::active()?.recipes.recipe_id(i)?;
-                                Some(intern_recipe_id(id))
-                            });
+                            let pack = r.pack.and_then(|i| packs.as_ref()?.recipes.recipe_id(i));
                             self.record(recipe_key(input.item, r.result.item), pack, r.xp);
                         }
                     } else {
@@ -647,7 +641,7 @@ impl Furnace {
         } else {
             self.recipes_used
                 .iter()
-                .map(|r| match r.pack {
+                .map(|r| match r.pack.as_deref() {
                     None => format!("{}:{}:{}", r.recipe.0, r.xp, r.count),
                     Some(id) => format!("{}@{}:{}:{}", r.recipe.0, id.replace(':', "@"), r.xp, r.count),
                 })
@@ -691,7 +685,7 @@ impl Furnace {
                     None => (recipe, None),
                     Some((recipe, id)) => {
                         let id = id.replacen('@', ":", 1);
-                        (recipe, Some(intern_recipe_id(Some(id.as_str()).filter(|id| valid_recipe_id(id))?)))
+                        (recipe, Some(Arc::from(valid_recipe_id(&id).then_some(id)?)))
                     }
                 };
                 recipes_used.push(RecipeUse { recipe: Item(recipe.parse().ok()?), pack, xp, count: int(count)? });
@@ -768,11 +762,13 @@ impl World {
     }
 
     /// Keeps the furnace table in step with a block change at `p`.
-    pub(super) fn track_furnace(&mut self, p: IVec3, old: Block, new: Block) {
-        if is_furnace(old) && !is_furnace(new) {
+    pub(super) fn track_furnace(&mut self, p: IVec3, old: Block, new: Block, side_effects: bool) {
+        if is_furnace(old) && (!is_furnace(new) || FurnaceKind::of(old) != FurnaceKind::of(new)) {
             // Contents and stored experience don't depend on `block_drops`
             // (`AbstractFurnaceBlockEntity.preRemoveSideEffects`).
-            if let Some(mut f) = self.furnaces.remove(&p) {
+            if let Some(mut f) = self.furnaces.remove(&p)
+                && side_effects
+            {
                 self.drops.extend(f.take_all().into_iter().map(|s| (p, s)));
                 // `preRemoveSideEffects` pops the tally at the block's centre.
                 // v1.0 second gap round R15: one award per recipe.
@@ -782,7 +778,8 @@ impl World {
                     }
                 }
             }
-        } else if is_furnace(new) {
+        }
+        if is_furnace(new) {
             self.furnaces.entry(p).or_default().kind = FurnaceKind::of(new);
         }
     }

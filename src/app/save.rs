@@ -87,8 +87,7 @@ impl Game {
         props.insert("name".to_string(), self.world_name.clone());
         props.insert("terrain".to_string(), self.terrain_version.to_string());
         // Save what's held or on the crafting grid as if the screen closed.
-        let mut inventory = self.session.inventory.clone();
-        inventory.return_stacks(self.craft.cells.iter().chain(&self.session.work).flatten().copied());
+        let inventory = self.session.inventory_for_save(&self.craft);
         props.insert("inventory".to_string(), inventory.serialize());
         props.insert("health".to_string(), self.session.vitals.health.to_string());
         props.insert("air".to_string(), format!("{:.2}", self.session.vitals.air));
@@ -442,6 +441,11 @@ impl Game {
         self.owned_pearls.sync(&mut self.mobs.entities, self.dimension, |id| agents.online(id));
     }
 }
+
+// Exercise the private startup and save paths alongside the storage tests.
+#[cfg(test)]
+#[path = "../../tests/save_compat/game.rs"]
+mod release_tests;
 
 #[cfg(test)]
 mod tests {

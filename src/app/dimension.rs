@@ -367,12 +367,55 @@ pub(super) fn dimension_props(props: &BTreeMap<String, String>) -> BTreeMap<Stri
     props.iter().filter(|(k, _)| DIMENSION_KEYS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
-/// Vehicles save their riders by player ID in the level that owns them.
-pub(super) fn restore_vehicle(session: &mut voxelcraft::session::PlayerSession, entities: &crate::entity::Entities) {
-    session.player.vehicle = entities.mount_for_player(session.id).or_else(|| entities.claim_rider(session.id));
-}
-
 impl Game {
+    /// The save belongs to the vehicle's level. Only a living player
+    /// saved in this level can still own a seat. In particular, travelling
+    /// back to a previously unloaded level is not a host login.
+    fn restore_rides(&mut self, resume_host: bool) {
+        use crate::entity::PlayerId;
+        let seats = self.mobs.entities.saved_player_seats();
+        if seats.is_empty() {
+            return;
+        }
+        let d = self.dimension;
+        let mut returning: std::collections::BTreeSet<_> = self
+            .agents
+            .offline
+            .values()
+            .filter(|p| p["dimension"] == d.name() && p["health"].as_f64().unwrap_or(20.0) > 0.0)
+            .filter_map(super::agents::profile_id)
+            .collect();
+        // A returning guest may already have left the offline list while
+        // opening this level. Inactive controller profiles stay in memory.
+        for (_, b) in self.all_profiles() {
+            if !b.agent.session.vitals.is_dead()
+                && !b.follows_host
+                && b.dimension.unwrap_or(self.host_dimension_now()) == d
+            {
+                returning.insert(b.id);
+            }
+        }
+        let mut guests = Vec::new();
+        for (player, vehicle) in seats {
+            if player == PlayerId::HOST
+                && resume_host
+                && !self.session.vitals.is_dead()
+                && self.session.player.vehicle.is_none()
+            {
+                self.session.player.vehicle = Some(vehicle);
+            } else if returning.remove(&player) {
+                guests.push((player, vehicle));
+            } else {
+                self.mobs.entities.leave_vehicle(player, vehicle);
+            }
+        }
+        // An obsolete second seat must not make a sole rider look like
+        // one of two returning players, regardless of the boarding order.
+        for (player, vehicle) in guests {
+            self.mobs.entities.park_vehicle(player, vehicle);
+        }
+    }
+
     /// Tells the player what a damaged save lost (v1.0 Track 1): the whole
     /// notice goes to chat, and the action bar points there.
     pub(super) fn report_load_damage(&mut self, notice: &str) {
@@ -448,7 +491,8 @@ impl Game {
     }
 
     /// Sets up a freshly loaded dimension's containers and items.
-    pub(super) fn restore_dimension(&mut self, props: &BTreeMap<String, String>) {
+    pub(super) fn restore_dimension(&mut self, props: &BTreeMap<String, String>, resume_host: bool) {
+        self.mobs.entities.dimension = self.dimension;
         self.tickets = props
             .get(super::levels::TICKETS_KEY)
             .map_or_else(Default::default, |t| voxelcraft::world::tickets::Tickets::load(t));
@@ -549,13 +593,7 @@ impl Game {
         if let Some(t) = props.get("entity_ids") {
             self.mobs.entities.load_entity_ids(t);
         }
-        // A background level seats its guests as they join it.
-        if !self.unattended {
-            restore_vehicle(&mut self.session, &self.mobs.entities);
-            for bot in self.agents.players.values_mut() {
-                restore_vehicle(&mut bot.agent.session, &self.mobs.entities);
-            }
-        }
+        self.restore_rides(resume_host);
         self.mobs.entities.fight = self
             .world
             .generator
@@ -573,11 +611,27 @@ impl Game {
     /// save failed: the current dimension stays loaded and the portal locks
     /// until the player steps out.
     pub(super) fn switch_dimension(&mut self, to: Dimension, arrival: Arrival) -> bool {
-        // An open ender chest hands its contents back before the world goes.
-        if let super::Container::Chest(pos) = self.body.container
-            && self.inventory_open
-        {
-            self.close_ender_chest(pos);
+        let keep = self.keeps_levels();
+        // Finish before the old level is serialized, including overflow,
+        // a lent ender chest and the other end of each ride. A vehicle
+        // crossing a portal with the host is already in carried_vehicle.
+        if self.lan.client.is_none() {
+            if self.inventory_open {
+                self.toggle_inventory();
+            } else {
+                self.session.close_menu(&mut self.mobs.entities, &mut self.craft);
+            }
+            self.session.end_level_actions(&mut self.mobs.entities);
+            for (name, bot) in &mut self.agents.players {
+                if bot.active && !(keep && bot.lan_guest) {
+                    bot.agent.leave_level(&mut self.mobs.entities);
+                    if bot.lan_guest {
+                        self.lan.forget_menu(name);
+                    } else {
+                        self.pads.forget_menu(name);
+                    }
+                }
+            }
         }
         // Scripted runs (screenshots, benchmarks) never write saves.
         if self.settings_path.is_some() {
@@ -604,7 +658,6 @@ impl Game {
         // the host's. Without region storage to save it to (a LAN client's
         // world, or one whose region files couldn't open) the level left
         // goes, as before.
-        let keep = self.lan.client.is_none() && (self.world.writes_records() || self.settings_path.is_none());
         let from = self.dimension;
         if let Some(i) = self.level_index(to) {
             log::info!("travelling to the {}, which runs in the background", to.name());
@@ -619,12 +672,6 @@ impl Game {
             if keep {
                 self.levels.push(level);
             }
-            self.session.player.vehicle = None;
-            for bot in self.agents.players.values_mut().filter(|b| b.follows_host) {
-                bot.agent.session.player.vehicle = None;
-            }
-            self.renderer.clear_world();
-            self.particles.clear();
         } else {
             let (chunks, props, notice) = load_dimension(&self.storage, to, &self.overworld_props);
             let (seed, generation) = (self.world.generator.seed, self.world.generator.generation);
@@ -667,14 +714,16 @@ impl Game {
                 // they fly in, saved with their owners until it's back.
                 self.owned_pearls.leave_level(&mut { entities }, from);
             }
-            self.renderer.clear_world();
-            self.particles.clear();
             self.dimension = to;
-            self.restore_dimension(&props);
+            self.restore_dimension(&props, false);
             if let Some(notice) = notice.into_iter().chain(region_notice).reduce(|a, b| format!("{a} {b}")) {
                 self.report_load_damage(&notice);
             }
         }
+        if let Some(renderer) = self.renderer.get_mut() {
+            renderer.clear_world();
+        }
+        self.particles.clear();
         // v1.10 Track 1: the guests left behind are in a background level
         // now; their IDs stay reserved.
         self.refresh_away_ids();
@@ -687,10 +736,7 @@ impl Game {
             self.portal = Default::default();
         }
         self.arrival = Some(arrival);
-        self.session.sleeping = None;
         self.body.actions.reset();
-        self.session.cancel_mining();
-        self.session.cancel_consumption();
         self.session.player.vel = DVec3::ZERO;
         self.session.vitals.reset_fall();
         true
@@ -1338,6 +1384,7 @@ impl Game {
         let Some(id) = self.session.player.vehicle else { return false };
         self.lan.client.is_none()
             && self.mobs.entities.vehicle_aabb(id).is_some()
+            && !self.mobs.entities.mount(id).is_some_and(|m| m.riding.is_some())
             && !self.mobs.entities.vehicle_has_other_riders(id, crate::entity::PlayerId::HOST)
     }
 

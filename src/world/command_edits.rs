@@ -11,7 +11,11 @@ use super::wood::entities::SignEntity;
 /// What a cell keeps besides its block, for `/clone`.
 #[derive(Clone, Default)]
 pub struct Contents {
-    chest: Option<super::chest::Chest>,
+    // A large area includes many empty cells. Keep inventories and books
+    // off the per-cell record until there is one to copy.
+    chest: Option<Box<super::chest::Chest>>,
+    lectern: Option<Box<super::workstations::Lectern>>,
+    kept: super::kept::Kept,
     sign: Option<SignEntity>,
     /// v1.5: a command block's command and settings.
     command_block: Option<super::command_block::Entity>,
@@ -19,7 +23,11 @@ pub struct Contents {
 
 impl Contents {
     pub fn is_empty(&self) -> bool {
-        self.chest.is_none() && self.sign.is_none() && self.command_block.is_none()
+        self.chest.is_none()
+            && self.lectern.is_none()
+            && self.kept.is_empty()
+            && self.sign.is_none()
+            && self.command_block.is_none()
     }
 }
 
@@ -33,16 +41,27 @@ impl World {
             return false;
         }
         let flags = flags::UPDATE_CLIENTS
+            | flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS
             | if strict {
                 flags::UPDATE_KNOWN_SHAPE | flags::UPDATE_SUPPRESS_DROPS | flags::UPDATE_SKIP_ON_PLACE
             } else {
                 0
             };
-        let spilled = self.drops.len();
-        let changed = self.edit_exact_flags(p, block, flags);
-        let new = self.drops.split_off(spilled);
-        self.drops.extend(new.into_iter().filter(|(q, _)| *q != p));
-        changed
+        self.edit_exact_flags(p, block, flags)
+    }
+
+    /// StructureTemplate clears a block entity before installing the
+    /// template's data. With no data, ordinary placement uses just
+    /// UPDATE_CLIENTS and lets the old inventory spill. Strict placement
+    /// suppresses side effects in both cases.
+    pub(crate) fn place_template_block(&mut self, p: IVec3, block: Block, strict: bool, has_data: bool) -> bool {
+        if strict || has_data {
+            self.place_by_command(p, block, strict)
+        } else {
+            self.contains_y(p.y)
+                && self.get_block(p).is_some_and(|old| old != block)
+                && self.edit_exact_flags(p, block, flags::UPDATE_CLIENTS)
+        }
     }
 
     /// `updateNeighboursOnBlockSet` for a cell that held `old`, once every
@@ -60,21 +79,35 @@ impl World {
         self.break_unsupported_portals(p);
     }
 
-    /// The contents `/clone` copies: a chest's or barrel's items, a
-    /// sign's text and a command block's command and settings.
+    /// Take a snapshot before a move clears any source cells. A pending
+    /// table stays pending and a lectern keeps its book and open page.
     pub fn contents(&self, p: IVec3) -> Contents {
         Contents {
-            chest: self.chest(p).copied(),
+            chest: self.chest(p).copied().map(Box::new),
+            lectern: self.lectern_at(p).copied().map(Box::new),
+            kept: self.kept(p),
             sign: self.wood.sign(p).cloned(),
             command_block: self.command_block(p).cloned(),
         }
     }
 
     pub fn set_contents(&mut self, p: IVec3, contents: &Contents) {
-        if let Some(chest) = contents.chest
-            && let Some(there) = self.chest_mut(p)
+        if let Some(chest) = contents.chest.as_deref()
+            && let Some(there) = self.chest_slots_mut_raw(p)
         {
-            *there = chest;
+            *there = *chest;
+        }
+        // The lock, custom name and pending loot table share one record.
+        // Cloning a plain chest over a named one must clear it, too.
+        if self.kept(p) != contents.kept && self.get_block(p).and_then(super::kept::holder).is_some() {
+            self.store_kept(p, contents.kept);
+        }
+        // An empty source must also clear the destination when both
+        // lecterns have the same block state.
+        let source = contents.lectern.as_deref();
+        if self.lectern_at(p) != source && self.get_block(p).is_some_and(super::workstations::is_lectern) {
+            self.load_lectern(p, source.map(|l| l.book), source.map_or(0, |l| l.page as i64));
+            self.container_changed(p);
         }
         if let Some(sign) = &contents.sign {
             self.put_sign(p, sign.clone());
@@ -90,6 +123,8 @@ impl World {
     /// Whether two cells hold the same contents (`execute if blocks`).
     pub fn same_contents(&self, a: IVec3, b: IVec3) -> bool {
         self.chest(a) == self.chest(b)
+            && self.kept(a) == self.kept(b)
+            && self.lectern_at(a) == self.lectern_at(b)
             && self.wood.sign(a) == self.wood.sign(b)
             && self.command_block(a) == self.command_block(b)
     }

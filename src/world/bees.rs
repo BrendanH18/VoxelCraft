@@ -228,16 +228,20 @@ impl World {
             }
         }
     }
-    pub(in crate::world) fn track_beehives(&mut self, p: IVec3, old: Block, new: Block) {
-        if hive(old).is_some() && hive(new).is_none() {
+    pub(in crate::world) fn track_beehives(&mut self, p: IVec3, old: Block, new: Block, side_effects: bool) {
+        if let Some((nest, ..)) = hive(old)
+            && hive(new).is_none_or(|h| h.0 != nest)
+        {
             self.beehives.active.remove(&p.to_array());
             self.beehives.flowers.remove(&p.to_array());
             if let Some(h) = self.beehives.hives.remove(&p.to_array())
+                && side_effects
                 && !self.blast_suppresses_bee_release
             {
                 self.beehives.released.extend(h.bees.into_iter().flatten().map(|b| (p, b)));
             }
-        } else if let Some((_, _, honey)) = hive(new) {
+        }
+        if let Some((_, _, honey)) = hive(new) {
             self.beehives.active.insert(p.to_array());
             self.beehives.hives.entry(p.to_array()).or_default().honey = honey;
         }
@@ -464,7 +468,7 @@ impl World {
             let Some(b) = self.get_block(q) else {
                 return false;
             };
-            if super::utilities::campfire_of(b).is_some_and(|c| c.lit) {
+            if super::utilities::campfire::is_lit_campfire(b) {
                 return true;
             }
             if self
@@ -473,9 +477,7 @@ impl World {
                 .iter()
                 .any(|b| b.min[0] < 10 && b.max[0] > 6 && b.min[2] < 10 && b.max[2] > 6)
             {
-                return self
-                    .get_block(q - IVec3::Y)
-                    .is_some_and(|b| super::utilities::campfire_of(b).is_some_and(|c| c.lit));
+                return self.get_block(q - IVec3::Y).is_some_and(super::utilities::campfire::is_lit_campfire);
             }
         }
         false
@@ -593,9 +595,14 @@ impl World {
         true
     }
     pub fn bee_grow_crop(&mut self, p: IVec3) -> bool {
+        use crate::datapack::game_tags::{BlockTag, block};
         let Some(b) = self.get_block(p) else {
             return false;
         };
+        // `BeeGrowCropGoal` still needs a block with a supported growth step.
+        if block(BlockTag::BeeGrowables, b) == Some(false) {
+            return false;
+        }
         let next = if let Some(age) = super::sniffer_plants::torch_age(b) {
             Some(if age == 0 { Block(b.0 + 1) } else { super::sniffer_plants::TORCHFLOWER })
         } else if let Some((crop, age)) = b.as_crop() {

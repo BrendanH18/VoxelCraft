@@ -2082,6 +2082,18 @@ names and the `"lore"` component in `inventory::extra::MODELLED`. The
 the [LAN protocol](lan.md#authority-and-wire-format) from 20 to 21 for a
 list of replacements in tag 57. No new tags or saved IDs are needed.
 
+### Three-month build starting 2026-12-21
+
+The [follow-up work](roadmap.md#three-month-build) advances the
+[LAN protocol](lan.md#authority-and-wire-format) once to 22. The State
+packet (5) carries [appearance](verification/2026-12-21-lan-appearance.md),
+so reserved tag 59 remains unused. Tag 60 carries the four lines of a
+[sign edit](verification/2026-12-21-sign-interactions.md) and its editor
+serial. Tag 61 carries a [lectern page](verification/2026-12-21-books-lore.md).
+Tag 62 remains unused. No content, terrain generation or saved enum
+numbers were allocated. The optional sign `sx:` record supplements the
+old text records. Book resolution and lore use the existing stack fields.
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

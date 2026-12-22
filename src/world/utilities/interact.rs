@@ -68,7 +68,14 @@ pub fn takes_use(world: &World, pos: IVec3, held: Option<Item>) -> bool {
         || super::decorated_pot_of(b).is_some()
         || super::ender_chest_of(b).is_some()
         || super::cauldron::takes(b, held)
-        || (campfire_of(b).is_some() && held.is_some_and(|i| super::campfire::recipe(i).is_some()))
+        || campfire_of(b).is_some_and(|c| {
+            held.is_some_and(|i| {
+                super::campfire::recipe(i).is_some()
+                    || (c.lit
+                        && crate::datapack::game_tags::item(crate::datapack::game_tags::ItemTag::DousesCampfires, i)
+                            == Some(true))
+            })
+        })
         || anchor_charges(b).is_some_and(|c| (anchor_fuel(held) && c < 4) || c > 0)
 }
 
@@ -189,6 +196,7 @@ pub fn use_block(
         // `FlintAndSteelItem`/`FireChargeItem.useOn`: light a dry, unlit fire.
         if (item == Item::FLINT_AND_STEEL || item == Item::FIRE_CHARGE)
             && super::campfire::can_light(b)
+            && super::campfire::accepts_igniter(b)
             && mode.can_build()
         {
             world.set_block(pos, campfire(Campfire { lit: true, ..c }));
@@ -201,15 +209,17 @@ pub fn use_block(
             }
             return Some(Effect::Lit { charge: item == Item::FIRE_CHARGE });
         }
-        // `ShovelItem.useOn`: dowse a lit fire (never from below).
-        if item.as_tool().is_some_and(|(kind, _)| kind == ToolKind::Shovel)
-            && c.lit
+        // `CampfireBlock.useItemOn`: #douses_campfires (shovels by
+        // default). Keep the game's existing underside restriction.
+        if crate::datapack::game_tags::item_or(crate::datapack::game_tags::ItemTag::DousesCampfires, item, || {
+            item.as_tool().is_some_and(|(kind, _)| kind == ToolKind::Shovel)
+        }) && c.lit
             && face != IVec3::NEG_Y
             && mode.can_build()
         {
             world.set_block(pos, campfire(Campfire { lit: false, ..c }));
             if !creative {
-                inventory.wear(slot, crate::mining::wear(item, false));
+                inventory.wear(slot, 1);
             }
             return Some(Effect::Doused);
         }

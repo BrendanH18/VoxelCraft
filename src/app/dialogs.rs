@@ -101,12 +101,7 @@ enum Incoming {
 }
 
 impl Dialogs {
-    pub fn new(packs: &voxelcraft::datapack::DataPacks) -> Self {
-        let mut warnings = Vec::new();
-        let registry = Registry::from_packs(packs, &mut warnings);
-        for w in warnings {
-            log::warn!("{w}");
-        }
+    pub fn new(registry: Registry) -> Self {
         Self { registry, ..Self::default() }
     }
 }
@@ -164,15 +159,6 @@ fn signed(line: &str) -> bool {
 }
 
 impl Game {
-    /// v1.8 Track 7: the registry after a data pack install or reload.
-    pub(super) fn rebuild_dialogs(&mut self) {
-        let mut warnings = Vec::new();
-        self.dialogs.registry = Registry::from_packs(self.data_packs.packs(), &mut warnings);
-        for w in warnings {
-            log::warn!("{w}");
-        }
-    }
-
     /// `ClientCommonPacketListenerImpl.showDialog`: a dialog on this
     /// screen, in the place of a dialog on top, else over the screen open
     /// (or over play).

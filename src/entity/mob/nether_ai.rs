@@ -4,8 +4,9 @@
 
 use glam::{DVec3, IVec3};
 
+use super::brain_walk::{Walk, WalkTo};
 use super::{ATTACK_RANGE, Ai, Ctx, EntityEvent, Mob, MobKind, MobSound, MobWorld, Rng, line_of_sight};
-use crate::entity::nether::{Foe, Goal, LavaGoal, Weapon, ZOMBIFY_TIME};
+use crate::entity::nether::{Flee, Foe, Goal, LavaGoal, Weapon, ZOMBIFY_TIME};
 use crate::world::block::Block;
 use crate::world::terrain::Dimension;
 
@@ -67,6 +68,7 @@ impl Mob {
         n.celebrate_left = (n.celebrate_left - dt).max(0.0);
         n.dancing &= n.celebrate_left > 0.0;
         n.flee_left = (n.flee_left - dt).max(0.0);
+        n.pacified = (n.pacified - dt).max(0.0);
         n.universal = (n.universal - dt).max(0.0);
         n.foe_left -= dt;
         if n.foe_left <= 0.0 {
@@ -83,11 +85,14 @@ impl Mob {
         }
         if n.offhand.is_some() {
             // Standing still, gazing at the gold in its hand.
+            n.charge = 0.0;
             n.admire_left -= dt;
             if n.admire_left <= 0.0 {
                 n.barter = true;
             }
             self.ai = Ai::Idle;
+            self.head.target = None;
+            self.stop_brain_walk();
             // The admiring pose holds the head down (`PiglinModel`'s
             // `ADMIRING_ITEM`); the game draws it from the look.
             let ahead = super::spear::view_vector(34.4, self.yrot());
@@ -95,11 +100,22 @@ impl Mob {
             self.set_look_at(eye + ahead, super::head::HEAD_ROT_SPEED, super::head::MAX_HEAD_X_ROT);
             return Some((None, 0.0));
         }
-        if !matches!(n.goal, Goal::None | Goal::Flee(_)) {
-            // The game's own walks and fights take `WALK_TARGET`.
-            self.walking.walk = None;
+        let goal = n.goal;
+        let left_fight = self.ai == Ai::Chase && !matches!(goal, Goal::Attack { .. });
+        if left_fight {
+            self.head.target = None;
+            n.charge = 0.0;
         }
-        match n.goal {
+        // Crossbow pursuit uses the brain walk across ticks. On leaving
+        // the fight, release its entity tracker before idle movement runs.
+        if left_fight
+            || self.walk_pending()
+                && (matches!(goal, Goal::Walk(_) | Goal::Fetch(_))
+                    || matches!(goal, Goal::Attack { .. }) && self.nether_weapon() != Weapon::Crossbow)
+        {
+            self.stop_brain_walk();
+        }
+        match goal {
             Goal::None => {
                 // v1.12 Track 5 (MOB-02a): a fight, fetch or flee that ended
                 // leaves no direction to wander or panic along without a path.
@@ -130,45 +146,39 @@ impl Mob {
                 // `GoToWantedItem` sets only the walk target.
                 Some((self.pursue(world, at, speed, true, false, rng), speed))
             }
-            Goal::Flee(from) => {
+            Goal::Flee(flee) => {
                 self.ai = Ai::Panic;
-                // v1.12 Track 5 (MOB-02a): `SetWalkTargetAwayFrom` (the
-                // piglin's `AVOID_TARGET` at 1.0, interrupting its walk; the
-                // hoglin's at 1.3, and its repellent at 1.0, interrupting)
-                // keeps a walk target that already leads away and otherwise
-                // sets one of ten tries of `LandRandomPos.getPosAway(16, 7)`;
-                // `MoveToTargetSink` walks its path, rather than a direction
-                // one block along.
-                let repellent = n.repellent == Some(from);
-                let modifier = if self.kind == MobKind::Hoglin && !repellent { 1.3 } else { 1.0 };
-                let interrupt = self.kind != MobKind::Hoglin || repellent;
-                let walk = self.walking.walk;
-                let keep = match walk {
-                    Some(_) if !interrupt => true,
-                    Some(w) if w.speed == modifier => match w.to {
-                        super::brain_walk::WalkTo::Point(p) => (p - self.pos).dot(from - self.pos) < 0.0,
-                        _ => false,
-                    },
-                    _ => false,
+                // SetWalkTargetAwayFrom. The desired distance bounds the
+                // choice of a new walk, never how far the sink may take it.
+                let hoglin = self.kind == MobKind::Hoglin;
+                let (from, modifier, distance, interrupt) = match flee {
+                    Flee::Repellent(from) => (from, 1.0, 8.0, hoglin),
+                    Flee::AdultPiglin(_, from) => (from, 0.4, 8.0, false),
+                    Flee::Threat(_, from) if hoglin => (from, 1.3, 15.0, false),
+                    Flee::Threat(_, from) => (from, 1.0, 12.0, true),
                 };
-                if !keep {
+                let keep = self.walking.walk.is_some_and(|w| {
+                    if !interrupt {
+                        return true;
+                    }
+                    let dest = match w.to {
+                        WalkTo::Point(p) => Some(p.floor() + DVec3::splat(0.5)),
+                        WalkTo::Mob(_, at) => Some(at),
+                        WalkTo::Player(id) => ctx.players.iter().find(|t| t.id == id).map(|t| t.pos),
+                    };
+                    w.speed == modifier && dest.is_some_and(|p| (p - self.pos).dot(from - self.pos) < 0.0)
+                });
+                if !keep && from.distance_squared(self.pos) < distance * distance {
                     for _ in 0..10 {
                         if let Some(p) = self.land_pos_away(world, ctx, rng, 0.0, 16.0, 7, from) {
-                            let to = super::brain_walk::WalkTo::Point(p);
-                            self.walking.walk = Some(super::brain_walk::Walk { to, speed: modifier, close: 0 });
+                            self.set_walk(Some(Walk { to: WalkTo::Point(p), speed: modifier, close: 0 }));
                             break;
                         }
                     }
                 }
                 Some(self.walk_sink(world, ctx, rng, (150, 250)).unwrap_or((None, 0.0)))
             }
-            Goal::Attack { foe, pos } => {
-                let at = match foe {
-                    Foe::Player(id) => ctx.players.iter().find(|t| t.id == id).map_or(pos, |t| t.pos),
-                    Foe::Mob(_) => pos,
-                };
-                Some(self.nether_attack(foe, at, speed, dt, world, ctx, rng, events))
-            }
+            Goal::Attack { foe, pos } => Some(self.nether_attack(foe, pos, speed, dt, world, ctx, rng, events)),
         }
     }
 
@@ -179,7 +189,7 @@ impl Mob {
     /// updates: it searches again `reducedTickDelay(200 + nextInt(200))`
     /// updates (200–400 ticks) after the last search.
     pub(super) fn go_to_lava_can_use<W: MobWorld + ?Sized>(&mut self, world: &W, rng: &mut Rng) -> bool {
-        let in_lava = self.nether.as_ref().is_some_and(|n| !n.cold);
+        let in_lava = self.nether.as_ref().is_some_and(|n| n.on_lava);
         let panicking = self.ai == Ai::Panic;
         let speed = self.goal_speed(1.0);
         let Some(n) = self.nether.as_mut() else { return false };
@@ -211,7 +221,7 @@ impl Mob {
     /// no give-up or stay timer: it runs until the strider is in lava or the
     /// lava is gone (Strider's `canContinueToUse`). `None` once it stops.
     pub(super) fn go_to_lava_tick<W: MobWorld + ?Sized>(&mut self, world: &W) -> Option<(Option<DVec3>, f64)> {
-        let in_lava = self.nether.as_ref().is_some_and(|n| !n.cold);
+        let in_lava = self.nether.as_ref().is_some_and(|n| n.on_lava);
         let panicking = self.ai == Ai::Panic;
         let speed = self.goal_speed(1.0);
         let n = self.nether.as_mut()?;
@@ -236,19 +246,22 @@ impl Mob {
         Some((dir, speed))
     }
 
-    /// A strider is cold out of lava (at its feet or just below).
+    /// `Strider.tick`: warmth inside or on a tagged block, and separately
+    /// from lava contact even if a pack removes lava from the block tag.
     pub(super) fn update_strider_cold<W: MobWorld + ?Sized>(&mut self, world: &W) {
+        use crate::datapack::game_tags::{BlockTag, block_or};
         let feet = self.pos.floor().as_ivec3();
-        let warm = |p| world.block(p).is_some_and(|b: Block| b.is_lava());
-        let cold = !warm(feet) && !warm(feet - IVec3::Y);
+        let warm = |b: Block| block_or(BlockTag::StriderWarmBlocks, b, || b.is_lava());
+        let inside = world.block(feet);
+        let below = world.block(feet - IVec3::Y);
         if let Some(n) = self.nether.as_mut() {
-            n.cold = cold;
+            n.on_lava = inside.is_some_and(Block::is_lava) || below.is_some_and(Block::is_lava);
+            n.cold = !inside.is_some_and(|b| b.is_lava() || warm(b)) && !below.is_some_and(warm);
         }
     }
 
-    /// Fights `foe`, whose feet are at `at`: crossbow piglins keep between 5
-    /// and 8 blocks and shoot living targets they can see; other weapons close in
-    /// and strikes once a second.
+    /// Fights `foe` at its current feet position. A crossbow can charge and
+    /// shoot during the last block of its approach.
     #[allow(clippy::too_many_arguments)]
     fn nether_attack<W: MobWorld + ?Sized>(
         &mut self,
@@ -287,11 +300,11 @@ impl Mob {
         }
         let weapon = self.nether_weapon();
         let eye = self.look_eye();
-        let aim = at + DVec3::Y * 1.2;
         if weapon == Weapon::Crossbow {
-            let sees = hdist <= CROSSBOW_RANGE && line_of_sight(world, eye, aim);
+            let d2 = to.length_squared();
+            let visible = line_of_sight(world, eye, at + DVec3::Y * foe_eye);
             let n = self.nether.as_mut().unwrap();
-            if sees {
+            if visible && d2 < CROSSBOW_RANGE.powi(2) {
                 if n.charge == 0.0 {
                     n.aim_at = CROSSBOW_CHARGE + rng.range(CROSSBOW_AIM.0, CROSSBOW_AIM.1);
                 }
@@ -301,7 +314,7 @@ impl Mob {
                     self.attack_anim = 0.35;
                     events.push(EntityEvent::Shoot {
                         from: eye + dir * 0.5,
-                        target: aim,
+                        target: at + DVec3::Y * 1.2,
                         cause: crate::simulation::damage::Cause::PIGLIN_ARROW,
                         shooter: self.uid,
                     });
@@ -312,20 +325,36 @@ impl Mob {
             } else {
                 n.charge = n.charge.min(CROSSBOW_CHARGE);
             }
-            return if !sees {
-                (self.pursue(world, at, speed, false, true, rng), speed)
-            } else if hdist < CROSSBOW_NEAR {
-                (Some(-dir), speed * 0.75)
-            } else {
-                (None, 0.0)
+            // BackUpIfTooClose runs before the range check that can clear
+            // WALK_TARGET. Turn the body to the head and strafe backwards
+            // through MoveControl, including its walkability check.
+            if self.walking.walk.is_none() && visible && d2 < CROSSBOW_NEAR.powi(2) {
+                if self.look.ready() {
+                    self.put_java_yrot(self.look.head);
+                }
+                self.face = Some(self.yaw);
+                self.set_ground_strafe(-0.75, 0.0);
+            }
+            // SetWalkTargetFromAttackTargetIfTargetOutOfReach uses a
+            // one-block margin. Both ranges use Entity.closerThan in 3D.
+            if visible && d2 < (CROSSBOW_RANGE - 1.0).powi(2) {
+                self.stop_brain_walk();
+                return (None, 0.0);
+            }
+            let to = match foe {
+                Foe::Player(id) => WalkTo::Player(id),
+                Foe::Mob(uid) => WalkTo::Mob(uid, at),
             };
+            self.set_walk(Some(Walk { to, speed: 1.0, close: 0 }));
+            return self.walk_sink(world, ctx, rng, (150, 250)).unwrap_or((None, 0.0));
         }
         if weapon == Weapon::GoldenSpear && self.kind == MobKind::Piglin {
-            return self.piglin_spear_fight(foe, at, speed, world, ctx, rng);
+            return self.piglin_spear_fight(at, at + DVec3::Y * foe_eye, speed, world, ctx, rng);
         }
         let tusks = matches!(self.kind, MobKind::Hoglin | MobKind::Zoglin);
         let reach = ATTACK_RANGE + if tusks { self.shape().half_width } else { 0.0 };
-        if hdist <= reach && to.y.abs() < 1.6 && self.attack_cooldown <= 0.0 {
+        let sees = line_of_sight(world, eye, at + DVec3::Y * foe_eye);
+        if sees && hdist <= reach && to.y.abs() < 1.6 && self.attack_cooldown <= 0.0 {
             // `Hoglin.doHurtTarget`: `attackAnimationRemainingTicks = 10`.
             self.attack_anim = if tusks { 10.0 * crate::entity::motion::TICK } else { 0.35 };
             let (base, cause) = self.kind.melee();
@@ -394,10 +423,9 @@ impl Mob {
                 self.thorns_response(target, knockback, rng, events);
             }
         }
-        if hdist <= 0.8 + if tusks { self.shape().half_width } else { 0.0 } {
+        if sees && hdist <= 0.8 + if tusks { self.shape().half_width } else { 0.0 } {
             return (None, 0.0);
         }
-        let sees = line_of_sight(world, eye, aim);
         (self.pursue(world, at, speed, sees, true, rng), speed)
     }
 
@@ -410,29 +438,23 @@ impl Mob {
     /// target while it is out of melee reach.
     fn piglin_spear_fight<W: MobWorld + ?Sized>(
         &mut self,
-        foe: Foe,
         at: DVec3,
+        eye: DVec3,
         speed: f64,
         world: &W,
         ctx: &Ctx,
         rng: &mut Rng,
     ) -> (Option<DVec3>, f64) {
-        // `EntityTracker(target, true)`: the target's eyes.
-        let eye = match foe {
-            Foe::Player(id) => ctx.players.iter().find(|t| t.id == id).map(|t| t.eye()),
-            Foe::Mob(_) => None,
-        }
-        .unwrap_or(at + DVec3::Y * 1.2);
         if let Some(wish) = self.piglin_spear(world, ctx, at, eye, rng) {
             return wish;
         }
         if !self.nav.is_done() {
             return (self.follow_path(world, speed, true), speed);
         }
-        if (at - self.pos).with_y(0.0).length() <= ATTACK_RANGE {
+        let sees = line_of_sight(world, self.look_eye(), eye);
+        if sees && (at - self.pos).with_y(0.0).length() <= ATTACK_RANGE {
             return (None, 0.0);
         }
-        let sees = line_of_sight(world, self.look_eye(), eye);
         (self.pursue(world, at, speed, sees, true, rng), speed)
     }
 
@@ -539,7 +561,7 @@ impl Mob {
         let (x, z) = (ahead.x.floor() as i32, ahead.z.floor() as i32);
         let y = (self.pos.y + 0.01).floor() as i32;
         let lava_ahead = (0..=4).any(|dy| world.block(glam::IVec3::new(x, y - dy, z)).is_some_and(|b| b.is_lava()));
-        let on_lava = self.nether.as_ref().is_some_and(|n| !n.cold);
+        let on_lava = self.nether.as_ref().is_some_and(|n| n.on_lava);
         Some(if on_lava { lava_ahead } else { lava_ahead || !super::is_cliff(world, self.pos, dir, self.shape()) })
     }
 
@@ -670,6 +692,141 @@ mod tests {
     use crate::entity::{PlayerId, Target};
     use crate::physics::test_util::Grid;
     use glam::IVec3;
+
+    fn crossbow_scene(offset: DVec3) -> (Mob, Ctx) {
+        let mut m = Mob::new(MobKind::Piglin, DVec3::new(0.5, 10.0, 0.5), 0.0);
+        m.on_ground = true;
+        m.set_nether_weapon(Weapon::Crossbow);
+        m.put_java_yrot(0.0);
+        let pos = m.pos + offset;
+        let ctx = Ctx {
+            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
+            players: vec![Target::new(PlayerId::HOST, pos, true)],
+            daylight: 0.0,
+            spawning: false,
+            raining: false,
+            dimension: Dimension::Nether,
+        };
+        m.nether.as_mut().unwrap().goal = Goal::Attack { foe: Foe::Player(PlayerId::HOST), pos };
+        (m, ctx)
+    }
+
+    #[test]
+    fn a_remembered_melee_target_still_needs_a_clear_sight_line() {
+        let (mut m, c) = crossbow_scene(DVec3::X * 1.55);
+        m.set_nether_weapon(Weapon::GoldenSword);
+        m.pos.x = 0.95;
+        let mut w = Grid::flat(10);
+        let mut rng = Rng::new(21);
+        for (block, hit) in [(Block::IRON_BARS, false), (Block::AIR, true)] {
+            for y in 10..12 {
+                w.set(IVec3::new(1, y, 0), block);
+            }
+            let mut events = vec![];
+            m.nether_think(0.05, &w, &c, &mut rng, &mut events);
+            assert_eq!(events.iter().any(|e| matches!(e, EntityEvent::PlayerHit { .. })), hit);
+        }
+    }
+
+    #[test]
+    fn retreat_distance_and_walk_interruptions_depend_on_the_memory() {
+        let w = Grid::flat(10);
+        let (_, c) = crossbow_scene(DVec3::X * 30.);
+        let at = DVec3::new(0.5, 10.0, 0.5);
+        let threat = Foe::Mob(77);
+        for (kind, source, distance, modifier, interrupt) in [
+            (MobKind::Piglin, Flee::Threat(threat, at), 12.0, 1.0, true),
+            (MobKind::Hoglin, Flee::Threat(threat, at), 15.0, 1.3, false),
+            (MobKind::Hoglin, Flee::Repellent(at), 8.0, 1.0, true),
+            (MobKind::Hoglin, Flee::AdultPiglin(77, at), 8.0, 0.4, false),
+            (MobKind::Piglin, Flee::Repellent(at), 8.0, 1.0, false),
+        ] {
+            for (gap, existing) in [(distance, false), (distance - 0.25, false), (3.0, true)] {
+                let mut m = Mob::new(kind, at + DVec3::X * gap, 0.0);
+                m.on_ground = true;
+                m.nether.as_mut().unwrap().goal = Goal::Flee(source);
+                let old = Walk { to: WalkTo::Point(at), speed: 0.6, close: 0 };
+                m.set_walk(existing.then_some(old));
+                let mut rng = Rng::new(6);
+                m.nether_think(0.05, &w, &c, &mut rng, &mut vec![]);
+                if gap == distance {
+                    assert!(!m.walk_pending(), "{kind:?} at {gap} from {source:?}");
+                } else if existing && !interrupt {
+                    assert_eq!(m.walking.walk, Some(old));
+                } else {
+                    let walk = m.walking.walk.expect("picked a retreat");
+                    assert_eq!(walk.speed, modifier);
+                    let WalkTo::Point(p) = walk.to else { panic!("expected a point") };
+                    assert!(p.x > m.pos.x, "{kind:?} walks from {} to {p}", m.pos);
+                    m.nether_think(0.05, &w, &c, &mut rng, &mut vec![]);
+                    assert_eq!(m.walking.walk, Some(walk), "keeps the walk already leading away");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn crossbow_strafes_walks_and_shoots_at_separate_strict_ranges() {
+        use super::super::ground::Operation;
+        let w = Grid::flat(10);
+        let mut rng = Rng::new(21);
+        for (offset, back, chase, charge) in [
+            (DVec3::Z * 4.99, true, false, true),
+            (DVec3::new(0.0, 3.0, 4.0), false, false, true),
+            (DVec3::Z * 6.99, false, false, true),
+            (DVec3::Z * 7.0, false, true, true),
+            (DVec3::Z * 8.0, false, true, false),
+        ] {
+            let (mut m, c) = crossbow_scene(offset);
+            let (dir, speed) = m.nether_think(0.05, &w, &c, &mut rng, &mut vec![]).unwrap();
+            assert_eq!(m.walk_pending(), chase, "{offset}");
+            assert_eq!(m.nether.as_ref().unwrap().charge > 0.0, charge, "{offset}");
+            assert_eq!(m.move_ctl.ground.op == Operation::Strafe { forwards: -0.75, right: 0.0 }, back);
+            if chase {
+                assert_eq!(m.walking.walk.unwrap().to, WalkTo::Player(PlayerId::HOST));
+                assert!(dir.is_some() && speed == m.goal_speed(1.0));
+            } else {
+                assert!(dir.is_none());
+            }
+            if back {
+                let before = m.pos;
+                m.ground_tick(&w, dir, speed, true);
+                assert!(m.pos.z < before.z, "actually backed up");
+                assert_eq!(m.java_yrot(), 0.0, "still faces its target");
+            }
+        }
+    }
+
+    #[test]
+    fn crossbow_approaches_behind_cover_and_only_strafes_after_releasing_the_walk() {
+        use super::super::ground::Operation;
+        let (mut m, c) = crossbow_scene(DVec3::Z * 4.0);
+        let mut w = Grid::flat(10);
+        let mut rng = Rng::new(21);
+        for y in 10..=12 {
+            w.set(IVec3::new(0, y, 2), Block::STONE);
+        }
+        m.nether_think(0.05, &w, &c, &mut rng, &mut vec![]);
+        assert!(m.nav.path.as_ref().is_some_and(|p| p.reached && p.nodes.iter().any(|node| node.pos.x != 0)));
+        assert_eq!(m.nether.as_ref().unwrap().charge, 0.0);
+        let w = Grid::flat(10);
+        m.nether_think(0.05, &w, &c, &mut rng, &mut vec![]);
+        assert!(!m.walk_pending() && m.nav.is_done());
+        assert!(!matches!(m.move_ctl.ground.op, Operation::Strafe { .. }));
+        m.look_toward(c.players[0].eye());
+        m.look.head = 0.0;
+        m.put_java_yrot(60.0);
+        m.nether_think(0.05, &w, &c, &mut rng, &mut vec![]);
+        assert_eq!(m.java_yrot(), 0.0, "backs along the head direction");
+        assert!(matches!(m.move_ctl.ground.op, Operation::Strafe { .. }));
+        // A water border still has a solid floor. Only WALKABLE permits
+        // strafing there, so MoveControl falls back to moving forwards.
+        let mut w = w;
+        w.set(IVec3::new(1, 10, 0), Block::WATER);
+        let before = m.pos;
+        m.ground_tick(&w, None, 0.0, true);
+        assert!(m.pos.z > before.z);
+    }
 
     #[test]
     fn crossbow_piglins_shoot_mob_targets_instead_of_switching_to_melee() {

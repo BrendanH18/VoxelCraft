@@ -433,6 +433,11 @@ impl World {
             }
             return destroyed.then_some(Dowsed::Fire);
         }
+        // `AbstractThrownPotion` accepts a lit candle, candle cake or
+        // campfire. Extinguish through the state the block actually owns.
+        if !super::utilities::campfire::in_flame_tags(b, false) {
+            return None;
+        }
         if super::colour_blocks::candle::is_lit(b) {
             let out = self.extinguish_candle(p);
             if out {

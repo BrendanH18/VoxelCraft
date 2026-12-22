@@ -22,7 +22,6 @@ use super::{Container, Game};
 use crate::inventory::Stack;
 use crate::item::ArmorPiece;
 use crate::render::ui::{Ui, WHITE};
-use crate::world::block::Block;
 use voxelcraft::agent::Command;
 
 /// Controller buttons as menu navigation.
@@ -85,25 +84,6 @@ fn choice_rows(tab: Tab, lists: Lists) -> usize {
 }
 
 impl Tab {
-    /// Whether the workstation this tab was opened for still exists.
-    pub fn matches_block(self, block: Block) -> bool {
-        match self {
-            Tab::Chest(_) | Tab::Vehicle(_) => crate::world::chest::is_chest(block),
-            Tab::EnderChest(_) => crate::world::utilities::ender_chest_of(block).is_some(),
-            Tab::Furnace(_) => crate::world::furnace::is_furnace(block),
-            Tab::Brewing(_) => block.is_brewing_stand(),
-            Tab::Enchanting(_) => block == Block::ENCHANTING_TABLE,
-            Tab::Anvil(_) => block.is_anvil(),
-            Tab::Grindstone(_) => block.base() == Block::GRINDSTONE,
-            Tab::Smithing(_) => block == Block::SMITHING_TABLE,
-            Tab::Stonecutter(_) => block.base() == Block::STONECUTTER,
-            Tab::Loom(_) => block.base() == Block::LOOM,
-            Tab::Cartography(_) => block.base() == Block::CARTOGRAPHY_TABLE,
-            Tab::Beacon(_) => block == crate::world::beacon::BEACON,
-            _ => false,
-        }
-    }
-
     /// The host container screen whose rules this tab follows.
     pub fn container(self) -> Container {
         match self {
@@ -905,14 +885,8 @@ impl Game {
     }
 
     pub(super) fn close_pad_menu(&mut self, name: &str) {
-        let work = self.take_pad_work(name);
         let Some(bot) = self.agents.players.get_mut(name) else { return };
-        let agent = &mut bot.agent;
-        let cursor = agent.session.inventory.cursor.take();
-        agent.session.inventory.return_stacks(cursor.into_iter().chain(work));
-        for stack in agent.session.inventory.take_spill() {
-            self.mobs.entities.throw(stack, agent.session.player.eye(), agent.session.player.forward().as_dvec3());
-        }
+        bot.agent.close_menu(&mut self.mobs.entities);
     }
 
     /// The controller sign editor: the board with its four lines, the
@@ -1189,21 +1163,15 @@ impl Game {
             ),
             _ => Default::default(),
         };
-        let anvil = match (tab, work[0]) {
-            (Tab::Grindstone(_), _) => voxelcraft::grindstone::result(work[0], work[1]),
-            (Tab::Anvil(_), Some(left)) => {
-                crate::enchant::anvil_menu(left, work[1], bot.agent.session.anvil_name(), bot.agent.creative)
-            }
-            _ => None,
-        };
+        let anvil = super::screen::anvil_preview(tab.container(), &bot.agent.session);
         let smithing = match tab {
-            Tab::Smithing(_) => crate::smithing::result(work[0], work[1], work[2]).map(|(s, _)| s),
+            Tab::Smithing(_) => bot.agent.session.smithing_preview(),
             _ => None,
         };
-        if let Some(r) = anvil.filter(|_| !matches!(tab, Tab::Grindstone(_))) {
+        if let Some((r, too_expensive)) = anvil.filter(|_| !matches!(tab, Tab::Grindstone(_))) {
             // Java's cost line, beside the anvil's slots.
-            let short = !bot.agent.creative && bot.agent.session.vitals.xp.level < r.cost;
-            let (text, colour) = if !bot.agent.creative && r.cost >= crate::enchant::TOO_EXPENSIVE {
+            let short = !bot.agent.session.mode.is_creative() && bot.agent.session.vitals.xp.level < r.cost;
+            let (text, colour) = if too_expensive {
                 ("Too Expensive!".to_string(), [1.0, 0.38, 0.38, 1.0])
             } else {
                 (format!("Cost: {}", r.cost), if short { [1.0, 0.38, 0.38, 1.0] } else { [0.5, 1.0, 0.13, 1.0] })
@@ -1272,7 +1240,7 @@ impl Game {
                     Slot::Ref(SlotRef::BrewFuel) => brewing.and_then(|b| b.fuel),
                     Slot::Ref(SlotRef::EnchantItem | SlotRef::AnvilLeft) => work[0],
                     Slot::Ref(SlotRef::EnchantLapis | SlotRef::AnvilRight) => work[1],
-                    Slot::Ref(SlotRef::AnvilResult) => anvil.map(|r| r.output),
+                    Slot::Ref(SlotRef::AnvilResult) => anvil.map(|(r, _)| r.output),
                     Slot::Ref(SlotRef::SmithTemplate) => work[0],
                     Slot::Ref(SlotRef::SmithBase) => work[1],
                     Slot::Ref(SlotRef::SmithAddition) => work[2],
@@ -1381,12 +1349,15 @@ impl Game {
             self.pad_trade_details(ui, (id, bot.agent.session.id), i, px, py + ph + 18.0);
         }
         if let Some((stack, x, y)) = hovered {
+            let stack =
+                stack.filter(|s| matches!(tab, Tab::Palette(_)) || !voxelcraft::inventory::extra::hides_tooltip(s));
             // v1.0 gap track 6b: a bundle's contents tooltip, with this
             // player's pick (the right stick), as the desktop shows it; Java
             // shows it even while a stack is held.
             if let Some(stack) = stack.filter(|s| voxelcraft::content::bundle::is_bundle(s.item)) {
                 let selected = self.pad_bundle_pick(name);
                 let colour = if stack.enchants.is_empty() { WHITE } else { [0.33, 1.0, 1.0, 1.0] };
+                super::hud::set_tooltip_front(&stack, Vec::new());
                 self.bundle_tooltip_at(ui, stack, selected, colour, (x + 18.0, y + 6.0), dial);
             }
             if let Some(held) = inv.cursor {
@@ -1401,10 +1372,16 @@ impl Game {
                 ui.text(tx, ty, &text, WHITE);
             } else if let Some(stack) = stack {
                 let name = stack.display_name();
-                let tx = (x + 9.0 - Ui::text_width(name) / 2.0).clamp(0.0, (sw - Ui::text_width(name)).max(0.0));
-                let ty = (py + ph + 2.0).min(sh - 10.0);
-                ui.rect(tx - 2.0, ty - 1.0, Ui::text_width(name) + 4.0, 10.0, [0.0, 0.0, 0.0, 0.8]);
+                let loot = voxelcraft::inventory::extra::container_loot_line(&stack);
+                let w = Ui::text_width(name).max(loot.as_deref().map_or(0.0, Ui::text_width));
+                let h = if loot.is_some() { 20.0 } else { 10.0 };
+                let tx = (x + 9.0 - w / 2.0).clamp(0.0, (sw - w).max(0.0));
+                let ty = (py + ph + 2.0).min(sh - h);
+                ui.rect(tx - 2.0, ty - 1.0, w + 4.0, h, [0.0, 0.0, 0.0, 0.8]);
                 ui.text(tx, ty, name, WHITE);
+                if let Some(line) = loot {
+                    ui.text(tx, ty + 10.0, &line, WHITE);
+                }
             }
         }
     }
@@ -1445,6 +1422,7 @@ mod tests {
 
     #[test]
     fn workstation_tabs_reject_replacements_of_another_type() {
+        use crate::world::block::Block;
         let cases = [
             (Tab::Chest(IVec3::ZERO), Block::CHEST),
             (Tab::Furnace(IVec3::ZERO), Block::FURNACE),
@@ -1455,13 +1433,13 @@ mod tests {
         ];
         for (tab, expected) in cases {
             for (_, block) in cases {
-                assert_eq!(tab.matches_block(block), block == expected, "{tab:?}: {block:?}");
+                assert_eq!(tab.container().matches_block(block), block == expected, "{tab:?}: {block:?}");
             }
-            assert!(!tab.matches_block(Block::AIR));
+            assert!(!tab.container().matches_block(Block::AIR));
         }
-        assert!(Tab::Anvil(IVec3::ZERO).matches_block(Block::CHIPPED_ANVIL));
-        assert!(Tab::Anvil(IVec3::ZERO).matches_block(Block::DAMAGED_ANVIL));
-        assert!(Tab::Furnace(IVec3::ZERO).matches_block(Block::LIT_FURNACE));
+        assert!(Tab::Anvil(IVec3::ZERO).container().matches_block(Block::CHIPPED_ANVIL));
+        assert!(Tab::Anvil(IVec3::ZERO).container().matches_block(Block::DAMAGED_ANVIL));
+        assert!(Tab::Furnace(IVec3::ZERO).container().matches_block(Block::LIT_FURNACE));
     }
 
     #[test]

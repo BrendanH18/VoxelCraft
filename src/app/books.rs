@@ -12,6 +12,7 @@ use super::gui::{BUTTON_H, Key, Look, Rect, Screen, Size, Step, TextField, Widge
 use crate::render::ui::Ui;
 use voxelcraft::content::books;
 use voxelcraft::inventory::components::{WRITABLE_MAX_PAGES, WRITABLE_PAGE_LENGTH};
+use voxelcraft::session::interact::Used;
 use winit::keyboard::KeyCode;
 
 /// `BookViewScreen.IMAGE_WIDTH`/`IMAGE_HEIGHT`, the page text's offsets
@@ -44,7 +45,7 @@ fn draw_book(ui: &mut Ui, left: f32) {
 /// The book's page and its indicator, as `BookViewScreen.visitText` lays
 /// them out: the indicator right-aligned at x 148, y 16, and at most 14
 /// lines (`128 / 9`) from (36, 30), all in black.
-pub(super) fn draw_page(ui: &mut Ui, sw: f32, page: &str, index: usize, count: usize, caret: bool) {
+pub(super) fn draw_page(game: &Game, ui: &mut Ui, sw: f32, page: &str, index: usize, count: usize, caret: bool) {
     let left = book_left(sw);
     draw_book(ui, left);
     let indicator = format!("Page {} of {}", index + 1, count.max(1));
@@ -53,6 +54,7 @@ pub(super) fn draw_page(ui: &mut Ui, sw: f32, page: &str, index: usize, count: u
     // `font.split(page, 114)`, drawn black without a shadow where the
     // page sets no colour).
     if let Some(text) = voxelcraft::text::read_styled_line(page) {
+        let text = text.with_keys(|key| game.settings.keys.key_name(key));
         let lines = voxelcraft::text::wrap(&text, books::PAGE_WIDTH as i32);
         for (i, line) in lines.iter().take(books::PAGE_LINES).enumerate() {
             ui.styled_with(left + TEXT_X, TEXT_Y + i as f32 * LINE, line, INK, false, 1.0);
@@ -461,7 +463,7 @@ impl Screen<Game> for BookEdit {
         Step::Stay
     }
 
-    fn background(&self, _: &Game, ui: &mut Ui, (sw, sh): Size) {
+    fn background(&self, game: &Game, ui: &mut Ui, (sw, sh): Size) {
         ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.0, 0.45]);
         if self.signing.is_some() {
             draw_book(ui, book_left(sw));
@@ -475,7 +477,7 @@ impl Screen<Game> for BookEdit {
             let note = "will no longer be editable.";
             ui.text_flat(cx - Ui::text_width(note) / 2.0, 117.0, note, INK);
         } else {
-            draw_page(ui, sw, &self.pages[self.page], self.page, self.pages.len(), false);
+            draw_page(game, ui, sw, &self.pages[self.page], self.page, self.pages.len(), false);
             self.draw_cursor(ui, sw);
         }
     }
@@ -494,8 +496,17 @@ pub(super) enum ViewId {
 pub(super) struct BookView {
     /// The lectern being read, or `None` for a book in hand.
     lectern: Option<IVec3>,
-    pages: Vec<String>,
+    /// A remote lectern holds only its current page on the client.
+    pages: Option<&'static [String]>,
+    count: usize,
     page: usize,
+}
+
+pub(super) struct RemotePage {
+    pos: IVec3,
+    page: usize,
+    count: usize,
+    text: String,
 }
 
 impl Screen<Game> for BookView {
@@ -511,7 +522,7 @@ impl Screen<Game> for BookView {
 
     fn widgets(&self, game: &Game, (sw, _): Size) -> Vec<Widget<ViewId>> {
         let cx = (sw / 2.0).floor();
-        let count = self.pages.len().max(1);
+        let count = self.count.max(1);
         let mut out = page_buttons(sw, ViewId::Back, ViewId::Forward, self.page > 0, self.page + 1 < count);
         let top = IMAGE + 4.0;
         if self.lectern.is_some() {
@@ -526,7 +537,7 @@ impl Screen<Game> for BookView {
     }
 
     fn activate(&mut self, game: &mut Game, id: ViewId) -> Step<Game> {
-        let count = self.pages.len().max(1);
+        let count = self.count.max(1);
         let page = match id {
             ViewId::Back => self.page.saturating_sub(1),
             ViewId::Forward => (self.page + 1).min(count - 1),
@@ -534,9 +545,9 @@ impl Screen<Game> for BookView {
                 if let Some(pos) = self.lectern {
                     game.lectern_take(pos);
                 }
-                return Step::Close;
+                return self.back(game);
             }
-            ViewId::Done => return Step::Close,
+            ViewId::Done => return self.back(game),
         };
         if page != self.page {
             self.page = page;
@@ -559,7 +570,10 @@ impl Screen<Game> for BookView {
         self.lectern.is_none()
     }
 
-    fn back(&mut self, _: &mut Game) -> Step<Game> {
+    fn back(&mut self, game: &mut Game) -> Step<Game> {
+        if self.pages.is_none() && game.lan.lectern.take().is_some() {
+            game.lan_command("lectern_close");
+        }
         Step::Close
     }
 
@@ -577,21 +591,85 @@ impl Screen<Game> for BookView {
     /// it); the screen closes when the book goes.
     fn tick(&mut self, game: &mut Game) -> Step<Game> {
         if let Some(pos) = self.lectern {
-            let Some(l) = game.world.lectern_at(pos) else { return Step::Close };
-            self.pages = books::pages(&l.book);
-            self.page = l.page.min(self.pages.len().saturating_sub(1));
+            if self.pages.is_none() {
+                let Some(remote) = game.lan.lectern.as_ref().filter(|r| r.pos == pos) else { return Step::Close };
+                self.page = remote.page;
+                self.count = remote.count;
+            } else {
+                if game.session.vitals.is_dead() || game.session.usable_lectern(&game.world, pos).is_err() {
+                    return Step::Close;
+                }
+                let Some(l) = game.world.lectern_at(pos) else { return Step::Close };
+                self.pages = Some(books::page_slice(&l.book));
+                self.count = l.pages();
+                self.page = l.page;
+            }
         }
         Step::Stay
     }
 
-    fn background(&self, _: &Game, ui: &mut Ui, (sw, sh): Size) {
+    fn background(&self, game: &Game, ui: &mut Ui, (sw, sh): Size) {
         ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.0, 0.45]);
-        let page = self.pages.get(self.page).map_or("", String::as_str);
-        draw_page(ui, sw, page, self.page, self.pages.len(), false);
+        if let Some(pages) = self.pages {
+            let page = pages.get(self.page).map_or("", String::as_str);
+            draw_page(game, ui, sw, page, self.page, self.count, false);
+        } else if let Some(remote) = &game.lan.lectern {
+            draw_page(game, ui, sw, &remote.text, remote.page, remote.count, false);
+        }
     }
 }
 
 impl Game {
+    /// Local and remote input both reach this point after the off-hand
+    /// swap is undone, before sending an inventory or opening a screen.
+    pub(super) fn resolve_book_use(&mut self, player: Option<&str>, used: Used) {
+        if self.lan.client.is_some() {
+            return;
+        }
+        match used {
+            Used::OpenBook { slot }
+                if slot < voxelcraft::inventory::HOTBAR_SLOTS || slot == voxelcraft::inventory::OFFHAND =>
+            {
+                let stack = match player {
+                    Some(name) => self.agents.players.get(name).and_then(|b| b.agent.session.inventory.get(slot)),
+                    None => self.book_in_slot(slot),
+                };
+                if stack.as_ref().and_then(books::written).is_none_or(|book| book.resolved) {
+                    return;
+                }
+                let level = player.map_or_else(|| self.host_level(), |name| self.player_level(name));
+                self.with_command_server(player, |server, i| server.resolve_held_book(i, level, slot));
+            }
+            Used::LecternBook { cell } | Used::Lectern { cell }
+                if self.world.lectern_at(cell).and_then(|l| books::written(&l.book)).is_some_and(|b| !b.resolved) =>
+            {
+                self.with_command_server(None, |server, _| server.resolve_lectern_book(server.dimension, cell));
+            }
+            _ => {}
+        }
+    }
+
+    /// The world save and chunk readers run without a command source.
+    /// Finish legacy lecterns once all the levels are available.
+    pub(super) fn resolve_loaded_books(&mut self) {
+        if self.lan.client.is_some() {
+            return;
+        }
+        let mut loaded = Vec::new();
+        for (dimension, world) in std::iter::once((self.dimension, &mut self.world))
+            .chain(self.levels.iter_mut().map(|l| (l.dimension, &mut l.world)))
+        {
+            loaded.extend(world.take_loaded_books().into_iter().map(|pos| (dimension, pos)));
+        }
+        if !loaded.is_empty() {
+            self.with_command_server(None, |server, _| {
+                for (dimension, pos) in loaded {
+                    server.resolve_lectern_book(dimension, pos);
+                }
+            });
+        }
+    }
+
     /// The stack in a book slot (hotbar index or the off-hand).
     pub(super) fn book_in_slot(&self, slot: usize) -> Option<crate::inventory::Stack> {
         if slot == voxelcraft::session::books::OFFHAND_SLOT {
@@ -619,6 +697,7 @@ impl Game {
     /// `Player.openItemGui`: the editor for a book and quill, the reader
     /// for a written book. `slot` is a hotbar index or the off-hand.
     pub(super) fn open_held_book(&mut self, slot: usize) -> bool {
+        self.resolve_book_use(None, Used::OpenBook { slot });
         let Some(stack) = self.book_in_slot(slot) else { return false };
         if stack.item == books::WRITABLE_BOOK {
             let mut pages = books::writable_pages(&stack).to_vec();
@@ -629,7 +708,8 @@ impl Game {
             self.open_book_screen(BookEdit { slot, pages, page: 0, signing: None, caret: end, anchor: end });
             true
         } else if stack.item == books::WRITTEN_BOOK {
-            self.open_book_screen(BookView { lectern: None, pages: books::pages(&stack), page: 0 });
+            let pages = books::page_slice(&stack);
+            self.open_book_screen(BookView { lectern: None, pages: Some(pages), count: pages.len(), page: 0 });
             true
         } else {
             false
@@ -638,9 +718,20 @@ impl Game {
 
     /// `LecternBlock.openScreen`.
     pub(super) fn open_lectern(&mut self, pos: IVec3) {
+        self.resolve_book_use(None, Used::Lectern { cell: pos });
         let Some(l) = self.world.lectern_at(pos) else { return };
-        let (pages, page) = (books::pages(&l.book), l.page);
-        self.open_book_screen(BookView { lectern: Some(pos), pages, page });
+        let pages = books::page_slice(&l.book);
+        self.open_book_screen(BookView { lectern: Some(pos), pages: Some(pages), count: pages.len(), page: l.page });
+    }
+
+    pub(super) fn receive_lectern_page(&mut self, pos: IVec3, open: bool, page: usize, count: usize, text: String) {
+        if !open && self.lan.lectern.as_ref().is_none_or(|r| r.pos != pos) {
+            return;
+        }
+        self.lan.lectern = (count != 0).then_some(RemotePage { pos, page, count, text });
+        if open {
+            self.open_book_screen(BookView { lectern: Some(pos), pages: None, count, page });
+        }
     }
 
     /// The editor closed with Done (`title` `None`) or Sign and Close.

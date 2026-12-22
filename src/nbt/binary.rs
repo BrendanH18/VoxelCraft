@@ -7,6 +7,7 @@
 //! quota `NbtAccounter.uncompressedQuota` gives.
 
 use super::{Compound, Tag};
+use crate::checksum::crc32;
 
 /// `NbtAccounter.uncompressedQuota`: 100 MiB.
 pub const MOST_BYTES: usize = 104_857_600;
@@ -85,18 +86,6 @@ pub fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
         return Err("Corrupt GZIP trailer".into());
     }
     Ok(out)
-}
-
-/// The CRC-32 gzip uses (IEEE 802.3, reflected).
-fn crc32(data: &[u8]) -> u32 {
-    let mut crc = !0u32;
-    for &b in data {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
-            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
-        }
-    }
-    !crc
 }
 
 struct Bytes<'a> {

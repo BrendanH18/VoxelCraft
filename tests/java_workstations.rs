@@ -149,7 +149,7 @@ fn stonecutter_lists_recipes_in_java_id_order() {
                 Some((result, e["count"].as_u64()? as u8))
             })
             .collect();
-        assert_eq!(stonecutting::menu(input_item), java.as_slice(), "{input}");
+        assert_eq!(&*stonecutting::menu(input_item), java.as_slice(), "{input}");
         for e in entries.as_array().unwrap() {
             if let Some(result) = Item::from_name(e["result"].as_str().unwrap()) {
                 let id = format!(

@@ -27,6 +27,9 @@ pub struct LoadedPack {
     /// v1.7 Track 4: the left-out worldgen files that aren't JSON, which
     /// fail Java's registry load ([`DataPacks::validation_problems`]).
     pub broken: Vec<String>,
+    /// A selected pack must never be published with only the files that
+    /// happened to be readable. Other warnings (e.g. bad paths) are fine.
+    read_errors: Vec<String>,
 }
 
 impl LoadedPack {
@@ -73,16 +76,39 @@ fn valid_path(s: &str) -> bool {
 }
 
 /// Every file under `root` (a folder or the archive's paths), relative, `/`.
-fn walk(dir: &std::path::Path, prefix: &str, out: &mut Vec<(String, std::path::PathBuf)>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    for entry in entries.flatten() {
+fn walk(
+    dir: &std::path::Path,
+    prefix: &str,
+    overlays: &[String],
+    out: &mut Vec<(String, std::path::PathBuf)>,
+    errors: &mut Vec<String>,
+) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) => {
+            errors.push(format!("Failed to read {}: {e}", dir.display()));
+            return;
+        }
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                errors.push(format!("Failed to list {}: {e}", dir.display()));
+                continue;
+            }
+        };
         let name = entry.file_name().to_string_lossy().into_owned();
         let path = entry.path();
         let rel = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
-        if path.is_dir() {
-            walk(&path, &rel, out);
-        } else {
-            out.push((rel, path));
+        if rel != "data" && !overlays.contains(&rel) && !is_data(&format!("{rel}/"), overlays) {
+            continue;
+        }
+        match entry.file_type() {
+            Ok(ty) if ty.is_dir() => walk(&path, &rel, overlays, out, errors),
+            Ok(ty) if ty.is_file() => out.push((rel, path)),
+            Ok(_) => errors.push(format!("Not a regular data file: {}", path.display())),
+            Err(e) => errors.push(format!("Failed to read {}: {e}", path.display())),
         }
     }
 }
@@ -105,14 +131,14 @@ pub fn load_pack(id: &str, location: &Location, overlays: &[String], warn: &mut 
         Location::BuiltIn => return pack,
         Location::Folder(dir) => {
             let mut found = Vec::new();
-            walk(dir, "", &mut found);
+            walk(dir, "", overlays, &mut found, &mut pack.read_errors);
             found
                 .into_iter()
                 .filter(|(rel, _)| is_data(rel, overlays))
                 .filter_map(|(rel, path)| match std::fs::read(&path) {
                     Ok(bytes) => Some((rel, bytes)),
                     Err(e) => {
-                        warn(format!("Failed to read {} in data pack {id}: {e}", path.display()));
+                        pack.read_errors.push(format!("Failed to read {} in data pack {id}: {e}", path.display()));
                         None
                     }
                 })
@@ -120,17 +146,20 @@ pub fn load_pack(id: &str, location: &Location, overlays: &[String], warn: &mut 
         }
         Location::Zip(file) => match super::zip::read(file, overlays) {
             Ok((files, problems)) => {
-                for p in problems {
-                    warn(format!("Failed to read {p} in data pack {id}"));
-                }
+                pack.read_errors.extend(problems.into_iter().map(|p| format!("Failed to read {p} in data pack {id}")));
                 files
             }
             Err(e) => {
-                warn(format!("Failed to open pack {}: {e}", file.display()));
+                let message = format!("Failed to open pack {}: {e}", file.display());
+                warn(message.clone());
+                pack.read_errors.push(message);
                 return pack;
             }
         },
     };
+    for error in &pack.read_errors {
+        warn(error.clone());
+    }
     // Highest priority first: overlays in reverse order, then the root.
     let roots: Vec<String> = overlays.iter().rev().map(|o| format!("{o}/data/")).chain(["data/".to_string()]).collect();
     // Each kept path's root-relative key in `all`, so the bytes are moved
@@ -412,15 +441,38 @@ impl DataPacks {
     /// pack validation failed!"): a registry file that isn't JSON, in the
     /// worldgen folders (`dimension`, `dimension_type`, `worldgen/*`) or the
     /// other registries ([`REGISTRY_FOLDERS`], the top pack's file of each
-    /// id). Java also decodes each file with its registry's codec; the game
-    /// checks only the JSON.
+    /// id). Static registries the game does not implement get a JSON
+    /// check. The running game's registries get the reload checks too.
     pub fn validation_problems(&self) -> Vec<String> {
-        let mut out: Vec<String> =
-            self.packs.iter().flat_map(|p| p.broken.iter().map(move |f| format!("{f} in {}", p.id))).collect();
-        for folder in REGISTRY_FOLDERS {
+        let mut out = Vec::new();
+        self.check_static_registries(&mut out);
+        self.validate_reload(&mut out);
+        out
+    }
+
+    pub(super) fn check_static_registries(&self, out: &mut Vec<String>) {
+        out.extend(self.packs.iter().flat_map(|p| p.broken.iter().map(move |f| format!("{f} in {}", p.id))));
+        // Loading a world also reads the static registries. Only the
+        // registries VoxelCraft replaces at runtime need the reload check.
+        let static_folders: Vec<_> = REGISTRY_FOLDERS
+            .into_iter()
+            .filter(|f| !matches!(*f, "dialog" | "dispense_behavior" | "block_sound_set"))
+            .collect();
+        self.check_registries(&static_folders, out);
+    }
+
+    pub(super) fn check_reads(&self, out: &mut Vec<String>) {
+        out.extend(self.packs.iter().flat_map(|p| p.read_errors.iter().cloned()));
+    }
+
+    pub(super) fn check_registries(&self, folders: &[&str], out: &mut Vec<String>) {
+        for &folder in folders {
             for (id, bytes) in self.files(folder) {
                 match serde_json::from_slice::<Value>(&bytes) {
                     Err(_) => out.push(format!("{folder} {id}")),
+                    Ok(v) if folder == "trim_pattern" && !super::recipes::valid_pattern(&v) => {
+                        out.push(format!("{folder} {id}"))
+                    }
                     // v1.9 Track 7: a dispense behaviour list decodes by its codec.
                     Ok(v)
                         if folder == "dispense_behavior"
@@ -436,11 +488,6 @@ impl DataPacks {
                 }
             }
         }
-        // v1.10 Track 7: loot data with validation errors fails to load
-        // (`Failed to validate loot data, see logs`).
-        let loot = super::game_loot::validate_packs(self);
-        out.extend(loot.iter().filter(|p| p.error).map(|p| format!("loot data at {p}")));
-        out
     }
 }
 

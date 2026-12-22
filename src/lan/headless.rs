@@ -2,6 +2,7 @@
 //! The desktop host additionally supplies device hands, GUI containers and entity replication.
 use super::{Connection, Input, Listener, Packet, handshake};
 use crate::agent::{Agent, Command};
+use crate::datapack::active;
 use crate::entity::{Entities, PlayerId};
 use crate::rules::{GameMode, GameRules};
 use crate::simulation::{TICK_SECONDS, difficulty::Difficulty};
@@ -52,7 +53,7 @@ pub struct HeadlessHost {
     profiles: BTreeMap<String, serde_json::Value>,
     /// v1.8 Track 1: the installed packs' functions and loot data, for the
     /// advancement rewards its players earn, with the pack generation
-    /// ([`crate::datapack::generation`]) they were read at.
+    /// ([`active::versioned`]) they were read at.
     pack_data: Option<(u64, crate::commands::function::Functions, crate::loot_data::Registries)>,
     /// v1.8 Track 7: the waypoint manager, run as the desktop host runs
     /// it, and the `locator_bar` rule.
@@ -136,7 +137,8 @@ impl HeadlessHost {
                 let g = &self.world.generator;
                 let generator = Arc::new(Generator::with_generation(g.seed, d, g.generation));
                 let world = World::new_headless(generator, Default::default(), 2);
-                let entities = Entities::new(world.generator.seed);
+                let mut entities = Entities::new(world.generator.seed);
+                entities.dimension = d;
                 self.levels.push(Level { dimension: d, world, entities });
                 self.levels.len() - 1
             }
@@ -157,7 +159,7 @@ impl HeadlessHost {
         if to == from || self.arriving.contains_key(name) {
             return Err(format!("already in the {}", to.name()));
         }
-        let Some(agent) = self.players.get(name) else { return Err("player is not in the game".into()) };
+        let Some(mut agent) = self.players.remove(name) else { return Err("player is not in the game".into()) };
         let scale = match (from, to) {
             (Dimension::Overworld, Dimension::Nether) => 1.0 / 8.0,
             (Dimension::Nether, _) => 8.0,
@@ -165,6 +167,8 @@ impl HeadlessHost {
         };
         let p = agent.session.player.pos;
         let target = crate::world::portal::BORDER.clamp(DVec3::new(p.x * scale, p.y, p.z * scale));
+        agent.leave_level(self.level_mut(from).1);
+        self.players.insert(name.to_owned(), agent);
         self.dimensions.insert(name.to_owned(), to);
         self.arriving.insert(name.to_owned(), PortalTrip::without_portal(target));
         self.level_mut(to);
@@ -265,6 +269,9 @@ impl HeadlessHost {
                     agent.session.player.pos = trip.target.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
                 }
                 let d = self.dimensions.remove(name).unwrap_or_default();
+                // Harness IDs are per connection and can be reused by
+                // another name. No profile here owns a persistent ride.
+                agent.leave_level(self.level_mut(d).1);
                 self.profiles.insert(name.clone(), profile(name, &agent, d));
             }
         }
@@ -279,6 +286,7 @@ impl HeadlessHost {
     }
     /// One authority tick, always 50 ms of simulation regardless of I/O readiness.
     pub fn step(&mut self) -> std::io::Result<()> {
+        self.resolve_books(None);
         for _ in 0..8 {
             let Some(mut connection) = self.listener.accept()? else { break };
             // v1.11 Track 3: room for status pings beside a full server.
@@ -399,8 +407,9 @@ impl HeadlessHost {
                     Packet::Command(text) => Command::parse(&text),
                     // v1.5 Track 6 (DEF-04): the harness draws no players.
                     Packet::Skin { .. } => continue,
-                    // v1.5: the harness has no command block screens.
-                    Packet::CommandBlock(_) => continue,
+                    // The harness opens no GUI screens. Its block use is
+                    // the agent's `place` and edits are checked below.
+                    Packet::CommandBlock(_) | Packet::SignUpdate { .. } => continue,
                     // v1.8 Track 7: kept, as Java's server logs them.
                     Packet::CustomClick { id, payload } => {
                         self.custom_clicks.push((name.to_owned(), id, payload));
@@ -424,8 +433,23 @@ impl HeadlessHost {
                     let d = self.dimension_of(name);
                     let mut agent = self.players.remove(name).unwrap();
                     let (world, entities) = self.level_mut(d);
-                    let result = agent.execute(command, world, entities, &[]);
+                    let result = match command {
+                        // A remote edit requires the side granted by a
+                        // prior use, even in the device-free harness.
+                        Command::Sign(p, front, lines) => {
+                            agent.session.edit_sign(world, p, front, lines).map_err(String::from)
+                        }
+                        _ => agent.execute(command, world, entities, &[]),
+                    };
+                    let clicked = agent.session.has_sign_click();
+                    let book = agent.book_use.take();
                     self.players.insert(name.to_owned(), agent);
+                    if clicked {
+                        self.run_sign_click(name, &mut s.connection);
+                    }
+                    if let Some(used) = book {
+                        self.resolve_books(Some((name, d, used)));
+                    }
                     result
                 });
                 if let Err(e) = result {
@@ -435,6 +459,17 @@ impl HeadlessHost {
             true
         });
         self.depart_missing(&sessions);
+        for world in std::iter::once(&mut self.world).chain(self.levels.iter_mut().map(|l| &mut l.world)) {
+            let dimension = world.generator.dimension;
+            world.retain_sign_editors(|id, p| {
+                self.players.iter().any(|(name, a)| {
+                    a.id == id
+                        && self.dimensions.get(name).copied().unwrap_or_default() == dimension
+                        && !self.arriving.contains_key(name)
+                        && a.session.can_keep_editing_sign(p)
+                })
+            });
+        }
         // v1.10 Track 1: each level streams round its own players (Java's
         // `PLAYER_LOADING` tickets) and its travellers' targets.
         self.arrive();
@@ -678,6 +713,94 @@ impl HeadlessHost {
         self.tick += 1;
         Ok(())
     }
+
+    /// Text interactions see the clicking player's dimension, the other
+    /// levels, and the command data of the same pack install.
+    fn with_text_server<T>(
+        &mut self,
+        dimension: Dimension,
+        f: impl FnOnce(&mut crate::commands::Server<'_>) -> T,
+    ) -> T {
+        use crate::commands::{LevelRef, PlayerRef, Server};
+        let _packs = self.prepare_command_packs();
+        let places = self.players.keys().map(|n| (self.dimension_of(n), !self.arriving.contains_key(n))).collect();
+        let players = self
+            .players
+            .iter_mut()
+            .map(|(n, a)| PlayerRef { name: n.clone(), selected: a.selected, session: &mut a.session })
+            .collect();
+        let levels = std::iter::once(LevelRef {
+            dimension: Dimension::Overworld,
+            world: &mut self.world,
+            entities: &mut self.entities,
+        })
+        .chain(self.levels.iter_mut().map(|l| LevelRef {
+            dimension: l.dimension,
+            world: &mut l.world,
+            entities: &mut l.entities,
+        }))
+        .collect();
+        let rules = GameRules::default();
+        let mut server = Server::new(players, dimension, levels, &rules, self.tick);
+        server.no_host = true;
+        server.player_levels = places;
+        if let Some((_, functions, registries)) = self.pack_data.as_mut() {
+            server.functions = Some(functions);
+            server.loot.registries = Some(registries);
+        }
+        f(&mut server)
+    }
+
+    /// This harness has no desktop console. A sign reached by a normal
+    /// `place` still needs to run as the guest who clicked it.
+    fn run_sign_click(&mut self, name: &str, connection: &mut Connection) {
+        use crate::commands::Output;
+        let Some(index) = self.players.keys().position(|n| n == name) else { return };
+        let (id, outputs) = self.with_text_server(self.dimension_of(name), |server| {
+            server.run_sign_click(index);
+            (server.players[index].session.id, std::mem::take(&mut server.outputs))
+        });
+        for output in outputs {
+            match output {
+                Output::SignCustom(name, key, payload) => {
+                    self.custom_clicks.push((name, key, payload.map(|v| v.to_string())));
+                }
+                Output::Dialog(to, shown) if to == id => {
+                    let _ = connection.send(Packet::Dialog(shown.map(|d| d.to_lan().to_string())));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// There is no book screen, but items and lecterns still change on
+    /// use. Players on the device-free server have no cheats.
+    fn resolve_books(&mut self, action: Option<(&str, Dimension, crate::session::interact::Used)>) {
+        use crate::session::interact::Used;
+        let mut loaded = Vec::new();
+        for (dimension, world) in std::iter::once((Dimension::Overworld, &mut self.world))
+            .chain(self.levels.iter_mut().map(|l| (l.dimension, &mut l.world)))
+        {
+            loaded.extend(world.take_loaded_books().into_iter().map(|pos| (dimension, pos)));
+        }
+        if loaded.is_empty() && action.is_none() {
+            return;
+        }
+        let dimension = action.map_or(Dimension::Overworld, |(_, d, _)| d);
+        self.with_text_server(dimension, |server| {
+            for (level, pos) in loaded {
+                server.resolve_lectern_book(level, pos);
+            }
+            let Some((name, _, used)) = action else { return };
+            let Some(player) = server.players.iter().position(|p| p.name == name) else { return };
+            match used {
+                Used::OpenBook { slot } => server.resolve_held_book(player, crate::agent::PermissionLevel::All, slot),
+                Used::LecternBook { cell } | Used::Lectern { cell } => server.resolve_lectern_book(dimension, cell),
+                _ => {}
+            }
+        });
+    }
+
     /// v1.8 Track 1: the loot and function rewards ([`crate::advancement::
     /// Rewards::needs_server`]) of the advancements its players completed,
     /// as the desktop host gives them (`AdvancementRewards.grant`): each
@@ -692,22 +815,13 @@ impl HeadlessHost {
             .flat_map(|(i, a)| a.session.advancements.take_deferred().into_iter().map(move |id| (i, id)))
             .collect();
         if due.is_empty() {
+            // An idle host might never pay another reward after a reload.
+            if self.pack_data.as_ref().is_some_and(|(g, ..)| active::changed_since(*g)) {
+                self.pack_data = None;
+            }
             return;
         }
-        let generation = crate::datapack::generation();
-        if self.pack_data.as_ref().is_none_or(|(g, ..)| *g != generation) {
-            let (functions, registries) = match crate::datapack::active::active() {
-                Some(a) => (
-                    crate::commands::function::Functions::new(
-                        crate::commands::function::FunctionLibrary::from_packs(&a.packs),
-                        Default::default(),
-                    ),
-                    crate::loot_data::Registries::from_packs(&a.packs),
-                ),
-                None => Default::default(),
-            };
-            self.pack_data = Some((generation, functions, registries));
-        }
+        let packs = self.prepare_command_packs();
         let Some((_, functions, registries)) = self.pack_data.as_mut() else { return };
         let players = self
             .players
@@ -727,10 +841,30 @@ impl HeadlessHost {
         let mut server = crate::commands::Server::new(players, level.dimension, vec![level], &rules, self.tick);
         server.functions = Some(functions);
         server.loot.registries = Some(registries);
+        let tree = crate::advancement::tree_in(packs.as_deref());
         for (i, id) in due {
-            server.advancement_rewards(i, &crate::advancement::get(id).rewards);
+            server.advancement_rewards(i, &tree[id.0 as usize].rewards);
         }
         // The harness plays no sounds and shows no chat: the outputs go.
+    }
+
+    /// Keep the same generation alive for the command and its rewards.
+    fn prepare_command_packs(&mut self) -> Option<std::sync::Arc<active::Active>> {
+        let (generation, packs) = active::versioned();
+        if self.pack_data.as_ref().is_none_or(|(g, ..)| *g != generation) {
+            let (functions, registries) = match &packs {
+                Some(a) => (
+                    crate::commands::function::Functions::new(
+                        crate::commands::function::FunctionLibrary::from_packs(&a.packs),
+                        Default::default(),
+                    ),
+                    crate::loot_data::Registries::from_packs(&a.packs),
+                ),
+                None => Default::default(),
+            };
+            self.pack_data = Some((generation, functions, registries));
+        }
+        packs
     }
 
     /// v1.8 Track 7: the waypoint manager's tick, as the desktop host's:
@@ -799,7 +933,21 @@ impl HeadlessHost {
         }
         self.sessions.clear();
         self.depart_missing(&[]);
+        self.pack_data = None;
     }
+}
+
+#[test]
+fn an_idle_host_releases_obsolete_reward_data_before_another_reward() {
+    let world = World::new_remote(Arc::new(Generator::new(7)), 2);
+    let mut host = HeadlessHost::new("127.0.0.1:0".parse().unwrap(), world, DVec3::ZERO, GameMode::Survival).unwrap();
+    let functions = crate::commands::function::Functions::default();
+    let library = Arc::downgrade(&functions.library);
+    // Simulate a previous install without changing the other tests' packs.
+    host.pack_data = Some((u64::MAX, functions, Default::default()));
+    host.give_advancement_rewards();
+    assert!(library.upgrade().is_none());
+    assert!(host.pack_data.is_none());
 }
 
 /// A player's profile as the desktop host saves it, for what the harness runs.

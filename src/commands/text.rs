@@ -24,6 +24,8 @@ use super::{Server, Source, Target};
 use crate::nbt::Tag;
 use crate::text::{HoverEvent, Text};
 
+pub(crate) mod item;
+
 /// `ResolutionContext`'s defaults: nesting resolved, and NBT values read.
 const DEPTH_LIMIT: usize = 100;
 const RESOLVED_LIMIT: usize = 65_536;
@@ -118,6 +120,14 @@ pub struct Component {
 impl Component {
     pub fn text(s: impl Into<String>) -> Self {
         Self { content: Content::Text(s.into()), style: Style::default(), extra: Vec::new() }
+    }
+
+    /// The component's own style, even if it has no characters or the
+    /// first visible character is in a child with a different style.
+    pub(crate) fn root_style(&self) -> crate::text::Style {
+        let mut style = self.style.style.clone();
+        style.hover = self.style.hover.as_ref().map(|h| std::sync::Arc::new(hover_unresolved(h)));
+        style
     }
 }
 
@@ -216,17 +226,20 @@ fn selector(text: &str, players: &[String]) -> Result<Selector, String> {
 
 const TYPES: [&str; 7] = ["text", "translatable", "score", "selector", "keybind", "nbt", "object"];
 
-fn content(o: &serde_json::Map<String, Value>, players: &[String], depth: usize) -> Result<Content, String> {
+fn content_type(o: &serde_json::Map<String, Value>) -> Result<&'static str, String> {
     // `createLegacyComponentMatcher`: `type` first, else the first key found.
-    let kind = match string(o, "type")? {
-        Some(t) if TYPES.contains(&t) => t,
-        Some(t) => return Err(format!("Unknown content type: {t}")),
+    match string(o, "type")? {
+        Some(t) => TYPES.into_iter().find(|kind| *kind == t).ok_or_else(|| format!("Unknown content type: {t}")),
         None => {
             let keys = ["text", "translate", "score", "selector", "keybind", "nbt", "object"];
             let found = keys.into_iter().zip(TYPES).find(|(k, _)| o.contains_key(*k));
-            found.map(|(_, t)| t).ok_or_else(|| format!("No content key in {}", Value::Object(o.clone())))?
+            found.map(|(_, t)| t).ok_or_else(|| format!("No content key in {}", Value::Object(o.clone())))
         }
-    };
+    }
+}
+
+fn content(o: &serde_json::Map<String, Value>, players: &[String], depth: usize) -> Result<Content, String> {
+    let kind = content_type(o)?;
     Ok(match kind {
         "text" => Content::Text(need(o, "text")?.to_string()),
         "translatable" => {
@@ -252,7 +265,11 @@ fn content(o: &serde_json::Map<String, Value>, players: &[String], depth: usize)
             let name = need(score, "name")?;
             let name = match name {
                 "*" => ScoreName::Wildcard,
-                n if n.starts_with('@') => ScoreName::Selector(selector(n, players)?),
+                // ScoreContents uses either a compilable selector or a
+                // literal holder. An unparseable selector can be a name.
+                n if n.starts_with('@') => {
+                    selector(n, players).map(ScoreName::Selector).unwrap_or_else(|_| ScoreName::Name(n.to_string()))
+                }
                 n => ScoreName::Name(n.to_string()),
             };
             Content::Score { name, objective: need(score, "objective")?.to_string() }
@@ -270,16 +287,27 @@ fn content(o: &serde_json::Map<String, Value>, players: &[String], depth: usize)
             let text = need(o, "nbt")?;
             let mut r = Reader::new(text, players);
             let path = NbtPath::parse(&mut r).map_err(|e| e.message)?;
-            let source = if let Some(pos) = string(o, "block")? {
-                let mut r = Reader::new(pos, players);
-                NbtSource::Block(Position::parse(&mut r, false, true).map_err(|e| e.message)?)
-            } else if let Some(s) = string(o, "entity")? {
-                NbtSource::Entity(selector(s, players)?)
-            } else if let Some(id) = string(o, "storage")? {
-                let id = super::function::identifier(id).ok_or("Invalid ID")?;
-                NbtSource::Storage(id)
-            } else {
-                return Err("Need one of block, entity or storage".into());
+            if !r.done() {
+                return Err(format!("Invalid NBT path: {text}"));
+            }
+            let ty = string(o, "source")?
+                .or_else(|| ["entity", "block", "storage"].into_iter().find(|k| o.contains_key(*k)));
+            let source = match ty {
+                Some("entity") => NbtSource::Entity(selector(need(o, "entity")?, players)?),
+                Some("block") => {
+                    let pos = need(o, "block")?;
+                    let mut r = Reader::new(pos, players);
+                    let block = Position::parse(&mut r, false, true).map_err(|e| e.message)?;
+                    if !r.done() {
+                        return Err(format!("Invalid block position: {pos}"));
+                    }
+                    NbtSource::Block(block)
+                }
+                Some("storage") => {
+                    let id = super::function::identifier(need(o, "storage")?).ok_or("Invalid ID")?;
+                    NbtSource::Storage(id)
+                }
+                _ => return Err("Need one of block, entity or storage".into()),
             };
             Content::Nbt {
                 path,
@@ -606,12 +634,8 @@ impl Server<'_> {
 
     /// `ScoreContents.getScore`: the objective's formatted value, or
     /// nothing when there is no score.
-    fn score_text(&self, holder: &str, objective: &str) -> Text {
-        let board = self.board();
-        let Some(o) = board.objective(objective) else { return Text::new() };
-        let Some(score) = board.score(holder, objective) else { return Text::new() };
-        let format = score.format.as_ref().unwrap_or(o.format_or(&crate::scoreboard::NO_STYLE));
-        format.format_text(score.value)
+    pub(super) fn score_text(&self, holder: &str, objective: &str) -> Text {
+        item::formatted_score(self.board(), holder, objective)
     }
 
     /// `DataSource.getData` and the path's matches; nothing on any failure.
@@ -660,8 +684,7 @@ fn hover_unresolved(h: &Hover) -> HoverEvent {
 /// and `extra` with their styles; a `selector` shows its own text and a
 /// `score` or `nbt` nothing, as Java shows them unresolved.
 pub fn unresolved(c: &Component) -> Text {
-    let mut style = c.style.style.clone();
-    style.hover = c.style.hover.as_ref().map(|h| std::sync::Arc::new(hover_unresolved(h)));
+    let style = c.root_style();
     let mut out = Text::new();
     match &c.content {
         Content::Text(t) => out.push(t, &style),

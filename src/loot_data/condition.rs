@@ -14,8 +14,8 @@ pub enum Condition {
     /// A predicate named by id (`Holder.Reference`).
     Reference(String),
     Inverted(Box<Condition>),
-    AnyOf(Vec<Condition>),
-    AllOf(Vec<Condition>),
+    AnyOf(Terms),
+    AllOf(Terms),
     RandomChance(Float),
     RandomChanceWithEnchantedBonus {
         unenchanted: f32,
@@ -45,14 +45,10 @@ pub enum Condition {
     EnvironmentAttributeCheck(String),
 }
 
-/// A condition list (`HolderSet`): one condition or a list of them.
-fn terms(v: &Value) -> Result<Vec<Condition>, String> {
-    match v {
-        Value::Array(a) => a.iter().map(Condition::parse).collect(),
-        Value::String(s) if s.starts_with('#') => Err(format!("Unknown predicate tag: {s}")),
-        other => Ok(vec![Condition::parse(other)?]),
-    }
-}
+/// A composite condition takes one predicate, a list or a tag. Tags
+/// must resolve in the evaluating registry, including during validation
+/// of a candidate whose predicates have not been installed yet.
+pub type Terms = super::HolderSet<Condition>;
 
 impl Condition {
     /// `LootItemCondition.CODEC`: an id, or a typed object.
@@ -62,8 +58,8 @@ impl Condition {
         }
         Ok(match kind(v)? {
             "inverted" => Condition::Inverted(Box::new(Condition::parse(field(v, "term")?)?)),
-            "any_of" => Condition::AnyOf(terms(field(v, "terms")?)?),
-            "all_of" => Condition::AllOf(terms(field(v, "terms")?)?),
+            "any_of" => Condition::AnyOf(Terms::parse(field(v, "terms")?, Condition::parse)?),
+            "all_of" => Condition::AllOf(Terms::parse(field(v, "terms")?, Condition::parse)?),
             "random_chance" => Condition::RandomChance(Float::parse(field(v, "chance")?)?),
             "random_chance_with_enchanted_bonus" => Condition::RandomChanceWithEnchantedBonus {
                 unenchanted: field(v, "unenchanted_chance")?.as_f64().ok_or("Not a number")? as f32,
@@ -152,8 +148,12 @@ impl Condition {
                 held
             }
             Condition::Inverted(c) => !c.test(ctx),
-            Condition::AnyOf(list) => list.iter().any(|c| c.test(ctx)),
-            Condition::AllOf(list) => list.iter().all(|c| c.test(ctx)),
+            Condition::AnyOf(terms) => {
+                terms.resolve(ctx.registries).is_some_and(|list| list.iter().any(|c| c.test(ctx)))
+            }
+            Condition::AllOf(terms) => {
+                terms.resolve(ctx.registries).is_some_and(|list| list.iter().all(|c| c.test(ctx)))
+            }
             Condition::RandomChance(chance) => {
                 let p = chance.get(ctx);
                 ctx.rng.float() < p

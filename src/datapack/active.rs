@@ -8,22 +8,60 @@
 //! leaves. With only the built-in data installed nothing is held and
 //! every loader takes its plain path.
 //!
-//! Each install leaks its data (and the advancement views built from it),
-//! since the loaders hand out `&'static` borrows; a reload costs the size
-//! of the packs' data once.
+//! An install builds its tables before publishing a single snapshot. A
+//! reader can keep that snapshot across a reload without blocking it.
+//! Replacing it releases the old data once its last reader is done.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use serde_json::Value;
 
 use super::files::{DataPacks, resolve_tags};
 use super::recipes::Overlay;
+use crate::world::dispense_behavior;
+
+/// A built-in value costs only a borrow. A pack value can outlive the
+/// install that supplied it, without keeping the rest of the pack alive.
+#[derive(Debug)]
+pub enum View<T: ?Sized + 'static> {
+    Builtin(&'static T),
+    Shared(Arc<T>),
+}
+
+impl<T: ?Sized> Clone for View<T> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Builtin(v) => Self::Builtin(v),
+            Self::Shared(v) => Self::Shared(v.clone()),
+        }
+    }
+}
+
+impl<T: ?Sized> std::ops::Deref for View<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        match self {
+            Self::Builtin(v) => v,
+            Self::Shared(v) => v,
+        }
+    }
+}
 
 /// The tag folders the game reads (`tags/<kind>`; v1.8 Track 2: biome tags).
-pub const TAG_KINDS: [&str; 8] =
-    ["item", "block", "entity_type", "damage_type", "worldgen/biome", "fluid", "block_sound_set", "mob_effect"];
+pub const TAG_KINDS: [&str; 9] = [
+    "item",
+    "block",
+    "entity_type",
+    "damage_type",
+    "worldgen/biome",
+    "fluid",
+    "block_sound_set",
+    "mob_effect",
+    "potion",
+];
 
 /// One install's data.
 pub struct Active {
@@ -35,25 +73,71 @@ pub struct Active {
     /// built-in table a pack's file replaced but failed to parse.
     loot: BTreeMap<String, Option<Value>>,
     /// The advancement tree, when a pack changes it.
-    advancements: Option<crate::advancement::Table>,
+    advancements: Option<Arc<crate::advancement::Table>>,
     /// v1.7 Track 2: the packs' loot tables, predicates and item modifiers
     /// for the game's own rolls (blocks, mobs, fishing, gifts).
     pub game_loot: super::game_loot::PackLoot,
     /// v1.8 Track 2: a LAN guest's install holds its host's behaviour tags.
     host_tags: bool,
+    /// Criterion predicates expand tags, so even a tag-only install owns
+    /// a new set of rules for the built-in tree.
+    pub(crate) rules: crate::session::advancements::Rules,
+    pub(super) tables: Option<super::game_tags::Tables>,
+    pub(crate) tools: Option<crate::content::mining::PackTools>,
+    pub(crate) paths: Option<Box<[crate::entity::path::PathType]>>,
+    pub(crate) dispense: dispense_behavior::Entries,
+    pub(super) sounds: super::sound_sets::Sets,
 }
 
-static ANY: AtomicBool = AtomicBool::new(false);
-static ACTIVE: RwLock<Option<&'static Active>> = RwLock::new(None);
+// A single atomic load skips the lock for built-in behaviour even when
+// unrelated packs are installed. These bits only ever enable a lookup.
+// A racing reader must still check what the snapshot actually contains.
+const ANY: u16 = 1;
+pub(super) const TAGS: u16 = 2;
+pub(crate) const TOOLS: u16 = 4;
+pub(crate) const PATHS: u16 = 8;
+pub(crate) const DISPENSE: u16 = 16;
+pub(super) const SOUNDS: u16 = 32;
+pub(crate) const RECIPES: u16 = 64;
+pub(crate) const ADVANCEMENTS: u16 = 128;
+pub(super) const LOOT: u16 = 256;
+static FEATURES: AtomicU16 = AtomicU16::new(0);
+static ACTIVE: RwLock<Option<Arc<Active>>> = RwLock::new(None);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static HOOKS: Mutex<Vec<fn(&DataPacks)>> = Mutex::new(Vec::new());
 
 /// The installed packs' data, or `None` with only the built-in data.
-pub fn active() -> Option<&'static Active> {
-    if !ANY.load(Ordering::Acquire) {
+pub fn active() -> Option<Arc<Active>> {
+    snapshot(ANY)
+}
+
+/// A snapshot for a lookup that may call other parts of the game.
+#[inline]
+pub(crate) fn snapshot(feature: u16) -> Option<Arc<Active>> {
+    read(feature, |a| Some(a.clone()))
+}
+
+/// Only for short, non-reentrant lookups. Copy a value or clone its
+/// owner under the lock. Use [`active`] before calling other loaders.
+#[inline]
+pub(crate) fn read<T>(feature: u16, lookup: impl FnOnce(&Arc<Active>) -> Option<T>) -> Option<T> {
+    if FEATURES.load(Ordering::Acquire) & feature == 0 {
         return None;
     }
-    *ACTIVE.read().unwrap_or_else(|e| e.into_inner())
+    let current = ACTIVE.read().unwrap_or_else(|e| e.into_inner());
+    lookup(current.as_ref()?)
+}
+
+/// Read the version under the same lock as the data for caches of local
+/// indices. Zero always identifies the built-in data.
+pub(crate) fn versioned() -> (u64, Option<Arc<Active>>) {
+    read(ANY, |a| Some((generation(), Some(a.clone())))).unwrap_or((0, None))
+}
+
+/// A quick invalidation check between ticks. Zero, as in [`versioned`],
+/// denotes the built-in data, even after returning from a pack.
+pub(crate) fn changed_since(version: u64) -> bool {
+    if version == 0 { FEATURES.load(Ordering::Acquire) != 0 } else { generation() != version }
 }
 
 /// Counts installs, so caches built from the data know to rebuild.
@@ -73,7 +157,11 @@ pub fn on_reload(hook: fn(&DataPacks)) {
 
 /// Makes `packs` the game's data and runs the reload hooks.
 pub fn install(packs: Arc<DataPacks>) {
-    let active = Active::build(packs.clone());
+    install_checked(packs, None);
+}
+
+pub(super) fn install_checked(packs: Arc<DataPacks>, checked: Option<Arc<crate::loot_data::Registries>>) {
+    let active = Active::build(packs.clone(), checked);
     put(active);
     let hooks = HOOKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     for hook in hooks {
@@ -81,21 +169,35 @@ pub fn install(packs: Arc<DataPacks>) {
     }
 }
 
-fn put(active: Active) {
-    let keep = !active.is_plain();
-    let leaked: Option<&'static Active> = keep.then(|| &*Box::leak(Box::new(active)));
-    *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = leaked;
-    ANY.store(keep, Ordering::Release);
-    // v1.7 Track 2: the tag tables blocks and mobs read, rebuilt once here.
-    super::game_tags::rebuild(leaked);
-    // v1.9 Track 7: the packs' dispense behaviours and block sound sets.
-    for problem in crate::world::dispense_behavior::rebuild(leaked.map(|a| &*a.packs)) {
-        log::warn!("{problem}");
-    }
-    for problem in super::sound_sets::rebuild(leaked.map(|a| &*a.packs)) {
-        log::warn!("{problem}");
-    }
+fn put(mut active: Active) {
+    let mut features = 0;
+    let next = (!active.is_plain()).then(|| {
+        active.tables = super::game_tags::Tables::build(&active);
+        active.tools = crate::content::mining::PackTools::for_packs(&active);
+        active.paths = crate::entity::path::pack_types(&active);
+        features = ANY;
+        for (flag, enabled) in [
+            (TAGS, active.tables.is_some()),
+            (TOOLS, active.tools.is_some()),
+            (PATHS, active.paths.is_some()),
+            (DISPENSE, !active.dispense.is_empty()),
+            (SOUNDS, !active.sounds.is_empty()),
+            (RECIPES, !active.recipes.is_empty()),
+            (ADVANCEMENTS, active.advancements.is_some()),
+            (LOOT, !active.game_loot.is_empty()),
+        ] {
+            if enabled {
+                features |= flag;
+            }
+        }
+        Arc::new(active)
+    });
+    let mut current = ACTIVE.write().unwrap_or_else(|e| e.into_inner());
+    let previous = std::mem::replace(&mut *current, next);
+    FEATURES.store(features, Ordering::Release);
     GENERATION.fetch_add(1, Ordering::AcqRel);
+    drop(current);
+    drop(previous);
 }
 
 /// v1.7 Track 1: what a LAN guest needs of the installed packs (LAN tags
@@ -103,16 +205,22 @@ fn put(active: Active) {
 /// and the advancement files, each `[id, text, above vanilla]`. Empty
 /// lists with the built-in data alone.
 pub fn lan_payload() -> (Value, Value) {
+    let active = active();
     let files = |folder: &str| -> Value {
-        let Some(a) = active() else { return Value::Array(Vec::new()) };
+        let Some(a) = &active else { return Value::Array(Vec::new()) };
         a.packs
             .layered(folder)
             .into_iter()
             .map(|(id, bytes, above)| serde_json::json!([id, String::from_utf8_lossy(&bytes), above]))
             .collect()
     };
-    let tags = active().map_or(Value::Object(Default::default()), |a| serde_json::json!(a.tags["item"]));
-    (serde_json::json!({"files": files("recipe"), "tags": tags}), serde_json::json!({"files": files("advancement")}))
+    let tags = |kind: &str| {
+        active.as_ref().map_or_else(|| Value::Object(Default::default()), |a| serde_json::json!(a.tags[kind]))
+    };
+    (
+        serde_json::json!({"files": files("recipe"), "tags": tags("item"), "potion_tags": tags("potion")}),
+        serde_json::json!({"files": files("advancement")}),
+    )
 }
 
 /// v1.8 Track 2: what a LAN guest needs of the installed packs' tags (LAN
@@ -143,6 +251,7 @@ pub fn lan_tags_payload() -> Value {
 pub struct Remote {
     pub recipes: Vec<(String, Vec<u8>, bool)>,
     pub item_tags: BTreeMap<String, Vec<String>>,
+    pub potion_tags: BTreeMap<String, Vec<String>>,
     pub advancements: Vec<(String, Vec<u8>, bool)>,
     /// The host's behaviour tags that differ from the built-in data.
     pub tags: BTreeMap<String, BTreeMap<String, Vec<String>>>,
@@ -167,6 +276,7 @@ impl Remote {
     pub fn set_recipes(&mut self, v: &Value) {
         self.recipes = Self::files(v);
         self.item_tags = serde_json::from_value(v["tags"].clone()).unwrap_or_default();
+        self.potion_tags = serde_json::from_value(v["potion_tags"].clone()).unwrap_or_default();
     }
 
     /// Takes the advancement half of [`lan_payload`].
@@ -191,8 +301,8 @@ impl Remote {
     /// recipe and advancement layers over it. No reload hooks run (the
     /// host runs functions and loot).
     pub fn install(&self) {
-        let mut active = Active::build(Arc::new(DataPacks::vanilla()));
-        active.recipes = Overlay::build(&self.recipes, &self.item_tags);
+        let mut active = Active::build(Arc::new(DataPacks::vanilla()), None);
+        active.recipes = Overlay::build_in(&self.recipes, &self.item_tags, &self.potion_tags, None);
         for (kind, by_tag) in &self.tags {
             if let Some(resolved) = active.tags.get_mut(kind.as_str()) {
                 for (tag, ids) in by_tag {
@@ -209,11 +319,10 @@ impl Remote {
                 active.recipes.replaced_advancements.insert(path.to_string());
             }
         }
-        active.advancements =
-            (!self.advancements.is_empty()).then(|| crate::advancement::Table::with_packs(&self.advancements));
+        active.advancements = (!self.advancements.is_empty())
+            .then(|| Arc::new(crate::advancement::Table::with_packs(&self.advancements)));
+        active.sounds = super::sound_sets::from_lan_payload(&self.sound_sets);
         put(active);
-        // v1.9 Track 7: over the built-in sets `put` restored.
-        super::sound_sets::apply_lan_payload(&self.sound_sets);
     }
 }
 
@@ -230,6 +339,7 @@ fn exists(kind: &str, id: &str) -> bool {
     match kind {
         "item" => crate::java_registry::registry_names()["items"].get(bare).is_some(),
         "block" => crate::java_registry::registry_names()["blocks"].get(bare).is_some(),
+        "potion" => crate::potion::Potion::from_id(bare).is_some(),
         _ => true,
     }
 }
@@ -251,17 +361,68 @@ pub fn builtin_tag(kind: &str, tag: &str) -> Option<&'static [String]> {
 
 /// Every tag folder of `packs` resolved, ids without `minecraft:`.
 fn resolve_kinds(packs: &DataPacks) -> BTreeMap<&'static str, BTreeMap<String, Vec<String>>> {
-    let mut tags = BTreeMap::new();
-    for kind in TAG_KINDS {
-        let raw = packs.tags(&format!("tags/{kind}"));
-        let resolved = resolve_tags(&raw, |id| exists(kind, id));
-        let bare: BTreeMap<String, Vec<String>> = resolved
-            .into_iter()
-            .map(|(tag, ids)| (super::bare(&tag).to_string(), ids.iter().map(|i| super::bare(i).to_string()).collect()))
-            .collect();
-        tags.insert(kind, bare);
+    TAG_KINDS.into_iter().map(|kind| (kind, resolve_kind(packs, kind))).collect()
+}
+
+fn resolve_kind(packs: &DataPacks, kind: &str) -> BTreeMap<String, Vec<String>> {
+    let raw = packs.tags(&format!("tags/{kind}"));
+    resolve_tags(&raw, |id| exists(kind, id))
+        .into_iter()
+        .map(|(tag, ids)| (super::bare(&tag).to_string(), ids.iter().map(|i| super::bare(i).to_string()).collect()))
+        .collect()
+}
+
+/// Validate the overlays against the candidate's tags, never the current
+/// world's. A malformed higher-priority file would otherwise erase its
+/// built-in recipe, advancement or chest table at install time.
+pub(super) fn check_overlays(packs: &DataPacks, problems: &mut Vec<String>) {
+    let recipes = packs.files("recipe");
+    if !recipes.is_empty() {
+        let items = resolve_kind(packs, "item");
+        let potions = resolve_kind(packs, "potion");
+        for (id, bytes) in recipes {
+            if let Err(e) = super::recipes::parse_in(&id, &bytes, &items, &potions, Some(packs)) {
+                problems.push(format!("recipe {id}: {e}"));
+            }
+        }
     }
-    tags
+    for (id, bytes) in packs.files("advancement") {
+        // The built-in translations affect display text only.
+        match normalize_advancement(&bytes, &serde_json::Map::new()) {
+            Err(e) => problems.push(format!("advancement {id}: {e}")),
+            Ok(v)
+                if v.get("display").is_some()
+                    && v.get("parent").is_some() == v["display"].get("background").is_some() =>
+            {
+                problems.push(format!("advancement {id}: Only visible roots require and allow a background"));
+            }
+            Ok(v) => {
+                for criterion in v["criteria"].as_object().into_iter().flat_map(|cs| cs.values()) {
+                    if let Some(trigger) = criterion["trigger"].as_str()
+                        && !known_trigger(super::bare(trigger))
+                    {
+                        problems.push(format!("advancement {id}: Unknown criterion trigger {trigger}"));
+                    }
+                }
+            }
+        }
+    }
+    for (id, bytes) in packs.files("loot_table") {
+        // The typed command registries report syntax errors. The
+        // structure loot reader also checks the shape and entry weights.
+        if let Ok(v) = serde_json::from_slice::<Value>(&bytes)
+            && let Err(e) = check_loot_table(&v)
+        {
+            problems.push(format!("loot_table {id}: {e}"));
+        }
+    }
+}
+
+/// The 26.4 trigger registry also has six criteria outside the events
+/// consumed by the built-in advancement tree. A data pack may use them.
+fn known_trigger(id: &str) -> bool {
+    matches!(id, "any_block_use" | "default_block_use" | "impossible" | "tick" | "used_ender_eye" | "voluntary_exile")
+        || crate::session::events::Trigger::ALL.iter().any(|trigger| trigger.id() == id)
 }
 
 /// The game's table name for a loot table id: `minecraft:chests/x` is
@@ -288,9 +449,9 @@ pub fn check_loot_table(v: &Value) -> Result<(), String> {
         for entry in entries {
             let kind = entry.get("type").and_then(Value::as_str).ok_or("No key type in MapLike")?;
             if let Some(w) = entry.get("weight") {
-                w.as_u64()
-                    .filter(|w| (1..=i32::MAX as u64).contains(w))
-                    .ok_or_else(|| format!("Invalid weight {w}"))?;
+                // UniformContainerBase reads a signed int. An entry can
+                // become eligible only with sufficient luck and quality.
+                w.as_i64().and_then(|w| i32::try_from(w).ok()).ok_or_else(|| format!("Invalid weight {w}"))?;
             }
             let kind = super::bare(kind);
             if !["item", "tag", "loot_table", "empty", "dynamic", "alternatives", "group", "sequence", "slots"]
@@ -306,9 +467,9 @@ pub fn check_loot_table(v: &Value) -> Result<(), String> {
 }
 
 impl Active {
-    fn build(packs: Arc<DataPacks>) -> Self {
+    fn build(packs: Arc<DataPacks>, checked: Option<Arc<crate::loot_data::Registries>>) -> Self {
         let tags = resolve_kinds(&packs);
-        let mut recipes = Overlay::build(&packs.layered("recipe"), &tags["item"]);
+        let mut recipes = Overlay::build_in(&packs.layered("recipe"), &tags["item"], &tags["potion"], Some(&packs));
         let mut loot = BTreeMap::new();
         for (id, bytes, above) in packs.layered("loot_table") {
             let key = loot_key(&id);
@@ -343,10 +504,33 @@ impl Active {
                 recipes.replaced_advancements.insert(path.to_string());
             }
         }
-        let advancements =
-            (!advancement_files.is_empty()).then(|| crate::advancement::Table::with_packs(&advancement_files));
-        let game_loot = super::game_loot::PackLoot::build(&packs);
-        Self { packs, tags, recipes, loot, advancements, game_loot, host_tags: false }
+        let advancements = (!advancement_files.is_empty())
+            .then(|| Arc::new(crate::advancement::Table::with_packs(&advancement_files)));
+        // A file below vanilla can be shadowed by a built-in drop table,
+        // so only share when the selection has the same lookup order.
+        let game_loot = match checked {
+            Some(loot) if packs.vanilla_index().is_none_or(|i| i == 0) => {
+                super::game_loot::PackLoot::from_checked(loot)
+            }
+            _ => super::game_loot::PackLoot::build(&packs),
+        };
+        let dispense = dispense_behavior::build(&packs);
+        let sounds = super::sound_sets::build(&packs);
+        Self {
+            packs,
+            tags,
+            recipes,
+            loot,
+            advancements,
+            game_loot,
+            host_tags: false,
+            rules: Default::default(),
+            tables: None,
+            tools: None,
+            paths: None,
+            dispense,
+            sounds,
+        }
     }
 
     /// Nothing differs from the built-in data.
@@ -357,6 +541,8 @@ impl Active {
             && self.loot.is_empty()
             && self.advancements.is_none()
             && self.game_loot.is_empty()
+            && self.sounds.is_empty()
+            && self.dispense.is_empty()
     }
 
     /// v1.7 Track 2: whether the packs leave a tag as the built-in data
@@ -387,7 +573,11 @@ impl Active {
     }
 
     pub fn advancements(&self) -> Option<&crate::advancement::Table> {
-        self.advancements.as_ref()
+        self.advancements.as_deref()
+    }
+
+    pub(crate) fn tree(&self) -> Option<Arc<crate::advancement::Table>> {
+        self.advancements.clone()
     }
 }
 
@@ -415,6 +605,16 @@ pub fn builtin_tags() -> BTreeMap<&'static str, BTreeMap<String, Vec<String>>> {
         Some(t) => format!("#minecraft:{}", super::bare(t)),
         None => format!("minecraft:{}", super::bare(v)),
     };
+    // 26.4's five potion tags. The order for a random potion is the
+    // same one used for a fletcher's offer.
+    for tag in ["douses_fire", "extinguishes_entities", "hurts_water_sensitive_entities", "rehydrates_axolotls"] {
+        add("potion", tag, vec![namespaced("water")]);
+    }
+    add(
+        "potion",
+        "tradeable",
+        crate::entity::villager::trades::TRADEABLE_POTIONS.iter().map(|p| namespaced(p)).collect(),
+    );
     // v1.7 Track 2: block tags too, so a pack adds to `#mineable/pickaxe`.
     // v1.9 Track 7: fluid tags too (`#swimmable`).
     for kind in ["block", "entity_type", "item", "worldgen/biome", "fluid", "block_sound_set"] {
@@ -462,6 +662,7 @@ pub fn normalize_advancement(bytes: &[u8], vanilla: &serde_json::Map<String, Val
         None => Value::Array(criteria.keys().map(|c| serde_json::json!([c])).collect()),
         Some(r) => {
             let groups = r.as_array().ok_or("requirements is not a list")?;
+            let mut used = std::collections::BTreeSet::new();
             for g in groups {
                 let names = g.as_array().ok_or("requirements group is not a list")?;
                 if names.is_empty() {
@@ -469,12 +670,11 @@ pub fn normalize_advancement(bytes: &[u8], vanilla: &serde_json::Map<String, Val
                 }
                 for n in names {
                     let n = n.as_str().ok_or("requirement is not a string")?;
-                    if !criteria.contains_key(n) {
-                        log::warn!(
-                            "Advancement completion requirements did not exactly match specified criteria: unknown {n}"
-                        );
-                    }
+                    used.insert(n);
                 }
+            }
+            if used.len() != criteria.len() || criteria.keys().any(|n| !used.contains(n.as_str())) {
+                return Err("Advancement completion requirements did not exactly match specified criteria".into());
             }
             r.clone()
         }

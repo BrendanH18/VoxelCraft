@@ -30,12 +30,11 @@
 
 </div>
 
-VoxelCraft is a from-scratch rebuild of Minecraft Java Edition's
-single-player survival: the whole game, from your first wooden pickaxe to
-the Ender Dragon and the Wither, across the Overworld, the Nether and the
-End. It isn't a mod, a launcher or a texture pack. The engine, art, sound
-and music are all its own, and the rules are Java's: recipes, loot, trades,
-mob behaviour and redstone are tested against Java Edition 26.3.
+VoxelCraft is an independent survival game with its own Rust engine,
+art, sound and music. Start with a wooden pickaxe, build a home and
+explore the Overworld, Nether and End on your own or with friends.
+Tests compare recipes, loot, trades, mob behaviour and redstone with
+Java Edition 26.3 and 26.4.
 
 ## 🗺️ What's out there
 
@@ -104,6 +103,9 @@ mob behaviour and redstone are tested against Java Edition 26.3.
 - **Survival, Creative, Adventure and Spectator**, plus Hardcore worlds,
   with keyboard and mouse or a gamepad.
 - **An original soundtrack** and closed captions.
+- **Advancements and statistics** track your progress. Wear a
+  [custom skin](docs/gameplay.md#custom-skins) and change how the world
+  looks and sounds with [resource packs](docs/gameplay.md#resource-and-data-packs).
 
 <a id="install"></a>
 
@@ -149,31 +151,39 @@ Worlds, settings and logs live in `%LOCALAPPDATA%\VoxelCraft` on Windows,
 - **LAN.** Choose **Open to LAN** from the pause menu, and friends on the
   same network running the same version find your world under
   **Multiplayer**. See [LAN play](docs/lan.md).
+- **Dedicated server.** Run `voxelcraft --server my-server` to keep a
+  world available without a host player. Type `whitelist add Alex` in
+  the server console, replacing Alex with your friend's profile name.
+  They can then use **Multiplayer → Direct Connect** with the server's
+  address. Type `stop` to save and quit. See the
+  [server guide](docs/lan.md#dedicated-server).
 - **Bots and AI agents.** Up to eight command-line players can move, mine,
   build and fight beside you. See [hosted agents](docs/agents.md).
 
-Online play and dedicated servers aren't in yet; they're next on the
-[roadmap](docs/roadmap.md).
+Use a trusted private network. Anyone can choose a profile name, including
+one with operator permissions. VoxelCraft clients and servers use their own
+protocol and need matching versions.
 
 <a id="java-parity"></a>
 
 ## 🎯 How close to Java is it?
 
-Close, and checked. Tools in [`tools/`](tools) extract facts from the Java
-26.3 game files (recipes, loot tables, trades, mob stats, block shapes,
-enchantments, redstone timing and more), and the tests fail when the game
-drifts from them. The [requirement inventory](docs/requirements.md), a long
-and detailed table, records every known difference with its reason.
+The [extraction tools](tools) turn reference behaviours into test cases
+for things like block shapes, enchantments and redstone timing. The
+[requirement inventory](docs/requirements.md) tracks the checks, what
+players have tried and where the games still differ.
 
 The ones you're most likely to notice:
 
 - **The Overworld and Nether are VoxelCraft's own terrain.** Biomes, caves
   and structures follow Java's placement rules, but a Java seed won't give
   you the same world, and the buildings are original designs.
-- **Some side features aren't in yet:** the advancement and statistics
-  screens, the full command language, custom skins, resource and data
-  packs, and mods. The in-game console covers the everyday commands, such
-  as game mode, time, weather, teleport and give.
+- **Commands and packs have limits.** Type `/help` for commands available
+  to your player. [Data packs](docs/gameplay.md#resource-and-data-packs)
+  can change crafting and brewing recipes, functions, loot, tags and
+  advancements. They cannot replace the terrain generator or run Java mods.
+  If a pack stops a save opening, you can repair it or use
+  [Safe Mode](docs/gameplay.md#resource-and-data-packs) after backing up.
 
 <a id="build-from-source"></a>
 

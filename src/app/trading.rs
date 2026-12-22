@@ -6,16 +6,16 @@
 //! `session.work[0..2]` (returned on closing, as `MerchantMenu.removed`
 //! does), and the selected offer (`shopItem`, the container's
 //! `selectionHint`) is `session.work_choice`, an index into the merchant's
-//! offer array. CLI agents keep their atomic `trade` command.
+//! offer array. The session takes the result for both screens and commands.
 use super::gui::style::{self, token};
 use super::hud::{SlotRef, draw_model, draw_stack};
 use super::screen::Screen;
 use super::{Container, Game};
-use crate::entity::villager::{LEVEL_XP, Villager, pays};
-use crate::inventory::{Stack, move_into};
+use crate::entity::villager::{LEVEL_XP, Villager};
+use crate::inventory::Stack;
 use crate::render::ui::{Color, Ui, WHITE};
 use voxelcraft::session::PlayerSession;
-use voxelcraft::session::storage::{TO_PLAYER, TO_PLAYER_FORWARDS};
+use voxelcraft::session::workstations::Take;
 
 /// `MerchantScreen`'s image is 276 wide; its inventory (Java's x 108) sits
 /// where every other screen's does (x 8), so a Java x is `x - JAVA_X` from
@@ -59,7 +59,7 @@ pub(super) fn selected(v: &Villager, session: &PlayerSession) -> Option<usize> {
 /// The payment slots' active offer and the result slot
 /// (`MerchantContainer.updateSellItem`) for `session`.
 pub(super) fn sell_item(v: &Villager, session: &PlayerSession) -> (Option<(usize, bool)>, Option<Stack>) {
-    v.sell_item([session.work[0], session.work[1]], session.work_choice.map(usize::from), session.id)
+    session.trade_preview(v)
 }
 
 /// `MerchantContainer.getFutureXp`: the active offer's experience while
@@ -82,140 +82,32 @@ impl Screen<'_> {
         self.merchant().and_then(|(_, v)| sell_item(v, self.session).1)
     }
 
-    /// A press on offer button `index` (`MerchantScreen.postButtonClick`,
-    /// then the server's `handleSelectTrade`): the offer becomes the
-    /// selection hint and `MerchantMenu.tryMoveItems` runs. The payment
-    /// slots empty into the inventory (hotbar from the right, then the main
-    /// grid from the bottom, `moveItemStackTo(3, 39, true)`), stopping if
-    /// one doesn't fit; once both are empty each fills from the inventory
-    /// (main grid, then hotbar) with every matching stack until full.
     pub(super) fn select_trade(&mut self, index: usize) {
-        let Container::Trading(id) = *self.container else { return };
-        if !self.entities.merchant_in_reach(id, self.session.player.eye(), self.session.entity_screen_range()) {
-            return;
+        if let Container::Trading(id) = *self.container
+            && self.container.still_valid(self.session, self.world, self.entities)
+        {
+            self.session.select_trade(self.world, self.entities, id, index);
         }
-        // A level-up while the screen is open can unlock an explorer map.
-        self.entities.prepare_merchant_maps(self.world, id);
-        let owner = self.session.id;
-        let Some((_, v)) = self.merchant() else { return };
-        let Some(offer) = v.offers.get(index).copied().flatten() else { return };
-        let costs = [Some(v.priced_for(offer, owner)), offer.second];
-        self.session.work_choice = Some(index as u16);
-        for i in 0..2 {
-            if let Some(stack) = self.session.work[i].take() {
-                let left = move_into(stack, &mut self.session.inventory.slots, &TO_PLAYER);
-                if left.is_some() {
-                    self.session.work[i] = left;
-                    return;
-                }
-            }
-        }
-        for (i, cost) in costs.into_iter().enumerate() {
-            let Some(cost) = cost else { continue };
-            fill_payment(self.session, i, &cost);
-        }
-    }
-
-    /// Taking the result slot (`MerchantResultSlot.onTake`): the payment
-    /// slots pay, the merchant counts the trade and the experience orb
-    /// appears. Returns the result.
-    pub(super) fn take_trade_result(&mut self) -> Option<Stack> {
-        let Container::Trading(id) = *self.container else { return None };
-        if !self.entities.merchant_in_reach(id, self.session.player.eye(), self.session.entity_screen_range()) {
-            return None;
-        }
-        let mut payment = [self.session.work[0], self.session.work[1]];
-        let hint = self.session.work_choice.map(usize::from);
-        let (result, xp) = self.entities.take_trade(id, &mut payment, hint, self.session.id)?;
-        self.session.work[0] = payment[0];
-        self.session.work[1] = payment[1];
-        self.session.count_trade(result);
-        // R13: a promotion's new trade set is drawn at once.
-        self.entities.fill_trades(self.world);
-        if let Some(pos) = self.entities.merchant(id).map(|m| m.pos) {
-            self.entities.spawn_xp(pos + glam::DVec3::new(0.0, 0.5, 0.0), xp);
-        }
-        Some(result)
     }
 
     /// A click on a payment slot, the result or an offer button.
     pub(super) fn merchant_click(&mut self, slot: SlotRef, right: bool) {
+        let Container::Trading(id) = *self.container else { return };
         match slot {
-            SlotRef::TradePay(i) => {
-                crate::inventory::click_slot(&mut self.session.work[i], &mut self.session.inventory.cursor, right)
-            }
-            // `PICKUP` on the result: the whole result onto an empty cursor,
-            // or onto a held stack of the same item it fits on whole.
-            SlotRef::TradeResult => {
-                let Some(shown) = self.trade_shown() else { return };
-                match self.session.inventory.cursor {
-                    None => self.session.inventory.cursor = self.take_trade_result(),
-                    Some(c) if c.stacks_with(&shown) && c.count as u16 + shown.count as u16 <= c.max() as u16 => {
-                        if let Some(r) = self.take_trade_result() {
-                            self.session.inventory.cursor = Some(Stack { count: c.count + r.count, ..c });
-                        }
-                    }
-                    Some(_) => {}
-                }
-            }
+            SlotRef::TradePay(i) => self.session.click_trade_input(self.entities, id, i, right),
+            SlotRef::TradeResult => self.session.take_trade_result(self.world, self.entities, id, Take::Cursor),
             SlotRef::Trade(i) => self.select_trade(i),
             _ => {}
         }
     }
 
-    /// Shift on the merchant's slots (`MerchantMenu.quickMoveStack`): the
-    /// result trades again and again into the inventory (hotbar from the
-    /// right first) while it makes the same item, a part that doesn't fit
-    /// being lost as in Java; a payment slot empties into the main grid,
-    /// then the hotbar. An offer button is pressed.
     pub(super) fn merchant_quick_move(&mut self, slot: SlotRef) {
+        let Container::Trading(id) = *self.container else { return };
         match slot {
-            SlotRef::TradeResult => {
-                let mut first: Option<Stack> = None;
-                for _ in 0..64 {
-                    let Some(shown) = self.trade_shown() else { break };
-                    if first.is_some_and(|f| f.item != shown.item) {
-                        break;
-                    }
-                    let mut slots = self.session.inventory.slots;
-                    if move_into(shown, &mut slots, &TO_PLAYER) == Some(shown) {
-                        break;
-                    }
-                    let Some(result) = self.take_trade_result() else { break };
-                    move_into(result, &mut self.session.inventory.slots, &TO_PLAYER);
-                    first = Some(result);
-                }
-            }
-            SlotRef::TradePay(i) => {
-                let Some(stack) = self.session.work[i].take() else { return };
-                self.session.work[i] = move_into(stack, &mut self.session.inventory.slots, &TO_PLAYER_FORWARDS);
-            }
+            SlotRef::TradeResult => self.session.take_trade_result(self.world, self.entities, id, Take::QuickMove),
+            SlotRef::TradePay(i @ 0..2) => self.session.return_work_input(i),
             SlotRef::Trade(i) => self.select_trade(i),
             _ => {}
-        }
-    }
-}
-
-/// `MerchantMenu.moveFromInventoryToPaymentSlot`: every inventory stack the
-/// cost takes (main grid, then hotbar) moves into payment slot `slot` while
-/// it is the same item and room is left.
-fn fill_payment(session: &mut PlayerSession, slot: usize, cost: &Stack) {
-    for &i in TO_PLAYER_FORWARDS.iter() {
-        let Some(item) = session.inventory.slots[i] else { continue };
-        if !pays(&item, cost) {
-            continue;
-        }
-        let current = session.work[slot];
-        if current.is_some_and(|c| !c.stacks_with(&item)) {
-            continue;
-        }
-        let have = current.map_or(0, |c| c.count);
-        let max = item.max();
-        let moving = (max.saturating_sub(have)).min(item.count);
-        session.inventory.slots[i] = (item.count > moving).then_some(Stack { count: item.count - moving, ..item });
-        session.work[slot] = Some(Stack { count: have + moving, ..item });
-        if have + moving >= max {
-            break;
         }
     }
 }
@@ -287,9 +179,8 @@ impl Game {
     /// Opens trading with a targeted merchant that has offers: Java's new
     /// screen starts on the first offer, scrolled to the top.
     pub(super) fn open_merchant(&mut self, id: u64) {
-        if !self.inventory_open {
+        if !self.inventory_open && self.session.begin_trade(&mut self.mobs.entities, id) {
             self.body.container = Container::Trading(id);
-            self.session.work_choice = None;
             self.work_scroll = 0;
             self.trade_drag = false;
             self.toggle_inventory();

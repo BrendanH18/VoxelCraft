@@ -223,7 +223,7 @@ impl Game {
             EmptyTime::default(),
         ));
         let i = self.levels.len() - 1;
-        self.with_level(i, |g| g.restore_dimension(&props));
+        self.with_level(i, |g| g.restore_dimension(&props, false));
         if let Some(notice) = notice.into_iter().chain(region_notice).reduce(|a, b| format!("{a} {b}")) {
             self.report_load_damage(&notice);
         }
@@ -374,13 +374,30 @@ impl Game {
         }
     }
 
-    /// One `ServerLevel.tick` of a level nobody is in, swapped in by
+    /// The guests' own input, moves, vitals and portals (`ServerPlayer.tick`).
+    fn tick_level_players(&mut self, dt: f64) {
+        self.drive_lan(dt);
+        self.tick_agents();
+        self.guest_border_damage();
+        self.guest_portals();
+        self.finish_guest_advancements();
+    }
+
+    /// One `ServerLevel.tick` of a background level, swapped in by
     /// [`Game::with_level`]: its tickets, then the world's ticks where they
     /// reach, then (until `emptyTime` reaches 300) its block entities and
     /// entities.
     fn tick_unattended(&mut self) {
         let dt = crate::simulation::TICK_SECONDS;
-        self.update_level_tickets();
+        let frozen = !self.tick_rate.runs_normally();
+        if frozen {
+            // New arrivals and forced chunks still need terrain. Do not
+            // age the level's timed tickets until simulation resumes.
+            self.tickets.set_forced(&self.world.forced);
+            self.world.set_tickets(&self.tickets);
+        } else {
+            self.update_level_tickets();
+        }
         // v1.10 Track 1: the LAN guests playing here (Java's level's own
         // players): their chunks load and tick round them, and they keep it
         // running (`emptyTime` stays 0 while it has players).
@@ -402,18 +419,16 @@ impl Game {
             // What the guests' mobs spawn by and their clients are sent.
             self.world.update_block_light();
         }
+        if frozen {
+            if attended {
+                self.tick_level_players(dt);
+            }
+            return;
+        }
         // `hasActiveTickets`, then `emptyTime`.
         let running = self.empty_time.tick(self.tickets.keep_active() || attended);
         if attended {
-            // v1.10 Track 1: the guests' own tick: their input, moves,
-            // vitals and portals (`ServerPlayer.tick`).
-            self.drive_lan(dt);
-            self.tick_agents();
-            // The guests' border damage and finished advancements, which
-            // the attended tick runs for its players.
-            self.guest_border_damage();
-            self.guest_portals();
-            self.finish_guest_advancements();
+            self.tick_level_players(dt);
         }
         self.sync_owned_pearls();
         self.world.set_tile_drops(self.gamerules.bool("block_drops"));
@@ -612,10 +627,6 @@ impl Game {
             || self.credits.is_some()
         {
             return;
-        }
-        // `ServerPlayer.teleport` to another level leaves its vehicle.
-        if self.session.player.vehicle.take().is_some() {
-            self.mobs.entities.dismount(&self.world, crate::entity::PlayerId::HOST);
         }
         self.switch_dimension(to, dimension::Arrival::Pearl { pos });
     }

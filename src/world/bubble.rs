@@ -22,6 +22,7 @@ use glam::{DVec3, IVec3};
 
 use super::World;
 use super::block::{Block, RenderKind, tex};
+use crate::datapack::game_tags::{BlockTag, block_changed, block_or};
 
 /// First id of the track's reserved block states (10112–10239).
 pub const FIRST: u16 = 10112;
@@ -52,11 +53,15 @@ pub const fn registry(id: u16) -> Option<(&'static str, RenderKind, [u16; 6])> {
 
 /// The column a block below starts, if any (`BubbleColumnBlock.getColumnState`).
 pub fn column_above(below: Block) -> Option<Block> {
-    match below {
-        Block::SOUL_SAND => Some(UP),
-        Block::MAGMA => Some(DOWN),
-        b if is_column(b) => Some(b),
-        _ => None,
+    // A column extends itself first. Up wins if a pack names a base in both tags.
+    if is_column(below) {
+        Some(below)
+    } else if block_or(BlockTag::EnablesBubbleColumnPushUp, below, || below == Block::SOUL_SAND) {
+        Some(UP)
+    } else if block_or(BlockTag::EnablesBubbleColumnDragDown, below, || below == Block::MAGMA) {
+        Some(DOWN)
+    } else {
+        None
     }
 }
 
@@ -100,13 +105,18 @@ pub fn apply(get: impl Fn(IVec3) -> Option<Block>, min: DVec3, max: DVec3, mut d
 }
 
 /// The cells of a generated chunk (its low corner `origin`) that hold water
-/// directly above soul sand or a magma block; they get columns on the first
+/// directly above a column base; they get columns on the first
 /// fluid tick. The scan skips chunks that hold neither base.
 pub fn seeds(data: &super::chunk::ChunkData, origin: IVec3) -> Vec<IVec3> {
     use super::chunk::{CHUNK_SIZE, ChunkData};
-    let base = |b: Block| b == Block::SOUL_SAND || b == Block::MAGMA;
+    let changed =
+        block_changed(BlockTag::EnablesBubbleColumnPushUp) || block_changed(BlockTag::EnablesBubbleColumnDragDown);
+    let base = |b: Block| {
+        if changed { !is_column(b) && column_above(b).is_some() } else { b == Block::SOUL_SAND || b == Block::MAGMA }
+    };
     let may_hold = match data {
-        ChunkData::Uniform(_) => false,
+        ChunkData::Uniform(b) => *b == Block::WATER && base(*b),
+        ChunkData::Bytes(bytes) if changed => bytes.contains(&(Block::WATER.0 as u8)),
         ChunkData::Bytes(bytes) => bytes.contains(&(Block::SOUL_SAND.0 as u8)),
         ChunkData::Paletted { palette, len, .. } => palette[..*len as usize].iter().any(|&b| base(b)),
         ChunkData::Dense(_) => true,
@@ -130,7 +140,7 @@ pub fn seeds(data: &super::chunk::ChunkData, origin: IVec3) -> Vec<IVec3> {
 impl World {
     /// A cell changed from `old` to `new`: queue the column work it implies.
     pub(super) fn bubble_changed(&mut self, p: IVec3, old: Block, new: Block) {
-        let relevant = |b: Block| b == Block::SOUL_SAND || b == Block::MAGMA || can_exist_in(b);
+        let relevant = |b: Block| can_exist_in(b) || column_above(b).is_some();
         if relevant(old) || relevant(new) {
             self.fluids.bubbles.insert(p);
             self.fluids.bubbles.insert(p + IVec3::Y);

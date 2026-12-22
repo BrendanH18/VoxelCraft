@@ -5,11 +5,32 @@
 //! adapter's screen; it reports back through [`PlayerSession::edit_sign`].
 use super::PlayerSession;
 use super::interact::Used;
+use crate::entity::PlayerId;
 use crate::inventory::{HOTBAR_SLOTS, Stack};
 use crate::item::Item;
+use crate::text::ClickEvent;
 use crate::world::World;
+use crate::world::terrain::Dimension;
+use crate::world::wood::entities::SignComponent;
 use crate::world::wood::{bookshelf, shelves, signs};
 use glam::IVec3;
+use std::sync::Arc;
+
+/// A request made only by a successful server-side block use. The four
+/// references identify the actual roots that were clicked. A replacement
+/// sign at the same position cannot substitute its own commands.
+pub(crate) struct SignClick {
+    player: PlayerId,
+    pub dimension: Dimension,
+    pub pos: IVec3,
+    front: bool,
+    pub enabled: bool,
+    pub actions: [Option<Arc<SignComponent>>; 4],
+}
+
+pub(super) fn sign_applicator(item: Item) -> bool {
+    matches!(item, Item::HONEYCOMB | Item::INK_SAC | Item::GLOW_INK_SAC) || item.dye_color().is_some()
+}
 
 impl PlayerSession {
     /// The use chain's step for signs, shelves and chiseled bookshelves;
@@ -25,6 +46,9 @@ impl PlayerSession {
         }
         let creative = self.mode.is_creative();
         if let Some(sign) = signs::sign(block) {
+            if sneaking && self.inventory.offhand.is_some() {
+                return None;
+            }
             return self.use_sign(slot, world, pos, face, sign);
         }
         if shelves::shelf(block).is_some() {
@@ -59,9 +83,17 @@ impl PlayerSession {
 
     fn use_sign(&mut self, slot: usize, world: &mut World, pos: IVec3, face: IVec3, sign: signs::Sign) -> Option<Used> {
         let held = self.inventory.get(slot).map(|s| s.item);
+        let front = sign.faces_front(pos, self.player.pos);
+        let (_, entity) = world.sign_at(pos)?;
+        let waxed = entity.waxed;
+        let side = entity.side(front);
+        let actions = std::array::from_fn(|i| side.action(i).cloned());
         // A hanging sign item aimed under a hanging sign (or off a wall
-        // hanging sign's faces) places another one below it.
-        if held.and_then(Item::places).and_then(signs::sign).is_some_and(|s| s.hanging()) {
+        // hanging sign's faces) places another one below it, unless the
+        // side is waxed and has a run_command root.
+        if held.and_then(Item::places).and_then(signs::sign).is_some_and(|s| s.hanging())
+            && !(waxed && actions.iter().flatten().any(|a| matches!(a.event(), Some(ClickEvent::RunCommand(_)))))
+        {
             match sign.mount {
                 signs::Mount::Hanging { .. } if face == IVec3::NEG_Y => return None,
                 signs::Mount::WallHanging { facing }
@@ -72,21 +104,29 @@ impl PlayerSession {
                 _ => {}
             }
         }
-        if held == Some(Item::HONEYCOMB) && self.mode.can_build() && world.wax_sign(pos) {
+        // SignBlock.useWithoutItem and a successful SignApplicator both
+        // execute click actions, including when the sign is waxed.
+        let actionable = actions.iter().any(Option::is_some);
+        if actionable {
+            self.sign_click = Some(Box::new(SignClick {
+                player: self.id,
+                dimension: world.generator.dimension,
+                pos,
+                front,
+                enabled: entity.allow_op_features(),
+                actions,
+            }));
+        }
+        let has_message = side.has_message();
+        let may_change = self.mode.can_build() && !waxed && !world.other_sign_editor(self.id, pos);
+        if may_change && held == Some(Item::HONEYCOMB) && world.wax_sign(pos) {
             if !self.mode.is_creative() {
                 self.inventory.take_one(slot);
             }
             return Some(Used::Waxed { cell: pos });
         }
-        let front = sign.faces_front(pos, self.player.pos);
-        let (_, entity) = world.sign_at(pos)?;
-        let waxed = entity.waxed;
-        let has_message = entity.side(front).has_message();
-        let may_build = self.mode.can_build();
-        let applicator = held.filter(|&i| i == Item::INK_SAC || i == Item::GLOW_INK_SAC || i.dye_color().is_some());
-        if let Some(item) = applicator
-            && may_build
-            && !waxed
+        if let Some(item) = held.filter(|&i| sign_applicator(i))
+            && may_change
             && has_message
         {
             let changed = world.update_sign(pos, front, |t| match item {
@@ -101,11 +141,76 @@ impl PlayerSession {
                 return Some(Used::SignInked { cell: pos, item });
             }
         }
-        // `useWithoutItem`: open the text editor for the side faced.
-        if !waxed && may_build {
+        if waxed || actionable {
+            return Some(Used::SignUsed { cell: pos, waxed, hanging: sign.hanging() });
+        }
+        if may_change && world.begin_sign_edit(self.id, pos, front) {
             return Some(Used::EditSign { cell: pos, front });
         }
         None
+    }
+
+    pub fn has_sign_click(&self) -> bool {
+        self.sign_click.is_some()
+    }
+
+    /// Consume even a rejected request. Recheck the live level, player,
+    /// target, facing and authored actions before lending a command source.
+    pub(crate) fn take_sign_click(&mut self, world: Option<&World>) -> Option<Box<SignClick>> {
+        let click = self.sign_click.take()?;
+        let world = world?;
+        if click.player != self.id
+            || click.dimension != world.generator.dimension
+            || !self.mode.can_interact()
+            || self.vitals.is_dead()
+            || self.sleeping.is_some()
+            || self.player.hands_busy
+            || !self.player.pos.is_finite()
+            || !self.player.yaw.is_finite()
+            || !self.player.pitch.is_finite()
+            || !world.border.contains_block(click.pos)
+            || self.block_target(world)?.0 != click.pos
+        {
+            return None;
+        }
+        let (sign, entity) = world.sign_at(click.pos)?;
+        let side = entity.side(click.front);
+        let unchanged = click.actions.iter().enumerate().all(|(i, action)| match (action, side.action(i)) {
+            (Some(old), Some(live)) => Arc::ptr_eq(old, live),
+            (None, None) => true,
+            _ => false,
+        });
+        (unchanged
+            && entity.allow_op_features() == click.enabled
+            && sign.faces_front(click.pos, self.player.pos) == click.front)
+            .then_some(click)
+    }
+
+    pub fn can_keep_editing_sign(&self, pos: IVec3) -> bool {
+        self.mode.can_build() && !self.vitals.is_dead() && self.sleeping.is_none() && self.can_keep_using_block(pos)
+    }
+
+    /// Open a locally requested editor (including the scripted screen).
+    /// Network updates have no route here.
+    pub fn open_sign_for_edit(&self, world: &mut World, pos: IVec3, front: bool) -> bool {
+        self.can_keep_editing_sign(pos)
+            && world.border.contains_block(pos)
+            && world.begin_sign_edit(self.id, pos, front)
+    }
+
+    /// The local CLI has no screen. Its explicit-side action opens and
+    /// submits in one step. A network update must already have an editor.
+    pub(crate) fn write_sign(
+        &mut self,
+        world: &mut World,
+        pos: IVec3,
+        front: bool,
+        lines: [String; 4],
+    ) -> Result<(), &'static str> {
+        if !self.open_sign_for_edit(world, pos, front) {
+            return Err("player cannot edit that sign now");
+        }
+        self.edit_sign(world, pos, front, lines)
     }
 
     /// The edit screen's result (Java's `ServerboundSignUpdatePacket`):
@@ -117,13 +222,11 @@ impl PlayerSession {
         front: bool,
         lines: [String; 4],
     ) -> Result<(), &'static str> {
-        if !self.mode.can_build() {
-            return Err("player cannot edit signs now");
+        if !world.end_sign_edit(self.id, pos, front) {
+            return Err("that sign isn't open for editing");
         }
-        let centre = pos.as_dvec3() + glam::DVec3::splat(0.5);
-        // `playerIsTooFarAwayToEdit`: block interaction range plus 4.
-        if self.player.eye().distance(centre) > self.block_reach() + 4.0 {
-            return Err("sign is too far away");
+        if !self.can_keep_editing_sign(pos) || !world.border.contains_block(pos) {
+            return Err("player cannot edit signs now");
         }
         world.set_sign_text(pos, front, lines)
     }

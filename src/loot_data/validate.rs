@@ -22,14 +22,17 @@
 //!
 //! Paths are Java's (`{id@registry}`, `.field`, `.field[i]`,
 //! `->{id@registry}`), and a problem prints as `ProblemReporter.getReport`
-//! prints it. Number providers and slot sources aren't checked.
+//! prints it. Number providers and slot sources are checked both when a
+//! pack is loaded and in the context of each command or table using them.
+
+mod providers;
 
 use std::collections::BTreeMap;
 
 use super::condition::Condition;
 use super::function::{Function, Kind, NbtSource, Source};
 use super::table::{Entry, EntryKind, Pool, Table, TableRef};
-use super::{Registries, Who};
+use super::{HolderSet, Registries, Who, builtin, sets::Member};
 
 /// `LootContextParams`, in `ALL_PARAMS`' order.
 const PARAMS: [&str; 16] = [
@@ -231,6 +234,7 @@ fn function_params(k: &Kind) -> u16 {
     match k {
         Kind::CopyComponents(s, ..) => source_param(*s),
         Kind::CopyName(Some(w)) | Kind::SetName(_, Some(w), _) => who_param(*w),
+        Kind::SetLore(lore) => lore.entity.map_or(0, who_param),
         Kind::CopyCustomData(NbtSource::Context(s), _) => source_param(*s),
         Kind::ApplyBonus(..) => TOOL,
         Kind::CopyState(..) => BLOCK_STATE,
@@ -240,22 +244,50 @@ fn function_params(k: &Kind) -> u16 {
     }
 }
 
+/// Account for every use of a referenced subtree without traversing it
+/// again. Acyclic groups can still double the runtime work at every level.
+#[derive(Clone, Copy, Default)]
+struct Expansion {
+    references: usize,
+    depth: usize,
+}
+
+const MAX_REFERENCES: usize = 65_536;
+const MAX_DEPTH: usize = 64;
+
 /// A validation in one context (`ValidationContext`).
 pub struct Validator<'a> {
     set: ParamSet,
     registries: Option<&'a Registries>,
     /// The elements being validated, to catch a loop (`visitedObjects`).
     visited: Vec<String>,
+    /// A diamond of references must not multiply the work at every level.
+    checked: BTreeMap<String, Expansion>,
+    expansion: Expansion,
+    constants: BTreeMap<String, Option<bool>>,
+    /// Unreachable code still has to bind all named registry elements.
+    bindings_only: bool,
     pub problems: Vec<Problem>,
 }
 
 impl<'a> Validator<'a> {
     pub fn new(set: ParamSet, registries: Option<&'a Registries>) -> Self {
-        Self { set, registries, visited: Vec::new(), problems: Vec::new() }
+        Self {
+            set,
+            registries,
+            visited: Vec::new(),
+            checked: BTreeMap::new(),
+            expansion: Expansion::default(),
+            constants: BTreeMap::new(),
+            bindings_only: false,
+            problems: Vec::new(),
+        }
     }
 
     fn report(&mut self, path: &str, error: bool, text: String) {
-        self.problems.push(Problem { path: path.to_string(), error, text });
+        if error || !self.bindings_only {
+            self.problems.push(Problem { path: path.to_string(), error, text });
+        }
     }
 
     /// `ValidationContext.enterElement` for a root element
@@ -264,20 +296,72 @@ impl<'a> Validator<'a> {
         format!("{{{id}@minecraft:{registry}}}")
     }
 
-    /// `validateHolder`'s reference step: `None` (and an error) when the
-    /// element is already being validated.
-    fn enter(&mut self, path: &str, registry: &str, id: &str) -> Option<String> {
+    fn reference<T>(
+        &mut self,
+        path: &str,
+        registry: &str,
+        id: &str,
+        found: Option<&T>,
+        check: impl FnOnce(&mut Self, &str, &T),
+    ) {
+        let Some(value) = found else {
+            self.report(path, true, format!("Unknown {registry}: {id}"));
+            return;
+        };
+        if self.bindings_only {
+            return;
+        }
         let key = format!("{registry}:{id}");
         if self.visited.contains(&key) {
             self.report(path, true, format!("{id} of type minecraft:{registry} is recursively called"));
-            return None;
+            return;
         }
-        self.visited.push(key);
-        Some(format!("{path}->{{{id}@minecraft:{registry}}}"))
+        if self.visited.len() >= MAX_DEPTH {
+            self.report(path, true, "Registry reference nesting is too deep".into());
+            return;
+        }
+        let subtree = if let Some(&cached) = self.checked.get(&key) {
+            if self.visited.len() + cached.depth > MAX_DEPTH {
+                self.report(path, true, "Registry reference nesting is too deep".into());
+                return;
+            }
+            cached
+        } else {
+            let parent = std::mem::take(&mut self.expansion);
+            self.visited.push(key.clone());
+            check(self, &format!("{path}->{{{id}@minecraft:{registry}}}"), value);
+            self.visited.pop();
+            let nested = std::mem::replace(&mut self.expansion, parent);
+            let subtree = Expansion { references: nested.references.saturating_add(1), depth: nested.depth + 1 };
+            self.checked.insert(key, subtree);
+            subtree
+        };
+        let previous = self.expansion.references;
+        self.expansion.references = previous.saturating_add(subtree.references);
+        self.expansion.depth = self.expansion.depth.max(subtree.depth);
+        if previous <= MAX_REFERENCES && self.expansion.references > MAX_REFERENCES {
+            self.report(path, true, format!("Registry expansion exceeds {MAX_REFERENCES} references"));
+        }
     }
 
-    fn leave(&mut self) {
-        self.visited.pop();
+    fn members<'s, T: Member>(&mut self, path: &str, set: &'s HolderSet<T>) -> &'s [T]
+    where
+        'a: 's,
+    {
+        if let Some(values) = set.resolve(self.registries) {
+            return values;
+        }
+        if let HolderSet::Tag(tag) = set {
+            self.report(path, true, format!("Unknown {} tag: #{tag}", T::REGISTRY));
+        }
+        &[]
+    }
+
+    fn guarded(&mut self, reachable: bool, check: impl FnOnce(&mut Self)) {
+        let before = self.bindings_only;
+        self.bindings_only |= !reachable;
+        check(self);
+        self.bindings_only = before;
     }
 
     /// `LootTable.validate`.
@@ -298,25 +382,26 @@ impl<'a> Validator<'a> {
     }
 
     fn pool(&mut self, path: &str, p: &Pool) {
-        if !self.condition_can_pass(path, p.condition.as_ref()) {
-            return;
-        }
-        if let Some(f) = &p.modifier {
-            self.function(&format!("{path}.modifier"), f);
-        }
-        for (i, e) in p.entries.iter().enumerate() {
-            self.entry(&format!("{path}.entries[{i}]"), e);
-        }
+        let possible = self.condition_can_pass(path, p.condition.as_ref());
+        self.guarded(possible, |v| {
+            v.int(&format!("{path}.rolls"), &p.rolls);
+            v.float(&format!("{path}.bonus_rolls"), &p.bonus_rolls);
+            if let Some(f) = &p.modifier {
+                v.function(&format!("{path}.modifier"), f);
+            }
+            for (i, e) in p.entries.iter().enumerate() {
+                v.entry(&format!("{path}.entries[{i}]"), e);
+            }
+        });
     }
 
     /// `LootPoolEntryContainer.validate` (its modifier only when its
     /// condition can pass), then a composite's children or a nested
     /// table's `value`, which are checked either way.
     fn entry(&mut self, path: &str, e: &Entry) {
-        if self.condition_can_pass(path, e.condition.as_ref())
-            && let Some(f) = &e.modifier
-        {
-            self.function(&format!("{path}.modifier"), f);
+        let possible = self.condition_can_pass(path, e.condition.as_ref());
+        if let Some(f) = &e.modifier {
+            self.guarded(possible, |v| v.function(&format!("{path}.modifier"), f));
         }
         match &e.kind {
             EntryKind::Alternatives(c) | EntryKind::Sequence(c) | EntryKind::Group(c) => {
@@ -327,16 +412,19 @@ impl<'a> Validator<'a> {
                     self.entry(&format!("{path}.children[{i}]"), child);
                 }
             }
-            EntryKind::Table(refs) => {
-                for (i, r) in refs.iter().enumerate() {
+            EntryKind::Slots(source) => self.slots(&format!("{path}.slot_source"), source),
+            EntryKind::Table(refs, _) => {
+                for (i, r) in self.members(&format!("{path}.value"), refs).iter().enumerate() {
                     let at = format!("{path}.value[{i}]");
                     match r {
                         TableRef::Inline(t) => self.table(&at, t),
                         TableRef::Id(id) => {
-                            let Some(t) = self.registries.and_then(|r| r.loot_tables.get(id)) else { continue };
-                            let Some(inner) = self.enter(&at, "loot_table", id) else { continue };
-                            self.table(&inner, t);
-                            self.leave();
+                            let t = self
+                                .registries
+                                .and_then(|r| r.loot_tables.get(id))
+                                .map(AsRef::as_ref)
+                                .or_else(|| builtin::table(id));
+                            self.reference(&at, "loot_table", id, t, Self::table);
                         }
                     }
                 }
@@ -350,32 +438,30 @@ impl<'a> Validator<'a> {
     fn condition_can_pass(&mut self, path: &str, c: Option<&Condition>) -> bool {
         let Some(c) = c else { return true };
         self.condition(&format!("{path}.condition"), c);
-        self.constant_warning(path, c)
+        self.constant_warning(path, c) != Some(false)
     }
 
-    /// `validateConstantConditions` at `path`: false when it never holds.
-    fn constant_warning(&mut self, path: &str, c: &Condition) -> bool {
-        match self.constant(c, &mut Vec::new()) {
-            Some(false) => {
-                self.report(path, false, format!("Condition is always false in context {}", self.set));
-                false
-            }
-            Some(true) => {
-                self.report(path, false, format!("Condition is always true in context {}", self.set));
-                true
-            }
-            None => true,
+    /// `validateConstantConditions` at `path`; None means either branch is possible.
+    fn constant_warning(&mut self, path: &str, c: &Condition) -> Option<bool> {
+        if self.bindings_only {
+            return None;
         }
+        let result = self.constant(c, &mut Vec::new());
+        if let Some(value) = result {
+            self.report(path, false, format!("Condition is always {value} in context {}", self.set));
+        }
+        result
     }
 
     /// `LootItemCondition.constantValue`.
-    fn constant(&self, c: &Condition, seen: &mut Vec<String>) -> Option<bool> {
+    fn constant(&mut self, c: &Condition, seen: &mut Vec<String>) -> Option<bool> {
         if let Some(required) = condition_params(c) {
             return (required & !self.set.allowed() != 0).then_some(false);
         }
         match c {
             Condition::Inverted(t) => self.constant(t, seen).map(|v| !v),
             Condition::AllOf(terms) => {
+                let terms = terms.resolve(self.registries)?;
                 let values: Vec<_> = terms.iter().map(|t| self.constant(t, seen)).collect();
                 if values.contains(&Some(false)) {
                     Some(false)
@@ -386,6 +472,7 @@ impl<'a> Validator<'a> {
                 }
             }
             Condition::AnyOf(terms) => {
+                let terms = terms.resolve(self.registries)?;
                 let values: Vec<_> = terms.iter().map(|t| self.constant(t, seen)).collect();
                 if values.contains(&Some(true)) {
                     Some(true)
@@ -396,13 +483,17 @@ impl<'a> Validator<'a> {
                 }
             }
             Condition::Reference(id) => {
-                if seen.contains(id) {
+                if seen.len() >= 64 || seen.contains(id) {
                     return None;
                 }
-                let c = self.registries.and_then(|r| r.predicates.get(id))?;
+                if let Some(value) = self.constants.get(id) {
+                    return *value;
+                }
+                let c = self.registries.and_then(|r| r.predicates.get(id)).or_else(|| builtin::predicate(id))?;
                 seen.push(id.clone());
                 let v = self.constant(c, seen);
                 seen.pop();
+                self.constants.insert(id.clone(), v);
                 v
             }
             _ => None,
@@ -414,17 +505,15 @@ impl<'a> Validator<'a> {
         match c {
             Condition::Inverted(t) => self.condition(&format!("{path}.term"), t),
             Condition::AllOf(terms) | Condition::AnyOf(terms) => {
-                for (i, t) in terms.iter().enumerate() {
+                for (i, t) in self.members(&format!("{path}.terms"), terms).iter().enumerate() {
                     self.condition(&format!("{path}.terms[{i}]"), t);
                 }
             }
             Condition::Reference(id) => {
-                let Some(inner) = self.registries.and_then(|r| r.predicates.get(id)) else { return };
-                let Some(at) = self.enter(path, "predicate", id) else { return };
-                self.condition(&at, inner);
-                self.leave();
+                let inner = self.registries.and_then(|r| r.predicates.get(id)).or_else(|| builtin::predicate(id));
+                self.reference(path, "predicate", id, inner, Self::condition);
             }
-            _ => {}
+            _ => self.condition_values(path, c),
         }
     }
 
@@ -432,11 +521,13 @@ impl<'a> Validator<'a> {
     /// (`LootItemConditionalFunction`), then its parameters
     /// (`validateContextUsage`) and the functions inside it.
     pub fn function(&mut self, path: &str, f: &Function) {
-        if !self.condition_can_pass(path, f.condition.as_ref()) {
-            return;
-        }
-        let missing = function_params(&f.kind) & !self.set.allowed();
-        if missing != 0 {
+        let possible = self.condition_can_pass(path, f.condition.as_ref());
+        self.guarded(possible, |v| v.function_body(path, &f.kind));
+    }
+
+    fn require(&mut self, path: &str, params: u16) {
+        let missing = params & !self.set.allowed();
+        if missing != 0 && !self.bindings_only {
             let names: Vec<String> = (0..16)
                 .map(|i| 1u16 << i)
                 .filter(|b| missing & b != 0)
@@ -444,9 +535,18 @@ impl<'a> Validator<'a> {
                 .collect();
             self.report(path, true, format!("Parameters [{}] are not provided in this context", names.join(", ")));
         }
-        match &f.kind {
+    }
+
+    fn function_body(&mut self, path: &str, kind: &Kind) {
+        self.require(path, function_params(kind));
+        match kind {
+            Kind::SetRandomPotion(Some(super::Ids::Tag(tag))) => {
+                if !self.registries.is_some_and(|r| r.potion_tags.contains_key(tag)) {
+                    self.report(path, true, format!("Unknown potion tag: #{tag}"));
+                }
+            }
             Kind::Sequence(fs) => {
-                for (i, g) in fs.iter().enumerate() {
+                for (i, g) in self.members(&format!("{path}.functions"), fs).iter().enumerate() {
                     self.function(&format!("{path}.functions[{i}]"), g);
                 }
             }
@@ -459,12 +559,10 @@ impl<'a> Validator<'a> {
                 }
             }
             Kind::Reference(id) => {
-                let Some(inner) = self.registries.and_then(|r| r.item_modifiers.get(id)) else { return };
-                let Some(at) = self.enter(path, "item_modifier", id) else { return };
-                self.function(&at, inner);
-                self.leave();
+                let inner = self.registries.and_then(|r| r.item_modifiers.get(id));
+                self.reference(path, "item_modifier", id, inner, Self::function);
             }
-            _ => {}
+            _ => self.function_values(path, kind),
         }
     }
 }
@@ -480,18 +578,24 @@ pub fn loot_data(registries: &Registries, types: &BTreeMap<String, String>) -> V
         v.root_table(id, t);
         out.append(&mut v.problems);
     }
-    for (id, c) in &registries.predicates {
-        let mut v = Validator::new(ParamSet::GENERIC, Some(registries));
-        v.visited.push(format!("predicate:{id}"));
-        v.condition(&Validator::root("predicate", id), c);
-        out.append(&mut v.problems);
+    fn roots<'a, T: Member>(
+        out: &mut Vec<Problem>,
+        r: &'a Registries,
+        entries: &BTreeMap<String, T>,
+        check: fn(&mut Validator<'a>, &str, &T),
+    ) {
+        for (id, data) in entries {
+            let mut v = Validator::new(ParamSet::GENERIC, Some(r));
+            v.visited.push(format!("{}:{id}", T::REGISTRY));
+            check(&mut v, &Validator::root(T::REGISTRY, id), data);
+            out.append(&mut v.problems);
+        }
     }
-    for (id, f) in &registries.item_modifiers {
-        let mut v = Validator::new(ParamSet::GENERIC, Some(registries));
-        v.visited.push(format!("item_modifier:{id}"));
-        v.function(&Validator::root("item_modifier", id), f);
-        out.append(&mut v.problems);
-    }
+    roots(&mut out, registries, &registries.predicates, Validator::condition);
+    roots(&mut out, registries, &registries.item_modifiers, Validator::function);
+    roots(&mut out, registries, &registries.int_providers, Validator::int);
+    roots(&mut out, registries, &registries.float_providers, Validator::float);
+    roots(&mut out, registries, &registries.slot_sources, Validator::slots);
     out
 }
 
@@ -504,10 +608,20 @@ pub fn command_element(
     name: Option<&str>,
     check: impl FnOnce(&mut Validator, &str),
 ) -> Result<(), String> {
+    let registry = if set == ParamSet::COMMAND_PREDICATE { "predicate" } else { "item_modifier" };
+    command_entry(registry, set, registries, name, check)
+}
+
+pub(crate) fn command_entry(
+    registry: &str,
+    set: ParamSet,
+    registries: Option<&Registries>,
+    name: Option<&str>,
+    check: impl FnOnce(&mut Validator, &str),
+) -> Result<(), String> {
     let mut v = Validator::new(set, registries);
     let path = match name {
         Some(id) => {
-            let registry = if set == ParamSet::COMMAND_PREDICATE { "predicate" } else { "item_modifier" };
             v.visited.push(format!("{registry}:{id}"));
             Validator::root(registry, id)
         }
@@ -569,7 +683,7 @@ mod tests {
         let t =
             table(json!({"pools": [{"rolls": 1, "entries": [{"type": "minecraft:loot_table", "value": "test:t"}]}]}));
         let mut r = Registries::default();
-        r.loot_tables.insert("test:t".into(), t);
+        r.loot_tables.insert("test:t".into(), t.into());
         let problems = loot_data(&r, &BTreeMap::new());
         assert_eq!(
             problems.iter().map(ToString::to_string).collect::<Vec<_>>(),

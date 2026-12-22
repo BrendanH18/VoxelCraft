@@ -498,6 +498,13 @@ impl Mob {
         self.walking.walk = walk;
     }
 
+    /// Stop an activity's walk before another one takes the movement control.
+    pub(crate) fn stop_brain_walk(&mut self) {
+        self.walking.walk = None;
+        self.walking.sink = None;
+        self.stop_navigation();
+    }
+
     /// The core `MoveToTargetSink(min, max)` for a brain mob: plans a path
     /// to `WALK_TARGET` (erasing it once reached, or when no path or partial
     /// step exists) and walks it until the path is done, the target is
@@ -546,7 +553,7 @@ impl Mob {
             Some((left, last)) => {
                 // `canStillUse`, then the timeout.
                 if self.nav.is_done() || reached || left <= 0 {
-                    if !reached && self.blocked {
+                    if !reached && self.nav.stuck {
                         self.walking.cooldown = rng.next_int(40) as i32;
                     }
                     self.stop_navigation();
@@ -578,7 +585,7 @@ impl Mob {
         cell: IVec3,
         speed: f64,
     ) -> bool {
-        if self.walk_to(world, cell, 0, speed, false) {
+        if self.walk_to(world, cell, 0, speed, false) && self.nav.path.as_ref().is_some_and(|p| p.reached) {
             self.walking.cant_reach_since = None;
             return true;
         }
@@ -1237,7 +1244,7 @@ impl Mob {
                 true
             }
             Opt::Sniffing => {
-                if walking || self.is_baby() || !self.sniffer_can_sniff(ctx) {
+                if walking || self.is_baby() || !crate::entity::sniffer::can_sniff(self, ctx) {
                     return false;
                 }
                 let Some(s) = self.sniffer.as_mut() else { return false };
@@ -1610,29 +1617,12 @@ impl Mob {
     pub(crate) fn sees_loved_item_holder<W: MobWorld + ?Sized>(&self, world: &W, ctx: &Ctx) -> bool {
         self.find_closest_loved(world, ctx)
     }
-
-    /// `Sniffer.canSniff`'s conditions the game tracks: not tempted,
-    /// panicking, in water, in love, riding or leashed, and on the ground.
-    fn sniffer_can_sniff(&self, ctx: &Ctx) -> bool {
-        let tempted = ctx.players.iter().any(|p| {
-            p.alive
-                && !p.spectator
-                && p.holds(|i| i == crate::item::Item::TORCHFLOWER_SEEDS)
-                && p.pos.distance_squared(self.pos) < 100.0
-        });
-        !tempted
-            && self.ai != Ai::Panic
-            && !self.in_water
-            && self.animal.as_ref().is_none_or(|a| a.love <= 0.0)
-            && self.riding.is_none()
-            && self.leash.is_none()
-            && self.on_ground
-    }
 }
 
 /// `BlockTags.VILLAGER_BABIES_CAN_JUMP_ON_BED` (the beds).
 fn jumpable<W: MobWorld + ?Sized>(world: &W, p: IVec3) -> bool {
-    world.block(p).is_some_and(|b| b.is_bed_head() || b.is_bed())
+    use crate::datapack::game_tags::{BlockTag, block_or};
+    world.block(p).is_some_and(|b| block_or(BlockTag::VillagerBabiesCanJumpOnBed, b, || b.is_bed_head() || b.is_bed()))
 }
 
 #[cfg(test)]

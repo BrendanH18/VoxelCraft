@@ -218,6 +218,129 @@ fn data_reads_and_writes_block_entities() {
     assert!(g.world.chest(p).unwrap().slots.iter().all(Option::is_none));
 }
 
+#[test]
+fn setblock_replaces_storage_in_place_and_an_identical_input_does_nothing() {
+    let mut g = Game::new();
+    let p = IVec3::new(10, 150, 10);
+    let input = r#"setblock 10 150 10 chest{Items:[{Slot:3b,id:"minecraft:diamond",count:5}]}"#;
+    g.ok(input);
+    assert_eq!(g.world.chest(p).unwrap().slots[3].unwrap().count, 5);
+    assert_eq!(g.err(input), "Could not set the block");
+    assert_eq!(g.err("setblock 10 150 10 chest{} keep"), "Could not set the block");
+    assert!(g.err("setblock 10 150 10 stone{}").contains("Block data"));
+    assert_eq!(g.world.chest(p).unwrap().slots[3].unwrap().item, Item::DIAMOND);
+    g.ok(r#"setblock 10 150 10 chest{Items:[{Slot:0b,id:"minecraft:stick",count:1}]} strict"#);
+    let slots = g.world.chest(p).unwrap().slots;
+    assert!(slots[3].is_none());
+    assert!(slots[0].is_some());
+    g.ok("setblock 10 150 10 chest{}");
+    assert!(g.world.chest(p).unwrap().slots.iter().all(Option::is_none));
+    assert_eq!(g.err("setblock 10 150 10 chest{}"), "Could not set the block");
+}
+
+#[test]
+fn setblock_saves_a_pending_loot_table_without_drawing_or_retaining_old_items() {
+    let mut g = Game::new();
+    let p = IVec3::new(10, 150, 10);
+    let input = r#"setblock 10 150 10 barrel{LootTable:"minecraft:chests/village/village_cartographer",LootTableSeed:42L,Items:[{Slot:0b,id:"minecraft:diamond",count:5}]}"#;
+    g.ok(r#"setblock 10 150 10 barrel{Items:[{Slot:1b,id:"minecraft:stick",count:3}]}"#);
+    g.ok(input);
+    assert_eq!(g.err(input), "Could not set the block");
+    assert!(g.world.chest(p).unwrap().slots.iter().all(Option::is_none));
+    assert_eq!(g.world.container_loot(p).unwrap().seed, 42);
+    assert!(g.ok("data get block 10 150 10 LootTable").contains("village_cartographer"));
+    let same =
+        r#"setblock 10 150 10 barrel{LootTable:"minecraft:chests/village/village_cartographer",LootTableSeed:42L}"#;
+    assert_eq!(g.err(same), "Could not set the block");
+    let mut back = Game::new();
+    back.world.set_block(p, Block::BARREL);
+    back.world.load_chests(&g.world.chests_to_string());
+    back.world.load_kept(&g.world.kept_to_string());
+    assert_eq!(back.world.container_loot(p), g.world.container_loot(p));
+    back.world.read_chest(p);
+    assert!(!back.world.has_container_loot(p));
+    assert!(back.world.chest(p).unwrap().slots.iter().any(Option::is_some));
+    g.ok("setblock 10 150 10 barrel{}");
+    assert!(!g.world.has_container_loot(p));
+    assert!(g.world.chest(p).unwrap().slots.iter().all(Option::is_none));
+    assert!(g.world.loot_sequences.sequences.is_empty());
+}
+
+#[test]
+fn cloning_copies_the_name_lock_and_pending_loot_without_unlocking_or_drawing() {
+    use voxelcraft::inventory::Stack;
+
+    let mut g = Game::new();
+    let p = IVec3::new(10, 150, 10);
+    let q = IVec3::new(12, 150, 10);
+    let key = Stack::new(Item::STICK, 1);
+    g.ok(r#"setblock 10 150 10 chest{CustomName:{text:"Vault",color:"red"},lock:{items:"minecraft:stick"},LootTable:"minecraft:chests/village/village_cartographer"}"#);
+    g.ok("data merge block 10 150 10 {LootTableSeed:42L}");
+    let original = g.world.kept(p);
+    assert_eq!(original.name.as_str(), Some("Vault"));
+    assert!(original.name.styled_json().is_some());
+    assert_eq!(g.world.container_loot(p).unwrap().seed, 42);
+    assert!(!g.world.may_unlock(p, None, false));
+    assert!(g.world.may_unlock(p, Some(&key), false));
+    g.ok("clone 10 150 10 10 150 10 12 150 10");
+    assert_eq!(g.world.kept(q), original);
+    assert!(!g.world.may_unlock(q, None, false));
+    assert!(!g.world.may_unlock(q, None, true));
+    let compare = "execute if blocks 10 150 10 10 150 10 12 150 10 all";
+    g.ok(compare);
+    g.ok("data remove block 12 150 10 lock");
+    assert!(g.world.may_unlock(q, None, false));
+    assert_eq!(g.err(compare), "Test failed");
+    assert_eq!(g.world.container_loot(q), g.world.container_loot(p));
+    let mut back = Game::new();
+    back.world.set_block(p, Block::CHEST);
+    back.world.load_kept(&g.world.kept_to_string());
+    assert_eq!(back.world.kept(p), original);
+    assert!(!back.world.may_unlock(p, None, false));
+    assert!(back.world.may_unlock(p, Some(&key), false));
+
+    for bad in [
+        "setblock 10 150 10 barrel{lock:{unsupported:1b}} destroy",
+        "data merge block 10 150 10 {lock:{unsupported:1b}}",
+    ] {
+        assert!(g.err(bad).contains("Invalid container lock"));
+        assert_eq!(g.world.kept(p), original);
+        assert_eq!(g.world.get_block(p).unwrap().base(), Block::CHEST);
+    }
+    g.ok("setblock 14 150 10 chest");
+    g.ok("clone 14 150 10 14 150 10 10 150 10");
+    assert_eq!(g.world.custom_name(p), None);
+    assert!(g.world.may_unlock(p, None, false));
+    assert!(!g.world.has_container_loot(p));
+    assert!(g.world.loot_sequences.sequences.is_empty());
+}
+
+#[test]
+fn editing_the_count_of_a_stored_item_retains_its_styled_name() {
+    let mut g = Game::new();
+    let p = IVec3::new(10, 150, 10);
+    g.ok(r#"setblock 10 150 10 chest{Items:[{Slot:0b,id:"minecraft:stick",count:1,components:{"minecraft:custom_name":{text:"Key",color:"gold"}}}]}"#);
+    let name = g.world.chest(p).unwrap().slots[0].unwrap().name;
+    assert_eq!(name.as_str(), Some("Key"));
+    assert!(name.styled_json().is_some());
+    g.ok("data modify block 10 150 10 Items[0].count set value 2");
+    let stack = g.world.chest(p).unwrap().slots[0].unwrap();
+    assert_eq!(stack.count, 2);
+    assert_eq!(stack.name, name);
+}
+
+#[test]
+fn setblock_loads_the_command_of_an_existing_or_new_command_block() {
+    let mut g = Game::new();
+    let input = r#"setblock 10 150 10 command_block{Command:"say hi",TrackOutput:0b}"#;
+    g.ok(input);
+    assert_eq!(g.err(input), "Could not set the block");
+    g.ok(r#"setblock 10 150 10 command_block{Command:"say changed",auto:1b}"#);
+    let cb = g.world.command_block(IVec3::new(10, 150, 10)).unwrap();
+    assert_eq!(cb.base.command, "say changed");
+    assert!(cb.auto);
+}
+
 /// A `/data` edit reloads every slot through the stack tag, which (v1.6
 /// Track 5) carries every component: the map's id stays on both stacks.
 #[test]

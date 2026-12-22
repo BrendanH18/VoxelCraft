@@ -117,6 +117,55 @@ enum Spared {
 }
 
 impl Game {
+    /// Game loot runs inside the world or entities' mutable tick, where
+    /// lending them the command server would alias the same level. Share
+    /// one read-only view after the tick functions have run.
+    pub(super) fn share_loot_text(&mut self) {
+        use voxelcraft::commands::parse::dimension_id;
+        use voxelcraft::loot_data::lore::{GameText, Scope};
+        let scope = voxelcraft::datapack::game_loot::text_scope();
+        let enabled = self.lan.client.is_none() && scope != Scope::None;
+        if !enabled && self.world.loot_text.is_none() && self.levels.iter().all(|l| l.world.loot_text.is_none()) {
+            return;
+        }
+        let snapshot = enabled.then(|| {
+            let mut players = Vec::new();
+            if self.has_host() && self.credits.is_none() {
+                let mut host = self.session.loot_view(self.body.actions.selected);
+                host.holder = Some(self.lan.profile.clone());
+                host.dimension = dimension_id(self.host_dimension_now()).into();
+                players.push(host);
+            }
+            let first_guest = players.len();
+            for (dimension, bots) in std::iter::once((self.dimension, &self.agents.players))
+                .chain(self.levels.iter().map(|l| (l.dimension, &l.players)))
+            {
+                for (name, b) in bots.iter().filter(|(_, b)| b.active) {
+                    let mut view = b.agent.session.loot_view(b.agent.selected);
+                    view.holder = Some(name.clone());
+                    view.dimension = dimension_id(dimension).into();
+                    players.push(view);
+                }
+            }
+            players[first_guest..].sort_by(|a, b| a.holder.cmp(&b.holder));
+            let mut data =
+                GameText::new(self.world.loot_text.as_deref(), &self.scoreboard, &self.command_storage, players);
+            if scope == Scope::Entities {
+                data.add_level(self.dimension, &self.mobs.entities);
+                for l in &self.levels {
+                    data.add_level(l.dimension, &l.entities);
+                }
+            }
+            std::sync::Arc::new(data)
+        });
+        self.world.loot_text = snapshot.clone();
+        self.mobs.entities.loot_text = snapshot.clone();
+        for level in &mut self.levels {
+            level.world.loot_text = snapshot.clone();
+            level.entities.loot_text = snapshot.clone();
+        }
+    }
+
     /// Index of the living mob under the crosshair, if it's within reach and
     /// in front of the targeted block.
     pub(super) fn mob_target(&self) -> Option<usize> {
@@ -452,26 +501,9 @@ impl Game {
         self.mobs.entities.player_beds.clear();
         // v1.12 Track 1: not a host in another level's bed.
         self.mobs.entities.player_beds.extend(self.session.sleeping_bed().filter(|_| self.host_here()));
-        // v1.0 gap Track 2d: each merchant's customer (`tradingPlayer`): the
-        // host, a controller player or a LAN player with its screen open.
-        let mut customers: Vec<(u64, crate::entity::PlayerId)> = Vec::new();
+        // Trading screens claim a customer as they open. Rebuilding owners
+        // from UI state here could undo a raid's or bell's cancellation.
         let attended = self.host_here();
-        if attended
-            && self.inventory_open
-            && let super::Container::Trading(id) = self.body.container
-        {
-            customers.push((id, crate::entity::PlayerId::HOST));
-        }
-        let agent = |name: &str| self.agents.players.get(name).map(|b| b.agent.session.id);
-        // v1.10 Track 1: the guests in this level, wherever the host is.
-        customers.extend(self.pads.trading_seats().filter_map(|(id, name)| Some((id, agent(name)?))));
-        customers.extend(self.lan_trading().filter_map(|(id, name)| Some((id, agent(name)?))));
-        for m in &mut self.mobs.entities.mobs {
-            if let Some(v) = &mut m.villager {
-                v.set_customer(customers.iter().find(|c| c.0 == v.id).map(|c| c.1));
-                v.trading = v.customer.is_some() || (attended && self.pads.trading(v.id));
-            }
-        }
         // Java keeps the hook while a rod is in either hand.
         let off_rod = self.session.inventory.offhand.is_some_and(|s| s.item == crate::item::Item::FISHING_ROD);
         if !(self.held_item() == Some(crate::item::Item::FISHING_ROD) || off_rod) || self.session.vitals.is_dead() {
@@ -526,7 +558,11 @@ impl Game {
                 .players
                 .iter()
                 .filter(|t| t.id == PlayerId::HOST)
-                .map(|_| (PlayerId::HOST, self.session.loot_view(self.body.actions.selected)))
+                .map(|_| {
+                    let mut view = self.session.loot_view(self.body.actions.selected);
+                    view.holder = Some(self.lan.profile.clone());
+                    (PlayerId::HOST, view)
+                })
                 .collect();
             views.extend(self.agents.loot_views().filter(|(id, _)| ctx.players.iter().any(|t| t.id == *id)));
             self.mobs.entities.set_loot_players(views);

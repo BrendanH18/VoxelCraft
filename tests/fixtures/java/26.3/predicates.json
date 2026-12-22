@@ -48,7 +48,8 @@
     "conditional": {"type": "minecraft:set_count", "count": 9, "condition": {"type": "minecraft:killed_by_player"}},
     "sequence": [{"type": "minecraft:set_count", "count": 10}, {"type": "minecraft:limit_count", "limit": 7}],
     "reference": "voxelcraft_test:double",
-    "unsupported": {"type": "minecraft:set_lore", "lore": ["Old"], "mode": "append"}
+    "set_lore": {"type": "minecraft:set_lore", "lore": ["Old"], "mode": "append"},
+    "unsupported": {"type": "minecraft:set_writable_book_pages", "pages": ["Old"], "mode": "append"}
   },
   "predicate": {
     "voxelcraft_test:sneaking": {"type": "minecraft:entity_properties", "entity": "this", "predicate": {"minecraft:flags": {"is_sneaking": true}}},

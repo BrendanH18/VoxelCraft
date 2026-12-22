@@ -8,6 +8,7 @@ pub mod atmosphere;
 pub mod bossbar;
 pub mod camera;
 pub mod capture;
+mod checksum;
 pub mod color;
 pub mod combat_cues;
 pub mod commands;

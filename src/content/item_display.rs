@@ -614,7 +614,7 @@ pub const SPYGLASS_IN_HAND: Display = Display {
 pub fn held(stack: &Stack) -> Display {
     // v1.8 Track 3: a resource pack's model has no other in-hand model.
     if let Some(display) = crate::resource_pack::models::item_display_for(stack) {
-        return *display;
+        return display;
     }
     if stack.item == crate::weapons::TRIDENT {
         TRIDENT_IN_HAND
@@ -630,22 +630,22 @@ pub fn held(stack: &Stack) -> Display {
 /// The display transforms `stack` is drawn with: its item model's parent
 /// chain in Java 26.3, chosen by the item (Java's model names follow the
 /// item ids, as the game's item names do).
-pub fn of(stack: &Stack) -> &'static Display {
+pub fn of(stack: &Stack) -> Display {
     // v1.8 Track 3: a resource pack's model's, for the place it is drawn in.
     if let Some(display) = crate::resource_pack::models::item_display_for(stack) {
         return display;
     }
     let item = stack.item;
     if item.bed_color().is_some() {
-        return &BED;
+        return BED;
     }
     if crate::content::banner_patterns::banner_color(item).is_some() {
-        return &BANNER;
+        return BANNER;
     }
     if item == Item::SHIELD {
-        return &SHIELD;
+        return SHIELD;
     }
-    if crate::item::drawn_3d(stack) { block_family(item.name()) } else { flat_family(item) }
+    if crate::item::drawn_3d(stack) { *block_family(item.name()) } else { *flat_family(item) }
 }
 
 /// [`of`] for the game's own model of `stack`. Java's copper golem statue
@@ -654,7 +654,7 @@ pub fn of(stack: &Stack) -> &'static Display {
 /// half about z through the block's centre), so they take the same
 /// transforms without that half turn, which places them exactly as Java's.
 pub fn drawn(stack: &Stack) -> Display {
-    let mut display = *of(stack);
+    let mut display = of(stack);
     if display == STATUE {
         for t in [
             &mut display.gui,

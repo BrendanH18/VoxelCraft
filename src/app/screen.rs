@@ -12,12 +12,68 @@ use crate::entity::Entities;
 use crate::inventory::{Stack, move_into};
 use crate::item::Item;
 use crate::world::World;
+use crate::world::block::Block;
 use voxelcraft::session::PlayerSession;
 use voxelcraft::session::events::PlayerEvent;
 use voxelcraft::session::storage::{Storage, StorageScreen, StorageSlot};
+use voxelcraft::session::workstations::{Take, WorkEvent, Workstation};
 
 use super::Container;
 use super::hud::SlotRef;
+
+impl Container {
+    /// A new block at the old coordinates need not be the same kind of
+    /// workstation. An inventory has no block, even after using a table.
+    pub(super) fn matches_block(self, block: Block) -> bool {
+        match self {
+            Self::CraftingTable(_) => block == Block::CRAFTING_TABLE,
+            Self::Chest(_) => crate::world::chest::is_chest(block),
+            Self::EnderChest(_) => crate::world::utilities::ender_chest_of(block).is_some(),
+            Self::Furnace(_) => crate::world::furnace::is_furnace(block),
+            Self::Brewing(_) => block.is_brewing_stand(),
+            Self::Enchanting(_) => block == Block::ENCHANTING_TABLE,
+            Self::Anvil(_) => block.in_anvil_tag(),
+            Self::Grindstone(_) => block.base() == Block::GRINDSTONE,
+            Self::Smithing(_) => block == Block::SMITHING_TABLE,
+            Self::Stonecutter(_) => block.base() == Block::STONECUTTER,
+            Self::Loom(_) => block.base() == Block::LOOM,
+            Self::Cartography(_) => block.base() == Block::CARTOGRAPHY_TABLE,
+            Self::Beacon(_) => block == crate::world::beacon::BEACON,
+            Self::Inventory | Self::Minecart(_) | Self::Trading(_) => false,
+        }
+    }
+
+    /// The same actor and reach check on a tick and before a remote
+    /// click, including after a teleport within this level.
+    pub(super) fn still_valid(self, session: &PlayerSession, world: &World, entities: &Entities) -> bool {
+        match self {
+            Self::Inventory | Self::CraftingTable(None) => true,
+            Self::Trading(id) => {
+                session.can_trade_with(entities, id)
+                    && entities
+                        .merchant(id)
+                        .and_then(|m| m.villager.as_ref())
+                        .is_some_and(|v| v.trading && v.customer == Some(session.id))
+            }
+            Self::Minecart(id) => entities.vehicle_in_reach(id, session.player.eye(), session.entity_screen_range()),
+            Self::CraftingTable(Some(p))
+            | Self::Chest(p)
+            | Self::EnderChest(p)
+            | Self::Furnace(p)
+            | Self::Brewing(p)
+            | Self::Enchanting(p)
+            | Self::Anvil(p)
+            | Self::Grindstone(p)
+            | Self::Smithing(p)
+            | Self::Stonecutter(p)
+            | Self::Loom(p)
+            | Self::Cartography(p)
+            | Self::Beacon(p) => {
+                session.can_keep_using_block(p) && world.get_block(p).is_some_and(|b| self.matches_block(b))
+            }
+        }
+    }
+}
 
 /// Something the clicking player's adapter must do.
 #[derive(Debug, PartialEq)]
@@ -88,27 +144,30 @@ pub(super) fn storage_slot(slot: SlotRef) -> Option<StorageSlot> {
     })
 }
 
-/// What the anvil or grindstone inputs make, ignoring the survival cost
-/// limit, and whether it's "Too Expensive!" for this player.
-pub(super) fn anvil_preview(container: Container, session: &PlayerSession) -> Option<(AnvilResult, bool)> {
-    if matches!(container, Container::Grindstone(_)) {
-        return voxelcraft::grindstone::result(session.work[0], session.work[1]).map(|r| (r, false));
+/// The block whose transaction rules this screen uses.
+pub(super) fn work_station(container: Container) -> Option<Workstation> {
+    match container {
+        Container::Anvil(p) => Some(Workstation::Anvil(p)),
+        Container::Grindstone(p) => Some(Workstation::Grindstone(p)),
+        Container::Smithing(p) => Some(Workstation::Smithing(p)),
+        _ => None,
     }
-    let creative = session.mode.is_creative();
-    // v0.18 Track 2: with the name box's text, as `AnvilMenu.createResult`.
-    let result = enchant::anvil_menu(session.work[0]?, session.work[1], session.anvil_name(), creative)?;
-    Some((result, !creative && result.cost >= enchant::TOO_EXPENSIVE))
 }
 
-/// The anvil result a click can take now: affordable and not too expensive.
-pub(super) fn anvil_result(container: Container, session: &PlayerSession) -> Option<AnvilResult> {
-    let (result, too_expensive) = anvil_preview(container, session)?;
-    let affordable = session.mode.is_creative() || session.vitals.xp.level >= result.cost;
-    (!too_expensive && affordable).then_some(result)
+/// Translate only slots belonging to the authoritative screen.
+pub(super) fn work_input(station: Workstation, slot: SlotRef) -> Option<usize> {
+    match (station, slot) {
+        (Workstation::Anvil(_) | Workstation::Grindstone(_), SlotRef::AnvilLeft) => Some(0),
+        (Workstation::Anvil(_) | Workstation::Grindstone(_), SlotRef::AnvilRight) => Some(1),
+        (Workstation::Smithing(_), SlotRef::SmithTemplate) => Some(0),
+        (Workstation::Smithing(_), SlotRef::SmithBase) => Some(1),
+        (Workstation::Smithing(_), SlotRef::SmithAddition) => Some(2),
+        _ => None,
+    }
 }
 
-pub(super) fn smithing_result(session: &PlayerSession) -> Option<Stack> {
-    crate::smithing::result(session.work[0], session.work[1], session.work[2]).map(|(s, _)| s)
+pub(super) fn anvil_preview(container: Container, session: &PlayerSession) -> Option<(AnvilResult, bool)> {
+    session.repair_preview(work_station(container)?)
 }
 
 /// The three enchanting offers for what's in the item slot.
@@ -136,7 +195,7 @@ impl Screen<'_> {
     /// open container and the inventory, or the hotbar and the main grid);
     /// on a crafting result, crafts as many as fit.
     pub(super) fn quick_move(&mut self, slot: SlotRef) {
-        if self.workstation_quick_move(slot) {
+        if !self.session.mode.can_interact() || !self.work_still_valid() || self.workstation_quick_move(slot) {
             return;
         }
         match slot {
@@ -180,22 +239,15 @@ impl Screen<'_> {
                 self.session.work[i] = self.move_to_player(stack);
             }
             SlotRef::EnchantOffer(i) => self.take_offer(i),
-            SlotRef::AnvilLeft | SlotRef::AnvilRight => {
-                let i = (slot == SlotRef::AnvilRight) as usize;
-                let Some(stack) = self.session.work[i].take() else { return };
-                self.session.work[i] = self.move_to_player(stack);
+            s @ (SlotRef::AnvilLeft
+            | SlotRef::AnvilRight
+            | SlotRef::AnvilResult
+            | SlotRef::SmithTemplate
+            | SlotRef::SmithBase
+            | SlotRef::SmithAddition
+            | SlotRef::SmithResult) => {
+                self.work_click(s, Take::QuickMove, false);
             }
-            SlotRef::AnvilResult => self.quick_take_anvil(),
-            SlotRef::SmithTemplate | SlotRef::SmithBase | SlotRef::SmithAddition => {
-                let i = match slot {
-                    SlotRef::SmithTemplate => 0,
-                    SlotRef::SmithBase => 1,
-                    _ => 2,
-                };
-                let Some(stack) = self.session.work[i].take() else { return };
-                self.session.work[i] = self.move_to_player(stack);
-            }
-            SlotRef::SmithResult => self.quick_take_smithing(),
             SlotRef::Offhand => {
                 let Some(stack) = self.session.inventory.offhand.take() else { return };
                 self.session.inventory.offhand = self.move_to_player(stack);
@@ -265,14 +317,9 @@ impl Screen<'_> {
                     return left;
                 }
             }
-            Container::Anvil(_) | Container::Grindstone(_) => {
-                let left = self.move_to_anvil(stack);
-                if left != Some(stack) {
-                    return left;
-                }
-            }
-            Container::Smithing(_) => {
-                let left = self.move_to_smithing(stack);
+            Container::Anvil(_) | Container::Grindstone(_) | Container::Smithing(_) => {
+                let station = work_station(*self.container).unwrap();
+                let left = self.session.move_into_work(station, stack);
                 if left != Some(stack) {
                     return left;
                 }
@@ -298,7 +345,7 @@ impl Screen<'_> {
                     stack.count -= 1;
                 }
             }
-            Container::Inventory | Container::CraftingTable | Container::Trading(_) => {}
+            Container::Inventory | Container::CraftingTable(_) | Container::Trading(_) => {}
         }
         voxelcraft::session::storage::between_sections(&mut self.session.inventory, from, stack)
     }
@@ -359,10 +406,10 @@ impl Screen<'_> {
         let inventory = &mut self.session.inventory;
         let outcome = match *self.container {
             Container::Furnace(p) => {
-                place::place_in_furnace(recipe, self.world.furnace_mut(p)?, inventory, selected, max, creative)
+                place::place_in_furnace(&recipe, self.world.furnace_mut(p)?, inventory, selected, max, creative)
             }
-            Container::Inventory | Container::CraftingTable => {
-                place::place_in_grid(recipe, self.craft, inventory, selected, max, creative)
+            Container::Inventory | Container::CraftingTable(_) => {
+                place::place_in_grid(&recipe, self.craft, inventory, selected, max, creative)
             }
             _ => return None,
         };
@@ -441,7 +488,7 @@ impl Screen<'_> {
 
     /// A left (or right) click on a slot of the open container screen.
     pub(super) fn click_slot(&mut self, slot: SlotRef, right: bool) {
-        if self.workstation_click(slot, right) {
+        if !self.session.mode.can_interact() || !self.work_still_valid() || self.workstation_click(slot, right) {
             return;
         }
         match Some(slot) {
@@ -478,10 +525,15 @@ impl Screen<'_> {
             Some(s @ (SlotRef::EnchantItem | SlotRef::EnchantLapis | SlotRef::EnchantOffer(_))) => {
                 self.table_click(s, right)
             }
-            Some(s @ (SlotRef::AnvilLeft | SlotRef::AnvilRight | SlotRef::AnvilResult)) => self.anvil_click(s, right),
-            Some(s @ (SlotRef::SmithTemplate | SlotRef::SmithBase | SlotRef::SmithAddition | SlotRef::SmithResult)) => {
-                self.smithing_click(s, right)
-            }
+            Some(
+                s @ (SlotRef::AnvilLeft
+                | SlotRef::AnvilRight
+                | SlotRef::AnvilResult
+                | SlotRef::SmithTemplate
+                | SlotRef::SmithBase
+                | SlotRef::SmithAddition
+                | SlotRef::SmithResult),
+            ) => self.work_click(s, Take::Cursor, right),
             Some(
                 SlotRef::CutInput
                 | SlotRef::CutResult
@@ -596,165 +648,46 @@ impl Screen<'_> {
         (stack.count > 1).then_some(Stack { count: stack.count - 1, ..stack })
     }
 
-    /// A click on an anvil slot: the inputs take anything; the result goes
-    /// to an empty cursor.
-    pub(super) fn anvil_click(&mut self, slot: SlotRef, right: bool) {
-        match slot {
-            SlotRef::AnvilLeft | SlotRef::AnvilRight => {
-                let i = (slot == SlotRef::AnvilRight) as usize;
-                if !matches!(*self.container, Container::Grindstone(_))
-                    || self
-                        .session
-                        .inventory
-                        .cursor
-                        .is_none_or(|s| voxelcraft::grindstone::accepts(s.item) || !s.enchants.is_empty())
-                {
-                    crate::inventory::click_slot(&mut self.session.work[i], &mut self.session.inventory.cursor, right);
-                }
-            }
-            SlotRef::AnvilResult if self.session.inventory.cursor.is_none() => {
-                if let Some(out) = self.take_anvil_result() {
-                    self.session.inventory.cursor = Some(out);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// Java's `AnvilMenu.onTake`: pays the levels, uses up the inputs and
-    /// maybe chips the anvil. Returns the result.
-    pub(super) fn take_anvil_result(&mut self) -> Option<Stack> {
-        if let Container::Grindstone(pos) = *self.container {
-            let result = anvil_result(*self.container, self.session)?;
-            let xp = voxelcraft::grindstone::xp(self.session.work[0], self.session.work[1], enchant::roll());
-            self.session.work[0] = None;
-            self.session.work[1] = None;
-            if xp > 0 {
-                self.world.xp_drops.push((pos, xp));
-            }
-            // v1.0 second gap round R15: level event 1042.
-            self.audio.env(voxelcraft::env_cues::Cue::GrindstoneUse, Some(pos.as_dvec3() + DVec3::splat(0.5)));
-            return Some(result.output);
-        }
-        let Container::Anvil(pos) = *self.container else { return None };
-        let result = anvil_result(*self.container, self.session)?;
-        let survival = self.session.mode.is_survival();
-        if survival {
-            self.session.vitals.xp.add_levels(-(result.cost as i64));
-        }
-        self.session.work[0] = None;
-        self.session.work[1] = match (result.uses, self.session.work[1]) {
-            (Some(n), Some(s)) if s.count > n => Some(Stack { count: s.count - n, ..s }),
-            _ => None,
-        };
-        let at = pos.as_dvec3() + DVec3::splat(0.5);
-        let broke = if survival { enchant::wear_anvil(self.world, pos) } else { None };
-        // A broken anvil's screen closes on the next update (see
-        // `Game::update_items`), returning what's held.
-        // Level events 1029 and 1030 (R16: their own events).
-        let cue = if broke == Some(true) {
-            voxelcraft::event_cues::Cue::AnvilDestroy
+    /// Check the live station even between the block changing and the
+    /// adapter's next opportunity to close an invalid menu.
+    pub(super) fn work_still_valid(&self) -> bool {
+        if matches!(*self.container, Container::Trading(_)) {
+            self.container.still_valid(self.session, self.world, self.entities)
         } else {
-            voxelcraft::event_cues::Cue::AnvilUse
-        };
-        self.audio.play_event(cue, Some(at), None);
-        Some(result.output)
-    }
-
-    /// Shift-click on the result: into the inventory, if it fits.
-    pub(super) fn quick_take_anvil(&mut self) {
-        let Some(result) = anvil_result(*self.container, self.session) else { return };
-        let mut slots = self.session.inventory.slots;
-        if move_into(result.output, &mut slots, &(0..crate::inventory::SLOTS).collect::<Vec<_>>()).is_none()
-            && let Some(out) = self.take_anvil_result()
-        {
-            self.session.inventory.add_stack(out);
+            work_station(*self.container).is_none_or(|s| s.check(self.session, self.world).is_ok())
         }
     }
 
-    /// Shift-click from the inventory onto the anvil: one item into the left
-    /// input if it's empty, else the right. Returns what didn't move.
-    pub(super) fn move_to_anvil(&mut self, stack: Stack) -> Option<Stack> {
-        if matches!(*self.container, Container::Grindstone(_))
-            && !voxelcraft::grindstone::accepts(stack.item)
-            && stack.enchants.is_empty()
-        {
-            return Some(stack);
-        }
-        if self.session.work[0].is_none() {
-            self.session.work[0] = Some(Stack { count: 1, ..stack });
-            return (stack.count > 1).then_some(Stack { count: stack.count - 1, ..stack });
-        }
-        move_into(stack, std::slice::from_mut(&mut self.session.work[1]), &[0])
-    }
-
-    pub(super) fn smithing_click(&mut self, slot: SlotRef, right: bool) {
-        let input = match slot {
-            SlotRef::SmithTemplate => Some((0, crate::smithing::is_template as fn(_) -> _)),
-            SlotRef::SmithBase => Some((1, crate::smithing::is_base as fn(_) -> _)),
-            SlotRef::SmithAddition => Some((2, crate::smithing::is_addition as fn(_) -> _)),
-            _ => None,
-        };
-        if let Some((i, accepts)) = input {
-            if self.session.inventory.cursor.is_none_or(|s| accepts(s.item)) {
-                crate::inventory::click_slot(&mut self.session.work[i], &mut self.session.inventory.cursor, right);
+    fn work_click(&mut self, slot: SlotRef, take: Take, right: bool) {
+        let Some(station) = work_station(*self.container) else { return };
+        if let Some(i) = work_input(station, slot) {
+            match take {
+                Take::Cursor => self.session.click_work_input(station, i, right),
+                Take::QuickMove => self.session.return_work_input(i),
             }
-        } else if slot == SlotRef::SmithResult
-            && self.session.inventory.cursor.is_none()
-            && let Some(out) = self.take_smithing_result()
-        {
-            self.session.inventory.cursor = Some(out);
+            return;
         }
-    }
-
-    /// Consumes one template, base and addition, returning the copied base
-    /// metadata on the Netherite result.
-    pub(super) fn take_smithing_result(&mut self) -> Option<Stack> {
-        let Container::Smithing(pos) = *self.container else { return None };
-        let (result, pack) = crate::smithing::result(self.session.work[0], self.session.work[1], self.session.work[2])?;
-        let inputs: Vec<Stack> = self.session.work.iter().flatten().copied().collect();
-        // v1.7 Track 1: a pack recipe is named by its id, and taking its
-        // result teaches it (`ResultSlot.awardUsedRecipes`).
-        match pack {
-            Some(id) => self.session.used_pack_recipe(&id, inputs),
-            None => self.session.smithed(inputs[0], inputs),
+        if !matches!(
+            (station, slot),
+            (Workstation::Anvil(_) | Workstation::Grindstone(_), SlotRef::AnvilResult)
+                | (Workstation::Smithing(_), SlotRef::SmithResult)
+        ) {
+            return;
         }
-        for input in &mut self.session.work {
-            let Some(stack) = input.as_mut() else { continue };
-            stack.count -= 1;
-            if stack.count == 0 {
-                *input = None;
+        let Ok(event) = self.session.take_work_result(station, take, self.world, self.entities) else { return };
+        let center = |pos: IVec3| Some(pos.as_dvec3() + DVec3::splat(0.5));
+        use voxelcraft::event_cues::Cue;
+        match event {
+            WorkEvent::Anvil { pos, broke } => {
+                let cue = if broke { Cue::AnvilDestroy } else { Cue::AnvilUse };
+                self.audio.play_event(cue, center(pos), None);
+            }
+            WorkEvent::Grindstone(pos) => {
+                self.audio.env(voxelcraft::env_cues::Cue::GrindstoneUse, center(pos));
+            }
+            WorkEvent::Smithing(pos) => {
+                self.audio.play_event(Cue::SmithingTableUse, center(pos), None);
             }
         }
-        self.crafted(result);
-        // `SmithingMenu.onTake`: level event 1044 (R16).
-        let at = pos.as_dvec3() + DVec3::splat(0.5);
-        self.audio.play_event(voxelcraft::event_cues::Cue::SmithingTableUse, Some(at), None);
-        Some(result)
-    }
-
-    pub(super) fn quick_take_smithing(&mut self) {
-        let Some(result) = smithing_result(self.session) else { return };
-        let mut slots = self.session.inventory.slots;
-        if move_into(result, &mut slots, &(0..crate::inventory::SLOTS).collect::<Vec<_>>()).is_none()
-            && let Some(out) = self.take_smithing_result()
-        {
-            self.session.inventory.add_stack(out);
-        }
-    }
-
-    /// Java routes a shift-clicked ingredient to its first matching empty
-    /// input slot.
-    pub(super) fn move_to_smithing(&mut self, stack: Stack) -> Option<Stack> {
-        let slot = [
-            crate::smithing::is_template(stack.item),
-            crate::smithing::is_base(stack.item),
-            crate::smithing::is_addition(stack.item),
-        ]
-        .into_iter()
-        .enumerate()
-        .find_map(|(i, accepts)| (accepts && self.session.work[i].is_none()).then_some(i));
-        let Some(i) = slot else { return Some(stack) };
-        move_into(stack, std::slice::from_mut(&mut self.session.work[i]), &[0])
     }
 }

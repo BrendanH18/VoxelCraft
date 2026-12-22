@@ -104,6 +104,15 @@ impl World {
             self.automation.powered.remove(&p);
             self.automation.cooldown.remove(&p);
             self.automation.hopper_ticked.remove(&p);
+            // A replacement can roll the exact same stack in the same
+            // slot before the entity pass. An outstanding selection still
+            // belongs to the old block. Already emitted items are separate.
+            if (!self.automation.deferred.is_empty() || !self.automation.dropper_carts.is_empty())
+                && matches!(r::component(old), Some(Component::Dispenser { .. }))
+            {
+                self.automation.deferred.retain(|t| t.0 != p);
+                self.automation.dropper_carts.retain(|t| t.0 != p);
+            }
         }
         // A new hopper block entity joins the tickers (`addBlockEntityTicker`).
         if matches!(r::component(new), Some(Component::Hopper { .. })) {
@@ -155,6 +164,8 @@ impl World {
         match r::component(b) {
             Some(Component::Dispenser { facing, dropper }) => {
                 // R16c: the dispense's level event, from what it did.
+                // The sound compares the selected inventory with the result.
+                self.read_chest(p);
                 let before = self.dispense_watch(p);
                 self.dispense(p, facing, dropper);
                 self.dispense_sound(p, facing, dropper, before);
@@ -321,7 +332,9 @@ impl World {
         source_hopper: Option<IVec3>,
     ) -> Option<Stack> {
         let Some(kind) = self.container_kind(p) else { return Some(stack) };
-        self.unpack_untouched(p);
+        if stack.count == 0 {
+            return None;
+        }
         // `ComposterBlock.InputContainer.setChanged` composts the one item
         // the top face takes.
         if kind == sides::Kind::ComposterInput {
@@ -343,6 +356,11 @@ impl World {
             let old = self.container_stack(p, slot);
             if !self.can_place_in(p, kind, slot, left.item, old.as_ref(), side) {
                 continue;
+            }
+            // tryMoveInItem calls isEmpty before inserting. A compound
+            // container only checks its second half if the first is empty.
+            if matches!(kind, sides::Kind::Plain { slots: 54 }) && slot == 0 && old.is_none() {
+                self.chest_is_empty(p);
             }
             // `tryMoveInItem`: an empty slot takes the stack; a slot holding
             // the same item and components grows by what fits.
@@ -380,9 +398,6 @@ impl World {
     /// (through `in_side`): Java's `ejectItems` and `suckInItems`, which try
     /// the source face's slots in order.
     fn transfer_one(&mut self, from: IVec3, to: IVec3, out_side: IVec3, in_side: IVec3) -> bool {
-        // v1.10 Track 7: a hopper reaching either container rolls its loot.
-        self.unpack_untouched(from);
-        self.unpack_untouched(to);
         let (Some(source), Some(_)) = (self.container_kind(from), self.container_kind(to)) else {
             return false;
         };
@@ -486,6 +501,10 @@ impl World {
             let Some(Component::Hopper { facing, disabled: false }) = self.get_block(p).and_then(r::component) else {
                 continue;
             };
+            // A new hopper at this position hasn't had its own tick yet.
+            if self.automation.hopper_ticked.get(&p) != Some(&self.redstone.tick) {
+                continue;
+            }
             if whole {
                 self.try_move_items(p, facing, entities);
             } else if !self.hopper_full(p) && self.suck_in(p, entities) {
@@ -523,11 +542,12 @@ impl World {
         // entity pass; a cart or items above leave only the pull.
         let d = r::hopper_direction(facing);
         let above = p + IVec3::Y;
-        if self.container_kind(p + d).is_none() && self.automation.cart_cells.contains(&(p + d)) {
+        let empty = self.hopper_empty(p);
+        if !empty && self.container_kind(p + d).is_none() && self.automation.cart_cells.contains(&(p + d)) {
             self.automation.cart_hoppers.push(p);
             return;
         }
-        let pushed = self.transfer_one(p, p + d, d, -d);
+        let pushed = !empty && self.transfer_one(p, p + d, d, -d);
         let pulled = if self.hopper_full(p) {
             false
         } else if self.container_kind(above).is_some() {
@@ -553,7 +573,9 @@ impl World {
     fn try_move_items(&mut self, p: IVec3, facing: u8, entities: &mut crate::entity::Entities) {
         let d = r::hopper_direction(facing);
         let front = p + d;
-        let pushed = if self.container_kind(front).is_some() {
+        let pushed = if self.hopper_empty(p) {
+            false
+        } else if self.container_kind(front).is_some() {
             self.transfer_one(p, front, d, -d)
         } else {
             match pick_container_cart(entities, front, || self.roll()) {
@@ -581,9 +603,15 @@ impl World {
         }
     }
 
+    /// `tryMoveItems` tests the enabled hopper itself, even when no
+    /// container is in front. An empty hopper never reads its output.
+    fn hopper_empty(&mut self, p: IVec3) -> bool {
+        self.read_chest(p).is_none_or(|c| c.slots[..5].iter().all(Option::is_none))
+    }
+
     /// `HopperBlockEntity.inventoryFull`: every slot holds a full stack.
     fn hopper_full(&self, p: IVec3) -> bool {
-        (0..5).all(|i| self.container_stack(p, i).is_some_and(|s| s.count >= s.max()))
+        self.chest(p).is_some_and(|c| c.slots[..5].iter().all(|s| s.is_some_and(|s| s.count >= s.max())))
     }
 
     /// `suckInItems`: a full-cube block above stops item collection unless
@@ -654,8 +682,7 @@ impl World {
 
     fn dispense(&mut self, p: IVec3, facing: u8, dropper: bool) {
         self.automation.last_pick = None;
-        self.unpack_untouched(p);
-        let Some(c) = self.chest(p) else {
+        let Some(c) = self.read_chest(p) else {
             return;
         };
         let mut slots = [0; 9];
@@ -1360,7 +1387,8 @@ impl World {
         for (p, facing, slot, stack) in std::mem::take(&mut self.automation.dropper_carts) {
             let slot = slot as usize;
             if !matches!(self.get_block(p).and_then(r::component), Some(r::Component::Dispenser { dropper: true, .. }))
-                || self.container_stack(p, slot) != Some(stack)
+                || self.has_container_loot(p)
+                || self.chest_slot(p, slot) != Some(stack)
             {
                 continue;
             }

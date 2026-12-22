@@ -92,7 +92,7 @@ pub struct State {
     destroy_blocks_tick: i32,
     tick_count: i32,
     /// `RangedAttackGoal.attackTime`, `seeTime` and `target` (with its
-    /// last view); v1.2 Track 2b: the flying goal's wanted spot, and the
+    /// current view); v1.2 Track 2b: the flying goal's wanted spot, and the
     /// skulls the goals fire this tick (head, aim, dangerous).
     attack_time: i32,
     see_time: i32,
@@ -253,7 +253,12 @@ fn find_rows(get: impl Fn(IVec3) -> Option<Block>, origin: IVec3, rows: [&[u8; 3
     let test = |c: u8, b: Option<Block>| match (c, b) {
         (b' ', _) => true,
         (b'^', Some(b)) => crate::world::skulls::is_wither_skull(b),
-        (b'#', Some(b)) => b == Block::SOUL_SAND || b == crate::world::nether_biome_blocks::SOUL_SOIL,
+        (b'#', Some(b)) => {
+            use crate::datapack::game_tags::{BlockTag, block_or};
+            block_or(BlockTag::WitherSummonBaseBlocks, b, || {
+                b == Block::SOUL_SAND || b == crate::world::nether_biome_blocks::SOUL_SOIL
+            })
+        }
         (b'~', Some(b)) => b == Block::AIR,
         _ => false,
     };
@@ -448,6 +453,7 @@ impl Entities {
         // charges up), then `navigation.tick`.
         self.hostile_targets(i, world, ctx);
         self.hostile_target_view(i);
+        self.refresh_wither_ranged_target(i);
         {
             let (mobs, rng) = (&mut self.mobs, &mut self.rng);
             mobs[i].hostile_think(world, ctx, rng, events);

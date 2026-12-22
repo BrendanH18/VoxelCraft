@@ -73,6 +73,9 @@ pub use command::{
 
 pub struct Agent {
     pub session: crate::session::PlayerSession,
+    /// The player's crafting inputs must be reachable even when a LAN
+    /// connection is being polled or has already gone away.
+    pub grid: crate::crafting::Grid,
     pub previous_pos: DVec3,
     pub creative: bool,
     pub selected: usize,
@@ -81,6 +84,9 @@ pub struct Agent {
     pub swings: u32,
     /// Sounds to play, drained by the host.
     pub events: Vec<Event>,
+    /// The server resolves this after returning the profile to the player
+    /// list, so selectors can find the agent itself as well as its peers.
+    pub book_use: Option<crate::session::interact::Used>,
     input: MoveInput,
     mining: bool,
     /// Holding "use" eats held food; `bite` counts the ticks chewed.
@@ -117,12 +123,14 @@ impl Agent {
     pub fn new(pos: DVec3) -> Self {
         Self {
             session: crate::session::PlayerSession::new(crate::entity::PlayerId::default(), pos),
+            grid: crate::crafting::Grid::new(2),
             previous_pos: pos,
             creative: false,
             selected: 0,
             remaining: 0,
             swings: 0,
             events: Vec::new(),
+            book_use: None,
             input: MoveInput::default(),
             mining: false,
             eating: false,
@@ -152,10 +160,9 @@ impl Agent {
     /// only as a non-interacting spectator.
     pub fn hardcore_spectate(&mut self) {
         if self.session.vitals.is_dead() {
-            self.session.vitals.respawn();
+            self.session.respawn(self.session.player.pos, self.session.player.yaw, self.keep_inventory);
             self.set_mode(GameMode::Spectator);
             self.remaining = 0;
-            self.session.sleeping = None;
         }
     }
 
@@ -257,8 +264,40 @@ impl Agent {
         entities: &mut Entities,
         others: &[DVec3],
     ) -> Result<(), String> {
-        self.limited_crafting = rules.bool("limited_crafting");
+        self.update_rules(rules);
         self.execute(command, world, entities, others)
+    }
+
+    fn update_rules(&mut self, rules: &crate::rules::GameRules) {
+        self.limited_crafting = rules.bool("limited_crafting");
+        self.keep_inventory = rules.bool("keep_inventory");
+        self.pearls_vanish = rules.bool("ender_pearls_vanish_on_death");
+        self.immunity = rules.damage_immunity();
+    }
+
+    pub fn close_menu(&mut self, entities: &mut Entities) {
+        self.session.close_menu(entities, &mut self.grid);
+    }
+
+    /// End interactions before moving this player out of the old level.
+    pub fn leave_level(&mut self, entities: &mut Entities) {
+        self.close_menu(entities);
+        self.session.end_level_actions(entities);
+        self.hold(Default::default(), false, false);
+        self.drawing = false;
+        self.bite = 0;
+        self.remaining = 0;
+    }
+
+    /// As on a level change, except that a sole rider keeps their mount
+    /// for the next login. A dead player never reserves a seat.
+    pub fn disconnect(&mut self, entities: &mut Entities) {
+        if !self.session.vitals.is_dead()
+            && let Some(vehicle) = self.session.player.vehicle.take()
+        {
+            entities.park_vehicle(self.session.id, vehicle);
+        }
+        self.leave_level(entities);
     }
 
     /// Execute immediate actions on the authority; timed inputs complete after real game ticks.
@@ -465,10 +504,14 @@ impl Agent {
             Command::Effect(change) => {
                 let (damage, _) = change.apply(&mut self.session.vitals, "Player")?;
                 self.damage(damage, Cause::MAGIC);
+                if self.session.vitals.is_dead() {
+                    self.drop_everything(entities);
+                }
             }
             Command::Mode(mode) => self.set_mode(mode),
             Command::Teleport(pos, turn) => {
                 command::teleport(&mut self.session.player, pos, turn)?;
+                self.session.stop_riding(entities);
                 self.previous_pos = self.session.player.pos;
                 self.session.player.vel = DVec3::ZERO;
                 self.session.vitals.reset_fall();
@@ -541,6 +584,9 @@ impl Agent {
                     .into());
                 };
                 match done.used {
+                    Used::OpenBook { .. } | Used::LecternBook { .. } | Used::Lectern { .. } => {
+                        self.book_use = Some(done.used);
+                    }
                     Used::Placed(crate::session::placement::Outcome::Placed { cell, block, .. }) => {
                         self.emit(Event::Placed(cell, block));
                     }
@@ -705,118 +751,21 @@ impl Agent {
                 }
             }
             Command::Enchanting(i) => self.enchant_at_table(i, world)?,
-            command @ (Command::Anvil(_) | Command::AnvilName(_)) => {
-                let (pos, _) = self.target(world).ok_or("no anvil within reach")?;
-                if !world.get_block(pos).is_some_and(Block::is_anvil) {
-                    return Err("target is not an anvil".into());
-                }
-                let (slot, name) = match &command {
-                    Command::Anvil(slot) => (Some(*slot), None),
-                    Command::AnvilName(name) => (None, Some(name.as_str())),
+            command @ (Command::Anvil(_) | Command::AnvilName(_) | Command::Grindstone(_) | Command::Smithing) => {
+                use crate::session::workstations::HeldWork;
+                let action = match &command {
+                    Command::Anvil(slot) => HeldWork::Combine(*slot),
+                    Command::AnvilName(name) => HeldWork::Rename(name),
+                    Command::Grindstone(slot) => HeldWork::Grind(*slot),
+                    Command::Smithing => HeldWork::Smith,
                     _ => unreachable!(),
                 };
-                if slot == Some(self.selected) {
-                    return Err("pick a different slot for the second item".into());
-                }
-                let left = self.session.inventory.get(self.selected).ok_or("selected slot empty")?;
-                let right = slot.and_then(|slot| self.session.inventory.get(slot));
-                let r = crate::enchant::anvil_menu(left, right, name, self.creative).ok_or("those don't combine")?;
-                if !self.creative && r.cost >= crate::enchant::TOO_EXPENSIVE {
-                    return Err("too expensive".into());
-                }
-                if !self.creative && self.session.vitals.xp.level < r.cost {
-                    return Err(format!("needs level {}", r.cost));
-                }
-                self.session.inventory.slots[self.selected] = Some(r.output);
-                if let Some(slot) = slot {
-                    self.session.inventory.slots[slot] = match (r.uses, right) {
-                        (Some(n), Some(s)) if s.count > n => Some(Stack { count: s.count - n, ..s }),
-                        _ => None,
-                    };
-                }
-                if !self.creative {
-                    self.session.vitals.xp.add_levels(-(r.cost as i64));
-                    crate::enchant::wear_anvil(world, pos);
-                }
+                self.session.work_held(action, self.selected, world, entities)?;
             }
             Command::Trade(index) => {
-                let id = entities
-                    .target_merchant(
-                        world,
-                        self.session.player.eye(),
-                        self.session.player.forward().as_dvec3(),
-                        self.session.entity_reach(),
-                    )
-                    .ok_or("no villager within reach")?;
-                entities.prepare_merchant_maps(world, id);
-                if let Some(i) = index {
-                    let result = entities.trade_output(id, i);
-                    let xp = entities.trade_for(id, i, &mut self.session.inventory, self.session.id)?;
-                    result.into_iter().for_each(|stack| self.session.count_trade(stack));
-                    entities.fill_trades(world);
-                    entities.spawn_xp(self.session.player.pos, xp);
-                }
+                self.session.trade_target(world, entities, index)?;
             }
-            Command::Grindstone(slot) => {
-                let (pos, _) = self.target(world).ok_or("no grindstone within reach")?;
-                if world.get_block(pos).is_none_or(|b| b.base() != Block::GRINDSTONE) {
-                    return Err("target is not a grindstone".into());
-                }
-                if slot == Some(self.selected) {
-                    return Err("pick a different second slot".into());
-                }
-                let a = self.session.inventory.get(self.selected);
-                let b = slot.and_then(|i| self.session.inventory.get(i));
-                let result = crate::grindstone::result(a, b).ok_or("those don't grind")?;
-                let xp = crate::grindstone::xp(a, b, crate::enchant::roll());
-                self.session.inventory.slots[self.selected] = Some(result.output);
-                if let Some(i) = slot {
-                    self.session.inventory.slots[i] = None;
-                }
-                entities.spawn_xp(pos.as_dvec3() + DVec3::splat(0.5), xp);
-            }
-            Command::Smithing => {
-                let (pos, _) = self.target(world).ok_or("no smithing table within reach")?;
-                if world.get_block(pos) != Some(Block::SMITHING_TABLE) {
-                    return Err("target is not a smithing table".into());
-                }
-                let base = self.session.inventory.get(self.selected).ok_or("selected slot empty")?;
-                // v0.15 Track D: an armor trim template and a trim material
-                // work too; the upgrade template is tried first.
-                let (inv, selected) = (&self.session.inventory, self.selected);
-                let slots = |want: fn(Item) -> bool| {
-                    (0..inv.slots.len()).filter(move |&i| i != selected && inv.get(i).is_some_and(|s| want(s.item)))
-                };
-                let found = slots(crate::smithing::is_template)
-                    .flat_map(|t| slots(crate::smithing::is_addition).map(move |a| (t, a)))
-                    .find_map(|(t, a)| {
-                        let (template, addition) = (inv.get(t).unwrap(), inv.get(a).unwrap());
-                        crate::smithing::result(Some(template), Some(base), Some(addition)).map(|(r, _)| (t, a, r))
-                    });
-                if !inv.slots.iter().flatten().any(|s| crate::smithing::is_template(s.item)) {
-                    return Err("no smithing template".into());
-                }
-                let (template_slot, addition_slot, result) =
-                    found.ok_or("no template and addition in the inventory fit the selected item")?;
-                let inputs = [template_slot, addition_slot].map(|i| self.session.inventory.get(i).unwrap());
-                self.session.smithed(inputs[0], vec![inputs[0], base, inputs[1]]);
-                self.session.inventory.take_one(template_slot);
-                self.session.inventory.take_one(addition_slot);
-                // A stackable base (a pack's smithing transform) gives up one
-                // item; the result goes to the inventory, or is thrown.
-                if base.count > 1 {
-                    self.session.inventory.take_one(self.selected);
-                    let left = self.session.inventory.add_stack(result);
-                    if left > 0 {
-                        let (eye, ahead) = (self.session.player.eye(), self.session.player.forward().as_dvec3());
-                        entities.throw(Stack { count: left, ..result }, eye, ahead);
-                    }
-                } else {
-                    self.session.inventory.slots[self.selected] = Some(result);
-                }
-                self.session.record(PlayerEvent::Crafted(result.item, u32::from(result.count)));
-            }
-            Command::Sign(pos, front, lines) => self.session.edit_sign(world, pos, front, lines)?,
+            Command::Sign(pos, front, lines) => self.session.write_sign(world, pos, front, lines)?,
             Command::Stonecut(output) => self.stonecut(output, world)?,
             Command::Loom(pattern, dye) => self.loom(&pattern, dye, world)?,
             Command::Cartography(action) => self.cartography(action, world)?,
@@ -961,7 +910,7 @@ impl Agent {
         let banner = self.session.inventory.get(self.selected).ok_or("selected slot empty")?;
         bp::banner_color(banner.item).ok_or("the held item is not a banner")?;
         let pattern = crate::inventory::components::BannerPattern::from_name(pattern).ok_or("unknown pattern")?;
-        let pattern_item = bp::every_item().find(|&i| bp::provides(i) == Some(pattern));
+        let pattern_item = bp::every_item().find(|&i| bp::loom_pattern(i) == Some(pattern));
         if let Some(item) = pattern_item {
             self.session.inventory.find(item).ok_or("that pattern needs its banner pattern item")?;
         } else if !bp::selectable(None).contains(&pattern) {
@@ -1093,7 +1042,7 @@ impl Agent {
         }
         let mut grid = crafting::Grid::new(size);
         let creative = self.session.mode.is_creative();
-        match place::place_in_grid(recipe, &mut grid, &mut self.session.inventory, self.selected, max, creative) {
+        match place::place_in_grid(&recipe, &mut grid, &mut self.session.inventory, self.selected, max, creative) {
             Outcome::Filled => {}
             Outcome::Ghost => return Err("missing ingredients".into()),
             Outcome::Unchanged => return Err("no room to place the recipe".into()),
@@ -1243,13 +1192,11 @@ impl Agent {
             world.tick_map(stack, self.session.player.pos, self.session.id.0 as u64);
         }
         self.previous_pos = self.session.player.pos;
-        self.keep_inventory = rules.bool("keep_inventory");
-        self.pearls_vanish = rules.bool("ender_pearls_vanish_on_death");
+        self.update_rules(rules);
+        self.session.drop_overflow(entities);
         // The neutral-mob rules, as the host's mob update hands them over.
         entities.neutral_forgive_dead_players = rules.bool("forgive_dead_players");
         entities.neutral_universal_anger = rules.bool("universal_anger");
-        self.immunity = rules.damage_immunity();
-        self.limited_crafting = rules.bool("limited_crafting");
         // Movement alone returning early is not enough: survival, mining,
         // pickups and timed commands must also wait for local terrain.
         let feet = self.session.player.pos.floor().as_ivec3();
@@ -1276,8 +1223,9 @@ impl Agent {
             let _ = self.session.vitals.effects.tick(TICK_SECONDS as f32);
             self.session.cancel_consumption();
             self.session.cancel_mining();
-            entities.dismount(world, self.session.id);
-            self.session.player.vehicle = None;
+            if self.session.player.vehicle.is_some() {
+                self.session.stop_riding(entities);
+            }
             self.remaining = 0;
             self.session.sleeping = None;
             return;
@@ -1501,6 +1449,7 @@ impl Agent {
         if self.session.vitals.is_dead() || self.session.sleeping.is_some() {
             return false;
         }
+        self.session.stop_riding(entities);
         self.session.player.pos = pos;
         self.previous_pos = pos;
         self.session.player.vel = DVec3::ZERO;
@@ -1516,7 +1465,8 @@ impl Agent {
     /// The shared death step: the inventory and some experience spill where
     /// the agent died, unless `keepInventory` is on or it is a spectator.
     fn drop_everything(&mut self, entities: &mut Entities) {
-        self.session.die(entities, self.keep_inventory, Vec::new());
+        let grid = std::mem::replace(&mut self.grid, crate::crafting::Grid::new(2)).take_all();
+        self.session.die(entities, self.keep_inventory, grid);
         // `ThrownEnderpearl.tick` sees the dead owner before any respawn.
         if self.pearls_vanish {
             let id = self.session.id;

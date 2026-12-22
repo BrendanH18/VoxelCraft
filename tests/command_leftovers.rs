@@ -179,7 +179,8 @@ fn furnace_tallies_are_kept_per_pack_recipe() {
     cook(&mut f, "gravel", 10);
     cook(&mut f, "gravel", 10);
     assert_eq!(f.output.map(|s| (s.item, s.count)), Some((item("glass"), 3)));
-    let tally: Vec<(Option<&str>, f32, u32)> = f.recipes_used.iter().map(|r| (r.pack, r.xp, r.count)).collect();
+    let tally: Vec<(Option<&str>, f32, u32)> =
+        f.recipes_used.iter().map(|r| (r.pack.as_deref(), r.xp, r.count)).collect();
     assert_eq!(tally, [(Some("demo:cheap"), 1.0, 1), (Some("demo:dear"), 5.0, 2)]);
     assert_eq!(f.stored_xp(), 11.0);
 
@@ -205,7 +206,7 @@ fn furnace_tallies_are_kept_per_pack_recipe() {
     assert_eq!(iron.recipes_used[0].pack, None);
     let old = format!("-;-;-;0;0;0;200;1;0;{}:0.7:3", item("raw_iron").0);
     let loaded = Furnace::deserialize(&old).expect("an old save");
-    assert_eq!(loaded.recipes_used.iter().map(|r| (r.pack, r.count)).collect::<Vec<_>>(), [(None, 3)]);
+    assert_eq!(loaded.recipes_used.iter().map(|r| (r.pack.as_deref(), r.count)).collect::<Vec<_>>(), [(None, 3)]);
     assert!((loaded.stored_xp() - 2.1).abs() < 1e-6);
 
     // `getRecipesToAwardAndPopExperience` looks each id up: with `dear`
@@ -421,7 +422,20 @@ fn compute_evaluates_number_providers() {
     pack(
         &world,
         "p",
-        &[("data/demo/context_float_provider/half.json", r#"{"type":"minecraft:constant","value":0.5}"#)],
+        &[
+            ("data/demo/context_float_provider/half.json", r#"{"type":"minecraft:constant","value":0.5}"#),
+            ("data/minecraft/context_int_provider/cooking/normal_burn_time_reduction_factor.json", "4"),
+            (
+                "data/demo/context_int_provider/by_target.json",
+                r#"{"type":"score","target":"target_entity","score":"points"}"#,
+            ),
+            (
+                "data/demo/tags/context_int_provider/terms.json",
+                r#"{"values":["brewing/uses_default","demo:by_target"]}"#,
+            ),
+            ("data/demo/context_int_provider/total.json", r##"{"type":"add","inputs":"#demo:terms"}"##),
+            ("data/demo/tags/context_float_provider/terms.json", r#"{"values":["brewing/speed_default","demo:half"]}"#),
+        ],
     );
     let mut g = Game::new().with_packs(install(&world));
     assert_eq!(g.ok("compute default float 3"), "Number provider returned value 3");
@@ -434,6 +448,16 @@ fn compute_evaluates_number_providers() {
     );
     assert_eq!(g.ok("compute default float demo:half"), "demo:half returned value 0.5 (rounded to 0)");
     assert_eq!(
+        g.ok("compute default integer brewing/uses_default"),
+        "minecraft:brewing/uses_default returned value 20"
+    );
+    assert_eq!(g.ok("compute default integer cooking/time_coal"), "minecraft:cooking/time_coal returned value 400");
+    assert_eq!(g.ok("compute default float cooking/speed_default"), "minecraft:cooking/speed_default returned value 1");
+    assert_eq!(
+        g.ok(r##"compute default float {type:"add",inputs:"#demo:terms"} 2"##),
+        "Number provider returned value 1.5 (rounded to 3)"
+    );
+    assert_eq!(
         g.err(r#"compute default float {type:"minecraft:div",left:1,right:0}"#),
         "Number provider returned invalid value (Infinity)"
     );
@@ -441,6 +465,12 @@ fn compute_evaluates_number_providers() {
         g.err(r#"compute default integer {type:"minecraft:mul",inputs:[2147483647,2]}"#),
         "Number provider returned invalid value (integer overflow)"
     );
+    for provider in [r#"{type:"uniform",min:-2147483648,max:2147483647}"#, r#"{type:"binomial",n:2147483647,p:0.5}"#] {
+        assert_eq!(
+            g.err(&format!("compute default integer {provider}")),
+            "Number provider returned invalid value (integer overflow)"
+        );
+    }
     assert_eq!(
         g.err("compute default float demo:missing"),
         "Can't find element 'demo:missing' of type 'minecraft:context_float_provider'"
@@ -458,6 +488,17 @@ fn compute_evaluates_number_providers() {
     g.ok("scoreboard players set Bo points 9");
     let score = r#"{type:"minecraft:score",target:"target_entity",score:"points"}"#;
     assert_eq!(g.ok(&format!("compute entity Bo integer {score}")), "Number provider returned value 9");
+    assert_eq!(g.ok("compute entity Bo integer demo:total"), "demo:total returned value 29");
+    let invalid = "Argument validation failed, see log file for details";
+    assert_eq!(g.err("compute default integer demo:total"), invalid);
+    assert_eq!(g.err(&format!("compute block 8 149 8 integer {score}")), invalid);
+    assert_eq!(g.err(r#"compute default float {type:"enchantment_level",amount:4}"#), invalid);
+    // The block test can never succeed with no block state. The unused
+    // branch is not required to provide the target parameter.
+    let choice =
+        format!(r#"{{type:"conditional",condition:{{type:"match_block",blocks:"stone"}},on_true:{score},on_false:6}}"#);
+    assert_eq!(g.ok(&format!("compute default integer {choice}")), "Number provider returned value 6");
+    assert_eq!(g.err(&format!("compute block 8 149 8 integer {choice}")), invalid);
     g.level = PermissionLevel::Moderators;
     assert!(g.err("compute default float 3").contains("Unknown or incomplete command"));
     let _ = std::fs::remove_dir_all(&world);
@@ -682,6 +723,28 @@ fn template(
     });
     root.put("entities", Tag::List(entities.collect()));
     voxelcraft::nbt::binary::write_compressed(&root)
+}
+
+#[test]
+fn template_lecterns_resolve_before_the_next_command() {
+    let _held = lock();
+    let world = world_dir("command-leftovers", "template-lectern");
+    pack(&world, "p", &[]);
+    let structure = world.join("datapacks/p/data/demo/structure");
+    std::fs::create_dir_all(&structure).unwrap();
+    let nbt = r#"{id:"minecraft:lectern",Book:{id:"minecraft:written_book",count:1,components:{
+        "minecraft:written_book_content":{title:"Book",author:"Ada",pages:[{selector:"@a"}]}}}}"#;
+    let t =
+        template([1, 1, 1], &[&[("minecraft:lectern", &[("has_book", "true")])]], &[([0, 0, 0], 0, Some(nbt))], &[]);
+    std::fs::write(structure.join("lectern.nbt"), t).unwrap();
+    let mut game = Game::new().with_packs(install(&world));
+    game.ok("place template demo:lectern 4 150 4");
+    let l = game.world.lectern_at(IVec3::new(4, 150, 4)).unwrap();
+    let book = voxelcraft::content::books::written(&l.book).unwrap();
+    assert!(book.resolved);
+    assert_eq!(voxelcraft::text::read_styled_line(&book.pages[0]).unwrap().as_str(), "Ada, Bo");
+    assert!(game.world.take_loaded_books().is_empty());
+    let _ = std::fs::remove_dir_all(world);
 }
 
 /// DEF-03: `/place template` places a data pack's template as

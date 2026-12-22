@@ -466,45 +466,59 @@ impl World {
         }
     }
 
-    /// Slot `i` of the container at `p` (both halves of a double chest).
+    /// Passive view of slot `i` (both halves of a double chest), e.g. for
+    /// drawing the slots of an already opened screen.
     pub fn chest_slot(&self, p: IVec3, i: usize) -> Option<Stack> {
         let (cell, i) = self.chest_cell(p, i);
         self.chest(cell)?.slots.get(i).copied().flatten()
     }
 
+    /// `CompoundContainer.getItem`: reaching a slot only opens its half.
+    pub fn read_chest_slot(&mut self, p: IVec3, i: usize) -> Option<Stack> {
+        let (cell, i) = self.chest_cell(p, i);
+        if i >= super::chest::block_slots(self.get_block(cell)?) {
+            return None;
+        }
+        self.read_chest(cell)?.slots[i]
+    }
+
+    /// `CompoundContainer.isEmpty` short-circuits in menu order.
+    pub(crate) fn chest_is_empty(&mut self, p: IVec3) -> bool {
+        let (first, second) = self.chest_halves(p);
+        [Some(first), second]
+            .into_iter()
+            .flatten()
+            .all(|q| self.read_chest(q).is_none_or(|c| c.slots.iter().all(Option::is_none)))
+    }
+
     /// Writes slot `i` of the container at `p`; false without a chest.
     pub fn set_chest_slot(&mut self, p: IVec3, i: usize, stack: Option<Stack>) -> bool {
         let (cell, i) = self.chest_cell(p, i);
-        let Some(slot) = self.chest_mut(cell).and_then(|c| c.slots.get_mut(i)) else { return false };
-        *slot = stack;
-        self.chest_contents_changed(p);
-        true
+        self.set_block_chest_slot(cell, i, stack)
     }
 
     /// Runs `f` on every slot of the container at `p` as one slice (54 for
     /// a double chest) and writes the slots back; `None` without a chest.
     pub fn with_chest_slots<R>(&mut self, p: IVec3, f: impl FnOnce(&mut [Option<Stack>]) -> R) -> Option<R> {
         const N: usize = super::chest::SLOTS;
-        let count = self.container_slots(p);
         let (first, second) = self.chest_halves(p);
+        let Some(second) = second else {
+            let count = self.container_slots(first);
+            return Some(f(&mut self.chest_mut(first)?.slots[..count]));
+        };
         let mut slots = [None; 2 * N];
-        slots[..N].copy_from_slice(&self.chest(first)?.slots);
-        if let Some(c) = second.and_then(|q| self.chest(q)) {
-            slots[N..].copy_from_slice(&c.slots);
-        }
-        let out = f(&mut slots[..count]);
-        if let Some(c) = self.chest_mut(first) {
-            c.slots.copy_from_slice(&slots[..N]);
-        }
-        if let Some(c) = second.and_then(|q| self.chest_mut(q)) {
-            c.slots.copy_from_slice(&slots[N..]);
-        }
-        self.chest_contents_changed(p);
+        // Unpack before copying. Rolling on write-back instead would
+        // overwrite the generated stacks with the old empty snapshot.
+        slots[..N].copy_from_slice(&self.chest_mut(first)?.slots);
+        slots[N..].copy_from_slice(&self.chest_mut(second)?.slots);
+        let out = f(&mut slots);
+        self.chests.get_mut(&first)?.slots.copy_from_slice(&slots[..N]);
+        self.chests.get_mut(&second)?.slots.copy_from_slice(&slots[N..]);
         Some(out)
     }
 
     /// `CompoundContainer.setChanged`: comparators by either half see it.
-    fn chest_contents_changed(&mut self, p: IVec3) {
+    pub(super) fn chest_contents_changed(&mut self, p: IVec3) {
         self.container_changed(p);
         if let Some(q) = self.chest_partner(p) {
             self.container_changed(q);

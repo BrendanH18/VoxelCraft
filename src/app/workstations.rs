@@ -4,8 +4,6 @@
 //! `work_choice`. Every input path (desktop, controller seat, LAN peer)
 //! goes through the shared [`Screen`] transactions here.
 
-use glam::IVec3;
-
 use crate::inventory::{HOTBAR_SLOTS, SLOTS, Stack, move_into};
 use crate::item::Item;
 use crate::render::ui::Ui;
@@ -117,8 +115,8 @@ pub(super) fn is_workstation_slot(slot: SlotRef) -> bool {
 // ---- Shared state -----------------------------------------------------------
 
 /// The stonecutter's recipe list for its input (`getVisibleRecipes`).
-pub(super) fn cut_list(session: &PlayerSession) -> &'static [(Item, u8)] {
-    session.work[0].map_or(&[], |s| stonecutting::menu(s.item))
+pub(super) fn cut_list(session: &PlayerSession) -> voxelcraft::datapack::active::View<[(Item, u8)]> {
+    session.work[0].map_or(voxelcraft::datapack::active::View::Builtin(&[]), |s| stonecutting::menu(s.item))
 }
 
 /// `selectedRecipeIndex`, valid for the current input.
@@ -423,7 +421,7 @@ pub(super) fn accepts(slot: SlotRef, stack: &Stack) -> bool {
         SlotRef::CutInput => true,
         SlotRef::LoomBanner => bp::banner_color(stack.item).is_some(),
         SlotRef::LoomDye => bp::loom_dye(stack.item).is_some(),
-        SlotRef::LoomPattern => bp::is_pattern_item(stack.item),
+        SlotRef::LoomPattern => bp::loom_pattern(stack.item).is_some(),
         SlotRef::MapInput => voxelcraft::world::maps::has_map_id(stack),
         SlotRef::MapExtra => takes_extra(stack.item),
         SlotRef::BeaconPayment => voxelcraft::world::beacon::is_payment(stack.item),
@@ -887,25 +885,13 @@ impl Game {
         let offs = if active { self.work_scroll as f32 / (rows - shown) as f32 } else { 0.0 };
         scroller(ui, x, y + (41.0 * offs).floor(), active);
     }
-
-    /// The block the open workstation screen belongs to is still there and
-    /// in reach.
-    pub(super) fn workstation_gone(&self, pos: IVec3, far: impl Fn(IVec3) -> bool) -> bool {
-        let base = match self.body.container {
-            Container::Stonecutter(_) => Block::STONECUTTER,
-            Container::Loom(_) => Block::LOOM,
-            Container::Cartography(_) => Block::CARTOGRAPHY_TABLE,
-            Container::Beacon(_) => voxelcraft::world::beacon::BEACON,
-            _ => return false,
-        };
-        self.world.get_block(pos).is_none_or(|b| b.base() != base) || far(pos)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::color::DyeColor;
+    use glam::IVec3;
     use voxelcraft::entity::PlayerId;
 
     fn session() -> PlayerSession {

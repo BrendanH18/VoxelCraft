@@ -15,7 +15,7 @@
 //! `world::loot` already holds.
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{LazyLock, OnceLock};
 
 use serde_json::Value;
 
@@ -62,16 +62,15 @@ fn table_json(id: &str) -> Option<Value> {
     serde_json::from_str(index()[1].get(path(id))?).ok()
 }
 
+// Cache only known built-ins. A pack (or command) can ask about any
+// number of distinct missing ids over the lifetime of the process.
+static TABLES: LazyLock<BTreeMap<String, OnceLock<Option<Table>>>> = LazyLock::new(|| {
+    table_ids().chain(crate::world::loot::builtin_ids()).map(|id| (path(&id).to_owned(), OnceLock::new())).collect()
+});
+
 /// Java's built-in loot table of this namespaced id, parsed once.
 pub fn table(id: &str) -> Option<&'static Table> {
-    static CACHE: OnceLock<Mutex<BTreeMap<String, Option<&'static Table>>>> = OnceLock::new();
-    let mut cache = CACHE.get_or_init(Default::default).lock().unwrap();
-    if let Some(t) = cache.get(id) {
-        return *t;
-    }
-    let parsed = table_json(id).and_then(|v| Table::parse(&v).ok()).map(|t| &*Box::leak(Box::new(t)));
-    cache.insert(id.to_string(), parsed);
-    parsed
+    TABLES.get(path(id))?.get_or_init(|| table_json(id).and_then(|v| Table::parse(&v).ok())).as_ref()
 }
 
 /// The table a reference to `id` gets when no pack has one: the built-in
@@ -109,6 +108,17 @@ pub fn table_ids() -> impl Iterator<Item = String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_ids_never_get_cache_slots_and_aliases_share_their_table() {
+        let size = TABLES.len();
+        for n in 0..1024 {
+            assert!(table(&format!("demo:missing_{n}")).is_none());
+        }
+        let chest = table("minecraft:chests/simple_dungeon").unwrap();
+        assert!(std::ptr::eq(chest, table("chests/simple_dungeon").unwrap()));
+        assert_eq!(TABLES.len(), size);
+    }
 
     #[test]
     fn every_built_in_table_and_predicate_loads() {

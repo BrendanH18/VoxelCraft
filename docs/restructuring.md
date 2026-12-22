@@ -136,10 +136,24 @@ controller seats and LAN peers run hands through `hands::Actor` and container
 clicks through `screen::Screen` on their own session, `Body`, crafting grid and
 hand animation; beds, respawn points, pick-block, drops and LAN screen
 open/close act on the named player. LAN PvP names its attacker and target.
-Remaining STR-03 work: container transactions are still app-level (`Screen`)
-rather than session-owned, so the CLI keeps its separate chest/anvil/
-grindstone/smithing/trade commands. Device and menu presentation stay adapter
-work by design; the crosshair attack indicator reads the session charge.
+The [shared workstation actions](verification/2026-12-21-shared-workstations.md)
+now check and commit anvil, grindstone, smithing and trade results on the
+acting session. Desktop, controller, LAN and CLI use the same operations.
+Each result must fit completely before any payment or side effects commit.
+If a later result in a shift-click does not fit, completed takes stand.
+This conservation rule differs from Java's partial moves. A merchant is
+claimed when its screen opens, including during a tick freeze. Closing the
+screen releases the claim even in a background dimension.
+The [departure paths](verification/2026-12-21-player-departure.md)
+share session cleanup for temporary inputs, cursor, work state and
+customer release. An online save closes a copy of that inventory. A
+level change settles the live one before detaching a player. A guest's
+crafting grid now belongs to the same player as its cursor.
+
+STR-03 remains partial. General container clicks and cursor movement still
+live in `Screen`, and the CLI has separate chest commands. Device and menu
+presentation stay with each adapter. The crosshair attack indicator reads
+the session charge.
 **Roadmap:** M1; PLY-01/04, AUT-04/05, UX-04/05.
 **Dependency:** STR-01 regression coverage and review of pending v0.7 changes.
 

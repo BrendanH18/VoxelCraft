@@ -342,6 +342,9 @@ fn item_changing_functions() {
     assert_eq!(applied("discard", sword, &mut Script::default(), |_| {}), None);
     assert_eq!(count("filtered", Stack::new(Item::STICK, 1), &mut Script::default(), |_| {}), 5);
     assert_eq!(applied("filtered", sword, &mut Script::default(), |_| {}), None, "on_fail discards");
+    let labeled = applied("set_lore", sword, &mut Script::default(), |_| {}).unwrap();
+    assert_eq!(voxelcraft::inventory::extra::lore_lines(&labeled)[0].as_str(), "Old");
+    assert_eq!(Stack { extra: None, ..labeled }, sword);
     assert_eq!(applied("unsupported", sword, &mut Script::default(), |_| {}), Some(sword));
 }
 
@@ -356,6 +359,50 @@ fn roll<'a>(id: &str, rng: &'a mut Xoroshiro, setup: impl FnOnce(&mut Ctx<'a>)) 
     ctx.registries = Some(registries());
     setup(&mut ctx);
     table.roll(&mut ctx)
+}
+
+#[test]
+fn an_excessive_second_pool_delivers_no_partial_loot_or_random_draws() {
+    use serde_json::json;
+    let prize = json!({"type":"item","name":"diamond"});
+    for rolls in [json!(i32::MAX), json!({"type":"binomial","n":i32::MAX,"p":0.5})] {
+        let table = Table::parse(&json!({"pools":[
+            {"rolls":1,"entries":[prize]},
+            {"rolls":rolls,"entries":[prize]}
+        ]}))
+        .unwrap();
+        let mut random = Script::default();
+        assert!(table.roll(&mut Ctx::new(&NoEnv, &mut random)).is_empty());
+    }
+}
+
+#[test]
+fn a_pool_with_a_weight_sum_above_the_signed_limit_does_not_draw() {
+    let table = Table::parse(&serde_json::json!({"pools":[
+        {"rolls":1,"entries":[
+            {"type":"item","name":"diamond","weight":i32::MAX},
+            {"type":"item","name":"gold_ingot","weight":1}
+        ]},
+        {"rolls":1,"entries":[{"type":"item","name":"stick"}]}
+    ]}))
+    .unwrap();
+    let mut random = Script::default();
+    assert_eq!(table.roll(&mut Ctx::new(&NoEnv, &mut random)), [Stack::new(Item::STICK, 1)]);
+}
+
+#[test]
+fn the_reward_limit_counts_all_pools_and_discards_the_whole_oversized_result() {
+    use serde_json::json;
+    let prize = json!({"type":"item","name":"diamond"});
+    for (extra, expected) in [(1, 65_536), (2, 0)] {
+        let table = Table::parse(&json!({"pools":[
+            {"rolls":65_535,"entries":[prize]},
+            {"rolls":extra,"entries":[prize]}
+        ]}))
+        .unwrap();
+        let mut random = Script::default();
+        assert_eq!(table.roll(&mut Ctx::new(&NoEnv, &mut random)).len(), expected);
+    }
 }
 
 #[test]
@@ -586,6 +633,209 @@ fn item_replace_fill_override_and_modify() {
         g.ok("item replace entity @e[type=zombie] weapon.mainhand with iron_axe"),
         "Replaced 1 slot(s) on Zombie with [Iron Axe]"
     );
+}
+
+#[test]
+fn slot_source_commands_check_ownership_and_copy_the_live_executors_stacks() {
+    let mut g = Game::new();
+    let bad = r#"{type:"slot_range",source:"block_entity",slots:"container.0"}"#;
+    for line in [
+        format!("item replace entity @s {bad} with emerald"),
+        format!("item modify entity @s {bad} voxelcraft_test:double"),
+        format!("item replace entity @s hotbar.1 from entity @s {bad}"),
+    ] {
+        assert_eq!(g.err(&line), "Argument validation failed, see log file for details");
+    }
+    assert!(g.ada().slots.iter().all(Option::is_none));
+    g.ok("item replace entity @s hotbar.1 with apple 4");
+    g.ok(r#"loot replace entity @s hotbar.2 loot {pools:[{rolls:1,entries:[{type:"slots",slot_source:{type:"slot_range",source:"this",slots:"hotbar.1"}}]}]}"#);
+    assert_eq!(g.ada().slots[1..=2], [Some(Stack::new(item("apple"), 4)); 2]);
+}
+
+#[test]
+fn nested_slot_sources_edit_the_owner_and_copy_contents_into_loot_without_draining_it() {
+    use voxelcraft::inventory::{stack_from_str, stack_to_string};
+    let mut g = Game::new();
+    let box_slots =
+        r#"{type:"contents",component:"minecraft:container",slot_source:{type:"slot_range",slots:"hotbar.0"}}"#;
+    let contents = format!(r#"{{type:"contents",component:"bundle_contents",slot_source:{box_slots}}}"#);
+    g.ok("item replace entity @s hotbar.0 with shulker_box");
+    g.ok(&format!("item replace entity @s {box_slots} with bundle"));
+    g.ok(&format!("item replace entity @s {contents} with apple 3"));
+    g.ok(&format!(r#"item modify entity @s {contents} {{type:"set_count",count:3,add:true}}"#));
+    let before = g.ada().slots[0].unwrap();
+    let bundle = voxelcraft::content::shulker_box::contents(&before)[0].unwrap();
+    assert_eq!(bundle.bundle_contents(), [Stack::new(item("apple"), 6)]);
+    assert_eq!(stack_from_str(&stack_to_string(Some(before))), Some(Some(before)));
+    g.ok(&format!("item replace entity @s hotbar.1 from entity @s {contents}"));
+    let from = contents.replace("slots:", r#"source:"this",slots:"#);
+    g.ok(&format!(
+        r#"loot replace entity @s hotbar.2 loot {{pools:[{{rolls:1,entries:[{{type:"slots",slot_source:{from}}}]}}]}}"#
+    ));
+    assert_eq!(g.ada().slots[1..=2], [Some(Stack::new(item("apple"), 6)); 2]);
+    assert_eq!(g.ada().slots[0], Some(before));
+    // No item in a bundle may consume more than its available capacity.
+    g.err(&format!("item replace entity @s {contents} with shulker_box"));
+    assert_eq!(g.ada().slots[0], Some(before));
+}
+
+#[test]
+fn slot_components_preserve_gaps_merge_bundles_and_load_the_crossbows_saved_bolt() {
+    use voxelcraft::inventory::components::Payload;
+    use voxelcraft::inventory::{stack_from_str, stack_to_string};
+    let mut g = Game::new();
+    let range = |component: &str| {
+        format!(r#"{{type:"contents",component:"{component}",slot_source:{{type:"slot_range",slots:"hotbar.0"}}}}"#)
+    };
+    let slots = range("container");
+    let apple = Stack::new(item("apple"), 3);
+    let shulker = Stack::new(item("shulker_box"), 1).with_payload(Payload::Container(vec![None, Some(apple)]));
+    g.players[0].1.inventory.slots[0] = Some(shulker);
+    g.ok("item replace entity @s inventory.0 with stick");
+    g.ok(&format!("item replace entity @s inventory.* from entity @s {slots}"));
+    assert_eq!(g.ada().slots[9..11], [None, Some(apple)]);
+    g.ok(&format!(r#"item replace entity @s {{type:"limit_slots",limit:1,slot_source:{slots}}} with stick"#));
+    assert_eq!(
+        voxelcraft::content::shulker_box::contents(&g.ada().slots[0].unwrap())[..2],
+        [Some(Stack::new(item("stick"), 1)), Some(apple)]
+    );
+    g.ok("item replace entity @s hotbar.0 with bundle");
+    g.ok(&format!("item fill entity @s {} with apple 4", range("bundle_contents")));
+    let bundle = g.ada().slots[0].unwrap();
+    assert_eq!(bundle.bundle_contents(), [Stack::new(item("apple"), 64)]);
+    assert_eq!(stack_from_str(&stack_to_string(Some(bundle))), Some(Some(bundle)));
+
+    let bolts = range("charged_projectiles");
+    g.ok("item replace entity @s hotbar.0 with crossbow");
+    g.ok(&format!("item replace entity @s {bolts} with spectral_arrow"));
+    let bow = g.ada().slots[0].unwrap();
+    assert_eq!(bow.item, voxelcraft::item::Item::CHARGED_CROSSBOW);
+    assert_eq!(stack_from_str(&stack_to_string(Some(bow))), Some(Some(bow)));
+    g.ok(&format!("item replace entity @s hotbar.4 from entity @s {bolts}"));
+    assert_eq!(g.ada().slots[4], Some(Stack::new(item("spectral_arrow"), 1)));
+    g.err(&format!("item replace entity @s {bolts} with diamond"));
+    assert_eq!(g.ada().slots[0], Some(bow));
+    g.ok(&format!("item override entity @s {bolts} from entity @s hotbar.7"));
+    assert_eq!(g.ada().slots[0], Some(Stack::new(item("crossbow"), 1)));
+}
+
+#[test]
+fn repeated_item_copies_stop_before_the_next_box_would_break_the_save_reader() {
+    use voxelcraft::inventory::{stack_from_str, stack_to_string};
+    let mut g = Game::new();
+    g.ok("item replace entity @s hotbar.0 with shulker_box");
+    let cmd = r#"item replace entity @s {type:"contents",component:"container",slot_source:{type:"slot_range",slots:"hotbar.0"}} from entity @s hotbar.0"#;
+    for n in 0..64 {
+        let before = g.ada().slots[0];
+        let reply = g.run_as(PermissionLevel::Owners, cmd);
+        if !reply.errors.is_empty() {
+            assert!(n > 1, "{reply:?}");
+            assert_eq!(g.ada().slots[0], before);
+            assert_eq!(stack_from_str(&stack_to_string(before)), Some(before));
+            return;
+        }
+        assert_ne!(g.ada().slots[0], before);
+    }
+    panic!("an unreadable box was accepted");
+}
+
+#[test]
+fn replacing_a_loose_stack_twice_uses_the_last_write_even_if_the_first_cleared_it() {
+    use voxelcraft::entity::Rng;
+    use voxelcraft::entity::item::ItemEntity;
+
+    let mut g = Game::new();
+    g.entities.items.push(ItemEntity::new(Stack::new(Item::STICK, 1), FEET, DVec3::ZERO, 0.0, &mut Rng::new(42)));
+    g.ok("item replace entity @s hotbar.1 with emerald");
+    let twice = r#"[{type:"slot_range",slots:"contents"},{type:"slot_range",slots:"contents"}]"#;
+    g.ok(&format!("item replace entity @e[type=item] {twice} from entity @s hotbar.*"));
+    assert_eq!(g.entities.items.len(), 1);
+    assert_eq!(g.entities.items[0].stack, Stack::new(Item::EMERALD, 1));
+    g.ok("item replace entity @e[type=item] contents from entity @s hotbar.0");
+    assert!(g.entities.items.is_empty());
+}
+
+#[test]
+fn command_slot_ranges_are_passive_but_reading_items_rolls_the_addressed_block_once() {
+    let mut g = Game::new();
+    let p = IVec3::new(10, 150, 10);
+    let table = r#"{LootTable:"minecraft:chests/village/village_cartographer",LootTableSeed:42L}"#;
+    g.ok("setblock 10 150 10 chest");
+    g.ok(&format!("data merge block 10 150 10 {table}"));
+    assert!(g.ok("data get block 10 150 10").contains("LootTableSeed"));
+    assert_eq!(g.ok("execute if slots block 10 150 10 container.*"), "Test passed. Count: 27");
+    g.err("item replace entity @s hotbar.0 from block 10 150 10 container.27");
+    g.err("item replace entity @s hotbar.0 from block 10 150 10 container.9 test:missing_modifier");
+    g.ok("item replace entity @s hotbar.1 with stick");
+    let first = r#"{type:"limit_slots",limit:1,slot_source:[{type:"slot_range",source:"this",slots:"hotbar.1"},{type:"slot_range",slots:"container.*"}]}"#;
+    assert_eq!(g.ok(&format!("execute if items block 10 150 10 {first} stick")), "Test passed. Count: 1");
+    assert!(g.world.has_container_loot(p), "enumerating and rejecting slots cannot reach items");
+    g.ok("clone 10 150 10 10 150 10 12 150 10");
+    let copy = p + 2 * IVec3::X;
+    assert_eq!(g.world.container_loot(copy), g.world.container_loot(p));
+    assert!(g.world.has_container_loot(copy));
+    g.ok("item replace entity @s hotbar.0 from block 10 150 10 container.9");
+    assert_eq!(g.ada().slots[0], Some(Stack::new(Item::PAPER, 2)));
+    assert!(!g.world.has_container_loot(p));
+    assert!(g.world.has_container_loot(copy));
+    let data = g.ok("data get block 10 150 10");
+    assert!(data.contains("Items") && !data.contains("LootTable"), "{data}");
+    g.ok("item replace block 10 150 10 container.9 with diamond");
+    assert_eq!(g.ok("execute if items block 10 150 10 container.* paper"), "Test passed. Count: 2");
+    assert_eq!(g.world.chest_slot(p, 9), Some(Stack::new(Item::DIAMOND, 1)));
+    let filtered =
+        r#"{type:"filtered",item_filter:{items:"paper"},slot_source:{type:"slot_range",slots:"container.*"}}"#;
+    assert_eq!(g.ok(&format!("execute if slots block 12 150 10 {filtered}")), "Test passed. Count: 2");
+    assert!(!g.world.has_container_loot(copy));
+    g.ok(&format!("data merge block 10 150 10 {table}"));
+    assert!(g.world.has_container_loot(p));
+    assert_eq!(g.ok("execute if items block 10 150 10 container.* paper"), "Test passed. Count: 4");
+    assert!(!g.world.has_container_loot(p));
+    g.ok(&format!("data merge block 10 150 10 {table}"));
+    g.ok(r#"item modify block 10 150 10 container.9 {type:"minecraft:set_count",count:2,add:true}"#);
+    assert!(!g.world.has_container_loot(p));
+    assert_eq!(g.world.chest_slot(p, 9), Some(Stack::new(Item::PAPER, 4)));
+    assert_eq!(g.world.chest_slot(p, 17), Some(Stack::new(Item::PAPER, 2)));
+    g.ok(&format!("data merge block 10 150 10 {table}"));
+    // SlotCollection.Limited.size takes the minimum *after* evaluating
+    // the filtered size, whereas fetching one copy stops before the chest.
+    let range = format!(
+        r#"{{type:"limit_slots",limit:1,slot_source:[{{type:"slot_range",source:"this",slots:"hotbar.1"}},{filtered}]}}"#
+    );
+    g.ok(&format!("execute if items block 10 150 10 {range} stick"));
+    assert!(g.world.has_container_loot(p));
+    assert_eq!(g.ok(&format!("execute if slots block 10 150 10 {range}")), "Test passed. Count: 1");
+    assert!(!g.world.has_container_loot(p));
+}
+
+#[test]
+fn item_on_a_double_chest_only_reads_the_physical_source_or_destination_half() {
+    use voxelcraft::world::{block::Facing, double_chest as dc};
+    let mut g = Game::new();
+    let left = IVec3::new(10, 150, 10);
+    let right = left + IVec3::X;
+    for (p, ty) in [(left, dc::ChestType::Left), (right, dc::ChestType::Right)] {
+        g.world
+            .set_block(p, dc::block(dc::ChestState { kind: dc::Kind::Plain, facing: Facing::North, ty, wet: false }));
+        g.world.set_container_loot(
+            p,
+            Some(voxelcraft::inventory::extra::ContainerLoot {
+                loot_table: "minecraft:chests/village/village_cartographer".into(),
+                seed: 42,
+            }),
+        );
+    }
+    assert_eq!(g.world.container_slots(left), 54);
+    assert_eq!(g.ok("execute if slots block 10 150 10 container.*"), "Test passed. Count: 27");
+    g.ok("item replace entity @s hotbar.0 from block 10 150 10 container.17");
+    assert_eq!(g.ada().slots[0], Some(Stack::new(Item::PAPER, 2)));
+    assert!(!g.world.has_container_loot(left));
+    assert!(g.world.has_container_loot(right));
+    g.ok("item replace block 11 150 10 container.17 with diamond");
+    assert!(!g.world.has_container_loot(right));
+    assert_eq!(g.world.chest_slot(left, 17), Some(Stack::new(Item::DIAMOND, 1)));
+    assert_eq!(g.world.chest_slot(left, 9), Some(Stack::new(Item::PAPER, 2)));
+    assert_eq!(g.world.chest_slot(left, 27 + 17), Some(Stack::new(Item::PAPER, 2)));
 }
 
 #[test]

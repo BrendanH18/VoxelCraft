@@ -241,6 +241,7 @@ pub enum Cmd {
     SetBlock {
         pos: Position,
         block: BlockArg,
+        data: Option<crate::nbt::Compound>,
         mode: FillMode,
         strict: bool,
     },
@@ -505,7 +506,7 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
             let targets = Selector::parse(r, PLAYERS)?;
             r.space()?;
             let at = r.at;
-            r.suggest(at, RecipeId::all().map(RecipeId::name).chain(["*"]));
+            r.suggest(at, RecipeId::all().map(RecipeId::name).chain(["*".into()]));
             if r.eat('*') {
                 return Ok(Cmd::Recipe { give, targets, recipe: None });
             }
@@ -534,7 +535,7 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
             r.space()?;
             let pos = Position::parse(r, false, true)?;
             r.space()?;
-            let block = BlockArg::parse(r)?;
+            let (block, data) = BlockArg::setblock(r)?;
             let (mut mode, mut strict) = (FillMode::Replace, false);
             if r.more()? {
                 match r.literal(&["destroy", "keep", "replace", "strict"])? {
@@ -544,7 +545,7 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
                     _ => {}
                 }
             }
-            Ok(Cmd::SetBlock { pos, block, mode, strict })
+            Ok(Cmd::SetBlock { pos, block, data, mode, strict })
         }
         "spawnpoint" => {
             let targets = if r.more()? { Selector::parse(r, PLAYERS)? } else { itself() };
@@ -659,7 +660,7 @@ fn item_kind(r: &mut Reader) -> Parse<ItemTest> {
         return Ok(ItemTest::Any);
     }
     if r.eat('#') {
-        r.suggest(r.at, super::tags::names("item"));
+        r.suggest(r.at, super::tags::names(crate::datapack::active::active().as_deref(), "item"));
         let tag = r.id()?.to_string();
         if !super::tags::known("item", &tag) {
             return r.error_at(start, format!("Unknown item tag 'minecraft:{tag}'"));
@@ -810,7 +811,8 @@ fn effect(r: &mut Reader) -> Parse<Cmd> {
     // v1.9 Track 7: 26.4's `ResourceOrTagArgument`: an effect, or `#` and a
     // `mob_effect` tag (the packs' own; Java ships none).
     let at = r.at;
-    let tags = super::tags::names("mob_effect")
+    let packs = crate::datapack::active::active();
+    let tags = super::tags::names(packs.as_deref(), "mob_effect")
         .map(|t| if t.contains(':') { format!("#{t}") } else { format!("#minecraft:{t}") });
     r.suggest(at, Effect::ALL.iter().map(|e| e.id().to_string()).chain(tags));
     let effects = if r.rest().starts_with('#') {
@@ -1298,8 +1300,11 @@ impl Cmd {
     /// `/execute … run` line runs only what its player may.
     pub fn allowed(&self, level: PermissionLevel) -> bool {
         match self {
-            Cmd::Execute(_, Some(run)) => run.allowed(level),
+            Cmd::Execute(_, run) => {
+                level >= PermissionLevel::Gamemasters && run.as_ref().is_none_or(|c| c.allowed(level))
+            }
             Cmd::World(WorldCommand(line)) => level.allows(line),
+            Cmd::SetBlock { .. } | Cmd::Data(_) | Cmd::Clone { .. } => level >= PermissionLevel::Gamemasters,
             Cmd::Function(f) => f.allowed(level),
             // `/datapack create` needs `LEVEL_OWNERS`.
             Cmd::DataPack(super::datapack::DataPackCmd::Create(..)) => level >= PermissionLevel::Owners,

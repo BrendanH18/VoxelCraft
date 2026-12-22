@@ -54,10 +54,13 @@ pub fn block_use_precedes_item(
         return false;
     }
     let Some(b) = world.get_block(pos) else { return false };
-    // v0.16 Track C: `NoteBlock.useItemOn` passes a head item used on its
-    // top, which then places the head.
+    // `NoteBlock.useItemOn` passes items tagged as top instruments to
+    // their own use, only on the upper face.
     if crate::world::gadgets::is_note(b)
-        && held.is_some_and(|i| crate::world::skulls::kind_of_item(i).is_some())
+        && held.is_some_and(|i| {
+            use crate::datapack::game_tags::{ItemTag, item_or};
+            item_or(ItemTag::NoteBlockTopInstruments, i, || crate::world::skulls::kind_of_item(i).is_some())
+        })
         && crate::physics::ray_shape(world, pos, aim.0, aim.1).is_some_and(|(_, n)| n == IVec3::Y)
     {
         return false;

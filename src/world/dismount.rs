@@ -19,15 +19,19 @@ use crate::simulation::lighting::{mth_cos, mth_sin};
 /// Java's `PLAYER` entity type is 0.6 × 1.8 whatever pose the player is in.
 const BODY: physics::Shape = crate::player::SHAPE;
 
-/// `EntityType.isBlockDangerous` for an entity that is neither fire immune
-/// nor immune to any block: burning blocks (`NodeEvaluator.isBurningBlock`:
+/// `EntityType.isBlockDangerous` for a player, subject to
+/// `#default_immune_to`: burning blocks (`NodeEvaluator.isBurningBlock`:
 /// fire, soul fire, lava, magma, a lit campfire, a lava cauldron), wither
 /// roses, sweet berry bushes, cacti and powder snow.
 pub fn is_block_dangerous(b: Block) -> bool {
-    b.is_fire()
+    use crate::datapack::game_tags::{BlockTag, block_or};
+    if block_or(BlockTag::DefaultImmuneTo, b, || false) {
+        return false;
+    }
+    block_or(BlockTag::Fire, b, || b.is_fire())
         || b.is_lava()
         || b == Block::MAGMA
-        || super::utilities::campfire_of(b).is_some_and(|c| c.lit)
+        || super::utilities::campfire::is_lit_campfire(b)
         || b == super::utilities::LAVA_CAULDRON
         || b == super::wither_rose::WITHER_ROSE
         || b == Block::CACTUS

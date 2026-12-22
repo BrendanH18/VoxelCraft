@@ -34,6 +34,38 @@ fn until(host: &mut HeadlessHost, client: &mut Connection, mut check: impl FnMut
     }
 }
 #[test]
+fn the_harness_releases_a_seat_before_reusing_an_id_and_before_travel() {
+    use voxelcraft::entity::minecart::CartKind;
+    let mut host = fixture();
+    let mut first = Connection::connect(host.address(), "Alex").unwrap();
+    until(&mut host, &mut first, |p| matches!(p, Packet::Welcome { .. }));
+    let id = host.players["Alex"].id;
+    let cart = host.entities.spawn_cart(CartKind::Rideable, host.players["Alex"].player.pos);
+    host.entities.cart_mut(cart).unwrap().rider = Some(id);
+    host.players.get_mut("Alex").unwrap().player.vehicle = Some(cart);
+    first.send(Packet::Disconnect("Leaving".into())).unwrap();
+    first.flush().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while host.players.contains_key("Alex") {
+        host.step().unwrap();
+        assert!(Instant::now() < deadline, "Alex disconnects");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(host.entities.cart(cart).unwrap().rider, None);
+
+    let mut next = Connection::connect(host.address(), "Bo").unwrap();
+    until(&mut host, &mut next, |p| matches!(p, Packet::Welcome { .. }));
+    assert_eq!(host.players["Bo"].id, id);
+    assert_eq!(host.players["Bo"].player.vehicle, None);
+    host.entities.cart_mut(cart).unwrap().rider = Some(id);
+    host.players.get_mut("Bo").unwrap().player.vehicle = Some(cart);
+    next.send(Packet::Command("dimension nether".into())).unwrap();
+    until(&mut host, &mut next, |p| matches!(p, Packet::Welcome { dimension, .. } if dimension == "nether"));
+    assert_eq!(host.entities.cart(cart).unwrap().rider, None);
+    assert_eq!(host.players["Bo"].player.vehicle, None);
+}
+
+#[test]
 fn loopback_handshake_chunk_edit_and_clean_disconnect() {
     let mut host = fixture();
     let start = Instant::now();
@@ -112,6 +144,44 @@ fn loopback_handshake_chunk_edit_and_clean_disconnect() {
         client.sent_bytes
     );
 }
+#[test]
+fn a_guest_can_use_an_authored_sign_but_cannot_choose_an_edit_or_command() {
+    use voxelcraft::agent::PermissionLevel;
+    use voxelcraft::commands::{LevelRef, PlayerRef, Server};
+    use voxelcraft::entity::PlayerId;
+    use voxelcraft::rules::GameRules;
+    use voxelcraft::session::PlayerSession;
+    use voxelcraft::world::terrain::Dimension;
+
+    let mut host = fixture();
+    let pos = IVec3::new(2, 152, 0);
+    let mut client = Connection::connect(host.address(), "Builder").unwrap();
+    until(&mut host, &mut client, |p| matches!(p, Packet::Chunk { pos, .. } if pos == IVec3::new(0, 4, 0)));
+    host.world.set_block(pos - IVec3::Y, Block::STONE);
+    let mut author = PlayerSession::new(PlayerId::HOST, DVec3::ZERO);
+    let players = vec![PlayerRef { name: "Author".into(), selected: 0, session: &mut author }];
+    let levels =
+        vec![LevelRef { dimension: Dimension::Overworld, world: &mut host.world, entities: &mut host.entities }];
+    let rules = GameRules::default();
+    let mut server = Server::new(players, Dimension::Overworld, levels, &rules, 1);
+    let reply = server.run(
+        0,
+        PermissionLevel::Gamemasters,
+        r#"setblock 2 152 0 oak_sign[rotation=4]{allow_op_features:true,front_text:{messages:[{text:"Use",click_event:{action:"run_command",command:"tag @s add clicked"}},"","",""]}}"#,
+    );
+    assert!(reply.errors.is_empty(), "{:?}", reply.errors);
+    client.send(Packet::SignUpdate { serial: 1, lines: std::array::from_fn(|_| "written".into()) }).unwrap();
+    client.send(Packet::Command(r#"sign 2 152 0 back ["written"]"#.into())).unwrap();
+    until(&mut host, &mut client, |p| matches!(p, Packet::Chat(t) if t.contains("isn't open for editing")));
+    assert_eq!(host.world.sign_at(pos).unwrap().1.back.lines[0], "");
+    client.send(Packet::Command("place".into())).unwrap();
+    client.send(Packet::Command("setblock 2 152 0 air".into())).unwrap();
+    until(&mut host, &mut client, |p| matches!(p, Packet::Chat(t) if t.contains("cheats are disabled")));
+    assert!(host.players["Builder"].session.tags.has("clicked"));
+    assert!(host.world.sign_at(pos).is_some());
+    assert!(!host.players["Builder"].session.operator);
+}
+
 #[test]
 fn loopback_rejects_mismatched_version_without_joining() {
     let mut host = fixture();
@@ -321,4 +391,70 @@ fn guests_track_each_other_and_answer_the_hosts_dialogs() {
     // And `/dialog clear` reaches it as an empty dialog packet.
     assert!(host.show_dialog("B", None));
     until(&mut host, &mut b, |p| matches!(p, Packet::Dialog(None)));
+}
+
+/// The harness has no screen. A use packet must still freeze the pages on
+/// the authority, with the profile that actually pressed use.
+#[test]
+fn headless_use_resolves_a_held_book_and_a_lectern_with_different_permissions() {
+    use voxelcraft::agent::item_argument;
+    use voxelcraft::content::books;
+    let mut host = fixture();
+    let mut client = Connection::connect(host.address(), "Reader").unwrap();
+    until(&mut host, &mut client, |p| matches!(p, Packet::Welcome { .. }));
+    let fresh = item_argument::parse(
+        r#"written_book[written_book_content={title:"Notes",author:"A",
+        pages:[{selector:"Reader"},{selector:"@p"}]}]"#,
+    )
+    .unwrap();
+    let slot = host.players["Reader"].selected;
+    let stand = IVec3::new(3, 152, 0);
+    let old = IVec3::new(3, 152, 3);
+    host.world.set_block(old, Block(voxelcraft::world::workstations::LECTERN_BASE));
+    assert!(host.world.place_lectern_book(old, fresh));
+    let saved = host.world.workstations_to_string();
+    host.world.load_workstations(&saved);
+    host.step().unwrap();
+    let loaded = books::written(&host.world.lectern_at(old).unwrap().book).unwrap();
+    assert!(loaded.resolved);
+    assert_eq!(voxelcraft::text::read_styled_line(&loaded.pages[1]).unwrap().as_str(), "Reader");
+    for lectern in [false, true] {
+        if lectern {
+            // Let the first use finish its ordinary agent action cooldown.
+            for _ in 0..5 {
+                host.step().unwrap();
+                client.poll().unwrap();
+            }
+            host.world.set_block(stand, Block(voxelcraft::world::workstations::LECTERN_BASE));
+        }
+        host.players.get_mut("Reader").unwrap().session.inventory.slots[slot] = Some(fresh);
+        client.send(Packet::Command("place".into())).unwrap();
+        client.flush().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            host.step().unwrap();
+            for packet in client.poll().expect("reader stays connected") {
+                if let Packet::Chat(message) = packet {
+                    assert!(!message.starts_with("Error:"), "{message}");
+                }
+            }
+            let stack = if lectern {
+                host.world.lectern_at(stand).map(|l| l.book)
+            } else {
+                host.players["Reader"].session.inventory.slots[slot]
+            };
+            if let Some(book) = stack.as_ref().and_then(books::written).filter(|b| b.resolved) {
+                assert_eq!(voxelcraft::text::read_styled_line(&book.pages[0]).unwrap().as_str(), "Reader");
+                if lectern {
+                    assert_eq!(voxelcraft::text::read_styled_line(&book.pages[1]).unwrap().as_str(), "Reader");
+                } else {
+                    assert!(book.pages[1].contains("@p"));
+                }
+                break;
+            }
+            assert!(Instant::now() < deadline, "unresolved book, lectern={lectern}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    host.close();
 }

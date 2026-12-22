@@ -163,6 +163,7 @@ use crate::world::terrain::Dimension;
 pub use item::ItemEntity;
 pub use loot_context::{effect_views, player_handle};
 pub use mob::{Mob, MobKind, sky_light};
+pub use monster_spawns::valid_empty_cell;
 pub use orb::XpOrb;
 pub use projectile::Arrow;
 pub use tipped_arrow::{ArrowEffectGate, SPECTRAL_BOLT};
@@ -1057,6 +1058,10 @@ pub trait MobWorld: BlockSource {
 
     /// Whether the chunk containing `p` is loaded.
     fn loaded(&self, p: IVec3) -> bool;
+    /// `WorldBorder.isWithinBounds(AABB)` for target selectors.
+    fn within_world_border(&self, _min: DVec3, _max: DVec3) -> bool {
+        true
+    }
     /// Entity-ticking ticket, distinct from terrain loaded for rendering.
     fn entity_ticking(&self, p: IVec3) -> bool {
         self.loaded(p)
@@ -1296,6 +1301,9 @@ impl MobWorld for World {
     }
     fn loaded(&self, p: IVec3) -> bool {
         self.is_loaded(p)
+    }
+    fn within_world_border(&self, min: DVec3, max: DVec3) -> bool {
+        self.border.contains_box(min, max)
     }
     fn entity_ticking(&self, p: IVec3) -> bool {
         self.is_entity_ticking(p)
@@ -1832,6 +1840,8 @@ pub struct Entities {
     /// v1.8 Track 1: the players as loot contexts see them
     /// ([`Entities::set_loot_players`]). Not saved.
     pub(crate) loot_players: Vec<(PlayerId, crate::loot_data::EntityView)>,
+    /// Shared with the level only while a pack resolves loot text.
+    pub loot_text: Option<std::sync::Arc<crate::loot_data::lore::GameText>>,
     /// R13b: the POI tickets villagers in other dimensions hold here.
     pub(super) foreign_claims: Vec<villager_poi::AwayClaim>,
     next_villager_id: u64,
@@ -2119,6 +2129,7 @@ impl Entities {
             poi_clock: 0,
             trade_sequences: None,
             loot_players: Vec::new(),
+            loot_text: None,
             foreign_claims: Vec::new(),
             next_villager_id: 1,
             raids: Default::default(),
@@ -2587,7 +2598,7 @@ impl Entities {
             // v1.8 Track 1: a pack's `charged_creeper/root`, rolled for each
             // mob killed (`Creeper.killedEntity`: the mob's `ENTITY`
             // context, no player kill) until one drops something.
-            if let Some(over) = pack {
+            if let Some(over) = &pack {
                 let death = self.death_context(Some(i), kind, pos, false, 0);
                 let stacks = self.roll_death(over, &death, pos);
                 headless = stacks.is_empty();
@@ -2722,7 +2733,7 @@ impl Entities {
         let mut death = self.death_context(i, kind, pos, player_kill, looting);
         death.this.flags.on_fire |= burning;
         death.this.flags.baby |= baby;
-        Some(self.roll_death(over, &death, pos))
+        Some(self.roll_death(&over, &death, pos))
     }
 
     /// v1.7 Track 2: a data pack's gameplay table (`gameplay/…`,
@@ -3933,7 +3944,9 @@ impl Entities {
         // R16b: `FishingRodItem.use`'s `FISHING_BOBBER_RETRIEVE` at the player.
         self.play_cue_at(crate::event_cues::Cue::FishingBobberRetrieve, player_pos + DVec3::Y);
         let biome = world.cave_biome(bobber.pos.floor().as_ivec3()).name();
-        let got = bobber.retrieve_with(&mut self.rng, loot, owner_luck, biome, rod);
+        let env =
+            loot_context::EntityEnv { dimension: self.dimension, text: self.loot_text.as_deref(), biome: Some(biome) };
+        let got = bobber.retrieve_in_level(&mut self.rng, loot, owner_luck, &env, rod);
         // Java's `pullEntity`: a snagged mob gains a tenth of the way to the
         // owner a tick, in blocks a second here.
         if let Some(uid) = bobber.hooked_mob()
@@ -3984,6 +3997,9 @@ impl Entities {
         mob.age = if matches!(kind, MobKind::Frog | MobKind::Tadpole) { 0 } else { -24000 };
         mob.baby = !matches!(kind, MobKind::Frog | MobKind::Tadpole);
         mob.persistent = kind.is_breedable() || kind == MobKind::Tadpole;
+        if kind == MobKind::Goat {
+            animals::on_spawn(&mut mob, &mut self.rng);
+        }
         self.mobs.push(mob);
     }
 

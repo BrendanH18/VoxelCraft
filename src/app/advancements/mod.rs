@@ -63,8 +63,8 @@ fn widest(lines: &[String]) -> i32 {
 
 /// What an advancement's icon shows, its components included.
 fn icon(id: AdvancementId) -> Option<Stack> {
-    static ICONS: adv::PerTree<Vec<Option<Stack>>> = std::sync::Mutex::new(None);
-    adv::per_tree(&ICONS, || adv::all().iter().map(make_icon).collect())[id.0 as usize]
+    static ICONS: adv::PerTree<Vec<Option<Stack>>> = adv::PerTree::new();
+    adv::per_tree(&ICONS, |tree| tree.iter().map(make_icon).collect())[id.0 as usize]
 }
 
 fn make_icon(a: &Advancement) -> Option<Stack> {
@@ -571,7 +571,8 @@ impl Screen<Game> for Advancements {
             art::tab(ui, tx, ty, i == self.selected, i == 0);
             game.advancement_icon_ui(ui, tx + 6.0, ty + 9.0, tab.root);
         }
-        let title = tab.map_or(TITLE, |t| adv::get(t.root).title.as_str());
+        let root = tab.map(|t| adv::get(t.root));
+        let title = root.as_ref().map_or(TITLE, |a| a.title.as_str());
         style::title(ui, x + 8.0, y + 6.0, title);
         if let Some(tab) = tab {
             ui.rect(ix, iy, iw, ih, shade((self.fade * 255.0).floor() / 255.0));
@@ -699,7 +700,8 @@ mod tests {
 
     #[test]
     fn a_full_tree_scrolls_to_its_edges_and_to_the_focused_advancement() {
-        let all: Vec<&str> = adv::all().iter().map(|a| a.key.as_str()).collect();
+        let tree = adv::all();
+        let all: Vec<&str> = tree.iter().map(|a| a.key.as_str()).collect();
         let mut s = Advancements::new(&earned(&all), Some("husbandry"));
         assert_eq!(s.tabs.len(), 5);
         assert_eq!(s.tabs[s.selected].root, id("husbandry/root"));

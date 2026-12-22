@@ -15,8 +15,10 @@
 mod attribute;
 pub mod block_nbt;
 pub(crate) mod blocks;
+mod books;
 pub mod bossbar;
 mod chat;
+pub(crate) use chat::entity_display;
 pub use chat::{offline_uuid, player_display};
 pub mod command_block;
 pub mod data;
@@ -38,6 +40,7 @@ pub mod riding;
 pub mod run;
 pub mod scoreboard;
 pub mod selector;
+mod sign;
 mod spread;
 pub(crate) mod stack_nbt;
 pub mod stopwatch;
@@ -368,6 +371,10 @@ pub enum Output {
     Hurt(PlayerId, bool),
     /// A command about the whole world (`time`, `weather`, …) and who ran it.
     World(PlayerId, WorldCommand),
+    /// A sign's world command. Its source accepts no feedback.
+    SilentWorld(PlayerId, WorldCommand),
+    /// A server-side custom click from an enabled sign.
+    SignCustom(String, String, Option<serde_json::Value>),
     /// v1.7 Track 6: `ClientboundStopSoundPacket`: the sounds of a source
     /// ([`SOUND_SOURCES`]' place, all without one) or of one sound id
     /// (without `minecraft:`), all without either.

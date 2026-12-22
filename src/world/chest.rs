@@ -66,16 +66,23 @@ pub fn is_chest(b: Block) -> bool {
         )
 }
 
+/// Capacity of a physical block entity. Commands, saved data, a playlist
+/// and a waiting table address just this inventory, even on a double chest.
+pub(crate) fn block_slots(block: Block) -> usize {
+    use super::redstone_blocks::{Component, component};
+    match component(block) {
+        Some(Component::Hopper { .. }) => 5,
+        Some(Component::Dispenser { .. }) => 9,
+        _ if super::crafter::owns(block.0) => super::crafter::SLOTS,
+        _ => SLOTS,
+    }
+}
+
 impl World {
-    /// Capacity of the chest-backed storage block; unused backing slots remain empty.
+    /// Capacity of the menu or automation inventory, including both halves.
     pub fn container_slots(&self, p: IVec3) -> usize {
-        match self.get_block(p).and_then(super::redstone_blocks::component) {
-            Some(super::redstone_blocks::Component::Hopper { .. }) => 5,
-            Some(super::redstone_blocks::Component::Dispenser { .. }) => 9,
-            _ if self.get_block(p).is_some_and(|b| super::crafter::owns(b.0)) => super::crafter::SLOTS,
-            _ if self.chest_partner(p).is_some() => 2 * SLOTS,
-            _ => SLOTS,
-        }
+        let n = self.get_block(p).map_or(SLOTS, block_slots);
+        if n == SLOTS && self.chest_partner(p).is_some() { 2 * SLOTS } else { n }
     }
     /// An ephemeral block-entity identity, stable through rotation/weathering and
     /// different after destruction/replacement; not a saved identifier.
@@ -102,57 +109,69 @@ impl World {
             }
         }
     }
+    /// Passive view for saves, presence checks and rendering an already
+    /// opened screen. Inventory reads use [`World::read_chest`].
     pub fn chest(&self, p: IVec3) -> Option<&Chest> {
         self.chests.get(&p)
     }
 
     pub fn chest_mut(&mut self, p: IVec3) -> Option<&mut Chest> {
-        // v1.10 Track 7: reaching the slots rolls a waiting loot table.
-        self.unpack_untouched(p);
-        self.container_changed(p);
+        if !self.chests.contains_key(&p) {
+            return None;
+        }
+        if self.unpack_container_loot(p, None).is_none() {
+            self.chest_contents_changed(p);
+        }
         self.chests.get_mut(&p)
+    }
+
+    /// `setItem` on a single block entity, as opposed to the two halves
+    /// of an open double chest. A crafter enables a slot it writes.
+    pub(crate) fn set_block_chest_slot(&mut self, p: IVec3, i: usize, stack: Option<Stack>) -> bool {
+        if i >= self.get_block(p).map_or(SLOTS, block_slots) {
+            return false;
+        }
+        if self.crafter_slot_disabled(p, i) {
+            self.set_crafter_slot_enabled(p, i, true);
+        }
+        let Some(chest) = self.chest_mut(p) else { return false };
+        chest.slots[i] = stack;
+        true
     }
 
     /// v1.10 Track 7: the slots at `p` without rolling a waiting loot
     /// table (`/data` setting a new one clears them).
     pub fn chest_slots_mut_raw(&mut self, p: IVec3) -> Option<&mut Chest> {
-        self.container_changed(p);
+        self.chest_contents_changed(p);
         self.chests.get_mut(&p)
     }
 
     /// Keeps the chest table in step with a block change at `p` (turning a
     /// chest keeps its contents).
-    pub(super) fn track_chest(&mut self, p: IVec3, old: Block, new: Block) {
+    pub(super) fn track_chest(&mut self, p: IVec3, old: Block, new: Block, side_effects: bool) {
         if !is_chest(new) || (is_chest(old) && old.base() != new.base() && !super::copper::same_chest(old, new)) {
             self.chest_positions.remove(&p.to_array());
         }
-        // v0.16 Track B: a shulker box never spills (`preRemoveSideEffects`
-        // does nothing); its slots wait for the drop that carries them.
         self.track_shulker_box(p, old, new);
-        if super::shulker_box::owns(old.0)
-            && old.base() != new.base()
-            && let Some(chest) = self.chests.remove(&p)
-        {
-            self.stash_shulker_box(p, chest);
-        }
-        // Contents spill whatever the `block_drops` rule says: Java's
-        // `BlockEntity.preRemoveSideEffects` drops them through
-        // `Containers.dropContents`, which no game rule gates.
+        // A command with UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS discards
+        // the old block entity without reading it or creating a drop.
         if is_chest(old)
             && old.base() != new.base()
             && !super::copper::same_chest(old, new)
             && let Some(mut chest) = self.chests.remove(&p)
+            && side_effects
         {
-            // v1.10 Track 7: a loot table still waiting rolls into the spill.
-            let size = match super::redstone_blocks::component(old) {
-                Some(super::redstone_blocks::Component::Hopper { .. }) => 5,
-                Some(super::redstone_blocks::Component::Dispenser { .. }) => 9,
-                _ if super::crafter::owns(old.0) => super::crafter::SLOTS,
-                _ => SLOTS,
-            };
-            self.unpack_removed(p, &mut chest, size);
-            self.chest_positions.remove(&p.to_array());
-            self.drops.extend(chest.slots.into_iter().flatten().map(|s| (p, s)));
+            if super::shulker_box::owns(old.0) {
+                // A box keeps its slots for the drop that carries them.
+                self.stash_shulker_box(p, chest);
+            } else {
+                // Containers.dropContents runs independently of block_drops.
+                // The crafter's getItem reads the raw list without generating.
+                if !super::crafter::owns(old.0) {
+                    self.unpack_removed(p, &mut chest, block_slots(old));
+                }
+                self.drops.extend(chest.slots.into_iter().flatten().map(|s| (p, s)));
+            }
         }
         if is_chest(new) {
             self.register_transport_chest(p);

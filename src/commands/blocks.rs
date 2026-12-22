@@ -14,6 +14,7 @@ use crate::java_registry::{self, registry_names};
 use crate::world::block::{Block, Facing, RailShape, STATE_CAPACITY, Shaped};
 use crate::world::slab_stair_states::{self, SlabType, StairShape};
 use crate::world::terrain::Dimension;
+use crate::world::wood::signs::{self, Mount};
 use crate::world::{self, java_feature};
 
 struct Ids {
@@ -77,6 +78,25 @@ pub fn properties(b: Block) -> Vec<(&'static str, String)> {
     let flag = |v: bool| v.to_string();
     if b.waterloggable() {
         out.push(("waterlogged", flag(b.is_waterlogged())));
+    }
+    if let Some((facing, has_book, powered)) = world::workstations::lectern(b.0) {
+        out.push(("facing", facing_name(facing).into()));
+        out.push(("has_book", flag(has_book)));
+        out.push(("powered", flag(powered)));
+        return out;
+    }
+    if let Some(sign) = signs::sign(b) {
+        match sign.mount {
+            Mount::Standing { rotation } => out.push(("rotation", rotation.to_string())),
+            Mount::Hanging { rotation, attached } => {
+                out.push(("rotation", rotation.to_string()));
+                out.push(("attached", flag(attached)));
+            }
+            Mount::Wall { facing } | Mount::WallHanging { facing } => {
+                out.push(("facing", facing_name(facing).into()));
+            }
+        }
+        return out;
     }
     let d = b.canonical();
     let id = java_id(b);
@@ -246,11 +266,12 @@ fn read_block(r: &mut Reader) -> Parse<(String, Block)> {
     let english = registry_names()["blocks"][&id].as_str().unwrap_or("");
     let found = match id.as_str() {
         "air" | "cave_air" | "void_air" => Some(Block::AIR),
+        "lectern" => Some(world::workstations::lectern_state(Facing::North, false, false)),
         _ => java_registry::block(&id, english)
             .or_else(|| ids().states.get(id.as_str()).and_then(|s| s.first()).map(|&i| Block(i))),
     };
     match found {
-        Some(b) => Ok((id, b)),
+        Some(b) => Ok((id, signs::command_default(b))),
         None => r.error_at(at, format!("Unknown block type 'minecraft:{id}'")),
     }
 }
@@ -265,6 +286,21 @@ pub struct BlockArg(pub Block);
 
 impl BlockArg {
     pub fn parse(r: &mut Reader) -> Parse<Self> {
+        let state = Self::parse_state(r)?;
+        refuse_nbt(r, state)
+    }
+
+    /// Inline data belongs to the operator's block input. Item placement
+    /// and block predicates never take this path.
+    pub(super) fn setblock(r: &mut Reader) -> Parse<(Self, Option<crate::nbt::Compound>)> {
+        let state = Self::parse_state(r)?;
+        if r.peek() == Some('{') && super::block_nbt::accepts_input(state.0) {
+            return Ok((state, Some(super::nbt_path::compound(r)?)));
+        }
+        refuse_nbt(r, (state, None))
+    }
+
+    fn parse_state(r: &mut Reader) -> Parse<Self> {
         if r.peek() == Some('#') {
             return r.error("Tags aren't allowed here; only actual blocks are");
         }
@@ -277,7 +313,7 @@ impl BlockArg {
             };
             block = next;
         }
-        refuse_nbt(r, Self(block))
+        Ok(Self(block))
     }
 }
 
@@ -514,7 +550,11 @@ impl Server<'_> {
     }
 
     pub(super) fn set_block(&mut self, source: &Source, cmd: &Cmd) -> Result<i32, String> {
-        let Cmd::SetBlock { pos, block, mode, strict } = cmd else { unreachable!("a setblock") };
+        let Cmd::SetBlock { pos, block, data, mode, strict } = cmd else { unreachable!("a setblock") };
+        if let Some(data) = data {
+            self.spend(data.weight())?;
+            super::block_nbt::check_input(block.0, data)?;
+        }
         let level = self.source_level(source)?;
         let p = self.loaded_block(source, level, *pos)?;
         let world = &mut *self.levels[level].world;
@@ -523,13 +563,19 @@ impl Server<'_> {
             FillMode::Destroy => world.destroy_block(p, true),
             _ => false,
         };
-        let changed = if world.get_block(p) == Some(block.0) {
+        let mut changed = if world.get_block(p) == Some(block.0) {
             false
         } else if *strict {
             world.place_by_command(p, block.0, true)
         } else {
             world.set_block_by_command(p, block.0)
         };
+        if let Some(data) = data
+            // Placement can waterlog the block or join a chest to its neighbour.
+            && world.get_block(p).is_some_and(|placed| java_id(placed) == java_id(block.0))
+        {
+            changed |= self.place_block_data(level, p, data);
+        }
         // Breaking a block to leave air counts (`destroy` with air).
         if !changed && !(broke && block.0 == Block::AIR) {
             return Err("Could not set the block".into());
@@ -588,10 +634,11 @@ impl Server<'_> {
                 }
             }
         }
-        let world = &mut *self.levels[to].world;
+        let dimension = self.levels[to].dimension;
         let mut count = 0;
         let mut changed = Vec::new();
         for (p, b, contents) in copies.iter().flatten() {
+            let world = &mut *self.levels[to].world;
             let q = *p - area.min + dest.min;
             // Past the build limit a block is lost, moved or not, as in Java.
             let Some(old) = world.get_block(q).filter(|_| world.contains_y(q.y)) else { continue };
@@ -601,10 +648,13 @@ impl Server<'_> {
             }
             count += 1;
             world.set_contents(q, contents);
+            if world::workstations::is_lectern(*b) {
+                self.resolve_lectern_book(dimension, q);
+            }
         }
         if !strict {
             for (p, old) in changed.into_iter().rev() {
-                world.updated_by_command(p, old);
+                self.levels[to].world.updated_by_command(p, old);
             }
         }
         if count == 0 {

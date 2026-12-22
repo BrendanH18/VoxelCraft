@@ -197,7 +197,9 @@ impl Game {
     pub(super) fn applies_in_level(&self, output: &Output) -> bool {
         match output {
             Output::Broadcast(_) | Output::BroadcastText(_) => true,
-            Output::World(id, _) => *id == PlayerId::HOST || by_id(&self.agents.players, *id).is_some(),
+            Output::World(id, _) | Output::SilentWorld(id, _) => {
+                *id == PlayerId::HOST || by_id(&self.agents.players, *id).is_some()
+            }
             Output::Hurt(id, _) | Output::Travel(id, ..) => {
                 *id != PlayerId::HOST && by_id(&self.agents.players, *id).is_some()
             }
@@ -234,6 +236,12 @@ impl Game {
         };
         if let Some(bot) = bot {
             bot.agent.died(entities, keep, vanish);
+            bot.agent.close_menu(entities);
+            if bot.lan_guest {
+                self.lan.forget_menu(&name);
+            } else {
+                self.pads.forget_menu(&name);
+            }
         }
     }
 

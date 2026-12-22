@@ -711,3 +711,51 @@ fn brutes_stroll_back_to_their_bastion_home() {
     }
     assert!(homeward > 0);
 }
+
+#[test]
+fn a_partial_walk_keeps_the_first_unreachable_time_until_a_complete_route_exists() {
+    let mut w = Grid::flat(64);
+    let mut m = mob(MobKind::Villager);
+    let c = ctx(&[]);
+    let mut rng = Rng::new(91);
+    let cell = IVec3::new(7, 64, 0);
+    for z in -20..=20 {
+        for y in 64..=67 {
+            w.set(IVec3::new(4, y, z), Block::STONE);
+        }
+    }
+    for tick in [84, 122] {
+        m.walking.now = tick;
+        assert!(m.plan_walk(&w, &c, &mut rng, cell, 1.0), "can still take a partial step");
+        assert!(!m.nav.path.as_ref().unwrap().reached);
+        assert_eq!(m.walking.cant_reach_since, Some(84));
+        m.stop_brain_walk();
+    }
+    for y in 64..=67 {
+        w.set(IVec3::new(4, y, 0), Block::AIR);
+    }
+    assert!(m.plan_walk(&w, &c, &mut rng, cell, 1.0));
+    assert!(m.nav.path.as_ref().unwrap().reached);
+    assert_eq!(m.walking.cant_reach_since, None);
+}
+
+#[test]
+fn only_navigation_stuck_starts_the_walk_retry_delay() {
+    let w = Grid::flat(64);
+    let c = ctx(&[]);
+    for stuck in [true, false] {
+        let mut m = mob(MobKind::Piglin);
+        let mut rng = Rng::new(91);
+        m.set_walk(Some(Walk { to: WalkTo::Point(m.pos + 6.0 * DVec3::X), speed: 1.0, close: 0 }));
+        m.walk_sink(&w, &c, &mut rng, (150, 250)).unwrap();
+        let mut expected = rng.clone();
+        m.nav.stop();
+        m.nav.stuck = stuck;
+        m.blocked = !stuck;
+        assert!(m.walk_sink(&w, &c, &mut rng, (150, 250)).is_none());
+        let cooldown = if stuck { expected.next_int(40) as i32 } else { 0 };
+        assert_eq!(m.walking.cooldown, cooldown);
+        assert_eq!(rng.next_int(1000), expected.next_int(1000));
+        assert!(!m.walk_pending());
+    }
+}

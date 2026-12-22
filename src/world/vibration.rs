@@ -528,7 +528,8 @@ pub fn block_distance(a: DVec3, b: DVec3) -> f32 {
 
 /// Wool (`#minecraft:occludes_vibration_signals`).
 pub fn occludes(b: Block) -> bool {
-    b.wool_color().is_some()
+    use crate::datapack::game_tags::{BlockTag, block_or};
+    block_or(BlockTag::OccludesVibrationSignals, b, || b.wool_color().is_some())
 }
 
 /// `#minecraft:dampens_vibrations`: wool and carpets (VoxelCraft has no

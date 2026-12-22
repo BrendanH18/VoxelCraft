@@ -656,7 +656,7 @@ impl Server<'_> {
             }
             Condition::Slots(slots) => {
                 let (holder, slots) = slots.as_ref();
-                Ok((self.holder_items(s, holder, slots)?.len() as i32, true))
+                Ok((self.holder_slot_count(s, holder, slots)?, true))
             }
             Condition::Stopwatch(id, range) => yes(range.has(self.stopwatch_seconds(id)?)),
             Condition::Blocks(corners, masked) => {
@@ -789,10 +789,8 @@ impl Server<'_> {
             }
             Target::Player(i) => {
                 let id = self.id(i);
-                if let Some(vehicle) = self.players[i].session.player.vehicle.take()
-                    && let Some(entities) = self.home(i)
-                {
-                    entities.leave_vehicle(id, vehicle);
+                if let Some(l) = self.player_level(i) {
+                    self.players[i].session.stop_riding(self.levels[l].entities);
                 }
                 let s = &mut *self.players[i].session;
                 s.sleeping = None;

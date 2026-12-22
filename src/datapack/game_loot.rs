@@ -16,9 +16,11 @@
 //! its built-in path.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use glam::{DVec3, IVec3};
 
+use super::active;
 use crate::inventory::Stack;
 use crate::loot_data::{self, BlockView, Ctx, Env, Random, Registries, table::Table};
 use crate::world::World;
@@ -55,19 +57,18 @@ fn builtin_id(id: &str) -> bool {
 pub struct PackLoot {
     /// Every pack loot table, predicate and item modifier, by namespaced
     /// id, for the tables and their references.
-    pub registries: Registries,
-    /// Built-in ids a pack's broken file replaced: no drops.
-    removed: BTreeSet<String>,
+    pub registries: Arc<Registries>,
     /// The `minecraft:` folders (`blocks`, `entities`, …) the overrides
     /// are in, so a caller with none to look up skips its context.
     folders: BTreeSet<String>,
+    text_scope: loot_data::lore::Scope,
 }
 
 /// What a pack does to one of the game's tables.
-#[derive(Clone, Copy, Debug)]
-pub enum Override<'a> {
-    /// The pack's table replaces the built-in one.
-    Table(&'a Table),
+#[derive(Clone, Debug)]
+pub enum Override {
+    /// Keep the table and its references from the same install.
+    Table { table: Arc<Table>, registries: Arc<Registries> },
     /// A pack's file of that id failed to load: nothing drops.
     Removed,
 }
@@ -100,85 +101,78 @@ pub fn validation(packs: &super::DataPacks, registries: &Registries) -> Vec<loot
 /// v1.10 Track 7: [`validation`] for packs not yet loaded (the Select
 /// Data Packs screen's check).
 pub fn validate_packs(packs: &super::DataPacks) -> Vec<loot_data::validate::Problem> {
-    let registries = Registries::from_sources(
-        &packs.files("predicate"),
-        &packs.files("item_modifier"),
-        &pack_tables(packs),
-        &packs.files("slot_source"),
-    );
+    let registries = Registries::with_tables(packs, &pack_tables(packs));
     validation(packs, &registries)
 }
 
 impl PackLoot {
     pub fn build(packs: &super::DataPacks) -> Self {
         let tables = pack_tables(packs);
-        let registries = Registries::from_sources(
-            &packs.files("predicate"),
-            &packs.files("item_modifier"),
-            &tables,
-            &packs.files("slot_source"),
-        );
+        let registries = Registries::with_tables(packs, &tables);
         // v1.10 Track 7: `Found validation problems in loot data`.
         let problems = validation(packs, &registries);
         if !problems.is_empty() {
             log::warn!("Found validation problems in loot data:\n{}", loot_data::validate::report(&problems));
         }
-        let removed: BTreeSet<String> = tables
-            .iter()
-            .map(|(id, _)| loot_data::full_id(id))
-            .filter(|id| builtin_id(id) && !registries.loot_tables.contains_key(id))
-            .collect();
+        Self::from_checked(Arc::new(registries))
+    }
+
+    pub(super) fn from_checked(registries: Arc<Registries>) -> Self {
         let folders = registries
             .loot_tables
             .keys()
-            .chain(removed.iter())
+            .chain(registries.removed_tables.iter().filter(|id| builtin_id(id)))
             .filter_map(|id| id.strip_prefix("minecraft:")?.split_once('/').map(|(f, _)| f.to_string()))
             .collect();
-        Self { registries, removed, folders }
+        let text_scope = loot_data::lore::game_text_scope(&registries);
+        Self { registries, folders, text_scope }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.registries.loot_tables.is_empty() && self.removed.is_empty()
+        self.registries.loot_tables.is_empty() && self.registries.removed_tables.is_empty()
     }
 
     /// A pack's override of a table, by namespaced id.
-    pub fn get(&self, id: &str) -> Option<Override<'_>> {
+    pub fn get(&self, id: &str) -> Option<Override> {
         if let Some(t) = self.registries.loot_tables.get(id) {
-            return Some(Override::Table(t));
+            return Some(Override::Table { table: t.clone(), registries: self.registries.clone() });
         }
-        self.removed.contains(id).then_some(Override::Removed)
+        (self.registries.removed_tables.contains(id) && builtin_id(id)).then_some(Override::Removed)
     }
 }
 
 /// A pack's override of the game's table `id` (namespaced), or `None` when
 /// the built-in table stands.
-pub fn lookup(id: &str) -> Option<Override<'static>> {
-    let active = super::active::active()?;
-    active.game_loot.get(id)
+pub fn lookup(id: &str) -> Option<Override> {
+    active::read(active::LOOT, |a| a.game_loot.get(id))
 }
 
 /// The packs' registries, for references from a pack's table.
-pub fn registries() -> Option<&'static Registries> {
-    super::active::active().map(|a| &a.game_loot.registries)
+pub fn registries() -> Option<Arc<Registries>> {
+    active::active().map(|a| a.game_loot.registries.clone())
 }
 
 /// Whether any pack replaces a table under `minecraft:<folder>/`, so a
 /// caller can skip building its context otherwise.
 pub fn any_under(folder: &str) -> bool {
-    super::active::active().is_some_and(|a| a.game_loot.folders.contains(folder))
+    active::read(active::LOOT, |a| Some(a.game_loot.folders.contains(folder))).unwrap_or(false)
+}
+
+pub fn text_scope() -> loot_data::lore::Scope {
+    active::read(active::LOOT, |a| Some(a.game_loot.text_scope)).unwrap_or_default()
 }
 
 /// Rolls `over` with the context `set` gives: the pack table's items (split
 /// to stack size), or none for a removed table.
 pub fn roll<'a>(
-    over: Override<'_>,
+    over: &'a Override,
     env: &'a dyn Env,
     rng: &'a mut dyn Random,
     set: impl FnOnce(&mut Ctx<'a>),
 ) -> Vec<Stack> {
-    let Override::Table(table) = over else { return Vec::new() };
+    let Override::Table { table, registries } = over else { return Vec::new() };
     let mut ctx = Ctx::new(env, rng);
-    ctx.registries = registries();
+    ctx.registries = Some(registries);
     set(&mut ctx);
     table.roll(&mut ctx)
 }
@@ -188,14 +182,14 @@ pub fn roll<'a>(
 /// `random_sequence` from the level's sequences when the caller has them,
 /// else `fallback` (the level's random).
 pub fn roll_in<'a>(
-    over: Override<'_>,
+    over: &'a Override,
     env: &'a dyn Env,
     sequences: Option<(&'a mut crate::world::loot::RandomSequences, u64)>,
     fallback: &'a mut dyn Random,
     set: impl FnOnce(&mut Ctx<'a>),
 ) -> Vec<Stack> {
     let key = match over {
-        Override::Table(t) => t.random_sequence.as_deref(),
+        Override::Table { table, .. } => table.random_sequence.as_deref(),
         Override::Removed => None,
     };
     let rng: &'a mut dyn Random = match (key, sequences) {
@@ -252,6 +246,13 @@ pub fn block_view(b: crate::world::block::Block) -> BlockView {
 pub struct WorldEnv<'w>(pub &'w World);
 
 impl Env for WorldEnv<'_> {
+    fn block_slot(&self, p: IVec3, i: i32) -> Option<Option<Stack>> {
+        loot_data::slot::block_slot(self.0, p, i)
+    }
+
+    fn loot_text(&self) -> Option<&loot_data::lore::GameText> {
+        self.0.loot_text.as_deref()
+    }
     fn block(&self, p: IVec3) -> Option<BlockView> {
         self.0.get_block(p).map(block_view)
     }
@@ -323,6 +324,8 @@ pub struct Break {
     pub explosion_radius: Option<f32>,
     /// `THIS_ENTITY`: the player who broke it, where known.
     pub breaker: Option<DVec3>,
+    /// Stable identity even when two players stand at the same position.
+    pub player: Option<crate::entity::PlayerId>,
 }
 
 impl World {
@@ -336,16 +339,17 @@ impl World {
         }
         let id = format!("minecraft:blocks/{}", crate::commands::blocks::java_id(block));
         let over = lookup(&id)?;
-        let sequence = match over {
-            Override::Table(t) => t.random_sequence.clone(),
+        let sequence = match &over {
+            Override::Table { table, .. } => table.random_sequence.as_deref(),
             Override::Removed => None,
         };
         let seed = self.generator.seed;
-        let mut seq = sequence.as_deref().map(|key| *self.loot_sequences.get(seed, key));
+        let mut seq = sequence.map(|key| *self.loot_sequences.get(seed, key));
         let mut fallback = SplitMix(self.rng_state());
         // v1.8 Track 1: what `copy_components` reads from the block entity.
         let donor = self.block_entity_item(p, block);
         let breaker = how.breaker.map(|pos| loot_data::EntityView {
+            handle: how.player.map_or(0, crate::entity::player_handle),
             kind: "minecraft:player".into(),
             pos,
             dimension: crate::commands::parse::dimension_id(self.generator.dimension).to_string(),
@@ -362,7 +366,7 @@ impl World {
                 Some(s) => s,
                 None => &mut fallback,
             };
-            roll(over, &env, random, |ctx| {
+            roll(&over, &env, random, |ctx| {
                 ctx.origin = Some(p.as_dvec3() + 0.5);
                 ctx.tool = Some(how.tool);
                 ctx.block_state = Some(block_view(block));
@@ -372,7 +376,7 @@ impl World {
                 ctx.this = breaker.as_ref();
             })
         };
-        if let (Some(key), Some(s)) = (sequence.as_deref(), seq) {
+        if let (Some(key), Some(s)) = (sequence, seq) {
             *self.loot_sequences.get(seed, key) = s;
         } else {
             self.set_rng_state(fallback.0);
@@ -407,7 +411,7 @@ impl World {
         let mut fallback = SplitMix(self.rng_state());
         let drops = {
             let env = WorldEnv(self);
-            roll_in(over, &env, Some((&mut sequences, seed)), &mut fallback, |ctx| {
+            roll_in(&over, &env, Some((&mut sequences, seed)), &mut fallback, |ctx| {
                 ctx.block_state = Some(block_view(state));
                 ctx.origin = Some(p.as_dvec3() + 0.5);
                 ctx.block_entity = entity.then_some(p);

@@ -21,6 +21,43 @@
 //!   bees, fish and tadpoles, happy ghasts and nautiluses).
 
 use super::MobKind;
+use crate::world::block::Block;
+
+/// `Player.playStepSound`: the primary sound, whether a muffled ground
+/// sound accompanies it, and whether the ground can also chime.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlayerStep {
+    pub primary: Block,
+    pub muffled_ground: bool,
+    pub crystal: bool,
+}
+
+pub fn player_step(ground: Block, above: Block) -> PlayerStep {
+    use crate::datapack::game_tags::{BlockTag, block_or};
+    let muffled_ground = block_or(BlockTag::CombinationStepSoundBlocks, above, || {
+        let name = above.name();
+        name.ends_with(" carpet")
+            || matches!(name, "snow layer" | "nether sprouts" | "warped roots" | "crimson roots" | "resin clump")
+    });
+    let use_above = muffled_ground
+        || block_or(BlockTag::InsideStepSoundBlocks, above, || {
+            matches!(
+                above.name(),
+                "powder snow"
+                    | "sculk vein"
+                    | "glow lichen"
+                    | "lily pad"
+                    | "small amethyst bud"
+                    | "pink petals"
+                    | "wildflowers"
+                    | "leaf litter"
+            )
+        });
+    let crystal = block_or(BlockTag::CrystalSoundBlocks, ground, || {
+        matches!(ground.name(), "block of amethyst" | "budding amethyst")
+    });
+    PlayerStep { primary: if use_above { above } else { ground }, muffled_ground, crystal }
+}
 
 /// A mob's own footstep or swimming sound (`playStepSound`,
 /// `getSwimSound`).
@@ -650,11 +687,13 @@ pub fn can_gallop(kind: MobKind) -> bool {
 
 /// `BlockTags.CAMEL_SAND_STEP_SOUND_BLOCKS` (26.3: `#sand`, which is
 /// sand, red sand and suspicious sand, and `#concrete_powders`).
-pub fn camel_sand(block: crate::world::block::Block) -> bool {
-    use crate::world::block::Block;
-    matches!(block, Block::SAND | Block::RED_SAND)
-        || crate::world::archaeology::decode(block).is_some_and(|(gravel, _)| !gravel)
-        || block.concrete_powder_color().is_some()
+pub fn camel_sand(block: Block) -> bool {
+    use crate::datapack::game_tags::{BlockTag, block_or};
+    block_or(BlockTag::CamelSandStepSoundBlocks, block, || {
+        matches!(block, Block::SAND | Block::RED_SAND)
+            || crate::world::archaeology::decode(block).is_some_and(|(gravel, _)| !gravel)
+            || block.concrete_powder_color().is_some()
+    })
 }
 
 /// `Entity.nextStep` and its overrides, from the current `moveDist`.

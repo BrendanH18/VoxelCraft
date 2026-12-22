@@ -18,14 +18,20 @@ use super::{Container, Game, GameMode, item_title};
 use voxelcraft::text::Text;
 
 thread_local! {
-    /// v1.12 Track 7: lines the creative screen puts under the name of the
-    /// stack whose tooltip is drawn now (its tabs, a `#` search's tags:
-    /// [`Game::creative_front_lines`]), which the tooltip drawing takes.
+    /// Lines under the name shared by every tooltip kind, including the
+    /// creative screen's tabs and tags and a waiting loot table's line.
     static FRONT_LINES: std::cell::RefCell<Vec<(String, Color)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// v1.12 Track 7: `lines` after the creative screen's lines for the stack
-/// drawn now, which this takes.
+/// Shared details directly under the name, before the item's own lines.
+pub(super) fn set_tooltip_front(stack: &Stack, mut lines: Vec<(String, Color)>) {
+    if let Some(line) = voxelcraft::inventory::extra::container_loot_line(stack) {
+        lines.push((line, WHITE));
+    }
+    FRONT_LINES.set(lines);
+}
+
+/// Append the item's own lines and take the result for this tooltip.
 pub(super) fn with_front(lines: &[(String, Color)]) -> Vec<(String, Color)> {
     let mut out = FRONT_LINES.take();
     out.extend_from_slice(lines);
@@ -347,7 +353,7 @@ impl Game {
             return;
         }
         let (sw, sh) = ui.size();
-        let widest = self.captions.iter().map(|c| Ui::text_width(c.text)).fold(0.0f32, f32::max);
+        let widest = self.captions.iter().map(|c| Ui::text_width(&c.text)).fold(0.0f32, f32::max);
         let width = widest + Ui::text_width("<") + Ui::text_width(" ") + Ui::text_width(">") + Ui::text_width(" ");
         let half = (width / 2.0).floor();
         // `font.lineHeight` is 9: half of it, rounded down, above and below.
@@ -369,7 +375,7 @@ impl Game {
                 }
                 crate::audio::subtitles::Arrow::None => {}
             }
-            ui.text(cx - (Ui::text_width(c.text) / 2.0).floor(), top, c.text, colour);
+            ui.text(cx - (Ui::text_width(&c.text) / 2.0).floor(), top, &c.text, colour);
         }
     }
 
@@ -1375,7 +1381,7 @@ impl Game {
         };
         let title = match (self.body.container, self.session.mode) {
             _ if mount_name.is_some() => mount_name.as_deref().unwrap_or_default(),
-            (Container::CraftingTable, _) => "Crafting",
+            (Container::CraftingTable(_), _) => "Crafting",
             // v1.1 Track 5: a block entity's custom name titles its screen
             // (`getDisplayName`; a double chest's halves in Java's order).
             (Container::Furnace(p), _) => self.world.container_display_name(p, "Furnace"),
@@ -1710,11 +1716,10 @@ impl Game {
     pub(super) fn stack_tooltip(&self, ui: &mut Ui, stack: Stack, hovered: Option<SlotRef>) {
         // v1.10 Track 7: `tooltip_display`'s `hide_tooltip` leaves no
         // tooltip outside the creative screen (`ItemStack.getTooltipLines`).
-        if voxelcraft::inventory::extra::hides_tooltip(&stack) && !self.session.mode.is_creative() {
+        if voxelcraft::inventory::extra::hides_tooltip(&stack) && !(self.inventory_open && self.shows_palette()) {
             return;
         }
-        // v1.12 Track 7: the creative screen's tabs and tags under the name.
-        FRONT_LINES.set(self.creative_front_lines(&stack, hovered));
+        set_tooltip_front(&stack, self.creative_front_lines(&stack, hovered));
         self.kind_tooltip(ui, stack, hovered);
         // A tooltip that drew none of them leaves none for the next.
         FRONT_LINES.take();
@@ -1791,7 +1796,9 @@ impl Game {
         let purple = [0.67, 0.0, 0.67, 1.0];
         let mut out: Vec<(String, Color)> = voxelcraft::inventory::extra::lore_lines(stack)
             .iter()
-            .map(|line| (voxelcraft::text::styled_line(line), purple))
+            .map(|line| {
+                (voxelcraft::text::styled_line(&line.with_keys(|key| self.settings.keys.key_name(key))), purple)
+            })
             .collect();
         // v1.1 Track 5: `can_break` and `can_place_on` come just before the
         // advanced lines (`ItemStack.addDetailsToTooltip`), on every tooltip.

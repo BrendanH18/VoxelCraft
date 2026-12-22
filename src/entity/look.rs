@@ -1,8 +1,10 @@
 //! Compact render state for replicated mobs (LAN clients draw what the host simulates).
 //! Only fields models read are sent; gameplay state stays on the host.
-use super::nether::Weapon;
+mod appearance;
+
+use super::equipment::Slot;
 use super::{Mob, MobKind, villager::Profession};
-use crate::{color::DyeColor, inventory::StackName, item::Item};
+use crate::{color::DyeColor, inventory::StackName};
 use glam::DVec3;
 use serde_json::{Value, json};
 
@@ -14,18 +16,36 @@ fn small(v: &Value) -> Option<u8> {
 }
 
 impl Mob {
-    /// What a remote client needs to draw this mob, beyond its position and pose.
+    /// A complete look in isolation. The streaming path sends the same
+    /// fields at two rates (see [`Self::write_lan_look`]).
     pub fn look(&self) -> Value {
+        let mut v = self.periodic_look();
+        self.write_appearance(&mut v);
+        v
+    }
+
+    /// Keep changes that last less than a second with the pose even when
+    /// the host has to shed the larger, periodic look to fit the frame.
+    pub fn write_lan_look(&self, row: &mut Value, refresh: bool) {
+        if refresh {
+            row["look"] = self.periodic_look();
+        }
+        self.write_appearance(row);
+    }
+
+    fn periodic_look(&self) -> Value {
+        // Piglin hands travel with the pose. In particular, don't write a
+        // picked-up book or container's contents into a second copy here.
+        let hands = self.piglin_hands();
+        let slots = Slot::ALL.into_iter().filter(|&s| !hands || s != Slot::MainHand);
         let mut v = json!({
             "wool": DyeColor::ALL.iter().position(|c| *c == self.wool_color).unwrap_or(0),
             "sheared": self.sheared,
-            "equipment": self.equipment.save(),
-            "charged": self.charged,
+            "equipment": self.equipment.save_slots(slots),
             "lightning_charged": self.lightning_charged,
             "water_conversion": self.water_conversion.save(),
             "fuse": self.fuse,
             "burning": self.burning,
-            "attack": self.attack_anim,
         });
         if let Some(p) = &self.phantom {
             v["phantom_size"] = json!(p.size);
@@ -159,27 +179,13 @@ impl Mob {
         }
         if let Some(s) = &self.mount {
             v["mount"] = json!({
-                "variant": s.variant,
-                "marking": s.marking,
-                "chest": s.chest,
-                "saddle": s.saddled(),
-                "armor": s.slots[1].map_or(0, |a| a.item.0),
                 "sitting": s.camel_sitting,
                 "pose_time": s.pose_time,
                 "max_health": s.max_health,
-                "jump": s.jump_charge,
             });
-            // v1.0 gap Track 3b: what the camel's dash animation and head
-            // tilt, and the rearing animation, draw from.
+            // v1.0 gap Track 3b: the camel's dash animation and head tilt.
             if super::mounts::camel_like(self.kind) {
                 v["mount"]["dash"] = json!([s.dashing, s.dash_ticks, s.dash_cooldown]);
-            }
-            if super::mounts::rears(self.kind) {
-                v["mount"]["stand"] = json!([s.stand_anim_o, s.stand_anim]);
-                // v1.0 gap Track 2c: grazing and the open mouth, for Track
-                // 7b's horse animation (`getEatAnim`, `getMouthAnim`).
-                v["mount"]["eat"] = json!([s.eat_anim_o, s.eat_anim]);
-                v["mount"]["mouth"] = json!([s.mouth_anim_o, s.mouth_anim]);
             }
         }
         if let Some(a) = &self.aquatic {
@@ -199,9 +205,9 @@ impl Mob {
                 "level": villager.level,
             });
         }
-        if let Some(n) = &self.nether {
-            v["weapon"] = json!(self.nether_weapon().name());
-            v["dancing"] = json!(n.dancing);
+        if self.uuid.is_some() {
+            // The renderer looks up this mob's team outline by UUID.
+            v["uuid"] = json!(self.uuid.to_string());
         }
         v
     }
@@ -219,8 +225,24 @@ impl Mob {
         }
     }
 
-    /// Applies [`Mob::look`] from the host; missing fields keep their previous values.
+    /// Applies a complete [`Mob::look`].
     pub fn apply_look(&mut self, v: &Value) {
+        self.apply_periodic_look(v);
+        self.apply_appearance(v);
+    }
+
+    /// Only the periodic fields may be reused between snapshots. Missing
+    /// pose fields mean that the corresponding action or layer has ended.
+    pub fn apply_lan_look(&mut self, row: &Value) {
+        if row["look"].is_object() {
+            self.apply_periodic_look(&row["look"]);
+        }
+        self.apply_appearance(row);
+    }
+
+    fn apply_periodic_look(&mut self, v: &Value) {
+        self.uuid =
+            v["uuid"].as_str().filter(|s| s.len() == 36).and_then(super::holder::Uuid::parse).unwrap_or_default();
         if let Some(c) = dye(&v["wool"]) {
             self.wool_color = c;
         }
@@ -332,7 +354,6 @@ impl Mob {
         if v["equipment"].is_object() {
             self.equipment = super::equipment::Equipment::load(&v["equipment"], &Value::Null);
         }
-        self.charged = v["charged"] == true;
         self.lightning_charged = v["lightning_charged"] == true;
         self.water_conversion = super::lightning::WaterConversion::load(&v["water_conversion"]);
         if v["freeze_converting"] == true {
@@ -343,7 +364,6 @@ impl Mob {
         self.fuse = v["fuse"].as_f64().unwrap_or(0.0) as f32;
         self.burning = v["burning"] == true;
         self.ticks_frozen = v["ticks_frozen"].as_u64().map_or(0, |t| t.min(140) as u16);
-        self.attack_anim = v["attack"].as_f64().unwrap_or(0.0) as f32;
         self.name = StackName::from_record(&v["name"], &v["name_text"]);
         self.leash_pos = v["leash"].as_array().and_then(|a| {
             let p = DVec3::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?);
@@ -386,39 +406,17 @@ impl Mob {
         if let (Some(s), w) = (self.mount.as_mut(), &v["mount"])
             && w.is_object()
         {
-            s.variant = small(&w["variant"]).unwrap_or(0).min(6);
-            s.marking = small(&w["marking"]).unwrap_or(0).min(4);
-            s.chest = w["chest"] == true;
             s.camel_sitting = w["sitting"] == true;
             s.pose_time = w["pose_time"].as_u64().map_or(super::mounts::camel::FULL_STAND, |t| {
                 t.min(u64::from(super::mounts::camel::POSE_TIME_CAP)) as u32
             });
-            s.jump_charge = w["jump"].as_f64().map_or(0.0, |j| j.clamp(0.0, 1.0) as f32);
             s.dashing = w["dash"][0] == true;
             s.dash_ticks = w["dash"][1].as_u64().map_or(0, |t| t.min(u64::from(u16::MAX)) as u16);
             s.dash_cooldown =
                 w["dash"][2].as_u64().map_or(0, |t| t.min(u64::from(super::mounts::DASH_COOLDOWN)) as u16);
-            let stand = |i: usize| w["stand"][i].as_f64().map_or(0.0, |a| a.clamp(0.0, 1.0) as f32);
-            (s.stand_anim_o, s.stand_anim) = (stand(0), stand(1));
-            let eat = |k: &str, i: usize| w[k][i].as_f64().map_or(0.0, |a| a.clamp(0.0, 1.0) as f32);
-            (s.eat_anim_o, s.eat_anim) = (eat("eat", 0), eat("eat", 1));
-            (s.mouth_anim_o, s.mouth_anim) = (eat("mouth", 0), eat("mouth", 1));
-            s.eating = s.eat_anim > 0.0;
             if let Some(h) = w["max_health"].as_f64().filter(|h| h.is_finite() && (1.0..=100.0).contains(h)) {
                 s.max_health = h as f32;
             }
-            s.slots[0] = (w["saddle"] == true).then(|| crate::inventory::Stack::new(Item::SADDLE, 1));
-            s.slots[1] = w["armor"]
-                .as_u64()
-                .and_then(|i| u16::try_from(i).ok())
-                .map(Item)
-                .filter(|i| {
-                    super::mounts::armor_points(*i) > 0
-                        || super::mounts::is_carpet(*i)
-                        || crate::content::harness::colour(*i).is_some()
-                        || super::nautilus::wears(*i)
-                })
-                .map(|i| crate::inventory::Stack::new(i, 1));
         }
         if let (Some(a), w) = (self.aquatic.as_mut(), &v["aquatic"])
             && w.is_object()
@@ -444,27 +442,17 @@ impl Mob {
                 villager.level = level.clamp(1, 5) as u8;
             }
         }
-        if let (Some(n), Some(w)) = (self.nether.as_mut(), v["weapon"].as_str()) {
-            n.dancing = v["dancing"] == true;
-            // R12b: a guest draws the weapon from its type.
-            let weapon = Weapon::from_name(w);
-            if self.nether_weapon() != weapon {
-                self.set_nether_weapon(weapon);
-            }
-        }
     }
 
     /// Advances the walk cycle of a replicated mob from its observed movement, as
     /// the host's physics does from velocity.
-    /// v1.0 gap Track 7: as Java's client does, from the snapshot's
-    /// movement (`calculateEntityAnimation`) and a newly replicated attack
-    /// (the swing), a tick per 50 ms.
+    /// The host supplies the arm swing separately. A new guest can join
+    /// halfway through one, when the attack countdown alone is ambiguous.
     pub fn animate_replica(&mut self, dt: f32) {
         let ticks = ((dt / super::motion::TICK).round() as u32).max(1);
         let moved = (self.pos - self.previous_pos) / f64::from(ticks);
         for _ in 0..ticks {
             self.advance_walk(moved);
-            self.advance_swing();
         }
     }
 }
@@ -472,7 +460,7 @@ impl Mob {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::MobKind;
+    use crate::{entity::MobKind, item::Item};
 
     /// v1.0 gap Track 7c: a guest's squid draws its tentacles from the
     /// host's cycle, and its bee tumbles while the host's rolls.

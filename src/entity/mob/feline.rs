@@ -215,7 +215,12 @@ fn sit_block<W: MobWorld + ?Sized>(w: &W, p: IVec3) -> bool {
         Block::CHEST => w.chest_open_count(p) < 1,
         Block::LIT_FURNACE => true,
         Block::FURNACE => false,
-        _ if b.is_bed() => !b.is_bed_head(),
+        // The PART check applies only to members of #beds. A pack
+        // can name a bed independently in #cats_can_sit_on.
+        _ if b.is_bed() => {
+            !b.is_bed_head()
+                || !crate::datapack::game_tags::block_or(crate::datapack::game_tags::BlockTag::Beds, b, || true)
+        }
         _ => false,
     }
 }
@@ -1012,7 +1017,11 @@ impl Entities {
 /// wither roses, pointed dripstone, powder snow and (Java 26.4, v1.9
 /// Track 2) sulfur spikes and icicles.
 fn dangerous_for_teleport(b: Block) -> bool {
+    use crate::datapack::game_tags::{BlockTag, block};
     use crate::world::{overworld_blocks as ob, scaffolding, utilities, wither_rose};
+    if let Some(v) = block(BlockTag::CatDoesNotTeleportTo, b) {
+        return v;
+    }
     b.is_fire()
         || b == utilities::LAVA_CAULDRON
         || (utilities::CAMPFIRE.0..utilities::CAMPFIRE.0 + 64).contains(&b.0)
@@ -1038,7 +1047,7 @@ fn random_teleport<W: MobWorld + ?Sized>(w: &W, target: IVec3, shape: crate::phy
     while pos.y > -64 {
         pos.y -= 1;
         let state = w.block(pos).unwrap_or(Block::AIR);
-        if state.is_solid() {
+        if crate::physics::teleport_floor(state) {
             if dangerous_for_teleport(state) {
                 return None;
             }

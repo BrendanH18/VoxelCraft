@@ -103,6 +103,37 @@ pub fn can_light(b: Block) -> bool {
     campfire_of(b).is_some_and(|c| !c.lit && !c.wet)
 }
 
+/// The three tag tests shared by flint and steel, fire charges and
+/// dispensers. Candles and campfires have both LIT and WATERLOGGED,
+/// candle cakes only LIT. The respective lighting routines still check
+/// the actual state (including waterlogging) and perform the change.
+pub(crate) fn accepts_igniter(b: Block) -> bool {
+    in_flame_tags(b, true)
+}
+
+/// Splash water only requires LIT. An igniter also needs WATERLOGGED
+/// for the campfire and candle branches.
+pub(in crate::world) fn in_flame_tags(b: Block, igniting: bool) -> bool {
+    use crate::datapack::game_tags::{BlockTag, block_or};
+    use crate::world::colour_blocks::candle;
+    let cake = candle::decode_cake(b.0).is_some();
+    block_or(BlockTag::CandleCakes, b, || cake)
+        || ((!igniting || !cake)
+            && (block_or(BlockTag::Campfires, b, || campfire_of(b).is_some())
+                || block_or(BlockTag::Candles, b, || candle::decode(b.0).is_some())))
+}
+
+/// The lit, tagged states tested for smoke at a hive. A pack can
+/// give this effect to other blocks that already carry a LIT state.
+pub(crate) fn is_lit_campfire(b: Block) -> bool {
+    use crate::datapack::game_tags::{BlockTag, block};
+    match block(BlockTag::Campfires, b) {
+        Some(true) => crate::world::colour_blocks::candle::is_lit(b) || b.base() == Block::LIT_FURNACE,
+        Some(false) => false,
+        None => campfire_of(b).is_some_and(|c| c.lit),
+    }
+}
+
 /// Fire damage a lit campfire deals to whoever stands in it (Java's
 /// `fireDamage`: 1 for a campfire, 2 for a soul campfire).
 pub fn damage(b: Block) -> Option<f32> {
@@ -286,15 +317,16 @@ impl World {
 
     /// A campfire changed: a wet campfire goes out (`placeLiquid` dowses
     /// it), and one that is gone spills its food.
-    pub(super) fn track_campfire(&mut self, p: IVec3, old: Block, new: Block) {
+    pub(super) fn track_campfire(&mut self, p: IVec3, old: Block, new: Block, side_effects: bool) {
         if campfire_of(new).is_some() {
             self.utilities.fires.insert(p);
         } else if campfire_of(old).is_some() {
             self.utilities.fires.remove(&p);
         }
-        if campfire_of(old).is_some()
-            && campfire_of(new).is_none()
+        if let Some(previous) = campfire_of(old)
+            && campfire_of(new).is_none_or(|next| next.soul != previous.soul)
             && let Some(slots) = self.utilities.campfires.remove(&p)
+            && side_effects
         {
             // `Containers.dropContents`, which no rule gates (v1.0 R2).
             self.drops.extend(slots.items.into_iter().flatten().map(|s| (p, s)));

@@ -16,13 +16,16 @@ pub mod builtin;
 pub mod component_preds;
 pub mod condition;
 pub mod function;
+pub mod lore;
 pub mod number;
 pub mod predicate;
+mod sets;
 pub mod slot;
 pub mod table;
 pub mod validate;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use glam::{DVec3, IVec3};
 use serde_json::Value;
@@ -32,6 +35,7 @@ pub use crate::world::loot::Random;
 
 pub use condition::Condition;
 pub use function::Function;
+pub use sets::HolderSet;
 
 /// A namespaced id: `minecraft:` when none is given.
 pub fn full_id(id: &str) -> String {
@@ -195,6 +199,11 @@ pub struct EntityView {
     pub holder: Option<String>,
     /// The custom name, for `copy_name`.
     pub custom_name: Option<String>,
+    /// Styled name and Java yaw/pitch for component resolution.
+    pub styled_name: crate::inventory::StackName,
+    pub dead: bool,
+    pub rotation: [f64; 2],
+    pub bounds: Option<(DVec3, DVec3)>,
     pub pos: DVec3,
     pub velocity: DVec3,
     pub fall_distance: f64,
@@ -249,6 +258,10 @@ pub struct DamageView {
 /// What a loot context asks the world. Every method has a neutral answer,
 /// so tests and callers without a world can leave them out.
 pub trait Env {
+    /// Players, scores and storage in a game roll without a command server.
+    fn loot_text(&self) -> Option<&lore::GameText> {
+        None
+    }
     /// A block state at a position of the context's level.
     fn block(&self, _p: IVec3) -> Option<BlockView> {
         None
@@ -297,7 +310,18 @@ pub trait Env {
     fn storage(&self, _storage: &str) -> Option<crate::nbt::Compound> {
         None
     }
+    fn entity_slot(&self, entity: &EntityView, i: i32) -> Option<Option<Stack>> {
+        Some(entity.equipment[slot::equipment_slot(i)? as usize])
+    }
+    fn block_slot(&self, _p: IVec3, _i: i32) -> Option<Option<Stack>> {
+        None
+    }
     fn entity_nbt(&self, _entity: &EntityView) -> Option<crate::nbt::Compound> {
+        None
+    }
+    /// A command-backed context has the live server's selectors and
+    /// styled scores. Gameplay tables can instead use their entity views.
+    fn resolve_item_text(&self, _entity: &EntityView, _lines: &[Value]) -> Option<Vec<String>> {
         None
     }
     fn block_entity_nbt(&self, _p: IVec3) -> Option<crate::nbt::Compound> {
@@ -344,6 +368,8 @@ pub struct Ctx<'a> {
     pub tool: Option<Option<Stack>>,
     pub block_state: Option<BlockView>,
     pub block_entity: Option<IVec3>,
+    /// The optional CONTAINER parameter is independent of BLOCK_ENTITY.
+    pub container: Option<&'a [Option<Stack>]>,
     /// v1.8 Track 1: the block entity's components
     /// (`BlockEntity.collectComponents`) as the item the game itself drops
     /// for it carries them, for `copy_components`.
@@ -355,6 +381,9 @@ pub struct Ctx<'a> {
     pub luck: f32,
     /// References being evaluated, to stop a loop (`pushVisitedElement`).
     visiting: Vec<String>,
+    /// Dynamic rolls and trials share one allowance across nested tables.
+    /// A score or stored value can make a tiny table request billions.
+    remaining_work: Option<usize>,
 }
 
 impl<'a> Ctx<'a> {
@@ -373,6 +402,7 @@ impl<'a> Ctx<'a> {
             tool: None,
             block_state: None,
             block_entity: None,
+            container: None,
             block_entity_item: None,
             explosion_radius: None,
             damage: None,
@@ -380,6 +410,7 @@ impl<'a> Ctx<'a> {
             enchantment_active: None,
             luck: 0.0,
             visiting: Vec::new(),
+            remaining_work: Some(1 << 20),
         }
     }
 
@@ -394,10 +425,41 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    pub(crate) fn spend(&mut self, cost: usize) -> bool {
+        let Some(remaining) = self.remaining_work else { return false };
+        self.remaining_work = remaining.checked_sub(cost);
+        if self.remaining_work.is_none() {
+            log::warn!("Loot evaluation exceeded its work limit");
+            return false;
+        }
+        true
+    }
+
+    pub(crate) fn exhausted(&self) -> bool {
+        self.remaining_work.is_none()
+    }
+
+    /// Apply the same output limit to structure and data-driven tables.
+    /// All nested tables append to the caller's list.
+    pub(crate) fn push_reward(&mut self, out: &mut Vec<Stack>, mut stack: Stack) {
+        const MAX_STACKS: usize = 65_536;
+        let max = stack.item.max_stack().max(1);
+        if out.len() + stack.count.div_ceil(max) as usize > MAX_STACKS {
+            log::warn!("Loot table produced more than {MAX_STACKS} stacks");
+            self.remaining_work = None;
+            return;
+        }
+        while stack.count > max {
+            out.push(Stack { count: max, ..stack });
+            stack.count -= max;
+        }
+        out.push(stack);
+    }
+
     /// `pushVisitedElement`: false when the reference is already being
     /// evaluated.
     pub(crate) fn enter(&mut self, key: &str) -> bool {
-        if self.visiting.iter().any(|k| k == key) {
+        if !self.spend(1) || self.visiting.len() >= 64 || self.visiting.iter().any(|k| k == key) {
             return false;
         }
         self.visiting.push(key.to_string());
@@ -408,9 +470,18 @@ impl<'a> Ctx<'a> {
         self.visiting.pop();
     }
 
-    /// `Mth.nextInt`.
+    /// `Mth.nextInt` takes a positive signed bound. Reject a range that
+    /// cannot fit before handing the generator a zero or negative bound.
+    fn checked_next_int(&mut self, min: i32, max: i32) -> Option<i32> {
+        if min >= max {
+            return Some(min);
+        }
+        let width = max.checked_sub(min)?.checked_add(1)?;
+        Some(min + self.rng.bounded(width as u32) as i32)
+    }
+
     pub fn next_int(&mut self, min: i32, max: i32) -> i32 {
-        if min >= max { min } else { min + self.rng.bounded((max as i64 - min as i64 + 1) as u32) as i32 }
+        self.checked_next_int(min, max).unwrap_or(0)
     }
 
     /// `Mth.nextFloat`.
@@ -424,8 +495,14 @@ impl<'a> Ctx<'a> {
 #[derive(Default, Debug)]
 pub struct Registries {
     pub predicates: BTreeMap<String, Condition>,
+    /// Composite conditions and random potion functions resolve these in
+    /// their own snapshot, including during reload validation.
+    sets: sets::Sets,
+    potion_tags: BTreeMap<String, Vec<crate::potion::Potion>>,
     pub item_modifiers: BTreeMap<String, Function>,
-    pub loot_tables: BTreeMap<String, table::Table>,
+    pub loot_tables: BTreeMap<String, Arc<table::Table>>,
+    /// A broken pack file shadows the built-in table for this install.
+    pub(crate) removed_tables: BTreeSet<String>,
     pub slot_sources: BTreeMap<String, slot::SlotSource>,
     /// v1.8 Track 6: `context_float_provider` and `context_int_provider`.
     pub float_providers: BTreeMap<String, number::Float>,
@@ -465,7 +542,9 @@ impl Registries {
         }
         out.predicates = load("predicate", predicates, &mut out.errors, Condition::parse);
         out.item_modifiers = load("item_modifier", item_modifiers, &mut out.errors, Function::parse_file);
-        out.loot_tables = load("loot_table", loot_tables, &mut out.errors, table::Table::parse);
+        out.loot_tables = load("loot_table", loot_tables, &mut out.errors, |v| table::Table::parse(v).map(Arc::new));
+        out.removed_tables =
+            loot_tables.iter().map(|(id, _)| full_id(id)).filter(|id| !out.loot_tables.contains_key(id)).collect();
         out.slot_sources = load("slot_source", slot_sources, &mut out.errors, slot::SlotSource::parse);
         out
     }
@@ -500,13 +579,27 @@ impl Registries {
     /// v1.6 integration: the registries of the enabled data packs, top pack
     /// winning, each element that fails to load logged as Java does.
     pub fn from_packs(packs: &crate::datapack::DataPacks) -> Self {
+        Self::with_tables(packs, &packs.files("loot_table"))
+    }
+
+    /// Game drops and commands differ only in which loot tables can
+    /// override a built-in. Both need the same providers and tags.
+    pub(crate) fn with_tables(packs: &crate::datapack::DataPacks, tables: &[(String, Vec<u8>)]) -> Self {
+        use crate::datapack::files::resolve_tags;
+        use crate::potion::Potion;
+
         let mut out = Self::from_sources(
             &packs.files("predicate"),
             &packs.files("item_modifier"),
-            &packs.files("loot_table"),
+            tables,
             &packs.files("slot_source"),
         );
         out.add_providers(&packs.files("context_float_provider"), &packs.files("context_int_provider"));
+        out.sets = sets::Sets::load(packs, &out);
+        out.potion_tags = resolve_tags(&packs.tags("tags/potion"), |id| Potion::from_id(id).is_some())
+            .into_iter()
+            .map(|(tag, ids)| (tag, ids.iter().filter_map(|id| Potion::from_id(id)).collect()))
+            .collect();
         for e in &out.errors {
             log::error!("{e}");
         }

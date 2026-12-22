@@ -10,6 +10,28 @@ use super::{Entities, Mob, MobKind, PlayerId};
 use crate::inventory::Stack;
 use crate::loot_data::{DamageView, EffectView, EntityView, Flags, full_id};
 
+/// The level loaned to entity drops, gifts and fishing. The hook also
+/// supplies its biome for the table's location conditions.
+pub(super) struct EntityEnv<'a> {
+    pub(super) dimension: crate::world::terrain::Dimension,
+    pub(super) text: Option<&'a crate::loot_data::lore::GameText>,
+    pub(super) biome: Option<&'a str>,
+}
+
+impl crate::loot_data::Env for EntityEnv<'_> {
+    fn dimension(&self) -> String {
+        crate::commands::parse::dimension_id(self.dimension).into()
+    }
+
+    fn loot_text(&self) -> Option<&crate::loot_data::lore::GameText> {
+        self.text
+    }
+
+    fn biome(&self, _p: glam::IVec3) -> Option<String> {
+        self.biome.map(full_id)
+    }
+}
+
 /// `DamageSource.getDirectEntity` beside its attacker.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Direct {
@@ -144,6 +166,15 @@ impl Mob {
             pos: self.pos,
             velocity: self.vel,
             custom_name: self.name.as_str().map(String::from),
+            styled_name: self.name,
+            dead: !self.alive(),
+            holder: self.uuid.is_some().then(|| self.uuid.to_string()),
+            tags: self.tags.iter().map(String::from).collect(),
+            rotation: [
+                f64::from(crate::knockback::java_yaw_degrees(self.yaw)),
+                -f64::from(self.head_pitch).to_degrees(),
+            ],
+            bounds: Some(self.aabb()),
             flags: Flags {
                 on_ground: self.on_ground,
                 on_fire: self.burning,
@@ -289,12 +320,12 @@ impl Entities {
     /// them (`getLootTableSeed` 0: the table's own sequence).
     pub(crate) fn roll_death(
         &mut self,
-        over: crate::datapack::game_loot::Override<'_>,
+        over: &crate::datapack::game_loot::Override,
         death: &Death,
         origin: DVec3,
     ) -> Vec<Stack> {
         use crate::datapack::game_loot as pack;
-        let env = crate::loot_data::NoEnv;
+        let env = EntityEnv { dimension: self.dimension, text: self.loot_text.as_deref(), biome: None };
         let sequences = self.trade_sequences.as_mut().map(|(s, seed)| (s, *seed));
         let mut random = pack::RngRandom(&mut self.rng);
         pack::roll_in(over, &env, sequences, &mut random, |ctx| {
@@ -354,13 +385,13 @@ impl Entities {
         }
         let over = pack::lookup(id)?;
         let view = this.and_then(|i| self.mobs.get(i)).map(Mob::loot_view);
-        let env = crate::loot_data::NoEnv;
+        let env = EntityEnv { dimension: self.dimension, text: self.loot_text.as_deref(), biome: None };
         let sequences = match world {
             Some(w) => Some((&mut w.loot_sequences, w.generator.seed)),
             None => self.trade_sequences.as_mut().map(|(s, seed)| (s, *seed)),
         };
         let mut random = pack::RngRandom(&mut self.rng);
-        Some(pack::roll_in(over, &env, sequences, &mut random, |ctx| {
+        Some(pack::roll_in(&over, &env, sequences, &mut random, |ctx| {
             ctx.this = view.as_ref();
             ctx.origin = Some(origin);
             if tool.is_some() {

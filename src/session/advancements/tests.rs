@@ -13,7 +13,7 @@ use crate::world::{chunk::ChunkData, redstone_blocks as r, terrain::Generator};
 
 #[test]
 fn every_criterion_is_understood() {
-    let (rules, problems) = read_rules();
+    let (rules, problems) = read_rules(None, advancement::builtin());
     assert_eq!(problems, Vec::<String>::new());
     // v1.9 Track 4: 26.4's frostbite in Monster Hunter and Monsters
     // Hunted, and What Goes Around Comes Around, add three; v1.9 Track 5's
@@ -35,7 +35,7 @@ fn named(v: &Value, key: &str, kind: &str, out: &mut std::collections::BTreeSet<
         Value::Object(m) => {
             for (k, v) in m {
                 if k == key && (v.is_string() || v.as_array().is_some_and(|a| a.iter().all(Value::is_string))) {
-                    out.extend(ids(kind, v).unwrap());
+                    out.extend(ids(None, kind, v).unwrap());
                 } else {
                     named(v, key, kind, out);
                 }
@@ -636,8 +636,11 @@ fn machines_and_tables_earn_theirs() {
         let key = "adventure/craft_decorated_pot_using_only_sherds";
         assert_eq!(p.has(key, "pot_crafted_using_only_sherds"), done);
     }
-    let template = item("rib armor trim smithing template");
-    p.s.smithed(template, vec![template, item("iron helmet"), item("gold ingot")]);
+    use crate::session::workstations::{Take, Workstation};
+    let table = P + IVec3::Z;
+    p.w.set_block(table, Block::SMITHING_TABLE);
+    p.s.work = ["rib armor trim smithing template", "iron helmet", "gold ingot"].map(|name| Some(item(name)));
+    p.s.take_work_result(Workstation::Smithing(table), Take::Cursor, &mut p.w, &mut p.e).unwrap();
     p.tick();
     let name = "armor_trimmed_minecraft:rib_armor_trim_smithing_template_smithing_trim";
     p.earned("adventure/trim_with_all_exclusive_armor_patterns", name);

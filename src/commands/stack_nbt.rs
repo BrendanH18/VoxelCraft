@@ -120,40 +120,43 @@ fn filterable(text: &str) -> Tag {
 /// v1.12 Track 6: a written book's page as `Filterable<Component>`'s full
 /// form: the plain text, or a styled page's component.
 fn filterable_page(page: &str) -> Tag {
-    match crate::text::read_styled_line(page) {
-        Some(text) => {
+    match crate::text::line_component(page) {
+        Some(component) => {
             let mut c = Compound::new();
-            c.put("raw", crate::text::to_tag(&text));
+            c.put("raw", json_tag(&component));
             Tag::Compound(c)
         }
         None => filterable(page),
     }
 }
 
-/// v1.12 Track 6: a written book's page, either `Filterable` form, as a
-/// component: a styled one is kept as a [`crate::text::styled_line`],
-/// plain text as itself.
+/// Either `Filterable` form. A page may need a command source long after
+/// this stack is read, even after a save and reload.
 fn filtered_page(t: &Tag) -> Option<String> {
     let component = match t {
-        Tag::Compound(c) if c.contains("raw") => c.get("raw")?,
+        Tag::Compound(c) if c.contains("raw") => {
+            // Chat filtering is off. Both alternatives are still subject
+            // to the same component codec and input size limit.
+            if let Some(alternate) = c.get("filtered") {
+                let page = crate::content::books::component_page(tag_json(alternate)).ok()?;
+                if crate::inventory::components::java_json_len(&page)
+                    > crate::inventory::components::WRITTEN_PAGE_LENGTH
+                {
+                    return None;
+                }
+            }
+            c.get("raw")?
+        }
         other => other,
     };
-    let text = match component {
-        Tag::String(s) => return Some(s.clone()),
-        other => crate::text::from_tag(other)?,
-    };
-    Some(if text.is_styled() { crate::text::styled_line(&text) } else { text.into_string() })
+    crate::content::books::component_page(tag_json(component)).ok()
 }
 
 /// A `Filterable` string, either form.
 fn filtered_text(t: &Tag) -> Option<String> {
     match t {
         Tag::String(s) => Some(s.clone()),
-        Tag::Compound(c) => match c.get("raw")? {
-            Tag::String(s) => Some(s.clone()),
-            Tag::Compound(text) => text.string("text").map(str::to_string),
-            _ => None,
-        },
+        Tag::Compound(c) => c.string("raw").map(str::to_string),
         _ => None,
     }
 }
@@ -287,13 +290,30 @@ fn payload_from<'a>(c: &'a Compound, get: &dyn Fn(&str) -> Option<&'a Tag>) -> O
         return Some(Payload::WritableBook(pages));
     }
     if let Some(Tag::Compound(b)) = get("written_book_content") {
+        if let Some(title) = b.compound("title")
+            && title.contains("filtered")
+            && title.string("filtered")?.encode_utf16().count() > crate::inventory::components::WRITTEN_TITLE_MAX_LENGTH
+        {
+            return None;
+        }
         return Some(Payload::WrittenBook(WrittenBook {
             title: filtered_text(b.get("title")?)?,
-            author: b.string("author").unwrap_or_default().to_string(),
-            generation: b.int("generation").unwrap_or(0).clamp(0, 3) as u8,
-            // v1.12 Track 6: pages are components.
-            pages: b.list("pages").unwrap_or_default().iter().filter_map(filtered_page).collect(),
-            resolved: b.boolean("resolved").unwrap_or(false),
+            author: b.string("author")?.to_string(),
+            generation: match b.get("generation") {
+                None => 0,
+                Some(n) => u8::try_from(n.as_i64()?).ok()?,
+            },
+            // Reject a malformed page instead of silently dropping it and
+            // changing the numbers of all the following pages.
+            pages: match b.get("pages") {
+                Some(Tag::List(pages)) => pages.iter().map(filtered_page).collect::<Option<_>>()?,
+                Some(_) => return None,
+                None => Vec::new(),
+            },
+            resolved: match b.get("resolved") {
+                None => false,
+                Some(_) => b.boolean("resolved")?,
+            },
         }));
     }
     let base = get("base_color").and_then(|t| match t {
@@ -459,7 +479,11 @@ pub(super) fn read(stack: &mut Stack, c: &Compound) {
         stack.item_name = n.string("translate").and_then(crate::inventory::ItemName::new);
     }
     if let Some(p) = payload_from(c, &get).filter(Payload::is_valid) {
-        stack.payload = p.intern();
+        stack.payload = if matches!(p, Payload::WrittenBook(_)) {
+            p.intern_with_limit(crate::inventory::components::MAX_FIELD)
+        } else {
+            p.intern()
+        };
     }
     let mut extra = crate::inventory::extra::Extra::default();
     for id in crate::inventory::extra::MODELLED {

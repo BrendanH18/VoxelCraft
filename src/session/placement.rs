@@ -567,6 +567,9 @@ impl PlayerSession {
         world.name_copper_golem_statue(cell, held.name);
         // v1.1 Track 5: names, locks and head profiles.
         world.apply_item_components(cell, &held);
+        if self.mode.can_build() && crate::world::wood::signs::sign(block).is_some() {
+            world.begin_sign_edit(self.id, cell, true);
+        }
         if kind != Kind::Block
             && let Some((pos, partner)) = partner
         {

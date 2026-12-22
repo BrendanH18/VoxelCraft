@@ -25,19 +25,36 @@ impl PlayerSession {
     /// (or both halves of a double chest) still has rolls now, with this
     /// player (holding `selected`) as `THIS_ENTITY` and their luck.
     pub fn unpack_loot(&mut self, world: &mut World, pos: glam::IVec3, selected: usize) {
-        if let Some(id) = world.unpack_loot(pos) {
-            self.record(Fact { id, ..Trigger::PlayerGeneratesContainerLoot.fact() });
+        if !self.mode.can_interact()
+            || world.chest(pos).is_none()
+            || !world.may_unlock(pos, self.inventory.get(selected).as_ref(), false)
+            || (world.get_block(pos).and_then(crate::world::double_chest::state).is_some() && !world.chest_opens(pos))
+        {
+            return;
         }
-        let halves = [Some(pos), world.chest_partner(pos)];
-        if halves.iter().flatten().all(|&p| world.container_loot(p).is_none()) {
+        let (first, second) = world.chest_halves(pos);
+        for p in [Some(first), second].into_iter().flatten() {
+            if world.has_container_loot(p) {
+                self.generate_container_loot(world, p, selected);
+            } else if let Some(id) = world.unpack_loot(p) {
+                // Already populated bastion chests remember their first opener.
+                self.record(Fact { id, ..Trigger::PlayerGeneratesContainerLoot.fact() });
+            }
+        }
+    }
+
+    /// One authorized player roll. Mining a shulker box also takes this
+    /// path, without the lock and lid checks for opening a screen.
+    pub(super) fn generate_container_loot(&mut self, world: &mut World, pos: glam::IVec3, selected: usize) {
+        if !self.mode.can_interact() || !world.has_container_loot(pos) {
             return;
         }
         let this = self.loot_view(selected);
         let opener = crate::world::container_loot::Opener { this: &this, luck: self.luck() };
-        for p in halves.into_iter().flatten() {
-            if let Some(id) = world.unpack_container_loot(p, Some(&opener)) {
-                self.record(Fact { id, ..Trigger::PlayerGeneratesContainerLoot.fact() });
-            }
+        if let Some(id) = world.unpack_container_loot(pos, Some(&opener)) {
+            // The advancement reader uses bare names for the default namespace.
+            let id = id.strip_prefix("minecraft:").unwrap_or(&id).to_owned();
+            self.record(Fact { id, ..Trigger::PlayerGeneratesContainerLoot.fact() });
         }
     }
 
@@ -144,6 +161,75 @@ mod tests {
     };
     use glam::{DVec3, IVec3};
     use std::sync::Arc;
+
+    #[test]
+    fn spectator_and_failed_opens_never_roll_and_the_first_opener_gets_each_trigger_once() {
+        use crate::rules::GameMode;
+        use crate::session::events::PlayerEvent;
+        use crate::world::{block::Facing, double_chest as dc};
+
+        let left = IVec3::new(8, 145, 8);
+        let right = left + IVec3::X;
+        let mut w = World::new_headless(Arc::new(Generator::new(42)), Default::default(), 2);
+        w.load_test_column(glam::IVec2::ZERO, 0);
+        for (p, ty, components) in [
+            (
+                left,
+                dc::ChestType::Left,
+                r#"chest[container_loot={loot_table:"minecraft:chests/simple_dungeon",seed:7}]"#,
+            ),
+            (
+                right,
+                dc::ChestType::Right,
+                r#"chest[lock={items:"stick"},container_loot={loot_table:"minecraft:chests/bastion_treasure",seed:8}]"#,
+            ),
+        ] {
+            w.set_block(p, dc::block(dc::ChestState { kind: dc::Kind::Plain, facing: Facing::North, ty, wet: false }));
+            w.apply_item_components(p, &crate::agent::item_argument::parse(components).unwrap());
+        }
+        let mut s = PlayerSession::new(PlayerId::HOST, DVec3::new(6.5, 144., 8.5));
+        let mut entities = Entities::new(42);
+        let mut open = |s: &mut PlayerSession, w: &mut World| {
+            let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
+            s.use_held(0, w, &mut entities, &ctx).unwrap().unwrap().used
+        };
+        s.set_mode(GameMode::Spectator);
+        assert_eq!(open(&mut s, &mut w), Used::LootPending);
+        s.unpack_loot(&mut w, left, 0);
+        assert!(w.lock_sounds.is_empty() && s.events.is_empty());
+        s.set_mode(GameMode::Survival);
+        assert_eq!(open(&mut s, &mut w), Used::Locked { cell: left });
+        assert_eq!(w.lock_sounds.len(), 1);
+        s.inventory.slots[0] = Some(Stack::new(Item::STICK, 1));
+        w.set_block(right + IVec3::Y, Block::STONE);
+        assert!(!matches!(open(&mut s, &mut w), Used::Screen { .. }));
+        assert!(w.has_container_loot(left) && w.has_container_loot(right));
+        assert!(w.chest(left).unwrap().slots.iter().all(Option::is_none));
+        w.set_block(right + IVec3::Y, Block::AIR);
+        for _ in 0..2 {
+            assert!(matches!(open(&mut s, &mut w), Used::Screen { cell, .. } if cell == left));
+        }
+        let ids: Vec<_> = s
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                PlayerEvent::Trigger(f) if f.trigger == Trigger::PlayerGeneratesContainerLoot => Some(f.id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, ["chests/bastion_treasure", "chests/simple_dungeon"]);
+        assert!(!w.has_container_loot(left) && !w.has_container_loot(right));
+        assert!(w.chest(left).unwrap().slots.iter().any(Option::is_some));
+        let before = w.chests_to_string();
+        s.events.clear();
+        s.inventory.slots[0] = None;
+        s.set_mode(GameMode::Spectator);
+        assert!(matches!(open(&mut s, &mut w), Used::Screen { cell, .. } if cell == left));
+        assert!(s.events.is_empty(), "a spectator only views the screen");
+        assert_eq!(w.chests_to_string(), before);
+        assert_eq!(w.lock_sounds.len(), 1);
+    }
+
     #[test]
     fn both_hands_use_ticks_five_through_ninety_five_and_wear_only_on_completion() {
         for off in [false, true] {

@@ -18,7 +18,7 @@
 //! arrows.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use glam::DVec3;
 
@@ -34,33 +34,20 @@ const MOST: usize = 64;
 struct Texts {
     /// Per [`Sound::key`], the subtitle text index and attenuation distance.
     by_sound: Vec<Option<(u16, f32)>>,
-    texts: Vec<&'static str>,
+    texts: Vec<Arc<str>>,
     /// v1.6 Track 4: each text's subtitle key (the first that had it), for
     /// resource packs' language files.
     keys: Vec<&'static str>,
 }
 
-/// v1.6 Track 4 (DEF-05): a caption's text kept for the session (captions
-/// compare and draw `'static` text); a resource pack's language text is
-/// interned once per distinct text.
-fn intern(text: String) -> &'static str {
-    static SEEN: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
-    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(t) = seen.iter().find(|t| **t == text) {
-        return t;
-    }
-    let t: &'static str = Box::leak(text.into_boxed_str());
-    seen.push(t);
-    t
-}
-
-/// The text caption `i` shows: a resource pack's for its key, or the game's.
-fn caption(i: u16) -> &'static str {
+/// The overlay and current frame share each caption. Only built-in text
+/// stays in the fixed sound table after the line expires.
+fn caption(i: u16) -> Arc<str> {
     let t = texts();
-    let english = t.texts[i as usize];
+    let english = &t.texts[i as usize];
     match voxelcraft::resource_pack::lang::get(t.keys[i as usize]) {
-        Some(text) if text != english => intern(text),
-        _ => english,
+        Some(text) if text != **english => text.into(),
+        _ => english.clone(),
     }
 }
 
@@ -68,7 +55,7 @@ fn texts() -> &'static Texts {
     static TEXTS: OnceLock<Texts> = OnceLock::new();
     TEXTS.get_or_init(|| {
         let fixture = super::block_sounds::fixture();
-        let mut texts: Vec<&'static str> = Vec::new();
+        let mut texts: Vec<Arc<str>> = Vec::new();
         let mut keys: Vec<&'static str> = Vec::new();
         let mut index: HashMap<&'static str, u16> = HashMap::new();
         let mut by_sound = vec![None; Sound::COUNT];
@@ -78,7 +65,7 @@ fn texts() -> &'static Texts {
             // Keys without English text show the key itself, as Java's do.
             let text: &'static str = fixture["subtitle_text"][key].as_str().unwrap_or(key);
             let i = *index.entry(text).or_insert_with(|| {
-                texts.push(text);
+                texts.push(text.into());
                 keys.push(key);
                 texts.len() as u16 - 1
             });
@@ -94,7 +81,7 @@ fn texts() -> &'static Texts {
 #[cfg(test)]
 pub fn subtitle(sound: Sound) -> Option<&'static str> {
     let t = texts();
-    t.by_sound.get(sound.key()).copied().flatten().map(|(i, _)| t.texts[i as usize])
+    t.by_sound.get(sound.key()).copied().flatten().map(|(i, _)| t.texts[i as usize].as_ref())
 }
 
 /// Where and when one of a line's sounds played (`SoundPlayedAt`).
@@ -107,7 +94,7 @@ struct Played {
 /// One caption (`SubtitleOverlay.Subtitle`).
 #[derive(Clone, Debug, PartialEq)]
 struct Line {
-    text: &'static str,
+    text: Arc<str>,
     /// Blocks; infinite for sounds at the listener.
     range: f32,
     looping: bool,
@@ -148,7 +135,7 @@ pub enum Arrow {
 /// A caption to draw this frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shown {
-    pub text: &'static str,
+    pub text: Arc<str>,
     pub arrow: Arrow,
     /// Text grey level, 75..=255.
     pub brightness: u8,
@@ -173,7 +160,7 @@ impl Subtitles {
     /// registered anew, captioned with the pack's `text`.
     pub fn play_text(&mut self, sound: Sound, text: String, at: DVec3, relative: bool, gain: f32, time: f64) {
         let range = texts().by_sound.get(sound.key()).copied().flatten().map_or(16.0, |(_, r)| r);
-        self.play_line(sound.is_loop(), intern(text), range, at, relative, gain, time);
+        self.play_line(sound.is_loop(), text.into(), range, at, relative, gain, time);
     }
 
     /// v1.8 Track 4 (DEF-05): a record starting at `at` whose event a
@@ -182,14 +169,14 @@ impl Subtitles {
     /// (Java's `forJukeboxSong`: volume 4 times the sound's attenuation
     /// distance).
     pub fn play_record(&mut self, text: String, range: f32, at: DVec3, time: f64) {
-        self.play_line(false, intern(text), range, at, false, 1.0, time);
+        self.play_line(false, text.into(), range, at, false, 1.0, time);
     }
 
     #[allow(clippy::too_many_arguments)]
     fn play_line(
         &mut self,
         looping: bool,
-        text: &'static str,
+        text: Arc<str>,
         range: f32,
         at: DVec3,
         relative: bool,
@@ -250,7 +237,7 @@ impl Subtitles {
                 Arrow::Left
             };
             out.push(Shown {
-                text: line.text,
+                text: line.text.clone(),
                 arrow,
                 brightness: brightness(line.looping, time - best.time, multiplier),
             });
@@ -285,7 +272,7 @@ mod tests {
         s.play(Sound::Break(Material::Wood), DVec3::new(0.0, 0.0, -5.0), false, 1.0, 1.0);
         let shown = s.shown(ear, FORWARD, RIGHT, 1.0, 1.0);
         assert_eq!(shown.len(), 1);
-        assert_eq!(shown[0].text, "Block broken");
+        assert_eq!(shown[0].text.as_ref(), "Block broken");
         assert_eq!(shown[0].arrow, Arrow::None, "in view");
         assert_eq!(shown[0].brightness, 255, "the newest sound is just played");
         // 1.5 s after the newest: halfway through the fade.
@@ -303,7 +290,7 @@ mod tests {
         s.play(Sound::Bell, DVec3::new(-8.0, 0.0, 0.0), false, 1.0, 0.0);
         s.play(Sound::Click, DVec3::ZERO, true, 1.0, 0.0);
         let shown = s.shown(DVec3::ZERO, FORWARD, RIGHT, 0.1, 1.0);
-        let arrow = |t: &str| shown.iter().find(|x| x.text == t).map(|x| x.arrow);
+        let arrow = |t: &str| shown.iter().find(|x| x.text.as_ref() == t).map(|x| x.arrow);
         assert_eq!(arrow("Explosion"), Some(Arrow::Right));
         assert_eq!(arrow("Bell rings"), Some(Arrow::Left));
         // `ui.button.click` has no subtitle in Java.
@@ -311,8 +298,8 @@ mod tests {
         // Walking 40 blocks away leaves the bell out of range (Java plays
         // it at volume 2: 32 blocks); the explosion (4: 64 blocks) stays.
         let far = s.shown(DVec3::new(32.0, 0.0, 0.0), FORWARD, RIGHT, 0.2, 1.0);
-        assert!(far.iter().any(|x| x.text == "Explosion"));
-        assert!(far.iter().all(|x| x.text != "Bell rings"));
+        assert!(far.iter().any(|x| x.text.as_ref() == "Explosion"));
+        assert!(far.iter().all(|x| x.text.as_ref() != "Bell rings"));
     }
 
     /// v1.8 Track 4: a pack's subtitle for a record is one caption at the
@@ -324,11 +311,26 @@ mod tests {
         s.play_record("A test tune plays".into(), 64.0, jukebox, 0.0);
         let shown = s.shown(DVec3::ZERO, FORWARD, RIGHT, 0.1, 1.0);
         assert_eq!(shown.len(), 1);
-        assert_eq!((shown[0].text, shown[0].arrow), ("A test tune plays", Arrow::Right));
+        assert_eq!((shown[0].text.as_ref(), shown[0].arrow), ("A test tune plays", Arrow::Right));
         // Past the record's range it isn't listed; back in range it is.
         assert!(s.shown(DVec3::new(-30.0, 0.0, 0.0), FORWARD, RIGHT, 0.2, 1.0).is_empty());
         assert_eq!(s.shown(DVec3::ZERO, FORWARD, RIGHT, 2.9, 1.0).len(), 1);
         assert!(s.shown(DVec3::ZERO, FORWARD, RIGHT, 3.1, 1.0).is_empty(), "a caption, not a loop");
+    }
+
+    #[test]
+    fn a_pack_caption_retires_with_the_last_frame() {
+        let mut subtitles = Subtitles::default();
+        for i in 0..32 {
+            let text = format!("caption {i}");
+            subtitles.play_text(Sound::Bell, text.clone(), DVec3::ZERO, true, 1.0, 0.0);
+            let shown = subtitles.shown(DVec3::ZERO, FORWARD, RIGHT, 0.0, 1.0);
+            let weak = Arc::downgrade(&shown[0].text);
+            subtitles.clear();
+            assert_eq!(shown[0].text.as_ref(), text);
+            drop(shown);
+            assert!(weak.upgrade().is_none());
+        }
     }
 
     #[test]

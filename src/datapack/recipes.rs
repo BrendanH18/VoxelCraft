@@ -1,21 +1,23 @@
 //! Recipes from data packs (`data/<ns>/recipe/*.json`): a pack file with a
 //! built-in recipe's id replaces it, a new id adds one, and a file that
-//! fails to parse leaves its id with no recipe, as Java's
-//! `RecipeManager.prepare` does (it reads only the top pack's file).
+//! fails to parse blocks a live reload. Only the winning file is read.
 //!
 //! The crafting grid runs `crafting_shaped`, `crafting_shapeless`,
 //! `crafting_transmute`, `crafting_dye` and `crafting_imbue`; the furnace,
 //! smoker and blast furnace `smelting`, `smoking` and `blasting`; campfires
 //! `campfire_cooking`; the stonecutter `stonecutting`; and the smithing
 //! table `smithing_transform` and `smithing_trim` (v1.6 Track 1, v1.7
-//! Track 1). Special recipes (`crafting_special_*`, the decorated pot) read
+//! Track 1). The stand uses [`brewing`]. Special crafting recipes read
 //! and replace their built-in id but don't run.
 //!
 //! v1.7 Track 1: each learnable pack recipe is also a recipe book entry
 //! ([`BookEntry`]): its `show_notification`, `category` and `group`, and
 //! a [`RecipeId`] the book, `/recipe` and the unlock rules use.
 
+pub mod brewing;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{Map, Value};
 
@@ -32,6 +34,7 @@ pub enum Shape {
     Shaped(usize, usize, Vec<Option<Vec<Item>>>),
     Shapeless(Vec<Vec<Item>>),
     Cooking(Cooking, Vec<Item>),
+    Brewing(Box<brewing::Recipe>),
     Stonecutting(Vec<Item>),
     /// `TransmuteRecipe`: one input and `min..=max` materials.
     Transmute {
@@ -97,15 +100,27 @@ pub struct Cooked {
     pub index: usize,
 }
 
+/// Materializing a component can create a permanent inventory handle.
+/// Keep an unused template as pack data until a stack is actually needed.
+#[derive(Clone, Debug)]
+struct ResultPatch {
+    components: Map<String, Value>,
+    applied: OnceLock<Stack>,
+}
+
+impl PartialEq for ResultPatch {
+    fn eq(&self, other: &Self) -> bool {
+        self.components == other.components
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PackRecipe {
     /// `ns:path`.
     pub id: String,
     pub shape: Shape,
-    /// The result template with its components applied; `None` when it is
-    /// a Java item VoxelCraft doesn't have, or (a transmute) keeps the
-    /// input's item.
-    pub result: Option<Stack>,
+    base: Option<Stack>,
+    patch: Option<Box<ResultPatch>>,
     /// A transmute's or smithing transform's result components, applied
     /// over the input's own (`TransmuteRecipe.createWithOriginalComponents`).
     pub components: Option<Map<String, Value>>,
@@ -133,20 +148,25 @@ pub struct BookEntry {
     pub notify: bool,
     /// What the book shows; `None` for a recipe no book lists (campfire,
     /// stonecutting, smithing) or one with an item VoxelCraft lacks.
-    pub book: Option<BookRecipe>,
+    book: OnceLock<Option<Arc<BookRecipe>>>,
     /// The toast's workstation and result.
-    pub toast: Option<(Item, Stack)>,
+    toast: OnceLock<Option<(Item, Stack)>>,
 }
+
+type Menus = HashMap<Item, Arc<[(Item, u8)]>>;
 
 /// The recipe layer the data packs put over the built-in recipes.
 #[derive(Debug, Default)]
 pub struct Overlay {
+    pub(crate) brewing: Option<Box<brewing::Index>>,
     /// Pack recipes in id order.
     pub recipes: Vec<PackRecipe>,
     /// Built-in recipe ids (without `minecraft:`) a pack replaced or broke.
     pub replaced: BTreeSet<String>,
     /// v1.7 Track 1: the learnable pack recipes in id order.
-    pub entries: Vec<BookEntry>,
+    pub entries: Vec<Arc<BookEntry>>,
+    /// Menus belong to this layer, so a slow lookup cannot refill the next one.
+    pub(crate) menus: Option<Mutex<Menus>>,
     /// Built-in [`RecipeId`] a pack recipe replaced → its entry.
     by_builtin: HashMap<u16, usize>,
     /// Entries of new ids, in [`RecipeId`] order after the built-in ones.
@@ -257,12 +277,15 @@ pub fn with_components(stack: Stack, components: Option<&Map<String, Value>>) ->
 }
 
 /// `ItemStackTemplate.CODEC`: an item id, or `{"id", "count", "components"}`.
-fn result(v: &Value) -> Result<Option<Stack>, String> {
+fn result(v: &Value) -> Result<(Option<Stack>, Option<Box<ResultPatch>>), String> {
     let (id, n, c) = match v {
         Value::String(s) => (s.as_str(), 1, None),
         _ => (v.get("id").and_then(Value::as_str).ok_or("No key id in MapLike")?, count(v)?, components(v)?),
     };
-    Ok(java_item(id)?.and_then(|item| validate(with_components(Stack::new(item, n), c.as_ref()), id)))
+    let base = java_item(id)?.and_then(|item| validate(Stack::new(item, n), id));
+    let patch =
+        c.filter(|c| !c.is_empty()).map(|components| Box::new(ResultPatch { components, applied: OnceLock::new() }));
+    Ok((base, patch))
 }
 
 /// `CraftingBookCategory` / `CookingBookCategory` by name, defaulting to `misc`.
@@ -276,6 +299,25 @@ fn book_category<'a>(o: &'a Map<String, Value>, allowed: &[&'a str]) -> Result<&
 
 /// Parses one pack recipe file.
 pub fn parse(id: &str, bytes: &[u8], tags: &BTreeMap<String, Vec<String>>) -> Result<PackRecipe, String> {
+    parse_in(id, bytes, tags, &BTreeMap::new(), None)
+}
+
+/// A custom pattern can be valid even though the saved trim component
+/// currently supports only built-in patterns. Check the reference and
+/// the rest of the recipe before classifying it as unsupported.
+pub(super) fn valid_pattern(v: &Value) -> bool {
+    v.get("asset_id").and_then(Value::as_str).and_then(super::files::full_id).is_some()
+        && v.get("description").and_then(crate::text::from_json).is_some()
+        && v.get("decal").is_none_or(Value::is_boolean)
+}
+
+pub(super) fn parse_in(
+    id: &str,
+    bytes: &[u8],
+    tags: &BTreeMap<String, Vec<String>>,
+    potions: &BTreeMap<String, Vec<String>>,
+    packs: Option<&super::DataPacks>,
+) -> Result<PackRecipe, String> {
     let v: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     let o = v.as_object().ok_or_else(|| format!("Not a JSON object: {v}"))?;
     let kind = o.get("type").and_then(Value::as_str).ok_or("No key type in MapLike")?;
@@ -294,6 +336,7 @@ pub fn parse(id: &str, bytes: &[u8], tags: &BTreeMap<String, Vec<String>>) -> Re
     let mut cooking = None;
     let mut category = None;
     let shape = match kind {
+        "brewing" => Shape::Brewing(Box::new(brewing::Recipe::parse(&v, tags, potions)?)),
         "crafting_shaped" => {
             category = Some(crafting(o)?);
             let rows: Vec<&str> = field("pattern")?
@@ -440,25 +483,62 @@ pub fn parse(id: &str, bytes: &[u8], tags: &BTreeMap<String, Vec<String>>) -> Re
         }
         "smithing_trim" => {
             category = Some(Category::Smithing);
-            let p = field("pattern")?.as_str().ok_or("pattern is not a string")?;
-            let full = super::files::full_id(p).ok_or_else(|| format!("Not a valid resource location: {p}"))?;
-            let pattern =
-                TrimPattern::from_name(super::bare(&full)).filter(|_| full.starts_with("minecraft:")).ok_or_else(
-                    || format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:trim_pattern]: {full}"),
-                )?;
-            Shape::SmithingTrim { template: ing("template")?, base: ing("base")?, addition: ing("addition")?, pattern }
+            let (template, base, addition) = (ing("template")?, ing("base")?, ing("addition")?);
+            let value = field("pattern")?;
+            let pattern = if let Some(p) = value.as_str() {
+                let full = super::files::full_id(p).ok_or_else(|| format!("Not a valid resource location: {p}"))?;
+                let pattern = full.strip_prefix("minecraft:").and_then(TrimPattern::from_name);
+                // A LAN guest receives recipes validated by its host,
+                // without the host's trim-pattern registry. Both sides
+                // leave unsupported patterns out of the recipe book.
+                if pattern.is_none()
+                    && let Some(packs) = packs
+                    && !packs
+                        .file("trim_pattern", &full)
+                        .and_then(|bytes| serde_json::from_slice(bytes).ok())
+                        .is_some_and(|v| valid_pattern(&v))
+                {
+                    return Err(format!(
+                        "Unknown registry key in ResourceKey[minecraft:root / minecraft:trim_pattern]: {full}"
+                    ));
+                }
+                pattern
+            } else if valid_pattern(value) {
+                None
+            } else {
+                return Err("Invalid trim pattern".into());
+            };
+            match pattern {
+                Some(pattern) => Shape::SmithingTrim { template, base, addition, pattern },
+                None => {
+                    log::warn!("Recipe {id} uses a custom trim pattern that cannot be stored on armour");
+                    Shape::Other(kind.to_string())
+                }
+            }
         }
         "crafting_decorated_pot" => Shape::Other(kind.to_string()),
-        k if k.starts_with("crafting_special_") => Shape::Other(kind.to_string()),
+        "crafting_special_bannerduplicate"
+        | "crafting_special_bookcloning"
+        | "crafting_special_firework_rocket"
+        | "crafting_special_firework_star"
+        | "crafting_special_firework_star_fade"
+        | "crafting_special_mapextending"
+        | "crafting_special_repairitem"
+        | "crafting_special_shielddecoration" => Shape::Other(kind.to_string()),
         k => {
             return Err(format!(
                 "Unknown registry key in ResourceKey[minecraft:root / minecraft:recipe_serializer]: minecraft:{k}"
             ));
         }
     };
+    let mut patch = None;
     let (mut result_stack, mut comps, mut keep_input, mut result_count) = (None, None, false, 1);
     match &shape {
         Shape::Other(_) | Shape::SmithingTrim { .. } => {}
+        Shape::Brewing(_) => {
+            (result_stack, patch) = result(field("output")?)?;
+            result_count = result_stack.map_or(1, |s| s.count);
+        }
         Shape::Transmute { .. } => {
             // `TransmuteResult.CODEC`: an item id, or `{id?, count, components}`.
             let r = field("result")?;
@@ -488,7 +568,7 @@ pub fn parse(id: &str, bytes: &[u8], tags: &BTreeMap<String, Vec<String>>) -> Re
             comps = c;
         }
         _ => {
-            result_stack = result(field("result")?)?;
+            (result_stack, patch) = result(field("result")?)?;
             result_count = result_stack.map_or(1, |s| s.count);
         }
     }
@@ -503,7 +583,8 @@ pub fn parse(id: &str, bytes: &[u8], tags: &BTreeMap<String, Vec<String>>) -> Re
     Ok(PackRecipe {
         id: id.to_string(),
         shape,
-        result: result_stack,
+        base: result_stack,
+        patch,
         components: comps,
         keep_input,
         count: result_count,
@@ -518,11 +599,20 @@ impl Overlay {
     /// The packs' recipe files (top pack per id, `above` the vanilla pack
     /// or not) over the built-in recipes.
     pub fn build(files: &[(String, Vec<u8>, bool)], tags: &BTreeMap<String, Vec<String>>) -> Self {
+        Self::build_in(files, tags, &BTreeMap::new(), None)
+    }
+
+    pub(super) fn build_in(
+        files: &[(String, Vec<u8>, bool)],
+        tags: &BTreeMap<String, Vec<String>>,
+        potions: &BTreeMap<String, Vec<String>>,
+        packs: Option<&super::DataPacks>,
+    ) -> Self {
         let mut out = Self::default();
         for (id, bytes, above) in files {
             let bare = super::bare(id);
-            let builtin =
-                id.starts_with("minecraft:") && (RecipeId::from_builtin_name(bare).is_some() || book::is_special(bare));
+            let builtin = id.starts_with("minecraft:")
+                && (RecipeId::from_builtin_name(bare).is_some() || book::is_special(bare) || brewing::builtin(id));
             // A built-in recipe wins over a pack below the vanilla pack.
             if builtin && !above {
                 continue;
@@ -530,12 +620,14 @@ impl Overlay {
             if builtin {
                 out.replaced.insert(bare.to_string());
             }
-            match parse(id, bytes, tags) {
+            match parse_in(id, bytes, tags, potions, packs) {
                 Ok(recipe) => out.recipes.push(recipe),
                 Err(e) => log::error!("Couldn't parse data file '{id}' from 'data/{}': {e}", recipe_path(id)),
             }
         }
+        out.brewing = brewing::Index::build(&out.recipes, &out.replaced);
         out.index_book();
+        out.menus = out.changes_stonecutting().then(Mutex::default);
         out
     }
 
@@ -544,7 +636,7 @@ impl Overlay {
     fn index_book(&mut self) {
         let builtin = RecipeId::builtin_count();
         for (i, r) in self.recipes.iter().enumerate() {
-            if matches!(r.shape, Shape::Other(_)) {
+            if matches!(r.shape, Shape::Other(_) | Shape::Brewing(_)) {
                 continue;
             }
             let name = super::bare(&r.id).to_string();
@@ -563,9 +655,9 @@ impl Overlay {
                 }
             };
             self.by_name.insert(name.clone(), self.entries.len());
-            let book = r.book_recipe(id);
-            let toast = r.toast_display();
-            self.entries.push(BookEntry { id, name, recipe: i, notify: r.notify, book, toast });
+            let book = OnceLock::new();
+            let toast = OnceLock::new();
+            self.entries.push(Arc::new(BookEntry { id, name, recipe: i, notify: r.notify, book, toast }));
         }
     }
 
@@ -575,6 +667,10 @@ impl Overlay {
 
     /// The entry of a recipe id, if a pack gives it.
     pub fn entry(&self, id: RecipeId) -> Option<&BookEntry> {
+        self.shared_entry(id).map(AsRef::as_ref)
+    }
+
+    pub(crate) fn shared_entry(&self, id: RecipeId) -> Option<&Arc<BookEntry>> {
         let builtin = RecipeId::builtin_count();
         let i = match (id.0 as usize).checked_sub(builtin) {
             None => *self.by_builtin.get(&id.0)?,
@@ -583,9 +679,20 @@ impl Overlay {
         self.entries.get(i)
     }
 
+    /// Build book and toast displays only if a reader asks for one.
+    pub fn book(&self, id: RecipeId) -> Option<Arc<BookRecipe>> {
+        let entry = self.entry(id)?;
+        entry.book.get_or_init(|| self.recipes[entry.recipe].book_recipe(id).map(Arc::new)).clone()
+    }
+
+    pub fn toast(&self, id: RecipeId) -> Option<(Item, Stack)> {
+        let entry = self.entry(id)?;
+        *entry.toast.get_or_init(|| self.recipes[entry.recipe].toast_display())
+    }
+
     /// The entry of a recipe name (with or without `minecraft:`).
     pub fn entry_named(&self, name: &str) -> Option<&BookEntry> {
-        self.by_name.get(super::bare(name)).map(|&i| &self.entries[i])
+        self.by_name.get(super::bare(name)).map(|&i| &*self.entries[i])
     }
 
     /// How many new recipe ids the packs add after the built-in ones.
@@ -626,7 +733,7 @@ impl Overlay {
             .find(|(_, r)| matches!(&r.shape, Shape::Cooking(k, ing) if *k == kind && ing.contains(&input)))
         {
             let info = r.cooking.unwrap_or(CookInfo { time: 200, xp: 0.0 });
-            return Some(Some(Cooked { result: r.result, time: info.time, xp: info.xp, index }));
+            return Some(Some(Cooked { result: r.result(), time: info.time, xp: info.xp, index }));
         }
         let book_kind = match kind {
             Cooking::Smelting => BookKind::Smelting,
@@ -666,7 +773,7 @@ impl Overlay {
             .filter(|e| {
                 let r = &self.recipes[e.recipe];
                 matches!(&r.shape, Shape::Cooking(k, ing) if *k == kind
-                    && r.result.is_some_and(|out| ing.iter().any(|&i| keys.contains(&crate::world::furnace::recipe_key(i, out.item)))))
+                    && r.base.is_some_and(|out| ing.iter().any(|&i| keys.contains(&crate::world::furnace::recipe_key(i, out.item)))))
             })
             .map(|e| e.id)
             .collect()
@@ -727,8 +834,9 @@ impl Overlay {
             .filter(|(id, _, _)| !self.replaced.contains(super::bare(id)))
             .collect();
         for r in &self.recipes {
-            if let (Shape::Stonecutting(ing), Some(result)) = (&r.shape, r.result)
+            if let Shape::Stonecutting(ing) = &r.shape
                 && ing.contains(&input)
+                && let Some(result) = r.result()
             {
                 list.retain(|(id, _, _)| *id != r.id);
                 list.push((r.id.clone(), result.item, result.count));
@@ -769,6 +877,22 @@ fn potion_of(s: Stack) -> Option<crate::potion::Potion> {
 }
 
 impl PackRecipe {
+    /// The result with its components applied. A transmute keeping the
+    /// input item or a recipe for an unavailable item has no fixed result.
+    pub fn result(&self) -> Option<Stack> {
+        let base = self.base?;
+        Some(match &self.patch {
+            None => base,
+            Some(p) => *p.applied.get_or_init(|| {
+                let mut stack = with_components(base, Some(&p.components));
+                if let Shape::Brewing(recipe) = &self.shape {
+                    recipe.apply_potion(&mut stack);
+                }
+                stack
+            }),
+        })
+    }
+
     /// `Recipe.matches` for a crafting grid.
     pub fn matches_grid(&self, grid: &Grid) -> bool {
         let n = grid.size;
@@ -869,7 +993,7 @@ impl PackRecipe {
     /// with the input's components and the result's over them.
     fn transmuted(&self, input: Stack, materials: u8) -> Option<Stack> {
         let Shape::Transmute { add_material_count, .. } = self.shape else { return None };
-        let item = match (self.keep_input, self.result) {
+        let item = match (self.keep_input, self.result()) {
             (true, _) => input.item,
             (false, Some(r)) => r.item,
             (false, None) => return None,
@@ -897,7 +1021,7 @@ impl PackRecipe {
                 let found = *stacks.iter().find(|s| target.contains(&s.item))?;
                 let dyes: Vec<crate::color::DyeColor> =
                     stacks.iter().filter(|s| !target.contains(&s.item)).filter_map(|s| s.item.dye_color()).collect();
-                let result = self.result?;
+                let result = self.result()?;
                 let out = with_components(
                     Stack { item: result.item, count: result.count, ..found },
                     self.components.as_ref(),
@@ -909,7 +1033,7 @@ impl PackRecipe {
             Shape::Imbue { .. } => {
                 let (_, _, cells) = trimmed(grid)?;
                 let source = cells[4]?;
-                let mut out = self.result?;
+                let mut out = self.result()?;
                 if let Some(p) = potion_of(source) {
                     if out.item == Item::TIPPED_ARROW {
                         out = Stack { count: out.count, ..Stack::tipped_arrow(p, out.count) };
@@ -920,7 +1044,7 @@ impl PackRecipe {
                 }
                 Some(out)
             }
-            _ => self.result,
+            _ => self.result(),
         }
     }
 
@@ -947,7 +1071,7 @@ impl PackRecipe {
     pub fn assemble_smithing(&self, base: Stack, addition: Option<Stack>) -> Option<Stack> {
         match &self.shape {
             Shape::SmithingTransform { .. } => {
-                let r = self.result?;
+                let r = self.result()?;
                 validate(
                     with_components(Stack { item: r.item, count: r.count, ..base }, self.components.as_ref()),
                     &self.id,
@@ -976,7 +1100,7 @@ impl PackRecipe {
             Shape::Cooking(Cooking::Campfire, _) => BookKind::Campfire,
             Shape::Stonecutting(_) => BookKind::Stonecutting,
             Shape::SmithingTransform { .. } | Shape::SmithingTrim { .. } => BookKind::Smithing,
-            Shape::Other(_) => return None,
+            Shape::Other(_) | Shape::Brewing(_) => return None,
         })
     }
 
@@ -987,7 +1111,7 @@ impl PackRecipe {
                 input.first().map(|&i| Stack::new(i, self.result_count(0, false)))
             }
             Shape::SmithingTrim { base, .. } => base.first().map(|&i| Stack::new(i, 1)),
-            _ => self.result,
+            _ => self.result(),
         }
     }
 
@@ -1035,7 +1159,7 @@ impl PackRecipe {
                 }
             }
         }
-        let group = (!self.group.is_empty()).then(|| &*Box::leak(self.group.clone().into_boxed_str()));
+        let group = (!self.group.is_empty()).then(|| self.group.clone().into());
         Some(BookRecipe {
             id,
             kind,
@@ -1064,10 +1188,25 @@ impl PackRecipe {
             Shape::SmithingTrim { template, base, addition, .. } => {
                 !template.is_empty() && !base.is_empty() && !addition.is_empty()
             }
-            Shape::Other(_) => false,
+            Shape::Other(_) | Shape::Brewing(_) => false,
         };
         complete.then(|| Some((kind.station(), self.shown_result()?))).flatten()
     }
+}
+
+#[test]
+fn an_unused_pack_does_not_create_inventory_handles_for_result_components() {
+    let bytes = br#"{"type":"crafting_shapeless","ingredients":["minecraft:dirt"],
+        "result":{"id":"minecraft:diamond","components":{"minecraft:custom_name":"A named gem"}}}"#;
+    let overlay = Overlay::build(&[("demo:gem".into(), bytes.to_vec(), true)], &BTreeMap::new());
+    let entry = overlay.entry_named("demo:gem").unwrap();
+    let patch = overlay.recipes[entry.recipe].patch.as_ref().unwrap();
+    assert!(patch.applied.get().is_none());
+    assert!(entry.book.get().is_none() && entry.toast.get().is_none());
+    let book = overlay.book(entry.id).unwrap();
+    assert_eq!(book.result.display_name(), "A named gem");
+    assert_eq!(patch.applied.get(), Some(&book.result));
+    assert_eq!(overlay.toast(entry.id).unwrap().1, book.result);
 }
 
 /// Whether each ingredient takes a different item of `have`, in any order

@@ -155,7 +155,10 @@ fn conversion_progress<W: MobWorld + ?Sized>(pos: IVec3, world: &W, rng: &mut Rn
     'blocks: for x in pos.x - SPECIAL_RADIUS..pos.x + SPECIAL_RADIUS {
         for y in pos.y - SPECIAL_RADIUS..pos.y + SPECIAL_RADIUS {
             for z in pos.z - SPECIAL_RADIUS..pos.z + SPECIAL_RADIUS {
-                if world.block(IVec3::new(x, y, z)).is_some_and(|b| b == Block::IRON_BARS || b.is_bed()) {
+                if world.block(IVec3::new(x, y, z)).is_some_and(|b| {
+                    use crate::datapack::game_tags::{BlockTag, block_or};
+                    block_or(BlockTag::SpeedsUpZombieVillagerCuring, b, || b == Block::IRON_BARS || b.is_bed())
+                }) {
                     if rng.chance(0.3) {
                         progress += 1;
                     }

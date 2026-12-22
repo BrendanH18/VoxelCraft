@@ -91,7 +91,7 @@ fn pathfinding_tags_give_java_26_4_types_and_a_pack_changes_them_until_reload() 
     assert_ne!(state_type(Some(honey)), PathType::StickyHoney, "out of #pathfinding/sticky");
     assert_eq!(state_type(Some(wither_rose)), PathType::DamageCautious, "an unchanged tag stands");
 
-    manager.reload_with(&["vanilla"]);
+    manager.reload_with(&["vanilla"]).unwrap();
     assert_eq!(state_type(Some(stone)), PathType::Blocked);
     assert_eq!(state_type(Some(leaves)), PathType::Leaves);
     assert_eq!(state_type(Some(honey)), PathType::StickyHoney);
@@ -149,7 +149,7 @@ fn swimmable_decides_which_fluids_a_player_swims_in_until_reload() {
     // A LAN guest gets the host's tag (LAN tag 22, v1.8 Track 2).
     assert_eq!(datapack::active::lan_tags_payload()["fluid"]["swimmable"], serde_json::json!(["lava"]));
 
-    manager.reload_with(&["vanilla"]);
+    manager.reload_with(&["vanilla"]).unwrap();
     assert!(swims_in(Block::WATER));
     assert!(!swims_in(Block::LAVA));
     let _ = std::fs::remove_dir_all(&dir);
@@ -184,7 +184,7 @@ fn sheep_take_dyes_by_sheep_wool_dyes_until_reload() {
     assert_eq!(e.use_on_sheep(0, DyeColor::Blue.dye()), None);
     assert_eq!(e.mobs[0].wool_color, DyeColor::Red);
 
-    manager.reload_with(&["vanilla"]);
+    manager.reload_with(&["vanilla"]).unwrap();
     e.mobs[0].sheared = false;
     assert_eq!(e.use_on_sheep(0, DyeColor::Green.dye()), Some(false));
     assert_eq!(e.mobs[0].wool_color, DyeColor::Green);
@@ -236,7 +236,7 @@ fn a_pack_changes_block_sound_sets_and_sounds_wooden_until_reload() {
         serde_json::json!(["wood", "nether_wood", "stem", "cherry_wood", "bamboo_wood", "stone"])
     );
 
-    manager.reload_with(&["vanilla"]);
+    manager.reload_with(&["vanilla"]).unwrap();
     assert!(sound_sets::changed("wood").is_none());
     assert!(!sound_sets::wooden("stone"));
     assert_eq!(sound_sets::lan_payload(), serde_json::json!({}));
@@ -301,7 +301,7 @@ fn effect_takes_a_packs_mob_effect_tag() {
     assert_eq!(command(&mut ada, "effect clear @s minecraft:speed").feedback, ["Removed effect 1 from Ada"]);
     assert_eq!(command(&mut ada, "effect clear @s #demo:buffs").feedback, ["Removed effect 1 from Ada"]);
     assert_eq!(command(&mut ada, "effect clear @s #demo:buffs").errors, ["Ada doesn't have the requested effect(s)"]);
-    manager.reload_with(&["vanilla"]);
+    manager.reload_with(&["vanilla"]).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
 

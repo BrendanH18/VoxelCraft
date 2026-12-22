@@ -11,6 +11,7 @@
 //! pattern list in `tests/fixtures/java/26.3/workstations.json`.
 
 use crate::color::DyeColor;
+use crate::datapack::game_tags::{ItemTag, item_or};
 use crate::inventory::Stack;
 use crate::inventory::components::{BannerLayer, BannerPattern, BannerPatterns, Payload};
 use crate::item::{Item, ItemInfo, ItemKind, Sprite};
@@ -323,7 +324,13 @@ pub const OMINOUS_NAME: &str = "ominous banner";
 
 /// Items in `#loom_dyes` (`#dyes`) with a `dye` component: the sixteen dyes.
 pub fn loom_dye(item: Item) -> Option<DyeColor> {
-    item.dye_color()
+    item.dye_color().filter(|_| item_or(ItemTag::LoomDyes, item, || true))
+}
+
+/// The loom also requires the item's pattern component. Removing a
+/// pattern from the loom does not change its name, icon or tooltip.
+pub fn loom_pattern(item: Item) -> Option<BannerPattern> {
+    provides(item).filter(|_| item_or(ItemTag::LoomPatterns, item, || true))
 }
 
 /// `LoomMenu.getSelectablePatterns`: the pattern item's patterns, or every
@@ -331,7 +338,7 @@ pub fn loom_dye(item: Item) -> Option<DyeColor> {
 pub fn selectable(pattern_item: Option<Stack>) -> Vec<BannerPattern> {
     match pattern_item {
         None => NO_ITEM_REQUIRED.iter().filter_map(|n| BannerPattern::from_name(n)).collect(),
-        Some(s) => provides(s.item).into_iter().collect(),
+        Some(s) => loom_pattern(s.item).into_iter().collect(),
     }
 }
 
@@ -352,7 +359,7 @@ pub fn loom_slot_for(item: Item) -> Option<usize> {
         Some(0)
     } else if loom_dye(item).is_some() {
         Some(1)
-    } else if is_pattern_item(item) {
+    } else if loom_pattern(item).is_some() {
         Some(2)
     } else {
         None

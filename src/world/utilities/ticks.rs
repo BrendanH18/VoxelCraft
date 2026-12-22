@@ -18,15 +18,19 @@ impl World {
     }
 
     /// The block at `p` changed from `old` to `new`.
-    pub(in crate::world) fn track_utilities(&mut self, p: IVec3, old: Block, new: Block) {
+    pub(in crate::world) fn track_utilities(&mut self, p: IVec3, old: Block, new: Block, side_effects: bool) {
         if old == new {
             return;
         }
-        self.track_campfire(p, old, new);
+        self.track_campfire(p, old, new, side_effects);
         if decorated_pot_of(old).is_some() && decorated_pot_of(new).is_none() {
-            self.stash_pot(p);
+            if side_effects {
+                self.stash_pot(p);
+            }
             // `Containers.dropContents`, which no rule gates (v1.0 R2).
-            if let Some(stack) = self.utilities.decorated.remove(&p) {
+            if let Some(stack) = self.utilities.decorated.remove(&p)
+                && side_effects
+            {
                 self.drops.push((p, stack));
             }
         }

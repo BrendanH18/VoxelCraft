@@ -68,7 +68,9 @@ scripts/boat-check.sh -- 'cargo test --profile ci --locked --bin voxelcraft -- -
 Confirm that **one test passed** and the printed release link names the
 intended tag. Record that link, GitHub's `published_at` time in UTC, the
 tagged commit and any bundled versions in
-[published updates](delivery-records.md#published-updates). Update the
+[published updates](delivery-records.md#published-updates). Include the
+[save fixture from the published tag](saves.md#published-release-fixtures)
+with that record so the upgrade tests cover the new download. Update the
 [release plan](roadmap.md#release-plan) to match. If the updater still
 offers a previous release, report that separately and check again before
 claiming the new update is available. A playtest waiver leaves the
@@ -174,7 +176,7 @@ it, and opening a world saved by a newer version first shows Java's
 **Make Backup**, copy the one world to
 `<data-root>/backups/<date>_<time>_<folder>/` (UTC), which is never pruned.
 
-The [save-compatibility policy](saves.md) says which saves 1.0 opens, how
+The [save-compatibility policy](saves.md) says which saves the game opens, how
 they are migrated and backed up, and how a damaged save is recovered.
 
 ## Unsigned first launch

@@ -286,9 +286,8 @@ pub struct BannerPatterns {
     pub ominous: bool,
 }
 
-/// `WrittenBookContent`. Java's pages are text components; these are plain
-/// text, as a signed writable book makes them. Chat filtering is off in
-/// single player, so only the raw title and pages are kept.
+/// `WrittenBookContent`. A page is a literal string or a component stored
+/// after `crate::text::STYLED_LINE`. Only the raw title and pages are kept.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct WrittenBook {
     pub title: String,
@@ -428,9 +427,11 @@ fn java_len(text: &str) -> usize {
 /// `\t \b \n \r \f`, and `\uXXXX` for other control characters and
 /// U+2028/U+2029.
 pub fn java_json_len(text: &str) -> usize {
-    // v1.12 Track 6: a styled page counts its component's JSON.
-    if let Some(styled) = crate::text::read_styled_line(text) {
-        return crate::text::encode(&styled).encode_utf16().count();
+    // Count the stored component, including selectors and styles that
+    // aren't visible yet. Gson also escapes the two Unicode line separators.
+    if let Some(component) = crate::text::line_component(text) {
+        let json = component.to_string();
+        return java_len(&json) + 5 * json.matches(['\u{2028}', '\u{2029}']).count();
     }
     2 + text
         .encode_utf16()
@@ -497,13 +498,28 @@ impl Payload {
     /// Interns this payload: equal payloads give the same [`StackPayload`].
     /// `None` for an item default, which Java stores as no component.
     pub fn intern(self) -> Option<StackPayload> {
+        self.intern_with_limit(usize::MAX)
+    }
+
+    /// An expansion must still fit the field the save and LAN readers accept.
+    pub(crate) fn intern_with_limit(self, limit: usize) -> Option<StackPayload> {
         use std::collections::HashMap;
         use std::sync::{Mutex, OnceLock};
         if self.is_default() {
             return None;
         }
         static TABLE: OnceLock<Mutex<HashMap<&'static str, &'static Interned>>> = OnceLock::new();
-        let field = encode64(&serde_json::to_vec(&self.to_json()).expect("payload JSON"));
+        let json = self.to_json();
+        // A command can repeatedly copy a box into itself. A small
+        // encoded field can still exceed the JSON reader's nesting
+        // limit. Refuse the write before interning such a payload.
+        if limit != usize::MAX && !readable_depth(&json, 128) {
+            return None;
+        }
+        let field = encode64(&serde_json::to_vec(&json).expect("payload JSON"));
+        if field.len() > limit {
+            return None;
+        }
         let mut table = TABLE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
         if let Some(&found) = table.get(field.as_str()) {
             return Some(StackPayload(found));
@@ -635,6 +651,15 @@ impl Payload {
     pub(super) fn decode_field(text: &str) -> Option<Option<StackPayload>> {
         let bytes = decode64(text)?;
         Some(Self::from_json(&serde_json::from_slice(&bytes).ok()?)?.intern())
+    }
+}
+
+/// serde_json's default recursion budget counts arrays and objects.
+fn readable_depth(value: &Value, remaining: u8) -> bool {
+    match value {
+        Value::Object(o) => remaining > 1 && o.values().all(|v| readable_depth(v, remaining - 1)),
+        Value::Array(a) => remaining > 1 && a.iter().all(|v| readable_depth(v, remaining - 1)),
+        _ => true,
     }
 }
 

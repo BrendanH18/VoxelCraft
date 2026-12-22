@@ -30,9 +30,11 @@ impl Game {
         let runs = self.tick_rate.runs_normally();
         // v1.12 Track 1: the level that counts the game time hasn't yet.
         self.across.time_counted = false;
+        self.resolve_loaded_books();
         // v1.6 Track 2: `MinecraftServer.tickChildren` runs the function
         // tags before anything else.
         self.tick_functions();
+        self.share_loot_text();
         // v1.0 final F11: every level ticks each game tick, in Java's order
         // (the Overworld, the Nether, the End): first those before the
         // host's, then the host's, then those after it ([`super::levels`]).
@@ -43,17 +45,15 @@ impl Game {
         }
         // R13b: villagers' POI tickets in the dimensions they left.
         self.share_foreign_claims();
-        if runs {
-            self.tick_levels(true);
-        }
+        self.tick_levels(true);
         // v1.0 second gap round R8b: the curse's particle ages and goes.
         self.elder_curse = self.elder_curse.map(|a| a + 1).filter(|&a| a < crate::entity::model::CURSE_TICKS);
         self.tick_attended();
         // R16c: the merchant's yes or no as its payment slots change.
         self.trade_notify();
         self.mount_gear_notify();
+        self.tick_levels(false);
         if runs {
-            self.tick_levels(false);
             // v1.5 Track 4: the other levels' command blocks, after their tick.
             self.run_command_blocks();
         }
@@ -198,12 +198,17 @@ impl Game {
                         }),
                 );
         self.world.redstone_contacts_from(players, &self.mobs.entities);
-        // Every chest a player has open, whichever input path opened it.
+        // Spectators view the slots without lifting lids, making sounds
+        // or powering trapped chests, whichever input path opened them.
         let keyboard = match self.body.container {
-            super::Container::Chest(p) if self.inventory_open => Some(p),
+            super::Container::Chest(p) if self.inventory_open && self.session.mode.can_interact() => Some(p),
             _ => None,
         };
-        let open: Vec<_> = keyboard.into_iter().chain(self.pads.open_chests()).chain(self.open_chests()).collect();
+        let pads = self
+            .pads
+            .open_chests()
+            .filter_map(|(name, p)| self.agents.players.get(name)?.agent.session.mode.can_interact().then_some(p));
+        let open: Vec<_> = keyboard.into_iter().chain(pads).chain(self.open_chests()).collect();
         // v0.16 Track B: open shulker boxes lift their lids.
         self.world.set_shulker_viewers(&open);
         // v0.18 Track 9: chest lids and barrel tops, with their sounds.

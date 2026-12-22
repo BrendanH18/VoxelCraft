@@ -50,9 +50,7 @@ impl PlayerSession {
     pub fn chorus_teleport(&mut self, world: &crate::world::World, entities: &mut Entities) -> Option<glam::DVec3> {
         // `TeleportRandomlyConsumeEffect`: `stopRiding` first, or the seat
         // would pull the player back.
-        if self.player.vehicle.take().is_some() {
-            entities.dismount(world, self.id);
-        }
+        self.stop_riding(entities);
         // v1.2 Track 4: boats, shulkers and still happy ghasts block a spot.
         let solids = entities.collidable_boxes();
         let blocked = |min: glam::DVec3, max: glam::DVec3| {

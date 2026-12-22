@@ -16,6 +16,7 @@ pub mod format;
 pub mod game_loot;
 pub mod game_tags;
 pub mod recipes;
+mod reload;
 pub mod repository;
 pub mod sound_sets;
 mod zip;
@@ -25,6 +26,7 @@ use std::sync::Arc;
 
 pub use active::{generation, on_reload};
 pub use files::{DataPacks, LoadedPack, TagValue};
+pub use reload::{PreviousIds, ReloadResources};
 pub use repository::{DATAPACK_DIR, DataPackConfig, Location, Pack, Repository, Source, VANILLA};
 pub use zip::write_stored as zip_stored;
 
@@ -41,8 +43,12 @@ pub struct PackManager {
     pub repository: Repository,
     config: DataPackConfig,
     packs: Arc<DataPacks>,
-    /// A selection a command asked to reload with (`ReloadCommand.reloadPacks`).
-    pending: Option<Vec<String>>,
+    /// A checked selection shares its parsed loot with the game and
+    /// command contexts. Inspection-only loads have no checked copy.
+    checked_loot: Option<Arc<crate::loot_data::Registries>>,
+    /// A command has checked these exact bytes. Publish only when every
+    /// level's player sessions are available for remapping progress.
+    pending: Option<Box<reload::Candidate>>,
 }
 
 impl Default for PackManager {
@@ -57,7 +63,13 @@ impl PackManager {
     pub fn none() -> Self {
         let mut repository = Repository::new(None);
         repository.reload();
-        Self { repository, config: DataPackConfig::default(), packs: Arc::new(DataPacks::vanilla()), pending: None }
+        Self {
+            repository,
+            config: DataPackConfig::default(),
+            packs: Arc::new(DataPacks::vanilla()),
+            checked_loot: None,
+            pending: None,
+        }
     }
 
     /// Opens a world's packs: `world_dir/datapacks` read, the saved
@@ -70,12 +82,12 @@ impl PackManager {
             log::warn!("{w}");
         }
         let packs = Arc::new(load(&repository));
-        Self { repository, config, packs, pending: None }
+        Self { repository, config, packs, checked_loot: None, pending: None }
     }
 
     /// Makes these packs the running game's data.
     pub fn install(&self) {
-        active::install(self.packs.clone());
+        active::install_checked(self.packs.clone(), self.checked_loot.clone());
     }
 
     /// The `DataPacks` the world saves.
@@ -90,24 +102,6 @@ impl PackManager {
     /// The world's `datapacks/` folder.
     pub fn dir(&self) -> Option<PathBuf> {
         self.repository.dir().map(Path::to_path_buf)
-    }
-
-    /// Asks for a reload with `selected` once the command finishes.
-    pub fn request_reload(&mut self, selected: Vec<String>) {
-        self.pending = Some(selected);
-    }
-
-    pub fn take_request(&mut self) -> Option<Vec<String>> {
-        self.pending.take()
-    }
-
-    /// `MinecraftServer.reloadResources`: selects `ids`, saves the new
-    /// configuration, loads and installs the packs.
-    pub fn reload_with<S: AsRef<str>>(&mut self, ids: &[S]) {
-        self.repository.set_selected(ids);
-        self.config = self.repository.config();
-        self.packs = Arc::new(load(&self.repository));
-        self.install();
     }
 
     /// `/datapack create <id> <description>`: a new empty pack folder.

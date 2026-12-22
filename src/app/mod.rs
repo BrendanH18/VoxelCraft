@@ -181,7 +181,9 @@ const CREATIVE_HOTBAR: [Item; 9] = [
 pub(crate) enum Container {
     /// The player's own inventory (2x2 crafting in survival).
     Inventory,
-    CraftingTable,
+    /// The authority knows the table's location. A LAN client only
+    /// receives the screen kind.
+    CraftingTable(Option<IVec3>),
     Furnace(IVec3),
     Chest(IVec3),
     /// The player's own ender inventory, opened at the ender chest in this
@@ -519,7 +521,7 @@ struct Game {
     functions: voxelcraft::commands::function::Functions,
     /// v1.6 Track 3: the data packs' predicates, item modifiers, loot tables
     /// and slot sources, rebuilt with the functions on every reload.
-    loot_registries: voxelcraft::loot_data::Registries,
+    loot_registries: Arc<voxelcraft::loot_data::Registries>,
     /// v1.5 Track 3: `/bossbar`'s bars, saved with the world (the host's;
     /// a LAN guest draws the ones in its snapshots).
     boss_bars: voxelcraft::bossbar::BossBars,
@@ -577,6 +579,30 @@ pub struct App {
     pacing: pacing::Pacing,
 }
 
+/// Run tests which replace the process-wide pack registries in a fresh
+/// process, without racing ordinary tests that assume vanilla data.
+#[cfg(test)]
+fn isolated_pack_test() -> bool {
+    const CHILD: &str = "VC_TEST_PACK_CHILD";
+    let test = std::thread::current();
+    let name = test.name().unwrap();
+    if std::env::var(CHILD).as_deref() == Ok(name) {
+        return true;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env(CHILD, name)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}
+
 impl App {
     pub fn new(args: Args, saves_dir: std::path::PathBuf) -> Self {
         let save_on_exit = args.screenshot.is_none() && !args.bench_render && args.benchmark_scene.is_none();
@@ -594,55 +620,46 @@ impl App {
     /// Loads (or creates) a world and leaves the title screen. Debug
     /// options like `--give` only apply to the first world of a session.
     fn play(&mut self, shell: Shell, world_dir: &str, new: Option<title::NewWorld>) {
-        // One process per save; scripted runs (screenshots, benchmarks) never autosave and may share.
-        // Benchmarks never write; a screenshot run saves only if its window is explicitly closed.
+        self.play_with_packs(shell, world_dir, new, false);
+    }
+
+    fn play_with_packs(&mut self, shell: Shell, world_dir: &str, new: Option<title::NewWorld>, safe_mode: bool) {
         let scripted = self.args.screenshot.is_some() || self.args.bench_render || self.args.benchmark_scene.is_some();
-        if let Some(e) = linked_world(&self.saves_dir.join(world_dir), world_dir) {
-            log::error!("cannot open world '{world_dir}': {e}");
-            if scripted {
-                eprintln!("cannot open world '{world_dir}': {e}");
-                std::process::exit(1);
+        let (data, lock) = match self.prepare_world(world_dir, new.as_ref(), safe_mode, scripted) {
+            Ok(loaded) => loaded,
+            Err(failure) => {
+                use startup::OpenFailure;
+                let message = failure.message();
+                log::error!("cannot open world '{world_dir}': {message}");
+                if scripted {
+                    eprintln!("cannot open world '{world_dir}': {message}");
+                    std::process::exit(1);
+                }
+                let mut title = title::Title::new(shell, &self.saves_dir);
+                match failure {
+                    OpenFailure::Level(_) => title.show_recover(world_dir),
+                    OpenFailure::Access(e) => {
+                        title.show_select();
+                        title.world_error("Couldn't open the world", e);
+                    }
+                    OpenFailure::Packs { error, can_recover } => {
+                        title.show_select();
+                        if can_recover {
+                            title.pack_error(world_dir, error);
+                        } else {
+                            title.world_error(
+                                &voxelcraft::resource_pack::strings::get("dataPack.validation.failed"),
+                                error,
+                            );
+                        }
+                    }
+                }
+                self.title = Some(title);
+                return;
             }
-            let mut title = title::Title::new(shell, &self.saves_dir);
-            title.show_select();
-            title.world_error("Couldn't open the world", e);
-            self.title = Some(title);
-            return;
-        }
-        let lock = Storage::new(self.saves_dir.join(world_dir)).lock();
-        if let Err(e) = &lock
-            && !scripted
-        {
-            log::warn!("cannot open world '{world_dir}': {e}");
-            let mut title = title::Title::new(shell, &self.saves_dir);
-            title.show_select();
-            let what = if e.kind() == std::io::ErrorKind::WouldBlock {
-                format!("\"{world_dir}\" is open in another VoxelCraft window. Close it there, then try again.")
-            } else {
-                format!("Can't open \"{world_dir}\": {e}. Check that the saves folder can be written, then try again.")
-            };
-            title.world_error("Couldn't open the world", what);
-            self.title = Some(title);
-            return;
-        }
-        let replacing = new.is_some() || self.args.new_world || self.args.join.is_some();
-        if let Some(e) = unreadable_level(&Storage::new(self.saves_dir.join(world_dir)), replacing) {
-            log::error!("cannot open world '{world_dir}': {e}");
-            if scripted {
-                // Screenshots and benchmarks have no one to read the title screen.
-                eprintln!("cannot open world '{world_dir}': {e}");
-                std::process::exit(1);
-            }
-            // Nothing is changed: Java's "Failed to load world" screen offers
-            // the restore from `level.txt_old` (v1.0 Track 1).
-            drop(lock);
-            let mut title = title::Title::new(shell, &self.saves_dir);
-            title.show_recover(world_dir);
-            self.title = Some(title);
-            return;
-        }
-        let mut game = Game::start(shell, &self.args, &self.saves_dir, world_dir, new);
-        game.session_lock = lock.ok();
+        };
+        let mut game = Game::start(shell, &self.args, &self.saves_dir, world_dir, new, data);
+        game.session_lock = lock;
         game.apply_settings();
         self.args.clear_one_shot();
         self.title = None;
@@ -652,7 +669,7 @@ impl App {
     fn join_lan(&mut self, connection: voxelcraft::lan::Connection, profile: String) {
         let shell = self.title.take().expect("title screen").into_shell();
         self.args.join = Some("connected".into());
-        let mut game = Game::start(shell, &self.args, &self.saves_dir, "lan-client", None);
+        let mut game = Game::start(shell, &self.args, &self.saves_dir, "lan-client", None, startup::WorldData::guest());
         game.lan.client = Some(connection);
         game.lan.profile = profile;
         game.arrival = None;
@@ -708,17 +725,19 @@ fn linked_world(dir: &std::path::Path, name: &str) -> Option<String> {
     ))
 }
 
-fn unreadable_level(storage: &Storage, replacing: bool) -> Option<String> {
+/// Use the exact level we checked. A second read could fail after the
+/// check and turn a damaged save into a new world.
+fn read_level(storage: &Storage, replacing: bool) -> Result<Option<LevelInfo>, String> {
     if replacing {
-        return None;
+        return Ok(None);
     }
     if storage.has_chunks_without_level() {
-        return Some("its level file is missing".into());
+        return Err("its level file is missing".into());
     }
     if !storage.exists() {
-        return None;
+        return Ok(None);
     }
-    storage.load_level().err().map(|e| format!("its level file is unreadable ({e})"))
+    storage.load_level().map(Some).map_err(|e| format!("its level file is unreadable ({e})"))
 }
 
 /// v1.11 Track 0: the window's renderer, which a dedicated server
@@ -1001,6 +1020,10 @@ impl ApplicationHandler for App {
                 Some(title::Action::Play(dir, new)) => {
                     let shell = self.title.take().expect("title screen").into_shell();
                     self.play(shell, &dir, new);
+                }
+                Some(title::Action::SafeMode(dir)) => {
+                    let shell = self.title.take().expect("title screen").into_shell();
+                    self.play_with_packs(shell, &dir, None, true);
                 }
                 Some(title::Action::Join(connection, profile)) => self.join_lan(connection, profile),
                 Some(title::Action::Quit) => event_loop.exit(),
@@ -1336,6 +1359,12 @@ fn sky_state(t: f64) -> SkyState {
 impl Game {
     /// Ends the game, keeping what the title screen needs.
     fn into_shell(self) -> Shell {
+        let shell = self.release_world();
+        voxelcraft::datapack::active::reset();
+        shell
+    }
+
+    fn release_world(self) -> Shell {
         let Game {
             mut renderer,
             mut audio,
@@ -1348,7 +1377,9 @@ impl Game {
             loading,
             ..
         } = self;
-        renderer.clear_world();
+        if let Some(renderer) = renderer.get_mut() {
+            renderer.clear_world();
+        }
         audio.leave_world();
         Shell {
             renderer,
@@ -1364,7 +1395,8 @@ impl Game {
     }
 
     fn set_grab(&mut self, grab: bool) {
-        let window = &self.renderer.window;
+        let Some(renderer) = self.renderer.get_mut() else { return };
+        let window = &renderer.window;
         if grab {
             let ok = window
                 .set_cursor_grab(CursorGrabMode::Locked)
@@ -1907,17 +1939,16 @@ impl Game {
     /// The death screen's side of [`Game::on_death`], also for a player
     /// loaded dead (whose death was announced when it happened).
     fn enter_death(&mut self) {
-        if self.inventory_open {
-            self.toggle_inventory();
-        }
-        if self.session.player.vehicle.take().is_some() {
-            self.mobs.entities.dismount(&self.world, crate::entity::PlayerId::HOST);
-        }
         // `ServerPlayer.die` stores `lastDeathLocation` before an immediate
         // or hardcore respawn can clear the dead state.
         self.session.record_death(&self.world);
         let grid = self.craft.take_all();
         self.session.die(&mut self.mobs.entities, self.gamerules.bool("keep_inventory"), grid);
+        // Apply the death policy before closing the screen. In particular,
+        // an overflowing cursed input must not escape as a normal toss.
+        if self.inventory_open {
+            self.toggle_inventory();
+        }
         // `ThrownEnderpearl.tick` sees the dead owner before any respawn.
         if self.gamerules.bool("ender_pearls_vanish_on_death") {
             self.mobs.entities.discard_pearls_of_dead(|owner| owner == crate::entity::PlayerId::HOST);
@@ -2056,7 +2087,10 @@ impl Game {
             self.lan_command(if self.inventory_open { "close" } else { "inventory" });
             return;
         }
-        if !self.inventory_open && !self.session.mode.can_interact() {
+        if !self.inventory_open
+            && !self.session.mode.can_interact()
+            && !matches!(self.body.container, Container::Chest(_))
+        {
             return;
         }
         if !self.inventory_open
@@ -2090,21 +2124,21 @@ impl Game {
             if let Container::Chest(pos) = self.body.container {
                 self.close_ender_chest(pos);
             }
-            let table = self.take_work();
-            self.session.inventory.return_stacks(self.craft.take_all().into_iter().chain(table));
-            self.craft = crate::crafting::Grid::new(2);
+            self.session.close_menu(&mut self.mobs.entities, &mut self.craft);
+            self.screen_mouse = Default::default();
+            self.trade_drag = false;
             self.body.container = Container::Inventory;
             self.set_grab(true);
         }
     }
 
     /// Right-click on a crafting table: its 3x3 grid with the inventory.
-    fn open_crafting_table(&mut self) {
+    fn open_crafting_table(&mut self, pos: IVec3) {
         if self.inventory_open {
             return;
         }
         self.craft = crate::crafting::Grid::new(3);
-        self.body.container = Container::CraftingTable;
+        self.body.container = Container::CraftingTable(Some(pos));
         self.toggle_inventory();
     }
 
@@ -2559,6 +2593,7 @@ impl Game {
             }
             // `LecternBlock.placeBook`: `BOOK_PUT`, `BLOCKS`, 1, 1 (R16).
             Used::LecternBook { cell } => {
+                self.resolve_book_use(None, used);
                 let at = cell.as_dvec3() + DVec3::splat(0.5);
                 self.audio.play_event(voxelcraft::event_cues::Cue::BookPut, Some(at), None);
             }
@@ -2570,7 +2605,7 @@ impl Game {
     /// Opens the desktop screen for a used workstation or container block.
     fn open_block_screen(&mut self, cell: glam::IVec3, block: Block) {
         match block {
-            Block::CRAFTING_TABLE => self.open_crafting_table(),
+            Block::CRAFTING_TABLE => self.open_crafting_table(cell),
             b if crate::world::furnace::is_furnace(b) => self.open_furnace(cell),
             b if crate::world::chest::is_chest(b) => self.open_chest(cell),
             b if b.is_brewing_stand() => self.open_brewing(cell),
@@ -2708,36 +2743,10 @@ impl Game {
             self.mobs.entities.spawn_xp(ahead + DVec3::Y, points);
         }
         self.placed = true;
-        if let Some(p) = self.open_block.take() {
-            match self.world.get_block(p) {
-                Some(Block::CRAFTING_TABLE) => self.open_crafting_table(),
-                Some(b) if crate::world::furnace::is_furnace(b) => self.open_furnace(p),
-                Some(b) if crate::world::chest::is_chest(b) => self.open_chest(p),
-                Some(b) if b.is_brewing_stand() => self.open_brewing(p),
-                Some(Block::ENCHANTING_TABLE) => self.open_enchanting(p),
-                Some(b) if b.is_anvil() => self.open_anvil(p),
-                Some(b) if b.base() == Block::GRINDSTONE => self.open_grindstone(p),
-                Some(Block::SMITHING_TABLE) => self.open_smithing(p),
-                Some(b) if b.base() == Block::STONECUTTER => self.open_workstation(Container::Stonecutter(p)),
-                Some(b) if b.base() == Block::LOOM => self.open_workstation(Container::Loom(p)),
-                Some(b) if b.base() == Block::CARTOGRAPHY_TABLE => self.open_workstation(Container::Cartography(p)),
-                Some(crate::world::beacon::BEACON) => self.open_beacon(p),
-                Some(b) if voxelcraft::world::workstations::lectern(b.0).is_some_and(|(_, book, _)| book) => {
-                    self.open_lectern(p);
-                }
-                // v1.0 R17c: a sign opens its front's editor.
-                Some(_) if self.world.sign_at(p).is_some() => {
-                    self.open_sign_editor(p, true);
-                }
-                // v1.5 Track 4: a command block opens its edit screen.
-                Some(b) if voxelcraft::world::command_block::owns(b.0) => {
-                    self.open_command_target(command_block_edit::Edited::Block(p));
-                }
-                _ => log::warn!("--open-block {p}: no container there"),
-            }
-        }
-        if std::mem::take(&mut self.open_book) && !self.open_held_book(self.body.actions.selected) {
-            log::warn!("--open-book: no book in hand");
+        // Preserve the order of existing vehicle and controller scenes.
+        // A scripted command can itself place the block we need to open.
+        if self.scripted_commands.is_empty() {
+            self.open_scripted_block();
         }
         self.spawn_pending_mobs();
         if let Some(name) = self.scripted_ride.take() {
@@ -2767,10 +2776,52 @@ impl Game {
         if let Some(screen) = self.virtual_pad.take() {
             self.virtual_pad(&screen);
         }
-        for line in std::mem::take(&mut self.scripted_commands) {
-            self.submit_line(line);
+        if !self.scripted_commands.is_empty() {
+            for line in std::mem::take(&mut self.scripted_commands) {
+                self.submit_line(line);
+            }
+            self.open_scripted_block();
+        }
+        // Scripted readers need the same source as a real use, after
+        // /give, the scene's entities and the scoreboard are available.
+        if std::mem::take(&mut self.open_book) && !self.open_held_book(self.body.actions.selected) {
+            log::warn!("--open-book: no book in hand");
         }
         log::info!("scripted scene ready: {} placements, {failed_placements} failures", self.place.len());
+    }
+
+    fn open_scripted_block(&mut self) {
+        if let Some(p) = self.open_block.take() {
+            match self.world.get_block(p) {
+                Some(Block::CRAFTING_TABLE) => self.open_crafting_table(p),
+                Some(b) if crate::world::furnace::is_furnace(b) => self.open_furnace(p),
+                Some(b) if crate::world::chest::is_chest(b) => {
+                    self.session.unpack_loot(&mut self.world, p, self.body.actions.selected);
+                    self.open_chest(p);
+                }
+                Some(b) if b.is_brewing_stand() => self.open_brewing(p),
+                Some(Block::ENCHANTING_TABLE) => self.open_enchanting(p),
+                Some(b) if b.is_anvil() => self.open_anvil(p),
+                Some(b) if b.base() == Block::GRINDSTONE => self.open_grindstone(p),
+                Some(Block::SMITHING_TABLE) => self.open_smithing(p),
+                Some(b) if b.base() == Block::STONECUTTER => self.open_workstation(Container::Stonecutter(p)),
+                Some(b) if b.base() == Block::LOOM => self.open_workstation(Container::Loom(p)),
+                Some(b) if b.base() == Block::CARTOGRAPHY_TABLE => self.open_workstation(Container::Cartography(p)),
+                Some(crate::world::beacon::BEACON) => self.open_beacon(p),
+                Some(b) if voxelcraft::world::workstations::lectern(b.0).is_some_and(|(_, book, _)| book) => {
+                    self.open_lectern(p);
+                }
+                // v1.0 R17c: a sign opens its front's editor.
+                Some(_) if self.world.sign_at(p).is_some() => {
+                    self.open_sign_editor(p, true);
+                }
+                // v1.5 Track 4: a command block opens its edit screen.
+                Some(b) if voxelcraft::world::command_block::owns(b.0) => {
+                    self.open_command_target(command_block_edit::Edited::Block(p));
+                }
+                _ => log::warn!("--open-block {p}: no container there"),
+            }
+        }
     }
 
     /// Drives `--screenshot`: once streaming settles, capture a frame and
@@ -3079,7 +3130,11 @@ impl Game {
             protected_spawn: None,
         };
         let result = f(&mut actor);
-        for request in std::mem::take(&mut actor.requests) {
+        let requests = std::mem::take(&mut actor.requests);
+        if self.session.has_sign_click() {
+            self.run_sign_click(None, false);
+        }
+        for request in requests {
             match request {
                 // The host's sprint follows the held key, which Java's client also re-engages.
                 hands::Request::StopSprint => {}
@@ -4084,6 +4139,7 @@ mod pause_tests {
 
     #[test]
     fn unreadable_levels_are_not_opened() {
+        let unreadable_level = |storage: &Storage, replacing| read_level(storage, replacing).err();
         let dir = std::env::temp_dir().join(format!("voxelcraft-unreadable-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

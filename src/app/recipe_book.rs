@@ -99,6 +99,19 @@ pub(super) struct View {
 }
 
 impl View {
+    /// The recipe ids and collection indices in an open book belong to
+    /// the previous install. Keep the player's search, tab and page.
+    pub(super) fn packs_changed(&mut self) {
+        self.ghost = None;
+        self.last = None;
+        self.last_placed = None;
+        self.overlay = None;
+        self.shown.clear();
+        self.tabs.clear();
+        self.key = None;
+        self.pulses.clear();
+    }
+
     /// A page arrow (`RecipeBookPage.mouseClicked`): the page stays when it
     /// is rebuilt, which marks its recipes seen.
     fn turn_page(&mut self, forward: bool) {
@@ -174,7 +187,7 @@ impl Game {
             Container::Inventory if self.session.mode.is_survival() => {
                 Some(BookMenu { book: BookType::Crafting, grid: Some(2) })
             }
-            Container::CraftingTable => Some(BookMenu { book: BookType::Crafting, grid: Some(3) }),
+            Container::CraftingTable(_) => Some(BookMenu { book: BookType::Crafting, grid: Some(3) }),
             Container::Furnace(p) => {
                 let kind = self.world.furnace(p).map(|f| f.kind).unwrap_or_default();
                 Some(BookMenu { book: BookType::of_furnace(kind), grid: None })
@@ -882,7 +895,7 @@ impl Game {
                     r.contains(mouse)
                 };
                 overlay_button(ui, r, k < o.craftable, highlighted, furnace);
-                for ((dx, dy), options) in overlay_ingredients(recipe, furnace) {
+                for ((dx, dy), options) in overlay_ingredients(&recipe, furnace) {
                     let stack = Stack::new(options[cycle % options.len()], 1);
                     self.mini_item(ui, (r.x + 2.0 + dx, r.y + 2.0 + dy), stack);
                 }
@@ -1235,7 +1248,7 @@ mod tests {
     fn alternatives_show_each_ingredient_on_a_small_grid() {
         let at = |name: &str, furnace: bool| -> Vec<(f32, f32)> {
             let recipe = RecipeId::from_builtin_name(name).unwrap().recipe().unwrap();
-            overlay_ingredients(recipe, furnace).into_iter().map(|(p, _)| p).collect()
+            overlay_ingredients(&recipe, furnace).into_iter().map(|(p, _)| p).collect()
         };
         assert_eq!(at("stick", false), [(10.0, 3.0), (10.0, 10.0)]);
         assert_eq!(at("mushroom_stew", false), [(3.0, 3.0), (10.0, 3.0), (17.0, 3.0)]);

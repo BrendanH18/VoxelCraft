@@ -191,7 +191,7 @@ const EAST: IVec3 = IVec3::X;
 
 impl World {
     fn rail_block(&self, p: IVec3) -> Option<Block> {
-        self.get_block(p).filter(|b| b.is_rail())
+        self.get_block(p).filter(|b| b.is_rail() && b.in_rails_tag())
     }
 
     /// Java `RailState.getRail`: the rail at, above or below `p`.
