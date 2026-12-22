@@ -266,6 +266,7 @@ impl Stack {
                 files: Files::Vanilla,
                 roots: vec![String::new()],
             }],
+            budget: Arc::new(Budget::default()),
         }
     }
 
