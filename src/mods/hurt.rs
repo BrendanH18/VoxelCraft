@@ -148,6 +148,9 @@ impl Gate {
     /// A hit landed: `amount` before armour, `dealt` what it took.
     pub fn landed(&self, amount: f32, dealt: f32, told: Told, victim: impl FnOnce() -> Victim) {
         self.done();
+        if told.cause == DamageType::GenericKill.id() {
+            return;
+        }
         self.mods.post(Event::EntityHurt, || {
             let mut fields = self.fields(victim(), amount, told);
             fields["dealt"] = dealt.into();

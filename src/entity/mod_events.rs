@@ -440,11 +440,11 @@ impl Mob {
     /// Whether the hit of `amount` being dealt doesn't land. One that a mod
     /// refused leaves nothing behind of what its attacker already changed.
     pub(super) fn turns_hit_away(&mut self, amount: f32, attacked: bool) -> bool {
-        let refused = !self.refuses_hit_itself(amount);
-        if refused && !self.mods_refuse_hit(amount, attacked) {
+        let lands = !self.refuses_hit_itself(amount);
+        if lands && !self.mods_refuse_hit(amount, attacked) {
             return false;
         }
-        if refused {
+        if lands {
             self.forget_refused_hit();
         }
         self.end_hit();

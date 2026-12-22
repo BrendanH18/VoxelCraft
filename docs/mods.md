@@ -23,6 +23,8 @@ track's verification record says so:
 - The menus, dialogs and sounds the `menu`, `dialog` and `effect` operations
   will use:
   [Track 4](verification/2026-12-22-v1.13-track-4-menus-dialogs-sounds.md).
+- Every event of the table below but those of commands, screens and messages:
+  [Track 5](verification/2026-12-22-v1.13-track-5-events.md).
 
 A track that has to change this contract edits this file in the same commit
 and says so in its record.
@@ -326,8 +328,9 @@ exist is `null`.
 - Players are entities here too, with the type `minecraft:player`, except that
   they don't spawn and aren't removed: they join and leave.
 - `amount` is the hit before armour, enchantments, effects and absorption, and
-  after the difficulty and a critical hit. `dealt` is the health and absorption
-  it took.
+  after the difficulty and a critical hit. `dealt` is what was left of it for the
+  health after all those: 0 when absorption took the whole hit, and more than
+  the health there was when it killed.
 - A hit is asked about after the game's own refusals (the half second after a
   hit, creative mode, a totem's immunity) and before a shield, so nothing is
   worn when it is refused. A hit a shield stops hurts nobody and has no after

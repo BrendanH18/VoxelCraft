@@ -8,7 +8,7 @@ use super::appearance_tests::{join, open, pump, send};
 use super::*;
 use crate::app::mods::tests::Folder;
 use crate::app::mods::tests::support::recorder;
-use crate::entity::{MobKind, PlayerId};
+use crate::entity::MobKind;
 use crate::item::{ArmorMaterial, ArmorPiece, Item, Tier, ToolKind};
 use voxelcraft::rules::GameMode;
 use voxelcraft::session::PlayerSession;
@@ -49,6 +49,8 @@ struct Play {
     host: Game,
     guest: Game,
     seat: Body,
+    /// Who plays: on a dedicated server the guest alone.
+    players: &'static [Who],
     base: IVec3,
     _folder: Folder,
 }
@@ -57,6 +59,15 @@ impl Play {
     /// `listen` is what the mod "recorder" subscribes to. The mod "refuser"
     /// cancels every event of `refuse`; it is asked after the recorder.
     fn new(test: &str, listen: Value, refuse: &[&str]) -> Play {
+        Play::with(test, listen, refuse, &EVERYONE)
+    }
+
+    /// The same on a dedicated server, with the guest as its only player.
+    fn dedicated(test: &str, listen: Value, refuse: &[&str]) -> Play {
+        Play::with(test, listen, refuse, &[Who::Guest])
+    }
+
+    fn with(test: &str, listen: Value, refuse: &[&str], players: &'static [Who]) -> Play {
         let folder = Folder::new(&format!("events-{test}"));
         folder.add("recorder", &recorder(listen, ""));
         if !refuse.is_empty() {
@@ -64,29 +75,32 @@ impl Play {
         }
         let mut host = open(&folder.0);
         let guest = join(&folder.0, &mut host, GUEST);
-        // From here on it is a desktop game open to LAN.
-        host.server = None;
-        host.lan.profile = "Host".into();
-        host.virtual_pad("");
-        let mut play = Play { host, guest, seat: Body::default(), base: IVec3::ZERO, _folder: folder };
-        play.host.mouse_grabbed = true;
+        if players.contains(&Who::Host) {
+            // From here on it is a desktop game open to LAN.
+            host.server = None;
+            host.lan.profile = "Host".into();
+            host.virtual_pad("");
+            host.mouse_grabbed = true;
+        }
+        let mut play = Play { host, guest, seat: Body::default(), players, base: IVec3::ZERO, _folder: folder };
         play.guest.mouse_grabbed = true;
         for rule in ["spawn_mobs false", "random_tick_speed 0", "natural_health_regeneration false"] {
             play.command(&format!("gamerule {rule}"));
         }
         let at = play.session(Who::Guest).player.pos.floor().as_ivec3();
         play.base = IVec3::new((at.x & !15) + 8, 200, (at.z & !15) + 8);
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while play.host.world.get_block(play.base).is_none() {
-            play.host.tick();
-            assert!(Instant::now() < deadline, "the chunk loads");
-            std::thread::sleep(Duration::from_millis(5));
+        let (corner, across) = (play.base - IVec3::new(16, 0, 16), IVec3::new(32, 0, 32));
+        for cell in [play.base, corner, corner + across.with_x(0), corner + across.with_z(0), corner + across] {
+            load(&mut play.host, cell);
         }
+        // The chunks brought animals of their own.
+        play.host.tick();
+        play.host.mobs.entities.mobs.clear();
         for p in play.around() {
             let floor = p.y == play.base.y - 1;
             play.host.world.set_block(p, if floor { Block::STONE } else { Block::AIR });
         }
-        for who in EVERYONE {
+        for &who in players {
             play.session(who).set_mode(GameMode::Survival);
             play.stand(who);
         }
@@ -197,7 +211,12 @@ impl Play {
 
     fn tick(&mut self, n: usize) {
         for _ in 0..n {
-            self.host.agent_hands(SEAT, &mut self.seat, |h| h.act(true, 0.05, false));
+            // A guest's game sends what is held all the time.
+            let held = self.guest.sample_lan_input();
+            self.guest.lan_send(Packet::Input(held));
+            if self.players.contains(&Who::Seat) {
+                self.host.agent_hands(SEAT, &mut self.seat, |h| h.act(true, 0.05, false));
+            }
             self.host.tick();
             self.host.poll_lan();
         }
@@ -247,6 +266,24 @@ impl Play {
         assert_eq!(self.guest.world.get_block(cell), self.host.world.get_block(cell));
         let real = self.session(Who::Guest).inventory.serialize();
         assert_eq!(self.guest.session.inventory.serialize(), real);
+    }
+}
+
+/// Loads the chunks round the players, as the game does before each tick.
+fn stream(host: &mut Game) {
+    let centers = host.agents.chunk_loading_positions(&host.gamerules);
+    host.world.set_player_centers(&centers);
+    host.world.update_background();
+    host.world.update_block_light();
+}
+
+#[track_caller]
+fn load(host: &mut Game, cell: IVec3) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while host.world.get_block(cell).is_none() {
+        stream(host);
+        assert!(Instant::now() < deadline, "the chunk at {cell} loads");
+        std::thread::sleep(Duration::from_millis(2));
     }
 }
 
@@ -312,6 +349,51 @@ fn breaking_a_block() {
             }
         }
         p.guest_agrees();
+    }
+}
+
+#[test]
+fn a_dedicated_server_sends_and_asks_the_same() {
+    let events = json!({"events": [
+        "before.block.broken", "block.broken", "before.item.dropped", "item.dropped", "before.chat", "chat",
+        "before.entity.hurt", "entity.hurt", "player.died", "player.respawn"
+    ]});
+    let who = Who::Guest;
+    for refuse in [&[][..], &["before.block.broken", "before.item.dropped", "before.chat", "before.entity.hurt"]] {
+        let mut p = Play::dedicated("dedicated", events.clone(), refuse);
+        assert!(p.host.server.is_some());
+        let cell = p.cell(who);
+        p.host.world.set_block(cell, Block::TNT);
+        p.give(who, Stack::new(Item::STICK, 3));
+        p.look_at_cell(who);
+        p.tick(1);
+        p.settle();
+        let before = p.traces(who);
+        p.click(who, true);
+        p.guest.drop_selected(false);
+        p.guest.submit_line("hello there".into());
+        p.settle();
+        p.command(&format!("damage {GUEST} 4 minecraft:generic"));
+        let heard = p.heard();
+        for e in &heard {
+            assert!(e["level"] == "minecraft:overworld" && e["pos"].is_array(), "{e}");
+        }
+        let asked = ["before.block.broken", "before.item.dropped", "before.chat", "before.entity.hurt"];
+        if refuse.is_empty() {
+            let all: Vec<_> = asked.iter().flat_map(|a| [*a, a.strip_prefix("before.").unwrap()]).collect();
+            assert_eq!(names(&heard), all);
+            p.command(&format!("kill {GUEST}"));
+            p.tick(1);
+            assert_eq!(names(&p.heard()), ["player.died"]);
+            p.guest.lan_command("respawn");
+            p.settle();
+            p.tick(2);
+            assert_eq!(names(&p.heard()), ["player.respawn"]);
+        } else {
+            assert_eq!(names(&heard), asked);
+            assert_eq!(p.traces(who), before);
+            p.guest_agrees();
+        }
     }
 }
 
@@ -776,6 +858,7 @@ fn respawning_and_changing_level() {
     let wait = |p: &mut Play, event: &str, who: Who| {
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
+            stream(&mut p.host);
             p.tick(1);
             let heard = p.heard();
             if !heard.is_empty() {
@@ -997,6 +1080,7 @@ fn new_and_loaded_chunks_change_no_block() {
     let deadline = Instant::now() + Duration::from_secs(60);
     while p.host.world.get_block(cell).is_none() {
         p.session(Who::Guest).player.pos = there;
+        stream(&mut p.host);
         p.tick(1);
         assert!(Instant::now() < deadline, "the land there loads");
         std::thread::sleep(Duration::from_millis(5));
@@ -1025,7 +1109,7 @@ fn entities_come_and_go_once() {
     assert_eq!(uuid, p.host.mobs.entities.mobs[0].uuid.to_string());
 
     // It leaves with its chunk and comes back with it, the same entity.
-    let column = crate::world::chunk::chunk_of(b).xz();
+    let column = crate::world::tickets::chunk_of(b.x, b.z);
     p.host.world.unload_test_column(column);
     p.host.mobs.entities.sync_chunk_entities(&mut p.host.world);
     let heard = p.heard();
@@ -1137,12 +1221,7 @@ fn what_a_mod_does_is_told_but_not_asked() {
     let mut host = open(&folder.0);
     let _guest = join(&folder.0, &mut host, GUEST);
     host.run_console_command(&format!("tp {GUEST} {} {} {}", at.x, at.y, at.z));
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while host.world.get_block(at).is_none() {
-        host.tick();
-        assert!(Instant::now() < deadline, "the chunk loads");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    load(&mut host, at);
     host.world.set_block(at - IVec3::Y, Block::GOLD_BLOCK);
     host.poll_mods();
     heard(&host, "recorder");
