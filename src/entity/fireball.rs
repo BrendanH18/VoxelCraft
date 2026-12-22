@@ -34,7 +34,7 @@ pub struct Fireball {
     dir: DVec3,
     age: f32,
     /// Ghast fireball: explodes and can be deflected.
-    pub(super) large: bool,
+    pub large: bool,
     /// A player punched this fireball, so the blast counts as their kill.
     deflected: bool,
     /// v1.0 gap Track 8e: its owner (`Projectile.owner`): the blaze or ghast

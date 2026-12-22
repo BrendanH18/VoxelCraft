@@ -19,7 +19,7 @@ use super::selector::{ENTITY, PLAYER, Selector, itself};
 use super::{Server, Source, Target};
 use crate::entity::mounts::MOB_VEHICLE;
 use crate::entity::targets::{Key, Watch};
-use crate::entity::{MobKind, PlayerId};
+use crate::entity::{Entities, MobKind, PlayerId};
 use crate::rules::GameMode;
 
 /// What a spectator watches: a player, or a vehicle id (a cart's or boat's
@@ -34,6 +34,19 @@ pub enum Camera {
     /// data and reports every test message that prints a session's numbers.
     Holder(crate::entity::holder::Uuid),
     Watch(Watch),
+}
+
+impl Camera {
+    /// The entity it is on, or `None` for a player and one that is gone.
+    pub fn key(self, entities: &Entities) -> Option<Key> {
+        let key = match self {
+            Camera::Player(_) => None,
+            Camera::Entity(id) => entities.vehicle_key(id),
+            Camera::Holder(id) => entities.find_uuid(id),
+            Camera::Watch(w) => entities.find_watch(w),
+        };
+        key.filter(|&k| entities.target_alive(k))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -295,27 +308,7 @@ impl Server<'_> {
                 if self.players[i].session.mode != GameMode::Spectator {
                     return Err(format!("{} is not in spectator mode", self.display_name(Target::Player(i))));
                 }
-                let camera = match target {
-                    None => None,
-                    Some(Target::Player(j)) => Some(Camera::Player(self.players[j].session.id)),
-                    Some(t @ Target::Entity(l, k)) => {
-                        self.levels[l].entities.ensure_mob_ids();
-                        match vehicle_id(&*self.levels[l].entities, k) {
-                            Some(id) => Some(Camera::Entity(id)),
-                            // v1.8 Track 6: any other entity, by UUID where
-                            // it keeps one (given one now, as Java's always
-                            // have), else by the number it was made with.
-                            None => {
-                                self.holder_name_given(t);
-                                let entities = &*self.levels[l].entities;
-                                match entities.target_uuid(k).filter(|u| u.is_some()) {
-                                    Some(id) => Some(Camera::Holder(id)),
-                                    None => entities.watch_of(k).map(Camera::Watch),
-                                }
-                            }
-                        }
-                    }
-                };
+                let camera = target.and_then(|t| self.camera_on(t));
                 // `ServerPlayer.setCamera`: the spectator goes to its camera,
                 // into the camera's level (v1.12 Track 1: a player or an
                 // entity in another level than the spectator's).

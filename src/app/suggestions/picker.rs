@@ -110,7 +110,7 @@ impl Console {
         if self.is_draft() {
             // v1.14 Track 9: `ChatScreen.formatChat`: grey and italic.
             let style = voxelcraft::text::Style::color(voxelcraft::text::GRAY).with_italic(true);
-            ui.styled(4.0, h - 12.0, &voxelcraft::text::Text::styled(shown, &style), WHITE);
+            ui.styled(4.0, h - 12.0, &voxelcraft::text::Text::styled(shown, style), WHITE);
         } else {
             ui.text(4.0, h - 12.0, shown, WHITE);
         }

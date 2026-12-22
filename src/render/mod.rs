@@ -26,7 +26,7 @@ mod auxiliary;
 mod blend;
 mod capture;
 use capture::Capture;
-pub(crate) use capture::save_png;
+pub(crate) use capture::{save_png, write_png};
 mod presentation;
 mod quality;
 pub mod selection;
@@ -52,6 +52,8 @@ pub mod book_art;
 pub mod border;
 pub mod brushable;
 pub mod clouds;
+/// v1.14 Track 9: hitboxes, chunk borders and the debug crosshair.
+pub mod debug_lines;
 mod draws;
 mod edges;
 pub mod entity;
@@ -676,6 +678,7 @@ pub struct Renderer {
     weather: weather::WeatherPass,
     /// v1.7 Track 5: the world border's wall.
     border: border::BorderPass,
+    debug_lines: debug_lines::DebugLines,
     clouds: clouds::CloudPass,
     quad_indices: wgpu::Buffer,
     instances: wgpu::Buffer,
@@ -691,7 +694,8 @@ pub struct Renderer {
     /// The Brightness option (Java's gamma), 0..1, for every lit pass.
     brightness: f32,
     pub stats: RenderStats,
-    pub gpu_name: String,
+    /// The debug text's adapter and driver lines ([`Renderer::device_lines`]).
+    device_lines: [String; 2],
     /// The name wgpu reports for the adapter, used to match it to its Metal device.
     adapter_name: String,
     backend: wgpu::Backend,
@@ -868,6 +872,7 @@ const SKY_WGSL: &str = view_shader!("sky", "sky_common", "color", "materials");
 const CLOUDS_WGSL: &str = view_shader!("clouds", "sky_common", "color");
 const WEATHER_WGSL: &str = view_shader!("weather", "sky_common", "color", "lightmap", "fog");
 const BORDER_WGSL: &str = view_shader!("border");
+const DEBUG_LINES_WGSL: &str = view_shader!("debug_lines");
 
 /// Specialize away paging branches on adapters that can hold all block
 /// layers. On smaller devices the shader divides by the same constant
@@ -1117,7 +1122,7 @@ impl Renderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
@@ -1217,6 +1222,7 @@ impl Renderer {
             block_models = block_model::BlockModelPass::new(&device, &layout, world_format, paged_blocks, inputs);
             weather = weather::WeatherPass::new(&device, &layout, world_format);
             border = border::BorderPass::new(&device, &layout, world_format, paged_blocks);
+            debug_lines = debug_lines::DebugLines::new(&device, &layout, world_format);
             clouds = clouds::CloudPass::new(&device, &layout, world_format);
             panorama = panorama::PanoramaPass::new(&device, format);
         }
@@ -1292,6 +1298,7 @@ impl Renderer {
             held_models: Vec::new(),
             weather,
             border,
+            debug_lines,
             clouds,
             quad_indices,
             instances,
@@ -1307,7 +1314,7 @@ impl Renderer {
             vsync,
             brightness: 0.5,
             stats: RenderStats::default(),
-            gpu_name,
+            device_lines: support::device_lines(&info),
             adapter_name: info.name.clone(),
             backend: info.backend,
             visible: Vec::new(),
@@ -1381,6 +1388,16 @@ impl Renderer {
     pub fn present_modes(&self) -> (wgpu::PresentMode, wgpu::PresentMode) {
         let requested = self.config.present_mode;
         (requested, resolve_present_mode(requested, &self.present_modes))
+    }
+
+    /// Whether the terrain's draws go to the device as one buffer.
+    pub fn multi_draw(&self) -> bool {
+        self.draws.in_a_buffer()
+    }
+
+    /// The adapter with its kind, and the graphics API with its driver.
+    pub fn device_lines(&self) -> &[String; 2] {
+        &self.device_lines
     }
 
     /// Current GPU memory telemetry; device totals are absent on backends without an allocator report.
@@ -2623,6 +2640,7 @@ mod tests {
             ("entity", ENTITY_WGSL),
             ("particles", PARTICLES_WGSL),
             ("border", BORDER_WGSL),
+            ("debug_lines", DEBUG_LINES_WGSL),
             ("overlay", OVERLAY_WGSL),
             ("blur", include_str!("shaders/blur.wgsl")),
             ("edges", include_str!("shaders/edges.wgsl")),

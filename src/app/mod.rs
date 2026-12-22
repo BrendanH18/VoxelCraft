@@ -27,6 +27,7 @@ mod crafter;
 mod creative;
 mod credits;
 mod death;
+mod debug;
 mod dialogs;
 mod dimension;
 mod distortion;
@@ -77,6 +78,7 @@ mod save;
 mod scoreboard;
 mod screen;
 mod screen_keys;
+mod screenshots;
 mod search;
 pub(crate) mod server;
 mod server_admin;
@@ -90,7 +92,9 @@ mod settings;
 mod sign_edit;
 mod skins;
 mod smithing;
+mod smooth;
 mod sound_instances;
+mod spectator;
 mod split;
 mod startup;
 mod statistics;
@@ -368,9 +372,11 @@ struct Game {
     fps: f64,
     cpu_ms: f64,
     show_debug: bool,
-    /// A debug key combination was used while the debug key was held
-    /// (v1.0 gap track 6b), so letting it go doesn't toggle the overlay.
-    debug_key_used: bool,
+    /// v1.14 Track 9: the debug keys, the debug text's entries and the
+    /// screenshots on their way to disk.
+    debug: debug::Debug,
+    shots: screenshots::Shots,
+    smooth: smooth::SmoothCamera,
     /// Short message above the hotbar (item names, mode changes).
     /// v1.8 Track 5: styled, for an item's name.
     popup: (voxelcraft::text::Text, Instant),
@@ -762,12 +768,17 @@ fn read_level(storage: &Storage, replacing: bool) -> Result<Option<LevelInfo>, S
 /// the title screen), which a server never runs, so a use there in a server
 /// is a bug and stops it with a message; the few a server's tick reaches ask
 /// [`Gpu::get_mut`].
+#[derive(Default)]
 pub(crate) struct Gpu(Option<Renderer>);
 
 impl Gpu {
     /// A dedicated server's: no renderer.
     fn none() -> Self {
         Self(None)
+    }
+
+    fn get(&self) -> Option<&Renderer> {
+        self.0.as_ref()
     }
 
     /// The renderer, if the game has a window.
@@ -1116,7 +1127,9 @@ impl ApplicationHandler for App {
             WindowEvent::ModifiersChanged(m) => game.modifiers = m.state(),
             WindowEvent::Focused(false) => {
                 // Like Minecraft: switching away pauses (not in scripted runs).
+                game.debug.let_go();
                 if game.had_focus
+                    && game.settings.pause_on_lost_focus
                     && game.settings_path.is_some()
                     && !game.menu.is_open()
                     && !game.session.vitals.is_dead()
@@ -1133,6 +1146,12 @@ impl ApplicationHandler for App {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let PhysicalKey::Code(code) = event.physical_key else { return };
+                // v1.14 Track 9: the screenshot, fullscreen and debug keys
+                // come before any screen.
+                if game.debug_key_event(code, event.state, event.repeat) {
+                    game.keys.remove(&keys::Input::Key(code));
+                    return;
+                }
                 match event.state {
                     ElementState::Pressed => {
                         if game.console_key(&event)
@@ -1182,6 +1201,9 @@ impl ApplicationHandler for App {
                 let input = keys::Input::Mouse(button);
                 if !pressed {
                     game.keys.remove(&input);
+                }
+                if game.debug.switching() || (pressed && !game.menu.captures_key() && game.global_key(input)) {
+                    return;
                 }
                 if game.console.open {
                     // v1.8 Track 5: `ChatScreen.mouseClicked`, the left button.
@@ -1300,15 +1322,10 @@ impl ApplicationHandler for App {
             && game.benchmark.is_none()
         {
             game.frame_limit.input();
-            let k = MOUSE_SENSITIVITY * game.settings.sensitivity;
-            let sign = |invert: bool| if invert { -1.0 } else { 1.0 };
-            game.session.player.look(
-                delta.0 as f32 * k * sign(game.settings.invert_mouse_x),
-                delta.1 as f32 * k * sign(game.settings.invert_mouse_y),
-            );
-            // R11: `Entity.turn` → `AbstractBoat.onPassengerTurned`: every
-            // mouse move is held within 105° of the boat (`clampRotation`).
-            game.mobs.entities.clamp_boat_rider(&mut game.session.player, crate::entity::PlayerId::HOST);
+            if !game.smooth.takes(delta) {
+                let k = MOUSE_SENSITIVITY * game.settings.sensitivity;
+                game.turn_player(delta.0 as f32 * k, delta.1 as f32 * k);
+            }
         }
     }
 
@@ -1514,19 +1531,6 @@ impl Game {
     /// A key or mouse button let go during play.
     fn on_release(&mut self, input: keys::Input) {
         let bindings = self.settings.keys;
-        // Java's `KeyboardHandler.keyPress`: with the debug modifier and
-        // the overlay on one key, the overlay toggles when it is let go,
-        // unless a debug key was used while it was held.
-        if !self.menu.is_open()
-            && !self.console.open
-            && self.debug_keys_shared()
-            && bindings.actions(input).any(|a| a == keys::Action::DebugModifier)
-        {
-            if !self.debug_key_used {
-                self.show_debug = !self.show_debug;
-            }
-            self.debug_key_used = false;
-        }
         if self.menu.is_open() || self.console.open || self.inventory_open || !self.mouse_grabbed {
             return;
         }
@@ -1643,40 +1647,11 @@ impl Game {
                 self.show_popup(if muted { "Sound off" } else { "Sound on" });
             }
             A::ToggleGui => self.show_hud = !self.show_hud,
-            // Java's default binds the debug modifier and the overlay to
-            // the same key: the overlay toggles when it is let go, unless a
-            // debug key was used while it was held (`usedDebugKeyAsModifier`).
-            // v1.0 gap track 6c: bound apart, the overlay key toggles it
-            // when pressed.
-            A::DebugOverlay if !self.debug_keys_shared() => self.show_debug = !self.show_debug,
-            A::DebugOverlay => {}
-            A::DebugModifier => self.debug_key_used = false,
-            // v1.0 gap track 6b: F3+H, `KeyboardHandler.handleDebugKeys`.
-            A::AdvancedTooltips if self.held(A::DebugModifier) => {
-                self.debug_key_used = true;
-                self.settings.advanced_tooltips = !self.settings.advanced_tooltips;
-                // v1.0 gap track 6c: in chat, as `debugFeedbackTranslated`
-                // puts it (`showDebugChat`).
-                self.chat_line(lan::debug_line(if self.settings.advanced_tooltips {
-                    "Advanced tooltips: shown"
-                } else {
-                    "Advanced tooltips: hidden"
-                }));
-                self.save_settings_or_show();
-            }
-            A::AdvancedTooltips => {}
             A::TogglePerspective => self.camera.cycle(),
+            A::SmoothCamera if !self.inventory_open && !self.console.open => self.smooth.toggle(),
             A::Fullscreen => {
-                // Leaves whatever fullscreen the window is in, or enters the
-                // chosen mode (borderless if the option is Off).
                 let w = &self.renderer.window;
-                self.settings.fullscreen = match fullscreen::Mode::current(w) {
-                    fullscreen::Mode::Off if self.settings.fullscreen == fullscreen::Mode::Off => {
-                        fullscreen::Mode::Borderless
-                    }
-                    fullscreen::Mode::Off => self.settings.fullscreen,
-                    _ => fullscreen::Mode::Off,
-                };
+                self.settings.fullscreen = self.settings.fullscreen.toggled(w);
                 self.settings.fullscreen.apply(w);
                 self.save_settings_or_show();
             }
@@ -3288,6 +3263,9 @@ impl Game {
         }
         self.recipe_book_frame();
         self.anvil_frame();
+        self.screenshots_frame();
+        self.debug_frame();
+        self.smooth_camera_frame(elapsed.as_secs_f64());
         self.screen_focus_frame();
         // Benchmark scenes take no controller input (a stray Start would pause sampling).
         if self.lan.client.is_none() && self.benchmark.is_none() {
@@ -3612,6 +3590,7 @@ impl Game {
         self.renderer.set_weather(&self.weather_verts);
         let border = self.border_wall(camera, scene.alpha);
         self.renderer.set_world_border(&border);
+        self.draw_debug_shapes(camera, (forward, view_effect), &draw, alpha);
         // v0.18 Track 9: the captions as heard from the camera this frame.
         {
             let forward = self.session.player.forward().as_dvec3();

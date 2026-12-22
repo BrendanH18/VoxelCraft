@@ -131,6 +131,10 @@ impl<H: OptionsHost> Screen<H> for KeyBinds {
         "Key Binds".into()
     }
 
+    fn captures_key(&self) -> bool {
+        self.selected.is_some()
+    }
+
     fn list(&self, _: &H, (sw, sh): Size) -> Option<Rect> {
         let (left, w) = row_span(sw);
         Some([left - 4.0, HEADER, w + 18.0, (sh - HEADER - FOOTER).max(ROW_H)])

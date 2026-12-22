@@ -25,8 +25,6 @@ const JUMP_STRENGTH: f32 = 0.42;
 const SNEAKING_SPEED: f32 = 0.3;
 /// `UseEffects.DEFAULT.speedMultiplier`.
 const ITEM_USE_SPEED: f32 = 0.2;
-/// `Abilities.flyingSpeed`.
-const FLYING_SPEED: f32 = 0.05;
 /// `LocalPlayer.aiStep`: ticks a second jump press has to toggle flight.
 const FLIGHT_TOGGLE_WINDOW: u8 = 7;
 /// `Attributes.STEP_HEIGHT` for players, as `maxUpStep` returns it.
@@ -446,7 +444,7 @@ impl Player {
         if self.flying {
             let ya = input.jump as i32 - shift as i32;
             if ya != 0 {
-                dm.y += (ya as f32 * FLYING_SPEED * 3.0) as f64;
+                dm.y += (ya as f32 * self.fly_speed * 3.0) as f64;
             }
         }
 
@@ -676,7 +674,7 @@ impl Player {
             }
         } else if self.flying {
             // `Player.getFlyingSpeed`.
-            if self.sprinting { FLYING_SPEED * 2.0 } else { FLYING_SPEED }
+            if self.sprinting { self.fly_speed * 2.0 } else { self.fly_speed }
         } else if self.sprinting {
             0.025999999
         } else {

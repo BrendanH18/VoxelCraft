@@ -118,6 +118,9 @@ pub struct Player {
     /// v1.8 Track 6: while `/spectate` watches an entity, its eye height,
     /// so the view is from its eyes (`Camera.setup` on the camera entity).
     pub spectated_eye: Option<f64>,
+    /// v1.14 Track 9: `Abilities.flyingSpeed`, which a spectator's mouse
+    /// wheel changes until the game mode does.
+    pub fly_speed: f32,
     /// v1.0 Track 5: the worn boots' Soul Speed (see [`soul_speed`]).
     pub soul: soul_speed::SoulSpeed,
     /// Minecart this player is riding.
@@ -351,6 +354,7 @@ impl Player {
             speed_attribute: None,
             attrs: BodyAttributes::default(),
             spectated_eye: None,
+            fly_speed: crate::spectating::FLY_SPEED,
             soul: Default::default(),
             vehicle: None,
             hands_busy: false,

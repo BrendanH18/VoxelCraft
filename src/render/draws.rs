@@ -68,6 +68,11 @@ impl Draws {
         Self { indirect, ..Default::default() }
     }
 
+    /// Whether the draws go to the device in a buffer.
+    pub fn in_a_buffer(&self) -> bool {
+        self.indirect
+    }
+
     pub fn clear(&mut self) {
         for list in self.lists.as_flattened_mut() {
             list.args.clear();

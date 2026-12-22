@@ -21,6 +21,8 @@ pub struct Shot {
     height: u32,
     row: u32,
     bgra: bool,
+    /// A dumped texture keeps its transparency; the window has none.
+    alpha: bool,
     /// 0 while the GPU works, 1 once the buffer can be read, 2 if it can't.
     state: Arc<AtomicU8>,
 }
@@ -42,20 +44,22 @@ impl Shot {
             return Err("the frame couldn't be read back".into());
         }
         let mapped = self.buffer.slice(..).get_mapped_range().map_err(|e| e.to_string())?;
-        let pixels = unpad(&mapped, self.width, self.row, self.bgra);
+        let pixels = unpad(&mapped, self.width, self.row, self.bgra, self.alpha);
         drop(mapped);
         self.buffer.unmap();
         Ok((self.width, self.height, pixels))
     }
 }
 
-/// Rows of `width` pixels without the padding a copy needs, as opaque RGBA.
-fn unpad(padded: &[u8], width: u32, row: u32, bgra: bool) -> Vec<u8> {
+/// Rows of `width` pixels without the padding a copy needs, as RGBA, opaque
+/// unless `alpha`.
+fn unpad(padded: &[u8], width: u32, row: u32, bgra: bool, alpha: bool) -> Vec<u8> {
     let line = width as usize * 4;
     let mut pixels = Vec::with_capacity(padded.len() / row as usize * line);
     for padded in padded.chunks_exact(row as usize) {
         for px in padded[..line].as_chunks::<4>().0 {
-            pixels.extend_from_slice(&if bgra { [px[2], px[1], px[0], 255] } else { [px[0], px[1], px[2], 255] });
+            let a = if alpha { px[3] } else { 255 };
+            pixels.extend_from_slice(&if bgra { [px[2], px[1], px[0], a] } else { [px[0], px[1], px[2], a] });
         }
     }
     pixels
@@ -93,11 +97,22 @@ impl Renderer {
     }
 
     pub(super) fn copy_shot(&mut self, texture: &wgpu::Texture) {
-        self.shot = Request::Taken(self.start_shot(texture));
+        self.shot = Request::Taken(self.start_shot(texture, false));
     }
 
-    fn start_shot(&mut self, texture: &wgpu::Texture) -> Result<Shot, String> {
-        let (width, height) = (texture.width(), texture.height());
+    /// F3+S: copies the textures this game changes while it runs or puts
+    /// together itself, each with the file name it is saved under. A
+    /// texture's layers follow one another down the picture.
+    pub fn dump_textures(&mut self) -> Vec<(&'static str, Result<Shot, String>)> {
+        let [skins, mobs] = self.entities.sheets();
+        let textures = [("ui_images", self.ui_images.clone()), ("player_skins", skins), ("mob_atlas", mobs)];
+        textures.map(|(name, texture)| (name, self.start_shot(&texture, true))).into()
+    }
+
+    fn start_shot(&mut self, texture: &wgpu::Texture, alpha: bool) -> Result<Shot, String> {
+        let (width, layers) = (texture.width(), texture.depth_or_array_layers());
+        let rows = texture.height();
+        let height = rows.checked_mul(layers).ok_or("the texture is too large to read")?;
         let (row, size) = presentation::read_layout(width, height, self.device.limits().max_buffer_size)?;
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("screenshot"),
@@ -110,13 +125,9 @@ impl Renderer {
             texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
                 buffer: &buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(row),
-                    rows_per_image: Some(height),
-                },
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(rows) },
             },
-            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            wgpu::Extent3d { width, height: rows, depth_or_array_layers: layers },
         );
         self.last_submission = self.queue.submit([encoder.finish()]);
         let state = Arc::new(AtomicU8::new(0));
@@ -131,6 +142,7 @@ impl Renderer {
             height,
             row,
             bgra: presentation::bgra(texture.format()),
+            alpha,
             state,
         })
     }
@@ -142,7 +154,9 @@ mod tests {
     fn rows_lose_their_padding_and_become_opaque_rgba() {
         // Two rows of one pixel each, padded to 8 bytes, in BGRA.
         let padded = [1, 2, 3, 0, 9, 9, 9, 9, 4, 5, 6, 7, 9, 9, 9, 9];
-        assert_eq!(super::unpad(&padded, 1, 8, true), [3, 2, 1, 255, 6, 5, 4, 255]);
-        assert_eq!(super::unpad(&padded, 1, 8, false), [1, 2, 3, 255, 4, 5, 6, 255]);
+        assert_eq!(super::unpad(&padded, 1, 8, true, false), [3, 2, 1, 255, 6, 5, 4, 255]);
+        assert_eq!(super::unpad(&padded, 1, 8, false, false), [1, 2, 3, 255, 4, 5, 6, 255]);
+        // A dumped texture keeps what is see-through.
+        assert_eq!(super::unpad(&padded, 1, 8, false, true), [1, 2, 3, 0, 4, 5, 6, 7]);
     }
 }

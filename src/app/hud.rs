@@ -9,11 +9,10 @@ use crate::render::ui::{Color, Ui, UiVertex, WHITE};
 use crate::simulation::effects::{self, Effects};
 use crate::simulation::experience::Experience;
 use crate::world::block::tex;
-use crate::world::chunk::{chunk_of, local_of};
 
 use super::gui::style::{self, token};
 use super::recipe_book::Rect;
-use super::survival::{self, AIR_BUBBLES, MAX_AIR, MAX_HEALTH};
+use super::survival::{self, AIR_BUBBLES, MAX_AIR};
 use super::{Container, Game, GameMode, item_title};
 use voxelcraft::text::Text;
 
@@ -116,8 +115,6 @@ const CRAFT_H: f32 = 3.0 * SLOT + 14.0;
 /// sits at Java's y 84 (`InventoryScreen`'s slots, frames a pixel up-left).
 const SURVIVAL_TOP: f32 = 84.0 - 1.0 - 18.0;
 
-const DEBUG_TEXT: Color = [0.88, 0.88, 0.88, 1.0];
-const HIGHLIGHT: Color = [1.0, 1.0, 0.6, 1.0];
 /// Duration of the red screen flash after taking damage.
 pub(super) const HURT_FLASH: f32 = 0.3;
 
@@ -221,8 +218,9 @@ impl Game {
         }
 
         // Crosshair: `Hud.extractCrosshair` draws it, and its attack
-        // indicator, in first person only (v1.0 Track 9).
-        if hud && !self.session.vitals.is_dead() && self.camera.first_person() {
+        // indicator, in first person only (v1.0 Track 9), and the debug
+        // text's axes in its place (v1.14 Track 9).
+        if hud && !self.session.vitals.is_dead() && self.camera.first_person() && !self.axes_crosshair() {
             let (cx, cy) = ((sw / 2.0).floor(), (sh / 2.0).floor());
             ui.rect(cx - 5.0, cy - 0.5, 10.0, 1.0, [1.0, 1.0, 1.0, 0.85]);
             ui.rect(cx - 0.5, cy - 5.0, 1.0, 10.0, [1.0, 1.0, 1.0, 0.85]);
@@ -276,9 +274,6 @@ impl Game {
         }
         // v1.13 Track 10: mods' HUDs, over the game's own.
         self.mods_hud_ui(&mut ui, &self.lan.profile, || self.dial_of(&self.session.player));
-        if hud && self.show_debug {
-            self.debug_ui(&mut ui);
-        }
         if let Some(t) = self.session.sleeping {
             // Falling asleep: the screen fades to black.
             let k = (t / super::bed::SLEEP_TIME).min(1.0);
@@ -303,6 +298,11 @@ impl Game {
         if self.session.vitals.is_dead() && !self.respawn_due {
             self.death_ui(&mut ui);
         } else if self.menu.is_open() {
+            // `Gui.extractRenderState`: the debug text is over every screen
+            // but the one that edits it.
+            if self.menu.top_is_debug_options() {
+                self.debug_overlay_ui(&mut ui);
+            }
             if self.menu.blurs() && self.settings.menu_blur > 0 {
                 blur_from = Some(ui.verts.len());
             }
@@ -311,6 +311,8 @@ impl Game {
             style::container_backdrop(&mut ui);
             container_open = true;
             self.inventory_ui(&mut ui);
+        } else if self.debug.switching() {
+            self.switcher_ui(&mut ui);
         } else if !self.console.open && !self.mouse_grabbed && self.screenshot.is_none() {
             ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.0, 0.35]);
             let msg = "Click to play  -  Esc for the menu";
@@ -333,13 +335,16 @@ impl Game {
         if captions && !self.menu.is_open() {
             self.captions_ui(&mut ui);
         }
+        if !self.menu.top_is_debug_options() {
+            self.debug_overlay_ui(&mut ui);
+        }
         // v1.10 Track 2: the loading overlay over every screen.
         if let Some(opacity) = self.loading.and_then(|o| o.opacity(now)) {
             super::loading::draw(&mut ui, opacity, self.settings.monochrome_logo);
         }
         // F3 already includes the same FPS measurement. Draw last so the
         // compact counter stays readable above menus and screen effects.
-        if self.settings.show_fps && self.show_hud && !self.show_debug {
+        if self.settings.show_fps && self.show_hud && !self.debug_shows(super::debug::entries::Entry::FPS) {
             let text = if self.fps > 0.0 { format!("{:.0} FPS", self.fps) } else { "-- FPS".into() };
             ui.rect(3.0, 3.0, Ui::text_width(&text) + 6.0, 13.0, style::veil(0, 0.5));
             ui.text(6.0, 6.0, &text, WHITE);
@@ -2126,207 +2131,6 @@ impl Game {
         lines.extend(self.advanced_lines(&stack));
         self.lines_tooltip(ui, &item_title(&stack), WHITE, &lines);
     }
-
-    /// Draw F3 world/player statistics, including completed gameplay ticks and offline pause state.
-    fn debug_ui(&self, ui: &mut Ui) {
-        let p = self.session.player.pos;
-        let b = p.floor().as_ivec3();
-        let c = chunk_of(b);
-        let l = local_of(b);
-        let f = self.session.player.forward();
-        let facing = if f.x.abs() > f.z.abs() {
-            if f.x > 0.0 { "east (+X)" } else { "west (-X)" }
-        } else if f.z > 0.0 {
-            "south (+Z)"
-        } else {
-            "north (-Z)"
-        };
-        let hours = (self.day_time * 24.0 + 6.0) % 24.0;
-        let s = self.renderer.stats;
-        let biome = self.world.generator.column(b.x, b.z).biome;
-        let target = self
-            .target()
-            .and_then(|(pos, _)| self.world.get_block(pos).map(|blk| (pos, blk)))
-            .map(|(pos, blk)| format!("Looking at: {} @ {} {} {}", blk.name(), pos.x, pos.y, pos.z))
-            .unwrap_or_else(|| "Looking at: nothing".into());
-
-        // v1.10 Track 6 (PLY-03d): each line with whether
-        // `reduced_debug_info` keeps it ([`debug_lines`]).
-        let left = [
-            (true, format!("VoxelCraft {}", env!("CARGO_PKG_VERSION"))),
-            (
-                true,
-                format!(
-                    "{:.0} fps ({:.2} ms cpu){}",
-                    self.fps,
-                    self.cpu_ms,
-                    if self.renderer.vsync() { " vsync" } else { "" }
-                ),
-            ),
-            (true, String::new()),
-            (false, format!("XYZ: {:.3} / {:.3} / {:.3}", p.x, p.y, p.z)),
-            (false, format!("Block: {} {} {}", b.x, b.y, b.z)),
-            (false, format!("Chunk: {} {} {} in {} {} {}", l.x, l.y, l.z, c.x, c.y, c.z)),
-            (
-                false,
-                format!(
-                    "Facing: {facing} ({:.1} / {:.1})",
-                    self.session.player.yaw.to_degrees(),
-                    self.session.player.pitch.to_degrees()
-                ),
-            ),
-            (
-                false,
-                match self.dimension {
-                    crate::world::terrain::Dimension::Overworld => format!("Biome: {biome:?}"),
-                    d if let Some(nether) = self.world.generator.nether_biome_at(b) => {
-                        format!("Biome: minecraft:{} ({})", nether.name(), d.name())
-                    }
-                    d => format!("Dimension: {}", d.name()),
-                },
-            ),
-            (
-                false,
-                format!(
-                    "Weather: {} ({:.0} s left)",
-                    if self.weather.raining { "rain" } else { "clear" },
-                    self.weather.timer
-                ),
-            ),
-            (true, format!("Game mode: {}", self.session.mode.name())),
-            (
-                true,
-                format!(
-                    "Health: {:.1} / {}, air: {:.1} / {}{}",
-                    self.session.vitals.health,
-                    MAX_HEALTH,
-                    self.session.vitals.air,
-                    MAX_AIR,
-                    if self.session.vitals.is_dead() { " (dead)" } else { "" }
-                ),
-            ),
-            (false, format!("Time: {:02}:{:02}", hours as u32, (hours.fract() * 60.0) as u32)),
-            (
-                true,
-                format!(
-                    "Tick: {} (20 Hz{})",
-                    self.clock.ticks(),
-                    if (self.menu.is_open() || self.console.open) && self.agents.host.is_none() {
-                        ", paused"
-                    } else {
-                        ""
-                    }
-                ),
-            ),
-            (
-                false,
-                format!(
-                    "Mode: {}{}{}",
-                    if self.session.player.flying { "flying" } else { "walking" },
-                    if self.session.player.on_ground { ", on ground" } else { "" },
-                    if self.session.player.in_water { ", swimming" } else { "" },
-                ),
-            ),
-            (true, String::new()),
-            (false, target),
-        ];
-        let terrain = s.coverage[0];
-        let right = [
-            (true, self.renderer.gpu_name.clone()),
-            (
-                true,
-                format!(
-                    "Render distance: {} chunks ({} blocks)",
-                    self.world.render_distance(),
-                    self.world.render_distance() * 32
-                ),
-            ),
-            (
-                true,
-                format!("Chunks: {} loaded, {} meshed, {} visible", self.world.loaded_chunks(), s.meshes, s.visible),
-            ),
-            (true, format!("Draws: {} in {} passes, {:.2}M quads", s.draw_calls, s.passes, s.quads as f64 / 1e6)),
-            (
-                true,
-                format!(
-                    "Terrain: {}/{} columns, {:.0}/{:.0} blocks",
-                    terrain.complete, terrain.columns, terrain.resident, terrain.requested
-                ),
-            ),
-            (
-                true,
-                format!(
-                    "Quad memory: {:.1} MB used, {:.1} MB reserved",
-                    s.gpu_used_bytes as f64 / 1e6,
-                    s.gpu_bytes as f64 / 1e6
-                ),
-            ),
-            (
-                true,
-                format!(
-                    "Uploads: {:.1} KiB, {} discarded meshes since load",
-                    (s.buffer_uploads + s.texture_uploads) as f64 / 1024.,
-                    self.world.mesh_stats().discarded
-                ),
-            ),
-            (true, format!("Workers: {}, jobs in flight: {}", self.world.worker_threads(), self.world.pending_jobs())),
-            (
-                true,
-                format!("Water: {} active, last tick {:.2} ms", self.world.active_fluids(), self.world.fluid_tick_ms()),
-            ),
-        ];
-        let [mobs, falling] = self.mobs_debug_lines();
-        let right = right.into_iter().chain([
-            (true, mobs),
-            (true, falling),
-            (false, format!("Seed: {}", self.world.generator.seed)),
-        ]);
-        let reduced = self.gamerules.bool("reduced_debug_info");
-        // v1.13 Track 3: a mod's mob under the crosshair.
-        let left = debug_lines(left.into_iter().chain(self.custom_mob_line().map(|l| (false, l))), reduced);
-        let right = debug_lines(right, reduced);
-
-        for (i, line) in left.iter().enumerate() {
-            if !line.is_empty() {
-                let color = if i == 0 { HIGHLIGHT } else { DEBUG_TEXT };
-                ui.label(2.0, 2.0 + i as f32 * 10.0, line, color);
-            }
-        }
-        let sw = ui.size().0;
-        let left_ends: Vec<f32> =
-            left.iter().map(|l| if l.is_empty() { 0.0 } else { 2.0 + Ui::text_width(l) }).collect();
-        let mut row = 0;
-        for line in right {
-            let x = sw - Ui::text_width(&line) - 2.0;
-            row = debug_right_row(&left_ends, row, x);
-            ui.label(x, 2.0 + row as f32 * 10.0, &line, DEBUG_TEXT);
-            row += 1;
-        }
-    }
-}
-
-/// v1.10 Track 6 (PLY-03d): the F3 lines to draw, each given with whether
-/// `reduced_debug_info` keeps it. Java's `DebugScreenEntryList` shows only
-/// the entries whose `isAllowed(showOnlyReducedInfo)` holds: the version,
-/// frame rate, tick rate, memory, system specs and render statistics stay;
-/// position, facing, biome, light, day, environment attributes, speed and
-/// the block or entity looked at go. The seed goes with them, and lines
-/// Java has no entry for follow what they show (game mode, health and the
-/// tick count stay; time of day, weather and movement go).
-fn debug_lines(lines: impl IntoIterator<Item = (bool, String)>, reduced: bool) -> Vec<String> {
-    lines.into_iter().filter(|(kept, _)| *kept || !reduced).map(|(_, line)| line).collect()
-}
-
-/// The first row at or after `row` where a right-column line starting at
-/// `x` clears the left column's text (`left_ends`, the right edge of each
-/// left line, 0 for a blank one) by a small gap, so a narrow window moves
-/// the line down instead of drawing it over the left column.
-fn debug_right_row(left_ends: &[f32], mut row: usize, x: f32) -> usize {
-    const GAP: f32 = 6.0;
-    while left_ends.get(row).is_some_and(|&end| end > 0.0 && x < end + GAP) {
-        row += 1;
-    }
-    row
 }
 
 /// Small integer hash for HUD jitter.
@@ -2505,31 +2309,4 @@ pub(super) fn spyglass_overlay(ui: &mut Ui, sw: f32, sh: f32, ticks: u32) {
 fn enchant_lines(stack: &Stack) -> Vec<(String, bool)> {
     let id = if stack.item == Item::ENCHANTED_BOOK { "stored_enchantments" } else { "enchantments" };
     if voxelcraft::inventory::extra::shows(stack, id) { stack.enchants.lines() } else { Vec::new() }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{debug_lines, debug_right_row};
-
-    /// v1.10 Track 6 (PLY-03d): `reduced_debug_info` drops the lines
-    /// Java's `isAllowed(true)` refuses and keeps the rest in order.
-    #[test]
-    fn reduced_debug_info_keeps_only_the_allowed_lines() {
-        let lines = || [(true, "VoxelCraft"), (false, "XYZ: 1 / 2 / 3"), (true, "Tick: 4"), (false, "Seed: 5")];
-        let all = debug_lines(lines().map(|(k, l)| (k, l.to_owned())), false);
-        assert_eq!(all, ["VoxelCraft", "XYZ: 1 / 2 / 3", "Tick: 4", "Seed: 5"]);
-        let reduced = debug_lines(lines().map(|(k, l)| (k, l.to_owned())), true);
-        assert_eq!(reduced, ["VoxelCraft", "Tick: 4"]);
-    }
-
-    #[test]
-    fn f3_right_column_moves_down_past_wide_left_lines() {
-        // Rows 0 and 1 reach x 300; row 2 is blank; row 3 reaches x 100.
-        let left = [300.0, 300.0, 0.0, 100.0];
-        assert_eq!(debug_right_row(&left, 0, 400.0), 0, "room beside a left line");
-        assert_eq!(debug_right_row(&left, 0, 250.0), 2, "skips both overlapping rows");
-        assert_eq!(debug_right_row(&left, 3, 104.0), 4, "too close to row 3's text");
-        assert_eq!(debug_right_row(&left, 3, 106.0), 3, "clears row 3 by the gap");
-        assert_eq!(debug_right_row(&left, 9, 0.0), 9, "below the left column");
-    }
 }

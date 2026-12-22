@@ -327,6 +327,9 @@ pub struct Settings {
     /// v1.14 Track 9: Reduced Debug Info (`reducedDebugInfo`, off): the
     /// `reduced_debug_info` game rule's limits for this player alone.
     pub reduced_debug_info: bool,
+    /// v1.14 Track 9: Debug Text GUI Scale (`debugGuiScale`): -1 the same
+    /// as the rest of the screen, 0 Auto.
+    pub debug_gui_scale: i32,
     /// v1.10 Track 2 (UX-03b): Monochrome Logo
     /// (`darkMojangStudiosBackground`, off): the loading overlay's
     /// background black instead of the brand red (`LoadingOverlay`).
@@ -697,6 +700,7 @@ impl Default for Settings {
             chat_links_prompt: true,
             pause_on_lost_focus: true,
             reduced_debug_info: false,
+            debug_gui_scale: 0,
             monochrome_logo: false,
             darkness_effect_scale: 1.0,
             voice_volume: 1.0,
@@ -894,6 +898,7 @@ impl Settings {
             "chatLinksPrompt" => flag(&mut self.chat_links_prompt),
             "pauseOnLostFocus" => flag(&mut self.pause_on_lost_focus),
             "reducedDebugInfo" => flag(&mut self.reduced_debug_info),
+            "debugGuiScale" => self.debug_gui_scale = value.parse().unwrap_or(self.debug_gui_scale),
             "autoSuggestions" => flag(&mut self.chat.suggestions),
             "saveChatDrafts" => flag(&mut self.chat.drafts),
             "darkMojangStudiosBackground" => flag(&mut self.monochrome_logo),
@@ -1048,8 +1053,12 @@ impl Settings {
         ));
         // v1.14 Track 9.
         out.push_str(&format!(
-            "pauseOnLostFocus={}\nreducedDebugInfo={}\nautoSuggestions={}\nsaveChatDrafts={}\n",
-            self.pause_on_lost_focus, self.reduced_debug_info, self.chat.suggestions, self.chat.drafts
+            "pauseOnLostFocus={}\nreducedDebugInfo={}\ndebugGuiScale={}\nautoSuggestions={}\nsaveChatDrafts={}\n",
+            self.pause_on_lost_focus,
+            self.reduced_debug_info,
+            self.debug_gui_scale,
+            self.chat.suggestions,
+            self.chat.drafts
         ));
         let c = &self.chat;
         out.push_str(&format!(
@@ -1128,6 +1137,7 @@ impl Settings {
             self.set_sound_volume(source, self.sound_volume(source).clamp(0.0, 1.0));
         }
         self.gui_scale = self.gui_scale.min(MAX_GUI_SCALE);
+        self.debug_gui_scale = self.debug_gui_scale.clamp(-1, MAX_GUI_SCALE as i32);
         self.mipmap_levels = self.mipmap_levels.clamp(MIPMAP_LEVELS.0, MIPMAP_LEVELS.1);
         self.biome_blend = self.biome_blend.min(BIOME_BLEND.1);
         self.menu_blur = self.menu_blur.clamp(MENU_BLUR.0, MENU_BLUR.1);
@@ -1859,6 +1869,7 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
             chat_links_prompt: false,
             pause_on_lost_focus: false,
             reduced_debug_info: true,
+            debug_gui_scale: 2,
             monochrome_logo: true,
             darkness_effect_scale: 0.5,
             voice_volume: 0.25,

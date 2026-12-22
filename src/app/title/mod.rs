@@ -18,7 +18,7 @@ use std::time::Instant;
 use glam::{DVec3, Vec3};
 use voxelcraft::lan::mods::{Mismatch, ModList};
 use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
-use winit::keyboard::ModifiersState;
+use winit::keyboard::{ModifiersState, PhysicalKey};
 use winit::window::CursorGrabMode;
 
 use crate::render::FrameParams;
@@ -28,6 +28,7 @@ use crate::simulation::difficulty::Difficulty;
 use crate::update::State;
 
 use super::gui::{self, Clipboard, Key, Nav, Notice, Step, SystemClipboard};
+use super::keys::{Action as KeyAction, Input};
 use super::options::OptionsHost;
 use super::settings::Settings;
 use super::{GameMode, Shell};
@@ -41,7 +42,7 @@ mod mods_differ;
 mod multiplayer;
 mod optimize;
 pub(in crate::app) mod prompts;
-mod recover;
+pub(in crate::app) mod recover;
 pub(in crate::app) mod rules;
 mod select;
 mod update;
@@ -306,6 +307,8 @@ pub(super) struct Title {
     icons: RefCell<Icons>,
     /// v1.0 R17b: the toast over the title screens.
     toast: Option<gui::SystemToast>,
+    /// v1.14 Track 9: screenshots of these screens.
+    shots: super::screenshots::Shots,
 }
 
 impl gui::Host for Title {
@@ -539,6 +542,7 @@ impl Title {
             panorama,
             last_frame: Instant::now(),
             toast: None,
+            shots: Default::default(),
             icons: RefCell::default(),
         }
     }
@@ -803,6 +807,9 @@ impl Title {
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let pressed = state == ElementState::Pressed;
+                if pressed && self.global_key(Input::Mouse(button)) {
+                    return None;
+                }
                 return self.with_menus(|stack, title, size| stack.mouse_button(title, button, pressed, size));
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -813,6 +820,13 @@ impl Title {
                 self.with_menus(|stack, title, size| stack.wheel(title, (0.0, lines), size));
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                if let PhysicalKey::Code(code) = event.physical_key
+                    && event.state == ElementState::Pressed
+                    && !event.repeat
+                    && self.global_key(Input::Key(code))
+                {
+                    return None;
+                }
                 let key = Key::from_event(&event, self.modifiers)?;
                 return self.with_menus(|stack, title, size| stack.key(title, &key, size));
             }
@@ -845,6 +859,42 @@ impl Title {
             _ => {}
         }
         None
+    }
+
+    /// v1.14 Track 9: `Minecraft.handleGlobalKeyPress`: the fullscreen and
+    /// screenshot keys, before any screen but one waiting for a key.
+    fn global_key(&mut self, input: Input) -> bool {
+        let keys = self.shell.settings.keys;
+        if self.menus.captures_key() {
+            false
+        } else if keys.is(KeyAction::Fullscreen, input) {
+            let settings = &mut self.shell.settings;
+            settings.fullscreen = settings.fullscreen.toggled(&self.shell.renderer.window);
+            OptionsHost::apply_fullscreen(self);
+            if let Err(e) = self.save_settings() {
+                TitleHost::toast(self, "Couldn't save options", &e);
+            }
+            true
+        } else if keys.is(KeyAction::Screenshot, input) {
+            self.shots.take(&mut self.shell.renderer);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The title has no chat, so a toast names the finished screenshot.
+    fn poll_shots(&mut self) {
+        let options = self.shell.settings_path.clone();
+        for result in self.shots.frame(&mut self.shell.renderer, options.as_deref()) {
+            match result {
+                Ok(path) => {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    TitleHost::toast(self, "Saved screenshot", &name);
+                }
+                Err(reason) => TitleHost::toast(self, "Couldn't save screenshot", &reason),
+            }
+        }
     }
 
     /// Physical pixels per UI pixel: the GUI Scale option, as in a world.
@@ -917,6 +967,7 @@ impl Title {
         // v1.8 Track 4: with no level, textures tick 20 times a second.
         self.shell.renderer.set_texture_tick(Some(crate::render::TEXTURE_TICK));
         self.poll_panorama();
+        self.poll_shots();
         self.icons.get_mut().begin_frame();
         let ui = self.build_ui();
         for (rect, pixels) in std::mem::take(&mut self.icons.get_mut().uploads) {

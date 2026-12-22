@@ -261,6 +261,8 @@ fn text_weight(t: &Text) -> usize {
             ClickEvent::ShowDialog(s) => s.len() / 2,
             ClickEvent::Custom(id, payload) => id.len() + payload.as_ref().map_or(0, String::len),
             ClickEvent::ChangePage(_) => 0,
+            // Only the game's own lines have one; no mod reads the path.
+            ClickEvent::OpenFile(_) => 0,
         });
         n += s.style.hover.as_deref().map_or(0, |h| match h {
             HoverEvent::ShowText(t) => text_weight(t),

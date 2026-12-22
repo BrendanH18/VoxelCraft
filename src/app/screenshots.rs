@@ -26,7 +26,7 @@ const MOST_AT_ONCE: usize = 8;
 
 /// The screenshots folder for options saved at `options`
 /// (`<data>/saves/options.txt`).
-fn folder(options: Option<&Path>) -> Option<PathBuf> {
+pub(super) fn folder(options: Option<&Path>) -> Option<PathBuf> {
     options?.parent()?.parent().map(|data| data.join(FOLDER))
 }
 
@@ -77,10 +77,13 @@ pub(super) fn line(result: &Result<PathBuf, String>) -> Text {
     }
 }
 
+/// A finished screenshot's file, or why there is none.
+type Written = Result<PathBuf, String>;
+
 /// The screenshots on their way, and the files written.
 pub(super) struct Shots {
     jobs: Vec<JoinHandle<()>>,
-    done: (Sender<Result<PathBuf, String>>, Receiver<Result<PathBuf, String>>),
+    done: (Sender<Written>, Receiver<Written>),
     written: VecDeque<PathBuf>,
 }
 
@@ -112,7 +115,7 @@ impl Shots {
 
     /// Once a frame: hands a drawn screenshot to its thread, and gives the
     /// results that came back.
-    pub fn frame(&mut self, renderer: &mut Gpu, options: Option<&Path>) -> Vec<Result<PathBuf, String>> {
+    pub fn frame(&mut self, renderer: &mut Gpu, options: Option<&Path>) -> Vec<Written> {
         if let Some(shot) = renderer.get_mut().and_then(|r| r.take_shot()) {
             let at = SystemTime::now();
             self.write(folder(options), at, move || shot.and_then(crate::render::shot::Shot::pixels));
@@ -150,6 +153,34 @@ impl Shots {
             Err(e) => {
                 let _ = self.done.0.send(Err(e.to_string()));
             }
+        }
+    }
+
+    /// F3+S: the game's own changing textures as PNGs in `folder`, each
+    /// over the one from the last time.
+    pub fn dump_textures(&mut self, renderer: &mut Gpu, folder: PathBuf) {
+        let Some(renderer) = renderer.get_mut() else { return };
+        self.jobs.retain(|job| !job.is_finished());
+        if self.jobs.len() >= MOST_AT_ONCE {
+            return;
+        }
+        let textures = renderer.dump_textures();
+        self.remember(folder.clone());
+        let job = move || {
+            for (name, texture) in textures {
+                let path = folder.join(format!("{name}.png"));
+                let saved = texture.and_then(crate::render::shot::Shot::pixels).and_then(|(w, h, pixels)| {
+                    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+                    crate::render::save_png(&path, w, h, &pixels)
+                });
+                if let Err(e) = saved {
+                    log::warn!("Couldn't save the texture {name}: {e}");
+                }
+            }
+        };
+        match std::thread::Builder::new().name("textures".into()).spawn(job) {
+            Ok(job) => self.jobs.push(job),
+            Err(e) => log::warn!("Couldn't save the textures: {e}"),
         }
     }
 

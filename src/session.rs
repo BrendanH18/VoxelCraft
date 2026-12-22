@@ -301,14 +301,10 @@ impl PlayerSession {
             self.camera = None;
             return;
         }
-        let placed = |k: Option<crate::entity::targets::Key>| {
-            k.filter(|&k| entities.target_alive(k)).and_then(|k| entities.target_placement(k))
-        };
         let at = match camera {
             Camera::Player(id) => players(id).map(|at| (at, None)),
-            Camera::Entity(id) => placed(entities.vehicle_key(id)).map(|p| ((p.pos, p.rotation), Some(p.eye_height))),
-            Camera::Holder(id) => placed(entities.find_uuid(id)).map(|p| ((p.pos, p.rotation), Some(p.eye_height))),
-            Camera::Watch(w) => placed(entities.find_watch(w)).map(|p| ((p.pos, p.rotation), Some(p.eye_height))),
+            _ => (camera.key(entities).and_then(|k| entities.target_placement(k)))
+                .map(|p| ((p.pos, p.rotation), Some(p.eye_height))),
         };
         let Some(((pos, [yaw, pitch]), eye)) = at else {
             self.camera = None;
@@ -573,6 +569,7 @@ impl PlayerSession {
         self.mode = mode;
         self.player.can_fly = mode.can_fly();
         self.player.noclip = mode == GameMode::Spectator;
+        self.player.fly_speed = crate::spectating::FLY_SPEED;
         self.player.flying = mode == GameMode::Spectator || (self.player.flying && self.player.can_fly);
     }
 

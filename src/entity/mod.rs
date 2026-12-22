@@ -2007,6 +2007,10 @@ pub struct Entities {
     structure_timer: f32,
     /// Mobs drawn last frame (F3).
     pub rendered: usize,
+    /// v1.14 Track 9: the entity the next view looks out of
+    /// (`Camera.entity`), which that view leaves out. Taken by
+    /// [`Entities::mesh`].
+    pub seen_through: Option<targets::Key>,
     mesh: model::EntityMesh,
     /// v0.18 Track 6: `--still-mobs`, for comparison captures. A mob that has
     /// landed stops updating (no AI, movement, burning or sounds), faces this
@@ -2216,6 +2220,7 @@ impl Entities {
             structures_populated: Default::default(),
             structure_timer: 0.0,
             rendered: 0,
+            seen_through: None,
             mesh: model::EntityMesh::default(),
             still: None,
             still_burning: false,
@@ -3625,7 +3630,13 @@ impl Entities {
         }
         let sight = sight.into();
         let forward = sight.forward;
-        self.rendered = model::build(&self.mobs, camera, sight, view, alpha, &mut self.mesh);
+        let watched = self.seen_through.take();
+        let all_but = |at: Option<usize>, all: usize| at.map_or([0..all, 0..0], |i| [0..i, i + 1..all]);
+        let mob = watched.and_then(|k| if let targets::Key::Mob(i) = k { Some(i) } else { None });
+        self.rendered = all_but(mob, self.mobs.len())
+            .map(|run| model::build(&self.mobs[run], camera, sight, view, alpha, &mut self.mesh))
+            .iter()
+            .sum();
         for ((m, &pose), &(yaw, body)) in self.mobs.iter_mut().zip(&self.poses).zip(&self.headings) {
             m.set_pose_values(pose);
             (m.yaw, m.body_yaw) = (yaw, body);
@@ -3666,8 +3677,14 @@ impl Entities {
         model::build_lightning(&self.lightning, camera, &mut self.mesh);
         model::build_puffs(&self.puffs, camera, alpha, &mut self.mesh);
         model::build_orbs(&self.orbs, camera, &view, time, alpha, &mut self.mesh);
-        model::build_minecarts(&self.minecarts, camera, &view, alpha, &mut self.mesh);
-        decor::build(&self.decor, maps, camera, &view, alpha, &mut self.mesh);
+        let cart = watched.and_then(|k| if let targets::Key::Cart(i) = k { Some(i) } else { None });
+        for run in all_but(cart, self.minecarts.len()) {
+            model::build_minecarts(&self.minecarts[run], camera, &view, alpha, &mut self.mesh);
+        }
+        let decor = watched.and_then(|k| if let targets::Key::Decor(i) = k { Some(i) } else { None });
+        for run in all_but(decor, self.decor.len()) {
+            decor::build(&self.decor[run], maps, camera, &view, alpha, &mut self.mesh);
+        }
         // v1.0 R15b: a burning armor stand's flame (`displayFireAnimation`)
         // over its 0.5 by 1.975 box.
         for d in self.decor.iter().filter(|d| d.burning()) {

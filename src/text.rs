@@ -142,6 +142,7 @@ impl ClickEvent {
                 }
                 o
             }
+            Self::OpenFile(path) => json!({"action": "open_file", "path": path.to_string_lossy()}),
         }
     }
 

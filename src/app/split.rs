@@ -684,6 +684,8 @@ impl Game {
             self.renderer.set_weather(&self.weather_verts);
             let border = self.border_wall(camera, scene.alpha);
             self.renderer.set_world_border(&border);
+            // The debug keys belong to the keyboard player's view.
+            self.renderer.set_debug_lines(None);
             let mut params = FrameParams {
                 mob_counts: [self.mobs.entities.mobs.len(), self.mobs.entities.rendered],
                 camera,

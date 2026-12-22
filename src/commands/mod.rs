@@ -14,7 +14,7 @@
 
 mod attribute;
 pub mod block_nbt;
-pub(crate) mod blocks;
+pub mod blocks;
 mod books;
 pub mod bossbar;
 mod chat;
@@ -47,11 +47,12 @@ pub mod selector;
 mod sign;
 pub mod sound;
 mod spawner_nbt;
+mod spectating;
 mod spread;
 pub(crate) mod stack_nbt;
 pub mod stopwatch;
 pub mod swing;
-pub(crate) mod tags;
+pub mod tags;
 pub mod text;
 mod tick;
 mod world_border;

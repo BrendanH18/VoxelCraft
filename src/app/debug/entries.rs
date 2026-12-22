@@ -38,7 +38,7 @@ const fn world(id: &'static str) -> Spec {
 /// Java's entries that this game has the data for, in id order (the order
 /// `DebugScreenEntryList.rebuildCurrentList` sorts them in), then the
 /// game's own lines, which Java's screen has no place for.
-const ENTRIES: [Spec; 32] = [
+const ENTRIES: [Spec; 31] = [
     world("3d_crosshair"),
     text("biome"),
     world("chunk_borders"),
@@ -66,7 +66,6 @@ const ENTRIES: [Spec; 32] = [
     text("player_speed"),
     text("post_effects"),
     open("simple_performance_impactors"),
-    text("sound_mood"),
     open("system_specs"),
     open("tps"),
     text("voxelcraft:player_state"),
@@ -78,6 +77,7 @@ impl Entry {
     pub const CROSSHAIR_3D: Entry = Entry(0);
     pub const CHUNK_BORDERS: Entry = Entry(2);
     pub const HITBOXES: Entry = Entry(6);
+    pub const FPS: Entry = Entry(9);
 
     pub fn all() -> impl Iterator<Item = Entry> {
         (0..ENTRIES.len() as u8).map(Entry)
@@ -194,6 +194,8 @@ pub(in crate::app) struct Entries {
     status: [Status; ENTRIES.len()],
     /// The profile in use, until an entry is changed.
     profile: Option<Profile>,
+    /// Counts the changes, for what is laid out from the entries.
+    version: u32,
     /// Java's entries that this game doesn't have, as the file gave them.
     others: BTreeMap<String, Status>,
     /// `debug-profile.json`; `None` in scripted runs, which save nothing.
@@ -203,7 +205,7 @@ pub(in crate::app) struct Entries {
 impl Default for Entries {
     fn default() -> Self {
         let mut out =
-            Self { status: Default::default(), profile: None, others: BTreeMap::new(), path: None };
+            Self { status: Default::default(), profile: None, version: 0, others: BTreeMap::new(), path: None };
         out.use_profile(Profile::Default);
         out
     }
@@ -255,17 +257,15 @@ impl Entries {
         }
         let own = Entry::all().map(|e| (e.id(), self.get(e)));
         let others = self.others.iter().map(|(id, s)| (id.clone(), *s));
-        let custom: serde_json::Map<String, Value> = own
-            .filter(|(_, s)| *s != Status::Never)
-            .chain(others)
-            .map(|(id, s)| (id, json!(s.name())))
-            .collect();
+        let custom: serde_json::Map<String, Value> =
+            own.filter(|(_, s)| *s != Status::Never).chain(others).map(|(id, s)| (id, json!(s.name()))).collect();
         json!({"custom": custom}).to_string()
     }
 
     fn save(&self) {
         let Some(path) = &self.path else { return };
-        let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(path, self.text()));
+        let written =
+            path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(path, self.text()));
         if let Err(e) = written {
             log::error!("Failed to save {}: {e}", path.display());
         }
@@ -283,6 +283,7 @@ impl Entries {
             }
         }
         self.profile = Some(profile);
+        self.version += 1;
     }
 
     /// `loadProfile`, saved.
@@ -299,8 +300,14 @@ impl Entries {
         self.status[usize::from(entry.0)]
     }
 
+    /// `getCurrentlyEnabledVersion`.
+    pub fn version(&self) -> u32 {
+        self.version
+    }
+
     pub fn set(&mut self, entry: Entry, status: Status) {
         self.profile = None;
+        self.version += 1;
         self.status[usize::from(entry.0)] = status;
         self.save();
     }
@@ -352,6 +359,7 @@ mod tests {
         assert_eq!(entry("minecraft:3d_crosshair"), Entry::CROSSHAIR_3D);
         assert_eq!(entry("minecraft:chunk_borders"), Entry::CHUNK_BORDERS);
         assert_eq!(entry("minecraft:entity_hitboxes"), Entry::HITBOXES);
+        assert_eq!(entry("minecraft:fps"), Entry::FPS);
         let reduced: Vec<&str> = Entry::all().filter(|e| e.allowed(true)).map(Entry::name).collect();
         assert_eq!(
             reduced,

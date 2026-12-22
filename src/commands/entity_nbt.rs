@@ -395,6 +395,24 @@ fn apply_mob(m: &mut Mob, old: &Compound, new: &Compound) {
 }
 
 impl Server<'_> {
+    /// v1.14 Track 9: F3+I's data of what a crosshair is on in `dimension`'s
+    /// level: an entity, or the player `Seen` names.
+    pub fn seen_data(
+        &self,
+        dimension: crate::world::terrain::Dimension,
+        seen: &crate::spectating::Seen<crate::entity::PlayerId>,
+    ) -> Option<Compound> {
+        let target = match *seen {
+            crate::spectating::Seen::Player(id) => {
+                Target::Player(self.players.iter().position(|p| p.session.id == id)?)
+            }
+            crate::spectating::Seen::Entity(key) => {
+                Target::Entity(self.levels.iter().position(|l| l.dimension == dimension)?, key)
+            }
+        };
+        Some(self.entity_data(target))
+    }
+
     /// `NbtPredicate.getEntityTagToCompare`.
     pub(super) fn entity_data(&self, t: Target) -> Compound {
         let mut out = Compound::new();
