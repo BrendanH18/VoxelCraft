@@ -91,17 +91,26 @@ const BRISTLE: Rgb = [120, 124, 132];
 /// next, with beady eyes; the hair a row of separate bristles.
 fn texel(at: &At) -> Option<Rgba> {
     if at.bone >= 7 {
-        // One plane of each box, bristles of uneven length with gaps.
+        // One plane of each box: bristles standing a texel or two out of the
+        // plate the plane cuts through, which is `on` and rests on its foot.
         if !(at.front() || (at.back() && at.bone != 9)) {
             return None;
         }
-        let (col, row) = (at.col(), at.row());
-        let rows = at.size.y.round() as i32;
-        let bare = (hash(col, 0, 0x5F2 + at.bone as u32) * (rows as f32 * 0.55)) as i32;
-        if col % 2 == 1 || row < bare || at.inset() == 0 && row < rows / 2 {
+        let on = SIZES[[2, 4, 1][at.bone - 7]].map(|v| v as i32);
+        let up = at.size.y.round() as i32 - 1 - at.row();
+        let start = (at.size.x.round() as i32 - on[0]) / 2;
+        let (past, above) = (start - at.inset(), up - on[1] + 1);
+        let (one, far) = match (past > 0, above > 0) {
+            (false, true) => (at.inset() == start + i32::from(on[0] > 4)).then_some((0, above))?,
+            (true, false) => (up % 2 == 1).then_some((up, past))?,
+            (true, true) => (past == above).then_some((20, above))?,
+            _ => return None,
+        };
+        let long = 1 + (hash(one, i32::from(at.f.x > 0.5), 0x5F2 + at.bone as u32) + 0.6) as i32;
+        if far > long {
             return None;
         }
-        return Some(speckle(mix(PLATE_LIGHT, BRISTLE, row as f32 / rows as f32), at, 0.06));
+        return Some(speckle(if far == 1 { BRISTLE } else { PLATE_LIGHT }, at, 0.06));
     }
     if at.bone == 0 && at.front() && at.row() == 0 && at.inset() == 0 {
         return Some(shade(EYE, 1.0));
@@ -179,7 +188,7 @@ mod tests {
                 (HAIR_2, face == Face::North),
             ] {
                 let k = opaque(skins::SILVERFISH, &c[0], face);
-                if drawn { assert!((0.1..0.7).contains(&k), "{face:?} {k}") } else { assert_eq!(k, 0.0, "{face:?}") }
+                if drawn { assert!((0.05..0.5).contains(&k), "{face:?} {k}") } else { assert_eq!(k, 0.0, "{face:?}") }
             }
         }
     }

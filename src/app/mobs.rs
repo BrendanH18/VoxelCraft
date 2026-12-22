@@ -31,6 +31,8 @@ pub(super) struct Mobs {
     /// v1.1 Track 3: `--spawn-effect` and `--spawn-trial`, by index.
     effects: Vec<(usize, voxelcraft::simulation::effects::Active)>,
     trial: Vec<(usize, crate::entity::armor::ArmorKind)>,
+    /// v1.14 Track 11: `--spawn-dragon`.
+    dragons: Vec<(DVec3, f32, u32)>,
     /// `--wait`: seconds to keep simulating before a `--screenshot`.
     wait: f64,
     wait_start: Option<Instant>,
@@ -53,6 +55,7 @@ impl Mobs {
             villagers: Vec::new(),
             effects: Vec::new(),
             trial: Vec::new(),
+            dragons: Vec::new(),
             wait,
             wait_start: None,
             sign_text: Default::default(),
@@ -84,6 +87,10 @@ impl Mobs {
         trial: Vec<(usize, crate::entity::armor::ArmorKind)>,
     ) -> Self {
         Self { effects, trial, ..self }
+    }
+
+    pub fn dragons(self, dragons: Vec<(DVec3, f32, u32)>) -> Self {
+        Self { dragons, ..self }
     }
 
     pub fn still(self, still: bool) -> Self {
@@ -247,6 +254,9 @@ impl Game {
         if self.mobs.still {
             self.mobs.entities.still = Some(self.session.player.eye());
             self.mobs.entities.still_burning = self.mobs.burning;
+        }
+        for (pos, yaw, death) in std::mem::take(&mut self.mobs.dragons) {
+            self.mobs.entities.wild_dragons.spawn_for_capture(pos, yaw, death);
         }
         let held = std::mem::take(&mut self.mobs.held);
         let babies = std::mem::take(&mut self.mobs.babies);

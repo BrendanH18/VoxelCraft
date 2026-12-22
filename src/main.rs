@@ -214,6 +214,9 @@ pub struct Args {
     pub wait: f64,
     /// `--animation-time`: hold the animation clock here, so captures can be compared.
     pub animation_time: Option<f32>,
+    /// v1.14 Track 11: `--spawn-dragon`: an Ender Dragon hovering at its
+    /// feet's position with Java yaw, dying for this many ticks already.
+    pub spawn_dragon: Vec<(glam::DVec3, f32, u32)>,
     /// `--still-mobs`: landed mobs hold still facing the camera, for comparable captures.
     pub still_mobs: bool,
     /// `--turn`: with `--screenshot`, degrees per second the camera turns
@@ -441,6 +444,7 @@ voxelcraft [options]
                     (pale, woods, rusty, ...) and the host's tame or an angry wolf
   --wait <secs>     with --screenshot: keep simulating this long first
   --animation-time <secs>  hold the animation clock (idle animations, clouds, water) at this time, for comparable captures
+  --spawn-dragon <x,y,z,yaw[,death]>  an Ender Dragon hovering there, or that many ticks into its death
   --still-mobs      landed mobs stop moving and face the starting camera, for comparable captures
   --turn <deg/s>    with --screenshot: the camera turns at this rate into the captured frame, which
                     keeps the --pose view (shows motion blur and temporal smoothing in motion)
@@ -591,6 +595,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         spawn_villager: Vec::new(),
         wait: 0.0,
         animation_time: None,
+        spawn_dragon: Vec::new(),
         still_mobs: false,
         turn: None,
         gateway_age: None,
@@ -1155,6 +1160,14 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 args.spawn.push((kind, glam::IVec3::new(n[0], n[1], n[2]), armor));
             }
             "--wait" => args.wait = value("--wait")?.parse().map_err(|_| "bad --wait")?,
+            "--spawn-dragon" => {
+                let v = value("--spawn-dragon")?;
+                let bad = || format!("--spawn-dragon needs x,y,z,yaw[,death ticks] (got {v})");
+                let n: Vec<f64> =
+                    v.split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>().map_err(|_| bad())?;
+                let ([x, y, z, yaw] | [x, y, z, yaw, _]) = n[..] else { return Err(bad()) };
+                args.spawn_dragon.push((glam::DVec3::new(x, y, z), yaw as f32, n.get(4).map_or(0, |&t| t as u32)));
+            }
             "--still-mobs" => args.still_mobs = true,
             "--turn" => {
                 let rate = value("--turn")?.parse::<f32>().ok().filter(|r| r.is_finite());
@@ -1365,6 +1378,7 @@ impl Args {
         self.spawn_effects.clear();
         self.spawn_trial.clear();
         self.spawn_villager.clear();
+        self.spawn_dragon.clear();
         self.still_mobs = false;
         self.turn = None;
         self.gateway_age = None;

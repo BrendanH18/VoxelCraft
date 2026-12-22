@@ -136,8 +136,8 @@ const GUARDIAN: Hide = Hide {
     plate: [92, 138, 128],
     light: [126, 170, 154],
     seam: [52, 84, 82],
-    spike: [232, 142, 74],
-    spike_dark: [176, 88, 48],
+    spike: [240, 124, 44],
+    spike_dark: [178, 70, 30],
     fin: [222, 158, 72],
     socket: [226, 220, 190],
     lid: [70, 104, 98],
@@ -147,9 +147,9 @@ const ELDER: Hide = Hide {
     plate: [186, 182, 160],
     light: [214, 210, 188],
     seam: [126, 118, 108],
-    spike: [150, 122, 160],
-    spike_dark: [104, 80, 118],
-    fin: [168, 142, 176],
+    spike: [92, 92, 158],
+    spike_dark: [46, 46, 98],
+    fin: [154, 136, 106],
     socket: [238, 232, 210],
     lid: [148, 134, 122],
     iris: [150, 44, 92],
@@ -221,7 +221,7 @@ fn texel(h: &Hide, at: &At) -> Option<Rgba> {
             if y > (z + 3).min(4) || z == 8 && y % 2 == 1 || z == 0 && y > 2 {
                 return None;
             }
-            if y == 0 || y == z / 2 + 1 { h.spike_dark } else { h.fin }
+            if y == 0 || y == z / 2 + 1 { mix(h.fin, h.seam, 0.6) } else { h.fin }
         }
         (2..=4, _) => {
             if depth % 3 == 2 {

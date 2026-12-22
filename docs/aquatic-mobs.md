@@ -1,8 +1,8 @@
 # Aquatic mobs (v0.6)
 
 Cod, salmon, tropical fish, pufferfish, squid, glow squid, dolphins,
-axolotls, guardians and elder guardians have animated original models,
-procedural calls, collision, drops and shared simulation behavior. Their
+axolotls, guardians and elder guardians have animated models (the guardians
+Java's textured one, from v1.14), procedural calls, collision, drops and shared simulation behavior. Their
 names work with `/summon`, CLI spawning and screenshot `--spawn` options.
 
 ## Water and spawning

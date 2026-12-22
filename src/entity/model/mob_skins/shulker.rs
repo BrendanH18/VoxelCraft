@@ -110,12 +110,12 @@ const SKIN: Rgb = [226, 214, 150];
 const SKIN_DARK: Rgb = [184, 168, 104];
 const EYE: Rgb = [44, 38, 62];
 
-/// Where the lid laps over the base, in the four rows they share: a broad
-/// tongue down the middle of each side between the base's corner posts.
-/// Lid and base meet along it and never overlap.
+/// Where the lid laps over the base, in the four rows they share: a post
+/// at each corner, tapering down either side of a broad tongue of the
+/// base's. Lid and base meet along it and never overlap.
 fn lapped(across: i32, row: i32) -> bool {
     let edge = across.min(15 - across);
-    edge >= [2, 3, 3, 5][row as usize & 3]
+    edge < [5, 5, 4, 3][row as usize & 3]
 }
 
 /// How light the shell is at a texel of its plates.
@@ -125,8 +125,12 @@ fn plate(at: &At) -> Option<f32> {
     if at.top() || at.bottom() {
         let ring = at.inset().min(at.depth().min(15 - at.depth()));
         if at.bone == LID && at.bottom() || at.bone == 1 && at.top() {
-            // Only the thickness of the shell's wall shows from inside.
-            return (ring == 0).then_some(0.55);
+            // Only the thickness of the shell's wall shows from inside, under
+            // the lid's posts and on the base's tongues.
+            let (x, z) = (at.col(), at.depth());
+            let post = |across: i32| if at.bone == LID { lapped(across, 3) } else { !lapped(across, 0) };
+            let wall = at.inset() == 0 && post(z) || z.min(15 - z) == 0 && post(x);
+            return wall.then_some(0.55);
         }
         if at.bottom() {
             return Some(if ring % 4 == 0 { 0.7 } else { 0.8 });
@@ -157,9 +161,10 @@ fn plate(at: &At) -> Option<f32> {
     if row < 4 && lapped(across, row) {
         return None;
     }
+    let lip = row < 4 && (row == 0 || lapped(across - 1, row) || lapped(across + 1, row) || lapped(across, row - 1));
     Some(match (row, edge) {
         (7, _) => 0.7,
-        (0, _) => 1.16,
+        _ if lip => 1.16,
         (4, _) => 0.74,
         (_, 0) => 0.86,
         _ => 0.95,

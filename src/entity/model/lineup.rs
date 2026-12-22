@@ -243,14 +243,14 @@ fn lineup() {
 
     let mut row_of = turned(|| mob(MobKind::Silverfish), 0.9);
     row_of.push((mob(MobKind::Endermite), 55.0, 0.8));
-    row("silverfish", row_of, 0.8, 1.2);
+    row("silverfish", row_of, 0.8, 0.9);
 
     let bat = || {
         let mut m = mob(MobKind::Phantom);
         m.pos.y = 1.5;
         m
     };
-    row("phantom", turned(bat, 4.0), 3.6, 3.4);
+    row("phantom", turned(bat, 4.0), 3.0, 4.6);
 
     let guard = || mob(MobKind::Guardian);
     let elder = mob(MobKind::ElderGuardian);
@@ -331,11 +331,11 @@ fn lineup() {
         death,
     };
     for (name, eye, death) in [
-        ("dragon-front", DVec3::new(9.0, 4.0, -17.0), None),
+        ("dragon-front", DVec3::new(9.0, 2.0, 15.0), None),
         ("dragon-side", DVec3::new(24.0, 3.0, 0.0), None),
         ("dragon-top", DVec3::new(5.0, 22.0, 6.0), None),
         ("dragon-below", DVec3::new(-10.0, -12.0, -10.0), None),
-        ("dragon-dying", DVec3::new(12.0, 5.0, -18.0), Some(0.6)),
+        ("dragon-dying", DVec3::new(12.0, 5.0, 18.0), Some(0.6)),
     ] {
         let mut c = Canvas::new(2400, 1400, eye, DVec3::new(0.0, 1.0, 0.0), 45.0);
         let mut out = EntityMesh::default();

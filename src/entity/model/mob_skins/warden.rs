@@ -125,33 +125,78 @@ pub(super) fn glow(m: &Mob, posed: &Parts, time: f32, alpha: f32, draw: &mut dyn
 
 // ---------------------------------------------------------------- art
 
-const HIDE: Rgb = [18, 54, 62];
-const HIDE_DARK: Rgb = [10, 32, 40];
-const HIDE_PALE: Rgb = [30, 80, 86];
-const FROND: Rgb = [38, 116, 120];
-const RIB: Rgb = [196, 188, 148];
-const RIB_DARK: Rgb = [138, 130, 100];
-const CAVITY: Rgb = [8, 18, 26];
-const GLOW: Rgb = [70, 232, 226];
-const GLOW_PALE: Rgb = [174, 255, 240];
-const TOOTH: Rgb = [170, 178, 148];
+const HIDE: Rgb = [15, 26, 32];
+const HIDE_DARK: Rgb = [10, 17, 23];
+const HIDE_PALE: Rgb = [20, 42, 50];
+const SCULK: Rgb = [8, 78, 92];
+const FROND: Rgb = [12, 104, 114];
+const RIB: Rgb = [206, 206, 162];
+const RIB_DARK: Rgb = [132, 134, 116];
+const CAVITY: Rgb = [5, 8, 14];
+const GLOW: Rgb = [40, 214, 218];
+const GLOW_PALE: Rgb = [170, 252, 242];
 const HEART: Rgb = [58, 196, 214];
 
-/// The warden's sculk hide: blotches of deep teal, paler toward the
-/// shoulders.
+/// The warden's sculk hide: near black with a few soft blotches.
 fn hide(at: &At) -> Rgb {
     let [x, y] = at.texel;
     let blotch = hash(x / 3, y / 3, 0x3A) * 0.6 + hash(x / 2 + 40, y / 2, 0x3B) * 0.4;
-    if blotch > 0.68 {
+    if blotch > 0.76 {
         HIDE_PALE
-    } else if blotch < 0.36 {
+    } else if blotch < 0.34 {
         HIDE_DARK
     } else {
         HIDE
     }
 }
 
-/// The chest's opening: an egg-shaped cavity down the body's front.
+/// Teal sculk crusted over an edge of the hide, `from` texels off it, on a
+/// ragged line `deep` texels or so in.
+fn crust(at: &At, from: i32, along: i32, deep: f32) -> Rgb {
+    let reach = deep * (0.5 + hash(along, at.bone as i32, 0x3C));
+    let k = 1.0 - (from as f32 + 0.5) / reach.max(0.1);
+    if k > 0.0 { mix(hide(at), SCULK, 0.35 + k * 0.65) } else { hide(at) }
+}
+
+/// A flat sheet of sculk with a few glints in it.
+fn sculk(at: &At) -> Rgb {
+    if at.noise(0x3D) > 0.955 {
+        FROND
+    } else {
+        mix(SCULK, HIDE_PALE, hash(at.texel[0] / 2, at.texel[1] / 2, 0x3E) * 0.6)
+    }
+}
+
+/// The bony quills over a shoulder, `along` texels round the arm and `row`
+/// down it: pairs of texels of their own length, ivory fading to sculk.
+fn quill(at: &At, along: i32, row: i32) -> Option<Rgb> {
+    let one = along.div_euclid(2) + at.bone as i32 * 17;
+    let (start, long) = (1 + (hash(one, 1, 0x3F) * 2.6) as i32, 8.0 + hash(one, 2, 0x3F) * 5.0);
+    let k = (row - start) as f32 / long;
+    if !(0.0..1.0).contains(&k) {
+        return None;
+    }
+    let edge = along.rem_euclid(2) == 1;
+    let bone = if edge { RIB_DARK } else { RIB };
+    Some(match k {
+        k if k < 0.55 => bone,
+        k if k < 0.75 => mix(bone, SCULK, 0.6),
+        _ => mix(SCULK, hide(at), if edge { 0.7 } else { 0.25 }),
+    })
+}
+
+/// The bones down its back, `out` texels from the middle and `row` down: a
+/// spine with ribs that shorten toward the waist.
+fn backbone(at: &At, out: i32, row: i32) -> Option<Rgb> {
+    let (rib, k) = ((row - 1).div_euclid(3), (row - 1).rem_euclid(3));
+    let wide = *[4, 6, 5, 3, 2, 1].get(usize::try_from(rib).ok()?)?;
+    if k == 0 && out < wide {
+        return Some(if out + 2 >= wide { mix(RIB_DARK, SCULK, 0.5) } else { RIB });
+    }
+    (out == 0).then(|| if k == 1 { RIB_DARK } else { mix(RIB_DARK, hide(at), 0.5) })
+}
+
+/// The chest's hollow: an egg-shaped shadow down the body's front.
 fn cavity(at: &At) -> bool {
     let (x, y) = (at.col() as f32 - 8.5, at.row() as f32 - 10.5);
     (x / 6.6).powi(2) + (y / 9.0).powi(2) < 1.0
@@ -177,48 +222,83 @@ fn frond(out: i32, up: i32) -> bool {
         })
 }
 
+/// Its mouth, in the lower half of a face with no eyes.
+enum Lips {
+    Upper,
+    Open,
+    Lower,
+}
+
+/// The part of the mouth at `row` of the face, `mid` texels from its middle:
+/// it turns down at its corners.
+fn lips(row: i32, mid: i32) -> Option<Lips> {
+    let under = row - 9 - mid * mid / 9;
+    match (under, mid) {
+        (-1, 0..=5) => Some(Lips::Upper),
+        (0..=1, 0..=5) | (2, 0..=3) => Some(Lips::Open),
+        (2, 4..=5) | (3, 0..=3) => Some(Lips::Lower),
+        _ => None,
+    }
+}
+
 fn texel(at: &At) -> Option<Rgba> {
     let (row, col, inset) = (at.row(), at.col(), at.inset());
     let c = match at.bone {
         BODY => {
-            if at.front() && cavity(at) {
-                if heart(row, col) { mix(HEART, CAVITY, 0.55) } else { CAVITY }
-            } else if at.front() && row < 3 {
-                mix(hide(at), HIDE_PALE, 0.4)
+            if at.top() {
+                sculk(at)
+            } else if at.front() && cavity(at) {
+                if heart(row, col) {
+                    mix(HEART, CAVITY, 0.6)
+                } else if at.noise(0x50) > 0.96 {
+                    // Souls adrift inside.
+                    mix(FROND, CAVITY, 0.3)
+                } else {
+                    CAVITY
+                }
+            } else if at.back()
+                && let Some(c) = backbone(at, 8 - inset, row)
+            {
+                c
             } else {
-                hide(at)
+                crust(at, row, if at.side() { at.depth() } else { col }, 3.0)
             }
         }
         RIGHT_RIBCAGE | LEFT_RIBCAGE => {
-            // Ribs reaching in from either side over the open chest; the
-            // left plane is the right's mirrored.
+            // Ribs curling in from either side over the chest; the left
+            // plane is the right's mirrored.
             if !at.front() {
                 return None;
             }
             let x = if at.bone == RIGHT_RIBCAGE { col } else { 8 - col };
-            let y = row - 2 - x / 3;
-            if !(0..=14).contains(&(row - 2)) || y.rem_euclid(4) != 0 || x > 7 - (row - 2) / 5 {
+            // Each hooks downward toward its tip.
+            let y = row - 3 - (x * x) / 12;
+            let (rib, k) = (y.div_euclid(4), y.rem_euclid(4));
+            let long = [6, 7, 7, 5];
+            if k != 0 || !(0..4).contains(&rib) || x > long[rib as usize] {
                 return None;
             }
-            if x == 0 || (row + x) % 5 == 4 { RIB_DARK } else { RIB }
+            if x >= long[rib as usize] - 1 {
+                mix(RIB_DARK, SCULK, 0.5)
+            } else if x == 0 {
+                RIB_DARK
+            } else {
+                RIB
+            }
         }
         HEAD => {
-            if at.front() {
-                // No eyes: a broad maw with a ragged row of teeth.
-                match (row, inset) {
-                    (8, 1..=7) if (col * 5 + 1) % 4 != 0 => TOOTH,
-                    (8, 1..=7) => CAVITY,
-                    (9..=11, 1..=7) => CAVITY,
-                    (12, 1..=7) if col % 3 == 1 => TOOTH,
-                    (12, 1..=7) => CAVITY,
-                    (7, 0..=7) => HIDE_DARK,
-                    (0..=2, 6..=7) => HIDE_PALE,
-                    _ => hide(at),
+            let mid = 7 - inset;
+            if at.top() {
+                sculk(at)
+            } else if at.front() {
+                match lips(row, mid) {
+                    Some(Lips::Open) => CAVITY,
+                    Some(Lips::Upper) => mix(SCULK, HIDE, 0.25),
+                    Some(Lips::Lower) => mix(SCULK, HIDE, 0.5),
+                    None => crust(at, row, col, 3.4),
                 }
-            } else if at.side() && at.depth() <= 3 && row == 9 {
-                CAVITY
             } else {
-                hide(at)
+                crust(at, row, if at.side() { at.depth() } else { col }, 3.4)
             }
         }
         RIGHT_TENDRIL | LEFT_TENDRIL => {
@@ -230,39 +310,68 @@ fn texel(at: &At) -> Option<Rgba> {
             if !frond(out, up) {
                 return None;
             }
-            return Some(speckle(if out + up > 17 { mix(FROND, GLOW, 0.5) } else { FROND }, at, 0.08));
+            // Dark at the root, bright at the tips.
+            let k = (out + up) as f32 / 24.0;
+            let c = if k > 0.8 { mix(FROND, GLOW, 0.75) } else { mix(HIDE_PALE, FROND, k * 1.5) };
+            return Some(speckle(c, at, 0.08));
         }
-        _ => {
-            // Heavy limbs, darker toward hands and feet.
-            let k = row as f32 / at.size.y;
-            if at.bottom() { HIDE_DARK } else { mix(hide(at), HIDE_DARK, (k - 0.55).max(0.0)) }
-        }
-    };
-    Some(speckle(c, at, 0.09))
-}
-
-/// Soft patches that always glow: streaks under the jaw, down the arms to
-/// the palms and round the shins.
-fn bioluminescent(at: &At) -> Option<Rgba> {
-    let (row, inset) = (at.row(), at.inset());
-    let n = at.noise(0xB10);
-    let a = match at.bone {
-        HEAD if at.front() => match row {
-            13..=14 if inset >= 2 && n > 0.25 => 78,
-            4..=5 if (5..=6).contains(&inset) => 64,
-            _ => return None,
-        },
         RIGHT_ARM | LEFT_ARM => {
-            if at.bottom() {
-                104
-            } else if row >= 20 && n > 0.62 - (row - 20) as f32 * 0.03 {
-                60 + (row - 20) * 5
+            // Quills over the shoulder's outer half, then a bare arm ending
+            // in crusted fists.
+            let outer = at.side() && (at.n.x < 0.0) == (at.bone == RIGHT_ARM);
+            let (along, quills) = match () {
+                _ if at.side() => (at.depth() + 8, outer),
+                _ if at.front() => (col, true),
+                _ => (col + 16, at.back()),
+            };
+            if at.top() {
+                sculk(at)
+            } else if at.bottom() {
+                SCULK
+            } else if quills && let Some(c) = quill(at, along, row) {
+                c
             } else {
-                return None;
+                crust(at, 27 - row, along, 3.0)
             }
         }
-        RIGHT_LEG | LEFT_LEG if !at.top() && !at.bottom() && row >= 8 && n > 0.5 => 58,
-        RIGHT_LEG | LEFT_LEG if at.bottom() && n > 0.5 => 80,
+        _ => {
+            // Ivory toes with sculk round them.
+            let up = 12 - row;
+            if at.bottom() {
+                SCULK
+            } else if at.front() && inset > 0 && up <= 3 {
+                match (col % 2 == 1, up) {
+                    (true, 0..=1) => RIB,
+                    (true, 2) => mix(RIB_DARK, SCULK, 0.5),
+                    (false, 0..=1) => mix(SCULK, HIDE, 0.3),
+                    _ => mix(SCULK, HIDE, 0.6),
+                }
+            } else {
+                crust(at, up, if at.side() { at.depth() } else { col }, 1.6)
+            }
+        }
+    };
+    Some(speckle(c, at, 0.07))
+}
+
+/// What always glows softly: its lips, its fists to the palms and the hide
+/// round its toes.
+fn bioluminescent(at: &At) -> Option<Rgba> {
+    let (row, inset) = (at.row(), at.inset());
+    let ragged = |up: i32, along: i32, deep: f32| {
+        let k = 1.0 - up as f32 / (deep * (0.5 + hash(along, at.bone as i32, 0x3C)));
+        (k > 0.0).then_some(30.0 + 70.0 * k)
+    };
+    let along = if at.side() { at.depth() + 8 } else { at.col() };
+    let a = match at.bone {
+        HEAD if at.front() => match lips(row, 7 - inset) {
+            Some(Lips::Upper) => 90.0,
+            Some(Lips::Lower) => 70.0,
+            _ => return None,
+        },
+        RIGHT_ARM | LEFT_ARM if at.bottom() => 104.0,
+        RIGHT_ARM | LEFT_ARM if !at.top() => ragged(27 - row, along, 3.0)?,
+        RIGHT_LEG | LEFT_LEG if at.front() => ragged(12 - row, along, 4.0)?,
         _ => return None,
     };
     let [r, g, b] = GLOW;
@@ -274,17 +383,18 @@ fn spots(set: u32, at: &At) -> Option<Rgba> {
     if !matches!(at.bone, BODY | HEAD | RIGHT_ARM..=LEFT_LEG) || at.bone == BODY && at.front() && cavity(at) {
         return None;
     }
-    // One spot in some of the cells of a coarse grid, small and cross-shaped.
+    // One speck in some of the cells of a coarse grid, a few with a tail.
     let [x, y] = at.texel;
     let (cx, cy) = (x.div_euclid(8), y.div_euclid(8));
-    if hash(cx, cy, 0x590 + set) > 0.34 {
+    if hash(cx, cy, 0x590 + set) > 0.36 {
         return None;
     }
-    let mid = |s: u32| 2 + (hash(cx, cy, s + set) * 4.0) as i32;
-    let d = (x.rem_euclid(8) - mid(0x5A0)).abs() + (y.rem_euclid(8) - mid(0x5B0)).abs();
-    match d {
-        0 => Some(shade(GLOW_PALE, 1.0)),
-        1 => Some(shade(GLOW, 1.0)),
+    let mid = |s: u32| 1 + (hash(cx, cy, s + set) * 6.0) as i32;
+    let (dx, dy) = (x.rem_euclid(8) - mid(0x5A0), y.rem_euclid(8) - mid(0x5B0));
+    let tail = hash(cx, cy, 0x5C0 + set) > 0.6;
+    match (dx, dy) {
+        (0, 0) => Some(shade(GLOW_PALE, 1.0)),
+        (0, 1) if tail => Some(shade(GLOW, 0.8)),
         _ => None,
     }
 }

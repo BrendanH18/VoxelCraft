@@ -2865,7 +2865,10 @@ mod tests {
                 ) && (0.0..0.002).contains(&lo.y);
             // v1.14 Track 11: a slime's shell keeps just off the ground
             // (`AbstractCubeMobRenderer.downscaleSlightly`).
-            let hovers = hovers || kind == MobKind::Slime && (0.0..0.002).contains(&lo.y);
+            let hovers = hovers || kind == MobKind::Slime && (0.0..0.002).contains(&lo.y)
+                // Its glowing layers are grown just clear of its feet
+                // (`Blend::glow`).
+                || kind == MobKind::Warden && (-0.003..0.0).contains(&lo.y);
             // The cutout overgarment extends below the bare foot by its
             // deformation. Check that exact extent too, including clear texels.
             let hem = match kind {
@@ -2933,7 +2936,8 @@ mod tests {
             assert!(
                 // A slime, a sulfur cube and `MagmaCubeModel`'s 8-pixel
                 // slices are plain cubes with no head to lead; the
-                // vex's arms hang at its sides (Track 7b).
+                // vex's arms hang at its sides (Track 7b), and the
+                // creaking's flat head is 6 pixels deep.
                 hi.x > if kind.is_aquatic()
                     || matches!(
                         kind,
@@ -2943,6 +2947,7 @@ mod tests {
                             | MobKind::SulfurCube
                             | MobKind::MagmaCube
                             | MobKind::Vex
+                            | MobKind::Creaking
                     ) {
                     10.05
                 } else {

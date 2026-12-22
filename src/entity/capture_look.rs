@@ -1,7 +1,21 @@
 //! v1.14 Track 11: a monster's or boss's look for the capture scenes.
 
+use glam::DVec3;
+
+use super::dragon::{DEATH_TICKS, Phase, Wild};
 use super::model::skins::DYE_NAMES;
 use super::{Mob, MobKind};
+
+impl Wild {
+    /// `--spawn-dragon`: a dragon hovering at `pos` with Java yaw `yaw`, or
+    /// `death` ticks into its death.
+    pub fn spawn_for_capture(&mut self, pos: DVec3, yaw: f32, death: u32) {
+        self.spawn(pos, yaw);
+        let Some(w) = self.dragons.last_mut().filter(|_| death > 0) else { return };
+        (w.dragon.phase, w.dragon.health) = (Phase::Dying, 0.0);
+        w.dragon.death_ticks = death.min(DEATH_TICKS - 1);
+    }
+}
 
 impl Mob {
     /// Gives a slime, magma cube, sulfur cube, silverfish, phantom, guardian,
@@ -67,7 +81,6 @@ impl Mob {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::DVec3;
 
     #[test]
     fn a_capture_look_is_read_word_by_word() {
@@ -84,5 +97,10 @@ mod tests {
         assert!(super::super::wither::powered(&look(MobKind::Wither, "armored").unwrap()));
         assert!(look(MobKind::Slime, "3").is_none() && look(MobKind::Warden, "open").is_none());
         assert!(look(MobKind::Pig, "side").is_none());
+        let mut wild = Wild::default();
+        wild.spawn_for_capture(DVec3::Y, 90.0, 0);
+        wild.spawn_for_capture(DVec3::Y, 90.0, 120);
+        let of = |i: usize| (wild.dragons[i].dragon.phase, wild.dragons[i].dragon.death_ticks);
+        assert_eq!((of(0), of(1)), ((Phase::Hovering, 0), (Phase::Dying, 120)));
     }
 }

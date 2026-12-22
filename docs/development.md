@@ -557,7 +557,9 @@ mob that item in its main hand, `--spawn kind,x,y,z,baby` spawns a baby and
 `--spawn shulker,x,y,z,red:open:side` gives one of the
 [monsters and bosses](../src/entity/capture_look.rs) its turn from the camera
 with `--still-mobs`, a cube its size, a shulker its dye and open lid, a
-creaking its lit eyes and a wither its charge or armour);
+creaking its lit eyes and a wither its charge or armour;
+`--spawn-dragon x,y,z,yaw[,ticks]` hovers an Ender Dragon there, or starts it
+that many ticks into its death);
 `--place` also
 takes a raw block id instead of a name, for oriented states such as stairs
 facing east. Placing the lower half of a double plant (tall flowers, tall

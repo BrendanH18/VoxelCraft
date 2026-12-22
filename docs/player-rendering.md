@@ -393,6 +393,28 @@ Checked against the Java 26.3 client
   head to 0.4 and rolls it `0.3 * sin(0.45 * ageInTicks)`, children too.
   Guests get the counter with the pose.
 
+## Textured monsters and bosses (v1.14 Track 11)
+
+The slime, sulfur cube, silverfish, phantom, guardians, shulker, breeze,
+creaking, warden, wither and Ender Dragon draw Java 26.4.1's models with
+original textures laid out as Java's sheets, from the mob atlas
+(`src/entity/model/mob_skins/`). They no longer use the coloured boxes and
+patterns described above. The
+[record](verification/2026-12-22-v1.14-track-11-textured-monsters-bosses.md)
+lists the sheets, layers and Java classes.
+
+- **Cubes.** `AbstractCubeMob`'s squish runs on every side, host and guest:
+  landing sets the target to -0.5, a jump to 1, and each tick closes half the
+  distance and lets the target fade (0.6 for a slime and sulfur cube, 0.9 for
+  a magma cube). The renderers' `1 / (squish / (size * 0.5 + 1) + 1)` widens
+  and flattens the cube.
+- **Blended layers.** Shells, wind, the warden's lights, the wither's armour
+  and the dragon's death rays are triangles in the translucent list, sorted
+  with the terrain's (material 12). A crowd still takes the one instanced draw
+  for its boxes and the one translucent draw the terrain shares.
+- **Lights.** The warden's spots pulse on two cosines, its tendrils flash with
+  a vibration and its heart with each beat (`WardenRenderer`'s layers).
+
 ## Random block variants, fire's two textures and bells (v1.0 final track F3)
 
 Checked against the Java 26.3 client

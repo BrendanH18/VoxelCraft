@@ -1664,10 +1664,13 @@ and what it may be, and the mod's other files still load.
   that mob drops. Experience and worn gear are the base's.
 - `texture`: replaces the base's own coat in every climate, colour and mood.
   What lies over the coat (a collar, a saddle, armour, a villager's clothes,
-  wool, glowing eyes) stays; a horse's markings go. The picture has the
-  proportions of the base's and is fitted to its size. A baby uses
-  `<texture>_baby`, and the base's when there is none. A mob the game still draws in coloured boxes takes no texture and
-  looks like its base.
+  wool, glowing eyes, a breeze's wind, a warden's lights) stays; a horse's
+  markings go. The picture has the proportions of the base's and is fitted to
+  its size. A baby uses
+  `<texture>_baby`, and the base's when there is none (a small sulfur cube is
+  a baby). A slime's shell is part of its picture; a sulfur cube's is not.
+  A mob the game still draws in coloured boxes takes no texture and looks like
+  its base.
 - `spawn`: 1 to 64 biomes or biome tags, a `weight` of 1–1000 beside Java's
   own entries, and a `group` of 1–16 (one mob without it). Java's caps, pack
   walk and distances apply, and the light its base's category needs: dark for

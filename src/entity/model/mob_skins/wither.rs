@@ -81,7 +81,9 @@ pub(super) fn armor(m: &Mob, posed: &Parts, time: f32, draw: &mut dyn FnMut(&Par
         color: [128, 128, 128, 255],
         emissive: true,
         shaded: false,
-        grow: 0.5,
+        // Java grows it 0.5, which lays the ribs' armour in the spine's own
+        // front; a hair more keeps the two from flickering.
+        grow: 0.51,
         scroll: [((age * 0.02).cos() * 3.0) % 1.0, (age * 0.01) % 1.0],
         ..Blend::new(skins::WITHER_ARMOR, Mode::Add)
     };
@@ -123,22 +125,25 @@ struct Bones {
     worn: Rgb,
     socket: Rgb,
     glint: Rgb,
+    tooth: Rgb,
 }
 const CHARRED: Bones = Bones {
-    crack: [16, 16, 19],
-    dark: [30, 29, 33],
-    bone: [47, 46, 51],
-    worn: [72, 70, 76],
-    socket: [8, 8, 10],
-    glint: [218, 222, 232],
+    crack: [16, 16, 18],
+    dark: [27, 27, 29],
+    bone: [36, 36, 38],
+    worn: [54, 54, 57],
+    socket: [6, 6, 8],
+    glint: [214, 220, 224],
+    tooth: [128, 132, 136],
 };
 const CHARGED: Bones = Bones {
-    crack: [58, 96, 150],
-    dark: [112, 156, 204],
-    bone: [156, 198, 232],
-    worn: [214, 238, 250],
-    socket: [40, 66, 118],
+    crack: [40, 66, 106],
+    dark: [58, 92, 138],
+    bone: [80, 122, 172],
+    worn: [130, 174, 218],
+    socket: [22, 38, 72],
     glint: [255, 255, 255],
+    tooth: [222, 236, 250],
 };
 
 fn bone_grain(b: &Bones, at: &At) -> Rgb {
@@ -163,19 +168,20 @@ fn face(b: &Bones, at: &At) -> Option<Rgb> {
         return match (row, inset) {
             (1, 0..=1) => Some(b.worn),
             (2, 1) => Some(b.glint),
-            (2, 0) => Some(b.socket),
-            (4, _) => Some(if at.col() % 2 == 0 { b.worn } else { b.socket }),
-            (5, 1..=2) => Some(b.dark),
+            (2, 0) => Some(mix(b.glint, b.socket, 0.35)),
+            (3, 0..=1) | (5, 1..=2) => Some(b.socket),
+            (4, 1..=2) => Some(if at.col() % 2 == 0 { b.tooth } else { mix(b.tooth, b.socket, 0.5) }),
             _ => None,
         };
     }
     match (row, inset) {
-        (2, 0..=2) => Some(b.worn),
-        (3, 2) => Some(b.glint),
-        (3, 1) | (4, 1..=2) => Some(b.socket),
+        (2, 0..=2) | (3, 2) => Some(b.worn),
+        // Narrow eyes, low at the nose.
+        (3, 1) | (4, 2) => Some(b.glint),
+        (4, 1) => Some(mix(b.glint, b.socket, 0.35)),
+        (4, 0) | (5, 1..=2) | (7, 2..=3) | (6, 1) => Some(b.socket),
         (5, 3) => Some(b.crack),
-        (6, 1..=3) => Some(if at.col() % 2 == 1 { b.worn } else { b.socket }),
-        (7, 1..=3) => Some(b.dark),
+        (6, 2..=3) => Some(if at.col() % 2 == 1 { b.tooth } else { mix(b.tooth, b.socket, 0.5) }),
         _ => None,
     }
 }
@@ -207,8 +213,9 @@ fn skull_texel(b: &Bones, at: &At) -> Option<Rgba> {
     Some(speckle(c.unwrap_or_else(|| bone_grain(b, at)), at, 0.06))
 }
 
-/// The armour's energy: bright veins of a noise that repeats round the
-/// sheet, so it slides past its edges unseen.
+/// The armour's energy: bright veins, white with a sallow green fringe, of
+/// a noise that repeats round the sheet, so it slides past its edges
+/// unseen.
 fn paint_armor(img: &mut Image) {
     let wave = |x: f32, y: f32| {
         let t = TAU / 64.0;
@@ -222,7 +229,7 @@ fn paint_armor(img: &mut Image) {
             let v = wave(x as f32 + 0.5, y as f32 + 0.5) + hash(x, y, 0xA7) * 0.16;
             if v < 0.5 {
                 let k = 1.0 - v / 0.5;
-                let c = mix([26, 44, 92], [150, 206, 255], k);
+                let c = mix([58, 70, 34], [240, 246, 214], k);
                 img.set(x, y, [c[0], c[1], c[2], 255]);
             }
         }
@@ -325,7 +332,8 @@ mod tests {
         let b = on[0];
         assert!((b.scroll[0] - ((40.0f32 * 0.02).cos() * 3.0) % 1.0).abs() < 1e-5);
         assert!((b.scroll[1] - 0.4).abs() < 1e-5);
-        assert!(b.mode == Mode::Add && b.emissive && !b.shaded && b.grow == 0.5 && b.color == [128, 128, 128, 255]);
+        assert!(b.mode == Mode::Add && b.emissive && !b.shaded && b.color == [128, 128, 128, 255]);
+        assert!((b.grow - 0.5).abs() < 0.02, "`INNER_ARMOR_DEFORMATION`, and a hair");
     }
 
     /// A skull flies face first, its base on its position, in the skin of

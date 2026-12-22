@@ -103,41 +103,49 @@ pub(super) fn wind(m: &Mob, time: f32, alpha: f32, draw: &mut dyn FnMut(&Part, &
 
 // ---------------------------------------------------------------- art
 
-const FACE: Rgb = [136, 150, 214];
-const FACE_DARK: Rgb = [96, 104, 178];
-const FACE_PALE: Rgb = [188, 202, 240];
-const BROW: Rgb = [74, 78, 150];
-const ROD: Rgb = [116, 142, 214];
-const ROD_LIGHT: Rgb = [206, 224, 248];
-const ROD_DARK: Rgb = [72, 78, 156];
-const EYE: Rgb = [196, 224, 255];
-const EYE_CORE: Rgb = [255, 255, 255];
+const LILAC: Rgb = [188, 172, 218];
+const VIOLET: Rgb = [146, 142, 212];
+const SLATE: Rgb = [66, 98, 144];
+const SLATE_DARK: Rgb = [44, 66, 104];
+const GUST: Rgb = [236, 240, 252];
+const GUST_DIM: Rgb = [202, 210, 242];
+const EYE: Rgb = [255, 200, 74];
+const EYE_CORE: Rgb = [255, 232, 150];
 
-/// Two wide eyes slanting up from the nose, on the head's front.
-fn eye(at: &At) -> bool {
-    let (row, inset) = (at.row(), at.inset());
-    at.cube == 1 && at.front() && (row == 3 && inset == 1 || row == 4 && (1..=2).contains(&inset))
+/// Its colour `down` of the way from its crown to its chin: lilac, violet,
+/// then slate.
+fn dusk(down: f32) -> Rgb {
+    if down < 0.5 { mix(LILAC, VIOLET, down * 2.0) } else { mix(VIOLET, SLATE, down * 2.0 - 1.0) }
 }
 
-/// The brow that sweeps round the head like a gust: its rows reach
-/// further back the higher they are.
+/// Two narrow amber eyes low on the head's front, tilted toward the nose.
+fn eye(at: &At) -> bool {
+    let (row, inset) = (at.row(), at.inset());
+    at.cube == 1 && at.front() && (row == 6 && (1..=2).contains(&inset) || row == 5 && inset == 1)
+}
+
+/// The brow that sweeps round the head like a gust: from low over the nose
+/// up and back along its sides.
 fn brow(at: &At) -> bool {
     let (row, depth, inset) = (at.row(), at.depth(), at.inset());
     if at.front() {
-        return row == 0 && inset <= 3 || row == 1 && inset <= 2 && inset != 1 || row == 2 && inset == 0;
+        return match row {
+            0 => inset <= 1,
+            1 => (1..=3).contains(&inset),
+            _ => inset >= 3,
+        };
     }
-    at.side() && (row == 0 && depth != 2 || row == 1 && depth <= 1)
+    at.side() && (row == 0 && depth <= 2 || row == 1 && depth == 3)
 }
 
 fn texel(at: &At) -> Option<Rgba> {
     if (RODS + 1..HEAD).contains(&at.bone) {
         // The rods are turned about: paint by their net.
         let (face, x, y) = net_face(&B_ROD[0], at.texel);
-        let c = match (face, y) {
-            (skins::Face::Down | skins::Face::Up, _) | (_, 0 | 7) => ROD_LIGHT,
-            (_, 1 | 6) => ROD_DARK,
-            _ if (x + y) % 3 == 0 => mix(ROD, ROD_LIGHT, 0.5),
-            _ => ROD,
+        let c = match face {
+            skins::Face::Down => LILAC,
+            skins::Face::Up => SLATE_DARK,
+            _ => mix(dusk((y as f32 + 0.5) / 8.0), LILAC, if (x + y) % 3 == 0 { 0.3 } else { 0.0 }),
         };
         return Some(speckle(c, at, 0.05));
     }
@@ -145,59 +153,63 @@ fn texel(at: &At) -> Option<Rgba> {
         return None;
     }
     if at.cube == 0 {
-        return brow(at).then(|| speckle(if at.row() == 0 { FACE_PALE } else { BROW }, at, 0.06));
+        return brow(at).then(|| speckle(if at.row() == 0 { GUST } else { GUST_DIM }, at, 0.04));
     }
     let (row, col, depth) = (at.row(), at.col(), at.depth());
     // Bands of wind wound round the head.
     let around = if at.side() { depth } else { col };
+    let ring = at.inset().min(depth.min(7 - depth));
     let c = if eye(at) {
         EYE
-    } else if at.front() && row == 6 && (3..=4).contains(&col) {
-        BROW
+    } else if at.front() && (row, at.inset()) == (6, 0) {
+        SLATE_DARK
     } else if at.top() {
-        let ring = at.inset().min(depth.min(7 - depth));
-        if ring % 2 == 0 { FACE_PALE } else { FACE }
+        mix(LILAC, VIOLET, if ring % 2 == 0 { 0.0 } else { 0.45 })
     } else if at.bottom() {
-        FACE_DARK
-    } else if (row * 3 + around).rem_euclid(9) < 2 {
-        FACE_PALE
+        // The hollow the wind blows out of.
+        if ring >= 2 { [30, 32, 48] } else { SLATE_DARK }
+    } else if (row * 3 + around).rem_euclid(11) < 3 {
+        mix(dusk((row as f32 - 1.0).max(0.0) / 7.0), LILAC, 0.35)
     } else {
-        mix(FACE, FACE_DARK, row as f32 / 9.0)
+        dusk(row as f32 / 7.0)
     };
     Some(speckle(c, at, 0.05))
 }
 
+/// What shines (`breeze_eyes`): its eyes and its brow.
 fn eyes_texel(at: &At) -> Option<Rgba> {
-    (at.bone == EYES && eye(at)).then(|| shade(if at.row() == 4 && at.inset() == 2 { EYE_CORE } else { EYE }, 1.0))
+    if at.bone != EYES {
+        return None;
+    }
+    if eye(at) {
+        return Some(shade(if at.inset() == 2 { EYE_CORE } else { EYE }, 1.0));
+    }
+    (at.cube == 0 && brow(at)).then(|| shade(GUST, 1.0))
 }
 
 /// The rows of `breeze_wind` the funnel's sides lie on: first row, rows,
-/// and which box they belong to, for its strength.
-const BANDS: [(i32, i32, f32); 5] = [(18, 8, 1.0), (40, 6, 1.0), (62, 8, 0.8), (76, 6, 0.8), (88, 7, 1.0)];
+/// and how strong the wind is there.
+const BANDS: [(i32, i32, f32); 5] = [(18, 8, 0.8), (40, 6, 0.85), (62, 8, 0.7), (76, 6, 0.8), (88, 7, 1.0)];
 
-/// Streaks of air round the whole sheet, so that they meet themselves as it
-/// slides past its edge: each a thin arc rising along its length.
+/// Thin streaks of air blown round the whole sheet, so that they meet
+/// themselves as it slides past its edge: each row has a few of its own,
+/// thinning out at both ends.
 fn paint_wind(img: &mut Image) {
     for (band, (top, rows, strength)) in BANDS.into_iter().enumerate() {
-        for x in 0..128i32 {
-            for y in 0..rows {
-                let seed = 0xB3 + band as u32;
-                // Streaks of 16 to 32 texels on slanting lines.
-                let line = (y * 16 + x).div_euclid(16);
-                let along = (y * 16 + x).rem_euclid(16);
-                let wrap = line.rem_euclid(8 + rows);
-                let gap = hash(wrap, y % 3, seed) < 0.42;
-                let edge = if y == rows - 1 || y == 0 { 0.15 } else { 0.0 };
-                let grain = hash((x / 3).rem_euclid(43), y, seed ^ 0x77);
-                let on = !gap && grain > 0.3 + edge || grain > 0.93;
-                if !on {
-                    continue;
+        for y in 0..rows {
+            let seed = 0xB3 + band as u32;
+            for i in 0..4 {
+                let start = i * 32 + (hash(i, y, seed) * 20.0) as i32;
+                // Every other row blows harder; the lowest is nearly whole.
+                let long = if y % 2 == 0 { 11.0 } else { 3.0 } + hash(i, y, seed ^ 0x77) * 11.0;
+                let long = long as i32 + if y == rows - 1 { 5 } else { 0 };
+                for k in 0..long {
+                    let ends = (k.min(long - 1 - k) as f32 / 4.0).min(1.0);
+                    let light = hash((start + k) / 3, y, seed ^ 0x1D);
+                    let c = mix([204, 210, 236], [250, 251, 255], light);
+                    let a = (70.0 + 105.0 * ends) * strength;
+                    img.set((start + k).rem_euclid(128), top + y, [c[0], c[1], c[2], a as u8]);
                 }
-                let fade = 1.0 - (along as f32 - 7.5).abs() / 24.0;
-                let light = hash(x / 2, y, seed ^ 0x1D);
-                let c = mix([176, 196, 240], [240, 246, 255], light);
-                let a = (103.0 + 72.0 * fade * strength).min(175.0);
-                img.set(x, top + y, [c[0], c[1], c[2], a as u8]);
             }
         }
     }

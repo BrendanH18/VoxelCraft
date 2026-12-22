@@ -197,13 +197,13 @@ pub(super) fn block_flash(m: &Mob, posed: &Parts, alpha: f32, draw: &mut dyn FnM
 
 // ---------------------------------------------------------------- art
 
-const JELLY: Rgb = [112, 188, 92];
-const JELLY_DARK: Rgb = [78, 150, 66];
-const JELLY_LIGHT: Rgb = [152, 216, 124];
-const CORE: Rgb = [88, 160, 70];
-const CORE_DARK: Rgb = [62, 128, 54];
-const SLIME_EYE: Rgb = [30, 52, 26];
-const SLIME_MOUTH: Rgb = [40, 68, 32];
+const JELLY: Rgb = [118, 200, 98];
+const JELLY_DARK: Rgb = [74, 152, 62];
+const JELLY_LIGHT: Rgb = [156, 224, 130];
+const CORE: Rgb = [84, 170, 64];
+const CORE_DARK: Rgb = [48, 118, 42];
+const SLIME_EYE: Rgb = [14, 28, 12];
+const SLIME_MOUTH: Rgb = [20, 40, 18];
 
 /// How far in from the nearest edge of its face a texel is.
 fn rim(at: &At) -> i32 {
@@ -218,93 +218,91 @@ fn rim(at: &At) -> i32 {
     }
 }
 
-/// The slime's body: green jelly, denser toward the ground, with dark
-/// eyes and mouth standing out of its face.
+/// The slime's body: green jelly, dark along its edges and denser toward
+/// the ground, with near-black eyes and mouth standing out of its face.
 fn slime_texel(at: &At) -> Option<Rgba> {
     if at.bone == 1 {
-        let c = if at.cube == 2 {
-            SLIME_MOUTH
-        } else if at.front() && at.row() == 0 && at.col() == i32::from(at.cube == 0) {
-            // A glint in each eye.
-            [126, 170, 104]
-        } else {
-            SLIME_EYE
-        };
-        return Some(speckle(c, at, 0.05));
+        return Some(speckle(if at.cube == 2 { SLIME_MOUTH } else { SLIME_EYE }, at, 0.05));
     }
-    let deep = at.row() as f32 / 6.0;
-    let c = mix(CORE, CORE_DARK, if at.top() { 0.0 } else { deep * 0.7 });
+    let deep = if at.top() { 0.0 } else { at.row() as f32 / 6.0 * 0.4 };
+    let c = if rim(at) == 0 { CORE_DARK } else { mix(CORE, CORE_DARK, deep) };
     let blob = hash(at.texel[0] / 2, at.texel[1] / 2, 0x511);
-    Some(speckle(if blob > 0.78 { mix(c, JELLY, 0.6) } else { c }, at, 0.05))
+    Some(speckle(if rim(at) > 0 && blob > 0.7 { mix(c, JELLY, 0.6) } else { c }, at, 0.05))
 }
 
-/// The shell: a see-through skin, brighter along its edges, with a shine
-/// on the upper corners.
+/// The shell: a see-through skin, thicker along its edges, with a few
+/// paler bubbles in it.
 fn slime_shell_texel(at: &At) -> Option<Rgba> {
-    let row = at.row();
-    let c = match rim(at) {
-        0 => JELLY_DARK,
-        1 if !at.bottom() && !at.top() && row == 1 && at.inset() == 1 => [206, 242, 184],
-        1 => JELLY,
-        _ if at.noise(0x5E1) > 0.88 => JELLY_LIGHT,
-        _ => JELLY,
-    };
-    let [r, g, b, _] = speckle(c, at, 0.05);
-    Some([r, g, b, 172])
-}
-
-const SULFUR: Rgb = [214, 192, 74];
-const SULFUR_DEEP: Rgb = [170, 140, 44];
-const SULFUR_PALE: Rgb = [240, 226, 134];
-const SULFUR_EYE: Rgb = [74, 54, 22];
-const SULFUR_EMBER: Rgb = [226, 126, 46];
-
-/// The sulfur cube's body, `n` texels a side: grainy mustard crystal with
-/// pores, and a sleepy face.
-fn sulfur_texel(at: &At) -> Option<Rgba> {
-    let n = at.size.x.round() as i32;
-    let (row, inset) = (at.row(), at.inset());
-    let k = n / 8;
-    if at.front() {
-        // Half-shut eyes: a dark lid line over an ember pupil.
-        let (r, i) = (row / k, inset / k);
-        let across = inset % k;
-        if r == 3 && (1..=2).contains(&i) {
-            return Some(speckle(if row % k == 0 || k == 1 { SULFUR_EYE } else { SULFUR_EMBER }, at, 0.06));
-        }
-        // A small wavering mouth.
-        if r == 5 && i == 3 && (k == 1 || row % k == across % 2) {
-            return Some(speckle(SULFUR_EYE, at, 0.06));
-        }
-    }
-    let blob = hash(at.texel[0] / 3, at.texel[1] / 3, 0x50F);
-    let c = if at.noise(0x50E) > 0.94 {
-        SULFUR_DEEP
-    } else if blob > 0.7 {
-        mix(SULFUR, SULFUR_PALE, 0.55)
-    } else if blob < 0.22 {
-        mix(SULFUR, SULFUR_DEEP, 0.5)
-    } else {
-        SULFUR
-    };
-    let c = if at.top() { mix(c, SULFUR_PALE, 0.2) } else { mix(c, SULFUR_DEEP, row as f32 / n as f32 * 0.35) };
-    Some(speckle(c, at, 0.06))
-}
-
-/// Its shell: cloudy yellow jelly, thick along the edges, thin in the
-/// middle and speckled with crystals.
-fn sulfur_shell_texel(at: &At) -> Option<Rgba> {
-    let edge = rim(at);
-    let grain = at.noise(0x5F0);
-    let (c, alpha) = match edge {
-        0 => (SULFUR_PALE, 214),
-        1 => (mix(SULFUR, SULFUR_PALE, 0.5), 150),
-        _ if grain > 0.965 => ([255, 246, 190], 230),
-        _ if hash(at.texel[0] / 3, at.texel[1] / 3, 0x5F1) > 0.72 => (SULFUR_PALE, 98),
-        _ => (SULFUR, 74),
+    let bubble = hash(at.texel[0] / 2, at.texel[1] / 2, 0x5E1) > 0.84;
+    let (c, alpha) = match rim(at) {
+        0 => (JELLY_DARK, 188),
+        1 => (JELLY, 150),
+        _ if bubble => (JELLY_LIGHT, 140),
+        _ => (JELLY, 128),
     };
     let [r, g, b, _] = speckle(c, at, 0.05);
     Some([r, g, b, alpha])
+}
+
+const LEMON: Rgb = [246, 248, 206];
+const SULFUR: Rgb = [232, 226, 122];
+const SULFUR_DEEP: Rgb = [206, 172, 108];
+const SULFUR_JELLY: Rgb = [226, 232, 170];
+const SULFUR_EYE: Rgb = [52, 44, 34];
+const SULFUR_EMBER: Rgb = [146, 84, 58];
+
+/// The sulfur cube's body: pale lemon crystal on top, running down its
+/// sides in uneven drips into yellow and then ochre.
+fn sulfur_texel(at: &At) -> Option<Rgba> {
+    let n = at.size.x;
+    let blob = hash(at.texel[0] / 2, at.texel[1] / 2, 0x50F);
+    let c = if at.top() {
+        if blob > 0.62 { mix(LEMON, SULFUR, 0.6) } else { LEMON }
+    } else if at.bottom() {
+        mix(SULFUR_DEEP, SULFUR, if rim(at) as f32 > n * 0.2 { 0.4 } else { 0.0 })
+    } else {
+        // Each column drips to its own depth.
+        let around = if at.side() { at.depth() } else { at.col() };
+        let drip = hash(at.texel[0] / 2, 7, 0x50E) * 0.24 + hash(around, 3, 0x50D) * 0.1;
+        let down = (at.row() as f32 + 0.5) / n - drip;
+        match down {
+            d if d < 0.16 => LEMON,
+            d if d < 0.36 => mix(LEMON, SULFUR, 0.6),
+            d if d < 0.56 => SULFUR,
+            d if d < 0.7 => mix(SULFUR, SULFUR_DEEP, 0.5),
+            _ => SULFUR_DEEP,
+        }
+    };
+    Some(speckle(c, at, 0.04))
+}
+
+/// Its shell: cloudy jelly, thick along the edges and clear in the middle.
+/// Its face is on it, so that it shows whatever the cube has swallowed: two
+/// wide-set eyes over a small mouth.
+fn sulfur_shell_texel(at: &At) -> Option<Rgba> {
+    let n = at.size.x.round() as i32;
+    if at.front() {
+        let (row, inset) = (at.row(), at.inset());
+        // Three texels square, two on a small cube.
+        let (size, left, top) = if n > 12 { (3, 2, 9) } else { (2, 1, 5) };
+        let (x, y) = (inset - left, row - top);
+        if (0..size).contains(&x) && (0..size).contains(&y) {
+            // The light catches the upper edge, above the nose.
+            let ember = y == 0 && x > 0;
+            return Some(speckle(if ember { SULFUR_EMBER } else { SULFUR_EYE }, at, 0.05));
+        }
+        let mouth = top + size + 1;
+        if row == mouth && inset == n / 2 - 1 || n > 12 && row == mouth - 1 && inset == n / 2 - 2 {
+            return Some(speckle(SULFUR_EYE, at, 0.05));
+        }
+    }
+    // How far from the middle of the face: 0 there, 1 along its edges.
+    let far = 1.0 - rim(at) as f32 / (n as f32 * 0.5 - 1.0);
+    let grain = at.noise(0x5F0);
+    let alpha = if rim(at) == 0 { 214.0 } else { 34.0 + 150.0 * far * far + (grain - 0.5) * 50.0 };
+    let c = if grain > 0.93 { LEMON } else { SULFUR_JELLY };
+    let [r, g, b, _] = speckle(c, at, 0.04);
+    Some([r, g, b, alpha.clamp(28.0, 220.0) as u8])
 }
 
 pub(super) fn paint(t: Tex, img: &mut Image) {
@@ -369,7 +367,9 @@ mod tests {
                 for yy in y..y + h {
                     for xx in x..x + w {
                         let a = all[usize::from(t)].get(xx, yy)[3];
-                        assert_eq!(a < 255, shell, "{} ({xx}, {yy}) alpha {a}", skins::java_path(t));
+                        // The sulfur cube's eyes and mouth are solid, on its shell.
+                        let face = shell && face == Face::North && c.tex.unwrap().size[0] != 8.0 && a == 255;
+                        assert_eq!(a < 255 || face, shell, "{} ({xx}, {yy}) alpha {a}", skins::java_path(t));
                     }
                 }
             }

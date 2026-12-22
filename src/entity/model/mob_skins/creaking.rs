@@ -92,18 +92,25 @@ pub(in crate::entity::model) fn pose(m: &Mob, alpha: f32) -> Parts {
 
 // ---------------------------------------------------------------- art
 
-const BARK: Rgb = [126, 118, 116];
-const BARK_PALE: Rgb = [168, 160, 156];
-const BARK_DARK: Rgb = [82, 74, 76];
-const CRACK: Rgb = [48, 42, 46];
-const HEARTWOOD: Rgb = [206, 194, 184];
-const EYE_SOCKET: Rgb = [92, 50, 26];
+const BARK: Rgb = [100, 88, 84];
+const BARK_PALE: Rgb = [128, 115, 110];
+const BARK_DARK: Rgb = [74, 63, 61];
+const CRACK: Rgb = [42, 34, 35];
+const HEARTWOOD: Rgb = [204, 182, 178];
+const LICHEN: Rgb = [122, 134, 116];
+const EYE_DULL: Rgb = [214, 104, 32];
 const EYE_GLOW: Rgb = [255, 140, 28];
 const EYE_CORE: Rgb = [255, 214, 110];
-const TWIG: Rgb = [102, 92, 90];
+const TWIG: Rgb = [84, 73, 70];
 
-/// Bark: long streaks down the grain with cracks between them.
+/// Bark: long streaks down the grain with cracks between them, and lichen
+/// in patches on all but its head.
 fn bark(at: &At, across: i32, down: i32) -> Rgb {
+    let [x, y] = at.texel;
+    let patch = hash(x / 3, y / 3, 0xC50) + down as f32 * 0.012;
+    if at.bone != HEAD && patch > 0.68 && at.noise(0xC51) < 0.55 {
+        return if at.noise(0xC52) > 0.6 { mix(LICHEN, BARK, 0.4) } else { LICHEN };
+    }
     let strand = hash(across, at.bone as i32 * 7 + at.cube as i32, 0xC4E);
     let streak = hash(across, down / 4 + at.bone as i32 * 5, 0xC4F);
     if strand < 0.3 && streak < 0.72 {
@@ -116,9 +123,9 @@ fn bark(at: &At, across: i32, down: i32) -> Rgb {
 }
 
 /// One small eye and one wide one, at different heights on the head's
-/// front (nine texels in all).
+/// front, and a crooked slit of a mouth (ten texels in all).
 fn eye(at: &At) -> bool {
-    at.front() && matches!((at.row(), at.col()), (4, 0 | 1) | (5, 1) | (3, 4 | 5) | (4, 3..=5) | (5, 4))
+    at.front() && matches!((at.row(), at.col()), (3, 0 | 1) | (4, 1) | (3, 5) | (4, 3..=5) | (8, 1 | 2) | (7, 3))
 }
 
 fn texel(at: &At) -> Option<Rgba> {
@@ -132,9 +139,10 @@ fn texel(at: &At) -> Option<Rgba> {
     let c = match (at.bone, at.cube) {
         (HEAD, 0) => {
             if eye(at) {
-                EYE_SOCKET
-            } else if at.front() && (row == 8 && (1..=4).contains(&col) || row == 7 && (col == 2 || col == 4)) {
-                // A split for a mouth.
+                EYE_DULL
+            } else if at.front() && (row == 2 && col != 2 || row == 5 && col > 2 || row == 9 && (1..=4).contains(&col))
+            {
+                // Splits in the bark over its eyes and under its mouth.
                 CRACK
             } else {
                 bark(at, across, row)
@@ -199,7 +207,7 @@ fn texel(at: &At) -> Option<Rgba> {
             if at.top() || at.bottom() {
                 // Growth rings where the wood is cut through.
                 let ring = at.inset().min(depth.min(at.size.z.round() as i32 - 1 - depth));
-                if ring % 2 == 0 { BARK } else { HEARTWOOD }
+                if ring == 0 { BARK } else { mix(HEARTWOOD, BARK, if ring % 2 == 0 { 0.4 } else { 0.0 }) }
             } else {
                 bark(at, across, row)
             }
@@ -210,7 +218,7 @@ fn texel(at: &At) -> Option<Rgba> {
 
 fn eyes_texel(at: &At) -> Option<Rgba> {
     (at.bone == HEAD + 1 && eye(at))
-        .then(|| shade(if matches!((at.row(), at.col()), (4, 1 | 4)) { EYE_CORE } else { EYE_GLOW }, 1.0))
+        .then(|| shade(if matches!((at.row(), at.col()), (3, 1) | (4, 4)) { EYE_CORE } else { EYE_GLOW }, 1.0))
 }
 
 pub(super) fn paint(t: Tex, img: &mut Image) {
@@ -317,7 +325,7 @@ mod tests {
                 }
             }
             let eyes = opaque(skins::CREAKING_EYES, &EYE_BOXES[0], face);
-            assert_eq!(eyes, if face == Face::North { 9.0 / 60.0 } else { 0.0 });
+            assert_eq!(eyes, if face == Face::North { 10.0 / 60.0 } else { 0.0 });
         }
     }
 }
