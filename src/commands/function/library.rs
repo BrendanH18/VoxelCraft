@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use super::super::parse::{self, Cmd};
 use super::super::reader::{Reader, SyntaxError};
 use crate::agent::PermissionLevel;
+use crate::mods::limits::{COMMAND_WORK_FUEL, LINE_FUEL};
 use crate::nbt::{Compound, Tag};
 
 /// `CommandFunction.checkCommandLineLength`'s limit.
@@ -45,7 +46,7 @@ pub fn compile(line: &str) -> Result<Cmd, String> {
     if !PermissionLevel::Gamemasters.allows(line) {
         return Err(unknown());
     }
-    let cmd = parse::parse(&mut Reader::new(line, &[])).map_err(|e| syntax_message(line, &e))?;
+    let cmd = parse::parse(&mut Reader::quiet(line)).map_err(|e| syntax_message(line, &e))?;
     if !cmd.allowed(PermissionLevel::Gamemasters) {
         return Err(unknown());
     }
@@ -314,9 +315,20 @@ impl CommandFunction {
         Ok(lines)
     }
 
-    /// How many of its lines are read again for new arguments.
-    pub(super) fn macros(&self) -> u64 {
-        self.entries.iter().filter(|e| matches!(e, Entry::Macro(..))).count() as u64
+    /// The work a mod pays for reading its macro lines for new arguments: 8
+    /// for each, and for the bytes there will be.
+    pub(super) fn reading(&self, arguments: Option<&Compound>) -> u64 {
+        let given = |p: &String| arguments.and_then(|a| a.get(p)).map_or(0, |tag| stringify(tag).len());
+        let given: Vec<usize> = self.params.iter().map(given).collect();
+        let (mut lines, mut bytes) = (0, given.iter().sum::<usize>() as u64);
+        for entry in &self.entries {
+            if let Entry::Macro(template, indices) = entry {
+                lines += 1;
+                bytes += template.segments.iter().map(String::len).sum::<usize>() as u64;
+                bytes += indices.iter().map(|&i| given[i] as u64).sum::<u64>();
+            }
+        }
+        8 * lines + bytes * LINE_FUEL / COMMAND_WORK_FUEL
     }
 
     #[cfg(test)]

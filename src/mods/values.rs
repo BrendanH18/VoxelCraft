@@ -12,7 +12,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::events;
+use super::{events, limits};
 use crate::commands::blocks::{BlockArg, BlockTest};
 use crate::commands::reader::Reader;
 use crate::commands::{Server, Target, entity_nbt, offline_uuid, stack_nbt};
@@ -159,9 +159,16 @@ fn block_text(v: &Value) -> Result<String, String> {
     Ok(text)
 }
 
+/// What [`find_target`] costs a mod: it looks at everyone and everything.
+pub fn look_fuel(server: &Server) -> u64 {
+    let entities = server.levels.iter().map(|l| l.entities.targets().size_hint().0).sum::<usize>();
+    // A player's UUID is made from their name each time.
+    (entities + 64 * server.players.len()) as u64 * limits::LOOK_FUEL
+}
+
 /// The player or loaded entity with a UUID, in any level. A player between
 /// levels isn't found, nor an entity that this command took out already
-/// ([`Server::exists`]).
+/// ([`Server::exists`]). A mod pays [`look_fuel`] first.
 pub fn find_target(server: &Server, uuid: &str) -> Option<Target> {
     let wanted = Uuid::parse(&uuid.to_ascii_lowercase())?;
     let player = server.players.iter().position(|p| Uuid::parse(&offline_uuid(&p.name)) == Some(wanted));

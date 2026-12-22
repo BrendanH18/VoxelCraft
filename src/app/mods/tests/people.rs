@@ -136,7 +136,7 @@ impl Stage {
         let mut all = mods
             .with_me("witness", |me| {
                 let keys: Vec<String> = me.storage.keys("").map(str::to_owned).collect();
-                keys.iter().map(|k| me.storage.get(k).unwrap().clone()).collect::<Vec<_>>()
+                keys.iter().map(|k| me.storage.get(k).unwrap()).collect::<Vec<_>>()
             })
             .unwrap_or_default();
         self.read = all.len();

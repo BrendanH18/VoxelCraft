@@ -22,6 +22,7 @@ use crate::entity::tags::Tags;
 use crate::entity::targets::Key;
 use crate::entity::trident::Owner;
 use crate::inventory::Stack;
+use crate::mods::limits;
 use crate::nbt::Compound;
 use crate::simulation::damage::DamageType;
 use crate::world::World;
@@ -253,6 +254,25 @@ impl Server<'_> {
     pub(crate) fn mod_hurt(&mut self, t: Target, amount: f32, kind: DamageType, by: Option<Target>) -> bool {
         let by = by.and_then(|by| self.mod_owner(by));
         self.quietly(|s| s.hurt(t, amount, run::cause(kind, by)))
+    }
+
+    /// What looking for everything a blast can reach costs a mod, and the
+    /// lines the blast is seen by (`ServerExplosion.getSeenPercent`): one to
+    /// every half block of everything near it.
+    pub fn blast_fuel(&self, level: Dimension, pos: DVec3, power: f64) -> u64 {
+        let Some(l) = self.level_of(level) else { return 0 };
+        let players = (0..self.players.len()).map(Target::Player).filter(|&t| self.in_level(t, level));
+        let all = players.chain(self.levels[l].entities.targets().map(|k| Target::Entity(l, k)));
+        let (mut seen, mut lines) = (0, 0.0);
+        for at in all.map(|t| self.placement(t)) {
+            seen += 1;
+            let away = at.pos.distance(pos);
+            if away <= 2.0 * power {
+                lines += (2.0 * (at.aabb.1 - at.aabb.0) + 2.0).element_product() * away;
+            }
+        }
+        // Once when it is asked for and once when it goes off.
+        2 * seen * limits::SCAN_FUEL + (lines * limits::EXPLODE_LINE_FUEL as f64) as u64
     }
 
     /// Who a target is as the one behind a hit or a blast.

@@ -108,7 +108,9 @@ pub(super) fn holder(r: &mut Reader) -> Parse<Holder> {
 /// inline.
 pub(super) fn slot_arg(r: &mut Reader) -> Parse<SlotArg> {
     let start = r.at;
-    r.suggest(start, slot::names());
+    if r.offers(start) {
+        r.suggest(start, slot::names());
+    }
     let word = r.rest().split(char::is_whitespace).next().unwrap_or("");
     if let Some(slots) = slot::range(word) {
         r.at += word.len();

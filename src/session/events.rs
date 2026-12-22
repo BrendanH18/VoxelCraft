@@ -308,6 +308,7 @@ impl PlayerSession {
     /// `ItemEntity.playerTouch` for the items this player touches: what fits
     /// goes into the inventory. Returns whether anything did.
     pub fn pick_up_items(&mut self, entities: &mut Entities) -> bool {
+        let _by = entities.mods.acting_player(self.id);
         let refused = entities.refuse_pickups(self.id, self.player.pos, &self.inventory);
         entities.report_pickups(self.id, self.player.pos, &self.inventory);
         let picked = entities.pick_up_items_by(self.id, self.player.pos, &mut self.inventory);

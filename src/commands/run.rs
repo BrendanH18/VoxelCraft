@@ -150,9 +150,32 @@ impl Server<'_> {
     /// it is done. The error is for a mod that can't.
     pub(super) fn mod_pays(&mut self, work: impl FnOnce() -> u64) -> Result<(), String> {
         if self.allowance.is_some() {
-            pay(&mut self.allowance, work());
+            let owed = self.owed.take();
+            pay(&mut self.allowance, owed.saturating_add(work()));
         }
         if self.allowance == Some(0) { Err(TOO_MUCH.into()) } else { Ok(()) }
+    }
+
+    /// Work that a mod pays with the next it does, where the server is only
+    /// read. [`Self::within`] says how much there may be.
+    pub(super) fn owe(&self, work: u64) {
+        if self.allowance.is_some() {
+            self.owed.set(self.owed.get().saturating_add(work));
+        }
+    }
+
+    /// The most work a thing that only reads the server may do: for a mod
+    /// what it can still pay.
+    pub(super) fn within(&self) -> u64 {
+        match self.allowance {
+            Some(left) => (left / crate::mods::limits::COMMAND_WORK_FUEL).saturating_sub(self.owed.get()).min(BUDGET),
+            None => BUDGET,
+        }
+    }
+
+    /// Whether a mod pays for what runs.
+    pub(super) fn for_mod(&self) -> bool {
+        self.allowance.is_some()
     }
 
     pub(super) fn loaded_level(&self, dimension: Dimension) -> Result<usize, String> {
@@ -627,7 +650,12 @@ impl Server<'_> {
             // `chain` resolves a store's holders itself.
             Step::Store(_) => one(*s),
             // v1.6 Track 2.
-            Step::On(relation) => Ok(self.related(s, *relation)),
+            Step::On(relation) => {
+                // It looks for them among the mobs.
+                let mobs: usize = self.levels.iter().map(|l| l.entities.mobs.len()).sum();
+                self.mod_pays(|| 1 + mobs as u64 / 16)?;
+                Ok(self.related(s, *relation))
+            }
             Step::Summon(kind) => {
                 self.entity_room()?;
                 one(self.summon_source(s, *kind)?)
@@ -1522,12 +1550,12 @@ fn chosen(wanted: &Wanted) -> Vec<AdvancementId> {
 
 /// v1.13: what a mod pays for each copy of something that takes `bytes` in
 /// the save, which is what `/data` costs it to write as many.
-pub(super) fn copy_work(bytes: usize) -> u64 {
+pub(crate) fn copy_work(bytes: usize) -> u64 {
     3 * bytes as u64 / 16
 }
 
 /// v1.13: [`copy_work`] of a stack.
-pub(super) fn stack_work(stack: &Stack) -> u64 {
+pub(crate) fn stack_work(stack: &Stack) -> u64 {
     copy_work(crate::inventory::stack_to_string(Some(*stack)).len())
 }
 

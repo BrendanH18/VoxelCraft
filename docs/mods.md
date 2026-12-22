@@ -250,18 +250,22 @@ or `{"error": "text"}`. A wrong argument is an error, never a trap. A bad
 pointer is a trap. Where an operation needs the world and has none, `call`
 gives an error and `block_get` and `block_set` give -1.
 
-**Limits.** Fuel, not time, so a mod behaves alike everywhere. One event may
-use 50,000,000. A mod can have 100,000,000 at most and gets 10,000,000 back
-each tick, so it can do a lot now and then but not in every tick. An operation
-charges fuel for the work it asks for. The log says which mods take the time
-when all of them together need more than 25 ms of each tick. Requests, replies and answers are at most
-1 MiB. Calls go 4,096 deep at most, and a function table has 65,536 entries
-at most. A mod that runs out of fuel, grows past its memory limit or goes too
-deep is stopped. A module may have one memory, with 32-bit addresses, and at
-most 50,000 functions, 1,000 globals, 1,000 data segments, 1,000 element
-segments and 100 tables. A function may have 32 parameters and 32 results.
-Functions shorter than 40 bytes on average are refused, which only a module
-made to be slow to compile has. The numbers live in one place, `limits.rs`.
+**Limits.** Fuel, not time, so a mod behaves alike everywhere. A million is
+about half a millisecond on a fast server for ordinary code and most
+operations, a few for the slowest, and up to 17 for code made to be slow, such
+as loads from all over a large memory: a player who installs a mod trusts it
+not to slow the game. One event may use 50,000,000. A mod can have 100,000,000
+at most and gets 10,000,000 back each tick, so it can do a lot now and then but
+not in every tick. An operation charges fuel for the work it asks for. The log
+says which mods take the time when all of them together need more than 25 ms of
+each tick. Requests, replies and answers are at most 1 MiB. Calls go 4,096 deep
+at most, and a function table has 65,536 entries at most. A mod that runs out
+of fuel, grows past its memory limit or goes too deep is stopped. A module may
+have one memory, with 32-bit addresses, and at most 50,000 functions, 1,000
+globals, 1,000 data segments, 1,000 element segments and 100 tables. A function
+may have 32 parameters and 32 results. Functions shorter than 40 bytes on
+average are refused, which only a module made to be slow to compile has. The
+numbers live in one place, `limits.rs`.
 
 The game keeps each different item name, set of item components and set of
 entity tags in memory until it closes. All mods together may make 128 MiB of
@@ -297,6 +301,29 @@ nothing. It may use only its own memory, `log`, `random`, `storage.*` and
 first cancel wins and the rest aren't asked. A mod never runs inside
 another, so what a mod's own operation does isn't asked about; its after
 event still comes.
+
+**Guests who do too much.** A changed game can send thousands of chat lines,
+clicks or hits a second, and each may run a mod's code. So that nobody can
+stop a mod that way, what a mod uses for the events a guest causes is counted
+for that guest. The mod isn't run for a guest whose count has reached
+20,000,000 fuel, nor for any guest while it has less than 60,000,000 left:
+
+- What the mod listens to with a **before event** is refused, as if the mod had
+  cancelled it. It is never let through without asking. For a chat line or a
+  command the guest is told why, once a second at most.
+- An **after event** waits. The mod hears it in a later tick, with the `tick` it
+  happened in. One guest's events stay in order, but those of others, the
+  guest's own `player.leave` and the ticks may come first. What still waits
+  when the world closes is lost.
+- A **message** from the mod's other half is dropped.
+
+The guests get 5,000,000 of it back each tick, shared by those who have used
+any. So a handler that takes 100,000 can run 200 times at once for one guest,
+and then 50 times a tick for all of them: keep handlers cheap, before events'
+above all. Of the queue, one guest's events may take an eighth and all guests'
+three eighths. The host, split-screen players and the console are nobody's
+guests and are never held up, and nor is what no player is behind. On a
+dedicated server every player is a guest.
 
 | Event | Before | Fields besides `event`, `tick` |
 |---|---|---|
@@ -1179,8 +1206,7 @@ again. The reply is null.
 #### What they cost
 
 A call costs 1,000 fuel and 8 for each byte of the request and of the reply.
-On top of that comes what the operation does. A million is about half a
-millisecond on a fast server.
+On top of that comes what the operation does.
 
 | Operation | Fuel |
 |---|---|
@@ -1192,10 +1218,10 @@ millisecond on a fast server.
 | `world.fill` | For each block of the box, changed or not: 5,000, with `"strict"` 1,500, with `"destroy"` 15,000, and 500 more with a filter |
 | `world.find_blocks` | 25 for each block of the box, and 250 for each different block state in it times each block test. Where a test asks for a property that comes from the blocks beside, 1,000 more for each block it could be, times each block test |
 | `world.raycast` | 5,000 and 100 for each block of `distance`. With `entities`, 100 for each entity of the level and a look-up for each in `ignore` |
-| `world.explode` | 100,000 and 100 for each entity of the level. Then 250,000 times the power squared if it breaks blocks, and 60 for each block of the lines from it to every entity within twice its power: (2 × width + 2)² × (2 × height + 2) lines to each |
+| `world.explode` | 100,000 and 200 for each entity of the level. Then 250,000 times the power squared if it breaks blocks, and 60 for each block of the lines from it to every entity within twice its power: (2 × width + 2)² × (2 × height + 2) lines to each. It goes off after the event, and what has come near by then is paid for at that time. If that is more than half of the fuel the mod has left, the explosion is left out, and the log says so once |
 | `world.drop_item` | 5,000 and the item's data |
-| Data | 10,000 each time it is made: once to read, three times to change. 400 for each tag then, 1,000 more for each that is written, and 20 for each byte of SNBT given |
-| An entity's UUID, looked up | 10 for each loaded entity of every level and 640 for each player |
+| Data | 10,000 each time it is made: once to read, three times to change. 400 for each tag then, 1,000 more for each that is written, and 40 for each byte of SNBT given |
+| An entity's UUID, looked up | 10 for each loaded entity of every level and 640 for each player. Every operation that takes one pays it, also for the `as` of `command.run` and a UUID in a command or a text component. Where only players are looked for it is less |
 | `entity.get` | 5,000 and 5 for each mob of the level |
 | `entity.find` | 100 for each entity of the level, what `entity.get` costs for each one returned, and 250 for each kind of entity there times each `type` |
 | `entity.summon` | 10,000 and the data |
@@ -1293,7 +1319,9 @@ someone below its level it doesn't exist.
 
 - A function is parsed when it is loaded, before `vc_init` or after. When a
   mod's command comes or goes, all functions are parsed again at the end of the
-  tick; that isn't a `/reload`, so `#minecraft:load` doesn't run again. A
+  tick, or once 5 seconds have passed since the last time (and a tick more for
+  every 8 KiB of functions), so register a mod's commands together. That isn't
+  a `/reload`, so `#minecraft:load` doesn't run again. A
   function that uses a command nobody has doesn't load, and it does once the
   command is there. Functions have level 2, so one that uses a command of level
   3 or 4 doesn't load either.
@@ -1341,7 +1369,8 @@ command and says so; the mod goes on.
   that line until the functions are parsed again.
 - **A mod that is busy.** A mod with less fuel than one event may use isn't
   called: the command fails with `The mod Gems is too busy; try again soon`. So
-  players can't get a mod stopped by running its commands.
+  players can't get a mod stopped by running its commands. A guest who has
+  [done too much](#events) reads the same.
 - **No mod runs inside another.** A mod's command run by any mod's
   `command.run` or its functions, its own included, fails with
   `A mod's command can't run while a mod is running`. Put what both need in a
@@ -1393,16 +1422,18 @@ commands (`/op`, `/deop`, `/ban`, `/pardon`, `/kick`, `/whitelist`, `/stop`,
 `/execute`, functions and command blocks use. `/datapack create`, which writes
 files, is refused too.
 
-**What it costs.** 20,000 fuel, 4,000 for each command that runs (each line of
-a function is one), and then the work it does: about 300 for each entity looked
-at and 4,800 for each block changed. Putting something in more places costs what
-it takes in the save as well, about 56 for each byte: `/clone` and `/place
-template` pay for chests' items, signs' text and command blocks' commands, and
-`/give`, `/item` and `/loot` for each stack's components. A mod that hasn't
-enough is stopped, as everywhere, and the command ends there; what it did so
-far stays. `/place` costs 5,000,000 and a template's blocks, `/datapack`
-20,000,000, and `/locate` and `/reload` 40,000,000, most of what an event may
-use.
+**What it costs.** 20,000 fuel and 40 for each byte of the line, 4,000 for each
+command that runs (each line of a function is one), and then the work it does:
+about 300 for each entity looked at and 4,800 for each block changed. A
+function's macro lines are read again each time: 2,400 for each and 40 for each
+of its bytes. A UUID costs [a look-up](#what-they-cost), and `/ride` 75 for
+each mob of the levels. Putting something in more places costs what it takes in
+the save as well, about 56 for each byte: `/clone` and `/place template` pay
+for chests' items, signs' text and command blocks' commands, and `/give`,
+`/item` and `/loot` for each stack's components. A mod that hasn't enough is
+stopped, as everywhere, and the command ends there; what it did so far stays.
+`/place` costs 5,000,000 and a template's blocks, `/datapack` 20,000,000, and
+`/locate` and `/reload` 40,000,000, most of what an event may use.
 
 **What it can't do**, so that a mistake doesn't end the game:
 
@@ -1765,7 +1796,9 @@ the bar from 0 to 1. `selected` is the hotbar slot, 0 to 8.
 - `player.give`: `given` went in the inventory. What didn't fit is `left`, and
   the mod's to deal with, or with `drop` on the ground at the player's feet
   and in `dropped`. The three add up to `count`. Between levels nothing can be
-  dropped, so it is in `left`.
+  dropped, nor in a level with 8,192 entities loaded, so it is in `left`. Each
+  stack costs 500 fuel, 5,000 more with `drop`, and about 56 for each byte the
+  item takes in the save.
 - `player.take`: `item` as text is what `/clear` takes: `minecraft:arrow`,
   `#minecraft:logs`, `*`, with or without `[component tests]`. As an object it
   must be the same item with the same components; its `count` is only the
@@ -1954,9 +1987,9 @@ Subscribing to them does nothing: a mod never hears about another's.
 `payload` is what the player's game sent, or null, and a changed game can send
 anything: check it. It is 64 KiB at most. Of one player's clicks and answers,
 40 reach the mods at once and one more each tick; an answer counts one more
-for every 2 KiB. The rest are dropped, but `menu.closed` never is. A dialog
-can pause a single-player game: its answer is delivered all the same, and
-`tick` stands still meanwhile.
+for every 2 KiB. The rest are dropped, but `menu.closed` never is, and one
+player's clicks never push out another's. A dialog can pause a single-player
+game: its answer is delivered all the same, and `tick` stands still meanwhile.
 
 Menus and dialogs come from server code. Client code can't open a screen of its
 own.
@@ -2305,11 +2338,11 @@ stranger typed. These bounds hold for each mod and player, in both directions:
 | Waiting for a slow connection | 1 MiB, with the world's own packets |
 
 The receiving side counts again, with room for twice as many at once. A mod
-with less than half its fuel left gets no messages until it has more, so
-players can't use up its time. What is over a bound is dropped, with one
-warning in the log, and `net.send` doesn't count it. A message can also be
-lost when a player leaves, so don't rely on one for anything that must be
-saved.
+with less than half its fuel left gets no messages until it has more, and none
+from a guest who has [done too much](#events), so players can't use up its
+time. What is over a bound is dropped, with one warning in the log, and
+`net.send` doesn't count it. A message can also be lost when a player leaves,
+so don't rely on one for anything that must be saved.
 
 ## The Mods screen
 

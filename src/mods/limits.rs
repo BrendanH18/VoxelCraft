@@ -94,14 +94,27 @@ pub const EVENT_FUEL: u64 = 50_000_000;
 /// Fuel for everything a mod does in one tick, if it did little before.
 pub const TICK_FUEL: u64 = 100_000_000;
 /// What a mod gets back each tick, up to [`TICK_FUEL`]: what it can use
-/// tick after tick. It takes 3 to 10 ms on a server
-/// (`mods::tests::how_long_fuel_takes`), so most of a tick's 50 ms is left
-/// to the game.
+/// tick after tick. For ordinary code and operations it takes 3 to 10 ms on
+/// a server (`mods::tests::how_long_fuel_takes`), so most of a tick's 50 ms
+/// is left to the game. Code made to be slow takes longer, as every
+/// instruction costs about the same: 90 ms to copy memory, and 170 to load
+/// from all over 128 MiB (`mods::tests::review::how_long_slow_instructions_take`).
+/// Time itself has no limit, which would stop an honest mod on a slow
+/// computer. The log names the mods that take it ([`SLOW_MILLIS`]).
 pub const TICK_REFILL: u64 = 10_000_000;
 /// All mods together may take this long for each tick before the log says
 /// which ones slow the game, averaged over [`SLOW_TICKS`].
 pub const SLOW_MILLIS: f64 = 25.0;
 pub const SLOW_TICKS: u32 = 200;
+/// What one guest may have a mod use at once ([`super::guests`]). More of
+/// what they do is refused, or told to the mod later.
+pub const GUEST_FUEL: u64 = 20_000_000;
+/// What the guests get back of that each tick, together: the other half of
+/// what a mod gets is for everything else.
+pub const GUESTS_REFILL: u64 = TICK_REFILL / 2;
+/// A mod only runs for guests with this much left, so that however many
+/// there are, it has enough for any event of the game's own.
+pub const GUEST_FUEL_LEFT: u64 = EVENT_FUEL + TICK_REFILL;
 /// The most bytes in one request, reply, event or answer.
 pub const MESSAGE_BYTES: usize = 1 << 20;
 
@@ -126,6 +139,10 @@ pub const LOG_FUEL: u64 = 2_000;
 pub const QUEUE: usize = 4_096;
 /// The bytes those events may hold together.
 pub const QUEUE_BYTES: usize = 32 << 20;
+/// How many eighths of both one guest's events may take, and all guests'
+/// together: less than half, which is where messages stop.
+pub const GUEST_QUEUE_EIGHTHS: usize = 1;
+pub const GUESTS_QUEUE_EIGHTHS: usize = 3;
 /// The blocks one mod may watch with `block.changed`.
 pub const WATCHED_BLOCKS: usize = 1_024;
 /// A mod's stored JSON: keys and values together.
@@ -266,6 +283,10 @@ pub const READ_FUEL: u64 = 100_000;
 /// The commands of one mod, and of all of them.
 pub const COMMANDS: usize = 128;
 pub const COMMANDS_ALL: usize = 1_024;
+/// The ticks after the functions were parsed for a new command before they
+/// are again, and one more for each so many bytes of functions.
+pub const PARSE_TICKS: u32 = 100;
+pub const PARSE_BYTES_PER_TICK: usize = 8 << 10;
 /// A command's name, and an argument's.
 pub const COMMAND_NAME_CHARS: usize = 32;
 pub const COMMAND_DESCRIPTION_CHARS: usize = 256;
@@ -289,6 +310,8 @@ pub const COMMAND_ERROR_CHARS: usize = 1_024;
 pub const COMMAND_RUN_FUEL: u64 = 20_000;
 pub const COMMAND_FUEL: u64 = 4_000;
 pub const COMMAND_WORK_FUEL: u64 = 300;
+/// Each byte of a line it reads, a function's macro lines too.
+pub const LINE_FUEL: u64 = 40;
 /// Those whose work isn't counted: `/place` (before a template's blocks);
 /// `/datapack`; and `/locate` and `/reload`, which take most of what an
 /// event may use.
@@ -414,7 +437,7 @@ pub const DROP_FUEL: u64 = 5_000;
 pub const DATA_BASE_FUEL: u64 = 10_000;
 pub const DATA_FUEL: u64 = 400;
 pub const DATA_WRITE_FUEL: u64 = 1_000;
-pub const SNBT_FUEL: u64 = 20;
+pub const SNBT_FUEL: u64 = 40;
 /// Each loaded entity looked at to find one by its UUID, or by anything
 /// else.
 pub const LOOK_FUEL: u64 = 10;

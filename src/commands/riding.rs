@@ -12,6 +12,8 @@
 //! ([`crate::session::PlayerSession::follow_camera`]), as
 //! `ServerPlayer.tick` snaps a spectator to its camera.
 
+use rustc_hash::FxHashMap;
+
 use super::reader::{Parse, Reader};
 use super::selector::{ENTITY, PLAYER, Selector, itself};
 use super::{Server, Source, Target};
@@ -81,20 +83,30 @@ impl Server<'_> {
         self.levels[l].entities.vehicle_key(id).map(|k| Target::Entity(l, k))
     }
 
-    /// `getSelfAndPassengers` reaching `vehicle`.
+    /// `getSelfAndPassengers` reaching `vehicle`, which isn't a player. It
+    /// goes from there down, since any number can ride on each other.
     fn carries(&self, t: Target, vehicle: Target) -> bool {
         if t == vehicle {
             return true;
         }
-        let Target::Entity(l, k) = t else { return false };
-        let e = &self.levels[l].entities;
-        let passengers = e.related(k, crate::entity::relations::Relation::Passengers);
-        passengers.into_iter().any(|p| match p {
-            crate::entity::relations::Related::Entity(pk) => self.carries(Target::Entity(l, pk), vehicle),
-            crate::entity::relations::Related::Player(id) => {
-                self.players.iter().position(|p| p.session.id == id).is_some_and(|i| Target::Player(i) == vehicle)
+        let (Target::Entity(l, k), Target::Entity(vl, Key::Mob(v))) = (t, vehicle) else { return false };
+        let e = &*self.levels[l].entities;
+        let Some(wanted) = vehicle_id(e, k).filter(|_| l == vl) else { return false };
+        let mob = &e.mobs[v];
+        let Some(mut under) = mob.riding.filter(|_| mob.alive()) else { return false };
+        if under == wanted {
+            return true;
+        }
+        let living = e.mobs.iter().filter(|m| m.alive());
+        let rides: FxHashMap<u32, Option<u32>> = living.map(|m| (MOB_VEHICLE | m.uid, m.riding)).collect();
+        for _ in 0..rides.len() {
+            match rides.get(&under) {
+                Some(Some(next)) if *next == wanted => return true,
+                Some(Some(next)) => under = *next,
+                _ => return false,
             }
-        })
+        }
+        false
     }
 
     /// `startRiding(vehicle, force = true)`, where the game has a seat.
@@ -247,6 +259,9 @@ impl Server<'_> {
     }
 
     pub(super) fn ride(&mut self, source: &Source, cmd: &RideCmd) -> Result<i32, String> {
+        // Who rides on what is looked for among the mobs, a few times over.
+        let mobs: usize = self.levels.iter().map(|l| l.entities.mobs.len()).sum();
+        self.mod_pays(|| mobs as u64 / 4)?;
         match cmd {
             RideCmd::Mount(target, vehicle) => {
                 let t = self.target(target, source)?;

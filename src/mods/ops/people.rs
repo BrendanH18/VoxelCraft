@@ -94,7 +94,8 @@ pub fn some(ctx: &mut Ctx, args: &Args, all: bool) -> Result<Vec<usize>, OpError
     find(ctx, &list)
 }
 
-fn find(ctx: &mut Ctx, uuids: &[&str]) -> Result<Vec<usize>, OpError> {
+/// Where the player with a UUID is among the server's.
+fn place(ctx: &mut Ctx, uuid: Uuid) -> Result<Option<usize>, OpError> {
     if ctx.view()?.uuids.is_none() {
         // A UUID is a hash of the name: once for all that a batch asks.
         let n = ctx.server()?.players.len() as u64;
@@ -103,13 +104,28 @@ fn find(ctx: &mut Ctx, uuids: &[&str]) -> Result<Vec<usize>, OpError> {
         let known = known.filter_map(|(i, p)| Some((Uuid::parse(&offline_uuid(&p.name))?, i))).collect();
         ctx.view()?.uuids = Some(known);
     }
-    ctx.charge(limits::PLAYER_FUEL * uuids.len() as u64)?;
-    let known = ctx.view()?.uuids.as_ref();
+    ctx.charge(limits::PLAYER_FUEL)?;
+    Ok(ctx.view()?.uuids.as_ref().and_then(|k| k.get(&uuid).copied()))
+}
+
+/// The online player with a UUID or a name (in any case).
+pub fn online(ctx: &mut Ctx, who: &str) -> Result<Option<usize>, OpError> {
+    if let Some(uuid) = Uuid::parse(&who.to_ascii_lowercase()) {
+        return place(ctx, uuid);
+    }
+    let n = ctx.server()?.players.len() as u64;
+    ctx.charge(limits::LOOK_FUEL * n)?;
+    Ok(ctx.server()?.players.iter().position(|p| p.name.eq_ignore_ascii_case(who)))
+}
+
+fn find(ctx: &mut Ctx, uuids: &[&str]) -> Result<Vec<usize>, OpError> {
     let mut found = Vec::with_capacity(uuids.len());
     for uuid in uuids {
-        let i = known
-            .and_then(|k| k.get(&Uuid::parse(&uuid.to_ascii_lowercase())?).copied())
-            .ok_or_else(|| unknown(uuid))?;
+        let known = match Uuid::parse(&uuid.to_ascii_lowercase()) {
+            Some(uuid) => place(ctx, uuid)?,
+            None => None,
+        };
+        let i = known.ok_or_else(|| unknown(uuid))?;
         if !found.contains(&i) {
             found.push(i);
         }

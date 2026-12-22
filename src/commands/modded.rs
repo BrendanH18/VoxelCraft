@@ -324,15 +324,6 @@ pub fn words(typed: &str) -> Vec<String> {
     out
 }
 
-/// The online player with a UUID or a name (in any case), for a mod.
-pub(crate) fn player(server: &Server, who: &str) -> Option<usize> {
-    use crate::entity::holder::Uuid;
-    let Some(uuid) = Uuid::parse(&who.to_ascii_lowercase()) else {
-        return server.players.iter().position(|p| p.name.eq_ignore_ascii_case(who));
-    };
-    server.players.iter().position(|p| Uuid::parse(&super::offline_uuid(&p.name)) == Some(uuid))
-}
-
 // ---- Parsing ---------------------------------------------------------------
 
 /// A mod's command as typed.
@@ -679,7 +670,7 @@ impl Server<'_> {
         let line = line.strip_prefix('/').unwrap_or(line);
         let ran = self.aside(|server| {
             let names: Vec<String> = server.players.iter().map(|p| p.name.clone()).collect();
-            let mut r = Reader::new(line, &names);
+            let mut r = Reader::quiet_among(line, &names);
             let parsed = match super::parse::parse(&mut r) {
                 Ok(c) if c.allowed(source.level) => c,
                 Ok(_) => {
@@ -688,6 +679,8 @@ impl Server<'_> {
                 Err(e) => return Ran { errors: error_lines(line, &e), left: fuel, ..Ran::default() },
             };
             server.allowance = Some(fuel);
+            let look = values::look_fuel(server) / limits::COMMAND_WORK_FUEL;
+            let looked = std::mem::replace(&mut server.look, look);
             server.source_name = source.entity.is_none().then(|| "Server".into());
             let result = server.run_for_number(source, &parsed);
             let mut errors = std::mem::take(&mut server.failures);
@@ -695,6 +688,8 @@ impl Server<'_> {
                 errors.push(e);
                 0
             });
+            let _ = server.mod_pays(|| 0);
+            server.look = looked;
             Ran {
                 result,
                 feedback: std::mem::take(&mut server.feedback),

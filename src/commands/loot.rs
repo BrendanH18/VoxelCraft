@@ -121,7 +121,9 @@ pub fn parse(r: &mut Reader) -> Parse<LootCmd> {
 /// `SlotArgument`: one slot by name.
 fn single_slot(r: &mut Reader) -> Parse<i32> {
     let start = r.at;
-    r.suggest(start, slot::names());
+    if r.offers(start) {
+        r.suggest(start, slot::names());
+    }
     let name = r.token();
     match slot::range(name) {
         None => r.error_at(start, format!("Unknown slot '{name}'")),

@@ -114,6 +114,9 @@ impl<S: 'static> Handlers<S> {
     /// The game is in the middle of something then, so the handler can use
     /// its own memory, [`storage`](crate::storage), [`timer`](crate::timer),
     /// the log and random numbers, and every other operation is an error.
+    ///
+    /// Keep it cheap: what a guest does is refused without asking the mod
+    /// once they have it use too much fuel at a time.
     pub fn before<E: Before, R: Outcome<Answer>>(&mut self, mut handler: impl FnMut(&mut S, &E) -> R + 'static) {
         self.add(format!("before.{}", E::NAME), move |s, json| handler(s, &read(json)?).result());
     }

@@ -32,7 +32,7 @@
 //! and needs no subscription. Fields must be bounded: a list a player or a
 //! mod can make long is cut where it is built.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{PoisonError, RwLock};
 
@@ -41,6 +41,7 @@ use serde_json::{Value, json};
 
 use super::{Side, limits};
 use crate::commands::blocks::{properties, state_java_id};
+use crate::entity::PlayerId;
 use crate::world::block::{Block, STATE_CAPACITY};
 use crate::world::terrain::Dimension;
 
@@ -349,6 +350,10 @@ pub(super) struct Queued {
     pub text: String,
     /// `block.changed`'s old and new block, for each mod's own list.
     pub blocks: Option<[Block; 2]>,
+    /// The guest whose doing it was ([`super::guests`]).
+    pub guest: Option<PlayerId>,
+    /// The mods, by their place, that haven't been told yet.
+    pub waiting: u64,
 }
 
 /// After events in the order they happened, bounded in number and size.
@@ -356,6 +361,9 @@ pub(super) struct Queued {
 pub(super) struct Queue {
     events: VecDeque<Queued>,
     bytes: usize,
+    /// How many of them are guests', and their bytes: each guest's, and all.
+    guests: BTreeMap<PlayerId, (usize, usize)>,
+    all_guests: (usize, usize),
     warned: bool,
 }
 
@@ -365,14 +373,48 @@ impl Queue {
             log::warn!("a \"{}\" event was too long for the mods", event.event.name());
             return;
         }
-        if self.events.len() >= limits::QUEUE || self.bytes + event.text.len() > limits::QUEUE_BYTES {
+        // A closed menu is always told, or its mod would wait for ever.
+        let guest = event.guest.filter(|_| event.event != Event::MenuClosed);
+        if self.events.len() >= limits::QUEUE
+            || self.bytes + event.text.len() > limits::QUEUE_BYTES
+            || !self.room_for(guest, event.text.len())
+        {
             if !std::mem::replace(&mut self.warned, true) {
                 log::warn!("too many mod events at once ({}); some are lost", self.events.len());
             }
             return;
         }
-        self.bytes += event.text.len();
+        self.count(&event);
         self.events.push_back(event);
+    }
+
+    fn count(&mut self, event: &Queued) {
+        let bytes = event.text.len();
+        self.bytes += bytes;
+        if let Some(guest) = event.guest {
+            for n in [self.guests.entry(guest).or_default(), &mut self.all_guests] {
+                *n = (n.0 + 1, n.1 + bytes);
+            }
+        }
+    }
+
+    /// Whether another event of so many bytes fits in a guest's part of it.
+    pub fn room_for(&self, guest: Option<PlayerId>, bytes: usize) -> bool {
+        let Some(guest) = guest else { return true };
+        let fits = |has: (usize, usize), part: usize| {
+            has.0 < part * limits::QUEUE / 8 && has.1 + bytes <= part * limits::QUEUE_BYTES / 8
+        };
+        fits(self.guests.get(&guest).copied().unwrap_or_default(), limits::GUEST_QUEUE_EIGHTHS)
+            && fits(self.all_guests, limits::GUESTS_QUEUE_EIGHTHS)
+    }
+
+    /// Puts events back that some mods haven't been told of, before those
+    /// that came since.
+    pub fn put_back(&mut self, late: Vec<Queued>) {
+        for event in late.into_iter().rev() {
+            self.count(&event);
+            self.events.push_front(event);
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -388,7 +430,8 @@ impl Queue {
     /// Everything waiting. What these events cause waits for the next time,
     /// so two mods can't keep each other going for ever.
     pub fn take(&mut self) -> VecDeque<Queued> {
-        self.bytes = 0;
+        (self.bytes, self.all_guests) = (0, (0, 0));
+        self.guests.clear();
         std::mem::take(&mut self.events)
     }
 }
@@ -455,7 +498,7 @@ mod tests {
 
     #[test]
     fn the_queue_is_bounded_in_number_and_bytes() {
-        let event = |len| Queued { event: Event::Tick, to: None, text: "x".repeat(len), blocks: None };
+        let event = |len| queued(Event::Tick, None, len);
         let mut q = Queue::default();
         for _ in 0..limits::QUEUE + 10 {
             q.push(event(1));
@@ -466,5 +509,37 @@ mod tests {
         }
         assert_eq!(q.take().len(), limits::QUEUE_BYTES >> 20);
         assert!(q.is_empty());
+    }
+
+    fn queued(event: Event, guest: Option<u32>, len: usize) -> Queued {
+        let guest = guest.map(PlayerId);
+        Queued { event, to: None, text: "x".repeat(len), blocks: None, guest, waiting: u64::MAX }
+    }
+
+    #[test]
+    fn guests_only_fill_their_part_of_the_queue() {
+        let mut q = Queue::default();
+        for guest in 1..=5 {
+            for _ in 0..limits::QUEUE {
+                q.push(queued(Event::Chat, Some(guest), 1));
+            }
+            assert_eq!(q.events.len(), guest.min(3) as usize * limits::QUEUE / 8);
+            assert!(!q.half_full(), "other messages still fit");
+        }
+        // What isn't a guest's doing, and a menu they closed, always fits.
+        q.push(queued(Event::Tick, None, 1));
+        q.push(queued(Event::MenuClosed, Some(1), 1));
+        let all = q.take();
+        assert_eq!(all.len(), 3 * limits::QUEUE / 8 + 2);
+        // Put back they count again, before what came since.
+        q.push(queued(Event::Tick, None, 1));
+        q.put_back(all.into_iter().take(limits::QUEUE / 8).collect());
+        assert!(!q.room_for(Some(PlayerId(1)), 0) && q.room_for(Some(PlayerId(2)), 0));
+        assert_eq!((q.events[0].event, q.events.back().unwrap().event), (Event::Chat, Event::Tick));
+        q.take();
+        for _ in 0..40 {
+            q.push(queued(Event::DialogAnswered, Some(1), 1 << 20));
+        }
+        assert_eq!(q.take().len(), (limits::QUEUE_BYTES / 8) >> 20);
     }
 }

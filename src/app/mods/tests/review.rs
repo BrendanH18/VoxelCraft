@@ -1,8 +1,6 @@
 //! Security review of v1.13: what a hostile mod or guest can do to a real
-//! game. Each test states what should hold and is ignored, since it fails
-//! or only prints a measurement today.
-//! Each needs a process of its own, since what is interned counts for all:
-//! `cargo test --profile ci --locked --bin voxelcraft mods::tests::review::NAME -- --ignored --nocapture`
+//! game. The library's part, which has no guests, is in
+//! `src/mods/tests/review.rs`.
 
 #[allow(clippy::duplicate_mod)]
 #[path = "../../../../tests/fixtures/mods/commander.rs"]
@@ -49,8 +47,8 @@ fn command(game: &mut Game, line: &str) -> Value {
     done
 }
 
-/// What `Game::server_step` does for each tick, and the guests' own side.
-fn step(game: &mut Game, guests: &mut [Connection]) {
+/// What `Game::server_step` does for each tick.
+fn step_server(game: &mut Game) {
     game.poll_lan();
     let centers = game.agents.chunk_loading_positions(&game.gamerules);
     game.world.set_player_centers(&centers);
@@ -58,6 +56,11 @@ fn step(game: &mut Game, guests: &mut [Connection]) {
     game.world.update_block_light();
     game.tick();
     game.send_lan_state();
+}
+
+/// [`step_server`] and the guests' own side.
+fn step(game: &mut Game, guests: &mut [Connection]) {
+    step_server(game);
     for guest in guests {
         // Each poll reads 64 packets at most, and a flood has more answers.
         for _ in 0..8 {
@@ -79,90 +82,88 @@ fn server(name: &str) -> (Folder, Game) {
     (f, game)
 }
 
-/// `i32::MIN.abs()` is negative, so the range check lets it through.
+/// `i32::MIN.abs()` is negative, which a range check once let through.
 #[test]
-#[ignore = "review: spawn points 2^31 blocks out"]
 fn a_spawn_point_outside_the_world_is_refused() {
-    let (f, mut game) = server("review-spawn");
-    let mut guests = [join_player(&mut game, "Alex")];
+    let (_f, mut game) = server("review-spawn");
+    let _alex = join_player(&mut game, "Alex");
     let id = offline_uuid("Alex");
     let far = json!({"op": "player.spawn_point", "player": id, "pos": [i32::MIN, 100, i32::MIN]});
     let answer = run(&mut game, far);
-    println!("spawn point: {answer:?}");
-    if answer.is_ok() {
-        game.run_console_command("kill Alex");
-        step(&mut game, &mut guests);
-        guests[0].send(Packet::Command("respawn".into())).unwrap();
-        for tick in 0..100 {
-            let start = Instant::now();
-            step(&mut game, &mut guests);
-            let took = start.elapsed().as_secs_f64() * 1000.0;
-            if tick % 20 == 0 || took > 200.0 {
-                let pos = game.agents.players.get("Alex").map(|b| b.agent.session.player.pos);
-                println!("tick {tick}: {took:.0} ms, at {pos:?}");
-            }
-        }
-        println!("saved: {}", game.stop_server());
-        drop(game);
-        let mut game = start_test_server(&f.0);
-        let _alex = join_player(&mut game, "Alex");
-        println!("again: {:?}", game.agents.players["Alex"].agent.session.player.pos);
-    }
-    assert!(answer.is_err());
+    assert!(answer.as_ref().is_err_and(|e| e.contains("\"pos\"")), "{answer:?}");
 }
 
-/// How many ticks a mod that looks at chat lives while guests send as many
-/// lines as the host reads: 64 from each at every poll.
-fn lives(name: &str, spin: u32, guests: usize, polls: usize) -> Option<usize> {
+/// Guests who send 64 lines in each of `polls` polls of each tick, to a mod
+/// that is asked about each.
+fn lives(name: &str, guests: usize, polls: usize) {
     let f = Folder::new(name);
     let init = r#"(drop (call $call (i32.const 0) (i32.const 53)))"#;
-    let event = format!(
-        "(global.set $n (i32.const 0))
+    let event = "(global.set $n (i32.const 0))
          (loop $l (global.set $n (i32.add (global.get $n) (i32.const 1)))
-            (br_if $l (i32.lt_u (global.get $n) (i32.const {spin}))))"
-    );
+            (br_if $l (i32.lt_u (global.get $n) (i32.const 8000))))";
     // `module` has no data, so the request is written byte by byte.
     let request = r#"{"op":"events.subscribe","events":["before.chat"]}   "#;
     assert_eq!(request.len(), 53);
     let text: String =
         request.bytes().enumerate().map(|(i, b)| format!("(i32.store8 (i32.const {i}) (i32.const {b}))")).collect();
-    f.add("filter", &module(&format!("{text}{init}"), &event));
+    f.add("filter", &module(&format!("{text}{init}"), event));
+    f.add("recorder", &recorder(json!({"events": ["chat"]}), ""));
     let mut game = start_test_server(&f.0);
     let mut all: Vec<Connection> = (0..guests).map(|i| join_player(&mut game, &format!("Guest{i}"))).collect();
     step(&mut game, &mut all);
-    assert!(game.mods.server.wants_before(Event::Chat));
-    for tick in 0..400 {
+    let (mut through, mut told) = (0, vec![0; guests]);
+    for tick in 0..60 {
         for _ in 0..polls {
             for guest in &mut all {
                 for i in 0..64 {
                     guest.send(Packet::Chat(format!("{i}"))).unwrap();
                 }
                 guest.flush().unwrap();
-                let _ = guest.poll();
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
             game.poll_lan();
         }
-        step(&mut game, &mut all);
-        if !game.mods.server.is_running("filter") {
-            println!("{guests} guests, {polls} polls a tick, {spin} loops a line: stopped in tick {tick}");
-            return Some(tick);
+        step_server(&mut game);
+        for (guest, told) in all.iter_mut().zip(&mut told) {
+            // Each poll reads 64 packets at most.
+            for packet in (0..8).filter_map(|_| guest.poll().ok()).flatten() {
+                if let Packet::Chat(line) | Packet::StyledChat(line) = packet {
+                    *told += usize::from(line.contains("too much at once"));
+                }
+            }
         }
+        for id in ["filter", "recorder"] {
+            assert!(
+                game.mods.server.is_running(id),
+                "{guests} guests, {polls} polls a tick: {id} stopped in tick {tick}"
+            );
+        }
+        through += game
+            .mods
+            .server
+            .with_me("recorder", |me| {
+                let keys: Vec<String> = me.storage.keys("").map(String::from).collect();
+                keys.iter().filter(|k| me.storage.delete(k)).count()
+            })
+            .unwrap();
+        assert!(!game.mods_refuse_chat("Guest0", "a line the game asks about for nobody's guest"));
     }
-    println!("{guests} guests, {polls} polls a tick, {spin} loops a line: still running after 400 ticks");
-    None
+    let sent = 60 * 64 * guests * polls;
+    println!("{through} of {sent} lines went through; the guests were told {told:?} times");
+    assert!(through > sent / 20 && through < sent * 9 / 10, "{through} of {sent} lines");
+    // Once a second at most.
+    assert!(told.iter().all(|n| (1..10).contains(n)), "{told:?}");
+    assert_eq!(all.len(), game.online_guests().len());
 }
 
 /// Chat has no limit, and a mod that hears `before.chat` pays for each line.
 #[test]
-#[ignore = "review: guests can have a mod stopped"]
 fn guests_who_flood_the_chat_dont_stop_a_mod() {
     // About 40,000 fuel a line: what reading the event as JSON and looking
-    // for a few words takes.
-    let one = lives("review-chat-1", 8_000, 1, 1);
-    let two = lives("review-chat-2", 8_000, 4, 1);
-    let window = lives("review-chat-3", 8_000, 2, 3);
-    assert_eq!((one, two, window), (None, None, None));
+    // for a few words takes. The mod was stopped within ten ticks.
+    lives("review-chat", 4, 1);
+    // As a desktop host does, which polls in every frame.
+    lives("review-chat-frames", 2, 3);
 }
 
 /// What a command's line names is kept until the game closes, also when it
@@ -213,7 +214,6 @@ fn a_guest_cant_fill_what_mods_may_keep() {
 /// Values no JSON number can be reach entities through `/execute store`:
 /// its scale may be large enough to make the result infinite.
 #[test]
-#[ignore = "review: infinities in entities and their save, which holds"]
 fn entities_stay_finite_and_load_again() {
     let (f, mut game) = server("review-nan");
     let mut guests = [join_player(&mut game, "Alex")];
@@ -274,54 +274,55 @@ fn entities_stay_finite_and_load_again() {
     assert_eq!(wrong, Vec::<String>::new());
 }
 
-/// A blast is paid for by who stands near it when it is asked for, and goes
-/// off when the event is over: whoever is moved there in between is free.
+/// Blasts go off when the mod's event is over, and it may have moved a crowd
+/// there since it paid for them. It pays for that then, or they are left
+/// out.
 #[test]
-#[ignore = "review: explosions cost what is near them later"]
 fn blasts_are_paid_for_by_who_they_reach() {
-    let mut took = Vec::new();
-    for (name, first) in [("review-blast-paid", true), ("review-blast-free", false)] {
-        let f = Folder::new(name);
-        f.add("puppet", &puppet());
-        // Where the spawn is isn't known yet, so high above the origin.
-        let blast = json!({"op": "world.explode", "level": HERE, "pos": [8.5, 200.0, 8.5], "power": 12.0, "break_blocks": false});
-        let gather = json!({"op": "command.run", "command": "tp @e[tag=crowd] 8.5 205 8.5"});
-        let mut all = vec![blast; 130];
-        all.insert(if first { 0 } else { all.len() }, gather);
-        f.add("bomber", &commander(&[], &all, "", ""));
-        let mut game = start_test_server(&f.0);
-        let mut guests = [join_player(&mut game, "Alex")];
-        command(&mut game, "forceload add -16 -16 31 31");
-        for _ in 0..200 {
-            step(&mut game, &mut guests);
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        for _ in 0..2_000 {
-            command(&mut game, "summon pig 8.5 260 8.5 {Tags:[\"crowd\"],NoAI:1b,NoGravity:1b}");
-        }
-        // Else the first blast kills them all.
-        command(&mut game, "effect give @e[tag=crowd] resistance infinite 4");
-        let mods = game.mods.server.clone();
+    let f = Folder::new("review-blasts");
+    f.add("puppet", &puppet());
+    // Where the spawn is isn't known yet, so high above the origin.
+    let blast =
+        json!({"op": "world.explode", "level": HERE, "pos": [8.5, 200.0, 8.5], "power": 12.0, "break_blocks": false});
+    let gather = json!({"op": "command.run", "command": "tp @e[tag=crowd] 8.5 205 8.5"});
+    let mut all = vec![blast; BLASTS];
+    all.push(gather);
+    f.add("bomber", &commander(&[], &all, "", ""));
+    f.add("recorder", &recorder(json!({"events": ["explosion"]}), ""));
+    const BLASTS: usize = 40;
+    let mut game = start_test_server(&f.0);
+    let mut guests = [join_player(&mut game, "Alex")];
+    command(&mut game, "forceload add 0 0 15 15");
+    for _ in 0..200 {
+        step(&mut game, &mut guests);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let mods = game.mods.server.clone();
+    let bomb = |game: &mut Game| {
         mods.refill();
         let start = Instant::now();
         let mut view = game.mod_view();
-        let done = game.with_command_server(None, |server, _| {
+        game.with_command_server(None, |server, _| {
             mods.call("bomber", Event::Message, json!({}), Some(Access { server, view: &mut view }))
-        });
-        let event = start.elapsed().as_secs_f64() * 1000.0;
-        // Which sets off the blasts.
-        let start = Instant::now();
+        })
+        .unwrap()
+        .unwrap();
         game.apply_mod_changes(view);
-        let after = start.elapsed().as_secs_f64() * 1000.0;
-        println!("{name}: the event took {event:.0} ms ({done:?}) and its blasts {after:.0} ms");
-        let crowd = |game: &Game| {
-            let all = game.mobs.entities.mobs.iter().filter(|m| m.tags.has("crowd"));
-            format!("{} of the crowd are alive", all.filter(|m| m.alive()).count())
-        };
-        println!("{}", crowd(&game));
-        took.push(after);
+        println!("{:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
+        let before = mods.with_me("recorder", |me| me.storage.keys("").count()).unwrap();
+        game.deliver_mod_events();
+        mods.with_me("recorder", |me| me.storage.keys("").count()).unwrap() - before
+    };
+    assert_eq!(bomb(&mut game), BLASTS, "all of them, with nobody near");
+    for _ in 0..500 {
+        command(&mut game, "summon pig 8.5 260 8.5 {Tags:[\"crowd\"],NoAI:1b,NoGravity:1b}");
     }
-    assert!(took[1] < 500.0, "{:.0} ms after one event", took[1]);
+    // Else the first blast kills them all.
+    command(&mut game, "effect give @e[tag=crowd] resistance infinite 4");
+    let done = bomb(&mut game);
+    // Each takes 8 million fuel now.
+    assert!((1..BLASTS / 2).contains(&done), "{done} went off");
+    assert!(game.mods.server.is_running("bomber"));
 }
 
 /// The books a guest writes are kept until the game closes as well. They

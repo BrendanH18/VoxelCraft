@@ -405,7 +405,7 @@ pub enum Output {
 }
 
 /// v1.13 Track 6: `Level.explode`, as [`Output::Explode`] asks for it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Blast {
     pub level: Dimension,
     pub pos: DVec3,
@@ -414,6 +414,10 @@ pub struct Blast {
     pub breaks_blocks: bool,
     /// Who is behind it.
     pub by: Option<crate::entity::trident::Owner>,
+    /// The mod that asked for it, and the fuel it paid for those who were
+    /// near then ([`Server::blast_fuel`]).
+    pub asked_by: String,
+    pub paid: u64,
 }
 
 impl Output {
@@ -626,6 +630,12 @@ pub struct Server<'a> {
     /// The work a mod pays for each player or entity the running command
     /// names ([`Self::toll`]).
     each: u64,
+    /// v1.13: the work a mod's command or text counts for each entity it
+    /// names by UUID; 0 when no mod asked.
+    look: u64,
+    /// Work a mod still has to pay, done where nothing could be charged
+    /// ([`Self::owe`]).
+    owed: std::cell::Cell<u64>,
 }
 
 /// The most feedback lines one command keeps: the chat's own history.
@@ -682,6 +692,8 @@ impl<'a> Server<'a> {
             nested: 0,
             allowance: None,
             each: 0,
+            look: 0,
+            owed: Default::default(),
         }
     }
 

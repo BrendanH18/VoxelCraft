@@ -8,6 +8,8 @@ use glam::{DVec3, IVec2, IVec3};
 use super::*;
 use crate::commands::{Output, PlayerRef, offline_uuid};
 use crate::entity::PlayerId;
+use crate::inventory::Stack;
+use crate::item::Item;
 use crate::mods::limits;
 use crate::session::PlayerSession;
 use crate::world::block::{Block, STATE_CAPACITY};
@@ -569,8 +571,8 @@ fn a_blast_waits_for_the_game_and_items_drop() {
     let mut s = Scene::new("w-blast");
     let blast = json!({"op": "world.explode", "level": HERE, "pos": [0.5, 60, 0.5], "power": 4});
     assert_eq!(s.ok(with(&blast, "by", json!(offline_uuid("Alex")))), Value::Null);
-    let [Output::Explode(b)] = s.outputs[..] else { panic!("{:?}", s.outputs) };
-    assert_eq!((b.power, b.fire, b.breaks_blocks), (4.0, false, true));
+    let [Output::Explode(b)] = &s.outputs[..] else { panic!("{:?}", s.outputs) };
+    assert_eq!((b.power, b.fire, b.breaks_blocks, &*b.asked_by), (4.0, false, true, "puppet"));
     assert_eq!(b.by, Some(crate::entity::trident::Owner::Player(PlayerId(2))));
     for (name, bad) in [
         ("power", json!(16.5)),
@@ -813,6 +815,15 @@ fn a_mob_is_summoned_and_removed() {
     s.no(here, "can add no more");
     let drop = json!({"op": "world.drop_item", "level": HERE, "pos": [0, 60, 0], "item": "stone"});
     s.no(drop, "can add no more");
+    // What has no room on the ground either is left.
+    s.players[1].1.inventory.slots = [Some(Stack::new(Item::STICK, 64)); 36];
+    let give =
+        json!({"op": "player.give", "player": offline_uuid("Alex"), "item": "stone", "count": 320, "drop": true});
+    assert_eq!(s.ok(give.clone()), json!({"given": 0, "dropped": 0, "left": 320}));
+    while s.entities().targets().count() > limits::ENTITIES - 2 {
+        s.entities().mobs.pop();
+    }
+    assert_eq!(s.ok(give), json!({"given": 0, "dropped": 128, "left": 192}));
     // With the level full, the longest answer still leaves the mod running.
     let all = s.ok(json!({"op": "entity.find", "level": HERE, "center": [0, 60, 0], "limit": limits::FOUND_ENTITIES}));
     assert_eq!(all.as_array().unwrap().len(), limits::FOUND_ENTITIES as usize);

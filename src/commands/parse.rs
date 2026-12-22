@@ -412,7 +412,7 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
     if !r.rest().starts_with("minecraft:") {
         r.suggest(r.at, ROOTS);
         // v1.13 Track 7.
-        if super::modded::any() {
+        if super::modded::any() && r.offers(r.at) {
             r.suggest(r.at, super::modded::words(r.rest()));
         }
     }
@@ -1048,7 +1048,9 @@ fn condition(r: &mut Reader) -> Parse<Condition> {
             let at = r.at;
             r.suggest(at, super::run::biomes());
             // v1.8 Track 2: `ResourceOrTagArgument`'s tag half.
-            r.suggest(at, super::fillbiome::tag_suggestions());
+            if r.offers(at) {
+                r.suggest(at, super::fillbiome::tag_suggestions());
+            }
             if r.eat('#') {
                 return Ok(Condition::Biome(pos, format!("#{}", super::fillbiome::tag_argument(r, at)?)));
             }

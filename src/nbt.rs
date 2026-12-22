@@ -868,7 +868,7 @@ pub fn parse_prefix(text: &str) -> Result<(Tag, usize), SnbtError> {
         Some(tag) => Ok((tag, p.i)),
         None => Err(p.error.map_or_else(
             || SnbtError { message: "Expected value".into(), at: 0 },
-            |(at, message)| SnbtError { message, at },
+            |(at, fault)| SnbtError { message: fault.message(), at },
         )),
     }
 }
@@ -883,9 +883,9 @@ pub fn parse_prefix(text: &str) -> Result<(Tag, usize), SnbtError> {
 pub fn parse_saved(text: &str, max_depth: usize) -> Result<Tag, SnbtError> {
     let mut p = Parser { s: text, i: 0, error: None, silent: 0, depth: 0, saved: Some(max_depth) };
     let tag = p.literal().ok_or_else(|| {
-        p.error.clone().map_or_else(
+        p.error.take().map_or_else(
             || SnbtError { message: "Expected value".into(), at: 0 },
-            |(at, message)| SnbtError { message, at },
+            |(at, fault)| SnbtError { message: fault.message(), at },
         )
     })?;
     if !text[p.i..].trim().is_empty() {
@@ -936,11 +936,34 @@ struct IntegerLiteral {
     kind: Option<Kind>,
 }
 
+/// What was wrong at one place. A value that parses met several, so the
+/// words are only put together for the one that is told.
+enum Fault {
+    /// None of these characters was there.
+    Literal(&'static [char]),
+    /// No digits of a number of this kind.
+    Number(&'static str),
+    Text(String),
+}
+
+impl Fault {
+    fn message(self) -> String {
+        match self {
+            Fault::Literal(chars) => {
+                let joined: Vec<String> = chars.iter().map(char::to_string).collect();
+                format!("Expected literal {}", joined.join("|"))
+            }
+            Fault::Number(name) => format!("Expected a {name} number"),
+            Fault::Text(message) => message,
+        }
+    }
+}
+
 struct Parser<'a> {
     s: &'a str,
     i: usize,
     /// `ErrorCollector.LongestOnly`: the first error at the furthest place.
-    error: Option<(usize, String)>,
+    error: Option<(usize, Fault)>,
     /// Inside a lookahead, which records nothing.
     silent: u32,
     depth: usize,
@@ -969,18 +992,22 @@ impl Parser<'_> {
     }
 
     fn store(&mut self, at: usize, message: impl Into<String>) {
+        self.fault(at, Fault::Text(message.into()));
+    }
+
+    fn fault(&mut self, at: usize, fault: Fault) {
         if self.silent > 0 {
             return;
         }
         match &self.error {
             Some((best, _)) if *best >= at => {}
-            _ => self.error = Some((at, message.into())),
+            _ => self.error = Some((at, fault)),
         }
     }
 
     /// `StringReaderTerms.character(s)`: skips whitespace, then one of
     /// `chars`.
-    fn terminal(&mut self, chars: &[char]) -> Option<char> {
+    fn terminal(&mut self, chars: &'static [char]) -> Option<char> {
         self.skip_ws();
         let at = self.i;
         match self.peek() {
@@ -989,15 +1016,14 @@ impl Parser<'_> {
                 Some(c)
             }
             _ => {
-                let joined: Vec<String> = chars.iter().map(char::to_string).collect();
-                self.store(at, format!("Expected literal {}", joined.join("|")));
+                self.fault(at, Fault::Literal(chars));
                 None
             }
         }
     }
 
     /// A terminal that may be missing: on a miss, back where it was.
-    fn maybe(&mut self, chars: &[char]) -> Option<char> {
+    fn maybe(&mut self, chars: &'static [char]) -> Option<char> {
         let mark = self.i;
         let out = self.terminal(chars);
         if out.is_none() {
@@ -1016,13 +1042,13 @@ impl Parser<'_> {
     }
 
     /// `NumberRunParseRule`: a run of digits (and inner underscores).
-    fn numeral(&mut self, accepts: impl Fn(char) -> bool, name: &str) -> Option<String> {
+    fn numeral(&mut self, accepts: impl Fn(char) -> bool, name: &'static str) -> Option<String> {
         self.skip_ws();
         let start = self.i;
         let len = self.s[start..].find(|c: char| !(accepts(c) || c == '_')).unwrap_or(self.s.len() - start);
         let run = &self.s[start..start + len];
         if run.is_empty() {
-            self.store(start, format!("Expected a {name} number"));
+            self.fault(start, Fault::Number(name));
             return None;
         }
         if run.starts_with('_') || run.ends_with('_') {
@@ -1218,7 +1244,7 @@ impl Parser<'_> {
     /// `integer_suffix`: `u`/`s` (unsigned, signed) and a type letter, or
     /// the letter alone.
     fn integer_suffix(&mut self) -> Option<(Option<bool>, Option<Kind>)> {
-        let kinds = ['b', 'B', 's', 'S', 'i', 'I', 'l', 'L'];
+        const KINDS: &[char] = &['b', 'B', 's', 'S', 'i', 'I', 'l', 'L'];
         let kind = |c: char| match c.to_ascii_lowercase() {
             'b' => Kind::Byte,
             's' => Kind::Short,
@@ -1227,18 +1253,18 @@ impl Parser<'_> {
         };
         let mark = self.i;
         if self.terminal(&['u', 'U']).is_some()
-            && let Some(c) = self.terminal(&kinds)
+            && let Some(c) = self.terminal(KINDS)
         {
             return Some((Some(false), Some(kind(c))));
         }
         self.i = mark;
         if self.terminal(&['s', 'S']).is_some()
-            && let Some(c) = self.terminal(&kinds)
+            && let Some(c) = self.terminal(KINDS)
         {
             return Some((Some(true), Some(kind(c))));
         }
         self.i = mark;
-        for pair in kinds.chunks(2) {
+        for pair in KINDS.chunks(2) {
             if let Some(c) = self.terminal(pair) {
                 return Some((None, Some(kind(c))));
             }

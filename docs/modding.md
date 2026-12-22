@@ -551,6 +551,12 @@ These events can be refused: `Chat`, `CommandTyped`, `PlayerAttack`,
 `ItemPickedUp`, `EntityUsed`, `EntityHurt` and `Explosion`. Only what players
 and the world do is asked about, not what a mod's own operations do.
 
+Keep these handlers cheap. Each guest of a world can have a mod use so much
+fuel and no more; what they do beyond that, by flooding the chat for example,
+is refused without asking the mod, and events that need no answer come later.
+So a protection always holds, but a slow handler makes players wait. [The
+reference](mods.md#events) has the numbers.
+
 ## Players and their screens
 
 Server code talks to players, changes what they have, and opens menus and
@@ -819,6 +825,8 @@ mod until it is opened again.
 | `it crashed; its last lines in the log may say why` | The code panicked. The line above in the log has the message and the place in the source |
 | `it ran out of fuel: it did too much at once, or never finished` | One event took more than the [limit](#limits). Look for an endless loop, or do the work in parts with a timer |
 | `it ran out of fuel: it did too much for too many ticks in a row` | It does more than its share in every tick. Do less, or less often |
+| `guests do more at once than mod ... has fuel for; ...` (in the log) | A player floods the game, or a handler takes too much fuel for each event. See [Refusing things](#refusing-things) |
+| `mod ... is low on fuel; an explosion it asked for was left out` (in the log) | An explosion costs more the more is near it when it goes off. Set off fewer at once |
 | `it needs more memory than its 64 MiB` | Set `memory_mib` in `mod.json`, up to 256, if it really needs more |
 | `the mod can't start: ...` (in the log) | The start function returned this error |
 | `this code has no client half; take "client" out of mod.json` (in the log) | `mod.json` names code for a half that `entry!` doesn't |
@@ -839,6 +847,7 @@ alike on every computer.
 |---|---|
 | Fuel for one event | 50,000,000 |
 | Fuel in every tick, tick after tick | 10,000,000 |
+| Fuel for the events of one guest at once | 20,000,000, and 5,000,000 more each tick for all guests together |
 | Memory | 64 MiB, or up to 256 with `memory_mib` |
 | One `.wasm` file | 16 MiB |
 | Stored values | 4 MiB for each mod |

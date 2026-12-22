@@ -55,13 +55,6 @@ pub(super) fn scan_fuel(server: &Server, level: usize) -> u64 {
     (loaded(server.levels[level].entities) + server.players.len()) as u64 * SCAN_FUEL
 }
 
-/// What finding one by its UUID costs.
-pub(super) fn look_fuel(server: &Server) -> u64 {
-    // A player's UUID is made from their name each time.
-    let looks = server.levels.iter().map(|l| loaded(l.entities)).sum::<usize>() + 64 * server.players.len();
-    looks as u64 * LOOK_FUEL
-}
-
 /// The player or loaded entity whose UUID the argument is, in any level.
 pub(super) fn target(ctx: &mut Ctx, args: &Args, name: &str) -> Result<Target, OpError> {
     opt_target(ctx, args, name)?.ok_or_else(|| wrong(name, "it must be a player's or an entity's UUID"))
@@ -72,7 +65,7 @@ pub(super) fn opt_target(ctx: &mut Ctx, args: &Args, name: &str) -> Result<Optio
     let Some(v) = args.get(name) else { return Ok(None) };
     let uuid = v.as_str().filter(|id| id.len() == 36 && Uuid::parse(&id.to_ascii_lowercase()).is_some());
     let uuid = uuid.ok_or_else(|| wrong(name, "it must be a player's or an entity's UUID"))?;
-    let fuel = look_fuel(ctx.server()?);
+    let fuel = values::look_fuel(ctx.server()?);
     ctx.charge(fuel)?;
     let found = values::find_target(ctx.server()?, uuid);
     found.map(Some).ok_or_else(|| wrong(name, "no player and no loaded entity has that UUID"))
@@ -97,6 +90,12 @@ fn rotation_arg(args: &Args, name: &str) -> Result<Option<[f64; 2]>, OpError> {
         }
         _ => Err(wrong(name, "it must be [yaw, pitch] in degrees, the pitch from -90 to 90")),
     }
+}
+
+/// How many entities mods may still add to the level player `i` is in.
+pub(super) fn room(server: &Server, i: usize) -> usize {
+    let level = server.level_of(server.dimension_of(Target::Player(i)));
+    level.map_or(0, |l| ENTITIES.saturating_sub(loaded(server.levels[l].entities)))
 }
 
 /// Refuses to add to a level that is full of entities.

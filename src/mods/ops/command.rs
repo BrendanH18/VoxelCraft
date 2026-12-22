@@ -165,13 +165,18 @@ fn run(ctx: &mut Ctx, args: &Args) -> OpResult {
     if line.len() > limits::COMMAND_LINE || line.contains(char::is_control) {
         return Err(format!("\"command\" must be one line of at most {} bytes", limits::COMMAND_LINE).into());
     }
+    ctx.charge(limits::COMMAND_RUN_FUEL + limits::LINE_FUEL * line.len() as u64)?;
     let spawn = ctx.view()?.spawn;
-    let server = ctx.server()?;
     let entity = match args.opt_str("as")? {
         None => None,
-        Some(id) => Some(values::find_target(server, id).ok_or("no player or loaded entity has the UUID in \"as\"")?),
+        Some(id) => {
+            let fuel = values::look_fuel(ctx.server()?);
+            ctx.charge(fuel)?;
+            let found = values::find_target(ctx.server()?, id);
+            Some(found.ok_or("no player or loaded entity has the UUID in \"as\"")?)
+        }
     };
-    let mut source = server.mod_source(entity, spawn);
+    let mut source = ctx.server()?.mod_source(entity, spawn);
     match args.get("at") {
         None => {}
         Some(Value::Object(at)) => {
@@ -195,7 +200,6 @@ fn run(ctx: &mut Ctx, args: &Args) -> OpResult {
     // A line can name items and tags without end, also through a function's
     // macros.
     values::room()?;
-    ctx.charge(limits::COMMAND_RUN_FUEL)?;
     let fuel = ctx.fuel_left();
     let ran = ctx.server()?.run_for_mod(&source, line, fuel);
     if ran.left == 0 {

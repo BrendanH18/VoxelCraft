@@ -1,8 +1,8 @@
 //! `score`: the world's scoreboard, changed by the code behind
 //! `/scoreboard`, so what is displayed, saved and sent to guests follows.
 
+use super::people;
 use super::prelude::*;
-use crate::commands::modded;
 use crate::commands::scoreboard::{Holders, ScoreCmd};
 use crate::commands::text;
 use crate::entity::holder::Uuid;
@@ -144,10 +144,12 @@ fn named(ctx: &mut Ctx, args: &Args) -> Result<(String, String), OpError> {
     known(ctx.server()?, &objective)?;
     let name = args.str("holder")?;
     if let Some(uuid) = Uuid::parse(&name.to_ascii_lowercase()) {
-        let server = ctx.server()?;
-        if let Some(i) = modded::player(server, name) {
-            return Ok((server.players[i].name.clone(), objective));
+        if let Some(i) = people::online(ctx, name)? {
+            return Ok((ctx.server()?.players[i].name.clone(), objective));
         }
+        let fuel = values::look_fuel(ctx.server()?);
+        ctx.charge(fuel)?;
+        let server = ctx.server()?;
         if let Some(entity) = values::find_target(server, name) {
             let name = values::target_uuid(server, entity).ok_or("that entity can't have a score")?;
             return Ok((name, objective));
@@ -181,9 +183,12 @@ fn named(ctx: &mut Ctx, args: &Args) -> Result<(String, String), OpError> {
         .into());
     }
     // `/scoreboard` takes an online player's name in any case.
-    let server = ctx.server()?;
-    let player = modded::player(server, name).filter(|_| !name.starts_with('#'));
-    Ok((player.map_or_else(|| name.to_owned(), |i| server.players[i].name.clone()), objective))
+    let player = if name.starts_with('#') { None } else { people::online(ctx, name)? };
+    let name = match player {
+        Some(i) => ctx.server()?.players[i].name.clone(),
+        None => name.to_owned(),
+    };
+    Ok((name, objective))
 }
 
 /// Whether a player could be called that.

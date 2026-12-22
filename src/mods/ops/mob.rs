@@ -8,6 +8,7 @@ use crate::entity::custom::VariantError;
 use crate::entity::holder::Uuid;
 use crate::entity::intent::Intent;
 use crate::mods::limits::*;
+use crate::mods::values;
 
 pub static GROUP: Group =
     Group { name: "mob", ops: &[op("intent", intent), op("clear_intent", clear_intent), op("variant", variant)] };
@@ -35,6 +36,10 @@ fn intent(ctx: &mut Ctx, args: &Args) -> OpResult {
     let keys = ["move_to", "look_at", "attack", "stop", "speed", "within"];
     let wanted: serde_json::Map<String, Value> =
         keys.iter().filter_map(|k| Some((k.to_string(), args.get(k)?.clone()))).collect();
+    if wanted.contains_key("attack") {
+        let fuel = values::look_fuel(ctx.server()?);
+        ctx.charge(fuel)?;
+    }
     let server = ctx.server()?;
     let player = |id: Uuid| {
         let found = server.players.iter().find(|p| Uuid::parse(&offline_uuid(&p.name)) == Some(id));

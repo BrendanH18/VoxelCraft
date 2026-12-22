@@ -204,8 +204,10 @@ pub(super) struct WorldMods {
     /// A tick or a delivery is under way, so the game isn't whole.
     busy: bool,
     /// v1.13 Track 7: the mods' commands the world's functions were parsed
-    /// with ([`modded::changes`]).
+    /// with ([`modded::changes`]), and the ticks until they may be parsed
+    /// again.
     parsed: u64,
+    parse_in: u32,
 }
 
 impl WorldMods {
@@ -240,6 +242,7 @@ impl WorldMods {
             // The functions are parsed after this, with what vc_init
             // registered.
             parsed: modded::changes(),
+            parse_in: 0,
         }
     }
 
@@ -272,6 +275,8 @@ impl Game {
         self.mods.server.post(Event::ServerStart, || json!({}));
         self.deliver_mod_events();
         self.parse_functions_again();
+        // The first command a mod adds later doesn't wait for this one.
+        self.mods.parse_in = 0;
         self.report_stopped_mods();
     }
 
@@ -308,6 +313,8 @@ impl Game {
         let away = self.levels.iter().flat_map(|l| l.players.iter().map(|(n, b)| (b.id, n.as_str(), l.dimension)));
         let between = self.player_trips.iter().map(|t| (t.bot.id, t.name.as_str(), t.to));
         self.mods.server.set_players(host.into_iter().chain(here).chain(away).chain(between));
+        let guests = self.online_bots().filter(|(_, b)| b.lan_guest);
+        self.mods.server.set_guests(guests.map(|(_, b)| b.id));
     }
 
     /// Tells the mods of an attack by `attacker` on another player, unless
@@ -361,6 +368,7 @@ impl Game {
             "blocks": cells.iter().take(BLAST_BLOCKS).map(|&c| pos_json(c)).collect::<Vec<_>>(),
             "block_count": cells.len(),
         });
+        let _by = mods.acting_owner(voxelcraft::simulation::death_message::attacker(cause));
         if mods.ask(Event::Explosion, || fields.clone()) {
             return true;
         }
@@ -446,6 +454,7 @@ impl Game {
         for e in events {
             let Some(name) = self.person_name(e.player) else { continue };
             let player = player_uuid(&name);
+            let _by = self.mods.server.acting_player(e.player);
             match e.what {
                 What::Clicked { slot, button, click } if self.mods.hears(e.player, 1) => {
                     self.mods.server.post_to(Event::MenuClicked, &e.owner, || {
@@ -466,6 +475,7 @@ impl Game {
         for a in answers {
             let Some((owner, number)) = a.dialog else { continue };
             let Some(name) = self.person_name(a.player) else { continue };
+            let _by = self.mods.server.acting_player(a.player);
             let bytes = a.payload.as_ref().map_or(0, voxelcraft::mods::ops::people::weight);
             let cost = 1 + (bytes / limits::INPUT_BYTES) as u32;
             if bytes > limits::PAYLOAD_BYTES || !self.mods.hears(a.player, cost) {
@@ -487,11 +497,18 @@ impl Game {
     }
 
     /// v1.13 Track 7: parses the world's functions again when a mod added a
-    /// command since, which a function may have been left out for.
+    /// command since, which a function may have been left out for. A mod can
+    /// do that in every tick, so there is a while between two times, longer
+    /// for functions that take longer ([`limits::PARSE_TICKS`]).
     fn parse_functions_again(&mut self) {
+        self.mods.parse_in = self.mods.parse_in.saturating_sub(1);
+        if self.mods.parse_in > 0 {
+            return;
+        }
         let changes = modded::changes();
         if std::mem::replace(&mut self.mods.parsed, changes) != changes {
-            self.functions.parse_again(self.data_packs.packs());
+            let bytes = self.functions.parse_again(self.data_packs.packs());
+            self.mods.parse_in = limits::PARSE_TICKS + (bytes / limits::PARSE_BYTES_PER_TICK) as u32;
         }
     }
 
@@ -719,9 +736,16 @@ impl Game {
     }
 
     /// v1.13 Track 6: sets off a mod's blast in its level, as an entity's
-    /// goes off. Nothing where the level has gone since.
+    /// goes off. Nothing where the level has gone since, or when the mod
+    /// can't pay for everyone who came near after it asked.
     pub(super) fn mod_blast(&mut self, blast: &voxelcraft::commands::Blast) {
         use voxelcraft::entity::trident::Owner;
+        let power = f64::from(blast.power);
+        let now = self.with_command_server(None, |server, _| server.blast_fuel(blast.level, blast.pos, power));
+        let more = now.unwrap_or(0).saturating_sub(blast.paid);
+        if more > 0 && !self.mods.server.pay(&blast.asked_by, more, "an explosion") {
+            return;
+        }
         let by_player = matches!(blast.by, Some(Owner::Player(_)));
         let cause = if by_player { Cause::PLAYER_EXPLOSION } else { Cause::EXPLOSION }.by(blast.by);
         // Also when the mod's command set it off, whose outputs are applied
@@ -852,7 +876,7 @@ impl Game {
 }
 
 /// A line of the chat in red.
-fn red(line: &str) -> Text {
+pub(super) fn red(line: &str) -> Text {
     Text::styled(line, Style::color(RED))
 }
 

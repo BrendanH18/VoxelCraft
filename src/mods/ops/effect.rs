@@ -5,12 +5,12 @@
 
 use glam::DVec3;
 
+use super::people;
 use super::prelude::*;
+use crate::commands::SOUND_SOURCES;
 use crate::commands::display::particle_named;
-use crate::commands::modded;
 use crate::commands::run::Shown;
 use crate::commands::sound::NamedSound;
-use crate::commands::{SOUND_SOURCES, Server};
 use crate::entity::PlayerId;
 use crate::mods::{limits, values};
 
@@ -50,6 +50,8 @@ fn sound(ctx: &mut Ctx, args: &Args) -> OpResult {
     let at = match (args.get("entity"), args.get("pos")) {
         (Some(_), Some(_)) => return Err("give \"entity\" or \"pos\", not both".into()),
         (Some(_), None) => {
+            let fuel = values::look_fuel(ctx.server()?);
+            ctx.charge(fuel)?;
             let entity = values::find_target(ctx.server()?, args.str("entity")?);
             let entity = entity.ok_or("no player or loaded entity has the UUID in \"entity\"")?;
             let server = ctx.server()?;
@@ -58,7 +60,7 @@ fn sound(ctx: &mut Ctx, args: &Args) -> OpResult {
         (None, Some(_)) => Some((args.level("level")?, args.pos("pos")?)),
         (None, None) => None,
     };
-    let players = players(ctx.server()?, args)?;
+    let players = players(ctx, args)?;
     let tick = ctx.tick();
     let made = ctx.me.ext.get::<Made>().at(tick);
     if made.sounds >= limits::SOUNDS_PER_TICK {
@@ -86,8 +88,9 @@ fn stop_sound(ctx: &mut Ctx, args: &Args) -> OpResult {
         return Err("\"sound\" must be a sound's id".into());
     }
     let category = category(args)?;
+    let players = players(ctx, args)?;
     let server = ctx.server()?;
-    match players(server, args)? {
+    match players {
         None => server.stop_named(None, category, event),
         Some(players) => players.iter().for_each(|(_, id)| server.stop_named(Some(*id), category, event)),
     }
@@ -114,9 +117,8 @@ fn particle(ctx: &mut Ctx, args: &Args) -> OpResult {
     if shown.speed < 0.0 {
         return Err("\"speed\" must be 0 or more".into());
     }
-    let server = ctx.server()?;
-    let viewers: Vec<usize> = match players(server, args)? {
-        None => (0..server.players.len()).collect(),
+    let viewers: Vec<usize> = match players(ctx, args)? {
+        None => (0..ctx.server()?.players.len()).collect(),
         Some(players) => players.into_iter().map(|(i, _)| i).collect(),
     };
     let tick = ctx.tick();
@@ -143,7 +145,7 @@ fn category(args: &Args) -> Result<Option<usize>, OpError> {
 
 /// The argument `players`: their places among the server's and their ids,
 /// each once; `None` is everyone.
-fn players(server: &Server, args: &Args) -> Result<Option<Vec<(usize, PlayerId)>>, OpError> {
+fn players(ctx: &mut Ctx, args: &Args) -> Result<Option<Vec<(usize, PlayerId)>>, OpError> {
     if args.get("players").is_none() {
         return Ok(None);
     }
@@ -153,12 +155,12 @@ fn players(server: &Server, args: &Args) -> Result<Option<Vec<(usize, PlayerId)>
     }
     let mut out: Vec<(usize, PlayerId)> = Vec::with_capacity(names.len());
     for name in names {
-        let Some(i) = modded::player(server, name) else {
+        let Some(i) = people::online(ctx, name)? else {
             let name: String = name.chars().take(64).collect();
             return Err(format!("\"players\": \"{name}\" isn't in the game").into());
         };
         if !out.iter().any(|(j, _)| *j == i) {
-            out.push((i, server.players[i].session.id));
+            out.push((i, ctx.server()?.players[i].session.id));
         }
     }
     Ok(Some(out))

@@ -275,7 +275,10 @@ impl Env for LevelEnv<'_, '_> {
             caller: super::SERVER_CALLER,
             level: crate::agent::PermissionLevel::Gamemasters,
         };
-        Some(Resolver::new(Live::new(self.server, source)).lines(lines))
+        let mut resolver = Resolver::new(Live::new(self.server, source));
+        let lines = resolver.lines(lines);
+        self.server.owe(resolver.work());
+        Some(lines)
     }
 
     fn block_entity_nbt(&self, p: IVec3) -> Option<crate::nbt::Compound> {

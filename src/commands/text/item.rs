@@ -10,6 +10,7 @@ use crate::commands::reader::Position;
 use crate::commands::selector::Selector;
 use crate::commands::{Server, Source, Target};
 use crate::entity::Rng;
+use crate::mods::limits::{COMMAND_WORK_FUEL, READ_FUEL};
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
 
@@ -170,6 +171,14 @@ fn rendered(text: &Text) -> Value {
 /// any command embedded in a style.
 pub(crate) trait Lookup {
     type Entity: Copy;
+    /// The work it may take.
+    fn budget(&self) -> u64 {
+        crate::commands::run::BUDGET
+    }
+    /// The work of reading the NBT of one thing, besides its size.
+    fn read(&self) -> u64 {
+        0
+    }
     fn current(&self) -> Option<Self::Entity>;
     fn select(&mut self, selector: &Selector, work: &mut u64) -> Result<Vec<Self::Entity>, Failure>;
     fn display(&self, entity: Self::Entity) -> Text;
@@ -195,6 +204,14 @@ impl<'s, 'a> Live<'s, 'a> {
 impl Lookup for Live<'_, '_> {
     type Entity = Target;
 
+    fn budget(&self) -> u64 {
+        self.server.within()
+    }
+
+    fn read(&self) -> u64 {
+        if self.server.for_mod() { READ_FUEL / COMMAND_WORK_FUEL } else { 0 }
+    }
+
     fn current(&self) -> Option<Target> {
         self.source.entity
     }
@@ -203,7 +220,13 @@ impl Lookup for Live<'_, '_> {
         if selector.uses_selector() && self.source.level < PermissionLevel::Gamemasters {
             return Err(Failure::Syntax);
         }
-        Ok(selector.find_with(self.server, &self.source, &mut self.rng, work))
+        let mut spent = 0;
+        let found = selector.find_with(self.server, &self.source, &mut self.rng, &mut spent);
+        *work += spent;
+        if self.server.for_mod() {
+            *work += selector.slow() * spent;
+        }
+        Ok(found)
     }
 
     fn display(&self, entity: Target) -> Text {
@@ -245,6 +268,7 @@ pub(crate) struct Resolver<L> {
     lookup: L,
     nbt_count: usize,
     work: u64,
+    budget: u64,
     // Bound intermediate output as well as the final saved field, e.g.
     // when a large separator is repeated once per selected entity.
     expanded: usize,
@@ -252,7 +276,13 @@ pub(crate) struct Resolver<L> {
 
 impl<L: Lookup> Resolver<L> {
     pub(crate) fn new(lookup: L) -> Self {
-        Self { lookup, nbt_count: 0, work: 0, expanded: 0 }
+        let budget = lookup.budget();
+        Self { lookup, nbt_count: 0, work: 0, budget, expanded: 0 }
+    }
+
+    /// What it did so far.
+    pub(crate) fn work(&self) -> u64 {
+        self.work
     }
 
     pub(crate) fn resolve(&mut self, v: Value) -> Result<Value, Failure> {
@@ -280,7 +310,7 @@ impl<L: Lookup> Resolver<L> {
 
     fn spend(&mut self, amount: u64) -> Result<(), Failure> {
         self.work = self.work.saturating_add(amount);
-        if self.work > crate::commands::run::BUDGET {
+        if self.work > self.budget {
             return Err(Failure::TooLarge);
         }
         Ok(())
@@ -437,7 +467,7 @@ impl<L: Lookup> Resolver<L> {
         self.nbt_count += 1;
         let mut read = |resolver: &mut Self, data: Option<Compound>| -> Result<(), Failure> {
             let Some(data) = data else { return Ok(()) };
-            resolver.spend(data.weight())?;
+            resolver.spend(resolver.lookup.read() + data.weight())?;
             let values = path.get(&Tag::Compound(data)).unwrap_or_default();
             for tag in values {
                 let part = if interpret {

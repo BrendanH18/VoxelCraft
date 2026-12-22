@@ -328,7 +328,8 @@ pub fn give(player: Uuid, item: Item) -> Result<Given> {
 }
 
 /// Puts items into a player's inventory, and drops what has no room in front
-/// of them.
+/// of them. In a level that is full of entities the rest is
+/// [`Given::left`].
 pub fn give_or_drop(player: Uuid, item: Item) -> Result<Given> {
     hand_over(player, item, true)
 }

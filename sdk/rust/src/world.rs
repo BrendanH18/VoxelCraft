@@ -340,7 +340,9 @@ impl Raycast {
 }
 
 /// Sets off a blast. A creeper's has the power 3, TNT's 4; the most is 12.
-/// It goes off once the mods have heard the events there are now.
+/// It goes off once the mods have heard the events there are now. If much
+/// more has come near it by then than the mod has fuel for, it doesn't, and
+/// the log says so.
 ///
 /// ```no_run
 /// use voxelcraft_mod::{Level, Uuid, Vec3, world};

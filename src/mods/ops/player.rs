@@ -202,7 +202,8 @@ fn title(ctx: &mut Ctx, args: &Args) -> OpResult {
 }
 
 /// `player.give {player, item, count?, drop?}`: `/give`. `count` replaces
-/// the item's own, up to 100 stacks.
+/// the item's own, up to 100 stacks. No more is dropped than the level has
+/// room for, as with `world.drop_item`.
 fn give(ctx: &mut Ctx, args: &Args) -> OpResult {
     let i = people::one(ctx, args)?;
     people::alive(ctx, i)?;
@@ -211,13 +212,18 @@ fn give(ctx: &mut Ctx, args: &Args) -> OpResult {
     let count = args.int_or("count", 1, 100 * size, i32::from(stack.count))?;
     let drop = args.bool_or("drop", false)?;
     let stacks = (count as u64).div_ceil(size as u64);
-    ctx.charge(stacks * (500 + if drop { limits::DROP_FUEL } else { 0 }))?;
+    // Each stack is a copy, as `/give` makes them.
+    let copy = crate::commands::run::stack_work(&stack) * limits::COMMAND_WORK_FUEL;
+    ctx.charge(stacks * (500 + copy + if drop { limits::DROP_FUEL } else { 0 }))?;
     let server = ctx.server()?;
-    let over = server.add_items(i, stack, count);
-    let left: i32 = over.iter().map(|s| i32::from(s.count)).sum();
-    let dropped = drop && left > 0 && people::in_level(server, i) && server.scatter_at(i, over);
-    let (dropped, left) = if dropped { (left, 0) } else { (0, left) };
-    Ok(json!({"given": count - left - dropped, "dropped": dropped, "left": left}))
+    let mut over = server.add_items(i, stack, count);
+    let sum = |stacks: &[Stack]| stacks.iter().map(|s| i32::from(s.count)).sum::<i32>();
+    let over_all = sum(&over);
+    let room = if drop && people::in_level(server, i) { super::entity::room(server, i) } else { 0 };
+    over.truncate(room);
+    let dropped = sum(&over);
+    let dropped = if dropped > 0 && server.scatter_at(i, over) { dropped } else { 0 };
+    Ok(json!({"given": count - over_all, "dropped": dropped, "left": over_all - dropped}))
 }
 
 /// `player.take {player, item, count?, all?, whole?}`: `/clear`. The item is

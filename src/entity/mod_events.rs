@@ -272,6 +272,7 @@ impl Entities {
             return self.collect_tridents(id, feet, shape, creative, |stack| inventory.add_stack(stack) == 0);
         }
         let (mods, level) = (self.mods.clone(), self.dimension);
+        let _by = mods.acting_player(id);
         for t in self.tridents.iter_mut().filter(|t| !t.uuid.is_some()) {
             t.uuid = new_uuid();
         }
@@ -289,6 +290,7 @@ impl Entities {
             return self.collect_arrow_stacks(feet);
         }
         let (mods, level, mut room) = (self.mods.clone(), self.dimension, inventory.clone());
+        let _by = mods.acting_player(id);
         for a in self.arrows.iter_mut().filter(|a| !a.uuid.is_some()) {
             a.uuid = new_uuid();
         }
