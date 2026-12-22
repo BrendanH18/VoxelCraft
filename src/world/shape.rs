@@ -436,6 +436,10 @@ pub fn shape_with(block: Block, neighbour: impl Fn(Facing) -> Block, below: Bloc
 }
 
 fn shape_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below: Block, above: Above) -> Boxes {
+    // v1.13 Track 1: a mod's block. Its boxes come turned.
+    if crate::mods::content::owns_state(block.0) {
+        return crate::mods::content::shape(block);
+    }
     if let Some(boxes) = super::end_blocks::boxes(block, neighbour, below, above.block) {
         return boxes;
     }
@@ -643,6 +647,10 @@ pub fn outline_with(block: Block, neighbour: impl Fn(Facing) -> Block, below: Bl
 }
 
 fn outline_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below: Block, above: Above) -> Boxes {
+    // v1.13 Track 1: a mod's block. Its boxes come turned.
+    if crate::mods::content::owns_state(block.0) {
+        return crate::mods::content::outline(block);
+    }
     // v1.0 gap Track 8g: fire and soul fire are a sixteenth-high floor
     // (`BaseFireBlock.SHAPE`, `Block.column(16, 0, 1)`), where the
     // crosshair stops.
@@ -924,6 +932,10 @@ pub fn collision_or_cube(block: Block, neighbour: impl Fn(Facing) -> Block, belo
 }
 
 fn collision_or_cube_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below: Block, above: Above) -> Boxes {
+    // v1.13 Track 1: a mod's block. Its boxes come turned.
+    if crate::mods::content::owns_state(block.0) {
+        return crate::mods::content::collision(block);
+    }
     let block = block.canonical();
     if let Some((age, false)) = super::sniffer_plants::pitcher_state(block) {
         let (lo, hi, h) = if age == 0 { (5, 11, 3) } else { (3, 13, 5) };
@@ -952,6 +964,10 @@ pub fn collision_with(block: Block, neighbour: impl Fn(Facing) -> Block, below: 
 }
 
 fn collision_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below: Block, above: Above) -> Boxes {
+    // v1.13 Track 1: a mod's block. Its boxes come turned.
+    if crate::mods::content::owns_state(block.0) {
+        return crate::mods::content::collision(block);
+    }
     if let Some(boxes) = diode_shape(block) {
         return boxes;
     }
@@ -1093,6 +1109,9 @@ pub fn item_box_layer(block: Block, index: usize) -> Option<u16> {
 /// their profile shows on the left of an icon, and fences and walls reach
 /// out north and south.
 pub fn item_shape(block: Block) -> Boxes {
+    if crate::mods::content::owns_state(block.0) {
+        return crate::mods::content::shape(block);
+    }
     let block = block.canonical();
     // v0.16 Track C: a head item is drawn as a cube carrying the head's faces.
     if super::skulls::owns(block.0) {

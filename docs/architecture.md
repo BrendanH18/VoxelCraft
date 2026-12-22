@@ -2101,7 +2101,10 @@ The rules of the v1.12 reservations apply. The three `mods` ranges are not
 content numbers: they are handed out at launch, differ between sets of mods
 and are never saved ([design](mods.md#custom-blocks-and-items)), so no
 release may register content in them. States 23373–24575 were the unused end
-of v0.12's copper reservation.
+of v0.12's copper reservation. States 24512–24575 and item 8191 are kept from
+mods for the placeholders of what isn't installed; item 8191 is also the
+number every mod item has in a save, next to its name
+([format](saves.md#blocks-and-items-of-mods)).
 
 | Block states | Item IDs | Texture layers | LAN tags | Track |
 | --- | --- | --- | --- | --- |

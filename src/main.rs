@@ -1391,6 +1391,12 @@ fn main() {
             _ => {}
         }
     }
+    // v1.13 Track 1: the mods' blocks and items go into the tables before
+    // anything reads one, which naming an item in an argument already does.
+    if let Err(e) = voxelcraft::mods::content::register(&[]) {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
     let args = match parse_args() {
         Ok(a) => a,
         Err(msg) => {

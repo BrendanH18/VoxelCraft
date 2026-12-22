@@ -273,6 +273,7 @@ pub fn state_type(b: Option<Block>) -> PathType {
         return ty;
     }
     let table = STATE_TYPES.get_or_init(|| {
+        crate::mods::content::seal();
         let tagged = tagged_types(|tag| crate::datapack::active::builtin_tag("block", tag.name()));
         (0..STATE_CAPACITY as u16).map(|i| classify(Block(i), &tagged)).collect()
     });
@@ -308,6 +309,7 @@ fn tagged_types<'a>(tag: impl Fn(BlockTag) -> Option<&'a [String]>) -> FxHashMap
 /// Java 26.4's path types, built only if a pack changes a pathfinding tag.
 pub(crate) fn pack_types(a: &active::Active) -> Option<Box<[PathType]>> {
     TAGGED.iter().any(|(tag, _)| !a.tag_unchanged("block", tag.name())).then(|| {
+        crate::mods::content::seal();
         let tagged = tagged_types(|tag| a.tag("block", tag.name()));
         (0..STATE_CAPACITY as u16).map(|i| classify(Block(i), &tagged)).collect()
     })

@@ -33,6 +33,7 @@ pub mod lan;
 pub mod loot_data;
 pub mod mesh;
 pub mod mining;
+pub mod mods;
 #[path = "audio/music.rs"]
 pub mod music;
 pub mod nbt;

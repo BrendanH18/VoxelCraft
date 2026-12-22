@@ -115,7 +115,7 @@ impl PlayerSession {
             return Err("selected slot out of range");
         }
         let held = self.inventory.get(slot).ok_or("selected slot empty")?;
-        if held.count == 0 || held.count > held.item.max_stack() {
+        if held.count == 0 || held.count > held.max() {
             return Err("invalid held stack");
         }
         let duration = crate::content::consumption::ticks(held.item).ok_or("selected item is not food or a drink")?;

@@ -33,6 +33,14 @@ pub fn break_time(block: Block, held: Option<Item>) -> f32 {
 /// Java's `Tool` rules: shears and swords list their own blocks, and every
 /// other tool digs the blocks in its `mineable/<kind>` tag at tier speed.
 fn tool_speed(block: Block, held: Option<Item>) -> f32 {
+    // v1.13 Track 1: a mod's tool has its own speed.
+    if let Some(tool) = held.and_then(crate::mods::content::item_type).and_then(|t| t.def.tool.as_ref()) {
+        return match tool.kind {
+            ToolKind::Sword => content::mining::sword_speed(block).unwrap_or(1.0),
+            kind if content::mining::mineable_by(block, kind) => tool.speed,
+            _ => 1.0,
+        };
+    }
     if held == Some(Item::SHEARS) {
         return content::mining::shears_speed(block).unwrap_or(1.0);
     }
@@ -170,7 +178,16 @@ pub fn attack_damage(held: Option<Item>) -> f32 {
     if let Some(damage) = held.and_then(crate::weapons::attack_damage) {
         return damage;
     }
+    // v1.13 Track 1: a mod's tool has its own.
+    if let Some(tool) = held.and_then(crate::mods::content::item_type).and_then(|t| t.def.tool.as_ref()) {
+        return tool.damage;
+    }
     let Some((kind, tier)) = held.and_then(Item::as_tool) else { return 1.0 };
+    tool_attack_damage(kind, tier)
+}
+
+/// [`attack_damage`] of the game's own tool of a kind and tier.
+pub(crate) fn tool_attack_damage(kind: ToolKind, tier: Tier) -> f32 {
     let bonus = match tier {
         Tier::Wood | Tier::Gold => 0.0,
         Tier::Stone | Tier::Copper => 1.0,
@@ -204,7 +221,16 @@ pub fn attack_speed(held: Option<Item>) -> f64 {
     if let Some(speed) = held.and_then(crate::weapons::attack_speed) {
         return speed;
     }
+    // v1.13 Track 1: a mod's tool has its own.
+    if let Some(tool) = held.and_then(crate::mods::content::item_type).and_then(|t| t.def.tool.as_ref()) {
+        return f64::from(tool.attack_speed);
+    }
     let Some((kind, tier)) = held.and_then(Item::as_tool) else { return 4.0 };
+    tool_attack_speed(kind, tier)
+}
+
+/// [`attack_speed`] of the game's own tool of a kind and tier.
+pub(crate) fn tool_attack_speed(kind: ToolKind, tier: Tier) -> f64 {
     let modifier = match kind {
         ToolKind::Sword => -2.4,
         ToolKind::Shovel => -3.0,

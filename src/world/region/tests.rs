@@ -29,6 +29,7 @@ fn full(pos: IVec3) -> ChunkRecord {
         bubbles: vec![],
         fires: vec![(IVec3::new(10, 11, 12), 33)],
         entities: vec![props(&[("items", "a;b"), ("villagers", "{\"mobs\":[]}")]), props(&[("orbs", "o")])],
+        unnamed: None,
     }
 }
 
@@ -63,8 +64,11 @@ fn records_round_trip_and_reject_damage() {
     longer.push(0);
     assert!(decode(pos, &longer).is_err(), "trailing bytes");
     let mut newer = payload;
-    newer[0] = RECORD_VERSION + 1;
+    newer[0] = NAMED_VERSION + 1;
     assert_eq!(decode(pos, &newer).err(), Some("it is from a newer version"));
+    // v1.13 Track 1: version 2 has names before the runs, which this lacks.
+    newer[0] = NAMED_VERSION;
+    assert!(decode(pos, &newer).is_err());
     // A record without blocks regenerates them.
     let state_only = ChunkRecord { blocks: None, ..full(pos) };
     same(&decode(pos, &encode(pos, &state_only)).unwrap(), &state_only);

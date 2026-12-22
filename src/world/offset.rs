@@ -119,6 +119,7 @@ const OFFSET_BLOCKS: &[(&str, Kind)] = &[
 
 /// Every state's [`Kind`] as a byte (0: none), built once from the names.
 static KINDS: LazyLock<Box<[u8]>> = LazyLock::new(|| {
+    crate::mods::content::seal();
     (0..STATE_CAPACITY as u16)
         .map(|id| {
             // Every offset block is a cross or shaped (bamboo): only those

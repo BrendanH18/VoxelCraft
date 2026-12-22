@@ -248,7 +248,9 @@ fn contact_block(b: super::block::Block) -> bool {
             || super::gadgets::is_tripwire(b)
             || matches!(b.base(), super::block::Block::REDSTONE_ORE | super::block::Block::DEEPSLATE_REDSTONE_ORE)
     };
-    let table = TABLE
-        .get_or_init(|| (0..super::block::STATE_CAPACITY as u16).map(|id| classify(super::block::Block(id))).collect());
+    let table = TABLE.get_or_init(|| {
+        crate::mods::content::seal();
+        (0..super::block::STATE_CAPACITY as u16).map(|id| classify(super::block::Block(id))).collect()
+    });
     table.get(b.0 as usize).copied().unwrap_or_else(|| classify(b))
 }

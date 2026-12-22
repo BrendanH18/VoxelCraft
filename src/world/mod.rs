@@ -511,6 +511,9 @@ pub struct World {
     /// v1.0 Track 3b: where unloaded chunks go (see [`chunk_records`]);
     /// `None` keeps them in memory.
     regions: Option<region::RegionStore>,
+    /// v1.13 Track 1: names of blocks of missing mods that found no
+    /// placeholder, by chunk; empty in nearly every world.
+    unnamed: FxHashMap<IVec3, crate::mods::content::saved::Names>,
     region_records: chunk_records::Records,
     gen_in_flight: FxHashSet<IVec3>,
     /// Chunks in flight that were loaded at once and unloaded again since:
@@ -1186,6 +1189,7 @@ impl World {
             legacy_walls: FxHashSet::default(),
             inhabited: FxHashMap::default(),
             regions: None,
+            unnamed: FxHashMap::default(),
             region_records: Default::default(),
             gen_in_flight: FxHashSet::default(),
             overtaken: FxHashSet::default(),
@@ -1343,6 +1347,24 @@ impl World {
             .map(|s| s.data.clone())
             .or_else(|| self.saved.get(&cpos).cloned())
             .or_else(|| self.regions.as_ref()?.read(cpos)?.blocks)
+    }
+
+    /// v1.13 Track 1: the name a save gives `block`, the block of a missing
+    /// mod that is or just was at `p` (`gems:lamp[lit=true]`). `None` for
+    /// any other block.
+    pub fn missing_block_name(&self, p: IVec3, block: Block) -> Option<String> {
+        use crate::mods::content::saved;
+        if !saved::is_missing(block) {
+            return None;
+        }
+        let beside = || {
+            let list = self.unnamed.get(&chunk::chunk_of(p))?;
+            let at = chunk::local_of(p).as_usizevec3();
+            let cell = chunk::index(at.x, at.y, at.z) as u16;
+            list.binary_search_by_key(&cell, |(c, _)| *c).ok().map(|i| list[i].1.to_string())
+        };
+        let beside = if block == saved::UNNAMED { beside() } else { None };
+        beside.or_else(|| saved::state_name(block))
     }
 
     /// Lowest block y of this world's dimension.
@@ -2543,6 +2565,9 @@ impl World {
     /// are scanned, so they keep their delays.
     fn insert_record(&mut self, pos: IVec3, record: region::ChunkRecord, light: InstallLight) {
         let Some(data) = record.blocks.clone() else { return };
+        if let Some(names) = &record.unnamed {
+            self.unnamed.insert(pos, names.clone());
+        }
         self.install_chunk(pos, data.clone(), true, Some(record), None, light);
         self.load_fires(pos, &data);
     }

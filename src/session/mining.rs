@@ -144,7 +144,7 @@ impl PlayerSession {
             return Err("player terrain or view is unavailable");
         }
         let held = self.inventory.get(slot);
-        if held.is_some_and(|s| s.count == 0 || s.count > s.item.max_stack()) {
+        if held.is_some_and(|s| s.count == 0 || s.count > s.max()) {
             return Err("invalid held stack");
         }
         // Held input survives a missed ray or adapter error. Re-aiming is a

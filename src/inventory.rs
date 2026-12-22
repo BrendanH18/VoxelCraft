@@ -312,8 +312,13 @@ impl Stack {
     /// Whether `other` can merge into this stack: Java's
     /// `ItemStack.isSameItemSameComponents`, the same item with equal
     /// components (wear, enchantments, name, trim, payload and the rest).
+    ///
+    /// v1.13 Track 1: an item whose mod is missing stacks with nothing, not
+    /// even its like: how many may be in one stack isn't known until the mod
+    /// is back.
     pub fn stacks_with(&self, other: &Stack) -> bool {
         self.item == other.item
+            && self.item != crate::mods::content::MISSING_ITEM
             && self.damage == other.damage
             && self.enchants == other.enchants
             && self.repair_cost == other.repair_cost
@@ -377,8 +382,12 @@ impl Stack {
         if self.item == Item::ENCHANTED_BOOK { Enchants::NONE } else { self.enchants }
     }
 
+    /// v1.13 Track 1: at least what is in it for a mod's item, whose limit
+    /// may have been higher when the world was saved.
     pub fn max(&self) -> u8 {
-        self.item.max_stack()
+        let most = self.item.max_stack();
+        let modded = crate::mods::content::owns_item(self.item.0) || crate::mods::content::owns_block_item(self.item);
+        if modded { most.max(self.count) } else { most }
     }
 
     pub fn with_name(mut self, name: &str) -> Option<Self> {
@@ -427,10 +436,35 @@ impl Stack {
                 return title;
             }
         }
+        // v1.13 Track 1: a mod item's English name, or the id of one whose
+        // mod is missing.
+        if self.name.as_str().is_none() {
+            if let Some(id) = self.missing() {
+                return id;
+            }
+            if let Some(title) = crate::mods::content::title(self.item) {
+                return title;
+            }
+        }
         // `CompassItem.getName`.
         self.name
             .as_str()
             .unwrap_or_else(|| if self.lodestone.is_some() { "lodestone compass" } else { self.item.name() })
+    }
+
+    /// v1.13 Track 1: the id (`gems:ruby`) of an item whose mod isn't
+    /// installed, which this stack stands for.
+    pub fn missing(&self) -> Option<&'static str> {
+        if self.item != crate::mods::content::MISSING_ITEM {
+            return None;
+        }
+        self.extra.and_then(|e| e.get().missing.as_deref())
+    }
+
+    /// The stack that keeps `count` of the missing item `id` (`gems:ruby`).
+    pub fn of_missing(id: &str, count: u8) -> Self {
+        let stack = Self::new(crate::mods::content::MISSING_ITEM, count);
+        extra::with_extra(stack, |e| e.missing = Some(id.to_owned()))
     }
 
     /// Remaining durability as a fraction, for tools that have been used.
@@ -859,25 +893,39 @@ impl Inventory {
 /// armor trim (`pattern.material`), the interned payload (unpadded
 /// base64 JSON) and (R7c) the `item_name` translation key. Fields are only
 /// ever appended, so every older string loads.
+///
+/// v1.13 Track 1: an item of a mod is written the same whether the mod is
+/// installed or not: `MISSING_ITEM`'s number for an id, and its token
+/// (`gems.ruby`) in the `item_name` field, before a `.` and the key when it
+/// has one. Every version since 1.0 reads that number as an empty slot and
+/// takes the field, so the rest of the container still loads there. (An id
+/// of the full 97 characters is one too long for them.)
 pub fn stack_to_string(stack: Option<Stack>) -> String {
-    match stack {
-        None => "-".to_string(),
-        Some(s)
-            if !s.enchants.is_empty()
-                || s.repair_cost > 0
-                || s.name.as_str().is_some()
-                || s.entity_data > 0
-                || s.lodestone.is_some()
-                || s.map_id.is_some()
-                || s.hive.is_some()
-                || s.trim.is_some()
-                || s.payload.is_some()
-                || s.item_name.is_some()
-                || s.extra.is_some() =>
+    use crate::mods::content;
+    let Some(s) = stack else { return "-".to_string() };
+    let (mut id, mut item_name) = (s.item.0, s.item_name.map(|n| n.key().to_owned()));
+    if content::owns_item(id) || content::owns_block_item(s.item) {
+        let token = s.missing().map_or_else(|| content::saved::item_token(s.item), content::saved::id_token);
+        item_name = Some(item_name.map_or_else(|| token.clone(), |key| format!("{token}.{key}")));
+        id = content::MISSING_ITEM.0;
+    }
+    let extra = s.extra.and_then(extra::StackExtra::stack_field);
+    match s {
+        s if !s.enchants.is_empty()
+            || s.repair_cost > 0
+            || s.name.as_str().is_some()
+            || s.entity_data > 0
+            || s.lodestone.is_some()
+            || s.map_id.is_some()
+            || s.hive.is_some()
+            || s.trim.is_some()
+            || s.payload.is_some()
+            || item_name.is_some()
+            || extra.is_some() =>
         {
             let mut text = format!(
                 "{}:{}:{}:{}:{}:{}:{}",
-                s.item.0,
+                id,
                 s.count,
                 s.damage,
                 s.enchants.to_hex(),
@@ -891,8 +939,8 @@ pub fn stack_to_string(stack: Option<Stack>) -> String {
                 s.hive.map(|h| h.to_hex()),
                 s.trim.map(Trim::to_field),
                 s.payload.map(|p| p.field().to_owned()),
-                s.item_name.map(|n| n.key().to_owned()),
-                s.extra.map(|e| e.field().to_owned()),
+                item_name,
+                extra.map(str::to_owned),
             ];
             if let Some(last) = tail.iter().rposition(Option::is_some) {
                 for field in &tail[..=last] {
@@ -902,8 +950,8 @@ pub fn stack_to_string(stack: Option<Stack>) -> String {
             }
             text
         }
-        Some(s) if s.damage > 0 => format!("{}:{}:{}", s.item.0, s.count, s.damage),
-        Some(s) => format!("{}:{}", s.item.0, s.count),
+        s if s.damage > 0 => format!("{}:{}:{}", id, s.count, s.damage),
+        s => format!("{}:{}", id, s.count),
     }
 }
 
@@ -922,7 +970,7 @@ fn read_stack(text: &str, read_payload: fn(&str) -> Option<Option<StackPayload>>
         return Some(None);
     }
     let mut fields = text.split(':');
-    let id: u16 = fields.next()?.parse().ok()?;
+    let mut item = Item(fields.next()?.parse().ok()?);
     let count: u8 = fields.next()?.parse().ok()?;
     let damage: u16 = fields.next().map_or(Some(0), |d| d.parse().ok())?;
     let enchants = fields.next().map_or(Some(Enchants::NONE), Enchants::from_hex)?;
@@ -950,8 +998,22 @@ fn read_stack(text: &str, read_payload: fn(&str) -> Option<Option<StackPayload>>
         Some("~") | None => None,
         Some(s) => read_payload(s)?,
     };
-    let item_name = match fields.next() {
-        Some("~") | None => None,
+    let mut item_name = fields.next().filter(|&s| s != "~");
+    let mut missing = None;
+    let modded = crate::mods::content::owns_item(item.0) || crate::mods::content::owns_block_item(item);
+    if modded {
+        // v1.13 Track 1: `MISSING_ITEM` and a name are a mod's item. No save
+        // has another number of the mods' ranges, so one is an empty slot
+        // like any unknown id, whatever is installed under it now.
+        let Some(field) = item_name.filter(|_| item == crate::mods::content::MISSING_ITEM) else {
+            return Some(None);
+        };
+        let end = field.match_indices('.').nth(1).map_or(field.len(), |(at, _)| at);
+        (item, missing) = crate::mods::content::saved::item_from_token(&field[..end])?;
+        item_name = field.get(end + 1..);
+    }
+    let item_name = match item_name {
+        None => None,
         Some(s) => Some(ItemName::new(s)?),
     };
     let extra = match fields.next() {
@@ -961,14 +1023,14 @@ fn read_stack(text: &str, read_payload: fn(&str) -> Option<Option<StackPayload>>
     if fields.next().is_some() {
         return None;
     }
-    let mut item = Item(id);
     // v0.4.0's axis-less bone block item is the axis bone block now.
     if item.block() == Some(crate::world::gadgets::LEGACY_BONE_BLOCK) {
         item = Item::from_block(crate::world::gadgets::BONE_BLOCK);
     }
-    Some((count > 0 && item.is_valid()).then(|| Stack {
+    let stack = (count > 0 && item.is_valid()).then(|| Stack {
         item,
-        count: count.min(item.max_stack()),
+        // A mod may have lowered its item's stack size: none is lost for it.
+        count: if modded { count } else { count.min(item.max_stack()) },
         damage,
         enchants,
         repair_cost,
@@ -981,7 +1043,11 @@ fn read_stack(text: &str, read_payload: fn(&str) -> Option<Option<StackPayload>>
         payload,
         item_name,
         extra,
-    }))
+    });
+    Some(match missing {
+        Some(id) => stack.map(|s| extra::with_extra(s, |e| e.missing = Some(id))),
+        None => stack,
+    })
 }
 
 /// Moves as much of `stack` as fits into `slots`, visiting them in

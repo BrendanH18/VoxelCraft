@@ -297,6 +297,7 @@ fn items(packs: Option<&Active>, v: &Value) -> Read<Items> {
 fn state_ids() -> &'static [&'static str] {
     static IDS: OnceLock<Vec<&'static str>> = OnceLock::new();
     IDS.get_or_init(|| {
+        crate::mods::content::seal();
         let names = crate::java_registry::registry_names()["blocks"].as_object().expect("blocks");
         let by_name =
             crate::java_registry::state_java_ids(names.iter().map(|(id, n)| (bare(id), n.as_str().unwrap_or(""))));

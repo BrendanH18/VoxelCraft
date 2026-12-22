@@ -82,7 +82,8 @@ impl FallingBlock {
     /// of `falling_motion`, as [`World::falling_to_string`] and
     /// [`World::falling_motion_to_string`] write them, for a portal batch.
     pub fn entry(&self) -> (String, String) {
-        let entry = format!("{},{},{},{},{}", self.block.0, self.pos.x, self.pos.y, self.pos.z, self.speed);
+        let block = crate::mods::content::saved::block_text(self.block);
+        let entry = format!("{},{},{},{},{}", block, self.pos.x, self.pos.y, self.pos.z, self.speed);
         // A stalactite's tip also keeps its damage and start height.
         let entry = if self.hurt > 0.0 { format!("{entry},{},{}", self.hurt, self.from_y) } else { entry };
         let motion =
@@ -106,7 +107,7 @@ impl FallingBlock {
         let (&[block, x, y, z, speed], tip) = fields.split_at_checked(5)? else {
             return None;
         };
-        let block = Block(block.parse().ok()?);
+        let block = crate::mods::content::saved::block_from_text(block)?;
         let pos = DVec3::new(x.parse().ok()?, y.parse().ok()?, z.parse().ok()?);
         let speed: f64 = speed.parse().ok()?;
         let mut f = FallingBlock::new(block, pos, speed);
@@ -115,7 +116,10 @@ impl FallingBlock {
         } else if !tip.is_empty() {
             return None;
         }
+        // v1.13 Track 1: a mod's block falls on to its landing, whatever
+        // the mod says of it now, or if it is missing.
         let valid = (block.has_gravity()
+            || crate::mods::content::owns_state(block.0)
             || super::scaffolding::is_scaffolding(block)
             || super::overworld_blocks::dripstone_of(block.canonical()).is_some())
             && pos.is_finite()

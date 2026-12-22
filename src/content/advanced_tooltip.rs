@@ -73,6 +73,10 @@ fn tables() -> &'static Tables {
 /// it resolves from, the potion families' shared ids, or its name with
 /// underscores.
 pub fn java_id(stack: &Stack) -> String {
+    // v1.13 Track 1: what a missing mod's item stands for.
+    if let Some(id) = stack.missing() {
+        return id.to_string();
+    }
     let item = stack.item;
     if let Some(id) = tables().ids.get(&item) {
         return (*id).to_string();
@@ -184,7 +188,7 @@ pub fn lines(stack: &Stack) -> Vec<(String, Colour)> {
     if let Some(max) = stack.item.durability().filter(|_| stack.damage > 0) {
         out.push((format!("Durability: {} / {max}", max.saturating_sub(stack.damage)), Colour::White));
     }
-    out.push((format!("minecraft:{}", java_id(stack)), Colour::DarkGray));
+    out.push((crate::loot_data::full_id(&java_id(stack)), Colour::DarkGray));
     if let Some(n) = component_count(stack).filter(|&n| n > 0) {
         out.push((format!("{n} component(s)"), Colour::DarkGray));
     }

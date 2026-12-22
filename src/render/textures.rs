@@ -126,6 +126,11 @@ pub fn mob_pattern_pixel(layer: u16, x: usize, y: usize) -> Rgba {
 }
 
 pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
+    // v1.13 Track 1: the mods' layers show Java's missing texture
+    // (`MissingTextureAtlasSprite`) until their own art is put there.
+    if (voxelcraft::mods::content::MISSING_LAYER..=voxelcraft::mods::content::LAST_LAYER).contains(&layer) {
+        return if (x < SIZE / 2) == (y < SIZE / 2) { [0, 0, 0, 255] } else { [0xF8, 0, 0xF8, 255] };
+    }
     // v1.8 Track 4: the grass-tinted items' layers: a grass layer's art in
     // the colour Java gives those items.
     if let Some(source) = voxelcraft::content::grass_items::source(layer) {

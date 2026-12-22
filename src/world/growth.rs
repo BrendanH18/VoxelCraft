@@ -105,6 +105,8 @@ enum RandomRule {
     Speleothem,
     /// v1.2 Track 8: `VineBlock.randomTick`, every vine state.
     Vine,
+    /// v1.13 Track 1: a mod's block with `random_ticks`.
+    Mod,
 }
 
 /// The rule for `b`: fire and lava first, then the first matching growth rule.
@@ -121,6 +123,11 @@ fn classify_random_rule(b: Block) -> RandomRule {
 /// The growth rules, in the order they are tried.
 fn growth_rule(b: Block) -> RandomRule {
     use super::redstone_blocks::{Component, component};
+    // v1.13 Track 1: a mod's block grows by no rule of the game's.
+    if crate::mods::content::owns_state(b.0) {
+        let ticks = crate::mods::content::block_type(b).is_some_and(|t| t.def.random_ticks);
+        return if ticks { RandomRule::Mod } else { RandomRule::None };
+    }
     match b {
         // v1.2 Track 8: a snowy grass block is still a `GrassBlock`.
         Block::GRASS | Block::SNOWY_GRASS => RandomRule::Grass,
@@ -172,8 +179,10 @@ fn growth_rule(b: Block) -> RandomRule {
 /// [`classify_random_rule`], from a table over every state id.
 fn random_rule(b: Block) -> RandomRule {
     static RULES: std::sync::OnceLock<Box<[RandomRule]>> = std::sync::OnceLock::new();
-    let rules = RULES
-        .get_or_init(|| (0..super::block::STATE_CAPACITY as u16).map(|id| classify_random_rule(Block(id))).collect());
+    let rules = RULES.get_or_init(|| {
+        crate::mods::content::seal();
+        (0..super::block::STATE_CAPACITY as u16).map(|id| classify_random_rule(Block(id))).collect()
+    });
     rules.get(b.0 as usize).copied().unwrap_or_else(|| classify_random_rule(b))
 }
 
@@ -239,7 +248,7 @@ impl World {
     /// v1.7 Track 2: a data pack's `blocks/<id>` table in place of the
     /// built-in drops, when a pack replaces it; true when it did.
     pub(super) fn pack_spill(&mut self, p: IVec3, block: Block, how: Break) -> bool {
-        if !self.tile_drops || !crate::datapack::game_loot::any_under("blocks") {
+        if !self.tile_drops || !crate::datapack::game_loot::any_for(block) {
             return false;
         }
         let block = if block == super::redstone_blocks::MOVING {
@@ -322,6 +331,17 @@ impl World {
         self.copy_kept_components(p, block, start);
     }
 
+    /// What a block of the mods' range drops without a loot table. One whose
+    /// mod is missing gives an item that keeps its name.
+    fn mod_block_drop(&self, p: IVec3, block: Block) -> Option<Stack> {
+        use crate::mods::content::{block_type, define::Drops, saved};
+        if let Some(name) = self.missing_block_name(p, block) {
+            return Some(Stack::of_missing(saved::id_of_name(&name), 1));
+        }
+        let ty = block_type(block).filter(|t| t.def.drops == Drops::Itself)?;
+        Some(Stack::new(ty.default_state(), 1))
+    }
+
     fn spill_loot_rolled(&mut self, p: IVec3, block: Block, tool: crate::enchant::Enchants, pickaxe: bool) {
         if !self.tile_drops {
             return;
@@ -335,6 +355,12 @@ impl World {
         } else {
             block
         };
+        // v1.13 Track 1: a mod's block. A loot table's drops came before
+        // this ([`World::pack_spill`]).
+        if crate::mods::content::owns_state(block.0) {
+            self.drops.extend(self.mod_block_drop(p, block).map(|s| (p, s)));
+            return;
+        }
         if let Some(statue) = super::copper_golem_statue::decode(block) {
             self.drops.push((p, statue.item_stack(self.copper_golem_statue_name(p))));
             return;
@@ -659,6 +685,8 @@ impl World {
     fn random_tick_rules(&mut self, p: IVec3, fire_tick: bool) {
         let Some(b) = self.get_block(p) else { return };
         match random_rule(b) {
+            // v1.13 Track 1: the mod hears of it (`block.random_tick`).
+            RandomRule::Mod => crate::mods::content::random_tick(self, p, b),
             RandomRule::None => {}
             RandomRule::Fire => {
                 if fire_tick && self.fire_may_spread(p) {

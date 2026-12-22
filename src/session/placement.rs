@@ -161,7 +161,7 @@ impl PlayerSession {
             return Err("player terrain or view is unavailable");
         }
         let held = self.inventory.get(slot).ok_or("selected slot empty")?;
-        if held.count == 0 || held.count > held.item.max_stack() {
+        if held.count == 0 || held.count > held.max() {
             return Err("invalid held stack");
         }
         // v1.5 Track 4: `GameMasterBlockItem.getPlacementState`.
@@ -371,7 +371,10 @@ impl PlayerSession {
                 } else {
                     // Levers, buttons, grindstones, lanterns and redstone torches
                     // follow Java's nearest-looking-direction rules.
-                    let block = if let Some(placed) = crate::world::vines::placed(
+                    let block = if let Some(placed) = crate::mods::content::placed(raw, &ctx) {
+                        // v1.13 Track 1: a mod's block, turned as it says.
+                        placed
+                    } else if let Some(placed) = crate::world::vines::placed(
                         raw,
                         at,
                         crate::world::vines::looking_directions(ctx.look, ctx.face, at == ctx.clicked),

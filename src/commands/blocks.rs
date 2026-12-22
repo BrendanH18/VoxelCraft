@@ -26,6 +26,7 @@ struct Ids {
 fn ids() -> &'static Ids {
     static IDS: OnceLock<Ids> = OnceLock::new();
     IDS.get_or_init(|| {
+        crate::mods::content::seal();
         let names = registry_names()["blocks"].as_object();
         let names = || names.into_iter().flatten().map(|(id, n)| (id.as_str(), n.as_str().unwrap_or("")));
         let by_name = java_registry::state_java_ids(names());
@@ -35,6 +36,8 @@ fn ids() -> &'static Ids {
             .map(|i| {
                 let id = match Block(i) {
                     Block::AIR => "air",
+                    // v1.13 Track 1: a mod's block has its whole id.
+                    b if crate::mods::content::owns_state(i) => crate::mods::content::block_type(b)?.id,
                     b => by_name.get(b.name()).and_then(|id| known.get(id.as_str())).copied()?,
                 };
                 states.entry(id).or_default().push(i);
@@ -51,7 +54,7 @@ pub fn state_java_id(b: Block) -> Option<&'static str> {
     ids().by_state.get(b.0 as usize).copied().flatten()
 }
 
-/// Java's id of a block, without its namespace.
+/// Java's id of a block, without its namespace; a mod's block's with it.
 pub fn java_id(b: Block) -> &'static str {
     ids().by_state.get(b.0 as usize).copied().flatten().unwrap_or("air")
 }
@@ -74,6 +77,9 @@ fn facing_name(f: Facing) -> &'static str {
 
 /// The Java properties the game keeps for a block.
 pub fn properties(b: Block) -> Vec<(&'static str, String)> {
+    if crate::mods::content::owns_state(b.0) {
+        return crate::mods::content::properties(b).into_iter().map(|(k, v)| (k, v.to_string())).collect();
+    }
     let mut out: Vec<(&'static str, String)> = Vec::new();
     let flag = |v: bool| v.to_string();
     if b.waterloggable() {
@@ -209,6 +215,9 @@ pub(super) fn from_java_state(id: &str, props: &[(String, String)]) -> Block {
 
 /// `b` with one property changed, if it takes the value.
 fn with_property(b: Block, key: &str, value: &str) -> Option<Block> {
+    if crate::mods::content::owns_state(b.0) {
+        return crate::mods::content::with_property(b, key, value);
+    }
     let mut want = properties(b);
     let slot = want.iter_mut().find(|(k, _)| *k == key)?;
     if slot.1 == value {

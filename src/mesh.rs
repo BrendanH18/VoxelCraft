@@ -542,6 +542,7 @@ fn emissive(b: Block) -> bool {
 fn light_classes() -> &'static [u8] {
     static CLASSES: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
     CLASSES.get_or_init(|| {
+        crate::mods::content::seal();
         (0..crate::world::block::STATE_CAPACITY)
             .map(|id| {
                 let b = Block(id as u16);
@@ -1081,6 +1082,7 @@ const SWEEP_HIDES: u8 = 4;
 fn sweep_classes() -> &'static [u8] {
     static CLASSES: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
     CLASSES.get_or_init(|| {
+        crate::mods::content::seal();
         (0..crate::world::block::STATE_CAPACITY)
             .map(|id| {
                 let b = Block(id as u16);
@@ -1141,7 +1143,10 @@ impl Look {
 
     fn table() -> &'static [Self] {
         static LOOKS: std::sync::OnceLock<Box<[Look]>> = std::sync::OnceLock::new();
-        LOOKS.get_or_init(|| (0..crate::world::block::STATE_CAPACITY).map(|id| Self::of(Block(id as u16))).collect())
+        LOOKS.get_or_init(|| {
+            crate::mods::content::seal();
+            (0..crate::world::block::STATE_CAPACITY).map(|id| Self::of(Block(id as u16))).collect()
+        })
     }
 }
 

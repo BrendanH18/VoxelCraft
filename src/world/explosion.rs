@@ -625,6 +625,7 @@ struct Tables {
 }
 
 static TABLES: LazyLock<Tables> = LazyLock::new(|| {
+    crate::mods::content::seal();
     let mut resistance: FxHashMap<&str, f32> = FxHashMap::default();
     for &(value, names) in RESISTANCE {
         for &name in names {
@@ -640,6 +641,11 @@ static TABLES: LazyLock<Tables> = LazyLock::new(|| {
     };
     for i in 0..STATE_CAPACITY {
         let b = Block(i as u16);
+        // v1.13 Track 1: a mod's own number, and no loot rule of its own.
+        if crate::mods::content::owns_state(b.0) {
+            tables.resistance[i] = b.blast_resistance();
+            continue;
+        }
         // Waxing changes neither resistance nor the loot table's explosion
         // policy. Reuse the mirrored unwaxed family's named rules.
         let reference = super::copper::state(b)

@@ -158,6 +158,15 @@ pub fn any_under(folder: &str) -> bool {
     active::read(active::LOOT, |a| Some(a.game_loot.folders.contains(folder))).unwrap_or(false)
 }
 
+/// Whether a pack may have a table for `block`: any of the game's blocks'
+/// tables, or for a mod's block that its definition says `loot`.
+pub fn any_for(block: crate::world::block::Block) -> bool {
+    if crate::mods::content::owns_state(block.0) {
+        return crate::mods::content::loot_table(block).is_some();
+    }
+    any_under("blocks") || block == crate::world::redstone_blocks::MOVING
+}
+
 pub fn text_scope() -> loot_data::lore::Scope {
     active::read(active::LOOT, |a| Some(a.game_loot.text_scope)).unwrap_or_default()
 }
@@ -334,10 +343,12 @@ impl World {
     /// drops stand. The table's own random sequence is used where it
     /// names one (`LootTable.randomSequence`), else the world's random.
     pub fn pack_block_drops(&mut self, p: IVec3, block: crate::world::block::Block, how: Break) -> Option<Vec<Stack>> {
-        if !any_under("blocks") {
+        if !any_for(block) {
             return None;
         }
-        let id = format!("minecraft:blocks/{}", crate::commands::blocks::java_id(block));
+        // v1.13 Track 1: a mod's block has its table in the mod's own data.
+        let id = crate::mods::content::loot_table(block)
+            .unwrap_or_else(|| format!("minecraft:blocks/{}", crate::commands::blocks::java_id(block)));
         let over = lookup(&id)?;
         let sequence = match &over {
             Override::Table { table, .. } => table.random_sequence.as_deref(),
