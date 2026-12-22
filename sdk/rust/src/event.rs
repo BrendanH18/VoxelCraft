@@ -250,7 +250,8 @@ events! {
     after "key.released" KeyReleased {
         /// The key's id.
         id: String,
-        /// The number of the player's seat at this window.
+        /// The number of the player's seat at this window. It is 0 for one who
+        /// left while holding the key, so go by `player`.
         seat: u32,
         /// Who had pressed it.
         player: Uuid,

@@ -65,8 +65,8 @@ The **mods** job runs `scripts/build-mods.sh --test`: it builds the
 [mod SDK and its examples](../sdk/README.md) for WebAssembly, checks and tests
 them, runs the game's tests with the built mods and `--check-mod` on each.
 The required Linux check needs it too. Without the built mods the game's own
-tests of them (`mod_examples`, `app::mods::tests::examples`) are skipped with
-a message. To run all of it, use
+tests of them (`mod_examples`, `app::mods::tests::examples` and `examples_ui`)
+are skipped with a message. To run all of it, use
 `scripts/boat-check.sh -- scripts/build-mods.sh --test`.
 
 The **ruff** job lints and format-checks the Python tools with
