@@ -924,6 +924,35 @@ fn no_end_of_a_menu_loses_or_doubles_an_item() {
     }
 }
 
+/// A guest whose connection ends with a menu open and a stack held has
+/// everything, or finds it on the ground or in the menu, when they are back.
+#[test]
+fn a_guest_who_leaves_in_a_menu_loses_nothing() {
+    let mut s = Stage::new("leaving");
+    for on_close in ["return", "drop", "keep"] {
+        let id = s.show("Alex", on_close, if on_close == "keep" { "bag" } else { "shop" });
+        s.click("Alex", id, 0, false);
+        assert_eq!(s.session("Alex").inventory.cursor, stack(Item::ARROW, 10), "{on_close}");
+        s.ok(json!({"op": "menu.update", "menu": id, "slots": [{"slot": 0, "item": "diamond"}]}));
+        s.events();
+        let before = s.total();
+        s.alex.close("bye");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !s.game().online_guests().is_empty() {
+            s.game().poll_lan();
+            assert!(Instant::now() < deadline, "{on_close}: Alex leaves");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(s.game().mod_menus.viewers(None), [], "{on_close}");
+        let closed = json!({"event": "menu.closed", "player": uuid("Alex"), "menu": id,
+            "name": if on_close == "keep" { "bag" } else { "shop" }});
+        assert_eq!(s.events(), [closed], "{on_close}: who left still has a name");
+        s.alex = join_player(s.game.as_mut().unwrap(), "Alex");
+        s.mail.clear();
+        assert_eq!(s.total(), before, "{on_close}");
+    }
+}
+
 /// A kept menu's items are in it when the world opens again, and a menu
 /// that gives them back has given them before the save.
 #[test]

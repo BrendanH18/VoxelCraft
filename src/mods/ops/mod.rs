@@ -47,7 +47,7 @@ pub mod player;
 pub mod storage;
 pub mod timer;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use glam::{DVec3, IVec3};
@@ -57,6 +57,7 @@ use super::runtime::{Env, Me};
 use super::{Mod, Side, WorldInfo, limits};
 use crate::commands::{LevelRef, Server};
 use crate::entity::PlayerId;
+use crate::entity::holder::Uuid;
 use crate::rules::GameRules;
 use crate::session::menus::ModMenus;
 use crate::world::terrain::Dimension;
@@ -163,6 +164,9 @@ pub struct View {
     pub menus: ModMenus,
     /// The players, in the order [`Server`] has them.
     pub people: Vec<people::Person>,
+    /// Each player's place in that order by UUID, once an operation has
+    /// looked for one ([`people::one`]).
+    pub uuids: Option<HashMap<Uuid, usize>>,
     /// The bytes sent to each player in this tick ([`people::send`]).
     pub sent: BTreeMap<PlayerId, usize>,
     /// The mod's dialog each player was shown last, with its number.

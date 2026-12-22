@@ -69,7 +69,7 @@ fn short(ctx: &mut Ctx, i: usize) -> Result<serde_json::Map<String, Value>, OpEr
 /// `player.list`: every player in the game.
 fn list(ctx: &mut Ctx, _: &Args) -> OpResult {
     let n = ctx.server()?.players.len();
-    ctx.charge(2 * limits::PLAYER_FUEL * n as u64)?;
+    ctx.charge(6 * limits::PLAYER_FUEL * n as u64)?;
     (0..n).map(|i| short(ctx, i).map(Value::Object)).collect::<Result<Vec<_>, _>>().map(Value::Array)
 }
 
@@ -81,7 +81,7 @@ fn experience_json(server: &Server, i: usize) -> Value {
 /// `player.get {player}`.
 fn get(ctx: &mut Ctx, args: &Args) -> OpResult {
     let i = people::one(ctx, args)?;
-    ctx.charge(2 * limits::PLAYER_FUEL)?;
+    ctx.charge(10 * limits::PLAYER_FUEL)?;
     let mut out = short(ctx, i)?;
     let server = ctx.server()?;
     let (selected, session) = (server.players[i].selected, &*server.players[i].session);
@@ -395,7 +395,8 @@ fn advancement(ctx: &mut Ctx, args: &Args) -> OpResult {
     }
     let grant = args.get("grant").map(|_| args.bool_or("grant", false)).transpose()?;
     // Its rewards may be recipes; a function or loot waits for the tick.
-    ctx.charge(5_000 + 1_000 * entry.criteria.len() as u64 + if grant.is_some() { 50_000 } else { 0 })?;
+    let (fixed, each) = if grant.is_some() { (55_000, 5_000) } else { (5_000, 1_000) };
+    ctx.charge(fixed + each * entry.criteria.len() as u64)?;
     let server = ctx.server()?;
     let changed = grant.is_some_and(|grant| server.change_advancement(i, grant, id, criterion));
     if changed {

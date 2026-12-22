@@ -62,12 +62,9 @@ pub fn name(server: &Server, i: usize) -> String {
     server.players[i].name.clone()
 }
 
-fn parse(uuid: &str) -> Result<Uuid, OpError> {
-    let unknown = || {
-        let uuid: String = uuid.chars().take(64).collect();
-        OpError::Message(format!("there is no player \"{uuid}\""))
-    };
-    Uuid::parse(&uuid.to_ascii_lowercase()).ok_or_else(unknown)
+fn unknown(uuid: &str) -> OpError {
+    let uuid: String = uuid.chars().take(64).collect();
+    format!("there is no player \"{uuid}\"").into()
 }
 
 /// The player `"player"` names.
@@ -98,14 +95,21 @@ pub fn some(ctx: &mut Ctx, args: &Args, all: bool) -> Result<Vec<usize>, OpError
 }
 
 fn find(ctx: &mut Ctx, uuids: &[&str]) -> Result<Vec<usize>, OpError> {
-    let n = ctx.server()?.players.len() as u64;
-    ctx.charge(limits::PLAYER_FUEL * n + limits::PLAYER_FUEL * uuids.len() as u64)?;
-    let known: Vec<_> = ctx.server()?.players.iter().map(|p| Uuid::parse(&offline_uuid(&p.name))).collect();
+    if ctx.view()?.uuids.is_none() {
+        // A UUID is a hash of the name: once for all that a batch asks.
+        let n = ctx.server()?.players.len() as u64;
+        ctx.charge(3 * limits::PLAYER_FUEL * n)?;
+        let known = ctx.server()?.players.iter().enumerate();
+        let known = known.filter_map(|(i, p)| Some((Uuid::parse(&offline_uuid(&p.name))?, i))).collect();
+        ctx.view()?.uuids = Some(known);
+    }
+    ctx.charge(limits::PLAYER_FUEL * uuids.len() as u64)?;
+    let known = ctx.view()?.uuids.as_ref();
     let mut found = Vec::with_capacity(uuids.len());
     for uuid in uuids {
-        let wanted = parse(uuid)?;
-        let i = known.iter().position(|k| *k == Some(wanted));
-        let i = i.ok_or_else(|| format!("there is no player \"{uuid}\""))?;
+        let i = known
+            .and_then(|k| k.get(&Uuid::parse(&uuid.to_ascii_lowercase())?).copied())
+            .ok_or_else(|| unknown(uuid))?;
         if !found.contains(&i) {
             found.push(i);
         }
@@ -198,7 +202,7 @@ pub fn texts(ctx: &mut Ctx, args: &Args, name: &str, readers: &[usize], most: us
         return Err(too_long());
     }
     let spawn: IVec3 = ctx.view()?.spawn;
-    ctx.charge(20 * given as u64)?;
+    ctx.charge(40 * given as u64)?;
     let read = ctx.server()?.mod_text(v)?;
     let each: Vec<Option<usize>> = match readers {
         [first, rest @ ..] if read.differs && !rest.is_empty() => {
@@ -213,8 +217,9 @@ pub fn texts(ctx: &mut Ctx, args: &Args, name: &str, readers: &[usize], most: us
         let TextWork { tests, reads } = work;
         ctx.charge(tests * limits::TEST_FUEL + reads * limits::READ_FUEL)?;
         let text = text.map_err(|e| format!("\"{name}\": {e}"))?;
+        // A selector's names each carry the player's UUID.
+        ctx.charge(10 * text.len() as u64 + limits::PART_FUEL * text.spans().count() as u64)?;
         // The first is quick to find and never more than the second.
-        ctx.charge(10 * text.len() as u64)?;
         if text_weight(&text) > most || crate::text::encode(&text).len() > most {
             return Err(too_long());
         }

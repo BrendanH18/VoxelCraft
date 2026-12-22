@@ -365,6 +365,7 @@ impl Game {
             people,
             sent: std::mem::take(&mut self.mods.sent),
             dialogs: self.mod_dialogs(&ids),
+            uuids: None,
             kicks: Vec::new(),
         }
     }

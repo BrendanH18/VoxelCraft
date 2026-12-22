@@ -130,7 +130,7 @@ pub const PAYLOAD_BYTES: usize = 64 << 10;
 pub const INPUTS: u32 = 40;
 pub const INPUT_BYTES: usize = 2 << 10;
 
-/// Each player looked through to find one by UUID.
+/// Each player named, and a third of hashing a name to a UUID.
 pub const PLAYER_FUEL: u64 = 1_000;
 /// An item read or written, before what its components cost.
 pub const ITEM_FUEL: u64 = 2_000;
@@ -141,4 +141,6 @@ pub const SCREEN_FUEL: u64 = 50_000;
 /// Each entity a text's selectors test, and each block, storage or entity
 /// whose NBT it reads.
 pub const TEST_FUEL: u64 = 100;
+/// Each differently styled part of a text.
+pub const PART_FUEL: u64 = 2_000;
 pub const READ_FUEL: u64 = 100_000;
