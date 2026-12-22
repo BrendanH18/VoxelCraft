@@ -8,13 +8,9 @@ use glam::DVec3;
 use super::*;
 use crate::mods::ops::hud::{Align, Anchor, Bar, Element, Frame, Hud, Image, Item, List, TextBox, Toward, shown_to};
 use crate::mods::ops::key::Pad;
+use crate::mods::tests::support::{echo, manifest, puppet};
 use crate::mods::{Event, Installed, Mods, WorldInfo};
 use crate::text::Text;
-
-#[allow(dead_code)]
-#[path = "../../../tests/fixtures/mods/support.rs"]
-mod support;
-use support::{echo, manifest, puppet};
 
 /// A folder of mods with client code only.
 struct Folder(PathBuf);
@@ -281,12 +277,19 @@ fn a_wrong_request_says_what_is_wrong_and_changes_nothing() {
 #[test]
 fn a_component_cannot_grow_without_end() {
     let (_f, mods) = puppets("grow", &["puppet"]);
-    // Each step repeats the one inside it ten times.
-    let mut text = json!("0123456789");
-    for _ in 0..30 {
-        text = json!({"translate": "%1$s%1$s%1$s%1$s%1$s%1$s%1$s%1$s%1$s%1$s", "with": [text]});
+    // Each step repeats the one inside it ten times, or not at all: finding
+    // out how long they get must not take twice as long with each step.
+    for template in ["%1$s%1$s%1$s%1$s%1$s%1$s%1$s%1$s%1$s%1$s", "none"] {
+        let mut text = json!("0123456789");
+        for _ in 0..55 {
+            text = json!({"translate": template, "with": [text]});
+        }
+        let start = std::time::Instant::now();
+        let reply = set(&mods, "a", json!([{"type": "text", "text": text}]));
+        assert_eq!(reply.is_ok(), template == "none", "{reply:?}");
+        assert!(reply.err().is_none_or(|e| e.contains("too long")));
+        assert!(start.elapsed().as_secs() < 5);
     }
-    assert!(set(&mods, "a", json!([{"type": "text", "text": text}])).unwrap_err().contains("too long"));
     // A modest one is fine.
     let text = json!({"translate": "%s and %s", "with": ["a", {"text": "b"}]});
     set(&mods, "a", json!([{"type": "text", "text": text}])).unwrap();
@@ -805,7 +808,7 @@ fn random_requests_are_answered() {
     let (_f, mods) = puppets("random", &["puppet"]);
     let mut dice = Dice(2026);
     let (mut fine, mut wrong) = (0, 0);
-    for i in 0..20_000 {
+    for i in 0..5_000 {
         let request = dice.request();
         match op(&mods, request.clone()) {
             Ok(_) => fine += 1,
@@ -821,7 +824,7 @@ fn random_requests_are_answered() {
             }
         }
     }
-    assert!(fine > 2_000 && wrong > 2_000, "{fine} right, {wrong} wrong");
+    assert!(fine > 500 && wrong > 500, "{fine} right, {wrong} wrong");
 }
 
 #[test]

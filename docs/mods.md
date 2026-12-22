@@ -660,14 +660,15 @@ what still doesn't fit is the purple and black square.
 ```
 
 **Limits.** A mod may have 64 lists, with 1,024 elements, 128 items among them
-and 4,096 characters of text together. All mods together may have 4,096, 512
-and 16,384. A request over one of these is an error and changes nothing. An
-item's components may be 16 KiB of JSON and 16 levels deep, and all the
-different ones a mod shows while the world is open 1 MiB; damage doesn't count.
-One view draws up to 8,192 quads for a mod and 16,384 for all (a character of
-text is one, or more with a shadow or in bold), covering the view up to 8 times
-for a mod and 24 for all. The lists past that aren't drawn, and the log says so
-once.
+and 4,096 characters of text together. All mods together may have 4,096, 512 and
+16,384. A request over one of these is an error and changes nothing. A text
+component may be 32 KiB, counted with its translations filled in and 16 bytes
+for each object in it. An item's components may be 16 KiB of JSON and 16 levels
+deep, and all the different ones a mod shows while the world is open 1 MiB;
+damage doesn't count. One view draws up to 8,192 quads for a mod and 16,384 for
+all (a character of text is one, or more with a shadow or in bold), covering the
+view up to 8 times for a mod and 24 for all. The lists past that aren't drawn,
+and the log says so once.
 
 ### Keys
 
