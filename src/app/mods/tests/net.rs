@@ -33,7 +33,7 @@ impl Folder {
         guest
     }
 
-    fn guest(&self, host: &mut Game, name: &str, installed: Arc<Installed>) -> Game {
+    pub(super) fn guest(&self, host: &mut Game, name: &str, installed: Arc<Installed>) -> Game {
         let list = ModList::of(&installed, Side::Client, true);
         let mut guest = self.joining(host, name, installed, list);
         pump(host, &mut [&mut guest], |_, g| g[0].lan.welcomed);

@@ -7,7 +7,7 @@ updates:
   # one pull request; major updates come one at a time. The release toolchain
   # pinned in release.yml is updated by hand.
   - package-ecosystem: cargo
-    directory: /
+    directories: [/, /sdk]
     schedule:
       interval: weekly
     cooldown:

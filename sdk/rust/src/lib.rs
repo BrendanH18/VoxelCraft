@@ -87,3 +87,13 @@ pub use types::{Block, BlockPos, Item, Level, Uuid, Vec3};
 
 /// The version of the mod interface this crate speaks: `api` in `mod.json`.
 pub const API: i32 = 1;
+
+/// The code in the README and in the author's guide, compiled with the
+/// examples of the crate.
+#[cfg(doctest)]
+mod documents {
+    #[doc = include_str!("../README.md")]
+    struct Readme;
+    #[doc = include_str!("../../../docs/modding.md")]
+    struct Guide;
+}
