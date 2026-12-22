@@ -48,6 +48,9 @@ fn read_hand(game: &mut Game, alex: &mut Connection) -> Stack {
 
 #[test]
 fn dedicated_book_guest_uses_their_own_level_and_saves_the_frozen_result() {
+    if !crate::app::isolated_test() {
+        return;
+    }
     let (mut game, dir) = open_test_server("dedicated-book");
     let mut alex = join_alex(&mut game);
     game.run_console_command("scoreboard objectives add points dummy");

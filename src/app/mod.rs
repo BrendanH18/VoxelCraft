@@ -579,11 +579,12 @@ pub struct App {
     pacing: pacing::Pacing,
 }
 
-/// Run tests which replace the process-wide pack registries in a fresh
-/// process, without racing ordinary tests that assume vanilla data.
+/// Run this test alone in a fresh process. Pack changes affect process-wide
+/// registries. Server restarts also need isolation: a concurrent process
+/// launch can briefly inherit the world's lock before exec on Unix.
 #[cfg(test)]
-fn isolated_pack_test() -> bool {
-    const CHILD: &str = "VC_TEST_PACK_CHILD";
+fn isolated_test() -> bool {
+    const CHILD: &str = "VC_TEST_CHILD";
     let test = std::thread::current();
     let name = test.name().unwrap();
     if std::env::var(CHILD).as_deref() == Ok(name) {
