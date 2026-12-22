@@ -7,6 +7,7 @@ use glam::{IVec2, IVec3};
 pub(crate) fn motion_blocking(b: Block) -> bool {
     static STATES: std::sync::OnceLock<Box<[bool; super::block::STATE_CAPACITY]>> = std::sync::OnceLock::new();
     let states = STATES.get_or_init(|| {
+        crate::mods::content::seal();
         let data: serde_json::Value =
             serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/lightning_weather.min.json")))
                 .expect("pinned weather tags");

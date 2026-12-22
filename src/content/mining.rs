@@ -44,6 +44,7 @@ pub(crate) fn reference_name(base: Block) -> &'static str {
 pub fn ice_support(block: Block) -> bool {
     static SUPPORT: OnceLock<Box<[bool; STATE_CAPACITY]>> = OnceLock::new();
     let support = SUPPORT.get_or_init(|| {
+        crate::mods::content::seal();
         let names: rustc_hash::FxHashSet<&str> = ICE_SUPPORT_NAMES.split('\0').collect();
         (0..STATE_CAPACITY)
             .map(|id| names.contains(reference_name(Block(id as u16).base())))
@@ -87,6 +88,7 @@ const V26_4_PICKAXE: [&str; 3] = ["icicle", "ice crystal", "brittle ice"];
 fn builtin_tool_flags(block: Block) -> u16 {
     static FLAGS: OnceLock<Box<[u16; STATE_CAPACITY]>> = OnceLock::new();
     let flags = FLAGS.get_or_init(|| {
+        crate::mods::content::seal();
         let tagged: Vec<(u16, rustc_hash::FxHashSet<&str>)> = [
             (PICKAXE, MINEABLE_PICKAXE),
             (AXE, MINEABLE_AXE),
@@ -250,6 +252,7 @@ impl PackTools {
             bits.into_iter().zip(TOOL_TAGS).map(|(bit, name)| (bit, set(name))).collect();
         let tiers: Vec<(u8, rustc_hash::FxHashSet<String>)> =
             TIER_TAGS.iter().map(|&(tier, name)| (tier_bit(tier), set(name))).collect();
+        crate::mods::content::seal();
         let mut flags = vec![0u16; STATE_CAPACITY];
         let mut incorrect = vec![0u8; STATE_CAPACITY];
         for id in 0..STATE_CAPACITY {

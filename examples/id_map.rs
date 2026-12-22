@@ -23,6 +23,7 @@ use voxelcraft::{
     enchant::Enchantment,
     entity::{self, MobKind},
     item::{self, Item},
+    mods::content,
     potion::Potion,
     simulation::effects::Effect,
     world::{
@@ -287,7 +288,10 @@ fn main() {
         .enumerate()
         .map(|(id, i)| i.kind != RenderKind::Invisible || Block(id as u16).name() != "unknown")
         .collect();
-    let state = |id: u32| defined.get(id as usize).copied().unwrap_or(false);
+    // The mods' ranges count as registered throughout: what is in them
+    // changes with the mods installed (docs/mods.md).
+    let in_mods = |id: u32, owns: &dyn Fn(u16) -> bool| u16::try_from(id).is_ok_and(owns);
+    let state = |id: u32| defined.get(id as usize).copied().unwrap_or(false) || in_mods(id, &content::owns_state);
     let capacity = STATE_CAPACITY as u32;
     let (used, free) = (runs(0, capacity, state), runs(0, capacity, |id| !state(id)));
     let long: Vec<Run> = free.iter().copied().filter(|run| len(run) >= 8).collect();
@@ -296,25 +300,27 @@ fn main() {
         let fits = |id: usize, info: &voxelcraft::world::block::BlockInfo| {
             (info.kind == RenderKind::Invisible) == named && (Block(id as u16).name() != "unknown") == named
         };
-        (0..STATE_CAPACITY).filter(|&id| fits(id, &INFO[id])).collect()
+        (0..STATE_CAPACITY).filter(|&id| !content::owns_state(id as u16) && fits(id, &INFO[id])).collect()
     };
 
     // Texture layers the faces of registered states name.
     let layers: BTreeSet<u32> =
         INFO.iter().zip(&defined).filter(|(_, used)| **used).flat_map(|(info, _)| info.tex).map(u32::from).collect();
-    let layer = |l: u32| layers.contains(&l);
+    let mods_layers = u32::from(content::MISSING_LAYER)..=u32::from(content::LAST_LAYER);
+    let layer = |l: u32| layers.contains(&l) || mods_layers.contains(&l);
     let (referenced, unreferenced) = (runs(0, tex::COUNT, layer), runs(0, tex::COUNT, |l| !layer(l)));
     let beyond: Vec<u32> = layers.iter().copied().filter(|&l| l >= tex::COUNT).collect();
 
     // Non-block items: every id between the low block items and the
     // extended block items that names something.
     let (first, base) = (u32::from(item::FIRST_ITEM), u32::from(item::BLOCK_ITEM_BASE));
-    let valid = |id: u32| u16::try_from(id).is_ok_and(|id| Item(id).is_valid());
+    let own = |id: u32| u16::try_from(id).is_ok_and(|id| Item(id).is_valid()) && !in_mods(id, &content::owns_item);
+    let valid = |id: u32| own(id) || in_mods(id, &content::owns_item);
     let (items, free_items) = (runs(first, base, valid), runs(first, base, |id| !valid(id)));
     let listed: Vec<u32> = Item::all_items().map(|i| u32::from(i.0)).collect();
     let mut seen = BTreeSet::new();
     let twice: Vec<u32> = listed.iter().copied().filter(|&id| !seen.insert(id)).collect();
-    let unlisted: Vec<u32> = (first..base).filter(|&id| valid(id) && !seen.contains(&id)).collect();
+    let unlisted: Vec<u32> = (first..base).filter(|&id| own(id) && !seen.contains(&id)).collect();
     let stray: Vec<u32> = seen.iter().copied().filter(|&id| !(first..base).contains(&id) || !valid(id)).collect();
     let placed_by: BTreeSet<u32> = (0..capacity)
         .filter(|&id| state(id))
@@ -342,7 +348,8 @@ fn main() {
             "capacity_limit": "32768 is the most the encodings hold: block items are BLOCK_ITEM_BASE (0x8000) + state \
                                in a u16, and waterlog pairs keep the partner state in 15 bits",
             "stored_by": "saves: number (u16 in chunk runs, under the VXC2 header, VXC3 from state 4096 and VXC4 from \
-                          16384; falling blocks too). LAN: number (chunk and edit packets, falling blocks, break effects)",
+                          16384; falling blocks too; a mod's block by name). LAN: number (chunk and edit packets, falling blocks, break effects)",
+            "handed_to_mods_at_launch": format!("{}-{}", content::FIRST_STATE, content::LAST_STATE),
             "registered": total(&used),
             "highest_registered": used.last().map(|run| run.1),
             "registered_runs": text(&used),
@@ -357,6 +364,7 @@ fn main() {
             "limit": "non-block ids must stay below BLOCK_ITEM_BASE (32768); from there up an id is 0x8000 + block state",
             "stored_by": "saves and LAN: number (the decimal id that starts every stack string). An id a build doesn't \
                           know loads as an empty slot",
+            "handed_to_mods_at_launch": format!("{}-{}", content::FIRST_ITEM, content::LAST_ITEM),
             "registered": total(&items),
             "highest_registered": items.last().map(|run| run.1),
             "registered_runs": text(&items),
@@ -372,6 +380,7 @@ fn main() {
             "capacity": tex::CAPACITY,
             "capacity_limit": "twelve layer bits in a quad; item icons start at ITEM_BASE (4096), a literal in the shaders",
             "stored_by": "neither saves nor LAN: layers may be repacked when branches merge",
+            "handed_to_mods_at_launch": format!("{}-{}", content::MISSING_LAYER, content::LAST_LAYER),
             "referenced_by_registered_blocks": layers.len(),
             "referenced_runs": text(&referenced),
             "unreferenced_runs_below_count": text(&unreferenced),

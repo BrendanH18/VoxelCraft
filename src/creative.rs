@@ -125,11 +125,13 @@ impl Catalogue {
             None => all.filter(|&i| text(i).contains(query.as_str())).collect(),
             Some((namespace, path)) => {
                 let (namespace, path) = (namespace.trim(), path.trim());
-                // Every stack the game has is a `minecraft:` item.
-                if !"minecraft".contains(namespace) {
-                    return Vec::new();
-                }
-                all.filter(|&i| self.search_ids[i as usize].contains(path) || text(i).contains(path)).collect()
+                // Every stack of the game's own is a `minecraft:` item.
+                all.filter(|&i| {
+                    let id = self.search_ids[i as usize].as_str();
+                    let (space, id) = id.split_once(':').unwrap_or(("minecraft", id));
+                    space.contains(namespace) && (id.contains(path) || text(i).contains(path))
+                })
+                .collect()
             }
         }
     }
@@ -302,6 +304,18 @@ fn build(json: &str, operator: bool) -> Catalogue {
             search,
             id,
         });
+    }
+    // v1.13 Track 1: the mods' blocks, then their items, end the tabs they
+    // name, in the order of their numbers. The operators' tab stays empty
+    // for everyone else.
+    use crate::mods::content;
+    let named = content::blocks().iter().map(|b| (b.def.tab, Item::from_block(b.default_state())));
+    for (tab, item) in named.chain(content::items().iter().map(|i| (i.def.tab, i.item))) {
+        let shown = |t: &&mut Tab| t.kind == Kind::Category && (operator || t.id != "op_blocks");
+        if let Some(t) = tabs.iter_mut().filter(shown).find(|t| Some(t.id.as_str()) == tab) {
+            t.items.push(Stack::new(item, 1));
+            t.search.push(Stack::new(item, 1));
+        }
     }
     let mut search: Vec<Stack> = Vec::new();
     for t in &tabs {

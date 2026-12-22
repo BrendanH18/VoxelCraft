@@ -1340,6 +1340,11 @@ pub fn repair_tag(item: Item) -> Option<crate::datapack::game_tags::ItemTag> {
 /// v1.10 Track 7: a data pack's change to the item's repair tag is read
 /// first (`Item.isValidRepairItem` tests `repairable`'s tag).
 pub fn repairs(item: Item, material: Item) -> bool {
+    // v1.13 Track 1: a mod's tool borrows a tier's mining level, not its
+    // material, and its definition names no repair material.
+    if crate::mods::content::owns_item(item.0) {
+        return false;
+    }
     if let Some(v) = repair_tag(item).and_then(|t| crate::datapack::game_tags::item(t, material)) {
         return v;
     }

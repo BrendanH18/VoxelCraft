@@ -320,6 +320,7 @@ impl Registry {
         let states = crate::java_registry::state_java_ids(
             names.as_object().into_iter().flatten().map(|(id, n)| (id.as_str(), n.as_str().unwrap_or_default())),
         );
+        crate::mods::content::seal();
         let of_block: Vec<u16> = (0..crate::world::block::STATE_CAPACITY)
             .map(|i| {
                 let id = states.get(Block(i as u16).name());

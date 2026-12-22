@@ -566,10 +566,12 @@ impl World {
                 continue;
             }
             let blocks = slot.modified.then(|| slot.data.clone());
+            let unnamed = self.unnamed.remove(&pos);
             patches.push((
                 pos,
                 Patch {
                     blocks: Some(blocks),
+                    unnamed,
                     state: Some(parts),
                     entities: Some(Vec::new()),
                     append: Vec::new(),
@@ -657,7 +659,9 @@ impl World {
         for c in saved {
             if let Some(data) = self.saved.remove(&c) {
                 owned.insert(c);
-                patches.entry(c).or_default().blocks = Some(Some(data));
+                let patch = patches.entry(c).or_default();
+                patch.blocks = Some(Some(data));
+                patch.unnamed = self.unnamed.remove(&c);
             }
         }
         for &c in &owned {
@@ -669,7 +673,9 @@ impl World {
             if slot.modified && slot.unsaved {
                 slot.unsaved = false;
                 slot.has_record = true;
-                patches.entry(pos).or_default().blocks = Some(Some(slot.data.clone()));
+                let patch = patches.entry(pos).or_default();
+                patch.blocks = Some(Some(slot.data.clone()));
+                patch.unnamed = self.unnamed.get(&pos).cloned();
             }
         }
         // From now on the level file holds the loaded chunks' state, and

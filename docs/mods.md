@@ -14,6 +14,15 @@ track's verification record says so:
 - Packages, the WebAssembly interface, the event queue and the `events`,
   `storage`, `timer` and `game` operations, for worlds of every kind:
   [Track 0](verification/2026-12-22-v1.13-track-0-runtime-and-loader.md).
+- Custom blocks and items, their saves and placeholders:
+  [Track 1](verification/2026-12-22-v1.13-track-1-blocks-items.md). Their
+  textures are still the placeholder.
+- Custom mobs:
+  [Track 3](verification/2026-12-22-v1.13-track-3-custom-mobs.md), without the
+  `mob` operations.
+- The menus, dialogs and sounds the `menu`, `dialog` and `effect` operations
+  will use:
+  [Track 4](verification/2026-12-22-v1.13-track-4-menus-dialogs-sounds.md).
 
 A track that has to change this contract edits this file in the same commit
 and says so in its record.
@@ -153,7 +162,11 @@ where `tick` counts the server's ticks since the world opened. `block.changed`
 also needs `"blocks": ["minecraft:stone", ...]` there. A list with an event or
 block that doesn't exist is refused whole.
 Players and entities are given by UUID, positions as `[x, y, z]`, levels as
-`minecraft:overworld`, blocks as `{"id": "...", "properties": {...}}`.
+`minecraft:overworld`, blocks as `{"id": "...", "properties": {...}}`, items as
+`{"id": "...", "count": 1, "components": {...}}` with the components `/data`
+shows, and an empty slot as `null`. Operations take and return the same forms
+(`src/mods/values.rs`), and a plain id does where a mod gives a block or an
+item.
 
 **After events** are queued where they happen and delivered in order when the
 whole game is in place: at the end of the server tick and after network
@@ -257,13 +270,31 @@ Definitions are read once at launch. Ids are `mod_id:file_name`.
 }
 ```
 
+- Every field may be left out. The defaults make a plain stone-like cube:
+  hardness 1, resistance equal to the hardness, no light, `building_blocks`.
+  An unknown field is ignored with a warning in the log. Any other mistake
+  refuses the whole mod, with the file and field of each one named.
+- `textures`: `all`, or by face: `north`, `south`, `east`, `west`, `up` and
+  `down`, with `front`, `back`, `side`, `top`, `bottom` and `end` for groups
+  of them. They describe the block facing north. A cross takes `cross`.
 - `shape`: `cube`, `cross`, `none` or a list of boxes in sixteenths
   (`[[0, 0, 0, 16, 8, 16]]`, eight at most). `render`: `opaque`, `cutout` or
   `translucent`. A blockstates file in the mod's `assets/` replaces the
   generated model.
-- `facing`: `none`, `axis`, `horizontal` or `all`. `properties` adds up to
-  four named properties. A block may have 64 states.
-- `drops`: `self`, `none` or `loot` (the mod's `data/` loot table).
+- `hardness` -1 is a block that can't be broken. `level` (`wood`, `stone`,
+  `copper`, `iron`, `gold`, `diamond` or `netherite`) only counts with
+  `requires_tool`. `sound` is one of Java's block sound types in lower case
+  (`stone`, `wood`, `amethyst`, ...). `opacity` is 15 for an opaque cube and 0
+  for anything else unless given.
+- `facing`: `none`, `axis`, `horizontal` or `all`. It adds the property
+  `axis` or `facing`, set as the block is placed: the front towards the
+  player. `properties` adds up to four named properties; the first value of
+  each is its default. A block may have 64 states.
+- `drops`: `self`, `none` or `loot`, the table `<mod_id>:blocks/<name>` in the
+  mod's `data/`. Without that table a `loot` block drops nothing. No loot
+  table is read for the other two.
+- `flammable` burns and catches fire as planks do. `gravity` falls as sand
+  does.
 
 ```json
 {
@@ -276,17 +307,37 @@ Definitions are read once at launch. Ids are `mod_id:file_name`.
 }
 ```
 
+- A block's item is made for it. A file in `items/` can't have the name of
+  one of the mod's blocks.
+- `tool`: `damage` and `attack_speed` are what the tooltip shows. `level` is
+  what the tool can mine and how well it enchants; it decides nothing else
+  that Java ties to a material, so no ingot repairs the tool on an anvil (two of them combine),
+  piglins ignore a gold-level one and a smithing table can't upgrade it.
+- `food`: `{ "nutrition": 4, "saturation": 2.4, "can_always_eat": false }`.
+  A tool can't also be food.
+
 **Numbers.** States 23373–24575, items 4096–8191 and texture layers
 5747–6770 belong to mods. They are assigned at launch in order of mod id, then
-name, so the same mods give the same numbers. They are never saved.
+name, so the same mods give the same numbers. They are never saved. All mods
+together may have 1139 states, 4095 items and 1023 textures: the last 64
+states and the last item are for placeholders, and the first layer is their
+texture. A mod that doesn't fit is refused and the next ones still load.
 
 **Saves.** A chunk record lists the names of the mod states in it, and a mod
 item is written by name. A name whose mod is missing becomes a placeholder: a
 visible purple-and-black block or an unusable item that keeps the name,
-properties and count, and turns back when the mod returns. Placeholders come
-from a fixed pool in the same ranges. A chunk or stack without mod content is
-written exactly as before, so a world that never used mods stays readable by
-1.12.
+properties and count, and turns back when the mod returns. Every distinct
+missing block takes one of the states no mod uses. When none is left the game
+says so, the rest look alike, and their names are kept in the chunk's record.
+All missing items share one item number. Their stacks don't merge, and pistons
+don't move missing blocks. When a mod comes back with other properties on a
+block, each value it still has is kept and the rest are its defaults. A chunk
+or stack without mod content is written exactly as before, so a world that
+never used mods stays readable by 1.12. [Saves](saves.md#blocks-and-items-of-mods)
+has the formats.
+
+**What mod content doesn't do yet.** It has no statistics of its own. Tags,
+recipes and loot tables that name it need the mod's data pack.
 
 ## Custom mobs
 
@@ -464,9 +515,11 @@ src/mods/
   manifest.rs   mod.json, ids, versions
   package.rs    folders and zips, read safely
   loader.rs     discovery, order, refusals, mods.json
+  launch.rs     registers every mod's blocks, items and mobs, once
   runtime.rs    wasmi: instances, fuel, memory, the imports
   events.rs     event names, subscriptions, the queue, before events
   storage.rs    a mod's saved data
+  values.rs     blocks, items, players and entities as JSON
   ops/          one file per operation group, and the table of them
   content/      block and item definitions; the registry; saves
   mobs/         custom mob definitions, their eggs, textures and biomes

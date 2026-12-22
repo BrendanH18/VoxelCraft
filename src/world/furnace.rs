@@ -296,6 +296,10 @@ fn ore_of(item: Item) -> Option<Block> {
 /// down to one nugget.
 fn nugget_of(item: Item) -> Option<Item> {
     use crate::item::{ArmorMaterial, Tier};
+    // v1.13 Track 1: a mod's tool only borrows its tier.
+    if crate::mods::content::owns_item(item.0) {
+        return None;
+    }
     // Spears melt down like the tier's other tools.
     let tier = item.as_tool().map(|(_, t)| t).or_else(|| crate::weapons::spear_tier(item));
     let material = item.as_armor().map(|(_, m)| m).or(item.body_armor().map(|(_, m)| m));

@@ -47,6 +47,10 @@ impl FuelClass {
 
 pub fn class(item: Item) -> Option<FuelClass> {
     use FuelClass::*;
+    // v1.13 Track 1: a mod's items are no family of the game's ([`ticks`]).
+    if crate::mods::content::owns_item(item.0) {
+        return None;
+    }
     match item {
         Item::SCAFFOLDING => return Some(Bamboo),
         Item::LAVA_BUCKET => return Some(Lava),
@@ -146,6 +150,9 @@ pub fn class(item: Item) -> Option<FuelClass> {
 
 /// Normal-furnace ticks, converted to seconds by the furnace adapter.
 pub fn ticks(item: Item) -> Option<u32> {
+    if let Some(ty) = crate::mods::content::item_type(item) {
+        return Some(ty.def.fuel_ticks).filter(|&t| t > 0);
+    }
     class(item).map(FuelClass::ticks)
 }
 

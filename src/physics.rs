@@ -194,6 +194,7 @@ fn cell_classes() -> &'static [u8] {
     static CLASSES: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
     CLASSES.get_or_init(|| {
         use crate::world::redstone_blocks as r;
+        crate::mods::content::seal();
         (0..crate::world::block::STATE_CAPACITY)
             .map(|id| {
                 let b = Block(id as u16);

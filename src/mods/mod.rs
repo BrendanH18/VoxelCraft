@@ -1,7 +1,8 @@
 //! Sandboxed WebAssembly mods ([the design](../../docs/mods.md)).
 //!
-//! [`loader`] reads the packages once at launch, and [`Installed`] keeps
-//! them. When a world opens, [`Mods::start`] runs their code, and the game
+//! [`loader`] reads the packages once at launch, [`Installed`] keeps them and
+//! [`launch`] registers their blocks, items and mobs ([`content`],
+//! [`mobs`]). When a world opens, [`Mods::start`] runs their code, and the game
 //! holds the result: a cheap handle that `World`, `Entities` and
 //! `PlayerSession` carry too, since they can't reach the game. Without mods
 //! it is empty and every question it answers is one check.
@@ -16,7 +17,9 @@
 //! A mod never runs while another runs. An event caused by a mod's own
 //! operation waits for the next delivery, and its before form isn't asked.
 
+pub mod content;
 pub mod events;
+pub mod launch;
 pub mod limits;
 pub mod loader;
 pub mod manifest;
@@ -25,6 +28,7 @@ pub mod ops;
 pub mod package;
 mod runtime;
 pub mod storage;
+pub mod values;
 
 use std::any::{Any, TypeId};
 use std::fmt;

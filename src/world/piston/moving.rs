@@ -478,7 +478,16 @@ impl World {
         for (p, m) in cells {
             out.push(format!(
                 "M,{},{},{},{},{},{},{},{},{},1",
-                p.x, p.y, p.z, m.moved.0, m.facing, m.extending as u8, m.source as u8, m.progress_o, m.progress_o,
+                p.x,
+                p.y,
+                p.z,
+                // v1.13 Track 1: a mod's block by name.
+                crate::mods::content::saved::block_text(m.moved),
+                m.facing,
+                m.extending as u8,
+                m.source as u8,
+                m.progress_o,
+                m.progress_o,
             ));
         }
     }
@@ -515,13 +524,7 @@ impl World {
         let int = |i: usize| fields.get(i).and_then(|s| s.parse::<i32>().ok());
         let pos = |i: usize| Some(IVec3::new(int(i)?, int(i + 1)?, int(i + 2)?));
         let flag = |i: usize| int(i).filter(|v| (0..=1).contains(v)).map(|v| v == 1);
-        let block = |i: usize| {
-            fields
-                .get(i)
-                .and_then(|s| s.parse::<u16>().ok())
-                .filter(|&id| (id as usize) < crate::world::block::STATE_CAPACITY)
-                .map(Block)
-        };
+        let block = |i: usize| fields.get(i).and_then(|s| crate::mods::content::saved::block_from_text(s));
         match kind {
             "M" => {
                 let parsed = (|| {
@@ -573,7 +576,7 @@ impl World {
         let (to, from, base) = (v(x, y, z), v(fx, fy, fz), v(bx, by, bz));
         let dir = (to - base).signum();
         let Some(facing) = (0..6u8).find(|&f| r::direction(f) == dir) else { return };
-        let moved = Block(block as u16);
+        let moved = crate::mods::content::saved::block_from_number(block as u16);
         let progress = age as f32 * STEP;
         let order = self.pistons.sequence;
         self.pistons.sequence += 1;

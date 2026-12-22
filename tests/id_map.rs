@@ -10,6 +10,7 @@ use voxelcraft::{
     enchant::{Enchantment, Enchants},
     entity::MobKind,
     item::{BLOCK_ITEM_BASE, FIRST_ITEM, Item},
+    mods::content,
     potion::Potion,
     simulation::effects::{Effect, Effects},
     world::block::{Block, INFO, RenderKind, tex},
@@ -42,9 +43,36 @@ fn non_block_items_are_listed_once_below_the_block_item_base() {
         assert!(listed.insert(item.0), "{} ({}) is listed twice", item.0, item.name());
     }
     // Ids that name something without being listed: shears as the
-    // integration branch saved them, and the two blocks with an item id.
+    // integration branch saved them, the two blocks with an item id, and
+    // what stands for a missing mod's items.
     let unlisted: Vec<u16> = ids.filter(|&id| Item(id).is_valid() && !listed.contains(&id)).collect();
-    assert_eq!(unlisted, [607, Item::SCAFFOLDING.0, Item::HONEY_BLOCK.0], "defined in Item::info, not in all_items");
+    assert_eq!(
+        unlisted,
+        [607, Item::SCAFFOLDING.0, Item::HONEY_BLOCK.0, content::MISSING_ITEM.0],
+        "defined in Item::info, not in all_items"
+    );
+}
+
+/// v1.13 Track 1: the mods' ranges are handed out at launch, so nothing of
+/// the game's own may be registered in them.
+#[test]
+fn the_mods_ranges_hold_nothing_of_the_games_own() {
+    assert!(!content::registered(), "this binary registers no mods");
+    for id in content::FIRST_STATE..=content::LAST_STATE {
+        assert_eq!(INFO[usize::from(id)].kind, RenderKind::Invisible, "state {id} belongs to mods");
+        assert_eq!(Block(id).name(), "unknown");
+    }
+    for id in content::FIRST_ITEM..=content::LAST_ITEM {
+        assert!(!Item(id).is_valid() || Item(id) == content::MISSING_ITEM, "item {id} belongs to mods");
+    }
+    let mine = u32::from(content::MISSING_LAYER)..=u32::from(content::LAST_LAYER);
+    for (id, info) in INFO.iter().enumerate() {
+        assert!(info.tex.iter().all(|&t| !mine.contains(&u32::from(t))), "state {id} draws a layer of the mods");
+    }
+    for item in Item::all_items() {
+        let layer = item.icon_layer();
+        assert!(layer.is_none_or(|l| !mine.contains(&u32::from(l))), "{} draws a layer of the mods", item.name());
+    }
 }
 
 /// Drinkable and splash potions are item ids computed from the potion's

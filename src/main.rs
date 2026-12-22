@@ -1403,6 +1403,13 @@ fn main() {
             _ => {}
         }
     }
+    // v1.13: the mods' blocks and items go into the tables before anything
+    // reads one, which naming an item in an argument already does.
+    if let Err(e) = app::mods::launch(std::env::args().skip(1)) {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
+    launch::mark("mods");
     let args = match parse_args() {
         Ok(a) => a,
         Err(msg) => {

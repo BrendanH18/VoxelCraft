@@ -487,7 +487,7 @@ impl PlayerSession {
             return Err("player view is unavailable");
         }
         let stack = self.inventory.get(slot);
-        if stack.is_some_and(|s| s.count == 0 || s.count > s.item.max_stack()) {
+        if stack.is_some_and(|s| s.count == 0 || s.count > s.max()) {
             return Err("invalid held stack");
         }
         // The server refuses attacks with an item that needs a minimum charge.

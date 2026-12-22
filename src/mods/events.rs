@@ -157,7 +157,7 @@ pub fn place_json(p: DVec3) -> Value {
     json!([p.x, p.y, p.z])
 }
 
-/// A block's namespaced id.
+/// A block's namespaced id. A block whose mod is missing keeps its own.
 pub fn block_id(b: Block) -> String {
     match state_java_id(b) {
         Some(id) if id.contains(':') => id.to_owned(),

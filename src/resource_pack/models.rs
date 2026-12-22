@@ -1499,6 +1499,7 @@ pub fn bake_all<F: Files + ?Sized>(files: &F) -> Baked {
     let mut resolver = Resolver::new(files);
     let mut layers = Layers::new();
     let mut blocks = BlockBaker::default();
+    crate::mods::content::seal();
     blocks.blocks.state = vec![0; STATE_CAPACITY];
     let mut defs: HashMap<&'static str, Option<(Arc<Value>, bool)>> = HashMap::new();
     let mut taken: std::collections::BTreeSet<&'static str> = Default::default();

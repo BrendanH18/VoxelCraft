@@ -983,6 +983,7 @@ fn delta<'a>(diff: &Diff<'_>, bits: usize, id_of: impl Fn(usize) -> Option<&'a s
 impl Tables {
     /// Resolve behaviour tables before publishing this install.
     pub(super) fn build(a: &Active) -> Option<Self> {
+        crate::mods::content::seal();
         let changed = |kind: &str, tag: &str| !a.tag_unchanged(kind, tag);
         let mut out = Self::default();
         let diff = |kind: &'static str, tag: &'static str| {

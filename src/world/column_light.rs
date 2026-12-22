@@ -32,6 +32,7 @@ const EMITS: u8 = 32;
 fn classes() -> &'static [u8; STATE_CAPACITY] {
     static CLASSES: std::sync::OnceLock<Box<[u8; STATE_CAPACITY]>> = std::sync::OnceLock::new();
     CLASSES.get_or_init(|| {
+        crate::mods::content::seal();
         let mut table = Box::new([0; STATE_CAPACITY]);
         for (id, class) in table.iter_mut().enumerate() {
             let b = Block(id as u16);

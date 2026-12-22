@@ -466,7 +466,8 @@ pub fn is_loved(item: Item) -> bool {
         .collect()
     });
     is_barter_currency(item)
-        || item.as_tool().is_some_and(|(_, tier)| tier == Tier::Gold)
+        // v1.13 Track 1: a mod's tool only borrows its tier.
+        || item.as_tool().is_some_and(|(_, tier)| tier == Tier::Gold && !crate::mods::content::owns_item(item.0))
         || item.as_armor().is_some_and(|(_, m)| m == ArmorMaterial::Gold)
         || matches!(item, Item::RAW_GOLD | Item::CLOCK | Item::GLISTERING_MELON_SLICE)
         || item.block().is_some_and(|b| {
@@ -2316,7 +2317,11 @@ pub(crate) fn save_mob(m: &Mob) -> Value {
     // `carriedBlockState` (the block's state id, append-only), written only
     // while it carries one.
     if let Some(b) = m.carried_block.filter(|_| m.kind == MobKind::Enderman) {
-        v["carried_block"] = json!(b.0);
+        // v1.13 Track 1: a mod's block by name.
+        v["carried_block"] = match crate::mods::content::owns_state(b.0) {
+            true => json!(crate::mods::content::saved::block_text(b)),
+            false => json!(b.0),
+        };
     }
     if let Some(p) = &m.phantom {
         v["phantom"] = p.save();
@@ -2533,7 +2538,11 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
         m.carried_block = v["carried_block"]
             .as_u64()
             .and_then(|id| u16::try_from(id).ok())
-            .and_then(|id| super::mob::hostile::holdable_blocks().iter().copied().find(|b| b.0 == id));
+            .and_then(|id| super::mob::hostile::holdable_blocks().iter().copied().find(|b| b.0 == id))
+            .or_else(|| {
+                let b = crate::mods::content::saved::block_from_text(v["carried_block"].as_str()?)?;
+                crate::mods::content::owns_state(b.0).then_some(b)
+            });
     }
     m.sheared = v["sheared"].as_bool().unwrap_or(false);
     // v1.9 Track 4: every kind with a freezing tracker (26.4's zombies too).
@@ -2685,7 +2694,9 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
         n.offhand = v["offhand"].as_str().and_then(|s| crate::inventory::stack_from_str(s).flatten()).or_else(|| {
             // Earlier v0.5 saves kept only the numeric item id.
             let id = u16::try_from(v["offhand"].as_u64()?).ok()?;
-            Item(id).is_valid().then(|| Stack::new(Item(id), 1))
+            // v1.13 Track 1: never a mod's, whose items have no saved number.
+            let own = !crate::mods::content::owns_item(id) && !crate::mods::content::owns_block_item(Item(id));
+            (own && Item(id).is_valid()).then(|| Stack::new(Item(id), 1))
         });
         n.admire_left = v["admire"].as_f64().unwrap_or(0.0) as f32;
         if n.offhand.is_some() && n.admire_left <= 0.0 {

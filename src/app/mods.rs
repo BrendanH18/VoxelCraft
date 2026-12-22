@@ -5,37 +5,77 @@
 
 use super::*;
 use serde_json::json;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use voxelcraft::mods::events::{level_name, place_json, player_uuid};
 use voxelcraft::mods::manifest::{WORLD_KEY, world_record};
 use voxelcraft::mods::{Access, Change, Event, Installed, Mods, Save, Side, View, WorldInfo};
 
-/// The mods of this launch: `<data folder>/mods` on the desktop and
-/// `DIR/mods` for `--server DIR` (`default`), unless the options say
-/// otherwise. Runs before the renderer and before anything reads the block
-/// and item tables.
+/// The mods of this launch. Unset in tests, which read a folder each time.
+static LAUNCHED: OnceLock<Arc<Installed>> = OnceLock::new();
+
+/// Reads the mods and registers their blocks, items and mobs: first thing in
+/// `main`, before the options are read, since those may name an item. Only
+/// the options that say which mods to read are looked at here, and a mistake
+/// in them is left for the whole reading to report.
+pub(crate) fn launch(arguments: impl Iterator<Item = String>) -> Result<(), String> {
+    let mut installed = match launch_folder(arguments) {
+        Some(dir) => Installed::load(&dir),
+        None => Installed::none(),
+    };
+    voxelcraft::mods::launch::register(&mut installed).map_err(|e| e.to_string())?;
+    let _ = LAUNCHED.set(Arc::new(installed));
+    Ok(())
+}
+
+/// The mods folder the program's arguments ask for.
+fn launch_folder(arguments: impl Iterator<Item = String>) -> Option<PathBuf> {
+    let mut arguments = arguments.peekable();
+    let mut ours = Vec::new();
+    while let Some(a) = arguments.next() {
+        let value = match a.as_str() {
+            "--mods-dir" | "--data-dir" | "--screenshot" | "--benchmark-scene" | "--bench-tick" => arguments.next(),
+            "--server" => arguments.next_if(|v| !v.starts_with("--")),
+            "--no-mods" | "--bench" | "--bench-render" | "--export-music" | "--export-sounds" => None,
+            _ => continue,
+        };
+        ours.push(a);
+        ours.extend(value);
+    }
+    let args = crate::parse_args_from(ours).ok()?;
+    let scripted = args.screenshot.is_some() || args.bench_render || args.benchmark_scene.is_some();
+    let no_world = args.bench || args.bench_tick.is_some() || args.export_music || args.export_sounds;
+    let root = match &args.server {
+        Some(dir) => Some(dir.clone()),
+        None if scripted || no_world => None,
+        None => crate::data::root(args.data_dir.as_deref()).ok(),
+    };
+    folder(&args, root.map(|r| r.join("mods")).as_deref()).map(Path::to_owned)
+}
+
+/// The mods of this launch, with a line in the log for each: `<data
+/// folder>/mods` on the desktop and `DIR/mods` for `--server DIR`
+/// (`default`), unless the options say otherwise.
 pub(super) fn load(args: &Args, default: Option<&Path>) -> Arc<Installed> {
     let Some(dir) = folder(args, default) else { return Default::default() };
     if args.mods_dir.is_some() && !dir.is_dir() {
         log::error!("there is no mods folder {}", dir.display());
     }
-    let mut installed = Installed::load(dir);
-    register_content(&mut installed);
+    let installed = LAUNCHED.get().cloned().unwrap_or_else(|| {
+        let mut installed = Installed::load(dir);
+        // Refuses the mods with blocks or items when another test's came
+        // first; the rest load.
+        let _ = voxelcraft::mods::launch::register(&mut installed);
+        Arc::new(installed)
+    });
     installed.log();
-    Arc::new(installed)
+    installed
 }
 
 /// The mods folder of this launch, if it has one.
 fn folder<'a>(args: &'a Args, default: Option<&'a Path>) -> Option<&'a Path> {
     args.mods_dir.as_deref().or(default).filter(|_| !args.no_mods)
 }
-
-/// **v1.13 Track 1 registers the mods' blocks, items and mobs here**, in
-/// load order: `installed.mods()` has each package
-/// (`m.package.files("content/blocks/")`, `m.package.json(...)`), and
-/// `installed.refuse(id, reason)` takes out a mod whose content is broken,
-/// with the mods that need it.
-fn register_content(_installed: &mut Installed) {}
 
 /// Whether the world in `world` would be inside this launch's mods folder
 /// (`level-name=mods` on a server), where each would read and write the

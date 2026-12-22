@@ -189,7 +189,7 @@ fn profiles(r: &mut Renderer, seam: u16) {
     assert!(r.offscreen.is_none());
 }
 
-/// At 790 layers, the first eight arm tiles and the last eight live
+/// At 948 layers, the first eight arm tiles and the last eight live
 /// on different pages. Only the first page gets a large replacement.
 fn sparse_pages(r: &mut Renderer) {
     use voxelcraft::entity::player_model::{SKIN_TILES, SKIN_TILES_END};
@@ -216,7 +216,7 @@ fn sparse_pages(r: &mut Renderer) {
     assert_eq!(enlarged - base, u64::from(page.depth_or_array_layers()) * 4096);
     assert_eq!(r.block_textures.side(tex::item_layer(0)), 16);
     assert_eq!(r.block_textures.side(SKIN_TILES), 32);
-    if r.device.limits().max_texture_array_layers == 790 {
+    if r.device.limits().max_texture_array_layers == 948 {
         assert_eq!(r.block_textures.side(SKIN_TILES + 8), 16);
     }
     eprintln!("One large override: {base} -> {enlarged} RGBA bytes");
@@ -973,7 +973,7 @@ fn shrink_during_recovery(r: &mut Renderer) {
 fn window_and_reduced_device() {
     let event_loop = EventLoop::builder().with_x11().with_any_thread(true).build().unwrap();
     let seam = (tex::COUNT.div_ceil(tex::PAGES as u32).max(textures::item_layers().div_ceil(2))) | 1;
-    for limit in [None, Some(seam), Some(790)] {
+    for limit in [None, Some(seam), Some(948)] {
         let reduced = limit.is_some();
         let window = Arc::new(
             event_loop

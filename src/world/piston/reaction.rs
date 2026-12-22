@@ -91,6 +91,7 @@ fn flags(b: Block) -> u8 {
     use crate::world::block::STATE_CAPACITY;
     static TABLE: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
     let table = TABLE.get_or_init(|| {
+        crate::mods::content::seal();
         let names: rustc_hash::FxHashSet<&'static str> = (0..STATE_CAPACITY).map(|i| Block(i as u16).name()).collect();
         let mut by_name: rustc_hash::FxHashMap<&'static str, u8> = Default::default();
         for &(id, english, flags) in super::java_table::JAVA_BLOCKS {
@@ -112,6 +113,11 @@ fn flags(b: Block) -> u8 {
 
 /// The block's Java `PushReaction` (`PUSH_PULL` for blocks Java doesn't have).
 pub fn push_reaction(b: Block) -> PushReaction {
+    // v1.13 Track 1: what stands for a missing mod's block stays where it
+    // is: its name may be kept beside the chunk, by cell.
+    if crate::mods::content::saved::is_missing(b) {
+        return PushReaction::Immoveable;
+    }
     // v1.9 Track 2: Java 26.4's icicle, ice crystal and brittle ice are
     // `POPPED`; the 26.3 table doesn't name them.
     if super::super::ice_blocks::registered(b.0) {

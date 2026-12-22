@@ -60,7 +60,7 @@ pub(crate) mod mac_quit;
 mod menu;
 mod mobs;
 mod mod_menus;
-mod mods;
+pub(crate) mod mods;
 mod options;
 mod pacing;
 mod pad_menu;

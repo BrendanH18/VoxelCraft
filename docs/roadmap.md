@@ -900,7 +900,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.10 | Per-player dimensions and known gaps, round 4 | Post-1.0 | LAN players travel between dimensions on their own (the first multiplayer work after 1.0), issue [#147](https://github.com/BrendanH18/VoxelCraft/issues/147), and the known-gap items that need no owner decision: LAN and UI, mob AI, textured mobs, block and sound polish, commands, packs and loot, and world generation, in eight tracks. See the [v1.10 plan](#v110-plan-2026-12-10) | Implemented, unverified (2026-12-10): plan approved by the owner on 2026-12-10; all eight tracks merged and integrated ([records](#v110-plan-2026-12-10)); version 1.10.0, LAN protocol 18, new worlds on generation 12. [1.10](delivery-records.md#published-updates) shipped on 2026-12-12 UTC with v1.9, fixes from #157 to #164, #173 and #174, and a playtest waiver |
 | v1.11 | Dedicated server | Post-1.0 | The whole game run with no window and no local player (`voxelcraft --server`); Java's `server.properties`, console, logs, autosave and clean stop; operators, whitelist and bans with their commands and permission levels; the Multiplayer screen's saved server list with a status ping. See the [v1.11 plan](#v111-plan-2026-12-11) | Implemented, unverified (2026-12-11): plan approved by the owner on 2026-12-11; all four tracks merged and integrated ([records](#v111-plan-2026-12-11)); version 1.11.0, LAN protocol 19. [1.11](delivery-records.md#published-updates) shipped on 2026-12-12 UTC with the [server reliability follow-up](#v111-server-reliability) and a playtest waiver |
 | v1.12 | A shared world and known gaps, round 5 | Post-1.0 | Commands, selectors and the Tab list across dimensions; dedicated server leftovers (`/locate`, tab completion, Windows console shutdown); textured Nether, End and equine mobs; mob AI, text, command and block polish leftovers; owner decisions 6 and 13; CI issues #184 and #193, in nine tracks. See the [v1.12 plan](#v112-plan-2026-12-14) | Implemented, unverified (2026-12-14): plan approved by the owner on 2026-12-14; all nine tracks merged and integrated ([records](#v112-plan-2026-12-14)); version 1.12.0. The [command discovery follow-up](#v112-command-discovery) introduced protocol 21. The [three-month build](#three-month-build) uses LAN protocol 22. The owner asked for the release on 2026-12-22 ([preparation](delivery-records.md#112-release-preparation)); publication waits for the owner |
-| v1.13 | Mods | Post-1.0 | Mod support (DEF-06): sandboxed WebAssembly mods with events, world, entity and player operations, commands, custom blocks, items and mobs, screens, HUD and keys, bundled data and resource packs, multiplayer checks, a Mods screen, a Rust SDK and example mods; and Java 26.4.1, in thirteen tracks. See the [v1.13 plan](#v113-plan-2026-12-22) | In progress (2026-12-22): chosen by the integrator at the owner's request; the owner hasn't reviewed the design |
+| v1.13 | Mods | Post-1.0 | Mod support (DEF-06): sandboxed WebAssembly mods with events, world, entity and player operations, commands, custom blocks, items and mobs, screens, HUD and keys, bundled data and resource packs, multiplayer checks, a Mods screen, a Rust SDK and example mods; and Java 26.4.1, in fourteen tracks. See the [v1.13 plan](#v113-plan-2026-12-22) | In progress (2026-12-22): chosen by the integrator at the owner's request; the owner hasn't reviewed the design |
 
 Notes:
 
@@ -4251,11 +4251,15 @@ First wave, which the others build on or which needs nothing from them:
    with fuel and memory limits; the interface, the operation table, the
    event queue and before events; `log`, `events`, `storage`, `timer` and
    `game`; mods started, ticked, saved and stopped by the game and the
-   dedicated server; `--mods-dir`, `--no-mods`, `mods.json`.
+   dedicated server; `--mods-dir`, `--no-mods`, `mods.json`. Implemented,
+   unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.13-track-0-runtime-and-loader.md)).
 1. **Custom blocks and items**: definitions, numbers assigned at launch,
    the block and item tables filled before anything reads them, behaviour
    (hardness, tools, shapes, sounds, light, drops, facing), saves by name
-   and placeholders for missing mods.
+   and placeholders for missing mods. Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.13-track-1-blocks-items.md)); mod
+   blocks and items have no statistics.
 2. **Java 26.4.1**: compare it with 26.4, follow every change and make it
    the reference. Implemented, unverified (2026-12-22,
    [record](verification/2026-12-22-v1.13-track-2-java-26-4-1.md)): only
@@ -4275,7 +4279,7 @@ Second wave, on tracks 0 and 1:
 
 5. **Events**: every event of the design, for every kind of player and
    every level.
-6. **World, entity and player operations**, custom mob operations included.
+6. **World, entity and mob operations**, custom mob operations included.
 7. **Commands and scores**: commands a mod registers, with typed arguments,
    permission levels, help and suggestions everywhere commands run;
    `command.run`; scoreboards, sounds and particles.
@@ -4284,11 +4288,13 @@ Second wave, on tracks 0 and 1:
    commands and creative tabs.
 9. **Mods screen and worlds**: the list with details, errors and switches;
    the prompt for a world whose mods are missing; Safe Mode.
-10. **Client mods**: HUD, keys, dialogs and menus as operations.
+10. **Client mods**: HUD, keys and the client half's own operations.
 11. **Multiplayer**: the mod list in the handshake, clear refusals, messages
     between a mod's halves, and mods in the server list.
 12. **SDK and examples**: the Rust crate, example mods that together use
     every group, `--check-mod`, a guide for authors and a CI job.
+13. **Player, dialog and menu operations**, split off from tracks 6 and 10 on
+    2026-12-22 to make them smaller.
 
 Out of scope: native code or JVM mods, Minecraft mod formats, an online mod
 list or downloads, sending mods to guests, new mob bodies and animations,

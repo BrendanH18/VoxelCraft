@@ -50,6 +50,7 @@ pub struct Installed {
     mods: Vec<Arc<Mod>>,
     refused: Vec<Refused>,
     off: Vec<Manifest>,
+    warnings: Vec<(String, String)>,
 }
 
 fn file_name(path: &Path) -> String {
@@ -58,15 +59,11 @@ fn file_name(path: &Path) -> String {
 
 /// The packages in `dir`, by file name. Hidden files and files that aren't
 /// zips are left alone.
-fn candidates(dir: &Path) -> Vec<PathBuf> {
+fn candidates(dir: &Path) -> Result<Vec<PathBuf>, String> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(e) => {
-            if e.kind() != io::ErrorKind::NotFound {
-                log::error!("can't read the mods folder {}: {e}", dir.display());
-            }
-            return Vec::new();
-        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("can't read the mods folder {}: {e}", dir.display())),
     };
     let mut found: Vec<PathBuf> = entries
         .take(limits::FOLDER_ENTRIES)
@@ -78,7 +75,7 @@ fn candidates(dir: &Path) -> Vec<PathBuf> {
         })
         .collect();
     found.sort();
-    found
+    Ok(found)
 }
 
 impl Installed {
@@ -87,12 +84,21 @@ impl Installed {
         Installed::default()
     }
 
-    /// Reads and compiles every mod in `dir` that isn't switched off.
+    /// Reads and compiles every mod in `dir` that isn't switched off. It
+    /// logs nothing, since the log may not be open yet: see
+    /// [`Installed::log`].
     pub fn load(dir: &Path) -> Installed {
         let mut installed = Installed { dir: Some(dir.to_path_buf()), ..Installed::default() };
         let switches = Switches::load(dir);
+        if let Some(trouble) = &switches.trouble {
+            installed.warn("", trouble.clone());
+        }
+        let files = candidates(dir).unwrap_or_else(|e| {
+            installed.warn("", e);
+            Vec::new()
+        });
         let mut found: BTreeMap<String, Vec<Package>> = BTreeMap::new();
-        for path in candidates(dir) {
+        for path in files {
             match Package::open(&path) {
                 Ok(p) if switches.is_off(p.id()) => installed.off.push(p.manifest),
                 Ok(p) => found.entry(p.id().to_owned()).or_default().push(p),
@@ -152,6 +158,17 @@ impl Installed {
     /// The mods switched off in `mods.json`.
     pub fn off(&self) -> &[Manifest] {
         &self.off
+    }
+
+    /// Notes something about a mod, or about the folder (an empty id), that
+    /// didn't stop it from loading.
+    pub fn warn(&mut self, id: &str, text: impl Into<String>) {
+        self.warnings.push((id.to_owned(), text.into()));
+    }
+
+    /// What [`Installed::warn`] noted: a mod's id, or nothing, and the text.
+    pub fn warnings(&self) -> &[(String, String)] {
+        &self.warnings
     }
 
     /// The mods folder, if this launch has one.
@@ -223,7 +240,7 @@ impl Installed {
         })
     }
 
-    /// One line in the log for each mod.
+    /// One line in the log for each mod, and for each warning.
     pub fn log(&self) {
         for m in &self.mods {
             let m = m.manifest();
@@ -237,6 +254,12 @@ impl Installed {
         }
         for m in &self.off {
             log::info!("mod {} {} is turned off", m.id, m.version);
+        }
+        for (id, text) in &self.warnings {
+            match id.as_str() {
+                "" => log::warn!("mods: {text}"),
+                id => log::warn!("mod {id}: {text}"),
+            }
         }
         for r in &self.refused {
             log::error!("mod {} not loaded: {}", r.file, r.reason);
@@ -284,6 +307,8 @@ fn order(mods: &BTreeMap<String, Arc<Mod>>) -> Result<Vec<String>, Vec<String>> 
 pub struct Switches {
     file: Option<PathBuf>,
     off: BTreeSet<String>,
+    /// Why the file couldn't be read, when that is so.
+    trouble: Option<String>,
 }
 
 impl Switches {
@@ -297,10 +322,11 @@ impl Switches {
         let read = fs::File::open(&file)
             .and_then(|f| f.take(limits::MANIFEST_BYTES as u64).read_to_end(&mut bytes))
             .map_err(|e| (e.kind() != io::ErrorKind::NotFound).then(|| e.to_string()));
+        let mut trouble = None;
         let off = match read {
             Err(None) => BTreeSet::new(),
             Err(Some(e)) => {
-                log::warn!("can't read {}, so every mod is on: {e}", file.display());
+                trouble = Some(format!("can't read {}, so every mod is on: {e}", file.display()));
                 BTreeSet::new()
             }
             Ok(_) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
@@ -309,12 +335,12 @@ impl Switches {
                     ids.filter(|id| valid_id(id)).map(str::to_owned).collect()
                 }
                 Err(e) => {
-                    log::warn!("{} isn't valid JSON, so every mod is on: {e}", file.display());
+                    trouble = Some(format!("{} isn't valid JSON, so every mod is on: {e}", file.display()));
                     BTreeSet::new()
                 }
             },
         };
-        Switches { file: Some(file), off }
+        Switches { file: Some(file), off, trouble }
     }
 
     pub fn is_off(&self, id: &str) -> bool {

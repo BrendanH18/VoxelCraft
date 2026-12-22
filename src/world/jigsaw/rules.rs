@@ -500,6 +500,7 @@ pub fn local_name(java: &str) -> String {
 fn states() -> &'static FxHashMap<&'static str, Vec<u16>> {
     static STATES: OnceLock<FxHashMap<&'static str, Vec<u16>>> = OnceLock::new();
     STATES.get_or_init(|| {
+        crate::mods::content::seal();
         let mut out: FxHashMap<&'static str, Vec<u16>> = FxHashMap::default();
         for id in 0..STATE_CAPACITY as u16 {
             out.entry(Block(id).name()).or_default().push(id);

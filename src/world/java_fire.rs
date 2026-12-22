@@ -22,6 +22,7 @@ struct Tables {
 fn tables() -> &'static Tables {
     static TABLES: OnceLock<Tables> = OnceLock::new();
     TABLES.get_or_init(|| {
+        crate::mods::content::seal();
         let fire_ids = crate::java_registry::state_java_ids(FIRE.iter().map(|&(id, english, _, _)| (id, english)));
         let lava_ids = crate::java_registry::state_java_ids(IGNITED_BY_LAVA.iter().copied());
         let odds_by_id: HashMap<&str, (u8, u8)> = FIRE.iter().map(|&(id, _, i, b)| (id, (i, b))).collect();
@@ -29,6 +30,14 @@ fn tables() -> &'static Tables {
         let mut odds = vec![(0, 0); STATE_CAPACITY].into_boxed_slice();
         let mut lava = vec![false; STATE_CAPACITY].into_boxed_slice();
         for i in 0..STATE_CAPACITY {
+            // v1.13 Track 1: a mod's `flammable` block burns as planks do.
+            if let Some(ty) = crate::mods::content::block_type(Block(i as u16)) {
+                if ty.def.flammable {
+                    odds[i] = (5, 20);
+                    lava[i] = true;
+                }
+                continue;
+            }
             let name = Block(i as u16).name();
             if name.is_empty() {
                 continue;

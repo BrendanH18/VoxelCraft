@@ -123,6 +123,7 @@ impl Map {
         );
         let java = fixture["blocks"].as_object().unwrap();
         let mut matched: HashMap<&str, bool> = HashMap::new();
+        crate::mods::content::seal();
         for state in 1..STATE_CAPACITY as u16 {
             let b = Block(state);
             let Some(id) = ids.get(b.name()) else { continue };
