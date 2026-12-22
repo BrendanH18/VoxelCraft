@@ -94,11 +94,11 @@ each mod that loaded, was refused or is off.
 `--server DIR`. `--mods-dir <folder>` uses another folder and `--no-mods`
 loads none, whatever else is given. Scripted runs (screenshots, benchmarks)
 load none unless `--mods-dir` is given. A server's world can't be inside its
-mods folder, so `level-name=mods` is refused. A new mod is on. Mods the player turned off are listed
-in `mods.json` beside the folder, as `{"off": ["some_mod"]}`. Mods are read
-once, at launch, because their blocks and items must exist before anything
-reads the block tables. Turning one on or off takes effect at the next
-launch.
+mods folder, so `level-name=mods` is refused. A new mod is on. Mods the player
+turned off are listed in `mods.json` beside the folder, as
+`{"off": ["some_mod"]}`. Mods are read once, at launch, because their blocks
+and items must exist before anything reads the block tables. Turning one on or
+off takes effect at the next launch.
 
 ## The WebAssembly interface
 

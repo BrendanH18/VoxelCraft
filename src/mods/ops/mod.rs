@@ -15,8 +15,8 @@
 //!    fn height(ctx: &mut Ctx, args: &Args) -> OpResult {
 //!        let (level, x, z) = (args.level("level")?, args.int("x")?, args.int("z")?);
 //!        ctx.charge(200)?;
-//!        let world = &mut ctx.level(level)?.world;
-//!        Ok(json!(world.surface(x, z).ok_or("that place isn't loaded")?))
+//!        let world = &ctx.level(level)?.world;
+//!        Ok(json!(world.surface_height(x, z).ok_or("that place isn't loaded")?))
 //!    }
 //!    ```
 //!
