@@ -93,14 +93,15 @@ pub fn weight(v: &Value) -> u64 {
     }
 }
 
-/// Whether the session has room for more different item names, components
-/// and tags, which stay until the game closes ([`crate::interned`]). Every
-/// operation that can make one asks first.
+/// Whether mods may make more different item names, components and tags,
+/// which stay until the game closes ([`crate::interned`]). Every operation
+/// that can make one asks first. What players make isn't counted.
 pub fn room() -> Result<(), String> {
-    if crate::interned::kept() < super::limits::INTERNED_BYTES {
+    if crate::interned::kept_by_mods() < super::limits::INTERNED_BYTES {
         return Ok(());
     }
-    Err("the game keeps too many different item names, components and tags to take more before it restarts".into())
+    Err("mods have made too many different item names, components and tags to make more before the game restarts"
+        .into())
 }
 
 /// The block state a mod named, with the block's defaults for the

@@ -470,6 +470,14 @@ only the first 32 profiles, so saving a larger world with an older build
 can discard later profiles. An incomplete handshake expires after
 5 seconds, inactive sockets after 15 seconds, and held input after 0.5 seconds.
 Shutdown drains pending ordered frames with a 100 ms deadline before closing.
+
+The game keeps each different item name, book and set of item components in
+memory until it closes. So a guest's books, commands, anvil names, command
+block edits and dialog answers may add 8 MiB of them at once, about 20 full
+books, and 32 KiB more each second. Past that the guest reads
+`That is too much new text; wait a while` and these wait; everything else they
+do goes on.
+
 While clients are connected the host logs `LAN stats` every ten seconds: tick
 time and bandwidth.
 

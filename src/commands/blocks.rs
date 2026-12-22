@@ -668,6 +668,13 @@ impl Server<'_> {
                 continue;
             }
             let contents = world.contents(p);
+            // v1.13: a mod also pays for what is in them, before the next.
+            if self.allowance.is_some() && !contents.is_empty() {
+                super::run::pay(&mut self.allowance, super::run::copy_work(contents.saved_bytes()));
+                if self.allowance == Some(0) {
+                    return Err(super::run::TOO_MUCH.into());
+                }
+            }
             let order = match contents.is_empty() {
                 false => 1,
                 true if b.is_solid() => 0,

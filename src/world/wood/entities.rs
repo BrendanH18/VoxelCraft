@@ -220,6 +220,15 @@ impl SignEntity {
     pub fn allow_op_features(&self) -> bool {
         self.allow_op_features
     }
+
+    /// v1.13: about how many bytes it takes in the save.
+    pub(in crate::world) fn saved_bytes(&self) -> usize {
+        let more = |text: Option<String>| text.map_or(0, |t| t.len());
+        text_to_string(&self.front).len()
+            + text_to_string(&self.back).len()
+            + more(styles_to_string(self))
+            + more(sign_options(self, true, 0))
+    }
 }
 
 /// The chiseled bookshelf's books and the last slot used (Java's

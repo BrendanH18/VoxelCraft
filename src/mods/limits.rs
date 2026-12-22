@@ -375,8 +375,8 @@ pub const DATA_KEYS: usize = 1_024;
 /// [`Tag::weight`]: crate::nbt::Tag::weight
 pub const DATA_READ: u64 = 65_536;
 pub const DATA_WRITTEN: u64 = 16_384;
-/// The different item names, components and entity tags the game may have
-/// met since it started before mods can make no more: they stay in memory.
+/// The different item names, components and entity tags all mods together may
+/// make until the game closes: they stay in memory.
 pub const INTERNED_BYTES: usize = 128 << 20;
 
 pub const BLOCK_READ_FUEL: u64 = 2_000;

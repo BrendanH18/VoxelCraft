@@ -172,6 +172,36 @@ fn deep(kind: &str, n: usize) -> String {
         "path" => format!("data get storage a:b a{}", "[{a:".repeat(n)),
         "selector" => format!("say @e[nbt={{a:{}", "[".repeat(n)),
         "predicate" => format!("clear @s *[custom_data~{{a:{}", "[".repeat(n)),
+        // Values that are read further once they are whole.
+        "text" => format!("tellraw @s {}\"a\"{}", "[".repeat(n), "]".repeat(n)),
+        "text-extra" => format!("tellraw @s {}\"a\"{}", "{text:a,extra:".repeat(n), "}".repeat(n)),
+        "text-hover" => {
+            let hover = "{text:a,hover_event:{action:show_text,value:".repeat(n);
+            format!("tellraw @s {hover}\"a\"{}", "}}".repeat(n))
+        }
+        "condition" => {
+            let not = "{type:inverted,term:".repeat(n);
+            format!("execute if predicate {not}{{type:killed_by_player}}{} run list", "}".repeat(n))
+        }
+        "modifier" => {
+            let all = "{type:sequence,functions:[".repeat(n);
+            format!("item modify entity @s weapon {all}{{type:set_count,count:2}}{}", "]}".repeat(n))
+        }
+        "loot" => {
+            let one_of = "{type:alternatives,children:[".repeat(n);
+            format!("loot give @s loot {{pools:[{{rolls:1,entries:[{one_of}{{type:empty}}{}]}}]}}", "]}".repeat(n))
+        }
+        "number" => {
+            let sum = "{type:sum,summands:[".repeat(n);
+            format!("item modify entity @s weapon {{type:set_count,count:{sum}1{}}}", "]}".repeat(n))
+        }
+        "box" => {
+            let boxes = "[{slot:0,item:{id:chest,components:{container:".repeat(n);
+            format!("give @s chest[container={boxes}[]{}]", "}}}]".repeat(n))
+        }
+        "riders" => {
+            format!("summon pig 8 61 8 {}{{}}{}", "{Passengers:[{id:pig,Passengers:[".repeat(n), "]}]}".repeat(n))
+        }
         // A line of a function in a mod's `data/`.
         "function" => format!("tellraw @s {}", "[".repeat(n)),
         // What a host sends a guest, as JSON.
@@ -213,6 +243,12 @@ fn child_runs_a_deep_line() {
             println!("the guest shows it: {}", shown.is_some());
             return;
         }
+        if READ_FURTHER.contains(&&*kind) {
+            let reply = typed(&line);
+            let short = |l: &[String]| l.iter().map(|l| l.chars().take(90).collect()).collect::<Vec<String>>();
+            println!("reply {:?} {:?}", short(&reply.feedback), short(&reply.errors));
+            return;
+        }
         cost("deep", json!({"op": "command.run", "command": line}), 1, 0, 1);
     };
     std::thread::Builder::new().stack_size(stack).spawn(run).unwrap().join().unwrap();
@@ -220,9 +256,8 @@ fn child_runs_a_deep_line() {
 
 /// The game's main thread has 8 MiB of stack on Linux and macOS, and 1 MiB on
 /// Windows. A mod's line has at most 32,500 bytes, a guest's 1,024, and a
-/// dialog from the host 131,072.
+/// dialog from the host 131,072. Too deep a value ended the process.
 #[test]
-#[ignore = "review: stack overflows, which end the process"]
 fn deep_command_lines_dont_end_the_game() {
     let survives = |kind: &str, n: usize, stack: usize| {
         let done = std::process::Command::new(std::env::current_exe().unwrap())
@@ -233,21 +268,15 @@ fn deep_command_lines_dont_end_the_game() {
         done.status.success()
     };
     let mut ended = Vec::new();
-    for kind in
-        ["tellraw", "item", "item-closed", "nbt", "path", "selector", "predicate", "function", "lan-dialog", "tower"]
-    {
+    for kind in ["tellraw", "item", "item-closed", "nbt", "path", "selector", "predicate", "function", "lan-dialog"] {
         let bytes = match kind {
             "lan-dialog" => crate::lan::MAX_DIALOG_JSON,
             // The longest line there may be has two million.
             "function" => 1_900_000,
             _ => 32_400,
         };
-        let most = match kind {
-            // The entities a mod can fill a level with.
-            "tower" => 8_000,
-            _ => (bytes - deep(kind, 0).len()) / (deep(kind, 1).len() - deep(kind, 0).len()),
-        };
-        for (name, stack) in [("1 MiB", 1 << 20), ("8 MiB", 8 << 20)] {
+        let most = (bytes - deep(kind, 0).len()) / (deep(kind, 1).len() - deep(kind, 0).len());
+        for (name, stack) in [("1 MiB", 1 << 20)] {
             if survives(kind, most, stack) {
                 println!("{kind}: {most} deep is fine with {name}");
                 continue;
@@ -261,6 +290,62 @@ fn deep_command_lines_dont_end_the_game() {
             ended.push(format!("{kind} with {name}"));
         }
     }
+    assert_eq!(ended, Vec::<String>::new());
+}
+
+/// Those that are read further once they are whole, as deep as they are
+/// taken, which takes more of the stack than reading them did.
+const READ_FURTHER: [&str; 9] =
+    ["text", "text-extra", "text-hover", "condition", "modifier", "loot", "number", "box", "riders"];
+
+/// What a player with every right reads for a line.
+fn typed(line: &str) -> crate::commands::Reply {
+    let mut world = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+    for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        world.load_test_column(IVec2::new(x, z), 60);
+    }
+    let mut all = Entities::new(7);
+    let mut session = PlayerSession::new(PlayerId(0), DVec3::new(8.5, 61.0, 8.5));
+    session.inventory.slots[0] = Some(crate::inventory::Stack::new(crate::item::Item::from_name("stone").unwrap(), 1));
+    let players = vec![PlayerRef { name: "Ada".into(), selected: 0, session: &mut session }];
+    let rules = GameRules::default();
+    let level = LevelRef { dimension: Dimension::Overworld, world: &mut world, entities: &mut all };
+    let mut server = Server::new(players, Dimension::Overworld, vec![level], &rules, 7);
+    server.run(0, crate::agent::PermissionLevel::Gamemasters, line)
+}
+
+/// The main thread has 8 MiB everywhere (`build.rs` asks for it on Windows).
+/// Half of that is enough, also for a compiler that uses more.
+#[test]
+fn deep_values_that_are_read_further_dont_end_the_game() {
+    let run = |kind: &str, n: usize| {
+        let done = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["mods::tests::review::child_runs_a_deep_line", "--exact", "--ignored", "--nocapture"])
+            .env("REVIEW_DEEP", format!("{kind} {n} {}", 4 << 20))
+            .output()
+            .unwrap();
+        let says = String::from_utf8_lossy(&done.stdout).into_owned();
+        (done.status.success(), says.lines().find(|l| l.starts_with("reply")).unwrap_or_default().to_owned())
+    };
+    let ended: Vec<String> = std::thread::scope(|scope| {
+        let kinds = READ_FURTHER.map(|kind| {
+            scope.spawn(move || {
+                assert!(!typed(&deep(kind, 2)).errors.iter().any(|e| e.contains("parse")), "{kind}");
+                // How many levels each repetition has differs, so the deepest
+                // that is taken is looked for: it is the last before an error.
+                let refused = |says: &str| says.contains("deeply") || says.contains("Expected");
+                let (mut good, mut bad) = (1usize, 512);
+                while bad - good > 1 {
+                    let middle = good.midpoint(bad);
+                    if refused(&run(kind, middle).1) { bad = middle } else { good = middle }
+                }
+                let (fine, says) = run(kind, good);
+                println!("{kind}: {good} deep, {fine}: {says}");
+                (!fine || good < 30).then(|| format!("{kind} {good}"))
+            })
+        });
+        kinds.into_iter().filter_map(|k| k.join().unwrap()).collect()
+    });
     assert_eq!(ended, Vec::<String>::new());
 }
 

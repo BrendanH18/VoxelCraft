@@ -263,6 +263,12 @@ segments and 100 tables. A function may have 32 parameters and 32 results.
 Functions shorter than 40 bytes on average are refused, which only a module
 made to be slow to compile has. The numbers live in one place, `limits.rs`.
 
+The game keeps each different item name, set of item components and set of
+entity tags in memory until it closes. All mods together may make 128 MiB of
+them, about a million short names. After that, operations that could make
+another, `command.run` among them, answer with an error until the game
+restarts. What players write isn't counted.
+
 ## Events
 
 `events.subscribe {"events": [...]}` in `vc_init` names what a mod wants;
@@ -1363,10 +1369,14 @@ files, is refused too.
 
 **What it costs.** 20,000 fuel, 4,000 for each command that runs (each line of
 a function is one), and then the work it does: about 300 for each entity looked
-at and 4,800 for each block changed. A mod that hasn't enough is stopped, as
-everywhere, and the command ends there; what it did so far stays. `/place`
-costs 5,000,000 and a template's blocks, `/datapack` 20,000,000, and `/locate`
-and `/reload` 40,000,000, most of what an event may use.
+at and 4,800 for each block changed. Putting something in more places costs what
+it takes in the save as well, about 56 for each byte: `/clone` and `/place
+template` pay for chests' items, signs' text and command blocks' commands, and
+`/give`, `/item` and `/loot` for each stack's components. A mod that hasn't
+enough is stopped, as everywhere, and the command ends there; what it did so
+far stays. `/place` costs 5,000,000 and a template's blocks, `/datapack`
+20,000,000, and `/locate` and `/reload` 40,000,000, most of what an event may
+use.
 
 **What it can't do**, so that a mistake doesn't end the game:
 

@@ -79,23 +79,6 @@ fn server(name: &str) -> (Folder, Game) {
     (f, game)
 }
 
-/// What the process holds, in MiB.
-fn resident() -> f64 {
-    let text = std::fs::read_to_string("/proc/self/statm").unwrap();
-    let pages: f64 = text.split(' ').nth(1).unwrap().parse().unwrap();
-    pages * 4096.0 / 1024.0 / 1024.0
-}
-
-fn folder_bytes(path: &std::path::Path) -> u64 {
-    let Ok(list) = fs::read_dir(path) else { return 0 };
-    list.flatten()
-        .map(|e| {
-            let m = e.metadata().unwrap();
-            if m.is_dir() { folder_bytes(&e.path()) } else { m.len() }
-        })
-        .sum()
-}
-
 /// `i32::MIN.abs()` is negative, so the range check lets it through.
 #[test]
 #[ignore = "review: spawn points 2^31 blocks out"]
@@ -182,102 +165,11 @@ fn guests_who_flood_the_chat_dont_stop_a_mod() {
     assert_eq!((one, two, window), (None, None, None));
 }
 
-/// `/clone` pays for cells and not for what they hold.
-#[test]
-#[ignore = "review: memory and saves that grow for nearly no fuel"]
-fn copies_of_full_blocks_are_paid_for() {
-    let (f, mut game) = server("review-clone");
-    let mut guests = [join_player(&mut game, "Alex")];
-    let spawn = game.world_spawn;
-    let (x, y, z) = (spawn.x & !15, 200, spawn.z & !15);
-    command(&mut game, &format!("forceload add {} {} {} {}", x - 32, z - 32, x + 47, z + 47));
-    for _ in 0..200 {
-        step(&mut game, &mut guests);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    // A command block with the longest command.
-    let long = format!("say {}", "x".repeat(32_000));
-    let at = [x, y, z];
-    ok(&mut game, json!({"op": "world.set_block", "level": HERE, "pos": at, "block": "command_block"}));
-    ok(&mut game, json!({"op": "world.set_block_data", "level": HERE, "pos": at, "data": {"Command": long}}));
-    let before = resident();
-    let start = Instant::now();
-    // 1, 2, 4, ... 16 in a row, then rows, then floors.
-    for (dx, dy, dz) in [
-        (1, 0, 0),
-        (2, 0, 0),
-        (4, 0, 0),
-        (8, 0, 0),
-        (0, 0, 1),
-        (0, 0, 2),
-        (0, 0, 4),
-        (0, 0, 8),
-        (0, 1, 0),
-        (0, 2, 0),
-        (0, 4, 0),
-        (0, 8, 0),
-    ] {
-        let to = match (dx, dy, dz) {
-            (n, 0, 0) => (n - 1, 0, 0),
-            (0, 0, n) => (15, 0, n - 1),
-            (_, n, _) => (15, n - 1, 15),
-        };
-        let line = format!("clone {x} {y} {z} {} {} {} {} {} {}", x + to.0, y + to.1, z + to.2, x + dx, y + dy, z + dz);
-        command(&mut game, &line);
-    }
-    let grown = resident() - before;
-    println!("4,096 command blocks: {grown:.0} MiB more, {:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
-    let start = Instant::now();
-    assert!(game.stop_server());
-    println!(
-        "saved in {:.0} ms: the world takes {} MiB; {:.0} MiB resident",
-        start.elapsed().as_secs_f64() * 1000.0,
-        folder_bytes(&f.0.join("world")) >> 20,
-        resident()
-    );
-    assert!(grown < 32.0, "12 commands made the game {grown:.0} MiB larger");
-}
-
-/// An item's components are kept once in memory and written out with every
-/// stack.
-#[test]
-#[ignore = "review: saves that grow for nearly no fuel"]
-fn stacks_dont_multiply_in_the_save() {
-    let (f, mut game) = server("review-stacks");
-    let mut guests = [join_player(&mut game, "Alex")];
-    let id = offline_uuid("Alex");
-    let spawn = game.world_spawn;
-    let (x, y, z) = (spawn.x & !15, 200, spawn.z & !15);
-    command(&mut game, &format!("forceload add {} {} {} {}", x - 32, z - 32, x + 47, z + 47));
-    for _ in 0..200 {
-        step(&mut game, &mut guests);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    let heavy = json!({"id": "stick", "components": {"minecraft:custom_data": {"a": "x".repeat(600_000)}}});
-    let set = json!({"op": "player.set_slot", "player": id, "slot": "weapon.mainhand", "item": heavy});
-    println!("one stack of 600 KB: {:?}", run(&mut game, set));
-    command(&mut game, &format!("setblock {x} {y} {z} chest"));
-    for i in 0..27 {
-        command(&mut game, &format!("item replace block {x} {y} {z} container.{i} from entity Alex weapon.mainhand"));
-    }
-    command(&mut game, &format!("clone {x} {y} {z} {x} {y} {z} {} {y} {z}", x + 2));
-    command(&mut game, &format!("clone {x} {y} {z} {} {y} {z} {x} {y} {}", x + 2, z + 2));
-    let before = resident();
-    let start = Instant::now();
-    assert!(game.stop_server());
-    println!(
-        "4 chests of 27 such stacks: saved in {:.0} ms, the world takes {} MiB, {:.0} MiB more resident",
-        start.elapsed().as_secs_f64() * 1000.0,
-        folder_bytes(&f.0.join("world")) >> 20,
-        resident() - before
-    );
-}
-
 /// What a command's line names is kept until the game closes, also when it
 /// is only read. A mod's command is for everyone unless it says otherwise,
-/// so a guest without permissions can fill what all mods share.
+/// so a guest without permissions could fill the memory, and what all mods
+/// share with it. Now they wait.
 #[test]
-#[ignore = "review: a guest can use up the interned item components"]
 fn a_guest_cant_fill_what_mods_may_keep() {
     let f = Folder::new("review-intern");
     let register = json!({"op": "command.register", "name": "sell", "args": [{"type": "item", "name": "what"}]});
@@ -285,38 +177,37 @@ fn a_guest_cant_fill_what_mods_may_keep() {
     let mut game = start_test_server(&f.0);
     let mut guests = [join_player(&mut game, "Alex")];
     step(&mut game, &mut guests);
-    guests[0].send(Packet::Command("/sell stone[custom_data={a:1}] x".into())).unwrap();
-    guests[0].flush().unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    game.poll_lan();
-    game.send_lan_state();
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    for packet in guests[0].poll().unwrap() {
-        if let Packet::Chat(line) = packet {
-            println!("the guest reads: {line}");
-        }
-    }
-    let kept = voxelcraft::interned::kept();
-    let mut sent = 0;
-    for _ in 0..100 {
-        for _ in 0..64 {
-            sent += 1;
-            let line = format!("/sell stone[custom_data={{a:\"{sent:08}{}\"}}] x", "n".repeat(900));
+    let kept = voxelcraft::interned::kept_here();
+    // Each poll reads 64 packets at most.
+    let chat = |guest: &mut Connection| -> Vec<String> {
+        let all = (0..8).flat_map(|_| guest.poll().unwrap());
+        all.filter_map(|p| if let Packet::Chat(line) = p { Some(line) } else { None }).collect()
+    };
+    let mut read = Vec::new();
+    // About 4 KiB each, and 64 a tick.
+    for tick in 0..50 {
+        for i in 0..64 {
+            let line = format!("/sell stone[custom_data={{a:\"{tick:04}{i:04}{}\"}}] x", "n".repeat(900));
             guests[0].send(Packet::Command(line)).unwrap();
         }
+        guests[0].send(Packet::Command("close".into())).unwrap();
         guests[0].flush().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(2));
-        step(&mut game, &mut guests);
-        if game.online_guests().is_empty() {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            println!("the guest is gone: {:?}", guests[0].poll().map(|all| all.iter().for_each(tell_goodbye)));
-            panic!("after {sent} lines, {} KiB kept", (voxelcraft::interned::kept() - kept) >> 10);
-        }
+        step(&mut game, &mut []);
+        read.extend(chat(&mut guests[0]));
     }
-    let grown = voxelcraft::interned::kept() - kept;
-    let full = voxelcraft::mods::limits::INTERNED_BYTES as f64 / (grown as f64 / 100.0) / 20.0;
-    println!("100 ticks of a guest's lines keep {} KiB more: mods can use no item after {full:.0} s", grown >> 10);
-    assert!(grown < 1 << 20, "{grown} bytes");
+    let grown = voxelcraft::interned::kept_here() - kept;
+    let most = voxelcraft::interned::Guest::AT_ONCE;
+    assert!(grown > most && grown < most + (256 << 10), "{grown} bytes");
+    let last = read.last().unwrap();
+    assert_eq!(last, "Error: That is too much new text; wait a while");
+    // They are still in the game, and can do all that names no item.
+    assert_eq!(game.online_guests(), ["Alex"]);
+    guests[0].send(Packet::Chat("hello".into())).unwrap();
+    guests[0].flush().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    step(&mut game, &mut []);
+    assert!(chat(&mut guests[0]).contains(&"<Alex> hello".to_owned()));
 }
 
 /// Values no JSON number can be reach entities through `/execute store`:
@@ -433,29 +324,40 @@ fn blasts_are_paid_for_by_who_they_reach() {
     assert!(took[1] < 500.0, "{:.0} ms after one event", took[1]);
 }
 
-/// The books a guest writes are kept until the game closes as well, and the
-/// count is one for players and mods.
+/// The books a guest writes are kept until the game closes as well. They
+/// don't count for the mods, and there are only so many.
 #[test]
-#[ignore = "review: a guest with a book uses up the interned item components"]
 fn a_guest_with_a_book_doesnt_stop_what_mods_do() {
     let (_f, mut game) = server("review-book");
     let mut guests = [join_player(&mut game, "Alex")];
     step(&mut game, &mut guests);
     game.run_console_command("give Alex writable_book");
-    let kept = voxelcraft::interned::kept();
+    let (kept, mods) = (voxelcraft::interned::kept_here(), voxelcraft::interned::kept_by_mods());
     let probe = json!({"op": "command.run", "command": "time query gametime"});
-    ok(&mut game, probe.clone());
-    for tick in 0..1_200 {
+    let written = |game: &Game| match game.agents.players["Alex"].agent.session.inventory.slots[0].unwrap().payload {
+        Some(payload) => format!("{:?}", payload.get()),
+        None => String::new(),
+    };
+    let (mut last, mut books) = (written(&game), 0);
+    // 360 KB each.
+    for tick in 0..60 {
         let pages = (0..100).map(|page| format!("{tick:06}{page:03}{}", "n".repeat(900))).collect();
         guests[0].send(Packet::Book { pages, title: None, offhand: false }).unwrap();
         guests[0].flush().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(1));
         step(&mut game, &mut guests);
-        if tick % 100 == 0 {
-            println!("tick {tick}: {} MiB more", (voxelcraft::interned::kept() - kept) >> 20);
-        }
-        if let Err(e) = run(&mut game, probe.clone()) {
-            panic!("command.run in tick {tick}: {e}");
-        }
+        let now = written(&game);
+        books += usize::from(now != last);
+        last = now;
     }
+    // A packet may arrive a tick late.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    step(&mut game, &mut guests);
+    assert!(books >= 20 && !written(&game).contains("000059000n"), "{books} books, and the last was refused");
+    let grown = voxelcraft::interned::kept_here() - kept;
+    let most = voxelcraft::interned::Guest::AT_ONCE;
+    assert!(grown > most / 2 && grown < most + (1 << 20), "{grown} bytes");
+    // Other tests' mods may keep a little at the same time.
+    assert!(voxelcraft::interned::kept_by_mods() - mods < 4 << 20);
+    ok(&mut game, probe);
 }

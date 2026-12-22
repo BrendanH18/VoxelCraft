@@ -22,6 +22,7 @@ use voxelcraft::agent::{Agent, Command};
 use voxelcraft::entity::player_model::ModelParts;
 use voxelcraft::entity::player_skin::{ArmModel, PlayerSkin};
 use voxelcraft::entity::{MobKind, motion};
+use voxelcraft::interned;
 use voxelcraft::lan::{Connection, Input, Listener, Packet};
 use voxelcraft::session::stats::Custom;
 
@@ -355,6 +356,9 @@ fn parse_client_info(command: &str) -> Option<(ModelParts, bool)> {
 
 #[derive(Default)]
 pub(super) struct Lan {
+    /// v1.13: what each guest has had the game keep until it closes
+    /// ([`voxelcraft::interned`]). Leaving and joining again doesn't clear it.
+    keeping: BTreeMap<String, interned::Guest>,
     /// Host ticks with peers, to refresh mob looks once a second.
     look_ticks: u32,
     /// v1.0 R17c: the Skin Customization parts and Main Hand a guest last
@@ -609,6 +613,24 @@ impl Game {
             .collect()
     }
 }
+
+/// Whether a guest's packet can bring item names and components the game
+/// hasn't met, each of which it keeps until it closes. A command's line can
+/// as soon as it is read, also one that is refused then.
+fn names_data(packet: &Packet) -> bool {
+    match packet {
+        Packet::Book { .. }
+        | Packet::CommandBlock(_)
+        | Packet::CommandSuggestion { .. }
+        | Packet::CustomClick { .. } => true,
+        Packet::Command(c) => {
+            let typed = c.starts_with('/') || c.starts_with("book ") || c.starts_with("commandblock ");
+            typed || super::anvil::parse_rename(c).is_some()
+        }
+        _ => false,
+    }
+}
+
 impl Drop for Lan {
     fn drop(&mut self) {
         for peer in &mut self.peers {
@@ -1549,6 +1571,30 @@ impl Game {
 
     /// A packet from a guest that has joined, in the level it plays in.
     fn peer_packet(&mut self, peer: &mut Peer, packet: Packet) -> PeerFlow {
+        if !names_data(&packet) {
+            return self.guest_packet(peer, packet);
+        }
+        // v1.13: a guest who has the game keep too much waits.
+        let name = peer.profile.clone().unwrap_or_default();
+        let now = Instant::now();
+        if !self.lan.keeping.entry(name.clone()).or_insert_with(|| interned::Guest::new(now)).may_add(now) {
+            if !matches!(packet, Packet::CommandSuggestion { .. }) {
+                let _ = peer.connection.send(Packet::Chat("Error: That is too much new text; wait a while".into()));
+            }
+            return PeerFlow::Keep;
+        }
+        let before = interned::kept_here();
+        let flow = self.guest_packet(peer, packet);
+        let added = interned::kept_here() - before;
+        if added > 0
+            && let Some(guest) = self.lan.keeping.get_mut(&name)
+        {
+            guest.added(added);
+        }
+        flow
+    }
+
+    fn guest_packet(&mut self, peer: &mut Peer, packet: Packet) -> PeerFlow {
         // v1.11 Track 2: chat, commands, clicks and edits are actions
         // (`resetLastActionTime`); a view distance or skin setting isn't.
         let action = match &packet {

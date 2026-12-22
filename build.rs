@@ -9,6 +9,13 @@ fn main() {
     if let Ok(revision) = std::env::var("VOXELCRAFT_BUILD_REVISION") {
         println!("cargo:rustc-env=VOXELCRAFT_BUILD_REVISION={revision}");
     }
+    // The game runs on the main thread. Linux and macOS give it 8 MiB of
+    // stack, and Windows only what the program asks for, 1 MiB by default:
+    // little for the values that commands and data packs nest in each other.
+    let target = |what: &str| std::env::var(format!("CARGO_CFG_TARGET_{what}")).unwrap_or_default();
+    if target("OS") == "windows" && target("ENV") == "msvc" {
+        println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+    }
     println!("cargo:rerun-if-changed=packaging/icons/VoxelCraft.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && std::env::var_os("CARGO_FEATURE_CLIENT").is_some()
