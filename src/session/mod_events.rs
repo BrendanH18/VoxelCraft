@@ -287,10 +287,14 @@ impl PlayerSession {
         world: &World,
         sneaking: bool,
     ) -> Result<Option<ItemClick>, &'static str> {
-        if !is_heard(self, Event::ItemUsed) || self.block_takes_use(slot, world, sneaking) {
+        let stack = self.inventory.get(slot);
+        // A loaded crossbow is shot by a press of the button and asked about
+        // there. The button that loaded it does nothing more while it is held.
+        let loaded = stack.is_some_and(|s| s.item == Item::CHARGED_CROSSBOW);
+        if loaded || !is_heard(self, Event::ItemUsed) || self.block_takes_use(slot, world, sneaking) {
             return if self.use_is_refused() { Err(REFUSED) } else { Ok(None) };
         }
-        let Some(stack) = self.inventory.get(slot) else { return Ok(None) };
+        let Some(stack) = stack else { return Ok(None) };
         let on = self.block_target(world).map(|(p, _)| p);
         if self.refuses_item(Some(stack), self.clicks.off, on) {
             return Err(REFUSED);

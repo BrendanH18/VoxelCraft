@@ -308,6 +308,8 @@ exist is `null`.
   the click, and `acted` says whether the game did something. A mod's own
   item that is neither food nor a block has nothing to do, so its `acted` is
   false. `on` is the position of the block in reach, or `null`.
+- Loading a crossbow and shooting it are two uses. The loaded one is an item of
+  its own in this game, `minecraft:charged_crossbow`.
 - A refused click ends there, for both hands, and nothing is used up. It is asked
   again when a held button repeats.
 - `item.dropped` is what a player throws. Before it is asked about, the stack

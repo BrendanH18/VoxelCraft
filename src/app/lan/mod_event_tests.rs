@@ -44,8 +44,6 @@ impl Who {
 struct Play {
     host: Game,
     guest: Game,
-    /// Who plays: on a dedicated server the guest alone.
-    players: &'static [Who],
     base: IVec3,
     _folder: Folder,
 }
@@ -62,7 +60,8 @@ impl Play {
         Play::with(test, listen, refuse, &[Who::Guest])
     }
 
-    fn with(test: &str, listen: Value, refuse: &[&str], players: &'static [Who]) -> Play {
+    /// `players`: who plays, on a dedicated server the guest alone.
+    fn with(test: &str, listen: Value, refuse: &[&str], players: &[Who]) -> Play {
         let folder = Folder::new(&format!("events-{test}"));
         folder.add("recorder", &recorder(listen, ""));
         if !refuse.is_empty() {
@@ -77,7 +76,7 @@ impl Play {
             host.virtual_pad("");
             host.mouse_grabbed = true;
         }
-        let mut play = Play { host, guest, players, base: IVec3::ZERO, _folder: folder };
+        let mut play = Play { host, guest, base: IVec3::ZERO, _folder: folder };
         play.guest.mouse_grabbed = true;
         for rule in ["spawn_mobs false", "random_tick_speed 0", "natural_health_regeneration false"] {
             play.command(&format!("gamerule {rule}"));
@@ -719,6 +718,15 @@ fn items_that_are_held_and_let_go() {
                     assert_eq!((&hit["type"], &hit["owner"]), (&json!(kind), &who.uuid()), "{who:?}");
                     assert_eq!((&hit["block"]["id"], &hit["entity"]), (&json!("minecraft:stone"), &Value::Null));
                     assert!(hit["projectile"].is_string(), "{hit}");
+                }
+                if item == Item::CROSSBOW {
+                    // Loaded now. The next press shoots, and is asked about.
+                    p.click(who, false);
+                    p.tick(10);
+                    let heard = p.heard();
+                    assert_eq!(names(&heard), ["before.item.used", "item.used", "projectile.hit"], "{who:?}");
+                    assert_eq!(heard[0]["item"]["id"], "minecraft:charged_crossbow");
+                    assert_eq!((&heard[2]["type"], &heard[2]["owner"]), (&json!("minecraft:arrow"), &who.uuid()));
                 }
             }
         }
