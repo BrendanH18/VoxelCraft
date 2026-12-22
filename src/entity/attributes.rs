@@ -143,6 +143,12 @@ fn kind_defaults() -> &'static Value {
     PARSED.get_or_init(|| serde_json::from_str(KIND_DEFAULTS).expect("the default attributes fixture"))
 }
 
+/// v1.14 Track 6: whether `kind` (without `minecraft:`) is a living entity
+/// type of Java's.
+pub fn is_living(kind: &str) -> bool {
+    kind_defaults()["entities"].get(kind).is_some()
+}
+
 /// v1.8 Track 6: the base an entity type's attribute supplier gives `d`,
 /// `None` when the type lacks the attribute, or when `kind` (a Java entity
 /// id without `minecraft:`, or a [`crate::entity::MobKind::name`]) has no

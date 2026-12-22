@@ -1812,8 +1812,7 @@ impl Agent {
         // `hurtArmor` call) or a zero hit.
         if wear > 0.0 {
             // Fire spares netherite (`canBeHurtBy`, v1.0 second gap round R3).
-            let fire = cause.is(crate::simulation::damage::DamageTag::IsFire);
-            self.session.inventory.wear_armor_by(wear, fire);
+            self.session.inventory.wear_armor_by(wear, cause.kind);
         }
         self.session.sleeping = None;
         // v1.0 R2: `onMobHurt` at the hit (Infested's silverfish).

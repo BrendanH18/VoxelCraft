@@ -1170,7 +1170,7 @@ pub fn anvil_menu(left: Stack, right: Option<Stack>, name: Option<&str>, creativ
     if let Some(right) = right {
         // Every enchanted book carries `stored_enchantments`, empty or not.
         let book = right.item == Item::ENCHANTED_BOOK;
-        let max = left.item.durability();
+        let max = left.durability();
         if let Some(max) = max
             && repairs(left.item, right.item)
         {

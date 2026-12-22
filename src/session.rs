@@ -697,7 +697,7 @@ impl PlayerSession {
         if wear > 0
             && !self.mode.is_creative()
             && let Some(boots) = &mut self.inventory.armor[3]
-            && let Some(max) = boots.item.durability()
+            && let Some(max) = boots.durability()
         {
             let worn =
                 (0..wear).filter(|_| crate::enchant::wears(boots.enchants, true, crate::enchant::roll())).count();

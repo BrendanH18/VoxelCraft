@@ -5,11 +5,10 @@
 use std::cell::Cell;
 
 use super::{Action, Change, Selector};
-use crate::content::{bundle, fireworks::FIREWORK_ROCKET, shulker_box::MAX_CONTAINER_SLOTS};
+use crate::content::{bundle, shulker_box::MAX_CONTAINER_SLOTS};
 use crate::inventory::components::Payload;
-use crate::inventory::{Stack, stack_to_string};
+use crate::inventory::{Stack, own, stack_to_string};
 use crate::item::Item;
-use crate::session::ranged::FIREWORK_BOLT;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Component {
@@ -32,7 +31,7 @@ impl Component {
         match (self, owner.payload()) {
             (Self::Container, Some(Payload::Container(slots))) => slots.clone(),
             (Self::Bundle, Some(Payload::Bundle(items))) => items.iter().copied().map(Some).collect(),
-            (Self::Projectiles, _) if owner.item == Item::CHARGED_CROSSBOW => vec![Some(bolt(owner))],
+            (Self::Projectiles, _) => owner.charged_projectiles().into_iter().map(Some).collect(),
             _ => Vec::new(),
         }
     }
@@ -45,7 +44,6 @@ impl Component {
             Self::Bundle => matches!(owner.payload(), None | Some(Payload::Bundle(_))),
             Self::Projectiles => {
                 matches!(owner.item, Item::CROSSBOW | Item::CHARGED_CROSSBOW)
-                    && matches!(owner.payload(), None | Some(Payload::Fireworks(_)))
             }
         }
     }
@@ -54,7 +52,7 @@ impl Component {
         match self {
             Self::Container => len < MAX_CONTAINER_SLOTS,
             Self::Bundle => weight < bundle::Fraction::ONE,
-            Self::Projectiles => len == 0,
+            Self::Projectiles => len < own::MAX_CHARGED,
         }
     }
 
@@ -62,8 +60,7 @@ impl Component {
     /// the running total so a fill only weighs each offer once.
     fn accepts(self, weight: &mut bundle::Fraction, old: Option<Stack>, next: Option<Stack>) -> bool {
         match self {
-            Self::Container => true,
-            Self::Projectiles => load_bolt(Stack::new(Item::CROSSBOW, 1), next).is_some(),
+            Self::Container | Self::Projectiles => true,
             Self::Bundle => {
                 let Some(removed) = stack_weight(old) else { return false };
                 let Some(added) = stack_weight(next) else { return false };
@@ -129,7 +126,16 @@ impl Component {
                 attach(owner, Payload::Container(slots), selector.bytes_left())?
             }
             Self::Bundle => attach(owner, Payload::Bundle(merged(slots)?), selector.bytes_left())?,
-            Self::Projectiles => load_bolt(owner, slots.first().copied().flatten())?,
+            Self::Projectiles => {
+                let all: Vec<Stack> = slots.into_iter().flatten().collect();
+                let loaded = owner.with_charged(&all);
+                let bytes = loaded.payload.map_or(0, |p| p.field().len())
+                    + loaded.extra.map_or(0, |e| {
+                        e.own.get("charged_projectiles").and_then(Option::as_ref).map_or(0, String::len)
+                    });
+                bytes_left_after(selector, bytes)?;
+                loaded
+            }
         };
         Some(Change { stack: Some(result), count })
     }
@@ -187,35 +193,9 @@ fn attach(mut owner: Stack, payload: Payload, bytes_left: &Cell<usize>) -> Optio
     Some(owner)
 }
 
-/// Use the same single loaded bolt as the normal crossbow action.
-fn bolt(owner: Stack) -> Stack {
-    match owner.entity_data {
-        FIREWORK_BOLT => Stack { payload: owner.payload, ..Stack::new(FIREWORK_ROCKET, 1) },
-        crate::entity::SPECTRAL_BOLT => Stack::new(Item::SPECTRAL_ARROW, 1),
-        0 => Stack::new(Item::ARROW, 1),
-        u32::MAX => Stack::new(Item::TIPPED_ARROW, 1),
-        entity_data => Stack { entity_data, ..Stack::new(Item::TIPPED_ARROW, 1) },
-    }
-}
-
-fn load_bolt(mut owner: Stack, projectile: Option<Stack>) -> Option<Stack> {
-    owner.payload = None;
-    let Some(s) = projectile else {
-        owner.item = Item::CROSSBOW;
-        owner.entity_data = 0;
-        return Some(owner);
-    };
-    owner.item = Item::CHARGED_CROSSBOW;
-    owner.entity_data = match s.item {
-        Item::ARROW => 0,
-        Item::SPECTRAL_ARROW => crate::entity::SPECTRAL_BOLT,
-        Item::TIPPED_ARROW if s.entity_data == 0 => u32::MAX,
-        Item::TIPPED_ARROW if s.arrow_potion().is_some() => s.entity_data,
-        FIREWORK_ROCKET if matches!(s.payload(), None | Some(Payload::Fireworks(_))) => {
-            owner.payload = s.payload;
-            FIREWORK_BOLT
-        }
-        _ => return None,
-    };
-    (bolt(owner) == s).then_some(owner)
+/// Takes a written component's size from what the whole edit may write.
+fn bytes_left_after(selector: &Selector, bytes: usize) -> Option<()> {
+    let left = selector.bytes_left();
+    left.set(left.get().checked_sub(bytes).filter(|_| bytes <= own::MAX_COMPONENT)?);
+    Some(())
 }

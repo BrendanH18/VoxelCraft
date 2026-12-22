@@ -75,7 +75,7 @@ impl PlayerSession {
         let Some(stack) = self.inventory.get(slot) else { return false };
         match held_weapon(Some(stack.item)) {
             Some(Held::Trident) => {
-                let max = stack.item.durability().unwrap_or(u16::MAX);
+                let max = stack.durability().unwrap_or(u16::MAX);
                 let next_breaks = stack.damage.saturating_add(1) >= max;
                 let riptide = tr::riptide_strength(stack.active_enchants()) > 0.0;
                 !next_breaks && (!riptide || self.in_water_or_rain(world))
@@ -362,7 +362,7 @@ impl PlayerSession {
         if strength > 0.0 && !(self.in_water_or_rain(world) && !riding) {
             return None;
         }
-        let max = stack.item.durability().unwrap_or(u16::MAX);
+        let max = stack.durability().unwrap_or(u16::MAX);
         if stack.damage.saturating_add(1) >= max {
             return None;
         }

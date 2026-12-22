@@ -74,7 +74,7 @@ pub fn read_item(v: &Value) -> Result<Option<Stack>, String> {
         tag.put("components", stack_nbt::json_tag(components));
     }
     let mut stack = entity_nbt::stack_from_tag(&tag).ok_or_else(|| format!("there is no item \"{id}\""))?;
-    let most = stack.item.max_stack();
+    let most = stack.max();
     if count > u64::from(most) {
         return Err(format!("{id} stacks to {most}, not {count}"));
     }

@@ -618,7 +618,7 @@ impl Cx<'_> {
     }
 
     fn max_damage(&self) -> u16 {
-        self.stack.item.durability().unwrap_or(0)
+        self.stack.durability().unwrap_or(0)
     }
 
     fn condition(&self, p: &Cond) -> bool {
@@ -700,7 +700,7 @@ impl Cx<'_> {
                 self.using().map_or(0.0, |(used, left)| if *remaining { left as f32 } else { used as f32 })
             }
             Num::Count { normalize } => {
-                let (count, max) = (f32::from(stack.count), f32::from(stack.item.max_stack()));
+                let (count, max) = (f32::from(stack.count), f32::from(stack.max()));
                 if *normalize { (count / max).clamp(0.0, 1.0) } else { count.clamp(0.0, max) }
             }
             Num::Zero => 0.0,
@@ -1057,9 +1057,9 @@ fn default_component(stack: &Stack, component: &str) -> bool {
 /// A component's default value on `stack`'s item, where the game knows it.
 fn default_value(stack: &Stack, component: &str) -> Option<Value> {
     match component {
-        "damage" => stack.item.durability().map(|_| Value::from(0)),
-        "max_damage" => stack.item.durability().map(Value::from),
-        "max_stack_size" => Some(Value::from(stack.item.max_stack())),
+        "damage" => stack.durability().map(|_| Value::from(0)),
+        "max_damage" => stack.durability().map(Value::from),
+        "max_stack_size" => Some(Value::from(stack.max())),
         "repair_cost" => Some(Value::from(0)),
         _ => None,
     }
@@ -1091,7 +1091,7 @@ fn component_predicate(stack: &Stack, predicate: &str, value: &Value) -> bool {
     };
     match predicate {
         "damage" => {
-            let max = stack.item.durability().map(i64::from);
+            let max = stack.durability().map(i64::from);
             let Some(max) = max else { return false };
             let damage = i64::from(stack.damage);
             in_bounds(value.get("damage"), damage) && in_bounds(value.get("durability"), max - damage)

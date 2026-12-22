@@ -1263,7 +1263,7 @@ impl Server<'_> {
     }
 
     fn give(&mut self, source: &Source, targets: &Selector, stack: Stack, count: i32) -> Result<i32, String> {
-        let size = i32::from(stack.item.max_stack());
+        let size = i32::from(stack.max());
         let name = format!("[{}]", item_name(&stack));
         if count > size * 100 {
             return Err(format!("Can't give more than {} of {name}", size * 100));

@@ -553,7 +553,7 @@ impl World {
     /// Unbreaking may spare each point; a worn-out tool is gone.
     pub(super) fn wear_dispensed(&mut self, p: IVec3, slot: usize, amount: u16) {
         let Some(mut stack) = self.container_stack(p, slot) else { return };
-        let Some(max) = stack.item.durability() else { return };
+        let Some(max) = stack.durability() else { return };
         let uses = (0..amount).filter(|_| crate::enchant::wears(stack.enchants, false, crate::enchant::roll())).count();
         stack.damage = stack.damage.saturating_add(uses as u16);
         self.set_container_stack(p, slot, (stack.damage < max).then_some(stack));

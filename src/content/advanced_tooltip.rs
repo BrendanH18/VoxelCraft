@@ -17,8 +17,7 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
-use crate::inventory::Stack;
-use crate::inventory::components::Payload;
+use crate::inventory::{Stack, own};
 use crate::item::Item;
 
 /// The colour of a line: Java's default white, or `ChatFormatting.DARK_GRAY`.
@@ -81,17 +80,7 @@ pub fn java_id(stack: &Stack) -> String {
     if let Some(id) = tables().ids.get(&item) {
         return (*id).to_string();
     }
-    if stack.lingering_contents().is_some() && item.as_potion().is_none() && item.as_splash_potion().is_none() {
-        "lingering_potion".into()
-    } else if stack.arrow_potion().is_some()
-        && item.as_potion().is_none()
-        && item.as_splash_potion().is_none()
-        && item != Item::LINGERING_POTION
-    {
-        "tipped_arrow".into()
-    } else {
-        item_java_id(item)
-    }
+    if item == Item::TIPPED_ARROW { "tipped_arrow".into() } else { item_java_id(item) }
 }
 
 /// [`java_id`] of an item alone, without what only a stack tells (a
@@ -107,85 +96,50 @@ pub fn item_java_id(item: Item) -> String {
         "splash_potion".into()
     } else if item == Item::LINGERING_POTION {
         "lingering_potion".into()
+    } else if item == Item::CHARGED_CROSSBOW {
+        // v1.14 Track 6: Java's crossbow with `charged_projectiles`, which
+        // has a number of its own here.
+        "crossbow".into()
     } else {
         item.name().replace(' ', "_")
     }
 }
 
-/// The components a stack sets, by Java name (only those the fixture tracks).
-pub fn set_components(stack: &Stack) -> Vec<&'static str> {
-    let mut out = Vec::new();
-    if stack.name.as_str().is_some_and(|n| !n.is_empty()) {
-        out.push("custom_name");
-    }
-    if stack.damage > 0 {
-        out.push("damage");
-    }
-    if !stack.enchants.is_empty() {
-        out.push(if stack.item == Item::ENCHANTED_BOOK { "stored_enchantments" } else { "enchantments" });
-    }
-    if stack.repair_cost > 0 {
-        out.push("repair_cost");
-    }
-    if stack.lodestone.is_some() {
-        out.push("lodestone_tracker");
-    }
-    if stack.map_id.is_some() {
-        out.push("map_id");
-    }
-    if stack.trim.is_some() {
-        out.push("trim");
-    }
-    match stack.payload() {
-        Some(Payload::Bundle(_)) => out.push("bundle_contents"),
-        Some(Payload::WritableBook(_)) => out.push("writable_book_content"),
-        Some(Payload::WrittenBook(_)) => out.push("written_book_content"),
-        Some(Payload::Banner(p)) => {
-            if !p.layers.is_empty() {
-                out.push("banner_patterns");
-            }
-            if p.base.is_some() {
-                out.push("base_color");
-            }
-        }
-        Some(Payload::Container(_)) => out.push("container"),
-        Some(Payload::Fireworks(_)) if stack.item == Item::CHARGED_CROSSBOW => out.push("charged_projectiles"),
-        Some(Payload::Fireworks(_)) => out.push("fireworks"),
-        Some(Payload::Explosion(_)) => out.push("firework_explosion"),
-        Some(Payload::Pot(_)) => out.push("pot_decorations"),
-        Some(Payload::RabbitVariant(_)) => out.push("rabbit/variant"),
-        Some(Payload::WolfVariant(_)) => out.push("wolf/variant"),
-        Some(Payload::VillagerVariant(_)) => out.push("villager/variant"),
-        None => {}
-    }
-    // v1.1 Track 5: the extra slot's components.
-    if let Some(e) = stack.extra {
-        for (set, id) in [
-            (e.can_break.is_some(), "can_break"),
-            (e.can_place_on.is_some(), "can_place_on"),
-            (e.lock.is_some(), "lock"),
-            (e.note_block_sound.is_some(), "note_block_sound"),
-            (e.profile.is_some(), "profile"),
-        ] {
-            if set {
-                out.push(id);
-            }
-        }
-    }
-    out
-}
-
-/// `components.size()`: the item's defaults plus what the stack adds.
-/// `None` for an item the fixture doesn't list.
+/// `components.size()`: the item's defaults, with what the stack adds to
+/// them and without what it takes away. `None` for an item the fixture
+/// doesn't list.
 pub fn component_count(stack: &Stack) -> Option<usize> {
     let (count, tracked) = tables().defaults.get(&java_id(stack))?;
-    Some(count + set_components(stack).into_iter().filter(|c| !tracked.iter().any(|t| t == c)).count())
+    // `DataComponents.COMMON_ITEM_COMPONENTS`' that a stack can set here.
+    let common =
+        ["max_stack_size", "lore", "attribute_modifiers", "rarity", "tooltip_display", "item_name", "item_model"];
+    let has = |id: &str| {
+        common.contains(&id)
+            || tracked.iter().any(|t| t == id)
+            || (id == "suspicious_stew_effects" && stack.item == Item::SUSPICIOUS_STEW)
+            || (id == "block_state" && stack.hive.is_some())
+            || own::kind(id).is_some_and(|k| own::default_json(stack, k).is_some())
+            || crate::loot_data::component_preds::has_default_component(stack, id)
+    };
+    // The game's own data is in `custom_data` where commands see it, and is
+    // Java's default `bees` of a beehive.
+    let plain_data = stack.extra.is_none_or(|e| e.custom_data.is_none());
+    let (mut added, mut gone) = (0, 0);
+    for key in crate::loot_data::predicate::components(stack).keys() {
+        let short = |k: &str| k.strip_prefix("minecraft:").unwrap_or(k).to_owned();
+        match key.strip_prefix('!') {
+            Some(id) => gone += usize::from(has(&short(id))),
+            None if plain_data && key == "minecraft:custom_data" => {}
+            None => added += usize::from(!has(&short(key))),
+        }
+    }
+    Some((count + added).saturating_sub(gone))
 }
 
 /// The advanced lines Java adds at the end of a stack's tooltip.
 pub fn lines(stack: &Stack) -> Vec<(String, Colour)> {
     let mut out = Vec::new();
-    if let Some(max) = stack.item.durability().filter(|_| stack.damage > 0) {
+    if let Some(max) = stack.durability().filter(|_| stack.damage > 0) {
         out.push((format!("Durability: {} / {max}", max.saturating_sub(stack.damage)), Colour::White));
     }
     let id = crate::loot_data::full_id(&java_id(stack));
@@ -202,6 +156,7 @@ pub fn lines(stack: &Stack) -> Vec<(String, Colour)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inventory::components::Payload;
 
     #[test]
     fn plain_and_patched_stacks_count_javas_components() {

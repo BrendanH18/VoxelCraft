@@ -279,7 +279,10 @@ fn validate(stack: Stack, id: &str) -> Option<Stack> {
 /// The template's components set over `stack` (`DataComponentPatch` applied).
 pub fn with_components(stack: Stack, components: Option<&Map<String, Value>>) -> Stack {
     match components {
-        Some(c) if !c.is_empty() => crate::loot_data::function::set_components(&stack, c).unwrap_or(stack),
+        Some(c) if !c.is_empty() => {
+            let plain = Stack { count: stack.count.min(stack.max()), ..stack };
+            crate::loot_data::function::set_components(&stack, c).unwrap_or(plain)
+        }
         _ => stack,
     }
 }
@@ -290,7 +293,10 @@ fn result(v: &Value) -> Result<(Option<Stack>, Option<Box<ResultPatch>>), String
         Value::String(s) => (s.as_str(), 1, None),
         _ => (v.get("id").and_then(Value::as_str).ok_or("No key id in MapLike")?, count(v)?, components(v)?),
     };
-    let base = java_item(id)?.and_then(|item| validate(Stack::new(item, n), id));
+    // v1.14 Track 6: a result may set how many of it make a stack.
+    let sized = c.as_ref().is_some_and(|c| c.keys().any(|k| crate::loot_data::short_id(k) == "max_stack_size"));
+    let base = java_item(id)?
+        .and_then(|item| if sized { Some(Stack::new(item, n)) } else { validate(Stack::new(item, n), id) });
     let patch =
         c.filter(|c| !c.is_empty()).map(|components| Box::new(ResultPatch { components, applied: OnceLock::new() }));
     Ok((base, patch))

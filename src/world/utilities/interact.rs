@@ -135,7 +135,7 @@ pub fn use_block(
             world.wobble_pot(pos, super::pots::WOBBLE_POSITIVE);
             let bend = world
                 .decorated_pot_item(pos)
-                .map_or(0, |s| (u32::from(s.count) * 100 / u32::from(s.item.max_stack().max(1))) as u8);
+                .map_or(0, |s| (u32::from(s.count) * 100 / u32::from(s.max().max(1))) as u8);
             return Some(Effect::PotFilled { bend });
         }
         // R16c: `useWithoutItem`'s `DECORATED_POT_INSERT_FAIL` (1, 1).

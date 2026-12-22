@@ -376,7 +376,7 @@ impl<'a> Server<'a> {
     ) -> Option<crate::inventory::Stack> {
         self.with_compute_context(source, None, None, |ctx| {
             modifier.apply(stack, ctx).map(|mut s| {
-                s.count = s.count.min(s.item.max_stack());
+                s.count = s.count.min(s.max());
                 s
             })
         })

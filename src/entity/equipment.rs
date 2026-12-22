@@ -333,7 +333,7 @@ impl Equipment {
                 continue;
             }
             let mut stack = stack;
-            if !preserve && let Some(max) = stack.item.durability() {
+            if !preserve && let Some(max) = stack.durability() {
                 stack.damage = reroll_wear(max, rng);
             }
             out.push(stack);

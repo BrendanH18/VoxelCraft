@@ -293,7 +293,7 @@ fn transfer(slots: &mut [Option<Stack>], cargo: &mut Option<Stack>) -> bool {
                     return true;
                 }
                 Some(s) if s.stacks_with(&hand) => {
-                    let n = hand.count.min(s.item.max_stack().saturating_sub(s.count));
+                    let n = hand.count.min(s.max().saturating_sub(s.count));
                     s.count += n;
                     hand.count -= n;
                     if hand.count == 0 {

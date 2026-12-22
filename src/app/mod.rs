@@ -1918,9 +1918,8 @@ impl Game {
         let (wear, taken) = self.hurt_player(amount, cause, true);
         // `hurtArmor` wears by what landed (a stronger hit's excess); fire
         // spares netherite (v1.0 second gap round R3).
-        let fire = cause.is(voxelcraft::simulation::damage::DamageTag::IsFire);
         if taken > 0.0 && wear > 0.0 && self.session.mode.is_survival() {
-            for item in self.session.inventory.wear_armor_by(wear, fire) {
+            for item in self.session.inventory.wear_armor_by(wear, cause.kind) {
                 self.show_popup(&format!("{} broke", capitalize(item.name())));
                 self.audio.play_event(voxelcraft::event_cues::Cue::ItemBreak, None, None);
             }

@@ -61,7 +61,7 @@ impl World {
                 self.utilities.decorated.insert(p, one);
                 true
             }
-            Some(s) if s.stacks_with(&one) && s.count < s.item.max_stack() => {
+            Some(s) if s.stacks_with(&one) && s.count < s.max() => {
                 s.count += 1;
                 true
             }

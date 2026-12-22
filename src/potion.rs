@@ -99,7 +99,7 @@ pub static POTIONS: [PotionInfo; 47] = [
 ];
 
 /// Java's colour of water and of the effectless bases.
-const WATER_COLOUR: [u8; 3] = [0x38, 0x5D, 0xC6];
+pub(crate) const WATER_COLOUR: [u8; 3] = [0x38, 0x5D, 0xC6];
 
 impl Potion {
     pub const COUNT: usize = POTIONS.len();

@@ -361,10 +361,12 @@ pub fn stack_title(stack: &crate::inventory::Stack, capitalized: String) -> Stri
         let own = stack.display_name() == title;
         return own.then(|| mod_title(stack.item)).flatten().unwrap_or(capitalized);
     }
-    if !any() || stack.display_name() != stack.item.name() {
+    // v1.14 Track 6: a loaded crossbow is Java's crossbow.
+    let item = if stack.item == crate::item::Item::CHARGED_CROSSBOW { crate::item::Item::CROSSBOW } else { stack.item };
+    if !any() || stack.display_name() != item.name() {
         return capitalized;
     }
-    item_key(stack.item).and_then(get).unwrap_or(capitalized)
+    item_key(item).and_then(get).unwrap_or(capitalized)
 }
 
 #[cfg(test)]

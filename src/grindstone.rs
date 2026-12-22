@@ -11,7 +11,7 @@ pub fn accepts(item: Item) -> bool {
 /// Grindstone slots accept damageable items and stacks with actual
 /// enchantments (including stored ones). An empty enchanted book won't do.
 pub fn accepts_stack(stack: &Stack) -> bool {
-    stack.item.durability().is_some() || !stack.enchants.is_empty()
+    stack.durability().is_some() || !stack.enchants.is_empty()
 }
 
 pub fn result(left: Option<Stack>, right: Option<Stack>) -> Option<AnvilResult> {
@@ -23,7 +23,7 @@ pub fn result(left: Option<Stack>, right: Option<Stack>) -> Option<AnvilResult> 
         if a.item != b.item {
             return None;
         }
-        if let Some(max) = a.item.durability() {
+        if let Some(max) = a.durability() {
             let remaining = u32::from(max.saturating_sub(a.damage))
                 + u32::from(max.saturating_sub(b.damage))
                 + u32::from(max) * 5 / 100;
@@ -31,7 +31,7 @@ pub fn result(left: Option<Stack>, right: Option<Stack>) -> Option<AnvilResult> 
         } else {
             // `mergeItems`: two of an item that doesn't wear out merge only
             // if they're identical and it stacks (so never enchanted books).
-            if a != b || a.item.max_stack() < 2 {
+            if a != b || a.max() < 2 {
                 return None;
             }
             out.count = 2;

@@ -1,12 +1,11 @@
 //! v1.1 Track 5: Java's `ItemArgument` for `/give`: an item id with an
 //! optional component list, `stone[can_place_on={blocks:"dirt"}]`, whose
-//! values are SNBT (`ItemParser`, `SnbtGrammar`). Commands are the only way
-//! Java's items get `lock`, `can_place_on`, `can_break`, `profile` or
-//! `note_block_sound`; `custom_name` is also read. v1.10 Track 6: so are
-//! the components the item predicates test that the game's stacks keep
-//! ([`KEPT`]: bundle and container contents, books, fireworks, trims,
-//! banner patterns, pot decorations and mob variants). Any other component
-//! is refused with an error rather than ignored.
+//! values are SNBT (`ItemParser`, `SnbtGrammar`), `!component` taking one
+//! of the item's own away. Every component the game's stacks keep is read:
+//! `inventory::extra`'s (`lock`, `can_place_on`, `custom_data`, …),
+//! `inventory::own`'s (v1.14 Track 6: `attribute_modifiers`,
+//! `potion_contents`, `food`, …), `custom_name` and those of [`KEPT`]. Any
+//! other component is refused with an error rather than ignored.
 
 use serde_json::{Map, Number, Value};
 
@@ -54,10 +53,30 @@ pub fn parse(arg: &str) -> Result<Stack, String> {
     let mut p = Snbt { s: body.as_bytes(), i: 0, depth: 0 };
     let mut extra = crate::inventory::extra::Extra::default();
     let mut kept: Vec<(String, Value)> = Vec::new();
+    // v1.14 Track 6: `inventory::own`'s, `None` for one taken away.
+    let mut own: Vec<(&'static str, Option<Value>)> = Vec::new();
     p.ws();
     while p.i < p.s.len() {
         if p.peek() == Some(b'!') {
-            return Err("removing components isn't supported".into());
+            p.i += 1;
+            let key = p.key(true)?;
+            let id = key.trim_start_matches("minecraft:");
+            match crate::inventory::own::kind(id) {
+                Some(id) => own.push((id, None)),
+                // The item has none of its own to lose.
+                None if crate::inventory::extra::MODELLED.contains(&id) || KEPT.contains(&id) => {}
+                None => return Err(format!("removing the {id} component isn't supported here")),
+            }
+            p.ws();
+            match p.peek() {
+                Some(b',') => {
+                    p.i += 1;
+                    p.ws();
+                    continue;
+                }
+                None => break,
+                _ => return Err("expected , or ] between components".into()),
+            }
         }
         let key = p.key(true)?;
         p.ws();
@@ -71,7 +90,9 @@ pub fn parse(arg: &str) -> Result<Stack, String> {
             }
             other if KEPT.contains(&other) => kept.push((other.to_string(), value)),
             other => {
-                if !extra.set_json(other, &value)? {
+                if let Some(id) = crate::inventory::own::kind(other) {
+                    own.push((id, Some(value)));
+                } else if !extra.set_json(other, &value)? {
                     return Err(format!("the {other} component isn't supported here"));
                 }
             }
@@ -90,14 +111,25 @@ pub fn parse(arg: &str) -> Result<Stack, String> {
     if !kept.is_empty() {
         stack = with_kept(stack, &kept)?;
     }
+    for (id, value) in own {
+        stack = stack.with_own(id, value.as_ref())?;
+    }
+    // `ItemInput.createItemStack`.
+    stack.check_size().map_err(|e| format!("Malformed item: {e}"))?;
     Ok(stack)
 }
 
-/// v1.10 Track 6: the components besides [`crate::inventory::extra`]'s
-/// that `/give` takes, read as `/data` reads them
-/// ([`crate::commands::stack_nbt`]): the stack's payload, `trim` and the
-/// mob variants.
-const KEPT: [&str; 13] = [
+/// v1.10 Track 6: the components besides [`crate::inventory::extra`]'s and
+/// [`crate::inventory::own`]'s that `/give` takes, read as `/data` reads
+/// them ([`crate::commands::stack_nbt`]).
+const KEPT: [&str; 20] = [
+    "damage",
+    "enchantments",
+    "stored_enchantments",
+    "repair_cost",
+    "dyed_color",
+    "lodestone_tracker",
+    "map_id",
     "bundle_contents",
     "container",
     "writable_book_content",
@@ -126,14 +158,17 @@ fn with_kept(stack: Stack, kept: &[(String, Value)]) -> Result<Stack, String> {
     let out = crate::commands::entity_nbt::stack_from_tag(&tag).ok_or("the components aren't valid")?;
     let back = crate::commands::entity_nbt::stack_tag(&out);
     let have = back.compound("components");
-    for (k, _) in kept {
+    for (k, v) in kept {
+        // One set to what every item has isn't in the tag.
+        let plain = v.as_i64() == Some(0) || v.as_object().is_some_and(Map::is_empty);
+        if plain && matches!(k.as_str(), "damage" | "repair_cost" | "enchantments" | "stored_enchantments") {
+            continue;
+        }
         if !have.is_some_and(|c| c.get(&format!("minecraft:{k}")).is_some()) {
             return Err(format!("the {k} component isn't valid here"));
         }
     }
-    // Only what the kept components set: the name's styles, the item (a
-    // potion's own) and the rest stay as parsed.
-    Ok(Stack { payload: out.payload, trim: out.trim, ..stack })
+    Ok(Stack { name: stack.name, extra: stack.extra, ..out })
 }
 
 /// v1.4 Track 5: one SNBT value at the start of `text` as JSON, and where it
@@ -389,8 +424,9 @@ mod tests {
 
     #[test]
     fn unknown_or_unsupported_components_are_errors() {
-        assert!(parse("stone[damage=3]").is_err());
-        assert!(parse("stone[!can_break]").is_err());
+        assert!(parse("stone[kinetic_weapon={}]").is_err());
+        assert!(parse("stone[!kinetic_weapon]").is_err());
+        assert!(parse("stone[!can_break]").is_ok());
         // v1.10 Track 6: `state`, `nbt` and the component matchers are read.
         assert!(parse(r#"stone[can_place_on={blocks:"dirt",state:{snowy:"true"}}]"#).is_ok());
         assert!(parse(r#"stone[can_place_on={blocks:"dirt",flavour:"sweet"}]"#).is_err());

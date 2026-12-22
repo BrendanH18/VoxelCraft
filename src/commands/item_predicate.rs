@@ -15,7 +15,7 @@
 use serde_json::Value;
 
 use super::reader::{Parse, Reader};
-use crate::inventory::Stack;
+use crate::inventory::{Stack, own};
 use crate::loot_data::number::Bounds;
 use crate::loot_data::predicate::{ComponentPred, components, json_equal};
 
@@ -305,8 +305,13 @@ impl Term {
 /// has, and the durability components of a damageable item.
 fn has(stack: &Stack, id: &str) -> bool {
     let short = id.strip_prefix("minecraft:").unwrap_or(id);
+    // v1.14 Track 6: a stack may lack what its item has.
+    if stack.removes(short) {
+        return false;
+    }
     EVERY_ITEM.contains(&short)
-        || (matches!(short, "damage" | "max_damage") && stack.item.durability().is_some())
+        || (matches!(short, "damage" | "max_damage") && stack.durability().is_some())
+        || own::kind(short).is_some_and(|k| own::default_json(stack, k).is_some())
         // v1.10 Track 6: the other prototype components the 26.4 reports
         // list.
         || crate::loot_data::component_preds::has_default_component(stack, short)
@@ -320,10 +325,15 @@ fn value(stack: &Stack, id: &str) -> Option<Value> {
     if let Some(v) = components(stack).get(id) {
         return Some(v.clone());
     }
+    let short = id.strip_prefix("minecraft:").unwrap_or(id);
+    if stack.removes(short) {
+        return None;
+    }
+    if let Some(kind) = own::kind(short) {
+        return own::default_json(stack, kind).and_then(|v| serde_json::from_str(&v).ok());
+    }
     match id {
-        "minecraft:max_stack_size" => Some(Value::from(stack.item.max_stack())),
-        "minecraft:max_damage" => stack.item.durability().map(Value::from),
-        "minecraft:damage" => stack.item.durability().map(|_| Value::from(stack.damage)),
+        "minecraft:damage" => stack.durability().map(|_| Value::from(stack.damage)),
         "minecraft:enchantments" => Some(Value::Object(Default::default())),
         "minecraft:lore" => Some(Value::Array(Vec::new())),
         "minecraft:repair_cost" => Some(Value::from(0)),

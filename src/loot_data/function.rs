@@ -1,12 +1,12 @@
 //! `LootItemFunction`: Java 26.3's `LootItemFunctions`, the types an item
 //! modifier file, a loot table's `functions` and `/item modify` use.
 //!
-//! A function whose component the game's stacks don't keep (attribute
-//! modifiers, book content, fireworks, banner patterns,
-//! container contents, custom model data, tooltip display) leaves the stack
+//! A function that doesn't run here (book content, fireworks, banner
+//! patterns, container contents, custom model data) leaves the stack
 //! as it was; the verification record lists them. v1.8 Track 1: stacks
 //! keep `custom_data`, and `copy_components`, `copy_state`,
-//! `copy_custom_data` and `set_custom_data` run.
+//! `copy_custom_data` and `set_custom_data` run. v1.14 Track 6: so do
+//! `set_attributes` and `toggle_tooltips`.
 
 use serde_json::Value;
 
@@ -14,7 +14,7 @@ use super::condition::{equipment_level, stack_level};
 use super::number::{Float, Int, IntLimit, kind};
 use super::predicate::ItemPred;
 use super::{Condition, Ctx, Who, field, full_id, opt_bool, short_id, string};
-use crate::inventory::Stack;
+use crate::inventory::{Stack, own};
 use crate::item::Item;
 
 /// A function and its optional `condition`.
@@ -73,6 +73,12 @@ pub enum Kind {
     CopyCustomData(NbtSource, Vec<CopyOp>),
     /// v1.8 Track 1: `set_custom_data`: the compound merged in.
     SetCustomData(crate::nbt::Compound),
+    /// v1.14 Track 6: `set_attributes`: the modifiers, and whether they
+    /// replace the stack's.
+    SetAttributes(Vec<AttributeEntry>, bool),
+    /// v1.14 Track 6: `toggle_tooltips`: component ids, and whether each
+    /// one's lines show.
+    ToggleTooltips(Vec<(String, bool)>),
     Discard,
     /// A type whose component the game doesn't keep: no change.
     Unsupported(String),
@@ -198,6 +204,44 @@ fn id_list(v: &Value, key: &str) -> Result<Option<Vec<String>>, String> {
                 .collect()
         })
         .transpose()
+}
+
+/// v1.14 Track 6: `SetAttributesFunction.Modifier`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AttributeEntry {
+    id: String,
+    attribute: &'static str,
+    operation: crate::entity::attributes::Operation,
+    amount: Float,
+    /// One is drawn each time.
+    slots: Vec<own::SlotGroup>,
+}
+
+impl AttributeEntry {
+    fn parse(v: &Value) -> Result<Self, String> {
+        let slot = |v: &Value| {
+            let name = v.as_str().ok_or("Not a string")?;
+            own::SlotGroup::from_name(name).ok_or_else(|| format!("Unknown element name:{name}"))
+        };
+        let slots = match field(v, "slot")? {
+            Value::Array(a) => a.iter().map(slot).collect::<Result<Vec<_>, String>>()?,
+            one => vec![slot(one)?],
+        };
+        if slots.is_empty() {
+            return Err("List must have contents".into());
+        }
+        let (attribute, operation) = (string(v, "attribute")?, string(v, "operation")?);
+        Ok(Self {
+            id: full_id(string(v, "id")?),
+            attribute: crate::entity::attributes::by_id(attribute)
+                .ok_or_else(|| format!("Unknown registry key: {attribute}"))?
+                .id,
+            operation: crate::entity::attributes::operation_from(operation)
+                .ok_or_else(|| format!("Unknown element name:{operation}"))?,
+            amount: Float::parse(field(v, "amount")?)?,
+            slots,
+        })
+    }
 }
 
 /// `LootItemFunctions.CODEC`: an id, a typed object, or a list (a sequence).
@@ -333,8 +377,24 @@ impl Function {
                 },
                 other => return Err(format!("Not a compound tag: {other}")),
             }),
-            "set_attributes"
-            | "set_contents"
+            "set_attributes" => Kind::SetAttributes(
+                field(v, "modifiers")?
+                    .as_array()
+                    .ok_or("Not a list")?
+                    .iter()
+                    .map(AttributeEntry::parse)
+                    .collect::<Result<_, _>>()?,
+                opt_bool(v, "replace", true)?,
+            ),
+            "toggle_tooltips" => Kind::ToggleTooltips(
+                field(v, "toggles")?
+                    .as_object()
+                    .ok_or("Not a map")?
+                    .iter()
+                    .map(|(k, on)| Ok((full_id(k), super::json_bool(on).ok_or("Not a boolean")?)))
+                    .collect::<Result<_, String>>()?,
+            ),
+            "set_contents"
             | "modify_contents"
             | "set_loot_table"
             | "fill_player_head"
@@ -345,7 +405,6 @@ impl Function {
             | "set_book_cover"
             | "set_written_book_pages"
             | "set_writable_book_pages"
-            | "toggle_tooltips"
             | "set_custom_model_data" => Kind::Unsupported(full_id(t)),
             other => return Err(format!("Unknown loot function type: {other}")),
         };
@@ -442,7 +501,7 @@ impl Function {
                 }
             }
             Kind::SetDamage(damage, add) => {
-                if let Some(max) = s.item.durability().filter(|&m| m > 0) {
+                if let Some(max) = s.durability().filter(|&m| m > 0) {
                     let base = if *add { 1.0 - s.damage as f32 / max as f32 } else { 0.0 };
                     let pct = 1.0 - (damage.get(ctx) + base).clamp(0.0, 1.0);
                     s.damage = (pct * max as f32).floor() as u16;
@@ -456,8 +515,13 @@ impl Function {
                 };
                 if let Some(text) = text {
                     if *item_name {
-                        if let Some(n) = text_of(&text).and_then(|t| crate::inventory::ItemName::new(&t)) {
+                        // v1.14 Track 6: any text; a translation key alone
+                        // is `Stack::item_name`.
+                        let key = text_of(&text).and_then(|t| crate::inventory::ItemName::new(&t));
+                        if let Some(n) = key.filter(|n| text["translate"].as_str() == Some(n.key())) {
                             s.item_name = Some(n);
+                        } else if let Ok(with) = s.with_own("item_name", Some(&text)) {
+                            *s = with;
                         }
                     } else if let Some(name) = crate::text::from_json(&text) {
                         s.name = crate::inventory::StackName::styled(&name).unwrap_or_default();
@@ -481,9 +545,35 @@ impl Function {
                 if s.item == Item::SUSPICIOUS_STEW && !effects.is_empty() {
                     let (id, duration) = &effects[ctx.rng.bounded(effects.len() as u32) as usize];
                     let duration = duration.get(ctx);
-                    if let Some(code) = crate::entity::mooshroom::loot_stew_code(id, duration.max(0) as u32) {
-                        s.entity_data = code;
+                    if let Some(effect) = crate::simulation::effects::Effect::from_id(short_id(id)) {
+                        let ticks = if effect.is_instantaneous() { duration } else { duration.saturating_mul(20) };
+                        let mut all = s.stew_effects();
+                        all.push((effect, ticks.max(0) as u32));
+                        let json = crate::inventory::own::stew_json(&all);
+                        if let Ok(with) = s.with_own("suspicious_stew_effects", Some(&json)) {
+                            *s = with;
+                        }
                     }
+                }
+            }
+            Kind::SetAttributes(entries, replace) => {
+                let mut all = if *replace { Vec::new() } else { s.modifiers() };
+                for e in entries {
+                    let slot = e.slots[ctx.rng.bounded(e.slots.len() as u32) as usize];
+                    let amount = f64::from(e.amount.get(ctx));
+                    // `ItemAttributeModifiers.withModifierAdded`.
+                    all.retain(|m| m.attribute != e.attribute || m.id != e.id);
+                    all.push(own::Modifier {
+                        attribute: e.attribute,
+                        id: e.id.clone(),
+                        amount,
+                        operation: e.operation,
+                        slot,
+                        display: own::Display::Default,
+                    });
+                }
+                if let Ok(with) = s.with_own("attribute_modifiers", Some(&own::modifiers_json(&all))) {
+                    *s = with;
                 }
             }
             Kind::LimitCount(limit) => s.count = limit.apply(ctx, s.count as i32).clamp(0, 255) as u8,
@@ -633,6 +723,17 @@ impl Function {
                     *s = crate::inventory::extra::with_extra(*s, |e| e.set_custom_data(data));
                 }
             }
+            Kind::ToggleTooltips(toggles) => {
+                let mut display = s.extra.and_then(|e| e.get().tooltip_display.clone()).unwrap_or_default();
+                for (id, shown) in toggles {
+                    display.hidden_components.retain(|c| c != id);
+                    if !shown {
+                        display.hidden_components.push(id.clone());
+                    }
+                }
+                let display = (display != Default::default()).then_some(display);
+                *s = crate::inventory::extra::with_extra(*s, |e| e.tooltip_display = display);
+            }
             Kind::Unsupported(_) => {}
             Kind::Reference(_) | Kind::Sequence(_) | Kind::Filtered(..) | Kind::Discard => unreachable!(),
         }
@@ -643,6 +744,18 @@ impl Function {
 /// `set_potion` on the game's potion items: a potion's item carries it, a
 /// tipped arrow or lingering potion its `entity_data`.
 pub fn set_potion(s: &mut Stack, name: &str, potion: crate::potion::Potion) {
+    // v1.14 Track 6: `PotionContents.withPotion` keeps its colour, effects
+    // and name; any other item takes the component.
+    let holds = s.potion_contents();
+    let set = s.own().is_some_and(|o| o.potion.is_some());
+    if set || holds.is_none() {
+        let holds = holds.map(std::borrow::Cow::into_owned).unwrap_or_default();
+        let with = own::PotionContents { potion: Some(potion), ..holds };
+        if let Ok(changed) = s.with_own("potion_contents", Some(&own::potion_json(&with))) {
+            *s = changed;
+        }
+        return;
+    }
     match name {
         "lingering_potion" | "tipped_arrow" => s.entity_data = u32::from(potion.0) + 1,
         "splash_potion" => s.item = Item::splash_potion(potion),
@@ -664,14 +777,16 @@ pub(crate) fn set_components(s: &Stack, components: &serde_json::Map<String, Val
     for (k, v) in components {
         if let Some(removed) = k.strip_prefix('!') {
             own.remove(&full_id(removed));
+            own.put(format!("!{}", full_id(removed)), crate::nbt::Tag::Compound(Default::default()));
             continue;
         }
         let id = full_id(k);
-        match short_id(&id) {
-            "damage" | "custom_name" | "enchantments" | "repair_cost" => {
-                own.put(id.clone(), super::json_nbt(v));
-            }
-            _ => extra.push((id, v.clone())),
+        own.remove(&format!("!{id}"));
+        if crate::inventory::extra::MODELLED.contains(&short_id(&id)) {
+            extra.push((id, v.clone()));
+        } else {
+            // v1.14 Track 6: every other component as `/data` reads it.
+            own.put(id, super::json_nbt(v));
         }
     }
     tag.put("components", crate::nbt::Tag::Compound(own));
@@ -681,7 +796,9 @@ pub(crate) fn set_components(s: &Stack, components: &serde_json::Map<String, Val
             let _ = e.set_json(short_id(&id), &v);
         });
     }
-    Some(out)
+    // `ItemStack.applyComponentsAndValidate`: a patch that makes an
+    // impossible stack changes nothing.
+    out.check_size().is_ok().then_some(out)
 }
 
 /// `CompoundTag.merge` at the root.
@@ -752,7 +869,8 @@ pub(crate) fn copy_components(s: &Stack, from: &crate::nbt::Compound, keep: impl
                     own.put("minecraft:custom_data", Tag::Compound(data));
                 }
             }
-            _ if keep(&id) => {
+            _ if !id.starts_with('!') && keep(&id) => {
+                own.remove(&format!("!{id}"));
                 own.put(id, value.clone());
                 changed = true;
             }

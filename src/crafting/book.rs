@@ -548,6 +548,10 @@ fn table() -> &'static Table {
                 (width, height) = (x1 - x0 + 1, y1 - y0 + 1);
             }
             let group = raw.group.map(Cow::Borrowed);
+            // v1.14 Track 6: a stew's effect is its flower's, as crafting
+            // gives it.
+            let flower = ingredients.iter().flatten().find_map(|&i| crate::entity::mooshroom::flower_effect(i));
+            let stew = flower.filter(|_| result == Item::SUSPICIOUS_STEW).unwrap_or(0);
             by_id[i] = Some(recipes.len() as u16);
             recipes.push(BookRecipe {
                 id: RecipeId(i as u16),
@@ -558,7 +562,7 @@ fn table() -> &'static Table {
                 height,
                 ingredients,
                 slots,
-                result: Stack::new(result, raw.count),
+                result: Stack { entity_data: stew, ..Stack::new(result, raw.count) },
             });
         }
         Table { recipes, by_id, items }

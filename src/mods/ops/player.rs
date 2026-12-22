@@ -208,7 +208,7 @@ fn give(ctx: &mut Ctx, args: &Args) -> OpResult {
     let i = people::one(ctx, args)?;
     people::alive(ctx, i)?;
     let stack = people::item(ctx, &args.value("item"))?.ok_or("\"item\" is empty")?;
-    let size = i32::from(stack.item.max_stack());
+    let size = i32::from(stack.max());
     let count = args.int_or("count", 1, 100 * size, i32::from(stack.count))?;
     let drop = args.bool_or("drop", false)?;
     let stacks = (count as u64).div_ceil(size as u64);
