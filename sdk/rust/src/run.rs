@@ -259,7 +259,7 @@ pub fn halves<A: 'static, B: 'static>(server: Start<A>, client: Start<B>) {
 pub fn only<S: 'static>(half: Side, run: Start<S>) {
     if side() != half {
         let half = if half == Side::Server { "client" } else { "server" };
-        panic!("this code has no {half} half; take \"{half}\" out of mod.json");
+        stop(&format!("this code has no {half} half; take \"{half}\" out of mod.json"));
     }
     start(run);
 }
@@ -270,14 +270,26 @@ fn side() -> Side {
         // Two lines, where the log's are one.
         crate::log(crate::Log::Error, &info.to_string().replace(":\n", ": "));
     }));
-    game::side().unwrap_or_else(|e| panic!("{e}"))
+    game::side().unwrap_or_else(|e| stop(&e.to_string()))
+}
+
+/// Has the game stop the mod, with the reason in its log. It is no panic,
+/// whose place in this file would tell the mod's author nothing.
+fn stop(why: &str) -> ! {
+    #[cfg(target_arch = "wasm32")]
+    {
+        crate::log(crate::Log::Error, why);
+        std::process::abort()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    panic!("{why}")
 }
 
 /// Runs a start function and subscribes to what it wants to hear.
 pub fn start<S: 'static>(run: Start<S>) {
     let mut on = Handlers::new();
-    let mut state = run(&mut on).unwrap_or_else(|e| panic!("the mod can't start: {e}"));
-    on.subscribe().unwrap_or_else(|e| panic!("the mod can't start: {e}"));
+    let started = run(&mut on).and_then(|state| on.subscribe().map(|()| state));
+    let mut state = started.unwrap_or_else(|e| stop(&format!("the mod can't start: {e}")));
     MOD.set(Some(Box::new(move |json| on.run(&mut state, json))));
 }
 

@@ -83,7 +83,8 @@ fn a_good_mod_is_described() {
     let logs = r#"(call $log (i32.const 2) (i32.const 8) (i32.const 5))"#;
     f.put("gems/c.wasm", module(&format!("(i32.store8 (i32.const 8) (i32.const 104)) {logs}"), ""));
     f.put("gems/content/blocks/lamp.json", r#"{"name": "Lamp", "properties": {"lit": ["false", "true"]}, "shine": 1}"#);
-    f.put("gems/content/items/ruby.json", "{}");
+    f.put("gems/content/items/ruby.json", r#"{"texture": "gems:item/ruby"}"#);
+    f.put("gems/content/items/opal.json", r#"{"texture": "gems:item/opal"}"#);
     f.put("gems/content/mobs/ember_wolf.json", r#"{"name": "Ember Wolf", "base": "minecraft:wolf", "egg": {}}"#);
     f.put("gems/data/gems/recipe/lamp.json", "{");
     f.put("gems/data/minecraft/tags/item/gems.json", "{}");
@@ -101,19 +102,21 @@ fn a_good_mod_is_described() {
             "  data pack: 2 files for gems, minecraft\n",
             "  resource pack: 1 file for gems\n",
             "  server code s.wasm, ",
-            "    listens to before.chat, tick\n",
+            "    listens to tick, before.chat\n",
             " of 50000000 fuel and 64 of 65536 KiB of memory\n",
             "  client code c.wasm, ",
             "answer, block_get, block_set, call, log, random, read\n",
             "    log info: [gems] h",
-            // Warnings: a field, a missing texture and a broken file.
+            // Warnings: a field, two textures and a broken file.
             "warning: content/blocks/lamp.json: shine: ",
-            "warning: assets/gems/textures/block/lamp.png isn't in it",
+            "warning: content/blocks/lamp.json names no texture, so it shows as a placeholder\n",
+            "warning: content/items/opal.json names gems:item/opal, and assets/gems/textures/item/opal.png isn't in",
             "warning: \"data/gems/recipe/lamp.json\" isn't valid JSON",
             "No errors.\n",
         ],
     );
-    assert!(!text.contains("textures/item/ruby.png isn't"), "{text}");
+    // The ruby has its picture, and an egg needs none.
+    assert_eq!(text.matches("warning: ").count(), 4, "{text}");
 }
 
 #[test]
@@ -151,11 +154,12 @@ fn what_is_wrong_is_named_and_fails() {
         ("nowhere", "it can't be read"),
         ("file.txt", "the zip can't be read"),
         ("later", "it was made for mod API 2, and this game has API 1"),
-        ("home/..", "it has no mod.json"),
+        ("home/..", "its mod.json is inside \"a\" and must be at the top"),
     ] {
         let (code, text) = f.check(&[path]);
         assert_eq!(code, 1, "{path}: {text}");
         says(&text, &[reason, "There are errors."]);
+        assert!(!text.starts_with(' '), "it says which: {text}");
     }
     let (code, text) = f.check(&[]);
     assert_eq!(code, 2, "{text}");

@@ -12,16 +12,21 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use super::content::define::Shape;
 use super::runtime::Code;
 use super::{Event, Installed, Mod, Mods, Side, State, WorldInfo, content, launch, limits, mobs};
 
-/// The missing textures, or damaged files, named for one mod.
+/// The missing textures and damaged files named for one mod.
 const MOST_NAMED: usize = 20;
 
 /// Reports on the packages at `paths`, read together, so that a mod can be
 /// checked with the ones it requires. False when any of them, or a part of
 /// one, wouldn't work.
-pub fn run(paths: Vec<PathBuf>, out: &mut impl Write) -> io::Result<bool> {
+pub fn run(mut paths: Vec<PathBuf>, out: &mut impl Write) -> io::Result<bool> {
+    // A package goes by its file's name, which `.` and `..` don't have.
+    for path in paths.iter_mut().filter(|p| p.file_name().is_none()) {
+        *path = path.canonicalize().unwrap_or_else(|_| path.clone());
+    }
     let mut installed = Installed::of(paths);
     if let Err(e) = launch::register(&mut installed) {
         writeln!(out, "error: {e}")?;
@@ -149,29 +154,58 @@ fn start(m: &Arc<Mod>, side: Side, code: &Code, file: &str, out: &mut impl Write
     Ok(true)
 }
 
-/// Files that are named and missing, and JSON that can't be read, in the
-/// mod's packs. The game shows a placeholder or skips the file.
+/// Textures that are missing and JSON that can't be read, in the mod's
+/// packs. The game shows a placeholder or skips the file.
 fn files(m: &Mod) -> Vec<String> {
-    let mut named: BTreeSet<&str> = content::textures().map(|(_, texture)| texture).collect();
-    let all = mobs::all();
-    named.extend(all.iter().filter_map(|mob| mob.texture.as_deref()));
+    let has = |path: &str| m.package.contains(path);
+    let own = |id: &'static str| id.split_once(':').filter(|(space, _)| *space == m.id()).map(|(_, name)| name);
     let mut found = Vec::new();
-    for texture in named {
-        // A texture of the game's own, or of another mod, isn't its to have.
-        let Some((space, path)) = texture.split_once(':').filter(|(space, _)| *space == m.id()) else { continue };
-        let file = format!("assets/{space}/textures/{path}.png");
-        if !m.package.contains(&file) {
-            found.push(format!("{file} isn't in it, so {texture} shows as a placeholder"));
+    // Each file that names textures, with those textures; "" is none.
+    let mut named: Vec<(String, BTreeSet<&str>)> = Vec::new();
+    for b in content::blocks() {
+        let Some(name) = own(b.id) else { continue };
+        // Its blockstates file may name others.
+        if b.def.shape != Shape::None && !has(&format!("assets/{}/blockstates/{name}.json", m.id())) {
+            named.push((format!("content/blocks/{name}.json"), b.def.textures.iter().map(String::as_str).collect()));
         }
     }
-    for folder in ["data/", "assets/"] {
-        for (path, _) in m.package.files(folder).filter(|(path, _)| path.ends_with(".json")) {
-            if let Err(e) = m.package.json(path, limits::ICON_BYTES) {
-                found.push(e);
+    for i in content::items() {
+        let Some(name) = own(i.id) else { continue };
+        let file = format!("content/items/{name}.json");
+        // A mob's egg has none, and looks like its base's.
+        if has(&file) {
+            named.push((file, BTreeSet::from([i.def.texture.as_str()])));
+        }
+    }
+    let mobs = mobs::all();
+    for mob in mobs.iter() {
+        if let (Some((space, name)), Some(texture)) = (mob.id.split_once(':'), &mob.texture)
+            && space == m.id()
+        {
+            named.push((format!("content/mobs/{name}.json"), BTreeSet::from([texture.as_str()])));
+        }
+    }
+    for (file, textures) in named {
+        for texture in textures {
+            if texture.is_empty() {
+                found.push(format!("{file} names no texture, so it shows as a placeholder"));
+                continue;
             }
-            if found.len() > MOST_NAMED {
-                break;
+            // One of the game's own, or of another mod, isn't this mod's to have.
+            let Some((space, path)) = texture.split_once(':').filter(|(space, _)| *space == m.id()) else { continue };
+            let picture = format!("assets/{space}/textures/{path}.png");
+            if !has(&picture) {
+                found.push(format!("{file} names {texture}, and {picture} isn't in the mod"));
             }
+        }
+    }
+    let json = ["data/", "assets/"].into_iter().flat_map(|folder| m.package.files(folder));
+    for (path, _) in json.filter(|(path, _)| path.ends_with(".json")) {
+        if let Err(e) = m.package.json(path, limits::ICON_BYTES) {
+            found.push(e);
+        }
+        if found.len() > MOST_NAMED {
+            break;
         }
     }
     if found.len() > MOST_NAMED {

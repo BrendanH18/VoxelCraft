@@ -84,7 +84,6 @@ voxelcraft --check-mod gems
 ```text
 Gems 1.0.0 (gems), a folder
   block gems:ruby_block "Block of Ruby"
-  item gems:ruby_block "Block of Ruby"
   resource pack: 1 file for gems
   no code
 No errors.
@@ -242,9 +241,9 @@ found:
 
 ```text
 Hello 1.0.0 (hello_mod), a folder
-  server code hello_mod.wasm, 153 KiB, uses answer, call, log, random, read
-    vc_init ran, with 105874 of 50000000 fuel and 1088 of 65536 KiB of memory
-    listens to before.chat, player.join
+  server code hello_mod.wasm, 152 KiB, uses answer, call, log, read
+    vc_init ran, with 65934 of 50000000 fuel and 1152 of 65536 KiB of memory
+    listens to player.join, before.chat
 No errors.
 ```
 
@@ -278,8 +277,10 @@ It can change the world. Client code (`"client"` in `mod.json`,
 `entry!(client = start)`) runs in the game of every player who has the mod and
 only sees that player's side. The two can
 [send each other messages](mods.md#multiplayer);
-[`sdk/examples/day_clock`](../sdk/examples/day_clock/README.md) shows how. A
-player needs the mod only if it adds blocks or items or has client code.
+[`sdk/examples/day_clock`](../sdk/examples/day_clock/README.md) shows how. To
+join a world, a player needs those of its mods that add blocks or items (a
+custom mob's spawn egg is an item). Without a mod's client code they only miss
+what that code does.
 
 **Events.** `on.event` hears what has happened, with every operation at hand.
 `on.before` is asked about what is going to happen and can refuse it, but can
@@ -314,7 +315,8 @@ Run `voxelcraft --check-mod <folder>` first, then look into the log.
 |---|---|
 | ``can't find crate for `core` ``, ``the `wasm32-unknown-unknown` target may not be installed`` | Run `rustup target add wasm32-unknown-unknown` |
 | There is no `.wasm` file | `Cargo.toml` lacks `crate-type = ["cdylib", "rlib"]`, or the build lacks `--target wasm32-unknown-unknown` |
-| ``symbol `vc_init` is already defined`` | `entry!` may be in the mod once. Name both halves in it: `entry!(server = a, client = b)` |
+| ``symbol `vc_api` is already defined`` | `entry!` may be in the mod once. Name both halves in it: `entry!(server = a, client = b)` |
+| ``linking with `rust-lld` failed``, `undefined symbol: ...` | The code, or a crate it uses, calls a function of the system or of C code, and there is none here |
 
 ### Loading
 
@@ -324,7 +326,7 @@ The mod is left out, and the world plays without it.
 |---|---|
 | `its mod.json is inside "..." and must be at the top` | The zip holds the folder instead of what is in it |
 | `mod.json names "...", which isn't in it` | The `.wasm` file wasn't copied, or has another name |
-| `"..." needs "..." from "env", which no mod has` | Some code expects functions that aren't there: a crate for web pages, or C code |
+| `"..." needs "__wbindgen_..." from "__wbindgen_...", which no mod has` | One of its crates is made for web pages. Look for a feature that turns that off, or use another crate |
 | `"..." needs "..." from "wasi_snapshot_preview1", which no mod has` | It was built for `wasm32-wasip1`. Build for `wasm32-unknown-unknown` |
 | `"..." needs "...", which this version doesn't have` | The mod uses something from a later version of the game |
 | `"..." doesn't export "vc_api"` | The code has no `entry!` |
@@ -369,13 +371,14 @@ alike on every computer.
 | A message between the halves | 32 KiB |
 | Lines in the log | 100 at once, and 2 more each tick |
 
-To compare: an event with a small handler costs about 50,000. `--check-mod`
-prints what the start costs. [The reference](mods.md#the-webassembly-interface)
+To compare: an event whose handler runs an operation or two costs 40,000 to
+80,000, so a mod can have more than a hundred of them in every tick.
+`--check-mod` prints what the start costs. [The reference](mods.md#the-webassembly-interface)
 has every limit.
 
 With the profile above, a mod is 150 to 200 KB. `opt-level = 3` runs a little
-faster and is a fifth larger. A debug build has about 7 MB, needs several
-times the fuel and works too, so use it only to look for a mistake.
+faster and is a fifth larger. A debug build has 6 to 7 MB and needs about
+three times the fuel. It works too, but use it only to look for a mistake.
 
 ## Other languages
 
@@ -411,6 +414,9 @@ MOD(vc_event) void event(int length) {
     game_log(2, text, game_read(text, sizeof text));
 }
 ```
+
+It takes `clang` and LLVM's linker for WebAssembly, `wasm-ld`, which is in the
+package `lld` on Linux:
 
 ```sh
 clang --target=wasm32 -O2 -ffreestanding -nostdlib -Wl,--no-entry -o hello_c.wasm hello.c
