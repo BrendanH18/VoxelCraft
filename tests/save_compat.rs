@@ -8,6 +8,8 @@
 //! simulation touched were left out to keep the fixture small. The 1.0+
 //! fixtures keep whole region files, with hashes in each manifest.
 
+#[path = "save_compat/heights.rs"]
+mod heights;
 #[path = "save_compat/published.rs"]
 mod published;
 #[path = "save_compat/releases.rs"]
