@@ -4319,6 +4319,30 @@ list or downloads, sending mods to guests, new mob bodies and animations,
 custom dimensions and world generation (FE-01, FE-02), and mods written
 without WebAssembly beyond content files.
 
+<a id="v113-known-gaps"></a>
+
+Known gaps of v1.13, for a later version. Each is in the record of its
+track:
+
+- **Older than v1.13.** `/setblock` and `/fill` refuse `facing` on the
+  game's own pistons, dispensers and observers, and the game's own facing
+  blocks may be drawn turned to the north while a piston moves them.
+  `/locate` takes 1.5 to 7 seconds for ancient cities, trail ruins and
+  trial chambers. A loaded crossbow is named `minecraft:charged_crossbow`,
+  which isn't one of Java's ids.
+- **Mods' content.** The special crafts (decorated pots, firework stars,
+  shield patterns, copied books, extended maps) take the game's own items
+  only. Selectors, entity type tags, advancements and statistics see a
+  custom mob as the kind it is based on. Mods' blocks and items have no
+  statistics, and a spawner can't hold a custom mob.
+- **Mods' code.** Thrown items, fireballs, rockets, falling blocks and
+  lightning have no UUID and so no `entity.spawned`. A guest still sees
+  their own chat line when a mod refuses it. A mod isn't told how many
+  events were dropped in a flood. `particle` can't show the kinds the game
+  doesn't draw yet, such as `dust`.
+- **The Mods screen.** A change needs a restart of the game, and a mod that
+  a player removed for good stays in the world's record.
+
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
 fresh-world and long-session acceptance passes are recorded; save migration/
