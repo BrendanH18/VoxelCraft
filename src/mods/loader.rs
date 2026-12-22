@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use super::limits;
 use super::manifest::{Manifest, valid_id};
+use super::ops::key::Remembered;
 use super::package::Package;
 use super::runtime::Code;
 
@@ -51,6 +52,8 @@ pub struct Installed {
     refused: Vec<Refused>,
     off: Vec<Manifest>,
     warnings: Vec<(String, String)>,
+    /// The keys the mods' client code registered when it last started.
+    pub(super) keys: Remembered,
 }
 
 fn file_name(path: &Path) -> String {

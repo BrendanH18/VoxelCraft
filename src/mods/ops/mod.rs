@@ -38,8 +38,12 @@
 //! command's do, or [`View::change`]. What a group keeps for a mod goes in
 //! `ctx.me.ext`, which is dropped when the mod stops.
 
+pub mod client;
 pub mod events;
 pub mod game;
+pub mod hud;
+pub mod key;
+pub mod screen;
 pub mod storage;
 pub mod timer;
 
@@ -61,7 +65,16 @@ pub mod prelude {
 }
 
 /// Every group. Order doesn't matter.
-static GROUPS: &[&Group] = &[&events::GROUP, &game::GROUP, &storage::GROUP, &timer::GROUP];
+static GROUPS: &[&Group] = &[
+    &client::GROUP,
+    &events::GROUP,
+    &game::GROUP,
+    &hud::GROUP,
+    &key::GROUP,
+    &screen::GROUP,
+    &storage::GROUP,
+    &timer::GROUP,
+];
 
 pub struct Group {
     /// What comes before the dot.
@@ -238,6 +251,16 @@ impl<'c, 'g> Ctx<'c, 'g> {
     /// The mods running in this world, in load order.
     pub fn mods(&self) -> &'c [Arc<Mod>] {
         self.env.mods
+    }
+
+    /// Whether this is `vc_init`.
+    pub fn starting(&self) -> bool {
+        self.env.starting
+    }
+
+    /// What client code shares with the window.
+    pub fn local(&self) -> &'c client::Local {
+        self.env.local
     }
 }
 
