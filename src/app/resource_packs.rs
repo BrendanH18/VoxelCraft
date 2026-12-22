@@ -54,6 +54,11 @@ impl Packs {
         Packs { repo, session, generation: 0, models: false, empty_language: None }
     }
 
+    /// Changes each time packs are applied.
+    pub fn generation(&self) -> u32 {
+        self.generation
+    }
+
     /// The Resource Packs screen's Done (`PackSelectionScreen.onClose` and
     /// `Options.updateResourcePacks`): `repo` (the screen's copy, read
     /// again while it was open) with the screen's lists as the selection,

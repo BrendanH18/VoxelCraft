@@ -4289,6 +4289,8 @@ Second wave, on tracks 0 and 1:
 9. **Mods screen and worlds**: the list with details, errors and switches;
    the prompt for a world whose mods are missing; Safe Mode.
 10. **Client mods**: HUD, keys and the client half's own operations.
+    Implemented, unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.13-track-10-client-mods.md)).
 11. **Multiplayer**: the mod list in the handshake, clear refusals, messages
     between a mod's halves, and mods in the server list. Implemented,
     unverified (2026-12-22,

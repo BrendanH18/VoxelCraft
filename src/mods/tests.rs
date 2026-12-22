@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 mod net;
 #[path = "../../tests/fixtures/mods/support.rs"]
-mod support;
+pub(super) mod support;
 
 use super::*;
 use crate::commands::{LevelRef, Server};

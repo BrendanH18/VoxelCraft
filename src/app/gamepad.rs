@@ -503,6 +503,11 @@ impl Pads {
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.seats.iter().map(|s| s.name.as_str())
     }
+
+    /// Whether a controller plays as `name` with no screen open.
+    pub fn plays(&self, name: &str) -> bool {
+        self.seats.iter().any(|s| s.name == name && s.menu.is_none())
+    }
 }
 
 /// What a controller player's view shows of their hands and bed.
@@ -614,6 +619,8 @@ impl Game {
         let mut closing = Vec::new();
         let mut pad_screens = Vec::new();
         let mut skip_credits = false;
+        // v1.13 Track 10: for the mods' keys.
+        let mut mod_buttons = Vec::new();
         while let Some(event) = gilrs.next_event() {
             self.frame_limit.input();
             if self.credits.is_some() {
@@ -624,6 +631,17 @@ impl Game {
                 }
             }
             let seat = self.pads.seats.iter_mut().find(|s| s.id == Some(event.id));
+            if let Some(seat) = &seat {
+                match event.event {
+                    EventType::ButtonPressed(b, _) => mod_buttons.push((seat.name.clone(), b, seat.menu.is_none())),
+                    EventType::ButtonReleased(b, _) => mod_buttons.push((seat.name.clone(), b, false)),
+                    EventType::Disconnected => {
+                        let all = [Button::DPadUp, Button::DPadLeft, Button::DPadRight];
+                        mod_buttons.extend(all.map(|b| (seat.name.clone(), b, false)));
+                    }
+                    _ => {}
+                }
+            }
             match (event.event, seat) {
                 (EventType::ButtonPressed(Button::Start, _), None) => joins.push(event.id),
                 // A controller that hasn't joined drives the host's open menus.
@@ -757,6 +775,9 @@ impl Game {
         if skip_credits {
             self.skip_credits();
         }
+        for (name, button, down) in mod_buttons {
+            self.mod_pad_button(&name, button, down);
+        }
         for id in joins {
             match self.join_pad(Some(id)) {
                 Ok(name) => popups.push(format!("{name} joined")),
@@ -846,7 +867,7 @@ impl Game {
     }
 
     /// Free the seat and its view. The profile stays saved for next time.
-    fn leave_pad(&mut self, name: &str) {
+    pub(super) fn leave_pad(&mut self, name: &str) {
         self.pads.seats.retain(|s| s.name != name);
         self.split.follow.retain(|n| n != name);
         if let Some(bot) = self.agents.players.get_mut(name) {

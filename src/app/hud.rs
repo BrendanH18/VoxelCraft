@@ -154,7 +154,7 @@ impl Game {
         let mut ui = Ui::with_scale(w as f32, h as f32, self.ui_scale());
         let (sw, sh) = ui.size();
         // v1.8 Track 5: `keybind` components show these keys.
-        self.settings.keys.publish();
+        self.settings.keys.publish(self.mods.keys.list());
 
         if self.session.player.head_in_water(&self.world) {
             ui.rect(0.0, 0.0, sw, sh, [0.05, 0.15, 0.4, 0.3]);
@@ -274,6 +274,8 @@ impl Game {
             let fills = self.boss_bar_lerp.borrow_mut().at(&shown, now);
             super::boss_bars::custom_bars_ui(&mut ui, &shown, &fills, sw, sh, bar_y);
         }
+        // v1.13 Track 10: mods' HUDs, over the game's own.
+        self.mods_hud_ui(&mut ui, &self.lan.profile, || self.dial_of(&self.session.player));
         if hud && self.show_debug {
             self.debug_ui(&mut ui);
         }

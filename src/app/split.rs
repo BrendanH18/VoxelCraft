@@ -165,7 +165,7 @@ impl Game {
     }
 
     /// The GUI scale for a view `size` physical pixels big.
-    fn view_scale(&self, (w, h): (u32, u32)) -> f32 {
+    pub(super) fn view_scale(&self, (w, h): (u32, u32)) -> f32 {
         let (ww, wh) = self.renderer.size();
         Ui::view_scale((w as f32, h as f32), (ww as f32, wh as f32), self.settings.gui_scale)
     }
@@ -784,7 +784,7 @@ impl Game {
 
     /// A followed player's HUD: name, crosshair, hotbar, health and hunger,
     /// and their death message.
-    fn follower_ui(&self, name: &str, bot: &Bot, (w, h): (u32, u32), now: Instant) -> Vec<UiVertex> {
+    pub(super) fn follower_ui(&self, name: &str, bot: &Bot, (w, h): (u32, u32), now: Instant) -> Vec<UiVertex> {
         let a = &bot.agent;
         let mut ui = Ui::with_scale(w as f32, h as f32, self.view_scale((w, h)));
         let (sw, sh) = ui.size();
@@ -859,6 +859,9 @@ impl Game {
         };
         // Screens cover the hotbar, as Minecraft's do.
         let pad = self.pad_view(name).unwrap_or_default();
+        if self.pad_menu(name).is_some() {
+            self.mods_hud_ui(&mut ui, name, || hud.dial);
+        }
         match self.pad_menu(name) {
             Some(super::pad_menu::Menu::Screens | super::pad_menu::Menu::Keys { .. }) => {
                 self.pad_screens_ui(&mut ui, name)
@@ -870,6 +873,7 @@ impl Game {
                     let x = ((sw - Ui::text_width(msg)) / 2.0).floor();
                     ui.text(x, (top - 12.0).floor(), msg, WHITE);
                 }
+                self.mods_hud_ui(&mut ui, name, || hud.dial);
             }
         }
         if let Some(t) = a.sleeping {

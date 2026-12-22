@@ -121,6 +121,8 @@ struct Shared {
     timer: AtomicU64,
     queue: Mutex<Queue>,
     running: Mutex<Running>,
+    /// What client code shares with the window.
+    local: ops::client::Local,
 }
 
 /// The mods themselves. Whoever runs one holds the lock, so a mod can't be
@@ -253,7 +255,7 @@ impl Shared {
     }
 
     fn env(&self) -> Env<'_> {
-        Env { world: &self.world, mods: &self.mods, tick: self.tick() }
+        Env { world: &self.world, mods: &self.mods, tick: self.tick(), starting: false, local: &self.local }
     }
 
     /// Notes what the mods listen to and wait for after they ran.
@@ -303,6 +305,7 @@ impl Mods {
             timer: AtomicU64::new(u64::MAX),
             queue: Mutex::default(),
             running: Mutex::default(),
+            local: Default::default(),
         };
         let mut running = Running::default();
         let pool = Pool::default();
@@ -321,7 +324,7 @@ impl Mods {
             let me = Me::new(m.clone(), side, storage, &shared.world);
             let started = match refused {
                 Some(reason) => Err(Box::new((me, reason))),
-                None => Instance::start(&code, me, &pool, &shared.env()),
+                None => Instance::start(&code, me, &pool, &Env { starting: true, ..shared.env() }),
             };
             let (state, failed) = match started {
                 Ok(instance) => (State::On(Box::new(instance)), None),
@@ -337,6 +340,9 @@ impl Mods {
             }
         }
         shared.settle(&mut running);
+        if side == Side::Client {
+            installed.remember_keys(running.slots.iter().filter(|s| s.is_on()).map(Slot::me));
+        }
         shared.running = Mutex::new(running);
         Mods(Some(Arc::new(shared)))
     }
@@ -526,6 +532,14 @@ impl Mods {
             }
         }
         s.settle(&mut running);
+    }
+
+    /// Shows client code the players of this window as they are now, before
+    /// it is handed anything ([`ops::client`]).
+    pub fn show(&self, scene: ops::client::Scene) {
+        if let Some(s) = &self.0 {
+            s.local.show(scene);
+        }
     }
 
     /// The mods stopped since the last time, to tell the player.

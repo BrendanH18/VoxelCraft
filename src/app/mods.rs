@@ -14,6 +14,10 @@ use voxelcraft::mods::manifest::{WORLD_KEY, world_record};
 use voxelcraft::mods::ops::net;
 use voxelcraft::mods::{Access, Change, Event, Installed, Mods, Save, Side, View, WorldInfo};
 
+mod hud;
+pub(super) mod keys;
+mod scene;
+
 /// The mods of this launch. Unset in tests, which read a folder each time.
 static LAUNCHED: OnceLock<Arc<Installed>> = OnceLock::new();
 
@@ -125,6 +129,9 @@ pub(super) struct WorldMods {
     pub clients: Arc<Vec<net::Client>>,
     /// On a LAN guest, the messages from the host's mods.
     pub inbox: net::Inbox,
+    /// What the client code shows, and its keys.
+    hud: hud::ModHud,
+    pub keys: keys::Keys,
     /// Who was in the game when the last tick ended.
     seen: Vec<Seen>,
     /// A tick or a delivery is under way, so the game isn't whole.
@@ -140,6 +147,7 @@ impl WorldMods {
         let client =
             if run && window { Mods::start(&installed, Side::Client, WorldInfo::default()) } else { Mods::none() };
         let local = Arc::new(ModList::of(&installed, Side::Client, client.is_on()).halves());
+        let keys = if client.is_on() { keys::Keys::of(&installed) } else { keys::Keys::none() };
         WorldMods {
             installed,
             server,
@@ -147,6 +155,8 @@ impl WorldMods {
             local,
             clients: Default::default(),
             inbox: Default::default(),
+            hud: Default::default(),
+            keys,
             seen: Vec::new(),
             busy: false,
         }
@@ -265,11 +275,16 @@ impl Game {
         self.mods.busy = false;
     }
 
+    /// The time in ticks with the whole days before it.
+    fn day_ticks(&self) -> i64 {
+        self.day_count.saturating_mul(24_000).saturating_add((self.day_time * 24_000.0).round() as i64)
+    }
+
     /// The part of the game mods see besides what commands do.
     pub(super) fn mod_view(&self) -> View {
         View {
             spawn: self.world_spawn,
-            day_time: self.day_count.saturating_mul(24_000).saturating_add((self.day_time * 24_000.0).round() as i64),
+            day_time: self.day_ticks(),
             raining: self.weather.raining,
             thundering: self.weather.thundering,
             rules: self.gamerules.clone(),
@@ -314,12 +329,20 @@ impl Game {
         if !self.mods.client.is_on() {
             return;
         }
+        self.release_mod_keys();
         self.link_client_mods();
-        let mods = &self.mods.client;
+        let mods = self.mods.client.clone();
         mods.begin_tick();
         mods.post(Event::Tick, || json!({}));
-        mods.deliver(None);
+        if mods.pending() {
+            mods.show(self.mod_scene());
+            mods.deliver(None);
+        }
         self.send_client_mod_messages();
+        let mut hud = std::mem::take(&mut self.mods.hud);
+        hud.sync(&mods, |name| self.sits_here(name));
+        hud.load_pictures(&self.packs, self.renderer.get_mut());
+        self.mods.hud = hud;
         self.report_stopped_mods();
     }
 
@@ -346,6 +369,8 @@ impl Game {
     /// code ends. The world is saved after this, with the mods' data.
     pub(super) fn close_mods(&mut self) {
         self.mods.client.close();
+        self.mods.hud.clear();
+        self.mods.keys.clear();
         if !self.mods.server.is_on() {
             return;
         }

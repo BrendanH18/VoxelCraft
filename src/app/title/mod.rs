@@ -381,6 +381,10 @@ impl OptionsHost for Title {
         self.shell.renderer.upload_ui_image(rect, rgba);
     }
 
+    fn mod_keys(&self) -> std::sync::Arc<[super::mods::keys::ModKey]> {
+        super::mods::keys::list(&self.shell.mods)
+    }
+
     fn open_folder(&mut self, path: &std::path::Path) {
         self.open_path(path);
     }

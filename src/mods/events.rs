@@ -111,6 +111,8 @@ events! {
     DialogAnswered "dialog.answered" server after;
     MenuClicked "menu.clicked" server after;
     MenuClosed "menu.closed" server after;
+    KeyPressed "key.pressed" client after;
+    KeyReleased "key.released" client after;
     Message "message" both after;
 }
 

@@ -120,3 +120,60 @@ pub const NET_FUEL_LEFT: u64 = TICK_FUEL / 2;
 /// Bytes waiting for a slow connection past which mod messages to it are
 /// dropped, well before the connection itself is.
 pub const NET_WAITING_BYTES: usize = 1 << 20;
+
+// The HUD and keys of client code. The mod is never called to draw, so what
+// it may show at once also bounds what a frame costs.
+
+/// The HUD lists a mod may have.
+pub const HUD_LISTS: usize = 64;
+/// The elements, the items among them and the characters of text in a mod's
+/// lists together.
+pub const HUD_ELEMENTS: usize = 1_024;
+pub const HUD_ITEMS: usize = 128;
+pub const HUD_CHARS: usize = 4_096;
+/// The same for every mod together.
+pub const HUD_ELEMENTS_ALL: usize = 4_096;
+pub const HUD_ITEMS_ALL: usize = 512;
+pub const HUD_CHARS_ALL: usize = 16_384;
+/// The characters of one text, and what a component may grow to while its
+/// translations are filled in, in bytes.
+pub const HUD_TEXT_CHARS: usize = 1_024;
+pub const HUD_TEXT_BYTES: usize = 32 << 10;
+/// A list's id, a texture's id.
+pub const HUD_ID_CHARS: usize = 64;
+pub const TEXTURE_BYTES: usize = 256;
+/// How far from its place in the view something may be, and how wide or
+/// high, in GUI pixels.
+pub const HUD_FAR: f64 = 4_096.0;
+pub const HUD_LONG: f64 = 8_192.0;
+/// How much text and items are magnified.
+pub const HUD_SCALE: std::ops::RangeInclusive<f64> = 0.25..=16.0;
+/// The components of one HUD item as JSON, and of all the different ones a
+/// mod shows while the world is open: the game never forgets a component.
+pub const HUD_ITEM_BYTES: usize = 16 << 10;
+pub const HUD_ITEM_BYTES_ALL: usize = 1 << 20;
+/// How deep lists and objects go in the components of a HUD item.
+pub const HUD_ITEM_DEPTH: usize = 16;
+/// What one view draws for a mod and for all mods: quads, and how many times
+/// over they may cover the view. The lists past it aren't drawn.
+pub const HUD_QUADS: usize = 8_192;
+pub const HUD_QUADS_ALL: usize = 16_384;
+pub const HUD_COVER: f32 = 8.0;
+pub const HUD_COVER_ALL: f32 = 24.0;
+/// The side of a picture a HUD shows, in pixels, and how many are looked up
+/// in one tick.
+pub const HUD_IMAGE_SIDE: u32 = 1_024;
+pub const HUD_IMAGE_LOADS: usize = 8;
+/// An element, a character of text or an item in a HUD: reading it, laying
+/// it out and drawing it once.
+pub const HUD_ELEMENT_FUEL: u64 = 1_000;
+pub const HUD_CHAR_FUEL: u64 = 200;
+pub const HUD_ITEM_FUEL: u64 = 20_000;
+/// The state of the player's own view.
+pub const CLIENT_FUEL: u64 = 5_000;
+/// The keys a mod may register, and the length of a key's id and name.
+pub const KEYS: usize = 64;
+pub const KEY_ID_CHARS: usize = 64;
+pub const KEY_NAME_CHARS: usize = 64;
+/// The keys of mods kept in the options, of mods that are away too.
+pub const SAVED_KEYS: usize = 1_024;

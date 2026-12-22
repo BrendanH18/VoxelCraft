@@ -1482,6 +1482,7 @@ impl Game {
     /// to it, as Java's `KeyMapping.click` does.
     fn on_press(&mut self, input: keys::Input) {
         let bindings = self.settings.keys;
+        let playing = self.keys_play();
         // v1.8 Track 7: Quick Actions and the game mode switch share G by
         // default; the Quick Actions dialog, when the data packs give one,
         // takes the press.
@@ -1495,6 +1496,9 @@ impl Game {
                 continue;
             }
             self.press(action);
+        }
+        if playing {
+            self.press_mod_keys(input);
         }
     }
 

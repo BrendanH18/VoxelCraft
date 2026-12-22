@@ -515,6 +515,9 @@ pub(super) struct Env<'a> {
     pub world: &'a WorldInfo,
     pub mods: &'a [Arc<Mod>],
     pub tick: u64,
+    /// `vc_init` is running.
+    pub starting: bool,
+    pub local: &'a ops::client::Local,
 }
 
 /// A mod's running code.
