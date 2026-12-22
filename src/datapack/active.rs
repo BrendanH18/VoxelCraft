@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use serde_json::Value;
 
 use super::files::{DataPacks, resolve_tags};
-use super::recipes::Overlay;
+use super::recipes::{Overlay, tagged};
 use crate::world::dispense_behavior;
 
 /// A built-in value costs only a borrow. A pack value can outlive the
@@ -302,7 +302,8 @@ impl Remote {
     /// host runs functions and loot).
     pub fn install(&self) {
         let mut active = Active::build(Arc::new(DataPacks::vanilla()), None);
-        active.recipes = Overlay::build_in(&self.recipes, &self.item_tags, &self.potion_tags, None);
+        let recipes = tagged::with_changed_tags(self.recipes.clone(), &self.item_tags);
+        active.recipes = Overlay::build_in(&recipes, &self.item_tags, &self.potion_tags, None);
         for (kind, by_tag) in &self.tags {
             if let Some(resolved) = active.tags.get_mut(kind.as_str()) {
                 for (tag, ids) in by_tag {
@@ -353,7 +354,7 @@ fn exists(kind: &str, id: &str) -> bool {
 
 /// The built-in tags as the vanilla pack alone resolves them (bare ids),
 /// resolved once.
-fn vanilla_tags() -> &'static BTreeMap<&'static str, BTreeMap<String, Vec<String>>> {
+pub(super) fn vanilla_tags() -> &'static BTreeMap<&'static str, BTreeMap<String, Vec<String>>> {
     static VANILLA: std::sync::OnceLock<BTreeMap<&'static str, BTreeMap<String, Vec<String>>>> =
         std::sync::OnceLock::new();
     VANILLA.get_or_init(|| resolve_kinds(&DataPacks::vanilla()))
@@ -476,7 +477,8 @@ pub fn check_loot_table(v: &Value) -> Result<(), String> {
 impl Active {
     fn build(packs: Arc<DataPacks>, checked: Option<Arc<crate::loot_data::Registries>>) -> Self {
         let tags = resolve_kinds(&packs);
-        let mut recipes = Overlay::build_in(&packs.layered("recipe"), &tags["item"], &tags["potion"], Some(&packs));
+        let files = tagged::with_changed_tags(packs.layered("recipe"), &tags["item"]);
+        let mut recipes = Overlay::build_in(&files, &tags["item"], &tags["potion"], Some(&packs));
         let mut loot = BTreeMap::new();
         for (id, bytes, above) in packs.layered("loot_table") {
             let key = loot_key(&id);

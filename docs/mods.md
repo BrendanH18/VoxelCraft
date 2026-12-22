@@ -135,7 +135,7 @@ Blocks, items and eggs of mods can be named wherever the game's own can:
 |---|---|
 | Recipes of every kind | As ingredients, in ingredient tags and as results. The recipe book shows them |
 | Loot tables | As entries, in functions and in conditions. A block with `"drops": "loot"` uses `<mod>:blocks/<name>`, a mob its `loot_table` |
-| Block and item tags | The game's rules read them: `minecraft:mineable/pickaxe` and `minecraft:needs_iron_tool` add to the definition's own `tool` and `level`, `minecraft:planks` makes sticks, `minecraft:pig_food` feeds pigs |
+| Block and item tags | The game's rules read them: `minecraft:mineable/pickaxe` and `minecraft:needs_iron_tool` add to the definition's own `tool` and `level`, and `minecraft:pig_food` feeds pigs. The game's own recipes take what is in their tags, so a block in `minecraft:planks` makes sticks and doors. The few crafts with code of their own (decorated pots, fireworks, shield patterns, copied books) take only the game's items |
 | Predicates, item predicates, advancements | By id and by tag |
 | Commands | `/give`, `/clear`, `/setblock`, `/fill`, `/clone`, `/item`, `/loot`, `/execute if`, with the properties a block has, and Tab completes them |
 

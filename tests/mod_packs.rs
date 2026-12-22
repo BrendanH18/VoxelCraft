@@ -77,8 +77,20 @@ impl Game {
         packs.install();
         let mut saved = rustc_hash::FxHashMap::default();
         saved.insert(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+        let mut world = World::new_headless(Arc::new(Generator::new(1)), saved, 2);
+        let loaded = |world: &World| {
+            [-1, 0, 1].iter().all(|x| [-1, 0, 1].iter().all(|z| world.is_loaded(IVec3::new(x * 16, 150, z * 16))))
+        };
+        for _ in 0..10_000 {
+            world.update(FEET);
+            if loaded(&world) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(loaded(&world));
         Self {
-            world: World::new_headless(Arc::new(Generator::new(1)), saved, 2),
+            world,
             entities: Entities::new(1),
             rules: GameRules::default(),
             host: PlayerSession::new(PlayerId::HOST, FEET),
@@ -157,10 +169,13 @@ fn a_mods_data_lies_under_the_worlds_packs_and_is_never_the_worlds() {
     again.install();
     assert!(RecipeId::from_name("gallery:tide_pick").is_none());
 
-    // Safe Mode has neither, after a `/reload` too.
+    // Safe Mode has neither, and a `/reload`, which finds the world's packs
+    // again, doesn't bring the mod's.
     let mut g = Game::new(PackManager::safe_mode(&world));
-    g.ok("reload");
     assert_eq!(g.packs.repository.selected_ids(), ["vanilla"]);
+    g.ok("reload");
+    assert_eq!(g.packs.repository.selected_ids(), ["vanilla", "file/house"]);
+    assert!(g.packs.repository.pack("mod/gallery").is_none());
     assert!(RecipeId::from_name("gallery:tide_pick").is_none());
     std::fs::remove_dir_all(world).unwrap();
 }
@@ -211,6 +226,12 @@ fn recipes_take_and_make_a_mods_items() {
     assert_eq!(grid(&[(4, "cobbled_deepslate")]).result(), tiles);
     let sticks = grid(&[(1, "gallery:slate_tile"), (4, "gallery:slate_tile")]);
     assert_eq!(sticks.result(), Some(Stack::new(Item::STICK, 4)), "it is in #minecraft:planks");
+    let mixed = grid(&[(1, "gallery:slate_tile"), (4, "oak_planks")]);
+    assert_eq!(mixed.result(), Some(Stack::new(Item::STICK, 4)));
+    let stick = RecipeId::from_name("stick").unwrap();
+    let takes = |item| stick.recipe().unwrap().ingredients.iter().all(|i| i.contains(&item));
+    assert!(takes(item("gallery:slate_tile")) && takes(item("oak_planks")), "and the book shows both");
+    assert_eq!(grid(&[(4, "oak_log")]).result(), Some(Stack::new(item("oak_planks"), 4)), "#oak_logs is as it was");
     assert_eq!(FurnaceKind::Normal.smelt(item(shard)), Some(item("gallery:tideglass")));
     let cut = voxelcraft::crafting::stonecutting::menu(item("gallery:signpost"));
     assert_eq!(&*cut, [(item("gallery:slate_tile"), 2)]);
@@ -352,8 +373,15 @@ fn advancements_hear_of_a_mods_items() {
     g.host.tick_progress(&g.world, &g.entities);
     assert!(!g.host.advancements.is_done(shard));
     g.ok("give @s gallery:tide_shard");
+    g.host.tick_recipe_book(&g.world);
     g.host.tick_progress(&g.world, &g.entities);
     assert!(g.host.advancements.is_done(shard));
+    // The game's recipes are learned by its tags, the mod's items in them too.
+    let stick = RecipeId::from_name("stick").unwrap();
+    assert!(!g.host.recipe_book.knows(stick));
+    g.ok("give @s gallery:slate_tile");
+    g.host.tick_recipe_book(&g.world);
+    assert!(g.host.recipe_book.knows(stick), "holding a plank teaches sticks");
     std::fs::remove_dir_all(world).unwrap();
 }
 
@@ -369,13 +397,15 @@ fn a_guest_plays_by_the_hosts_mod_data() {
     let pieces = |v: &serde_json::Value| serde_json::from_slice(v.to_string().as_bytes()).unwrap();
     datapack::active::reset();
     let post = grid(&[(4, "gallery:signpost")]);
-    assert_eq!(post.result(), None);
+    let sticks = grid(&[(1, "gallery:slate_tile"), (4, "gallery:slate_tile")]);
+    assert_eq!((post.result(), sticks.result()), (None, None));
     let mut guest = datapack::active::Remote::default();
     guest.set_recipes(&pieces(&sent.0.0));
     guest.set_advancements(&pieces(&sent.0.1));
     guest.set_tags(&pieces(&sent.1));
     guest.install();
     assert_eq!(post.result(), Some(Stack::new(item("gallery:slate_tile"), 4)));
+    assert_eq!(sticks.result(), Some(Stack::new(Item::STICK, 4)), "by the host's #minecraft:planks");
     assert!(RecipeId::from_name("gallery:tide_pick").is_some());
     assert!(advancement::by_key("gallery:shard").is_some());
     use datapack::game_tags::{self, ItemTag};
