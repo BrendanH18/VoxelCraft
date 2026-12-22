@@ -201,10 +201,12 @@ fn overlapping_region_entries_are_repaired_without_rewriting_the_surviving_chunk
     let storage = Storage::new(&dir);
     store.after_writes(move || storage.save_level(&level("recovered")));
     store.flush().unwrap();
+    assert_eq!(store.stats().1, 0, "repair should only update the region table");
     assert_eq!(Storage::new(&dir).load_level().unwrap().props["name"], "recovered");
     // Check before dropping the writer, which would also repair the table.
     let (reopened, damage) = RegionStore::open(&regions, false).unwrap();
     assert!(damage.is_empty());
+    assert_eq!(reopened.generation(), 7);
     assert_eq!(reopened.chunks_written_after(6), [IVec3::ZERO, 2 * IVec3::X]);
     assert_eq!(reopened.read(IVec3::ZERO).unwrap().blocks.unwrap().uniform(), Some(Block::STONE));
     assert_eq!(reopened.read(2 * IVec3::X).unwrap().blocks.unwrap().uniform(), Some(Block::GOLD_BLOCK));

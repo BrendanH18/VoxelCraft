@@ -16,10 +16,11 @@
 //! `AbstractContainerMenu.getRedstoneSignalFromContainer` for it once the
 //! contents have been still for a few ticks.
 //!
-//! The default run is two seeds for CI. Set `VOXELCRAFT_STORAGE_FUZZ_SEEDS`
+//! The default run is two seeds. Set `VOXELCRAFT_STORAGE_FUZZ_SEEDS`
 //! (and `VOXELCRAFT_STORAGE_FUZZ_STEPS`) for a longer one, or run the
 //! ignored `storage_transactions_long` test (40 seeds of 600 steps from seed
-//! 100; `VOXELCRAFT_STORAGE_FUZZ_FIRST` moves the first seed).
+//! 100; `VOXELCRAFT_STORAGE_FUZZ_FIRST` moves the first seed). Headless CI
+//! splits those 40 seeds across four processes in scripts/ci-persistence.sh.
 //!
 //! New storage joins the fuzz as one entry in [`KINDS`].
 
@@ -1369,7 +1370,7 @@ fn storage_transactions_conserve_items_and_comparators() {
 }
 
 #[test]
-#[ignore = "long fuzz run; CI runs the short one"]
+#[ignore = "long fuzz run, tested separately in headless CI"]
 fn storage_transactions_long() {
     let first = env("VOXELCRAFT_STORAGE_FUZZ_FIRST", 100) as u64;
     let seeds = env("VOXELCRAFT_STORAGE_FUZZ_SEEDS", 40) as u64;
