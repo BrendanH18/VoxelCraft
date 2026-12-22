@@ -22,7 +22,7 @@ use voxelcraft::entity::{Entities, PlayerId};
 use voxelcraft::inventory::Stack;
 use voxelcraft::item::{Item, Tier, ToolKind};
 use voxelcraft::mining;
-use voxelcraft::mods::{Installed, Mod, launch, mobs};
+use voxelcraft::mods::{Installed, Mod, content, launch, mobs};
 use voxelcraft::rules::GameRules;
 use voxelcraft::session::PlayerSession;
 use voxelcraft::world::World;
@@ -57,7 +57,7 @@ fn grid(cells: &[(usize, &str)]) -> Grid {
 }
 
 fn open(world: &Path, saved: &DataPackConfig, mods: &[Arc<Mod>]) -> PackManager {
-    PackManager::open_world(world, saved, mods).unwrap_or_else(|problems| panic!("{problems:?}"))
+    PackManager::open_world(world, saved, mods).map(|(manager, ..)| manager).unwrap_or_else(|p| panic!("{p:?}"))
 }
 
 const FEET: DVec3 = DVec3::new(8.5, 150.0, 8.5);
@@ -147,7 +147,7 @@ fn a_mods_data_lies_under_the_worlds_packs_and_is_never_the_worlds() {
     assert_eq!(g.packs.repository.selected_ids(), ["vanilla", "mod/gallery", "file/house"]);
     g.ok("reload");
     assert_eq!(g.packs.repository.selected_ids(), ["vanilla", "mod/gallery", "file/house"]);
-    assert_eq!(g.packs.repository.available["mod/gallery"].source, Source::Mod);
+    assert_eq!(g.packs.repository.pack("mod/gallery").unwrap().source, Source::Mod);
 
     // The world saves what it would without the mod.
     without.install();
@@ -158,7 +158,7 @@ fn a_mods_data_lies_under_the_worlds_packs_and_is_never_the_worlds() {
     assert!(RecipeId::from_name("gallery:tide_pick").is_none());
 
     // Safe Mode has neither, after a `/reload` too.
-    let mut g = Game::new(PackManager::safe_mode(&world, g.packs.config()));
+    let mut g = Game::new(PackManager::safe_mode(&world));
     g.ok("reload");
     assert_eq!(g.packs.repository.selected_ids(), ["vanilla"]);
     assert!(RecipeId::from_name("gallery:tide_pick").is_none());
@@ -241,7 +241,7 @@ fn commands_name_a_mods_blocks_and_items() {
 
     g.ok("setblock 8 149 8 gallery:kiln[facing=east]");
     let kiln = g.world.get_block(IVec3::new(8, 149, 8)).unwrap();
-    assert_eq!((kiln.name(), commands::blocks::properties(kiln)), ("gallery:kiln", vec![("facing", "east".into())]));
+    assert_eq!((kiln.name(), content::properties(kiln)), ("gallery:kiln", vec![("facing", "east")]));
     g.ok("execute if block 8 149 8 gallery:kiln[facing=east]");
     g.ok("execute if block 8 149 8 #gallery:glazed");
     g.ok("execute unless block 8 149 8 #minecraft:planks");

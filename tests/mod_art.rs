@@ -328,7 +328,7 @@ fn an_item_model_of_a_mods_is_its_items() {
     let baked = models::load(&stack(&all));
     let shown = |id: &str| {
         let stack = inventory::Stack::new(item(id), 1);
-        baked.items.shown(&stack, models::items::View::GUI, &Default::default())
+        baked.items.shown(&stack, models::View::GUI, &Default::default())
     };
     // One layer for the one picture, among those no mod's content has.
     let [blue_layer] = &baked.textures[..] else { panic!("{:?}", baked.textures.len()) };
@@ -336,12 +336,12 @@ fn an_item_model_of_a_mods_is_its_items() {
     assert!(content::spare_layers().contains(&layer), "{layer}");
     for id in ["gallery:tide_shard", "gallery:glow_tart", "gallery:gauge"] {
         assert!(
-            matches!(shown(id), models::items::Shown::Flat { layer: l, .. } if l == layer),
+            matches!(shown(id), models::Shown::Flat { layer: l, .. } if l == layer),
             "{id}: {:?}",
             shown(id)
         );
     }
-    assert!(matches!(shown("gallery:tide_pick"), models::items::Shown::Own));
+    assert!(matches!(shown("gallery:tide_pick"), models::Shown::Own));
     assert_eq!((baked.warnings, TOLD.take()), (vec![], vec![]));
 }
 
