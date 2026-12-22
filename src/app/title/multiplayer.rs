@@ -30,12 +30,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use crossbeam_channel::{Receiver, Sender};
+use voxelcraft::lan::mods::{Listed, ModList};
 use voxelcraft::lan::server_list::{self, ServerData, ServerList};
 use voxelcraft::lan::status::{self, Failure, Pinged};
 use voxelcraft::text::Text;
 use winit::keyboard::KeyCode;
 
-use super::{Action, TitleHost};
+use super::{Action, TitleHost, mods_differ};
 use crate::app::gui::{
     BUTTON_H, Confirm, GREY, Key, Look, Notice, Raw, Rect, Screen, Size, Step, TextField, Widget, fit, style,
 };
@@ -68,7 +69,7 @@ const CANT_RESOLVE: &str = "Can't resolve hostname";
 const PINGING: &str = "Pinging...";
 /// Java's connection failure screen (`DisconnectedScreen`).
 const FAILED: &str = "Failed to connect to the server";
-const TO_SERVER_LIST: &str = "Back to Server List";
+pub(super) const TO_SERVER_LIST: &str = "Back to Server List";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::app) enum Id {
@@ -121,6 +122,8 @@ pub(in crate::app) struct Shown {
     pub ping: u64,
     /// The player sample, with Java's "... and N more ..." line.
     pub players: Vec<String>,
+    /// v1.13 Track 11: what the server says about its mods.
+    pub mods: Option<Listed>,
     /// The ping running for this row; `None` while it waits for a thread.
     ticket: Option<u64>,
 }
@@ -248,6 +251,7 @@ impl Saved {
                     }
                     None => (Count::Unknown, Vec::new()),
                 };
+                shown.mods = status.mods;
                 let mut changed = false;
                 if let Some(icon) = status.favicon
                     && server.icon.as_ref() != Some(&icon)
@@ -317,11 +321,33 @@ impl Pinger {
         Self { tx, rx, next: 1 }
     }
 
-    fn tick(&mut self, saved: &mut Saved) {
+    /// Pings `ip` on a thread of its own and says under which number it
+    /// will answer; `None` while every thread is busy.
+    fn start(&mut self, ip: String) -> std::io::Result<Option<u64>> {
+        if PINGS.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < status::MAX_PINGS).then_some(n + 1)).is_err() {
+            return Ok(None);
+        }
+        let ticket = self.next;
+        self.next += 1;
+        let tx = self.tx.clone();
+        let spawned = std::thread::Builder::new().name("Server Pinger".into()).spawn(move || {
+            let _running = Running;
+            let _ = tx.send((ticket, status::ping(&ip)));
+        });
+        if let Err(e) = spawned {
+            PINGS.fetch_sub(1, Ordering::SeqCst);
+            return Err(e);
+        }
+        Ok(Some(ticket))
+    }
+
+    fn tick(&mut self, saved: &mut Saved, lan: &mut LanMods, servers: &[voxelcraft::lan::Advertisement]) {
         let mut changed = false;
         while let Ok((ticket, result)) = self.rx.try_recv() {
             if let Some(i) = saved.shown.iter().position(|s| s.ticket == Some(ticket)) {
                 changed |= saved.apply(i, result);
+            } else {
+                lan.answered(ticket, result);
             }
         }
         if changed {
@@ -336,26 +362,61 @@ impl Pinger {
             if shown.state != State::Pinging || shown.ticket.is_some() {
                 continue;
             }
-            if PINGS
-                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < status::MAX_PINGS).then_some(n + 1))
-                .is_err()
-            {
-                break;
-            }
-            let ticket = self.next;
-            self.next += 1;
-            shown.ticket = Some(ticket);
-            shown.motd = Some(Text::plain(PINGING));
-            let (tx, ip) = (self.tx.clone(), saved.list.servers[i].ip.clone());
-            let spawned = std::thread::Builder::new().name("Server Pinger".into()).spawn(move || {
-                let _running = Running;
-                let _ = tx.send((ticket, status::ping(&ip)));
-            });
-            if let Err(e) = spawned {
-                PINGS.fetch_sub(1, Ordering::SeqCst);
-                saved.apply(i, Err(Failure::CantConnect(e.to_string())));
+            match self.start(saved.list.servers[i].ip.clone()) {
+                Ok(None) => return,
+                Ok(ticket) => {
+                    shown.ticket = ticket;
+                    shown.motd = Some(Text::plain(PINGING));
+                }
+                Err(e) => {
+                    saved.apply(i, Err(Failure::CantConnect(e.to_string())));
+                }
             }
         }
+        lan.tick(self, servers);
+    }
+}
+
+/// v1.13 Track 11: the mods of the LAN games found. An announcement has
+/// room for how many there are and whether they fit; their names come from
+/// one status ping of each game that has any.
+#[derive(Default)]
+struct LanMods(Vec<LanGame>);
+
+struct LanGame {
+    address: SocketAddr,
+    announced: Listed,
+    ticket: Option<u64>,
+    answer: Option<Listed>,
+}
+
+impl LanMods {
+    fn tick(&mut self, pinger: &mut Pinger, servers: &[voxelcraft::lan::Advertisement]) {
+        let modded = || servers.iter().filter_map(|s| Some((s.address, s.mods.as_ref()?)));
+        self.0.retain(|g| modded().any(|(a, mods)| a == g.address && *mods == g.announced));
+        for (address, mods) in modded() {
+            if self.0.iter().any(|g| g.address == address) {
+                continue;
+            }
+            // A ping that can't start isn't tried again: the row does
+            // without the names.
+            let Some(ticket) = pinger.start(address.to_string()).map_or(Some(None), |t| t.map(Some)) else { return };
+            self.0.push(LanGame { address, announced: mods.clone(), ticket, answer: None });
+        }
+    }
+
+    fn answered(&mut self, ticket: u64, result: Result<Pinged, Failure>) {
+        if let Some(game) = self.0.iter_mut().find(|g| g.ticket == Some(ticket))
+            && let Ok(Pinged { status: Some(status), .. }) = result
+        {
+            game.answer = status.mods;
+        }
+    }
+
+    /// What is known of the mods of the game at `address`.
+    fn of<'a>(&'a self, server: &'a voxelcraft::lan::Advertisement) -> Option<&'a Listed> {
+        let answer = self.0.iter().find(|g| g.address == server.address).and_then(|g| g.answer.as_ref());
+        answer.or(server.mods.as_ref())
     }
 }
 
@@ -371,6 +432,9 @@ pub(in crate::app) struct Multiplayer {
     profile: TextField,
     saved: Shared,
     pinger: Pinger,
+    lan_mods: LanMods,
+    /// This game's mods, as a server would be told them.
+    ours: ModList,
     lan_selected: Option<SocketAddr>,
     focused: Option<Id>,
     last_click: Option<(Id, Instant)>,
@@ -384,6 +448,8 @@ impl Multiplayer {
             profile: TextField::with_text(host.profile(), PROFILE_MAX),
             saved: Rc::new(RefCell::new(Saved::load(host.saves_dir()))),
             pinger: Pinger::new(),
+            lan_mods: LanMods::default(),
+            ours: host.mods(),
             lan_selected: None,
             focused: None,
             last_click: None,
@@ -488,7 +554,7 @@ impl Multiplayer {
         }
         let icon_x = cx + cw - 10.0 - 5.0;
         draw_signal(ui, icon_x, cy, shown, i);
-        let status: Vec<(String, Color)> = match (shown.state, shown.count) {
+        let mut status: Vec<(String, Color)> = match (shown.state, shown.count) {
             (State::Incompatible, _) => vec![(shown.version.clone(), RED)],
             (_, Count::Players(n, max)) => {
                 vec![(n.to_string(), GRAY), ("/".into(), CHAT_DARK_GRAY), (max.to_string(), GRAY)]
@@ -496,6 +562,14 @@ impl Multiplayer {
             (_, Count::Unknown) => vec![("???".into(), CHAT_DARK_GRAY)],
             (_, Count::Nothing) => Vec::new(),
         };
+        // v1.13 Track 11: how many mods it has, red when they don't fit.
+        if shown.state == State::Successful {
+            let fits = mods_differ::fits(shown.mods.as_ref(), &self.ours);
+            let text = shown.mods.as_ref().map(mods_differ::count);
+            if let Some(text) = text.or_else(|| (!fits).then(|| "no mods".into())) {
+                status.insert(0, (format!("{text}  "), if fits { GRAY } else { RED }));
+            }
+        }
         let width: f32 = status.iter().map(|(t, _)| Ui::text_width(t)).sum();
         let mut at = icon_x - width - 5.0;
         for (text, color) in &status {
@@ -618,7 +692,7 @@ pub(super) fn connect<H: TitleHost>(host: &mut H, address: String) -> Step<H> {
     crate::app::lan::save_lan_profile(host.saves_dir(), host.profile());
     let (tx, rx) = crossbeam_channel::bounded(1);
     let profile = host.profile().to_string();
-    let joining = profile.clone();
+    let (joining, mods) = (profile.clone(), host.mods());
     std::thread::spawn(move || {
         let result = (|| {
             // `ServerAddress.parseString` and the resolver; Java's
@@ -626,7 +700,7 @@ pub(super) fn connect<H: TitleHost>(host: &mut H, address: String) -> Step<H> {
             let addresses = status::resolve(&address).ok_or_else(|| "Unknown host".to_string())?;
             let mut last = "No address found".to_string();
             for address in addresses {
-                match voxelcraft::lan::Connection::connect(address, &joining) {
+                match voxelcraft::lan::Connection::connect_with(address, &joining, mods.clone()) {
                     Ok(c) => return Ok(c),
                     Err(e) => last = e.to_string(),
                 }
@@ -657,7 +731,14 @@ impl<H: TitleHost> Screen<H> for Multiplayer {
         let saved = self.saved.borrow();
         let n = saved.list.servers.len();
         for (i, shown) in saved.shown.iter().enumerate() {
-            out.push(Widget::custom(Id::Saved(i), Self::row(i, size)).scrolling().tooltip(shown.tooltip()));
+            let mut tooltip = shown.tooltip();
+            if shown.state == State::Successful {
+                for line in mods_differ::tooltip(shown.mods.as_ref(), &self.ours) {
+                    tooltip.push('\n');
+                    tooltip.push_str(&line);
+                }
+            }
+            out.push(Widget::custom(Id::Saved(i), Self::row(i, size)).scrolling().tooltip(tooltip));
         }
         // `LANHeader`: drawn by `draw`, a row of the list that takes no input.
         out.push(Widget::label(Id::Header, Self::row(n, size), "").scrolling());
@@ -665,6 +746,11 @@ impl<H: TitleHost> Screen<H> for Multiplayer {
             let mut row = Widget::custom(Id::Server(k), Self::row(n + 1 + k, size)).scrolling();
             if let Some(v) = server.version.as_deref().filter(|v| *v != voxelcraft::lan::GAME_VERSION) {
                 row = row.tooltip(format!("Incompatible version! This game needs VoxelCraft {v}."));
+            } else {
+                let lines = mods_differ::tooltip(self.lan_mods.of(server), &self.ours);
+                if !lines.is_empty() {
+                    row = row.tooltip(lines.join("\n"));
+                }
             }
             out.push(row);
         }
@@ -796,7 +882,8 @@ impl<H: TitleHost> Screen<H> for Multiplayer {
         if let Ok(discovery) = &mut self.discovery {
             discovery.poll();
         }
-        self.pinger.tick(&mut self.saved.borrow_mut());
+        let servers = self.discovery.as_ref().map_or(&[][..], |d| &d.servers);
+        self.pinger.tick(&mut self.saved.borrow_mut(), &mut self.lan_mods, servers);
         Step::Stay
     }
 
@@ -851,8 +938,16 @@ impl<H: TitleHost> Screen<H> for Multiplayer {
         ui.text(tx, ty + 12.0, &fit(&server.name, room), LINE_GREY);
         let detail = match (server.version.as_deref(), server.players) {
             (Some(v), _) if v != voxelcraft::lan::GAME_VERSION => (format!("Needs VoxelCraft {v}"), RED),
-            (_, Some((n, max))) => (format!("{} - {n}/{max} players", server.address), LINE_GREY),
-            _ => (server.address.to_string(), LINE_GREY),
+            (_, players) => {
+                let mut text = server.address.to_string();
+                if let Some((n, max)) = players {
+                    text.push_str(&format!(" - {n}/{max} players"));
+                }
+                if let Some(mods) = &server.mods {
+                    text.push_str(&format!(" - {}", mods_differ::count(mods)));
+                }
+                (text, if mods_differ::fits(server.mods.as_ref(), &self.ours) { LINE_GREY } else { RED })
+            }
         };
         ui.text(tx, ty + 23.0, &fit(&detail.0, room), detail.1);
     }

@@ -5,10 +5,13 @@
 
 use super::*;
 use serde_json::json;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use voxelcraft::lan::mods::ModList;
 use voxelcraft::mods::events::{level_name, place_json, player_uuid};
 use voxelcraft::mods::manifest::{WORLD_KEY, world_record};
+use voxelcraft::mods::ops::net;
 use voxelcraft::mods::{Access, Change, Event, Installed, Mods, Save, Side, View, WorldInfo};
 
 /// The mods of this launch. Unset in tests, which read a folder each time.
@@ -116,6 +119,12 @@ pub(super) struct WorldMods {
     pub server: Mods,
     /// Their client code, in a game with a window.
     pub client: Mods,
+    /// The mods with client code in this game.
+    pub local: Arc<BTreeSet<String>>,
+    /// Every player's game, for `net` (`Game::see_mod_clients`).
+    pub clients: Arc<Vec<net::Client>>,
+    /// On a LAN guest, the messages from the host's mods.
+    pub inbox: net::Inbox,
     /// Who was in the game when the last tick ended.
     seen: Vec<Seen>,
     /// A tick or a delivery is under way, so the game isn't whole.
@@ -130,7 +139,17 @@ impl WorldMods {
         let server = world.filter(|_| run).map(|w| Mods::start(&installed, Side::Server, w)).unwrap_or_default();
         let client =
             if run && window { Mods::start(&installed, Side::Client, WorldInfo::default()) } else { Mods::none() };
-        WorldMods { installed, server, client, seen: Vec::new(), busy: false }
+        let local = Arc::new(ModList::of(&installed, Side::Client, client.is_on()).halves());
+        WorldMods {
+            installed,
+            server,
+            client,
+            local,
+            clients: Default::default(),
+            inbox: Default::default(),
+            seen: Vec::new(),
+            busy: false,
+        }
     }
 }
 
@@ -176,6 +195,7 @@ impl Game {
         self.mods.server.begin_tick();
         self.mods.busy = true;
         self.share_mods();
+        self.see_mod_clients();
     }
 
     /// The end of a level's tick, for the level swapped in.
@@ -195,12 +215,14 @@ impl Game {
         self.see_players();
         self.mods.server.post(Event::Tick, || json!({}));
         self.deliver_mod_events();
+        self.send_mod_messages();
         self.report_stopped_mods();
     }
 
     /// After the network's messages were read.
     pub(super) fn poll_mods(&mut self) {
         self.deliver_mod_events();
+        self.send_mod_messages();
     }
 
     /// Who joined and left since the last tick.
@@ -234,6 +256,7 @@ impl Game {
             return;
         }
         self.mods.busy = true;
+        self.see_mod_clients();
         let mods = self.mods.server.clone();
         let mut view = self.mod_view();
         self.with_command_server(None, |server, _| mods.deliver(Some(Access { server, view: &mut view })));
@@ -250,6 +273,7 @@ impl Game {
             raining: self.weather.raining,
             thundering: self.weather.thundering,
             rules: self.gamerules.clone(),
+            clients: self.mods.clients.clone(),
             changes: Vec::new(),
         }
     }
@@ -290,10 +314,12 @@ impl Game {
         if !self.mods.client.is_on() {
             return;
         }
+        self.link_client_mods();
         let mods = &self.mods.client;
         mods.begin_tick();
         mods.post(Event::Tick, || json!({}));
         mods.deliver(None);
+        self.send_client_mod_messages();
         self.report_stopped_mods();
     }
 
@@ -330,6 +356,7 @@ impl Game {
         }
         self.mods.server.post(Event::ServerStop, || json!({}));
         self.deliver_mod_events();
+        self.send_mod_messages();
         self.mods.server.close();
     }
 }

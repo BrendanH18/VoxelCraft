@@ -34,6 +34,7 @@ mod lectern;
 #[cfg(test)]
 mod menu_tests;
 mod menus;
+mod mods;
 mod pack_parts;
 mod scoreboard_parts;
 use voxelcraft::lan::maps;
@@ -152,6 +153,11 @@ pub(super) struct Peer {
     /// v1.11 Track 2: a handshake that waits one poll for the same
     /// player's old connection to be closed (Java's duplicate login).
     retry_hello: Option<Packet>,
+    /// v1.13 Track 11: its handshake, until its mods are known; the mods
+    /// whose client code runs there; and the messages from them.
+    gate: voxelcraft::lan::mods::Gate,
+    mods: Arc<std::collections::BTreeSet<String>>,
+    inbox: voxelcraft::mods::ops::net::Inbox,
 }
 impl Peer {
     pub(super) fn profile_name(&self) -> Option<&str> {
@@ -272,6 +278,9 @@ impl Peer {
             address,
             last_action: Instant::now(),
             retry_hello: None,
+            gate: Default::default(),
+            mods: Default::default(),
+            inbox: Default::default(),
             connection,
             profile: None,
             connected: Instant::now(),
@@ -940,6 +949,7 @@ impl Game {
             motd: self.world_name.clone(),
             max_players: voxelcraft::lan::MAX_PLAYERS,
             favicon: self.world_icon.as_ref().and_then(|i| voxelcraft::lan::status::load_favicon(i.path())),
+            mods: self.hosted_mods(),
         };
         let port = self.lan.host.as_ref().unwrap().address.port();
         let message = format!("Local game hosted on port {port}");
@@ -1205,6 +1215,8 @@ impl Game {
                         };
                         self.receive_lan_dialog(shown);
                     }
+                    // v1.13 Track 11: from a mod's other half.
+                    Packet::ModMessage { channel, data } => self.host_mod_message(&channel, &data),
                     Packet::Disconnect(reason) => {
                         self.lan.lost = Some(reason);
                         break;
@@ -1223,7 +1235,7 @@ impl Game {
             // (Java's has no `LanServerPinger`).
             if has_host {
                 let players = 1 + self.lan.peers.iter().filter(|p| p.profile.is_some()).count();
-                host.announce(&self.world_name, players);
+                host.announce(&self.world_name, players, &self.lan.status.mods);
             }
             // v1.11 Track 2: a dedicated server's `max-players` replaces the
             // LAN's 8; connections past it are told the server is full when
@@ -1314,6 +1326,30 @@ impl Game {
                         }
                         voxelcraft::lan::status::Answer::Join => {}
                     }
+                    // v1.13 Track 11: a guest this server would turn away
+                    // isn't told its mods, and only one whose mods fit goes
+                    // on.
+                    if peer.gate.is_fresh()
+                        && let Ok(name) = voxelcraft::lan::handshake(&packet)
+                        && let Err(reason) = self.server_admission(name, peer.address)
+                    {
+                        peer.connection.close(&reason);
+                        peer.dead = true;
+                        break;
+                    }
+                    let name = peer.gate.name().unwrap_or_default().to_owned();
+                    let packet = match peer.gate.answer(&mut peer.connection, packet, &self.lan.status.mods) {
+                        voxelcraft::lan::mods::Gated::Wait => continue,
+                        voxelcraft::lan::mods::Gated::Join(hello) => hello,
+                        voxelcraft::lan::mods::Gated::Refused { reason, line } => {
+                            if let Some(line) = line {
+                                log::info!("{name} can't join, their mods don't match: {line}");
+                            }
+                            peer.connection.close(&reason);
+                            peer.dead = true;
+                            break;
+                        }
+                    };
                     // v1.11 Track 2: on a dedicated server the same player
                     // joining again closes the old connection, once the new
                     // one may join (`disconnectAllPlayersWithProfile`).
@@ -1412,6 +1448,7 @@ impl Game {
                                 );
                             }
                             peer.profile = Some(name.clone());
+                            peer.mods = Arc::new(peer.gate.mods.halves());
                             peer.last_action = Instant::now();
                             if let Some(ip) = peer.address {
                                 self.lan.addresses.insert(name.clone(), ip);
@@ -1547,6 +1584,8 @@ impl Game {
                     let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
                 }
             }
+            // v1.13 Track 11: from a mod's client half.
+            Packet::ModMessage { channel, data } => self.guest_mod_message(peer, &channel, &data),
             // A guest's chat edit or Tab, completed at its level.
             Packet::CommandSuggestion { id, command } => {
                 let name = peer.profile.clone().unwrap_or_default();
@@ -1625,9 +1664,11 @@ impl Game {
                 self.credits_done(&name);
                 PeerFlow::Keep
             }
-            p @ (Packet::Input(_) | Packet::Chat(_) | Packet::Skin { .. } | Packet::CommandSuggestion { .. }) => {
-                self.peer_packet(peer, p)
-            }
+            p @ (Packet::Input(_)
+            | Packet::Chat(_)
+            | Packet::Skin { .. }
+            | Packet::CommandSuggestion { .. }
+            | Packet::ModMessage { .. }) => self.peer_packet(peer, p),
             Packet::Disconnect(_) => PeerFlow::Leave(None),
             _ => PeerFlow::Keep,
         }

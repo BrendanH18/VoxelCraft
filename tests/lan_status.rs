@@ -37,7 +37,12 @@ fn until(
 #[test]
 fn a_status_ping_reports_the_host_and_admits_no_one() {
     let mut host = host();
-    host.status = Info { motd: "§6Gold§r rush".into(), max_players: 20, favicon: Some(vec![0x89, b'P', b'N', b'G']) };
+    host.status = Info {
+        motd: "§6Gold§r rush".into(),
+        max_players: 20,
+        favicon: Some(vec![0x89, b'P', b'N', b'G']),
+        ..Info::default()
+    };
     // One player joins first, so the count and sample have someone in them.
     let mut player = Connection::connect(host.address(), "Builder").unwrap();
     until(&mut host, &mut player, |p| matches!(p, Packet::Welcome { .. })).unwrap();

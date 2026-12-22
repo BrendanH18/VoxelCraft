@@ -654,6 +654,7 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
     // Every chunk the main level holds is a server's: none is meshed.
     game.world.set_background(true);
     game.lan.host = Some(listener);
+    game.lan.status.mods = game.hosted_mods();
     game.open_mods();
     log::info!("Done ({:.3}s)! For help, type \"help\"", started.elapsed().as_secs_f64());
     // `initServer` ends with a full save (`saveEverything(false, true, true)`).
@@ -798,6 +799,7 @@ impl Game {
             motd: server.config.motd.clone(),
             max_players: server.config.max_players as usize,
             favicon: server.config.server_icon.clone(),
+            mods: std::mem::take(&mut self.lan.status.mods),
         };
     }
 
