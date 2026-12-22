@@ -211,6 +211,10 @@ impl PlayerSession {
             if self.refuses_item(stack, slot == OFFHAND, None) {
                 return None;
             }
+            // A trident is used when it is thrown, a spear from now on.
+            if stack.is_some_and(|s| crate::weapons::is_spear(s.item)) {
+                self.tell_item_used(stack, slot == OFFHAND, None, true);
+            }
             return Some(self.start_weapon_charge(slot));
         }
         if slot != OFFHAND {

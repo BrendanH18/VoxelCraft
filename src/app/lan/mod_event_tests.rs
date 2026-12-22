@@ -685,6 +685,7 @@ fn items_that_are_held_and_let_go() {
                 (Item::CROSSBOW, None),
                 (TRIDENT, Some("minecraft:trident")),
                 (Item::SPYGLASS, None),
+                (voxelcraft::weapons::spear(Tier::Iron), None),
             ] {
                 let e = &mut p.host.mobs.entities;
                 (e.arrows, e.tridents) = Default::default();
