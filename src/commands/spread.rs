@@ -311,10 +311,11 @@ impl Server<'_> {
                 if ground.sections > spent {
                     let new = ground.sections - spent;
                     spent = ground.sections;
-                    if self.spent > super::run::BUDGET {
-                        return Err("The command does too much at once and stopped".into());
+                    if self.spent > super::run::BUDGET || self.allowance == Some(0) {
+                        return Err(super::run::TOO_MUCH.into());
                     }
                     self.spent += new * SECTION_COST;
+                    super::run::pay(&mut self.allowance, new * SECTION_COST);
                 }
                 // Keep the cache bounded.
                 if ground.generated.len() > 4096 {

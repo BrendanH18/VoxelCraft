@@ -60,6 +60,8 @@ pub mod dialog;
 pub mod waypoint;
 // v1.12 Track 2.
 pub mod locate;
+// v1.13 Track 7.
+pub mod modded;
 
 use glam::{DVec3, IVec3};
 
@@ -185,7 +187,8 @@ pub fn handles(input: &str, players: &[String]) -> bool {
         return true;
     }
     if !SHARED.contains(&word) {
-        return false;
+        // v1.13 Track 7.
+        return modded::find(word).is_some();
     }
     if rest.split_whitespace().any(|w| w.starts_with('@') && !matches!(w, "@s" | "@p"))
         || rest.contains("@p") && players.len() > 1
@@ -250,7 +253,10 @@ pub fn suggestions_with(
 ) -> Option<(usize, Vec<String>)> {
     let line = input.strip_prefix('/')?;
     let (word, _) = root(line);
-    let ours = NEW.contains(&word) || SHARED.contains(&word) || matches!(word, "recipe" | "place" | "locate");
+    let ours = NEW.contains(&word)
+        || SHARED.contains(&word)
+        || matches!(word, "recipe" | "place" | "locate")
+        || modded::find(word).is_some();
     if !line.contains(' ') || !ours || !level.allows(line) {
         return None;
     }
@@ -585,6 +591,16 @@ pub struct Server<'a> {
     /// v1.8 Track 7: the dialog registry, where the caller has it; without
     /// it, the installed data packs' ([`crate::dialog::Registry::current`]).
     pub dialogs: Option<&'a crate::dialog::Registry>,
+    /// v1.13 Track 7: the world's mods, whose commands run here, and what
+    /// they see of the game beside this. The caller applies
+    /// [`crate::mods::View::changes`] when the commands are done.
+    pub mods: crate::mods::Mods,
+    pub mod_view: Option<crate::mods::View>,
+    /// How many commands wait while a mod they called runs its own
+    /// ([`Self::aside`]).
+    nested: u32,
+    /// The fuel left for a mod's `command.run`; `None` when no mod asked.
+    allowance: Option<u64>,
 }
 
 /// The most feedback lines one command keeps: the chat's own history.
@@ -636,6 +652,10 @@ impl<'a> Server<'a> {
             stopwatch_clock: None,
             tick_rate: None,
             dialogs: None,
+            mods: crate::mods::Mods::none(),
+            mod_view: None,
+            nested: 0,
+            allowance: None,
         }
     }
 
@@ -782,6 +802,10 @@ impl<'a> Server<'a> {
 
     /// Takes the removed entities out of their levels.
     fn finish(&mut self) {
+        // v1.13 Track 7: a command further out holds entities by place.
+        if self.nested > 0 {
+            return;
+        }
         let removed = std::mem::take(&mut self.removed);
         for (i, level) in self.levels.iter_mut().enumerate() {
             let keys: Vec<Key> = removed.iter().filter(|(l, _)| *l == i).map(|(_, k)| *k).collect();

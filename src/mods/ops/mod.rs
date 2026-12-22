@@ -38,8 +38,11 @@
 //! command's do, or [`View::change`]. What a group keeps for a mod goes in
 //! `ctx.me.ext`, which is dropped when the mod stops.
 
+pub mod command;
+pub mod effect;
 pub mod events;
 pub mod game;
+pub mod score;
 pub mod storage;
 pub mod timer;
 
@@ -61,7 +64,8 @@ pub mod prelude {
 }
 
 /// Every group. Order doesn't matter.
-static GROUPS: &[&Group] = &[&events::GROUP, &game::GROUP, &storage::GROUP, &timer::GROUP];
+static GROUPS: &[&Group] =
+    &[&command::GROUP, &effect::GROUP, &events::GROUP, &game::GROUP, &score::GROUP, &storage::GROUP, &timer::GROUP];
 
 pub struct Group {
     /// What comes before the dot.
@@ -332,7 +336,7 @@ impl Args {
 }
 
 /// A whole number, also when a language wrote it as `5.0`.
-fn whole(v: &Value) -> Option<i32> {
+pub(crate) fn whole(v: &Value) -> Option<i32> {
     match v.as_i64() {
         Some(n) => i32::try_from(n).ok(),
         None => v.as_f64().filter(|n| n.fract() == 0.0 && (*n as i32) as f64 == *n).map(|n| n as i32),

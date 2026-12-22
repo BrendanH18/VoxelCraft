@@ -299,6 +299,8 @@ pub enum Cmd {
     Dialog(Box<super::dialog::DialogCmd>),
     /// v1.12 Track 2: `/locate`.
     Locate(super::locate::Locate),
+    /// v1.13 Track 7: a command a mod registered.
+    Mod(Box<super::modded::ModCmd>),
 }
 
 pub(super) const ROOTS: [&str; 69] = [
@@ -409,10 +411,17 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
     r.command_start = r.at;
     if !r.rest().starts_with("minecraft:") {
         r.suggest(r.at, ROOTS);
+        // v1.13 Track 7.
+        if super::modded::any() {
+            r.suggest(r.at, super::modded::words(r.rest()));
+        }
     }
     let start = r.at;
     let word = r.token();
     if !ROOTS.contains(&word) {
+        if let Some(command) = super::modded::find(word) {
+            return super::modded::parse(command, r);
+        }
         return r.error_at(start, "Unknown or incomplete command. See below for error");
     }
     match word {
@@ -1323,6 +1332,8 @@ impl Cmd {
             Cmd::Waypoint(_) | Cmd::Dialog(_) => level >= PermissionLevel::Gamemasters,
             // v1.12 Track 2: `LEVEL_GAMEMASTERS`.
             Cmd::Locate(_) => level >= PermissionLevel::Gamemasters,
+            // v1.13 Track 7.
+            Cmd::Mod(cmd) => cmd.allowed(level),
             _ => true,
         }
     }

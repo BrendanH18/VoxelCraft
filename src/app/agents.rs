@@ -589,6 +589,11 @@ impl Game {
                 if voxelcraft::commands::handles(&req.command, &self.command_players()) {
                     self.find_agent(&req.player)?;
                     self.agents.players.get_mut(&req.player).unwrap().active = true;
+                    // v1.13 Track 7: unless a mod refuses it. The player's
+                    // own actions aren't commands.
+                    if !self.command_typed(Some(&req.player), &req.command) {
+                        return Ok(Some(json!({"ok":true,"version":VERSION,"message":""})));
+                    }
                     let reply = self.run_server_command(Some(&req.player), level, &req.command);
                     self.apply_command_outputs();
                     if !reply.errors.is_empty() {

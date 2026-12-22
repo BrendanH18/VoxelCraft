@@ -1923,6 +1923,10 @@ impl Game {
                 // v1.11 Track 2: on a dedicated server, the guest's operator
                 // level (`ops.json`).
                 let name = peer.profile.clone().unwrap_or_default();
+                // v1.13 Track 7: unless a mod refuses it.
+                if !self.command_typed(Some(&name), command) {
+                    return Ok(());
+                }
                 let level = self.player_level(&name);
                 // `SeedCommand`: everyone's on an integrated server, level 2
                 // on a dedicated one.

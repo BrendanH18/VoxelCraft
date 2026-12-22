@@ -7,6 +7,7 @@ use super::*;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use voxelcraft::commands::modded;
 use voxelcraft::mods::events::{level_name, place_json, player_uuid};
 use voxelcraft::mods::manifest::{WORLD_KEY, world_record};
 use voxelcraft::mods::{Access, Change, Event, Installed, Mods, Save, Side, View, WorldInfo};
@@ -120,6 +121,9 @@ pub(super) struct WorldMods {
     seen: Vec<Seen>,
     /// A tick or a delivery is under way, so the game isn't whole.
     busy: bool,
+    /// v1.13 Track 7: the mods' commands the world's functions were parsed
+    /// with ([`modded::changes`]).
+    parsed: u64,
 }
 
 impl WorldMods {
@@ -130,7 +134,8 @@ impl WorldMods {
         let server = world.filter(|_| run).map(|w| Mods::start(&installed, Side::Server, w)).unwrap_or_default();
         let client =
             if run && window { Mods::start(&installed, Side::Client, WorldInfo::default()) } else { Mods::none() };
-        WorldMods { installed, server, client, seen: Vec::new(), busy: false }
+        // The functions are parsed after this, with what vc_init registered.
+        WorldMods { installed, server, client, seen: Vec::new(), busy: false, parsed: modded::changes() }
     }
 }
 
@@ -141,6 +146,7 @@ impl Game {
         self.share_mods();
         self.mods.server.post(Event::ServerStart, || json!({}));
         self.deliver_mod_events();
+        self.parse_functions_again();
         self.report_stopped_mods();
     }
 
@@ -195,12 +201,53 @@ impl Game {
         self.see_players();
         self.mods.server.post(Event::Tick, || json!({}));
         self.deliver_mod_events();
+        self.parse_functions_again();
         self.report_stopped_mods();
     }
 
     /// After the network's messages were read.
     pub(super) fn poll_mods(&mut self) {
         self.deliver_mod_events();
+    }
+
+    /// v1.13 Track 7: parses the world's functions again when a mod added a
+    /// command since, which a function may have been left out for.
+    fn parse_functions_again(&mut self) {
+        let changes = modded::changes();
+        if std::mem::replace(&mut self.mods.parsed, changes) != changes {
+            self.functions.parse_again(self.data_packs.packs());
+        }
+    }
+
+    /// v1.13 Track 7: a player (`None`: the dedicated server's console) typed
+    /// a command. Asks the mods, and tells them of it when none refused.
+    /// False: do nothing, and say nothing.
+    pub(super) fn command_typed(&self, player: Option<&str>, line: &str) -> bool {
+        let mods = &self.mods.server;
+        if !mods.wants_before(Event::Command) && !mods.wants(Event::Command) {
+            return true;
+        }
+        let line = line.trim();
+        let line = line.strip_prefix('/').unwrap_or(line);
+        let fields = || {
+            let bot = player.and_then(|name| self.agents.players.get(name));
+            let (level, pos) = match (player, bot) {
+                (None, _) => (Dimension::Overworld, self.world_spawn.as_dvec3()),
+                (Some(_), Some(bot)) => (self.dimension, bot.agent.session.player.pos),
+                (Some(_), None) => (self.host_dimension_now(), self.session.player.pos),
+            };
+            json!({
+                "player": player.map(player_uuid),
+                "text": line,
+                "level": level_name(level),
+                "pos": place_json(pos),
+            })
+        };
+        if mods.ask(Event::Command, fields) {
+            return false;
+        }
+        mods.post(Event::Command, fields);
+        true
     }
 
     /// Who joined and left since the last tick.

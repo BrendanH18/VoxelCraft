@@ -138,6 +138,8 @@ impl Game {
         // v1.11 Track 0: a dedicated server has no host among its players,
         // so no selector finds one.
         let no_host = !self.has_host();
+        // v1.13 Track 7: what a mod sees when a command calls it.
+        let view = voxelcraft::commands::modded::any().then(|| self.mod_view());
         // v1.11 Track 2: its `max-players` and `function-permission-level`.
         let limits = self.server.as_ref().map(|s| {
             let config = &s.config;
@@ -234,7 +236,11 @@ impl Game {
         server.dialogs = Some(&self.dialogs.registry);
         server.loot.day_time = Some(self.day_count * 24_000 + (self.day_time * 24_000.0).round() as i64);
         server.loot.thundering = self.weather.thundering;
+        // v1.13 Track 7.
+        server.mods = self.mods.server.clone();
+        server.mod_view = view;
         let result = f(&mut server, runner);
+        let view = server.mod_view.take();
         self.command_outputs.append(&mut server.outputs);
         // v1.12 Track 6: `log_admin_commands`: a dedicated server's console
         // is its log; the desktop game keeps none.
@@ -246,6 +252,10 @@ impl Game {
         }
         self.command_seed =
             self.command_seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        // v1.13 Track 7: what the mods it called changed.
+        if let Some(view) = view {
+            self.apply_mod_changes(view);
+        }
         self.apply_data_pack_reload();
         Some(result)
     }

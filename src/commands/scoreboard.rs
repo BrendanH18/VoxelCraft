@@ -595,7 +595,7 @@ impl Server<'_> {
         self.players.iter().any(|p| p.name == holder).then(|| self.board().decorated_text(holder))
     }
 
-    pub(super) fn score_command(&mut self, source: &Source, cmd: &ScoreCmd) -> Result<i32, String> {
+    pub(crate) fn score_command(&mut self, source: &Source, cmd: &ScoreCmd) -> Result<i32, String> {
         match cmd {
             ScoreCmd::ObjectivesList => {
                 let list: Vec<String> = self.board().objectives().iter().map(|o| o.formatted()).collect();

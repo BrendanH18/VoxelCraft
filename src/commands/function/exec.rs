@@ -290,7 +290,8 @@ impl Server<'_> {
     /// `ExecutionContext.runCommandQueue`, then the run is over.
     fn drain(&mut self) {
         self.push_fresh();
-        while !self.exec.stopped() {
+        // v1.13 Track 7: or until a mod's fuel for it is gone.
+        while !self.exec.stopped() && self.allowance != Some(0) {
             let Some(entry) = self.exec.queue.pop_front() else { break };
             self.run_entry(entry);
             self.push_fresh();

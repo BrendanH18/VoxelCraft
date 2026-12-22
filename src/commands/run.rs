@@ -35,6 +35,14 @@ const NOT_LOADED: &str = "That position is not loaded";
 pub(super) const BUDGET: u64 = 4_000_000;
 /// What changing or comparing one block costs of it.
 const BLOCK_COST: u64 = 16;
+pub(super) const TOO_MUCH: &str = "The command does too much at once and stopped";
+
+/// v1.13 Track 7: takes the fuel for `n` of work from what a mod allows.
+pub(super) fn pay(allowance: &mut Option<u64>, n: u64) {
+    if let Some(left) = allowance {
+        *left = left.saturating_sub(n.saturating_mul(crate::mods::limits::COMMAND_WORK_FUEL));
+    }
+}
 
 /// Every biome id, for arguments.
 pub fn biomes() -> impl Iterator<Item = &'static str> {
@@ -127,11 +135,17 @@ impl Server<'_> {
 
     /// Adds `n` to the command's work, refusing once it is over the budget.
     pub(super) fn spend(&mut self, n: u64) -> Result<(), String> {
-        if self.spent > BUDGET {
-            return Err("The command does too much at once and stopped".into());
+        if self.spent > BUDGET || self.allowance == Some(0) {
+            return Err(TOO_MUCH.into());
         }
-        self.spent += n;
+        self.work(n);
         Ok(())
+    }
+
+    /// Notes `n` of work that is done. v1.13 Track 7: a mod pays for it.
+    pub(super) fn work(&mut self, n: u64) {
+        self.spent += n;
+        pay(&mut self.allowance, n);
     }
 
     pub(super) fn loaded_level(&self, dimension: Dimension) -> Result<usize, String> {
@@ -175,6 +189,10 @@ impl Server<'_> {
         // custom commands nothing.
         if !matches!(cmd, Cmd::Execute(..) | Cmd::Function(..)) {
             self.exec.cost();
+        }
+        // v1.13 Track 7: a mod asked for it.
+        if self.allowance.is_some() {
+            self.toll(cmd)?;
         }
         match cmd {
             Cmd::Execute(steps, run) => self.chain(source, steps, run.as_deref()),
@@ -350,6 +368,8 @@ impl Server<'_> {
             }
             Cmd::Xp { targets, amount, set, levels } => self.xp(source, targets, *amount, *set, *levels),
             Cmd::Score(c) => self.score_command(source, c),
+            // v1.13 Track 7.
+            Cmd::Mod(cmd) => self.mod_command(source, cmd),
             Cmd::XpQuery(target, levels) => {
                 let i = self.players(target, source)?[0];
                 let xp = &self.players[i].session.vitals.xp;
@@ -1339,6 +1359,29 @@ impl Server<'_> {
             Some(v) => self.players(v, source)?,
             None => (0..self.players.len()).collect(),
         };
+        let shown = Shown {
+            particle: particle.clone(),
+            dimension: source.dimension,
+            pos,
+            delta: *delta,
+            speed: *speed,
+            count: *count,
+            force: *force,
+        };
+        let seen = self.show_particle(&shown, &viewers);
+        if seen == 0 {
+            return Err("The particle was not visible for anybody".into());
+        }
+        self.say(format!("Displaying particle minecraft:{}", id.trim_start_matches("minecraft:")));
+        Ok(seen as i32)
+    }
+
+    /// v1.13 Track 7: shows a particle as `/particle` does, unless none of
+    /// `viewers` is near enough, and returns how many of them are. Anyone
+    /// else near sees it too: a level's particles are everyone's.
+    pub(crate) fn show_particle(&mut self, shown: &Shown, viewers: &[usize]) -> usize {
+        let Shown { particle, dimension, pos, delta, speed, count, force } = shown;
+        let pos = *pos;
         // `ServerLevel.sendParticles`: 32 blocks, 512 forced.
         let reach = if *force { 512.0 } else { 32.0 };
         // v1.12 Track 1: a viewer in the source's level (`sendParticles`
@@ -1346,13 +1389,11 @@ impl Server<'_> {
         let seen = viewers
             .iter()
             .filter(|&&i| {
-                self.in_level(Target::Player(i), source.dimension)
+                self.in_level(Target::Player(i), *dimension)
                     && self.players[i].session.player.pos.floor().distance_squared(pos) < reach * reach
             })
             .count();
-        let Some(level) = self.level_of(source.dimension).filter(|_| seen > 0) else {
-            return Err("The particle was not visible for anybody".into());
-        };
+        let Some(level) = self.level_of(*dimension).filter(|_| seen > 0) else { return 0 };
         // Count 0 is one particle moving by `delta`.
         let speed = f64::from(*speed);
         let still = *count == 0;
@@ -1405,8 +1446,7 @@ impl Server<'_> {
         }
         let particles = &mut self.levels[level].entities.particles;
         made.into_iter().for_each(|request| particles.push(request));
-        self.say(format!("Displaying particle minecraft:{}", id.trim_start_matches("minecraft:")));
-        Ok(seen as i32)
+        seen
     }
 
     fn gaussian(&mut self) -> DVec3 {
@@ -1445,6 +1485,18 @@ impl Server<'_> {
         self.say(format!("Played sound {name} to {}", self.who_players(&heard)));
         Ok(heard.len() as i32)
     }
+}
+
+/// v1.13 Track 7: what [`Server::show_particle`] shows.
+pub(crate) struct Shown {
+    pub particle: Particle,
+    pub dimension: Dimension,
+    pub pos: DVec3,
+    pub delta: DVec3,
+    pub speed: f32,
+    /// 0 is one particle that moves by `delta`.
+    pub count: i32,
+    pub force: bool,
 }
 
 fn wrap(angle: f64) -> f64 {

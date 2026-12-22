@@ -343,6 +343,13 @@ pub fn particle(r: &mut Reader, start: usize, id: &str) -> Parse<Particle> {
     })
 }
 
+/// v1.13 Track 7: a particle as `/particle` names it, with its options.
+pub(crate) fn particle_named(text: &str) -> Result<Particle, String> {
+    let mut r = Reader::new(text, &[]);
+    let named = r.id().map(str::to_owned).and_then(|id| particle(&mut r, 0, &id)).map_err(|e| e.message)?;
+    if r.done() { Ok(named) } else { Err(format!("\"{text}\" isn't a particle")) }
+}
+
 /// Sound events, for completion.
 pub fn sounds() -> impl Iterator<Item = &'static str> {
     crate::event_cues::Cue::ALL.iter().map(|c| c.event())

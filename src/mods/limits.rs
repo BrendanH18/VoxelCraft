@@ -100,3 +100,52 @@ pub const TIMER_BYTES: usize = 1 << 20;
 pub const LOG_LINES: u32 = 100;
 pub const LOG_LINES_PER_TICK: u32 = 2;
 pub const LOG_CHARS: usize = 1_024;
+
+// Commands, scores, sounds and particles.
+
+/// The commands of one mod, and of all of them.
+pub const COMMANDS: usize = 128;
+pub const COMMANDS_ALL: usize = 1_024;
+/// A command's name, and an argument's.
+pub const COMMAND_NAME_CHARS: usize = 32;
+pub const COMMAND_DESCRIPTION_CHARS: usize = 256;
+/// The syntaxes of one command, and the arguments of one of them.
+pub const COMMAND_FORMS: usize = 32;
+pub const COMMAND_ARGS: usize = 16;
+/// The words one command's choices have together, and the length of one.
+pub const COMMAND_CHOICES: usize = 1_024;
+pub const COMMAND_CHOICE_CHARS: usize = 64;
+/// The bytes of a line that runs a mod's command: a command block's most.
+pub const COMMAND_LINE: usize = 32_500;
+/// The players or entities one argument may name.
+pub const COMMAND_ENTITIES: usize = 4_096;
+/// The bytes of a handler's `feedback` as JSON, which a guest's chat can
+/// take, and the characters of its `error`.
+pub const COMMAND_FEEDBACK: usize = 16 << 10;
+pub const COMMAND_ERROR_CHARS: usize = 1_024;
+/// What `command.run` costs before the command runs, each command it runs
+/// (a function's too), each unit of the work the commands count (testing an
+/// entity is 1, changing a block 16), and one that counts none and takes
+/// long: `/locate`, `/place`, `/reload` and `/datapack`.
+pub const COMMAND_RUN_FUEL: u64 = 50_000;
+pub const COMMAND_FUEL: u64 = 4_000;
+pub const COMMAND_WORK_FUEL: u64 = 300;
+pub const COMMAND_SLOW_FUEL: u64 = 20_000_000;
+/// The holders and scores a scoreboard may have before a mod can't add one.
+pub const SCORE_HOLDERS: usize = 16_384;
+pub const SCORES: usize = 65_536;
+/// The objectives a mod may add to.
+pub const SCORE_OBJECTIVES: usize = 1_024;
+/// The length of a holder's or an objective's name.
+pub const SCORE_NAME_CHARS: usize = 64;
+/// The bytes of an objective's title as JSON.
+pub const SCORE_TITLE_BYTES: usize = 4 << 10;
+/// The players a mod may name at once for a sound or a particle.
+pub const EFFECT_PLAYERS: usize = 256;
+/// The sounds one mod may play in a tick, the particles it may ask for in
+/// how many calls, and what each costs.
+pub const SOUNDS_PER_TICK: u32 = 256;
+pub const PARTICLES_PER_TICK: u32 = 16_384;
+pub const PARTICLE_CALLS_PER_TICK: u32 = 256;
+pub const SOUND_FUEL: u64 = 5_000;
+pub const PARTICLE_FUEL: u64 = 5_000;

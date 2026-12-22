@@ -17,6 +17,7 @@
 //! A mod never runs while another runs. An event caused by a mod's own
 //! operation waits for the next delivery, and its before form isn't asked.
 
+mod commands;
 pub mod content;
 pub mod events;
 pub mod launch;

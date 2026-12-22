@@ -595,6 +595,9 @@ impl Server<'_> {
                 if budget.nbt_values <= RESOLVED_LIMIT {
                     budget.nbt_values += 1;
                     let values = self.nbt_values(source, from, path);
+                    // v1.13 Track 7: a few short components can each show a
+                    // whole storage.
+                    self.spend(values.iter().map(Tag::weight).sum())?;
                     // `ComponentUtils.DEFAULT_NO_STYLE_SEPARATOR`.
                     let sep = match separator {
                         Some(s) => self.resolve_at(s, source, player, depth + 1, budget)?,

@@ -846,6 +846,10 @@ impl Game {
     /// says. Track 1's console and Track 2's admin commands start here.
     pub(super) fn run_console_command(&mut self, input: &str) -> Vec<Text> {
         let input = input.trim().trim_start_matches('/');
+        // v1.13 Track 7: unless a mod refuses it.
+        if !self.command_typed(None, input) {
+            return Vec::new();
+        }
         let level = PermissionLevel::Owners;
         if let Some(lines) = self.help_command(level, super::server_admin::Caller::Server, input) {
             return lines;

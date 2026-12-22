@@ -461,7 +461,7 @@ impl Selector {
         let mut spent = 0;
         let mut rng = server.rng.clone();
         let found = self.find_with(server, source, &mut rng, &mut spent);
-        server.spent += spent;
+        server.work(spent);
         server.rng = rng;
         found
     }
