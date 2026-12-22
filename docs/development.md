@@ -14,7 +14,8 @@ The Rust checks are split as follows.
 ```sh
 cargo fmt --check
 cargo clippy --profile ci --locked --all-targets -- -D warnings
-cargo test --profile ci --locked --lib
+cargo test --profile ci --locked --config profile.ci.package.voxelcraft.codegen-units=4096 --lib -- --skip world::terrain::
+cargo test --profile ci --locked --config profile.ci.package.voxelcraft.codegen-units=4096 --lib -- world::terrain::
 cargo test --profile ci --locked --bins
 cargo test --profile ci --locked --test '*'
 cargo test --profile ci --locked --doc
@@ -34,17 +35,22 @@ for `cargo test --profile ci` went from 575 units to 424. The binaries CI
 runs from `target/ci/` (the benchmark, the LAN harness) therefore unwind
 too; only a `--release` build aborts.
 
-Linux, macOS and Windows each use four standard runners in parallel.
-Clippy checks all targets, including examples. The library job builds and
-runs the unit test harness. The binary job runs the binary tests, generation
-and meshing benchmark and isolated audio mixer timing check. The integration
+Linux, macOS, Windows and headless Linux each use five standard runners in
+parallel. Clippy checks all targets, including examples. Two runners build
+the library test harness. One runs `world::terrain::` tests, which take
+about half the time, and the other uses the same filter with `--skip`.
+Only these two jobs raise the workspace crate's codegen unit limit to
+4096 so rustc can reuse more unchanged modules after edits. The integration
 job runs integration and doc tests. The quoted `--test '*'` selects every
 integration target, including directory-based tests. Using `--tests` here
-would build and run the library harness a second time. Linux also checks the
-embedded assets with `python3 tools/validate_assets.py --executable target/ci/voxelcraft`.
+would repeat the library tests. Linux also checks the embedded assets with
+`python3 tools/validate_assets.py --executable target/ci/voxelcraft`.
 
-Linux with `--no-default-features` combines `--bins --test '*'` on one
-runner. It runs the `headless` example and the [long persistence tests](../scripts/ci-persistence.sh).
+On desktop the binary job also runs the generation and meshing benchmark
+and isolated audio mixer timing check. Headless Linux adds
+`--no-default-features` to each command except `cargo fmt`. Its integration
+job runs the `headless` example and its binary job runs the
+[long persistence tests](../scripts/ci-persistence.sh).
 Four independent processes each check ten storage seeds, covering seeds
 100–139 with 600 operations each, including random unloads and restarts.
 The contraption test checks four clocks and a sugar cane farm across longer
@@ -54,9 +60,9 @@ save and unload cycles. To reproduce both checks on Boat, run
 Each platform's test jobs share a dependency cache written by integration.
 Clippy caches its metadata separately. After restoring dependencies, the
 test jobs enable incremental compilation. A second cache holds only
-`target/ci/incremental/voxelcraft-*`. The library harness has its own
-cache. Binary and integration jobs share the ordinary library's cache,
-written by the desktop binary job or headless integration job. The platform,
+`target/ci/incremental/voxelcraft-*`. The two library test jobs share
+one cache, written by the non-terrain job. Binary and integration jobs
+share the ordinary library's cache, written by the binary job. The platform,
 architecture, toolchain, manifest and lockfile must match. On a miss, the
 job creates a cache scoped to the PR or to `main`. On a hit, pushes to
 `main` refresh one platform per commit in rotation. This limits how much
@@ -82,7 +88,7 @@ changed file feeds the build or tests, such as `docs/game-rules.md`.
 CI fetches locked crates through Socket Firewall and runs the checks
 offline with `--locked`. Windows can't check certificate revocation for
 the firewall's local proxy, so one Linux job fetches the Windows target
-and shares only the registry index and crate archives with the four
+and shares only the registry index and crate archives with the five
 Windows jobs. Commit `Cargo.lock` changes with the code that needs them.
 The **Security** workflow
 runs `cargo audit --deny warnings` weekly and on pull requests that change `Cargo.toml`,

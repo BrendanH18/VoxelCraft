@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the long persistence tests after the headless integration build.
+# Run the long persistence tests in the headless binary job.
 set -euo pipefail
 
 run_ignored() {

@@ -156,6 +156,8 @@ jobs:
             targets: --bins
           - suite: library
             targets: --lib
+          - suite: terrain
+            targets: --lib
           - suite: clippy
     steps: &rust-checks
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -205,7 +207,7 @@ jobs:
         id: build
         shell: bash
         env:
-          HARNESS: ${{ matrix.suite == 'library' && 'lib' || 'app' }}
+          HARNESS: ${{ matrix.targets == '--lib' && 'lib-4096' || 'app' }}
           INPUTS_HASH: ${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock') }}
         run: |
           echo "CARGO_NET_OFFLINE=true" >> "$GITHUB_ENV"
@@ -228,8 +230,18 @@ jobs:
       - name: Clippy
         if: matrix.suite == 'clippy'
         run: cargo clippy --profile ci --locked ${{ env.FEATURES }} --all-targets -- -D warnings
+      # The terrain tests account for about half of the library run.
+      # Both runners use the same libtest substring, one with --skip.
+      # A higher limit lets rustc reuse untouched modules of the large test
+      # harness after a source edit, without recompiling the dependencies.
+      - name: Run ${{ matrix.suite }} unit tests
+        if: matrix.targets == '--lib'
+        run: >-
+          cargo test --profile ci --locked --timings ${{ env.FEATURES }}
+          --config profile.ci.package.voxelcraft.codegen-units=4096
+          --lib -- ${{ matrix.suite == 'library' && '--skip' || '' }} world::terrain::
       - name: Run ${{ matrix.suite }} tests
-        if: matrix.suite != 'clippy'
+        if: matrix.suite == 'integration' || matrix.suite == 'binaries'
         run: cargo test --profile ci --locked ${{ env.FEATURES }} ${{ matrix.targets }} --timings
       - name: Run doc tests
         if: matrix.suite == 'integration'
@@ -238,25 +250,24 @@ jobs:
         if: matrix.suite == 'integration' && github.job == 'headless'
         run: cargo run --profile ci --locked --no-default-features --example headless
       - name: Headless generation/meshing benchmark
-        if: matrix.suite == 'binaries'
+        if: matrix.suite == 'binaries' && github.job != 'headless'
         run: cargo run --profile ci --locked -- --bench --rd 4
       # Keep the mixer's 250 ms wall-clock check isolated from other tests (#193).
       - name: Audio mixer timing
-        if: matrix.suite == 'binaries'
+        if: matrix.suite == 'binaries' && github.job != 'headless'
         run: cargo test --profile ci --locked --bin voxelcraft audio::tests::mixer_is_cheap -- --exact --ignored --nocapture
       - name: Long storage and contraption persistence tests
-        if: matrix.suite == 'integration' && github.job == 'headless'
+        if: matrix.suite == 'binaries' && github.job == 'headless'
         run: bash scripts/ci-persistence.sh
       - name: Validate assets
         if: matrix.suite == 'integration' && github.job == 'linux'
         run: python3 tools/validate_assets.py --executable target/ci/voxelcraft
-      # One writer per cache. Desktop binaries build the ordinary library
-      # and both forms of the client. PRs only seed a missing cache, scoped
+      # One writer per cache. Binaries build the ordinary library and,
+      # on desktop, both forms of the client. PRs seed a missing cache, scoped
       # to that PR. Pushes to main rotate through the four platforms.
       - name: Save VoxelCraft compiler state
         if: >-
-          (matrix.suite == 'library' || matrix.suite == 'binaries' ||
-           (matrix.suite == 'integration' && github.job == 'headless')) &&
+          (matrix.suite == 'library' || matrix.suite == 'binaries') &&
           steps.incremental.outputs.cache-hit != 'true' &&
           (needs.changes.outputs.refresh == github.job || !steps.incremental.outputs.cache-matched-key)
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -298,15 +309,7 @@ jobs:
     timeout-minutes: 60
     env:
       FEATURES: --no-default-features
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - suite: integration
-            targets: --bins --test '*'
-          - suite: library
-            targets: --lib
-          - suite: clippy
+    strategy: *suites
     steps: *rust-checks
 
   # Branch protection expects these four names. Run even on failure so
