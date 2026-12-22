@@ -6,6 +6,7 @@ use std::fmt::Display;
 
 use serde_json::{Value, json};
 
+use crate::command::{self, Command};
 use crate::event::{After, Before, BlockChanged, Event, EventType, name};
 use crate::game::Side;
 use crate::{Result, call_as, game, raw};
@@ -60,8 +61,8 @@ type Run<S> = Box<dyn FnMut(&mut S, &[u8]) -> Result<Answer, String>>;
 /// The functions of a mod that events go to. `S` is what the mod keeps in
 /// memory, handed to each of them.
 ///
-/// The mod is subscribed to everything named here once its start function
-/// has returned. Handlers of one event run in the order they were given.
+/// The mod is subscribed to everything named here, and its commands are there,
+/// once its start function has returned. Handlers of one event run in the order they were given.
 ///
 /// ```
 /// use voxelcraft_mod::event::{Chat, PlayerJoin, PlayerLeave};
@@ -89,12 +90,13 @@ type Run<S> = Box<dyn FnMut(&mut S, &[u8]) -> Result<Answer, String>>;
 pub struct Handlers<S = ()> {
     each: Vec<(String, Run<S>)>,
     blocks: BTreeSet<String>,
+    commands: Vec<Command<S>>,
     rest: Option<Run<S>>,
 }
 
 impl<S: 'static> Handlers<S> {
     fn new() -> Handlers<S> {
-        Handlers { each: Vec::new(), blocks: BTreeSet::new(), rest: None }
+        Handlers { each: Vec::new(), blocks: BTreeSet::new(), commands: Vec::new(), rest: None }
     }
 
     fn add(&mut self, name: String, run: impl FnMut(&mut S, &[u8]) -> Result<Answer, String> + 'static) {
@@ -143,13 +145,38 @@ impl<S: 'static> Handlers<S> {
         });
     }
 
+    /// Adds the command `/<name>`, which players type like any of the game's.
+    /// What is returned says how it is written and what it runs; the module
+    /// [`command`] has all about it.
+    ///
+    /// ```
+    /// use voxelcraft_mod::command::{Caller, player};
+    /// use voxelcraft_mod::{Handlers, Result, Uuid, Vec3, entity};
+    ///
+    /// fn start(on: &mut Handlers) -> Result {
+    ///     on.command("boost").description("Throws someone into the air").run(player("who"), boost);
+    ///     Ok(())
+    /// }
+    ///
+    /// fn boost(_: &mut (), _: Caller, who: Uuid) -> Result<&'static str> {
+    ///     entity::add_velocity(who, Vec3::new(0.0, 1.5, 0.0))?;
+    ///     Ok("Up they go")
+    /// }
+    /// # voxelcraft_mod::testing::Game::server(start);
+    /// ```
+    pub fn command(&mut self, name: &str) -> &mut Command<S> {
+        let at = self.commands.len();
+        self.commands.push(Command::new(name));
+        &mut self.commands[at]
+    }
+
     /// Runs `handler` after an event by its name, for one that has no type in
-    /// [`event`](crate::event).
+    /// [`event`](crate::event), such as one of a later game.
     ///
     /// ```
     /// # use voxelcraft_mod::{Handlers, Result, info};
     /// fn start(on: &mut Handlers) -> Result {
-    ///     on.named("explosion", |_, e| info!("an explosion of power {}", e["power"]));
+    ///     on.named("tick", |_, e| info!("tick {}", e["tick"]));
     ///     Ok(())
     /// }
     /// ```
@@ -204,23 +231,33 @@ impl<S: 'static> Handlers<S> {
         call_as("events.subscribe", args)
     }
 
-    fn run(&mut self, state: &mut S, json: &[u8]) -> Answer {
+    /// Runs what an event is for, and gives the answer to it, if there is one.
+    fn run(&mut self, state: &mut S, json: &[u8]) -> Option<Vec<u8>> {
         let name = match name(json) {
             Ok(name) => name,
             Err(e) => {
                 crate::error!("an event couldn't be read: {e}");
-                return Answer::Allow;
+                return None;
             }
         };
+        if name == "command.called"
+            && let Some(answer) = command::called(&mut self.commands, state, json)
+        {
+            return Some(answer);
+        }
+        (self.hear(&name, state, json) == Answer::Cancel).then(|| br#"{"cancel":true}"#.to_vec())
+    }
+
+    fn hear(&mut self, name: &str, state: &mut S, json: &[u8]) -> Answer {
         let mut found = false;
         for (_, run) in self.each.iter_mut().filter(|(n, _)| *n == name) {
             found = true;
-            if report(&name, run(state, json)) == Answer::Cancel {
+            if report(name, run(state, json)) == Answer::Cancel {
                 return Answer::Cancel;
             }
         }
         match &mut self.rest {
-            Some(run) if !found => report(&name, run(state, json)),
+            Some(run) if !found => report(name, run(state, json)),
             _ => Answer::Allow,
         }
     }
@@ -238,7 +275,7 @@ fn report(name: &str, outcome: Result<Answer, String>) -> Answer {
 }
 
 /// The mod, once it has started: takes an event and gives its answer.
-type Running = Box<dyn FnMut(&[u8]) -> Answer>;
+type Running = Box<dyn FnMut(&[u8]) -> Option<Vec<u8>>>;
 
 thread_local! {
     static MOD: RefCell<Option<Running>> = const { RefCell::new(None) };
@@ -285,10 +322,15 @@ fn stop(why: &str) -> ! {
     panic!("{why}")
 }
 
-/// Runs a start function and subscribes to what it wants to hear.
+/// Runs a start function, subscribes to what it wants to hear and adds its
+/// commands.
 pub fn start<S: 'static>(run: Start<S>) {
     let mut on = Handlers::new();
-    let started = run(&mut on).and_then(|state| on.subscribe().map(|()| state));
+    let started = run(&mut on).and_then(|state| {
+        on.subscribe()?;
+        on.commands.iter().try_for_each(Command::register)?;
+        Ok(state)
+    });
     let mut state = started.unwrap_or_else(|e| stop(&format!("the mod can't start: {e}")));
     MOD.set(Some(Box::new(move |json| on.run(&mut state, json))));
 }
@@ -296,9 +338,9 @@ pub fn start<S: 'static>(run: Start<S>) {
 /// Hands the mod the event of `len` bytes that the game has ready.
 pub fn event(len: usize) {
     let json = raw::pending(len);
-    let answer = MOD.with_borrow_mut(|m| m.as_mut().map(|run| run(&json)));
-    if answer == Some(Answer::Cancel) {
-        raw::answer(br#"{"cancel":true}"#);
+    let answer = MOD.with_borrow_mut(|m| m.as_mut().and_then(|run| run(&json)));
+    if let Some(answer) = answer {
+        raw::answer(&answer);
     }
 }
 

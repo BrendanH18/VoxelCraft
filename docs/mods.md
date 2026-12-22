@@ -41,7 +41,7 @@ track's verification record says so:
 - The Mods screen, `mods.json`'s switches, worlds whose mods are away and
   `--allow-missing-mods`:
   [Track 9](verification/2026-12-22-v1.13-track-9-mods-screen-and-worlds.md).
-- The Rust crate for mods, three examples, `--check-mod` and the
+- The Rust crate for mods, seven examples, `--check-mod` and the
   [author's guide](modding.md):
   [Track 12](verification/2026-12-22-v1.13-track-12-sdk.md).
 
@@ -275,7 +275,8 @@ Players and entities are given by UUID, positions as `[x, y, z]`, levels as
 `{"id": "...", "count": 1, "components": {...}}` with the components `/data`
 shows, and an empty slot as `null`. Operations take and return the same forms
 (`src/mods/values.rs`), and a plain id does where a mod gives a block or an
-item.
+item. Components go through NBT, so what a mod reads back is the same item but
+not always the same JSON: `false` is `0` there, and a name may be in `extra`.
 
 **After events** are queued where they happen and delivered in order when the
 whole game is in place: at the end of the server tick and after network
@@ -1781,6 +1782,8 @@ inputs and buttons. A button whose action is `custom` or `dynamic/custom`
 sends `dialog.answered` with `player`, the `dialog`'s number, the action's
 `id` and its `payload`, which for `dynamic/custom` holds the inputs' values. As in Java, a button with
 another action, and closing a dialog that has no exit action, sends nothing.
+An `id` without a namespace comes back with `minecraft:` before it, and a
+slider's value as a number with a fraction, such as `4.0`.
 
 `menu.show` opens a chest-like menu of 1 to 6 rows of nine. A menu has an
 owner (the mod), a name, a styled title, and a rule for each slot:

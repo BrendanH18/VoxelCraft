@@ -1,0 +1,10 @@
+{
+  "id": "worlds",
+  "name": "Worlds Check",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Runs what the crate has for worlds, entities, mobs, commands, scores and effects in the real game.",
+  "authors": ["The VoxelCraft contributors"],
+  "license": "MIT OR Apache-2.0",
+  "server": "worlds.wasm"
+}

@@ -15,7 +15,8 @@ have
 
 This guide writes code in Rust, with the crate `voxelcraft-mod` from
 [`sdk/rust`](../sdk/rust/README.md). [Other languages](#other-languages) work
-too. Three finished mods are in [`sdk/examples`](../sdk/README.md).
+too. Finished mods to read and copy from are in
+[`sdk/examples`](../sdk/README.md).
 
 ## Where things are
 
@@ -202,7 +203,10 @@ mod tests {
             "level": "minecraft:overworld", "pos": [0.5, 64.0, 0.5]
         }));
         assert_eq!(game.stored("Alex"), Some(json!(5)));
-        let said = game.send(json!({"event": "before.chat", "player": Uuid(1), "text": "a creeper!"}));
+        let said = game.send(json!({
+            "event": "before.chat", "player": Uuid(1), "name": "Alex", "text": "a creeper!",
+            "level": "minecraft:overworld", "pos": [0.5, 64.0, 0.5]
+        }));
         assert_eq!(said, Answer::Cancel);
     }
 }
@@ -285,15 +289,23 @@ what that code does.
 **Events.** `on.event` hears what has happened, with every operation at hand.
 `on.before` is asked about what is going to happen and can refuse it, but can
 only use its own memory, storage, timers, random numbers and the log. The type
-of the handler's parameter says which event it is for. An event that has no
-type in the crate yet is heard by its name:
-`on.named("explosion", |_, e| ...)`.
+of the handler's parameter says which event it is for. [The
+reference](mods.md#events) has them all, and `voxelcraft_mod::event` has a type
+for each: `block.broken` is `BlockBroken`. An event of a later game that has no
+type in the crate yet is heard by its name: `on.named("some.event", |_, e| ...)`.
 
-**Operations** are functions in the crate's modules: `storage`, `timer`,
-`game`, `net`. One without a function there runs by its name:
-`call("game.time", json!({}))`. [The reference](mods.md#operations) has them
-all. Each returns a `Result`. Hand an error back with `?`: the crate writes it
-to the log, and the mod goes on.
+**Operations** are functions in the crate's modules, one module for each group:
+`game.time` is `game::time`. [The reference](mods.md#operations) has them all,
+and one without a function runs by its name: `call("game.time", json!({}))`.
+Each returns a `Result`. Hand an error back with `?`: the crate writes it to
+the log, and the mod goes on.
+
+**Options.** What an operation needs is in the function's parentheses. When it
+also has options, they follow as methods, and `run` does it:
+`world::set_block(level, pos, "minecraft:chest").keep().run()?`. The compiler
+warns when `run` is missing. A single option is a parameter that may be `None`.
+What a mod makes and shows, such as a menu, a dialog or a title, is a value you
+build first and then hand over: `menu::show(player, Menu::new(3).title("Shop"))?`.
 
 **What stays.** The mod's memory lasts while the world is open. What must
 outlast that goes into `storage`, which the game saves with the world. Timers
@@ -304,6 +316,468 @@ and set timers. For anything else wait for the event `ServerStart`.
 
 `cargo doc --open -p voxelcraft-mod`, in your mod's folder, opens the crate's
 documentation. Everything in it has an example.
+
+## What code can do
+
+Each part below is a group of operations with the events that go with it. The
+code is complete: it needs only a start function that names its handlers, and
+the first part has one.
+
+### Blocks: `world`
+
+With an axe, the whole trunk falls:
+
+```rust
+use voxelcraft_mod::event::BlockBroken;
+use voxelcraft_mod::{Handlers, Result, world};
+
+voxelcraft_mod::entry!(server = start);
+
+fn start(on: &mut Handlers) -> Result {
+    on.event(|_, e: BlockBroken| fell(e));
+    Ok(())
+}
+
+fn fell(e: BlockBroken) -> Result {
+    let with_an_axe = e.tool.is_some_and(|tool| tool.id.ends_with("_axe"));
+    if !with_an_axe || !e.block.id.ends_with("_log") {
+        return Ok(());
+    }
+    let mut next = e.pos.up(1);
+    while world::block(e.level, next)?.id == e.block.id {
+        // Breaks it as a player does: with particles, and it drops.
+        world::set_block(e.level, next, "minecraft:air").destroy().run()?;
+        next = next.up(1);
+    }
+    Ok(())
+}
+```
+
+- A block is written as in commands. `"minecraft:oak_stairs[facing=west]"` works
+  wherever a block is asked for, and `Block` holds the parts of one.
+- `world::fill` changes up to 8,192 blocks at once, for much less fuel than one
+  after the other. `world::find_blocks` finds the nearest ones of a kind.
+- `world::raycast` says what somebody looks at, and `world::height` where the
+  ground is.
+- What a chest or a sign holds is NBT as JSON: `world::block_data` reads it, and
+  `.data(json!({...}))` sets it.
+- Only loaded land can be read and changed. For the rest there is an error;
+  `world::is_loaded` asks first.
+
+Your own changes don't come back as `BlockBroken`, which is for what players do
+by hand. To see every change of some blocks, whatever made it, use
+`on.block_changed(["minecraft:tnt"], handler)`.
+
+### Entities: `entity`
+
+Players, mobs, items and boats are entities, each with a UUID. This makes a
+zombie that is hurt call the others:
+
+```rust
+use voxelcraft_mod::event::EntityHurt;
+use voxelcraft_mod::{Result, entity, mob};
+
+fn call_for_help(_: &mut (), e: EntityHurt) -> Result {
+    let Some(attacker) = e.attacker.filter(|_| e.kind == "minecraft:zombie") else { return Ok(()) };
+    for zombie in entity::find(e.level).kind("minecraft:zombie").near(e.pos, 20.0).limit(10).run()? {
+        mob::attack(zombie.uuid, attacker, 1.2)?;
+        entity::effect(zombie.uuid, "minecraft:speed").ticks(100).run()?;
+    }
+    Ok(())
+}
+```
+
+- `entity::find` returns up to 64 entities, or as many as `limit` says up to
+  512, each with its kind, place, health and tags. `entity::get` looks at one.
+- `entity::summon` makes a mob and returns its UUID. `.data(json!({...}))` is
+  the NBT of `/summon`.
+- `entity::hurt(who, amount).kind("minecraft:magic").by(attacker)` is what
+  `/damage` does. The damage type decides whether armour helps.
+- A tag (`entity::tag`) stays with an entity when the world is saved. That is
+  how a mod knows its own again.
+- A UUID may belong to someone who left or to a chunk that isn't loaded. The
+  error says so, and `if let Ok(...)` is often all that is needed.
+
+### Mobs: `mob`
+
+A mob does what it always does until a mod tells it something else:
+
+```rust
+use voxelcraft_mod::event::EntityUsed;
+use voxelcraft_mod::{Result, entity, mob};
+
+/// A cow that is shown an apple follows whoever holds it.
+fn lure(_: &mut (), e: EntityUsed) -> Result {
+    if e.kind == "minecraft:cow" && e.item.is_some_and(|item| item.id == "minecraft:apple") {
+        mob::move_to(e.entity, e.player).speed(1.25).within(2.0).run()?;
+        entity::tag(e.entity, "lured")?;
+    }
+    Ok(())
+}
+```
+
+`mob::stop` makes it stand still, and `mob::clear_intent` gives it back its own
+will. It has it back anyway once the one it follows is gone, when it gets
+nowhere for ten seconds, and when the world is opened again. `mob::variant`
+makes a mob one of [your own](mods.md#custom-mobs).
+
+### Commands: `command`
+
+A command of your own is one line for each way to write it. The game checks what
+is typed, suggests it and lists the command in `/help`:
+
+```rust
+use std::collections::BTreeMap;
+use voxelcraft_mod::command::{Caller, Permission, block_pos, choice, word};
+use voxelcraft_mod::{BlockPos, Handlers, Result, entity, storage};
+
+type Places = BTreeMap<String, BlockPos>;
+
+fn start(on: &mut Handlers<Places>) -> Result<Places> {
+    on.command("place")
+        .description("Goes to places with a name")
+        .permission(Permission::Gamemasters)
+        .sub("set", (word("name"), block_pos("where").optional()), set)
+        .sub("go", (word("name"), choice("how", ["walk", "fly"]).optional()), go);
+    Ok(storage::get("places")?.unwrap_or_default())
+}
+
+/// `/place set <name> [<where>]`
+fn set(places: &mut Places, by: Caller, (name, at): (String, Option<BlockPos>)) -> Result<String> {
+    places.insert(name.clone(), at.unwrap_or(by.pos.block()));
+    storage::set("places", places)?;
+    Ok(format!("{name} is set"))
+}
+
+/// `/place go <name> [walk|fly]`
+fn go(places: &mut Places, by: Caller, (name, how): (String, Option<String>)) -> Result<&'static str> {
+    let player = by.a_player()?;
+    let there = places.get(&name).ok_or("There is no such place")?;
+    let up = if how.as_deref() == Some("fly") { 20.0 } else { 0.0 };
+    entity::teleport(player, there.center() + voxelcraft_mod::Vec3::new(0.0, up, 0.0)).run()?;
+    Ok("Here you are")
+}
+```
+
+- The function gets who runs the command and the arguments' values, already with
+  their types. An `optional()` one is an `Option`.
+- It returns what the player reads, or a number for `/execute store`, or a
+  `Reply` with both. An error is read in red, and the command has failed.
+- Everyone may use a command unless it has a `permission`. `Gamemasters` are
+  those who may cheat.
+
+`command::run("time set day")` runs any line as the server does and returns what
+it said. `CommandTyped` is what somebody types, and `on.before` can refuse it.
+
+### Scores: `score`
+
+```rust
+use voxelcraft_mod::event::{EntityDied, ServerStart};
+use voxelcraft_mod::score::{self, Slot};
+use voxelcraft_mod::{Result, info};
+
+fn prepare(_: &mut (), _: ServerStart) -> Result {
+    // False when the world has it already.
+    if score::create("hunters").title("Monsters hunted").run()? {
+        score::display(Slot::Sidebar, "hunters")?;
+    }
+    Ok(())
+}
+
+fn hunted(_: &mut (), e: EntityDied) -> Result {
+    if let Some(killer) = e.killer {
+        let count = score::add("hunters", killer, 1)?;
+        info!("{killer} has {count}");
+    }
+    Ok(())
+}
+```
+
+They are the scores of `/scoreboard`, so commands and data packs see them, and
+the world saves them. A holder is an entity's UUID or any name. `prepare` waits
+for `ServerStart` because the start function runs before the world is there.
+
+### Sounds and particles: `effect`
+
+```rust
+use voxelcraft_mod::effect::{self, Category};
+use voxelcraft_mod::{Level, Result, Uuid, Vec3};
+
+fn celebrate(player: Uuid, level: Level, pos: Vec3) -> Result {
+    // All who are near hear this one.
+    effect::sound("minecraft:entity.firework_rocket.launch").at(level, pos).volume(2.0).run()?;
+    // Only one player hears this one.
+    let bell = effect::sound("minecraft:block.note_block.bell").at_entity(player).to([player]);
+    bell.category(Category::Record).pitch(1.5).run()?;
+    effect::particle("minecraft:happy_villager", level, pos).count(30).delta(Vec3::new(0.5, 1.0, 0.5)).run()?;
+    Ok(())
+}
+```
+
+A sound of the mod's own is a file in `assets/<id>/sounds/` and a line in
+`sounds.json`, as in a resource pack.
+
+### Refusing things
+
+What a mod refuses never happens. A before event is asked about in the middle of
+the action, so its handler can't use the world: it goes by what the event says
+and by what the mod remembers.
+
+```rust
+use std::collections::BTreeSet;
+use voxelcraft_mod::event::{BlockBroken, BlockChanged, Explosion};
+use voxelcraft_mod::{Answer, BlockPos, Handlers, Result, storage};
+
+/// Beacons nobody can break or blow up.
+type Beacons = BTreeSet<BlockPos>;
+
+fn start(on: &mut Handlers<Beacons>) -> Result<Beacons> {
+    on.block_changed(["minecraft:beacon"], |beacons: &mut Beacons, e: BlockChanged| {
+        if e.to.id == "minecraft:beacon" { beacons.insert(e.pos) } else { beacons.remove(&e.pos) };
+        storage::set("beacons", beacons)
+    });
+    on.before(|beacons: &mut Beacons, e: &BlockBroken| refuse(beacons.contains(&e.pos)));
+    on.before(|beacons: &mut Beacons, e: &Explosion| refuse(e.blocks.iter().any(|b| beacons.contains(b))));
+    Ok(storage::get("beacons")?.unwrap_or_default())
+}
+
+fn refuse(it: bool) -> Answer {
+    if it { Answer::Cancel } else { Answer::Allow }
+}
+```
+
+These events can be refused: `Chat`, `CommandTyped`, `PlayerAttack`,
+`BlockBroken`, `BlockPlaced`, `BlockUsed`, `ItemUsed`, `ItemDropped`,
+`ItemPickedUp`, `EntityUsed`, `EntityHurt` and `Explosion`. Only what players
+and the world do is asked about, not what a mod's own operations do.
+
+## Players and their screens
+
+Server code talks to players, changes what they have, and opens menus and
+dialogs for them. Everyone sees those, also players without the mod. Client
+code draws on the HUD, has keys of its own and knows what its player sees.
+Two finished mods show most of it:
+[`bell_shop`](../sdk/examples/bell_shop/README.md) is a shop, and
+[`way_back`](../sdk/examples/way_back/README.md) leads back to a place.
+
+Where there is more to say than one text, the last argument is a value you
+build: `player::title(who, "Welcome")` does, and so does
+`player::title(who, Title::new("Welcome").subtitle("Mind the bell"))`.
+
+### Players and text
+
+A player is a `Uuid`, which every event about a player has. What only shows
+something takes a list of them too, or `Everyone`.
+
+```rust
+use voxelcraft_mod::player::{self, Everyone, Take, Title};
+use voxelcraft_mod::text::{Action, Color, Text};
+use voxelcraft_mod::{Item, Result, Uuid};
+
+fn sell_a_cake(buyer: Uuid) -> Result {
+    // All five, or none if there are fewer.
+    let paid = player::take(buyer, Take::new("minecraft:emerald").count(5).whole())?;
+    if paid.taken == 0 {
+        player::actionbar(buyer, Text::new("That is 5 emeralds").color(Color::RED))?;
+        return Ok(());
+    }
+    let cake = Item::new("minecraft:cake").named(Text::new("The Cake").color(Color::GOLD)).lore(["It's real"]);
+    player::give_or_drop(buyer, cake)?;
+    player::title(buyer, Title::new("Enjoy!").times(5, 40, 10))?;
+    let name = player::get(buyer)?.name;
+    let more = Text::new("[me too]").underlined().hover("Say it").click(Action::suggest_command("Me too!"));
+    player::message(Everyone, Text::new(name).bold().push(" bought the cake ").push(more))?;
+    Ok(())
+}
+```
+
+- `Text` is Java's text component. Anything that takes one takes a plain `&str`
+  or `String` as well. `Text::translate` shows words in the reader's language.
+- `give` returns what fitted. `give_or_drop` puts the rest on the ground.
+- `Take::new` finds items as `/clear` does, also by tag and component. A named
+  item comes back from the game with its name written in another way, so to
+  find it again use `Take::exactly(item)`, not `==`.
+- `player` also has inventories, experience, hunger, game modes, advancements,
+  spawn points and `kick`.
+- What changes a dead player's items or body is an error until they respawn.
+
+### Menus
+
+A menu is a chest screen with one to six rows. Slots count from 0 at the top
+left, nine to a row. An item in a `button` slot can't be taken, and a click on
+it comes to the mod.
+
+```rust
+use voxelcraft_mod::event::{MenuClicked, PlayerJoin};
+use voxelcraft_mod::menu::{self, Change, Kind, Menu};
+use voxelcraft_mod::player::{self, GameMode};
+use voxelcraft_mod::{Handlers, Item, Result};
+
+voxelcraft_mod::entry!(server = start);
+
+fn start(on: &mut Handlers) -> Result {
+    on.event(|_, e: PlayerJoin| -> Result {
+        let choose = Menu::new(1)
+            .title("How do you want to play?")
+            .rest(Kind::Locked)
+            .button(3, Item::new("minecraft:iron_sword").named("Survival"))
+            .button(5, Item::new("minecraft:grass_block").named("Creative"));
+        menu::show(e.player, choose)?;
+        Ok(())
+    });
+    on.event(|_, e: MenuClicked| -> Result {
+        let mode = if e.slot == 3 { GameMode::Survival } else { GameMode::Creative };
+        player::set_game_mode(e.player, mode)?;
+        menu::update(e.menu, Change::new().item(4, Item::new("minecraft:lime_dye").named("Done")))?;
+        Ok(())
+    });
+    Ok(())
+}
+```
+
+- A slot is `Normal` unless you say otherwise: players put things in and take
+  them out. `Output` only gives, `Locked` only shows, and `Button` is for
+  clicks. `rest` is for the slots that aren't named.
+- `menu::get` reads what is in the slots. What players leave in a menu goes
+  back to the last one who looked, or on the ground with `drop_items`. With
+  `keep` the menu's contents are saved with the world under a name.
+- `menu::share` shows an open menu to more players. All see the same slots.
+- `MenuClosed` comes when a player no longer looks, for whatever reason.
+
+### Dialogs
+
+A dialog has text, things to fill in and buttons. A button's `answer` sends
+what was filled in to the mod, by the names the inputs were given.
+
+```rust
+use serde::Deserialize;
+use voxelcraft_mod::dialog::{self, Button, Checkbox, Dialog, Slider, TextBox};
+use voxelcraft_mod::event::{DialogAnswered, PlayerJoin};
+use voxelcraft_mod::{Handlers, Result, player};
+
+/// What comes back.
+#[derive(Deserialize)]
+struct Party {
+    name: String,
+    guests: u32,
+    cake: bool,
+}
+
+voxelcraft_mod::entry!(server = start);
+
+fn start(on: &mut Handlers) -> Result {
+    on.event(|_, e: PlayerJoin| -> Result {
+        let form = Dialog::confirm("A party", Button::new("Plan it").answer("party"), "Another day")
+            .body("Who is it for, and how many will come?")
+            .input(TextBox::new("name", "Name").max_length(20))
+            .input(Slider::new("guests", "Guests", 1..=12).step(1).initial(4))
+            .input(Checkbox::new("cake", "With cake").ticked());
+        dialog::show(e.player, form)?;
+        Ok(())
+    });
+    on.event(|_, e: DialogAnswered| -> Result {
+        let party: Party = e.read()?;
+        // A changed game can send anything.
+        if !(1..=12).contains(&party.guests) {
+            return Err("that many don't fit".into());
+        }
+        let cake = if party.cake { "with cake" } else { "without cake" };
+        player::message(e.player, format!("A party for {}, {} guests, {cake}", party.name, party.guests))?;
+        Ok(())
+    });
+    Ok(())
+}
+```
+
+- `notice` has one button, `confirm` two and `choices` as many as you like.
+  `list` leads to other dialogs.
+- With several buttons or dialogs, look at `e.id`: it is what `answer` was
+  given. `answer_with` sends values of the button's own along.
+- An answer comes from the player's game. So check what matters, and look up
+  prices and rights in the mod.
+- Closing a dialog without a button that answers tells the mod nothing.
+- A `click` with `Action::answer` works in a dialog's text. In chat it reaches
+  no mod; there use `Action::run_command`.
+
+### Keys
+
+Client code registers its keys in its start function. The player finds them
+under Options, Controls, Key Binds and can change them. A key can also be on
+up, left or right of a controller's D-pad.
+
+```rust
+use voxelcraft_mod::event::{KeyPressed, KeyReleased};
+use voxelcraft_mod::key::{self, Key, Pad};
+use voxelcraft_mod::{Handlers, Result, info};
+
+voxelcraft_mod::entry!(client = start);
+
+fn start(on: &mut Handlers) -> Result {
+    key::register(Key::new("whistle", "Whistle").starts_on("key.keyboard.j").pad(Pad::Up))?;
+    on.event(|_, e: KeyPressed| info!("{} pressed {}", e.player, e.id));
+    on.event(|_, e: KeyReleased| info!("{} let go of {}", e.player, e.id));
+    Ok(())
+}
+```
+
+A key does something only in the player's own game. To change the world, send
+a message to the server half, as [`net`](mods.md#multiplayer) does, and let it
+decide whether the player may.
+
+### Drawing on the HUD
+
+A `List` of things hangs from a corner, an edge or the middle of the view. The
+game draws it in each frame until the mod sets another list with the same id or
+removes it.
+
+```rust
+use voxelcraft_mod::event::Tick;
+use voxelcraft_mod::hud::{self, Anchor, Bar, Icon, Label, List, Rect};
+use voxelcraft_mod::text::Color;
+use voxelcraft_mod::{Handlers, Item, Result, client};
+
+voxelcraft_mod::entry!(client = start);
+
+fn start(on: &mut Handlers) -> Result {
+    on.event(|_, _: Tick| draw());
+    Ok(())
+}
+
+/// How much air is left, while there is less than all of it.
+fn draw() -> Result {
+    let me = client::player(0)?;
+    if me.air == me.max_air {
+        hud::remove("air")?;
+        return Ok(());
+    }
+    let list = List::new(Anchor::Left)
+        .offset(4, 0)
+        .draw(Rect::new(80, 20).color(Color::BLACK.opacity(0.5)))
+        .draw(Icon::new(Item::new("minecraft:pufferfish")).at(2, 2))
+        .draw(Label::new("Air").at(21, 2))
+        .draw(Bar::new(55, f64::from(me.air) / f64::from(me.max_air)).at(21, 13).color(Color::AQUA));
+    hud::set("air", list)
+}
+```
+
+- Distances are in the pixels of the GUI Scale option. A thing's place is its
+  top left corner, counted from the list's. Later things cover earlier ones.
+- Setting the same list again in every tick costs next to nothing.
+- There are also `Image`s of your own, from `assets/<id>/textures/`.
+- In split screen each player has a HUD: `set_for` names one, by the `player`
+  that key events have, and `set` is for everyone at this window.
+
+### What the player's game knows
+
+`client::player` has what a player's own HUD and F3 screen show: health, food,
+what they hold, where they are and what they look at. `pos`, `rotation` and
+others are `None` in a world with the game rule `reduced_debug_info`.
+`screen::info` has the size of the view, which screen is open and who plays at
+this window, and `screen::text_size` measures text before you draw a box
+around it.
+
+Client code knows nothing else about the world. Let the server half
+[send](mods.md#multiplayer) what it needs.
 
 ## When it doesn't work
 
@@ -376,7 +850,7 @@ To compare: an event whose handler runs an operation or two costs 40,000 to
 `--check-mod` prints what the start costs. [The reference](mods.md#the-webassembly-interface)
 has every limit.
 
-With the profile above, a mod is 150 to 200 KB. `opt-level = 3` runs a little
+With the profile above, a mod is 150 to 300 KB. `opt-level = 3` runs a little
 faster and is a fifth larger. A debug build has 6 to 7 MB and needs about
 three times the fuel. It works too, but use it only to look for a mistake.
 

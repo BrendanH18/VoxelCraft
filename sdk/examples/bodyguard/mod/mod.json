@@ -1,0 +1,10 @@
+{
+  "id": "bodyguard",
+  "name": "Bodyguard",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "/bodyguard hires an iron golem that goes where you go and fights whoever hurts you.",
+  "authors": ["The VoxelCraft contributors"],
+  "license": "MIT OR Apache-2.0",
+  "server": "bodyguard.wasm"
+}

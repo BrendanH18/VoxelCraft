@@ -2,7 +2,17 @@
 # own: nothing here is part of the game's build.
 [workspace]
 resolver = "3"
-members = ["rust", "examples/rainy_day", "examples/day_clock"]
+members = [
+    "rust",
+    "examples/bell_shop",
+    "examples/bodyguard",
+    "examples/day_clock",
+    "examples/rainy_day",
+    "examples/treasure_hunt",
+    "examples/way_back",
+    "checks/screens",
+    "checks/worlds",
+]
 
 # What docs/modding.md recommends for a mod: small code that still runs well.
 [profile.release]

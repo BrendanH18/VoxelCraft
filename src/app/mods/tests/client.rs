@@ -95,14 +95,14 @@ fn key(id: &str, more: Value) -> Value {
 }
 
 /// As the window does for a key going down and up.
-fn down(game: &mut Game, code: KeyCode) {
+pub(super) fn down(game: &mut Game, code: KeyCode) {
     game.on_key(code);
     if !game.menu.is_open() && !game.console.open {
         game.keys.insert(Input::Key(code));
     }
 }
 
-fn up(game: &mut Game, code: KeyCode) {
+pub(super) fn up(game: &mut Game, code: KeyCode) {
     game.keys.remove(&Input::Key(code));
     game.on_release(Input::Key(code));
 }
