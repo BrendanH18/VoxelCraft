@@ -342,7 +342,7 @@ fn entities_are_hurt_healed_and_changed() {
     same(g.example("entity.data", 0, || entity::snbt(bob)), "{Health:20.0f,CustomName:\"Bob\"}".into());
     let wanted = json!({"op": "entity.data", "entity": BOB});
     same(g.asks(wanted, json!({"Health": 20.0}), || entity::data(bob))["Health"].as_f64(), Some(20.0));
-    assert!(g.example("entity.merge_data", 0, || entity::merge_data(bob, json!({"NoAI": true}))));
+    assert!(g.example("entity.merge_data", 0, || entity::merge_data(bob, json!({"Health": 10}))));
 
     let speed = || entity::effect(pig, "minecraft:speed");
     assert!(g.example("entity.effect", 0, || speed().ticks(200).amplifier(1).run()));
