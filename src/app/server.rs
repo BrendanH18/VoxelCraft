@@ -603,7 +603,7 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
     let data = if args.safe_mode {
         super::startup::WorldData::safe_mode(&storage, existing)
     } else {
-        match super::startup::WorldData::open(&storage, existing, new.as_ref()) {
+        match super::startup::WorldData::open(&storage, existing, new.as_ref(), &mods) {
             Ok(data) => data,
             Err(e) => {
                 log::error!("Can't open the world \"{level}\": {e} You can use --safeMode to load only vanilla.");
@@ -618,7 +618,7 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
         simulation_distance: config.simulation_distance.clamp(2, 32),
         ..Default::default()
     };
-    let packs = super::resource_packs::Packs::load(None, &[], &mut settings);
+    let packs = super::resource_packs::Packs::load(None, &[], &mut settings, &[]);
     let shell = Shell {
         renderer: Gpu::none(),
         audio: crate::audio::Audio::silent(),

@@ -2,17 +2,21 @@
 //! `MultiPackResourceManager` over each pack's `PackResources` (overlays
 //! above their pack's root, `OverlayedPackResources`). The built-in
 //! `vanilla` pack holds no files here; a lookup that reaches it means the
-//! game's own resource wins.
+//! game's own resource wins. v1.13 Track 8: the mods' `assets/` lie right
+//! above it, wherever the player has it among their packs.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use super::repository::{Repository, Source};
 use super::zip::Zip;
+use crate::mods::packs::{Assets, Budget, pack_id};
 
 enum Files {
     Vanilla,
     Folder(PathBuf),
     Zip(Zip),
+    Mod(Assets),
 }
 
 /// One opened pack.
@@ -54,12 +58,26 @@ impl Opened {
                     if path.is_file() { std::fs::read(path).ok() } else { None }
                 }
                 Files::Zip(zip) => zip.read(&full),
+                Files::Mod(assets) => assets.read(&full),
             };
             if bytes.is_some() {
                 return bytes;
             }
         }
         None
+    }
+
+    /// Whether the pack holds `name`, without reading it.
+    fn has(&self, name: &str) -> bool {
+        self.roots.iter().any(|root| {
+            let full = if root.is_empty() { name.to_string() } else { format!("{root}/{name}") };
+            match &self.files {
+                Files::Vanilla => false,
+                Files::Folder(dir) => dir.join(&full).is_file(),
+                Files::Zip(zip) => zip.contains(&full),
+                Files::Mod(assets) => assets.has(&full),
+            }
+        })
     }
 
     fn list(&self, dir: &str, suffix: &str, into: &mut std::collections::BTreeSet<(String, String)>) {
@@ -97,6 +115,15 @@ impl Opened {
                     for name in zip.names() {
                         if let Some(rest) = name.strip_prefix(&prefix)
                             && let Some((ns, rest)) = rest.split_once('/')
+                            && let Some(rest) = rest.strip_prefix(dir).and_then(|r| r.strip_prefix('/'))
+                        {
+                            add(ns, rest);
+                        }
+                    }
+                }
+                Files::Mod(files) => {
+                    for name in files.paths("assets/") {
+                        if let Some((ns, rest)) = name["assets/".len()..].split_once('/')
                             && let Some(rest) = rest.strip_prefix(dir).and_then(|r| r.strip_prefix('/'))
                         {
                             add(ns, rest);
@@ -143,6 +170,12 @@ impl Opened {
                             }
                         }
                     }
+                    Files::Mod(files) => {
+                        let prefix = format!("{dir}/");
+                        for name in files.paths(&prefix) {
+                            add(&name[prefix.len()..]);
+                        }
+                    }
                 }
             }
         }
@@ -175,6 +208,13 @@ impl Opened {
                         }
                     }
                 }
+                Files::Mod(files) => {
+                    for name in files.paths("assets/") {
+                        if let Some((ns, _)) = name["assets/".len()..].split_once('/') {
+                            add(ns);
+                        }
+                    }
+                }
             }
         }
     }
@@ -190,6 +230,7 @@ impl Stack {
     /// out, with a warning).
     pub fn open(repo: &Repository) -> Stack {
         let mut packs = Vec::new();
+        let budget = Arc::new(Budget::default());
         for pack in repo.selected_packs() {
             let files = match &pack.source {
                 Source::Vanilla => Files::Vanilla,
@@ -205,6 +246,12 @@ impl Stack {
             let mut roots: Vec<String> = pack.overlays.iter().rev().cloned().collect();
             roots.push(String::new());
             packs.push(Opened { id: pack.id.clone(), files, roots });
+            if pack.source == Source::Vanilla {
+                packs.extend(repo.mods.iter().filter_map(|m| {
+                    let files = Files::Mod(Assets::open(m, &budget)?);
+                    Some(Opened { id: pack_id(m), files, roots: vec![String::new()] })
+                }));
+            }
         }
         Stack { packs }
     }
@@ -225,19 +272,50 @@ impl Stack {
         self.packs.iter().any(|p| !matches!(p.files, Files::Vanilla))
     }
 
+    /// v1.13 Track 8: whether a mod's assets are among the packs.
+    pub fn has_mods(&self) -> bool {
+        self.packs.iter().any(|p| matches!(p.files, Files::Mod(_)))
+    }
+
+    /// v1.13 Track 8: whether a pack may hold block or item models. A mod
+    /// that holds none leaves everything to its definitions, so the game's
+    /// own model files needn't be read.
+    pub fn has_models(&self) -> bool {
+        self.packs.iter().any(|p| match &p.files {
+            Files::Vanilla => false,
+            Files::Folder(_) | Files::Zip(_) => true,
+            Files::Mod(assets) => assets.paths("assets/").any(|path| {
+                matches!(path.split('/').nth(2), Some("blockstates" | "models" | "items")) && path.ends_with(".json")
+            }),
+        })
+    }
+
     /// `ResourceManager.getResource`: the top-most pack holding
     /// `assets/<namespace>/<path>`, or the built-in pack when it comes
     /// first (or nothing has it: `None`).
+    ///
+    /// v1.13 Track 8: a file's `.mcmeta` comes from the file's own pack or
+    /// one above it (`FallbackResourceManager.createStackMetadataFinder`),
+    /// so a pack that replaces a mod's animated picture with a still one
+    /// isn't animated.
     pub fn get(&self, namespace: &str, path: &str) -> Option<Found> {
         if !valid_location(namespace, path) {
             return None;
         }
         let name = format!("assets/{namespace}/{path}");
-        for pack in self.packs.iter().rev() {
+        let own = name.strip_suffix(".mcmeta").and_then(|file| self.packs.iter().rposition(|p| p.has(file)));
+        for pack in self.packs[own.unwrap_or(0)..].iter().rev() {
             if matches!(pack.files, Files::Vanilla) {
                 return Some(Found::Vanilla);
             }
             if let Some(bytes) = pack.file(&name) {
+                if let Files::Mod(assets) = &pack.files
+                    && path.ends_with(".png")
+                    && let Some(metadata) = self.get_bytes(namespace, &format!("{path}.mcmeta"))
+                    && !assets.animates(&name, &bytes, &metadata)
+                {
+                    return None;
+                }
                 return Some(Found::Pack { id: pack.id.clone(), bytes });
             }
         }
@@ -261,6 +339,23 @@ impl Stack {
         }
         let name = format!("assets/{namespace}/{path}");
         self.packs.iter().rev().find_map(|pack| pack.file(&name))
+    }
+
+    /// v1.13 Track 8: whether [`Stack::get_pack_file`] has something to give,
+    /// without reading a mod's file.
+    pub fn has_pack_file(&self, namespace: &str, path: &str) -> bool {
+        let name = format!("assets/{namespace}/{path}");
+        valid_location(namespace, path)
+            && self.packs.iter().any(|pack| match pack.files {
+                Files::Mod(_) => pack.has(&name),
+                _ => pack.file(&name).is_some(),
+            })
+    }
+
+    /// v1.13 Track 8: whether [`Stack::get_pack_file`] gives a mod's file.
+    pub fn is_mods(&self, namespace: &str, path: &str) -> bool {
+        let name = format!("assets/{namespace}/{path}");
+        self.packs.iter().rev().find(|pack| pack.has(&name)).is_some_and(|pack| matches!(pack.files, Files::Mod(_)))
     }
 
     /// `ResourceManager.getResourceStack`: every pack's copy, bottom first;
@@ -301,6 +396,8 @@ impl Stack {
                     Files::Vanilla => None,
                     Files::Folder(dir) => std::fs::read(dir.join("pack.mcmeta")).ok(),
                     Files::Zip(zip) => zip.read("pack.mcmeta"),
+                    // A mod says what it is in `mod.json`.
+                    Files::Mod(_) => None,
                 }
                 .and_then(|bytes| serde_json::from_slice(&bytes).ok());
                 (pack.id.as_str(), json)

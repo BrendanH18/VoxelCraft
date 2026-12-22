@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
@@ -22,6 +23,9 @@ pub const DATAPACK_DIR: &str = "datapacks";
 pub enum Source {
     BuiltIn,
     World,
+    /// v1.13 Track 8: a mod's `data/`. It isn't the world's, so the world
+    /// doesn't save it, and nothing in the game turns it off.
+    Mod,
 }
 
 impl Source {
@@ -30,6 +34,7 @@ impl Source {
         match self {
             Source::BuiltIn => "built-in",
             Source::World => "world",
+            Source::Mod => "mod",
         }
     }
 
@@ -46,12 +51,14 @@ pub enum Location {
     BuiltIn,
     Folder(PathBuf),
     Zip(PathBuf),
+    /// v1.13 Track 8: an installed mod's package.
+    Mod(Arc<crate::mods::Mod>),
 }
 
 /// One pack (`Pack`, with its `PackSelectionConfig`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pack {
-    /// `vanilla` or `file/<name>`.
+    /// `vanilla`, `file/<name>` or (v1.13 Track 8) `mod/<id>`.
     pub id: String,
     /// `dataPack.vanilla.name` or the file name.
     pub title: String,
@@ -89,6 +96,19 @@ impl Pack {
             fixed: true,
             top: false,
             location: Location::BuiltIn,
+        }
+    }
+
+    /// v1.13 Track 8: a mod's data, always on and right above vanilla.
+    fn of_mod(m: &Arc<crate::mods::Mod>) -> Self {
+        let manifest = m.manifest();
+        Self {
+            id: crate::mods::packs::pack_id(m),
+            title: manifest.name.clone(),
+            description: manifest.description.clone(),
+            source: Source::Mod,
+            location: Location::Mod(m.clone()),
+            ..Self::vanilla()
         }
     }
 
@@ -174,6 +194,8 @@ pub struct Repository {
     /// A failed directory read is different from an empty directory.
     /// An invalid entry only matters if the world was using that pack.
     failed: DiscoveryErrors,
+    /// v1.13 Track 8: the mods whose `data/` counts, in load order.
+    mods: Vec<Arc<crate::mods::Mod>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -192,11 +214,29 @@ impl Repository {
         self.dir.as_deref()
     }
 
+    /// v1.13 Track 8: the mods whose `data/` is a pack here from the next
+    /// [`Self::reload`] on. A repository starts with none.
+    pub fn set_mods(&mut self, mods: &[Arc<crate::mods::Mod>]) {
+        self.mods = mods.iter().filter(|m| m.package.files("data/").next().is_some()).cloned().collect();
+    }
+
+    /// What [`Self::set_mods`] was given, as far as it has data.
+    pub fn mods(&self) -> &[Arc<crate::mods::Mod>] {
+        &self.mods
+    }
+
+    /// [`discover`], and the mods' packs.
+    fn find(&mut self) -> (BTreeMap<String, Pack>, Vec<String>) {
+        let (mut available, warnings) = discover(self.dir.as_deref(), &mut self.failed);
+        available.extend(self.mods.iter().map(Pack::of_mod).map(|p| (p.id.clone(), p)));
+        (available, warnings)
+    }
+
     /// `PackRepository.reload`: reads the folder again and keeps the
     /// selection that still exists (required packs added).
     pub fn reload(&mut self) {
         let current = std::mem::take(&mut self.selected);
-        let (available, warnings) = discover(self.dir.as_deref(), &mut self.failed);
+        let (available, warnings) = self.find();
         self.available = available;
         self.warnings = warnings;
         self.selected = self.rebuild_selected(&current);
@@ -206,7 +246,7 @@ impl Repository {
     /// enabled pack's metadata until a successful reload replaces it.
     /// In particular a broken pack must still be possible to disable.
     pub(crate) fn refresh_available(&mut self) {
-        let (mut available, warnings) = discover(self.dir.as_deref(), &mut self.failed);
+        let (mut available, warnings) = self.find();
         for id in &self.selected {
             if let Some(pack) = self.available.get(id) {
                 available.insert(id.clone(), pack.clone());
@@ -243,7 +283,8 @@ impl Repository {
                 out.push(id.clone());
             }
         }
-        for pack in self.available.values() {
+        let own = |pack: &&Pack| pack.source != Source::Mod;
+        for pack in self.available.values().filter(own) {
             if pack.required && pack.fixed {
                 out.retain(|id| *id != pack.id);
             }
@@ -251,7 +292,21 @@ impl Repository {
                 Pack::insert(&mut out, pack, false, |id| self.available.get(id).map(|p| (p.fixed, p.top)));
             }
         }
+        // v1.13 Track 8: the mods' packs right above vanilla, in load order
+        // rather than by id, wherever `ids` had them.
+        if !self.mods.is_empty() {
+            let mods: Vec<String> = self.mods.iter().map(|m| crate::mods::packs::pack_id(m)).collect();
+            out.retain(|id| !mods.contains(id));
+            let at = out.iter().position(|id| id == VANILLA).map_or(0, |i| i + 1);
+            out.splice(at..at, mods);
+        }
         out
+    }
+
+    /// v1.13 Track 8: whether the world saves this pack in its lists. A
+    /// mod's comes with the mod.
+    pub fn is_saved(&self, id: &str) -> bool {
+        self.available.get(id).is_none_or(|p| p.source != Source::Mod)
     }
 
     pub fn pack(&self, id: &str) -> Option<&Pack> {
@@ -285,7 +340,7 @@ impl Repository {
     /// and every other available pack as disabled.
     pub fn config(&self) -> DataPackConfig {
         let disabled = self.available.keys().filter(|id| !self.is_selected(id)).cloned().collect();
-        DataPackConfig { enabled: self.selected.clone(), disabled }
+        DataPackConfig { enabled: self.selected.iter().filter(|id| self.is_saved(id)).cloned().collect(), disabled }
     }
 
     /// `MinecraftServer.configurePackRepository` (not Safe Mode): reads the

@@ -19,6 +19,7 @@ pub const MODULE_BYTES: usize = 16 << 20;
 pub const CONTENT_BYTES: usize = 64 << 10;
 /// `icon.png`.
 pub const ICON_BYTES: usize = 1 << 20;
+pub const ICON_SIDE: u64 = 128;
 /// The files of one package, together, once inflated.
 pub const PACKAGE_BYTES: u64 = 256 << 20;
 /// The files in one package.
@@ -33,6 +34,27 @@ pub const NAME_CHARS: usize = 64;
 pub const DESCRIPTION_CHARS: usize = 1024;
 /// The entries in a manifest's `authors`, `requires` or `after`.
 pub const MANIFEST_LIST: usize = 64;
+
+// A mod's `data/` and `assets/`.
+
+/// One JSON file, function or `.mcmeta`.
+pub const PACK_TEXT_BYTES: usize = 2 << 20;
+/// Any other file: a picture, a sound, a structure.
+pub const PACK_FILE_BYTES: usize = 16 << 20;
+/// Everything in one mod's `data/`.
+pub const DATA_BYTES: u64 = 64 << 20;
+/// The pixels of one picture: 2048 x 2048, or 64 x 64 with 1024 frames.
+pub const PICTURE_PIXELS: u64 = 1 << 22;
+/// What all mods' assets may take each time the packs are applied: JSON
+/// read, pixels decoded and the bytes of animation frames kept.
+pub const ASSET_TEXT_BYTES: u64 = 32 << 20;
+pub const ASSET_PIXELS: u64 = 1 << 26;
+pub const ASSET_FRAME_BYTES: u64 = 64 << 20;
+/// The seconds of sound all mods may keep decoded. A streamed sound isn't
+/// kept.
+pub const ASSET_SOUND_SECONDS: f32 = 1_200.0;
+/// The lines the log gets about one mod's assets.
+pub const PACK_WARNINGS: usize = 64;
 
 // Code.
 

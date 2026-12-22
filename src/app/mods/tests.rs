@@ -61,7 +61,7 @@ impl Folder {
             crate::parse_args_from(["--screenshot", "unused.png", "--profile", "Host"].map(String::from)).unwrap();
         let storage = Storage::new(self.0.join("world"));
         let level = crate::app::read_level(&storage, false).unwrap();
-        let data = WorldData::open(&storage, level, None).unwrap();
+        let data = WorldData::open(&storage, level, None, &installed).unwrap();
         let mut game = Game::start(self.shell(installed, writable), &args, &self.0, "world", None, data);
         game.open_mods();
         game
@@ -69,7 +69,7 @@ impl Folder {
 
     fn shell(&self, mods: Arc<Installed>, writable: bool) -> Shell {
         let mut settings = settings::Settings { render_distance: 2, ..Default::default() };
-        let packs = resource_packs::Packs::load(None, &[], &mut settings);
+        let packs = resource_packs::Packs::load(None, &[], &mut settings, mods.mods());
         Shell {
             renderer: Gpu::none(),
             audio: crate::audio::Audio::silent(),
@@ -307,7 +307,7 @@ fn a_new_world_in_an_old_ones_place_starts_without_its_data() {
     let f = Folder::new("replaced");
     f.put("world/mods/puppet.json", br#"{"a":1}"#);
     let args = crate::parse_args_from(["--new", "--profile", "Host"].map(String::from)).unwrap();
-    let data = WorldData::open(&Storage::new(f.0.join("world")), None, None).unwrap();
+    let data = WorldData::open(&Storage::new(f.0.join("world")), None, None, &Installed::none()).unwrap();
     let _game = Game::start(f.shell(Default::default(), true), &args, &f.0, "world", None, data);
     assert!(!f.0.join("world/mods").exists());
 }

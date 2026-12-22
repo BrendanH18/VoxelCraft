@@ -326,7 +326,7 @@ impl<H: TitleHost> Screen<H> for CreateWorld {
                 let choice = match self.packs.borrow().clone() {
                     Some(choice) => choice,
                     None => match super::data_packs::temp_dir() {
-                        Ok(dir) => super::data_packs::PackChoice { dir, config: Default::default() },
+                        Ok(dir) => super::data_packs::PackChoice { dir, config: Default::default(), mods: host.mods() },
                         Err(e) => {
                             log::warn!("Failed to create temporary dir: {e}");
                             return Step::Stay;

@@ -71,6 +71,7 @@ pub fn register(installed: &mut Installed) -> Result<(), RegisterError> {
             installed.warn(&m.id, w.to_string());
         }
     }
+    installed.note_titles();
     all.retain(|id, _| installed.mods().iter().any(|m| m.id() == id));
     for (id, read) in all {
         for w in read.warnings {

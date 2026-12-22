@@ -399,7 +399,7 @@ fn animated_model_sprites_choose_one_pass_for_the_whole_sequence() {
             assert_eq!(anim.frames[1].px[0][3], 63);
         }
         assert_eq!(anim.ticker.sequence, [(0, 2), (1, 2), (0, 2)]);
-        let mut layers = Layers::new();
+        let mut layers = Layers::new(false);
         let (_, coverage, _) =
             layers.get(&pack, "minecraft:block/dirt", LayerTint::None, Some(&[[0., 0.], [0., 1.], [1., 1.], [1., 0.]]));
         assert_eq!(coverage.unwrap() as u8, pass);
@@ -498,7 +498,7 @@ fn one_animated_sheet_can_supply_three_different_face_materials() {
             "minecraft/textures/block/stone.png.mcmeta".into(),
             pack.0["demo/textures/block/panels.png.mcmeta"].clone(),
         );
-        let mut layers = Layers::new();
+        let mut layers = Layers::new(false);
         let uv = [[0.25, 0.], [0.5, 0.], [0.5, 1.], [0.25, 1.]];
         let (stone, alpha, own) = layers.get(&pack, "minecraft:block/stone", LayerTint::None, Some(&uv));
         assert!(own && alpha == Some(Coverage::Cutout));

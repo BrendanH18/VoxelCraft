@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use serde_json::Value;
 
 use crate::datapack::active::{self, Active};
+use crate::world::block::Block;
 
 fn table() -> &'static Value {
     static TABLE: OnceLock<Value> = OnceLock::new();
@@ -45,6 +46,27 @@ pub fn tagged(kind: &str, tag: &str, id: &str) -> bool {
         return a.tag(kind, tag).is_some_and(|l| l.iter().any(|v| v == id));
     }
     builtin_tagged(kind, tag, id)
+}
+
+/// v1.13 Track 8: whether a block tag exists: one the game's own rules know,
+/// Java's others or a data pack's.
+pub fn block_tag_known(tag: &str) -> bool {
+    crate::world::java_feature::knows_tag(tag) || known("block", tag)
+}
+
+/// v1.13 Track 8: whether `b` is in a block tag as the data packs have it.
+/// The game's own table answers for a tag they leave alone.
+pub fn block_tagged(tag: &str, b: Block) -> bool {
+    let listed = |a: &Active| {
+        let id = super::blocks::state_java_id(b);
+        a.tag("block", tag).is_some_and(|l| l.iter().any(|v| Some(v.as_str()) == id))
+    };
+    let changed = active::active().filter(|a| !a.tag_unchanged("block", tag));
+    match changed {
+        Some(a) => listed(&a),
+        None if crate::world::java_feature::knows_tag(tag) => crate::world::java_feature::in_tag(tag, b),
+        None => super::blocks::state_java_id(b).is_some_and(|id| tagged("block", tag, id)),
+    }
 }
 
 fn builtin_tagged(kind: &str, tag: &str, id: &str) -> bool {

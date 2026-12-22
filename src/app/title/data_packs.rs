@@ -29,6 +29,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use voxelcraft::datapack::{DataPackConfig, Location, Pack, Repository};
@@ -62,6 +63,8 @@ const HOVER_FILL: u32 = 0xA090_9090;
 pub(in crate::app) struct PackChoice {
     pub dir: PathBuf,
     pub config: DataPackConfig,
+    /// v1.13 Track 8: the installed mods, whose data is always on.
+    pub mods: Vec<Arc<voxelcraft::mods::Mod>>,
 }
 
 /// `CreateWorldScreen.getOrCreateTempDataPackDir`: a fresh `mcworld-` folder.
@@ -155,7 +158,8 @@ impl Model {
 
     fn config(&self) -> DataPackConfig {
         let disabled = self.repo.available().filter(|p| !self.selected.contains(&p.id)).map(|p| p.id.clone()).collect();
-        DataPackConfig { enabled: self.selected.clone(), disabled }
+        let enabled = self.selected.iter().filter(|id| self.repo.is_saved(id)).cloned().collect();
+        DataPackConfig { enabled, disabled }
     }
 }
 
@@ -201,6 +205,7 @@ impl DataPacksScreen {
     /// Opens on `choice`'s folder and selection; Done writes them back.
     pub fn new(out: Rc<RefCell<Option<PackChoice>>>, choice: PackChoice) -> Self {
         let mut repo = Repository::new(Some(choice.dir.clone()));
+        repo.set_mods(&choice.mods);
         repo.reload();
         let mut model = Model { repo, selected: Vec::new() };
         for id in &choice.config.enabled {
@@ -224,6 +229,9 @@ impl DataPacksScreen {
         for id in required {
             model.select(&id);
         }
+        // v1.13 Track 8: the mods' data above vanilla, in load order.
+        model.repo.set_selected(&model.selected);
+        model.selected = model.repo.selected_ids().to_vec();
         Self {
             model: Rc::new(RefCell::new(model)),
             out,
@@ -270,6 +278,7 @@ impl DataPacksScreen {
             let icon = match &pack.location {
                 Location::BuiltIn => Some(vanilla_icon()),
                 Location::Folder(dir) => pack_icon(host, &mut slot, &pack.id, std::fs::read(dir.join("pack.png")).ok()),
+                Location::Mod(m) => pack_icon(host, &mut slot, &pack.id, voxelcraft::mods::packs::icon(m)),
                 Location::Zip(file) => {
                     let png = voxelcraft::resource_pack::zip::Zip::open(file).ok().and_then(|z| z.read("pack.png"));
                     pack_icon(host, &mut slot, &pack.id, png)
@@ -286,7 +295,8 @@ impl DataPacksScreen {
     fn done<H: TitleHost>(&mut self) -> Step<H> {
         let config = self.model.borrow().config();
         if config == self.initial {
-            *self.out.borrow_mut() = Some(PackChoice { dir: self.dir.clone(), config });
+            let mods = self.model.borrow().repo.mods().to_vec();
+            *self.out.borrow_mut() = Some(PackChoice { dir: self.dir.clone(), config, mods });
             return Step::Pop;
         }
         let mut repo = self.model.borrow().repo.clone();
@@ -296,6 +306,7 @@ impl DataPacksScreen {
             dir: self.dir.clone(),
             back: self.initial.clone(),
             config,
+            mods: repo.mods().to_vec(),
             result: check_in_background(repo),
         })
     }
@@ -659,6 +670,7 @@ pub(in crate::app) struct Validating {
     back: DataPackConfig,
     /// The choice being checked.
     config: DataPackConfig,
+    mods: Vec<Arc<voxelcraft::mods::Mod>>,
     result: std::sync::mpsc::Receiver<Vec<String>>,
 }
 
@@ -689,13 +701,19 @@ impl<H: TitleHost> Screen<H> for Validating {
             Err(TryRecvError::Disconnected) => vec!["the check stopped before it finished".to_string()],
         };
         if problems.is_empty() {
-            *self.out.borrow_mut() = Some(PackChoice { dir: self.dir.clone(), config: self.config.clone() });
+            let mods = self.mods.clone();
+            *self.out.borrow_mut() = Some(PackChoice { dir: self.dir.clone(), config: self.config.clone(), mods });
             return Step::Pop;
         }
         for p in &problems {
             log::warn!("Failed to validate datapack: {p}");
         }
-        Step::replace(ValidationFailed { out: Rc::clone(&self.out), dir: self.dir.clone(), back: self.back.clone() })
+        Step::replace(ValidationFailed {
+            out: Rc::clone(&self.out),
+            dir: self.dir.clone(),
+            back: self.back.clone(),
+            mods: self.mods.clone(),
+        })
     }
 
     /// The message sits in the middle of the screen.
@@ -717,6 +735,7 @@ pub(in crate::app) struct ValidationFailed {
     out: Rc<RefCell<Option<PackChoice>>>,
     dir: PathBuf,
     back: DataPackConfig,
+    mods: Vec<Arc<voxelcraft::mods::Mod>>,
 }
 
 impl<H: TitleHost> Screen<H> for ValidationFailed {
@@ -739,7 +758,7 @@ impl<H: TitleHost> Screen<H> for ValidationFailed {
             FailedId::Back => self.back.clone(),
             FailedId::Reset => DataPackConfig::default(),
         };
-        let choice = PackChoice { dir: self.dir.clone(), config };
+        let choice = PackChoice { dir: self.dir.clone(), config, mods: self.mods.clone() };
         Step::replace(DataPacksScreen::new(Rc::clone(&self.out), choice))
     }
 
@@ -834,7 +853,8 @@ mod tests {
         let out = Rc::new(RefCell::new(None));
         let config =
             DataPackConfig { enabled: vec!["vanilla".into(), "file/a".into()], disabled: vec!["file/b".into()] };
-        let mut screen = DataPacksScreen::new(Rc::clone(&out), PackChoice { dir: dir.clone(), config });
+        let mut screen =
+            DataPacksScreen::new(Rc::clone(&out), PackChoice { dir: dir.clone(), config, mods: Vec::new() });
         let ids = |v: Vec<Pack>| v.into_iter().map(|p| p.id).collect::<Vec<_>>();
         assert_eq!(ids(screen.shown(false)), ["file/b"]);
         assert_eq!(ids(screen.shown(true)), ["file/a", "vanilla"]);

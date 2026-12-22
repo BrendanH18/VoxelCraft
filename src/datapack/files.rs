@@ -156,6 +156,11 @@ pub fn load_pack(id: &str, location: &Location, overlays: &[String], warn: &mut 
                 return pack;
             }
         },
+        Location::Mod(m) => {
+            let (files, problems) = crate::mods::packs::data(m);
+            pack.read_errors.extend(problems.into_iter().map(|p| format!("Failed to read data pack {id}: {p}")));
+            files
+        }
     };
     for error in &pack.read_errors {
         warn(error.clone());

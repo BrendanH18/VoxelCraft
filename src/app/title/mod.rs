@@ -12,7 +12,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
 use glam::{DVec3, Vec3};
@@ -167,6 +167,10 @@ pub(in crate::app) trait TitleHost: OptionsHost<Out = Action> + Sized {
     fn forget_icons(&self) {}
     /// v1.0 R17b: shows Java's `SystemToast` (a backup made or failed).
     fn toast(&mut self, title: &str, message: &str);
+    /// v1.13 Track 8: the mods of this launch.
+    fn mods(&self) -> Vec<Arc<voxelcraft::mods::Mod>> {
+        Vec::new()
+    }
 }
 
 /// World icons read from disk per frame at most, so a long list never
@@ -413,6 +417,10 @@ impl TitleHost for Title {
 
     fn updates(&mut self) -> Step<Self> {
         Step::push(update::UpdateScreen)
+    }
+
+    fn mods(&self) -> Vec<Arc<voxelcraft::mods::Mod>> {
+        self.shell.mods.mods().to_vec()
     }
 
     fn toast(&mut self, title: &str, message: &str) {

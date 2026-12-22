@@ -26,6 +26,7 @@ pub mod manifest;
 pub mod mobs;
 pub mod ops;
 pub mod package;
+pub mod packs;
 mod runtime;
 pub mod storage;
 pub mod values;

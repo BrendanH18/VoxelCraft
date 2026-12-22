@@ -21,6 +21,8 @@ pub mod lang;
 pub mod meta;
 pub mod models;
 #[cfg(feature = "client")]
+pub mod mods;
+#[cfg(feature = "client")]
 pub mod ogg;
 pub mod repository;
 pub mod sounds;

@@ -230,6 +230,10 @@ fn ingredient(v: &Value, tags: &BTreeMap<String, Vec<String>>) -> Result<Vec<Ite
 fn java_item(id: &str) -> Result<Option<Item>, String> {
     let full = super::files::full_id(id).ok_or_else(|| format!("Not a valid resource location: {id}"))?;
     let bare = super::bare(&full);
+    // v1.13 Track 8: a mod's item.
+    if let Some(item) = crate::mods::content::find_item(&full) {
+        return Ok(Some(item));
+    }
     if !full.starts_with("minecraft:") || !java_item_exists(bare) {
         return Err(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: {full}"));
     }

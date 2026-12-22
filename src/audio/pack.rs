@@ -100,7 +100,12 @@ impl PackSounds {
         // Decode each file any registration names, once.
         let mut files = HashMap::new();
         let mut buffers = Vec::new();
-        for (event, r) in &registry.events {
+        // v1.13 Track 8: in order, so which of the mods' sounds fit is the
+        // same each time.
+        let mut events: Vec<_> = registry.events.iter().collect();
+        events.sort_by_key(|(event, _)| *event);
+        let mut mods_left = voxelcraft::mods::limits::ASSET_SOUND_SECONDS;
+        for (event, r) in events {
             if streamed(event) {
                 continue;
             }
@@ -115,8 +120,18 @@ impl PackSounds {
                     continue;
                 }
                 let Some(bytes) = voxelcraft::resource_pack::sounds::file_bytes(stack, s) else { continue };
-                let buf = match voxelcraft::resource_pack::sounds::decode_ogg(&bytes, RATE as u32, MAX_SECONDS) {
+                let of_mod = s.file().is_some_and(|(ns, path)| stack.is_mods(&ns, &path));
+                if of_mod && mods_left < 1.0 {
+                    log::warn!("sound {} is left out: the mods' sounds together are too long to keep", s.name);
+                    files.insert(s.name.clone(), None);
+                    continue;
+                }
+                let most = if of_mod { MAX_SECONDS.min(mods_left) } else { MAX_SECONDS };
+                let buf = match voxelcraft::resource_pack::sounds::decode_ogg(&bytes, RATE as u32, most) {
                     Ok(samples) if samples.len() >= 2 => {
+                        if of_mod {
+                            mods_left -= samples.len() as f32 / RATE;
+                        }
                         buffers.push(samples);
                         Some(buffers.len() as u16 - 1)
                     }

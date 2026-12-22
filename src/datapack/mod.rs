@@ -76,7 +76,14 @@ impl PackManager {
     /// configuration applied (`configurePackRepository`, its lines logged)
     /// and the selection loaded. [`Self::install`] makes it the game's data.
     pub fn open(world_dir: Option<&Path>, saved: &DataPackConfig) -> Self {
+        Self::open_with(world_dir, saved, &[])
+    }
+
+    /// v1.13 Track 8: [`Self::open`] with the installed mods' `data/` under
+    /// the world's packs.
+    pub fn open_with(world_dir: Option<&Path>, saved: &DataPackConfig, mods: &[Arc<crate::mods::Mod>]) -> Self {
         let mut repository = Repository::new(world_dir.map(|d| d.join(DATAPACK_DIR)));
+        repository.set_mods(mods);
         let config = repository.configure(saved, |line| log::info!("{line}"));
         for w in &repository.warnings {
             log::warn!("{w}");

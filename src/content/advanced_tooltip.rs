@@ -188,7 +188,11 @@ pub fn lines(stack: &Stack) -> Vec<(String, Colour)> {
     if let Some(max) = stack.item.durability().filter(|_| stack.damage > 0) {
         out.push((format!("Durability: {} / {max}", max.saturating_sub(stack.damage)), Colour::White));
     }
-    out.push((crate::loot_data::full_id(&java_id(stack)), Colour::DarkGray));
+    let id = crate::loot_data::full_id(&java_id(stack));
+    // v1.13 Track 8: whose item it is, for a mod's.
+    let of = id.split_once(':').and_then(|(space, _)| crate::mods::packs::title_of(space));
+    out.push((id, Colour::DarkGray));
+    out.extend(of.map(|name| (name.to_owned(), Colour::DarkGray)));
     if let Some(n) = component_count(stack).filter(|&n| n > 0) {
         out.push((format!("{n} component(s)"), Colour::DarkGray));
     }

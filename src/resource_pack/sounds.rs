@@ -148,7 +148,7 @@ impl Registry {
         let r = self.events.get_mut(&event).expect("registered above");
         for e in entries {
             if let Entry::File(s) = &e
-                && s.file().is_none_or(|(ns, path)| stack.get_pack_file(&ns, &path).is_none())
+                && s.file().is_none_or(|(ns, path)| !stack.has_pack_file(&ns, &path))
             {
                 log::warn!("File {} does not exist, cannot add it to event {event}", s.name);
                 continue;

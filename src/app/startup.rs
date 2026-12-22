@@ -26,8 +26,9 @@ impl App {
         new: Option<&title::NewWorld>,
         safe_mode: bool,
         scripted: bool,
+        mods: &voxelcraft::mods::Installed,
     ) -> Result<(WorldData, Option<std::fs::File>), OpenFailure> {
-        WorldData::read(self, world_dir, new, safe_mode, scripted).inspect_err(|_| self.args.clear_one_shot())
+        WorldData::read(self, world_dir, new, safe_mode, scripted, mods).inspect_err(|_| self.args.clear_one_shot())
     }
 }
 
@@ -49,6 +50,7 @@ impl WorldData {
         new: Option<&title::NewWorld>,
         safe_mode: bool,
         scripted: bool,
+        mods: &voxelcraft::mods::Installed,
     ) -> Result<(Self, Option<std::fs::File>), OpenFailure> {
         let path = app.saves_dir.join(world_dir);
         if let Some(e) = linked_world(&path, world_dir) {
@@ -82,7 +84,7 @@ impl WorldData {
             }
             Self::safe_mode(&storage, existing)
         } else {
-            Self::open(&storage, existing, new).map_err(|error| OpenFailure::Packs { error, can_recover })?
+            Self::open(&storage, existing, new, mods).map_err(|error| OpenFailure::Packs { error, can_recover })?
         };
         Ok((data, lock))
     }
@@ -110,12 +112,17 @@ impl WorldData {
         storage: &Storage,
         existing: Option<LevelInfo>,
         new: Option<&title::NewWorld>,
+        mods: &voxelcraft::mods::Installed,
     ) -> Result<Self, String> {
         use voxelcraft::datapack::{DATAPACK_DIR, DataPackConfig, PackManager};
         let load = |saved: &DataPackConfig| {
-            PackManager::open_world(storage.dir(), saved).map_err(|problems| {
+            PackManager::open_world(storage.dir(), saved, mods.mods()).map_err(|problems| {
                 log::error!("Data pack validation failed:\n{}", problems.join("\n"));
-                format!("{} Fix or remove the broken pack in {DATAPACK_DIR} and try again.", problems[0])
+                // v1.13 Track 8: a mod's own data can be what is broken.
+                match voxelcraft::mods::packs::blame(mods.mods(), &problems[0]) {
+                    Some(name) => format!("{} It seems to be the mod {name}'s: update it or turn it off.", problems[0]),
+                    None => format!("{} Fix or remove the broken pack in {DATAPACK_DIR} and try again.", problems[0]),
+                }
             })
         };
         let (data_packs, loot, dialogs) = if let Some(choice) = new.and_then(|n| n.data_packs.as_ref()) {

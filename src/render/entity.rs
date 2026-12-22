@@ -516,14 +516,19 @@ impl Renderer {
     /// when `None`.
     pub fn set_mob_texture(&mut self, t: u16, pixels: Option<&[[u8; 4]]>) {
         use crate::entity::model::skins::{ATLAS_W, COUNT, ORIGINS, atlas, size};
-        if usize::from(t) >= COUNT {
-            return;
-        }
-        let [w, h] = size(t);
-        let [ox, oy] = ORIGINS[usize::from(t)].map(usize::from);
+        // v1.13 Track 8: a custom mob's picture, below the game's.
+        let custom = if usize::from(t) >= COUNT {
+            let Some(at) = voxelcraft::resource_pack::mods::mob_sheet(t) else { return };
+            Some(at)
+        } else {
+            None
+        };
+        let [w, h] = custom.map_or_else(|| size(t), |(_, sheet)| sheet.size());
+        let [ox, oy] = custom.map_or_else(|| ORIGINS[usize::from(t)].map(usize::from), |(at, _)| at);
         let data: Vec<u8> = match pixels {
             Some(p) if p.len() == w * h => p.concat(),
             Some(_) => return,
+            None if custom.is_some() => custom.map_or_else(Vec::new, |(_, sheet)| sheet.pixels().to_vec()),
             None => (0..h)
                 .flat_map(|y| atlas()[((oy + y) * ATLAS_W + ox) * 4..((oy + y) * ATLAS_W + ox + w) * 4].to_vec())
                 .collect(),

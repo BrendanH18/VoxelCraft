@@ -95,9 +95,12 @@ impl Mob {
     }
 
     /// The name of its type: a custom mob's own, else the kind's Java name.
+    /// v1.13 Track 8: a language file's `entity.<mod>.<mob>` before the one
+    /// in its definition.
     pub fn type_name(&self) -> String {
-        match self.custom().and_then(Custom::name) {
-            Some(name) => name.to_string(),
+        let translated = |c: &Custom| crate::resource_pack::lang::get(&format!("entity.{}", c.id().replace(':', ".")));
+        match self.custom().and_then(|c| translated(c).or_else(|| c.name().map(str::to_string))) {
+            Some(name) => name,
             None => crate::simulation::death_message::mob_name(self.kind),
         }
     }

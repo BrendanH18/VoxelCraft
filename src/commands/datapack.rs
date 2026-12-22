@@ -130,6 +130,10 @@ impl Server<'_> {
             }
             DataPackCmd::Disable(id) => {
                 let p = pack(repo, id, false)?;
+                // v1.13 Track 8: a mod's data is on as long as the mod is.
+                if p.source == crate::datapack::Source::Mod {
+                    return Err(format!("Pack '{id}' belongs to a mod and can't be disabled!"));
+                }
                 let mut list = repo.selected_ids().to_vec();
                 list.retain(|s| *s != p.id);
                 let n = list.len() as i32;

@@ -1152,6 +1152,18 @@ pub fn texel(layer: u16, x: usize, y: usize) -> Rgba {
     }
 }
 
+/// A picture of one layer's size, drawn texel by texel.
+fn drawn(at: impl Fn(usize, usize) -> Rgba) -> voxelcraft::resource_pack::textures::Image {
+    let px = (0..SIZE * SIZE).map(|i| at(i % SIZE, i / SIZE)).collect();
+    voxelcraft::resource_pack::textures::Image { w: SIZE, h: SIZE, px }
+}
+
+/// v1.13 Track 8: the game's own art, for the mods that ask for it.
+pub const OWN: voxelcraft::resource_pack::mods::Own<'static> = voxelcraft::resource_pack::mods::Own {
+    layer: &|layer| drawn(|x, y| texel(layer, x, y)),
+    egg: &|[base, spots]| drawn(|x, y| super::item_sprites::pixel(crate::item::Sprite::SpawnEgg(base, spots), x, y)),
+};
+
 /// RGBA8 data for every mip level of the block texture array; each level
 /// contains all layers back to back, ready for `write_texture`.
 #[cfg(test)]
