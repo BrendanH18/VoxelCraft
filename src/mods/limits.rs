@@ -43,6 +43,20 @@ pub const MEMORY_MIB_MOST: u32 = 256;
 /// The memory of every mod's server code together, and of every mod's client
 /// code. The one that asks for more is stopped.
 pub const MEMORY_ALL_MIB: u32 = 1024;
+/// What one module may have, so that compiling it takes the time and memory
+/// its size lets expect. A small mod built without optimisation has 2,000
+/// functions, and one that uses several large crates 12,000.
+pub const FUNCTIONS: u32 = 50_000;
+/// Its functions' shortest average length, once they have
+/// [`FUNCTION_BYTES_FROM`] bytes together. Compilers come to 200 and more.
+pub const FUNCTION_BYTES: u32 = 40;
+pub const FUNCTION_BYTES_FROM: u32 = 1_000;
+/// Its data segments, globals and element segments, of each.
+pub const SEGMENTS: u32 = 1_000;
+pub const TABLES: u32 = 100;
+/// The parameters, and the results, of one function or block. A jump copies
+/// all of them, so many make a short module a very long one.
+pub const PARAMETERS: usize = 32;
 /// The entries of an instance's function table.
 pub const TABLE_ELEMENTS: usize = 65_536;
 /// How deep a mod's calls go, and the 8-byte cells they may keep on the

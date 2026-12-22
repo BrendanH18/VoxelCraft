@@ -8,6 +8,7 @@ pub static GROUP: Group = Group {
     ops: &[
         op("info", info).any_time(),
         op("mods", mods).both(),
+        op("side", side).both(),
         op("rule", rule),
         op("set_rule", set_rule),
         op("time", time),
@@ -37,6 +38,15 @@ fn info(ctx: &mut Ctx, _: &Args) -> OpResult {
 fn mods(ctx: &mut Ctx, _: &Args) -> OpResult {
     let list = ctx.mods().iter().map(|m| m.manifest());
     Ok(list.map(|m| json!({"id": m.id, "name": m.name, "version": m.version.to_string()})).collect())
+}
+
+/// `game.side`: `server` or `client`, for code that is both halves.
+fn side(ctx: &mut Ctx, _: &Args) -> OpResult {
+    Ok(match ctx.me.side() {
+        crate::mods::Side::Server => "server",
+        crate::mods::Side::Client => "client",
+    }
+    .into())
 }
 
 /// `game.rule {name}`: true, false or a number.

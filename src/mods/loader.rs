@@ -97,18 +97,36 @@ impl Installed {
             installed.warn("", e);
             Vec::new()
         });
+        installed.read(files, &switches);
+        installed
+    }
+
+    /// Only these packages, wherever they are, as [`Installed::load`] would
+    /// read them from a mods folder of their own ([`super::check`]).
+    pub fn of(files: Vec<PathBuf>) -> Installed {
+        let mut installed = Installed::default();
+        installed.read(files, &Switches::default());
+        installed
+    }
+
+    /// Just this mod, which loaded.
+    pub(super) fn only(m: &Arc<Mod>) -> Installed {
+        Installed { mods: vec![m.clone()], ..Installed::default() }
+    }
+
+    fn read(&mut self, files: Vec<PathBuf>, switches: &Switches) {
         let mut found: BTreeMap<String, Vec<Package>> = BTreeMap::new();
         for path in files {
             match Package::open(&path) {
-                Ok(p) if switches.is_off(p.id()) => installed.off.push(p.manifest),
+                Ok(p) if switches.is_off(p.id()) => self.off.push(p.manifest),
                 Ok(p) => found.entry(p.id().to_owned()).or_default().push(p),
                 Err((manifest, reason)) => {
-                    installed.refused.push(Refused { file: file_name(&path), manifest: manifest.map(|m| *m), reason });
+                    self.refused.push(Refused { file: file_name(&path), manifest: manifest.map(|m| *m), reason });
                 }
             }
         }
         let mut refuse = |p: &Package, reason: String| {
-            installed.refused.push(Refused { file: file_name(p.path()), manifest: Some(p.manifest.clone()), reason });
+            self.refused.push(Refused { file: file_name(p.path()), manifest: Some(p.manifest.clone()), reason });
         };
         let mut mods = BTreeMap::new();
         for (id, mut copies) in found {
@@ -142,8 +160,7 @@ impl Installed {
                 (Err(e), _) | (_, Err(e)) => refuse(&package, e),
             }
         }
-        installed.settle(mods);
-        installed
+        self.settle(mods);
     }
 
     /// The loaded mods in load order.

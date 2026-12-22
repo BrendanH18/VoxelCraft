@@ -20,8 +20,8 @@ use glam::IVec3;
 use serde_json::Value;
 use wasmi::errors::{HostError, LimiterError};
 use wasmi::{
-    Caller, CompilationMode, Config, EnforcedLimits, Engine, Error, ExternType, Linker, Memory, Module,
-    ResourceLimiter, Store, StoreLimits, StoreLimitsBuilder, TrapCode, TypedFunc, TypedResumableCall, Val, ValType,
+    Caller, CompilationMode, Config, Engine, Error, ExternType, Linker, Memory, Module, ResourceLimiter, Store,
+    StoreLimits, StoreLimitsBuilder, TrapCode, TypedFunc, TypedResumableCall, Val, ValType,
 };
 
 use super::events::Subscriptions;
@@ -42,7 +42,6 @@ static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
         // Compiling on first use would charge that call for it, and a mod
         // must cost the same every time.
         .compilation_mode(CompilationMode::Eager)
-        .enforced_limits(EnforcedLimits::strict())
         .set_max_recursion_depth(limits::CALL_DEPTH)
         .set_max_stack_height(limits::STACK_CELLS)
         .ignore_custom_sections(true)
@@ -85,6 +84,7 @@ impl Code {
         if !bytes.starts_with(b"\0asm") {
             return Err("isn't a WebAssembly module".into());
         }
+        bounds(bytes)?;
         let module = Module::new(&ENGINE, bytes).map_err(|e| format!("isn't valid: {}", short(&e.to_string())))?;
         for import in module.imports() {
             let name = short(import.name());
@@ -110,6 +110,54 @@ impl Code {
         }
         Ok(Code(module))
     }
+
+    /// The names of the functions it imports.
+    pub fn imports(&self) -> Vec<&str> {
+        self.0.imports().map(|i| i.name()).collect()
+    }
+}
+
+/// Refuses a module that is small and would be slow or large to compile. wasmi
+/// has such a set of its own, which can't be changed and refuses some mods
+/// built without optimisation.
+fn bounds(bytes: &[u8]) -> Result<(), String> {
+    use wasmparser::{Parser, Payload};
+    let most = |what: &str, has: u32, most: u32| match has > most {
+        true => Err(format!("has {has} {what}, and a mod may have {most}")),
+        false => Ok(()),
+    };
+    let invalid = |e: wasmparser::BinaryReaderError| format!("isn't valid: {}", short(&e.to_string()));
+    for part in Parser::new(0).parse_all(bytes) {
+        match part.map_err(invalid)? {
+            Payload::TypeSection(types) => {
+                for ty in types.into_iter_err_on_gc_types() {
+                    let ty = ty.map_err(invalid)?;
+                    if ty.params().len().max(ty.results().len()) > limits::PARAMETERS {
+                        return Err(format!(
+                            "has a function with more than {} parameters or results",
+                            limits::PARAMETERS
+                        ));
+                    }
+                }
+            }
+            Payload::FunctionSection(s) => most("functions", s.count(), limits::FUNCTIONS)?,
+            Payload::TableSection(s) => most("tables", s.count(), limits::TABLES)?,
+            Payload::GlobalSection(s) => most("globals", s.count(), limits::SEGMENTS)?,
+            Payload::ElementSection(s) => most("element segments", s.count(), limits::SEGMENTS)?,
+            Payload::DataSection(s) => most("data segments", s.count(), limits::SEGMENTS)?,
+            // An average says nothing about a handful of tiny functions.
+            Payload::CodeSectionStart { count, size, .. }
+                if size >= limits::FUNCTION_BYTES_FROM && size / count.max(1) < limits::FUNCTION_BYTES =>
+            {
+                return Err(format!(
+                    "has functions of less than {} bytes on average, which no compiler makes",
+                    limits::FUNCTION_BYTES
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Text from a mod or about its code, short and on one line.
@@ -593,6 +641,16 @@ impl Instance {
             }
             None => Ok(None),
         }
+    }
+
+    /// The fuel its last event, or `vc_init`, left over.
+    pub fn fuel_left(&self) -> u64 {
+        self.store.get_fuel().unwrap_or(0)
+    }
+
+    /// The bytes of memory it has.
+    pub fn memory_size(&self) -> usize {
+        self.store.data().memory.map_or(0, |m| m.data_size(&self.store))
     }
 
     pub fn me(&self) -> &Me {

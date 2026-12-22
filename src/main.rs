@@ -3,6 +3,7 @@
 mod app;
 mod audio;
 mod bench;
+mod check_mod;
 mod data;
 mod display_error;
 mod launch;
@@ -305,6 +306,9 @@ voxelcraft [options]
   --mods-dir <dir>  use the mods in this folder instead of the data folder's
                     (or, with --server, the server folder's) mods folder
   --no-mods         load no mods
+  --check-mod <folder or zip>...  as the first option: say what is in a mod and
+                    what is wrong with it, and exit with 1 if anything is.
+                    Give the mods it requires too
   --version         show the game version
   --no-update-check don't check for a newer release this session
   --update-source <dir>  read updates from a local release folder (testing)
@@ -1376,6 +1380,10 @@ fn main() {
     if std::env::args_os().nth(1).is_some_and(|a| a == update::install::FINISH_WINDOWS) {
         let rest: Vec<std::ffi::OsString> = std::env::args_os().skip(2).collect();
         std::process::exit(update::install::finish_windows(&rest));
+    }
+    // v1.13 Track 12: before anything else, since it registers what it reads.
+    if let Some(code) = check_mod::run(std::env::args_os().skip(1)) {
+        std::process::exit(code);
     }
     if std::env::args().len() == 2 {
         match std::env::args().nth(1).as_deref() {
