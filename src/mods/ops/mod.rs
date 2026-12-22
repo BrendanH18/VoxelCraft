@@ -38,11 +38,16 @@
 //! command's do, or [`View::change`]. What a group keeps for a mod goes in
 //! `ctx.me.ext`, which is dropped when the mod stops.
 
+pub mod dialog;
 pub mod events;
 pub mod game;
+pub mod menu;
+pub mod people;
+pub mod player;
 pub mod storage;
 pub mod timer;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use glam::{DVec3, IVec3};
@@ -51,7 +56,9 @@ use serde_json::{Map, Value, json};
 use super::runtime::{Env, Me};
 use super::{Mod, Side, WorldInfo, limits};
 use crate::commands::{LevelRef, Server};
+use crate::entity::PlayerId;
 use crate::rules::GameRules;
+use crate::session::menus::ModMenus;
 use crate::world::terrain::Dimension;
 
 /// What an operation file needs.
@@ -61,7 +68,8 @@ pub mod prelude {
 }
 
 /// Every group. Order doesn't matter.
-static GROUPS: &[&Group] = &[&events::GROUP, &game::GROUP, &storage::GROUP, &timer::GROUP];
+static GROUPS: &[&Group] =
+    &[&dialog::GROUP, &events::GROUP, &game::GROUP, &menu::GROUP, &player::GROUP, &storage::GROUP, &timer::GROUP];
 
 pub struct Group {
     /// What comes before the dot.
@@ -150,6 +158,17 @@ pub struct View {
     pub rules: GameRules,
     /// What to apply, at most one of each kind ([`View::change`]).
     pub changes: Vec<Change>,
+    /// The mods' menus themselves, not a copy: what an operation does to
+    /// one is done.
+    pub menus: ModMenus,
+    /// The players, in the order [`Server`] has them.
+    pub people: Vec<people::Person>,
+    /// The bytes sent to each player in this tick ([`people::send`]).
+    pub sent: BTreeMap<PlayerId, usize>,
+    /// The mod's dialog each player was shown last, with its number.
+    pub dialogs: BTreeMap<PlayerId, (Arc<str>, u32)>,
+    /// The names of guests to disconnect once the batch is done, and why.
+    pub kicks: Vec<(String, String)>,
 }
 
 impl View {

@@ -35,8 +35,12 @@ pub const MAX_KEPT: usize = 1024;
 pub const MAX_NAME: usize = 128;
 /// The longest title, in bytes of component JSON.
 pub const MAX_TITLE: usize = 2048;
-/// The most events waiting to be read; the oldest go first.
+/// The most clicks waiting to be read; the oldest go first. A closed menu
+/// is always reported.
 pub const MAX_EVENTS: usize = 1024;
+/// The most stacks an open [`OnClose::Keep`] menu holds outside its slots
+/// before its owner can't replace any more ([`ModMenus::update`]).
+pub const MAX_SPARE: usize = 256;
 /// The largest count a slot can show (Java's largest `max_stack_size`).
 const MAX_COUNT: u8 = 99;
 /// How much of a guest's snapshot a menu's stacks may fill. Past it a
@@ -139,6 +143,18 @@ impl Slot {
     }
 }
 
+/// A change to one slot of an open menu ([`ModMenus::update`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SlotChange {
+    pub slot: usize,
+    /// The slot's new rule, or as it is.
+    pub rule: Option<Rule>,
+    /// What to put in it, or `None` to leave what is there. A real item
+    /// never becomes a picture that way, nor a picture an item: when the
+    /// rule changes from one to the other, the slot is emptied.
+    pub stack: Option<Option<Stack>>,
+}
+
 /// A menu to make.
 #[derive(Clone, Debug, Default)]
 pub struct MenuSpec {
@@ -172,6 +188,10 @@ pub enum MenuError {
     NoPlayer,
     /// The player is dead, a spectator, or has no screen (a CLI agent).
     CantOpen,
+    /// One change names this slot twice.
+    Twice(usize),
+    /// [`MAX_SPARE`] is reached.
+    Spare,
 }
 
 impl fmt::Display for MenuError {
@@ -187,6 +207,8 @@ impl fmt::Display for MenuError {
             Self::NoMenu(id) => write!(f, "there is no menu {id}"),
             Self::NoPlayer => write!(f, "no such player is in the game"),
             Self::CantOpen => write!(f, "this player can't open a menu now"),
+            Self::Twice(i) => write!(f, "slot {i} is there twice"),
+            Self::Spare => write!(f, "the menu keeps too many replaced items already"),
         }
     }
 }
@@ -369,8 +391,10 @@ impl State {
     fn report(&mut self, id: u32, player: PlayerId, what: What) {
         let Some(menu) = self.menus.get(&id) else { return };
         let event = MenuEvent { menu: id, owner: menu.owner.clone(), name: menu.name.clone(), player, what };
-        if self.events.len() >= MAX_EVENTS {
-            self.events.pop_front();
+        if self.events.len() >= MAX_EVENTS
+            && let Some(oldest) = self.events.iter().position(|e| e.what != What::Closed)
+        {
+            self.events.remove(oldest);
         }
         self.events.push_back(event);
     }
@@ -393,6 +417,12 @@ impl State {
 /// Every mod's menus, and what their kept ones hold. Clones share them.
 #[derive(Clone, Default)]
 pub struct ModMenus(Arc<Mutex<State>>);
+
+impl fmt::Debug for ModMenus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ModMenus")
+    }
+}
 
 fn valid_name(name: &str) -> bool {
     (1..=MAX_NAME).contains(&name.len()) && !name.chars().any(char::is_control)
@@ -483,6 +513,59 @@ impl ModMenus {
         Ok(std::mem::replace(&mut menu.stacks[i], slot.stack).filter(|_| real))
     }
 
+    /// v1.13 Track 13: makes all of these changes, or none and says why.
+    /// Returns the real items the changes took out, for the caller to hand
+    /// on; with `spare`, an [`OnClose::Keep`] menu has put them away already,
+    /// for its next opening, and the list only says what they were.
+    pub fn update(
+        &self,
+        id: u32,
+        title: Option<Text>,
+        changes: &[SlotChange],
+        spare: bool,
+    ) -> Result<Vec<(usize, Stack)>, MenuError> {
+        title.as_ref().map_or(Ok(()), check_title)?;
+        let mut s = self.lock();
+        let menu = s.menus.get_mut(&id).ok_or(MenuError::NoMenu(id))?;
+        let mut seen = [false; MAX_ROWS * COLUMNS];
+        let mut taken = Vec::new();
+        for c in changes {
+            let old = *menu.rules.get(c.slot).ok_or(MenuError::Slot(c.slot))?;
+            if std::mem::replace(&mut seen[c.slot], true) {
+                return Err(MenuError::Twice(c.slot));
+            }
+            let rule = c.rule.unwrap_or(old);
+            Slot { stack: c.stack.flatten(), rule }.check()?;
+            let real = old.may_pickup();
+            if (c.stack.is_some() || real != rule.may_pickup())
+                && let Some(stack) = menu.stacks[c.slot].filter(|_| real)
+            {
+                taken.push((c.slot, stack));
+            }
+        }
+        let spare = spare && menu.on_close == OnClose::Keep;
+        if spare && !taken.is_empty() {
+            if menu.spare.stacks.len() + taken.len() > MAX_SPARE {
+                return Err(MenuError::Spare);
+            }
+            menu.spare.stacks.extend(taken.iter().map(|(_, s)| *s));
+        }
+        for c in changes {
+            let old = menu.rules[c.slot];
+            let rule = c.rule.unwrap_or(old);
+            if let Some(stack) = c.stack {
+                menu.stacks[c.slot] = stack;
+            } else if old.may_pickup() != rule.may_pickup() {
+                menu.stacks[c.slot] = None;
+            }
+            menu.rules[c.slot] = rule;
+        }
+        if let Some(title) = title {
+            menu.title = title;
+        }
+        Ok(taken)
+    }
+
     pub fn set_title(&self, id: u32, title: Text) -> Result<(), MenuError> {
         check_title(&title)?;
         self.lock().menus.get_mut(&id).ok_or(MenuError::NoMenu(id))?.title = title;
@@ -515,6 +598,14 @@ impl ModMenus {
         for id in ids {
             let _ = self.close(id, None);
         }
+    }
+
+    /// v1.13 Track 13: the menus of `owner`, or all, each with who looks at
+    /// it, the longest first.
+    pub fn viewers(&self, owner: Option<&str>) -> Vec<(u32, Vec<PlayerId>)> {
+        let s = self.lock();
+        let of = s.menus.iter().filter(|(_, m)| owner.is_none_or(|o| *m.owner == *o));
+        of.map(|(&id, m)| (id, m.viewers.iter().map(|v| v.player).collect())).collect()
     }
 
     /// What has happened since the last call, oldest first.
@@ -804,6 +895,41 @@ impl PlayerSession {
     /// The mod menu this player has open, if it is `id`.
     pub fn mod_menu_as(&self, id: u32) -> Option<&OpenMenu> {
         self.menu.as_ref().filter(|m| m.id == id)
+    }
+
+    /// v1.13 Track 13: stops looking at the open mod menu now, before its
+    /// screen has closed. What comes back to the player goes in the
+    /// inventory, and what doesn't fit or drops waits for
+    /// [`Self::drop_overflow`]. Whether one was open.
+    pub fn close_mod_menu(&mut self) -> bool {
+        let open = self.menu.is_some();
+        let (back, dropped) = self.leave_mod_menu();
+        for stack in back {
+            self.take_or_spill(stack);
+        }
+        dropped.into_iter().for_each(|s| self.inventory.spill_stack(s));
+        open
+    }
+
+    /// v1.13 Track 13: puts a stack in the inventory; what doesn't fit waits
+    /// for [`Self::drop_overflow`].
+    pub fn take_or_spill(&mut self, stack: Stack) {
+        let left = self.inventory.add_stack(stack);
+        if left > 0 {
+            self.inventory.spill_stack(Stack { count: left, ..stack });
+        }
+    }
+
+    /// v1.13 Track 13: holds the open mod menu aside while the screen it
+    /// takes the place of closes, which would close it too. It has to go
+    /// back with [`Self::put_mod_menu`].
+    pub fn park_mod_menu(&mut self) -> Option<OpenMenu> {
+        self.menu.take()
+    }
+
+    pub fn put_mod_menu(&mut self, menu: OpenMenu) {
+        debug_assert!(self.menu.is_none());
+        self.menu = Some(menu);
     }
 
     /// A guest's copy of the menu its host shows it, or none.

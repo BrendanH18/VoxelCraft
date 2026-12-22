@@ -159,7 +159,7 @@ fn a_seats_dialog_is_in_its_view_and_answered_as_that_player() {
     assert_eq!(c.take_dialog_answers(), []);
     c.activate(2);
     let payload = json!({"name": "1", "note": "1\n1", "shop": "main"});
-    let answer = Answer { player: c.id, id: "mypack:form".into(), payload: Some(payload) };
+    let answer = Answer { player: c.id, dialog: None, id: "mypack:form".into(), payload: Some(payload) };
     assert_eq!(c.take_dialog_answers(), [answer]);
     assert_eq!(c.take_dialog_answers(), [], "taken once");
     assert_eq!(c.menu(), None, "back to play");

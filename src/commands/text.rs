@@ -488,9 +488,40 @@ pub fn keybind(key: &str) -> String {
 }
 
 /// What one resolution has used of its limits.
-#[derive(Default)]
-struct Budget {
+pub(super) struct Budget {
     nbt_values: usize,
+    /// v1.13 Track 13: the blocks, storages and entities whose NBT it may
+    /// still read, and the bytes it may still make. Commands have no such
+    /// limit, as in Java; a mod's text has.
+    reads: usize,
+    bytes: usize,
+}
+
+impl Default for Budget {
+    fn default() -> Self {
+        Self::new(usize::MAX, usize::MAX)
+    }
+}
+
+impl Budget {
+    pub(super) fn new(reads: usize, bytes: usize) -> Self {
+        Self { nbt_values: 0, reads, bytes }
+    }
+
+    pub(super) fn reads_left(&self) -> usize {
+        self.reads
+    }
+
+    fn read(&mut self, n: usize) -> Result<(), String> {
+        self.reads = self.reads.checked_sub(n).ok_or("The text reads the NBT of too many things")?;
+        Ok(())
+    }
+
+    /// Counts text just made, which a component above may repeat.
+    fn made(&mut self, text: &str) -> Result<(), String> {
+        self.bytes = self.bytes.checked_sub(text.len()).ok_or("The text is too long")?;
+        Ok(())
+    }
 }
 
 impl Server<'_> {
@@ -509,8 +540,18 @@ impl Server<'_> {
         source: &Source,
         player: Option<Target>,
     ) -> Result<Text, String> {
-        let mut budget = Budget::default();
-        self.resolve_at(c, source, player, 0, &mut budget)
+        self.resolve_within(c, source, player, &mut Budget::default())
+    }
+
+    /// v1.13 Track 13: [`Self::resolve_component`] with limits of its own.
+    pub(super) fn resolve_within(
+        &mut self,
+        c: &Component,
+        source: &Source,
+        player: Option<Target>,
+        budget: &mut Budget,
+    ) -> Result<Text, String> {
+        self.resolve_at(c, source, player, 0, budget)
     }
 
     fn resolve_at(
@@ -538,7 +579,10 @@ impl Server<'_> {
         };
         let mut out = Text::new();
         match &c.content {
-            Content::Text(t) => out.push(t, &style),
+            Content::Text(t) => {
+                budget.made(t)?;
+                out.push(t, &style);
+            }
             Content::Translate { key, fallback, with } => {
                 let template =
                     crate::dialog::text::translation(key).or_else(|| fallback.clone()).unwrap_or_else(|| key.clone());
@@ -550,6 +594,7 @@ impl Server<'_> {
                     });
                 }
                 out = Text::translate(&template, &args, &style);
+                budget.made(&out)?;
             }
             Content::Score { name, objective } => {
                 let holder = match name {
@@ -585,16 +630,19 @@ impl Server<'_> {
                 };
                 for (n, t) in found.iter().enumerate() {
                     if n > 0 {
+                        budget.made(&sep)?;
                         out.append_under(&sep, &style);
                     }
-                    out.append_under(&self.display_text(*t), &style);
+                    let shown = self.display_text(*t);
+                    budget.made(&shown)?;
+                    out.append_under(&shown, &style);
                 }
             }
             Content::Keybind(k) => out.append(&Text::keybind(k, &style)),
             Content::Nbt { path, source: from, interpret, separator } => {
                 if budget.nbt_values <= RESOLVED_LIMIT {
                     budget.nbt_values += 1;
-                    let values = self.nbt_values(source, from, path);
+                    let values = self.nbt_values(source, from, path, budget)?;
                     // `ComponentUtils.DEFAULT_NO_STYLE_SEPARATOR`.
                     let sep = match separator {
                         Some(s) => self.resolve_at(s, source, player, depth + 1, budget)?,
@@ -608,12 +656,15 @@ impl Server<'_> {
                             let Ok(c) = from_value(&json, &[], 0) else { continue };
                             self.resolve_at(&c, source, player, depth, budget)?
                         } else {
-                            Text::plain(match &tag {
+                            let value = match &tag {
                                 Tag::String(s) => s.clone(),
                                 other => other.to_snbt(),
-                            })
+                            };
+                            budget.made(&value)?;
+                            Text::plain(value)
                         };
                         if !std::mem::take(&mut first) {
+                            budget.made(&sep)?;
                             out.append_under(&sep, &style);
                         }
                         out.append_under(&part, &style);
@@ -639,29 +690,37 @@ impl Server<'_> {
     }
 
     /// `DataSource.getData` and the path's matches; nothing on any failure.
-    fn nbt_values(&mut self, source: &Source, from: &NbtSource, path: &NbtPath) -> Vec<Tag> {
+    fn nbt_values(
+        &mut self,
+        source: &Source,
+        from: &NbtSource,
+        path: &NbtPath,
+        budget: &mut Budget,
+    ) -> Result<Vec<Tag>, String> {
         let targets: Vec<DataTarget> = match from {
             NbtSource::Block(p) => vec![DataTarget::Block(*p)],
             NbtSource::Storage(id) => vec![DataTarget::Storage(id.clone())],
             NbtSource::Entity(s) => match self.optional(s, source) {
                 Ok(found) => {
+                    budget.read(found.len())?;
                     let mut out = Vec::new();
                     for t in found {
                         let data = self.entity_data(t);
                         out.extend(path.get(&Tag::Compound(data)).unwrap_or_default());
                     }
-                    return out;
+                    return Ok(out);
                 }
-                Err(_) => return Vec::new(),
+                Err(_) => return Ok(Vec::new()),
             },
         };
+        budget.read(targets.len())?;
         let mut out = Vec::new();
         for t in targets {
             let Ok(a) = self.accessor(source, &t) else { continue };
             let Ok(data) = self.data_of(&a) else { continue };
             out.extend(path.get(&Tag::Compound(data)).unwrap_or_default());
         }
-        out
+        Ok(out)
     }
 }
 

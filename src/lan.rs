@@ -335,10 +335,11 @@ pub const MAX_STATUS_JSON: usize = 32_767 * 3;
 pub const MAX_STYLED_CHAT: usize = 32 * 1024;
 
 /// v1.8 Track 5: the packet that carries a chat line to a guest:
-/// [`Packet::StyledChat`] when it has styles and fits, else its plain
-/// text, cut to [`Packet::Chat`]'s 1024 bytes.
+/// [`Packet::StyledChat`] when it has styles or is too long for a
+/// [`Packet::Chat`]'s 1024 bytes, and fits; else its plain text, cut to
+/// those.
 pub fn chat_packet(line: &crate::text::Text) -> Packet {
-    if line.is_styled() {
+    if line.is_styled() || line.len() > 1024 {
         let json = crate::text::encode(line);
         if json.len() <= MAX_STYLED_CHAT {
             return Packet::StyledChat(json);

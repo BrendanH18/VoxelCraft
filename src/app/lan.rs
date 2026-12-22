@@ -237,9 +237,16 @@ impl Peer {
         let _ = self.connection.send(Packet::Chat(line.into()));
     }
 
-    /// Adds to what the next snapshot shows this player alone.
+    /// Adds to what the next snapshot shows this player alone. A guest
+    /// reads 64 of these. v1.13 Track 13: a title, subtitle, action bar,
+    /// clear, reset or times takes the place of the one before it, which
+    /// nobody would have seen, so the last of each always fits.
     pub(super) fn show(&mut self, what: Value) {
-        if self.shown.len() < 64 {
+        const TITLES: [&str; 6] = ["clear", "reset", "title", "subtitle", "actionbar", "times"];
+        if what[0].as_str().is_some_and(|kind| TITLES.contains(&kind)) {
+            self.shown.retain(|s| s[0] != what[0]);
+            self.shown.push(what);
+        } else if self.shown.len() < 64 - TITLES.len() {
             self.shown.push(what);
         }
     }
@@ -1625,9 +1632,12 @@ impl Game {
                 self.credits_done(&name);
                 PeerFlow::Keep
             }
-            p @ (Packet::Input(_) | Packet::Chat(_) | Packet::Skin { .. } | Packet::CommandSuggestion { .. }) => {
-                self.peer_packet(peer, p)
-            }
+            // v1.13 Track 13: and a dialog is answered as anywhere.
+            p @ (Packet::Input(_)
+            | Packet::Chat(_)
+            | Packet::Skin { .. }
+            | Packet::CommandSuggestion { .. }
+            | Packet::CustomClick { .. }) => self.peer_packet(peer, p),
             Packet::Disconnect(_) => PeerFlow::Leave(None),
             _ => PeerFlow::Keep,
         }

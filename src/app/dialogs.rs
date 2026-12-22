@@ -13,11 +13,12 @@
 //! makes it. The screens take the mouse, the keyboard and the controller
 //! through the shared menu toolkit.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Instant;
 
 use serde_json::Value as Json;
+use voxelcraft::dialog::answers::Answers;
 use voxelcraft::dialog::{self, Action, AfterAction, Body, Button, ClickEvent, Control, Dialog, Kind, Registry, Value};
 use voxelcraft::entity::PlayerId;
 use winit::keyboard::KeyCode;
@@ -95,22 +96,38 @@ pub(super) struct Dialogs {
     /// The custom click actions the host received, newest last (Java's
     /// server only logs them; kept for `/` tests and the log).
     pub custom_actions: Vec<(String, Option<Json>)>,
-    /// v1.13 Track 4: the same, with who sent them, until the mod host
-    /// takes them ([`Game::take_dialog_answers`]).
+    /// v1.13 Track 4: the same, with who sent them, until the mods are told
+    /// ([`Game::take_dialog_answers`]).
     answers: VecDeque<Answer>,
+    /// v1.13 Track 13: the mod's dialog each player was shown last. One
+    /// from a command, or a clear, takes it away.
+    current: BTreeMap<PlayerId, Current>,
+}
+
+/// v1.13 Track 13: a mod's dialog on a player's screen. It stays here once
+/// answered, since the screen that waits for the server's reply is the
+/// mod's to close.
+struct Current {
+    /// The mod, and its number for the dialog.
+    owner: (Arc<str>, u32),
+    answers: Answers,
+    answered: bool,
 }
 
 /// v1.13 Track 4: a player's custom click action, in a dialog or on a sign.
 #[derive(Clone, Debug, PartialEq)]
-#[allow(dead_code)] // The mod host (v1.13 Track 0) reads them.
 pub(super) struct Answer {
     pub player: PlayerId,
+    /// v1.13 Track 13: the mod whose dialog it answers, with its number;
+    /// `None` when it was no mod's.
+    pub dialog: Option<(Arc<str>, u32)>,
     /// The action's id, with its namespace.
     pub id: String,
     pub payload: Option<Json>,
 }
 
-/// The most answers waiting; the oldest go first.
+/// The most answers waiting. The oldest that no mod hears go first, then
+/// the player's own.
 const MAX_ANSWERS: usize = 256;
 
 /// v1.13 Track 4: whose dialog it is and what is under it.
@@ -144,6 +161,15 @@ pub(super) enum Incoming {
 impl Dialogs {
     pub fn new(registry: Registry) -> Self {
         Self { registry, ..Self::default() }
+    }
+
+    /// v1.13 Track 13: the mod's dialog that `player`'s custom action `id`
+    /// answers, if one of its buttons sends that and it wasn't answered
+    /// before. A dialog that stays open can be answered again.
+    fn answered(&mut self, player: PlayerId, id: &str) -> Option<(Arc<str>, u32)> {
+        let c = self.current.get_mut(&player).filter(|c| c.answers.has(id) && (c.answers.again || !c.answered))?;
+        c.answered = true;
+        Some(c.owner.clone())
     }
 }
 
@@ -238,6 +264,8 @@ impl Game {
     /// dialog, or the list of them. Whether there was one.
     pub(super) fn quick_actions(&mut self) -> bool {
         let Some(d) = self.dialogs.registry.quick_action() else { return false };
+        // v1.13 Track 13: it takes a mod's place on this screen.
+        self.note_dialog(PlayerId::HOST, None);
         self.show_dialog(d);
         true
     }
@@ -332,24 +360,55 @@ impl Game {
             None => Some(PlayerId::HOST),
         };
         if let Some(player) = player {
-            if self.dialogs.answers.len() >= MAX_ANSWERS {
-                self.dialogs.answers.pop_front();
+            let dialog = self.dialogs.answered(player, &id);
+            let waiting = &mut self.dialogs.answers;
+            if waiting.len() >= MAX_ANSWERS {
+                let unheard = waiting.iter().position(|a| a.dialog.is_none());
+                let Some(at) = unheard.or_else(|| waiting.iter().position(|a| a.player == player)) else { return };
+                waiting.remove(at);
             }
-            self.dialogs.answers.push_back(Answer { player, id, payload });
+            waiting.push_back(Answer { player, dialog, id, payload });
         }
     }
 
     /// v1.13 Track 4: the custom click actions since the last call, oldest
     /// first.
-    #[allow(dead_code)] // The mod host (v1.13 Track 0) calls it.
     pub(super) fn take_dialog_answers(&mut self) -> Vec<Answer> {
         self.dialogs.answers.drain(..).collect()
+    }
+
+    /// v1.13 Track 13: `player` is about to be shown this dialog, or to have
+    /// theirs closed.
+    pub(super) fn note_dialog(&mut self, player: PlayerId, shown: Option<&voxelcraft::commands::dialog::Shown>) {
+        let mods = shown.and_then(|s| Some((s.owner.clone()?, &s.dialog)));
+        match mods {
+            Some((owner, dialog)) => {
+                let answers = Answers::of(dialog, &self.dialogs.registry);
+                self.dialogs.current.insert(player, Current { owner, answers, answered: false });
+            }
+            None => _ = self.dialogs.current.remove(&player),
+        }
+    }
+
+    /// v1.13 Track 13: the mod's dialog each player was shown last. Those of
+    /// players who left are forgotten.
+    pub(super) fn mod_dialogs(&mut self, players: &[PlayerId]) -> BTreeMap<PlayerId, (Arc<str>, u32)> {
+        self.dialogs.current.retain(|id, _| players.contains(id));
+        self.dialogs.current.iter().map(|(&id, c)| (id, c.owner.clone())).collect()
+    }
+
+    /// v1.13 Track 13: takes a stopped mod's dialogs off the screens, one
+    /// that waits for its reply included.
+    pub(super) fn close_mod_dialogs(&mut self, owner: &str) {
+        let of = self.dialogs.current.iter().filter(|(_, c)| *c.owner.0 == *owner);
+        for player in of.map(|(&id, _)| id).collect::<Vec<_>>() {
+            self.show_dialog_to(player, None);
+        }
     }
 
     /// v1.13 Track 4: shows `player` a dialog, or closes theirs, as
     /// `/dialog` does: on the host's screen, in a controller player's own
     /// view or on a guest's screen, in any level.
-    #[allow(dead_code)] // The mod host (v1.13 Track 0) calls it.
     pub(super) fn show_dialog_to(&mut self, player: PlayerId, shown: Option<voxelcraft::commands::dialog::Shown>) {
         self.command_outputs.push(voxelcraft::commands::Output::Dialog(player, shown));
         self.apply_command_outputs();
