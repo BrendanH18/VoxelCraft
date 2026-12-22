@@ -24,6 +24,11 @@ track's verification record says so:
   will use:
   [Track 4](verification/2026-12-22-v1.13-track-4-menus-dialogs-sounds.md).
 
+- The Mods screen, `mods.json`'s switches, worlds whose mods are away and
+  `--allow-missing-mods`:
+  [Track 9](verification/2026-12-22-v1.13-track-9-mods-screen-and-worlds.md).
+  Safe Mode has its switch, but packs of mods aren't loaded yet.
+
 A track that has to change this contract edits this file in the same commit
 and says so in its record.
 
@@ -497,14 +502,58 @@ hides it. `key.register` adds a rebindable key to Options → Controls.
   mod.
 - The server list shows a server's mods.
 
+## The Mods screen
+
+**Mods** is on the title screen and in **Options**, which the pause menu has
+too. It lists every package in the mods folder, the ones that need attention
+first, with its icon, name, version, authors and state: on, off, on or off
+after a restart, not loaded, or stopped, the last two with the reason. A mod's
+page adds its description, what it adds, what it needs, which mods need it,
+its warnings, licence, homepage, id and file. A homepage has to be `http` or
+`https` and opens through the game's link question.
+
+- **Turn Off** and **Turn On** write `mods.json` at once and count from the
+  next launch. The game can't restart itself, so the screen says to. If other
+  mods need the one turned off, or it needs one that isn't on, the game asks
+  first. A `mods.json` that can't be read or written is left as it is, and the
+  screen says why.
+- **Open Mods Folder** makes the folder if there is none. An empty list says
+  where it is.
+- What a mod says about itself is cut to a length and shown without
+  formatting codes or control characters. An icon is a PNG of at most
+  128 x 128 and 1 MiB, checked before it is decoded. Any other gives a plain
+  tile and a line in the log.
+- A mod that is stopped while a world is open gives one notice in the corner
+  and one line in the chat for each reason. Its page has the reason until
+  another world opens. A dedicated server's operators read the line in the
+  chat, also those who join later.
+
 ## Worlds and safety
 
 `level.txt` records the mods a world was last saved with, as
 `mods=[{"id": ..., "name": ..., "version": ...}]` in load order, and has no
-such line without mods. Opening it without
-one of them, or with a different major version, asks first and offers a
-backup. A dedicated server logs it and refuses to start unless
-`--allow-missing-mods` is given. Safe Mode loads the world with no mod code
+such line for a world that never had one.
+
+**A missing mod is never forgotten.** A save writes the mods that are loaded,
+then every other mod the world has had, with the version it was last saved
+with and `"missing": true`. The world may still hold that mod's blocks,
+items, mobs and stored data. Once the mod is loaded again the entry is an
+ordinary one. Nothing removes an entry, also when the last of the mod's
+blocks is gone.
+
+**Opening it asks first** when one of those mods isn't installed, is turned
+off, was refused, or is loaded with another major version. The question lists
+them and offers **Back Up and Open**, **Open Anyway** and **Cancel**. The
+world list marks such a world with "Mods missing" or "Mods changed". When a
+world was already saved without them, a fourth answer, **Open and Stop
+Asking**, adds `"ask": false` to their entries. The question comes back when
+another mod goes missing or one returns with another major version. `--world`
+asks as the list does. `--new` and scripted runs ask nothing.
+
+A dedicated server has nobody to ask. It logs each such mod and refuses to
+start unless `--allow-missing-mods` is given, whatever `"ask"` says.
+
+Safe Mode loads the world with no mod code
 and no mod packs, but keeps blocks and items. A mod's storage is saved in
 `<world>/mods/<id>.json` and stays there while the mod is away. If that file
 can't be read, or is a symbolic link, the mod isn't started in that world and
@@ -519,6 +568,8 @@ src/mods/
   manifest.rs   mod.json, ids, versions
   package.rs    folders and zips, read safely
   loader.rs     discovery, order, refusals, mods.json
+  listing.rs    what the Mods screen shows of each package, made safe
+  world.rs      a world's mods against this launch's, and their record
   launch.rs     registers every mod's blocks, items and mobs, once
   runtime.rs    wasmi: instances, fuel, memory, the imports
   events.rs     event names, subscriptions, the queue, before events

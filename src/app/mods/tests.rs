@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
 use support::{manifest, module, puppet, recorder};
+use voxelcraft::lan::Packet;
 
 /// A server folder under `target/`, removed at the end.
 struct Folder(PathBuf);
@@ -196,11 +197,136 @@ fn a_mod_that_hangs_is_stopped_and_the_others_and_the_world_go_on() {
     assert!(!game.mods.server.is_running("hangs") && game.mods.server.is_running("recorder"));
     assert!(!game.mods.client.is_running("hangs") && game.mods.client.is_running("recorder"));
     let told: Vec<_> = game.console.lines.iter().filter(|l| l.contains("The mod hangs was stopped")).collect();
-    assert_eq!(told.len(), 2, "{told:?}");
+    assert_eq!(told.len(), 1, "once, though both halves stopped: {told:?}");
     assert!(told[0].contains("ran out of fuel"));
+    let toast = game.system_toast.take().expect("a notice");
+    assert_eq!(toast.lines().0, ["hangs was stopped"]);
+    assert!(toast.lines().1.concat().contains("ran out of fuel"), "{:?}", toast.lines());
+    game.tick();
+    assert!(game.system_toast.is_none(), "not again");
+    assert_eq!(game.mods.installed.stopped().len(), 1, "the Mods screen still has it");
     game.close_mods();
     game.save();
-    assert_eq!(f.stored("recorder").len(), 3);
+    assert_eq!(f.stored("recorder").len(), 4);
+}
+
+#[test]
+fn a_servers_operators_are_told_of_a_stopped_mod_now_and_when_they_join() {
+    let f = Folder::new("ops");
+    f.add("puppet", &puppet());
+    let mut game = start_test_server(&f.0);
+    game.run_console_command("op Alex");
+    let mut alex = join_player(&mut game, "Alex");
+    let mut steve = join_player(&mut game, "Steve");
+    game.tick();
+    game.mods.server.stop("puppet", "it was naughty");
+    game.tick();
+    game.run_console_command("op Blake");
+    let mut blake = join_player(&mut game, "Blake");
+    for _ in 0..3 {
+        game.tick();
+    }
+    let mut heard = |client: &mut voxelcraft::lan::Connection| {
+        let deadline = Instant::now() + std::time::Duration::from_millis(1500);
+        let mut told = 0;
+        while Instant::now() < deadline {
+            game.poll_lan();
+            for message in client.poll().unwrap() {
+                let line = match message {
+                    Packet::Chat(line) => line,
+                    Packet::StyledChat(json) => voxelcraft::text::decode(&json).into_string(),
+                    _ => continue,
+                };
+                told += usize::from(line == "The mod puppet was stopped: it was naughty");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        told
+    };
+    assert_eq!([heard(&mut alex), heard(&mut steve), heard(&mut blake)], [1, 0, 1]);
+}
+
+/// `level.txt`'s record of the mods.
+fn recorded(f: &Folder) -> Value {
+    let level = f.text("world/level.txt");
+    let line = level.lines().find_map(|l| l.strip_prefix("mods=")).expect("a record");
+    serde_json::from_str(line).unwrap()
+}
+
+#[test]
+fn a_world_saved_without_a_mod_remembers_it_and_its_data() {
+    let f = Folder::new("remembers");
+    f.add("puppet", &puppet());
+    f.add("stays", &puppet());
+    let mut game = f.desktop(f.installed(), true);
+    ask(&game, json!({"op": "storage.set", "key": "a", "value": "kept"}));
+    game.poll_mods();
+    game.close_mods();
+    game.save();
+    drop(game);
+    let whole = json!([
+        {"id": "puppet", "name": "puppet", "version": "1.0.0"},
+        {"id": "stays", "name": "stays", "version": "1.0.0"},
+    ]);
+    assert_eq!(recorded(&f), whole);
+
+    // Without it, twice, with saves in between.
+    let away = f.0.join("puppet-away");
+    fs::rename(f.0.join("mods/puppet"), &away).unwrap();
+    for _ in 0..2 {
+        let mut game = f.desktop(f.installed(), true);
+        assert!(!game.mods.server.is_running("puppet"));
+        game.tick();
+        game.save();
+        game.close_mods();
+        game.save();
+        drop(game);
+        let missing = json!({"id": "puppet", "name": "puppet", "version": "1.0.0", "missing": true});
+        assert_eq!(recorded(&f), json!([{"id": "stays", "name": "stays", "version": "1.0.0"}, missing]));
+        assert_eq!(f.text("world/mods/puppet.json"), r#"{"a":"kept"}"#);
+    }
+
+    // And with it again: an ordinary entry, and its data.
+    fs::rename(&away, f.0.join("mods/puppet")).unwrap();
+    let mut game = f.desktop(f.installed(), true);
+    assert!(game.mods.server.is_running("puppet"));
+    game.close_mods();
+    game.save();
+    assert_eq!(recorded(&f), whole);
+    assert_eq!(f.text("world/mods/puppet.json"), r#"{"a":"kept"}"#);
+}
+
+#[test]
+fn a_server_refuses_a_world_without_its_mods_unless_allowed() {
+    let f = Folder::new("refuses");
+    f.add("puppet", &puppet());
+    assert!(start_test_server(&f.0).stop_server());
+    let before = f.text("world/level.txt");
+    // Missing, off, refused, and another major version.
+    let manifest = |more: Value| f.put("mods/puppet/mod.json", &manifest("puppet", more));
+    let refused = |extra: &[&str]| try_start_test_server(&f.0, extra).is_none();
+    assert!(refused(&["--no-mods"]));
+    f.put("mods.json", br#"{"off": ["puppet"]}"#);
+    assert!(refused(&[]));
+    fs::remove_file(f.0.join("mods.json")).unwrap();
+    manifest(json!({"requires": {"nowhere": "1.0.0"}}));
+    assert!(refused(&[]));
+    manifest(json!({"version": "2.0.0"}));
+    assert!(refused(&[]));
+    assert!(refused(&["--safeMode"]));
+    assert_eq!(f.text("world/level.txt"), before, "nothing was changed");
+    // A newer version of the same major one is no reason.
+    manifest(json!({"version": "1.9.0"}));
+    assert!(try_start_test_server(&f.0, &[]).unwrap().stop_server());
+    assert_eq!(recorded(&f)[0]["version"], "1.9.0");
+    // Allowed, each time it is asked for.
+    for _ in 0..2 {
+        assert!(try_start_test_server(&f.0, &["--no-mods", "--allow-missing-mods"]).unwrap().stop_server());
+        assert_eq!(recorded(&f)[0]["missing"], true);
+        assert!(refused(&["--no-mods"]));
+    }
+    assert!(try_start_test_server(&f.0, &[]).unwrap().stop_server());
+    assert_eq!(recorded(&f)[0].get("missing"), None);
 }
 
 #[test]

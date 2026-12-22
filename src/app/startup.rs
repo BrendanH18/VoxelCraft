@@ -226,6 +226,7 @@ impl Game {
                 hardcore,
             }),
             !safe_mode,
+            root_props.get(voxelcraft::mods::manifest::WORLD_KEY),
         );
         // v1.0 R17d: the world's Allow Cheats and default game mode.
         let saved_props = existing.as_ref().map(|l| &l.props);

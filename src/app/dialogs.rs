@@ -25,6 +25,7 @@ use winit::keyboard::KeyCode;
 use super::Game;
 use super::gui::{self, BUTTON_H, Clipboard, Confirm, Key, Look, Rect, Screen, Size, Step, TextField, Widget, style};
 use super::menu::MenuAction;
+use super::options::OptionsHost;
 use crate::render::ui::{Ui, WHITE};
 
 /// The one place the dialogs' (and the locator bar's) text goes from a
@@ -444,7 +445,10 @@ impl Game {
                         crate::update::install::open_url(&url);
                         Step::Stay
                     }
-                    LinkAction::Confirm => Step::push(LinkConfirm { url, after, place: place.clone() }),
+                    LinkAction::Confirm => {
+                        let place = place.clone();
+                        Step::push(LinkConfirm::new(url, move || after.step(&place)))
+                    }
                 }
             }
             // `insertText` into the screen the dialog goes to, which takes none.
@@ -1325,29 +1329,39 @@ impl Screen<Game> for Waiting {
 }
 
 /// `ConfirmLinkScreen(..., uri, false)`, as `clickUrlAction` opens it:
-/// open the address (Yes), copy it, or not (No).
-struct LinkConfirm {
+/// open the address (Yes), copy it, or not (No). v1.13 Track 9: over any
+/// host, for a mod's homepage on the title screen too.
+pub(super) struct LinkConfirm<H: OptionsHost> {
     url: String,
-    after: After,
-    /// The dialog's under it.
-    place: Place,
+    /// What comes once it is answered.
+    then: Option<Box<dyn FnOnce() -> Step<H>>>,
+}
+
+impl<H: OptionsHost> LinkConfirm<H> {
+    pub fn new(url: String, then: impl FnOnce() -> Step<H> + 'static) -> Self {
+        Self { url, then: Some(Box::new(then)) }
+    }
+
+    fn close(&mut self) -> Step<H> {
+        Step::Pop.then(self.then.take().map_or(Step::Stay, |then| then()))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum LinkId {
+pub(super) enum LinkId {
     Open,
     Copy,
     No,
 }
 
-impl Screen<Game> for LinkConfirm {
+impl<H: OptionsHost> Screen<H> for LinkConfirm<H> {
     type Id = LinkId;
 
-    fn title(&self, _: &Game) -> String {
+    fn title(&self, _: &H) -> String {
         dialog::text::tr("chat.link.confirm")
     }
 
-    fn widgets(&self, _: &Game, (sw, sh): Size) -> Vec<Widget<LinkId>> {
+    fn widgets(&self, _: &H, (sw, sh): Size) -> Vec<Widget<LinkId>> {
         let y = (sh / 2.0 + 20.0).floor();
         let x = (sw / 2.0).floor();
         vec![
@@ -1357,24 +1371,24 @@ impl Screen<Game> for LinkConfirm {
         ]
     }
 
-    fn activate(&mut self, _: &mut Game, id: LinkId) -> Step<Game> {
+    fn activate(&mut self, host: &mut H, id: LinkId) -> Step<H> {
         match id {
-            LinkId::Open => crate::update::install::open_url(&self.url),
+            LinkId::Open => host.open_link(&self.url),
             LinkId::Copy => gui::SystemClipboard.set(&self.url),
             LinkId::No => {}
         }
-        Step::Pop.then(self.after.step(&self.place))
+        self.close()
     }
 
-    fn back(&mut self, _: &mut Game) -> Step<Game> {
-        Step::Pop.then(self.after.step(&self.place))
+    fn back(&mut self, _: &mut H) -> Step<H> {
+        self.close()
     }
 
     fn title_y(&self, (_, sh): Size, _: f32) -> f32 {
         (sh / 2.0 - 30.0).floor()
     }
 
-    fn draw(&self, _: &Game, ui: &mut Ui, (sw, sh): Size, _: f32) {
+    fn draw(&self, _: &H, ui: &mut Ui, (sw, sh): Size, _: f32) {
         let url = gui::fit(&self.url, sw - 20.0);
         ui.text(((sw - Ui::text_width(&url)) / 2.0).floor(), (sh / 2.0 - 15.0).floor(), &url, WHITE);
         let warn = dialog::text::tr("chat.link.warning");

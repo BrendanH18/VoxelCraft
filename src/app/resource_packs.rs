@@ -24,6 +24,9 @@ pub(crate) struct Packs {
     /// v1.7 Track 3: whether the applied packs take block or item models
     /// over.
     models: bool,
+    /// v1.13 Track 9: the world is open in Safe Mode, so [`Packs::apply`]
+    /// leaves the mods' assets out.
+    safe_mode: bool,
     /// v1.8 Track 4: the selected language when the applied packs name it
     /// but hold no file for it (`EmptyTranslationsException`).
     pub empty_language: Option<String>,
@@ -51,7 +54,13 @@ impl Packs {
             ids.extend(session.iter().cloned());
             repo.set_selected(&ids);
         }
-        Packs { repo, session, generation: 0, models: false, empty_language: None }
+        Packs { repo, session, generation: 0, models: false, safe_mode: false, empty_language: None }
+    }
+
+    /// v1.13 Track 9: turns Safe Mode on or off for the world about to
+    /// open. Returns whether that changed, when the packs are applied again.
+    pub fn set_safe_mode(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.safe_mode, on) != on
     }
 
     /// The Resource Packs screen's Done (`PackSelectionScreen.onClose` and

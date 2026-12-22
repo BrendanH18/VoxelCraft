@@ -669,6 +669,8 @@ impl App {
                 return;
             }
         };
+        let mut shell = shell;
+        shell.set_safe_mode(safe_mode);
         let mut game = Game::start(shell, &self.args, &self.saves_dir, world_dir, new, data);
         game.session_lock = lock;
         game.apply_settings();
@@ -679,7 +681,8 @@ impl App {
     }
 
     fn join_lan(&mut self, connection: voxelcraft::lan::Connection, profile: String) {
-        let shell = self.title.take().expect("title screen").into_shell();
+        let mut shell = self.title.take().expect("title screen").into_shell();
+        shell.set_safe_mode(false);
         self.args.join = Some("connected".into());
         let mut game = Game::start(shell, &self.args, &self.saves_dir, "lan-client", None, startup::WorldData::guest());
         game.lan.client = Some(connection);
@@ -822,6 +825,14 @@ pub(crate) struct Shell {
 }
 
 impl Shell {
+    /// v1.13 Track 9: for the world about to open, whether it is in Safe
+    /// Mode, which has none of the mods' assets.
+    fn set_safe_mode(&mut self, on: bool) {
+        if self.packs.set_safe_mode(on) {
+            self.packs.apply(&mut self.renderer, &mut self.audio);
+        }
+    }
+
     /// Pushes the options the title screen can change to the renderer and audio.
     fn apply_settings(&mut self) {
         self.session_options.edited(&self.settings);
@@ -1007,9 +1018,13 @@ impl ApplicationHandler for App {
             return;
         }
         match self.args.world.clone() {
-            // A world saved by a newer version asks first, as from the list.
+            // A world saved by a newer version, or with mods that aren't
+            // there, asks first, as from the list.
             Some(world)
-                if !to_title && !scripted && !self.args.new_world && title::saved_by_newer(&self.saves_dir, &world) =>
+                if !to_title
+                    && !scripted
+                    && !self.args.new_world
+                    && title::asks_first(&self.saves_dir, &world, &shell.mods) =>
             {
                 let mut title = title::Title::new(shell, &self.saves_dir);
                 match title.confirm_open(&world) {

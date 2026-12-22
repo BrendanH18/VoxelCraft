@@ -9,6 +9,8 @@ use std::time::{Duration, SystemTime};
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
+mod mods;
+
 use super::create::CreateWorld;
 use super::edit::EditWorld;
 use super::home::Home;
@@ -49,11 +51,11 @@ fn visible_world_icon_survives_an_atlas_wrap_in_the_same_frame() {
 }
 
 /// A title host without a window: real saves on disk, everything else recorded.
-struct Host {
-    root: PathBuf,
+pub(in crate::app) struct Host {
+    pub root: PathBuf,
     saves: PathBuf,
-    settings: Settings,
-    opened: Vec<PathBuf>,
+    pub settings: Settings,
+    pub opened: Vec<PathBuf>,
     copied: Option<String>,
     offer: Option<String>,
     multiplayer: Cell<u32>,
@@ -64,10 +66,13 @@ struct Host {
     /// v1.11 Track 3: the Local Profile and Direct Connection address.
     profile: String,
     address: String,
+    /// v1.13 Track 9: this launch's mods, and the links opened.
+    pub mods: std::sync::Arc<voxelcraft::mods::Installed>,
+    pub links: Vec<String>,
 }
 
 impl Host {
-    fn new(name: &str) -> Self {
+    pub fn new(name: &str) -> Self {
         let root = std::env::temp_dir().join(format!("voxelcraft-title-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let saves = root.join("saves");
@@ -84,6 +89,8 @@ impl Host {
             toasts: Vec::new(),
             profile: "Tester".into(),
             address: String::new(),
+            mods: Default::default(),
+            links: Vec::new(),
         }
     }
 
@@ -126,6 +133,15 @@ impl OptionsHost for Host {
         self.options_error.clone().map_or(Ok(()), Err)
     }
     fn apply_fullscreen(&mut self) {}
+    fn open_folder(&mut self, path: &Path) {
+        self.opened.push(path.to_path_buf());
+    }
+    fn open_link(&mut self, url: &str) {
+        self.links.push(url.to_owned());
+    }
+    fn installed_mods(&self) -> std::sync::Arc<voxelcraft::mods::Installed> {
+        self.mods.clone()
+    }
 }
 
 impl TitleHost for Host {
@@ -168,18 +184,18 @@ impl TitleHost for Host {
     }
 }
 
-const SIZE: Size = (640.0, 360.0);
+pub(in crate::app) const SIZE: Size = (640.0, 360.0);
 /// From the smallest UI `Ui::fitted_scale` allows to a large window.
 const SIZES: [Size; 5] = [(320.0, 180.0), (320.0, 240.0), (480.0, 270.0), (640.0, 360.0), (960.0, 540.0)];
 
-fn over_title(screen: impl Screen<Host>) -> Stack<Host> {
+pub(in crate::app) fn over_title(screen: impl Screen<Host>) -> Stack<Host> {
     let mut stack = Stack::with_clipboard(Box::new(Memory::default()));
     stack.open(Home);
     stack.open(screen);
     stack
 }
 
-fn key(stack: &mut Stack<Host>, host: &mut Host, code: KeyCode) -> Option<Action> {
+pub(in crate::app) fn key(stack: &mut Stack<Host>, host: &mut Host, code: KeyCode) -> Option<Action> {
     stack.key(host, &Key::new(code), SIZE)
 }
 
@@ -202,12 +218,12 @@ fn played(out: Option<Action>) -> Option<(String, Option<NewWorld>)> {
 }
 
 /// The top screen's widget rects that are buttons, with their labels.
-fn buttons(stack: &Stack<Host>, host: &Host) -> Vec<(usize, bool)> {
+pub(in crate::app) fn buttons(stack: &Stack<Host>, host: &Host) -> Vec<(usize, bool)> {
     let (shape, _) = stack.peek(host, SIZE);
     shape.slots.iter().enumerate().filter(|(_, s)| !s.scrolls && !s.field).map(|(i, s)| (i, s.focusable)).collect()
 }
 
-fn click(stack: &mut Stack<Host>, host: &mut Host, index: usize) -> Option<Action> {
+pub(in crate::app) fn click(stack: &mut Stack<Host>, host: &mut Host, index: usize) -> Option<Action> {
     let (shape, _) = stack.peek(host, SIZE);
     let [x, y, w, h] = shape.slots[index].rect;
     stack.mouse_moved(host, (x + w / 2.0, y + h / 2.0), SIZE);
@@ -231,7 +247,7 @@ fn tick_until(stack: &mut Stack<Host>, host: &mut Host, done: impl Fn(&Stack<Hos
 }
 
 /// Rows of the world list currently in the widget list.
-fn rows(stack: &Stack<Host>, host: &Host) -> usize {
+pub(in crate::app) fn rows(stack: &Stack<Host>, host: &Host) -> usize {
     stack.peek(host, SIZE).0.slots.iter().filter(|s| s.scrolls).count()
 }
 
@@ -269,10 +285,14 @@ fn title_menu_opens_worlds_options_and_quits() {
     assert_eq!(stack.depth(), 2);
     assert_eq!(rows(&stack, &host), 1);
     stack.nav(&mut host, Nav::Back, SIZE);
-    // Multiplayer, Options... and Quit Game by keyboard.
+    // Multiplayer, Mods, Options... and Quit Game by keyboard.
     key(&mut stack, &mut host, KeyCode::ArrowDown);
     key(&mut stack, &mut host, KeyCode::Enter);
     assert_eq!(host.multiplayer.get(), 1);
+    key(&mut stack, &mut host, KeyCode::ArrowDown);
+    key(&mut stack, &mut host, KeyCode::Enter);
+    assert_eq!(stack.depth(), 2, "Mods opens from the title screen");
+    key(&mut stack, &mut host, KeyCode::Escape);
     key(&mut stack, &mut host, KeyCode::ArrowDown);
     key(&mut stack, &mut host, KeyCode::Enter);
     assert_eq!(stack.depth(), 2, "Options opens from the title screen");
@@ -280,9 +300,9 @@ fn title_menu_opens_worlds_options_and_quits() {
     key(&mut stack, &mut host, KeyCode::ArrowRight);
     assert!(matches!(key(&mut stack, &mut host, KeyCode::Enter), Some(Action::Quit)));
     // The update offer shows only while there is one.
-    assert_eq!(Screen::<Host>::widgets(&Home, &host, SIZE).len(), 4);
-    host.offer = Some("Update to 0.12".into());
     assert_eq!(Screen::<Host>::widgets(&Home, &host, SIZE).len(), 5);
+    host.offer = Some("Update to 0.12".into());
+    assert_eq!(Screen::<Host>::widgets(&Home, &host, SIZE).len(), 6);
 }
 
 #[test]
@@ -678,7 +698,8 @@ fn newer_worlds_warn_before_opening() {
             "{dir}"
         );
     }
-    assert!(saved_by_newer(&host.saves, "future") && !saved_by_newer(&host.saves, "base"));
+    let none = voxelcraft::mods::Installed::none();
+    assert!(asks_first(&host.saves, "future", &none) && !asks_first(&host.saves, "base", &none));
 }
 
 #[test]
@@ -809,7 +830,6 @@ fn screens_fit_every_window() {
     }
     host.offer = Some("Update to 0.12".into());
     let world = worlds::summary(&host.saves, "future").unwrap();
-    type Make<'a> = &'a dyn Fn(&Host) -> Box<dyn gui::Dyn<Host>>;
     let make: [(&str, Make); 9] = [
         ("title", &|_| Box::new(Home)),
         ("select", &|h| Box::new(SelectWorld::new(h))),
@@ -823,39 +843,47 @@ fn screens_fit_every_window() {
         ("pack-error", &|_| Box::new(pack_error_prompt(Some("future".into()), &"bad file ".repeat(8192)))),
     ];
     for (name, make) in make {
-        for size in SIZES {
-            let mut stack = Stack::with_clipboard(Box::new(Memory::default()));
-            stack.run(Step::Push(make(&host)));
-            let (shape, _) = stack.peek(&host, size);
-            for (i, slot) in shape.slots.iter().enumerate().filter(|(_, s)| s.shown) {
-                let [x, y, w, h] = slot.rect;
-                assert!(x >= 0.0 && x + w <= size.0 && y >= 0.0 && y + h <= size.1, "{name} widget {i} at {size:?}");
-                for (j, other) in shape.slots.iter().enumerate().filter(|(j, s)| *j != i && s.shown) {
-                    let [ox, oy, ow, oh] = other.rect;
-                    let overlap = x < ox + ow && ox < x + w && y < oy + oh && oy < y + h;
-                    assert!(!overlap, "{name} widgets {i} and {j} overlap at {size:?}");
-                }
+        fits(&mut host, name, make);
+    }
+}
+
+pub(in crate::app) type Make<'a> = &'a dyn Fn(&Host) -> Box<dyn gui::Dyn<Host>>;
+
+/// Whether a screen fits every window size and Tab reaches all of it.
+pub(in crate::app) fn fits(host: &mut Host, name: &str, make: Make) {
+    for size in SIZES {
+        let mut stack = Stack::with_clipboard(Box::new(Memory::default()));
+        stack.run(Step::Push(make(host)));
+        let (shape, _) = stack.peek(host, size);
+        for (i, slot) in shape.slots.iter().enumerate().filter(|(_, s)| s.shown) {
+            let [x, y, w, h] = slot.rect;
+            assert!(x >= 0.0 && x + w <= size.0 && y >= 0.0 && y + h <= size.1, "{name} widget {i} at {size:?}");
+            for (j, other) in shape.slots.iter().enumerate().filter(|(j, s)| *j != i && s.shown) {
+                let [ox, oy, ow, oh] = other.rect;
+                let overlap = x < ox + ow && ox < x + w && y < oy + oh && oy < y + h;
+                assert!(!overlap, "{name} widgets {i} and {j} overlap at {size:?}");
             }
-            if let Some([_, top, _, h]) = shape.list {
-                assert!(top >= 20.0 && top + h <= size.1, "{name} list at {size:?}");
-            }
-            let focusable = shape.slots.iter().filter(|s| s.focusable).count();
-            let mut seen = Vec::new();
-            for _ in 0..focusable {
-                stack.key(&mut host, &Key::new(KeyCode::Tab), size);
-                let (shape, focus) = stack.peek(&host, size);
-                let i = focus.expect("focused");
-                let [x, y, w, h] = shape.slots[i].rect;
-                assert!(shape.slots[i].shown, "{name} widget {i} scrolled into view at {size:?}");
-                assert!(inside(shape.slots[i].rect, (x + w / 2.0, y + h / 2.0)));
-                seen.push(i);
-            }
-            seen.sort_unstable();
-            seen.dedup();
-            // Create New World's tabs swap content as focus passes them.
-            if !name.contains("create") {
-                assert_eq!(seen.len(), focusable, "{name}: Tab reaches every widget at {size:?}");
-            }
+        }
+        if let Some([_, top, _, h]) = shape.list {
+            assert!(top >= 20.0 && top + h <= size.1, "{name} list at {size:?}");
+        }
+        stack.draw(host, &mut Ui::with_scale(size.0, size.1, 1.0));
+        let focusable = shape.slots.iter().filter(|s| s.focusable).count();
+        let mut seen = Vec::new();
+        for _ in 0..focusable {
+            stack.key(host, &Key::new(KeyCode::Tab), size);
+            let (shape, focus) = stack.peek(host, size);
+            let i = focus.expect("focused");
+            let [x, y, w, h] = shape.slots[i].rect;
+            assert!(shape.slots[i].shown, "{name} widget {i} scrolled into view at {size:?}");
+            assert!(inside(shape.slots[i].rect, (x + w / 2.0, y + h / 2.0)));
+            seen.push(i);
+        }
+        seen.sort_unstable();
+        seen.dedup();
+        // Create New World's tabs swap content as focus passes them.
+        if !name.contains("create") {
+            assert_eq!(seen.len(), focusable, "{name}: Tab reaches every widget at {size:?}");
         }
     }
 }

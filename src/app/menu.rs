@@ -117,6 +117,10 @@ impl OptionsHost for Game {
         crate::update::install::open_url(&path.to_string_lossy());
     }
 
+    fn installed_mods(&self) -> std::sync::Arc<voxelcraft::mods::Installed> {
+        self.mods.installed.clone()
+    }
+
     fn skin_chosen(&mut self, seat: Option<usize>) {
         self.skins.reread(seat);
     }
@@ -354,7 +358,7 @@ impl Screen<Game> for OpenLan {
 }
 
 /// The in-world menus `--open-menu` can start with.
-pub(super) const STARTUP_MENUS: [&str; 17] = [
+pub(super) const STARTUP_MENUS: [&str; 19] = [
     "pause",
     "lan",
     "options",
@@ -368,6 +372,8 @@ pub(super) const STARTUP_MENUS: [&str; 17] = [
     "chat",
     "language",
     "resourcepacks",
+    "mods",
+    "mod",
     "world",
     "statistics",
     "statistics_items",

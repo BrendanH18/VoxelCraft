@@ -22,7 +22,7 @@ Each world is a folder `saves/<name>` in the player data folder:
 | `chunks.bin` | Before 1.0: the overworld chunks the player changed, run-length encoded. 1.0 reads it and moves its chunks into the region files at the first save |
 | `chunks.bin_old` | The `chunks.bin` that first save moved into region files, kept unchanged, from 1.0 |
 | `nether/`, `end/` | The same `level.txt`, `level.txt_old`, `region/` and (before 1.0) `chunks.bin` for each other dimension |
-| `mods/<id>.json` | What a [mod](mods.md) stored in this world, one file for each mod that did (v1.13); `level.txt`'s `mods` lists the mods it was last saved with |
+| `mods/<id>.json` | What a [mod](mods.md) stored in this world, one file for each mod that did (v1.13); `level.txt`'s `mods` lists the mods it was last saved with and the [ones that are away](#a-worlds-mods) |
 | `icon.png` | The world's picture in Select World |
 | `session.lock` | Held while a game has the world open (Java's `session.lock`) |
 
@@ -218,6 +218,30 @@ names are kept beside the chunk, so region records still write every one
 back. Three things lose the name in that case only: a block copied by a
 command, a chunk written to `chunks.bin`, and a falling, pushed or carried
 block (16 states are held back for those, so this takes a further 16 names).
+
+### A world's mods
+
+`level.txt`'s `mods` line is a JSON list with an entry for each mod:
+
+```text
+mods=[{"id":"gems","name":"Gems","version":"1.2.0"},{"id":"bees","name":"Bees","version":"0.3.0","missing":true,"ask":false}]
+```
+
+- The loaded mods come first, in load order, with `id`, `name` and `version`.
+- Then comes every other mod the world was ever saved with, with
+  `"missing": true` and the version it last had. A save never drops one,
+  since the world may still hold its blocks, items, mobs or stored data.
+- `"ask": false` means the player chose not to be asked about that missing
+  mod again. The entry loses both keys when the mod is loaded at a save.
+- A world that never had a mod has no line, so it is written as 1.12 wrote
+  it. An entry without a valid id or version is ignored, and the first of two
+  with one id counts. At most 1,024 are read.
+
+[Opening a world without its mods](mods.md#worlds-and-safety) says when the
+game asks. A release before 1.13 doesn't know the line and leaves it out of
+its next save, as it does with every key it doesn't know.
+
+### Numbers from the mods' ranges
 
 A number from the mods' ranges in a save was never written by any release.
 A block state there becomes a placeholder, and an item leaves its slot
@@ -435,6 +459,8 @@ Bug** button is left out.
 - `region_chunks`, `fluid_ticks`, `stored_index`, `entity_ids` and
   `save_generation` keep their meaning in the level file, and bytes 12–19
   of a region file's header theirs.
+- The keys of an entry in [`mods`](#a-worlds-mods), and that a missing mod's
+  entry stays.
 - How a mod's blocks and items are [named](#blocks-and-items-of-mods). Their
   numbers (states 23373–24575, items 4096–8191) are never saved and no
   release gives them to content of its own.

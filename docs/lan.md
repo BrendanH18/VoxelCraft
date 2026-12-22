@@ -91,7 +91,7 @@ no window, no sound and no host player.
 
 ```sh
 voxelcraft --server [DIR] [--port 25565] [--seed N] [--safeMode]
-           [--mods-dir FOLDER] [--no-mods]
+           [--mods-dir FOLDER] [--no-mods] [--allow-missing-mods]
 ```
 
 It opens the world in `DIR/world` (the current folder by default), or
@@ -129,7 +129,14 @@ missing packs. An ordinary restart can discover the packs again.
 While the server is running, a failed `/reload` keeps the previous data
 and selection for every player.
 
-[Mods](mods.md) in `DIR/mods` run on the server (v1.13).
+[Mods](mods.md) in `DIR/mods` run on the server (v1.13). If the world was
+last saved with a mod that is now missing, turned off or refused, or has
+another major version, the server logs each one and doesn't start, and
+nothing is changed. Put the mod back, or start with `--allow-missing-mods` to
+open the world without it: its blocks and items are placeholders until the
+mod is back, and its code doesn't run. The option is needed at each start for
+as long as a mod is missing. A mod that is stopped while the server runs is in
+the log, and operators read it in the chat, also when they join later.
 
 ### server.properties
 
