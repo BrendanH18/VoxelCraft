@@ -15,7 +15,8 @@ have
 
 This guide writes code in Rust, with the crate `voxelcraft-mod` from
 [`sdk/rust`](../sdk/rust/README.md). [Other languages](#other-languages) work
-too. Three finished mods are in [`sdk/examples`](../sdk/README.md).
+too. Finished mods to read and copy from are in
+[`sdk/examples`](../sdk/README.md).
 
 ## Where things are
 
@@ -288,15 +289,21 @@ what that code does.
 **Events.** `on.event` hears what has happened, with every operation at hand.
 `on.before` is asked about what is going to happen and can refuse it, but can
 only use its own memory, storage, timers, random numbers and the log. The type
-of the handler's parameter says which event it is for. An event that has no
-type in the crate yet is heard by its name:
-`on.named("explosion", |_, e| ...)`.
+of the handler's parameter says which event it is for. [The
+reference](mods.md#events) has them all, and `voxelcraft_mod::event` has a type
+for each: `block.broken` is `BlockBroken`. An event of a later game that has no
+type in the crate yet is heard by its name: `on.named("some.event", |_, e| ...)`.
 
-**Operations** are functions in the crate's modules: `storage`, `timer`,
-`game`, `net`. One without a function there runs by its name:
-`call("game.time", json!({}))`. [The reference](mods.md#operations) has them
-all. Each returns a `Result`. Hand an error back with `?`: the crate writes it
-to the log, and the mod goes on.
+**Operations** are functions in the crate's modules, one module for each group:
+`game.time` is `game::time`. [The reference](mods.md#operations) has them all,
+and one without a function runs by its name: `call("game.time", json!({}))`.
+Each returns a `Result`. Hand an error back with `?`: the crate writes it to
+the log, and the mod goes on.
+
+**Options.** What an operation needs is in the function's parentheses. When it
+also has options, they follow as methods, and `run` does it:
+`world::set_block(level, pos, "minecraft:chest").keep().run()?`. The compiler
+warns when `run` is missing. A single option is a parameter that may be `None`.
 
 **What stays.** The mod's memory lasts while the world is open. What must
 outlast that goes into `storage`, which the game saves with the world. Timers
@@ -307,6 +314,240 @@ and set timers. For anything else wait for the event `ServerStart`.
 
 `cargo doc --open -p voxelcraft-mod`, in your mod's folder, opens the crate's
 documentation. Everything in it has an example.
+
+## What code can do
+
+Each part below is a group of operations with the events that go with it. The
+code is complete: it needs only a start function that names its handlers, and
+the first part has one.
+
+### Blocks: `world`
+
+With an axe, the whole trunk falls:
+
+```rust
+use voxelcraft_mod::event::BlockBroken;
+use voxelcraft_mod::{Handlers, Result, world};
+
+voxelcraft_mod::entry!(server = start);
+
+fn start(on: &mut Handlers) -> Result {
+    on.event(|_, e: BlockBroken| fell(e));
+    Ok(())
+}
+
+fn fell(e: BlockBroken) -> Result {
+    let with_an_axe = e.tool.is_some_and(|tool| tool.id.ends_with("_axe"));
+    if !with_an_axe || !e.block.id.ends_with("_log") {
+        return Ok(());
+    }
+    let mut next = e.pos.up(1);
+    while world::block(e.level, next)?.id == e.block.id {
+        // Breaks it as a player does: with particles, and it drops.
+        world::set_block(e.level, next, "minecraft:air").destroy().run()?;
+        next = next.up(1);
+    }
+    Ok(())
+}
+```
+
+- A block is written as in commands. `"minecraft:oak_stairs[facing=west]"` works
+  wherever a block is asked for, and `Block` holds the parts of one.
+- `world::fill` changes up to 8,192 blocks at once, for much less fuel than one
+  after the other. `world::find_blocks` finds the nearest ones of a kind.
+- `world::raycast` says what somebody looks at, and `world::height` where the
+  ground is.
+- What a chest or a sign holds is NBT as JSON: `world::block_data` reads it, and
+  `.data(json!({...}))` sets it.
+- Only loaded land can be read and changed. For the rest there is an error;
+  `world::is_loaded` asks first.
+
+Your own changes don't come back as `BlockBroken`, which is for what players do
+by hand. To see every change of some blocks, whatever made it, use
+`on.block_changed(["minecraft:tnt"], handler)`.
+
+### Entities: `entity`
+
+Players, mobs, items and boats are entities, each with a UUID. This makes a
+zombie that is hurt call the others:
+
+```rust
+use voxelcraft_mod::event::EntityHurt;
+use voxelcraft_mod::{Result, entity, mob};
+
+fn call_for_help(_: &mut (), e: EntityHurt) -> Result {
+    let Some(attacker) = e.attacker.filter(|_| e.kind == "minecraft:zombie") else { return Ok(()) };
+    for zombie in entity::find(e.level).kind("minecraft:zombie").near(e.pos, 20.0).limit(10).run()? {
+        mob::attack(zombie.uuid, attacker, 1.2)?;
+        entity::effect(zombie.uuid, "minecraft:speed").ticks(100).run()?;
+    }
+    Ok(())
+}
+```
+
+- `entity::find` returns up to 64 entities, or as many as `limit` says up to
+  512, each with its kind, place, health and tags. `entity::get` looks at one.
+- `entity::summon` returns the new one's UUID. `.data(json!({...}))` is the NBT
+  of `/summon`.
+- `entity::hurt(who, amount).kind("minecraft:magic").by(attacker)` is what
+  `/damage` does. The damage type decides whether armour helps.
+- A tag (`entity::tag`) stays with an entity when the world is saved. That is
+  how a mod knows its own again.
+- A UUID may belong to someone who left or to a chunk that isn't loaded. The
+  error says so, and `if let Ok(...)` is often all that is needed.
+
+### Mobs: `mob`
+
+A mob does what it always does until a mod tells it something else:
+
+```rust
+use voxelcraft_mod::event::EntityUsed;
+use voxelcraft_mod::{Result, entity, mob};
+
+/// A cow that is shown an apple follows whoever holds it.
+fn lure(_: &mut (), e: EntityUsed) -> Result {
+    if e.kind == "minecraft:cow" && e.item.is_some_and(|item| item.id == "minecraft:apple") {
+        mob::move_to(e.entity, e.player).speed(1.25).within(2.0).run()?;
+        entity::tag(e.entity, "lured")?;
+    }
+    Ok(())
+}
+```
+
+`mob::stop` makes it stand still, and `mob::clear_intent` gives it back its own
+will. It has it back anyway once the one it follows is gone, when it gets
+nowhere for ten seconds, and when the world is opened again. `mob::variant`
+makes a mob one of [your own](mods.md#custom-mobs).
+
+### Commands: `command`
+
+A command of your own is one line for each way to write it. The game checks what
+is typed, suggests it and lists the command in `/help`:
+
+```rust
+use std::collections::BTreeMap;
+use voxelcraft_mod::command::{Caller, Permission, block_pos, choice, word};
+use voxelcraft_mod::{BlockPos, Handlers, Result, entity, storage};
+
+type Places = BTreeMap<String, BlockPos>;
+
+fn start(on: &mut Handlers<Places>) -> Result<Places> {
+    on.command("place")
+        .description("Goes to places with a name")
+        .permission(Permission::Gamemasters)
+        .sub("set", (word("name"), block_pos("where").optional()), set)
+        .sub("go", (word("name"), choice("how", ["walk", "fly"]).optional()), go);
+    Ok(storage::get("places")?.unwrap_or_default())
+}
+
+/// `/place set <name> [<where>]`
+fn set(places: &mut Places, by: Caller, (name, at): (String, Option<BlockPos>)) -> Result<String> {
+    places.insert(name.clone(), at.unwrap_or(by.pos.block()));
+    storage::set("places", places)?;
+    Ok(format!("{name} is set"))
+}
+
+/// `/place go <name> [walk|fly]`
+fn go(places: &mut Places, by: Caller, (name, how): (String, Option<String>)) -> Result<&'static str> {
+    let player = by.a_player()?;
+    let there = places.get(&name).ok_or("There is no such place")?;
+    let up = if how.as_deref() == Some("fly") { 20.0 } else { 0.0 };
+    entity::teleport(player, there.center() + voxelcraft_mod::Vec3::new(0.0, up, 0.0)).run()?;
+    Ok("Here you are")
+}
+```
+
+- The function gets who runs the command and the arguments' values, already with
+  their types. An `optional()` one is an `Option`.
+- It returns what the player reads, or a number for `/execute store`, or a
+  `Reply` with both. An error is read in red, and the command has failed.
+- Everyone may use a command unless it has a `permission`. `Gamemasters` are
+  those who may cheat.
+
+`command::run("time set day")` runs any line as the server does and returns what
+it said. `CommandTyped` is what somebody types, and `on.before` can refuse it.
+
+### Scores: `score`
+
+```rust
+use voxelcraft_mod::event::{EntityDied, ServerStart};
+use voxelcraft_mod::score::{self, Slot};
+use voxelcraft_mod::{Result, info};
+
+fn prepare(_: &mut (), _: ServerStart) -> Result {
+    // False when the world has it already.
+    if score::create("hunters").title("Monsters hunted").run()? {
+        score::display(Slot::Sidebar, "hunters")?;
+    }
+    Ok(())
+}
+
+fn hunted(_: &mut (), e: EntityDied) -> Result {
+    if let Some(killer) = e.killer {
+        let count = score::add("hunters", killer, 1)?;
+        info!("{killer} has {count}");
+    }
+    Ok(())
+}
+```
+
+They are the scores of `/scoreboard`, so commands and data packs see them, and
+the world saves them. A holder is an entity's UUID or any name. `prepare` waits
+for `ServerStart` because the start function runs before the world is there.
+
+### Sounds and particles: `effect`
+
+```rust
+use voxelcraft_mod::effect::{self, Category};
+use voxelcraft_mod::{Level, Result, Uuid, Vec3};
+
+fn celebrate(player: Uuid, level: Level, pos: Vec3) -> Result {
+    // All who are near hear this one.
+    effect::sound("minecraft:entity.firework_rocket.launch").at(level, pos).volume(2.0).run()?;
+    // Only one player hears this one.
+    let bell = effect::sound("minecraft:block.note_block.bell").at_entity(player).to([player]);
+    bell.category(Category::Record).pitch(1.5).run()?;
+    effect::particle("minecraft:happy_villager", level, pos).count(30).delta(Vec3::new(0.5, 1.0, 0.5)).run()?;
+    Ok(())
+}
+```
+
+A sound of the mod's own is a file in `assets/<id>/sounds/` and a line in
+`sounds.json`, as in a resource pack.
+
+### Refusing things
+
+What a mod refuses never happens. A before event is asked about in the middle of
+the action, so its handler can't use the world: it goes by what the event says
+and by what the mod remembers.
+
+```rust
+use std::collections::BTreeSet;
+use voxelcraft_mod::event::{BlockBroken, BlockChanged, Explosion};
+use voxelcraft_mod::{Answer, BlockPos, Handlers, Result, storage};
+
+/// Beacons nobody can break or blow up.
+type Beacons = BTreeSet<BlockPos>;
+
+fn start(on: &mut Handlers<Beacons>) -> Result<Beacons> {
+    on.block_changed(["minecraft:beacon"], |beacons: &mut Beacons, e: BlockChanged| {
+        if e.to.id == "minecraft:beacon" { beacons.insert(e.pos) } else { beacons.remove(&e.pos) };
+        storage::set("beacons", beacons)
+    });
+    on.before(|beacons: &mut Beacons, e: &BlockBroken| refuse(beacons.contains(&e.pos)));
+    on.before(|beacons: &mut Beacons, e: &Explosion| refuse(e.blocks.iter().any(|b| beacons.contains(b))));
+    Ok(storage::get("beacons")?.unwrap_or_default())
+}
+
+fn refuse(it: bool) -> Answer {
+    if it { Answer::Cancel } else { Answer::Allow }
+}
+```
+
+These events can be refused: `Chat`, `CommandTyped`, `PlayerAttack`,
+`BlockBroken`, `BlockPlaced`, `BlockUsed`, `ItemUsed`, `ItemDropped`,
+`ItemPickedUp`, `EntityUsed`, `EntityHurt` and `Explosion`. Only what players
+and the world do is asked about, not what a mod's own operations do.
 
 ## When it doesn't work
 
