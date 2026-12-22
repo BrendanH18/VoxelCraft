@@ -17,6 +17,14 @@ The output names registry entries added and removed (every registry in
 asset files added, removed or changed under `data/minecraft/` and
 `assets/minecraft/` in the client jar. It holds names only, no Mojang data
 or assets.
+
+`--every-file` is for a small release (26.4.1), where the record has to show
+that nothing was missed. It compares every file of both jars by content:
+under `every_file` the output then names the files added, removed or changed
+in the client jar and in the server's own jar (the one the bundler unpacks to
+`versions/<version>/`), textures, shaders and the root's `version.json`
+included, with the classes grouped by their top-level class. Signature files
+and the manifest are left out, since signing lists every file again.
 """
 
 import argparse
@@ -63,6 +71,37 @@ def jar_files(client):
                 compare = any(rest.startswith(prefix) for prefix in CONTENT_ASSETS)
                 files[name] = hashlib.sha1(jar.read(name)).hexdigest() if compare else ""
     return files
+
+
+def all_files(jar_path):
+    """Every file of a jar by content, except its signatures and manifest."""
+    with zipfile.ZipFile(jar_path) as jar:
+        return {
+            name: hashlib.sha1(jar.read(name)).hexdigest()
+            for name in jar.namelist()
+            if not name.endswith("/") and not name.startswith("META-INF/")
+        }
+
+
+def every_file(old_jar, new_jar):
+    """The files that differ between two jars: classes by top-level class name, the rest by path."""
+    old, new = all_files(old_jar), all_files(new_jar)
+    kinds = {
+        "added": set(new) - set(old),
+        "removed": set(old) - set(new),
+        "changed": {name for name in set(old) & set(new) if old[name] != new[name]},
+    }
+    out = {"compared": len(set(old) | set(new))}
+    for kind, names in kinds.items():
+        classes = {}
+        for name in sorted(names):
+            if name.endswith(".class"):
+                classes.setdefault(name[: -len(".class")].split("$")[0], []).append(name.rsplit("/", 1)[-1])
+        out[kind] = {
+            "classes": classes,
+            "files": sorted(name for name in names if not name.endswith(".class")),
+        }
+    return out
 
 
 def group(names):
@@ -123,9 +162,19 @@ def main():
     parser.add_argument("--new-reports", required=True, type=Path)
     parser.add_argument("--old-name", default="Minecraft Java Edition 26.3")
     parser.add_argument("--new-name", default="Minecraft Java Edition 26.4")
+    parser.add_argument("--every-file", action="store_true", help="also compare every file of both jars by content")
+    parser.add_argument("--old-server", type=Path, help="with --every-file: the old server's unpacked jar")
+    parser.add_argument("--new-server", type=Path, help="with --every-file: the new server's unpacked jar")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
+    if args.every_file and not (args.old_server and args.new_server):
+        parser.error("--every-file needs --old-server and --new-server")
     diff = compare(args.old_client, args.old_reports, args.new_client, args.new_reports)
+    if args.every_file:
+        diff["every_file"] = {
+            "client": every_file(args.old_client, args.new_client),
+            "server": every_file(args.old_server, args.new_server),
+        }
     diff["old"]["reference"] = args.old_name
     diff["new"]["reference"] = args.new_name
     args.output.parent.mkdir(parents=True, exist_ok=True)

@@ -34,7 +34,7 @@ VoxelCraft is an independent survival game with its own Rust engine,
 art, sound and music. Start with a wooden pickaxe, build a home and
 explore the Overworld, Nether and End on your own or with friends.
 Tests compare recipes, loot, trades, mob behaviour and redstone with
-Java Edition 26.3 and 26.4.
+Java Edition 26.3, 26.4 and 26.4.1.
 
 ## 🗺️ What's out there
 

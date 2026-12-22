@@ -251,13 +251,13 @@ the work ends:
 id=$(boat new --no-env --from voxelcraft-javaref --name voxelcraft-<purpose>-java --ttl 1800 --json \
     | jq -r 'select(.event=="ready") | .id')
 boat exec "$id" 'cat /home/user/java/README.md'
-boat exec "$id" 'rg -n "getDestroyProgress" /home/user/java/26.4/client/net/minecraft/world'
-boat exec "$id" 'javap -p -constants -classpath /home/user/java/26.4/client.jar net.minecraft.world.entity.player.Player'
+boat exec "$id" 'rg -n "getDestroyProgress" /home/user/java/26.4.1/client/net/minecraft/world'
+boat exec "$id" 'javap -p -constants -classpath /home/user/java/26.4.1/client.jar net.minecraft.world.entity.player.Player'
 boat delete "$id" --yes
 ```
 
-`/home/user/java/<version>/` has one folder per reference release, 26.3 and
-26.4:
+`/home/user/java/<version>/` has one folder per reference release: 26.3,
+26.4 and 26.4.1, the current reference:
 
 | Path | Holds |
 | --- | --- |

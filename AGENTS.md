@@ -88,9 +88,9 @@ Docs: https://docs.boat.dev/llms.txt. Prices and limits: run `boat limits`; neve
   `voxelcraft-warm-build-<time>-<pid>`), and `boat-javaref.sh` its build
   sandbox (`voxelcraft-javaref-build-<time>-<pid>`).
 - Read the Java reference from its snapshot (owner, 2026-12-13): the saved
-  snapshot `voxelcraft-javaref` holds the official 26.3 and 26.4 client and
-  server jars, their decompiled source, the data generator's reports and
-  JDK 25 under `/home/user/java`, whose `README.md` lists the layout. Don't
+  snapshot `voxelcraft-javaref` holds the official 26.3, 26.4 and 26.4.1
+  client and server jars, their decompiled source, the data generator's
+  reports and JDK 25 under `/home/user/java`, whose `README.md` lists the layout. Don't
   download or decompile the jars again. Start your own sandbox from it with
   `id=$(boat new --no-env --from voxelcraft-javaref --name voxelcraft-<purpose>-java --ttl 1800 --json | jq -r 'select(.event=="ready") | .id')`,
   read it with `boat exec` (`rg`, `sed -n`, `javap`) and delete the sandbox

@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Thanks for reporting! Please [search existing issues](https://github.com/BrendanH18/VoxelCraft/issues?q=is%3Aissue) first.
-        If the game works but behaves differently from Minecraft Java Edition 26.3, the [Java difference form](https://github.com/BrendanH18/VoxelCraft/issues/new?template=java_difference.yml) fits better.
+        If the game works but behaves differently from Minecraft Java Edition 26.4.1, the [Java difference form](https://github.com/BrendanH18/VoxelCraft/issues/new?template=java_difference.yml) fits better.
   - type: textarea
     id: problem
     attributes:
