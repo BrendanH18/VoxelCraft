@@ -33,6 +33,7 @@ use super::nether_biome_blocks as nb;
 use super::noise::{Perlin, hash_f, hash3};
 use super::structure::{Bounds, Rng};
 use super::terrain::{beard_reaches, beard_thin};
+use super::world_type::{StructureSet, StructureSets};
 
 /// The bedrock roof; nothing generates above it.
 pub const ROOF: i32 = 127;
@@ -178,6 +179,7 @@ pub struct NetherGen {
     /// step 4 (the generator's own [`super::ruined_portal::RuinedPortals`]
     /// paints them over older generations' chunks).
     pub(super) ruined_portals: super::ruined_portal::RuinedPortals,
+    structures: StructureSets,
 }
 
 #[inline]
@@ -241,6 +243,13 @@ impl NetherGen {
     /// from generation 3 on; the terrain is the same in every generation,
     /// except that generation 3 raises ground under Nether fossils).
     pub fn with_generation(seed: u64, generation: super::terrain::Generation) -> Self {
+        Self::with_structures(seed, generation, StructureSets::ALL)
+    }
+
+    /// The Nether of a world that has only these structures.
+    pub fn with_structures(seed: u64, generation: super::terrain::Generation, structures: StructureSets) -> Self {
+        let mut fortresses = Fortresses::with_generation(seed, generation);
+        fortresses.allow(structures.contains(StructureSet::NetherComplexes));
         let p = |salt: u64| Perlin::new(seed ^ salt.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         Self {
             seed: seed ^ 0x4E45_5448,
@@ -249,7 +258,7 @@ impl NetherGen {
             detail: p(22),
             patches: p(23),
             glow: p(24),
-            fortresses: Fortresses::with_generation(seed, generation),
+            fortresses,
             fossils: super::nether_fossil::NetherFossils::new(seed, generation),
             biomes: NetherBiomeSource::new(seed),
             columns: Mutex::new(FxHashMap::default()),
@@ -257,7 +266,13 @@ impl NetherGen {
                 .then(|| super::nether_surface::SurfaceNoises::new(seed ^ 0x4E45_5448)),
             cells: Default::default(),
             ruined_portals: super::ruined_portal::RuinedPortals::new(seed),
+            structures,
         }
+    }
+
+    /// Whether the world has structures of `set`.
+    pub(super) fn allows(&self, set: StructureSet) -> bool {
+        self.structures.contains(set)
     }
 
     /// The salted seed every Nether feature and placement hashes from.

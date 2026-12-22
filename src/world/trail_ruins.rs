@@ -25,6 +25,7 @@ use super::noise::hash3;
 use super::overworld_blocks as ob;
 use super::structure::Rng;
 use super::terrain::{Biome, Dimension, Generation, Generator};
+use super::world_type::StructureSet;
 use crate::enchant::JavaRandom;
 
 pub const SPACING: i32 = 34;
@@ -174,7 +175,7 @@ impl TrailRuins {
     }
 
     pub fn get(&self, g: &Generator, region: IVec2) -> Option<Arc<Ruin>> {
-        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld {
+        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld || !g.allows(StructureSet::TrailRuins) {
             return None;
         }
         self.cache.get(region, || self.ruin(g, region))
@@ -184,7 +185,7 @@ impl TrailRuins {
         let at = self.start_chunk(region) * 16;
         // Java projects the jigsaw target to first-air height minus 15,
         // then subtracts SinglePoolElement's ground-level delta of 1.
-        let surface = |x, z| g.column(x, z).height.max(crate::world::terrain::SEA_LEVEL - 1) - 15;
+        let surface = |x, z| g.column(x, z).height.max(g.sea_surface()) - 15;
         let pieces = jigsaw::assemble(
             jigsaw::trail_ruins(),
             &jigsaw::Settings { start_pool: "trail_ruins/tower", max_depth: 7, max_distance: 80 },

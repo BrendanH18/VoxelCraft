@@ -56,13 +56,14 @@ impl Generator {
     /// in the ice caves.
     fn ice_cell(&self, columns: &ChunkColumns, x: usize, y: i32, z: usize) -> bool {
         let c = columns.at(x, z);
-        crate::world::deep_dark::cave_biome(self.generation, &c.climate, c.height, y) == Some(Biome::IceCaves)
+        self.cave_biome_in(&c.climate, c.height, y) == Some(Biome::IceCaves)
     }
 
     /// Whether any column of this chunk can hold ice caves (the climate
     /// test alone, before depths).
     fn any_ice_column(&self, columns: &ChunkColumns) -> bool {
-        (0..CHUNK_SIZE).any(|z| (0..CHUNK_SIZE).any(|x| crate::world::biome::ice_cave(&columns.at(x, z).climate, 40)))
+        let ice = |x, z| self.cave_biome_under(&columns.at(x, z).climate, 40) == Some(Biome::IceCaves);
+        (0..CHUNK_SIZE).any(|z| (0..CHUNK_SIZE).any(|x| ice(x, z)))
     }
 
     /// `ice_cave_bands`: calcite and packed ice strata in the biome's stone
@@ -99,8 +100,7 @@ impl Generator {
     /// column `col`: what the biome's features see of the strata.
     pub(super) fn ice_band(&self, col: &super::Column, p: IVec3) -> Option<Block> {
         if self.generation < super::Generation::V11
-            || crate::world::deep_dark::cave_biome(self.generation, &col.climate, col.height, p.y)
-                != Some(Biome::IceCaves)
+            || self.cave_biome_in(&col.climate, col.height, p.y) != Some(Biome::IceCaves)
         {
             return None;
         }

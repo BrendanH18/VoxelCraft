@@ -35,6 +35,7 @@ fn close3(a: [f32; 3], b: [f32; 3]) -> bool {
 fn plains_noon() -> Eye {
     Eye {
         dimension: Dimension::Overworld,
+        flat: false,
         local: Local::resolve(atmosphere::dimension(Dimension::Overworld), atmosphere::overworld_biome(Biome::Plains)),
         precipitation: true,
         day_ticks: 6000.0,

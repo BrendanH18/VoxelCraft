@@ -28,6 +28,7 @@ use super::jigsaw::{self, Base, Marker, Palette, Placed};
 use super::noise::hash3;
 use super::structure::Bounds;
 use super::terrain::{Biome, Dimension, Generation, Generator};
+use super::world_type::StructureSet;
 
 pub const SPACING: i32 = 34;
 pub const SEPARATION: i32 = 12;
@@ -100,7 +101,7 @@ enum Container {
 /// Java's biome tag `has_structure/trial_chambers`: every overworld biome
 /// but the deep dark.
 pub fn allowed(b: Biome) -> bool {
-    b != Biome::DeepDark
+    !matches!(b, Biome::DeepDark | Biome::TheVoid)
 }
 
 /// The structure's pool alias choices (`pool_aliases`).
@@ -442,7 +443,10 @@ impl TrialChambers {
     }
 
     pub fn get(&self, g: &Generator, region: IVec2) -> Option<Arc<Chamber>> {
-        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld {
+        if g.generation < Generation::V3
+            || g.dimension != Dimension::Overworld
+            || !g.allows(StructureSet::TrialChambers)
+        {
             return None;
         }
         self.cache.get(region, || self.chamber(g, region))

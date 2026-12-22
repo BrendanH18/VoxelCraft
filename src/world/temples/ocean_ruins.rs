@@ -217,8 +217,9 @@ fn piece(g: &Generator, out: &mut Builder, at: IVec3, rot: u8, big: bool, warm: 
         ),
     ));
     let resident = p.world(IVec3::new(cx - 1, 1, cz));
-    out.blocks.insert(resident, if resident.y < SEA_LEVEL { Block::WATER } else { Block::AIR });
-    out.blocks.insert(resident + IVec3::Y, if resident.y + 1 < SEA_LEVEL { Block::WATER } else { Block::AIR });
+    let sea = g.sea_level();
+    out.blocks.insert(resident, if resident.y < sea { Block::WATER } else { Block::AIR });
+    out.blocks.insert(resident + IVec3::Y, if resident.y + 1 < sea { Block::WATER } else { Block::AIR });
     out.residents.push((crate::entity::MobKind::Drowned, resident));
     let (chests, drowned) = java_markers(warm, big, variant);
     Site { bounds: p.bounds, chest, resident, chests, drowned }

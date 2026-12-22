@@ -60,7 +60,6 @@ use glam::{DVec3, IVec3};
 use crate::player::{HALF_WIDTH, Player};
 use crate::world::World;
 use crate::world::block::Block;
-use crate::world::terrain::SEA_LEVEL;
 use dsp::Rng;
 pub use export::{export_music, export_sounds};
 use mixer::{Command, Mixer};
@@ -1180,7 +1179,7 @@ fn ambience(eye: DVec3, world: &World) -> (f32, f32, bool) {
     let surface = world.generator.column(p.x, p.z).height;
     let depth = (surface - p.y) as f32;
     let cave = if covered { ((depth - 4.0) / 12.0).clamp(0.0, 1.0) } else { 0.0 };
-    let altitude = ((eye.y as f32 - SEA_LEVEL as f32) / 80.0).clamp(0.0, 1.0);
+    let altitude = ((eye.y as f32 - world.generator.sea_level() as f32) / 80.0).clamp(0.0, 1.0);
     let shelter = if covered { 0.5 } else { 1.0 };
     let wind = (1.0 - cave) * (0.35 + 0.65 * altitude) * shelter;
     (wind, cave, covered)

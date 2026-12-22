@@ -989,9 +989,10 @@ impl<'a, W: BlockSource + ?Sized> Search<'a, W> {
                 }
             }
             if self.caps.evaluator == (Evaluator::Amphibious { shallow: true }) {
+                let deep = self.world.sea_level() - 10;
                 for &n in out.iter() {
                     let n = &mut self.nodes[n as usize];
-                    if n.ty == PathType::Water && n.pos.y < crate::world::terrain::SEA_LEVEL - 10 {
+                    if n.ty == PathType::Water && n.pos.y < deep {
                         n.cost += 1.0;
                     }
                 }

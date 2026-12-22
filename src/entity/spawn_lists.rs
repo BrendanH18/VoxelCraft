@@ -450,7 +450,7 @@ mod tests {
     fn ambient_lists_resolve_bats_and_leave_deep_dark_empty() {
         for b in Biome::ALL {
             assert!(biome_list(b, MobCategory::Ambient).iter().all(|s| s.mob.kind() == Some(MobKind::Bat)), "{b:?}");
-            assert_eq!(biome_list(b, MobCategory::Ambient).is_empty(), b == Biome::DeepDark);
+            assert_eq!(biome_list(b, MobCategory::Ambient).is_empty(), matches!(b, Biome::DeepDark | Biome::TheVoid));
         }
     }
     /// Java 26.4's ice caves' list for a category, as `(mob, weight, min, max)`.
@@ -491,8 +491,8 @@ mod tests {
         for biome in Biome::ALL {
             // `deep_dark` has no spawn settings at all (Java's
             // `OverworldBiomes.deepDark` registers none); the fixture
-            // predates the biome here.
-            if biome == Biome::DeepDark {
+            // predates the biome here. Nor has `the_void`.
+            if matches!(biome, Biome::DeepDark | Biome::TheVoid) {
                 assert!(categories.iter().all(|&(c, _)| biome_list(biome, c).is_empty()));
                 continue;
             }

@@ -375,7 +375,7 @@ impl SulfurSprings {
         // Only columns whose climate allows sulfur caves can pass the
         // biome filter; skip the terrain probes elsewhere.
         let column = generator.column(start.x, start.z);
-        if super::biome::cave_in(&column.climate, 40, true) != Some(Biome::SulfurCaves) {
+        if generator.cave_biome_under(&column.climate, 40) != Some(Biome::SulfurCaves) {
             return Err(Reject::Climate);
         }
         let mut heights = FxHashMap::default();

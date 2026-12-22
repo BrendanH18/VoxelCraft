@@ -690,7 +690,7 @@ fn explorer_data(g: &Generator, target: IVec3, item: Item) -> MapData {
         true,
     );
     data.biome_preview(|x, z| {
-        let biome = g.biome_at(IVec3::new(x, super::terrain::SEA_LEVEL, z));
+        let biome = g.biome_at(IVec3::new(x, g.sea_level(), z));
         biome.is_watery() || biome.is_swamp()
     });
     let kind = match super::explorer_maps::get(item) {

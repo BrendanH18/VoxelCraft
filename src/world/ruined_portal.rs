@@ -10,6 +10,7 @@ use super::jigsaw::{self, Canvas, Ground, Library, Palette, Placed};
 use super::structure::Bounds;
 use super::temples::LootTable;
 use super::terrain::{Dimension, Generation, Generator, StructureColumn};
+use super::world_type::StructureSet;
 use crate::enchant::JavaRandom;
 use glam::{IVec2, IVec3};
 use rustc_hash::FxHashMap;
@@ -109,7 +110,7 @@ impl Variant {
     }
     fn for_biome(b: Biome) -> Option<Self> {
         use Biome::*;
-        if b == DeepDark {
+        if matches!(b, DeepDark | TheVoid) {
             None
         } else if b == Desert {
             Some(Self::Desert)
@@ -221,6 +222,9 @@ impl RuinedPortals {
     /// `max`, region by region (z, then x). Java places such a portal whole
     /// while it decorates the chunk holding its middle.
     pub(super) fn nether_layouts(&self, nether: &super::nether::NetherGen, min: IVec2, max: IVec2) -> Vec<Arc<Layout>> {
+        if !nether.allows(StructureSet::RuinedPortals) {
+            return Vec::new();
+        }
         // A portal's middle lies within 16 blocks of its start chunk's corner.
         let lo = (min - 32).div_euclid(IVec2::splat(640));
         let hi = (max + 32).div_euclid(IVec2::splat(640));
@@ -258,7 +262,9 @@ impl RuinedPortals {
         region * 40 + IVec2::new(r.next_bounded(25), r.next_bounded(25))
     }
     fn enabled(g: &Generator) -> bool {
-        g.generation >= Generation::V3 && matches!(g.dimension, Dimension::Overworld | Dimension::Nether)
+        g.generation >= Generation::V3
+            && matches!(g.dimension, Dimension::Overworld | Dimension::Nether)
+            && g.allows(StructureSet::RuinedPortals)
     }
     pub fn get(&self, g: &Generator, region: IVec2) -> Option<Arc<Portal>> {
         if !Self::enabled(g) {

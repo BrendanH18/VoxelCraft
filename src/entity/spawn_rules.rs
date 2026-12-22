@@ -6,7 +6,7 @@ use crate::{
     physics,
     world::{
         block::Block,
-        terrain::{Biome, Dimension, SEA_LEVEL},
+        terrain::{Biome, Dimension},
     },
 };
 use glam::{DVec3, IVec3};
@@ -50,7 +50,7 @@ pub(super) fn spot_ok<W: MobWorld + ?Sized>(
     if kind == MobKind::Nautilus {
         return at.holds_water()
             && !monster_spawns::is_redstone_conductor(above)
-            && super::nautilus::spawn_ok(at, below, above, cell.y)
+            && super::nautilus::spawn_ok(at, below, above, cell.y, world.sea_level())
             && !physics::overlaps_solid(world, pos, kind.shape());
     }
     if kind.is_aquatic() && kind != MobKind::Turtle {
@@ -64,7 +64,7 @@ pub(super) fn spot_ok<W: MobWorld + ?Sized>(
                 crate::datapack::game_tags::block_or(BlockTag::AxolotlsSpawnableOn, below, || below == Block::CLAY)
             }
             MobKind::GlowSquid => {
-                cell.y <= SEA_LEVEL - 33
+                cell.y <= world.sea_level() - 33
                     && at.is_water()
                     && world.sky_light_level(cell) == Some(0)
                     && world.block_light(cell) == 0
@@ -75,13 +75,13 @@ pub(super) fn spot_ok<W: MobWorld + ?Sized>(
                 below.holds_water()
                     && above.is_water()
                     && ((kind == MobKind::TropicalFish && world.cave_biome(cell) == Biome::LushCaves)
-                        || (SEA_LEVEL - 13..=SEA_LEVEL).contains(&cell.y))
+                        || (world.sea_level() - 13..=world.sea_level()).contains(&cell.y))
             }
         };
         return rules_ok && !physics::overlaps_solid(world, pos, kind.shape());
     }
     if kind == MobKind::Ocelot {
-        return cell.y >= SEA_LEVEL
+        return cell.y >= world.sea_level()
             && (below == Block::GRASS
                 || crate::datapack::game_tags::block_or(BlockTag::Leaves, below, || below.is_leaves()))
             && ground_ok(world, kind, cell)
@@ -165,7 +165,7 @@ pub(super) fn spot_ok<W: MobWorld + ?Sized>(
             BlockTag::ParrotsSpawnableOn,
             below == Block::GRASS || below == Block::AIR || below.is_leaves() || below.is_log(),
         ),
-        MobKind::Turtle => cell.y < SEA_LEVEL + 4 && matches!(name, "sand" | "red sand"),
+        MobKind::Turtle => cell.y < world.sea_level() + 4 && matches!(name, "sand" | "red sand"),
         _ => tagged(BlockTag::AnimalsSpawnableOn, below == Block::GRASS),
     };
     ground

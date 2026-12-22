@@ -243,7 +243,7 @@ pub struct DimensionVisuals {
     pub fog_end: f32,
     /// Has the Overworld day timeline and weather layers.
     pub day: bool,
-    /// Lowest block y (void darkness starts 32 blocks above it).
+    /// Lowest block y (void darkness starts [`void_darkness_range`] above it).
     pub min_y: f32,
     /// v1.9 Track 8: `visual/has_sky_occluder` (Java 26.4), the fog-coloured
     /// band the Overworld sky fades into below the horizon.
@@ -259,8 +259,11 @@ pub const WATER_FOG_START: f32 = -8.0;
 pub const WATER_FOG_END: f32 = 96.0;
 pub const WATER_FOG_COLOR: u32 = 0x050533;
 pub const CLOUD_HEIGHT: f32 = 192.33;
-/// `ClientLevelData.voidDarknessOnsetRange` outside superflat worlds.
-pub const VOID_DARKNESS_RANGE: f32 = 32.0;
+/// `ClientLevelData.voidDarknessOnsetRange`: how far over the bottom of a
+/// dimension its air starts to darken. A Superflat world's land is that low.
+pub const fn void_darkness_range(flat: bool) -> f32 {
+    if flat { 1.0 } else { 32.0 }
+}
 
 pub const fn dimension(d: Dimension) -> DimensionVisuals {
     match d {
@@ -553,6 +556,8 @@ pub enum Medium {
 #[derive(Clone, Copy, Debug)]
 pub struct Eye {
     pub dimension: Dimension,
+    /// The world is a Superflat one (in every dimension).
+    pub flat: bool,
     /// Blended biome values at the camera.
     pub local: Local,
     /// The biome at the camera block has precipitation.
@@ -737,7 +742,8 @@ pub fn fog(eye: &Eye, rain_fog: RainFog) -> Fog {
         }
     };
     // Void darkness, then the darkness-modifying effect (Blindness first).
-    let mut darkness = ((VOID_DARKNESS_RANGE + d.min_y - eye.camera_y) / VOID_DARKNESS_RANGE).clamp(0.0, 1.0);
+    let void = void_darkness_range(eye.flat);
+    let mut darkness = ((void + d.min_y - eye.camera_y) / void).clamp(0.0, 1.0);
     if let Some(ticks) = eye.blindness {
         darkness = if ticks <= 19 { (ticks as f32 / 20.0).max(darkness) } else { 1.0 };
     } else if let Some(blend) = eye.darkness {
@@ -1017,6 +1023,7 @@ mod tests {
     fn eye() -> Eye {
         Eye {
             dimension: Dimension::Overworld,
+            flat: false,
             local: Local::resolve(dimension(Dimension::Overworld), overworld_biome(Biome::Plains)),
             precipitation: true,
             day_ticks: 6000.0,

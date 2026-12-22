@@ -37,6 +37,7 @@ use super::fortress::Feature;
 use super::noise::hash3;
 use super::structure::Bounds;
 use super::terrain::{Biome, Dimension, Generation, Generator};
+use super::world_type::StructureSet;
 use crate::enchant::JavaRandom;
 use crate::entity::MobKind;
 
@@ -160,7 +161,8 @@ pub struct Start {
 /// `WoodlandMansionStructure.findGenerationPoint` followed by
 /// `Structure.isValidBiome`, at a start chunk the placement chose.
 pub fn start(g: &Generator, chunk: IVec2) -> Option<Start> {
-    if g.generation < Generation::V4 || g.dimension != Dimension::Overworld {
+    if g.generation < Generation::V4 || g.dimension != Dimension::Overworld || !g.allows(StructureSet::WoodlandMansions)
+    {
         return None;
     }
     let (x, z) = (chunk.x * 16 + START_OFFSET, chunk.y * 16 + START_OFFSET);

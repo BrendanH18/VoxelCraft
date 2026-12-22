@@ -197,6 +197,7 @@ pub mod waterlog;
 pub mod wither_rose;
 pub mod wood;
 pub mod workstations;
+pub mod world_type;
 pub mod worldgen_random;
 
 use std::sync::Arc;

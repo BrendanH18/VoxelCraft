@@ -102,16 +102,6 @@ impl Default for DrownedGoals {
 const TRIDENT_RADIUS: f64 = 10.0;
 const TRIDENT_INTERVAL: i32 = 40;
 
-/// `Level.getSeaLevel` of the dimension: the noise settings' sea level.
-pub(crate) fn sea_level(ctx: &Ctx) -> i32 {
-    use crate::world::terrain::Dimension;
-    match ctx.dimension {
-        Dimension::Overworld => crate::world::climate::SEA_LEVEL,
-        Dimension::Nether => crate::world::nether_features::SEA_LEVEL,
-        _ => 0,
-    }
-}
-
 /// `Vec3i.closerToCenterThan`.
 fn closer_to_center(cell: IVec3, pos: DVec3, dist: f64) -> bool {
     (cell.as_dvec3() + DVec3::splat(0.5)).distance_squared(pos) < dist * dist
@@ -279,7 +269,7 @@ impl Mob {
         found
             && !super::bright_outside(ctx)
             && self.touching_water(world)
-            && self.pos.y >= f64::from(sea_level(ctx) - 3)
+            && self.pos.y >= f64::from(world.sea_level() - 3)
     }
 
     /// `MoveToBlockGoal.canContinueToUse`.
@@ -324,7 +314,7 @@ impl Mob {
     /// `DrownedSwimUpGoal.canUse`: by night, in water, more than 2 below
     /// sea level.
     pub(super) fn swim_up_can_use<W: MobWorld + ?Sized>(&self, world: &W, ctx: &Ctx) -> bool {
-        !super::bright_outside(ctx) && self.touching_water(world) && self.pos.y < f64::from(sea_level(ctx) - 2)
+        !super::bright_outside(ctx) && self.touching_water(world) && self.pos.y < f64::from(world.sea_level() - 2)
     }
 
     pub(super) fn swim_up_can_continue<W: MobWorld + ?Sized>(&self, world: &W, ctx: &Ctx) -> bool {
@@ -347,7 +337,7 @@ impl Mob {
     /// to 4 across and 8 up or down toward the surface above it
     /// (`DefaultRandomPos.getPosTowards`, PI/2); none found, it is stuck.
     pub(super) fn swim_up_tick<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) {
-        let sea = sea_level(ctx);
+        let sea = world.sea_level();
         let close = self.nav.target().is_some_and(|t| t.as_dvec3().distance_squared(self.pos) < 4.0);
         if self.pos.y < f64::from(sea - 1) && (self.nav.is_done() || close) {
             let toward = DVec3::new(self.pos.x, f64::from(sea - 1), self.pos.z);

@@ -25,6 +25,7 @@ use super::fortress::Feature;
 use super::noise::hash3;
 use super::redstone_blocks;
 use super::structure::{Bounds, Oriented, Paint, Rng};
+use super::world_type::StructureSet;
 use crate::entity::MobKind;
 #[cfg(test)]
 use crate::item::Item;
@@ -593,6 +594,12 @@ impl Stronghold {
     /// spiral staircase facing a random way, and sinks them with
     /// `moveBelowSeaLevel(63, -64, random, 10)`, until one has a portal room.
     pub fn generate_java(seed: u64, chunk: IVec2) -> Stronghold {
+        Self::generate_between(seed, chunk, (SEA_LEVEL, super::chunk::WORLD_MIN_Y))
+    }
+
+    /// [`Stronghold::generate_java`] in a world with this sea level and
+    /// lowest y ([`RingBiomes::depths`]).
+    fn generate_between(seed: u64, chunk: IVec2, (sea_level, lowest_y): (i32, i32)) -> Stronghold {
         let corner = chunk * 16 + IVec2::splat(2);
         for tries in 0u64.. {
             let rng = super::java_pieces::large_feature_random(seed.wrapping_add(tries), chunk);
@@ -624,13 +631,7 @@ impl Stronghold {
                 b.add_children(piece);
             }
             let all = b.pieces.iter().fold(bounds, |acc, p| acc.union(&p.bounds));
-            let dy = super::java_pieces::below_sea_level_shift(
-                &all,
-                SEA_LEVEL,
-                super::chunk::WORLD_MIN_Y,
-                &mut b.rng,
-                BELOW_SEA,
-            );
+            let dy = super::java_pieces::below_sea_level_shift(&all, sea_level, lowest_y, &mut b.rng, BELOW_SEA);
             if !b.portal {
                 continue;
             }
@@ -758,11 +759,28 @@ pub trait RingBiomes {
     /// Whether the biome at block `(x, 0, z)` is in
     /// `#stronghold_biased_to` (Java samples the noise biome at y 0).
     fn stronghold_biased(&self, x: i32, z: i32) -> bool;
+    /// Whether the world has strongholds.
+    fn allowed(&self) -> bool {
+        true
+    }
+    /// `ChunkGenerator.getSeaLevel` and `getMinY`, which a stronghold is
+    /// sunk between.
+    fn depths(&self) -> (i32, i32) {
+        (SEA_LEVEL, super::chunk::WORLD_MIN_Y)
+    }
 }
 
 impl RingBiomes for super::terrain::Generator {
     fn stronghold_biased(&self, x: i32, z: i32) -> bool {
         BIASED_TO.contains(&self.biome_at(IVec3::new(x, 0, z)).name())
+    }
+
+    fn allowed(&self) -> bool {
+        self.allows(StructureSet::Strongholds)
+    }
+
+    fn depths(&self) -> (i32, i32) {
+        (self.sea_level(), self.lowest_y())
     }
 }
 
@@ -868,7 +886,7 @@ impl Strongholds {
         }
         let start = self.start(biomes, i);
         let stronghold = Arc::new(if self.java() {
-            Stronghold::generate_java(self.seed, start.div_euclid(IVec2::splat(16)))
+            Stronghold::generate_between(self.seed, start.div_euclid(IVec2::splat(16)), biomes.depths())
         } else {
             let rng = Rng(hash3(start.x, 0, start.y, self.seed ^ SALT));
             Stronghold::generate(rng, start.x, start.y)
@@ -879,6 +897,9 @@ impl Strongholds {
     /// Strongholds with blocks in the columns from `min` to `max`.
     pub fn near(&self, biomes: &dyn RingBiomes, min: IVec2, max: IVec2) -> Vec<Arc<Stronghold>> {
         let mut out = Vec::new();
+        if !biomes.allowed() {
+            return out;
+        }
         let reach = EXTENT + self.moved_by();
         for (i, &s) in self.starts().iter().enumerate() {
             if (s - reach).cmpgt(max).any() || (s + reach).cmplt(min).any() {
@@ -900,6 +921,9 @@ impl Strongholds {
     /// Where an eye of ender leads from `p`: the nearest stronghold's
     /// start (its spiral staircase), like Java's.
     pub fn nearest(&self, biomes: &dyn RingBiomes, p: IVec3) -> Option<IVec3> {
+        if !biomes.allowed() {
+            return None;
+        }
         let here = IVec2::new(p.x, p.z);
         let ring = |i: usize| (self.starts()[i] - here).as_vec2().length();
         let closest_ring = (0..self.starts().len()).map(ring).reduce(f32::min)?;

@@ -3634,6 +3634,7 @@ impl Game {
         };
         let mut params = FrameParams {
             mob_counts: [self.mobs.entities.mobs.len(), self.mobs.entities.rendered],
+            flat: self.world.generator.is_flat(),
             camera,
             coverage: atmosphere.coverage,
             forward,

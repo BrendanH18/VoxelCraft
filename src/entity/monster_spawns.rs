@@ -302,7 +302,7 @@ pub(super) fn monster_list(biome: Biome) -> &'static [MonsterSpawn] {
         IceCaves => &ICE_CAVES,
         Jungle => &JUNGLE,
         BambooJungle => &BAMBOO_JUNGLE,
-        MushroomFields | DeepDark => &[],
+        MushroomFields | DeepDark | TheVoid => &[],
         _ => &DEFAULT,
     }
 }
@@ -564,7 +564,6 @@ fn slime_rules<W: MobWorld + ?Sized>(world: &W, cell: IVec3, rules: SpawnRules, 
 /// in the cell and below it, no conducting block above, dark enough, then
 /// one attempt in 15 in rivers or one in 40 in deep water elsewhere.
 fn drowned_spot_ok<W: MobWorld + ?Sized>(world: &W, cell: IVec3, rules: SpawnRules, rng: &mut Rng) -> bool {
-    use crate::world::terrain::SEA_LEVEL;
     let (Some(below), Some(at), Some(above)) =
         (world.block(cell - IVec3::Y), world.block(cell), world.block(cell + IVec3::Y))
     else {
@@ -577,7 +576,7 @@ fn drowned_spot_ok<W: MobWorld + ?Sized>(world: &W, cell: IVec3, rules: SpawnRul
     if world.cave_biome(cell).is_river() {
         rng.next_int(15) == 0 && can_spawn
     } else {
-        rng.next_int(40) == 0 && cell.y < SEA_LEVEL - 5 && can_spawn
+        rng.next_int(40) == 0 && cell.y < world.sea_level() - 5 && can_spawn
     }
 }
 

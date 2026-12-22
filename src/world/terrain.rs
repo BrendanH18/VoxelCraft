@@ -29,6 +29,7 @@ use super::noise::{Perlin, hash_f, hash3};
 use super::ore::{ChunkVeins, VeinNoise};
 use super::overworld_blocks::{self as ob, Thickness};
 use super::trees::{self, *};
+use super::world_type::{StructureSet, StructureSets, WorldOptions};
 
 pub use super::biome::{Biome, Climate};
 pub use super::caves::LAVA_LEVEL;
@@ -53,6 +54,7 @@ pub(crate) mod golden_v5;
 mod ice_caves;
 #[cfg(test)]
 mod m3_corpus;
+pub mod options;
 #[cfg(test)]
 mod order_tests;
 #[cfg(test)]
@@ -440,6 +442,11 @@ pub struct Generator {
     pub dimension: Dimension,
     /// The generator version this world was made with.
     pub generation: Generation,
+    /// The world's type and structures (see [`options`]), and what this
+    /// dimension takes from them.
+    options: Arc<WorldOptions>,
+    structures: StructureSets,
+    sea_level: i32,
     /// Set for the Nether, which generates from its own noise.
     nether: Option<super::nether::NetherGen>,
     end: Option<super::end::EndGen>,
@@ -524,6 +531,18 @@ impl super::mineshaft::ShaftTerrain for Generator {
     fn surface(&self, x: i32, z: i32) -> i32 {
         self.structure_column(x, z).top(false) + 1
     }
+
+    fn allowed(&self) -> bool {
+        self.allows(StructureSet::Mineshafts)
+    }
+
+    fn sea_level(&self) -> i32 {
+        self.sea_level
+    }
+
+    fn lowest_y(&self) -> i32 {
+        Generator::lowest_y(self)
+    }
 }
 
 impl Generator {
@@ -541,15 +560,25 @@ impl Generator {
         Self::with_generation(seed, dimension, Generation::LATEST)
     }
 
+    /// A generator of a world with the default options.
     pub fn with_generation(seed: u64, dimension: Dimension, generation: Generation) -> Self {
+        Self::with_options(seed, dimension, generation, Arc::default())
+    }
+
+    /// The generator of one dimension of a world.
+    pub fn with_options(seed: u64, dimension: Dimension, generation: Generation, options: Arc<WorldOptions>) -> Self {
+        let structures = options.structure_sets(dimension);
         let p = |salt: u64| Perlin::new(seed ^ salt.wrapping_mul(0x2545_F491_4F6C_DD1D));
         Self {
             seed,
             dimension,
             generation,
+            structures,
+            sea_level: options::sea_level(&options, dimension),
             nether: (dimension == Dimension::Nether)
-                .then(|| super::nether::NetherGen::with_generation(seed, generation)),
-            end: (dimension == Dimension::End).then(|| super::end::EndGen::with_generation(seed, generation)),
+                .then(|| super::nether::NetherGen::with_structures(seed, generation, structures)),
+            end: (dimension == Dimension::End)
+                .then(|| super::end::EndGen::with_structures(seed, generation, structures)),
             strongholds: super::stronghold::Strongholds::with_generation(seed, generation),
             dungeons: super::dungeon::Dungeons::new(seed),
             geodes: super::geode::Geodes::new(seed),
@@ -570,13 +599,14 @@ impl Generator {
             ore_veins: GenCache::new(ORE_VEINS),
             vein_noise: VeinNoise::new(seed),
             aquifer_cells: GenCache::new(AQUIFER_CELLS),
-            climate: ClimateNoise::new(seed),
+            climate: Self::climate_noise(seed, &options),
             caves: Caves::new(seed),
             patch: p(31),
             feature: p(32),
             swamp: p(33),
             powder_snow: super::nether_biome::NormalNoise::new(seed ^ POWDER_SNOW_SALT, -6, &[1.0; 4]),
             ice_cave_gradient: ice_caves::gradient(seed),
+            options,
         }
     }
 
@@ -631,6 +661,11 @@ impl Generator {
         self.nether.as_ref()?.fortresses.nearest(p)
     }
 
+    /// Nearest bastion remnant, when this is a Nether generator.
+    pub fn nearest_bastion(&self, p: IVec2) -> Option<IVec3> {
+        self.nether.as_ref()?.fortresses.bastions.nearest(p)
+    }
+
     /// Nearest generation-3 Nether fossil, absent in other dimensions.
     pub fn nearest_nether_fossil(&self, p: IVec2, max_blocks: i32) -> Option<IVec3> {
         let nether = self.nether.as_ref()?;
@@ -645,20 +680,19 @@ impl Generator {
         // and structure searches ask for biomes far from any chunk.
         if self.density_terrain() && self.ready_columns(p.x, p.z).is_none() {
             let climate = self.climate.sample(p.x, p.z);
-            if !super::deep_dark::may_hold_cave_biome(self.generation, &climate, p.y) {
-                return super::biome::pick_in(&climate, self.generation >= Generation::V5);
+            if !self.may_hold_cave_biome(&climate, p.y) {
+                return self.biome_in(&climate);
             }
         }
         let col = self.column(p.x, p.z);
-        super::deep_dark::cave_biome(self.generation, &col.climate, col.height, p.y).unwrap_or(col.biome)
+        self.cave_biome_in(&col.climate, col.height, p.y).unwrap_or(col.biome)
     }
 
     /// The same Overworld biome query with the original terrain height
     /// retained by the loaded world, without rebuilding a density field.
     pub(super) fn biome_at_height(&self, p: IVec3, height: i32) -> Biome {
         let climate = self.climate.sample(p.x, p.z);
-        super::deep_dark::cave_biome(self.generation, &climate, height, p.y)
-            .unwrap_or_else(|| super::biome::pick_in(&climate, self.generation >= Generation::V5))
+        self.cave_biome_in(&climate, height, p.y).unwrap_or_else(|| self.biome_in(&climate))
     }
 
     /// Original, unadapted Overworld heights for gameplay biome queries.
@@ -692,11 +726,10 @@ impl Generator {
                 return super::deep_dark::locate_y(&c.climate, c.height).is_some();
             }
             let climate = self.climate.sample(x, z);
-            let v5 = self.generation >= Generation::V5;
             if target.is_cave() {
-                super::biome::cave_for(&climate, 40, self.generation) == Some(target)
+                self.cave_biome_under(&climate, 40) == Some(target)
             } else {
-                super::biome::pick_in(&climate, v5) == target
+                self.biome_in(&climate) == target
             }
         };
         let found = |x, z| {
@@ -745,7 +778,7 @@ impl Generator {
         }
         let climate = self.climate.sample(x, z);
         let mut h = self.climate.height(&climate, x, z);
-        let biome = super::biome::pick_in(&climate, self.generation >= Generation::V5);
+        let biome = self.biome_in(&climate);
         let (fx, fz) = (x as f32, z as f32);
         if biome.is_badlands() && h > SEA_LEVEL as f32 + 6.0 {
             // Badlands: terraced cliffs, and in eroded badlands spires.
@@ -814,7 +847,7 @@ impl Generator {
 
     /// The biome alone, without the height (cheaper than [`Generator::column`]).
     fn climate_biome(&self, x: i32, z: i32) -> Biome {
-        super::biome::pick_in(&self.climate.sample(x, z), self.generation >= Generation::V5)
+        self.biome_in(&self.climate.sample(x, z))
     }
 
     /// Whether a column under water gets a patch of clay on its floor.
@@ -1134,6 +1167,9 @@ impl Generator {
                 chunk
             };
         }
+        if let Some(chunk) = self.typed_chunk(cpos) {
+            return chunk;
+        }
         let base = cpos * CHUNK_SIZE_I;
         let columns = self.terrain_columns(IVec2::new(cpos.x, cpos.z));
         let (max_h, min_h) = (columns.max_h, columns.min_h);
@@ -1217,7 +1253,7 @@ impl Generator {
                 let (lx, lz) = (x - base.x, z - base.z);
                 if (0..CHUNK_SIZE_I).contains(&lx) && (0..CHUNK_SIZE_I).contains(&lz) {
                     let c = columns.at(lx as usize, lz as usize);
-                    super::deep_dark::cave_biome(self.generation, &c.climate, c.height, y).unwrap_or(c.biome)
+                    self.cave_biome_in(&c.climate, c.height, y).unwrap_or(c.biome)
                 } else {
                     self.biome_at(IVec3::new(x, y, z))
                 }
@@ -1330,7 +1366,7 @@ impl Generator {
             let (x, z) = (p.x.rem_euclid(CHUNK_SIZE_I) as usize, p.z.rem_euclid(CHUNK_SIZE_I) as usize);
             columns.each_ref().map(|columns| {
                 let c = columns.at(x, z);
-                super::deep_dark::cave_biome(self.generation, &c.climate, c.height, p.y).unwrap_or(c.biome)
+                self.cave_biome_in(&c.climate, c.height, p.y).unwrap_or(c.biome)
             })
         }))
     }
@@ -1457,8 +1493,7 @@ impl Generator {
                     if wy <= LAVA_LEVEL + 4 {
                         continue;
                     }
-                    let Some(biome) = super::deep_dark::cave_biome(self.generation, &col.climate, col.height, wy)
-                    else {
+                    let Some(biome) = self.cave_biome_in(&col.climate, col.height, wy) else {
                         continue;
                     };
                     let here = blocks[index(x, y, z)];
@@ -2281,12 +2316,12 @@ impl Generator {
                     continue;
                 }
                 let c = self.terrain_column(x, z);
-                if c.height > SEA_LEVEL && c.height < 120 && !c.biome.is_watery() && !c.biome.is_peak() {
+                if c.height > self.sea_level && c.height < 120 && !c.biome.is_watery() && !c.biome.is_peak() {
                     return IVec3::new(x, c.height + 1, z);
                 }
             }
         }
-        IVec3::new(0, self.terrain_column(0, 0).height.max(SEA_LEVEL) + 1, 0)
+        IVec3::new(0, self.terrain_column(0, 0).height.max(self.sea_level) + 1, 0)
     }
 }
 

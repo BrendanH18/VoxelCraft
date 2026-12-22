@@ -36,6 +36,11 @@ pub trait BlockSource {
         None
     }
 
+    /// v1.14 Track 0: `Level.getSeaLevel`. Only worlds know the dimension's.
+    fn sea_level(&self) -> i32 {
+        crate::world::terrain::SEA_LEVEL
+    }
+
     /// v1.7 Track 5: the world border's collision boxes near `min..max`,
     /// the box an entity moves within, when the entity (taken at the box's
     /// centre) is inside and close to the border
@@ -61,6 +66,10 @@ impl BlockSource for World {
 
     fn block_biome(&self, p: IVec3) -> Option<crate::world::terrain::Biome> {
         Some(self.biome_at(p))
+    }
+
+    fn sea_level(&self) -> i32 {
+        self.generator.sea_level()
     }
 
     fn border_boxes(&self, min: DVec3, max: DVec3, f: &mut dyn FnMut(DVec3, DVec3)) {

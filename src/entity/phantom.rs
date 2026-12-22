@@ -1,10 +1,7 @@
 //! PhantomSpawner and phantom flight, based on the pinned 26.3 classes.
 use super::mob::selector::{self, Host, MOVE, Selector, Spec, reduced, spec};
 use super::{Ctx, Entities, EntityEvent, Mob, MobKind, MobWorld, PlayerId, Rng, Target};
-use crate::{
-    physics,
-    world::terrain::{Dimension, SEA_LEVEL},
-};
+use crate::{physics, world::terrain::Dimension};
 use glam::DVec3;
 use serde_json::{Value, json};
 
@@ -178,7 +175,7 @@ impl Entities {
                 let cell = t.pos.floor().as_ivec3();
                 // `Level.canSeeSky`: above the WORLD_SURFACE heightmap, so glass
                 // roofs block phantoms although they pass full skylight.
-                if cell.y < SEA_LEVEL || !w.world_surface(cell.x, cell.z).is_some_and(|top| cell.y > top) {
+                if cell.y < w.sea_level() || !w.world_surface(cell.x, cell.z).is_some_and(|top| cell.y > top) {
                     continue;
                 }
                 let local = self.local_difficulty_at(t.pos);
@@ -377,8 +374,9 @@ impl<W: MobWorld + ?Sized> Goals<'_, W> {
     fn anchor_above_target(&mut self) {
         let Some(pos) = self.target().map(|t| t.pos) else { return };
         let mut anchor = pos.floor() + DVec3::Y * f64::from(20 + self.rng.next_int(20) as i32);
-        if anchor.y < f64::from(SEA_LEVEL) {
-            anchor.y = f64::from(SEA_LEVEL + 1);
+        let sea = self.w.sea_level();
+        if anchor.y < f64::from(sea) {
+            anchor.y = f64::from(sea + 1);
         }
         self.s.anchor = anchor;
     }
@@ -562,6 +560,7 @@ impl<W: MobWorld + ?Sized> Host for Goals<'_, W> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::terrain::SEA_LEVEL;
     use crate::{
         entity::Target,
         physics::test_util::Grid,
