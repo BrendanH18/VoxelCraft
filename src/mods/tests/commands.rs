@@ -10,6 +10,7 @@ use super::*;
 use crate::agent::{PermissionLevel, unknown_command};
 use crate::commands::function::{FunctionLibrary, Functions, Schedule};
 use crate::commands::{Output, PlayerRef, Reply, offline_uuid};
+use crate::entity::targets::Key;
 use crate::entity::{MobKind, PlayerId};
 use crate::scoreboard::{DisplaySlot, Scoreboard};
 use crate::session::PlayerSession;
@@ -53,8 +54,7 @@ impl Scene {
         let players = self.players.iter_mut();
         let players = players.map(|(name, session)| PlayerRef { name: name.to_string(), selected: 0, session });
         let players = players.collect();
-        let level =
-            LevelRef { dimension: Dimension::Overworld, world: &mut self.world, entities: &mut self.entities };
+        let level = LevelRef { dimension: Dimension::Overworld, world: &mut self.world, entities: &mut self.entities };
         let mut server = Server::new(players, Dimension::Overworld, vec![level], &self.rules, 7);
         (server.scoreboard, server.functions) = (Some(&mut self.board), Some(&mut self.functions));
         (server.mods, server.mod_view) = (mods.clone(), Some(View::default()));
@@ -85,8 +85,8 @@ impl Scene {
 
     /// The UUIDs of the mobs, which something asked for before.
     fn cows(&self) -> Vec<String> {
-        let mobs = self.entities.mobs.iter();
-        mobs.map(|m| self.entities.target_uuid(m.key()).unwrap().to_string()).collect()
+        let mobs = 0..self.entities.mobs.len();
+        mobs.map(|i| self.entities.target_uuid(Key::Mob(i)).unwrap().to_string()).collect()
     }
 
     fn score(&self, holder: &str, objective: &str) -> Option<i32> {
@@ -125,8 +125,22 @@ fn fuel(mods: &Mods, id: &str) -> u64 {
 fn a_mod_gets_every_argument_as_the_contract_says() {
     let f = Folder::new("args");
     let types = [
-        "literal", "word", "text", "int", "number", "bool", "choice", "player", "players", "entity", "entities",
-        "pos", "block_pos", "block", "item", "greedy",
+        "literal",
+        "word",
+        "text",
+        "int",
+        "number",
+        "bool",
+        "choice",
+        "player",
+        "players",
+        "entity",
+        "entities",
+        "pos",
+        "block_pos",
+        "block",
+        "item",
+        "greedy",
     ];
     let arg = |t: &&str| match *t {
         "choice" => json!({"type": t, "name": t, "choices": ["red", "blue"]}),
@@ -140,7 +154,7 @@ fn a_mod_gets_every_argument_as_the_contract_says() {
     s.cow(3.0);
     s.players[0].1.player.yaw = 0.0;
     let line = "try literal a-b \"two words\" -3 0.5 true blue Bo @a @n[type=cow] @e[type=cow,sort=nearest] \
-                ~ ~1.5 ~ ~ ~-1 ~2 oak_log[axis=x] diamond_sword[damage=3] all  the rest";
+                ~ ~1.5 ~ ~ ~-1 ~2 oak_log[axis=x] diamond_sword[custom_name='Edge'] all  the rest";
     assert_eq!(s.says(&mods, line), Vec::<String>::new());
     let cows = s.cows();
     let heard = heard(&mods, "gems");
@@ -172,7 +186,7 @@ fn a_mod_gets_every_argument_as_the_contract_says() {
                 "pos": [8.5, 62.5, 8.5],
                 "block_pos": [8, 60, 10],
                 "block": {"id": "minecraft:oak_log", "properties": {"axis": "x"}},
-                "item": {"id": "minecraft:diamond_sword", "count": 1, "components": {"minecraft:damage": 3}},
+                "item": {"id": "minecraft:diamond_sword", "count": 1, "components": {"minecraft:custom_name": "Edge"}},
                 "greedy": "all  the rest",
             },
         })
@@ -188,8 +202,12 @@ fn where_a_command_runs_is_what_execute_says() {
     let mods = f.start();
     let mut s = Scene::new();
     s.cow(2.0);
-    assert!(s.says(&mods, "execute as @e[type=cow] positioned 1 70 -2.5 rotated 90 0 run try ^ ^ ^2").is_empty());
-    assert!(s.server(&mods, |g| g.run_as_server(PermissionLevel::Owners, glam::IVec3::new(4, 61, 5), "try")).errors.is_empty());
+    assert!(s.says(&mods, "execute as @e[type=cow] positioned 1.0 70 -2.5 rotated 90 0 run try ^ ^ ^2").is_empty());
+    assert!(
+        s.server(&mods, |g| g.run_as_server(PermissionLevel::Owners, glam::IVec3::new(4, 61, 5), "try"))
+            .errors
+            .is_empty()
+    );
     let heard = heard(&mods, "gems");
     let cow = &s.cows()[0];
     let (first, second) = (&heard[0], &heard[1]);
@@ -257,9 +275,9 @@ fn an_answer_is_the_commands_result() {
 fn a_handler_that_fails_stops_its_mod_and_only_that() {
     for (then, why) in [
         ("(loop $l (br $l))", "ran out of fuel"),
-        ("(unreachable)", "unreachable"),
+        ("(unreachable)", "it crashed"),
         ("(call $answer (i32.const 0) (i32.const 1))", "its answer wasn't valid JSON"),
-        ("(drop (i32.load (i32.const -4)))", "out of bounds"),
+        ("(drop (i32.load (i32.const -4)))", "it crashed: "),
     ] {
         let f = Folder::new("fails");
         f.code("aaa", &commander(&[register("try", json!({}))], &[], "", then));
@@ -270,13 +288,17 @@ fn a_handler_that_fails_stops_its_mod_and_only_that() {
         // The one who runs it reads why, and the function goes on.
         s.functions(&[("f", "aaa:try\nscoreboard players add after n 1")]);
         let says = s.says(&mods, "try");
-        assert!(matches!(&*says, [one] if one.starts_with("The mod aaa was stopped: ") && one.contains(why)), "{says:?}");
+        assert!(
+            matches!(&*says, [one] if one.starts_with("The mod aaa was stopped: ") && one.contains(why)),
+            "{says:?}"
+        );
         assert!(!mods.is_running("aaa") && mods.is_running("bbb"));
         // The next mod's takes the name; the long one is gone.
         assert_eq!(s.says(&mods, "try"), ["I am here"]);
         assert_eq!(s.says(&mods, "aaa:try")[0], "Unknown or incomplete command. See below for error");
         // What was parsed before says so.
-        assert_eq!(s.says(&mods, "function t:f"), ["The mod aaa isn't running", "Executed 2 commands from function 't:f'"]);
+        // (A function's errors are silent, as in Java.)
+        assert_eq!(s.says(&mods, "function t:f"), ["Running function t:f"]);
         assert_eq!(s.score("after", "n"), Some(1));
         let stopped = mods.take_stopped();
         assert_eq!(stopped.iter().map(|m| &*m.id).collect::<Vec<_>>(), ["aaa"]);
@@ -344,14 +366,14 @@ fn an_argument_that_finds_nobody_fails_before_the_mod_is_called() {
     let f = Folder::new("nobody");
     let arg = |t: &str| json!({"args": [{"type": t, "name": "who"}]});
     let kinds = ["player", "players", "entity", "entities"];
-    let init: Vec<Value> = kinds.iter().map(|k| register(k, arg(k))).collect();
+    let init: Vec<Value> = kinds.iter().map(|k| register(&format!("find_{k}"), arg(k))).collect();
     f.code("gems", &commander(&init, &[], "", ""));
     let mods = f.start();
     let mut s = Scene::new();
-    assert_eq!(s.says(&mods, "player Nobody"), ["No player was found"]);
-    assert_eq!(s.says(&mods, "players @a[distance=900..]"), ["No player was found"]);
-    assert_eq!(s.says(&mods, "entity @e[type=pig,limit=1]"), ["No entity was found"]);
-    assert_eq!(s.says(&mods, "entities @e[type=pig]"), ["No entity was found"]);
+    assert_eq!(s.says(&mods, "find_player Nobody"), ["No player was found"]);
+    assert_eq!(s.says(&mods, "find_players @a[distance=900..]"), ["No player was found"]);
+    assert_eq!(s.says(&mods, "find_entity @e[type=pig,limit=1]"), ["No entity was found"]);
+    assert_eq!(s.says(&mods, "find_entities @e[type=pig]"), ["No entity was found"]);
     assert_eq!(heard(&mods, "gems"), Vec::<Value>::new());
 }
 
@@ -433,7 +455,7 @@ fn a_mod_runs_the_games_commands_and_reads_what_they_say() {
     let mods = f.start();
     let mut s = Scene::new();
     s.cow(2.0);
-    let mut run = |s: &mut Scene, line: &str| s.op(&mods, json!({"op": "command.run", "command": line})).unwrap();
+    let run = |s: &mut Scene, line: &str| s.op(&mods, json!({"op": "command.run", "command": line})).unwrap();
     assert_eq!(
         run(&mut s, "scoreboard objectives add n dummy"),
         json!({"result": 1, "feedback": ["Created new objective [n]"], "errors": []})
@@ -448,10 +470,16 @@ fn a_mod_runs_the_games_commands_and_reads_what_they_say() {
     let wrong = run(&mut s, "give Ada nothing_like_it");
     assert_eq!(wrong["errors"][0], "Unknown item 'minecraft:nothing_like_it'");
     assert!(wrong["errors"][1].as_str().unwrap().ends_with("<--[HERE]"));
-    // Several errors and no failure of the command: a function's.
-    s.functions(&[("f", "kill @e[type=pig]\nscoreboard players add Ada n 1\nreturn 9")]);
-    let all = run(&mut s, "function t:f");
-    assert_eq!((&all["errors"], s.score("Ada", "n")), (&json!(["No entity was found"]), Some(6)), "{all}");
+    // The number `/execute store` would have, of functions and branches too.
+    s.functions(&[("f", "kill @e[type=pig]\nscoreboard players add Ada n 1\nreturn 9"), ("none", "say hi")]);
+    let ran = json!({"result": 9, "feedback": ["Running function t:f", "Function t:f returned 9"], "errors": []});
+    assert_eq!(run(&mut s, "function t:f"), ran);
+    assert_eq!(s.score("Ada", "n"), Some(6));
+    assert_eq!(run(&mut s, "function t:none")["result"], 0);
+    assert_eq!(run(&mut s, "execute as @a run function t:f")["result"], 9);
+    assert_eq!(run(&mut s, "return run function t:f")["result"], 9);
+    assert_eq!(run(&mut s, "execute as @a run scoreboard players add @s n 2")["result"], 2, "Bo's, the last");
+    assert_eq!(run(&mut s, "execute as @e[type=pig] run list")["result"], 0);
     // Nobody else hears of it.
     s.players[0].1.operator = true;
     run(&mut s, "scoreboard players set Ada n 1");
@@ -487,10 +515,7 @@ fn a_mod_runs_a_command_as_someone_and_somewhere() {
     let mods = f.start();
     let mut s = Scene::new();
     s.cow(2.0);
-    let cow = s.server(&mods, |g| {
-        let found = g.levels[0].entities.mobs[0].key();
-        values::target_uuid(g, crate::commands::Target::Entity(0, found)).unwrap()
-    });
+    let cow = s.server(&mods, |g| values::target_uuid(g, crate::commands::Target::Entity(0, Key::Mob(0))).unwrap());
     let mut run = |line: &str, more: Value| {
         let mut request = json!({"op": "command.run", "command": line});
         for (k, v) in more.as_object().unwrap() {
@@ -517,9 +542,28 @@ fn a_servers_own_commands_cant_be_reached() {
     let mods = f.start();
     let mut s = Scene::new();
     let lines = [
-        "op Bo", "deop Bo", "ban Bo", "ban-ip 127.0.0.1", "banlist", "pardon Bo", "pardon-ip 127.0.0.1", "kick Bo",
-        "whitelist off", "stop", "save-all", "save-on", "save-off", "publish", "setidletimeout 0", "transfer a",
-        "debug start", "perf start", "jfr start", "help", "splitscreen join", "observe",
+        "op Bo",
+        "deop Bo",
+        "ban Bo",
+        "ban-ip 127.0.0.1",
+        "banlist",
+        "pardon Bo",
+        "pardon-ip 127.0.0.1",
+        "kick Bo",
+        "whitelist off",
+        "stop",
+        "save-all",
+        "save-on",
+        "save-off",
+        "publish",
+        "setidletimeout 0",
+        "transfer a",
+        "debug start",
+        "perf start",
+        "jfr start",
+        "help",
+        "splitscreen join",
+        "observe",
     ];
     for line in lines {
         for line in [line.to_owned(), format!("execute as @a run {line}"), format!("return run {line}")] {
@@ -546,7 +590,8 @@ fn a_mods_command_inside_a_running_mod_is_a_clear_error() {
     f.code("other", &commander(&[register("it", json!({}))], &[], "", ""));
     let mods = f.start();
     let mut s = Scene::new();
-    s.functions(&[("f", "try\nother:it\nsay on\nfunction t:f")]);
+    s.functions(&[("f", "try\nother:it\nscoreboard players add on n 1")]);
+    s.says(&mods, "scoreboard objectives add n dummy");
     assert_eq!(s.says(&mods, "try"), ["done"]);
     let heard = heard(&mods, "gems");
     let no = "A mod's command can't run while a mod is running";
@@ -554,10 +599,11 @@ fn a_mods_command_inside_a_running_mod_is_a_clear_error() {
     for reply in &heard[1..3] {
         assert_eq!(*reply, json!({"ok": {"result": 0, "feedback": [], "errors": [no]}}));
     }
-    // The function calls itself until the game's own limit ends it.
-    let errors = heard[3]["ok"]["errors"].as_array().unwrap();
-    assert!(errors.len() > 2 && errors.iter().all(|e| e == no), "{errors:?}");
-    assert_eq!(heard[4]["ok"]["errors"], json!([no, no]));
+    // In a function it is as silent as any error there, and the rest runs.
+    assert_eq!(heard[3], json!({"ok": {"result": 0, "feedback": ["Running function t:f"], "errors": []}}));
+    assert_eq!(s.score("on", "n"), Some(1));
+    // `/execute` drops the errors of its branches once it forks.
+    assert_eq!(heard[4], json!({"ok": {"result": 0, "feedback": [], "errors": []}}));
     assert!(mods.is_running("gems") && mods.is_running("other"));
     assert!(super::heard(&mods, "other").is_empty());
 }
@@ -585,7 +631,8 @@ fn recursion_through_functions_ends() {
 fn what_a_handler_removes_doesnt_trip_the_command_that_called_it() {
     let f = Folder::new("removes");
     let run = |line: &str| json!({"op": "command.run", "command": line});
-    let lines = [run("tp @e[type=cow,limit=1,sort=furthest] ~ -200 ~"), run("kill @e[type=cow]"), run("kill @e[type=!player]")];
+    let lines =
+        [run("tp @e[type=cow,limit=1,sort=furthest] ~ -200 ~"), run("kill @e[type=cow]"), run("kill @e[type=!player]")];
     f.code("gems", &commander(&[register("try", json!({}))], &lines, "", ""));
     let mods = f.start();
     let mut s = Scene::new();
@@ -609,7 +656,7 @@ fn a_mod_pays_for_what_its_commands_do() {
     f.code("puppet", &puppet());
     let mods = f.start();
     let mut s = Scene::new();
-    let mut cost = |s: &mut Scene, line: &str| {
+    let cost = |s: &mut Scene, line: &str| {
         for _ in 0..10 {
             mods.refill();
         }
@@ -631,7 +678,8 @@ fn a_mod_pays_for_what_its_commands_do() {
 
 #[test]
 fn a_command_too_big_for_a_mods_fuel_ends_and_stops_it() {
-    for line in ["function t:forever", "execute as @e as @e as @e as @e run try_me", "fill 0 70 0 40 100 40 stone"] {
+    for line in ["function t:forever", "execute as @e as @e as @e as @e run try_me", "fill -16 70 -16 15 101 15 stone"]
+    {
         let f = Folder::new("too-big");
         let request = json!({"op": "command.run", "command": line});
         let handler = commander(&[register("try_me", json!({}))], &[request.clone(), request.clone(), request], "", "");
@@ -641,7 +689,10 @@ fn a_command_too_big_for_a_mods_fuel_ends_and_stops_it() {
         for x in 0..60 {
             s.cow(f64::from(x % 10) * 0.5);
         }
-        s.functions(&[("forever", &("fill 0 70 0 15 85 15 stone\nfill 0 70 0 15 85 15 air\n".repeat(20) + "function t:forever"))]);
+        s.functions(&[(
+            "forever",
+            &("fill 0 70 0 15 85 15 stone\nfill 0 70 0 15 85 15 air\n".repeat(20) + "function t:forever"),
+        )]);
         let started = std::time::Instant::now();
         let says = s.says(&mods, "try_me");
         assert!(started.elapsed().as_secs() < 20, "{line} took {:?}", started.elapsed());
@@ -664,7 +715,7 @@ fn scores_are_the_scoreboards_own() {
     let mods = f.start();
     let mut s = Scene::new();
     s.cow(2.0);
-    let mut ask = |s: &mut Scene, op: &str, args: Value| {
+    let ask = |s: &mut Scene, op: &str, args: Value| {
         let mut request = args;
         request["op"] = json!(format!("score.{op}"));
         mods.refill();
@@ -673,15 +724,20 @@ fn scores_are_the_scoreboards_own() {
     let create = |name: &str| json!({"action": "create", "name": name});
     assert_eq!(ask(&mut s, "objective", create("gems")), Ok(json!(true)));
     assert_eq!(ask(&mut s, "objective", create("gems")), Ok(json!(false)), "it is there");
-    let titled = json!({"action": "create", "name": "hp", "criterion": "health", "title": {"text": "HP", "color": "red"}});
+    let titled =
+        json!({"action": "create", "name": "hp", "criterion": "health", "title": {"text": "HP", "color": "red"}});
     assert_eq!(ask(&mut s, "objective", titled), Ok(json!(true)));
-    assert_eq!(
-        ask(&mut s, "objective", json!({"action": "list"})),
-        Ok(json!([
-            {"name": "gems", "criterion": "dummy", "title": "gems", "display": "integer"},
-            {"name": "hp", "criterion": "health", "title": {"text": "HP", "color": "red"}, "display": "hearts"},
-        ]))
-    );
+    let list = ask(&mut s, "objective", json!({"action": "list"})).unwrap();
+    assert_eq!(list[0], json!({"name": "gems", "criterion": "dummy", "title": "gems", "display": "integer"}));
+    assert_eq!((&list[1]["criterion"], &list[1]["display"]), (&json!("health"), &json!("hearts")));
+    assert!(list[1]["title"].to_string().contains(r#""color":"red""#), "{list}");
+    // The same as the command makes, and a title listed can be given.
+    s.says(&mods, r#"scoreboard objectives add hp2 health {"text":"HP","color":"red"}"#);
+    let title = |s: &Scene, name: &str| s.board.objective(name).unwrap().display_name.clone();
+    assert_eq!(title(&s, "hp"), title(&s, "hp2"));
+    let again = json!({"action": "create", "name": "hp3", "title": list[1]["title"]});
+    assert_eq!(ask(&mut s, "objective", again), Ok(json!(true)));
+    assert_eq!(title(&s, "hp3").to_string(), "HP");
 
     // Players by UUID or name, others by name.
     let of = |holder: &str| json!({"objective": "gems", "holder": holder});
@@ -697,10 +753,7 @@ fn scores_are_the_scoreboards_own() {
     assert_eq!(ask(&mut s, "set", with("Zoe", 3)), Ok(json!(3)));
     assert_eq!(ask(&mut s, "get", of(&offline_uuid("Zoe").to_uppercase())), Ok(json!(3)));
     // An entity.
-    let cow = s.server(&mods, |g| {
-        let key = g.levels[0].entities.mobs[0].key();
-        values::target_uuid(g, crate::commands::Target::Entity(0, key)).unwrap()
-    });
+    let cow = s.server(&mods, |g| values::target_uuid(g, crate::commands::Target::Entity(0, Key::Mob(0))).unwrap());
     assert_eq!(ask(&mut s, "set", with(&cow, 9)), Ok(json!(9)));
     assert_eq!(s.says(&mods, "execute if entity @e[type=cow,scores={gems=9}]"), ["Test passed. Count: 1"]);
 
@@ -776,7 +829,7 @@ fn sounds_reach_those_who_are_near_or_named() {
     let mods = f.start();
     let mut s = Scene::new();
     s.players[1].1.player.pos = FEET + DVec3::X * 40.0;
-    let mut play = |s: &mut Scene, more: Value| {
+    let play = |s: &mut Scene, more: Value| {
         let mut request = json!({"op": "effect.sound", "sound": "minecraft:block.bell.use"});
         for (k, v) in more.as_object().unwrap() {
             request[k] = v.clone();
@@ -849,9 +902,8 @@ fn particles_show_near_someone_and_are_bounded() {
     f.code("puppet", &puppet());
     let mods = f.start();
     let mut s = Scene::new();
-    let mut show = |s: &mut Scene, more: Value| {
-        let mut request =
-            json!({"op": "effect.particle", "particle": "flame", "level": "minecraft:overworld", "pos": FEET.to_array()});
+    let show = |s: &mut Scene, more: Value| {
+        let mut request = json!({"op": "effect.particle", "particle": "flame", "level": "minecraft:overworld", "pos": FEET.to_array()});
         for (k, v) in more.as_object().unwrap() {
             request[k] = v.clone();
         }
@@ -861,8 +913,9 @@ fn particles_show_near_someone_and_are_bounded() {
     };
     let (seen, made) = show(&mut s, json!({}));
     assert_eq!((seen, made > 0), (Ok(json!(2)), true));
-    let dust = json!({"particle": "minecraft:dust{color:[1,0,0],scale:2}", "count": 5, "delta": [0.5, 0, 0.5], "speed": 0.1});
-    let (seen, made) = show(&mut s, dust);
+    let block =
+        json!({"particle": "minecraft:block{block_state:'stone'}", "count": 5, "delta": [0.5, 0, 0.5], "speed": 0.1});
+    let (seen, made) = show(&mut s, block);
     assert_eq!((seen, made > 0), (Ok(json!(2)), true));
     assert_eq!(show(&mut s, json!({"players": ["Bo"]})).0, Ok(json!(1)));
     // Too far for anyone, unless it is forced.

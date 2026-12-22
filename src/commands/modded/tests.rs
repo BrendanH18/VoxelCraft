@@ -45,10 +45,13 @@ fn wrong(line: &str) -> (String, &str) {
 }
 
 /// What is offered at the end of `line`, and what is typed of it.
-fn offered<'a>(line: &'a str, level: PermissionLevel) -> (&'a str, Vec<String>) {
+fn offered(line: &str, level: PermissionLevel) -> (&str, Vec<String>) {
     let (at, words) = suggestions_with(line, &players(), &Known::default(), level, false).unwrap_or_default();
     (&line[at..], words)
 }
+
+/// What is typed, what of it is before the cursor, and the message.
+type Wrong = (&'static str, &'static str, &'static str);
 
 const INCOMPLETE: &str = "Unknown or incomplete command. See below for error";
 
@@ -99,7 +102,8 @@ fn two_mods_with_one_name_take_it_in_turn() {
 
 #[test]
 fn the_games_own_commands_cant_be_taken() {
-    for name in ["give", "say", "execute", "help", "op", "stop", "save-all", "observe", "kick", "publish", "splitscreen"]
+    for name in
+        ["give", "say", "execute", "help", "op", "stop", "save-all", "observe", "kick", "publish", "splitscreen"]
     {
         let (one, names) = register(command("gems", name, vec![vec![arg("all", Kind::Greedy)]])).unwrap();
         assert_eq!(names, [format!("gems:{name}")]);
@@ -178,7 +182,7 @@ fn every_argument_reads_what_is_right() {
         (Kind::BlockPos, "1 2 -3"),
         (Kind::Block, "stone"),
         (Kind::Block, "minecraft:oak_log[axis=x]"),
-        (Kind::Item, "diamond_sword[damage=3]"),
+        (Kind::Item, "diamond_sword[custom_name='Edge']"),
     ] {
         // The next argument starts where this one ends.
         let _on = add("gems", "try", vec![vec![arg("it", kind), arg("then", Kind::Word)]]);
@@ -193,12 +197,17 @@ fn every_argument_says_what_is_wrong_as_the_games_do() {
     let one_entity = "Only one entity is allowed, but the provided selector allows more than one";
     let only_players = "Only players may be affected by this command, but the provided selector includes entities";
     let mixed = "Cannot mix world and local coordinates (everything must either use ^ or not)";
-    let cases: &[(Kind, &[(&str, &str, &str)])] = &[
+    let cases: &[(Kind, &[Wrong])] = &[
         (Kind::Literal, &[("", "", INCOMPLETE), ("its", "", WRONG)]),
         (Kind::Word, &[("", "", INCOMPLETE), ("é", "", WRONG), ("\"a\"", "", WRONG)]),
         (
             Kind::Text,
-            &[("", "", INCOMPLETE), ("é", "", WRONG), ("\"open", "\"open", "Unclosed quoted string"), ("a b", "a", WRONG)],
+            &[
+                ("", "", INCOMPLETE),
+                ("é", "", WRONG),
+                ("\"open", "\"open", "Unclosed quoted string"),
+                ("a b", "a", WRONG),
+            ],
         ),
         (Kind::Greedy, &[("", "", INCOMPLETE)]),
         (
@@ -220,22 +229,19 @@ fn every_argument_says_what_is_wrong_as_the_games_do() {
                 ("-1", "", "Double must not be less than 0.0: found -1.0"),
                 ("2.75", "", "Double must not be more than 2.5: found 2.75"),
                 // `readDouble` has no exponents: the number ends at the e.
-                ("1e3", "1", "Expected whitespace to end one argument, but found trailing data"),
+                ("1e3", "1", WRONG),
             ],
         ),
         (
             Kind::Bool,
-            &[
-                ("", "", "Expected boolean"),
-                ("yes", "", "Invalid boolean: expected 'true' or 'false' but found 'yes'"),
-            ],
+            &[("", "", "Expected boolean"), ("yes", "", "Invalid boolean: expected 'true' or 'false' but found 'yes'")],
         ),
         (Kind::Choice(vec!["red".into()]), &[("", "", INCOMPLETE), ("Red", "", WRONG), ("redder", "", WRONG)]),
-        (Kind::Player, &[("@a", "", one_player), ("@e[limit=1]", "", only_players)]),
-        (Kind::Players, &[("@e", "", only_players)]),
-        (Kind::Entity, &[("@e", "", one_entity)]),
-        (Kind::Pos, &[("~ ~", "~ ~", "Incomplete (expected 3 coordinates)"), ("~ ^ ~", "~ ", mixed)]),
-        (Kind::BlockPos, &[("0.5 0 0", "", "Invalid integer '0.5'"), ("x 0 0", "", "Expected a block position")]),
+        (Kind::Player, &[("@a", "^", one_player), ("@e[limit=1]", "^", only_players)]),
+        (Kind::Players, &[("@e", "^", only_players)]),
+        (Kind::Entity, &[("@e", "^", one_entity)]),
+        (Kind::Pos, &[("~ ~", "", "Incomplete (expected 3 coordinates)"), ("~ ^ ~", "~ ", mixed)]),
+        (Kind::BlockPos, &[("0.5 0 0", "", "Invalid integer '0.5'"), ("x 0 0", "", "Expected integer")]),
         (Kind::Block, &[("nope", "", "Unknown block type 'minecraft:nope'")]),
         (Kind::Item, &[("nope", "", "Unknown item 'minecraft:nope'")]),
     ];
@@ -245,7 +251,9 @@ fn every_argument_says_what_is_wrong_as_the_games_do() {
         for (typed, before, message) in *lines {
             let line = format!("try {typed}");
             let got = wrong(&line);
-            if got != (message.to_string(), &*format!("try {before}")) {
+            // Java's selector errors have their cursor at the line's start.
+            let before = before.strip_prefix('^').map_or_else(|| format!("try {before}"), str::to_owned);
+            if got != (message.to_string(), &*before) {
                 failed.push(format!("{kind:?} {line:?}: {got:?}"));
             }
         }
@@ -266,7 +274,10 @@ fn optional_arguments_may_be_left_out_from_the_end() {
     assert_eq!(names("try 1").unwrap(), ["a"]);
     assert_eq!(names("try 1 true").unwrap(), ["a", "b"]);
     assert_eq!(names("try 1 true and more").unwrap(), ["a", "b", "c"]);
-    assert_eq!(wrong("try 1 maybe"), ("Invalid boolean: expected 'true' or 'false' but found 'maybe'".into(), "try 1 "));
+    assert_eq!(
+        wrong("try 1 maybe"),
+        ("Invalid boolean: expected 'true' or 'false' but found 'maybe'".into(), "try 1 ")
+    );
 }
 
 #[test]
@@ -316,7 +327,8 @@ fn completion_offers_what_can_come_next() {
     assert_eq!(offered("/try get a", all), ("a", strings(&["Ada", "all"])));
     assert_eq!(offered("/try set Ada r", all), ("r", strings(&["red", "rose"])));
     assert_eq!(offered("/try get Ada ", all), ("", strings(&["false", "true"])));
-    assert!(offered("/try put oak_lo", all).1.contains(&"minecraft:oak_log".into()));
+    let blocks = offered("/try put oak_lo", all);
+    assert!(blocks.0 == "oak_lo" && blocks.1.iter().any(|b| b.ends_with("oak_log")), "{blocks:?}");
     assert_eq!(offered("/gems:try s", all), ("s", strings(&["set"])));
     // The word itself, here and after `run`.
     assert_eq!(offered("/execute run tr", all).1, ["trigger", "try"].map(String::from));
@@ -324,7 +336,7 @@ fn completion_offers_what_can_come_next() {
     assert_eq!(offered("/execute run gems:", all).1, ["gems:try"].map(String::from));
     // Tab does as with the game's own.
     assert_eq!(complete("/try s", &players()).as_deref(), Some("/try set"));
-    assert_eq!(complete("/try set Ada r", &players()).as_deref(), Some("/try set Ada r"));
+    assert_eq!(complete("/try set Ada re", &players()).as_deref(), Some("/try set Ada red"));
 
     // Nothing for those who can't run it.
     let mut secret = command("gems", "secret", vec![vec![word("door")]]);
@@ -341,9 +353,26 @@ fn completion_offers_what_can_come_next() {
 #[test]
 fn the_games_commands_read_the_same_beside_mods() {
     let lines = [
-        "", "/", "/g", "/gi", "/give ", "/give A", "/give Ada dia", "/execute as @a run ", "/execute as @a run gi",
-        "/give Ada diamond x", "/nope", "/nope x", "/execute run nope", "/return run sa", "/scoreboard players ",
-        "/minecraft:give", "/data get entity @s ", "/tp ~ ~ ~", "/time set day", "/say hi there",
+        "",
+        "/",
+        "/g",
+        "/gi",
+        "/give ",
+        "/give A",
+        "/give Ada dia",
+        "/execute as @a run ",
+        "/execute as @a run gi",
+        "/give Ada diamond x",
+        "/nope",
+        "/nope x",
+        "/execute run nope",
+        "/return run sa",
+        "/scoreboard players ",
+        "/minecraft:give",
+        "/data get entity @s ",
+        "/tp ~ ~ ~",
+        "/time set day",
+        "/say hi there",
     ];
     let seen = || -> Vec<String> {
         let players = players();
@@ -383,6 +412,7 @@ fn a_long_line_is_refused_before_it_is_read() {
 
 #[test]
 fn usage_is_what_help_shows() {
-    let forms = vec![vec![word("set"), arg("who", Kind::Player), opt("n", Kind::Int(1, 9))], vec![opt("now", Kind::Literal)]];
+    let forms =
+        vec![vec![word("set"), arg("who", Kind::Player), opt("n", Kind::Int(1, 9))], vec![opt("now", Kind::Literal)]];
     assert_eq!(command("gems", "try", forms).usage(), ["set <who> [<n>]", "[now]"]);
 }

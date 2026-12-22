@@ -373,14 +373,19 @@ pub(super) fn parse(command: Arc<ModCommand>, r: &mut Reader) -> Parse<Cmd> {
     // argument starts, and whether only a literal word failed there.
     let mut worst: Option<(usize, bool, SyntaxError)> = None;
     let mut found = None;
+    // What is typed so far may fit one form and be the start of others:
+    // completion hears all of them.
+    let completing = r.known.is_some();
     for form in &command.forms {
         r.at = start;
         let mut from = start;
         let mut literal = false;
         match arguments(form, r, &mut from, &mut literal) {
             Ok(args) => {
-                found = Some(args);
-                break;
+                found.get_or_insert(args);
+                if !completing {
+                    break;
+                }
             }
             Err(e) => {
                 worst = Some(match worst {
@@ -403,7 +408,11 @@ pub(super) fn parse(command: Arc<ModCommand>, r: &mut Reader) -> Parse<Cmd> {
         words.retain(|w| seen.insert(w.clone()));
     }
     match (found, worst) {
-        (Some(args), _) => Ok(Cmd::Mod(Box::new(ModCmd { command, args }))),
+        (Some(args), _) => {
+            // A form is the whole line.
+            r.at = r.text.len();
+            Ok(Cmd::Mod(Box::new(ModCmd { command, args })))
+        }
         (None, Some((.., e))) => {
             r.at = start;
             Err(e)
@@ -496,7 +505,7 @@ fn argument(arg: &Arg, r: &mut Reader) -> Parse<Given> {
 /// What a mod's `command.run` did.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ran {
-    /// The command's number, 0 when it failed.
+    /// The number `/execute store result` would store, 0 when it failed.
     pub result: i32,
     pub feedback: Vec<String>,
     pub errors: Vec<String>,
@@ -671,7 +680,7 @@ impl Server<'_> {
             };
             server.allowance = Some(fuel);
             server.source_name = source.entity.is_none().then(|| "Server".into());
-            let result = server.run_in_context(source, &parsed);
+            let result = server.run_for_number(source, &parsed);
             let mut errors = std::mem::take(&mut server.failures);
             let result = result.unwrap_or_else(|e| {
                 errors.push(e);

@@ -3,6 +3,9 @@
 //! the world keeps both while the mod is away.
 #![cfg(feature = "client")]
 
+#[path = "fixtures/mods/commander.rs"]
+mod commander;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -137,5 +140,49 @@ fn a_server_plays_a_mods_block_and_mob_and_keeps_them_without_it() {
     server.until("execute if block 0 201 0 gems:ruby_ore run say ruby-again", "ruby-again");
     server.until("kill @e[type=wolf]", "Killed Ember Wolf");
     server.stop();
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_servers_console_runs_a_mods_commands() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("mods-commands-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let n = serde_json::json!([{"type": "int", "name": "n", "min": 1, "max": 9}]);
+    let init = [
+        serde_json::json!({"op": "command.register", "name": "gem", "description": "Gives a gem", "args": n}),
+        serde_json::json!({"op": "command.register", "name": "stop"}),
+    ];
+    let run = [
+        serde_json::json!({"op": "command.run", "command": "say from the mod"}),
+        serde_json::json!({"op": "command.run", "command": "stop"}),
+    ];
+    let code = commander::commander(&init, &run, r#"{"result": 7, "feedback": "A gem for you"}"#, "");
+    fs::create_dir_all(dir.join("mods/gems")).unwrap();
+    let manifest = r#"{"id": "gems", "name": "Gems", "version": "1.0.0", "api": 1, "server": "m.wasm"}"#;
+    fs::write(dir.join("mods/gems/mod.json"), manifest).unwrap();
+    fs::write(dir.join("mods/gems/m.wasm"), code).unwrap();
+    fs::write(dir.join("server.properties"), "white-list=false\nlevel-seed=1\n").unwrap();
+
+    let mut server = Server::start(&dir, &[]);
+    server.console("gem 3");
+    server.wait_for("from the mod");
+    server.wait_for("A gem for you");
+    server.console("gems:gem 12");
+    server.wait_for("Integer must not be more than 9: found 12");
+    server.wait_for("gems:gem 12<--[HERE]");
+    server.console("help gem");
+    server.wait_for("/gem <n>");
+    server.wait_for("Gives a gem");
+    server.console("scoreboard objectives add n dummy");
+    server.console("execute store result score total n run gem 1");
+    server.console("scoreboard players get total n");
+    server.wait_for("total has 7 [n]");
+    // The server's own /stop stays its own, and only that one stops it.
+    server.console("gems:stop");
+    server.wait_for("A gem for you");
+    server.console("list");
+    server.wait_for("There are 0 of a max of");
+    let printed = server.stop();
+    assert!(!printed.contains("was stopped"), "{printed}");
     fs::remove_dir_all(dir).unwrap();
 }

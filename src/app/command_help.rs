@@ -339,6 +339,15 @@ mod tests {
     use super::*;
     use voxelcraft::lan::{Packet, chat_packet};
 
+    /// v1.13 Track 7: a mod can't take the name of any of them.
+    #[test]
+    fn every_command_of_the_game_is_kept_from_mods() {
+        let roots = voxelcraft::commands::roots().iter().chain(&HOST).chain(&DEDICATED).chain(&["help", "kick"]);
+        for root in roots {
+            assert!(modded::reserved(root), "{root}");
+        }
+    }
+
     #[test]
     fn all_registered_commands_have_usage_that_fits_chat_and_the_wire() {
         for caller in [Caller::Host, Caller::Guest("Alex"), Caller::Server] {

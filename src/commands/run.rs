@@ -402,6 +402,17 @@ impl Server<'_> {
     // ---- /execute ---------------------------------------------------------
 
     fn chain(&mut self, source: &Source, steps: &[Step], run: Option<&Cmd>) -> Result<i32, String> {
+        self.chain_with(source, Vec::new(), steps, run)
+    }
+
+    /// v1.13 Track 7: [`Self::chain`], with stores to begin with.
+    pub(super) fn chain_with(
+        &mut self,
+        source: &Source,
+        stores: Vec<super::data::Bound>,
+        steps: &[Step],
+        run: Option<&Cmd>,
+    ) -> Result<i32, String> {
         // v1.5 Track 3: each source's `store` targets, earliest first.
         // v1.6 Track 5: `run` redirects to the dispatcher's root, so `run
         // execute …` goes on with the same chain (`BuildContexts`): its
@@ -421,7 +432,7 @@ impl Server<'_> {
             }
             _ => (steps, run),
         };
-        self.chain_from(vec![*source], vec![Vec::new()], false, steps, run)
+        self.chain_from(vec![*source], vec![stores], false, steps, run)
     }
 
     /// v1.6 Track 2: the chain from `all` on, for these sources (the rest

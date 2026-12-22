@@ -236,6 +236,8 @@ pub enum Bound {
     BossBar(String, bool, bool),
     /// v1.5 Track 2: the holders, found at this step.
     Score(super::scoreboard::StoreLink),
+    /// v1.13 Track 7: the number a mod's `command.run` returns.
+    Mod(std::rc::Rc<std::cell::Cell<i32>>),
 }
 
 /// `DataAccessor`: one entity's, block entity's or storage's data.
@@ -669,6 +671,7 @@ impl Server<'_> {
                 }
             }
             Bound::Score(link) => self.store(link, success, result),
+            Bound::Mod(number) => number.set(result),
         }
     }
 

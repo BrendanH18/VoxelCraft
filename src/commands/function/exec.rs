@@ -320,6 +320,24 @@ impl Server<'_> {
         result
     }
 
+    /// v1.13 Track 7: [`Self::run_in_context`] for the number `/execute
+    /// store result` would store of the command: the last one a branch or a
+    /// function of it gave, 0 without any.
+    pub(in crate::commands) fn run_for_number(&mut self, source: &Source, cmd: &Cmd) -> Result<i32, String> {
+        let number = Rc::new(Cell::new(0));
+        let stores = vec![Bound::Mod(number.clone())];
+        let first = self.begin();
+        let result = match cmd {
+            Cmd::Execute(steps, run) => self.chain_with(source, stores, steps, run.as_deref()),
+            cmd => self.chain_with(source, stores, &[], Some(cmd)),
+        };
+        if first {
+            self.after_command();
+            self.drain();
+        }
+        result.map(|_| number.get())
+    }
+
     /// `ExecutionContext.queueInitialFunctionCall` and its run.
     pub(in crate::commands) fn run_function_lines(&mut self, lines: Lines, source: &Source) {
         if !self.begin() {
