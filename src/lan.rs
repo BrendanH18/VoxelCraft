@@ -77,7 +77,11 @@ use glam::IVec3;
 /// 22: State poses carry mob appearance, including mount gear, admired
 /// items and shaking flags. Tag 60 updates a server-issued sign editor,
 /// and tag 61 sends the current lectern page to its reader.
-pub const PROTOCOL: u16 = 22;
+/// 23: v1.13: the exchange of mods between Hello and Welcome (Track 11,
+/// tags 62 and 63), a mod's messages (tag 64), a mod's menu in the guest's
+/// state (Track 4) and a custom mob's kind in its look (Track 3), so a
+/// v1.12 peer is refused.
+pub const PROTOCOL: u16 = 23;
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_FRAME: usize = 256 * 1024;
 /// One inventory part per host tick leaves half the I/O budget for state and terrain.

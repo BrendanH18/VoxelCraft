@@ -2124,6 +2124,14 @@ number every mod item has in a save, next to its name
 | — | — | — | 62–66 | 11. Multiplayer (used 62–64: the host's mods, the guest's mods, a mod's message; 65 and 66 free) |
 | 32640 up | 2276–2279, 2281–2284, 2311–4095, 8192 up | 5701–5746, 6771 up | 33–41, 43–49, 73 up | Integrator |
 
+Used (2026-12-22, the [track records](roadmap.md#v113-plan-2026-12-22)):
+Track 1's three mods ranges, with their placeholders, and Track 11's LAN
+tags 62 (the host's mods), 63 (the guest's mods) and 64 (a mod's message).
+Every other block state, item ID, texture layer and LAN tag above stays
+unregistered: Java 26.4.1 added no content, and mods' menus and custom
+mobs travel in the State packet (5). The
+[LAN protocol](lan.md#authority-and-wire-format) is 23.
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

@@ -277,7 +277,7 @@ uses the engine's collision physics; acknowledged input is removed, remaining
 inputs replay from the authoritative position/velocity. Remote player/mob
 positions and arrows interpolate between snapshots.
 
-Protocol **22** requires an exact protocol and game-version match (7 since
+Protocol **23** requires an exact protocol and game-version match (7 since
 2026-11-27: a click carries the clicked bundle's selected stack, Java's
 `ServerboundSelectBundleItemPacket`, as one more byte; 8 since 2026-11-30:
 the Map packet carries map images; 9 since 2026-12-01, v1.1: map markers
@@ -297,7 +297,10 @@ Protocol 22 carries the [mob appearance fields](verification/2026-12-21-lan-appe
 in the existing State packet, tag 5, and adds
 [sign updates](verification/2026-12-21-sign-interactions.md) on tag 60 and
 [lectern pages](verification/2026-12-21-books-lore.md) on tag 61
-(2026-12-21). Use the same build on both ends.
+(2026-12-21). Protocol 23 (2026-12-22, v1.13) adds the
+[exchange of mods](#mods) on tags 62 and 63 and a mod's messages on tag 64,
+and carries mods' menus and custom mobs in the existing State packet. Use
+the same build on both ends.
 Each frame starts with a
 little-endian `u32` payload length, followed by a packet byte. Maximum payload:
 256 KiB. Hello includes a `u16` protocol version, game version and profile;

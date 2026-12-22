@@ -106,6 +106,9 @@ Java Edition 26.3, 26.4 and 26.4.1.
 - **Advancements and statistics** track your progress. Wear a
   [custom skin](docs/gameplay.md#custom-skins) and change how the world
   looks and sounds with [resource packs](docs/gameplay.md#resource-and-data-packs).
+- **Mods** can add blocks, items, mobs, commands and menus. They run in a
+  sandbox that keeps them away from your files and the internet. You can
+  [make your own](docs/modding.md).
 
 <a id="install"></a>
 
