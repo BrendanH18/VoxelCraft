@@ -25,6 +25,9 @@ pub enum Sound {
     Death,
 }
 
+/// v1.14 Track 10: `CopperGolemAnimation.COPPER_GOLEM_IDLE`'s length.
+pub const SPIN_TICKS: u8 = 70;
+
 #[derive(Clone, Copy, Debug)]
 struct Target {
     pos: IVec3,
@@ -43,6 +46,10 @@ pub struct State {
     /// 0 idle, 1 getting, 2 getting nothing, 3 dropping, 4 dropping nothing.
     pub pose: u8,
     pub interaction_ticks: u8,
+    /// v1.14 Track 10: ticks into the idle head spin
+    /// (`idleAnimationState`), 1 on its first and 0 when it isn't
+    /// spinning. Only drawn, never saved.
+    pub spin_ticks: u8,
     pub opened_chest: Option<IVec3>,
     pub cooldown: u16,
     /// Latched until the integrator successfully converts, or waxing/scraping clears it.
@@ -69,6 +76,7 @@ impl Default for State {
             antenna: None,
             pose: 0,
             interaction_ticks: 0,
+            spin_ticks: 0,
             opened_chest: None,
             cooldown: 60,
             statue_ready: false,
@@ -501,14 +509,29 @@ impl Entities {
                     world.get_block(m.pos.floor().as_ivec3()) == Some(Block::AIR),
                     &mut self.rng,
                 );
-                if s.pose == 0 && s.spin == 0 {
+                s.spin_ticks = if s.pose != 0 || s.spin_ticks >= SPIN_TICKS {
+                    0
+                } else {
+                    s.spin_ticks + u8::from(s.spin_ticks > 0)
+                };
+                if s.pose != 0 {
+                    // `setupAnimationStates` forgets the next spin while the
+                    // golem reaches into a chest.
+                    if s.spin < 210 {
+                        s.spin = 210 + self.rng.next_int(40) as u16;
+                    }
+                } else if s.spin == 0 {
                     s.spin = 210 + self.rng.next_int(40) as u16;
                     self.pending_sounds.push(EntityEvent::Sound {
                         sound: MobSound::CopperGolem(Sound::Spin, s.stage as u8),
                         pos: m.pos,
                     });
                 } else {
-                    s.spin = s.spin.saturating_sub(1);
+                    s.spin -= 1;
+                    // The head turns ten ticks before it is heard.
+                    if s.spin == 10 {
+                        s.spin_ticks = 1;
+                    }
                 }
                 // A step each half of Java's leg cycle (`cos(pos * 0.6662)`).
                 if (m.limb_phase - s.last_step).abs() >= std::f32::consts::PI / super::motion::WALK_FREQ {

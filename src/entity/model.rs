@@ -500,86 +500,6 @@ const SLIME_BODY: &[Cuboid] = &[
     glass([-4.08, 0.0, -4.08], [4.08, 8.16, 4.08], [105, 180, 78], 55),
 ];
 
-// ---------------------------------------------------------------- witch
-
-const WITCH_SKIN: Rgb = [142, 168, 118];
-const WITCH_ROBE: Rgb = [84, 44, 118];
-const WITCH_HAT: Rgb = [38, 28, 52];
-const WITCH_NOSE: Rgb = [118, 96, 78];
-
-// v0.18 Track 6: a sash, a hat band, a mouth (the robe and skin take the
-// default patterns).
-const WITCH_BODY: &[Cuboid] = &[
-    cube([-4.0, 8.0, -3.0], [4.0, 19.0, 3.0], WITCH_ROBE, 36),
-    cube([-4.5, 5.0, -3.5], [4.5, 10.0, 3.5], WITCH_ROBE, 36),
-    cube([-4.02, 10.0, -3.02], [4.02, 11.0, 3.02], [58, 30, 82], 10),
-    // Crossed arms.
-    cube([-7.0, 11.0, 3.0], [7.0, 15.0, 6.0], WITCH_ROBE, 30),
-    cube([-1.5, 11.0, 5.5], [1.5, 14.0, 6.5], WITCH_SKIN, 30),
-];
-const WITCH_LEG: &[Cuboid] = &[cube([-2.0, -8.0, -2.0], [2.0, 0.0, 2.0], WITCH_ROBE, 36)];
-const WITCH_HEAD: &[Cuboid] = &[
-    cube([-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], WITCH_SKIN, 36),
-    cube([-1.0, 1.5, 4.0], [1.0, 4.5, 6.0], WITCH_NOSE, 30),
-    cube([0.2, 2.0, 5.5], [1.2, 3.0, 6.4], [90, 130, 80], 0),
-    cube([-3.0, 4.5, 4.0], [-1.0, 6.0, 4.1], [30, 40, 24], 0),
-    cube([1.0, 4.5, 4.0], [3.0, 6.0, 4.1], [30, 40, 24], 0),
-    cube([-1.5, 0.6, 4.0], [1.5, 1.0, 4.05], [70, 86, 60], 0),
-    // The pointed hat, with a band.
-    cube([-5.0, 8.0, -5.0], [5.0, 9.0, 5.0], WITCH_HAT, 24),
-    cube([-3.5, 9.0, -3.5], [3.5, 10.5, 3.5], WITCH_HAT, 24),
-    cube([-3.55, 9.0, -3.55], [3.55, 9.6, 3.55], [96, 70, 40], 8),
-    cube([-2.5, 10.5, -2.5], [2.5, 11.5, 2.5], WITCH_HAT, 24),
-    cube([-1.5, 11.5, -1.5], [1.5, 12.0, 1.5], WITCH_HAT, 24),
-];
-
-// v0.18 Track 6: vines climbing the chest, side and one arm, and a heavy
-// brow (the iron takes the default pattern's seams and cracks).
-const VINE: Rgb = [70, 112, 46];
-const IRON_BODY: &[Cuboid] = &[
-    cube([-9.0, 0.0, -6.0], [9.0, 18.0, 6.0], [188, 188, 192], 18),
-    cube([-4.0, 16.0, 6.0], [4.0, 20.0, 8.0], [160, 160, 164], 12),
-    cube([4.0, 2.0, 6.0], [5.0, 15.0, 6.08], VINE, 0),
-    cube([3.0, 9.0, 6.0], [6.0, 11.0, 6.1], VINE, 0),
-    cube([5.0, 5.0, 6.0], [7.0, 6.0, 6.1], [90, 140, 58], 0),
-    cube([-9.08, 3.0, -2.0], [-9.0, 14.0, -1.0], VINE, 0),
-    cube([-9.1, 8.0, -3.0], [-9.0, 10.0, 0.0], [90, 140, 58], 0),
-];
-const IRON_LEG: &[Cuboid] = &[cube([-3.0, -12.0, -3.0], [3.0, 0.0, 3.0], [168, 168, 172], 16)];
-const IRON_ARM: &[Cuboid] = &[
-    cube([-3.0, -16.0, -3.0], [3.0, 2.0, 3.0], [176, 176, 180], 16),
-    cube([-3.06, -4.0, -3.06], [3.06, -3.0, 3.06], VINE, 0),
-];
-const IRON_HEAD: &[Cuboid] = &[
-    cube([-4.0, 0.0, -4.0], [4.0, 10.0, 4.0], [200, 200, 204], 14),
-    cube([-4.0, 7.0, 4.0], [4.0, 8.0, 4.15], [150, 150, 156], 0),
-    cube([-1.0, 2.0, 4.0], [1.0, 6.0, 8.0], [150, 150, 154], 10),
-    cube([-2.0, 6.0, 4.0], [-0.5, 7.0, 4.2], [120, 36, 32], 0),
-    cube([0.5, 6.0, 4.0], [2.0, 7.0, 4.2], [120, 36, 32], 0),
-];
-const IRON_CRACK: &[Cuboid] = &[cube([-7.0, 4.0, 6.05], [6.0, 5.0, 6.2], [70, 70, 74], 0)];
-const SNOW_BALL: &[Cuboid] = &[cube([-5.0, -8.0, -5.0], [5.0, 2.0, 5.0], [244, 248, 252], 12)];
-const SNOW_HEAD: &[Cuboid] = &[
-    cube([-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], [226, 140, 28], 20),
-    cube([-1.0, 2.0, 4.0], [1.0, 5.0, 7.0], [90, 50, 16], 8),
-    cube([-2.0, 5.0, 4.0], [-0.6, 6.2, 4.2], [40, 24, 12], 0),
-    cube([0.6, 5.0, 4.0], [2.0, 6.2, 4.2], [40, 24, 12], 0),
-    // v0.18 Track 6 round 4: a carved, gap-toothed mouth and the pumpkin's ribs.
-    cube([-3.0, 1.0, 4.0], [3.0, 2.0, 4.1], [52, 28, 10], 0),
-    cube([-1.5, 1.5, 4.1], [-0.5, 2.0, 4.15], [226, 140, 28], 0),
-    cube([0.8, 1.0, 4.1], [1.8, 1.5, 4.15], [226, 140, 28], 0),
-    cube([-2.9, 0.0, 4.0], [-2.6, 8.0, 4.03], [192, 112, 20], 0),
-    cube([2.6, 0.0, 4.0], [2.9, 8.0, 4.03], [192, 112, 20], 0),
-    cube([-4.03, 0.0, -0.2], [4.03, 8.0, 0.2], [192, 112, 20], 0),
-];
-/// v1.3 Track 4 (AUT-03): a sheared snow golem's bare snow head (`!hasPumpkin`).
-const SNOW_HEAD_BARE: &[Cuboid] = &[
-    cube([-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], [244, 248, 252], 12),
-    cube([-2.0, 4.5, 4.0], [-1.0, 5.5, 4.1], [32, 32, 36], 0),
-    cube([1.0, 4.5, 4.0], [2.0, 5.5, 4.1], [32, 32, 36], 0),
-    cube([-2.0, 2.0, 4.0], [2.0, 2.8, 4.1], [32, 32, 36], 0),
-];
-const SNOW_STICK: &[Cuboid] = &[cube([-0.5, -8.0, -0.5], [0.5, 2.0, 0.5], [120, 78, 42], 16)];
 // ---------------------------------------------------------------- silverfish
 
 const SILVERFISH: Rgb = [138, 138, 146];
@@ -636,26 +556,6 @@ fn part(boxes: &'static [Cuboid], pivot: [f32; 3], rot: Quat) -> Part {
     Part { boxes, pivot: Vec3::from_array(pivot), rot, stretch: Mat3::IDENTITY, skin: skins::Skin::NONE }
 }
 
-impl Part {
-    /// v1.0 gap Track 7b: the part moved from the old mapping of Java's
-    /// model space (turned through the origin, which kept every rotation's
-    /// sign but put Java's right on this model's +X, the mob's own left)
-    /// to the true one, a half turn about X: Java's right goes to -X, the
-    /// mob's own right, and every y and z turn changes sign. A part whose
-    /// boxes are symmetric about its pivot looks the same, only mirrored
-    /// across the body.
-    fn on_java_side(self) -> Self {
-        let r = self.rot;
-        let mirror = Mat3::from_diagonal(Vec3::new(-1.0, 1.0, 1.0));
-        Self {
-            pivot: self.pivot * Vec3::new(-1.0, 1.0, 1.0),
-            rot: Quat::from_xyzw(r.x, -r.y, -r.z, r.w),
-            stretch: mirror * self.stretch * mirror,
-            ..self
-        }
-    }
-}
-
 // Fixed-capacity poses keep every mob, including villagers, allocation-free per frame.
 struct Parts {
     data: [Part; 24],
@@ -672,15 +572,6 @@ impl Parts {
     fn push(&mut self, p: Part) {
         self.data[self.len] = p;
         self.len += 1;
-    }
-
-    /// v1.0 gap Track 7b: [`Part::on_java_side`] for the parts in `range`
-    /// (a humanoid's body, legs and arms; never its head, whose turn
-    /// follows the world).
-    fn java_side(&mut self, range: std::ops::Range<usize>) {
-        for p in &mut self.data[range] {
-            *p = p.on_java_side();
-        }
     }
 
     /// v1.0 gap Track 7b: the whole model turned by `rot` about `centre`
@@ -734,12 +625,10 @@ mod breeze;
 mod camel_anim;
 mod captain_banner;
 mod conduit;
-mod copper_golem;
 mod creaking;
 mod elder_curse;
 mod fox_model;
 mod hostiles;
-mod illager;
 mod keyframes;
 mod lectern_book;
 mod mob_skins;
@@ -764,21 +653,12 @@ pub use spawner_display::build_spawner_displays;
 pub use wither::{build_beacon_beams, build_wither_skulls};
 
 /// v1.0 gap Track 7: a limb's rotation as Java's model sets it, `xRot`,
-/// `yRot` and `zRot`, applied as `ModelPart` does (`rotationZYX`). This
-/// game's limb models are Java's turned through their origin (front to
-/// +Z, up to +Y and Java's right to +X), which keeps every rotation's
-/// sign.
+/// `yRot` and `zRot`, for a [`rig::Rig`]'s bone (`Rig::rot`).
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub(super) struct Limb {
     pub x: f32,
     pub y: f32,
     pub z: f32,
-}
-
-impl Limb {
-    pub fn quat(self) -> Quat {
-        Quat::from_rotation_z(self.z) * Quat::from_rotation_y(self.y) * Quat::from_rotation_x(self.x)
-    }
 }
 
 /// `walkAnimationSpeed * cos(walkAnimationPos * 0.6662)`: what every limb
@@ -900,18 +780,12 @@ pub(super) fn drowned_swim(h: &mut Humanoid, swim: f32, age: f32) {
 
 /// Animated parts for a mob, in model space (pixels).
 fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
-    // v1.0 gap Track 7: the legs Java's quadruped and humanoid models
-    // swing, `cos(walkAnimationPos * 0.6662) * 1.4 * walkAnimationSpeed`
-    // (right hind and right leg; the others alternate).
-    let swing = walk_cos(m) * motion::LEG_SWING;
-    let head = Quat::from_rotation_y(-m.head_yaw) * Quat::from_rotation_x(-m.head_pitch);
     // v1.0 gap Track 7b: Java 26.3's own baby models.
     if m.is_baby()
         && let Some(parts) = babies::pose(m, time, alpha)
     {
         return parts;
     }
-    let rx = Quat::from_rotation_x;
     match m.kind {
         MobKind::Bee => bee::pose(m, time, alpha),
         MobKind::Phantom => phantom::pose(m, time),
@@ -937,11 +811,16 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         | MobKind::Turtle => aquatic::pose(m, time, alpha),
         // R11f: Java's `AdultFelineModel` part tree.
         MobKind::Cat | MobKind::Ocelot => adult_feline::pose(m, alpha),
+        // v1.14 Track 10: the illagers and the golems, textured.
         MobKind::Pillager | MobKind::Vindicator | MobKind::Evoker | MobKind::Illusioner => {
-            illager::pose(m, head, time, alpha)
+            mob_skins::illagers::pose(m, time, alpha)
         }
-        MobKind::Vex => illager::vex(m, head, time),
-        MobKind::Ravager => illager::ravager(m, head, alpha),
+        MobKind::Vex => mob_skins::vex::pose(m, time),
+        MobKind::Ravager => mob_skins::ravager::pose(m, alpha),
+        MobKind::Witch => mob_skins::witch::pose(m, time),
+        MobKind::IronGolem => mob_skins::golems::iron_golem(m),
+        MobKind::SnowGolem => mob_skins::golems::snow_golem(m),
+        MobKind::CopperGolem => mob_skins::copper_golem::pose(m, alpha),
         MobKind::Wolf | MobKind::Fox | MobKind::Parrot | MobKind::Rabbit | MobKind::Goat => {
             animals::pose(m, time, alpha)
         }
@@ -953,7 +832,6 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         MobKind::PolarBear => passive::polar_bear(m),
         MobKind::Panda => passive::panda(m, time),
         MobKind::Armadillo => adult_rigs::armadillo::pose(m, alpha),
-        MobKind::CopperGolem => copper_golem::pose(m, time),
         MobKind::Sniffer => adult_rigs::sniffer::pose(m, alpha),
         MobKind::Warden => warden::pose(m, time),
         MobKind::Creaking => creaking::pose(m, time),
@@ -986,66 +864,6 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         // Java's parts, with `VillagerProfessionLayer`'s outfits.
         MobKind::Villager | MobKind::WanderingTrader => villager_outfit::villager(m, time),
         MobKind::ZombieVillager => villager_outfit::zombie_villager(m, time),
-        MobKind::IronGolem => {
-            // Cracks at Java's 75 / 50 / 25 percent health.
-            let cracks = if m.health > 75.0 {
-                0
-            } else if m.health > 50.0 {
-                1
-            } else if m.health > 25.0 {
-                2
-            } else {
-                3
-            };
-            // `IronGolemModel`: legs and arms on a 13-unit triangle wave;
-            // both arms thrown up and down over the 10-tick attack.
-            let (pos, speed) = (m.limb_phase, m.limb_amp);
-            let wave = motion::triangle_wave(pos, 13.0);
-            let attack = m.attack_anim / motion::TICK;
-            // v1.10 Track 3: `offerFlowerTick` holds the right arm out
-            // (-0.8 with a 70-tick sway of 0.025) and the left arm still.
-            let offer = m.offer_flower_tick();
-            let (right_arm, left_arm) = if attack > 0.0 {
-                let a = -2.0 + 1.5 * motion::triangle_wave(attack, 10.0);
-                (a, a)
-            } else if offer > 0 {
-                (-0.8 + 0.025 * motion::triangle_wave(offer as f32, 70.0), 0.0)
-            } else {
-                ((-0.2 + 1.5 * wave) * speed, (-0.2 - 1.5 * wave) * speed)
-            };
-            let mut parts = parts![
-                part(IRON_BODY, [0.0, 12.0, 0.0], Quat::IDENTITY),
-                part(IRON_LEG, [-4.0, 12.0, 0.0], rx(1.5 * wave * speed)),
-                part(IRON_LEG, [4.0, 12.0, 0.0], rx(-1.5 * wave * speed)),
-                part(IRON_ARM, [-11.0, 28.0, 0.0], rx(left_arm)),
-                part(IRON_ARM, [11.0, 28.0, 0.0], rx(right_arm)),
-                part(IRON_HEAD, [0.0, 32.0, 2.0], head),
-            ];
-            parts.java_side(1..5);
-            for i in 0..cracks {
-                let y = 16.0 - i as f32 * 4.0;
-                parts.push(part(IRON_CRACK, [0.0, y, 0.0], Quat::IDENTITY));
-            }
-            parts
-        }
-        MobKind::SnowGolem => parts![
-            part(SNOW_BALL, [0.0, 8.0, 0.0], Quat::IDENTITY),
-            part(SNOW_BALL, [0.0, 16.0, 0.0], Quat::IDENTITY),
-            part(if m.sheared { SNOW_HEAD_BARE } else { SNOW_HEAD }, [0.0, 22.0, 0.0], head),
-            part(SNOW_STICK, [-6.0, 16.0, 0.0], rx(0.6)),
-            part(SNOW_STICK, [6.0, 16.0, 0.0], rx(0.6)),
-        ],
-        MobKind::Witch => {
-            let mut parts = parts![
-                part(WITCH_BODY, [0.0; 3], Quat::IDENTITY),
-                // `WitchModel`: half the usual stride.
-                part(WITCH_LEG, [-2.0, 8.0, 0.0], rx(-swing * 0.5)),
-                part(WITCH_LEG, [2.0, 8.0, 0.0], rx(swing * 0.5)),
-                part(WITCH_HEAD, [0.0, 19.0, 0.0], head),
-            ];
-            parts.java_side(1..3);
-            parts
-        }
         // v1.10 Track 4: `CreeperModel`, textured.
         MobKind::Creeper => mob_skins::hostile::creeper(m),
         MobKind::Slime => parts![part(SLIME_BODY, [0.0; 3], Quat::IDENTITY)],
@@ -1222,9 +1040,9 @@ pub fn build<'a>(
         // (Counted in whole ticks, as Java's `hurtTime` is.)
         let hurt = if (m.hurt / motion::TICK).round() > 0.0 || m.dying.is_some_and(|t| t > 0.0) { 1.0 } else { 0.0 };
         let light = [(m.sky_light.clamp(0.0, 1.0) * 255.0) as u8, 0, (hurt * 255.0) as u8, 0];
-        // v1.12 Track 3: `BlazeRenderer` and `MagmaCubeRenderer` light them
-        // at block light 15 (`getBlockLightLevel`).
-        let torch = if matches!(m.kind, MobKind::Blaze | MobKind::MagmaCube) {
+        // v1.12 Track 3: `BlazeRenderer`, `MagmaCubeRenderer` and
+        // `VexRenderer` light them at block light 15 (`getBlockLightLevel`).
+        let torch = if matches!(m.kind, MobKind::Blaze | MobKind::MagmaCube | MobKind::Vex) {
             255
         } else {
             (m.block_light.clamp(0.0, 1.0) * 255.0) as u8
@@ -1272,8 +1090,9 @@ pub fn build<'a>(
             origin
         };
         // v1.0 gap Track 7e: `villagerLikeScale`, in the villager's mesh
-        // (after the sleeper's slide, which the renderer makes).
-        let scale = if matches!(m.kind, MobKind::Villager | MobKind::WanderingTrader) && !m.is_baby() {
+        // (after the sleeper's slide, which the renderer makes), and in the
+        // witch's and the illagers' (`LayerDefinitions`).
+        let scale = if mob_skins::villager_like(m.kind) && !m.is_baby() {
             scale * villager_outfit::VILLAGER_SCALE
         } else {
             scale
@@ -1311,7 +1130,6 @@ pub fn build<'a>(
         // their `ItemInHandLayer`s hold them.
         let grip_light = (f32::from(light[0]) / 255.0, f32::from(torch) / 255.0);
         allay::held(m, &posed, origin, body, scale * model_scale, alpha as f32, grip_light, out);
-        copper_golem::cargo(m, &posed, origin, body, scale * model_scale, grip_light, out);
         // v1.0 R2: Invisibility hides the body (`LivingEntityRenderer.
         // isBodyVisible`); the eyes layers (`EyesLayer`: spiders' and
         // endermen's) draw anyway, as do the armor and held items drawn
@@ -1322,7 +1140,7 @@ pub fn build<'a>(
         // v1.1 Track 3: an invisible glowing mob's hidden body still
         // outlines (into the outline geometry alone).
         let outlined = visibility == PoseVisibility::Camera && m.effects.glowing() && m.alive();
-        let first_box = out.boxes.len();
+        let (first_box, first_skinned) = (out.boxes.len(), out.skinned.len());
         for (pi, p) in posed.iter().enumerate() {
             let rot = body * p.rot;
             let xf = |v: Vec3| origin + body * ((p.pivot + p.rot * (p.stretch * v)) * model_scale) * scale / 16.0;
@@ -1332,7 +1150,10 @@ pub fn build<'a>(
             // (`EyesLayer`).
             let eyes = std::ptr::eq(p.boxes, mob_skins::ender::ENDERMAN_EYE_BOXES)
                 || std::ptr::eq(p.boxes, mob_skins::hostile::SPIDER_EYE_BOXES);
-            let glow = eyes || m.kind == MobKind::GlowSquid;
+            // v1.14 Track 10: a copper golem's glow too, but go with its
+            // body when that is invisible (`LivingEntityEmissiveLayer`).
+            let glow =
+                eyes || m.kind == MobKind::GlowSquid || std::ptr::eq(p.boxes, mob_skins::copper_golem::EYE_BOXES);
             let light = if glow { [light[0], 0, light[2], 255] } else { light };
             for (ci, c) in p.boxes.iter().enumerate() {
                 let hidden = invisible && !eyes;
@@ -1353,7 +1174,6 @@ pub fn build<'a>(
                 if matches!(m.kind, MobKind::Villager | MobKind::WanderingTrader | MobKind::ZombieVillager) {
                     villager_outfit::colour(m, &mut cuboid);
                 }
-                copper_golem::colour(m, &mut cuboid);
                 new_mobs::colour(m, &mut cuboid);
                 shulker::colour(m, &mut cuboid);
                 if m.kind == MobKind::GlowSquid && c.color == [49, 71, 80] {
@@ -1431,6 +1251,15 @@ pub fn build<'a>(
                 }
             }
         }
+        // v1.14 Track 10: what the golems, the witch and the vex carry.
+        mob_skins::held(
+            m,
+            &posed,
+            (origin, body, scale),
+            (light, torch),
+            (invisible, outlined.then_some(outline)),
+            out,
+        );
         // Surface Detail's metal highlight on the golems.
         let sheen = match (m.kind, &m.copper_golem) {
             (MobKind::IronGolem, _) => SHEEN_IRON,
@@ -1440,6 +1269,9 @@ pub fn build<'a>(
         };
         if sheen != 0 {
             for b in &mut out.boxes[first_box..] {
+                b.shade[7] = sheen;
+            }
+            for b in &mut out.skinned[first_skinned..] {
                 b.shade[7] = sheen;
             }
         }
@@ -1570,10 +1402,6 @@ pub fn build<'a>(
                 if m.is_baby() { part(&[], [0.0, 6.5, 0.0], Quat::IDENTITY) } else { posed[villager_outfit::ARMS] };
             villager_outfit::crossed_arms_item(out, stack, &arms, origin, body, scale, (light, torch));
         }
-        // v1.10 Track 3: `IronGolemFlowerLayer`, the poppy it offers.
-        if m.kind == MobKind::IronGolem && m.offer_flower_tick() > 0 {
-            golem_flower(&posed[4], origin, body, scale, (light, torch), out);
-        }
         // v1.0 gap Track 7f: `FoxHeldItemLayer`, the item in the fox's mouth.
         if m.kind == MobKind::Fox
             && let Some(stack) = m.main_hand()
@@ -1645,8 +1473,8 @@ fn held_stack(m: &Mob) -> Option<crate::inventory::Stack> {
         // (`HumanoidMobRenderer`'s `ItemInHandLayer`).
         MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::Frostbite | MobKind::ZombieVillager => true,
         k if k.is_bow_skeleton() || k == MobKind::WitherSkeleton => true,
-        MobKind::Pillager | MobKind::Vindicator | MobKind::Evoker | MobKind::Illusioner | MobKind::Vex => {
-            illager::shows_item(m)
+        MobKind::Pillager | MobKind::Vindicator | MobKind::Evoker | MobKind::Illusioner => {
+            mob_skins::illagers::shows_item(m)
         }
         // v1.12 Track 3: the piglins' textured models hold every weapon in
         // the hand, as `PiglinRenderer`'s and `ZombifiedPiglinRenderer`'s
@@ -1752,7 +1580,7 @@ const TRIDENT: &[Cuboid] = &[
 ];
 
 /// Thrown tridents (v0.16): stuck ones sit with their prongs buried.
-pub use illager::build_fangs;
+pub use mob_skins::fangs::build as build_fangs;
 
 /// v1.0 gap Track 8c: a burning trident carries Java's flame over its 0.5
 /// by 0.5 box too.
@@ -2191,44 +2019,6 @@ fn carried_block(
     out.push_held(HeldItemModel {
         stack: crate::inventory::Stack::new(block, 1),
         transform: root * layer,
-        sky_light: f32::from(light.0[0]) / 255.0,
-        block_light: f32::from(light.1) / 255.0,
-        block: Some(block),
-        icon: None,
-        tint: None,
-        view: BLOCK_VIEW,
-    });
-}
-
-/// v1.10 Track 3: `IronGolemFlowerLayer`: a poppy block in the right hand
-/// while the golem offers it. Java places it from the arm's pivot by
-/// `translate(-1.1875, 1.0625, -0.9375)`, `translate(0.5, 0.5, 0.5)`,
-/// `scale(0.5)`, -90 degrees about x and `translate(-0.5, -0.5, -0.5)`:
-/// centred on the arm's axis, 2.5 pixels from its hand end and 7 pixels in
-/// front. This model's arm is shorter than Java's (18 pixels, pivoted at
-/// its shoulder), so the same placement is taken from its own axis and
-/// hand end; the turn is Java's.
-fn golem_flower(arm: &Part, origin: Vec3, body: Quat, scale: f32, light: ([u8; 4], u8), out: &mut EntityMesh) {
-    use glam::Mat4;
-    // The hand end of `IRON_ARM`, below its pivot, and Java's 2.5 pixels back.
-    const CENTRE_DOWN: f32 = 16.0 - 2.5;
-    let hand = Mat4::from_translation(origin)
-        * Mat4::from_quat(body)
-        * Mat4::from_scale(Vec3::splat(scale / 16.0))
-        * Mat4::from_translation(arm.pivot)
-        * Mat4::from_quat(arm.rot)
-        // Java's model frame: y down, z back, in blocks.
-        * Mat4::from_rotation_x(PI)
-        * Mat4::from_scale(Vec3::splat(16.0));
-    let layer = Mat4::from_translation(Vec3::new(-0.5, CENTRE_DOWN / 16.0 - 0.5, -0.9375))
-        * Mat4::from_translation(Vec3::splat(0.5))
-        * Mat4::from_scale(Vec3::splat(0.5))
-        * Mat4::from_rotation_x(-FRAC_PI_2)
-        * Mat4::from_translation(Vec3::splat(-0.5));
-    let block = crate::world::block::Block::POPPY;
-    out.push_held(HeldItemModel {
-        stack: crate::inventory::Stack::new(block, 1),
-        transform: hand * layer,
         sky_light: f32::from(light.0[0]) / 255.0,
         block_light: f32::from(light.1) / 255.0,
         block: Some(block),
@@ -2802,6 +2592,8 @@ mod tests {
             MobKind::Stray,
             MobKind::Pillager,
             MobKind::Vindicator,
+            MobKind::Evoker,
+            MobKind::Illusioner,
             MobKind::Piglin,
             MobKind::PiglinBrute,
             MobKind::ZombifiedPiglin,
@@ -2912,7 +2704,10 @@ mod tests {
                 || matches!(
                     kind,
                     MobKind::Horse | MobKind::Donkey | MobKind::Mule | MobKind::SkeletonHorse | MobKind::ZombieHorse
-                ) && (0.0..0.002).contains(&lo.y);
+                ) && (0.0..0.002).contains(&lo.y)
+                // v1.14 Track 10: `SnowGolemModel`'s snowballs are half a
+                // pixel smaller than their nets.
+                || kind == MobKind::SnowGolem && (lo.y - 0.5 / 16.0).abs() < 1e-4;
             // The cutout overgarment extends below the bare foot by its
             // deformation. Check that exact extent too, including clear texels.
             let hem = match kind {
@@ -2971,6 +2766,12 @@ mod tests {
                     // v1.12 Track 3: `HoglinModel`'s mane stands 7 pixels
                     // above its back, 31 pixels up.
                     MobKind::Hoglin => 31.0 / 16.0 - kind.shape().height as f32,
+                    // v1.14 Track 10: `SnowGolemModel`'s head under its
+                    // pumpkin, `CopperGolemModel`'s rod above its head and
+                    // the tip of the witch's hat.
+                    MobKind::SnowGolem => 27.5 / 16.0 - kind.shape().height as f32,
+                    MobKind::CopperGolem => 23.985 / 16.0 - kind.shape().height as f32,
+                    MobKind::Witch => 44.0 * 0.9375 / 16.0 - kind.shape().height as f32,
                     _ => 0.0,
                 };
             assert!((hi.y - h).abs() < 0.15, "{kind:?} top {} vs box {h}", hi.y);

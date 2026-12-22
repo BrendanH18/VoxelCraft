@@ -33,6 +33,18 @@
 //! - [`hoglin`]: the hoglin and zoglin and their young.
 //! - [`strider`]: the strider (warm and cold, its saddle) and its young.
 //!
+//! v1.14 Track 10 adds the golems, the witch and the illagers:
+//!
+//! - [`golems`]: the iron golem (its cracks, its poppy) and the snow golem
+//!   (its pumpkin).
+//! - [`copper_golem`]: the copper golem in its four weathering stages,
+//!   with its glowing eyes and keyframes.
+//! - [`witch`]: the witch, her nose and her potion.
+//! - [`illagers`]: the pillager, vindicator, evoker and illusioner.
+//! - [`vex`]: the vex, calm and charging.
+//! - [`ravager`]: the ravager.
+//! - [`fangs`]: the evoker's fangs.
+//!
 //! Every texture is painted procedurally ([`paint_bones`]): each texel takes
 //! its colour from where it lies on the model at rest (which part and box,
 //! how high, how far forward, which way its face looks). Only which faces of
@@ -47,18 +59,25 @@ use super::skins::{self, Image, Rgba, Tex, hash, shade};
 use super::*;
 
 pub(super) mod camel;
+pub(super) mod copper_golem;
 pub(super) mod ender;
 pub(super) mod equine;
+pub(super) mod fangs;
 pub(super) mod farm;
 pub(super) mod fire_mobs;
 pub(super) mod gear;
+pub(super) mod golems;
 pub(super) mod hoglin;
 pub(super) mod hostile;
+pub(super) mod illagers;
 pub(super) mod llama;
 pub(super) mod pasture;
 pub(super) mod piglin;
+pub(super) mod ravager;
 pub(super) mod strider;
 pub(super) mod undead;
+pub(super) mod vex;
+pub(super) mod witch;
 
 /// One texel being painted: where it lies on the model at rest (pixels, y up
 /// from the feet, z forward, +x the mob's left).
@@ -184,7 +203,17 @@ pub(super) fn paint_bones(img: &mut Image, bones: &'static [Bone], mut f: impl F
 
 /// Paints one mob texture (any index from [`skins::CAMEL`] on).
 pub(super) fn paint(t: Tex, img: &mut Image) {
-    if (skins::ENDERMAN..=skins::STRIDER_COLD_BABY).contains(&t) {
+    if skins::golems_illagers::contains(t) {
+        match t {
+            skins::IRON_GOLEM..=skins::SNOW_GOLEM => golems::paint(t, img),
+            skins::COPPER_GOLEM..skins::WITCH => copper_golem::paint(t, img),
+            skins::WITCH => witch::paint(img),
+            skins::PILLAGER..=skins::ILLUSIONER => illagers::paint(t, img),
+            skins::VEX | skins::VEX_CHARGING => vex::paint(t, img),
+            skins::RAVAGER => ravager::paint(img),
+            _ => fangs::paint(img),
+        }
+    } else if (skins::ENDERMAN..=skins::STRIDER_COLD_BABY).contains(&t) {
         match t {
             skins::ENDERMAN..=skins::ENDERMITE => ender::paint(t, img),
             skins::BLAZE..=skins::MAGMA_CUBE => fire_mobs::paint(t, img),
@@ -252,6 +281,99 @@ pub(super) fn from_bottom(at: &At) -> i32 {
     let (across, c) =
         if at.side() { (at.size.z.round() as i32, at.depth()) } else { (at.size.x.round() as i32, at.col()) };
     (rows - 1 - at.row()) * across + c
+}
+
+/// v1.14 Track 10: a posed part's frame as Java's render layers see it
+/// after `translateAndRotate`: blocks from the part's pivot, y down and z
+/// back (`origin`, `body` and `scale` as [`super::build`] places the
+/// model).
+pub(super) fn java_frame(part: &Part, origin: Vec3, body: Quat, scale: f32) -> glam::Mat4 {
+    use glam::Mat4;
+    Mat4::from_translation(origin)
+        * Mat4::from_quat(body)
+        * Mat4::from_scale(Vec3::splat(scale / 16.0))
+        * Mat4::from_translation(part.pivot)
+        * Mat4::from_quat(part.rot)
+        * Mat4::from_rotation_x(std::f32::consts::PI)
+        * Mat4::from_scale(Vec3::splat(16.0))
+}
+
+/// v1.14 Track 10: `ItemInHandLayer`'s chain from the hand a model's
+/// `translateToHand` leaves (a [`java_frame`], turned as the model turns
+/// it) to the held item's model space: -90 degrees about x, 180 about y
+/// and the adult offset of (1, 2, -10) sixteenths.
+pub(super) fn in_hand(hand: glam::Mat4) -> glam::Mat4 {
+    use glam::Mat4;
+    hand * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2)
+        * Mat4::from_rotation_y(std::f32::consts::PI)
+        * Mat4::from_translation(Vec3::new(1.0, 2.0, -10.0) / 16.0)
+}
+
+/// v1.14 Track 10: a block carried as a block (a golem's pumpkin, poppy or
+/// rod decoration), drawn with the frame's other held items in one draw.
+pub(super) fn push_block(
+    block: crate::world::block::Block,
+    transform: glam::Mat4,
+    light: ([u8; 4], u8),
+    out: &mut EntityMesh,
+) {
+    out.push_held(HeldItemModel {
+        stack: crate::inventory::Stack::new(block, 1),
+        transform,
+        sky_light: f32::from(light.0[0]) / 255.0,
+        block_light: f32::from(light.1) / 255.0,
+        block: Some(block),
+        icon: None,
+        tint: None,
+        view: BLOCK_VIEW,
+    });
+}
+
+/// v1.14 Track 10: the kinds whose mesh `LayerDefinitions` scales by the
+/// villagers' 0.9375 (`villagerLikeScale`): grown villagers and traders,
+/// the witch and the illagers.
+pub(super) fn villager_like(kind: MobKind) -> bool {
+    use MobKind::*;
+    matches!(kind, Villager | WanderingTrader | Witch | Pillager | Vindicator | Evoker | Illusioner)
+}
+
+/// v1.14 Track 10: what the golems, the witch and the vex carry, each on
+/// its own layer: a copper golem's cargo and rod decoration, an iron
+/// golem's poppy, a snow golem's pumpkin, a witch's potion and a vex's
+/// sword. `place` is the model's origin, turn and scale; `hidden` is
+/// whether the body is invisible and the outline's colour when it glows.
+pub(super) fn held(
+    m: &Mob,
+    posed: &Parts,
+    place: (Vec3, Quat, f32),
+    light: ([u8; 4], u8),
+    hidden: (bool, Option<Rgb>),
+    out: &mut EntityMesh,
+) {
+    let (origin, body, scale) = place;
+    match m.kind {
+        MobKind::CopperGolem => copper_golem::held(m, posed, origin, body, scale, light, out),
+        MobKind::Witch => witch::held(m, posed, origin, body, scale, light, out),
+        MobKind::Vex => vex::held(m, posed, origin, body, scale, light, out),
+        MobKind::IronGolem if m.offer_flower_tick() > 0 => {
+            golems::flower(java_frame(&posed[golems::RIGHT_ARM], origin, body, scale), light, out);
+        }
+        MobKind::SnowGolem if !m.sheared => {
+            let head = &posed[golems::SNOW_HEAD];
+            // `SnowGolemHeadLayer`: an invisible golem's shows only as its
+            // outline, when it glows.
+            if !hidden.0 {
+                golems::pumpkin(java_frame(head, origin, body, scale), light, out);
+            }
+            if let Some(rgb) = hidden.1 {
+                let mark = out.glow_start().in_color(rgb);
+                let at = |v: Vec3| origin + body * (head.pivot + head.rot * v) * scale / 16.0;
+                push_cuboid(out, &golems::PUMPKIN_OUTLINE, &at, body * head.rot, light, (FIRE, 0.0), 0.0);
+                out.glow_only(mark);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The part drawing `boxes`, by its boxes.

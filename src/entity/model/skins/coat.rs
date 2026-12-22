@@ -44,6 +44,7 @@ pub fn layer(t: Tex) -> Layer {
         | TRADER_LLAMA_BABY
         | ENDERMAN_EYES
         | STRIDER_SADDLE => Layer::Over,
+        _ if within(IRON_GOLEM_CRACKS, 3) || within(COPPER_GOLEM_EYES, 4) => Layer::Over,
         _ if within(NAUTILUS_ARMOR, 5) || within(EQUINE_SADDLE, 5) => Layer::Over,
         _ if within(HORSE_ARMOR, 7) || within(LLAMA_CARPET, 16) => Layer::Over,
         _ if within(HORSE_MARKINGS, 4) => Layer::Marking { baby: false },
@@ -131,6 +132,16 @@ pub fn coat(kind: MobKind, baby: bool) -> Option<Tex> {
         K::Hoglin => (HOGLIN, Some(HOGLIN_BABY)),
         K::Zoglin => (ZOGLIN, Some(ZOGLIN_BABY)),
         K::Strider => (STRIDER, Some(STRIDER_BABY)),
+        K::IronGolem => (IRON_GOLEM, None),
+        K::SnowGolem => (SNOW_GOLEM, None),
+        K::CopperGolem => (COPPER_GOLEM, None),
+        K::Witch => (WITCH, None),
+        K::Pillager => (PILLAGER, None),
+        K::Vindicator => (VINDICATOR, None),
+        K::Evoker => (EVOKER, None),
+        K::Illusioner => (ILLUSIONER, None),
+        K::Vex => (VEX, None),
+        K::Ravager => (RAVAGER, None),
         _ => return None,
     };
     if baby { child } else { Some(adult) }
@@ -178,10 +189,20 @@ mod tests {
     fn layers_follow_javas_paths() {
         for t in 0..COUNT as Tex {
             let path = java_path(t);
-            let over =
-                ["equipment/", "/type/", "/profession", "/baby/", "collar", "eyes", "overlay", "outer_layer", "wool"]
-                    .iter()
-                    .any(|s| path.contains(s));
+            let over = [
+                "equipment/",
+                "/type/",
+                "/profession",
+                "/baby/",
+                "collar",
+                "eyes",
+                "overlay",
+                "outer_layer",
+                "wool",
+                "crackiness",
+            ]
+            .iter()
+            .any(|s| path.contains(s));
             let want = if over {
                 Layer::Over
             } else if path.contains("markings") {
