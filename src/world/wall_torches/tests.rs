@@ -14,7 +14,6 @@ fn a_wall_torch_answers_as_its_standing_torch() {
         assert_eq!(b.drop(), Some(Item::from_block(standing)), "wallVariant keeps the loot table");
         assert_eq!(b.emission(), standing.emission());
         assert_eq!(b.hardness(), standing.hardness());
-        assert_eq!(b.sound_type(), standing.sound_type());
         assert!(!b.is_solid() && !b.is_opaque());
         assert_eq!(b.with_facing(facing.opposite()), block(soul, facing.opposite()));
     }

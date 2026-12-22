@@ -936,6 +936,72 @@ mod tests {
         assert!(v.translucent.iter().all(|v| v.layer & GLINT == 0));
     }
 
+    /// v1.14 Track 1 (`PistonHeadRenderer.createMovingBlock`): a block a
+    /// piston moves, or that falls, is drawn as the state it is, where an
+    /// item of it turns its front north.
+    #[test]
+    fn a_moving_block_keeps_the_way_it_faces_and_lies() {
+        use crate::world::block::Facing;
+        use voxelcraft::world::{slab_stair_states as ss, turned_blocks};
+        let model = |block, moving: bool| BlockModel {
+            loose: moving.then_some(voxelcraft::resource_pack::models::Loose { seed: [0; 3], biome: [0xFF_FFFF; 4] }),
+            patterns: None,
+            lid: None,
+            swing: None,
+            min: DVec3::ZERO,
+            size: 1.0,
+            block,
+            sky_light: 1.0,
+            block_light: 0.0,
+            yaw: 0.0,
+            icon: None,
+            orient: None,
+            tint: [255; 4],
+            glint: false,
+            translucent: false,
+            mesh: None,
+            transform: None,
+        };
+        let mut masks = super::super::hand::SpriteMasks::default();
+        // The layer on each side: +X, -X, +Y, -Y, +Z, -Z.
+        let mut sides = |block: Block, moving: bool| {
+            let v = vertices(&[model(block, moving)], DVec3::ZERO, 0.0, &mut masks).opaque;
+            let mut sides = [u32::MAX; 6];
+            for t in v.chunks(3) {
+                for d in 0..3 {
+                    for (face, at) in [(d * 2, 1.0), (d * 2 + 1, 0.0)] {
+                        if t.iter().all(|v| (v.pos[d] - at).abs() < 1e-6) {
+                            sides[face] = t[0].layer;
+                        }
+                    }
+                }
+            }
+            sides
+        };
+        let barrel = turned_blocks::barrel_with(Block::BARREL.with_facing(Facing::East), true).unwrap();
+        for block in [
+            Block::FURNACE.with_facing(Facing::East),
+            Block::FURNACE.with_facing(Facing::South),
+            Block::PUMPKIN,
+            turned_blocks::along(Block::DEEPSLATE, 1),
+            barrel,
+        ] {
+            assert_eq!(sides(block, true), block.info().tex.map(u32::from), "{block:?}");
+        }
+        let furnace = Block::FURNACE.with_facing(Facing::East);
+        let front = furnace.info().tex[0];
+        assert_eq!(sides(furnace, false)[5], u32::from(front), "the item's front faces north");
+        // A slab against the ceiling stays there, and stairs stay turned.
+        let mut heights = |block: Block, moving: bool| {
+            let v = vertices(&[model(block, moving)], DVec3::ZERO, 0.0, &mut masks).opaque;
+            v.iter().fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v.pos[1]), hi.max(v.pos[1])))
+        };
+        let bottom = ss::slab(Block::slab_of(Block::STONE).unwrap()).unwrap();
+        let top = ss::slab_id(ss::Slab { kind: ss::SlabType::Top, ..bottom });
+        assert_eq!(heights(top, true), (0.5, 1.0));
+        assert_eq!(heights(top, false), (0.0, 0.5));
+    }
+
     #[test]
     fn banner_pattern_quads_route_to_translucent_pass() {
         use voxelcraft::color::DyeColor;

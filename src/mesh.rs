@@ -2924,8 +2924,10 @@ mod tests {
     /// over 126,076 quads). The graphics overhaul moves 39 clear and 555
     /// stained pane faces out of opaque. Bounded translucent merging adds
     /// 1,129 water quads with unchanged surface area and palette (before:
-    /// `0xc813_6ab8_890f_0b98` over 126,103 quads).
-    const NO_PACK_MESH: (u64, usize) = (0x894b_ddf4_9f0d_ae6c, 127_232);
+    /// `0xc813_6ab8_890f_0b98` over 126,103 quads). v1.14 Track 1's states
+    /// joined the hashed chunk, and torches, petals and leaf litter take
+    /// Java's models (before: `0x894b_ddf4_9f0d_ae6c` over 127,232 quads).
+    const NO_PACK_MESH: (u64, usize) = (0xd021_2815_3121_ca42, 127_356);
 
     /// The palette entry a quad's word 3 names, as `chunk.wgsl` reads it.
     fn tint_of(m: &MeshData, q: &[u32; 4]) -> Option<u32> {
@@ -3655,20 +3657,43 @@ mod tests {
 
     #[test]
     fn plants_are_two_crossed_quads_that_hide_nothing() {
-        let m = mesh_blocks(&[([5, 5, 5], Block::STONE), ([6, 5, 5], Block::TALL_GRASS), ([9, 9, 9], Block::TORCH)]);
+        let m = mesh_blocks(&[([5, 5, 5], Block::STONE), ([6, 5, 5], Block::TALL_GRASS)]);
         // The stone keeps all six faces, including the one behind the grass.
         assert_eq!(m.pass_quads(OPAQUE), 6);
-        assert_eq!(m.pass_quads(CROSS), 4);
-        assert_eq!(m.face_quads[CROSS], [4, 0, 0, 0, 0, 0]);
-        let cross = &m.quads[m.quads.len() - 4..];
+        assert_eq!(m.pass_quads(CROSS), 2);
+        assert_eq!(m.face_quads[CROSS], [2, 0, 0, 0, 0, 0]);
+        let cross = &m.quads[m.quads.len() - 2..];
         let faces: Vec<u32> = cross.iter().map(|q| (q[0] >> 18) & 7).collect();
-        assert_eq!(faces, [6, 7, 6, 7]);
+        assert_eq!(faces, [6, 7]);
         let grass = cross[0];
         assert_eq!([grass[0] & 63, grass[0] >> 6 & 63, grass[0] >> 12 & 63], [6, 5, 5]);
         assert_eq!(grass[1] & 0xFF, crate::world::block::tex::TALL_GRASS as u32);
-        // Open sky: full skylight on every corner. The torch lights its own cell.
+        // Open sky: full skylight on every corner.
         assert_eq!(grass[2] & 15, 15);
-        assert_eq!(cross[2][2] >> 4 & 15, 14);
+    }
+
+    /// v1.14 Track 1: `template_torch.json` and `template_torch_wall.json`:
+    /// four faces around the stick, its top and its bottom, lit by the
+    /// torch's own light.
+    #[test]
+    fn torches_mesh_javas_stick_standing_or_leaning() {
+        use crate::world::{nether_biome_blocks::SOUL_TORCH, wall_torches};
+        for (standing, soul, layer, light) in
+            [(Block::TORCH, false, tex::TORCH, 14), (SOUL_TORCH, true, tex::SOUL_TORCH, 10)]
+        {
+            let mut blocks = vec![standing];
+            blocks.extend(wall_torches::FACINGS.map(|f| wall_torches::block(soul, f)));
+            for b in blocks {
+                let m = mesh_blocks(&[([9, 9, 9], b)]);
+                assert_eq!(m.quads.len(), 6, "{b:?}");
+                assert_eq!(m.pass_quads(CROSS), 0, "{b:?}");
+                for q in &m.quads {
+                    assert_eq!(q[1] & 0xFF, u32::from(layer) & 0xFF, "{b:?}");
+                    // A face on the cell's edge takes the light beside it.
+                    assert!((light - 1..=light).contains(&(q[2] >> 4 & 15)), "{b:?}");
+                }
+            }
+        }
     }
 
     #[test]

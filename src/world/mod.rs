@@ -1107,8 +1107,6 @@ impl World {
         self.register_shulker_boxes(pos, &data);
         self.forget_campfires(pos);
         self.register_campfires(pos, &data);
-        // v1.14 Track 1: barrels saved open.
-        self.register_open_barrels(pos, &data);
         self.register_beehives(pos, &data, true);
         self.register_creaking_hearts(pos, &data);
         self.register_potent_sulfur(pos, &data);
@@ -2690,6 +2688,8 @@ impl World {
         self.register_book_lecterns(pos, &data);
         self.register_shulker_boxes(pos, &data);
         self.register_campfires(pos, &data);
+        // v1.14 Track 1: barrels saved open.
+        self.register_open_barrels(pos, &data);
         self.register_beehives(pos, &data, modified);
         self.register_creaking_hearts(pos, &data);
         self.register_potent_sulfur(pos, &data);

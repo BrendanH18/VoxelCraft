@@ -14,7 +14,7 @@ fn every_facing_and_amount_has_one_state_and_the_old_ones_keep_theirs() {
                 assert!(seen.insert(b), "{b:?} twice");
                 assert_eq!((b.base(), b.name()), (family, family.name()), "{b:?}");
                 assert_eq!(b.with_facing(Facing::West), block(family, Facing::West, amount));
-                assert!(!b.is_solid() && b.is_replaceable() == family.is_replaceable());
+                assert_eq!((b.is_solid(), b.is_replaceable()), (family.is_solid(), family.is_replaceable()), "{b:?}");
             }
         }
     }

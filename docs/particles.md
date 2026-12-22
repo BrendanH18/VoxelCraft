@@ -70,7 +70,9 @@ particle with Java's `AmbientParticleSettings` probability: crimson spores
 dark blue, sinking), ash in soul sand valleys (0.00625, `AshParticle`)
 and white ash in basalt deltas (0.118, `WhiteAshParticle`). Biomes come
 from a 19×19 quart window around the camera, refreshed when it changes
-quart. Soul torches emit smoke and the blue soul fire flame.
+quart. Soul torches emit smoke and the blue soul fire flame. A torch or
+soul torch on a wall emits both at its leaning tip, 0.27 nearer the wall and
+0.22 higher (`WallTorchBlock.animateTick`, `wall_torches::flame_place`).
 
 Spawners still emit smoke and flame on the existing near-player roll
 (about six times a second) so their RNG stream stays stable. Java's client
@@ -82,7 +84,7 @@ Heart and angry particles have providers and no breeding or villager
 behaviour to emit them. Also later: water dripping from ceilings, underwater
 specks, bubble columns, sprint dust, fishing, campfires, spore blossoms,
 sculk, sonic boom, splash and lingering potion bursts, item-break crumbs,
-and mob water-entry splashes. Wall torches are not a separate block. Agent
+and mob water-entry splashes. Agent
 hits on the dragon emit enchanted crits; falling critical hits stay on the
 host attack path, which already applies the 1.5 damage.
 

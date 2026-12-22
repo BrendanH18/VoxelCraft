@@ -4769,7 +4769,7 @@ mod tests {
                 use super::super::nether_biome_blocks as nb;
                 match block {
                     nb::SHROOMLIGHT => return 15,
-                    nb::SOUL_FIRE | nb::SOUL_TORCH => return 10,
+                    nb::SOUL_FIRE => return 10,
                     _ => {}
                 }
             }
@@ -4783,6 +4783,7 @@ mod tests {
                 Block::CRYING_OBSIDIAN => 10,
                 Block::GLOWSTONE => 15,
                 Block::TORCH => 14,
+                super::super::nether_biome_blocks::SOUL_TORCH => 10,
                 Block::LIT_FURNACE | Block::LIT_SMOKER | Block::LIT_BLAST_FURNACE => 13,
                 Block::JACK_O_LANTERN => 15,
                 Block::NETHER_PORTAL => 11,

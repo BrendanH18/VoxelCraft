@@ -309,10 +309,12 @@ compact counter.
   approximation.
 - Tall grass, ferns, dandelions, poppies and blue orchids (flowers grow in
   patches), dead bushes in deserts and badlands, sugar cane along the
-  water, pumpkins on the plains and melons in jungles. Plants and torches are
-  drawn as two crossed planes, break instantly, need soil (torches a full
-  block) beneath them and pop off when it goes, and are washed away by
-  water. Clicking tall grass with a block replaces it
+  water, pumpkins on the plains and melons in jungles. Plants are
+  drawn as two crossed planes, break instantly, need soil
+  beneath them and pop off when it goes, and are washed away by
+  water. Torches and soul torches stand on the floor or lean from the side of
+  a full block, whichever the player looks at, and break and wash away the
+  same way. Clicking tall grass with a block replaces it
 - Weather, like Minecraft: rain and thunder run on independent timers with
   Java's `ServerLevel` ranges (clear spells of 10 to 150 minutes, rain of 10
   to 20 minutes, storms of 3 to 13 minutes, a thunder level that only shows

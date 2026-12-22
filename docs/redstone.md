@@ -553,9 +553,15 @@ and `FrontAndTop` in the pinned 26.3 server's bytecode
 Normal rails retain ids 500–509. Powered, detector and activator rail states
 use 1471–1506; 1469 is untouched. Special rails are straight or ascending only, as in
 Java 26.3 (`PoweredRailBlock` and the detector/activator rails use `RAIL_SHAPE_STRAIGHT`;
-only plain rails curve). Rail neighbour
-updates choose straight, corner and ascending connections, remove unsupported
-rails, and switch normal junction preference when powered. Both powered and
+only plain rails curve). A rail that is laid chooses its straight, corner or
+ascending shape from the rails around it and joins the ones that have an end
+free (`RailState.place`); between two higher rails it climbs to the south or
+west one. A rail that is there keeps its shape when a neighbour changes, so a
+rail laid beside the middle of a straight track leaves it straight. Only a
+plain rail with rails on three sides looks again, when the block that changed
+is a signal source: power switches which way the junction turns
+(`RailBlock.updateState`, v1.14 Track 1). Any change beside a rail that has
+lost its support drops it. Both powered and
 activator rails propagate along their own rail kind for eight additional rails
 from a directly powered rail. Detector rails emit strength 15 while a cart
 intersects their search box and recheck after 20 ticks; comparators read chest

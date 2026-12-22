@@ -23,7 +23,9 @@ by Java 26.3's 0.2f before flooring (shared player environment and landing tests
 
 Barrels face `getNearestLookingDirection().getOpposite()`, so placing one while
 looking mostly down or up opens it upward or downward (ids 2523 and 2524,
-`barrels_open_vertically_when_placed_looking_up_or_down`).
+`barrels_open_vertically_when_placed_looking_up_or_down`). While somebody
+looks inside, the block is its open state (32562–32567, `world::turned_blocks`)
+and its front shows the open top.
 
 Current simplifications: lectern books, loom banners, cartography maps,
 stonecutter UI and wall/ceiling grindstones (twelve attach/facing states and

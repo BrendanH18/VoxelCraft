@@ -28,7 +28,7 @@ use voxelcraft::{
 const WALL: IVec3 = IVec3::new(10, 145, 10);
 
 fn world() -> World {
-    let mut w = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+    let mut w = World::new_remote(Arc::new(Generator::new(7)), 2);
     for c in [IVec3::new(0, 4, 0), IVec3::new(0, 3, 0)] {
         w.receive_chunk(c, Arc::new(ChunkData::Uniform(Block::AIR)));
     }
@@ -325,7 +325,7 @@ fn every_new_state_survives_save_and_reload() {
     let _ = std::fs::remove_dir_all(&dir);
     let storage = Storage::new(&dir);
     storage.save(&LevelInfo { seed: 7, player: None, props: Default::default() }, &w.modified_chunks()).unwrap();
-    let mut again = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+    let mut again = World::new_remote(Arc::new(Generator::new(7)), 2);
     for (pos, data) in storage.load_chunks().unwrap() {
         again.receive_chunk(pos, data);
     }
