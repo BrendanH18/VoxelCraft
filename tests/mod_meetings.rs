@@ -187,7 +187,10 @@ fn a_mods_things_go_through_the_games_machines_and_come_back() {
     s.run("setblock 16 201 6 stone");
     s.run("setblock 16 199 6 hopper");
     s.run("setblock 16 198 6 chest");
-    s.holds("the hopper took one", "unless data block 16 200 6 Items[0]");
+    s.holds("the hopper took them all", "unless data block 16 200 6 Items[0]");
+    // Were the last lamp still in it, it would join the first once their mod
+    // is back.
+    s.holds("the hopper passed them all on", "unless data block 16 199 6 Items[0]");
     s.run("setblock 6 201 12 stone");
     s.until("data get block 6 200 12 Items", "gems:ruby");
     // Its base's name, until it is back.

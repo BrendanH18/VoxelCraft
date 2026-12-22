@@ -4339,6 +4339,10 @@ track:
   The game's own facing blocks may be drawn turned to the north while a piston
   moves them. A rail put beside the middle of a straight plain track bends the
   track, which Java leaves straight (same record).
+  After a teleport into the air the first tick of the fall isn't counted, so
+  a drop of a whole number of blocks can hurt a point less. This hasn't been
+  compared with Java yet
+  ([record](verification/2026-12-22-v1.13-integration.md#ci-on-the-pull-request)).
   `/locate` takes 1.5 to 7 seconds for ancient cities, trail ruins and
   trial chambers. A loaded crossbow is named `minecraft:charged_crossbow`,
   which isn't one of Java's ids.

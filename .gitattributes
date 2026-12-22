@@ -2,5 +2,8 @@
 # checkouts need the same line endings too.
 *.wgsl text eol=lf
 
+# Tests run the examples in the mod reference, and find them by their fences.
+docs/mods.md text eol=lf
+
 # The tagged writers' bytes are part of the save compatibility tests.
 tests/fixtures/saves/** -text

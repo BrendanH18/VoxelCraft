@@ -99,7 +99,9 @@ impl Guests {
     /// is forgiven.
     pub const EACH_AT_ONCE: usize = 8 << 20;
     pub const ALL_AT_ONCE: usize = 64 << 20;
-    const EACH: Limit = Limit { at_once: Self::EACH_AT_ONCE, a_second: 32 << 10 };
+    /// What each is forgiven in a second.
+    pub const EACH_A_SECOND: usize = 32 << 10;
+    const EACH: Limit = Limit { at_once: Self::EACH_AT_ONCE, a_second: Self::EACH_A_SECOND };
     const ALL: Limit = Limit { at_once: Self::ALL_AT_ONCE, a_second: 64 << 10 };
 
     /// Whether this guest may add more now.

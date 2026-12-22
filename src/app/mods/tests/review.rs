@@ -6,11 +6,12 @@
 #[path = "../../../../tests/fixtures/mods/commander.rs"]
 mod commander;
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::*;
 use commander::commander;
 use voxelcraft::commands::offline_uuid;
+use voxelcraft::interned::Guests;
 use voxelcraft::lan::Connection;
 
 const HERE: &str = "minecraft:overworld";
@@ -67,6 +68,42 @@ fn step(game: &mut Game, guests: &mut [Connection]) {
             let _ = guest.poll().map(|all| all.iter().for_each(tell_goodbye));
         }
     }
+}
+
+/// Runs the game until it has done all that Alex sent, however slow the
+/// machine and the network are, and returns the chat they read meanwhile.
+#[track_caller]
+fn catch_up(game: &mut Game, alex: &mut Connection) -> Vec<String> {
+    alex.send(Packet::Chat("caught up".into())).unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    let mut read = Vec::new();
+    loop {
+        step(game, &mut []);
+        for packet in alex.poll().unwrap() {
+            match packet {
+                Packet::Chat(line) if line == "<Alex> caught up" => return read,
+                Packet::Chat(line) => read.push(line),
+                _ => {}
+            }
+        }
+        assert!(Instant::now() < until, "Alex is answered");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Runs the game until the land around a column is loaded, and what lives
+/// there.
+#[track_caller]
+fn settle(game: &mut Game, guests: &mut [Connection], [x, z]: [i32; 2]) {
+    let until = Instant::now() + Duration::from_secs(60);
+    let around = [-16, 0, 16];
+    while !around.iter().all(|dx| around.iter().all(|dz| game.world.column_loaded(x + dx, z + dz))) {
+        assert!(Instant::now() < until, "the land loads");
+        step(game, guests);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // The entities of a chunk come in the tick after its blocks.
+    step(game, guests);
 }
 
 fn tell_goodbye(packet: &Packet) {
@@ -184,7 +221,7 @@ fn a_guest_cant_fill_what_mods_may_keep() {
         let all = (0..8).flat_map(|_| guest.poll().unwrap());
         all.filter_map(|p| if let Packet::Chat(line) = p { Some(line) } else { None }).collect()
     };
-    let mut read = Vec::new();
+    let (start, mut read) = (Instant::now(), Vec::new());
     // About 4 KiB each, and 64 a tick.
     for tick in 0..50 {
         for i in 0..64 {
@@ -197,18 +234,19 @@ fn a_guest_cant_fill_what_mods_may_keep() {
         step(&mut game, &mut []);
         read.extend(chat(&mut guests[0]));
     }
+    // They are still in the game, and can do all that names no item.
+    read.extend(catch_up(&mut game, &mut guests[0]));
     let grown = voxelcraft::interned::kept_here() - kept;
-    let most = voxelcraft::interned::Guests::EACH_AT_ONCE;
-    assert!(grown > most && grown < most + (256 << 10), "{grown} bytes");
+    let most = most_after(start);
+    assert!(grown > Guests::EACH_AT_ONCE && grown < most + (256 << 10), "{grown} bytes");
     let last = read.last().unwrap();
     assert_eq!(last, "Error: That is too much new text; wait a while");
-    // They are still in the game, and can do all that names no item.
     assert_eq!(game.online_guests(), ["Alex"]);
-    guests[0].send(Packet::Chat("hello".into())).unwrap();
-    guests[0].flush().unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    step(&mut game, &mut []);
-    assert!(chat(&mut guests[0]).contains(&"<Alex> hello".to_owned()));
+}
+
+/// What the game may keep for one guest who began at `start`.
+fn most_after(start: Instant) -> usize {
+    Guests::EACH_AT_ONCE + (start.elapsed().as_secs() as usize + 1) * Guests::EACH_A_SECOND
 }
 
 /// Values no JSON number can be reach entities through `/execute store`:
@@ -217,11 +255,8 @@ fn a_guest_cant_fill_what_mods_may_keep() {
 fn entities_stay_finite_and_load_again() {
     let (f, mut game) = server("review-nan");
     let mut guests = [join_player(&mut game, "Alex")];
-    for _ in 0..200 {
-        step(&mut game, &mut guests);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
     let spawn = game.world_spawn;
+    settle(&mut game, &mut guests, [spawn.x, spawn.z]);
     // The largest there is: a thousand times as much is infinite.
     let huge = format!("1{}", "0".repeat(308));
     let thousand = "run scoreboard players get some many";
@@ -266,10 +301,7 @@ fn entities_stay_finite_and_load_again() {
     drop(game);
     let mut game = start_test_server(&f.0);
     let mut guests = [join_player(&mut game, "Alex")];
-    for _ in 0..200 {
-        step(&mut game, &mut guests);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    settle(&mut game, &mut guests, [spawn.x, spawn.z]);
     look(&mut game, "loaded again", &mut wrong);
     assert_eq!(wrong, Vec::<String>::new());
 }
@@ -292,11 +324,8 @@ fn blasts_are_paid_for_by_who_they_reach() {
     const BLASTS: usize = 40;
     let mut game = start_test_server(&f.0);
     let mut guests = [join_player(&mut game, "Alex")];
-    command(&mut game, "forceload add 0 0 15 15");
-    for _ in 0..200 {
-        step(&mut game, &mut guests);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    command(&mut game, "forceload add -16 -16 31 31");
+    settle(&mut game, &mut guests, [8, 8]);
     let mods = game.mods.server.clone();
     let bomb = |game: &mut Game| {
         mods.refill();
@@ -339,25 +368,19 @@ fn a_guest_with_a_book_doesnt_stop_what_mods_do() {
         Some(payload) => format!("{:?}", payload.get()),
         None => String::new(),
     };
-    let (mut last, mut books) = (written(&game), 0);
+    let (start, mut last, mut books) = (Instant::now(), written(&game), 0);
     // 360 KB each.
     for tick in 0..60 {
         let pages = (0..100).map(|page| format!("{tick:06}{page:03}{}", "n".repeat(900))).collect();
         guests[0].send(Packet::Book { pages, title: None, offhand: false }).unwrap();
-        guests[0].flush().unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(1));
-        step(&mut game, &mut guests);
+        catch_up(&mut game, &mut guests[0]);
         let now = written(&game);
         books += usize::from(now != last);
         last = now;
     }
-    // A packet may arrive a tick late.
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    step(&mut game, &mut guests);
     assert!(books >= 20 && !written(&game).contains("000059000n"), "{books} books, and the last was refused");
     let grown = voxelcraft::interned::kept_here() - kept;
-    let most = voxelcraft::interned::Guests::EACH_AT_ONCE;
-    assert!(grown > most / 2 && grown < most + (1 << 20), "{grown} bytes");
+    assert!(grown > Guests::EACH_AT_ONCE / 2 && grown < most_after(start) + (1 << 20), "{grown} bytes");
     // Other tests' mods may keep a little at the same time.
     assert!(voxelcraft::interned::kept_by_mods() - mods < 4 << 20);
     ok(&mut game, probe);

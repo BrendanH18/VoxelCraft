@@ -140,12 +140,14 @@ fn a_guest_is_an_entity_like_any_other() {
     assert_eq!(ok(&mut game, on("get", json!({})))["vehicle"], pig);
     assert_eq!(ok(&mut game, on("ride", json!({"vehicle": null}))), true);
 
-    // To another level, where everything still reaches them.
-    ok(&mut game, on("teleport", json!({"pos": [8.5, 100, 8.5], "level": NETHER})));
+    // To another level, where everything still reaches them. There is only
+    // air at that height, so the floor comes first: while the land around it
+    // loads they would fall and be hurt.
+    game.open_level(Dimension::Nether);
+    let stand = floor(&mut game, &mut alex, NETHER, [8, 100, 8]);
+    ok(&mut game, on("teleport", json!({"pos": stand, "level": NETHER})));
     assert!(run(&mut game, on("get", json!({}))).unwrap_err().contains("no player"), "on the way");
     arrive(&mut game, &mut alex);
-    let stand = floor(&mut game, &mut alex, NETHER, [8, 100, 8]);
-    ok(&mut game, on("teleport", json!({"pos": stand})));
     step(&mut game, &mut alex);
     let there = ok(&mut game, on("get", json!({})));
     assert_eq!((&there["level"], &there["pos"]), (&json!(NETHER), &json!(stand)));
