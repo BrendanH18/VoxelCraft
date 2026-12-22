@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "bell_shop"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "voxelcraft-mod",
+]
+
+[[package]]
 name = "day_clock"
 version = "1.0.0"
 dependencies = [
@@ -42,6 +50,14 @@ dependencies = [
 
 [[package]]
 name = "rainy_day"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "voxelcraft-mod",
+]
+
+[[package]]
+name = "screens"
 version = "1.0.0"
 dependencies = [
  "serde",
@@ -114,6 +130,13 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "way_back"
+version = "1.0.0"
+dependencies = [
+ "voxelcraft-mod",
 ]
 
 [[package]]

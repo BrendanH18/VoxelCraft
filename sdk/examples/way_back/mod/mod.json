@@ -1,0 +1,10 @@
+{
+  "id": "way_back",
+  "name": "Way Back",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "A key remembers where you are, and a pointer leads you back.",
+  "authors": ["The VoxelCraft contributors"],
+  "license": "MIT OR Apache-2.0",
+  "client": "way_back.wasm"
+}

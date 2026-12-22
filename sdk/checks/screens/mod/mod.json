@@ -1,0 +1,11 @@
+{
+  "id": "screens",
+  "name": "Screens Check",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Runs what the crate has for players and their screens in the real game.",
+  "authors": ["The VoxelCraft contributors"],
+  "license": "MIT OR Apache-2.0",
+  "server": "screens.wasm",
+  "client": "screens.wasm"
+}

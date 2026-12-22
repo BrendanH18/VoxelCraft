@@ -552,6 +552,10 @@ impl<'de> Deserialize<'de> for Slot {
 
 /// What is in each of a player's slots but the ender chest's.
 ///
+/// The game writes an item's name and lore in a form of its own, so what
+/// comes back isn't always `==` to what the mod gave. To find an item again
+/// use [`Take::exactly`].
+///
 /// ```no_run
 /// use voxelcraft_mod::player::{self, Slot};
 /// # fn f(player: voxelcraft_mod::Uuid) -> voxelcraft_mod::Result {

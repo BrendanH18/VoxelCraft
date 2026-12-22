@@ -50,14 +50,17 @@ CARGO_NET_OFFLINE=false sdk sfw cargo fetch --locked
 sdk cargo build --locked --release --workspace --target "$wasm"
 
 mods=$target/mods
-rm -rf "$mods"
-for example in sdk/examples/*/; do
-    name=$(basename "$example")
-    mkdir -p "$mods/$name"
-    cp -R "$example/mod/." "$mods/$name/"
+rm -rf "$mods" "$target/checks"
+# The mods in sdk/checks are only for the game's tests, and go beside these.
+for source in sdk/examples/*/ sdk/checks/*/; do
+    name=$(basename "$source")
+    to=$mods/$name
+    case "$source" in sdk/checks/*) to=$target/checks/$name ;; esac
+    mkdir -p "$to"
+    cp -R "$source/mod/." "$to/"
     # A mod of content only has no code to build.
-    if [ -f "$example/Cargo.toml" ]; then
-        cp "$target/$wasm/release/$name.wasm" "$mods/$name/"
+    if [ -f "$source/Cargo.toml" ]; then
+        cp "$target/$wasm/release/$name.wasm" "$to/"
     fi
 done
 echo "build-mods: the mods are in $mods"
