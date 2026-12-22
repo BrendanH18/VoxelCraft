@@ -307,7 +307,7 @@ fn heard(game: &Game, id: &str) -> Vec<Value> {
         let keys: Vec<String> = me.storage.keys("").map(String::from).collect();
         let mut all = Vec::new();
         for k in keys {
-            all.push(me.storage.get(&k).cloned().unwrap());
+            all.push(me.storage.get(&k).unwrap());
             me.storage.delete(&k);
         }
         all

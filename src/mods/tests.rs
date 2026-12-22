@@ -89,7 +89,7 @@ impl Folder {
 pub(crate) fn heard(mods: &Mods, id: &str) -> Vec<Value> {
     mods.with_me(id, |me| {
         let keys: Vec<String> = me.storage.keys("").map(str::to_owned).collect();
-        keys.iter().map(|k| me.storage.get(k).unwrap().clone()).collect()
+        keys.iter().map(|k| me.storage.get(k).unwrap()).collect()
     })
     .unwrap()
 }
@@ -838,7 +838,7 @@ fn replies_that_are_too_long_cost_fuel_too() {
     let mods = f.start();
     let long = "x".repeat(250);
     for i in 0..5_000 {
-        mods.with_me("puppet", |me| me.storage.set(&format!("{long}{i}"), json!(0)).unwrap());
+        mods.with_me("puppet", |me| me.storage.set(&format!("{long}{i}"), &json!(0)).unwrap());
     }
     let keys = json!({"op": "storage.keys"});
     assert_eq!(op(&mods, keys.clone(), None), Err("the reply is longer than 1 MiB".into()));
@@ -961,7 +961,7 @@ fn large_requests_and_replies_are_errors() {
     assert_eq!(mods.call("long", Event::Message, json!({}), None), Ok(None));
     let half = "x".repeat(limits::MESSAGE_BYTES / 2);
     mods.with_me("puppet", |me| {
-        me.storage.set("a", json!([half.clone(), half.clone()])).unwrap();
+        me.storage.set("a", &json!([half.clone(), half.clone()])).unwrap();
     });
     assert_eq!(
         op(&mods, json!({"op": "storage.get", "key": "a"}), None).unwrap_err(),

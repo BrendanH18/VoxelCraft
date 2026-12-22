@@ -204,7 +204,7 @@ fn treasure_hunt_buries_rings_and_counts() {
     let mut game = stage(&f);
     let key = voxelcraft::commands::offline_uuid("Host");
     let waiting = |g: &Game| -> Option<IVec3> {
-        let at = g.mods.server.with_me("treasure_hunt", |me| me.storage.get(&key).cloned()).unwrap()?;
+        let at = g.mods.server.with_me("treasure_hunt", |me| me.storage.get(&key)).unwrap()?;
         let n = |i: usize| at[i].as_i64().unwrap() as i32;
         Some(IVec3::new(n(0), n(1), n(2)))
     };
@@ -336,7 +336,7 @@ fn bodyguard_follows_fights_and_is_remembered() {
     assert!(types(&mut game, "/bodyguard dismiss").contains("Farewell"));
     game.tick();
     assert!(guard(&game).is_none());
-    let kept = game.mods.server.with_me("bodyguard", |me| me.storage.get("guards").cloned());
+    let kept = game.mods.server.with_me("bodyguard", |me| me.storage.get("guards"));
     assert_eq!(kept.unwrap(), Some(json!({})));
     game.close_mods();
     assert_eq!(logged("bodyguard"), [""; 0]);

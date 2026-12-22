@@ -15,12 +15,12 @@ pub static GROUP: Group = Group {
 
 /// `storage.get {key}`: the value, or null.
 fn get(ctx: &mut Ctx, args: &Args) -> OpResult {
-    Ok(ctx.me.storage.get(args.str("key")?).cloned().unwrap_or_default())
+    Ok(ctx.me.storage.get(args.str("key")?).unwrap_or_default())
 }
 
 /// `storage.set {key, value}`.
 fn set(ctx: &mut Ctx, args: &Args) -> OpResult {
-    ctx.me.storage.set(args.str("key")?, args.value("value"))?;
+    ctx.me.storage.set(args.str("key")?, &args.value("value"))?;
     Ok(Value::Null)
 }
 

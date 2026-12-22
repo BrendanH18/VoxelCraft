@@ -307,10 +307,12 @@ fn resident() -> f64 {
     pages * 4096.0 / 1024.0 / 1024.0
 }
 
-/// Stored JSON is measured as text and kept as a tree.
+/// What a mod stores and what its timers carry is kept as the text it is
+/// counted as. Look at it here: run alone, 4 MiB of `[{"":0},…]` took
+/// 548 MiB as a tree.
 #[test]
-#[ignore = "review: the memory of stored JSON"]
-fn stored_json_takes_about_the_memory_it_is_counted_as() {
+#[ignore = "a measurement of memory"]
+fn how_much_memory_stored_json_takes() {
     let f = Folder::new("json-memory");
     f.code("puppet", &puppet());
     let mods = f.start();
