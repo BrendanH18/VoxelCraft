@@ -244,7 +244,8 @@ impl Game {
             return;
         }
         let list = self.mods.keys.list.clone();
-        let on: Vec<usize> = (0..list.len()).filter(|i| self.settings.keys.get_mod(&list[*i]) == input).collect();
+        let bound = |key: &ModKey| input != Input::Unbound && self.settings.keys.get_mod(key) == input;
+        let on: Vec<usize> = (0..list.len()).filter(|i| bound(&list[*i])).collect();
         let seat = self.lan.profile.clone();
         for key in on {
             self.mod_key_down(Held { key, seat: seat.clone(), by: By::Input(input) });

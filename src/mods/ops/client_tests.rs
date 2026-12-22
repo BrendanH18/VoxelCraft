@@ -10,7 +10,6 @@ use crate::mods::ops::hud::{Align, Anchor, Bar, Element, Frame, Hud, Image, Item
 use crate::mods::ops::key::Pad;
 use crate::mods::{Event, Installed, Mods, WorldInfo};
 use crate::text::Text;
-use serde_json::from_value;
 
 #[allow(dead_code)]
 #[path = "../../../tests/fixtures/mods/support.rs"]
@@ -826,17 +825,93 @@ fn random_requests_are_answered() {
 }
 
 #[test]
-fn the_json_of_a_scene_is_a_value() {
-    // `from_value` keeps the examples of the design honest: a held item's
-    // form is the one operations take.
+fn a_held_item_can_be_shown_as_it_was_told() {
     let (_f, mods) = puppets("held", &["puppet"]);
     let mut shown = scene();
     shown.seats[0].player.held = values_item("minecraft:apple");
     mods.show(shown);
     let held = op(&mods, json!({"op": "client.player"})).unwrap()["held"].clone();
-    let id: String = from_value(held["id"].clone()).unwrap();
-    assert_eq!(id, "minecraft:apple");
+    assert_eq!(held["id"], "minecraft:apple");
     set(&mods, "a", json!([{"type": "item", "item": held}])).unwrap();
+}
+
+/// Whether the design shows a reply as the game gives it: the same fields,
+/// with values of the same kind. A null says nothing about the kind.
+fn same_form(path: &str, shown: &Value, given: &Value) {
+    match (shown, given) {
+        (Value::Null, _) | (_, Value::Null) => {}
+        (Value::Object(a), Value::Object(b)) => {
+            let names = |o: &serde_json::Map<String, Value>| o.keys().cloned().collect::<Vec<_>>();
+            assert_eq!(names(a), names(b), "{path}");
+            for (k, v) in a {
+                same_form(&format!("{path}.{k}"), v, &b[k]);
+            }
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            for (a, b) in a.iter().zip(b) {
+                same_form(&format!("{path}[]"), a, b);
+            }
+        }
+        (Value::Number(a), Value::Number(b)) => assert_eq!(a.is_f64(), b.is_f64(), "{path}: {a} and {b}"),
+        _ => assert_eq!(std::mem::discriminant(shown), std::mem::discriminant(given), "{path}"),
+    }
+}
+
+#[test]
+fn the_examples_of_the_design_are_right() {
+    let text = include_str!("../../../docs/mods.md").replace("\r\n", "\n");
+    let text = &text[text.find("\n## Client code\n").unwrap() + 1..];
+    let text = &text[..text.find("\n## ").unwrap()];
+    let blocks: Vec<Vec<Value>> = text
+        .split("```json\n")
+        .skip(1)
+        .map(|b| {
+            let json = &b[..b.find("```").unwrap()];
+            serde_json::Deserializer::from_str(json).into_iter().collect::<Result<_, _>>().expect(json)
+        })
+        .collect();
+
+    // The keys belong to the start, with the others in a message.
+    let keys: Vec<Value> = blocks.iter().filter(|b| b[0]["op"] == "key.register").map(|b| b[0].clone()).collect();
+    let f = Folder::new("examples", &[("magic", echo(&keys)), ("puppet", puppet())]);
+    let (installed, mods) = f.start();
+    assert_eq!((keys.len(), installed.client_keys()[0].keys.len()), (1, 1));
+    let mut shown = scene();
+    shown.seats[0].player.held = values_item("minecraft:apple");
+    mods.show(shown);
+
+    let mut seen = std::collections::BTreeSet::new();
+    for block in &blocks {
+        let first = &block[0];
+        let kind = ["op", "type", "event"].iter().find_map(|k| first[k].as_str()).unwrap();
+        seen.insert(kind);
+        if first.get("type").is_some() {
+            set(&mods, "example", json!([first])).unwrap();
+        } else if first.get("op").is_some() && kind != "key.register" {
+            let given = op(&mods, first.clone()).unwrap_or_else(|e| panic!("{first}: {e}"));
+            match block.get(1) {
+                Some(reply) if kind == "screen.text_size" => assert_eq!(reply["ok"], given),
+                Some(reply) => same_form(kind, &reply["ok"], &given),
+                None => {}
+            }
+        }
+    }
+    let all = [
+        "bar",
+        "client.player",
+        "hud.clear",
+        "hud.remove",
+        "hud.set",
+        "image",
+        "item",
+        "key.pressed",
+        "key.register",
+        "rect",
+        "screen.info",
+        "screen.text_size",
+        "text",
+    ];
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), all);
 }
 
 fn values_item(id: &str) -> Option<Stack> {

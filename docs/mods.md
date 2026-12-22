@@ -536,13 +536,18 @@ option. Fractions are allowed, and edges fall on whole pixels of the window.
 | `elements` | required | The elements below. An empty list shows nothing |
 | `anchor` | `"top_left"` | `top_left`, `top`, `top_right`, `left`, `center`, `right`, `bottom_left`, `bottom` or `bottom_right` of the view |
 | `x`, `y` | 0 | How far the list is from that edge, inward: from the right edge leftward and from the bottom upward. From the middle, rightward and downward. -4096 to 4096 |
-| `width`, `height` | what its elements take, from (0, 0) | The size of the box that is placed at the anchor, 0 to 8192. It doesn't clip. Give it to keep a list still while its text changes |
+| `width`, `height` | the box around (0, 0) and every element | The size of the box that is placed at the anchor, 0 to 8192. It doesn't clip. Give it to keep a list still while its text changes |
 | `seat` or `player` | every seat | Whose view. A list for every seat is also for those who join later |
 
-Elements are placed from the top left corner of that box. A list for one seat is
-shown there in place of every seat's list with that id; an empty one hides it.
-Setting a list for every seat removes the seats' own with that id. A seat's
-lists go when its player leaves the window.
+Elements are placed from (0, 0), which is the top left corner of a box whose size
+is given. Otherwise the box grows left and up as well, for elements with a
+negative place and text aligned to the right or the center, and (0, 0) is where
+that leaves it: a text aligned to the right at 0 in a `top_right` list ends at the
+edge of the view.
+
+A list for one seat is shown there in place of every seat's list with that id;
+an empty one hides it. Setting a list for every seat removes the seats' own with
+that id. A seat's lists go when its player leaves the window.
 
 ```json
 {"op": "hud.set", "id": "mana", "anchor": "bottom_left", "x": 4, "y": 4, "elements": [

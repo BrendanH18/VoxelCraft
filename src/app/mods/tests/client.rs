@@ -5,9 +5,9 @@ use super::support::echo;
 use super::*;
 use crate::app::keys::{Action, Input};
 use crate::app::options::{KeyBinds, OptionsHost};
-use crate::item::Dial;
 use crate::render::ui::{GLYPH, IMAGE, SOLID, Ui, UiVertex};
 use gilrs::Button;
+use voxelcraft::mods::limits;
 use voxelcraft::mods::ops::hud::{Element, Hud};
 use voxelcraft::resource_pack::textures::{Image, encode_png};
 use winit::event::MouseButton;
@@ -42,7 +42,7 @@ fn hud(id: &str, more: Value, elements: Value) -> Value {
 /// What the mods add to a view, as its physical corners, layer and colour.
 fn drawn_in(game: &Game, seat: &str, (w, h, scale): (f32, f32, f32)) -> Vec<UiVertex> {
     let mut ui = Ui::with_scale(w, h, scale);
-    game.mods_hud_ui(&mut ui, seat, Dial::default);
+    game.mods_hud_ui(&mut ui, seat, || game.dial_of(&game.session.player));
     ui.verts
 }
 
@@ -314,8 +314,12 @@ fn each_seat_has_its_own_hud_and_keys() {
     };
     let green = [0.0, 1.0, 0.0, 1.0];
     ask(&mut game, hud("mine", json!({"player": player_uuid("Player2")}), rect("#00FF00")));
-    let colours = |game: &Game, seat: &str| quads(&drawn(game, seat)).iter().map(|q| q.1).collect::<Vec<_>>();
-    assert_eq!((colours(&game, "Host"), colours(&game, "Player2")), (vec![RED], vec![green, RED]));
+    // The rectangles: `echo` shows what it hears as items.
+    let colours = |game: &Game, seat: &str| {
+        let solid: Vec<UiVertex> = drawn(game, seat).into_iter().filter(|v| v.layer == SOLID).collect();
+        quads(&solid).iter().map(|q| q.1).collect::<Vec<_>>()
+    };
+    assert_eq!((colours(&game, "Host"), colours(&game, "Player2")), (vec![RED], vec![RED, green]));
     // Its own view draws it, unless F1 hides it.
     let count = |game: &Game| {
         let bot = &game.agents.players["Player2"];
@@ -587,8 +591,8 @@ fn a_hostile_hud_costs_a_frame_only_so_much() {
     ask(&mut game, "aa", json!({"op": "hud.clear"}));
     let far = json!([{"type": "rect", "x": 4000, "width": 5, "height": 5, "color": "red"},
         {"type": "text", "y": -50, "text": "above"}]);
-    ask(&mut game, "aa", hud("far", json!({}), far));
-    assert!(drawn(&game, "Host").is_empty());
+    ask(&mut game, "aa", hud("far", json!({"height": 10}), far));
+    assert_eq!(quads(&drawn(&game, "Host")), []);
 }
 
 #[test]
