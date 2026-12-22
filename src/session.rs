@@ -19,6 +19,7 @@ mod jukebox;
 mod lodestone;
 pub mod menus;
 pub mod mining;
+pub mod mod_events;
 pub mod placement;
 pub mod raid;
 pub mod ranged;
@@ -50,6 +51,8 @@ pub struct PlayerSession {
     pub mode: GameMode,
     /// v1.13 Track 0: what this player's actions tell the mods and ask them.
     pub mods: crate::mods::Mods,
+    /// v1.13 Track 5: what the mods said of the current click.
+    clicks: mod_events::Clicks,
     /// Transient workstation inputs are owned by the player, not a device.
     pub work: [Option<Stack>; 3],
     /// v0.15 Track B: the stonecutter recipe (`selectedRecipeIndex`) or loom
@@ -458,6 +461,7 @@ impl PlayerSession {
             vitals: Vitals::default(),
             mode: GameMode::Survival,
             mods: Default::default(),
+            clicks: Default::default(),
             work: [None; 3],
             work_choice: None,
             work_input: None,
@@ -515,6 +519,7 @@ impl PlayerSession {
             vitals,
             mode,
             mods: Default::default(),
+            clicks: Default::default(),
             work: [None; 3],
             work_choice: None,
             work_input: None,
@@ -585,6 +590,7 @@ impl PlayerSession {
         if self.death_counted {
             return;
         }
+        self.tell_death();
         self.count_death(entities);
         self.record_death_in(entities.dimension);
         let pos = self.player.pos;

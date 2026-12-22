@@ -1654,6 +1654,8 @@ pub struct Mob {
     pub(crate) reports: Vec<(super::PlayerId, crate::session::events::Fact)>,
     /// v1.4: the player whose hit killed it. Never saved.
     pub(super) killer: Option<super::PlayerId>,
+    /// v1.13 Track 5: the way to the mods, while one listens. Never saved.
+    pub(super) gate: Option<Box<super::mod_events::MobGate>>,
     /// v1.0 second gap round R12b: ticks since a living attacker (a mob,
     /// a player, the dragon) last hurt this mob (`tickCount −
     /// lastHurtByMobTimestamp`), which the dragon's wings read. Not saved
@@ -1885,6 +1887,7 @@ impl Mob {
             team: None,
             attributes: None,
             custom: None,
+            gate: None,
             intent: None,
             waypoint_icon: None,
             portal_cooldown: 0,
@@ -2172,6 +2175,7 @@ impl Mob {
                     sound: MobSound::Event(crate::event_cues::Cue::ThornsHit),
                     pos: self.pos,
                 });
+                self.expect_hit("thorns", Some(super::trident::Owner::Player(target.id)));
                 if self.damage_bypassing_wolf_armor(back, Some(-knockback * 0.5 + DVec3::Y * 3.0), rng) {
                     events.push(EntityEvent::MobKilled {
                         kind: self.kind,
@@ -2414,6 +2418,12 @@ impl Mob {
     }
 
     pub fn refuses_hit(&self, amount: f32) -> bool {
+        // v1.13 Track 5: a mod is asked about a hit that would land.
+        self.refuses_hit_itself(amount) || self.mods_refuse_hit(amount, false)
+    }
+
+    /// [`Mob::refuses_hit`] without the mods.
+    pub(super) fn refuses_hit_itself(&self, amount: f32) -> bool {
         // v0.16 Track C: `WitherBoss.hurtServer` refuses everything while it
         // charges, and arrows (`AbstractArrow`, tridents too) once its armor
         // is up at half health.
@@ -2462,7 +2472,7 @@ impl Mob {
     fn damage_typed(&mut self, amount: f32, knockback: Option<DVec3>, bypass_wolf_armor: bool, rng: &mut Rng) -> bool {
         self.hurt_server_entry();
         // `isInvulnerableTo` refuses the hit before any knockback.
-        if self.refuses_hit(amount) {
+        if self.turns_hit_away(amount, knockback.is_some()) {
             self.blow = None;
             return false;
         }
@@ -2501,6 +2511,11 @@ impl Mob {
             self.vel += push * crate::knockback::TICK_RATE;
             return false;
         }
+        // v1.13 Track 5: a mod refuses the hurt, not the push.
+        if self.gate.is_some() && !self.refuses_hit_itself(amount) && self.turns_hit_away(amount, true) {
+            self.vel += push * crate::knockback::TICK_RATE;
+            return false;
+        }
         self.hit_cause = Some(Cause::TNT);
         let killed = self.take_damage(amount, true, false, rng);
         self.vel += push * crate::knockback::TICK_RATE;
@@ -2533,7 +2548,7 @@ impl Mob {
     ) -> bool {
         self.hurt_server_entry();
         // `isInvulnerableTo` refuses the hit before any knockback.
-        if self.refuses_hit(amount) {
+        if self.turns_hit_away(amount, true) {
             self.blow = None;
             return false;
         }
@@ -2591,6 +2606,9 @@ impl Mob {
 
     fn take_damage(&mut self, amount: f32, attacked: bool, bypass_wolf_armor: bool, rng: &mut Rng) -> bool {
         self.last_resisted = 0.0;
+        // v1.13 Track 5: what the mods hear of it if it lands.
+        let told = self.gate.is_some().then(|| self.hit_told(attacked));
+        self.end_hit();
         // R13b: this hit's player source, if a player is behind it.
         let source = self.hit_player.take();
         let blow = self.blow.take();
@@ -2740,7 +2758,11 @@ impl Mob {
         let max = self.own_max_health();
         let cracks = |health: f32| [0.75, 0.5, 0.25].iter().filter(|&&f| health / max < f).count();
         let cracked = cracks(self.health);
-        self.health -= self.effects.absorb(amount);
+        let taken = self.effects.absorb(amount);
+        self.health -= taken;
+        if let Some(told) = told {
+            self.tell_hit(told, dealt, taken);
+        }
         if self.kind == MobKind::IronGolem && cracks(self.health) != cracked {
             self.cry_after = Some(MobSound::Event(crate::event_cues::Cue::IronGolemDamage));
         }
@@ -2955,6 +2977,7 @@ impl Mob {
     }
 
     pub(super) fn player_hit(&mut self) {
+        self.note_unhurt();
         self.player_hit_left = 5.0;
         self.hurt_by_mob_ticks = 0;
     }
@@ -3108,6 +3131,7 @@ impl Mob {
         // R13b: a hit's player source never outlives its hit.
         self.hit_player = None;
         self.blow = None;
+        self.end_hit();
         if let Some(s) = &mut self.creaking {
             s.hit_cooldown = (s.hit_cooldown - dtf).max(0.0);
         }
@@ -3142,7 +3166,10 @@ impl Mob {
             // (`hurtServer(magic, 1)`, `hurtServer(wither, 1)`), so the hurt
             // cooldown refuses a second 1 in the same tick.
             let poison = outcome.poison.min((self.health - 1.0).max(0.0));
-            for damage in [poison, outcome.wither, outcome.damage] {
+            for (damage, cause) in [(poison, "magic"), (outcome.wither, "wither"), (outcome.damage, "magic")] {
+                if damage > 0.0 {
+                    self.expect_hit(cause, None);
+                }
                 if damage > 0.0 && self.alive() && self.damage_bypassing_wolf_armor(damage, None, rng) {
                     events.push(EntityEvent::MobKilled {
                         kind: self.kind,

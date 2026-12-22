@@ -167,6 +167,10 @@ impl Actor<'_> {
         let slot = self.body.actions.selected;
         let spear = self.held().is_some_and(voxelcraft::weapons::is_spear);
         let result = self.session.attack_in(slot, self.world, self.entities, self.sprinting);
+        // v1.13 Track 5: an attack a mod refused isn't one on the block behind.
+        if result.is_err_and(|e| e == voxelcraft::session::mod_events::REFUSED) {
+            return true;
+        }
         if let Ok(Outcome::Jab { tool_broken, attack, hit, lunge, from, reach, .. }) = result {
             super::items::weapon_sound(self.audio, attack, from);
             if let Some(hit) = hit {
@@ -232,6 +236,14 @@ impl Actor<'_> {
         self.body.right_held = pressed;
         self.body.used_once = false;
         self.body.main_used = false;
+        // v1.13 Track 5: a mod can refuse the click before anything answers
+        // it; a held button asks again when it repeats.
+        if !pressed {
+            self.session.end_click();
+        } else if self.click_refused() {
+            self.body.action_cooldown = ACTION_REPEAT;
+            return;
+        }
         if pressed && !self.equip_held() && !self.start_draw() {
             if self.held().is_none_or(|i| i.food().is_none()) {
                 self.hand.swing();
@@ -495,6 +507,16 @@ impl Actor<'_> {
         // the elytra's too) plays from the slot change, as `onEquipItem`
         // plays it for every way into the slot (`PlayerSession::equip_sounds`).
         self.session.equip_held(slot, self.world)
+    }
+
+    /// v1.13 Track 5: whether a mod refuses this press of the use button.
+    /// Under spawn protection only an entity can be clicked.
+    fn click_refused(&mut self) -> bool {
+        if !self.session.mods.is_on() {
+            return false;
+        }
+        let spare = self.spawn_protected(false);
+        self.session.click_refused(self.body.actions.selected, self.world, self.entities, spare)
     }
 
     fn start_draw(&mut self) -> bool {

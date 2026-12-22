@@ -293,6 +293,7 @@ impl super::Entities {
                             continue;
                         }
                         if m.kind == MobKind::Turtle {
+                            m.expect_hit("lightning_bolt", None);
                             if m.damage(f32::MAX, None, &mut self.rng) && !m.baby {
                                 bowls.push(m.pos);
                                 self.pending_sounds.push(EntityEvent::MobKilled {

@@ -2010,6 +2010,7 @@ impl World {
             slot.set_block(l.x as usize, l.y as usize, l.z as usize, block);
             slot.modified = true;
             slot.unsaved = true;
+            self.mods.block_changed(self.generator.dimension, p, old, block);
         }
         // Fire ages are saved state, but all ages have identical geometry
         // and lighting: don't invalidate meshes or copy light snapshots.

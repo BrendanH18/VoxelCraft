@@ -34,6 +34,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{PoisonError, RwLock};
 
 use glam::{DVec3, IVec3};
 use serde_json::{Value, json};
@@ -269,6 +270,9 @@ pub(super) struct Wanted {
     after: [AtomicU64; 2],
     before: [AtomicU64; 2],
     blocks: Box<[AtomicU64; BLOCK_WORDS]>,
+    /// The mods that listen to their own blocks: rarely changed, and read
+    /// only after [`Wanted::after`] said that one does.
+    own: RwLock<Vec<(String, Bits)>>,
 }
 
 impl Default for Wanted {
@@ -277,6 +281,7 @@ impl Default for Wanted {
             after: Default::default(),
             before: Default::default(),
             blocks: Box::new([const { AtomicU64::new(0) }; BLOCK_WORDS]),
+            own: RwLock::default(),
         }
     }
 }
@@ -300,17 +305,28 @@ impl Wanted {
         self.blocks.get(at / 64).is_some_and(|w| w.load(Ordering::Relaxed) & (1 << (at % 64)) != 0)
     }
 
+    /// Whether the mod `id` listens to an event about its own blocks.
+    pub fn by(&self, id: &str, e: Event) -> bool {
+        let own = self.own.read().unwrap_or_else(PoisonError::into_inner);
+        own.iter().any(|(mod_id, after)| mod_id == id && after.has(e))
+    }
+
     /// Takes over what the running mods want now.
-    pub fn refresh<'a>(&self, mods: impl Iterator<Item = &'a Subscriptions>) {
+    pub fn refresh<'a>(&self, mods: impl Iterator<Item = (&'a str, &'a Subscriptions)>) {
         let (mut after, mut before) = (Bits::default(), Bits::default());
         let mut blocks = Box::new([0u64; BLOCK_WORDS]);
-        for m in mods {
+        let mut own = Vec::new();
+        for (id, m) in mods {
+            if m.after.has(Event::BlockRandomTick) || m.after.has(Event::BlockNeighbour) {
+                own.push((id.to_owned(), m.after));
+            }
             after.add(m.after);
             before.add(m.before);
             for (all, one) in blocks.iter_mut().zip(m.states.iter().flat_map(|s| s.iter())) {
                 *all |= one;
             }
         }
+        *self.own.write().unwrap_or_else(PoisonError::into_inner) = own;
         for i in 0..2 {
             self.after[i].store(after.0[i], Ordering::Relaxed);
             self.before[i].store(before.0[i], Ordering::Relaxed);
@@ -424,7 +440,7 @@ mod tests {
         assert!(s.watch(&["minecraft:nonsense".into()]).unwrap_err().contains("minecraft:nonsense"));
         assert!(s.watches(Block::STONE), "a refused list changes nothing");
         let wanted = Wanted::default();
-        wanted.refresh([&s].into_iter());
+        wanted.refresh([("tester", &s)].into_iter());
         assert!(wanted.block(Block::STONE) && !wanted.block(Block::DIRT) && !wanted.block(Block(u16::MAX)));
     }
 

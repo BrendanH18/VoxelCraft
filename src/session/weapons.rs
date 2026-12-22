@@ -5,6 +5,8 @@
 //! spear's jab with Lunge (`PiercingWeapon`, through `attack`).
 
 use super::events::Trigger;
+use crate::entity::targets::Key;
+use crate::inventory::HOTBAR_SLOTS;
 use glam::DVec3;
 
 use super::PlayerSession;
@@ -193,6 +195,10 @@ impl PlayerSession {
             self.weapons.stabbed.push((uid, clock));
             let target_along = look.dot(m.vel);
             let Some(contact) = kinetic.contact(used, along, target_along, 1.0, true) else { continue };
+            // v1.13 Track 5: a mod can spare it from this contact.
+            if self.attack_refused(entities, super::mod_events::Struck::Entity(Key::Mob(i)), slot) {
+                continue;
+            }
             let stab = crate::entity::weapon_hits::Stab {
                 held: stack,
                 damage: contact.damage.then_some(contact.amount),
@@ -369,6 +375,7 @@ impl PlayerSession {
             s.damage = (s.damage + 1).min(max - 1);
         }
         let stack = self.inventory.get(slot)?;
+        self.tell_item_used(Some(stack), false, None, true);
         self.record(super::events::PlayerEvent::Used(stack.item));
         let eye = self.player.eye();
         if strength == 0.0 {
@@ -456,6 +463,10 @@ impl PlayerSession {
             m.alive() && m0.cmplt(max).all() && m1.cmpgt(min).all()
         });
         let mut shot = None;
+        // v1.13 Track 5: a mob a mod spares is spun past.
+        let trident = (0..HOTBAR_SLOTS).find(|&s| self.inventory.get(s) == Some(spin.stack)).unwrap_or(0);
+        let hit =
+            hit.filter(|&i| !self.attack_refused(entities, super::mod_events::Struck::Entity(Key::Mob(i)), trident));
         if let Some(i) = hit {
             let strength = self.attack_strength_for_spin();
             let held = Some(spin.stack);

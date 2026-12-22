@@ -236,12 +236,18 @@ impl Screen<'_> {
         }
         if let SlotRef::Palette(s) = slot {
             let stack = Stack { count: if whole { s.max() } else { 1 }, ..s };
-            st::toss(self.session, self.entities, stack);
+            if !self.session.refuses_drop(stack) {
+                st::toss(self.session, self.entities, stack);
+            }
             return;
         }
         if is_result(slot) {
             let mut first: Option<Item> = None;
             for _ in 0..64 {
+                // v1.13 Track 5: what a mod won't have dropped isn't made.
+                if self.slot_now(slot).is_some_and(|s| self.session.refuses_drop(s)) {
+                    break;
+                }
                 self.click_slot(slot, false);
                 let Some(taken) = self.session.inventory.cursor.take() else { break };
                 st::toss(self.session, self.entities, taken);
@@ -261,7 +267,11 @@ impl Screen<'_> {
             if !c.may_pickup(i) {
                 return None;
             }
-            c.take(i, if whole { s.count } else { 1 })
+            let count = if whole { s.count } else { 1 };
+            if c.screen.session.refuses_drop(Stack { count, ..s }) {
+                return None;
+            }
+            c.take(i, count)
         });
         if let Some(t) = thrown {
             st::toss(self.session, self.entities, t);

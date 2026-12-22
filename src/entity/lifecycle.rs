@@ -83,12 +83,17 @@ impl Entities {
             if m.dying.is_none() || m.death_told || m.health > 0.0 {
                 continue;
             }
+            self.tell_mob_death(m);
             if let Some(player) = m.killer {
                 self.deeds.push(player, Deed::Event(PlayerEvent::Killed(m.kind)));
             }
             if let Some(player) = m.killed_by().map(|(player, _)| player).or(m.killer) {
                 self.deeds.push(player, Deed::Stat(Custom::MobKills));
             }
+        }
+        let slain = self.fight.as_ref().and_then(|f| f.dragon.as_ref()).filter(|d| d.slain.is_some());
+        if let Some(d) = slain {
+            self.tell_dragon_death(d);
         }
         let fight = self.fight.as_mut().and_then(|f| f.dragon.as_mut());
         for d in fight.into_iter().chain(self.wild_dragons.dragons.iter_mut().map(|w| &mut w.dragon)) {
@@ -771,6 +776,7 @@ impl Entities {
                 }
                 let before = f.pos;
                 let from = events.len();
+                sculk.flies(if f.large { "fireball" } else { "small_fireball" }, Default::default());
                 let keep = f.update(dt, world, ctx, mobs, &carts, &boss, &mut events);
                 if let (Some(i), Some(super::trident::Owner::Player(by))) = (f.struck.take(), f.owner) {
                     hits.push((i, by));
@@ -832,6 +838,7 @@ impl Entities {
                 let was_stuck = a.is_stuck();
                 let before = a.pos;
                 let from = tick.events.len();
+                sculk.flies(if a.spectral { "spectral_arrow" } else { "arrow" }, a.uuid);
                 let keep = a.update(&mut tick, &others, Some(&mut targets));
                 // v1.12 Track 5: a shulker this arrow hit reacts inside the
                 // hit, before the next arrow flies.
@@ -861,6 +868,7 @@ impl Entities {
                     return true;
                 }
                 let from = tick.events.len();
+                sculk.flies("ender_pearl", Default::default());
                 let keep = p.update(&mut tick, gateways.as_deref_mut());
                 if tick.events.len() > from {
                     super::shulker::react_to_hits(tick.mobs, world, tick.rng, sculk, tick.events, &mut born);
@@ -880,6 +888,7 @@ impl Entities {
                     return true;
                 }
                 let from = tick.events.len();
+                sculk.flies(if p.lingering { "lingering_potion" } else { "splash_potion" }, Default::default());
                 let keep = p.update(&mut tick);
                 if tick.events.len() > from {
                     super::shulker::react_to_hits(tick.mobs, world, tick.rng, sculk, tick.events, &mut born);
@@ -900,6 +909,7 @@ impl Entities {
                 if t.too_high(ctx.dimension, tick.events) {
                     return false;
                 }
+                sculk.flies(t.kind.java_id(), Default::default());
                 let keep = t.update(&mut tick, &self.mob_index);
                 if tick.events.len() > from {
                     super::shulker::react_to_hits(tick.mobs, world, tick.rng, sculk, tick.events, &mut born);

@@ -125,9 +125,13 @@ impl PlayerSession {
     /// `BundleItem.dropContent`: the front stack out of the bundle in use,
     /// tossed as `Player.drop(stack, true)` tosses.
     fn throw_from_bundle(&mut self, slot: usize, entities: &mut Entities) -> Option<Emptied> {
-        let hand = if self.bundle_use.off { &mut self.inventory.offhand } else { &mut self.inventory.slots[slot] };
-        let mut bundle = (*hand)?;
+        let off = self.bundle_use.off;
+        let mut bundle = if off { self.inventory.offhand } else { self.inventory.slots[slot] }?;
         let stack = bundle::take_one(&mut bundle)?;
+        if self.refuses_drop(stack) {
+            return None;
+        }
+        let hand = if off { &mut self.inventory.offhand } else { &mut self.inventory.slots[slot] };
         *hand = Some(bundle);
         self.record(super::events::PlayerEvent::Used(bundle.item));
         super::storage::toss(self, entities, stack);

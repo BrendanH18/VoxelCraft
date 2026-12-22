@@ -81,9 +81,8 @@ impl Game {
         let (id, shape) = (self.session.id, self.session.player.collision_shape());
         let creative = self.session.mode.is_creative();
         let inventory = &mut self.session.inventory;
-        picked |=
-            self.mobs.entities.collect_tridents(id, player, shape, creative, |stack| inventory.add_stack(stack) == 0);
-        for stack in self.mobs.entities.collect_arrow_stacks(player) {
+        picked |= self.mobs.entities.take_tridents(id, player, shape, creative, inventory);
+        for stack in self.mobs.entities.take_arrow_stacks(id, player, inventory) {
             picked = true;
             let left = self.session.inventory.add_stack(stack);
             if left > 0 {
@@ -151,7 +150,9 @@ impl Game {
                 // full stack with the modifier, without touching the cell.
                 Some(super::hud::SlotRef::Palette(s)) => {
                     let stack = Stack { count: if whole_stack { s.max() } else { 1 }, ..s };
-                    voxelcraft::session::storage::toss(&mut self.session, &mut self.mobs.entities, stack);
+                    if !self.session.refuses_drop(stack) {
+                        voxelcraft::session::storage::toss(&mut self.session, &mut self.mobs.entities, stack);
+                    }
                     return;
                 }
                 // v0.17 Track D2: over a storage slot the drop key throws

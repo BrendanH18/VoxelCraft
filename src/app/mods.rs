@@ -166,6 +166,25 @@ impl Game {
         }
         self.world.mods = mods.clone();
         self.mobs.entities.mods = mods.clone();
+        self.name_players();
+    }
+
+    /// Tells the mods' code who is who, for events about a player from
+    /// where only their number is known.
+    fn name_players(&self) {
+        let host = self.has_host().then(|| (self.session.id, self.lan.profile.as_str(), self.host_dimension_now()));
+        let here = self.agents.players.iter().map(|(n, b)| (b.id, n.as_str(), self.dimension));
+        let away = self.levels.iter().flat_map(|l| l.players.iter().map(|(n, b)| (b.id, n.as_str(), l.dimension)));
+        let between = self.player_trips.iter().map(|t| (t.bot.id, t.name.as_str(), t.to));
+        self.mods.server.set_players(host.into_iter().chain(here).chain(away).chain(between));
+    }
+
+    /// The entities that came and went in every level.
+    fn tell_entities(&mut self) {
+        self.mobs.entities.tell_mods(false);
+        for level in &mut self.levels {
+            level.entities.tell_mods(false);
+        }
     }
 
     /// The start of a server tick.
@@ -192,6 +211,8 @@ impl Game {
             return;
         }
         self.mods.busy = false;
+        self.share_mods();
+        self.tell_entities();
         self.see_players();
         self.mods.server.post(Event::Tick, || json!({}));
         self.deliver_mod_events();
@@ -200,6 +221,7 @@ impl Game {
 
     /// After the network's messages were read.
     pub(super) fn poll_mods(&mut self) {
+        self.share_mods();
         self.deliver_mod_events();
     }
 
@@ -237,8 +259,11 @@ impl Game {
         let mods = self.mods.server.clone();
         let mut view = self.mod_view();
         self.with_command_server(None, |server, _| mods.deliver(Some(Access { server, view: &mut view })));
+        // The mods aren't running any more, but this is still their doing.
+        mods.set_applying(true);
         self.apply_mod_changes(view);
         self.apply_command_outputs();
+        mods.set_applying(false);
         self.mods.busy = false;
     }
 

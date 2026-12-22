@@ -200,9 +200,10 @@ impl Pearl {
                 let (min, max) = m.aabb();
                 m.alive() && next.cmpge(min).all() && next.cmple(max).all()
             }) {
-                events.push(at(mob.aabb()));
+                events.push(at(mob.aabb()).on_mob(mob));
                 // Java's pearl hit deals no damage but still knocks back.
                 let push = DVec3::new(self.vel.x, 0.0, self.vel.z).normalize_or_zero() * 2.0 + DVec3::Y * 2.0;
+                mob.expect_hit("thrown", Some(super::trident::Owner::Player(self.owner)));
                 mob.damage(0.0, Some(push), rng);
                 events.push(EntityEvent::PearlLanded { owner: self.owner, pos: mob.pos });
                 return false;
@@ -212,7 +213,7 @@ impl Pearl {
             // thrower goes to where the pearl was when the tick began
             // (`ThrownEnderpearl.onHit` teleports to `oldPosition()`).
             if let Some(struck) = boss.hit_at(next, true) {
-                events.push(boss.box_of(struck).map_or_else(|| super::projectile::landed(next), at));
+                events.push(boss.box_of(struck).map_or_else(|| super::projectile::landed(next), at).on_boss(struck));
                 if !struck.is_dragon() {
                     let blow = super::dragon::Blow::thrown(true);
                     events.push(EntityEvent::DragonStruck { hit: struck, blow, by: Some(self.owner) });

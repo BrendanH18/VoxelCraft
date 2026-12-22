@@ -580,6 +580,7 @@ impl Entities {
             } else {
                 let b = self.shulker_bullets.swap_remove(i);
                 let source = super::sculk_events::Sculk::projectile_source(None, Some(b.owner));
+                self.sculk.flies("shulker_bullet", Default::default());
                 // v1.1 Track 6 (AUT-01b): an entity hit posts at its hit location.
                 if self.sculk.land_on_entities(events, from, source) == 0 {
                     self.sculk.land(world, b.pos, b.pos - b.previous_pos, source);
@@ -719,7 +720,13 @@ impl Entities {
         )));
         if let Some(hit) = hit {
             if let Some(at) = land {
-                events.push(super::projectile::landed(at));
+                let landed = super::projectile::landed(at);
+                events.push(match hit {
+                    BulletHit::Mob(j) => landed.on_mob(&self.mobs[j]),
+                    BulletHit::Player(id) => landed.on_player(id),
+                    BulletHit::Boss(struck) => landed.on_boss(struck),
+                    BulletHit::Block => landed,
+                });
             }
             self.bullet_hit(&b, hit, world, events);
             return false;
@@ -786,6 +793,7 @@ impl Entities {
                 let m = &mut self.mobs[j];
                 m.hit_cause = Some(BULLET_CAUSE);
                 let before = m.health;
+                m.expect_hit("mob_projectile", Some(super::trident::Owner::Mob(b.owner)));
                 // v1.0 second gap round R12: the default push along the
                 // bullet's motion (it had none).
                 m.damage_pushed(BULLET_DAMAGE, &[crate::knockback::Push::projectile(b.vel)], &mut self.rng);

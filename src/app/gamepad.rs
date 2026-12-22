@@ -1549,6 +1549,9 @@ impl Game {
         let s = &mut bot.agent.session;
         let Some(stack) = s.inventory.slots[slot] else { return };
         let count = if whole_stack { stack.count } else { 1 };
+        if s.refuses_drop(Stack { count, ..stack }) {
+            return;
+        }
         s.inventory.slots[slot] = (stack.count > count).then_some(Stack { count: stack.count - count, ..stack });
         body.actions.reset();
         s.cancel_mining();

@@ -108,6 +108,10 @@ pub fn toss_cursor(session: &mut PlayerSession, entities: &mut Entities, one: bo
     }
     let Some(stack) = session.inventory.cursor else { return false };
     let count = if one { 1 } else { stack.count };
+    // v1.13 Track 5: a stack a mod refuses to drop stays where it is.
+    if session.refuses_drop(Stack { count, ..stack }) {
+        return false;
+    }
     session.inventory.cursor = stack.with_count(stack.count - count);
     toss(session, entities, Stack { count, ..stack });
     true
@@ -118,6 +122,9 @@ pub fn toss_cursor(session: &mut PlayerSession, entities: &mut Entities, one: bo
 pub fn drop_slot(session: &mut PlayerSession, entities: &mut Entities, slot: usize, whole: bool) -> Option<Stack> {
     let stack = session.inventory.slots[slot]?;
     let count = if whole { stack.count } else { 1 };
+    if session.refuses_drop(Stack { count, ..stack }) {
+        return None;
+    }
     session.inventory.slots[slot] = stack.with_count(stack.count - count);
     let thrown = Stack { count, ..stack };
     toss(session, entities, thrown);
@@ -128,6 +135,7 @@ pub fn drop_slot(session: &mut PlayerSession, entities: &mut Entities, slot: usi
 /// as an item entity.
 pub fn toss(session: &mut PlayerSession, entities: &mut Entities, stack: Stack) {
     session.record(PlayerEvent::Dropped(stack, u32::from(stack.count)));
+    session.tell_dropped(stack);
     entities.throw_by(session.id, stack, session.player.eye(), session.player.forward().as_dvec3());
 }
 
@@ -716,6 +724,9 @@ impl StorageScreen<'_> {
         let stack = self.get(slot)?;
         let bottle = self.potion(slot);
         let count = if whole { stack.count } else { 1 };
+        if self.session.refuses_drop(Stack { count, ..stack }) {
+            return None;
+        }
         self.set(slot, stack.with_count(stack.count - count));
         self.took_potion(slot, bottle);
         let thrown = Stack { count, ..stack };

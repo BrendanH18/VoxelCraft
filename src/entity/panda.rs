@@ -513,6 +513,7 @@ impl Mob {
             let below = w.block((self.pos - DVec3::Y * 0.05).floor().as_ivec3());
             let damage = (distance - 3.0 - f64::from(self.effects.jump_boost())).ceil().max(0.0) as f32;
             if damage > 0.0 && below != Some(crate::world::stone_blocks::SLIME_BLOCK) {
+                self.expect_hit("fall", None);
                 self.damage(damage, None, rng);
             }
         }

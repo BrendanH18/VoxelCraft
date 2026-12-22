@@ -479,6 +479,7 @@ impl Game {
         self.mobs.entities.sync_chunk_entities(&mut self.world);
         // v1.0 final Track F2: entities through portals, before they move.
         self.entity_portals();
+        self.mobs.entities.tell_mods(true);
         // Return gateways generated since: new block entities, age 0.
         for g in std::mem::take(&mut self.world.generated_gateways) {
             if let Some(fight) = &mut self.mobs.entities.fight {
@@ -821,6 +822,7 @@ impl Game {
                     let damage = self.difficulty.mob_damage(damage);
                     let toward = from - self.session.player.pos;
                     let slot = self.body.actions.selected;
+                    self.session.expect_hit(Cause::SONIC_BOOM);
                     let shield = self.session.shield_intercept(slot, damage, toward);
                     self.session.shield_sounds(shield, &mut self.mobs.entities);
                     if !shield.blocked && self.damage_player(damage, Cause::SONIC_BOOM) > 0.0
@@ -939,6 +941,7 @@ impl Game {
                         hit
                     } else if let Some(bot) = self.agents.by_id_mut(player) {
                         let toward = source.map(|p| p - bot.agent.session.player.pos);
+                        bot.agent.session.expect_hit(Cause::BEE_STING);
                         let shield = toward.map(|d| bot.agent.session.shield_intercept(bot.agent.selected, damage, d));
                         if let Some(shield) = shield {
                             bot.agent.session.shield_sounds(shield, &mut self.mobs.entities);

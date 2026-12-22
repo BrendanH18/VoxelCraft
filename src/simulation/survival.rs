@@ -429,11 +429,14 @@ pub struct Vitals {
     /// v1.8 Track 6: Fire Protection levels worn at the last tick, for
     /// [`Vitals::ignite`]'s `burning_time`. Not saved.
     pub fire_protection: u32,
+    /// v1.13 Track 5: the mods that hear of hits, while one does. Not saved.
+    pub(crate) gate: Option<Box<crate::mods::hurt::Gate>>,
 }
 
 impl Default for Vitals {
     fn default() -> Self {
         Self {
+            gate: None,
             attributes: Default::default(),
             fire_protection: 0,
             health: MAX_HEALTH,
@@ -762,6 +765,11 @@ impl Vitals {
         if cause.is(Tag::IsFire) && self.effects.has(super::effects::Effect::FireResistance) {
             return (0.0, 0.0);
         }
+        // v1.13 Track 5: a mod may refuse a hit that would land.
+        let within = self.since_damage < INVULNERABLE && !cause.is(Tag::BypassesCooldown);
+        if !(within && amount <= self.last_damage) && self.mods_refuse(amount, cause) {
+            return (0.0, 0.0);
+        }
         // v1.9 Track 7: Java 26.4's `#bypasses_cooldown` (`generic_kill`)
         // skips the hurt cooldown.
         let landed = if self.since_damage < INVULNERABLE && !cause.is(Tag::BypassesCooldown) {
@@ -846,6 +854,7 @@ impl Vitals {
         if self.effects.has(super::effects::Effect::Infested) {
             self.infested_hits = self.infested_hits.saturating_add(1);
         }
+        self.mods_hear_hit(amount, lost, cause);
         (landed, taken)
     }
 

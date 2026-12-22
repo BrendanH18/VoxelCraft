@@ -133,6 +133,7 @@ impl Arrow {
             let amount = base * (1u32 << amplifier.min(20)) as f32;
             if harms {
                 let amount = if mob.kind == super::MobKind::Witch { amount * 0.15 } else { amount };
+                mob.expect_hit("magic", None);
                 // Magic bypasses wolf armor (`BYPASSES_WOLF_ARMOR`).
                 mob.damage_bypassing_wolf_armor(amount, None, rng);
             } else {
@@ -144,6 +145,11 @@ impl Arrow {
 impl Entities {
     /// Shared host, controller and CLI pickup retaining potion components.
     pub fn collect_arrow_stacks(&mut self, feet: DVec3) -> Vec<Stack> {
+        self.collect_arrows_by(feet, |_, _| true)
+    }
+
+    /// [`Entities::collect_arrow_stacks`], leaving those `take` refuses.
+    pub(super) fn collect_arrows_by(&mut self, feet: DVec3, mut take: impl FnMut(&Arrow, Stack) -> bool) -> Vec<Stack> {
         let mut stacks: Vec<Stack> = Vec::new();
         self.arrows.retain(|a| {
             let near = (a.pos - (feet + DVec3::Y * 0.9)).abs().cmple(DVec3::new(1.3, 1.5, 1.3)).all();
@@ -151,6 +157,9 @@ impl Entities {
                 return true;
             }
             let stack = a.pickup_stack();
+            if !take(a, stack) {
+                return true;
+            }
             if let Some(s) = stacks.iter_mut().find(|s| s.stacks_with(&stack) && s.count < s.max()) {
                 s.count += 1;
             } else {

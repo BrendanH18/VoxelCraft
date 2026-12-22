@@ -884,6 +884,12 @@ impl Entities {
                 // v1.0 gap Track 8d: a hit the hurt cooldown (or anything
                 // else in `hurtServer`) refuses leaves no trace.
                 self.mobs[i].hurt_server_entry();
+                if self.mobs[i].gate.is_some() {
+                    let kind = self.mobs.iter().find(|m| m.uid == attacker).map(|m| m.kind);
+                    let shot = self.mobs[i].striker.as_ref().map(|s| s.damage);
+                    let hit = kind.map_or("mob_attack", |k| super::loot_context::mob_hit_damage(k, melee));
+                    self.mobs[i].expect_hit(shot.unwrap_or(hit), Some(super::trident::Owner::Mob(attacker)));
+                }
                 if self.mobs[i].refuses_hit(damage) {
                     continue;
                 }

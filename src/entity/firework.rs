@@ -460,7 +460,11 @@ impl Entities {
             if let Some(damage) = burst_damage(stars, feet.distance(r.pos))
                 && sees(feet, super::dragon::WILD_SHAPE.height)
             {
-                events.push(EntityEvent::DragonStruck { hit, blow: super::dragon::Blow::explosion(damage), by: owner });
+                events.push(EntityEvent::DragonStruck {
+                    hit,
+                    blow: super::dragon::Blow::explosion(damage).of("fireworks"),
+                    by: owner,
+                });
             }
         }
         for i in 0..self.mobs.len() {
@@ -482,6 +486,7 @@ impl Entities {
             // to the victim, which `knockback` turns into a pull toward it.
             let push = crate::knockback::Push::hurt(m.pos, r.pos);
             let before = m.health;
+            m.expect_hit("fireworks", owner.map(super::trident::Owner::Player));
             let killed = m.damage_pushed(damage, &[push], &mut self.rng);
             if killed || m.health < before {
                 events.push(EntityEvent::MobShot {

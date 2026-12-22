@@ -532,7 +532,7 @@ impl Arrow {
                     if let Some((hit, t)) = boss_hit.filter(|&(_, t)| mob.is_none_or(|(_, m)| t < m))
                         && let Some(boss) = boss.as_deref_mut()
                     {
-                        events.push(landed(from + step * t));
+                        events.push(landed(from + step * t).on_boss(hit));
                         let mut damage =
                             (self.vel.length() / BOW_SPEED * BOW_DAMAGE * self.power_factor()).ceil() as f32;
                         if self.critical {
@@ -573,7 +573,7 @@ impl Arrow {
                         // takes no `onHit`, so posts nothing.
                         let deflects = super::breeze::deflects(mob.kind, false);
                         if !deflects {
-                            events.push(landed(from + step * t));
+                            events.push(landed(from + step * t).on_mob(mob));
                         }
                         if self.from_player
                             && mob.allay.as_ref().is_some_and(|s| s.player == self.owner && self.owner.is_some())
@@ -624,6 +624,14 @@ impl Arrow {
                             // (`deflect(REVERSE, .., 0.2)`, a tenth of its speed), from
                             // outside its box so it doesn't meet it again, with no
                             // knockback, potion or kill credit.
+                            // v1.13 Track 5: a mob's arrow deals its own damage below.
+                            match (self.shooter, self.owner) {
+                                (Some(uid), _) => {
+                                    let by = crate::entity::trident::Owner::Mob(uid);
+                                    mob.expect_hit_of(self.mob_damage(speed), "arrow", Some(by));
+                                }
+                                (None, by) => mob.expect_hit("arrow", by.map(crate::entity::trident::Owner::Player)),
+                            }
                             if refuses_arrow(mob, damage) {
                                 self.pos = from;
                                 return self.bounce(rng, events);
@@ -769,7 +777,7 @@ impl Arrow {
                     && !(self.from_player && Some(t.id) == self.owner)
             }) {
                 let (min, max) = hit.aabb();
-                events.push(landed(hit_location(from, self.pos, min, max)));
+                events.push(landed(hit_location(from, self.pos, min, max)).on_player(hit.id));
                 let (damage, push) = if self.from_player {
                     // Another player's bow: the same damage, criticals, Punch and Flame as on mobs.
                     use crate::enchant::Enchantment;
@@ -1213,7 +1221,7 @@ pub(super) fn too_high(pos: DVec3, dimension: crate::world::terrain::Dimension) 
 /// v1.1 Track 6 (AUT-01b): the marker an entity hit at `pos` leaves for
 /// the entity pass's `projectile_land`.
 pub(super) fn landed(pos: DVec3) -> EntityEvent {
-    EntityEvent::ProjectileLanded { pos }
+    EntityEvent::ProjectileLanded { pos, on: None }
 }
 
 /// v1.0 gap Track 8e: a projectile's owner from its player owner and the
@@ -1400,7 +1408,7 @@ mod tests {
             let landed: Vec<DVec3> = events
                 .iter()
                 .filter_map(|e| match *e {
-                    EntityEvent::ProjectileLanded { pos } => Some(pos),
+                    EntityEvent::ProjectileLanded { pos, .. } => Some(pos),
                     _ => None,
                 })
                 .collect();

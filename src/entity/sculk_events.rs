@@ -76,6 +76,10 @@ pub struct Sculk {
     /// arrows landing), delivered at the next entity update.
     pub events: Vec<(DVec3, GameEvent, EventSource, Option<Block>)>,
     watch: FxHashMap<u32, Watch>,
+    /// v1.13 Track 5: where projectile hits are told, while a mod listens.
+    pub(super) mods: Option<(crate::mods::Mods, crate::world::terrain::Dimension)>,
+    /// The projectile in flight now: its type and UUID.
+    pub(super) flying: (&'static str, super::holder::Uuid),
 }
 
 impl Sculk {
@@ -129,6 +133,7 @@ impl Sculk {
                     .into_iter()
                     .find_map(|c| world.block(c).filter(|b| b.is_solid()).map(|b| (c, b)))
             });
+        self.tell_hit(pos, struck, None, source);
         match struck {
             Some((cell, block)) => {
                 let center = cell.as_dvec3() + DVec3::splat(0.5);
@@ -152,8 +157,9 @@ impl Sculk {
         let mut landed = 0;
         let mut i = from.min(events.len());
         while i < events.len() {
-            if let super::EntityEvent::ProjectileLanded { pos } = events[i] {
+            if let super::EntityEvent::ProjectileLanded { pos, on } = events[i] {
                 events.remove(i);
+                self.tell_hit(pos, None, on, source);
                 self.post(pos, GameEvent::ProjectileLand, source, None);
                 landed += 1;
             } else {

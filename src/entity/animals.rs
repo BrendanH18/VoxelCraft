@@ -483,6 +483,7 @@ impl Entities {
         {
             let kind = m.kind;
             let pos = m.pos;
+            m.expect_hit("player_attack", Some(super::trident::Owner::Player(player)));
             m.damage(f32::MAX, None, &mut self.rng);
             let mut b = particles::Burst::new(particles::Kind::Effect, pos + DVec3::Y * 0.5, 12);
             b.color = Some([0.2, 0.6, 0.15, 1.0]);
