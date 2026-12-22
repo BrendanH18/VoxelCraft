@@ -244,6 +244,16 @@ impl BlockPredicate {
     /// `matches(BlockInWorld)`: the state, then `nbt` against the block
     /// entity's data (`saveWithFullMetadata`), if any.
     pub fn matches_with(&self, b: Block, data: Option<crate::nbt::Compound>) -> bool {
+        self.matches_view(b, &|| crate::datapack::game_loot::block_view(b), data)
+    }
+
+    /// [`Self::matches_with`] for a block whose state `view` gives.
+    fn matches_view(
+        &self,
+        b: Block,
+        view: &dyn Fn() -> crate::loot_data::BlockView,
+        data: Option<crate::nbt::Compound>,
+    ) -> bool {
         use crate::world::java_feature as jf;
         let blocks = match &self.blocks {
             None => true,
@@ -255,7 +265,7 @@ impl BlockPredicate {
                 serde_json::from_str::<Value>(s)
                     .ok()
                     .and_then(|v| crate::loot_data::predicate::StatePred::parse(&v).ok())
-                    .is_some_and(|p| p.matches(&crate::datapack::game_loot::block_view(b)))
+                    .is_some_and(|p| p.matches(&view()))
             })
             && self.nbt.as_deref().is_none_or(|n| {
                 crate::nbt::parse(n).is_ok_and(|want| {
@@ -387,14 +397,17 @@ impl AdventurePredicate {
     /// v1.10 Track 6: `test(BlockInWorld)` at `pos`, the block entity's
     /// data read only when a predicate's `nbt` needs it.
     pub fn test_at(&self, world: &crate::world::World, pos: glam::IVec3) -> bool {
+        use crate::datapack::game_loot::{block_view, block_view_at};
         use crate::loot_data::Env;
         let Some(b) = world.get_block(pos) else { return false };
+        // v1.13 Track 14: with what the blocks beside it decide.
+        let view = || block_view_at(world, pos).unwrap_or_else(|| block_view(b));
         let mut data: Option<Option<crate::nbt::Compound>> = None;
         self.0.iter().any(|p| {
             if p.requires_nbt() && data.is_none() {
                 data = Some(crate::datapack::game_loot::WorldEnv(world).block_entity_nbt(pos));
             }
-            p.matches_with(b, data.clone().flatten())
+            p.matches_view(b, &view, data.clone().flatten())
         })
     }
 

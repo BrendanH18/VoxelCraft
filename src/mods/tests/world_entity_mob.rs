@@ -1205,6 +1205,18 @@ fn what_operations_cost() {
         json!({"op": "world.find_blocks", "level": HERE, "from": [0, 200, 0], "to": [31, 229, 31],
             "block": vec![format!("{id}[{key}={value}]"); 64], "limit": 1})
     });
+    // v1.13 Track 14: a box of blocks that those beside them decide about.
+    for test in ["oak_fence[north=false]", "cobblestone_wall[north=none]", "redstone_wire[north=none]"] {
+        let block = test.split('[').next().unwrap();
+        let mut there = json!({"op": "world.fill", "level": HERE, "from": [0, 200, 0], "to": [31, 207, 31]});
+        there = with(&with(&there, "block", json!(block)), "mode", json!("strict"));
+        s.ok(there.clone());
+        show(&mut s, &format!("world.find_blocks, {test}, twice"), 10, &mut |_| {
+            json!({"op": "world.find_blocks", "level": HERE, "from": [0, 200, 0], "to": [31, 207, 31],
+                "block": [test, test], "limit": 4096})
+        });
+        show(&mut s, &format!("world.fill, filtered by {test}"), 3, &mut |_| with(&there, "filter", json!(test)));
+    }
     s.ok(json!({"op": "world.set_block", "level": HERE, "pos": [0, 200, 0], "block": "air"}));
     show(&mut s, "world.biome", 200, &mut |i| at("world.biome", [i as i32 % 60, 60, i as i32 / 60]));
     show(&mut s, "world.light", 200, &mut |i| at("world.light", [i as i32 % 60, 61, 0]));
@@ -1378,3 +1390,5 @@ fn a_spawn_point_at_the_lowest_whole_number_is_outside_the_world() {
     s.no(at(i32::MIN, 0), "outside the world");
     s.no(at(0, i32::MIN), "outside the world");
 }
+
+mod review;

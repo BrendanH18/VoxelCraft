@@ -417,7 +417,7 @@ mod tests {
                 .map(Block)
                 .find(|&b| {
                     crate::commands::blocks::state_java_id(b) == Some("oak_log")
-                        && crate::commands::blocks::properties(b).iter().any(|(k, v)| *k == "axis" && v == axis)
+                        && crate::commands::blocks::properties(b).iter().any(|(k, v)| *k == "axis" && *v == axis)
                 })
                 .unwrap()
         };

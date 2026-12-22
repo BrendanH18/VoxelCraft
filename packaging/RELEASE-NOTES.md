@@ -91,6 +91,9 @@ Choose your download:
 - `/attribute` on a mob's movement speed now changes how fast it moves.
 - Data packs that add items to a tag such as `minecraft:planks` now change
   the game's own recipes, too.
+- Commands, data packs and mods can use every property of every block, such
+  as `/setblock ~ ~ ~ repeater[facing=east,delay=3]`. Blocks set without
+  properties now face north, as in Java.
 - `/data` and `/setblock` can read and set the mob in a spawner.
 - Dropped items, minecarts, boats, item frames, paintings and armour stands
   keep their UUID when you close the world, and with it their scores.

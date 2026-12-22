@@ -4,8 +4,8 @@ Java 26.4.1 (released 2026-12-17) is the reference version from v1.13
 ([record](../../../../docs/verification/2026-12-22-v1.13-track-2-java-26-4-1.md)).
 It changes no registry, block state, recipe, tag, loot table, model,
 texture or sound, so every fixture under `../26.4/` and `../26.3/` stays
-the reference for 26.4.1 too. This folder holds only the comparison that
-shows it.
+the reference for 26.4.1 too. This folder holds the comparison that shows
+it, and what has been extracted since.
 
 Official artifacts, from Mojang's version manifest
 (`https://piston-meta.mojang.com/v1/packages/2e78ccd27d8b41f8450ba452a9d47689ee544578/26.4.1.json`):
@@ -40,4 +40,22 @@ python3 -I compare_java_versions.py \
     --old-server 26.4/versions/26.4/server-26.4.jar \
     --new-server 26.4.1/versions/26.4.1/server-26.4.1.jar \
     --output version_diff.json
+```
+
+## `block_states.json`
+
+Every block's properties with their values, in Java's order, and its
+default state: the data generator's `reports/blocks.json` with the blocks
+that have the same properties and defaults put together (1,311 blocks in
+123 groups), and no state numbers. The game reads it for the properties
+that commands, data packs and mods name a block's state by
+(`src/commands/blocks/states.rs`,
+[record](../../../../docs/verification/2026-12-22-v1.13-track-14-block-properties.md)).
+Names only; no Mojang code or assets.
+
+Run it in `/home/user/java` as above:
+
+```sh
+python3 -I extract_java_block_states.py 26.4.1/server.jar 26.4.1/generated/reports \
+    --output block_states.json
 ```

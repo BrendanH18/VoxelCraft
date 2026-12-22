@@ -183,11 +183,7 @@ fn effects<'e>(list: impl Iterator<Item = &'e crate::simulation::effects::Active
 
 impl Env for LevelEnv<'_, '_> {
     fn block(&self, p: IVec3) -> Option<BlockView> {
-        let b = self.world()?.get_block(p)?;
-        Some(BlockView {
-            id: loot_data::full_id(super::blocks::java_id(b)),
-            properties: super::blocks::properties(b).into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
-        })
+        crate::datapack::game_loot::block_view_at(self.world()?, p)
     }
 
     fn fluid(&self, p: IVec3) -> Option<BlockView> {
