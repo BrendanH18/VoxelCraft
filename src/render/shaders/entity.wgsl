@@ -453,7 +453,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Material 4 (slime shell) is drawn blended; everything else is opaque
     // (shadows, material 5, returned above).
     var alpha = select(material_alpha(0.0, 1.0, sun_share(sunny, c)), 0.62, in.material == 4u);
-    if in.material == 8u {
+    // v1.14 Track 9: and a skin given an alpha, a spectator's faint head.
+    if in.material == 8u || (in.material == 1u && in.color.a > 0.0) {
         alpha = in.color.a;
     }
     // v1.0 second gap round R8b: material 9, a model faded to the alpha in

@@ -609,6 +609,7 @@ impl Game {
             debug: super::debug::Debug::new(settings_path.as_deref()),
             shots: Default::default(),
             smooth: Default::default(),
+            spectator: Default::default(),
             popup: (voxelcraft::text::Text::new(), now - Duration::from_secs(10)),
             save_error: None,
             screenshot: args.screenshot.clone(),

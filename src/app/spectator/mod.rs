@@ -1,10 +1,29 @@
-//! v1.14 Track 9: what a spectator's own screen does (Java 26.4.1's
-//! `SpectatorGui` and `Camera.entity`); the rules are in
-//! [`voxelcraft::spectating`].
+//! v1.14 Track 9: a spectator's own screen: Java 26.4.1's `SpectatorGui`
+//! and menu ([`menu`], drawn with [`art`]), the wheel's flying speed, the
+//! click that sees through an entity, and what such a view leaves out and
+//! adds. The rules every player shares are in [`voxelcraft::spectating`]
+//! and `commands/spectating.rs`.
 
-use super::Game;
-use voxelcraft::entity::MobKind;
+mod art;
+mod menu;
+#[cfg(test)]
+mod tests;
+
+use std::time::Instant;
+
+use serde_json::{Value, json};
+
+use super::keys::Action;
+use super::{Game, GameMode};
+use crate::render::ui::{Ui, WHITE};
+use voxelcraft::commands::riding::Camera;
+use voxelcraft::entity::holder::Uuid;
 use voxelcraft::entity::targets::Key;
+use voxelcraft::entity::{Entities, MobKind, PlayerId};
+use voxelcraft::session::PlayerSession;
+use voxelcraft::spectating;
+
+pub(super) use menu::Bar;
 
 /// `GameRenderer.checkEntityPostEffect`: how some mobs see.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -34,16 +53,293 @@ impl Effect {
     }
 }
 
+/// The keyboard player's spectator screen.
+#[derive(Default)]
+pub(super) struct Spectator {
+    bar: Bar,
+    /// `GameRenderer.effectActive`, the other way round: Toggle Spectator
+    /// Shader Effects turned this view's effect off.
+    plain: bool,
+    /// The view that was for: another entity's eyes, or another
+    /// perspective, start with their effect on.
+    view: Option<(Camera, bool)>,
+}
+
+/// What one press on a spectator's hotbar does.
+#[derive(Clone, Copy)]
+pub(super) enum Press {
+    /// A hotbar key.
+    Slot(usize),
+    /// Select On Hotbar.
+    Action,
+    /// The wheel, in slots to the right.
+    Scroll(i32),
+}
+
+impl Press {
+    /// The name of the player to go to, when a slot asks for one.
+    fn on(self, bar: &mut Bar, around: menu::Around) -> Option<String> {
+        match self {
+            Self::Slot(slot) => bar.slot(slot, around),
+            Self::Action => bar.action(around),
+            Self::Scroll(by) => {
+                bar.scroll(by, around);
+                None
+            }
+        }
+    }
+}
+
+/// `Minecraft.getCameraEntity` for `session`, when it isn't a player.
+pub(super) fn watched(session: &PlayerSession, entities: &Entities) -> Option<Key> {
+    session.camera?.key(entities)
+}
+
+/// The effect over a first-person view through `session`'s camera.
+pub(super) fn effect_of(session: &PlayerSession, entities: &Entities) -> Option<Effect> {
+    let Key::Mob(i) = watched(session, entities)? else { return None };
+    Effect::of(entities.mobs[i].kind)
+}
+
+/// Whether a player is in this view at all: a spectator is invisible
+/// (`ServerPlayer.updateInvisibilityStatus`) to all but other spectators
+/// (`Entity.isInvisibleTo`).
+pub(super) fn shows_to(player: &PlayerSession, viewer: GameMode) -> bool {
+    player.mode != GameMode::Spectator || viewer == GameMode::Spectator
+}
+
+/// A LAN guest's own camera, as its state carries it: the eye height of
+/// what it sees through and, for a player or an entity with a number, which.
+pub(super) fn camera_json(session: &PlayerSession) -> Option<Value> {
+    let eye = session.player.spectated_eye;
+    Some(match session.camera? {
+        Camera::Player(id) => json!({"eye": eye, "player": id.0}),
+        Camera::Entity(id) => json!({"eye": eye, "entity": id}),
+        Camera::Holder(_) | Camera::Watch(_) => json!({"eye": eye}),
+    })
+}
+
+/// [`camera_json`] back, on the guest.
+fn camera_from_json(v: &Value) -> Option<(Camera, Option<f64>)> {
+    let id = |name: &str| v[name].as_u64().and_then(|n| u32::try_from(n).ok());
+    let camera = match (v.is_object(), id("player"), id("entity")) {
+        (false, ..) => return None,
+        (_, Some(player), _) => Camera::Player(PlayerId(player)),
+        (_, _, Some(entity)) => Camera::Entity(entity),
+        // Something the guest can't tell from the others around it, so it
+        // stays in view.
+        _ => Camera::Holder(Uuid(1)),
+    };
+    let eye = v["eye"].as_f64().filter(|e| e.is_finite() && (0.0..=64.0).contains(e));
+    Some((camera, eye))
+}
+
 impl Game {
-    /// `Minecraft.getCameraEntity`, if it isn't the player or another one.
-    pub(in crate::app) fn camera_entity(&self) -> Option<Key> {
-        self.session.camera?.key(&self.mobs.entities)
+    fn spectating(&self) -> bool {
+        self.session.mode == GameMode::Spectator
     }
 
-    /// The effect over the world now: in first person, through such a mob's
-    /// eyes.
-    pub(in crate::app) fn spectator_effect(&self) -> Option<Effect> {
-        let Key::Mob(i) = self.camera_entity().filter(|_| self.camera.first_person())? else { return None };
-        Effect::of(self.mobs.entities.mobs[i].kind)
+    /// `Minecraft.getCameraEntity`, if it isn't the player or another one.
+    pub(super) fn camera_entity(&self) -> Option<Key> {
+        watched(&self.session, &self.mobs.entities)
+    }
+
+    /// The effect over the keyboard player's view now.
+    pub(super) fn spectator_effect(&self) -> Option<Effect> {
+        let shown = self.camera.first_person() && !self.spectator.plain;
+        shown.then(|| effect_of(&self.session, &self.mobs.entities)).flatten()
+    }
+
+    /// What this view leaves out: the entity whose eyes it is from
+    /// (`LevelRenderer.extractVisibleEntities`).
+    pub(super) fn hide_seen_through(&mut self) {
+        let key = self.camera_entity().filter(|_| self.camera.first_person());
+        self.mobs.entities.seen_through = key;
+    }
+
+    /// Once a frame.
+    pub(super) fn spectator_frame(&mut self) {
+        let view = self.session.camera.map(|c| (c, self.camera.first_person()));
+        if self.spectator.view != view {
+            self.spectator.view = view;
+            self.spectator.plain = false;
+        }
+        let now = Instant::now();
+        if self.spectating() {
+            self.spectator.bar.tick(now);
+        } else {
+            self.spectator.bar.close();
+        }
+        self.pad_spectator_frame(now);
+    }
+
+    /// A key a spectator answers in place of the usual one. True if this
+    /// was one (`Minecraft.handleKeybinds`).
+    pub(super) fn spectator_key(&mut self, action: Action, playing: bool) -> bool {
+        // Toggle Spectator Shader Effects is anybody's, and does nothing
+        // without an effect.
+        if action == Action::SpectatorEffects {
+            self.spectator.plain = !self.spectator.plain && self.spectator_effect().is_some();
+            return true;
+        }
+        if !self.spectating() || !playing {
+            return false;
+        }
+        match action {
+            Action::SpectatorHotbar => self.spectator_press(Press::Action),
+            // A spectator neither drops nor swaps, and has no hotbar for
+            // Pick Block, which is on Select On Hotbar's button, to change.
+            Action::Drop | Action::SwapHands | Action::PickBlock => {}
+            _ => match action.hotbar() {
+                Some(slot) => self.spectator_press(Press::Slot(slot)),
+                None => return false,
+            },
+        }
+        true
+    }
+
+    fn spectator_press(&mut self, press: Press) {
+        let mut bar = std::mem::take(&mut self.spectator.bar);
+        let to = self.press_spectator_bar(&mut bar, press);
+        self.spectator.bar = bar;
+        if let Some(name) = to {
+            self.spectator_teleport(None, &name);
+        }
+    }
+
+    /// `press` on a player's `bar`, and the player it goes to if it asks
+    /// for that.
+    pub(super) fn press_spectator_bar(&self, bar: &mut Bar, press: Press) -> Option<String> {
+        let list = self.tab_entries();
+        let around = menu::Around {
+            list: &list,
+            board: &self.scoreboard,
+            pick: self.client_ticks as usize,
+            now: Instant::now(),
+        };
+        press.on(bar, around)
+    }
+
+    /// `MouseHandler.onScroll` for a spectator, `notches` up: along the open
+    /// menu, else the flying speed. False for anybody else.
+    pub(super) fn spectator_wheel(&mut self, notches: f64) -> bool {
+        if !self.spectating() {
+            return false;
+        }
+        if self.spectator.bar.is_open() {
+            self.spectator_press(Press::Scroll(-notches as i32));
+            return true;
+        }
+        let speed = spectating::wheel_fly_speed(self.session.player.fly_speed, notches);
+        if speed != self.session.player.fly_speed {
+            self.session.player.fly_speed = speed;
+            if self.lan.client.is_some() {
+                self.lan_command(&format!("fly_speed {speed}"));
+            }
+        }
+        true
+    }
+
+    /// The host's end of a guest's `fly_speed`.
+    pub(super) fn guest_fly_speed(&mut self, name: &str, asked: &str) -> Result<(), String> {
+        let speed = asked.trim().parse().ok().and_then(spectating::checked_fly_speed).ok_or("Bad flying speed")?;
+        if let Some(bot) = self.agents.players.get_mut(name)
+            && bot.agent.session.mode == GameMode::Spectator
+        {
+            bot.agent.session.player.fly_speed = speed;
+        }
+        Ok(())
+    }
+
+    /// The menu's teleport for player `who` (`None`: this keyboard's), by a
+    /// guest through its host.
+    pub(super) fn spectator_teleport(&mut self, who: Option<&str>, name: &str) {
+        if who.is_none() && self.lan.client.is_some() {
+            self.lan_command(&format!("spectator_teleport {name}"));
+            return;
+        }
+        self.with_command_server(who, |server, i| server.spectator_teleport(i, name));
+        self.apply_command_outputs();
+    }
+
+    /// `Minecraft.startAttack` for a spectator, `who` as above: it sees
+    /// through what its crosshair is on and does nothing else. `None` for
+    /// any other player, whose attack goes on; else whether there was
+    /// anything.
+    pub(super) fn spectator_attack(&mut self, who: Option<&str>) -> Option<bool> {
+        let session = match who {
+            None => &self.session,
+            Some(name) => &self.agents.players.get(name)?.agent.session,
+        };
+        if session.mode != GameMode::Spectator {
+            return None;
+        }
+        // A guest's own click is its host's to answer.
+        let ours = who.is_some() || self.lan.client.is_none();
+        Some(ours && self.with_command_server(who, |server, i| server.spectator_click(i)).unwrap_or(false))
+    }
+
+    /// `Hud.canRenderCrosshairForSpectator`: only on something whose
+    /// screen a spectator can open.
+    pub(super) fn spectator_crosshair(&self, session: &PlayerSession, me: Option<&str>) -> bool {
+        if session.spectator_opens(&self.world).is_none() {
+            return false;
+        }
+        let host = (self.has_host() && me.is_some()).then_some(&self.session);
+        let agents = self.agents.players.iter().filter(|(n, b)| b.active && Some(n.as_str()) != me);
+        let others = host.into_iter().chain(agents.map(|(_, b)| &b.agent.session));
+        let boxes = others.filter(|s| spectating::stands(s)).map(|s| ((), spectating::player_box(s)));
+        spectating::seen(&self.world, &self.mobs.entities, session, boxes).is_none()
+    }
+
+    /// The keyboard player's menu, over the hotbar's place.
+    pub(super) fn spectator_bar(&self) -> &Bar {
+        &self.spectator.bar
+    }
+
+    /// `SpectatorGui.extractRenderState`, with this game's hotbar at
+    /// `(x, y)`; `keys` writes each slot's key on it.
+    pub(super) fn spectator_bar_ui(&self, ui: &mut Ui, bar: &Bar, (x, y): (f32, f32), keys: bool, now: Instant) {
+        let list = self.tab_entries();
+        let Some(shown) = bar.shown(&list, now) else { return };
+        let alpha = shown.alpha;
+        let white = [WHITE[0], WHITE[1], WHITE[2], alpha];
+        let top = (y + 22.0 * (1.0 - alpha)).floor();
+        super::hud::spectator_strip(ui, x, top, shown.selected, alpha);
+        for (slot, item) in shown.items.iter().enumerate() {
+            let Some(item) = item else { continue };
+            let left = x + 3.0 + slot as f32 * 20.0;
+            art::draw(ui, (left, top + 3.0), item.icon, item.enabled, alpha, |name| {
+                let own = !self.agents.players.contains_key(name) && name == self.lan.profile;
+                self.skin_of((!own).then_some(name))
+            });
+            if item.enabled && keys {
+                let key = self.settings.keys.get(Action::hotbar_key(slot)).display();
+                ui.text(left + 17.0 - Ui::text_width(&key), top + 12.0, &key, white);
+            }
+        }
+        let width = Ui::styled_width(&shown.action);
+        let (tx, ty) = (((ui.size().0 - width) / 2.0).floor(), y - 13.0);
+        let behind = self.settings.background_opacity(0.0) * alpha;
+        if behind > 0.0 {
+            ui.rect(tx - 2.0, ty - 2.0, width + 4.0, 13.0, [0.0, 0.0, 0.0, behind]);
+        }
+        ui.styled(tx, ty, &shown.action, white);
+    }
+
+    /// A LAN guest takes from its host what it sees through: the host
+    /// moves and turns it with that entity (`ServerPlayer.tick`).
+    pub(super) fn receive_camera(&mut self, own: &mut PlayerSession, v: &Value) {
+        let taken = camera_from_json(v);
+        own.camera = taken.map(|t| t.0);
+        if let Some((_, eye)) = taken {
+            own.player.spectated_eye = eye;
+            own.player.spectated_from = Some([self.session.player.yaw, self.session.player.pitch]);
+        }
+        // The wheel is this side's: a snapshot from before it turned
+        // mustn't turn it back.
+        if own.mode == self.session.mode {
+            own.player.fly_speed = self.session.player.fly_speed;
+        }
     }
 }

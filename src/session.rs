@@ -296,6 +296,7 @@ impl PlayerSession {
         use crate::commands::riding::Camera;
         // v1.8 Track 6: the view is the watched entity's eyes.
         self.player.spectated_eye = None;
+        self.player.spectated_from = None;
         let Some(camera) = self.camera else { return };
         if self.mode != GameMode::Spectator || sneaking {
             self.camera = None;
@@ -311,6 +312,7 @@ impl PlayerSession {
             return;
         };
         self.player.spectated_eye = eye;
+        self.player.spectated_from = Some([self.player.yaw, self.player.pitch]);
         self.player.pos = pos;
         self.player.vel = DVec3::ZERO;
         (self.player.yaw, self.player.pitch) = crate::agent::command::from_java_rotation(yaw, pitch);

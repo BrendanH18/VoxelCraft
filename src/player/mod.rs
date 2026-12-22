@@ -118,6 +118,9 @@ pub struct Player {
     /// v1.8 Track 6: while `/spectate` watches an entity, its eye height,
     /// so the view is from its eyes (`Camera.setup` on the camera entity).
     pub spectated_eye: Option<f64>,
+    /// v1.14 Track 9: the yaw and pitch a tick ago while it sees through
+    /// another entity, for [`Player::view_forward`].
+    pub spectated_from: Option<[f32; 2]>,
     /// v1.14 Track 9: `Abilities.flyingSpeed`, which a spectator's mouse
     /// wheel changes until the game mode does.
     pub fly_speed: f32,
@@ -354,6 +357,7 @@ impl Player {
             speed_attribute: None,
             attrs: BodyAttributes::default(),
             spectated_eye: None,
+            spectated_from: None,
             fly_speed: crate::spectating::FLY_SPEED,
             soul: Default::default(),
             vehicle: None,
@@ -461,6 +465,17 @@ impl Player {
     pub fn forward(&self) -> Vec3 {
         let (sy, cy) = self.yaw.sin_cos();
         let (sp, cp) = self.pitch.sin_cos();
+        Vec3::new(cy * cp, sp, sy * cp)
+    }
+
+    /// v1.14 Track 9: where the view looks `alpha` into a tick: the
+    /// player's own look, which turns with the mouse, or that of the entity
+    /// it sees through, which turns once a tick (`Entity.getViewYRot`).
+    pub fn view_forward(&self, alpha: f32) -> Vec3 {
+        use std::f32::consts::{PI, TAU};
+        let Some([yaw, pitch]) = self.spectated_from else { return self.forward() };
+        let turn = (self.yaw - yaw + PI).rem_euclid(TAU) - PI;
+        let ((sy, cy), (sp, cp)) = ((yaw + turn * alpha).sin_cos(), (pitch + (self.pitch - pitch) * alpha).sin_cos());
         Vec3::new(cy * cp, sp, sy * cp)
     }
 

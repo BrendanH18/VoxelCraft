@@ -80,6 +80,10 @@ impl Game {
 
     /// `LocalPlayer.turn`, with Invert Mouse, in radians.
     pub(super) fn turn_player(&mut self, x: f32, y: f32) {
+        // The view is another entity's, which turns by itself.
+        if self.session.camera.is_some() {
+            return;
+        }
         let sign = |invert: bool| if invert { -1.0 } else { 1.0 };
         self.session.player.look(x * sign(self.settings.invert_mouse_x), y * sign(self.settings.invert_mouse_y));
         // R11: `Entity.turn` → `AbstractBoat.onPassengerTurned`: every

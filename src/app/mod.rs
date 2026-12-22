@@ -377,6 +377,8 @@ struct Game {
     debug: debug::Debug,
     shots: screenshots::Shots,
     smooth: smooth::SmoothCamera,
+    /// v1.14 Track 9: the keyboard player's spectator menu and view.
+    spectator: spectator::Spectator,
     /// Short message above the hotbar (item names, mode changes).
     /// v1.8 Track 5: styled, for an item's name.
     popup: (voxelcraft::text::Text, Instant),
@@ -1556,6 +1558,9 @@ impl Game {
         if !playing && matches!(action, A::Attack | A::Use | A::PickBlock) {
             return;
         }
+        if self.spectator_key(action, playing) {
+            return;
+        }
         if let Some(slot) = action.hotbar() {
             // v0.17 Track D2: over a slot of an open screen, number keys
             // swap that slot with the hotbar slot instead.
@@ -1724,6 +1729,9 @@ impl Game {
             let notches = self.scroll.trunc();
             if notches != 0.0 {
                 self.scroll -= notches;
+                if self.spectator_wheel(notches) {
+                    return;
+                }
                 let step = if notches > 0.0 { 8 } else { 1 };
                 self.select((self.body.actions.selected + step) % 9);
             }
@@ -3082,12 +3090,16 @@ impl Game {
 
     /// Attack/mine button (left click, or a controller's RT) pressed or released.
     fn attack_button(&mut self, pressed: bool) {
+        let spectates = pressed && self.spectator_attack(None).is_some();
         if self.lan.client.is_some() {
             self.body.left_held = pressed;
             self.lan_button_edge(true, pressed);
-            if pressed {
+            if pressed && !spectates {
                 self.hand.swing();
             }
+            return;
+        }
+        if spectates {
             return;
         }
         let sprint = self.sprinting_for_attack();
@@ -3265,6 +3277,7 @@ impl Game {
         self.anvil_frame();
         self.screenshots_frame();
         self.debug_frame();
+        self.spectator_frame();
         self.smooth_camera_frame(elapsed.as_secs_f64());
         self.screen_focus_frame();
         // Benchmark scenes take no controller input (a stray Start would pause sampling).
@@ -3391,7 +3404,7 @@ impl Game {
             match voxelcraft::camera::sleeping_view(&self.session.player, self.camera.first_person()) {
                 // v1.0 round 2 R1: `Camera.setup` for a sleeper in first person.
                 Some((lift, forward)) => (eye + lift, forward),
-                None => self.camera.view_at(&self.world, eye, self.session.player.forward(), distance),
+                None => self.camera.view_at(&self.world, eye, self.session.player.view_forward(alpha as f32), distance),
             };
         // v1.0 second gap round R5: the off-hand's stack and draw.
         let off_drawing = self.session.drawing_slot() == Some(voxelcraft::inventory::OFFHAND);
@@ -3455,12 +3468,14 @@ impl Game {
         let fog_end = atmosphere.end();
         // v1.5 Track 6 (DEF-04): every player's skin layer for this frame.
         self.update_skins();
+        self.hide_seen_through();
         let dial = self.dial_of(&self.session.player);
         let others: Vec<(&Player, DVec3, crate::entity::model::PlayerAppearance, Option<scoreboard::NameTag>)> = self
             .agents
             .players
             .iter()
             .filter(|(_, b)| b.active && b.agent.session.vitals.visible())
+            .filter(|(_, b)| spectator::shows_to(&b.agent.session, self.session.mode))
             .map(|(name, b)| {
                 let pose =
                     dial.at(b.agent.session.player.yaw, b.agent.session.player.pos.x, b.agent.session.player.pos.z);
@@ -3470,6 +3485,7 @@ impl Game {
                     crate::entity::model::PlayerAppearance {
                         // v1.6 Track 5: the outline in the team's colour.
                         outline: Some(self.scoreboard.outline_rgb(name)),
+                        ghost: b.agent.session.mode == GameMode::Spectator,
                         ..b.dress(Self::stamp_look(
                             pose,
                             b.hand.appearance(
@@ -3514,14 +3530,17 @@ impl Game {
         let visible = crate::render::pose_filter(forward, view_effect, fov_y, viewports[0], caster_light);
         let sight = crate::entity::model::MobView { forward, visible: Some(&visible) };
         self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, alpha);
+        // `Minecraft.shouldEntityAppearGlowing`: Highlight Players.
+        let outlined = self.session.mode == GameMode::Spectator && self.held(keys::Action::SpectatorOutlines);
         // v0.18 Track 6: ground shadows, for the players drawn in this view too.
-        let mut casters = shadow_casters(&self.world, others.iter().map(|o| o.1), alpha);
+        let bodies = others.iter().filter(|o| !o.2.ghost).map(|o| o.1);
+        let mut casters = shadow_casters(&self.world, bodies, alpha);
         if !self.camera.first_person() && casts_shadow(&self.session.vitals, self.session.mode) {
             casters
                 .push(voxelcraft::entity::shadow::player(eye - (self.session.player.eye() - self.session.player.pos)));
         }
         let verts = self.mobs.entities.shadows(&self.world, camera, alpha, &casters, self.settings.entity_shadows);
-        push_avatars(&self.world, &others, (camera, forward), fog_end, scene.time, verts);
+        push_avatars(&self.world, &others, (camera, forward), fog_end, scene.time, outlined, verts);
         crate::render::signs::text(
             &mut self.mobs.sign_text,
             crate::render::signs::FONT_VERSION,
@@ -3537,7 +3556,8 @@ impl Game {
         if let Some(age) = self.elder_curse {
             crate::entity::model::build_elder_curse(age as f32 + alpha as f32, forward, verts);
         }
-        if !self.camera.first_person() {
+        // `extractVisibleEntities`: not while the view is another entity's.
+        if !self.camera.first_person() && self.session.camera.is_none() {
             let glow = verts.glow_start();
             let look = Self::stamp_look(
                 dial,
@@ -3561,6 +3581,8 @@ impl Game {
                 skin: self.skins.local_ref,
                 // v1.6 Track 5: the outline in the team's colour.
                 outline: Some(self.scoreboard.outline_rgb(&self.lan.profile)),
+                ghost: self.session.mode == GameMode::Spectator,
+                glowing: look.glowing || outlined,
                 ..look
             };
             crate::entity::model::build_player(
@@ -3654,6 +3676,10 @@ impl Game {
             highlight: self
                 .target()
                 .filter(|_| self.mob_target().is_none())
+                // v1.14 Track 9: a spectator only on one it can look into.
+                .filter(|_| {
+                    self.session.mode != GameMode::Spectator || self.session.spectator_opens(&self.world).is_some()
+                })
                 .filter(|&(p, _)| {
                     let hand = self.session.inventory.get(self.body.actions.selected);
                     self.session.mode != GameMode::Adventure
@@ -3670,8 +3696,10 @@ impl Game {
                 models
             },
             signs: crate::render::signs::models(&self.world, camera),
-            // `ItemInHandRenderer` hides the hands while scoping.
+            // `ItemInHandRenderer` hides the hands while scoping, and
+            // `GameRenderer.renderItemInHand` a spectator's.
             hand: (self.camera.first_person()
+                && self.session.mode != GameMode::Spectator
                 && self.show_hud
                 && !self.session.vitals.is_dead()
                 && self.session.sleeping.is_none()
@@ -3961,6 +3989,7 @@ fn push_avatars(
     (camera, forward): (DVec3, glam::Vec3),
     fog_end: f32,
     time: f32,
+    outlined: bool,
     verts: &mut crate::entity::model::EntityMesh,
 ) {
     for (player, feet, appearance, tag) in players {
@@ -3984,7 +4013,7 @@ fn push_avatars(
             );
             verts.glow_end(
                 glow.in_color(appearance.outline.unwrap_or(crate::entity::model::WHITE_OUTLINE)),
-                appearance.glowing,
+                appearance.glowing || outlined,
             );
             if appearance.death.is_none()
                 && !appearance.invisible

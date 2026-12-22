@@ -610,6 +610,19 @@ impl Game {
                     return Err("dimension travel is controlled by the host in this prototype".into());
                 }
                 self.find_agent(&req.player)?;
+                // v1.14 Track 9: a spectator's attack sees through an entity.
+                if matches!(command, Command::Attack)
+                    && let Some(bot) = self.agents.players.get_mut(&req.player).filter(|b| b.reply.is_none())
+                {
+                    bot.active = true;
+                    match self.spectator_attack(Some(&req.player)) {
+                        Some(false) => return Err("nothing to see through within reach".into()),
+                        Some(true) => {
+                            return Ok(Some(self.agent_response(&self.agents.players[&req.player].agent, 0)));
+                        }
+                        None => {}
+                    }
+                }
                 let sleep = matches!(command, Command::Sleep);
                 let mut bot = self.agents.players.remove(&req.player).unwrap();
                 let result = (|| {

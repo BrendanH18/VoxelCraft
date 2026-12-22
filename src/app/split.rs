@@ -517,7 +517,8 @@ impl Game {
                 + (a.player.eye() - a.player.pos)
                 + glam::DVec3::Y * a.player.camera_eye_offset(scene.alpha as f32);
             let distance = self.mobs.entities.camera_distance(a.player.vehicle, a.session.third_person_distance());
-            let (camera, forward) = bot.camera.view_at(&self.world, eye, a.player.forward(), distance);
+            let (camera, forward) =
+                bot.camera.view_at(&self.world, eye, a.player.view_forward(scene.alpha as f32), distance);
             let atmosphere = self.atmosphere(
                 scene,
                 view + 1,
@@ -531,7 +532,11 @@ impl Game {
                 .draw_distance(a.player.pos, self.world.render_distance())
                 .scaled(self.settings.entity_distance);
             let models = self.block_models(scene.alpha, camera, &draw);
-            let highlight = a.target(&self.world).map(|(p, _)| crate::render::selection::Outline::new(&self.world, p));
+            let spectates = a.session.mode == super::GameMode::Spectator;
+            let highlight = a
+                .target(&self.world)
+                .filter(|_| !spectates || a.session.spectator_opens(&self.world).is_some())
+                .map(|(p, _)| crate::render::selection::Outline::new(&self.world, p));
             let pad = self.pad_view(name).map(|p| (p.breaking, p.eating));
             let cracks = self.cracks_seen_from(eye);
             let ui = if self.show_hud || a.vitals.is_dead() {
@@ -546,11 +551,15 @@ impl Game {
                 crate::entity::model::PlayerAppearance,
                 Option<super::scoreboard::NameTag>,
             )> = Vec::new();
-            if self.session.vitals.visible() {
+            let shows = |s: &voxelcraft::session::PlayerSession| {
+                s.vitals.visible() && super::spectator::shows_to(s, a.session.mode)
+            };
+            if shows(&self.session) {
                 others.push((
                     &self.session.player,
                     host_feet,
                     crate::entity::model::PlayerAppearance {
+                        ghost: self.session.mode == super::GameMode::Spectator,
                         model_parts: self.settings.model_parts,
                         left_handed: self.settings.left_handed,
                         shoulders: self.session.shoulders.variants,
@@ -573,13 +582,14 @@ impl Game {
                 ));
             }
             for (other, b) in &self.agents.players {
-                if other != name && b.active && b.agent.session.vitals.visible() {
+                if other != name && b.active && shows(&b.agent.session) {
                     others.push((
                         &b.agent.session.player,
                         b.agent.previous_pos.lerp(b.agent.session.player.pos, scene.alpha),
                         crate::entity::model::PlayerAppearance {
                             // v1.6 Track 5: the outline in the team's colour.
                             outline: Some(self.scoreboard.outline_rgb(other)),
+                            ghost: b.agent.session.mode == super::GameMode::Spectator,
                             ..b.dress(Self::stamp_look(
                                 host_dial.at(
                                     b.agent.session.player.yaw,
@@ -618,15 +628,18 @@ impl Game {
                 scene.caster_light(&self.settings, camera, self.renderer.sun_supported && self.dimension.has_sky());
             let visible = crate::render::pose_filter(forward, view_effect, fov_y, vp, caster_light);
             let sight = crate::entity::model::MobView { forward, visible: Some(&visible) };
+            let through = super::spectator::watched(&a.session, &self.mobs.entities);
+            self.mobs.entities.seen_through = through.filter(|_| bot.camera.first_person());
             self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, scene.alpha);
             // v0.18 Track 6: ground shadows, for the players drawn in this view too.
-            let mut casters = super::shadow_casters(&self.world, others.iter().map(|o| o.1), scene.alpha);
+            let bodies = others.iter().filter(|o| !o.2.ghost).map(|o| o.1);
+            let mut casters = super::shadow_casters(&self.world, bodies, scene.alpha);
             if !bot.camera.first_person() && super::casts_shadow(&a.vitals, a.mode) {
                 casters.push(voxelcraft::entity::shadow::player(feet));
             }
             let shadows = self.settings.entity_shadows;
             let verts = self.mobs.entities.shadows(&self.world, camera, scene.alpha, &casters, shadows);
-            super::push_avatars(&self.world, &others, (camera, forward), fog_end, scene.time, verts);
+            super::push_avatars(&self.world, &others, (camera, forward), fog_end, scene.time, false, verts);
             crate::render::signs::text(
                 &mut self.mobs.sign_text,
                 crate::render::signs::FONT_VERSION,
@@ -638,9 +651,10 @@ impl Game {
             crate::entity::model::build_conduits(&self.world, camera, forward, scene.time, draw, verts);
             crate::entity::model::build_lectern_books(&self.world, camera, draw, verts);
             crate::entity::model::build_spawner_displays(&self.world, camera, scene.alpha, draw, verts);
-            if !bot.camera.first_person() {
+            if !bot.camera.first_person() && a.session.camera.is_none() {
                 let look = crate::entity::model::PlayerAppearance {
                     view: forward,
+                    ghost: spectates,
                     shoulders: a.shoulders.variants,
                     // v1.5 Track 6 (DEF-04): this player's skin.
                     skin: bot.skin_ref,
@@ -737,31 +751,34 @@ impl Game {
                     models
                 },
                 signs: crate::render::signs::models(&self.world, camera),
-                hand: (bot.camera.first_person() && self.show_hud && !a.vitals.is_dead() && !a.session.scoping()).then(
-                    || {
-                        let eating = pad.map_or(a.eating(), |p| p.1);
-                        let held = a.session.inventory.get(a.selected);
-                        // v1.5 Track 6 (DEF-04): this player's skin and arms.
-                        let skin = self.skin_of(Some(name));
-                        let hand = self.map_hand(
-                            &a.session,
-                            a.selected,
-                            Self::stamp_hand(
-                                held.map_or(host_dial, |s| host_dial.for_stack(&s)).at(
-                                    a.player.yaw,
-                                    a.player.pos.x,
-                                    a.player.pos.z,
-                                ),
-                                bot.hand.view(
-                                    eating,
-                                    crate::entity::sky_light(&self.world, camera),
-                                    self.torch_light(camera),
-                                ),
+                hand: (bot.camera.first_person()
+                    && self.show_hud
+                    && !spectates
+                    && !a.vitals.is_dead()
+                    && !a.session.scoping())
+                .then(|| {
+                    let eating = pad.map_or(a.eating(), |p| p.1);
+                    let held = a.session.inventory.get(a.selected);
+                    // v1.5 Track 6 (DEF-04): this player's skin and arms.
+                    let skin = self.skin_of(Some(name));
+                    let hand = self.map_hand(
+                        &a.session,
+                        a.selected,
+                        Self::stamp_hand(
+                            held.map_or(host_dial, |s| host_dial.for_stack(&s)).at(
+                                a.player.yaw,
+                                a.player.pos.x,
+                                a.player.pos.z,
                             ),
-                        );
-                        crate::render::hand::Hand { skin: skin.image.clone(), slim: skin.model.slim(), ..hand }
-                    },
-                ),
+                            bot.hand.view(
+                                eating,
+                                crate::entity::sky_light(&self.world, camera),
+                                self.torch_light(camera),
+                            ),
+                        ),
+                    );
+                    crate::render::hand::Hand { skin: skin.image.clone(), slim: skin.model.slim(), ..hand }
+                }),
                 rain: scene.rain,
                 night_vision: atmosphere.night_vision,
                 medium: atmosphere.medium,
@@ -830,7 +847,7 @@ impl Game {
                 let hint = "Waiting to respawn";
                 ui.text(((sw - Ui::text_width(hint)) / 2.0).floor(), (sh / 2.0 + 4.0).floor(), hint, WHITE);
             }
-        } else {
+        } else if a.session.mode != super::GameMode::Spectator || self.spectator_crosshair(&a.session, Some(name)) {
             let (cx, cy) = ((sw / 2.0).floor(), (sh / 2.0).floor());
             ui.rect(cx - 5.0, cy - 0.5, 10.0, 1.0, [1.0, 1.0, 1.0, 0.85]);
             ui.rect(cx - 0.5, cy - 5.0, 1.0, 10.0, [1.0, 1.0, 1.0, 0.85]);
@@ -858,6 +875,9 @@ impl Game {
             left_handed: false,
             // v1.8 Track 7: the seat's own waypoints.
             locator: self.seat_bar_view(name, &a.session),
+            // v1.14 Track 9: a seat's spectator menu; a followed agent has none.
+            spectator: (a.session.mode == super::GameMode::Spectator)
+                .then(|| self.pads.spectator_bar(name).unwrap_or(&NO_MENU)),
         };
         // Screens cover the hotbar, as Minecraft's do.
         let pad = self.pad_view(name).unwrap_or_default();
@@ -907,6 +927,7 @@ impl Game {
 }
 
 /// v1.0 R2: the hearts of an agent the tick hasn't seen yet.
+static NO_MENU: std::sync::LazyLock<super::spectator::Bar> = std::sync::LazyLock::new(Default::default);
 static NO_HEARTS: std::sync::LazyLock<super::hearts::Hearts> = std::sync::LazyLock::new(Default::default);
 
 #[cfg(test)]

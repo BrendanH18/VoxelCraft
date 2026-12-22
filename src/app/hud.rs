@@ -138,6 +138,8 @@ pub(super) struct HudPlayer<'a> {
     pub left_handed: bool,
     /// v1.8 Track 7: this player's locator bar, when it has waypoints.
     pub locator: Option<super::locator::BarView<'a>>,
+    /// v1.14 Track 9: a spectator's menu, which stands in for the hotbar.
+    pub spectator: Option<&'a super::spectator::Bar>,
 }
 
 impl Game {
@@ -220,7 +222,8 @@ impl Game {
         // Crosshair: `Hud.extractCrosshair` draws it, and its attack
         // indicator, in first person only (v1.0 Track 9), and the debug
         // text's axes in its place (v1.14 Track 9).
-        if hud && !self.session.vitals.is_dead() && self.camera.first_person() && !self.axes_crosshair() {
+        let aims = self.session.mode != GameMode::Spectator || self.spectator_crosshair(&self.session, None);
+        if hud && aims && !self.session.vitals.is_dead() && self.camera.first_person() && !self.axes_crosshair() {
             let (cx, cy) = ((sw / 2.0).floor(), (sh / 2.0).floor());
             ui.rect(cx - 5.0, cy - 0.5, 10.0, 1.0, [1.0, 1.0, 1.0, 0.85]);
             ui.rect(cx - 0.5, cy - 5.0, 1.0, 10.0, [1.0, 1.0, 1.0, 0.85]);
@@ -400,6 +403,7 @@ impl Game {
             hardcore: self.hardcore,
             left_handed: self.settings.left_handed,
             locator: Some(self.host_bar_view()),
+            spectator: (self.session.mode == GameMode::Spectator).then(|| self.spectator_bar()),
         };
         let y0 = self.bar_ui(ui, &hud, now);
         let survival = hud.survival;
@@ -442,6 +446,21 @@ impl Game {
         let slot = 20.0;
         let total = slot * 9.0 + 2.0;
         let (x0, y0) = (((sw - total) / 2.0).floor(), sh - slot - 4.0);
+        // v1.14 Track 9: `Hud.extractHotbarAndDecorations` for a spectator:
+        // its menu, no hearts and only the locator bar.
+        if let Some(menu) = hud.spectator {
+            if let Some(view) = &hud.locator
+                && Game::contextual_bar(view, false, false, self.client_ticks as i64)
+                    == voxelcraft::waypoints::Contextual::Locator
+            {
+                self.locator_bar_ui(ui, view, y0 - 7.0);
+            }
+            // A controller seat has no number keys to show.
+            let keys = std::ptr::eq(menu, self.spectator_bar());
+            self.spectator_bar_ui(ui, menu, (x0, y0), keys, now);
+            effects_ui(ui, &hud.vitals.effects);
+            return y0;
+        }
         // v0.18 Track 2: a dark strip in a black frame, each slot in its
         // own grey frame so the slots stay apart over any scene.
         hotbar_strip(ui, x0, y0, total, slot + 2.0);
@@ -942,6 +961,20 @@ fn hotbar_selection(ui: &mut Ui, x: f32, y: f32) {
     let white = style::srgb(token::SELECTION);
     style::outline(ui, [x + 1.0, y + 1.0, 22.0, 22.0], white);
     style::outline(ui, [x + 2.0, y + 2.0, 20.0, 20.0], white);
+}
+
+/// v1.14 Track 9: the hotbar's strip and selection for a spectator's menu,
+/// which fades.
+pub(super) fn spectator_strip(ui: &mut Ui, x: f32, y: f32, selected: Option<usize>, alpha: f32) {
+    let first = ui.verts.len();
+    hotbar_strip(ui, x, y, 182.0, 22.0);
+    for i in 0..HOTBAR_SLOTS {
+        style::outline(ui, [x + 1.0 + i as f32 * 20.0, y + 1.0, 20.0, 20.0], style::veil(token::SLOT, 0.6));
+    }
+    if let Some(slot) = selected {
+        hotbar_selection(ui, x - 1.0 + slot as f32 * 20.0, y - 1.0);
+    }
+    ui.verts[first..].iter_mut().for_each(|v| v.color[3] *= alpha);
 }
 
 /// Item icon, durability bar and (when `counts`) stack size in an 18x18

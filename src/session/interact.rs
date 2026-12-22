@@ -436,13 +436,8 @@ impl PlayerSession {
             // for a spectator. No item use, statistics, vibration or unlock
             // sound. A blocked chest doesn't offer a menu in the first place.
             let denied = "player cannot use items now";
-            let (cell, _) = self.block_target(world).filter(|_| !ctx.spare_block && mob.is_none()).ok_or(denied)?;
-            let block = world.get_block(cell).filter(|&b| crate::world::chest::is_chest(b)).ok_or(denied)?;
-            if world.chest(cell).is_none()
-                || (crate::world::double_chest::state(block).is_some() && !world.chest_opens(cell))
-            {
-                return Err(denied);
-            }
+            let (cell, block) =
+                self.spectator_opens(world).filter(|_| !ctx.spare_block && mob.is_none()).ok_or(denied)?;
             let used =
                 if world.may_unlock(cell, None, true) { Used::Screen { cell, block } } else { Used::LootPending };
             return Ok(Some(Use { player: self.id, used, tool_broken: None, off_hand: false }));
@@ -458,6 +453,16 @@ impl PlayerSession {
         let result = self.use_held_picked(slot, world, entities, ctx);
         entities.rider_pick = None;
         result
+    }
+
+    /// `BlockBehaviour.showAsInteractableInSpectatorMode`, for the screens
+    /// a spectator can look into here: the storage block under the crosshair.
+    pub fn spectator_opens(&self, world: &World) -> Option<(IVec3, Block)> {
+        let (cell, _) = self.block_target(world)?;
+        let block = world.get_block(cell).filter(|&b| crate::world::chest::is_chest(b))?;
+        let opens = world.chest(cell).is_some()
+            && (crate::world::double_chest::state(block).is_none() || world.chest_opens(cell));
+        opens.then_some((cell, block))
     }
 
     fn use_held_picked(
