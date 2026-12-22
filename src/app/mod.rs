@@ -129,7 +129,7 @@ use crate::render::{FrameParams, Renderer};
 use crate::simulation::difficulty::Difficulty;
 use crate::world::World;
 use crate::world::block::Block;
-use crate::world::storage::{LevelInfo, Storage};
+use crate::world::storage::{LevelInfo, SessionLock, Storage};
 use crate::world::terrain::{Dimension, Generation, Generator};
 use voxelcraft::rules::GameRules;
 
@@ -209,7 +209,7 @@ struct Game {
     loading: Option<loading::Overlay>,
     session: voxelcraft::session::PlayerSession,
     /// Exclusive claim on the open save (`session.lock`), released when the game closes.
-    session_lock: Option<std::fs::File>,
+    session_lock: Option<SessionLock>,
     agents: agents::Agents,
     lan: lan::Lan,
     split: split::Split,

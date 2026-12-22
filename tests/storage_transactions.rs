@@ -16,10 +16,11 @@
 //! `AbstractContainerMenu.getRedstoneSignalFromContainer` for it once the
 //! contents have been still for a few ticks.
 //!
-//! The default run is two seeds for CI. Set `VOXELCRAFT_STORAGE_FUZZ_SEEDS`
+//! The default run is two seeds. Set `VOXELCRAFT_STORAGE_FUZZ_SEEDS`
 //! (and `VOXELCRAFT_STORAGE_FUZZ_STEPS`) for a longer one, or run the
 //! ignored `storage_transactions_long` test (40 seeds of 600 steps from seed
-//! 100; `VOXELCRAFT_STORAGE_FUZZ_FIRST` moves the first seed).
+//! 100; `VOXELCRAFT_STORAGE_FUZZ_FIRST` moves the first seed). Headless CI
+//! splits those 40 seeds across four processes in scripts/ci-persistence.sh.
 //!
 //! New storage joins the fuzz as one entry in [`KINDS`].
 
@@ -1369,7 +1370,7 @@ fn storage_transactions_conserve_items_and_comparators() {
 }
 
 #[test]
-#[ignore = "long fuzz run; CI runs the short one"]
+#[ignore = "long fuzz run, tested separately in headless CI"]
 fn storage_transactions_long() {
     let first = env("VOXELCRAFT_STORAGE_FUZZ_FIRST", 100) as u64;
     let seeds = env("VOXELCRAFT_STORAGE_FUZZ_SEEDS", 40) as u64;
@@ -1522,7 +1523,8 @@ fn hopper_fed_furnaces_keep_cooking() {
 }
 
 /// Bottle slots keep a potion's components (its name, a lingering potion's
-/// contents), by click and by shift-click. They used to keep only the item.
+/// contents), by click, shift-click and hotbar swap. They used to keep only
+/// the item.
 #[test]
 fn bottle_slots_keep_potion_components() {
     let (mut w, mut e, mut s) = bench();
@@ -1536,6 +1538,26 @@ fn bottle_slots_keep_potion_components() {
     screen(&mut w, &mut e, &mut s, Storage::Brewing(p)).quick_move(StorageSlot::Inventory(4));
     let stand = w.brewing_stand(p).unwrap();
     assert_eq!(stand.bottles, [Some(named), Some(lingering), None]);
+
+    // Only one bottle fits per swap. The first displaced potion fills the
+    // last inventory slot, so the second must drop exactly once.
+    let bottles = Stack::new(Item::GLASS_BOTTLE, 3).with_name("Empty").unwrap();
+    s.inventory.slots.fill(Some(Stack::new(Item::DIAMOND, 64)));
+    s.inventory.slots[4] = Some(bottles);
+    s.inventory.slots[9] = None;
+    let mut expected = s.inventory.slots;
+    screen(&mut w, &mut e, &mut s, Storage::Brewing(p)).swap(StorageSlot::BrewBottle(0), 4);
+    expected[4] = Some(Stack { count: 2, ..bottles });
+    expected[9] = Some(named);
+    assert_eq!(s.inventory.slots, expected);
+    assert!(e.items.is_empty());
+    screen(&mut w, &mut e, &mut s, Storage::Brewing(p)).swap(StorageSlot::BrewBottle(1), 4);
+    let one = Some(Stack { count: 1, ..bottles });
+    expected[4] = one;
+    assert_eq!(s.inventory.slots, expected);
+    assert_eq!(w.brewing_stand(p).unwrap().bottles, [one, one, None]);
+    assert_eq!(e.items.len(), 1);
+    assert_eq!(e.items[0].stack, lingering);
 }
 
 /// The storage screens follow Java's menus where they used to differ.

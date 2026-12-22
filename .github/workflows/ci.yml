@@ -28,17 +28,27 @@ jobs:
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
+      refresh: ${{ steps.filter.outputs.refresh }}
+      source: ${{ steps.filter.outputs.source }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'pull_request'
         with:
           fetch-depth: 0
       - name: Check if PR is strictly docs/config-only
         id: filter
         shell: bash
         run: |
+          # Keep the same cache key across workflow, docs and integration
+          # test edits. Cargo and rustc still check every build input.
+          source=$(git ls-tree HEAD -- src build.rs | git hash-object --stdin)
+          echo "source=$source" >> "$GITHUB_OUTPUT"
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
+            # Refresh one platform per main commit. Two generations of
+            # all eight compiler caches would evict the dependency builds.
+            platforms=(linux macos windows headless)
+            commits=$(git rev-list --first-parent --count HEAD)
+            echo "refresh=${platforms[commits % ${#platforms[@]}]}" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           base="${{ github.event.pull_request.base.sha }}"
@@ -93,25 +103,17 @@ jobs:
           mode: firewall-free
       - run: sfw uvx ruff@0.17.6 check
       - run: sfw uvx ruff@0.17.6 format --check
-      - name: Benchmark gate tool tests
-        run: python3 -m unittest tools/test_benchmark_scenes.py
-      - name: Comparison scene tool tests
-        run: python3 -m unittest tools/test_capture_scenes.py
+      - name: Python tool tests
+        run: python3 -m unittest discover -s tools -p 'test_*.py' -v
       - name: Documentation links
-        run: |
-          python3 -m unittest tools/test_check_doc_links.py
-          python3 tools/check_doc_links.py
+        run: python3 tools/check_doc_links.py
       # Every feature the build-5000 campaign claims is counted once, with evidence.
       - name: Campaign ledger
-        run: |
-          python3 -m unittest tools/test_campaign_ledger.py
-          python3 tools/campaign_ledger.py
-      - name: javap helper tests
-        run: python3 -m unittest tools/test_javap_util.py
+        run: python3 tools/campaign_ledger.py
 
   # On Windows Schannel cannot verify revocation for the firewall's
-  # local certificate. Fetch the Windows crates once through the same
-  # firewall on Linux. Only the sparse index and crate archives travel.
+  # local certificate. Fetch the crates once through the same firewall on
+  # Linux. Only the sparse index and crate archives travel.
   windows-crates:
     name: Fetch Windows crates
     needs: changes
@@ -123,10 +125,11 @@ jobs:
       - *firewall
       - *read-rust
       - *rustfmt-toolchain
-      - name: Fetch locked Windows dependencies
+      # Every platform's crates, for the cache check in the Rust jobs.
+      - name: Fetch locked dependencies
         env:
           CARGO_HOME: ${{ runner.temp }}/windows-crates
-        run: sfw cargo fetch --locked --target x86_64-pc-windows-msvc
+        run: sfw cargo fetch --locked
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-crates
@@ -139,7 +142,7 @@ jobs:
 
   # The library test harness and the library linked by binaries and
   # integration tests are separate whole-crate compiles. Give each its own
-  # runner and memory budget. Windows splits the binaries out below.
+  # runner and memory budget.
   linux:
     name: Linux / ${{ matrix.suite }}
     needs: changes
@@ -150,12 +153,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # --tests would select the library harness again. Pass the literal
-          # glob to Cargo so it also discovers tests/*/main.rs.
+          # Cargo matches target names, including tests/*/main.rs. Give
+          # some integration tests to the shorter binary job. The negated
+          # class includes names starting with a digit or underscore too.
           - suite: integration
-            targets: --bins --test '*'
-            binaries: true
-          - suite: library
+            targets: --test '[!a-h]*'
+          - suite: binaries
+            targets: --bins --test '[a-h]*'
+          - &library
+            suite: library
+            targets: --lib
+          - &terrain
+            suite: terrain
             targets: --lib
           - suite: clippy
     steps: &rust-checks
@@ -184,32 +193,68 @@ jobs:
         with:
           toolchain: ${{ steps.rust.outputs.toolchain }}
           components: clippy
-      # Reuse the previous test caches. Only integration writes the shared
-      # dependency build. Clippy produces different metadata and caches it separately.
+      # One job per platform writes the dependency build its test jobs share.
+      # Clippy needs different metadata, so it has a cache of its own, except
+      # on macOS, where the job that also runs Clippy writes both. The Clippy
+      # key is numbered because the first ones were saved empty, and an exact
+      # hit is never saved again.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: ci-${{ github.job }}-${{ matrix.suite == 'clippy' && 'clippy' || github.job == 'headless' && 'headless' || 'test' }}
-          save-if: ${{ matrix.suite == 'integration' || matrix.suite == 'clippy' }}
+          shared-key: ci-${{ github.job }}-${{ matrix.suite == 'clippy' && 'clippy-2' || github.job == 'headless' && 'headless' || 'test' }}
+          save-if: ${{ matrix.suite == 'clippy' || matrix.suite == (github.job == 'macos' && 'binaries' || 'integration') }}
       - name: Restore the Windows registry
         if: runner.os == 'Windows'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-crates
           path: ~/.cargo/registry
-      - name: Fetch locked dependencies for this runner
+      - name: Fetch locked dependencies for every platform
         if: runner.os != 'Windows'
+        run: sfw cargo fetch --locked
+      - name: Configure offline builds and compiler cache
+        id: build
         shell: bash
+        env:
+          HARNESS: ${{ matrix.targets == '--lib' && 'lib-4096' || 'app' }}
+          INPUTS_HASH: ${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock') }}
         run: |
-          host=$(rustc -vV | sed -n 's/^host: //p')
-          sfw cargo fetch --locked --target "$host"
-      - name: Run Cargo offline
+          echo "CARGO_NET_OFFLINE=true" >> "$GITHUB_ENV"
+          # rust-cache disables incremental builds and prunes them on save.
+          # Keep its dependency cache independent of rustc's workspace state.
+          if [[ "${{ matrix.suite }}" != clippy ]]; then
+            echo "CARGO_INCREMENTAL=1" >> "$GITHUB_ENV"
+            echo "prefix=rustc-v1-$GITHUB_JOB-$RUNNER_ARCH-$HARNESS-$INPUTS_HASH-" >> "$GITHUB_OUTPUT"
+          fi
+      # rust-cache lists the dependencies to keep with this command, offline
+      # by then. If a crate for any platform is missing it fails, and the
+      # action quietly saves an empty cache.
+      # Only the jobs that write one need it: this matches `save-if` above.
+      - name: Check that the dependency cache can be saved
+        if: matrix.suite == 'clippy' || matrix.suite == (github.job == 'macos' && 'binaries' || 'integration')
         shell: bash
-        run: echo "CARGO_NET_OFFLINE=true" >> "$GITHUB_ENV"
-      - name: Clippy
-        if: matrix.suite == 'clippy'
-        run: cargo clippy --profile ci --locked ${{ env.FEATURES }} --all-targets -- -D warnings
-      - name: Run ${{ matrix.suite }} tests
+        run: cargo metadata --all-features --format-version 1 > /dev/null
+      # Restore only rustc's reusable work. Cargo must still rebuild and
+      # run the current checkout's executables, even on an exact cache hit.
+      - name: Restore VoxelCraft compiler state
         if: matrix.suite != 'clippy'
+        id: incremental
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &compiler-state target/ci/incremental/voxelcraft-*
+          key: ${{ steps.build.outputs.prefix }}${{ needs.changes.outputs.source }}
+          restore-keys: ${{ steps.build.outputs.prefix }}
+      # The terrain tests account for about half of the library run.
+      # Both runners use the same libtest substring, one with --skip.
+      # A higher limit lets rustc reuse untouched modules of the large test
+      # harness after a source edit, without recompiling the dependencies.
+      - name: Run ${{ matrix.suite }} unit tests
+        if: matrix.targets == '--lib'
+        run: >-
+          cargo test --profile ci --locked --timings ${{ env.FEATURES }}
+          --config profile.ci.package.voxelcraft.codegen-units=4096
+          --lib -- ${{ matrix.suite == 'library' && '--skip' || '' }} world::terrain::
+      - name: Run ${{ matrix.suite }} tests
+        if: matrix.suite == 'integration' || matrix.suite == 'binaries'
         run: cargo test --profile ci --locked ${{ env.FEATURES }} ${{ matrix.targets }} --timings
       - name: Run doc tests
         if: matrix.suite == 'integration'
@@ -218,15 +263,46 @@ jobs:
         if: matrix.suite == 'integration' && github.job == 'headless'
         run: cargo run --profile ci --locked --no-default-features --example headless
       - name: Headless generation/meshing benchmark
-        if: matrix.binaries && github.job != 'headless'
+        if: matrix.suite == 'binaries' && github.job != 'headless'
         run: cargo run --profile ci --locked -- --bench --rd 4
       # Keep the mixer's 250 ms wall-clock check isolated from other tests (#193).
       - name: Audio mixer timing
-        if: matrix.binaries && github.job != 'headless'
+        if: matrix.suite == 'binaries' && github.job != 'headless'
         run: cargo test --profile ci --locked --bin voxelcraft audio::tests::mixer_is_cheap -- --exact --ignored --nocapture
+      - name: Long storage and contraption persistence tests
+        if: matrix.suite == 'binaries' && github.job == 'headless'
+        run: bash scripts/ci-persistence.sh
       - name: Validate assets
         if: matrix.suite == 'integration' && github.job == 'linux'
         run: python3 tools/validate_assets.py --executable target/ci/voxelcraft
+      # On macOS keep linting independent of test failures even though
+      # the two checks share a runner.
+      - name: Clippy
+        if: >-
+          !cancelled() && steps.build.outcome == 'success' &&
+          (matrix.suite == 'clippy' || (github.job == 'macos' && matrix.suite == 'binaries'))
+        env:
+          CARGO_INCREMENTAL: '0'
+        run: cargo clippy --profile ci --locked ${{ env.FEATURES }} --all-targets -- -D warnings
+      # One writer per cache. Binaries build the ordinary library and,
+      # on desktop, both forms of the client. Refresh the slowest PR builds
+      # after source edits, otherwise each push repeats the same rebuild.
+      # This writes at most four replacement caches (~2.7 GB) per PR push,
+      # and `prune-caches` deletes the ones they replace.
+      # Main rotates platforms. Saving a new or updated cache requires
+      # all earlier steps in the writing job to succeed.
+      - name: Save VoxelCraft compiler state
+        if: >-
+          (matrix.suite == 'library' || matrix.suite == 'binaries') &&
+          steps.incremental.outputs.cache-hit != 'true' &&
+          (!steps.incremental.outputs.cache-matched-key ||
+           needs.changes.outputs.refresh == github.job ||
+           (github.event_name == 'pull_request' &&
+            (github.job == 'macos' || github.job == 'windows')))
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *compiler-state
+          key: ${{ steps.incremental.outputs.cache-primary-key }}
       - name: Upload Cargo test timings
         if: ${{ !cancelled() && matrix.suite != 'clippy' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -237,12 +313,23 @@ jobs:
           retention-days: 14
 
   macos:
-    name: macOS / ${{ matrix.suite }}
+    name: macOS / ${{ matrix.suite == 'binaries' && 'binaries + clippy' || matrix.suite }}
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: macos-26
     timeout-minutes: 90
-    strategy: *suites
+    # A fifth Mac can wait several minutes for a free runner. The binary
+    # job has room for Clippy when integration runs the whole test glob.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - *library
+          - *terrain
+          - suite: integration
+            targets: --test '*'
+          - suite: binaries
+            targets: --bins
     steps: *rust-checks
 
   windows:
@@ -251,20 +338,7 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     runs-on: windows-latest
     timeout-minutes: 90
-    # Building the client test executable and running the benchmark at
-    # the end of the integration job put Windows over the time budget.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - suite: integration
-            targets: --test '*'
-          - suite: binaries
-            targets: --bins
-            binaries: true
-          - suite: library
-            targets: --lib
-          - suite: clippy
+    strategy: *suites
     steps: *rust-checks
 
   headless:
@@ -277,6 +351,38 @@ jobs:
       FEATURES: --no-default-features
     strategy: *suites
     steps: *rust-checks
+
+  # A push that changes Rust saves new caches beside the old ones. Keep the
+  # last used of each kind. This job runs none of the repository's code, so
+  # the jobs that do never hold a token that can delete caches.
+  prune-caches:
+    name: Delete outdated caches
+    needs: [changes, linux, macos, windows, headless]
+    if: >-
+      !cancelled() && needs.changes.outputs.rust == 'true' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete all but the last used cache of each kind
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: refs/pull/${{ github.event.pull_request.number }}/merge
+        # A key ends with hashes of its inputs. Without them it names the kind.
+        run: |
+          gh cache list --ref "$REF" --limit 1000 --json id,key,lastAccessedAt --jq '
+            map(select(.key | startswith("rustc-v1-") or startswith("v0-rust-")))
+            | group_by(.key | sub("(-[0-9a-f]{8,})+$"; ""))[]
+            | sort_by(.lastAccessedAt)[:-1][] | "\(.id) \(.key)"' |
+          while read -r id key; do
+            echo "Deleting $key"
+            gh cache delete "$id"
+          done
 
   # Branch protection expects these four names. Run even on failure so
   # a failed matrix cannot turn into a skipped (passing) required check.

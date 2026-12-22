@@ -1356,7 +1356,7 @@ fn cuts_taken_mid_move_reload_as_javas_do() {
 /// Soak: the clocks and the cane farm run ten times as long with the cuts
 /// spread out, checking persistence only (the Java checks are above).
 #[test]
-#[ignore = "soak run: tens of seconds, not part of CI's quick pass; run with --ignored"]
+#[ignore = "long persistence run, tested separately in headless CI"]
 fn soak_long_runs() {
     for (spec, invariants) in [
         (Spec { ticks: 2000, unload_at: 777, restart_at: 1501, ..repeater_loop() }, no_invariants as fn(&Run) -> _),

@@ -1053,16 +1053,35 @@ pub mod test_util {
     /// plus explicit overrides.
     pub struct Grid {
         pub floor_y: i32,
-        pub blocks: FxHashMap<IVec3, Block>,
+        blocks: FxHashMap<IVec3, Block>,
+        tops: std::sync::OnceLock<FxHashMap<(i32, i32), i32>>,
     }
 
     impl Grid {
         pub fn flat(floor_y: i32) -> Self {
-            Self { floor_y, blocks: FxHashMap::default() }
+            Self { floor_y, blocks: FxHashMap::default(), tops: Default::default() }
         }
 
         pub fn set(&mut self, p: IVec3, b: Block) {
             self.blocks.insert(p, b);
+            self.tops.take();
+        }
+
+        /// Spawning samples many columns between edits. Index the explicit
+        /// non-air blocks once, including transparent roofs like glass.
+        pub fn surface_height(&self, x: i32, z: i32) -> i32 {
+            let tops = self.tops.get_or_init(|| {
+                let mut tops = FxHashMap::default();
+                for (p, &b) in &self.blocks {
+                    if b != Block::AIR {
+                        let top = tops.entry((p.x, p.z)).or_insert(p.y);
+                        *top = (*top).max(p.y);
+                    }
+                }
+                tops
+            });
+            let floor = self.floor_y - 1;
+            tops.get(&(x, z)).copied().unwrap_or(floor).max(floor)
         }
     }
 
