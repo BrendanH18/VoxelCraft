@@ -313,6 +313,10 @@ pub(super) trait Screen<H: Host>: 'static {
     fn field_ref(&self, _id: Self::Id) -> Option<&TextField> {
         None
     }
+    /// v1.13 Track 4: the text in a box `id` that takes typing.
+    fn typed_text(&self, id: Self::Id) -> Option<&str> {
+        self.field_ref(id).map(TextField::text)
+    }
     /// Escape or the controller's back button.
     fn back(&mut self, _host: &mut H) -> Step<H> {
         Step::Pop
@@ -454,6 +458,7 @@ pub(super) trait Dyn<H: Host> {
     fn tick_dyn(&mut self, host: &mut H) -> Step<H>;
     fn scroll_step_dyn(&self) -> f32;
     fn initial_focus_at(&self, host: &H, size: Size) -> Option<usize>;
+    fn typed_text_at(&self, host: &H, size: Size, index: usize) -> Option<&str>;
     fn draw_dyn(&self, host: &H, ui: &mut Ui, frame: &Frame);
     fn blurs_dyn(&self) -> bool;
     fn allowed_in_portal_dyn(&self) -> bool;
@@ -597,6 +602,10 @@ impl<H: Host, S: Screen<H>> Dyn<H> for S {
     fn initial_focus_at(&self, host: &H, size: Size) -> Option<usize> {
         let id = self.initial_focus()?;
         self.widgets(host, size).iter().position(|w| w.id == id)
+    }
+
+    fn typed_text_at(&self, host: &H, size: Size, index: usize) -> Option<&str> {
+        self.typed_text(self.widgets(host, size).get(index)?.id)
     }
 
     fn draw_dyn(&self, host: &H, ui: &mut Ui, frame: &Frame) {
@@ -1013,6 +1022,15 @@ impl<H: Host> Stack<H> {
         }
     }
 
+    /// v1.13 Track 4: the focused text box of the top screen and what is
+    /// typed in it.
+    pub fn typing(&self, host: &H, size: Size) -> Option<(Rect, &str)> {
+        let entry = self.entries.last()?;
+        let i = entry.focus?;
+        let text = entry.screen.typed_text_at(host, size, i)?;
+        Some((entry.screen.shape(host, size, entry.scroll).slots.get(i)?.rect, text))
+    }
+
     /// How many screens are open (the title draws its panorama sharp only
     /// under the title menu alone).
     pub fn depth(&self) -> usize {
@@ -1363,6 +1381,13 @@ pub(super) fn fit(text: &str, width: f32) -> String {
         cut.pop();
     }
     format!("{}...", cut.trim_end())
+}
+
+/// v1.13 Track 4: the end of `text`'s last line, as much as fits `width`.
+pub(super) fn fit_end(text: &str, width: f32) -> &str {
+    let line = text.rsplit('\n').next().unwrap_or_default();
+    let mut starts = line.char_indices().map(|(i, _)| &line[i..]);
+    starts.find(|end| Ui::text_width(end) <= width).unwrap_or_default()
 }
 
 /// `text` broken into lines no wider than `width` UI pixels, at spaces

@@ -12,6 +12,7 @@ impl Game {
         match self.body.container {
             Container::Chest(p) => self.world.container_slots(p),
             Container::Minecart(id) => self.mobs.entities.vehicle_slots(id).map_or(0, |s| s.len()),
+            Container::Mod(id) => self.session.mod_menu_as(id).map_or(0, |m| m.len()),
             _ => 0,
         }
     }

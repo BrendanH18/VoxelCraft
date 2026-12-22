@@ -41,7 +41,10 @@ impl PlayerSession {
     /// Only the saved copy sees a closed menu.
     pub fn inventory_for_save(&self, grid: &Grid) -> Inventory {
         let mut inventory = self.inventory.clone();
-        inventory.return_stacks(self.work.into_iter().chain(grid.cells).flatten());
+        // v1.13 Track 4: and what an open mod menu would give back.
+        let (back, dropped) = self.mod_menu_for_save();
+        inventory.return_stacks(self.work.into_iter().chain(grid.cells).flatten().chain(back));
+        dropped.into_iter().for_each(|s| inventory.spill_stack(s));
         inventory
     }
 
@@ -53,7 +56,9 @@ impl PlayerSession {
         self.work_choice = None;
         self.work_input = None;
         let work = std::mem::take(&mut self.work);
-        self.inventory.return_stacks(work.into_iter().chain(grid.cells).flatten());
+        let (back, dropped) = self.leave_mod_menu();
+        self.inventory.return_stacks(work.into_iter().chain(grid.cells).flatten().chain(back));
+        dropped.into_iter().for_each(|s| self.inventory.spill_stack(s));
         *grid = Grid::new(2);
         self.drop_overflow(entities);
     }

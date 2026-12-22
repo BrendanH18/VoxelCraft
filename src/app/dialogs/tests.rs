@@ -266,9 +266,9 @@ fn the_multi_line_box_keeps_to_its_limits() {
 
 #[test]
 fn after_actions_close_stay_or_wait() {
-    assert!(matches!(After::of(AfterAction::Close).step(true), Step::Pop));
-    assert!(matches!(After::of(AfterAction::None).step(true), Step::Stay));
-    assert!(matches!(After::of(AfterAction::WaitForResponse).step(true), Step::Replace(_)));
+    assert!(matches!(After::of(AfterAction::Close).step(&true.into()), Step::Pop));
+    assert!(matches!(After::of(AfterAction::None).step(&true.into()), Step::Stay));
+    assert!(matches!(After::of(AfterAction::WaitForResponse).step(&true.into()), Step::Replace(_)));
 }
 
 #[test]

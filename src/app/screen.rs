@@ -39,7 +39,7 @@ impl Container {
             Self::Loom(_) => block.base() == Block::LOOM,
             Self::Cartography(_) => block.base() == Block::CARTOGRAPHY_TABLE,
             Self::Beacon(_) => block == crate::world::beacon::BEACON,
-            Self::Inventory | Self::Minecart(_) | Self::Trading(_) => false,
+            Self::Inventory | Self::Minecart(_) | Self::Trading(_) | Self::Mod(_) => false,
         }
     }
 
@@ -55,6 +55,8 @@ impl Container {
                         .and_then(|m| m.villager.as_ref())
                         .is_some_and(|v| v.trading && v.customer == Some(session.id))
             }
+            // v1.13 Track 4: until its owner closes it, wherever the player is.
+            Self::Mod(id) => session.mod_menu_as(id).is_some_and(|m| m.is_open()),
             Self::Minecart(id) => entities.vehicle_in_reach(id, session.player.eye(), session.entity_screen_range()),
             Self::CraftingTable(Some(p))
             | Self::Chest(p)
@@ -111,6 +113,7 @@ pub(super) fn storage_of(container: Container) -> Option<Storage> {
         Container::Minecart(id) => Some(Storage::Vehicle(id)),
         Container::Furnace(p) => Some(Storage::Furnace(p)),
         Container::Brewing(p) => Some(Storage::Brewing(p)),
+        Container::Mod(id) => Some(Storage::Mod(id)),
         _ => None,
     }
 }
@@ -309,6 +312,7 @@ impl Screen<'_> {
             Container::Chest(_)
             | Container::EnderChest(_)
             | Container::Minecart(_)
+            | Container::Mod(_)
             | Container::Furnace(_)
             | Container::Brewing(_) => {}
             Container::Enchanting(_) => {

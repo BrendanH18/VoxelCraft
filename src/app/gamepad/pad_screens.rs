@@ -16,11 +16,15 @@ use std::time::Instant;
 use super::super::Game;
 use super::super::advancements::Advancements;
 use super::super::command_block_edit::{CommandBlockEdit, Edited, Editor};
+use super::super::dialogs::{DialogScreen, Incoming, Place};
 use super::super::gui;
+use super::super::menu::MenuAction;
 use super::super::options::ChooseSkin;
 use super::super::pad_menu::{COMMAND_KEYS, Menu, Nav, PadScreen, pad_keyboard_ui_on};
+use super::super::server_admin::Caller;
 use super::super::statistics::Statistics;
-use crate::render::ui::Ui;
+use super::Pads;
+use crate::render::ui::{Ui, WHITE};
 
 /// The desktop screens' meaning of a controller player's menu press.
 pub(in crate::app) fn screen_nav(nav: Nav) -> Option<gui::Nav> {
@@ -35,7 +39,84 @@ pub(in crate::app) fn screen_nav(nav: Nav) -> Option<gui::Nav> {
     })
 }
 
+impl Pads {
+    /// v1.13 Track 4: a dialog for controller player `name`, or theirs to
+    /// close, on the next frame. Whether they are at a controller here.
+    pub(in crate::app) fn give_dialog(&mut self, name: &str, incoming: Incoming) -> bool {
+        let seat = self.seats.iter_mut().find(|s| s.name == name);
+        seat.map(|s| s.dialog = Some(incoming)).is_some()
+    }
+
+    /// What waits for the dialog on top of `name`'s screens.
+    pub(in crate::app) fn take_dialog(&mut self, name: &str) -> Option<Incoming> {
+        self.seats.iter_mut().find(|s| s.name == name)?.dialog.take()
+    }
+}
+
 impl Game {
+    /// v1.13 Track 4: opens the dialogs waiting for controller players, as
+    /// [`Game::show_dialog`] does for the host: over play in place of a
+    /// container, else over the menu open. A dialog on top takes its
+    /// successor itself. The dead see theirs once they have respawned.
+    fn open_pad_dialogs(&mut self) {
+        for i in 0..self.pads.seats.len() {
+            let seat = &self.pads.seats[i];
+            let screens = matches!(seat.menu, Some(Menu::Screens | Menu::Keys { .. }));
+            if seat.dialog.is_none()
+                || (screens && seat.screens.top_is_dialog())
+                || matches!(seat.menu, Some(Menu::Death { .. }))
+            {
+                continue;
+            }
+            let name = seat.name.clone();
+            if self.agents.players.get(&name).is_none_or(|b| b.agent.session.vitals.is_dead()) {
+                continue;
+            }
+            // With no dialog to close, nothing does.
+            let Some(Incoming::Show(dialog)) = self.pads.seats[i].dialog.take() else { continue };
+            if matches!(self.pads.seats[i].menu, Some(Menu::Items { .. } | Menu::Rename { .. })) {
+                self.close_pad_menu(&name);
+                self.pads.forget_menu(&name);
+            }
+            let seat = &mut self.pads.seats[i];
+            let place = Place { over_game: seat.menu.is_none(), seat: Some(name.into()) };
+            if !screens {
+                let back = seat.menu;
+                seat.screens.close();
+                seat.screens.show_focus();
+                seat.open(Menu::Screens);
+                seat.screens_back = back;
+            } else {
+                seat.menu = Some(Menu::Screens);
+            }
+            seat.screens.open(DialogScreen::new(dialog, place));
+        }
+    }
+
+    /// v1.13 Track 4: a command run as controller player `name`, from a
+    /// dialog, with its feedback in the chat they share.
+    pub(in crate::app) fn run_pad_command(&mut self, name: &str, line: &str) {
+        let Some(id) = self.agents.players.get(name).map(|b| b.id) else { return };
+        let level = self.player_level(name);
+        let lines = if !level.allows(line) {
+            voxelcraft::agent::unknown_command(line).map(Into::into).into()
+        } else if let Some(lines) = self.help_command(level, Caller::Guest(name), line) {
+            lines
+        } else if let Some(lines) = self.admin_command(Caller::Guest(name), line) {
+            lines
+        } else {
+            let reply = self.run_server_command(Some(name), level, line);
+            let told = self.gamerules.bool("send_command_feedback");
+            let errors = reply.error_texts();
+            reply.feedback_texts().into_iter().filter(|_| told).chain(errors).collect()
+        };
+        for line in lines {
+            self.send_chat_to(id, line);
+        }
+        self.apply_admin_outputs();
+        self.apply_command_outputs();
+    }
+
     /// Opens `screen` in controller player `name`'s view, over their pause
     /// menu if it's open. Closed with the death screen, or while dead.
     pub(in crate::app) fn open_pad_screen(&mut self, name: &str, screen: PadScreen) {
@@ -99,7 +180,11 @@ impl Game {
         let Some(size) = self.view_ui_size(name) else { return };
         let key = typed_key(typed);
         self.with_pad_screens(name, |stack, game| {
-            stack.key(game, &key, size);
+            // v1.13 Track 4: only a dialog's boxes take a new line.
+            if typed == Some('\n') && !stack.top_is_dialog() {
+                return None;
+            }
+            stack.key(game, &key, size)
         });
     }
 
@@ -111,17 +196,17 @@ impl Game {
         }
     }
 
-    /// One menu press on controller player `name`'s screens.
-    pub(in crate::app) fn pad_screen_nav(&mut self, name: &str, nav: Nav) {
-        let (Some(nav), Some(size)) = (screen_nav(nav), self.view_ui_size(name)) else { return };
-        self.with_pad_screens(name, |stack, game| {
-            stack.nav(game, nav, size);
-        });
+    /// One menu press on controller player `name`'s screens. Returns
+    /// whether the player left the game.
+    pub(in crate::app) fn pad_screen_nav(&mut self, name: &str, nav: Nav) -> bool {
+        let (Some(nav), Some(size)) = (screen_nav(nav), self.view_ui_size(name)) else { return false };
+        self.with_pad_screens(name, |stack, game| stack.nav(game, nav, size))
     }
 
     /// Once a frame: each controller player's open screens follow their
     /// progress (and the advancement screen's fade runs).
     pub(in crate::app) fn pad_screens_frame(&mut self) {
+        self.open_pad_dialogs();
         let names: Vec<String> = self
             .pads
             .seats
@@ -131,20 +216,26 @@ impl Game {
             .collect();
         for name in names {
             let Some(size) = self.view_ui_size(&name) else { continue };
-            self.with_pad_screens(&name, |stack, game| {
-                stack.tick(game, size);
-            });
+            self.with_pad_screens(&name, |stack, game| stack.tick(game, size));
         }
     }
 
     /// Runs `f` on seat `name`'s screens with the game as their host. Once
     /// the last closes, the seat goes back to the menu they were opened
-    /// from (none for the Advancements button).
-    fn with_pad_screens(&mut self, name: &str, f: impl FnOnce(&mut gui::Stack<Game>, &mut Game)) {
-        let Some(i) = self.pads.seats.iter().position(|s| s.name == name) else { return };
+    /// from (none for the Advancements button). Returns whether the player
+    /// left the game (a dialog's warning offers it).
+    fn with_pad_screens(
+        &mut self,
+        name: &str,
+        f: impl FnOnce(&mut gui::Stack<Game>, &mut Game) -> Option<MenuAction>,
+    ) -> bool {
+        let Some(i) = self.pads.seats.iter().position(|s| s.name == name) else { return false };
         let mut stack = std::mem::take(&mut self.pads.seats[i].screens);
-        f(&mut stack, self);
-        let Some(seat) = self.pads.seats.iter_mut().find(|s| s.name == name) else { return };
+        if f(&mut stack, self) == Some(MenuAction::Quit) {
+            self.leave_pad(name);
+            return true;
+        }
+        let Some(seat) = self.pads.seats.iter_mut().find(|s| s.name == name) else { return false };
         let open = stack.is_open();
         seat.screens = stack;
         if !open && matches!(seat.menu, Some(Menu::Screens | Menu::Keys { .. })) {
@@ -153,6 +244,7 @@ impl Game {
                 None => seat.menu = None,
             }
         }
+        false
     }
 
     /// Draws controller player `name`'s screens over their view.
@@ -163,21 +255,41 @@ impl Game {
         seat.screens.draw(self, ui);
         // v1.6 Track 6: the keyboard, under the command box.
         if let Some(Menu::Keys { key, shift }) = seat.menu {
-            let y = KEYS_Y.min((sh - 16.0 * 6.0).max(0.0)).floor();
-            ui.rect(0.0, y - 4.0, sw, 16.0 * 6.0 + 6.0, [0.0, 0.0, 0.0, 0.75]);
+            let typing = seat.screens.typing(self, (sw, sh));
+            let y = keys_y(typing.as_ref().map(|t| t.0), sh);
+            ui.rect(0.0, y - 4.0, sw, KEYS_H + 6.0, [0.0, 0.0, 0.0, 0.75]);
             pad_keyboard_ui_on(&COMMAND_KEYS, ui, y, key, shift);
+            // v1.13 Track 4: a box the keyboard covers shows above it.
+            if let Some(([_, top, _, h], text)) = typing
+                && top < y + KEYS_H
+                && top + h > y - 4.0
+            {
+                let text = gui::fit_end(text, sw - 8.0);
+                ui.rect(0.0, y - 18.0, sw, 14.0, [0.0, 0.0, 0.0, 0.9]);
+                ui.text(4.0, y - 15.0, text, WHITE);
+            }
         }
     }
 }
 
-/// v1.6 Track 6: where the keyboard starts: under the command block
-/// editor's command box (y 50, 20 high).
-const KEYS_Y: f32 = 76.0;
+/// The keyboard's height: six rows of 16.
+const KEYS_H: f32 = 16.0 * 6.0;
+
+/// v1.6 Track 6: where the keyboard starts in a view `sh` high: under the
+/// box it types in (the command block editor's is at y 50, 20 high).
+/// v1.13 Track 4: else over it, else at the bottom.
+fn keys_y(typing: Option<gui::Rect>, sh: f32) -> f32 {
+    let bottom = (sh - KEYS_H).max(0.0);
+    let Some([_, top, _, h]) = typing else { return bottom.floor() };
+    let (under, over) = (top + h + 6.0, top - KEYS_H - 6.0);
+    if under <= bottom || over < 0.0 { under.min(bottom).floor() } else { over.floor() }
+}
 
 /// The key press the keyboard's `typed` character (or erasing) stands for.
 fn typed_key(typed: Option<char>) -> gui::Key {
     use winit::keyboard::KeyCode;
     let (code, text) = match typed {
+        Some('\n') => (KeyCode::Enter, None),
         Some(c) => (KeyCode::KeyA, Some(c.to_string())),
         None => (KeyCode::Backspace, None),
     };

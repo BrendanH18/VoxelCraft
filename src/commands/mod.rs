@@ -41,6 +41,7 @@ pub mod run;
 pub mod scoreboard;
 pub mod selector;
 mod sign;
+pub mod sound;
 mod spread;
 pub(crate) mod stack_nbt;
 pub mod stopwatch;

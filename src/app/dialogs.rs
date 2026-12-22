@@ -13,11 +13,13 @@
 //! makes it. The screens take the mouse, the keyboard and the controller
 //! through the shared menu toolkit.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Instant;
 
 use serde_json::Value as Json;
 use voxelcraft::dialog::{self, Action, AfterAction, Body, Button, ClickEvent, Control, Dialog, Kind, Registry, Value};
+use voxelcraft::entity::PlayerId;
 use winit::keyboard::KeyCode;
 
 use super::Game;
@@ -93,9 +95,48 @@ pub(super) struct Dialogs {
     /// The custom click actions the host received, newest last (Java's
     /// server only logs them; kept for `/` tests and the log).
     pub custom_actions: Vec<(String, Option<Json>)>,
+    /// v1.13 Track 4: the same, with who sent them, until the mod host
+    /// takes them ([`Game::take_dialog_answers`]).
+    answers: VecDeque<Answer>,
 }
 
-enum Incoming {
+/// v1.13 Track 4: a player's custom click action, in a dialog or on a sign.
+#[derive(Clone, Debug, PartialEq)]
+#[allow(dead_code)] // The mod host (v1.13 Track 0) reads them.
+pub(super) struct Answer {
+    pub player: PlayerId,
+    /// The action's id, with its namespace.
+    pub id: String,
+    pub payload: Option<Json>,
+}
+
+/// The most answers waiting; the oldest go first.
+const MAX_ANSWERS: usize = 256;
+
+/// v1.13 Track 4: whose dialog it is and what is under it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Place {
+    /// Nothing is under the dialog (it opened over play).
+    pub over_game: bool,
+    /// The controller player whose view it is in; `None` for this
+    /// computer's own player.
+    pub seat: Option<Arc<str>>,
+}
+
+impl Place {
+    fn seat(&self) -> Option<&str> {
+        self.seat.as_deref()
+    }
+}
+
+impl From<bool> for Place {
+    fn from(over_game: bool) -> Self {
+        Self { over_game, seat: None }
+    }
+}
+
+/// What `/dialog` did to a player's screen.
+pub(super) enum Incoming {
     Show(Arc<Dialog>),
     Clear,
 }
@@ -127,12 +168,12 @@ impl After {
         }
     }
 
-    /// `over_game`: whether the dialog it follows is over play.
-    pub fn step(self, over_game: bool) -> Step<Game> {
+    /// `place`: the dialog's it follows.
+    pub fn step(self, place: &Place) -> Step<Game> {
         match self {
             After::Close => Step::Pop,
             After::Stay => Step::Stay,
-            After::Wait => Step::replace(Waiting::new(over_game)),
+            After::Wait => Step::replace(Waiting::new(place.clone())),
         }
     }
 }
@@ -243,8 +284,9 @@ impl Game {
 
     /// `verifyCommand` against this player's own commands: the game reads
     /// it, it signs no chat, and a player without permissions could run it.
-    pub(super) fn check_dialog_command(&self, line: &str) -> CommandCheck {
-        let level = self.own_level();
+    /// v1.13 Track 4: `seat` is the controller player who clicked.
+    pub(super) fn check_dialog_command(&self, seat: Option<&str>, line: &str) -> CommandCheck {
+        let level = seat.map_or_else(|| self.own_level(), |name| self.player_level(name));
         if !level.allows(line) || !voxelcraft::commands::parses(line, &self.command_players()) {
             CommandCheck::ParseErrors
         } else if signed(line) {
@@ -258,17 +300,21 @@ impl Game {
 
     /// `ServerboundChatCommandPacket`: the command run as this player,
     /// its feedback in chat (a guest's host runs it).
-    pub(super) fn run_dialog_command(&mut self, line: &str) {
-        self.execute_line(&format!("/{line}"));
+    pub(super) fn run_dialog_command(&mut self, seat: Option<&str>, line: &str) {
+        let line = format!("/{line}");
+        match seat {
+            Some(name) => self.run_pad_command(name, &line),
+            None => self.execute_line(&line),
+        }
     }
 
     /// `ServerboundCustomClickActionPacket`: Java's server only logs it; a
     /// guest sends it to its host (LAN tag 32), which logs it too.
-    pub(super) fn send_custom_action(&mut self, id: String, payload: Option<Json>) {
+    pub(super) fn send_custom_action(&mut self, seat: Option<&str>, id: String, payload: Option<Json>) {
         if self.lan.client.is_some() {
             self.lan_custom_action(&id, payload.as_ref());
         } else {
-            self.received_custom_action(None, id, payload);
+            self.received_custom_action(seat, id, payload);
         }
     }
 
@@ -279,21 +325,57 @@ impl Game {
         if self.dialogs.custom_actions.len() == 64 {
             self.dialogs.custom_actions.remove(0);
         }
-        self.dialogs.custom_actions.push((id, payload));
+        self.dialogs.custom_actions.push((id.clone(), payload.clone()));
+        // v1.13 Track 4: and for the mods, with the player.
+        let player = match from {
+            Some(name) => self.online_bots().find(|(n, _)| *n == name).map(|(_, b)| b.id),
+            None => Some(PlayerId::HOST),
+        };
+        if let Some(player) = player {
+            if self.dialogs.answers.len() >= MAX_ANSWERS {
+                self.dialogs.answers.pop_front();
+            }
+            self.dialogs.answers.push_back(Answer { player, id, payload });
+        }
+    }
+
+    /// v1.13 Track 4: the custom click actions since the last call, oldest
+    /// first.
+    #[allow(dead_code)] // The mod host (v1.13 Track 0) calls it.
+    pub(super) fn take_dialog_answers(&mut self) -> Vec<Answer> {
+        self.dialogs.answers.drain(..).collect()
+    }
+
+    /// v1.13 Track 4: shows `player` a dialog, or closes theirs, as
+    /// `/dialog` does: on the host's screen, in a controller player's own
+    /// view or on a guest's screen, in any level.
+    #[allow(dead_code)] // The mod host (v1.13 Track 0) calls it.
+    pub(super) fn show_dialog_to(&mut self, player: PlayerId, shown: Option<voxelcraft::commands::dialog::Shown>) {
+        self.command_outputs.push(voxelcraft::commands::Output::Dialog(player, shown));
+        self.apply_command_outputs();
+    }
+
+    /// What waits for the dialog's screen on top of `seat`'s view, or of
+    /// this computer's.
+    fn take_incoming_dialog(&mut self, seat: Option<&str>) -> Option<Incoming> {
+        match seat {
+            Some(name) => self.pads.take_dialog(name),
+            None => self.dialogs.incoming.take(),
+        }
     }
 
     /// `DialogScreen.handleDialogClickEvent` and `defaultHandleClickEvent`:
     /// what a button's (or a message's) click event does, then the screen
-    /// `after` names. `over_game` is a dialog with no screen under it.
-    pub(super) fn dialog_click(&mut self, event: Option<ClickEvent>, after: After, over_game: bool) -> Step<Game> {
-        let Some(event) = event else { return after.step(over_game) };
+    /// `after` names. `place` is the dialog's.
+    pub(super) fn dialog_click(&mut self, event: Option<ClickEvent>, after: After, place: &Place) -> Step<Game> {
+        let Some(event) = event else { return after.step(place) };
         match event {
             ClickEvent::RunCommand(command) => {
                 let line = command.strip_prefix('/').unwrap_or(&command).to_string();
-                let key = match self.check_dialog_command(&line) {
+                let key = match self.check_dialog_command(place.seat(), &line) {
                     CommandCheck::NoIssues => {
-                        self.run_dialog_command(&line);
-                        return after.step(over_game);
+                        self.run_dialog_command(place.seat(), &line);
+                        return after.step(place);
                     }
                     CommandCheck::ParseErrors => "multiplayer.confirm_command.parse_errors",
                     CommandCheck::PermissionsRequired => "multiplayer.confirm_command.permissions_required",
@@ -303,10 +385,13 @@ impl Game {
                     dialog::text::tr_with(key, std::slice::from_ref(&line)).split('\n').map(str::to_string).collect();
                 let title = dialog::text::tr("multiplayer.confirm_command.title");
                 let back = dialog::text::tr("gui.back");
-                if key.ends_with("signature_required") {
+                let from = place.clone();
+                // v1.13 Track 4: a controller player has no chat screen to
+                // send it from, so once confirmed it runs.
+                if key.ends_with("signature_required") && place.seat.is_none() {
                     // `openSignedCommandSendConfirmationWindow`: to the chat
                     // screen when the dialog closes onto play, else copied.
-                    if after == After::Close && over_game {
+                    if after == After::Close && place.over_game {
                         let yes = dialog::text::tr("multiplayer.confirm_command.suggest_command");
                         return Step::push(
                             Confirm::new(title, lines, yes, move |g: &mut Game| {
@@ -321,7 +406,7 @@ impl Game {
                     return Step::push(
                         Confirm::new(title, lines, yes, move |_: &mut Game| {
                             gui::SystemClipboard.set(&format!("/{line}"));
-                            after.step(over_game)
+                            after.step(&from)
                         })
                         .no(back),
                     );
@@ -329,23 +414,23 @@ impl Game {
                 let yes = dialog::text::tr("multiplayer.confirm_command.run_command");
                 Step::push(
                     Confirm::new(title, lines, yes, move |g: &mut Game| {
-                        g.run_dialog_command(&line);
-                        after.step(over_game)
+                        g.run_dialog_command(from.seat(), &line);
+                        after.step(&from)
                     })
                     .no(back),
                 )
             }
             // A new dialog in this one's place, whatever the after action.
             ClickEvent::ShowDialog(r) => match self.dialogs.registry.resolve(&r) {
-                Some(d) => Step::replace(DialogScreen::new(d, over_game)),
+                Some(d) => Step::replace(DialogScreen::new(d, place.clone())),
                 None => {
                     log::warn!("Failed to show dialog {r:?}");
-                    after.step(over_game)
+                    after.step(place)
                 }
             },
             ClickEvent::Custom { id, payload } => {
-                self.send_custom_action(id, payload);
-                after.step(over_game)
+                self.send_custom_action(place.seat(), id, payload);
+                after.step(place)
             }
             // `clickUrlAction` (v1.10 Track 2): with Web Links off nothing
             // happens and the dialog stays; with Prompt on Links off the
@@ -359,18 +444,18 @@ impl Game {
                         crate::update::install::open_url(&url);
                         Step::Stay
                     }
-                    LinkAction::Confirm => Step::push(LinkConfirm { url, after, over_game }),
+                    LinkAction::Confirm => Step::push(LinkConfirm { url, after, place: place.clone() }),
                 }
             }
             // `insertText` into the screen the dialog goes to, which takes none.
-            ClickEvent::SuggestCommand(_) => after.step(over_game),
+            ClickEvent::SuggestCommand(_) => after.step(place),
             ClickEvent::CopyToClipboard(text) => {
                 gui::SystemClipboard.set(&text);
-                after.step(over_game)
+                after.step(place)
             }
             ClickEvent::ChangePage(_) => {
                 log::error!("Don't know how to handle {event:?}");
-                after.step(over_game)
+                after.step(place)
             }
         }
     }
@@ -425,8 +510,7 @@ enum State {
 pub(super) struct DialogScreen {
     dialog: Arc<Dialog>,
     controls: Vec<State>,
-    /// Nothing is under the dialog (it opened over play).
-    over_game: bool,
+    place: Place,
     /// The warning screen is up (`WarningScreen`), with its return screen
     /// this dialog, or the screen under it once the dialog was cleared.
     warning: bool,
@@ -529,8 +613,9 @@ fn number_label(label: &Json, format: &str, value: f32) -> String {
 }
 
 impl DialogScreen {
-    pub fn new(dialog: Arc<Dialog>, over_game: bool) -> Self {
-        Self { controls: controls_of(&dialog), dialog, over_game, warning: false, cleared: false, focused: None }
+    pub fn new(dialog: Arc<Dialog>, place: impl Into<Place>) -> Self {
+        let place = place.into();
+        Self { controls: controls_of(&dialog), dialog, place, warning: false, cleared: false, focused: None }
     }
 
     /// The inputs' values by key (`DialogControlSet.valueGetters`).
@@ -561,7 +646,7 @@ impl DialogScreen {
     /// `runAction`: the action's click event, then `after`.
     fn run(&mut self, game: &mut Game, action: Option<&Action>, after: After) -> Step<Game> {
         let event = action.and_then(|a| a.click_event(&self.values()));
-        game.dialog_click(event, after, self.over_game)
+        game.dialog_click(event, after, &self.place)
     }
 
     fn arrange(&self, registry: &Registry, (sw, sh): Size) -> Arranged {
@@ -746,24 +831,29 @@ impl DialogScreen {
         let lines = warning_lines(sw);
         let top = warning_top(lines.len(), sh);
         let y = top + 10.0 + 8.0 + lines.len() as f32 * 10.0 + 12.0;
-        let leave = if game.lan.client.is_some() { "menu.disconnect" } else { "menu.returnToMenu" };
+        let leave = match self.place.seat {
+            // v1.13 Track 4: as their pause menu's.
+            Some(_) => super::pad_menu::LEAVE.to_string(),
+            None if game.lan.client.is_some() => dialog::text::tr("menu.disconnect"),
+            None => dialog::text::tr("menu.returnToMenu"),
+        };
         let x = (sw / 2.0).floor();
         vec![
-            Widget::button(DId::WarnLeave, [x - 150.0 - 4.0, y, 150.0, BUTTON_H], dialog::text::tr(leave)),
+            Widget::button(DId::WarnLeave, [x - 150.0 - 4.0, y, 150.0, BUTTON_H], leave),
             Widget::button(DId::WarnBack, [x + 4.0, y, 150.0, BUTTON_H], dialog::text::tr("gui.back")),
         ]
     }
 
     /// The registry or warning brought by `showDialog` or `clearDialog`.
     fn take_incoming(&mut self, game: &mut Game) -> Step<Game> {
-        match game.dialogs.incoming.take() {
+        match game.take_incoming_dialog(self.place.seat()) {
             // `WarningScreen.updateReturnScreen`: the warning stays, over
             // the new dialog.
             Some(Incoming::Show(d)) if self.warning => {
-                *self = Self { warning: true, ..Self::new(d, self.over_game) };
+                *self = Self { warning: true, ..Self::new(d, self.place.clone()) };
                 Step::Stay
             }
-            Some(Incoming::Show(d)) => Step::replace(Self::new(d, self.over_game)),
+            Some(Incoming::Show(d)) => Step::replace(Self::new(d, self.place.clone())),
             Some(Incoming::Clear) if self.warning => {
                 self.cleared = true;
                 Step::Stay
@@ -905,7 +995,7 @@ impl Screen<Game> for DialogScreen {
             Body::Item { .. } => None,
         };
         match event {
-            Some(e) => game.dialog_click(Some(e), After::of(self.dialog.common.after_action), self.over_game),
+            Some(e) => game.dialog_click(Some(e), After::of(self.dialog.common.after_action), &self.place),
             None => Step::Stay,
         }
     }
@@ -931,12 +1021,18 @@ impl Screen<Game> for DialogScreen {
                     Body::Item { .. } => None,
                 };
                 match contents.and_then(body_click) {
-                    Some(e) => game.dialog_click(Some(e), after, self.over_game),
+                    Some(e) => game.dialog_click(Some(e), after, &self.place),
                     None => Step::Stay,
                 }
             }
             DId::Input(i) => {
                 match (&self.dialog.common.inputs[i].control, &mut self.controls[i]) {
+                    // v1.13 Track 4: a controller player's keyboard.
+                    (_, State::Text(_) | State::Lines(_)) => {
+                        if let Some(name) = self.place.seat() {
+                            game.open_pad_keys(name);
+                        }
+                    }
                     (_, State::Check(on)) => *on = !*on,
                     (Control::SingleOption { options, .. }, State::Choice(c)) => *c = (*c + 1) % options.len().max(1),
                     _ => {}
@@ -983,6 +1079,16 @@ impl Screen<Game> for DialogScreen {
             (DId::Input(i), false) => match self.controls.get(i) {
                 Some(State::Text(f)) => Some(f),
                 _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn typed_text(&self, id: DId) -> Option<&str> {
+        match id {
+            DId::Input(i) if !self.warning => match self.controls.get(i)? {
+                State::Lines(m) => Some(&m.text),
+                _ => self.field_ref(id).map(TextField::text),
             },
             _ => None,
         }
@@ -1090,7 +1196,8 @@ impl Screen<Game> for DialogScreen {
                     let (iw, ih) = (*width as f32, *height as f32);
                     let iy = y + ((h - ih) / 2.0).floor();
                     let (ix, iy) = (x + ((iw - 16.0) / 2.0).floor(), iy + ((ih - 16.0) / 2.0).floor());
-                    let dial = game.dial_of(&game.session.player);
+                    let seated = self.place.seat().and_then(|name| game.agents.players.get(name));
+                    let dial = game.dial_of(seated.map_or(&game.session.player, |b| &b.agent.session.player));
                     if *show_decorations {
                         super::hud::draw_stack(ui, ix, iy, *item, true, dial);
                     } else {
@@ -1146,12 +1253,12 @@ fn draw_warning_button(ui: &mut Ui, rect: Rect, look: Look) {
 /// and works after five, counting down.
 pub(super) struct Waiting {
     opened: Instant,
-    over_game: bool,
+    place: Place,
 }
 
 impl Waiting {
-    pub fn new(over_game: bool) -> Self {
-        Self { opened: Instant::now(), over_game }
+    pub fn new(place: impl Into<Place>) -> Self {
+        Self { opened: Instant::now(), place: place.into() }
     }
 
     fn seconds(&self) -> u64 {
@@ -1161,7 +1268,7 @@ impl Waiting {
     /// What `showDialog` or `clearDialog` does to it.
     fn answer(&self, incoming: Option<Incoming>) -> Step<Game> {
         match incoming {
-            Some(Incoming::Show(d)) => Step::replace(DialogScreen::new(d, self.over_game)),
+            Some(Incoming::Show(d)) => Step::replace(DialogScreen::new(d, self.place.clone())),
             Some(Incoming::Clear) => Step::Pop,
             None => Step::Stay,
         }
@@ -1201,7 +1308,7 @@ impl Screen<Game> for Waiting {
     /// The answer it waits for: the next dialog in its place, or
     /// `clearDialog` back to the screen under it.
     fn tick(&mut self, game: &mut Game) -> Step<Game> {
-        self.answer(game.dialogs.incoming.take())
+        self.answer(game.take_incoming_dialog(self.place.seat()))
     }
 
     fn title_y(&self, (_, sh): Size, _: f32) -> f32 {
@@ -1222,8 +1329,8 @@ impl Screen<Game> for Waiting {
 struct LinkConfirm {
     url: String,
     after: After,
-    /// Whether the dialog under it is over play.
-    over_game: bool,
+    /// The dialog's under it.
+    place: Place,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1256,11 +1363,11 @@ impl Screen<Game> for LinkConfirm {
             LinkId::Copy => gui::SystemClipboard.set(&self.url),
             LinkId::No => {}
         }
-        Step::Pop.then(self.after.step(self.over_game))
+        Step::Pop.then(self.after.step(&self.place))
     }
 
     fn back(&mut self, _: &mut Game) -> Step<Game> {
-        Step::Pop.then(self.after.step(self.over_game))
+        Step::Pop.then(self.after.step(&self.place))
     }
 
     fn title_y(&self, (_, sh): Size, _: f32) -> f32 {

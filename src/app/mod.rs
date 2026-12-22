@@ -59,6 +59,7 @@ mod look;
 pub(crate) mod mac_quit;
 mod menu;
 mod mobs;
+mod mod_menus;
 mod options;
 mod pacing;
 mod pad_menu;
@@ -203,6 +204,8 @@ pub(crate) enum Container {
     Cartography(IVec3),
     /// v0.16 Track C: a beacon's power screen.
     Beacon(IVec3),
+    /// v1.13 Track 4: a mod's menu ([`mod_menus`]), which has no block.
+    Mod(u32),
 }
 
 struct Game {
@@ -526,6 +529,10 @@ struct Game {
     /// v1.5 Track 3: `/bossbar`'s bars, saved with the world (the host's;
     /// a LAN guest draws the ones in its snapshots).
     boss_bars: voxelcraft::bossbar::BossBars,
+    /// v1.13 Track 4: every mod's menus, and those waiting for the levels
+    /// to be back in place before they show.
+    mod_menus: voxelcraft::session::menus::ModMenus,
+    waiting_menus: Vec<(crate::entity::PlayerId, u32)>,
     /// v1.6 Track 1: the world's data packs (the built-in data alone for a
     /// LAN guest, which uses the host's).
     data_packs: voxelcraft::datapack::PackManager,
@@ -758,6 +765,12 @@ impl Gpu {
     /// The renderer, if the game has a window.
     fn get_mut(&mut self) -> Option<&mut Renderer> {
         self.0.as_mut()
+    }
+
+    /// The window's size; with none, the size Java's opens at, so what is
+    /// laid out in it still works.
+    fn size(&self) -> (u32, u32) {
+        self.0.as_ref().map_or((854, 480), |r| r.size())
     }
 }
 
@@ -2225,7 +2238,7 @@ impl Game {
         let creative_cell = matches!(slot, Some(hud::SlotRef::Palette(_) | hud::SlotRef::Destroy));
         if self.modifiers.shift_key() && (self.session.inventory.cursor.is_none() || creative_cell) {
             if let Some(slot) = slot {
-                self.quick_move(slot);
+                self.quick_move(slot, right);
             }
             // `BundleMouseActions.onSlotClicked`: a quick move clears it.
             self.bundle_selection = None;
@@ -2269,10 +2282,10 @@ impl Game {
         self.bundle_clicked(click);
     }
 
-    fn quick_move(&mut self, slot: hud::SlotRef) {
+    fn quick_move(&mut self, slot: hud::SlotRef, right: bool) {
         // `lastQuickMoved`, for a shift double-click.
         self.screen_mouse.last_quick_moved = self.slot_stack(slot);
-        self.with_screen(|s| s.quick_move(slot));
+        self.with_screen(|s| s.quick_move_with(slot, right));
     }
 
     /// Scrolls a workstation's list by whole rows (the creative screen
@@ -2286,6 +2299,16 @@ impl Game {
     /// onto an empty cursor.
     fn creative_clone(&mut self) {
         if self.lan.client.is_some() {
+            // v1.13 Track 4: the host answers a click on a mod's menu.
+            if let Container::Mod(_) = self.body.container
+                && let Some(code) = self.slot_under_cursor().and_then(lan::encode_slot)
+            {
+                self.lan_command(&format!("slot_clone {code}"));
+            }
+            return;
+        }
+        if let (Container::Mod(_), Some(slot)) = (self.body.container, self.slot_under_cursor()) {
+            self.with_screen(|s| s.clone_slot(slot));
             return;
         }
         // `CLONE` takes any slot's stack for a player with infinite

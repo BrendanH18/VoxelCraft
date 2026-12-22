@@ -1,0 +1,317 @@
+//! v1.13 Track 4: a controller player's mod menus and dialogs in their own
+//! view, driven by menu presses as a controller's.
+
+use serde_json::json;
+use voxelcraft::commands::dialog::Shown;
+use voxelcraft::entity::PlayerId;
+use voxelcraft::rules::GameMode;
+use voxelcraft::session::PlayerSession;
+use voxelcraft::session::menus::{Click, MenuSpec, Rule, Slot, What};
+
+use super::super::dialogs::Answer;
+use super::*;
+use crate::inventory::Stack;
+use crate::item::Item;
+
+/// A desktop world with one controller player.
+struct Couch {
+    game: Option<Game>,
+    dir: std::path::PathBuf,
+    name: String,
+    id: PlayerId,
+}
+
+impl Drop for Couch {
+    fn drop(&mut self) {
+        self.game = None;
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl std::ops::Deref for Couch {
+    type Target = Game;
+    fn deref(&self) -> &Game {
+        self.game.as_ref().unwrap()
+    }
+}
+
+impl std::ops::DerefMut for Couch {
+    fn deref_mut(&mut self) -> &mut Game {
+        self.game.as_mut().unwrap()
+    }
+}
+
+impl Couch {
+    fn new(test: &str) -> Self {
+        let (mut game, dir) = crate::app::server::tests::open_test_server(&format!("couch-{test}"));
+        game.server = None;
+        game.lan.profile = "Host".into();
+        game.virtual_pad("none");
+        let name = game.pads.seats[0].name.clone();
+        let bot = game.agents.players.get_mut(&name).unwrap();
+        bot.agent.session.inventory = Default::default();
+        let id = bot.id;
+        Self { game: Some(game), dir, name, id }
+    }
+
+    fn press(&mut self, nav: Nav) -> bool {
+        let name = self.name.clone();
+        let left = self.pad_nav(&name, nav);
+        // The button comes up again.
+        self.pad_drag_end(&name);
+        self.pad_screens_frame();
+        left
+    }
+
+    fn show(&mut self, player: PlayerId, dialog: serde_json::Value) {
+        let shown = Shown::from_lan(&json!({"inline": dialog}), &self.dialogs.registry);
+        self.show_dialog_to(player, Some(shown.expect("a dialog")));
+        self.pad_screens_frame();
+    }
+
+    /// Moves the seat's focus to widget `to` of its screen.
+    fn focus(&mut self, to: usize) {
+        let size = self.view_ui_size(&self.name).unwrap();
+        for _ in 0..40 {
+            let (shape, at) = self.pads.seats[0].screens.peek(self, size);
+            let nav = match at {
+                Some(i) if i == to => return,
+                None => Nav::Down,
+                Some(i) => {
+                    let ([x, y, ..], [tx, ty, ..]) = (shape.slots[i].rect, shape.slots[to].rect);
+                    match () {
+                        _ if ty > y => Nav::Down,
+                        _ if ty < y => Nav::Up,
+                        _ if tx > x => Nav::Right,
+                        _ => Nav::Left,
+                    }
+                }
+            };
+            self.press(nav);
+        }
+        panic!("widget {to} can't be reached");
+    }
+
+    /// Moves to widget `i` and presses it. Whether the player left.
+    fn activate(&mut self, i: usize) -> bool {
+        self.focus(i);
+        self.press(Nav::A)
+    }
+
+    fn widgets(&self) -> usize {
+        let size = self.view_ui_size(&self.name).unwrap();
+        self.pads.seats[0].screens.peek(self, size).0.slots.len()
+    }
+
+    fn menu(&self) -> Option<Menu> {
+        self.pads.seats[0].menu
+    }
+
+    fn session(&mut self) -> &mut PlayerSession {
+        let name = self.name.clone();
+        &mut self.agents.players.get_mut(&name).unwrap().agent.session
+    }
+}
+
+/// Two boxes, a button that sends them and one that runs a command.
+fn form() -> serde_json::Value {
+    json!({
+        "type": "minecraft:multi_action",
+        "title": "Shop",
+        "inputs": [
+            {"type": "minecraft:text", "key": "name", "label": "Name"},
+            {"type": "minecraft:text", "key": "note", "label": "Note", "multiline": {}},
+        ],
+        "columns": 1,
+        "actions": [
+            {"label": "Send", "action": {"type": "dynamic/custom", "id": "mypack:form", "additions": {"shop": "main"}}},
+            {"label": "Fly", "action": {"type": "run_command", "command": "/gamemode creative"}},
+        ],
+    })
+}
+
+fn notice(id: &str) -> serde_json::Value {
+    let action = json!({"label": "OK", "action": {"type": "custom", "id": id}});
+    json!({"type": "minecraft:notice", "title": "News", "action": action})
+}
+
+#[test]
+fn a_seats_dialog_is_in_its_view_and_answered_as_that_player() {
+    let mut c = Couch::new("dialog");
+    c.show(c.id, form());
+    assert_eq!(c.menu(), Some(Menu::Screens));
+    assert!(!c.game.as_ref().unwrap().menu.is_open(), "the host's screen is their own");
+    // A box takes the on-screen keyboard: 1, then 2, erased.
+    c.activate(0);
+    assert!(matches!(c.menu(), Some(Menu::Keys { .. })));
+    for nav in [Nav::A, Nav::Right, Nav::A, Nav::X, Nav::Rb, Nav::B] {
+        c.press(nav);
+    }
+    assert_eq!(c.menu(), Some(Menu::Screens));
+    // The box of several lines takes a new line too.
+    c.activate(1);
+    for nav in [Nav::A, Nav::Rb, Nav::A, Nav::B] {
+        c.press(nav);
+    }
+    // Meanwhile the host has another, which nothing of the seat's touches.
+    c.show(PlayerId::HOST, notice("mypack:host"));
+    assert!(c.game.as_ref().unwrap().menu.top_is_dialog());
+    assert_eq!(c.take_dialog_answers(), []);
+    c.activate(2);
+    let payload = json!({"name": "1", "note": "1\n1", "shop": "main"});
+    let answer = Answer { player: c.id, id: "mypack:form".into(), payload: Some(payload) };
+    assert_eq!(c.take_dialog_answers(), [answer]);
+    assert_eq!(c.take_dialog_answers(), [], "taken once");
+    assert_eq!(c.menu(), None, "back to play");
+    assert!(c.game.as_ref().unwrap().menu.top_is_dialog());
+
+    // `/dialog`, from the console, does the same.
+    let line = format!("dialog show {} {}", c.name, notice("mypack:news"));
+    c.run_console_command(&line);
+    c.pad_screens_frame();
+    assert_eq!(c.menu(), Some(Menu::Screens));
+    c.activate(0);
+    let answers = c.take_dialog_answers();
+    assert_eq!((answers.len(), answers[0].player, answers[0].id.as_str()), (1, c.id, "mypack:news"));
+}
+
+#[test]
+fn a_seats_dialog_goes_over_what_is_open_and_back_to_it() {
+    let mut c = Couch::new("dialog-over");
+    let id = c.id;
+    // Over the pause menu, which it goes back to.
+    c.pads.seats[0].open(Menu::Pause { choice: 0 });
+    c.show(id, notice("mypack:a"));
+    assert_eq!(c.menu(), Some(Menu::Screens));
+    c.press(Nav::B);
+    assert_eq!(c.menu(), Some(Menu::Pause { choice: 0 }));
+    // In place of a container, whose items go back.
+    c.pads.seats[0].open(Menu::items(Tab::Inventory));
+    c.session().inventory.cursor = Some(Stack::new(Item::DIAMOND, 3));
+    c.show(id, notice("mypack:b"));
+    let inventory = c.session().inventory.clone();
+    assert_eq!((inventory.cursor, inventory.slots[0]), (None, Some(Stack::new(Item::DIAMOND, 3))));
+    // Another takes its place; clearing closes it, and closes nothing else.
+    c.show(id, form());
+    assert_eq!(c.pads.seats[0].screens.depth(), 1);
+    assert_eq!(c.widgets(), 5);
+    c.show_dialog_to(id, None);
+    c.pad_screens_frame();
+    assert_eq!(c.menu(), None);
+    c.pads.seats[0].open(Menu::Pause { choice: 0 });
+    c.show_dialog_to(id, None);
+    c.pad_screens_frame();
+    assert_eq!(c.menu(), Some(Menu::Pause { choice: 0 }));
+    // The dead see theirs once they are back.
+    c.pads.seats[0].menu = None;
+    let name = c.name.clone();
+    c.run_console_command(&format!("kill {name}"));
+    c.drive_pads(0.05);
+    assert!(matches!(c.menu(), Some(Menu::Death { .. })));
+    c.show(id, notice("mypack:c"));
+    assert!(matches!(c.menu(), Some(Menu::Death { .. })));
+    c.client_ticks += 40;
+    c.press(Nav::A);
+    c.drive_pads(0.05);
+    c.pad_screens_frame();
+    assert_eq!(c.menu(), Some(Menu::Screens));
+}
+
+#[test]
+fn a_seats_dialog_runs_its_commands_as_that_player() {
+    let mut c = Couch::new("dialog-commands");
+    let id = c.id;
+    let modes = |c: &mut Couch| (c.session().mode, c.game.as_ref().unwrap().session.mode);
+    let before = modes(&mut c);
+    assert_ne!(before.0, GameMode::Creative);
+    c.allow_commands = true;
+    // Without the right to, the warning's Yes changes nothing.
+    for (cheats, after) in [(false, before.0), (true, GameMode::Creative)] {
+        c.agents.cheats = cheats;
+        c.show(id, form());
+        c.activate(3);
+        assert_eq!(modes(&mut c), before, "it asks first");
+        c.activate(0);
+        assert_eq!(modes(&mut c), (after, before.1), "cheats {cheats}");
+        assert_eq!(c.menu(), None);
+    }
+    // A signed one has no chat screen to go to: it runs once confirmed.
+    c.console.lines.clear();
+    let say = json!({"label": "Hi", "action": {"type": "run_command", "command": "say hello all"}});
+    c.show(id, json!({"type": "minecraft:notice", "title": "Say", "action": say}));
+    c.activate(0);
+    c.activate(0);
+    let said = format!("{:?}", c.console.lines);
+    assert!(said.contains("hello all") && said.contains(&c.name), "{said}");
+
+    // The warning's first button takes the seat out, and only the seat.
+    c.show(id, notice("mypack:last"));
+    c.activate(1);
+    assert!(c.activate(0), "left");
+    assert!(c.pads.seats.is_empty());
+    assert!(!c.agents.players[&c.name].active);
+    assert_eq!(c.take_dialog_answers(), []);
+}
+
+#[test]
+fn waiting_answers_are_bounded() {
+    let mut c = Couch::new("dialog-answers");
+    for i in 0..300 {
+        c.received_custom_action(None, format!("mypack:{i}"), None);
+    }
+    c.received_custom_action(Some("Nobody"), "mypack:ghost".into(), None);
+    let answers = c.take_dialog_answers();
+    assert_eq!(answers.len(), 256);
+    assert_eq!((answers[0].id.as_str(), answers[255].id.as_str()), ("mypack:44", "mypack:299"));
+    assert!(answers.iter().all(|a| a.player == PlayerId::HOST));
+}
+
+#[test]
+fn a_controller_works_a_mod_menu() {
+    let mut c = Couch::new("menu");
+    let id = c.id;
+    let arrows = Stack::new(Item::ARROW, 10);
+    let slots = vec![
+        Slot::new(Rule::Normal, arrows),
+        Slot::new(Rule::Button, arrows),
+        Slot::new(Rule::Locked, arrows),
+        Slot::default(),
+    ];
+    let spec = MenuSpec { owner: "shop".into(), name: "main".into(), rows: 2, slots, ..Default::default() };
+    let menu = c.mod_menus.create(spec).unwrap();
+    c.open_mod_menu(id, menu).unwrap();
+    assert_eq!(c.menu(), Some(Menu::Items { tab: Tab::Mod(menu), col: 0, row: 0 }));
+    let cursor = |c: &mut Couch| c.session().inventory.cursor;
+    c.press(Nav::A);
+    assert_eq!(cursor(&mut c), Some(arrows));
+    // The button with each press, then the locked slot: nothing moves.
+    c.press(Nav::Right);
+    for nav in [Nav::A, Nav::X, Nav::Y] {
+        c.press(nav);
+    }
+    c.press(Nav::Right);
+    for nav in [Nav::A, Nav::X, Nav::Y] {
+        c.press(nav);
+    }
+    assert_eq!(cursor(&mut c), Some(arrows));
+    let clicked = |button, click| What::Clicked { slot: 1, button, click };
+    let events: Vec<_> = c.mod_menus.take_events().into_iter().map(|e| (e.player, e.what)).collect();
+    let expected = [clicked(0, Click::Pickup), clicked(1, Click::Pickup), clicked(0, Click::QuickMove)];
+    assert_eq!(events, expected.map(|what| (id, what)));
+    // One arrow into the free slot by X; two rows down, the inventory.
+    c.press(Nav::Right);
+    c.press(Nav::X);
+    assert_eq!(c.session().mod_menu().unwrap().stack(3), Some(Stack::new(Item::ARROW, 1)));
+    c.press(Nav::Down);
+    c.press(Nav::Down);
+    c.press(Nav::A);
+    let inventory = c.session().inventory.clone();
+    assert_eq!((inventory.cursor, inventory.slots[12]), (None, Some(Stack::new(Item::ARROW, 9))));
+    // Its owner closes it: the last arrow goes back to the player.
+    c.mod_menus.close(menu, None).unwrap();
+    c.drive_pads(0.05);
+    assert_eq!(c.menu(), None);
+    let arrows: u8 = c.session().inventory.slots.iter().flatten().map(|s| s.count).sum();
+    assert_eq!(arrows, 10);
+    assert_eq!(c.mod_menus.take_events().len(), 1);
+}

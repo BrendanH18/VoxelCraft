@@ -42,7 +42,7 @@ fn join(dir: &Path, host: &mut Game, name: &str) -> Game {
 }
 
 #[track_caller]
-fn pump(host: &mut Game, guest: &mut Game, done: impl Fn(&Game) -> bool) {
+pub(super) fn pump(host: &mut Game, guest: &mut Game, done: impl Fn(&Game) -> bool) {
     let until = Instant::now() + Duration::from_secs(20);
     while !done(guest) {
         host.poll_lan();
@@ -54,7 +54,7 @@ fn pump(host: &mut Game, guest: &mut Game, done: impl Fn(&Game) -> bool) {
 }
 
 #[track_caller]
-fn send(host: &mut Game, guest: &mut Game) {
+pub(super) fn send(host: &mut Game, guest: &mut Game) {
     // Advance a marker in State without touching the guest's caches.
     let marker = (guest.day_time + 0.125).fract();
     host.day_time = marker;
@@ -79,7 +79,7 @@ fn open(dir: &Path) -> Game {
     server::open(&args, config).unwrap()
 }
 
-fn pair(test: &str) -> (PathBuf, Game, Game) {
+pub(super) fn pair(test: &str) -> (PathBuf, Game, Game) {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("target/test-servers")
         .join(format!("lan-appearance-{test}-{}", std::process::id()));

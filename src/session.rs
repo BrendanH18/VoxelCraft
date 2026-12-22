@@ -17,6 +17,7 @@ pub mod hands;
 pub mod interact;
 mod jukebox;
 mod lodestone;
+pub mod menus;
 pub mod mining;
 pub mod placement;
 pub mod raid;
@@ -153,6 +154,8 @@ pub struct PlayerSession {
     /// left-hand stack it was typed for. Not saved: Java's menu forgets it
     /// when the screen closes or the left input changes.
     anvil_name: Option<(Stack, String)>,
+    /// v1.13 Track 4: the mod menu this player has open.
+    menu: Option<menus::OpenMenu>,
 }
 
 /// Where a sleeper lay down: the bed's head block and the spot on it.
@@ -492,6 +495,7 @@ impl PlayerSession {
             watch: Default::default(),
             recipe_book: Default::default(),
             anvil_name: None,
+            menu: None,
             shoulders: Default::default(),
             camera: None,
             waypoint_icon: Default::default(),
@@ -547,6 +551,7 @@ impl PlayerSession {
             watch: Default::default(),
             recipe_book: Default::default(),
             anvil_name: None,
+            menu: None,
             shoulders: Default::default(),
             camera: None,
             waypoint_icon: Default::default(),
@@ -585,13 +590,16 @@ impl PlayerSession {
         // Oozing); the effects themselves end with the respawn.
         entities.player_death_effects(&self.vitals.effects, pos);
         self.vitals.infested_hits = 0;
+        // v1.13 Track 4: an open mod menu's items, as the grid's.
+        let (back, dropped) = self.leave_mod_menu();
         if keep_inventory || self.mode == GameMode::Spectator {
-            self.inventory.return_stacks(extra);
+            self.inventory.return_stacks(extra.into_iter().chain(back));
+            dropped.into_iter().for_each(|s| self.inventory.spill_stack(s));
             self.drop_overflow(entities);
             return;
         }
         let stacks = self.inventory.take_all().into_iter().chain(self.work.iter_mut().filter_map(Option::take));
-        for stack in stacks.chain(extra) {
+        for stack in stacks.chain(extra).chain(back).chain(dropped) {
             if !stack.active_enchants().has(crate::enchant::Enchantment::VanishingCurse) {
                 entities.scatter(stack, pos);
             }

@@ -163,6 +163,9 @@ struct Seat {
     /// `menu` is [`Menu::Screens`], and the menu they go back to.
     screens: super::gui::Stack<Game>,
     screens_back: Option<Menu>,
+    /// v1.13 Track 4: a dialog to show in this player's view, or their
+    /// dialog to close, on the next frame.
+    dialog: Option<super::dialogs::Incoming>,
     /// Left-stick menu direction and when it next repeats.
     nav: Option<(Nav, Instant)>,
     body: Body,
@@ -252,6 +255,7 @@ impl Seat {
             menu: None,
             screens: Default::default(),
             screens_back: None,
+            dialog: None,
             nav: None,
             body: Body::default(),
             message: None,
@@ -427,6 +431,13 @@ pub(super) struct Pads {
 }
 
 impl Pads {
+    /// v1.13 Track 4: opens `menu` in seat `name`'s view.
+    pub(super) fn show(&mut self, name: &str, menu: Menu) {
+        if let Some(seat) = self.seats.iter_mut().find(|s| s.name == name) {
+            seat.open(menu);
+        }
+    }
+
     /// Discard the previous screen's held input even when the next level
     /// has a container of the same kind at the same coordinates.
     pub(super) fn forget_menu(&mut self, name: &str) {
@@ -916,10 +927,7 @@ impl Game {
         let Some(mut menu) = self.pads.seats[i].menu else { return false };
         let tab = match menu {
             Menu::Items { tab, .. } => tab,
-            Menu::Screens => {
-                self.pad_screen_nav(name, nav);
-                return false;
-            }
+            Menu::Screens => return self.pad_screen_nav(name, nav),
             Menu::Pause { .. }
             | Menu::Sign { .. }
             | Menu::Rename { .. }
@@ -1418,6 +1426,10 @@ impl Game {
                 }
                 return;
             }
+            // v1.13 Track 4: a button reports it.
+            SlotKey::Clone if matches!(container, Container::Mod(_)) => {
+                self.agent_screen(name, &mut container, |s| s.clone_slot(slot));
+            }
             SlotKey::Clone => {
                 let stack = self.pad_slot_stack(name, tab, cursor);
                 if let Some(bot) = self.agents.players.get_mut(name) {
@@ -1483,7 +1495,7 @@ impl Game {
         let selected = self.pad_bundle_pick(name);
         let done = self.agent_screen(name, &mut container, |s| {
             if quick {
-                s.quick_move(slot);
+                s.quick_move_with(slot, right);
                 None
             } else {
                 s.click_slot_selected(slot, right, selected)
@@ -1619,6 +1631,8 @@ impl Game {
     }
 }
 
+#[cfg(test)]
+mod seat_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
