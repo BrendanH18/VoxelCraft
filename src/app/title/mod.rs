@@ -48,8 +48,8 @@ mod update;
 pub(in crate::app) mod worlds;
 
 /// `--open-menu` names that start on the title screens.
-pub(super) const TITLE_MENUS: [&str; 9] =
-    ["title", "select", "create", "edit", "recreate", "backup", "pack-error", "multiplayer", "direct"];
+pub(super) const TITLE_MENUS: [&str; 10] =
+    ["title", "select", "create", "edit", "recreate", "backup", "pack-error", "multiplayer", "direct", "mods-differ"];
 
 /// v1.6 Track 4 (DEF-05): `SplashManager.getSplash` as the title screen
 /// opens. Scripted runs (captures) take the first line and no date's.
@@ -624,6 +624,7 @@ impl Title {
                 self.menus.open(create::CreateWorld::new());
             }
             "multiplayer" => self.show_multiplayer(),
+            "mods-differ" => self.mods_differ(&mods_differ::sample()),
             "direct" => {
                 // As the Direct Connection button opens it: sharing the
                 // Multiplayer screen's list, so the address it keeps isn't

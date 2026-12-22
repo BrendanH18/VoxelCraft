@@ -528,6 +528,8 @@ player who runs it alone through a Nether portal's trip there (the exit
 portal found or built once that ground has loaded), each snapshot names the
 player's `dimension`, and with `--save` each profile keeps its level
 (`tests/lan_dimensions.rs`).
+It has no [mods](#mods), so a host with custom blocks or items refuses it, and
+as a host it refuses a guest that has some.
 
 ```sh
 cargo run --release --no-default-features --bin voxelcraft-lan -- \

@@ -297,7 +297,7 @@ impl Guest {
     }
 
     fn has(&self, item: &str, count: u8) -> bool {
-        let stack = Stack::new(Item::from_name(item).unwrap(), count.into());
+        let stack = Stack::new(Item::from_name(item).unwrap(), count);
         self.inventory.contains(&stack_to_string(Some(stack)))
     }
 }

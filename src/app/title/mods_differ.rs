@@ -3,7 +3,7 @@
 //! scrolls. Java has no such screen. Also what the server list says about a
 //! server's mods.
 
-use voxelcraft::lan::mods::{Listed, Mismatch, ModList};
+use voxelcraft::lan::mods::{Entry, Listed, Mismatch, ModList};
 
 use super::TitleHost;
 use crate::app::gui::{BUTTON_H, BUTTON_W, GREY, Look, Rect, Screen, Size, Step, Widget, focus_frame, wrap};
@@ -50,6 +50,24 @@ pub(super) fn tooltip(mods: Option<&Listed>, ours: &ModList) -> Vec<String> {
         lines.extend(wrap(&format!("You can't join: {why}"), TOOLTIP_W));
     }
     lines
+}
+
+/// Every kind of mismatch, for `--open-menu mods-differ`.
+pub(super) fn sample() -> Mismatch {
+    let entry = |name: &str, version: &str| Entry {
+        id: name.to_lowercase().replace(' ', "_"),
+        name: name.into(),
+        version: version.into(),
+        content: Some(0),
+        code: true,
+    };
+    Mismatch {
+        missing: vec![entry("Gems", "1.2.0"), entry("Copper Age", "0.9.1")],
+        versions: vec![(entry("Alloys", "2.0.0"), entry("Alloys", "1.8.3"))],
+        different: vec![entry("Lamps", "1.0.0")],
+        extra: vec![entry("My Blocks", "0.1.0")],
+        numbering: false,
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

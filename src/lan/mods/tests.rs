@@ -449,18 +449,26 @@ fn what_a_guest_sends_early_arrives_after_its_mods() {
         guest.send(Packet::Command(text.into())).unwrap();
         guest.flush().unwrap();
     }
-    let (_, done) = decide(&mut host, &mut guest, &mods);
-    assert!(matches!(done, Gated::Join(Packet::Hello { .. })));
-    guest.send(Packet::Command("three".into())).unwrap();
-    let mut got = Vec::new();
-    while got.len() < 3 {
+    // As a host's loop: what comes with the list is read after it.
+    let (mut gate, mut got) = (Gate::default(), Vec::new());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while got.len() < 4 {
+        assert!(Instant::now() < deadline, "{got:?}");
+        for packet in host.poll().unwrap() {
+            match gate.answer(&mut host, packet, &mods) {
+                Gated::Wait => {}
+                Gated::Join(Packet::Hello { .. }) => {
+                    got.push("hello".to_owned());
+                    guest.send(Packet::Command("three".into())).unwrap();
+                }
+                Gated::Join(Packet::Command(text)) => got.push(text),
+                _ => panic!("another packet"),
+            }
+        }
         let _ = guest.poll().unwrap();
-        got.extend(host.poll().unwrap().into_iter().map(|p| match p {
-            Packet::Command(text) => text,
-            _ => panic!("another packet"),
-        }));
+        std::thread::sleep(Duration::from_millis(1));
     }
-    assert_eq!(got, ["one", "two", "three"]);
+    assert_eq!(got, ["hello", "one", "two", "three"]);
     assert_eq!(guest.queued_bytes(), 0);
     // It counts as queued, so it can't grow without end, and leaving early
     // doesn't wait for it.

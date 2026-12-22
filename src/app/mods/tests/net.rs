@@ -130,6 +130,13 @@ fn halves_talk_between_a_server_and_its_guests() {
     let mut alex = f.guest(&mut host, "Alex", installed.clone());
     let mut sam = f.guest(&mut host, "Sam", installed);
     let mut bare = f.guest(&mut host, "Bare", Default::default());
+    // A guest's own mod runs there without the host having it.
+    let theirs = Folder::new("net-own");
+    theirs.add("mine", &puppet());
+    let mut own = theirs.guest(&mut host, "Own", theirs.installed());
+    assert_eq!(client_op(&mut own, "mine", json!({"op": "net.has"}))["ok"], false);
+    assert_eq!(client_op(&mut own, "mine", send_op("mine:a", 1))["ok"], 0);
+    assert!(own.mods.client.is_running("mine") && !host.mods.server.has("mine"));
     let [a, s, b] = ["Alex", "Sam", "Bare"].map(player_uuid);
     let nobody = player_uuid("Nobody");
     for (player, has) in [(&a, true), (&s, true), (&b, false), (&nobody, false)] {
