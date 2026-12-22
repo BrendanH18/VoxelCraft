@@ -2094,6 +2094,26 @@ Tag 62 remains unused. No content, terrain generation or saved enum
 numbers were allocated. The optional sign `sx:` record supplements the
 old text records. Book resolution and lore use the existing stack fields.
 
+### v1.13 track reservations
+
+Reserved on 2026-12-22 for the [v1.13 plan](roadmap.md#v113-plan-2026-12-22).
+The rules of the v1.12 reservations apply. The three `mods` ranges are not
+content numbers: they are handed out at launch, differ between sets of mods
+and are never saved ([design](mods.md#custom-blocks-and-items)), so no
+release may register content in them. States 23373–24575 were the unused end
+of v0.12's copper reservation.
+
+| Block states | Item IDs | Texture layers | LAN tags | Track |
+| --- | --- | --- | --- | --- |
+| 23373–24575 (mods) | 4096–8191 (mods) | 5747–6770 (mods; 5747 is the placeholder) | — | 1. Custom blocks and items |
+| 32620–32639 | 2301–2310 | 5670–5700 | — | 2. Java 26.4.1 |
+| — | — | — | 67 | 3. Custom mobs |
+| — | — | — | 68–70 | 4. Screens and sounds |
+| — | — | fills the mods range | — | 8. Mod packs and art |
+| — | — | — | 71–72 | 10. Client mods |
+| — | — | — | 62–66 | 11. Multiplayer |
+| 32640 up | 2276–2279, 2281–2284, 2311–4095, 8192 up | 5701–5746, 6771 up | 33–41, 43–49, 73 up | Integrator |
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

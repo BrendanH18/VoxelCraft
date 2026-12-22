@@ -1,0 +1,331 @@
+# Mods
+
+[← Back to VoxelCraft](../README.md) · [Documentation index](README.md) · [Architecture](architecture.md) · [v1.13 plan](roadmap.md#v113-plan-2026-12-22)
+
+This is the design contract for VoxelCraft's mod support (DEF-06, v1.13).
+Every track of the [v1.13 plan](roadmap.md#v113-plan-2026-12-22) builds
+against it. Minecraft Java Edition has no official mod API, so this is a
+VoxelCraft choice with nothing in Java to match. A game with no mods
+installed behaves exactly as before.
+
+**Status: design, 2026-12-22.** Nothing below is implemented until a track's
+verification record says so. A track that has to change this contract edits
+this file in the same commit and says so in its record.
+
+## Principles
+
+1. **Sandboxed.** Mod code is WebAssembly run by
+   [wasmi](https://github.com/wasmi-labs/wasmi), an interpreter written in
+   Rust. A mod has no files, network, clock, threads or environment. All it
+   can do is call the functions below.
+2. **A mod can't break a world.** A mod that traps, runs out of fuel or
+   memory, or sends nonsense is stopped for the session, the reason is shown
+   and the world plays on. Blocks and items of a missing mod are kept as
+   placeholders and come back with the mod.
+3. **The host decides.** Server code runs only where the world is simulated:
+   single-player, the LAN host and the dedicated server. A LAN guest never
+   runs it. Client code runs in each player's own game and can only draw,
+   listen to its keys and send messages to its server half.
+4. **Nothing installed costs nothing.** Every hook starts with one cheap
+   check that is false when no mod listens.
+5. **Release builds abort on panic**, so no mod input may reach a panic. Host
+   functions return errors and never index, unwrap or overflow on mod data.
+
+## A mod package
+
+A folder `mods/<anything>/` or a zip `mods/<anything>.zip` with `mod.json`
+at its root:
+
+```text
+mod.json               the manifest (required)
+server.wasm            server code (optional)
+client.wasm            client code (optional; may be the same file)
+content/blocks/*.json  custom blocks (the file name is the block's name)
+content/items/*.json   custom items
+content/mobs/*.json    custom mobs
+data/<namespace>/...   a data pack's contents (no pack.mcmeta needed)
+assets/<namespace>/... a resource pack's contents
+icon.png               shown on the Mods screen (up to 128 x 128)
+```
+
+A mod may have any subset, so a mod of blocks and recipes needs no code.
+
+```json
+{
+  "id": "lucky_blocks",
+  "name": "Lucky Blocks",
+  "version": "1.2.0",
+  "api": 1,
+  "description": "Break one and see.",
+  "authors": ["Someone"],
+  "license": "MIT",
+  "homepage": "https://example.com",
+  "server": "server.wasm",
+  "client": "client.wasm",
+  "requires": { "some_library": "1.0.0" },
+  "after": ["other_mod"],
+  "memory_mib": 64
+}
+```
+
+- `id`: `[a-z][a-z0-9_]{1,31}`, unique, and not `minecraft`, `voxelcraft` or
+  `mod`. It is the namespace of the mod's content.
+- `version`: `major.minor.patch`. `requires` names the lowest version it
+  accepts, with the same major version. `after` only orders loading.
+- `api`: the API version, 1. The game refuses a version it doesn't know.
+- `memory_mib`: each instance's memory limit, 64 by default and 256 at most.
+- Unknown keys are ignored, so later versions can add some.
+
+Mods load in dependency order, then by id. A mod whose requirement is
+missing, too old or itself refused is refused with the reason. Limits:
+`mod.json` 64 KiB, a module 16 MiB, a content file 64 KiB, 64 mods.
+Symbolic links and paths that leave the package are refused.
+
+**Where:** `<data folder>/mods` on the desktop and `DIR/mods` for
+`--server DIR`. `--mods-dir <folder>` uses another folder and `--no-mods`
+loads none. Scripted runs (screenshots, benchmarks) load none unless
+`--mods-dir` is given. A new mod is on. Mods the player turned off are listed
+in `mods.json` beside the folder. Mods are read once, at launch, because
+their blocks and items must exist before anything reads the block tables.
+Turning one on or off takes effect at the next launch.
+
+## The WebAssembly interface
+
+The interface moves bytes through one pending buffer, so a mod needs no
+allocator exports and any language can implement it. All numbers are `i32`
+unless noted. Text is UTF-8 JSON.
+
+The module exports:
+
+| Export | Meaning |
+|---|---|
+| `memory` | Its linear memory |
+| `vc_api() -> i32` | The API version it was built for, 1 |
+| `vc_init()` | Called once after instantiation; subscribe and register here |
+| `vc_event(len)` | An event of `len` bytes is pending; `read` it |
+
+The host provides these in module `voxelcraft`:
+
+| Import | Meaning |
+|---|---|
+| `call(ptr, len) -> i32` | Runs the operation in the JSON at `ptr` and returns the reply's length; the reply is now pending |
+| `read(ptr, cap) -> i32` | Copies up to `cap` pending bytes to `ptr`, clears the buffer and returns the count |
+| `answer(ptr, len)` | Sets the current event's answer (only the last one counts) |
+| `log(level, ptr, len)` | 0 error, 1 warning, 2 info, 3 debug; to the game log with the mod's id |
+| `block_get(level, x, y, z) -> i32` | The block state number, or -1 where nothing is loaded |
+| `block_set(level, x, y, z, state) -> i32` | 1 if it changed, 0 if not, -1 where it can't |
+| `random() -> i64` | The mod's own generator, seeded from the world's seed and the mod's id |
+
+`level` is 0 Overworld, 1 Nether, 2 End. State numbers are valid for this
+run only. Save names, never numbers.
+
+A call is `{"op": "group.name", ...arguments}`. The reply is `{"ok": value}`
+or `{"error": "text"}`. A wrong argument is an error, never a trap. A bad
+pointer is a trap.
+
+**Limits.** Fuel, not time, so a mod behaves alike everywhere: 50,000,000 per
+event and 100,000,000 per tick over all its events, and an operation charges
+fuel for the work it asks for. Requests and replies are at most 1 MiB. A mod
+that runs out is stopped. The numbers live in one place in `limits.rs`.
+
+## Events
+
+`events.subscribe {"events": [...]}` in `vc_init` names what a mod wants;
+nothing else is sent. An event is `{"event": "block.broken", "tick": n, ...}`.
+Players and entities are given by UUID, positions as `[x, y, z]`, levels as
+`minecraft:overworld`, blocks as `{"id": "...", "properties": {...}}`.
+
+**After events** are queued where they happen and delivered in order when the
+whole game is in place: at the end of the server tick and after network
+messages are read. Handlers can use every operation. The queue holds 4,096;
+more are dropped with one warning.
+
+**Before events** (`before.*`) are delivered at once, while the game is in the
+middle of the action. The handler answers `{"cancel": true}` to refuse it, or
+nothing. It may use only its own memory, `log`, `random`, `storage.*` and
+`timer.*`. Everything else is an error there. If several mods listen, the
+first cancel wins and the rest aren't asked.
+
+| Event | Before | Fields besides `level` and `pos` |
+|---|---|---|
+| `server.start`, `server.stop`, `world.save` | | |
+| `tick` | | every server tick; `level.tick` per level |
+| `player.join`, `player.leave`, `player.respawn` | | `player`, `name` |
+| `player.changed_level` | | `player`, `from`, `to` |
+| `chat` | yes | `player`, `text` |
+| `command` | yes | `player` or none, `text` |
+| `block.broken` | yes | `player`, `block`, `tool` |
+| `block.placed` | yes | `player`, `block` |
+| `block.used` | yes | `player`, `block`, `face`, `hand`, `item` |
+| `block.changed` | | `from`, `to`; needs a `blocks` list in the subscription |
+| `block.random_tick`, `block.neighbour` | | a mod's own blocks only |
+| `item.used` | yes | `player`, `item`, `hand` |
+| `entity.used` | yes | `player`, `entity`, `item`, `hand` |
+| `entity.spawned`, `entity.removed` | | `entity`, `type`, `loaded` |
+| `entity.hurt` | yes | `entity`, `amount`, `cause`, `attacker` |
+| `entity.died` | | `entity`, `type`, `killer` |
+| `player.died` | | `player`, `cause`, `killer` |
+| `player.attack` | yes | `player`, `entity` |
+| `item.dropped`, `item.picked_up`, `item.crafted` | drop, pick-up | `player`, `item` |
+| `projectile.hit` | | `projectile`, `block` or none |
+| `explosion` | yes | `power`, `blocks` |
+| `dialog.answered`, `menu.clicked`, `menu.closed` | | see [Screens](#screens) |
+| `message` | | `player`, `channel`, `data` (from the client half) |
+
+A before event named in the "Before" column is `before.<name>`.
+
+## Operations
+
+Each group is one file under `src/mods/ops/`, listed in one table, so tracks
+add groups without touching each other's.
+
+| Group | Operations |
+|---|---|
+| `events` | `subscribe`, `unsubscribe` |
+| `storage` | `get`, `set`, `delete`, `keys`: JSON values saved with the world, 4 MiB a mod |
+| `timer` | `after`, `every`, `cancel`: in server ticks, delivered as `timer` |
+| `game` | `info`, `mods`, `rule`, `set_rule`, `time`, `set_time`, `weather`, `set_weather`, `difficulty` |
+| `world` | `block`, `set_block`, `fill`, `state_id`, `block_data`, `set_block_data`, `biome`, `light`, `height`, `is_loaded`, `raycast`, `explode`, `drop_item`, `find_blocks` |
+| `entity` | `get`, `find`, `summon`, `remove`, `teleport`, `velocity`, `hurt`, `heal`, `data`, `merge_data`, `effect`, `clear_effect`, `attribute`, `set_attribute`, `tag`, `untag`, `ride` |
+| `player` | `list`, `get`, `message`, `actionbar`, `title`, `give`, `take`, `inventory`, `set_slot`, `game_mode`, `experience`, `hunger`, `advancement`, `spawn_point`, `kick` |
+| `command` | `register`, `run` |
+| `score` | `get`, `set`, `add`, `objective`, `display` |
+| `effect` | `sound`, `particle` |
+| `mob` | `intent`, `clear_intent`, `variant` (custom mobs) |
+| `dialog`, `menu` | `show`, `close`, `update` |
+| `net` | `send` (server to one client or all; client to server) |
+| `hud`, `key`, `screen` | client only |
+
+`command.run` runs any command the shared parser knows, as the server or as a
+player, and returns `{result, feedback, errors}`. The operator commands of a
+dedicated server (`/op`, `/ban`, `/stop` and the rest) are not reachable.
+
+## Custom blocks and items
+
+Definitions are read once at launch. Ids are `mod_id:file_name`.
+
+```json
+{
+  "name": "Lucky Block",
+  "textures": { "all": "lucky_blocks:block/lucky_block" },
+  "shape": "cube",
+  "render": "opaque",
+  "hardness": 1.5, "resistance": 6.0,
+  "tool": "pickaxe", "level": "stone", "requires_tool": true,
+  "sound": "stone", "light": 7, "opacity": 15,
+  "facing": "horizontal",
+  "properties": { "lit": ["false", "true"] },
+  "drops": "self", "flammable": false, "gravity": false,
+  "random_ticks": false,
+  "item": { "max_stack": 64, "tab": "building_blocks" }
+}
+```
+
+- `shape`: `cube`, `cross`, `none` or a list of boxes in sixteenths
+  (`[[0, 0, 0, 16, 8, 16]]`, eight at most). `render`: `opaque`, `cutout` or
+  `translucent`. A blockstates file in the mod's `assets/` replaces the
+  generated model.
+- `facing`: `none`, `axis`, `horizontal` or `all`. `properties` adds up to
+  four named properties. A block may have 64 states.
+- `drops`: `self`, `none` or `loot` (the mod's `data/` loot table).
+
+```json
+{
+  "name": "Ruby Pickaxe",
+  "texture": "gems:item/ruby_pickaxe",
+  "max_stack": 1, "durability": 900, "rarity": "rare",
+  "tool": { "kind": "pickaxe", "level": "diamond", "speed": 9.0, "damage": 5.0, "attack_speed": 1.2 },
+  "food": null, "fuel_ticks": 0, "glint": false,
+  "lore": ["Red, and very sharp."], "tab": "tools_and_utilities"
+}
+```
+
+**Numbers.** States 23373–24575, items 4096–8191 and texture layers
+5747–6770 belong to mods. They are assigned at launch in order of mod id, then
+name, so the same mods give the same numbers. They are never saved.
+
+**Saves.** A chunk record lists the names of the mod states in it, and a mod
+item is written by name. A name whose mod is missing becomes a placeholder: a
+visible purple-and-black block or an unusable item that keeps the name,
+properties and count, and turns back when the mod returns. Placeholders come
+from a fixed pool in the same ranges. A chunk or stack without mod content is
+written exactly as before, so a world that never used mods stays readable by
+1.12.
+
+## Custom mobs
+
+A custom mob is a named variant of an existing mob, not a new body:
+
+```json
+{
+  "name": "Ember Wolf", "base": "minecraft:wolf",
+  "texture": "embers:entity/ember_wolf",
+  "health": 30.0, "attack": 6.0, "speed": 0.34, "follow_range": 24.0,
+  "loot_table": "embers:entities/ember_wolf",
+  "fire_immune": true, "burns_in_daylight": false,
+  "spawn": { "biomes": ["#minecraft:is_nether"], "weight": 8, "group": [1, 3] },
+  "egg": { "tab": "spawn_eggs" }
+}
+```
+
+It keeps its base's model, sounds and behaviour except where the file or the
+mod's code says otherwise. `mob.intent` steers one (`move_to`, `look_at`,
+`attack`, `stop`) until it is cleared. `/summon` accepts its id. If the mod is
+missing the mob is saved unchanged and seen as its base.
+
+## Screens
+
+`dialog.show` uses Java's data-driven [dialogs](gameplay.md): text, items,
+inputs and buttons, and `dialog.answered` returns the values. `menu.show`
+opens a chest-like menu of 1 to 6 rows whose slots can be locked or act as
+buttons. Both work for the host, split-screen players and LAN guests with no
+mod installed.
+
+Client code draws a HUD as a list of rectangles, text, items and images
+(`hud.set`), anchored to a corner or edge and clipped to the view. The game
+keeps the list and redraws it, and never calls the mod while drawing. F1
+hides it. `key.register` adds a rebindable key to Options → Controls.
+
+## Multiplayer
+
+- The host lists its mods in the handshake (protocol 23). A guest needs every
+  mod that adds blocks or items, in the same version with the same content;
+  otherwise it is refused with a list of what is missing or different. Mods
+  without blocks and items are the host's business and need nothing from the
+  guest.
+- `net.send` carries up to 32 KiB on a channel named `mod_id:name` between a
+  mod's server and client halves. It is dropped when the other side lacks the
+  mod.
+- The server list shows a server's mods.
+
+## Worlds and safety
+
+`level.txt` records the mods a world was last saved with. Opening it without
+one of them, or with a different major version, asks first and offers a
+backup. A dedicated server logs it and refuses to start unless
+`--allow-missing-mods` is given. Safe Mode loads the world with no mod code
+and no mod packs, but keeps blocks and items. A mod's storage is saved in
+`<world>/mods/<id>.json` and stays there while the mod is away.
+
+## Code layout
+
+```text
+src/mods/
+  mod.rs        the public face: Mods, what the game holds and calls
+  limits.rs     every limit above
+  manifest.rs   mod.json, ids, versions
+  package.rs    folders and zips, read safely
+  loader.rs     discovery, order, refusals, mods.json
+  runtime.rs    wasmi: instances, fuel, memory, the imports
+  events.rs     event names, subscriptions, the queue, before events
+  storage.rs    a mod's saved data
+  ops/          one file per operation group, and the table of them
+  content/      block, item and mob definitions; the registry; saves
+src/app/mods.rs the game's side: starting, ticking, draining, saving
+src/app/mods/   the Mods screen, HUD, keys, menus
+sdk/rust/       the Rust crate mods are written with (its own workspace)
+sdk/examples/   example mods, built and tested in CI
+```
+
+Library code (`src/mods`) has no window, GPU or audio dependency and builds
+with `--no-default-features`.
