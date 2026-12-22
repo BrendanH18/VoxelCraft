@@ -39,15 +39,20 @@
 //! `ctx.me.ext`, which is dropped when the mod stops.
 
 pub mod client;
+pub mod dialog;
 pub mod events;
 pub mod game;
 pub mod hud;
 pub mod key;
+pub mod menu;
 pub mod net;
+pub mod people;
+pub mod player;
 pub mod screen;
 pub mod storage;
 pub mod timer;
 
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use glam::{DVec3, IVec3};
@@ -56,7 +61,10 @@ use serde_json::{Map, Value, json};
 use super::runtime::{Env, Me};
 use super::{Mod, Side, WorldInfo, limits};
 use crate::commands::{LevelRef, Server};
+use crate::entity::PlayerId;
+use crate::entity::holder::Uuid;
 use crate::rules::GameRules;
+use crate::session::menus::ModMenus;
 use crate::world::terrain::Dimension;
 
 /// What an operation file needs.
@@ -68,11 +76,14 @@ pub mod prelude {
 /// Every group. Order doesn't matter.
 static GROUPS: &[&Group] = &[
     &client::GROUP,
+    &dialog::GROUP,
     &events::GROUP,
     &game::GROUP,
     &hud::GROUP,
     &key::GROUP,
+    &menu::GROUP,
     &net::GROUP,
+    &player::GROUP,
     &screen::GROUP,
     &storage::GROUP,
     &timer::GROUP,
@@ -168,6 +179,20 @@ pub struct View {
     pub clients: Arc<Vec<net::Client>>,
     /// What to apply, at most one of each kind ([`View::change`]).
     pub changes: Vec<Change>,
+    /// The mods' menus themselves, not a copy: what an operation does to
+    /// one is done.
+    pub menus: ModMenus,
+    /// The players, in the order [`Server`] has them.
+    pub people: Vec<people::Person>,
+    /// Each player's place in that order by UUID, once an operation has
+    /// looked for one ([`people::one`]).
+    pub uuids: Option<HashMap<Uuid, usize>>,
+    /// The bytes sent to each player in this tick ([`people::send`]).
+    pub sent: BTreeMap<PlayerId, usize>,
+    /// The mod's dialog each player was shown last, with its number.
+    pub dialogs: BTreeMap<PlayerId, (Arc<str>, u32)>,
+    /// The names of guests to disconnect once the batch is done, and why.
+    pub kicks: Vec<(String, String)>,
 }
 
 impl View {

@@ -529,6 +529,133 @@ fn how_long_fuel_takes() {
     time("puppet", json!({"op": "game.info"}));
 }
 
+/// Prints how long v1.13 Track 13's operations take against what they
+/// charge, among as many players as one can name.
+/// `cargo test --profile ci --lib mods::tests::how_long -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement"]
+fn how_long_player_operations_take() {
+    use super::ops::people::{Kind, Person};
+    use crate::commands::{PlayerRef, offline_uuid};
+    use crate::entity::PlayerId;
+    use crate::session::PlayerSession;
+
+    let f = Folder::new("time-players");
+    f.code("puppet", &puppet());
+    let mods = f.start();
+    let mut world = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+    for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        world.load_test_column(glam::IVec2::new(x, z), 60);
+    }
+    let (mut entities, rules) = (Entities::new(7), GameRules::default());
+    let mut sessions: Vec<PlayerSession> =
+        (0..256).map(|i| PlayerSession::new(PlayerId(i), glam::DVec3::new(0.5, 61.0, 0.5))).collect();
+    let name = |i: usize| format!("Player_{i:03}");
+    let mut people = Vec::new();
+    let mut players = Vec::new();
+    for (i, session) in sessions.iter_mut().enumerate() {
+        people.push(Person { id: session.id, name: name(i), kind: Kind::Guest, permission: 0 });
+        players.push(PlayerRef { name: name(i), selected: 0, session });
+    }
+    let level = LevelRef { dimension: Dimension::Overworld, world: &mut world, entities: &mut entities };
+    let mut server = Server::new(players, Dimension::Overworld, vec![level], &rules, 7);
+    let mut view = View { people, ..View::default() };
+
+    let (one, last) = (offline_uuid(&name(0)), offline_uuid(&name(255)));
+    let everyone: Vec<_> = (0..256).map(|i| offline_uuid(&name(i))).collect();
+    let lore: Vec<_> = (0..40).map(|i| format!("line {i} of a long story")).collect();
+    let heavy = json!({"id": "stick", "count": 3, "components": {"minecraft:lore": lore}});
+    let slots: Vec<_> = (0..54).map(|i| json!({"slot": i, "item": heavy})).collect();
+    let deep =
+        (0..40).fold(json!("x"), |v, _| json!({"translate": "%1$s%1$s", "with": ["a", v], "fallback": "%1$s%1$s"}));
+    let buttons: Vec<_> = (0..300)
+        .map(|i| json!({"label": format!("Button {i}"), "action": {"type": "custom", "id": format!("a:b{i}")}}))
+        .collect();
+    let menu = json!({"op": "menu.show", "player": one, "rows": 6, "slots": slots, "on_close": "drop"});
+    // The last menu's number takes the place of a null `menu`.
+    let requests = [
+        ("list", json!({"op": "player.list"})),
+        ("get", json!({"op": "player.get", "player": last})),
+        ("message", json!({"op": "player.message", "player": one, "text": "hello"})),
+        ("message all, 8 KB", json!({"op": "player.message", "all": true, "text": "x".repeat(8_000)})),
+        ("message all, selector", json!({"op": "player.message", "all": true, "text": {"selector": "@a[limit=20]"}})),
+        (
+            "message, 16 selectors",
+            json!({"op": "player.message", "player": one, "text": vec![json!({"selector": "@a[limit=1]"}); 16]}),
+        ),
+        (
+            "message, 300 parts",
+            json!({"op": "player.message", "player": one, "text": vec![json!({"text": "ab"}); 300]}),
+        ),
+        ("message, nested", json!({"op": "player.message", "player": one, "text": deep})),
+        ("title all", json!({"op": "player.title", "all": true, "title": "Hello", "subtitle": "there"})),
+        ("give", json!({"op": "player.give", "player": one, "item": "arrow"})),
+        (
+            "give 100 stacks, drop",
+            json!({"op": "player.give", "player": one, "item": "stick", "count": 6_400, "drop": true}),
+        ),
+        ("take tag", json!({"op": "player.take", "player": one, "item": "#minecraft:logs", "count": 0})),
+        ("take *", json!({"op": "player.take", "player": one, "item": "*", "all": true})),
+        ("set_slot", json!({"op": "player.set_slot", "player": one, "slot": "hotbar.3", "item": heavy})),
+        ("inventory", json!({"op": "player.inventory", "player": one, "slots": ["hotbar.*", "enderchest.*"]})),
+        ("experience, most", json!({"op": "player.experience", "player": one, "points": i32::MAX})),
+        ("experience, least", json!({"op": "player.experience", "player": one, "points": i32::MIN})),
+        (
+            "grant",
+            json!({"op": "player.advancement", "player": one, "advancement": "adventure/adventuring_time", "grant": true}),
+        ),
+        (
+            "revoke",
+            json!({"op": "player.advancement", "player": one, "advancement": "adventure/adventuring_time", "grant": false}),
+        ),
+        ("menu.show 54", menu.clone()),
+        ("menu.get 54", json!({"op": "menu.get", "menu": null})),
+        ("menu.update 54", json!({"op": "menu.update", "menu": null, "slots": slots, "take": true})),
+        ("menu.close 54", json!({"op": "menu.close", "menu": null})),
+        ("menu.show all", json!({"op": "menu.show", "players": everyone, "rows": 1})),
+        ("menu.close all", json!({"op": "menu.close", "menu": null})),
+        (
+            "dialog.show",
+            json!({"op": "dialog.show", "player": one, "dialog":
+            {"type": "minecraft:multi_action", "title": "Pick", "actions": buttons}}),
+        ),
+        (
+            "dialog.show, nested",
+            json!({"op": "dialog.show", "player": one, "dialog":
+            {"type": "minecraft:notice", "title": {"text": "x".repeat(60_000)}}}),
+        ),
+        ("dialog.close", json!({"op": "dialog.close", "player": one})),
+    ];
+    let mut best = vec![(f64::MAX, 0); requests.len()];
+    let mut said = vec![String::new(); requests.len()];
+    let mut last_menu = Value::Null;
+    for _ in 0..5 {
+        for (at, (_, request)) in requests.iter().enumerate() {
+            let mut request = request.clone();
+            if request.get("menu").is_some_and(Value::is_null) {
+                request["menu"] = last_menu.clone();
+            }
+            mods.refill();
+            view.sent.clear();
+            view.uuids = None;
+            server.outputs.clear();
+            let start = std::time::Instant::now();
+            let lent = Access { server: &mut server, view: &mut view };
+            let reply = mods.call("puppet", Event::Message, request, Some(lent)).unwrap().unwrap();
+            let millis = start.elapsed().as_secs_f64() * 1000.0;
+            let running = mods.0.as_ref().unwrap().running().unwrap();
+            let used = limits::TICK_FUEL - running.slots[0].fuel;
+            best[at] = if millis < best[at].0 { (millis, used) } else { best[at] };
+            said[at] = reply.get("error").map_or(String::new(), Value::to_string);
+            last_menu = reply.pointer("/ok/menu").cloned().unwrap_or(last_menu);
+        }
+    }
+    for (((name, _), (millis, used)), said) in requests.iter().zip(best).zip(said) {
+        let used = used as f64 / 1e6;
+        println!("{name:24} {millis:8.3} ms, {used:7.3} M fuel, {:6.2} ms a million {said}", millis / used);
+    }
+}
+
 #[test]
 fn all_mods_together_have_one_memory_limit() {
     let f = Folder::new("memory");

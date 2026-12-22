@@ -69,9 +69,14 @@ impl Server<'_> {
                 }
             };
             let dialog = registry.get(&id)?.clone();
-            Some(Shown { id: Some(id), inline: None, dialog })
+            Some(Shown { id: Some(id), inline: None, dialog, owner: None })
         } else {
-            Some(Shown { id: None, inline: Some(value.clone()), dialog: Arc::new(dialog::parse(value).ok()?) })
+            Some(Shown {
+                id: None,
+                inline: Some(value.clone()),
+                dialog: Arc::new(dialog::parse(value).ok()?),
+                owner: None,
+            })
         }
     }
 }

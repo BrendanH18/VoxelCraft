@@ -1,7 +1,5 @@
 //! What each command does, on a [`Server`].
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use glam::{DVec3, IVec3};
 
 use super::blocks::chunk_loaded;
@@ -144,7 +142,7 @@ impl Server<'_> {
 
     /// The entities of the level player `i` is in (v1.12 Track 1: each
     /// player's own).
-    fn home(&mut self, player: usize) -> Option<&mut Entities> {
+    pub(super) fn home(&mut self, player: usize) -> Option<&mut Entities> {
         let i = self.player_level(player)?;
         Some(&mut *self.levels[i].entities)
     }
@@ -265,9 +263,7 @@ impl Server<'_> {
                 let [yaw, pitch] = rotation.map_or([0.0; 2], |r| resolve_rotation(r, &at));
                 let (yaw, pitch) = (wrap(yaw) as f32, pitch.clamp(-90.0, 90.0) as f32);
                 for &i in &players {
-                    let s = &mut *self.players[i].session;
-                    (s.spawn_bed, s.spawn_anchor, s.spawn_point) = (None, None, Some(p));
-                    s.spawn_angle = [yaw, pitch];
+                    self.set_spawn_point(i, p, [yaw, pitch]);
                 }
                 let who = self.who_players(&players);
                 self.say(format!(
@@ -1106,7 +1102,6 @@ impl Server<'_> {
 
     fn advancement(&mut self, source: &Source, grant: bool, who: &Selector, wanted: &Wanted) -> Result<i32, String> {
         let players = self.players(who, source)?;
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let to = self.who_players(&players);
         let title = |id: AdvancementId| format!("[{}]", advancement::get(id).title);
         let (verb, prep, they) =
@@ -1119,12 +1114,7 @@ impl Server<'_> {
             }
             let mut count = 0;
             for &i in &players {
-                let progress = &mut self.players[i].session.advancements;
-                count += i32::from(if grant {
-                    progress.grant(*id, criterion, now)
-                } else {
-                    progress.revoke(*id, criterion)
-                });
+                count += i32::from(self.change_advancement(i, grant, *id, Some(criterion)));
                 self.players[i].session.reward_advancements();
             }
             if count == 0 {
@@ -1138,20 +1128,8 @@ impl Server<'_> {
         let chosen = chosen(wanted);
         let mut count = 0;
         for &i in &players {
-            let progress = &mut self.players[i].session.advancements;
             for &id in &chosen {
-                let due = if grant { !progress.is_done(id) } else { progress.started(id) };
-                if !due {
-                    continue;
-                }
-                for c in &advancement::get(id).criteria {
-                    if grant {
-                        progress.grant(id, &c.name, now);
-                    } else {
-                        progress.revoke(id, &c.name);
-                    }
-                }
-                count += 1;
+                count += i32::from(self.change_advancement(i, grant, id, None));
             }
             self.players[i].session.reward_advancements();
         }
@@ -1181,27 +1159,10 @@ impl Server<'_> {
         most: Option<i32>,
     ) -> Result<i32, String> {
         let players = self.players(targets, source)?;
-        let matches = |s: &Stack| test.matches(s);
         let mut total = 0;
         for &i in &players {
-            let inv = &mut self.players[i].session.inventory;
-            // `clearOrCountMatchingItems`: `-1` takes everything, 0 counts.
-            let mut left = most.unwrap_or(i32::MAX);
-            let slots = inv.slots.iter_mut().chain(&mut inv.armor).chain([&mut inv.offhand, &mut inv.cursor]);
-            for slot in slots {
-                let Some(stack) = slot.as_mut().filter(|s| matches(s)) else { continue };
-                if most == Some(0) {
-                    total += i32::from(stack.count);
-                    continue;
-                }
-                let taken = left.min(i32::from(stack.count));
-                left -= taken;
-                total += taken;
-                stack.count -= taken as u8;
-                if stack.count == 0 {
-                    *slot = None;
-                }
-            }
+            // `-1` takes everything, 0 counts.
+            total += self.take_items(i, |s| test.matches(s), most);
         }
         let who = match &players[..] {
             [one] => format!("player {}", self.players[*one].name),
@@ -1227,19 +1188,8 @@ impl Server<'_> {
         let players = self.players(targets, source)?;
         self.spend(players.len() as u64 * block_cost(i64::from(count / size)))?;
         for &i in &players {
-            let mut left = count;
-            while left > 0 {
-                let part = left.min(size);
-                left -= part;
-                let s = &mut *self.players[i].session;
-                let over = s.inventory.add_stack(Stack { count: part as u8, ..stack });
-                let pos = s.player.pos;
-                if over > 0
-                    && let Some(entities) = self.home(i)
-                {
-                    entities.scatter(Stack { count: over, ..stack }, pos);
-                }
-            }
+            let over = self.add_items(i, stack, count);
+            self.scatter_at(i, over);
         }
         // v1.12 Track 6: `commands.give.success.single|multiple`, with the
         // item's display name and the player's.
@@ -1260,11 +1210,9 @@ impl Server<'_> {
         let name = mode_name(mode);
         let mut changed = 0;
         for i in self.players(targets, source)? {
-            if self.players[i].session.mode == mode {
+            if !self.change_mode(i, mode) {
                 continue;
             }
-            self.players[i].session.set_mode(mode);
-            self.outputs.push(Output::Mode(self.id(i), mode));
             changed += 1;
             if source.entity == Some(Target::Player(i)) {
                 self.say(format!("Set own game mode to {name}"));
@@ -1283,15 +1231,7 @@ impl Server<'_> {
         let what = if levels { "levels" } else { "points" };
         let mut changed = 0;
         for &i in &players {
-            let xp = &mut self.players[i].session.vitals.xp;
-            // `setExperiencePoints`: only within the current level.
-            if set && !levels && amount as u32 >= crate::simulation::experience::points_to_next(xp.level) {
-                continue;
-            }
-            changed += 1;
-            if let Some(volume) = (XpChange { set, amount: i64::from(amount), levels }).apply(xp) {
-                self.outputs.push(Output::Chime(self.id(i), volume));
-            }
+            changed += i32::from(self.change_xp(i, XpChange { set, amount: i64::from(amount), levels }));
         }
         if changed == 0 {
             return Err("Cannot set experience points above the maximum points for the player's current level".into());

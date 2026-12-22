@@ -438,6 +438,14 @@ impl Pads {
         }
     }
 
+    /// v1.13 Track 13: the mod menu in seat `name`'s view.
+    pub(super) fn mod_menu(&self, name: &str) -> Option<u32> {
+        match self.seats.iter().find(|s| s.name == name)?.menu {
+            Some(Menu::Items { tab: Tab::Mod(id), .. }) => Some(id),
+            _ => None,
+        }
+    }
+
     /// Discard the previous screen's held input even when the next level
     /// has a container of the same kind at the same coordinates.
     pub(super) fn forget_menu(&mut self, name: &str) {

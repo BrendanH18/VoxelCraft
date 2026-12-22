@@ -353,7 +353,8 @@ fn guests_track_each_other_and_answer_the_hosts_dialogs() {
         "inputs": [{"type": "minecraft:text", "key": "name", "label": "Name"}],
         "actions": [{"label": "OK", "action": {"type": "dynamic/custom", "id": "demo:sign_in", "additions": {"from": "dialog"}}}],
     });
-    let shown = Shown { id: None, inline: Some(json.clone()), dialog: Arc::new(dialog::parse(&json).unwrap()) };
+    let shown =
+        Shown { id: None, owner: None, inline: Some(json.clone()), dialog: Arc::new(dialog::parse(&json).unwrap()) };
     assert!(host.show_dialog("B", Some(&shown)));
     let mut received = None;
     until(&mut host, &mut b, |p| match p {

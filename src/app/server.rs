@@ -723,9 +723,9 @@ impl Game {
         let Some(server) = self.server.as_mut() else { return };
         match server.step(players, sprinting) {
             Step::Paused { first } => {
-                self.mods.server.refill();
+                let seconds = server.config.pause_when_empty_seconds;
+                self.idle_mods();
                 if first {
-                    let seconds = server.config.pause_when_empty_seconds;
                     log::info!("Server empty for {seconds} seconds, pausing");
                     self.server_autosave();
                 }

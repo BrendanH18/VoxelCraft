@@ -3274,6 +3274,7 @@ impl Game {
         let idle = ticks_in(self.clock.paused()) - ticks_in(before);
         if idle > 0 {
             self.session.stats.add(voxelcraft::session::stats::Custom::TotalWorldTime, idle);
+            self.idle_mods();
         }
         let dt = if paused { 0.0 } else { elapsed.as_secs_f64().min(0.25) };
         self.update_credits(elapsed.as_secs_f32().min(0.25));

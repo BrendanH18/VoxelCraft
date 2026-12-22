@@ -34,6 +34,8 @@ mod loot_env;
 pub mod nbt_path;
 pub mod parse;
 mod place;
+// v1.13 Track 13.
+pub mod players;
 mod random;
 pub mod reader;
 pub mod riding;
@@ -386,6 +388,9 @@ pub enum Output {
     /// v1.8 Track 7: `ClientboundShowDialogPacket` (a dialog) and
     /// `ClientboundClearDialogPacket` (`None`).
     Dialog(PlayerId, Option<dialog::Shown>),
+    /// v1.13 Track 13: a mod opened a menu for this player, or closed the
+    /// one they had ([`PlayerSession::mod_menu`]): their screen follows.
+    Menu(PlayerId),
 }
 
 impl Output {

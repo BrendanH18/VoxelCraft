@@ -4302,7 +4302,8 @@ Second wave, on tracks 0 and 1:
 12. **SDK and examples**: the Rust crate, example mods that together use
     every group, `--check-mod`, a guide for authors and a CI job.
 13. **Player, dialog and menu operations**, split off from tracks 6 and 10 on
-    2026-12-22 to make them smaller.
+    2026-12-22 to make them smaller. Implemented, unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.13-track-13-players-dialogs-menus.md)).
 
 Out of scope: native code or JVM mods, Minecraft mod formats, an online mod
 list or downloads, sending mods to guests, new mob bodies and animations,

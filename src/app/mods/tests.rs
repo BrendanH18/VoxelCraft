@@ -2,6 +2,7 @@
 //! world, a LAN guest's own game, and what they leave on disk.
 
 mod net;
+mod people;
 #[path = "../../../tests/fixtures/mods/support.rs"]
 mod support;
 

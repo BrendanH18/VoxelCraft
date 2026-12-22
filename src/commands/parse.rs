@@ -652,7 +652,7 @@ pub(super) fn item(r: &mut Reader) -> Parse<Stack> {
     }
 }
 
-fn item_test(r: &mut Reader) -> Parse<ItemTest> {
+pub(super) fn item_test(r: &mut Reader) -> Parse<ItemTest> {
     let item = item_kind(r)?;
     // v1.8 Track 6: `ComponentPredicateParser`'s `[…]`.
     if r.peek() == Some('[') {

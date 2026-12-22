@@ -14,6 +14,8 @@
 //! Components (titles, labels, messages) are kept as their JSON, as the
 //! client resolves them when it draws them.
 
+// v1.13 Track 13.
+pub mod answers;
 pub mod registry;
 pub mod template;
 pub mod text;

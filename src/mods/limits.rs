@@ -203,3 +203,47 @@ pub const KEY_ID_CHARS: usize = 64;
 pub const KEY_NAME_CHARS: usize = 64;
 /// The keys of mods kept in the options, of mods that are away too.
 pub const SAVED_KEYS: usize = 1_024;
+
+// Players, menus and dialogs.
+
+/// The players one operation may name.
+pub const TARGETS: usize = 256;
+/// A text component, as a mod gives it and as it is once filled in.
+pub const TEXT_BYTES: usize = 8 << 10;
+/// The same for a title, a subtitle, the action bar and a menu's title.
+pub const TITLE_BYTES: usize = 2 << 10;
+/// What one text may look up: the blocks, storages and entities whose NBT
+/// it reads, and the entities its selectors test.
+pub const TEXT_READS: usize = 16;
+pub const TEXT_TESTS: u64 = 100_000;
+/// A dialog's JSON, and the text it shows.
+pub const DIALOG_BYTES: usize = 64 << 10;
+/// The text and dialogs all mods together may send one player each tick.
+pub const SENT_BYTES: usize = 128 << 10;
+/// The reason a kicked player reads.
+pub const REASON_BYTES: usize = 1_024;
+/// The most of one item that `player.take` takes at once.
+pub const TAKE: i32 = 1_000_000;
+/// The payload of a dialog's answer.
+pub const PAYLOAD_BYTES: usize = 64 << 10;
+/// The clicks and dialog answers of one player that reach the mods: this
+/// many at once, and one more each tick. An answer counts once, and once
+/// more for every 2 KiB. A changed client could otherwise use up a mod's
+/// fuel.
+pub const INPUTS: u32 = 40;
+pub const INPUT_BYTES: usize = 2 << 10;
+
+/// Each player named, and a third of hashing a name to a UUID.
+pub const PLAYER_FUEL: u64 = 1_000;
+/// An item read or written, before what its components cost.
+pub const ITEM_FUEL: u64 = 2_000;
+/// A stack put on the ground.
+pub const DROP_FUEL: u64 = 5_000;
+/// A menu or dialog put on a player's screen, or taken off it.
+pub const SCREEN_FUEL: u64 = 50_000;
+/// Each entity a text's selectors test, and each block, storage or entity
+/// whose NBT it reads.
+pub const TEST_FUEL: u64 = 100;
+/// Each differently styled part of a text.
+pub const PART_FUEL: u64 = 2_000;
+pub const READ_FUEL: u64 = 100_000;

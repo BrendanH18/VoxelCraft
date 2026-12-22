@@ -427,19 +427,25 @@ impl Game {
                     }
                 }
                 // v1.8 Track 7: `/dialog show` and `/dialog clear`.
-                Output::Dialog(id, shown) => match self.screen_of(id) {
-                    // v1.13 Track 4: a controller player's in their own view.
-                    Screen::Here if let Some(name) = self.seat_of(id) => {
-                        let shown = shown.map_or(Incoming::Clear, |s| Incoming::Show(s.dialog));
-                        self.pads.give_dialog(&name, shown);
+                Output::Dialog(id, shown) => {
+                    // v1.13 Track 13: whose answer it will be.
+                    self.note_dialog(id, shown.as_ref());
+                    match self.screen_of(id) {
+                        // v1.13 Track 4: a controller player's in their own view.
+                        Screen::Here if let Some(name) = self.seat_of(id) => {
+                            let shown = shown.map_or(Incoming::Clear, |s| Incoming::Show(s.dialog));
+                            self.pads.give_dialog(&name, shown);
+                        }
+                        Screen::Here => match shown {
+                            Some(s) => self.show_dialog(s.dialog),
+                            None => self.clear_dialog(),
+                        },
+                        Screen::Guest(i) => self.lan.peers[i].send_dialog(shown.map(|s| s.to_lan())),
+                        Screen::None => {}
                     }
-                    Screen::Here => match shown {
-                        Some(s) => self.show_dialog(s.dialog),
-                        None => self.clear_dialog(),
-                    },
-                    Screen::Guest(i) => self.lan.peers[i].send_dialog(shown.map(|s| s.to_lan())),
-                    Screen::None => {}
-                },
+                }
+                // v1.13 Track 13: a mod's menu, opened or closed.
+                Output::Menu(id) => self.follow_mod_menu(id),
                 Output::SignCustom(name, key, payload) => self.received_custom_action(Some(&name), key, payload),
                 Output::Moved(PlayerId::HOST) => self.previous_eye = self.session.player.eye(),
                 Output::Moved(id) => {

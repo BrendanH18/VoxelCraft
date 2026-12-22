@@ -5,15 +5,18 @@
 
 use super::*;
 use serde_json::json;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use voxelcraft::entity::PlayerId;
 use voxelcraft::lan::mods::ModList;
 use voxelcraft::mods::events::{level_name, place_json, player_uuid};
 use voxelcraft::mods::manifest::{WORLD_KEY, WorldMod, read_world_record};
 use voxelcraft::mods::ops::net;
+use voxelcraft::mods::ops::people::{Kind, Person};
 use voxelcraft::mods::world::{Why, absent, record};
 use voxelcraft::mods::{Access, Change, Event, Installed, Mods, Save, Side, Stopped, View, WorldInfo, limits, listing};
+use voxelcraft::session::menus::What;
 use voxelcraft::text::{RED, Style, Text};
 
 mod hud;
@@ -180,6 +183,14 @@ pub(super) struct WorldMods {
     untold: Vec<Stopped>,
     /// Who was in the game when the last tick ended.
     seen: Vec<Seen>,
+    /// v1.13 Track 13: who was in the game when it was last lent, so one who
+    /// left since still has a name.
+    people: Vec<Person>,
+    /// The bytes sent to each player in this tick ([`View::sent`]).
+    sent: BTreeMap<PlayerId, usize>,
+    /// How much of [`limits::INPUTS`] each player has used. It goes down by
+    /// one each tick.
+    inputs: BTreeMap<PlayerId, u32>,
     /// A tick or a delivery is under way, so the game isn't whole.
     busy: bool,
 }
@@ -209,8 +220,31 @@ impl WorldMods {
             saved,
             untold: Vec::new(),
             seen: Vec::new(),
+            people: Vec::new(),
+            sent: BTreeMap::new(),
+            inputs: BTreeMap::new(),
             busy: false,
         }
+    }
+
+    /// A tick passed, also one a paused game doesn't run: what players may
+    /// send the mods and the mods may send them starts again.
+    fn next_tick(&mut self) {
+        self.sent.clear();
+        self.inputs.retain(|_, used| {
+            *used -= 1;
+            *used > 0
+        });
+    }
+
+    /// Whether a player's click or answer still reaches the mods.
+    fn hears(&mut self, player: PlayerId, cost: u32) -> bool {
+        let used = self.inputs.get(&player).copied().unwrap_or(0) + cost;
+        let fits = used <= limits::INPUTS;
+        if fits {
+            self.inputs.insert(player, used);
+        }
+        fits
     }
 }
 
@@ -254,6 +288,7 @@ impl Game {
             return;
         }
         self.mods.server.begin_tick();
+        self.mods.next_tick();
         self.mods.busy = true;
         self.share_mods();
         self.see_mod_clients();
@@ -269,6 +304,7 @@ impl Game {
 
     /// The end of a server tick, with every level back in place.
     pub(super) fn end_mod_tick(&mut self) {
+        self.note_screen_events();
         if !self.mods.server.is_on() {
             return;
         }
@@ -280,10 +316,76 @@ impl Game {
         self.report_stopped_mods();
     }
 
-    /// After the network's messages were read.
+    /// After the network's messages were read. A dialog can pause the game,
+    /// so what is answered in it, and what comes of that, is all here.
     pub(super) fn poll_mods(&mut self) {
-        self.deliver_mod_events();
+        self.note_screen_events();
+        if self.mods.server.pending() {
+            self.deliver_mod_events();
+            self.report_stopped_mods();
+        }
         self.send_mod_messages();
+    }
+
+    /// v1.13 Track 13: ticks that a paused game doesn't run. The mods still
+    /// hear what players do in their dialogs, so they get their fuel.
+    pub(super) fn idle_mods(&mut self) {
+        if self.mods.server.is_on() {
+            self.mods.server.refill();
+            self.mods.next_tick();
+        }
+    }
+
+    /// v1.13 Track 13: tells the mods what players did in their menus and
+    /// dialogs: each only what belongs to it, subscribed or not. Both lists
+    /// are emptied here, with mods or without.
+    fn note_screen_events(&mut self) {
+        let events = self.mod_menus.take_events();
+        let answers = self.take_dialog_answers();
+        if !self.mods.server.is_on() || (events.is_empty() && answers.is_empty()) {
+            return;
+        }
+        for e in events {
+            let Some(name) = self.person_name(e.player) else { continue };
+            let player = player_uuid(&name);
+            match e.what {
+                What::Clicked { slot, button, click } if self.mods.hears(e.player, 1) => {
+                    self.mods.server.post_to(Event::MenuClicked, &e.owner, || {
+                        json!({
+                            "player": player, "menu": e.menu, "name": &*e.name,
+                            "slot": slot, "click": click.name(), "button": button,
+                        })
+                    });
+                }
+                What::Clicked { .. } => {}
+                What::Closed => self.mods.server.post_to(
+                    Event::MenuClosed,
+                    &e.owner,
+                    || json!({"player": player, "menu": e.menu, "name": &*e.name}),
+                ),
+            }
+        }
+        for a in answers {
+            let Some((owner, number)) = a.dialog else { continue };
+            let Some(name) = self.person_name(a.player) else { continue };
+            let bytes = a.payload.as_ref().map_or(0, voxelcraft::mods::ops::people::weight);
+            let cost = 1 + (bytes / limits::INPUT_BYTES) as u32;
+            if bytes > limits::PAYLOAD_BYTES || !self.mods.hears(a.player, cost) {
+                log::info!("An answer of {name} to a dialog of {owner} is too much and isn't delivered");
+                continue;
+            }
+            self.mods.server.post_to(
+                Event::DialogAnswered,
+                &owner,
+                || json!({"player": player_uuid(&name), "dialog": number, "id": a.id, "payload": a.payload}),
+            );
+        }
+    }
+
+    /// The name of a player in the game, or of one who has just left.
+    fn person_name(&self, id: PlayerId) -> Option<String> {
+        let left = || self.mods.people.iter().find(|p| p.id == id).map(|p| p.name.clone());
+        self.player_name(id).or_else(left)
     }
 
     /// Who joined and left since the last tick.
@@ -330,7 +432,6 @@ impl Game {
         let mut view = self.mod_view();
         self.with_command_server(None, |server, _| mods.deliver(Some(Access { server, view: &mut view })));
         self.apply_mod_changes(view);
-        self.apply_command_outputs();
         self.mods.busy = false;
     }
 
@@ -340,7 +441,9 @@ impl Game {
     }
 
     /// The part of the game mods see besides what commands do.
-    pub(super) fn mod_view(&self) -> View {
+    pub(super) fn mod_view(&mut self) -> View {
+        let people = self.mod_people();
+        let ids: Vec<PlayerId> = people.iter().map(|p| p.id).collect();
         View {
             spawn: self.world_spawn,
             day_time: self.day_ticks(),
@@ -349,10 +452,50 @@ impl Game {
             rules: self.gamerules.clone(),
             clients: self.mods.clients.clone(),
             changes: Vec::new(),
+            menus: self.mod_menus.clone(),
+            people,
+            sent: std::mem::take(&mut self.mods.sent),
+            dialogs: self.mod_dialogs(&ids),
+            uuids: None,
+            kicks: Vec::new(),
         }
     }
 
+    /// Every player in the game, in the order they are lent in.
+    fn mod_people(&self) -> Vec<Person> {
+        let host = self.has_host().then(|| Person {
+            id: PlayerId::HOST,
+            name: self.lan.profile.clone(),
+            kind: Kind::Host,
+            permission: self.host_level().number(),
+        });
+        let mut others: Vec<Person> = self
+            .online_bots()
+            .map(|(name, bot)| {
+                let kind = match () {
+                    () if bot.lan_guest => Kind::Guest,
+                    () if self.pads.seated(name) => Kind::Seat,
+                    () => Kind::Agent,
+                };
+                // `player_level`, without looking for the player again.
+                let level = match &self.server {
+                    Some(server) => server.lists.op_level(name).unwrap_or(0),
+                    None => {
+                        let access = if bot.lan_guest { self.lan.cheats } else { self.agents.cheats };
+                        voxelcraft::agent::PermissionLevel::guest(self.allow_commands, access).number()
+                    }
+                };
+                Person { id: bot.id, name: name.clone(), kind, permission: level }
+            })
+            .collect();
+        others.sort_by(|a, b| a.name.cmp(&b.name));
+        host.into_iter().chain(others).collect()
+    }
+
+    /// What a batch did besides changing the players and levels.
     pub(super) fn apply_mod_changes(&mut self, view: View) {
+        self.mods.people = view.people;
+        self.mods.sent = view.sent;
         for change in view.changes {
             match change {
                 Change::DayTime(ticks) => {
@@ -366,6 +509,14 @@ impl Game {
                 }
             }
         }
+        self.apply_command_outputs();
+        // Last, so a player reads what they were sent before they go.
+        for (name, reason) in view.kicks {
+            if !self.lan.kicks.iter().any(|(n, _)| *n == name) {
+                self.lan.kicks.push((name, reason));
+            }
+        }
+        self.apply_admin_outputs();
     }
 
     /// Tells the player about mods that were stopped, once each: a notice
@@ -374,6 +525,11 @@ impl Game {
     /// operators read it in the chat; the log has it already.
     fn report_stopped_mods(&mut self) {
         let mut stopped = self.mods.server.take_stopped();
+        // v1.13 Track 13: nobody is left to answer what is on the screens.
+        for s in &stopped {
+            self.close_mod_menus(Some(&s.id));
+            self.close_mod_dialogs(&s.id);
+        }
         stopped.extend(self.mods.client.take_stopped());
         stopped.retain(|s| self.mods.installed.note_stopped(s));
         let lines: Vec<String> = stopped.iter().map(stopped_line).collect();
@@ -461,6 +617,10 @@ impl Game {
         }
         self.mods.busy = false;
         self.mods.server.refill();
+        // v1.13 Track 13: the menus first, so their items are where they
+        // belong when the mods hear the rest and when the world is saved.
+        self.close_mod_menus(None);
+        self.note_screen_events();
         for left in std::mem::take(&mut self.mods.seen) {
             self.mods.server.post(Event::PlayerLeave, || left.fields());
         }
@@ -468,6 +628,9 @@ impl Game {
         self.deliver_mod_events();
         self.send_mod_messages();
         self.mods.server.close();
+        // One that `server.stop` opened.
+        self.close_mod_menus(None);
+        self.note_screen_events();
     }
 }
 
