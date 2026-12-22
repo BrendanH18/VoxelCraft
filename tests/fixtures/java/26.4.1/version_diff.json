@@ -1,0 +1,232 @@
+{
+ "changed_block_states": {},
+ "every_file": {
+  "client": {
+   "added": {
+    "classes": {
+     "net/minecraft/util/datafix/fixes/ClearLevelChunkHeightmapsFix": [
+      "ClearLevelChunkHeightmapsFix.class"
+     ]
+    },
+    "files": []
+   },
+   "changed": {
+    "classes": {
+     "com/mojang/realmsclient/client/worldupload/RealmsCreateWorldFlow": [
+      "RealmsCreateWorldFlow.class"
+     ],
+     "com/mojang/realmsclient/client/worldupload/RealmsUploadWorldPacker": [
+      "RealmsUploadWorldPacker.class"
+     ],
+     "com/mojang/realmsclient/client/worldupload/RealmsWorldUpload": [
+      "RealmsWorldUpload.class"
+     ],
+     "com/mojang/realmsclient/client/worldupload/UploadPlan": [
+      "UploadPlan.class"
+     ],
+     "com/mojang/realmsclient/gui/screens/RealmsUploadScreen": [
+      "RealmsUploadScreen.class"
+     ],
+     "com/mojang/renderpearl/api/device/GpuDebugOptions": [
+      "GpuDebugOptions.class"
+     ],
+     "com/mojang/renderpearl/backend/opengl/GlDebugLabel": [
+      "GlDebugLabel$Core.class",
+      "GlDebugLabel$Empty.class",
+      "GlDebugLabel$Ext.class",
+      "GlDebugLabel.class"
+     ],
+     "com/mojang/renderpearl/backend/opengl/GlDevice": [
+      "GlDevice.class"
+     ],
+     "com/mojang/renderpearl/backend/vulkan/VulkanBackend": [
+      "VulkanBackend.class"
+     ],
+     "com/mojang/renderpearl/backend/vulkan/VulkanDebug": [
+      "VulkanDebug$Disabled.class",
+      "VulkanDebug$Enabled.class",
+      "VulkanDebug.class"
+     ],
+     "com/mojang/renderpearl/backend/vulkan/VulkanDevice": [
+      "VulkanDevice.class"
+     ],
+     "com/mojang/renderpearl/backend/vulkan/VulkanGpuSurface": [
+      "VulkanGpuSurface.class"
+     ],
+     "com/mojang/renderpearl/backend/vulkan/VulkanInstance": [
+      "VulkanInstance.class"
+     ],
+     "com/mojang/renderpearl/backend/vulkan/VulkanTransientMemory": [
+      "VulkanTransientMemory$TransientGpuBuffer.class",
+      "VulkanTransientMemory.class"
+     ],
+     "com/mojang/renderpearl/backend/vulkan/VulkanUtils": [
+      "VulkanUtils.class"
+     ],
+     "net/minecraft/DetectedVersion": [
+      "DetectedVersion.class"
+     ],
+     "net/minecraft/SharedConstants": [
+      "SharedConstants.class"
+     ],
+     "net/minecraft/client/Camera": [
+      "Camera$NearPlane.class",
+      "Camera.class"
+     ],
+     "net/minecraft/client/Minecraft": [
+      "Minecraft$1.class",
+      "Minecraft$2.class",
+      "Minecraft.class"
+     ],
+     "net/minecraft/client/gui/screens/options/InWorldGameRulesScreen": [
+      "InWorldGameRulesScreen.class"
+     ],
+     "net/minecraft/client/main/GameConfig": [
+      "GameConfig$FolderData.class",
+      "GameConfig$GameData.class",
+      "GameConfig$QuickPlayData.class",
+      "GameConfig$QuickPlayDisabled.class",
+      "GameConfig$QuickPlayMultiplayerData.class",
+      "GameConfig$QuickPlayRealmsData.class",
+      "GameConfig$QuickPlaySinglePlayerData.class",
+      "GameConfig$QuickPlayVariant.class",
+      "GameConfig$UserData.class"
+     ],
+     "net/minecraft/client/main/Main": [
+      "Main$1.class",
+      "Main$2.class",
+      "Main$3.class",
+      "Main.class"
+     ],
+     "net/minecraft/network/protocol/common/custom/ModListPayload": [
+      "ModListPayload.class"
+     ],
+     "net/minecraft/network/protocol/common/custom/PropertyMap": [
+      "PropertyMap.class"
+     ],
+     "net/minecraft/network/protocol/game/ServerboundSetGameRulePacket": [
+      "ServerboundSetGameRulePacket$Entry.class",
+      "ServerboundSetGameRulePacket.class"
+     ],
+     "net/minecraft/resources/Identifier": [
+      "Identifier.class"
+     ],
+     "net/minecraft/server/network/ClientDebugInfo": [
+      "ClientDebugInfo$PropertyKey.class",
+      "ClientDebugInfo.class"
+     ],
+     "net/minecraft/server/network/ServerGamePacketListenerImpl": [
+      "ServerGamePacketListenerImpl$1.class",
+      "ServerGamePacketListenerImpl.class"
+     ],
+     "net/minecraft/util/datafix/DataFixers": [
+      "DataFixers.class"
+     ],
+     "net/minecraft/world/level/chunk/LevelChunk": [
+      "LevelChunk$BoundTickingBlockEntity.class",
+      "LevelChunk$EntityCreationType.class",
+      "LevelChunk$RebindableTickingBlockEntityWrapper.class",
+      "LevelChunk.class"
+     ]
+    },
+    "files": [
+     "version.json"
+    ]
+   },
+   "compared": 33833,
+   "removed": {
+    "classes": {},
+    "files": []
+   },
+   "restamped": {
+    "data_versions": [
+     [
+      5136,
+      5141
+     ]
+    ],
+    "templates": 1511
+   }
+  },
+  "server": {
+   "added": {
+    "classes": {
+     "net/minecraft/util/datafix/fixes/ClearLevelChunkHeightmapsFix": [
+      "ClearLevelChunkHeightmapsFix.class"
+     ]
+    },
+    "files": []
+   },
+   "changed": {
+    "classes": {
+     "net/minecraft/DetectedVersion": [
+      "DetectedVersion.class"
+     ],
+     "net/minecraft/SharedConstants": [
+      "SharedConstants.class"
+     ],
+     "net/minecraft/network/protocol/common/custom/ModListPayload": [
+      "ModListPayload.class"
+     ],
+     "net/minecraft/network/protocol/common/custom/PropertyMap": [
+      "PropertyMap.class"
+     ],
+     "net/minecraft/network/protocol/game/ServerboundSetGameRulePacket": [
+      "ServerboundSetGameRulePacket$Entry.class",
+      "ServerboundSetGameRulePacket.class"
+     ],
+     "net/minecraft/resources/Identifier": [
+      "Identifier.class"
+     ],
+     "net/minecraft/server/network/ClientDebugInfo": [
+      "ClientDebugInfo$PropertyKey.class",
+      "ClientDebugInfo.class"
+     ],
+     "net/minecraft/server/network/ServerGamePacketListenerImpl": [
+      "ServerGamePacketListenerImpl$1.class",
+      "ServerGamePacketListenerImpl.class"
+     ],
+     "net/minecraft/util/datafix/DataFixers": [
+      "DataFixers.class"
+     ],
+     "net/minecraft/world/level/chunk/LevelChunk": [
+      "LevelChunk$BoundTickingBlockEntity.class",
+      "LevelChunk$EntityCreationType.class",
+      "LevelChunk$RebindableTickingBlockEntityWrapper.class",
+      "LevelChunk.class"
+     ]
+    },
+    "files": [
+     "version.json"
+    ]
+   },
+   "compared": 18230,
+   "removed": {
+    "classes": {},
+    "files": []
+   },
+   "restamped": {
+    "data_versions": [
+     [
+      5136,
+      5141
+     ]
+    ],
+    "templates": 1511
+   }
+  }
+ },
+ "files_added": {},
+ "files_changed": {},
+ "files_removed": {},
+ "new": {
+  "client_sha1": "c51ee711a01fe08367403248f57ab6be85b372ac",
+  "reference": "Minecraft Java Edition 26.4.1"
+ },
+ "new_block_states": {},
+ "old": {
+  "client_sha1": "4c2bf9e253762186ec9d85a4583ace96caa2a82e",
+  "reference": "Minecraft Java Edition 26.4"
+ },
+ "registries": {}
+}

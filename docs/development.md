@@ -274,8 +274,8 @@ tools in `tools/` take these paths as their arguments once the worktree is
 in the sandbox (`boat push "$id" .`). Nothing under `/home/user/java` is
 VoxelCraft's to commit ([ground rules](../CONTRIBUTING.md#ground-rules)).
 
-`scripts/boat-javaref.sh --save` rebuilds the snapshot in about four
-minutes, using one start. It starts a fresh
+`scripts/boat-javaref.sh --save` rebuilds the snapshot in about five
+minutes for three releases, using one start. It starts a fresh
 sandbox with none of the account's secrets, runs
 [`scripts/javaref-build.sh`](../scripts/javaref-build.sh) there, saves the
 result under the same name and deletes the sandbox. The build script pins

@@ -24,12 +24,17 @@ under `every_file` the output then names the files added, removed or changed
 in the client jar and in the server's own jar (the one the bundler unpacks to
 `versions/<version>/`), textures, shaders and the root's `version.json`
 included, with the classes grouped by their top-level class. Signature files
-and the manifest are left out, since signing lists every file again.
+and the manifest are left out, since signing lists every file again. Every
+release stamps its data version into every structure template; templates that
+differ in nothing else are counted under `restamped` instead of being named,
+here and in `files_changed`.
 """
 
 import argparse
+import gzip
 import hashlib
 import json
+import struct
 import zipfile
 from pathlib import Path
 
@@ -83,15 +88,49 @@ def all_files(jar_path):
         }
 
 
-def every_file(old_jar, new_jar):
-    """The files that differ between two jars: classes by top-level class name, the rest by path."""
+# An NBT int named DataVersion: tag 3, the name's length, the name.
+DATA_VERSION = b"\x03\x00\x0bDataVersion"
+
+
+def stamp(template):
+    """A template's NBT without its data version, and that version (None without exactly one)."""
+    nbt = gzip.decompress(template)
+    if nbt.count(DATA_VERSION) != 1:
+        return nbt, None
+    at = nbt.index(DATA_VERSION) + len(DATA_VERSION)
+    return nbt[:at] + nbt[at + 4 :], struct.unpack(">i", nbt[at : at + 4])[0]
+
+
+def restamped(old_jar, new_jar):
+    """The templates of two jars that differ only in their data version, with both versions."""
+    out = {}
+    with zipfile.ZipFile(old_jar) as old, zipfile.ZipFile(new_jar) as new:
+        for name in sorted(set(old.namelist()) & set(new.namelist())):
+            if not name.endswith(".nbt"):
+                continue
+            a, b = old.read(name), new.read(name)
+            if a != b:
+                (rest_a, from_version), (rest_b, to_version) = stamp(a), stamp(b)
+                if rest_a == rest_b and None not in (from_version, to_version):
+                    out[name] = (from_version, to_version)
+    return out
+
+
+def every_file(old_jar, new_jar, stamps):
+    """The files that differ between two jars: classes by top-level class name, the rest by path.
+
+    `stamps` is what `restamped` found in them.
+    """
     old, new = all_files(old_jar), all_files(new_jar)
     kinds = {
         "added": set(new) - set(old),
         "removed": set(old) - set(new),
-        "changed": {name for name in set(old) & set(new) if old[name] != new[name]},
+        "changed": {name for name in set(old) & set(new) if old[name] != new[name]} - set(stamps),
     }
-    out = {"compared": len(set(old) | set(new))}
+    out = {
+        "compared": len(set(old) | set(new)),
+        "restamped": {"data_versions": sorted(set(stamps.values())), "templates": len(stamps)},
+    }
     for kind, names in kinds.items():
         classes = {}
         for name in sorted(names):
@@ -115,7 +154,7 @@ def group(names):
     return out
 
 
-def compare(old_client, old_reports, new_client, new_reports):
+def compare(old_client, old_reports, new_client, new_reports, skip=()):
     old_regs, new_regs = registries(old_reports), registries(new_reports)
     regs = {}
     for name in sorted(set(old_regs) | set(new_regs)):
@@ -140,7 +179,9 @@ def compare(old_client, old_reports, new_client, new_reports):
     added = group(set(new_files) - set(old_files))
     removed = group(set(old_files) - set(new_files))
     changed = group(
-        name for name in set(old_files) & set(new_files) if old_files[name] and old_files[name] != new_files[name]
+        name
+        for name in (set(old_files) & set(new_files)) - set(skip)
+        if old_files[name] and old_files[name] != new_files[name]
     )
     return {
         "old": {"client_sha1": sha1(old_client)},
@@ -169,11 +210,12 @@ def main():
     args = parser.parse_args()
     if args.every_file and not (args.old_server and args.new_server):
         parser.error("--every-file needs --old-server and --new-server")
-    diff = compare(args.old_client, args.old_reports, args.new_client, args.new_reports)
+    stamps = restamped(args.old_client, args.new_client) if args.every_file else {}
+    diff = compare(args.old_client, args.old_reports, args.new_client, args.new_reports, stamps)
     if args.every_file:
         diff["every_file"] = {
-            "client": every_file(args.old_client, args.new_client),
-            "server": every_file(args.old_server, args.new_server),
+            "client": every_file(args.old_client, args.new_client, stamps),
+            "server": every_file(args.old_server, args.new_server, restamped(args.old_server, args.new_server)),
         }
     diff["old"]["reference"] = args.old_name
     diff["new"]["reference"] = args.new_name
