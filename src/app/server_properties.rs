@@ -570,17 +570,12 @@ impl Config {
         // The constructor's keys.
         let seed = props.string("level-seed", "");
         config.seed = super::title::worlds::parse_seed(&seed);
-        props.bool("generate-structures", true);
-        props.get(
-            "generator-settings",
-            |v| {
-                let v = if v.is_empty() { "{}" } else { v };
-                Some(serde_json::from_str::<serde_json::Value>(v).map_or_else(|_| v.to_string(), |j| j.to_string()))
-            },
-            String::clone,
-            "{}".to_string(),
-        );
-        props.get("level-type", |v| Some(v.to_lowercase()), String::clone, "minecraft:normal".to_string());
+        config.generate_structures = props.bool("generate-structures", true);
+        config.generator_settings =
+            super::world_options::generator_settings(&props.string("generator-settings", "{}"))?;
+        props.entries.insert("generator-settings".into(), config.generator_settings.to_string());
+        config.level_type =
+            props.get("level-type", |v| Some(v.to_lowercase()), String::clone, "minecraft:normal".to_string());
         props.string("resource-pack-id", "");
         props.string("resource-pack", "");
         props.string("resource-pack-sha1", "");
@@ -777,6 +772,8 @@ white-list=true
         assert!(!config.allow_flight && !config.force_gamemode && config.log_ips);
         assert_eq!(config.address, "0.0.0.0:25565".parse().unwrap());
         assert_eq!((config.level_name.as_str(), config.seed), ("world", None));
+        assert_eq!((config.level_type.as_str(), config.generate_structures), ("minecraft:normal", true));
+        assert_eq!(config.generator_settings, serde_json::json!({}));
     }
 
     /// Java's own file reads back to the same file (its secret kept), and
@@ -828,6 +825,25 @@ white-list=true
             (Difficulty::Normal, GameMode::Creative, 0)
         );
         assert!(file.contains("\ndifficulty=normal\n") && file.contains("\ngamemode=creative\n"));
+    }
+
+    /// v1.14 Track 0: the kind of a new world. `generator-settings` is
+    /// written back as compact JSON, an empty one as `{}`, and text that is
+    /// no JSON object keeps the server from starting (`GsonHelper.parse`).
+    #[test]
+    fn the_kind_of_a_new_world() {
+        let (config, file) = written(
+            "level-type=minecraft\\:FLAT\ngenerate-structures=False\ngenerator-settings={ \"layers\"\\: [], \"lakes\"\\: true }\n",
+        );
+        assert_eq!((config.level_type.as_str(), config.generate_structures), ("minecraft:flat", false));
+        assert_eq!(config.generator_settings, serde_json::json!({"lakes": true, "layers": []}));
+        assert!(file.contains("\nlevel-type=minecraft\\:flat\n") && file.contains("\ngenerate-structures=false\n"));
+        assert!(file.contains("\ngenerator-settings={\"lakes\"\\:true,\"layers\"\\:[]}\n"), "{file}");
+        assert!(written("generator-settings=\n").1.contains("\ngenerator-settings={}\n"));
+        for bad in ["generator-settings=3;minecraft\\:dirt\n", "generator-settings=[]\n"] {
+            let e = Config::from_properties(PathBuf::from("srv"), &mut Properties::parse(bad)).unwrap_err();
+            assert!(e.starts_with("generator-settings: "), "{e}");
+        }
     }
 
     /// The keys VoxelCraft honours reach the configuration.

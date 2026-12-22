@@ -20,6 +20,7 @@ use crate::app::GameMode;
 use crate::app::gui::{self, BUTTON_H, GREY, Look, Rect, Screen, Size, Step, TextField, Widget};
 use crate::render::ui::Ui;
 use crate::simulation::difficulty::Difficulty;
+use crate::world::world_type::WorldOptions;
 
 const NAME_MAX: usize = 32;
 const SEED_MAX: usize = 32;
@@ -130,6 +131,10 @@ pub(in crate::app) struct CreateWorld {
     /// The name and save folder last shown in the tooltip, so drawing
     /// doesn't look at the disk every frame.
     shown_folder: RefCell<(String, String)>,
+    /// v1.14 Track 0: the World tab's type, structures and bonus chest,
+    /// which only Re-Create sets so far.
+    options: WorldOptions,
+    bonus_chest: bool,
     /// v1.6 Track 1: the temporary pack folder and the packs chosen.
     packs: Rc<RefCell<Option<super::data_packs::PackChoice>>>,
     /// The world was created, which takes the pack folder over.
@@ -159,14 +164,16 @@ impl CreateWorld {
             allow_commands: None,
             rules: Rc::default(),
             shown_folder: RefCell::default(),
+            options: WorldOptions::default(),
+            bonus_chest: false,
             packs: Rc::default(),
             created: std::cell::Cell::new(false),
         }
     }
 
     /// Java's Re-Create: the same name, seed, game mode (the world's
-    /// default; Adventure and Spectator leave it at Survival), difficulty
-    /// and Allow Cheats.
+    /// default; Adventure and Spectator leave it at Survival), difficulty,
+    /// Allow Cheats, world type, structures and bonus chest.
     pub fn recreate(world: &Summary) -> Self {
         let mode = match (world.hardcore, world.mode) {
             (true, _) => Mode::Hardcore,
@@ -180,6 +187,8 @@ impl CreateWorld {
         out.mode = mode;
         out.difficulty = world.difficulty;
         out.allow_commands = Some(world.commands);
+        out.options = world.options.clone();
+        out.bonus_chest = world.bonus_chest;
         out
     }
 
@@ -230,6 +239,8 @@ impl CreateWorld {
             allow_commands: self.allow_commands(),
             rules: Box::new(self.rules.borrow().clone()),
             data_packs: self.packs.borrow().clone(),
+            options: self.options.clone(),
+            bonus_chest: self.bonus_chest,
         };
         self.created.set(true);
         Action::Play(self.folder(host), Some(new))

@@ -17,7 +17,7 @@ use crate::world::World;
 use crate::world::block::Block;
 use crate::world::portal::{BORDER, PortalKind, PortalTrip};
 use crate::world::storage::{self, SavedChunks, Storage};
-use crate::world::terrain::{Dimension, Generator};
+use crate::world::terrain::Dimension;
 
 use super::Game;
 
@@ -684,18 +684,13 @@ impl Game {
             }
         } else {
             let (chunks, props, notice) = load_dimension(&self.storage, to, &self.overworld_props);
-            let (seed, generation) = (self.world.generator.seed, self.world.generator.generation);
+            let seed = self.world.generator.seed;
             log::info!("travelling to the {} ({} modified chunks)", to.name(), chunks.len());
             let loot_sequences = std::mem::take(&mut self.world.loot_sequences);
             let maps = std::mem::take(&mut self.world.maps);
-            let mut left = std::mem::replace(
-                &mut self.world,
-                World::new(
-                    Arc::new(Generator::with_generation(seed, to, generation)),
-                    chunks,
-                    self.settings.render_distance,
-                ),
-            );
+            let generator = Arc::new(self.world.generator.sibling(to));
+            let mut left =
+                std::mem::replace(&mut self.world, World::new(generator, chunks, self.settings.render_distance));
             self.world.maps = maps;
             self.world.loot_sequences = loot_sequences;
             self.world.set_simulation_distance(self.settings.simulation_distance);
@@ -1499,6 +1494,7 @@ mod tests {
     use super::*;
     use crate::world::chunk::ChunkData;
     use crate::world::storage::LevelInfo;
+    use crate::world::terrain::Generator;
 
     /// v1.0 gap Track 8c: the Nether portals refused trips owe are saved in
     /// the root level file and read back; damaged entries are skipped, and

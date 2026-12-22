@@ -194,6 +194,9 @@ impl Game {
         }
         let seed = self.world.generator.seed;
         record_generation(&mut props, self.world.generator.generation);
+        // v1.14 Track 0: neither has a line in a default world.
+        self.world.generator.options().to_props(&mut props);
+        self.bonus_chest.to_props(&mut props);
         // v1.0 final F11: the levels running in the background first (an
         // Overworld among them gives the root level file its state).
         // v1.11 integration: a background level's failed write stays

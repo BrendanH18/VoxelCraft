@@ -111,6 +111,7 @@ mod weather;
 mod wither;
 mod world_border;
 mod world_icon;
+pub(crate) mod world_options;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -335,6 +336,9 @@ struct Game {
     /// clock, ticked with the Overworld's (`ServerClockManager.tick`) and
     /// set by `/time` in the End; the End's flashes read it.
     end_clock: i64,
+    /// v1.14 Track 0: the world's bonus chest: whether one is still to be
+    /// placed, or was. Track 16 places it.
+    bonus_chest: crate::world::world_type::BonusChest,
     /// Whether this player has already seen the end credits.
     credits_seen: bool,
     /// Seconds into the credits while they play.

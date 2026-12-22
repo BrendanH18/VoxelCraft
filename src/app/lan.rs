@@ -1165,7 +1165,7 @@ impl Game {
             };
             for packet in packets {
                 match packet {
-                    Packet::Welcome { seed, generation, dimension, id } => {
+                    Packet::Welcome { seed, generation, dimension, id, options } => {
                         let Some(dimension) = Dimension::from_name(&dimension) else {
                             self.lan.lost = Some("Invalid server dimension".into());
                             break;
@@ -1173,7 +1173,7 @@ impl Game {
                         self.lan.id = id;
                         self.lan.welcomed = true;
                         let generation = Generation::from_prop(Some(&generation.to_string()));
-                        self.reset_lan_world(seed, generation, dimension);
+                        self.reset_lan_world(Generator::with_options(seed, dimension, generation, options));
                         let view = self.lan.offline_render_distance.unwrap_or(LAN_VIEW_MAX).clamp(2, LAN_VIEW_MAX);
                         self.lan_command(&format!("view {view}"));
                         self.lan.sent_look = None;
@@ -1454,12 +1454,7 @@ impl Game {
                         // v1.10 Track 1: back in the level it left.
                         let dimension = self.place_returning_guest(&name);
                         peer.connection
-                            .send(Packet::Welcome {
-                                seed: self.world.generator.seed,
-                                generation: self.world.generator.generation.number(),
-                                dimension: dimension.name().into(),
-                                id,
-                            })
+                            .send(Packet::welcome(&self.world.generator, dimension, id))
                             .map_err(|e| e.to_string())?;
                         peer.dimension = dimension;
                         Ok((name, id, at))
@@ -2573,12 +2568,11 @@ impl Game {
         // its client waits there, sending input but predicting nothing, so
         // the trip and the End credits it watches meanwhile don't count as
         // a lost connection. Its menu closes first, its items returned.
-        let (seed, generation) = (self.world.generator.seed, self.world.generator.generation.number());
         for trip in &mut self.player_trips {
             if let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile.as_deref() == Some(trip.name.as_str()))
                 && peer.dimension != trip.to
             {
-                welcome_peer(peer, &mut trip.bot, seed, generation, trip.to);
+                welcome_peer(peer, &mut trip.bot, &self.world.generator, trip.to);
             }
         }
         self.send_player_lists();
@@ -2743,8 +2737,7 @@ impl Game {
                 continue;
             };
             if peer.dimension != self.dimension {
-                let generation = self.world.generator.generation.number();
-                welcome_peer(peer, bot, self.world.generator.seed, generation, self.dimension);
+                welcome_peer(peer, bot, &self.world.generator, self.dimension);
             }
             let Some(bot) = self.agents.players.get(name) else {
                 continue;
@@ -3251,16 +3244,14 @@ impl Game {
             }
         }
     }
-    fn reset_lan_world(&mut self, seed: u64, generation: Generation, dimension: Dimension) {
+    fn reset_lan_world(&mut self, generator: Generator) {
         if let Some(renderer) = self.renderer.get_mut() {
             renderer.clear_world();
         }
-        self.dimension = dimension;
+        let seed = generator.seed;
+        self.dimension = generator.dimension;
         self.arrival = None;
-        self.world = World::new_remote(
-            Arc::new(Generator::with_generation(seed, dimension, generation)),
-            self.settings.render_distance,
-        );
+        self.world = World::new_remote(Arc::new(generator), self.settings.render_distance);
         self.lan.predictions.clear();
         self.lan.predicted_eating = None;
         self.lan.predicted_bundle = None;
@@ -3454,8 +3445,9 @@ impl Game {
             // v1.10 Track 1: this guest's own trip (Java's
             // `ClientboundRespawnPacket`), the host's own Welcome having
             // come first; a snapshot of another level starts it too.
-            let generation = self.world.generator.generation;
-            self.reset_lan_world(snapshot["seed"].as_u64().unwrap_or(0), generation, dimension);
+            let seed = snapshot["seed"].as_u64().unwrap_or(0);
+            let g = &self.world.generator;
+            self.reset_lan_world(Generator::with_options(seed, dimension, g.generation, g.options().clone()));
         }
         let sequence = snapshot["sequence"].as_u64().unwrap_or(0) as u32;
         while self.lan.predictions.front().is_some_and(|(i, _)| i.sequence <= sequence) {
@@ -4937,7 +4929,7 @@ fn peer_sounds(
 /// v1.10 Track 1: guest `peer` (playing `bot`) enters `dimension`'s level:
 /// its menu closes as Java's does on a level change, what it had been sent
 /// is forgotten, and it is sent that level's `Welcome`.
-fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, seed: u64, generation: u8, dimension: Dimension) {
+fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, generator: &Generator, dimension: Dimension) {
     peer.forget_menu();
     peer.dimension = dimension;
     peer.sent.clear();
@@ -4946,8 +4938,7 @@ fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, seed: u64, genera
     peer.pots_sent = None;
     peer.border_sent = None;
     peer.biomes_sent = None;
-    let _ =
-        peer.connection.send(Packet::Welcome { seed, generation, dimension: dimension.name().into(), id: bot.id.0 });
+    let _ = peer.connection.send(Packet::welcome(generator, dimension, bot.id.0));
 }
 
 #[cfg(test)]

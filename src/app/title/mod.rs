@@ -26,6 +26,7 @@ use crate::render::panorama;
 use crate::render::ui::{ICON_SLOTS, ImageRect, Ui};
 use crate::simulation::difficulty::Difficulty;
 use crate::update::State;
+use crate::world::world_type::WorldOptions;
 
 use super::gui::{self, Clipboard, Key, Nav, Notice, Step, SystemClipboard};
 use super::options::OptionsHost;
@@ -101,6 +102,10 @@ pub(crate) struct NewWorld {
     /// v1.6 Track 1: the packs chosen on Select Data Packs, and the
     /// temporary folder holding them.
     pub data_packs: Option<data_packs::PackChoice>,
+    /// v1.14 Track 0: its type and Generate Structures.
+    pub options: WorldOptions,
+    /// The World tab's Bonus Chest.
+    pub bonus_chest: bool,
 }
 
 /// What the title screen asks the app to do.

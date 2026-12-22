@@ -75,6 +75,9 @@ impl WorldData {
         };
         let replacing = new.is_some() || app.args.new_world || app.args.join.is_some();
         let existing = read_level(&storage, replacing).map_err(OpenFailure::Level)?;
+        // v1.14 Track 0: before anything is written.
+        super::world_options::starting(existing.as_ref(), new, &app.args)
+            .map_err(|e| OpenFailure::Access(format!("Can't open \"{world_dir}\": {e}")))?;
         let can_recover = existing.is_some();
         let data = if app.args.join.is_some() {
             Self::guest()
@@ -360,8 +363,12 @@ impl Game {
         }
 
         let generation = world_generation(existing.as_ref());
-        let generator = Arc::new(Generator::with_generation(seed, dimension, generation));
-        let overworld = Generator::with_generation(seed, Dimension::Overworld, generation);
+        // v1.14 Track 0: `WorldData::read` and `server::open` refused the
+        // world already if its options can't be read.
+        let (options, bonus_chest) =
+            super::world_options::starting(existing.as_ref(), new.as_ref(), args).expect("options checked before");
+        let overworld = Generator::with_options(seed, Dimension::Overworld, generation, options);
+        let generator = Arc::new(overworld.sibling(dimension));
         let mut player = Player::new(overworld.find_spawn().as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
         // v1.11 Track 0: a dedicated server ignores the saved host player
         // (Java's reads level.dat's `Player` only for a single-player owner).
@@ -577,6 +584,7 @@ impl Game {
             // R15c: older saves start the End's clock at 0, as a world new to
             // Java's clocks does.
             end_clock: super::save::saved_end_clock(&root_props),
+            bonus_chest,
             credits_seen: root_props.get("credits_seen").is_some_and(|v| v == "1"),
             credits: None,
             owned_pearls: Default::default(),

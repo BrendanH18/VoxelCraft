@@ -20,6 +20,8 @@ use crate::world::wood::entities::MAX_LINE_CHARS;
 use crate::world::{
     block::Block,
     chunk::{CHUNK_VOLUME, ChunkData},
+    terrain::{Dimension, Generator},
+    world_type::{self, WorldOptions},
 };
 use glam::IVec3;
 
@@ -130,6 +132,9 @@ pub enum Packet {
         generation: u8,
         dimension: String,
         id: u32,
+        /// v1.14 Track 0: the world's type and structures, which the guest
+        /// generates the untouched chunks from.
+        options: Arc<WorldOptions>,
     },
     Input(Input),
     /// Immediate action on the same validated authority as CLI players.
@@ -448,6 +453,18 @@ fn string(out: &mut Vec<u8>, s: &str) {
 }
 
 impl Packet {
+    /// The [`Packet::Welcome`] of player `id` to `dimension` of
+    /// `generator`'s world.
+    pub fn welcome(generator: &Generator, dimension: Dimension, id: u32) -> Self {
+        Self::Welcome {
+            seed: generator.seed,
+            generation: generator.generation.number(),
+            dimension: dimension.name().into(),
+            id,
+            options: generator.options().clone(),
+        }
+    }
+
     pub fn encode(&self) -> io::Result<Vec<u8>> {
         let mut out = Vec::new();
         match self {
@@ -460,12 +477,17 @@ impl Packet {
                 string(&mut out, version);
                 string(&mut out, profile);
             }
-            Self::Welcome { seed, generation, dimension, id } => {
+            Self::Welcome { seed, generation, dimension, id, options } => {
+                let options = options.to_text();
+                if options.len() > world_type::MAX_TEXT {
+                    return Err(bad("world options too long"));
+                }
                 out.push(1);
                 out.extend_from_slice(&seed.to_le_bytes());
                 out.push(*generation);
                 string(&mut out, dimension);
                 out.extend_from_slice(&id.to_le_bytes());
+                string(&mut out, &options);
             }
             Self::Input(i) => {
                 out.push(2);
@@ -765,7 +787,16 @@ impl Packet {
         let mut r = Reader(bytes);
         let packet = match r.u8()? {
             0 => Self::Hello { protocol: r.u16()?, version: r.text(32)?, profile: r.text(24)? },
-            1 => Self::Welcome { seed: r.u64()?, generation: r.u8()?, dimension: r.text(16)?, id: r.u32()? },
+            1 => Self::Welcome {
+                seed: r.u64()?,
+                generation: r.u8()?,
+                dimension: r.text(16)?,
+                id: r.u32()?,
+                options: Arc::new(
+                    WorldOptions::from_text(&r.text(world_type::MAX_TEXT)?)
+                        .map_err(|e| bad(&format!("invalid world options: {e}")))?,
+                ),
+            },
             2 => {
                 let i = Input {
                     sequence: r.u32()?,

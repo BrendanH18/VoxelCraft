@@ -75,8 +75,7 @@ impl Game {
         // A guest who has just arrived in this level is welcomed to it with
         // the tick's snapshot, which clears its screen: that comes first.
         if peer.dimension != self.dimension {
-            let generator = &self.world.generator;
-            welcome_peer(peer, bot, generator.seed, generator.generation.number(), self.dimension);
+            welcome_peer(peer, bot, &self.world.generator, self.dimension);
         }
         bot.agent.session.put_mod_menu(menu);
         self.peer_open(peer, Container::Mod(id));

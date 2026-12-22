@@ -38,6 +38,7 @@ use super::{Game, Gpu, Shell, settings, title};
 use crate::Args;
 use crate::simulation::difficulty::Difficulty;
 use crate::world::storage::Storage;
+use crate::world::world_type::WorldOptions;
 use voxelcraft::agent::PermissionLevel;
 use voxelcraft::rules::{GameMode, GameRules};
 use voxelcraft::text::Text;
@@ -58,6 +59,13 @@ pub struct Config {
     pub address: SocketAddr,
     /// `level-seed` for a new world (`None`, empty: a random one).
     pub seed: Option<u64>,
+    /// v1.14 Track 0: `level-type` as written (`minecraft:normal`),
+    /// `generator-settings` (`{}`) and `generate-structures` (true) for a
+    /// new world, and `--bonusChest`.
+    pub level_type: String,
+    pub generator_settings: serde_json::Value,
+    pub generate_structures: bool,
+    pub bonus_chest: bool,
     /// `gamemode`, `difficulty` and `hardcore` for a new world (survival,
     /// easy, false).
     pub game_mode: GameMode,
@@ -117,6 +125,10 @@ impl Config {
             level_name: "world".into(),
             address: SocketAddr::from((Ipv4Addr::UNSPECIFIED, DEFAULT_PORT)),
             seed: None,
+            level_type: "minecraft:normal".into(),
+            generator_settings: serde_json::json!({}),
+            generate_structures: true,
+            bonus_chest: false,
             game_mode: GameMode::Survival,
             difficulty: Difficulty::Easy,
             hardcore: false,
@@ -143,9 +155,12 @@ impl Config {
     /// The world a server creates when its folder has none
     /// (`DedicatedServerProperties.createDimensions` and `worldOptions`).
     /// A dedicated server has no Allow Cheats: operators decide who runs
-    /// commands, so the world allows them.
-    fn new_world(&self) -> title::NewWorld {
-        title::NewWorld {
+    /// commands, so the world allows them. The error is for a world the
+    /// game can't generate. Call it once the mods are loaded: a flat world's
+    /// layers can name their blocks.
+    fn new_world(&self) -> Result<title::NewWorld, String> {
+        let kind = super::world_options::from_server(&self.level_type, &self.generator_settings)?;
+        Ok(title::NewWorld {
             name: self.level_name.clone(),
             seed: self.seed,
             mode: self.game_mode,
@@ -154,7 +169,9 @@ impl Config {
             allow_commands: true,
             rules: Box::new(GameRules::default()),
             data_packs: None,
-        }
+            options: WorldOptions { kind, structures: self.generate_structures },
+            bonus_chest: self.bonus_chest,
+        })
     }
 }
 
@@ -460,7 +477,7 @@ fn init_logging(dir: &std::path::Path) {
 
 /// Runs the server in `dir` until it is stopped. Returns the process's
 /// exit code: 0 after a clean stop, 1 when the world couldn't be saved. `--port` and `--seed` stand in for
-/// `server-port` and `level-seed` (Java's `--port`).
+/// `server-port` and `level-seed` (Java's `--port`), and `--bonusChest` asks a new world for one.
 pub fn run(args: &Args, dir: PathBuf) -> i32 {
     if let Err(e) = std::fs::create_dir_all(&dir) {
         eprintln!("Can't use the server folder {}: {e}", dir.display());
@@ -484,6 +501,7 @@ pub fn run(args: &Args, dir: PathBuf) -> i32 {
     if args.seed.is_some() {
         config.seed = args.seed;
     }
+    config.bonus_chest = args.bonus_chest;
     let Some(mut game) = open(args, config) else { return 1 };
     game.load_server_icon();
     let clock = Instant::now();
@@ -577,7 +595,18 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
     if !super::mods::server_may_open(args, &mods, &level, existing.as_ref()) {
         return None;
     }
-    let new = existing.is_none().then(|| config.new_world());
+    // v1.14 Track 0: a world of a kind this version can't read or make.
+    let new = match existing.is_none().then(|| config.new_world()).transpose() {
+        Ok(new) => new,
+        Err(e) => {
+            log::error!("Can't create the world \"{level}\": {e}");
+            return None;
+        }
+    };
+    if let Err(e) = super::world_options::starting(existing.as_ref(), new.as_ref(), args) {
+        log::error!("Can't open the world \"{level}\": {e}");
+        return None;
+    }
     // Java logs the enum's own name (`GameType.toString`).
     log::info!("Default game type: {}", config.game_mode.name().to_uppercase());
     // Java names the address before it binds; this names the port bound,
@@ -2320,7 +2349,7 @@ pub(super) mod tests {
         assert_eq!((c.max_players, c.white_list, c.enforce_whitelist), (20, true, false));
         assert_eq!((c.op_permission_level, c.function_permission_level), (4, 2));
         assert_eq!((c.player_idle_timeout, c.spawn_protection), (0, 16));
-        let world = c.new_world();
+        let world = c.new_world().unwrap();
         assert!(world.allow_commands && !world.hardcore);
         // v1.11 Track 1: the rest of `DedicatedServerProperties`' defaults.
         assert_eq!(c.motd, "A Minecraft Server");
