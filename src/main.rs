@@ -24,6 +24,11 @@ pub struct Args {
     /// `--port <n>` with `--server`: the port in place of 25565 (0 chooses a
     /// free one), as Java's server's `--port` overrides `server-port`.
     pub server_port: Option<u16>,
+    /// v1.13 Track 0: `--mods-dir <folder>`: mods from here in place of the
+    /// data folder's (or the server folder's) `mods`.
+    pub mods_dir: Option<std::path::PathBuf>,
+    /// `--no-mods`: load none.
+    pub no_mods: bool,
     /// Java's dedicated-server recovery switch, vanilla data only.
     pub safe_mode: bool,
     pub host_lan: Option<std::net::SocketAddr>,
@@ -297,6 +302,9 @@ voxelcraft [options]
   --world <name>    load or create this save, skipping the title screen
                     (letters, digits, - or _)
   --data-dir <dir>  override the per-user data folder (saves and logs)
+  --mods-dir <dir>  use the mods in this folder instead of the data folder's
+                    (or, with --server, the server folder's) mods folder
+  --no-mods         load no mods
   --version         show the game version
   --no-update-check don't check for a newer release this session
   --update-source <dir>  read updates from a local release folder (testing)
@@ -474,6 +482,8 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         server: None,
         server_port: None,
         safe_mode: false,
+        mods_dir: None,
+        no_mods: false,
         host_lan: None,
         join: None,
         profile: None,
@@ -605,6 +615,8 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--port" => args.server_port = Some(value("--port")?.parse().map_err(|_| "bad --port number")?),
             "--safeMode" => args.safe_mode = true,
+            "--mods-dir" => args.mods_dir = Some(value("--mods-dir")?.into()),
+            "--no-mods" => args.no_mods = true,
             "--host-lan" => args.host_lan = Some(value("--host-lan")?.parse().map_err(|_| "bad --host-lan IP:PORT")?),
             "--join" => args.join = Some(value("--join")?),
             "--profile" => {

@@ -1,0 +1,345 @@
+//! Mods through real games: a dedicated server with a guest, a desktop
+//! world, a LAN guest's own game, and what they leave on disk.
+
+#[path = "../../../tests/fixtures/mods/support.rs"]
+mod support;
+
+use super::*;
+use crate::app::server::tests::{join_player, start_test_server, try_start_test_server};
+use crate::app::startup::WorldData;
+use serde_json::Value;
+use std::fs;
+use std::path::PathBuf;
+use support::{manifest, module, puppet, recorder};
+
+/// A server folder under `target/`, removed at the end.
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Folder {
+    fn new(name: &str) -> Folder {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target/test-mods")
+            .join(format!("{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Folder(dir)
+    }
+
+    fn put(&self, path: &str, bytes: &[u8]) {
+        let path = self.0.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+
+    /// A mod whose one module is both halves.
+    fn add(&self, id: &str, wasm: &[u8]) {
+        self.put(&format!("mods/{id}/mod.json"), &manifest(id, json!({"server": "m.wasm", "client": "m.wasm"})));
+        self.put(&format!("mods/{id}/m.wasm"), wasm);
+    }
+
+    fn text(&self, path: &str) -> String {
+        fs::read_to_string(self.0.join(path)).unwrap()
+    }
+
+    /// What a recorder has stored in the world on disk, in order.
+    fn stored(&self, id: &str) -> Vec<Value> {
+        let all: std::collections::BTreeMap<String, Value> =
+            serde_json::from_str(&self.text(&format!("world/mods/{id}.json"))).unwrap();
+        all.into_values().collect()
+    }
+
+    /// The desktop game on this folder's world, without a window. Unless
+    /// `writable`, there are no region files, as when they can't be opened.
+    fn desktop(&self, installed: Arc<Installed>, writable: bool) -> Game {
+        let args =
+            crate::parse_args_from(["--screenshot", "unused.png", "--profile", "Host"].map(String::from)).unwrap();
+        let storage = Storage::new(self.0.join("world"));
+        let level = crate::app::read_level(&storage, false).unwrap();
+        let data = WorldData::open(&storage, level, None).unwrap();
+        let mut game = Game::start(self.shell(installed, writable), &args, &self.0, "world", None, data);
+        game.open_mods();
+        game
+    }
+
+    fn shell(&self, mods: Arc<Installed>, writable: bool) -> Shell {
+        let mut settings = settings::Settings { render_distance: 2, ..Default::default() };
+        let packs = resource_packs::Packs::load(None, &[], &mut settings);
+        Shell {
+            renderer: Gpu::none(),
+            audio: crate::audio::Audio::silent(),
+            settings,
+            settings_path: writable.then(|| self.0.join("options.txt")),
+            session_options: Default::default(),
+            updates: crate::update::Updater::new(&self.0, crate::update::Source::GitHub, false),
+            packs,
+            gilrs: None,
+            loading: None,
+            mods,
+        }
+    }
+
+    fn installed(&self) -> Arc<Installed> {
+        Arc::new(Installed::load(&self.0.join("mods")))
+    }
+}
+
+fn names(events: &[Value]) -> Vec<&str> {
+    events.iter().map(|e| e["event"].as_str().unwrap()).collect()
+}
+
+/// Has the puppet run an operation at the next delivery.
+fn ask(game: &Game, request: Value) {
+    game.mods.server.post_to(Event::Message, "puppet", || request);
+}
+
+#[test]
+fn a_servers_mods_hear_the_world_and_find_their_data_again() {
+    let f = Folder::new("server");
+    let events = json!({"events": [
+        "server.start", "server.stop", "world.save", "tick", "level.tick", "player.join", "player.leave"
+    ]});
+    f.add("recorder", &recorder(events, ""));
+    let mut game = start_test_server(&f.0);
+    // The first save is part of opening, after `server.start`.
+    assert_eq!(names(&f.stored("recorder")), ["server.start", "world.save"]);
+    game.tick();
+    let mut alex = join_player(&mut game, "Alex");
+    game.tick();
+    game.run_console_command("kick Alex");
+    let _ = alex.poll();
+    game.tick();
+    assert!(game.stop_server());
+    let first = f.stored("recorder");
+    let mut wanted = vec!["server.start", "world.save"];
+    wanted.extend(["level.tick", "tick"]);
+    wanted.extend(["level.tick", "player.join", "tick"]);
+    wanted.extend(["level.tick", "player.leave", "tick"]);
+    wanted.push("server.stop");
+    assert_eq!(names(&first), wanted);
+    let join = &first[5];
+    assert_eq!(
+        (&join["name"], &join["level"], &join["player"]),
+        (&json!("Alex"), &json!("minecraft:overworld"), &json!(voxelcraft::commands::offline_uuid("Alex")))
+    );
+    assert_eq!(join["tick"], 2);
+    assert_eq!(first[2]["level"], "minecraft:overworld");
+    drop(game);
+
+    // The recorder goes on after the keys it finds.
+    let mut game = start_test_server(&f.0);
+    game.tick();
+    assert!(game.stop_server());
+    let again = f.stored("recorder");
+    assert_eq!(again[..first.len()], first);
+    assert_eq!(names(&again[first.len()..]), ["server.start", "world.save", "level.tick", "tick", "server.stop"]);
+    assert!(
+        f.text("world/level.txt")
+            .contains("\nmods=[{\"id\":\"recorder\",\"name\":\"recorder\",\"version\":\"1.0.0\"}]\n")
+    );
+}
+
+#[test]
+fn an_autosave_writes_the_mods_data_with_the_world() {
+    let f = Folder::new("autosave");
+    f.add("puppet", &puppet());
+    let mut game = start_test_server(&f.0);
+    assert!(!f.0.join("world/mods").exists(), "nothing stored yet");
+    ask(&game, json!({"op": "storage.set", "key": "a", "value": [1, "two"]}));
+    game.tick();
+    game.autosave();
+    game.world.flush_regions().unwrap();
+    assert_eq!(f.text("world/mods/puppet.json"), r#"{"a":[1,"two"]}"#);
+}
+
+#[test]
+fn operations_reach_the_real_game() {
+    let f = Folder::new("operations");
+    f.add("puppet", &puppet());
+    let mut game = start_test_server(&f.0);
+    game.day_count = 4;
+    ask(&game, json!({"op": "game.set_time", "time": 6000}));
+    ask(&game, json!({"op": "game.set_weather", "weather": "thunder", "ticks": 100}));
+    ask(&game, json!({"op": "game.set_rule", "name": "keep_inventory", "value": true}));
+    ask(&game, json!({"op": "game.set_rule", "name": "block_drops", "value": false}));
+    // Between ticks, as after a guest's message.
+    game.poll_mods();
+    assert_eq!((game.day_count, game.day_time), (4, 0.25));
+    assert!(game.weather.raining && game.weather.thundering);
+    assert!(game.gamerules.bool("keep_inventory") && !game.gamerules.bool("block_drops"));
+    assert!(game.mods.server.is_running("puppet"));
+}
+
+#[test]
+fn a_mod_that_hangs_is_stopped_and_the_others_and_the_world_go_on() {
+    let f = Folder::new("hangs");
+    let subscribe = r#"(drop (call $call (i32.const 1024) (i32.const 44)))"#;
+    let request = r#"{"op":"events.subscribe","events":["tick"]}"#;
+    assert_eq!(request.len(), 43);
+    // Writes its request byte by byte, then loops for ever at a tick.
+    let stores: String = (request.bytes().chain(*b" ").enumerate())
+        .map(|(i, b)| format!("(i32.store8 (i32.const {}) (i32.const {b}))", 1024 + i))
+        .collect();
+    f.add("hangs", &module(&(stores + subscribe), "(loop $l (br $l))"));
+    f.add("recorder", &recorder(json!({"events": ["tick"]}), ""));
+    let mut game = f.desktop(f.installed(), true);
+    // Its client half stops as well, on its own.
+    for _ in 0..3 {
+        game.tick();
+        game.tick_client_mods();
+    }
+    assert!(!game.mods.server.is_running("hangs") && game.mods.server.is_running("recorder"));
+    assert!(!game.mods.client.is_running("hangs") && game.mods.client.is_running("recorder"));
+    let told: Vec<_> = game.console.lines.iter().filter(|l| l.contains("The mod hangs was stopped")).collect();
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(told[0].contains("ran out of fuel"));
+    game.close_mods();
+    game.save();
+    assert_eq!(f.stored("recorder").len(), 3);
+}
+
+#[test]
+fn every_level_and_player_can_reach_the_mods() {
+    let f = Folder::new("handles");
+    f.add("recorder", &recorder(json!({"events": ["level.tick", "before.chat"]}), r#"{"cancel":true}"#));
+    let mut game = start_test_server(&f.0);
+    let i = game.open_level(Dimension::Nether);
+    assert!(game.levels[i].world.mods.is_on(), "before its first tick");
+    let _alex = join_player(&mut game, "Alex");
+    game.tick();
+    assert!(game.world.mods.is_on() && game.mobs.entities.mods.is_on());
+    assert!(game.levels[i].entities.mods.is_on());
+    let session = &game.agents.players["Alex"].agent.session;
+    assert!(session.mods.ask(Event::Chat, || json!({"text": "hi"})), "asked on the spot");
+    assert!(game.stop_server());
+    let heard = f.stored("recorder");
+    let levels: Vec<_> = heard.iter().filter(|e| e["event"] == "level.tick").map(|e| e["level"].clone()).collect();
+    assert_eq!(levels, ["minecraft:overworld", "minecraft:the_nether"]);
+    assert!(!game.world.mods.wants(Event::LevelTick), "over with the world");
+}
+
+#[test]
+fn a_lan_guest_runs_client_code_only() {
+    let f = Folder::new("guest");
+    f.add("recorder", &recorder(json!({"events": ["tick"]}), ""));
+    let args = crate::parse_args_from(
+        ["--join", "127.0.0.1:1", "--profile", "Alex", "--screenshot", "unused.png"].map(String::from),
+    )
+    .unwrap();
+    let mut guest = Game::start(f.shell(f.installed(), false), &args, &f.0, "lan-client", None, WorldData::guest());
+    guest.open_mods();
+    guest.tick_client_mods();
+    assert!(!guest.mods.server.is_on() && !guest.world.mods.is_on());
+    assert!(guest.mods.client.is_running("recorder") && guest.mods.client.wants(Event::Tick));
+    assert!(!f.0.join("lan-client").exists());
+}
+
+#[test]
+fn safe_mode_runs_no_code_and_keeps_the_data() {
+    let f = Folder::new("safe");
+    f.add("recorder", &recorder(json!({"events": ["server.start"]}), ""));
+    assert!(start_test_server(&f.0).stop_server());
+    let before = f.text("world/mods/recorder.json");
+    let storage = Storage::new(f.0.join("world"));
+    let data = WorldData::safe_mode(&storage, crate::app::read_level(&storage, false).unwrap());
+    let args = crate::parse_args_from(["--server".to_string(), f.0.display().to_string()]).unwrap();
+    let mut game = Game::start(f.shell(f.installed(), false), &args, &f.0, "world", None, data);
+    game.open_mods();
+    game.tick();
+    assert!(!game.mods.server.is_on() && !game.mods.client.is_on());
+    game.save();
+    assert_eq!(f.text("world/mods/recorder.json"), before);
+    assert!(f.text("world/level.txt").contains("\nmods=[{\"id\":\"recorder\""));
+}
+
+/// Opens a server on a new world, runs it and returns its level file.
+fn level_file(f: &Folder, extra: &[&str]) -> String {
+    let mut game = try_start_test_server(&f.0, extra).unwrap();
+    for _ in 0..5 {
+        game.tick();
+    }
+    assert!(game.stop_server());
+    f.text("world/level.txt")
+}
+
+#[test]
+fn without_mods_the_level_file_is_the_same_byte_for_byte() {
+    let none = Folder::new("same-none");
+    let plain = level_file(&none, &[]);
+    assert!(!plain.lines().any(|l| l.starts_with("mods=")));
+    assert!(!none.0.join("world/mods").exists() && !none.0.join("mods").exists() && !none.0.join("mods.json").exists());
+    let empty = Folder::new("same-empty");
+    fs::create_dir_all(empty.0.join("mods")).unwrap();
+    assert_eq!(level_file(&empty, &[]), plain);
+    let off = Folder::new("same-off");
+    off.add("recorder", &recorder(json!({"events": ["tick"]}), ""));
+    assert_eq!(level_file(&off, &["--no-mods"]), plain);
+    assert!(!off.0.join("world/mods").exists());
+    // A running mod adds its one line and nothing else.
+    let on = Folder::new("same-on");
+    on.add("recorder", &recorder(json!({"events": ["tick"]}), ""));
+    let with = level_file(&on, &[]);
+    let rest: String = with.lines().filter(|l| !l.starts_with("mods=")).map(|l| format!("{l}\n")).collect();
+    assert_eq!(rest, plain);
+    assert_ne!(with, plain);
+}
+
+#[test]
+fn a_world_without_region_files_saves_the_data_too() {
+    let f = Folder::new("legacy");
+    f.add("puppet", &puppet());
+    let mut game = f.desktop(f.installed(), false);
+    assert!(!game.world.writes_records());
+    ask(&game, json!({"op": "storage.set", "key": "a", "value": 1}));
+    game.poll_mods();
+    game.save();
+    assert_eq!(game.save_error, None);
+    assert_eq!(f.text("world/mods/puppet.json"), r#"{"a":1}"#);
+}
+
+#[test]
+fn a_new_world_in_an_old_ones_place_starts_without_its_data() {
+    let f = Folder::new("replaced");
+    f.put("world/mods/puppet.json", br#"{"a":1}"#);
+    let args = crate::parse_args_from(["--new", "--profile", "Host"].map(String::from)).unwrap();
+    let data = WorldData::open(&Storage::new(f.0.join("world")), None, None).unwrap();
+    let _game = Game::start(f.shell(Default::default(), true), &args, &f.0, "world", None, data);
+    assert!(!f.0.join("world/mods").exists());
+}
+
+#[test]
+fn a_server_world_cant_be_the_mods_folder() {
+    for name in ["mods", "MODS", "./mods", "mods/world"] {
+        let f = Folder::new("clash");
+        let mut config = crate::app::server::tests::test_config(&f.0);
+        config.level_name = name.into();
+        let args = |extra: &[&str]| {
+            let all = ["--server", f.0.to_str().unwrap()].into_iter().chain(extra.iter().copied());
+            crate::parse_args_from(all.map(String::from)).unwrap()
+        };
+        assert!(crate::app::server::open(&args(&[]), config).is_none(), "{name}");
+        assert!(!f.0.join("mods").exists(), "nothing was made");
+        let world = f.0.join(name);
+        assert!(!world_in_mods(&args(&["--no-mods"]), &f.0.join("mods"), &world));
+        assert!(!world_in_mods(&args(&["--mods-dir", "elsewhere"]), &f.0.join("mods"), &world));
+    }
+    let args = crate::parse_args_from(["--server".to_string()]).unwrap();
+    assert!(!world_in_mods(&args, Path::new("a/mods"), Path::new("a/mods_world")));
+}
+
+#[test]
+fn the_options_choose_the_folder() {
+    let parse = |args: &[&str]| crate::parse_args_from(args.iter().map(|a| (*a).to_string())).unwrap();
+    let default = Path::new("data/mods");
+    assert_eq!(folder(&parse(&[]), Some(default)), Some(default));
+    // A scripted run has no default.
+    assert_eq!(folder(&parse(&[]), None), None);
+    assert_eq!(folder(&parse(&["--mods-dir", "x"]), None), Some(Path::new("x")));
+    assert_eq!(folder(&parse(&["--mods-dir", "x"]), Some(default)), Some(Path::new("x")));
+    assert_eq!(folder(&parse(&["--no-mods", "--mods-dir", "x"]), Some(default)), None);
+}

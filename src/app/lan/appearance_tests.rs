@@ -33,6 +33,7 @@ fn join(dir: &Path, host: &mut Game, name: &str) -> Game {
         updates: crate::update::Updater::new(dir, crate::update::Source::GitHub, false),
         gilrs: None,
         loading: None,
+        mods: Default::default(),
     };
     let mut guest = Game::start(shell, &args, dir, "lan-client", None, crate::app::startup::WorldData::guest());
     guest.lan.client = Some(Connection::connect(address, name).unwrap());

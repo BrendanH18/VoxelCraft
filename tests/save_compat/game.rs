@@ -50,6 +50,7 @@ fn shell(dir: &Path) -> Shell {
         packs,
         gilrs: None,
         loading: None,
+        mods: Default::default(),
     }
 }
 

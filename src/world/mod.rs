@@ -496,6 +496,9 @@ pub struct World {
     pub loot_sequences: loot::RandomSequences,
     /// Tick-local inputs for pack loot text. Not part of a save.
     pub loot_text: Option<Arc<crate::loot_data::lore::GameText>>,
+    /// v1.13 Track 0: what the world tells the mods and asks them. Not
+    /// part of a save.
+    pub mods: crate::mods::Mods,
     workers: Workers,
     chunks: FxHashMap<IVec3, ChunkSlot>,
     columns: FxHashMap<IVec2, Column>,
@@ -1178,6 +1181,7 @@ impl World {
             maps: Default::default(),
             loot_sequences: Default::default(),
             loot_text: None,
+            mods: Default::default(),
             workers: Workers::new(generator.clone()),
             generator,
             chunks: FxHashMap::default(),

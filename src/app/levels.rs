@@ -311,7 +311,10 @@ impl Game {
         let mut i = 0;
         while i < self.levels.len() {
             if (order(self.levels[i].dimension) < here) == before {
-                self.with_level(i, |g| g.tick_unattended());
+                self.with_level(i, |g| {
+                    g.tick_unattended();
+                    g.mod_level_tick();
+                });
                 let level = &mut self.levels[i];
                 self.mobs.entities.reports.adopt(&mut level.entities.reports);
                 self.world.reports.adopt(&mut level.world.reports);

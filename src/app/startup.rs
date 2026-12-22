@@ -38,6 +38,8 @@ pub(super) struct WorldData {
     data_packs: voxelcraft::datapack::PackManager,
     loot: Arc<voxelcraft::loot_data::Registries>,
     dialogs: voxelcraft::dialog::Registry,
+    /// v1.13 Track 0: only vanilla, so no mod's code runs either.
+    safe_mode: bool,
 }
 
 impl WorldData {
@@ -93,6 +95,7 @@ impl WorldData {
             data_packs: voxelcraft::datapack::PackManager::none(),
             loot: Default::default(),
             dialogs: voxelcraft::dialog::Registry::builtin(),
+            safe_mode: false,
         }
     }
 
@@ -100,7 +103,7 @@ impl WorldData {
         log::warn!("Safe Mode: loading only the vanilla data pack");
         let data_packs = voxelcraft::datapack::PackManager::safe_mode(storage.dir());
         let loot = Arc::new(voxelcraft::loot_data::Registries::from_packs(data_packs.packs()));
-        Self { existing, data_packs, loot, dialogs: voxelcraft::dialog::Registry::builtin() }
+        Self { existing, data_packs, loot, dialogs: voxelcraft::dialog::Registry::builtin(), safe_mode: true }
     }
 
     pub(super) fn open(
@@ -125,7 +128,7 @@ impl WorldData {
                 .unwrap_or_default();
             load(&saved)?
         };
-        Ok(Self { existing, data_packs, loot, dialogs })
+        Ok(Self { existing, data_packs, loot, dialogs, safe_mode: false })
     }
 }
 
@@ -140,11 +143,12 @@ impl Game {
         new: Option<title::NewWorld>,
         data: WorldData,
     ) -> Game {
-        let Shell { renderer, audio, settings, settings_path, session_options, updates, packs, gilrs, loading } = shell;
+        let Shell { renderer, audio, settings, settings_path, session_options, updates, packs, gilrs, loading, mods } =
+            shell;
         // v0.18 Track 4: saved hotbars live beside `options.txt`, like Java's `hotbar.nbt`.
         let hotbars_path = settings_path.as_ref().map(|_| saves_dir.join("hotbars.txt"));
         let storage = Storage::new(saves_dir.join(world_dir));
-        let WorldData { existing, data_packs, loot, dialogs } = data;
+        let WorldData { existing, data_packs, loot, dialogs, safe_mode } = data;
         // `--new` replaces the save, so the old world's Nether must not carry
         // over into the new one. Scripted runs never write saves.
         if args.join.is_none() && args.new_world && settings_path.is_some() {
@@ -162,6 +166,13 @@ impl Game {
                 && let Err(e) = std::fs::remove_dir_all(&regions)
             {
                 log::error!("failed to remove the old region files {}: {e}", regions.display());
+            }
+            // v1.13 Track 0: and what its mods stored.
+            let stored = storage.dir().join(voxelcraft::mods::storage::DIR);
+            if stored.is_dir()
+                && let Err(e) = std::fs::remove_dir_all(&stored)
+            {
+                log::error!("failed to remove the old mod data {}: {e}", stored.display());
             }
         }
         let seed =
@@ -198,6 +209,24 @@ impl Game {
             .or_else(|| existing.as_ref().and_then(|l| l.props.get("mode")).and_then(|m| GameMode::from_name(m)))
             .unwrap_or_default();
         let hardcore = starting_hardcore(new.as_ref(), existing.is_some(), args, &root_props);
+        let world_name = new
+            .as_ref()
+            .map(|n| n.name.clone())
+            .or_else(|| root_props.get("name").cloned())
+            .unwrap_or_else(|| world_dir.to_string());
+        // v1.13 Track 0: before the packs' functions are read, which may
+        // use commands the mods add. A LAN guest never runs server code.
+        let mods = super::mods::WorldMods::start(
+            mods,
+            args.join.is_none().then(|| voxelcraft::mods::WorldInfo {
+                name: world_name.clone(),
+                dir: Some(storage.dir().to_owned()),
+                seed,
+                dedicated: args.server.is_some(),
+                hardcore,
+            }),
+            !safe_mode,
+        );
         // v1.0 R17d: the world's Allow Cheats and default game mode.
         let saved_props = existing.as_ref().map(|l| &l.props);
         let allow_commands = commands::starting_allow_commands(new.as_ref(), saved_props, args, mode, hardcore);
@@ -452,6 +481,7 @@ impl Game {
             .unwrap_or_default();
         let mut game = Game {
             loading,
+            mods,
             session,
             session_lock: None,
             agents,
@@ -703,10 +733,7 @@ impl Game {
             terrain_version: existing
                 .as_ref()
                 .map_or(2, |l| l.props.get("terrain").and_then(|v| v.parse().ok()).unwrap_or(1)),
-            world_name: new
-                .map(|n| n.name)
-                .or_else(|| existing.as_ref().and_then(|l| l.props.get("name")).cloned())
-                .unwrap_or_else(|| world_dir.to_string()),
+            world_name,
         };
         if game.console.open {
             game.set_grab(false);

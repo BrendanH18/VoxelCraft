@@ -91,6 +91,7 @@ no window, no sound and no host player.
 
 ```sh
 voxelcraft --server [DIR] [--port 25565] [--seed N] [--safeMode]
+           [--mods-dir FOLDER] [--no-mods]
 ```
 
 It opens the world in `DIR/world` (the current folder by default), or
@@ -127,6 +128,8 @@ starts with only the built-in data. Saving can remove progress tied to
 missing packs. An ordinary restart can discover the packs again.
 While the server is running, a failed `/reload` keeps the previous data
 and selection for every player.
+
+[Mods](mods.md) in `DIR/mods` run on the server (v1.13).
 
 ### server.properties
 

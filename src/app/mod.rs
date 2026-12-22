@@ -60,6 +60,7 @@ pub(crate) mod mac_quit;
 mod menu;
 mod mobs;
 mod mod_menus;
+mod mods;
 mod options;
 mod pacing;
 mod pad_menu;
@@ -211,6 +212,8 @@ pub(crate) enum Container {
 struct Game {
     /// v1.10 Track 2 (UX-03b): the loading overlay while it shows.
     loading: Option<loading::Overlay>,
+    /// v1.13 Track 0: the mods running in this world.
+    mods: mods::WorldMods,
     session: voxelcraft::session::PlayerSession,
     /// Exclusive claim on the open save (`session.lock`), released when the game closes.
     session_lock: Option<std::fs::File>,
@@ -669,6 +672,7 @@ impl App {
         let mut game = Game::start(shell, &self.args, &self.saves_dir, world_dir, new, data);
         game.session_lock = lock;
         game.apply_settings();
+        game.open_mods();
         self.args.clear_one_shot();
         self.title = None;
         self.game = Some(game);
@@ -698,6 +702,7 @@ impl App {
         game.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
         // v1.6 Track 5: the leave scores before the save.
         game.track_scores();
+        game.close_mods();
         game.save();
         let options_error = game.save_settings().err();
         game.close_lan("Server closed");
@@ -812,6 +817,8 @@ pub(crate) struct Shell {
     gilrs: Option<gilrs::Gilrs>,
     /// v1.10 Track 2 (UX-03b): the loading overlay while it shows.
     loading: Option<loading::Overlay>,
+    /// v1.13 Track 0: the mods read at launch.
+    mods: Arc<voxelcraft::mods::Installed>,
 }
 
 impl Shell {
@@ -866,6 +873,9 @@ impl ApplicationHandler for App {
         let to_title = self.args.open_menu.as_deref().is_some_and(|m| title::TITLE_MENUS.contains(&m))
             || self.args.benchmark_scene.as_deref() == Some("title");
         let scripted = self.args.screenshot.is_some() || self.args.bench_render || self.args.benchmark_scene.is_some();
+        // v1.13 Track 0: before the renderer and the block tables.
+        let root = self.saves_dir.parent().unwrap_or(&self.saves_dir);
+        let mods = mods::load(&self.args, (!scripted).then(|| root.join("mods")).as_deref());
         if to_title || (self.args.world.is_none() && !self.args.new_world && !scripted) {
             title::preload_panorama();
         }
@@ -952,6 +962,12 @@ impl ApplicationHandler for App {
         if self.args.data_dir.is_some() {
             updates.restart_args.extend(["--data-dir".into(), root.as_os_str().to_owned()]);
         }
+        if let Some(dir) = &self.args.mods_dir {
+            updates.restart_args.extend(["--mods-dir".into(), dir.as_os_str().to_owned()]);
+        }
+        if self.args.no_mods {
+            updates.restart_args.push("--no-mods".into());
+        }
         if let Some(dir) = &self.args.update_source {
             updates.restart_args.extend(["--update-source".into(), dir.as_os_str().to_owned()]);
         }
@@ -982,6 +998,7 @@ impl ApplicationHandler for App {
             packs,
             gilrs,
             loading,
+            mods,
         };
         if let Some(address) = self.args.join.clone() {
             let mut title = title::Title::new(shell, &self.saves_dir);
@@ -1290,6 +1307,7 @@ impl ApplicationHandler for App {
         {
             game.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
             game.track_scores();
+            game.close_mods();
             game.save();
             // Already logged; the game is closing, so there's no screen to show it on.
             let _ = game.save_settings();
@@ -1389,6 +1407,7 @@ impl Game {
             packs,
             pads,
             loading,
+            mods,
             ..
         } = self;
         if let Some(renderer) = renderer.get_mut() {
@@ -1405,6 +1424,7 @@ impl Game {
             packs,
             gilrs: pads.into_gilrs(),
             loading,
+            mods: mods.installed,
         }
     }
 
@@ -3196,6 +3216,7 @@ impl Game {
         let now = Instant::now();
         self.poll_lan();
         self.poll_agents();
+        self.poll_mods();
         // v1.0 final F6: Chat Delay's held lines (`ChatListener.tick`).
         self.console.release(self.settings.chat.delay);
         // v1.0 final track F1: the drag's preview for this frame's slots.
@@ -3309,6 +3330,7 @@ impl Game {
             self.client_ticks += 1;
             self.titles.tick();
             self.locator_client_tick();
+            self.tick_client_mods();
             if self.lan.client.is_some() {
                 self.tick_lan_client();
             } else {
