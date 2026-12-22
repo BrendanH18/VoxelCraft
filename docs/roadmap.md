@@ -4516,9 +4516,12 @@ feature; they are not a release step.
 
 Source changes go through [the repository's checks](../AGENTS.md#before-handing-work-back):
 targeted checks on Boat while working, then CI's full suite on the pushed
-commit (owner, 2026-11-22). Clippy, library tests and binary/integration
-tests run in parallel on Linux, macOS and Windows. The other jobs run on
-Linux. Also run the applicable benchmark/player/save checks CI doesn't.
+commit (owner, 2026-11-22). Linux, macOS and Windows run library, binary and
+integration tests in parallel. Clippy shares the binary runner on macOS
+and runs separately elsewhere. Headless Linux also tests
+24,000 storage operations and compares long contraption runs across unloads
+and restarts. The [CI timing target and measurement](development.md#checks)
+include all required checks. Also run the applicable benchmark/player/save checks CI doesn't.
 Tests that merely mirror the implementation do not establish Java correctness.
 
 Minor releases can contain completed subsets of the roadmap, but shipped

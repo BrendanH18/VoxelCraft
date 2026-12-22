@@ -163,15 +163,11 @@ impl Entities {
         }
     }
 
-    #[cfg(not(test))]
-    pub fn update<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W, ctx: &Ctx) -> Vec<EntityEvent> {
-        self.update_difficulty(dt, world, ctx, crate::simulation::difficulty::Difficulty::Normal)
-    }
-
-    // Share the tick code across the unit tests' synthetic worlds. Otherwise
-    // rustc builds the entire simulation once per fixture. The game calls
-    // update_difficulty with the concrete World through update_world.
-    #[cfg(test)]
+    /// One tick on Normal, for tests and examples. Taking any world as `dyn`
+    /// builds the simulation for them once, in this crate. A generic version
+    /// was rebuilt for every synthetic world in every test target. The game
+    /// calls [`Entities::update_difficulty`] with the concrete `World`,
+    /// through `update_world`.
     pub fn update(&mut self, dt: f64, world: &dyn MobWorld, ctx: &Ctx) -> Vec<EntityEvent> {
         self.update_difficulty(dt, world, ctx, crate::simulation::difficulty::Difficulty::Normal)
     }

@@ -206,7 +206,10 @@ mod tests {
     use crate::world::{chunk::ChunkData, terrain::Generator};
     use std::sync::Arc;
     fn world() -> World {
-        let mut w = World::new_headless(Arc::new(Generator::new(263)), Default::default(), 2);
+        // Each rod state needs fresh ticks and blocks in the same seeded column.
+        static GENERATOR: std::sync::LazyLock<Arc<Generator>> =
+            std::sync::LazyLock::new(|| Arc::new(Generator::new(263)));
+        let mut w = World::new_headless(GENERATOR.clone(), Default::default(), 2);
         for y in w.generator.dimension.chunk_rows() {
             w.insert_chunk(IVec3::new(0, y, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
         }
@@ -247,14 +250,48 @@ mod tests {
                     assert_eq!(rod_signal(b, -back, true), Some(0));
                     let scheduled = w.redstone_to_string();
                     w.load_redstone(&scheduled);
-                    for _ in 0..7 {
+                    for tick in 1..=7 {
                         w.tick_redstone();
+                        assert_eq!(w.get_block(p), Some(b), "tick {tick}, {stage:?}, local {local}");
                     }
-                    assert!(rod(w.get_block(p).unwrap()).unwrap().local >= 12);
                     w.tick_redstone();
-                    assert_eq!(rod(w.get_block(p).unwrap()).unwrap().local, local);
+                    assert_eq!(w.get_block(p), Some(copper::block(Family::Rod, Stage::Unaffected, local)));
                 }
             }
+        }
+    }
+    #[test]
+    fn restarting_mid_pulse_keeps_each_rods_remaining_ticks() {
+        let mut w = world();
+        let first = IVec3::new(8, 140, 8);
+        let second = first + IVec3::X * 5;
+        let dry = copper::block(Family::Rod, Stage::Unaffected, 0);
+        let wet = copper::encode(Copper { family: Family::Rod, stage: Stage::Oxidized, local: 7, waxed: true });
+        w.set_block(first, dry);
+        w.set_block(second, wet);
+        w.lightning_strike_blocks(first.as_dvec3() + glam::DVec3::new(0.5, 1., 0.5));
+        for _ in 0..3 {
+            w.tick_redstone();
+        }
+        w.lightning_strike_blocks(second.as_dvec3() + glam::DVec3::new(0.5, 1., 0.5));
+        for _ in 0..4 {
+            w.tick_redstone();
+        }
+
+        // Placing a powered rod schedules a new eight-tick pulse. Loading
+        // the saved ticks must replace those deadlines with one and four.
+        let mut restored = world();
+        for p in [first, second] {
+            let powered = w.get_block(p).unwrap();
+            assert_eq!(rod_signal(powered, IVec3::X, false), Some(15));
+            restored.set_block(p, powered);
+        }
+        restored.load_redstone(&w.redstone_to_string());
+        for tick in 1..=4 {
+            restored.tick_redstone();
+            assert_eq!(restored.get_block(first), Some(dry));
+            let expected = if tick < 4 { w.get_block(second) } else { Some(wet) };
+            assert_eq!(restored.get_block(second), expected, "tick {tick}");
         }
     }
     #[test]

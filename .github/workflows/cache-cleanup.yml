@@ -1,0 +1,26 @@
+name: Cache cleanup
+
+# Only a pull request's own runs can read the caches it saved. Delete them
+# when it closes, so they don't push main's out of the repository's 10 GB.
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  delete:
+    name: Delete the pull request's caches
+    # A fork's token can't delete caches. Those expire after a week unused.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: refs/pull/${{ github.event.pull_request.number }}/merge
+        run: gh cache delete --all --ref "$REF" --succeed-on-no-caches

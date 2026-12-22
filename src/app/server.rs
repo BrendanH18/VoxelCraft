@@ -922,6 +922,7 @@ pub(super) mod tests {
 
     /// A server game on a new world in a folder under `target/`, listening
     /// on a free local port.
+    #[track_caller]
     pub(in crate::app) fn open_test_server(name: &str) -> (Game, PathBuf) {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("target/test-servers")
@@ -930,12 +931,19 @@ pub(super) mod tests {
         (start_test_server(&dir), dir)
     }
 
+    #[track_caller]
     pub(in crate::app) fn start_test_server(dir: &std::path::Path) -> Game {
         try_start_test_server(dir, &[]).expect("the server opens")
     }
 
     /// With `extra` options after `--server`.
     pub(in crate::app) fn try_start_test_server(dir: &std::path::Path, extra: &[&str]) -> Option<Game> {
+        // open() logs the cause of a startup failure before returning None.
+        // Let libtest capture it with the failing test, including bind errors.
+        static LOG: std::sync::Once = std::sync::Once::new();
+        LOG.call_once(|| {
+            let _ = env_logger::Builder::new().filter_level(log::LevelFilter::Warn).is_test(true).try_init();
+        });
         let options = ["--server".to_string(), dir.display().to_string()];
         let args = crate::parse_args_from(options.into_iter().chain(extra.iter().map(|a| a.to_string()))).unwrap();
         open(&args, test_config(dir))
@@ -1071,6 +1079,8 @@ pub(super) mod tests {
         use crate::world::terrain::Dimension;
         use voxelcraft::agent::Agent;
         let (mut game, dir) = open_test_server("departure-stale");
+        let storage = Storage::new(dir.join("world"));
+        assert!(storage.locked_elsewhere(), "the running server holds the world");
         let at = game.session.player.pos;
         let mut dead = Agent::new(at);
         dead.session.vitals = crate::simulation::survival::Vitals::restore(0.0, 15.0, None);
@@ -1091,6 +1101,7 @@ pub(super) mod tests {
         (c.rider, c.second_rider) = (Some(here), Some(PlayerId(8000)));
         assert!(game.stop_server());
         drop(game);
+        assert!(!storage.locked_elsewhere(), "the stopped server releases the world");
         let mut game = start_test_server(&dir);
         // The server's startup save can already have moved the freed
         // carts into their unloaded chunk. Read that record back before

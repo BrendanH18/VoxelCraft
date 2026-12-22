@@ -75,14 +75,27 @@ pub struct Storage {
     dir: PathBuf,
 }
 
+/// A save's exclusive claim, from [`Storage::lock`].
+#[derive(Debug)]
+pub struct SessionLock(fs::File);
+
+impl Drop for SessionLock {
+    /// Closing the file isn't enough on Unix. The lock belongs to every copy
+    /// of the descriptor, and a process being launched on another thread
+    /// holds one until its exec, so the world would stay claimed until then.
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 impl Storage {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self { dir: dir.into() }
     }
 
-    /// Claims this save for one process (Java's `session.lock`): the returned file holds an
-    /// exclusive lock until dropped, or until the process exits, even after a crash.
-    pub fn lock(&self) -> io::Result<fs::File> {
+    /// Claims this save for one process (Java's `session.lock`): the returned lock is
+    /// exclusive until dropped, or until the process exits, even after a crash.
+    pub fn lock(&self) -> io::Result<SessionLock> {
         if is_linked_dimension(&self.dir) {
             return Err(io::Error::other(format!("{} is a symbolic link", self.dir.display())));
         }
@@ -93,7 +106,7 @@ impl Storage {
         }
         let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
         match file.try_lock() {
-            Ok(()) => Ok(file),
+            Ok(()) => Ok(SessionLock(file)),
             Err(fs::TryLockError::WouldBlock) => {
                 Err(io::Error::new(io::ErrorKind::WouldBlock, "this world is open in another VoxelCraft window"))
             }
@@ -147,7 +160,13 @@ impl Storage {
             return false;
         }
         let Ok(file) = fs::OpenOptions::new().write(true).open(path) else { return false };
-        matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))
+        match file.try_lock() {
+            Ok(()) => {
+                drop(SessionLock(file));
+                false
+            }
+            Err(e) => matches!(e, fs::TryLockError::WouldBlock),
+        }
     }
 
     /// Reads `level.txt`. A missing, empty or cut-off file is an error, so
@@ -634,6 +653,21 @@ mod tests {
         assert_eq!(second.unwrap_err().kind(), io::ErrorKind::WouldBlock);
         drop(first);
         assert!(storage.lock().is_ok(), "released when the game closes");
+        let _ = fs::remove_dir_all(dir);
+    }
+    /// A child process has copies of the open files between its fork and
+    /// exec. They must not keep a closed world, or one only checked, claimed.
+    #[test]
+    fn a_copied_descriptor_does_not_keep_a_released_save_claimed() {
+        let dir = std::env::temp_dir().join(format!("vx-lock-copy-{}", std::process::id()));
+        let storage = Storage::new(&dir);
+        let first = storage.lock().unwrap();
+        let copy = first.0.try_clone().unwrap();
+        assert!(storage.locked_elsewhere());
+        drop(first);
+        assert!(!storage.locked_elsewhere());
+        assert!(storage.lock().is_ok(), "the copy is still open");
+        drop(copy);
         let _ = fs::remove_dir_all(dir);
     }
     use super::*;
