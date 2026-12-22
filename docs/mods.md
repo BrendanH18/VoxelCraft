@@ -276,10 +276,43 @@ missing the mob is saved unchanged and seen as its base.
 ## Screens
 
 `dialog.show` uses Java's data-driven [dialogs](gameplay.md): text, items,
-inputs and buttons, and `dialog.answered` returns the values. `menu.show`
-opens a chest-like menu of 1 to 6 rows whose slots can be locked or act as
-buttons. Both work for the host, split-screen players and LAN guests with no
-mod installed.
+inputs and buttons. A button whose action is `custom` or `dynamic/custom`
+sends `dialog.answered` with `player`, the action's `id` and its `payload`,
+which for `dynamic/custom` holds the inputs' values. As in Java, a button with
+another action, and closing a dialog that has no exit action, sends nothing.
+
+`menu.show` opens a chest-like menu of 1 to 6 rows of nine. A menu has an
+owner (the mod), a name, a styled title, and a rule for each slot:
+
+| Slot | Meaning |
+|---|---|
+| `normal` | Items go in and out as in a chest |
+| `output` | Items can only be taken |
+| `locked` | A picture: nothing moves |
+| `button` | A picture that reports clicks |
+
+Several players can look into one menu, in any level, and it can be changed
+while it is open. It ends when its last player closes it, dies, changes level
+or leaves, or when the mod closes it. What is in its `normal` and `output`
+slots then goes where the menu's `on_close` says:
+
+- `return`: to that last player, or on the ground where it doesn't fit;
+- `drop`: on the ground by that player;
+- `keep`: put away with the world, and back in the slots the next time the mod
+  makes a menu with the same name.
+
+`menu.clicked` has `player`, `menu`, `slot`, `click` and `button`, and is sent
+for `button` slots only. `click` is one of Java's click types: `pickup`,
+`quick_move`, `swap`, `clone`, `throw` or `pickup_all`. A double click sends
+`pickup` twice and then `pickup_all`. `button` is 0 left or 1 right, for
+`swap` the hotbar slot (0 to 8, or 40 for the off hand), for `throw` 1 with
+the whole stack, and 2 for `clone`, which only Creative players send.
+`menu.closed` has `player` and `menu`, once for each player who was looking.
+
+A player who is dead, a spectator or between levels can't be shown a menu.
+Dialogs and menus work for the host, split-screen players and LAN guests with
+no mod installed. A split-screen player's opens in their own view and is
+answered as that player.
 
 Client code draws a HUD as a list of rectangles, text, items and images
 (`hud.set`), anchored to a corner or edge and clipped to the view. The game

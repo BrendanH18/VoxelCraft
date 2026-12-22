@@ -60,6 +60,7 @@ impl Game {
         // v1.12 Track 1: what commands run in the levels did for players'
         // screens and players of other levels.
         self.flush_deferred_commands();
+        self.show_waiting_menus();
         self.take_pearl_trip();
         // v1.10 Track 1: guests' trips between levels: pearls that landed
         // in another, then the arrivals whose ground has loaded.

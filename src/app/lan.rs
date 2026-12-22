@@ -31,6 +31,9 @@ mod appearance_tests;
 mod departure_tests;
 mod inventory;
 mod lectern;
+#[cfg(test)]
+mod menu_tests;
+mod menus;
 mod pack_parts;
 mod scoreboard_parts;
 use voxelcraft::lan::maps;
@@ -95,6 +98,10 @@ pub(super) struct Peer {
     sign_edit: Option<SignRequest>,
     /// Keep counting even after the editor is closed.
     sign_serial: u32,
+    /// v1.13 Track 4: counts the mod menus opened for this client, and the
+    /// last of them it says it is looking at.
+    menu_serial: u32,
+    menu_shown: u32,
     /// A held book to open once the inventory arrives, and its serial.
     book_open: (Option<usize>, u32),
     lectern: lectern::Sender,
@@ -285,6 +292,8 @@ impl Peer {
             wood_sent: None,
             sign_edit: None,
             sign_serial: 0,
+            menu_serial: 0,
+            menu_shown: 0,
             book_open: (None, 0),
             lectern: Default::default(),
             command_edit: None,
@@ -424,6 +433,8 @@ pub(super) struct Lan {
     /// The active sign editor request this client opened. A later
     /// snapshot revokes it if the sign, editor or permission changed.
     pub(super) sign_serial: Option<u32>,
+    /// v1.13 Track 4: the last mod menu this client opened.
+    menu_serial: u32,
     /// The last held book request this client opened.
     book_serial: u32,
     pub(super) lectern: Option<super::books::RemotePage>,
@@ -1809,10 +1820,12 @@ impl Game {
             c if c.starts_with("drag ")
                 || c.starts_with("collect ")
                 || c.starts_with("slot_swap ")
+                || c.starts_with("slot_clone ")
                 || c.starts_with("slot_throw ") =>
             {
                 self.remote_screen_click(peer, c)?
             }
+            c if peer.note_menu_shown(c) => {}
             "swap" => {
                 let name = peer.profile.clone().unwrap_or_default();
                 self.agent_hands(&name, &mut peer.body, |h| {
@@ -2077,7 +2090,7 @@ impl Game {
         if numbers.is_empty() || numbers.len() > 64 {
             return Err("Bad slot".into());
         }
-        if !peer.open {
+        if !peer.open || peer.menu_unseen() {
             return Ok(());
         }
         let Some(name) = peer.profile.clone() else { return Ok(()) };
@@ -2113,6 +2126,11 @@ impl Game {
                 };
                 self.agent_screen(&name, &mut container, |s| s.swap_slot(slot, key))
             }
+            // v1.13 Track 4: the middle button on a mod's menu.
+            ("slot_clone", _) if matches!(container, Container::Mod(_)) => {
+                let Some(slot) = decode(numbers[0]) else { return Ok(()) };
+                self.agent_screen(&name, &mut container, |s| s.clone_slot(slot))
+            }
             ("slot_throw", _) => {
                 let Some(slot) = decode(numbers[0]) else { return Ok(()) };
                 let whole = numbers.get(1) == Some(&1);
@@ -2138,7 +2156,7 @@ impl Game {
         revision: u32,
         selected: Option<usize>,
     ) {
-        if !peer.open {
+        if !peer.open || peer.menu_unseen() {
             return;
         }
         let Some(name) = peer.profile.clone() else { return };
@@ -2178,7 +2196,7 @@ impl Game {
         let mut container = peer.body.container;
         let done = self.agent_screen(&name, &mut container, |s| {
             if quick {
-                s.quick_move(slot)
+                s.quick_move_with(slot, right)
             } else {
                 s.click_slot_selected(slot, right, selected);
             }
@@ -2816,6 +2834,8 @@ impl Game {
                     json!({"kind":"vehicle","id":id,"slots":slots,"chest":mount.is_some_and(|s| s.chest),
                         "strength":mount.map_or(3, |s| s.strength)})
                 }
+                // v1.13 Track 4.
+                Container::Mod(id) => peer.menu_json(bot.agent.session.mod_menu_as(id)),
                 Container::CraftingTable(_) => json!({"kind":"crafting"}),
                 Container::Inventory => json!({"kind":"inventory"}),
             };
@@ -3543,7 +3563,11 @@ impl Game {
         {
             self.world.take_lent_chest(lent);
         }
+        if c["kind"] != "mod" {
+            self.session.show_lan_menu(None);
+        }
         self.body.container = match (c["kind"].as_str(), pos) {
+            (Some("mod"), _) => self.receive_lan_menu(c),
             (Some("chest"), Some(p)) => {
                 if let Some(text) = c["state"].as_str() {
                     self.world.load_chests(&format!("{},{},{}={text}", p.x, p.y, p.z));
@@ -3975,7 +3999,12 @@ fn decode_slot(slot: u16, container: Container, mode: GameMode, grid_size: usize
         0..=35 => Some(SlotRef::Inventory(slot as usize)),
         100..=108 if (slot - 100) < (grid_size * grid_size) as u16 => Some(SlotRef::Craft((slot - 100) as usize)),
         109 => Some(SlotRef::CraftResult),
-        200..=253 if matches!(container, Container::Chest(_) | Container::EnderChest(_) | Container::Minecart(_)) => {
+        200..=253
+            if matches!(
+                container,
+                Container::Chest(_) | Container::EnderChest(_) | Container::Minecart(_) | Container::Mod(_)
+            ) =>
+        {
             Some(SlotRef::Chest((slot - 200) as usize))
         }
         500..=504 if matches!(container, Container::Brewing(_)) => Some(match slot {

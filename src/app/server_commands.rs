@@ -12,6 +12,7 @@ use voxelcraft::commands::{LevelRef, Output, PlayedSound, PlayerRef, Reply, Serv
 use voxelcraft::entity::PlayerId;
 
 use super::Game;
+use super::dialogs::Incoming;
 use super::dimension::Arrival;
 use super::levels;
 use crate::audio::SoundSource;
@@ -427,6 +428,11 @@ impl Game {
                 }
                 // v1.8 Track 7: `/dialog show` and `/dialog clear`.
                 Output::Dialog(id, shown) => match self.screen_of(id) {
+                    // v1.13 Track 4: a controller player's in their own view.
+                    Screen::Here if let Some(name) = self.seat_of(id) => {
+                        let shown = shown.map_or(Incoming::Clear, |s| Incoming::Show(s.dialog));
+                        self.pads.give_dialog(&name, shown);
+                    }
                     Screen::Here => match shown {
                         Some(s) => self.show_dialog(s.dialog),
                         None => self.clear_dialog(),
@@ -582,6 +588,12 @@ impl Game {
         } else {
             self.send_chat_to(id, line);
         }
+    }
+
+    /// v1.13 Track 4: the controller player `id` is, at this computer.
+    fn seat_of(&self, id: PlayerId) -> Option<String> {
+        let (_, name) = self.spot_of(id).filter(|_| id != PlayerId::HOST)?;
+        self.pads.seated(name).then(|| name.to_owned())
     }
 
     fn screen_of(&self, id: PlayerId) -> Screen {

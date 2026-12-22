@@ -69,6 +69,10 @@ impl Game {
         if !self.boss_bars.is_empty() {
             props.insert("custom_boss_events".into(), self.boss_bars.serialize());
         }
+        // v1.13 Track 4: what mods' kept menus hold.
+        if let Some(kept) = self.mod_menus.serialize() {
+            props.insert(MOD_MENUS_KEY.into(), kept);
+        }
         // v1.6 Track 1: Java's `DataPacks` (`Enabled`, `Disabled`).
         props.insert("datapacks".into(), self.data_packs.config().serialize());
         props.insert("agents".into(), self.serialize_lan_profiles());
@@ -249,6 +253,9 @@ impl Game {
         self.last_save = Instant::now();
     }
 }
+
+/// v1.13 Track 4: the level file's key for what mods' kept menus hold.
+pub(super) const MOD_MENUS_KEY: &str = "mod_menus";
 
 /// v1.11 Track 0: the level file's keys that belong to the host player,
 /// which a dedicated server doesn't write.
