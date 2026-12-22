@@ -1240,3 +1240,6 @@ impl<H: TitleHost> Screen<H> for Connecting {
         (sh / 2.0 - 50.0).floor().max(8.0)
     }
 }
+
+#[cfg(test)]
+mod tests;

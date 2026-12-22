@@ -2119,7 +2119,7 @@ number every mod item has in a save, next to its name
 | — | — | — | 68–70 | 4. Screens and sounds |
 | — | — | fills the mods range | — | 8. Mod packs and art |
 | — | — | — | 71–72 | 10. Client mods |
-| — | — | — | 62–66 | 11. Multiplayer |
+| — | — | — | 62–66 | 11. Multiplayer (used 62–64: the host's mods, the guest's mods, a mod's message; 65 and 66 free) |
 | 32640 up | 2276–2279, 2281–2284, 2311–4095, 8192 up | 5701–5746, 6771 up | 33–41, 43–49, 73 up | Integrator |
 
 ## Assessment branch ID reservations

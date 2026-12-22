@@ -211,7 +211,7 @@ event still comes.
 | `projectile.hit` | | `projectile`, `block` or none |
 | `explosion` | yes | `power`, `blocks` |
 | `dialog.answered`, `menu.clicked`, `menu.closed` | | see [Screens](#screens) |
-| `message` | | `player`, `channel`, `data` (from the client half) |
+| `message` | | `player`, `channel`, `data`: from the mod's other half, see [Multiplayer](#multiplayer); no subscription needed. Client code hears it too |
 
 A before event named in the "Before" column is `before.<name>`.
 
@@ -240,7 +240,7 @@ add groups without touching each other's.
 | `effect` | `sound`, `particle` |
 | `mob` | `intent`, `clear_intent`, `variant` (custom mobs) |
 | `dialog`, `menu` | `show`, `close`, `update` |
-| `net` | `send` (server to one client or all; client to server) |
+| `net` | `send {channel, data?, to?}`, `has {player?}`: messages between a mod's two halves, see [Multiplayer](#multiplayer) |
 | `hud`, `key`, `screen` | client only |
 
 `game.info` returns `game`, `api`, `tick`, `world`, `seed` (as text, since
@@ -487,15 +487,72 @@ hides it. `key.register` adds a rebindable key to Options → Controls.
 
 ## Multiplayer
 
-- The host lists its mods in the handshake (protocol 23). A guest needs every
-  mod that adds blocks or items, in the same version with the same content;
-  otherwise it is refused with a list of what is missing or different. Mods
-  without blocks and items are the host's business and need nothing from the
-  guest.
-- `net.send` carries up to 32 KiB on a channel named `mod_id:name` between a
-  mod's server and client halves. It is dropped when the other side lacks the
-  mod.
-- The server list shows a server's mods.
+**Joining.** Both sides send their mods in the handshake (protocol 23,
+[format](lan.md#mods)) and compare them before anything of the world is sent.
+A guest needs every mod that adds blocks or items, in the same version with
+the same definitions, and must have no other mod that adds any, because the
+numbers of blocks and items have to be equal on both sides. The numbers are
+compared as well. A custom mob with an egg adds an item. Mods with only code,
+data, art or custom mobs without an egg don't matter to the guest.
+
+If they differ, the guest sees a list of the mods it lacks, has in another
+version, has with other definitions and has too many of, with what to do about
+each. The host writes one line to its log. The multiplayer screen shows how
+many mods a server has, their names in the tooltip, and in red that they don't
+fit. A dedicated server with `hide-online-players=true` tells only the count.
+
+**Messages.** The server half and the client half of a mod talk with
+`net.send`. A mod can only reach its own other half.
+
+| Operation | Server code | Client code |
+|---|---|---|
+| `net.send {channel, data?, to?}` | To the player `to` (a UUID), to a list of players, or without `to` to everyone whose game has the mod | - |
+| `net.send {channel, data?, player?}` | - | To the server, from the computer's own player or the split-screen player `player` (a UUID) |
+| `net.has {player}` | Whether that player's game runs the mod's client code | - |
+| `net.has {}` | - | Whether the server runs the mod's server code; `false` until the game has joined |
+
+- `channel` is `<mod_id>:<name>`: the sending mod's own id and a name of 1 to
+  64 of `a-z`, `0-9`, `_`, `-`, `.` and `/`.
+- `data` is any JSON value of up to 32 KiB as text, `null` if left out.
+- `net.send` returns the number of games the message went to: 0 or 1 from
+  client code. Players without the mod and players who aren't there are left
+  out silently. A wrong channel, `data` that is too long, `to` in client code
+  and `player` in server code are errors.
+
+It arrives as the event `message` at the other half, without a subscription:
+
+```json
+{"op": "net.send", "channel": "gems:shop", "data": {"open": true}, "to": "0f1e2d3c-..."}
+{"event": "message", "tick": 812, "player": "0f1e2d3c-...", "channel": "gems:shop", "data": {"open": true}}
+```
+
+`player` is a UUID. In server code it is the player who sent the message; the
+server fills it in, so a guest can't pretend to be somebody else. In client
+code it is the player the message is for: the computer's own, or on a split
+screen the seat it is meant for. A computer runs a mod's client code once, so
+a message to everyone comes once for each player there. The host's own client
+half and split-screen players get theirs without the network; everything else
+is the same for them.
+
+`net.has` works from `player.join` on, so that event can greet a player whose
+game has the mod. Client code has no event for joining; it can ask `net.has`
+in `tick`.
+
+Messages from a guest are untrusted: check `data` as you would check what a
+stranger typed. These bounds hold for each mod and player, in both directions:
+
+| Bound | Value |
+|---|---|
+| Messages at once | 64, and 16 more each tick |
+| Bytes of `data` at once | 256 KiB, and 64 KiB more each tick |
+| Waiting for a slow connection | 1 MiB, with the world's own packets |
+
+The receiving side counts again, with room for twice as many at once. A mod
+with less than half its fuel left gets no messages until it has more, so
+players can't use up its time. What is over a bound is dropped, with one
+warning in the log, and `net.send` doesn't count it. A message can also be
+lost when a player leaves, so don't rely on one for anything that must be
+saved.
 
 ## Worlds and safety
 

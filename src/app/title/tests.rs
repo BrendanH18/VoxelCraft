@@ -19,6 +19,8 @@ use crate::app::gui::tests::Memory;
 use crate::app::gui::{Key, Nav, Screen, Size, Stack, inside};
 use crate::world::storage::{Storage, VERSION_KEY};
 
+mod mods;
+
 #[test]
 fn visible_world_icon_survives_an_atlas_wrap_in_the_same_frame() {
     let host = Host::new("icon-atlas-wrap");
@@ -64,6 +66,8 @@ struct Host {
     /// v1.11 Track 3: the Local Profile and Direct Connection address.
     profile: String,
     address: String,
+    /// v1.13 Track 11.
+    mods: ModList,
 }
 
 impl Host {
@@ -84,6 +88,7 @@ impl Host {
             toasts: Vec::new(),
             profile: "Tester".into(),
             address: String::new(),
+            mods: ModList::default(),
         }
     }
 
@@ -159,6 +164,9 @@ impl TitleHost for Host {
     }
     fn set_profile(&mut self, name: &str) {
         self.profile = name.into();
+    }
+    fn mods(&self) -> ModList {
+        self.mods.clone()
     }
     fn address(&self) -> &str {
         &self.address
@@ -810,7 +818,7 @@ fn screens_fit_every_window() {
     host.offer = Some("Update to 0.12".into());
     let world = worlds::summary(&host.saves, "future").unwrap();
     type Make<'a> = &'a dyn Fn(&Host) -> Box<dyn gui::Dyn<Host>>;
-    let make: [(&str, Make); 9] = [
+    let make: [(&str, Make); 10] = [
         ("title", &|_| Box::new(Home)),
         ("select", &|h| Box::new(SelectWorld::new(h))),
         ("edit", &|_| Box::new(EditWorld::new(&world, Default::default()))),
@@ -821,6 +829,7 @@ fn screens_fit_every_window() {
         ("recover", &|h| Box::new(super::recover::RecoverWorld::new(h, "future", Default::default()))),
         ("recover-missing", &|h| Box::new(super::recover::RecoverWorld::new(h, "absent", Default::default()))),
         ("pack-error", &|_| Box::new(pack_error_prompt(Some("future".into()), &"bad file ".repeat(8192)))),
+        ("mods-differ", &|_| Box::new(super::mods_differ::ModsDiffer::new(&mods::found()))),
     ];
     for (name, make) in make {
         for size in SIZES {
