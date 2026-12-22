@@ -4328,7 +4328,8 @@ track:
   have, such as a barrel's `open` or the side a torch hangs on; commands take
   them without effect ([record](verification/2026-12-22-v1.13-track-14-block-properties.md)).
   The game's own facing blocks may be drawn turned to the north while a piston
-  moves them.
+  moves them. A rail put beside the middle of a straight plain track bends the
+  track, which Java leaves straight (same record).
   `/locate` takes 1.5 to 7 seconds for ancient cities, trail ruins and
   trial chambers. A loaded crossbow is named `minecraft:charged_crossbow`,
   which isn't one of Java's ids.
