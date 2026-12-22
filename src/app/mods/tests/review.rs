@@ -198,7 +198,7 @@ fn a_guest_cant_fill_what_mods_may_keep() {
         read.extend(chat(&mut guests[0]));
     }
     let grown = voxelcraft::interned::kept_here() - kept;
-    let most = voxelcraft::interned::Guest::AT_ONCE;
+    let most = voxelcraft::interned::Guests::EACH_AT_ONCE;
     assert!(grown > most && grown < most + (256 << 10), "{grown} bytes");
     let last = read.last().unwrap();
     assert_eq!(last, "Error: That is too much new text; wait a while");
@@ -356,7 +356,7 @@ fn a_guest_with_a_book_doesnt_stop_what_mods_do() {
     step(&mut game, &mut guests);
     assert!(books >= 20 && !written(&game).contains("000059000n"), "{books} books, and the last was refused");
     let grown = voxelcraft::interned::kept_here() - kept;
-    let most = voxelcraft::interned::Guest::AT_ONCE;
+    let most = voxelcraft::interned::Guests::EACH_AT_ONCE;
     assert!(grown > most / 2 && grown < most + (1 << 20), "{grown} bytes");
     // Other tests' mods may keep a little at the same time.
     assert!(voxelcraft::interned::kept_by_mods() - mods < 4 << 20);

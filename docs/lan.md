@@ -474,7 +474,8 @@ Shutdown drains pending ordered frames with a 100 ms deadline before closing.
 The game keeps each different item name, book and set of item components in
 memory until it closes. So a guest's books, commands, anvil names, command
 block edits and dialog answers may add 8 MiB of them at once, about 20 full
-books, and 32 KiB more each second. Past that the guest reads
+books, and 32 KiB more each second. All guests together may add 64 MiB at once
+and 64 KiB each second, whatever names they join with. Past that the guest reads
 `That is too much new text; wait a while` and these wait; everything else they
 do goes on.
 

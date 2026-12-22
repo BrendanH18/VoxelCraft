@@ -359,9 +359,9 @@ fn parse_client_info(command: &str) -> Option<(ModelParts, bool)> {
 
 #[derive(Default)]
 pub(super) struct Lan {
-    /// v1.13: what each guest has had the game keep until it closes
+    /// v1.13: what guests have had the game keep until it closes
     /// ([`voxelcraft::interned`]). Leaving and joining again doesn't clear it.
-    keeping: BTreeMap<String, interned::Guest>,
+    keeping: interned::Guests,
     /// Host ticks with peers, to refresh mob looks once a second.
     look_ticks: u32,
     /// v1.0 R17c: the Skin Customization parts and Main Hand a guest last
@@ -1582,7 +1582,7 @@ impl Game {
         // v1.13: a guest who has the game keep too much waits.
         let name = peer.profile.clone().unwrap_or_default();
         let now = Instant::now();
-        if !self.lan.keeping.entry(name.clone()).or_insert_with(|| interned::Guest::new(now)).may_add(now) {
+        if !self.lan.keeping.may_add(&name, now) {
             if !matches!(packet, Packet::CommandSuggestion { .. }) {
                 let _ = peer.connection.send(Packet::Chat("Error: That is too much new text; wait a while".into()));
             }
@@ -1590,12 +1590,7 @@ impl Game {
         }
         let before = interned::kept_here();
         let flow = self.guest_packet(peer, packet);
-        let added = interned::kept_here() - before;
-        if added > 0
-            && let Some(guest) = self.lan.keeping.get_mut(&name)
-        {
-            guest.added(added);
-        }
+        self.lan.keeping.added(&name, interned::kept_here() - before, now);
         flow
     }
 

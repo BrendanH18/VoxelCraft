@@ -5,9 +5,10 @@
 //! few. A mod or a guest could make them until the memory is full, so the
 //! tables count what they keep. Mods can add no more once what they added
 //! is `mods::limits::INTERNED_BYTES` (`mods::values::room`), and a guest who
-//! adds much waits ([`Guest`]).
+//! adds much waits ([`Guests`]).
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -54,34 +55,76 @@ pub(crate) fn for_a_mod<T>(work: impl FnOnce() -> T) -> T {
     work()
 }
 
-/// What a guest has had the tables keep. Twenty full books are far less than
-/// [`Guest::AT_ONCE`], and nobody writes as fast as it is forgiven.
-pub struct Guest {
-    used: usize,
-    at: Instant,
+/// So much at once, and so much more each second.
+struct Limit {
+    at_once: usize,
+    a_second: usize,
 }
 
-impl Guest {
-    pub const AT_ONCE: usize = 8 << 20;
-    const A_SECOND: usize = 32 << 10;
+/// What somebody had the tables keep, less what was forgiven since.
+#[derive(Default)]
+struct Used {
+    bytes: usize,
+    since: Option<Instant>,
+}
 
-    pub fn new(now: Instant) -> Self {
-        Self { used: 0, at: now }
-    }
-
-    /// Whether they may add more now.
-    pub fn may_add(&mut self, now: Instant) -> bool {
-        let forgiven = (now.saturating_duration_since(self.at).as_secs_f64() * Self::A_SECOND as f64) as usize;
-        self.used = self.used.saturating_sub(forgiven);
+impl Used {
+    /// Whether there may be more now.
+    fn may_add(&mut self, now: Instant, limit: &Limit) -> bool {
+        let since = self.since.get_or_insert(now);
+        let forgiven = (now.saturating_duration_since(*since).as_secs_f64() * limit.a_second as f64) as usize;
+        self.bytes = self.bytes.saturating_sub(forgiven);
         // Only the time that whole bytes took: asking often loses nothing.
-        self.at += Duration::from_secs_f64(forgiven as f64 / Self::A_SECOND as f64);
-        self.used < Self::AT_ONCE
+        *since += Duration::from_secs_f64(forgiven as f64 / limit.a_second as f64);
+        self.bytes < limit.at_once
     }
 
-    /// They added this many bytes. However many, they wait no longer than
-    /// for twice what is allowed at once.
-    pub fn added(&mut self, bytes: usize) {
-        self.used = self.used.saturating_add(bytes).min(2 * Self::AT_ONCE);
+    /// However much it was, the wait is no longer than for twice what is
+    /// allowed at once.
+    fn add(&mut self, bytes: usize, limit: &Limit) {
+        self.bytes = self.bytes.saturating_add(bytes).min(2 * limit.at_once);
+    }
+}
+
+/// What guests have had the tables keep: each, by name, and all together,
+/// since a guest can come back under another name.
+#[derive(Default)]
+pub struct Guests {
+    each: BTreeMap<String, Used>,
+    all: Used,
+}
+
+impl Guests {
+    /// Twenty full books are less than this, and nobody writes as fast as it
+    /// is forgiven.
+    pub const EACH_AT_ONCE: usize = 8 << 20;
+    pub const ALL_AT_ONCE: usize = 64 << 20;
+    const EACH: Limit = Limit { at_once: Self::EACH_AT_ONCE, a_second: 32 << 10 };
+    const ALL: Limit = Limit { at_once: Self::ALL_AT_ONCE, a_second: 64 << 10 };
+
+    /// Whether this guest may add more now.
+    pub fn may_add(&mut self, name: &str, now: Instant) -> bool {
+        let each = self.each.get_mut(name).is_none_or(|used| used.may_add(now, &Self::EACH));
+        self.all.may_add(now, &Self::ALL) && each
+    }
+
+    /// This guest added so many bytes.
+    pub fn added(&mut self, name: &str, bytes: usize, now: Instant) {
+        if bytes == 0 {
+            return;
+        }
+        if !self.each.contains_key(name) {
+            // Those who owe nothing any more needn't be known.
+            self.each.retain(|_, used| {
+                used.may_add(now, &Self::EACH);
+                used.bytes > 0
+            });
+            self.each.insert(name.to_owned(), Used { bytes: 0, since: Some(now) });
+        }
+        if let Some(used) = self.each.get_mut(name) {
+            used.add(bytes, &Self::EACH);
+        }
+        self.all.add(bytes, &Self::ALL);
     }
 }
 
@@ -112,20 +155,42 @@ mod tests {
     #[test]
     fn a_guest_who_adds_much_waits() {
         let start = Instant::now();
-        let mut guest = Guest::new(start);
+        let mut guests = Guests::default();
         // A book with 100 full pages, 20 times.
         for _ in 0..20 {
-            assert!(guest.may_add(start));
-            guest.added(400_000);
+            assert!(guests.may_add("Alex", start));
+            guests.added("Alex", 400_000, start);
         }
-        guest.added(1 << 40);
-        assert!(!guest.may_add(start));
-        let wait = Duration::from_secs((Guest::AT_ONCE / Guest::A_SECOND) as u64);
-        assert!(!guest.may_add(start + wait - Duration::from_secs(1)));
-        assert!(guest.may_add(start + wait + Duration::from_secs(1)));
+        guests.added("Alex", Guests::EACH_AT_ONCE, start);
+        assert!(!guests.may_add("Alex", start) && guests.may_add("Bo", start));
+        let owed = 20 * 400_000;
+        let wait = Duration::from_secs_f64(owed as f64 / Guests::EACH.a_second as f64);
+        assert!(!guests.may_add("Alex", start + wait - Duration::from_secs(1)));
+        assert!(guests.may_add("Alex", start + wait + Duration::from_secs(1)));
         // Asking often doesn't lose the time in between.
-        let mut guest = Guest::new(start);
-        guest.added(Guest::AT_ONCE + 1000);
-        assert!((0..100_000).any(|us| guest.may_add(start + Duration::from_micros(us))));
+        let mut guests = Guests::default();
+        guests.added("Alex", Guests::EACH_AT_ONCE + 1000, start);
+        assert!((0..100_000).any(|us| guests.may_add("Alex", start + Duration::from_micros(us))));
+    }
+
+    #[test]
+    fn another_name_doesnt_give_a_guest_more_for_ever() {
+        let start = Instant::now();
+        let mut guests = Guests::default();
+        let mut kept = 0;
+        for i in 0..1_000 {
+            let name = format!("Alex{i}");
+            while guests.may_add(&name, start) {
+                guests.added(&name, 1 << 20, start);
+                kept += 1 << 20;
+            }
+        }
+        assert_eq!(kept, Guests::ALL_AT_ONCE);
+        assert_eq!(guests.each.len(), 8, "a name that added nothing isn't kept");
+        // An hour later it is all forgiven, and the names are forgotten.
+        let later = start + Duration::from_secs(3_600);
+        assert!(guests.may_add("Bo", later));
+        guests.added("Bo", 1, later);
+        assert_eq!(guests.each.keys().collect::<Vec<_>>(), ["Bo"]);
     }
 }
