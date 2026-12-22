@@ -311,7 +311,8 @@ exist is `null`.
 - Loading a crossbow and shooting it are two uses. The loaded one is an item of
   its own in this game, `minecraft:charged_crossbow`.
 - A refused click ends there, for both hands, and nothing is used up. It is asked
-  again when a held button repeats.
+  again when a held button repeats, except for a bow, crossbow, trident or spear
+  that is ready: only a new press draws, loads or shoots it.
 - `item.dropped` is what a player throws. Before it is asked about, the stack
   is still where it was, and a refused one stays. Items that fall because a
   death, a full inventory or a closed screen lets them go aren't asked about.

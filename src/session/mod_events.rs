@@ -288,10 +288,11 @@ impl PlayerSession {
         sneaking: bool,
     ) -> Result<Option<ItemClick>, &'static str> {
         let stack = self.inventory.get(slot);
-        // A loaded crossbow is shot by a press of the button and asked about
-        // there. The button that loaded it does nothing more while it is held.
-        let loaded = stack.is_some_and(|s| s.item == Item::CHARGED_CROSSBOW);
-        if loaded || !is_heard(self, Event::ItemUsed) || self.block_takes_use(slot, world, sneaking) {
+        // Drawing, charging and shooting start with a press of the button,
+        // which asks in [`PlayerSession::start_draw`]. The button does nothing
+        // more with such an item while it stays down.
+        let by_press = || stack.is_some_and(|s| s.item == Item::CHARGED_CROSSBOW) || self.can_draw(slot, world);
+        if !is_heard(self, Event::ItemUsed) || self.block_takes_use(slot, world, sneaking) || by_press() {
             return if self.use_is_refused() { Err(REFUSED) } else { Ok(None) };
         }
         let Some(stack) = stack else { return Ok(None) };
