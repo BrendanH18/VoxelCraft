@@ -453,13 +453,101 @@ fn fuel_is_counted_over_the_whole_tick() {
     f.code("busy", &module("", spend));
     let mods = f.start();
     let run = || mods.call("busy", Event::Message, json!({}), None);
-    // Once a tick is fine for as long as it likes.
-    for _ in 0..4 {
-        mods.begin_tick();
-        assert_eq!(run(), Ok(None));
-    }
+    assert_eq!(run(), Ok(None));
     let failed = (0..20).find_map(|_| run().err()).expect("it can't go on within one tick");
-    assert!(failed.contains("fuel"));
+    assert!(failed.contains("too many ticks in a row"), "{failed}");
+}
+
+#[test]
+fn a_mod_that_is_slow_every_tick_is_stopped_and_one_that_is_slow_at_times_is_not() {
+    let fuel = |mods: &Mods, id: &str| {
+        let running = mods.0.as_ref().unwrap().running().unwrap();
+        running.slots.iter().find(|s| s.me().id() == id).unwrap().fuel
+    };
+    let spend = |n: u32| {
+        format!(
+            "(global.set $n (i32.const 0))
+            (loop $l (global.set $n (i32.add (global.get $n) (i32.const 1)))
+                (br_if $l (i32.lt_u (global.get $n) (i32.const {n}))))"
+        )
+    };
+    let f = Folder::new("slow");
+    f.code("slow", &module("", &spend(4_000_000))).code("light", &module("", &spend(400_000)));
+    let mods = f.start();
+    let run = |id: &str| mods.call(id, Event::Message, json!({}), None);
+    // Now and then it may do a lot.
+    for _ in 0..6 {
+        assert_eq!(run("slow"), Ok(None));
+        for _ in 0..10 {
+            mods.begin_tick();
+        }
+        assert_eq!(fuel(&mods, "slow"), limits::TICK_FUEL);
+    }
+    // The other does a tenth of it every tick, for as long as it likes.
+    let failed = (0..60).find_map(|_| {
+        mods.begin_tick();
+        assert_eq!(run("light"), Ok(None));
+        run("slow").err()
+    });
+    let failed = failed.expect("every tick is too often");
+    assert!(failed.contains("too many ticks in a row"), "{failed}");
+    assert!(!mods.is_running("slow") && mods.is_running("light"));
+}
+
+/// Prints how long fuel takes here: the numbers behind the limits.
+/// `cargo test --profile ci --lib mods::tests::how_long -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement"]
+fn how_long_fuel_takes() {
+    let count = "(global.set $n (i32.const 0))
+        (loop $l (global.set $n (i32.add (global.get $n) (i32.const 1)))
+            (br_if $l (i32.lt_u (global.get $n) (i32.const 4000000))))";
+    let ask = "(global.set $n (i32.const 0))
+        (loop $l (drop (call $random)) (global.set $n (i32.add (global.get $n) (i32.const 1)))
+            (br_if $l (i32.lt_u (global.get $n) (i32.const 500000))))";
+    let f = Folder::new("time");
+    f.code("count", &module("", count)).code("ask", &module("", ask)).code("puppet", &puppet());
+    let mods = f.start();
+    let time = |id: &str, fields: Value| {
+        let left = |m: &Mods| {
+            let running = m.0.as_ref().unwrap().running().unwrap();
+            running.slots.iter().find(|s| s.me().id() == id).unwrap().fuel
+        };
+        let mut best = f64::MAX;
+        for _ in 0..5 {
+            mods.refill();
+            let (before, start) = (left(&mods), std::time::Instant::now());
+            mods.call(id, Event::Message, fields.clone(), None).unwrap();
+            let millis = start.elapsed().as_secs_f64() * 1000.0;
+            best = best.min(millis / (before - left(&mods)) as f64 * 1e6);
+        }
+        println!("{id}: {best:.2} ms for each million of fuel");
+    };
+    time("count", json!({}));
+    time("ask", json!({}));
+    time("puppet", json!({"op": "game.info"}));
+}
+
+#[test]
+fn all_mods_together_have_one_memory_limit() {
+    let f = Folder::new("memory");
+    // Each takes 200 MiB when it is told to.
+    let grow = "(drop (memory.grow (i32.const 3200)))";
+    let ids: Vec<String> = (0..7).map(|i| format!("big_{i}")).collect();
+    for id in &ids {
+        f.add(id, json!({"server": "server.wasm", "memory_mib": 256}));
+        f.put(&format!("{id}/server.wasm"), &module("", grow));
+    }
+    let mods = f.start();
+    let run = |id: &str| mods.call(id, Event::Message, json!({}), None);
+    for id in &ids[..5] {
+        assert_eq!(run(id), Ok(None), "{id}");
+    }
+    let failed = run(&ids[5]).unwrap_err();
+    assert_eq!(failed, "it needs more memory, and all mods together have used their 1024 MiB");
+    // One that stops gives its memory back.
+    mods.stop(&ids[0], "enough");
+    assert_eq!(run(&ids[6]), Ok(None));
 }
 
 #[test]

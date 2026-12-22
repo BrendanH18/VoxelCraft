@@ -89,6 +89,8 @@ A mod may have any subset, so a mod of blocks and recipes needs no code.
   accepts, with the same major version. `after` only orders loading.
 - `api`: the API version, 1. The game refuses a version it doesn't know.
 - `memory_mib`: each instance's memory limit, 64 by default and 256 at most.
+  All mods' server code together may have 1 GiB, and all client code too; the
+  mod that asks for more is stopped.
 - Unknown keys are ignored, so later versions can add some.
 
 Mods load in dependency order, then by id. A mod whose requirement is
@@ -144,9 +146,11 @@ or `{"error": "text"}`. A wrong argument is an error, never a trap. A bad
 pointer is a trap. Where an operation needs the world and has none, `call`
 gives an error and `block_get` and `block_set` give -1.
 
-**Limits.** Fuel, not time, so a mod behaves alike everywhere: 50,000,000 per
-event and 100,000,000 per tick over all its events, and an operation charges
-fuel for the work it asks for. Requests, replies and answers are at most
+**Limits.** Fuel, not time, so a mod behaves alike everywhere. One event may
+use 50,000,000. A mod can have 100,000,000 at most and gets 10,000,000 back
+each tick, so it can do a lot now and then but not in every tick. An operation
+charges fuel for the work it asks for. The log says which mods take the time
+when all of them together need more than 25 ms of each tick. Requests, replies and answers are at most
 1 MiB. Calls go 4,096 deep at most, and a function table has 65,536 entries
 at most. A mod that runs out of fuel, grows past its memory limit or goes too
 deep is stopped. A module may have one memory, with 32-bit addresses, and

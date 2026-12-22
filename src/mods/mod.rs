@@ -35,6 +35,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::{Duration, Instant};
 
 use glam::IVec3;
 use rustc_hash::FxHashMap;
@@ -49,7 +50,7 @@ pub use storage::Save;
 use crate::world::block::Block;
 use crate::world::terrain::Dimension;
 use events::{Queue, Queued, Wanted};
-use runtime::{Code, Env, Instance};
+use runtime::{Code, Env, Instance, Pool};
 
 /// Which half of a mod.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,12 +129,17 @@ struct Shared {
 struct Running {
     slots: Vec<Slot>,
     stopped: Vec<Stopped>,
+    /// Ticks since the time the mods take was last looked at.
+    timed: u32,
 }
 
 struct Slot {
     state: State,
-    /// Fuel left this tick.
+    /// Fuel left ([`limits::TICK_REFILL`]).
     fuel: u64,
+    /// The time its code and operations took, for the log only: nothing a
+    /// mod can see depends on it.
+    spent: Duration,
 }
 
 enum State {
@@ -167,7 +173,7 @@ impl Slot {
             State::On(instance) => {
                 let mut me = instance.into_me();
                 me.quiet();
-                Slot { state: State::Off(Box::new(me)), fuel: 0 }
+                Slot { state: State::Off(Box::new(me)), fuel: 0, spent: Duration::ZERO }
             }
             State::Off(_) => self,
         }
@@ -179,7 +185,9 @@ impl Running {
     fn event(&mut self, at: usize, text: &str, game: Option<Access>, env: &Env) -> Result<Option<Value>, String> {
         let Some(slot) = self.slots.get_mut(at) else { return Ok(None) };
         let State::On(instance) = &mut slot.state else { return Ok(None) };
+        let start = Instant::now();
         let done = instance.event(text.as_bytes(), game, env, &mut slot.fuel);
+        slot.spent += start.elapsed();
         if let Err(reason) = &done {
             self.stop(at, reason);
         }
@@ -191,6 +199,27 @@ impl Running {
             let slot = self.slots.remove(at);
             self.slots.insert(at, slot.off());
             self.note(at, reason);
+        }
+    }
+
+    /// Every [`limits::SLOW_TICKS`], says in the log which mods slow the
+    /// game, if they do.
+    fn report_time(&mut self) {
+        self.timed += 1;
+        if self.timed < limits::SLOW_TICKS {
+            return;
+        }
+        let ticks = f64::from(std::mem::take(&mut self.timed));
+        let mut each: Vec<(f64, &str)> = Vec::with_capacity(self.slots.len());
+        for slot in &mut self.slots {
+            let spent = std::mem::take(&mut slot.spent);
+            each.push((spent.as_secs_f64() * 1000.0 / ticks, slot.me().id()));
+        }
+        let all: f64 = each.iter().map(|(ms, _)| ms).sum();
+        if all > limits::SLOW_MILLIS {
+            each.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let list: Vec<String> = each.iter().take(5).map(|(ms, id)| format!("{id} {ms:.1} ms")).collect();
+            log::warn!(target: "voxelcraft::mods", "mods take {all:.0} ms of each tick: {}", list.join(", "));
         }
     }
 
@@ -274,6 +303,7 @@ impl Mods {
             running: Mutex::default(),
         };
         let mut running = Running::default();
+        let pool = Pool::default();
         for m in &shared.mods {
             let Some(code) = code(m) else { continue };
             let storage = match &shared.world.dir {
@@ -289,7 +319,7 @@ impl Mods {
             let me = Me::new(m.clone(), side, storage, &shared.world);
             let started = match refused {
                 Some(reason) => Err(Box::new((me, reason))),
-                None => Instance::start(&code, me, &shared.env()),
+                None => Instance::start(&code, me, &pool, &shared.env()),
             };
             let (state, failed) = match started {
                 Ok(instance) => (State::On(Box::new(instance)), None),
@@ -299,7 +329,7 @@ impl Mods {
                     (State::Off(Box::new(me)), Some(reason))
                 }
             };
-            running.slots.push(Slot { state, fuel: limits::TICK_FUEL });
+            running.slots.push(Slot { state, fuel: limits::TICK_FUEL, spent: Duration::ZERO });
             if let Some(reason) = failed {
                 running.note(running.slots.len() - 1, &reason);
             }
@@ -411,15 +441,21 @@ impl Mods {
         answer
     }
 
-    /// Starts a tick: the mods get new fuel and timers move on.
+    /// Starts a tick: the mods get some fuel back and timers move on.
     pub fn begin_tick(&self) {
         let Some(s) = &self.0 else { return };
         s.tick.fetch_add(1, Ordering::Relaxed);
-        self.refill();
+        let Some(mut running) = s.running() else { return };
+        for slot in &mut running.slots {
+            slot.fuel = (slot.fuel + limits::TICK_REFILL).min(limits::TICK_FUEL);
+            slot.me_mut().begin_tick();
+        }
+        running.report_time();
     }
 
-    /// New fuel without a tick, for a game that stands still but still
-    /// delivers events (a paused server that players talk on).
+    /// All the fuel a mod can have, for a game that stands still but still
+    /// delivers events (a paused server that players talk on, a world that
+    /// closes).
     pub fn refill(&self) {
         let Some(mut running) = self.0.as_ref().and_then(|s| s.running()) else { return };
         for slot in &mut running.slots {

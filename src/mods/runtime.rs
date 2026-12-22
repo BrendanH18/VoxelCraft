@@ -13,14 +13,15 @@
 //! hand, and the mod goes on with the result.
 
 use std::fmt;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use glam::IVec3;
 use serde_json::Value;
-use wasmi::errors::HostError;
+use wasmi::errors::{HostError, LimiterError};
 use wasmi::{
-    Caller, CompilationMode, Config, EnforcedLimits, Engine, Error, ExternType, Linker, Memory, Module, Store,
-    StoreLimits, StoreLimitsBuilder, TrapCode, TypedFunc, TypedResumableCall, Val, ValType,
+    Caller, CompilationMode, Config, EnforcedLimits, Engine, Error, ExternType, Linker, Memory, Module,
+    ResourceLimiter, Store, StoreLimits, StoreLimitsBuilder, TrapCode, TypedFunc, TypedResumableCall, Val, ValType,
 };
 
 use super::events::Subscriptions;
@@ -220,7 +221,7 @@ enum Request {
 /// What an instance's store holds.
 pub(super) struct Host {
     me: Me,
-    limits: StoreLimits,
+    limits: Limits,
     /// Unset until the module is in place: its start function may not call
     /// the game.
     memory: Option<Memory>,
@@ -228,6 +229,58 @@ pub(super) struct Host {
     pending: Vec<u8>,
     answer: Option<Vec<u8>>,
     request: Option<Request>,
+}
+
+/// The memory all instances of one world and side have, in bytes.
+pub(super) type Pool = Arc<AtomicUsize>;
+
+/// An instance's own limits, and its share of what all of them may have.
+struct Limits {
+    own: StoreLimits,
+    pool: Pool,
+    held: usize,
+    /// It was the pool that refused, not the mod's own limit.
+    pool_empty: bool,
+}
+
+impl ResourceLimiter for Limits {
+    fn memory_growing(&mut self, now: usize, wanted: usize, most: Option<usize>) -> Result<bool, LimiterError> {
+        // Past the memory's own maximum it won't grow, whatever this says.
+        if !self.own.memory_growing(now, wanted, most)? || most.is_some_and(|m| wanted > m) {
+            return Ok(false);
+        }
+        let more = wanted.saturating_sub(now);
+        let all = (limits::MEMORY_ALL_MIB as usize) << 20;
+        let take = |used: usize| used.checked_add(more).filter(|n| *n <= all);
+        if self.pool.try_update(Ordering::Relaxed, Ordering::Relaxed, take).is_err() {
+            self.pool_empty = true;
+            return Err(LimiterError::ResourceLimiterDeniedAllocation);
+        }
+        self.held += more;
+        Ok(true)
+    }
+
+    fn table_growing(&mut self, now: usize, wanted: usize, most: Option<usize>) -> Result<bool, LimiterError> {
+        self.own.table_growing(now, wanted, most)
+    }
+
+    fn instances(&self) -> usize {
+        self.own.instances()
+    }
+
+    fn tables(&self) -> usize {
+        self.own.tables()
+    }
+
+    fn memories(&self) -> usize {
+        self.own.memories()
+    }
+}
+
+impl Drop for Limits {
+    fn drop(&mut self) {
+        self.pool.fetch_sub(self.held, Ordering::Relaxed);
+    }
 }
 
 /// Leaves the interpreter until [`drive`] has served [`Host::request`].
@@ -258,6 +311,9 @@ fn stop(reason: impl Into<String>) -> Error {
 }
 
 const NO_FUEL: &str = "it ran out of fuel: it did too much at once, or never finished";
+
+/// [`NO_FUEL`] for a mod whose earlier work left it less than one event's.
+const TIRED: &str = "it ran out of fuel: it did too much for too many ticks in a row";
 
 fn charge(caller: &mut Caller<Host>, fuel: u64) -> Result<(), Error> {
     let left = caller.get_fuel()?.checked_sub(fuel).ok_or_else(|| stop(NO_FUEL))?;
@@ -438,6 +494,9 @@ fn drive<P: wasmi::WasmParams>(
 fn reason(e: &Error, store: &Store<Host>) -> String {
     match e.as_trap_code() {
         Some(TrapCode::OutOfFuel) => NO_FUEL.into(),
+        Some(TrapCode::GrowthOperationLimited) if store.data().limits.pool_empty => {
+            format!("it needs more memory, and all mods together have used their {} MiB", limits::MEMORY_ALL_MIB)
+        }
         Some(TrapCode::GrowthOperationLimited) => {
             format!("it needs more memory than its {} MiB", store.data().me.package.manifest().memory_mib)
         }
@@ -467,8 +526,8 @@ pub(super) struct Instance {
 impl Instance {
     /// Starts the code and runs `vc_init`, on one event's fuel. What the mod
     /// stored comes back even if it fails.
-    pub fn start(code: &Code, me: Me, env: &Env) -> Result<Instance, Box<(Me, String)>> {
-        let limits = StoreLimitsBuilder::new()
+    pub fn start(code: &Code, me: Me, pool: &Pool, env: &Env) -> Result<Instance, Box<(Me, String)>> {
+        let own = StoreLimitsBuilder::new()
             .memory_size((me.package.manifest().memory_mib as usize) << 20)
             .table_elements(limits::TABLE_ELEMENTS)
             .instances(1)
@@ -476,6 +535,7 @@ impl Instance {
             // So a mod that wants too much is told so, not that it crashed.
             .trap_on_grow_failure(true)
             .build();
+        let limits = Limits { own, pool: pool.clone(), held: 0, pool_empty: false };
         let host = Host { me, limits, memory: None, pending: Vec::new(), answer: None, request: None };
         let mut store = Store::new(&ENGINE, host);
         store.limiter(|host| &mut host.limits);
@@ -522,7 +582,8 @@ impl Instance {
         let done = drive(&mut self.store, &self.event, len, game, env);
         let left = self.store.get_fuel().unwrap_or(0);
         *fuel -= given.saturating_sub(left);
-        done?;
+        // The author has to know which of the two limits it was.
+        done.map_err(|why| if why == NO_FUEL && given < limits::EVENT_FUEL { TIRED.to_owned() } else { why })?;
         let host = self.store.data_mut();
         // A large event or reply isn't kept around.
         host.pending = Vec::new();

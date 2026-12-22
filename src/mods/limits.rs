@@ -40,6 +40,9 @@ pub const MANIFEST_LIST: usize = 64;
 pub const MEMORY_MIB: u32 = 64;
 /// The most a manifest may ask for.
 pub const MEMORY_MIB_MOST: u32 = 256;
+/// The memory of every mod's server code together, and of every mod's client
+/// code. The one that asks for more is stopped.
+pub const MEMORY_ALL_MIB: u32 = 1024;
 /// The entries of an instance's function table.
 pub const TABLE_ELEMENTS: usize = 65_536;
 /// How deep a mod's calls go, and the 8-byte cells they may keep on the
@@ -48,8 +51,17 @@ pub const CALL_DEPTH: usize = 4_096;
 pub const STACK_CELLS: usize = 1 << 20;
 /// Fuel for one event, `vc_init` or before event.
 pub const EVENT_FUEL: u64 = 50_000_000;
-/// Fuel for everything a mod does in one tick.
+/// Fuel for everything a mod does in one tick, if it did little before.
 pub const TICK_FUEL: u64 = 100_000_000;
+/// What a mod gets back each tick, up to [`TICK_FUEL`]: what it can use
+/// tick after tick. It takes 3 to 10 ms on a server
+/// (`mods::tests::how_long_fuel_takes`), so most of a tick's 50 ms is left
+/// to the game.
+pub const TICK_REFILL: u64 = 10_000_000;
+/// All mods together may take this long for each tick before the log says
+/// which ones slow the game, averaged over [`SLOW_TICKS`].
+pub const SLOW_MILLIS: f64 = 25.0;
+pub const SLOW_TICKS: u32 = 200;
 /// The most bytes in one request, reply, event or answer.
 pub const MESSAGE_BYTES: usize = 1 << 20;
 
