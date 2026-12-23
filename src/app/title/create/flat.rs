@@ -22,7 +22,6 @@ use crate::app::title::TitleHost;
 use crate::inventory::Stack;
 use crate::item::{Dial, Item};
 use crate::render::ui::{Ui, WHITE};
-use crate::world::block::Block;
 use crate::world::world_type::{FlatSettings, Layer, WorldKind, WorldOptions};
 
 /// The footer's two rows of buttons.
@@ -263,6 +262,7 @@ impl<H: TitleHost> Screen<H> for FlatLand {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::block::Block;
     use crate::world::world_type::flat::presets;
 
     /// `LayerEntry.extractContent` and `getDisplayItem`, with the names of
