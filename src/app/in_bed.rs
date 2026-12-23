@@ -125,4 +125,19 @@ mod tests {
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// Killed in bed, the player needs the mouse for the death screen.
+    #[test]
+    fn dying_in_bed_leaves_the_mouse_to_the_death_screen() {
+        let (mut game, dir) = asleep("die-in-bed");
+        assert!(!game.mouse_grabbed);
+        game.session.vitals.damage(100.0, "was slain by a zombie", false);
+        game.enter_death();
+        game.sync_death_screen();
+        game.update_bed_screen();
+        assert!(game.death.is_open() && !game.console.open);
+        assert!(!game.mouse_grabbed, "free for the Respawn button");
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

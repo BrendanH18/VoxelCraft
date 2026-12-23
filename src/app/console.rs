@@ -341,7 +341,8 @@ impl Game {
         // `ChatComponent.resetChatScroll` when the chat closes.
         self.console.scroll = 0;
         self.console.new_since_scroll = false;
-        self.set_grab(true);
+        // The death screen under it needs the mouse.
+        self.set_grab(!self.session.vitals.is_dead());
     }
 
     /// Enter in the console: chat, or a command as the host.

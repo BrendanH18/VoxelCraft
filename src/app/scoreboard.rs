@@ -211,6 +211,9 @@ impl Game {
             if !shows {
                 return None;
             }
+        } else if !self.show_hud {
+            // F1 hides the names a team doesn't decide.
+            return None;
         }
         let (text, color) = board.decorated(name);
         let below = board.display(DisplaySlot::BelowName).map(|o| {

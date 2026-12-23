@@ -638,7 +638,15 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
         right_arm += 0.4;
         left_arm += 0.4;
     }
-    if swim > 0.0 {
+    // v1.14 Track 7: `setupSwimAnimation`'s strokes: none while an item is in
+    // use, nor by an arm that swings or holds a spear.
+    if swim > 0.0 && appearance.using.is_none() {
+        let strokes = |aim: Aim, off: bool| {
+            let busy = matches!(aim, Aim::Spear(..)) || attack > 0.0 && appearance.swing_off == off;
+            if busy { 0.0 } else { swim }
+        };
+        let (main_swim, other_swim) = (strokes(main_aim, false), strokes(off_aim, true));
+        let (right_swim, left_swim) = if lh { (other_swim, main_swim) } else { (main_swim, other_swim) };
         let cycle = (time * 20.0) % 26.0;
         let stroke = if cycle < 14.0 {
             (cycle / 14.0).powi(2)
@@ -647,11 +655,11 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
         } else {
             1.0 - (cycle - 22.0) / 4.0
         };
-        let blend = |from: f32, to: f32| from + (to - from) * swim;
-        right_arm = blend(right_arm, FRAC_PI_2 * stroke);
-        left_arm = blend(left_arm, FRAC_PI_2 * stroke);
-        right_arm = blend(right_arm, 0.3 * (phase + PI).cos());
-        left_arm = blend(left_arm, 0.3 * phase.cos());
+        let blend = |from: f32, to: f32, amount: f32| from + (to - from) * amount;
+        right_arm = blend(right_arm, FRAC_PI_2 * stroke, right_swim);
+        left_arm = blend(left_arm, FRAC_PI_2 * stroke, left_swim);
+        right_arm = blend(right_arm, 0.3 * (phase + PI).cos(), right_swim);
+        left_arm = blend(left_arm, 0.3 * phase.cos(), left_swim);
     }
     let ticks = time * 20.0;
     let idle_x = (ticks * 0.067).sin() * 0.05;
@@ -1428,6 +1436,36 @@ mod tests {
         let low = toward_front(Aim::CrossbowCharge(0.0)).1;
         let done = toward_front(Aim::CrossbowCharge(1.0)).1;
         assert!(low.y < -0.3 && done.y.abs() < 0.05 && done.x < low.x, "{low} {done}");
+    }
+    /// `HumanoidModel.setupSwimAnimation`: nobody strokes while using an
+    /// item, and an arm that swings leaves the stroke to the other.
+    #[test]
+    fn a_swimmer_holds_up_what_it_uses() {
+        use crate::content::item_use::{LONGEST, UseAnimation, Using};
+        let still = Player::new(DVec3::ZERO);
+        let mut swimmer = Player::new(DVec3::ZERO);
+        swimmer.swim_amount = 1.0;
+        let arms = |p: &Player, look: &PlayerAppearance| {
+            let parts = pose(p, look, 0.3);
+            [parts[2].rot, parts[3].rot]
+        };
+        for (held, aim) in [
+            (Item::SHIELD, Aim::Block),
+            (Item::BOW, Aim::Bow),
+            (Item::SPYGLASS, Aim::Spyglass),
+            (crate::weapons::TRIDENT, Aim::Trident),
+            (Item::BREAD, Aim::None),
+        ] {
+            let using = Using { animation: UseAnimation::of(held), off: false, ticks: 10, duration: LONGEST };
+            let look = PlayerAppearance { alpha: 1., held: Some(held), aim, using: Some(using), ..Default::default() };
+            assert_eq!(arms(&still, &look), arms(&swimmer, &look), "{held:?}");
+        }
+        let idle = PlayerAppearance { alpha: 1., ..Default::default() };
+        let (dry, wet) = (arms(&still, &idle), arms(&swimmer, &idle));
+        assert!(dry[0] != wet[0] && dry[1] != wet[1], "both stroke");
+        let hitting = PlayerAppearance { swing: 0.5, ..idle };
+        let (dry, wet) = (arms(&still, &hitting), arms(&swimmer, &hitting));
+        assert!(dry[0] == wet[0] && dry[1] != wet[1], "the other strokes");
     }
     /// v1.2 Track 7 (UX-03c): the off-hand's poses are `poseLeftArm`'s for a
     /// right-handed player, the same as a left-handed player's main hand:

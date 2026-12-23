@@ -339,12 +339,15 @@ mod tests {
         // As if Alex had joined 15 seconds ago.
         game.lan.peers[0].round_trip = Some(RoundTrip::new(Instant::now() - Duration::from_secs(15)));
         game.send_lan_state();
-        let sent = Instant::now();
         let id = wait_for(&mut game, &mut alex, |p| match p {
             Packet::KeepAlive(id) => Some(id),
             _ => None,
         });
-        std::thread::sleep(Duration::from_millis(700));
+        // As if that had been 800 ms ago.
+        let sent = Instant::now() - Duration::from_millis(800);
+        let mut trip = RoundTrip::new(sent - Duration::from_secs(15));
+        assert_eq!(trip.due(sent), Some(id));
+        game.lan.peers[0].round_trip = Some(trip);
         alex.send(Packet::KeepAlive(id + 1)).unwrap();
         alex.send(Packet::KeepAlive(id)).unwrap();
         alex.flush().unwrap();
@@ -354,7 +357,7 @@ mod tests {
             assert!(sent.elapsed() < Duration::from_secs(20), "the host hears it");
         }
         let measured = latency(&game);
-        assert!((175..=sent.elapsed().as_millis() as u32 / 4 + 1).contains(&measured), "{measured}");
+        assert!((200..=sent.elapsed().as_millis() as u32 / 4 + 1).contains(&measured), "{measured}");
         // Everyone hears of it within 600 ticks.
         for _ in 0..=SEND_TICKS {
             game.tick_latency();
