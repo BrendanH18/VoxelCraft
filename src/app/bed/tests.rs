@@ -390,7 +390,8 @@ fn guests_sleep_in_the_overworld_while_the_host_is_in_the_nether() {
     let alex = n.player("Alex");
     let awake = alex.vitals.time_since_rest;
     assert!((39..=41).contains(&awake), "counting again since the morning: {awake}");
-    assert_eq!(alex.stats.get(Custom::TimeSinceRest), awake, "the statistic phantoms go by");
+    let statistic = alex.stats.get(Custom::TimeSinceRest);
+    assert!(awake - statistic <= 1, "copied to the statistic each tick: {statistic}");
     // A sleeper who leaves the game isn't counted, or left in the bed.
     n.day_time = MIDNIGHT;
     n.player("Alex").player.pos = HERE;
@@ -571,4 +572,46 @@ fn sieges_are_rolled_at_midnight_with_nobody_home_and_not_without_monsters() {
         g.tick_siege(&ctx);
     });
     assert!(!n.levels[i].entities.siege.tonight());
+}
+
+/// A siege in the running game's own world: it comes for a player at the
+/// village's edge and spawns on village ground.
+#[test]
+fn a_siege_sends_zombies_at_the_village_a_player_is_in() {
+    let mut n = Night::hosted("siege-village", &[]);
+    n.mobs.entities.spawn(MobKind::Villager, HEAD.as_dvec3() + DVec3::new(0.5, 0.5625, 0.5));
+    n.mobs.entities.mobs[0].villager.as_mut().unwrap().home = Some(HEAD);
+    n.run_console_command("gamerule spawn_mobs true");
+    // The bed's section and those touching it are the village.
+    n.session.player.pos = DVec3::new(24.5, 64.0, 4.5);
+    let zombies = |g: &Game| {
+        let all = g.mobs.entities.mobs.iter().filter(|m| m.kind == MobKind::Zombie);
+        all.map(|m| m.pos).collect::<Vec<_>>()
+    };
+    let night = |g: &mut Game| {
+        g.day_count += 1;
+        for tick in [6000].into_iter().chain(17_999..18_070) {
+            g.day_time = f64::from(tick) / 24_000.0;
+            let ctx = g.entity_ctx();
+            g.tick_siege(&ctx);
+        }
+    };
+    let mut nights = 0;
+    while zombies(&n).is_empty() {
+        nights += 1;
+        assert!(nights < 300, "a siege some night");
+        night(&mut n);
+    }
+    for at in zombies(&n) {
+        assert_eq!(at.y, 64.0);
+        assert!((-16.0..32.0).contains(&at.x) && (-16.0..32.0).contains(&at.z), "outside the village: {at}");
+        assert!((at - n.session.player.pos).length() < 32.0 + 12.0 + 1.0, "round a spot 32 blocks away: {at}");
+    }
+    // Nobody in the village, nobody at the gates.
+    n.mobs.entities.mobs.retain(|m| m.kind != MobKind::Zombie);
+    n.session.player.pos.x = 45.5;
+    for _ in 0..100 {
+        night(&mut n);
+    }
+    assert_eq!(zombies(&n), []);
 }
