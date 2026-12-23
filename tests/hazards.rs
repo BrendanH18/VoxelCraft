@@ -262,8 +262,9 @@ fn no_mob_smothers_or_is_pricked_on_open_ground() {
             }
             live(&mut w, &mut e, 1);
         }
-        // Fish dry out and the undead burn; a block hurts none of them.
-        assert!(e.mobs.iter().all(|m| m.alive()), "{kind:?}");
+        // Fish dry out and the undead burn; a block hurts none of them. This
+        // land's biome is a hot one, which melts a snow golem in 31 ticks.
+        assert!(e.mobs.iter().all(|m| m.alive() || kind == MobKind::SnowGolem), "{kind:?}");
     }
 }
 
