@@ -2412,11 +2412,12 @@ impl Game {
             let back = self.mobs.entities.push_carts(self.session.player.pos, self.session.player.collision_shape());
             self.session.player.vel += back * 20.0;
         }
-        for (_, bot) in
-            self.agents.players.iter_mut().filter(|(name, b)| {
-                b.active && b.agent.session.player.vehicle.is_none() && pushes(&self.scoreboard, name)
-            })
-        {
+        for (_, bot) in self.agents.players.iter_mut().filter(|(name, b)| {
+            b.active
+                && b.agent.session.player.vehicle.is_none()
+                && b.agent.session.mode != GameMode::Spectator
+                && pushes(&self.scoreboard, name)
+        }) {
             let player = &mut bot.agent.session.player;
             let back = self.mobs.entities.push_carts(player.pos, player.collision_shape());
             player.vel += back * 20.0;
