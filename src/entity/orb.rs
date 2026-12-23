@@ -190,7 +190,7 @@ impl XpOrb {
         // Java's drag: 0.98 per tick, and ground friction sideways.
         let side = if hit.on_ground { 0.6f64 * 0.98 } else { 0.98 }.powf(ticks);
         self.vel *= DVec3::new(side, 0.98f64.powf(ticks), side);
-        true
+        !physics::below_world(world, self.pos)
     }
 
     /// Java's 0.5 x 0.5 collision box.

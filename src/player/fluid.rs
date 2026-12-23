@@ -17,9 +17,8 @@ pub struct FluidCell {
     pub falling: bool,
 }
 
-/// Java's fluid state of a block. Flowing water level `n` holds `8 - n`;
-/// VoxelCraft's three flowing lava levels are Java's Overworld lava levels
-/// 2, 4 and 6 (`LavaFluid.getDropOff` is 2). Waterlogged blocks hold a source.
+/// Java's fluid state of a block. Flowing fluid of level `n` holds `8 - n`.
+/// Waterlogged blocks hold a source.
 pub fn fluid_at(b: Block) -> Option<FluidCell> {
     let cell = |fluid, amount, source, falling| Some(FluidCell { fluid, amount, source, falling });
     match b {
@@ -29,8 +28,7 @@ pub fn fluid_at(b: Block) -> Option<FluidCell> {
         Block::FALLING_LAVA => cell(Fluid::Lava, 8, false, true),
         _ if b.is_waterlogged() || crate::world::bubble::is_column(b) => cell(Fluid::Water, 8, true, false),
         _ => match (b.fluid(), b.fluid_level()) {
-            (Some(Fluid::Water), Some(n)) => cell(Fluid::Water, 8 - n, false, false),
-            (Some(Fluid::Lava), Some(n)) => cell(Fluid::Lava, 8 - 2 * n, false, false),
+            (Some(fluid), Some(n)) => cell(fluid, 8 - n, false, false),
             _ => None,
         },
     }

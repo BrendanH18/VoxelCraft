@@ -620,7 +620,10 @@ impl Entities {
         };
         let mut b = b;
         b.age += 1;
-        if b.age > BULLET_MAX_AGE || !world.loaded(b.pos.floor().as_ivec3()) {
+        if b.age > BULLET_MAX_AGE
+            || !world.loaded(b.pos.floor().as_ivec3())
+            || crate::physics::below_world(world, b.pos)
+        {
             return false;
         }
         match target {

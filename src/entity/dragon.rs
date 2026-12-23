@@ -3058,7 +3058,7 @@ impl DragonFireball {
         if let Some(slide) = super::projectile::honey(world, self.pos, 0.5, 1.0, self.vel) {
             self.vel = slide;
         }
-        self.age < 600 && self.pos.y > -64.0
+        self.age < 600 && !crate::physics::below_world(world, self.pos)
     }
 }
 

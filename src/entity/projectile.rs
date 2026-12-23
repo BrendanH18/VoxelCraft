@@ -856,7 +856,7 @@ impl Arrow {
         if let Some(slide) = honey(world, self.pos, ARROW_HALF, ARROW_HEIGHT, self.vel / 20.0) {
             self.vel = slide * 20.0;
         }
-        self.age < MAX_FLIGHT && self.pos.y > -64.0
+        self.age < MAX_FLIGHT && !crate::physics::below_world(world, self.pos)
     }
 
     /// `AbstractArrow.tick`'s `lerpRotation`s: a fifth of the way from the

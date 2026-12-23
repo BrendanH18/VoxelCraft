@@ -2,7 +2,9 @@
 //!
 //! Boxes are described by their feet position (bottom centre) plus a
 //! [`Shape`]. Movement is resolved one axis at a time against solid blocks;
-//! unloaded chunks count as solid so nothing ever falls out of the world.
+//! unloaded chunks count as solid, so nothing falls through land that isn't
+//! there yet. Under the world's bottom there is only air to fall through
+//! ([`below_world`]).
 
 use glam::{DVec3, IVec3};
 
@@ -12,8 +14,14 @@ use crate::world::shape;
 
 /// Anything that can answer block queries (the world, or a test grid).
 pub trait BlockSource {
-    /// Block at a position; `None` if it isn't loaded.
+    /// Block at a position; `None` if it isn't loaded. Air (Java's
+    /// `void_air`) below and above the world, loaded or not.
     fn block(&self, p: IVec3) -> Option<Block>;
+
+    /// `Level.getMinY`: the lowest block y of this world.
+    fn min_y(&self) -> i32 {
+        crate::world::chunk::WORLD_MIN_Y
+    }
 
     /// Java `MovingPistonBlock.getCollisionShape`: the collision boxes of
     /// piston-moved blocks that may reach into `min..max`, with the cell
@@ -47,7 +55,12 @@ pub trait BlockSource {
 impl BlockSource for World {
     #[inline]
     fn block(&self, p: IVec3) -> Option<Block> {
-        self.get_block(p)
+        self.block_or_void(p)
+    }
+
+    #[inline]
+    fn min_y(&self) -> i32 {
+        World::min_y(self)
     }
 
     fn moving_boxes(&self, min: DVec3, max: DVec3, f: &mut dyn FnMut(IVec3, DVec3, DVec3)) {
@@ -103,6 +116,17 @@ fn moving_outside<W: BlockSource + ?Sized>(
         }
     });
 }
+
+/// `Entity.checkBelowWorld`: more than 64 blocks under the world's bottom,
+/// where living things are hurt every tick (`onBelowWorld`) and everything
+/// else is gone.
+#[inline]
+pub fn below_world<W: BlockSource + ?Sized>(world: &W, pos: DVec3) -> bool {
+    pos.y < f64::from(world.min_y() - VOID_DEPTH)
+}
+
+/// How far under the world's bottom the void starts to kill.
+pub const VOID_DEPTH: i32 = 64;
 
 /// Axis-aligned box size: half width on X/Z, full height on Y.
 #[derive(Clone, Copy, Debug, PartialEq)]

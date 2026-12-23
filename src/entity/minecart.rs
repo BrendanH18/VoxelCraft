@@ -866,9 +866,6 @@ impl Minecart {
             self.fall_distance = 0.0;
             self.honey_sliding = true;
         }
-        if self.pos.y < -64.0 {
-            self.damage = 100.0;
-        }
     }
 
     /// Comma-separated fields for the level file and LAN. A furnace cart
@@ -2049,7 +2046,9 @@ impl super::Entities {
         // A lit TNT cart explodes and is gone.
         let mut i = 0;
         while i < self.minecarts.len() {
-            let void = self.minecarts[i].pos.y < -64.0;
+            // `AbstractMinecart.tick` and `AbstractBoat`'s `Entity.baseTick`:
+            // `checkBelowWorld` discards a vehicle, dropping nothing.
+            let void = physics::below_world(world, self.minecarts[i].pos);
             // `VehicleEntity.destroy`: a boat past 40 damage drops its own
             // item (Java 26.3 has no planks-and-sticks break) and, from a
             // chest boat, its contents (`chestVehicleDestroyed`).
@@ -2059,10 +2058,7 @@ impl super::Entities {
                 self.clear_cart(id);
                 continue;
             }
-            // Carts mark themselves broken below the world; boats never take
-            // that damage, so remove any vehicle that fell into the void.
-            let boat = self.minecarts[i].kind.boat().is_some();
-            if self.minecarts[i].fuse == Some(0) || void && (boat || self.minecarts[i].damage > 40.0) {
+            if self.minecarts[i].fuse == Some(0) || void {
                 let cart = self.minecarts.swap_remove(i);
                 self.clear_cart(cart.id);
                 // `MinecartTNT.explode`: without `tnt_explodes` a primed cart
@@ -2461,8 +2457,8 @@ mod tests {
     fn boats_that_fall_below_the_world_are_removed_like_carts() {
         let mut w = world();
         let mut e = super::super::Entities::new(1);
-        e.minecarts.push(Minecart::new(7, CartKind::Boat { wood: 0, chest: true }, DVec3::new(5., -70., 5.)));
-        e.minecarts.push(Minecart::new(8, CartKind::Rideable, DVec3::new(9., -70., 9.)));
+        e.minecarts.push(Minecart::new(7, CartKind::Boat { wood: 0, chest: true }, DVec3::new(5., -129., 5.)));
+        e.minecarts.push(Minecart::new(8, CartKind::Rideable, DVec3::new(9., -129., 9.)));
         e.tick_minecarts(&mut w, &[]);
         assert!(e.minecarts.is_empty(), "both vehicles are gone");
         assert!(e.items.is_empty(), "nothing drops into the void");

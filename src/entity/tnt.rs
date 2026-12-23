@@ -184,7 +184,7 @@ impl PrimedTnt {
             self.vel.x *= k;
             self.vel.z *= k;
         }
-        self.pos.y > -64.0
+        !physics::below_world(world, self.pos)
     }
 
     /// Flashing white for the model, every quarter second.

@@ -841,11 +841,8 @@ fn fluid_data(blocks: &[Block], i: isize, face: usize, strides: [isize; 3]) -> u
     let Some(fluid) = b.fluid() else { return 0 };
     let same = |c: Block| c.fluid() == Some(fluid);
     let (sx, sy, sz) = (strides[0], strides[1], strides[2]);
-    // `FluidState.getOwnHeight`: lava's three levels step by two.
-    let height = |c: Block| {
-        let step = if fluid == crate::world::block::Fluid::Lava { 2 } else { 1 };
-        if same(c) { f32::from(8 - (c.fluid_level().unwrap_or(0) * step).min(7)) / 9.0 } else { 0.0 }
-    };
+    // `FluidState.getOwnHeight`.
+    let height = |c: Block| if same(c) { f32::from(8 - c.fluid_level().unwrap_or(0)) / 9.0 } else { 0.0 };
     let sides = [(sx, 1.0f32, 0.0f32), (-sx, -1.0, 0.0), (sz, 0.0, 1.0), (-sz, 0.0, -1.0)];
     match face {
         2 => {

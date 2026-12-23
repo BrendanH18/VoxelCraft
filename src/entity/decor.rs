@@ -1104,6 +1104,10 @@ impl<W: BlockSource + ?Sized> BlockSource for Wrapped<'_, W> {
         self.0.block(p)
     }
 
+    fn min_y(&self) -> i32 {
+        self.0.min_y()
+    }
+
     fn fast_lava(&self) -> bool {
         self.0.fast_lava()
     }

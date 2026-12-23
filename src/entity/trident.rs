@@ -221,7 +221,7 @@ impl Trident {
                 return false;
             }
         }
-        self.pos.y > -128.0
+        !crate::physics::below_world(tick.world, self.pos)
     }
 
     /// Eye, alive and box width of the owner, if it can still be returned to

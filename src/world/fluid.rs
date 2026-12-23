@@ -7,18 +7,21 @@
 //! once, so the result doesn't depend on update order. Chunks touched by
 //! flow are remeshed on the worker threads.
 //!
-//! Rules (for each fluid on its own; lava ticks six times slower):
+//! Rules (for each fluid on its own; lava's speed, reach and levels are
+//! `lava`'s):
 //! - Fluid falls into air (or weaker flowing fluid of its kind) below it.
 //! - Fluid that can't fall spreads sideways, losing one level per block
-//!   (sources and landed falling fluid spread at level 1, down to level 7
-//!   for water and 3 for lava). Like Minecraft, it prefers directions
-//!   leading to the nearest drop within 4 blocks.
+//!   (lava two outside the Nether) from the 0 of sources and landed falling
+//!   fluid down to level 7. Like Minecraft, it prefers directions leading to
+//!   the nearest drop it can reach within 4 blocks of the cell beside it
+//!   (lava 2 outside the Nether).
 //! - Flowing fluid that loses its feeder dries up one level per tick.
 //! - Flowing water with two or more source neighbours on a solid or source
 //!   floor becomes a source (infinite water). Lava has no such rule.
 //! - Plants and torches in the way are washed away.
 //! - Lava touching water hardens: a source into obsidian, flowing lava into
-//!   cobblestone; lava pouring onto water turns the water into stone.
+//!   cobblestone; lava pouring onto water turns the water into stone. Lava
+//!   over soul soil beside blue ice hardens into basalt.
 //! - Water beside blue ice freezes into brittle ice (Java 26.4).
 //! - Bubble columns are water sources too (`bubble`).
 //! - Waterlogged blocks are water sources that stay put. Fluid moves into or
@@ -35,10 +38,7 @@ use super::block::{Block, Fluid};
 use super::waterlog;
 
 const TICK: f64 = 0.25;
-/// Lava moves once every this many water ticks (1.5 s, like Minecraft).
-const LAVA_EVERY: u32 = 6;
 const MAX_UPDATES_PER_TICK: usize = 4096;
-const DROP_SEARCH: u32 = 4;
 const HORIZONTAL: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 const ALL_DIRS: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
 
@@ -274,7 +274,7 @@ impl World {
         self.fluids.timer -= TICK;
         self.fluids.ticks = self.fluids.ticks.wrapping_add(1);
         self.tick_bubbles();
-        let lava_turn = self.fluids.ticks.is_multiple_of(LAVA_EVERY);
+        let lava_turn = self.fluids.ticks.is_multiple_of(self.flow_of(Fluid::Lava).every);
         if self.fluids.pending.is_empty() && !(lava_turn && !self.fluids.lava_pending.is_empty()) {
             return;
         }
@@ -310,7 +310,7 @@ impl World {
                 // R16c: level event 1501 (`LiquidBlock.fizz`, `LavaFluid.fizz`):
                 // lava hardening by water, or water under lava turning to
                 // stone, `LAVA_EXTINGUISH` (0.5, `2.6 + (r - r) × 0.8`).
-                if matches!(b, Block::OBSIDIAN | Block::COBBLESTONE | Block::STONE)
+                if matches!(b, Block::OBSIDIAN | Block::COBBLESTONE | Block::STONE | Block::BASALT)
                     && (old.fluid() == Some(Fluid::Lava) || old.is_water())
                 {
                     self.block_cue_sound(p, crate::event_cues::Cue::LavaExtinguish);
@@ -383,8 +383,8 @@ impl World {
         if b != fluid.source() && self.cell(p - IVec3::Y).fluid() == Some(fluid) && self.passes(p, IVec3::NEG_Y) {
             return None;
         }
-        let level = b.fluid_level()? + 1;
-        (level <= fluid.max_level()).then_some(level)
+        let level = b.fluid_level()? + self.flow_of(fluid).drop_off;
+        (level <= Fluid::MAX_LEVEL).then_some(level)
     }
 
     fn fluid_step(&self, p: IVec3, fluid: Fluid, changes: &mut FxHashMap<IVec3, Block>) {
@@ -392,6 +392,14 @@ impl World {
         let Some(real) = self.get_block(p) else { return };
         if fluid == Fluid::Water && real.waterloggable() && !real.is_waterlogged() {
             return self.waterlog_by_sources(p, real, changes);
+        }
+        // Java's lava hardens as soon as a neighbour changes, not on its own
+        // slow tick, so every fluid tick looks.
+        if real.is_lava()
+            && let Some(hard) = self.hardened_lava(p, real)
+        {
+            Self::propose(changes, p, hard);
+            return;
         }
         let b = self.cell(p);
         if b.fluid() != Some(fluid) {
@@ -411,18 +419,11 @@ impl World {
         }
         let source = fluid.source();
 
-        // Lava meeting water hardens.
-        if fluid == Fluid::Lava {
-            if [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y].iter().any(|&o| self.cell(p + o).is_water()) {
-                Self::propose(changes, p, if b == source { Block::OBSIDIAN } else { Block::COBBLESTONE });
-                return;
-            }
-            // `LavaFluid.spreadTo` only hardens a water block, not the
-            // water a waterlogged block holds.
-            if self.get_block(p - IVec3::Y).is_some_and(Block::is_water) {
-                Self::propose(changes, p - IVec3::Y, Block::STONE);
-                return;
-            }
+        // `LavaFluid.spreadTo` onto water hardens a water block, not the
+        // water a waterlogged block holds.
+        if fluid == Fluid::Lava && self.get_block(p - IVec3::Y).is_some_and(Block::is_water) {
+            Self::propose(changes, p - IVec3::Y, Block::STONE);
+            return;
         }
 
         // Non-source fluid re-derives its state from its surroundings.
@@ -504,13 +505,15 @@ impl World {
         }
     }
 
-    /// Breadth-first search over the horizontal plane (up to `DROP_SEARCH`
-    /// steps) for the nearest cells water could fall from. Returns a bitmask
-    /// over `HORIZONTAL` of the first steps that lead to one at minimum
-    /// distance, or 0 if there is no drop in range.
+    /// Breadth-first search over the horizontal plane for the nearest cells
+    /// the fluid could fall from, up to its slope distance beyond the cell
+    /// beside it (`getSlopeDistance`, whose first pass is already a second
+    /// step). Returns a bitmask over `HORIZONTAL` of the first steps that
+    /// lead to one at minimum distance, or 0 if there is no drop in range.
     fn directions_to_drop(&self, p: IVec3, fluid: Fluid) -> u8 {
-        // Diamond of radius DROP_SEARCH: at most 41 cells.
-        const R: i32 = DROP_SEARCH as i32;
+        let r = self.flow_of(fluid).slope + 1;
+        // Diamond of the longest search's radius: at most 61 cells.
+        const R: i32 = super::lava::MAX_SLOPE + 1;
         const W: usize = (2 * R + 1) as usize;
         let slot = |q: IVec3| ((q.x - p.x + R) as usize) + ((q.z - p.z + R) as usize) * W;
         // Distance from p (u8::MAX unvisited, 0 for p itself and blocked cells)
@@ -527,16 +530,16 @@ impl World {
                 frontier.push(q);
             }
         }
-        for d in 1..=R as u8 {
+        for d in 1..=r as u8 {
             let found = frontier.iter().fold(0u8, |m, &q| if self.can_fall(q, fluid) { m | first[slot(q)] } else { m });
-            if found != 0 || d == R as u8 {
+            if found != 0 || d == r as u8 {
                 return found;
             }
             let mut next = Vec::with_capacity(frontier.len() * 2);
             for &q in &frontier {
                 for o in HORIZONTAL {
                     let n = q + o;
-                    if (n.x - p.x).abs() + (n.z - p.z).abs() > R {
+                    if (n.x - p.x).abs() + (n.z - p.z).abs() > r {
                         continue;
                     }
                     let si = slot(n);

@@ -1023,11 +1023,9 @@ fn fittings(b: Block, d: Block) -> Option<Vec<Pair>> {
         return Some(vec![("bites", number(bites))]);
     }
     match (b.name(), b.fluid_level()) {
-        // `LiquidBlock.LEVEL`: 8 is falling. Lava's three steps are two of
-        // Java's levels each, as it flows where it isn't fast.
+        // `LiquidBlock.LEVEL`: 8 is falling.
         ("falling water" | "falling lava", _) => Some(vec![("level", "8")]),
-        ("water" | "flowing water" | "lava", Some(level)) => Some(vec![("level", number(level))]),
-        ("flowing lava", Some(level)) => Some(vec![("level", number(level * 2))]),
+        ("water" | "flowing water" | "lava" | "flowing lava", Some(level)) => Some(vec![("level", number(level))]),
         _ => None,
     }
 }

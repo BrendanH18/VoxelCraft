@@ -587,7 +587,8 @@ impl Block {
     pub const DEAD_BUSH: Block = Block(35);
     pub const TORCH: Block = Block(36);
     pub const LAVA: Block = Block(37);
-    /// Flowing lava levels 1 (strongest) to 3 are ids 38..=40.
+    /// Flowing lava of Java's levels 2, 4 and 6 is ids 38..=40; the odd
+    /// levels are [`super::lava`]'s.
     pub const FALLING_LAVA: Block = Block(41);
     pub const OBSIDIAN: Block = Block(42);
     pub const WOOL: Block = Block(43);
@@ -855,8 +856,9 @@ impl Block {
         Block(23 + level as u16)
     }
 
+    /// Flowing lava of Java's `level` 1 (strongest) to 7.
     pub const fn flowing_lava(level: u8) -> Block {
-        Block(37 + level as u16)
+        super::lava::flowing(level)
     }
 
     /// Wheat crops at growth `stage` 0..=7 (7 is ripe).
@@ -1883,14 +1885,14 @@ impl Block {
 
     #[inline(always)]
     pub fn is_lava(self) -> bool {
-        (37..=41).contains(&self.0)
+        (37..=41).contains(&self.0) || super::lava::owns(self.0)
     }
 
     #[inline(always)]
     pub fn fluid(self) -> Option<Fluid> {
         match self.0 {
             5 | 24..=31 => Some(Fluid::Water),
-            37..=41 => Some(Fluid::Lava),
+            37..=41 | super::lava::FIRST..=super::lava::LAST => Some(Fluid::Lava),
             _ if super::bubble::is_column(self) => Some(Fluid::Water),
             _ => None,
         }
@@ -1902,27 +1904,24 @@ impl Block {
     }
 
     /// Flow level of any fluid: 0 for sources and falling fluid, then
-    /// 1..=`max_level` for flowing.
+    /// Java's `level` 1..=7 for flowing.
     pub fn fluid_level(self) -> Option<u8> {
         match self.0 {
             5 | 31 | 37 | 41 => Some(0),
             24..=30 => Some((self.0 - 23) as u8),
-            38..=40 => Some((self.0 - 37) as u8),
             _ if super::bubble::is_column(self) => Some(0),
-            _ => None,
+            id => super::lava::level(id),
         }
     }
 
     /// How far (in 1/16 block) this fluid's surface sits below the top of
-    /// its cell when no fluid of the same kind is above it. Lava's three
-    /// levels drop like water's levels 2, 4 and 6.
+    /// its cell when no fluid of the same kind is above it.
     pub fn fluid_drop(self) -> u8 {
         match self.0 {
             5 | 37 => 2,
             _ if super::bubble::is_column(self) => 2,
             24..=30 => 2 + ((self.0 - 23) * 12 / 7) as u8,
-            38..=40 => 2 + ((self.0 - 37) * 24 / 7) as u8,
-            _ => 0,
+            id => super::lava::level(id).map_or(0, |l| 2 + l * 12 / 7),
         }
     }
 
@@ -3597,7 +3596,7 @@ impl RailShape {
 }
 
 /// A block type that flows: each has a source, a falling form and
-/// `max_level` flowing levels.
+/// [`Fluid::MAX_LEVEL`] flowing levels.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fluid {
     Water,
@@ -3626,13 +3625,8 @@ impl Fluid {
         }
     }
 
-    /// Weakest flowing level: how far the fluid spreads over flat ground.
-    pub const fn max_level(self) -> u8 {
-        match self {
-            Fluid::Water => 7,
-            Fluid::Lava => 3,
-        }
-    }
+    /// Weakest flowing level.
+    pub const MAX_LEVEL: u8 = 7;
 }
 
 pub(super) const fn all(t: u16) -> [u16; 6] {
@@ -3929,7 +3923,7 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
         35 => ("dead bush", Cross, all(tex::DEAD_BUSH)),
         36 => ("torch", Cross, all(tex::TORCH)),
         37 => ("lava", Translucent, all(tex::LAVA)),
-        38..=40 => ("flowing lava", Translucent, all(tex::LAVA)),
+        38..=40 | super::lava::FIRST..=super::lava::LAST => ("flowing lava", Translucent, all(tex::LAVA)),
         41 => ("falling lava", Translucent, all(tex::LAVA)),
         42 => ("obsidian", Opaque, all(tex::OBSIDIAN)),
         43 => ("wool", Opaque, all(tex::WOOL)),
@@ -4407,6 +4401,7 @@ const fn emission_of(i: usize) -> u8 {
             12726 => 15,                                            // beacon
             30848..=30849 => super::conduit::LIGHT,                 // conduit
             22 | 37..=41 | 165..=180 | 208 | 210 => 15,             // glowstone, lava, fire, portals
+            32700..=32703 => 15,                                    // flowing lava's odd levels
             36 => 14,                                               // torch
             46 | 50..=52 | 913..=916 | 921..=924 => 13,             // lit furnace, every facing
             104 => 11,                                              // Nether portal
@@ -5042,7 +5037,7 @@ mod tests {
         for fluid in [Fluid::Water, Fluid::Lava] {
             assert_eq!(fluid.source().fluid(), Some(fluid));
             assert_eq!(fluid.falling().fluid_level(), Some(0));
-            for l in 1..=fluid.max_level() {
+            for l in 1..=Fluid::MAX_LEVEL {
                 let b = fluid.flowing(l);
                 assert_eq!((b.fluid(), b.fluid_level()), (Some(fluid), Some(l)));
                 assert!(b.fluid_drop() > fluid.source().fluid_drop());
