@@ -338,12 +338,7 @@ impl Screen<Game> for OpenLan {
 
     fn activate(&mut self, game: &mut Game, id: LanId) -> Step<Game> {
         match id {
-            LanId::Mode => {
-                game.lan.mode = match game.lan.mode {
-                    GameMode::Survival => GameMode::Creative,
-                    _ => GameMode::Survival,
-                }
-            }
+            LanId::Mode => game.lan.mode = super::options::next_mode(game.lan.mode),
             LanId::Cheats if game.allow_commands => game.lan.cheats = !game.lan.cheats,
             LanId::Cheats => {}
             LanId::Pvp => game.lan.pvp = !game.lan.pvp,
