@@ -171,7 +171,7 @@ mod tests {
             let mut e = Entities::new(1);
             e.load_minecarts(&text);
             let back = &e.minecarts[0];
-            assert_eq!((back.display, back.portal_cooldown), (set.display, 12), "{text}");
+            assert_eq!((back.display, back.portal_cooldown), (set.display, 12), "{kind:?}");
             assert_eq!(e.minecarts_to_string(), text);
             assert_eq!(back.shown_block(), (Some(Block::LIT_FURNACE.with_facing(Facing::East)), -3));
         }

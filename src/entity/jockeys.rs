@@ -107,9 +107,9 @@ impl Entities {
         }
     }
 
-    fn company_roll(&self, idx: usize, salt: u64) -> Rng {
+    fn company_roll(&self, idx: usize, stream: u64) -> Rng {
         let m = &self.mobs[idx];
-        Rng::new(m.pos.x.to_bits().rotate_left(29) ^ m.pos.z.to_bits() ^ u64::from(m.yaw.to_bits()) ^ salt)
+        Rng::new(m.pos.x.to_bits().rotate_left(29) ^ m.pos.z.to_bits() ^ u64::from(m.yaw.to_bits()) ^ stream)
     }
 
     /// The jockeys. New mobs go to the end, so `idx` stays the mob's.

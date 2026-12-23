@@ -28,6 +28,9 @@ use voxelcraft::world::terrain::{Dimension, Generation, Generator};
 use voxelcraft::world::world_type::{FlatSettings, StructureSet, StructureSets, WorldKind, WorldOptions};
 use voxelcraft::world::{camp_maps, end_blocks::PURPUR_BLOCK, explorer_maps, overworld_blocks::PRISMARINE, trial};
 
+#[path = "common/land.rs"]
+mod land;
+
 const SEED: u64 = 12345;
 const DIMENSIONS: [Dimension; 3] = [Dimension::Overworld, Dimension::Nether, Dimension::End];
 
@@ -248,7 +251,7 @@ fn welcomed(host: &mut HeadlessHost, client: &mut Connection) -> (Generator, BTr
     let deadline = Instant::now() + Duration::from_secs(60);
     let mut welcome = None;
     let mut chunks = BTreeMap::new();
-    while welcome.is_none() || chunks.len() < 4 {
+    while welcome.is_none() || chunks.len() < 24 {
         assert!(Instant::now() < deadline, "no welcome with its chunks");
         host.step().unwrap();
         for packet in client.poll().unwrap() {
@@ -260,7 +263,8 @@ fn welcomed(host: &mut HeadlessHost, client: &mut Connection) -> (Generator, BTr
                     chunks.clear();
                 }
                 Packet::Chunk { pos, data } => {
-                    chunks.insert(pos.to_array(), data);
+                    // As it was first sent: the host sends what changes again.
+                    chunks.entry(pos.to_array()).or_insert(data);
                 }
                 _ => {}
             }
@@ -287,10 +291,7 @@ fn a_guest_generates_the_hosts_world_in_every_dimension() {
                 (generator, chunks) = welcomed(&mut host, &mut client);
             }
             assert_eq!(generator.options(), &options);
-            let same = chunks
-                .iter()
-                .filter(|(p, c)| ChunkData::diff(&generator.generate(IVec3::from_array(**p)), c, 0).is_some())
-                .count();
+            let same = land::alike(&self::generator(d, (*options).clone()), &generator, &chunks);
             // The rest have changed since: water flowed, or a portal was built.
             assert!(same * 2 > chunks.len(), "{same} of {} in {}", chunks.len(), d.name());
         }

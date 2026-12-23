@@ -19,6 +19,9 @@ use voxelcraft::world::maps::explorer_map;
 use voxelcraft::world::terrain::{Dimension, Generation, Generator};
 use voxelcraft::world::world_type::{BiomeName, WorldKind, WorldOptions};
 
+#[path = "common/land.rs"]
+mod land;
+
 const SEED: u64 = 12345;
 
 fn single(biome: Biome) -> WorldKind {
@@ -35,7 +38,7 @@ fn join(host: &mut HeadlessHost, client: &mut Connection) -> (Generator, BTreeMa
     let deadline = Instant::now() + Duration::from_secs(60);
     let mut welcome = None;
     let mut chunks = BTreeMap::new();
-    while welcome.is_none() || chunks.len() < 12 {
+    while welcome.is_none() || chunks.len() < 60 {
         assert!(Instant::now() < deadline, "a welcome and its chunks");
         host.step().unwrap();
         for packet in client.poll().unwrap() {
@@ -46,7 +49,8 @@ fn join(host: &mut HeadlessHost, client: &mut Connection) -> (Generator, BTreeMa
                     welcome = Some(Generator::with_options(seed, dimension, generation, options));
                 }
                 Packet::Chunk { pos, data } => {
-                    chunks.insert(pos.to_array(), data);
+                    // As it was first sent: the host sends what changes again.
+                    chunks.entry(pos.to_array()).or_insert(data);
                 }
                 _ => {}
             }
@@ -71,19 +75,13 @@ fn a_guest_generates_the_hosts_land() {
         let mut client = Connection::connect(host.address(), "Alex").unwrap();
         let (guest, chunks) = join(&mut host, &mut client);
         assert_eq!(guest.options(), &options);
-        let same = chunks
-            .iter()
-            .filter(|(p, c)| ChunkData::diff(&guest.generate(IVec3::from_array(**p)), c, 0).is_some())
-            .count();
+        let same = land::alike(&generator(Dimension::Overworld, kind.clone()), &guest, &chunks);
         // The rest have changed since: water flowed, or grass spread.
         assert!(same * 2 > chunks.len(), "{kind:?}: {same} of {}", chunks.len());
         // Nothing like the land of an ordinary world: a guest without the
         // options would have holes and walls round every chunk.
         let ordinary = Generator::new(SEED);
-        let wrong = chunks
-            .iter()
-            .filter(|(p, c)| ChunkData::diff(&ordinary.generate(IVec3::from_array(**p)), c, 0).is_none())
-            .count();
+        let wrong = chunks.iter().filter(|(p, c)| !land::is_land_of(&ordinary, **p, c)).count();
         assert!(wrong > 0, "{kind:?}");
         client.close("Player left");
         host.close();

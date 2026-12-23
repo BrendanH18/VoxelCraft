@@ -67,7 +67,7 @@ fn local_date() -> Option<(u32, u32)> {
 
 #[cfg(windows)]
 fn local_date() -> Option<(u32, u32)> {
-    /// `SYSTEMTIME`: year, month, day of the week, day, then the time.
+    // `SYSTEMTIME`: year, month, day of the week, day, then the time.
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetLocalTime(out: *mut [u16; 8]);

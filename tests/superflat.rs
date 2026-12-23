@@ -13,9 +13,12 @@ use voxelcraft::lan::headless::generated_host_with;
 use voxelcraft::lan::{Connection, Packet};
 use voxelcraft::world::World;
 use voxelcraft::world::block::Block;
-use voxelcraft::world::chunk::{CHUNK_SIZE_I, ChunkData};
+use voxelcraft::world::chunk::CHUNK_SIZE_I;
 use voxelcraft::world::terrain::{Dimension, Generation, Generator};
 use voxelcraft::world::world_type::{FlatSettings, WorldKind, WorldOptions, flat};
+
+#[path = "common/land.rs"]
+mod land;
 
 const SEED: u64 = 12345;
 
@@ -118,7 +121,8 @@ fn a_guest_makes_the_hosts_flat_land() {
                             Some(Generator::with_options(seed, Dimension::Overworld, Generation::LATEST, options));
                     }
                     Packet::Chunk { pos, data } => {
-                        chunks.insert(pos.to_array(), data);
+                        // As it was first sent: the host sends what changes again.
+                        chunks.entry(pos.to_array()).or_insert(data);
                     }
                     _ => {}
                 }
@@ -128,9 +132,8 @@ fn a_guest_makes_the_hosts_flat_land() {
         let guest = welcome.unwrap();
         assert_eq!(**guest.options(), options);
         let own = generator(options);
-        for (p, data) in &chunks {
-            let p = IVec3::from_array(*p);
-            assert!(ChunkData::diff(&guest.generate(p), data, 0).is_some_and(|d| d.is_empty()), "{preset}: chunk {p}");
+        assert_eq!(land::alike(&own, &guest, &chunks), chunks.len(), "{preset}");
+        for p in chunks.keys().map(|p| IVec3::from_array(*p)) {
             assert_eq!(guest.tint_biomes(p.x, p.z), own.tint_biomes(p.x, p.z));
             assert_eq!(guest.snow_lines(p.x, p.z), own.snow_lines(p.x, p.z));
         }
