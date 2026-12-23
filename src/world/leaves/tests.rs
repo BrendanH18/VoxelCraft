@@ -318,7 +318,7 @@ fn a_tree_that_lost_its_logs_keeps_no_leaf() {
             let foot = P + IVec3::new(at, at * 3 % 8, 7 - at);
             for x in -6..=6 {
                 for z in -6..=6 {
-                    w.set_block(foot + IVec3::new(x, -1, z), Block::GRASS);
+                    w.edit_exact(foot + IVec3::new(x, -1, z), Block::GRASS, false);
                 }
             }
             if !(0..40).any(|_| w.place_feature(name, foot) == Some(true)) {

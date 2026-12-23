@@ -603,3 +603,69 @@ fn a_cactus_gives_way_to_pistons_lava_water_and_blasts() {
     s.world.set_block(foot + IVec3::new(1, 4, 0), Block::SAND);
     broken(&mut s, 60, "falling sand");
 }
+
+/// A guest's use goes through the host's own session, and the guest gets the
+/// states that come of it.
+#[test]
+fn a_guests_leaves_stay_and_its_bone_meal_grows() {
+    use std::time::{Duration, Instant};
+    use voxelcraft::lan::{Connection, Packet, headless::HeadlessHost};
+    let aimed = IVec3::new(3, 152, 0);
+    let mut chunk = ChunkData::Uniform(Block::AIR);
+    for x in 0..32 {
+        for z in 0..32 {
+            chunk.set(x, 22, z, Block::STONE);
+        }
+    }
+    chunk.set(3, 24, 0, Block::STONE);
+    let saved = [(IVec3::new(0, 4, 0), Arc::new(chunk))].into_iter().collect();
+    let world = World::new_headless(Arc::new(Generator::new(12345)), saved, 2);
+    let spawn = DVec3::new(0.5, 151., 0.5);
+    let mut host =
+        HeadlessHost::new("127.0.0.1:0".parse().unwrap(), world, spawn, voxelcraft::rules::GameMode::Survival).unwrap();
+    let mut guest = Connection::connect(host.address(), "Guest").unwrap();
+    let mut seen = World::new_remote(Arc::new(Generator::new(12345)), 2);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut until = |host: &mut HeadlessHost, guest: &mut Connection, p: IVec3, want: &dyn Fn(Block) -> bool| {
+        while !seen.get_block(p).is_some_and(want) {
+            host.step().unwrap();
+            for packet in guest.poll().unwrap() {
+                match packet {
+                    Packet::Chunk { pos, data } => seen.receive_chunk(pos, data),
+                    Packet::Chat(message) => assert!(!message.starts_with("Error:"), "{message}"),
+                    _ => {}
+                }
+            }
+            assert!(Instant::now() < deadline, "{p}: {:?}", host.world.get_block(p).map(|b| b.name()));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        host.world.get_block(p) == seen.get_block(p)
+    };
+    assert!(until(&mut host, &mut guest, aimed, &|b| b == Block::STONE));
+    let hold = |host: &mut HeadlessHost, id: &str| {
+        let seat = host.players.get_mut("Guest").unwrap();
+        let slot = seat.selected;
+        seat.session.inventory.slots[slot] = Some(Stack::new(item(id), 2));
+    };
+    let left = |host: &HeadlessHost| {
+        let seat = &host.players["Guest"];
+        seat.session.inventory.slots[seat.selected].map(|s| s.count)
+    };
+    // Leaves on the west side of the stone.
+    hold(&mut host, "oak_leaves");
+    guest.send(Packet::Command("place".into())).unwrap();
+    let beside = aimed - IVec3::X;
+    assert!(until(&mut host, &mut guest, beside, &|b| leaf(b) == Some(Leaf::Persistent)));
+    assert_eq!(left(&host), Some(1));
+    // Seagrass in water there, over a floor.
+    host.world.set_block(beside - IVec3::Y, Block::STONE);
+    host.world.set_block(beside, Block::WATER);
+    for _ in 0..5 {
+        host.step().unwrap();
+    }
+    hold(&mut host, "bone_meal");
+    guest.send(Packet::Command("place".into())).unwrap();
+    assert!(until(&mut host, &mut guest, beside, &|b| b == named("seagrass")));
+    assert_eq!(left(&host), Some(1));
+    host.close();
+}
