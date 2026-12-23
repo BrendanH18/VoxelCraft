@@ -8,6 +8,7 @@ use voxelcraft::{
     agent::{Agent, Command, PermissionLevel},
     control::{Host, VERSION},
     entity::{PlayerId, Target},
+    spectating::Watched,
 };
 
 pub(super) struct Bot {
@@ -779,17 +780,14 @@ impl Game {
         let mut players = std::mem::take(&mut self.agents.players);
         let mut lines = Vec::new();
         // v1.7 Track 6: where each player is, for `/spectate`'s cameras.
-        let watched: Vec<(PlayerId, DVec3, [f64; 2], f64)> = std::iter::once(&self.session)
-            .chain(players.values().filter(|b| b.active).map(|b| &b.agent.session))
-            .map(|s| {
-                let (yaw, pitch) = voxelcraft::agent::command::java_rotation(s.player.yaw, s.player.pitch);
-                (s.id, s.player.pos, [yaw, pitch], s.player.eye_height())
-            })
+        let watched: Vec<(PlayerId, Watched)> = std::iter::once((&self.session, self.body.actions.selected))
+            .chain(players.values().filter(|b| b.active).map(|b| (&b.agent.session, b.agent.selected)))
+            .map(|(s, selected)| (s.id, Watched::of(s, selected)))
             .collect();
         for (name, bot) in players.iter_mut().filter(|(_, b)| b.active && !(waiting && b.follows_host)) {
             if bot.agent.session.camera.is_some() {
                 let sneaking = bot.agent.session.player.sneaking || bot.agent.movement_input().descend;
-                let find = |id| watched.iter().find(|w| w.0 == id).map(|w| (w.1, w.2, w.3));
+                let find = |id| watched.iter().find(|w| w.0 == id).map(|w| w.1);
                 bot.agent.session.follow_camera(&self.mobs.entities, find, sneaking);
             }
             bot.agent.session.protected_spawn = self.spawn_protection_for(name);

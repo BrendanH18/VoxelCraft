@@ -47,6 +47,53 @@ impl World {
     }
 }
 
+/// `Camera.tickFov` asks the player the view is through
+/// (`AbstractClientPlayer.getFieldOfViewModifier`): its speed, its drawn bow
+/// and its spyglass, but not its flight, which nobody is told of.
+#[test]
+fn the_view_through_a_player_widens_and_narrows_with_them() {
+    let mut w = World::new("player-fov");
+    for seat in [false, true] {
+        let other = w.session(!seat);
+        other.set_mode(GameMode::Creative);
+        other.player.flying = true;
+        other.vitals.effects.add(Effect::Speed, 1, 9999);
+        other.inventory.slots[0] = Some(Stack::new(Item::BOW, 1));
+        other.inventory.slots[1] = Some(Stack::new(Item::ARROW, 9));
+        let id = other.id;
+        w.session(seat).camera = Some(Camera::Player(id));
+        w.ticks(20);
+        let fast = 1.2;
+        assert!((w.fov(seat) - fast).abs() < 1e-3, "{seat}: Speed II, {}", w.fov(seat));
+        w.hold_use(!seat, true);
+        w.ticks(40);
+        assert!((w.fov(seat) - fast * 0.85).abs() < 1e-3, "{seat}: a full draw, {}", w.fov(seat));
+        w.hold_use(!seat, false);
+        w.ticks(2);
+        w.session(!seat).inventory.slots[0] = Some(Stack::new(Item::SPYGLASS, 1));
+        w.hold_use(!seat, true);
+        w.ticks(20);
+        assert!((w.fov(seat) - 0.1).abs() < 1e-3, "{seat}: a spyglass, {}", w.fov(seat));
+        // Behind them, it only shows how fast they are.
+        if !seat {
+            w.game.press(A::TogglePerspective);
+            w.ticks(20);
+            assert!((w.fov(false) - fast).abs() < 1e-3, "{}", w.fov(false));
+            w.game.press(A::TogglePerspective);
+            w.game.press(A::TogglePerspective);
+        }
+        w.hold_use(!seat, false);
+        let own = w.session(seat);
+        (own.camera, own.player.spectated_eye) = (None, None);
+        w.ticks(20);
+        assert!((w.fov(seat) - 1.1).abs() < 1e-3, "{seat}: its own flight, {}", w.fov(seat));
+        let other = w.session(!seat);
+        other.vitals.effects.clear();
+        other.set_mode(GameMode::Spectator);
+        other.player.pos = SEAT;
+    }
+}
+
 /// `Hud.extractHotbarAndDecorations` for a spectator, with its own eyes and
 /// through another's: no hotbar, item's name, health, food, armour, air or
 /// experience. A crosshair only in first person, on what can be used.

@@ -19,7 +19,9 @@ use super::keys::Action;
 use super::{Game, GameMode};
 pub(in crate::app) use crate::render::SpectatorEffect as Effect;
 use crate::render::ui::{Ui, WHITE};
+use voxelcraft::camera::SeenPlayer;
 use voxelcraft::commands::riding::Camera;
+use voxelcraft::content::item_use::Using;
 use voxelcraft::entity::holder::Uuid;
 use voxelcraft::entity::targets::Key;
 use voxelcraft::entity::{Entities, MobKind, PlayerId};
@@ -110,7 +112,11 @@ pub(super) fn shows_to(player: &PlayerSession, viewer: GameMode) -> bool {
 pub(super) fn camera_json(session: &PlayerSession) -> Option<Value> {
     let eye = session.player.spectated_eye;
     Some(match session.camera? {
-        Camera::Player(id) => json!({"eye": eye, "player": id.0}),
+        Camera::Player(id) => {
+            let seen = session.player.spectated_player;
+            json!({"eye": eye, "player": id.0, "speed": seen.map(|s| s.speed),
+                "use": seen.and_then(|s| s.using).map(Using::to_json)})
+        }
         Camera::Entity(id) => json!({"eye": eye, "entity": id}),
         Camera::Holder(_) | Camera::Watch(_) => json!({"eye": eye}),
     })
@@ -129,6 +135,12 @@ fn camera_from_json(v: &Value) -> Option<(Camera, Option<f64>)> {
     };
     let eye = v["eye"].as_f64().filter(|e| e.is_finite() && (0.0..=64.0).contains(e));
     Some((camera, eye))
+}
+
+/// The player it sees through, for the guest's field of view.
+fn seen_player_from_json(v: &Value) -> Option<SeenPlayer> {
+    let speed = v["speed"].as_f64().filter(|s| (0.0..=1024.0).contains(s))? as f32;
+    Some(SeenPlayer { speed, using: Using::from_json(&v["use"]) })
 }
 
 impl Game {
@@ -439,6 +451,7 @@ impl Game {
         if let Some((_, eye)) = taken {
             own.player.keep_view(&self.session.player);
             own.player.spectated_eye = eye;
+            own.player.spectated_player = seen_player_from_json(v);
             own.player.spectated_from = Some([self.session.player.yaw, self.session.player.pitch]);
         }
         // The wheel is this side's: a snapshot from before it turned

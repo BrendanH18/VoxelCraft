@@ -6,6 +6,7 @@
 
 use glam::DVec3;
 
+use crate::camera::SeenPlayer;
 use crate::commands::riding::Camera;
 use crate::entity::Entities;
 use crate::entity::dragon::Hit;
@@ -31,6 +32,26 @@ pub fn wheel_fly_speed(now: f32, lines: f64) -> f32 {
 /// A flying speed another machine asked for, if a wheel could give it.
 pub fn checked_fly_speed(asked: f32) -> Option<f32> {
     (asked.is_finite() && (0.0..=FASTEST).contains(&asked)).then_some(asked)
+}
+
+/// Another player as the view through them needs it.
+#[derive(Clone, Copy, Debug)]
+pub struct Watched {
+    pub feet: DVec3,
+    /// `getYRot` and `getXRot`.
+    pub look: [f64; 2],
+    pub eye_height: f64,
+    pub view: SeenPlayer,
+}
+
+impl Watched {
+    /// `s`, with hotbar slot `selected`.
+    pub fn of(s: &PlayerSession, selected: usize) -> Self {
+        let p = &s.player;
+        let (yaw, pitch) = crate::agent::command::java_rotation(p.yaw, p.pitch);
+        let view = SeenPlayer { speed: p.movement_speed(), using: s.using(selected) };
+        Self { feet: p.pos, look: [yaw, pitch], eye_height: p.eye_height(), view }
+    }
 }
 
 /// What the crosshair is on: a player, named by `P`, or another entity.

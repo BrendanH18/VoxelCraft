@@ -344,6 +344,43 @@ fn a_guest_travels_by_a_click() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// `Camera.tickFov` for a guest that sees through another player: that
+/// player's speed and drawn bow are in what its host tells it.
+#[test]
+fn a_guests_view_through_a_player_has_their_speed_and_bow() {
+    use crate::inventory::Stack;
+    use crate::item::Item;
+    use voxelcraft::simulation::effects::Effect;
+
+    let (dir, mut host, mut guest) = spectator("player-fov");
+    host.virtual_pad("none");
+    let seat = host.agents.players.keys().find(|n| *n != "Alex").expect("the seat's player").clone();
+    let s = &mut host.agents.players.get_mut(&seat).unwrap().agent.session;
+    s.set_mode(GameMode::Creative);
+    (s.player.pos, s.player.flying) = (AT + DVec3::X * 3.0, true);
+    s.vitals.effects.add(Effect::Speed, 1, 9999);
+    s.inventory.slots[0] = Some(Stack::new(Item::BOW, 1));
+    s.inventory.slots[1] = Some(Stack::new(Item::ARROW, 9));
+    let id = s.id;
+    host.agents.players.get_mut("Alex").unwrap().agent.session.camera = Some(Camera::Player(id));
+    let ticks = |host: &mut Game, guest: &mut Game, n: usize| {
+        for _ in 0..n {
+            host.drive_pads(0.05);
+            host.tick_agents();
+            send(host, guest);
+            guest.tick_views();
+        }
+        guest.view.fov.at(1.0)
+    };
+    let fast = ticks(&mut host, &mut guest, 20);
+    assert!((fast - 1.2).abs() < 1e-3, "Speed II: {fast}");
+    host.press_pad(false, true);
+    let drawn = ticks(&mut host, &mut guest, 40);
+    assert!((drawn - 1.2 * 0.85).abs() < 1e-3, "a full draw: {drawn}");
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// `Hud.extractHotbarAndDecorations` for a guest: none of what it carries
 /// or how it does is on its screen.
 #[test]
