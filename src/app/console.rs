@@ -647,7 +647,7 @@ impl Game {
                 voxelcraft::agent::command::teleport(&mut self.session.player, pos, turn)?;
                 self.session.stop_riding(&mut self.mobs.entities);
                 self.session.player.vel = glam::DVec3::ZERO;
-                self.session.vitals.reset_fall();
+                self.session.vitals.arrive_at(self.session.player.pos.y);
                 self.previous_eye = self.session.player.eye();
             }
             // The camera reads the player's yaw and pitch each frame without

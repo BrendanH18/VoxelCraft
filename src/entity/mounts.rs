@@ -1954,7 +1954,7 @@ impl Entities {
         }
     }
     /// Keep the physical player and camera on their seat, or clear a lost vehicle.
-    pub fn seat_player(&self, player: &mut Player, id: PlayerId) {
+    pub fn seat_player(&self, world: &crate::world::World, player: &mut Player, id: PlayerId) {
         let Some(vehicle) = player.vehicle else { return };
         let seat = self.mount_seat(vehicle, id).or_else(|| self.cart(vehicle)?.seat_for(id));
         if let Some(pos) = seat {
@@ -1962,9 +1962,15 @@ impl Entities {
             player.vel = DVec3::ZERO;
             player.on_ground = true;
         } else {
-            if let Some(cart) = self.cart(vehicle) {
-                player.pos = cart.pos + DVec3::X;
-            }
+            // v1.14 Track 3: `LivingEntity.dismountVehicle`: beside a cart
+            // that threw the player out, else out of the ground the seat of
+            // a broken one dips into.
+            player.pos = match self.cart(vehicle) {
+                Some(cart) => cart.dismount_position(world),
+                None => {
+                    super::mob::fit::step_clear(world, player.pos, crate::player::SHAPE, player.collision_context())
+                }
+            };
             player.vehicle = None;
             player.vel = DVec3::ZERO;
         }

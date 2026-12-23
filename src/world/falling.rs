@@ -329,7 +329,7 @@ impl World {
             let Some(b) = self.get_block(p) else { return };
             if b.has_gravity()
                 && !super::archaeology::owns(b.0)
-                && self.get_block(p - IVec3::Y).is_some_and(can_fall_into)
+                && self.block_or_void(p - IVec3::Y).is_some_and(can_fall_into)
             {
                 self.edit(p, Block::AIR, true);
                 self.falling.push(FallingBlock::new(b, p.as_dvec3(), 0.0));
@@ -375,7 +375,7 @@ impl World {
             let at = p + d;
             if let Some(c) = self.get_block(at).and_then(Block::concrete_powder_color)
                 && self.touches_water(at)
-                && !self.get_block(at - IVec3::Y).is_some_and(can_fall_into)
+                && !self.block_or_void(at - IVec3::Y).is_some_and(can_fall_into)
             {
                 self.edit(at, Block::concrete(c), true);
             }
@@ -497,8 +497,10 @@ impl World {
             // behind another stacks on it once that one lands.
             let mut y = cell.y;
             while y as f64 + 1.0 > target {
-                match self.get_block(IVec3::new(cell.x, y, cell.z)) {
-                    Some(b) if falls_through(b) && y >= self.min_y() => {
+                // v1.14 Track 3: out of the world it falls on through the
+                // void until `falling_expired`.
+                match self.block_or_void(IVec3::new(cell.x, y, cell.z)) {
+                    Some(b) if falls_through(b) => {
                         if b == super::frog_blocks::FROGSPAWN {
                             self.edit(IVec3::new(cell.x, y, cell.z), Block::AIR, false);
                         }
@@ -758,7 +760,7 @@ impl World {
         if !hit.on_ground && !wet {
             return None;
         }
-        if !wet && self.get_block(cell - IVec3::Y).is_some_and(can_fall_into) {
+        if !wet && self.block_or_void(cell - IVec3::Y).is_some_and(can_fall_into) {
             // `spawnAtLocation(block)`: the block's own item, with
             // `entity_drops` (v1.0 R2).
             self.drop_fallen(cell, f.block);
@@ -807,7 +809,7 @@ impl World {
         }
         let p = (f.pos + DVec3::new(0.5, 0.0, 0.5)).floor().as_ivec3();
         match self.get_block(p) {
-            Some(here) if can_fall_into(here) && !self.get_block(p - IVec3::Y).is_some_and(can_fall_into) => {
+            Some(here) if can_fall_into(here) && !self.block_or_void(p - IVec3::Y).is_some_and(can_fall_into) => {
                 self.edit(p, self.solidify_powder(p, f.block), true);
                 self.settle(p);
             }

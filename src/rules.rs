@@ -223,7 +223,7 @@ pub const JAVA_RULES: [RuleDef; 59] = [
     integer("max_block_modifications", "commandModificationBlockLimit", 32768, 1, i32::MAX, I),
     integer("max_command_forks", "maxCommandForkCount", 65536, 0, i32::MAX, I),
     integer("max_command_sequence_length", "maxCommandChainLength", 65536, 0, i32::MAX, I),
-    integer("max_entity_cramming", "maxEntityCramming", 24, 0, i32::MAX, P),
+    integer("max_entity_cramming", "maxEntityCramming", 24, 0, i32::MAX, I),
     integer("max_minecart_speed", "minecartMaxSpeed", 8, 1, 1000, N("experimental minecart rewrite")),
     integer("max_snow_accumulation_height", "snowAccumulationHeight", 1, 0, 8, I),
     boolean("mob_drops", "doMobLoot", true, I),
@@ -550,6 +550,13 @@ impl GameRules {
         let rule =
             if invulnerable { "players_nether_portal_creative_delay" } else { "players_nether_portal_default_delay" };
         self.int(rule).max(0) as u32
+    }
+
+    /// v1.14 Track 3: `ServerPlayer.isFallDamageResettingPortal` turned
+    /// round: a Nether portal keeps the distance fallen, unless the rule lets
+    /// players through at once.
+    pub fn nether_portal_keeps_fall(&self) -> bool {
+        self.int("players_nether_portal_default_delay") != 0
     }
 
     /// `ServerLevel.isAllowedToEnterPortal` for a trip from `from`: only

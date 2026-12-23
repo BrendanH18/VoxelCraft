@@ -8,10 +8,8 @@
 use glam::{DVec3, IVec3};
 
 use super::lighting::SpawnLight;
-use crate::datapack::game_tags::{BlockTag, block_or};
-use crate::physics;
-use crate::world::World;
 use crate::world::terrain::Dimension;
+use crate::world::{World, hazards};
 
 /// `Player.SLEEP_DURATION`: the ticks in bed after which a player sleeps
 /// deeply (`isSleepingLongEnough`).
@@ -84,7 +82,9 @@ pub fn bed_in_range(player: DVec3, head: IVec3, foot: IVec3) -> bool {
 
 /// `ServerPlayer.bedBlocked`: a suffocating block right over either half.
 pub fn bed_obstructed(world: &World, head: IVec3, foot: IVec3) -> bool {
-    suffocates(world, head + IVec3::Y) || suffocates(world, foot + IVec3::Y)
+    // An unloaded cell blocks nothing.
+    let blocks = |p: IVec3| world.get_block(p).is_some_and(|b| hazards::suffocating(world, p, b));
+    blocks(head + IVec3::Y) || blocks(foot + IVec3::Y)
 }
 
 /// The box `startSleepInBed` looks for monsters in: 8 blocks across and 5
@@ -92,24 +92,6 @@ pub fn bed_obstructed(world: &World, head: IVec3, foot: IVec3) -> bool {
 pub fn monster_box(head: IVec3) -> (DVec3, DVec3) {
     let (at, reach) = (bottom_centre(head), DVec3::new(8.0, 5.0, 8.0));
     (at - reach, at + reach)
-}
-
-/// `BlockState.isSuffocating`: a full collision box in
-/// `#causes_suffocation`, but for the blocks `Blocks` registers with
-/// `isSuffocating(Blocks::never)` or `(Blocks::always)`. An unloaded cell
-/// blocks nothing.
-fn suffocates(world: &World, p: IVec3) -> bool {
-    let Some(b) = world.get_block(p) else { return false };
-    let name = b.name();
-    if matches!(name, "farmland" | "soul sand" | "dirt path" | "mud") {
-        return true;
-    }
-    let never = b.is_leaves()
-        || name == "glass"
-        || name.ends_with("stained glass")
-        || name.ends_with("copper grate")
-        || matches!(name, "tinted glass" | "mangrove roots" | "moving piston");
-    !never && block_or(BlockTag::CausesSuffocation, b, || b.is_solid()) && physics::full_collision(world, p)
 }
 
 /// Whether a cat may bring a gift when its owner wakes at this tick of the

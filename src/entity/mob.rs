@@ -13,6 +13,7 @@ use crate::world::terrain::Dimension;
 
 use super::{Ctx, EntityEvent, MobSound, MobWorld, Rng, path};
 
+mod bed;
 pub(crate) mod bee_goals;
 pub(crate) mod brain_walk;
 mod breeze;
@@ -26,6 +27,7 @@ mod endermite;
 pub(crate) mod equine;
 mod eyes;
 pub(crate) mod feline;
+pub(super) mod fit;
 mod killer_bunny;
 pub(crate) mod llama;
 mod parrot;
@@ -595,7 +597,9 @@ impl MobKind {
             MobKind::Wolf => Shape::new(0.3, 0.85),
             MobKind::Fox => Shape::new(0.3, 0.7),
             MobKind::Parrot => Shape::new(0.25, 0.9),
-            MobKind::Rabbit => Shape::new(0.2, 0.5),
+            // `EntityTypes.RABBIT`: 0.49 x 0.6. Any lower and its eyes, at
+            // 0.59, are in the ceiling it bumps into.
+            MobKind::Rabbit => Shape::new(0.245, 0.6),
             MobKind::Goat => Shape::new(0.45, 1.3),
             MobKind::SkeletonHorse | MobKind::ZombieHorse | MobKind::Horse => Shape::new(0.698, 1.6),
             MobKind::Donkey => Shape::new(0.698, 1.5),
@@ -1732,6 +1736,12 @@ pub struct Mob {
     /// v1.3 (PLY-03a): damage removed by Resistance on the last landed hit,
     /// for `DAMAGE_DEALT_RESISTED` (not saved).
     pub last_resisted: f32,
+    /// v1.14 Track 3: its box at the last tick (`Entity.dimensions`), for a
+    /// mob that grows ([`Mob::settle_size`]).
+    size_was: Option<Shape>,
+    /// v1.14 Track 3: it rode at its last tick or was just loaded, so its
+    /// next starts out of any block it is in ([`Mob::settle_size`]).
+    unsettled: bool,
     pub(super) death_told: bool,
     /// v1.2 Track 7: an invisible illusioner's images (`Illusioner`'s
     /// client-side illusion state). Not saved, as Java's isn't.
@@ -2072,6 +2082,8 @@ impl Mob {
             ink: false,
             last_cause: None,
             last_resisted: 0.0,
+            size_was: None,
+            unsettled: false,
             death_told: false,
             illusion: None,
             teleport_pending: false,
@@ -2458,10 +2470,17 @@ impl Mob {
 
     /// [`Mob::refuses_hit`] without the mods.
     pub(super) fn refuses_hit_itself(&self, amount: f32) -> bool {
-        // `isInvulnerableTo` with `isPermanentlyInvulnerable`: only what
-        // passes any invulnerability lands (`/kill`, the void).
-        let passes = |c: Cause| c.is(crate::simulation::damage::DamageTag::BypassesInvulnerability);
-        if self.exhibit && !self.hit_cause.is_some_and(passes) {
+        use crate::simulation::damage::DamageTag;
+        let by = |tag| self.hit_cause.is_some_and(|c| c.is(tag));
+        // v1.14 Track 3: `#bypasses_invulnerability` (the void, `/kill`) gets
+        // past everything but the hurt cooldown.
+        if by(DamageTag::BypassesInvulnerability) {
+            return !self.alive() || self.cooldown_refuses(amount);
+        }
+        // `isInvulnerableTo` with `isPermanentlyInvulnerable`, and
+        // `LivingEntity.hurtServer`: Fire Resistance refuses `#is_fire`.
+        if self.exhibit || self.effects.has(crate::simulation::effects::Effect::FireResistance) && by(DamageTag::IsFire)
+        {
             return true;
         }
         // v0.16 Track C: `WitherBoss.hurtServer` refuses everything while it
@@ -2654,10 +2673,17 @@ impl Mob {
         let source = self.hit_player.take();
         let blow = self.blow.take();
         let striker = self.striker.take();
+        use crate::simulation::damage::DamageTag;
+        let is = |tag| self.hit_cause.is_some_and(|c| c.is(tag));
+        // v1.14 Track 3: the void passes every invulnerability, armor of any
+        // kind, wolf armor and Resistance.
+        let unstoppable = is(DamageTag::BypassesInvulnerability);
+        let pierces = is(DamageTag::BypassesArmor);
+        let skips_wolf_armor = bypass_wolf_armor || is(DamageTag::BypassesWolfArmor);
         // A trap's `setInvulnerableTime(60)` sets `Entity.invulnerableTime`
         // (not the hurt cooldown): `isInvulnerableToBase` refuses ordinary
         // damage until it runs out.
-        if let Some(s) = self.creaking.as_mut().filter(|s| s.home.is_some()) {
+        if let Some(s) = self.creaking.as_mut().filter(|s| s.home.is_some() && !unstoppable) {
             if attacked && s.hit_cooldown <= 0.0 {
                 s.hit = self.player_hit_left > 0.0;
                 s.hit_cooldown = 0.4;
@@ -2667,7 +2693,7 @@ impl Mob {
             }
             return false;
         }
-        if self.undead_mount.protection > 0. {
+        if self.undead_mount.protection > 0. && !unstoppable {
             return false;
         }
         let amount =
@@ -2727,11 +2753,14 @@ impl Mob {
         let amount = match &mut self.shulker {
             Some(s) => {
                 s.hurt = true;
-                crate::simulation::survival::armor_reduce_with(amount, s.armor(), 0.0, self.armor_effectiveness)
+                let armor = if pierces { 0 } else { s.armor() };
+                crate::simulation::survival::armor_reduce_with(amount, armor, 0.0, self.armor_effectiveness)
             }
             None => amount,
         };
-        let amount = if self.kind == MobKind::MagmaCube {
+        let amount = if pierces {
+            amount
+        } else if self.kind == MobKind::MagmaCube {
             crate::simulation::survival::armor_reduce_with(amount, self.size as u32 * 3, 0.0, self.armor_effectiveness)
         } else if self.kind == MobKind::Wither && !bypass_wolf_armor {
             // `WitherBoss.createAttributes`: 4 armor points.
@@ -2765,7 +2794,7 @@ impl Mob {
                 a.sitting = false;
             }
         }
-        let amount = if bypass_wolf_armor { amount } else { self.absorb_wolf_armor(amount, rng) };
+        let amount = if skips_wolf_armor { amount } else { self.absorb_wolf_armor(amount, rng) };
         // Horse armor's BODY attributes: armor points and toughness.
         // A stack's own modifiers count with the worn armor's below.
         let body = self.mount.as_ref().and_then(|s| s.slots[1]).and_then(|s| s.stat_item());
@@ -2789,7 +2818,8 @@ impl Mob {
             _ => amount,
         };
         let before_resist = amount;
-        let amount = amount * self.effects.resistance_factor();
+        let resisted = !cause.is_some_and(|c| c.is(DamageTag::BypassesResistance));
+        let amount = if resisted { amount * self.effects.resistance_factor() } else { amount };
         self.last_resisted = (before_resist - amount).max(0.0);
         let amount = match cause {
             Some(cause) if !bypass_wolf_armor => crate::enchant::protect(amount, &self.worn_stacks(), cause),
@@ -2896,6 +2926,13 @@ impl Mob {
             MobKind::Fox => !self.fox.as_ref().is_some_and(|s| s.defending),
             k => !k.is_hostile(),
         };
+        // v1.14 Track 3: a block round the head, a berry bush and the void
+        // are in no panic tag.
+        let scared = scared
+            && !cause.is_some_and(|c| {
+                use crate::simulation::damage::DamageType as T;
+                matches!(c.kind, T::InWall | T::SweetBerryBush | T::OutOfWorld | T::Campfire)
+            });
         if scared {
             if let Some(s) = &mut self.frog {
                 s.tongue = None;
@@ -3169,6 +3206,9 @@ impl Mob {
         events: &mut Vec<EntityEvent>,
     ) {
         let event_start = events.len();
+        // v1.14 Track 3: one that woke, or grew since its last tick.
+        self.get_up(world);
+        self.settle_size(world);
         let tick_start = self.pos;
         let ground_start = self.on_ground;
         self.fast_lava = ctx.dimension == crate::world::terrain::Dimension::Nether;
@@ -3832,6 +3872,9 @@ impl Mob {
 
         let (health, provoked) = (self.health, self.provoked);
         let alive = self.alive();
+        // v1.14 Track 3: the void, suffocation, cacti, berry bushes, magma
+        // and campfires.
+        self.touch_hazards(world, self.pos - tick_start, rng);
         self.burn(dtf, world, ctx, rng);
         // v1.9 Track 3: `LivingEntity.aiStep`'s freeze, after the block
         // effects (`CLEAR_FREEZE` in `burn`).
@@ -5158,13 +5201,14 @@ impl Mob {
                 self.vel.y += (dy * 20.0 - self.vel.y) * (dt * 20.0).min(1.0);
             }
         }
-        // v1.0 Track 5: `makeStuckInBlock` in a cobweb (see `hazards`).
+        // v1.0 Track 5: `makeStuckInBlock` in a cobweb, and v1.14 Track 3 in
+        // a berry bush (see `hazards`).
         // v1.0 gap Track 3b: the current's share of the motion, built up a
         // tick at a time (`fluid_current_flow`).
         let flow = self.fluid_current_flow(world, dt);
         let before = self.vel + flow;
         let mut moving = before;
-        let delta = match self.web_hold(world) {
+        let delta = match self.stuck_hold(world) {
             Some(hold) => {
                 let delta = moving * dt * hold;
                 self.vel = DVec3::ZERO;

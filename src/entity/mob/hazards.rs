@@ -21,7 +21,11 @@
 //! - Cobwebs (`WebBlock.entityInside`, `Entity.makeStuckInBlock`): a mob
 //!   inside one moves (0.25, 0.05, 0.25) of its motion, or (0.5, 0.25, 0.5)
 //!   under Weaving, its motion stops and its fall is forgotten. Spiders
-//!   (`Spider.makeStuckInBlock`) and the Wither aren't held.
+//!   (`Spider.makeStuckInBlock`) and the Wither aren't held. v1.14 Track 3:
+//!   a sweet berry bush does the same with (0.8, 0.75, 0.8), but not to
+//!   foxes and bees.
+//! - v1.14 Track 3: the void, a suffocating block round the eyes, and the
+//!   blocks that hurt by touch (`world::hazards`; [`Mob::touch_hazards`]).
 //! - Sun protection (`Mob.burnUndead`): an undead mob with anything on its
 //!   head doesn't catch fire in daylight; on each sun-burn tick a damageable
 //!   helmet takes 0 or 1 points instead, through Unbreaking, and breaks at
@@ -181,6 +185,13 @@ pub fn web_multiplier(weaving: bool) -> DVec3 {
     }
 }
 
+fn berry_bush(b: Block) -> bool {
+    crate::world::overworld_blocks::berry_age(b).is_some()
+}
+
+/// `SweetBerryBushBlock.entityInside`'s speed multiplier.
+const BUSH_MULTIPLIER: DVec3 = DVec3::new(0.8_f32 as f64, 0.75, 0.8_f32 as f64);
+
 impl Mob {
     /// Damage of a known type: armor, Protection and the type's own
     /// protection enchantments see it.
@@ -191,13 +202,99 @@ impl Mob {
         killed
     }
 
-    /// The cobweb hold on this move, if the mob is inside one.
-    pub(super) fn web_hold<W: BlockSource + ?Sized>(&self, world: &W) -> Option<DVec3> {
-        if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider | MobKind::Wither) {
+    /// v1.14 Track 3: `LivingEntity.isSleeping`: a villager in bed, or a fox
+    /// (`Fox.isSleeping`).
+    fn asleep(&self) -> bool {
+        self.villager.as_ref().is_some_and(|v| v.sleeping) || self.animal.as_ref().is_some_and(|a| a.sleeping)
+    }
+
+    /// `Cat.isSteppingCarefully` and `Ocelot`'s: while they crouch (stalking,
+    /// or shy of a player with food).
+    fn steps_carefully(&self) -> bool {
+        self.feline_pose().0
+    }
+
+    /// v1.14 Track 3: what the world does to a living body after the tick's
+    /// move, `moved` from where the tick began. `LivingEntity.baseTick`
+    /// checks the void (`onBelowWorld`, 4) and a block round the eyes
+    /// (`isInWall`, 1); `Entity.applyEffectsFromBlocks` then steps on a
+    /// magma block and meets cacti, berry bushes and campfires. The hurt
+    /// cooldown spaces them all.
+    pub(super) fn touch_hazards<W: BlockSource + ?Sized>(&mut self, world: &W, moved: DVec3, rng: &mut super::Rng) {
+        use crate::simulation::effects::Effect;
+        use crate::world::hazards;
+        if !self.alive() {
+            return;
+        }
+        self.settle_size(world);
+        // A block or the void angers nobody (`setLastHurtByMob` has no mob).
+        let provoked = self.provoked;
+        if physics::below_world(world, self.pos) {
+            self.damage_from(crate::simulation::survival::VOID_DAMAGE, Cause::OUT_OF_WORLD, rng);
+        }
+        // `Vex.isAffectedByBlocks`, and its `noPhysics` for `isInWall`.
+        if self.kind == MobKind::Vex {
+            return;
+        }
+        let shape = self.shape();
+        if self.alive() && !self.asleep() && hazards::in_wall(world, self.look_eye(), shape.half_width * 2.0) {
+            self.damage_from(1.0, Cause::IN_WALL, rng);
+        }
+        let fire_proof = self.fire_immune()
+            || self.effects.has(Effect::FireResistance)
+            || crate::enchant::armor_level(&self.worn_stacks(), crate::enchant::Enchantment::FrostWalker) > 0;
+        if self.alive()
+            && self.on_ground
+            && self.riding.is_none()
+            && !fire_proof
+            && !self.steps_carefully()
+            && hazards::hot_floor(world, self.on_pos_legacy(world))
+        {
+            self.touch_hurt(1.0, Cause::HOT_FLOOR, rng);
+        }
+        let (min, max) = shape.aabb(self.pos);
+        let contact = hazards::touching(world, min, max);
+        if contact != hazards::Contact::default() {
+            if contact.cactus && self.alive() {
+                self.touch_hurt(1.0, Cause::CACTUS, rng);
+            }
+            // A passenger's own tick moves it nowhere.
+            let moved = if self.riding.is_some() { 0.0 } else { moved.x.abs().max(moved.z.abs()) };
+            if contact.berries
+                && self.alive()
+                && !matches!(self.kind, MobKind::Fox | MobKind::Bee)
+                && hazards::pricks(moved)
+            {
+                self.touch_hurt(1.0, Cause::SWEET_BERRY_BUSH, rng);
+            }
+            if contact.campfire > 0.0 && self.alive() && !fire_proof {
+                self.damage_from(contact.campfire, Cause::CAMPFIRE, rng);
+            }
+        }
+        self.provoked = provoked;
+    }
+
+    /// A block's hit, which a sulfur cube holding a block shrugs off
+    /// (`#sulfur_cube_with_block_immune_to`).
+    fn touch_hurt(&mut self, amount: f32, cause: Cause, rng: &mut super::Rng) {
+        if !self.sulfur_shrugs_off(cause.kind) {
+            self.damage_from(amount, cause, rng);
+        }
+    }
+
+    /// `Entity.makeStuckInBlock`: the hold on this move of the cobweb or
+    /// berry bush the mob is inside, if any. Spiders pass through webs
+    /// (`Spider.makeStuckInBlock`), foxes and bees through bushes
+    /// (`SweetBerryBushBlock.entityInside`), the Wither through both.
+    pub(super) fn stuck_hold<W: BlockSource + ?Sized>(&self, world: &W) -> Option<DVec3> {
+        let inside = |test: fn(Block) -> bool| physics::touches_block(world, self.pos, self.shape(), test);
+        if self.kind == MobKind::Wither || !inside(|b| b == Block::COBWEB || berry_bush(b)) {
             return None;
         }
-        physics::touches_block(world, self.pos, self.shape(), |b| b == Block::COBWEB)
-            .then(|| web_multiplier(self.effects.has(crate::simulation::effects::Effect::Weaving)))
+        if !matches!(self.kind, MobKind::Spider | MobKind::CaveSpider) && inside(|b| b == Block::COBWEB) {
+            return Some(web_multiplier(self.effects.has(crate::simulation::effects::Effect::Weaving)));
+        }
+        (!matches!(self.kind, MobKind::Fox | MobKind::Bee) && inside(berry_bush)).then_some(BUSH_MULTIPLIER)
     }
 
     /// `checkFallDamage` after a move from `from_y`: the fall grows, resets
@@ -219,6 +316,12 @@ impl Mob {
         if self.in_water || through_water || climbing || slow_falling {
             self.fall_distance = 0.0;
         } else {
+            // v1.14 Track 3: `applyEffectsFromBlocks` asks the blocks the
+            // mob is in before it adds the move: a cobweb or a berry bush
+            // forgets the fall down to it.
+            if self.fall_distance > 0.0 && self.stuck_hold(world).is_some() {
+                self.fall_distance = 0.0;
+            }
             self.fall_distance += (from_y - self.pos.y).max(0.0);
         }
         // v1.9 Track 6: Java 26.4's `getFallDistanceMultiplier`, 0.5 in lava
@@ -343,6 +446,23 @@ mod tests {
         assert_eq!(modifier(Block::HAY_BALE), 0.2);
         assert_eq!(modifier(Block::STONE), 1.0);
         assert_eq!(modifier(crate::world::stone_blocks::SLIME_BLOCK), 0.0);
+    }
+
+    /// `Cat.isSteppingCarefully` and `Ocelot.isSteppingCarefully`: one that
+    /// crouches to stalk its prey doesn't burn on magma.
+    #[test]
+    fn a_stalking_cat_steps_carefully_over_magma() {
+        let mut world = Grid::flat(0);
+        world.set(glam::IVec3::new(0, -1, 0), Block::MAGMA);
+        for kind in [MobKind::Cat, MobKind::Ocelot] {
+            for crouching in [true, false] {
+                let mut m = Mob::new(kind, DVec3::new(0.5, 0.0, 0.5), 0.0);
+                (m.on_ground, m.feline_mut().crouching) = (true, crouching);
+                let full = m.health;
+                m.touch_hazards(&world, DVec3::ZERO, &mut Rng::new(1));
+                assert_eq!(m.health, if crouching { full } else { full - 1.0 }, "{kind:?}, crouching {crouching}");
+            }
+        }
     }
 
     use crate::entity::{Rng, equipment::Slot};

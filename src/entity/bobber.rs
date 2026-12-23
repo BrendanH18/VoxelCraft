@@ -181,7 +181,9 @@ impl Bobber {
         boss: &super::dragon::Boxes,
     ) -> bool {
         let owner = ctx.players.iter().find(|p| p.id == self.owner && p.alive);
-        if owner.is_none_or(|p| p.pos.distance_squared(self.pos) > 1024.0) || self.pos.y < -64.0 {
+        if owner.is_none_or(|p| p.pos.distance_squared(self.pos) > 1024.0)
+            || crate::physics::below_world(world, self.pos)
+        {
             return false;
         }
         if self.on_ground {

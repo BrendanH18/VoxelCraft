@@ -528,6 +528,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// v1.14 Track 3: `ServerPlayer.isFallDamageResettingPortal`: an End
+    /// portal forgets a guest's fall and `/tp` to another level keeps it.
+    /// Either way the next move is measured from where they arrive.
+    #[test]
+    fn a_guests_fall_ends_at_an_end_portal_and_not_with_a_teleport() {
+        use crate::app::guest_travel::TripRoute;
+        use crate::app::portal_travel::Route;
+        use voxelcraft::simulation::survival::Env;
+        let (mut game, dir) = open_server("across-falls");
+        let alex = join(&mut game, "Alex");
+        let end = game.open_level(Dimension::End);
+        let platform = glam::IVec3::new(100, 49, 0);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !game.with_level(end, |g| {
+            g.hold_ground(platform, 32);
+            g.ground_loaded(platform, 32)
+        }) {
+            game.tick();
+            assert!(Instant::now() < deadline, "the End loads");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for (route, kept) in [
+            (TripRoute::Portal(Route::EndSpawn { vel: DVec3::ZERO }), 0.0),
+            (TripRoute::At { pos: DVec3::new(100.5, 60.0, 0.5) }, 9.0),
+        ] {
+            if game.place_of("Alex") != Some(Place::Here) {
+                game.bring_home("Alex");
+            }
+            let bot = game.agents.players.get_mut("Alex").unwrap();
+            bot.dimension = None;
+            let vitals = &mut bot.agent.session.vitals;
+            vitals.arrive_at(99.0);
+            vitals.tick(0.05, &Env { y: 90.0, ..Env::default() }, false);
+            assert_eq!(vitals.fall_distance(90.0), 9.0);
+            // The ground is there, so the trip takes no tick of its own.
+            game.depart_player("Alex", Dimension::End, route);
+            game.resolve_player_trips();
+            assert!(game.player_trips.is_empty(), "Alex arrives at once");
+            let Some(Place::Level(end)) = game.place_of("Alex") else { panic!("Alex is in the End") };
+            let s = &game.levels[end].players["Alex"].agent.session;
+            let y = s.player.pos.y;
+            assert_eq!((s.vitals.fall_distance(y), s.vitals.fall_distance(y - 2.0)), (kept, kept + 2.0));
+        }
+        drop((alex, game));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// `ServerLevel.tickTime` runs in the Overworld alone: with the Nether
     /// swapped in and the Overworld in the background, the game time goes
     /// forward once a tick and `/schedule` runs once, from the Overworld's

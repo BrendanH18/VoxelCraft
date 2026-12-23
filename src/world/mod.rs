@@ -96,6 +96,7 @@ mod gen_cache;
 pub mod geode;
 pub(crate) mod growth;
 pub mod growth_states;
+pub mod hazards;
 pub mod heavy_core;
 mod honey;
 pub mod ice_blocks;
@@ -110,6 +111,7 @@ mod java_growth;
 pub mod java_pieces;
 pub mod jigsaw;
 pub mod jukebox;
+pub mod lava;
 pub mod leaves;
 pub mod lids;
 mod light_shape;
@@ -1907,10 +1909,30 @@ impl World {
     }
 
     /// Block at a world position; `None` if the chunk isn't loaded.
+    ///
+    /// Below the bottom this answers bedrock, which support, light and
+    /// generation rest on. Whatever moves or looks there asks
+    /// [`World::block_or_void`].
     pub fn get_block(&self, p: IVec3) -> Option<Block> {
         if p.y < self.min_y() {
             return Some(Block::BEDROCK);
         }
+        self.block_from_bottom(p)
+    }
+
+    /// [`World::get_block`] as Java's `Level.getBlockState` answers it for
+    /// anything that moves through the world, is aimed into it or flows in
+    /// it: air (`void_air`) below the bottom, as above the top.
+    #[inline]
+    pub fn block_or_void(&self, p: IVec3) -> Option<Block> {
+        if p.y < self.min_y() {
+            return Some(Block::AIR);
+        }
+        self.block_from_bottom(p)
+    }
+
+    #[inline]
+    fn block_from_bottom(&self, p: IVec3) -> Option<Block> {
         if p.y >= self.max_y() {
             return Some(Block::AIR);
         }
@@ -2362,8 +2384,6 @@ impl World {
             neighbors,
             light: Box::new([0; REGION_VOLUME]),
             light_sources: Some(Box::new(sources)),
-            base_y: pos.y * CHUNK_SIZE_I,
-            min_y: self.min_y(),
             tints,
             blend: self.biome_blend,
             models,
@@ -3733,8 +3753,8 @@ mod tests {
         tick(&mut world, 5);
         assert_eq!(at(&world, 1, 0), Block::AIR, "lava is slow");
         tick(&mut world, 60);
-        assert_eq!(at(&world, 1, 0), Block::flowing_lava(1));
-        assert_eq!(at(&world, 3, 0), Block::flowing_lava(3));
+        assert_eq!(at(&world, 1, 0), Block::flowing_lava(2));
+        assert_eq!(at(&world, 3, 0), Block::flowing_lava(6));
         assert_eq!(at(&world, 4, 0), Block::AIR);
 
         // Water reaching flowing lava turns it to cobblestone, and the

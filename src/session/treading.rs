@@ -26,7 +26,7 @@ impl PlayerSession {
         if !p.on_ground || p.sneaking || p.vehicle.is_some() || self.mode == GameMode::Spectator {
             return;
         }
-        let cell = p.standing_on(world);
+        let cell = p.on_pos_legacy(world);
         world.tread_on_turtle_eggs(cell, STEP_ODDS, || !self.spawn_protects(cell));
     }
 
@@ -36,7 +36,7 @@ impl PlayerSession {
             return;
         }
         let p = &self.player;
-        let eggs = p.standing_on(world);
+        let eggs = p.on_pos_legacy(world);
         world.tread_on_turtle_eggs(eggs, FALL_ODDS, || !self.spawn_protects(eggs));
         let soil = (p.pos - DVec3::Y * 0.1).floor().as_ivec3();
         let allowed = !self.spawn_protects(soil);

@@ -77,6 +77,16 @@ pub fn find_safe_dismount_location<W: BlockSource + ?Sized>(
     pos: IVec3,
     check_dangerous: bool,
 ) -> Option<DVec3> {
+    body_fits_at(world, BODY, pos, check_dangerous)
+}
+
+/// [`find_safe_dismount_location`] for a body of another size.
+fn body_fits_at<W: BlockSource + ?Sized>(
+    world: &W,
+    body: physics::Shape,
+    pos: IVec3,
+    check_dangerous: bool,
+) -> Option<DVec3> {
     let here = world.block(pos)?;
     if check_dangerous && is_block_dangerous(here) {
         return None;
@@ -86,7 +96,7 @@ pub fn find_safe_dismount_location<W: BlockSource + ?Sized>(
         return None;
     }
     let at = DVec3::new(pos.x as f64 + 0.5, pos.y as f64 + height, pos.z as f64 + 0.5);
-    let (min, max) = BODY.aabb(at);
+    let (min, max) = body.aabb(at);
     if physics::box_overlaps_solid(world, min, max) {
         return None;
     }
@@ -134,11 +144,12 @@ fn above_offsets(facing: Facing) -> [(i32, i32); 2] {
 /// `pos`) that has a safe dismount location.
 fn first_at<W: BlockSource + ?Sized>(
     world: &W,
+    body: physics::Shape,
     pos: IVec3,
     offsets: &[(i32, i32)],
     check_dangerous: bool,
 ) -> Option<DVec3> {
-    offsets.iter().find_map(|&(x, z)| find_safe_dismount_location(world, pos + IVec3::new(x, 0, z), check_dangerous))
+    offsets.iter().find_map(|&(x, z)| body_fits_at(world, body, pos + IVec3::new(x, 0, z), check_dangerous))
 }
 
 /// `AbstractBedBlock.findStandUpPosition(PLAYER, level, head, facing, yaw)`.
@@ -151,6 +162,18 @@ pub fn find_stand_up_position<W: BlockSource + ?Sized>(
     facing: Facing,
     java_yaw: f32,
 ) -> Option<DVec3> {
+    stand_up_position_of(world, BODY, head, facing, java_yaw)
+}
+
+/// [`find_stand_up_position`] for a sleeper of another size (v1.14 Track 3:
+/// a villager).
+pub fn stand_up_position_of<W: BlockSource + ?Sized>(
+    world: &W,
+    body: physics::Shape,
+    head: IVec3,
+    facing: Facing,
+    java_yaw: f32,
+) -> Option<DVec3> {
     let clockwise = facing.clockwise();
     let side = if is_facing_angle(clockwise, java_yaw) { clockwise.opposite() } else { clockwise };
     let surround = surround_offsets(facing, side);
@@ -159,13 +182,13 @@ pub fn find_stand_up_position<W: BlockSource + ?Sized>(
     if world.block(below).is_some_and(Block::is_bed) {
         // A bunk bed: beside either bed, then on top, safe spots first.
         return [true, false].into_iter().find_map(|check| {
-            first_at(world, head, &surround, check)
-                .or_else(|| first_at(world, below, &surround, check))
-                .or_else(|| first_at(world, head, &above, check))
+            first_at(world, body, head, &surround, check)
+                .or_else(|| first_at(world, body, below, &surround, check))
+                .or_else(|| first_at(world, body, head, &above, check))
         });
     }
     let offsets: Vec<(i32, i32)> = surround.into_iter().chain(above).collect();
-    first_at(world, head, &offsets, true).or_else(|| first_at(world, head, &offsets, false))
+    first_at(world, body, head, &offsets, true).or_else(|| first_at(world, body, head, &offsets, false))
 }
 
 /// VoxelCraft yaw that looks from `from` at the bottom centre of the bed's

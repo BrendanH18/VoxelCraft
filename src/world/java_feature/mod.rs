@@ -684,8 +684,7 @@ pub fn test(pred: &Value, level: &mut dyn Level, p: IVec3) -> bool {
 
 /// `BlockState.getFluidState()`'s properties as Java names them: a source
 /// has `falling=false`; flowing fluid adds `level` (its amount, 1 to 8),
-/// and falling fluid is level 8 with `falling=true`. The engine's three
-/// lava levels are Java's block levels 2, 4 and 6 (amounts 6, 4 and 2).
+/// and falling fluid is level 8 with `falling=true`.
 fn fluid_state(b: Block) -> crate::loot_data::BlockView {
     let (id, level, falling) = if b.is_water() || b.is_waterlogged() {
         match b.water_level() {
@@ -695,7 +694,7 @@ fn fluid_state(b: Block) -> crate::loot_data::BlockView {
         }
     } else if b.is_lava() {
         match b.fluid_level() {
-            Some(l @ 1..=3) => ("minecraft:flowing_lava", Some(8 - 2 * l), false),
+            Some(l @ 1..=7) => ("minecraft:flowing_lava", Some(8 - l), false),
             _ if b == Block::FALLING_LAVA => ("minecraft:flowing_lava", Some(8), true),
             _ => ("minecraft:lava", None, false),
         }
@@ -762,7 +761,7 @@ pub fn survives(b: Block, level: &mut dyn Level, p: IVec3) -> bool {
         // or hot beside it, dry above.
         let free = |n: Block| !solid(n) && !n.is_lava();
         return HORIZONTAL.iter().all(|d| free(level.get(p + *d)))
-            && (below == Block::CACTUS || in_tag("sand", below))
+            && (below.canonical() == Block::CACTUS || in_tag("sand", below))
             && !above.is_fluid();
     }
     if c == ob::AZALEA || c == ob::FLOWERING_AZALEA {

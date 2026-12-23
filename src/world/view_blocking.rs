@@ -7,7 +7,6 @@ use glam::{DVec3, IVec3, Vec3};
 
 use super::block::{Block, RenderKind};
 use super::overworld_blocks as ob;
-use crate::datapack::game_tags::{self, BlockTag};
 use crate::physics::{self, BlockSource};
 
 /// `Camera.PROJECTION_Z_NEAR`.
@@ -76,31 +75,9 @@ fn blocks_view<W: BlockSource + ?Sized>(world: &W, p: IVec3, b: Block, min: DVec
         physics::cell_boxes(world, p, |a, b| (lo, hi) = (lo.min(a), hi.max(b)));
         return meets(lo, hi);
     }
-    suffocates(world, p, b)
-}
-
-/// `BlockState.isSuffocating`, which the blocks without a rule of their own
-/// cover the view by.
-pub fn suffocates<W: BlockSource + ?Sized>(world: &W, p: IVec3, b: Block) -> bool {
-    let base = b.base();
-    if super::farmland::is_farmland(b) || matches!(base, Block::SOUL_SAND | Block::DIRT_PATH | ob::MUD) {
-        return true;
-    }
-    let never = b.is_leaves()
-        || base == Block::GLASS
-        || base == super::stone_blocks::TINTED_GLASS
-        || base == ob::MANGROVE_ROOTS
-        || base == super::redstone_blocks::MOVING
-        // Smaller than their cell in Java, which their collision here isn't.
-        || matches!(b.name(), "azalea" | "flowering azalea" | "chorus flower")
-        || b.stained_glass_color().is_some()
-        || super::copper::self_culls(b.0);
-    if never || b.kind() == RenderKind::Shaped && b.is_glass_pane() {
-        return false;
-    }
-    game_tags::block_or(BlockTag::CausesSuffocation, b, || b.is_solid())
-        && super::mount_states::collision_is_full(b)
-        && physics::full_collision(world, p)
+    // `isViewBlocking` is `isSuffocating` for the blocks without a rule of
+    // their own.
+    super::hazards::suffocating(world, p, b)
 }
 
 #[cfg(test)]

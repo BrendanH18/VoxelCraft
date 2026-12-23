@@ -597,7 +597,7 @@ impl Mob {
             }
             let y = rng.next_int((2 * v + 1) as u32) as i32 - v;
             let mut p = (self.pos + DVec3::new(x, f64::from(y), z)).floor().as_ivec3();
-            if !(crate::world::chunk::WORLD_MIN_Y..=319).contains(&p.y) || !self.stable_destination(world, p) {
+            if !(world.min_y()..=319).contains(&p.y) || !self.stable_destination(world, p) {
                 continue;
             }
             // `movePosUpOutOfSolid`, then no water and no malus.

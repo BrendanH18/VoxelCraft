@@ -2,7 +2,9 @@
 //!
 //! Boxes are described by their feet position (bottom centre) plus a
 //! [`Shape`]. Movement is resolved one axis at a time against solid blocks;
-//! unloaded chunks count as solid so nothing ever falls out of the world.
+//! unloaded chunks count as solid, so nothing falls through land that isn't
+//! there yet. Under the world's bottom there is only air to fall through
+//! ([`below_world`]).
 
 use glam::{DVec3, IVec3};
 
@@ -12,8 +14,14 @@ use crate::world::shape;
 
 /// Anything that can answer block queries (the world, or a test grid).
 pub trait BlockSource {
-    /// Block at a position; `None` if it isn't loaded.
+    /// Block at a position; `None` if it isn't loaded. Air (Java's
+    /// `void_air`) below and above the world, loaded or not.
     fn block(&self, p: IVec3) -> Option<Block>;
+
+    /// `Level.getMinY`: the lowest block y of this world.
+    fn min_y(&self) -> i32 {
+        crate::world::chunk::WORLD_MIN_Y
+    }
 
     /// Java `MovingPistonBlock.getCollisionShape`: the collision boxes of
     /// piston-moved blocks that may reach into `min..max`, with the cell
@@ -52,7 +60,12 @@ pub trait BlockSource {
 impl BlockSource for World {
     #[inline]
     fn block(&self, p: IVec3) -> Option<Block> {
-        self.get_block(p)
+        self.block_or_void(p)
+    }
+
+    #[inline]
+    fn min_y(&self) -> i32 {
+        World::min_y(self)
     }
 
     fn moving_boxes(&self, min: DVec3, max: DVec3, f: &mut dyn FnMut(IVec3, DVec3, DVec3)) {
@@ -112,6 +125,17 @@ fn moving_outside<W: BlockSource + ?Sized>(
         }
     });
 }
+
+/// `Entity.checkBelowWorld`: more than 64 blocks under the world's bottom,
+/// where living things are hurt every tick (`onBelowWorld`) and everything
+/// else is gone.
+#[inline]
+pub fn below_world<W: BlockSource + ?Sized>(world: &W, pos: DVec3) -> bool {
+    pos.y < f64::from(world.min_y() - VOID_DEPTH)
+}
+
+/// How far under the world's bottom the void starts to kill.
+pub const VOID_DEPTH: i32 = 64;
 
 /// Axis-aligned box size: half width on X/Z, full height on Y.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -198,6 +222,16 @@ impl CollisionContext {
 const CELL_GENERAL: u8 = 0;
 const CELL_EMPTY: u8 = 1;
 const CELL_BLOCK: u8 = 2;
+/// v1.14 Track 3: a cactus, whose box (`CactusBlock.SHAPE_COLLISION`, a
+/// column 14 wide and 15 high, as a honey block's) leaves room to touch it
+/// in its own cell.
+const CELL_INSET: u8 = 3;
+
+/// A cactus of any age. (`world::hazards` has the quick answer, and asks
+/// here for its shapes.)
+fn is_cactus(b: Block) -> bool {
+    crate::commands::blocks::state_java_id(b) == Some("cactus")
+}
 
 fn cell_classes() -> &'static [u8] {
     static CLASSES: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
@@ -216,7 +250,9 @@ fn cell_classes() -> &'static [u8] {
                     || b == r::MOVING
                     || b == Block::HONEY_BLOCK
                     || b.kind() == RenderKind::Shaped;
-                if special {
+                if is_cactus(b) {
+                    CELL_INSET
+                } else if special {
                     CELL_GENERAL
                 } else if b.is_solid() && crate::world::petals::state(b).is_none() {
                     CELL_BLOCK
@@ -241,6 +277,7 @@ pub(crate) fn cell_boxes_context<W: BlockSource + ?Sized>(
         match cell_classes()[usize::from(block.0)] {
             CELL_EMPTY => return,
             CELL_BLOCK => return f(lo, lo + DVec3::new(1.0, block.height(), 1.0)),
+            CELL_INSET => return f(lo + DVec3::new(1.0, 0.0, 1.0) / 16.0, lo + DVec3::splat(15.0 / 16.0)),
             _ => {}
         }
     }
@@ -368,6 +405,7 @@ fn cell_boxes_general<W: BlockSource + ?Sized>(
                 f(lo + v(bx.min), lo + v(bx.max));
             }
         }
+        Some(b) if is_cactus(b) => f(lo + DVec3::new(1.0, 0.0, 1.0) / 16.0, lo + DVec3::splat(15.0 / 16.0)),
         Some(b) => f(lo, lo + DVec3::new(1.0, b.height(), 1.0)),
     }
 }
@@ -386,7 +424,7 @@ pub fn collision_top<W: BlockSource + ?Sized>(world: &W, p: IVec3) -> Option<f64
 fn boxes_near<W: BlockSource + ?Sized>(world: &W, min: DVec3, max: DVec3, f: impl FnMut(DVec3, DVec3)) {
     boxes_near_context(world, min, max, None, f);
 }
-fn boxes_near_context<W: BlockSource + ?Sized>(
+pub(crate) fn boxes_near_context<W: BlockSource + ?Sized>(
     world: &W,
     min: DVec3,
     max: DVec3,
@@ -419,6 +457,11 @@ pub fn full_collision<W: BlockSource + ?Sized>(world: &W, p: IVec3) -> bool {
         full |= min.abs_diff_eq(lo, 1e-9) && max.abs_diff_eq(hi, 1e-9);
     });
     full
+}
+
+/// [`full_collision`] of `b` on its own.
+pub fn fills_cell(b: Block) -> bool {
+    full_collision(&Lone(b), IVec3::ZERO)
 }
 
 /// Whether the box at `pos` overlaps any solid (or unloaded) block.

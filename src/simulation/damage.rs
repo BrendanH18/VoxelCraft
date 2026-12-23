@@ -605,6 +605,13 @@ impl Cause {
     pub const HOT_FLOOR: Cause = Cause::new(DamageType::HotFloor, "discovered the floor was lava");
     /// A lit campfire (`CampfireBlock.entityInside`, `campfire()`).
     pub const CAMPFIRE: Cause = Cause::new(DamageType::Campfire, "went up in flames");
+    /// v1.14 Track 3: a cactus (`CactusBlock.entityInside`).
+    pub const CACTUS: Cause = Cause::new(DamageType::Cactus, "was pricked to death");
+    /// A sweet berry bush moved through (`SweetBerryBushBlock.entityInside`).
+    pub const SWEET_BERRY_BUSH: Cause =
+        Cause::new(DamageType::SweetBerryBush, "was poked to death by a sweet berry bush");
+    /// The eyes inside a suffocating block (`Entity.isInWall`).
+    pub const IN_WALL: Cause = Cause::new(DamageType::InWall, "suffocated in a wall");
     pub const STARVE: Cause = Cause::new(DamageType::Starve, super::survival::CAUSE_STARVE);
     /// v1.7 Track 5: beyond the world border's safe zone
     /// (`LivingEntity.baseTick`, `outOfBorder()`).

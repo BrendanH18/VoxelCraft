@@ -889,6 +889,15 @@ impl Entities {
                     d.fire = d.fire.max(100);
                 }
             }
+            // v1.14 Track 3: a campfire's hit is `#ignites_armor_stands` too.
+            let (min, max) = STAND_SHAPE.aabb(d.pos);
+            if crate::world::hazards::touching(world, min, max).campfire > 0.0 {
+                if d.fire > 0 {
+                    hurt += 0.15;
+                } else {
+                    d.fire = d.fire.max(100);
+                }
+            }
             if touched.lava {
                 d.fire = d.fire.max(300);
             }
@@ -898,7 +907,7 @@ impl Entities {
             if hurt > 0.0 {
                 burns.push((i, hurt));
             }
-            if d.pos.y < -128.0 {
+            if crate::physics::below_world(world, d.pos) {
                 gone.push(i);
             }
         }
@@ -943,6 +952,13 @@ impl Entities {
             // (`ItemFrame.dropItem`); a painting posts nothing.
             if matches!(self.decor[i].kind, Kind::Frame { .. }) {
                 self.post_decor_event(i, GameEvent::BlockChange, EventSource::NONE);
+            }
+            // v1.14 Track 3: `ArmorStand.hurtServer` in the void: `kill`,
+            // which drops nothing.
+            if self.decor[i].kind == Kind::Stand && crate::physics::below_world(world, self.decor[i].pos) {
+                self.post_decor_event(i, GameEvent::EntityDie, EventSource::NONE);
+                self.decor.swap_remove(i);
+                continue;
             }
             self.break_decor(i, drops, drops);
         }
@@ -1112,6 +1128,10 @@ struct Wrapped<'a, W: BlockSource + ?Sized>(&'a W);
 impl<W: BlockSource + ?Sized> BlockSource for Wrapped<'_, W> {
     fn block(&self, p: IVec3) -> Option<Block> {
         self.0.block(p)
+    }
+
+    fn min_y(&self) -> i32 {
+        self.0.min_y()
     }
 
     fn fast_lava(&self) -> bool {

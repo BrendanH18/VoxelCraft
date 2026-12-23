@@ -152,18 +152,7 @@ pub fn damage(b: Block) -> Option<f32> {
 /// overlaps (0 when none).
 pub fn contact_damage(world: &World, player: &crate::player::Player) -> f32 {
     let (min, max) = player.collision_shape().aabb(player.pos);
-    let (lo, hi) = (min.floor().as_ivec3(), (max - DVec3::splat(1e-6)).floor().as_ivec3());
-    let mut best = 0.0f32;
-    for y in lo.y..=hi.y {
-        for z in lo.z..=hi.z {
-            for x in lo.x..=hi.x {
-                if let Some(d) = world.get_block(IVec3::new(x, y, z)).and_then(damage) {
-                    best = best.max(d);
-                }
-            }
-        }
-    }
-    best
+    crate::world::hazards::touching(world, min, max).campfire
 }
 
 impl World {

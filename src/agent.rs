@@ -522,7 +522,7 @@ impl Agent {
                 self.session.stop_riding(entities);
                 self.previous_pos = self.session.player.pos;
                 self.session.player.vel = DVec3::ZERO;
-                self.session.vitals.reset_fall();
+                self.session.vitals.arrive_at(self.session.player.pos.y);
             }
             Command::Rotate(turn) => command::rotate(&mut self.session.player, turn)?,
             Command::SpawnPoint(pos, rotation) => {
@@ -1286,7 +1286,7 @@ impl Agent {
             let jumpable = entities.rides_jumpable(self.session.id, &self.session.player);
             self.session.player.ride_tick(input, jumpable);
             entities.mount_input(self.session.id, &self.session.player, input, &self.session.inventory, self.selected);
-            entities.seat_player(&mut self.session.player, self.session.id);
+            entities.seat_player(world, &mut self.session.player, self.session.id);
             self.session.player.refresh_riding_contact(world);
         }
         self.session.count_movement(before, world, entities);
@@ -1356,7 +1356,11 @@ impl Agent {
         // stalactites), as `damage_player_armored` does for the host.
         // v1.0 R2: Poison and Wither first, as the rule tick's effects came
         // first before they went through the hurt path.
+        // v1.14 Track 3: the void and a smothering block before those, as in
+        // `LivingEntity.baseTick`.
         for (damage, cause) in [
+            (hurts.void, Cause::OUT_OF_WORLD),
+            (hurts.in_wall, Cause::IN_WALL),
             (hurts.poison, Cause::MAGIC),
             (hurts.wither, Cause::WITHER),
             (hurts.magic, Cause::MAGIC),
@@ -1370,6 +1374,8 @@ impl Agent {
             (hurts.fire, Cause::IN_FIRE),
             (hurts.hot_floor, Cause::HOT_FLOOR),
             (hurts.campfire, Cause::CAMPFIRE),
+            (hurts.cactus, Cause::CACTUS),
+            (hurts.berries, Cause::SWEET_BERRY_BUSH),
             (hurts.burn, Cause::ON_FIRE),
             (hurts.starve, Cause::STARVE),
         ] {
@@ -1472,7 +1478,7 @@ impl Agent {
         self.session.player.pos = pos;
         self.previous_pos = pos;
         self.session.player.vel = DVec3::ZERO;
-        self.session.vitals.reset_fall();
+        self.session.vitals.reset_fall_at(pos.y);
         self.damage(crate::entity::pearl::DAMAGE, Cause::ENDER_PEARL);
         if self.session.vitals.is_dead() {
             self.drop_everything(entities);

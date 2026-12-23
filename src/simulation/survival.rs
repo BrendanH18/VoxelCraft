@@ -15,6 +15,9 @@ const DROWN_DAMAGE: f32 = 2.0;
 const DROWN_INTERVAL: f32 = 1.0;
 /// Damage per hit while in lava; hurt immunity spaces hits 0.5 s apart.
 const LAVA_DAMAGE: f32 = 4.0;
+/// v1.14 Track 3: `LivingEntity.onBelowWorld`'s `out_of_world` damage each
+/// tick, which the hurt cooldown spaces as well.
+pub const VOID_DAMAGE: f32 = 4.0;
 /// Full hunger bar, in half drumsticks.
 pub const MAX_FOOD: f32 = 20.0;
 /// Hunger and saturation of a fresh player (Minecraft's).
@@ -144,6 +147,15 @@ pub struct Env {
     pub on_magma: bool,
     /// Fire damage of a lit campfire the body touches (`CampfireBlock.entityInside`).
     pub campfire: f32,
+    /// v1.14 Track 3: more than 64 blocks under the world
+    /// (`Entity.checkBelowWorld`).
+    pub below_world: bool,
+    /// The eyes are inside a suffocating block (`LivingEntity.isInWall`).
+    pub in_wall: bool,
+    /// Touching a cactus.
+    pub cactus: bool,
+    /// Moving through a grown sweet berry bush.
+    pub berries: bool,
     /// Damage of a stalactite that landed on the body this tick.
     pub stalactite: f32,
     /// Standing on a hay bale, which cushions a landing.
@@ -199,6 +211,14 @@ pub struct Hurts {
     pub hot_floor: f32,
     /// Touching a lit campfire (`campfire`).
     pub campfire: f32,
+    /// v1.14 Track 3: under the world, in Creative too (`out_of_world`).
+    pub void: f32,
+    /// Smothering in a block (`in_wall`).
+    pub in_wall: f32,
+    /// Touching a cactus (`cactus`).
+    pub cactus: f32,
+    /// Moving through a sweet berry bush (`sweet_berry_bush`).
+    pub berries: f32,
     pub starve: f32,
     pub freeze: f32,
     /// A falling stalactite (`DamageTypes.FALLING_STALACTITE`).
@@ -1126,9 +1146,20 @@ impl Vitals {
         if env.on_magma && !env.frost_walker && !creative {
             hurts.hot_floor = 1.0;
         }
-        // Campfires hurt without setting anyone alight.
-        if env.campfire > 0.0 && !creative {
+        // Campfires hurt without setting anyone alight, and Frost Walker's
+        // `damage_immunity` (`#burn_from_stepping`) covers them too.
+        if env.campfire > 0.0 && !env.frost_walker && !creative {
             hurts.campfire = env.campfire;
+        }
+        // v1.14 Track 3: `LivingEntity.onBelowWorld`'s 4 spare nobody.
+        if env.below_world {
+            hurts.void = VOID_DAMAGE;
+        }
+        if !creative {
+            let one = |hurt: bool| if hurt { 1.0 } else { 0.0 };
+            hurts.in_wall = one(env.in_wall);
+            hurts.cactus = one(env.cactus);
+            hurts.berries = one(env.berries);
         }
         if !creative {
             hurts.stalactite = env.stalactite;
@@ -1271,7 +1302,9 @@ impl Vitals {
         self.impulse_grace = v["grace"].as_u64().unwrap_or(0).min(u64::from(u32::MAX)) as u32;
     }
 
-    /// Forgets the height a fall started from (after a teleport).
+    /// Forgets a fall (`Entity.resetFallDistance`), and where the feet were:
+    /// for a player on its way out of a level. [`Vitals::arrive_at`] follows
+    /// where the trip ends.
     pub fn reset_fall(&mut self) {
         self.critical_fall_distance = 0.0;
         self.previous_fall_y = None;
@@ -1281,6 +1314,31 @@ impl Vitals {
     pub fn use_totem(&mut self) {
         self.totems_used = self.totems_used.wrapping_add(1);
         self.totem_burst = crate::particles::TOTEM_TICKS;
+    }
+
+    /// v1.14 Track 3: [`Vitals::reset_fall`] for a teleport that ends at feet
+    /// height `y` (`ThrownEnderpearl.onHit`, chorus fruit, an End gateway).
+    pub fn reset_fall_at(&mut self, y: f64) {
+        self.critical_fall_distance = 0.0;
+        self.arrive_at(y);
+    }
+
+    /// v1.14 Track 3: a teleport put the feet at `y`. The distance fallen so
+    /// far stays, as Java's `fallDistance` does through `/tp` and a Nether
+    /// portal, and the next move is measured from here, so a fall's first
+    /// tick counts.
+    pub fn arrive_at(&mut self, y: f64) {
+        self.previous_fall_y = Some(y);
+    }
+
+    /// v1.14 Track 3: `ServerPlayer.isFallDamageResettingPortal` and the
+    /// other ways out of a level: only a Nether portal the player had to
+    /// stand in and a command keep the distance fallen.
+    pub fn depart(&mut self, keeps_fall: bool) {
+        self.previous_fall_y = None;
+        if !keeps_fall {
+            self.critical_fall_distance = 0.0;
+        }
     }
 
     /// Full health and air, alive, no experience, nothing pending. v1.7

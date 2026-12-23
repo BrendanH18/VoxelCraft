@@ -231,11 +231,10 @@ fn every_property_of_javas_is_accepted() {
 }
 
 /// The values the game has no state for, of properties it keeps. What hangs
-/// on a side is on one at least; the game's lava has three steps for Java's
-/// six (`level` 2, 4 and 6), and a falling fluid is always whole (8).
+/// on a side is on one at least, and a falling fluid is always whole (8).
 const REFUSED: &[&str] = &[
     "glow_lichen: down=false",
-    "lava: level=1 level=3 level=5 level=7 level=9 level=10 level=11 level=12 level=13 level=14 level=15",
+    "lava: level=9 level=10 level=11 level=12 level=13 level=14 level=15",
     "resin_clump: down=false",
     "sculk_vein: down=false",
     "vine: south=false",

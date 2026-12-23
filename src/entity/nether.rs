@@ -2751,6 +2751,7 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
     }
     m.restore_fall_distance(v["fall_distance"].as_f64().unwrap_or(0.0));
     m.portal_cooldown = super::portal_travel::saved_cooldown(&v["portal_cooldown"]);
+    m.free_itself_after_loading();
     Some(m)
 }
 

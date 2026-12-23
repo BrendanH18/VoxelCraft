@@ -902,8 +902,7 @@ impl Strongholds {
         }
         *self.moved[i].get_or_init(|| {
             let forks = self.forks.get_or_init(|| java_rings(self.ring_seed).into_iter().map(|(_, f)| f).collect());
-            let search = if biomes.one_biome() { one_biome_search } else { biome_search };
-            search(biomes, ring, forks[i])
+            biome_search(biomes, ring, forks[i])
         })
     }
 

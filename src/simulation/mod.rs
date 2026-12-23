@@ -383,10 +383,27 @@ pub fn tick_player(
     PlayerStep { moved, hurts: vitals.tick(TICK_SECONDS as f32, &env, creative) }
 }
 
+/// v1.14 Track 3: `LivingEntity.isInWall` for a player: the eyes are in a
+/// suffocating block. A sleeper or a spectator smothers in none.
+pub fn player_in_wall(player: &Player, world: &World) -> bool {
+    !player.noclip
+        && !player.sleeping
+        && crate::world::hazards::in_wall(world, player.eye(), player.collision_shape().half_width * 2.0)
+}
+
 /// Collect survival inputs after movement; `moved` is horizontal distance for this step.
 pub fn player_environment(player: &Player, world: &World, moved: f64) -> Env {
+    use crate::world::hazards;
     use crate::world::utilities::Contents;
-    let cauldron = world.cauldron_contents_around(player.pos, player.collision_shape().aabb(player.pos).1.y);
+    let (min, max) = player.collision_shape().aabb(player.pos);
+    let cauldron = world.cauldron_contents_around(player.pos, max.y);
+    // v1.14 Track 3: `Entity.isAffectedByBlocks`: a spectator passes
+    // through them all.
+    let contact = if player.noclip {
+        hazards::Contact::default()
+    } else {
+        hazards::touching_or_met(world, min, max, &player.swept_blocks)
+    };
     Env {
         y: player.pos.y,
         on_ground: player.on_ground,
@@ -401,11 +418,15 @@ pub fn player_environment(player: &Player, world: &World, moved: f64) -> Env {
         in_soul_fire: player.in_soul_fire(world),
         on_magma: player.on_ground
             && !player.sneaking
-            && world.get_block((player.pos - DVec3::Y * 0.01).floor().as_ivec3())
-                == Some(crate::world::block::Block::MAGMA),
+            && player.vehicle.is_none()
+            && hazards::hot_floor(world, player.on_pos_legacy(world)),
         on_honey: player.on_honey(world),
         on_slime: player.on_slime(world),
-        campfire: crate::world::utilities::campfire::contact_damage(world, player),
+        campfire: contact.campfire,
+        below_world: crate::physics::below_world(world, player.pos),
+        in_wall: player_in_wall(player, world),
+        cactus: contact.cactus,
+        berries: contact.berries && hazards::pricks(moved),
         stalactite: {
             let (min, max) = player.collision_shape().aabb(player.pos);
             world.stalactite_damage(min, max)

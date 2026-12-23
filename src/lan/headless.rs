@@ -217,7 +217,7 @@ impl HeadlessHost {
                 agent.session.player.pos = p;
                 agent.session.player.vel = DVec3::ZERO;
                 agent.previous_pos = p;
-                agent.session.vitals.reset_fall();
+                agent.session.vitals.arrive_at(p.y);
             }
         }
     }

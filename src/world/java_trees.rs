@@ -783,7 +783,7 @@ fn cactus_survives(level: &mut Overlay, p: IVec3) -> bool {
         }
     }
     let below = level.get(p - IVec3::Y);
-    (below == Block::CACTUS || jf::in_tag("sand", below)) && !level.get(p + IVec3::Y).is_fluid()
+    (below.canonical() == Block::CACTUS || jf::in_tag("sand", below)) && !level.get(p + IVec3::Y).is_fluid()
 }
 
 /// Java 26.4's `#forest_rock_can_place_on`: `#substrate_overworld` (the

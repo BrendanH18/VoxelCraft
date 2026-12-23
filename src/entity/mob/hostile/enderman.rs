@@ -337,7 +337,7 @@ impl Mob {
         if !world.loaded(cell) {
             return false;
         }
-        let min_y = crate::world::chunk::WORLD_MIN_Y;
+        let min_y = world.min_y();
         let mut ground = None;
         while cell.y > min_y {
             cell -= IVec3::Y;

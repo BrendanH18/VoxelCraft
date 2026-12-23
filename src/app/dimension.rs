@@ -743,7 +743,12 @@ impl Game {
         self.arrival = Some(arrival);
         self.body.actions.reset();
         self.session.player.vel = DVec3::ZERO;
-        self.session.vitals.reset_fall();
+        let keeps_fall = match arrival {
+            Arrival::Portal(_) | Arrival::PortalAt(..) => self.gamerules.nether_portal_keeps_fall(),
+            Arrival::Command { .. } => true,
+            _ => false,
+        };
+        self.session.vitals.depart(keeps_fall);
         true
     }
 
@@ -1139,7 +1144,7 @@ impl Game {
             self.session.player.vel = DVec3::ZERO;
         }
         self.session.player.flying = self.session.player.flying && self.session.mode.can_fly();
-        self.session.vitals.reset_fall();
+        self.session.vitals.arrive_at(self.session.player.pos.y);
         self.arrival = None;
         if let Some(at) = ticket_at {
             self.place_portal_ticket(at);

@@ -132,8 +132,8 @@ impl ItemEntity {
         self.health > 0
     }
 
-    /// Steps physics; returns `false` when the item is gone (burnt or
-    /// expired).
+    /// Steps physics; returns `false` when the item is gone (burnt, pricked
+    /// to bits by a cactus, expired or under the world).
     pub fn update<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W) -> bool {
         self.update_among(dt, world, &[])
     }
@@ -146,7 +146,9 @@ impl ItemEntity {
         let dtf = dt as f32;
         self.age += dtf;
         self.pickup_delay = (self.pickup_delay - dtf).max(0.0);
+        // v1.14 Track 3: `Entity.checkBelowWorld` discards it.
         if self.age >= LIFETIME
+            || physics::below_world(world, self.pos)
             || (self.stack.hurt_by(crate::simulation::damage::DamageType::InFire)
                 && physics::touches_block(world, self.pos, SHAPE, |b| b.is_lava() || b.is_fire()))
         {
@@ -218,7 +220,9 @@ impl ItemEntity {
             self.vel.x *= f;
             self.vel.z *= f;
         }
-        true
+        // v1.14 Track 3: a cactus takes 1 of its 5 health every tick.
+        let (min, max) = SHAPE.aabb(self.pos);
+        !crate::world::hazards::touching(world, min, max).cactus || self.hurt(1.0)
     }
 
     /// Whether the player's box (feet at `player`, 0.6 x 1.8) grown by

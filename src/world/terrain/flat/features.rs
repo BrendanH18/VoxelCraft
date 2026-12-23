@@ -148,7 +148,7 @@ pub(super) fn stays(b: Block, below: Block) -> bool {
     };
     let c = plain(b);
     if c == Block::CACTUS {
-        return below == Block::CACTUS || jf::in_tag("sand", below);
+        return below.canonical() == Block::CACTUS || jf::in_tag("sand", below);
     }
     if matches!(c, ob::AZALEA | ob::FLOWERING_AZALEA | ob::SMALL_DRIPLEAF | ob::BIG_DRIPLEAF | ob::BIG_DRIPLEAF_STEM)
         && (matches!(below, Block::CLAY | ob::MOSS_BLOCK) || ob::dirt_like(below))

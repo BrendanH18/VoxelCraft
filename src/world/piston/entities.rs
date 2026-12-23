@@ -95,7 +95,11 @@ struct NoClip<'a> {
 
 impl BlockSource for NoClip<'_> {
     fn block(&self, p: IVec3) -> Option<Block> {
-        self.world.get_block(p)
+        self.world.block_or_void(p)
+    }
+
+    fn min_y(&self) -> i32 {
+        self.world.min_y()
     }
 
     fn moving_boxes(&self, min: DVec3, max: DVec3, f: &mut dyn FnMut(IVec3, DVec3, DVec3)) {

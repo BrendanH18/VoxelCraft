@@ -1462,7 +1462,7 @@ impl Game {
                             // v1.11 Track 0: a dedicated server's new player
                             // starts at the world spawn (`PlayerSpawnFinder`).
                             let start = if self.has_host() {
-                                self.session.player.pos + DVec3::new(2.0, 0.0, 0.0)
+                                self.beside_host()
                             } else {
                                 self.world_spawn_point(self.lan.mode)
                             };

@@ -598,9 +598,15 @@ impl Game {
         use voxelcraft::simulation::damage::Cause;
         // v1.0 R2: Poison (magic) and Wither through the full hurt path,
         // first, as the rule tick's effects came first before.
-        for (damage, cause) in
-            [(hurts.poison, Cause::MAGIC), (hurts.wither, Cause::WITHER), (hurts.magic, Cause::MAGIC)]
-        {
+        // v1.14 Track 3: after the void and a smothering block, which
+        // `LivingEntity.baseTick` checks before its effects.
+        for (damage, cause) in [
+            (hurts.void, Cause::OUT_OF_WORLD),
+            (hurts.in_wall, Cause::IN_WALL),
+            (hurts.poison, Cause::MAGIC),
+            (hurts.wither, Cause::WITHER),
+            (hurts.magic, Cause::MAGIC),
+        ] {
             if damage > 0.0 {
                 let before = self.session.vitals.health;
                 self.damage_player_armored(damage, cause);
@@ -667,6 +673,8 @@ impl Game {
             (hurts.fire, Cause::IN_FIRE),
             (hurts.hot_floor, Cause::HOT_FLOOR),
             (hurts.campfire, Cause::CAMPFIRE),
+            (hurts.cactus, Cause::CACTUS),
+            (hurts.berries, Cause::SWEET_BERRY_BUSH),
             (hurts.burn, Cause::ON_FIRE),
             (hurts.starve, Cause::STARVE),
         ] {
@@ -737,15 +745,17 @@ impl Game {
     /// every player of the level outside it and past its safe zone.
     fn border_damage(&mut self) {
         use voxelcraft::simulation::damage::Cause;
-        let hurt = |border: &crate::world::border::WorldBorder, s: &voxelcraft::session::PlayerSession| {
+        let hurt = |world: &voxelcraft::world::World, s: &voxelcraft::session::PlayerSession| {
             if s.vitals.is_dead() {
                 return None;
             }
             let (min, max) = s.player.collision_shape().aabb(s.player.pos);
-            border.damage(s.player.pos.x, s.player.pos.z, min, max)
+            let damage = world.border.damage(s.player.pos.x, s.player.pos.z, min, max)?;
+            // v1.14 Track 3: whoever smothers in a block takes that instead.
+            (!voxelcraft::simulation::player_in_wall(&s.player, world)).then_some(damage)
         };
         if self.has_host()
-            && let Some(damage) = hurt(&self.world.border, &self.session)
+            && let Some(damage) = hurt(&self.world, &self.session)
         {
             self.damage_player_armored(damage, Cause::OUTSIDE_BORDER);
         }
@@ -760,7 +770,9 @@ impl Game {
         for bot in self.agents.players.values_mut().filter(|b| b.active && !b.agent.session.vitals.is_dead()) {
             let s = &bot.agent.session;
             let (min, max) = s.player.collision_shape().aabb(s.player.pos);
-            if let Some(damage) = self.world.border.damage(s.player.pos.x, s.player.pos.z, min, max) {
+            if let Some(damage) = self.world.border.damage(s.player.pos.x, s.player.pos.z, min, max)
+                && !voxelcraft::simulation::player_in_wall(&s.player, &self.world)
+            {
                 bot.agent.hurt(damage, Cause::OUTSIDE_BORDER, DVec3::ZERO, &mut self.mobs.entities);
             }
         }

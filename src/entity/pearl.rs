@@ -222,7 +222,7 @@ impl Pearl {
                 return false;
             }
         }
-        self.age < MAX_FLIGHT && self.pos.y > -128.0
+        self.age < MAX_FLIGHT && !crate::physics::below_world(world, self.pos)
     }
 }
 

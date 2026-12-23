@@ -961,7 +961,7 @@ impl Mob {
             !world.block(p).is_some_and(|b| b.holds_water())
                 && caps.malus.get(super::path::static_type(world, p)) == 0.0
         };
-        let in_world = |p: IVec3| (crate::world::chunk::WORLD_MIN_Y..crate::world::chunk::WORLD_MAX_Y).contains(&p.y);
+        let in_world = |p: IVec3| (world.min_y()..crate::world::chunk::WORLD_MAX_Y).contains(&p.y);
         let mut best: Option<(f32, IVec3)> = None;
         for _ in 0..10 {
             let Some(d) = direction_within(rng, f64::from(h), v, 0, view) else { continue };

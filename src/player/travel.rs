@@ -850,18 +850,14 @@ impl Player {
     /// `LocalPlayer.suffocatesAt`: a suffocating block's collision in the
     /// column `cell` over the body's height.
     fn suffocates_at<W: BlockSource + ?Sized>(&self, world: &W, cell: IVec3) -> bool {
-        use crate::datapack::game_tags::{BlockTag, block};
         let (bmin, bmax) = self.collision_shape().aabb(self.pos);
         let min = DVec3::new(cell.x as f64, bmin.y, cell.z as f64) + DVec3::splat(JAVA_EPSILON);
         let max = DVec3::new(cell.x as f64 + 1.0, bmax.y, cell.z as f64 + 1.0) - DVec3::splat(JAVA_EPSILON);
         let mut boxes = Vec::new();
         physics::colliders_context(world, min, max, Some(self.collision_context()), &mut boxes);
         boxes.iter().any(|c| {
-            world.block(c.cell).is_none_or(|b| match block(BlockTag::CausesSuffocation, b) {
-                Some(true) => physics::full_collision(world, c.cell),
-                Some(false) => false,
-                None => b.is_opaque() && b.is_solid(),
-            }) && c.min.cmplt(max).all()
+            world.block(c.cell).is_none_or(|b| crate::world::hazards::suffocating(world, c.cell, b))
+                && c.min.cmplt(max).all()
                 && c.max.cmpgt(min).all()
         })
     }
@@ -1328,8 +1324,9 @@ impl Player {
         }
     }
 
-    /// `Entity.getOnPosLegacy`: the block a landing or a step is on.
-    pub fn standing_on<W: BlockSource + ?Sized>(&self, world: &W) -> IVec3 {
+    /// `Entity.getOnPosLegacy`: the block that holds the feet up, whose
+    /// `stepOn` runs, even with the body's middle over its edge.
+    pub fn on_pos_legacy<W: BlockSource + ?Sized>(&self, world: &W) -> IVec3 {
         self.on_pos(world, 0.2)
     }
 

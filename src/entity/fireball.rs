@@ -261,7 +261,7 @@ impl Fireball {
         if let Some(slide) = super::projectile::honey(world, self.pos, size / 2.0, size, self.vel / 20.0) {
             self.vel = slide * 20.0;
         }
-        self.age < LIFETIME && self.pos.y > -64.0
+        self.age < LIFETIME && !crate::physics::below_world(world, self.pos)
     }
 
     /// Blaze fireballs burn whoever they touch. Ghast fireballs explode.

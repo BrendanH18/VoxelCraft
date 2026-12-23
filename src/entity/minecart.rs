@@ -765,7 +765,7 @@ impl Minecart {
     /// Java `AbstractMinecart.getDismountLocationForPassenger` for a standing, crouching or
     /// swimming player: the first of the eight cells around the cart (sideways first), at
     /// the heights 0, +1, -1 (0, +1 swimming), whose floor is valid and whose box is free.
-    fn dismount_position(&self, world: &World) -> DVec3 {
+    pub(super) fn dismount_position(&self, world: &World) -> DVec3 {
         // A cushion keeps `Entity.getDismountLocationForPassenger`: its
         // centre, at the top of its box.
         if self.kind.cushion().is_some() {
@@ -883,9 +883,6 @@ impl Minecart {
             self.vel = slide;
             self.fall_distance = 0.0;
             self.honey_sliding = true;
-        }
-        if self.pos.y < -64.0 {
-            self.damage = 100.0;
         }
     }
 
@@ -2082,7 +2079,36 @@ impl super::Entities {
         // A lit TNT cart explodes and is gone.
         let mut i = 0;
         while i < self.minecarts.len() {
-            let void = self.minecarts[i].pos.y < -64.0;
+            // `AbstractMinecart.tick` and `AbstractBoat`'s `Entity.baseTick`:
+            // `checkBelowWorld` discards a vehicle, dropping nothing.
+            let void = physics::below_world(world, self.minecarts[i].pos);
+            // v1.14 Track 3: `applyEffectsFromBlocks`, which a boat runs
+            // twice a tick (`AbstractBoat.tick`) and so does a cart
+            // (`AbstractMinecart.move` and `OldMinecartBehavior.tick`). Each
+            // time a cactus's 1 damage counts ten towards the 40 that break
+            // a vehicle (`VehicleEntity.hurtServer`).
+            let (min, max) = self.minecarts[i].aabb();
+            let pricked = self.minecarts[i].kind.cushion().is_none()
+                && !void
+                && crate::world::hazards::touching(world, min, max).cactus;
+            if pricked {
+                self.minecarts[i].damage += 20.0;
+            }
+            let moving = self.minecarts[i].vel.with_y(0.0).length_squared() >= 0.01;
+            if pricked && self.minecarts[i].damage > 40.0 && self.minecarts[i].kind.boat().is_none() {
+                if self.minecarts[i].kind == CartKind::Tnt && moving {
+                    // `MinecartTNT.destroy`: a moving one is primed.
+                    if self.tnt_explodes && self.minecarts[i].fuse.is_none() {
+                        let fuse = self.rng.next_int(20) + self.rng.next_int(20);
+                        self.minecarts[i].fuse = Some(fuse as u16);
+                    }
+                } else {
+                    let (id, item, pos) = (self.minecarts[i].id, self.minecarts[i].kind.item(), self.minecarts[i].pos);
+                    self.drop_cart(i, item, pos, true);
+                    self.clear_cart(id);
+                    continue;
+                }
+            }
             // `VehicleEntity.destroy`: a boat past 40 damage drops its own
             // item (Java 26.3 has no planks-and-sticks break) and, from a
             // chest boat, its contents (`chestVehicleDestroyed`).
@@ -2092,10 +2118,7 @@ impl super::Entities {
                 self.clear_cart(id);
                 continue;
             }
-            // Carts mark themselves broken below the world; boats never take
-            // that damage, so remove any vehicle that fell into the void.
-            let boat = self.minecarts[i].kind.boat().is_some();
-            if self.minecarts[i].fuse == Some(0) || void && (boat || self.minecarts[i].damage > 40.0) {
+            if self.minecarts[i].fuse == Some(0) || void {
                 let cart = self.minecarts.swap_remove(i);
                 self.clear_cart(cart.id);
                 // `MinecartTNT.explode`: without `tnt_explodes` a primed cart
@@ -2494,8 +2517,8 @@ mod tests {
     fn boats_that_fall_below_the_world_are_removed_like_carts() {
         let mut w = world();
         let mut e = super::super::Entities::new(1);
-        e.minecarts.push(Minecart::new(7, CartKind::Boat { wood: 0, chest: true }, DVec3::new(5., -70., 5.)));
-        e.minecarts.push(Minecart::new(8, CartKind::Rideable, DVec3::new(9., -70., 9.)));
+        e.minecarts.push(Minecart::new(7, CartKind::Boat { wood: 0, chest: true }, DVec3::new(5., -129., 5.)));
+        e.minecarts.push(Minecart::new(8, CartKind::Rideable, DVec3::new(9., -129., 9.)));
         e.tick_minecarts(&mut w, &[]);
         assert!(e.minecarts.is_empty(), "both vehicles are gone");
         assert!(e.items.is_empty(), "nothing drops into the void");
