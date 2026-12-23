@@ -543,7 +543,8 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(60);
         while !game.with_level(end, |g| {
             g.hold_ground(platform, 32);
-            g.ground_loaded(platform, 32)
+            // The columns the trip asks for lie between those of the wide look.
+            g.ground_loaded(platform, 32) && g.ground_loaded(platform, 2)
         }) {
             game.tick();
             assert!(Instant::now() < deadline, "the End loads");
