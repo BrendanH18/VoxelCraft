@@ -1481,8 +1481,7 @@ mod tests {
             (crate::weapons::TRIDENT, Aim::Trident),
             (Item::BREAD, Aim::None),
         ] {
-            let using =
-                Using { animation: UseAnimation::of(&Stack::new(held, 1)), off: false, ticks: 10, duration: LONGEST };
+            let using = Using { animation: UseAnimation::of(held), off: false, ticks: 10, duration: LONGEST };
             let look = PlayerAppearance { alpha: 1., held: Some(held), aim, using: Some(using), ..Default::default() };
             assert_eq!(arms(&still, &look), arms(&swimmer, &look), "{held:?}");
         }
