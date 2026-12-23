@@ -273,7 +273,8 @@ Map authors can put a book on a lectern or assign loot to a barrel in
 one `/setblock` command. An inline tag replaces the stored data, including
 any items. Use `/data merge block` for partial edits. Copying a chest
 with `/clone` keeps its name, lock and pending loot. Copying a lectern
-keeps the book and its open page. See the
+keeps the book and its open page, and copying a monster spawner its mob
+(v1.14). See the
 [placement examples](verification/2026-12-21-three-month-build.md#placing-a-block-with-stored-data).
 
 ### Creating a world
@@ -535,8 +536,9 @@ at. A CLI agent in Spectator mode uses `attack` for the same click, and
   0.5 s: falling sand and gravel can bury a player, and make traps for
   mobs. Leaves, glass and single slabs smother nobody
 - A monster spawner shows the mob it makes, turning in its cage, faster as
-  the next one comes near, while a player is within 16 blocks (v1.14). A
-  spawner put down new is an empty cage until a spawn egg is used on it.
+  the next one comes near, while a player is within 16 blocks, and the bars
+  behind it show (v1.14). A spawner put down new is an empty cage until a
+  spawn egg is used on it.
   Food on a campfire lies where it was put, and guests see it too
 - The void: under each dimension lies nothing. 64 blocks below its lowest
   block (y = -128 in the Overworld, y = -64 in the Nether and the End) the
