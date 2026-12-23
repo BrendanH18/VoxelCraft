@@ -8,7 +8,7 @@ own protocol; it does not connect to vanilla Minecraft servers.
 ## Host and join
 
 1. Load a world, press **Esc → Open to LAN**, select the joining players'
-   Survival/Creative mode (it starts at the world's default game mode),
+   game mode (it starts at the world's default game mode),
    Command Access and PvP, then **Start LAN World**.
    The pause menu and chat show the chosen port. The world keeps ticking
    while the host's menus are open after publishing, as in Java Edition.
@@ -322,11 +322,13 @@ on tag 37. Its State packet has optional fields for what a player is using
 or sees through, for more of a mob's look and for an evoker's fangs.
 Arrows, thrown potions and clouds in the State packet have an optional
 `colour` (three numbers from 0 to 255) when their potion has a colour of its
-own; its effects stay with the host. A guest's own state has an optional
+own; its effects stay with the host. A Spectral Arrow's row says `spectral`,
+for its colour and the sparks behind it. A guest's own state has an optional
 `cooldowns` (group, seconds left, seconds in all) for what a stack's own
-`use_cooldown` started. What its held and worn stacks add to its attributes
-isn't sent: the guest works that out from its inventory. Use the same build
-on both ends.
+`use_cooldown` started. A group's name over 128 bytes travels as its first 64
+and a hash, and the guest shortens its own stacks' names the same way. What
+its held and worn stacks add to its attributes isn't sent: the guest works
+that out from its inventory. Use the same build on both ends.
 Each frame starts with a
 little-endian `u32` payload length, followed by a packet byte. Maximum payload:
 256 KiB. Hello includes a `u16` protocol version, game version and profile;
@@ -392,6 +394,13 @@ takes either only from a spectator, refuses a speed that isn't a finite
 number in that range, and looks the name up among its players. No packet tag
 is used.
 
+Who watches a player goes along when that player changes level, and lets go
+of it there (`Entity.teleportSpectators`): the host's guests follow it, and
+the host, if it spectates, follows a guest. Until the one they watch has
+arrived they stay where it left. A player who dies or leaves the game is let
+go of at once, as in Java. A mob that goes through a portal is let go of,
+where Java takes its spectators along.
+
 Tag 37 (v1.14 Track 7, [record](verification/2026-12-22-v1.14-track-7-hands-view-hud.md)) measures each guest's latency for
 the Tab list's bars. Its first byte says which of two messages follows:
 
@@ -407,7 +416,9 @@ the Tab list's bars. Its first byte says which of two messages follows:
 A player's snapshot carries what either hand is using as `use`
 (`[animation, off-hand, ticks, length]`), which replaces `draw`,
 `draw_off` and `eat`, and a guest's own its `totems`, the count that starts
-the totem's turn over the view. `leave_bed` is the guest's Leave Bed button.
+the totem's turn over the view, with the stack that did it in `totem` when
+that isn't a plain Totem of Undying. The animation is the stack's own when
+its components choose one. `leave_bed` is the guest's Leave Bed button.
 
 Chunk packets contain three `i32` coordinates and `(u16 length, u16 block
 state)` RLE pairs totaling exactly 32³ cells. After Welcome the client asks
@@ -427,11 +438,16 @@ binary framing:
 - the player's own state (vitals, XP, effects, seat) and its open
   screen (container contents, work slots, brewing stand, merchant offers or
   vehicle storage);
-- other players as a lite pose: position, look, held item, armor, health,
-  sneaking, seat, arm swing and eating. Book and storage contents
-  are omitted from other players' equipment;
+- other players as a lite pose, the host's own as anyone's: position, look,
+  held item, armor, health, seat, arm swing, eating, sneaking, sprinting
+  (`sprint`), gliding and `pose` (Java's `DATA_POSE`, numbered 0 standing,
+  1 crouching, 2 swimming, 3 gliding, 4 spinning, 5 sleeping). The guest moves
+  their legs, body, wings and swim itself, as `RemotePlayer.tick` does. Book
+  and storage contents are omitted from other players' equipment, and a stack
+  whose text is over 2 KiB leaves out what isn't seen on it;
 - time, weather and nearby mobs. Each pose includes the mob's age group,
-  animation clock and light. It also carries the active appearance fields,
+  animation clock and light. In a frozen game (`/tick freeze`) a mob whose
+  clock stands still isn't animated. It also carries the active appearance fields,
   including a cold strider's coat and shiver, a piglin's hands and pose,
   conversion shake, an enderman's carried block and raised head, an
   illager's arms, a vex's charge, a ravager's bite, stun and roar, a copper
@@ -496,7 +512,8 @@ Seated clients take their position from the host instead of predicting walking,
 so boats, minecarts, pigs, striders, horses, llamas and camels work. Snapshots
 are capped (256 mobs, items and arrows, 128 of each other entity) within 160
 blocks; a crowded frame sheds extras, sign and shelf contents (sent again
-next tick), decorations, items, mob looks and then mobs rather than exceeding
+next tick), decorations, items, mob looks, mobs, the detail of the open
+screen's stacks and then that screen's contents rather than exceeding
 256 KiB. Dropping the larger looks leaves the pose fields intact. Dropping
 the whole list clears the guest's mobs. Both cases make the host retry the
 looks on the next snapshot.
@@ -521,8 +538,9 @@ and keeps the saved profile for recovery. Held books get first use of
 the inventory payload budget. The host opens a held book for the guest
 and accepts edits only after sending its full stack.
 
-An open Ender chest travels in the 256 KiB tick snapshot. The host
-reserves room for every slot's item and count, then sends as much
+An open Ender chest travels in the 256 KiB tick snapshot, and so does a
+chest or barrel. For an Ender chest, and for one whose stacks have over 64 KiB
+to say, the host reserves room for every slot's item and count, then sends as much
 detail as fits. A large shulker box can appear without its contents
 while the host keeps the full stack and processes clicks against it.
 
@@ -656,6 +674,10 @@ release build):
 ```sh
 cargo build --release && python3 tools/lan_check.py
 ```
+
+It still speaks protocol 6, which a host refuses today, so it has to be
+brought up to date before it can run again. The tests in `src/app/lan/` and
+`tests/lan_*.rs` cover what changed since.
 
 It checks join timing; two players racing for one chest stack, one block and
 its drop (items are conserved, the drop is picked up once); movement

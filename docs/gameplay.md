@@ -403,7 +403,8 @@ Hardcore's Spectate World leads here too.
   frame or other decoration, lit TNT or an End crystal to see what it sees,
   and click again to go on to another. Sneak to let go. A creeper sees in
   green squares, a spider through many eyes, and an enderman in reversed
-  colours; F4 turns that off.
+  colours; F4 turns that off. When a player you watch goes to another
+  dimension you go there too, and let go of them.
 - **Highlight Players**, once it has a key, outlines every player while held.
 
 LAN guests can do all of this. On a controller, LB and RB open the menu and
