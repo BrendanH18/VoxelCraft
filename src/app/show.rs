@@ -93,7 +93,7 @@ impl Show {
 fn hold_use(session: &mut PlayerSession, selected: usize, off: bool, ticks: u32) {
     let stack = if off { session.inventory.offhand } else { session.inventory.get(selected) };
     let using = stack.and_then(|s| {
-        let duration = match UseAnimation::of(s.item) {
+        let duration = match UseAnimation::of(&s) {
             UseAnimation::Eat | UseAnimation::Drink => 32,
             UseAnimation::Crossbow => 28,
             UseAnimation::Brush => 200,

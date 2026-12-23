@@ -230,7 +230,7 @@ impl Game {
     ) {
         let (sw, sh) = ui.size();
         if first_person {
-            if let Some(ticks) = s.view_scoping_ticks() {
+            if let Some(ticks) = s.view_scoping_ticks(selected) {
                 super::hud::spyglass_overlay(ui, sw, sh, ticks);
             } else {
                 for overlay in camera_overlays(s, selected) {

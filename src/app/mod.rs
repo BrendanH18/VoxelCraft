@@ -3736,7 +3736,7 @@ impl Game {
                     && self.show_hud
                     && !self.session.vitals.is_dead()
                     && self.session.sleeping.is_none()
-                    && !self.session.view_scoping())
+                    && !self.session.view_scoping(self.body.actions.selected))
                 .then(|| {
                     let eye = self.session.player.eye();
                     let held = self.session.inventory.get(self.body.actions.selected);

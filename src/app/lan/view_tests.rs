@@ -54,12 +54,16 @@ fn a_guests_arm_stays_still_as_it_raises_a_shield() {
     settle(&mut host, &mut guest);
     let sword = Some(Stack::new(Item::tool(ToolKind::Sword, Tier::Iron), 1));
     let shield = Some(Stack::new(Item::SHIELD, 1));
+    let own = |text: &str| Some(voxelcraft::agent::item_argument::parse(text).unwrap());
     for (main, off, swings) in [
         (shield, None, false),
         (sword, shield, false),
         (None, shield, false),
         (sword, None, true),
         (Some(Stack::new(Block::STONE, 1)), shield, true),
+        (own("stick[blocks_attacks={}]"), None, false),
+        (own("stick[consumable={animation:\"none\"}]"), None, false),
+        (own("shield[!blocks_attacks]"), None, true),
     ] {
         guest.session.inventory = Default::default();
         guest.session.inventory.slots[0] = main;

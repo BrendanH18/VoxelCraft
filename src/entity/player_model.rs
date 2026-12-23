@@ -410,9 +410,12 @@ impl PlayerAppearance {
     }
 
     /// The using hand (`off`) looks through a spyglass and doesn't swing:
-    /// the glass is drawn at the eye, not in the hand.
+    /// the glass is drawn at the eye, not in the hand. What else is used
+    /// with that pose stays in the hand (`AvatarRenderState.heldOnHead`).
     fn glass_at_eye(&self, off: bool) -> bool {
-        self.aim == Aim::Spyglass && self.aim_off == off && self.swing < 1.0e-5
+        let item = if off { self.off_stack.map(|s| s.item) } else { self.held };
+        let glass = self.aim == Aim::Spyglass && item == Some(Item::SPYGLASS);
+        glass && self.aim_off == off && self.swing < 1.0e-5
     }
 }
 
@@ -1459,6 +1462,7 @@ mod tests {
     #[test]
     fn a_swimmer_holds_up_what_it_uses() {
         use crate::content::item_use::{LONGEST, UseAnimation, Using};
+        use crate::inventory::Stack;
         let still = Player::new(DVec3::ZERO);
         let mut swimmer = Player::new(DVec3::ZERO);
         swimmer.swim_amount = 1.0;
@@ -1473,7 +1477,8 @@ mod tests {
             (crate::weapons::TRIDENT, Aim::Trident),
             (Item::BREAD, Aim::None),
         ] {
-            let using = Using { animation: UseAnimation::of(held), off: false, ticks: 10, duration: LONGEST };
+            let using =
+                Using { animation: UseAnimation::of(&Stack::new(held, 1)), off: false, ticks: 10, duration: LONGEST };
             let look = PlayerAppearance { alpha: 1., held: Some(held), aim, using: Some(using), ..Default::default() };
             assert_eq!(arms(&still, &look), arms(&swimmer, &look), "{held:?}");
         }

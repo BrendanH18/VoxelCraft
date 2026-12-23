@@ -48,7 +48,8 @@ impl View {
     /// (`Camera.tickFov`, `Hud.tick`, `ScreenEffectRenderer.tick`).
     /// `screen` is whether a screen covers the hotbar.
     pub fn tick(&mut self, session: &PlayerSession, selected: usize, first_person: bool, screen: bool, o: Options) {
-        self.fov.tick(fov_target(&session.player, session.using(selected), first_person, o.fov_effects));
+        let using = session.item_in_use(selected).map(|(stack, ticks, _)| (stack.item, ticks));
+        self.fov.tick(fov_target(&session.player, using, first_person, o.fov_effects));
         self.name.tick(session.inventory.get(selected), o.notification_time);
         self.bar.ticks = self.bar.ticks.saturating_sub(1);
         self.pops.tick(&session.inventory, screen);

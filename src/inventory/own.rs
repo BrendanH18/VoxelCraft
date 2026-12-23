@@ -373,8 +373,8 @@ impl Equippable {
     }
 }
 
-/// `ItemUseAnimation`'s names.
-const ANIMATIONS: [&str; 12] = [
+/// `ItemUseAnimation`'s names, in its id order.
+pub const ANIMATIONS: [&str; 12] = [
     "none",
     "eat",
     "drink",

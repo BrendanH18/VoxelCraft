@@ -62,23 +62,22 @@ pub fn fov_effects(modifier: f32, scale: f32) -> f32 {
 
 /// v1.14 Track 7: `AbstractClientPlayer.getFieldOfViewModifier`: speed and
 /// flight, a bow's zoom by the square of its draw over a second, and a
-/// spyglass in first person, which ignores FOV Effects.
+/// spyglass in first person, which ignores FOV Effects. `using` is the item
+/// in use, whatever its animation, and the ticks it has been.
 pub fn fov_target(
     player: &crate::player::Player,
-    using: Option<crate::content::item_use::Using>,
+    using: Option<(crate::item::Item, u32)>,
     first_person: bool,
     effect_scale: f32,
 ) -> f32 {
-    use crate::content::item_use::UseAnimation;
+    use crate::item::Item;
     let mut modifier = player.speed_fov();
     match using {
-        Some(u) if u.animation == UseAnimation::Bow => {
-            let drawn = (u.ticks as f32 / 20.0).min(1.0);
+        Some((Item::BOW, ticks)) => {
+            let drawn = (ticks as f32 / 20.0).min(1.0);
             modifier *= 1.0 - drawn * drawn * 0.15;
         }
-        Some(u) if u.animation == UseAnimation::Spyglass && first_person => {
-            return crate::content::spyglass::ZOOM_FOV_MODIFIER;
-        }
+        Some((Item::SPYGLASS, _)) if first_person => return crate::content::spyglass::ZOOM_FOV_MODIFIER,
         _ => {}
     }
     fov_effects(modifier, effect_scale)
@@ -344,18 +343,17 @@ mod tests {
     /// spyglass outright (in first person only), both eased by `tickFov`.
     #[test]
     fn bows_and_spyglasses_narrow_the_view() {
-        use crate::content::item_use::{UseAnimation, Using};
+        use crate::item::Item;
         let player = crate::player::Player::new(DVec3::ZERO);
-        let using = |animation, ticks| Some(Using { animation, off: false, ticks, duration: 72_000 });
         let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-5, "{a} for {b}");
-        let bow = |ticks, scale| fov_target(&player, using(UseAnimation::Bow, ticks), true, scale);
+        let bow = |ticks, scale| fov_target(&player, Some((Item::BOW, ticks)), true, scale);
         near(bow(0, 1.0), 1.0);
         near(bow(10, 1.0), 1.0 - 0.25 * 0.15);
         near(bow(20, 1.0), 0.85);
         near(bow(200, 1.0), 0.85);
         near(bow(20, 0.0), 1.0);
         near(bow(20, 0.5), 0.925);
-        let glass = using(UseAnimation::Spyglass, 1);
+        let glass = Some((Item::SPYGLASS, 1));
         near(fov_target(&player, glass, true, 0.0), 0.1);
         near(fov_target(&player, glass, false, 1.0), 1.0);
         // The glass eases in: half the way each tick.

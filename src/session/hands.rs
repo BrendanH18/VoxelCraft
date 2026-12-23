@@ -657,7 +657,13 @@ impl PlayerSession {
         if self.block_takes_use(selected, world, sneaking) {
             return false;
         }
-        let held_up = |s: Stack| !matches!(UseAnimation::of(s.item), UseAnimation::None | UseAnimation::Bundle);
+        // `Item.use`: a stack that is eaten whatever its animation, and one
+        // that is put on, with a swing, before it could block.
+        let held_up = |s: Stack| match UseAnimation::of(&s) {
+            _ if s.own_consumable().flatten().is_some() => true,
+            UseAnimation::Block => s.equip_piece().is_none(),
+            animation => !matches!(animation, UseAnimation::None | UseAnimation::Bundle),
+        };
         let main = self.inventory.get(selected);
         let passes = main
             .is_none_or(|s| matches!(s.item.as_tool(), Some((ToolKind::Sword | ToolKind::Pickaxe | ToolKind::Axe, _))));
@@ -665,15 +671,16 @@ impl PlayerSession {
     }
 
     /// v1.14 Track 7: looking through a spyglass, on a LAN guest too (Java's
-    /// `isScoping`, for the view).
-    pub fn view_scoping(&self) -> bool {
-        self.view_scoping_ticks().is_some()
+    /// `isScoping`, for the view). Only the spyglass does this, not whatever
+    /// is used with its animation.
+    pub fn view_scoping(&self, selected: usize) -> bool {
+        self.view_scoping_ticks(selected).is_some()
     }
 
     /// v1.14 Track 7: ticks the spyglass looked through has been up.
-    pub fn view_scoping_ticks(&self) -> Option<u32> {
-        let shown = self.hands.shown.filter(|u| u.animation == UseAnimation::Spyglass).map(|u| u.ticks);
-        shown.or(self.hands.scoping.map(|(_, t)| t))
+    pub fn view_scoping_ticks(&self, selected: usize) -> Option<u32> {
+        let (stack, used, _) = self.item_in_use(selected)?;
+        (stack.item == Item::SPYGLASS).then_some(used)
     }
 
     /// v1.14 Track 6: what an eat or drink would use right now
