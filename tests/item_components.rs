@@ -732,3 +732,21 @@ fn items_have_javas_defaults() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// `Creeper.mobInteract`: `isDamageableItem` of the stack decides between
+/// `hurtAndBreak(1)` and `shrink(1)`.
+#[test]
+fn lighting_a_creeper_asks_the_stack_whether_it_wears() {
+    let light = |text: &str| {
+        let (mut w, mut s, mut e) = scene();
+        e.spawn(MobKind::Creeper, DVec3::new(6.2, 145., 4.5));
+        s.inventory.slots[0] = Some(give(text));
+        use_held(&mut s, &mut w, &mut e, 0);
+        assert!(e.mobs[0].ignited, "{text}");
+        s.inventory.get(0).map(|s| (s.count, s.damage))
+    };
+    assert_eq!(light("flint_and_steel"), Some((1, 1)));
+    assert_eq!(light("fire_charge"), None);
+    assert_eq!(light("flint_and_steel[unbreakable={}]"), None);
+    assert_eq!(light("fire_charge[max_damage=10,damage=0,max_stack_size=1]"), Some((1, 1)));
+}

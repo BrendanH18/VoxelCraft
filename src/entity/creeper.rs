@@ -9,8 +9,8 @@ use crate::event_cues::Cue;
 use crate::inventory::Stack;
 use crate::item::Item;
 
-/// What lighting it takes from the hand: `shrink(1)` for an item without
-/// durability, else a point of wear.
+/// What lighting it takes from the hand: `shrink(1)` for a stack that
+/// doesn't wear (`isDamageableItem`), else a point of wear.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lit {
     Spent,
@@ -36,6 +36,6 @@ impl Entities {
         // `getSoundSource`: the creeper's, not the item's.
         let (sound, pos) = (MobSound::EventFrom(cue, m.kind), m.pos);
         self.play_sound_at(sound, pos);
-        Some(if held.item.durability().is_some() { Lit::Worn } else { Lit::Spent })
+        Some(if held.durability().is_some() { Lit::Worn } else { Lit::Spent })
     }
 }
