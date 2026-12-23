@@ -187,6 +187,8 @@ impl Map {
         }
         // v1.14 Track 19: the trident in a hand shows the thrown one's sheet.
         map.claim(&mut claimed, TRIDENT.0, Target::Layer(TRIDENT.1), None);
+        // And the rod whose line is out has a sprite of its own.
+        map.claim(&mut claimed, "item/fishing_rod_cast", Target::Layer(crate::item::cast_rod_layer()), None);
         // v1.12 Track 4: the mount screen's empty-slot sprites.
         // v1.14 Track 7: the water before the eyes.
         let water = [("misc/underwater", crate::content::screen_art::UNDERWATER)];

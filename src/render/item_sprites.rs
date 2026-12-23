@@ -1370,10 +1370,12 @@ pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
                 shaded(&lure, x, y, c, 0.08)
             }
         }
-        Sprite::FishingRod => {
+        // v1.14 Track 19: cast, the rod alone: its line runs to the hook.
+        Sprite::FishingRod | Sprite::FishingRodCast => {
+            let cast = sprite == Sprite::FishingRodCast;
             let stick = (x + y).abs_diff(16) <= 1 && (2..=13).contains(&x);
-            let line = x == 14 && (3..=11).contains(&y);
-            let hook = (x, y) == (13, 12) || (x, y) == (12, 11);
+            let line = !cast && x == 14 && (3..=11).contains(&y);
+            let hook = !cast && ((x, y) == (13, 12) || (x, y) == (12, 11));
             if stick {
                 Some(tint([150, 104, 60], 1.0))
             } else if line {

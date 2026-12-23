@@ -3445,6 +3445,7 @@ impl Game {
         // v1.0 second gap round R5: the off-hand's stack and draw; v1.14
         // Track 7: whatever either hand uses.
         self.hand.follow(&self.session, self.body.actions.selected);
+        self.hand.fishing = self.mobs.entities.has_bobber(self.own_id());
         self.hand.update(
             dt as f32,
             self.held_item(),

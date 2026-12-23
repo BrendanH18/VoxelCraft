@@ -27,6 +27,8 @@ pub(super) struct HandAnim {
     using: Option<Using>,
     since_hit: Option<u32>,
     spin: bool,
+    /// v1.14 Track 19: this player's line is out (`Player.fishing`).
+    pub(super) fishing: bool,
     /// v1.0 second gap round R5: the off-hand's side
     /// (`FirstPersonHandsAndItems.offHandHeight`, `offHandItem`): the stack
     /// it holds now, the stack drawn (it only changes while lowered), its
@@ -55,6 +57,7 @@ impl Default for HandAnim {
             using: None,
             since_hit: None,
             spin: false,
+            fishing: false,
             off_held: None,
             off_shown: None,
             off_height: 0.0,
@@ -226,9 +229,16 @@ impl HandAnim {
     /// or crossbow being drawn in the main hand (`off`: the off-hand), from
     /// the whole ticks it has been used, as Java's item model reads
     /// `use_duration`; `None` when that hand isn't drawing one.
+    /// v1.14 Track 19: or the cast rod in the hand that holds the line
+    /// (`FishingHookRenderer.getHoldingArm`: the off-hand only when the
+    /// main hand has no rod).
     fn pull_icon(&self, off: bool) -> Option<u16> {
-        let u = self.using.filter(|u| u.off == off)?;
         let item = if off { self.off_shown.map(|s| s.item) } else { self.shown }?;
+        if item == Item::FISHING_ROD {
+            let holds_line = self.fishing && !(off && self.shown == Some(item));
+            return holds_line.then(crate::item::cast_rod_layer);
+        }
+        let u = self.using.filter(|u| u.off == off)?;
         crate::item::pulling_layer(item, u.ticks, self.charge_ticks as u32)
     }
 
@@ -522,6 +532,28 @@ mod tests {
         h.using = None;
         h.update(TICK, bow, 1.0, false);
         assert_eq!(h.view(1.0, 0.0).icon, None, "released");
+    }
+
+    /// v1.14 Track 19: while the line is out, the hand that holds it shows
+    /// the cast rod in both views: the off-hand only when the main hand has
+    /// no rod.
+    #[test]
+    fn a_rod_whose_line_is_out_shows_cast() {
+        let rod = voxelcraft::inventory::Stack::new(Item::FISHING_ROD, 1);
+        let cast = Some(crate::item::cast_rod_layer());
+        for (main, off, fishing, want) in [
+            (Some(rod), None, false, (None, None)),
+            (Some(rod), None, true, (cast, None)),
+            (Some(rod), Some(rod), true, (cast, None)),
+            (None, Some(rod), true, (None, cast)),
+        ] {
+            let mut h = HandAnim { off_held: off, fishing, ..Default::default() };
+            run(&mut h, 10, main.map(|s| s.item), 1.0);
+            let look = h.appearance(&Default::default(), 1.0, [None; 4], main, off);
+            assert_eq!((look.held_icon, look.off_icon), want);
+            let view = h.view(1.0, 0.0);
+            assert_eq!((view.icon, view.off.unwrap().icon), want);
+        }
     }
 
     /// v1.2 Track 7 (UX-03c): `itemUsed` drops the used hand to its lowest

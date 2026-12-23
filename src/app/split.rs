@@ -484,6 +484,7 @@ impl Game {
             // LAN client the use comes from the host's snapshot
             // (`PlayerSession::show_using`).
             bot.hand.follow(&a.session, a.selected);
+            bot.hand.fishing = self.mobs.entities.has_bobber(bot.id);
             bot.hand.update(
                 dt,
                 a.inventory.get(a.selected).map(|s| s.item),
