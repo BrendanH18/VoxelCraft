@@ -634,3 +634,48 @@ fn a_blast_throws_out_smoke_and_puffs() {
     let small: Vec<f32> = system.pool.iter().filter(|p| p.style == Kind::Explosion).map(|p| p.size).collect();
     assert_eq!(small, [1.0]);
 }
+
+/// `AreaEffectCloud.updateParticle`: the motes have `potionContents.getColor`,
+/// so a potion in a colour or with effects of its own leaves a cloud of that
+/// colour, for the thrower and for a guest.
+#[test]
+fn a_cloud_gives_off_the_colour_of_its_own_contents() {
+    use crate::entity::{Ctx, PlayerId};
+    let mut w = world();
+    let floor = HERE.floor().as_ivec3() - IVec3::Y;
+    w.set_block(floor, Block::STONE);
+    let ctx = Ctx {
+        players: Vec::new(),
+        daylight: 0.0,
+        spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
+        spawning: false,
+        raining: false,
+        dimension: crate::world::terrain::Dimension::Overworld,
+    };
+    let pink = [255, 0, 255];
+    let healing = crate::potion::Potion::from_id("healing").unwrap().colour();
+    for (contents, colour) in [
+        ("{custom_color:16711935,custom_effects:[{id:\"glowing\"}]}", pink),
+        ("{potion:\"healing\",custom_color:16711935}", pink),
+        ("{potion:\"healing\"}", healing),
+    ] {
+        let stack = crate::agent::item_argument::parse(&format!("lingering_potion[potion_contents={contents}]"));
+        let mut host = Entities::new(3);
+        let (from, down) = (HERE + DVec3::Y, DVec3::NEG_Y);
+        host.throw_potion_stack(PlayerId::HOST, &stack.unwrap(), from, down, DVec3::ZERO);
+        for _ in 0..20 {
+            host.update(0.05, &w, &ctx);
+        }
+        let mut guest = Entities::new(4);
+        guest.apply_replica_extras(&host.replica_extras(HERE, 64.0));
+        let want = colour.map(|c| f32::from(c) / 255.0);
+        for (who, e) in [("host", &host), ("guest", &guest)] {
+            assert_eq!(e.clouds.len(), 1, "{who}: {contents}");
+            let motes = motes(&w, e, 20);
+            assert!(count(&motes, Kind::Effect) > 20, "{who}: {contents}");
+            let wrong = motes.iter().find(|p| p.color[..3] != [1.0; 3] && p.color[..3] != want);
+            assert!(wrong.is_none(), "{who}: {contents}: {:?}", wrong.map(|p| p.color));
+            assert!(motes.iter().any(|p| p.color[..3] == want), "{who}: {contents}");
+        }
+    }
+}
