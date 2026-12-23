@@ -2,8 +2,8 @@
 //! review the art without the game: each mob of `VC_MOB_SHEET`
 //! (`kind[/baby][/look]`, separated by spaces, the looks
 //! [`crate::entity::land_air_look`]'s) from the front, an angle, the side
-//! and behind, through the same mesh the inventory draws, as base64 PNG on
-//! the test's output. Run with `--ignored --nocapture`.
+//! and behind, through the same mesh the inventory draws, as the PNG
+//! `VC_MOB_SHEET_OUT`. Run with `--ignored`.
 
 use super::*;
 use crate::entity::land_air_look;
@@ -69,18 +69,6 @@ fn draw(canvas: &mut Canvas, m: &Mob, (x0, y0): (usize, usize), (turn, tilt): (f
     }
 }
 
-fn base64(bytes: &[u8]) -> String {
-    const SET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len() * 4 / 3 + 4);
-    for c in bytes.chunks(3) {
-        let n = c.iter().fold(0u32, |n, &b| n << 8 | u32::from(b)) << (8 * (3 - c.len()));
-        for i in 0..4 {
-            out.push(if i <= c.len() { SET[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
-        }
-    }
-    out
-}
-
 #[test]
 #[ignore]
 fn contact_sheet() {
@@ -120,17 +108,17 @@ fn contact_sheet() {
     let mut canvas = Canvas { w, rgb: (0..w * h).map(|i| back(i % w, i / w)).collect(), depth: vec![f32::MIN; w * h] };
     for (i, m) in mobs.iter().enumerate() {
         let shape = m.shape();
-        let size = CELL as f32 * 0.62 / (shape.height.max(shape.half_width * 2.6) as f32);
+        let size = CELL as f32 * 0.56 / (shape.height.max(shape.half_width * 2.6) as f32);
         for (v, view) in VIEWS.into_iter().enumerate() {
             let at = ((i % across * VIEWS.len() + v) * CELL, i / across * CELL);
             draw(&mut canvas, m, at, view, size);
         }
     }
     let bytes: Vec<u8> = canvas.rgb.iter().flat_map(|c| c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)).collect();
-    let mut file = Vec::new();
-    let mut enc = png::Encoder::new(&mut file, w as u32, h as u32);
+    let path = std::env::var("VC_MOB_SHEET_OUT").unwrap_or_else(|_| "target/mob_sheet.png".into());
+    let file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+    let mut enc = png::Encoder::new(file, w as u32, h as u32);
     enc.set_color(png::ColorType::Rgb);
     enc.set_depth(png::BitDepth::Eight);
     enc.write_header().unwrap().write_image_data(&bytes).unwrap();
-    println!("SHEET {}", base64(&file));
 }

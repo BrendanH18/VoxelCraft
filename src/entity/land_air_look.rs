@@ -120,7 +120,7 @@ fn set(m: &mut Mob, token: &str) -> bool {
         MobKind::Bat => {
             let Some(s) = &mut m.bat else { return false };
             s.resting = token == "resting";
-            s.resting
+            s.resting || token == "flying"
         }
         MobKind::PolarBear => {
             let Some(s) = &mut m.polar_bear else { return false };

@@ -164,7 +164,9 @@ fn fox_texel(s: &Coat, sleeping: bool, baby: bool, at: &At, c: &Cuboid) -> Rgba 
         }
     } else if at.bone == body {
         let rows = at.size.y.round() as i32;
-        if at.bottom() || at.front() || at.n.y.abs() < 0.5 && at.row() >= rows - 1 - i32::from(ragged(0xF0)) {
+        // A white bib below the neck, which the head only half covers.
+        let bib = at.front() && at.row() >= 2;
+        if at.bottom() || bib || at.n.y.abs() < 0.5 && at.row() >= rows - 1 - i32::from(ragged(0xF0)) {
             s.pale
         } else if at.top() && (at.inset() >= 2 || at.inset() == 1 && ragged(0xF1)) {
             s.deep
