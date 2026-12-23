@@ -674,7 +674,7 @@ no distance falloff (`0.75 × min(speed, 1)`, the underwater variant while
 their head is under water), both silent below 0.01 blocks a tick. They are
 original procedural sounds played as overlapping half-second stretches.
 
-Known gaps: textured cargo models (cargo is a coloured box). Arrows only burn
+Known gaps: arrows only burn
 with Flame, not after flying through fire or lava. A LAN guest hears the
 rolling sound the host plays but not its own inside sound. Mobs other than
 bats and ridden mounts count as pushable; Java's other `isPushable`

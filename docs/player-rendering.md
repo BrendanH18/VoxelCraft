@@ -467,6 +467,28 @@ looks.
   the depth image alone, after the solid world and before the water, so the
   water's surface doesn't show inside (`render/water_patch.rs`).
 
+## Things that roll, hang and stand (v1.14 Track 19)
+
+Checked against the Java 26.4.1 client
+([record](verification/2026-12-23-v1.14-track-19-standing.md)). The art is original, on Java's
+layout, sizes and paths.
+
+- **Minecarts** (`model/carts.rs`) lie along their rails, rock when hit and
+  show their block, or one set by a command, at Java's scale and height.
+- **Frames, paintings, armour stands, lead knots and End crystals**
+  (`model/decorations.rs`, `model/crystals.rs`) are Java's models. A painting
+  is cut into Java's one-block pieces, each in the light of its own cell.
+- **Light.** `Entities::settle` reads the world once for each view, before
+  anything is drawn, because a guest's copies never tick. It also works out
+  how each cart lies on its rails.
+- **Beams and bolts.** The End crystal's, guardian's and beacon's beams and
+  lightning (`model/bolt.rs`) take Java's shapes and colours. Only the
+  beacon's texture is a block layer (5701), because it repeats up the sky.
+- **Enchanting tables** have their book (`model/table_book.rs`). Each player's
+  game turns the pages for itself.
+- **Allays and vexes** draw their half-clear parts as blended layers, as the
+  monsters above do.
+
 ## Random block variants, fire's two textures and bells (v1.0 final track F3)
 
 Checked against the Java 26.3 client

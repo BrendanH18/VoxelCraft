@@ -20,7 +20,16 @@ texture for each wood at Java's path (`textures/entity/boat/oak.png`,
 hull, unless it is under water. Each paddle rows on its own, the hull rocks
 when it is hit and wobbles over a bubble column, and boats take the light
 of the place they float in. Cushions are drawn from Java's model and one
-texture for each colour. Minecarts are still coloured boxes.
+texture for each colour.
+
+Since v1.14 Track 19
+([record](verification/2026-12-23-v1.14-track-19-standing.md)) minecarts have
+Java's model and one texture (`textures/entity/minecart/minecart.png`). They
+lie along their rails, slopes and bends included, rock when they are hit and
+take the light of the place. Each shows its own block at three quarters
+size, or the one a command gives it: `/summon minecart ~ ~ ~
+{DisplayState:"minecraft:glowstone",DisplayOffset:3}`, or `/data` on one that
+is there.
 
 Since v1.0 Track 7 boats run Java 26.3's `AbstractBoat` tick by tick
 ([record](verification/2026-11-25-v1.0-track-07-hostiles-mounts.md)): the
