@@ -638,6 +638,15 @@ impl Game {
         }
         let spectator = self.session.mode == voxelcraft::rules::GameMode::Spectator;
         self.audio.bubble_column(column, spectator);
+        // v1.14 Track 8: entity event 67, seen by everyone.
+        if hurts.drown > 0.0 {
+            let pos = self.session.player.pos;
+            self.world.particles.push(crate::particles::Request::Event {
+                pos,
+                event: crate::particles::Event::Drown,
+                data: 0,
+            });
+        }
         // Armor takes its share of each type outside `#bypasses_armor`.
         for (damage, cause) in [
             (hurts.fall, Cause::FALL),

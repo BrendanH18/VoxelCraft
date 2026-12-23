@@ -312,7 +312,7 @@ impl PlayerSession {
             self.mining.progress = 0.;
             return Some(Outcome::TeleportedEgg { player: self.id, destination: Some(destination) });
         }
-        world.touch_redstone_ore(pos);
+        world.strike_redstone_ore(pos);
         let block = world.get_block(pos).unwrap_or(block);
         let digger = mining::Digger {
             held,

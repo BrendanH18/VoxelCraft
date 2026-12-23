@@ -207,11 +207,8 @@ pub fn weave_cobwebs(world: &mut crate::world::World, center: IVec3, rng: &mut R
     }
     for &p in &chosen {
         world.set_block(p, crate::world::block::Block::COBWEB);
-        world.particles.push(crate::particles::Request::Hit {
-            cell: p,
-            block: crate::world::block::Block::COBWEB,
-            face: IVec3::Y,
-        });
+        // v1.14 Track 8: `WeavingMobEffect`'s level event 3018.
+        world.particles.push(crate::particles::Request::event(p, crate::particles::Event::Cobweb, 0));
     }
     chosen.len()
 }

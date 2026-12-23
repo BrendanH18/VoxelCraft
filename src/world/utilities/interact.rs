@@ -2,7 +2,7 @@
 //! `useWithoutItem`), shared by every input path through
 //! `session::interact`.
 
-use glam::IVec3;
+use glam::{DVec3, IVec3};
 
 use super::{
     Campfire, Contents, anchor_charges, campfire, campfire_of, cauldron, cauldron_of, is_pot, potted, potted_plant,
@@ -131,6 +131,10 @@ pub fn use_block(
             && world.decorated_pot_insert(pos, Stack { count: 1, ..stack })
         {
             take(inventory);
+            // v1.14 Track 8: the dust plume out of its neck.
+            use crate::particles::{Burst, Kind, Request};
+            let neck = pos.as_dvec3() + DVec3::new(0.5, 1.2, 0.5);
+            world.particles.push(Request::Burst(Burst::sent(Kind::DustPlume, neck, 7, DVec3::ZERO, 0.0)));
             // v1.2 Track 6 (BLD-05b): `wobble(POSITIVE)`.
             world.wobble_pot(pos, super::pots::WOBBLE_POSITIVE);
             let bend = world
@@ -217,7 +221,7 @@ pub fn use_block(
             && face != IVec3::NEG_Y
             && mode.can_build()
         {
-            world.set_block(pos, campfire(Campfire { lit: false, ..c }));
+            world.douse_campfire(pos);
             if !creative {
                 inventory.wear(slot, 1);
             }

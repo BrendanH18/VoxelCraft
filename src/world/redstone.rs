@@ -1314,6 +1314,14 @@ impl World {
         true
     }
 
+    /// v1.14 Track 8: [`World::touch_redstone_ore`] by a player's hand
+    /// (`RedStoneOreBlock.attack`, `useItemOn`), which dusts its sides.
+    pub fn strike_redstone_ore(&mut self, p: IVec3) {
+        if self.touch_redstone_ore(p) {
+            self.particles.push(crate::particles::Request::event(p, crate::particles::Event::OreTouched, 0));
+        }
+    }
+
     /// `TargetBlock.onProjectileHit`'s `TARGET_BLOCK_HIT` for the player who
     /// shot: the strength is the hit's own, whatever the block already gives.
     pub fn report_target_hit(&mut self, p: IVec3, hit: glam::DVec3, normal: IVec3, by: Option<Owner>) {
@@ -1507,6 +1515,9 @@ impl World {
             // `LeverBlock.pull`: set and update, then update around the lever and its support.
             Some(Component::Lever { mount, on }) => {
                 let changed = self.set_block_flags(p, r::lever(mount, !on), flags::UPDATE_ALL);
+                if changed && !on {
+                    self.particles.push(crate::particles::Request::event(p, crate::particles::Event::LeverOn, 0));
+                }
                 self.update_attached_neighbours(p, mount);
                 return changed;
             }

@@ -1377,7 +1377,10 @@ mod tests {
         }
         assert!(drips(icicle(false, Thickness::Tip, false, false)).is_empty());
         assert!(drips(icicle(true, Thickness::Frustum, false, false)).is_empty());
-        assert!(drips(icicle(true, Thickness::Tip, false, true)).is_empty());
+        // Under water there is only the water's own specks
+        // (`WaterFluid.Source.animateTick`).
+        let wet = drips(icicle(true, Thickness::Tip, false, true));
+        assert!(wet.iter().all(|(style, ..)| *style == Kind::Underwater), "{wet:?}");
         // It falls from rest, faster each tick, to at most 0.14.
         let w = world();
         let mut system = System::new(3);

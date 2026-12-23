@@ -85,10 +85,14 @@ pub enum Event {
     Cobweb,
     /// `Creaking.tearDown`: a creaking falling to bits.
     CreakingFalls,
+    /// `LeverBlock.useWithoutItem`: a lever pulled on.
+    LeverOn,
+    /// `RedStoneOreBlock.interact`: redstone ore struck or used.
+    OreTouched,
 }
 
 impl Event {
-    pub const ALL: [Event; 33] = [
+    pub const ALL: [Event; 35] = [
         Event::Sparks,
         Event::SparksAlong,
         Event::WaxOn,
@@ -122,6 +126,8 @@ impl Event {
         Event::Drown,
         Event::Cobweb,
         Event::CreakingFalls,
+        Event::LeverOn,
+        Event::OreTouched,
     ];
 
     /// How far off it is seen: 128 blocks where Java's particle types
@@ -339,6 +345,12 @@ impl System {
                     self.add(Kind::Poof, at, vel, setting);
                 }
             }
+            Event::LeverOn => {
+                if let Some(block) = world.get_block(cell) {
+                    self.lever(cell, block, 1.0, setting);
+                }
+            }
+            Event::OreTouched => self.ore(world, cell, setting),
             Event::CreakingFalls => {
                 // Its box is 0.9 by 2.7: 0.3 of that is the deviation. The
                 // wood's texture is the log's bark.

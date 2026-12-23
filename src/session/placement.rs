@@ -570,7 +570,7 @@ impl PlayerSession {
         if self.refuses_place(cell, block, held) {
             return Err(super::mod_events::REFUSED);
         }
-        world.touch_redstone_ore(hit);
+        world.strike_redstone_ore(hit);
         if kind == Kind::Block {
             world.before_overworld_place(cell, block);
         }

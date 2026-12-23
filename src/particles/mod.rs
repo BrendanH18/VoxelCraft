@@ -17,6 +17,9 @@ mod firework;
 mod motions;
 mod providers;
 pub mod sheet;
+#[cfg(test)]
+#[path = "tests.rs"]
+mod track8_tests;
 mod types;
 pub use bodies::{about_body, damage_hearts, landing_dust, player_landing, sprint_dust};
 pub use events::{Event, side_data};

@@ -306,17 +306,19 @@ mod tests {
         w.set_block(p + IVec3::X, plain);
         w.particles.drain().for_each(drop);
         w.clean_lightning_copper(p);
-        let sparks: Vec<crate::particles::Particle> = w
-            .particles
-            .drain()
-            .filter_map(|r| match r {
-                crate::particles::Request::Particle(s) if s.color == [1.0, 0.9, 1.0, 1.0] => Some(s),
-                _ => None,
-            })
-            .collect();
-        // Every walk's first step finds the one neighbour (or the struck
-        // block again), so three to five walks of steps spark.
-        assert!(sparks.len() >= 18, "{}", sparks.len());
+        use crate::particles::{Event, Kind, Request, Setting, System};
+        let requests: Vec<Request> =
+            w.particles.drain().filter(|r| matches!(r, Request::Event { event: Event::Sparks, .. })).collect();
+        // Three to five walks, whose steps find the one neighbour (or the
+        // struck block again) more often than not.
+        assert!(!requests.is_empty());
+        let mut system = System::new(7);
+        for r in &requests {
+            system.request(*r, Setting::All, &w);
+        }
+        // `UniformInt.of(3, 5)` on each of six faces.
+        let sparks: Vec<_> = system.pool.iter().filter(|s| s.style == Kind::ElectricSpark).collect();
+        assert!((18 * requests.len()..=30 * requests.len()).contains(&sparks.len()), "{}", sparks.len());
         for s in &sparks {
             assert!((2..=3).contains(&s.lifetime) && !s.physics);
             let on_face = [p, p + IVec3::X].iter().any(|c| {

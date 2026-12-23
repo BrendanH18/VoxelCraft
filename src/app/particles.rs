@@ -167,14 +167,19 @@ impl Game {
         let spectator = voxelcraft::rules::GameMode::Spectator;
         if self.session.mode != spectator && !self.session.vitals.is_dead() {
             let player = &self.session.player;
-            self.particles.sprinting(&self.world, player, player.vel / 20.0, setting);
+            self.particles.player_motes(&self.world, player, player.vel / 20.0, setting);
+            self.particles.stepping(&self.world, player, setting);
         }
         for bot in self.agents.players.values().filter(|b| b.active && !b.agent.session.vitals.is_dead()) {
             let player = &bot.agent.session.player;
             if bot.agent.session.mode != spectator
                 && centers.iter().any(|p| p.distance_squared(player.pos) <= 32.0 * 32.0)
             {
-                self.particles.sprinting(&self.world, player, player.pos - bot.agent.previous_pos, setting);
+                self.particles.player_motes(&self.world, player, player.pos - bot.agent.previous_pos, setting);
+                // One of this screen's own views.
+                if centers.contains(&player.pos) {
+                    self.particles.stepping(&self.world, player, setting);
+                }
             }
         }
         self.particles.effects(self.session.player.pos, &self.session.vitals.effects, setting);

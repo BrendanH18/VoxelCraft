@@ -3,7 +3,7 @@
 //! out from where the entity is and was, so a guest needs no word from the
 //! host.
 
-use glam::{DVec3, Vec3Swizzles};
+use glam::{DVec3, IVec3, Vec3Swizzles};
 
 use super::types::random_vec;
 use super::{Burst, Detail, Kind, Request, Setting, System};
@@ -291,9 +291,13 @@ impl System {
         }
     }
 
-    /// `Entity.baseTick`'s sprint particle for a player, `movement` a tick.
-    /// Every client makes everyone's, so none is sent.
-    pub fn sprinting(&mut self, world: &World, player: &Player, movement: DVec3, setting: Setting) {
+    /// What a player gives off going at `movement` a tick: what [`wading`]
+    /// throws up and `Entity.baseTick`'s sprint particle. Every client makes
+    /// everyone's, so none is sent.
+    ///
+    /// [`wading`]: System::wading
+    pub fn player_motes(&mut self, world: &World, player: &Player, movement: DVec3, setting: Setting) {
+        self.wading(world, player.pos, player.collision_shape().height, movement, setting);
         let wet = |b: Block| b.holds_water() || b.is_lava();
         if !player.sprinting
             || player.crouching
@@ -308,6 +312,63 @@ impl System {
         }
     }
 
+    /// `RedStoneOreBlock.stepOn`: dust round the ore under a player of this
+    /// screen, as Java shows only their own.
+    pub fn stepping(&mut self, world: &World, player: &Player, setting: Setting) {
+        if player.on_ground && !player.crouching {
+            let below = player.on_pos(world, 0.2);
+            let base = world.get_block(below).map(Block::base);
+            if matches!(base, Some(Block::REDSTONE_ORE | Block::DEEPSLATE_REDSTONE_ORE)) {
+                self.ore(world, below, setting);
+            }
+        }
+    }
+
+    /// Flakes from powder snow a living body wades through
+    /// (`PowderSnowBlock.entityInside`), and the spray where a bubble column
+    /// it is in breaks the surface (`Entity.sendBubbleColumnParticles`).
+    fn wading(&mut self, world: &World, pos: DVec3, height: f64, movement: DVec3, setting: Setting) {
+        use crate::world::{bubble::is_column, scaffolding::POWDER_SNOW};
+        let feet = pos.floor().as_ivec3();
+        let snow = match world.get_block(feet) {
+            Some(b) if b == POWDER_SNOW => true,
+            Some(b) if b.holds_water() || is_column(b) => false,
+            _ => return,
+        };
+        // The tallest mob is under four blocks.
+        for y in feet.y..=((pos.y + height).floor() as i32).min(feet.y + 4) {
+            let cell = feet.with_y(y);
+            let Some(b) = world.get_block(cell) else { return };
+            if snow {
+                if b == POWDER_SNOW && movement.with_y(0.0) != DVec3::ZERO && self.rng.chance(0.5) {
+                    let mut aside = || (self.unit() * 2.0 - 1.0) / 12.0;
+                    let vel = DVec3::new(aside(), 0.05, aside());
+                    self.add(Kind::Snowflake, pos.with_y(f64::from(y) + 1.0), vel, setting);
+                }
+            } else if is_column(b) && world.get_block(cell + IVec3::Y) == Some(Block::AIR) {
+                for _ in 0..2 {
+                    for (kind, dist, speed) in [(Kind::Splash, 0.0, 1.0), (Kind::Bubble, 0.01, 0.2)] {
+                        let at = cell.as_dvec3() + DVec3::new(self.unit(), 1.0, self.unit());
+                        self.burst(Burst::sent(kind, at, 1, DVec3::Y * dist, speed), setting);
+                    }
+                }
+            }
+        }
+    }
+
+    /// `count` crumbs of `block` at `pos`, with no motion of their own.
+    fn crumbs(&mut self, pos: DVec3, block: Block, count: u32, setting: Setting) {
+        if block == Block::AIR || block.is_fluid() {
+            return;
+        }
+        for _ in 0..count {
+            if self.accept(setting, false, false) {
+                let p = self.terrain(pos, pos.floor(), block, DVec3::ZERO);
+                self.pool.spawn(p);
+            }
+        }
+    }
+
     /// The client tick of one mob.
     fn mob_motes(&mut self, world: &World, m: &Mob, setting: Setting) {
         let shape = m.shape();
@@ -317,6 +378,12 @@ impl System {
         let ahead = DVec3::new(cos, 0.0, sin);
         let aside = DVec3::new(sin, 0.0, -cos);
         let movement = m.pos - m.previous_pos;
+        self.wading(world, m.pos, height, movement, setting);
+        // `getInBlockState`, or `getBlockStateOn` where that is air.
+        let ground = || {
+            let at = |down: f64| world.get_block((m.pos - DVec3::Y * down).floor().as_ivec3());
+            at(0.0).filter(|&b| b != Block::AIR).or_else(|| at(1.0e-5)).unwrap_or(Block::AIR)
+        };
         match m.kind {
             // `GlowSquid.aiStep`: `getRandomX(0.6)`.
             MobKind::GlowSquid => {
@@ -395,6 +462,30 @@ impl System {
                 }
             }
             MobKind::Wither => self.wither(m, setting),
+            // `Breeze.tick`: a crumb of the ground at its foot, twenty as it
+            // slides and three as it leaps off it.
+            MobKind::Breeze => {
+                use crate::entity::breeze::Pose;
+                let pose = m.breeze.as_ref().map_or(Pose::Standing, |s| s.pose);
+                match pose {
+                    Pose::Sliding => self.crumbs(m.pos, ground(), 20, setting),
+                    Pose::LongJumping => self.crumbs(m.pos + movement + DVec3::Y * 0.1, ground(), 3, setting),
+                    _ => self.crumbs(m.pos, ground(), 1, setting),
+                }
+            }
+            // `Warden.clientDiggingParticles`: over the first four and a half
+            // seconds of digging in or out.
+            MobKind::Warden => {
+                let digging = m.warden.as_ref().filter(|s| s.digging_or_emerging());
+                if digging.and_then(|s| s.action).is_some_and(|(_, ticks)| ticks < 90) {
+                    let on = world.get_block((m.pos - DVec3::Y * 1.0e-5).floor().as_ivec3()).unwrap_or(Block::AIR);
+                    for _ in 0..30 {
+                        let mut aside = || self.unit() * 1.4 - 0.7;
+                        let at = m.pos + DVec3::new(aside(), 0.0, aside());
+                        self.crumbs(at, on, 1, setting);
+                    }
+                }
+            }
             _ => {}
         }
         // `SpellcasterIllager.tick`: motes in the spell's colour at both

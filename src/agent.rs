@@ -1343,6 +1343,11 @@ impl Agent {
             let top = self.session.player.collision_shape().aabb(self.session.player.pos).1.y;
             world.douse_in_cauldron(self.session.player.pos, top);
         }
+        // v1.14 Track 8: entity event 67.
+        if hurts.drown > 0.0 {
+            let (pos, event) = (self.session.player.pos, crate::particles::Event::Drown);
+            world.particles.push(crate::particles::Request::Event { pos, event, data: 0 });
+        }
         // In the host's order (`Game::tick`); armor takes its share of the
         // types outside `#bypasses_armor` (lava, fire, magma, campfires and
         // stalactites), as `damage_player_armored` does for the host.

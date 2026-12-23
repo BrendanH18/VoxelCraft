@@ -1371,7 +1371,7 @@ impl System {
         self.pool.spawn(p);
     }
 
-    fn terrain(&mut self, pos: DVec3, origin: DVec3, block: Block, velocity: DVec3) -> Particle {
+    pub(super) fn terrain(&mut self, pos: DVec3, origin: DVec3, block: Block, velocity: DVec3) -> Particle {
         let mut p = Particle::new(pos, Texture::Block(block));
         p.origin = origin;
         p.gravity = 1.0;

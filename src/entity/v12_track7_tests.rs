@@ -373,7 +373,7 @@ fn invisible_illusioners_show_their_images() {
 }
 
 /// v1.3 Track 3 (UX-02): shuffling an invisible illusioner emits 16 cloud
-/// (`Poof`) particles (`Illusioner.aiStep`).
+/// particles (`Illusioner.aiStep`).
 #[test]
 fn illusioner_shuffle_emits_sixteen_cloud_particles() {
     let w = crate::physics::test_util::Grid::flat(0);
@@ -385,7 +385,9 @@ fn illusioner_shuffle_emits_sixteen_cloud_particles() {
     e.update(0.05, &w, &no_players());
     let clouds: usize = std::iter::from_fn(|| e.particles.pop())
         .filter_map(|r| match r {
-            crate::particles::Request::Burst(b) if b.kind == crate::particles::Kind::Poof => Some(usize::from(b.count)),
+            crate::particles::Request::Burst(b) if b.kind == crate::particles::Kind::Cloud => {
+                Some(usize::from(b.count))
+            }
             _ => None,
         })
         .sum();
