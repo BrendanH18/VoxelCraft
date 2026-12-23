@@ -719,11 +719,15 @@ impl Server<'_> {
             _ => 0,
         };
         let more = match cmd {
-            Cmd::Give(..) | Cmd::Item(_) | Cmd::Loot(_) | Cmd::Summon(_, _, Some(_)) => limits::COMMAND_EACH_WORK,
+            Cmd::Give(..)
+            | Cmd::Item(_)
+            | Cmd::Loot(_)
+            | Cmd::Summon(_, _, Some(_))
+            | Cmd::SummonCart(_, _, Some(_)) => limits::COMMAND_EACH_WORK,
             _ => 0,
         };
         let fuel = fuel + more * limits::COMMAND_WORK_FUEL;
-        if matches!(cmd, Cmd::Summon(..) | Cmd::Give(..) | Cmd::Loot(_)) {
+        if matches!(cmd, Cmd::Summon(..) | Cmd::SummonCart(..) | Cmd::Give(..) | Cmd::Loot(_)) {
             self.entity_room()?;
         }
         let left = self.allowance.unwrap_or(u64::MAX);

@@ -313,6 +313,7 @@ impl Server<'_> {
                 Ok(players.len() as i32)
             }
             Cmd::Summon(kind, pos, nbt) => self.summon(source, *kind, *pos, nbt.as_ref()),
+            Cmd::SummonCart(kind, pos, nbt) => self.summon_cart(source, *kind, *pos, nbt.as_ref()),
             Cmd::Data(cmd) => self.data(source, cmd),
             Cmd::BossBar(cmd) => self.bossbar(source, cmd),
             Cmd::DataPack(cmd) => self.datapack(source, cmd),
@@ -1107,6 +1108,17 @@ impl Server<'_> {
         Ok(1)
     }
 
+    /// Whether `/summon` can place anything at `pos`.
+    pub(super) fn summonable_at(&self, level: usize, pos: DVec3) -> Result<(), String> {
+        if !pos.is_finite() || pos.x.abs().max(pos.z.abs()) >= 30_000_000.0 || pos.y.abs() >= 20_000_000.0 {
+            return Err("Invalid position for summon".into());
+        }
+        if !chunk_loaded(self.levels[level].world, pos.floor().as_ivec3()) {
+            return Err("Unable to summon entity".into());
+        }
+        Ok(())
+    }
+
     /// v1.13 Track 6: `/summon` at a place: the new entity's name, and
     /// which it is unless it is lightning (`mob` is `None`).
     pub(super) fn summon_at(
@@ -1116,13 +1128,8 @@ impl Server<'_> {
         mob: Option<Summoned>,
         nbt: Option<&crate::nbt::Compound>,
     ) -> Result<(String, Option<Target>), String> {
-        if !pos.is_finite() || pos.x.abs().max(pos.z.abs()) >= 30_000_000.0 || pos.y.abs() >= 20_000_000.0 {
-            return Err("Invalid position for summon".into());
-        }
+        self.summonable_at(level, pos)?;
         let l = &mut self.levels[level];
-        if !chunk_loaded(l.world, pos.floor().as_ivec3()) {
-            return Err("Unable to summon entity".into());
-        }
         Ok(match mob {
             Some(mob) if self.peaceful && mob.kind.despawns_in_peaceful() => {
                 return Err("Monsters cannot be summoned in Peaceful difficulty".into());

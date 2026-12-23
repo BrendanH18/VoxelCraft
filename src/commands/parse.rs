@@ -256,6 +256,8 @@ pub enum Cmd {
     Spawnpoint(Selector, Position, Option<Rotation>),
     /// The type (`None` for lightning), where, and v1.5 Track 3's NBT.
     Summon(Option<Summoned>, Position, Option<crate::nbt::Compound>),
+    /// v1.14 Track 19: `/summon` of a minecart.
+    SummonCart(crate::entity::minecart::CartKind, Position, Option<crate::nbt::Compound>),
     TagAdd(Selector, String),
     TagRemove(Selector, String),
     TagList(Selector),
@@ -576,15 +578,20 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
         "summon" => {
             r.space()?;
             let at = r.at;
-            r.suggest(at, Summoned::ids().chain(["lightning_bolt".into()]));
+            let carts = super::carts::KINDS.iter().map(|(id, _)| (*id).into());
+            r.suggest(at, Summoned::ids().chain(["lightning_bolt".into()]).chain(carts));
             let id = r.id()?;
             let kind = Summoned::from_id(id);
-            if kind.is_none() && id != "lightning_bolt" {
+            let cart = super::carts::from_id(id).filter(|_| kind.is_none());
+            if kind.is_none() && cart.is_none() && id != "lightning_bolt" {
                 return r.error_at(at, format!("Can't find element '{}' of type 'minecraft:entity_type'", full_id(id)));
             }
             let pos = if r.more()? { Position::parse(r, true, false)? } else { super::reader::HERE };
             let nbt = if r.more()? { Some(super::nbt_path::compound(r)?) } else { None };
-            Ok(Cmd::Summon(kind, pos, nbt))
+            Ok(match cart {
+                Some(cart) => Cmd::SummonCart(cart, pos, nbt),
+                None => Cmd::Summon(kind, pos, nbt),
+            })
         }
         "tag" => {
             r.space()?;
