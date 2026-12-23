@@ -1466,7 +1466,6 @@ mod tests {
     #[test]
     fn a_swimmer_holds_up_what_it_uses() {
         use crate::content::item_use::{LONGEST, UseAnimation, Using};
-        use crate::inventory::Stack;
         let still = Player::new(DVec3::ZERO);
         let mut swimmer = Player::new(DVec3::ZERO);
         swimmer.swim_amount = 1.0;
