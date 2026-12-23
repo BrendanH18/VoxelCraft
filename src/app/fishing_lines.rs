@@ -68,3 +68,85 @@ impl Game {
         hooks.iter().filter_map(|b| Some((b.previous_pos.lerp(b.pos, alpha), tip(b.owner)?))).collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::agents::Bot;
+    use super::super::server::tests::open_test_server;
+    use super::*;
+    use voxelcraft::agent::Agent;
+    use voxelcraft::entity::in_flight::InFlight;
+    use voxelcraft::inventory::Stack;
+    use voxelcraft::item::Item;
+
+    fn hook(whose: &str, at: DVec3) -> InFlight {
+        InFlight { what: format!("fishing_bobber:{whose}"), at, dir: DVec3::X, burning: false }
+    }
+
+    fn near(a: DVec3, b: DVec3) {
+        assert!((a - b).length() < 1e-4, "{a} {b}");
+    }
+
+    /// `getPlayerHandPos` from outside, for a body facing east with the rod
+    /// in its right hand.
+    fn beside(feet: DVec3, eye: f64) -> DVec3 {
+        feet + DVec3::new(0.8, eye - 0.45, 0.35)
+    }
+
+    /// The host and a seat of the split screen each fish, and each sees
+    /// both lines: its own from the rod before its eyes, the other's from
+    /// beside their body.
+    #[test]
+    fn each_view_ties_the_lines_to_the_right_rods() {
+        let (mut game, dir) = open_test_server("fishing-lines");
+        let at = DVec3::new(0.5, 90.0, 0.5);
+        let rod = Some(Stack::new(Item::FISHING_ROD, 1));
+        game.agents.insert("Alex".into(), Agent::new(at + DVec3::X * 6.0));
+        let alex: &mut Bot = game.agents.players.get_mut("Alex").unwrap();
+        alex.active = true;
+        let selected = alex.agent.selected;
+        alex.agent.inventory.slots[selected] = rod;
+        alex.agent.previous_pos = alex.agent.player.pos;
+        alex.agent.player.animation.body_yaw = 0.0;
+        let (id, their_eye) = (alex.agent.session.id, alex.agent.player.eye());
+        let slot = game.body.actions.selected;
+        game.session.inventory.slots[slot] = rod;
+        game.session.player.pos = at;
+        game.session.player.animation.body_yaw = 0.0;
+        let eye = game.session.player.eye();
+        game.rendered_eye = eye;
+        let own = game.own_id();
+        assert_eq!(own, game.session.id);
+        let hooks = [hook("", at + DVec3::Z * 5.0), hook("Alex", at + DVec3::Z * 9.0)];
+        let unknown = game.mobs.entities.hold_in_flight(&hooks, |name| if name == "Alex" { id } else { own });
+        assert!(unknown.is_empty());
+        let tall = eye.y - at.y;
+        let view = |eye: DVec3| InHand { eye, forward: Vec3::X, fov: 70.0, aspect: 1.6 };
+
+        // Both in third person.
+        let lines = game.fishing_lines(own, None, 1.0);
+        assert_eq!(lines.iter().map(|l| l.0).collect::<Vec<_>>(), hooks.each_ref().map(|h| h.at));
+        near(lines[0].1, beside(at, tall));
+        near(lines[1].1, beside(at + DVec3::X * 6.0, tall));
+        // The host's own view, then Alex's.
+        let lines = game.fishing_lines(own, Some(&view(eye)), 1.0);
+        assert!((lines[0].1 - eye).length() < 1.0 && lines[0].1.x > eye.x + 0.5, "before its eyes");
+        near(lines[1].1, beside(at + DVec3::X * 6.0, tall));
+        let lines = game.fishing_lines(id, Some(&view(their_eye)), 1.0);
+        near(lines[0].1, beside(at, tall));
+        assert!((lines[1].1 - their_eye).length() < 1.0 && lines[1].1.x > their_eye.x + 0.5);
+
+        // A seat's view half the window's height has the line where the
+        // whole window has it, and a view narrower than it further in.
+        let (width, height) = game.renderer.size();
+        let aspect = |width, height| game.in_hand(eye, Vec3::X, &Viewport { x: 0, y: 0, width, height }).aspect;
+        assert_eq!(aspect(width, height / 2), aspect(width, height));
+        assert!(aspect(width / 2, height) < aspect(width, height));
+
+        // Whoever left takes their line with them.
+        game.agents.players.get_mut("Alex").unwrap().active = false;
+        assert_eq!(game.fishing_lines(own, None, 1.0).len(), 1);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

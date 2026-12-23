@@ -20003,6 +20003,773 @@
     "--cart",
     "5,151,22,bamboo_chest_raft"
    ]
+  },
+  {
+   "name": "flying-arrows",
+   "group": "flying",
+   "description": "v1.14 Track 19: arrows, a spectral and a tipped one, a trident and an enchanted one held in flight every way, and two arrows and a trident stuck in the floor, at noon",
+   "pose": [
+    0.5,
+    152.2,
+    11.2,
+    90,
+    -10
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--show",
+    "fly,arrow,1.9,151.9,15,-1,0,0",
+    "--show",
+    "fly,spectral_arrow,0.3,151.9,15,-1,0.4,0",
+    "--show",
+    "fly,tipped_arrow,-1.0,151.9,15,-1,-0.4,-0.3",
+    "--show",
+    "fly,arrow,1.7,151.2,14.6,-0.6,0,-0.8",
+    "--show",
+    "fly,arrow:shaking,0.5,151.2,14.6,-0.3,-0.9,0.2",
+    "--show",
+    "fly,arrow,-0.6,151.2,14.6,0.4,0.2,0.9",
+    "--show",
+    "fly,trident,2.4,152.8,15.6,-1,0.1,0",
+    "--show",
+    "fly,trident:glint,-0.6,152.8,15.6,-0.8,-0.5,-0.3",
+    "--projectile",
+    "arrow,2,149,15",
+    "--projectile",
+    "arrow,1,149,14",
+    "--projectile",
+    "trident,-1,149,15"
+   ]
+  },
+  {
+   "name": "flying-thrown",
+   "group": "flying",
+   "description": "v1.14 Track 19: a snowball, the three eggs, an ice ball, an ender pearl, an eye of ender, a bottle o' enchanting, a splash and a lingering potion held in flight; below them a rocket, one shot at an angle, a llama's spit, a wind charge and a potion and snowball on fire, at noon",
+   "pose": [
+    0.5,
+    150.0,
+    12.4,
+    90,
+    -6
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--show",
+    "fly,snowball,3.2,151.7,15.5",
+    "--show",
+    "fly,egg,2.6,151.7,15.5",
+    "--show",
+    "fly,egg:blue,2.0,151.7,15.5",
+    "--show",
+    "fly,egg:brown,1.4,151.7,15.5",
+    "--show",
+    "fly,ice_ball,0.8,151.7,15.5",
+    "--show",
+    "fly,ender_pearl,0.2,151.7,15.5",
+    "--show",
+    "fly,eye_of_ender,-0.4,151.7,15.5",
+    "--show",
+    "fly,experience_bottle,-1.0,151.7,15.5",
+    "--show",
+    "fly,splash_potion:poison,-1.6,151.7,15.5",
+    "--show",
+    "fly,lingering_potion:swiftness,-2.2,151.7,15.5",
+    "--show",
+    "fly,firework_rocket,2.6,150.8,15",
+    "--show",
+    "fly,firework_rocket:shot,1.7,150.8,15",
+    "--show",
+    "fly,llama_spit,0.7,150.8,15,-1,0.2,-0.4",
+    "--show",
+    "fly,wind_charge,-0.4,150.7,15",
+    "--show",
+    "fly,splash_potion,-1.4,150.8,15,1,0,0,fire",
+    "--show",
+    "fly,snowball,-2.2,150.8,15,1,0,0,fire"
+   ]
+  },
+  {
+   "name": "flying-orbs",
+   "group": "flying",
+   "description": "v1.14 Track 19: experience orbs of Java's eleven sizes, at noon",
+   "pose": [
+    0.5,
+    150.0,
+    12.8,
+    90,
+    -8
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--show",
+    "fly,experience_orb:1,2.6,151.2,15",
+    "--show",
+    "fly,experience_orb:3,2.1,151.2,15",
+    "--show",
+    "fly,experience_orb:7,1.6,151.2,15",
+    "--show",
+    "fly,experience_orb:17,1.1,151.2,15",
+    "--show",
+    "fly,experience_orb:37,0.6,151.2,15",
+    "--show",
+    "fly,experience_orb:73,0.1,151.2,15",
+    "--show",
+    "fly,experience_orb:149,-0.4,151.2,15",
+    "--show",
+    "fly,experience_orb:307,-0.9,151.2,15",
+    "--show",
+    "fly,experience_orb:617,-1.4,151.2,15",
+    "--show",
+    "fly,experience_orb:1237,-1.9,151.2,15",
+    "--show",
+    "fly,experience_orb:2477,-2.4,151.2,15"
+   ]
+  },
+  {
+   "name": "flying-arrows-night",
+   "group": "flying",
+   "description": "v1.14 Track 19: arrows, a spectral and a tipped one, a trident and an enchanted one held in flight every way, and two arrows and a trident stuck in the floor, at midnight between two torches",
+   "pose": [
+    0.5,
+    152.2,
+    11.2,
+    90,
+    -10
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "place": [
+    "2,150,17,torch",
+    "-2,150,17,torch"
+   ],
+   "args": [
+    "--show",
+    "fly,arrow,1.9,151.9,15,-1,0,0",
+    "--show",
+    "fly,spectral_arrow,0.3,151.9,15,-1,0.4,0",
+    "--show",
+    "fly,tipped_arrow,-1.0,151.9,15,-1,-0.4,-0.3",
+    "--show",
+    "fly,arrow,1.7,151.2,14.6,-0.6,0,-0.8",
+    "--show",
+    "fly,arrow:shaking,0.5,151.2,14.6,-0.3,-0.9,0.2",
+    "--show",
+    "fly,arrow,-0.6,151.2,14.6,0.4,0.2,0.9",
+    "--show",
+    "fly,trident,2.4,152.8,15.6,-1,0.1,0",
+    "--show",
+    "fly,trident:glint,-0.6,152.8,15.6,-0.8,-0.5,-0.3",
+    "--projectile",
+    "arrow,2,149,15",
+    "--projectile",
+    "arrow,1,149,14",
+    "--projectile",
+    "trident,-1,149,15"
+   ]
+  },
+  {
+   "name": "flying-thrown-night",
+   "group": "flying",
+   "description": "v1.14 Track 19: a snowball, the three eggs, an ice ball, an ender pearl, an eye of ender, a bottle o' enchanting, a splash and a lingering potion held in flight; below them a rocket, one shot at an angle, a llama's spit, a wind charge and a potion and snowball on fire, at midnight between two torches",
+   "pose": [
+    0.5,
+    150.0,
+    12.4,
+    90,
+    -6
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "place": [
+    "2,150,17,torch",
+    "-2,150,17,torch"
+   ],
+   "args": [
+    "--show",
+    "fly,snowball,3.2,151.7,15.5",
+    "--show",
+    "fly,egg,2.6,151.7,15.5",
+    "--show",
+    "fly,egg:blue,2.0,151.7,15.5",
+    "--show",
+    "fly,egg:brown,1.4,151.7,15.5",
+    "--show",
+    "fly,ice_ball,0.8,151.7,15.5",
+    "--show",
+    "fly,ender_pearl,0.2,151.7,15.5",
+    "--show",
+    "fly,eye_of_ender,-0.4,151.7,15.5",
+    "--show",
+    "fly,experience_bottle,-1.0,151.7,15.5",
+    "--show",
+    "fly,splash_potion:poison,-1.6,151.7,15.5",
+    "--show",
+    "fly,lingering_potion:swiftness,-2.2,151.7,15.5",
+    "--show",
+    "fly,firework_rocket,2.6,150.8,15",
+    "--show",
+    "fly,firework_rocket:shot,1.7,150.8,15",
+    "--show",
+    "fly,llama_spit,0.7,150.8,15,-1,0.2,-0.4",
+    "--show",
+    "fly,wind_charge,-0.4,150.7,15",
+    "--show",
+    "fly,splash_potion,-1.4,150.8,15,1,0,0,fire",
+    "--show",
+    "fly,snowball,-2.2,150.8,15,1,0,0,fire"
+   ]
+  },
+  {
+   "name": "flying-orbs-night",
+   "group": "flying",
+   "description": "v1.14 Track 19: experience orbs of Java's eleven sizes, at midnight between two torches",
+   "pose": [
+    0.5,
+    150.0,
+    12.8,
+    90,
+    -8
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "place": [
+    "2,150,17,torch",
+    "-2,150,17,torch"
+   ],
+   "args": [
+    "--show",
+    "fly,experience_orb:1,2.6,151.2,15",
+    "--show",
+    "fly,experience_orb:3,2.1,151.2,15",
+    "--show",
+    "fly,experience_orb:7,1.6,151.2,15",
+    "--show",
+    "fly,experience_orb:17,1.1,151.2,15",
+    "--show",
+    "fly,experience_orb:37,0.6,151.2,15",
+    "--show",
+    "fly,experience_orb:73,0.1,151.2,15",
+    "--show",
+    "fly,experience_orb:149,-0.4,151.2,15",
+    "--show",
+    "fly,experience_orb:307,-0.9,151.2,15",
+    "--show",
+    "fly,experience_orb:617,-1.4,151.2,15",
+    "--show",
+    "fly,experience_orb:1237,-1.9,151.2,15",
+    "--show",
+    "fly,experience_orb:2477,-2.4,151.2,15"
+   ]
+  },
+  {
+   "name": "flying-arrows-close",
+   "group": "flying",
+   "description": "v1.14 Track 19: a plain, a spectral and a tipped arrow and a trident a block and a half away",
+   "pose": [
+    0.5,
+    150.0,
+    12.6,
+    90,
+    -6
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--show",
+    "fly,arrow,1.3,151.7,14,-0.9,0,-0.4",
+    "--show",
+    "fly,spectral_arrow,1.2,151.35,14,-1,0,0",
+    "--show",
+    "fly,tipped_arrow,1.2,151.0,14,-0.9,0,0.4",
+    "--show",
+    "fly,arrow,-0.4,151.0,14,0,0,-1",
+    "--show",
+    "fly,trident,-0.6,151.4,14.3,-0.9,0.2,-0.4"
+   ]
+  },
+  {
+   "name": "flying-line-first",
+   "group": "flying",
+   "description": "v1.14 Track 19: this player's fishing line in first person, from the hook on a pond to the rod in its hand",
+   "mode": "survival",
+   "pose": [
+    0.5,
+    150.0,
+    12.5,
+    90,
+    -10
+   ],
+   "hud": true,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     30,
+     "smooth_stone"
+    ],
+    [
+     -6,
+     149,
+     16,
+     6,
+     149,
+     30,
+     "water"
+    ],
+    [
+     -7,
+     148,
+     15,
+     7,
+     148,
+     31,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--give",
+    "fishing_rod",
+    "--show",
+    "fly,fishing_bobber,-1.5,149.9,20"
+   ]
+  },
+  {
+   "name": "flying-line-third",
+   "group": "flying",
+   "description": "v1.14 Track 19: this player's fishing line in third person, and Alex's beside it",
+   "mode": "survival",
+   "pose": [
+    0.5,
+    150.0,
+    12.5,
+    90,
+    -10
+   ],
+   "hud": true,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     30,
+     "smooth_stone"
+    ],
+    [
+     -6,
+     149,
+     16,
+     6,
+     149,
+     30,
+     "water"
+    ],
+    [
+     -7,
+     148,
+     15,
+     7,
+     148,
+     31,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--give",
+    "fishing_rod",
+    "--camera",
+    "third",
+    "--show",
+    "player,Alex,-2.5,150,13.5,60,fishing_rod",
+    "--show",
+    "fly,fishing_bobber,3.6,149.9,17",
+    "--show",
+    "fly,fishing_bobber:Alex,-3.5,149.9,18"
+   ]
+  },
+  {
+   "name": "flying-line-others",
+   "group": "flying",
+   "description": "v1.14 Track 19: Alex and left-handed-side Sam fishing, seen from the side: the lines sag from the rods to the hooks",
+   "pose": [
+    4.5,
+    150.0,
+    14.5,
+    180,
+    -14
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     30,
+     "smooth_stone"
+    ],
+    [
+     -6,
+     149,
+     16,
+     6,
+     149,
+     30,
+     "water"
+    ],
+    [
+     -7,
+     148,
+     15,
+     7,
+     148,
+     31,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--show",
+    "player,Alex,0.5,150,13.5,90,fishing_rod",
+    "--show",
+    "player,Sam,-1.5,150,12.0,90,fishing_rod,off",
+    "--show",
+    "fly,fishing_bobber:Alex,0.5,149.9,19",
+    "--show",
+    "fly,fishing_bobber:Sam,-1.5,149.9,18"
+   ]
+  },
+  {
+   "name": "flying-line-split",
+   "group": "flying",
+   "description": "v1.14 Track 19: this player and Alex fish in split screen: each view has its own line at its rod and the other's at the other's body",
+   "mode": "survival",
+   "pose": [
+    0.5,
+    150.0,
+    12.5,
+    90,
+    -10
+   ],
+   "hud": true,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     30,
+     "smooth_stone"
+    ],
+    [
+     -6,
+     149,
+     16,
+     6,
+     149,
+     30,
+     "water"
+    ],
+    [
+     -7,
+     148,
+     15,
+     7,
+     148,
+     31,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--give",
+    "fishing_rod",
+    "--split-screen",
+    "Alex",
+    "--show",
+    "player,Alex,-2.5,150,13.5,60,fishing_rod",
+    "--show",
+    "fly,fishing_bobber,0.5,149.9,18",
+    "--show",
+    "fly,fishing_bobber:Alex,-3.5,149.9,18"
+   ]
+  },
+  {
+   "name": "flying-stuck",
+   "group": "flying",
+   "description": "v1.14 Track 19: eight arrows stuck in Alex, seen from in front and behind",
+   "pose": [
+    0.5,
+    150.0,
+    12.3,
+    90,
+    -4
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--show",
+    "player,Alex,1.3,150,14.8,-90",
+    "--show",
+    "player,Sam,-0.5,150,14.8,90",
+    "--show",
+    "stuck,8,Alex",
+    "--show",
+    "stuck,8,Sam"
+   ]
+  },
+  {
+   "name": "flying-held-trident",
+   "group": "flying",
+   "description": "v1.14 Track 19: a trident in the hand, in Alex's and in flight beside them: one model with one picture",
+   "mode": "survival",
+   "pose": [
+    0.5,
+    150.0,
+    12.3,
+    90,
+    -4
+   ],
+   "hud": true,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--give",
+    "trident",
+    "--show",
+    "player,Alex,0.9,150,14.6,-60,trident",
+    "--show",
+    "fly,trident,-1.0,151.9,15,0,1,0.02"
+   ]
   }
  ]
 }

@@ -64,6 +64,7 @@ pub mod happy_ghast;
 pub mod holder;
 pub mod hostiles;
 pub mod illager;
+pub mod in_flight;
 pub mod item;
 pub mod jockeys;
 pub mod land_air_look;
