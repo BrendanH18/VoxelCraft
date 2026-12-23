@@ -1586,9 +1586,10 @@ spare, now holds the box's pattern. Nothing new is saved.
 
 Track 9 (sound, subtitles and container lids) uses texture layer 1290 for
 the barrel's open top (`world::lids::BARREL_OPEN_TEX`); 1291–1294 stay
-unregistered. It allocates no block states or items: Java's barrel `open`
-property is drawn from the barrel's viewers instead of a saved state (see
-the [record](verification/2026-11-23-v0.18-sound.md)). Appended orderings:
+unregistered. It allocates no block states or items (see the
+[record](verification/2026-11-23-v0.18-sound.md)): until v1.14 the game drew
+Java's barrel `open` property from the barrel's viewers, and since then open
+barrels have [states of their own](#v114-track-reservations). Appended orderings:
 `audio::Sound::Block` (Java event family × `BlockCue`) and
 `audio::Sound::Container` after `Sound::Crafter`, keyed after the crafter's
 cues; the options `showSubtitles`, `textBackgroundOpacity` and

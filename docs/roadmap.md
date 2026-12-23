@@ -4342,7 +4342,10 @@ without WebAssembly beyond content files.
 Known gaps of v1.13, for a later version. Each is in the record of its
 track:
 
-- **Older than v1.13.** The game doesn't keep every property Java's blocks
+- **Older than v1.13.** [v1.14](#v114-plan-2026-12-22) closes most of these:
+  its tracks 1, 3, 6 and 16 take the barrel, the torches, turned blocks on
+  pistons, the rails, the first tick of a fall, `/locate`'s speed and the
+  crossbow's id. The game doesn't keep every property Java's blocks
   have, such as a barrel's `open` or the side a torch hangs on; commands take
   them without effect ([record](verification/2026-12-22-v1.13-track-14-block-properties.md)).
   The game's own facing blocks may be drawn turned to the north while a piston

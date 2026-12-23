@@ -1671,8 +1671,6 @@ and what it may be, and the mod's other files still load.
   its size. A baby uses
   `<texture>_baby`, and the base's when there is none (a small sulfur cube is
   a baby). A slime's shell is part of its picture; a sulfur cube's is not.
-  A mob the game still draws in coloured boxes takes no texture and looks like
-  its base.
 - `spawn`: 1 to 64 biomes or biome tags, a `weight` of 1–1000 beside Java's
   own entries, and a `group` of 1–16 (one mob without it). Java's caps, pack
   walk and distances apply, and the light its base's category needs: dark for
@@ -2282,7 +2280,7 @@ this tick were handed out.
 
 ## Multiplayer
 
-**Joining.** Both sides send their mods in the handshake (protocol 23,
+**Joining.** Both sides send their mods in the handshake (since protocol 23,
 [format](lan.md#mods)) and compare them before anything of the world is sent.
 A guest needs every mod that adds blocks or items, in the same version with
 the same definitions, and must have no other mod that adds any, because the
