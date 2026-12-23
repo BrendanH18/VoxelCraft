@@ -837,7 +837,9 @@ ticks during loading can differ between runs. `--still-mobs`
 (capture-only) pins animals. A mob that has landed stops updating (no AI, movement, sunlight
 burning or sounds), turns to face the starting camera and keeps its
 lighting current; a mob placed standing on a full block is held from its
-first tick, and fliers hold still after ten ticks. The flag also restarts
+first tick, and fliers hold still after ten ticks. Withers don't fight,
+shulkers keep their lids as they are and dragons stay where they were put.
+The flag also restarts
 the entity random sequence from the world seed before the scene's
 scripted throws and spawns, so wool colours, babies and variants come out
 the same every run, and the pinned scenes compare like with like.
