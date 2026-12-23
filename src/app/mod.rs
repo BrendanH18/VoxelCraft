@@ -90,6 +90,8 @@ mod server_lists;
 mod server_log;
 mod server_properties;
 mod settings;
+mod show;
+pub use show::Show;
 mod sign_edit;
 mod skins;
 mod smithing;
@@ -567,6 +569,8 @@ struct Game {
     across: across_levels::Across,
     /// v1.14 Track 7: "Saving world" while the world saves.
     saving: saving::Indicator,
+    /// `--show`'s list, and whether it has started.
+    shows: (Vec<Show>, bool),
     /// v1.0 final F11: the host's pearl landed in another level (its
     /// dimension and where): the host goes there after the levels tick.
     pearl_trip: Option<(Dimension, DVec3)>,
@@ -3421,6 +3425,7 @@ impl Game {
                 Some((lift, forward)) => (eye + lift, forward),
                 None => self.camera.view_at(&self.world, eye, self.session.player.forward(), distance),
             };
+        self.show_scripted();
         // v1.0 second gap round R5: the off-hand's stack and draw; v1.14
         // Track 7: whatever either hand uses.
         self.hand.follow(&self.session, self.body.actions.selected);

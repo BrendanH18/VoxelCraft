@@ -226,6 +226,8 @@ pub struct Args {
     /// player starts alight for ten minutes and still mobs hold still
     /// burning.
     pub burning: bool,
+    /// v1.14 Track 7: `--show`, for captures of something being done.
+    pub show: Vec<app::Show>,
     /// v0.18 Track 7: `--panorama DIR`, with `--screenshot`: render the six
     /// title panorama faces from the pose into DIR before the screenshot.
     pub panorama: Option<std::path::PathBuf>,
@@ -422,6 +424,10 @@ voxelcraft [options]
   --brush x,y,z,face,strokes
                     brush a suspicious block from that face (1-9 strokes,
                     loot added if it has none; repeatable, screenshots)
+  --show what       keep something going for a screenshot (repeatable):
+                    use,ticks[,off][,player] the held item in use for so long;
+                    totem,ticks a totem spinning; players[,name=ms...] the
+                    Tab list; saving; asleep; sneak,player
   --ride name      ride a scripted boat or saddled/tamed animal (screenshots)
   --spawn kind,x,y,z[,material[,glint]]
                     spawn a mob once loaded (repeatable; any mob name, such as
@@ -594,6 +600,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         turn: None,
         gateway_age: None,
         burning: false,
+        show: Vec::new(),
         panorama: None,
         item_review: None,
         item_review_range: Vec::new(),
@@ -1180,6 +1187,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 args.gateway_age = Some(value("--gateway-age")?.parse().map_err(|_| "bad --gateway-age")?)
             }
             "--burning" => args.burning = true,
+            "--show" => args.show.push(app::Show::parse(&value("--show")?)?),
             "--animation-time" => {
                 args.animation_time = Some(value("--animation-time")?.parse().map_err(|_| "bad --animation-time")?);
             }
@@ -1365,6 +1373,7 @@ impl Args {
         self.turn = None;
         self.gateway_age = None;
         self.burning = false;
+        self.show.clear();
         self.pose = None;
         self.health = None;
         self.air = None;

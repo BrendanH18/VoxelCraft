@@ -89,11 +89,11 @@ mod tests {
     #[test]
     fn the_words_ease_in_and_out() {
         let mut shown = Indicator::default();
-        shown.advance(1.0);
-        assert_eq!(shown.opacity(), 0.0);
+        shown.advance(TICK * 1.01);
+        assert_eq!(shown.opacity(), 0.0, "nothing saves");
         shown.begin();
         let save = shown.writing.clone();
-        shown.advance(TICK * 1.01);
+        shown.advance(TICK);
         assert!((shown.value - 0.2).abs() < 1e-6);
         shown.advance(TICK);
         assert!((shown.value - 0.36).abs() < 1e-6);
@@ -107,8 +107,9 @@ mod tests {
         }
         assert_eq!(shown.opacity(), 0.0);
         // A save over within a tick still flickers in.
+        let mut shown = Indicator::default();
         shown.begin();
-        shown.advance(TICK);
-        assert!((shown.value - 0.2).abs() < 1e-3);
+        shown.advance(TICK * 1.01);
+        assert!((shown.value - 0.2).abs() < 1e-6);
     }
 }

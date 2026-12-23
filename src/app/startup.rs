@@ -737,6 +737,7 @@ impl Game {
             deferred_travels: Vec::new(),
             across: Default::default(),
             saving: Default::default(),
+            shows: (args.show.clone(), false),
             pearl_trip: None,
             terrain_version: existing
                 .as_ref()
