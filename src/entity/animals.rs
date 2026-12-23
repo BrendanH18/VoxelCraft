@@ -75,6 +75,9 @@ pub struct State {
     pub shaking: bool,
     pub shake: f32,
     pub(crate) pet_ticks: u32,
+    /// v1.14 Track 5: `Chicken.isChickenJockey` (saved as `chicken_jockey`,
+    /// only when set).
+    pub chicken_jockey: bool,
 }
 
 /// R11b: Java 26.3's non-classic sound variants (`cow_sound_variant`,
@@ -200,6 +203,7 @@ impl State {
             shaking: false,
             shake: 0.0,
             pet_ticks: 0,
+            chicken_jockey: false,
         }
     }
 }
@@ -240,7 +244,7 @@ impl MobKind {
                 matches!(food, Item::GOLDEN_CARROT | Item::GOLDEN_APPLE | Item::ENCHANTED_GOLDEN_APPLE)
                     && super::mounts::food(self, food).is_some()
             }
-            Self::Llama => {
+            Self::Llama | Self::TraderLlama => {
                 food == Item::from_block(crate::world::block::Block::HAY_BALE)
                     && super::mounts::food(self, food).is_some()
             }
@@ -278,20 +282,20 @@ impl MobKind {
                 | Self::Horse
                 | Self::Donkey
                 | Self::Llama
+                | Self::TraderLlama
                 | Self::Camel
                 | Self::Nautilus
         )
     }
     /// R11: Java's `Animal` class (`instanceof Animal`, which a boat's seat
     /// reads): the breedable kinds and the other `Animal` subclasses
-    /// (mules, trader llamas, undead horses, camel husks, parrots, polar
-    /// bears, zombie nautiluses, happy ghasts).
+    /// (mules, undead horses, camel husks, parrots, polar bears, zombie
+    /// nautiluses, happy ghasts).
     pub fn is_java_animal(self) -> bool {
         self.is_breedable()
             || matches!(
                 self,
                 Self::Mule
-                    | Self::TraderLlama
                     | Self::SkeletonHorse
                     | Self::ZombieHorse
                     | Self::CamelHusk
@@ -301,9 +305,15 @@ impl MobKind {
                     | Self::HappyGhast
             )
     }
-    /// Mates must match, except that a horse and a donkey make a mule.
+    /// Mates must match, except that a horse and a donkey make a mule. A
+    /// llama courts trader llamas too, never the other way around
+    /// (`BreedGoal`'s partner class is the animal's own).
     pub fn can_mate_with(self, other: MobKind) -> bool {
-        self == other || matches!((self, other), (Self::Horse, Self::Donkey) | (Self::Donkey, Self::Horse))
+        self == other
+            || matches!(
+                (self, other),
+                (Self::Horse, Self::Donkey) | (Self::Donkey, Self::Horse) | (Self::Llama, Self::TraderLlama)
+            )
     }
 }
 /// `AgeableMob.getSpeedUpSecondsWhenFeeding`: `(int)(ticks / 20 * 0.1F)`.
@@ -322,7 +332,9 @@ impl Mob {
                     && !a.sitting
                     && !a.pregnant
                     && (!matches!(self.kind, MobKind::Cat | MobKind::Wolf) || a.owner.is_some())
-                    && (!super::mounts::equine(self.kind) || self.mount.as_ref().is_some_and(|s| s.tame))
+                    // `AbstractHorse.canParent`: tamed and at full health.
+                    && (!super::mounts::equine(self.kind)
+                        || self.mount.as_ref().is_some_and(|s| s.tame) && self.health >= self.max_health())
             })
     }
     /// Feeding a baby removes 10% of its remaining growth time, rounded to
@@ -503,6 +515,14 @@ impl Entities {
         if super::mounts::equine(m.kind) && (m.baby || !m.mount.as_ref().is_some_and(|s| s.tame)) {
             return None;
         }
+        // v1.14 Track 5: and grown ones too, unless somebody rides them
+        // (`Animal.mobInteract` then).
+        if super::mount_feeding::feeds(m.kind)
+            && let Some(item) = food
+            && !m.mount.as_ref().is_some_and(|s| s.ridden())
+        {
+            return self.feed_mount(index, item, player).filter(|used| *used);
+        }
         let (tame, owned) = {
             let a = m.animal.as_ref()?;
             (a.owner.is_some(), a.owner == Some(player))
@@ -675,7 +695,7 @@ impl Entities {
                 m.health = (m.health + heal).min(max_health);
             }
         }
-        m.persistent = true;
+        m.keep();
         // v1.0 Track 9: `Camel.handleEating` posts `eat`.
         if super::mounts::camel_like(m.kind) {
             self.post_mob_event(index, crate::world::vibration::GameEvent::Eat);
@@ -710,13 +730,14 @@ impl Entities {
         biome: Option<crate::world::terrain::Biome>,
     ) -> Mob {
         let (a, b) = (&self.mobs[first], &self.mobs[second]);
-        let kind = if a.kind == b.kind { a.kind } else { MobKind::Mule };
+        // `Llama.makeNewLlama`: the courting parent's own kind.
+        let kind = if a.kind == b.kind || a.kind.is_llama() { a.kind } else { MobKind::Mule };
         let mut child = Mob::new(kind, a.pos, self.rng.range(0.0, std::f32::consts::TAU));
         child.inherit_custom(a, b);
         super::mounts::inherit(&mut child, a, b, &mut self.rng);
         child.age = BABY_AGE;
         child.baby = true;
-        child.persistent = true;
+        child.keep();
         child.wool_color = inherit_color(a.wool_color, b.wool_color, &mut self.rng);
         let tame_wolf_health = child.custom_health().unwrap_or(40.0);
         if let Some(c) = child.animal.as_mut() {
@@ -847,7 +868,7 @@ impl Entities {
             let mate = |b: &Mob| {
                 b.simulation_active
                     && b.uid != m.uid
-                    && b.kind.can_mate_with(m.kind)
+                    && m.kind.can_mate_with(b.kind)
                     && b.ready_to_breed()
                     && b.ai != super::mob::Ai::Panic
             };
@@ -963,10 +984,15 @@ pub(super) fn save(a: &State) -> Value {
     if a.more_carrot_ticks > 0 {
         v["more_carrot_ticks"] = json!(a.more_carrot_ticks);
     }
+    // v1.14 Track 5: written only when set.
+    if a.chicken_jockey {
+        v["chicken_jockey"] = json!(true);
+    }
     v
 }
 pub(super) fn load(a: &mut State, v: &Value) {
     a.sound_variant = v["sound_variant"].as_str().and_then(FarmVoice::from_name);
+    a.chicken_jockey = v["chicken_jockey"].as_bool().unwrap_or(false);
     a.more_carrot_ticks = v["more_carrot_ticks"].as_i64().unwrap_or(0).clamp(0, 1 << 20) as i32;
     let timer =
         |key: &str, max: f32| v[key].as_f64().filter(|f| f.is_finite()).unwrap_or(0.0).clamp(0.0, max as f64) as f32;
@@ -1570,7 +1596,12 @@ impl Entities {
             m.health = m.max_health();
         }
         // v0.15 Track D: `VariantUtils.selectVariantToSpawn` by biome.
-        m.set_farm_variant(crate::content::farm_variant::for_biome(biome.name()));
+        let climate = crate::content::farm_variant::for_biome(biome.name());
+        m.set_farm_variant(climate);
+        // v1.14 Track 5: `Sheep.finalizeSpawn`'s wool, by the same climates.
+        if m.kind == MobKind::Sheep {
+            m.wool_color = m.wool_color.in_climate(climate);
+        }
         let a = m.animal.as_mut().unwrap();
         if m.kind == MobKind::Fox {
             let builtin = matches!(biome, SnowyTaiga | Grove | IceCaves) as u8;

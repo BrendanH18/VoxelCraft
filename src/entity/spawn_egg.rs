@@ -81,7 +81,7 @@ impl Entities {
             // v1.13 Track 3: a custom mob, as its base's egg makes the base.
             Spawns::Custom(mob) => {
                 let i = self.spawn_from_egg_stack(world, mob.base, stack, cell, try_move_down, moved_up)?;
-                self.dress_last(mob);
+                self.dress(i, mob);
                 Some(self.mobs[i].pos)
             }
             Spawns::EnderDragon => self.spawn_dragon_from_egg(world, cell, try_move_down, moved_up),
@@ -125,18 +125,38 @@ impl Entities {
         self.spawn_from_egg_stack(world, kind, None, cell, try_move_down, moved_up)
     }
 
-    /// The biome rolls of `finalizeSpawn` for mob `idx` at `cell`, when
-    /// `world` carries a biome: `Rabbit.getRandomRabbitVariant` and
-    /// `Wolf`'s `selectVariantToSpawn`. Spawn eggs and `/summon` without
-    /// NBT (`SummonCommand.createEntity`) both run it.
+    /// The rolls of `finalizeSpawn` for mob `idx` at `cell` that need the
+    /// world: the riders and mounts of `entity::jockeys` and, when `world`
+    /// carries a biome, `Rabbit.getRandomRabbitVariant`, `Wolf`'s and the
+    /// farm animals' `selectVariantToSpawn` and the sheep's wool. Spawn
+    /// eggs, `/summon` without NBT (`SummonCommand.createEntity`) and a
+    /// village's mobs (`StructurePlaceSettings.setFinalizeEntities`) all
+    /// run it.
     pub fn finalize_biome_variant<W: BlockSource + ?Sized>(&mut self, world: &W, idx: usize, cell: IVec3) {
-        let Some(biome) = world.block_biome(cell) else { return };
+        let biome = world.block_biome(cell);
+        if let Some(biome) = biome {
+            self.roll_biome_variant(idx, biome);
+        }
+        // v1.14 Track 5: jockeys, wherever the mob stands.
+        self.finalize_company(biome, idx);
+    }
+
+    fn roll_biome_variant(&mut self, idx: usize, biome: crate::world::terrain::Biome) {
         match self.mobs[idx].kind {
             MobKind::Rabbit => {
                 let v = super::animals::rabbit_variant_for(biome, self.rng.next_int(100));
                 self.mobs[idx].set_rabbit_variant(v);
             }
             MobKind::Wolf => self.mobs[idx].set_wolf_variant(crate::content::wolf_variant::for_biome(biome.name())),
+            // v1.14 Track 5: `Sheep.finalizeSpawn`.
+            MobKind::Sheep => {
+                let climate = crate::content::farm_variant::for_biome(biome.name());
+                self.mobs[idx].wool_color = self.mobs[idx].wool_color.in_climate(climate);
+            }
+            // And `Pig`, `Cow` and `Chicken.finalizeSpawn`.
+            MobKind::Pig | MobKind::Cow | MobKind::Chicken => {
+                self.mobs[idx].set_farm_variant(crate::content::farm_variant::for_biome(biome.name()));
+            }
             _ => {}
         }
     }

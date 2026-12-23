@@ -308,11 +308,15 @@ impl Entities {
         self.tick_llamas(world, ctx);
         // v1.1 Track 4: the snow golems' throws.
         self.snow_golem_throws();
+        self.snow_golems(world);
+        self.drop_sunken_riders(world);
         self.tick_undead_mounts(dt, world, ctx);
         self.piglin_rides(world, ctx);
         self.sense_goals(world);
         // v1.0 gap Track 2c: what the mobs' look goals and brains see.
         self.sense_looks(world);
+        // v1.14 Track 5: spiders and chickens go where their riders want.
+        self.steer_jockeys();
         self.sense_schools();
         self.sense_dolphins(world, &moved);
         // v0.16 Track C: the Wither's server AI before the mobs move.
@@ -340,7 +344,7 @@ impl Entities {
                     | MobKind::SnowGolem
                     | MobKind::WanderingTrader
                     | MobKind::TraderLlama
-            ) || m.kind.never_distance_despawns()
+            ) || m.kind.never_distance_despawns() && !m.chicken_jockey()
                 || m.kind == MobKind::Warden
                 // v0.16 Track C: `WitherBoss.checkDespawn` only leaves in Peaceful.
                 || m.kind == MobKind::Wither
@@ -348,6 +352,8 @@ impl Entities {
                 || m.persistent
                 // R12d: `Enderman.requiresCustomPersistence` while it carries a block.
                 || m.carried_block.is_some()
+                // v1.14 Track 5: `Mob.requiresCustomPersistence` on a lead.
+                || m.leash.is_some()
                 || m.creaking.as_ref().is_some_and(|s| s.home.is_some())
                 || m.built
                 || m.riding.is_some()
@@ -370,7 +376,7 @@ impl Entities {
             let idle_out = super::raid::no_action_time(m) > 600
                 && near.is_some_and(|d| d > calm * calm)
                 && (!patrolling || near.is_some_and(|d| d > super::raid::PATROL_DESPAWN_SQR));
-            let gone = m.trader.as_ref().is_some_and(|t| t.despawn <= 0.0)
+            let gone = m.trader_leaves()
                 || m.dying.is_some_and(|t| t >= mob::DEATH_TIME)
                 || !resident
                     && (near.is_some_and(|d| d > far * far) || idle_out && self.rng.chance(dt as f32 * 20.0 / 800.0));
@@ -392,6 +398,17 @@ impl Entities {
                 super::solid::mob_swap_removed(&mut solids, i, self.mobs.len());
                 // v1.0 final F8: a death message may still name it.
                 self.depart(&dead);
+                // v1.14 Track 5: a merchant whose time is up lets go of the
+                // llamas that stay.
+                if dead.kind == MobKind::WanderingTrader
+                    && let Some(v) = &dead.villager
+                {
+                    for led in self.led_by_merchant(v.id) {
+                        if self.mobs[led].trader_llama_stays() {
+                            self.take_from_trader(led);
+                        }
+                    }
+                }
                 if dead.dying.is_some_and(|t| t >= mob::DEATH_TIME)
                     && let Some(stack) = dead
                         .wolf_armor

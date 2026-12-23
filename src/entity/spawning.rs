@@ -230,6 +230,7 @@ impl Entities {
                 }
                 self.spawn(kind, pos);
                 spawned = true;
+                let new = self.mobs.len() - 1;
                 // v1.14 Track 8: level event 2004, and `Mob.spawnAnim`.
                 self.particles.push(crate::particles::Request::event(cell, crate::particles::Event::MobSpawn, 0));
                 self.spawn_anim(pos, kind);
@@ -239,6 +240,8 @@ impl Entities {
                     let source = super::warden::mob_source(m);
                     self.sculk.post(centre, crate::world::vibration::GameEvent::EntityPlace, source, None);
                 }
+                // v1.14 Track 5: `finalizeSpawn(SPAWNER)`'s riders.
+                self.finalize_company(Some(world.cave_biome(pos.floor().as_ivec3())), new);
             }
             if spawned {
                 let next = self.rng.range(SPAWNER_DELAY.0, SPAWNER_DELAY.1);

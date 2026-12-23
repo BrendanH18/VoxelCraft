@@ -515,7 +515,7 @@ fn spawned(world: &Land, def: &'static Definition, daylight: f32, ticks: u32) ->
         e.update(0.05, world, &c);
     }
     let category = def.base.category();
-    let all = e.mobs.iter().filter(|m| m.kind.category() == category);
+    let all = e.mobs.iter().filter(|m| m.kind.category() == category && m.riding.is_none());
     (all.clone().count(), all.filter(|m| m.custom_def().is_some_and(|d| std::ptr::eq(d, def))).count())
 }
 
@@ -528,7 +528,9 @@ fn monsters_spawn_in_their_biomes_within_the_cap_and_in_the_dark() {
     let desert = Land::new(Biome::Desert);
     let (all, ours) = spawned(&desert, def, 0.0, 400);
     assert!(ours > 10 && ours * 2 > all, "{ours} of {all}: 1000 against the desert's own list");
-    assert!(all <= 70, "{all} monsters: Java's cap for one player");
+    // The cap of 70 is read before a chunk's packs, which may bring four
+    // (`getMaxSpawnClusterSize`), and a jockey comes with its mount.
+    assert!(all <= 73, "{all} monsters: Java's cap for one player");
     assert_eq!(spawned(&Land::new(Biome::Plains), def, 0.0, 400).1, 0, "not in the plains");
     assert_eq!(spawned(&desert, def, 1.0, 200).1, 0, "not by day under the sky");
     let lit = Land { lamp: 12, ..Land::new(Biome::Desert) };

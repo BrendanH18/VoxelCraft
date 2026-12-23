@@ -294,7 +294,11 @@ fn mob_tag(m: &Mob, out: &mut Compound) {
             out.put("powered", Tag::bool(m.lightning_charged));
             out.put("Fuse", Tag::Short(30));
             out.put("ExplosionRadius", Tag::Byte(3));
-            out.put("ignited", Tag::bool(false));
+            out.put("ignited", Tag::bool(m.ignited));
+        }
+        // v1.14 Track 5: `Chicken.addAdditionalSaveData`.
+        MobKind::Chicken => {
+            out.put("IsChickenJockey", Tag::bool(m.chicken_jockey()));
         }
         k if k.is_cube() => {
             out.put("Size", Tag::Int(i32::from(m.size) - 1));
@@ -376,8 +380,21 @@ fn apply_mob(m: &mut Mob, old: &Compound, new: &Compound) {
                 m.wool_color = crate::color::DyeColor::ALL[i.clamp(0, 15) as usize];
             }
         }
-        MobKind::Creeper if changed(old, new, "powered") => {
-            m.lightning_charged = new.boolean("powered").unwrap_or(false);
+        MobKind::Creeper => {
+            if changed(old, new, "powered") {
+                m.lightning_charged = new.boolean("powered").unwrap_or(false);
+            }
+            // `readAdditionalSaveData` only ever lights it.
+            if new.boolean("ignited").unwrap_or(false) {
+                m.ignited = true;
+            }
+        }
+        MobKind::Chicken => {
+            if changed(old, new, "IsChickenJockey")
+                && let Some(a) = m.animal.as_mut()
+            {
+                a.chicken_jockey = new.boolean("IsChickenJockey").unwrap_or(false);
+            }
         }
         // `Slime.readAdditionalSaveData`: `setSize(Size + 1, false)`, the
         // health kept.

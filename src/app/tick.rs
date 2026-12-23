@@ -430,7 +430,8 @@ impl Game {
                 .and_then(|id| self.mobs.entities.cart(id))
                 .is_some_and(|c| c.kind.cushion().is_some());
             if self.session.player.vehicle.is_some()
-                && input.descend
+                && (input.descend
+                    || self.mobs.entities.rider_sinks(&self.world, &self.session.player, crate::entity::PlayerId::HOST))
                 && let Some(pos) = self.mobs.entities.dismount(&self.world, crate::entity::PlayerId::HOST)
             {
                 // `Cushion.removePassenger`: `CUSHION_GET_UP` (1, 1).
@@ -467,6 +468,7 @@ impl Game {
                     self.session.mode == GameMode::Spectator,
                     self.session.mode.is_creative(),
                 );
+                self.session.tread(&mut self.world);
                 self.update_portal();
             } else {
                 // v1.1 Track 2: the flight toggle runs while riding.
@@ -610,9 +612,10 @@ impl Game {
         if hurts.freeze > 0.0 {
             self.damage_player_armored(hurts.freeze, Cause::FREEZE);
         }
-        self.trample(hurts.landed);
+        // v1.14 Track 8: dust of the block landed on, before its `fallOn`.
         let player = &mut self.session.player;
         crate::particles::player_landing(player, hurts.landed, hurts.landing_power, &mut self.world);
+        self.session.land(&mut self.world, hurts.landed);
         self.session.count_fall(hurts.landed);
         // R16: the landing's sounds, as `causeFallDamage` (or powder snow's
         // `fallOn`) plays them.

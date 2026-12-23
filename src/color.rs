@@ -131,6 +131,26 @@ impl DyeColor {
             _ => Self::White,
         }
     }
+    /// v1.14 Track 5: Java 26.4.1's `SheepColorSpawnRules`: the colour a
+    /// [`DyeColor::natural_sheep`] roll gives in `climate`. The weights are
+    /// the same everywhere (5, 5, 5, 3 and 82 with a pink one in 500); a
+    /// climate only changes which colour each stands for. Temperate sheep
+    /// are mostly white, warm ones brown and cold ones black.
+    pub const fn in_climate(self, climate: crate::content::farm_variant::FarmVariant) -> Self {
+        use crate::content::farm_variant::FarmVariant as V;
+        match (climate, self) {
+            (V::Warm, Self::Black) => Self::Gray,
+            (V::Warm, Self::Gray) => Self::LightGray,
+            (V::Warm, Self::LightGray) => Self::White,
+            (V::Warm, Self::Brown) => Self::Black,
+            (V::Warm, Self::White) => Self::Brown,
+            (V::Cold, Self::Black) => Self::LightGray,
+            (V::Cold, Self::Gray) => Self::Gray,
+            (V::Cold, Self::LightGray) => Self::White,
+            (V::Cold, Self::White) => Self::Black,
+            (_, own) => own,
+        }
+    }
     pub fn sheep_rgb(self) -> [u8; 3] {
         if self == Self::White { [230; 3] } else { self.rgb().map(|v| (v as f32 * 0.75) as u8) }
     }
@@ -157,6 +177,25 @@ mod tests {
 #[cfg(test)]
 mod sheep_tests {
     use super::*;
+    /// v1.14 Track 5: `SheepColorSpawnRules`' three tables.
+    #[test]
+    fn sheep_colours_follow_the_climate() {
+        use crate::content::farm_variant::FarmVariant;
+        use DyeColor::*;
+        for (climate, weights) in [
+            (FarmVariant::Temperate, [(Black, 5), (Gray, 5), (LightGray, 5), (Brown, 3), (White, 82)]),
+            (FarmVariant::Warm, [(Gray, 5), (LightGray, 5), (White, 5), (Black, 3), (Brown, 82)]),
+            (FarmVariant::Cold, [(LightGray, 5), (Gray, 5), (White, 5), (Brown, 3), (Black, 82)]),
+        ] {
+            for (color, weight) in weights {
+                let n = (0..100).filter(|&roll| DyeColor::natural_sheep(roll, 1).in_climate(climate) == color).count();
+                assert_eq!(n, weight, "{color:?} in {climate:?}");
+            }
+            // The pink one in 500 of the common colour is pink everywhere.
+            assert_eq!(DyeColor::natural_sheep(99, 0).in_climate(climate), Pink);
+        }
+    }
+
     #[test]
     fn java_natural_sheep_distribution_is_exact() {
         let mut counts = [0; 16];

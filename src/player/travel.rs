@@ -1329,6 +1329,11 @@ impl Player {
         }
     }
 
+    /// `Entity.getOnPosLegacy`: the block a landing or a step is on.
+    pub fn standing_on<W: BlockSource + ?Sized>(&self, world: &W) -> IVec3 {
+        self.on_pos(world, 0.2)
+    }
+
     /// `getBlockPosBelowThatAffectsMyMovement`.
     fn block_below_affecting_movement<W: BlockSource + ?Sized>(&self, world: &W) -> IVec3 {
         self.on_pos(world, 0.500001)

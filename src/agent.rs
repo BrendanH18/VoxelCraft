@@ -1246,7 +1246,7 @@ impl Agent {
         input.using_item = self.bite > 0 || self.session.using_item();
         let before = self.session.player.pos;
         if self.session.player.vehicle.is_some()
-            && input.descend
+            && (input.descend || entities.rider_sinks(world, &self.session.player, self.session.id))
             && let Some(pos) = entities.dismount(world, self.session.id)
         {
             self.session.player.pos = pos;
@@ -1274,6 +1274,7 @@ impl Agent {
                 self.session.mode == crate::rules::GameMode::Spectator,
                 self.creative || self.session.mode.is_creative(),
             );
+            self.session.tread(world);
         } else {
             // v1.1 Track 2: the flight toggle runs while riding.
             let jumpable = entities.rides_jumpable(self.session.id, &self.session.player);
@@ -1327,11 +1328,10 @@ impl Agent {
         if self.session.sleeping.is_some() {
             self.session.vitals.time_since_rest = 0;
         }
-        // v1.0 Track 4: `FarmlandBlock.fallOn`, as the host's `Game::trample`.
-        let source = self.session.event_source();
         self.session.count_fall(hurts.landed);
-        world.player_landed(self.session.player.pos, self.session.player.collision_shape(), hurts.landed, source);
+        // v1.14 Track 8: dust of the block landed on, before its `fallOn`.
         crate::particles::player_landing(&mut self.session.player, hurts.landed, hurts.landing_power, world);
+        self.session.land(world, hurts.landed);
         if hurts.fall > 0.0 || hurts.landed > 0.0 {
             let on = world.get_block((self.session.player.pos - DVec3::Y * 0.2).floor().as_ivec3());
             self.emit(Event::Landed { damage: hurts.fall, landed: hurts.landed, on });

@@ -37,7 +37,9 @@ Sources: [Breeding](https://minecraft.wiki/w/Breeding),
 Bones tame wolves, raw fish tame cats, and seeds tame parrots. Each bone/fish
 has a 1/3 success chance, each seed 1/10. Owners use a non-food item or empty
 hand to toggle sitting. Standing companions follow their owner and teleport
-when separated by more than twelve blocks. Dye changes wolf/cat collars;
+when separated by more than twelve blocks. A pet's death
+is told to its owner in chat, wherever they are, under `show_death_messages`.
+Dye changes wolf/cat collars;
 meat heals wolves before putting a healthy adult into love mode. Wolves defend
 their owner and attack the owner's target (except creepers/ghasts). Tail angle
 shows health; tamed wolves have forty health. Nearby cats scare creepers and
@@ -78,6 +80,14 @@ the launch and landing sounds are original procedural stand-ins. Since
 heading snaps to its body's at the launch (`setYRot(yBodyRot)`), and Jump
 Boost lengthens the leap by 0.1 a level (`getJumpBoostPower`).
 
+Sheep that spawn take Java's colours for the climate since v1.14
+([record](verification/2026-12-22-v1.14-track-5-small-mob-rules.md)): mostly white in
+temperate biomes, brown in warm ones and black in cold ones, with 5% each of
+three others, 3% of a fourth and a pink one in 500 of the common colour. Sheep already in a world
+keep theirs. Pigs, cows and chickens from spawn eggs, `/summon` without data
+and villages also take their biome's variant since v1.14; naturally spawned
+ones did before.
+
 Sheep graze grass for two seconds, restoring wool and accelerating baby growth
 by sixty seconds. `mobGriefing=false` preserves the grass while still restoring
 wool. Pregnant turtles return to their imprinted beach, find sand within 16
@@ -87,6 +97,11 @@ one to four eggs, then stay in love for 30 seconds
 hatching; sand is required. Progress is guaranteed on a random tick between
 21600 and 22560 day ticks, and otherwise has a 1/500 chance. Babies imprint the
 nest and drop a scute on growing up. Egg clusters have individual shell boxes.
+Whoever stands on eggs breaks one with a chance of 1 in 100 each tick, and
+whoever falls on them, from any height, with a chance of 1 in 3 (v1.14 for
+players and for falls). A sneaking player and a stalking cat step carefully,
+turtles and bats never break any, the zombie family doesn't by falling, and
+mobs need `mob_griefing`. A server's spawn protection covers eggs too.
 
 Sources: [Wolf](https://minecraft.wiki/w/Wolf), [Cat](https://minecraft.wiki/w/Cat),
 [Parrot](https://minecraft.wiki/w/Parrot), [Fox](https://minecraft.wiki/w/Fox),

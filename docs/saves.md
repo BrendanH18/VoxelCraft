@@ -167,6 +167,16 @@ Java places. When the world opens, a dimension the player isn't in whose
 level file has tickets runs in the background until they run out. Saves
 without the key load as before.
 
+**What v1.14's mob rules add.** Each is a key in the mob's own record,
+written only when it says something new, so a world that uses none of it
+saves as 1.13 did and an older build reads past it: a lit creeper's
+`ignited`, a jockey's chicken's `chicken_jockey`, and in a trader llama's
+record (in `villagers`, where it always was) `mount`, `age`, `forced_age`,
+`age_locked`, `animal` and `persistent`. A rider and its mount are both
+saved while one rides the other, with the `riding` id mounts have used since
+0.15. A trader llama without `mount` loads creamy, wild and at its old
+health. A Halloween pumpkin is equipment like any other.
+
 The dimension's `kept` entry records the names and components of placed
 blocks. Its original row has a position, a plain name and the component
 field, which can include a lock and a pending loot table. A styled name

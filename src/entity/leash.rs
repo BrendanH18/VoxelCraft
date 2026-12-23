@@ -349,6 +349,8 @@ impl Entities {
     pub(in crate::entity) fn drop_leash(&mut self, index: usize, drop: bool) {
         let m = &mut self.mobs[index];
         if m.leash.take().is_none() {
+            // v1.14 Track 5: or a merchant's, off its llama.
+            self.take_from_trader(index);
             return;
         }
         m.leash_pos = None;
@@ -406,12 +408,10 @@ impl Entities {
             return Some(false);
         }
         if held.is_some_and(|s| s.item == Item::LEAD) && m.can_be_leashed(controlled) {
-            if m.leash.is_some() {
-                self.drop_leash(index, true);
-            }
+            self.drop_leash(index, true);
             let m = &mut self.mobs[index];
             m.leash = Some(Leash::Player(player));
-            m.persistent = true;
+            m.keep();
             if let Some(a) = &mut m.animal {
                 a.perched = None;
             }
@@ -478,7 +478,17 @@ impl Entities {
         for &i in &tied {
             self.drop_leash(i, true);
         }
-        let dropped = leashed || !tied.is_empty();
+        // v1.14 Track 5: the lead between a merchant and its llamas, cut at
+        // either end.
+        let led = match self.mobs[index].villager.as_ref().filter(|_| self.mobs[index].trader.is_some()) {
+            Some(v) => self.led_by_merchant(v.id),
+            None => Vec::new(),
+        };
+        let mut from_trader = self.take_from_trader(index);
+        for i in led {
+            from_trader |= self.take_from_trader(i);
+        }
+        let dropped = leashed || from_trader || !tied.is_empty();
         if dropped {
             // R11: `SHEARS_SNIP` at the mob's block.
             let cell = self.mobs[index].pos.floor();
@@ -844,7 +854,8 @@ pub(super) fn load(m: &mut Mob, v: &Value) {
     m.name = StackName::from_record(&v["name"], &v["name_text"]);
     m.player_passenger = v["player_passenger"].as_u64().and_then(|p| u32::try_from(p).ok()).map(super::PlayerId);
     m.leash = load_leash(&v["leash"]);
-    if m.name.as_str().is_some() || m.leash.is_some() {
+    // A trader llama's and a chicken's own records say whether they stay.
+    if m.name.as_str().is_some() || m.leash.is_some() && !matches!(m.kind, MobKind::TraderLlama | MobKind::Chicken) {
         m.persistent = true;
     }
 }

@@ -776,6 +776,12 @@ impl Entities {
                         m.wool_color = crate::color::DyeColor::Black;
                         m.animal.as_mut().unwrap().variant = 0;
                     }
+                    // v1.14 Track 5: `OceanRuinPieces` finalizes its
+                    // drowned, so a baby may ride a chicken.
+                    if kind == MobKind::Drowned {
+                        let last = self.mobs.len() - 1;
+                        self.finalize_company(Some(w.cave_biome(p)), last);
+                    }
                 }
                 if complete {
                     for marker in &markers {

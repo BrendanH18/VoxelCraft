@@ -203,7 +203,7 @@ fn trampling_needs_the_fall_and_a_big_enough_body() {
     // A player landing on it from 3 blocks: the feet sit at its 15/16 top.
     w.set_block(P, farmland(0));
     let feet = P.as_dvec3() + glam::DVec3::new(0.5, 15. / 16., 0.5);
-    assert!(w.player_landed(feet, crate::player::SHAPE, 3.0, crate::world::vibration::EventSource::NONE));
+    assert!(w.player_landed(feet, crate::player::SHAPE, 3.0, true, crate::world::vibration::EventSource::NONE));
     assert_eq!(w.get_block(P), Some(Block::DIRT));
 }
 

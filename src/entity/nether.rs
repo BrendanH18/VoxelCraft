@@ -1459,6 +1459,7 @@ impl Entities {
                     // v1.4 Track 5: a tagged mob keeps its tags.
                     || !m.tags.is_empty()
                     || m.lightning_charged
+                    || m.ignited
                     || m.kind.never_distance_despawns()
                     || m.kind.has_animal_state()
                     || super::camel_husk::mob_mount(m.kind)
@@ -2288,6 +2289,10 @@ pub(crate) fn save_mob(m: &Mob) -> Value {
     if m.lightning_charged {
         v["lightning_charged"] = json!(true);
     }
+    // v1.14 Track 5: `Creeper.addAdditionalSaveData`'s `ignited`.
+    if m.ignited {
+        v["ignited"] = json!(true);
+    }
     // v1.9 Track 3: Java's `TicksFrozen`, kept only while frozen.
     if m.ticks_frozen > 0 {
         v["ticks_frozen"] = json!(m.ticks_frozen);
@@ -2485,6 +2490,7 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
     }
     m.undead_mount = super::undead_mounts::State::load(&v["undead_mount"]);
     m.lightning_charged = v["lightning_charged"] == true;
+    m.ignited = kind == MobKind::Creeper && v["ignited"] == true;
     m.ticks_frozen = v["ticks_frozen"].as_u64().map_or(0, |t| t.min(140) as u16);
     m.water_conversion = super::lightning::WaterConversion::load(&v["water_conversion"]);
     // Before health, which the leader's max health bounds.

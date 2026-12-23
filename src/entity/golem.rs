@@ -281,7 +281,7 @@ impl Entities {
         }
     }
 
-    /// Once a second: summon village golems and melt snow golems.
+    /// Once a second: summon village golems.
     pub(super) fn life_tick<W: MobWorld + ?Sized>(&mut self, world: &W) {
         self.mob_index.rebuild(&self.mobs);
         for i in 0..self.mobs.len() {
@@ -308,7 +308,10 @@ impl Entities {
             self.gossip_timer = 5.0;
         }
         self.summon_golems(world, now, panic_check, &gossiped);
-        self.snow_golems(world);
+        // Biomes change by command alone, so the golems look again.
+        for m in self.mobs.iter_mut().filter(|m| m.kind == MobKind::SnowGolem) {
+            m.melts = None;
+        }
     }
 
     /// Java `Villager.spawnGolemIfNeeded`: a villager that wants a golem
@@ -437,30 +440,31 @@ impl Entities {
             && !self.player_boxes.iter().any(|&(_, b)| overlaps(b))
     }
 
-    fn snow_golems<W: MobWorld + ?Sized>(&mut self, world: &W) {
-        let n = self.mobs.len();
-        for i in 0..n {
-            if !self.mobs[i].alive()
-                || self.mobs[i].kind != MobKind::SnowGolem
-                || !world.entity_ticking(self.mobs[i].pos.floor().as_ivec3())
-            {
+    /// `SnowGolem.aiStep`: `hurtServer(onFire, 1)` each tick where the
+    /// biome melts it, which the hurt cooldown spaces to one hit in ten
+    /// ticks (v1.14 Track 5; it came once a second before). Working out a
+    /// biome samples the generator's noise, so each golem keeps the answer
+    /// for the block it stands in. Its throws are its `RangedAttackGoal`'s
+    /// (`mob::snow_golem`).
+    pub(super) fn snow_golems<W: MobWorld + ?Sized>(&mut self, world: &W) {
+        for i in 0..self.mobs.len() {
+            let m = &mut self.mobs[i];
+            if m.kind != MobKind::SnowGolem || !m.alive() {
                 continue;
             }
-            let pos = self.mobs[i].pos;
-            let p = pos.floor().as_ivec3();
-            if world.snow_golem_melts(p) {
-                let at = self.mobs[i].pos;
-                // `SnowGolem.aiStep`: `hurtServer(onFire, 1)` each tick, which
-                // the hurt cooldown spaces (v1.0 gap Track 8d).
-                if self.mobs[i].damage_from(1.0, crate::simulation::damage::Cause::ON_FIRE, &mut self.rng) {
-                    self.drop_loot_with_fire(MobKind::SnowGolem, at, 0, false, false);
-                }
-                if !self.mobs[i].alive() {
-                    continue;
-                }
+            let p = m.pos.floor().as_ivec3();
+            if !world.entity_ticking(p) {
+                continue;
             }
-            // v1.1 Track 4: its throws are its `RangedAttackGoal`'s
-            // (`mob::snow_golem`).
+            let melts = match m.melts {
+                Some((cell, melts)) if cell == p => melts,
+                _ => world.snow_golem_melts(p),
+            };
+            m.melts = Some((p, melts));
+            let at = m.pos;
+            if melts && m.damage_from(1.0, crate::simulation::damage::Cause::ON_FIRE, &mut self.rng) {
+                self.drop_loot_with_fire(MobKind::SnowGolem, at, 0, false, false);
+            }
         }
     }
 }
@@ -560,6 +564,15 @@ mod tests {
             e.spawn(MobKind::SnowGolem, DVec3::new(0.5, 1., 0.5));
             e.snow_golems(&world);
             assert_eq!(e.mobs[0].health, if melts { 3. } else { 4. }, "{biome:?}, nether={nether}");
+            // v1.14 Track 5: hurt every tick, which its cooldown lets
+            // through each tenth: hits in ticks 1, 11, 21 and 31.
+            let mut e = Entities::new(1);
+            e.spawn(MobKind::SnowGolem, DVec3::new(0.5, 1., 0.5));
+            let gone = (1..=60).find(|_| {
+                e.update(0.05, &world, &ctx(DVec3::new(9., 1., 0.5), false));
+                !e.mobs[0].alive()
+            });
+            assert_eq!(gone, melts.then_some(31), "{biome:?}, nether={nether}");
         }
     }
 

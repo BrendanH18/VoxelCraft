@@ -281,21 +281,46 @@ impl Entities {
     pub(super) fn trader_upkeep(&mut self) {
         // Reused ID lookup: no llama-by-trader scan across the mob vector.
         self.trader_leaders.clear();
-        for m in &self.mobs {
-            if m.alive()
-                && m.kind == MobKind::WanderingTrader
+        // v1.14 Track 5: `Leashable.tickLeash`: a dead merchant's leads
+        // fall, and a dead llama's. (No allocation while none is dying.)
+        let (mut dead, mut dead_llamas) = (Vec::new(), Vec::new());
+        for (i, m) in self.mobs.iter().enumerate() {
+            if m.led_by_trader() && !m.alive() {
+                dead_llamas.push(i);
+            }
+            if m.kind == MobKind::WanderingTrader
                 && let Some(v) = &m.villager
             {
-                self.trader_leaders.insert(v.id, (m.pos, m.trader.as_ref().unwrap().despawn, v.trading));
+                if m.alive() {
+                    self.trader_leaders.insert(v.id, (m.pos, m.trader.as_ref().unwrap().despawn, v.trading));
+                } else {
+                    dead.push(v.id);
+                }
             }
+        }
+        for id in dead {
+            for i in self.led_by_merchant(id) {
+                self.take_from_trader(i);
+            }
+        }
+        for i in dead_llamas {
+            self.take_from_trader(i);
         }
         for m in &mut self.mobs {
             if !m.simulation_active || m.kind != MobKind::TraderLlama {
                 continue;
             }
+            let stays = m.trader_llama_stays();
             let Some(t) = &mut m.trader else { continue };
+            // v1.14 Track 5: somebody else's lead takes it off the
+            // merchant's for good.
+            if m.leash.is_some() {
+                t.leader = 0;
+            }
             if let Some(&(pos, despawn, _)) = self.trader_leaders.get(&t.leader) {
-                t.despawn = despawn;
+                if !stays {
+                    t.despawn = despawn;
+                }
                 t.destination = Some(pos);
                 m.hunt = (m.pos.distance_squared(pos) > 4.0).then_some(pos);
                 // Use the existing lead renderer and replica projection. An
@@ -316,9 +341,10 @@ impl Mob {
     /// the goal stops; this is the item's 32-tick use, which goes on while it
     /// trades too.
     pub(super) fn update_trader(&mut self, dt: f32, _night: bool) {
+        let stays = self.kind == MobKind::TraderLlama && self.trader_llama_stays();
         let Some(t) = self.trader.as_mut() else { return };
         let trading = self.villager.as_ref().is_some_and(|v| v.trading);
-        if !trading {
+        if !trading && !stays {
             t.despawn = (t.despawn - dt).max(0.0);
         }
         if self.kind != MobKind::WanderingTrader {

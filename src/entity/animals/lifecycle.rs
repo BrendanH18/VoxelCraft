@@ -19,22 +19,18 @@ impl Entities {
             // `TurtleEggBlock.stepOn`'s 1/100 roll a tick; v1.2 Track 7
             // (PLY-03d): `canDestroyEgg` spares turtles and bats and lets
             // other mobs break eggs only under `mobGriefing`.
-            if m.kind != MobKind::Turtle
-                && m.kind != MobKind::Bat
-                && self.villager_griefing
-                && m.on_ground
+            if m.on_ground
+                && crate::world::turtle_trample::mob_may(m.kind, self.villager_griefing)
+                // `Cat` and `Ocelot.isSteppingCarefully`.
+                && !m.feline_pose().0
                 && let Some(b) = w.block(cell)
-                && let Some(count) = ob::egg_count(b)
+                && ob::egg_count(b).is_some()
                 && self.rng.chance(dt * 0.2)
             {
                 events.push(EntityEvent::AnimalBlock {
                     cell,
                     from: b,
-                    to: if count > 1 {
-                        ob::turtle_eggs_stage(count - 1, ob::egg_stage(b).unwrap_or(0))
-                    } else {
-                        Block::AIR
-                    },
+                    to: crate::world::turtle_trample::one_less(b),
                     by: None,
                 });
             }

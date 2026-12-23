@@ -74,6 +74,22 @@ Drops 0–1 coal, 0–2 bones and, on a player kill, a skull item (item 641) 2.5
 time (+1% per Looting level). The skull is item-only: there is no placeable skull
 block yet. Hunger (0.005 exhaustion per level per tick) was added alongside.
 
+## Jockeys (v1.14, implemented, unverified)
+
+`Spider.finalizeSpawn` and `Zombie.finalizeSpawn`
+([record](verification/2026-12-22-v1.14-track-5-small-mob-rules.md)): one spider in a hundred
+comes with a skeleton on its back; the first zombie of a pack decides whether
+all of it are babies (5%), and a baby rides a free chicken within 5 blocks one
+time in twenty, else a chicken of its own one time in twenty. Natural packs,
+spawners of both kinds, spawn eggs, dispensers, `/summon` without data,
+reinforcements, portal piglins, a village's zombie villagers and an ocean
+ruin's drowned all do it. The zombified piglin on a strider may be a baby too,
+but never brings a chicken. The rider drives: a skeleton
+walks its spider into bow range and a baby runs its chicken at you. The
+chicken of a jockey lays no eggs, gives 10 experience and goes away far from
+players, rider and all, unless it is named or on a lead. Riders and mounts
+are saved together.
+
 ## Zombie variants
 
 Husks (desert, replacing most zombies: weight 80 vs 19) don't burn and apply Hunger

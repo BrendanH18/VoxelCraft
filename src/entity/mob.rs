@@ -60,6 +60,7 @@ pub(crate) mod registered;
 pub(crate) mod selector;
 pub(crate) mod spear;
 pub(in crate::entity) mod speed;
+pub(crate) mod steering;
 mod sulfur_cube;
 pub(crate) mod swim;
 mod trader_goals;
@@ -1628,6 +1629,9 @@ pub struct Mob {
     /// A creeper's `swellDir > 0`: its `SwellGoal` is running, so the fuse
     /// burns up rather than down. Not saved, as in Java.
     pub swelling: bool,
+    /// v1.14 Track 5: a creeper lit by hand (`DATA_IS_IGNITED`, saved as
+    /// `ignited`): its swell only goes up.
+    pub ignited: bool,
     /// Seconds a hit spider stays angry in daylight.
     pub(super) provoked: f32,
     pub(super) ai: Ai,
@@ -1836,6 +1840,12 @@ pub struct Mob {
     /// A strider a zombified piglin rider steers (never saved; refreshed
     /// every update).
     pub(crate) mob_steered: bool,
+    /// v1.14 Track 5: what this passenger asks of its mount, or this mount
+    /// was asked for (`mob::steering`; never saved).
+    pub(crate) steer: Option<steering::Steer>,
+    /// v1.14 Track 5: whether a snow golem melts in the block it was in
+    /// last (never saved).
+    pub(crate) melts: Option<(IVec3, bool)>,
     /// Ticks since it was last hurt (`HURT_BY` lasts 40), and where a baby
     /// piglin walks to mount (`Mount`); never saved.
     pub(crate) hurt_age: u32,
@@ -1917,7 +1927,7 @@ impl Mob {
             nether: super::nether::NetherMob::for_kind(kind),
             aquatic: kind.is_aquatic().then(|| Box::new(super::aquatic::State::new())),
             uid: 0,
-            persistent: super::mounts::equine(kind) && kind != MobKind::CamelHusk
+            persistent: super::mounts::equine(kind) && !matches!(kind, MobKind::CamelHusk | MobKind::TraderLlama)
                 || matches!(kind, MobKind::Tadpole | MobKind::CopperGolem | MobKind::Allay),
             age_locked: false,
             forced_age: 0,
@@ -2041,6 +2051,7 @@ impl Mob {
             light_timer: 0.0,
             fuse: 0.0,
             swelling: false,
+            ignited: false,
             bee: (kind == MobKind::Bee).then(super::bee::State::default),
             provoked: 0.0,
             blocked: false,
@@ -2118,6 +2129,8 @@ impl Mob {
             walking: Default::default(),
             hunt_charge: false,
             mob_steered: false,
+            steer: None,
+            melts: None,
             hurt_age: u32::MAX,
             damage_cooldown: 0,
             ticks_frozen: 0,
@@ -2262,9 +2275,7 @@ impl Mob {
     /// never for horses, llamas and camels (`AbstractHorse`), happy ghasts
     /// or phantoms, which override it.
     pub(crate) fn on_climbable<W: BlockSource + ?Sized>(&self, world: &W) -> bool {
-        if super::mounts::equine(self.kind)
-            || matches!(self.kind, MobKind::TraderLlama | MobKind::HappyGhast | MobKind::Phantom)
-        {
+        if super::mounts::equine(self.kind) || matches!(self.kind, MobKind::HappyGhast | MobKind::Phantom) {
             return false;
         }
         let at = self.pos.floor().as_ivec3();
@@ -3477,6 +3488,11 @@ impl Mob {
                 .unwrap_or_else(|| self.think(dtf, world, ctx, rng, events))
         };
         let (wish, speed) = self.camel_hold(world, wish, speed);
+        // v1.14 Track 5: a jockey's goals drive its mount.
+        let (wish, speed) = self.follow_steer((wish, speed));
+        if self.riding.is_some() && self.alive() {
+            self.leave_steer(wish, speed);
+        }
         // v1.0 gap Track 2c: the idle look goals and brain look behaviours,
         // after the mob's other goals took their flags.
         if self.dying.is_none() {
@@ -3820,7 +3836,7 @@ impl Mob {
             self.baby = self.age < 0;
         }
         self.advance_animal_age(dtf);
-        if self.alive() && self.kind == MobKind::Chicken && self.age >= 0 {
+        if self.alive() && self.kind == MobKind::Chicken && self.age >= 0 && !self.chicken_jockey() {
             self.egg_timer -= dtf;
             if self.egg_timer <= 0.0 {
                 self.egg_timer = rng.range(300.0, 600.0);
@@ -5068,7 +5084,6 @@ impl Mob {
                 // v1.0 gap Track 3b: `AbstractHorse.onClimbable` is false:
                 // horses, llamas and camels never climb.
                 && !super::mounts::equine(self.kind)
-                && self.kind != MobKind::TraderLlama
                 && world.block(self.pos.floor().as_ivec3()).is_some_and(Block::is_climbable)
             {
                 // Java `LivingEntity.handleOnClimbable`: a mob inside a ladder or vine slides at

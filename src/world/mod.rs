@@ -185,6 +185,7 @@ pub mod trail_ruins;
 pub mod trees;
 pub mod trial;
 pub mod trial_chambers;
+pub mod turtle_trample;
 pub mod underground;
 pub mod utilities;
 pub mod vibration;
@@ -760,6 +761,11 @@ pub struct World {
     pub(crate) potent_settle: Vec<IVec3>,
     /// Turtle eggs that hatched: cell and how many babies; the game spawns them.
     pub hatched_turtles: Vec<(IVec3, u8)>,
+    /// v1.14 Track 5: Overworld portal blocks whose random tick may send a
+    /// zombified piglin through, with the draw of 2000 that said so: it is
+    /// below 3, and has to be below the difficulty's number
+    /// (`entity::portal_piglins`).
+    pub portal_piglins: Vec<(IVec3, u8)>,
     pub hatched_tadpoles: Vec<(IVec3, u8)>,
     /// Sniffer eggs that cracked (false) or hatched (true); entities spawn and play them.
     pub sniffer_egg_events: Vec<(IVec3, bool)>,
@@ -1320,6 +1326,7 @@ impl World {
             potent_events: Vec::new(),
             potent_settle: Vec::new(),
             hatched_turtles: Vec::new(),
+            portal_piglins: Vec::new(),
             hatched_tadpoles: Vec::new(),
             sniffer_egg_events: Vec::new(),
             dried_ghast_events: Vec::new(),

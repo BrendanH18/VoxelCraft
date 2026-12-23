@@ -14,6 +14,11 @@ pub const fn is_head(b: Block) -> bool {
     matches!(b.0, 953..=960)
 }
 
+/// v1.14 Track 5: whether `item` is one, worn on a head as a block.
+pub fn worn(item: crate::item::Item) -> bool {
+    item.block().is_some_and(is_head)
+}
+
 pub fn palette_ids() -> impl Iterator<Item = u16> {
     [CARVED.0, JACK_O_LANTERN.0].into_iter()
 }

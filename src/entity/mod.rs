@@ -37,6 +37,7 @@ pub mod camel_husk;
 pub mod conduit_hunt;
 pub mod copper_golem;
 pub mod creaking;
+pub mod creeper;
 pub mod crystal;
 pub mod custom;
 mod diagnostics;
@@ -57,6 +58,7 @@ pub mod holder;
 pub mod hostiles;
 pub mod illager;
 pub mod item;
+pub mod jockeys;
 pub mod leash;
 mod lifecycle;
 pub mod lightning;
@@ -78,6 +80,7 @@ pub mod model;
 mod monster_spawns;
 pub mod mooshroom;
 pub mod motion;
+mod mount_feeding;
 pub mod mounts;
 pub mod nautilus;
 pub mod nether;
@@ -95,6 +98,7 @@ pub mod player_model;
 mod player_pose;
 pub mod player_skin;
 pub mod polar_bear;
+mod portal_piglins;
 pub mod portal_travel;
 pub mod potion;
 mod projectile;
@@ -124,9 +128,11 @@ pub mod targets;
 pub mod thrown;
 mod tipped_arrow;
 pub mod tnt;
+mod trader_llama;
 pub mod trial;
 pub mod trident;
 pub mod undead_mounts;
+pub mod underwater;
 #[cfg(test)]
 mod v11_track4_tests;
 #[cfg(test)]
@@ -1873,6 +1879,9 @@ pub struct Entities {
     /// Set while a raid or patrol spawns a mob (`EVENT` or `PATROL`), which
     /// skips the natural captain roll.
     pub(crate) raids_event_spawn: bool,
+    /// v1.14 Track 5: `SpecialDates.isHalloween`, set by whoever knows the
+    /// date ([`crate::special_dates`]); off in simulations of their own.
+    pub halloween: bool,
     villager_births: rustc_hash::FxHashSet<IVec3>,
     village_timer: f32,
     cat_spawner: cat_spawner::Spawner,
@@ -2163,6 +2172,7 @@ impl Entities {
             next_villager_id: 1,
             raids: Default::default(),
             raids_event_spawn: false,
+            halloween: false,
             villager_births: Default::default(),
             village_timer: 0.0,
             cat_spawner: Default::default(),
@@ -2345,8 +2355,8 @@ impl Entities {
     pub fn spawn(&mut self, kind: MobKind, pos: DVec3) {
         let yaw = self.rng.range(0.0, TAU);
         let mut mob = Mob::new(kind, pos, yaw);
-        mob.persistent =
-            kind.has_animal_state() || matches!(kind, MobKind::Tadpole | MobKind::CopperGolem | MobKind::Allay);
+        mob.persistent = kind.has_animal_state() && kind != MobKind::TraderLlama
+            || matches!(kind, MobKind::Tadpole | MobKind::CopperGolem | MobKind::Allay);
         if let Some(s) = &mut mob.mount {
             **s = mounts::State::new(kind, &mut self.rng);
             mob.health = s.max_health;
@@ -2360,9 +2370,6 @@ impl Entities {
         }
         if kind == MobKind::WanderingTrader {
             mob.villager.as_mut().unwrap().trader_stock(&mut self.rng);
-        }
-        if kind == MobKind::TraderLlama {
-            mob.health = (15 + self.rng.next_int(16)) as f32;
         }
         if kind == MobKind::Sheep {
             let roll = self.rng.next_int(100);
@@ -2463,6 +2470,19 @@ impl Entities {
         {
             let mut roll = Rng::new(pos.x.to_bits().rotate_left(19) ^ pos.z.to_bits() ^ yaw.to_bits() as u64 ^ 0x50D);
             a.sound_variant = voices[roll.next_int(voices.len() as u32) as usize];
+        }
+        // v1.14 Track 5: `Zombie` and `AbstractSkeleton.finalizeSpawn` on
+        // Halloween: a quarter of those with a bare head wear a carved
+        // pumpkin, one in ten of them a jack o'lantern, which never drops.
+        if self.halloween
+            && (zombie::calls_reinforcements(kind) || kind.is_bow_skeleton() || kind == MobKind::WitherSkeleton)
+            && mob.equipment.get(equipment::Slot::Head).is_none()
+            && self.rng.next_f32() < 0.25
+        {
+            use crate::world::pumpkin_blocks::{CARVED, JACK_O_LANTERN};
+            let pumpkin = if self.rng.next_f32() < 0.1 { JACK_O_LANTERN } else { CARVED };
+            mob.equipment.set(equipment::Slot::Head, Some(crate::inventory::Stack::new(pumpkin, 1)));
+            mob.equipment.set_drop_chance(equipment::Slot::Head, 0.0);
         }
         // `Mob.finalizeSpawn`'s follow-range bonus and the zombie family's
         // `handleAttributes`, drawn last so earlier rolls keep their order.
@@ -2875,6 +2895,11 @@ impl Entities {
                 size as u32
             } else if let Some(xp) = nether::xp(kind, baby) {
                 xp
+            } else if kind == MobKind::Chicken
+                && !baby
+                && self.mobs.iter().any(|m| m.chicken_jockey() && !m.alive() && m.pos.distance_squared(pos) < 0.01)
+            {
+                jockeys::CHICKEN_JOCKEY_XP
             } else {
                 // Java gives baby zombies 2.5 times the base experience.
                 let base = if baby { 12 } else { kind.xp(&mut self.rng) };
@@ -6862,7 +6887,7 @@ mod tests {
             matches!(
                 m.kind,
                 MobKind::ZombifiedPiglin | MobKind::Enderman | MobKind::MagmaCube | MobKind::Ghast | MobKind::Piglin
-            )
+            ) || m.chicken_jockey()
         }));
     }
 
