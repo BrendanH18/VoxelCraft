@@ -547,6 +547,12 @@ fn pandas_sit_lie_and_roll_as_java_s() {
         let done = at(&mut m, 32);
         assert!((done[body].pivot - stand[body].pivot).length() < 1e-2, "{baby}");
     }
+    // A cub sits only to hide from thunder. Java moves it 0.8 down and 0.55
+    // ahead in the turned frame then, which sets it on the ground.
+    let hiding = pose(&settled(MobKind::Panda, true, "worried:scared"), 0.0, 1.0);
+    for leg in [2, 3] {
+        assert!((hiding[leg].pivot.y - (12.8 - 8.8 - 3.0)).abs() < 0.05, "{}", hiding[leg].pivot);
+    }
     // Eating raises the head and paws; what it eats is drawn at its paws.
     let mut eater = settled(MobKind::Panda, false, "eating");
     let mut mesh = EntityMesh::flat();

@@ -75,8 +75,8 @@ pub(super) fn hold(m: &mut Mob, spec: &str) {
         a.o_hold = a.hold;
     }
     if m.bat.is_some() {
-        // A tick into the beat, its wings are out to the sides.
-        (a.bat_start, m.tick_count) = (Some(0), 1);
+        // Two ticks into the beat its wings are out to the sides.
+        (a.bat_start, m.tick_count) = (Some(0), 2);
     }
 }
 

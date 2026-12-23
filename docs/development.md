@@ -556,7 +556,7 @@ mob that item in its main hand, `--spawn kind,x,y,z,baby` spawns a baby and
 `--spawn wolf,x,y,z[,baby],rusty:tame` picks a wolf's coat, tame or angry).
 A textured land or air mob takes its variant and state the same way, as
 names between colons: `cat,x,y,z,persian:collar_blue:sitting`,
-`panda,x,y,z,baby,brown:eating`, `happy_ghast,x,y,z,harness_red:ridden`,
+`panda,x,y,z,brown:eating`, `happy_ghast,x,y,z,harness_red:ridden`,
 `wolf,x,y,z,pale:armor_blue:high`. `front`, `angle`, `side`, `left` or
 `back` says how it stands to the camera (`src/entity/land_air_look.rs`
 lists the names).
