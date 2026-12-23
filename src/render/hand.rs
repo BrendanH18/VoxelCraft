@@ -832,7 +832,7 @@ fn build(
         let first = voxelcraft::content::item_models::Context::FirstPersonRightHand;
         // v1.14 Track 7: a shield held up has its blocking model's.
         let own = match hand.use_pose {
-            Some(u) if packed.is_none() && u.animation == UseAnimation::Block => {
+            Some(u) if packed.is_none() && u.animation == UseAnimation::Block && item == Item::SHIELD => {
                 voxelcraft::content::item_display::SHIELD_BLOCKING
             }
             _ => mesh.display,

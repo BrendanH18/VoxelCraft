@@ -69,6 +69,9 @@ pub(super) struct State {
     /// v1.14 Track 7: what a LAN guest was told this player is using, in
     /// place of its own answer ([`PlayerSession::show_using`]).
     shown: Option<Using>,
+    /// v1.14: what last saved this player from death
+    /// ([`PlayerSession::saved_by`]). Not saved.
+    saved_by: Option<Stack>,
 }
 
 /// What a shield did to one attack.
@@ -520,6 +523,7 @@ impl PlayerSession {
         self.vitals.death = None;
         self.vitals.killer = None;
         self.vitals.use_totem();
+        self.hands.saved_by = Some(Stack { count: 1, ..totem });
         self.vitals.health = 1.0;
         // v1.14 Track 6: `DeathProtection.applyEffects` of its own.
         if let Some(Protection::Own(effects)) = totem.death_protection() {
@@ -536,6 +540,17 @@ impl PlayerSession {
         }
         self.vitals.extinguish();
         true
+    }
+
+    /// v1.14: the stack whose `death_protection` last saved this player
+    /// (`ClientPacketListener.findTotem`), for the view it spins up over.
+    pub fn saved_by(&self) -> Option<Stack> {
+        self.hands.saved_by
+    }
+
+    /// v1.14: the same on a LAN guest, whose host tells.
+    pub fn set_saved_by(&mut self, stack: Option<Stack>) {
+        self.hands.saved_by = stack;
     }
 
     /// Whether the off-hand holds an item that could be eaten or drunk now,
@@ -657,7 +672,12 @@ impl PlayerSession {
         if self.block_takes_use(selected, world, sneaking) {
             return false;
         }
-        let held_up = |s: Stack| !matches!(UseAnimation::of(s.item), UseAnimation::None | UseAnimation::Bundle);
+        // A stack that is eaten is `CONSUME`d, however it is held.
+        let held_up = |s: Stack| match UseAnimation::of_stack(&s) {
+            UseAnimation::Bundle => false,
+            UseAnimation::None => crate::content::consumption::meal(&s).is_some(),
+            _ => true,
+        };
         let main = self.inventory.get(selected);
         let passes = main
             .is_none_or(|s| matches!(s.item.as_tool(), Some((ToolKind::Sword | ToolKind::Pickaxe | ToolKind::Axe, _))));
@@ -672,7 +692,10 @@ impl PlayerSession {
 
     /// v1.14 Track 7: ticks the spyglass looked through has been up.
     pub fn view_scoping_ticks(&self) -> Option<u32> {
-        let shown = self.hands.shown.filter(|u| u.animation == UseAnimation::Spyglass).map(|u| u.ticks);
+        // Not through a stack that is only eaten as if it were one.
+        let glass =
+            |u: &Using| u.animation == UseAnimation::Spyglass && u.duration == crate::content::spyglass::USE_DURATION;
+        let shown = self.hands.shown.filter(glass).map(|u| u.ticks);
         shown.or(self.hands.scoping.map(|(_, t)| t))
     }
 

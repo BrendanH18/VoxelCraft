@@ -42,7 +42,7 @@ impl UseAnimation {
         Self::Spear,
     ];
 
-    /// `ItemStack.getUseAnimation` for an item being used.
+    /// `ItemStack.getUseAnimation` for a plain stack of `item` being used.
     pub fn of(item: Item) -> Self {
         match item {
             Item::SHIELD => Self::Block,
@@ -58,6 +58,36 @@ impl UseAnimation {
             _ if item.food().is_some() => Self::Eat,
             _ => Self::None,
         }
+    }
+
+    /// `ItemStack.getUseAnimation` for `stack` being used: the stack's
+    /// `consumable`, its own or its item's, then `blocks_attacks`, then a
+    /// spear's `kinetic_weapon` (`Item.getUseAnimation`). The items with a
+    /// class of their own for it (`BowItem`, `BrushItem`, `BundleItem`, ...)
+    /// answer for themselves, whatever the stack carries.
+    pub fn of_stack(stack: &Stack) -> Self {
+        let item = Self::of(stack.item);
+        if !matches!(item, Self::None | Self::Eat | Self::Drink | Self::Block | Self::Spear) {
+            return item;
+        }
+        match stack.own_consumable() {
+            Some(Some(own)) => return Self::named(&own.animation),
+            None if matches!(item, Self::Eat | Self::Drink) => return item,
+            _ => {}
+        }
+        if stack.blocks_attacks().is_some() {
+            Self::Block
+        } else if item == Self::Spear {
+            Self::Spear
+        } else {
+            Self::None
+        }
+    }
+
+    /// By its name (`ItemUseAnimation.CODEC`).
+    fn named(name: &str) -> Self {
+        let i = crate::inventory::own::ANIMATIONS.iter().position(|n| *n == name);
+        i.map_or(Self::None, |i| Self::ALL[i])
     }
 }
 
@@ -80,7 +110,7 @@ impl Using {
     /// `stack` in use, or `None` once its use has run out (Java poses only
     /// with `useItemRemainingTicks > 0`).
     pub fn new(stack: &Stack, off: bool, ticks: u32, duration: u32) -> Option<Self> {
-        (ticks < duration).then(|| Self { animation: UseAnimation::of(stack.item), off, ticks, duration })
+        (ticks < duration).then(|| Self { animation: UseAnimation::of_stack(stack), off, ticks, duration })
     }
 
     /// `getUseItemRemainingTicks`.
@@ -154,6 +184,32 @@ mod tests {
         // `ItemUseAnimation`'s ids.
         for (i, a) in UseAnimation::ALL.into_iter().enumerate() {
             assert_eq!(a as usize, i);
+        }
+    }
+
+    /// `Item.getUseAnimation` and the classes that override it.
+    #[test]
+    fn a_stacks_own_components_change_its_animation() {
+        use crate::agent::item_argument::parse;
+        for (stack, animation) in [
+            ("bread", UseAnimation::Eat),
+            ("bread[!consumable]", UseAnimation::None),
+            ("bread[consumable={animation:\"toot_horn\"}]", UseAnimation::TootHorn),
+            ("stick[consumable={}]", UseAnimation::Eat),
+            ("stick[consumable={animation:\"none\"},blocks_attacks={}]", UseAnimation::None),
+            ("bread[!consumable,blocks_attacks={}]", UseAnimation::Block),
+            ("diamond_sword[blocks_attacks={}]", UseAnimation::Block),
+            ("shield[!blocks_attacks]", UseAnimation::None),
+            ("iron_spear", UseAnimation::Spear),
+            ("iron_spear[blocks_attacks={}]", UseAnimation::Block),
+            ("bow[consumable={animation:\"drink\"}]", UseAnimation::Bow),
+            ("spyglass[blocks_attacks={}]", UseAnimation::Spyglass),
+            ("brush[consumable={}]", UseAnimation::Brush),
+        ] {
+            assert_eq!(UseAnimation::of_stack(&parse(stack).unwrap()), animation, "{stack}");
+        }
+        for (i, name) in crate::inventory::own::ANIMATIONS.into_iter().enumerate() {
+            assert_eq!(UseAnimation::named(name) as usize, i, "{name}");
         }
     }
 

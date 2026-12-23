@@ -94,12 +94,11 @@ fn hold_use(session: &mut PlayerSession, selected: usize, off: bool, ticks: u32)
     let stack = if off { session.inventory.offhand } else { session.inventory.get(selected) };
     let using = stack.and_then(|s| {
         let duration = match UseAnimation::of(s.item) {
-            UseAnimation::Eat | UseAnimation::Drink => 32,
             UseAnimation::Crossbow => 28,
             UseAnimation::Brush => 200,
             UseAnimation::TootHorn => 140,
             UseAnimation::Spyglass => 1200,
-            _ => voxelcraft::content::item_use::LONGEST,
+            _ => voxelcraft::content::consumption::meal(&s).map_or(voxelcraft::content::item_use::LONGEST, |m| m.ticks),
         };
         Using::new(&s, off, ticks, duration)
     });

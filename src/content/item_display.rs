@@ -564,11 +564,11 @@ pub fn in_use(stack: &Stack, animation: crate::content::item_use::UseAnimation, 
     }
     match animation {
         Use::Block if stack.item == Item::SHIELD => SHIELD_BLOCKING,
-        Use::Trident => TRIDENT_THROWING,
-        Use::TootHorn => TOOTING_GOAT_HORN,
+        Use::Trident if stack.item == crate::weapons::TRIDENT => TRIDENT_THROWING,
+        Use::TootHorn if crate::content::goat_horn::instrument(stack.item).is_some() => TOOTING_GOAT_HORN,
         // `items/brush.json`: a tenth of the ten-tick cycle's place, with
         // thresholds at 0.25, 0.5 and 0.75.
-        Use::Brush => match remaining % 10 {
+        Use::Brush if stack.item == Item::BRUSH => match remaining % 10 {
             0..=2 => BRUSH,
             3..=4 => BRUSHING[0],
             5..=7 => BRUSHING[1],

@@ -102,7 +102,8 @@ pub(super) fn arm(hand: &Hand, item: Item, main: bool, left: bool) -> Mat4 {
                 * rot_z(-9.785)
                 * drawn(power, held, 0.04)
         }
-        UseAnimation::Crossbow => {
+        // Java asks the item, not its animation, for this one.
+        UseAnimation::Crossbow if matches!(item, Item::CROSSBOW | Item::CHARGED_CROSSBOW) => {
             let power = (held / hand.charge_ticks.max(1.0)).min(1.0);
             at * translate(-0.478_568_2, -0.094_387, 0.057_315_31)
                 * rot_x(-11.935)
@@ -127,9 +128,17 @@ pub(super) fn arm(hand: &Hand, item: Item, main: bool, left: bool) -> Mat4 {
             // Without the switch's dip: `submitArmWithItem` places it itself.
             placed(0.0) * charge
         }
+        // v1.14: what blocks and isn't a `ShieldItem` is held across.
+        UseAnimation::Block if item != Item::SHIELD => {
+            at * translate(-0.141_421_36, 0.08, 0.141_421_36) * rot_x(-102.25) * rot_y(13.365) * rot_z(78.05)
+        }
         // A shield, spyglass or horn is held still: its model while used
         // has a display transform of its own.
-        UseAnimation::Block | UseAnimation::Spyglass | UseAnimation::TootHorn | UseAnimation::None => at,
+        UseAnimation::Block
+        | UseAnimation::Crossbow
+        | UseAnimation::Spyglass
+        | UseAnimation::TootHorn
+        | UseAnimation::None => at,
     }
 }
 
@@ -181,6 +190,22 @@ mod tests {
                 assert!(near(arm(&using(item, 3, 140), item, true, left), translate(0.56, -0.52, -0.72)), "{item:?}");
             }
         }
+    }
+
+    /// `submitArmWithItem`: a sword that blocks isn't a `ShieldItem`; bread
+    /// with a crossbow's animation isn't a crossbow.
+    #[test]
+    fn what_blocks_and_is_no_shield_is_held_across() {
+        let sword = Item::tool(voxelcraft::item::ToolKind::Sword, voxelcraft::item::Tier::Iron);
+        let held = |animation, item| {
+            let u = Using { animation, off: false, ticks: 3, duration: LONGEST };
+            let hand = Hand { item: Some(item), use_pose: Some(UsePose::new(u, 1.0)), ..Default::default() };
+            arm(&hand, item, true, false)
+        };
+        let across = translate(-0.141_421_36, 0.08, 0.141_421_36) * rot_x(-102.25) * rot_y(13.365) * rot_z(78.05);
+        assert!(near(held(UseAnimation::Block, sword), placed(0.0) * across));
+        assert!(near(held(UseAnimation::Block, Item::SHIELD), placed(0.0)));
+        assert!(near(held(UseAnimation::Crossbow, Item::BREAD), placed(0.0)));
     }
 
     /// `applyBrushTransform` at the start, a quarter and half of a stroke:

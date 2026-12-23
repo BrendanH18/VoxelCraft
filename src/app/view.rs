@@ -10,6 +10,7 @@ use crate::inventory::{Inventory, Stack};
 use crate::render::hand::Hand;
 use crate::render::ui::Ui;
 use voxelcraft::camera::{FovModifier, fov_target};
+use voxelcraft::content::item_use::UseAnimation;
 use voxelcraft::session::PlayerSession;
 use voxelcraft::text::Text;
 
@@ -48,7 +49,13 @@ impl View {
     /// (`Camera.tickFov`, `Hud.tick`, `ScreenEffectRenderer.tick`).
     /// `screen` is whether a screen covers the hotbar.
     pub fn tick(&mut self, session: &PlayerSession, selected: usize, first_person: bool, screen: bool, o: Options) {
-        self.fov.tick(fov_target(&session.player, session.using(selected), first_person, o.fov_effects));
+        // `getFieldOfViewModifier` and `isScoping` ask for the bow and the
+        // spyglass, not for a stack that is eaten as if it were one.
+        let using = session.using(selected).filter(|u| {
+            let stack = if u.off { session.inventory.offhand } else { session.inventory.get(selected) };
+            stack.is_some_and(|s| UseAnimation::of(s.item) == u.animation)
+        });
+        self.fov.tick(fov_target(&session.player, using, first_person, o.fov_effects));
         self.name.tick(session.inventory.get(selected), o.notification_time);
         self.bar.ticks = self.bar.ticks.saturating_sub(1);
         self.pops.tick(&session.inventory, screen);
@@ -60,7 +67,7 @@ impl View {
         }
         let used = session.vitals.totems_used;
         if self.totems.replace(used).is_some_and(|before| used > before) {
-            self.activation = Some(Activation::totem());
+            self.activation = Some(Activation::of(session.saved_by()));
         }
     }
 
@@ -250,11 +257,13 @@ pub(super) struct Activation {
 impl Activation {
     pub const TICKS: u32 = 40;
 
-    fn totem() -> Self {
+    /// `stack`, or a plain totem (`ClientPacketListener.findTotem`).
+    fn of(stack: Option<Stack>) -> Self {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         let mut rng = voxelcraft::entity::Rng::new(now.map_or(0, |d| d.as_nanos() as u64));
         let mut roll = || rng.next_f32() * 2.0 - 1.0;
-        Self { stack: Stack::new(crate::item::Item::TOTEM_OF_UNDYING, 1), ticks: Self::TICKS, off: [roll(), roll()] }
+        let stack = stack.unwrap_or(Stack::new(crate::item::Item::TOTEM_OF_UNDYING, 1));
+        Self { stack, ticks: Self::TICKS, off: [roll(), roll()] }
     }
 
     /// How it is drawn `alpha` of the way through the tick.

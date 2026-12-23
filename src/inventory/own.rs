@@ -373,8 +373,9 @@ impl Equippable {
     }
 }
 
-/// `ItemUseAnimation`'s names.
-const ANIMATIONS: [&str; 12] = [
+/// `ItemUseAnimation`'s names, in the order of
+/// [`crate::content::item_use::UseAnimation::ALL`].
+pub(crate) const ANIMATIONS: [&str; 12] = [
     "none",
     "eat",
     "drink",

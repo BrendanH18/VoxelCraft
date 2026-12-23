@@ -889,6 +889,11 @@ fn state(agent: &Agent, name: &str) -> Value {
         // v1.14 Track 7: what the guest's own hands hold up, and how many
         // totems have saved them (one more spins up over their view).
         "use":agent.session.using(agent.selected).map(Using::to_json),"totems":agent.session.vitals.totems_used,
+        // v1.14: the stack that did, while its burst lasts, unless it is a
+        // plain totem.
+        "totem":agent.session.saved_by()
+            .filter(|s| agent.session.vitals.totem_burst > 0 && *s != Stack::new(crate::item::Item::TOTEM_OF_UNDYING, 1))
+            .map(|s| stack_appearance(Some(s))),
         "glide":agent.session.player.fall_flying,"glide_ticks":agent.session.player.fall_fly_ticks,
         // v1.0 round 2 R1: the bed a sleeper lies in and Riptide's spin, for their poses.
         "bed":bed_json(&agent.session.player),"spin":agent.session.player.spin_attack,
@@ -3685,6 +3690,7 @@ impl Game {
         self.session.sleeping = own.session.sleeping;
         let shown = snapshot["self"].get("use").and_then(Using::from_json);
         self.session.show_using(shown);
+        self.session.set_saved_by(snapshot["self"]["totem"].as_str().and_then(stack_from_str).flatten());
         // R11f: the parrots the host keeps on this player's shoulders.
         self.session.shoulders.variants = own.session.shoulders.variants;
         if !self.lan.ready {
