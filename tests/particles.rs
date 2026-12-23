@@ -272,10 +272,11 @@ fn what_a_block_gives_off_stays_beside_it() {
         }
         let after = of(&system.pool.iter().copied().collect::<Vec<_>>(), kind);
         assert_eq!(after.len(), starts.len(), "{state}: none is gone before its eighth tick");
+        // It drifts at most 0.018 a tick to a side, into the block too.
         for p in &after {
             let (up, off) = (p.pos.y - p.origin.y, (p.pos - P.as_dvec3() - DVec3::splat(0.5)).abs());
             assert!((-0.1..0.4).contains(&up), "{state}: {} to {}", p.origin, p.pos);
-            assert!(p.pos.y >= f64::from(P.y) - 0.1 && off.max_element() > 0.49, "{state}: {}", p.pos);
+            assert!(p.pos.y >= f64::from(P.y) - 0.1 && off.max_element() > 0.4, "{state}: {}", p.pos);
         }
     }
 }

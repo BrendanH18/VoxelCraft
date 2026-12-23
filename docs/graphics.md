@@ -790,13 +790,13 @@ light and dynamic lights light (`post/mist.rs`, `mist.wgsl`).
 
 **Particle detail** (`particleDetail`) draws flames, lava sparks, soul fire,
 end rods, portal and enchanting particles, firework sparks, sculk, electric
-sparks and other glowing particles brighter than display white, by a fraction of their
-light, so Bloom catches them. Particles that aren't full bright take the
-sun's shadow and, with Coloured Light, the light's colour, as mobs do.
+sparks and other glowing particles brighter than display white, by a fraction
+of their light, so Bloom catches them. Particles that aren't full bright take
+the sun's shadow and, with Coloured Light, the light's colour, as mobs do.
 Soft particles (smoke, clouds, gas, flashes) fade over 0.3 blocks where they
-meet the opaque world behind them; the smaller they are the less, down to
-none for the wisps off a torch or a furnace's front. Particles take dynamic lights whatever
-this setting.
+meet the opaque world behind them. The smaller they are the less they fade,
+down to none for the wisps off a torch or a furnace's front. Particles take
+dynamic lights whatever this setting.
 
 ### Surfaces, round 2
 

@@ -18,6 +18,7 @@ the pool's tick, a spawn or a draw allocates.
 | [types.rs](../src/particles/types.rs) | `Kind` (every type the game draws), `Burst`, and `System`, which owns the pool and makes what requests ask for |
 | [providers.rs](../src/particles/providers.rs) | Java's providers for the types added since v1.14: size, speed, colour, life, gravity, light, and what a type's options change (`Detail`) |
 | [motions.rs](../src/particles/motions.rs) | The particle classes that move or face in their own way |
+| [moving.rs](../src/particles/moving.rs) | How blocks hold a particle, as Java's `Particle.move` has it |
 | [blocks.rs](../src/particles/blocks.rs), [ambient.rs](../src/particles/ambient.rs) | The blocks' `animateTick`, the fluids that drip, block entities' client ticks, biomes and rain |
 | [bodies.rs](../src/particles/bodies.rs) | Mobs, projectiles, clouds, sprinting and landing |
 | [events.rs](../src/particles/events.rs) | Java's level and entity events that only make particles |
@@ -39,6 +40,10 @@ players, LAN guests and CLI agents. A headless build only fills and empties
 the mailbox. Guests get the host's requests within 96 blocks, at most 128 a
 snapshot, and read them with bounds on every number
 ([LAN](lan.md)).
+
+Blocks stop a particle, but not one it is already in. Most of what a block
+gives off starts with its box a little inside that block, so smoke rises up a
+furnace's front instead of being pushed into the floor.
 
 ## Limits
 
