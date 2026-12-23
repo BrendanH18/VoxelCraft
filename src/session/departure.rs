@@ -23,6 +23,15 @@ impl PlayerSession {
         }
     }
 
+    /// `LivingEntity.dismountVehicle`: a ride ended and set the player down
+    /// at `at`. What they fell on it, and the step down, is no fall of theirs.
+    pub fn set_down(&mut self, at: glam::DVec3) {
+        self.player.pos = at;
+        self.player.vehicle = None;
+        self.player.vel = glam::DVec3::ZERO;
+        self.vitals.reset_fall_at(at.y);
+    }
+
     /// Actions tied to the old body or level do not continue on arrival.
     /// Menu contents are settled separately under the relevant death rule.
     pub fn end_level_actions(&mut self, entities: &mut Entities) {

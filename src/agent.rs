@@ -1255,9 +1255,7 @@ impl Agent {
             && (input.descend || entities.rider_sinks(world, &self.session.player, self.session.id))
             && let Some(pos) = entities.dismount(world, self.session.id)
         {
-            self.session.player.pos = pos;
-            self.session.player.vehicle = None;
-            self.session.player.vel = DVec3::ZERO;
+            self.session.set_down(pos);
         }
         // `LivingEntity.canFreeze` reads the current armour, riding or not.
         self.session.player.powder_snow_equipment(&self.session.inventory.armor, self.session.vitals.ticks_frozen);

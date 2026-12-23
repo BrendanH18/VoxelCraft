@@ -245,11 +245,7 @@ impl Server<'_> {
                 let level = &mut self.levels[l];
                 let at = level.entities.dismount(&*level.world, id);
                 let s = &mut *self.players[i].session;
-                if let Some(pos) = at {
-                    s.player.pos = pos;
-                }
-                s.player.vehicle = None;
-                s.player.vel = glam::DVec3::ZERO;
+                s.set_down(at.unwrap_or(s.player.pos));
             }
             Target::Entity(l, Key::Mob(m)) => {
                 // v1.12 Track 6: off a mob without a seat, onto the

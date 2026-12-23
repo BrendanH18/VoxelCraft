@@ -4519,8 +4519,7 @@ impl Game {
         if let Some(pos) = self.mobs.entities.dismount(&self.world, id)
             && let Some(s) = self.player_mut(who)
         {
-            s.player.pos = pos;
-            s.player.vel = DVec3::ZERO;
+            s.set_down(pos);
         }
         true
     }
