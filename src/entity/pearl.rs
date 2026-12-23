@@ -176,7 +176,7 @@ impl Pearl {
                 events.push(EntityEvent::PearlGateway { owner: self.owner, cell, pos: self.pos });
                 return false;
             }
-            if world.block(cell).is_some_and(|b| b.is_solid()) {
+            if world.block(cell).is_some_and(|b| b.stops_flight()) {
                 events.push(super::projectile::block_hit(
                     cell,
                     self.pos,

@@ -2,13 +2,12 @@
 //! in all four oxidation stages are drawn by `material_textures` (v0.18
 //! Track 3); this module's test checks them through the shared `pixel`.
 
-use super::{Rgba, shade};
+use super::Rgba;
 use crate::world::copper::t;
 
 const CLEAR: Rgba = [0, 0, 0, 0];
 /// Bare copper, for the torch's band.
 const METAL: [u8; 3] = [196, 112, 76];
-const WOOD: [u8; 3] = [138, 106, 62];
 
 pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     // `material_textures` draws every stage's faces (v0.18 Track 3); the
@@ -18,13 +17,7 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
 
 /// The copper torch: a stick under a copper band and a green flame.
 fn torch(x: usize, y: usize) -> Rgba {
-    match (x, y) {
-        (7..=8, 4) => [214, 255, 196, 255],
-        (7..=8, 5) => [128, 230, 120, 255],
-        (7..=8, 6) => shade(METAL, 1.05),
-        (7..=8, 7..=15) => shade(WOOD, if x == 7 { 1.0 } else { 0.78 }),
-        _ => CLEAR,
-    }
+    super::torch_pixel(x, y, [[226, 255, 210], [180, 246, 164], [128, 230, 120], [84, 196, 92]], Some(METAL))
 }
 
 #[cfg(test)]

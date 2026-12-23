@@ -267,7 +267,7 @@ impl Bobber {
                 self.on_ground = false;
                 return;
             }
-            if world.block(cell).is_some_and(|b| b.is_solid()) {
+            if world.block(cell).is_some_and(|b| b.stops_flight()) {
                 self.vel = DVec3::ZERO;
                 if !self.on_ground {
                     self.struck = Some(cell);

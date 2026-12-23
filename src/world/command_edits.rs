@@ -92,7 +92,7 @@ impl World {
         if super::redstone::family(old) != super::redstone::family(now) {
             self.affect_neighbors_after_removal(p, old, false);
         }
-        self.update_neighbors_at(p);
+        self.update_neighbors_from(p, now);
         if super::redstone::has_analog_output(now) {
             self.update_neighbour_for_output_signal(p);
         }

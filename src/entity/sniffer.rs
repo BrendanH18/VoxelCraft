@@ -189,7 +189,7 @@ pub fn diggable(b: Block) -> bool {
     }
     use crate::world::overworld_blocks as o;
     matches!(
-        b,
+        crate::world::turned_blocks::plain(b),
         Block::DIRT
             | Block::GRASS
             | Block::SNOWY_GRASS

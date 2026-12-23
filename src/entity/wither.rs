@@ -1142,7 +1142,7 @@ impl Skull {
         let steps = (delta.length() / 0.2).ceil().max(1.0) as u32;
         for _ in 0..steps {
             let next = self.pos + delta / steps as f64;
-            if world.block(next.floor().as_ivec3()).is_some_and(|b| b.is_solid()) {
+            if world.block(next.floor().as_ivec3()).is_some_and(|b| b.stops_flight()) {
                 return Some(Hit::Block);
             }
             self.pos = next;

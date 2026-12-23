@@ -154,9 +154,24 @@ pub fn is_portal_cell(b: Block) -> bool {
     b.is_nether_portal() || b == Block::END_PORTAL || b == Block::END_GATEWAY
 }
 
-/// Whether a falling block passes through (and lands over) this block.
+/// `FallingBlock.isFree`: what a block starts to fall into, and takes the
+/// place of where it lands. Frogspawn breaks as one falls in
+/// (`FrogspawnBlock.entityInside`).
 pub fn can_fall_into(b: Block) -> bool {
-    b == Block::AIR || b.is_fluid() || b.kind() == RenderKind::Cross || b == super::frog_blocks::FROGSPAWN
+    b.is_replaceable() || b == super::frog_blocks::FROGSPAWN
+}
+
+/// Whether a falling block goes on through this block. Plants, torches and
+/// flower beds have no collision either, but only what can be replaced
+/// gives way to a block that lands in it ([`can_fall_into`]): on the
+/// others, as in a portal, it breaks into its item (v1.14 Track 1).
+fn falls_through(b: Block) -> bool {
+    can_fall_into(b)
+        || is_portal_cell(b)
+        || b.kind() == RenderKind::Cross
+        || super::wall_torches::owns(b.0)
+        || super::copper::is_wall_torch(b)
+        || super::petals::state(b).is_some()
 }
 
 impl World {
@@ -293,6 +308,7 @@ impl World {
         self.drop_unhung_lantern(p);
         self.update_bells(p);
         self.drop_unsupported_copper(p);
+        self.drop_unsupported_wall_torches(p);
         self.drop_unhung_colour_blocks(p);
         self.solidify_nearby_powder(p);
         self.update_nether_vines(p);
@@ -482,7 +498,7 @@ impl World {
             let mut y = cell.y;
             while y as f64 + 1.0 > target {
                 match self.get_block(IVec3::new(cell.x, y, cell.z)) {
-                    Some(b) if (can_fall_into(b) || is_portal_cell(b)) && y >= self.min_y() => {
+                    Some(b) if falls_through(b) && y >= self.min_y() => {
                         if b == super::frog_blocks::FROGSPAWN {
                             self.edit(IVec3::new(cell.x, y, cell.z), Block::AIR, false);
                         }
@@ -576,7 +592,13 @@ impl World {
                     self.edit(p, self.solidify_powder(p, block), true);
                     self.settle(p);
                 }
-                Some(_) => self.drop_fallen(p, block),
+                Some(_) => {
+                    // v1.14 Track 1: `callOnBrokenAfterFall`, with the item.
+                    if block.is_anvil() && self.rules.entity_drops {
+                        self.env_cue(p, crate::env_cues::Cue::AnvilDestroy);
+                    }
+                    self.drop_fallen(p, block);
+                }
                 None => {}
             }
         }

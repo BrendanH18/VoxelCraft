@@ -100,12 +100,58 @@ fn ender_chests_and_barrels_open_and_barrels_show_their_open_top() {
         cues[1],
         Cue { pos: b.as_dvec3() + DVec3::new(0.5, 1.0, 0.5), container: Container::Barrel, open: true }
     );
+    // `BarrelBlock.OPEN` is in the block, so everybody who has the chunk
+    // sees it.
     assert!(w.barrel_open(b));
-    let faces = barrel_faces(barrel).unwrap();
-    assert_eq!(faces[2], BARREL_OPEN_TEX, "the open end faces up");
+    let open = w.get_block(b).unwrap();
+    assert_eq!(crate::world::turned_blocks::barrel(open), Some((true, IVec3::Y)));
+    assert_eq!(open.info().tex[2], BARREL_OPEN_TEX, "the open end faces up");
     w.set_container_viewers(&[]);
     assert!(!w.barrel_open(b));
+    assert_eq!(w.get_block(b), Some(barrel));
     assert_eq!(w.take_lid_cues().iter().filter(|c| !c.open).count(), 2);
+}
+
+/// A barrel saved while somebody looked inside shuts, with its sound, once
+/// it loads with nobody there (`ContainerOpenersCounter.recheckOpeners`).
+#[test]
+fn a_barrel_that_loads_open_shuts() {
+    let mut w = world();
+    let open = crate::world::turned_blocks::barrel_with(Block::BARREL, true).unwrap();
+    let mut chunk = crate::world::chunk::ChunkData::Uniform(Block::AIR);
+    chunk.set(3, 4, 5, open);
+    w.insert_chunk(IVec3::new(0, 5, 0), Arc::new(chunk), false);
+    let p = IVec3::new(3, 5 * 32 + 4, 5);
+    assert_eq!(w.get_block(p), Some(open));
+    w.set_container_viewers(&[]);
+    assert_eq!(w.get_block(p), Some(Block::BARREL));
+    let cues = w.take_lid_cues();
+    assert_eq!(cues.iter().map(|c| (c.container, c.open)).collect::<Vec<_>>(), [(Container::Barrel, false)]);
+}
+
+/// Opening one is a block change (`BarrelBlockEntity.updateBlockState`'s
+/// `setBlockAndUpdate`), which an observer sees, and its contents stay.
+#[test]
+fn an_observer_sees_a_barrel_open_and_the_items_stay() {
+    use crate::world::redstone_blocks as r;
+    let mut w = world();
+    w.set_block(P, Block::BARREL);
+    w.chest_mut(P).unwrap().slots[0] = Some(crate::inventory::Stack::new(crate::item::Item::STICK, 5));
+    // An observer east of it, watching west.
+    let facing = (0..6).find(|&f| r::direction(f) == IVec3::NEG_X).unwrap();
+    w.set_block(P + IVec3::X, r::observer(facing, false));
+    for _ in 0..8 {
+        w.tick_redstone();
+    }
+    assert_eq!(w.get_block(P + IVec3::X), Some(r::observer(facing, false)));
+    w.set_container_viewers(&[P]);
+    let mut pulsed = false;
+    for _ in 0..4 {
+        w.tick_redstone();
+        pulsed |= w.get_block(P + IVec3::X) == Some(r::observer(facing, true));
+    }
+    assert!(pulsed);
+    assert_eq!(w.chest_mut(P).unwrap().slots[0].map(|s| s.count), Some(5));
 }
 
 #[test]

@@ -641,7 +641,7 @@ impl Entities {
         let mut land = None;
         for k in 1..=steps {
             let p = b.pos + b.vel * (f64::from(k) / f64::from(steps));
-            if world.block(p.floor().as_ivec3()).is_some_and(|bl| bl.is_solid()) {
+            if world.block(p.floor().as_ivec3()).is_some_and(|bl| bl.stops_flight()) {
                 hit = Some(BulletHit::Block);
                 break;
             }

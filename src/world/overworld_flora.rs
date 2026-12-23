@@ -456,10 +456,6 @@ impl World {
                 self.pop_resource(p, Stack::new(lower, 1));
                 true
             }
-            2029 => {
-                self.pop_resource(p, Stack::new(ob::PINK_PETALS, 1));
-                true
-            }
             // Saplings (2014..=2017) use the shared `apply_bone_meal` arm,
             // including Java's 2x2 bone-meal target check.
             _ => return None,

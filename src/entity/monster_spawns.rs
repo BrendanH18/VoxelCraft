@@ -370,7 +370,8 @@ fn conductor_override(name: &str) -> Option<bool> {
 /// covering the whole top of the cell) and emission below 14.
 fn sturdy_top(b: Block) -> bool {
     use crate::world::shape;
-    if !b.is_solid() || bottom_slab(b) {
+    // v1.14 Track 1: petals have no collision, so nothing stands on them.
+    if !b.is_solid() || bottom_slab(b) || crate::world::petals::state(b).is_some() {
         return false;
     }
     // Java's 15/16-high farmland and paths have no full top face.
@@ -990,6 +991,15 @@ mod tests {
         assert!(!valid_spawn_floor(Block::GLOWSTONE, MobKind::Zombie), "emission 15");
         assert!(!valid_spawn_floor(Block::slab_of(Block::STONE).unwrap(), MobKind::Zombie), "bottom slab");
         assert!(!valid_spawn_floor(Block::FARMLAND, MobKind::Zombie), "15/16 high");
+        // v1.14 Track 1: a flower bed is the cell a monster stands in, never its floor.
+        for b in [
+            crate::world::overworld_blocks::PINK_PETALS,
+            crate::world::biome_plants::WILDFLOWERS,
+            crate::world::biome_plants::LEAF_LITTER,
+        ] {
+            assert!(!valid_spawn_floor(b, MobKind::Zombie), "{b:?}");
+            assert!(valid_empty_cell(b, MobKind::Zombie), "{b:?}");
+        }
         assert!(!valid_empty_cell(Block::RAIL, MobKind::Zombie), "rails prevent spawning inside");
         assert!(!valid_empty_cell(Block::WATER, MobKind::Zombie));
         assert!(valid_empty_cell(Block::TORCH, MobKind::Zombie), "a torch is not a collision block");

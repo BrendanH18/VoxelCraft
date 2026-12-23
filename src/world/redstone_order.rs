@@ -68,10 +68,10 @@ pub mod priority {
 #[derive(Clone, Copy, Debug)]
 enum Update {
     /// `SimpleNeighborUpdate` / `FullNeighborUpdate`: `neighborChanged` at `pos`.
-    Neighbor { pos: IVec3 },
+    Neighbor { pos: IVec3, changed: Option<Block> },
     /// `MultiNeighborUpdate`: `neighborChanged` around `source` in
     /// `UPDATE_ORDER`, skipping one direction.
-    Multi { source: IVec3, skip: Option<IVec3>, idx: u8 },
+    Multi { source: IVec3, skip: Option<IVec3>, idx: u8, changed: Option<Block> },
     /// `ShapeUpdate`: `updateShape` at `pos` for its neighbour at `pos +
     /// toward`, with the flags and `updateLimit` its `updateOrDestroy` gets.
     Shape { pos: IVec3, toward: IVec3, flags: u16, limit: u16 },
@@ -118,6 +118,9 @@ pub(super) struct UpdateOrder {
     /// A tick that `track_redstone` removed with its block (the observer's
     /// `affectNeighborsAfterRemoval` reads `hasScheduledTick`).
     pub(super) removed_tick: Option<IVec3>,
+    /// The block `neighborChanged` is told about while it runs, for the one
+    /// block that asks ([`World::told_by_a_signal_source`]).
+    changed: Option<Block>,
     /// The `updateLimit` the next `setBlock` at a cell takes, set by a
     /// shape update's `updateOrDestroy` (`World::set_block_limited`).
     next_limit: Option<(IVec3, u16)>,
@@ -194,7 +197,7 @@ impl World {
             log::error!(
                 "Too many chained neighbor updates. Skipping the rest. First skipped position: {:?}",
                 match update {
-                    Update::Neighbor { pos } | Update::Shape { pos, .. } => pos,
+                    Update::Neighbor { pos, .. } | Update::Shape { pos, .. } => pos,
                     Update::Multi { source, .. } => source,
                 }
             );
@@ -216,12 +219,17 @@ impl World {
                 order.stack.push(update);
             }
             while let Some(top) = self.redstone.order.stack.last_mut() {
+                let mut told = None;
                 let (step, more) = match top {
-                    Update::Neighbor { pos } => (Some((*pos, None)), false),
+                    Update::Neighbor { pos, changed } => {
+                        told = *changed;
+                        (Some((*pos, None)), false)
+                    }
                     Update::Shape { pos, toward, flags, limit } => {
                         (Some((*pos, Some((*toward, *flags, *limit)))), false)
                     }
-                    Update::Multi { source, skip, idx } => {
+                    Update::Multi { source, skip, idx, changed } => {
+                        told = *changed;
                         let d = UPDATE_ORDER[*idx as usize];
                         *idx += 1;
                         if (*idx as usize) < UPDATE_ORDER.len() && Some(UPDATE_ORDER[*idx as usize]) == *skip {
@@ -232,6 +240,7 @@ impl World {
                 };
                 if let Some((pos, toward)) = step {
                     self.redstone.order.executed += 1;
+                    self.redstone.order.changed = told;
                     match toward {
                         None => self.run_neighbor_changed(pos),
                         Some((toward, flags, limit)) => self.run_shape_update(pos, toward, flags, limit),
@@ -290,20 +299,43 @@ impl World {
         self.redstone.order.count > 0
     }
 
-    /// `Level.updateNeighborsAt`: `neighborChanged` on all six neighbours.
+    /// `Level.updateNeighborsAt`: `neighborChanged` on all six neighbours,
+    /// from a redstone component that passes itself (`this`), which is a
+    /// signal source in every class that does so. Anything else says which
+    /// block it passes with [`World::update_neighbors_from`].
     pub(super) fn update_neighbors_at(&mut self, p: IVec3) {
-        self.add_and_run(Update::Multi { source: p, skip: None, idx: 0 });
+        self.add_and_run(Update::Multi { source: p, skip: None, idx: 0, changed: None });
+    }
+
+    /// [`World::update_neighbors_at`] passing `changed` as Java's caller
+    /// does: `Level.setBlock` the block that was there, a piston the block
+    /// it moved or broke.
+    pub(super) fn update_neighbors_from(&mut self, p: IVec3, changed: Block) {
+        self.add_and_run(Update::Multi { source: p, skip: None, idx: 0, changed: Some(changed) });
     }
 
     /// `Level.updateNeighborsAtExceptFromFacing`.
     pub(super) fn update_neighbors_at_except(&mut self, p: IVec3, skip: IVec3) {
         let idx = (UPDATE_ORDER[0] == skip) as u8;
-        self.add_and_run(Update::Multi { source: p, skip: Some(skip), idx });
+        self.add_and_run(Update::Multi { source: p, skip: Some(skip), idx, changed: None });
     }
 
-    /// `Level.neighborChanged`: one `neighborChanged` at `p`.
+    /// `Level.neighborChanged`: one `neighborChanged` at `p`, from a signal
+    /// source as in [`World::update_neighbors_at`].
     pub(super) fn neighbor_changed_at(&mut self, p: IVec3) {
-        self.add_and_run(Update::Neighbor { pos: p });
+        self.add_and_run(Update::Neighbor { pos: p, changed: None });
+    }
+
+    /// [`World::neighbor_changed_at`] passing `changed`.
+    pub(super) fn neighbor_changed_from(&mut self, p: IVec3, changed: Block) {
+        self.add_and_run(Update::Neighbor { pos: p, changed: Some(changed) });
+    }
+
+    /// Whether the `neighborChanged` now running was told about a signal
+    /// source (`block.defaultBlockState().isSignalSource()`). Only plain
+    /// rails ask, so the block is classified here and not for every update.
+    pub(super) fn told_by_a_signal_source(&self) -> bool {
+        self.redstone.order.changed.is_none_or(super::redstone_catalogue::is_signal_source)
     }
 
     /// `Level.neighborShapeChanged`: `updateShape` at `p` because its
@@ -393,7 +425,8 @@ impl World {
                 break 'set;
             }
             if flags & UPDATE_NEIGHBORS != 0 {
-                self.update_neighbors_at(p);
+                // `updateNeighborsAt(pos, oldState.getBlock())`.
+                self.update_neighbors_from(p, old);
                 if super::redstone::has_analog_output(new) {
                     self.update_neighbour_for_output_signal(p);
                 }
@@ -417,7 +450,7 @@ impl World {
                 self.affect_neighbors_after_removal(p, old, false);
                 self.redstone.order.removed_tick = None;
             }
-            self.update_neighbors_at(p);
+            self.update_neighbors_from(p, new);
             if self.get_block(p).is_some_and(super::redstone::has_analog_output) {
                 self.update_neighbour_for_output_signal(p);
             }

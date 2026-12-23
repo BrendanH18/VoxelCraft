@@ -200,6 +200,9 @@ either order. Details and the per-biome audit are in
   in meadows and birch forests, bushes in savannas, plains and wooded
   badlands, firefly bushes beside swamp water, short and tall dry grass in
   deserts and badlands, cactus flowers on cacti, melon patches in jungles.
+  Generated beds of leaf litter, wildflowers and pink petals face north, and
+  the petals are always four to a block (`world::petals`). One a player puts
+  down faces them, and holds one to four segments.
 
 ## Saves
 

@@ -614,7 +614,7 @@ event and command, in `/setblock` and in data packs.
 
 The game doesn't keep every property Java has. Some it works out from the
 blocks beside, such as the sides a fence joins, and some it doesn't have at
-all, such as whether a barrel is open.
+all, such as whether somebody is in a bed.
 
 | | A property the game doesn't keep |
 |---|---|

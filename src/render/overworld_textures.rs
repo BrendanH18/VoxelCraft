@@ -98,10 +98,10 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
             let root = (x + y).is_multiple_of(5) || (x + 16 - y).is_multiple_of(6);
             if root { shade([90, 70, 48], 0.85 + r * 0.25) } else { CLEAR }
         }
-        t::MUDDY_ROOTS_SIDE | t::MUDDY_ROOTS_TOP => {
-            let root = (x + y).is_multiple_of(5) || (x + 16 - y).is_multiple_of(6);
-            if root { shade([96, 74, 50], 0.85 + r * 0.25) } else { noisy(layer, x, y, [60, 57, 60], 0.12) }
-        }
+        // v1.14 Track 1: their sides have a grain, so they show the axis
+        // they lie along.
+        t::MUDDY_ROOTS_SIDE => super::turned::muddy_roots_side(x, y),
+        t::MUDDY_ROOTS_TOP => super::turned::muddy_roots_top(x, y),
         t::BAMBOO_BLOCK_SIDE => {
             let groove = x.is_multiple_of(4);
             let node = y % 8 == 3;

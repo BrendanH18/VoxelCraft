@@ -36,8 +36,7 @@ pub struct BlockModel {
     pub patterns: Option<voxelcraft::inventory::components::StackPayload>,
     /// v0.16 Track B: a placed shulker box's lid, 0 shut to 1 open; the
     /// block is then drawn as `ShulkerBoxRenderer` draws it. v0.18 Track 9:
-    /// a chest's lid the same way (`ChestRenderer`), and a barrel in use with
-    /// its open top.
+    /// a chest's lid the same way (`ChestRenderer`).
     pub lid: Option<f32>,
     /// v1.0 final track F3: a shaking bell's body turned about x and z
     /// (radians, `BellModel.setupAnim`) about its pivot (`world::bell`).
@@ -66,7 +65,8 @@ pub struct BlockModel {
     pub transform: Option<glam::Mat4>,
     /// v1.8 Track 3: a block of the world (falling, moved by a piston,
     /// primed TNT), drawn with a resource pack's model of its state where
-    /// a pack has one.
+    /// a pack has one. v1.14 Track 1: set for every such block, which keeps
+    /// the facing and axis of its state; an item has none.
     pub loose: Option<voxelcraft::resource_pack::models::Loose>,
 }
 
@@ -297,12 +297,11 @@ fn model_vertices(
             quad_vertices(out, m, &crate::world::skulls::quads(s, anim), min);
             return;
         }
-        // v0.18 Track 9: a barrel in use shows its open top.
-        // An item's front faces north, as Java's item models have it.
-        let tex = m
-            .lid
-            .and_then(|_| crate::world::lids::barrel_faces(m.block))
-            .unwrap_or_else(|| if m.lid.is_none() { m.block.item_facing() } else { m.block }.info().tex);
+        // An item's front faces north, as Java's item models have it. v1.14
+        // Track 1: a falling or pushed block keeps the way it faced and lay
+        // (`PistonHeadRenderer.createMovingBlock`).
+        let placed = m.loose.is_some() || m.lid.is_some();
+        let tex = if placed { m.block } else { m.block.item_facing() }.info().tex;
         let (sin, cos) = m.yaw.sin_cos();
         // Unit-cube corner -> camera-relative position, turned about the centre.
         let place = |c: Vec3| match m.orient {
@@ -327,7 +326,8 @@ fn model_vertices(
             |corners: [Vec3; 4], layer: u16, shade: f32, face: usize, bx: Option<([u8; 3], [u8; 3])>, swung: bool| {
                 let mut uvs = corners.map(|c| crate::mesh::face_uv(face, c.to_array()));
                 if let Some((lo, hi)) = bx {
-                    uvs = crate::mesh::item_face_uvs(m.block, face, lo, hi, uvs);
+                    let turn = if placed { crate::mesh::placed_face_uvs } else { crate::mesh::item_face_uvs };
+                    uvs = turn(m.block, face, lo, hi, uvs);
                 }
                 for i in [0, 1, 2, 2, 3, 0] {
                     let c = corners[i];
@@ -402,8 +402,9 @@ fn model_vertices(
             }
             return;
         }
-        // Falling blocks and every item model share the item's boxes.
-        let boxes = shape::item_boxes(m.block);
+        // Every item model shares the item's boxes; a falling or pushed
+        // block has its own, as it stands alone.
+        let boxes = if placed { shape::placed_boxes(m.block) } else { shape::item_boxes(m.block) };
         for (i, bx) in boxes.as_slice().iter().enumerate() {
             // Candle wicks, the beacon's plinth and core: their own layers.
             let tex = shape::item_box_layer(m.block, i).map_or(tex, |l| [l; 6]);
@@ -933,6 +934,71 @@ mod tests {
         assert_eq!((v.opaque.len(), v.translucent.len()), (36, 36));
         assert!(v.opaque.iter().all(|v| v.layer & GLINT != 0));
         assert!(v.translucent.iter().all(|v| v.layer & GLINT == 0));
+    }
+
+    /// v1.14 Track 1 (`PistonHeadRenderer.createMovingBlock`): a block a
+    /// piston moves, or that falls, is drawn as the state it is, where an
+    /// item of it turns its front north.
+    #[test]
+    fn a_moving_block_keeps_the_way_it_faces_and_lies() {
+        use crate::world::block::Facing;
+        use voxelcraft::world::{slab_stair_states as ss, turned_blocks};
+        let model = |block, moving: bool| BlockModel {
+            loose: moving.then_some(voxelcraft::resource_pack::models::Loose { seed: [0; 3], biome: [0xFF_FFFF; 4] }),
+            patterns: None,
+            lid: None,
+            swing: None,
+            min: DVec3::ZERO,
+            size: 1.0,
+            block,
+            sky_light: 1.0,
+            block_light: 0.0,
+            yaw: 0.0,
+            icon: None,
+            orient: None,
+            tint: [255; 4],
+            glint: false,
+            translucent: false,
+            mesh: None,
+            transform: None,
+        };
+        let mut masks = super::super::hand::SpriteMasks::default();
+        // The layer on each side: +X, -X, +Y, -Y, +Z, -Z.
+        let mut sides = |block: Block, moving: bool| {
+            let v = vertices(&[model(block, moving)], DVec3::ZERO, 0.0, &mut masks).opaque;
+            let mut sides = [u32::MAX; 6];
+            for t in v.chunks(3) {
+                for d in 0..3 {
+                    for (face, at) in [(d * 2, 1.0), (d * 2 + 1, 0.0)] {
+                        if t.iter().all(|v| (v.pos[d] - at).abs() < 1e-6) {
+                            sides[face] = t[0].layer;
+                        }
+                    }
+                }
+            }
+            sides
+        };
+        let barrel = turned_blocks::barrel_with(Block::BARREL.with_facing(Facing::East), true).unwrap();
+        for block in [
+            Block::FURNACE.with_facing(Facing::East),
+            Block::FURNACE.with_facing(Facing::South),
+            Block::PUMPKIN,
+            turned_blocks::along(Block::DEEPSLATE, 1),
+            barrel,
+        ] {
+            assert_eq!(sides(block, true), block.info().tex.map(u32::from), "{block:?}");
+        }
+        let furnace = Block::FURNACE.with_facing(Facing::East);
+        let front = furnace.info().tex[0];
+        assert_eq!(sides(furnace, false)[5], u32::from(front), "the item's front faces north");
+        // A slab against the ceiling stays there, and stairs stay turned.
+        let mut heights = |block: Block, moving: bool| {
+            let v = vertices(&[model(block, moving)], DVec3::ZERO, 0.0, &mut masks).opaque;
+            v.iter().fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v.pos[1]), hi.max(v.pos[1])))
+        };
+        let bottom = ss::slab(Block::slab_of(Block::STONE).unwrap()).unwrap();
+        let top = ss::slab_id(ss::Slab { kind: ss::SlabType::Top, ..bottom });
+        assert_eq!(heights(top, true), (0.5, 1.0));
     }
 
     #[test]

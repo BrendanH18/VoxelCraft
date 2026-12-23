@@ -39,6 +39,8 @@ mod overworld;
 pub(super) mod pottery;
 #[path = "stone_textures.rs"]
 mod stone;
+#[path = "turned_textures.rs"]
+mod turned;
 #[path = "utility_textures.rs"]
 mod utility;
 #[path = "wood_textures.rs"]
@@ -58,6 +60,27 @@ fn rnd(layer: u16, x: usize, y: usize, variation: i32) -> f32 {
 fn shade(c: [u8; 3], f: f32) -> Rgba {
     let s = |v: u8| (v as f32 * f).clamp(0.0, 255.0) as u8;
     [s(c[0]), s(c[1]), s(c[2]), 255]
+}
+
+/// v1.14 Track 1: a torch as Java's `template_torch` and
+/// `template_torch_wall` read its texture: a flame two texels square (rows 6
+/// and 7, which the model's top shows too) over a stick down to the tile's
+/// foot, whose first texel is charred or, on a copper torch, a band of
+/// metal. `flame` is lit from its upper left.
+fn torch_pixel(x: usize, y: usize, flame: [[u8; 3]; 4], band: Option<[u8; 3]>) -> Rgba {
+    if !(7..=8).contains(&x) || y < 6 {
+        return [0; 4];
+    }
+    if y < 8 {
+        let [r, g, b] = flame[(y - 6) * 2 + x - 7];
+        return [r, g, b, 255];
+    }
+    let light = if x == 7 { 1.0 } else { 0.78 };
+    match band {
+        Some(metal) if y == 8 => shade(metal, light * 1.05),
+        None if y == 8 => shade([98, 72, 42], light),
+        _ => shade([138, 106, 62], light),
+    }
 }
 
 fn noisy(layer: u16, x: usize, y: usize, c: [u8; 3], amount: f32) -> Rgba {
@@ -200,6 +223,10 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     // v1.12 Track 4: the mount screen's empty-slot sprites (5667..5670).
     if voxelcraft::content::mount_slots::is_sprite(layer) {
         return voxelcraft::content::mount_slots::pixel(layer, x, y);
+    }
+    // v1.14 Track 1: petal stems and pillars on their side (5670..5676).
+    if turned::owns(layer) {
+        return turned::pixel(layer, x, y);
     }
     // v1.8 Track 7: the locator bar's and dialogs' sprites (5457..5489).
     if (voxelcraft::waypoints::art::TEX..voxelcraft::waypoints::art::TEX_END).contains(&layer) {
@@ -626,13 +653,7 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
             let border = x == 0 || y == 0 || x == SIZE - 1 || y == SIZE - 1;
             shade([88, 150, 58], if border { 0.75 } else { 0.95 + r * 0.1 })
         }
-        tex::TORCH => match (x, y) {
-            (7..=8, 5) => [255, 250, 210, 255],
-            (7..=8, 4) => [255, 216, 90, 255],
-            (7..=8, 6) => [255, 160, 40, 255],
-            (7..=8, 7..=15) => shade([138, 106, 62], if x == 7 { 1.0 } else { 0.78 }),
-            _ => [0, 0, 0, 0],
-        },
+        tex::TORCH => torch_pixel(x, y, [[255, 248, 200], [255, 224, 120], [255, 192, 72], [250, 150, 44]], None),
         tex::LAVA => {
             // Molten cells: bright yellow-orange centres, darker red crust between.
             let pts = points(layer, 8);
@@ -900,6 +921,27 @@ fn special_rail_pixel(layer: u16, x: usize, y: usize) -> Rgba {
     }
 }
 
+/// A curved rail's texel, bending round the corner at (`cx`, `cy`): whether
+/// it is a rail, whether it is a sleeper, and whether it catches the light.
+/// The rails keep the straight track's places on the two edges they join.
+fn rail_bend(x: usize, y: usize, cx: f32, cy: f32) -> (bool, bool, bool) {
+    let from = |x: f32, y: f32| ((x + 0.5 - cx).abs(), (y + 0.5 - cy).abs());
+    let bar = |x: f32, y: f32| {
+        let (dx, dy) = from(x, y);
+        matches!(dx.hypot(dy) as u8, 4 | 5 | 10 | 11)
+    };
+    let (x, y) = (x as f32, y as f32);
+    let (dx, dy) = from(x, y);
+    // Three sleepers, a quarter of the bend apart and two texels wide.
+    let sleeper = (3.0..13.0).contains(&dx.hypot(dy))
+        && [22.5f32, 45.0, 67.5].iter().any(|a| {
+            let (sin, cos) = a.to_radians().sin_cos();
+            (dx * sin - dy * cos).abs() < 1.0
+        });
+    // Lit from the top left, as the straight tracks are.
+    (bar(x, y), sleeper, !bar(x - 1.0, y) || !bar(x, y - 1.0))
+}
+
 fn rail_pixel(layer: u16, x: usize, y: usize, r: f32) -> Rgba {
     let iron = |lit: bool| shade([148, 148, 156], if lit { 1.18 } else { 0.78 } * (0.92 + r * 0.12));
     let wood = shade([110, 78, 46], 0.88 + r * 0.18);
@@ -916,26 +958,10 @@ fn rail_pixel(layer: u16, x: usize, y: usize, r: f32) -> Rgba {
     let (bar, sleeper, lit) = match layer {
         tex::RAIL => ns(x, y),
         tex::RAIL_EW => ew(x, y),
-        tex::RAIL_SE => {
-            let n = ns(x, y);
-            let e = ew(x, y);
-            ((n.0 && y >= 7) || (e.0 && x >= 7), (n.1 && y >= 7) || (e.1 && x >= 7), n.2 || e.2)
-        }
-        tex::RAIL_SW => {
-            let n = ns(x, y);
-            let e = ew(x, y);
-            ((n.0 && y >= 7) || (e.0 && x <= 8), (n.1 && y >= 7) || (e.1 && x <= 8), n.2 || e.2)
-        }
-        tex::RAIL_NW => {
-            let n = ns(x, y);
-            let e = ew(x, y);
-            ((n.0 && y <= 8) || (e.0 && x <= 8), (n.1 && y <= 8) || (e.1 && x <= 8), n.2 || e.2)
-        }
-        _ => {
-            let n = ns(x, y);
-            let e = ew(x, y);
-            ((n.0 && y <= 8) || (e.0 && x >= 7), (n.1 && y <= 8) || (e.1 && x >= 7), n.2 || e.2)
-        }
+        tex::RAIL_SE => rail_bend(x, y, 16.0, 16.0),
+        tex::RAIL_SW => rail_bend(x, y, 0.0, 16.0),
+        tex::RAIL_NW => rail_bend(x, y, 0.0, 0.0),
+        _ => rail_bend(x, y, 16.0, 0.0),
     };
     if bar {
         iron(lit)
@@ -1426,6 +1452,41 @@ mod tests {
             for (level, (all, one)) in page.iter().zip(layer_mips(first + l as u16, None, SIZE)).enumerate() {
                 assert_eq!(all.len(), one.len() * count);
                 assert!(all[l * one.len()..][..one.len()] == one[..], "layer {l}, mip {level}");
+            }
+        }
+    }
+
+    /// Each of a curve's two rails runs unbroken from one straight track to
+    /// the other, and they never meet.
+    #[test]
+    fn a_curved_track_bends_both_rails() {
+        // The curve's open edges: along `y` for the north or south one,
+        // along `x` for the east or west one.
+        for (layer, y, x) in
+            [(tex::RAIL_SE, 15, 15), (tex::RAIL_SW, 15, 0), (tex::RAIL_NW, 0, 0), (tex::RAIL_NE, 0, 15)]
+        {
+            // Rails are grey and sleepers brown.
+            let bar = |x: usize, y: usize| {
+                let p = pixel(layer, x, y);
+                p[3] != 0 && p[2] >= p[0]
+            };
+            let edges = |x0: usize, y0: usize| {
+                let (mut seen, mut next) = ([[false; 16]; 16], vec![(x0, y0)]);
+                while let Some((x, y)) = next.pop() {
+                    if x < 16 && y < 16 && !seen[y][x] && bar(x, y) {
+                        seen[y][x] = true;
+                        next.extend([(x + 1, y), (x, y + 1), (x.wrapping_sub(1), y), (x, y.wrapping_sub(1))]);
+                    }
+                }
+                let on = |cells: [bool; 16]| (0..16).filter(|&i| cells[i]).collect::<Vec<_>>();
+                (on(seen[y]), on(std::array::from_fn(|y| seen[y][x])))
+            };
+            // The rail nearer the curve's own corner is the inner one.
+            let (near, far) = (vec![4, 5], vec![10, 11]);
+            let pick = |high: bool, inner: bool| if high == inner { far.clone() } else { near.clone() };
+            for inner in [false, true] {
+                let (a, b) = (pick(x == 15, inner), pick(y == 15, inner));
+                assert_eq!(edges(a[0], y), (a, b), "layer {layer}, inner rail: {inner}");
             }
         }
     }

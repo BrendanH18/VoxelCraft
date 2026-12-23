@@ -140,6 +140,19 @@ pub const fn registry(id: u16) -> Option<(&'static str, RenderKind, [u16; 6])> {
     if id >= 905 && id <= 952 {
         t[Facing::ALL[((id - 905) % 4) as usize].face()] = layer + 2;
     }
+    if id >= 905 && id <= 908 {
+        // v1.14 Track 1: a barrel on its side is `barrel.json` turned: the
+        // lid at its front, the plain end behind, the staves running
+        // between them.
+        let front = Facing::ALL[(id - 905) as usize].face();
+        t = super::block::pillar_tex(
+            if front < 2 { 1 } else { 2 },
+            layer,
+            super::turned_blocks::t::BARREL_TURNED,
+            layer + 1,
+        );
+        t[front] = layer + 2;
+    }
     if let Some((facing, book, _)) = super::workstations::lectern(id) {
         t[facing.face()] = layer + 2;
         if book {

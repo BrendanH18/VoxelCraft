@@ -149,7 +149,8 @@ Java subtitles the game never plays.
 
 Chests, trapped and copper chests and ender chests open their lids at
 `ChestLidController`'s 0.1 a tick (eased as `ChestRenderer` eases them),
-and barrels show their open top, while anyone (a player on any input path,
+and barrels show their open top (from v1.14 Java's `open` state, so block
+tests and observers see it), while anyone (a player on any input path,
 a LAN guest or a copper golem) has them open. The first viewer's arrival
 and the last one's leaving play the container's open and close sounds.
 Only containers in use or still moving are drawn as models; the chunk mesh

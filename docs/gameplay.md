@@ -447,11 +447,14 @@ at. A CLI agent in Spectator mode uses `attack` for the same click, and
   dirt under a solid block, but not under a fence gate.
 - Tall grass, ferns, dandelions, poppies and blue orchids (flowers grow in
   patches), dead bushes in deserts and badlands, sugar cane along the
-  water, pumpkins on the plains and melons in jungles. Plants and torches are
+  water, pumpkins on the plains and melons in jungles. Plants are
   drawn as two crossed planes, break instantly, need soil (any kind of dirt,
-  podzol, moss, mud or farmland; torches a full block) beneath them and pop off when it goes, and are washed away by
+  podzol, moss, mud or farmland)
+  beneath them and pop off when it goes, and are washed away by
   water. Bamboo stands on sand and gravel too, and the Nether's fungi, roots
-  and sprouts on nylium and soul soil. Clicking tall grass with a block replaces it
+  and sprouts on nylium and soul soil. Torches and soul torches stand on the floor or lean from the side of
+  a full block, whichever was clicked, and break and wash away the same way.
+  Clicking tall grass with a block replaces it
 - Weather, like Minecraft: rain and thunder run on independent timers with
   Java's `ServerLevel` ranges (clear spells of 10 to 150 minutes, rain of 10
   to 20 minutes, storms of 3 to 13 minutes, a thunder level that only shows
@@ -509,8 +512,10 @@ at. A CLI agent in Spectator mode uses `attack` for the same click, and
   [that record's flammability table](verification/2026-10-30-v0.13-carried.md#flammability-table);
   netherrack and magma blocks burn forever (bedrock too in the End)
 - Sand and gravel fall when unsupported, as free-moving blocks that land
-  on the first solid block (replacing plants and fluids in the way);
-  knocking out a column's base drops the whole column
+  on the first solid block (replacing grass, leaf litter and fluids in the
+  way). On a torch, a flower or a bed of petals they break into an item and
+  the plant or torch stays. Knocking out a column's base drops the whole
+  column
 - Walking, swimming and flying with AABB collision
 - Nine mobs with Minecraft-style animated box models (see [Mobs](#mobs)):
   pigs, cows, sheep and chickens wander in herds and panic when hit;

@@ -1444,7 +1444,12 @@ impl System {
         }
         // Selection boxes preserve stairs/slabs/doors and 64 crumbs for a cube.
         let neighbour = |side: crate::world::block::Facing| world.get_block(cell + side.offset()).unwrap_or(Block::AIR);
-        let boxes = if block.kind() == crate::world::block::RenderKind::Shaped {
+        let boxes = if crate::world::wall_torches::is_torch(block) || crate::world::petals::state(block).is_some() {
+            // v1.14 Track 1: a torch's or a flower bed's own shape
+            // (`ClientLevel.addDestroyBlockEffect`'s `getShape`), which is
+            // much less than its cell.
+            crate::world::shape::outline(block, neighbour, Block::AIR)
+        } else if block.kind() == crate::world::block::RenderKind::Shaped {
             let below = world.get_block(cell - IVec3::Y).unwrap_or(Block::AIR);
             let boxes = crate::world::shape::shape(block, neighbour, below);
             // v0.16 Track B: blocks drawn only as models (shulker boxes)
@@ -1539,6 +1544,36 @@ mod tests {
     use super::*;
     fn world() -> World {
         World::new_headless(std::sync::Arc::new(crate::world::terrain::Generator::new(42)), Default::default(), 2)
+    }
+
+    /// v1.14 Track 1: `ClientLevel.addDestroyBlockEffect` breaks up the
+    /// block's shape, two crumbs at least each way: a torch's thin stick on
+    /// the floor or its wall, and the quarter one petal lies in.
+    #[test]
+    fn torches_and_petals_crumble_from_their_own_shape() {
+        use crate::world::{
+            block::Facing, nether_biome_blocks::SOUL_TORCH, overworld_blocks::PINK_PETALS, petals, wall_torches,
+        };
+        let w = world();
+        let cell = IVec3::new(8, 70, 8);
+        let quarter = petals::block(PINK_PETALS, Facing::North, 1);
+        for (block, crumbs, min, max) in [
+            (Block::TORCH, 12, [6.0, 0.0, 6.0], [10.0, 10.0, 10.0]),
+            (SOUL_TORCH, 12, [6.0, 0.0, 6.0], [10.0, 10.0, 10.0]),
+            (wall_torches::block(false, Facing::North), 12, [5.0, 3.0, 11.0], [11.0, 13.0, 16.0]),
+            (wall_torches::block(true, Facing::East), 12, [0.0, 3.0, 5.0], [5.0, 13.0, 11.0]),
+            (quarter, 8, [0.0, 0.0, 0.0], [8.0, 3.0, 8.0]),
+            (PINK_PETALS, 32, [0.0, 0.0, 0.0], [16.0, 3.0, 16.0]),
+        ] {
+            let mut system = System::new(9);
+            system.request(Request::Break { cell, block }, Setting::All, &w);
+            let at: Vec<DVec3> = system.pool.iter().map(|p| (p.pos - cell.as_dvec3()) * 16.0).collect();
+            assert_eq!(at.len(), crumbs, "{block:?}");
+            for p in at {
+                let within = p.cmpge(DVec3::from_array(min)).all() && p.cmple(DVec3::from_array(max)).all();
+                assert!(within, "{block:?} {p}");
+            }
+        }
     }
 
     /// v1.12 Track 7: `FallingDustParticle.getQuadSize` grows the dust from

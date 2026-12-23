@@ -3042,7 +3042,7 @@ impl DragonFireball {
         let steps = (self.vel.length() / 0.2).ceil().max(1.0) as u32;
         for _ in 0..steps {
             let next = self.pos + self.vel / steps as f64;
-            let hit_block = world.block(next.floor().as_ivec3()).is_some_and(|b| b.is_solid());
+            let hit_block = world.block(next.floor().as_ivec3()).is_some_and(|b| b.stops_flight());
             let hit_player = ctx.players.iter().any(|t| t.targetable && t.contains(next));
             let hit_boss = boss.list.iter().any(|&(hit, min, max)| {
                 (self.left_owner || !self.owns(hit)) && next.cmpge(min).all() && next.cmple(max).all()

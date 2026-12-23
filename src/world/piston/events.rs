@@ -128,7 +128,7 @@ impl World {
         self.final_tick(p + dir);
         let moved = r::piston(facing_of_java(b1).unwrap_or(facing), sticky, false);
         self.add_moving(p, moved, facing, false, true, flags::KNOWN);
-        self.update_neighbors_at(p);
+        self.update_neighbors_from(p, r::MOVING);
         for d in UPDATE_SHAPE_ORDER {
             self.neighbor_shape_changed(p + d, -d);
         }
@@ -226,13 +226,13 @@ impl World {
         for &(q, old) in &destroyed {
             self.affect_neighbors_after_removal(q, old, false);
             self.wire_indirect_shapes(q, old);
-            self.update_neighbors_at(q);
+            self.update_neighbors_from(q, old);
         }
-        for &q in resolver.to_push.iter().rev() {
-            self.update_neighbors_at(q);
+        for (&q, &moved) in resolver.to_push.iter().zip(&shapes).rev() {
+            self.update_neighbors_from(q, moved);
         }
         if extending {
-            self.update_neighbors_at(arm);
+            self.update_neighbors_from(arm, r::piston_head(facing, sticky));
         }
         // VoxelCraft's support reactions of non-redstone blocks (cane, sand,
         // plants), which stand in for their Java `updateShape`.

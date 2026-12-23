@@ -142,7 +142,7 @@ impl Entities {
                     if s.look_for_friends == 0 {
                         for cell in wake_scan(pos.floor().as_ivec3()) {
                             let Some(b) = world.block(cell) else { continue };
-                            let Some(host) = infested::host(b) else { continue };
+                            let Some(host) = infested::host_state(b) else { continue };
                             if griefing {
                                 // `destroyBlock(testPos, true, silverfish)`.
                                 events.push(EntityEvent::AnimalBlock { cell, from: b, to: Block::AIR, by: Some(uid) });

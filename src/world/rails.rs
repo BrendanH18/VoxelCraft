@@ -142,10 +142,10 @@ impl RailShape {
             Self::AscendingWest => [W.wrapping_add(UP), E],
             Self::AscendingNorth => [N.wrapping_add(UP), S],
             Self::AscendingSouth => [N, S.wrapping_add(UP)],
-            Self::SouthEast => [S, E],
-            Self::SouthWest => [S, W],
-            Self::NorthWest => [N, W],
-            Self::NorthEast => [N, E],
+            Self::SouthEast => [E, S],
+            Self::SouthWest => [W, S],
+            Self::NorthWest => [W, N],
+            Self::NorthEast => [E, N],
         }
     }
 
@@ -231,15 +231,25 @@ impl World {
         other.can_connect_to(me)
     }
 
+    /// A straight rail climbs to the rail above a neighbour. `RailState`
+    /// looks north then south, and east then west, and keeps the last it
+    /// finds: between two higher rails, south and west win.
     fn lift(&self, shape: RailShape, pos: IVec3) -> RailShape {
         let up = |d: IVec3| self.rail_block(pos + d + IVec3::Y).is_some();
         match shape {
-            RailShape::NorthSouth if up(NORTH) => RailShape::AscendingNorth,
             RailShape::NorthSouth if up(SOUTH) => RailShape::AscendingSouth,
-            RailShape::EastWest if up(EAST) => RailShape::AscendingEast,
+            RailShape::NorthSouth if up(NORTH) => RailShape::AscendingNorth,
             RailShape::EastWest if up(WEST) => RailShape::AscendingWest,
+            RailShape::EastWest if up(EAST) => RailShape::AscendingEast,
             _ => shape,
         }
+    }
+
+    /// `RailState.countPotentialConnections`: the sides with a rail level
+    /// with this one, or one above or below that.
+    fn rail_sides(&self, pos: IVec3) -> usize {
+        let any = |p: IVec3| [p, p + IVec3::Y, p - IVec3::Y].into_iter().any(|q| self.rail_block(q).is_some());
+        [NORTH, EAST, SOUTH, WEST].into_iter().filter(|&d| any(pos + d)).count()
     }
 
     /// Java `RailState.connectTo`: a neighbour joins `other`, reshaping it.
@@ -460,8 +470,12 @@ impl World {
         !across && (self.redstone_power(p) > 0 || self.rail_chain_powered(p, shape, forward, depth + 1))
     }
 
-    /// Re-evaluates a rail that was just put down (`first`, Java's `onPlace`)
-    /// or whose neighbour changed: support, shape, power.
+    /// A rail that was just put down (`first`, Java's `onPlace`) takes its
+    /// shape from its neighbours. One whose neighbour changed keeps it: only
+    /// a plain rail where three tracks meet looks again, and only when a
+    /// signal source changed beside it (`RailBlock.updateState`), so a rail
+    /// laid against the middle of a straight track doesn't bend it. Powered
+    /// and activator rails look at their power either way.
     pub(super) fn rail_update(&mut self, p: IVec3, b: Block, first: bool) {
         let Some(shape) = b.rail_shape() else { return };
         if self.rail_unsupported(p, shape) {
@@ -469,7 +483,10 @@ impl World {
             self.edit(p, Block::AIR, false);
             return;
         }
-        self.rail_place(p, b, first);
+        let plain = kind(b) == Some(RailKind::Plain);
+        if first || (plain && self.told_by_a_signal_source() && self.rail_sides(p) == 3) {
+            self.rail_place(p, b, first);
+        }
         let Some(b) = self.get_block(p).filter(|b| b.is_rail()) else { return };
         if !matches!(kind(b), Some(RailKind::Powered | RailKind::Activator)) {
             return;
@@ -505,9 +522,12 @@ impl World {
         if pressed != is_powered(b) {
             let next = with_power(b, pressed);
             self.set_block_flags(p, next, flags::UPDATE_ALL);
-            // `updatePowerToConnected`: each joined rail's `neighborChanged`.
-            for q in self.rail_connections(p) {
-                self.neighbor_changed_at(q);
+            // `updatePowerToConnected`: `neighborChanged` at the two cells
+            // the rail runs to, each told about its own block.
+            for q in b.rail_shape().into_iter().flat_map(RailShape::connections).map(|d| p + d) {
+                if let Some(joined) = self.get_block(q) {
+                    self.neighbor_changed_from(q, joined);
+                }
             }
             self.update_neighbors_at(p);
             self.update_neighbors_at(p - IVec3::Y);
@@ -516,16 +536,6 @@ impl World {
             self.schedule_redstone(p, 20, 0);
         }
         self.update_neighbour_for_output_signal(p);
-    }
-
-    /// `RailState.getConnections` after `removeSoftConnections`: the rails
-    /// the rail at `p` joins and that join it back.
-    pub(super) fn rail_connections(&self, p: IVec3) -> Vec<IVec3> {
-        let Some(b) = self.rail_block(p) else { return Vec::new() };
-        let Some(shape) = b.rail_shape() else { return Vec::new() };
-        let mut rs = RailState::new(p, shape, kind(b) != Some(RailKind::Plain));
-        self.soften(&mut rs);
-        rs.conns[..rs.n].to_vec()
     }
 }
 
@@ -564,6 +574,105 @@ mod tests {
         assert_eq!(w.get_block(p), Some(Block::AIR));
         assert!(w.drops.iter().any(|(_, s)| s.item == crate::item::Item::from_block(Block::RAIL)));
     }
+    fn shape(w: &World, p: IVec3) -> RailShape {
+        w.get_block(p).and_then(Block::rail_shape).unwrap_or_else(|| panic!("no rail at {p}"))
+    }
+
+    /// `RailBlock.updateState` looks again only for a signal source, and
+    /// `RailState.canConnectTo` refuses a rail that is joined at both ends.
+    #[test]
+    fn a_rail_beside_the_middle_of_a_straight_track_leaves_it_straight() {
+        let mut w = world();
+        let p = IVec3::new(8, 140, 8);
+        for z in -2..=2 {
+            rail(&mut w, p + IVec3::new(0, 0, z), Block::RAIL);
+        }
+        // Laid looking north, it has nothing to join and lies as it was laid.
+        rail(&mut w, p + EAST, Block::RAIL);
+        w.tick_redstone();
+        for z in -2..=2 {
+            assert_eq!(shape(&w, p + IVec3::new(0, 0, z)), RailShape::NorthSouth, "z {z}");
+        }
+        assert_eq!(shape(&w, p + EAST), RailShape::NorthSouth);
+        // A block that is no signal source changing beside it changes nothing.
+        w.set_block(p + WEST, Block::STONE);
+        w.set_block(p + WEST, Block::AIR);
+        w.tick_redstone();
+        assert_eq!(shape(&w, p), RailShape::NorthSouth);
+        // Beside the end of a track it joins and bends that end.
+        rail(&mut w, p + SOUTH * 2 + EAST, Block::RAIL);
+        w.tick_redstone();
+        assert_eq!(shape(&w, p + SOUTH * 2), RailShape::NorthEast);
+        assert_eq!(shape(&w, p + SOUTH), RailShape::NorthSouth);
+    }
+
+    /// Where three rails meet, a signal source that changes beside the
+    /// junction switches it: `RailState.place` keeps the last corner of
+    /// north-west, north-east, south-west and south-east without power, and
+    /// of the reverse order with it.
+    #[test]
+    fn a_switch_beside_a_junction_turns_it() {
+        use crate::world::redstone_blocks as r;
+        let mut w = world();
+        let p = IVec3::new(8, 140, 8);
+        rail(&mut w, p, Block::RAIL);
+        rail(&mut w, p + SOUTH, Block::RAIL);
+        rail(&mut w, p + NORTH, Block::RAIL);
+        rail(&mut w, p + EAST, Block::RAIL);
+        // A lever on the ground west of it.
+        w.set_block(p + WEST - IVec3::Y, Block::STONE);
+        w.set_block(p + WEST, r::lever(0, false));
+        w.tick_redstone();
+        assert_eq!(shape(&w, p), RailShape::NorthSouth, "putting the lever down passes the air it replaced");
+        assert!(w.use_redstone(p + WEST));
+        w.tick_redstone();
+        assert_eq!(shape(&w, p), RailShape::NorthEast);
+        assert!(w.use_redstone(p + WEST));
+        w.tick_redstone();
+        assert_eq!(shape(&w, p), RailShape::SouthEast);
+        // With a fourth rail it is a crossing, which no switch turns.
+        w.set_block(p + WEST, Block::AIR);
+        rail(&mut w, p + WEST, Block::RAIL);
+        let crossing = shape(&w, p);
+        w.set_block(p + IVec3::new(0, -1, 0), super::super::redstone_blocks::REDSTONE_BLOCK);
+        w.set_block(p + IVec3::new(0, -1, 0), Block::STONE);
+        w.tick_redstone();
+        assert_eq!(shape(&w, p), crossing);
+    }
+
+    /// `RailState.place` and `connectTo` ask north then south, and east then
+    /// west, and the last higher rail found is the one a slope climbs to.
+    #[test]
+    fn a_rail_between_two_higher_rails_climbs_south_or_west() {
+        for (low, high, first, want) in [
+            (NORTH, SOUTH, RailShape::NorthSouth, RailShape::AscendingSouth),
+            (EAST, WEST, RailShape::EastWest, RailShape::AscendingWest),
+        ] {
+            let mut w = world();
+            let p = IVec3::new(8, 140, 8);
+            for d in [low, high] {
+                w.set_block(p + d, Block::STONE);
+                w.set_block(p + d + IVec3::Y, Block::rail(first));
+            }
+            rail(&mut w, p, Block::rail(first));
+            w.tick_redstone();
+            assert_eq!(shape(&w, p), want);
+        }
+    }
+
+    #[test]
+    fn a_powered_rail_keeps_its_shape_when_a_neighbour_changes() {
+        let mut w = world();
+        let p = IVec3::new(8, 140, 8);
+        rail(&mut w, p, special(RailKind::Powered, RailShape::NorthSouth, false));
+        rail(&mut w, p + NORTH, Block::RAIL);
+        rail(&mut w, p + SOUTH, Block::RAIL);
+        rail(&mut w, p + EAST, Block::RAIL);
+        w.set_block(p - IVec3::Y, super::super::redstone_blocks::REDSTONE_BLOCK);
+        w.tick_redstone();
+        assert_eq!(w.get_block(p), Some(special(RailKind::Powered, RailShape::NorthSouth, true)));
+    }
+
     #[test]
     fn powered_and_activator_chains_reach_eight_rails_and_turn_off() {
         for kind in [RailKind::Powered, RailKind::Activator] {

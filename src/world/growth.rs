@@ -67,7 +67,9 @@ pub fn bone_meal_kind(b: Block) -> Option<BoneMealKind> {
     if b == Block::AIR || double_plant || b == super::sniffer_plants::TORCHFLOWER {
         return None;
     }
-    matches!(b.kind(), RenderKind::Cross | RenderKind::Shaped).then_some(BoneMealKind::Grower)
+    // v1.14 Track 1: `FlowerBedBlock`, which has a model of its own.
+    let bed = super::petals::state(b).is_some_and(|p| p.family != super::biome_plants::LEAF_LITTER);
+    (bed || matches!(b.kind(), RenderKind::Cross | RenderKind::Shaped)).then_some(BoneMealKind::Grower)
 }
 
 /// One in this many random ticks ages nether wart (Java's rate).

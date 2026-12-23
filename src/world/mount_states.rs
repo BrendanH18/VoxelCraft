@@ -272,8 +272,9 @@ fn covers_face(b: Block, dir: IVec3, support: Support) -> bool {
     if matches!(b, super::overworld_blocks::AZALEA | super::overworld_blocks::FLOWERING_AZALEA) {
         return dir == IVec3::Y || (dir == IVec3::NEG_Y && support == Support::Center);
     }
-    // `LeavesBlock.getBlockSupportShape` is empty.
-    if b.is_leaves() || !b.is_solid() {
+    // `LeavesBlock.getBlockSupportShape` is empty, and so is a bed of
+    // petals' (`noCollision`).
+    if b.is_leaves() || !b.is_solid() || super::petals::state(b).is_some() {
         return false;
     }
     // `HoneyBlock`'s support shape is its collision box, inset a pixel on

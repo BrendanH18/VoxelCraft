@@ -13,10 +13,10 @@
 //! | 10007, 10008 | tall dry grass, lower then upper half |
 //! | 10009 | cactus flower |
 //!
-//! Leaf litter and wildflowers are one-sixteenth-thick carpets that stack up
-//! to four segments (placing another on top adds one; breaking drops one
-//! item per segment). Java's `facing` property is not stored: the carpets
-//! look the same from every side, so it would only cost ids.
+//! Leaf litter and wildflowers stack up to four segments (placing another
+//! adds one; breaking drops one item per segment). These states face north;
+//! the turned ones, and pink petals of fewer than four, are
+//! [`super::petals`]'s (v1.14 Track 1).
 //! Sources and differences: `docs/verification/2026-10-30-v0.13-trees.md`.
 
 use glam::IVec3;
@@ -67,37 +67,17 @@ pub const fn owns(id: u16) -> bool {
     id >= FIRST && id < END
 }
 
-/// Leaf litter or wildflowers: the carpet family and its segment count.
+/// Leaf litter, wildflowers or pink petals: the family and its segment count.
 pub const fn segments(b: Block) -> Option<(Block, u8)> {
-    match b.0 {
-        LITTER_FIRST..=9987 => Some((LEAF_LITTER, (b.0 - LITTER_FIRST) as u8 + 1)),
-        FLOWERS_FIRST..=10003 => Some((WILDFLOWERS, (b.0 - FLOWERS_FIRST) as u8 + 1)),
-        _ => None,
+    match super::petals::state(b) {
+        Some(p) => Some((p.family, p.amount)),
+        None => None,
     }
 }
 
-/// The carpet of `family` (leaf litter or wildflowers) with `count` segments.
+/// The bed of `family` with `count` segments, facing north.
 pub const fn with_segments(family: Block, count: u8) -> Block {
-    Block(
-        family.0
-            + (if count < 1 {
-                0
-            } else if count > 4 {
-                3
-            } else {
-                count - 1
-            }) as u16,
-    )
-}
-
-/// The state placing `item_block` on a cell holding `existing` makes:
-/// one more segment of the same family, up to four.
-pub fn stacked(item_block: Block, existing: Block) -> Option<Block> {
-    let (family, _) = segments(item_block)?;
-    match segments(existing) {
-        Some((f, n)) if f == family && n < 4 => Some(with_segments(family, n + 1)),
-        _ => None,
-    }
+    super::petals::block(family, super::block::Facing::North, count)
 }
 
 /// Items one broken block gives per drop: a segment each.
@@ -191,13 +171,18 @@ pub fn can_stay_on(block: Block, below: Block) -> Option<bool> {
     })
 }
 
-/// Bone meal on a plant of this module: wildflowers grow a segment (or
-/// drop one when full), short dry grass becomes tall dry grass. `None` for
-/// other blocks.
+/// Bone meal on a plant of this module: wildflowers and pink petals grow a
+/// segment (or drop one when full, `FlowerBedBlock.performBonemeal`), short
+/// dry grass becomes tall dry grass. `None` for other blocks.
 pub fn bone_meal(b: Block) -> Option<BoneMeal> {
+    if let Some(p) = super::petals::state(b).filter(|p| p.family != LEAF_LITTER) {
+        return Some(if p.amount < super::petals::MAX {
+            BoneMeal::Become(super::petals::block(p.family, p.facing, p.amount + 1))
+        } else {
+            BoneMeal::Drop(p.family)
+        });
+    }
     match b.0 {
-        FLOWERS_FIRST..=10002 => Some(BoneMeal::Become(Block(b.0 + 1))),
-        10003 => Some(BoneMeal::Drop(WILDFLOWERS)),
         10006 => Some(BoneMeal::Tall),
         _ => None,
     }
@@ -291,18 +276,15 @@ mod tests {
     #[test]
     fn carpets_stack_and_drop_a_segment_each() {
         for family in [LEAF_LITTER, WILDFLOWERS] {
-            let mut b = family;
-            for n in 1..4 {
+            for n in 1..=4 {
+                let b = with_segments(family, n);
+                assert_eq!(b.0, family.0 + u16::from(n) - 1);
                 assert_eq!(segments(b), Some((family, n)));
                 assert_eq!(drop_count(b), n);
-                b = stacked(family, b).expect("room for another segment");
+                assert_eq!(b.base(), family);
+                assert_eq!(b.drop(), Some(Item::from_block(family)));
             }
-            assert_eq!(segments(b), Some((family, 4)));
-            assert_eq!(stacked(family, b), None);
-            assert_eq!(b.base(), family);
-            assert_eq!(b.drop(), Some(Item::from_block(family)));
         }
-        assert_eq!(stacked(LEAF_LITTER, WILDFLOWERS), None);
     }
 
     #[test]

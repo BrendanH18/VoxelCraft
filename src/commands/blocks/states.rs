@@ -8,7 +8,7 @@
 //! built from it once, so every question after that is a look-up.
 //!
 //! The game doesn't hold everything Java does. A fence's arms are worked
-//! out from what stands beside it, and nobody notes that a barrel is open.
+//! out from what stands beside it.
 //! A property a state doesn't keep isn't shown by [`properties`], and asking
 //! for a value of it changes nothing: `oak_fence[north=true]` is the oak
 //! fence. A value of a property the block does keep is refused when no
@@ -316,7 +316,7 @@ impl Asked {
             // The default state isn't one of the game's (a vine on no side):
             // the properties change what the game has for it.
             Some(shown) if shown.block == self.block => self.from(shown.state, given),
-            // A block the game has as another one (a wall torch) keeps none.
+            // A block the game has as another one (cave air) keeps none.
             _ => Some(default),
         })
     }
@@ -446,6 +446,7 @@ fn pillar_axis(d: Block) -> Option<usize> {
     };
     [IVec3::Y, IVec3::X, IVec3::Z].into_iter().position(|axis| placed(d, axis) == Some(d)).or_else(|| {
         let axis = world::end_blocks::pillar_axis(d)
+            .or_else(|| world::turned_blocks::axis(d))
             .or_else(|| world::infested::deepslate_axis(d))
             .or_else(|| world::frog_blocks::light_state(d).map(|(_, axis)| axis))
             .or_else(|| (901..=903).contains(&d.0).then(|| d.0 - 901))
@@ -597,6 +598,9 @@ fn copper(b: Block) -> Option<Vec<Pair>> {
 }
 
 fn wood(b: Block, d: Block) -> Option<Vec<Pair>> {
+    if let Some((_, facing)) = world::wall_torches::state(b) {
+        return Some(vec![("facing", facing_name(facing))]);
+    }
     if let Some(sign) = signs::sign(b) {
         return Some(match sign.mount {
             Mount::Standing { rotation } => vec![("rotation", number(rotation))],
@@ -739,11 +743,8 @@ fn containers(b: Block) -> Option<Vec<Pair>> {
             Contents::Water(level) | Contents::PowderSnow(level) => vec![("level", number(level))],
         });
     }
-    if b == world::village_blocks::BARREL_UP {
-        return Some(vec![("facing", "up")]);
-    }
-    if b == world::village_blocks::BARREL_DOWN {
-        return Some(vec![("facing", "down")]);
+    if let Some((open, facing)) = world::turned_blocks::barrel(b) {
+        return Some(vec![("facing", direction_name(facing)), ("open", flag(open))]);
     }
     if let Some((facing, has_book, powered)) = world::workstations::lectern(b.0) {
         return Some(vec![("facing", facing_name(facing)), ("has_book", flag(has_book)), ("powered", flag(powered))]);
@@ -846,9 +847,9 @@ fn plants(b: Block, d: Block) -> Option<Vec<Pair>> {
     if world::sniffer_egg::owns(b.0) {
         return Some(vec![("hatch", number(b.0 - world::sniffer_egg::EGG.0))]);
     }
-    if let Some((family, count)) = world::biome_plants::segments(b) {
-        let name = if family == world::biome_plants::LEAF_LITTER { "segment_amount" } else { "flower_amount" };
-        return Some(vec![(name, number(count))]);
+    if let Some(p) = world::petals::state(b) {
+        let name = if p.family == world::biome_plants::LEAF_LITTER { "segment_amount" } else { "flower_amount" };
+        return Some(vec![("facing", facing_name(p.facing)), (name, number(p.amount))]);
     }
     if b == ob::PALE_HANGING_MOSS || b == ob::PALE_HANGING_MOSS_TIP {
         return Some(vec![("tip", flag(b == ob::PALE_HANGING_MOSS_TIP))]);

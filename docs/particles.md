@@ -153,7 +153,6 @@ The counts, places, speeds and chances are from the Java methods, and
 
 ## Still open
 
-- **Torches on walls** are v1.14 Track 1's; copper torches on walls are done.
 - **`totem_of_undying`** is v1.14 Track 7's.
 - **`elder_guardian`**: the curse shows the guardian's face, but `/particle`
   can't make it.

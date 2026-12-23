@@ -94,6 +94,12 @@ fn source(b: Block) -> Option<bool> {
     }
 }
 
+/// Java's `BlockBehaviour.isSignalSource`, a property of the block
+/// whatever its state (a button that is up is one).
+pub fn is_signal_source(b: Block) -> bool {
+    source(b).is_some()
+}
+
 /// Comparators read the block itself (`World::container_signal` and the
 /// shelf readings in `world::wood`).
 fn analog(b: Block) -> bool {

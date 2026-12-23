@@ -410,7 +410,7 @@ impl Arrow {
             // its box out of the block can touch fire, lava or water.
             self.touch_blocks(world, self.pos, self.pos);
             // Arrows fall out when the block they're in is broken.
-            if !world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b.is_solid()) {
+            if !world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b.stops_flight()) {
                 self.stuck = false;
                 self.vel = DVec3::ZERO;
                 return true;
@@ -1264,7 +1264,7 @@ fn first_solid<W: BlockSource + ?Sized>(world: &W, from: DVec3, step: DVec3) -> 
         for z in lo.z..=hi.z {
             for x in lo.x..=hi.x {
                 let cell = glam::IVec3::new(x, y, z);
-                let Some(block) = world.block(cell).filter(|b| b.is_solid()) else { continue };
+                let Some(block) = world.block(cell).filter(|b| b.stops_flight()) else { continue };
                 // Candles, candle cakes and straw beds hit by their Java
                 // collision shape (`getShape`), not their drawn boxes.
                 let boxes = if let Some(boxes) = crate::world::colour_blocks::collision(block) {
@@ -1444,6 +1444,23 @@ mod tests {
         let posted: Vec<(DVec3, GameEvent)> = e.sculk.events.iter().map(|p| (p.0, p.1)).collect();
         assert_eq!(posted, vec![(a, GameEvent::ProjectileLand), (b, GameEvent::ProjectileLand)]);
         assert!(e.sculk.events.iter().all(|p| p.3.is_none()), "no block is named");
+    }
+
+    /// v1.14 Track 1: a bed of petals has no collision shape, which is what
+    /// `ProjectileUtil`'s `ClipContext.Block.COLLIDER` meets.
+    #[test]
+    fn an_arrow_flies_through_a_flower_bed() {
+        use crate::world::{biome_plants, block::Facing, overworld_blocks::PINK_PETALS, petals};
+        let mut world = Grid::flat(0);
+        let (from, step) = (DVec3::new(0.5, 0.03, 0.5), DVec3::X * 4.0);
+        for family in [PINK_PETALS, biome_plants::WILDFLOWERS, biome_plants::LEAF_LITTER] {
+            for facing in Facing::ALL {
+                world.set(IVec3::new(2, 0, 0), petals::block(family, facing, 4));
+                assert_eq!(first_solid(&world, from, step), None, "{}", family.name());
+            }
+        }
+        world.set(IVec3::new(2, 0, 0), Block::STONE);
+        assert!(first_solid(&world, from, step).is_some());
     }
 
     #[test]
