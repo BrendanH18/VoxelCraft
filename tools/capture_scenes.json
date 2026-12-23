@@ -11064,7 +11064,7 @@
     "cat,3,151,16,baby,siamese:side",
     "ocelot,2,151,16,baby,side",
     "cat,1,151,16,baby,red:collar_lime:sitting",
-    "cat,0,151,16,baby,calico:collar_pink:lying:side",
+    "cat,0,151,16,baby,calico:collar_pink:lying:left",
     "cat,-1,151,16,red",
     "chicken,-2,151,16"
    ],
@@ -11091,7 +11091,7 @@
     "cat,-2,151,16,siamese:sitting",
     "cat,-4,151,16,persian:sitting:side",
     "cat,4,152,18,calico:lying",
-    "cat,2,152,18,ragdoll:lying:side",
+    "cat,2,152,18,ragdoll:lying:left",
     "ocelot,0,152,18",
     "ocelot,-2,152,18,side",
     "pig,-4,152,18"

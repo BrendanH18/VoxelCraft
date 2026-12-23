@@ -795,3 +795,26 @@ fn an_unseen_mob_s_armour_and_harness_still_show() {
         assert_eq!(unseen[..], seen[seen.len() - want..], "{kind:?} {look}");
     }
 }
+
+/// `CatRenderer.setupRotations` rolls a lying cat onto its left side
+/// (`Axis.ZP` by 90 degrees, before the model is turned over), and the
+/// models' `head.zRot` turns the head most of the way back: its crown is up
+/// and its chin on the ground.
+#[test]
+fn a_lying_cat_rests_on_its_left_side_with_its_head_upright() {
+    for (baby, bones, head, body) in [(false, feline::ADULT, 0, 1), (true, feline::BABY, 0, 4)] {
+        let mut cat = mob(MobKind::Cat, baby, "tabby");
+        let standing = pose(&cat, 0.0, 1.0);
+        cat.pose_cat_for_capture(true);
+        let lying = pose(&cat, 0.0, 1.0);
+        let turned = |bone: usize, of: Vec3| {
+            let i = find(&lying, bones[bone].boxes).expect("drawn");
+            lying[i].rot * standing[i].rot.inverse() * of
+        };
+        // The mob's right is this game's -X.
+        let right = turned(body, Vec3::NEG_X);
+        assert!(right.y > 0.99, "its right side is up (baby: {baby}): {right}");
+        let crown = turned(head, Vec3::Y);
+        assert!(crown.y > 0.9, "the top of its head is up (baby: {baby}): {crown}");
+    }
+}
