@@ -4,6 +4,7 @@
 use super::appearance_tests::{pair, settle};
 use super::*;
 use crate::item::{Item, Tier, ToolKind};
+use voxelcraft::content::item_use::UseAnimation;
 
 const GUEST: &str = "Alex";
 
@@ -87,5 +88,56 @@ fn names_go_with_the_hud_unless_a_team_shows_them() {
     game.show_hud = false;
     assert_eq!(shown(&game), [false, true]);
     drop(game);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn give(text: &str) -> Option<Stack> {
+    Some(voxelcraft::agent::item_argument::parse(text).unwrap_or_else(|e| panic!("{text}: {e}")))
+}
+
+/// `ItemStack.getUseAnimation` of what the guest holds, by the stack's own
+/// `consumable` and `blocks_attacks`: no swing as it is raised, and the
+/// host's word for how it is held, however long it takes (`consume_seconds`
+/// has no limit).
+#[test]
+fn a_guests_own_components_hold_their_stack_up() {
+    let (dir, mut host, mut guest) = pair("view-own-use");
+    settle(&mut host, &mut guest);
+    for (text, animation, duration) in [
+        ("stick[consumable={animation:\"spear\"}]", UseAnimation::Spear, 32),
+        ("stick[consumable={animation:\"drink\",consume_seconds:4000}]", UseAnimation::Drink, 80_000),
+        ("stick[consumable={animation:\"spyglass\",consume_seconds:1000000}]", UseAnimation::Spyglass, 20_000_000),
+        ("stick[blocks_attacks={}]", UseAnimation::Block, 72_000),
+    ] {
+        let s = session(&mut host);
+        s.mode = voxelcraft::rules::GameMode::Survival;
+        s.vitals.hunger.food = 8.0;
+        s.inventory = Default::default();
+        s.inventory.slots[0] = give(text);
+        settle(&mut host, &mut guest);
+        guest.body.actions.selected = 0;
+        guest.hand = Default::default();
+        guest.use_button(true);
+        assert!(guest.hand.swing_time().is_none(), "{text}");
+        guest.use_button(false);
+        let mut entities = crate::entity::Entities::new(1);
+        let s = session(&mut host);
+        if animation == UseAnimation::Block {
+            assert!(s.start_blocking(0));
+        } else {
+            s.tick_consumption(0, true, &mut entities).unwrap();
+        }
+        let held = state(&host.agents.players[GUEST].agent, GUEST);
+        let mut copy = Agent::new(DVec3::ZERO);
+        copy.session.inventory.slots[0] = give(text);
+        apply(&mut copy, &held);
+        let using = copy.session.using(0).unwrap_or_else(|| panic!("{text}: nothing in use"));
+        assert_eq!((using.animation, using.duration), (animation, duration), "{text}");
+        assert!(!copy.session.view_scoping(), "{text}: only a spyglass is looked through");
+        let s = session(&mut host);
+        s.cancel_consumption();
+        s.stop_blocking();
+    }
+    drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);
 }

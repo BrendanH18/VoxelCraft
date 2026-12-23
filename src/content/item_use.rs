@@ -42,7 +42,8 @@ impl UseAnimation {
         Self::Spear,
     ];
 
-    /// `ItemStack.getUseAnimation` for an item being used.
+    /// `ItemStack.getUseAnimation` for an item being used with its default
+    /// components. What a particular stack does is [`Self::of_stack`]'s.
     pub fn of(item: Item) -> Self {
         match item {
             Item::SHIELD => Self::Block,
@@ -59,9 +60,28 @@ impl UseAnimation {
             _ => Self::None,
         }
     }
+
+    /// `ItemStack.getUseAnimation`: `Item.getUseAnimation` asks for the
+    /// stack's `consumable`, then `blocks_attacks`, then `kinetic_weapon`.
+    /// Bows, tridents and the others below answer for themselves.
+    pub fn of_stack(stack: &Stack) -> Self {
+        let item = Self::of(stack.item);
+        let fixed =
+            [Self::Bow, Self::Trident, Self::Crossbow, Self::Spyglass, Self::TootHorn, Self::Brush, Self::Bundle];
+        match stack.own_consumable() {
+            _ if fixed.contains(&item) => item,
+            Some(Some(own)) => Self::ALL[own.animation_id()],
+            None if matches!(item, Self::Eat | Self::Drink) => item,
+            _ if stack.blocks_attacks().is_some() => Self::Block,
+            _ if item == Self::Spear => item,
+            _ => Self::None,
+        }
+    }
 }
 
-/// The longest use (`Item.APPROXIMATELY_INFINITE_USE_DURATION`).
+/// How long a bow, a shield and the like can be used
+/// (`Item.APPROXIMATELY_INFINITE_USE_DURATION`). A `consumable` may take
+/// longer.
 pub const LONGEST: u32 = 72_000;
 
 /// An item in use.
@@ -80,7 +100,7 @@ impl Using {
     /// `stack` in use, or `None` once its use has run out (Java poses only
     /// with `useItemRemainingTicks > 0`).
     pub fn new(stack: &Stack, off: bool, ticks: u32, duration: u32) -> Option<Self> {
-        (ticks < duration).then(|| Self { animation: UseAnimation::of(stack.item), off, ticks, duration })
+        (ticks < duration).then(|| Self { animation: UseAnimation::of_stack(stack), off, ticks, duration })
     }
 
     /// `getUseItemRemainingTicks`.
@@ -99,7 +119,7 @@ impl Using {
         let at = |i: usize| v[i].as_u64().and_then(|n| u32::try_from(n).ok());
         let animation = *UseAnimation::ALL.get(at(0)? as usize)?;
         let (ticks, duration) = (at(2)?, at(3)?);
-        (duration <= LONGEST && ticks < duration).then_some(Self { animation, off: at(1)? != 0, ticks, duration })
+        (ticks < duration).then_some(Self { animation, off: at(1)? != 0, ticks, duration })
     }
 }
 
@@ -159,14 +179,17 @@ mod tests {
 
     #[test]
     fn a_guest_reads_back_what_the_host_sends_and_nothing_else() {
-        let u = Using { animation: UseAnimation::Block, off: true, ticks: 7, duration: LONGEST };
-        assert_eq!(Using::from_json(&u.to_json()), Some(u));
+        // `consume_seconds` has no limit: a bite may take over an hour.
+        for duration in [LONGEST, 80_000] {
+            let u = Using { animation: UseAnimation::Block, off: true, ticks: 7, duration };
+            assert_eq!(Using::from_json(&u.to_json()), Some(u));
+        }
         for bad in [
             serde_json::json!(null),
             serde_json::json!([3, 0, 1]),
             serde_json::json!([12, 0, 1, 5]),
             serde_json::json!([3, 0, 5, 5]),
-            serde_json::json!([3, 0, 5, 72_001]),
+            serde_json::json!([3, 0, 5, 4_294_967_296u64]),
             serde_json::json!([3, 0, -1, 72_000]),
             serde_json::json!(["3", 0, 1, 5]),
         ] {

@@ -10,6 +10,7 @@ use crate::inventory::{Inventory, Stack};
 use crate::render::hand::Hand;
 use crate::render::ui::Ui;
 use voxelcraft::camera::{FovModifier, fov_target};
+use voxelcraft::content::item_use::UseAnimation;
 use voxelcraft::session::PlayerSession;
 use voxelcraft::text::Text;
 
@@ -48,7 +49,11 @@ impl View {
     /// (`Camera.tickFov`, `Hud.tick`, `ScreenEffectRenderer.tick`).
     /// `screen` is whether a screen covers the hotbar.
     pub fn tick(&mut self, session: &PlayerSession, selected: usize, first_person: bool, screen: bool, o: Options) {
-        self.fov.tick(fov_target(&session.player, session.using(selected), first_person, o.fov_effects));
+        // A bow and a spyglass zoom as the items they are, not another item
+        // that is held up like them.
+        let used = session.item_in_use(selected).map(|(stack, ..)| UseAnimation::of(stack.item));
+        let using = session.using(selected).filter(|u| used == Some(u.animation));
+        self.fov.tick(fov_target(&session.player, using, first_person, o.fov_effects));
         self.name.tick(session.inventory.get(selected), o.notification_time);
         self.bar.ticks = self.bar.ticks.saturating_sub(1);
         self.pops.tick(&session.inventory, screen);
@@ -420,5 +425,24 @@ mod tests {
         assert_eq!(view.activation.unwrap().draw(1.0).progress, 1.0);
         view.tick(&session, 0, true, false, o);
         assert!(view.activation.is_none());
+    }
+
+    /// `AbstractClientPlayer.getFieldOfViewModifier` asks for `Items.BOW` and
+    /// `isScoping` for `Items.SPYGLASS`: a stick with their animation is
+    /// held up like them and zooms nothing.
+    #[test]
+    fn only_a_bow_and_a_spyglass_zoom() {
+        let o = Options { fov_effects: 1.0, notification_time: 1.0 };
+        for animation in ["bow", "spyglass"] {
+            let text = format!("stick[consumable={{animation:\"{animation}\",consume_seconds:60}}]");
+            let mut session = PlayerSession::new(voxelcraft::entity::PlayerId::HOST, glam::DVec3::ZERO);
+            session.inventory.slots[0] = Some(voxelcraft::agent::item_argument::parse(&text).unwrap());
+            let mut view = View::default();
+            for _ in 0..30 {
+                session.tick_consumption(0, true, &mut voxelcraft::entity::Entities::new(1)).unwrap();
+                view.tick(&session, 0, true, false, o);
+            }
+            assert_eq!(view.fov.at(1.0), 1.0, "{animation}");
+        }
     }
 }

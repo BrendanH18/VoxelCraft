@@ -69,6 +69,8 @@ pub(super) struct State {
     /// v1.14 Track 7: what a LAN guest was told this player is using, in
     /// place of its own answer ([`PlayerSession::show_using`]).
     shown: Option<Using>,
+    /// The item of [`Self::shown`] is a spyglass.
+    shown_glass: bool,
 }
 
 /// What a shield did to one attack.
@@ -643,21 +645,31 @@ impl PlayerSession {
     }
 
     /// v1.14 Track 7: what the host says this player is using, on a LAN
-    /// guest, whose own copy of a player runs none of these uses.
-    pub fn show_using(&mut self, using: Option<Using>) {
+    /// guest, whose own copy of a player runs none of these uses. The
+    /// player's stacks are what the host says already.
+    pub fn show_using(&mut self, using: Option<Using>, selected: usize) {
         self.hands.shown = using;
+        let shown = using.and_then(|_| self.item_in_use(selected));
+        self.hands.shown_glass = shown.is_some_and(|(s, ..)| s.item == Item::SPYGLASS);
     }
 
     /// v1.14 Track 7: whether the use button holds an item up
     /// (`InteractionResult.CONSUME`) rather than swinging an arm, as far as
-    /// a LAN guest can tell: the selected stack, or the off-hand's behind an
-    /// empty hand, a sword or a tool that leaves the click to it.
+    /// the click alone tells, here and on a LAN guest: the selected stack, or
+    /// the off-hand's behind an empty hand, a sword or a tool that leaves the
+    /// click to it.
     pub fn held_up_by_use(&self, selected: usize, world: &crate::world::World, sneaking: bool) -> bool {
         use crate::item::ToolKind;
         if self.block_takes_use(selected, world, sneaking) {
             return false;
         }
-        let held_up = |s: Stack| !matches!(UseAnimation::of(s.item), UseAnimation::None | UseAnimation::Bundle);
+        // `Item.use`: `consumable`, then an `equippable` to put on (a swing),
+        // then the rest.
+        let held_up = |s: Stack| {
+            crate::content::consumption::meal(&s).is_some()
+                || s.equip_piece().is_none()
+                    && !matches!(UseAnimation::of_stack(&s), UseAnimation::None | UseAnimation::Bundle)
+        };
         let main = self.inventory.get(selected);
         let passes = main
             .is_none_or(|s| matches!(s.item.as_tool(), Some((ToolKind::Sword | ToolKind::Pickaxe | ToolKind::Axe, _))));
@@ -665,14 +677,14 @@ impl PlayerSession {
     }
 
     /// v1.14 Track 7: looking through a spyglass, on a LAN guest too (Java's
-    /// `isScoping`, for the view).
+    /// `isScoping`, for the view): the item, not another's animation.
     pub fn view_scoping(&self) -> bool {
         self.view_scoping_ticks().is_some()
     }
 
     /// v1.14 Track 7: ticks the spyglass looked through has been up.
     pub fn view_scoping_ticks(&self) -> Option<u32> {
-        let shown = self.hands.shown.filter(|u| u.animation == UseAnimation::Spyglass).map(|u| u.ticks);
+        let shown = self.hands.shown.filter(|_| self.hands.shown_glass).map(|u| u.ticks);
         shown.or(self.hands.scoping.map(|(_, t)| t))
     }
 

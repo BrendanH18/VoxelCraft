@@ -102,7 +102,7 @@ pub(super) fn arm(hand: &Hand, item: Item, main: bool, left: bool) -> Mat4 {
                 * rot_z(-9.785)
                 * drawn(power, held, 0.04)
         }
-        UseAnimation::Crossbow => {
+        UseAnimation::Crossbow if matches!(item, Item::CROSSBOW | Item::CHARGED_CROSSBOW) => {
             let power = (held / hand.charge_ticks.max(1.0)).min(1.0);
             at * translate(-0.478_568_2, -0.094_387, 0.057_315_31)
                 * rot_x(-11.935)
@@ -127,9 +127,17 @@ pub(super) fn arm(hand: &Hand, item: Item, main: bool, left: bool) -> Mat4 {
             // Without the switch's dip: `submitArmWithItem` places it itself.
             placed(0.0) * charge
         }
+        // What blocks without being a shield is laid across the view.
+        UseAnimation::Block if item != Item::SHIELD => {
+            at * translate(-0.141_421_36, 0.08, 0.141_421_36) * rot_x(-102.25) * rot_y(13.365) * rot_z(78.05)
+        }
         // A shield, spyglass or horn is held still: its model while used
         // has a display transform of its own.
-        UseAnimation::Block | UseAnimation::Spyglass | UseAnimation::TootHorn | UseAnimation::None => at,
+        UseAnimation::Block
+        | UseAnimation::Crossbow
+        | UseAnimation::Spyglass
+        | UseAnimation::TootHorn
+        | UseAnimation::None => at,
     }
 }
 
@@ -250,5 +258,27 @@ mod tests {
         let jab = Hand { item: Some(spear), swing: 0.2, ..Default::default() };
         let want = placed(0.0) * voxelcraft::entity::spear_pose::first_person_attack(0.2);
         assert!(near(arm(&jab, spear, true, false), want));
+    }
+
+    /// `BLOCK` turns anything but a `ShieldItem` across the view, whose own
+    /// model a shield has; a crossbow's pull is the crossbow's
+    /// (`Items.CROSSBOW`), not that of another item with its animation.
+    #[test]
+    fn a_stick_that_blocks_is_held_across_the_view() {
+        let used = |text: &str| {
+            let stack = voxelcraft::agent::item_argument::parse(text).unwrap();
+            let use_pose = Using::new(&stack, false, 3, LONGEST).map(|u| UsePose::new(u, 1.0));
+            Hand { item: Some(stack.item), use_pose, charge_ticks: 25.0, ..Default::default() }
+        };
+        let across = translate(-0.141_421_36, 0.08, 0.141_421_36) * rot_x(-102.25) * rot_y(13.365) * rot_z(78.05);
+        for text in ["stick[blocks_attacks={}]", "stick[consumable={animation:\"block\"}]"] {
+            for left in [false, true] {
+                assert!(near(arm(&used(text), Item::STICK, true, left), placed(0.0) * across), "{text}");
+            }
+        }
+        for animation in ["crossbow", "spyglass", "toot_horn", "none"] {
+            let hand = used(&format!("stick[consumable={{animation:\"{animation}\"}}]"));
+            assert!(near(arm(&hand, Item::STICK, true, false), placed(0.0)), "{animation}");
+        }
     }
 }
