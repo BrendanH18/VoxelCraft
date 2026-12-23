@@ -15,7 +15,7 @@ use glam::IVec3;
 use rustc_hash::FxHashSet;
 use serde_json::Value;
 
-use super::{HORIZONTAL, JavaRandom, Level, air, bare, facing, in_set, in_tag, int, provide, provide_state};
+use super::{HORIZONTAL, JavaRandom, Level, air, bare, facing, in_set, in_tag, int, provide, provide_state, sturdy};
 use crate::world::block::{Block, Facing};
 use crate::world::overworld_blocks as ob;
 use crate::world::structure::Rng;
@@ -89,8 +89,52 @@ pub fn place(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, origin: IVec3, n
     if !t.do_place(origin) || (t.out.logs.is_empty() && t.out.leaves.is_empty()) {
         return None;
     }
-    t.decorate(nested);
+    t.decorate(&cfg["decorators"], nested);
     Some(t.out)
+}
+
+/// v1.14 Track 14: `FallenTreeFeature.place`: a stump at `origin` and beside
+/// it the trunk, lying where there is room and ground for all of it.
+pub fn fallen(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, origin: IVec3) {
+    let mut t = Tree {
+        cfg,
+        level,
+        rng,
+        out: Grown::default(),
+        seen_roots: FxHashSet::default(),
+        seen_logs: FxHashSet::default(),
+        seen_leaves: FxHashSet::default(),
+        seen_decor: FxHashSet::default(),
+    };
+    t.lying_log(origin, IVec3::Y);
+    t.decorate(&cfg["stump_decorators"], &mut |_, _, _, _| false);
+    let dir = HORIZONTAL[t.rng.next_int(4) as usize];
+    let length = int(&cfg["log_length"], t.rng) - 2;
+    let mut start = origin + dir * (2 + t.rng.next_int(2)) + IVec3::Y;
+    let on_ground = |t: &mut Tree, p: IVec3| sturdy(t.level.get(p - IVec3::Y), IVec3::Y);
+    for _ in 0..6 {
+        if t.valid_tree_pos(start) && on_ground(&mut t, start) {
+            break;
+        }
+        start.y -= 1;
+    }
+    let mut gap = 0;
+    for i in 0..length {
+        let p = start + dir * i;
+        if !t.valid_tree_pos(p) {
+            return;
+        }
+        gap = if on_ground(&mut t, p) { 0 } else { gap + 1 };
+        if gap > 2 {
+            return;
+        }
+    }
+    // The stump is no log of the trunk's decorators.
+    t.out.logs.clear();
+    for i in 0..length {
+        t.lying_log(start + dir * i, dir);
+    }
+    t.decorate(&cfg["log_decorators"], &mut |_, _, _, _| false);
 }
 
 impl<'a> Tree<'a, '_> {
@@ -166,6 +210,13 @@ impl<'a> Tree<'a, '_> {
         };
         self.trunk(p, b);
         true
+    }
+
+    /// `FallenTreeFeature.placeLogBlock`, with its grain along `axis`.
+    fn lying_log(&mut self, p: IVec3, axis: IVec3) {
+        let cfg: &'a Value = self.cfg;
+        let b = provide_state(&cfg["trunk_provider"], self.level, self.rng, p);
+        self.trunk(p, crate::world::wood::axis_placed(b, axis.abs()).unwrap_or(b));
     }
 
     fn place_log_if_free(&mut self, p: IVec3) {
@@ -1068,9 +1119,8 @@ impl<'a> Tree<'a, '_> {
 
     // --- decorators ------------------------------------------------------
 
-    fn decorate(&mut self, nested: Nested) {
-        let cfg: &'a Value = self.cfg;
-        let decorators = cfg["decorators"].as_array().map(Vec::as_slice).unwrap_or_default();
+    fn decorate(&mut self, decorators: &'a Value, nested: Nested) {
+        let decorators = decorators.as_array().map(Vec::as_slice).unwrap_or_default();
         for d in decorators {
             // `TreeDecorator.Context` sorts each list by height.
             let mut logs = self.out.logs.clone();
@@ -1099,6 +1149,7 @@ impl<'a> Tree<'a, '_> {
                         }
                     }
                 }
+                "attached_to_logs" => self.attached_to_logs(d, logs),
                 "trunk_vine" => {
                     for &p in &logs {
                         for d in [IVec3::NEG_X, IVec3::X, IVec3::NEG_Z, IVec3::Z] {
@@ -1236,6 +1287,23 @@ impl<'a> Tree<'a, '_> {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// `AttachedToLogsDecorator.place`.
+    fn attached_to_logs(&mut self, d: &Value, mut logs: Vec<IVec3>) {
+        self.rng.shuffle(&mut logs);
+        let dirs: Vec<IVec3> =
+            d["directions"].as_array().into_iter().flatten().filter_map(Value::as_str).map(super::direction).collect();
+        if dirs.is_empty() {
+            return;
+        }
+        for log in logs {
+            let at = log + dirs[self.rng.next_int(dirs.len() as i32) as usize];
+            if self.rng.next_float() <= fnum(d, "probability", 0.0) && air(self.level.get(at)) {
+                let b = provide_state(&d["block_provider"], self.level, self.rng, at);
+                self.decoration(at, b);
             }
         }
     }

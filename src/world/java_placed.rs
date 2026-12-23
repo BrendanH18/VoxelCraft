@@ -59,8 +59,8 @@ pub(super) enum Pass {
 
 /// A placed feature, its pass and how far its blocks reach from the
 /// origin its placement gives: across, up and down.
-struct Entry {
-    name: &'static str,
+pub(super) struct Entry {
+    pub(super) name: &'static str,
     pass: Pass,
     across: i32,
     up: i32,
@@ -72,7 +72,7 @@ const fn e(name: &'static str, pass: Pass, across: i32, up: i32, down: i32) -> E
 }
 
 /// In Java's order within each pass (the biomes' lists).
-const ENTRIES: &[Entry] = &[
+pub(super) const ENTRIES: &[Entry] = &[
     e("sulfur_pool", Pass::Early, 9, 5, 9),
     e("large_dripstone", Pass::Early, 33, 64, 64),
     e("ice_spike", Pass::Early, 4, 56, 260),
@@ -432,7 +432,7 @@ impl ChunkRun<'_, '_, '_> {
                 }
             }
             "height_range" => {
-                let y = height(&m["height"], rng);
+                let y = height(&m["height"], rng, WORLD_MIN_Y);
                 self.step(rest, cfg, IVec3::new(p.x, y, p.z), rng);
             }
             "heightmap" => {
@@ -472,7 +472,7 @@ impl ChunkRun<'_, '_, '_> {
 }
 
 /// A count modifier's count at `p`.
-fn count_of(ty: &str, m: &Value, p: IVec3, rng: &mut Rng, noise: &Perlin) -> i32 {
+pub(super) fn count_of(ty: &str, m: &Value, p: IVec3, rng: &mut Rng, noise: &Perlin) -> i32 {
     match ty {
         "count" => jf::int(&m["count"], rng),
         "noise_based_count" => {
@@ -677,15 +677,16 @@ impl Level for Scratch<'_, '_> {
     }
 }
 
-/// Java's `HeightProvider`s over the Overworld's -64..=319.
-fn height(v: &Value, rng: &mut Rng) -> i32 {
+/// Java's `HeightProvider`s over the 384 levels from `bottom` up: -64 in the
+/// Overworld, and 0 in a flat one (`FlatLevelSource.getMinY`).
+pub(super) fn height(v: &Value, rng: &mut Rng, bottom: i32) -> i32 {
     let anchor = |a: &Value| {
         if let Some(y) = a["absolute"].as_i64() {
             y as i32
         } else if let Some(y) = a["above_bottom"].as_i64() {
-            WORLD_MIN_Y + y as i32
+            bottom + y as i32
         } else if let Some(y) = a["below_top"].as_i64() {
-            WORLD_MAX_Y - 1 - y as i32
+            bottom + WORLD_MAX_Y - WORLD_MIN_Y - 1 - y as i32
         } else {
             0
         }
@@ -1019,7 +1020,7 @@ impl Run<'_, '_> {
                 }
             }
             "height_range" => {
-                let y = height(&m["height"], rng);
+                let y = height(&m["height"], rng, WORLD_MIN_Y);
                 let q = IVec3::new(p.x, y, p.z);
                 if q.y >= self.lo.y - 12 && q.y <= self.hi.y + 12 {
                     self.step(rest, cfg, q, rng);

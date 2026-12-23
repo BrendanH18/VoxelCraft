@@ -646,15 +646,30 @@ pub fn assemble(
     surface: &dyn Fn(i32, i32) -> i32,
     seed: u64,
 ) -> Vec<Placed> {
-    let place = |t: &Template, rotation: u8| {
-        let mut origin = IVec3::new(at.x, 0, at.y);
-        let b = bounds_of(t, origin, rotation);
-        let centre = (b.min + b.max) / 2;
-        // Layer 0 replaces the top block, like Java's ground-level delta of 1.
-        origin.y = surface(centre.x, centre.z);
-        origin
-    };
+    let place = |t: &Template, rotation: u8| projected(t, rotation, at, surface);
     assemble_with(lib, settings, &place, surface, seed)
+}
+
+/// v1.14 Track 14: [`assemble`] with every piece inside the world's height,
+/// as Java keeps them. Only a flat world's land is so near its bottom or top
+/// that it tells.
+pub fn assemble_bounded(
+    lib: &Library,
+    settings: &Settings,
+    at: IVec2,
+    surface: &dyn Fn(i32, i32) -> i32,
+    seed: u64,
+) -> Vec<Placed> {
+    let place = |t: &Template, rotation: u8| projected(t, rotation, at, surface);
+    assemble_impl(lib, settings, &place, surface, seed, Mode::Bounded)
+}
+
+/// Where a start piece at column `at` stands: layer 0 replaces the top block
+/// at its middle, like Java's ground-level delta of 1.
+fn projected(t: &Template, rotation: u8, at: IVec2, surface: &dyn Fn(i32, i32) -> i32) -> IVec3 {
+    let b = bounds_of(t, IVec3::new(at.x, 0, at.y), rotation);
+    let centre = (b.min + b.max) / 2;
+    IVec3::new(at.x, surface(centre.x, centre.z), at.y)
 }
 
 type PlacementCheck<'a> = dyn Fn(&[Placed], &Placed) -> bool + 'a;
@@ -707,6 +722,10 @@ enum Mode<'a> {
     /// (structures without terrain adaptation, and generations 1 to 6's
     /// non-surface jigsaws).
     Legacy,
+    /// [`Mode::Legacy`] with pieces kept inside the world's height, which
+    /// Java does for every jigsaw. Ancient cities and trial chambers do
+    /// without: in worlds of noise theirs would change.
+    Bounded,
     /// Generations 3 to 6's ±6-block envelope and combined-density check,
     /// which drop pieces that don't fit.
     Enveloped(&'a PlacementCheck<'a>),
@@ -790,10 +809,10 @@ fn assemble_aliased(
 ) -> Vec<Placed> {
     let validate = match mode {
         Mode::Enveloped(check) => Some(check),
-        Mode::Legacy | Mode::Java => None,
+        Mode::Legacy | Mode::Bounded | Mode::Java => None,
     };
     let java = matches!(mode, Mode::Java);
-    let bounded = !matches!(mode, Mode::Legacy);
+    let bounded = !matches!(mode, Mode::Legacy | Mode::Bounded);
     let mut rng = Rng(seed);
     let mut max_heights: FxHashMap<String, i32> = FxHashMap::default();
     let Some(start_pool) = lib.pools.get(aliases(settings.start_pool)) else { return Vec::new() };
@@ -829,10 +848,13 @@ fn assemble_aliased(
     let centre = (bounds.min + bounds.max) / 2;
     let ground = origin.y;
     let d = settings.max_distance;
-    let container = Bounds {
-        min: IVec3::new(centre.x - d, ground - d, centre.z - d),
-        max: IVec3::new(centre.x + d, ground + d, centre.z + d),
-    };
+    let (mut low, mut high) = (ground - d, ground + d);
+    if matches!(mode, Mode::Java | Mode::Bounded) {
+        low = low.max(super::chunk::WORLD_MIN_Y);
+        high = high.min(super::chunk::WORLD_MAX_Y - 1);
+    }
+    let container =
+        Bounds { min: IVec3::new(centre.x - d, low, centre.z - d), max: IVec3::new(centre.x + d, high, centre.z + d) };
     let mut frees = vec![Free { container, taken: vec![bounds] }];
     let mut pieces = vec![first];
     // Each piece's free space, and its own interior once something is put in it.

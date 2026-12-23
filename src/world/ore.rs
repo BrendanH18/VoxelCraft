@@ -1262,6 +1262,38 @@ fn vein_spheres(rng: &mut Rng, origin: IVec3, size: i32) -> ([(f64, f64, f64, f6
     (sphere, n)
 }
 
+/// v1.14 Track 14: `OreFeature.doPlace`'s cells for a vein, column by column
+/// across and then along: each column's lowest cell and its highest y. A
+/// column is filled between the two, as 26.4.1 does.
+pub(in crate::world) fn vein_columns(rng: &mut Rng, origin: IVec3, size: i32) -> Vec<(IVec3, i32)> {
+    let reach = vein_reach(size);
+    let side = 2 * reach + 1;
+    let mut spans = vec![(i32::MAX, i32::MIN); (side * side) as usize];
+    let (spheres, n) = vein_spheres(rng, origin, size);
+    for &(cx, cy, cz, r) in spheres.iter().take(n).filter(|s| s.3 >= 0.0) {
+        for x in (cx - r).floor() as i32..=(cx + r).floor() as i32 {
+            for z in (cz - r).floor() as i32..=(cz + r).floor() as i32 {
+                let (dx, dz) = (f64::from(x) + 0.5 - cx, f64::from(z) + 0.5 - cz);
+                let left = r * r - dx * dx - dz * dz;
+                let (i, j) = (x - origin.x + reach, z - origin.z + reach);
+                if left <= 0.0 || !(0..side).contains(&i) || !(0..side).contains(&j) {
+                    continue;
+                }
+                let half = left.sqrt();
+                let span = &mut spans[(i * side + j) as usize];
+                span.0 = span.0.min((cy - 0.5 - half).floor() as i32 + 1);
+                span.1 = span.1.max((cy - 0.5 + half).ceil() as i32 - 1);
+            }
+        }
+    }
+    let corner = origin - IVec3::new(reach, 0, reach);
+    (0i32..)
+        .zip(spans)
+        .filter(|(_, (lo, hi))| lo <= hi)
+        .map(|(i, (lo, hi))| (IVec3::new(corner.x + i / side, lo, corner.z + i % side), hi))
+        .collect()
+}
+
 /// Every feature of the Java ore pass in `generation`, in Java's order.
 fn java_list(generation: Generation) -> &'static [&'static Feature] {
     static LISTS: [OnceLock<Vec<&'static Feature>>; 2] = [const { OnceLock::new() }; 2];

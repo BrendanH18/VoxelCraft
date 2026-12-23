@@ -2,9 +2,15 @@
 use super::{World, block::Block, overworld_blocks as snow};
 use glam::{IVec2, IVec3};
 
-/// 26.3 uses an explicit block tag, not collision or light opacity. Resolve
-/// the reference names once and use bounded state lookups on sampled columns.
+/// `Heightmap.Types.MOTION_BLOCKING`: [`blocks_motion`], or any fluid.
 pub(crate) fn motion_blocking(b: Block) -> bool {
+    b.holds_water() || b.is_lava() || blocks_motion(b)
+}
+
+/// 26.3 uses an explicit block tag (`#blocks_motion_in_heightmap`), not
+/// collision or light opacity. Resolve the reference names once and use
+/// bounded state lookups on sampled columns.
+pub(crate) fn blocks_motion(b: Block) -> bool {
     static STATES: std::sync::OnceLock<Box<[bool; super::block::STATE_CAPACITY]>> = std::sync::OnceLock::new();
     let states = STATES.get_or_init(|| {
         crate::mods::content::seal();
@@ -24,7 +30,7 @@ pub(crate) fn motion_blocking(b: Block) -> bool {
             .try_into()
             .unwrap()
     });
-    b.holds_water() || b.is_lava() || states.get(usize::from(b.0)).copied().unwrap_or(false)
+    states.get(usize::from(b.0)).copied().unwrap_or(false)
 }
 
 /// The most collision slices queued between two [`World::take_block_pushes`].

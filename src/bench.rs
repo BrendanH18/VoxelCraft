@@ -36,6 +36,7 @@ pub fn run(seed: u64, rd: i32) {
     generations(seed, r);
     ice_caves(seed, r);
     structure_generations(seed, r);
+    flat_worlds(seed, r);
 
     // The Nether: caverns, biome surfaces and features, fortresses and bastions.
     let nether = Generator::for_dimension(seed, crate::world::terrain::Dimension::Nether);
@@ -215,6 +216,30 @@ fn ice_caves(seed: u64, r: i32) {
             secs * 1e3 / n as f64,
             n as f64 / secs
         );
+    }
+}
+
+/// v1.14 Track 14: whole columns round the origin in a Default world and in
+/// each Superflat preset, on fresh generators.
+fn flat_worlds(seed: u64, r: i32) {
+    use crate::world::terrain::{Dimension, Generation};
+    use crate::world::world_type::{WorldKind, WorldOptions, flat};
+    let presets = flat::presets().iter().map(|p| (p.id, WorldKind::Flat(p.settings.clone())));
+    for (name, kind) in std::iter::once(("default", WorldKind::Default)).chain(presets) {
+        let options = Arc::new(WorldOptions::new(kind));
+        let generator = Generator::with_options(seed, Dimension::Overworld, Generation::LATEST, options);
+        let t = Instant::now();
+        let mut n = 0;
+        for x in -r..=r {
+            for z in -r..=r {
+                for y in generator.dimension.chunk_rows() {
+                    std::hint::black_box(generator.generate(IVec3::new(x, y, z)));
+                    n += 1;
+                }
+            }
+        }
+        let ms = t.elapsed().as_secs_f64() * 1e3;
+        println!("generate world type {name} (1 thread): {n} chunks -> {:.4} ms/chunk", ms / n as f64);
     }
 }
 

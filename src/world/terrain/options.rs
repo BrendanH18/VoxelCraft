@@ -12,7 +12,7 @@ use std::sync::Arc;
 use glam::IVec3;
 
 use super::{Biome, ChunkData, Climate, ClimateNoise, Dimension, Generation, Generator, SEA_LEVEL};
-use crate::world::world_type::{FlatSettings, StructureSet, WorldKind, WorldOptions};
+use crate::world::world_type::{StructureSet, WorldKind, WorldOptions};
 
 /// Superflat's sea level (`FlatLevelSource.getSeaLevel`).
 pub const FLAT_SEA_LEVEL: i32 = -63;
@@ -62,7 +62,7 @@ impl Generator {
     /// drowned ground: `column(x, z).height.max(sea_surface())`. In a flat
     /// world it is that of the highest layer of water.
     pub(in crate::world) fn sea_surface(&self) -> i32 {
-        self.sea_level - 1
+        self.flat.as_ref().map_or(self.sea_level - 1, |flat| flat.surface())
     }
 
     /// `Biome.getHeightAdjustedTemperature`'s `snowLevel`: it gets colder
@@ -82,28 +82,43 @@ impl Generator {
         }
     }
 
+    /// `FixedBiomeSource`: the one biome of the whole Overworld, underground
+    /// too, in the world types that have one.
+    pub(crate) fn fixed_biome(&self) -> Option<Biome> {
+        self.flat.as_ref().map(|flat| flat.biome)
+    }
+
     /// The Overworld's surface biome in a climate. With the three functions
     /// below it, the only place that chooses an Overworld's biomes: Single
     /// Biome and Superflat answer theirs here.
     pub(in crate::world) fn biome_in(&self, climate: &Climate) -> Biome {
+        if let Some(biome) = self.fixed_biome() {
+            return biome;
+        }
         crate::world::biome::pick_in(climate, self.generation >= Generation::V5)
     }
 
     /// The cave biome at height `y` of a column with this climate and
     /// surface height, or `None` where the surface's biome holds.
     pub(in crate::world) fn cave_biome_in(&self, climate: &Climate, height: i32, y: i32) -> Option<Biome> {
+        if self.fixed_biome().is_some() {
+            return None;
+        }
         crate::world::deep_dark::cave_biome(self.generation, climate, height, y)
     }
 
     /// Whether [`Generator::cave_biome_in`] can give a biome at height `y`,
     /// whatever the surface's height.
     pub(in crate::world) fn may_hold_cave_biome(&self, climate: &Climate, y: i32) -> bool {
-        crate::world::deep_dark::may_hold_cave_biome(self.generation, climate, y)
+        self.fixed_biome().is_none() && crate::world::deep_dark::may_hold_cave_biome(self.generation, climate, y)
     }
 
     /// The cave biome `depth` blocks under the surface, the deep dark aside,
     /// which depends on the height as well.
     pub(in crate::world) fn cave_biome_under(&self, climate: &Climate, depth: i32) -> Option<Biome> {
+        if self.fixed_biome().is_some() {
+            return None;
+        }
         crate::world::biome::cave_for(climate, depth, self.generation)
     }
 
@@ -113,22 +128,19 @@ impl Generator {
         ClimateNoise::new(seed)
     }
 
-    /// The chunk of an Overworld that isn't made of noise.
-    pub(super) fn typed_chunk(&self, cpos: IVec3) -> Option<ChunkData> {
+    /// The chunk of an Overworld that isn't made of noise, without its ruined
+    /// portals or buried treasure for what lays those out.
+    pub(super) fn typed_chunk(&self, cpos: IVec3, portals: bool, treasure: bool) -> Option<ChunkData> {
         if self.dimension != Dimension::Overworld {
             return None;
         }
+        if let Some(flat) = &self.flat {
+            return Some(self.flat_chunk(flat, cpos, portals, treasure));
+        }
         match &self.options.kind {
-            WorldKind::Flat(settings) => self.flat_chunk(settings, cpos),
             WorldKind::Debug => self.debug_chunk(cpos),
             _ => None,
         }
-    }
-
-    /// Superflat's chunk (Track 14). Its columns ([`Generator::column`],
-    /// [`Generator::structure_column`]) and biomes have to follow with it.
-    fn flat_chunk(&self, _settings: &FlatSettings, _cpos: IVec3) -> Option<ChunkData> {
-        None
     }
 
     /// Debug Mode's chunk (Track 16).

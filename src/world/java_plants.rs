@@ -982,6 +982,34 @@ impl Provider {
     }
 }
 
+/// v1.14 Track 14: the block of one of the `block_state_provider` registry's
+/// three noises, which a flat world's flowers name, or `None` for any other
+/// provider.
+///
+/// These noises count their octave. [`Noise`] leaves it out, so in worlds of
+/// noise a meadow's flowers, whose octaves are far below 0, are sampled at
+/// whole steps of the lattice.
+pub(super) fn noise_plant(provider: &Value, rng: &mut Rng, p: IVec3) -> Option<Block> {
+    static NOISES: OnceLock<Vec<(&'static Value, Provider)>> = OnceLock::new();
+    let noises = NOISES.get_or_init(|| {
+        let named = crate::world::java_feature::data().providers.values();
+        named
+            .filter(|v| v["type"].as_str().is_some_and(|t| t.contains("noise")))
+            .map(|v| {
+                let mut scaled = v.clone();
+                for (scale, noise) in [("scale", "noise"), ("slow_scale", "slow_noise")] {
+                    if let (Some(s), Some(octave)) = (v[scale].as_f64(), v[noise]["base_octave"].as_i64()) {
+                        scaled[scale] = (s * 2f64.powi(octave as i32)).into();
+                    }
+                }
+                (v, Provider::new(&scaled))
+            })
+            .collect()
+    });
+    let (_, known) = noises.iter().find(|(v, _)| std::ptr::eq(*v, provider))?;
+    known.sample(p, rng).map(|(b, _)| b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

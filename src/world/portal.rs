@@ -509,7 +509,13 @@ impl World {
         (-1..3).all(|w| {
             (-1..4).all(|h| {
                 let p = at + dir * w + side * offset + IVec3::Y * h;
-                if h < 0 { self.get_block(p).is_some_and(|b| b.is_solid()) } else { self.portal_can_replace(p) }
+                if h < 0 {
+                    // Nothing under the world holds a frame up, which counts
+                    // in a Superflat world without a floor.
+                    p.y >= self.min_y() && self.get_block(p).is_some_and(|b| b.is_solid())
+                } else {
+                    self.portal_can_replace(p)
+                }
             })
         })
     }

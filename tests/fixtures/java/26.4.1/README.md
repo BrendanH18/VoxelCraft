@@ -152,3 +152,63 @@ Run it in `/home/user/java` as above:
 python3 -I extract_java_item_component_defaults.py 26.4.1/generated/reports \
     --output default_components.json
 ```
+
+## `flat_features.json`
+
+The features a Superflat world runs from its biome's lists
+(`FlatLevelGeneratorSettings.adjustGenerationSettings`) and the two lava
+lakes, where the older fixtures lack them: worlds of noise make some of
+those with code of the game's own. `src/world/java_feature/mod.rs` reads it
+after `../26.3/features.json` and `../26.4/ice_caves.json`
+([record](../../../../docs/verification/2026-12-22-v1.14-track-14-superflat.md)):
+
+- `steps`: every Overworld biome's features by decoration step;
+- `placed`, `configured`, `providers` and `tags`: what those reach that
+  neither older file has. No name in an older file reaches one of these, so
+  worlds of noise stay as they are; a test in
+  `src/world/terrain/flat/tests.rs` checks it;
+- `changed`: three configured features that 26.4 changed since the older
+  file was made. Worlds of noise keep the older ones and flat worlds read
+  these.
+
+Names, numbers and conditions only; no Mojang code or assets.
+
+`tools/extract_java_flat_features.py` imports the 26.3 tool, which imports
+the item one. Copy the three into an empty folder on the sandbox, with the
+two older fixtures, and run there:
+
+```sh
+python3 -I -c 'import sys, runpy; sys.path.insert(0, "."); sys.argv.pop(0); runpy.run_path(sys.argv[0], run_name="__main__")' \
+    extract_java_flat_features.py /home/user/java/26.4.1/server/data/minecraft \
+    --known features.json ice_caves.json --output flat_features.json
+```
+
+## `flat_structures.json`
+
+Where a Superflat world's structures stand, printed by the server jar's own
+code: for two seeds and each flat preset, the four starts of every structure
+set nearest the origin (the structure, its Java chunk, the box of all its
+pieces and their number), and the first ten stronghold ring positions, which
+are the same in every flat world. The box is the one the structure starts
+with: pyramids, igloos, shipwrecks and ocean ruins take their height from the
+land when they are built. `src/world/terrain/flat/tests.rs` compares the
+game's structures with it
+([record](../../../../docs/verification/2026-12-22-v1.14-track-14-superflat.md)).
+
+`tools/JavaFlatStructures.java` loads the jar's data as a server does and
+asks `FlatLevelSource.createState`, `StructurePlacement.isStructureChunk` and
+`StructureSet.tryGenerateStartInChunk`; it starts no server. It calls
+`validate` first, which takes the thin layers out of the land as opening a
+world does, so Snowy Kingdom's villages stand on the ground under its snow.
+Original code that only calls the jar's public API. Run it on the sandbox in
+an empty folder that holds a copy of it:
+
+```sh
+J=/home/user/java/26.4.1
+CP=$J/versions/26.4.1/server-26.4.1.jar:$(find $J/libraries -name '*.jar' | tr '\n' ':')
+javac -cp "$CP" -d out JavaFlatStructures.java
+java -cp "out:$CP" JavaFlatStructures 12345 -7311026468235466081 \
+    | sed -n 's/^.*JSON {/{/p' | python3 -c \
+    'import json, sys; print(json.dumps(json.load(sys.stdin), separators=(",", ":"), sort_keys=True))' \
+    > flat_structures.json
+```

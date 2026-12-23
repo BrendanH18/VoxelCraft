@@ -243,7 +243,7 @@ pub fn multiface_growth(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, origi
         // `Plane.HORIZONTAL`: north, east, south, west.
         valid.extend([2, 5, 3, 4]);
     }
-    let range = num(cfg, "search_range", 10);
+    let range = level.growth_search(num(cfg, "search_range", 10));
     let spread = fnum(cfg, "chance_of_spreading", 0.5);
     let mut dirs = valid.clone();
     rng.shuffle(&mut dirs);

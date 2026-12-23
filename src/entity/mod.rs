@@ -53,6 +53,8 @@ pub mod equipment;
 pub mod eye;
 pub mod fireball;
 pub mod firework;
+#[cfg(test)]
+mod flat_worlds;
 pub mod fox;
 pub mod frog;
 pub mod frostbite;
@@ -1303,7 +1305,10 @@ impl MobWorld for World {
         }
     }
     fn generation_columns(&self, visit: &mut dyn FnMut(glam::IVec2)) {
-        self.visit_spawn_columns(visit);
+        // v1.14 Track 14: `FlatLevelSource.spawnOriginalMobs` does nothing.
+        if !self.generator.is_flat() {
+            self.visit_spawn_columns(visit);
+        }
     }
     fn generation_columns_revision(&self) -> Option<u64> {
         Some(self.spawn_columns_revision())

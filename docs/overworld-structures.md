@@ -82,6 +82,16 @@ flat world leaves out, nothing is built, `/locate` and maps find nothing and
 eyes of ender don't fly
 ([v1.14](verification/2026-12-22-v1.14-track-0-world-options.md)).
 
+In a [Superflat world](overworld-terrain.md#superflat-worlds) the starts are
+Java's too: stronghold rings are drawn from seed 0, and a structure of the
+settings' list comes only where the world's biome is one of its own. All of
+them stand on the layers. Mineshafts and strongholds never go under y = 2
+there, because the generator's lowest height is 0. In land thinner than that,
+as in the Overworld and Desert presets, a stronghold hangs over the grass as
+the parts Java sets in air (doors, stairs, the portal room), and a mineshaft
+leaves nothing at all
+([v1.14](verification/2026-12-22-v1.14-track-14-superflat.md)).
+
 | Structure | Spacing / separation (Java chunks) | Salt | Biomes |
 |---|---:|---:|---|
 | Desert pyramid | 32 / 8 | 14357617 | Desert |

@@ -26,7 +26,7 @@ fn bottom_centre(cell: IVec3) -> DVec3 {
 
 /// `getLevelRespawnPos`: the cell above the topmost full-faced block of the
 /// column, unless water covers it. `top` is the column's highest block.
-fn column_spawn<W: BlockSource + ?Sized>(world: &W, x: i32, z: i32, top: i32, min_y: i32) -> Option<IVec3> {
+pub(crate) fn column_spawn<W: BlockSource + ?Sized>(world: &W, x: i32, z: i32, top: i32, min_y: i32) -> Option<IVec3> {
     let mut y = top + 1;
     while y >= min_y {
         let block = world.block(IVec3::new(x, y, z))?;

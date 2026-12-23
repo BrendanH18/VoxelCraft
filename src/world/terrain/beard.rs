@@ -376,7 +376,8 @@ impl Generator {
         *c.at(x.rem_euclid(CHUNK_SIZE_I) as usize, z.rem_euclid(CHUNK_SIZE_I) as usize)
     }
     pub(super) fn terrain_columns(&self, pos: IVec2) -> Arc<ChunkColumns> {
-        if self.generation < Generation::V3 || self.dimension != Dimension::Overworld {
+        // Nothing raises or digs a flat world's land for its structures.
+        if self.generation < Generation::V3 || self.dimension != Dimension::Overworld || self.flat.is_some() {
             return self.chunk_columns(pos);
         }
         self.adapted_columns.get(pos, || self.build_adapted_columns(pos))
