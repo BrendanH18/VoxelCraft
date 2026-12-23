@@ -1666,8 +1666,10 @@ and what it may be, and the mod's other files still load.
   What lies over the coat (a collar, a saddle, armour, a villager's clothes,
   wool, glowing eyes) stays; a horse's markings go. The picture has the
   proportions of the base's and is fitted to its size. A baby uses
-  `<texture>_baby`, and the base's when there is none. A mob the game still draws in coloured boxes takes no texture and
-  looks like its base.
+  `<texture>_baby`, and the base's when there is none. A tropical fish's
+  picture is the small body's (`tropical_a`), without a pattern or a dye, and
+  a pufferfish's is worn by all three of its sizes. A mob the game still draws
+  in coloured boxes takes no texture and looks like its base.
 - `spawn`: 1 to 64 biomes or biome tags, a `weight` of 1–1000 beside Java's
   own entries, and a `group` of 1–16 (one mob without it). Java's caps, pack
   walk and distances apply, and the light its base's category needs: dark for

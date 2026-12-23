@@ -10,7 +10,7 @@
 //!   `PufferfishBigModel`, three models sharing one texture.
 //! - The tadpole on `TadpoleModel` (16 × 16).
 //!
-//! [`super::super::aquatic`] poses them. A fin is a box without thickness:
+//! [`super::super::water_mobs`] poses them. A fin is a box without thickness:
 //! like Java's, most of these textures paint one of its two faces and leave
 //! the other clear, and the unculled draw shows the painted one from both
 //! sides.
@@ -364,9 +364,44 @@ fn grey(v: i32, at: &At, amount: f32) -> Rgba {
     speckle([v.clamp(0, 255) as u8; 3], at, amount)
 }
 
-/// Where a tropical fish's texels lie, for its body and its patterns.
-/// `y` counts from the back down and `z` from the lips to the tail's end.
+/// The outline of the small tropical fish's tail and top fin, for its body
+/// and its patterns alike: a sail behind the head and a forked tail on a
+/// narrow stalk. `y` counts from the back down and `z` from the lips to the
+/// tail's end.
+fn tropical_a_shape(at: &At) -> bool {
+    let [_, y, z] = at.cell;
+    match at.bone {
+        1 => {
+            if z < 2 {
+                y == 1
+            } else {
+                z < 5 || y != 1
+            }
+        }
+        4 => z + y >= 2 && (z < 5 || y > 0),
+        _ => true,
+    }
+}
+
+/// The large body's: tall fins swept back above and below, and a fan of a
+/// tail.
+fn tropical_b_shape(at: &At) -> bool {
+    let [_, y, z] = at.cell;
+    match at.bone {
+        1 => {
+            let from_middle = (2 * y - 5).abs();
+            from_middle <= [1, 3, 5, 5, 5][z as usize] && (z < 4 || from_middle > 1)
+        }
+        4 => z + y >= 3,
+        5 => z >= y,
+        _ => true,
+    }
+}
+
 fn tropical_a_texel(at: &At) -> Option<Rgba> {
+    if !tropical_a_shape(at) {
+        return None;
+    }
     let [x, y, z] = at.cell;
     Some(match at.bone {
         0 => {
@@ -417,17 +452,24 @@ fn tropical_a_pattern(n: u8, at: &At) -> Option<Rgba> {
                 || top && y == 0
         }
         // Brinely: thin bars, and the edges of its fins.
-        4 => body && (side || at.on == TOP) && z % 2 == 1 && !eye || top && (y == 0 || z == 5) || tail && z == 5,
+        4 => {
+            body && (side || at.on == TOP) && z % 2 == 1 && !eye
+                || top && (y == 0 || z == 5 || z + y == 2)
+                || tail && z >= 4
+        }
         // Spotty: spots all over.
         _ => {
             let spot = hash(z * 3 + x, y * 5 + i32::from(at.bone as u8), 0x590) > 0.62;
             (side && z > 1 || body && at.on == TOP || tail || top) && spot
         }
     };
-    on.then(|| grey(if body { 250 } else { 238 }, at, 0.03))
+    (on && tropical_a_shape(at)).then(|| grey(if body { 250 } else { 238 }, at, 0.03))
 }
 
 fn tropical_b_texel(at: &At) -> Option<Rgba> {
+    if !tropical_b_shape(at) {
+        return None;
+    }
     let [x, y, z] = at.cell;
     Some(match at.bone {
         0 => {
@@ -495,10 +537,10 @@ fn tropical_b_pattern(n: u8, at: &At) -> Option<Rgba> {
                 || body && at.on == TOP && matches!(z, 0 | 1 | 4 | 5)
                 || body && at.on == FRONT && y < 2
                 || top && (z <= 1 || z >= 4)
-                || tail && z == 0
+                || tail && z <= 1
         }
     };
-    on.then(|| grey(if body { 250 } else { 238 }, at, 0.03))
+    (on && tropical_b_shape(at)).then(|| grey(if body { 250 } else { 238 }, at, 0.03))
 }
 
 const PUFF_BACK: Rgb = [186, 124, 42];
@@ -559,7 +601,8 @@ fn puffer_big_texel(at: &At) -> Option<Rgba> {
             };
             Some(puffer_hide(at, down))
         }
-        1 | 2 => (at.on == TOP).then(|| speckle(PUFF_FIN, at, 0.1)),
+        // The one fin with a thickness: its edges and underside a shade darker.
+        1 | 2 => Some(speckle(if at.on == TOP { PUFF_FIN } else { mix(PUFF_FIN, PUFF_BACK, 0.5) }, at, 0.1)),
         3 | 4 | 5 | 8 | 9 | 10 => spine(at, x + 1),
         6 | 7 => spine(at, y),
         _ => spine(at, y + 1),

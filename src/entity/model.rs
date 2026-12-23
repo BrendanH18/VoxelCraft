@@ -2766,6 +2766,9 @@ mod tests {
                 // middle and sets its 18-pixel tentacles 20.2 pixels under
                 // its feet.
                 || matches!(kind, MobKind::Squid | MobKind::GlowSquid) && (lo.y + 20.2 / 16.0).abs() < 1e-3
+                // and `FrogModel`'s flat hands and feet lie a hundredth of a
+                // pixel under its own.
+                || kind == MobKind::Frog && (-0.001..0.0).contains(&lo.y)
                 // and Java's rabbit's front paws dip a fraction of a pixel
                 // below its feet.
                 || kind == MobKind::Rabbit && (-0.01..0.0).contains(&lo.y)
@@ -2825,6 +2828,11 @@ mod tests {
                     // v1.14 Track 13: `TropicalFishLargeModel`'s top fin
                     // stands 12 pixels up, the small one's 8.
                     MobKind::TropicalFish => 0.75 - kind.shape().height as f32,
+                    // `DolphinModel`'s back fin, `AdultAxolotlModel`'s top
+                    // gills and `AdultTurtleModel`'s shell.
+                    MobKind::Dolphin => 13.26 / 16.0 - kind.shape().height as f32,
+                    MobKind::Axolotl => 10.5 / 16.0 - kind.shape().height as f32,
+                    MobKind::Turtle => 9.0 / 16.0 - kind.shape().height as f32,
                     // and `SquidRenderer`'s body tops 12.8 pixels.
                     MobKind::Squid | MobKind::GlowSquid => 0.8 - kind.shape().height as f32,
                     // v1.0 second gap round R6: `GuardianModel`'s 16-pixel

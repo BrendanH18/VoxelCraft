@@ -176,8 +176,8 @@ pub(crate) fn apply_nbt(m: &mut Mob, old: &Compound, new: &Compound) {
     if let Some(frog) = m.frog.as_mut().filter(|_| changed("variant"))
         && let Some(v) = new.string("variant").and_then(frog_climate)
     {
-        // (One Java has no such variant of leaves the frog as it was.)
-        frog.variant = v;
+        // (A name Java has no frog for leaves it as it was.)
+        frog.set_climate(v);
     }
     let kind = m.kind;
     let Some(a) = &mut m.aquatic else { return };
@@ -210,7 +210,7 @@ pub fn dress(m: &mut Mob, look: &str) -> bool {
     if let Some(frog) = &mut m.frog
         && let Some(v) = frog_climate(look)
     {
-        frog.variant = v;
+        frog.set_climate(v);
         return true;
     }
     let kind = m.kind;
@@ -237,8 +237,9 @@ pub fn dress(m: &mut Mob, look: &str) -> bool {
                 None => return false,
             }
         }
-        (MobKind::Pufferfish, "half") => a.puff = 1,
-        (MobKind::Pufferfish, "puffed") => a.puff = 2,
+        // (With its deflating put off.)
+        (MobKind::Pufferfish, "half") => (a.puff, a.deflate) = (1, -20_000),
+        (MobKind::Pufferfish, "puffed") => (a.puff, a.deflate) = (2, -20_000),
         (MobKind::GlowSquid, "dark") => a.dark = DARK_TICKS,
         _ => return false,
     }
@@ -409,6 +410,7 @@ mod tests {
         assert_eq!(read(&m).string("variant"), Some("minecraft:temperate"));
         set(&mut m, "variant", Some(Tag::string("minecraft:cold")));
         assert_eq!(read(&m).string("variant"), Some("minecraft:cold"));
+        assert!(m.frog.as_ref().unwrap().initialized, "its biome doesn't pick again");
         set(&mut m, "variant", Some(Tag::string("minecraft:blue")));
         assert_eq!(read(&m).string("variant"), Some("minecraft:cold"));
     }

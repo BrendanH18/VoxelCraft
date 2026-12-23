@@ -375,12 +375,15 @@ binary framing:
   conversion shake, an enderman's carried block and raised head, and a mount's
   coat, gear, leather horse armor dye, reins, tail and jump charge. The
   next pose clears any of these fields it omits. The larger look supplies
+  a salmon's size, a tropical fish's variety, a glow squid's dark time, an
+  axolotl playing dead and a turtle's eggs (v1.14, optional keys), and
   the name, lead, collar, wool, profession, mount health and other equipment
   on first sight, after a level or mob kind change and once a second.
   The host sends the stride at the same times and while hurt. Guests
   derive the walk from motion in between.
-- boats and minecarts, dropped items, arrows, thrown pearls, potions,
-  snowballs, eggs and llama spit, fishing bobbers, eyes of ender, fireballs,
+- boats and minecarts (since v1.14 a boat's `row`, the angle of each paddle
+  that rows, and `hurt`, its rocking from a hit, both left out while still),
+  dropped items, arrows, thrown pearls, potions, snowballs, eggs and llama spit, fishing bobbers, eyes of ender, fireballs,
   dragon breath, XP orbs, primed TNT, falling blocks and the Ender Dragon fight
   (pose, health for the boss bar, crystals and beams, fireballs);
 - the raid bar (`raid_bar`: the title code and progress) while the player is

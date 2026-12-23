@@ -1,7 +1,7 @@
 //! v1.14 Track 13: the squid and the glow squid on Java 26.4's `SquidModel`
 //! (64 × 32) and their young (32 × 32): a mantle and eight tentacles in a
 //! ring, which `SquidRenderer.setupRotations` turns about the middle.
-//! [`super::super::aquatic`] poses them.
+//! [`super::super::water_mobs`] poses them.
 
 use std::f32::consts::{FRAC_PI_2, PI};
 

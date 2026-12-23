@@ -1,7 +1,7 @@
 //! v1.14 Track 13: the axolotl on Java 26.4's `AdultAxolotlModel` (64 × 64)
 //! and its young on `BabyAxolotlModel` (32 × 32), each in five colours.
 //! The fins, gills and legs are boxes without thickness, cut out of the
-//! texture. [`super::super::aquatic`] poses the adult and
+//! texture. [`super::super::water_mobs`] poses the adult and
 //! [`super::super::baby_rigs`] the young.
 
 use std::f32::consts::FRAC_PI_2;

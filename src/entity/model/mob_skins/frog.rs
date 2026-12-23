@@ -1,7 +1,7 @@
 //! v1.14 Track 13: the frog on Java 26.4's `FrogModel` (48 × 48), one
 //! texture a climate. The head is a lid over the body: the body's open top
 //! and the head's open underside show the mouth's two planes when it lifts,
-//! and the tongue lies between them. [`super::super::passive`] poses it.
+//! and the tongue lies between them. [`super::super::water_mobs`] poses it.
 
 use super::super::rig::{Bone, ROOT, bone, jtex, jtexg};
 use super::*;
@@ -125,7 +125,10 @@ fn texel(at: &At, coat: &Coat) -> Option<Rgba> {
             (TOP, _) => return None,
             (FRONT, 0) if lip => return None,
             (BOTTOM, _) => coat.belly,
-            (_, 0) => mix(coat.belly, coat.flank, 0.35),
+            // The wide line of its mouth, dipping under the lip.
+            (FRONT, 1) if lip => mix(coat.flank, coat.spot, 0.75),
+            (FRONT, 0) => mix(coat.flank, coat.spot, 0.75),
+            (_, 0) => mix(coat.flank, coat.spot, 0.45),
             (_, 1) if at.on != FRONT => mix(coat.belly, coat.flank, 0.6),
             _ => coat.belly,
         },
@@ -143,7 +146,7 @@ fn texel(at: &At, coat: &Coat) -> Option<Rgba> {
         }
         (b::HEAD, _) => match (at.on, y) {
             (BOTTOM, _) => return None,
-            (FRONT, 2) if lip => mix(coat.flank, coat.spot, 0.3),
+            (FRONT, 2) if lip => mix(coat.flank, coat.belly, 0.3),
             (_, 2) => return None,
             // Nostrils.
             (FRONT, 0) if x == 2 || x == 4 => coat.spot,

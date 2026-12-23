@@ -1,9 +1,42 @@
 # Aquatic mobs (v0.6)
 
 Cod, salmon, tropical fish, pufferfish, squid, glow squid, dolphins,
-axolotls, guardians and elder guardians have animated original models,
+axolotls, guardians and elder guardians have animated models,
 procedural calls, collision, drops and shared simulation behavior. Their
 names work with `/summon`, CLI spawning and screenshot `--spawn` options.
+
+## Looks (v1.14)
+
+Since v1.14 Track 13
+([record](verification/2026-12-22-v1.14-track-13-textured-water-boats.md))
+every water mob but the guardians has Java 26.4.1's own model and
+animation, and an original texture on Java's layout at Java's path, so a
+resource pack can replace it:
+
+- **Cod** and **salmon** (small, medium and large: Java's 30, 50 and 15 in
+  95, drawn at 0.5, 1 and 1.5).
+- **Tropical fish**: two bodies, six patterns on each, and any two of the
+  16 dyes, 3072 fish in all. Nine in ten are one of Java's 22 named ones and
+  a natural group shares one. The body and the pattern are two textures,
+  each tinted with its own colour.
+- **Pufferfish**: three models, one for each puffed state.
+- **Squid** and **glow squid**. The glow squid is bright in the dark, goes
+  dark for five seconds when it is hit and lights up again over the last
+  half second. Young ones have the baby texture.
+- **Dolphin**, with the item it carries in front of its nose, and its calf.
+- **Axolotl**: five colours (one in 1200 bred is blue), swimming, walking,
+  lying still and playing dead, and the baby's own model.
+- **Turtle**, which shows the eggs it carries under its shell, and its
+  hatchling.
+- **Tadpole** and **frog**: three climates, with the croak's swollen
+  throat, the leap, the swim and the tongue.
+
+`/data` and `/summon` read and write Java's keys for them: a salmon's
+`type`, a tropical fish's packed `Variant`, an axolotl's `Variant`, a
+pufferfish's `PuffState`, a glow squid's `DarkTicksRemaining`, a turtle's
+`has_egg` and a frog's `variant`.
+
+Guardians and elder guardians are still coloured boxes.
 
 ## Water and spawning
 
@@ -54,15 +87,16 @@ one wet sponge, unaffected by Looting. Burning cod and salmon cook.
 Use a water bucket on a fish or axolotl, then use its filled bucket to
 release it. Keyboard, controllers and CLI `place` share the same action.
 Capture respects block obstruction and reach. Filled buckets save the
-creature’s appearance variant and health as an optional stack component;
-old inventory strings still load. Released creatures persist across
+creature’s appearance and health as an optional stack component: a
+salmon's size, a tropical fish's pattern and both colours, an axolotl's
+colour and, for a baby, its age to the nearest ten seconds. Old inventory
+strings still load, and the item's tooltip names the fish as Java's does. Released creatures persist across
 unloading and save/load. Dispensers release the same payload and return an
 empty bucket. In the Nether the water evaporates but the creature releases.
 
-Tropical fish have twelve color variants; axolotls have their four ordinary
-natural colors and a blue variant available through saved bucket data.
-These original models approximate Java appearances. Exact tropical fish
-pattern encoding and squid ink particles remain later work. Turtle helmets and
+Tropical fish saved before v1.14 had one of twelve colours. Each becomes one
+of Java's named fish, always the same one, and salmon saved before then are
+medium. Turtle helmets and
 Turtle Master brewing are implemented on the assessment branch; see the
 [turtle equipment evidence](verification/2026-10-12-turtle-equipment.md) for
 tested mechanics and remaining player/performance acceptance.

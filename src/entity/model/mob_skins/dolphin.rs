@@ -1,6 +1,6 @@
 //! v1.14 Track 13: the dolphin on Java 26.4's `DolphinModel` and its calf on
 //! `BabyDolphinModel` (both 64 × 64). Everything hangs from the body, which
-//! pitches and turns with where the dolphin looks. [`super::super::aquatic`]
+//! pitches and turns with where the dolphin looks. [`super::super::water_mobs`]
 //! poses them.
 
 use std::f32::consts::{FRAC_PI_3, PI};

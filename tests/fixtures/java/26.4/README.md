@@ -125,6 +125,21 @@ with zipfile.ZipFile("client.jar") as archive:
 PY
 ```
 
+## `water_boat_models.txt`
+
+v1.14 Track 13: every part and box of the same models, as numbers only. A
+small Java program on Boat called 26.4.1's `LayerDefinitions.createRoots()`
+from the client jar and printed the fields of each `LayerDefinition`, so
+nothing was read off by hand. `src/entity/model/water_tests.rs` compares the
+game's boxes with it. The lines are:
+
+- `layer` with the `ModelLayerLocation`, then `size` with the texture's
+  width and height;
+- `part` with its path, `x y z`, `xRot yRot zRot` and `xScale yScale zScale`
+  (`PartPose`);
+- `cube`, a box of the part above it: origin, size, `CubeDeformation`,
+  texture offset, whether it is mirrored and how many faces it draws.
+
 ## `version_diff.json`
 
 Every registry entry, block state property and `data/minecraft/` or

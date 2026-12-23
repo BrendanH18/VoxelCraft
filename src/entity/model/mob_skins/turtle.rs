@@ -1,6 +1,6 @@
 //! v1.14 Track 13: the turtle on Java 26.4's `AdultTurtleModel` (128 × 64),
 //! with the belly a turtle carrying an egg swells to, and its young on
-//! `BabyTurtleModel` (16 × 16). [`super::super::aquatic`] poses the adult
+//! `BabyTurtleModel` (16 × 16). [`super::super::water_mobs`] poses the adult
 //! and [`super::super::baby_rigs`] the young.
 
 use std::f32::consts::FRAC_PI_2;

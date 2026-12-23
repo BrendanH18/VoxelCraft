@@ -688,6 +688,44 @@ mod tests {
 
     const UP: Keys = Keys { left: false, right: false, up: true, down: false };
 
+    /// What a guest sees of a boat: each paddle's own stroke and a hit's
+    /// rocking, nothing for a boat at rest, and nothing past what a boat can
+    /// show whatever a host sends.
+    #[test]
+    fn guests_see_each_paddle_and_a_hit() {
+        use serde_json::json;
+        let mut host = boat(DVec3::ZERO);
+        let mut row = json!({});
+        host.write_boat_look(&mut row);
+        assert_eq!(row, json!({}));
+        (host.boat.rowing, host.boat.paddles) = ([true, false], [1.25, 0.0]);
+        host.take_hit(1.5);
+        host.write_boat_look(&mut row);
+        let mut guest = boat(DVec3::ZERO);
+        guest.apply_boat_look(&row);
+        assert_eq!((guest.boat.rowing, guest.boat.paddles), ([true, false], [1.25, 0.0]));
+        assert_eq!((guest.hurt_time, guest.hurt_back, guest.damage), (10, true, 15.0));
+        // The next row without them brings the boat to rest.
+        guest.apply_boat_look(&json!({}));
+        assert_eq!((guest.boat.rowing, guest.hurt_time, guest.damage), ([false; 2], 0, 0.0));
+        // A host from before v1.14 sends one angle.
+        guest.apply_boat_look(&json!({"paddle": 0.5}));
+        assert_eq!((guest.boat.rowing, guest.boat.paddles), ([true; 2], [0.5; 2]));
+        guest.apply_boat_look(&json!({"paddle": 0.0}));
+        assert_eq!(guest.boat.rowing, [false; 2]);
+        guest.apply_boat_look(&json!({"row": [-4.0, 1e300, 3], "hurt": [9999, "no", 1e300]}));
+        assert_eq!((guest.boat.rowing, guest.boat.paddles), ([true; 2], [0.0, 1e6]));
+        assert_eq!((guest.hurt_time, guest.hurt_back, guest.damage), (10, false, 100.0));
+        guest.apply_boat_look(&json!({"row": "x", "hurt": {"a": 1}}));
+        assert_eq!((guest.boat.rowing, guest.hurt_time), ([false; 2], 0));
+        // A minecart has none of it.
+        let mut cart = Minecart::new(2, CartKind::Rideable, DVec3::ZERO);
+        cart.take_hit(1.0);
+        let mut row = json!({});
+        cart.write_boat_look(&mut row);
+        assert_eq!(row, json!({}));
+    }
+
     #[test]
     fn statuses_follow_the_water_and_ground() {
         let world = sea();
