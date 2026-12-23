@@ -391,7 +391,7 @@ pub(super) mod tests {
             }
             let mut out = EntityMesh::default();
             build(std::slice::from_ref(&m), DVec3::new(-4.0, 0.0, 0.0), Vec3::X, 64.0, 1.0, &mut out);
-            let (eyes, body): (Vec<_>, Vec<_>) = out.skinned().iter().partition(|b| b.light[3] == 255);
+            let (eyes, body): (Vec<&skins::SkinnedBox>, Vec<_>) = out.skinned().iter().partition(|b| b.light[3] == 255);
             assert!(!eyes.is_empty() && !body.is_empty(), "{kind:?}: {} eyes", eyes.len());
             assert!(eyes.iter().all(|b| b.light[2] == 0), "{kind:?}'s eyes redden");
             assert!(body.iter().all(|b| b.light[2] == 255), "{kind:?}'s body doesn't");

@@ -268,6 +268,13 @@ impl Game {
             if pos.y == i32::MIN {
                 pos.y = self.world.generator.column(pos.x, pos.z).height + 1;
             }
+            // v1.14 Track 11: a waiting trial spawner showing the mob, for
+            // the capture scenes.
+            if villagers.iter().any(|(at, spec)| *at == i && spec == "spawner") {
+                self.world.set_block(pos, crate::world::trial::TRIAL_SPAWNER);
+                self.world.override_trial_spawner_entity(pos, kind);
+                continue;
+            }
             self.mobs.entities.spawn(kind, pos.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
             // v0.18 Track 6: a pinned mob placed standing on a full block is
             // held from its first tick, before it can hop, swing or wander.

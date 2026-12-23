@@ -558,6 +558,8 @@ mob that item in its main hand, `--spawn kind,x,y,z,baby` spawns a baby and
 [monsters and bosses](../src/entity/capture_look.rs) its turn from the camera
 with `--still-mobs`, a cube its size, a shulker its dye and open lid, a
 creaking its lit eyes and a wither its charge or armour;
+`--spawn kind,x,y,z,spawner` puts a trial spawner there with that mob in its
+cage;
 `--spawn-dragon x,y,z,yaw[,ticks]` hovers an Ender Dragon there, or starts it
 that many ticks into its death);
 `--place` also

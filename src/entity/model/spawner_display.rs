@@ -79,7 +79,7 @@ pub fn build_spawner_displays(
 mod tests {
     use super::*;
     use crate::entity::trial::{TrialPlayer, TrialRules};
-    use crate::world::trial::TRIAL_SPAWNER;
+    use crate::world::trial::{TRIAL_SPAWNER, spawner::Potential};
 
     /// v1.14 Track 11: what a waiting trial spawner set to `config` draws,
     /// relative to `camera`.

@@ -1122,6 +1122,11 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     // sitting or lying pose, for the capture scenes.
                     args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
                     None
+                } else if parts.len() == 5 && parts[4] == "spawner" {
+                    // v1.14 Track 11: `kind,x,y,z,spawner`, a trial spawner
+                    // showing the mob, in its place.
+                    args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
+                    None
                 } else if parts.len() == 5 && (wolf_coat(parts[4]) || mount_look(parts[4]) || monster_look(parts[4])) {
                     args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
                     None

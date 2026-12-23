@@ -295,12 +295,13 @@ mod tests {
     #[test]
     fn a_lid_opens_between_ticks() {
         let m = shulker(|s| (s.amount_before, s.amount) = (0.2, 0.25));
-        for age in [0.0, 5000.0, 400_000.0] {
+        for tick in [0.0, 30_000.0, 8_000_000.0] {
             for alpha in [0.0, 0.3, 0.75, 1.0] {
+                let time = (tick + alpha) * 0.05;
                 let peek = 0.2 + 0.05 * alpha;
                 let still = shulker(|s| (s.amount_before, s.amount) = (peek, peek));
-                let (got, want) = (pose(&m, age, alpha)[LID].pivot, pose(&still, age, 1.0)[LID].pivot);
-                assert!((got - want).length() < 1e-4, "{age} s, {alpha}: {got} not {want}");
+                let (got, want) = (pose(&m, time, alpha)[LID].pivot, pose(&still, time, 1.0)[LID].pivot);
+                assert!((got - want).length() < 1e-4, "tick {tick}, {alpha}: {got} not {want}");
             }
         }
     }
