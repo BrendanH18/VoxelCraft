@@ -195,6 +195,7 @@ fn held_keys_and_flying_stay_out_of_the_view_through_another() {
     for seat in [false, true] {
         for _ in 0..12 {
             w.game.tick();
+            w.game.tick_views();
         }
         assert!((w.fov(seat) - 1.1).abs() < 1e-3, "flying");
         let camera = w.mob(MobKind::Creeper, seat);
@@ -210,6 +211,7 @@ fn held_keys_and_flying_stay_out_of_the_view_through_another() {
             agent.hold(input, false, false);
             let at = w.game.mobs.entities.mobs.last().unwrap().pos;
             w.game.tick();
+            w.game.tick_views();
             // The creeper falls after the host's turn and before the seat's.
             let now = w.game.mobs.entities.mobs.last().unwrap().pos;
             let feet = w.session(seat).player.pos;
