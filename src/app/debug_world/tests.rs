@@ -31,8 +31,9 @@ fn start(f: &Folder, options: &[&str]) -> Game {
 
 /// Runs the game until the whole entity grid's chunks are loaded.
 fn load_grid(game: &mut Game) {
-    let corners: [f64; 3] = [-8.0, -56.0, -104.0];
-    let centers: Vec<DVec3> = corners.iter().flat_map(|&x| corners.map(|z| DVec3::new(x, 72.0, z))).collect();
+    // One place in each chunk of a side.
+    let along: [f64; 4] = [-8.0, -56.0, -88.0, -104.0];
+    let centers: Vec<DVec3> = along.iter().flat_map(|&x| along.map(|z| DVec3::new(x, 72.0, z))).collect();
     let until = Instant::now() + Duration::from_secs(60);
     let loaded = |game: &Game| centers.iter().all(|c| game.world.get_block(c.as_ivec3()).is_some());
     while !loaded(game) {
