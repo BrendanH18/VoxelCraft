@@ -388,9 +388,10 @@ binary framing:
   (v1.0 final F6; a snapshot without one hides it);
 - sounds (dense bank keys) and particle requests near the player (a
   teleport's portal particles as Java's two events, entity event 46 and
-  level event 2017, since v1.2), and every player's block-breaking
-  progress within 32 blocks. The guest plays its own riding and elytra
-  loops, as Java's client starts them;
+  level event 2017, since v1.2; most others too since v1.14, one event the
+  guest makes the particles of, see [particles](particles.md)), and every
+  player's block-breaking progress within 32 blocks. The guest plays its
+  own riding and elytra loops, as Java's client starts them;
 - the text of signs and the contents of shelves and chiseled bookshelves
   within 160 blocks, nearest first up to 64 KiB, sent when any of them
   changes or the player has moved 16 blocks since the last send;

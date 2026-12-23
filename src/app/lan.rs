@@ -3073,7 +3073,15 @@ impl Game {
                 .map(|m| m.serialize())
                 .collect::<Vec<_>>()
                 .join(";");
-            let arrows:Vec<_>=self.mobs.entities.arrows.iter().filter(|a|a.pos.distance_squared(bot.agent.session.player.pos)<160.0*160.0).take(256).map(|a|json!({"pos":a.pos.to_array(),"previous":a.previous_pos.to_array(),"dir":a.dir.to_array(),"player":a.from_player,"critical":a.critical,"tipped":a.tipped,"potion":a.potion.map(|p|p.0),"effect":a.custom_effect.map(|(e,amp,ticks)|json!([e.id(),amp,ticks])),"fire":a.burning()})).collect();
+            let arrows: Vec<_> = self
+                .mobs
+                .entities
+                .arrows
+                .iter()
+                .filter(|a| a.pos.distance_squared(bot.agent.session.player.pos) < 160.0 * 160.0)
+                .take(256)
+                .map(|a| a.replica())
+                .collect();
             let decor = self.mobs.entities.decor_near(bot.agent.session.player.pos, 160.0, 256);
             // Signs, shelves and chiseled bookshelves near the player, when
             // they changed or the player moved 16 blocks since the last send.
@@ -3976,22 +3984,7 @@ impl Game {
         self.mobs.entities.arrows.clear();
         if let Some(arrows) = snapshot["arrows"].as_array() {
             for a in arrows.iter().take(256) {
-                let (Some(pos), Some(dir)) = (vector(&a["pos"]), vector(&a["dir"])) else { continue };
-                let mut arrow = crate::entity::Arrow::shot(pos - dir * 0.3, dir, 0.0, false);
-                arrow.pos = pos;
-                arrow.previous_pos = vector(&a["previous"]).unwrap_or(pos);
-                arrow.from_player = a["player"] == true;
-                arrow.critical = a["critical"] == true;
-                arrow.tipped = a["tipped"] == true;
-                arrow.set_burning(a["fire"] == true);
-                arrow.potion = a["potion"]
-                    .as_u64()
-                    .filter(|i| *i < voxelcraft::potion::Potion::COUNT as u64)
-                    .map(|i| voxelcraft::potion::Potion(i as u8));
-                // v1.1 Track 3: a mob's custom effect, for its colour (the
-                // snapshot's JSON gains a key that older builds ignore).
-                arrow.custom_effect = crate::entity::Arrow::replica_effect(&a["effect"]);
-                self.mobs.entities.arrows.push(arrow);
+                self.mobs.entities.arrows.extend(crate::entity::Arrow::from_replica(a, vector));
             }
         }
         // Item frames, paintings and armor stands; a shed list keeps the last copy.

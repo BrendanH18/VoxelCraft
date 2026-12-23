@@ -109,6 +109,9 @@ pub enum Event {
     /// `EyeblossomBlock.Type.spawnTransformParticle`: a wisp off a blossom
     /// that has opened (`data` 1) or closed.
     Eyeblossom,
+    /// `OminousItemSpawner.addParticles`: one to three wisps flying in. A
+    /// guest isn't sent the item, so the host says so four times a second.
+    OminousItem,
 }
 
 /// [`Event::Leaf`]'s data: which leaf (cherry, pale oak, red, orange and
@@ -118,7 +121,7 @@ pub fn leaf_data(which: u8, tint: u32) -> u32 {
 }
 
 impl Event {
-    pub const ALL: [Event; 40] = [
+    pub const ALL: [Event; 41] = [
         Event::Sparks,
         Event::SparksAlong,
         Event::WaxOn,
@@ -159,6 +162,7 @@ impl Event {
         Event::Leaf,
         Event::Goo,
         Event::Eyeblossom,
+        Event::OminousItem,
     ];
 
     /// How far off it is seen: 128 blocks where Java's particle types
@@ -389,6 +393,12 @@ impl System {
             Event::GasCloud => self.vent(pos, None),
             Event::Leaf => self.leaf(pos, (data >> 24) as usize, data & 0xff_ffff),
             Event::Goo => self.goo(pos),
+            Event::OminousItem => {
+                for _ in 0..1 + self.rng.next_int(3) {
+                    let from = (self.nudge(1.0) - self.nudge(1.0)) * 0.4;
+                    self.add(Kind::OminousSpawning, pos, from, setting);
+                }
+            }
             Event::Eyeblossom => {
                 let life = 0.5 + self.unit();
                 let way = DVec3::new(self.unit() - 0.5, self.unit() + 1.0, self.unit() - 0.5);

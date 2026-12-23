@@ -11,7 +11,7 @@ use crate::world::World;
 
 /// The most vents giving off particles at once; further ones wait for
 /// their next second.
-const VENTS: usize = 64;
+pub(super) const VENTS: usize = 64;
 /// `lifetime`: the tick after it is the last.
 const LIFE: u8 = 20;
 /// The deepest water a geyser's option counts. Potent sulfur works under

@@ -48,7 +48,7 @@ pub(super) fn pixel(set: Set, n: usize, x: usize, y: usize) -> Pixel {
     let grain = noise(x, y, n + set as usize * 31);
     match set {
         Set::Generic => {
-            let reach = [4.3, 3.9, 3.4, 2.9, 2.4, 1.9, 1.3, 0.8][n];
+            let reach = [4.3, 3.9, 3.4, 2.9, 2.5, 2.0, 1.6, 1.2][n];
             // The edge is ragged on the bigger ones.
             (r + grain * 0.9 - 0.45 < reach).then(|| grey(200.0 + 55.0 * (1.0 - r / 5.0) - grain * 26.0))
         }

@@ -203,6 +203,12 @@ fn ominous_item_spawners_save_and_drop_their_item() {
     for _ in 0..60 {
         e.tick_item_spawners(&w);
     }
+    // v1.14 Track 8: wisps round it every five ticks, then the item's own.
+    use crate::particles::Event;
+    let shown: Vec<_> = e.particles.drain().collect();
+    let count =
+        |want: Event| shown.iter().filter(|r| matches!(r, Request::Event { event, .. } if *event == want)).count();
+    assert_eq!((count(Event::OminousItem), count(Event::TrialSpawn)), (12, 1));
     assert!(e.item_spawners.is_empty());
     assert_eq!(e.items.iter().map(|i| i.stack.count as u32).sum::<u32>(), 2);
     let _ = &mut w;

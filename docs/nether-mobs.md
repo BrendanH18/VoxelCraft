@@ -274,7 +274,8 @@ Block 1800 (texture layer 1400) is Java's crying obsidian, added for bartering:
 - Its texture is obsidian streaked with glowing violet tears.
 - Bastion chests that list it (treasure, bridge, hoglin stable, other) now give
   it instead of an empty roll.
-- It drops no tear particles and doesn't make respawn anchors (which don't exist).
+- It weeps falling tears from any side but its top (v1.14,
+  [particles](particles.md)).
 
 ## Saves
 

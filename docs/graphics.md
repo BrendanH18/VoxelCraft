@@ -789,11 +789,11 @@ light and dynamic lights light (`post/mist.rs`, `mist.wgsl`).
   why the low air stops at the sea's surface.
 
 **Particle detail** (`particleDetail`) draws flames, lava sparks, soul fire,
-end rods, portal and enchanting particles, firework sparks and other
-glowing particles brighter than display white, by a fraction of their
+end rods, portal and enchanting particles, firework sparks, sculk, electric
+sparks and other glowing particles brighter than display white, by a fraction of their
 light, so Bloom catches them. Particles that aren't full bright take the
 sun's shadow and, with Coloured Light, the light's colour, as mobs do.
-Soft particles (smoke, clouds, flashes) fade over 0.3 blocks where they
+Soft particles (smoke, clouds, gas, flashes) fade over 0.3 blocks where they
 meet the opaque world behind them. Particles take dynamic lights whatever
 this setting.
 

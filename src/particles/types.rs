@@ -548,7 +548,7 @@ impl System {
             biomes: Default::default(),
             explosions: VecDeque::with_capacity(256),
             gusts: VecDeque::with_capacity(64),
-            vents: VecDeque::new(),
+            vents: VecDeque::with_capacity(super::vents::VENTS),
             tracking: VecDeque::with_capacity(256),
             fireworks: VecDeque::with_capacity(64),
             gas_sounds: Vec::new(),

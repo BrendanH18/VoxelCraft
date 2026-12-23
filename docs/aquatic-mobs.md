@@ -62,7 +62,7 @@ empty bucket. In the Nether the water evaporates but the creature releases.
 Tropical fish have twelve color variants; axolotls have their four ordinary
 natural colors and a blue variant available through saved bucket data.
 These original models approximate Java appearances. Exact tropical fish
-pattern encoding and squid ink particles remain later work. Turtle helmets and
+pattern encoding remains later work. Turtle helmets and
 Turtle Master brewing are implemented on the assessment branch; see the
 [turtle equipment evidence](verification/2026-10-12-turtle-equipment.md) for
 tested mechanics and remaining player/performance acceptance.

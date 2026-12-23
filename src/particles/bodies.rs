@@ -138,18 +138,6 @@ impl System {
         for (pos, previous) in thrown.chain(pearls).chain(potions).chain(tridents).filter(|(pos, _)| near(*pos)) {
             self.wake(world, pos, previous, setting);
         }
-        // `OminousItemSpawner.tickClient`.
-        for s in entities.item_spawners.iter().filter(|s| near(s.pos) && s.age.is_multiple_of(5)) {
-            self.ominous_item(s.pos, setting);
-        }
-    }
-
-    /// `OminousItemSpawner.addParticles`: one to three wisps flying in.
-    pub(super) fn ominous_item(&mut self, pos: DVec3, setting: Setting) {
-        for _ in 0..1 + self.rng.next_int(3) {
-            let from = (self.nudge(1.0) - self.nudge(1.0)) * 0.4;
-            self.add(Kind::OminousSpawning, pos, from, setting);
-        }
     }
 
     /// `Projectile.addBubbleParticles`: four bubbles just behind a

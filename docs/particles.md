@@ -85,9 +85,9 @@ otherwise.
 
 | Type | Given off by |
 | --- | --- |
-| `angry_villager` | villagers who fail to breed or lose their bed |
+| `angry_villager` | villagers who can't breed for want of a bed |
 | `ash`, `white_ash`, `crimson_spore`, `warped_spore` | the Nether's biomes |
-| `block` | breaking, mining, sprinting, landing, honey, brushing, a digging warden or sniffer, a breeze's slide, a broken armor stand |
+| `block` | breaking, mining, sprinting, landing, honey, brushing, a digging warden or sniffer, a breeze's slide, a broken armor stand or cushion |
 | `block_crumble`, `dust_pillar` | a creaking falling apart; a mace's smash |
 | `bubble` | anything entering or shot through water, drowning, fishing, squid, guardians, eyes of ender |
 | `bubble_column_up`, `current_down`, `bubble_pop` | bubble columns; half their bubbles pop at the surface |
@@ -112,7 +112,7 @@ otherwise.
 | `electric_spark` | lightning on copper, lightning rods in a storm |
 | `enchant`, `nautilus` | enchanting tables; conduits |
 | `end_rod`, `firework`, `flash` | end rods, shulker bullets; rockets |
-| `explosion`, `explosion_emitter`, `poof` | explosions, deaths, the dragon's end |
+| `explosion`, `explosion_emitter`, `poof` | explosions, deaths, turtle eggs a zombie stamps on, the dragon's end |
 | `falling_dust` | sand, gravel and the like with nothing under them |
 | `falling_spore_blossom`, `spore_blossom_air` | spore blossoms |
 | `firefly`, `mycelium` | firefly bushes; mycelium and phantoms |
@@ -123,15 +123,15 @@ otherwise.
 | `gust`, `small_gust`, `gust_emitter_…` | wind charges and breezes; Wind Charged |
 | `heart` | breeding and taming, allays |
 | `infested`, `item_cobweb`, `item_slime`, `raid_omen`, `trial_omen` | the effects of those names (Weaving, Oozing); slimes landing |
-| `item` | eating, broken tools, thrown eggs, snowballs and potions |
+| `item` | eating, broken tools, cracked wolf armor, thrown eggs, snowballs and potions |
 | `lava` | lava, campfires |
 | `note` | note blocks and jukeboxes |
 | `noxious_gas`, `noxious_gas_cloud`, `sulfur_bubbles`, `geyser` and its three parts | potent sulfur under water |
-| `ominous_spawning`, `trail`, `trial_spawner_detection` and `…_ominous`, `vault_connection` | ominous item spawners, creaking hearts, trial spawners, vaults |
+| `ominous_spawning`, `trail`, `trial_spawner_detection` and `…_ominous`, `vault_connection` | ominous item spawners; creaking hearts and eyeblossoms opening or closing; trial spawners; vaults |
 | `pause_mob_growth`, `reset_mob_growth` | golden dandelions |
 | `portal`, `reverse_portal` | portals, gateways, ender chests, endermen, teleports; respawn anchors |
 | `scrape`, `wax_on`, `wax_off` | axes and honeycomb on copper |
-| `sculk_charge`, `sculk_charge_pop`, `sculk_soul`, `shriek`, `sonic_boom`, `vibration` | sculk spreading, catalysts, shriekers, wardens, sensors |
+| `sculk_charge`, `sculk_charge_pop`, `sculk_soul`, `shriek`, `sonic_boom`, `vibration` | sculk spreading, catalysts, shriekers and wardens; whatever a sensor, shrieker, warden or allay hears |
 | `sneeze`, `spit` | pandas; llamas |
 | `snowflake` | anything wading in powder snow |
 | `soul` | soul speed |
@@ -149,13 +149,9 @@ The counts, places, speeds and chances are from the Java methods, and
 - **`totem_of_undying`** is v1.14 Track 7's.
 - **`elder_guardian`**: the curse shows the guardian's face, but `/particle`
   can't make it.
-- **A boat over a bubble column** doesn't splash.
-- **LAN**: guests don't see the trail of a spectral arrow, the wisps round
-  the items an ominous trial spawner drops, or the smoke of food on a
-  campfire, because those things aren't in what they are sent.
+- **LAN**: guests don't see the smoke of food on a campfire, because the
+  food isn't in what they are sent.
 - **Shulker bullets** can't be hit, so they have no burst when they are.
 - **`vibration` to something that moves** flies to where it was. A cat or an
   ocelot running raises no dust.
 - **Barrier and light blocks** aren't in the game, so nothing marks them.
-- Depth order between soft particles is the order they were made in, not
-  back to front.

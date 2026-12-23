@@ -553,6 +553,10 @@ impl Entities {
                 continue;
             }
             s.age += 1;
+            // v1.14 Track 8: `tickClient`'s wisps, every five ticks.
+            if s.age.is_multiple_of(5) {
+                self.particles.push(Request::Event { pos: s.pos, event: Event::OminousItem, data: 0 });
+            }
             // R16c: `tickServer`'s `TRIAL_SPAWNER_ABOUT_TO_SPAWN_ITEM` 36
             // ticks before the item (`NEUTRAL`, 1, 1, at its block).
             if s.lifetime >= 36 && s.age == s.lifetime - 36 {

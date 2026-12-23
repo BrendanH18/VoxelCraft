@@ -493,8 +493,9 @@ compact counter.
   cook twice as fast and burn fuel twice as fast. Timing follows Java's
   furnace tick for tick: an unfuelled furnace loses progress two ticks per
   tick, and changing the input item starts it over. A burning furnace glows
-  (light 13), keeps smelting with its screen closed while its chunk is
-  loaded, and is saved with the world; breaking one drops its contents
+  (light 13) and smokes at its mouth, keeps smelting with its screen closed
+  while its chunk is loaded, and is saved with the world; breaking one drops
+  its contents
 - Items beyond blocks, each with a procedurally drawn icon: sticks, coal,
   ingots, diamonds, food, mob materials, and pickaxes, shovels, axes, hoes
   and swords in five tiers with durability bars. Coal and diamond ore drop
