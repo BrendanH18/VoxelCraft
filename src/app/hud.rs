@@ -118,6 +118,8 @@ const SURVIVAL_TOP: f32 = 84.0 - 1.0 - 18.0;
 
 const DEBUG_TEXT: Color = [0.88, 0.88, 0.88, 1.0];
 const HIGHLIGHT: Color = [1.0, 1.0, 0.6, 1.0];
+/// v1.14 Track 7: the hotbar's top edge, from the bottom of the view.
+const HOTBAR_TOP: f32 = 24.0;
 /// Duration of the red screen flash after taking damage.
 pub(super) const HURT_FLASH: f32 = 0.3;
 
@@ -141,6 +143,8 @@ pub(super) struct HudPlayer<'a> {
     pub left_handed: bool,
     /// v1.8 Track 7: this player's locator bar, when it has waypoints.
     pub locator: Option<super::locator::BarView<'a>>,
+    /// v1.14 Track 7: the slots whose stacks have just arrived.
+    pub pops: &'a super::view::Pops,
 }
 
 impl Game {
@@ -156,24 +160,22 @@ impl Game {
         // v1.8 Track 5: `keybind` components show these keys.
         self.settings.keys.publish(self.mods.keys.list());
 
-        if self.session.player.head_in_water(&self.world) {
-            ui.rect(0.0, 0.0, sw, sh, [0.05, 0.15, 0.4, 0.3]);
+        // R16: `Hud.isHidden` (F1) leaves out the HUD itself; screens and
+        // (over an in-game screen) captions still draw.
+        let hud = self.show_hud;
+        let captions = hud || self.inventory_open;
+        let first_person = self.camera.first_person();
+        // v1.14 Track 7: the block, water and fire before the eye, then the
+        // HUD's own pictures over the view.
+        let eye = self.view.eye.get();
+        if let Some(eye) = eye {
+            self.screen_effects_ui(&mut ui, &self.session, first_person, eye);
         }
-
-        frozen_overlay(&mut ui, sw, sh, self.session.vitals.ticks_frozen);
         // v1.7 Track 5: `Hud.extractVignette`'s world border warning.
         let (x, z) = (self.session.player.pos.x, self.session.player.pos.z);
         super::world_border::border_warning_overlay(&mut ui, sw, sh, self.world.border.warning(x, z));
-        if self.session.vitals.burning() {
-            let frame = ((now - self.started).as_secs_f32() * 10.0) as u32 % tex::FIRE_FRAMES as u32;
-            for (x, tilt) in [(-sw * 0.1, -sw * 0.12), (sw * 0.55, sw * 0.12)] {
-                ui.quad(
-                    [[x + tilt, sh * 0.35], [x + sw * 0.55 + tilt, sh * 0.35], [x + sw * 0.55, sh], [x, sh]],
-                    [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
-                    (tex::FIRE_0 as u32 + frame) as f32,
-                    [1.0, 1.0, 1.0, 0.75],
-                );
-            }
+        if hud {
+            self.camera_overlays_ui(&mut ui, &self.session, &self.view, first_person, eye);
         }
 
         if let Some(t) = self.credits {
@@ -185,29 +187,6 @@ impl Game {
         if self.item_review_ui(&mut ui) {
             self.toasts_frame(None);
             return (ui.verts, None, None);
-        }
-        // R16: `Hud.isHidden` (F1) leaves out the HUD itself; screens and
-        // (over an in-game screen) captions still draw.
-        let hud = self.show_hud;
-        let captions = hud || self.inventory_open;
-        if hud && self.camera.first_person() && self.session.scoping() {
-            spyglass_overlay(&mut ui, sw, sh, self.session.scoping_ticks());
-        }
-        let portal = self.distortion.portal(1.0);
-        if portal > 0.0 {
-            // The portal's purple swims in as it takes hold: the client's
-            // own intensity (v1.0 gap Track 8b), through
-            // `Hud.extractPortalOverlay`'s curve (`a⁴ × 0.8 + 0.2` below
-            // full), as a flat tint for the portal texture.
-            let alpha = if portal < 1.0 { portal.powi(4) * 0.8 + 0.2 } else { 1.0 };
-            ui.rect(0.0, 0.0, sw, sh, [0.45, 0.1, 0.75, 0.7 * alpha]);
-        } else {
-            // Java's green nausea overlay, which takes over from the warp as
-            // Distortion Effects goes down (a flat tint: no nausea texture).
-            let green = self.distortion.overlay(1.0, self.settings.distortion);
-            if green > 0.0 {
-                ui.rect(0.0, 0.0, sw, sh, [0.2, 0.4, 0.2, 0.45 * green]);
-            }
         }
         if self.arrival.is_some() {
             ui.rect(0.0, 0.0, sw, sh, [0.03, 0.0, 0.06, 1.0]);
@@ -290,6 +269,10 @@ impl Game {
                 let hint = "Jump to leave the bed";
                 ui.text(((sw - Ui::text_width(hint)) / 2.0).floor(), (sh / 2.0 + 4.0).floor(), hint, WHITE);
             }
+        }
+        // v1.14 Track 7: over the dark of falling asleep, as Java orders them.
+        if hud {
+            self.action_bar_ui(&mut ui, &self.view.bar);
         }
         // v0.18 Track 9: Java draws captions under a menu screen and over
         // in-game screens such as the inventory.
@@ -395,6 +378,7 @@ impl Game {
             hardcore: self.hardcore,
             left_handed: self.settings.left_handed,
             locator: Some(self.host_bar_view()),
+            pops: &self.view.pops,
         };
         let y0 = self.bar_ui(ui, &hud, now);
         let survival = hud.survival;
@@ -419,15 +403,7 @@ impl Game {
         // v1.4 Track 5: `/title`.
         super::server_commands::draw(&self.titles, ui, self.clock.alpha() as f32);
 
-        // Popup message (item names, mode changes), fading out.
-        let age = (now - self.popup.1).as_secs_f32();
-        let alpha = ((2.5 - age) / 0.5).clamp(0.0, 1.0);
-        if alpha > 0.0 {
-            // v1.8 Track 5: an item's name keeps its styles and rarity colour.
-            let text = &self.popup.0;
-            let y = y0 - if survival { 31.0 } else { 14.0 };
-            ui.styled((sw - Ui::styled_width(text)) / 2.0, y, text, [1.0, 1.0, 1.0, alpha]);
-        }
+        self.held_name_ui(ui, &self.view.name, survival);
     }
 
     /// Hotbar plus, in survival, health, armor, hunger and air. Returns the
@@ -436,7 +412,7 @@ impl Game {
         let (sw, sh) = ui.size();
         let slot = 20.0;
         let total = slot * 9.0 + 2.0;
-        let (x0, y0) = (((sw - total) / 2.0).floor(), sh - slot - 4.0);
+        let (x0, y0) = (((sw - total) / 2.0).floor(), sh - HOTBAR_TOP);
         // v0.18 Track 2: a dark strip in a black frame, each slot in its
         // own grey frame so the slots stay apart over any scene.
         hotbar_strip(ui, x0, y0, total, slot + 2.0);
@@ -447,7 +423,7 @@ impl Game {
         for i in 0..HOTBAR_SLOTS {
             let sx = x0 + 1.0 + i as f32 * slot;
             if let Some(stack) = hud.inventory.get(i) {
-                draw_stack(ui, sx + 1.0, y0 + 2.0, stack, hud.survival, hud.dial);
+                self.slot_ui(ui, hud, i, (sx + 1.0, y0 + 2.0), stack);
                 // Java's item cooldown: a pale veil that drains downward.
                 let cooling = if stack.item == crate::world::trial::WIND_CHARGE {
                     hud.vitals.wind_charge_cooldown / (voxelcraft::entity::wind::COOLDOWN_TICKS as f32 * 0.05)
@@ -479,7 +455,7 @@ impl Game {
             let sx = if hud.left_handed { x0 + total + 2.0 } else { x0 - slot - 4.0 };
             hotbar_strip(ui, sx, y0, slot + 2.0, slot + 2.0);
             style::outline(ui, [sx + 1.0, y0 + 1.0, slot, slot], style::veil(token::SLOT, 0.6));
-            draw_stack(ui, sx + 2.0, y0 + 2.0, stack, hud.survival, hud.dial);
+            self.slot_ui(ui, hud, super::view::Pops::OFFHAND, (sx + 2.0, y0 + 2.0), stack);
             shield_veil(ui, stack, hud.shield_cooldown, sx + 3.0, y0 + 3.0);
         }
         // v1.8 Track 7: `Hud.nextContextualInfoState` chooses the strip
@@ -509,6 +485,44 @@ impl Game {
         }
         effects_ui(ui, &hud.vitals.effects);
         y0
+    }
+
+    /// v1.14 Track 7: `Hud.extractSlot`: the stack in a hotbar slot, squashed
+    /// for a moment when it arrives; its count and bar stay still.
+    fn slot_ui(&self, ui: &mut Ui, hud: &HudPlayer, slot: usize, (x, y): (f32, f32), stack: Stack) {
+        let start = ui.verts.len();
+        draw_model(ui, x, y, stack, hud.dial);
+        hud.pops.squash(slot, self.clock.alpha() as f32, ui, start, (x + 1.0, y + 1.0));
+        draw_decorations(ui, x, y, stack, hud.survival);
+    }
+
+    /// v1.14 Track 7: `extractSelectedItemName`: 37 pixels over the hotbar,
+    /// lower without hearts. `Hud`'s `textWithBackdrop` draws both lines.
+    pub(super) fn held_name_ui(&self, ui: &mut Ui, name: &super::view::HeldName, can_be_hurt: bool) {
+        let Some((text, opacity)) = name.shown() else { return };
+        let (sw, sh) = ui.size();
+        let y = sh - HOTBAR_TOP - if can_be_hurt { 37.0 } else { 23.0 };
+        let x = ((sw - Ui::styled_width(&text)) / 2.0).floor();
+        self.backed_text(ui, x, y, &text, [1.0, 1.0, 1.0, opacity]);
+    }
+
+    /// v1.14 Track 7: `extractOverlayMessage`: the action bar, over the
+    /// item's name.
+    pub(super) fn action_bar_ui(&self, ui: &mut Ui, bar: &super::view::ActionBar) {
+        let Some((text, color)) = bar.shown(self.clock.alpha() as f32) else { return };
+        let (sw, sh) = ui.size();
+        let width = Ui::styled_width(text);
+        self.backed_text(ui, (sw / 2.0).floor() - (width / 2.0).floor(), sh - HOTBAR_TOP - 50.0, text, color);
+    }
+
+    /// `GuiGraphicsExtractor.textWithBackdrop`: a backing behind it when the
+    /// Text Background option is on everywhere.
+    pub(super) fn backed_text(&self, ui: &mut Ui, x: f32, y: f32, text: &voxelcraft::text::Text, color: Color) {
+        let backing = self.settings.background_opacity(0.0);
+        if backing > 0.0 {
+            ui.rect(x - 2.0, y - 2.0, Ui::styled_width(text) + 4.0, 13.0, [0.0, 0.0, 0.0, backing * color[3]]);
+        }
+        ui.styled(x, y, text, color);
     }
 
     /// Hearts above the left half of the hotbar and air bubbles above the
@@ -696,17 +710,10 @@ impl Game {
         // (`ItemInHandRenderer.renderHandsWithItems`), raised.
         // v1.0 second gap round R5: the off-hand's own swing, height and
         // draw, and the stack it shows until it is lowered out of view.
-        let (shown, swing, equip, draw_ticks, pull_icon) =
-            hand.off.take().map_or((None, 0.0, 0.0, None, None), |o| (o.stack, o.swing, o.equip, o.draw_ticks, o.icon));
-        let charge_ticks = hand.charge_ticks;
-        hand.off = shown.filter(|_| hand.off_map.is_none()).map(|off| {
+        // v1.14 Track 7: and what it is used for.
+        let moving = hand.off.take().map(|o| *o).unwrap_or_default();
+        hand.off = moving.stack.filter(|_| hand.off_map.is_none()).map(|off| {
             Box::new(crate::render::hand::Hand {
-                swing,
-                equip,
-                draw_ticks,
-                charge_ticks,
-                // v1.1 Track 7: its drawn bow's or crossbow's pulling sprite.
-                icon: pull_icon,
                 item: Some(off.item),
                 block: voxelcraft::world::copper_golem_statue::item_model(off),
                 sky_light: hand.sky_light,
@@ -720,7 +727,7 @@ impl Game {
                         || voxelcraft::content::item_models::has_in_hand_mesh(s.item)
                 }),
                 stack: Some(off),
-                ..Default::default()
+                ..moving
             })
         });
         hand

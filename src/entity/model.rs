@@ -127,6 +127,9 @@ pub struct EntityMesh {
     verts: Vec<EntityVertex>,
     /// v0.18 Track 6: triangles drawn blended after everything else.
     translucent: Vec<EntityVertex>,
+    /// v1.14 Track 7: the blended parts of name tags, drawn last and in
+    /// order: those seen through walls, then those that aren't.
+    names: [Vec<EntityVertex>; 2],
     boxes: Vec<BoxInstance>,
     /// v1.2 Track 10: textured boxes (Java's UV nets into the mob atlas),
     /// drawn by their own instanced pipeline, without culling as Java's
@@ -210,6 +213,7 @@ impl EntityMesh {
         self.shadow_only = 0;
         self.verts.clear();
         self.translucent.clear();
+        self.names.iter_mut().for_each(Vec::clear);
         self.boxes.clear();
         self.skinned.clear();
         self.glow_verts.clear();
@@ -336,12 +340,19 @@ impl EntityMesh {
         if self.flat { &mut self.verts } else { &mut self.translucent }
     }
 
+    /// The blended parts of name tags: seen through walls, and not.
+    pub fn names(&self) -> &[Vec<EntityVertex>; 2] {
+        &self.names
+    }
+
     /// Every vertex the mesh draws, in draw order: each box expanded as the
     /// GPU expands it, then the opaque triangles, then the blended ones.
     pub fn expanded(&self) -> Vec<EntityVertex> {
         let boxes = self.boxes.iter().flat_map(|b| (0..BOX_VERTICES).map(|i| b.vertex(i)));
         let skinned = self.skinned.iter().flat_map(|b| b.expand());
-        boxes.chain(skinned).chain(self.verts.iter().copied()).chain(self.translucent.iter().copied()).collect()
+        let names = self.names.iter().flatten().copied();
+        let flat = self.verts.iter().chain(&self.translucent).copied();
+        boxes.chain(skinned).chain(flat).chain(names).collect()
     }
 }
 
@@ -2413,30 +2424,50 @@ pub(super) fn push_cuboid_flat(
 
 pub use super::player_model::{Aim, PlayerAppearance, build_player};
 
-/// A player's name tag above their head, as Java shows within 64 blocks (hidden while sneaking).
+/// A player's name tag as a viewer sees it.
+#[derive(Clone, Copy, Debug)]
+pub struct PlayerTag<'a> {
+    pub name: &'a str,
+    /// Their team's colour.
+    pub color: [u8; 3],
+    /// v1.5 Track 2: the below-name objective's line.
+    pub below: Option<&'a str>,
+    /// The plate's opacity (`Options.getBackgroundOpacity(0.25F)`).
+    pub background: f32,
+}
+
+/// A player's name tag above their head (`EntityRenderer.extractNameTags`
+/// and `LivingEntityRenderer.shouldShowName`): within 64 blocks, dimly
+/// through walls too, and a sneaking player's within 32, dim and never
+/// through walls.
 ///
-/// v1.5 Track 2: in its team's colour, and with the below-name objective's
-/// line under it (`EntityRenderer.submitNameDisplay` lifts the name by
-/// 9 × 1.15 font pixels).
+/// v1.5 Track 2: in its team's colour, and within 10 blocks the below-name
+/// objective's line under it (`EntityRenderer.submitNameDisplay` lifts the
+/// name by 9 × 1.15 font pixels).
 pub fn build_player_name(
     player: &crate::player::Player,
     feet: DVec3,
-    (name, color): (&str, [u8; 3]),
-    below: Option<&str>,
-    camera: DVec3,
+    tag: PlayerTag<'_>,
+    (camera, forward): (DVec3, Vec3),
+    (sky, block): (f32, f32),
     out: &mut EntityMesh,
 ) {
     let rel = (feet - camera).as_vec3();
-    if player.sneaking || name.is_empty() || rel.length_squared() > 64.0 * 64.0 {
+    let (distance, sneaking) = (rel.length_squared(), player.sneaking);
+    if tag.name.is_empty() || distance >= if sneaking { 32.0 * 32.0 } else { 64.0 * 64.0 } {
         return;
     }
-    let toward = (rel + Vec3::Y * 2.1).normalize_or(Vec3::X);
-    let mut at = rel + Vec3::Y * 2.1;
-    if let Some(line) = below {
-        labels::label_colored(line, at, toward, [255; 3], out);
+    let label = labels::Tag {
+        seen: if sneaking { labels::Seen::Discreet } else { labels::Seen::Anywhere },
+        light: [sky, block],
+        background: tag.background,
+    };
+    let mut at = rel + Vec3::Y * (player.shape_in(player.pose).height as f32 + labels::LIFT);
+    if let Some(line) = tag.below.filter(|_| distance < 10.0 * 10.0) {
+        label.draw(&line.into(), at, forward, [255; 3], out);
         at += Vec3::Y * (9.0 * 1.15 * labels::PIXEL);
     }
-    labels::label_colored(name, at, toward, color, out);
+    label.draw(&tag.name.into(), at, forward, tag.color, out);
 }
 pub use super::player_pose::{PlayerPose, fits_player, resolve_pose};
 

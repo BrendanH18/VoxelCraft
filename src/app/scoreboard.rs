@@ -25,6 +25,19 @@ pub(super) struct NameTag {
     pub color: [u8; 3],
     /// The below-name objective's line, shown within 10 blocks.
     pub below: Option<String>,
+    /// v1.14 Track 7: the dark plate's opacity.
+    pub background: f32,
+}
+
+impl NameTag {
+    pub(super) fn seen(&self) -> crate::entity::model::PlayerTag<'_> {
+        crate::entity::model::PlayerTag {
+            name: &self.text,
+            color: self.color,
+            below: self.below.as_deref(),
+            background: self.background,
+        }
+    }
 }
 
 /// `Font.width`: the advances, as Java lays text out.
@@ -202,7 +215,8 @@ impl Game {
                 board.score(name, &o.name).map_or_else(|| format.format(0).0, |s| shown(s, format).into_string());
             format!("{value} {}", o.display_name)
         });
-        Some(NameTag { text, color: rgb8(color.unwrap_or(0xFFFFFF)), below })
+        let background = self.settings.background_opacity(0.25);
+        Some(NameTag { text, color: rgb8(color.unwrap_or(0xFFFFFF)), below, background })
     }
 
     /// `Hud.extractScoreboardSidebar` on `viewer`'s screen: the sidebar of

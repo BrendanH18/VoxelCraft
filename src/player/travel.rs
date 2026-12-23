@@ -214,7 +214,6 @@ impl Player {
             self.yaw,
             self.flying,
         );
-        self.tick_fov();
         // `LivingEntity.updateSwimAmount`.
         // `isVisuallySwimming` is false while gliding in the low pose.
         self.swim_amount = if self.pose.visually_swimming() && !self.fall_flying {

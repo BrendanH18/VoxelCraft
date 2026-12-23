@@ -188,6 +188,7 @@ pub mod trial_chambers;
 pub mod underground;
 pub mod utilities;
 pub mod vibration;
+pub mod view_blocking;
 pub mod village;
 pub mod village_blocks;
 mod village_life;

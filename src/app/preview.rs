@@ -19,7 +19,7 @@ impl super::Game {
         let held = inv.get(self.body.actions.selected);
         let hand = self.hand.selected(held.map(|s| s.item), inv.offhand);
         let dial = self.dial_of(&self.session.player);
-        let look = hand.appearance(&self.session.vitals, 0., 1., inv.armor, held, inv.offhand);
+        let look = hand.appearance(&self.session.vitals, 1., inv.armor, held, inv.offhand);
         Self::stamp_look(
             dial,
             PlayerAppearance {

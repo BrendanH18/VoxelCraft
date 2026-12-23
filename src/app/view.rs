@@ -1,0 +1,398 @@
+//! v1.14 Track 7: what each player's view on this screen keeps between
+//! ticks: the eased field of view, the nausea and portal warp, the messages
+//! over the hotbar, the squash of an arriving stack and the totem spinning
+//! up. The host has one, and so does every split-screen player, so nothing
+//! one player does shows in another's view.
+
+use super::Game;
+use super::distortion::Distortion;
+use crate::inventory::{Inventory, Stack};
+use crate::render::hand::Hand;
+use crate::render::ui::Ui;
+use voxelcraft::camera::{FovModifier, fov_target};
+use voxelcraft::session::PlayerSession;
+use voxelcraft::text::Text;
+
+/// Java's client starts a player at the cooldown the server sends with a
+/// new level (`Player.getDimensionChangingDelay`), so the portal it stands
+/// in after a trip doesn't start its purple again.
+const PORTAL_COOLDOWN: u8 = 10;
+
+#[derive(Default)]
+pub(super) struct View {
+    pub fov: FovModifier,
+    /// The field of view drawn last, for the locator bar over it.
+    pub drawn_fov: std::cell::Cell<Option<f32>>,
+    /// The eye this frame is drawn from.
+    pub eye: std::cell::Cell<Option<super::screen_effects::Eye>>,
+    pub distortion: Distortion,
+    pub name: HeldName,
+    pub bar: ActionBar,
+    pub pops: Pops,
+    pub activation: Option<Activation>,
+    /// `totems_used` last tick, once there was one.
+    totems: Option<u32>,
+    portal_cooldown: u8,
+}
+
+/// The settings a view's tick reads.
+#[derive(Clone, Copy)]
+pub(super) struct Options {
+    pub fov_effects: f32,
+    /// Notification Time (`notificationDisplayTime`).
+    pub notification_time: f64,
+}
+
+impl View {
+    /// One client tick of the player `session` looking through this view
+    /// (`Camera.tickFov`, `Hud.tick`, `ScreenEffectRenderer.tick`).
+    /// `screen` is whether a screen covers the hotbar.
+    pub fn tick(&mut self, session: &PlayerSession, selected: usize, first_person: bool, screen: bool, o: Options) {
+        self.fov.tick(fov_target(&session.player, session.using(selected), first_person, o.fov_effects));
+        self.name.tick(session.inventory.get(selected), o.notification_time);
+        self.bar.ticks = self.bar.ticks.saturating_sub(1);
+        self.pops.tick(&session.inventory, screen);
+        if let Some(a) = &mut self.activation {
+            a.ticks -= 1;
+            if a.ticks == 0 {
+                self.activation = None;
+            }
+        }
+        let used = session.vitals.totems_used;
+        if self.totems.replace(used).is_some_and(|before| used > before) {
+            self.activation = Some(Activation::totem());
+        }
+    }
+
+    /// This frame's hands: with the field of view they are drawn in, and the
+    /// item spinning up, which shows with no hands at all but goes with the
+    /// HUD (`hud`).
+    pub fn hands(&self, hands: Option<Hand>, hud_fov: f32, alpha: f32, hud: bool) -> Option<Hand> {
+        let activation = self.activation.filter(|_| hud).map(|a| a.draw(alpha));
+        if hands.is_none() && activation.is_none() {
+            return None;
+        }
+        let hands = hands.unwrap_or_else(|| Hand { invisible: true, ..Default::default() });
+        Some(Hand { fov: Some(hud_fov.to_radians()), activation, ..hands })
+    }
+
+    /// The player arrives in another level.
+    pub fn arrive(&mut self) {
+        self.distortion.reset();
+        self.portal_cooldown = PORTAL_COOLDOWN;
+    }
+
+    /// `Entity.setAsInsidePortal` for a player whose trips are counted
+    /// elsewhere (a LAN guest's by its host, a split-screen player's with
+    /// the host's): whether the view shows the Nether portal it touches.
+    pub fn touch_portal(&mut self, touching: bool) -> bool {
+        if self.portal_cooldown > 0 {
+            self.portal_cooldown = if touching { PORTAL_COOLDOWN } else { self.portal_cooldown - 1 };
+            return false;
+        }
+        touching
+    }
+}
+
+/// `Hud.extractSelectedItemName`: the held stack's name, for two seconds
+/// after the selected stack becomes another item or gets another name.
+#[derive(Default)]
+pub(super) struct HeldName {
+    last: Option<Stack>,
+    title: Text,
+    ticks: u32,
+}
+
+impl HeldName {
+    fn tick(&mut self, held: Option<Stack>, notification_time: f64) {
+        let Some(stack) = held else {
+            *self = Self::default();
+            return;
+        };
+        self.ticks = self.ticks.saturating_sub(1);
+        if self.last == Some(stack) {
+            return;
+        }
+        let title = super::item_title(&stack);
+        if self.last.is_none_or(|last| last.item != stack.item) || self.title != title {
+            self.ticks = (40.0 * notification_time) as u32;
+        }
+        (self.last, self.title) = (Some(stack), title);
+    }
+
+    /// The name in its rarity's colour and how opaque it is, while it shows.
+    pub fn shown(&self) -> Option<(Text, f32)> {
+        let stack = self.last.filter(|_| self.ticks > 0)?;
+        Some((self.title.clone().in_color(super::rarity_rgb(&stack)), (self.ticks as f32 / 10.0).min(1.0)))
+    }
+}
+
+/// `Gui.setOverlayMessage`: the line above the hotbar's name, three seconds
+/// long, its last second fading.
+#[derive(Default)]
+pub(super) struct ActionBar {
+    text: Text,
+    ticks: u32,
+    /// "Now Playing" runs through the colours.
+    animated: bool,
+}
+
+impl ActionBar {
+    const TICKS: u32 = 60;
+
+    pub fn show(&mut self, text: Text) {
+        *self = Self { text, ticks: Self::TICKS, animated: false };
+    }
+
+    /// `setNowPlaying`.
+    pub fn now_playing(&mut self, text: Text) {
+        *self = Self { text, ticks: Self::TICKS, animated: true };
+    }
+
+    /// The line and its colour `alpha` of the way through the tick.
+    pub fn shown(&self, alpha: f32) -> Option<(&Text, [f32; 4])> {
+        let t = self.ticks as f32 - alpha;
+        let opacity = (t / 20.0).min(1.0);
+        (self.ticks > 0 && opacity > 0.0).then(|| {
+            let [r, g, b] = if self.animated { hsv(t / 50.0, 0.7, 0.6) } else { [1.0; 3] };
+            (&self.text, [r, g, b, opacity])
+        })
+    }
+}
+
+/// `Mth.hsvToRgb`, for a hue of any size.
+fn hsv(hue: f32, saturation: f32, value: f32) -> [f32; 3] {
+    [5.0, 3.0, 1.0].map(|n: f32| {
+        let k = (n + hue * 6.0).rem_euclid(6.0);
+        value - value * saturation * k.min(4.0 - k).clamp(0.0, 1.0)
+    })
+}
+
+/// `ItemStack.popTime` for the nine hotbar slots and the off-hand: a slot
+/// that held nothing, or fewer, when more arrived squashes for five ticks
+/// (`ClientPacketListener.handleContainerSetSlot`).
+#[derive(Default)]
+pub(super) struct Pops {
+    last: Option<[u8; Self::SLOTS]>,
+    ticks: [u8; Self::SLOTS],
+}
+
+impl Pops {
+    const SLOTS: usize = 10;
+    pub const OFFHAND: usize = 9;
+    const TICKS: u8 = 5;
+
+    /// Moves in an open screen are the player's own and pop nothing.
+    fn tick(&mut self, inventory: &Inventory, screen: bool) {
+        let now: [u8; Self::SLOTS] = std::array::from_fn(|i| {
+            let stack = if i == Self::OFFHAND { inventory.offhand } else { inventory.get(i) };
+            stack.map_or(0, |s| s.count)
+        });
+        for (i, ticks) in self.ticks.iter_mut().enumerate() {
+            *ticks = ticks.saturating_sub(1);
+            if !screen && self.last.is_some_and(|last| now[i] > last[i]) {
+                *ticks = Self::TICKS;
+            }
+        }
+        self.last = Some(now);
+    }
+
+    /// `Hud.extractSlot`: squashes what was drawn since `start`, the model of
+    /// the stack in `slot` whose 16 pixels begin at (x, y).
+    pub fn squash(&self, slot: usize, alpha: f32, ui: &mut Ui, start: usize, (x, y): (f32, f32)) {
+        let pop = f32::from(self.ticks[slot]) - alpha;
+        if pop <= 0.0 {
+            return;
+        }
+        let squeeze = 1.0 + pop / 5.0;
+        let (sx, sy) = (1.0 / squeeze, (squeeze + 1.0) / 2.0);
+        let (cx, cy) = (x + 8.0, y + 12.0);
+        ui.transform_since(start, |px, py| (cx + (px - cx) * sx, cy + (py - cy) * sy));
+    }
+}
+
+/// `ScreenEffectRenderer.displayItemActivation`: an item spinning up over
+/// the view for 40 ticks (a totem of undying that saved this player).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Activation {
+    pub stack: Stack,
+    pub ticks: u32,
+    /// Where it swings out to, -1 to 1 across and up.
+    pub off: [f32; 2],
+}
+
+impl Activation {
+    pub const TICKS: u32 = 40;
+
+    fn totem() -> Self {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let mut rng = voxelcraft::entity::Rng::new(now.map_or(0, |d| d.as_nanos() as u64));
+        let mut roll = || rng.next_f32() * 2.0 - 1.0;
+        Self { stack: Stack::new(crate::item::Item::TOTEM_OF_UNDYING, 1), ticks: Self::TICKS, off: [roll(), roll()] }
+    }
+
+    /// How it is drawn `alpha` of the way through the tick.
+    pub fn draw(&self, alpha: f32) -> crate::render::hand::Activation {
+        crate::render::hand::Activation {
+            stack: self.stack,
+            progress: (((Self::TICKS - self.ticks) as f32 + alpha) / Self::TICKS as f32).min(1.0),
+            off: self.off,
+        }
+    }
+}
+
+impl Game {
+    /// The view tick of the host and of every split-screen player, once
+    /// each has had this tick's gameplay.
+    pub(super) fn tick_views(&mut self) {
+        let o = Options { fov_effects: self.settings.fov_effects, notification_time: self.settings.notification_time };
+        let screen = self.inventory_open || self.menu.is_open();
+        self.view.tick(&self.session, self.body.actions.selected, self.camera.first_person(), screen, o);
+        let names: Vec<String> = self.followed().map(|(name, _)| name.clone()).collect();
+        for name in names {
+            let screen = self.pad_menu(&name).is_some();
+            let Some(bot) = self.agents.players.get_mut(&name) else { continue };
+            let a = &bot.agent;
+            bot.view.tick(&a.session, a.selected, bot.camera.first_person(), screen, o);
+            // The host's own is part of its travel (`Game::portal_effect`).
+            let touching = touches_nether_portal(&self.world, &a.session);
+            let in_portal = bot.view.touch_portal(touching);
+            let nausea = a.vitals.effects.get(voxelcraft::simulation::effects::Effect::Nausea).map(|e| e.ticks);
+            bot.view.distortion.tick(nausea, in_portal);
+        }
+    }
+}
+
+/// Whether the player stands in a Nether portal it could go through.
+pub(super) fn touches_nether_portal(world: &crate::world::World, s: &PlayerSession) -> bool {
+    use crate::world::portal::PortalKind;
+    use voxelcraft::entity::portal_travel::touched_portal;
+    if !s.mode.uses_portals() || s.vitals.is_dead() || s.player.vehicle.is_some() {
+        return false;
+    }
+    let (min, max) = s.player.collision_shape().aabb(s.player.pos);
+    matches!(touched_portal(world, min, max), Some((PortalKind::Nether, _)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::item::Item;
+
+    fn named(item: Item, count: u8) -> Option<Stack> {
+        Some(Stack::new(item, count))
+    }
+
+    /// `Hud.tick`: another item or name starts the timer, more of the same
+    /// doesn't, and an empty hand ends it.
+    #[test]
+    fn the_held_name_shows_when_the_stack_becomes_something_else() {
+        let mut name = HeldName::default();
+        name.tick(named(Item::STICK, 1), 1.0);
+        assert_eq!(name.ticks, 40);
+        for _ in 0..31 {
+            name.tick(named(Item::STICK, 1), 1.0);
+        }
+        let (_, opacity) = name.shown().unwrap();
+        assert!((opacity - 0.9).abs() < 1e-6, "the last ten ticks fade: {opacity}");
+        name.tick(named(Item::STICK, 5), 1.0);
+        assert_eq!(name.ticks, 8, "more sticks are still sticks");
+        // The slot didn't change, but what is in it did.
+        name.tick(named(Item::BREAD, 1), 2.5);
+        assert_eq!((name.ticks, name.shown().unwrap().0.as_str()), (100, "Bread"));
+        name.tick(None, 1.0);
+        assert!(name.shown().is_none());
+        name.tick(named(Item::BREAD, 1), 1.0);
+        assert_eq!(name.ticks, 40, "back in the hand");
+    }
+
+    /// `extractOverlayMessage`: opaque for two seconds, then a second's fade.
+    #[test]
+    fn the_action_bar_lasts_three_seconds() {
+        let mut bar = ActionBar::default();
+        assert!(bar.shown(0.0).is_none());
+        bar.show(Text::plain("Respawn point set"));
+        assert_eq!(bar.shown(0.0).unwrap().1, [1.0; 4]);
+        bar.ticks = 10;
+        assert_eq!(bar.shown(0.0).unwrap().1[3], 0.5);
+        assert!((bar.shown(0.5).unwrap().1[3] - 0.475).abs() < 1e-6);
+        bar.ticks = 0;
+        assert!(bar.shown(0.0).is_none());
+        // `Mth.hsvToRgb(0, 0.7, 0.6)` is a dark red, a third on green.
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5);
+        assert!(near(hsv(0.0, 0.7, 0.6), [0.6, 0.18, 0.18]));
+        assert!(near(hsv(1.0 / 3.0, 0.7, 0.6), [0.18, 0.6, 0.18]));
+        assert!(near(hsv(1.0 + 2.0 / 3.0, 0.7, 0.6), [0.18, 0.18, 0.6]));
+        bar.now_playing(Text::plain("Now Playing: C418 - cat"));
+        assert_ne!(bar.shown(0.0).unwrap().1[..3], [1.0; 3]);
+    }
+
+    /// `handleContainerSetSlot` pops a slot that was empty or held fewer.
+    #[test]
+    fn an_arriving_stack_pops_its_slot() {
+        let mut inventory = Inventory::default();
+        inventory.slots[2] = named(Item::STICK, 3);
+        let mut pops = Pops::default();
+        pops.tick(&inventory, false);
+        assert_eq!(pops.ticks, [0; 10], "joining pops nothing");
+        inventory.slots[2] = named(Item::STICK, 4);
+        inventory.slots[5] = named(Item::BREAD, 1);
+        inventory.offhand = named(Item::SHIELD, 1);
+        pops.tick(&inventory, false);
+        assert_eq!(pops.ticks, [0, 0, 5, 0, 0, 5, 0, 0, 0, 5]);
+        inventory.slots[2] = named(Item::STICK, 1);
+        pops.tick(&inventory, false);
+        assert_eq!(pops.ticks, [0, 0, 4, 0, 0, 4, 0, 0, 0, 4], "using one pops nothing");
+        inventory.slots[0] = named(Item::STICK, 1);
+        pops.tick(&inventory, true);
+        assert_eq!(pops.ticks[0], 0, "moved in a screen");
+        // At its fullest: half as wide, half as tall again.
+        pops.ticks[0] = 5;
+        let mut ui = Ui::with_scale(400.0, 400.0, 1.0);
+        ui.rect(100.0, 100.0, 16.0, 16.0, [1.0; 4]);
+        pops.squash(0, 0.0, &mut ui, 0, (100.0, 100.0));
+        let at = |v: &crate::render::ui::UiVertex| ((v.pos[0] + 1.0) * 200.0, (1.0 - v.pos[1]) * 200.0);
+        let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3;
+        assert!(near(at(&ui.verts[0]), (104.0, 94.0)), "{:?}", at(&ui.verts[0]));
+        assert!(near(at(&ui.verts[2]), (112.0, 118.0)), "{:?}", at(&ui.verts[2]));
+    }
+
+    /// The portal a trip ends in stays clear until it is left.
+    #[test]
+    fn the_portal_arrived_in_shows_no_purple() {
+        let mut view = View::default();
+        assert!(view.touch_portal(true));
+        view.arrive();
+        for _ in 0..40 {
+            assert!(!view.touch_portal(true));
+        }
+        for _ in 0..10 {
+            assert!(!view.touch_portal(false));
+        }
+        assert!(view.touch_portal(true));
+    }
+
+    /// A totem used since the last tick spins up for 40 ticks; the count a
+    /// view first sees doesn't.
+    #[test]
+    fn a_used_totem_spins_up_over_the_view() {
+        let mut session = PlayerSession::new(voxelcraft::entity::PlayerId::HOST, glam::DVec3::ZERO);
+        session.vitals.totems_used = 3;
+        let o = Options { fov_effects: 1.0, notification_time: 1.0 };
+        let mut view = View::default();
+        view.tick(&session, 0, true, false, o);
+        assert!(view.activation.is_none());
+        session.vitals.totems_used = 4;
+        view.tick(&session, 0, true, false, o);
+        let shown = view.activation.unwrap();
+        assert_eq!((shown.stack.item, shown.ticks), (Item::TOTEM_OF_UNDYING, 40));
+        assert!(shown.off.iter().all(|v| (-1.0..=1.0).contains(v)));
+        assert_eq!(shown.draw(0.0).progress, 0.0);
+        for _ in 0..39 {
+            view.tick(&session, 0, true, false, o);
+        }
+        assert_eq!(view.activation.unwrap().draw(1.0).progress, 1.0);
+        view.tick(&session, 0, true, false, o);
+        assert!(view.activation.is_none());
+    }
+}

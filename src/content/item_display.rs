@@ -527,6 +527,57 @@ pub const TRIDENT_IN_HAND: Display = Display {
 pub const TRIDENT_THROWING: Display =
     Display { third_person: t([0.0, 90.0, 180.0], [8.0, -17.0, 9.0], 1.0), ..TRIDENT_IN_HAND };
 
+/// v1.14 Track 7: `item/shield_blocking`, the shield's model while it is
+/// used (`minecraft:using_item`); its icon is the shield's.
+pub const SHIELD_BLOCKING: Display = Display {
+    first_person: t([0.0, 180.0, -5.0], [-15.0, 3.25, -11.0], 1.25),
+    third_person: t([45.0, 155.0, 0.0], [-3.49, 11.0, -2.0], 1.0),
+    ..SHIELD
+};
+
+/// v1.14 Track 7: `item/tooting_goat_horn`, the horn while it is blown.
+pub const TOOTING_GOAT_HORN: Display = Display {
+    first_person: t([0.0, -55.0, -5.0], [-1.0, -2.5, -7.5], 1.0),
+    third_person: t([0.0, -125.0, 0.0], [-1.0, 2.0, 2.0], 0.5),
+    ..GOAT_HORN
+};
+
+/// v1.14 Track 7: `item/brush_brushing_0`, `_1` and `_2`, the brush's three
+/// places in a stroke.
+pub const BRUSHING: [Display; 3] = [
+    Display { third_person: t([0.0, 0.0, 0.0], [4.0, 2.0, 0.0], 0.9), ..BRUSH },
+    Display { third_person: t([0.0, 0.0, 45.0], [0.0, 4.0, 0.0], 0.9), ..BRUSH },
+    Display { third_person: t([0.0, 0.0, 90.0], [-4.0, 2.0, 0.0], 0.9), ..BRUSH },
+];
+
+/// v1.14 Track 7: `item/spyglass_in_hand`'s `head` transform: a player
+/// looking through a spyglass has it at the eye (`renderItemHeldToEye`).
+pub const SPYGLASS_AT_EYE: Transform = t([90.0, 0.0, 0.0], [0.0, 0.0, -16.0], 1.6);
+
+/// v1.14 Track 7: the display `stack` is held with while it is used
+/// (`minecraft:using_item`, and the brush's `use_cycle` with `remaining`
+/// ticks of use left), else [`held`]'s.
+pub fn in_use(stack: &Stack, animation: crate::content::item_use::UseAnimation, remaining: u32) -> Display {
+    use crate::content::item_use::UseAnimation as Use;
+    if crate::resource_pack::models::item_display_for(stack).is_some() {
+        return held(stack);
+    }
+    match animation {
+        Use::Block if stack.item == Item::SHIELD => SHIELD_BLOCKING,
+        Use::Trident => TRIDENT_THROWING,
+        Use::TootHorn => TOOTING_GOAT_HORN,
+        // `items/brush.json`: a tenth of the ten-tick cycle's place, with
+        // thresholds at 0.25, 0.5 and 0.75.
+        Use::Brush => match remaining % 10 {
+            0..=2 => BRUSH,
+            3..=4 => BRUSHING[0],
+            5..=7 => BRUSHING[1],
+            _ => BRUSHING[2],
+        },
+        _ => held(stack),
+    }
+}
+
 /// v1.3 Track 3 (UX-03c): `item/spear_in_hand`'s display (the hands; the
 /// other contexts keep `item/generated`'s, which Java draws there).
 pub const SPEAR_IN_HAND: Display = Display {
@@ -547,6 +598,7 @@ pub const SPEAR_IN_HAND: Display = Display {
 /// `ItemTransforms` falls back to the right hand's.
 pub fn left_hand(display: &Display, context: Context) -> Transform {
     const TRIDENT_FIRST: Transform = t([0.0, 90.0, -25.0], [13.0, 17.0, 1.0], 1.0);
+    const BRUSH_FIRST: Transform = t([55.0, -85.0, 0.0], [8.0, 0.5, -5.5], 1.0);
     const BLOCK_FIRST: Transform = t([0.0, 225.0, 0.0], [0.0, 0.0, 0.0], 0.4);
     let own: (Option<Transform>, Option<Transform>) = if *display == TRIDENT_IN_HAND {
         (Some(TRIDENT_FIRST), Some(t([0.0, 60.0, 0.0], [3.0, 17.0, 12.0], 1.0)))
@@ -566,8 +618,17 @@ pub fn left_hand(display: &Display, context: Context) -> Transform {
         (Some(t([0.0, 180.0, 5.0], [10.0, 0.0, -10.0], 1.25)), Some(t([0.0, 90.0, 0.0], [10.0, 6.0, 12.0], 1.0)))
     } else if *display == GOAT_HORN {
         (Some(t([0.0, 90.0, -25.0], [1.13, 3.2, 1.13], 0.68)), Some(t([0.0, 0.0, 0.0], [0.0, 3.0, 1.0], 0.55)))
+    } else if *display == SHIELD_BLOCKING {
+        (Some(t([0.0, 180.0, -5.0], [5.0, 5.0, -11.0], 1.25)), Some(t([45.0, 155.0, 0.0], [11.51, 7.0, 2.5], 1.0)))
+    } else if *display == TOOTING_GOAT_HORN {
+        (Some(t([0.0, 115.0, 5.0], [0.0, -2.5, -7.5], 1.0)), Some(t([0.0, 55.0, 0.0], [-1.0, 2.0, 2.0], 0.5)))
+    } else if *display == BRUSHING[0] {
+        (Some(BRUSH_FIRST), Some(t([0.0, 0.0, 0.0], [-4.0, 2.0, 0.0], 0.9)))
+    } else if *display == BRUSHING[2] {
+        (Some(BRUSH_FIRST), Some(t([0.0, 0.0, -90.0], [4.0, 2.0, 0.0], 0.9)))
     } else if *display == BRUSH {
-        (Some(t([55.0, -85.0, 0.0], [8.0, 0.5, -5.5], 1.0)), Some(t([0.0, 0.0, -45.0], [0.0, 4.0, 0.0], 0.9)))
+        // `brush_brushing_1` holds it as the brush at rest does.
+        (Some(BRUSH_FIRST), Some(t([0.0, 0.0, -45.0], [0.0, 4.0, 0.0], 0.9)))
     } else if *display == SPEAR_IN_HAND {
         (Some(t([-20.0, -90.0, 35.0], [3.13, 2.0, 0.13], 1.36)), Some(t([5.0, -270.0, 40.0], [0.0, 2.0, 2.0], 1.7)))
     } else if *display == THIN_BLOCK {

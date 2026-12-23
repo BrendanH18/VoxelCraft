@@ -348,7 +348,7 @@ fn glow(p: &crate::particles::Particle) -> f32 {
     match p.style {
         Kind::Lava | Kind::FireworkSpark => 1.5,
         Kind::Flame | Kind::SoulFlame => 1.0,
-        Kind::EndRod => 0.9,
+        Kind::EndRod | Kind::Totem => 0.9,
         Kind::Soul | Kind::FireworkFlash => 0.75,
         Kind::Portal | Kind::Glyph | Kind::Nautilus | Kind::GlowSquidInk => 0.6,
         Kind::DragonBreath => 0.5,

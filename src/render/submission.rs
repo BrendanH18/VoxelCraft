@@ -62,7 +62,7 @@ macro_rules! phases {
 phases! {
     Sun,ActorShadows,Reflection,Portrait,Mask,Opaque,Cutout,Cross,
     Actors,Models,Particles,Sky,Selection,Translucent,Clouds,Weather,
-    Border,Outline,Edges,Hands,Hud,Blur,Menu,Title,Present,
+    Border,Outline,Names,Edges,Hands,Hud,Blur,Menu,Title,Present,
     Occlusion,Shafts,Bloom,Resolve,
     // Round 2's stages (post/), in their order.
     Contact,Tint,Reflections,CloudVolume,Mist,Haze,Temporal,Focus,Motion,

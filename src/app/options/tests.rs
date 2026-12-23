@@ -541,8 +541,8 @@ fn accessibility_sliders_use_javas_labels_and_curves() {
     screen.activate(&mut host, accessibility::Id::HideSplashTexts);
     assert!(host.settings.hide_splash_texts);
     assert_eq!(label(&screen, &host, accessibility::Id::HideSplashTexts), "Hide Splash Texts: ON");
-    assert_eq!(crate::app::fov_effects(1.2, 0.0), 1.0, "FOV Effects OFF keeps the FOV");
-    assert!((crate::app::fov_effects(1.2, 0.5) - 1.1).abs() < 1e-6);
+    assert_eq!(voxelcraft::camera::fov_effects(1.2, 0.0), 1.0, "FOV Effects OFF keeps the FOV");
+    assert!((voxelcraft::camera::fov_effects(1.2, 0.5) - 1.1).abs() < 1e-6);
 }
 
 /// v1.0 R17b: Skin Customization lists Java's parts in Java's order,

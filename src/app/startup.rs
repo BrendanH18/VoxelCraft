@@ -526,7 +526,7 @@ impl Game {
             screen_mouse: Default::default(),
             frame_limit: Default::default(),
             menu_moves: false,
-            distortion: Default::default(),
+            view: Default::default(),
             lightmap_clock: Default::default(),
             end_flash: Default::default(),
             end_flash_sound: None,
@@ -607,7 +607,6 @@ impl Game {
             cpu_ms: 0.0,
             show_debug: args.debug_overlay,
             debug_key_used: false,
-            popup: (voxelcraft::text::Text::new(), now - Duration::from_secs(10)),
             save_error: None,
             screenshot: args.screenshot.clone(),
             // v0.18 Track 7: a world this game hosts takes its icon; scripted

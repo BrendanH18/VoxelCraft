@@ -153,8 +153,6 @@ pub struct Player {
     pub glider_used: bool,
     /// `ElytraAnimationState`: the wings' x, y and z rotations a tick ago and now.
     pub elytra_rot: [[f32; 3]; 2],
-    /// `GameRenderer`'s previous and current field-of-view modifier.
-    fov: (f32, f32),
     /// v1.0 Track 9: the Auto-Jump option (`autoJump`), copied in by the
     /// client that drives this player (`LocalPlayer.autoJumpEnabled`).
     pub auto_jump: bool,
@@ -359,7 +357,6 @@ impl Player {
             kinetic_damage: 0.0,
             glider_used: false,
             elytra_rot: [ELYTRA_REST; 2],
-            fov: (1.0, 1.0),
             auto_jump: false,
             sprint_window: 7,
             sleeping: false,
@@ -567,23 +564,13 @@ impl Player {
         }
     }
 
-    /// `AbstractClientPlayer.getFieldOfViewModifier` before the bow zoom:
-    /// flying widens the view by a tenth, and speed by half its gain over walking.
-    fn target_fov(&self) -> f32 {
+    /// `AbstractClientPlayer.getFieldOfViewModifier` before what is held is
+    /// asked ([`crate::camera::fov_target`]): flying widens the view by a
+    /// tenth, and speed by half its gain over walking.
+    pub fn speed_fov(&self) -> f32 {
         let flying = if self.flying { 1.1 } else { 1.0 };
         let modifier = flying * (self.movement_speed() / 0.1 + 1.0) / 2.0;
         if modifier.is_finite() { modifier } else { 1.0 }
-    }
-
-    /// `GameRenderer.tickFov`: the modifier moves halfway to its target each tick.
-    fn tick_fov(&mut self) {
-        let now = self.fov.1 + (self.target_fov() - self.fov.1) * 0.5;
-        self.fov = (self.fov.1, now.clamp(0.1, 1.5));
-    }
-
-    /// The field-of-view modifier between the last two ticks (`alpha` 0..1).
-    pub fn fov_modifier(&self, alpha: f32) -> f32 {
-        self.fov.0 + (self.fov.1 - self.fov.0) * alpha.clamp(0.0, 1.0)
     }
 
     /// Blocks per tick a rider pushes a slow cart (Java's 0.1 of the walk wish).

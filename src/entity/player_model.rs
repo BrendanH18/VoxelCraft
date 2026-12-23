@@ -91,11 +91,30 @@ pub enum Aim {
     /// `SpearAnimations.thirdPersonHandUse`): ticks used and the spear's
     /// `KineticWeapon`.
     Spear(f32, crate::weapons::spear::Kinetic),
+    /// v1.14 Track 7: a shield held up (`ArmPose.BLOCK`).
+    Block,
+    /// v1.14 Track 7: a spyglass at the eye (`ArmPose.SPYGLASS`).
+    Spyglass,
+    /// v1.14 Track 7: a goat horn being blown (`ArmPose.TOOT_HORN`).
+    TootHorn,
+    /// v1.14 Track 7: a brush (`ArmPose.BRUSH`) with this many ticks of its
+    /// use left, which place it in its stroke.
+    Brush(u32),
 }
 
-/// v1.0 round 2 R1: `SpearAnimations.progress`.
-fn spear_progress(time: f32, start: f32, end: f32) -> f32 {
-    if end == start { if time >= end { 1.0 } else { 0.0 } } else { ((time - start) / (end - start)).clamp(0.0, 1.0) }
+impl Aim {
+    /// The item's display while it is used this way.
+    fn display(self, stack: &crate::inventory::Stack) -> crate::content::item_display::Display {
+        use crate::content::item_use::UseAnimation as Use;
+        let (animation, remaining) = match self {
+            Self::Trident => (Use::Trident, 0),
+            Self::Block => (Use::Block, 0),
+            Self::TootHorn => (Use::TootHorn, 0),
+            Self::Brush(remaining) => (Use::Brush, remaining),
+            _ => (Use::None, 0),
+        };
+        crate::content::item_display::in_use(stack, animation, remaining)
+    }
 }
 
 /// v1.0 round 2 R1: `SpearAnimations.thirdPersonHandUse`'s arm rotation
@@ -127,55 +146,16 @@ pub fn spear_arm_for(
     x = deg * (x / deg).clamp(-120.0, 30.0);
     let mut z = 0.0;
     if time > 0.0 {
-        let raising = k.delay_ticks as f32;
-        let swayed = (k.dismount.max_ticks + k.delay_ticks) as f32;
-        let lowered = (k.knockback.max_ticks + k.delay_ticks) as f32;
-        let raised_back = (k.damage.max_ticks + k.delay_ticks) as f32;
-        let raise = spear_progress(time, 0.0, raising);
-        let (start, middle, end) =
-            (spear_progress(raise, 0.0, 0.5), spear_progress(raise, 0.5, 0.8), spear_progress(raise, 0.8, 1.0));
-        let sway = spear_progress(time, swayed - 20.0, swayed);
-        let lower = out_cubic(in_out_elastic(spear_progress(time - 20.0, lowered - 40.0, lowered)));
-        let back = spear_progress(time, raised_back - 5.0, raised_back);
-        let intensity = 2.0 * out_circ(sway) - 2.0 * in_circ(back);
-        let mth = |a: f32| crate::knockback::mth_sin(f64::from(a));
-        let slow = mth(time * 19.0 * deg) * intensity;
-        let fast = mth(time * 30.0 * deg) * intensity;
-        y += -sign * fast * deg * intensity;
-        z += -sign * slow * deg * intensity * 0.5;
-        x += deg * (-40.0 * start + 30.0 * middle - 20.0 * end + 20.0 * lower + 10.0 * back + 0.6 * slow * intensity);
+        let p = super::spear_pose::UseParams::new(k, time);
+        y += -sign * p.fast * deg * p.intensity;
+        z += -sign * p.slow * deg * p.intensity * 0.5;
+        x += deg
+            * (-40.0 * p.raise_start + 30.0 * p.raise_middle - 20.0 * p.raise_end
+                + 20.0 * p.lower
+                + 10.0 * p.back
+                + 0.6 * p.slow * p.intensity);
     }
     [x, y, z]
-}
-
-/// `Ease.outCubic`.
-fn out_cubic(x: f32) -> f32 {
-    1.0 - (1.0 - x).powi(3)
-}
-
-/// `Ease.outCirc`.
-fn out_circ(x: f32) -> f32 {
-    (1.0 - (x - 1.0) * (x - 1.0)).sqrt()
-}
-
-/// `Ease.inCirc`.
-fn in_circ(x: f32) -> f32 {
-    -(1.0 - x * x).sqrt() + 1.0
-}
-
-/// `Ease.inOutElastic`.
-fn in_out_elastic(x: f32) -> f32 {
-    if x == 0.0 || x == 1.0 {
-        return x;
-    }
-    let pi = f64::from(PI);
-    let x = f64::from(x);
-    let sin = ((20.0 * x - 11.125) * pi * 4.0 / 9.0).sin();
-    if x < 0.5 {
-        (-(2f64.powf(20.0 * x - 10.0) * sin) / 2.0) as f32
-    } else {
-        (2f64.powf(-20.0 * x + 10.0) * sin / 2.0 + 1.0) as f32
-    }
 }
 
 /// Render inputs belong to the view/player, never to a global camera.
@@ -183,7 +163,12 @@ fn in_out_elastic(x: f32) -> f32 {
 pub struct PlayerAppearance {
     pub held: Option<Item>,
     pub swing: f32,
-    pub using: f32,
+    /// v1.14 Track 7: the item in use, whose ticks a resource pack's models
+    /// read ([`Self::aim`] is its pose).
+    pub using: Option<crate::content::item_use::Using>,
+    /// v1.14 Track 7: ticks since a charged spear last hit something
+    /// (`ticksSinceKineticHitFeedback`), which jolts it in the hand.
+    pub since_hit: Option<f32>,
     pub hurt: bool,
     /// Skin is hidden; equipped armor and the held item remain visible.
     pub invisible: bool,
@@ -386,14 +371,63 @@ pub(crate) fn held_item(
 
 /// v1.8 Track 3: the view of a stack in a player's hand seen from outside
 /// (`ItemInHandLayer`): the hand's side, the player's main arm, and
-/// whether the stack is the one they aim (its use ticks aren't known
-/// here, so a pack's pulling models stay at their first).
+/// how long the stack has been used, if it is the one in use.
 fn hand_view(appearance: &PlayerAppearance, left: bool, off: bool) -> crate::resource_pack::models::View {
     use crate::resource_pack::models::{DisplayContext, Holder, View};
     let mut view = View::new(DisplayContext::hand(false, left), Holder::Living).of("player");
     view.left_handed = appearance.left_handed;
-    view.using = (appearance.aim != Aim::None && appearance.aim_off == off).then_some((0, 0));
+    view.using = appearance.using.filter(|u| u.off == off).map(|u| (u.ticks, u.remaining()));
     view
+}
+
+impl PlayerAppearance {
+    /// The swing under way is a spear's jab (`SwingAnimationType.STAB`).
+    fn swing_is_stab(&self) -> bool {
+        let item = if self.swing_off { self.off_stack.map(|s| s.item) } else { self.held };
+        item.is_some_and(crate::weapons::is_spear)
+    }
+
+    /// v1.14 Track 7: `ItemInHandLayer`'s own movement of a spear in the
+    /// main or (`off`) off-hand: its jab, and its charge while it is used.
+    fn spear_in_hand(&self, off: bool, item: Item) -> Mat4 {
+        use super::spear_pose as spear;
+        let swings = self.swing > 0.0 && self.swing_off == off;
+        let jab = if swings && self.swing_is_stab() { spear::third_person_attack(self.swing) } else { Mat4::IDENTITY };
+        let charge = match self.aim {
+            Aim::Spear(held, k) if self.aim_off == off && crate::weapons::is_spear(item) => {
+                spear::third_person_use(k, held, if swings { self.swing } else { 0.0 }, self.since_hit)
+            }
+            _ => Mat4::IDENTITY,
+        };
+        jab * charge
+    }
+
+    /// The using hand (`off`) looks through a spyglass and doesn't swing:
+    /// the glass is drawn at the eye, not in the hand.
+    fn glass_at_eye(&self, off: bool) -> bool {
+        self.aim == Aim::Spyglass && self.aim_off == off && self.swing < 1.0e-5
+    }
+}
+
+/// v1.14 Track 7: `PlayerItemInHandLayer.renderItemHeldToEye`: a spyglass
+/// in use, from the head turned no further than 30 degrees up,
+/// 2.5 pixels toward the arm that holds it.
+fn at_the_eye(head: &Limb, pitch: f32, yaw: f32, left: bool, origin: Vec3, body: Quat) -> Mat4 {
+    let head_x = (-pitch).clamp(-PI / 6.0, FRAC_PI_2);
+    Mat4::from_translation(origin)
+        * Mat4::from_quat(body)
+        * Mat4::from_scale(Vec3::splat(PLAYER_SCALE / 16.0))
+        * Mat4::from_translation(head.pivot)
+        * Mat4::from_quat(Quat::from_rotation_y(yaw) * Quat::from_rotation_x(head_x))
+        // Into Java's frame: y down, the face toward -Z.
+        * Mat4::from_rotation_x(PI)
+        * Mat4::from_scale(Vec3::splat(16.0))
+        * Mat4::from_translation(Vec3::new(0.0, -0.25, 0.0))
+        * Mat4::from_rotation_y(PI)
+        * Mat4::from_scale(Vec3::new(0.625, -0.625, -0.625))
+        * Mat4::from_translation(Vec3::new(if left { -2.5 } else { 2.5 } / 16.0, -0.0625, 0.0))
+        * crate::content::item_display::SPYGLASS_AT_EYE.matrix()
+        * Mat4::from_translation(Vec3::splat(-0.5))
 }
 
 #[derive(Clone, Copy)]
@@ -419,8 +453,12 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
         amount /= (speed * speed * speed).max(1.0);
     }
     let phase = position * 0.6662;
-    let walk_right = (phase + PI).cos() * amount;
-    let walk_left = phase.cos() * amount;
+    // Java's riding pose turns the arms before the item poses, which halve
+    // it or put their own in its place.
+    let riding = player.vehicle.is_some();
+    let ride = if riding { -PI / 5.0 } else { 0.0 };
+    let walk_right = (phase + PI).cos() * amount + ride;
+    let walk_left = phase.cos() * amount + ride;
     // v1.0 R17c: the poses below are worked out for the main arm (`main`)
     // and the other one as Java's `poseRightArm` does for a right-handed
     // player; a left-handed one (`poseLeftArm`, `isRightHanded` false)
@@ -439,10 +477,20 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
     // other only if the first doesn't `affectsOffhandPose`.
     let two_handed = |a: Aim| matches!(a, Aim::Bow | Aim::CrossbowCharge(_) | Aim::CrossbowHold);
     let affects_other = |a: Aim| matches!(a, Aim::Bow | Aim::CrossbowCharge(_) | Aim::CrossbowHold | Aim::Trident);
+    // `HumanoidMobRenderer.usesSpearPose`: a spear at rest is held as one
+    // about to be charged.
+    let rest = |item: Option<Item>| {
+        item.and_then(crate::weapons::spear_tier)
+            .map_or(Aim::None, |tier| Aim::Spear(0.0, crate::weapons::spear::kinetic(tier)))
+    };
+    let (resting, off_resting) = (rest(appearance.held), rest(appearance.off_stack.map(|s| s.item)));
     let (main_aim, off_aim) =
-        if appearance.aim_off { (Aim::None, appearance.aim) } else { (appearance.aim, Aim::None) };
+        if appearance.aim_off { (resting, appearance.aim) } else { (appearance.aim, off_resting) };
+    let main_aim = if main_aim == Aim::None { resting } else { main_aim };
     let off_aim = if two_handed(main_aim) { Aim::None } else { off_aim };
-    let using = |a: Aim| matches!(a, Aim::Bow | Aim::CrossbowCharge(_) | Aim::Trident | Aim::Spear(..));
+    // The other poses touch their own arm alone, so whichever is posed
+    // first makes no difference for them.
+    let using = |a: Aim| matches!(a, Aim::Bow | Aim::CrossbowCharge(_) | Aim::Trident);
     let off_first = if using(main_aim) {
         false
     } else if using(off_aim) {
@@ -459,14 +507,30 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
     if pose_off && off_aim == Aim::None && appearance.off_stack.is_some() {
         other = other * 0.5 - PI / 10.0;
     }
-    if appearance.using > 0.0 {
-        main = -FRAC_PI_2 - player.pitch;
-    }
     // Java's ranged arm poses (`HumanoidModel.poseRightArm` and `AnimationUtils`),
     // with its Y rotations negated for this model's flipped axes.
     let head_yaw = angle(player.animation.body_yaw - player.yaw) * if lh { -1.0 } else { 1.0 };
     let (mut main_yaw, mut other_yaw) = (None, None);
     let (mut main_spear_z, mut off_spear_z) = (0.0, 0.0);
+    // `head.xRot`, down positive: a glider's head is held back.
+    let head_x = if player.fall_flying { -std::f32::consts::FRAC_PI_4 } else { -player.pitch };
+    let crouch = !riding && player.pose == PlayerPose::Crouching;
+    // v1.14 Track 7: `poseBlockingArm` and the spyglass, horn and brush
+    // cases of `poseRightArm` (`side` 1) and `poseLeftArm` (-1): the arm's
+    // pitch from its walk swing, and this model's turn.
+    let held_up = |aim: Aim, walk: f32, side: f32| match aim {
+        Aim::Block => Some((
+            walk * 0.5 - 0.942_477_9 + head_x.clamp(-4.0 * PI / 9.0, 0.436_332_32),
+            side * PI / 6.0 + head_yaw.clamp(-PI / 6.0, PI / 6.0),
+        )),
+        Aim::Spyglass => Some((
+            (head_x - 1.919_862_2 - if crouch { PI / 12.0 } else { 0.0 }).clamp(-2.4, 3.3),
+            head_yaw + side * PI / 12.0,
+        )),
+        Aim::TootHorn => Some((head_x.clamp(-1.2, 1.2) - 1.483_529_8, head_yaw + side * PI / 6.0)),
+        Aim::Brush(_) => Some((walk * 0.5 - PI / 5.0, 0.0)),
+        _ => None,
+    };
     // v1.2 Track 7: an off-hand use pose is `poseLeftArm`'s for a
     // right-handed player (each mirrored with the arms for a left-handed one).
     match off_aim {
@@ -496,10 +560,13 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
             other_yaw = Some(-y);
             off_spear_z = -z;
         }
-        Aim::None => {}
+        aim => {
+            if let Some((pitch, yaw)) = held_up(aim, other_walk, -1.0) {
+                (other, other_yaw) = (pitch, Some(yaw));
+            }
+        }
     }
     match main_aim {
-        Aim::None => {}
         Aim::Bow => {
             (main, other) = (-FRAC_PI_2 - player.pitch, -FRAC_PI_2 - player.pitch);
             (main_yaw, other_yaw) = (Some(0.1 + head_yaw), Some(-0.5 + head_yaw));
@@ -529,6 +596,11 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
             main_yaw = Some(-y);
             main_spear_z = -z;
         }
+        aim => {
+            if let Some((pitch, yaw)) = held_up(aim, main_walk, 1.0) {
+                (main, main_yaw) = (pitch, Some(yaw));
+            }
+        }
     }
     let mirror = |yaw: Option<f32>| if lh { yaw.map(|y| -y) } else { yaw };
     let (mut right_arm, mut left_arm, right_yaw, left_yaw, right_z, left_z) = if lh {
@@ -544,23 +616,24 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
     let attack = appearance.swing.clamp(0.0, 1.0);
     let turn = (attack.sqrt() * TAU).sin() * 0.2 * if swing_left { -1.0 } else { 1.0 };
     let ease = 1.0 - (1.0 - attack).powi(4);
-    let hit = (ease * PI).sin() * 1.2 + (attack * PI).sin() * (player.pitch + 0.7) * 0.75;
+    // v1.14 Track 7: a spear jabs (`SwingAnimationType.STAB`,
+    // `thirdPersonAttackHand`): its arm alone moves, back and forward.
+    let stab = attack > 0.0 && appearance.swing_is_stab();
+    let hit = if stab {
+        -super::spear_pose::third_person_attack_arm(attack)
+    } else {
+        (ease * PI).sin() * 1.2 + (attack * PI).sin() * (player.pitch + 0.7) * 0.75
+    };
     if swing_left {
         left_arm -= hit;
     } else {
         right_arm -= hit;
     }
-    left_arm += turn;
-    let (right_attack, left_attack) =
-        if swing_left { (0.0, (attack * PI).sin() * 0.4) } else { ((attack * PI).sin() * 0.4, 0.0) };
-    let (right_turn, left_turn) = if swing_left { (turn, turn * 3.0) } else { (turn * 3.0, turn) };
-    let riding = player.vehicle.is_some();
-    if riding {
-        right_arm -= std::f32::consts::PI / 5.;
-        left_arm -= std::f32::consts::PI / 5.;
-    }
+    let (arm_turn, across) = if stab { (0.0, 0.0) } else { (turn, (attack * PI).sin() * 0.4) };
+    left_arm += arm_turn;
+    let (right_attack, left_attack) = if swing_left { (0.0, across) } else { (across, 0.0) };
+    let (right_turn, left_turn) = if swing_left { (arm_turn, arm_turn * 3.0) } else { (arm_turn * 3.0, arm_turn) };
     let swim = if riding { 0. } else { player.swim_amount };
-    let crouch = !riding && player.pose == PlayerPose::Crouching;
     if crouch {
         right_arm += 0.4;
         left_arm += 0.4;
@@ -583,6 +656,10 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
     let ticks = time * 20.0;
     let idle_x = (ticks * 0.067).sin() * 0.05;
     let idle_z = (ticks * 0.09).cos() * 0.05 + 0.05;
+    // A spyglass is held still at the eye: no `bobModelPart` for its arm.
+    let still = |aim: Aim| if aim == Aim::Spyglass { 0.0 } else { 1.0 };
+    let (main_idle, other_idle) = (still(main_aim), still(off_aim));
+    let (right_idle, left_idle) = if lh { (other_idle, main_idle) } else { (main_idle, other_idle) };
     let arm_y = if crouch { 18.8 } else { 22.0 };
     let head_y = if crouch { 19.8 } else { 24.0 };
     let (leg_y, leg_z) = if swim > 0.5 {
@@ -623,14 +700,18 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
             [-3.0, -10.0, -2.0],
             [1.0, 2.0, 2.0],
             [40.0, 16.0],
-            ry(right_yaw.unwrap_or(right_turn)) * rx(right_arm + idle_x) * rz(-right_attack + idle_z + right_z),
+            ry(right_yaw.unwrap_or(0.0) + right_turn)
+                * rx(right_arm + idle_x * right_idle)
+                * rz(-right_attack + idle_z * right_idle + right_z),
         ),
         limb(
             [turn.cos() * 5.0, arm_y, turn.sin() * 5.0],
             [-1.0, -10.0, -2.0],
             [3.0, 2.0, 2.0],
             [32.0, 48.0],
-            ry(left_yaw.unwrap_or(left_turn)) * rx(left_arm - idle_x) * rz(-left_attack - idle_z + left_z),
+            ry(left_yaw.unwrap_or(0.0) + left_turn)
+                * rx(left_arm - idle_x * left_idle)
+                * rz(-left_attack - idle_z * left_idle + left_z),
         ),
         limb(
             [-1.9, leg_y, leg_z],
@@ -869,6 +950,15 @@ pub fn build_player(
     };
     let (right, left) = (grip(skinned[2], false), grip(skinned[3], true));
     let (main_arm, off_arm) = if appearance.left_handed { (left, right) } else { (right, left) };
+    // A movement worked out for the right hand, for the `left` one.
+    let sided = |m: Mat4, left: bool| {
+        let mirror = Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0));
+        if left { mirror * m * mirror } else { m }
+    };
+    let at_eye = |left: bool| {
+        let yaw = angle(player.animation.body_yaw - player.yaw);
+        at_the_eye(&parts[0], if player.fall_flying { FRAC_PI_2 / 2.0 } else { player.pitch }, yaw, left, origin, body)
+    };
     if let Some(item) = appearance.held {
         // v1.0 gap track 6c: the item's own model (a block's boxes, a 3D
         // item mesh or the extruded sprite) with its third-person display
@@ -882,13 +972,14 @@ pub fn build_player(
         let mut model =
             held_item(stack, hand, lighting, appearance.held_statue, appearance.held_icon, appearance.held_tint, view);
         // v1.0 gap track 6e: Java's trident item definition switches to
-        // `item/trident_throwing` while it is used (`minecraft:using_item`).
-        let display = if appearance.aim == Aim::Trident && !appearance.aim_off && item == crate::weapons::TRIDENT {
-            crate::content::item_display::TRIDENT_THROWING
-        } else {
-            crate::content::item_display::held(&stack)
-        };
-        model.transform = hand * hand_display(&display, left);
+        // `item/trident_throwing` while it is used (`minecraft:using_item`);
+        // v1.14 Track 7: the shield's, horn's and brush's likewise.
+        let aim = if appearance.aim_off { Aim::None } else { appearance.aim };
+        model.transform =
+            hand * sided(appearance.spear_in_hand(false, item), left) * hand_display(&aim.display(&stack), left);
+        if appearance.glass_at_eye(false) {
+            model.transform = at_eye(left);
+        }
         out.push_held(model);
     }
     if let Some(stack) = appearance.off_stack {
@@ -902,12 +993,12 @@ pub fn build_player(
         let hand = third_person_hand(off_arm.pivot, off_arm.rot, origin, body, PLAYER_SCALE, false)
             * if left { Mat4::from_translation(Vec3::new(-2.0, 0.0, 0.0) / 16.0) } else { Mat4::IDENTITY };
         // v1.2 Track 7: a trident charged in the off-hand is its throwing model.
-        let display = if appearance.aim == Aim::Trident && appearance.aim_off && stack.item == crate::weapons::TRIDENT {
-            crate::content::item_display::TRIDENT_THROWING
+        let aim = if appearance.aim_off { appearance.aim } else { Aim::None };
+        let transform = if appearance.glass_at_eye(true) {
+            at_eye(left)
         } else {
-            crate::content::item_display::held(&stack)
+            hand * sided(appearance.spear_in_hand(true, stack.item), left) * hand_display(&aim.display(&stack), left)
         };
-        let transform = hand * hand_display(&display, left);
         let block = crate::world::copper_golem_statue::item_model(stack);
         let tint = crate::inventory::components::icon_tint(&stack);
         out.push_held(super::model::HeldItemModel {

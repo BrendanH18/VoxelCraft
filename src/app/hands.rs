@@ -284,6 +284,7 @@ impl Actor<'_> {
                 // v1.0 Track 9: raising a shield is `startUsingItem`.
                 self.session.use_vibration(self.entities, ItemUse::ItemInteractStart);
             }
+            self.keep_still();
             self.body.action_cooldown = ACTION_REPEAT;
         } else if !pressed {
             if self.session.stop_scoping() {
@@ -301,6 +302,16 @@ impl Actor<'_> {
             if let Some(shot) = self.session.release_draw(self.body.actions.selected, self.world, self.entities) {
                 self.present_shot(shot);
             }
+        }
+    }
+
+    /// v1.14 Track 7: a click that starts using an item doesn't swing the
+    /// arm: `Item.use` answers `CONSUME`. A bundle's `SUCCESS` does.
+    fn keep_still(&mut self) {
+        use voxelcraft::content::item_use::UseAnimation;
+        let using = self.session.using(self.body.actions.selected);
+        if using.is_some_and(|u| u.animation != UseAnimation::Bundle) {
+            self.hand.take_back_swing();
         }
     }
 
@@ -338,6 +349,7 @@ impl Actor<'_> {
             // instead ([`HandAnim::swing_off`]).
             self.hand.swing();
             self.guarded_use(false);
+            self.keep_still();
             self.body.action_cooldown = ACTION_REPEAT;
         }
         if !self.body.left_held {
@@ -347,7 +359,6 @@ impl Actor<'_> {
         if let Some(stroke) =
             self.session.tick_brushing(self.body.actions.selected, acting && self.body.right_held, self.world)
         {
-            self.hand.swing();
             brush_sound(self.audio, stroke);
         }
         // v1.0 gap track 6: held use throws a bundle's contents out.

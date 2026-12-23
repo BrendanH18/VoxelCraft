@@ -117,6 +117,7 @@ pub mod spawn_egg;
 mod spawn_lists;
 mod spawn_rules;
 mod spawning;
+pub mod spear_pose;
 pub mod sulfur_cube;
 pub mod tags;
 mod target_state;

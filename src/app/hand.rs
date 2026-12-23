@@ -3,13 +3,14 @@
 
 use crate::item::Item;
 use crate::render::hand::Hand;
+use voxelcraft::content::item_use::{UseAnimation, UsePose, Using};
 
 /// A swing takes six ticks, like Minecraft's.
 const SWING_TIME: f32 = 0.3;
 /// The hand's height filter runs once per game tick, as Java's does.
 const TICK: f32 = 0.05;
 
-#[derive(Default, Clone)]
+#[derive(Clone)]
 pub(super) struct HandAnim {
     /// Seconds into the current swing.
     swing: Option<f32>,
@@ -20,8 +21,12 @@ pub(super) struct HandAnim {
     tick_time: f32,
     /// The item drawn in the hand: it only changes while lowered.
     shown: Option<Item>,
-    /// Ticks the bow or crossbow has been drawn (third-person arm pose).
-    draw: Option<u32>,
+    /// v1.14 Track 7: the item in use, by either hand, for both views'
+    /// poses; the ticks since a charged spear last hit
+    /// (`ticksSinceKineticHitFeedback`); and Riptide's spin.
+    using: Option<Using>,
+    since_hit: Option<u32>,
+    spin: bool,
     /// v1.0 second gap round R5: the off-hand's side
     /// (`FirstPersonHandsAndItems.offHandHeight`, `offHandItem`): the stack
     /// it holds now, the stack drawn (it only changes while lowered), its
@@ -31,9 +36,42 @@ pub(super) struct HandAnim {
     off_height: f32,
     off_previous_height: f32,
     off_swing: Option<f32>,
-    /// Whether the draw is the off-hand's, and a crossbow's charge time.
-    off_drawing: bool,
+    /// The drawn crossbow's charge time.
     charge_ticks: f32,
+    /// How long the swing under way takes, in seconds: the swung item's
+    /// (`SwingAnimation.duration`), kept from its start.
+    swing_length: f32,
+    off_swing_length: f32,
+}
+
+impl Default for HandAnim {
+    fn default() -> Self {
+        Self {
+            swing: None,
+            height: 0.0,
+            previous_height: 0.0,
+            tick_time: 0.0,
+            shown: None,
+            using: None,
+            since_hit: None,
+            spin: false,
+            off_held: None,
+            off_shown: None,
+            off_height: 0.0,
+            off_previous_height: 0.0,
+            off_swing: None,
+            charge_ticks: 0.0,
+            swing_length: SWING_TIME,
+            off_swing_length: SWING_TIME,
+        }
+    }
+}
+
+/// `ItemStack.getSwingAnimation().duration()` in seconds: a spear's jab
+/// takes its attack duration, everything else six ticks.
+fn swing_length(item: Option<Item>) -> f32 {
+    item.and_then(voxelcraft::weapons::spear_tier)
+        .map_or(SWING_TIME, |tier| (voxelcraft::weapons::spear::stats(tier).attack_duration * 20.0).floor() * TICK)
 }
 
 impl HandAnim {
@@ -51,7 +89,8 @@ impl HandAnim {
     }
     /// Mirrors a remote player's swing.
     pub(super) fn set_swing_time(&mut self, t: Option<f32>) {
-        self.swing = t.filter(|t| t.is_finite() && (0.0..SWING_TIME).contains(t));
+        self.swing_length = swing_length(self.shown);
+        self.swing = t.filter(|t| t.is_finite() && (0.0..self.swing_length).contains(t));
     }
     /// v1.3 Track 3 (UX-03c): seconds into the off-hand's current swing, for
     /// LAN clients to draw other players' off-hand swings.
@@ -60,7 +99,8 @@ impl HandAnim {
     }
     /// Mirrors a remote player's off-hand swing.
     pub(super) fn set_off_swing_time(&mut self, t: Option<f32>) {
-        self.off_swing = t.filter(|t| t.is_finite() && (0.0..SWING_TIME).contains(t));
+        self.off_swing_length = swing_length(self.off_shown.map(|s| s.item));
+        self.off_swing = t.filter(|t| t.is_finite() && (0.0..self.off_swing_length).contains(t));
     }
 
     /// v1.0 gap track 6: shows `item` raised at once, with no swing (the
@@ -73,8 +113,20 @@ impl HandAnim {
     }
 
     pub(super) fn swing(&mut self) {
-        if self.swing.is_none_or(|t| t >= SWING_TIME * 0.5) {
+        if self.swing.is_none_or(|t| t >= self.swing_length * 0.5) {
             self.swing = Some(0.0);
+            self.swing_length = swing_length(self.shown);
+        }
+    }
+
+    /// v1.14 Track 7: takes back a swing begun for the click that turned
+    /// out to start using an item: `Item.use` consumes the click without
+    /// swinging (a shield, spyglass, horn, brush, bow or drink).
+    pub(super) fn take_back_swing(&mut self) {
+        for swing in [&mut self.swing, &mut self.off_swing] {
+            if *swing == Some(0.0) {
+                *swing = None;
+            }
         }
     }
 
@@ -85,8 +137,9 @@ impl HandAnim {
         if self.swing == Some(0.0) {
             self.swing = None;
         }
-        if self.off_swing.is_none_or(|t| t >= SWING_TIME * 0.5) {
+        if self.off_swing.is_none_or(|t| t >= self.off_swing_length * 0.5) {
             self.off_swing = Some(0.0);
+            self.off_swing_length = swing_length(self.off_shown.map(|s| s.item));
         }
     }
 
@@ -102,13 +155,19 @@ impl HandAnim {
         }
     }
 
-    /// v1.0 second gap round R5: what the off-hand holds this frame,
-    /// whether the bow or crossbow being drawn is the off-hand's, and the
-    /// drawn crossbow's charge time in ticks (`CrossbowItem.getChargeDuration`).
-    pub(super) fn set_off(&mut self, held: Option<voxelcraft::inventory::Stack>, drawing: bool, charge_ticks: u32) {
-        self.off_held = held;
-        self.off_drawing = drawing;
-        self.charge_ticks = charge_ticks.max(1) as f32;
+    /// What `session`'s hands hold and do this frame, with the hotbar slot
+    /// `selected`: the off-hand's stack, the item in use and a drawn
+    /// crossbow's charge time (`CrossbowItem.getChargeDuration`).
+    pub(super) fn follow(&mut self, session: &voxelcraft::session::PlayerSession, selected: usize) {
+        self.off_held = session.inventory.offhand;
+        self.using = session.using(selected);
+        let used = if self.using.is_some_and(|u| u.off) { self.off_held } else { session.inventory.get(selected) };
+        let charge = voxelcraft::session::ranged::crossbow_charge_ticks(
+            used.map_or(Default::default(), |s| s.active_enchants()),
+        );
+        self.charge_ticks = charge.max(1) as f32;
+        self.since_hit = session.ticks_since_kinetic_hit();
+        self.spin = session.player.spin_attack;
     }
 
     /// Advances equip/swing animation. Walking bob is shared with the camera.
@@ -116,12 +175,11 @@ impl HandAnim {
     /// item switch and after every attack or miss, rising as the charge returns.
     /// v1.0 R15b: `busy` (`isHandsBusy`, steering a boat) takes both hands
     /// down at 0.4 a tick.
-    pub(super) fn update(&mut self, dt: f32, held: Option<Item>, swap_scale: f32, draw: Option<u32>, busy: bool) {
-        self.draw = draw;
-        for swing in [&mut self.swing, &mut self.off_swing] {
+    pub(super) fn update(&mut self, dt: f32, held: Option<Item>, swap_scale: f32, busy: bool) {
+        for (swing, length) in [(&mut self.swing, self.swing_length), (&mut self.off_swing, self.off_swing_length)] {
             if let Some(t) = swing {
                 *t += dt;
-                if *t >= SWING_TIME {
+                if *t >= length {
                     *swing = None;
                 }
             }
@@ -154,10 +212,14 @@ impl HandAnim {
         1.0 - (self.off_previous_height + (self.off_height - self.off_previous_height) * t)
     }
 
-    /// Ticks the drawn bow or crossbow has been held, within the tick
-    /// (`useDuration - (remaining - partialTicks + 1)`).
-    fn held_ticks(&self) -> Option<f32> {
-        self.draw.map(|ticks| (ticks as f32 + self.tick_time / TICK - 1.0).max(0.0))
+    /// The part of the current tick gone by.
+    fn partial(&self) -> f32 {
+        (self.tick_time / TICK).min(1.0)
+    }
+
+    /// The item in use in this hand, within the tick.
+    fn use_pose(&self, off: bool) -> Option<UsePose> {
+        self.using.filter(|u| u.off == off).map(|u| UsePose::new(u, self.partial()))
     }
 
     /// v1.1 Track 7: the pulling sprite (`item::pulling_layer`) of the bow
@@ -165,20 +227,15 @@ impl HandAnim {
     /// the whole ticks it has been used, as Java's item model reads
     /// `use_duration`; `None` when that hand isn't drawing one.
     fn pull_icon(&self, off: bool) -> Option<u16> {
-        if self.off_drawing != off {
-            return None;
-        }
-        let ticks = self.draw?;
+        let u = self.using.filter(|u| u.off == off)?;
         let item = if off { self.off_shown.map(|s| s.item) } else { self.shown }?;
-        crate::item::pulling_layer(item, ticks, self.charge_ticks as u32)
+        crate::item::pulling_layer(item, u.ticks, self.charge_ticks as u32)
     }
 
-    /// v1.0 second gap round R5: the off-hand's animation for
-    /// [`crate::render::hand::Hand::off`]: the stack it shows, its swing,
-    /// its height and a bow or crossbow it draws.
-    pub(super) fn off_view(&self) -> (Option<voxelcraft::inventory::Stack>, f32, f32, Option<f32>) {
-        let drawn = self.held_ticks().filter(|_| self.off_drawing);
-        (self.off_shown, self.off_swing.map_or(0.0, |t| t / SWING_TIME), self.off_equip(), drawn)
+    /// Progress of the main or off-hand's swing, 0 to 1.
+    fn swing_progress(&self, off: bool) -> f32 {
+        let (t, length) = if off { (self.off_swing, self.off_swing_length) } else { (self.swing, self.swing_length) };
+        t.map_or(0.0, |t| t / length)
     }
 
     /// 0 raised .. 1 lowered, interpolated within the tick.
@@ -189,7 +246,6 @@ impl HandAnim {
     pub(super) fn appearance(
         &self,
         vitals: &crate::simulation::survival::Vitals,
-        eating: f32,
         alpha: f64,
         worn: [Option<crate::inventory::Stack>; 4],
         held: Option<crate::inventory::Stack>,
@@ -202,14 +258,14 @@ impl HandAnim {
             (None, Some(_)) => true,
             _ => false,
         };
-        let swing = if swing_off { self.off_swing } else { self.swing };
         let (aim, aim_off) = self.aims();
         crate::entity::model::PlayerAppearance {
             held: self.shown,
-            swing: swing.map_or(0.0, |t| t / SWING_TIME),
+            swing: self.swing_progress(swing_off),
             aim_off,
             swing_off,
-            using: eating,
+            using: self.using,
+            since_hit: self.since_hit.map(|t| t as f32 + self.partial()),
             hurt: vitals.since_damage() < 0.5,
             invisible: vitals.effects.has(crate::simulation::effects::Effect::Invisibility),
             death: vitals.death_time(),
@@ -254,46 +310,49 @@ impl HandAnim {
     fn aims(&self) -> (crate::entity::model::Aim, bool) {
         use crate::entity::model::Aim;
         let off_item = self.off_shown.map(|s| s.item);
-        if self.off_drawing && self.draw.is_some() {
-            return (self.aim_with(off_item), true);
-        }
         let swinging = self.swing.is_some() || self.off_swing.is_some();
-        match self.aim_with(self.shown) {
-            Aim::CrossbowHold if swinging => (Aim::None, false),
-            Aim::None if off_item == Some(Item::CHARGED_CROSSBOW) && !swinging => (Aim::CrossbowHold, true),
-            aim => (aim, false),
+        let hold = |item: Option<Item>| item == Some(Item::CHARGED_CROSSBOW) && !swinging;
+        // The main hand's two-handed pose leaves the off-hand none.
+        if hold(self.shown) {
+            return (Aim::CrossbowHold, false);
+        }
+        match self.using {
+            Some(u) => (self.aim_with(u, if u.off { off_item } else { self.shown }), u.off),
+            None if hold(off_item) => (Aim::CrossbowHold, true),
+            None => (Aim::None, false),
         }
     }
 
-    /// Java's `HumanoidModel.ArmPose` for `item` in the drawing hand: a
-    /// drawn bow, a crossbow being loaded, or a loaded crossbow held out.
-    fn aim_with(&self, item: Option<Item>) -> crate::entity::model::Aim {
+    /// Java's `HumanoidModel.ArmPose` for `item` while it is used. Food and
+    /// drinks have none: they are held as any item.
+    fn aim_with(&self, u: Using, item: Option<Item>) -> crate::entity::model::Aim {
         use crate::entity::model::Aim;
-        match (item, self.draw) {
-            (Some(Item::BOW), Some(_)) => Aim::Bow,
-            (Some(Item::CROSSBOW), Some(ticks)) => {
-                Aim::CrossbowCharge((ticks as f32 / voxelcraft::session::ranged::CROSSBOW_CHARGE_TICKS as f32).min(1.0))
-            }
-            (Some(Item::CHARGED_CROSSBOW), _) => Aim::CrossbowHold,
-            (Some(voxelcraft::weapons::TRIDENT), Some(_)) => Aim::Trident,
+        match u.animation {
+            UseAnimation::Block => Aim::Block,
+            UseAnimation::Bow => Aim::Bow,
+            UseAnimation::Crossbow => Aim::CrossbowCharge((u.ticks as f32 / self.charge_ticks.max(1.0)).min(1.0)),
+            UseAnimation::Trident => Aim::Trident,
+            UseAnimation::Spyglass => Aim::Spyglass,
+            UseAnimation::TootHorn => Aim::TootHorn,
+            UseAnimation::Brush => Aim::Brush(u.remaining()),
             // v1.0 round 2 R1: a charging spear's `ArmPose.SPEAR`.
-            (Some(item), Some(_)) if voxelcraft::weapons::spear_tier(item).is_some() => {
-                voxelcraft::weapons::spear_tier(item).map_or(Aim::None, |tier| {
-                    Aim::Spear(self.held_ticks().unwrap_or(0.0), voxelcraft::weapons::spear::kinetic(tier))
-                })
-            }
-            _ => Aim::None,
+            UseAnimation::Spear => item.and_then(voxelcraft::weapons::spear_tier).map_or(Aim::None, |tier| {
+                Aim::Spear(UsePose::new(u, self.partial()).held(), voxelcraft::weapons::spear::kinetic(tier))
+            }),
+            UseAnimation::None | UseAnimation::Eat | UseAnimation::Drink | UseAnimation::Bundle => Aim::None,
         }
     }
 
-    /// The hand to draw; `eating` is chewing progress 0..1.
-    pub(super) fn view(&self, eating: f32, sky_light: f32, block_light: f32) -> Hand {
+    /// The hands to draw in first person.
+    pub(super) fn view(&self, sky_light: f32, block_light: f32) -> Hand {
         Hand {
             item: self.shown,
             block: None,
-            swing: self.swing.map_or(0.0, |t| t / SWING_TIME),
+            swing: self.swing_progress(false),
             equip: self.equip(),
-            eating,
+            use_pose: self.use_pose(false),
+            since_hit: self.since_hit.map(|t| t as f32 + self.partial()),
+            spin: self.spin,
             sky_light,
             block_light,
             // v1.1 Track 7: a drawn bow's or crossbow's pulling sprite (a
@@ -308,36 +367,25 @@ impl HandAnim {
             translucent: false,
             mesh: None,
             stack: None,
-            // v1.0 gap track 6e: ticks the trident has been charged, within
-            // the tick (Java's `useDuration - (remaining - partialTicks + 1)`).
-            trident_charge: self
-                .draw
-                .filter(|_| !self.off_drawing && self.shown == Some(voxelcraft::weapons::TRIDENT))
-                .map(|ticks| (ticks as f32 + self.tick_time / TICK - 1.0).max(0.0)),
-            // v1.0 second gap round R5: a main-hand bow or crossbow drawn.
-            draw_ticks: self.held_ticks().filter(|_| !self.off_drawing),
             charge_ticks: self.charge_ticks,
+            // The view fills these in (`View::hands`).
+            fov: None,
+            activation: None,
             // v1.5 Track 6 (DEF-04): the default skin; the view's player's
             // own is set where the view is built.
             skin: None,
             slim: false,
             // The off-hand's animation; `Game::map_hand` dresses it.
-            off: Some(Box::new({
-                let (stack, swing, equip, draw_ticks) = self.off_view();
-                // v1.3 Track 3 (PRO-07): an off-hand trident's first-person charge.
-                let trident_charge = self
-                    .draw
-                    .filter(|_| self.off_drawing && stack.is_some_and(|s| s.item == voxelcraft::weapons::TRIDENT))
-                    .map(|ticks| (ticks as f32 + self.tick_time / TICK - 1.0).max(0.0));
-                Hand {
-                    stack,
-                    swing,
-                    equip,
-                    draw_ticks,
-                    trident_charge,
-                    icon: self.pull_icon(true),
-                    ..Default::default()
-                }
+            off: Some(Box::new(Hand {
+                stack: self.off_shown,
+                swing: self.swing_progress(true),
+                equip: self.off_equip(),
+                use_pose: self.use_pose(true),
+                charge_ticks: self.charge_ticks,
+                since_hit: self.since_hit.map(|t| t as f32 + self.partial()),
+                spin: self.spin,
+                icon: self.pull_icon(true),
+                ..Default::default()
             })),
             // v1.0 R17c: set from Main Hand where the host's view is built.
             left_handed: false,
@@ -353,8 +401,13 @@ mod tests {
 
     fn run(h: &mut HandAnim, ticks: u32, held: Option<Item>, scale: f32) {
         for _ in 0..ticks {
-            h.update(TICK, held, scale, None, false);
+            h.update(TICK, held, scale, false);
         }
+    }
+
+    /// `item` used for `ticks` ticks of an endless use.
+    fn used(item: Item, off: bool, ticks: u32) -> Option<Using> {
+        Using::new(&voxelcraft::inventory::Stack::new(item, 1), off, ticks, voxelcraft::content::item_use::LONGEST)
     }
 
     #[test]
@@ -365,17 +418,17 @@ mod tests {
         assert_eq!((h.shown, h.height), (None, 1.0), "raised, empty");
         // 0.4 a tick down; the item changes once the hand is below 0.1.
         run(&mut h, 2, stick, 0.0);
-        assert_eq!(h.view(0.0, 1.0, 0.0).item, None, "still lowering the empty hand");
+        assert_eq!(h.view(1.0, 0.0).item, None, "still lowering the empty hand");
         run(&mut h, 1, stick, 0.0);
         assert_eq!(h.shown, stick);
         run(&mut h, 10, stick, 1.0);
         assert_eq!((h.height, h.equip()), (1.0, 0.0));
         h.swing();
-        assert!(h.view(0.0, 1.0, 0.0).swing == 0.0);
-        h.update(0.15, stick, 1.0, None, false);
-        assert!((h.view(0.0, 1.0, 0.0).swing - 0.5).abs() < 1e-5);
-        h.update(0.2, stick, 1.0, None, false);
-        assert_eq!(h.view(0.0, 1.0, 0.0).swing, 0.0, "done");
+        assert!(h.view(1.0, 0.0).swing == 0.0);
+        h.update(0.15, stick, 1.0, false);
+        assert!((h.view(1.0, 0.0).swing - 0.5).abs() < 1e-5);
+        h.update(0.2, stick, 1.0, false);
+        assert_eq!(h.view(1.0, 0.0).swing, 0.0, "done");
     }
 
     #[test]
@@ -405,38 +458,37 @@ mod tests {
         use voxelcraft::inventory::Stack;
         let mut h = HandAnim::default();
         let torch = Stack::new(Item::STICK, 1);
-        h.set_off(Some(torch), false, 25);
+        h.off_held = Some(torch);
+        h.charge_ticks = 25.0;
         run(&mut h, 5, None, 0.0);
-        let (shown, _, equip, _) = h.off_view();
-        assert_eq!(shown, Some(torch), "from nothing the item shows at once");
-        assert_eq!(equip, 0.0, "the main hand's attack charge doesn't lower it");
+        assert_eq!(h.off_shown, Some(torch), "from nothing the item shows at once");
+        assert_eq!(h.off_equip(), 0.0, "the main hand's attack charge doesn't lower it");
         let bow = Stack::new(Item::BOW, 1);
-        h.set_off(Some(bow), false, 25);
+        h.off_held = Some(bow);
         run(&mut h, 2, None, 1.0);
-        assert_eq!(h.off_view().0, Some(torch), "still lowering the old item");
-        assert!((h.off_view().2 - 0.4).abs() < 1e-6, "0.4 a tick down");
+        assert_eq!(h.off_shown, Some(torch), "still lowering the old item");
+        assert!((h.off_equip() - 0.4).abs() < 1e-6, "0.4 a tick down");
         run(&mut h, 1, None, 1.0);
-        assert_eq!(h.off_view().0, Some(bow));
+        assert_eq!(h.off_shown, Some(bow));
         run(&mut h, 4, None, 1.0);
-        assert_eq!(h.off_view().2, 0.0);
+        assert_eq!(h.off_equip(), 0.0);
         // A swing of its own takes back the main hand's fresh swing.
         h.swing();
         h.swing_off();
-        assert_eq!(h.view(0.0, 1.0, 0.0).swing, 0.0);
-        h.update(0.15, None, 1.0, Some(5), false);
-        assert!((h.off_view().1 - 0.5).abs() < 1e-5);
+        assert_eq!(h.view(1.0, 0.0).swing, 0.0);
+        h.update(0.15, None, 1.0, false);
+        assert!((h.swing_progress(true) - 0.5).abs() < 1e-5);
         // Drawing from the off-hand: its view carries the draw, not the main's.
-        h.set_off(Some(bow), true, 25);
-        h.update(TICK, None, 1.0, Some(6), false);
-        assert!(h.off_view().3.is_some());
-        assert!(h.view(0.0, 1.0, 0.0).draw_ticks.is_none());
-        assert!(h.view(0.0, 1.0, 0.0).off.unwrap().draw_ticks.is_some());
+        h.using = used(Item::BOW, true, 6);
+        h.update(TICK, None, 1.0, false);
+        assert!(h.view(1.0, 0.0).use_pose.is_none());
+        assert_eq!(h.view(1.0, 0.0).off.unwrap().use_pose.unwrap().animation, UseAnimation::Bow);
         // v1.1 Track 7: the off-hand's bow shows its pulling sprite, in
         // first and third person; the main hand shows none.
         let six = crate::item::pulling_layer(Item::BOW, 6, 25);
-        assert_eq!(h.view(0.0, 1.0, 0.0).off.unwrap().icon, six);
-        assert_eq!(h.view(0.0, 1.0, 0.0).icon, None);
-        let look = h.appearance(&Default::default(), 0.0, 1.0, [None; 4], None, Some(bow));
+        assert_eq!(h.view(1.0, 0.0).off.unwrap().icon, six);
+        assert_eq!(h.view(1.0, 0.0).icon, None);
+        let look = h.appearance(&Default::default(), 1.0, [None; 4], None, Some(bow));
         assert_eq!((look.held_icon, look.off_icon), (None, six));
     }
 
@@ -448,21 +500,24 @@ mod tests {
         let mut h = HandAnim::default();
         let bow = Some(Item::BOW);
         run(&mut h, 10, bow, 1.0);
-        assert_eq!(h.view(0.0, 1.0, 0.0).icon, None);
+        assert_eq!(h.view(1.0, 0.0).icon, None);
+        h.charge_ticks = 25.0;
         for (ticks, stage) in [(0, 0), (12, 0), (13, 1), (18, 2)] {
-            h.update(TICK, bow, 1.0, Some(ticks), false);
+            h.using = used(Item::BOW, false, ticks);
+            h.update(TICK, bow, 1.0, false);
             let want = crate::item::pulling_layer(Item::BOW, ticks, 25);
             assert_eq!(
                 want.map(|l| voxelcraft::world::block::tex::item_index(l).unwrap() - crate::item::track7_icon_base()),
                 Some(stage)
             );
-            assert_eq!(h.view(0.0, 1.0, 0.0).icon, want, "{ticks} ticks");
+            assert_eq!(h.view(1.0, 0.0).icon, want, "{ticks} ticks");
             let stack = voxelcraft::inventory::Stack::new(Item::BOW, 1);
-            let look = h.appearance(&Default::default(), 0.0, 1.0, [None; 4], Some(stack), None);
+            let look = h.appearance(&Default::default(), 1.0, [None; 4], Some(stack), None);
             assert_eq!((look.held_icon, look.off_icon), (want, None), "{ticks} ticks");
         }
-        h.update(TICK, bow, 1.0, None, false);
-        assert_eq!(h.view(0.0, 1.0, 0.0).icon, None, "released");
+        h.using = None;
+        h.update(TICK, bow, 1.0, false);
+        assert_eq!(h.view(1.0, 0.0).icon, None, "released");
     }
 
     /// v1.2 Track 7 (UX-03c): `itemUsed` drops the used hand to its lowest
@@ -473,7 +528,7 @@ mod tests {
         use voxelcraft::inventory::Stack;
         let mut h = HandAnim::default();
         let stick = Some(Item::STICK);
-        h.set_off(Some(Stack::new(Item::STICK, 1)), false, 25);
+        h.off_held = Some(Stack::new(Item::STICK, 1));
         run(&mut h, 10, stick, 1.0);
         assert_eq!((h.equip(), h.off_equip()), (0.0, 0.0));
         h.item_used(false);
@@ -493,7 +548,7 @@ mod tests {
         let hand = HandAnim::default();
         let stack = crate::inventory::Stack::new(Item::CHARGED_CROSSBOW, 1);
         let preview = hand.selected(None, Some(stack));
-        let look = preview.appearance(&Default::default(), 0., 1., [None; 4], None, Some(stack));
+        let look = preview.appearance(&Default::default(), 1., [None; 4], None, Some(stack));
         assert!(look.aim_off && matches!(look.aim, crate::entity::model::Aim::CrossbowHold));
         assert!(hand.off_shown.is_none());
     }
@@ -503,38 +558,83 @@ mod tests {
     #[test]
     fn third_person_follows_the_off_hands_swing_and_draw() {
         use voxelcraft::inventory::Stack;
-        let mut h = HandAnim::default();
-        h.set_off(Some(Stack::new(Item::BOW, 1)), true, 25);
+        let mut h = HandAnim { off_held: Some(Stack::new(Item::BOW, 1)), ..Default::default() };
         run(&mut h, 6, Some(Item::STICK), 1.0);
         h.swing_off();
         let vitals = crate::simulation::survival::Vitals::default();
-        let look = h.appearance(&vitals, 0.0, 1.0, [None; 4], None, Some(Stack::new(Item::BOW, 1)));
+        let look = h.appearance(&vitals, 1.0, [None; 4], None, Some(Stack::new(Item::BOW, 1)));
         assert!(look.swing_off, "the off-hand swung");
-        h.update(TICK, Some(Item::STICK), 1.0, Some(3), false);
-        let look = h.appearance(&vitals, 0.0, 1.0, [None; 4], None, Some(Stack::new(Item::BOW, 1)));
+        h.using = used(Item::BOW, true, 3);
+        h.update(TICK, Some(Item::STICK), 1.0, false);
+        let look = h.appearance(&vitals, 1.0, [None; 4], None, Some(Stack::new(Item::BOW, 1)));
         assert_eq!((look.aim, look.aim_off), (crate::entity::model::Aim::Bow, true));
         h.swing();
-        let look = h.appearance(&vitals, 0.0, 1.0, [None; 4], None, None);
+        let look = h.appearance(&vitals, 1.0, [None; 4], None, None);
         assert!(!look.swing_off, "the main hand swung last");
     }
 
-    /// v1.3 Track 3 (PRO-07 & UX-03c): charging a trident in the off-hand sets
-    /// `trident_charge` on the off-hand's first-person `Hand` (not the main
-    /// hand's), and `off_swing_time` / `set_off_swing_time` round-trip.
+    /// v1.3 Track 3 (PRO-07 & UX-03c): charging a trident in the off-hand
+    /// poses the off-hand in first person (not the main hand), and
+    /// `off_swing_time` / `set_off_swing_time` round-trip.
     #[test]
     fn off_hand_trident_charges_in_first_person_and_off_swing_mirrors() {
         use voxelcraft::inventory::Stack;
-        let trident = Stack::new(voxelcraft::weapons::TRIDENT, 1);
-        let mut h = HandAnim::default();
-        h.set_off(Some(trident), true, 25);
-        run(&mut h, 6, Some(voxelcraft::weapons::TRIDENT), 1.0);
-        h.update(TICK, Some(voxelcraft::weapons::TRIDENT), 1.0, Some(8), false);
-        let view = h.view(0.0, 1.0, 0.0);
-        assert!(view.trident_charge.is_none(), "main hand is not charging");
-        assert!(view.off.as_ref().unwrap().trident_charge.is_some(), "off-hand trident charges in first person");
+        let trident = voxelcraft::weapons::TRIDENT;
+        let mut h = HandAnim { off_held: Some(Stack::new(trident, 1)), ..Default::default() };
+        run(&mut h, 6, Some(trident), 1.0);
+        h.using = used(trident, true, 8);
+        h.update(TICK, Some(trident), 1.0, false);
+        let view = h.view(1.0, 0.0);
+        assert!(view.use_pose.is_none(), "main hand is not charging");
+        assert!(view.off.as_ref().unwrap().use_pose.is_some(), "off-hand trident charges in first person");
         h.set_off_swing_time(Some(0.15));
         assert_eq!(h.off_swing_time(), Some(0.15));
         h.set_off_swing_time(Some(9.0));
         assert_eq!(h.off_swing_time(), None);
+    }
+
+    /// v1.14 Track 7: each use has its `HumanoidModel.ArmPose` for the hand
+    /// that uses the item, food and drink none, and a click that turned out
+    /// to raise something swings no arm.
+    #[test]
+    fn items_in_use_pose_the_hand_that_uses_them() {
+        use crate::entity::model::Aim;
+        for (item, aim) in [
+            (Item::SHIELD, Aim::Block),
+            (Item::SPYGLASS, Aim::Spyglass),
+            (Item::GOAT_HORN, Aim::TootHorn),
+            (Item::BRUSH, Aim::Brush(voxelcraft::content::item_use::LONGEST - 7)),
+            (Item::BREAD, Aim::None),
+            (Item::HONEY_BOTTLE, Aim::None),
+        ] {
+            for off in [false, true] {
+                let off_held = off.then(|| voxelcraft::inventory::Stack::new(item, 1));
+                let mut h = HandAnim { off_held, ..Default::default() };
+                let main = (!off).then_some(item);
+                run(&mut h, 6, main, 1.0);
+                h.swing();
+                h.using = used(item, off, 7);
+                h.take_back_swing();
+                let look = h.appearance(&Default::default(), 1.0, [None; 4], None, h.off_held);
+                assert_eq!((look.aim, look.aim_off, look.swing), (aim, off, 0.0), "{item:?}");
+                let view = h.view(1.0, 0.0);
+                let (main, other) = (view.use_pose, view.off.unwrap().use_pose);
+                assert_eq!((main.is_some(), other.is_some()), (!off, off), "{item:?}");
+            }
+        }
+    }
+
+    /// `SwingAnimation.duration`: a diamond spear jabs for 21 ticks
+    /// (`(int)(1.05F * 20.0F)`), everything else swings for six.
+    #[test]
+    fn a_spear_jabs_for_its_attack_duration() {
+        let spear = Some(voxelcraft::weapons::spear(crate::item::Tier::Diamond));
+        let mut h = HandAnim::default();
+        run(&mut h, 6, spear, 1.0);
+        h.swing();
+        run(&mut h, 20, spear, 1.0);
+        assert!(h.swing_time().is_some());
+        run(&mut h, 2, spear, 1.0);
+        assert!(h.swing_time().is_none());
     }
 }

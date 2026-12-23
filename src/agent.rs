@@ -1292,7 +1292,7 @@ impl Agent {
         );
         world.player_totems(
             self.session.id,
-            self.session.player.pos,
+            &self.session.player,
             self.session.vitals.totems_used,
             self.session.event_source(),
         );
@@ -1574,11 +1574,6 @@ impl Agent {
     /// Fraction of the current bite chewed, for the HUD.
     pub fn eating(&self) -> f32 {
         self.bite as f32 / EAT_TICKS as f32
-    }
-
-    /// Shows a remote player's eating progress (0..1) on this copy (LAN clients).
-    pub fn show_eating(&mut self, fraction: f32) {
-        self.bite = (fraction.clamp(0.0, 1.0) * EAT_TICKS as f32) as _;
     }
 
     /// The targeted enchanting table and its offers for the held item.

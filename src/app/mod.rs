@@ -76,6 +76,7 @@ mod resource_packs;
 mod save;
 mod scoreboard;
 mod screen;
+mod screen_effects;
 mod screen_keys;
 mod search;
 pub(crate) mod server;
@@ -106,6 +107,7 @@ pub use crate::simulation::survival;
 pub(crate) use settings::{RENDER_SCALE, RENDER_SCALE_STEP};
 pub use voxelcraft::rules::GameMode;
 mod title;
+mod view;
 mod weather;
 // v1.7 Track 5: the world border's wall and warning.
 mod wither;
@@ -252,8 +254,9 @@ struct Game {
     frame_limit: frame_limit::FrameLimit,
     /// The open menu drew something that moves on its own ([`pacing`]).
     menu_moves: bool,
-    /// Nausea and portal warp (Distortion Effects).
-    distortion: distortion::Distortion,
+    /// v1.14 Track 7: what the host's view keeps between ticks, the nausea
+    /// and portal warp (Distortion Effects) and the messages among it.
+    view: view::View,
     /// v1.0 R15b: the lightmap's block-light flicker and a Wither boss
     /// bar's world darkening.
     lightmap_clock: voxelcraft::atmosphere::LightmapClock,
@@ -371,9 +374,6 @@ struct Game {
     /// A debug key combination was used while the debug key was held
     /// (v1.0 gap track 6b), so letting it go doesn't toggle the overlay.
     debug_key_used: bool,
-    /// Short message above the hotbar (item names, mode changes).
-    /// v1.8 Track 5: styled, for an item's name.
-    popup: (voxelcraft::text::Text, Instant),
     /// Why the last save failed, until it succeeds again.
     save_error: Option<String>,
     screenshot: Option<String>,
@@ -1759,20 +1759,13 @@ impl Game {
         // Mining progress follows the held item (Java `sameDestroyTarget`), not the slot.
         if self.body.actions.select(slot) {
             self.session.cancel_consumption();
-            self.show_selected_name();
         }
     }
 
-    /// The held item's name over the hotbar, as `Gui.extractSelectedItemName`
-    /// draws it: in its rarity's colour, italic when custom (v1.8 Track 5).
-    fn show_selected_name(&mut self) {
-        if let Some(s) = self.session.inventory.get(self.body.actions.selected) {
-            self.popup = (item_title(&s).in_color(rarity_rgb(&s)), Instant::now());
-        }
-    }
-
+    /// A line on the host's action bar (v1.14 Track 7: the item's name has
+    /// a line of its own, `view::HeldName`).
     fn show_popup(&mut self, text: &str) {
-        self.popup = (voxelcraft::text::Text::plain(capitalize(text)), Instant::now());
+        self.view.bar.show(voxelcraft::text::Text::plain(capitalize(text)));
     }
 
     /// Sneaking builds against containers and beds instead of using them.
@@ -1852,9 +1845,8 @@ impl Game {
         // totem and before the death step.
         self.session.settle_effect_hooks(&mut self.mobs.entities);
         if saved {
-            self.show_popup("Totem of Undying");
-            // Entity event 35: `TOTEM_USE` at the player (R16).
-            self.audio.play_event(voxelcraft::event_cues::Cue::TotemUse, None, None);
+            // Entity event 35's sound and particles come from the world
+            // ([`World::player_totems`]), for everyone near.
             return (wear, taken);
         }
         if taken > 0.0 && self.session.vitals.is_dead() {
@@ -2022,7 +2014,7 @@ impl Game {
         // Java's `resetToggleKeys`.
         self.sneak_toggled = false;
         self.sprint_toggled = false;
-        self.distortion.reset();
+        self.view.distortion.reset();
         // v1.0 gap Track 8b: the respawned player is a new `ServerPlayer`,
         // with no portal count or cooldown.
         self.portal = Default::default();
@@ -2550,8 +2542,16 @@ impl Game {
         }
         // Level event 1010: "Now Playing" for players within 64 blocks.
         for (pos, song) in std::mem::take(&mut self.world.records_started) {
-            if host_here && self.session.player.pos.distance_squared(pos.as_dvec3()) <= 64.0 * 64.0 {
-                self.show_popup(&now_playing(song));
+            let near = |p: DVec3| p.distance_squared(pos.as_dvec3()) <= 64.0 * 64.0;
+            let line = voxelcraft::text::Text::plain(now_playing(song));
+            if host_here && near(self.session.player.pos) {
+                self.view.bar.now_playing(line.clone());
+            }
+            // v1.14 Track 7: and in every split-screen player's own view.
+            for bot in self.agents.players.values_mut().filter(|b| b.active && b.dimension.is_none()) {
+                if near(bot.agent.session.player.pos) {
+                    bot.view.bar.now_playing(line.clone());
+                }
             }
         }
         // v1.0 second gap round R15: the world's own sounds (anvils landing
@@ -2701,10 +2701,7 @@ impl Game {
         use voxelcraft::session::interact::Pick;
         match self.session.pick_block(self.body.actions.selected, &self.world) {
             Some(Pick::Select(i)) => self.select(i),
-            Some(Pick::Replaced) => {
-                self.body.actions.reset();
-                self.show_selected_name();
-            }
+            Some(Pick::Replaced) => self.body.actions.reset(),
             None => {}
         }
     }
@@ -3148,7 +3145,9 @@ impl Game {
         if self.lan.client.is_some() {
             self.body.right_held = pressed;
             self.lan_button_edge(false, pressed);
-            if pressed {
+            // v1.14 Track 7: an item that is held up is used without a
+            // swing; the host's state shows it in use a moment later.
+            if pressed && !self.session.held_up_by_use(self.body.actions.selected) {
                 self.hand.swing();
             }
             return;
@@ -3367,6 +3366,7 @@ impl Game {
                 self.tick_rate.record(started.elapsed().as_nanos() as u64, false);
                 self.send_lan_state();
             }
+            self.tick_views();
         }
         if sprinting {
             self.sprint_ticks();
@@ -3415,25 +3415,13 @@ impl Game {
                 Some((lift, forward)) => (eye + lift, forward),
                 None => self.camera.view_at(&self.world, eye, self.session.player.forward(), distance),
             };
-        // v1.0 second gap round R5: the off-hand's stack and draw.
-        let off_drawing = self.session.drawing_slot() == Some(voxelcraft::inventory::OFFHAND);
-        let drawn = if off_drawing {
-            self.session.inventory.offhand
-        } else {
-            self.session.inventory.get(self.body.actions.selected)
-        };
-        self.hand.set_off(
-            self.session.inventory.offhand,
-            off_drawing,
-            voxelcraft::session::ranged::crossbow_charge_ticks(
-                drawn.map_or(Default::default(), |s| s.active_enchants()),
-            ),
-        );
+        // v1.0 second gap round R5: the off-hand's stack and draw; v1.14
+        // Track 7: whatever either hand uses.
+        self.hand.follow(&self.session, self.body.actions.selected);
         self.hand.update(
             dt as f32,
             self.held_item(),
             self.session.item_swap_scale(self.body.actions.selected, 1.0),
-            self.session.draw_ticks(),
             self.session.player.hands_busy,
         );
         // v1.8 Track 3: what a pack's item model properties read this frame.
@@ -3496,7 +3484,6 @@ impl Game {
                             pose,
                             b.hand.appearance(
                                 &b.agent.session.vitals,
-                                b.agent.eating(),
                                 alpha,
                                 b.agent.session.inventory.armor,
                                 b.agent.session.inventory.get(b.agent.selected),
@@ -3518,6 +3505,7 @@ impl Game {
         let viewports = self.viewports();
         // Use the same projection for pre-pose visibility and the final draw,
         // including panorama faces and camera distortions.
+        let (fov, hud_fov) = self.view_fov(&self.view, &self.session.vitals, atmosphere.medium, alpha as f32);
         let (forward, view_effect, fov_y) = if let Some(face) = self.panorama_face {
             let (axis, effect) = panorama_face_view(face);
             (axis, effect, std::f32::consts::FRAC_PI_2)
@@ -3528,9 +3516,17 @@ impl Game {
                 alpha as f32,
                 self.settings.view_bobbing,
                 self.settings.damage_tilt,
-            ) * self.distortion.warp(alpha as f32, self.settings.distortion);
-            (forward, effect, self.view_fov(alpha as f32).to_radians())
+            ) * self.view.distortion.warp(alpha as f32, self.settings.distortion);
+            (forward, effect, fov.to_radians())
         };
+        self.view.eye.set(self.panorama_face.is_none().then_some(screen_effects::Eye {
+            camera,
+            forward,
+            fov,
+            hud_fov,
+            time: scene.time,
+            alpha: alpha as f32,
+        }));
         let caster_light =
             scene.caster_light(&self.settings, camera, self.renderer.sun_supported && self.dimension.has_sky());
         let visible = crate::render::pose_filter(forward, view_effect, fov_y, viewports[0], caster_light);
@@ -3565,7 +3561,6 @@ impl Game {
                 dial,
                 self.hand.appearance(
                     &self.session.vitals,
-                    (self.body.actions.eat_timer / EAT_TIME) as f32,
                     alpha,
                     self.session.inventory.armor,
                     self.session.inventory.get(self.body.actions.selected),
@@ -3630,7 +3625,8 @@ impl Game {
             self.build_ui(now)
         } else {
             self.toasts_frame(None);
-            (Vec::new(), None, None)
+            // v1.14 Track 7: F1 leaves what is right before the eye.
+            (self.bare_view_ui(), None, None)
         };
         let mut params = FrameParams {
             mob_counts: [self.mobs.entities.mobs.len(), self.mobs.entities.rendered],
@@ -3692,40 +3688,44 @@ impl Game {
             },
             signs: crate::render::signs::models(&self.world, camera),
             // `ItemInHandRenderer` hides the hands while scoping.
-            hand: (self.camera.first_person()
-                && self.show_hud
-                && !self.session.vitals.is_dead()
-                && self.session.sleeping.is_none()
-                && !self.session.scoping())
-            .then(|| {
-                let eye = self.session.player.eye();
-                let eating = (self.body.actions.eat_timer / EAT_TIME) as f32;
-                let held = self.session.inventory.get(self.body.actions.selected);
-                let hand = self.map_hand(
-                    &self.session,
-                    self.body.actions.selected,
-                    Self::stamp_hand(
-                        held.map_or(dial, |s| dial.for_stack(&s)),
-                        self.hand.view(eating, crate::entity::sky_light(&self.world, eye), self.torch_light(eye)),
-                    ),
-                );
-                // v1.0 R17c: Main Hand.
-                // v1.2 Track 7 (GEN-06): Skin Customization's sleeves.
-                let parts = self.settings.model_parts;
-                let hide_sleeves = [
-                    !parts.shows(voxelcraft::entity::player_model::ModelParts::RIGHT_SLEEVE),
-                    !parts.shows(voxelcraft::entity::player_model::ModelParts::LEFT_SLEEVE),
-                ];
-                // v1.5 Track 6 (DEF-04): the chosen skin and its arms.
-                let skin = &self.skins.local.skin;
-                crate::render::hand::Hand {
-                    left_handed: self.settings.left_handed,
-                    hide_sleeves,
-                    skin: skin.image.clone(),
-                    slim: skin.model.slim(),
-                    ..hand
-                }
-            }),
+            hand: self.view.hands(
+                (self.camera.first_person()
+                    && self.show_hud
+                    && !self.session.vitals.is_dead()
+                    && self.session.sleeping.is_none()
+                    && !self.session.view_scoping())
+                .then(|| {
+                    let eye = self.session.player.eye();
+                    let held = self.session.inventory.get(self.body.actions.selected);
+                    let hand = self.map_hand(
+                        &self.session,
+                        self.body.actions.selected,
+                        Self::stamp_hand(
+                            held.map_or(dial, |s| dial.for_stack(&s)),
+                            self.hand.view(crate::entity::sky_light(&self.world, eye), self.torch_light(eye)),
+                        ),
+                    );
+                    // v1.0 R17c: Main Hand.
+                    // v1.2 Track 7 (GEN-06): Skin Customization's sleeves.
+                    let parts = self.settings.model_parts;
+                    let hide_sleeves = [
+                        !parts.shows(voxelcraft::entity::player_model::ModelParts::RIGHT_SLEEVE),
+                        !parts.shows(voxelcraft::entity::player_model::ModelParts::LEFT_SLEEVE),
+                    ];
+                    // v1.5 Track 6 (DEF-04): the chosen skin and its arms.
+                    let skin = &self.skins.local.skin;
+                    crate::render::hand::Hand {
+                        left_handed: self.settings.left_handed,
+                        hide_sleeves,
+                        skin: skin.image.clone(),
+                        slim: skin.model.slim(),
+                        ..hand
+                    }
+                }),
+                hud_fov,
+                alpha as f32,
+                self.show_hud,
+            ),
             rain: scene.rain,
             night_vision: atmosphere.night_vision,
             medium: atmosphere.medium,
@@ -3872,12 +3872,6 @@ fn panorama_face_view(face: usize) -> (glam::Vec3, glam::Mat4) {
     }
 }
 
-/// The FOV Effects option (`fovEffectScale`, 0..1) applied to a gameplay
-/// FOV modifier, as `AbstractClientPlayer.getFieldOfViewModifier` does.
-pub(super) fn fov_effects(modifier: f32, scale: f32) -> f32 {
-    1.0 + (modifier - 1.0) * scale
-}
-
 impl Game {
     /// Falling blocks, primed TNT, dropped items and banners near `camera`,
     /// at interpolated positions.
@@ -3990,19 +3984,12 @@ fn push_avatars(
         let inside = (camera - feet).with_y(0.0).length() < 0.4 && (feet.y..feet.y + 1.9).contains(&camera.y);
         if !inside && feet.distance_squared(camera) < (fog_end as f64 + 2.0).powi(2) {
             let glow = verts.glow_start();
-            let appearance = crate::entity::model::PlayerAppearance { view: forward, ..appearance };
-            crate::entity::model::build_player(
-                player,
-                feet,
-                camera,
-                (
-                    crate::entity::sky_light(world, player.eye()),
-                    world.block_light(player.eye().floor().as_ivec3()) as f32 / 15.0,
-                ),
-                time,
-                appearance,
-                verts,
+            let light = (
+                crate::entity::sky_light(world, player.eye()),
+                world.block_light(player.eye().floor().as_ivec3()) as f32 / 15.0,
             );
+            let appearance = crate::entity::model::PlayerAppearance { view: forward, ..appearance };
+            crate::entity::model::build_player(player, feet, camera, light, time, appearance, verts);
             verts.glow_end(
                 glow.in_color(appearance.outline.unwrap_or(crate::entity::model::WHITE_OUTLINE)),
                 appearance.glowing,
@@ -4011,9 +3998,7 @@ fn push_avatars(
                 && !appearance.invisible
                 && let Some(tag) = tag
             {
-                // `belowNameDisplay` within 10 blocks.
-                let below = tag.below.as_deref().filter(|_| feet.distance_squared(camera) < 100.0);
-                crate::entity::model::build_player_name(player, feet, (&tag.text, tag.color), below, camera, verts);
+                crate::entity::model::build_player_name(player, feet, tag.seen(), (camera, forward), light, verts);
             }
         }
     }

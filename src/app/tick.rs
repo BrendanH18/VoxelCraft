@@ -476,7 +476,7 @@ impl Game {
         }
         let nausea = self.session.vitals.effects.get(voxelcraft::simulation::effects::Effect::Nausea).map(|e| e.ticks);
         let in_portal = self.portal_effect();
-        self.distortion.tick(nausea, in_portal);
+        self.view.distortion.tick(nausea, in_portal);
         self.tick_lightmap_clock();
         // Damage, death and armor changes as game events.
         self.world.player_vitals(
@@ -488,7 +488,7 @@ impl Game {
         );
         self.world.player_totems(
             self.session.id,
-            self.session.player.pos,
+            &self.session.player,
             self.session.vitals.totems_used,
             self.session.event_source(),
         );
@@ -558,9 +558,8 @@ impl Game {
             self.session.vitals.time_since_rest = 0;
         }
         // Wither damage lands inside the rule tick, not through `damage_player`.
-        if was_alive && self.session.vitals.is_dead() && self.session.totem_saves(self.body.actions.selected) {
-            self.show_popup("Totem of Undying");
-            self.audio.play_event(voxelcraft::event_cues::Cue::TotemUse, None, None);
+        if was_alive && self.session.vitals.is_dead() {
+            self.session.totem_saves(self.body.actions.selected);
         }
         if burning {
             let top = self.session.player.collision_shape().aabb(self.session.player.pos).1.y;
@@ -707,6 +706,7 @@ impl Game {
             self.respawn_if_due();
             self.clock.count_tick();
             self.tick_rate.record(started.elapsed().as_nanos() as u64, true);
+            self.tick_views();
             self.send_lan_state();
             self.count_autosave();
         }

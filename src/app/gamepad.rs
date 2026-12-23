@@ -44,8 +44,6 @@ const NAV_DELAY: Duration = Duration::from_millis(350);
 const NAV_REPEAT: Duration = Duration::from_millis(120);
 /// Holding B this long drops the rest of the stack.
 const DROP_STACK_HOLD: Duration = Duration::from_millis(500);
-/// How long a controller player's own messages stay up.
-const MESSAGE_TIME: Duration = Duration::from_secs(2);
 
 /// One-shot actions pressed since the last gameplay tick.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -124,10 +122,6 @@ impl Body {
     pub(super) fn breaking(&self) -> Option<(glam::IVec3, f32)> {
         self.actions.breaking
     }
-    /// Eating progress 0..1.
-    pub(super) fn eating(&self) -> f32 {
-        (self.actions.eat_timer / super::EAT_TIME) as f32
-    }
     /// Lets go of both triggers (opening a screen, sleeping, dying).
     pub(super) fn let_go(&mut self) {
         self.left_held = false;
@@ -169,8 +163,6 @@ struct Seat {
     /// Left-stick menu direction and when it next repeats.
     nav: Option<(Nav, Instant)>,
     body: Body,
-    /// A message for this player's view ("Respawn point set").
-    message: Option<(String, Instant)>,
     /// The lines of the sign side open in [`Menu::Sign`].
     sign_text: [String; 4],
     /// v1.0 second gap round R15: the pages and title of the book and
@@ -258,7 +250,6 @@ impl Seat {
             dialog: None,
             nav: None,
             body: Body::default(),
-            message: None,
             sign_text: Default::default(),
             book_pages: Vec::new(),
             book_title: String::new(),
@@ -520,12 +511,11 @@ impl Pads {
 
 /// What a controller player's view shows of their hands and bed.
 #[derive(Default)]
-pub(super) struct PadView<'a> {
+pub(super) struct PadView {
     pub breaking: Option<(IVec3, f32)>,
     /// Bite progress, 0..1.
     pub eating: f32,
     pub bow: Option<f32>,
-    pub message: Option<&'a str>,
 }
 
 /// Start and the face button that jumps skip the end credits, like Escape and Space.
@@ -1081,7 +1071,7 @@ impl Game {
     }
 
     /// Hands, bed and messages of a controller player, for their view.
-    pub(super) fn pad_view(&self, name: &str) -> Option<PadView<'_>> {
+    pub(super) fn pad_view(&self, name: &str) -> Option<PadView> {
         let seat = self.pads.seats.iter().find(|s| s.name == name)?;
         let a = &seat.body.actions;
         let session = &self.agents.players.get(name)?.agent.session;
@@ -1089,7 +1079,6 @@ impl Game {
             breaking: a.breaking,
             eating: (a.eat_timer / super::EAT_TIME) as f32,
             bow: session.draw_power(a.selected),
-            message: seat.message.as_ref().filter(|(_, t)| t.elapsed() < MESSAGE_TIME).map(|(m, _)| m.as_str()),
         })
     }
 
@@ -1209,7 +1198,7 @@ impl Game {
         use voxelcraft::session::interact::Used;
         let name = self.pads.seats[i].name.clone();
         match request {
-            Request::Popup(text) | Request::Overlay(text) => self.pads.seats[i].message = Some((text, Instant::now())),
+            Request::Popup(text) | Request::Overlay(text) => self.pad_message(&name, text),
             Request::StopSprint => self.stop_sprint(&name),
             Request::Smash(smash) => {
                 if let Some(id) = self.agents.players.get(&name).map(|b| b.id) {
@@ -1659,7 +1648,7 @@ impl Game {
             seat.body.let_go();
         }
         if let Some(message) = message {
-            seat.message = Some((message, Instant::now()));
+            self.pad_message(&name, message);
         }
     }
 
@@ -1676,10 +1665,10 @@ impl Game {
     fn respawn_pad(&mut self, i: usize) -> bool {
         let name = self.pads.seats[i].name.clone();
         let Some(missing) = self.respawn_from_screen(&name) else { return false };
-        let seat = &mut self.pads.seats[i];
         if missing {
-            seat.message = Some(("Your home bed was missing".into(), Instant::now()));
+            self.pad_message(&name, "Your home bed was missing".into());
         }
+        let seat = &mut self.pads.seats[i];
         seat.sneaking = false;
         seat.body = Body::default();
         true

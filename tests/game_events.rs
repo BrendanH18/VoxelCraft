@@ -869,12 +869,11 @@ fn drawing_eating_and_totems_post_item_interact_start_and_finish() {
     s.tick_consumption(2, false, &mut e).unwrap();
     assert_eq!(kinds(&queued(&mut w, &mut e)), [GameEvent::ItemInteractFinish]);
     // `checkTotemDeathProtection`: a totem used since the last look.
-    let feet = s.player.pos;
-    w.player_totems(PLAYER, feet, 0, player());
+    w.player_totems(PLAYER, &s.player, 0, player());
     assert!(w.take_entity_game_events().is_empty(), "first look");
-    w.player_totems(PLAYER, feet, 0, player());
+    w.player_totems(PLAYER, &s.player, 0, player());
     assert!(w.take_entity_game_events().is_empty());
-    w.player_totems(PLAYER, feet, 1, player());
+    w.player_totems(PLAYER, &s.player, 1, player());
     let totem = w.take_entity_game_events();
     assert_eq!(kinds(&totem), [GameEvent::ItemInteractFinish]);
     assert_eq!(totem[0].source.player, Some(PLAYER));

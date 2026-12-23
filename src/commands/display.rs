@@ -271,6 +271,7 @@ fn kind(id: &str) -> Option<Kind> {
         "firework" => Kind::FireworkSpark,
         "flash" => Kind::FireworkFlash,
         "end_rod" => Kind::EndRod,
+        "totem_of_undying" => Kind::Totem,
         "nautilus" => Kind::Nautilus,
         "soul" => Kind::Soul,
         "dripping_dripstone_water" => Kind::WaterDrip,

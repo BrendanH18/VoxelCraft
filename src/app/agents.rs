@@ -39,9 +39,6 @@ pub(super) struct Bot {
     /// screen respawn waiting for its bed's ground
     /// ([`Game::respawn_from_screen`]).
     pub screen_respawn: bool,
-    /// v1.3 Track 3 (UX-03c): remote player's draw ticks and whether it is the
-    /// off-hand, mirrored from LAN snapshots so third-person aim poses show.
-    pub lan_draw: Option<(u32, bool)>,
     /// v1.5 Track 6 (DEF-04): this player's skin layer this frame
     /// (`Game::update_skins`).
     pub skin_ref: voxelcraft::entity::player_model::SkinRef,
@@ -64,6 +61,8 @@ pub(super) struct Bot {
     /// v1.10 Track 1: the End gateway this player went into, while its exit's
     /// ground loads (the host's `Arrival::Gateway`).
     pub gateway: Option<IVec3>,
+    /// v1.14 Track 7: what their split-screen view keeps between ticks.
+    pub view: super::view::View,
 }
 
 impl Bot {
@@ -87,7 +86,6 @@ impl Bot {
             look: Default::default(),
             respawning: false,
             screen_respawn: false,
-            lan_draw: None,
             skin_ref: Default::default(),
             dimension: None,
             lan_guest: false,
@@ -96,6 +94,7 @@ impl Bot {
             seen_credits: false,
             credits_pending: false,
             gateway: None,
+            view: Default::default(),
         }
     }
 
@@ -971,6 +970,7 @@ impl Game {
             bot.agent.session.vitals.reset_fall();
             bot.agent.remaining = 0;
             bot.agent.session.sleeping = None;
+            bot.view.arrive();
             if let Some(reply) = bot.reply.take() {
                 let _ = reply.send(json!({"ok":false,"error":"host changed dimension; observe before continuing"}));
             }

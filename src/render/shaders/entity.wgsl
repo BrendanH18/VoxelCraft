@@ -360,6 +360,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let a = disc * in.color.a * (1.0 - fog) * contact;
         return vec4<f32>(0.0, 0.0, 0.0, 1.0 - pow(1.0 - a, 2.2));
     }
+    // v1.14 Track 7: a name tag's plate or ink (`text.fsh`): its own alpha,
+    // the light map's light with no shading, and fog; where it glows it is
+    // the part seen through walls, which takes neither.
+    if in.material == 12u {
+        let ink = pow(in.color.rgb, vec3<f32>(2.2));
+        if in.light.w > 0.5 { return vec4<f32>(ink, in.color.a); }
+        let light = from_srgb(sample_lightmap(in.torch * 15.0, in.light.x * 15.0));
+        return vec4<f32>(object_fog(ink * light, in.dist, in.rel), in.color.a);
+    }
     if in.material == 1u {
         // v1.5 Track 6 (DEF-04): the player's skin layer (0, the default).
         let tex = textureLoad(skin, texel, i32(in.layer), 0);
@@ -498,7 +507,7 @@ fn fs_shadow(in: VsOut) {
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
     if in.material == 2u && held_texel(in.uv, in.layer, dx, dy).a < 0.5 { discard; }
-    if in.material >= 7u && in.material <= 10u { discard; }
+    if in.material >= 7u && in.material != 11u { discard; }
     mask_coverage(in);
 }
 

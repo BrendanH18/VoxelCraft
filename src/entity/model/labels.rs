@@ -75,94 +75,144 @@ pub(super) fn include_bounds(m: &Mob, camera: DVec3, rel: Vec3, lo: &mut Vec3, h
 
 fn nameplate(m: &Mob, forward: Vec3, rel: Vec3, out: &mut EntityMesh) {
     let Some(text) = nameplate_text(m, rel) else { return };
-    let bottom = rel + Vec3::Y * (m.selection_shape().height as f32 + 0.3);
     // v1.12 Track 6: a name tag's styles (Java draws the entity's display
     // name, a `custom_name` component, as styled).
-    match m.name.text().filter(crate::text::Text::is_styled) {
-        Some(styled) => label_text(&styled, bottom, forward, [255; 3], out),
-        None => label(text, bottom, forward, out),
+    let text = m.name.text().unwrap_or_else(|| text.into());
+    let tag = Tag { light: [m.sky_light, m.block_light], ..Tag::default() };
+    tag.draw(&text, rel + Vec3::Y * (m.selection_shape().height as f32 + LIFT), forward, [255; 3], out);
+}
+
+/// A name tag's font pixel in blocks (`submitNameTag`'s scale).
+pub(crate) const PIXEL: f32 = 0.025;
+
+/// The bottom of a tag's line over the top of its entity: the line starts
+/// half a block up (`nameTagAttachment.y + 0.5`) and runs 9 pixels down.
+pub(super) const LIFT: f32 = 0.5 - 9.0 * PIXEL;
+
+/// The material of a tag's quads: a flat colour at its own alpha, in the
+/// light map's light unless it glows (`text.fsh`).
+#[cfg(feature = "client")]
+const MATERIAL: u8 = 12;
+
+/// Where a tag can be seen from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Seen {
+    /// White where nothing is in the way, on the dark plate.
+    #[default]
+    InSight,
+    /// The same, and dimly through walls (a player's).
+    Anywhere,
+    /// Dim, and only where nothing is in the way: a sneaking player's.
+    Discreet,
+}
+
+/// v1.14 Track 7: a name tag as `SubmitNodeCollection.submitNameTag` draws
+/// it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Tag {
+    pub seen: Seen,
+    /// The entity's sky and block light, 0 to 1.
+    pub light: [f32; 2],
+    /// The plate's opacity: a quarter, or the Text Background Opacity
+    /// option when it isn't for Chat only.
+    pub background: f32,
+}
+
+impl Default for Tag {
+    fn default() -> Self {
+        Self { seen: Seen::InSight, light: [1.0; 2], background: 0.25 }
     }
 }
 
-/// A name tag's font pixel in blocks.
-pub(crate) const PIXEL: f32 = 0.022;
-
-/// Draws `text` centred above `bottom` (camera-relative), facing a camera looking along `forward`,
-/// as Java's dark-backed white name tag, in the shared font (`crate::font`).
-pub(crate) fn label(text: &str, bottom: Vec3, forward: Vec3, out: &mut EntityMesh) {
-    label_colored(text, bottom, forward, [255; 3], out);
+/// Java blends on the gamma-encoded picture and the world here blends in
+/// linear light. Black at `a` leaves `(1 - a)` of the encoded colour, which
+/// is that to the 2.2 of the linear one.
+#[cfg(feature = "client")]
+fn plate_alpha(a: f32) -> u8 {
+    ((1.0 - (1.0 - a).powf(2.2)) * 255.0).round() as u8
 }
 
-/// [`label`] in `color` (v1.5 Track 2: a team's colour).
+/// The same for white text, whose exact weight depends on what is behind
+/// it: right over a mid grey.
 #[cfg(feature = "client")]
-pub(crate) fn label_colored(text: &str, bottom: Vec3, forward: Vec3, color: [u8; 3], out: &mut EntityMesh) {
-    use crate::font;
-    let right = forward.cross(Vec3::Y).normalize_or(Vec3::X);
-    let pixel = PIXEL;
-    // Java centres on `-font.width(text) / 2` in whole font pixels.
-    let width = font::width(text);
-    let origin = bottom - right * ((width / 2) as f32 * pixel);
-    let emissive = [255, 255, 0, 255];
-    // Font rows run down from the line's top: row `r` spans heights
-    // `8 - r` to `9 - r` pixels, so row 8, under the descenders, sits on
-    // `bottom`. The backing covers rows -1 to 8, as Java's.
-    let at = |x: f32, row: f32| origin + right * (x * pixel) + Vec3::Y * ((8.0 - row) * pixel);
-    let behind = forward * 0.003;
-    let (left, right_edge) = (-1.0, font::ink_width(text) as f32 + 1.0);
-    quad(
-        out,
-        [at(left, 8.0) + behind, at(right_edge, 8.0) + behind, at(right_edge, -2.0) + behind, at(left, -2.0) + behind],
-        [25, 25, 25],
-        emissive,
-        0,
-    );
-    let mut pen = 0.0;
-    for c in text.chars() {
-        let glyph = font::glyph(c);
-        for (x, y, n) in glyph.runs() {
-            let (x0, x1, row) = (pen + x as f32, pen + (x + n) as f32, y as f32);
-            quad(out, [at(x0, row), at(x1, row), at(x1, row - 1.0), at(x0, row - 1.0)], color, emissive, 0);
+fn text_alpha(a: f32) -> u8 {
+    let behind = 0.5f32;
+    let mixed = (a + (1.0 - a) * behind).powf(2.2);
+    ((mixed - behind.powf(2.2)) / (1.0 - behind.powf(2.2)) * 255.0).round() as u8
+}
+
+impl Tag {
+    /// Draws `text` centred with its line's bottom at `bottom` (camera-
+    /// relative), facing a camera that looks along `forward`, in `color`
+    /// where a run has none of its own.
+    #[cfg(feature = "client")]
+    pub(super) fn draw(
+        &self,
+        text: &crate::text::Text,
+        bottom: Vec3,
+        forward: Vec3,
+        color: [u8; 3],
+        out: &mut EntityMesh,
+    ) {
+        let right = forward.cross(Vec3::Y).normalize_or(Vec3::X);
+        let up = right.cross(forward).normalize_or(Vec3::Y);
+        // `-font.width(name) / 2.0F`.
+        let origin = bottom + up * (9.0 * PIXEL) - right * (crate::text::width(text) as f32 / 2.0 * PIXEL);
+        // Font pixels from the line's top left corner.
+        let at = |x: f32, y: f32| origin + right * (x * PIXEL) - up * (y * PIXEL);
+        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        // `textAlpha`: `max((background + 0.75) * 0.5, 0.5)`.
+        let dim = text_alpha(((self.background + 0.75) * 0.5).max(0.5));
+        let quad = |list: &mut Vec<EntityVertex>, p: [Vec3; 4], rgb: [u8; 3], alpha: u8, light: Option<[f32; 2]>| {
+            // An unlit quad glows: the pass through walls takes no light.
+            let ([sky, block], glow) = (light.unwrap_or([1.0; 2]), if light.is_some() { 0 } else { 255 });
+            for i in [0, 3, 2, 0, 2, 1] {
+                list.push(EntityVertex {
+                    pos: p[i].to_array(),
+                    uv: [0.0; 2],
+                    color: [rgb[0], rgb[1], rgb[2], alpha],
+                    light: [byte(sky), 255, 0, glow],
+                    torch: [byte(block), MATERIAL, 0, 0],
+                });
+            }
+        };
+        let plate = {
+            let end = crate::text::ink_width(text) as f32 + 1.0;
+            [at(-1.0, -1.0), at(end, -1.0), at(end, 9.0), at(-1.0, 9.0)]
+        };
+        let ink = |each: &mut dyn FnMut([Vec3; 4], [u8; 3])| {
+            crate::font::styled_ink(text, crate::font::obfuscated_pick, |ink| {
+                let rgb = ink.color.map_or(color, |c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]);
+                let (top, low) = (ink.y, ink.y + ink.h);
+                let points = [
+                    at(ink.x + ink.top_shift, top),
+                    at(ink.x + ink.w + ink.top_shift, top),
+                    at(ink.x + ink.w + ink.bottom_shift, low),
+                    at(ink.x + ink.bottom_shift, low),
+                ];
+                each(points, rgb);
+            });
+        };
+        let [through, before] = &mut out.names;
+        if self.seen == Seen::Discreet {
+            quad(before, plate, [0; 3], plate_alpha(self.background), Some(self.light));
+            ink(&mut |p, rgb| quad(before, p, rgb, dim, Some(self.light)));
+            return;
         }
-        pen += glyph.advance() as f32;
+        // `lightCoordsWithEmission(lightCoords, 2)`: never darker than
+        // light 2.
+        let light = self.light.map(|l| l.max(2.0 / 15.0));
+        if self.seen == Seen::InSight {
+            // What the dim pass leaves of the plate where nothing is in
+            // the way.
+            quad(before, plate, [0; 3], plate_alpha(self.background), Some(self.light));
+        }
+        ink(&mut |p, rgb| quad(&mut out.verts, p, rgb, 255, Some(light)));
+        if self.seen == Seen::Anywhere {
+            quad(through, plate, [0; 3], plate_alpha(self.background), None);
+            ink(&mut |p, rgb| quad(through, p, rgb, dim, None));
+        }
     }
+    #[cfg(not(feature = "client"))]
+    pub(super) fn draw(&self, _: &crate::text::Text, _: Vec3, _: Vec3, _: [u8; 3], _: &mut EntityMesh) {}
 }
-#[cfg(not(feature = "client"))]
-pub(crate) fn label_colored(_: &str, _: Vec3, _: Vec3, _: [u8; 3], _: &mut EntityMesh) {}
-
-/// v1.12 Track 6: [`label_colored`] for styled text: each run in its own
-/// colour (`color` where it has none), bold, italic, underlined, struck
-/// through or obfuscated as Java's `Font.drawInBatch` draws a name tag.
-#[cfg(feature = "client")]
-pub(crate) fn label_text(text: &crate::text::Text, bottom: Vec3, forward: Vec3, color: [u8; 3], out: &mut EntityMesh) {
-    let right = forward.cross(Vec3::Y).normalize_or(Vec3::X);
-    let pixel = PIXEL;
-    let width = crate::text::width(text);
-    let origin = bottom - right * ((width / 2) as f32 * pixel);
-    let emissive = [255, 255, 0, 255];
-    // Ink `y` runs down from the line's top, 9 pixels above `bottom` (row
-    // 0 spans heights 8 to 9, as in `label_colored`), so the underline's
-    // rows 8 to 9 sit inside the backing, which covers -1 to 9 as Java's.
-    let at = |x: f32, y: f32| origin + right * (x * pixel) + Vec3::Y * ((9.0 - y) * pixel);
-    let behind = forward * 0.003;
-    let (left, right_edge) = (-1.0, crate::text::ink_width(text) as f32 + 1.0);
-    quad(
-        out,
-        [at(left, 9.0) + behind, at(right_edge, 9.0) + behind, at(right_edge, -1.0) + behind, at(left, -1.0) + behind],
-        [25, 25, 25],
-        emissive,
-        0,
-    );
-    crate::font::styled_ink(text, crate::font::obfuscated_pick, |ink| {
-        let rgb = ink.color.map_or(color, |c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]);
-        let (top, low) = (ink.y, ink.y + ink.h);
-        let points = [
-            at(ink.x + ink.top_shift, top),
-            at(ink.x + ink.w + ink.top_shift, top),
-            at(ink.x + ink.w + ink.bottom_shift, low),
-            at(ink.x + ink.bottom_shift, low),
-        ];
-        quad(out, points, rgb, emissive, 0);
-    });
-}
-#[cfg(not(feature = "client"))]
-pub(crate) fn label_text(_: &crate::text::Text, _: Vec3, _: Vec3, _: [u8; 3], _: &mut EntityMesh) {}

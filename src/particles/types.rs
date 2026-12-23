@@ -89,6 +89,9 @@ pub enum Kind {
     /// icicle drips (`IcicleBlock.getDripParticle`): the generic sprite in
     /// the block's colour, spinning as it falls.
     FallingDust,
+    /// v1.14 Track 7: `TotemParticle` (`totem_of_undying`), green and
+    /// yellow glitter round a player a totem saved.
+    Totem,
 }
 
 /// v1.12 Track 6: the `BlockParticleOption` types `/particle` draws besides
@@ -127,7 +130,7 @@ pub fn dust_color(b: Block) -> [f32; 4] {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 41] = [
+    pub const ALL: [Kind; 42] = [
         Kind::Smoke,
         Kind::LargeSmoke,
         Kind::Rain,
@@ -169,6 +172,7 @@ impl Kind {
         Kind::Gust,
         Kind::Freezing,
         Kind::FallingDust,
+        Kind::Totem,
     ];
 
     pub fn sprite(self) -> u16 {
@@ -193,8 +197,9 @@ impl Kind {
             // v0.16 Track B: sparks reuse the crit star, the flash the effect swirl.
             Self::FireworkSpark => 2,
             Self::FireworkFlash => 9,
-            // A white glint on the critical-hit sprite.
-            Self::EndRod => 2,
+            // A white glint on the critical-hit sprite. Java's totem draws
+            // the End rod's `glitter` too.
+            Self::EndRod | Self::Totem => 2,
             // The enchanting glyphs' flight, tinted sea-blue.
             Self::Nautilus => 6,
             // R14: an original animated soul wisp.
@@ -638,7 +643,9 @@ impl System {
             }
             emitter.age += 1;
             emitter.burst.pos += emitter.burst.velocity;
-            if emitter.age < 3 {
+            // v1.14 Track 7: a totem's is asked for again each tick, where
+            // the player is by then ([`super::Request::totem`]).
+            if emitter.age < 3 && emitter.burst.kind != Kind::Totem {
                 self.tracking.push_back(emitter);
             }
         }
@@ -927,6 +934,25 @@ impl System {
                 p.size *= 0.75;
                 p.lifetime = 60 + (rng.next_f32() * 12.0) as u16;
                 p.color = [0.97, 0.97, 0.97, 1.0];
+            }
+            Kind::Totem => {
+                // v1.14 Track 7: `TotemParticle`: the emitter's motion,
+                // gravity 1.25 against friction 0.6, 60 to 71 ticks, full
+                // bright and fading from halfway
+                // (`SimpleAnimatedParticle`), one in four yellow.
+                p.friction = 0.6;
+                p.gravity = 1.25;
+                p.velocity = velocity;
+                p.size *= 0.75;
+                p.lifetime = 60 + rng.next_int(12) as u16;
+                p.emissive = true;
+                let yellow = rng.next_int(4) == 0;
+                let mut r = |low: f32, spread: f32| low + rng.next_f32() * spread;
+                p.color = if yellow {
+                    [r(0.6, 0.2), r(0.6, 0.3), r(0.0, 0.2), 1.0]
+                } else {
+                    [r(0.1, 0.2), r(0.4, 0.3), r(0.0, 0.2), 1.0]
+                };
             }
             Kind::Heart | Kind::Angry => {
                 p.velocity *= 0.01;

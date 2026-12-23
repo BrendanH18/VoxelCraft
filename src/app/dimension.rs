@@ -1463,7 +1463,7 @@ impl Game {
         {
             self.menu_action = Some(action);
         }
-        if self.distortion.portal(1.0) == 0.0 {
+        if self.view.distortion.portal(1.0) == 0.0 {
             self.audio.play(Sound::Portal(PortalCue::Trigger), None, 0.25, (0.8, 1.2));
         }
         true
