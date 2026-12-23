@@ -370,7 +370,7 @@ impl World {
         }
     }
 
-    fn solidify_nearby_powder(&mut self, p: IVec3) {
+    pub(super) fn solidify_nearby_powder(&mut self, p: IVec3) {
         for d in [IVec3::ZERO, IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z] {
             let at = p + d;
             if let Some(c) = self.get_block(at).and_then(Block::concrete_powder_color)

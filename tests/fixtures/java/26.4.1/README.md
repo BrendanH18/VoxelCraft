@@ -333,3 +333,35 @@ CP="versions/26.4.1/server-26.4.1.jar:$(find libraries -name '*.jar' | tr '\n' '
 javac -cp "$CP" -d out JavaSuffocation.java
 java -cp "$CP:out" JavaSuffocation > suffocation.json
 ```
+
+## `fluids_and_falls.json`
+
+What a fluid and a falling block do at every block state, each asked in a
+world with no other block: whether flowing fluid washes it away and by which
+sides it can't come in or go on, whether a bucket's fluid takes its place,
+whether sand over it starts to fall (`free`), whether a falling block may take
+its cell (`gives_way`), and how high one comes to rest on it (`rest`, in
+sixteenths). Blocks that answer alike stand in one group, whose `states` are
+named by the properties that make a difference. `src/world/yielding/tests.rs`
+compares every state the game has with it
+([record](../../../../docs/verification/2026-12-23-v1.14-leftovers-fluids.md)).
+Names and numbers only; no Mojang code or assets.
+
+`tools/JavaFluidsAndFalls.java` is original code that asks the game's own
+classes. In `/home/user/java/26.4.1` on Boat, with the tool copied in:
+
+```sh
+CP="versions/26.4.1/server-26.4.1.jar:$(find libraries -name '*.jar' | tr '\n' ':')"
+javac -cp "$CP" -d out JavaFluidsAndFalls.java
+java -cp "$CP:out" JavaFluidsAndFalls | sed -n 's/^.*JSON\[/[/p' > groups.json
+python3 -I - > fluids_and_falls.json <<'E'
+import json
+
+def line(value):
+    return json.dumps(value, separators=(",", ":"))
+
+source = "Minecraft Java Edition 26.4.1, its own classes in an empty world (tools/JavaFluidsAndFalls.java)"
+groups = ",\n".join("  " + line(group) for group in json.load(open("groups.json")))
+print('{\n "source": ' + line(source) + ',\n "groups": [\n' + groups + "\n ]\n}")
+E
+```

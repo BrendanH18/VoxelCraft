@@ -217,6 +217,7 @@ pub mod wood;
 pub mod workstations;
 pub mod world_type;
 pub mod worldgen_random;
+mod yielding;
 
 use std::sync::Arc;
 

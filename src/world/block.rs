@@ -3030,27 +3030,10 @@ impl Block {
     }
 
     /// Java `BlockBehaviour.canBeReplaced(state, fluid)`: replaceable, or not
-    /// solid. The retained non-solid set includes plants, rails and fragile
-    /// redstone controls (cobwebs are forced solid in Java).
+    /// solid (`BlockState.isSolid()`; a cobweb is forced solid). A bucket's
+    /// and a dispenser's fluid takes the place of these.
     pub fn fluid_replaceable(self) -> bool {
-        if let Some(c) = self.alias() {
-            return c.fluid_replaceable();
-        }
-        self.is_replaceable()
-            || (self.kind() == RenderKind::Cross && self != Block::COBWEB)
-            // v1.14 Track 1: petals and leaf litter are `noCollision`.
-            || super::petals::state(self).is_some()
-            || self.is_rail()
-            || super::copper::is_wall_torch(self)
-            || matches!(
-                super::redstone_blocks::component(self),
-                Some(
-                    super::redstone_blocks::Component::Wire(_)
-                        | super::redstone_blocks::Component::Lever { .. }
-                        | super::redstone_blocks::Component::Button { .. }
-                        | super::redstone_blocks::Component::Plate { .. }
-                )
-            )
+        super::yielding::takes_fluid(self)
     }
 
     /// Colour index of a terracotta block (see [`Block::terracotta`]).

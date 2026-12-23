@@ -922,15 +922,11 @@ impl World {
     /// it, `one`) poured or filled at `front`; the item it leaves, or
     /// `None` when nothing happened.
     pub(super) fn empty_dispensed_container(&mut self, front: IVec3, stack: Stack, one: Stack) -> Option<Item> {
-        let block = self.get_block(front)?;
+        self.get_block(front)?;
         match stack.item {
-            item if crate::entity::aquatic::bucket_kind(item).is_some()
-                && (block.is_replaceable() || block.holds_water()) =>
-            {
-                // Waterlogged plants already hold the water.
-                if self.generator.dimension != super::terrain::Dimension::Nether && !block.holds_water() {
-                    self.set_block(front, Block::WATER);
-                }
+            item if crate::entity::aquatic::bucket_kind(item).is_some() => {
+                // The water as from any water bucket.
+                crate::survival_items::bucket::empty_at(self, front, Block::WATER, None)?;
                 // `BucketItem.playEmptySound`, then `MobBucketItem.checkExtraContent`.
                 self.emit_block_event(front, GameEvent::FluidPlace, EventSource::NONE, None);
                 self.emit_block_event(front, GameEvent::EntityPlace, EventSource::NONE, None);
