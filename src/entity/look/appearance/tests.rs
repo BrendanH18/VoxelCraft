@@ -309,15 +309,18 @@ fn guests_know_which_mobs_stand_on_the_ground() {
     ] {
         let (mut host, mut guest) = (mob(kind), mob(kind));
         (host.baby, guest.baby) = (baby, baby);
-        host.on_ground = true;
-        transfer(&host, &mut guest, true);
-        stream(&mut host, &mut guest, 15);
-        assert!(guest.on_ground, "{kind:?}");
-        transfer(&host, &mut guest, false);
-        host.on_ground = false;
-        stream(&mut host, &mut guest, 15);
-        assert!(!guest.on_ground, "{kind:?}");
-        transfer(&host, &mut guest, false);
+        for ground in [true, false] {
+            host.on_ground = ground;
+            stream(&mut host, &mut guest, 15);
+            assert_eq!(guest.on_ground, ground, "{kind:?}");
+            let drawn = |m: &Mob| {
+                let mut mesh = model::EntityMesh::default();
+                model::build(std::slice::from_ref(m), DVec3::NEG_X * 8.0, Vec3::X, 100.0, 0.5, &mut mesh);
+                // (The parrot is still plain boxes.)
+                format!("{:?} {:?}", mesh.skinned(), mesh.boxes())
+            };
+            assert_eq!(drawn(&host), drawn(&guest), "{kind:?} {baby} {ground}");
+        }
     }
 }
 
@@ -325,7 +328,8 @@ fn guests_know_which_mobs_stand_on_the_ground() {
 /// second, so what a water mob does for a moment goes with its pose.
 #[test]
 fn a_water_mob_s_short_poses_reach_guests_between_looks() {
-    let set: [(MobKind, fn(&mut Mob, bool)); 6] = [
+    type Act = fn(&mut Mob, bool);
+    let set: [(MobKind, Act); 6] = [
         (MobKind::Frog, |m, on| m.frog.as_mut().unwrap().pose = if on { 1 } else { 0 }),
         (MobKind::Frog, |m, on| m.frog.as_mut().unwrap().pose = if on { 3 } else { 0 }),
         (MobKind::Frog, |m, on| m.frog.as_mut().unwrap().pose = if on { 4 } else { 0 }),

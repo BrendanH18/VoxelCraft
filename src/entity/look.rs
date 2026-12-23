@@ -318,10 +318,10 @@ impl Mob {
             s.animation =
                 v["polar_bear"]["animation"].as_f64().filter(|n| n.is_finite()).unwrap_or(0.0).clamp(0.0, 6.0) as f32;
         }
-        if let Some(s) = &mut self.frog {
-            if let Some(n) = v["frog"]["variant"].as_u64() {
-                s.variant = n.min(2) as u8;
-            }
+        if let Some(s) = &mut self.frog
+            && let Some(n) = v["frog"]["variant"].as_u64()
+        {
+            s.variant = n.min(2) as u8;
         }
         if let Some(s) = &mut self.bat {
             s.resting = v["bat_resting"].as_bool().unwrap_or(s.resting);
