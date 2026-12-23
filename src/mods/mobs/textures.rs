@@ -22,8 +22,8 @@ use super::Definition;
 use crate::entity::MobKind;
 use crate::entity::model::skins::{self, ATLAS_H, ATLAS_W, NO_ORIGIN, Tex};
 
-/// The most rows custom textures add to the atlas: 4 MiB for each 1024.
-pub const MAX_ROWS: usize = 6144;
+/// The most rows custom textures add to the atlas: 8 MiB for each 1024.
+pub const MAX_ROWS: usize = 3072;
 
 /// A custom mob's texture, or its baby's.
 #[derive(Debug)]
