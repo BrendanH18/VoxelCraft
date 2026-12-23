@@ -76,6 +76,12 @@ triangular spread. Outposts use the separate legacy one-in-five frequency
 roll and exclude potential village placement chunks within ten chunks.
 The engine still stores and meshes 32-block chunks.
 
+Every placement first asks `Generator::allows` for its structure set, by
+Java's name. In a world made with Generate Structures off, and for the sets a
+flat world leaves out, nothing is built, `/locate` and maps find nothing and
+eyes of ender don't fly
+([v1.14](verification/2026-12-22-v1.14-track-0-world-options.md)).
+
 | Structure | Spacing / separation (Java chunks) | Salt | Biomes |
 |---|---:|---:|---|
 | Desert pyramid | 32 / 8 | 14357617 | Desert |
