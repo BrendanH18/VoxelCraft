@@ -38,7 +38,7 @@ mod features;
 #[cfg(test)]
 mod tests;
 
-use features::{Decoration, Feature, Pass};
+use features::{Decoration, Feature, JAVA_CHUNK, Pass};
 
 /// Chunks in a column.
 const ROWS: usize = ((WORLD_MAX_Y - WORLD_MIN_Y) / CHUNK_SIZE_I) as usize;
@@ -336,12 +336,17 @@ impl Generator {
                             if c.stands() {
                                 canvas.standing.push(p);
                             }
+                            if c.hangs() {
+                                canvas.hanging.push(p);
+                            }
                         }
                     }
                 }
             }
             canvas.drop_unsupported();
             canvas.mend_double_plants();
+            canvas.drop_unhung(|p| self.flat_beside(flat, base + p));
+            canvas.mend_tips();
             if flat.freezes {
                 canvas.freeze(self, flat.biome);
             }
@@ -358,6 +363,26 @@ impl Generator {
             let ticks = built.iter().chain(&early).flat_map(|d| &d.ticks).filter(inside).copied().collect();
             Arc::new(Finished { chunks: canvas.finish(&flat.late), ticks })
         })
+    }
+
+    /// The block at `p`, of a column beside one being finished, with that
+    /// column's features in it.
+    fn flat_beside(&self, flat: &Flat, p: IVec3) -> Block {
+        let own = IVec2::new(p.x.div_euclid(JAVA_CHUNK), p.z.div_euclid(JAVA_CHUNK));
+        let near: [IVec2; 9] = std::array::from_fn(|i| own - 1 + IVec2::new(i as i32 % 3, i as i32 / 3));
+        let built = flat.decorated.get_all(&near, |c| Arc::new(self.decorate_flat(flat, c, Pass::Late)));
+        let (c, l) = (chunk_of(p), local_of(p));
+        let mut here = self.flat_ground_column(flat, IVec2::new(c.x, c.z)).get(l.x as usize, p.y, l.z as usize);
+        for step in Pass::Late.steps() {
+            for (chunk, decoration) in near.iter().zip(&built) {
+                for c in decoration.step(step) {
+                    if c.at(*chunk) == p && fits(here, c.was, c.now) {
+                        here = c.now;
+                    }
+                }
+            }
+        }
+        here
     }
 
     /// Whether water freezes and snow lies at height `y` of `biome`
@@ -469,6 +494,49 @@ fn lay_late(blocks: &mut [Block; CHUNK_VOLUME], base_y: i32, late: &[(i32, Block
     }
 }
 
+/// A part of a plant with a tip that grows on, as its tip, and the way it
+/// grows.
+fn growing(b: Block) -> Option<(Block, IVec3)> {
+    use crate::world::plant_ages::{is_cave_vines, is_kelp};
+    match b {
+        b if is_kelp(b) => Some((ob::KELP, IVec3::Y)),
+        b if is_cave_vines(b) => Some((ob::CAVE_VINES, IVec3::NEG_Y)),
+        ob::PALE_HANGING_MOSS | ob::PALE_HANGING_MOSS_TIP => Some((ob::PALE_HANGING_MOSS_TIP, IVec3::NEG_Y)),
+        _ => None,
+    }
+}
+
+/// `b` as the tip of its plant or as what comes before it, if it isn't yet.
+/// A new tip is of age 0: Java's is of a random one, which only says how
+/// much longer it grows.
+fn with_tip(b: Block, tip: bool) -> Option<Block> {
+    use crate::world::plant_ages::{Head, has_berries, head, is_cave_vines};
+    match (head(b), tip) {
+        (Some((kind, _)), false) => Some(kind.body()),
+        (Some(_), true) => None,
+        (None, tip) if matches!(b, ob::PALE_HANGING_MOSS | ob::PALE_HANGING_MOSS_TIP) => {
+            let wanted = if tip { ob::PALE_HANGING_MOSS_TIP } else { ob::PALE_HANGING_MOSS };
+            (b != wanted).then_some(wanted)
+        }
+        (None, true) if is_cave_vines(b) => Some(Head::CaveVines { berries: has_berries(b) }.at(0)),
+        (None, true) => Some(ob::KELP),
+        (None, false) => None,
+    }
+}
+
+/// Whether a feature's change of `was` to `now` goes in where there is `here`.
+/// Each Java chunk's features saw only their own, so where two met the later
+/// one goes in only if Java's would have: a trunk through leaves, anything
+/// but a plant over plants, ore in the rock another vein left.
+fn fits(here: Block, was: Block, now: Block) -> bool {
+    let open = || here == Block::AIR || here.is_replaceable() && !here.is_fluid();
+    let rock = |b: Block| crate::world::java_feature::in_tag("base_stone_overworld", b);
+    here == was
+        || (now.is_log() || now.is_leaves() || now.is_opaque()) && open()
+        || (here.is_leaves() && now.is_log())
+        || (rock(here) && rock(was))
+}
+
 /// A column being finished: the ground, and the chunks features changed.
 /// Positions are local across and along, and world heights up.
 struct Canvas {
@@ -479,12 +547,24 @@ struct Canvas {
     halves: Vec<IVec3>,
     /// What stood on the block under it as its own chunk's features left it.
     standing: Vec<IVec3>,
+    /// What hung from the block over it or clung to those beside it.
+    hanging: Vec<IVec3>,
+    /// Where parts of the plants with a tip that grows on went.
+    growing: Vec<IVec3>,
 }
 
 impl Canvas {
     fn new(ground: Arc<GroundColumn>) -> Self {
         let tops = ground.tops.clone();
-        Self { ground, changed: Default::default(), tops, halves: Vec::new(), standing: Vec::new() }
+        Self {
+            ground,
+            changed: Default::default(),
+            tops,
+            halves: Vec::new(),
+            standing: Vec::new(),
+            hanging: Vec::new(),
+            growing: Vec::new(),
+        }
     }
 
     fn get(&self, p: IVec3) -> Block {
@@ -510,24 +590,16 @@ impl Canvas {
         *top = (*top).max(p.y as i16);
     }
 
-    /// A feature's change of `was` to `now`. Each Java chunk's features saw
-    /// only their own, so where two met the later one goes in only if Java's
-    /// would have: a trunk through leaves, anything but a plant over plants,
-    /// ore in the rock another vein left.
+    /// A feature's change of `was` to `now`, if it [`fits`].
     fn change(&mut self, p: IVec3, was: Block, now: Block) {
-        let here = self.get(p);
-        if here != was {
-            let open = here == Block::AIR || here.is_replaceable() && !here.is_fluid();
-            let rock = |b: Block| crate::world::java_feature::in_tag("base_stone_overworld", b);
-            let fits = (open && (now.is_log() || now.is_leaves() || now.is_opaque()))
-                || (here.is_leaves() && now.is_log())
-                || (rock(here) && rock(was));
-            if !fits {
-                return;
-            }
+        if !fits(self.get(p), was, now) {
+            return;
         }
         if ob::double_of(now).is_some() || now.canonical() == ob::TALL_SEAGRASS || now == ob::TALL_SEAGRASS_TOP {
             self.halves.push(p);
+        }
+        if growing(now).is_some() {
+            self.growing.push(p);
         }
         self.set(p, now);
     }
@@ -541,6 +613,37 @@ impl Canvas {
             let b = self.get(p);
             if b != Block::AIR && !features::stays(b, self.get(p - IVec3::Y)) {
                 self.set(p, if b.holds_water() { Block::WATER } else { Block::AIR });
+            }
+        }
+    }
+
+    /// Takes out what hung from leaves or a block that another Java chunk's
+    /// feature kept out, from the top down. `beside` reads the blocks of the
+    /// next columns.
+    fn drop_unhung(&mut self, beside: impl Fn(IVec3) -> Block) {
+        let mut hanging = std::mem::take(&mut self.hanging);
+        hanging.sort_unstable_by_key(|p| -p.y);
+        for p in hanging {
+            let b = self.get(p);
+            let inside = |q: IVec3| (0..CHUNK_SIZE_I).contains(&q.x) && (0..CHUNK_SIZE_I).contains(&q.z);
+            let kept = features::hold(b, |d| Some(if inside(p + d) { self.get(p + d) } else { beside(p + d) }));
+            if kept != b {
+                self.set(p, kept);
+            }
+        }
+    }
+
+    /// Gives the plants with a tip that grows on (kelp, cave vines, pale
+    /// moss) one at their end and nowhere else, where two Java chunks grew
+    /// them in one place (`GrowingPlantHeadBlock` and
+    /// `GrowingPlantBodyBlock.updateShape`).
+    fn mend_tips(&mut self) {
+        for p in std::mem::take(&mut self.growing) {
+            let b = self.get(p);
+            let Some((plant, on)) = growing(b) else { continue };
+            let goes_on = growing(self.get(p + on)).is_some_and(|(next, _)| next == plant);
+            if let Some(mended) = with_tip(b, !goes_on) {
+                self.set(p, mended);
             }
         }
     }

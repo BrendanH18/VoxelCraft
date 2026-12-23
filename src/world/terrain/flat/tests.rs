@@ -10,7 +10,8 @@ use serde_json::Value;
 use super::*;
 use crate::commands::locate::{Locate, STRUCTURES, search};
 use crate::physics::BlockSource;
-use crate::world::structure::Bounds;
+use crate::world::java_feature;
+use crate::world::structure::{Bounds, Rng};
 use crate::world::temples::Kind;
 use crate::world::terrain::Generation;
 use crate::world::world_type::{BiomeName, StructureSet, StructureSets, WorldKind, flat as presets};
@@ -188,13 +189,16 @@ fn everything_asked_of_flat_land_has_one_answer() {
         assert!(lines.iter().all(|&l| l == lines[0]), "{id}");
         assert_eq!(lines[0] == i16::MIN, biome == Biome::SnowyPlains, "{id}");
         assert_eq!(lines[0] == i16::MAX, matches!(biome, Biome::Desert | Biome::TheVoid), "{id}");
-        // `FixedBiomeSource.findClosestBiome3d`: here or nowhere.
-        let from = IVec2::new(-70, 900);
-        let found = g.nearest_biome(from, biome, 6400).unwrap();
-        assert_eq!(IVec2::new(found.x, found.z), from, "{id}");
-        let other = if biome == Biome::Forest { Biome::Plains } else { Biome::Forest };
-        assert_eq!(g.nearest_biome(from, other, 6400), None, "{id}");
-        assert_eq!(g.nearest_biome(from, Biome::DeepDark, 6400), None, "{id}");
+        // `FixedBiomeSource.findClosestBiome3d`: right here, at a height the
+        // world has (`getMinY() + 1` to `getMaxY() + 1`), or nowhere.
+        let locate = |from: IVec3, biome| search(&g, Dimension::Overworld, from, &Locate::Biome(biome));
+        for (y, told) in [(-60, -60), (71, 71), (-200, -63), (400, 320)] {
+            let from = IVec3::new(-70, y, 900);
+            assert_eq!(locate(from, biome), Some(from.with_y(told)), "{id}");
+            let other = if biome == Biome::Forest { Biome::Plains } else { Biome::Forest };
+            assert_eq!(locate(from, other), None, "{id}");
+            assert_eq!(locate(from, Biome::DeepDark), None, "{id}");
+        }
     }
 }
 
@@ -519,6 +523,127 @@ fn every_biomes_features_grow_on_flat_land() {
     assert!(floating.is_empty(), "{floating:#?}");
 }
 
+/// Whether what `b` at `p` hangs from or clings to is there, by the rules a
+/// change beside it asks (`canSurvive` and `updateShape`).
+fn held(land: &Land, p: IVec3, b: Block) -> bool {
+    use crate::world::{cave_blocks, ice_blocks, plant_ages::plain, vines};
+    let at = |d: IVec3| land.block(p + d);
+    if let Some(faces) = vines::faces(b) {
+        return vines::updated(faces, &at) == faces;
+    }
+    if let Some(kept) = cave_blocks::supported_faces(b, |i| at(cave_blocks::DIRS[i])) {
+        return kept == Some(b);
+    }
+    let b = plain(b.canonical());
+    let clings = ob::wall_of(b).and_then(|wall| ob::wall_ok(b, at(wall.offset())?)).or_else(|| {
+        let (way, _) = ice_blocks::crystal_of(b)?;
+        ice_blocks::crystal_supported(b, at(-ice_blocks::DIRECTIONS[way as usize])?.canonical())
+    });
+    at(IVec3::Y).and_then(|above| ob::hangs_from(b, plain(above.canonical()))) != Some(false) && clings != Some(false)
+}
+
+/// What hangs or clings (vines, moss, roots, spikes, lichen) has its hold
+/// too, over open land and in a cave between two layers, and a plant that
+/// grows on has its tip at its end alone.
+#[test]
+fn nothing_hangs_from_nothing_on_flat_land() {
+    use crate::world::plant_ages::{head, is_cave_vines, is_kelp};
+    const OPEN: &str = "minecraft:bedrock,60*minecraft:stone,3*minecraft:dirt,minecraft:grass_block";
+    const SEA: &str = "minecraft:bedrock,20*minecraft:stone,3*minecraft:sand,30*minecraft:water";
+    const CAVE: &str = "minecraft:bedrock,40*minecraft:stone,2*minecraft:moss_block,30*minecraft:air,\
+                        20*minecraft:stone,2*minecraft:dirt,minecraft:grass_block";
+    let (mut loose, mut tips) = (std::collections::BTreeMap::new(), std::collections::BTreeMap::new());
+    for (land, biomes) in [
+        (OPEN, &["swamp", "mangrove_swamp", "jungle", "bamboo_jungle", "pale_garden", "deep_dark"][..]),
+        (SEA, &["lukewarm_ocean", "cold_ocean", "warm_ocean"]),
+        (CAVE, &["lush_caves", "dripstone_caves", "sulfur_caves", "ice_caves", "deep_dark"]),
+    ] {
+        for name in biomes {
+            let settings =
+                FlatSettings { features: true, ..bare(preset("overworld").with_text(&format!("{land};{name}"))) };
+            assert_eq!(settings.biome.name(), *name);
+            let g = generator(SEED, settings.clone());
+            let land = Land { g: &g, chunks: Default::default() };
+            for (p, b) in changes(&g, &settings, IVec2::splat(-1), IVec2::splat(1)) {
+                if !held(&land, p, b) {
+                    let above = land.block(p + IVec3::Y).unwrap().name();
+                    loose.entry((*name, b.name(), above)).or_insert((0, p)).0 += 1;
+                }
+                let (next, same): (IVec3, fn(Block) -> bool) = if is_kelp(b) {
+                    (IVec3::Y, is_kelp)
+                } else if is_cave_vines(b) {
+                    (IVec3::NEG_Y, is_cave_vines)
+                } else if matches!(b, ob::PALE_HANGING_MOSS | ob::PALE_HANGING_MOSS_TIP) {
+                    (IVec3::NEG_Y, |b| matches!(b, ob::PALE_HANGING_MOSS | ob::PALE_HANGING_MOSS_TIP))
+                } else {
+                    continue;
+                };
+                let tip = head(b).is_some() || b == ob::PALE_HANGING_MOSS_TIP;
+                if tip == land.block(p + next).is_some_and(same) {
+                    tips.entry((*name, b.name(), tip)).or_insert((0, p)).0 += 1;
+                }
+            }
+        }
+    }
+    assert!(loose.is_empty() && tips.is_empty(), "held by nothing: {loose:#?}\nbroken off or run on: {tips:#?}");
+}
+
+/// `MultifaceGrowthFeature.place` sets out from its origin at every step of
+/// its search (`pos.setWithOffset(origin, searchDirection)`), so a sculk
+/// vein grows on a floor one or two blocks under the origin and on none
+/// further down, for all its `search_range` of 20. The Deep Dark tries it
+/// 227 times a chunk, nearly all of them in the air over flat land.
+#[test]
+fn sculk_veins_grow_no_further_down_than_javas() {
+    let land = FlatSettings::default().with_text("64*minecraft:stone;minecraft:deep_dark");
+    let g = generator(SEED, bare(land));
+    let flat = g.flat.as_ref().unwrap();
+    let (_, vein) = java_feature::flat_placed("sculk_vein").unwrap();
+    let grows = |up: i32| {
+        let from = IVec3::new(8, flat.ground + up, 8);
+        let tries = (0..16).filter(|&n| {
+            let mut level = features::FlatLevel::new(&g, flat, IVec2::ZERO, Vec::new());
+            java_feature::place(vein, &mut level, &mut Rng(n), from)
+        });
+        tries.count()
+    };
+    let grown: Vec<_> = (1..=24).filter(|&up| grows(up) > 0).collect();
+    assert_eq!((grown, grows(1), grows(2)), (vec![1, 2], 16, 16));
+}
+
+/// Which land a structure takes, where the biome would have it: a pyramid
+/// and a jungle temple stand where the ground isn't under the sea level, -63
+/// (`SinglePieceStructure`), and a mansion where it is 60 at least
+/// (`WoodlandMansionStructure`). Villages and strongholds take any. Read
+/// from the jar too, for eight kinds of land in every biome.
+#[test]
+fn custom_land_decides_which_structures_fit() {
+    let nearest = |layers: &str, biome: &str, name: &str| {
+        let settings = FlatSettings { structures: None, ..bare(FlatSettings::default()) }
+            .with_text(&format!("{layers};minecraft:{biome}"));
+        assert_eq!((settings.structures.as_ref(), settings.biome.name()), (None, biome));
+        let what = Locate::Structure(name.into());
+        search(&generator(SEED, settings), Dimension::Overworld, IVec3::ZERO, &what)
+    };
+    let has = |layers: &str, biome: &str, name: &str| nearest(layers, biome, name).is_some();
+    for (layers, low, high) in [
+        ("minecraft:bedrock", false, false),
+        ("3*minecraft:air", false, false),
+        ("2*minecraft:bedrock", true, false),
+        ("124*minecraft:stone", true, false),
+        ("125*minecraft:stone", true, true),
+        ("384*minecraft:stone", true, true),
+    ] {
+        assert_eq!(has(layers, "desert", "desert_pyramid"), low, "{layers}");
+        assert_eq!(has(layers, "jungle", "jungle_pyramid"), low, "{layers}");
+        assert_eq!(has(layers, "dark_forest", "mansion"), high, "{layers}");
+        assert!(has(layers, "plains", "village") && has(layers, "plains", "stronghold"), "{layers}");
+        assert!(!has(layers, "plains", "desert_pyramid"), "{layers}");
+    }
+    // Its lowest floor takes the place of the ground's top block.
+    assert_eq!(nearest("125*minecraft:stone", "dark_forest", "mansion").unwrap().y, 60);
+}
+
 /// The worlds of the game's own fixtures keep their features: nothing in
 /// the older two files names what only the flat worlds' file has.
 #[test]
@@ -579,7 +704,7 @@ fn generated_flat_chunks_stay_identical() {
         made,
         [
             ("classic_flat", 0xb01f_c93e_d809_82ec),
-            ("tunnelers_dream", 0x01ee_c318_e337_ce68),
+            ("tunnelers_dream", 0xb080_c20b_3ef5_fa5e),
             ("water_world", 0x27f3_81ad_d85c_2f0f),
             ("overworld", 0x731e_7250_ac27_1444),
             ("snowy_kingdom", 0x5f5d_e097_db7d_68a8),

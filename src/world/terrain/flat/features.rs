@@ -34,7 +34,7 @@ use crate::world::terrain::java_placed::{count_of, height};
 use crate::world::terrain::java_plants::noise_plant;
 use crate::world::world_type::FlatSettings;
 
-const JAVA_CHUNK: i32 = 16;
+pub(super) const JAVA_CHUNK: i32 = 16;
 const SALT: u64 = 0xF1A7_0001;
 
 /// `GenerationStep.Decoration`.
@@ -133,6 +133,8 @@ type Turns = Vec<((i32, i32), Block)>;
 
 /// The change is a plant or the like that what is under it holds up.
 const STANDS: u32 = 1 << 31;
+/// The change hangs from what is over it or clings to what is beside it.
+const HANGS: u32 = 1 << 30;
 
 /// Whether `b` can stand on `below`: `java_feature::survives` for what needs
 /// only what is under it. The lush caves' plants root in more than the game
@@ -156,6 +158,32 @@ pub(super) fn stays(b: Block, below: Block) -> bool {
     if c == b.canonical() { b.can_stay_on(below) } else { c.can_stay_on(plain(below)) }
 }
 
+/// What is left of `b` by what it hangs from and clings to: vines, moss,
+/// roots, spikes, pods and lichen, by the rules a change beside them asks.
+/// `at` reads the blocks round it, `None` where they aren't known.
+pub(super) fn hold(b: Block, at: impl Fn(IVec3) -> Option<Block>) -> Block {
+    use crate::world::{cave_blocks, ice_blocks, plant_ages::plain, vines};
+    let gone = if b.holds_water() { Block::WATER } else { Block::AIR };
+    if let Some(faces) = vines::faces(b) {
+        return vines::vine(vines::updated(faces, &at)).unwrap_or(gone);
+    }
+    if let Some(kept) = cave_blocks::supported_faces(b, |i| at(cave_blocks::DIRS[i])) {
+        return kept.unwrap_or(gone);
+    }
+    let c = plain(b.canonical());
+    let loose = at(IVec3::Y).and_then(|above| ob::hangs_from(c, plain(above.canonical()))) == Some(false)
+        || ob::wall_of(c).and_then(|wall| ob::wall_ok(c, at(wall.offset())?)) == Some(false)
+        || ice_blocks::crystal_of(c).and_then(|(way, _)| {
+            ice_blocks::crystal_supported(c, at(-ice_blocks::DIRECTIONS[way as usize])?.canonical())
+        }) == Some(false);
+    if loose { gone } else { b }
+}
+
+/// Whether [`hold`] asks anything for `b`.
+fn hangs(b: Block) -> bool {
+    !b.is_opaque() && hold(b, |_| Some(Block::AIR)) != b
+}
+
 impl Change {
     fn new(p: IVec3, chunk: IVec2, was: Block, now: Block) -> Self {
         let l = p - corner(chunk);
@@ -171,6 +199,11 @@ impl Change {
     /// Whether it needs what its own chunk's features had under it.
     pub(super) fn stands(self) -> bool {
         self.at & STANDS != 0
+    }
+
+    /// Whether it needs what its own chunk's features had over or beside it.
+    pub(super) fn hangs(self) -> bool {
+        self.at & HANGS != 0
     }
 }
 
@@ -214,17 +247,7 @@ impl Generator {
                 }
             }
         }
-        let mut level = FlatLevel {
-            g: self,
-            flat,
-            chunk,
-            grounds,
-            now: FxHashMap::default(),
-            before: FxHashMap::default(),
-            order: Vec::new(),
-            touched: FxHashMap::default(),
-            out: Decoration::default(),
-        };
+        let mut level = FlatLevel::new(self, flat, chunk, grounds);
         let noise = Perlin::new(self.seed ^ SALT);
         let features = if pass == Pass::Early { &flat.early_features } else { &flat.late_features };
         let origin = IVec3::new(chunk.x * JAVA_CHUNK, WORLD_MIN_Y, chunk.y * JAVA_CHUNK);
@@ -244,12 +267,20 @@ impl Generator {
                 c.at |= STANDS;
             }
         }
+        for c in out.changes.iter_mut().filter(|c| hangs(c.now)) {
+            let p = c.at(chunk);
+            let round = jf::DIRECTIONS.map(|d| level.get(p + d));
+            let at = |d: IVec3| jf::DIRECTIONS.iter().position(|&e| e == d).map(|i| round[i]);
+            if hold(c.now, at) == c.now {
+                c.at |= HANGS;
+            }
+        }
         out
     }
 }
 
 /// The land and structures under what one Java chunk's features changed.
-struct FlatLevel<'g> {
+pub(super) struct FlatLevel<'g> {
     g: &'g Generator,
     flat: &'g Flat,
     chunk: IVec2,
@@ -262,7 +293,34 @@ struct FlatLevel<'g> {
     order: Vec<IVec3>,
     /// The highest change of each block column.
     touched: FxHashMap<IVec2, i32>,
+    /// Over this height all is air: most of what a biome tries in flat land
+    /// it tries up there.
+    highest: i32,
     out: Decoration,
+}
+
+impl<'g> FlatLevel<'g> {
+    pub(super) fn new(
+        g: &'g Generator,
+        flat: &'g Flat,
+        chunk: IVec2,
+        grounds: Vec<(IVec2, Arc<GroundColumn>)>,
+    ) -> Self {
+        let tops = grounds.iter().flat_map(|(_, column)| column.tops.iter());
+        let highest = tops.max().map_or(flat.surface, |&y| flat.surface.max(i32::from(y)));
+        Self {
+            g,
+            flat,
+            chunk,
+            grounds,
+            now: FxHashMap::default(),
+            before: FxHashMap::default(),
+            order: Vec::new(),
+            touched: FxHashMap::default(),
+            highest,
+            out: Decoration::default(),
+        }
+    }
 }
 
 impl FlatLevel<'_> {
@@ -485,7 +543,7 @@ fn rule_heights(rule: &Value, b: Block) -> Option<(i32, i32)> {
 
 impl Level for FlatLevel<'_> {
     fn get(&mut self, p: IVec3) -> Block {
-        if !(WORLD_MIN_Y..WORLD_MAX_Y).contains(&p.y) {
+        if !(WORLD_MIN_Y..=self.highest).contains(&p.y) {
             return Block::AIR;
         }
         self.now.get(&p).copied().unwrap_or_else(|| self.ground(p))
@@ -503,6 +561,7 @@ impl Level for FlatLevel<'_> {
         self.now.insert(p, b);
         let top = self.touched.entry(IVec2::new(p.x, p.z)).or_insert(p.y);
         *top = (*top).max(p.y);
+        self.highest = self.highest.max(p.y);
     }
 
     fn ground_top(&mut self, x: i32, z: i32) -> i32 {
@@ -529,6 +588,10 @@ impl Level for FlatLevel<'_> {
 
     fn generation(&self) -> crate::world::terrain::Generation {
         self.g.generation
+    }
+
+    fn growth_search(&self, search_range: i32) -> i32 {
+        search_range.min(1)
     }
 
     fn place_other(&mut self, cfg: &Value, rng: &mut Rng, p: IVec3) -> bool {

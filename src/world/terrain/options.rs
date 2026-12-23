@@ -84,7 +84,7 @@ impl Generator {
 
     /// `FixedBiomeSource`: the one biome of the whole Overworld, underground
     /// too, in the world types that have one.
-    pub(in crate::world) fn fixed_biome(&self) -> Option<Biome> {
+    pub(crate) fn fixed_biome(&self) -> Option<Biome> {
         self.flat.as_ref().map(|flat| flat.biome)
     }
 

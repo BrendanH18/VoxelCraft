@@ -86,6 +86,9 @@ public class JavaFlatStructures {
             for (Holder.Reference<FlatLevelGeneratorPreset> preset
                 : all.lookupOrThrow(Registries.FLAT_LEVEL_GENERATOR_PRESET).listElements().toList()) {
                 FlatLevelSource source = new FlatLevelSource(preset.value().settings());
+                // Takes the thin layers out of the land, as opening a world
+                // does before its first structure is placed.
+                source.validate();
                 RandomState random =
                     RandomState.createForGenerator(all.lookupOrThrow(Registries.NOISE), seed, source, heights);
                 ChunkGeneratorStructureState state =

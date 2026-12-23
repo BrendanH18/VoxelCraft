@@ -14,6 +14,7 @@ use glam::{IVec2, IVec3};
 use super::reader::{Parse, Reader};
 use super::{Server, Source};
 use crate::text::{ClickEvent, GREEN, HoverEvent, Style, Text};
+use crate::world::chunk::{WORLD_MAX_Y, WORLD_MIN_Y};
 use crate::world::nether_biome::NetherBiome;
 use crate::world::terrain::{Biome, Dimension, Generator};
 
@@ -135,7 +136,13 @@ fn unknown(id: &str, registry: &str) -> String {
 pub fn search(generator: &Generator, dimension: Dimension, from: IVec3, what: &Locate) -> Option<IVec3> {
     let column = IVec2::new(from.x, from.z);
     match what {
-        Locate::Biome(biome) => generator.nearest_biome(column, *biome, 12_800),
+        Locate::Biome(biome) => {
+            let found = generator.nearest_biome(column, *biome, 12_800)?;
+            // `FixedBiomeSource.findClosestBiome3d`: right where it is asked,
+            // `getMinY() + 1` to `getMaxY() + 1`.
+            let here = from.with_y(from.y.clamp(WORLD_MIN_Y + 1, WORLD_MAX_Y));
+            Some(if generator.fixed_biome().is_some() { here } else { found })
+        }
         Locate::NetherBiome(biome) => generator.nearest_nether_biome(from, *biome, 12_800),
         Locate::Structure(key) => match key.as_str() {
             "ocean_ruin_warm" | "ocean_ruin_cold" if dimension == Dimension::Overworld => {

@@ -184,6 +184,8 @@ pub fn is_block(id: &str, b: Block) -> bool {
     let id = bare(id);
     match id {
         "air" | "cave_air" | "void_air" => b == Block::AIR,
+        // Asked of open air by the thousand, and no other id is air.
+        _ if b == Block::AIR => false,
         "water" => b.is_water(),
         "lava" => b == Block::LAVA,
         _ => crate::java_registry::block(id, "").is_some_and(|x| norm(x) == norm(b)),
@@ -213,6 +215,14 @@ pub trait Level {
     /// worlds of noise place from code of their own.
     fn place_other(&mut self, _cfg: &Value, _rng: &mut Rng, _p: IVec3) -> bool {
         false
+    }
+    /// v1.14 Track 14: how many blocks `multiface_growth` looks each way,
+    /// of its `search_range`. Java sets out from the origin again at every
+    /// step (`pos.setWithOffset(origin, searchDirection)`) and so sees the
+    /// first one only. Worlds of noise look the whole way, as they have
+    /// since their caves were first made.
+    fn growth_search(&self, search_range: i32) -> i32 {
+        search_range
     }
     /// A block of a provider [`provide`] lacks.
     fn provide_other(&mut self, _provider: &Value, _rng: &mut Rng, _p: IVec3) -> Option<Block> {
