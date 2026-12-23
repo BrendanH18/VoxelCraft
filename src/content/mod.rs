@@ -12,6 +12,8 @@ pub mod chorus;
 pub mod compost;
 pub mod consumption;
 pub mod farm_variant;
+/// v1.14 Track 13: the salmon's sizes and the tropical fish's varieties.
+pub mod fish_variant;
 pub mod fishing;
 pub mod fuel;
 pub mod goat_horn;

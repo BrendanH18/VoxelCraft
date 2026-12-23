@@ -135,6 +135,9 @@ pub struct EntityMesh {
     /// drawn by their own instanced pipeline, without culling as Java's
     /// `entityCutoutNoCull` draws them.
     skinned: Vec<skins::SkinnedBox>,
+    /// v1.14 Track 13: boxes that only hide the water behind them: the
+    /// inside of every boat (`BoatModel.createWaterPatch`).
+    water_patches: Vec<BoxInstance>,
     /// Expand every box into `verts` on the CPU where it is emitted.
     flat: bool,
     /// v0.15 Track D: copies of the geometry of entities under Glowing,
@@ -216,6 +219,7 @@ impl EntityMesh {
         self.names.iter_mut().for_each(Vec::clear);
         self.boxes.clear();
         self.skinned.clear();
+        self.water_patches.clear();
         self.glow_verts.clear();
         self.glow_boxes.clear();
         self.glow_skinned.clear();
@@ -321,6 +325,23 @@ impl EntityMesh {
     /// v1.2 Track 10: the textured boxes the GPU expands.
     pub fn skinned(&self) -> &[skins::SkinnedBox] {
         &self.skinned
+    }
+
+    /// v1.14 Track 13: the boxes drawn into the depth image alone, after
+    /// the solid world and before the water.
+    pub fn water_patches(&self) -> &[BoxInstance] {
+        &self.water_patches
+    }
+
+    fn push_water_patch(&mut self, c: &Cuboid, frame: &BoxFrame) {
+        self.water_patches.push(BoxInstance {
+            rows: frame.rows,
+            min: [c.min[0], c.min[1], c.min[2], 0.0],
+            max: [c.max[0], c.max[1], c.max[2], 0.0],
+            color: [0; 4],
+            light: [0; 4],
+            shade: [0; 8],
+        });
     }
 
     /// The boxes the GPU expands.
@@ -591,6 +612,7 @@ mod aquatic;
 mod babies;
 mod baby_rigs;
 mod beacon_beams;
+mod boats;
 mod camel_anim;
 mod captain_banner;
 mod conduit;
@@ -609,6 +631,9 @@ mod skin_art;
 pub mod skins;
 mod spawner_display;
 mod villager_outfit;
+mod water_mobs;
+#[cfg(test)]
+mod water_tests;
 mod wolf;
 pub mod worn_head;
 pub use beacon_beams::build_beacon_beams;
@@ -771,9 +796,10 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         | MobKind::GlowSquid
         | MobKind::Dolphin
         | MobKind::Axolotl
-        | MobKind::Guardian
-        | MobKind::ElderGuardian
-        | MobKind::Turtle => aquatic::pose(m, time, alpha),
+        | MobKind::Turtle
+        | MobKind::Tadpole
+        | MobKind::Frog => water_mobs::pose(m, time, alpha),
+        MobKind::Guardian | MobKind::ElderGuardian => mob_skins::guardian::pose(m, age_ticks(time), alpha),
         // R11f: Java's `AdultFelineModel` part tree.
         MobKind::Cat | MobKind::Ocelot => adult_feline::pose(m, alpha),
         // v1.14 Track 10: the illagers and the golems, textured.
@@ -794,7 +820,6 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         MobKind::Pig => mob_skins::farm::pig(m),
         MobKind::Mooshroom => passive::mooshroom(m),
         MobKind::Bat => rigged::bat::pose(m, alpha),
-        MobKind::Frog => passive::frog(m),
         MobKind::PolarBear => mob_skins::polar_bear::polar_bear(m, alpha, false),
         MobKind::Panda => mob_skins::panda::panda(m, time, alpha, false),
         MobKind::Armadillo => adult_rigs::armadillo::pose(m, alpha),
@@ -809,7 +834,6 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         MobKind::Piglin | MobKind::PiglinBrute | MobKind::ZombifiedPiglin => mob_skins::piglin::piglin(m, time, false),
         MobKind::Hoglin | MobKind::Zoglin => mob_skins::hoglin::hoglin(m, false),
         MobKind::Strider => mob_skins::strider::strider(m, time, false),
-        MobKind::Tadpole => passive::tadpole(m, time),
         MobKind::Cow => mob_skins::pasture::cow(m, false),
         MobKind::Sheep => mob_skins::pasture::sheep(m, alpha, false),
         MobKind::Chicken => mob_skins::pasture::chicken(m, alpha, false),
@@ -1006,7 +1030,10 @@ pub fn build<'a>(
         ) {
             255
         } else {
-            (m.block_light.clamp(0.0, 1.0) * 255.0) as u8
+            // v1.14 Track 13: `GlowSquidRenderer.getBlockLightLevel`: its
+            // own light, in whole levels, or the brighter one it is in.
+            let own = m.own_light().map_or(0.0, |l| (l * 15.0).floor() / 15.0);
+            (m.block_light.clamp(own, 1.0) * 255.0) as u8
         };
         // A lit creeper swells and flashes white (burning ones carry the flame below).
         let fuse = m.fuse / FUSE_TIME;
@@ -1024,8 +1051,6 @@ pub fn build<'a>(
                 1. + m.phantom.as_ref().map_or(0., |p| f32::from(p.size) * 0.15)
             } else if m.kind == MobKind::ElderGuardian {
                 2.35
-            } else if m.kind == MobKind::Pufferfish {
-                0.8 + m.aquatic.as_ref().map_or(0.0, |a| a.puff as f32 * 0.4)
             } else if m.kind == MobKind::Parrot && m.animal.as_ref().is_some_and(|a| a.perched.is_some()) {
                 // R11f: a shoulder parrot is drawn inside the player's
                 // 0.9375 scale (`ParrotOnShoulderLayer`).
@@ -1074,7 +1099,6 @@ pub fn build<'a>(
         if m.kind == MobKind::Creeper && m.lightning_charged {
             charged_aura(m, rel, time, out);
         }
-        passive::tongue(m, camera, out, (light, torch));
         let mut posed = pose(m, time, alpha as f32);
         aquatic::track_eye(m, camera, &mut posed);
         // v1.0 gap track 6d: the allay's and the copper golem's items, as
@@ -1106,10 +1130,9 @@ pub fn build<'a>(
             // body when that is invisible (not `alwaysVisible`).
             let glows = eyes || std::ptr::eq(p.boxes, mob_skins::copper_golem::EYE_BOXES);
             let worn = skins::land_air::worn(p.skin);
-            let glow = glows || m.kind == MobKind::GlowSquid;
             // Java's `eyes` pipeline has no overlay: they stay as they are
             // while the rest turns red.
-            let light = if glow { [light[0], 0, if glows { 0 } else { light[2] }, 255] } else { light };
+            let light = if glows { [light[0], 0, 0, 255] } else { light };
             for (ci, c) in p.boxes.iter().enumerate() {
                 let hidden = invisible && !eyes && !worn;
                 if hidden && !outlined {
@@ -1129,38 +1152,6 @@ pub fn build<'a>(
                     villager_outfit::colour(m, &mut cuboid);
                 }
                 new_mobs::colour(m, &mut cuboid);
-                if m.kind == MobKind::GlowSquid && c.color == [49, 71, 80] {
-                    cuboid.color = [44, 161, 151];
-                }
-                // v0.18 Track 6: the glow squid's paler stripes.
-                if m.kind == MobKind::GlowSquid && c.color == aquatic::SQUID_STRIPE {
-                    cuboid.color = [118, 214, 200];
-                }
-                // v0.18 Track 6: each axolotl variant's own gill colour.
-                if m.kind == MobKind::Axolotl && c.color == aquatic::AXOLOTL_GILL {
-                    cuboid.color = aquatic::AXOLOTL_GILLS[m.aquatic.as_ref().map_or(0, |a| a.variant as usize) % 5];
-                }
-                if m.kind == MobKind::TropicalFish && c.color == [245, 155, 45] {
-                    const COLORS: [[u8; 3]; 12] = [
-                        [245, 155, 45],
-                        [89, 145, 225],
-                        [207, 93, 171],
-                        [185, 224, 100],
-                        [232, 77, 58],
-                        [134, 90, 199],
-                        [94, 198, 205],
-                        [244, 218, 74],
-                        [168, 116, 72],
-                        [238, 191, 204],
-                        [80, 152, 112],
-                        [225, 220, 198],
-                    ];
-                    cuboid.color = COLORS[m.aquatic.as_ref().map_or(0, |a| a.variant as usize) % 12];
-                }
-                if m.kind == MobKind::Axolotl && matches!(c.color, [237, 160, 184] | [243, 179, 198] | [235, 151, 183])
-                {
-                    cuboid.color = aquatic::AXOLOTL_BODIES[m.aquatic.as_ref().map_or(0, |a| a.variant as usize) % 5];
-                }
                 // Keep face and foot colours on dyed animals. Only wool
                 // and the shorn undercoat take the dye.
                 if c.tex.is_some() && !p.skin.is_none() && p.skin.0[0] >= skins::CAMEL {
@@ -1172,6 +1163,8 @@ pub fn build<'a>(
                         }
                         // v1.14 Track 12: a cat's collar, dyed wolf armour.
                         _ if skins::land_air::tint_layers(p.skin).is_some() => mob_skins::layer_dye(m),
+                        // v1.14 Track 13: the body's colour, the pattern's.
+                        t if m.kind == MobKind::TropicalFish => water_mobs::tropical_tint(m, t),
                         _ => [255; 3],
                     };
                 }
@@ -1385,6 +1378,8 @@ pub fn build<'a>(
         if m.kind == MobKind::Panda {
             mob_skins::panda::held(out, m, time, alpha as f32, origin, body, scale, (light, torch));
         }
+        // v1.14 Track 13: `DolphinCarryingItemLayer`.
+        water_mobs::dolphin_item(out, m, origin, body, scale, (light, torch));
         if m.kind == MobKind::SulfurCube {
             // v1.3 Track 1 (PRO-06): `SulfurCubeRenderer`'s `CustomHeadLayer`
             // draws a contained skull (`body` armor slot, or `head` slot)
@@ -1848,114 +1843,18 @@ pub(super) fn build_minecarts(
 ) {
     for cart in carts {
         let pos = cart.previous_pos.lerp(cart.pos, alpha);
-        // `EntityTypes`: minecarts are 0.98 x 0.7 and tracked within 8
-        // chunks; the cushion is 1 x 0.25 and tracked within 10.
-        let (size, tracking) = if cart.kind.cushion().is_some() {
-            (super::draw_distance::box_size(1.0, 0.25, 1.0), 10)
-        } else {
-            (super::draw_distance::box_size(0.98, 0.7, 0.98), 8)
-        };
+        let (size, tracking) = boats::bounds(cart);
         if !view.entity(pos, pos - camera, size, tracking, 1.0) {
             continue;
         }
         let rel = (pos - camera).as_vec3();
         let rot = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2 - cart.yaw);
+        // v1.14 Track 13: boats, rafts and cushions are textured models.
+        if boats::build(cart, rel, rot, camera, alpha as f32, out) {
+            continue;
+        }
         let xf = |p: Vec3| rel + rot * (p / 16.0);
         let light = ([220, 255, 0, 0], 160);
-        if let Some(colour) = cart.kind.cushion() {
-            // `CushionModel`: one 16 x 4 x 16 box filling its entity box,
-            // lit by the world at its cell (v1.3 Track 4, BLD-01d).
-            let cushion_light = (
-                [(cart.sky_light.clamp(0.0, 1.0) * 255.0) as u8, 255, 0, 0],
-                (cart.block_light.clamp(0.0, 1.0) * 255.0) as u8,
-            );
-            let rgb = crate::color::DyeColor::ALL[colour as usize].rgb();
-            let pad = cube([-8., 0., -8.], [8., 4., 8.], rgb, 16);
-            push_cuboid(out, &pad, &xf, rot, cushion_light, ([0.; 3], 0.), cart.id as f32);
-            continue;
-        }
-        if let Some((wood, chest)) = cart.kind.boat() {
-            // v1.0 second gap round R15 (ENV-01a): `AbstractBoatRenderer`'s
-            // bubble-column wobble, about Java's unnormalised (1, 0, 1) axis
-            // through 0.375 up (the yaw turned by 180 degrees from the game's
-            // model frame, so the axis reads (-1, 0, -1) here). JOML's
-            // `setAngleAxis` doesn't normalise, so the pose also scales by the
-            // quaternion's squared length.
-            let angle = cart.bubble_angle(alpha as f32);
-            let wobble = (angle != 0.0 && !cart.boat.eye_under).then(|| {
-                let (s, c) = (angle.to_radians() * 0.5).sin_cos();
-                let raw = glam::Vec4::new(-s, 0.0, -s, c);
-                let len2 = raw.length_squared();
-                (Quat::from_vec4(raw / len2.sqrt()), len2)
-            });
-            let centre = Vec3::new(0.0, 0.375, 0.0);
-            let xf_boat = move |p: Vec3| match wobble {
-                Some((q, scale)) => rel + rot * (centre + q * (p / 16.0 - centre) * scale),
-                None => rel + rot * (p / 16.0),
-            };
-            let rot = wobble.map_or(rot, |(q, _)| rot * q);
-            let xf = &xf_boat;
-            let colors = [
-                [162, 130, 79],
-                [104, 78, 46],
-                [214, 204, 153],
-                [166, 119, 83],
-                [176, 91, 53],
-                [66, 43, 20],
-                [118, 56, 48],
-                [226, 174, 174],
-                [228, 218, 214],
-                [196, 176, 82],
-                // v0.16 Track D: poplar.
-                [196, 188, 166],
-            ];
-            let color = colors[wood as usize];
-            let boxes = [
-                ([-8., 0., -14.], [8., 3., 14.]),
-                ([-10., 3., -14.], [-8., 9., 14.]),
-                ([8., 3., -14.], [10., 9., 14.]),
-                ([-8., 3., -14.], [8., 9., -12.]),
-                ([-8., 3., 12.], [8., 9., 14.]),
-            ];
-            for &(min, max) in &boxes[..if wood == 9 { 1 } else { 5 }] {
-                push_cuboid(out, &cube(min, max, color, 20), &xf, rot, light, ([0.; 3], 0.), cart.id as f32);
-            }
-            for side in [-1., 1.] {
-                let paddle_rot = Quat::from_rotation_z(side * (0.4 + cart.paddle.sin() * 0.35));
-                let pivot = Vec3::new(side * 9., 7., 0.);
-                let paddle_xf = |p: Vec3| xf(pivot + paddle_rot * p);
-                for (min, max) in [([0., -12., -1.], [1., 3., 1.]), ([-2., -15., -2.], [3., -10., 2.])] {
-                    push_cuboid(
-                        out,
-                        &cube(min, max, color, 16),
-                        &paddle_xf,
-                        rot * paddle_rot,
-                        light,
-                        ([0.; 3], 0.),
-                        cart.id as f32,
-                    );
-                }
-            }
-            if chest {
-                push_cuboid(
-                    out,
-                    &cube([-6., 3., -10.], [6., 15., 2.], [135, 88, 40], 16),
-                    &xf,
-                    rot,
-                    light,
-                    ([0.; 3], 0.),
-                    cart.id as f32,
-                );
-            }
-            // R11b: a led boat's rope, from `AbstractBoat.getLeashOffset`
-            // (0.88 of its height up, 0.64 of its width ahead) to its holder.
-            if let Some(anchor) = cart.leash_pos {
-                let a = xf(Vec3::new(0.0, 0.88 * 9.0, 0.64 * 22.0));
-                let knot = matches!(cart.leash, Some(super::leash::Leash::Fence(_)));
-                labels::rope(out, a, (anchor - camera).as_vec3(), knot, light.0, light.1);
-            }
-            continue;
-        }
         for (min, max) in [
             ([-7.0, 0.0, -9.0], [7.0, 2.0, 9.0]),
             ([-8.0, 2.0, -10.0], [-6.0, 9.0, 10.0]),
@@ -2510,37 +2409,6 @@ mod tests {
         }
     }
 
-    /// v0.18 Track 6: every axolotl variant's side gills and frill are its
-    /// own colour, pinned here, clearly apart from its body and more
-    /// saturated than it (round three had painted the wild one's gills
-    /// nearly its body brown).
-    #[test]
-    fn every_axolotl_variant_has_its_own_vivid_gills() {
-        assert_eq!(
-            aquatic::AXOLOTL_GILLS,
-            [[222, 70, 136], [218, 120, 124], [244, 120, 30], [232, 140, 200], [176, 98, 222]]
-        );
-        let saturation = |c: [u8; 3]| i32::from(*c.iter().max().unwrap()) - i32::from(*c.iter().min().unwrap());
-        let apart = |a: [u8; 3], b: [u8; 3]| (0..3).map(|i| (i32::from(a[i]) - i32::from(b[i])).abs()).sum::<i32>();
-        for variant in 0..5u8 {
-            let mut mob = Mob::new(MobKind::Axolotl, DVec3::new(3.0, 0.0, 0.0), 0.0);
-            mob.aquatic.as_mut().unwrap().variant = variant;
-            let mut out = EntityMesh::default();
-            build(std::slice::from_ref(&mob), DVec3::ZERO, Vec3::X, 100.0, 1.0, &mut out);
-            let colours: Vec<[u8; 3]> = out.boxes().iter().map(|b| [b.color[0], b.color[1], b.color[2]]).collect();
-            let (body, gills) = (aquatic::AXOLOTL_BODIES[variant as usize], aquatic::AXOLOTL_GILLS[variant as usize]);
-            assert_eq!(
-                colours.iter().filter(|&&c| c == gills).count(),
-                3,
-                "variant {variant}: two gills and the frill"
-            );
-            assert!(colours.contains(&body), "variant {variant}");
-            assert!(!colours.contains(&aquatic::AXOLOTL_GILL), "variant {variant}: no unpainted marker");
-            assert!(apart(gills, body) > 100, "variant {variant}: gills stand out from the body");
-            assert!(saturation(gills) > saturation(body), "variant {variant}: gills are the vivid part");
-        }
-    }
-
     /// v1.0 second gap round R6c (UX-01's "pattern-only mobs' hand
     /// detail"): no mob, adult or baby, is drawn from material patterns
     /// alone: each has hand-drawn detail (eyes, mouths, markings: boxes
@@ -2698,6 +2566,13 @@ mod tests {
                 // v1.0 gap Track 7c: the phantom's wing tips beat on their
                 // bases' angle again, reaching further below.
                 || kind == MobKind::Phantom && (-0.4..0.0).contains(&lo.y)
+                // v1.14 Track 13: `SquidRenderer` turns a squid about its
+                // middle and sets its 18-pixel tentacles 20.2 pixels under
+                // its feet.
+                || matches!(kind, MobKind::Squid | MobKind::GlowSquid) && (lo.y + 20.2 / 16.0).abs() < 1e-3
+                // and `FrogModel`'s flat hands and feet lie a hundredth of a
+                // pixel under its own.
+                || kind == MobKind::Frog && (-0.001..0.0).contains(&lo.y)
                 // and Java's rabbit's front paws dip a fraction of a pixel
                 // below its feet.
                 || kind == MobKind::Rabbit && (-0.01..0.0).contains(&lo.y)
@@ -2776,6 +2651,16 @@ mod tests {
                     // R16b: a flat pufferfish's box is half its type's 0.7
                     // (`getScale`).
                     MobKind::Pufferfish => -0.35,
+                    // v1.14 Track 13: `TropicalFishLargeModel`'s top fin
+                    // stands 12 pixels up, the small one's 8.
+                    MobKind::TropicalFish => 0.75 - kind.shape().height as f32,
+                    // `DolphinModel`'s back fin, `AdultAxolotlModel`'s top
+                    // gills and `AdultTurtleModel`'s shell.
+                    MobKind::Dolphin => 13.26 / 16.0 - kind.shape().height as f32,
+                    MobKind::Axolotl => 10.5 / 16.0 - kind.shape().height as f32,
+                    MobKind::Turtle => 9.0 / 16.0 - kind.shape().height as f32,
+                    // and `SquidRenderer`'s body tops 12.8 pixels.
+                    MobKind::Squid | MobKind::GlowSquid => 0.8 - kind.shape().height as f32,
                     // v1.0 second gap round R6: `GuardianModel`'s 16-pixel
                     // body stands above the 0.85 box; the elder's is scaled
                     // 2.35.

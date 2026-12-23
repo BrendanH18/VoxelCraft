@@ -59,6 +59,7 @@ impl Renderer {
             pass.draw(0..world.lines, 0..1);
         }
 
+        self.entities.draw_water_patches(pass);
         pass.set_vertex_buffer(0, self.instances.slice(..));
         // The sections past the sorted faces' budget, farthest first.
         pass.phase = Phase::Translucent;

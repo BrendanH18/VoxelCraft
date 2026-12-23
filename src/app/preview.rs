@@ -159,7 +159,8 @@ pub(super) fn mob(
         let skinned = t[0].torch[1] == crate::entity::model::skins::SKIN_MATERIAL;
         let colour_at = |tx: f32, ty: f32| -> [f32; 4] {
             let lit = if skinned {
-                let px = crate::entity::model::skins::atlas_texel(tx as i32, ty as i32);
+                use crate::entity::model::skins;
+                let px = skins::atlas_texel(skins::wrap_texel(tx as i32, t[0].torch), ty as i32);
                 if px[3] < 26 {
                     return [0.0; 4];
                 }

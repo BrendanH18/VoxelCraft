@@ -16,9 +16,21 @@ use crate::{
 };
 use glam::{DVec3, IVec3};
 
+pub mod variant;
+
 #[derive(Clone, Debug)]
 pub struct State {
+    /// An axolotl's colour. A fish saved before v1.14 has only this number;
+    /// `salmon` and `tropical` say more since.
     pub variant: u8,
+    /// v1.14 Track 13: `Salmon.Variant` and `TropicalFish.Variant`, `None`
+    /// on fish from before ([`State::salmon_size`],
+    /// [`State::tropical_fish`]).
+    pub salmon: Option<crate::content::fish_variant::SalmonSize>,
+    pub tropical: Option<crate::content::fish_variant::Tropical>,
+    /// v1.14 Track 13: `GlowSquid.DATA_DARK_TICKS_REMAINING`: ticks until a
+    /// hurt glow squid shines again.
+    pub dark: u8,
     pub puff: u8,
     /// A guardian's beam end while `GuardianAttackGoal` shows it
     /// (`setActiveAttackTarget`), and its `attackTime` in seconds.
@@ -91,6 +103,9 @@ impl State {
             sense_timer: 0.0,
             play_dead: 0.0,
             variant: 0,
+            salmon: None,
+            tropical: None,
+            dark: 0,
             puff: 0,
             beam: None,
             charge: 0.0,
@@ -116,6 +131,7 @@ pub(super) fn on_spawn(m: &mut Mob, rng: &mut Rng) {
     if let Some(a) = &mut m.aquatic {
         a.variant = rng.next_int(if m.kind == MobKind::Axolotl { 4 } else { 12 }) as u8;
     }
+    variant::on_spawn(m, rng);
 }
 fn wet<W: physics::BlockSource + ?Sized>(w: &W, p: DVec3) -> bool {
     w.block(p.floor().as_ivec3()).is_some_and(Block::holds_water)
@@ -521,13 +537,9 @@ impl Entities {
             return false;
         }
         let mut filled = Stack::new(item, 1);
-        filled.entity_data = 1
-            | ((m.aquatic.as_ref().unwrap().variant as u32) << 1)
-            | (((m.health.clamp(0.0, 255.0) * 100.0).round() as u32) << 9);
-        if let Some(s) = &m.frog {
-            filled.entity_data = s.bucket(m.health);
-            filled.name = m.name;
-        }
+        filled.entity_data = m.frog.as_ref().map_or_else(|| variant::to_bucket(m), |s| s.bucket(m.health));
+        // `Bucketable.saveDefaultDataToBucketTag` copies `CUSTOM_NAME`.
+        filled.name = m.name;
         // R16b: `Bucketable.bucketMobPickup`'s `getPickupSound`, at the creature.
         let cue = match m.kind {
             MobKind::Axolotl => crate::event_cues::Cue::BucketFillAxolotl,
@@ -550,17 +562,14 @@ impl Entities {
         self.spawn(kind, pos);
         let m = self.mobs.last_mut().unwrap();
         m.persistent = true;
+        m.name = stack.name;
         if kind == MobKind::Tadpole {
             if let Some(health) = m.frog.as_mut().unwrap().from_bucket(stack.entity_data) {
                 m.health = health;
             }
-            m.name = stack.name;
             return true;
         }
-        if stack.entity_data & 1 != 0 {
-            m.aquatic.as_mut().unwrap().variant = ((stack.entity_data >> 1) & 255) as u8;
-            m.health = ((stack.entity_data >> 9) as f32 / 100.0).clamp(0.01, kind.max_health());
-        }
+        variant::from_bucket(m, stack.entity_data);
         true
     }
     pub(super) fn aquatic_sense<W: MobWorld + ?Sized>(&mut self, dt: f32, w: &W) {

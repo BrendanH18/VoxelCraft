@@ -2,7 +2,9 @@
 //! self-contained, including after a dropped look or a change of level.
 use super::small;
 use crate::enchant::Enchants;
-use crate::entity::{Mob, MobKind, copper_golem, equipment::Slot, mob::Ai, mounts, nautilus, nether::Weapon};
+use crate::entity::{
+    Mob, MobKind, aquatic::variant, copper_golem, equipment::Slot, mob::Ai, mounts, nautilus, nether::Weapon,
+};
 use crate::inventory::{Lodestone, Stack, components};
 use crate::item::Item;
 use crate::potion::Potion;
@@ -148,6 +150,7 @@ impl Mob {
         if self.in_water {
             v["water"] = json!(true);
         }
+        variant::write_pose(self, v);
         // Match the two bytes model::build uses. The guest's newly created
         // mobs otherwise stay at full sky and zero block light underground.
         let light = [self.sky_light, self.block_light].map(|l| (l.clamp(0.0, 1.0) * 255.0) as u8);
@@ -252,6 +255,7 @@ impl Mob {
         self.swing.anim = fraction(&v["swing"]);
         self.charged = v["charged"] == true;
         self.in_water = v["water"] == true;
+        variant::apply_pose(self, v);
         self.sky_light = f32::from(small(&v["light"][0]).unwrap_or(255)) / 255.0;
         self.block_light = f32::from(small(&v["light"][1]).unwrap_or(0)) / 255.0;
         if let Some(s) = &mut self.mount {

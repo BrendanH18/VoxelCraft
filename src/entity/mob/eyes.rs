@@ -196,6 +196,14 @@ impl Mob {
             MobKind::Camel | MobKind::CamelHusk if self.mount.as_ref().is_some_and(|s| s.camel_sitting) => {
                 return if baby { 0.41 } else { 0.845 };
             }
+            // v1.14 Track 13: `Salmon` and `Pufferfish.getDefaultDimensions`.
+            MobKind::Salmon => {
+                return adult(self.kind) * self.aquatic.as_ref().map_or(1.0, |a| a.salmon_size().scale());
+            }
+            MobKind::Pufferfish => {
+                let puff = self.aquatic.as_ref().map_or(0, |a| a.puff);
+                return adult(self.kind) * super::super::pufferfish::scale(puff) as f32;
+            }
             MobKind::Phantom => {
                 let size = self.phantom.as_ref().map_or(0, |p| p.size);
                 return adult(self.kind) * (1.0 + 0.15 * f32::from(size));

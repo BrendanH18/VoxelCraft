@@ -468,7 +468,13 @@ voxelcraft [options]
                     or an item in the other field); chicken|cow|pig,x,y,z,
                     cold|warm sets a farm animal's climate variant;
                     wolf,x,y,z[,baby],variant[:tame|:angry] a wolf's coat
-                    (pale, woods, rusty, ...) and the host's tame or an angry wolf
+                    (pale, woods, rusty, ...) and the host's tame or an angry wolf;
+                    salmon,x,y,z,small|medium|large a salmon's size,
+                    tropical_fish,x,y,z,pattern[:body[:pattern colour]] a
+                    tropical fish's variety (kob:orange:white), axolotl,x,y,z
+                    [,baby],lucy|wild|gold|cyan|blue|dead its colour or its
+                    playing dead, pufferfish,x,y,z,half|puffed, glow_squid,
+                    x,y,z,dark and turtle,x,y,z,egg
   --wait <secs>     with --screenshot: keep simulating this long first
   --animation-time <secs>  hold the animation clock (idle animations, clouds, water) at this time, for comparable captures
   --spawn-dragon <x,y,z,yaw[,death]>  an Ender Dragon hovering there, or that many ticks into its death
@@ -1104,9 +1110,15 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 // v1.14 Track 11: `kind,x,y,z,look`, a monster's or boss's
                 // turn, size, colour or state.
                 let monster_look = |p: &str| entity::Mob::new(kind, glam::DVec3::ZERO, 0.0).pose_monster_for_capture(p);
+                // v1.14 Track 13: `kind,x,y,z[,baby],look`, a fish's,
+                // axolotl's, glow squid's or turtle's.
+                let water_look = |p: &str| {
+                    let mut m = entity::Mob::new(kind, glam::DVec3::ZERO, 0.0);
+                    entity::aquatic::variant::dress(&mut m, p)
+                };
                 // v1.14 Track 12: a textured land or air mob's variant and
                 // state (`panda,x,y,z,brown:eating`).
-                let mount_look = |p: &str| mount_look(p) || entity::land_air_look::valid(kind, p);
+                let mount_look = |p: &str| mount_look(p) || entity::land_air_look::valid(kind, p) || water_look(p);
                 let armor = if villager && parts[4..].iter().any(|p| dressed(p)) {
                     // v1.0 gap Track 7e: a villager's type (with `baby`, a
                     // zombie villager's armor material or a held item).

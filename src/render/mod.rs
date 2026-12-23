@@ -84,6 +84,7 @@ pub mod textures;
 pub mod ui;
 #[cfg(test)]
 mod ui_blend_tests;
+mod water_patch;
 pub mod weather;
 
 use std::sync::Arc;

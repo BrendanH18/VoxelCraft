@@ -1649,7 +1649,8 @@ impl Entities {
         if (m.kind.is_breedable() || m.kind == MobKind::PolarBear) && m.kind != MobKind::Hoglin {
             let baby = match m.kind {
                 // FoxGroupData never rolls babies; the third fox on is one.
-                MobKind::Fox => pack_size >= 2,
+                // v1.14 Track 13: nor does AxolotlGroupData.
+                MobKind::Fox | MobKind::Axolotl => pack_size >= 2,
                 // R11d: `Strider.finalizeSpawn` hands every adult a fresh
                 // `AgeableMobGroupData(0.5F)` (or a jockey's `(0.0F)`) of
                 // size 0, so no pack member is rolled a baby.

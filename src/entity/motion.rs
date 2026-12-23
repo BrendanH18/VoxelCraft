@@ -136,10 +136,12 @@ pub fn death_fall(death_ticks: f32) -> f32 {
 }
 
 /// `getFlipDegrees`, in radians: dying mobs fall onto their side, and
-/// spiders, silverfish and endermites onto their backs.
+/// spiders, silverfish and endermites onto their backs. Squids don't fall:
+/// `SquidRenderer.setupRotations` leaves its parent's out.
 pub fn flip(kind: MobKind) -> f32 {
     match kind {
         MobKind::Spider | MobKind::CaveSpider | MobKind::Silverfish | MobKind::Endermite => std::f32::consts::PI,
+        MobKind::Squid | MobKind::GlowSquid => 0.0,
         _ => std::f32::consts::FRAC_PI_2,
     }
 }

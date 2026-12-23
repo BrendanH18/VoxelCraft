@@ -9,7 +9,8 @@ use crate::entity::MobKind;
 pub enum Layer {
     /// The body's own texture, in one of its climates, colours or moods.
     Coat { baby: bool },
-    /// A horse's markings, part of its coat but painted over it.
+    /// A horse's markings or a tropical fish's pattern, part of its coat but
+    /// painted over it.
     Marking { baby: bool },
     /// Something worn or shining over the coat: clothes, a collar, a saddle,
     /// armour, wool, an outer layer, glowing eyes.
@@ -21,6 +22,7 @@ pub fn layer(t: Tex) -> Layer {
     let within = |first: Tex, n: Tex| (first..first + n).contains(&t);
     match t {
         t if land_air::contains(t) => land_air::layer(t),
+        t if water::has(t) => water::layer_of(t),
         VILLAGER | ZOMBIE_VILLAGER => Layer::Coat { baby: false },
         // The villagers' clothes, professions and badges.
         t if t < RABBIT => Layer::Over,
@@ -167,7 +169,7 @@ pub fn coat(kind: MobKind, baby: bool) -> Option<Tex> {
         K::Creaking => (CREAKING, None),
         K::Warden => (WARDEN, None),
         K::Wither => (WITHER, None),
-        _ => land_air::coats(kind)?,
+        _ => land_air::coats(kind).or_else(|| water::coat_of(kind))?,
     };
     if baby { child } else { Some(adult) }
 }
@@ -240,7 +242,7 @@ mod tests {
             let baby = path.ends_with("_baby") || path.ends_with("_small") || path == "sniffer/snifflet";
             let want = if over {
                 Layer::Over
-            } else if path.contains("markings") {
+            } else if path.contains("markings") || path.contains("_pattern_") {
                 Layer::Marking { baby }
             } else {
                 Layer::Coat { baby }

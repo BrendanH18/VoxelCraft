@@ -444,15 +444,18 @@ binary framing:
   ropes out. `act` is a short list of numbers for what a panda, polar bear,
   armadillo, sniffer or fox is doing, such as how far into its roll a panda
   is. `air` says that a parrot, bee, chicken, rabbit, turtle or axolotl is
-  off the ground. The next pose
-  clears any of these fields it omits (a wither's heads stay where they
-  were). The larger look supplies the name, lead, collar, wool, profession,
-  mount health and other equipment on first sight, after a level or mob
-  kind change and once a second.
+  off the ground. A frog's croak, leap or tongue is its `pose`, a
+  pufferfish's size `puff`, a glow squid's dark ticks `dark` and an axolotl
+  playing dead `dead`. The next pose clears any of these fields it omits (a
+  wither's heads stay where they were). The larger look supplies a salmon's
+  size, a tropical fish's variety, a turtle's eggs, the name, lead, collar,
+  wool, profession, mount health and other equipment on first sight, after
+  a level or mob kind change and once a second.
   The host sends the stride at the same times and while hurt. Guests
   derive the walk from motion in between.
-- boats and minecarts, dropped items, arrows, thrown pearls, potions,
-  snowballs, eggs and llama spit, fishing bobbers, eyes of ender, fireballs,
+- boats and minecarts (since v1.14 a boat's `row`, the angle of each paddle
+  that rows, and `hurt`, its rocking from a hit, both left out while still),
+  dropped items, arrows, thrown pearls, potions, snowballs, eggs and llama spit, fishing bobbers, eyes of ender, fireballs,
   an evoker's fangs once they rise (v1.14), dragon breath, XP orbs, primed
   TNT, falling blocks and the Ender Dragon fight (pose, health for the boss
   bar, crystals and beams, fireballs);

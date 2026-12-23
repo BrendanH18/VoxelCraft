@@ -100,8 +100,17 @@ fn skin_uv(face: u32, t: vec3<f32>, net: vec4<f32>, offs: vec2<f32>) -> vec2<f32
 // last layer is a mask instead, and texels where its alpha passes the
 // colour's red are gone (`entity.fsh`'s DISSOLVE: a dying Ender Dragon).
 const SKIN_DISSOLVE: u32 = 16u;
-fn skin_texel(uv: vec2<f32>, skins: vec4<u32>, color: vec4<f32>) -> vec4<f32> {
-    let local = vec2<i32>(floor(uv));
+// v1.14 Track 13: the low byte of `wrap` is the texture's width for a net
+// that runs past its edge (`TexBox::wrap`), 0 for the rest; the next, its
+// left edge in the atlas in 16s (the flat path's; an instance's texels
+// count from its texture's own edge). `actor_sheen` reads what is above.
+fn skin_texel(uv: vec2<f32>, skins: vec4<u32>, color: vec4<f32>, wrap: u32) -> vec4<f32> {
+    var local = vec2<i32>(floor(uv));
+    let width = i32(wrap & 255u);
+    if width != 0 {
+        let left = i32((wrap >> 8u) & 255u) * 16;
+        local.x = left + (local.x - left + width) % width;
+    }
     let tint = pow(color.rgb, vec3<f32>(2.2));
     if skins.x == NO_SKIN {
         return textureLoad(mob_atlas, local, 0) * vec4<f32>(tint, 1.0);
@@ -248,7 +257,7 @@ fn vs_skinned(
     // Box corners; w: `texOffs` u and v.
     @location(3) lo: vec4<f32>,
     @location(4) hi: vec4<f32>,
-    // The `addBox` size; w: mirrored.
+    // The `addBox` size; w: 1 when mirrored, plus twice the wrap width.
     @location(5) net: vec4<f32>,
     @location(6) skins: vec4<u32>,
     @location(7) color: vec4<f32>,
@@ -277,13 +286,33 @@ fn vs_skinned(
     }
     let p = lo.xyz + (hi.xyz - lo.xyz) * t;
     let pos = vec3<f32>(dot(row0.xyz, p) + row0.w, dot(row1.xyz, p) + row1.w, dot(row2.xyz, p) + row2.w);
+    // v1.14 Track 13: a box without thickness (a fin, a gill) is often
+    // painted on one face and seen from both sides. It takes the shade of
+    // the side the eye is on, as `entity.fsh` picks `vertexPerFaceColorBack`
+    // for the back of a polygon (`PER_FACE_LIGHTING`).
+    if lo[axis] == hi[axis] {
+        var normal = vec3<f32>(row0[axis], row1[axis], row2[axis]);
+        normal = select(-normal, normal, positive);
+        let at = vec3<f32>(dot(row0.xyz, lo.xyz) + row0.w, dot(row1.xyz, lo.xyz) + row1.w, dot(row2.xyz, lo.xyz) + row2.w);
+        if dot(normal, at) > 0.0 {
+            if axis == 0u {
+                shade = select(shade_xy.y, shade_xy.x, positive);
+            } else if axis == 1u {
+                shade = select(shade_xy.w, shade_xy.z, positive);
+            } else {
+                shade = select(shade_z.y, shade_z.x, positive);
+            }
+        }
+    }
     var out: VsOut;
     out.torch = light.y;
     out.material = 11u;
-    // Surface Detail's highlight (`SkinnedBox::shade[7]`).
-    out.layer = u32(round(shade_z.w * 255.0));
+    // The net's wrap width (`skin_texel`), above its mirror bit, and from
+    // bit 16 Surface Detail's highlight (`SkinnedBox::shade[7]`).
+    let wrap = floor(net.w * 0.5);
+    out.layer = u32(wrap) | (u32(round(shade_z.w * 255.0)) << 16u);
     out.clip = g.view_proj * vec4<f32>(pos, 1.0);
-    out.uv = skin_uv(face, t, net, vec2<f32>(lo.w, hi.w));
+    out.uv = skin_uv(face, t, vec4<f32>(net.xyz, net.w - 2.0 * wrap), vec2<f32>(lo.w, hi.w));
     out.color = color;
     out.light = vec4<f32>(light.x, shade, light.z, light.w);
     out.dist = fog_distances(pos);
@@ -315,7 +344,7 @@ fn armour_sheen(layer: u32) -> u32 {
 }
 fn actor_sheen(in: VsOut) -> u32 {
     if in.material == 3u { return armour_sheen(in.layer); }
-    if in.material == 11u { return in.layer; }
+    if in.material == 11u { return in.layer >> 16u; }
     if (in.material == 0u || in.material == 6u) && in.skins.w <= SHEEN_POLISH { return in.skins.w; }
     return SHEEN_NONE;
 }
@@ -433,7 +462,7 @@ fn entity_color(in: VsOut) -> vec4<f32> {
     } else if in.material == 11u {
         // v1.2 Track 10: a textured box's layers from the mob atlas,
         // tinted by the vertex colour (white for none).
-        let tex = skin_texel(in.uv, in.skins, in.color);
+        let tex = skin_texel(in.uv, in.skins, in.color, in.layer);
         if tex.a < 0.1 { discard; }
         base = tex.rgb;
     } else if in.material == BLENDED {
@@ -565,7 +594,7 @@ fn mask_coverage(in: VsOut) {
     } else if in.material == 3u {
         if textureLoad(skin, texel, i32(in.layer), 0).a < 0.5 { discard; }
     } else if in.material == 11u {
-        if skin_texel(in.uv, in.skins, vec4<f32>(vec3<f32>(1.0), 15.0 / 255.0)).a < 0.1 { discard; }
+        if skin_texel(in.uv, in.skins, vec4<f32>(vec3<f32>(1.0), 15.0 / 255.0), in.layer).a < 0.1 { discard; }
     } else if in.material == BLENDED {
         // Layers over a body, wind and added light have no outline of
         // their own.

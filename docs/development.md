@@ -582,7 +582,10 @@ names between colons: `cat,x,y,z,persian:collar_blue:sitting`,
 `panda,x,y,z,brown:eating`, `happy_ghast,x,y,z,harness_red:ridden`,
 `wolf,x,y,z,pale:armor_blue:high`. `front`, `angle`, `side`, `left` or
 `back` says how it stands to the camera (`src/entity/land_air_look.rs`
-lists the names).
+lists the names);
+`--spawn tropical_fish,x,y,z,kob:orange:white`, `salmon,x,y,z,large`,
+`axolotl,x,y,z,blue`, `frog,x,y,z,cold` and the others `--help` lists pick a
+water mob's looks);
 `--place` also
 takes a raw block id instead of a name, for oriented states such as stairs
 facing east. Placing the lower half of a double plant (tall flowers, tall
@@ -873,7 +876,9 @@ reproducible before/after scenes. Groups include the following.
   same animals, stained glass and held items before and after opening
   the recipe book.
 - In `mobs`, compare `pasture-coats`, `pasture-young` and `night-costumes`
-  for climate, age, equipment and light. The ignored `mob_atlas_sheet`
+  for climate, age, equipment and light. `mobs-frogs`, `mobs-axolotls`,
+  `mobs-tropical-fish`, `mobs-water-night` and `boats` show the water mobs'
+  variants and a boat of every wood. The ignored `mob_atlas_sheet`
   test writes the packed sheets to `VC_MOB_ATLAS_SHEET`.
 - Also in `mobs`, `mobs-still-cats` to `mobs-still-wolf-armor` show each
   textured land and air mob from the front and the side, adult and young,

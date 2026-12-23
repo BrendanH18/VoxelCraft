@@ -207,12 +207,12 @@ drowned share the macro), skeletons (strays, bogged and wither
 skeletons), creepers, spiders, endermen and wolves choose them box by box;
 every other mob's surface boxes take `model::default_pattern`'s choice for
 its kind. A mob drawn from a texture takes none: its texture has its fur
-and its face ([below](#textured-land-and-air-mobs-v114-track-12)). The
-others also have hand-drawn faces and markings (the
-second to fourth rounds), and some follow their variants: frog spots, each
-axolotl variant's own vivid gill
-colour (`aquatic::AXOLOTL_GILLS`, pinned by a test), the copper golem's
-rivets with its oxidation. The first group also has new
+and its face, and since v1.14 that is every mob
+([land and air](#textured-land-and-air-mobs-v114-track-12),
+[water](#textured-water-mobs-boats-and-cushions-v114-track-13),
+[monsters and bosses](#textured-monsters-and-bosses-v114-track-11)).
+Before that the others had hand-drawn faces and markings (the
+second to fourth rounds). The first group also got new
 faces and markings: eye whites, hooves, an udder and more hide patches,
 teeth, torn shirts, eight spider eyes, a villager belt and hem, darker
 wing edges. Silhouettes and cuboid construction are unchanged apart from
@@ -447,6 +447,25 @@ lists the sheets, layers and Java classes.
   for its boxes and the one translucent draw the terrain shares.
 - **Lights.** The warden's spots pulse on two cosines, its tendrils flash with
   a vibration and its heart with each beat (`WardenRenderer`'s layers).
+
+## Textured water mobs, boats and cushions (v1.14 Track 13)
+
+Checked against the Java 26.4.1 client
+([record](verification/2026-12-22-v1.14-track-13-textured-water-boats.md)).
+[Aquatic mobs](aquatic-mobs.md#looks-v114) and [boats](mounts.md) describe the
+looks.
+
+- **Models.** Every part and box is compared with the numbers Java's
+  `LayerDefinitions` builds (`water_boat_models.txt`). The art is original, on
+  Java's layout, sizes and paths, in the mob atlas.
+- **Fins and gills** are boxes without thickness, as in Java. One face is
+  painted and shows from both sides, and it takes the shade of the side the
+  eye is on.
+- **Tropical fish** draw two textures, each in its own dye: the body, then the
+  pattern 0.008 pixels larger.
+- **The water patch.** A boat's hull is filled with a box that is drawn into
+  the depth image alone, after the solid world and before the water, so the
+  water's surface doesn't show inside (`render/water_patch.rs`).
 
 ## Random block variants, fire's two textures and bells (v1.0 final track F3)
 

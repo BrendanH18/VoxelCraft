@@ -104,6 +104,15 @@ impl State {
         self.age_locked = data & (1 << 26) != 0;
         Some((((data >> 16) & 1023) as f32 / 100.0).clamp(0.01, 6.0))
     }
+
+    /// v1.14 Track 13: the climate a command names (`Frog.setVariant`),
+    /// which the biome no longer picks.
+    pub(super) fn set_climate(&mut self, variant: u8) {
+        self.variant = variant.min(2);
+        if !self.initialized {
+            (self.initialized, self.jump_cooldown) = (true, 100);
+        }
+    }
 }
 /// 26.3 uses biome tag selectors, rather than a numeric temperature cutoff.
 pub fn variant(biome: Biome, dimension: Dimension) -> u8 {

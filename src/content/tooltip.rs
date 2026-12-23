@@ -162,6 +162,11 @@ impl Lines {
     /// `addDetailsToTooltip` up to the advanced lines.
     fn details(&mut self, stack: &Stack, viewer: &Viewer) {
         self.item(stack, viewer);
+        if shows(stack, "tropical_fish/pattern") {
+            for line in crate::entity::aquatic::variant::bucket_lines(stack) {
+                self.italic(line, GRAY);
+            }
+        }
         self.instrument(stack);
         if shows(stack, "map_id") {
             for line in crate::world::maps::tooltip_lines(stack, viewer.map, viewer.advanced) {

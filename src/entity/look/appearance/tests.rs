@@ -459,3 +459,77 @@ fn land_and_air_fields_are_bounded() {
     ghast.apply_lan_look(&json!({ "ropes": "yes" }));
     assert!(!ghast.happy_ghast.as_ref().unwrap().ropes);
 }
+
+/// v1.14 Track 13: what the host's mob did in `ticks` ticks, streamed to a
+/// guest's copy between two full looks.
+fn stream(host: &mut Mob, guest: &mut Mob, ticks: u32) {
+    for _ in 0..ticks {
+        host.advance_walk(DVec3::ZERO);
+        let mut row = json!({});
+        host.write_lan_look(&mut row, false);
+        guest.tick_count = host.tick_count.wrapping_sub(1);
+        guest.apply_lan_look(&row);
+        guest.animate_replica(crate::entity::motion::TICK);
+    }
+}
+
+/// Whether a mob stands on the ground decides its pose: an axolotl lies
+/// down, a turtle walks on its flippers, birds and bees fold their wings.
+#[test]
+fn guests_know_which_mobs_stand_on_the_ground() {
+    for (kind, baby) in [
+        (MobKind::Axolotl, false),
+        (MobKind::Axolotl, true),
+        (MobKind::Turtle, false),
+        (MobKind::Turtle, true),
+        (MobKind::Chicken, false),
+        (MobKind::Parrot, false),
+        (MobKind::Bee, false),
+        (MobKind::Rabbit, false),
+    ] {
+        let (mut host, mut guest) = (mob(kind), mob(kind));
+        (host.baby, guest.baby) = (baby, baby);
+        for ground in [true, false] {
+            host.on_ground = ground;
+            stream(&mut host, &mut guest, 15);
+            assert_eq!(guest.on_ground, ground, "{kind:?}");
+            let drawn = |m: &Mob| {
+                let mut mesh = model::EntityMesh::default();
+                model::build(std::slice::from_ref(m), DVec3::NEG_X * 8.0, Vec3::X, 100.0, 0.5, &mut mesh);
+                // (The parrot is still plain boxes.)
+                format!("{:?} {:?}", mesh.skinned(), mesh.boxes())
+            };
+            assert_eq!(drawn(&host), drawn(&guest), "{kind:?} {baby} {ground}");
+        }
+    }
+}
+
+/// A frog's tongue is out for half a second and a full look comes once a
+/// second, so what a water mob does for a moment goes with its pose.
+#[test]
+fn a_water_mob_s_short_poses_reach_guests_between_looks() {
+    type Act = fn(&mut Mob, bool);
+    let set: [(MobKind, Act); 6] = [
+        (MobKind::Frog, |m, on| m.frog.as_mut().unwrap().pose = if on { 1 } else { 0 }),
+        (MobKind::Frog, |m, on| m.frog.as_mut().unwrap().pose = if on { 3 } else { 0 }),
+        (MobKind::Frog, |m, on| m.frog.as_mut().unwrap().pose = if on { 4 } else { 0 }),
+        (MobKind::GlowSquid, |m, on| m.aquatic.as_mut().unwrap().dark = if on { 100 } else { 0 }),
+        (MobKind::Axolotl, |m, on| m.aquatic.as_mut().unwrap().play_dead = if on { 10.0 } else { 0.0 }),
+        (MobKind::Pufferfish, |m, on| m.aquatic.as_mut().unwrap().puff = if on { 2 } else { 0 }),
+    ];
+    for (i, (kind, act)) in set.into_iter().enumerate() {
+        let (mut host, mut guest) = (mob(kind), mob(kind));
+        (host.in_water, host.block_light) = (kind != MobKind::Frog, 0.0);
+        transfer(&host, &mut guest, true);
+        stream(&mut host, &mut guest, 12);
+        for on in [true, false] {
+            let before = mesh(&guest).skinned().to_vec();
+            act(&mut host, on);
+            // Far enough in for a croak's throat to show.
+            stream(&mut host, &mut guest, if i == 1 && on { 12 } else { 3 });
+            let after = mesh(&guest).skinned().to_vec();
+            assert_eq!(after, mesh(&host).skinned(), "{kind:?} {i} {on}");
+            assert_ne!(after, before, "{kind:?} {i} {on}: it shows");
+        }
+    }
+}

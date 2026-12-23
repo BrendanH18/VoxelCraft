@@ -16,7 +16,10 @@
 //!   `Age`, `ForcedAge` and `AgeLocked` for animals and villagers; `IsBaby`
 //!   for zombies and piglins; `Sheared` and `Color` for sheep; `powered`,
 //!   `Fuse`, `ExplosionRadius` and `ignited` for creepers; `Size` for slimes
-//!   and magma cubes; `variant` for wolves;
+//!   and magma cubes; `variant` for wolves and frogs; `type` for salmon;
+//!   `Variant` for tropical fish and axolotls; `PuffState`,
+//!   `DarkTicksRemaining` and `has_egg` for pufferfish, glow squids and
+//!   turtles;
 //! - dropped items: `Item`, `Age`, `PickupDelay`, `Health`;
 //! - experience orbs: `Value`, `Count`, `Age`, `Health`;
 //! - players: the living keys above and `Inventory`, `SelectedItemSlot`,
@@ -307,7 +310,8 @@ fn mob_tag(m: &Mob, out: &mut Compound) {
         MobKind::Wolf => {
             out.put("variant", Tag::String(format!("minecraft:{}", m.wolf_variant().name())));
         }
-        _ => {}
+        // v1.14 Track 13: the fish, frogs, axolotls, glow squids and turtles.
+        _ => crate::entity::aquatic::variant::nbt(m, out),
     }
 }
 
@@ -407,7 +411,7 @@ fn apply_mob(m: &mut Mob, old: &Compound, new: &Compound) {
                 m.set_wolf_variant(v);
             }
         }
-        _ => {}
+        _ => crate::entity::aquatic::variant::apply_nbt(m, old, new),
     }
 }
 

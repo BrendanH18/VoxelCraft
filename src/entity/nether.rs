@@ -2450,6 +2450,7 @@ pub(crate) fn save_mob(m: &Mob) -> Value {
     {
         v["puff_state"] = json!(a.puff);
     }
+    super::aquatic::variant::save(m, &mut v);
     v
 }
 
@@ -2491,6 +2492,7 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
         if kind == MobKind::Pufferfish {
             a.puff = v["puff_state"].as_u64().unwrap_or(0).min(2) as u8;
         }
+        super::aquatic::variant::load(kind, a, v);
     }
     m.undead_mount = super::undead_mounts::State::load(&v["undead_mount"]);
     m.lightning_charged = v["lightning_charged"] == true;

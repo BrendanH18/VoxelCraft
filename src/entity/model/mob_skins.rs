@@ -67,6 +67,15 @@
 //!   ropes.
 //! - [`wolf_armor`]: the scutes, dye and cracks over the wolf.
 //!
+//! v1.14 Track 13 adds the water mobs and the things that aren't mobs:
+//!
+//! - [`fish`]: the cod, the salmon, the tropical fish's two bodies and
+//!   their patterns, the pufferfish's three models and the tadpole.
+//! - [`squid`], [`dolphin`], [`axolotl`], [`turtle`]: those mobs and their
+//!   young. [`frog`]: the frog's three climates.
+//! - [`boats`]: the boats and rafts, with and without a chest.
+//! - [`cushion`]: the cushion in the sixteen dyes.
+//!
 //! Every texture is painted procedurally ([`paint_bones`]): each texel takes
 //! its colour from where it lies on the model at rest (which part and box,
 //! how high, how far forward, which way its face looks). Only which faces of
@@ -82,14 +91,18 @@ use super::*;
 
 pub(super) mod allay;
 pub(super) mod armadillo;
+pub(super) mod axolotl;
 pub(super) mod bat;
 pub(super) mod bee;
+pub(super) mod boats;
 pub(super) mod breeze;
 mod brush;
 pub(super) mod camel;
 pub(super) mod copper_golem;
 pub(super) mod creaking;
 pub(super) mod cubes;
+pub(super) mod cushion;
+pub(super) mod dolphin;
 pub(super) mod dragon;
 pub(super) mod ender;
 pub(super) mod equine;
@@ -97,7 +110,9 @@ pub(super) mod fangs;
 pub(super) mod farm;
 pub(super) mod feline;
 pub(super) mod fire_mobs;
+pub(super) mod fish;
 pub(super) mod fox;
+pub(super) mod frog;
 pub(super) mod gear;
 pub(super) mod goat;
 pub(super) mod golems;
@@ -122,7 +137,9 @@ mod sheet;
 pub(super) mod shulker;
 pub(super) mod silverfish;
 pub(super) mod sniffer;
+pub(super) mod squid;
 pub(super) mod strider;
+pub(super) mod turtle;
 pub(super) mod undead;
 pub(super) mod vex;
 pub(super) mod warden;
@@ -148,7 +165,22 @@ pub(super) struct At {
     pub size: Vec3,
     /// The texel in the texture, for grain.
     pub texel: [i32; 2],
+    /// v1.14 Track 13: the texel's place on the box itself, whatever turn
+    /// its part has at rest: whole texels from the box's right side (-x),
+    /// down from its top and back from its front.
+    pub cell: [i32; 3],
+    /// The box's own face it lies on: [`RIGHT`], [`LEFT`], [`BOTTOM`],
+    /// [`TOP`], [`BACK`] or [`FRONT`].
+    pub on: usize,
 }
+
+/// The faces of a box, as [`At::on`] counts them.
+pub(super) const RIGHT: usize = 0;
+pub(super) const LEFT: usize = 1;
+pub(super) const BOTTOM: usize = 2;
+pub(super) const TOP: usize = 3;
+pub(super) const BACK: usize = 4;
+pub(super) const FRONT: usize = 5;
 
 impl At {
     pub fn top(&self) -> bool {
@@ -185,6 +217,19 @@ impl At {
     /// A grain in `0..1` for this texel.
     pub fn noise(&self, seed: u32) -> f32 {
         hash(self.texel[0], self.texel[1], seed)
+    }
+    /// v1.14 Track 13: soft blotches in `0..1`, about `size` pixels across,
+    /// that run on round the box's edges and from one part to the next.
+    pub fn cloud(&self, size: f32, seed: u32) -> f32 {
+        let q = self.p / size;
+        let (base, t) = (q.floor(), q - q.floor());
+        let t = t * t * (Vec3::splat(3.0) - 2.0 * t);
+        (0..8).fold(0.0, |sum, i| {
+            let step = Vec3::new((i & 1) as f32, (i >> 1 & 1) as f32, (i >> 2) as f32);
+            let w = Vec3::ONE - step + (2.0 * step - Vec3::ONE) * t;
+            let c = (base + step).as_ivec3();
+            sum + w.x * w.y * w.z * hash(c.x + 57 * c.z, c.y, seed)
+        })
     }
 }
 
@@ -236,14 +281,23 @@ pub(super) fn paint_bones(img: &mut Image, bones: &'static [Bone], mut f: impl F
             let texels = Vec3::from_array(std::array::from_fn(|i| {
                 (0..3).map(|j| turn.col(j)[i].abs() * net[j]).sum::<f32>().max(1e-3)
             }));
-            for (face, texel, q) in skins::texels(cuboid, &tex) {
+            for (face, mut texel, q) in skins::texels(cuboid, &tex) {
+                if tex.wrap > 0 {
+                    texel[0] = texel[0].rem_euclid(i32::from(tex.wrap));
+                }
                 if img.get(texel[0], texel[1])[3] != 0 {
                     continue;
                 }
                 let mut n = Vec3::ZERO;
                 n[face / 2] = if face % 2 == 1 { 1.0 } else { -1.0 };
                 let p = to_model(q);
-                let at = At { bone, cube, p, n: part.rot * n, f: (p - lo) / size, size: texels, texel };
+                let cell = {
+                    let t = (q - min) / (max - min).max(Vec3::splat(1e-6));
+                    let whole = |t: f32, n: f32| (t * n).floor().clamp(0.0, (n - 1.0).max(0.0)) as i32;
+                    [whole(t.x, net.x), whole(1.0 - t.y, net.y), whole(1.0 - t.z, net.z)]
+                };
+                let n = part.rot * n;
+                let at = At { bone, cube, p, n, f: (p - lo) / size, size: texels, texel, cell, on: face };
                 if let Some(c) = f(&at) {
                     img.set(texel[0], texel[1], c);
                 }
@@ -279,6 +333,17 @@ pub(super) fn paint(t: Tex, img: &mut Image) {
         }
     } else if skins::land_air::contains(t) {
         paint_land_air(t, img);
+    } else if skins::water::has(t) {
+        match t {
+            skins::COD..skins::SQUID => fish::paint(t, img),
+            skins::SQUID..skins::DOLPHIN => squid::paint(t, img),
+            skins::DOLPHIN..skins::AXOLOTL => dolphin::paint(t, img),
+            skins::AXOLOTL..skins::TURTLE => axolotl::paint(t, img),
+            skins::TURTLE..skins::FROG => turtle::paint(t, img),
+            skins::FROG..skins::BOAT => frog::paint(t, img),
+            skins::BOAT..skins::CUSHION => boats::paint(t, img),
+            _ => cushion::paint(t, img),
+        }
     } else if (skins::ENDERMAN..=skins::STRIDER_COLD_BABY).contains(&t) {
         match t {
             skins::ENDERMAN..=skins::ENDERMITE => ender::paint(t, img),
@@ -364,6 +429,42 @@ fn paint_land_air(t: Tex, img: &mut Image) {
         t if t < la::WOLF_ARMOR => happy_ghast::paint(t, img),
         _ => wolf_armor::paint(t, img),
     }
+}
+
+/// v1.14 Track 13: the textures of the water mobs, boats and cushions, each
+/// with the bones it is drawn on.
+#[cfg(test)]
+pub(super) fn water_rigs() -> Vec<(Tex, &'static [Bone])> {
+    use skins::*;
+    let mut out = vec![
+        (COD, fish::COD_BONES),
+        (SALMON, fish::SALMON_BONES),
+        (PUFFERFISH, fish::PUFFER_SMALL_BONES),
+        (PUFFERFISH, fish::PUFFER_MID_BONES),
+        (PUFFERFISH, fish::PUFFER_BIG_BONES),
+        (TROPICAL_A, fish::TROPICAL_A_BONES),
+        (TROPICAL_B, fish::TROPICAL_B_BONES),
+        (TADPOLE, fish::TADPOLE_BONES),
+        (SQUID, squid::SQUID_BONES),
+        (GLOW_SQUID, squid::SQUID_BONES),
+        (SQUID_BABY, squid::SQUID_BABY_BONES),
+        (GLOW_SQUID_BABY, squid::SQUID_BABY_BONES),
+        (DOLPHIN, dolphin::DOLPHIN_BONES),
+        (DOLPHIN_BABY, dolphin::DOLPHIN_BABY_BONES),
+        (TURTLE, turtle::TURTLE_BONES),
+        (TURTLE_BABY, turtle::TURTLE_BABY_BONES),
+    ];
+    out.extend((0..6).map(|i| (TROPICAL_A_PATTERN + i, fish::TROPICAL_A_PATTERN_BONES)));
+    out.extend((0..6).map(|i| (TROPICAL_B_PATTERN + i, fish::TROPICAL_B_PATTERN_BONES)));
+    out.extend((0..5).map(|i| (AXOLOTL + i, axolotl::AXOLOTL_BONES)));
+    out.extend((0..5).map(|i| (AXOLOTL_BABY + i, axolotl::AXOLOTL_BABY_BONES)));
+    out.extend((0..3).map(|i| (FROG + i, frog::FROG_BONES)));
+    for wood in 0..water::WOODS.len() as u8 {
+        out.push((BOAT + Tex::from(wood), boats::bones(wood, false)));
+        out.push((CHEST_BOAT + Tex::from(wood), boats::bones(wood, true)));
+    }
+    out.extend((0..16).map(|i| (CUSHION + i, cushion::CUSHION_BONES)));
+    out
 }
 
 /// `HumanoidModel`'s limbs on a rig whose first five bones are the body,

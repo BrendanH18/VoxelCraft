@@ -413,6 +413,16 @@ generator would move the terrain around the player's builds. The host's game
 mode is `mode`; once it has changed, `previous_mode` (v1.14, Java's
 `previousPlayerGameType`) names the one before, for F3 + N to go back to.
 
+**Water mobs' looks (v1.14).** A salmon keeps its size in `salmon_size`
+(`"small"`, `"medium"`, `"large"`), a tropical fish its variety in
+`tropical_fish` (`pattern`, `base_color` and `pattern_color`, by Java's
+names) and a glow squid that was hit its dark ticks in `dark_ticks`. Only
+mobs spawned since v1.14 have them, and older builds ignore them. A mob
+saved without them writes none: a salmon is medium and a tropical fish keeps
+its old number, which picks one of Java's named fish. A filled fish bucket
+stores the new looks in unused bits of the number it always had, and bit 28
+says they are there.
+
 **Options.** `options.txt` is read the same tolerant way: an unknown key is
 ignored, a value that can't be read keeps its default, and values out of
 range are clamped. Key bindings saved under older names are migrated. The

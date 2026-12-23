@@ -798,6 +798,9 @@ impl Entities {
                 {
                     return;
                 }
+                if group.over {
+                    break;
+                }
             }
         }
     }
@@ -836,6 +839,8 @@ impl Entities {
         self.share_babies(self.mobs.len() - 1, group);
         group.size += 1;
         let Some(m) = self.mobs.last_mut() else { return };
+        group.over |= super::aquatic::variant::join_school(m, &mut group.fish);
+        super::aquatic::variant::join_axolotls(m, &mut group.axolotls, &mut self.rng);
         // The first member picks the horse coat, llama colour, rabbit or fox
         // type (v1.5 Track 1: and the wolf coat, `Wolf.WolfPackData`); later
         // members copy it. Horse markings stay per horse.
@@ -863,6 +868,12 @@ pub(super) struct PackGroup {
     pub baby: Option<bool>,
     /// v1.14 Track 5: `Spider.SpiderEffectsGroupData.effect`, once rolled.
     pub spider: Option<Option<crate::simulation::effects::Effect>>,
+    /// v1.14 Track 13: the variety a school of tropical fish shares.
+    pub fish: Option<crate::content::fish_variant::Tropical>,
+    /// The two colours a group of axolotls takes.
+    pub axolotls: Option<[u8; 2]>,
+    /// `Mob.isMaxGroupSizeReached`: no more members after this one.
+    pub over: bool,
 }
 
 #[cfg(test)]
@@ -902,6 +913,31 @@ mod tests {
         let babies = e.mobs.iter().filter(|m| m.baby).count();
         assert!((150..=250).contains(&babies), "{babies} babies in 1999");
         assert!(e.mobs.iter().filter(|m| m.baby).all(|m| m.age == super::super::animals::BABY_AGE));
+    }
+
+    /// v1.14 Track 13: `Axolotl.AxolotlGroupData`: two common colours are
+    /// rolled for a group, each member is one of them, and from the third on
+    /// they are babies.
+    #[test]
+    fn axolotl_groups_share_two_colours_and_end_in_babies() {
+        let mut mixed = 0;
+        for seed in 0..60 {
+            let mut e = Entities::new(seed);
+            let mut group = PackGroup::default();
+            for _ in 0..6 {
+                e.spawn_natural(MobKind::Axolotl, DVec3::new(0.5, 40.0, 0.5), Biome::LushCaves, &mut group);
+            }
+            let colours: std::collections::BTreeSet<_> =
+                e.mobs.iter().map(|m| m.aquatic.as_ref().unwrap().variant).collect();
+            assert!(colours.len() <= 2 && colours.iter().all(|c| *c < 4), "{colours:?}");
+            mixed += u32::from(colours.len() == 2);
+            for (i, m) in e.mobs.iter().enumerate() {
+                assert_eq!((m.baby, m.age), if i < 2 { (false, 0) } else { (true, super::super::animals::BABY_AGE) });
+            }
+        }
+        // The two are alike one time in four, and six members of two colours
+        // show both 31 times in 32.
+        assert!((30..57).contains(&mixed), "{mixed} of 60");
     }
 
     /// R11d: `Strider.finalizeSpawn` gives each adult a fresh group of size

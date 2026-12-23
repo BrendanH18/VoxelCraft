@@ -121,8 +121,23 @@ impl Mob {
     }
 
     /// `Turtle.hasEgg`.
-    fn has_egg(&self) -> bool {
+    pub(crate) fn has_egg(&self) -> bool {
         self.animal.as_ref().is_some_and(|a| a.pregnant)
+    }
+
+    /// v1.14 Track 13: `Turtle.isLayingEgg`.
+    pub(crate) fn laying_egg(&self) -> bool {
+        self.turtle().is_some_and(|t| t.lay_counter > 0)
+    }
+
+    /// v1.14 Track 13: a guest's turtle shows what the host's carries.
+    pub(crate) fn show_eggs(&mut self, carries: bool, laying: bool) {
+        if let Some(a) = &mut self.animal {
+            a.pregnant = carries;
+        }
+        if laying || self.turtle().is_some() {
+            self.turtle_mut().lay_counter = i32::from(laying);
+        }
     }
 
     fn home(&self) -> IVec3 {

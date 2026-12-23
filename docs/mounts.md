@@ -10,7 +10,17 @@ seats and pick up nearby small mobs. Chest boats have one seat and 27 storage
 slots; sneak-use opens storage, as does use while riding. The keyboard
 storage screen supports normal click and shift-click transfers. Boats share
 the existing saved vehicle/rider plumbing with minecarts, including CLI and
-controller riders. Hulls, wood colours and animated paddles are procedural.
+controller riders.
+
+Since v1.14 Track 13
+([record](verification/2026-12-22-v1.14-track-13-textured-water-boats.md))
+boats, rafts and their chest versions have Java's models, with one original
+texture for each wood at Java's path (`textures/entity/boat/oak.png`,
+`textures/entity/chest_boat/bamboo.png`). No water shows inside a boat's
+hull, unless it is under water. Each paddle rows on its own, the hull rocks
+when it is hit and wobbles over a bubble column, and boats take the light
+of the place they float in. Cushions are drawn from Java's model and one
+texture for each colour. Minecarts are still coloured boxes.
 
 Since v1.0 Track 7 boats run Java 26.3's `AbstractBoat` tick by tick
 ([record](verification/2026-11-25-v1.0-track-07-hostiles-mounts.md)): the

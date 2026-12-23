@@ -366,65 +366,6 @@ pub(super) mod rabbit {
     }
 }
 
-// ---------------------------------------------------------------- turtle
-
-pub(super) mod turtle {
-    use super::*;
-
-    const SKIN: Rgb = [102, 168, 96];
-    static BONES: &[Bone] = &[
-        bone(
-            &[
-                jbox([-2.0, -1.0, -2.0], [4.0, 2.0, 4.0], [70, 110, 62], 26).with(Pattern::Mottle),
-                jbox([-2.05, 0.4, -2.05], [4.1, 0.65, 4.1], [214, 204, 150], 12),
-                jbox([-0.15, -1.05, -1.6], [0.3, 0.05, 3.2], [52, 84, 46], 0),
-            ],
-            ROOT,
-            [0.0, 22.9, 1.0],
-            [0.0; 3],
-        ),
-        bone(
-            &[
-                jbox([-1.5, -2.0, -3.0], [3.0, 3.0, 3.0], SKIN, 16),
-                jbox([-1.6, -1.2, -2.6], [0.1, 0.7, 0.7], EYE, 0),
-                jbox([1.5, -1.2, -2.6], [0.1, 0.7, 0.7], EYE, 0),
-                face([-1.0, 1.0], [-0.1, 0.15], -3.0, 0.05, [52, 86, 48]),
-            ],
-            ROOT,
-            [0.0, 22.9, -1.0],
-            [0.0; 3],
-        ),
-        bone(&[jbox([-2.0, -0.3, -0.5], [2.0, 0.3, 1.0], SKIN, 14)], ROOT, [-2.0, 23.9, 2.5], [0.0; 3]),
-        bone(&[jbox([0.0, -0.3, -0.5], [2.0, 0.3, 1.0], SKIN, 14)], ROOT, [2.0, 23.9, 2.5], [0.0; 3]),
-        bone(&[jbox([-2.0, -0.3, -0.5], [2.0, 0.3, 1.0], SKIN, 14)], ROOT, [-2.0, 23.9, -0.5], [0.0; 3]),
-        bone(&[jbox([0.0, -0.3, -0.5], [2.0, 0.3, 1.0], SKIN, 14)], ROOT, [2.0, 23.9, -0.5], [0.0; 3]),
-    ];
-
-    /// `TurtleModel` (a `QuadrupedModel`): on land the flippers sweep
-    /// round at five times the walk position, in water they row.
-    pub fn pose(m: &Mob) -> Parts {
-        let mut r = Rig::new(BONES);
-        let (rh, lh, rf, lf) = (2, 3, 4, 5);
-        r.look(1, m);
-        r.quadruped_walk(m, [rh, lh, rf, lf], motion::LEG_SWING);
-        let (pos, speed) = (m.limb_phase, m.limb_amp);
-        if !m.in_water && m.on_ground {
-            let (front, hind) = ((pos * 5.0).cos(), (pos * 5.0).cos());
-            r.y_rot(rf, -front * 8.0 * speed);
-            r.y_rot(lf, front * 8.0 * speed);
-            r.y_rot(rh, -hind * 3.0 * speed);
-            r.y_rot(lh, hind * 3.0 * speed);
-        } else {
-            let swing = (pos * motion::WALK_FREQ * 0.6).cos() * 0.5 * speed;
-            r.x_rot(rh, swing);
-            r.x_rot(lh, -swing);
-            r.z_rot(rf, -swing);
-            r.z_rot(lf, swing);
-        }
-        r.parts()
-    }
-}
-
 // ---------------------------------------------------------------- axolotl
 
 #[allow(dead_code)]
@@ -444,47 +385,6 @@ pub(super) mod axolotl {
 
     include!("keyframe_defs/axolotl_baby.rs");
 
-    /// The body colours `aquatic`'s variants repaint, and the gills'.
-    const SKIN: Rgb = [237, 160, 184];
-    const FIN: Rgb = [243, 179, 198];
-    const GILL: Rgb = super::super::aquatic::AXOLOTL_GILL;
-    const LEG: &[Cuboid] = &[jbox([0.0, -0.15, -0.5], [3.0, 0.3, 1.0], [235, 151, 183], 12)];
-    static BONES: &[Bone] = &[
-        bone(&[], ROOT, [0.0, 24.0, 0.0], [0.0; 3]),
-        bone(
-            &[
-                jbox([-2.0, -0.75, -2.75], [4.0, 2.0, 6.0], SKIN, 14),
-                jbox([-0.15, -1.75, -2.75], [0.3, 1.0, 5.0], FIN, 10),
-            ],
-            0,
-            [0.0, -1.25, 1.75],
-            [0.0; 3],
-        ),
-        bone(&[jbox([-3.0, -0.15, -0.5], [3.0, 0.3, 1.0], [235, 151, 183], 12)], 1, [-2.0, 0.25, -1.25], [0.0; 3]),
-        bone(&[], 1, [-2.0, 0.25, 1.75], [0.0, FRAC_PI_2, FRAC_PI_2]),
-        bone(LEG, 3, [0.0; 3], [-FRAC_PI_2, 0.0, FRAC_PI_2]),
-        bone(LEG, 1, [2.0, 0.25, -1.25], [0.0; 3]),
-        bone(LEG, 1, [2.0, 0.25, 1.75], [0.0; 3]),
-        bone(&[jbox([-0.15, -1.5, -1.0], [0.3, 3.0, 8.0], FIN, 14)], 1, [0.0, -0.25, 3.25], [0.0; 3]),
-        bone(
-            &[
-                jbox([-3.0, -2.0, -4.0], [6.0, 3.0, 4.0], SKIN, 14),
-                // Eyes with glints on the face's corners and a smile.
-                face([-2.6, -1.6], [-1.4, -0.4], -4.0, 0.1, [22, 20, 29]),
-                face([1.6, 2.6], [-1.4, -0.4], -4.0, 0.1, [22, 20, 29]),
-                face([-2.35, -2.05], [-1.3, -1.0], -4.1, 0.05, [236, 230, 236]),
-                face([2.05, 2.35], [-1.3, -1.0], -4.1, 0.05, [236, 230, 236]),
-                face([-1.2, 1.2], [0.2, 0.45], -4.0, 0.05, [150, 92, 112]),
-            ],
-            1,
-            [0.0, 0.25, -2.75],
-            [0.0; 3],
-        ),
-        bone(&[jbox([0.0, -3.5, -0.15], [3.0, 5.0, 0.3], GILL, 0)], HEAD as u8, [3.0, -0.5, -2.0], [0.0; 3]),
-        bone(&[jbox([-3.0, -3.5, -0.15], [3.0, 5.0, 0.3], GILL, 0)], HEAD as u8, [-3.0, -0.5, -2.0], [0.0; 3]),
-        bone(&[jbox([-3.0, -3.0, -0.15], [6.0, 3.0, 0.3], GILL, 0)], HEAD as u8, [0.0, -2.0, -2.0], [0.0; 3]),
-    ];
-
     /// `BabyAxolotlModel.setupAnim`: one `BabyAxolotlAnimation` at a time,
     /// as `Axolotl.setupAnimationStates` picks it (playing dead; moving:
     /// swimming, walking on the floor or under water; still: floating,
@@ -493,7 +393,7 @@ pub(super) mod axolotl {
     /// it, so does the underwater walk's keyframes on the walk's state.
     pub fn pose(m: &Mob, alpha: f32) -> Parts {
         use crate::entity::mob_anim::AxolotlAnim as A;
-        let mut r = Rig::new(BONES);
+        let mut r = Rig::new(super::super::mob_skins::axolotl::AXOLOTL_BABY_BONES);
         let t = since(m, m.anim.axolotl_start, alpha).unwrap_or(0.0);
         match m.anim.axolotl {
             A::PlayDead => BABY_AXOLOTL_PLAY_DEAD.apply(&mut r, t),
@@ -507,134 +407,10 @@ pub(super) mod axolotl {
             A::IdleFloorUnderWater => IDLE_FLOOR_UNDERWATER.apply(&mut r, t),
             A::IdleFloor => BABY_AXOLOTL_IDLE_FLOOR.apply(&mut r, t),
         }
-        r.parts()
-    }
-}
-
-// ---------------------------------------------------------------- squid
-
-pub(super) mod squid {
-    use super::*;
-
-    const SKIN: Rgb = [49, 71, 80];
-    const TENTACLE: &[Cuboid] = &[jbox([-1.0, -0.5, -1.0], [2.0, 6.0, 2.0], SKIN, 16)];
-    macro_rules! tentacle {
-        ($i:expr) => {{
-            let a = $i as f32 * PI * 2.0 / 8.0;
-            bone(TENTACLE, ROOT, [0.0, 18.5, 0.0], [0.0, -a + FRAC_PI_2, 0.0])
-        }};
-    }
-    /// Tentacle `i` stands at `(cos(a) * 3, 18.5, sin(a) * 3)`, `a` an eighth
-    /// of a turn each; the offsets are filled in at pose time.
-    static BONES: &[Bone] = &[
-        bone(
-            &[
-                jbox([-4.0, -5.0, -4.0], [8.0, 10.0, 8.0], SKIN, 22),
-                // Eyes with dark pupils, the mantle's stripes and a beak.
-                face([-3.0, -1.0], [1.0, 3.0], -4.0, 0.1, [232, 232, 232]),
-                face([1.0, 3.0], [1.0, 3.0], -4.0, 0.1, [232, 232, 232]),
-                face([-2.0, -1.0], [2.0, 3.0], -4.1, 0.1, [15, 20, 23]),
-                face([1.0, 2.0], [2.0, 3.0], -4.1, 0.1, [15, 20, 23]),
-                jbox([-4.05, -5.05, -0.5], [8.1, 5.0, 1.0], super::super::aquatic::SQUID_STRIPE, 0),
-                face([-0.6, 0.6], [4.3, 4.9], -4.0, 0.05, [30, 34, 36]),
-            ],
-            ROOT,
-            [0.0, 13.0, 0.0],
-            [0.0; 3],
-        ),
-        tentacle!(0),
-        tentacle!(1),
-        tentacle!(2),
-        tentacle!(3),
-        tentacle!(4),
-        tentacle!(5),
-        tentacle!(6),
-        tentacle!(7),
-    ];
-
-    /// `SquidModel`: every tentacle opens by `tentacleAngle`;
-    /// `SquidRenderer.setupRotations` turns the baby about a quarter block
-    /// up by `xBodyRot` then `zBodyRot`, the model set 0.6 blocks below.
-    pub fn pose(m: &Mob, alpha: f32) -> Parts {
-        use crate::entity::mob_anim::lerp;
-        let mut r = Rig::new(BONES);
-        let a = &m.anim;
-        let open = lerp(alpha, a.o_tentacle_angle, a.tentacle_angle);
-        for i in 0..8 {
-            let angle = i as f32 * PI * 2.0 / 8.0;
-            r.at[1 + i] = [angle.cos() * 3.0, 18.5, angle.sin() * 3.0];
-            r.x_rot(1 + i, open);
-        }
+        // v1.14 Track 13: `BabyAxolotlModel`'s boxes, textured.
         let mut p = r.parts();
-        let (x, z) = (lerp(alpha, a.o_x_body_rot, a.x_body_rot), lerp(alpha, a.o_z_body_rot, a.z_body_rot));
-        let turn = Quat::from_rotation_x(-x.to_radians()) * Quat::from_rotation_y(z.to_radians());
-        p.transform(Vec3::new(0.0, 4.0, 0.0) + turn * Vec3::new(0.0, -9.6, 0.0), turn);
+        p.skin_all(skins::Skin::one(skins::AXOLOTL_BABY + super::super::water_mobs::axolotl_colour(m)));
         p
-    }
-}
-
-// ---------------------------------------------------------------- dolphin
-
-pub(super) mod dolphin {
-    use super::*;
-
-    const BODY: usize = 0;
-    const TAIL: usize = 5;
-    const TAIL_FIN: usize = 6;
-
-    const GREY: Rgb = [128, 155, 165];
-    const FIN: Rgb = [116, 146, 156];
-    const FLIPPER: &[Cuboid] = &[jbox([-0.5, -1.5, -0.5], [1.0, 3.0, 6.0], FIN, 10)];
-    static BONES: &[Bone] = &[
-        bone(
-            &[
-                jbox([-3.0, -2.5, -4.0], [6.0, 5.0, 8.0], GREY, 14),
-                // A paler belly.
-                face([-2.5, 2.5], [0.5, 2.5], -4.0, 0.05, [186, 204, 208]),
-            ],
-            ROOT,
-            [0.0, 21.5, 0.0],
-            [0.0; 3],
-        ),
-        bone(
-            &[
-                jbox([-3.0, -3.5, -4.0], [6.0, 5.0, 4.0], [140, 164, 172], 12),
-                // Eyes on the sides and the smile along the jaw.
-                jbox([-3.05, -1.9, -3.0], [0.05, 0.8, 0.8], [20, 25, 29], 0),
-                jbox([3.0, -1.9, -3.0], [0.05, 0.8, 0.8], [20, 25, 29], 0),
-                face([-1.5, 1.5], [0.3, 0.55], -4.0, 0.05, [80, 100, 108]),
-            ],
-            BODY as u8,
-            [0.0, 1.0, -4.0],
-            [0.0; 3],
-        ),
-        bone(&[jbox([-1.0, -1.0, -2.0], [2.0, 2.0, 2.0], [150, 172, 178], 10)], 1, [0.0, 0.5, -4.0], [0.0; 3]),
-        bone(FLIPPER, BODY as u8, [1.8, 0.85, -2.6], [0.8727, 0.0, 1.7017]),
-        bone(FLIPPER, BODY as u8, [-1.8, 0.85, -2.6], [0.8727, 0.0, -1.7017]),
-        bone(&[jbox([-2.0, -1.5, 0.0], [4.0, 3.0, 7.0], GREY, 12)], BODY as u8, [0.0, 1.0, 4.0], [0.0; 3]),
-        bone(&[jbox([-4.0, -0.5, -1.0], [8.0, 1.0, 4.0], [124, 150, 160], 10)], TAIL as u8, [0.0, 0.0, 6.0], [0.0; 3]),
-        bone(
-            &[jbox([-0.5, -1.0, 1.0], [1.0, 3.0, 4.0], [110, 140, 152], 10)],
-            BODY as u8,
-            [0.0, -1.0, -2.7],
-            [0.8727, 0.0, 0.0],
-        ),
-    ];
-
-    /// `DolphinModel` on `BabyDolphinModel`'s parts: the body pitches with
-    /// its swimming pitch and turns with its head; moving, it rocks on
-    /// `cos(ageInTicks * 0.3)` and the tail and fluke beat.
-    pub fn pose(m: &Mob, time: f32) -> Parts {
-        let mut r = Rig::new(BONES);
-        let age = age_ticks(time);
-        r.x_rot(BODY, m.move_ctl.pitch.to_radians());
-        r.y_rot(BODY, m.head_yaw);
-        if m.limb_amp > 1e-3 {
-            r.rot[BODY][0] += -0.05 - 0.05 * (age * 0.3).cos();
-            r.x_rot(TAIL, -0.1 * (age * 0.3).cos());
-            r.x_rot(TAIL_FIN, -0.2 * (age * 0.3).cos());
-        }
-        r.parts()
     }
 }
 
