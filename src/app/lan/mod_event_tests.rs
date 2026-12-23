@@ -183,7 +183,7 @@ impl Play {
                     self.guest.use_button(pressed);
                 }
                 self.settle();
-                self.host.tick();
+                self.tick_host();
                 self.settle();
             }
         }
@@ -198,14 +198,32 @@ impl Play {
         self.button(who, attack, false);
     }
 
+    #[track_caller]
     fn tick(&mut self, n: usize) {
         for _ in 0..n {
             // A guest's game sends what is held all the time.
             let held = self.guest.sample_lan_input();
             self.guest.lan_send(Packet::Input(held));
-            self.host.tick();
+            self.tick_host();
+            // It counts from the next tick on, however long it is under way.
+            let until = Instant::now() + Duration::from_secs(20);
             self.host.poll_lan();
+            while self.host.lan.peers.iter().any(|p| p.input.sequence != held.sequence) {
+                assert!(Instant::now() < until, "the host reads what the guest holds");
+                std::thread::sleep(Duration::from_millis(1));
+                self.host.poll_lan();
+            }
         }
+    }
+
+    /// The host's tick. It lets go of a guest's buttons and look after half a
+    /// second without news. Here that only means that the machine stood
+    /// still, before the tick or in it.
+    fn tick_host(&mut self) {
+        for peer in &mut self.host.lan.peers {
+            peer.last_input = Instant::now() + Duration::from_secs(60);
+        }
+        self.host.tick();
     }
 
     fn command(&mut self, line: &str) {

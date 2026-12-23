@@ -54,8 +54,16 @@ On macOS the binary job runs `--bins` and Clippy. The integration job runs
 `--test '*'` and doc tests. Sharing a runner avoids waiting for a fifth Mac.
 Clippy runs even if a binary test fails.
 
-On desktop the binary job also runs the generation and meshing benchmark
-and isolated audio mixer timing check. Headless Linux adds
+On desktop the binary job also runs the isolated audio mixer timing check
+and, except on macOS, the generation and meshing benchmark. It takes the
+game that the integration tests of its job start, `target/ci/voxelcraft`, so
+on macOS the integration job runs it. `cargo run` would compile the library
+and the game a second time: the tests' own crates turn on one more feature
+of `memchr`, and Cargo names a build after the features of all that is below
+it. That took 16 to 48 s a job with a warm compiler cache and 4 min 42 s to
+6 min 27 s without ([2026-12-22](verification/2026-12-22-v1.14-track-18-ci-and-tests.md)).
+The Mod SDK job still builds the game without the tests' crates. Headless
+Linux adds
 `--no-default-features` to each command except `cargo fmt`. Its integration
 job runs the `headless` example and its binary job runs the
 [long persistence tests](../scripts/ci-persistence.sh).

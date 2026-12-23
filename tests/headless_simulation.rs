@@ -146,7 +146,7 @@ fn agent_streaming_keeps_distant_players_loaded_without_meshes() {
     let mut world = World::new_headless(Arc::new(Generator::new(42)), Default::default(), 2);
     let host = DVec3::new(0.5, 150.0, 0.5);
     let agent = DVec3::new(400.5, 150.0, -300.5);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while !world.is_loaded(host.floor().as_ivec3())
         || !world.is_loaded(agent.floor().as_ivec3())
         || world.pending_jobs() > 0

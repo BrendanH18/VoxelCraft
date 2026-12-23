@@ -264,9 +264,18 @@ jobs:
       - name: Run the headless example
         if: matrix.suite == 'integration' && github.job == 'headless'
         run: cargo run --profile ci --locked --no-default-features --example headless
+      # The game that the integration tests start, as they built it.
+      # `cargo run` would compile it and the library again: without the
+      # tests' own crates, memchr has one feature less, so all that is built
+      # on it counts as something else. On macOS the binary job runs no
+      # integration tests. Bash and the pipe wait for the game on Windows,
+      # where it isn't a console program, and the last line says it got there.
       - name: Headless generation/meshing benchmark
-        if: matrix.suite == 'binaries' && github.job != 'headless'
-        run: cargo run --profile ci --locked -- --bench --rd 4
+        if: matrix.suite == (github.job == 'macos' && 'integration' || 'binaries') && github.job != 'headless'
+        shell: bash
+        run: |
+          target/ci/voxelcraft --bench --rd 4 | tee "$RUNNER_TEMP/bench.txt"
+          grep -q '^storage direct u16: ' "$RUNNER_TEMP/bench.txt"
       # Keep the mixer's 250 ms wall-clock check isolated from other tests (#193).
       - name: Audio mixer timing
         if: matrix.suite == 'binaries' && github.job != 'headless'
@@ -286,9 +295,10 @@ jobs:
         env:
           CARGO_INCREMENTAL: '0'
         run: cargo clippy --profile ci --locked ${{ env.FEATURES }} --all-targets -- -D warnings
-      # One writer per cache. Binaries build the ordinary library and,
-      # on desktop, both forms of the client. Refresh the slowest PR builds
-      # after source edits, otherwise each push repeats the same rebuild.
+      # One writer per cache. Binaries build the ordinary library and the
+      # client's tests, and on Linux and Windows the client too. Refresh
+      # the slowest PR builds after source edits, otherwise each push
+      # repeats the same rebuild.
       # This writes at most four replacement caches (~2.7 GB) per PR push,
       # and `prune-caches` deletes the ones they replace.
       # Main rotates platforms. Saving a new or updated cache requires

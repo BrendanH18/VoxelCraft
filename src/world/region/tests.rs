@@ -459,7 +459,8 @@ fn reads_of_one_region_never_wait_for_another() {
     let reader = store.reader();
     let (tx, rx) = std::sync::mpsc::channel();
     let read = std::thread::spawn(move || tx.send(reader.read(in_region_0)).unwrap());
-    let record = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("independent region read completes");
+    // Region 1 stays locked for as long as this waits.
+    let record = rx.recv_timeout(std::time::Duration::from_secs(60)).expect("independent region read completes");
     same(&record.unwrap(), &full(in_region_0));
     drop(guard);
     read.join().unwrap();

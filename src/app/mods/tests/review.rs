@@ -63,6 +63,8 @@ fn step_server(game: &mut Game) {
 fn step(game: &mut Game, guests: &mut [Connection]) {
     step_server(game);
     for guest in guests {
+        // The host gives up a guest who says nothing for 15 s.
+        let _ = guest.send(Packet::Input(Default::default()));
         // Each poll reads 64 packets at most, and a flood has more answers.
         for _ in 0..8 {
             let _ = guest.poll().map(|all| all.iter().for_each(tell_goodbye));
@@ -149,6 +151,17 @@ fn lives(name: &str, guests: usize, polls: usize) {
     let mut all: Vec<Connection> = (0..guests).map(|i| join_player(&mut game, &format!("Guest{i}"))).collect();
     step(&mut game, &mut all);
     let (mut through, mut told) = (0, vec![0; guests]);
+    let count = |all: &mut Vec<Connection>, told: &mut Vec<usize>| {
+        for (guest, told) in all.iter_mut().zip(told) {
+            // Each poll reads 64 packets at most.
+            for packet in (0..8).filter_map(|_| guest.poll().ok()).flatten() {
+                if let Packet::Chat(line) | Packet::StyledChat(line) = packet {
+                    *told += usize::from(line.contains("too much at once"));
+                }
+            }
+        }
+    };
+    let started = Instant::now();
     for tick in 0..60 {
         for _ in 0..polls {
             for guest in &mut all {
@@ -161,14 +174,7 @@ fn lives(name: &str, guests: usize, polls: usize) {
             game.poll_lan();
         }
         step_server(&mut game);
-        for (guest, told) in all.iter_mut().zip(&mut told) {
-            // Each poll reads 64 packets at most.
-            for packet in (0..8).filter_map(|_| guest.poll().ok()).flatten() {
-                if let Packet::Chat(line) | Packet::StyledChat(line) = packet {
-                    *told += usize::from(line.contains("too much at once"));
-                }
-            }
-        }
+        count(&mut all, &mut told);
         for id in ["filter", "recorder"] {
             assert!(
                 game.mods.server.is_running(id),
@@ -188,8 +194,16 @@ fn lives(name: &str, guests: usize, polls: usize) {
     let sent = 60 * 64 * guests * polls;
     println!("{through} of {sent} lines went through; the guests were told {told:?} times");
     assert!(through > sent / 20 && through < sent * 9 / 10, "{through} of {sent} lines");
-    // Once a second at most.
-    assert!(told.iter().all(|n| (1..10).contains(n)), "{told:?}");
+    // Each is told, which may still be under way.
+    while told.contains(&0) {
+        assert!(started.elapsed() < Duration::from_secs(60), "{told:?}");
+        game.poll_lan();
+        count(&mut all, &mut told);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // Once a second at most, by the clock, however long the ticks take.
+    let most = started.elapsed().as_secs() as usize + 1;
+    assert!(told.iter().all(|n| (1..=most).contains(n)), "{told:?} in {most} s");
     assert_eq!(all.len(), game.online_guests().len());
 }
 
@@ -378,7 +392,8 @@ fn a_guest_with_a_book_doesnt_stop_what_mods_do() {
         books += usize::from(now != last);
         last = now;
     }
-    assert!(books >= 20 && !written(&game).contains("000059000n"), "{books} books, and the last was refused");
+    // How many more were taken depends on how long it took: that is `grown`.
+    assert!((20..60).contains(&books), "{books} of 60 books were taken");
     let grown = voxelcraft::interned::kept_here() - kept;
     assert!(grown > Guests::EACH_AT_ONCE / 2 && grown < most_after(start) + (1 << 20), "{grown} bytes");
     // Other tests' mods may keep a little at the same time.

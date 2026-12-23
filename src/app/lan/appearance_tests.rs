@@ -7,7 +7,6 @@ use crate::inventory::StackName;
 use crate::inventory::components::{dyed_color, with_dyed_color};
 use crate::item::Item;
 use glam::Vec3;
-use std::net::Ipv4Addr;
 
 mod custom_mobs;
 
@@ -84,14 +83,10 @@ fn mesh(game: &mut Game, eye: DVec3) -> &model::EntityMesh {
 }
 
 pub(super) fn open(dir: &Path) -> Game {
-    let args = crate::parse_args_from(["--server".into(), dir.display().to_string()]).unwrap();
-    let mut config = server::Config::new(dir.to_owned());
-    config.address = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
-    config.seed = Some(1);
-    config.white_list = false;
+    let mut config = server::tests::test_config(dir);
     config.view_distance = 2;
     config.simulation_distance = 2;
-    server::open(&args, config).unwrap()
+    server::tests::start_test_server_with(config)
 }
 
 pub(super) fn pair(test: &str) -> (PathBuf, Game, Game) {

@@ -613,7 +613,7 @@ mod tests {
     mod windows_watcher {
         use super::*;
         use std::os::unix::fs::PermissionsExt;
-        use std::time::Duration;
+        use std::time::{Duration, Instant};
 
         struct Setup {
             dir: PathBuf,
@@ -665,18 +665,20 @@ mod tests {
         /// The file's text once the stand-in has written a whole line (the
         /// shell creates the file before `echo` writes to it).
         fn wait_for(path: &Path) -> String {
-            for _ in 0..100 {
+            let until = Instant::now() + WAIT;
+            loop {
                 if let Ok(text) = std::fs::read_to_string(path)
                     && text.ends_with('\n')
                 {
                     return text;
                 }
+                assert!(Instant::now() < until, "{} never appeared", path.display());
                 std::thread::sleep(Duration::from_millis(50));
             }
-            panic!("{} never appeared", path.display());
         }
 
-        const WAIT: Duration = Duration::from_secs(10);
+        /// Only how long a test hangs when something is broken.
+        const WAIT: Duration = Duration::from_secs(60);
 
         #[test]
         fn a_new_version_that_starts_is_kept() {
@@ -707,7 +709,7 @@ mod tests {
             let log = std::fs::read_to_string(s.job.updates.join("update.log")).unwrap();
             assert!(log.contains("restoring the previous version"), "{log}");
             // The reopened game isn't kept from the lock (it reports the failure).
-            assert!(super::super::super::lock_file(&s.job.updates.join("update.lock")).is_ok());
+            super::super::super::tests::lock_once_free(&s.job.updates.join("update.lock"));
             let _ = std::fs::remove_dir_all(&s.dir);
         }
 
@@ -791,17 +793,9 @@ mod tests {
         assert!(super::super::lock_file(&path).is_err(), "the watcher still holds it");
         watcher.kill().unwrap();
         watcher.wait().unwrap();
-        // Other tests start short-lived children at the same time, and one
-        // started while the descriptor was inheritable holds it until it
-        // exits, so allow a moment for those to finish.
-        let released = (0..50).any(|_| {
-            let free = super::super::lock_file(&path).is_ok();
-            if !free {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-            free
-        });
-        assert!(released, "released when the watcher ends");
+        // Released when the watcher ends. Another test's child started while
+        // the descriptor was inheritable holds it until that child exits.
+        super::super::tests::lock_once_free(&path);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

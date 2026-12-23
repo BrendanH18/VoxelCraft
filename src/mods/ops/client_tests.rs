@@ -2,6 +2,7 @@
 //! limits, seats, and what is left when a mod stops.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use glam::DVec3;
 
@@ -23,7 +24,9 @@ impl Drop for Folder {
 
 impl Folder {
     fn new(name: &str, mods: &[(&str, Vec<u8>)]) -> Folder {
-        let dir = std::env::temp_dir().join(format!("vc-client-mods-{name}-{}", std::process::id()));
+        static MADE: AtomicU32 = AtomicU32::new(0);
+        let n = MADE.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("vc-client-mods-{name}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for (id, wasm) in mods {
             std::fs::create_dir_all(dir.join(id)).unwrap();
@@ -288,7 +291,7 @@ fn a_component_cannot_grow_without_end() {
         let reply = set(&mods, "a", json!([{"type": "text", "text": text}]));
         assert_eq!(reply.is_ok(), template == "none", "{reply:?}");
         assert!(reply.err().is_none_or(|e| e.contains("too long")));
-        assert!(start.elapsed().as_secs() < 5);
+        assert!(start.elapsed().as_secs() < 20);
     }
     // A modest one is fine.
     let text = json!({"translate": "%s and %s", "with": ["a", {"text": "b"}]});

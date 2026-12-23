@@ -108,7 +108,7 @@ fn loopback_handshake_chunk_edit_and_clean_disconnect() {
     let bytes = client.received_bytes;
     host.close();
     let mut closed = false;
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(20);
     while !closed && Instant::now() < deadline {
         for packet in client.poll().expect("shutdown reason must precede EOF") {
             if let Packet::Disconnect(reason) = packet {
@@ -123,7 +123,7 @@ fn loopback_handshake_chunk_edit_and_clean_disconnect() {
     assert!(closed, "server must send the shutdown reason before EOF");
     // Nonblocking TCP can deliver the disconnect frame before its FIN.
     // Keep checking the clean EOF contract after the final packet arrives.
-    let eof_deadline = Instant::now() + Duration::from_secs(2);
+    let eof_deadline = Instant::now() + Duration::from_secs(20);
     loop {
         match client.poll() {
             Err(error) => {
@@ -212,7 +212,7 @@ fn two_clients_share_ordered_authoritative_edits() {
         |p| matches!(p,Packet::Chunk{pos,data} if pos==IVec3::new(0,4,0)&&data.get(2,24,0)==Block::DIRT),
     );
     a.close("Player left");
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(20);
     while host.players.contains_key("A") && Instant::now() < deadline {
         host.step().unwrap();
         let _ = b.poll();

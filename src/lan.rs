@@ -1407,10 +1407,13 @@ fn closed() -> io::Error {
     io::Error::new(io::ErrorKind::NotConnected, "Connection closed")
 }
 
+/// How long a closed connection waits for the other end to close too.
+const LINGER: Duration = Duration::from_secs(2);
+
 /// Reads and discards what the other end still sends, until it closes the
-/// connection or two seconds pass, then drops the socket.
+/// connection or [`LINGER`] passes, then drops the socket.
 fn linger(mut stream: TcpStream) {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + LINGER;
     let _ = stream.set_nonblocking(false);
     let mut buf = [0; 8192];
     loop {
@@ -1695,7 +1698,7 @@ mod tests {
             assert!(connection.poll().unwrap().is_empty());
         }
         stream.write_all(&frame[frame.len() - 1..]).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(1);
+        let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             if !connection.poll().unwrap().is_empty() {
                 break;
@@ -1704,7 +1707,7 @@ mod tests {
             std::thread::yield_now();
         }
         stream.write_all(&((MAX_FRAME + 1) as u32).to_le_bytes()).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(1);
+        let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             if connection.poll().is_err() {
                 break;
@@ -1729,11 +1732,14 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         host.close("Kicked");
         let started = Instant::now();
-        assert!(host.poll().is_err(), "a closed connection is closed");
-        assert!(host.send(Packet::Chat("late".into())).is_err());
-        assert!(host.flush().is_err());
+        // `NotConnected` is the connection's own answer: it never asked the
+        // socket, of which only the sending half is shut.
+        let refused = |r: io::Result<()>| r.unwrap_err().kind() == io::ErrorKind::NotConnected;
+        assert!(refused(host.poll().map(drop)), "a closed connection is closed");
+        assert!(refused(host.send(Packet::Chat("late".into()))));
+        assert!(refused(host.flush()));
         host.close("twice");
-        assert!(started.elapsed() < Duration::from_millis(500), "no wait on the lingering socket");
+        assert!(started.elapsed() < LINGER / 2, "no wait on the lingering socket");
         // The host's own handle goes, as a closed peer's does: without the
         // lingering close the unread frames would make that a reset.
         // Windows then discards the reason the guest hasn't read (CI's
@@ -1742,7 +1748,7 @@ mod tests {
         drop(host);
         std::thread::sleep(Duration::from_millis(50));
         // The guest sends on, as a client does until it reads the reason.
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(20);
         let reason = loop {
             let _ = guest.send(Packet::Chat("again".into()));
             let packets = guest.poll().unwrap_or_else(|e| panic!("the reason was lost: {e}"));

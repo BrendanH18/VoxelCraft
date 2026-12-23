@@ -4,7 +4,7 @@
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
@@ -239,18 +239,19 @@ pub(in crate::app) fn click(stack: &mut Stack<Host>, host: &mut Host, index: usi
     out
 }
 
-/// Ticks until `done` or a few seconds pass (backups run on a thread).
+/// Ticks until `done` (backups run on a thread).
 fn tick_until(stack: &mut Stack<Host>, host: &mut Host, done: impl Fn(&Stack<Host>, &Host) -> bool) -> Option<Action> {
-    for _ in 0..500 {
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
         if let Some(out) = stack.tick(host, SIZE) {
             return Some(out);
         }
         if done(stack, host) {
             return None;
         }
+        assert!(Instant::now() < until, "timed out");
         std::thread::sleep(Duration::from_millis(10));
     }
-    panic!("timed out");
 }
 
 /// Rows of the world list currently in the widget list.
