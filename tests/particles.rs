@@ -246,6 +246,40 @@ fn blocks_give_off_javas_particles_where_java_does() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// `Particle.move`: what starts against the block that gave it off stays by
+/// it: smoke climbs in front of a furnace, dust hangs round the ore.
+#[test]
+fn what_a_block_gives_off_stays_beside_it() {
+    let mut g = Game::new();
+    for x in -1..=1 {
+        for z in -1..=1 {
+            g.put(IVec3::new(x, -1, z), "stone");
+        }
+    }
+    for (state, kind) in [
+        ("furnace[facing=north,lit=true]", Kind::Smoke),
+        ("blast_furnace[facing=west,lit=true]", Kind::Smoke),
+        ("redstone_ore[lit=true]", Kind::Dust),
+    ] {
+        g.put(IVec3::ZERO, state);
+        let mut system = System::new(8);
+        for _ in 0..200 {
+            system.animate_block(&g.world, P, Setting::All);
+        }
+        let starts = of(&system.pool.iter().copied().collect::<Vec<_>>(), kind);
+        for _ in 0..6 {
+            system.tick(&g.world, Setting::All);
+        }
+        let after = of(&system.pool.iter().copied().collect::<Vec<_>>(), kind);
+        assert_eq!(after.len(), starts.len(), "{state}: none is gone before its eighth tick");
+        for p in &after {
+            let (up, off) = (p.pos.y - p.origin.y, (p.pos - P.as_dvec3() - DVec3::splat(0.5)).abs());
+            assert!((-0.1..0.4).contains(&up), "{state}: {} to {}", p.origin, p.pos);
+            assert!(p.pos.y >= f64::from(P.y) - 0.1 && off.max_element() > 0.49, "{state}: {}", p.pos);
+        }
+    }
+}
+
 /// The wall forms hold their flame out from the wall.
 #[test]
 fn wall_torches_give_off_their_particles_at_the_flame() {

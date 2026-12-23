@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 
 use glam::{DVec3, IVec3};
 
-use crate::physics::{self, BlockSource, Shape};
+use crate::physics::{BlockSource, Collider};
 use crate::world::block::Block;
 
 mod ambient;
@@ -15,6 +15,7 @@ mod bodies;
 mod events;
 mod firework;
 mod motions;
+mod moving;
 mod providers;
 pub mod sheet;
 #[cfg(test)]
@@ -219,7 +220,13 @@ impl Particle {
         }
     }
 
+    #[cfg(test)]
     fn tick<W: BlockSource + ?Sized>(&mut self, world: &W) -> bool {
+        self.tick_in(world, &mut Vec::new())
+    }
+
+    /// One tick; `near` is room for the blocks round it.
+    fn tick_in<W: BlockSource + ?Sized>(&mut self, world: &W, near: &mut Vec<Collider>) -> bool {
         self.previous = self.pos;
         // v1.14 Track 8: a shriek's later rings wait their turn.
         if let Motion::Own(Own::Shriek { delay: delay @ 1.. }) = self.motion {
@@ -332,76 +339,59 @@ impl Particle {
                 motions::Step::Moved(kept) => return kept,
             },
         }
+        if !self.stopped {
+            // `Particle.move`: held sideways it only loses that speed; held
+            // up or down it stays where it is from the next tick on.
+            let wanted = self.velocity;
+            let moved = if self.physics { moving::allowed(world, self, near) } else { wanted };
+            self.pos += moved;
+            self.stopped = wanted.y.abs() >= 1.0e-5 && moved.y.abs() < 1.0e-5;
+            self.on_ground = wanted.y != moved.y && wanted.y < 0.0;
+            for axis in [0, 2] {
+                if wanted[axis] != moved[axis] {
+                    self.velocity[axis] = 0.0;
+                }
+            }
+            if self.on_ground {
+                // `FreezingParticle.tick` replaces the base tick
+                // that slows a grounded particle.
+                // v1.10 Track 5: as does `FallingDustParticle.tick`.
+                if !matches!(self.motion, Motion::Freezing { .. } | Motion::FallingDust { .. }) {
+                    self.velocity.x *= 0.7;
+                    self.velocity.z *= 0.7;
+                }
+                // The falling drop gives way to `LANDING_LAVA` where it
+                // lands; a dripstone's also sounds (`landed`).
+                if self.nectar {
+                    return false;
+                }
+                if self.style == Kind::LavaDrip && self.motion == Motion::Normal {
+                    self.motion = Motion::Stationary;
+                    self.age = 0;
+                    self.lifetime = self.landing_lifetime;
+                    self.landed = self.dripstone || self.honey;
+                    // R16b: `HoneyLandProvider`: 128 / (r × 0.8 + 0.2)
+                    // ticks, in the landed colour.
+                    if self.honey {
+                        self.lifetime = self.landing_lifetime * 8;
+                        self.color = [0.522, 0.408, 0.082, 1.0];
+                    }
+                }
+                // v1.0 gap track 6e: a falling dripstone water drop is
+                // gone where it lands; `Pool::tick` reports it, and the
+                // system spawns Java's `SPLASH` there and its sound
+                // (`DripstoneFallAndLandParticle.postMoveUpdate`).
+                if self.style == Kind::WaterDrip && self.motion == Motion::Normal {
+                    self.landed = true;
+                    return false;
+                }
+            }
+        }
+        // `WaterDropParticle.tick`: half of those on the ground go each tick.
         if self.motion == Motion::Splash && self.on_ground {
             self.random_state = self.random_state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             if self.random_state >> 63 == 0 {
                 return false;
-            }
-        }
-        if !self.stopped {
-            let delta = self.velocity;
-            if self.physics {
-                // Substeps avoid tunnelling; use the shared shaped-block collision path.
-                let steps = (delta.abs().max_element() / 0.1).ceil().clamp(1.0, 32.0) as usize;
-                for _ in 0..steps {
-                    let hit = physics::move_box(
-                        world,
-                        &mut self.pos,
-                        &mut self.velocity,
-                        delta / steps as f64,
-                        Shape::new(self.collision_size * 0.5, self.collision_size),
-                    );
-                    if hit.on_ground || hit.ceiling {
-                        self.stopped = true;
-                    }
-                    if hit.on_ground {
-                        self.on_ground = true;
-                        // `FreezingParticle.tick` replaces the base tick
-                        // that slows a grounded particle.
-                        // v1.10 Track 5: as does `FallingDustParticle.tick`.
-                        if !matches!(self.motion, Motion::Freezing { .. } | Motion::FallingDust { .. }) {
-                            self.velocity.x *= 0.7;
-                            self.velocity.z *= 0.7;
-                        }
-                        // The falling drop gives way to `LANDING_LAVA` where it
-                        // lands; a dripstone's also sounds (`landed`).
-                        if self.nectar {
-                            return false;
-                        }
-                        if self.style == Kind::LavaDrip && self.motion == Motion::Normal {
-                            self.motion = Motion::Stationary;
-                            self.age = 0;
-                            self.lifetime = self.landing_lifetime;
-                            self.landed = self.dripstone || self.honey;
-                            // R16b: `HoneyLandProvider`: 128 / (r × 0.8 + 0.2)
-                            // ticks, in the landed colour.
-                            if self.honey {
-                                self.lifetime = self.landing_lifetime * 8;
-                                self.color = [0.522, 0.408, 0.082, 1.0];
-                            }
-                        }
-                        // v1.0 gap track 6e: a falling dripstone water drop is
-                        // gone where it lands; `Pool::tick` reports it, and the
-                        // system spawns Java's `SPLASH` there and its sound
-                        // (`DripstoneFallAndLandParticle.postMoveUpdate`).
-                        if self.style == Kind::WaterDrip && self.motion == Motion::Normal {
-                            self.landed = true;
-                            return false;
-                        }
-                        if self.motion == Motion::Splash {
-                            self.random_state =
-                                self.random_state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                            if self.random_state >> 63 == 0 {
-                                return false;
-                            }
-                        }
-                    }
-                    if self.stopped {
-                        break;
-                    }
-                }
-            } else {
-                self.pos += delta;
             }
         }
         if matches!(self.texture, Texture::Sprite(_) | Texture::Sheet(_))
@@ -870,6 +860,8 @@ pub struct Pool {
     pub(super) landed: Vec<(DVec3, bool, bool, bool)>,
     /// v1.14 Track 8: where a bubble column's bubbles popped this tick.
     pub(super) popped: Vec<DVec3>,
+    /// The block boxes round the particle being moved.
+    near: Vec<Collider>,
     /// v1.14 Track 8: how many drifting spore blossom motes there are
     /// (`ParticleLimit.SPORE_BLOSSOM`), as of the last tick.
     pub(super) spores: usize,
@@ -882,6 +874,7 @@ impl Default for Pool {
             trails: Vec::with_capacity(TRAIL_CAPACITY),
             landed: Vec::with_capacity(LANDED_CAPACITY),
             popped: Vec::with_capacity(LANDED_CAPACITY),
+            near: Vec::with_capacity(64),
             spores: 0,
         }
     }
@@ -907,11 +900,11 @@ impl Pool {
 
     pub fn tick<W: BlockSource + ?Sized>(&mut self, world: &W) {
         let mut trails = std::mem::take(&mut self.trails);
-        let (landed, popped) = (&mut self.landed, &mut self.popped);
+        let (landed, popped, near) = (&mut self.landed, &mut self.popped, &mut self.near);
         self.spores = 0;
         let spores = &mut self.spores;
         self.particles.retain_mut(|p| {
-            let keep = p.tick(world);
+            let keep = p.tick_in(world, near);
             *spores += usize::from(keep && p.style == Kind::SporeAir);
             if p.landed {
                 p.landed = false;
