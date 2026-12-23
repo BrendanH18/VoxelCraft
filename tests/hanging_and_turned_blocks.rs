@@ -160,7 +160,10 @@ fn a_wall_torch_falls_with_its_wall_and_washes_away() {
         let at = WALL + IVec3::X;
         w.set_block(WALL, Block::STONE);
         w.set_block(at - IVec3::Y, Block::DIRT);
-        w.set_block(at + IVec3::X - IVec3::Y, Block::STONE);
+        // A floor on every side of the source, or it would run to the drop.
+        for d in [IVec3::ZERO, IVec3::X, IVec3::Z, IVec3::NEG_Z] {
+            w.set_block(at + IVec3::X + d - IVec3::Y, Block::STONE);
+        }
         w.set_block(at, washed);
         w.set_block(at + IVec3::X, Block::WATER);
         for _ in 0..40 {

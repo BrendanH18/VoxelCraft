@@ -86,7 +86,7 @@ impl PlayerSession {
         broken: &mut Option<Item>,
     ) -> Option<Used> {
         let held = self.inventory.get(slot).map(|s| s.item);
-        if ctx.sneaking && (held.is_some() || self.inventory.offhand.is_some()) {
+        if self.skips_blocks(slot, ctx.sneaking) {
             return None;
         }
         let s = world.get_block(p).and_then(statue::decode)?;

@@ -10,23 +10,27 @@
 //! Rules (for each fluid on its own; lava's speed, reach and levels are
 //! `lava`'s):
 //! - Fluid falls into air (or weaker flowing fluid of its kind) below it.
-//! - Fluid that can't fall spreads sideways, losing one level per block
-//!   (lava two outside the Nether) from the 0 of sources and landed falling
-//!   fluid down to level 7. Like Minecraft, it prefers directions leading to
-//!   the nearest drop it can reach within 4 blocks of the cell beside it
-//!   (lava 2 outside the Nether).
-//! - Flowing fluid that loses its feeder dries up one level per tick.
+//! - Fluid that can't fall, or that falls with three sources beside it,
+//!   spreads sideways, losing one level per block (lava two outside the
+//!   Nether) from the 0 of sources and falling fluid down to level 7. Like
+//!   Minecraft, it goes only toward the nearest drop it can reach within 4
+//!   blocks of the cell beside it (lava 2 outside the Nether).
+//! - Flowing fluid is as deep as its deepest neighbour lets it be, whether
+//!   that one spreads itself or falls (`getNewLiquid`). With no feeder left
+//!   it dries up one level per tick.
 //! - Flowing water with two or more source neighbours on a solid or source
 //!   floor becomes a source (infinite water). Lava has no such rule.
-//! - Plants and torches in the way are washed away.
+//! - What Java's `#washed_away_by_fluids` holds (plants, torches, carpets,
+//!   redstone, heads and more) is washed away, with its drops. Waterloggable
+//!   blocks, rails among them, stay ([`super::yielding`]).
 //! - Lava touching water hardens: a source into obsidian, flowing lava into
 //!   cobblestone; lava pouring onto water turns the water into stone. Lava
 //!   over soul soil beside blue ice hardens into basalt.
 //! - Water beside blue ice freezes into brittle ice (Java 26.4).
 //! - Bubble columns are water sources too (`bubble`).
-//! - Waterlogged blocks are water sources that stay put. Fluid moves into or
-//!   out of a waterloggable block only through a face its collision shape
-//!   leaves open (`FlowingFluid.canPassThroughWall`). Flowing water never
+//! - Waterlogged blocks are water sources that stay put. Fluid moves from one
+//!   cell to the next only through a face their collision shapes leave open
+//!   (`FlowingFluid.canPassThroughWall`). Flowing water never
 //!   waterlogs a block; one with water sources on two sides and a solid or
 //!   source floor becomes waterlogged, as Java's source conversion makes it.
 
@@ -35,7 +39,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::World;
 use super::block::{Block, Fluid};
-use super::waterlog;
+use super::{waterlog, yielding};
 
 const TICK: f64 = 0.25;
 const MAX_UPDATES_PER_TICK: usize = 4096;
@@ -83,33 +87,15 @@ fn strength(b: Block) -> u8 {
     }
 }
 
-/// Plants and torches: flowing fluid moves into them and destroys them.
-/// Waterloggable ones are `LiquidBlockContainer`s that neither fluid
-/// destroys (`FlowingFluid.spreadTo` hands water to `placeLiquid`, which
-/// ignores flowing water; `canPlaceLiquid` refuses lava).
-///
-/// v1.10 Track 7: a data pack's `#washed_away_by_fluids` (Java 26.4's
-/// `FlowingFluid.canHoldAnyFluid`) replaces the plant test; fluids and
-/// waterloggable blocks keep their own rules.
-fn washes_away(b: Block) -> bool {
-    !b.is_fluid()
-        && !b.is_waterlogged()
-        && !b.waterloggable()
-        && crate::datapack::game_tags::block_or(crate::datapack::game_tags::BlockTag::WashedAwayByFluids, b, || {
-            b.kind() == super::block::RenderKind::Cross
-                // v1.14 Track 1: torches on walls and flower beds have
-                // models of their own.
-                || super::wall_torches::owns(b.0)
-                || super::copper::is_wall_torch(b)
-                || super::petals::state(b).is_some()
-        })
-}
-
-/// A cell the drop search may cross: open, or a plant flowing fluid
-/// destroys. A dry waterloggable block can't hold flowing fluid
-/// (`canHoldSpecificFluid`), so `getSpread` never routes through it.
-fn enterable(b: Block) -> bool {
-    (b.is_replaceable() || washes_away(b)) && !b.waterloggable()
+/// `FlowingFluid.canHoldAnyFluid`, and `canHoldSpecificFluid` for flowing
+/// fluid: `b` is in `#washed_away_by_fluids` ([`yielding::washed`], or a data
+/// pack's), which holds air and the fluids too. A `LiquidBlockContainer`
+/// holds no flowing fluid and isn't destroyed by any (`spreadTo` hands water
+/// to `placeLiquid`, which ignores flowing water; `canPlaceLiquid` refuses
+/// lava). Any other block that holds it is washed away.
+pub(super) fn holds_flow(b: Block) -> bool {
+    use crate::datapack::game_tags::{BlockTag, block_or};
+    !waterlog::liquid_container(b) && block_or(BlockTag::WashedAwayByFluids, b, || yielding::washed(b))
 }
 
 /// Flowing (not source, not falling) fluid of the given kind.
@@ -309,8 +295,14 @@ impl World {
             }
         }
         let changed = changes.len();
+        let mut relight = false;
         for (p, b) in changes {
             let Some(old) = self.get_block(p).filter(|&cur| cur != b) else { continue };
+            // A change before this one can have broken what the water was to
+            // fill: it isn't put back.
+            if b.is_waterlogged() && old != b.with_water(false) {
+                continue;
+            }
             if self.edit(p, b, false) {
                 // R16c: level event 1501 (`LiquidBlock.fizz`, `LavaFluid.fizz`):
                 // lava hardening by water, or water under lava turning to
@@ -333,9 +325,22 @@ impl World {
                     self.spill_block(p, old);
                     self.post_destroyed(p, old);
                     self.destroy_effects(p, old);
+                    // What it held up, hung from it or joined it: the other
+                    // half of a plant or a bed, a flower on a carpet.
+                    self.settle(p);
+                    relight = true;
                 }
+                // `ConcretePowderBlock.updateShape` beside the water, a
+                // block's that it filled too.
+                if b.holds_water() {
+                    self.solidify_nearby_powder(p);
+                }
+                self.wake_hanging(p, true);
                 self.wake_fluids(p);
             }
+        }
+        if relight {
+            self.update_block_light();
         }
         self.fluids.last_tick_ms = started.elapsed().as_secs_f64() * 1000.0;
         log::debug!("fluid tick: {changed} changes in {:.2} ms", self.fluids.last_tick_ms);
@@ -368,11 +373,39 @@ impl World {
         }
     }
 
-    /// Fluid can fall from `p` if the cell below is air, a plant, or weaker
-    /// flowing fluid of the same kind, and no shape closes the face between.
+    /// The block itself, solid where unloaded.
+    fn raw(&self, p: IVec3) -> Block {
+        self.block_or_void(p).unwrap_or(Block::STONE)
+    }
+
+    /// Fluid can fall from `p` if the cell below is air, something it washes
+    /// away, or weaker flowing fluid of the same kind, and no shape closes
+    /// the face between.
     fn can_fall(&self, p: IVec3, fluid: Fluid) -> bool {
         let below = self.cell(p - IVec3::Y);
-        (below == Block::AIR || is_flowing(below, fluid) || washes_away(below)) && self.passes(p, IVec3::NEG_Y)
+        (!below.is_fluid() || is_flowing(below, fluid)) && holds_flow(below) && self.passes(p, IVec3::NEG_Y)
+    }
+
+    /// `FlowingFluid.isWaterHole`: the drop the slope search looks for. The
+    /// fluid's own kind below counts, sources and all.
+    fn is_hole(&self, p: IVec3, fluid: Fluid) -> bool {
+        let below = p - IVec3::Y;
+        (self.cell(below).fluid() == Some(fluid) || holds_flow(self.raw(below))) && self.passes(p, IVec3::NEG_Y)
+    }
+
+    /// `canPassThrough` but for the shapes between the cells: the slope
+    /// search crosses anything flowing fluid moves into, never a source of
+    /// its own kind or a waterloggable block.
+    fn enterable(&self, p: IVec3, fluid: Fluid) -> bool {
+        let b = self.raw(p);
+        b != fluid.source() && holds_flow(b)
+    }
+
+    /// The floor under `p` lets two sources beside it make a third there
+    /// (`getNewLiquid`): `BlockState.isSolid()`, or a source of its kind.
+    fn source_floor(&self, p: IVec3, fluid: Fluid) -> bool {
+        let floor = p - IVec3::Y;
+        self.cell(floor) == fluid.source() || super::solid::is_solid(self.raw(floor))
     }
 
     /// Fluid can cross from `p` to `p + o` ([`waterlog::flow_passes`]).
@@ -380,18 +413,41 @@ impl World {
         waterlog::flow_passes(|q| self.block_or_void(q), p, o)
     }
 
-    /// The level the fluid `b` at `p` pushes into its horizontal neighbours,
-    /// or `None` if it doesn't spread sideways (it's another fluid, it's
-    /// falling instead, or it's flowing fluid resting on more of itself).
-    fn spread_level(&self, p: IVec3, b: Block, fluid: Fluid) -> Option<u8> {
-        if b.fluid() != Some(fluid) || self.can_fall(p, fluid) {
-            return None;
-        }
-        if b != fluid.source() && self.cell(p - IVec3::Y).fluid() == Some(fluid) && self.passes(p, IVec3::NEG_Y) {
-            return None;
-        }
-        let level = b.fluid_level()? + self.flow_of(fluid).drop_off;
+    /// The level fluid beside `b` has from it (`getAmount() - getDropOff`),
+    /// or `None` if that leaves nothing or `b` isn't `fluid`.
+    fn level_beside(&self, b: Block, fluid: Fluid) -> Option<u8> {
+        let level = b.fluid_level().filter(|_| b.fluid() == Some(fluid))? + self.flow_of(fluid).drop_off;
         (level <= Fluid::MAX_LEVEL).then_some(level)
+    }
+
+    /// `FlowingFluid.getNewLiquid`: what the fluid around it makes of flowing
+    /// fluid at `p`. A source between two others, whatever is above; then
+    /// falling fluid under more of it; then what the deepest neighbour gives,
+    /// even one that falls itself.
+    fn new_liquid(&self, p: IVec3, fluid: Fluid) -> Block {
+        let mut sources = 0;
+        let mut best: Option<u8> = None;
+        for o in HORIZONTAL {
+            let n = self.cell(p + o);
+            if n.fluid() != Some(fluid) || !self.passes(p, o) {
+                continue;
+            }
+            sources += usize::from(n == fluid.source());
+            if let Some(l) = self.level_beside(n, fluid) {
+                best = Some(best.map_or(l, |b| b.min(l)));
+            }
+        }
+        let converts = match fluid {
+            Fluid::Water => self.rules.water_source_conversion,
+            Fluid::Lava => self.rules.lava_source_conversion,
+        };
+        if converts && sources >= 2 && self.source_floor(p, fluid) {
+            fluid.source()
+        } else if self.cell(p + IVec3::Y).fluid() == Some(fluid) && self.passes(p, IVec3::Y) {
+            fluid.falling()
+        } else {
+            best.map_or(Block::AIR, |l| fluid.flowing(l))
+        }
     }
 
     /// v1.14 Track 8: level event 1501 at `p`, smoke and all.
@@ -442,37 +498,7 @@ impl World {
         // Non-source fluid re-derives its state from its surroundings.
         let mut state = b;
         if b != source {
-            let above = self.cell(p + IVec3::Y);
-            let new = if above.fluid() == Some(fluid) && self.passes(p, IVec3::Y) {
-                fluid.falling()
-            } else {
-                let mut sources = 0;
-                let mut best: Option<u8> = None;
-                for o in HORIZONTAL {
-                    let n = self.cell(p + o);
-                    if !self.passes(p, o) {
-                        continue;
-                    }
-                    if n == source {
-                        sources += 1;
-                    }
-                    if let Some(l) = self.spread_level(p + o, n, fluid) {
-                        best = Some(best.map_or(l, |b| b.min(l)));
-                    }
-                }
-                let floor = self.cell(p - IVec3::Y);
-                let converts = match fluid {
-                    Fluid::Water => self.rules.water_source_conversion,
-                    Fluid::Lava => self.rules.lava_source_conversion,
-                };
-                if converts && sources >= 2 && (floor == source || !floor.is_replaceable()) {
-                    source
-                } else if let Some(l) = best {
-                    fluid.flowing(l)
-                } else {
-                    Block::AIR
-                }
-            };
+            let new = self.new_liquid(p, fluid);
             if new != b {
                 Self::propose(changes, p, new);
                 state = new;
@@ -482,19 +508,28 @@ impl World {
             return;
         }
 
-        // Fall first; fluid that can fall doesn't spread sideways.
+        // `spread`: fluid that can fall doesn't spread sideways, unless three
+        // sources feed it (`sourceNeighborCount`), nor does flowing fluid on
+        // more of itself (`isWaterHole`).
         if self.can_fall(p, fluid) {
             Self::propose(changes, p - IVec3::Y, fluid.falling());
+            if HORIZONTAL.into_iter().filter(|&o| self.cell(p + o) == source).count() < 3 {
+                return;
+            }
+        } else if state != source && self.cell(p - IVec3::Y).fluid() == Some(fluid) && self.passes(p, IVec3::NEG_Y) {
             return;
         }
-        let Some(level) = self.spread_level(p, state, fluid) else { return };
+        let Some(level) = self.level_beside(state, fluid) else { return };
         let target = fluid.flowing(level);
         let open = |q: IVec3| {
             let n = self.cell(q);
-            n == Block::AIR || washes_away(n) || (is_flowing(n, fluid) && n.fluid_level().unwrap() > level)
+            let weaker = is_flowing(n, fluid) && n.fluid_level().unwrap() > level;
+            (!n.is_fluid() || weaker) && holds_flow(n)
         };
         let dirs: Vec<IVec3> = HORIZONTAL.into_iter().filter(|&o| open(p + o) && self.passes(p, o)).collect();
-        let preferred = if dirs.len() > 1 { self.directions_to_drop(p, fluid) } else { 0 };
+        // `getSpread` weighs the sides that are wet already too: with the way
+        // to a drop filled, nothing goes the other way.
+        let preferred = if dirs.is_empty() { 0 } else { self.directions_to_drop(p, fluid) };
         for (i, o) in HORIZONTAL.iter().enumerate() {
             let chosen = if preferred == 0 { dirs.contains(o) } else { preferred & (1 << i) != 0 };
             if chosen && dirs.contains(o) {
@@ -512,8 +547,7 @@ impl World {
             return;
         }
         let sources = HORIZONTAL.into_iter().filter(|&o| self.cell(p + o) == Block::WATER && self.passes(p, o)).count();
-        let floor = self.cell(p - IVec3::Y);
-        if sources >= 2 && (floor == Block::WATER || !floor.is_replaceable()) {
+        if sources >= 2 && self.source_floor(p, Fluid::Water) {
             Self::propose(changes, p, real.with_water(true));
         }
     }
@@ -537,14 +571,14 @@ impl World {
         let mut frontier: Vec<IVec3> = Vec::with_capacity(16);
         for (i, &o) in HORIZONTAL.iter().enumerate() {
             let q = p + o;
-            if enterable(self.cell(q)) && self.passes(p, o) {
+            if self.enterable(q, fluid) && self.passes(p, o) {
                 dist[slot(q)] = 1;
                 first[slot(q)] = 1 << i;
                 frontier.push(q);
             }
         }
         for d in 1..=r as u8 {
-            let found = frontier.iter().fold(0u8, |m, &q| if self.can_fall(q, fluid) { m | first[slot(q)] } else { m });
+            let found = frontier.iter().fold(0u8, |m, &q| if self.is_hole(q, fluid) { m | first[slot(q)] } else { m });
             if found != 0 || d == r as u8 {
                 return found;
             }
@@ -556,17 +590,21 @@ impl World {
                         continue;
                     }
                     let si = slot(n);
+                    if dist[si] <= d {
+                        continue;
+                    }
+                    if dist[si] == u8::MAX && !self.enterable(n, fluid) {
+                        dist[si] = 0;
+                        continue;
+                    }
+                    if !self.passes(q, o) {
+                        continue;
+                    }
                     if dist[si] == u8::MAX {
-                        if !enterable(self.cell(n)) {
-                            dist[si] = 0;
-                            continue;
-                        }
                         dist[si] = d + 1;
                         next.push(n);
                     }
-                    if dist[si] == d + 1 {
-                        first[si] |= first[slot(q)];
-                    }
+                    first[si] |= first[slot(q)];
                 }
             }
             frontier = next;

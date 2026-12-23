@@ -39,18 +39,27 @@ fn front_face_use(world: &World, pos: IVec3, b: Block, aim: (glam::DVec3, glam::
     crate::physics::ray_shape(world, pos, aim.0, aim.1).is_some_and(|(_, normal)| normal == facing.offset())
 }
 
+/// `ServerPlayerGameMode.useItemOn`'s `suppressUsingBlock` (Java 26.4.1; the
+/// client's `MultiPlayerGameMode.performUseItemOn` asks the same): a sneaking
+/// player builds against a block rather than use it, but only with something
+/// in either hand. With both empty, sneaking opens a chest or a door like
+/// anyone. `slot` is the main hand's.
+pub fn skips_block_use(inventory: &crate::inventory::Inventory, slot: usize, sneaking: bool) -> bool {
+    sneaking && (inventory.get(slot).is_some() || inventory.offhand.is_some())
+}
+
 /// Java 26.3 `ServerPlayerGameMode.useItemOn` runs the targeted block's
-/// `useItemOn`/`useWithoutItem` before `Item.use`, skipping it only when the
-/// player sneaks while holding an item. True when VoxelCraft's block use at
-/// `pos` acts for `held`, so every input path leaves the held item unused.
+/// `useItemOn`/`useWithoutItem` before `Item.use`, unless it is `skipped`
+/// ([`skips_block_use`]). True when VoxelCraft's block use at `pos` acts for
+/// `held`, so every input path leaves the held item unused.
 pub fn block_use_precedes_item(
     world: &World,
     pos: IVec3,
     held: Option<Item>,
-    sneaking: bool,
+    skipped: bool,
     aim: (glam::DVec3, glam::DVec3),
 ) -> bool {
-    if sneaking && held.is_some() {
+    if skipped {
         return false;
     }
     let Some(b) = world.get_block(pos) else { return false };
@@ -86,10 +95,9 @@ pub fn block_use_precedes_stack(
     world: &World,
     pos: IVec3,
     held: Option<crate::inventory::Stack>,
-    sneaking: bool,
+    skipped: bool,
     aim: (glam::DVec3, glam::DVec3),
 ) -> bool {
-    block_use_precedes_item(world, pos, held.map(|s| s.item), sneaking, aim)
-        || (!(sneaking && held.is_some())
-            && world.get_block(pos).is_some_and(|b| crate::world::utilities::cauldron::washes(b, held)))
+    block_use_precedes_item(world, pos, held.map(|s| s.item), skipped, aim)
+        || (!skipped && world.get_block(pos).is_some_and(|b| crate::world::utilities::cauldron::washes(b, held)))
 }

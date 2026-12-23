@@ -602,8 +602,13 @@ impl Agent {
                     Used::EyeInserted { cell, opened } => self.emit(Event::FrameFilled(cell, opened)),
                     Used::EyeReleased { from } => self.emit(Event::EyeThrown(from)),
                     // The agent protocol has no screens or beds: use its container,
-                    // trade and sleep commands, or sneak to build against the block.
-                    Used::Screen { .. } => return Err("that block opens a screen; use its command or sneak".into()),
+                    // trade and sleep commands, or sneak to build against the block
+                    // (empty hands use it sneaking or not).
+                    Used::Screen { .. } => {
+                        return Err(
+                            "that block opens a screen; use its command, or sneak with something in hand".into()
+                        );
+                    }
                     // v1.1 Track 5: `LockCode.canUnlock` refused the main hand.
                     Used::Locked { .. } => return Err("that container is locked".into()),
                     Used::Bed { .. } => return Err("use the sleep command for beds".into()),

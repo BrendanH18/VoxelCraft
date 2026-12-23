@@ -91,6 +91,11 @@ impl World {
         for eye in &entities.eyes {
             self.redstone_contact_box(crate::physics::Shape::new(0.125, 0.25).aabb(eye.pos), false, false, false);
         }
+        // Falling blocks aren't in `entities`, and are often gone from a
+        // plate's cell by now: what they passed since the last tick.
+        for area in std::mem::take(&mut self.redstone.fell_through) {
+            self.redstone_contact_box(area, false, false, false);
+        }
         for cart in &entities.minecarts {
             // Detector rails find only `AbstractMinecart`s; boats and
             // cushions share this list but press plates as other entities.
@@ -240,7 +245,7 @@ pub(super) fn plate_power(kind: u8, c: Contacts) -> u8 {
 /// a pressure plate, a wooden button, a detector rail, tripwire or redstone
 /// ore. A table over every block state, so the other cells an entity's box
 /// covers cost one lookup (v0.18 Track 10).
-fn contact_block(b: super::block::Block) -> bool {
+pub(super) fn contact_block(b: super::block::Block) -> bool {
     static TABLE: std::sync::OnceLock<Box<[bool]>> = std::sync::OnceLock::new();
     let classify = |b: super::block::Block| {
         matches!(r::component(b), Some(Component::Plate { .. } | Component::Button { wood: true, .. }))

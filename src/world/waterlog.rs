@@ -331,26 +331,56 @@ pub fn carried(old: Block, new: Block) -> Block {
 /// Java `FlowingFluid.canPassThroughWall`: water moves between the cells
 /// `from` and `from + dir` unless either collision shape is a full block or
 /// the two shapes together cover the face between them
-/// (`Shapes.mergedFaceOccludes`). Only waterloggable states change the
-/// answer: fluid sources and flowing fluid have empty shapes, and other
-/// blocks either take the fluid (plants) or stop it (everything else).
+/// (`Shapes.mergedFaceOccludes`). Fluids, plants and the rest of what has no
+/// collision leave the way open; a carpet or a repeater closes the face
+/// under it.
 pub fn flow_passes(get: impl Fn(IVec3) -> Option<Block>, from: IVec3, dir: IVec3) -> bool {
     let (Some(a), Some(b)) = (get(from), get(from + dir)) else { return true };
-    if partner(a.0).is_none() && partner(b.0).is_none() {
+    if !has_shape(a) && !has_shape(b) {
         return true;
     }
     let Some(face) = Facing6::of(dir) else { return true };
     let cover = |cell: IVec3, block: Block, face: Facing6| -> [u16; 16] {
         let neighbour = |f: Facing| get(cell + f.offset()).unwrap_or(Block::AIR);
         let below = get(cell - IVec3::Y).unwrap_or(Block::AIR);
-        let boxes = super::shape::collision_or_cube(block, neighbour, below, super::shape::Above::NONE);
-        face_cover(&boxes, face)
+        face_cover(&flow_shape(block, neighbour, below), face)
     };
     let (ca, cb) = (cover(from, a, face), cover(from + dir, b, face.opposite()));
     if ca == [u16::MAX; 16] || cb == [u16::MAX; 16] {
         return false;
     }
     !ca.iter().zip(cb).all(|(x, y)| x | y == u16::MAX)
+}
+
+/// Java's collision shape of `block`, whole sixteenths. Three of what fluid
+/// moves through are drawn as cubes or slabs of their own height, wider or
+/// taller than they collide: snow is one layer lower, a lily pad and an
+/// azalea are open at the sides.
+fn flow_shape(block: Block, neighbour: impl Fn(Facing) -> Block, below: Block) -> super::shape::Boxes {
+    use super::overworld_blocks::{AZALEA, FLOWERING_AZALEA, LILY_PAD, snow_layers};
+    use super::shape::{Above, Box16, Boxes, collision_or_cube};
+    let bx = |min: [u8; 3], max: [u8; 3]| Boxes::from_box(Box16 { min, max });
+    match block {
+        LILY_PAD => bx([1, 0, 1], [15, 1, 15]),
+        AZALEA | FLOWERING_AZALEA => bx([0, 8, 0], [16, 16, 16]),
+        _ => match snow_layers(block) {
+            Some(1) => Boxes::new(),
+            Some(n) => bx([0, 0, 0], [16, 2 * (n - 1), 16]),
+            None => collision_or_cube(block, neighbour, below, Above::NONE),
+        },
+    }
+}
+
+/// Whether `b` collides with anything, whatever stands beside it.
+#[inline]
+fn has_shape(b: Block) -> bool {
+    static SHAPED: std::sync::LazyLock<super::block::StateSet> = std::sync::LazyLock::new(|| {
+        super::block::StateSet::of(|b| {
+            // Some waterloggable shapes come from the blocks beside them.
+            partner(b.0).is_some() || !flow_shape(b, |_| Block::AIR, Block::AIR).as_slice().is_empty()
+        })
+    });
+    SHAPED.has(b)
 }
 
 impl super::World {

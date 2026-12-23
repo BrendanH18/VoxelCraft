@@ -238,8 +238,14 @@ mod tests {
         assert_eq!(w.get_block(AT), Some(Block::AIR));
         assert!(w.hatched_tadpoles.is_empty());
         eggs(&mut w);
+        // Sand stays on it (`FallingBlock.isFree`: it isn't replaceable);
+        // sand that falls onto it goes through.
         w.set_block(AT + IVec3::Y, Block::SAND);
-        for _ in 0..20 {
+        w.tick_falling(0.05);
+        assert_eq!((w.get_block(AT), w.get_block(AT + IVec3::Y)), (Some(FROGSPAWN), Some(Block::SAND)));
+        w.set_block(AT + IVec3::Y, Block::AIR);
+        w.set_block(AT + IVec3::Y * 3, Block::SAND);
+        for _ in 0..40 {
             w.tick_falling(0.05);
         }
         assert_ne!(w.get_block(AT), Some(FROGSPAWN));

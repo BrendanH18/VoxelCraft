@@ -405,3 +405,54 @@ fn a_sleeping_seat_sees_so_under_f1_and_beneath_its_menu() {
         assert!(dark(&in_bed, c.session()).is_some() && in_bed.len() > awake.len() + 1, "Leave Bed (HUD {hud})");
     }
 }
+
+/// v1.14 leftovers: `ServerPlayerGameMode.useItemOn` passes over a block only
+/// for a player who sneaks with something in either hand. The keyboard's
+/// player and a controller's open the chest with both empty.
+#[test]
+fn sneaking_with_empty_hands_opens_a_chest_from_the_keys_and_from_a_seat() {
+    use crate::world::{World, chunk::ChunkData};
+    use glam::{DVec3, IVec3};
+    let mut c = Couch::new("sneak");
+    c.world = World::new_remote(c.world.generator.clone(), 2);
+    c.world.receive_chunk(IVec3::new(0, 4, 0), std::sync::Arc::new(ChunkData::Uniform(Block::AIR)));
+    let chest = IVec3::new(10, 141, 10);
+    c.world.set_block(chest, Block::CHEST);
+    let stand = |s: &mut PlayerSession| {
+        s.player.pos = DVec3::new(10.5, 140.0, 8.0);
+        (s.player.yaw, s.player.pitch) = (std::f32::consts::FRAC_PI_2, 0.0);
+        s.player.sneaking = true;
+        s.inventory = Default::default();
+    };
+    let sneak = c.settings.keys.get(crate::app::keys::Action::Sneak);
+    c.keys.insert(sneak);
+    let (stick, shield) = (Stack::new(Item::STICK, 1), Stack::new(Item::SHIELD, 1));
+    for (main, off, opens) in
+        [(Some(stick), None, false), (None, Some(stick), false), (None, Some(shield), false), (None, None, true)]
+    {
+        stand(&mut c.session);
+        (c.session.inventory.slots[0], c.session.inventory.offhand) = (main, off);
+        c.body.actions.selected = 0;
+        c.hand = Default::default();
+        c.use_button(true);
+        assert_eq!(c.inventory_open, opens, "the host: {main:?} {off:?}");
+        // The arm swings as it opens, and stays still as a shield goes up.
+        assert_eq!(c.hand.swing_time().is_some(), off != Some(shield), "the host: {main:?} {off:?}");
+        c.use_button(false);
+
+        let s = c.session();
+        stand(s);
+        (s.inventory.slots[0], s.inventory.offhand) = (main, off);
+        let name = c.name.clone();
+        let bot = c.agents.players.get_mut(&name).unwrap();
+        bot.agent.selected = 0;
+        bot.hand = Default::default();
+        c.press_pad(false, true);
+        c.drive_pads(0.05);
+        assert_eq!(c.menu().is_some(), opens, "the seat: {main:?} {off:?}");
+        let swings = c.agents.players[&name].hand.swing_time().is_some();
+        assert_eq!(swings, off != Some(shield), "the seat: {main:?} {off:?}");
+        c.press_pad(false, false);
+        c.drive_pads(0.05);
+    }
+}

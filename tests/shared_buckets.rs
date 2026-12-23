@@ -396,14 +396,9 @@ fn water_fills_water_holding_plants_in_place_but_lava_and_sneaking_use_the_face(
 
 #[test]
 fn poured_fluids_waterlog_rails_and_destroy_fragile_redstone_with_their_loot() {
-    let r = redstone_blocks::WOOD_PLATE;
-    for block in [
-        Block::RAIL,
-        redstone_blocks::WIRE,
-        redstone_blocks::lever(0, false),
-        redstone_blocks::button(0, false, false),
-        r,
-    ] {
+    for block in
+        [Block::RAIL, redstone_blocks::WIRE, redstone_blocks::lever(0, false), redstone_blocks::button(0, false, false)]
+    {
         for fluid in [Block::WATER, Block::LAVA] {
             let (mut w, _, _) = scene(Dimension::Overworld);
             w.set_block(POUR - IVec3::Y, Block::STONE);
@@ -427,6 +422,15 @@ fn poured_fluids_waterlog_rails_and_destroy_fragile_redstone_with_their_loot() {
     }
     assert!(!Block::COBWEB.fluid_replaceable());
     assert!(!redstone_blocks::IRON_TRAPDOOR.fluid_replaceable());
+    // v1.14 leftovers: a pressure plate has no collision but `isSolid`
+    // (`forceSolidOn`), so it keeps its cell.
+    for fluid in [Block::WATER, Block::LAVA] {
+        let (mut w, _, _) = scene(Dimension::Overworld);
+        w.set_block(POUR - IVec3::Y, Block::STONE);
+        w.set_block(POUR, redstone_blocks::WOOD_PLATE);
+        assert_eq!(bucket::empty_contents(&mut w, HIT, IVec3::NEG_Z, fluid, false), None);
+        assert_eq!(w.get_block(POUR), Some(redstone_blocks::WOOD_PLATE));
+    }
 }
 
 /// Java's `MobBucketItem.playEmptySound` plays `BUCKET_EMPTY_FISH` when the

@@ -24,7 +24,7 @@ Sprint can be set to Toggle there.
 | C / X + 1–9 | Creative: save the hotbar to / load it from saved hotbar 1–9 (Save and Load Hotbar Activator) |
 | Shift + click | In the inventory: move a stack between the open chest or furnace and the inventory (or between hotbar and main grid); on a crafting result, craft as many as fit |
 | Right click on a door or fence gate | Open / close it |
-| Shift + right click | Build against a crafting table, furnace, chest, door or gate instead of using it |
+| Shift + right click | With something in either hand, build against a crafting table, furnace, chest, door or gate instead of using it. With both hands empty it is used as without Shift |
 | Hold / release right click with a bow | Draw / shoot an arrow (needs arrows in survival) |
 | Right click with an off-hand item | When the main hand does nothing with the click (an empty hand, a sword, a block with no place to go), the off-hand item is used: torches and blocks place, food is eaten, a shield is raised |
 | Hold right click with a shield | Raise it (blocks after 0.25 s; slows walking like eating) |
@@ -483,8 +483,8 @@ at. A CLI agent in Spectator mode uses `attack` for the same click, and
   water, pumpkins on the plains and melons in jungles. Plants are
   drawn as two crossed planes, break instantly, need soil (any kind of dirt,
   podzol, moss, mud or farmland)
-  beneath them and pop off when it goes, and are washed away by
-  water. Bamboo stands on sand and gravel too, and the Nether's fungi, roots
+  beneath them and pop off when it goes. Water washes them away, but not
+  sugar cane. Bamboo stands on sand and gravel too, and the Nether's fungi, roots
   and sprouts on nylium and soul soil. Torches and soul torches stand on the floor or lean from the side of
   a full block, whichever was clicked, and break and wash away the same way.
   Clicking tall grass with a block replaces it
@@ -514,8 +514,10 @@ at. A CLI agent in Spectator mode uses `attack` for the same click, and
   out over 22 ticks, lowers the Brightness option by its blend and takes a
   pulse of up to 0.45 off every light level every four seconds, so dim
   places go black while daylight and torchlight stay lit ([v1.0 gap Track 1](verification/2026-11-27-v1.0-gap-track-01-effects-damage.md))
-- Flowing water: falls, spreads up to 7 blocks toward the nearest drop,
-  dries up without a source, and forms infinite sources; lowered surfaces
+- Flowing water: falls, spreads up to 7 blocks and only toward the nearest
+  drop, dries up without a source, and forms infinite sources; lowered
+  surfaces. A hole dug under a stream takes water from it and leaves what
+  lies beyond
 - Lava: flows like water but slower, as Java's: in the Overworld and the
   End a step every 1.5 s, 3 blocks from its source, turning toward a drop
   2 blocks away; in the Nether a step every 0.5 s, 7 blocks, toward a drop
@@ -572,10 +574,16 @@ at. A CLI agent in Spectator mode uses `attack` for the same click, and
   [that record's flammability table](verification/2026-10-30-v0.13-carried.md#flammability-table);
   netherrack and magma blocks burn forever (bedrock too in the End)
 - Sand and gravel fall when unsupported, as free-moving blocks that land
-  on the first solid block (replacing grass, leaf litter and fluids in the
-  way). On a torch, a flower or a bed of petals they break into an item and
-  the plant or torch stays. Knocking out a column's base drops the whole
-  column
+  on the first solid block (replacing grass, leaf litter, one layer of snow
+  and fluids in the way). In a cell that something else keeps they break into
+  an item, and what was there stays: a torch, a flower, a rail, redstone, a
+  pressure plate or a sign, and whatever is lower than a block, such as a
+  slab, a carpet, soul sand, a chest or two layers of snow. Concrete powder,
+  anvils and the dragon egg do the same. A cobweb holds them back, and water
+  takes the harm out of a falling anvil. Knocking out a column's base drops
+  the whole column. Sand and gravel that hang in the air in a cave or under a
+  desert stay there until something changes beside them, then come down, one
+  after another
 - Walking, swimming and flying with AABB collision
 - Nine mobs with Minecraft-style animated box models (see [Mobs](#mobs)):
   pigs, cows, sheep and chickens wander in herds and panic when hit;

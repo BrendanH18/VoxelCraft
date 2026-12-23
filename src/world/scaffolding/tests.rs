@@ -422,10 +422,11 @@ fn redstone_on_stable_scaffolding_survives_updates_and_pops_off_a_bottom_slab() 
 #[test]
 fn a_scaffold_landing_beside_an_unloaded_chunk_waits_instead_of_dropping() {
     // Only chunk (0, 4, 0) is loaded: x = 32 is unknown, so the landing
-    // can't prove the scaffold unsupported.
+    // can't prove the scaffold unsupported. A fence holds it up without a
+    // full top.
     let mut w = world();
     let land = IVec3::new(31, 140, 8);
-    w.set_block(land - IVec3::Y, Block::STONE_SLAB);
+    w.set_block(land - IVec3::Y, Block::OAK_FENCE);
     // A scaffold already falling here (its own tick would wait too).
     w.set_block(land + IVec3::Y * 4, SCAFFOLDING);
     w.start_scaffolding_fall(land + IVec3::Y * 4, SCAFFOLDING, false);

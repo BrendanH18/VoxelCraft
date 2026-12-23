@@ -1,7 +1,8 @@
 //! Actor-owned right-click ("use") chain shared by every input path.
 //!
 //! The order follows the desktop chain retained from 0.6, which tracks Java's
-//! entity interaction, then block use (skipped while sneaking), then item use.
+//! entity interaction, then block use (skipped while sneaking with something
+//! in either hand), then item use.
 //! Screens, beds and sleeping stay with the adapter: the chain reports them
 //! as [`Used::Screen`], [`Used::Bed`], [`Used::OpenVehicle`] and
 //! [`Used::OpenMerchant`] for the adapter to present.
@@ -355,35 +356,41 @@ pub struct UseContext<'a> {
 }
 
 impl PlayerSession {
+    /// Whether a use passes over the block under the crosshair: sneaking,
+    /// with something in either hand
+    /// ([`crate::content::interaction::skips_block_use`]). The off-hand's
+    /// turn has its stack in `slot` and the main hand's in the off-hand, which
+    /// answers the same.
+    pub(super) fn skips_blocks(&self, slot: usize, sneaking: bool) -> bool {
+        crate::content::interaction::skips_block_use(&self.inventory, slot, sneaking)
+    }
+
     /// Whether the aimed block consumes use before the held item. Cake is
-    /// conditional on hunger; sneaking with an item skips block interaction.
+    /// conditional on hunger; sneaking with something in either hand skips
+    /// block interaction.
     pub fn block_takes_use(&self, slot: usize, world: &World, sneaking: bool) -> bool {
-        let held = self.inventory.get(slot).map(|s| s.item);
+        if self.skips_blocks(slot, sneaking) {
+            return false;
+        }
         let Some((pos, _)) = self.block_target(world) else { return false };
         // v1.0 R15b (ENV-01b): riders too (`useItemOn` has no vehicle check).
         if world.get_block(pos).is_some_and(|block| {
             crate::world::copper_golem_statue::decode(block).is_some()
                 || crate::world::wood::signs::sign(block).is_some()
         }) {
-            return !(sneaking && (held.is_some() || self.inventory.offhand.is_some()));
+            return true;
         }
         crate::content::interaction::block_use_precedes_stack(
             world,
             pos,
             self.inventory.get(slot),
-            sneaking,
+            false,
             (self.player.eye(), self.player.forward().as_dvec3()),
-        ) || (!(sneaking && held.is_some())
-            && world.get_block(pos).is_some_and(|b| {
-                b.cake_bites().is_some() || crate::world::colour_blocks::candle::decode_cake(b.0).is_some()
-            })
-            && (self.mode.is_creative() || self.vitals.hunger.can_eat()))
+        ) || (world.get_block(pos).is_some_and(|b| {
+            b.cake_bites().is_some() || crate::world::colour_blocks::candle::decode_cake(b.0).is_some()
+        }) && (self.mode.is_creative() || self.vitals.hunger.can_eat()))
             // v1.5 Track 4: an operator's click opens a command block.
-            // v1.6 Track 6 (DEF-03): sneaking with either hand full skips
-            // it (`ServerPlayerGameMode.useItemOn`'s
-            // `haveSomethingInOurHands`).
-            || (!(sneaking && (held.is_some() || self.inventory.offhand.is_some()))
-                && world.get_block(pos).is_some_and(|b| crate::world::command_block::owns(b.0))
+            || (world.get_block(pos).is_some_and(|b| crate::world::command_block::owns(b.0))
                 && self.can_use_game_master_blocks())
     }
 
@@ -1613,11 +1620,12 @@ impl PlayerSession {
         let survival = self.mode.is_survival();
         let creative = self.mode.is_creative();
         let can_build = self.mode.can_build();
+        let skipped = self.skips_blocks(slot, ctx.sneaking);
         if let Some(used) = self.use_copper_statue(slot, world, entities, pos, ctx, tool_broken) {
             return Ok(Some(used));
         }
         // `VaultBlock.useItemOn`: a held item on an active vault.
-        if let Some(stack) = self.inventory.get(slot).filter(|_| self.mode.can_interact()) {
+        if let Some(stack) = self.inventory.get(slot).filter(|_| self.mode.can_interact() && !skipped) {
             use crate::world::trial::vault::VaultUse;
             match world.use_vault(pos, self.id.0, Some(stack)) {
                 VaultUse::Pass => {}
@@ -1637,7 +1645,7 @@ impl PlayerSession {
         // v1.8 Track 1: the full hive's state, for `harvest/beehive`.
         let hive_state = world.get_block(pos);
         if can_build
-            && !ctx.sneaking
+            && !skipped
             && matches!(held, Some(Item::SHEARS | Item::GLASS_BOTTLE))
             && world.get_block(pos).and_then(crate::world::bees::hive).is_some_and(|(_, _, h)| h == 5)
             && world.harvest_beehive(entities, pos, self.id, self.player.collision_shape().aabb(self.player.pos))
@@ -1685,7 +1693,7 @@ impl PlayerSession {
                 item_or(ItemTag::NoteBlockTopInstruments, item, || false)
             })
             && world.get_block(pos).is_some_and(crate::world::gadgets::is_note);
-        if !ctx.sneaking
+        if !skipped
             && rings
             && !pass_top
             && (held.is_none() || world.redstone_usable(pos))
@@ -1699,13 +1707,12 @@ impl PlayerSession {
             }
             return Ok(Some(Used::Redstone { cell: pos }));
         }
-        world.strike_redstone_ore(pos);
+        if !skipped {
+            world.strike_redstone_ore(pos);
+        }
         // v1.5 Track 4: `CommandBlock.useWithoutItem` opens the edit screen
-        // for an operator in Creative and passes for anyone else. v1.6
-        // Track 6 (DEF-03): sneaking with something in either hand skips it
-        // (`useItemOn`: `isSecondaryUseActive() && haveSomethingInOurHands`;
-        // the off-hand pass swaps its stack into `slot`, so this covers both).
-        if !(ctx.sneaking && (held.is_some() || self.inventory.offhand.is_some()))
+        // for an operator in Creative and passes for anyone else.
+        if !skipped
             && world.get_block(pos).is_some_and(|b| crate::world::command_block::owns(b.0))
             && self.can_use_game_master_blocks()
         {
@@ -1717,7 +1724,7 @@ impl PlayerSession {
         // v0.15 Track B: `LecternBlock.useItemOn` / `useWithoutItem`. A
         // lectern with a book opens; an empty one takes a held book, and
         // otherwise swallows the click.
-        if !(ctx.sneaking && held.is_some())
+        if !skipped
             && let Some((_, has_book, _)) = world.get_block(pos).and_then(|b| crate::world::workstations::lectern(b.0))
         {
             if has_book {
@@ -1736,8 +1743,7 @@ impl PlayerSession {
             let effect = crate::world::utilities::interact::Effect::Consumed;
             return Ok(Some(Used::Utility { cell: pos, effect }));
         }
-        // Java skips block use only when sneaking with something in hand.
-        if !(ctx.sneaking && held.is_some())
+        if !skipped
             && let Some(effect) = crate::world::utilities::interact::use_block(
                 world,
                 entities,
@@ -1762,13 +1768,10 @@ impl PlayerSession {
             };
             return Ok(Some(Used::Utility { cell: pos, effect }));
         }
-        // Java skips block use only when sneaking with something in hand.
-        if !(ctx.sneaking && held.is_some())
-            && let Some(used) = self.use_jukebox(slot, world, pos)
-        {
+        if !skipped && let Some(used) = self.use_jukebox(slot, world, pos) {
             return Ok(Some(used));
         }
-        if !ctx.sneaking && survival_items::use_composter(world, entities, pos, &mut self.inventory, slot, creative) {
+        if !skipped && survival_items::use_composter(world, entities, pos, &mut self.inventory, slot, creative) {
             return Ok(Some(Used::Composter { cell: pos }));
         }
         if let Some(used) = self.use_wood_block(slot, world, ctx.sneaking) {
@@ -1781,8 +1784,9 @@ impl PlayerSession {
         {
             return Ok(None);
         }
-        // Containers open on right-click; sneaking builds against them.
-        if !ctx.sneaking {
+        // Containers open on right-click; sneaking with a full hand builds
+        // against them.
+        if !skipped {
             match world.get_block(pos) {
                 // `ChestBlock.getMenuProvider`: a chest blocked from above stays shut.
                 Some(b) if crate::world::double_chest::state(b).is_some() && !world.chest_opens(pos) => {
@@ -1934,6 +1938,7 @@ impl PlayerSession {
         // in the player's name (`prime(level, pos, player, ..)`, v1.0 gap
         // Track 8e), the charge used up outside creative.
         if matches!(held, Some(Item::FLINT_AND_STEEL | Item::FIRE_CHARGE))
+            && !self.skips_blocks(slot, ctx.sneaking)
             && world.get_block(pos) == Some(Block::TNT)
             && world.rules.tnt_explodes
         {
@@ -1973,7 +1978,7 @@ impl PlayerSession {
             let portal = world.get_block(at).is_some_and(Block::is_nether_portal);
             return Ok(Some(Used::Ignited { cell: at, portal, charge: true }));
         }
-        if let Some(used) = self.use_item_on(slot, world, entities, pos, normal, tool_broken) {
+        if let Some(used) = self.use_item_on(slot, world, entities, ctx, (pos, normal), tool_broken) {
             return Ok(Some(used));
         }
         // v0.16 Track G: `EndCrystalItem.useOn`, on the clicked block
@@ -2019,13 +2024,12 @@ impl PlayerSession {
         use crate::world::colour_blocks::candle;
         let block = world.get_block(pos)?;
         let held = self.inventory.get(slot).map(|s| s.item);
-        // Sneaking with an item skips block use (`ServerPlayerGameMode.useItemOn`).
-        if ctx.sneaking && held.is_some() {
+        if self.skips_blocks(slot, ctx.sneaking) {
             return None;
         }
         let creative = self.mode.is_creative();
         // `AbstractBedBlock.useWithoutItem`: the adapter applies the straw bed's rules.
-        if crate::world::colour_blocks::straw_bed::decode(block.0).is_some() && !ctx.sneaking {
+        if crate::world::colour_blocks::straw_bed::decode(block.0).is_some() {
             return Some(Used::Bed { cell: pos });
         }
         if candle::decode(block.0).is_some() {
@@ -2141,8 +2145,8 @@ impl PlayerSession {
         slot: usize,
         world: &mut World,
         entities: &mut Entities,
-        pos: IVec3,
-        normal: IVec3,
+        ctx: &UseContext,
+        (pos, normal): (IVec3, IVec3),
         tool_broken: &mut Option<Item>,
     ) -> Option<Used> {
         let item = self.inventory.get(slot)?.item;
@@ -2293,7 +2297,8 @@ impl PlayerSession {
             }
             return Some(Used::Cropped { cell: pos });
         }
-        if item == Item::SHEARS && block == Block::PUMPKIN {
+        // `PumpkinBlock.useItemOn`.
+        if item == Item::SHEARS && block == Block::PUMPKIN && !self.skips_blocks(slot, ctx.sneaking) {
             let facing = Facing::toward(self.player.forward());
             // v1.8 Track 1: a pack's `carve/pumpkin` replaces the seeds.
             let by = self.loot_view(slot);

@@ -386,7 +386,7 @@ impl World {
         if self.archaeology.get(&p).is_some_and(|b| b.count > 0) {
             self.schedule_redstone(p, 2, 0);
         }
-        if self.get_block(p - IVec3::Y).is_some_and(super::falling::can_fall_into) {
+        if self.get_block(p - IVec3::Y).is_some_and(super::yielding::free) {
             let block = self.get_block(p).unwrap();
             self.edit(p, Block::AIR, true);
             self.falling.push(super::falling::FallingBlock::new(block, p.as_dvec3(), 0.0));

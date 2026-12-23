@@ -126,7 +126,8 @@ compares the game's per-tick states and update logs with them.
 ## Inputs, models and recipes
 
 Host right-click and generic CLI `place` call the same device use methods;
-gamepad views route through the host action path. Sneak-building bypasses use.
+gamepad views route through the host action path. Sneaking with something in
+either hand builds against a device instead of using it.
 Dust can toggle an isolated cross into a saved dot; the dot supplies power only
 below it. Mounted lever/buttons/torches, plates and diodes have compact shapes;
 wire, switches, torches and plates do not collide with walking entities.
@@ -142,7 +143,8 @@ rechecking after 30 ticks; stone buttons ignore arrows and release after 20.
 Contact inputs reuse a map and query only entity bounding-box cells. Spectators,
 dead and inactive players are excluded. Wooden and weighted plates also count
 XP orbs (0.5 box), primed TNT, minecarts, thrown items, ender pearls and eyes,
-splash potions, fireballs and fishing bobbers, as Java's `Entity` query does;
+splash potions, fireballs, fishing bobbers and falling blocks, as Java's
+`Entity` query does;
 the touch box is Java's 1/16-inset column (x and z 1/16 to 15/16, height 0.25).
 Bats (not implemented) would be excluded by `isIgnoringBlockTriggers`.
 Reference: pinned Java 26.3 `BasePressurePlateBlock` static initializer
@@ -718,8 +720,9 @@ with instrument-specific timbre and octave plus semitone playback rate.
 
 Hooks (1557–1572) mount on solid horizontal faces and string items place
 tripwire (1573–1580). Opposing hooks connect across 1–40 string blocks, including
-chunk boundaries. Entities crossing the wire power both hooks with strength
-15; a hook strongly powers its supporting block. Occupancy rechecks every ten
+chunk boundaries. Entities crossing the wire, falling blocks among them, power
+both hooks with strength 15; a hook strongly powers its supporting block.
+Occupancy rechecks every ten
 game ticks. Cutting an armed string powers its hooks until their ten-tick
 recheck (`TripWireBlock.affectNeighborsAfterRemoval` updates them as a
 powered string); shears disarm before removal, so the line detaches at once.

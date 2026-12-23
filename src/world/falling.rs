@@ -1,15 +1,26 @@
-//! Gravity blocks (sand, gravel). When nothing holds one up it leaves the
-//! grid and falls as a free block, then lands back into the grid on the
-//! first cell it can't fall into. Plants and fluids don't hold it up; it
-//! replaces them when it lands.
+//! Gravity blocks (sand, gravel, anvils). When nothing holds one up
+//! ([`yielding::free`]) it leaves the grid and falls as a free block, a
+//! `FallingBlockEntity`, until a collision shape stops it. It goes back in
+//! the grid in the cell it came to rest in if what is there gives way
+//! ([`yielding::gives_way`]: air, a fluid, grass, one layer of snow), and
+//! breaks into its item in any other: on a slab, a carpet or soul sand,
+//! whose top is inside their own cell, and on a torch, a rail or a plate,
+//! which it falls into.
 
 use glam::{DVec3, IVec3};
 
 use super::World;
-use super::block::{Block, Facing, RenderKind, Shaped};
+use super::block::{Block, Facing, Shaped, StateSet};
+use super::vibration::{EventSource, GameEvent};
+use super::{waterlog, yielding};
+use crate::physics::{CollisionContext, EntityBox};
 
-/// Blocks per second squared (Minecraft's 0.04 per tick², with drag).
-const GRAVITY: f64 = 32.0;
+/// `FallingBlockEntity.getDefaultGravity`, 0.04 a tick, in blocks per second
+/// squared.
+const GRAVITY: f64 = 16.0;
+/// `getAirDrag`: what is left of the speed after a tick.
+const AIR_DRAG: f64 = 0.98;
+/// The speed gravity and drag settle at: two blocks a tick.
 const TERMINAL_SPEED: f64 = 40.0;
 
 #[derive(Clone, Copy, Debug)]
@@ -41,6 +52,17 @@ pub struct FallingBlock {
     /// ticks), saved as Java's `Time` (the fifth number of its
     /// `falling_motion` entry, while it is above 0).
     pub(super) time: u32,
+    /// It touched a cobweb this tick, which slows its next move to a crawl
+    /// (`Entity.stuckSpeedMultiplier`; not saved, as in Java).
+    webbed: bool,
+    /// It has touched water, after which no fall counts for it: nothing
+    /// clears `EntityFluidInteraction`'s `touchedWhileMoving` for a falling
+    /// block (not saved, as in Java).
+    doused: bool,
+    /// An anvil worn out by a landing whose cell a piston held: it breaks
+    /// once the piston is done (`cancelDrop`). Only for those two ticks, so
+    /// not saved.
+    worn_out: bool,
 }
 
 impl FallingBlock {
@@ -63,6 +85,9 @@ impl FallingBlock {
             portal_cooldown: 0,
             resting: false,
             time: 0,
+            webbed: false,
+            doused: false,
+            worn_out: false,
         }
     }
 
@@ -121,12 +146,13 @@ impl FallingBlock {
         let valid = (block.has_gravity()
             || crate::mods::content::owns_state(block.0)
             || super::scaffolding::is_scaffolding(block)
-            || super::overworld_blocks::dripstone_of(block.canonical()).is_some())
+            || super::speleothem::of(block).is_some())
             && pos.is_finite()
             && speed.is_finite()
             && f.hurt.is_finite()
             && f.from_y.is_finite()
-            && (0.0..=TERMINAL_SPEED).contains(&speed);
+            // A slime block or a bubble column sends one up.
+            && (-TERMINAL_SPEED..=TERMINAL_SPEED).contains(&speed);
         if !valid {
             return None;
         }
@@ -154,24 +180,65 @@ pub fn is_portal_cell(b: Block) -> bool {
     b.is_nether_portal() || b == Block::END_PORTAL || b == Block::END_GATEWAY
 }
 
-/// `FallingBlock.isFree`: what a block starts to fall into, and takes the
-/// place of where it lands. Frogspawn breaks as one falls in
-/// (`FrogspawnBlock.entityInside`).
-pub fn can_fall_into(b: Block) -> bool {
-    b.is_replaceable() || b == super::frog_blocks::FROGSPAWN
+/// `WebBlock.entityInside`'s hold on a move.
+const WEB_SPEED: DVec3 = DVec3::new(0.25, 0.05, 0.25);
+
+/// `Entity.onInsideBlock`: a fall starts anew in `b`
+/// (`#fall_damage_resetting`: what is climbed, sweet berries, cobwebs).
+fn resets_fall(b: Block) -> bool {
+    use crate::datapack::game_tags::{BlockTag, block_or};
+    block_or(BlockTag::FallDamageResetting, b, || {
+        b.is_climbable() || matches!(b.base(), Block::COBWEB | super::overworld_blocks::SWEET_BERRY_BUSH)
+    })
 }
 
-/// Whether a falling block goes on through this block. Plants, torches and
-/// flower beds have no collision either, but only what can be replaced
-/// gives way to a block that lands in it ([`can_fall_into`]): on the
-/// others, as in a portal, it breaks into its item (v1.14 Track 1).
-fn falls_through(b: Block) -> bool {
-    can_fall_into(b)
-        || is_portal_cell(b)
-        || b.kind() == RenderKind::Cross
-        || super::wall_torches::owns(b.0)
-        || super::copper::is_wall_torch(b)
-        || super::petals::state(b).is_some()
+/// What a falling block's tick comes to ([`World::step_falling`]).
+enum Step {
+    /// It is still a falling block.
+    Falls,
+    /// It left the world.
+    Gone,
+    /// It came to rest, or a concrete powder met water, in this cell
+    /// (`blockPosition`).
+    Lands { cell: IVec3, in_water: bool },
+}
+
+/// The top of a block Java's collision shape is lower for than the game's: a
+/// chest's and a lectern's 14, a stonecutter's 9. A falling block comes to
+/// rest inside their cell.
+fn low_top(b: Block) -> Option<f64> {
+    static LOW: std::sync::LazyLock<StateSet> = std::sync::LazyLock::new(|| {
+        StateSet::of(|b| {
+            crate::commands::blocks::state_java_id(b).is_some_and(|id| {
+                !id.contains(':') && (id.ends_with("chest") || id == "lectern" || id == "stonecutter")
+            })
+        })
+    });
+    if !LOW.has(b) {
+        return None;
+    }
+    let sixteenths = if crate::commands::blocks::state_java_id(b) == Some("stonecutter") { 9.0 } else { 14.0 };
+    Some(sixteenths / 16.0)
+}
+
+/// The boxes a falling block meets in the cell `p`, which holds `b`
+/// (`getCollisionShape` with its `EntityCollisionContext`).
+pub(super) fn boxes<W: crate::physics::BlockSource + ?Sized>(
+    world: &W,
+    p: IVec3,
+    b: Block,
+    context: CollisionContext,
+    mut f: impl FnMut(DVec3, DVec3),
+) {
+    match low_top(b) {
+        Some(top) => f(p.as_dvec3(), p.as_dvec3() + DVec3::new(1.0, top, 1.0)),
+        None => crate::physics::cell_boxes_context(world, p, Some(context), f),
+    }
+}
+
+/// The collision context of `f` where it is.
+fn context_of(f: &FallingBlock) -> CollisionContext {
+    CollisionContext { falling_block: true, ..CollisionContext::entity(f.pos.y, (f.from_y - f.pos.y).max(0.0), false) }
 }
 
 impl World {
@@ -326,10 +393,11 @@ impl World {
         self.update_chorus(p);
         loop {
             self.wake_fluids(p);
+            self.wake_hanging(p, false);
             let Some(b) = self.get_block(p) else { return };
             if b.has_gravity()
                 && !super::archaeology::owns(b.0)
-                && self.block_or_void(p - IVec3::Y).is_some_and(can_fall_into)
+                && self.block_or_void(p - IVec3::Y).is_some_and(yielding::free)
             {
                 self.edit(p, Block::AIR, true);
                 self.falling.push(FallingBlock::new(b, p.as_dvec3(), 0.0));
@@ -347,35 +415,66 @@ impl World {
                     self.destroy_effects(above, a);
                     p = above;
                 }
-                Some(a) if super::archaeology::owns(a.0) && can_fall_into(b) => {
+                Some(a) if super::archaeology::owns(a.0) && yielding::free(b) => {
                     self.schedule_redstone(above, 2, 0);
                     return;
                 }
-                Some(a) if a.has_gravity() && can_fall_into(b) => p = above,
+                Some(a) if a.has_gravity() && yielding::free(b) => p = above,
                 _ => return,
             }
         }
     }
 
-    fn touches_water(&self, p: IVec3) -> bool {
-        [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z]
-            .into_iter()
-            .any(|d| self.get_block(p + d).is_some_and(Block::holds_water))
+    /// `FallingBlock.updateShape`: a change at `p` has the blocks that fall
+    /// beside and under it, which may hang in the air as generation leaves
+    /// them, look below in two ticks (the dragon egg in five). `above` takes
+    /// in the one over it, which [`World::settle`] drops itself.
+    pub(super) fn wake_hanging(&mut self, p: IVec3, above: bool) {
+        if self.remote {
+            return;
+        }
+        let sides = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::NEG_Y];
+        for at in sides.into_iter().chain(above.then_some(IVec3::Y)).map(|d| p + d) {
+            if let Some(b) = self.get_block(at).filter(|b| b.has_gravity())
+                && self.block_or_void(at - IVec3::Y).is_some_and(yielding::free)
+            {
+                self.schedule_redstone(at, if b == Block::DRAGON_EGG { 5 } else { 2 }, 0);
+            }
+        }
     }
 
+    /// `FallingBlock.tick`: with nothing under it by now, it falls, and what
+    /// rested on it after it.
+    pub(super) fn hanging_tick(&mut self, p: IVec3) {
+        if self.block_or_void(p - IVec3::Y).is_some_and(yielding::free) {
+            self.settle(p);
+        }
+    }
+
+    /// `ConcretePowderBlock.touchesLiquid`: water beside or over `p`, unless a
+    /// full face closes it off (a waterlogged stair's back). Water below
+    /// doesn't count.
+    fn touches_water(&self, p: IVec3) -> bool {
+        [IVec3::Y, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z]
+            .into_iter()
+            .any(|d| self.get_block(p + d).is_some_and(|b| b.holds_water() && !super::mount_states::face_sturdy(b, -d)))
+    }
+
+    /// `ConcretePowderBlock.onLand` in the cell `p`, before it is filled.
     fn solidify_powder(&self, p: IVec3, block: Block) -> Block {
         match block.concrete_powder_color() {
-            Some(c) if self.get_block(p).is_some_and(Block::is_water) || self.touches_water(p) => Block::concrete(c),
+            Some(c) if self.get_block(p).is_some_and(Block::holds_water) || self.touches_water(p) => Block::concrete(c),
             _ => block,
         }
     }
 
-    fn solidify_nearby_powder(&mut self, p: IVec3) {
+    /// `ConcretePowderBlock.updateShape` around a change at `p`. It sets
+    /// before it can fall.
+    pub(super) fn solidify_nearby_powder(&mut self, p: IVec3) {
         for d in [IVec3::ZERO, IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z] {
             let at = p + d;
             if let Some(c) = self.get_block(at).and_then(Block::concrete_powder_color)
                 && self.touches_water(at)
-                && !self.block_or_void(at - IVec3::Y).is_some_and(can_fall_into)
             {
                 self.edit(at, Block::concrete(c), true);
             }
@@ -429,7 +528,7 @@ impl World {
     /// collide with during the next [`World::tick_falling`]
     /// (`Entities::collidable_boxes`: boats, living shulkers, still happy
     /// ghasts), as they are before the world's tick.
-    pub fn set_falling_solids(&mut self, boxes: Vec<crate::physics::EntityBox>) {
+    pub fn set_falling_solids(&mut self, boxes: Vec<EntityBox>) {
         self.falling_solids = boxes;
     }
 
@@ -440,170 +539,325 @@ impl World {
         }
     }
 
-    /// Moves falling blocks and lands those that hit something.
+    /// `FallingBlockEntity.tick` for every falling block, one after another
+    /// as Java's entities tick: what one lands as is there for the next.
     pub fn tick_falling(&mut self, dt: f64) {
-        let mut landed = Vec::new();
-        let mut falling = std::mem::take(&mut self.falling);
-        let solids = std::mem::take(&mut self.falling_solids);
-        falling.retain_mut(|f| {
-            f.previous_pos = f.pos;
-            if !self.is_entity_ticking(f.pos.floor().as_ivec3()) {
-                return true;
-            }
-            // v1.2 Track 4 (GEN-04c): `time++` first.
-            f.time = f.time.saturating_add(1);
-            f.speed = (f.speed + GRAVITY * dt).min(TERMINAL_SPEED);
-            // v1.0 final F9: off the grid, or moving sideways, it moves as
-            // `FallingBlockEntity.tick`'s `move(SELF, deltaMovement)` does:
-            // its 0.98 box against every block shape it meets. v1.2 Track 4
-            // (PLY-02c): so does one near an entity it collides with.
-            let on_grid = |v: f64| (v - v.round()).abs() < 1.0e-9;
-            // Only a box in its own column can meet a block falling straight
-            // down (v1.2 integration, review S3: a boat beside it kept it off
-            // the cell-by-cell path, which is the one that finds water for
-            // concrete powder).
-            let near_entity = !solids.is_empty() && {
-                let (min, max) = f.aabb();
-                let reach = DVec3::new(0.0, f.speed * dt + 1.0, 0.0);
-                solids.iter().any(|&(a, b)| a.cmplt(max + reach).all() && b.cmpgt(min - reach).all())
-            };
-            if f.side != DVec3::ZERO || !on_grid(f.pos.x) || !on_grid(f.pos.z) || near_entity {
-                return match self.move_falling_box(f, dt, &solids) {
-                    Some(Some(cell)) => {
-                        landed.push((cell, *f));
-                        false
-                    }
-                    Some(None) => false,
-                    None => !self.falling_expired(f),
-                };
-            }
-            let target = f.pos.y - f.speed * dt;
-            // `blockPosition`: the cell under its centre (v1.0 final F7: a
-            // piston can push it off the grid).
-            let cell = (f.pos + DVec3::new(0.5, 0.0, 0.5)).floor().as_ivec3();
-            // Launched up by a slime block: it stops under whatever it
-            // would rise into.
-            if target > f.pos.y {
-                let top = IVec3::new(cell.x, (target + FALLING_SHAPE.height).floor() as i32, cell.z);
-                if !self.get_block(top).is_some_and(can_fall_into) {
-                    f.speed = 0.0;
-                    return !self.falling_expired(f);
-                }
-                f.pos.y = target;
-                return !self.falling_expired(f);
-            }
-            // Check every cell the bottom face is in or passes into, so fast
-            // blocks never tunnel through a floor, and a block falling right
-            // behind another stacks on it once that one lands.
-            let mut y = cell.y;
-            while y as f64 + 1.0 > target {
-                // v1.14 Track 3: out of the world it falls on through the
-                // void until `falling_expired`.
-                match self.block_or_void(IVec3::new(cell.x, y, cell.z)) {
-                    Some(b) if falls_through(b) => {
-                        if b == super::frog_blocks::FROGSPAWN {
-                            self.edit(IVec3::new(cell.x, y, cell.z), Block::AIR, false);
-                        }
-                        if f.block.concrete_powder_color().is_some() && b.is_water() {
-                            landed.push((IVec3::new(cell.x, y, cell.z), *f));
-                            return false;
-                        }
-                        y -= 1;
-                    }
-                    // Unloaded below: wait for the chunk rather than vanish.
-                    None => return true,
-                    Some(_) => {
-                        // R8c: at rest inside a portal it waits a tick for
-                        // its portal step (Java's goes in the same tick);
-                        // still there after that, it lands (and drops).
-                        let rest = IVec3::new(cell.x, y + 1, cell.z);
-                        if !f.resting && f.portal_cooldown == 0 && self.get_block(rest).is_some_and(is_portal_cell) {
-                            (f.pos.y, f.speed, f.resting) = (rest.y as f64, 0.0, true);
-                            return true;
-                        }
-                        landed.push((rest, *f));
-                        return false;
-                    }
-                }
-            }
-            f.pos.y = target;
-            !self.falling_expired(f)
-        });
-        self.falling = falling;
-        self.falling_solids = solids;
         self.clear_stalactite_hits();
-        for (p, fell) in landed {
-            let mut block = fell.block;
-            // `FallingBlockEntity.causeFallDamage`: an anvil that fell more
-            // than a block may land one step more worn, or break.
-            // v1.0 second gap round R15: it hurts the living entities in
-            // its box (2 a block past the first, at most 40, as the
-            // `falling_anvil` damage type), and plays level event 1031 as it
-            // lands (`AnvilBlock.onLand`) or 1029 as it breaks
-            // (`onBrokenAfterFall`).
-            if block.is_anvil() {
-                let roll = (self.roll() >> 40) as f32 / (1u64 << 24) as f32;
-                let (damage, wear) = crate::enchant::falling_anvil_landing(block, fell.from_y - p.y as f64, roll);
-                if damage > 0.0 {
-                    self.anvil_hit(p, damage);
-                }
-                match wear {
-                    Some(None) => {
-                        self.env_cue(p, crate::env_cues::Cue::AnvilDestroy);
-                        continue;
+        self.redstone.fell_through.clear();
+        let falling = std::mem::take(&mut self.falling);
+        let solids = std::mem::take(&mut self.falling_solids);
+        let mut kept = Vec::with_capacity(falling.len());
+        for mut f in falling {
+            let stays = match self.step_falling(&mut f, dt, &solids) {
+                Step::Falls => true,
+                Step::Gone => false,
+                Step::Lands { cell, in_water } => !self.land_falling(&mut f, cell, in_water),
+            };
+            if stays {
+                kept.push(f);
+            }
+        }
+        // What the landings set off falls from the next tick on.
+        kept.append(&mut self.falling);
+        self.falling = kept;
+        self.falling_solids = solids;
+    }
+
+    /// One block's tick up to where it comes to rest.
+    fn step_falling(&mut self, f: &mut FallingBlock, dt: f64, solids: &[EntityBox]) -> Step {
+        f.previous_pos = f.pos;
+        if !self.is_entity_ticking(f.pos.floor().as_ivec3()) {
+            return Step::Falls;
+        }
+        // v1.2 Track 4 (GEN-04c): `time++` first.
+        f.time = f.time.saturating_add(1);
+        f.speed = (f.speed + GRAVITY * dt).min(TERMINAL_SPEED);
+        let start = f.pos;
+        // v1.0 final F9: off the grid, or moving sideways, it moves as
+        // `FallingBlockEntity.tick`'s `move(SELF, deltaMovement)` does:
+        // its 0.98 box against every block shape it meets. v1.2 Track 4
+        // (PLY-02c): so does one near an entity it collides with. Any other
+        // meets the shapes of its own column only.
+        let on_grid = |v: f64| (v - v.round()).abs() < 1.0e-9;
+        let near_entity = !solids.is_empty() && {
+            let (min, max) = f.aabb();
+            let reach = DVec3::new(0.0, f.speed * dt + 1.0, 0.0);
+            solids.iter().any(|&(a, b)| a.cmplt(max + reach).all() && b.cmpgt(min - reach).all())
+        };
+        let free = f.side == DVec3::ZERO && on_grid(f.pos.x) && on_grid(f.pos.z) && !near_entity;
+        let moved = if free { self.fall_in_column(f, dt) } else { self.move_falling_box(f, dt, solids) };
+        // Unloaded below: wait for the chunk rather than vanish.
+        let Some(on_ground) = moved else { return Step::Falls };
+        self.falling_inside_blocks(f, start);
+        let half = DVec3::new(0.5, 0.0, 0.5);
+        // `Entity.checkFallDamage`: heard as it hits the ground, unless its
+        // fall came to nothing (water). One at rest in a portal has been.
+        if on_ground && !f.resting && f.from_y > f.pos.y {
+            let on = self.fell_on(f);
+            self.emit_game_event(f.pos + half, GameEvent::HitGround, EventSource::NONE, on);
+        }
+        let mut cell = (f.pos + half).floor().as_ivec3();
+        let powder = f.block.concrete_powder_color().is_some();
+        let mut in_water = powder && self.get_block(cell).is_some_and(Block::holds_water);
+        // A powder moving over a block a tick clips its move
+        // (`ClipContext.Fluid.SOURCE_ONLY`) and lands in the first source it
+        // crossed (v1.2 integration, review S3 and S8).
+        if powder && (DVec3::new(f.side.x, f.speed, f.side.z) / 20.0).length_squared() > 1.0 {
+            let (from, to) = (start + half, f.pos + half);
+            let steps = ((to - from).length() * 8.0).ceil().max(1.0) as u32;
+            let crossed = (0..=steps)
+                .map(|i| from.lerp(to, f64::from(i) / f64::from(steps)).floor().as_ivec3())
+                .find(|&c| self.get_block(c).is_some_and(waterlog::holds_source));
+            if let Some(c) = crossed {
+                (cell, in_water) = (c, true);
+            }
+        }
+        if !on_ground && !in_water {
+            if self.falling_expired(f) {
+                return Step::Gone;
+            }
+            let drag = AIR_DRAG.powf(dt * 20.0);
+            f.speed *= drag;
+            f.side *= drag;
+            if f.side.length_squared() < 1.0e-10 {
+                f.side = DVec3::ZERO;
+            }
+            return Step::Falls;
+        }
+        // R8c: at rest inside a portal it waits a tick for its portal step
+        // (Java's goes in the same tick); still there after that, it lands
+        // (and drops).
+        if !f.resting && f.portal_cooldown == 0 && self.get_block(cell).is_some_and(is_portal_cell) {
+            (f.speed, f.resting) = (0.0, true);
+            return Step::Falls;
+        }
+        Step::Lands { cell, in_water }
+    }
+
+    /// `Entity.move` for a block falling straight down its column: to the
+    /// highest shape under it, so a fast one never tunnels through a floor.
+    /// Whether it came to rest; `None` over a chunk that isn't loaded.
+    fn fall_in_column(&self, f: &mut FallingBlock, dt: f64) -> Option<bool> {
+        let cell = (f.pos + DVec3::new(0.5, 0.0, 0.5)).floor().as_ivec3();
+        let context = context_of(f);
+        // Its box is 0.98 wide: a shape that keeps to the cell's edge misses it.
+        let meets = |lo: DVec3, hi: DVec3| {
+            let (x, z) = (f64::from(cell.x), f64::from(cell.z));
+            lo.x < x + 0.99 && hi.x > x + 0.01 && lo.z < z + 0.99 && hi.z > z + 0.01
+        };
+        let mut target = f.pos.y - f.speed * dt;
+        if f.webbed {
+            target = f.pos.y - f.speed * dt * WEB_SPEED.y;
+            (f.speed, f.webbed) = (0.0, false);
+        }
+        // Launched up by a slime block or a bubble column: it stops under
+        // whatever it would rise into.
+        if target > f.pos.y {
+            let top = IVec3::new(cell.x, (target + FALLING_SHAPE.height).floor() as i32, cell.z);
+            let mut open = true;
+            match self.block_or_void(top) {
+                Some(b) if top.y > cell.y => boxes(self, top, b, context, |lo, hi| open &= !meets(lo, hi)),
+                Some(_) => {}
+                None => open = false,
+            }
+            if open {
+                f.pos.y = target;
+            } else {
+                f.speed = 0.0;
+            }
+            return Some(false);
+        }
+        let mut floor: Option<f64> = None;
+        let mut y = cell.y;
+        // A fence's shape reaches half a block into the cell above it.
+        while f64::from(y) + 1.5 > target && floor.is_none_or(|h| h < f64::from(y) + 1.5) {
+            let p = IVec3::new(cell.x, y, cell.z);
+            // v1.14 Track 3: out of the world it falls on through the void
+            // until `falling_expired`.
+            match self.block_or_void(p) {
+                Some(b) => boxes(self, p, b, context, |lo, hi| {
+                    if meets(lo, hi) && hi.y <= f.pos.y + 1.0e-7 && hi.y > target {
+                        floor = Some(floor.map_or(hi.y, |h| h.max(hi.y)));
                     }
-                    Some(Some(worn)) => block = worn,
-                    None => {}
-                }
-                if self.get_block(p).is_some_and(can_fall_into) {
-                    self.env_cue(p, crate::env_cues::Cue::AnvilLand);
-                }
+                }),
+                None if floor.is_none() && f64::from(y) + 1.0 > target => return None,
+                None => break,
             }
-            // BrushableBlock disables placement and drops after falling.
-            if super::archaeology::owns(block.0) {
-                // v1.0 Track 9: `BrushableBlock.onBrokenAfterFall` posts
-                // `block_destroy` at the falling block's centre.
-                let centre = fell.pos + glam::DVec3::Y * 0.49;
-                let none = super::vibration::EventSource::NONE;
-                self.emit_game_event(centre, super::vibration::GameEvent::BlockDestroy, none, None);
-                continue;
-            }
-            // Pointed dripstone breaks where it lands (`onBrokenAfterFall`).
-            if self.stalactite_landed(p, &fell) {
-                continue;
-            }
-            // FallingBlockEntity only places scaffolding when canSurvive succeeds.
-            // An unloaded support neighbour isn't proof it can't: place it
-            // and let its scheduled tick decide once the chunk loads.
-            let scaffold = super::scaffolding::is_scaffolding(block);
-            let unknown = [IVec3::NEG_Y, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z]
-                .into_iter()
-                .any(|d| self.get_block(p + d).is_none());
-            if scaffold && !unknown && super::scaffolding::distance(|q| self.get_block(q), p) == 7 {
-                // v1.0 R2: `spawnAtLocation(block)` with `entity_drops`.
-                self.drop_fallen(p, block);
-                continue;
-            }
-            if scaffold && unknown {
-                self.schedule_redstone(p, 1, 0);
-            }
-            // Something may have been built in the way since: v1.0 R2,
-            // `mayReplace` fails and it drops as an item (`entity_drops`).
-            match self.get_block(p) {
-                Some(here) if can_fall_into(here) => {
-                    self.edit(p, self.solidify_powder(p, block), true);
-                    self.settle(p);
-                }
-                Some(_) => {
-                    // v1.14 Track 1: `callOnBrokenAfterFall`, with the item.
-                    if block.is_anvil() && self.rules.entity_drops {
-                        self.env_cue(p, crate::env_cues::Cue::AnvilDestroy);
+            y -= 1;
+        }
+        f.pos.y = floor.unwrap_or(target);
+        if floor.is_some() {
+            f.speed = 0.0;
+        }
+        Some(floor.is_some())
+    }
+
+    /// The block `f` came down on (`getOnPosLegacy`): the one 0.2 under it, or
+    /// the fence or wall that reaches up to it from the cell below.
+    fn fell_on(&self, f: &FallingBlock) -> Option<Block> {
+        let at = (f.pos + DVec3::new(0.5, -0.2, 0.5)).floor().as_ivec3();
+        let b = self.get_block(at)?;
+        if b != Block::AIR {
+            return Some(b);
+        }
+        let fence = self.get_block(at - IVec3::Y)?;
+        let mut holds = false;
+        boxes(self, at - IVec3::Y, fence, context_of(f), |_, hi| holds |= (hi.y - f.pos.y).abs() < 1.0e-6);
+        holds.then_some(fence)
+    }
+
+    /// How far `f` fell for the block it landed on (`Block.fallOn`): two and
+    /// a half further on a stalagmite's tip, half as far on a bed or a shelf
+    /// mushroom, and nowhere in powder snow.
+    pub(super) fn fall_distance_on_landing(&self, f: &FallingBlock) -> f64 {
+        let fell = f.from_y - f.pos.y;
+        match self.fell_on(f) {
+            _ if fell <= 0.0 => 0.0,
+            Some(super::scaffolding::POWDER_SNOW) => 0.0,
+            Some(b) if super::speleothem::stalagmite_tip(b) => fell + super::speleothem::STALAGMITE_FALL_EXTRA,
+            Some(b) if b.is_bed() || super::gen5_blocks::shelf_of(b).is_some() => fell * 0.5,
+            _ => fell,
+        }
+    }
+
+    /// `applyEffectsFromBlocks` after a move from `start`: what the cells it
+    /// touched on the way do to it, and it to them.
+    fn falling_inside_blocks(&mut self, f: &mut FallingBlock, start: DVec3) {
+        let half = DVec3::new(0.5, 0.0, 0.5);
+        let (a, b) = (FALLING_SHAPE.aabb(start + half), f.aabb());
+        let (min, max) = (a.0.min(b.0), a.1.max(b.1));
+        let (lo, hi) = ((min + 1.0e-5).floor().as_ivec3(), (max - 1.0e-5).floor().as_ivec3());
+        // Its middle's way, which the blocks that stop a fall ask for.
+        let middle = (f.pos + half).floor().as_ivec3();
+        let top = start.y.max(f.pos.y);
+        let mut pressed = false;
+        for y in lo.y..=hi.y {
+            for z in lo.z..=hi.z {
+                for x in lo.x..=hi.x {
+                    let p = IVec3::new(x, y, z);
+                    let Some(b) = self.get_block(p).filter(|&b| b != Block::AIR) else { continue };
+                    f.doused |= b.holds_water();
+                    pressed |= super::redstone_contacts::contact_block(b);
+                    match b {
+                        // `FrogspawnBlock.entityInside`: `destroyBlock(pos, false)`.
+                        super::frog_blocks::FROGSPAWN => {
+                            self.edit(p, Block::AIR, false);
+                            self.post_destroyed(p, b);
+                            self.destroy_effects(p, b);
+                        }
+                        // `WebBlock.entityInside`: `makeStuckInBlock`.
+                        Block::COBWEB => (f.webbed, f.from_y) = (true, top),
+                        _ => {}
                     }
-                    self.drop_fallen(p, block);
+                    if (x, z) == (middle.x, middle.z) && f64::from(y) <= top && resets_fall(b) {
+                        f.from_y = top;
+                    }
                 }
+            }
+        }
+        // `EntityFluidInteraction.getFallDistanceMultiplier`: 0 in water.
+        if f.doused {
+            f.from_y = f.pos.y;
+        }
+        // Pressure plates and strings on its way, for the next
+        // [`World::redstone_contacts`].
+        if pressed {
+            self.redstone.fell_through.push((min, max));
+        }
+        // `BubbleColumnBlock.entityInside`.
+        if let Some(dy) = super::bubble::apply(|p| self.get_block(p), min, max, -f.speed / 20.0) {
+            (f.speed, f.from_y) = (-dy * 20.0, f.pos.y);
+        }
+    }
+
+    /// The landing half of `FallingBlockEntity.tick`: the block goes back in
+    /// the grid at `p` if what is there gives way and it can stay, and
+    /// breaks into its item otherwise. False while a moving piston has the
+    /// cell: it waits.
+    fn land_falling(&mut self, f: &mut FallingBlock, p: IVec3, in_water: bool) -> bool {
+        // `Block block = blockState.getBlock()`, before the landing wears an
+        // anvil: the item is of the block that fell.
+        let fell = f.block;
+        // `BrushableBlock` disables placement and drops after falling
+        // (`cancelDrop`).
+        let mut cancelled = super::archaeology::owns(fell.0) || f.worn_out;
+        // `causeFallDamage`: an anvil that fell more than a block may land
+        // one step more worn, or break. v1.0 second gap round R15: it hurts
+        // the living entities in its box (2 a block past the first, at most
+        // 40, as the `falling_anvil` damage type), and plays level event
+        // 1031 as it lands (`AnvilBlock.onLand`) or 1029 as it breaks
+        // (`onBrokenAfterFall`).
+        if fell.is_anvil() {
+            let roll = (self.roll() >> 40) as f32 / (1u64 << 24) as f32;
+            let (damage, wear) = crate::enchant::falling_anvil_landing(fell, self.fall_distance_on_landing(f), roll);
+            if damage > 0.0 {
+                self.anvil_hit(p, damage);
+            }
+            match wear {
+                Some(None) => cancelled = true,
+                Some(Some(worn)) => f.block = worn,
                 None => {}
             }
         }
+        let here = self.block_or_void(p).unwrap_or(Block::STONE);
+        if here == super::redstone_blocks::MOVING {
+            (f.speed, f.side, f.from_y) = (0.0, f.side * 0.7, f.pos.y);
+            f.worn_out = cancelled;
+            return false;
+        }
+        if cancelled {
+            if fell.is_anvil() {
+                self.env_cue(p, crate::env_cues::Cue::AnvilDestroy);
+            } else {
+                // v1.0 Track 9: `BrushableBlock.onBrokenAfterFall` breaks
+                // for all to see and hear, and posts `block_destroy`, at the
+                // falling block's centre.
+                let centre = f.pos + DVec3::new(0.5, FALLING_SHAPE.height / 2.0, 0.5);
+                self.destroy_effects(centre.floor().as_ivec3(), fell);
+                self.emit_game_event(centre, GameEvent::BlockDestroy, EventSource::NONE, None);
+            }
+            return true;
+        }
+        // Pointed dripstone can't stay on its tip (`canSurvive`).
+        if self.stalactite_landed(p, f) {
+            return true;
+        }
+        // Scaffolding neither, too far from a post. An unloaded support
+        // neighbour isn't proof of that: place it and let its scheduled tick
+        // decide once the chunk loads.
+        let mut survives = true;
+        if super::scaffolding::is_scaffolding(fell) {
+            if [IVec3::NEG_Y, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z]
+                .into_iter()
+                .any(|d| self.get_block(p + d).is_none())
+            {
+                self.schedule_redstone(p, 1, 0);
+            } else {
+                survives = super::scaffolding::distance(|q| self.get_block(q), p) != 7;
+            }
+        }
+        // `wouldContinueFalling`: at rest on a ledge's edge or on a boat, with
+        // nothing under the cell itself.
+        let nothing_under = !in_water && self.block_or_void(p - IVec3::Y).is_some_and(yielding::free);
+        if survives && !nothing_under && yielding::gives_way(here) {
+            // Outside the build height nothing is placed, and it breaks too.
+            let block = self.solidify_powder(p, f.block);
+            if self.edit(p, block, true) {
+                if fell.is_anvil() {
+                    self.env_cue(p, crate::env_cues::Cue::AnvilLand);
+                }
+                self.settle(p);
+                return true;
+            }
+        }
+        if self.rules.entity_drops {
+            // v1.14 Track 1: `callOnBrokenAfterFall`, with the item.
+            if fell.is_anvil() {
+                self.env_cue(p, crate::env_cues::Cue::AnvilDestroy);
+            }
+            self.drop_fallen(p, fell);
+        }
+        true
     }
 
     /// v1.2 Track 4 (GEN-04c): `FallingBlockEntity.tick`'s limit for a
@@ -632,14 +886,18 @@ impl World {
     }
 
     /// v1.0 R2: `FallingBlockEntity`'s `spawnAtLocation(block)` for a block
-    /// that couldn't settle: its own item, only with `entity_drops`.
-    /// The item is the block's own (its loot, without a tool), whatever
-    /// `block_drops` is.
+    /// that couldn't settle: its own item, only with `entity_drops`. No loot
+    /// table has a say (gravel is gravel, never flint), nor `block_drops`.
     pub(in crate::world) fn drop_fallen(&mut self, p: IVec3, block: Block) {
-        if self.rules.entity_drops {
+        if !self.rules.entity_drops {
+            return;
+        }
+        if crate::mods::content::owns_state(block.0) {
             let tile = std::mem::replace(&mut self.tile_drops, true);
             self.spill_block(p, block);
             self.tile_drops = tile;
+        } else if let Some(item) = block.canonical().drop() {
+            self.drops.push((p, crate::inventory::Stack::new(item, 1)));
         }
     }
 
@@ -691,19 +949,9 @@ impl World {
 
     /// v1.0 final F9: one step of a falling block that left the grid: its
     /// 0.98 box moves through `physics` with the falling block's collision
-    /// context (powder snow holds it), then 0.98 drag a tick on its
-    /// sideways speed. Returns the cell it lands in (`blockPosition`, the
-    /// cell its bottom centre is in) once it is on the ground, or a
-    /// concrete powder's in water; `Some(None)` when it landed with that
-    /// cell's floor free (on a ledge's edge): `wouldContinueFalling`, so
-    /// Java drops it as an item. It waits while the cell below it isn't
-    /// loaded.
-    fn move_falling_box(
-        &mut self,
-        f: &mut FallingBlock,
-        dt: f64,
-        solids: &[crate::physics::EntityBox],
-    ) -> Option<Option<IVec3>> {
+    /// context (powder snow holds it). Whether it is on the ground; `None`
+    /// while the cell below it isn't loaded.
+    fn move_falling_box(&mut self, f: &mut FallingBlock, dt: f64, solids: &[EntityBox]) -> Option<bool> {
         let half = DVec3::new(0.5, 0.0, 0.5);
         let mut feet = f.pos + half;
         let cell = feet.floor().as_ivec3();
@@ -712,17 +960,20 @@ impl World {
             return None;
         }
         let mut vel = DVec3::new(f.side.x, -f.speed, f.side.z);
-        let context = crate::physics::CollisionContext {
-            falling_block: true,
-            ..crate::physics::CollisionContext::entity(feet.y, 0.0, false)
-        };
-        let delta = vel * dt;
-        let start = feet;
+        let context = context_of(f);
+        let mut delta = vel * dt;
+        let webbed = std::mem::take(&mut f.webbed);
+        if webbed {
+            delta *= WEB_SPEED;
+        }
         // v1.2 Track 4 (PLY-02c): `Entity.collide` meets the boxes of the
         // entities it collides with too (boats, living shulkers, still
         // happy ghasts).
         let hit =
             crate::physics::move_box_with(&*self, &mut feet, &mut vel, delta, FALLING_SHAPE, Some(context), solids);
+        if webbed {
+            vel = DVec3::ZERO;
+        }
         // v1.2 Track 4 (PLY-02c): `applyEffectsFromBlocks` after the move:
         // honey's side slows its fall (`HoneyBlock.entityInside`; a falling
         // block plays no slide effects).
@@ -730,43 +981,35 @@ impl World {
             vel = slide * 20.0;
             f.from_y = feet.y;
         }
+        if hit.on_ground {
+            feet.y = self.rest_height(feet, context);
+        }
         f.pos = feet - half;
         f.speed = -vel.y;
-        f.side = DVec3::new(vel.x, 0.0, vel.z) * 0.98f64.powf(dt * 20.0);
-        if f.side.length_squared() < 1.0e-10 {
-            f.side = DVec3::ZERO;
-        }
-        let mut cell = feet.floor().as_ivec3();
-        let mut here = self.get_block(cell);
-        // `FallingBlockEntity.tick`: concrete powder moving over a block a
-        // tick clips its move (`ClipContext.Fluid.SOURCE_ONLY`: a water
-        // source or bubble column; a waterlogged block's own shape stops it
-        // first) and lands in the first it crossed (v1.2 integration,
-        // review S3 and S8).
-        if f.block.concrete_powder_color().is_some() && (vel / 20.0).length_squared() > 1.0 {
-            let steps = ((feet - start).length() * 8.0).ceil().max(1.0) as u32;
-            if let Some((c, b)) =
-                (1..=steps).map(|i| start.lerp(feet, f64::from(i) / f64::from(steps)).floor().as_ivec3()).find_map(
-                    |c| self.get_block(c).filter(|&b| b == Block::WATER || super::bubble::is_column(b)).map(|b| (c, b)),
-                )
-            {
-                (cell, here) = (c, Some(b));
+        f.side = DVec3::new(vel.x, 0.0, vel.z);
+        Some(hit.on_ground)
+    }
+
+    /// Where a box the game's collision stopped at `feet` is in Java: lower
+    /// if all that holds it up are blocks of [`low_top`].
+    fn rest_height(&self, feet: DVec3, context: CollisionContext) -> f64 {
+        let (min, max) = FALLING_SHAPE.aabb(feet);
+        let y = (feet.y - 1.0e-6).floor() as i32;
+        let mut top: Option<f64> = None;
+        let mut low = false;
+        for z in min.z.floor() as i32..=max.z.floor() as i32 {
+            for x in min.x.floor() as i32..=max.x.floor() as i32 {
+                let p = IVec3::new(x, y, z);
+                let Some(b) = self.block_or_void(p) else { continue };
+                low |= low_top(b).is_some();
+                boxes(self, p, b, context, |lo, hi| {
+                    if lo.x < max.x && hi.x > min.x && lo.z < max.z && hi.z > min.z && hi.y <= feet.y + 1.0e-6 {
+                        top = Some(top.map_or(hi.y, |t: f64| t.max(hi.y)));
+                    }
+                });
             }
         }
-        if here == Some(super::frog_blocks::FROGSPAWN) {
-            self.edit(cell, Block::AIR, false);
-        }
-        let wet = f.block.concrete_powder_color().is_some() && here.is_some_and(Block::is_water);
-        if !hit.on_ground && !wet {
-            return None;
-        }
-        if !wet && self.block_or_void(cell - IVec3::Y).is_some_and(can_fall_into) {
-            // `spawnAtLocation(block)`: the block's own item, with
-            // `entity_drops` (v1.0 R2).
-            self.drop_fallen(cell, f.block);
-            return Some(None);
-        }
-        Some(Some(cell))
+        if low { top.unwrap_or(feet.y) } else { feet.y }
     }
 
     pub fn falling_blocks(&self) -> &[FallingBlock] {
@@ -808,14 +1051,7 @@ impl World {
             return;
         }
         let p = (f.pos + DVec3::new(0.5, 0.0, 0.5)).floor().as_ivec3();
-        match self.get_block(p) {
-            Some(here) if can_fall_into(here) && !self.block_or_void(p - IVec3::Y).is_some_and(can_fall_into) => {
-                self.edit(p, self.solidify_powder(p, f.block), true);
-                self.settle(p);
-            }
-            Some(_) => self.drop_fallen(p, f.block),
-            None => {}
-        }
+        self.land_falling(&mut { *f }, p, false);
     }
 
     /// v1.0 second gap round R8b: a falling block arrives through a portal
@@ -826,7 +1062,8 @@ impl World {
         let pos = feet - DVec3::new(0.5, 0.0, 0.5);
         f.from_y += pos.y - f.pos.y;
         (f.pos, f.previous_pos) = (pos, pos);
-        f.speed = (-vel.y).clamp(0.0, TERMINAL_SPEED);
+        // Up, too: a bubble column can send one through a gateway.
+        f.speed = (-vel.y).clamp(-TERMINAL_SPEED, TERMINAL_SPEED);
         f.side = DVec3::new(vel.x, 0.0, vel.z);
         f.portal_cooldown = cooldown;
         f.resting = false;
