@@ -242,6 +242,10 @@ impl Game {
             // meanwhile get their numbers, by which guests know them.
             self.mobs.entities.ensure_mob_ids();
             self.mobs.entities.sync_chunk_entities(&mut self.world);
+            // Nothing is drawn between two places it isn't moving between
+            // (`getGameTimeDeltaPartialTick` for what is frozen).
+            self.mobs.entities.snapshot_positions();
+            self.world.snapshot_falling_positions();
             self.tick_particles();
             return;
         }

@@ -3987,10 +3987,15 @@ impl Game {
                 let max_size = if matches!(kind, MobKind::MagmaCube | MobKind::Slime) { 127.0 } else { 4.0 };
                 mob.size = f(11).unwrap_or(1.0).clamp(1.0, max_size) as u8;
                 mob.baby = f(12) == Some(1.0);
-                if let Some(tick) = m["m"][13].as_u64().and_then(|t| u32::try_from(t).ok()) {
+                // v1.14: `ClientLevel.tickEntities` leaves out what is frozen
+                // (`isEntityFrozen`): in a frozen game a mob moves on only
+                // with the host's own (a `/tick step`).
+                let tick = m["m"][13].as_u64().and_then(|t| u32::try_from(t).ok());
+                let still = !self.tick_rate.runs_normally() && (!known || tick == Some(mob.tick_count));
+                if let Some(tick) = tick {
                     // animate_replica advances the clock once, including on
                     // first sight and after a gap in the stream.
-                    mob.tick_count = tick.wrapping_sub(1);
+                    mob.tick_count = tick.wrapping_sub(u32::from(!still));
                 }
                 mob.apply_lan_look(m);
                 mob.set_offer_flower_tick(m["flower"].as_i64().map_or(0, |t| t.clamp(0, 400) as i32));
@@ -4017,7 +4022,9 @@ impl Game {
                     None
                 };
                 mob.riding = m["r"].as_u64().and_then(|r| u32::try_from(r).ok());
-                mob.animate_replica(voxelcraft::simulation::TICK_SECONDS as f32);
+                if !still {
+                    mob.animate_replica(voxelcraft::simulation::TICK_SECONDS as f32);
+                }
                 // Between full looks derive the walk from movement. On a
                 // refresh take the host's result for this tick instead.
                 if m["walk"].is_array() || m["look"].is_object() || mob.hurt > 0.0 {
