@@ -7,6 +7,7 @@ pub mod difficulty;
 pub mod effects;
 pub mod experience;
 pub mod lighting;
+pub mod sleep;
 pub mod survival;
 pub mod tick_rate;
 pub mod weather;

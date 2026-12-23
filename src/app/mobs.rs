@@ -432,7 +432,7 @@ impl Game {
             time_since_rest: self.session.vitals.time_since_rest,
             // R11c: `isSleeping` and `getSleepTimer()` (cats relax on it).
             sleeping: self.session.sleeping.is_some(),
-            sleep_ticks: self.session.sleeping.map_or(0, |t| (t * 20.0) as u32),
+            sleep_ticks: self.session.sleep_ticks(),
             flying: self.session.player.flying,
             in_powder_snow: self.session.player.in_powder_snow,
             sprinting: self.session.player.sprinting,
@@ -492,6 +492,18 @@ impl Game {
         }
     }
 
+    /// v1.14 Track 4: `ServerLevel.tickCustomSpawners`' village siege, in
+    /// the Overworld whether or not anyone is there.
+    pub(super) fn tick_siege(&mut self, ctx: &entity::Ctx) {
+        if self.dimension != crate::world::terrain::Dimension::Overworld || !self.gamerules.bool("spawn_mobs") {
+            return;
+        }
+        let clock = self.day_count.saturating_mul(24_000) + (self.day_time * 24_000.0).round() as i64;
+        let enemies = self.gamerules.bool("spawn_monsters")
+            && self.difficulty != crate::simulation::difficulty::Difficulty::Peaceful;
+        self.mobs.entities.siege_tick(&self.world, ctx, clock, enemies);
+    }
+
     pub(super) fn update_mobs(&mut self, dt: f64) {
         // Entities leave the level with their chunk and return when it loads.
         self.mobs.entities.sync_chunk_entities(&mut self.world);
@@ -535,6 +547,9 @@ impl Game {
         self.mobs.entities.player_beds.clear();
         // v1.12 Track 1: not a host in another level's bed.
         self.mobs.entities.player_beds.extend(self.session.sleeping_bed().filter(|_| self.host_here()));
+        // v1.14 Track 4: the beds of everyone else in this level.
+        let others = self.agents.players.values().filter(|b| b.active);
+        self.mobs.entities.player_beds.extend(others.filter_map(|b| b.agent.session.sleeping_bed()));
         // Trading screens claim a customer as they open. Rebuilding owners
         // from UI state here could undo a raid's or bell's cancellation.
         let attended = self.host_here();
@@ -601,6 +616,7 @@ impl Game {
             views.extend(self.agents.loot_views().filter(|(id, _)| ctx.players.iter().any(|t| t.id == *id)));
             self.mobs.entities.set_loot_players(views);
         }
+        self.tick_siege(&ctx);
         let mut events = self.mobs.entities.update_world(dt, &mut self.world, &ctx, self.difficulty);
         // v1.3 Track 2 (MOB-05c): `TradeWithPlayerGoal.stop` calls
         // `setTradingPlayer(null)`, closing the owning player's trade screen

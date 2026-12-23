@@ -422,6 +422,11 @@ impl Game {
             // What the guests' mobs spawn by and their clients are sent.
             self.world.update_block_light();
         }
+        // v1.14 Track 4: its players pass their own night (`ServerLevel`'s
+        // `SleepStatus`), in a frozen game too.
+        if attended || self.straw_bed_waits() {
+            self.update_sleep();
+        }
         if frozen {
             if attended {
                 self.tick_level_players(dt);
@@ -528,6 +533,8 @@ impl Game {
             // leave with their chunks and come back with them.
             self.mobs.entities.sync_chunk_entities(&mut self.world);
             self.resolve_waiting();
+            let ctx = self.entity_ctx();
+            self.tick_siege(&ctx);
         }
         self.spawn_world_drops();
         self.take_pearl_tickets();

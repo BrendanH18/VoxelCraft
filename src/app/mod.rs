@@ -562,6 +562,9 @@ struct Game {
     /// v1.12 Track 1: every level's players as one server's
     /// ([`across_levels`]).
     across: across_levels::Across,
+    /// v1.14 Track 4: each dimension's sleepers (`ServerLevel.sleepStatus`),
+    /// in [`levels::order`].
+    sleepers: [voxelcraft::simulation::sleep::SleepStatus; 3],
     /// v1.0 final F11: the host's pearl landed in another level (its
     /// dimension and where): the host goes there after the levels tick.
     pearl_trip: Option<(Dimension, DVec3)>,

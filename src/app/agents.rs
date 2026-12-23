@@ -203,7 +203,7 @@ impl Agents {
             time_since_rest: b.agent.session.vitals.time_since_rest,
             // R11c: `isSleeping` and `getSleepTimer()` (cats relax on it).
             sleeping: b.agent.session.sleeping.is_some(),
-            sleep_ticks: b.agent.session.sleeping.map_or(0, |t| (t * 20.0) as u32),
+            sleep_ticks: b.agent.session.sleep_ticks(),
             flying: b.agent.session.player.flying,
             in_powder_snow: b.agent.session.player.in_powder_snow,
             sprinting: b.agent.session.player.sprinting,
