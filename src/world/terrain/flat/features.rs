@@ -145,6 +145,9 @@ pub(super) fn stays(b: Block, below: Block) -> bool {
         if dripleaf_of(c).is_some() { ob::BIG_DRIPLEAF } else { dripleaf_original(c).unwrap_or(c) }
     };
     let c = plain(b);
+    if c == Block::CACTUS {
+        return below == Block::CACTUS || jf::in_tag("sand", below);
+    }
     if matches!(c, ob::AZALEA | ob::FLOWERING_AZALEA | ob::SMALL_DRIPLEAF | ob::BIG_DRIPLEAF | ob::BIG_DRIPLEAF_STEM)
         && (matches!(below, Block::CLAY | ob::MOSS_BLOCK) || ob::dirt_like(below))
     {
@@ -234,7 +237,8 @@ impl Generator {
             level.end_step(step);
         }
         let mut out = std::mem::take(&mut level.out);
-        for c in out.changes.iter_mut().filter(|c| !c.now.is_opaque() && !stays(c.now, Block::AIR)) {
+        let rooted = |b: Block| (!b.is_opaque() || b == Block::CACTUS) && !stays(b, Block::AIR);
+        for c in out.changes.iter_mut().filter(|c| rooted(c.now)) {
             let below = level.get(c.at(chunk) - IVec3::Y);
             if stays(c.now, below) {
                 c.at |= STANDS;

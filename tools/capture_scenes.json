@@ -17643,6 +17643,18 @@
    "args": ["--world-type", "flat=overworld"]
   },
   {
+   "name": "superflat-stronghold",
+   "group": "superflat",
+   "description": "Overworld: a stronghold over the thin land, with what Java sets in air and no walls, and its portal room whole",
+   "seed": 12345,
+   "size": [1280, 720],
+   "render_distance": 6,
+   "pose": [-352, 44, -1776, 45, -28],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": ["--world-type", "flat=overworld"]
+  },
+  {
    "name": "superflat-snowy-kingdom",
    "group": "superflat",
    "description": "Snowy Kingdom: a snowy village with snow round its houses",

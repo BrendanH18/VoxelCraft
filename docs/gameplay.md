@@ -281,6 +281,14 @@ compact counter.
   turns back into water. New [Overworld structures](overworld-structures.md)
   include pyramids, temples, huts, igloos, outposts, shipwrecks, ocean ruins
   and monuments, with seeded loot and `/locate structure` support.
+- [Superflat worlds](overworld-terrain.md#superflat-worlds) are made of
+  layers of blocks. Java's nine presets, from Classic Flat to The Void, have
+  their own biome, structures and features, and any list of layers up to the
+  height limit works. A new world starts on dry ground near the origin, no
+  animals come with the land, slimes appear in slime chunks by day, and the
+  air only darkens at the very bottom of the world. The command line and a server's
+  `level-type` make one ([options](development.md#screenshots-and-scripted-scenes),
+  [server](lan.md#serverproperties)).
 - Farming and growth, driven by Minecraft-style random block ticks in the
   chunks within 128 blocks (each block is picked about once a minute).
   Breaking tall grass sometimes drops wheat seeds; till grass or dirt with

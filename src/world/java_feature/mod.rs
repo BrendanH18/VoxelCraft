@@ -727,6 +727,14 @@ pub fn survives(b: Block, level: &mut dyn Level, p: IVec3) -> bool {
     if c == ob::MOSS_CARPET || c == ob::PALE_MOSS_CARPET {
         return below != Block::AIR;
     }
+    if c == Block::CACTUS {
+        // `CactusBlock.canSurvive`: sand or cactus under it, nothing solid
+        // or hot beside it, dry above.
+        let free = |n: Block| !solid(n) && !n.is_lava();
+        return HORIZONTAL.iter().all(|d| free(level.get(p + *d)))
+            && (below == Block::CACTUS || in_tag("sand", below))
+            && !above.is_fluid();
+    }
     if c == ob::AZALEA || c == ob::FLOWERING_AZALEA {
         return b.can_stay_on(below) || below == Block::CLAY || below == ob::MOSS_BLOCK || ob::dirt_like(below);
     }

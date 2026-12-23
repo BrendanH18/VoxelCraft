@@ -201,6 +201,32 @@ either order. Details and the per-biome audit are in
   badlands, firefly bushes beside swamp water, short and tall dry grass in
   deserts and badlands, cactus flowers on cacti, melon patches in jungles.
 
+## Superflat worlds
+
+A Superflat Overworld (v1.14,
+[record](verification/2026-12-22-v1.14-track-14-superflat.md)) uses none of
+the above. `world::terrain::flat` lays the settings' layers from y = -64 up,
+the same in every column, and answers every question about the land from
+them. It has no noise, caves, aquifers or surface rules, its sea level is -63
+and its one biome is the settings'.
+
+- **Layers** fill up to y = 319. What neither blocks motion nor is a fluid (a
+  layer of snow, a carpet, flowers) is laid last and only into air, so houses
+  and trees stand on the ground under it.
+- **Features** are the biome's own, from Java's data
+  (`tests/fixtures/java/26.4.1/flat_features.json`), without its surface and
+  underground structures (monster rooms, wells, fossils). Trees, flowers, ores and springs come where the
+  preset asks for them: Tunnelers' Dream, Overworld and Desert. The Void has
+  its platform of stone.
+- **Lakes** of lava lie at the surface and underground where the settings ask
+  for them.
+- **Animals** don't come with the land. Slimes do come by day, since the
+  land is under y = 40 in most presets.
+
+The settings are part of the save and never change
+([saves](saves.md#a-worlds-type-and-options)). Hashes of a few columns of each
+preset are frozen in `src/world/terrain/flat/tests.rs`.
+
 ## Saves
 
 Saves now record `terrain=2`. Worlds made before 0.6 keep their edited

@@ -410,6 +410,9 @@ cargo run --release -- --bench --rd 8
 cargo run --release -- --bench-render --rd 8 --pose 0,100,0,0,-10
 ```
 
+`--bench` also times whole columns of each Superflat preset beside a Default
+world's (`generate world type ...`).
+
 Render distance uses **32-block chunks**: `--rd 8` spans 256 blocks,
 `--rd 16` spans 512 blocks. See [recorded results and rendering design](architecture.md#performance-design).
 
@@ -773,6 +776,8 @@ reproducible before/after scenes. Groups include the following.
 - The `edges` group captures `timber-roof` at 640 × 360 and
   2560 × 1440, and `timber-roof-smooth` at 640 × 360. Check the roof
   against the sky and the pixels inside the nearest wood grain.
+- `superflat`: the nine Superflat presets of seed 12345, each at one of its
+  structures, and Classic Flat's layers in a square hole.
 - `materials`: a stone and ore wall over deepslate, a torch-lit stone room's
   ceiling, a stepped grass and dirt hillside, a small forest, sand dunes, a
   palette wall of 32 common blocks, and `material-items`: material blocks

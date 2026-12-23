@@ -423,6 +423,44 @@ fn every_structure_of_every_preset_stands_in_its_land() {
     }
 }
 
+/// Over thin land a stronghold's rooms have no walls (`generateBox` with
+/// `skipAir`), its portal room is whole, and the water of its fountains is
+/// set flowing (`placeBlock`), with no floor to keep it.
+#[test]
+fn strongholds_hang_over_thin_land() {
+    use crate::world::stronghold::Kind;
+    let settings = FlatSettings { lakes: false, features: false, ..preset("overworld") };
+    let g = generator(SEED, settings.clone());
+    let (mut open, mut fountains) = (0, 0);
+    for i in 0..6 {
+        let start = g.strongholds.start(&g, i);
+        for s in g.strongholds.near(&g, start, start + 15) {
+            let box_ = s.pieces.iter().map(|p| p.bounds).reduce(|a, b| a.union(&b)).unwrap();
+            let (lo, hi) = (chunk_of(box_.min), chunk_of(box_.max));
+            let built = changes(&g, &settings, IVec2::new(lo.x, lo.z), IVec2::new(hi.x, hi.z));
+            let built: FxHashMap<IVec3, Block> = built.into_iter().collect();
+            let at = |p: IVec3| built.get(&p).copied().unwrap_or(Block::AIR);
+            for p in &s.pieces {
+                let corners = [p.bounds.min, p.bounds.max].map(at);
+                match p.kind {
+                    Kind::PortalRoom => assert!(corners.iter().all(|&b| b != Block::AIR), "{:?}", p.bounds),
+                    Kind::StairsDown => open += usize::from(corners == [Block::AIR; 2]),
+                    _ => {}
+                }
+            }
+            for x in lo.x..=hi.x {
+                for (y, z) in (0..=1).flat_map(|y| (lo.z..=hi.z).map(move |z| (y, z))) {
+                    for p in g.flat_ticks(IVec3::new(x, y, z)) {
+                        assert_eq!((at(p), at(p + IVec3::X)), (Block::WATER, Block::AIR), "{p}");
+                        fountains += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(open > 0 && fountains > 0, "{open} open stairs and {fountains} fountains");
+}
+
 /// `LakeFeature`: lava lakes, in a world that asks for them alone.
 #[test]
 fn lava_lakes_come_with_their_switch() {
@@ -468,7 +506,8 @@ fn every_biomes_features_grow_on_flat_land() {
         let land = Land { g: &g, chunks: Default::default() };
         for (p, b) in grown {
             let below = land.block(p - IVec3::Y).unwrap();
-            if !b.is_opaque() && !features::stays(b, below) {
+            // The game draws a cactus as a whole block.
+            if (!b.is_opaque() || b == Block::CACTUS) && !features::stays(b, below) {
                 floating.entry((biome.name(), b.name(), below.name())).or_insert(p);
             }
             if let Some((kind, upper)) = ob::double_of(b) {
@@ -545,7 +584,7 @@ fn generated_flat_chunks_stay_identical() {
             ("overworld", 0x731e_7250_ac27_1444),
             ("snowy_kingdom", 0x5f5d_e097_db7d_68a8),
             ("bottomless_pit", 0x01da_92ec_8ccc_72db),
-            ("desert", 0xeecf_f1e6_64e1_4a9d),
+            ("desert", 0xa96d_70f5_6c30_5f6e),
             ("redstone_ready", 0x786f_7b36_a9f5_a325),
             ("the_void", 0x8db7_3c4a_07c3_a6d4),
         ],
