@@ -253,6 +253,9 @@ Villagers that reach their bed snap onto the head half, face along it and lie wi
 head on the pillow (Java's sleeping pose: feet slid back `eyeHeight - 0.1`; the lying-down
 animation is not interpolated, and the render is covered by a pose test, not a screenshot).
 Villager-opened doors close again one second after no villager is within 1.6 blocks.
+A player who uses a bed a villager is asleep in turns it out: it stands up beside
+the bed and stays up for 100 ticks, and the player has to use the bed again to lie
+down (v1.14 Track 4; that time is saved as `woken`).
 
 Simplifications: procedural house templates/resident ages rather than vanilla
 NBT assets; residents walk Java ground paths to their walk targets and open
@@ -353,6 +356,18 @@ work/trading and walk to their claimed beds to hide for fifteen seconds.
 Hiding time survives saves. Bells are meeting POIs for trader spawning.
 Raid detection/glow is deferred with raids, and the fixed bell geometry does
 not yet swing. The existing floor-mounted model/orientation is retained.
+
+## Zombie sieges
+
+One Overworld night in ten, rolled at midnight (tick 18000), a siege is due
+(`VillageSiege`, v1.14 Track 4, [record](verification/2026-12-22-v1.14-track-4-nights.md)).
+It waits until a player who isn't a spectator stands in a village, picks a
+spot 32 blocks from them, and tries for a zombie round it every third tick,
+20 times. A zombie needs village ground that is dark enough, so a lit
+village meets fewer. There are no sieges in biomes tagged
+`#without_zombie_sieges` (mushroom fields), in Peaceful, or with
+`spawn_mobs` or `spawn_monsters` off, and daylight ends one. As in Java,
+none of it is saved: a world closed during the night forgets the siege.
 
 ## Wandering traders
 

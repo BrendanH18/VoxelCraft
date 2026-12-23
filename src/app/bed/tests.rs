@@ -215,8 +215,16 @@ fn a_hundred_ticks_in_bed_pass_the_night_into_the_next_day() {
     assert_eq!((n.session.sleeping, n.clock()), (None, 4 * 24_000 + 1));
     let pos = n.session.player.pos;
     assert!((pos.y - 64.0).abs() < 1e-6 && pos.floor().as_ivec3() != HEAD, "beside the bed: {pos}");
-    assert_eq!(n.popup(), "", "alone in the world nothing is said");
+    assert_eq!(n.popup(), "Sleeping through this night", "a game open to the LAN says so even with nobody in it");
     assert_eq!(n.session.waking, voxelcraft::simulation::sleep::WAKE_UP_TICKS as u8 - 1, "the view clears");
+    // `announceSleepStatus`: a single-player world that isn't published
+    // tells nobody.
+    n.lan.host = None;
+    n.day_time = MIDNIGHT;
+    n.session.player.pos = HERE;
+    n.use_bed(FOOT);
+    n.ticks(101);
+    assert_eq!((n.session.sleeping, n.day_count, n.popup().as_str()), (None, 5, ""));
 }
 
 #[test]
@@ -360,8 +368,16 @@ fn guests_sleep_in_the_overworld_while_the_host_is_in_the_nether() {
     assert_eq!((n.dimension, n.host_here()), (Dimension::Nether, true));
     // The host's own bed there would only blow up; nobody asks them.
     let i = n.level_index(Dimension::Overworld).unwrap();
+    // Insomnia: a bed that turns a player away gives them no rest, and
+    // lying down does, asleep or not (`ServerPlayer.startSleeping`).
+    n.player("Alex").vitals.time_since_rest = 90_000;
+    n.day_time = NOON;
+    assert!(!n.with_level(i, |g| g.agent_use_bed("Alex", FOOT)).0);
+    assert_eq!(n.player("Alex").vitals.time_since_rest, 90_000);
+    n.day_time = MIDNIGHT;
     let slept = n.with_level(i, |g| g.agent_use_bed("Alex", FOOT));
     assert_eq!(slept, (true, None));
+    assert_eq!(n.player("Alex").vitals.time_since_rest, 0);
     n.tick();
     assert_eq!(n.overlay("Alex").as_deref(), Some("Sleeping through this night"));
     assert_eq!(n.popup(), "", "the host is in another level");
@@ -370,6 +386,11 @@ fn guests_sleep_in_the_overworld_while_the_host_is_in_the_nether() {
     n.tick();
     assert_eq!((n.clock(), n.player("Alex").sleeping), (4 * 24_000 + 1, None));
     assert_eq!(n.levels[i].entities.player_beds, []);
+    n.ticks(40);
+    let alex = n.player("Alex");
+    let awake = alex.vitals.time_since_rest;
+    assert!((39..=41).contains(&awake), "counting again since the morning: {awake}");
+    assert_eq!(alex.stats.get(Custom::TimeSinceRest), awake, "the statistic phantoms go by");
     // A sleeper who leaves the game isn't counted, or left in the bed.
     n.day_time = MIDNIGHT;
     n.player("Alex").player.pos = HERE;

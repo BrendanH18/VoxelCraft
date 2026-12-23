@@ -2880,6 +2880,8 @@ impl Game {
                 Some(b) if voxelcraft::world::workstations::lectern(b.0).is_some_and(|(_, book, _)| book) => {
                     self.open_lectern(p);
                 }
+                // v1.14 Track 4: a bed is slept in, by a player beside it.
+                Some(b) if b.is_bed() || bed::is_straw(Some(b)) => self.use_bed(p),
                 // v1.0 R17c: a sign opens its front's editor.
                 Some(_) if self.world.sign_at(p).is_some() => {
                     self.open_sign_editor(p, true);

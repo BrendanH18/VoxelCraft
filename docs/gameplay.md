@@ -512,6 +512,17 @@ compact counter.
   the game keeps running behind it. With `immediate_respawn` on you respawn
   at once, in Hardcore as a spectator. Creative is immune to damage.
   Health and air are saved with the world
+- Beds follow Java 26.4.1 (v1.14 Track 4, [record](verification/2026-12-22-v1.14-track-4-nights.md)).
+  Using one within 3 blocks, with nothing solid over it, makes it your
+  respawn point at any hour ("Respawn point set" in chat). You lie down
+  only when it is dark, from a little after sunset (tick 12523 on a clear
+  day) or in a thunderstorm at any time, and, outside Creative, with no
+  monster within 8 blocks across and 5 up or down. Slimes, phantoms and calm
+  zombified piglins don't count. Falling asleep takes 100 ticks while the
+  view darkens; then it is the morning of the next day and the rain stops.
+  A hit, a jump or daylight gets you up. A villager asleep in the bed is
+  turned out first. With other players, `players_sleeping_percentage` of
+  those in the Overworld must sleep, wherever the host is
 - Hunger, like Minecraft: 10 drumsticks plus a hidden saturation buffer
   (5 at spawn). Exhaustion from sprinting (0.1 per block), swimming (0.01
   per block), jumping (0.05, 0.2 sprinting), mining (0.005), attacking
