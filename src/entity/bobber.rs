@@ -354,7 +354,13 @@ impl Bobber {
                 if self.biting {
                     vy -= 0.1 * f64::from(rng.next_f32()) * f64::from(rng.next_f32());
                 }
+                let waiting = !self.biting;
                 self.tick_bite(world, cell, rng);
+                // v1.14 Track 19: `onSyncedDataUpdated`: a bite pulls the
+                // hook under.
+                if waiting && self.biting {
+                    vy = -0.4 * f64::from(0.6 + rng.next_f32() * 0.4);
+                }
             } else {
                 self.out_of_water = (self.out_of_water + 1).min(10);
                 vy -= 0.03;
@@ -889,6 +895,30 @@ mod tests {
         let mean = heights.iter().sum::<f64>() / heights.len() as f64;
         assert!((mean - (1.0 + 8.0 / 9.0)).abs() < 0.15, "rides the surface at {mean}");
         assert!(heights.iter().all(|y| (1.4..2.2).contains(y)), "bounded bob");
+    }
+
+    /// v1.14 Track 19: `onSyncedDataUpdated`: a bite pulls the hook 0.24 to
+    /// 0.4 of a block down in its tick, and the spring brings it back.
+    #[test]
+    fn a_bite_pulls_the_hook_under() {
+        let world = pond();
+        let mut rng = Rng::new(8);
+        let mut bobber = Bobber::cast(PlayerId::HOST, DVec3::new(0.5, 1.8, 0.5), DVec3::NEG_Y, 0, 0, &mut rng);
+        bobber.state = State::Bobbing;
+        bobber.vel = DVec3::ZERO;
+        bobber.time_until_hooked = 1;
+        let ctx = host_ctx();
+        let mut tick = |b: &mut Bobber| {
+            let from = b.pos.y;
+            assert!(b.update(0.05, &world, &mut rng, &ctx, &[], &MobIndex::default(), &Default::default()));
+            b.pos.y - from
+        };
+        let mut fell = 0.0;
+        while !bobber.biting {
+            fell = tick(&mut bobber);
+        }
+        assert!((-0.4..=-0.24).contains(&fell), "{fell}");
+        assert!(tick(&mut bobber) < -0.1, "and on for a while");
     }
 
     /// R13: the catch is rolled from the world's `minecraft:gameplay/fishing`

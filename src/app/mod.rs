@@ -35,6 +35,7 @@ mod dimension;
 mod distortion;
 mod doors;
 mod enchanting;
+mod fishing_lines;
 mod flight;
 mod focus_nav;
 mod fov;
@@ -3559,7 +3560,9 @@ impl Game {
         let caster_light =
             scene.caster_light(&self.settings, camera, self.renderer.sun_supported && self.dimension.has_sky());
         let visible = crate::render::pose_filter(forward, view_effect, fov_y, viewports[0], caster_light);
-        let sight = crate::entity::model::MobView { forward, visible: Some(&visible) };
+        // v1.14 Track 19: what flies takes the light of its place.
+        let light = |pos| fishing_lines::light_at(&self.world, pos);
+        let sight = crate::entity::model::MobView { forward, visible: Some(&visible), light: Some(&light) };
         self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, alpha);
         // `Minecraft.shouldEntityAppearGlowing`: Highlight Players.
         let outlined = self.session.mode == GameMode::Spectator && self.held(keys::Action::SpectatorOutlines);

@@ -41,6 +41,16 @@ pub struct Pearl {
 }
 
 impl Pearl {
+    /// v1.14 Track 19: `Entity.tickCount`, for how it is drawn.
+    pub(super) fn ticks(&self) -> u32 {
+        (self.age * 20.0).round() as u32
+    }
+
+    /// v1.14 Track 19: a guest's copy, `ticks` old.
+    pub(super) fn set_ticks(&mut self, ticks: u32) {
+        self.age = ticks as f32 / 20.0;
+    }
+
     /// v1.0 final F11: the end of `ThrownEnderpearl.tick`: the chunk to
     /// (re)place its owner's `ENDER_PEARL` ticket at
     /// (`registerAndUpdateEnderPearlTicket`, radius 2, which also resets

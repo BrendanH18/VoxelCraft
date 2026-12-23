@@ -450,15 +450,14 @@ fn transformed_vertices(
         let n = t.transform_vector3(normal).normalize_or_zero();
         let vertical = if n.y > 0.0 { FACE_SHADE[2] } else { FACE_SHADE[3] };
         let shade = n.y * n.y * vertical + n.x * n.x * FACE_SHADE[0] + n.z * n.z * FACE_SHADE[4];
-        for i in [0, 1, 2, 2, 3, 0] {
-            out.push(BlockVertex {
-                pos: t.transform_point3(corners[i]).to_array(),
-                uv: uv[i],
-                layer: layer as u32,
-                light: [m.sky_light, shade, m.block_light],
-                tint,
-            });
-        }
+        let v = std::array::from_fn::<_, 4, _>(|i| BlockVertex {
+            pos: t.transform_point3(corners[i]).to_array(),
+            uv: uv[i],
+            layer: layer as u32,
+            light: [m.sky_light, shade, m.block_light],
+            tint,
+        });
+        out.extend_from_slice(&[v[0], v[1], v[2], v[2], v[3], v[0]]);
     };
     // v1.0 gap track 6d: a hand holds the trident's and spyglass's in-hand models.
     let hand = |c| c == voxelcraft::content::item_models::Context::ThirdPersonRightHand;

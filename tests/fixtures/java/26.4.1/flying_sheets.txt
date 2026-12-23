@@ -1,0 +1,7 @@
+experience/experience_orb 64 64
+fishing/fishing_hook 8 8
+llama/llama_spit 64 32
+projectiles/arrow 32 32
+projectiles/arrow_spectral 32 32
+projectiles/arrow_tipped 32 32
+trident/trident 32 32

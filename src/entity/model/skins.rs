@@ -42,6 +42,8 @@ pub use water::{
     PUFFERFISH, SALMON, SQUID, SQUID_BABY, TADPOLE, TROPICAL_A, TROPICAL_A_PATTERN, TROPICAL_B, TROPICAL_B_PATTERN,
     TURTLE, TURTLE_BABY,
 };
+// v1.14 Track 19: arrows, the trident, the hook, the orbs and the rest.
+pub mod flying;
 
 /// The mob atlas's size in texels: 12 MiB on the GPU and as much for
 /// [`atlas`]'s copy. v1.14: twice as wide (it was 1024 × 2048), because
@@ -223,7 +225,7 @@ pub const STRIDER_COLD_BABY: Tex = STRIDER_BABY + 1;
 /// ([`monsters`]).
 pub const LAND_AIR: Tex = MONSTERS_LAST + 1;
 /// How many textures the atlas holds.
-pub const COUNT: usize = projectiles::LAST as usize + 1;
+pub const COUNT: usize = flying::LAST as usize + 1;
 
 /// Each texture's size: its `LayerDefinition`'s (`VillagerModel`,
 /// `ZombieVillagerModel`, `BabyVillagerModel`, `BabyZombieVillagerModel`,
@@ -243,6 +245,8 @@ pub const fn size(t: Tex) -> [usize; 2] {
         water::size_of(t)
     } else if projectiles::has(t) {
         projectiles::size_of(t)
+    } else if flying::has(t) {
+        flying::size_of(t)
     } else if t >= ENDERMAN && t <= STRIDER_COLD_BABY {
         nether_end_size(t)
     } else if t >= LLAMA && t < LLAMA_BABY {
@@ -304,6 +308,7 @@ pub fn java_path(t: Tex) -> String {
     match t {
         t if water::has(t) => water::path_of(t),
         t if projectiles::has(t) => projectiles::path_of(t),
+        t if flying::has(t) => flying::path_of(t),
         VILLAGER => "villager/villager".into(),
         ZOMBIE_VILLAGER => "zombie_villager/zombie_villager".into(),
         t if t < ZOMBIE_VILLAGER_TYPE => format!("villager/type/{}", TYPES[usize::from(t - VILLAGER_TYPE)]),
@@ -511,14 +516,14 @@ fn nether_end_path(t: Tex) -> String {
     .into()
 }
 
-/// Shelf packing, tallest first (256, 192, 128, 64, 48, 32, then 16): left to right,
+/// Shelf packing, tallest first (256, 192, 128, 64, 48, 32, 16, then 8): left to right,
 /// a new shelf when a row is full. Computed at compile time.
 pub const fn pack() -> [[u16; 2]; COUNT] {
     let mut out = [[0u16; 2]; COUNT];
     let mut x = 0;
     let mut y = 0;
     let mut shelf = 0;
-    let heights = [256usize, 192, 128, 64, 48, 32, 16];
+    let heights = [256usize, 192, 128, 64, 48, 32, 16, 8];
     let mut pass = 0;
     while pass < heights.len() {
         let height = heights[pass];
@@ -746,9 +751,18 @@ pub struct SkinnedBox {
     /// lit fuse's), w: emissive.
     pub light: [u8; 4],
     /// Directional shade of the -X, +X, -Y, +Y, -Z and +Z faces, one spare,
-    /// then Surface Detail's highlight (`super::SHEEN_IRON` and the rest).
+    /// then Surface Detail's highlight (`super::SHEEN_IRON` and the rest) in
+    /// the low four bits, with [`GLINT`] and [`ONE_SIDED`].
     pub shade: [u8; 8],
 }
+
+/// v1.14 Track 19: the bit of `SkinnedBox::shade[7]` that lays the
+/// enchantment glint over a box (`SKIN_GLINT` in entity.wgsl).
+pub const GLINT: u8 = 64;
+/// v1.14 Track 19: the bit that drops the side of a flat box turned away
+/// from the eye (`SKIN_ONE_SIDED`), as `entityCutoutCull` does: an arrow's
+/// planes show a different half of the net on each side.
+pub const ONE_SIDED: u8 = 128;
 
 impl SkinnedBox {
     pub fn tex(&self) -> TexBox {
@@ -769,6 +783,8 @@ impl SkinnedBox {
         let (min, max) = (Vec3::from_slice(&self.min), Vec3::from_slice(&self.max));
         let t = corner_fractions(face, (a, b));
         let p = min + (max - min) * t;
+        // Every corner of a side that isn't drawn falls on one point.
+        let p = if self.turned_away(face) { min } else { p };
         let row = |r: [f32; 4]| Vec3::new(r[0], r[1], r[2]).dot(p) + r[3];
         let [u, v] = skin_uv(face, t, &self.tex());
         let origin = self.skins[layer];
@@ -785,6 +801,19 @@ impl SkinnedBox {
             // left edge (in 16s: [`wrap_texel`]).
             torch: [self.light[1], SKIN_MATERIAL, self.tex().wrap, ((origin & 0xffff) / 16) as u8],
         }
+    }
+
+    /// v1.14 Track 19: whether `face` is the far side of a [`ONE_SIDED`]
+    /// box without thickness, seen from the camera at the origin.
+    fn turned_away(&self, face: usize) -> bool {
+        let axis = face / 2;
+        if self.shade[7] & ONE_SIDED == 0 || self.min[axis] != self.max[axis] {
+            return false;
+        }
+        let out = if face % 2 == 1 { 1.0 } else { -1.0 };
+        let toward: f32 =
+            self.rows.iter().map(|r| r[axis] * (0..3).map(|i| r[i] * self.min[i]).sum::<f32>() + r[axis] * r[3]).sum();
+        toward * out > 0.0
     }
 
     /// v1.14 Track 11: draws the box dissolving, `left` of `mask`'s alpha
@@ -956,7 +985,9 @@ pub fn grain(c: Rgb, x: i32, y: i32, seed: u32, amount: f32) -> Rgba {
 /// Paints one texture.
 fn paint(t: Tex) -> Image {
     let mut img = Image::new(size(t));
-    if t >= CAMEL {
+    if flying::has(t) {
+        flying::paint(t, &mut img);
+    } else if t >= CAMEL {
         super::mob_skins::paint(t, &mut img);
     } else if t >= WOLF {
         super::wolf::paint(t, &mut img);

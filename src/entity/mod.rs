@@ -1088,16 +1088,6 @@ pub fn clear_line<W: BlockSource + ?Sized>(world: &W, from: DVec3, to: DVec3) ->
     mob::line_of_sight(world, from, to)
 }
 
-/// One cube of explosion smoke.
-pub struct Puff {
-    pub pos: DVec3,
-    pub previous_pos: DVec3,
-    vel: DVec3,
-    pub age: f32,
-    pub life: f32,
-    pub size: f32,
-}
-
 /// World queries mobs need beyond plain block access.
 pub trait MobWorld: BlockSource {
     /// Edits since this navigator's cursor, current cursor and history overflow.
@@ -1834,7 +1824,6 @@ pub struct Entities {
     vehicle_viewers: Vec<u32>,
     /// Ominous item spawners over trial chamber fights (see [`trial`]).
     pub item_spawners: Vec<trial::ItemSpawner>,
-    pub puffs: Vec<Puff>,
     pub lightning: Vec<lightning::Bolt>,
     lightning_remainder: f64,
     pub tnt: Vec<tnt::PrimedTnt>,
@@ -2185,7 +2174,6 @@ impl Entities {
             shulker_bullets: Vec::new(),
             vehicle_viewers: Vec::new(),
             item_spawners: Vec::new(),
-            puffs: Vec::new(),
             lightning: Vec::new(),
             lightning_remainder: 0.,
             tnt: Vec::new(),
@@ -2567,7 +2555,7 @@ impl Entities {
 
     /// Snapshot positions and advance entity simulation on Normal difficulty.
     /// Return events for the caller to apply world edits, damage, loot and sounds.
-    /// Hurts and flings mobs caught in an explosion, and puffs smoke. Call
+    /// Hurts and flings mobs caught in an explosion. Call
     /// it before the blast breaks any blocks: Java hurts entities first, so
     /// the walls about to go still shield them.
     pub fn explode<W: BlockSource + ?Sized>(&mut self, world: &W, center: DVec3, power: f32) {
@@ -3650,9 +3638,11 @@ impl Entities {
         }
         for a in &mut self.arrows {
             a.previous_pos = a.pos;
+            a.previous_dir = a.dir;
         }
         for t in &mut self.tridents {
             t.previous_pos = t.pos;
+            t.previous_dir = t.dir;
         }
         for p in &mut self.pearls {
             p.previous_pos = p.pos;
@@ -3683,9 +3673,6 @@ impl Entities {
         }
         for t in &mut self.tnt {
             t.previous_pos = t.pos;
-        }
-        for p in &mut self.puffs {
-            p.previous_pos = p.pos;
         }
     }
 
@@ -3730,47 +3717,33 @@ impl Entities {
             m.set_pose_values(pose);
             (m.yaw, m.body_yaw) = (yaw, body);
         }
-        model::build_arrows(&self.arrows, camera, forward, time, alpha, &mut self.mesh);
-        model::build_tridents(&self.tridents, camera, forward, time, alpha, &mut self.mesh);
+        // v1.14 Track 19: what flies, on Java's models and pictures.
+        let scene = model::flying::Scene { camera, sight, view, time, alpha };
+        model::flying::build_arrows(&self.arrows, &scene, &mut self.mesh);
+        model::flying::build_tridents(&self.tridents, &scene, &mut self.mesh);
         model::build_fangs(&self.fangs, camera, alpha, &mut self.mesh);
-        model::build_pearls(&self.pearls, camera, alpha, &mut self.mesh);
-        model::build_fireworks(&self.fireworks, camera, alpha, &mut self.mesh);
-        model::build_potions(&self.potions, camera, alpha, &mut self.mesh);
+        model::flying::build_pearls(&self.pearls, &scene, &mut self.mesh);
+        model::flying::build_fireworks(&self.fireworks, &scene, &mut self.mesh);
+        model::flying::build_potions(&self.potions, &scene, &mut self.mesh);
         model::build_clouds(&self.clouds, camera, &mut self.mesh);
-        model::build_thrown(&self.thrown, camera, alpha, &mut self.mesh);
-        model::build_wind_charges(&self.thrown, camera, time, alpha, &mut self.mesh);
-        model::build_bobbers(&self.bobbers, camera, alpha, &mut self.mesh);
-        model::build_eyes(&self.eyes, camera, time, alpha, &mut self.mesh);
+        model::flying::build_thrown(&self.thrown, &scene, &mut self.mesh);
+        model::build_wind_charges(&self.thrown, &scene, &mut self.mesh);
+        model::flying::build_bobbers(&self.bobbers, &scene, &mut self.mesh);
+        model::flying::build_eyes(&self.eyes, &scene, &mut self.mesh);
         model::build_fireballs(&self.fireballs, camera, forward, alpha, &mut self.mesh);
         model::build_wither_skulls(&self.wither_skulls, camera, alpha, &mut self.mesh);
         model::build_shulker_bullets(&self.shulker_bullets, camera, time, alpha, &mut self.mesh);
-        // v1.0 gap Track 8d: Java's flame on every other burning projectile
-        // (`displayFireAnimation`) over its box: thrown items, pearls,
-        // potions, rockets, hooks and (below) fireballs (always alight,
-        // `shouldBurn`). Wither skulls and shulker bullets are never `isOnFire`.
-        let burning = self
-            .thrown
-            .iter()
-            .filter(|t| t.burning())
-            .map(|t| (t.previous_pos, t.pos, t.kind.size()))
-            .chain(self.pearls.iter().filter(|p| p.burning()).map(|p| (p.previous_pos, p.pos, 0.25)))
-            .chain(self.potions.iter().filter(|p| p.burning()).map(|p| (p.previous_pos, p.pos, 0.25)))
-            .chain(self.fireworks.iter().filter(|r| r.burning()).map(|r| (r.previous_pos, r.pos, 0.25)))
-            .chain(self.bobbers.iter().filter(|b| b.burning()).map(|b| (b.previous_pos, b.pos, 0.25)));
-        // Their positions are their models' centres; the flame stands on
-        // the box's bottom.
-        for (from, to, size) in burning {
-            let rel = (from.lerp(to, alpha) - camera - DVec3::Y * (size / 2.0)).as_vec3();
-            model::flame(&mut self.mesh, rel, (size as f32, size as f32), forward, 230, time);
-        }
+        // v1.0 gap Track 8d: Java's flame on fireballs, always alight
+        // (`shouldBurn`), over their boxes. v1.14 Track 19: what `flying`
+        // draws brings its own. Wither skulls and shulker bullets are never
+        // `isOnFire`.
         // A fireball's position is Java's, the bottom of its box.
         for f in &self.fireballs {
             let (rel, size) = ((f.previous_pos.lerp(f.pos, alpha) - camera).as_vec3(), f.size() as f32);
             model::flame(&mut self.mesh, rel, (size, size), forward, 230, time);
         }
         model::build_lightning(&self.lightning, camera, &mut self.mesh);
-        model::build_puffs(&self.puffs, camera, alpha, &mut self.mesh);
-        model::build_orbs(&self.orbs, camera, &view, time, alpha, &mut self.mesh);
+        model::flying::build_orbs(&self.orbs, &scene, &mut self.mesh);
         let cart = watched.and_then(|k| if let targets::Key::Cart(i) = k { Some(i) } else { None });
         for run in all_but(cart, self.minecarts.len()) {
             model::build_minecarts(&self.minecarts[run], camera, &view, alpha, &mut self.mesh);
@@ -4245,7 +4218,7 @@ impl Entities {
         let mut taken: u8 = 0;
         self.arrows.retain(|a| {
             let near = (a.pos - (feet + DVec3::Y * 0.9)).abs().cmple(DVec3::new(1.3, 1.5, 1.3)).all();
-            let take = !a.tipped && a.potion.is_none() && a.pickup && a.is_stuck() && near && taken < u8::MAX;
+            let take = !a.tipped && a.potion.is_none() && a.takeable() && near && taken < u8::MAX;
             taken += take as u8;
             !take
         });
@@ -6725,16 +6698,15 @@ mod tests {
         let mut c = ctx(DVec3::new(10.5, 10.0, 0.5));
         c.players[0].alive = false;
         e.run_spawners(2.0, &world, &c);
-        assert!(e.mobs.is_empty() && e.puffs.is_empty() && e.spawner_delays.is_empty());
+        assert!(e.mobs.is_empty() && e.spawner_delays.is_empty());
 
         c.players[0].alive = true;
         e.run_spawners(0.5, &world, &c);
         assert_eq!(e.spawner_delays[&cell], 0.5);
-        e.puffs.clear();
         c.players[0].alive = false;
         e.run_spawners(20.0, &world, &c);
         assert_eq!(e.spawner_delays[&cell], 0.5, "death pauses an active cage");
-        assert!(e.mobs.is_empty() && e.puffs.is_empty());
+        assert!(e.mobs.is_empty());
 
         c.players[0].alive = true;
         e.run_spawners(0.6, &world, &c);

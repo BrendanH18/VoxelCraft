@@ -396,7 +396,7 @@ fn offscreen_casters(r: &mut Renderer) {
     assert_eq!(model::build(&mobs, p.camera, p.forward, 64., 1., &mut mesh), 0);
     let light = Some((p.camera, p.sun_dir));
     let visible = pose_filter(p.forward, p.view_effect, p.fov_y, Viewport::full(r.size()), light);
-    let sight = model::MobView { forward: p.forward, visible: Some(&visible) };
+    let sight = model::MobView { forward: p.forward, visible: Some(&visible), light: None };
     let visible_cows = model::build(&mobs, p.camera, sight, 64., 1., &mut mesh);
     assert_eq!(visible_cows, 0);
     assert_eq!(mesh.shadow_only, 1);

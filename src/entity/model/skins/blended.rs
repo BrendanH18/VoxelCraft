@@ -111,22 +111,24 @@ pub(in crate::entity::model) fn push(
         let p = min + (max - min) * t;
         Vec3::from_array(frame.rows.map(|r| Vec3::new(r[0], r[1], r[2]).dot(p) + r[3]))
     };
+    // Each side's first corner and its two edges, for all its vertices.
+    let sides: [[Vec3; 3]; 6] = std::array::from_fn(|face| {
+        let [o, a, b] = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)].map(|q| place(corner_fractions(face, q)));
+        [o, a - o, b - o]
+    });
+    let flash = overlay(light[2], ([255.0; 3], layer.flash));
+    let emissive = if layer.emissive { 255 } else { light[3] };
     let vertex = |face: usize, (a, b): (f32, f32), uv: [f32; 2]| EntityVertex {
-        pos: place(corner_fractions(face, (a, b))).to_array(),
+        pos: (sides[face][0] + sides[face][1] * a + sides[face][2] * b).to_array(),
         uv: [uv[0] + origin[0], uv[1] + origin[1]],
         color: layer.color,
-        light: [
-            light[0],
-            if layer.shaded { frame.shade[face] } else { 255 },
-            overlay(light[2], ([255.0; 3], layer.flash)),
-            if layer.emissive { 255 } else { light[3] },
-        ],
+        light: [light[0], if layer.shaded { frame.shade[face] } else { 255 }, flash, emissive],
         torch: [torch, BLENDED_MATERIAL, layer.mode as u8, 0],
     };
     // The camera is at the origin. A flat list keeps one winding.
     let away = |face: usize| {
-        let [o, a, b] = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)].map(|q| place(corner_fractions(face, q)));
-        let n = (a - o).cross(b - o) * if face % 2 == 1 { 1.0 } else { -1.0 };
+        let [o, a, b] = sides[face];
+        let n = a.cross(b) * if face % 2 == 1 { 1.0 } else { -1.0 };
         n.dot(o) > 0.0
     };
     let backs: [bool; 6] = std::array::from_fn(away);

@@ -1,13 +1,26 @@
 //! What LAN clients draw of the host's non-mob entities: projectiles, fishing bobbers,
-//! eyes of ender, fireballs, breath puffs, experience orbs, primed TNT and the dragon fight.
+//! eyes of ender, fireballs, experience orbs, primed TNT and the dragon fight.
 //! Each is a position pair (latest and one tick earlier) plus what its model needs.
-use super::{Entities, Puff, XpOrb, bobber::Bobber, eye::EnderEye, fireball::Fireball, pearl::Pearl};
+use super::{Entities, XpOrb, bobber::Bobber, eye::EnderEye, fireball::Fireball, pearl::Pearl};
 use super::{PlayerId, potion::ThrownPotion, thrown, tnt::PrimedTnt};
 use glam::DVec3;
 use serde_json::{Value, json};
 
 fn pair(pos: DVec3, previous: DVec3) -> [f64; 6] {
     [pos.x, pos.y, pos.z, previous.x, previous.y, previous.z]
+}
+/// v1.14 Track 19: [`pair`], and a seventh number, its age in ticks, for one
+/// so new that it isn't drawn close to the camera yet.
+fn aged(pos: DVec3, previous: DVec3, ticks: u32) -> Vec<f64> {
+    let mut v = pair(pos, previous).to_vec();
+    if ticks < 2 {
+        v.push(f64::from(ticks));
+    }
+    v
+}
+/// The age [`aged`] sent, or that of one old enough to be drawn.
+fn age(v: &Value) -> u32 {
+    v.as_u64().or(v.as_f64().map(|a| a as u64)).map_or(2, |a| a.min(u64::from(u32::MAX)) as u32)
 }
 fn unpair(v: &Value) -> Option<(DVec3, DVec3)> {
     let a = v.as_array()?;
@@ -24,26 +37,24 @@ impl Entities {
         let near = |p: DVec3| p.distance_squared(center) < radius * radius;
         const MAX: usize = 128;
         json!({
-            "pearls": self.pearls.iter().filter(|p| near(p.pos)).take(MAX).map(|p| pair(p.pos, p.previous_pos)).collect::<Vec<_>>(),
+            "pearls": self.pearls.iter().filter(|p| near(p.pos)).take(MAX).map(|p| aged(p.pos, p.previous_pos, p.ticks())).collect::<Vec<_>>(),
             // v1.0 gap Track 8d: which of those burn (Java's flame on them).
             "pearls_fire": self.pearls.iter().filter(|p| near(p.pos)).take(MAX).enumerate().filter(|(_, p)| p.burning()).map(|(i, _)| i).collect::<Vec<_>>(),
             "potion_clouds": self.clouds.iter().filter(|c|near(c.pos)).take(MAX).map(super::lingering::Cloud::for_guests).collect::<Vec<_>>(),
             "potions": self.potions.iter().filter(|p| near(p.pos)).take(MAX)
-                .map(|p| json!({"at": pair(p.pos, p.previous_pos), "potion": p.potion.0,"lingering":p.lingering,"fire":p.burning(),"colour":super::brew::for_guests(p.own)})).collect::<Vec<_>>(),
+                .map(|p| json!({"at": pair(p.pos, p.previous_pos), "potion": p.potion.0,"lingering":p.lingering,"age":p.ticks(),"fire":p.burning(),"colour":super::brew::for_guests(p.own)})).collect::<Vec<_>>(),
             "tridents": self.tridents.iter().filter(|t| near(t.pos)).take(MAX)
                 .map(|t| json!({"at": pair(t.pos, t.previous_pos), "dir": t.dir.to_array(), "foil": t.foil(), "stuck": t.in_ground, "fire": t.burning()})).collect::<Vec<_>>(),
             "thrown": self.thrown.iter().filter(|t| near(t.pos)).take(MAX)
-                .map(|t| json!({"at": pair(t.pos, t.previous_pos), "kind": t.kind as u8, "fire": t.burning()})).collect::<Vec<_>>(),
+                .map(|t| json!({"at": pair(t.pos, t.previous_pos), "kind": t.kind as u8, "age": t.ticks(), "fire": t.burning()})).collect::<Vec<_>>(),
             "bobbers": self.bobbers.iter().filter(|b| near(b.pos)).take(MAX)
                 .map(|b| json!({"at": pair(b.pos, b.previous_pos), "owner": b.owner.0, "biting": b.biting, "fire": b.burning()})).collect::<Vec<_>>(),
-            "eyes": self.eyes.iter().filter(|e| near(e.pos)).take(MAX).map(|e| pair(e.pos, e.previous_pos)).collect::<Vec<_>>(),
+            "eyes": self.eyes.iter().filter(|e| near(e.pos)).take(MAX).map(|e| aged(e.pos, e.previous_pos, e.ticks())).collect::<Vec<_>>(),
             "shulker_bullets": self.shulker_bullets.iter().filter(|b| near(b.pos)).take(MAX).map(|b| pair(b.pos, b.previous_pos)).collect::<Vec<_>>(),
             "fireballs": self.fireballs.iter().filter(|f| near(f.pos)).take(MAX)
                 .map(|f| json!({"at": pair(f.pos, f.previous_pos), "large": f.is_large()})).collect::<Vec<_>>(),
             // v1.14 Track 10: the evoker's fangs.
             "fangs": self.fangs.iter().filter(|f| near(f.pos)).filter_map(super::illager::Fang::look).take(MAX).collect::<Vec<_>>(),
-            "puffs": self.puffs.iter().filter(|p| near(p.pos)).take(MAX)
-                .map(|p| json!({"at": pair(p.pos, p.previous_pos), "age": p.age, "life": p.life, "size": p.size})).collect::<Vec<_>>(),
             "orbs": self.orbs.iter().filter(|o| near(o.pos)).take(MAX)
                 .map(|o| json!({"at": pair(o.pos, o.previous_pos), "value": o.value, "count": o.count, "phase": o.phase, "age": o.age})).collect::<Vec<_>>(),
             "tnt": self.tnt.iter().filter(|t| near(t.pos)).take(MAX)
@@ -79,7 +90,15 @@ impl Entities {
                 })
             })
             .collect();
-        self.pearls = list("pearls").into_iter().filter_map(unpair).map(|(p, q)| Pearl::replica(p, q)).collect();
+        self.pearls = list("pearls")
+            .into_iter()
+            .filter_map(|v| {
+                let (p, q) = unpair(v)?;
+                let mut pearl = Pearl::replica(p, q);
+                pearl.set_ticks(age(&v[6]));
+                Some(pearl)
+            })
+            .collect();
         for i in list("pearls_fire").into_iter().filter_map(Value::as_u64) {
             if let Some(p) = self.pearls.get_mut(i as usize) {
                 p.set_burning(true);
@@ -98,6 +117,7 @@ impl Entities {
                 thrown.lingering = e["lingering"] == true;
                 thrown.own = super::brew::from_host(&e["colour"]);
                 thrown.set_burning(e["fire"] == true);
+                thrown.set_ticks(age(&e["age"]));
                 Some(thrown)
             })
             .collect();
@@ -131,6 +151,7 @@ impl Entities {
                 };
                 let mut t = thrown::Thrown::replica(kind, p, q);
                 t.set_burning(e["fire"] == true);
+                t.set_ticks(age(&e["age"]));
                 Some(t)
             })
             .collect();
@@ -144,7 +165,15 @@ impl Entities {
                 Some(b)
             })
             .collect();
-        self.eyes = list("eyes").into_iter().filter_map(unpair).map(|(p, q)| EnderEye::replica(p, q)).collect();
+        self.eyes = list("eyes")
+            .into_iter()
+            .filter_map(|v| {
+                let (p, q) = unpair(v)?;
+                let mut eye = EnderEye::replica(p, q);
+                eye.set_ticks(age(&v[6]));
+                Some(eye)
+            })
+            .collect();
         self.wither_skulls = list("wither_skulls")
             .into_iter()
             .filter_map(|e| {
@@ -165,24 +194,11 @@ impl Entities {
             })
             .collect();
         self.fangs = list("fangs").into_iter().filter_map(super::illager::Fang::from_look).collect();
-        self.puffs = list("puffs")
-            .into_iter()
-            .filter_map(|e| {
-                let (pos, previous_pos) = unpair(&e["at"])?;
-                Some(Puff {
-                    pos,
-                    previous_pos,
-                    vel: DVec3::ZERO,
-                    age: e["age"].as_f64()? as f32,
-                    life: e["life"].as_f64()? as f32,
-                    size: e["size"].as_f64()? as f32,
-                })
-            })
-            .collect();
         self.orbs = list("orbs")
             .into_iter()
             .filter_map(|e| {
                 let (pos, previous_pos) = unpair(&e["at"])?;
+                let age = e["age"].as_f64().unwrap_or(0.0) as f32;
                 Some(XpOrb {
                     tags: Default::default(),
                     uuid: Default::default(),
@@ -192,13 +208,14 @@ impl Entities {
                     pos,
                     previous_pos,
                     vel: DVec3::ZERO,
-                    age: e["age"].as_f64().unwrap_or(0.0) as f32,
+                    age,
                     phase: e["phase"].as_f64().unwrap_or(0.0) as f32,
                     health: super::orb::HEALTH,
                     fall_distance: 0.0,
                     yaw: 0.0,
                     id: 0,
-                    ticks: 0,
+                    // v1.14 Track 19: its shimmer runs on `tickCount`.
+                    ticks: (age * 20.0).round() as u32,
                 })
             })
             .collect();

@@ -340,3 +340,44 @@ The paths and sizes of the two projectile sheets the mob atlas took after
 its water run, `textures/entity/enderdragon/dragon_fireball.png` and
 `textures/entity/projectiles/wind_charge.png`: names and header dimensions
 only, read as `land_air_sheets.txt` is. The atlas paint is original.
+
+## `flying_models.json`
+
+v1.14 Track 19: the boxes of Java's arrow, trident, llama spit and wind
+charge models, as `land_air_models.json` has the mobs'. Numbers only;
+`src/entity/model/flying_tests.rs` compares what the game draws with it.
+The arrow's two crossed planes are written as they stand: `ArrowModel`
+builds them with a `texScaleV` of 0.8, which the tool doesn't write, so
+their four pixels show five rows of the sheet.
+
+```sh
+java -cp "$CP" JavaModelLayers flying_models.json \
+    arrow#main trident#main llama_spit#main wind_charge#main
+```
+
+## `flying_sheets.txt`
+
+The resource-pack path stems and sheet sizes of the rest of what flies: file names and
+header dimensions only; the atlas paint is original.
+
+```sh
+python3 -I - <<'PY' > flying_sheets.txt
+import struct
+import zipfile
+
+prefix = "assets/minecraft/textures/entity/"
+names = (
+    "experience/experience_orb",
+    "fishing/fishing_hook",
+    "llama/llama_spit",
+    "projectiles/arrow",
+    "projectiles/arrow_spectral",
+    "projectiles/arrow_tipped",
+    "trident/trident",
+)
+with zipfile.ZipFile("client.jar") as archive:
+    for path in names:
+        header = archive.read(f"{prefix}{path}.png")[16:24]
+        print(path, *struct.unpack(">II", header))
+PY
+```

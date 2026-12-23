@@ -517,9 +517,11 @@ impl Entities {
             .take(256)
             .map(|r| {
                 // v1.0 gap Track 8d: a seventh number, 1, when it burns.
+                // v1.14 Track 19: 2 more when it was shot at an angle.
                 let mut v = vec![r.pos.x, r.pos.y, r.pos.z, r.previous_pos.x, r.previous_pos.y, r.previous_pos.z];
-                if r.burning() {
-                    v.push(1.0);
+                let looks = u8::from(r.burning()) | u8::from(r.shot_at_angle) << 1;
+                if looks != 0 {
+                    v.push(f64::from(looks));
                 }
                 v
             })
@@ -535,7 +537,9 @@ impl Entities {
             let n: Vec<f64> = a.iter().filter_map(serde_json::Value::as_f64).collect();
             if (6..=7).contains(&n.len()) && n.iter().all(|x| x.is_finite()) {
                 let mut r = Rocket::replica(DVec3::new(n[0], n[1], n[2]), DVec3::new(n[3], n[4], n[5]));
-                r.fire = u16::from(n.get(6) == Some(&1.0));
+                let looks = n.get(6).map_or(0, |&l| l as u8);
+                r.fire = u16::from(looks & 1);
+                r.shot_at_angle = looks & 2 != 0;
                 self.fireworks.push(r);
             }
         }

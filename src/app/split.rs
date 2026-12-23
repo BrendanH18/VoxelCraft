@@ -607,7 +607,8 @@ impl Game {
             let caster_light =
                 scene.caster_light(&self.settings, camera, self.renderer.sun_supported && self.dimension.has_sky());
             let visible = crate::render::pose_filter(forward, view_effect, fov_y, vp, caster_light);
-            let sight = crate::entity::model::MobView { forward, visible: Some(&visible) };
+            let light = |pos| super::fishing_lines::light_at(&self.world, pos);
+            let sight = crate::entity::model::MobView { forward, visible: Some(&visible), light: Some(&light) };
             let through = super::spectator::watched(&a.session, &self.mobs.entities);
             self.mobs.entities.seen_through = through.filter(|_| bot.camera.first_person());
             self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, scene.alpha);

@@ -250,6 +250,16 @@ pub struct Thrown {
 }
 
 impl Thrown {
+    /// v1.14 Track 19: `Entity.tickCount`, for how it is drawn.
+    pub(super) fn ticks(&self) -> u32 {
+        (self.age * 20.0).round() as u32
+    }
+
+    /// v1.14 Track 19: a guest's copy, `ticks` old.
+    pub(super) fn set_ticks(&mut self, ticks: u32) {
+        self.age = ticks as f32 / 20.0;
+    }
+
     /// v1.4: a punch's `ProjectileDeflection.AIM_DEFLECT`: it flies off along
     /// the puncher's look, a block a tick, and is theirs.
     pub(super) fn deflect(&mut self, look: DVec3, by: PlayerId) {

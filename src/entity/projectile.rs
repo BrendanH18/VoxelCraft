@@ -99,7 +99,17 @@ pub struct Arrow {
     pub uuid: super::holder::Uuid,
     /// v1.12 Track 6: its command tags (`/tag`), saved as `tags`.
     pub tags: super::tags::Tags,
+    /// v1.14 Track 19: `AbstractArrow.shakeTime`: the ticks it still shivers
+    /// after hitting a block, during which nobody can pick it up. Saved as
+    /// Java's `shake`, written only while it runs.
+    pub shake: f32,
+    /// v1.14 Track 19: [`Arrow::dir`] when the last tick began, for
+    /// rendering; zero for one that has seen no tick.
+    pub(super) previous_dir: Vec3,
 }
+
+/// `AbstractArrow.onHitBlock`'s `shakeTime`.
+const SHAKE_TICKS: f32 = 7.0;
 
 /// Something other than a mob an arrow can hit: a minecart, boat or
 /// cushion (by id) or a decoration (by index this tick).
@@ -156,6 +166,8 @@ impl Arrow {
             watch: super::targets::next_watch(),
             uuid: Default::default(),
             tags: Default::default(),
+            shake: 0.0,
+            previous_dir: Vec3::ZERO,
             portal_cooldown: 0,
             tipped: false,
             potion: None,
@@ -226,6 +238,9 @@ impl Arrow {
             "tags": super::tags::save(self.tags),
         });
         super::brew::save(self.own, &mut v);
+        if self.shake > 0.0 {
+            v["shake"] = (self.shake.ceil() as u8).into();
+        }
         v
     }
 
@@ -272,6 +287,8 @@ impl Arrow {
             watch: super::targets::next_watch(),
             uuid: super::holder::saved(v),
             tags: super::tags::saved(v),
+            shake: v["shake"].as_u64().map_or(0.0, |n| (n as f32).min(SHAKE_TICKS)),
+            previous_dir: Vec3::ZERO,
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             tipped: v["tipped"].as_bool().unwrap_or(false),
             potion: v["potion"].as_str().and_then(crate::potion::Potion::from_id),
@@ -314,6 +331,8 @@ impl Arrow {
             watch: super::targets::next_watch(),
             uuid: Default::default(),
             tags: Default::default(),
+            shake: 0.0,
+            previous_dir: Vec3::ZERO,
             portal_cooldown: 0,
             tipped: false,
             potion: None,
@@ -410,6 +429,8 @@ impl Arrow {
         let (dt, world, ctx, mobs, rng, events) =
             (tick.dt, tick.world, tick.ctx, &mut *tick.mobs, &mut *tick.rng, &mut *tick.events);
         self.age += dt as f32;
+        // v1.14 Track 19: `AbstractArrow.tick` counts `shakeTime` down first.
+        self.shake = (self.shake - (dt * 20.0) as f32).max(0.0);
         // `AbstractArrow.tick`: `isInWaterOrRain` puts the fire out.
         if in_water_or_rain(world, self.pos, ARROW_HALF, ARROW_HEIGHT) {
             self.douse();
@@ -723,6 +744,7 @@ impl Arrow {
                 // Stuck just inside the block it hit.
                 self.pos = from + step * t + step.normalize_or_zero() * 0.01;
                 self.stuck = true;
+                self.shake = SHAKE_TICKS;
                 let cell = self.pos.floor().as_ivec3();
                 let hit = from + step * t;
                 let local = hit - cell.as_dvec3();
@@ -888,6 +910,8 @@ impl Arrow {
         let (yaw, pitch) = self.rot.unwrap_or_else(|| rotation_of(self.dir.as_dvec3()));
         self.rot = Some((yaw + reverse_turn(rng), pitch));
         self.point_along_rotation();
+        // `ProjectileDeflection` turns `yRotO` as well.
+        self.previous_dir = Vec3::ZERO;
     }
 
     fn point_along_rotation(&mut self) {
@@ -956,6 +980,38 @@ impl Arrow {
 
     pub fn is_stuck(&self) -> bool {
         self.stuck
+    }
+
+    /// v1.14 Track 19: whether a player who touches it may take it
+    /// (`AbstractArrow.playerTouch`): stuck, and still.
+    pub(super) fn takeable(&self) -> bool {
+        self.pickup && self.stuck && self.shake <= 0.0
+    }
+
+    /// v1.14 Track 19: a guest's copy of one stuck in a block, `shake`
+    /// ticks from still.
+    pub(super) fn set_stuck(&mut self, shake: u8) {
+        self.stuck = true;
+        self.shake = f32::from(shake).min(SHAKE_TICKS);
+    }
+
+    /// v1.14 Track 19: which way it points, `alpha` of the way through the
+    /// tick (`getYRot(partialTicks)`, `getXRot(partialTicks)`).
+    pub(super) fn facing(&self, alpha: f32) -> Vec3 {
+        if self.previous_dir == Vec3::ZERO { self.dir } else { self.previous_dir.lerp(self.dir, alpha) }
+    }
+
+    /// v1.14 Track 19: how much deeper it sits than Java has it. Java stops
+    /// an arrow 0.05 short of the face it hit on every axis it moves along
+    /// (`AbstractArrow.onHitBlock`); this game's stuck arrow is 0.01 past
+    /// it, in the block that holds it.
+    pub(super) fn sunk(&self) -> DVec3 {
+        if !self.stuck {
+            return DVec3::ZERO;
+        }
+        let dir = self.dir.as_dvec3();
+        let short = |v: f64| if v.abs() < 1e-4 { 0.0 } else { v.signum() * 0.05 };
+        dir * 0.01 + DVec3::new(short(dir.x), short(dir.y), short(dir.z))
     }
 }
 

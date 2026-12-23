@@ -30,6 +30,16 @@ pub struct EnderEye {
 }
 
 impl EnderEye {
+    /// v1.14 Track 19: `Entity.tickCount`, for how it is drawn.
+    pub(super) fn ticks(&self) -> u32 {
+        self.life
+    }
+
+    /// v1.14 Track 19: a guest's copy, `ticks` old.
+    pub(super) fn set_ticks(&mut self, ticks: u32) {
+        self.life = ticks;
+    }
+
     /// A LAN client's copy: drawn only, never simulated.
     pub(super) fn replica(pos: DVec3, previous_pos: DVec3) -> Self {
         Self {

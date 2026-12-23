@@ -89,9 +89,25 @@ impl Arrow {
         }
         Some(if weight == 0 { BASE_POTION_COLOUR } else { sum.map(|c| (c / weight) as u8) })
     }
+    /// v1.14 Track 19: whether it flies as `arrow_tipped`
+    /// (`TippableArrowRenderer`: `getColor() > 0`). Java 26.4.1 works a
+    /// potion's colour out as an opaque ARGB number, which is negative, so
+    /// a brewed tipped arrow flies as a plain one; only a `custom_color`
+    /// given as plain RGB shows the tipped picture.
+    pub fn looks_tipped(&self) -> bool {
+        let own = self.own.and_then(|s| s.own()).filter(|o| !o.removes("potion_contents"));
+        own.and_then(|o| o.potion.as_ref()).and_then(|p| p.custom_color).is_some_and(|c| c > 0)
+    }
+
     /// What a LAN guest is sent of an arrow in flight or stuck.
     pub fn replica(&self) -> serde_json::Value {
-        serde_json::json!({
+        // v1.14 Track 19: a fourth number where the colour isn't a plain
+        // RGB one ([`Arrow::looks_tipped`]).
+        let colour = super::brew::for_guests(self.own).map(|[r, g, b]| {
+            let rgb = [r, g, b].to_vec();
+            if self.looks_tipped() { rgb } else { [rgb, vec![255]].concat() }
+        });
+        let mut v = serde_json::json!({
             "pos": self.pos.to_array(),
             "previous": self.previous_pos.to_array(),
             "dir": self.dir.to_array(),
@@ -102,9 +118,14 @@ impl Arrow {
             "spectral": self.spectral,
             "potion": self.potion.map(|p| p.0),
             "effect": self.custom_effect.map(|(e, amp, ticks)| serde_json::json!([e.id(), amp, ticks])),
-            "colour": super::brew::for_guests(self.own),
+            "colour": colour,
             "fire": self.burning(),
-        })
+        });
+        // v1.14 Track 19: the ticks one in a block still shivers.
+        if self.is_stuck() {
+            v["stuck"] = (self.shake.ceil() as u8).into();
+        }
+        v
     }
     /// A guest's copy of it, `point` reading a position within the world.
     pub fn from_replica(v: &serde_json::Value, point: fn(&serde_json::Value) -> Option<DVec3>) -> Option<Self> {
@@ -123,6 +144,9 @@ impl Arrow {
         arrow.custom_effect = Self::replica_effect(&v["effect"]);
         // v1.14 Track 6: the colour of contents of its own.
         arrow.own = super::brew::from_host(&v["colour"]);
+        if let Some(shake) = v["stuck"].as_u64() {
+            arrow.set_stuck(shake.min(255) as u8);
+        }
         Some(arrow)
     }
     /// v1.14 Track 6: becomes the arrow `stack` is: its potion, a spectral
@@ -231,7 +255,7 @@ impl Entities {
         let mut stacks: Vec<Stack> = Vec::new();
         self.arrows.retain(|a| {
             let near = (a.pos - (feet + DVec3::Y * 0.9)).abs().cmple(DVec3::new(1.3, 1.5, 1.3)).all();
-            if !a.pickup || !a.is_stuck() || !near {
+            if !a.takeable() || !near {
                 return true;
             }
             let stack = a.pickup_stack();
@@ -421,7 +445,8 @@ mod tests {
                 None,
             );
         }
-        assert!(a.is_stuck());
+        assert!(a.is_stuck() && !a.takeable(), "nobody takes one that still shivers");
+        a.shake = 0.0;
         let mut e = Entities::new(7);
         let mut unpickupable = Arrow::aimed(a.pos, a.pos + DVec3::X, "mob", &mut Rng::new(8));
         unpickupable.custom_effect = MobKind::Bogged.arrow_effect();

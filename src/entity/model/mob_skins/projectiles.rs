@@ -95,22 +95,29 @@ static WIND: &[Cuboid] =
 static CORE: &[Cuboid] = &[jtex([-2.0; 3], [4.0; 3], [0, 0])];
 
 /// `WindChargeRenderer`, for a player's and a breeze's. The model is drawn
-/// about the charge's position, without `LivingEntityRenderer`'s flip.
-pub fn build_wind_charges(thrown: &[Thrown], camera: DVec3, time: f32, alpha: f64, out: &mut EntityMesh) {
-    let age = age_ticks(time);
-    let layer = Blend { shaded: false, scroll: [(age * 0.03) % 1.0, 0.0], ..Blend::new(WIND_CHARGE, Mode::Mix) };
-    let turn = (age * 16.0).rem_euclid(360.0).to_radians();
+/// about the charge's position, without `LivingEntityRenderer`'s flip. v1.14
+/// Track 19: by its own age, in the light of its place, where Java draws it.
+pub fn build_wind_charges(thrown: &[Thrown], scene: &super::super::flying::Scene, out: &mut EntityMesh) {
     for t in thrown.iter().filter(|t| matches!(t.kind, Kind::WindCharge | Kind::BreezeWindCharge)) {
-        let rel = (t.previous_pos.lerp(t.pos, alpha) - camera).as_vec3();
+        let Some((rel, light)) = scene.wind(t, out) else { continue };
+        let age = t.ticks() as f32 + scene.alpha as f32;
+        let layer = Blend { shaded: false, scroll: [(age * 0.03) % 1.0, 0.0], ..Blend::new(WIND_CHARGE, Mode::Mix) };
+        let turn = (age * 16.0).rem_euclid(360.0).to_radians();
         for (boxes, angle) in [(CORE, -turn), (WIND, turn)] {
             // The boxes are laid out for Java's flipped mob models.
             let rot = Quat::from_rotation_y(angle) * Quat::from_rotation_x(PI);
             let frame = BoxFrame::new(&|v: Vec3| rel + rot * v / 16.0, rot);
             for c in boxes {
-                skins::blended::push(out, c, &layer, None, &frame, ([230, 0, 0, 0], 0));
+                skins::blended::push(out, c, &layer, None, &frame, light);
             }
         }
     }
+}
+
+/// Its boxes, for the tests.
+#[cfg(test)]
+pub(in crate::entity::model) fn wind_model() -> Vec<&'static Cuboid> {
+    WIND.iter().chain(CORE).collect()
 }
 
 // ---------------------------------------------------------------- art
@@ -288,19 +295,21 @@ mod tests {
         let mut e = Entities::new(1);
         e.throw_projectile(crate::world::trial::WIND_CHARGE, PlayerId::HOST, eye, DVec3::Z, DVec3::ZERO);
         let pos = e.thrown[0].pos;
-        let camera = pos - DVec3::Z * 3.0;
-        let corners = |e: &mut Entities, time: f32| {
-            let mesh = seen(e, camera, Vec3::Z, time);
+        let camera = pos - DVec3::Z * 4.0;
+        // `ageInTicks`: whole ticks, and the part of the next.
+        let corners = |e: &mut Entities, age: f64| {
+            e.thrown[0].set_ticks(age as u32);
+            let mesh = e.mesh(&Default::default(), camera, Vec3::Z, 128.0, 0.0, age.fract());
             assert!(mesh.boxes().is_empty(), "no coloured box");
             assert!(mesh.translucent().iter().all(|v| v.light[1] == 255), "unshaded");
-            mesh.translucent().iter().map(|v| at(v) - Vec3::Z * 3.0).collect::<Vec<_>>()
+            mesh.translucent().iter().map(|v| at(v) - Vec3::Z * 4.0).collect::<Vec<_>>()
         };
         let reach = |v: &[Vec3], axis: usize| v.iter().map(|p| p[axis].abs()).fold(0.0, f32::max);
         let still = corners(&mut e, 0.0);
         assert!((reach(&still, 0) - 0.25).abs() < 1e-4 && (reach(&still, 1) - 0.125).abs() < 1e-4);
         assert!(still.len() >= 3 * 36, "both sides of three boxes: {}", still.len());
         // 45 degrees on, 2.8125 ticks later.
-        let turned = corners(&mut e, 2.8125 / 20.0);
+        let turned = corners(&mut e, 2.8125);
         assert!((reach(&turned, 0) - 0.25 * 2f32.sqrt()).abs() < 1e-3, "{}", reach(&turned, 0));
         e.thrown[0].kind = Kind::BreezeWindCharge;
         assert_eq!(corners(&mut e, 0.0), still);

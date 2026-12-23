@@ -68,6 +68,29 @@ pub fn aim_up(dir: DVec3) -> DVec3 {
 type Brew = (Potion, Option<crate::inventory::Stack>);
 
 impl ThrownPotion {
+    /// v1.14 Track 19: `Entity.tickCount`, for how it is drawn.
+    pub(super) fn ticks(&self) -> u32 {
+        (self.age * 20.0).round() as u32
+    }
+
+    /// v1.14 Track 19: a guest's copy, `ticks` old.
+    pub(super) fn set_ticks(&mut self, ticks: u32) {
+        self.age = ticks as f32 / 20.0;
+    }
+
+    /// v1.14 Track 19: the stack it is drawn as (`getItem`). A guest knows
+    /// only the colour of contents of their own, on a splash potion.
+    pub(super) fn shown(&self) -> crate::inventory::Stack {
+        use crate::inventory::Stack;
+        use crate::item::Item;
+        match (self.own, self.lingering) {
+            (Some(own), true) => Stack { item: Item::LINGERING_POTION, ..own },
+            (Some(own), false) => own,
+            (None, true) => Stack::lingering_potion(self.potion),
+            (None, false) => Stack::new(Item::splash_potion(self.potion), 1),
+        }
+    }
+
     /// The colour of its liquid and of its splash (`PotionContents.getColor`).
     pub fn colour(&self) -> [u8; 3] {
         super::brew::colour(self.own).unwrap_or_else(|| self.potion.colour())
