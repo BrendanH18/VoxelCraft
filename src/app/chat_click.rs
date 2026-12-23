@@ -26,6 +26,8 @@ pub(super) enum ChatClick {
     /// `suggest_command`: the input becomes the text.
     Suggest(String),
     CopyToClipboard(String),
+    /// v1.14 Track 9: `open_file`, only ever from the game's own lines.
+    OpenFile(std::path::PathBuf),
     /// `open_url`: the link screen.
     Link(String),
     /// `show_dialog`: a dialog's id, or its definition as JSON text.
@@ -47,6 +49,7 @@ pub(super) fn click_action(style: &Style, shift: bool) -> Option<ChatClick> {
         ClickEvent::CopyToClipboard(v) => ChatClick::CopyToClipboard(v.clone()),
         ClickEvent::OpenUrl(u) => ChatClick::Link(u.clone()),
         ClickEvent::ShowDialog(d) => ChatClick::Dialog(d.clone()),
+        ClickEvent::OpenFile(path) => ChatClick::OpenFile(path.clone()),
         ClickEvent::ChangePage(_) | ClickEvent::Custom(..) => return None,
     })
 }
@@ -333,6 +336,7 @@ impl Game {
             ChatClick::Insert(text) => self.console_insert(&text),
             ChatClick::Suggest(text) => self.console.input = text,
             ChatClick::CopyToClipboard(text) => SystemClipboard.set(&text),
+            ChatClick::OpenFile(path) => self.open_written(&path),
             // v1.10 Track 2: `clickUrlAction` under Web Links and Prompt on Links.
             ChatClick::Link(url) => match link_action(self.settings.chat_links, self.settings.chat_links_prompt) {
                 LinkAction::Ignore => {}
@@ -350,6 +354,7 @@ impl Game {
                     voxelcraft::dialog::parse_ref(&value, 0).ok().and_then(|r| self.dialogs.registry.resolve(&r));
                 if let Some(d) = shown {
                     // The dialog takes the chat screen's place.
+                    self.console.leave(true, self.settings.chat.drafts);
                     self.console.open = false;
                     self.console.scroll = 0;
                     self.console.new_since_scroll = false;

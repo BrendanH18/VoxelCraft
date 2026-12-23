@@ -82,6 +82,8 @@ impl Renderer {
         self.draw_blends(pass, stats, order);
         pass.phase = Phase::Border;
         self.border.draw(pass);
+        pass.phase = Phase::DebugLines;
+        self.debug_lines.draw(pass);
 
         if world.glowing
             && let Some(mask) = self.outline.bind_group()

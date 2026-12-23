@@ -402,6 +402,16 @@ pub(super) trait Screen<H: Host>: 'static {
     fn is_dialog(&self) -> bool {
         false
     }
+    /// v1.14 Track 9: the Debug Options screen, which the debug text stays
+    /// readable behind.
+    fn is_debug_options(&self) -> bool {
+        false
+    }
+    /// v1.14 Track 9: waiting for the next key, whichever it is, so no
+    /// shortcut may take it.
+    fn captures_key(&self) -> bool {
+        false
+    }
 }
 
 /// A widget with its screen id erased, as the stack sees it.
@@ -464,6 +474,8 @@ pub(super) trait Dyn<H: Host> {
     fn allowed_in_portal_dyn(&self) -> bool;
     fn pauses_dyn(&self) -> bool;
     fn is_dialog_dyn(&self) -> bool;
+    fn is_debug_options_dyn(&self) -> bool;
+    fn captures_key_dyn(&self) -> bool;
 }
 
 /// A list's rect within a window `sw` wide. In the narrowest windows the
@@ -597,6 +609,14 @@ impl<H: Host, S: Screen<H>> Dyn<H> for S {
 
     fn is_dialog_dyn(&self) -> bool {
         self.is_dialog()
+    }
+
+    fn is_debug_options_dyn(&self) -> bool {
+        self.is_debug_options()
+    }
+
+    fn captures_key_dyn(&self) -> bool {
+        self.captures_key()
     }
 
     fn initial_focus_at(&self, host: &H, size: Size) -> Option<usize> {
@@ -733,6 +753,15 @@ impl<H: Host> Stack<H> {
     /// v1.8 Track 7: whether the top screen is a dialog's ([`Screen::is_dialog`]).
     pub fn top_is_dialog(&self) -> bool {
         self.entries.last().is_some_and(|e| e.screen.is_dialog_dyn())
+    }
+
+    pub fn top_is_debug_options(&self) -> bool {
+        self.entries.last().is_some_and(|e| e.screen.is_debug_options_dyn())
+    }
+
+    /// Whether the top screen takes the next key ([`Screen::captures_key`]).
+    pub fn captures_key(&self) -> bool {
+        self.entries.last().is_some_and(|e| e.screen.captures_key_dyn())
     }
 
     /// Whether the top screen wants the world behind it blurred.

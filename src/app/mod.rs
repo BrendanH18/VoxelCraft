@@ -27,6 +27,7 @@ mod crafter;
 mod creative;
 mod credits;
 mod death;
+mod debug;
 mod dialogs;
 mod dimension;
 mod distortion;
@@ -77,6 +78,8 @@ mod save;
 mod scoreboard;
 mod screen;
 mod screen_keys;
+mod screenshots;
+pub(crate) mod scripted_keys;
 mod search;
 pub(crate) mod server;
 mod server_admin;
@@ -90,7 +93,9 @@ mod settings;
 mod sign_edit;
 mod skins;
 mod smithing;
+mod smooth;
 mod sound_instances;
+mod spectator;
 mod split;
 mod startup;
 mod statistics;
@@ -372,9 +377,13 @@ struct Game {
     fps: f64,
     cpu_ms: f64,
     show_debug: bool,
-    /// A debug key combination was used while the debug key was held
-    /// (v1.0 gap track 6b), so letting it go doesn't toggle the overlay.
-    debug_key_used: bool,
+    /// v1.14 Track 9: the debug keys, the debug text's entries and the
+    /// screenshots on their way to disk.
+    debug: debug::Debug,
+    shots: screenshots::Shots,
+    smooth: smooth::SmoothCamera,
+    /// v1.14 Track 9: the keyboard player's spectator menu and view.
+    spectator: spectator::Spectator,
     /// Short message above the hotbar (item names, mode changes).
     /// v1.8 Track 5: styled, for an item's name.
     popup: (voxelcraft::text::Text, Instant),
@@ -398,6 +407,8 @@ struct Game {
     place: Vec<(glam::IVec3, Block)>,
     /// `--command` lines, run after the placements.
     scripted_commands: Vec<String>,
+    /// v1.14 Track 9: `--press`, pressed once the scene has settled.
+    scripted_keys: Vec<scripted_keys::Chord>,
     /// `--sign` front texts, written after `--place`.
     signs: Vec<(glam::IVec3, [String; 4])>,
     /// v1.0 second gap round R5: `--pot` sides (captures).
@@ -766,12 +777,17 @@ fn read_level(storage: &Storage, replacing: bool) -> Result<Option<LevelInfo>, S
 /// the title screen), which a server never runs, so a use there in a server
 /// is a bug and stops it with a message; the few a server's tick reaches ask
 /// [`Gpu::get_mut`].
+#[derive(Default)]
 pub(crate) struct Gpu(Option<Renderer>);
 
 impl Gpu {
     /// A dedicated server's: no renderer.
     fn none() -> Self {
         Self(None)
+    }
+
+    fn get(&self) -> Option<&Renderer> {
+        self.0.as_ref()
     }
 
     /// The renderer, if the game has a window.
@@ -1120,7 +1136,9 @@ impl ApplicationHandler for App {
             WindowEvent::ModifiersChanged(m) => game.modifiers = m.state(),
             WindowEvent::Focused(false) => {
                 // Like Minecraft: switching away pauses (not in scripted runs).
+                game.debug.let_go();
                 if game.had_focus
+                    && game.settings.pause_on_lost_focus
                     && game.settings_path.is_some()
                     && !game.menu.is_open()
                     && !game.session.vitals.is_dead()
@@ -1137,6 +1155,12 @@ impl ApplicationHandler for App {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let PhysicalKey::Code(code) = event.physical_key else { return };
+                // v1.14 Track 9: the screenshot, fullscreen and debug keys
+                // come before any screen.
+                if game.debug_key_event(code, event.state, event.repeat) {
+                    game.keys.remove(&keys::Input::Key(code));
+                    return;
+                }
                 match event.state {
                     ElementState::Pressed => {
                         if game.console_key(&event)
@@ -1186,6 +1210,9 @@ impl ApplicationHandler for App {
                 let input = keys::Input::Mouse(button);
                 if !pressed {
                     game.keys.remove(&input);
+                }
+                if game.debug_button_event(input, pressed) {
+                    return;
                 }
                 if game.console.open {
                     // v1.8 Track 5: `ChatScreen.mouseClicked`, the left button.
@@ -1304,15 +1331,10 @@ impl ApplicationHandler for App {
             && game.benchmark.is_none()
         {
             game.frame_limit.input();
-            let k = MOUSE_SENSITIVITY * game.settings.sensitivity;
-            let sign = |invert: bool| if invert { -1.0 } else { 1.0 };
-            game.session.player.look(
-                delta.0 as f32 * k * sign(game.settings.invert_mouse_x),
-                delta.1 as f32 * k * sign(game.settings.invert_mouse_y),
-            );
-            // R11: `Entity.turn` → `AbstractBoat.onPassengerTurned`: every
-            // mouse move is held within 105° of the boat (`clampRotation`).
-            game.mobs.entities.clamp_boat_rider(&mut game.session.player, crate::entity::PlayerId::HOST);
+            if !game.smooth.takes(delta) {
+                let k = MOUSE_SENSITIVITY * game.settings.sensitivity;
+                game.turn_player(delta.0 as f32 * k, delta.1 as f32 * k);
+            }
         }
     }
 
@@ -1518,19 +1540,6 @@ impl Game {
     /// A key or mouse button let go during play.
     fn on_release(&mut self, input: keys::Input) {
         let bindings = self.settings.keys;
-        // Java's `KeyboardHandler.keyPress`: with the debug modifier and
-        // the overlay on one key, the overlay toggles when it is let go,
-        // unless a debug key was used while it was held.
-        if !self.menu.is_open()
-            && !self.console.open
-            && self.debug_keys_shared()
-            && bindings.actions(input).any(|a| a == keys::Action::DebugModifier)
-        {
-            if !self.debug_key_used {
-                self.show_debug = !self.show_debug;
-            }
-            self.debug_key_used = false;
-        }
         if self.menu.is_open() || self.console.open || self.inventory_open || !self.mouse_grabbed {
             return;
         }
@@ -1554,6 +1563,9 @@ impl Game {
         // The hands only act in play, with the mouse captured.
         let playing = !dead && !self.inventory_open && !self.console.open && self.mouse_grabbed;
         if !playing && matches!(action, A::Attack | A::Use | A::PickBlock) {
+            return;
+        }
+        if self.spectator_key(action, playing) {
             return;
         }
         if let Some(slot) = action.hotbar() {
@@ -1647,40 +1659,11 @@ impl Game {
                 self.show_popup(if muted { "Sound off" } else { "Sound on" });
             }
             A::ToggleGui => self.show_hud = !self.show_hud,
-            // Java's default binds the debug modifier and the overlay to
-            // the same key: the overlay toggles when it is let go, unless a
-            // debug key was used while it was held (`usedDebugKeyAsModifier`).
-            // v1.0 gap track 6c: bound apart, the overlay key toggles it
-            // when pressed.
-            A::DebugOverlay if !self.debug_keys_shared() => self.show_debug = !self.show_debug,
-            A::DebugOverlay => {}
-            A::DebugModifier => self.debug_key_used = false,
-            // v1.0 gap track 6b: F3+H, `KeyboardHandler.handleDebugKeys`.
-            A::AdvancedTooltips if self.held(A::DebugModifier) => {
-                self.debug_key_used = true;
-                self.settings.advanced_tooltips = !self.settings.advanced_tooltips;
-                // v1.0 gap track 6c: in chat, as `debugFeedbackTranslated`
-                // puts it (`showDebugChat`).
-                self.chat_line(lan::debug_line(if self.settings.advanced_tooltips {
-                    "Advanced tooltips: shown"
-                } else {
-                    "Advanced tooltips: hidden"
-                }));
-                self.save_settings_or_show();
-            }
-            A::AdvancedTooltips => {}
             A::TogglePerspective => self.camera.cycle(),
+            A::SmoothCamera if !self.inventory_open && !self.console.open => self.smooth.toggle(),
             A::Fullscreen => {
-                // Leaves whatever fullscreen the window is in, or enters the
-                // chosen mode (borderless if the option is Off).
                 let w = &self.renderer.window;
-                self.settings.fullscreen = match fullscreen::Mode::current(w) {
-                    fullscreen::Mode::Off if self.settings.fullscreen == fullscreen::Mode::Off => {
-                        fullscreen::Mode::Borderless
-                    }
-                    fullscreen::Mode::Off => self.settings.fullscreen,
-                    _ => fullscreen::Mode::Off,
-                };
+                self.settings.fullscreen = self.settings.fullscreen.toggled(w);
                 self.settings.fullscreen.apply(w);
                 self.save_settings_or_show();
             }
@@ -1717,7 +1700,9 @@ impl Game {
         let s = &self.settings;
         let scale = |v: f64| if s.discrete_scroll && v != 0.0 { v.signum() } else { v } * s.scroll_sensitivity;
         let (right, lines) = (scale(right), scale(lines));
-        if self.menu.is_open() {
+        if self.debug.switching() {
+            // `Screen.mouseScrolled`: the switcher has no use for it.
+        } else if self.menu.is_open() {
             self.menu_wheel((right as f32, lines as f32));
         } else if self.inventory_open && self.bundle_wheel(lines) {
             // v1.0 gap track 6: a hovered bundle takes the wheel first, as
@@ -1753,6 +1738,9 @@ impl Game {
             let notches = self.scroll.trunc();
             if notches != 0.0 {
                 self.scroll -= notches;
+                if self.spectator_wheel(notches) {
+                    return;
+                }
                 let step = if notches > 0.0 { 8 } else { 1 };
                 self.select((self.body.actions.selected + step) % 9);
             }
@@ -2983,6 +2971,7 @@ impl Game {
                     *from = Some(yaw);
                     self.session.player.yaw = yaw - (*rate * self.last_frame.elapsed().as_secs_f32()).to_radians();
                 }
+                self.press_scripted_keys();
                 self.screenshot_state = 1;
                 false
             }
@@ -3111,12 +3100,16 @@ impl Game {
 
     /// Attack/mine button (left click, or a controller's RT) pressed or released.
     fn attack_button(&mut self, pressed: bool) {
+        let spectates = pressed && self.spectator_attack(None).is_some();
         if self.lan.client.is_some() {
             self.body.left_held = pressed;
             self.lan_button_edge(true, pressed);
-            if pressed {
+            if pressed && !spectates {
                 self.hand.swing();
             }
+            return;
+        }
+        if spectates {
             return;
         }
         let sprint = self.sprinting_for_attack();
@@ -3292,6 +3285,10 @@ impl Game {
         }
         self.recipe_book_frame();
         self.anvil_frame();
+        self.screenshots_frame();
+        self.debug_frame();
+        self.spectator_frame();
+        self.smooth_camera_frame(elapsed.as_secs_f64());
         self.screen_focus_frame();
         // Benchmark scenes take no controller input (a stray Start would pause sampling).
         if self.lan.client.is_none() && self.benchmark.is_none() {
@@ -3406,7 +3403,7 @@ impl Game {
         self.audio.update(&self.session.player, &self.world, rain_here, &others, dt);
         self.agent_sounds();
         let alpha = if paused { 1.0 } else { self.clock.alpha() };
-        let eye = crate::simulation::interpolated_eye(self.previous_eye, self.session.player.eye(), alpha);
+        let eye = self.view_eye(alpha);
         self.rendered_eye = eye;
         // v1.0 Track 9: `Camera.alignWithEntity`: the eased eye height and
         // the rider's camera distance.
@@ -3417,7 +3414,7 @@ impl Game {
             match voxelcraft::camera::sleeping_view(&self.session.player, self.camera.first_person()) {
                 // v1.0 round 2 R1: `Camera.setup` for a sleeper in first person.
                 Some((lift, forward)) => (eye + lift, forward),
-                None => self.camera.view_at(&self.world, eye, self.session.player.forward(), distance),
+                None => self.camera.view_at(&self.world, eye, self.view_look(&self.session, alpha as f32), distance),
             };
         // v1.0 second gap round R5: the off-hand's stack and draw.
         let off_drawing = self.session.drawing_slot() == Some(voxelcraft::inventory::OFFHAND);
@@ -3481,12 +3478,14 @@ impl Game {
         let fog_end = atmosphere.end();
         // v1.5 Track 6 (DEF-04): every player's skin layer for this frame.
         self.update_skins();
+        self.hide_seen_through();
         let dial = self.dial_of(&self.session.player);
         let others: Vec<(&Player, DVec3, crate::entity::model::PlayerAppearance, Option<scoreboard::NameTag>)> = self
             .agents
             .players
             .iter()
             .filter(|(_, b)| b.active && b.agent.session.vitals.visible())
+            .filter(|(_, b)| spectator::shows_to(&b.agent.session, self.session.mode))
             .map(|(name, b)| {
                 let pose =
                     dial.at(b.agent.session.player.yaw, b.agent.session.player.pos.x, b.agent.session.player.pos.z);
@@ -3496,6 +3495,7 @@ impl Game {
                     crate::entity::model::PlayerAppearance {
                         // v1.6 Track 5: the outline in the team's colour.
                         outline: Some(self.scoreboard.outline_rgb(name)),
+                        ghost: b.agent.session.mode == GameMode::Spectator,
                         ..b.dress(Self::stamp_look(
                             pose,
                             b.hand.appearance(
@@ -3540,14 +3540,17 @@ impl Game {
         let visible = crate::render::pose_filter(forward, view_effect, fov_y, viewports[0], caster_light);
         let sight = crate::entity::model::MobView { forward, visible: Some(&visible) };
         self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, alpha);
+        // `Minecraft.shouldEntityAppearGlowing`: Highlight Players.
+        let outlined = self.session.mode == GameMode::Spectator && self.held(keys::Action::SpectatorOutlines);
         // v0.18 Track 6: ground shadows, for the players drawn in this view too.
-        let mut casters = shadow_casters(&self.world, others.iter().map(|o| o.1), alpha);
+        let bodies = others.iter().filter(|o| !o.2.ghost).map(|o| o.1);
+        let mut casters = shadow_casters(&self.world, bodies, alpha);
         if !self.camera.first_person() && casts_shadow(&self.session.vitals, self.session.mode) {
             casters
                 .push(voxelcraft::entity::shadow::player(eye - (self.session.player.eye() - self.session.player.pos)));
         }
         let verts = self.mobs.entities.shadows(&self.world, camera, alpha, &casters, self.settings.entity_shadows);
-        push_avatars(&self.world, &others, (camera, forward), fog_end, scene.time, verts);
+        push_avatars(&self.world, &others, (camera, forward), fog_end, scene.time, outlined, verts);
         crate::render::signs::text(
             &mut self.mobs.sign_text,
             crate::render::signs::FONT_VERSION,
@@ -3563,7 +3566,8 @@ impl Game {
         if let Some(age) = self.elder_curse {
             crate::entity::model::build_elder_curse(age as f32 + alpha as f32, forward, verts);
         }
-        if !self.camera.first_person() {
+        // `extractVisibleEntities`: not while the view is another entity's.
+        if !self.camera.first_person() && self.session.camera.is_none() {
             let glow = verts.glow_start();
             let look = Self::stamp_look(
                 dial,
@@ -3587,6 +3591,8 @@ impl Game {
                 skin: self.skins.local_ref,
                 // v1.6 Track 5: the outline in the team's colour.
                 outline: Some(self.scoreboard.outline_rgb(&self.lan.profile)),
+                ghost: self.session.mode == GameMode::Spectator,
+                glowing: look.glowing || outlined,
                 ..look
             };
             crate::entity::model::build_player(
@@ -3616,6 +3622,7 @@ impl Game {
         self.renderer.set_weather(&self.weather_verts);
         let border = self.border_wall(camera, scene.alpha);
         self.renderer.set_world_border(&border);
+        self.draw_debug_shapes(camera, (forward, view_effect), &draw, alpha);
         // v0.18 Track 9: the captions as heard from the camera this frame.
         {
             let forward = self.session.player.forward().as_dvec3();
@@ -3680,6 +3687,10 @@ impl Game {
             highlight: self
                 .target()
                 .filter(|_| self.mob_target().is_none())
+                // v1.14 Track 9: a spectator only on one it can look into.
+                .filter(|_| {
+                    self.session.mode != GameMode::Spectator || self.session.spectator_opens(&self.world).is_some()
+                })
                 .filter(|&(p, _)| {
                     let hand = self.session.inventory.get(self.body.actions.selected);
                     self.session.mode != GameMode::Adventure
@@ -3696,8 +3707,10 @@ impl Game {
                 models
             },
             signs: crate::render::signs::models(&self.world, camera),
-            // `ItemInHandRenderer` hides the hands while scoping.
+            // `ItemInHandRenderer` hides the hands while scoping, and
+            // `GameRenderer.renderItemInHand` a spectator's.
             hand: (self.camera.first_person()
+                && self.session.mode != GameMode::Spectator
                 && self.show_hud
                 && !self.session.vitals.is_dead()
                 && self.session.sleeping.is_none()
@@ -3745,6 +3758,7 @@ impl Game {
             // v0.18 Track 2: a menu over the world blurs what is under it.
             blur: blur_from.map_or(0, |_| self.settings.menu_blur),
             ui_under_blur: blur_from.unwrap_or(0),
+            spectator_effect: self.spectator_effect(),
         };
         atmosphere.apply(&mut params);
         params.look = self.look(&params, &self.session);
@@ -3987,6 +4001,7 @@ fn push_avatars(
     (camera, forward): (DVec3, glam::Vec3),
     fog_end: f32,
     time: f32,
+    outlined: bool,
     verts: &mut crate::entity::model::EntityMesh,
 ) {
     for (player, feet, appearance, tag) in players {
@@ -4010,7 +4025,7 @@ fn push_avatars(
             );
             verts.glow_end(
                 glow.in_color(appearance.outline.unwrap_or(crate::entity::model::WHITE_OUTLINE)),
-                appearance.glowing,
+                appearance.glowing || outlined,
             );
             if appearance.death.is_none()
                 && !appearance.invisible

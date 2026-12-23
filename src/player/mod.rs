@@ -118,6 +118,12 @@ pub struct Player {
     /// v1.8 Track 6: while `/spectate` watches an entity, its eye height,
     /// so the view is from its eyes (`Camera.setup` on the camera entity).
     pub spectated_eye: Option<f64>,
+    /// v1.14 Track 9: the yaw and pitch a tick ago while it sees through
+    /// another entity, for [`Player::view_forward`].
+    pub spectated_from: Option<[f32; 2]>,
+    /// v1.14 Track 9: `Abilities.flyingSpeed`, which a spectator's mouse
+    /// wheel changes until the game mode does.
+    pub fly_speed: f32,
     /// v1.0 Track 5: the worn boots' Soul Speed (see [`soul_speed`]).
     pub soul: soul_speed::SoulSpeed,
     /// Minecart this player is riding.
@@ -351,6 +357,8 @@ impl Player {
             speed_attribute: None,
             attrs: BodyAttributes::default(),
             spectated_eye: None,
+            spectated_from: None,
+            fly_speed: crate::spectating::FLY_SPEED,
             soul: Default::default(),
             vehicle: None,
             hands_busy: false,
@@ -387,6 +395,21 @@ impl Player {
         self.eye_height_before = height;
         self.camera_eye.0 = self.camera_eye.1;
         self.camera_eye.1 += (height - self.camera_eye.1) * 0.5_f32 as f64;
+    }
+
+    /// v1.14 Track 9: a client tick of a LAN guest who sees through another,
+    /// whose body its host moves: only the view eases on.
+    pub fn tick_view(&mut self) {
+        self.tick_camera_eye();
+        self.tick_fov();
+    }
+
+    /// v1.14 Track 9: carries on the easing of `before`, the same player as
+    /// its host last told of it.
+    pub fn keep_view(&mut self, before: &Player) {
+        self.camera_eye = before.camera_eye;
+        self.eye_height_before = before.eye_height_before;
+        self.fov = before.fov;
     }
 
     /// What to add to the interpolated eye ([`crate::simulation::interpolated_eye`])
@@ -457,6 +480,17 @@ impl Player {
     pub fn forward(&self) -> Vec3 {
         let (sy, cy) = self.yaw.sin_cos();
         let (sp, cp) = self.pitch.sin_cos();
+        Vec3::new(cy * cp, sp, sy * cp)
+    }
+
+    /// v1.14 Track 9: where the view looks `alpha` into a tick: the
+    /// player's own look, which turns with the mouse, or that of the entity
+    /// it sees through, which turns once a tick (`Entity.getViewYRot`).
+    pub fn view_forward(&self, alpha: f32) -> Vec3 {
+        use std::f32::consts::{PI, TAU};
+        let Some([yaw, pitch]) = self.spectated_from else { return self.forward() };
+        let turn = (self.yaw - yaw + PI).rem_euclid(TAU) - PI;
+        let ((sy, cy), (sp, cp)) = ((yaw + turn * alpha).sin_cos(), (pitch + (self.pitch - pitch) * alpha).sin_cos());
         Vec3::new(cy * cp, sp, sy * cp)
     }
 
@@ -570,6 +604,11 @@ impl Player {
     /// `AbstractClientPlayer.getFieldOfViewModifier` before the bow zoom:
     /// flying widens the view by a tenth, and speed by half its gain over walking.
     fn target_fov(&self) -> f32 {
+        // v1.14 Track 9: `Camera.tickFov` asks the camera's entity. A mob
+        // has no modifier, and nobody is told that another player flies.
+        if self.spectated_eye.is_some() {
+            return 1.0;
+        }
         let flying = if self.flying { 1.1 } else { 1.0 };
         let modifier = flying * (self.movement_speed() / 0.1 + 1.0) / 2.0;
         if modifier.is_finite() { modifier } else { 1.0 }

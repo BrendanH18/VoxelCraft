@@ -230,6 +230,8 @@ impl HandAnim {
             glowing: vitals.effects.glowing() && vitals.death_time().is_none(),
             // Set where the player's name is known (`getTeamColor`).
             outline: None,
+            // Set where the player's game mode is.
+            ghost: false,
             elytra: worn[1].is_some_and(|s| s.item == voxelcraft::content::elytra::ELYTRA),
             burning: vitals.burning(),
             view: glam::Vec3::ZERO,

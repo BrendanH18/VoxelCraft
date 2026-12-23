@@ -87,6 +87,11 @@ const SKINNED_ATTRIBUTES: [wgpu::VertexAttribute; 11] = wgpu::vertex_attr_array!
 ];
 
 impl EntityPass {
+    /// The skins with the armor, and the mob atlas, for F3+S.
+    pub(super) fn sheets(&self) -> [wgpu::Texture; 2] {
+        [self.skin_texture.clone(), self.atlas_texture.clone()]
+    }
+
     pub(super) fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 2] {
         [
             wgpu::BindGroupLayoutEntry {
@@ -128,7 +133,7 @@ impl EntityPass {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
@@ -185,7 +190,7 @@ impl EntityPass {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
             texture_binding_view_dimension: None,
         });

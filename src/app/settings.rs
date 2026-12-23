@@ -321,6 +321,15 @@ pub struct Settings {
     /// text's `open_url` clicks.
     pub chat_links: bool,
     pub chat_links_prompt: bool,
+    /// v1.14 Track 9: `pauseOnLostFocus` (F3+P, on): switching away from
+    /// the window opens the pause menu.
+    pub pause_on_lost_focus: bool,
+    /// v1.14 Track 9: Reduced Debug Info (`reducedDebugInfo`, off): the
+    /// `reduced_debug_info` game rule's limits for this player alone.
+    pub reduced_debug_info: bool,
+    /// v1.14 Track 9: Debug Text GUI Scale (`debugGuiScale`): -1 the same
+    /// as the rest of the screen, 0 Auto.
+    pub debug_gui_scale: i32,
     /// v1.10 Track 2 (UX-03b): Monochrome Logo
     /// (`darkMojangStudiosBackground`, off): the loading overlay's
     /// background black instead of the brand red (`LoadingOverlay`).
@@ -436,6 +445,12 @@ pub struct ChatOptions {
     pub height_focused: f32,
     /// Unfocused Height (`chatHeightUnfocused`, 90 pixels).
     pub height_unfocused: f32,
+    /// v1.14 Track 9: Command Suggestions (`autoSuggestions`, on): the list
+    /// opens as a command is typed; Tab opens it either way.
+    pub suggestions: bool,
+    /// v1.14 Track 9: Save Unsent Chats (`saveChatDrafts`, off): Escape
+    /// keeps what was typed for the next time the chat opens.
+    pub drafts: bool,
 }
 
 impl Default for ChatOptions {
@@ -450,6 +465,8 @@ impl Default for ChatOptions {
             width: 1.0,
             height_focused: 1.0,
             height_unfocused: CHAT_HEIGHT_UNFOCUSED_DEFAULT,
+            suggestions: true,
+            drafts: false,
         }
     }
 }
@@ -681,6 +698,9 @@ impl Default for Settings {
             directional_audio: false,
             chat_links: true,
             chat_links_prompt: true,
+            pause_on_lost_focus: true,
+            reduced_debug_info: false,
+            debug_gui_scale: 0,
             monochrome_logo: false,
             darkness_effect_scale: 1.0,
             voice_volume: 1.0,
@@ -876,6 +896,11 @@ impl Settings {
             "directionalAudio" => flag(&mut self.directional_audio),
             "chatLinks" => flag(&mut self.chat_links),
             "chatLinksPrompt" => flag(&mut self.chat_links_prompt),
+            "pauseOnLostFocus" => flag(&mut self.pause_on_lost_focus),
+            "reducedDebugInfo" => flag(&mut self.reduced_debug_info),
+            "debugGuiScale" => self.debug_gui_scale = value.parse().unwrap_or(self.debug_gui_scale),
+            "autoSuggestions" => flag(&mut self.chat.suggestions),
+            "saveChatDrafts" => flag(&mut self.chat.drafts),
             "darkMojangStudiosBackground" => flag(&mut self.monochrome_logo),
             "darknessEffectScale" => {
                 self.darkness_effect_scale = num().map_or(self.darkness_effect_scale, |v| v as f32)
@@ -1026,6 +1051,15 @@ impl Settings {
             "directionalAudio={}\nchatLinks={}\nchatLinksPrompt={}\ndarkMojangStudiosBackground={}\n",
             self.directional_audio, self.chat_links, self.chat_links_prompt, self.monochrome_logo
         ));
+        // v1.14 Track 9.
+        out.push_str(&format!(
+            "pauseOnLostFocus={}\nreducedDebugInfo={}\ndebugGuiScale={}\nautoSuggestions={}\nsaveChatDrafts={}\n",
+            self.pause_on_lost_focus,
+            self.reduced_debug_info,
+            self.debug_gui_scale,
+            self.chat.suggestions,
+            self.chat.drafts
+        ));
         let c = &self.chat;
         out.push_str(&format!(
             "entityDistanceScaling={}\nweatherRadius={}\ndarknessEffectScale={}\nsoundCategory_voice={:.2}\nchatVisibility={}\nchatColors={}\nchatOpacity={}\nchatScale={}\nchatLineSpacing={}\nchatDelay={}\nchatWidth={}\nchatHeightFocused={}\nchatHeightUnfocused={}\n",
@@ -1103,6 +1137,7 @@ impl Settings {
             self.set_sound_volume(source, self.sound_volume(source).clamp(0.0, 1.0));
         }
         self.gui_scale = self.gui_scale.min(MAX_GUI_SCALE);
+        self.debug_gui_scale = self.debug_gui_scale.clamp(-1, MAX_GUI_SCALE as i32);
         self.mipmap_levels = self.mipmap_levels.clamp(MIPMAP_LEVELS.0, MIPMAP_LEVELS.1);
         self.biome_blend = self.biome_blend.min(BIOME_BLEND.1);
         self.menu_blur = self.menu_blur.clamp(MENU_BLUR.0, MENU_BLUR.1);
@@ -1832,6 +1867,9 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
             directional_audio: true,
             chat_links: false,
             chat_links_prompt: false,
+            pause_on_lost_focus: false,
+            reduced_debug_info: true,
+            debug_gui_scale: 2,
             monochrome_logo: true,
             darkness_effect_scale: 0.5,
             voice_volume: 0.25,
@@ -1846,6 +1884,8 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
                 width: 0.5,
                 height_focused: 0.25,
                 height_unfocused: 0.75,
+                suggestions: false,
+                drafts: true,
             },
             model_parts: voxelcraft::entity::player_model::ModelParts(0b010_1010),
             sound_device: SoundDevice::new("USB Audio Device = Speakers"),

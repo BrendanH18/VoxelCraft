@@ -619,13 +619,6 @@ impl Ui {
         self.glyphs(x + d, y + d, s, shadow(color), 1.0, Some((min_x, max_x)));
         self.glyphs(x, y, s, color, 1.0, Some((min_x, max_x)));
     }
-
-    /// Text on a translucent backing panel, like Minecraft's F3 screen.
-    pub fn label(&mut self, x: f32, y: f32, s: &str, color: Color) {
-        let w = Self::text_width(s);
-        self.rect(x - 1.0, y - 1.0, w + 2.0, font::LINE_HEIGHT as f32 + 1.0, [0.0, 0.0, 0.0, 0.4]);
-        self.text_flat(x, y, s, color);
-    }
 }
 
 /// An `0xRRGGBB` colour's channels as the UI's floats.

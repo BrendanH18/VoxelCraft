@@ -2283,33 +2283,6 @@ impl Game {
         let beam = Some(crate::entity::dragon::RESPAWN_BEAM);
         self.mobs.entities.crystals.spawn(p.crystal(), beam, true, true);
     }
-
-    /// F3 line with entity counts.
-    /// F3's entity statistics, kept to two short lines (like Java's
-    /// `E:` line) so they fit beside the left column.
-    pub(super) fn mobs_debug_lines(&self) -> [String; 2] {
-        let e = &self.mobs.entities;
-        let (passive, hostile): (Vec<_>, Vec<_>) = MobKind::ALL.iter().partition(|k| !k.is_hostile());
-        let total = |kinds: Vec<&MobKind>| kinds.into_iter().map(|&k| e.count(k)).sum::<usize>();
-        [
-            format!(
-                "Mobs: {}/{} drawn (P {}, H {}), arrows {}, items {}",
-                e.rendered,
-                e.mobs.len(),
-                total(passive),
-                total(hostile),
-                e.arrows.len(),
-                e.items.len()
-            ),
-            format!(
-                "Falling: {} (+{} stored), stored: {} in {} chunks",
-                self.world.falling_blocks().len(),
-                self.world.stored_falling_blocks(),
-                e.stored_entities(),
-                e.stored_chunks()
-            ),
-        ]
-    }
 }
 
 /// R8b: the elder guardian's pulse (Mining Fatigue III for 6000 ticks), the

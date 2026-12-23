@@ -1863,7 +1863,7 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    fn cli_request(game: &mut Game, command: &str) -> serde_json::Value {
+    pub(in crate::app) fn cli_request(game: &mut Game, command: &str) -> serde_json::Value {
         use std::io::{BufReader, Write};
         use voxelcraft::control::{Host, VERSION, read_response};
         let host = Host::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), None).unwrap();

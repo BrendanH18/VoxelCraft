@@ -80,6 +80,9 @@ impl Game {
         props.insert("agents".into(), self.serialize_lan_profiles());
         props.insert("pads".into(), self.pads.serialize());
         props.insert("mode".to_string(), self.session.mode.name().to_string());
+        if let Some(before) = self.debug.previous_mode() {
+            props.insert(PREVIOUS_MODE_KEY.into(), before.name().into());
+        }
         props.insert("difficulty".to_string(), self.difficulty.name().to_string());
         props.insert("hardcore".to_string(), self.hardcore.to_string());
         props.insert("difficulty_locked".to_string(), self.difficulty_locked.to_string());
@@ -262,6 +265,10 @@ impl Game {
     }
 }
 
+/// v1.14 Track 9: the level file's key for the game mode the host was in
+/// before this one (Java's `previousPlayerGameType`), once there was one.
+pub(super) const PREVIOUS_MODE_KEY: &str = "previous_mode";
+
 /// v1.13 Track 4: the level file's key for what mods' kept menus hold.
 pub(super) const MOD_MENUS_KEY: &str = "mod_menus";
 
@@ -269,6 +276,7 @@ pub(super) const MOD_MENUS_KEY: &str = "mod_menus";
 /// which a dedicated server doesn't write.
 pub(super) const HOST_KEYS: &[&str] = &[
     "mode",
+    PREVIOUS_MODE_KEY,
     "inventory",
     "health",
     "air",

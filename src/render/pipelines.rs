@@ -201,12 +201,13 @@ impl Renderer {
         let device = &self.device;
         let maker = &self.pipelines;
         let world = &mut self.world;
-        let others: [&mut (dyn Retarget + Send); 7] = [
+        let others: [&mut (dyn Retarget + Send); 8] = [
             &mut self.entities,
             &mut self.particles,
             &mut self.block_models,
             &mut self.weather,
             &mut self.border,
+            &mut self.debug_lines,
             &mut self.clouds,
             &mut self.outline,
         ];

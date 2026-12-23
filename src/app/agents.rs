@@ -610,6 +610,19 @@ impl Game {
                     return Err("dimension travel is controlled by the host in this prototype".into());
                 }
                 self.find_agent(&req.player)?;
+                // v1.14 Track 9: a spectator's attack sees through an entity.
+                if matches!(command, Command::Attack)
+                    && let Some(bot) = self.agents.players.get_mut(&req.player).filter(|b| b.reply.is_none())
+                {
+                    bot.active = true;
+                    match self.spectator_attack(Some(&req.player)) {
+                        Some(false) => return Err("nothing to see through within reach".into()),
+                        Some(true) => {
+                            return Ok(Some(self.agent_response(&self.agents.players[&req.player].agent, 0)));
+                        }
+                        None => {}
+                    }
+                }
                 let sleep = matches!(command, Command::Sleep);
                 let mut bot = self.agents.players.remove(&req.player).unwrap();
                 let result = (|| {
@@ -763,17 +776,17 @@ impl Game {
         let mut players = std::mem::take(&mut self.agents.players);
         let mut lines = Vec::new();
         // v1.7 Track 6: where each player is, for `/spectate`'s cameras.
-        let watched: Vec<(PlayerId, DVec3, [f64; 2])> = std::iter::once(&self.session)
+        let watched: Vec<(PlayerId, DVec3, [f64; 2], f64)> = std::iter::once(&self.session)
             .chain(players.values().filter(|b| b.active).map(|b| &b.agent.session))
             .map(|s| {
                 let (yaw, pitch) = voxelcraft::agent::command::java_rotation(s.player.yaw, s.player.pitch);
-                (s.id, s.player.pos, [yaw, pitch])
+                (s.id, s.player.pos, [yaw, pitch], s.player.eye_height())
             })
             .collect();
         for (name, bot) in players.iter_mut().filter(|(_, b)| b.active && !(waiting && b.follows_host)) {
             if bot.agent.session.camera.is_some() {
-                let sneaking = bot.agent.session.player.sneaking;
-                let find = |id| watched.iter().find(|w| w.0 == id).map(|w| (w.1, w.2));
+                let sneaking = bot.agent.session.player.sneaking || bot.agent.movement_input().descend;
+                let find = |id| watched.iter().find(|w| w.0 == id).map(|w| (w.1, w.2, w.3));
                 bot.agent.session.follow_camera(&self.mobs.entities, find, sneaking);
             }
             bot.agent.tick_rules(&mut self.world, &mut self.mobs.entities, self.difficulty, &self.gamerules);

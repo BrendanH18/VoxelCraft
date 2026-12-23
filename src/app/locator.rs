@@ -49,7 +49,7 @@ pub(super) struct BarView<'a> {
     pub waypoints: &'a ClientWaypoints,
     pub xp: ExperienceDisplay,
     pub camera: Camera,
-    /// The viewing player's UUID (never drawn) and feet.
+    /// Whose view it is, by UUID (never drawn), and the feet.
     pub own: Uuid,
     pub feet: DVec3,
     /// The player charges a jump on a jumpable vehicle, or its jump cools
@@ -253,7 +253,7 @@ impl Game {
                 pitch: if front { -pitch } else { pitch },
                 fov,
             },
-            own: waypoints::player_uuid(&self.lan.profile),
+            own: self.camera_uuid(&self.lan.profile, &self.session),
             feet: p.pos,
             jumping: self.jump_charging(p.vehicle),
         }
@@ -272,10 +272,29 @@ impl Game {
             waypoints,
             xp: self.locator.seat_xp.get(name).copied().unwrap_or_default(),
             camera: Camera { pos: p.eye(), yaw, pitch, fov: self.settings.fov },
-            own: waypoints::player_uuid(name),
+            own: self.camera_uuid(name, session),
             feet: p.pos,
             jumping: self.jump_charging(p.vehicle),
         })
+    }
+
+    /// v1.14 Track 9: who the bar has no dot for: the player whose view it
+    /// is, or what they see through (`getCameraEntity`).
+    fn camera_uuid(&self, name: &str, session: &voxelcraft::session::PlayerSession) -> Uuid {
+        use voxelcraft::commands::riding::Camera as Seen;
+        let own = || waypoints::player_uuid(name);
+        match session.camera {
+            None => own(),
+            Some(Seen::Player(id)) if id == self.session.id => waypoints::player_uuid(&self.lan.profile),
+            Some(Seen::Player(id)) => {
+                let other = self.agents.players.iter().find(|(_, b)| b.id == id);
+                other.map_or_else(own, |(name, _)| waypoints::player_uuid(name))
+            }
+            Some(camera) => match camera.key(&self.mobs.entities) {
+                Some(voxelcraft::entity::targets::Key::Mob(i)) => self.mobs.entities.mobs[i].uuid,
+                _ => own(),
+            },
+        }
     }
 
     /// `getJumpRidingScale() > 0` or the vehicle's jump cooldown.

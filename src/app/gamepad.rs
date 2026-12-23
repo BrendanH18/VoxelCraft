@@ -32,6 +32,7 @@ use voxelcraft::agent::Agent;
 
 pub(super) mod pad_books;
 mod pad_screens;
+mod pad_spectator;
 
 /// Stick travel ignored around the centre, as a fraction of full tilt.
 const DEADZONE: f32 = 0.15;
@@ -148,6 +149,8 @@ struct Seat {
     id: Option<GamepadId>,
     held: Held,
     presses: Vec<Press>,
+    /// v1.14 Track 9: this player's spectator menu.
+    spectator: super::spectator::Bar,
     /// Last trigger states (RT, LT), for press and release edges.
     triggers: (bool, bool),
     /// v1.0 Track 9: RT and LT toggled on, with Attack/Destroy or Use
@@ -247,6 +250,7 @@ impl Seat {
             id,
             held: Held::default(),
             presses: Vec::new(),
+            spectator: Default::default(),
             triggers: (false, false),
             toggled: (false, false),
             drop_since: None,
@@ -899,6 +903,13 @@ impl Game {
         self.pads.seats.last_mut().unwrap().presses.push(press);
     }
 
+    /// Its hotbar buttons, RB for the slot to the right.
+    #[cfg(test)]
+    pub(super) fn press_pad_hotbar(&mut self, right: bool) {
+        let press = if right { Press::Next } else { Press::Previous };
+        self.pads.seats.last_mut().unwrap().presses.push(press);
+    }
+
     #[cfg(test)]
     pub(super) fn press_pad_drop(&mut self) {
         self.pads.seats.last_mut().unwrap().presses.push(Press::DropOne);
@@ -1156,9 +1167,11 @@ impl Game {
                 continue;
             }
             let mut presses = Vec::new();
+            let spectates = agent.session.mode == super::GameMode::Spectator;
             for action in tick.actions {
                 match action {
                     Press::Camera => bot.camera.cycle(),
+                    Press::Next | Press::Previous if spectates => presses.push(action),
                     Press::Next => agent.selected = (agent.selected + 1) % 9,
                     Press::Previous => agent.selected = (agent.selected + 8) % 9,
                     other => presses.push(other),
@@ -1172,6 +1185,9 @@ impl Game {
             let fighter = super::lan::PlayerRef::Agent(name.clone());
             let mut requests = Vec::new();
             for press in presses {
+                if spectates && self.pad_spectates(i, press) {
+                    continue;
+                }
                 let done = match press {
                     Press::MineDown => {
                         let (slot, sprint, interact) = self.agent_attack_context(&name);
@@ -1599,6 +1615,10 @@ impl Game {
         let Some(bot) = self.agents.players.get_mut(name) else { return };
         let slot = bot.agent.selected;
         let s = &mut bot.agent.session;
+        // `Minecraft.handleKeybinds`: a spectator drops nothing.
+        if !s.mode.can_interact() {
+            return;
+        }
         let Some(stack) = s.inventory.slots[slot] else { return };
         let count = if whole_stack { stack.count } else { 1 };
         if s.refuses_drop(Stack { count, ..stack }) {

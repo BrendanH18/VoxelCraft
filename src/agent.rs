@@ -1240,7 +1240,8 @@ impl Agent {
             self.session.sleeping = None;
             return;
         }
-        let mut input = self.movement_input();
+        // v1.14 Track 9: nothing held moves who sees through another.
+        let mut input = if self.session.camera.is_some() { MoveInput::default() } else { self.movement_input() };
         input.sprint_blocked = !self.session.vitals.may_sprint(self.creative || self.session.mode.invulnerable());
         input.using_item = self.bite > 0 || self.session.using_item();
         let before = self.session.player.pos;

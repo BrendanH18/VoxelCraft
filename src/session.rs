@@ -285,36 +285,39 @@ impl PlayerSession {
     /// v1.7 Track 6: `ServerPlayer.tick`'s camera: a spectator watching an
     /// entity is put where it is, looking where it looks; it lets go when
     /// the entity is gone, the player sneaks (`wantsToStopRiding`) or
-    /// leaves Spectator mode. `players` finds another player's feet and
-    /// Java rotation.
+    /// leaves Spectator mode. `players` finds another player's feet, Java
+    /// rotation and eye height.
     pub fn follow_camera(
         &mut self,
         entities: &crate::entity::Entities,
-        players: impl Fn(PlayerId) -> Option<(DVec3, [f64; 2])>,
+        players: impl Fn(PlayerId) -> Option<(DVec3, [f64; 2], f64)>,
         sneaking: bool,
     ) {
         use crate::commands::riding::Camera;
         // v1.8 Track 6: the view is the watched entity's eyes.
         self.player.spectated_eye = None;
+        self.player.spectated_from = None;
         let Some(camera) = self.camera else { return };
         if self.mode != GameMode::Spectator || sneaking {
             self.camera = None;
             return;
         }
-        let placed = |k: Option<crate::entity::targets::Key>| {
-            k.filter(|&k| entities.target_alive(k)).and_then(|k| entities.target_placement(k))
-        };
         let at = match camera {
-            Camera::Player(id) => players(id).map(|at| (at, None)),
-            Camera::Entity(id) => placed(entities.vehicle_key(id)).map(|p| ((p.pos, p.rotation), Some(p.eye_height))),
-            Camera::Holder(id) => placed(entities.find_uuid(id)).map(|p| ((p.pos, p.rotation), Some(p.eye_height))),
-            Camera::Watch(w) => placed(entities.find_watch(w)).map(|p| ((p.pos, p.rotation), Some(p.eye_height))),
+            // v1.14 Track 9: from their eyes, crouching or gliding too.
+            Camera::Player(id) => players(id).map(|(pos, look, eye)| ((pos, look), Some(eye))),
+            _ => camera.key(entities).and_then(|k| {
+                let at = entities.target_placement(k)?;
+                // v1.14 Track 9: along a mob's head, as Java's camera looks.
+                let look = crate::spectating::view_rotation(entities, k, 1.0)?;
+                Some(((at.pos, look), Some(at.eye_height)))
+            }),
         };
         let Some(((pos, [yaw, pitch]), eye)) = at else {
             self.camera = None;
             return;
         };
         self.player.spectated_eye = eye;
+        self.player.spectated_from = Some([self.player.yaw, self.player.pitch]);
         self.player.pos = pos;
         self.player.vel = DVec3::ZERO;
         (self.player.yaw, self.player.pitch) = crate::agent::command::from_java_rotation(yaw, pitch);
@@ -573,6 +576,7 @@ impl PlayerSession {
         self.mode = mode;
         self.player.can_fly = mode.can_fly();
         self.player.noclip = mode == GameMode::Spectator;
+        self.player.fly_speed = crate::spectating::FLY_SPEED;
         self.player.flying = mode == GameMode::Spectator || (self.player.flying && self.player.can_fly);
     }
 

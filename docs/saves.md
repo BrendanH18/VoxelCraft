@@ -27,7 +27,10 @@ Each world is a folder `saves/<name>` in the player data folder:
 | `session.lock` | Held while a game has the world open (Java's `session.lock`) |
 
 Beside the worlds, `saves/options.txt` holds the options and
-`saves/hotbars.txt` the saved creative hotbars. Recovery can leave
+`saves/hotbars.txt` the saved creative hotbars. The folder above holds
+`debug-profile.json`, the Debug Options' choice in Java's own form
+(v1.14; an entry this game doesn't have is kept as it is), and
+`screenshots/`. Recovery can leave
 `chunks.bin.unknown-<secs>`, `chunks.bin.damaged-<secs>`,
 `level.txt.damaged-<secs>`, `level.txt_corrupted_<date>`,
 `region/r.<x>.<z>.vxr.damaged-<secs>` and `region.unsaved-<secs>` in a world
@@ -364,7 +367,9 @@ saved `time` is a fraction of a day, so a world from the ten-minute days
 loads at the same time of day. A world keeps the generator that made it for
 life: `worldgen` names it (worlds from before v0.13 have none and are
 generation 1), because unmodified chunks are never saved and a different
-generator would move the terrain around the player's builds.
+generator would move the terrain around the player's builds. The host's game
+mode is `mode`; once it has changed, `previous_mode` (v1.14, Java's
+`previousPlayerGameType`) names the one before, for F3 + N to go back to.
 
 **Options.** `options.txt` is read the same tolerant way: an unknown key is
 ignored, a value that can't be read keeps its default, and values out of

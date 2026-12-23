@@ -802,7 +802,9 @@ fn state(agent: &Agent, name: &str) -> Value {
         "shoulders":agent.session.shoulders.view(),
         // v1.8 Track 6: `/attribute`'s changes, which the guest's own
         // movement reads (speed, jump, step height, gravity, scale).
-        "attributes":(!agent.session.vitals.attributes.is_empty()).then(|| agent.session.vitals.attributes.to_json())})
+        "attributes":(!agent.session.vitals.attributes.is_empty()).then(|| agent.session.vitals.attributes.to_json()),
+        // v1.14 Track 9: what a spectator sees through.
+        "camera":super::spectator::camera_json(&agent.session)})
 }
 /// What clients need of *other* players: pose, held item, armor and health, not their inventory.
 /// Rounds to a millimetre (or a thousandth of a radian): plenty for drawing, far fewer bytes.
@@ -1880,6 +1882,16 @@ impl Game {
                     bot.look = look;
                 }
             }
+            // v1.14 Track 9: a spectator's wheel and its menu's teleport
+            // (`ServerboundTeleportToEntityPacket`).
+            c if let Some(speed) = c.strip_prefix("fly_speed ") => {
+                let name = peer.profile.clone().unwrap_or_default();
+                self.guest_fly_speed(&name, speed)?;
+            }
+            c if let Some(to) = c.strip_prefix("spectator_teleport ") => {
+                let name = peer.profile.clone().unwrap_or_default();
+                self.with_command_server(Some(&name), |server, i| server.spectator_teleport(i, to));
+            }
             c if c.starts_with("view ") => {
                 let view = c[5..].trim().parse::<i32>().map_err(|_| "Bad view distance".to_string())?;
                 peer.view = view.clamp(2, LAN_VIEW_MAX);
@@ -2389,6 +2401,10 @@ impl Game {
                 let fighter = PlayerRef::Agent(name.clone());
                 let mut requests = Vec::new();
                 for (bit, pressed) in transitions {
+                    // v1.14 Track 9: a spectator's click.
+                    if bit == 8 && pressed && self.spectator_attack(Some(&name)).is_some() {
+                        continue;
+                    }
                     let done = if bit == 8 {
                         let (slot, sprint, interact) = self.agent_attack_context(&name);
                         let hit = pressed && interact && self.attack_lan_player(&fighter, slot, sprint);
@@ -3373,7 +3389,11 @@ impl Game {
         }
         self.previous_eye = self.session.player.eye();
         // A seated client takes its position from the host; the vehicle moves it.
-        if self.lan.ready && self.session.player.vehicle.is_some() {
+        if self.lan.ready && self.session.camera.is_some() {
+            // v1.14 Track 9: and so does one that sees through an entity.
+            self.session.player.tick_view();
+            self.lan.predictions.push_back((input, use_state));
+        } else if self.lan.ready && self.session.player.vehicle.is_some() {
             // v1.1 Track 2: the flight toggle runs while riding; the host
             // takes the flight from the input's flying bit.
             let jumpable = self.mobs.entities.rides_jumpable(self.session.id, &self.session.player);
@@ -3455,6 +3475,7 @@ impl Game {
         }
         let mut own = Agent::new(self.session.player.pos);
         apply(&mut own, &snapshot["self"]);
+        self.receive_camera(&mut own.session, &snapshot["self"]["camera"]);
         // v0.18 Track 5: the host's copy of this guest's recipe book; its
         // settings are taken only the first time (the guest changes them).
         if let Some(text) = snapshot["recipe_book"].as_str() {
@@ -3493,7 +3514,8 @@ impl Game {
         if respawned {
             self.distortion.reset();
         }
-        let (yaw, pitch) = if respawned {
+        // v1.14 Track 9: and what it sees through turns it.
+        let (yaw, pitch) = if respawned || own.session.camera.is_some() {
             (own.session.player.yaw, own.session.player.pitch)
         } else {
             (self.session.player.yaw, self.session.player.pitch)
@@ -3503,6 +3525,7 @@ impl Game {
         self.session.player.yaw = yaw;
         self.session.player.pitch = pitch;
         self.session.mode = own.session.mode;
+        self.session.camera = own.session.camera;
         self.session.inventory = self.lan.inventory.current.clone();
         self.lan.inventory_revision = self.lan.inventory.revision;
         let previous = std::mem::take(&mut self.session.vitals.effects);
@@ -3516,7 +3539,7 @@ impl Game {
             self.body.actions.selected = own.selected;
             self.previous_eye = self.session.player.eye();
         }
-        let seated = self.session.player.vehicle.is_some();
+        let seated = self.session.player.vehicle.is_some() || self.session.camera.is_some();
         // Carry the host's draw through the queue: with every use press
         // acknowledged, a queued input can only end it (use released or
         // another slot selected), never start one.
@@ -4941,6 +4964,8 @@ fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, generator: &Gener
     let _ = peer.connection.send(Packet::welcome(generator, dimension, bot.id.0));
 }
 
+#[cfg(test)]
+mod spectator_tests;
 #[cfg(test)]
 mod workstation_tests;
 

@@ -187,6 +187,10 @@ pub struct PlayerAppearance {
     pub hurt: bool,
     /// Skin is hidden; equipped armor and the held item remain visible.
     pub invisible: bool,
+    /// v1.14 Track 9: a spectator, whom only another one sees: a faint head
+    /// and nothing it wears or holds (`PlayerModel.setupAnim`,
+    /// `AvatarRenderer.shouldRenderLayers`).
+    pub ghost: bool,
     /// Seconds since death; absent for a living player.
     pub death: Option<f32>,
     pub alpha: f32,
@@ -329,6 +333,9 @@ impl Default for ModelParts {
 
 const PLAYER_SCALE: f32 = 0.9375;
 const UNTINTED: [u8; 4] = [255, 255, 255, 0];
+/// `LivingEntityRenderer`'s colour for a body only this viewer can see
+/// (654311423): a skin with an alpha is blended at it.
+const GHOST: [u8; 4] = [255, 255, 255, 38];
 
 /// v1.0 gap track 6c: `ItemInHandLayer`'s right-hand grip on an arm with
 /// `pivot` and `rot` (in this model's frame, pixels), as a matrix from the
@@ -837,6 +844,16 @@ pub fn build_player(
         parts
     };
     const OVERLAYS: [[f32; 2]; 6] = [[32., 0.], [16., 32.], [40., 32.], [48., 48.], [0., 32.], [0., 48.]];
+    if appearance.ghost {
+        let out = out.translucent_mut();
+        let head = skinned[0];
+        textured_box(out, &head, 0.0, origin, body, light, 1, skin.layer, PLAYER_SCALE, GHOST);
+        if appearance.model_parts.shows(ModelParts::OUTER[0]) {
+            let hat = Limb { uv: OVERLAYS[0], ..head };
+            textured_box(out, &hat, 0.5, origin, body, light, 1, skin.layer, PLAYER_SCALE, GHOST);
+        }
+        return;
+    }
     for (i, p) in skinned.iter().enumerate().filter(|_| !appearance.invisible) {
         textured_box(out, p, 0.0, origin, body, light, 1, skin.layer, PLAYER_SCALE, UNTINTED);
         // v1.0 R17b: Skin Customization hides an outer layer.

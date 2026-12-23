@@ -55,6 +55,17 @@ impl Mode {
         }
     }
 
+    /// What the Fullscreen key changes the option from `self` to: out of
+    /// whatever fullscreen the window is in, or into the chosen mode
+    /// (borderless if the option is Off).
+    pub fn toggled(self, window: &Window) -> Self {
+        match Self::current(window) {
+            Self::Off if self == Self::Off => Self::Borderless,
+            Self::Off => self,
+            _ => Self::Off,
+        }
+    }
+
     /// Puts the window into this mode on its current monitor. Exclusive picks
     /// the monitor's largest mode, then its highest refresh rate, and falls
     /// back to borderless when the platform reports no video modes.

@@ -7,9 +7,12 @@
 //! 26.4 lists them (`chatLinks`, `chatLinksPrompt`): they govern styled
 //! text's `open_url` clicks in the chat and in dialogs.
 //!
-//! Left out: the Narrator (nothing speaks), Command Suggestions, Hide
-//! Matched Names, Reduced Debug Info, Only Show Secure Chat (no signed chat)
-//! and Save Unsent Chats.
+//! v1.14 Track 9 adds Command Suggestions, Reduced Debug Info and Save
+//! Unsent Chats at the end, in Java's order.
+//!
+//! Left out: the Narrator (nothing speaks), Hide Matched Names (it matches
+//! muted players, and the game has no muting) and Only Show Secure Chat (no
+//! signed chat).
 
 use super::{OptionsHost, change, close, frac};
 use crate::app::gui::{OptionList, Rect, Screen, Size, Step, Widget, on_off};
@@ -29,6 +32,9 @@ pub(in crate::app) enum Id {
     Width,
     HeightFocused,
     HeightUnfocused,
+    Suggestions,
+    ReducedDebugInfo,
+    Drafts,
     Done,
 }
 
@@ -125,6 +131,10 @@ impl<H: OptionsHost> Screen<H> for ChatSettings {
                 c.height_unfocused,
                 100,
             ),
+            Widget::button(Id::Suggestions, z, format!("Command Suggestions: {}", on_off(c.suggestions))),
+            Widget::button(Id::ReducedDebugInfo, z, format!("Reduced Debug Info: {}", on_off(s.reduced_debug_info))),
+            Widget::button(Id::Drafts, z, format!("Save Unsent Chats: {}", on_off(c.drafts)))
+                .tooltip("Unsent messages will be saved and can be sent the next time chat is opened."),
         ]);
         list.done(Widget::button(Id::Done, z, "Done"), size)
     }
@@ -135,6 +145,9 @@ impl<H: OptionsHost> Screen<H> for ChatSettings {
             Id::Colors => change(host, |s| s.chat.colors = !s.chat.colors),
             Id::Links => change(host, |s| s.chat_links = !s.chat_links),
             Id::LinksPrompt => change(host, |s| s.chat_links_prompt = !s.chat_links_prompt),
+            Id::Suggestions => change(host, |s| s.chat.suggestions = !s.chat.suggestions),
+            Id::ReducedDebugInfo => change(host, |s| s.reduced_debug_info = !s.reduced_debug_info),
+            Id::Drafts => change(host, |s| s.chat.drafts = !s.chat.drafts),
             Id::Done => return close(host),
             _ => {}
         }

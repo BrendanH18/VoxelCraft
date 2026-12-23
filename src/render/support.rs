@@ -52,6 +52,20 @@ pub(super) fn multi_draw(backend: wgpu::Backend, flags: Flags, features: Feature
         && features.contains(Features::INDIRECT_FIRST_INSTANCE)
 }
 
+/// `DebugEntrySystemSpecs`' last two lines: the adapter and its kind, then
+/// the graphics API and its driver.
+pub(super) fn device_lines(info: &wgpu::AdapterInfo) -> [String; 2] {
+    let kind = match info.device_type {
+        wgpu::DeviceType::DiscreteGpu => " (dGPU)",
+        wgpu::DeviceType::IntegratedGpu => " (iGPU)",
+        wgpu::DeviceType::VirtualGpu => " (vGPU)",
+        wgpu::DeviceType::Cpu => " (software)",
+        wgpu::DeviceType::Other => "",
+    };
+    let driver = format!("{} {}", info.driver, info.driver_info.lines().next().unwrap_or(""));
+    [format!("{}{kind}", info.name), format!("{:?} {}", info.backend, driver.trim()).trim_end().to_owned()]
+}
+
 pub(super) struct DevicePlan {
     pub atlas: atlas::Plan,
     pub limits: Limits,
