@@ -111,7 +111,7 @@ Java's `ItemUseAnimation`, the hand, the ticks used and the use's length.
 The host's session fills it in, and LAN snapshots carry it as `use`, so
 your own view and everyone else's draw the same moment. As in Java, the
 animation is the stack's: its own `consumable` or `blocks_attacks` before its
-item's, so a stick eaten like a spear is held like one. A bow, trident,
+item's, so a stick drunk like a potion is held like one. A bow, trident,
 crossbow, spyglass, horn, brush or bundle always has its own animation. What
 goes by the item stays with it: a bow's and a spyglass's zoom, the scope, a
 crossbow's pull, and the models a shield, horn, trident and brush change to.

@@ -338,10 +338,16 @@ impl HandAnim {
             UseAnimation::Spyglass => Aim::Spyglass,
             UseAnimation::TootHorn => Aim::TootHorn,
             UseAnimation::Brush => Aim::Brush(u.remaining()),
-            // v1.0 round 2 R1: a charging spear's `ArmPose.SPEAR`.
-            UseAnimation::Spear => item.and_then(voxelcraft::weapons::spear_tier).map_or(Aim::None, |tier| {
-                Aim::Spear(UsePose::new(u, self.partial()).held(), voxelcraft::weapons::spear::kinetic(tier))
-            }),
+            // v1.0 round 2 R1: a charging spear's `ArmPose.SPEAR`. Another
+            // item used like one has no `kinetic_weapon` to move by: it is
+            // held out as a spear at rest, which is the same for each.
+            UseAnimation::Spear => {
+                use voxelcraft::weapons::{spear::kinetic, spear_tier};
+                match item.and_then(spear_tier) {
+                    Some(tier) => Aim::Spear(UsePose::new(u, self.partial()).held(), kinetic(tier)),
+                    None => Aim::Spear(0.0, kinetic(crate::item::Tier::Wood)),
+                }
+            }
             UseAnimation::None | UseAnimation::Eat | UseAnimation::Drink | UseAnimation::Bundle => Aim::None,
         }
     }
@@ -640,5 +646,21 @@ mod tests {
         assert!(h.swing_time().is_some());
         run(&mut h, 2, spear, 1.0);
         assert!(h.swing_time().is_none());
+    }
+
+    /// `SpearAnimations.thirdPersonHandUse` without a `kinetic_weapon`: a
+    /// stick whose own `consumable` is used like a spear is held out as one
+    /// at rest, however long it takes.
+    #[test]
+    fn a_stick_eaten_like_a_spear_is_held_out_like_one() {
+        use crate::entity::model::Aim;
+        let stick = voxelcraft::agent::item_argument::parse("stick[consumable={animation:\"spear\"}]").unwrap();
+        for off in [false, true] {
+            let mut h = HandAnim { off_held: off.then_some(stick), ..Default::default() };
+            run(&mut h, 6, (!off).then_some(stick.item), 1.0);
+            h.using = Using::new(&stick, off, 20, 32);
+            let look = h.appearance(&Default::default(), 1.0, [None; 4], None, h.off_held);
+            assert!(matches!(look.aim, Aim::Spear(0.0, _)) && look.aim_off == off, "off hand: {off}");
+        }
     }
 }
