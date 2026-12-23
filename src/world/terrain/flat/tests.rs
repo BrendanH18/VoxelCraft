@@ -17,25 +17,25 @@ use crate::world::terrain::Generation;
 use crate::world::world_type::{BiomeName, StructureSet, StructureSets, WorldKind, flat as presets};
 use crate::world::{biome_tint, snowy};
 
-const SEED: u64 = 12345;
+pub(super) const SEED: u64 = 12345;
 
-fn generator(seed: u64, settings: FlatSettings) -> Generator {
+pub(super) fn generator(seed: u64, settings: FlatSettings) -> Generator {
     let options = Arc::new(WorldOptions::new(WorldKind::Flat(settings)));
     Generator::with_options(seed, Dimension::Overworld, Generation::LATEST, options)
 }
 
-fn preset(id: &str) -> FlatSettings {
+pub(super) fn preset(id: &str) -> FlatSettings {
     presets::preset(id).unwrap().settings.clone()
 }
 
 /// The land alone.
-fn bare(settings: FlatSettings) -> FlatSettings {
+pub(super) fn bare(settings: FlatSettings) -> FlatSettings {
     FlatSettings { lakes: false, features: false, structures: Some(StructureSets::NONE), ..settings }
 }
 
 /// The blocks of a column from its layers, written without [`Flat`]: from
 /// the bottom of the world up, no higher than it goes, and air over them.
-fn layers(settings: &FlatSettings) -> Vec<Block> {
+pub(super) fn layers(settings: &FlatSettings) -> Vec<Block> {
     let mut out = Vec::new();
     for l in &settings.layers {
         out.resize((out.len() + usize::from(l.height)).min(384), l.block);
@@ -45,7 +45,7 @@ fn layers(settings: &FlatSettings) -> Vec<Block> {
 }
 
 /// Every block of chunk column `c`.
-fn blocks_of(g: &Generator, c: IVec2) -> impl Iterator<Item = (IVec3, Block)> + '_ {
+pub(super) fn blocks_of(g: &Generator, c: IVec2) -> impl Iterator<Item = (IVec3, Block)> + '_ {
     Dimension::Overworld.chunk_rows().flat_map(move |y| {
         let at = IVec3::new(c.x, y, c.y);
         let chunk = g.generate(at);
@@ -57,7 +57,7 @@ fn blocks_of(g: &Generator, c: IVec2) -> impl Iterator<Item = (IVec3, Block)> + 
 }
 
 /// What stands in chunk columns `lo` to `hi` that isn't the layers.
-fn changes(g: &Generator, settings: &FlatSettings, lo: IVec2, hi: IVec2) -> Vec<(IVec3, Block)> {
+pub(super) fn changes(g: &Generator, settings: &FlatSettings, lo: IVec2, hi: IVec2) -> Vec<(IVec3, Block)> {
     let layers = layers(settings);
     let mut out = Vec::new();
     for z in lo.y..=hi.y {
@@ -250,11 +250,11 @@ fn fixture() -> Value {
     serde_json::from_str(include_str!("../../../../tests/fixtures/java/26.4.1/flat_structures.json")).unwrap()
 }
 
-fn seed_of(text: &str) -> u64 {
+pub(super) fn seed_of(text: &str) -> u64 {
     text.parse::<i64>().unwrap() as u64
 }
 
-fn vec2(v: &Value) -> IVec2 {
+pub(super) fn vec2(v: &Value) -> IVec2 {
     IVec2::new(v[0].as_i64().unwrap() as i32, v[1].as_i64().unwrap() as i32)
 }
 
@@ -262,7 +262,7 @@ fn vec3(v: &Value, from: usize) -> IVec3 {
     IVec3::from_array(std::array::from_fn(|i| v[from + i].as_i64().unwrap() as i32))
 }
 
-fn bounds(v: &Value) -> Bounds {
+pub(super) fn bounds(v: &Value) -> Bounds {
     Bounds { min: vec3(v, 0), max: vec3(v, 3) }
 }
 
@@ -531,7 +531,8 @@ fn every_biomes_features_grow_on_flat_land() {
 
 /// Whether what `b` at `p` hangs from or clings to is there, by the rules a
 /// change beside it asks (`canSurvive` and `updateShape`).
-fn held(land: &Land, p: IVec3, b: Block) -> bool {
+pub(super) fn held(land: &Land, p: IVec3, b: Block) -> bool {
+    use crate::world::nether_biome_blocks::{Vine, hangs_from};
     use crate::world::{cave_blocks, ice_blocks, plant_ages::plain, vines};
     let at = |d: IVec3| land.block(p + d);
     if let Some(faces) = vines::faces(b) {
@@ -545,7 +546,31 @@ fn held(land: &Land, p: IVec3, b: Block) -> bool {
         let (way, _) = ice_blocks::crystal_of(b)?;
         ice_blocks::crystal_supported(b, at(-ice_blocks::DIRECTIONS[way as usize])?.canonical())
     });
-    at(IVec3::Y).and_then(|above| ob::hangs_from(b, plain(above.canonical()))) != Some(false) && clings != Some(false)
+    let weeps = matches!(Vine::of(b), Some((Vine::Weeping, _)));
+    at(IVec3::Y).and_then(|above| ob::hangs_from(b, plain(above.canonical()))) != Some(false)
+        && clings != Some(false)
+        && (!weeps || at(IVec3::Y).is_some_and(hangs_from))
+}
+
+/// Whether `b` at `p`, if it is of a plant that grows on, is its tip at its
+/// end and nowhere else.
+pub(super) fn ends_right(land: &Land, p: IVec3, b: Block) -> bool {
+    use crate::world::nether_biome_blocks::Vine;
+    use crate::world::plant_ages::{head, is_cave_vines, is_kelp};
+    let moss = |b: Block| matches!(b, ob::PALE_HANGING_MOSS | ob::PALE_HANGING_MOSS_TIP);
+    let at = |d: IVec3| land.block(p + d).unwrap();
+    let (tip, runs_on) = if is_kelp(b) {
+        (head(b).is_some(), is_kelp(at(IVec3::Y)))
+    } else if is_cave_vines(b) {
+        (head(b).is_some(), is_cave_vines(at(IVec3::NEG_Y)))
+    } else if moss(b) {
+        (b == ob::PALE_HANGING_MOSS_TIP, moss(at(IVec3::NEG_Y)))
+    } else if let Some((vine, age)) = Vine::of(b) {
+        (age.is_some(), Vine::of(at(vine.grows())).is_some_and(|(v, _)| v == vine))
+    } else {
+        return true;
+    };
+    tip != runs_on
 }
 
 /// What hangs or clings (vines, moss, roots, spikes, lichen) has its hold
@@ -553,7 +578,6 @@ fn held(land: &Land, p: IVec3, b: Block) -> bool {
 /// grows on has its tip at its end alone.
 #[test]
 fn nothing_hangs_from_nothing_on_flat_land() {
-    use crate::world::plant_ages::{head, is_cave_vines, is_kelp};
     const OPEN: &str = "minecraft:bedrock,60*minecraft:stone,3*minecraft:dirt,minecraft:grass_block";
     const SEA: &str = "minecraft:bedrock,20*minecraft:stone,3*minecraft:sand,30*minecraft:water";
     const CAVE: &str = "minecraft:bedrock,40*minecraft:stone,2*minecraft:moss_block,30*minecraft:air,\
@@ -575,18 +599,8 @@ fn nothing_hangs_from_nothing_on_flat_land() {
                     let above = land.block(p + IVec3::Y).unwrap().name();
                     loose.entry((*name, b.name(), above)).or_insert((0, p)).0 += 1;
                 }
-                let (next, same): (IVec3, fn(Block) -> bool) = if is_kelp(b) {
-                    (IVec3::Y, is_kelp)
-                } else if is_cave_vines(b) {
-                    (IVec3::NEG_Y, is_cave_vines)
-                } else if matches!(b, ob::PALE_HANGING_MOSS | ob::PALE_HANGING_MOSS_TIP) {
-                    (IVec3::NEG_Y, |b| matches!(b, ob::PALE_HANGING_MOSS | ob::PALE_HANGING_MOSS_TIP))
-                } else {
-                    continue;
-                };
-                let tip = head(b).is_some() || b == ob::PALE_HANGING_MOSS_TIP;
-                if tip == land.block(p + next).is_some_and(same) {
-                    tips.entry((*name, b.name(), tip)).or_insert((0, p)).0 += 1;
+                if !ends_right(&land, p, b) {
+                    tips.entry((*name, b.name())).or_insert((0, p)).0 += 1;
                 }
             }
         }

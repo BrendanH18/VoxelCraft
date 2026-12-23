@@ -15,12 +15,18 @@ use voxelcraft::world::World;
 use voxelcraft::world::block::Block;
 use voxelcraft::world::chunk::{CHUNK_SIZE_I, ChunkData};
 use voxelcraft::world::terrain::{Dimension, Generation, Generator};
-use voxelcraft::world::world_type::{WorldKind, WorldOptions, flat};
+use voxelcraft::world::world_type::{FlatSettings, WorldKind, WorldOptions, flat};
 
 const SEED: u64 = 12345;
 
 fn options(preset: &str) -> WorldOptions {
     WorldOptions::new(WorldKind::Flat(flat::preset(preset).unwrap().settings.clone()))
+}
+
+/// `layers;biome` with the biome's features and all its structures.
+fn foreign_land(text: &str) -> WorldOptions {
+    let settings = FlatSettings { features: true, structures: None, ..FlatSettings::default().with_text(text) };
+    WorldOptions::new(WorldKind::Flat(settings))
 }
 
 fn generator(options: WorldOptions) -> Generator {
@@ -86,8 +92,17 @@ fn a_portal_from_the_nether_brings_its_own_floor_over_the_void() {
 /// lines and biomes it works out itself.
 #[test]
 fn a_guest_makes_the_hosts_flat_land() {
-    for preset in ["classic_flat", "tunnelers_dream", "snowy_kingdom", "the_void"] {
-        let options = options(preset);
+    // The layers of another dimension's biome too, with what grows and
+    // stands on them.
+    let foreign = [
+        "minecraft:bedrock,60*minecraft:netherrack,minecraft:crimson_nylium;crimson_forest",
+        "minecraft:bedrock,60*minecraft:netherrack,2*minecraft:basalt;basalt_deltas",
+        "minecraft:bedrock,60*minecraft:netherrack,3*minecraft:soul_soil;soul_sand_valley",
+        "minecraft:bedrock,130*minecraft:end_stone;end_highlands",
+        "minecraft:end_stone;the_end",
+    ];
+    let presets = ["classic_flat", "tunnelers_dream", "snowy_kingdom", "the_void"].map(|p| (p, options(p)));
+    for (preset, options) in presets.into_iter().chain(foreign.map(|text| (text, foreign_land(text)))) {
         let mut host = generated_host_with("127.0.0.1:0".parse().unwrap(), SEED, Arc::new(options.clone())).unwrap();
         let mut client = Connection::connect(host.address(), "Alex").unwrap();
         let until = Instant::now() + Duration::from_secs(60);

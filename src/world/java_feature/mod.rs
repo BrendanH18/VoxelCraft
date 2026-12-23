@@ -32,11 +32,13 @@ use serde_json::Value;
 use super::biome_plants as bp;
 use super::block::{Block, Facing};
 use super::cave_blocks::{self as cb, Multiface};
+use super::nether_biome_blocks::Vine;
 use super::overworld_blocks::{self as ob, Thickness};
 use super::structure::Rng;
 
 pub mod cave;
 pub mod crevasse;
+pub mod pillar;
 pub mod plants;
 pub mod tree;
 
@@ -50,7 +52,8 @@ pub struct Data {
     /// Each Overworld biome's feature steps (Java's `GenerationStep`).
     pub steps: FxHashMap<String, Vec<Vec<String>>>,
     /// v1.14 Track 14: Java 26.4.1's whole lists, which Superflat worlds run
-    /// (`world::terrain::flat`), The Void's too.
+    /// (`world::terrain::flat`), of every biome of the three dimensions and
+    /// The Void.
     pub flat_steps: FxHashMap<String, Vec<Vec<String>>>,
     /// The configured features 26.4.1 has otherwise than the tables above,
     /// which worlds of noise keep.
@@ -611,6 +614,7 @@ fn with_int(b: Block, property: &str, n: i32, generation: crate::world::terrain:
         {
             kind.at(n.clamp(0, i32::from(super::plant_ages::MAX_AGE)) as u8)
         }
+        "age" if let Some((vine, Some(_))) = Vine::of(b) => vine.head(n.max(0) as u8),
         _ => b,
     }
 }
@@ -1018,6 +1022,8 @@ pub fn place(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, p: IVec3) -> boo
         "coral_claw" => plants::coral_claw(cfg, level, rng, p),
         "lake" => plants::lake(cfg, level, rng, p),
         "disk" => plants::disk(cfg, level, rng, p),
+        "single_block_pillar" => pillar::single_block(cfg, level, rng, p),
+        "projected_random_patchy_square" => pillar::patchy_square(cfg, level, rng, p),
         _ => level.place_other(cfg, rng, p),
     }
 }

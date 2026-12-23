@@ -35,6 +35,9 @@ use crate::world::terrain::Dimension;
 use crate::world::world_type::{FlatSettings, WorldOptions};
 
 mod features;
+mod foreign;
+#[cfg(test)]
+mod foreign_tests;
 #[cfg(test)]
 mod tests;
 
@@ -71,6 +74,9 @@ pub(in crate::world) struct Flat {
     late_features: Vec<Feature>,
     /// `freeze_top_layer`, which runs over a whole column at the end.
     freezes: bool,
+    /// Whether one of its features has to see what the chunks round its own
+    /// were given ([`foreign::grown_before`]).
+    looks_beside: bool,
     columns: Arc<ChunkColumns>,
     early: GenCache<IVec2, Arc<Decoration>>,
     decorated: GenCache<IVec2, Arc<Decoration>>,
@@ -125,6 +131,7 @@ impl Flat {
         // Java's flat land never freezes by itself: only the feature does it.
         let column = Column { height: ground, biome, frozen: false, climate: Climate::default() };
         let (features, freezes) = features::of(settings);
+        let looks_beside = features.iter().any(Feature::looks_beside);
         let (early_features, late_features) = features.into_iter().partition(|f| f.pass() == Pass::Early);
         Self {
             layers: layers.into(),
@@ -136,6 +143,7 @@ impl Flat {
             early_features,
             late_features,
             freezes,
+            looks_beside,
             columns: Arc::new(ChunkColumns { cols: [[column; W]; W], max_h: ground, min_h: ground, relief: None }),
             early: GenCache::new(DECORATIONS),
             decorated: GenCache::new(DECORATIONS),
@@ -498,7 +506,11 @@ fn lay_late(blocks: &mut [Block; CHUNK_VOLUME], base_y: i32, late: &[(i32, Block
 /// A part of a plant with a tip that grows on, as its tip, and the way it
 /// grows.
 fn growing(b: Block) -> Option<(Block, IVec3)> {
+    use crate::world::nether_biome_blocks::Vine;
     use crate::world::plant_ages::{is_cave_vines, is_kelp};
+    if let Some((vine, _)) = Vine::of(b) {
+        return Some((vine.head(0), vine.grows()));
+    }
     match b {
         b if is_kelp(b) => Some((ob::KELP, IVec3::Y)),
         b if is_cave_vines(b) => Some((ob::CAVE_VINES, IVec3::NEG_Y)),
@@ -511,7 +523,11 @@ fn growing(b: Block) -> Option<(Block, IVec3)> {
 /// A new tip is of age 0: Java's is of a random one, which only says how
 /// much longer it grows.
 fn with_tip(b: Block, tip: bool) -> Option<Block> {
+    use crate::world::nether_biome_blocks::Vine;
     use crate::world::plant_ages::{Head, has_berries, head, is_cave_vines};
+    if let Some((vine, age)) = Vine::of(b) {
+        return (age.is_some() != tip).then(|| if tip { vine.head(0) } else { vine.plant() });
+    }
     match (head(b), tip) {
         (Some((kind, _)), false) => Some(kind.body()),
         (Some(_), true) => None,
@@ -528,14 +544,17 @@ fn with_tip(b: Block, tip: bool) -> Option<Block> {
 /// Whether a feature's change of `was` to `now` goes in where there is `here`.
 /// Each Java chunk's features saw only their own, so where two met the later
 /// one goes in only if Java's would have: a trunk through leaves, anything
-/// but a plant over plants, ore in the rock another vein left.
+/// but a plant over plants, ore in the rock another vein left, ancient debris
+/// in the basalt and blackstone the Nether's blobs leave.
 fn fits(here: Block, was: Block, now: Block) -> bool {
+    use crate::world::java_feature::in_tag;
     let open = || here == Block::AIR || here.is_replaceable() && !here.is_fluid();
-    let rock = |b: Block| crate::world::java_feature::in_tag("base_stone_overworld", b);
+    let rock = |b: Block| in_tag("base_stone_overworld", b);
     here == was
         || (now.is_log() || now.is_leaves() || now.is_opaque()) && open()
         || (here.is_leaves() && now.is_log())
         || (rock(here) && rock(was))
+        || (now == Block::ANCIENT_DEBRIS && in_tag("base_stone_nether", here))
 }
 
 /// A column being finished: the ground, and the chunks features changed.
@@ -635,8 +654,8 @@ impl Canvas {
     }
 
     /// Gives the plants with a tip that grows on (kelp, cave vines, pale
-    /// moss) one at their end and nowhere else, where two Java chunks grew
-    /// them in one place (`GrowingPlantHeadBlock` and
+    /// moss, the Nether's vines) one at their end and nowhere else, where
+    /// two Java chunks grew them in one place (`GrowingPlantHeadBlock` and
     /// `GrowingPlantBodyBlock.updateShape`).
     fn mend_tips(&mut self) {
         for p in std::mem::take(&mut self.growing) {
