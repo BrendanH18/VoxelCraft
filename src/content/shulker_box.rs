@@ -130,7 +130,7 @@ mod tests {
         slots[20] = Some(Stack::new(Item::APPLE, 1));
         let full = with_contents(Stack::new(boxes[0], 1), &slots);
         assert_eq!(contents(&full), slots);
-        assert_eq!(tooltip_lines(&full), ["5 x diamond", "1 x apple"]);
+        assert_eq!(tooltip_lines(&full), ["5 x Diamond", "1 x Apple"]);
         assert_eq!(with_contents(Stack::new(boxes[0], 1), &[None; SLOTS]), Stack::new(boxes[0], 1));
         let text = crate::inventory::stack_to_string(Some(full));
         assert_eq!(crate::inventory::stack_from_str(&text), Some(Some(full)));

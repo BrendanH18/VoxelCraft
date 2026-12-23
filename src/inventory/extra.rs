@@ -904,13 +904,19 @@ impl Extra {
         if field.len() > limit {
             return Err(());
         }
-        let mut table = TABLE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        let table = || TABLE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(&found) = table().get(&(self.missing.as_deref(), field.as_str())) {
+            return Ok(Some(StackExtra(found)));
+        }
+        let head_name = self.profile.as_ref().map(|p| format!("{}'s head", p.name));
+        // Without the lock: the stacks among its components (a crossbow's
+        // projectiles, a remainder) are interned here too.
+        let own = (!self.own.is_empty()).then(|| super::own::Own::of(&self.own));
+        let mut table = table();
         if let Some(&found) = table.get(&(self.missing.as_deref(), field.as_str())) {
             return Ok(Some(StackExtra(found)));
         }
         crate::interned::keep(3 * field.len());
-        let head_name = self.profile.as_ref().map(|p| format!("{}'s head", p.name));
-        let own = (!self.own.is_empty()).then(|| super::own::Own::of(&self.own));
         let interned: &'static Interned = Box::leak(Box::new(Interned { extra: self, field, head_name, own }));
         table.insert((interned.extra.missing.as_deref(), interned.field.as_str()), interned);
         Ok(Some(StackExtra(interned)))

@@ -143,7 +143,7 @@ fn potions_say_what_they_do() {
     check(
         &swift,
         &PLAYER,
-        &[("Speed II (1:30)", BLUE), ("", GRAY), ("When Applied:", DARK_PURPLE), ("+40% Speed", BLUE)],
+        &[("Speed II (01:30)", BLUE), ("", GRAY), ("When Applied:", DARK_PURPLE), ("+40% Speed", BLUE)],
     );
     // Turtle Master: `add_multiplied_total` -0.15 a level.
     let turtle = Stack::new(Item::potion(Potion::from_id("turtle_master").unwrap()), 1);
@@ -151,8 +151,8 @@ fn potions_say_what_they_do() {
         &turtle,
         &PLAYER,
         &[
-            ("Slowness IV (0:20)", RED),
-            ("Resistance III (0:20)", BLUE),
+            ("Slowness IV (00:20)", RED),
+            ("Resistance III (00:20)", BLUE),
             ("", GRAY),
             ("When Applied:", DARK_PURPLE),
             ("-60% Speed", RED),
@@ -169,9 +169,9 @@ fn tipped_arrows_and_lingering_potions_last_a_part_of_the_time() {
     // `Items.TIPPED_ARROW`: `potion_duration_scale` 0.125 of 3:00 is 0:22.
     let arrow = given("tipped_arrow[potion_contents={potion:\"night_vision\"}]");
     assert_eq!(title(&arrow).words(), "Arrow of night vision");
-    check(&arrow, &PLAYER, &[("Night Vision (0:22)", BLUE)]);
+    check(&arrow, &PLAYER, &[("Night Vision (00:22)", BLUE)]);
     let cloud = given("lingering_potion[potion_contents={potion:\"night_vision\"}]");
-    check(&cloud, &PLAYER, &[("Night Vision (0:45)", BLUE)]);
+    check(&cloud, &PLAYER, &[("Night Vision (00:45)", BLUE)]);
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn a_potion_of_its_own_shows_its_effects_and_name() {
         &PLAYER,
         &[
             ("Strength V (∞)", BLUE),
-            ("Glowing (0:10)", BLUE),
+            ("Glowing (00:10)", BLUE),
             ("", GRAY),
             ("When Applied:", DARK_PURPLE),
             ("+15 Attack Damage", BLUE),
@@ -204,7 +204,7 @@ fn a_potion_of_its_own_shows_its_effects_and_name() {
 fn suspicious_stew_tells_only_the_creative_screen() {
     let stew = given("suspicious_stew[suspicious_stew_effects=[{id:\"night_vision\",duration:100}]]");
     check(&stew, &PLAYER, &[]);
-    check(&stew, &CREATIVE, &[("Night Vision (0:05)", BLUE)]);
+    check(&stew, &CREATIVE, &[("Night Vision (00:05)", BLUE)]);
 }
 
 #[test]
@@ -215,7 +215,7 @@ fn a_loaded_crossbow_lists_what_it_holds() {
     let tipped = given(
         "crossbow[charged_projectiles=[{id:\"tipped_arrow\",components:{potion_contents:{potion:\"night_vision\"}}}]]",
     );
-    check(&tipped, &PLAYER, &[("Projectile: [Arrow of night vision]", WHITE), ("  Night Vision (0:22)", GRAY)]);
+    check(&tipped, &PLAYER, &[("Projectile: [Arrow of night vision]", WHITE), ("  Night Vision (00:22)", GRAY)]);
 }
 
 #[test]

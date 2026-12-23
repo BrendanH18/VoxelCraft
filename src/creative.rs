@@ -632,10 +632,15 @@ mod tests {
         let swift = swift.expect("a potion of swiftness") as u16;
         // The effect's line without its duration (a colon would make the
         // text an id search).
-        let line = c.search[swift as usize].item.as_potion().unwrap().describe_lines()[0].to_lowercase();
-        let effect = line.split(" (").next().unwrap();
         assert!(!c.search[swift as usize].display_name().to_lowercase().contains("speed"));
-        assert!(c.search_hits(effect).contains(&swift), "{effect}");
+        for line in ["speed", "when applied", "+20% speed"] {
+            assert!(c.search_hits(line).contains(&swift), "{line}");
+        }
+        // v1.14 Track 6: and the attribute lines, which add no base without a player.
+        assert!(c.search_hits("+6 attack damage").contains(&at("diamond_sword")));
+        assert!(
+            c.search_hits("+3 armor toughness").iter().all(|&i| c.search_ids[usize::from(i)].contains("netherite"))
+        );
         let rocket = c.search.iter().position(|s| s.item == crate::content::fireworks::FIREWORK_ROCKET).unwrap() as u16;
         assert!(c.search_hits("flight duration").contains(&rocket));
         assert!(c.search_text.iter().all(|t| !t.contains("minecraft:")), "no advanced id line");

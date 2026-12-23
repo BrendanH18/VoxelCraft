@@ -126,14 +126,14 @@ pub fn flower_effect(flower: Item) -> Option<u32> {
         "dandelion" | "golden dandelion" | "blue orchid" => 1,
         "poppy" | "torchflower" => 2,
         "allium" => 3,
-        "azure bluet" => 4,
+        // One stew in Java, so one code; 11 was the eyeblossom's until v1.14.
+        "azure bluet" | "open eyeblossom" => 4,
         "red tulip" | "orange tulip" | "white tulip" | "pink tulip" => 5,
         "oxeye daisy" => 6,
         "cornflower" => 7,
         "wither rose" => 8,
         "lily of the valley" => 9,
         "closed eyeblossom" => 10,
-        "open eyeblossom" => 11,
         _ => return None,
     })
 }

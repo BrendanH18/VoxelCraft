@@ -47,7 +47,15 @@ pub fn parse(arg: &str) -> Result<Stack, String> {
         }
         None => (arg, None),
     };
-    let item = Item::from_name(id).ok_or_else(|| format!("unknown item: {id}"))?;
+    // The game's own names first, then Java's ids for what has another one
+    // here (`potion`, a potion of water; `leather_helmet`, a leather cap).
+    let item = Item::from_name(id)
+        .or_else(|| {
+            let id = id.trim_start_matches("minecraft:");
+            let english = crate::java_registry::registry_names()["items"][id].as_str()?;
+            crate::java_registry::item(id, english)
+        })
+        .ok_or_else(|| format!("unknown item: {id}"))?;
     let mut stack = Stack::new(item, 1);
     let Some(body) = components else { return Ok(stack) };
     let mut p = Snbt { s: body.as_bytes(), i: 0, depth: 0 };

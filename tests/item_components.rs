@@ -113,7 +113,7 @@ fn a_stacks_own_weapon_component_wears_it() {
 /// 10 * (1 - (20 - 10 / 2) / 25) = 4.
 #[test]
 fn worn_attribute_modifiers_are_the_players_armour() {
-    let (mut w, s, mut e) = scene();
+    let (w, s, mut e) = scene();
     let mut agent = Agent::new(s.player.pos);
     agent.session = s;
     let hat = give(
@@ -122,7 +122,7 @@ fn worn_attribute_modifiers_are_the_players_armour() {
     agent.session.inventory.slots[0] = Some(hat);
     // `Equippable.swapWithEquipmentSlot`: using it puts it on.
     agent.session.player.pitch = 1.2;
-    use_held(&mut agent.session, &mut w, &mut e, 0);
+    assert!(agent.session.equip_held(0, &w));
     assert_eq!(agent.session.inventory.armor[0], Some(hat));
     assert_eq!(agent.session.inventory.get(0), None);
     agent.session.tick_attack_strength(0);
@@ -368,8 +368,17 @@ fn a_crossbow_fires_what_it_was_loaded_with() {
     assert_eq!((e.arrows.len(), e.fireworks.len()), (2, 1));
     assert!(e.arrows[1].spectral && !e.arrows[0].spectral);
     assert!(e.arrows.iter().all(|a| a.pickup && a.crossbow));
-    let speed = e.arrows[0].vel.length() / 20.0;
-    assert!((speed - 1.6).abs() < 0.05, "{speed}");
+    let flown = |e: &mut Entities| {
+        let from = e.arrows[0].pos;
+        e.update(0.05, &w, &quiet(Vec::new()));
+        e.arrows[0].pos.distance(from)
+    };
+    let slowed = flown(&mut e);
+    let (_, mut plain, mut other) = scene();
+    plain.inventory.slots[0] = Some(give("crossbow[charged_projectiles=[{id:\"arrow\"}]]"));
+    plain.start_draw(0, &w, &mut other).expect("a shot");
+    let share = slowed / flown(&mut other);
+    assert!((share - 1.6 / 3.15).abs() < 0.03, "{share}");
     assert_eq!(s.inventory.get(0).unwrap().damage, 5);
     assert_eq!(s.inventory.get(0).unwrap().item, Item::CROSSBOW);
 }
@@ -387,7 +396,8 @@ fn a_carved_pumpkin_is_worn_but_not_by_using_it() {
     assert_eq!((s.inventory.armor[0], s.inventory.get(0)), (None, None));
     s.inventory.slots[0] = Some(pumpkin);
     s.player.pitch = 1.4;
-    assert_eq!(use_held(&mut s, &mut w, &mut e, 0), None, "nor in the air");
+    assert!(!s.equip_held(0, &w), "nor in the air");
+    assert_eq!(use_held(&mut s, &mut w, &mut e, 0), None);
     assert_eq!(s.inventory.armor[0], None);
     // The screens' head slot takes one of a stack, and no other slot does.
     s.inventory.cursor = Some(Stack { count: 3, ..pumpkin });
