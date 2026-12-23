@@ -3738,15 +3738,16 @@ impl Entities {
         model::build_potions(&self.potions, camera, alpha, &mut self.mesh);
         model::build_clouds(&self.clouds, camera, &mut self.mesh);
         model::build_thrown(&self.thrown, camera, alpha, &mut self.mesh);
+        model::build_wind_charges(&self.thrown, camera, time, alpha, &mut self.mesh);
         model::build_bobbers(&self.bobbers, camera, alpha, &mut self.mesh);
         model::build_eyes(&self.eyes, camera, time, alpha, &mut self.mesh);
-        model::build_fireballs(&self.fireballs, camera, time, alpha, &mut self.mesh);
+        model::build_fireballs(&self.fireballs, camera, forward, alpha, &mut self.mesh);
         model::build_wither_skulls(&self.wither_skulls, camera, alpha, &mut self.mesh);
         model::build_shulker_bullets(&self.shulker_bullets, camera, time, alpha, &mut self.mesh);
         // v1.0 gap Track 8d: Java's flame on every other burning projectile
         // (`displayFireAnimation`) over its box: thrown items, pearls,
-        // potions, fireballs (always alight, `shouldBurn`), rockets and
-        // hooks. Wither skulls and shulker bullets are never `isOnFire`.
+        // potions, rockets, hooks and (below) fireballs (always alight,
+        // `shouldBurn`). Wither skulls and shulker bullets are never `isOnFire`.
         let burning = self
             .thrown
             .iter()
@@ -3754,7 +3755,6 @@ impl Entities {
             .map(|t| (t.previous_pos, t.pos, t.kind.size()))
             .chain(self.pearls.iter().filter(|p| p.burning()).map(|p| (p.previous_pos, p.pos, 0.25)))
             .chain(self.potions.iter().filter(|p| p.burning()).map(|p| (p.previous_pos, p.pos, 0.25)))
-            .chain(self.fireballs.iter().map(|f| (f.previous_pos, f.pos, f.size())))
             .chain(self.fireworks.iter().filter(|r| r.burning()).map(|r| (r.previous_pos, r.pos, 0.25)))
             .chain(self.bobbers.iter().filter(|b| b.burning()).map(|b| (b.previous_pos, b.pos, 0.25)));
         // Their positions are their models' centres; the flame stands on
@@ -3762,6 +3762,11 @@ impl Entities {
         for (from, to, size) in burning {
             let rel = (from.lerp(to, alpha) - camera - DVec3::Y * (size / 2.0)).as_vec3();
             model::flame(&mut self.mesh, rel, (size as f32, size as f32), forward, 230, time);
+        }
+        // A fireball's position is Java's, the bottom of its box.
+        for f in &self.fireballs {
+            let (rel, size) = ((f.previous_pos.lerp(f.pos, alpha) - camera).as_vec3(), f.size() as f32);
+            model::flame(&mut self.mesh, rel, (size, size), forward, 230, time);
         }
         model::build_lightning(&self.lightning, camera, &mut self.mesh);
         model::build_puffs(&self.puffs, camera, alpha, &mut self.mesh);
@@ -3784,9 +3789,9 @@ impl Entities {
         }
         dragon_model::build_crystals(&self.crystals, camera, time, alpha, &mut self.mesh);
         if let Some(fight) = &self.fight {
-            dragon_model::build_fight(fight, &self.crystals, camera, time, alpha, &mut self.mesh);
+            dragon_model::build_fight(fight, &self.crystals, camera, forward, time, alpha, &mut self.mesh);
         }
-        dragon_model::build_wild(&self.wild_dragons, &self.crystals, camera, time, alpha, &mut self.mesh);
+        dragon_model::build_wild(&self.wild_dragons, &self.crystals, camera, forward, time, alpha, &mut self.mesh);
         &mut self.mesh
     }
 
