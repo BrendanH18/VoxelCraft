@@ -20007,7 +20007,7 @@
   {
    "name": "standing-carts",
    "group": "standing",
-   "description": "v1.14 Track 19: minecarts on Java 26.4.1's model; in front from the left: plain, with a chest, a hopper, TNT, a furnace, one burning, and a command block; behind from the left: on a bend, one showing the glowstone a command gave it, one with a chest going up away from the camera, a plain one on a slope and one rocking on an activator rail",
+   "description": "v1.14 Track 19: minecarts on Java 26.4.1's model; in front from the left: with a burning furnace, a chest, a furnace, TNT, a hopper, plain, and with a command block; behind from the left: on a bend, one showing the glowstone a command gave it, one with a chest going up away from the camera, a plain one on a slope and one rocking on an activator rail",
    "pose": [
     0.5,
     153.6,
@@ -20015,8 +20015,12 @@
     90,
     -18
    ],
+   "size": [
+    1280,
+    720
+   ],
    "hud": false,
-   "render_distance": 3,
+   "render_distance": 2,
    "wait": 2.0,
    "time": 0.25,
    "gamerules": [
@@ -20033,57 +20037,32 @@
      150,
      24,
      "grass"
+    ],
+    [
+     -8,
+     151,
+     14,
+     8,
+     151,
+     14,
+     "501"
     ]
    ],
    "args": [
     "--still-mobs",
     "--allow-commands",
     "--cart",
-    "6,151,14,rideable",
+    "6,151,14,furnace_lit",
     "--cart",
     "4,151,14,chest",
     "--cart",
-    "2,151,14,hopper",
+    "2,151,14,furnace",
     "--cart",
     "0,151,14,tnt",
     "--cart",
-    "-2,151,14,furnace",
+    "-2,151,14,hopper",
     "--cart",
-    "-4,151,14,furnace_lit",
-    "--command",
-    "/setblock -8 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock -7 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock -6 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock -5 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock -4 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock -3 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock -2 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock -1 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 0 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 1 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 2 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 3 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 4 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 5 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 6 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 7 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 8 151 14 rail[shape=east_west] strict",
+    "-4,151,14,rideable",
     "--command",
     "/fill -4 151 18 -4 151 18 stone",
     "--command",
@@ -20139,7 +20118,7 @@
   {
    "name": "standing-carts-night",
    "group": "standing",
-   "description": "v1.14 Track 19: minecarts on Java 26.4.1's model; in front from the left: plain, with a chest, a hopper, TNT, a furnace, one burning, and a command block; behind from the left: on a bend, one showing the glowstone a command gave it, one with a chest going up away from the camera, a plain one on a slope and one rocking on an activator rail; at midnight between two lanterns",
+   "description": "v1.14 Track 19: minecarts on Java 26.4.1's model; in front from the left: with a burning furnace, a chest, a furnace, TNT, a hopper, plain, and with a command block; behind from the left: on a bend, one showing the glowstone a command gave it, one with a chest going up away from the camera, a plain one on a slope and one rocking on an activator rail; at midnight between two lanterns",
    "pose": [
     0.5,
     153.6,
@@ -20147,8 +20126,12 @@
     90,
     -18
    ],
+   "size": [
+    1280,
+    720
+   ],
    "hud": false,
-   "render_distance": 3,
+   "render_distance": 2,
    "wait": 2.0,
    "time": 0.75,
    "gamerules": [
@@ -20165,6 +20148,15 @@
      150,
      24,
      "grass"
+    ],
+    [
+     -8,
+     151,
+     14,
+     8,
+     151,
+     14,
+     "501"
     ]
    ],
    "place": [
@@ -20175,51 +20167,17 @@
     "--still-mobs",
     "--allow-commands",
     "--cart",
-    "6,151,14,rideable",
+    "6,151,14,furnace_lit",
     "--cart",
     "4,151,14,chest",
     "--cart",
-    "2,151,14,hopper",
+    "2,151,14,furnace",
     "--cart",
     "0,151,14,tnt",
     "--cart",
-    "-2,151,14,furnace",
+    "-2,151,14,hopper",
     "--cart",
-    "-4,151,14,furnace_lit",
-    "--command",
-    "/setblock -8 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock -7 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock -6 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock -5 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock -4 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock -3 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock -2 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock -1 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 0 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 1 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 2 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 3 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 4 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 5 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 6 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 7 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 8 151 14 rail[shape=east_west] strict",
+    "-4,151,14,rideable",
     "--command",
     "/fill -4 151 18 -4 151 18 stone",
     "--command",
@@ -20283,8 +20241,12 @@
     90,
     -30
    ],
+   "size": [
+    1280,
+    720
+   ],
    "hud": false,
-   "render_distance": 3,
+   "render_distance": 2,
    "wait": 2.0,
    "time": 0.25,
    "gamerules": [
@@ -20301,6 +20263,15 @@
      150,
      24,
      "grass"
+    ],
+    [
+     -8,
+     151,
+     14,
+     8,
+     151,
+     14,
+     "501"
     ]
    ],
    "args": [
@@ -20311,41 +20282,7 @@
     "--cart",
     "0,151,14,chest",
     "--cart",
-    "-2,151,14,tnt",
-    "--command",
-    "/setblock -8 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock -7 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock -6 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock -5 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock -4 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock -3 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock -2 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock -1 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 0 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 1 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 2 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 3 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 4 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 5 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 6 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 7 151 14 rail[shape=east_west] strict",
-    "--command",
-    "/setblock 8 151 14 rail[shape=east_west] strict"
+    "-2,151,14,tnt"
    ]
   },
   {
@@ -20359,8 +20296,12 @@
     90,
     0
    ],
+   "size": [
+    1280,
+    720
+   ],
    "hud": false,
-   "render_distance": 3,
+   "render_distance": 2,
    "wait": 2.0,
    "time": 0.25,
    "gamerules": [
@@ -20493,8 +20434,12 @@
     90,
     0
    ],
+   "size": [
+    1280,
+    720
+   ],
    "hud": false,
-   "render_distance": 3,
+   "render_distance": 2,
    "wait": 2.0,
    "time": 0.75,
    "gamerules": [
@@ -20631,8 +20576,12 @@
     90,
     0
    ],
+   "size": [
+    1280,
+    720
+   ],
    "hud": false,
-   "render_distance": 3,
+   "render_distance": 2,
    "wait": 2.0,
    "time": 0.25,
    "gamerules": [
@@ -20686,8 +20635,12 @@
     90,
     -10
    ],
+   "size": [
+    1280,
+    720
+   ],
    "hud": false,
-   "render_distance": 3,
+   "render_distance": 2,
    "wait": 2.0,
    "time": 0.25,
    "gamerules": [
@@ -20716,7 +20669,7 @@
     ]
    ],
    "place": [
-    "8,151,19,fence"
+    "8,151,19,oak fence"
    ],
    "spawn": [
     "cow,6,151,19,led"
@@ -20767,8 +20720,12 @@
     90,
     -10
    ],
+   "size": [
+    1280,
+    720
+   ],
    "hud": false,
-   "render_distance": 3,
+   "render_distance": 2,
    "wait": 2.0,
    "time": 0.75,
    "gamerules": [
@@ -20797,7 +20754,7 @@
     ]
    ],
    "place": [
-    "8,151,19,fence",
+    "8,151,19,oak fence",
     "4,151,17,torch"
    ],
    "spawn": [
@@ -20849,8 +20806,12 @@
     90,
     -12
    ],
+   "size": [
+    1280,
+    720
+   ],
    "hud": false,
-   "render_distance": 3,
+   "render_distance": 2,
    "wait": 2.0,
    "time": 0.25,
    "gamerules": [
@@ -20879,7 +20840,8 @@
     ]
    ],
    "place": [
-    "2,151,15,fence"
+    "2,151,15,oak fence",
+    "2,151,18,oak fence"
    ],
    "spawn": [
     "cow,0,151,18,led",
@@ -20898,13 +20860,17 @@
    "description": "v1.14 Track 19: what is see-through, before stripes: from the left two allays, from the front and the side, and a vex from the front, the side and charging; a charged creeper",
    "pose": [
     0.5,
-    151.9,
-    13.0,
+    149.9,
+    13.2,
     90,
-    -2
+    0
+   ],
+   "size": [
+    1280,
+    720
    ],
    "hud": false,
-   "render_distance": 3,
+   "render_distance": 2,
    "wait": 2.0,
    "time": 0.25,
    "gamerules": [
@@ -20916,7 +20882,7 @@
     [
      -10,
      150,
-     11,
+     15,
      10,
      150,
      24,
@@ -21077,13 +21043,17 @@
    "description": "v1.14 Track 19: what is see-through, before stripes: from the left two allays, from the front and the side, and a vex from the front, the side and charging; a charged creeper; at midnight by a torch",
    "pose": [
     0.5,
-    151.9,
-    13.0,
+    149.9,
+    13.2,
     90,
-    -2
+    0
+   ],
+   "size": [
+    1280,
+    720
    ],
    "hud": false,
-   "render_distance": 3,
+   "render_distance": 2,
    "wait": 2.0,
    "time": 0.75,
    "gamerules": [
@@ -21095,7 +21065,7 @@
     [
      -10,
      150,
-     11,
+     15,
      10,
      150,
      24,
@@ -21264,8 +21234,12 @@
     90,
     -14
    ],
+   "size": [
+    1280,
+    720
+   ],
    "hud": false,
-   "render_distance": 3,
+   "render_distance": 2,
    "wait": 2.0,
    "time": 0.25,
    "gamerules": [
@@ -21307,8 +21281,12 @@
     90,
     8
    ],
+   "size": [
+    1280,
+    720
+   ],
    "hud": false,
-   "render_distance": 4,
+   "render_distance": 2,
    "wait": 0,
    "time": 0.75,
    "gamerules": [
@@ -21331,6 +21309,8 @@
     "--still-mobs",
     "--allow-commands",
     "--command",
+    "/tick freeze",
+    "--command",
     "/summon lightning_bolt 0.5 151 32.5"
    ]
   },
@@ -21345,8 +21325,12 @@
     90,
     12
    ],
+   "size": [
+    1280,
+    720
+   ],
    "hud": false,
-   "render_distance": 4,
+   "render_distance": 2,
    "wait": 2.0,
    "time": 0.25,
    "gamerules": [
@@ -21390,12 +21374,16 @@
    "pose": [
     0.5,
     152.6,
-    12.6,
+    13.3,
     90,
-    -24
+    -26
+   ],
+   "size": [
+    1280,
+    720
    ],
    "hud": false,
-   "render_distance": 3,
+   "render_distance": 2,
    "wait": 2.0,
    "time": 0.25,
    "gamerules": [
@@ -21436,8 +21424,12 @@
     90,
     8
    ],
+   "size": [
+    1280,
+    720
+   ],
    "hud": false,
-   "render_distance": 3,
+   "render_distance": 2,
    "wait": 6.0,
    "time": 0.25,
    "gamerules": [
@@ -21462,7 +21454,7 @@
      5,
      150,
      23,
-     "iron block"
+     "block of iron"
     ]
    ],
    "place": [
