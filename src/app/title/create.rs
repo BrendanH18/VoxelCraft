@@ -3,8 +3,8 @@
 //! footer. VoxelCraft has the Game tab's name, game mode (Survival,
 //! Hardcore, Creative, cycled as in Java), difficulty and (v1.0 R17d)
 //! Allow Cheats, and the World tab's seed. World Type, Customize, Generate
-//! Structures and Bonus Chest have nothing behind them yet and are left
-//! out. v1.0 final
+//! Structures and Bonus Chest aren't offered yet; Re-Create keeps the old
+//! world's. v1.0 final
 //! F6 adds the More tab: Game Rules opens Java's Edit Game Rules, whose
 //! rules the new world starts with; Experiments is left out (VoxelCraft has
 //! none). v1.6 Track 1: Data Packs opens Select Data Packs on a temporary
