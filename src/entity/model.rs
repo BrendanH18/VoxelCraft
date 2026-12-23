@@ -626,6 +626,8 @@ mod new_mobs;
 mod passive;
 mod rig;
 mod rigged;
+#[cfg(test)]
+mod seam_tests;
 mod skin_art;
 pub mod skins;
 mod spawner_display;

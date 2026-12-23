@@ -566,7 +566,7 @@ fn a_mod_s_tropical_fish_wears_its_own_texture_plainly() {
     assert_eq!(textures::layout(8192).left_out, 0);
     let mut out = EntityMesh::default();
     build(std::slice::from_ref(&m), DVec3::ZERO, Vec3::Z, 100.0, 1.0, &mut out);
-    let own: Vec<_> = out.skinned().iter().filter(|b| b.skins[0] != skins::NO_ORIGIN).collect();
+    let own = out.skinned();
     let small = fish::TROPICAL_A_BONES.iter().map(|b| b.boxes.len()).sum::<usize>();
     assert_eq!(own.len(), small, "the small body alone");
     for b in own {
