@@ -250,6 +250,10 @@ pub struct Thrown {
     /// v1.14 Track 19: the stack thrown, where it is more than its kind's
     /// item ([`super::brew::kept`]). Saved as `item`, only then.
     pub(super) own: Option<crate::inventory::Stack>,
+    /// v1.14 Track 19: a llama's spit's `(yRot, xRot)` a tick ago and now:
+    /// it turns after its fall a fifth of the way a tick
+    /// (`Projectile.updateRotation`). Not saved; sent to guests.
+    pub(super) turn: Option<[(f32, f32); 2]>,
 }
 
 impl Thrown {
@@ -262,6 +266,26 @@ impl Thrown {
     /// v1.14 Track 19: `Entity.tickCount`, for how it is drawn.
     pub(super) fn ticks(&self) -> u32 {
         (self.age * 20.0).round() as u32
+    }
+
+    /// v1.14 Track 19: `Projectile.updateRotation` of a tick begun at the
+    /// speed `was` (`Projectile.shoot` points it along its first).
+    fn turn_after(&mut self, was: DVec3) {
+        use super::projectile::{lerp_rotation, rotation_of};
+        let (y0, x0) = self.turn.map_or_else(|| rotation_of(was), |[_, now]| now);
+        let (yaw, pitch) = rotation_of(self.vel);
+        self.turn = Some([(y0, x0), (lerp_rotation(y0, yaw), lerp_rotation(x0, pitch))]);
+    }
+
+    /// v1.14 Track 19: which way it points, `alpha` of the way through the
+    /// tick (`getYRot(partialTicks)`, `getXRot(partialTicks)`).
+    pub(super) fn facing(&self, alpha: f32) -> glam::Vec3 {
+        let Some([(y0, x0), (yaw, pitch)]) = self.turn else {
+            // Not flown yet; a guest's copy has no speed.
+            return if self.vel == DVec3::ZERO { self.pos - self.previous_pos } else { self.vel }.as_vec3();
+        };
+        let round = (yaw - y0 + 180.0).rem_euclid(360.0) - 180.0;
+        super::projectile::pointing((y0 + round * alpha, x0 + (pitch - x0) * alpha))
     }
 
     /// v1.14 Track 19: a guest's copy, `ticks` old.
@@ -321,6 +345,7 @@ impl Thrown {
             spat_on: [None; 4],
             fire: s::read_fire(v),
             own: super::brew::saved(v),
+            turn: None,
         })
     }
 
@@ -339,6 +364,7 @@ impl Thrown {
             spat_on: [None; 4],
             fire: 0,
             own: None,
+            turn: None,
         }
     }
 
@@ -362,6 +388,7 @@ impl Thrown {
             spat_on: [None; 4],
             fire: 0,
             own: None,
+            turn: None,
         }
     }
 
@@ -389,6 +416,7 @@ impl Thrown {
             spat_on: [None; 4],
             fire: 0,
             own: None,
+            turn: None,
         }
     }
 
@@ -413,6 +441,7 @@ impl Thrown {
                 spat_on: [None; 4],
                 fire: 0,
                 own: None,
+                turn: None,
             };
         }
         let mut wobble = || rng.range(-0.017, 0.017) as f64;
@@ -431,6 +460,7 @@ impl Thrown {
             spat_on: [None; 4],
             fire: 0,
             own: None,
+            turn: None,
         }
     }
 
@@ -451,6 +481,7 @@ impl Thrown {
             spat_on: [None; 4],
             fire: 0,
             own: None,
+            turn: None,
         }
     }
 
@@ -479,6 +510,7 @@ impl Thrown {
         self.age += dt as f32;
         let ticks = dt * 20.0;
         let water = world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b.holds_water());
+        let was = self.vel;
         if self.kind.is_wind() {
             // `AbstractHurtingProjectile` with no acceleration and inertia
             // 1: straight on. Above the build limit it bursts
@@ -491,6 +523,9 @@ impl Thrown {
             self.vel *= if water { 0.8f64 } else { 0.99 }.powf(ticks);
             // Java: thrown items fall 0.03 blocks/tick², llama spit 0.06.
             self.vel.y -= self.kind.gravity() * 400.0 * dt;
+        }
+        if self.kind == Kind::LlamaSpit {
+            self.turn_after(was);
         }
         let delta = self.vel * dt;
         // v1.0 gap Track 8d: `applyEffectsFromBlocks` along the move, then
@@ -784,6 +819,11 @@ impl Thrown {
                 }
                 if deflects {
                     self.vel *= -0.5;
+                    if let Some(turn) = &mut self.turn {
+                        // `yRot` and `yRotO` both.
+                        let round = super::projectile::reverse_turn(rng);
+                        turn.iter_mut().for_each(|t| t.0 += round);
+                    }
                     self.shooter = Some(mob.uid);
                     self.origin = self.pos;
                     super::breeze::deflect_sound(mob.kind, mob.pos, events);
@@ -1508,5 +1548,32 @@ mod tests {
             });
             assert_eq!(hit, Some((glam::IVec3::new(6, 1, 0), lit)), "through {through:?}");
         }
+    }
+
+    /// v1.14 Track 19: `ProjectileDeflection.REVERSE` turns the spit itself
+    /// about as well, so it is not left flying backwards.
+    #[test]
+    fn a_breeze_turns_a_spit_about() {
+        let world = Grid::flat(0);
+        let mut rng = Rng::new(8);
+        let mut breeze = Mob::new(MobKind::Breeze, DVec3::new(2.5, 0.0, 0.5), 0.0);
+        breeze.uid = 9;
+        let mut index = super::super::mob_index::MobIndex::default();
+        index.rebuild(std::slice::from_ref(&breeze));
+        let mut t = Thrown::spit(DVec3::new(0.2, 1.0, 0.5), DVec3::new(4.0, 1.0, 0.5), 7, &mut rng);
+        let (ctx, boss, mut events) = (ctx(vec![]), Default::default(), Vec::new());
+        let mut turned = false;
+        for _ in 0..4 {
+            let mobs = std::slice::from_mut(&mut breeze);
+            let mut tick = ProjectileTick::at(&world, &ctx, mobs, &boss, &mut rng, &mut events);
+            assert!(t.update(&mut tick, &index));
+            assert_eq!(t.facing(1.0).x < 0.0, t.vel.x < 0.0, "it points the way it flies");
+            assert_eq!(t.facing(0.0).x < 0.0, t.vel.x < 0.0, "with no turn drawn between");
+            turned |= t.vel.x < 0.0;
+            if turned {
+                break;
+            }
+        }
+        assert!(turned, "the spit turned back");
     }
 }

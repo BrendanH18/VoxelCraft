@@ -863,3 +863,78 @@ fn a_thrown_stack_is_drawn_as_the_stack_it_was() {
     assert!(e.thrown[0].save().get("item").is_none() && e.potions[0].save().get("item").is_none());
     assert!(e.replica_extras(DVec3::ZERO, 64.0).get("stacks").is_none());
 }
+
+/// `LlamaSpit.tick` runs `Projectile.updateRotation`: a spit turns after
+/// its fall by a fifth of what is left a tick, so it trails its flight, and
+/// it is drawn part of the way through each turn.
+#[test]
+fn a_spit_turns_after_its_fall_as_java_s_does() {
+    use crate::entity::projectile_tick::ProjectileTick;
+    let world = crate::physics::test_util::Grid::flat(-40);
+    let ctx = crate::entity::Ctx {
+        players: Vec::new(),
+        daylight: 1.0,
+        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+        spawning: false,
+        raining: false,
+        dimension: crate::world::terrain::Dimension::Overworld,
+    };
+    let boss = Default::default();
+    let pitch = |v: DVec3| v.y.atan2(v.x.hypot(v.z)).to_degrees() as f32;
+    let mut e = Entities::new(1);
+    let mut spit = Thrown::spit(DVec3::new(-3.0, 0.0, -8.0), DVec3::ZERO, 1, &mut Rng::new(1));
+    spit.vel = DVec3::new(9.0, 12.0, 0.0);
+    e.thrown.push(spit);
+    let mut now = pitch(spit.vel);
+    let mut trails = 0.0f32;
+    for tick in 0..12 {
+        e.snapshot_positions();
+        let (mut rng, mut events) = (Rng::new(1), Vec::new());
+        let mut at = ProjectileTick::at(&world, &ctx, &mut [], &boss, &mut rng, &mut events);
+        assert!(e.thrown[0].update(&mut at, &Default::default()), "it flies on");
+        let was = now;
+        now = was + 0.2 * (pitch(e.thrown[0].vel) - was);
+        trails = trails.max((now - pitch(e.thrown[0].vel)).abs());
+        let mut guest = Entities::new(2);
+        let sent = e.replica_extras(DVec3::ZERO, 64.0).to_string();
+        guest.apply_replica_extras(&serde_json::from_str(&sent).unwrap());
+        for alpha in [0.0, 0.5, 1.0] {
+            let place = e.thrown[0].previous_pos.lerp(e.thrown[0].pos, alpha).as_vec3() + Vec3::Y * 0.15;
+            let root = Affine3A::from_translation(place)
+                * Affine3A::from_rotation_z((was + (now - was) * alpha as f32).to_radians());
+            let java_s = java("llama_spit#main", root);
+            for (whose, e) in [("host", &mut e), ("guest", &mut guest)] {
+                let mesh = e.mesh(&Default::default(), DVec3::ZERO, Vec3::NEG_Z, 128.0, 0.0, alpha);
+                assert_same(&format!("{whose}'s spit, tick {tick} and {alpha}"), &java_s, &ours(mesh.skinned()));
+            }
+        }
+    }
+    assert!(trails > 10.0, "{trails}");
+}
+
+/// A guest sees an arrow and a trident turn between ticks as its host does.
+#[test]
+fn a_guest_sees_arrows_turn_between_ticks() {
+    let at = DVec3::new(0.0, 0.0, -5.0);
+    let mut host = Entities::new(1);
+    let mut arrow = Arrow::shot(at, DVec3::X, 1.0, true);
+    arrow.previous_dir = Vec3::new(0.8, 0.6, 0.0);
+    host.arrows.push(arrow);
+    let mut trident = trident::Trident::replica(at, at, Vec3::X, false);
+    trident.previous_dir = Vec3::new(0.6, 0.8, 0.0);
+    host.tridents.push(trident);
+    let mut guest = Entities::new(2);
+    let sent = |v: serde_json::Value| serde_json::from_str::<serde_json::Value>(&v.to_string()).unwrap();
+    guest.apply_replica_extras(&sent(host.replica_extras(DVec3::ZERO, 64.0)));
+    let point = |v: &serde_json::Value| Some(DVec3::new(v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?));
+    guest.arrows = host.arrows.iter().map(|a| Arrow::from_replica(&sent(a.replica()), point).unwrap()).collect();
+    for alpha in [0.0, 0.5, 1.0] {
+        let rows = |e: &mut Entities| {
+            let mesh = e.mesh(&Default::default(), DVec3::ZERO, Vec3::NEG_Z, 128.0, 0.0, alpha);
+            mesh.skinned().iter().flat_map(|b| b.rows.into_iter().flatten()).collect::<Vec<_>>()
+        };
+        let (host, guest) = (rows(&mut host), rows(&mut guest));
+        assert_eq!(host.len(), (3 + 5) * 12);
+        assert!(host.iter().zip(&guest).all(|(a, b)| (a - b).abs() < 1e-5), "{alpha}: {host:?} {guest:?}");
+    }
+}

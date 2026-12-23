@@ -457,7 +457,8 @@ binary framing:
   that rows, and `hurt`, its rocking from a hit, both left out while still),
   dropped items, arrows, thrown pearls, potions, snowballs, eggs and llama spit, fishing bobbers, eyes of ender, fireballs
   (since v1.14 also how long a pearl, potion, eye or thrown item has flown,
-  how long an arrow that hit still shivers, whether a rocket burns or was
+  how long an arrow that hit still shivers, which way an arrow, a trident or
+  spit in flight pointed a tick ago, whether a rocket burns or was
   shot at an angle, and in an optional `stacks` the stacks of those thrown
   things that are more than their plain item, for a resource pack's models),
   an evoker's fangs once they rise (v1.14), dragon breath, XP orbs, primed

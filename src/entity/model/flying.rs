@@ -376,15 +376,9 @@ pub fn build_thrown(thrown: &[thrown::Thrown], scene: &Scene<'_>, out: &mut Enti
                 let stack = t.own.unwrap_or_else(|| Stack::new(item, 1));
                 sprites.of(stack, t.kind.java_id()).draw(out, &at, facing);
             }
-            None => spit(out, &at, heading(t)),
+            None => spit(out, &at, t.facing(scene.alpha as f32)),
         }
     }
-}
-
-/// Where a thrown thing flies to. A LAN guest is sent no speed, only the
-/// last two places.
-fn heading(t: &thrown::Thrown) -> Vec3 {
-    if t.vel == DVec3::ZERO { t.pos - t.previous_pos } else { t.vel }.as_vec3()
 }
 
 /// Thrown ender pearls (`ThrownItemRenderer`).

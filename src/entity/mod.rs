@@ -3653,6 +3653,7 @@ impl Entities {
         }
         for t in &mut self.thrown {
             t.previous_pos = t.pos;
+            t.turn = t.turn.map(|[_, now]| [now; 2]);
         }
         for b in &mut self.bobbers {
             b.previous_pos = b.pos;

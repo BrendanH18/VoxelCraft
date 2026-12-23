@@ -124,6 +124,9 @@ impl Arrow {
         // v1.14 Track 19: the ticks one in a block still shivers.
         if self.is_stuck() {
             v["stuck"] = (self.shake.ceil() as u8).into();
+        } else if self.previous_dir != glam::Vec3::ZERO {
+            // And which way one in flight pointed a tick ago.
+            v["turned"] = self.previous_dir.to_array().to_vec().into();
         }
         v
     }
@@ -147,6 +150,7 @@ impl Arrow {
         if let Some(shake) = v["stuck"].as_u64() {
             arrow.set_stuck(shake.min(255) as u8);
         }
+        arrow.previous_dir = point(&v["turned"]).unwrap_or_default().as_vec3().normalize_or_zero();
         Some(arrow)
     }
     /// v1.14 Track 6: becomes the arrow `stack` is: its potion, a spectral

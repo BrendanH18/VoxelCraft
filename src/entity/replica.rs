@@ -89,6 +89,18 @@ impl Entities {
             // v1.0 Track 7: Ender Dragons no fight owns.
             "ender_dragons": self.wild_dragons.replica_json(),
         });
+        // v1.14 Track 19: which way a llama's spit points, a tick ago and now.
+        for (i, t) in self.thrown.iter().filter(|t| near(t.pos)).take(MAX).enumerate() {
+            if let Some(turn) = t.turn {
+                extras["thrown"][i]["turn"] = json!(turn);
+            }
+        }
+        // And which way a trident in flight pointed a tick ago.
+        for (i, t) in self.tridents.iter().filter(|t| near(t.pos)).take(MAX).enumerate() {
+            if !t.in_ground && t.previous_dir != glam::Vec3::ZERO {
+                extras["tridents"][i]["turned"] = json!(t.previous_dir.to_array());
+            }
+        }
         // v1.14 Track 19: the stacks of those that are more than their item
         // (a resource pack may model them), by their place in their list.
         let stacks = json!({
@@ -158,11 +170,14 @@ impl Entities {
             .into_iter()
             .filter_map(|e| {
                 let (p, q) = unpair(&e["at"])?;
-                let d = e["dir"].as_array()?;
-                let f = |i: usize| d.get(i).and_then(Value::as_f64).map(|v| v as f32);
-                let dir = glam::Vec3::new(f(0)?, f(1)?, f(2)?);
+                let way = |d: &Value| {
+                    let f = |i: usize| d.get(i).and_then(Value::as_f64).map(|v| v as f32);
+                    Some(glam::Vec3::new(f(0)?, f(1)?, f(2)?))
+                };
+                let dir = way(&e["dir"])?;
                 let mut t = super::trident::Trident::replica(p, q, dir.normalize_or(glam::Vec3::Z), e["foil"] == true);
                 t.in_ground = e["stuck"] == true;
+                t.previous_dir = way(&e["turned"]).map(|d| d.normalize_or_zero()).unwrap_or_default();
                 t.fire = if e["fire"] == true { 1 } else { 0 };
                 Some(t)
             })
@@ -185,6 +200,9 @@ impl Entities {
                 let mut t = thrown::Thrown::replica(kind, p, q);
                 t.set_burning(e["fire"] == true);
                 t.set_ticks(age(&e["age"]));
+                let degrees = |v: &Value| Some(v.as_f64()? as f32).filter(|v| v.abs() <= 1e6);
+                let way = |v: &Value| Some((degrees(&v[0])?, degrees(&v[1])?));
+                t.turn = way(&e["turn"][0]).zip(way(&e["turn"][1])).map(|(was, now)| [was, now]);
                 Some(t)
             })
             .collect();
