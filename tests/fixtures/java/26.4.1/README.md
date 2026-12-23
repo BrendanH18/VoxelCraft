@@ -129,9 +129,11 @@ game's structures with it
 
 `tools/JavaFlatStructures.java` loads the jar's data as a server does and
 asks `FlatLevelSource.createState`, `StructurePlacement.isStructureChunk` and
-`StructureSet.tryGenerateStartInChunk`; it starts no server. Original code
-that only calls the jar's public API. Run it on the sandbox in an empty
-folder that holds a copy of it:
+`StructureSet.tryGenerateStartInChunk`; it starts no server. It calls
+`validate` first, which takes the thin layers out of the land as opening a
+world does, so Snowy Kingdom's villages stand on the ground under its snow.
+Original code that only calls the jar's public API. Run it on the sandbox in
+an empty folder that holds a copy of it:
 
 ```sh
 J=/home/user/java/26.4.1
