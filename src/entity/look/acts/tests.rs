@@ -194,3 +194,35 @@ fn a_bad_act_stays_within_bounds() {
         }
     }
 }
+
+/// `Wolf.tick` on Java's client wets, shakes and dries the wolf itself: a
+/// guest sees its fur darken in the rain and its shake, with the drops it
+/// throws off, on the host's ticks.
+#[test]
+fn a_guest_sees_a_wet_wolf_shake_itself_dry() {
+    for baby in [false, true] {
+        let [mut host, mut guest] = [0, 1].map(|_| Mob::new(MobKind::Wolf, DVec3::ZERO, 0.0));
+        (host.baby, guest.baby) = (baby, baby);
+        receive(&mut guest, &host, &sent(&host, true));
+        let (mut darkest, mut drops) = (1.0f32, false);
+        for t in 0..80 {
+            let a = host.animal.as_mut().unwrap();
+            a.wet = (5..75).contains(&t);
+            a.shaking = (30..75).contains(&t);
+            a.shake = if a.shaking { ((t - 30) as f32 * 0.05).min(2.0) } else { 0.0 };
+            host.tick_count += 1;
+            host.tick_anim(DVec3::ZERO);
+            receive(&mut guest, &host, &sent(&host, false));
+            assert_eq!(guest.wolf_wet_shade(), host.wolf_wet_shade(), "baby {baby} tick {t}");
+            assert_eq!(guest.wolf_shake(), host.wolf_shake(), "baby {baby} tick {t}");
+            assert!(alike(&host, &guest), "baby {baby} tick {t}");
+            darkest = darkest.min(guest.wolf_wet_shade());
+            drops |= guest.wolf_shake().is_some_and(|s| s > 0.4);
+        }
+        assert!(darkest == 0.75 && drops);
+        assert!(sent(&host, false).get("act").is_none(), "nothing is sent of a dry wolf");
+        host.animal.as_mut().unwrap().shake = 1.0;
+        guest.apply_lan_look(&json!({"act": [3, 1e300]}));
+        assert_eq!(guest.wolf_shake(), Some(2.0));
+    }
+}

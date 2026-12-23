@@ -8,6 +8,7 @@ use crate::inventory::components::{dyed_color, with_dyed_color};
 use crate::item::Item;
 use glam::Vec3;
 
+mod beams_and_wolves;
 mod custom_mobs;
 
 pub(super) fn join(dir: &Path, host: &mut Game, name: &str) -> Game {

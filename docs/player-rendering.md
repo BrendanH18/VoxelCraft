@@ -342,7 +342,8 @@ Checked against the Java 26.3 client
   the viewer); a crossbow piglin draws its crossbow over the 25 ticks it
   loads; admiring piglins draw `ADMIRING_ITEM`.
 - **LAN.** Squid tentacle cycles, bee rolls and piglin draws reach guests
-  with every tick's pose.
+  with every tick's pose, and since v1.14 whether a guardian swims, its beam
+  and its charge, and a wolf's wet fur and shake.
 
 ## Model details (v1.0 gap Track 7d)
 
