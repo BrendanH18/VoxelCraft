@@ -1069,6 +1069,9 @@ impl System {
                 }
                 p.color = [0.45, 0.65, 1.0, 1.0];
                 p.lifetime = (8.0 / rng.range(0.2, 1.0)) as u16;
+                // `sprite.get(random)`.
+                let set = super::sheet::Set::Splash;
+                p.texture = Texture::Cell(set, rng.next_int(set.frames() as u32) as u8);
             }
             Kind::Bubble | Kind::BubbleColumnUp => {
                 // `BubbleParticle` rises 0.002 a tick (`gravity` -0.05 here);

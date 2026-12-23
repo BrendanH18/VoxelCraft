@@ -498,6 +498,23 @@ fn a_drip_changes_shape_as_it_lets_go_and_lands() {
     }
 }
 
+/// `WaterDropParticle.Provider` and `SplashParticle.Provider`: each drop
+/// thrown up is one of the four splash sprites (`SpriteSet.get(random)`).
+#[test]
+fn drops_thrown_up_take_one_of_four_sprites() {
+    let mut system = System::new(4);
+    for kind in [Kind::Splash, Kind::Rain] {
+        let mut seen = [0; 4];
+        for _ in 0..400 {
+            match system.make(kind, HERE, DVec3::ZERO).texture {
+                Texture::Cell(sheet::Set::Splash, cell) => seen[usize::from(cell)] += 1,
+                other => panic!("{kind:?}: {other:?}"),
+            }
+        }
+        assert!(seen.iter().all(|n| (60..140).contains(n)), "{kind:?}: {seen:?}");
+    }
+}
+
 /// `WakeParticle.tick`: `sprites.get(life % 4, 4)` of four sprites, `life`
 /// counted from 60 as it was before the tick: the last is never shown.
 #[test]
