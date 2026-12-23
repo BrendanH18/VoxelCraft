@@ -2,9 +2,8 @@
 use super::{
     World,
     block::Block,
-    temples::Kind,
+    structure_search::{self, Target},
     terrain::{Dimension, Generator},
-    village::Style,
 };
 use crate::{
     inventory::{Stack, StackName},
@@ -475,8 +474,7 @@ pub struct MapStorage {
     steps: BTreeMap<(u32, u64), u32>,
     /// Structure starts explorer maps have referenced, as destination tag
     /// and start chunk (`StructureStart.references`, which
-    /// `skip_existing_chunks` searches skip). v0.15 Track F's five maps
-    /// record and honour them.
+    /// `skip_existing_chunks` searches skip).
     pub references: BTreeSet<(String, i32, i32)>,
 }
 impl MapStorage {
@@ -545,51 +543,46 @@ impl MapStorage {
         Some((data.scale, data.locked))
     }
 
-    /// [`MapStorage::explorer`] for a rolled stack; an abandoned camp map
-    /// skips camps an earlier map referenced (`skip_existing_chunks`).
+    /// `ExplorationMapFunction.run` for a rolled `stack` at `from`: the
+    /// numbered map, or `None` where the search finds nothing. The stack
+    /// tells where a camp map leads.
     pub fn explorer_stack(&mut self, g: &Generator, from: IVec3, stack: Stack, radius: i32) -> Option<Stack> {
-        if stack.item == super::camp_maps::CAMP_MAP {
-            let i =
-                (stack.entity_data as usize).checked_sub(1).filter(|&i| i < super::camp_maps::DESTINATIONS.len())?;
-            let tag = super::camp_maps::tag(i);
-            let known = |s: IVec2| self.references.contains(&(tag.clone(), s.x, s.y));
-            let start = super::camp_maps::locate(g, from, super::camp_maps::DESTINATIONS[i].0, radius, &known)?;
-            self.references.insert((tag, start.x, start.y));
-            let data = explorer_data(g, IVec3::new(start.x * 16, 0, start.y * 16), stack.item);
-            return Some(self.create(data, stack.item));
+        let (tag, target) = destination(&stack)?;
+        if !super::explorer_maps::skips_known(stack.item) {
+            let at = structure_search::find(g, &[target], from, radius, &|_| false)?;
+            return Some(self.create(explorer_data(g, at, stack.item), stack.item));
         }
-        self.explorer(g, from, stack.item, radius)
+        self.claim_around(g, from, &tag, target);
+        let known = |s: IVec2| self.references.contains(&(tag.clone(), s.x, s.y));
+        let at = structure_search::find(g, &[target], from, radius, &known)?;
+        self.references.insert(reference(&tag, at.x, at.z));
+        Some(self.create(explorer_data(g, at, stack.item), stack.item))
     }
 
     pub fn explorer(&mut self, g: &Generator, from: IVec3, item: Item, radius: i32) -> Option<Stack> {
-        if let Some(m) = super::explorer_maps::get(item) {
-            let known = |tag: &str, s: IVec2| self.references.contains(&(tag.to_owned(), s.x, s.y));
-            let start = super::explorer_maps::locate(g, from, item, radius, &known)?;
-            self.references.insert((m.destination.to_owned(), start.x, start.y));
-            let data = explorer_data(g, IVec3::new(start.x * 16, 0, start.y * 16), item);
-            return Some(self.create(data, item));
+        self.explorer_stack(g, from, Stack::new(item, 1), radius)
+    }
+
+    /// `ExplorationMapFunction.claimStructureAt`: a map never leads to the
+    /// structure it comes from, which counts as referenced from then on.
+    fn claim_around(&mut self, g: &Generator, from: IVec3, tag: &str, target: Target) {
+        if let Some(start) = structure_search::around(g, target, from) {
+            self.references.insert((tag.to_owned(), start.x, start.y));
         }
-        let data = explorer_map(g, from, item, radius)?;
-        Some(self.create(data, item))
     }
 
-    /// R7c: [`MapStorage::claim_target`] for an abandoned camp map to
-    /// destination `i` (its tag, `on_abandoned_camp_<biome>`, names the
-    /// references, as `skip_existing_chunks` keys them).
-    pub fn claim_camp_target(&mut self, i: usize, data: &MapData) -> bool {
-        let Some(d) = data.decorations.iter().find(|d| d.kind == super::camp_maps::DECORATION) else { return true };
-        let key = (super::camp_maps::tag(i), (d.x as i32).div_euclid(16), (d.z as i32).div_euclid(16));
-        self.references.insert(key)
-    }
-
-    /// Whether an explorer map drawn away from the world (a worker's chest)
-    /// points at a start an earlier map already referenced; otherwise the
-    /// start gains its reference. Maps without `skip_existing_chunks`
-    /// handling always pass.
-    pub fn claim_target(&mut self, item: Item, data: &MapData) -> bool {
-        let Some(m) = super::explorer_maps::get(item) else { return true };
-        let Some(d) = data.decorations.iter().find(|d| d.kind == m.decoration) else { return true };
-        let key = (m.destination.to_owned(), (d.x as i32).div_euclid(16), (d.z as i32).div_euclid(16));
+    /// For the map of `stack` found at `from` away from the world (a
+    /// worker's chest), which knows of no references: whether its target is
+    /// still free, which gains its reference. Otherwise the search has to
+    /// run again here.
+    pub fn claim_target(&mut self, g: &Generator, from: IVec3, stack: &Stack, data: &MapData) -> bool {
+        let Some((tag, target)) = destination(stack).filter(|_| super::explorer_maps::skips_known(stack.item)) else {
+            return true;
+        };
+        let kind = decoration_kind(stack.item);
+        let Some(d) = data.decorations.iter().find(|d| d.kind == kind) else { return true };
+        let key = reference(&tag, d.x as i32, d.z as i32);
+        self.claim_around(g, from, &tag, target);
         self.references.insert(key)
     }
     pub fn serialize(&self) -> String {
@@ -651,30 +644,41 @@ impl MapStorage {
         Some(out)
     }
 }
-/// Buried treasure is a spacing-1 random spread, so Java's ring search counts
-/// 16-block chunks: `radius` rings is `radius` chunks.
-fn buried_treasure(g: &Generator, from: IVec3, radius: i32) -> Option<IVec3> {
-    g.buried_treasure.nearest_buried_treasure(g, from, radius)
+/// The structure tag and the target of an explorer map.
+fn destination(stack: &Stack) -> Option<(String, Target)> {
+    if let Some(i) = super::camp_maps::destination_of(stack) {
+        return Some((super::camp_maps::tag(i), super::camp_maps::target(i)));
+    }
+    super::explorer_maps::destination(stack.item).map(|(tag, target)| (tag.to_owned(), target))
 }
-/// The unnumbered map an explorer map of `item` found from `from` shows:
+
+/// The reference to the start whose chunk holds column `(x, z)`.
+fn reference(tag: &str, x: i32, z: i32) -> (String, i32, i32) {
+    (tag.to_owned(), x.div_euclid(16), z.div_euclid(16))
+}
+
+/// The unnumbered map an explorer map of `stack` found from `from` shows:
 /// its target marked on a biome preview. Drawing the preview samples
 /// 16,384 biomes, so workers do it for fresh chunks' chests
-/// ([`super::loot::RolledChest`]).
-/// [`explorer_map`] for a rolled stack: an abandoned camp map's destination
-/// rides in its `entity_data` (v0.16 Track D).
+/// ([`super::loot::RolledChest`]), without references:
+/// [`MapStorage::explorer_stack`] and `World::number_maps` apply them.
 pub fn explorer_map_stack(g: &Generator, from: IVec3, stack: Stack, radius: i32) -> Option<MapData> {
-    if stack.item == super::camp_maps::CAMP_MAP {
-        let i = (stack.entity_data as usize).checked_sub(1).filter(|&i| i < super::camp_maps::DESTINATIONS.len())?;
-        let biome = super::camp_maps::DESTINATIONS[i].0;
-        let start = super::camp_maps::locate(g, from, biome, radius, &|_| false)?;
-        return Some(explorer_data(g, IVec3::new(start.x * 16, 0, start.y * 16), stack.item));
-    }
-    explorer_map(g, from, stack.item, radius)
+    let (_, target) = destination(&stack)?;
+    let at = structure_search::find(g, &[target], from, radius, &|_| false)?;
+    Some(explorer_data(g, at, stack.item))
 }
 
 pub fn explorer_map(g: &Generator, from: IVec3, item: Item, radius: i32) -> Option<MapData> {
-    let target = locate(g, from, item, radius)?;
-    Some(explorer_data(g, target, item))
+    explorer_map_stack(g, from, Stack::new(item, 1), radius)
+}
+
+/// The `MapDecorationTypes` id drawn at the target.
+fn decoration_kind(item: Item) -> String {
+    match super::explorer_maps::get(item) {
+        Some(m) => m.decoration.to_owned(),
+        None if item == super::camp_maps::CAMP_MAP => super::camp_maps::DECORATION.to_owned(),
+        None => item.name().replace(' ', "_"),
+    }
 }
 
 /// An explorer map of `item` centred on `target` with its biome preview and
@@ -693,13 +697,8 @@ fn explorer_data(g: &Generator, target: IVec3, item: Item) -> MapData {
         let biome = g.biome_at(IVec3::new(x, g.sea_level(), z));
         biome.is_watery() || biome.is_swamp()
     });
-    let kind = match super::explorer_maps::get(item) {
-        Some(m) => m.decoration.to_owned(),
-        None if item == super::camp_maps::CAMP_MAP => super::camp_maps::DECORATION.to_owned(),
-        None => item.name().replace(' ', "_"),
-    };
     data.decorations.push(Decoration {
-        kind,
+        kind: decoration_kind(item),
         x: target.x as f64,
         z: target.z as f64,
         rotation: 180.0,
@@ -708,37 +707,10 @@ fn explorer_data(g: &Generator, target: IVec3, item: Item) -> MapData {
     data
 }
 
+/// Where the first map of `item` drawn at `from` leads.
 pub fn locate(g: &Generator, from: IVec3, item: Item, radius: i32) -> Option<IVec3> {
-    match item {
-        Item::OCEAN_MONUMENT_MAP => g.temples.locate_rings(g, &[Kind::Monument], from, radius),
-        Item::JUNGLE_PYRAMID_MAP => g.temples.locate_rings(g, &[Kind::JungleTemple], from, radius),
-        Item::SWAMP_HUT_MAP => g.temples.locate_rings(g, &[Kind::SwampHut], from, radius),
-        Item::BURIED_TREASURE_MAP => buried_treasure(g, from, radius),
-        // v0.15 Track F: searched without references here (workers);
-        // `MapStorage::explorer` and `World::number_maps` apply them.
-        i if super::explorer_maps::is_explorer(i) => {
-            super::explorer_maps::locate(g, from, i, radius, &|_, _| false).map(|s| IVec3::new(s.x * 16, 0, s.y * 16))
-        }
-        // `on_buried_trial_chambers_maps`; `search_radius` is in chunks.
-        super::trial::TRIAL_CHAMBERS_MAP => {
-            g.trial_chambers.nearest(g, glam::IVec2::new(from.x, from.z), radius.saturating_mul(16))
-        }
-        Item::DESERT_VILLAGE_MAP
-        | Item::PLAINS_VILLAGE_MAP
-        | Item::SAVANNA_VILLAGE_MAP
-        | Item::SNOWY_VILLAGE_MAP
-        | Item::TAIGA_VILLAGE_MAP => {
-            let style = match item {
-                Item::DESERT_VILLAGE_MAP => Style::Desert,
-                Item::PLAINS_VILLAGE_MAP => Style::Plains,
-                Item::SAVANNA_VILLAGE_MAP => Style::Savanna,
-                Item::SNOWY_VILLAGE_MAP => Style::Snowy,
-                _ => Style::Taiga,
-            };
-            g.villages.locate_style(g, from, style, radius)
-        }
-        _ => None,
-    }
+    let (_, target) = super::explorer_maps::destination(item)?;
+    structure_search::find(g, &[target], from, radius, &|_| false)
 }
 /// Java's frame marker rotation: `Direction.get2DDataValue() * 90` for the
 /// way the frame faces (south 0, west 90, north 180, east 270; floors and
@@ -1246,7 +1218,8 @@ mod tests {
     fn explorer_points_at_the_java_ring_search_result() {
         let g = Generator::new(42);
         let mut storage = MapStorage::default();
-        let expected = g.temples.locate_rings(&g, &[Kind::SwampHut], IVec3::ZERO, 50).unwrap();
+        let hut = Target::Temple(crate::world::temples::Kind::SwampHut);
+        let expected = structure_search::find(&g, &[hut], IVec3::ZERO, 50, &|_| false).unwrap();
         let stack = storage.explorer(&g, IVec3::ZERO, Item::SWAMP_HUT_MAP, 50).unwrap();
         let m = &storage.maps[&stack.map_id.unwrap()];
         assert_eq!(m.scale, 2);

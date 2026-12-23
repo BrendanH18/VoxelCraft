@@ -10,6 +10,7 @@ mod banners;
 mod beacon;
 mod bed;
 mod benchmark;
+mod bonus_chest;
 mod books;
 mod boss_bars;
 mod bow;

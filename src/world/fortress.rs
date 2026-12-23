@@ -502,6 +502,13 @@ impl Fortresses {
         cache.entry(region).or_insert(fortress).clone()
     }
 
+    /// The chunk the fortress of `region` starts in, if it has one.
+    pub(super) fn start_in(&self, region: IVec2) -> Option<IVec2> {
+        let (corner, kind) = super::nether_complexes::placement(self.seed, region);
+        let fortress = self.allowed && kind == super::nether_complexes::Complex::Fortress;
+        fortress.then(|| corner.div_euclid(IVec2::splat(16)))
+    }
+
     /// Centre of the fortress nearest `p`, searching the current placement
     /// region and its neighbours.
     pub fn nearest(&self, p: IVec2) -> Option<IVec3> {

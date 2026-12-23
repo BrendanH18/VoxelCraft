@@ -202,6 +202,12 @@ impl Bastions {
     fn biome_allows(&self, start: IVec2) -> bool {
         self.biomes.biome(start.x + 6, start.y + 6).has_bastions()
     }
+    /// The chunk the bastion of `region` starts in, if it has one.
+    pub(super) fn start_in(&self, region: IVec2) -> Option<IVec2> {
+        let (corner, kind) = nether_complexes::placement(self.seed, region);
+        let bastion = self.allowed && kind == Complex::Bastion && self.biome_allows(corner);
+        bastion.then(|| corner.div_euclid(IVec2::splat(16)))
+    }
     pub fn get(&self, region: IVec2) -> Option<Arc<Bastion>> {
         if !self.allowed {
             return None;

@@ -5,9 +5,9 @@
 //! record](../../docs/verification/2026-12-14-v1.12-track-2-server-leftovers.md)).
 //!
 //! Until v1.12 only the desktop host's console ran it, from the host's
-//! position; the searches themselves are the ones that console used
-//! ([`search`]). The desktop expands its older bare forms (`locate village`)
-//! before dispatch so they get the same clickable coordinates.
+//! position. The desktop expands its older bare forms (`locate village`)
+//! before dispatch so they get the same clickable coordinates. A structure
+//! is found by Java's own search since v1.14 ([`structure_search`]).
 
 use glam::{IVec2, IVec3};
 
@@ -15,7 +15,8 @@ use super::reader::{Parse, Reader};
 use super::{Server, Source};
 use crate::text::{ClickEvent, GREEN, HoverEvent, Style, Text};
 use crate::world::nether_biome::NetherBiome;
-use crate::world::terrain::{Biome, Dimension, Generator};
+use crate::world::structure_search::{self, Target};
+use crate::world::terrain::{Biome, Generator};
 
 /// What `/locate` looks for.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,7 +33,7 @@ pub enum Locate {
 /// The structure names [`search`] knows, which completion suggests: Java's
 /// structure ids and tags this game generates, and the older names its
 /// console took.
-pub const STRUCTURES: [&str; 26] = [
+pub const STRUCTURES: [&str; 27] = [
     "abandoned_camp",
     "abandoned_mineshaft",
     "ancient_city",
@@ -45,6 +46,7 @@ pub const STRUCTURES: [&str; 26] = [
     "jungle_pyramid",
     "mansion",
     "mineshaft",
+    "mineshaft_mesa",
     "monument",
     "nether_fortress",
     "nether_fossil",
@@ -63,26 +65,7 @@ pub const STRUCTURES: [&str; 26] = [
 
 /// Whether [`search`] knows `name` (without `minecraft:`).
 pub fn is_structure(name: &str) -> bool {
-    matches!(
-        name,
-        "ocean_ruin_warm"
-            | "ocean_ruin_cold"
-            | "ruined_portal"
-            | "buried_treasure"
-            | "village"
-            | "stronghold"
-            | "fortress"
-            | "nether_fortress"
-            | "bastion_remnant"
-            | "bastion"
-            | "nether_fossil"
-            | "ancient_city"
-            | "trail_ruins"
-            | "trial_chambers"
-            | "end_city"
-            | "mineshaft"
-            | "abandoned_mineshaft"
-    ) || crate::world::temples::Kind::from_name(name).is_some()
+    Target::from_name(name).is_some()
 }
 
 /// `locate`'s arguments after the word (`LocateCommand.register`):
@@ -129,37 +112,17 @@ fn unknown(id: &str, registry: &str) -> String {
     format!("Can't find element '{id}' of type 'minecraft:{registry}'")
 }
 
-/// The nearest `what` to `from` in `dimension`, as the desktop console has
-/// found it since each structure was added; `None` when there is none in
-/// reach or none in that dimension. `generator` is that dimension's.
-pub fn search(generator: &Generator, dimension: Dimension, from: IVec3, what: &Locate) -> Option<IVec3> {
+/// Where the search for `what` from `from` in `generator`'s dimension leads;
+/// `None` when there is none in reach or none in that dimension.
+pub fn search(generator: &Generator, from: IVec3, what: &Locate) -> Option<IVec3> {
     let column = IVec2::new(from.x, from.z);
     match what {
         Locate::Biome(biome) => generator.nearest_biome(column, *biome, 12_800),
         Locate::NetherBiome(biome) => generator.nearest_nether_biome(from, *biome, 12_800),
-        Locate::Structure(key) => match key.as_str() {
-            "ocean_ruin_warm" | "ocean_ruin_cold" if dimension == Dimension::Overworld => {
-                generator.temples.nearest_ocean_ruin(generator, column, 6400, key == "ocean_ruin_warm")
-            }
-            "ocean_ruin_warm" | "ocean_ruin_cold" => None,
-            "ruined_portal" => generator.ruined_portals.nearest(generator, from, 10),
-            "buried_treasure" => generator.buried_treasure.nearest_buried_treasure(generator, from, 400),
-            "village" => generator.villages.nearest(generator, from),
-            "stronghold" => generator.strongholds.nearest(generator, from),
-            "fortress" | "nether_fortress" => generator.nearest_fortress(column),
-            "bastion_remnant" | "bastion" => generator.nearest_bastion(column),
-            "nether_fossil" => generator.nearest_nether_fossil(column, 6400),
-            "ancient_city" => generator.ancient_cities.nearest(generator, column, 6400),
-            "trail_ruins" => generator.trail_ruins.nearest(generator, column, 6400),
-            "trial_chambers" => generator.trial_chambers.nearest(generator, column, 6400),
-            // v0.16 Track A: generation 5's End cities.
-            "end_city" => generator.end().and_then(|e| e.nearest_city(column, 6400)),
-            "mineshaft" | "abandoned_mineshaft" => generator.mineshafts.nearest(generator, from),
-            other => {
-                let kind = crate::world::temples::Kind::from_name(other)?;
-                (dimension == Dimension::Overworld).then(|| generator.temples.nearest(generator, kind, column, 6400))?
-            }
-        },
+        Locate::Structure(key) => {
+            let target = Target::from_name(key)?;
+            structure_search::find(generator, &[target], from, structure_search::COMMAND_RADIUS, &|_| false)
+        }
     }
 }
 
@@ -210,19 +173,14 @@ pub fn not_found(what: &Locate) -> String {
 }
 
 /// [`search`] and [`result`] together: the plain feedback and the distance, or the failure.
-pub fn locate(
-    generator: &Generator,
-    dimension: Dimension,
-    from: IVec3,
-    what: &Locate,
-) -> Result<(String, i32), String> {
-    find(generator, dimension, from, what).map(|at| result(what, from, at))
+pub fn locate(generator: &Generator, from: IVec3, what: &Locate) -> Result<(String, i32), String> {
+    find(generator, from, what).map(|at| result(what, from, at))
 }
 
 /// Java logs how long the search took, including an unsuccessful search.
-fn find(generator: &Generator, dimension: Dimension, from: IVec3, what: &Locate) -> Result<IVec3, String> {
+fn find(generator: &Generator, from: IVec3, what: &Locate) -> Result<IVec3, String> {
     let started = std::time::Instant::now();
-    let found = search(generator, dimension, from, what);
+    let found = search(generator, from, what);
     log::info!("Locating element {} took {} ms", printable(what), started.elapsed().as_millis());
     found.ok_or_else(|| not_found(what))
 }
@@ -235,10 +193,10 @@ impl Server<'_> {
     pub(super) fn locate(&mut self, source: &Source, what: &Locate) -> Result<i32, String> {
         let from = source.pos.floor().as_ivec3();
         let found = match self.level_of(source.dimension) {
-            Some(i) => find(&self.levels[i].world.generator, source.dimension, from, what),
+            Some(i) => find(&self.levels[i].world.generator, from, what),
             None => {
                 let any = self.levels.first().ok_or("That level isn't loaded")?;
-                find(&any.world.generator.sibling(source.dimension), source.dimension, from, what)
+                find(&any.world.generator.sibling(source.dimension), from, what)
             }
         };
         let (line, distance) = result_text(what, from, found?);

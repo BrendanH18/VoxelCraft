@@ -30,6 +30,7 @@ pub mod biome_zoom;
 pub mod block;
 #[cfg(test)]
 mod block_state_tests;
+pub mod bonus_chest;
 pub mod border;
 pub mod brewing;
 pub mod bubble;
@@ -176,6 +177,7 @@ pub mod stone_blocks;
 pub mod storage;
 pub mod stronghold;
 pub mod structure;
+pub mod structure_search;
 pub mod sugar_cane;
 pub mod sulfur_springs;
 pub mod temples;

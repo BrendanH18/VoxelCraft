@@ -19,6 +19,7 @@ use super::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME};
 use super::fortress::Feature;
 use super::jigsaw::{self, Placed};
 use super::structure::{Bounds, Oriented, Paint, Rng};
+use super::structure_search::Target;
 use super::terrain::Generation;
 use super::terrain::{Biome, Dimension, Generator, SEA_LEVEL};
 use super::world_type::StructureSet;
@@ -1017,28 +1018,17 @@ impl Villages {
         })
     }
 
-    /// Map locate: first matching candidate on the first occupied placement ring.
+    /// The chunk the village of placement region `region` starts in, if one
+    /// (of `style`) generates there.
+    pub(super) fn start_in(&self, g: &Generator, region: IVec2, style: Option<Style>) -> Option<IVec2> {
+        let (at, first) = self.start(g, region)?;
+        let style_there = if g.generation < Generation::V3 { first } else { self.get(g, region)?.style };
+        style.is_none_or(|want| want == style_there).then(|| IVec2::new(at.x, at.z).div_euclid(IVec2::splat(16)))
+    }
+
+    /// Where a map to a village of `style` leads.
     pub fn locate_style(&self, g: &Generator, from: IVec3, style: Style, max_rings: i32) -> Option<IVec3> {
-        if g.dimension != Dimension::Overworld {
-            return None;
-        }
-        let home = IVec2::new(from.x, from.z).div_euclid(IVec2::splat(REGION));
-        for r in 0..=max_rings {
-            for x in -r..=r {
-                for z in -r..=r {
-                    if x.abs() != r && z.abs() != r {
-                        continue;
-                    }
-                    if let Some((at, s)) = self.start(g, home + IVec2::new(x, z))
-                        && s == style
-                        && (g.generation < Generation::V3 || self.get(g, home + IVec2::new(x, z)).is_some())
-                    {
-                        return Some(IVec3::new(at.x.div_euclid(16) * 16, 0, at.z.div_euclid(16) * 16));
-                    }
-                }
-            }
-        }
-        None
+        super::structure_search::find(g, &[Target::Village(Some(style))], from, max_rings, &|_| false)
     }
     pub fn nearest(&self, g: &Generator, from: IVec3) -> Option<IVec3> {
         if g.dimension != Dimension::Overworld {

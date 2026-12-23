@@ -44,7 +44,7 @@ fn flat(structures: Option<StructureSets>) -> WorldOptions {
 }
 
 fn find(g: &Generator, name: &str) -> Option<IVec3> {
-    search(g, g.dimension, IVec3::new(0, 64, 0), &Locate::Structure(name.into()))
+    search(g, IVec3::new(0, 64, 0), &Locate::Structure(name.into()))
 }
 
 /// Every map item that leads to a structure.

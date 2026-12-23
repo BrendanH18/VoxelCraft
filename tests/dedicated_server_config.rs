@@ -312,7 +312,7 @@ fn a_new_world_is_of_the_servers_level_type() {
     let read = WorldOptions::from_props(&saved.props).unwrap();
     assert_eq!(read, *options);
     assert!(read.is_flat() && !read.structures);
-    assert_eq!(BonusChest::from_props(&saved.props), BonusChest::Pending);
+    assert_eq!(BonusChest::from_props(&saved.props), BonusChest::Placed);
 
     // An unknown one is an ordinary world.
     std::fs::remove_dir_all(dir.join("world")).unwrap();

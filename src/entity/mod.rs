@@ -1353,8 +1353,11 @@ impl MobWorld for World {
         self.visit_end_city_entities(visit);
     }
     fn dolphin_treasure(&self, p: IVec3) -> Option<IVec3> {
+        use crate::world::structure_search::{DOLPHIN_RADIUS, Target, find};
         use crate::world::temples::Kind;
-        self.generator.temples.locate_rings(&self.generator, &[Kind::OceanRuin, Kind::Shipwreck], p, 50)
+        // `#dolphin_located`.
+        let treasure = [Target::Temple(Kind::OceanRuin), Target::Temple(Kind::Shipwreck)];
+        find(&self.generator, &treasure, p, DOLPHIN_RADIUS, &|_| false)
     }
     fn cave_biome(&self, p: IVec3) -> crate::world::terrain::Biome {
         self.biome_at(p)

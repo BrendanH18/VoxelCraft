@@ -27,11 +27,17 @@ pub(super) fn starting(
         })?;
         return Ok((Arc::new(options), BonusChest::from_props(&level.props)));
     }
+    // The create screen gives a Hardcore world none (`WorldCreationUiState
+    // .isBonusChest`), nor does a world the command line makes without it. A
+    // dedicated server's `--bonusChest` holds in any (`Main
+    // .createNewWorldData`).
     let (options, chest) = match new {
         Some(new) => (new.options.clone(), new.bonus_chest),
-        None => (from_args(args), args.bonus_chest),
+        None => (from_args(args), args.bonus_chest && !args.hardcore),
     };
     options.check().map_err(|e| format!("This world can't be created: {e}."))?;
+    // `setInitialSpawn` is done with a debug world before it comes to one.
+    let chest = chest && options.kind != WorldKind::Debug;
     Ok((Arc::new(options), BonusChest::asked(chest)))
 }
 

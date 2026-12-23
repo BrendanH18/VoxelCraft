@@ -1863,7 +1863,7 @@ pub(super) mod tests {
         let said = |lines: Vec<Text>| lines.iter().map(Text::to_string).collect::<Vec<_>>().join("\n");
         let spawn = game.world_spawn;
         let village = Locate::Structure("village".into());
-        let found = locate::locate(&game.world.generator, Dimension::Overworld, spawn, &village);
+        let found = locate::locate(&game.world.generator, spawn, &village);
         let (expected, distance) = found.expect("seed 1 has a village");
         assert!(expected.starts_with("The nearest minecraft:village is at ["), "{expected}");
         assert_eq!(said(game.run_console_command("locate structure village")), expected);
@@ -1877,7 +1877,7 @@ pub(super) mod tests {
         let nether = Generator::with_generation(seed, Dimension::Nether, generation);
         let from = (spawn.as_dvec3() * glam::DVec3::new(0.125, 1.0, 0.125)).floor().as_ivec3();
         let fortress = Locate::Structure("fortress".into());
-        let expected = locate::locate(&nether, Dimension::Nether, from, &fortress).map_or_else(|e| e, |(line, _)| line);
+        let expected = locate::locate(&nether, from, &fortress).map_or_else(|e| e, |(line, _)| line);
         let command = "execute in minecraft:the_nether run locate structure fortress";
         assert_eq!(said(game.run_console_command(command)), expected);
         // Biomes give their height; ids it doesn't know are Java's errors.

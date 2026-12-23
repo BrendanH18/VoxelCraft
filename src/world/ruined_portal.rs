@@ -85,6 +85,9 @@ fn setup(b: Biome, nether: bool, rng: &mut JavaRandom) -> Setup {
     s
 }
 
+/// Chunks between two regions of `ruined_portals`' random spread.
+pub(super) const SPACING: i32 = 40;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Variant {
     Standard,
@@ -259,7 +262,7 @@ impl RuinedPortals {
             .wrapping_add((region.y as i64).wrapping_mul(132_897_987_541) as u64)
             .wrapping_add(34_222_645);
         let mut r = JavaRandom::new(seed as i64);
-        region * 40 + IVec2::new(r.next_bounded(25), r.next_bounded(25))
+        region * SPACING + IVec2::new(r.next_bounded(25), r.next_bounded(25))
     }
     fn enabled(g: &Generator) -> bool {
         g.generation >= Generation::V3

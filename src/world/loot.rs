@@ -988,19 +988,13 @@ impl super::World {
                 .then(|| chest.slots.iter().flatten().find(|s| s.map_id == unnumbered).and_then(|s| s.item_name))
                 .flatten()
                 .and_then(|n| super::camp_maps::DESTINATIONS.iter().position(|d| d.1 == n.text()));
+            let stack = Stack { entity_data: camp.map_or(0, |d| d as u32 + 1), ..Stack::new(item, 1) };
             // A map whose target an earlier map referenced searches again
             // here, where the references are (`skip_existing_chunks`).
-            let id = if let Some(d) = camp {
-                if self.maps.claim_camp_target(d, &data) {
-                    self.maps.create(data, item).map_id
-                } else {
-                    let stack = Stack { entity_data: d as u32 + 1, ..Stack::new(item, 1) };
-                    self.maps.explorer_stack(&self.generator, origin, stack, 50).and_then(|s| s.map_id)
-                }
-            } else if self.maps.claim_target(item, &data) {
+            let id = if self.maps.claim_target(&self.generator, origin, &stack, &data) {
                 self.maps.create(data, item).map_id
             } else {
-                self.maps.explorer(&self.generator, origin, item, 50).and_then(|s| s.map_id)
+                self.maps.explorer_stack(&self.generator, origin, stack, 50).and_then(|s| s.map_id)
             };
             if let Some(slot) = chest.slots.iter_mut().find(|s| s.is_some_and(|s| s.map_id == unnumbered)) {
                 match id {

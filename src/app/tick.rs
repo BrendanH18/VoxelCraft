@@ -24,6 +24,7 @@ impl Game {
     /// One fixed gameplay step. Rendering and worker polling never
     /// change the amount of simulation time advanced here.
     pub(super) fn tick(&mut self) {
+        self.settle_bonus_chest();
         self.begin_mod_tick();
         // v1.7 Track 5: `TickRateManager.tick` starts the server tick; a
         // frozen game runs only its players.

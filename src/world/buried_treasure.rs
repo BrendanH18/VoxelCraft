@@ -2,6 +2,7 @@
 use super::block::{Block, Facing};
 use super::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME, chunk_of, index};
 use super::fortress::Feature;
+use super::structure_search::Target;
 use super::temples::LootTable;
 use super::terrain::{Dimension, Generation, Generator};
 use super::world_type::StructureSet;
@@ -30,7 +31,8 @@ impl BuriedTreasure {
         JavaRandom::new(seed as i64).next_float() < 0.01
     }
 
-    fn valid(&self, g: &Generator, chunk: IVec2) -> bool {
+    /// Whether a treasure starts in `chunk`.
+    pub(super) fn valid(&self, g: &Generator, chunk: IVec2) -> bool {
         if g.generation < Generation::V3
             || g.dimension != Dimension::Overworld
             || !g.allows(StructureSet::BuriedTreasures)
@@ -44,28 +46,11 @@ impl BuriedTreasure {
         g.biome_at(IVec3::new(p.x, floor, p.y)).is_beach()
     }
 
-    /// Java findNearestMapStructure's first valid start on the first occupied
-    /// random-spread ring, x outer / z inner. Locate uses the saved (9,0,9)
-    /// placement offset, not the eventual chest's depth. No generated chunks read.
+    /// Where a treasure map leads: the middle of the start's chunk (the
+    /// placement's `locate_offset`, (9, 0, 9)), whatever the chest's depth. No
+    /// generated chunks are read.
     pub fn nearest_buried_treasure(&self, g: &Generator, from: IVec3, max_rings: i32) -> Option<IVec3> {
-        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld {
-            return None;
-        }
-        let home = IVec2::new(from.x, from.z).div_euclid(IVec2::splat(16));
-        for ring in 0..=max_rings {
-            for x in -ring..=ring {
-                for z in -ring..=ring {
-                    if x.abs() != ring && z.abs() != ring {
-                        continue;
-                    }
-                    let c = home + IVec2::new(x, z);
-                    if self.valid(g, c) {
-                        return Some(IVec3::new(c.x * 16 + 9, 0, c.y * 16 + 9));
-                    }
-                }
-            }
-        }
-        None
+        super::structure_search::find(g, &[Target::BuriedTreasure], from, max_rings, &|_| false)
     }
 
     /// The chest and six neighbour fills of BuriedTreasurePiece.postProcess.

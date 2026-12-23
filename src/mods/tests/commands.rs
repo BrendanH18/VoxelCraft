@@ -1393,18 +1393,17 @@ fn how_long_the_work_takes() {
     let from = glam::IVec3::new(8, 61, 8);
     for level in [Dimension::Overworld, Dimension::Nether, Dimension::End] {
         let generator = Generator::with_generation(3, level, crate::world::terrain::Generation::LATEST);
-        // Three aren't for mods: each takes seconds.
-        for name in STRUCTURES.into_iter().filter(|n| !["ancient_city", "trail_ruins", "trial_chambers"].contains(n)) {
+        for name in STRUCTURES {
             let what = Locate::Structure(name.into());
-            time(format!("{level:?} {name}"), &mut || _ = search(&generator, level, from, &what));
+            time(format!("{level:?} {name}"), &mut || _ = search(&generator, from, &what));
         }
         for &biome in Biome::ALL.iter().filter(|_| level == Dimension::Overworld) {
             let what = Locate::Biome(biome);
-            time(format!("{level:?} {what:?}"), &mut || _ = search(&generator, level, from, &what));
+            time(format!("{level:?} {what:?}"), &mut || _ = search(&generator, from, &what));
         }
         for &biome in crate::world::nether_biome::NetherBiome::ALL.iter().filter(|_| level == Dimension::Nether) {
             let what = Locate::NetherBiome(biome);
-            time(format!("{level:?} {what:?}"), &mut || _ = search(&generator, level, from, &what));
+            time(format!("{level:?} {what:?}"), &mut || _ = search(&generator, from, &what));
         }
     }
     for name in crate::world::World::feature_names() {

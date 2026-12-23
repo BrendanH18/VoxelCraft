@@ -835,6 +835,7 @@ impl Game {
         if let Some(notice) = load_notice {
             game.report_load_damage(&notice);
         }
+        game.settle_bonus_chest();
         game
     }
 }

@@ -414,7 +414,16 @@ impl EndGen {
         self.cities_near(min, max).iter().flat_map(|c| c.features_in(cpos).collect::<Vec<_>>()).collect()
     }
 
-    /// `/locate structure end_city`.
+    /// The chunk the End city of placement region `region` starts in, if one
+    /// generates there.
+    pub(super) fn city_start(&self, region: IVec2) -> Option<IVec2> {
+        if !self.v5() || !self.has_cities {
+            return None;
+        }
+        self.cities.start_of(self, region).map(|s| s.chunk)
+    }
+
+    /// The city nearest `origin` within `max_blocks`.
     pub fn nearest_city(&self, origin: IVec2, max_blocks: i32) -> Option<IVec3> {
         if !self.v5() || !self.has_cities {
             return None;

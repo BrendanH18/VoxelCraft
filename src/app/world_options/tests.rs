@@ -169,7 +169,7 @@ fn a_world_with_options_is_made_saved_listed_and_reopened() {
     let WorldKind::Flat(settings) = &options.kind else { panic!("flat") };
     assert_eq!(settings.to_text(), "minecraft:bedrock,5*minecraft:sandstone;minecraft:desert");
     assert!(!options.structures);
-    assert_eq!(game.bonus_chest, BonusChest::Pending);
+    assert_eq!(game.bonus_chest, BonusChest::Placed);
     // The levels that run in the background, and a trip.
     let nether = game.open_level(Dimension::Nether);
     let g = &game.levels[nether].world.generator;
@@ -181,18 +181,16 @@ fn a_world_with_options_is_made_saved_listed_and_reopened() {
     let world = f.0.join("world");
     let keys = saved_keys(&world);
     assert_eq!(keys[TYPE_KEY], options.kind.to_json().to_string());
-    assert_eq!((keys[STRUCTURES_KEY].as_str(), keys[BONUS_CHEST_KEY].as_str()), ("false", "pending"));
+    assert_eq!((keys[STRUCTURES_KEY].as_str(), keys[BONUS_CHEST_KEY].as_str()), ("false", "placed"));
     let listed = summary(&f.0, "world").unwrap();
     assert_eq!((listed.options.as_ref(), listed.bonus_chest), (Ok(&options), true));
 
     // Reopened, whatever the command line says, and saved again.
     let mut game = start(&["--world-type", "amplified"]);
-    assert_eq!((kind_of(&game), game.bonus_chest), (&options, BonusChest::Pending));
-    game.bonus_chest = BonusChest::Placed;
+    assert_eq!((kind_of(&game), game.bonus_chest), (&options, BonusChest::Placed));
     game.save();
     drop(game);
-    assert_eq!(saved_keys(&world)[TYPE_KEY], keys[TYPE_KEY]);
-    assert_eq!(start(&[]).bonus_chest, BonusChest::Placed);
+    assert_eq!(saved_keys(&world), keys);
 
     // Optimize World leaves them as they are.
     optimize::run(&world, false, &optimize::Progress::default()).unwrap();
@@ -253,12 +251,12 @@ fn a_servers_world_reaches_its_guests() {
     config.bonus_chest = true;
     let args = args(&["--server"]);
     let mut host = crate::app::server::open(&args, config).unwrap();
-    assert_eq!((kind_of(&host), host.bonus_chest), (&sandy(), BonusChest::Pending));
+    assert_eq!((kind_of(&host), host.bonus_chest), (&sandy(), BonusChest::Placed));
     drop(host.lan.host.take());
     drop(host);
     // Its properties are for a new world: this one keeps what it is.
     let mut host = crate::app::server::open(&args, test_config(&f.0)).unwrap();
-    assert_eq!((kind_of(&host), host.bonus_chest), (&sandy(), BonusChest::Pending));
+    assert_eq!((kind_of(&host), host.bonus_chest), (&sandy(), BonusChest::Placed));
 
     let installed = Arc::new(Installed::none());
     let mut guest = f.guest(&mut host, "Alex", installed);
