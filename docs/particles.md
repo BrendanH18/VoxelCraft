@@ -22,6 +22,7 @@ the pool's tick, a spawn or a draw allocates.
 | [blocks.rs](../src/particles/blocks.rs), [ambient.rs](../src/particles/ambient.rs) | The blocks' `animateTick`, the fluids that drip, block entities' client ticks, biomes and rain |
 | [bodies.rs](../src/particles/bodies.rs) | Mobs, projectiles, clouds, sprinting and landing |
 | [events.rs](../src/particles/events.rs) | Java's level and entity events that only make particles |
+| [blast.rs](../src/particles/blast.rs) | What an explosion throws out |
 | [vents.rs](../src/particles/vents.rs) | Potent sulfur's gas clouds and geysers |
 | [sheet.rs](../src/particles/sheet.rs) | Where the newer sprites sit; the art is [render/particle_sheet.rs](../src/render/particle_sheet.rs) |
 
@@ -51,7 +52,8 @@ furnace's front instead of being pushed into the floor.
   ordinary particle in three. Minimal leaves out all ordinary ones and skips
   the ambient search. The types Java marks as always shown (explosions, gusts,
   campfire smoke, the electric spark, sculk charges, damage hearts, geysers
-  and others: `Kind::overrides_limiter`) ignore the option.
+  and others: `Kind::overrides_limiter`) ignore the option. The smoke and
+  puffs an explosion throws out are for All only, as in Java.
 - **Distance**: 32 blocks from a camera, or 128 for the types above. Campfire
   smoke is made for campfires within 144 blocks, so a signal fire is seen from
   afar.
@@ -71,7 +73,8 @@ sprites are original art in a texture array of 256 layers of 32 × 32 pixels.
 The older types fill a layer a frame; the newer share layers in cells of 8, 16
 or 32 pixels, the sizes Java's own files have.
 
-Sprites that glow (flames, sparks, sculk, tears) have Java's emitted light.
+Sprites that glow (flames, sparks, sculk, drops of lava, tears) have Java's
+emitted light.
 The rest take the block and sky light where they are. Hard-edged sprites
 write depth, so water tints what is behind it. Soft ones (smoke, ink, breath,
 gas, the firework flash) are blended after them. The Enhanced graphics'
@@ -90,16 +93,16 @@ otherwise.
 
 | Type | Given off by |
 | --- | --- |
-| `angry_villager` | villagers who can't breed for want of a bed |
+| `angry_villager` | villagers a player hits, and those who can't breed for want of a bed |
 | `ash`, `white_ash`, `crimson_spore`, `warped_spore` | the Nether's biomes |
-| `block` | breaking, mining, sprinting, landing, honey, brushing, a digging warden or sniffer, a breeze's slide, a broken armor stand or cushion |
+| `block` | breaking, mining, sprinting (cats and ocelots as well as players), landing, honey, brushing, a digging warden or sniffer, a breeze's slide, a broken armor stand or cushion |
 | `block_crumble`, `dust_pillar` | a creaking falling apart; a mace's smash |
 | `bubble` | anything entering or shot through water, drowning, fishing, squid, guardians, eyes of ender |
 | `bubble_column_up`, `current_down`, `bubble_pop` | bubble columns; half their bubbles pop at the surface |
 | `campfire_cosy_smoke`, `campfire_signal_smoke` | campfires; tall over a hay bale |
 | `cherry_leaves`, `pale_oak_leaves`, the poplars' and `tinted_leaves` | leaves |
 | `cloud` | an illusioner's mirror images, a wet sponge drying |
-| `composter`, `happy_villager` | composters; bone meal, villagers, feeding young animals, dolphins, dried ghasts |
+| `composter`, `happy_villager` | composters; bone meal, villagers (after a trade too), feeding young animals, dolphins, dried ghasts |
 | `copper_fire_flame` | copper torches |
 | `crit`, `enchanted_hit` | critical and enchanted hits, critical arrows, evokers' fangs |
 | `damage_indicator`, `sweep_attack` | a player's blows |
@@ -117,7 +120,7 @@ otherwise.
 | `electric_spark` | lightning on copper, lightning rods in a storm |
 | `enchant`, `nautilus` | enchanting tables; conduits |
 | `end_rod`, `firework`, `flash` | end rods, shulker bullets; rockets |
-| `explosion`, `explosion_emitter`, `poof` | explosions, deaths, turtle eggs a zombie stamps on, the dragon's end |
+| `explosion`, `explosion_emitter`, `poof` | explosions, which also throw out a puff or a wisp of smoke for each cell they reach; deaths, a creaking heart's creaking, turtle eggs a zombie stamps on, the dragon's end |
 | `falling_dust` | sand, gravel and the like with nothing under them |
 | `falling_spore_blossom`, `spore_blossom_air` | spore blossoms |
 | `firefly`, `mycelium` | firefly bushes; mycelium and phantoms |
@@ -157,6 +160,5 @@ The counts, places, speeds and chances are from the Java methods, and
 - **LAN**: guests don't see the smoke of food on a campfire, because the
   food isn't in what they are sent.
 - **Shulker bullets** can't be hit, so they have no burst when they are.
-- **`vibration` to something that moves** flies to where it was. A cat or an
-  ocelot running raises no dust.
+- **`vibration` to something that moves** flies to where it was.
 - **Barrier and light blocks** aren't in the game, so nothing marks them.
