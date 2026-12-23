@@ -260,6 +260,8 @@ range.
   ahead and turned 10 degrees to each side about the shooter's up vector
   (`ProjectileWeaponItem.shoot`); loading still spends one arrow, only the straight one
   can be picked up, and each arrow wears the crossbow, so the volley stops if it breaks.
+  Each further Multishot level a command sets adds two arrows and ten degrees; without
+  Multishot, several loaded projectiles all go straight ahead.
   Piercing (weight 10, levels I-IV) lets an arrow pass through level + 1 mobs and discards
   it unhurt at the next (`AbstractArrow.onHitEntity`); it applies to mobs, not to PvP hits
   on players. Multishot and piercing are exclusive. Values come from

@@ -197,7 +197,8 @@ or `/give @s apple[use_cooldown={seconds:5},consumable={on_consume_effects:[{typ
 `tooltip_style` is kept but changes nothing yet. A component the game
 doesn't support is refused with a message; the
 [record](verification/2026-12-22-v1.14-track-6-items-and-tooltips.md#components-still-refused)
-lists them. One component may take 32 KiB of JSON, and a crossbow holds at most 64 projectiles.
+lists them. One component may take 32 KiB of JSON and nest 96 levels deep,
+and a crossbow holds at most 64 projectiles.
 
 ### Rotation and teleport details
 

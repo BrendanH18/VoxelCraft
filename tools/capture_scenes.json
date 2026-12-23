@@ -17932,14 +17932,17 @@
    "mode": "survival",
    "pose": [0.5, 160, 0.5, 90, -20],
    "name": "tooltip-recipe",
-   "description": "The recipe book with the mouse on a recipe: the whole tooltip of what it makes.",
+   "description": "The recipe book beside a crafting table with the mouse on a recipe: the whole tooltip of what it makes.",
+   "place": ["2,159,0,crafting table"],
    "args": [
     "--give",
     "iron_ingot,24",
     "--give",
     "stick,16",
     "--cursor",
-    "196,262",
+    "226,240",
+    "--open-block",
+    "2,159,0",
     "--open-recipe-book"
    ]
   },

@@ -91,8 +91,9 @@ with attack damage and speed as you would have them (green), armour,
 toughness and knockback resistance (blue) and lowered values (red). Java
 leaves Sharpness out of the damage. A potion or tipped arrow lists its
 effects with level and time ("No Effects" without any), then "When
-Applied:" and what they change. The creative Search tab finds items by these
-lines too.
+Applied:" and what they change. Long names and lines wrap at 170 pixels, as
+Java's do. The recipe book's recipes and ghosts have the same tooltips. The
+creative Search tab finds items by these lines too.
 
 The survival inventory now uses Java's layout too: armour down the left, the
 player beside it, the off-hand under the player and the 2 x 2 grid to the

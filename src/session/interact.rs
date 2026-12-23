@@ -1870,7 +1870,9 @@ impl PlayerSession {
         }
         let used = self.use_stack_on(slot, world, entities, ctx, (pos, normal), tool_broken);
         // `ItemStack.useOn`: what its own components leave after a success.
-        if matches!(used, Ok(Some(u)) if u != Used::FlintFizzled) {
+        // TNT and pumpkins take the item themselves (`Block.useItemOn`).
+        let blocks_own = |u| matches!(u, Used::FlintFizzled | Used::TntPrimed { .. } | Used::Carved { .. });
+        if matches!(used, Ok(Some(u)) if !blocks_own(u)) {
             self.after_use(slot, &before, entities);
         }
         used
