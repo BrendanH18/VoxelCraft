@@ -808,7 +808,7 @@ impl Game {
             self.world.border.warning(a.player.pos.x, a.player.pos.z),
         );
         if self.show_hud {
-            self.camera_overlays_ui(&mut ui, &a.session, &bot.view, first_person, eye);
+            self.camera_overlays_ui(&mut ui, &a.session, a.selected, &bot.view, first_person, eye);
         }
         let underwater = a.player.head_in_water(&self.world);
         let hurt = a.vitals.since_damage();

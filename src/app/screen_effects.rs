@@ -14,6 +14,8 @@ use super::view::View;
 use crate::render::ui::{ADD, Color, Ui};
 use crate::world::block::{Block, tex};
 use voxelcraft::content::screen_art::{self, GRID, Picture};
+use voxelcraft::entity::equipment::Slot;
+use voxelcraft::inventory::Stack;
 use voxelcraft::item::Item;
 use voxelcraft::rules::GameMode;
 use voxelcraft::session::PlayerSession;
@@ -139,10 +141,39 @@ fn nausea_overlay(ui: &mut Ui, strength: f32) {
     ui.picture(&points, GRID, 2.0 - strength, ADD, [0.2 * strength, 0.4 * strength, 0.2 * strength, 1.0]);
 }
 
-/// What `stack` lays over the eyes of whoever wears it on the head (the
-/// `camera_overlay` of `minecraft:equippable`).
-fn worn_picture(stack: &voxelcraft::inventory::Stack) -> Option<Picture> {
-    (stack.item == Item::from_block(Block::CARVED_PUMPKIN)).then_some(Picture::Pumpkin)
+/// What a `camera_overlay` is drawn as.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Overlay {
+    Picture(Picture),
+    /// `misc/powder_snow_outline`.
+    Frost,
+}
+
+/// What `stack` in `slot` lays over its holder's eyes: the `camera_overlay`
+/// of its own `minecraft:equippable`, or of its item's, which only the carved
+/// pumpkin's has. A texture the game has no picture of shows nothing.
+fn camera_overlay(stack: &Stack, slot: Slot) -> Option<Overlay> {
+    let Some(own) = stack.equippable() else {
+        let pumpkin = slot == Slot::Head && stack.item == Item::from_block(Block::CARVED_PUMPKIN);
+        return (pumpkin && !stack.removes("equippable")).then_some(Overlay::Picture(Picture::Pumpkin));
+    };
+    let texture = own.camera_overlay.as_deref().filter(|_| own.slot == slot)?.strip_prefix("minecraft:")?;
+    let path = format!("textures/{texture}.png");
+    match Picture::ALL.into_iter().find(|p| p.path() == path) {
+        Some(picture) => Some(Overlay::Picture(picture)),
+        None => (texture == "misc/powder_snow_outline").then_some(Overlay::Frost),
+    }
+}
+
+/// The overlays of everything the player holds and wears, in
+/// `EquipmentSlot.values()` order.
+fn camera_overlays(s: &PlayerSession, selected: usize) -> impl Iterator<Item = Overlay> {
+    let held = move |slot: Slot| match slot {
+        Slot::MainHand => s.inventory.get(selected),
+        Slot::OffHand => s.inventory.offhand,
+        _ => slot.piece().and_then(|piece| s.inventory.armor[piece as usize]),
+    };
+    Slot::ALL.into_iter().filter_map(move |slot| camera_overlay(&held(slot)?, slot))
 }
 
 impl Game {
@@ -192,6 +223,7 @@ impl Game {
         &self,
         ui: &mut Ui,
         s: &PlayerSession,
+        selected: usize,
         view: &View,
         first_person: bool,
         eye: Option<Eye>,
@@ -200,10 +232,15 @@ impl Game {
         if first_person {
             if let Some(ticks) = s.view_scoping_ticks() {
                 super::hud::spyglass_overlay(ui, sw, sh, ticks);
-            } else if let Some(picture) =
-                s.inventory.armor[voxelcraft::item::ArmorPiece::Helmet as usize].as_ref().and_then(worn_picture)
-            {
-                ui.picture(&screen_art::points(picture), GRID, 1.0, crate::render::ui::SOLID, [1.0; 4]);
+            } else {
+                for overlay in camera_overlays(s, selected) {
+                    match overlay {
+                        Overlay::Picture(picture) => {
+                            ui.picture(&screen_art::points(picture), GRID, 1.0, crate::render::ui::SOLID, [1.0; 4]);
+                        }
+                        Overlay::Frost => super::hud::frozen_overlay(ui, sw, sh, u16::MAX),
+                    }
+                }
             }
         }
         super::hud::frozen_overlay(ui, sw, sh, s.vitals.ticks_frozen);
@@ -295,9 +332,46 @@ mod tests {
         nausea_overlay(&mut ui, 1.0);
         assert_eq!(ui.verts.len(), GRID[0] * GRID[1] * 6);
         assert!(ui.verts.iter().all(|v| v.layer == ADD && v.color[1] <= 0.4 && v.color[1] >= v.color[0]));
-        let pumpkin = voxelcraft::inventory::Stack::new(Item::from_block(Block::CARVED_PUMPKIN), 1);
-        assert_eq!(worn_picture(&pumpkin), Some(Picture::Pumpkin));
-        assert_eq!(worn_picture(&voxelcraft::inventory::Stack::new(Item::STICK, 1)), None);
+        let snowy = "stick[equippable={slot:\"mainhand\",camera_overlay:\"misc/powder_snow_outline\"}]";
+        let snowy = voxelcraft::agent::item_argument::parse(snowy).unwrap();
+        assert_eq!(camera_overlay(&snowy, Slot::MainHand), Some(Overlay::Frost));
+        assert_eq!(camera_overlay(&snowy, Slot::OffHand), None);
+    }
+
+    /// `Hud.extractCameraOverlays`: what each slot's stack says in its own
+    /// `equippable`, in place of its item's.
+    #[test]
+    fn a_stacks_own_camera_overlay_covers_the_view() {
+        let own = |text: &str| Some(voxelcraft::agent::item_argument::parse(text).unwrap());
+        let (mut game, dir) = crate::app::server::tests::open_test_server("camera-overlay");
+        game.agents.insert("Alex".into(), voxelcraft::agent::Agent::new(DVec3::new(0.5, 300.0, 0.5)));
+        let mut covered = |slot: usize, text: &str| {
+            let s = &mut game.agents.players.get_mut("Alex").unwrap().agent.session;
+            s.inventory = Default::default();
+            // The off-hand, or an armor slot from the head down.
+            match slot {
+                4 => s.inventory.offhand = own(text),
+                piece => s.inventory.armor[piece] = own(text),
+            }
+            let bot = &game.agents.players["Alex"];
+            let camera = bot.agent.session.player.eye();
+            bot.view.eye.set(Some(Eye { camera, forward: Vec3::X, fov: 70.0, hud_fov: 70.0, time: 0.0, alpha: 1.0 }));
+            let ui = game.follower_ui("Alex", bot, (640, 480), std::time::Instant::now());
+            // The pumpkin's grid has far more quads than the HUD.
+            ui.len() / 6 > 1000
+        };
+        const PUMPKIN: &str = "camera_overlay:\"minecraft:misc/pumpkinblur\"";
+        assert!(covered(0, "carved_pumpkin"));
+        assert!(covered(0, &format!("stick[equippable={{slot:\"head\",{PUMPKIN}}}]")));
+        assert!(covered(2, &format!("stick[equippable={{slot:\"legs\",{PUMPKIN}}}]")));
+        assert!(covered(4, &format!("stick[equippable={{slot:\"offhand\",{PUMPKIN}}}]")));
+        assert!(!covered(0, "stick[equippable={slot:\"head\"}]"));
+        assert!(!covered(0, "carved_pumpkin[equippable={slot:\"head\"}]"));
+        assert!(!covered(0, "carved_pumpkin[!equippable]"));
+        assert!(!covered(4, &format!("stick[equippable={{slot:\"head\",{PUMPKIN}}}]")), "in the wrong slot");
+        assert!(!covered(4, "carved_pumpkin"));
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Two players on a split screen: a pumpkin over one's eyes and fire
