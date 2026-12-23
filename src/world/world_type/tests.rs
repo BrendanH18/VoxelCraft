@@ -208,8 +208,8 @@ fn layers_go_by_javas_block_ids() {
         }
     }
     assert!(known > 1000, "{known} blocks");
-    // One block here for what Java has two or three of.
-    assert_eq!(others, ["cave_air", "soul_wall_torch", "void_air", "wall_torch"]);
+    // One block here for what Java has three of.
+    assert_eq!(others, ["cave_air", "void_air"]);
     let edited = FlatSettings { lakes: true, ..Default::default() };
     let mut own = 0;
     for id in (0..=u8::MAX).map(|i| Block(i.into()).name().replace(' ', "_")).filter(|n| !java.contains_key(n)) {
