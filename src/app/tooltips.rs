@@ -217,7 +217,8 @@ mod tests {
         let own = ["Iron sword", "", "When in Main Hand:", " 6 Attack Damage", " 1.6 Attack Speed"];
         assert_eq!(words(game.recipe_tip(&sword, None)), own);
         let many = words(game.recipe_tip(&sword, Some(MORE_RECIPES)));
-        assert_eq!((&many[..5], many[5].as_str()), (&own[..], "Right-Click for More"));
+        assert_eq!(many[..5], own);
+        assert_eq!(many[5..], ["Right-Click for More"]);
 
         // The ghosts of a stick's recipe on the inventory's grid.
         game.server = None;
