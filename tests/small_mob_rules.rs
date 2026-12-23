@@ -483,3 +483,20 @@ fn an_agents_use_lights_a_creeper() {
     assert!(e.mobs[0].ignited);
     assert_eq!(agent.swings, swings + 1, "`InteractionResult.SUCCESS` swings the arm");
 }
+
+/// `TamableAnimal.die`: the owner hears of it, a guest as well as the host.
+#[test]
+fn a_guests_pet_that_dies_is_told_to_the_guest() {
+    let mut w = world();
+    let mut e = Entities::new(3);
+    e.spawn(K::Wolf, AHEAD + DVec3::Y);
+    e.mobs[0].animal.as_mut().unwrap().owner = Some(PlayerId(7));
+    // An uncharged bare hand deals 0.2.
+    e.mobs[0].health = 0.1;
+    let mut agent = Agent::new(DVec3::new(0.5, 10., 1.));
+    agent.execute(Command::Attack, &mut w, &mut e, &[]).unwrap();
+    assert!(!e.mobs[0].alive());
+    e.update_world(0.05, &mut w, &ctx(vec![]), Difficulty::Normal);
+    let told: Vec<_> = e.pet_deaths.iter().map(|d| (d.owner, d.name.as_str())).collect();
+    assert_eq!(told, [(PlayerId(7), "Wolf")]);
+}

@@ -276,14 +276,14 @@ fn a_passenger_drives_its_mount() {
     let mut shots = 0;
     for _ in 0..300 {
         let before = e.arrows.len();
-        e.update_difficulty(0.05, &world, &ctx(vec![player(15.9)]), Difficulty::Normal);
+        e.update_difficulty(0.05, &world, &ctx(vec![player(14.0)]), Difficulty::Normal);
         shots += usize::from(e.arrows.len() > before);
     }
     assert!(shots > 0);
     assert!(e.mobs[1].riding.is_some());
     // The skeleton shoots from up to 15 blocks and never bites; a spider of
     // its own would have run right up to the player.
-    let apart = (e.mobs[0].pos.x - 15.9).abs();
+    let apart = (e.mobs[0].pos - DVec3::new(14.0, 1.0, 0.5)).with_y(0.0).length();
     assert!((3.0..=15.0).contains(&apart), "{apart}");
 }
 
@@ -300,4 +300,20 @@ fn a_spawn_egg_can_bring_a_jockey() {
         jockeys += usize::from(e.mobs.iter().any(|m| m.kind == MobKind::Skeleton && m.riding.is_some()));
     }
     assert!((10..=55).contains(&jockeys), "{jockeys} of 3000");
+}
+
+/// `Entity.push`: a rider doesn't push its mount, so a jockey with nothing
+/// to do stands still between strolls.
+#[test]
+fn a_rider_does_not_push_its_mount() {
+    let world = Grid::flat(0);
+    let mut e = chicken_jockey();
+    let creative = Target::new(PlayerId::HOST, DVec3::new(0.5, 1.0, 3.4), false);
+    let mut still = 0;
+    for _ in 0..400 {
+        let before = e.mobs[1].pos;
+        e.update_difficulty(0.05, &world, &ctx(vec![creative]), Difficulty::Normal);
+        still += usize::from((e.mobs[1].pos - before).length() < 1e-6);
+    }
+    assert!(still > 50, "{still} of 400 ticks");
 }

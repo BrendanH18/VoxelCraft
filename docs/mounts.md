@@ -40,9 +40,8 @@ shivering slowdown. Sneak dismounts onto a nearby clear position away from lava.
 Horses spawn in plains/savannas, donkeys also in meadows; mules can be
 summoned. Use an empty hand to mount an untamed adult. Failed taming
 attempts add five temper, making later attempts more likely to succeed.
-Hearts indicate success. Wheat, sugar, apples, red mushrooms and (since
-v1.14) carrots heal and raise temper;
-golden carrots and apples are stronger. Hay heals twenty health points.
+Hearts indicate success. Wheat, sugar, apples and (since v1.14) carrots
+heal and raise temper; golden carrots and apples are stronger. Hay heals twenty health points.
 Feeding foals speeds their twenty-minute growth. One bite can do several of
 these at once, and food that does none of them stays in the hand
 ([record](verification/2026-12-22-v1.14-track-5-small-mob-rules.md)).
