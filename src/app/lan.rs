@@ -879,7 +879,9 @@ fn state_lite(agent: &Agent, name: &str, swing: Option<f32>, off_swing: Option<f
         "in_body":[agent.session.player.stuck.arrows, agent.session.player.stuck.stingers],
         "fire":agent.session.vitals.burning(),
         // R11f: the parrots on the shoulders, by variant.
-        "shoulders":agent.session.shoulders.view()})
+        "shoulders":agent.session.shoulders.view(),
+        // v1.14 leftovers: how far off their name shows.
+        "attributes":agent.session.vitals.attributes.name_distances_json()})
 }
 /// v1.0 round 2 R1: a sleeper's bed facing (`getBedOrientation`) as its x and z steps.
 fn bed_json(player: &crate::player::Player) -> Value {
@@ -956,8 +958,8 @@ fn apply(agent: &mut Agent, v: &Value) {
     agent.session.vitals.time_since_rest = v["time_since_rest"].as_u64().unwrap_or(0).min(i32::MAX as u64) as u32;
     agent.session.vitals.totems_used = v["totems"].as_u64().unwrap_or(0) as u32;
     agent.session.vitals.ticks_frozen = v["ticks_frozen"].as_u64().unwrap_or(0).min(140) as u16;
-    // v1.8 Track 6: the host's `/attribute` changes (none from older hosts
-    // and in other players' lite states).
+    // v1.8 Track 6: the host's `/attribute` changes (none from older hosts;
+    // in other players' lite states only what their name tags read).
     agent.session.vitals.attributes.load(crate::entity::attributes::Attributes::from_json(&v["attributes"]));
     agent.session.vitals.cooldowns = crate::simulation::cooldowns::Cooldowns::from_json(&v["cooldowns"]);
     if let Some(effects) = v["effects"].as_str() {

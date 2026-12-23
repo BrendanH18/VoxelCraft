@@ -491,6 +491,10 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
             .map_or(Aim::None, |tier| Aim::Spear(0.0, crate::weapons::spear::kinetic(tier)))
     };
     let (resting, off_resting) = (rest(appearance.held), rest(appearance.off_stack.map(|s| s.item)));
+    // A charged crossbow is held out from the off-hand while the main hand
+    // uses something of one arm's pose, or eats, and nothing swings.
+    let crossbow = appearance.off_stack.is_some_and(|s| s.item == Item::CHARGED_CROSSBOW) && appearance.swing <= 0.0;
+    let off_resting = if crossbow { Aim::CrossbowHold } else { off_resting };
     let (main_aim, off_aim) =
         if appearance.aim_off { (resting, appearance.aim) } else { (appearance.aim, off_resting) };
     let main_aim = if main_aim == Aim::None { resting } else { main_aim };
@@ -507,6 +511,8 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
     };
     let (pose_main, pose_off) =
         if off_first { (!affects_other(off_aim), true) } else { (true, !affects_other(main_aim)) };
+    // Posed last, a pose of both arms takes the main one too.
+    let pose_main = pose_main && !(pose_off && affects_other(off_aim));
     // `ITEM`: half the walk swing, a tenth of a turn up.
     if pose_main && main_aim == Aim::None && appearance.held.is_some() {
         main = main * 0.5 - PI / 10.0;
@@ -540,7 +546,7 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
     };
     // v1.2 Track 7: an off-hand use pose is `poseLeftArm`'s for a
     // right-handed player (each mirrored with the arms for a left-handed one).
-    match off_aim {
+    match if pose_off { off_aim } else { Aim::None } {
         Aim::Bow => {
             (main, other) = (-FRAC_PI_2 - player.pitch, -FRAC_PI_2 - player.pitch);
             (main_yaw, other_yaw) = (Some(0.5 + head_yaw), Some(-0.1 + head_yaw));
@@ -573,7 +579,7 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
             }
         }
     }
-    match main_aim {
+    match if pose_main { main_aim } else { Aim::None } {
         Aim::Bow => {
             (main, other) = (-FRAC_PI_2 - player.pitch, -FRAC_PI_2 - player.pitch);
             (main_yaw, other_yaw) = (Some(0.1 + head_yaw), Some(-0.5 + head_yaw));
@@ -1529,6 +1535,51 @@ mod tests {
         let trident = arms(PlayerAppearance { aim: Aim::Trident, off_stack: stick, ..Default::default() });
         let alone = arms(PlayerAppearance { aim: Aim::Trident, ..Default::default() });
         same(trident, alone, "THROW_TRIDENT");
+    }
+    /// `AvatarRenderer.getArmPose` and `HumanoidModel.setupAnim`: a charged
+    /// crossbow in the off-hand is held out while the main hand raises a
+    /// shield, looks through a spyglass, blows a horn or eats, and takes
+    /// both arms as it does alone. A charged trident, a drawn bow and a
+    /// crossbow in the main hand keep their own pose, and so does a swing.
+    #[test]
+    fn an_off_hand_crossbow_is_held_out_beside_a_shield() {
+        use crate::inventory::Stack;
+        let mut p = Player::new(DVec3::ZERO);
+        p.pitch = 0.3;
+        let crossbow = Some(Stack::new(Item::CHARGED_CROSSBOW, 1));
+        let arms = |held: Option<Item>, aim: Aim, off_stack: Option<Stack>, swing: f32| {
+            let look = PlayerAppearance { alpha: 1.0, held, aim, off_stack, swing, ..Default::default() };
+            let parts = pose(&p, &look, 0.0);
+            [parts[2].rot, parts[3].rot]
+        };
+        let alone = arms(None, Aim::None, crossbow, 0.0);
+        let out = |[right, left]: [Quat; 2]| [right, left].iter().all(|r| (*r * Vec3::NEG_Y).z > 0.7);
+        assert!(out(alone), "held out alone: {alone:?}");
+        let spear = Item(crate::weapons::SPEAR_FIRST);
+        let kinetic = crate::weapons::spear::kinetic(crate::weapons::spear_tier(spear).unwrap());
+        for (held, aim) in [
+            (Item::SHIELD, Aim::Block),
+            (Item::SPYGLASS, Aim::Spyglass),
+            (Item::GOAT_HORN, Aim::TootHorn),
+            (Item::BREAD, Aim::None),
+            (spear, Aim::Spear(10.0, kinetic)),
+            (spear, Aim::None),
+        ] {
+            let [right, left] = arms(Some(held), aim, crossbow, 0.0);
+            assert_eq!(left, alone[1], "{held:?}");
+            // An arm with a spyglass doesn't sway with the others.
+            assert!(right.angle_between(alone[0]) < 0.12, "{held:?}: {right} by {}", alone[0]);
+        }
+        for (held, aim) in [
+            (crate::weapons::TRIDENT, Aim::Trident),
+            (Item::BOW, Aim::Bow),
+            (Item::CROSSBOW, Aim::CrossbowCharge(0.5)),
+            (Item::CHARGED_CROSSBOW, Aim::CrossbowHold),
+        ] {
+            assert_eq!(arms(Some(held), aim, crossbow, 0.0), arms(Some(held), aim, None, 0.0), "{held:?}");
+        }
+        let stick = Some(Stack::new(Item::STICK, 1));
+        assert_eq!(arms(None, Aim::None, crossbow, 0.5), arms(None, Aim::None, stick, 0.5), "a swing lowers it");
     }
 
     /// R11f: `ParrotOnShoulderLayer` draws a parrot on each shoulder held,

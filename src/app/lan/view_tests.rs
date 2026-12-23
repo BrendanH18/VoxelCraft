@@ -1,7 +1,7 @@
 //! v1.14 Track 7: a guest's own view against its host's snapshots, with the
 //! guest's windowless game joined over a socket.
 
-use super::appearance_tests::{pair, settle};
+use super::appearance_tests::{pair, send, settle};
 use super::*;
 use crate::item::{Item, Tier, ToolKind};
 
@@ -87,5 +87,48 @@ fn names_go_with_the_hud_unless_a_team_shows_them() {
     game.show_hud = false;
     assert_eq!(shown(&game), [false, true]);
     drop(game);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// `LivingEntityRenderer.extractNameTags`: `/attribute` sets how far off a
+/// player's name, the score under it and a mob's name show, for the host
+/// and for a guest who looks at them, and a reset takes it back.
+#[test]
+fn an_attribute_moves_where_a_name_shows() {
+    use crate::entity::MobKind;
+    use voxelcraft::entity::attributes::NAME_DISTANCES;
+
+    let (dir, mut host, mut guest) = pair("view-name-distance");
+    host.virtual_pad("none");
+    let seat = host.agents.players.keys().find(|n| *n != GUEST).expect("the seat's player").clone();
+    let at = host.agents.players[GUEST].agent.session.player.pos;
+    host.mobs.entities.mobs.clear();
+    host.mobs.entities.spawn(MobKind::Pig, at + DVec3::X * 4.0);
+    host.mobs.entities.ensure_mob_ids();
+    let seen = |host: &mut Game, guest: &mut Game| {
+        // A mob's look goes out now and then, not with every snapshot.
+        for _ in 0..25 {
+            send(host, guest);
+        }
+        let far = |g: &Game, viewer: &str| g.name_tag(viewer, &seat).expect("a name").distances;
+        let pig = guest.mobs.entities.mobs.iter().find(|m| m.kind == MobKind::Pig).expect("the pig");
+        (far(host, "Sam"), far(guest, GUEST), pig.attributes.as_ref().and_then(|a| a.name_distances()[0]))
+    };
+    assert_eq!(seen(&mut host, &mut guest), (NAME_DISTANCES, NAME_DISTANCES, None));
+    for line in [
+        &format!("attribute {seat} name_tag_distance base set 20"),
+        &format!("attribute {seat} below_name_distance base set 40"),
+        "attribute @e[type=pig,limit=1] name_tag_distance base set 3",
+    ] {
+        host.run_console_command(line);
+    }
+    assert_eq!(seen(&mut host, &mut guest), ([20.0, 40.0], [20.0, 40.0], Some(3.0)));
+    for (who, id) in
+        [(&*seat, "name_tag_distance"), (&*seat, "below_name_distance"), ("@e[type=pig,limit=1]", "name_tag_distance")]
+    {
+        host.run_console_command(&format!("attribute {who} {id} base reset"));
+    }
+    assert_eq!(seen(&mut host, &mut guest), (NAME_DISTANCES, NAME_DISTANCES, None));
+    drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);
 }

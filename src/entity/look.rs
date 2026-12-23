@@ -52,6 +52,10 @@ impl Mob {
         if let Some(p) = &self.phantom {
             v["phantom_size"] = json!(p.size);
         }
+        // v1.14 leftovers: how far off its name shows.
+        if let Some(names) = self.attributes.as_ref().and_then(|a| a.name_distances_json()) {
+            v["attributes"] = names;
+        }
         // v1.9 Track 4: a zombie shaking toward its freezing conversion.
         if self.freeze_converting() {
             v["freeze_converting"] = json!(true);
@@ -259,6 +263,10 @@ impl Mob {
         {
             self.set_farm_variant(variant);
         }
+        self.attributes = v["attributes"]
+            .is_object()
+            .then(|| super::attributes::Attributes::from_json(&v["attributes"]))
+            .map(Box::new);
         // The host's next refresh (every 20 snapshots) calms it, so the
         // guest's copy outlasts the gap between refreshes.
         if self.kind == MobKind::Wolf {
