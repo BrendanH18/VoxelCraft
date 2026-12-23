@@ -46,7 +46,7 @@ impl BiomeWindow {
         for (dz, row) in self.biomes.iter_mut().enumerate() {
             for (dx, b) in row.iter_mut().enumerate() {
                 let q = center + IVec2::new(dx as i32, dz as i32) - BIOME_REACH;
-                *b = world.generator.nether_biome(q.x * 4, q.y * 4).unwrap_or(NetherBiome::NetherWastes);
+                *b = world.generator.nether_biome_anywhere(q.x * 4, q.y * 4).unwrap_or(NetherBiome::NetherWastes);
             }
         }
     }
@@ -63,7 +63,8 @@ impl System {
         // R16: Java runs `animateTick` whatever the particle setting (its
         // sounds play on Minimal too); `animate_block` skips the particles.
         let center = center.floor().as_ivec3();
-        let nether = world.generator.dimension == crate::world::terrain::Dimension::Nether;
+        // The Nether's biomes have their air in the Overworld too.
+        let nether = world.generator.nether_biome_anywhere(center.x, center.z).is_some();
         if nether {
             self.biomes.update(world, center);
         }

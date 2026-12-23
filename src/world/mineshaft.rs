@@ -775,8 +775,7 @@ impl Mineshaft {
             let valid = if mesa {
                 biome.is_badlands()
             } else {
-                use super::biome::Biome::{DeepDark, TheVoid};
-                !biome.is_badlands() && !matches!(biome, DeepDark | TheVoid)
+                biome.is_overworld() && !biome.is_badlands() && biome != super::biome::Biome::DeepDark
             };
             if valid {
                 return Some(shaft);

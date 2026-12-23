@@ -114,6 +114,10 @@ impl Reader<'_, '_> {
 
 /// Generation 7's disks and underwater magma in the chunk at `base`.
 pub(super) fn paint(g: &Generator, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
+    // Only the Overworld's biomes list them.
+    if g.foreign_biome().is_some() {
+        return;
+    }
     let mut r = Reader { blocks, base, carved: Carved::new(g) };
     let reach = 7;
     let cells = |lo: i32, hi: i32| (lo - reach).div_euclid(JAVA_CELL)..=(hi + reach).div_euclid(JAVA_CELL);
@@ -222,8 +226,8 @@ fn magma(g: &Generator, r: &mut Reader, cx: i32, cz: i32) {
         let Some(floor) = (1..=5).map(|d| origin - IVec3::Y * d).find(|&p| r.carved.block(p) != Block::WATER) else {
             continue;
         };
-        // Every Overworld biome lists `underwater_magma`; its filter only
-        // keeps it out of the Nether and the End, which this never runs in.
+        // Every Overworld biome lists `underwater_magma`, so there is no
+        // filter here: `paint` stays out of the other biomes.
         for dx in -1..=1 {
             for dy in -1..=1 {
                 for dz in -1..=1 {

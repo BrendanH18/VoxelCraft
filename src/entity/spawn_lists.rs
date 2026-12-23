@@ -369,6 +369,7 @@ pub(super) fn biome_list(biome: Biome, category: MobCategory) -> &'static [Monst
         (Biome::LushCaves, MobCategory::WaterAmbient) => &LIST_27,
         (Biome::DripstoneCaves, MobCategory::Ambient) => &LIST_1,
         (Biome::DripstoneCaves, MobCategory::UndergroundWaterCreature) => &LIST_2,
+        _ if !biome.is_overworld() => foreign_list(biome, category),
         _ => &[],
     }
 }
@@ -439,6 +440,17 @@ pub(super) fn dimension_list(
         _ => &[],
     }
 }
+/// v1.14 Track 15: a biome's list where it is in the Overworld and another
+/// dimension's own: the same one, since Java's lists are the biomes'. The
+/// Void's are empty.
+pub(super) fn foreign_list(biome: Biome, category: MobCategory) -> &'static [MonsterSpawn] {
+    match biome.nether() {
+        Some(nether) => dimension_list(nether, category),
+        None if biome.is_end() => end_list(category),
+        None => &[],
+    }
+}
+
 pub(super) fn end_list(category: MobCategory) -> &'static [MonsterSpawn] {
     if category == MobCategory::Monster { &THE_END_MONSTER } else { &[] }
 }
@@ -450,7 +462,8 @@ mod tests {
     fn ambient_lists_resolve_bats_and_leave_deep_dark_empty() {
         for b in Biome::ALL {
             assert!(biome_list(b, MobCategory::Ambient).iter().all(|s| s.mob.kind() == Some(MobKind::Bat)), "{b:?}");
-            assert_eq!(biome_list(b, MobCategory::Ambient).is_empty(), matches!(b, Biome::DeepDark | Biome::TheVoid));
+            let none = b == Biome::DeepDark || !b.is_overworld();
+            assert_eq!(biome_list(b, MobCategory::Ambient).is_empty(), none);
         }
     }
     /// Java 26.4's ice caves' list for a category, as `(mob, weight, min, max)`.

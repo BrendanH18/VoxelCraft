@@ -302,7 +302,8 @@ pub(super) fn monster_list(biome: Biome) -> &'static [MonsterSpawn] {
         IceCaves => &ICE_CAVES,
         Jungle => &JUNGLE,
         BambooJungle => &BAMBOO_JUNGLE,
-        MushroomFields | DeepDark | TheVoid => &[],
+        MushroomFields | DeepDark => &[],
+        b if !b.is_overworld() => super::spawn_lists::foreign_list(b, MobCategory::Monster),
         _ => &DEFAULT,
     }
 }
@@ -766,7 +767,7 @@ impl Entities {
                         });
                         !e.is_in(here, own.as_ref())
                     }
-                    || (rules.dimension == Dimension::Nether
+                    || (rules.dimension != Dimension::End
                         && !self.nether_cost_allows_in(world, &mut state.nether, kind, cell))
                 {
                     continue;

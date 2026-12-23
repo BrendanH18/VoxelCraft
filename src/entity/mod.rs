@@ -4588,6 +4588,12 @@ fn nether_mob(kind: MobKind) -> Option<crate::world::nether_biome::NetherMob> {
     })
 }
 
+/// The biome with the spawn costs at `p`, if one of the Nether's is there:
+/// in the Nether, or in an Overworld made of one.
+fn cost_biome<W: MobWorld + ?Sized>(world: &W, p: IVec3) -> Option<crate::world::nether_biome::NetherBiome> {
+    world.nether_biome_at(p).or_else(|| world.cave_biome(p).nether())
+}
+
 /// Java's `SpawnState` `PotentialCalculator`: the position and charge of
 /// every non-persistent mob whose biome has a spawn cost for its type,
 /// read once per spawn pass and extended as mobs spawn.
@@ -4608,14 +4614,12 @@ impl NetherPotential {
         if mobs.len() < self.seen {
             self.invalidate();
         }
-        use crate::world::nether_biome::NetherBiome;
-        let biome_at = |p: IVec3| world.nether_biome_at(p).unwrap_or(NetherBiome::NetherWastes);
         for m in &mobs[self.seen..] {
             if m.persistent {
                 continue;
             }
             let p = m.pos.floor().as_ivec3();
-            if let Some(cost) = nether_mob(m.kind).and_then(|mob| biome_at(p).spawn_cost(mob)) {
+            if let Some(cost) = nether_mob(m.kind).and_then(|mob| cost_biome(world, p)?.spawn_cost(mob)) {
                 self.charges.push((p, cost.charge));
             }
         }
@@ -4637,9 +4641,7 @@ impl Entities {
         kind: MobKind,
         at: IVec3,
     ) -> bool {
-        use crate::world::nether_biome::NetherBiome;
-        let biome_at = |p: IVec3| world.nether_biome_at(p).unwrap_or(NetherBiome::NetherWastes);
-        let Some(cost) = nether_mob(kind).and_then(|mob| biome_at(at).spawn_cost(mob)) else { return true };
+        let Some(cost) = nether_mob(kind).and_then(|mob| cost_biome(world, at)?.spawn_cost(mob)) else { return true };
         potential.extend(world, &self.mobs);
         let mut total = 0.0;
         for &(p, charge) in &potential.charges {

@@ -44,11 +44,7 @@ pub(super) fn pay(allowance: &mut Option<u64>, n: u64) {
 
 /// Every biome id, for arguments.
 pub fn biomes() -> impl Iterator<Item = &'static str> {
-    Biome::ALL
-        .into_iter()
-        .map(Biome::name)
-        .chain(crate::world::nether_biome::NetherBiome::ALL.into_iter().map(|b| b.name()))
-        .chain(["the_end", "end_highlands", "end_midlands", "small_end_islands", "end_barrens"])
+    Biome::ALL.into_iter().map(Biome::name)
 }
 
 fn mode_name(mode: GameMode) -> &'static str {

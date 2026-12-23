@@ -318,7 +318,7 @@ fn a_welcome_with_bad_options_is_refused() {
         out
     };
     let long = vec![b' '; 60_001];
-    let biome = br#"{"generate_structures":true,"generator":{"biome_source":{"biome":"minecraft:the_end","type":"minecraft:fixed"},"settings":"minecraft:overworld","type":"minecraft:noise"}}"#;
+    let biome = br#"{"generate_structures":true,"generator":{"biome_source":{"biome":"minecraft:nowhere","type":"minecraft:fixed"},"settings":"minecraft:overworld","type":"minecraft:noise"}}"#;
     let bad: [&[u8]; 6] = [b"{}", b"flat", b"\xff\xfe", b"[1,2]", &long, biome];
     for text in bad {
         assert!(Packet::decode(&with(text)).is_err(), "{:?}", String::from_utf8_lossy(&text[..text.len().min(40)]));

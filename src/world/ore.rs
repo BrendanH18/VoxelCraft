@@ -1204,6 +1204,11 @@ fn placed_at(feature: &Feature, generation: Generation, biome: Biome) -> bool {
     if feature.ice != Ice::No {
         return biome == Biome::IceCaves;
     }
+    // A world of one of the Nether's or the End's biomes: they list no ore
+    // that grows in the Overworld's stone.
+    if !biome.is_overworld() {
+        return false;
+    }
     if generation >= Generation::V11 && biome == Biome::IceCaves && feature.ore != Block::TUFF {
         return false;
     }

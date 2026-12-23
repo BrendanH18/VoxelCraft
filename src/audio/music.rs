@@ -272,6 +272,10 @@ impl Context {
                 if current == Some(Situation::Underwater) || (self.underwater && self.biome.is_ocean()) {
                     return Situation::Underwater;
                 }
+                // A Nether biome's music has no other for creative players.
+                if let Some(nether) = self.biome.nether() {
+                    return Situation::nether(nether);
+                }
                 if self.creative {
                     return Situation::Creative;
                 }

@@ -104,7 +104,6 @@ pub enum Command {
     },
     LocateStructure(String),
     LocateBiome(Biome),
-    LocateNetherBiome(crate::world::nether_biome::NetherBiome),
     Seed,
     SetWorldSpawn(PositionSpec),
     Dimension(Dimension),
@@ -716,8 +715,7 @@ pub fn tab_options(input: &str) -> Option<(usize, Vec<String>)> {
             partial,
         )?,
         "locate" if stem.len() == 2 && stem[1] == "biome" => {
-            let nether = crate::world::nether_biome::NetherBiome::ALL.map(|b| b.name());
-            let names: Vec<&str> = Biome::ALL.iter().map(|b| b.name()).chain(nether).collect();
+            let names: Vec<&str> = Biome::ALL.iter().map(|b| b.name()).collect();
             complete_options(&names, partial)?
         }
         "gamerule" if stem.len() <= 1 => {
@@ -1140,10 +1138,7 @@ impl Command {
             ["locate", "ruined_portal"] => Self::LocateStructure("ruined_portal".into()),
             ["locate", "buried_treasure"] => Self::LocateStructure("buried_treasure".into()),
             ["locate", "structure", name] => Self::LocateStructure(name.to_string()),
-            ["locate", "biome", name] => match crate::world::nether_biome::NetherBiome::from_name(name) {
-                Some(nether) => Self::LocateNetherBiome(nether),
-                None => Self::LocateBiome(Biome::from_name(name).ok_or_else(bad)?),
-            },
+            ["locate", "biome", name] => Self::LocateBiome(Biome::from_name(name).ok_or_else(bad)?),
             ["seed"] => Self::Seed,
             ["dimension", name] => Self::Dimension(Dimension::from_name(name).ok_or_else(bad)?),
             ["xp" | "experience", "query"] | ["xp" | "experience", "query", "points" | "levels"] => Self::XpQuery,

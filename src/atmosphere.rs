@@ -206,8 +206,19 @@ pub fn biome_visuals(id: &str) -> Option<BiomeVisuals> {
     })
 }
 
-/// An Overworld biome's visual attributes.
+/// The visual attributes of a biome of the Overworld.
 pub fn overworld_biome(biome: Biome) -> BiomeVisuals {
+    // v1.14 Track 15: Java 26.4.1's End biomes carry the End's sky and fog
+    // themselves, and so take them along. In the End the dimension has them
+    // here.
+    if biome.is_end() {
+        let end = dimension(Dimension::End);
+        return BiomeVisuals {
+            sky_color: Some(end.sky_color),
+            fog_color: Some(end.fog_color),
+            ..biome_visuals(biome.name()).expect("an End biome")
+        };
+    }
     biome_visuals(biome.name()).unwrap_or(BiomeVisuals {
         sky_color: None,
         fog_color: None,

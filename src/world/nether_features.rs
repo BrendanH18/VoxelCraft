@@ -35,6 +35,19 @@ pub trait Level {
         self.block(p) == Block::AIR
     }
 
+    /// `ChunkGenerator.getSeaLevel`, which a basalt column rises out of the
+    /// lava below, and the level's bottom and height. The Nether's, unless a
+    /// Nether biome is elsewhere.
+    fn sea_level(&self) -> i32 {
+        SEA_LEVEL
+    }
+    fn bottom(&self) -> i32 {
+        0
+    }
+    fn build_height(&self) -> i32 {
+        BUILD_HEIGHT
+    }
+
     /// Inclusive corners of the only blocks whose writes the caller keeps
     /// (terrain generation paints one chunk), when a feature may skip work
     /// that only decides writes elsewhere.
@@ -391,7 +404,7 @@ pub fn basalt_pillar(level: &mut impl Level, rng: &mut Rng, origin: IVec3) -> bo
     }
     let mut p = origin;
     while level.empty(p) {
-        if p.y <= 0 {
+        if p.y <= level.bottom() {
             return true;
         }
         level.place(p, Block::BASALT);
@@ -527,7 +540,7 @@ fn column_blocked(b: Block) -> bool {
 
 fn air_or_lava_ocean(level: &impl Level, p: IVec3) -> bool {
     let b = level.block(p);
-    b == Block::AIR || (b.is_lava() && p.y <= SEA_LEVEL)
+    b == Block::AIR || (b.is_lava() && p.y <= level.sea_level())
 }
 
 fn column_base(level: &impl Level, p: IVec3) -> bool {
@@ -576,7 +589,7 @@ fn column(level: &mut impl Level, center: IVec3, height: i32, reach: i32) -> boo
                 let mut q = p;
                 let mut left = distance;
                 let mut found = None;
-                while q.y > 1 && left > 0 {
+                while q.y > level.bottom() + 1 && left > 0 {
                     left -= 1;
                     if column_base(level, q) {
                         found = Some(q);
@@ -590,7 +603,7 @@ fn column(level: &mut impl Level, center: IVec3, height: i32, reach: i32) -> boo
                 let mut q = p;
                 let mut left = distance;
                 let mut found = None;
-                while q.y < BUILD_HEIGHT && left > 0 {
+                while q.y < level.build_height() && left > 0 {
                     left -= 1;
                     let b = level.block(q);
                     if column_blocked(b) {

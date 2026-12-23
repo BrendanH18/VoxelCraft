@@ -40,6 +40,7 @@ pub(in crate::world) use beard::{beard_reaches, beard_thin};
 #[path = "biome_features.rs"]
 mod biome_features;
 mod density;
+mod foreign_features;
 #[path = "java_placed.rs"]
 mod java_placed;
 #[path = "java_plants.rs"]
@@ -447,6 +448,8 @@ pub struct Generator {
     options: Arc<WorldOptions>,
     structures: StructureSets,
     sea_level: i32,
+    /// The biome of the whole Overworld, in a world that has only one.
+    fixed_biome: Option<Biome>,
     /// Set for the Nether, which generates from its own noise.
     nether: Option<super::nether::NetherGen>,
     end: Option<super::end::EndGen>,
@@ -482,6 +485,9 @@ pub struct Generator {
     decorations: java_placed::DecorationCache,
     /// Generation 7's ore veins by Java chunk, worked out once.
     ore_veins: GenCache<(i32, i32), Arc<ChunkVeins>>,
+    /// v1.14 Track 15: the features of another dimension's biome, in an
+    /// Overworld that is one everywhere.
+    foreign: foreign_features::Caches,
     vein_noise: VeinNoise,
     /// Generation 2's aquifer cells, worked out once.
     aquifer_cells: GenCache<IVec3, AquiferCell>,
@@ -575,6 +581,7 @@ impl Generator {
             generation,
             structures,
             sea_level: options::sea_level(&options, dimension),
+            fixed_biome: options::fixed_biome(&options, dimension),
             nether: (dimension == Dimension::Nether)
                 .then(|| super::nether::NetherGen::with_structures(seed, generation, structures)),
             end: (dimension == Dimension::End)
@@ -597,10 +604,13 @@ impl Generator {
             raw_columns: ColumnCache::default(),
             decorations: Default::default(),
             ore_veins: GenCache::new(ORE_VEINS),
+            foreign: Default::default(),
             vein_noise: VeinNoise::new(seed),
             aquifer_cells: GenCache::new(AQUIFER_CELLS),
             climate: Self::climate_noise(seed, &options),
-            caves: Caves::new(seed),
+            // Only the Overworld's biomes list the canyon carver.
+            caves: Caves::new(seed)
+                .with_ravines(options::fixed_biome(&options, dimension).is_none_or(Biome::is_overworld)),
             patch: p(31),
             feature: p(32),
             swamp: p(33),
@@ -894,6 +904,16 @@ impl Generator {
         if wet && col.biome.is_watery() && y >= SEA_LEVEL - 6 && self.clay_patch(x, z) {
             return Block::CLAY;
         }
+        // Biomes no climate puts at the surface have what Java's rules say:
+        // stone in these three cave biomes (`overworld/biome_surface`; the
+        // strata of two of them come later), and the default's grass and
+        // dirt in the rest, down to six blocks under water.
+        if matches!(col.biome, DripstoneCaves | SulfurCaves | IceCaves) && y >= SEA_LEVEL - 6 {
+            return Block::STONE;
+        }
+        if wet && y >= SEA_LEVEL - 6 && (col.biome.is_cave() || !col.biome.is_overworld()) {
+            return Block::DIRT;
+        }
         if wet {
             return match col.biome {
                 WarmOcean | LukewarmOcean | DeepLukewarmOcean | Beach | MushroomFields => Block::SAND,
@@ -1029,6 +1049,7 @@ impl Generator {
             MangroveSwamp => ob::MUD,
             JaggedPeaks | SnowySlopes | FrozenPeaks if y > col.height - 3 => Block::SNOW,
             StonyShore | StonyPeaks | JaggedPeaks | FrozenPeaks | SnowySlopes | WindsweptGravellyHills => Block::STONE,
+            DripstoneCaves | SulfurCaves | IceCaves => Block::STONE,
             _ => Block::DIRT,
         }
     }
@@ -1226,6 +1247,7 @@ impl Generator {
         // Java places geodes in `local_modifications`, after carvers and
         // before monster rooms, ores and cave vegetation.
         self.geodes.paint(self, &mut blocks, base);
+        self.foreign_features(&mut blocks, base);
         // Generation 7 (R7, GEN-03): Java's icebergs and blue ice, in the
         // same step.
         let mut near = None;
@@ -2307,17 +2329,22 @@ impl Generator {
         if self.end.is_some() {
             return super::end::SPAWN;
         }
+        let (step, highest) = self.spawn_search();
         for r in 0..96 {
             for i in 0..(r * 8).max(1) {
                 let a = i as f32 / (r * 8).max(1) as f32 * std::f32::consts::TAU;
-                let x = (a.cos() * r as f32 * 16.0) as i32;
-                let z = (a.sin() * r as f32 * 16.0) as i32;
-                let biome = self.climate_biome(x, z);
-                if biome.is_watery() || biome.is_peak() {
+                let x = (a.cos() * r as f32 * step) as i32;
+                let z = (a.sin() * r as f32 * step) as i32;
+                let land = self.land_biome(x, z);
+                if land.is_watery() || land.is_peak() {
                     continue;
                 }
                 let c = self.terrain_column(x, z);
-                if c.height > self.sea_level && c.height < 120 && !c.biome.is_watery() && !c.biome.is_peak() {
+                let one = self.fixed_biome.is_some();
+                if c.height > self.sea_level
+                    && c.height < highest
+                    && (one || !c.biome.is_watery() && !c.biome.is_peak())
+                {
                     return IVec3::new(x, c.height + 1, z);
                 }
             }

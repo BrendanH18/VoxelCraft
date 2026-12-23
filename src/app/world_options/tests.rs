@@ -66,7 +66,6 @@ fn the_command_line_names_a_type() {
         ("default", "no world type default"),
         ("single_biome_surface=nowhere", "no biome nowhere"),
         ("amplified=2", "amplified takes no value"),
-        ("single_biome_surface=nether_wastes", "can't generate"),
     ] {
         let e = crate::parse_args_from(["--world-type", bad].map(String::from)).err().unwrap();
         assert!(e.starts_with("--world-type: ") && e.contains(why), "{bad}: {e}");
@@ -100,8 +99,10 @@ fn a_servers_type_is_read_as_javas() {
         json!({"biome": "nowhere", "layers": [{"block": "nope", "height": 1}, {"block": "dirt", "height": 2}]});
     let Ok(WorldKind::Flat(read)) = of("flat", settings) else { panic!("flat") };
     assert_eq!((read.to_text().as_str(), read.structures), ("2*minecraft:dirt;minecraft:plains", None));
-    let e = of("flat", json!({"biome": "minecraft:the_end", "layers": []})).unwrap_err();
-    assert_eq!(e, "generator-settings: this version can't generate an Overworld of the biome minecraft:the_end");
+    let Ok(WorldKind::Flat(read)) = of("flat", json!({"biome": "minecraft:the_end", "layers": []})) else {
+        panic!("flat")
+    };
+    assert_eq!(read.biome.name(), "the_end");
 }
 
 #[test]

@@ -1398,12 +1398,13 @@ fn how_long_the_work_takes() {
             let what = Locate::Structure(name.into());
             time(format!("{level:?} {name}"), &mut || _ = search(&generator, level, from, &what));
         }
-        for &biome in Biome::ALL.iter().filter(|_| level == Dimension::Overworld) {
+        let here = |b: &&Biome| match level {
+            Dimension::Overworld => b.is_overworld(),
+            Dimension::Nether => b.nether().is_some(),
+            Dimension::End => false,
+        };
+        for &biome in Biome::ALL.iter().filter(here) {
             let what = Locate::Biome(biome);
-            time(format!("{level:?} {what:?}"), &mut || _ = search(&generator, level, from, &what));
-        }
-        for &biome in crate::world::nether_biome::NetherBiome::ALL.iter().filter(|_| level == Dimension::Nether) {
-            let what = Locate::NetherBiome(biome);
             time(format!("{level:?} {what:?}"), &mut || _ = search(&generator, level, from, &what));
         }
     }

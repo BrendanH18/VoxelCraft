@@ -19,9 +19,35 @@ use glam::Vec4;
 use super::biome::Climate;
 use super::noise::Perlin;
 
+pub(super) mod amplified;
+
 pub const SEA_LEVEL: i32 = 63;
 
+/// How the noise of an Overworld is made.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Shape {
+    Default,
+    /// v1.14 Track 15, Java's `large_biomes` noise settings: temperature,
+    /// humidity, continentalness and erosion are noises of their own, two
+    /// octaves lower (`NoiseRouterData`, `..._large`). Weirdness, and so the
+    /// rivers and ridges, stays as wide as ever.
+    LargeBiomes,
+    /// v1.14 Track 15, Java's `amplified` noise settings ([`amplified`]).
+    Amplified,
+}
+
+/// How many blocks wide the climate's fields are.
+struct Widths {
+    temperature: f32,
+    humidity: f32,
+    continental: f32,
+    erosion: f32,
+}
+
 pub struct ClimateNoise {
+    widths: Widths,
+    /// An Amplified world's 3D noise.
+    amplified: Option<amplified::Blended>,
     temperature: Perlin,
     humidity: Perlin,
     continental: Perlin,
@@ -82,12 +108,26 @@ const CONTINENT: [(f32, f32); 10] = [
 
 impl ClimateNoise {
     pub fn new(seed: u64) -> Self {
+        Self::shaped(seed, Shape::Default)
+    }
+
+    pub fn shaped(seed: u64, shape: Shape) -> Self {
         let p = |salt: u64| Perlin::new(seed ^ salt.wrapping_mul(0x2545_F491_4F6C_DD1D));
+        let large = shape == Shape::LargeBiomes;
+        let width = if large { 4.0 } else { 1.0 };
+        let field = |salt: u64| p(if large { salt + 50 } else { salt });
         Self {
-            temperature: p(21),
-            humidity: p(22),
-            continental: p(23),
-            erosion: p(24),
+            widths: Widths {
+                temperature: 2200.0 * width,
+                humidity: 1150.0 * width,
+                continental: 1500.0 * width,
+                erosion: 1150.0 * width,
+            },
+            amplified: (shape == Shape::Amplified).then(|| amplified::Blended::new(p)),
+            temperature: field(21),
+            humidity: field(22),
+            continental: field(23),
+            erosion: field(24),
             weirdness: p(25),
             shift: p(26),
             detail: p(27),
@@ -103,11 +143,12 @@ impl ClimateNoise {
         // Java shifts climate samples by up to four blocks.
         let sx = fx + self.shift.noise2(fx / 64.0, fz / 64.0) * 6.0;
         let sz = fz + self.shift.noise2(fz / 64.0 + 37.0, fx / 64.0 - 11.0) * 6.0;
+        let w = &self.widths;
         Climate {
-            temperature: self.temperature.fbm2(sx / 2200.0, sz / 2200.0, 3) * 2.6,
-            humidity: self.humidity.fbm2(sx / 1150.0, sz / 1150.0, 3) * 2.45,
-            continentalness: self.continental.fbm2(sx / 1500.0, sz / 1500.0, 6) * 3.0 + 0.05,
-            erosion: self.erosion.fbm2(sx / 1150.0, sz / 1150.0, 4) * 2.9,
+            temperature: self.temperature.fbm2(sx / w.temperature, sz / w.temperature, 3) * 2.6,
+            humidity: self.humidity.fbm2(sx / w.humidity, sz / w.humidity, 3) * 2.45,
+            continentalness: self.continental.fbm2(sx / w.continental, sz / w.continental, 6) * 3.0 + 0.05,
+            erosion: self.erosion.fbm2(sx / w.erosion, sz / w.erosion, 4) * 2.9,
             weirdness: self.weirdness.fbm2(sx / 760.0, sz / 760.0, 4) * 2.7,
         }
     }
@@ -118,10 +159,11 @@ impl ClimateNoise {
         let sx = fx + self.shift.noise2x4(fx / 64.0, fz / 64.0) * 6.0;
         let sz = fz + self.shift.noise2x4(fz / 64.0 + Vec4::splat(37.0), fx / 64.0 - Vec4::splat(11.0)) * 6.0;
         let field = |noise: &Perlin, size: f32, octaves: u32| noise.fbm2x4(sx / size, sz / size, octaves);
-        let temperature = field(&self.temperature, 2200.0, 3) * 2.6;
-        let humidity = field(&self.humidity, 1150.0, 3) * 2.45;
-        let continentalness = field(&self.continental, 1500.0, 6) * 3.0 + Vec4::splat(0.05);
-        let erosion = field(&self.erosion, 1150.0, 4) * 2.9;
+        let w = &self.widths;
+        let temperature = field(&self.temperature, w.temperature, 3) * 2.6;
+        let humidity = field(&self.humidity, w.humidity, 3) * 2.45;
+        let continentalness = field(&self.continental, w.continental, 6) * 3.0 + Vec4::splat(0.05);
+        let erosion = field(&self.erosion, w.erosion, 4) * 2.9;
         let weirdness = field(&self.weirdness, 760.0, 4) * 2.7;
         std::array::from_fn(|i| Climate {
             temperature: temperature[i],
@@ -136,7 +178,7 @@ impl ClimateNoise {
     pub fn height(&self, c: &Climate, x: i32, z: i32) -> f32 {
         let (fx, fz) = (x as f32, z as f32);
         let detail = self.detail.fbm2(fx / 48.0, fz / 48.0, 3);
-        Self::shape(c, detail, || self.jagged.fbm2(fx / 22.0, fz / 22.0, 3))
+        self.within(Self::shape(c, detail, || self.jagged.fbm2(fx / 22.0, fz / 22.0, 3)))
     }
 
     /// [`ClimateNoise::height`] of the columns `x` to `x + 3`.
@@ -144,7 +186,18 @@ impl ClimateNoise {
         let (fx, fz) = (four(x), Vec4::splat(z as f32));
         let detail = self.detail.fbm2x4(fx / 48.0, fz / 48.0, 3);
         let jagged = std::cell::LazyCell::new(|| self.jagged.fbm2x4(fx / 22.0, fz / 22.0, 3));
-        std::array::from_fn(|i| Self::shape(&c[i], detail[i], || jagged[i]))
+        std::array::from_fn(|i| self.within(Self::shape(&c[i], detail[i], || jagged[i])))
+    }
+
+    /// A height as this world has it, inside the heights the land may have.
+    #[inline]
+    fn within(&self, h: f32) -> f32 {
+        if self.amplified.is_some() { amplified::height(h) } else { h.clamp(-50.0, 300.0) }
+    }
+
+    /// Whether the land is an Amplified world's ([`amplified`]).
+    pub fn is_amplified(&self) -> bool {
+        self.amplified.is_some()
     }
 
     /// The height a climate gives, from the column's `detail` noise and, on
@@ -192,7 +245,7 @@ impl ClimateNoise {
         if swampy > 0.0 {
             h = lerp(h, SEA_LEVEL as f32 - 0.2 + detail * 1.6, swampy);
         }
-        h.clamp(-50.0, 300.0)
+        h
     }
 
     /// Generation 2: how many blocks the 3D relief noise may move the
@@ -201,8 +254,11 @@ impl ClimateNoise {
     /// windswept hills get tens of blocks, enough for overhangs and arches;
     /// oceans, plains, swamps, rivers and the ground near sea level stay
     /// within a block or two of the base, so shores and rivers keep their
-    /// levels.
+    /// levels. An Amplified world's is [`amplified::reach`].
     pub fn relief(&self, c: &Climate, h: f32) -> f32 {
+        if self.amplified.is_some() {
+            return amplified::reach(c);
+        }
         let cont = c.continentalness;
         let e = c.erosion;
         let pv = c.peaks_valleys();
@@ -226,6 +282,9 @@ impl ClimateNoise {
 
     /// Generation 2's relief noise at a block, in `[-1, 1]`.
     pub fn relief_noise(&self, x: f32, y: f32, z: f32) -> f32 {
+        if let Some(blended) = &self.amplified {
+            return blended.sample(x, y, z);
+        }
         let broad = self.relief_broad.noise3(x / 64.0, y / 30.0, z / 64.0);
         let fine = self.relief_fine.noise3(x / 24.0, y / 13.0, z / 24.0);
         ((broad + 0.55 * fine) * 1.3).clamp(-1.0, 1.0)
@@ -239,17 +298,55 @@ mod tests {
 
     #[test]
     fn four_columns_at_once_match_one_at_a_time() {
-        let n = ClimateNoise::new(42);
-        for i in 0..3000 {
-            let (x, z) = (i * 97 - 150_000, 80_000 - i * 61);
-            let climates = n.sample4(x, z);
-            let heights = n.height4(&climates, x, z);
-            for k in 0..4 {
-                let c = n.sample(x + k as i32, z);
-                let h = n.height(&c, x + k as i32, z);
-                assert_eq!(climates[k], c, "{x}+{k}, {z}");
-                assert_eq!(heights[k].to_bits(), h.to_bits(), "{x}+{k}, {z}");
+        for shape in [Shape::Default, Shape::LargeBiomes, Shape::Amplified] {
+            let n = ClimateNoise::shaped(42, shape);
+            for i in 0..3000 {
+                let (x, z) = (i * 97 - 150_000, 80_000 - i * 61);
+                let climates = n.sample4(x, z);
+                let heights = n.height4(&climates, x, z);
+                for k in 0..4 {
+                    let c = n.sample(x + k as i32, z);
+                    let h = n.height(&c, x + k as i32, z);
+                    assert_eq!(climates[k], c, "{shape:?} {x}+{k}, {z}");
+                    assert_eq!(heights[k].to_bits(), h.to_bits(), "{shape:?} {x}+{k}, {z}");
+                }
             }
+        }
+    }
+
+    /// v1.14 Track 15: in Java's `large_biomes` settings four noises are four
+    /// times as wide (first octaves two lower: temperature -12, vegetation -9,
+    /// continentalness and erosion -11), and weirdness is the Default
+    /// world's. How wide a noise is shows in how often it changes sign.
+    #[test]
+    fn large_biomes_are_four_times_as_wide() {
+        let (default, large) = (ClimateNoise::new(7), ClimateNoise::shaped(7, Shape::LargeBiomes));
+        type Field = fn(&Climate) -> f32;
+        let fields: [(&str, Field); 4] = [
+            ("temperature", |c| c.temperature),
+            ("humidity", |c| c.humidity),
+            ("continentalness", |c| c.continentalness - 0.05),
+            ("erosion", |c| c.erosion),
+        ];
+        let changes = |n: &ClimateNoise, f: Field| {
+            let mut changes = 0;
+            for line in 0..60 {
+                let mut last = f(&n.sample(-200_000, line * 7919));
+                for x in (-200_000..200_000).step_by(100) {
+                    let v = f(&n.sample(x, line * 7919));
+                    changes += (v > 0.0 && last < 0.0 || v < 0.0 && last > 0.0) as i32;
+                    last = v;
+                }
+            }
+            changes as f32
+        };
+        for (name, f) in fields {
+            let ratio = changes(&default, f) / changes(&large, f);
+            assert!((3.4..4.6).contains(&ratio), "{name}: {ratio} times as wide");
+        }
+        for i in 0..500 {
+            let (x, z) = (i * 613 - 90_000, i * -271);
+            assert_eq!(default.sample(x, z).weirdness, large.sample(x, z).weirdness, "{x}, {z}");
         }
     }
 

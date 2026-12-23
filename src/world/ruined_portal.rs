@@ -110,7 +110,7 @@ impl Variant {
     }
     fn for_biome(b: Biome) -> Option<Self> {
         use Biome::*;
-        if matches!(b, DeepDark | TheVoid) {
+        if b == DeepDark || !b.is_overworld() {
             None
         } else if b == Desert {
             Some(Self::Desert)

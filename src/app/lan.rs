@@ -2110,7 +2110,6 @@ impl Game {
                         | Command::Seed
                         | Command::LocateStructure(_)
                         | Command::LocateBiome(_)
-                        | Command::LocateNetherBiome(_)
                 ) {
                     return Err("This command is host-only".into());
                 }

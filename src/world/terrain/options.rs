@@ -9,9 +9,12 @@
 
 use std::sync::Arc;
 
-use glam::IVec3;
+use glam::{IVec2, IVec3};
 
 use super::{Biome, ChunkData, Climate, ClimateNoise, Dimension, Generation, Generator, SEA_LEVEL};
+use crate::world::chunk::{WORLD_MAX_Y, WORLD_MIN_Y};
+use crate::world::climate::Shape;
+use crate::world::nether_biome::NetherBiome;
 use crate::world::world_type::{FlatSettings, StructureSet, WorldKind, WorldOptions};
 
 /// Superflat's sea level (`FlatLevelSource.getSeaLevel`).
@@ -25,6 +28,18 @@ pub(super) fn sea_level(options: &WorldOptions, dimension: Dimension) -> i32 {
         Dimension::Overworld => SEA_LEVEL,
         Dimension::Nether => crate::world::nether_features::SEA_LEVEL,
         Dimension::End => 0,
+    }
+}
+
+/// The biome an Overworld has at every place and depth (Java's
+/// `FixedBiomeSource`), for the types that have one.
+pub(super) fn fixed_biome(options: &WorldOptions, dimension: Dimension) -> Option<Biome> {
+    if dimension != Dimension::Overworld {
+        return None;
+    }
+    match &options.kind {
+        WorldKind::SingleBiome(biome) => biome.overworld(),
+        _ => None,
     }
 }
 
@@ -83,34 +98,122 @@ impl Generator {
     }
 
     /// The Overworld's surface biome in a climate. With the three functions
-    /// below it, the only place that chooses an Overworld's biomes: Single
-    /// Biome and Superflat answer theirs here.
+    /// below it, the only place that chooses an Overworld's biomes.
     pub(in crate::world) fn biome_in(&self, climate: &Climate) -> Biome {
+        self.fixed_biome.unwrap_or_else(|| self.natural_biome(climate))
+    }
+
+    /// The biome a world of many biomes has in a climate. The land has its
+    /// shape by it, whatever single biome covers it.
+    pub(super) fn natural_biome(&self, climate: &Climate) -> Biome {
         crate::world::biome::pick_in(climate, self.generation >= Generation::V5)
     }
 
     /// The cave biome at height `y` of a column with this climate and
-    /// surface height, or `None` where the surface's biome holds.
+    /// surface height, or `None` where the surface's biome holds. A world of
+    /// one cave biome has it at every height.
     pub(in crate::world) fn cave_biome_in(&self, climate: &Climate, height: i32, y: i32) -> Option<Biome> {
-        crate::world::deep_dark::cave_biome(self.generation, climate, height, y)
+        match self.fixed_biome {
+            Some(biome) => biome.is_cave().then_some(biome),
+            None => crate::world::deep_dark::cave_biome(self.generation, climate, height, y),
+        }
     }
 
-    /// Whether [`Generator::cave_biome_in`] can give a biome at height `y`,
-    /// whatever the surface's height.
+    /// Whether [`Generator::cave_biome_in`] can give another biome than the
+    /// surface's at height `y`, whatever the surface's height.
     pub(in crate::world) fn may_hold_cave_biome(&self, climate: &Climate, y: i32) -> bool {
-        crate::world::deep_dark::may_hold_cave_biome(self.generation, climate, y)
+        self.fixed_biome.is_none() && crate::world::deep_dark::may_hold_cave_biome(self.generation, climate, y)
     }
 
     /// The cave biome `depth` blocks under the surface, the deep dark aside,
     /// which depends on the height as well.
     pub(in crate::world) fn cave_biome_under(&self, climate: &Climate, depth: i32) -> Option<Biome> {
-        crate::world::biome::cave_for(climate, depth, self.generation)
+        match self.fixed_biome {
+            Some(biome) => biome.is_cave().then_some(biome),
+            None => crate::world::biome::cave_for(climate, depth, self.generation),
+        }
     }
 
-    /// The noise an Overworld's climate and land are shaped from. Large
-    /// Biomes and Amplified (Track 15) shape theirs here.
-    pub(super) fn climate_noise(seed: u64, _options: &WorldOptions) -> ClimateNoise {
-        ClimateNoise::new(seed)
+    /// The one biome of the whole Overworld, in a world that has only one.
+    pub fn fixed_biome(&self) -> Option<Biome> {
+        self.fixed_biome
+    }
+
+    /// The one biome of the whole Overworld when it is the Nether's, the
+    /// End's or The Void. None of the Overworld's features, ravines and
+    /// strongholds are in it: Java's lists for these biomes don't have them.
+    pub(in crate::world) fn foreign_biome(&self) -> Option<Biome> {
+        self.fixed_biome.filter(|b| !b.is_overworld())
+    }
+
+    /// The Nether biome of a block, in the Nether and in an Overworld that is
+    /// one everywhere. For what a biome looks and sounds like and what lives
+    /// in it; [`Generator::nether_biome`] is for what only the Nether has.
+    pub fn nether_biome_anywhere(&self, x: i32, z: i32) -> Option<NetherBiome> {
+        self.nether_biome(x, z).or_else(|| self.fixed_biome?.nether())
+    }
+
+    /// `/locate biome`: the nearest place of `target`, or, where one biome is
+    /// everywhere, the place itself (`FixedBiomeSource.findClosestBiome3d`).
+    pub fn locate_biome(&self, from: IVec3, target: Biome, max_blocks: i32) -> Option<IVec3> {
+        match self.dimension {
+            Dimension::Overworld if self.fixed_biome.is_some() => {
+                (self.fixed_biome == Some(target)).then(|| from.with_y(from.y.clamp(WORLD_MIN_Y + 1, WORLD_MAX_Y)))
+            }
+            Dimension::Overworld => self.nearest_biome(IVec2::new(from.x, from.z), target, max_blocks),
+            Dimension::Nether => self.nearest_nether_biome(from, target.nether()?, max_blocks),
+            Dimension::End => self.nearest_end_biome(from, target, max_blocks),
+        }
+    }
+
+    /// The nearest place of an End biome, from the End: rings 32 blocks
+    /// apart, as [`Generator::nearest_biome`] goes.
+    fn nearest_end_biome(&self, from: IVec3, target: Biome, max_blocks: i32) -> Option<IVec3> {
+        let end = self.end.as_ref().filter(|_| target.is_end())?;
+        let y = from.y.clamp(WORLD_MIN_Y + 1, WORLD_MAX_Y);
+        for ring in 0..=(max_blocks / 32) {
+            for dx in -ring..=ring {
+                // Only the ring's edge: every row of its two sides, and the
+                // two ends of the rows between.
+                let step = if dx.abs() == ring { 1 } else { 2 * ring };
+                for dz in (-ring..=ring).step_by(step.max(1) as usize) {
+                    let at = IVec3::new(from.x + dx * 32, y, from.z + dz * 32);
+                    if end.biome_at(at).name() == target.name() {
+                        return Some(at);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// The land's biome by its climate, for the search for a place to spawn:
+    /// a world of one biome is one of seas and mountains all the same, and
+    /// Java looks for land by climate too (`Climate.findSpawnPosition`).
+    pub(super) fn land_biome(&self, x: i32, z: i32) -> Biome {
+        self.natural_biome(&self.climate.sample(x, z))
+    }
+
+    /// How far apart the rings of the search for a place to spawn are, and
+    /// the height its ground has to be under: seas are four times as wide in
+    /// a Large Biomes world, and the same hills twice as high over the sea
+    /// in an Amplified one.
+    pub(super) fn spawn_search(&self) -> (f32, i32) {
+        match self.options.kind {
+            WorldKind::LargeBiomes => (64.0, 120),
+            WorldKind::Amplified => (16.0, 177),
+            _ => (16.0, 120),
+        }
+    }
+
+    /// The noise an Overworld's climate and land are shaped from.
+    pub(super) fn climate_noise(seed: u64, options: &WorldOptions) -> ClimateNoise {
+        let shape = match options.kind {
+            WorldKind::LargeBiomes => Shape::LargeBiomes,
+            WorldKind::Amplified => Shape::Amplified,
+            _ => Shape::Default,
+        };
+        ClimateNoise::shaped(seed, shape)
     }
 
     /// The chunk of an Overworld that isn't made of noise.
