@@ -5,7 +5,7 @@
 
 use glam::{DVec3, IVec3, Vec3};
 
-use super::block::{Block, Facing, RenderKind};
+use super::block::{Block, RenderKind};
 use super::overworld_blocks as ob;
 use crate::datapack::game_tags::{self, BlockTag};
 use crate::physics::{self, BlockSource};
@@ -54,28 +54,23 @@ fn blocks_view<W: BlockSource + ?Sized>(world: &W, p: IVec3, b: Block, min: DVec
     if b == Block::AIR || b.is_water() || b.is_lava() {
         return false;
     }
-    let meets = |lo: [u8; 3], hi: [u8; 3]| {
-        let v = |c: [u8; 3]| p.as_dvec3() + DVec3::from(c.map(|c| f64::from(c) / 16.0));
-        v(lo).cmplt(max).all() && v(hi).cmpgt(min).all()
-    };
-    let shape = || {
-        let at = |q: IVec3| world.block(q).unwrap_or(Block::AIR);
-        super::shape::shape(b, |side: Facing| at(p + side.offset()), at(p - IVec3::Y))
-    };
+    let meets = |lo: DVec3, hi: DVec3| lo.cmplt(max).all() && hi.cmpgt(min).all();
     // `NEAR_PLANE_INTERSECTS_OUTLINE`: each box of a stair.
     if super::slab_stair_states::stairs(b).is_some() || b.stairs_base().is_some() {
-        return shape().as_slice().iter().any(|s| meets(s.min, s.max));
+        let mut met = false;
+        physics::cell_boxes(world, p, |lo, hi| met |= meets(lo, hi));
+        return met;
     }
-    // `NEAR_PLANE_INTERSECTS_BOUNDS`.
-    let base = b.base();
-    if b.is_slab()
-        || ob::snow_layers(b).is_some()
-        || matches!(base, Block::ENCHANTING_TABLE | Block::END_PORTAL_FRAME | Block::STONECUTTER)
-    {
-        return match shape().bounds() {
-            Some(s) => meets(s.min, s.max),
-            None => meets([0; 3], [16; 3]),
-        };
+    // `NEAR_PLANE_INTERSECTS_BOUNDS`. A snow layer's outline is a layer
+    // taller than what it is stood on; the others' are the same.
+    let cell = p.as_dvec3();
+    if let Some(layers) = ob::snow_layers(b) {
+        return meets(cell, cell + DVec3::new(1.0, f64::from(layers) / 8.0, 1.0));
+    }
+    if b.is_slab() || matches!(b.base(), Block::ENCHANTING_TABLE | Block::END_PORTAL_FRAME | Block::STONECUTTER) {
+        let (mut lo, mut hi) = (DVec3::INFINITY, DVec3::NEG_INFINITY);
+        physics::cell_boxes(world, p, |a, b| (lo, hi) = (lo.min(a), hi.max(b)));
+        return meets(lo, hi);
     }
     suffocates(world, p, b)
 }

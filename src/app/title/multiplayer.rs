@@ -638,15 +638,7 @@ fn arrow(ui: &mut Ui, x: f32, y: f32, up: bool, color: Color) {
 /// The 10 x 8 status icon (`server_list/ping_1..5`, `pinging_1..5`,
 /// `unreachable` and `incompatible`), drawn as bars and a cross.
 fn draw_signal(ui: &mut Ui, x: f32, y: f32, shown: &Shown, index: usize) {
-    const HEIGHTS: [f32; 5] = [2.0, 3.0, 5.0, 6.0, 8.0];
-    let bars = |ui: &mut Ui, lit: &dyn Fn(usize) -> Option<Color>| {
-        for (i, h) in HEIGHTS.iter().enumerate() {
-            let bx = x + 2.0 * i as f32;
-            ui.rect(bx + 1.0, y + 8.0 - h + 1.0, 1.0, *h - 1.0, [0.0, 0.0, 0.0, 1.0]);
-            ui.rect(bx, y + 8.0 - h, 1.0, *h, lit(i).unwrap_or(rgb(0x3F3F3F)));
-        }
-    };
-    let green = rgb(0x00DD00);
+    let bars = |ui: &mut Ui, lit: &dyn Fn(usize) -> Option<Color>| signal_bars(ui, x, y, lit);
     match shown.state {
         State::Unreachable | State::Incompatible => {
             let red = rgb(0xDD0000);
@@ -667,16 +659,23 @@ fn draw_signal(ui: &mut Ui, x: f32, y: f32, shown: &Shown, index: usize) {
             bars(ui, &|i| (i == frame).then_some(rgb(0xA0A0A0)));
         }
         State::Successful => {
-            let n = match shown.ping {
-                0..150 => 5,
-                150..300 => 4,
-                300..600 => 3,
-                600..1000 => 2,
-                _ => 1,
-            };
-            let color = if n == 1 { rgb(0xDD0000) } else { green };
-            bars(ui, &|i| (i < n).then_some(color));
+            draw_ping(ui, x, y, crate::app::tab_list::bars(u32::try_from(shown.ping).unwrap_or(u32::MAX)));
         }
+    }
+}
+
+/// The 10 x 8 bars with the first `lit` of them on.
+pub(in crate::app) fn draw_ping(ui: &mut Ui, x: f32, y: f32, lit: usize) {
+    let color = if lit == 1 { rgb(0xDD0000) } else { rgb(0x00DD00) };
+    signal_bars(ui, x, y, &|i| (i < lit).then_some(color));
+}
+
+fn signal_bars(ui: &mut Ui, x: f32, y: f32, lit: &dyn Fn(usize) -> Option<Color>) {
+    const HEIGHTS: [f32; 5] = [2.0, 3.0, 5.0, 6.0, 8.0];
+    for (i, h) in HEIGHTS.iter().enumerate() {
+        let bx = x + 2.0 * i as f32;
+        ui.rect(bx + 1.0, y + 8.0 - h + 1.0, 1.0, *h - 1.0, [0.0, 0.0, 0.0, 1.0]);
+        ui.rect(bx, y + 8.0 - h, 1.0, *h, lit(i).unwrap_or(rgb(0x3F3F3F)));
     }
 }
 

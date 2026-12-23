@@ -141,7 +141,7 @@ pub struct Collision {
 /// Calls `f` with the (min, max) of every solid box in cell `p`: the whole
 /// cell for unloaded chunks, a lowered box for low blocks (beds, slabs) and
 /// a few smaller ones for shaped blocks (stairs, fences, doors).
-fn cell_boxes<W: BlockSource + ?Sized>(world: &W, p: IVec3, f: impl FnMut(DVec3, DVec3)) {
+pub(crate) fn cell_boxes<W: BlockSource + ?Sized>(world: &W, p: IVec3, f: impl FnMut(DVec3, DVec3)) {
     cell_boxes_context(world, p, None, f);
 }
 

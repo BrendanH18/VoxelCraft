@@ -142,6 +142,10 @@ pub(super) struct Peer {
     skins_sent: BTreeMap<String, (u64, ArmModel)>,
     /// v1.12 Track 1: the player list this client last got (its key).
     player_list_sent: Option<u64>,
+    /// v1.14 Track 7: its round trips, measured once it has joined, and
+    /// whether it has the others'.
+    pub(super) round_trip: Option<voxelcraft::lan::latency::RoundTrip>,
+    pub(super) latencies_sent: bool,
     /// v1.7 Track 5: the border, tick state and `/fillbiome` cells this
     /// client last got (revision and level).
     border_sent: Option<(u32, Dimension, Option<i64>)>,
@@ -168,6 +172,14 @@ pub(super) struct Peer {
 impl Peer {
     pub(super) fn profile_name(&self) -> Option<&str> {
         self.profile.as_deref()
+    }
+
+    /// v1.14 Track 7: sends this guest `packet`, or drops a guest it can't
+    /// reach.
+    pub(super) fn send(&mut self, packet: Packet) {
+        if let Err(e) = self.connection.send(packet) {
+            self.connection.close(&e.to_string());
+        }
     }
 
     /// v1.8 Track 7: the view distance this guest asked for (chunks).
@@ -333,6 +345,8 @@ impl Peer {
             pots_sent: None,
             skins_sent: BTreeMap::new(),
             player_list_sent: None,
+            round_trip: None,
+            latencies_sent: false,
             border_sent: None,
             tick_sent: None,
             biomes_sent: None,
@@ -1237,6 +1251,13 @@ impl Game {
                     Packet::Waypoint(p) => self.receive_waypoint(&p),
                     // v1.12 Track 1: everyone on the host's list.
                     Packet::PlayerList(list) => self.across.tab = Some(list),
+                    Packet::Latencies(list) => self.across.latency.receive(list),
+                    // Sent straight back, as `handleKeepAlive` does.
+                    Packet::KeepAlive(id) => {
+                        if let Some(client) = &mut self.lan.client {
+                            let _ = client.send(Packet::KeepAlive(id));
+                        }
+                    }
                     Packet::Dialog(shown) => {
                         let shown = match shown.map(|s| serde_json::from_str::<Value>(&s)) {
                             None => None,
@@ -1610,6 +1631,11 @@ impl Game {
             peer.last_action = Instant::now();
         }
         match packet {
+            Packet::KeepAlive(id) => {
+                if let Some(trip) = &mut peer.round_trip {
+                    trip.answered(id, Instant::now());
+                }
+            }
             Packet::Input(input) => {
                 if input.sequence > peer.input.sequence {
                     // v1.11 Track 2: a change of keys is an action
@@ -1727,6 +1753,7 @@ impl Game {
             p @ (Packet::Input(_)
             | Packet::Chat(_)
             | Packet::Skin { .. }
+            | Packet::KeepAlive(_)
             | Packet::CommandSuggestion { .. }
             | Packet::ModMessage { .. }
             | Packet::CustomClick { .. }) => self.peer_packet(peer, p),
@@ -1964,6 +1991,13 @@ impl Game {
                 self.credits_done(&name);
             }
             "lectern_close" => peer.lectern = Default::default(),
+            // v1.14 Track 7: Leave Bed.
+            "leave_bed" => {
+                let name = peer.profile.as_deref().unwrap();
+                if let Some(bot) = self.agents.players.get_mut(name) {
+                    bot.agent.session.sleeping = None;
+                }
+            }
             // v0.15 Track B: the book editor and lectern buttons, through
             // the same CLI commands and session rules.
             c if c.starts_with("book ") || c.starts_with("lectern ") => {
@@ -2581,6 +2615,7 @@ impl Game {
             }
         }
         self.send_player_lists();
+        self.tick_latency();
         self.send_lan_state_here();
         for i in 0..self.levels.len() {
             if self.levels[i].attended() {

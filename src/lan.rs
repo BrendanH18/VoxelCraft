@@ -1,5 +1,6 @@
 //! VoxelCraft LAN protocol. Nonblocking, bounded TCP; all simulation stays on the authority.
 pub mod headless;
+pub mod latency;
 pub mod maps;
 pub mod mods;
 pub mod server_list;
@@ -287,9 +288,17 @@ pub enum Packet {
     /// v1.12 Track 1: every player on the host's list, whatever level each
     /// is in, with its game mode, host to guest, sent as it changes
     /// (`ClientboundPlayerInfoUpdatePacket`'s `ADD_PLAYER` and
-    /// `UPDATE_GAME_MODE`; the guest's Tab list shows no latency). At most
+    /// `UPDATE_GAME_MODE`; [`Packet::Latencies`] follow it). At most
     /// [`MAX_PLAYER_LIST`] names of at most 24 bytes. Tag 53.
     PlayerList(Vec<(String, crate::rules::GameMode)>),
+    /// v1.14 Track 7: a number the host sends each guest every 15 seconds,
+    /// which the guest sends straight back ([`latency`];
+    /// `ClientboundKeepAlivePacket`, `ServerboundKeepAlivePacket`). Tag 37.
+    KeepAlive(u64),
+    /// v1.14 Track 7: the guests' measured latencies in milliseconds, by
+    /// name, host to guest (`ClientboundPlayerInfoUpdatePacket`'s
+    /// `UPDATE_LATENCY`). At most [`MAX_PLAYER_LIST`]. Tag 37 too.
+    Latencies(Vec<(String, u32)>),
     /// A guest's chat edits or Tab request the matches for this line,
     /// with an id the answer carries (`ServerboundCommandSuggestionPacket`,
     /// at most [`MAX_SUGGESTION_TEXT`] bytes). Tag 56.
@@ -326,6 +335,9 @@ pub enum Packet {
         data: String,
     },
 }
+
+/// v1.14 Track 7: [`Packet::KeepAlive`] and [`Packet::Latencies`].
+const LATENCY_TAG: u8 = 37;
 
 /// v1.12 Track 1: the most players a [`Packet::PlayerList`] names: a
 /// dedicated server's largest `max-players` the host lets in, and the host.
@@ -670,6 +682,8 @@ impl Packet {
                 out.push(52);
                 out.extend_from_slice(&time.to_le_bytes());
             }
+            Self::KeepAlive(id) => latency::write_keep_alive(&mut out, *id),
+            Self::Latencies(list) => latency::write_latencies(&mut out, list)?,
             Self::PlayerList(players) => {
                 if players.len() > MAX_PLAYER_LIST || players.iter().any(|(name, _)| name.len() > 24) {
                     return Err(bad("invalid player list"));
@@ -1021,6 +1035,7 @@ impl Packet {
                 let json = std::str::from_utf8(std::mem::take(&mut r.0)).map_err(io::Error::other)?;
                 Self::StatusResponse(json.to_owned())
             }
+            LATENCY_TAG => latency::read(&mut r)?,
             52 => Self::Ping(r.u64()?),
             53 => {
                 let count = usize::from(r.u16()?);

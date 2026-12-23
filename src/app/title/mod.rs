@@ -39,6 +39,7 @@ mod edit;
 mod home;
 mod mods_differ;
 mod multiplayer;
+pub(in crate::app) use multiplayer::draw_ping;
 mod optimize;
 pub(in crate::app) mod prompts;
 mod recover;

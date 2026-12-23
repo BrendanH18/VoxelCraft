@@ -300,6 +300,8 @@ pub struct Settings {
     pub inactivity_fps: InactivityFps,
     /// Attack Indicator (`attackIndicator`, Crosshair).
     pub attack_indicator: AttackIndicator,
+    /// v1.14 Track 7: Autosave Indicator (`showAutosaveIndicator`, on).
+    pub show_autosave_indicator: bool,
     /// v1.0 final F6: Entity Distance (`entityDistanceScaling`, 0.5 to 5 in
     /// quarters, 1): multiplies `Entity.viewScale`, how far entities draw.
     pub entity_distance: f64,
@@ -674,6 +676,7 @@ impl Default for Settings {
             sprint_window: SPRINT_WINDOW_DEFAULT,
             inactivity_fps: InactivityFps::Afk,
             attack_indicator: AttackIndicator::Crosshair,
+            show_autosave_indicator: true,
             entity_distance: 1.0,
             weather_radius: WEATHER_RADIUS.1,
             weather_opacity: 100,
@@ -861,6 +864,7 @@ impl Settings {
                     self.attack_indicator = AttackIndicator::from_id(id);
                 }
             }
+            "showAutosaveIndicator" => flag(&mut self.show_autosave_indicator),
             // v1.0 final F6.
             "entityDistanceScaling" => self.entity_distance = num().unwrap_or(self.entity_distance),
             "weatherOpacity" => self.weather_opacity = value.parse().unwrap_or(self.weather_opacity),
@@ -1004,6 +1008,7 @@ impl Settings {
             self.view_bobbing,
         ));
         out.push_str(&format!("inactivityFpsLimit={}\n", self.inactivity_fps.saved()));
+        out.push_str(&format!("showAutosaveIndicator={}\n", self.show_autosave_indicator));
         out.push_str(&format!("sprintWindow={}\n", self.sprint_window));
         out.push_str(&format!("hideSplashTexts={}\n", self.hide_splash_texts));
         out.push_str(&format!("operatorItemsTab={}\n", self.operator_items_tab));
@@ -1448,6 +1453,8 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
         assert!(!Settings::parse("autoJump=maybe").auto_jump);
         // Java's `bobView` and the older `view_bobbing` both load.
         assert!(!Settings::parse("bobView=false").view_bobbing);
+        assert!(d.show_autosave_indicator && text.contains("showAutosaveIndicator=true\n"));
+        assert!(!Settings::parse("showAutosaveIndicator=false").show_autosave_indicator);
         assert!(!Settings::parse("view_bobbing=false").view_bobbing);
         assert_eq!(
             [AttackIndicator::Off, AttackIndicator::Crosshair, AttackIndicator::Hotbar].map(AttackIndicator::next),
@@ -1820,6 +1827,7 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
             operator_items_tab: true,
             inactivity_fps: InactivityFps::Minimized,
             attack_indicator: AttackIndicator::Hotbar,
+            show_autosave_indicator: false,
             entity_distance: 2.5,
             weather_radius: 5,
             improved_fog: false,

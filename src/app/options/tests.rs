@@ -1473,6 +1473,10 @@ fn controls_list_javas_toggles_and_auto_jump_in_order() {
     assert_eq!(label(&video, &host, video::Id::AttackIndicator), "Attack Indicator: Hotbar");
     video.activate(&mut host, video::Id::AttackIndicator);
     assert_eq!(label(&video, &host, video::Id::AttackIndicator), "Attack Indicator: OFF");
+    // `VideoSettingsScreen.interfaceOptions`' first.
+    assert_eq!(label(&video, &host, video::Id::AutosaveIndicator), "Autosave Indicator: ON");
+    video.activate(&mut host, video::Id::AutosaveIndicator);
+    assert!(!host.settings.show_autosave_indicator);
 }
 
 /// v1.9 Track 8: Java 26.4's Improved Fog toggle, on by default, right after

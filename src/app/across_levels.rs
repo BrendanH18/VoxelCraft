@@ -46,6 +46,8 @@ pub(super) struct Across {
     /// On a LAN guest: the host's player list (`Packet::PlayerList`), once
     /// it sends one.
     pub tab: Option<Vec<(String, GameMode)>>,
+    /// v1.14 Track 7: the latencies the Tab list shows.
+    pub latency: super::tab_list::Latencies,
 }
 
 /// Where a player other than the host is.
@@ -128,17 +130,6 @@ impl Game {
         others.sort_by(|a, b| a.1.cmp(&b.1));
         let host = self.has_host().then(|| (PlayerId::HOST, self.lan.profile.clone(), self.session.mode));
         host.into_iter().chain(others).collect()
-    }
-
-    /// The Tab list's entries, a spectator's in italics: the host's list
-    /// on a LAN guest that has it, else every player in the game.
-    pub(super) fn tab_entries(&self) -> Vec<(String, bool)> {
-        if self.lan.client.is_some()
-            && let Some(list) = &self.across.tab
-        {
-            return list.iter().map(|(n, mode)| (n.clone(), *mode == GameMode::Spectator)).collect();
-        }
-        self.player_list().into_iter().map(|(_, n, mode)| (n, mode == GameMode::Spectator)).collect()
     }
 
     /// Each joined LAN guest's copy of the server's player list (LAN tag
@@ -330,6 +321,52 @@ mod tests {
             assert!(Instant::now() < deadline, "the client gets what it waits for");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// v1.14 Track 7: a guest's round trip reaches its line of everyone's
+    /// Tab list (LAN tag 37), and a number it wasn't sent does nothing.
+    #[test]
+    fn a_guests_latency_reaches_the_tab_list() {
+        use voxelcraft::lan::latency::{RoundTrip, SEND_TICKS};
+        let (mut game, dir) = open_server("latency");
+        let mut alex = join(&mut game, "Alex");
+        game.send_lan_state();
+        let list = wait_for(&mut game, &mut alex, |p| match p {
+            Packet::Latencies(list) => Some(list),
+            _ => None,
+        });
+        assert!(list.is_empty(), "nothing is measured yet: {list:?}");
+        // As if Alex had joined 15 seconds ago.
+        game.lan.peers[0].round_trip = Some(RoundTrip::new(Instant::now() - Duration::from_secs(15)));
+        game.send_lan_state();
+        let sent = Instant::now();
+        let id = wait_for(&mut game, &mut alex, |p| match p {
+            Packet::KeepAlive(id) => Some(id),
+            _ => None,
+        });
+        std::thread::sleep(Duration::from_millis(700));
+        alex.send(Packet::KeepAlive(id + 1)).unwrap();
+        alex.send(Packet::KeepAlive(id)).unwrap();
+        alex.flush().unwrap();
+        let latency = |game: &Game| game.lan.peers[0].round_trip.as_ref().unwrap().latency();
+        while latency(&game) == 0 {
+            game.poll_lan();
+            assert!(sent.elapsed() < Duration::from_secs(20), "the host hears it");
+        }
+        let measured = latency(&game);
+        assert!((175..=sent.elapsed().as_millis() as u32 / 4 + 1).contains(&measured), "{measured}");
+        // Everyone hears of it within 600 ticks.
+        for _ in 0..=SEND_TICKS {
+            game.tick_latency();
+        }
+        assert_eq!(game.tab_entries()[0].latency, measured);
+        let list = wait_for(&mut game, &mut alex, |p| match p {
+            Packet::Latencies(list) => Some(list),
+            _ => None,
+        });
+        assert_eq!(list, [("Alex".to_string(), measured)]);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn chat(packet: Packet) -> Option<String> {

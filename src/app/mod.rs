@@ -45,6 +45,7 @@ mod hand;
 mod hands;
 mod hearts;
 mod hud;
+mod in_bed;
 mod item_review;
 mod item_scene;
 mod items;
@@ -74,6 +75,7 @@ mod recipe_book;
 // v1.6 Track 4 (DEF-05): resource packs.
 mod resource_packs;
 mod save;
+mod saving;
 mod scoreboard;
 mod screen;
 mod screen_effects;
@@ -97,6 +99,7 @@ mod startup;
 mod statistics;
 // v1.12 Track 2.
 mod suggestions;
+mod tab_list;
 mod tick;
 mod toasts;
 mod trading;
@@ -562,6 +565,8 @@ struct Game {
     /// v1.12 Track 1: every level's players as one server's
     /// ([`across_levels`]).
     across: across_levels::Across,
+    /// v1.14 Track 7: "Saving world" while the world saves.
+    saving: saving::Indicator,
     /// v1.0 final F11: the host's pearl landed in another level (its
     /// dimension and where): the host goes there after the levels tick.
     pearl_trip: Option<(Dimension, DVec3)>,
@@ -1625,7 +1630,7 @@ impl Game {
                 self.session.player.flying = !self.session.player.flying;
                 self.session.player.vel = DVec3::ZERO;
             }
-            // Waiting in bed for other players: jumping gets up.
+            // In bed with no chat open: jumping gets up.
             A::Jump if self.session.sleeping.is_some() => self.session.sleeping = None,
             // v1.0 round 2 R1: a double tap toggles creative flight in the
             // player's tick (`LocalPlayer.aiStep`'s 7-tick `jumpTriggerTime`).
@@ -3254,6 +3259,7 @@ impl Game {
         self.audio.pause_instances(paused);
         self.respawn_if_due();
         self.sync_death_screen();
+        self.update_bed_screen();
         self.track_bundle_hover();
         let elapsed = now - self.last_frame;
         self.last_frame = now;
@@ -3427,6 +3433,7 @@ impl Game {
         // v1.8 Track 3: what a pack's item model properties read this frame.
         self.feed_item_scene();
         self.animate_hands(dt as f32, alpha, paused);
+        self.saving.advance(dt as f32);
         for (pos, mesh) in self.world.drain_mesh_updates() {
             match mesh {
                 Some(mesh) => self.renderer.upload_mesh(pos, mesh),

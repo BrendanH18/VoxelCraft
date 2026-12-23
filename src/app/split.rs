@@ -861,8 +861,10 @@ impl Game {
             if k >= 1.0 && asleep < players {
                 let msg = format!("{asleep}/{players} players sleeping");
                 ui.text(((sw - Ui::text_width(&msg)) / 2.0).floor(), (sh / 2.0 - 10.0).floor(), &msg, WHITE);
-                let hint = if self.pads.seated(name) { "Press A to leave the bed" } else { "Waiting for others" };
-                ui.text(((sw - Ui::text_width(hint)) / 2.0).floor(), (sh / 2.0 + 4.0).floor(), hint, WHITE);
+            }
+            // A controller has no pointer: the button is always chosen.
+            if self.pads.seated(name) {
+                super::in_bed::draw_button(&mut ui, "Leave Bed (A)", true);
             }
         }
         if self.pad_menu(name).is_none() {

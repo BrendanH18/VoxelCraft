@@ -266,8 +266,6 @@ impl Game {
             if k >= 1.0 && asleep < players {
                 let msg = format!("{asleep}/{players} players sleeping");
                 ui.text(((sw - Ui::text_width(&msg)) / 2.0).floor(), (sh / 2.0 - 10.0).floor(), &msg, WHITE);
-                let hint = "Jump to leave the bed";
-                ui.text(((sw - Ui::text_width(hint)) / 2.0).floor(), (sh / 2.0 + 4.0).floor(), hint, WHITE);
             }
         }
         // v1.14 Track 7: over the dark of falling asleep, as Java orders them.
@@ -299,6 +297,7 @@ impl Game {
             let msg = "Click to play  -  Esc for the menu";
             ui.text((sw - Ui::text_width(msg)) / 2.0, sh / 2.0 - 24.0, msg, WHITE);
         }
+        self.saving_ui(&mut ui);
         self.toasts_frame(Some((ui.size(), container_open)));
         // Java's toasts draw over every screen, and go with the HUD (F1).
         if hud {

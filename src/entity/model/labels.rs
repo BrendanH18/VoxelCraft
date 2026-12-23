@@ -216,3 +216,74 @@ impl Tag {
     #[cfg(not(feature = "client"))]
     pub(super) fn draw(&self, _: &crate::text::Text, _: Vec3, _: Vec3, _: [u8; 3], _: &mut EntityMesh) {}
 }
+
+#[cfg(all(test, feature = "client"))]
+mod tests {
+    use super::*;
+    use crate::entity::model::{PlayerTag, build_player_name};
+    use crate::player::Player;
+
+    /// The tag of a player `distance` blocks ahead: its solid vertices, then
+    /// those seen through walls and those that aren't.
+    fn tag(sneaking: bool, distance: f64, below: Option<&str>) -> [Vec<EntityVertex>; 3] {
+        let feet = DVec3::new(distance, 64.0, 0.0);
+        let mut player = Player::new(feet);
+        player.sneaking = sneaking;
+        if sneaking {
+            player.pose = crate::entity::player_pose::PlayerPose::Crouching;
+        }
+        let mut out = EntityMesh::default();
+        let tag = PlayerTag { name: "Alex", color: [255; 3], below, background: 0.25 };
+        build_player_name(&player, feet, tag, (DVec3::new(0.0, 64.0, 0.0), Vec3::X), (1.0, 0.0), &mut out);
+        let [through, before] = out.names().clone();
+        [out.to_vec(), through, before]
+    }
+
+    /// `LivingEntityRenderer.shouldShowName` and `submitNameTag`: a sneaking
+    /// player's name is dim, only where nothing is in the way, and gone at
+    /// 32 blocks; anyone else's is white, shows dimly through walls and is
+    /// gone at 64.
+    #[test]
+    fn sneaking_hides_a_name_behind_walls_and_past_32_blocks() {
+        let shown = |t: [Vec<EntityVertex>; 3]| t.map(|v| !v.is_empty());
+        assert_eq!(shown(tag(false, 31.9, None)), [true, true, false]);
+        assert_eq!(shown(tag(false, 63.9, None)), [true, true, false]);
+        assert_eq!(shown(tag(false, 64.0, None)), [false; 3]);
+        assert_eq!(shown(tag(true, 31.9, None)), [false, false, true]);
+        assert_eq!(shown(tag(true, 32.0, None)), [false; 3]);
+        let [_, _, sneaking] = tag(true, 5.0, None);
+        assert!(sneaking.iter().all(|v| v.color[3] < 255 && v.light[3] == 0), "dim, and in the world's light");
+        let [white, through, _] = tag(false, 5.0, None);
+        assert!(white.iter().all(|v| v.color == [255; 4]));
+        assert!(through.iter().all(|v| v.color[3] < 255 && v.light[3] == 255), "unlit through walls");
+        assert_eq!(through[0].color, [0, 0, 0, plate_alpha(0.25)], "the plate is under the ink");
+    }
+
+    /// The line starts half a block over the player's box and is 9 pixels
+    /// of 0.025 blocks high; the below-name line pushes the name up by
+    /// 9 x 1.15 pixels, and shows within 10 blocks.
+    #[test]
+    fn a_name_sits_half_a_block_over_the_players_box() {
+        let top = |v: &[EntityVertex]| v.iter().map(|v| v.pos[1]).fold(f32::MIN, f32::max);
+        let [_, standing, _] = tag(false, 5.0, None);
+        assert!((top(&standing) - (1.8 + 0.5 + PIXEL)).abs() < 1e-4, "{}", top(&standing));
+        let [_, _, sneaking] = tag(true, 5.0, None);
+        assert!((top(&sneaking) - (1.5 + 0.5 + PIXEL)).abs() < 1e-4);
+        let [_, scored, _] = tag(false, 5.0, Some("3 kills"));
+        assert!((top(&scored) - top(&standing) - 9.0 * 1.15 * PIXEL).abs() < 1e-4);
+        let [_, far, _] = tag(false, 10.0, Some("3 kills"));
+        assert!((top(&far) - top(&standing)).abs() < 1e-4);
+    }
+
+    /// Black at a quarter leaves three quarters of the encoded colour, and
+    /// half-white ink sits half way from a mid grey to white.
+    #[test]
+    fn opacities_are_javas_on_the_encoded_picture() {
+        let left = (1.0 - f32::from(plate_alpha(0.25)) / 255.0).powf(1.0 / 2.2);
+        assert!((left - 0.75).abs() < 0.005, "{left}");
+        let grey = 0.5f32.powf(2.2);
+        let a = f32::from(text_alpha(0.5)) / 255.0;
+        assert!(((grey + (1.0 - grey) * a).powf(1.0 / 2.2) - 0.75).abs() < 0.005);
+        assert_eq!((plate_alpha(0.0), plate_alpha(1.0), text_alpha(1.0)), (0, 255, 255));
+    }
+}
