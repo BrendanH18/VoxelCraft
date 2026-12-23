@@ -343,8 +343,9 @@ compact counter.
 - Lava: flows like water but slower, as Java's: in the Overworld and the
   End a step every 1.5 s, 3 blocks from its source, turning toward a drop
   2 blocks away; in the Nether a step every 0.5 s, 7 blocks, toward a drop
-  4 blocks away. Lava that was already lying in a world stays as it is until
-  a block beside it changes. It glows (light 15), fills caves below y = -54
+  4 blocks away. Lava that was already lying in a saved world stays as it
+  is until a block beside it changes; a spring in new ground starts to run
+  as soon as it loads. It glows (light 15), fills caves below y = -54
   and some deep aquifers, burns players (4 damage every
   0.5 s) and mobs, and can be swum through with an orange haze. Where lava
   meets water a source hardens into obsidian, flowing lava into
@@ -353,10 +354,11 @@ compact counter.
 - Blocks that hurt, players and mobs alike (v1.14, by Java 26.4.1's
   rules): a cactus takes 1 from whatever touches it, breaks boats and
   minecarts and destroys dropped items; a grown sweet berry bush takes 1
-  from whoever moves in it, but not from foxes and bees; a magma block
-  takes 1 from whoever stands on it without sneaking; a lit campfire takes
-  1, a soul campfire 2. Fire Resistance and Frost Walker boots stop magma
-  and campfires. A body with its head in a solid block suffocates, 1 every
+  from whoever moves in it, but not from foxes and bees, and slows mobs as
+  it slows players; a magma block takes 1 from whoever stands on it
+  without sneaking, on its edge too; a lit campfire takes 1, a soul
+  campfire 2. Fire Resistance and Frost Walker boots stop magma and
+  campfires. A body with its head in a solid block suffocates, 1 every
   0.5 s: falling sand and gravel can bury a player, and make traps for
   mobs. Leaves, glass and single slabs smother nobody
 - The void: under each dimension lies nothing. 64 blocks below its lowest

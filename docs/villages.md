@@ -219,7 +219,7 @@ blocks), idle from 11000 and rest from 12000; babies play from 3000 to 6000
 and from 10000. Residents walk toward work, the bell or home, open wooden
 doors, sleep near their beds, and flee zombies, husks, drowned and zombie
 villagers within eight blocks, vexes within 8, vindicators and zoglins
-within 10, evokers, illusioners and ravagers within 12 and pillagers within 15. Sleeping villagers lie down. Unloaded or distant residents freeze
+within 10, evokers, illusioners and ravagers within 12 and pillagers within 15. Sleeping villagers lie down, and get up beside their beds. Unloaded or distant residents freeze
 and remain saved; their POIs leave the loaded index when chunks unload.
 
 Right-click a villager to see prices, stock, rank and level progress. Controller

@@ -332,7 +332,7 @@ fn a_cactus_hurts_whatever_touches_it() {
 fn a_broken_boat_or_cart_leaves_its_rider_on_the_ground() {
     for kind in [CartKind::Boat { wood: 0, chest: false }, CartKind::Rideable] {
         for (rider, young) in
-            [(None, false), (Some(MobKind::Zombie), false), (Some(MobKind::Zombie), true), (Some(MobKind::Pig), true)]
+            [(None, false), (Some(MobKind::Husk), false), (Some(MobKind::Husk), true), (Some(MobKind::Pig), true)]
         {
             let (mut w, mut e) = (world(), Entities::new(1));
             w.set_block(cell(1, -1, 0), Block::SAND);

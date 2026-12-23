@@ -428,6 +428,23 @@ mod tests {
         assert_eq!(modifier(crate::world::stone_blocks::SLIME_BLOCK), 0.0);
     }
 
+    /// `Cat.isSteppingCarefully` and `Ocelot.isSteppingCarefully`: one that
+    /// crouches to stalk its prey doesn't burn on magma.
+    #[test]
+    fn a_stalking_cat_steps_carefully_over_magma() {
+        let mut world = Grid::flat(0);
+        world.set(glam::IVec3::new(0, -1, 0), Block::MAGMA);
+        for kind in [MobKind::Cat, MobKind::Ocelot] {
+            for crouching in [true, false] {
+                let mut m = Mob::new(kind, DVec3::new(0.5, 0.0, 0.5), 0.0);
+                (m.on_ground, m.feline_mut().crouching) = (true, crouching);
+                let full = m.health;
+                m.touch_hazards(&world, DVec3::ZERO, &mut Rng::new(1));
+                assert_eq!(m.health, if crouching { full } else { full - 1.0 }, "{kind:?}, crouching {crouching}");
+            }
+        }
+    }
+
     use crate::entity::{Rng, equipment::Slot};
     use crate::inventory::Stack;
     use crate::item::{ArmorMaterial, ArmorPiece, Item};
