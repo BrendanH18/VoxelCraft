@@ -371,8 +371,10 @@ compact counter.
   [that record's flammability table](verification/2026-10-30-v0.13-carried.md#flammability-table);
   netherrack and magma blocks burn forever (bedrock too in the End)
 - Sand and gravel fall when unsupported, as free-moving blocks that land
-  on the first solid block (replacing plants and fluids in the way);
-  knocking out a column's base drops the whole column
+  on the first solid block (replacing grass, leaf litter and fluids in the
+  way). On a torch, a flower or a bed of petals they break into an item and
+  the plant or torch stays. Knocking out a column's base drops the whole
+  column
 - Walking, swimming and flying with AABB collision
 - Nine mobs with Minecraft-style animated box models (see [Mobs](#mobs)):
   pigs, cows, sheep and chickens wander in herds and panic when hit;
