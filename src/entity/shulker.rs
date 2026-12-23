@@ -819,9 +819,9 @@ impl Entities {
                 }
             }
             BulletHit::Block => {
-                let mut burst = crate::particles::Burst::new(crate::particles::Kind::Explosion, b.pos, 2);
-                burst.spread = DVec3::splat(0.2);
-                self.particles.push(crate::particles::Request::Burst(burst));
+                let (kind, spread) = (crate::particles::Kind::Explosion, DVec3::splat(0.2));
+                let blast = crate::particles::Burst::sent(kind, b.pos, 2, spread, 0.0);
+                self.particles.push(crate::particles::Request::Burst(blast));
                 events.push(EntityEvent::Sound { sound: MobSound::Shulker(Cue::BulletHit), pos: b.pos });
             }
         }

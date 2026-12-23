@@ -203,12 +203,6 @@ impl Entities {
             if !ctx.players.iter().any(|t| t.alive && t.pos.distance_squared(centre) < SPAWNER_RANGE * SPAWNER_RANGE) {
                 continue;
             }
-            if self.rng.chance(dt * 6.0) {
-                let p = centre + DVec3::new(self.rng.range(-0.4, 0.4) as f64, self.rng.range(-0.4, 0.4) as f64, 0.0);
-                for kind in [crate::particles::Kind::Smoke, crate::particles::Kind::Flame] {
-                    self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(kind, p, 1)));
-                }
-            }
             let delay = self.spawner_delays.entry(cell).or_insert(1.0);
             *delay -= dt;
             if *delay > 0.0 {
@@ -236,6 +230,9 @@ impl Entities {
                 }
                 self.spawn(kind, pos);
                 spawned = true;
+                // v1.14 Track 8: level event 2004, and `Mob.spawnAnim`.
+                self.particles.push(crate::particles::Request::event(cell, crate::particles::Event::MobSpawn, 0));
+                self.spawn_anim(pos, kind);
                 // v1.0 Track 9: `BaseSpawner.serverTick` posts `entity_place`
                 // at the spawner, from the new mob.
                 if let Some(m) = self.mobs.last() {

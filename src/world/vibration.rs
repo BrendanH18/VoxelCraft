@@ -448,6 +448,9 @@ pub struct VibrationData {
     pub travel: u32,
     /// The candidate chosen so far and the tick it was heard on.
     pub selector: Option<(VibrationInfo, u64)>,
+    /// v1.14 Track 8: where one set off this tick and how long it takes,
+    /// for its particle ([`Self::signal`]).
+    pub started: Option<(DVec3, u32)>,
 }
 
 impl VibrationData {
@@ -477,6 +480,16 @@ impl VibrationData {
         self.selector.filter(|(_, at)| *at < tick).map(|(i, _)| i)
     }
 
+    /// v1.14 Track 8: `trySelectAndScheduleVibration`'s
+    /// `VibrationParticleOption`: the particle of the vibration that has just
+    /// set off to the listener at `to`.
+    pub fn signal(&mut self, to: DVec3) -> Option<crate::particles::Request> {
+        use crate::particles::{Burst, Detail, Kind, Request};
+        let (from, ticks) = self.started.take()?;
+        let detail = Detail::Target { to, ticks: ticks.min(1200) as u16 };
+        Some(Request::Burst(Burst::new(Kind::Vibration, from, 1).with(detail)))
+    }
+
     /// `VibrationSystem.Ticker.tick` up to delivery: picks a candidate (its
     /// travel time from `travel_time`), counts the travel down and returns
     /// the vibration once it arrives. `deliverable` is
@@ -489,6 +502,7 @@ impl VibrationData {
             self.current = Some(info);
             self.travel = travel_time(info.distance);
             self.selector = None;
+            self.started = Some((info.pos, self.travel));
         }
         let info = self.current?;
         self.travel = self.travel.saturating_sub(1);
@@ -509,6 +523,7 @@ impl VibrationData {
             current: VibrationInfo::load(&v["event"]),
             travel: v["event_delay"].as_u64().unwrap_or(0).min(64) as u32,
             selector: VibrationInfo::load(&v["selector"]["event"]).zip(v["selector"]["tick"].as_u64()),
+            started: None,
         }
     }
 }

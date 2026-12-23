@@ -841,6 +841,14 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             mix_at(&mut o, &w, 0.25, 0.15);
             (o, 0.55)
         }
+        // Softer and rounder than the air bar's.
+        BubbleColumnBubblePop => {
+            let mut o = blip(rng, 0.09, 480.0, 980.0, 0.0);
+            let n = noise(rng, samples(0.04), |t| dsp::ad(t, 0.001, 0.012));
+            mix_at(&mut o, &n, 0.2, 0.0);
+            Biquad::lowpass(2600.0, 0.7).run(&mut o);
+            (o, 0.3)
+        }
         HudBubblePop => {
             let mut o = blip(rng, 0.07, 700.0, 1400.0, 0.0);
             let n = noise(rng, samples(0.03), |t| dsp::ad(t, 0.001, 0.008));

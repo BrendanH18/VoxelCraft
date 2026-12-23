@@ -270,6 +270,8 @@ impl Mob {
             return;
         }
         let fall = std::mem::take(&mut s.fall_distance);
+        self.landing_power = super::hazards::landing_power(fall, self.safe_fall());
+        let Some(s) = self.mount.as_mut() else { return };
         // R16: `AbstractHorse.causeFallDamage`'s landing sound.
         if fall > 1.0 {
             self.horse_landed = true;

@@ -88,6 +88,9 @@ fn creaking_player_heart_spawns_once_binds_emits_and_dies() {
     let i = e.mobs.iter().position(|m| m.kind == MobKind::Creaking).unwrap();
     assert!(!e.mobs[i].persistent);
     assert_eq!(e.mobs[i].creaking.as_ref().unwrap().home, Some(P));
+    // v1.14 Track 8: `spawnProtector`'s entity event 60: twenty puffs.
+    let puffs = |r: &Request| matches!(r, Request::Burst(b) if b.kind == crate::particles::Kind::Poof && b.count == 20);
+    assert_eq!(e.particles.drain().filter(puffs).count(), 1);
     assert_eq!(e.attack(i, DVec3::X, 100.), None);
     assert_eq!(e.mobs[i].health, 1.);
     step(&mut e, &mut w, &c, 1);

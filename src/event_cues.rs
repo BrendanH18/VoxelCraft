@@ -877,6 +877,8 @@ cues! {
     // v1.10 Track 5: Trial Omen's `withSoundOnAdded`
     // (`MobEffect.onEffectAdded`: the bearer's category, 1, 1).
     TrialOmenAdded => "event.mob_effect.trial_omen", 1.0, Fixed(1.0), Players;
+    // v1.14 Track 8: `BubbleColumnUpParticle.tick`'s pop (1, 1).
+    BubbleColumnBubblePop => "block.bubble_column.bubble_pop", 1.0, Fixed(1.0), Blocks;
 }
 
 impl Cue {

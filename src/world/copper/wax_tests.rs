@@ -124,7 +124,7 @@ fn joining_waxed_and_unwaxed_chests_unwaxes_both_before_selecting_the_younger_st
             clicked: P + IVec3::X - IVec3::Y,
             clicked_block: Block::STONE,
             face: IVec3::Y,
-            click: DVec3::new(0.5, 1., 0.5),
+            click: glam::DVec3::new(0.5, 1., 0.5),
             at: P + IVec3::X,
             facing: Facing::South,
             look: glam::Vec3::Z,

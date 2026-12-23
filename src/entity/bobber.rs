@@ -16,6 +16,7 @@ use super::mob_index::MobIndex;
 use super::{Ctx, Mob, MobWorld, PlayerId, Rng};
 use crate::content::fishing::{self, Condition, Entry, Loot};
 use crate::inventory::Stack;
+use crate::particles::{Burst, Kind};
 use crate::world::block::Block;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +40,10 @@ pub struct Bobber {
     tick_acc: f32,
     /// R16b: a fish bit since the last update (`FISHING_BOBBER_SPLASH`).
     pub(super) splashed: bool,
+    /// v1.14 Track 8: what shows on the water of a fish this tick, and the
+    /// way it swims in (`fishAngle`, degrees). Not saved.
+    pub(super) sign: Option<Sign>,
+    fish_angle: f32,
     time_until_lured: i32,
     time_until_hooked: i32,
     nibble: i32,
@@ -57,6 +62,59 @@ pub struct Bobber {
     /// `onHitBlock`'s `onProjectileHit`. Not saved.
     fire: u16,
     pub(super) struck: Option<glam::IVec3>,
+}
+
+/// v1.14 Track 8: `FishingHook.catchingFish`'s particles for one tick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Sign {
+    /// A fish swims in along (`sin`, `cos`), with a bubble now and then.
+    Wake {
+        at: DVec3,
+        sin: f64,
+        cos: f64,
+        bubble: bool,
+    },
+    /// Something stirs a few blocks off.
+    Tease {
+        at: DVec3,
+        count: u16,
+    },
+    Bite,
+}
+
+impl Sign {
+    /// Its particles, `hook` where the hook is.
+    pub(super) fn particles(self, hook: DVec3) -> [Option<Burst>; 3] {
+        /// `EntityTypes.FISHING_BOBBER`'s width.
+        const WIDTH: f64 = 0.25;
+        match self {
+            Sign::Wake { at, sin, cos, bubble } => {
+                let side = DVec3::new(cos * 0.04, 0.01, sin * -0.04);
+                let spread = DVec3::new(sin, 0.1, cos);
+                [
+                    bubble.then(|| Burst::sent(Kind::Bubble, at - DVec3::Y * 0.1, 1, spread, 0.0)),
+                    Some(Burst::one(Kind::Fishing, at, side)),
+                    Some(Burst::one(Kind::Fishing, at, side * DVec3::new(-1.0, 1.0, -1.0))),
+                ]
+            }
+            Sign::Tease { at, count } => {
+                [Some(Burst::sent(Kind::Splash, at, count, DVec3::new(0.1, 0.0, 0.1), 0.0)), None, None]
+            }
+            Sign::Bite => {
+                let burst = |kind| {
+                    let count = (1.0 + WIDTH * 20.0) as u16;
+                    Some(Burst::sent(kind, hook + DVec3::Y * 0.5, count, DVec3::new(WIDTH, 0.0, WIDTH), 0.2))
+                };
+                [burst(Kind::Bubble), burst(Kind::Fishing), None]
+            }
+        }
+    }
+}
+
+/// Whether the cell under `at`, on the water, holds still water
+/// (`Fluids.WATER`).
+fn wet<W: MobWorld + ?Sized>(world: &W, at: DVec3) -> bool {
+    world.block((at - DVec3::Y).floor().as_ivec3()).is_some_and(crate::world::potent_sulfur::water_source)
 }
 
 /// What reeling a bobber does to the rod and what it brings back.
@@ -94,6 +152,8 @@ impl Bobber {
             ground_time: 0.0,
             tick_acc: 0.0,
             splashed: false,
+            sign: None,
+            fish_angle: 0.0,
             time_until_lured: 0,
             time_until_hooked: 0,
             nibble: 0,
@@ -322,14 +382,41 @@ impl Bobber {
             }
         } else if self.time_until_hooked > 0 {
             self.time_until_hooked -= step;
-            if self.time_until_hooked <= 0 {
+            if self.time_until_hooked > 0 {
+                self.fish_angle += triangle(rng, 0.0, 9.188) as f32;
+                let (sin, cos) = f64::from(self.fish_angle).to_radians().sin_cos();
+                let away = f64::from(self.time_until_hooked) * 0.1;
+                let at = self.on_water(DVec3::new(sin, 0.0, cos) * away);
+                if wet(world, at) {
+                    let bubble = rng.next_f32() < 0.15;
+                    self.sign = Some(Sign::Wake { at, sin, cos, bubble });
+                }
+            } else {
+                self.sign = Some(Sign::Bite);
                 self.nibble = 20 + (rng.next_f32() * 21.0) as i32;
                 self.biting = true;
                 self.splashed = true;
             }
         } else if self.time_until_lured > 0 {
             self.time_until_lured -= step;
+            let left = self.time_until_lured as f32;
+            let tease = 0.15
+                + match self.time_until_lured {
+                    ..20 => (20.0 - left) * 0.05,
+                    20..40 => (40.0 - left) * 0.02,
+                    40..60 => (60.0 - left) * 0.01,
+                    _ => 0.0,
+                };
+            if rng.next_f32() < tease {
+                let (sin, cos) = f64::from(rng.range(0.0, 360.0)).to_radians().sin_cos();
+                let away = f64::from(rng.range(25.0, 60.0)) * 0.1;
+                let at = self.on_water(DVec3::new(sin, 0.0, cos) * away);
+                if wet(world, at) {
+                    self.sign = Some(Sign::Tease { at, count: 2 + rng.next_int(2) as u16 });
+                }
+            }
             if self.time_until_lured <= 0 {
+                self.fish_angle = rng.range(0.0, 360.0);
                 self.time_until_hooked = 20 + (rng.next_f32() * 61.0) as i32;
             }
         } else {
@@ -340,6 +427,11 @@ impl Bobber {
         } else {
             self.open_water = self.open_water && self.out_of_water < 10 && open_water(world, cell);
         }
+    }
+
+    /// `offset` from the hook, on top of the cell its float is in.
+    fn on_water(&self, offset: DVec3) -> DVec3 {
+        (self.pos + offset).with_y(self.pos.y.floor() + 1.0)
     }
 
     /// Reel in. A bite returns loot; sitting on the ground wears the rod for two.
@@ -655,6 +747,20 @@ mod tests {
         }
         fn rains_on(&self, _: IVec3) -> bool {
             self.rain
+        }
+    }
+
+    /// v1.14 Track 8: `getFluidState(..).is(Fluids.WATER)`: a source, not
+    /// water that flows.
+    #[test]
+    fn a_fish_shows_in_still_water_only() {
+        let mut p = pond();
+        let at = DVec3::new(0.5, 2.0, 0.5);
+        assert!(wet(&p, at));
+        for flowing in [Block(24), Block(30), Block(31)] {
+            assert!(flowing.is_water());
+            p.grid.set(IVec3::new(0, 1, 0), flowing);
+            assert!(!wet(&p, at), "{flowing:?}");
         }
     }
 

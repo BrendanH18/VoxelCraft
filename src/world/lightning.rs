@@ -4,6 +4,7 @@ use super::{
     block::Block,
     copper::{self, Copper, Family, Stage},
 };
+use crate::particles::{Event, Request};
 use glam::{IVec2, IVec3};
 use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(Default)]
@@ -77,6 +78,9 @@ impl World {
             );
             self.update_neighbors_at(p - copper::rod_direction(c.local));
             self.schedule_redstone(p, 8, 0);
+            // v1.14 Track 8: level event 3002 along the rod's axis.
+            let axis = [IVec3::X, IVec3::Y, IVec3::Z].iter().position(|&a| a == copper::rod_direction(c.local).abs());
+            self.particles.push(Request::event(p, Event::SparksAlong, axis.unwrap_or(1) as u32));
         }
         self.clean_lightning_copper(p);
     }
@@ -125,7 +129,7 @@ impl World {
                         );
                     if let Some(b) = self.get_block(q).filter(|&b| copper::weathering_stage(b).is_some()) {
                         // v1.1 Track 5: `levelEvent(3002, candidate, -1)`.
-                        self.electric_sparks_on_faces(q);
+                        self.particles.push(Request::event(q, Event::Sparks, 0));
                         if let Some(stage) = copper::weathering_stage(b).and_then(Stage::previous) {
                             if let Some(s) = super::copper_golem_statue::decode(b) {
                                 self.set_block(
@@ -145,49 +149,6 @@ impl World {
                 }
                 let Some(q) = next else { break };
                 at = q;
-            }
-        }
-    }
-}
-
-impl World {
-    /// v1.1 Track 5: level event 3002 with no axis
-    /// (`ParticleUtils.spawnParticlesOnBlockFaces(level, pos,
-    /// ELECTRIC_SPARK, UniformInt.of(3, 5))`): on each of the six faces,
-    /// in `Direction` order, 3 to 5 sparks 0.55 out from the centre at a
-    /// random spot of the face, moving within the face at up to 0.5 a
-    /// tick; `GlowParticle.ElectricSparkProvider` keeps a quarter of that
-    /// speed, tints it (1, 0.9, 1) and lives 2 or 3 ticks (friction 0.96,
-    /// no collision, three-quarter size, lit as it ages). The glow sprite
-    /// is drawn with the end rod's, the nearest the game has.
-    pub fn electric_sparks_on_faces(&mut self, p: IVec3) {
-        use crate::particles::{Kind, Particle, Request, Texture};
-        const FACES: [IVec3; 6] = [IVec3::NEG_Y, IVec3::Y, IVec3::NEG_Z, IVec3::Z, IVec3::NEG_X, IVec3::X];
-        let centre = p.as_dvec3() + glam::DVec3::splat(0.5);
-        for face in FACES {
-            let count = 3 + (self.next_float() * 3.0) as u32;
-            for _ in 0..count.min(5) {
-                let mut r = || f64::from(self.next_float()) - 0.5;
-                let (ox, oy, oz) = (r(), r(), r());
-                let speed = glam::DVec3::new(r(), r(), r());
-                let f = face.as_dvec3();
-                let pick = |step: f64, offset: f64| if step == 0.0 { offset } else { step * 0.55 };
-                let pos = centre + glam::DVec3::new(pick(f.x, ox), pick(f.y, oy), pick(f.z, oz));
-                let base = glam::DVec3::new(
-                    if f.x == 0.0 { speed.x } else { 0.0 },
-                    if f.y == 0.0 { speed.y } else { 0.0 },
-                    if f.z == 0.0 { speed.z } else { 0.0 },
-                );
-                let mut spark = Particle::new(pos, Texture::Sprite(Kind::EndRod.sprite()));
-                spark.style = Kind::EndRod;
-                spark.velocity = base * 0.25;
-                spark.color = [1.0, 0.9, 1.0, 1.0];
-                spark.friction = 0.96;
-                spark.physics = false;
-                spark.size = 0.1 * (self.next_float() * 0.5 + 0.5) * 2.0 * 0.75;
-                spark.lifetime = 2 + (self.next_float() * 2.0) as u16;
-                spark.emissive = true;
-                self.particles.push(Request::Particle(spark));
             }
         }
     }
@@ -345,17 +306,19 @@ mod tests {
         w.set_block(p + IVec3::X, plain);
         w.particles.drain().for_each(drop);
         w.clean_lightning_copper(p);
-        let sparks: Vec<crate::particles::Particle> = w
-            .particles
-            .drain()
-            .filter_map(|r| match r {
-                crate::particles::Request::Particle(s) if s.color == [1.0, 0.9, 1.0, 1.0] => Some(s),
-                _ => None,
-            })
-            .collect();
-        // Every walk's first step finds the one neighbour (or the struck
-        // block again), so three to five walks of steps spark.
-        assert!(sparks.len() >= 18, "{}", sparks.len());
+        use crate::particles::{Event, Kind, Request, Setting, System};
+        let requests: Vec<Request> =
+            w.particles.drain().filter(|r| matches!(r, Request::Event { event: Event::Sparks, .. })).collect();
+        // Three to five walks, whose steps find the one neighbour (or the
+        // struck block again) more often than not.
+        assert!(!requests.is_empty());
+        let mut system = System::new(7);
+        for r in &requests {
+            system.request(*r, Setting::All, &w);
+        }
+        // `UniformInt.of(3, 5)` on each of six faces.
+        let sparks: Vec<_> = system.pool.iter().filter(|s| s.style == Kind::ElectricSpark).collect();
+        assert!((18 * requests.len()..=30 * requests.len()).contains(&sparks.len()), "{}", sparks.len());
         for s in &sparks {
             assert!((2..=3).contains(&s.lifetime) && !s.physics);
             let on_face = [p, p + IVec3::X].iter().any(|c| {

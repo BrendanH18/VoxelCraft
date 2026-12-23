@@ -456,6 +456,8 @@ impl World {
             return None;
         }
         self.set_block(pos, Block(frame.0 + 4));
+        // v1.14 Track 8: level event 1503.
+        self.particles.push(crate::particles::Request::event(pos, crate::particles::Event::FrameFill, 0));
         let Some(center) = find_portal(pos, |p| self.get_block(p)) else { return Some(false) };
         for dz in -1..=1 {
             for dx in -1..=1 {

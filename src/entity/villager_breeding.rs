@@ -5,6 +5,7 @@ use super::{Entities, MobKind, MobWorld};
 use crate::datapack::game_tags::{ItemTag, item_or};
 use crate::inventory::{Stack, move_into};
 use crate::item::Item;
+use crate::particles::{Kind, about_body};
 use glam::{DVec3, IVec3};
 
 /// `DataComponents.VILLAGER_FOOD`'s nutrition: bread 4, carrots, potatoes
@@ -232,11 +233,8 @@ impl Entities {
             }
             v.courtship = v.courtship.saturating_sub(20);
             if v.courtship > 0 {
-                self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(
-                    crate::particles::Kind::Heart,
-                    pos + DVec3::Y * 1.5,
-                    2,
-                )));
+                // `VillagerMakeLove`: entity event 12.
+                self.particles.push(about_body(Kind::Heart, pos, self.mobs[i].shape(), 5, 1.0));
                 continue;
             }
             self.mobs[i].villager.as_mut().unwrap().eat_for_breeding();
@@ -269,17 +267,9 @@ impl Entities {
                 if let [parents @ .., baby] = self.mobs.as_mut_slice() {
                     baby.inherit_custom(&parents[i], &parents[j]);
                 }
-                self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(
-                    crate::particles::Kind::Heart,
-                    pos + DVec3::Y,
-                    7,
-                )));
+                self.particles.push(about_body(Kind::Heart, pos, MobKind::Villager.shape(), 5, 1.0));
             } else {
-                self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(
-                    crate::particles::Kind::Angry,
-                    pos + DVec3::Y * 1.5,
-                    2,
-                )));
+                self.particles.push(about_body(Kind::Angry, pos, self.mobs[i].shape(), 5, 1.0));
             }
         }
     }

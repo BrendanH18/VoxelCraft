@@ -127,6 +127,8 @@ impl World {
             crate::world::vibration::EventSource::NONE,
             Some(b),
         );
+        let opened = crate::particles::Event::Eyeblossom;
+        self.particles.push(crate::particles::Request::event(p, opened, u32::from(open)));
         for dy in -2..=2 {
             for dz in -3..=3 {
                 for dx in -3..=3 {

@@ -137,6 +137,14 @@ pub enum Particle {
     /// v1.12 Track 6: `block_marker`, `dust_pillar` or `block_crumble` of
     /// a block state.
     BlockOption(crate::particles::BlockOption, crate::world::block::Block),
+    /// v1.14 Track 8: a type with options of its own (`dust`, `trail`...),
+    /// and the colour they give it, if any.
+    Detailed(ParticleKind, crate::particles::Detail, Option<[f32; 4]>),
+    /// v1.14 Track 8: `gust_emitter_large` or `gust_emitter_small`.
+    GustEmitter(bool),
+    /// v1.14 Track 8: a type each client makes of an event and its data (a
+    /// geyser, a leaf).
+    Event(crate::particles::Event, u32),
 }
 
 /// v1.9 Track 7: `/effect` as Java 26.4 has it (`EffectCommands` with a
@@ -1161,7 +1169,7 @@ fn fill(r: &mut Reader) -> Parse<Cmd> {
 fn particle(r: &mut Reader) -> Parse<Cmd> {
     r.space()?;
     let start = r.at;
-    r.suggest(start, super::display::PARTICLES);
+    r.suggest(start, super::display::PARTICLES.into_iter().chain(super::display::OPTIONS));
     let id = r.id()?.to_string();
     let particle = super::display::particle(r, start, &id)?;
     let mut out = (super::reader::HERE, DVec3::ZERO, 0.0, 0, false, None);

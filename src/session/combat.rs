@@ -703,6 +703,7 @@ impl PlayerSession {
                 target_box = Some(entities.mobs[i].aabb());
                 let before = entities.mobs[i].health;
                 let before_abs = entities.mobs[i].effects.absorption();
+                let middle = entities.mobs[i].pos + DVec3::Y * entities.mobs[i].shape().height * 0.5;
                 let hit = PlayerMelee {
                     held: stack,
                     bonus,
@@ -729,6 +730,7 @@ impl PlayerSession {
                 if landed {
                     let resisted = entities.mobs.get_mut(i).map_or(0.0, |m| std::mem::take(&mut m.last_resisted));
                     self.record_damage_dealt((before - after).max(0.0), (before_abs - after_abs).max(0.0), resisted);
+                    entities.particles.extend(crate::particles::damage_hearts(middle, before - after));
                 }
                 let hurt = killed.is_some() || entities.mobs.get(i).is_some_and(|m| m.health < before);
                 if mace && hurt {
@@ -890,11 +892,11 @@ impl PlayerSession {
             entities.smash_knockback_at(target_pos, mob, self.id, fall > mace::HEAVY_THRESHOLD);
             // Level event 2013: dust of the block under the target.
             let below = (target_pos - DVec3::Y * 0.2).floor().as_ivec3();
-            if let Some(block) = world.get_block(below).filter(|b| *b != crate::world::block::Block::AIR) {
-                for _ in 0..4 {
-                    entities.particles.push(crate::particles::Request::Break { cell: below, block });
-                }
+            if world.get_block(below).is_some_and(|b| b != crate::world::block::Block::AIR) {
+                let smash = crate::particles::Request::event(below, crate::particles::Event::Smash, 750);
+                entities.particles.push(smash);
             }
+            self.player.smash_dust |= target_on_ground;
             self.vitals.smash_impulse(self.player.pos.y);
         }
         let mut wind_burst = None;

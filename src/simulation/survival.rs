@@ -185,6 +185,9 @@ pub struct Env {
 pub struct Hurts {
     /// Blocks fallen by a landing this tick (0 otherwise), for trampling.
     pub landed: f64,
+    /// v1.14 Track 8: `calculateFallPower` of that landing in whole blocks,
+    /// for its dust.
+    pub landing_power: f64,
     pub fall: f32,
     pub drown: f32,
     pub lava: f32,
@@ -1005,6 +1008,7 @@ impl Vitals {
             // `Block.fallOn` runs for any fall at all, and the landing resets it.
             if fall > 0.0 {
                 hurts.landed = fall;
+                hurts.landing_power = (fall + 1.0e-6 - safe_fall).floor().max(0.0);
                 // `LivingEntity.causeFallDamage` after a mace smash: the fall
                 // counts only from the impact height, and the context ends on
                 // landing above it, once its grace runs out or once it hurts.

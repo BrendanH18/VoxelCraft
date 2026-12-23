@@ -1331,6 +1331,7 @@ impl Agent {
         let source = self.session.event_source();
         self.session.count_fall(hurts.landed);
         world.player_landed(self.session.player.pos, self.session.player.collision_shape(), hurts.landed, source);
+        crate::particles::player_landing(&mut self.session.player, hurts.landed, hurts.landing_power, world);
         if hurts.fall > 0.0 || hurts.landed > 0.0 {
             let on = world.get_block((self.session.player.pos - DVec3::Y * 0.2).floor().as_ivec3());
             self.emit(Event::Landed { damage: hurts.fall, landed: hurts.landed, on });
@@ -1342,6 +1343,11 @@ impl Agent {
         if burning {
             let top = self.session.player.collision_shape().aabb(self.session.player.pos).1.y;
             world.douse_in_cauldron(self.session.player.pos, top);
+        }
+        // v1.14 Track 8: entity event 67.
+        if hurts.drown > 0.0 {
+            let (pos, event) = (self.session.player.pos, crate::particles::Event::Drown);
+            world.particles.push(crate::particles::Request::Event { pos, event, data: 0 });
         }
         // In the host's order (`Game::tick`); armor takes its share of the
         // types outside `#bypasses_armor` (lava, fire, magma, campfires and

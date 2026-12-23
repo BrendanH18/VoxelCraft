@@ -1535,7 +1535,7 @@ category's or, with neither, every sound, and returns `null`.
 The reply is how many of `players` are near enough; with none, nothing is
 shown. The particles are the level's, so others who are near see them too. A
 mod can show 16,384 particles in 256 calls in a tick. A kind the game doesn't
-draw yet (`dust`) is an error that says so.
+draw yet (`elder_guardian`) is an error that says so.
 
 ## Custom blocks and items
 

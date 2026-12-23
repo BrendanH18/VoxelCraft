@@ -1170,6 +1170,30 @@ fn villagers_ring_their_meeting_bell_before_a_raid() {
     }
 }
 
+/// v1.14 Track 8: `Villager.customServerAiStep`: near an undecided raid a
+/// villager sweats five drops about its head one tick in 100.
+#[test]
+fn villagers_sweat_through_a_raid() {
+    use crate::particles::{Kind, Request};
+    let mut e = Entities::new(121);
+    let w = village(&mut e);
+    let villagers = e.mobs.iter().filter(|m| m.kind == MobKind::Villager).count();
+    let c = ctx(vec![player_at(DVec3::new(0.5, f64::from(FLOOR), 0.5))]);
+    let sweat = |e: &mut Entities| {
+        let mut drops = 0;
+        for _ in 0..200 {
+            tick(e, &w, &c, Difficulty::Normal);
+            let splash = |r: &Request| matches!(r, Request::Burst(b) if b.kind == Kind::Splash && b.count == 5);
+            drops += e.particles.drain().filter(splash).count();
+        }
+        drops
+    };
+    assert_eq!(sweat(&mut e), 0, "at peace");
+    e.create_or_extend_raid(&w, PlayerId::HOST, IVec3::new(0, FLOOR, 0), 1, true).unwrap();
+    let drops = sweat(&mut e);
+    assert!((1..=villagers * 6).contains(&drops), "{drops} from {villagers} in 200 ticks");
+}
+
 /// `CelebrateVillagersSurvivedRaid`: after a won raid villagers under open
 /// sky launch one-burst rockets of a dye colour with flight 0–2.
 #[test]

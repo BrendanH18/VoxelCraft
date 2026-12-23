@@ -1671,7 +1671,7 @@ impl PlayerSession {
             }
             return Ok(Some(Used::Redstone { cell: pos }));
         }
-        world.touch_redstone_ore(pos);
+        world.strike_redstone_ore(pos);
         // v1.5 Track 4: `CommandBlock.useWithoutItem` opens the edit screen
         // for an operator in Creative and passes for anyone else. v1.6
         // Track 6 (DEF-03): sneaking with something in either hand skips it

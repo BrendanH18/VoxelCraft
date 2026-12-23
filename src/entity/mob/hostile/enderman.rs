@@ -370,6 +370,7 @@ impl Mob {
         });
         events.push(EntityEvent::Sound { sound: MobSound::Teleport, pos: from + DVec3::Y });
         events.push(EntityEvent::Sound { sound: MobSound::Teleport, pos: to + DVec3::Y });
+        self.teleported = Some(from);
         self.pos = to;
         self.previous_pos = to;
         self.vel = DVec3::ZERO;

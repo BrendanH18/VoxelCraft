@@ -88,6 +88,11 @@ wakes adjacent comparators (both halves of a double chest).
 Wooden doors and fence gates respond to rising/falling power edges, preserving
 manual operation while power stays unchanged. Powered TNT primes once.
 
+Powered wire, lit torches, powered repeaters and levers, and lit redstone ore
+give off Java's red dust (v1.14): the wire in the colour of its power, the
+rest in full red. A comparator gives off none, as in Java. See
+[particles](particles.md).
+
 ## Reference contraptions
 
 `tests/contraptions` builds sixteen reference machines (clocks, piston

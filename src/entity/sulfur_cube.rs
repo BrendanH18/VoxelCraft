@@ -869,14 +869,8 @@ impl Entities {
         m.sulfur_cube.as_mut().unwrap().was_on_ground = m.on_ground;
         let (pos, width, block) = (m.pos, m.shape().half_width, m.sulfur_has_block());
         if landed {
-            let mut burst = crate::particles::Burst::new(
-                crate::particles::Kind::Splash,
-                pos,
-                (width * 2.0 * 16.0).round().clamp(1.0, 64.0) as u16,
-            );
-            burst.spread = DVec3::new(width, 0.0, width);
-            burst.color = Some([0.86, 0.78, 0.3, 1.0]);
-            self.particles.push(crate::particles::Request::Burst(burst));
+            let (event, data) = (crate::particles::Event::GooLand, (width * 200.0).round() as u32);
+            self.particles.push(crate::particles::Request::Event { pos, event, data });
             events.push(EntityEvent::Sound {
                 sound: MobSound::SulfurCube(if block { Cue::Bounce } else { Cue::Squish }),
                 pos,

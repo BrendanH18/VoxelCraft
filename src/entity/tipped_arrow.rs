@@ -81,6 +81,39 @@ impl Arrow {
         }
         Some(if weight == 0 { BASE_POTION_COLOUR } else { sum.map(|c| (c / weight) as u8) })
     }
+    /// What a LAN guest is sent of an arrow in flight or stuck.
+    pub fn replica(&self) -> serde_json::Value {
+        serde_json::json!({
+            "pos": self.pos.to_array(),
+            "previous": self.previous_pos.to_array(),
+            "dir": self.dir.to_array(),
+            "player": self.from_player,
+            "critical": self.critical,
+            "tipped": self.tipped,
+            // v1.14 Track 8: for its gold head and its trail.
+            "spectral": self.spectral,
+            "potion": self.potion.map(|p| p.0),
+            "effect": self.custom_effect.map(|(e, amp, ticks)| serde_json::json!([e.id(), amp, ticks])),
+            "fire": self.burning(),
+        })
+    }
+    /// A guest's copy of it, `point` reading a position within the world.
+    pub fn from_replica(v: &serde_json::Value, point: fn(&serde_json::Value) -> Option<DVec3>) -> Option<Self> {
+        let (pos, dir) = (point(&v["pos"])?, point(&v["dir"])?);
+        let mut arrow = Self::shot(pos - dir * 0.3, dir, 0.0, false);
+        arrow.pos = pos;
+        arrow.previous_pos = point(&v["previous"]).unwrap_or(pos);
+        arrow.from_player = v["player"] == true;
+        arrow.critical = v["critical"] == true;
+        arrow.tipped = v["tipped"] == true;
+        arrow.spectral = v["spectral"] == true;
+        arrow.set_burning(v["fire"] == true);
+        arrow.potion = v["potion"].as_u64().filter(|i| *i < Potion::COUNT as u64).map(|i| Potion(i as u8));
+        // v1.1 Track 3: a mob's custom effect, for its colour (the
+        // snapshot's JSON gains a key that older builds ignore).
+        arrow.custom_effect = Self::replica_effect(&v["effect"]);
+        Some(arrow)
+    }
     pub fn pickup_stack(&self) -> Stack {
         if self.spectral {
             return Stack::new(Item::SPECTRAL_ARROW, 1);
@@ -188,6 +221,27 @@ mod tests {
             dimension: crate::world::terrain::Dimension::Overworld,
             spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
         }
+    }
+    /// v1.14 Track 8: a guest's copy of a spectral, critical or tipped arrow
+    /// keeps what its trail comes from; one without a place is dropped.
+    #[test]
+    fn a_guests_arrow_keeps_what_its_trail_comes_from() {
+        let point = |v: &serde_json::Value| {
+            let at: Vec<f64> = v.as_array()?.iter().filter_map(serde_json::Value::as_f64).collect();
+            <[f64; 3]>::try_from(at).ok().map(DVec3::from_array)
+        };
+        let mut arrow = Arrow::shot(DVec3::new(1.0, 2.0, 3.0), DVec3::X, 1., true);
+        arrow.previous_pos = arrow.pos - DVec3::X;
+        (arrow.spectral, arrow.critical) = (true, true);
+        let copy = Arrow::from_replica(&arrow.replica(), point).unwrap();
+        assert!(copy.spectral && copy.critical && copy.from_player);
+        assert_eq!((copy.pos, copy.previous_pos), (arrow.pos, arrow.previous_pos));
+        assert_eq!(copy.pickup_stack().item, Item::SPECTRAL_ARROW);
+        (arrow.spectral, arrow.potion) = (false, Potion::from_id("harming"));
+        let copy = Arrow::from_replica(&arrow.replica(), point).unwrap();
+        assert!(!copy.spectral);
+        assert_eq!((copy.potion, copy.tip_colour()), (arrow.potion, arrow.tip_colour()));
+        assert!(Arrow::from_replica(&serde_json::json!({"dir": [1.0, 0.0, 0.0]}), point).is_none());
     }
     #[test]
     fn harming_arrows_bypass_wolf_armor() {

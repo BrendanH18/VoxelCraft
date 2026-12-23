@@ -93,6 +93,9 @@ pub struct Player {
     pub honey_sliding: bool,
     /// Landed on honey this tick (sound and ten block particles).
     pub honey_landed: bool,
+    /// v1.14 Track 8: `ServerPlayer.spawnExtraParticlesOnFall`: a mace's
+    /// smash on something standing, until the landing. Not saved.
+    pub smash_dust: bool,
     /// Bounced off a slime block or bed this tick (`restituteMovementAfterCollisions`).
     pub bounced: bool,
     /// The sneak key is held (Java `isShiftKeyDown`).
@@ -346,6 +349,7 @@ impl Player {
             in_web: false,
             honey_sliding: false,
             honey_landed: false,
+            smash_dust: false,
             bounced: false,
             sneaking: false,
             in_powder_snow: false,

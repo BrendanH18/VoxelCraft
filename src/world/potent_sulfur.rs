@@ -497,35 +497,21 @@ impl super::World {
     /// `CLIENT_NOXIOUS_GAS_TICKER` and `CLIENT_GEYSER_PLUME_TICKER`: the gas
     /// cloud, the plume and the plume's sound.
     fn potent_sulfur_client(&mut self, p: IVec3, state: Potent, time: u64, eruption: u64) {
-        use crate::particles::{Burst, Kind, Request};
+        use crate::particles::{Event as Shown, Request};
         let get = |q: IVec3| self.get_block(q);
         let Some(source) = gas_source(p, get) else { return };
         match state {
             Potent::Wet | Potent::Dormant => {
                 if time.is_multiple_of(PARTICLE_INTERVAL) {
-                    let mut b = Burst::new(Kind::LargeSmoke, source.as_dvec3() + DVec3::splat(0.5), 4);
-                    b.spread = DVec3::new(0.6, 0.2, 0.6);
-                    b.color = Some(GAS_COLOUR);
-                    self.particles.push(Request::Burst(b));
+                    self.particles.push(Request::event(source, Shown::GasCloud, 0));
                 }
             }
             Potent::Erupting | Potent::Continuous => {
                 let since = time.wrapping_sub(eruption);
-                let water = source.y - p.y - 1;
                 if since.is_multiple_of(PARTICLE_INTERVAL) {
-                    // `GeyserParticleOptions(GEYSER, waterBlocks)`: a column
-                    // of spray from the surface, taller with deeper water.
-                    let base = DVec3::new(f64::from(source.x) + 0.5, f64::from(source.y), f64::from(source.z) + 0.5);
-                    let mut spray = Burst::new(Kind::Splash, base, 12 + 4 * water.max(0) as u16);
-                    spray.spread = DVec3::new(0.25, 0.1, 0.25);
-                    spray.velocity = DVec3::new(0.0, 0.25 + 0.12 * f64::from(water), 0.0);
-                    spray.velocity_spread = DVec3::new(0.04, 0.05, 0.04);
-                    self.particles.push(Request::Burst(spray));
-                    let mut steam = Burst::new(Kind::LargeSmoke, base + DVec3::Y * 0.5, 3);
-                    steam.spread = DVec3::new(0.3, 0.4, 0.3);
-                    steam.velocity = DVec3::new(0.0, 0.08, 0.0);
-                    steam.color = Some(GAS_COLOUR);
-                    self.particles.push(Request::Burst(steam));
+                    let pos = source.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+                    let water = (source.y - p.y - 1).max(1) as u32;
+                    self.particles.push(Request::Event { pos, event: Shown::Geyser, data: water });
                 }
                 if since.is_multiple_of(SOUND_INTERVAL) {
                     let cue = if state == Potent::Continuous { Cue::ContinuousActive } else { Cue::EruptionActive };
@@ -632,11 +618,6 @@ impl crate::entity::Entities {
         }
     }
 }
-
-/// The yellow-green tint of the noxious gas.
-pub const GAS_COLOUR: [f32; 4] = [0.78, 0.82, 0.32, 0.8];
-/// The pale yellow of sulfur bubbles.
-pub const BUBBLE_COLOUR: [f32; 4] = [0.93, 0.9, 0.45, 1.0];
 
 #[cfg(test)]
 mod tests;

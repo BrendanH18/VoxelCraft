@@ -1,6 +1,7 @@
 //! Entity tick coordination, lifetime and event collection.
 use super::projectile_tick::ProjectileTick;
 use super::*;
+use crate::particles::{Event, Kind, Request, about_body};
 use crate::session::events::{Blow, Fact, Subject, Trigger};
 impl Entities {
     /// v1.2 Track 7: `Entity.doWaterSplashEffect`'s particles for a body
@@ -381,16 +382,11 @@ impl Entities {
             }
             let m = &self.mobs[i];
             if gone {
-                if m.dying.is_some_and(|t| t >= mob::DEATH_TIME) {
-                    let mut burst = crate::particles::Burst::new(
-                        crate::particles::Kind::Poof,
-                        m.pos + DVec3::Y * m.shape().height * 0.5,
-                        20,
-                    );
-                    burst.spread = DVec3::new(m.shape().half_width, m.shape().height * 0.5, m.shape().half_width);
-                    burst.forced = true;
-                    burst.velocity_spread = DVec3::splat(0.02);
-                    self.particles.push(crate::particles::Request::Burst(burst));
+                // A creaking that falls to bits leaves no puff.
+                let torn = m.creaking.as_ref().is_some_and(|s| s.teardown > 0.0);
+                if m.dying.is_some_and(|t| t >= mob::DEATH_TIME) && !torn {
+                    // Entity event 60 (`makePoofParticles`).
+                    self.particles.push(about_body(Kind::Poof, m.pos, m.shape(), 20, 0.0));
                 }
                 let dead = self.mobs.swap_remove(i);
                 super::solid::mob_swap_removed(&mut solids, i, self.mobs.len());
@@ -494,6 +490,17 @@ impl Entities {
             if let Some((pos, vel, cell, block)) = self.mobs[i].goals.hop.dust.take() {
                 self.particles.push(crate::particles::Request::Sprint { pos, vel, cell, block });
             }
+            // v1.14 Track 8: an enderman's trail where it left, and a
+            // villager glad of its last tick's trades (entity event 14).
+            if let Some(from) = self.mobs[i].teleported.take() {
+                let shape = self.mobs[i].shape();
+                let (width, height) = ((shape.half_width * 2.0) as f32, shape.height as f32);
+                self.particles.push(Request::EntityTeleport { old: from, new: from, width, height });
+            }
+            if self.mobs[i].villager.as_mut().is_some_and(|v| std::mem::take(&mut v.pleased)) {
+                let (pos, shape) = (self.mobs[i].pos, self.mobs[i].shape());
+                self.particles.push(about_body(Kind::HappyVillager, pos, shape, 5, 1.0));
+            }
             // R13b: `TradeWithVillager`'s gaze lock reaches its partner now.
             self.apply_gaze_lock(i);
             // R13b: `HoldGroundAttackGoal`'s shout reaches the raiders now.
@@ -512,18 +519,25 @@ impl Entities {
                 && !tame
                 && (s.tame || rider.is_some() && s.rider.is_none())
             {
-                let mut burst = crate::particles::Burst::new(
-                    if s.tame { crate::particles::Kind::Heart } else { crate::particles::Kind::Angry },
-                    m.pos + DVec3::Y * m.shape().height,
-                    7,
-                );
-                burst.spread = DVec3::new(0.5, 0.5, 0.5);
-                self.particles.push(crate::particles::Request::Burst(burst));
+                // `AbstractHorse.spawnTamingParticles` (entity events 7, 6).
+                let kind = if s.tame { Kind::Heart } else { Kind::Smoke };
+                self.particles.push(about_body(kind, m.pos, m.shape(), 7, 0.5));
             }
-            if m.kind == MobKind::MagmaCube && !grounded && m.on_ground && m.alive() {
-                let mut b = crate::particles::Burst::new(crate::particles::Kind::Flame, m.pos, m.size as u16 * 8);
-                b.spread = DVec3::new(m.shape().half_width, 0.0, m.shape().half_width);
-                self.particles.push(crate::particles::Request::Burst(b));
+            // v1.14 Track 8: `AbstractCubeMob.tick`'s landing (a sulfur
+            // cube's is its own upkeep's).
+            if matches!(m.kind, MobKind::Slime | MobKind::MagmaCube) && !grounded && m.on_ground && m.alive() {
+                let event = if m.kind == MobKind::Slime { Event::SlimeLand } else { Event::MagmaLand };
+                let data = (m.shape().half_width * 200.0).round() as u32;
+                self.particles.push(Request::Event { pos: m.pos, event, data });
+            }
+            // And the dust of the block something fell on.
+            let power = std::mem::take(&mut self.mobs[i].landing_power);
+            if power > 0 {
+                let feet = self.mobs[i].pos;
+                let block = world.block(super::item::below_pos(feet));
+                if let Some(dust) = crate::particles::landing_dust(block, feet, f64::from(power)) {
+                    self.particles.push(dust);
+                }
             }
             // v1.2 Track 7: a splash into water's bubbles and splashes.
             if let Some((movement, sound)) = self.mobs[i].splash.take() {
@@ -537,11 +551,8 @@ impl Entities {
             // when its images shuffle.
             if self.mobs[i].illusion.as_mut().is_some_and(|il| std::mem::take(&mut il.shuffled)) {
                 let shape = self.mobs[i].shape();
-                let mut b = crate::particles::Burst::new(
-                    crate::particles::Kind::Poof,
-                    self.mobs[i].pos + DVec3::Y * (shape.height * 0.5),
-                    16,
-                );
+                let mut b =
+                    crate::particles::Burst::new(Kind::Cloud, self.mobs[i].pos + DVec3::Y * (shape.height * 0.5), 16);
                 b.spread = DVec3::new(shape.half_width, shape.height * 0.5, shape.half_width);
                 self.particles.push(crate::particles::Request::Burst(b));
             }
@@ -631,6 +642,11 @@ impl Entities {
             }
         } else {
             self.crystal_time = 0.0;
+        }
+        // v1.14 Track 8: level event 2006 where a dragon's fireball burst.
+        let fight = self.fight.iter_mut().flat_map(|f| &mut f.clouds);
+        for cell in fight.chain(&mut self.wild_dragons.clouds).filter_map(|c| c.burst.take()) {
+            self.particles.push(Request::event(cell, Event::DragonBreath, 0));
         }
         self.report_dragons(ritual && self.fight.as_ref().is_some_and(|f| f.dragon.is_some()));
         // v1.0 second gap round R12: the dragons' wings and bites on mobs.
@@ -726,11 +742,6 @@ impl Entities {
                     let mut ball =
                         if large { fireball::Fireball::large(from, dir) } else { fireball::Fireball::new(from, dir) };
                     ball.owner = Some(super::trident::Owner::Mob(shooter));
-                    if large {
-                        let mut burst = crate::particles::Burst::new(crate::particles::Kind::LargeSmoke, from, 6);
-                        burst.spread = DVec3::splat(0.4);
-                        self.particles.push(crate::particles::Request::Burst(burst));
-                    }
                     // R15d (AUT-01b): from its owner, the ghast or blaze.
                     self.sculk.shot(from, crate::world::vibration::EventSource::mob(shooter));
                     self.fireballs.push(ball);
@@ -941,6 +952,12 @@ impl Entities {
                     if std::mem::take(&mut b.splashed) {
                         let cue = crate::event_cues::Cue::FishingBobberSplash;
                         events.push(EntityEvent::Sound { sound: MobSound::Event(cue), pos: b.pos });
+                    }
+                    // v1.14 Track 8: the fish's wake, teasing splashes and bite.
+                    if let Some(sign) = b.sign.take() {
+                        for burst in sign.particles(b.pos).into_iter().flatten() {
+                            self.particles.push(Request::Burst(burst));
+                        }
                     }
                     if let Some(cell) = b.struck.take() {
                         events.push(super::projectile::block_hit(

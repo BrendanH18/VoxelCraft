@@ -1315,7 +1315,7 @@ impl Player {
 
     /// `Entity.getOnPos(offset)`: the supporting block moved down to the
     /// offset's depth, except walls and gates (and fences for small offsets).
-    fn on_pos<W: BlockSource + ?Sized>(&self, world: &W, offset: f32) -> IVec3 {
+    pub(crate) fn on_pos<W: BlockSource + ?Sized>(&self, world: &W, offset: f32) -> IVec3 {
         let y = (self.pos.y - offset as f64).floor() as i32;
         match self.motion.supporting {
             Some(s) => {

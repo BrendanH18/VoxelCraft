@@ -420,6 +420,7 @@ impl Entities {
         let m = self.mobs.get_mut(index)?;
         if !m.alive()
             || !m.baby
+            || m.age_lock_ticks > 0
             || (m.animal.is_none() && !matches!(m.kind, MobKind::SulfurCube | MobKind::Dolphin))
             // v1.8 Track 2: `#cannot_be_age_locked`, a pack's change first.
             || crate::datapack::game_tags::entity(crate::datapack::game_tags::EntityTag::CannotBeAgeLocked, m.kind)
@@ -428,6 +429,7 @@ impl Entities {
             return None;
         }
         m.age_locked = !m.age_locked;
+        m.age_lock_ticks = 40;
         m.age = if m.kind == MobKind::Sniffer { -48000 } else { BABY_AGE };
         if m.age_locked {
             m.persistent = true;
@@ -485,8 +487,14 @@ impl Entities {
             let pos = m.pos;
             m.expect_hit("player_attack", Some(super::trident::Owner::Player(player)));
             m.damage(f32::MAX, None, &mut self.rng);
-            let mut b = particles::Burst::new(particles::Kind::Effect, pos + DVec3::Y * 0.5, 12);
-            b.color = Some([0.2, 0.6, 0.15, 1.0]);
+            // v1.14 Track 8: `LivingEntity.tickEffects` of the poison over
+            // the twenty ticks it takes to die: one tick in four.
+            let shape = kind.shape();
+            let mut b = particles::Burst::one(particles::Kind::Effect, pos + DVec3::Y * shape.height * 0.5, DVec3::ONE);
+            b.count = 5;
+            b.spread = DVec3::new(shape.half_width, shape.height * 0.5, shape.half_width);
+            let [r, g, b2] = crate::simulation::effects::Effect::Poison.colour().map(|c| f32::from(c) / 255.0);
+            b.color = Some([r, g, b2, 1.0]);
             self.particles.push(particles::Request::Burst(b));
             self.drop_loot_with_fire(kind, pos, 0, false, false);
             return Some(true);
@@ -638,12 +646,8 @@ impl Entities {
             m.reports.push((player, Trigger::TameAnimal.entity(m.subject())));
             self.animal_hearts(index);
         } else {
-            let pos = self.mobs[index].pos;
-            self.particles.push(particles::Request::Burst(particles::Burst::new(
-                particles::Kind::Smoke,
-                pos + DVec3::Y * 0.7,
-                7,
-            )));
+            let m = &self.mobs[index];
+            self.particles.push(particles::about_body(particles::Kind::Smoke, m.pos, m.shape(), 7, 0.5));
         }
         true
     }
@@ -685,12 +689,11 @@ impl Entities {
         self.eating_sound(index);
         Some(true)
     }
+    /// Entity events 7 and 18 (`TamableAnimal.spawnTamingParticles`,
+    /// `Animal.handleEntityEvent`): seven hearts about it.
     pub(super) fn animal_hearts(&mut self, index: usize) {
         let m = &self.mobs[index];
-        let mut b = particles::Burst::new(particles::Kind::Heart, m.pos + DVec3::Y * (m.shape().height + 0.25), 7);
-        b.spread = DVec3::new(m.shape().half_width, 0.3, m.shape().half_width);
-        b.velocity_spread = DVec3::splat(0.02);
-        self.particles.push(particles::Request::Burst(b));
+        self.particles.push(particles::about_body(particles::Kind::Heart, m.pos, m.shape(), 7, 0.5));
     }
     /// Creates a species-appropriate baby; mounts can reuse this and then
     /// apply their own attribute/variant inheritance. Does not feed parents.
@@ -814,10 +817,23 @@ impl Entities {
                     pos + DVec3::Y * (shape.height * 0.5 + 0.5),
                     1,
                 );
-                b.spread = DVec3::new(shape.half_width * 2.0, shape.height, shape.half_width * 2.0);
+                b.spread = DVec3::new(shape.half_width * 2.0, shape.height * 0.5, shape.half_width * 2.0);
                 self.particles.push(particles::Request::Burst(b));
             }
+            // v1.14 Track 8: `AgeableMob.makeAgeLockedParticle`: every other
+            // tick after a golden dandelion, sinking from over its head as it
+            // locks and rising from there as it unlocks.
             let m = &mut self.mobs[i];
+            if m.age_lock_ticks > 0 {
+                if m.age_lock_ticks.is_multiple_of(2) {
+                    use particles::Kind;
+                    let (kind, up) = if m.age_locked { (Kind::PauseGrowth, 0.2) } else { (Kind::ResetGrowth, 0.0) };
+                    let mut b = particles::Burst::new(kind, pos + DVec3::Y * (shape.height * 1.1 + up), 1);
+                    b.spread = DVec3::new(shape.half_width * 2.0, shape.height * 0.1, shape.half_width * 2.0);
+                    self.particles.push(particles::Request::Burst(b));
+                }
+                m.age_lock_ticks -= 1;
+            }
             let Some(a) = m.animal.as_mut() else { continue };
             a.love = (a.love - dt).max(0.0);
             a.hearts -= dt;
@@ -1673,10 +1689,48 @@ mod tests {
         assert_eq!((e.mobs[0].age, e.mobs[0].baby), (BABY_AGE, true), "a locked baby stays one");
         let saved = super::super::nether::save_mob(&e.mobs[0]);
         assert_eq!(saved["age_locked"], true);
+        // `canUseGoldenDandelion`: not again while its 40 ticks of particles
+        // run (v1.14 Track 8).
+        assert_eq!(e.use_animal(0, Some(dandelion), PlayerId(4)), None);
+        e.mobs[0].age_lock_ticks = 0;
         assert_eq!(e.use_animal(0, Some(dandelion), PlayerId(4)), Some(true));
         assert!(!e.mobs[0].age_locked);
         e.mobs[0].advance_animal_age(1200.0);
         assert!(!e.mobs[0].baby, "unlocked, it grows up");
+    }
+    /// `AgeableMob.makeAgeLockedParticle`: twenty over the 40 ticks after a
+    /// golden dandelion, `PAUSE_MOB_GROWTH` as it locks the age and
+    /// `RESET_MOB_GROWTH` as it frees it, from just over the baby's head.
+    #[test]
+    fn a_golden_dandelion_shows_what_it_did() {
+        use crate::particles::{Kind, Request};
+        let dandelion = Stack::new(crate::world::gen5_blocks::GOLDEN_DANDELION, 1);
+        let ctx = Ctx {
+            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+            players: Vec::new(),
+            daylight: 1.0,
+            spawning: false,
+            raining: false,
+            dimension: crate::world::terrain::Dimension::Overworld,
+        };
+        let world = crate::physics::test_util::Grid::flat(1);
+        let mut e = Entities::new(7);
+        e.spawn(MobKind::Cow, DVec3::new(0.5, 1.0, 0.5));
+        (e.mobs[0].age, e.mobs[0].baby) = (BABY_AGE, true);
+        for (kind, up) in [(Kind::PauseGrowth, 0.2), (Kind::ResetGrowth, 0.0)] {
+            assert_eq!(e.use_animal(0, Some(dandelion), PlayerId(4)), Some(true));
+            let mut shown = Vec::new();
+            for _ in 0..60 {
+                e.tick_animals(0.05, &world, &ctx, &mut Vec::new());
+                let (pos, height) = (e.mobs[0].pos, e.mobs[0].shape().height);
+                shown.extend(e.particles.drain().filter_map(|r| match r {
+                    Request::Burst(b) if b.kind == kind => Some((b.pos.y - pos.y) - height * 1.1),
+                    _ => None,
+                }));
+            }
+            assert_eq!(shown.len(), 20, "{kind:?}");
+            assert!(shown.iter().all(|y| (y - up).abs() < 1e-6), "{kind:?} {shown:?}");
+        }
     }
     #[test]
     fn tiny_steps_do_not_accelerate_growth() {

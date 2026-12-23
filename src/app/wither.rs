@@ -55,6 +55,12 @@ impl Game {
             None,
         );
         let cells = find(&mut self.world);
+        // v1.14 Track 8: a blast that leaves the blocks throws out as much.
+        let reached = match cells.is_empty() {
+            true => self.world.foresee(|w| w.wither_exploded_cells(center, power, dangerous).len()),
+            false => cells.len(),
+        };
+        self.mobs.entities.particles.push(crate::particles::blast(center, power, reached));
         let mut events = Vec::new();
         self.mobs.entities.wither_blast_mobs(&self.world, center, power, blast.destroys_blocks, &mut events);
         let cause = wither::BLAST_CAUSE;

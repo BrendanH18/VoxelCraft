@@ -179,6 +179,12 @@ impl Entities {
         out.affected = out.hurt || stab.knockback || dismounted;
         if out.hurt {
             self.player_hurt_mob(index, stab.owner, out.killed.is_some());
+            // v1.14 Track 8: `Player.damageStatsAndHearts`.
+            let left = if out.killed.is_some() { 0.0 } else { self.mobs[index].health };
+            let middle = pos + DVec3::Y * self.mobs[index].shape().height * 0.5;
+            if let Some(hearts) = crate::particles::damage_hearts(middle, old_health - left) {
+                self.particles.push(hearts);
+            }
             if magic > 0.0 {
                 let shape = self.mobs[index].shape();
                 let mut burst = crate::particles::Burst::new(
@@ -214,9 +220,6 @@ impl Entities {
                 m.vel += push * TICK_RATE;
             }
         }
-        let mut burst = crate::particles::Burst::new(crate::particles::Kind::Poof, centre, 12);
-        burst.spread = DVec3::new(1.2, 0.1, 1.2);
-        self.particles.push(crate::particles::Request::Burst(burst));
     }
 
     /// Wind Burst's blast at `center` on the mobs around it (the attacker is
@@ -233,8 +236,5 @@ impl Entities {
                 m.vel += push * TICK_RATE;
             }
         }
-        let mut burst = crate::particles::Burst::new(crate::particles::Kind::Poof, center, 20);
-        burst.spread = DVec3::splat(1.0);
-        self.particles.push(crate::particles::Request::Burst(burst));
     }
 }

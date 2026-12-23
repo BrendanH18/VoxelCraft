@@ -284,6 +284,8 @@ impl Entities {
                     // Its armor's crack or break.
                     if let Some(cue) = m.wolf_armor.as_mut().and_then(|s| s.cue.take()) {
                         events.push(EntityEvent::Sound { sound: MobSound::Event(cue), pos: m.pos + DVec3::Y });
+                        // v1.14 Track 8: and twenty bits of scute.
+                        self.particles.extend(super::wolf_armor::chips(m.pos + DVec3::Y, m.uid.into()));
                     }
                     let shape = m.shape();
                     let idle = m.nav.is_done();
@@ -620,5 +622,21 @@ mod tests {
         assert_eq!(m.wolf_armor.as_mut().unwrap().cue.take(), Some(Cue::WolfArmorCrack));
         assert_eq!(m.absorb_wolf_armor(100.0, &mut rng), 0.0);
         assert_eq!(m.wolf_armor.as_mut().unwrap().cue.take(), Some(Cue::WolfArmorBreak));
+        // v1.14 Track 8: with twenty bits of scute about its middle.
+        let mut e = Entities::new(1);
+        m.wolf_armor.as_mut().unwrap().cue = Some(Cue::WolfArmorCrack);
+        m.pos = DVec3::new(8.5, 20.0, 8.5);
+        e.mobs.push(m);
+        let mut ev = vec![];
+        e.pets_upkeep(0.05, &Grid::flat(-64), &mut ev);
+        let bits: Vec<_> = e.particles.drain().collect();
+        assert_eq!(bits.len(), 20);
+        for bit in bits {
+            let crate::particles::Request::Item { pos, vel, item } = bit else { panic!("{bit:?}") };
+            assert_eq!(item, crate::item::Item::ARMADILLO_SCUTE);
+            assert!(pos.distance(DVec3::new(8.5, 21.0, 8.5)) < 1.5 && vel.length() < 0.7, "{pos} {vel}");
+        }
+        e.pets_upkeep(0.05, &Grid::flat(-64), &mut ev);
+        assert!(e.particles.is_empty(), "once");
     }
 }

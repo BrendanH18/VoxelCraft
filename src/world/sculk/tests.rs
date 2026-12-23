@@ -53,6 +53,18 @@ fn a_sensor_hears_a_placed_block_and_powers_by_distance() {
     // Chosen on the next tick, arriving after three ticks of travel (floor(3.0)).
     tick(&mut w, 2);
     assert_eq!(phase(&w, P), Phase::Inactive);
+    // v1.14 Track 8: with one `VibrationParticleOption` that gets there with
+    // it (`VibrationSystem.Ticker.trySelectAndScheduleVibration`).
+    use crate::particles::{Detail, Kind, Request};
+    let signals: Vec<_> = w
+        .particles
+        .drain()
+        .filter_map(|r| match r {
+            Request::Burst(b) if b.kind == Kind::Vibration => Some((b.pos, b.count, b.detail)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(signals, [(center(at), 1, Some(Detail::Target { to: center(P), ticks: 3 }))]);
     tick(&mut w, 1);
     assert_eq!(phase(&w, P), Phase::Active);
     let e = w.sculk_entity(P).unwrap();

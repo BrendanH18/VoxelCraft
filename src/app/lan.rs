@@ -838,6 +838,8 @@ fn state_lite(
     json!({"swing":swing.map(|t| r3(t as f64)),"off_swing":off_swing.map(|t| r3(t as f64)),"draw":draw,"draw_off":draw_off,"eat":r3(eating as f64),"id":agent.session.id.0,"name":name,"pos":[r3(p.x), r3(p.y), r3(p.z)],"vel":[0.0, 0.0, 0.0],
         "yaw":r3(agent.session.player.yaw as f64),"pitch":r3(agent.session.player.pitch as f64),"ground":agent.session.player.on_ground,
         "flying":agent.session.player.flying,"sneak":agent.session.player.sneaking,"mode":agent.session.mode.name(),"selected":agent.selected,
+        // v1.14 Track 8: for the dust of their sprint.
+        "sprint":agent.session.player.sprinting,
         "held":stack_appearance(agent.session.inventory.get(agent.selected)),
         "armor":agent.session.inventory.armor.iter().copied().map(stack_appearance).collect::<Vec<_>>(),
         "offhand":stack_appearance(agent.session.inventory.offhand),
@@ -3080,7 +3082,15 @@ impl Game {
                 .map(|m| m.serialize())
                 .collect::<Vec<_>>()
                 .join(";");
-            let arrows:Vec<_>=self.mobs.entities.arrows.iter().filter(|a|a.pos.distance_squared(bot.agent.session.player.pos)<160.0*160.0).take(256).map(|a|json!({"pos":a.pos.to_array(),"previous":a.previous_pos.to_array(),"dir":a.dir.to_array(),"player":a.from_player,"critical":a.critical,"tipped":a.tipped,"potion":a.potion.map(|p|p.0),"effect":a.custom_effect.map(|(e,amp,ticks)|json!([e.id(),amp,ticks])),"fire":a.burning()})).collect();
+            let arrows: Vec<_> = self
+                .mobs
+                .entities
+                .arrows
+                .iter()
+                .filter(|a| a.pos.distance_squared(bot.agent.session.player.pos) < 160.0 * 160.0)
+                .take(256)
+                .map(|a| a.replica())
+                .collect();
             let decor = self.mobs.entities.decor_near(bot.agent.session.player.pos, 160.0, 256);
             // Signs, shelves and chiseled bookshelves near the player, when
             // they changed or the player moved 16 blocks since the last send.
@@ -3989,22 +3999,7 @@ impl Game {
         self.mobs.entities.arrows.clear();
         if let Some(arrows) = snapshot["arrows"].as_array() {
             for a in arrows.iter().take(256) {
-                let (Some(pos), Some(dir)) = (vector(&a["pos"]), vector(&a["dir"])) else { continue };
-                let mut arrow = crate::entity::Arrow::shot(pos - dir * 0.3, dir, 0.0, false);
-                arrow.pos = pos;
-                arrow.previous_pos = vector(&a["previous"]).unwrap_or(pos);
-                arrow.from_player = a["player"] == true;
-                arrow.critical = a["critical"] == true;
-                arrow.tipped = a["tipped"] == true;
-                arrow.set_burning(a["fire"] == true);
-                arrow.potion = a["potion"]
-                    .as_u64()
-                    .filter(|i| *i < voxelcraft::potion::Potion::COUNT as u64)
-                    .map(|i| voxelcraft::potion::Potion(i as u8));
-                // v1.1 Track 3: a mob's custom effect, for its colour (the
-                // snapshot's JSON gains a key that older builds ignore).
-                arrow.custom_effect = crate::entity::Arrow::replica_effect(&a["effect"]);
-                self.mobs.entities.arrows.push(arrow);
+                self.mobs.entities.arrows.extend(crate::entity::Arrow::from_replica(a, vector));
             }
         }
         // Item frames, paintings and armor stands; a shed list keeps the last copy.
@@ -4736,6 +4731,7 @@ impl Game {
         let target_id = self.player(&target).map_or(crate::entity::PlayerId::HOST, |s| s.id);
         // v1.1 Track 3: the mace's Breach lowers the target's armor.
         let breach = if mace { enchants.level(crate::enchant::Enchantment::Breach) } else { 0 };
+        let health = self.player(&target).map_or(0.0, |s| s.vitals.health);
         let hurt = self.hurt_player_breached(&target, damage, (attacker_pos, yaw, extra), fire, attacker_id, breach);
         if let Some(t) = self.player_mut(&target) {
             t.axe_incoming(false);
@@ -4743,6 +4739,10 @@ impl Game {
         let Some((at, thorns, landed)) = hurt else {
             return true;
         };
+        // v1.14 Track 8: the hearts of `Player.damageStatsAndHearts`.
+        let dealt = health - self.player(&target).map_or(0.0, |s| s.vitals.health);
+        let hearts = crate::particles::damage_hearts(at + DVec3::Y * 0.9, dealt);
+        self.mobs.entities.particles.extend(hearts.filter(|_| landed));
         // `Player.attack`: the extra knockback, sweep and post-attack effects
         // (Thorns) follow only a hit `hurtOrSimulate` accepted.
         let (extra, sweep, thorns) = if landed { (extra, sweep, thorns) } else { (0.0, false, [0; 4]) };
@@ -4830,9 +4830,11 @@ impl Game {
             )));
         }
         if critical {
-            let mut burst = crate::particles::Burst::new(crate::particles::Kind::Crit, at + DVec3::Y, 16);
-            burst.spread = DVec3::splat(0.4);
-            self.mobs.entities.particles.push(crate::particles::Request::Burst(burst));
+            // `ClientboundAnimatePacket.CRITICAL_HIT`: three ticks of them, as
+            // about a struck mob.
+            let mut burst = crate::particles::Burst::new(crate::particles::Kind::Crit, at + DVec3::Y * 0.9, 32);
+            burst.spread = DVec3::new(0.15, 0.45, 0.15);
+            self.mobs.entities.particles.push(crate::particles::Request::Tracking(burst));
         }
         // v1.0 second gap round R3: `Player.attack`'s own sounds at the
         // attacker's feet (`nodamage` for a hit the target refused).

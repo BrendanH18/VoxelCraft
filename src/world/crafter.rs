@@ -582,15 +582,9 @@ impl World {
         self.reports.push(To::Near(centre - reach, centre + reach), fact);
         self.queue_dispensed_item(p, facing_code(front), rest);
         self.crafters.events.push(Event { pos: p, cue: Cue::Craft });
-        // `shootParticles(..., WHITE_SMOKE)`: ten puffs out of the front.
-        let centre = p.as_dvec3() + DVec3::splat(0.5) + front.as_dvec3() * 0.61;
-        let across = DVec3::ONE - front.abs().as_dvec3();
-        let mut b = crate::particles::Burst::new(crate::particles::Kind::Smoke, centre, 10);
-        b.spread = across * 0.25;
-        b.velocity = front.as_dvec3() * 0.11;
-        b.velocity_spread = DVec3::splat(0.01) + front.abs().as_dvec3() * 0.05;
-        b.color = Some([0.92, 0.92, 0.92, 1.0]);
-        self.particles.push(crate::particles::Request::Burst(b));
+        // Level event 2010: ten puffs of white smoke out of the front.
+        let side = crate::particles::side_data(front);
+        self.particles.push(crate::particles::Request::event(p, crate::particles::Event::Craft, side));
     }
 
     /// `CrafterBlockEntity.serverTick` for the crafters whose countdown

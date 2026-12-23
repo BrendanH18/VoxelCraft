@@ -1004,14 +1004,8 @@ impl World {
     /// v1.3 Track 4 (AUT-03): level event 2000 (`PARTICLES_SHOOT_SMOKE`),
     /// ten smoke puffs out of the dispenser's nozzle on a successful dispense.
     pub(super) fn dispense_smoke(&mut self, p: IVec3, facing: u8) {
-        let front = r::direction(facing);
-        let centre = p.as_dvec3() + DVec3::splat(0.5) + front.as_dvec3() * 0.7;
-        let across = DVec3::ONE - front.abs().as_dvec3();
-        let mut b = crate::particles::Burst::new(crate::particles::Kind::Smoke, centre, 10);
-        b.spread = across * 0.15;
-        b.velocity = front.as_dvec3() * 0.12;
-        b.velocity_spread = DVec3::splat(0.02) + front.abs().as_dvec3() * 0.06;
-        self.particles.push(crate::particles::Request::Burst(b));
+        use crate::particles::{Event, Request, side_data};
+        self.particles.push(Request::event(p, Event::Dispense, side_data(r::direction(facing))));
     }
 
     fn dispense_sound(

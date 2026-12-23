@@ -535,6 +535,7 @@ impl PlayerSession {
                         return Err("placement intersects a player or occupied partner cell");
                     }
                     if block.is_water() && world.generator.dimension == Dimension::Nether {
+                        world.particles.push(crate::particles::evaporation(at));
                         return Ok(Outcome::WaterEvaporated { player: self.id, cell: at });
                     }
                     (at, block, partner, Kind::Block)
@@ -570,7 +571,7 @@ impl PlayerSession {
         if self.refuses_place(cell, block, held) {
             return Err(super::mod_events::REFUSED);
         }
-        world.touch_redstone_ore(hit);
+        world.strike_redstone_ore(hit);
         if kind == Kind::Block {
             world.before_overworld_place(cell, block);
         }

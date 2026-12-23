@@ -197,6 +197,7 @@ impl Entities {
         if !m.kind.breeding_food(item) || m.frog.as_ref().unwrap().age_locked {
             return false;
         }
+        self.particles.push(crate::particles::sparkle(m.pos, m.shape()));
         let s = m.frog.as_mut().unwrap();
         if !s.age_locked {
             s.age += (GROW_TICKS.saturating_sub(s.age) / 20 / 10) * 20;

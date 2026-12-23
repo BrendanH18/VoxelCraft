@@ -1837,6 +1837,7 @@ impl Entities {
             }
             s.spit_time = 40;
             let spit = super::thrown::Thrown::spit(mouth, target, m.uid, &mut self.rng);
+            let spit_vel = spit.vel / 20.0;
             self.sculk.shot(mouth, crate::world::vibration::EventSource::mob(m.uid));
             // R16c: `Llama.spit`'s `LLAMA_SPIT` (1, `1 ± 0.2`) at the llama.
             let at = m.pos;
@@ -1855,10 +1856,12 @@ impl Entities {
                 s.spit_at = None;
             }
             self.thrown.push(spit);
-            let mut b = crate::particles::Burst::new(crate::particles::Kind::Poof, mouth, 4);
-            b.velocity_spread = DVec3::splat(0.01);
-            b.color = Some([0.95, 0.95, 0.9, 1.0]);
-            self.particles.push(crate::particles::Request::Burst(b));
+            // `LlamaSpit.recreateFromPacket`: seven drops along its way.
+            for i in 0..7 {
+                let way = spit_vel * DVec3::new(0.4 + 0.1 * f64::from(i), 1.0, 0.4 + 0.1 * f64::from(i));
+                let drop = crate::particles::Burst::one(crate::particles::Kind::Spit, mouth, way);
+                self.particles.push(crate::particles::Request::Burst(drop));
+            }
         }
         // Caravans (`LlamaFollowCaravanGoal`, llamas and trader llamas): per
         // llama its uid, position, whether it is leashed (a trader llama on
@@ -2291,6 +2294,7 @@ impl Entities {
                 m.baby = m.age < 0;
                 consume = true;
             }
+            let grew = consume && growth > 0;
             let max = max_temper(kind);
             if m.health < max_health || !s.tame && s.temper < max {
                 m.health = (m.health + heal).min(max_health);
@@ -2307,6 +2311,10 @@ impl Entities {
             // food did something.
             let source = super::warden::mob_source(m);
             self.sculk.post(m.pos, crate::world::vibration::GameEvent::Eat, source, None);
+            // v1.14 Track 8: with a sparkle over a foal it makes older.
+            if grew {
+                self.particles.push(crate::particles::sparkle(m.pos, m.shape()));
+            }
             // R16b: and plays `getEatingSound` (1, `1 ± 0.2`).
             let eat = match kind {
                 MobKind::Horse if m.baby => Some(crate::event_cues::Cue::BabyHorseEat),
@@ -2919,6 +2927,12 @@ mod tests {
         assert!(e.use_mount(DVec3::new(5., 140.5, 3.), DVec3::Z, 5., PlayerId::HOST, &mut inv, 0, false));
         assert_eq!(e.mobs[0].health, 9.);
         assert_eq!(e.mobs[0].age, -22800);
+        // v1.14 Track 8: `AbstractHorse.handleEating`'s one sparkle.
+        let sparkle = |r: crate::particles::Request| {
+            matches!(r, crate::particles::Request::Burst(b)
+                if (b.kind, b.count) == (crate::particles::Kind::HappyVillager, 1))
+        };
+        assert_eq!(e.particles.drain().filter(|r| sparkle(*r)).count(), 1);
         assert_eq!(e.mobs[0].mount.as_ref().unwrap().temper, 5);
         assert_eq!(e.mount_for_player(PlayerId::HOST), None);
         assert_eq!(inv.get(0).unwrap().count, 1);

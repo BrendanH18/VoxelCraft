@@ -1057,13 +1057,13 @@ impl Game {
                         bot.agent.session.axolotl_support(pos);
                     }
                 }
-                EntityEvent::PotionSplashed { pos, colour } => {
-                    let mut burst = crate::particles::Burst::new(crate::particles::Kind::Effect, pos, 40);
-                    burst.spread = DVec3::splat(0.4);
-                    burst.velocity_spread = DVec3::splat(0.12);
-                    burst.color =
-                        Some([colour[0] as f32 / 255.0, colour[1] as f32 / 255.0, colour[2] as f32 / 255.0, 1.0]);
-                    self.world.particles.push(crate::particles::Request::Burst(burst));
+                EntityEvent::PotionSplashed { pos, colour, instant } => {
+                    use crate::particles::{Event, Request};
+                    // v1.14 Track 8: level events 2002 and 2007.
+                    let event = if instant { Event::InstantSplash } else { Event::Splash };
+                    let [r, g, b] = colour.map(u32::from);
+                    let cell = pos.floor().as_ivec3();
+                    self.world.particles.push(Request::event(cell, event, r << 16 | g << 8 | b));
                     // `SPLASH_POTION_BREAK` plays in `NEUTRAL` (R16b: its own
                     // event, no longer the glass's break).
                     self.audio.play_event(voxelcraft::event_cues::Cue::SplashPotionBreak, Some(pos), None);
@@ -1312,15 +1312,9 @@ impl Game {
                             continue;
                         }
                         // R4: `Cushion.dropItem`: `CUSHION_BREAK` (1, 1) and
-                        // ten of its wool's block particles (shown here as
-                        // the wool's breaking burst at its cell).
-                        MobSound::CushionBroken(colour) => {
-                            let dye = crate::color::DyeColor::ALL[usize::from(colour.min(15))];
-                            let wool = crate::world::block::Block::wool(dye);
-                            self.world.particles.push(crate::particles::Request::Break {
-                                cell: pos.floor().as_ivec3(),
-                                block: wool,
-                            });
+                        // ten of its wool's block particles, which the
+                        // entity asks for (v1.14 Track 8).
+                        MobSound::CushionBroken(_) => {
                             let cue = crate::audio::building::Cue::CushionBreak;
                             let source = crate::audio::SoundSource::Neutral;
                             self.audio.play_in(source, Sound::Building(cue), Some(pos), 1.0, (1.0, 1.0));
@@ -1777,13 +1771,20 @@ impl Game {
                 // v1.0 second gap round R12b: `ZombieAttackTurtleEggGoal`'s
                 // `removeBlock` (no drops; its goal checked `mobGriefing`).
                 EntityEvent::ZombieBrokeEgg { cell } => {
-                    if let Some(block) = self
-                        .world
-                        .get_block(cell)
-                        .filter(|&b| crate::world::overworld_blocks::egg_stage(b).is_some())
-                    {
+                    let egg = self.world.get_block(cell);
+                    if egg.is_some_and(|b| crate::world::overworld_blocks::egg_stage(b).is_some()) {
                         self.world.set_block(cell, crate::world::block::Block::AIR);
-                        self.world.particles.push(crate::particles::Request::Break { cell, block });
+                        // v1.14 Track 8: twenty puffs from its foot, not the
+                        // egg's crumbs (`RemoveBlockGoal.tick`).
+                        use crate::particles::{Burst, Kind, Request};
+                        let foot = cell.as_dvec3() + glam::DVec3::new(0.5, 0.0, 0.5);
+                        self.world.particles.push(Request::Burst(Burst::sent(
+                            Kind::Poof,
+                            foot,
+                            20,
+                            glam::DVec3::splat(0.02),
+                            0.15,
+                        )));
                         // R16c: `Zombie.playBreakSound`: `TURTLE_EGG_BREAK`
                         // (0.7, 0.9–1.1; the block's break stood in).
                         let at = cell.as_dvec3() + glam::DVec3::splat(0.5);
@@ -2203,6 +2204,12 @@ impl Game {
         // walls about to go still shield them, then break the blocks and set
         // the fires, which a blast that leaves the blocks has too.
         let cells = find(&mut self.world, blast.destroys_blocks || fire);
+        // v1.14 Track 8: a blast that leaves the blocks throws out as much.
+        let reached = match cells.is_empty() {
+            true => self.world.foresee(|w| find(w, true).len()),
+            false => cells.len(),
+        };
+        self.mobs.entities.particles.push(crate::particles::blast(center, power, reached));
         // v1.0 gap Track 8f: whoever was behind the blast (TNT's owner, a
         // ghast) is the attacker of every mob and player it hurts.
         let flags = (credit_player, blast.destroys_blocks);

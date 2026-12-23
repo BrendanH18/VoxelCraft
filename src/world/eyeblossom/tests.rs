@@ -78,6 +78,14 @@ fn eyeblossoms_follow_the_overworld_clock_and_ripple_through_patches() {
     w.set_bee_clock(Dimension::Overworld, 18000);
     assert!(w.tick_eyeblossom(flowers[0], CLOSED));
     assert_eq!(w.get_block(flowers[0]), Some(OPEN));
+    // v1.14 Track 8: `Type.spawnTransformParticle` sends its wisp once.
+    use crate::particles::{Event, Request};
+    match w.particles.drain().collect::<Vec<_>>()[..] {
+        [Request::Event { pos, event: Event::Eyeblossom, data: 1 }] => {
+            assert_eq!(pos, flowers[0].as_dvec3() + glam::DVec3::splat(0.5));
+        }
+        ref other => panic!("{other:?}"),
+    }
     // Neighbours within three blocks open on scheduled ticks 5d..=10d later,
     // and each passes it on in turn.
     for _ in 0..4 {

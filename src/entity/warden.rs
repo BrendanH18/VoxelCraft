@@ -869,7 +869,9 @@ impl Entities {
         s.tendril = s.tendril.saturating_sub(1);
         s.heart = s.heart.saturating_sub(1);
         // `Warden.tick`: the vibration ticker, then persistence.
-        if let Some(info) = s.vibration.tick(now, |d| d.floor().max(0.0) as u32, true) {
+        let heard = s.vibration.tick(now, |d| d.floor().max(0.0) as u32, true);
+        self.particles.extend(s.vibration.signal(self.mobs[i].look_eye()));
+        if let Some(info) = heard {
             self.warden_receive(i, s, ctx, info);
         }
         if self.mobs[i].persistent {
@@ -1175,10 +1177,9 @@ impl Entities {
         let dir = delta.normalize_or_zero();
         let steps = delta.length().floor() as i32 + 7;
         for k in 1..steps {
-            let mut b = crate::particles::Burst::new(crate::particles::Kind::Effect, source + dir * f64::from(k), 1);
-            b.color = Some([0.55, 0.85, 0.95, 1.0]);
-            b.forced = true;
-            w.particles.push(crate::particles::Request::Burst(b));
+            let at = source + dir * f64::from(k);
+            let boom = crate::particles::Burst::new(crate::particles::Kind::SonicBoom, at, 1);
+            w.particles.push(crate::particles::Request::Burst(boom));
         }
         let uid = m.uid;
         self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Warden(Cue::SonicBoom), pos: source });

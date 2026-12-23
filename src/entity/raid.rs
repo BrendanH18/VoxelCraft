@@ -855,6 +855,28 @@ pub enum Outcome {
     Horn { player: PlayerId, at: DVec3 },
 }
 
+/// v1.14 Track 8: `BellBlockEntity.showBellParticles`: motes a block out of
+/// the bell at `bell` toward each of `raiders`, fewer the more there are who
+/// `heard` it, each a shade on from the last.
+fn bell_motes(
+    bell: IVec3,
+    raiders: impl Iterator<Item = DVec3>,
+    heard: usize,
+) -> impl Iterator<Item = crate::particles::Request> {
+    use crate::particles::{Burst, Kind, Request};
+    let corner = bell.as_dvec3();
+    let each = ((heard as i32 - 21) / -2).clamp(3, 15);
+    let toward = raiders.flat_map(move |r| {
+        let way = (r - corner).with_y(0.0).normalize_or_zero();
+        std::iter::repeat_n(corner + DVec3::splat(0.5) + way, each as usize)
+    });
+    toward.zip(1u32..).map(|(at, n)| {
+        let color = 16_700_985 + 5 * n;
+        let channel = |shift: u32| (color >> shift & 0xff) as f32 / 255.0;
+        Request::Burst(Burst::new(Kind::Effect, at, 1).tinted([channel(16), channel(8), channel(0), 1.0]))
+    })
+}
+
 /// A ringing bell's resonance (`BellBlockEntity`): the raiders it may light.
 #[derive(Clone, Debug, PartialEq)]
 struct Resonance {
@@ -2081,6 +2103,7 @@ impl Entities {
             return;
         }
         let mut bells = std::mem::take(&mut self.raids.bells);
+        let particles = &mut self.particles;
         bells.retain_mut(|b| {
             b.ticks += 1;
             let center = b.pos.as_dvec3() + DVec3::splat(0.5);
@@ -2108,6 +2131,11 @@ impl Entities {
                     *t += 1;
                 } else {
                     let glow = raider_within(BELL_HIGHLIGHT_RADIUS);
+                    let living = b.nearby.iter().filter_map(|&u| mobs.iter().find(|m| m.uid == u));
+                    let heard =
+                        living.filter(|m| m.pos.distance_squared(center) < BELL_HIGHLIGHT_RADIUS.powi(2)).count();
+                    let raiders = mobs.iter().filter(|m| glow.contains(&m.uid)).map(|m| m.pos);
+                    particles.extend(bell_motes(b.pos, raiders, heard));
                     for m in &mut self.mobs {
                         if glow.contains(&m.uid) {
                             m.effects.add(Effect::Glowing, 0, BELL_GLOW_TICKS);
@@ -2253,6 +2281,13 @@ impl Entities {
                 }
                 continue;
             };
+            // v1.14 Track 8: `Villager.customServerAiStep`: one tick in 100
+            // of an undecided raid it sweats (entity event 42).
+            if !raid.is_over() && self.rng.next_int(100) == 0 {
+                let m = &self.mobs[i];
+                let sweat = crate::particles::about_body(crate::particles::Kind::Splash, m.pos, m.shape(), 5, 1.0);
+                self.particles.push(sweat);
+            }
             let left = alive.iter().find(|a| a.0 == raid.id).map_or(0, |a| a.1);
             let pre_raid = !raid.first_wave_spawned() || raid.between_waves(left);
             let (victory, over, stopped) = (raid.is_victory(), raid.is_over(), raid.is_stopped());

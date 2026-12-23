@@ -892,7 +892,7 @@ impl Thrown {
     /// the bottle's colour) and 1053 (the splash sound), then the
     /// experience as orbs thrown along `toward`.
     fn bottle_burst(&self, pos: DVec3, toward: DVec3, rng: &mut Rng, events: &mut Vec<EntityEvent>) {
-        events.push(EntityEvent::PotionSplashed { pos, colour: BOTTLE_COLOUR });
+        events.push(EntityEvent::PotionSplashed { pos, colour: BOTTLE_COLOUR, instant: false });
         events.push(EntityEvent::ExperienceBurst { pos, toward, points: bottle_experience(rng) });
     }
 
