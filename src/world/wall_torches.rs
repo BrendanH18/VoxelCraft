@@ -64,6 +64,11 @@ pub const fn block(soul: bool, facing: Facing) -> Block {
     Block(if soul { SOUL_FIRST } else { FIRST } + facing_index(facing))
 }
 
+/// A torch or soul torch, on the floor or a wall.
+pub const fn is_torch(b: Block) -> bool {
+    owns(b.0) || b.0 == Block::TORCH.0 || b.0 == SOUL_TORCH.0
+}
+
 /// The standing torch a wall torch shares its properties and item with.
 pub const fn alias(id: u16) -> Option<u16> {
     if !owns(id) {

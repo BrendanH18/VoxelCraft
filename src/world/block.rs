@@ -3211,6 +3211,13 @@ impl Block {
         self.info().solid
     }
 
+    /// v1.14 Track 1: whether something in flight can hit this block. Petals
+    /// and leaf litter are `noCollision`, and their registry says solid only
+    /// because world generation asks it.
+    pub fn stops_flight(self) -> bool {
+        self.is_solid() && super::petals::state(self).is_none()
+    }
+
     pub fn name(self) -> &'static str {
         // v1.13 Track 1: a mod's block goes by its id, `gems:ruby_ore`.
         if crate::mods::content::owns_state(self.0) {

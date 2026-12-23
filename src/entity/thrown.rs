@@ -215,7 +215,7 @@ fn face_hit<W: BlockSource + ?Sized>(world: &W, from: DVec3, to: DVec3) -> (DVec
         let mut normal = DVec3::ZERO;
         normal[axis] = -step;
         last = Some((from + delta * t, normal));
-        if world.block(cell.as_ivec3()).is_some_and(|block| block.is_solid()) {
+        if world.block(cell.as_ivec3()).is_some_and(|block| block.stops_flight()) {
             break;
         }
     }
@@ -488,7 +488,7 @@ impl Thrown {
         let mut spat = None;
         for _ in 0..steps {
             let next = self.pos + delta / steps as f64;
-            if world.block(next.floor().as_ivec3()).is_some_and(|b| b.is_solid()) {
+            if world.block(next.floor().as_ivec3()).is_some_and(|b| b.stops_flight()) {
                 // v1.0 gap Track 8d: `Projectile.onHitBlock`'s
                 // `onProjectileHit` (a burning one lights candles and
                 // campfires and primes TNT).
@@ -1001,6 +1001,26 @@ mod tests {
         let pig = fly(Mob::new(MobKind::Pig, DVec3::new(1.4, 0.0, 0.5), 0.0), &mut rng);
         assert_eq!(pig.health, MobKind::Pig.max_health());
         assert!(pig.vel.x.abs() > 0.1 || pig.vel.z.abs() > 0.1);
+    }
+
+    /// v1.14 Track 1: a bed of petals has no collision, so what is thrown
+    /// over one meets nothing in its cell.
+    #[test]
+    fn a_snowball_flies_over_petals() {
+        let mut world = Grid::flat(0);
+        for x in 1..=6 {
+            world.set(glam::IVec3::new(x, 0, 0), crate::world::overworld_blocks::PINK_PETALS);
+        }
+        let mut rng = Rng::new(3);
+        let from = DVec3::new(0.2, 0.6, 0.5);
+        let mut t = Thrown::launch(Kind::Snowball, PlayerId::HOST, from, DVec3::X, DVec3::ZERO, &mut rng);
+        let index = super::super::mob_index::MobIndex::default();
+        let mut events = Vec::new();
+        while t.update(
+            &mut ProjectileTick::at(&world, &ctx(vec![]), &mut [], &Default::default(), &mut rng, &mut events),
+            &index,
+        ) {}
+        assert!(t.pos.x > 4.0, "it fell to the ground, not onto the bed's cell: {}", t.pos);
     }
 
     #[test]

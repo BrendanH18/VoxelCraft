@@ -646,7 +646,7 @@ impl Sculk {
         let step = heading.normalize_or_zero() * 0.1;
         let ahead = || {
             let cells = (1..=10).map(|i| (pos + step * f64::from(i)).floor().as_ivec3());
-            cells.filter_map(there).find(|(_, b)| b.is_solid())
+            cells.filter_map(there).find(|(_, b)| b.stops_flight())
         };
         self.tell_hit(pos, struck.or_else(ahead), None, source);
     }

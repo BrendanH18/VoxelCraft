@@ -37,3 +37,14 @@ fn the_shape_and_the_flame_sit_against_the_wall() {
     near(flame_place(Some(Facing::North)), DVec3::new(0.5, 0.92, 0.77));
     near(flame_place(None), DVec3::new(0.5, 0.7, 0.5));
 }
+
+/// `TorchBlock.SHAPE`, `Block.column(4, 0, 10)`, for both torches: the
+/// crosshair passes beside the stick to what is behind it.
+#[test]
+fn a_standing_torch_is_picked_by_its_stick() {
+    use crate::world::shape;
+    for torch in [Block::TORCH, SOUL_TORCH] {
+        let boxes = shape::outline(torch, |_| Block::AIR, Block::AIR);
+        assert_eq!(boxes.as_slice(), [b16([6, 0, 6], [10, 10, 10])], "{}", torch.name());
+    }
+}

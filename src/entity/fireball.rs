@@ -160,7 +160,7 @@ impl Fireball {
         let steps = (delta.length() / STEP).ceil().max(1.0) as u32;
         for _ in 0..steps {
             let next = self.pos + delta / steps as f64;
-            if world.block(next.floor().as_ivec3()).is_some_and(|b| b.is_solid()) {
+            if world.block(next.floor().as_ivec3()).is_some_and(|b| b.stops_flight()) {
                 // v1.0 gap Track 8d: `Projectile.onHitBlock`'s
                 // `onProjectileHit` first; a fireball is always on fire
                 // (`AbstractHurtingProjectile.shouldBurn`), so it lights a

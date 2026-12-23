@@ -756,7 +756,7 @@ fn outline_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below: 
     let bx = match block {
         Block::TALL_GRASS | Block::FERN => b([2, 0, 2], [14, 13, 14]),
         Block::DANDELION | Block::POPPY | Block::BLUE_ORCHID => b([5, 0, 5], [11, 10, 11]),
-        Block::TORCH => b([6, 0, 6], [10, 10, 10]),
+        Block::TORCH | super::nether_biome_blocks::SOUL_TORCH => b([6, 0, 6], [10, 10, 10]),
         b0 if b0.is_sapling() => b([2, 0, 2], [14, 12, 14]),
         b0 if b0.is_mushroom() => b([5, 0, 5], [11, 6, 11]),
         _ => b([0; 3], [16, 16 - block.top_drop(), 16]),
