@@ -156,8 +156,6 @@ The counts, places, speeds and chances are from the Java methods, and
 
 - **`elder_guardian`**: the curse shows the guardian's face, but `/particle`
   can't make it.
-- **LAN**: guests don't see the smoke of food on a campfire, because the
-  food isn't in what they are sent.
 - **Shulker bullets** can't be hit, so they have no burst when they are.
 - **`vibration` to something that moves** flies to where it was.
 - **Barrier and light blocks** aren't in the game, so nothing marks them.

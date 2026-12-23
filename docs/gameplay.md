@@ -455,7 +455,8 @@ at. A CLI agent in Spectator mode uses `attack` for the same click, and
   stages, sometimes grows a sapling at once, and sprouts short grass, tall
   grass and the biome's own flowers around a grass block. It spreads moss
   and pale moss with their plants, makes short grass and ferns tall, and
-  adds one or two stalks to bamboo. Used on a block under
+  short dry grass tall in its own cell (v1.14; tall dry grass was two blocks
+  high before), and adds one or two stalks to bamboo. Used on a block under
   water, it grows seagrass on the bed around, and corals too in a warm
   ocean. A dispenser does the same in the water in front of it. Crops and saplings
   grow with open sky or block light of at least 9, including torchlight
@@ -469,7 +470,9 @@ at. A CLI agent in Spectator mode uses `attack` for the same click, and
   you place stay. So do leaves that never had a log, such as hedges in
   older worlds, until a log near them goes. A cactus stands on sand or
   another cactus, with nothing solid and no lava beside it; it grows to 3
-  blocks and may flower. A block placed beside it breaks it. Bamboo grows to
+  blocks and may flower. A block placed beside it breaks it. Its sides are a
+  pixel in from its cell, so it hides nothing beside or under it and lets
+  light by. Bamboo grows to
   12 to 16 stalks. Ice melts in block light above 10. A dirt path turns to
   dirt under a solid block, but not under a fence gate.
 - Tall grass, ferns, dandelions, poppies and blue orchids (flowers grow in
@@ -531,6 +534,10 @@ at. A CLI agent in Spectator mode uses `attack` for the same click, and
   campfires. A body with its head in a solid block suffocates, 1 every
   0.5 s: falling sand and gravel can bury a player, and make traps for
   mobs. Leaves, glass and single slabs smother nobody
+- A monster spawner shows the mob it makes, turning in its cage, faster as
+  the next one comes near, while a player is within 16 blocks (v1.14). A
+  spawner put down new is an empty cage until a spawn egg is used on it.
+  Food on a campfire lies where it was put, and guests see it too
 - The void: under each dimension lies nothing. 64 blocks below its lowest
   block (y = -128 in the Overworld, y = -64 in the Nether and the End) the
   void takes 4 every 0.5 s from every living thing, in Creative too, and no

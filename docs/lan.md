@@ -473,6 +473,13 @@ binary framing:
   changes or the player has moved 16 blocks since the last send;
 - the sides of the decorated pots within 160 blocks that aren't four
   bricks (the 128 nearest, `x,y,z=sides`), sent when they change (v1.2);
+- the food on the campfires within 160 blocks (`campfires`: each cell with
+  its four stacks, not how far done they are) and the mobs in the spawners
+  and trial spawners there (`cages`: the mob, and for a spawner how many
+  waits it has begun and the ticks left of the last), the 128 nearest of
+  each, sent when they change (v1.14). The guest draws them, turns the mobs
+  and makes their smoke itself. Both are optional fields: an older host
+  sends neither and an older guest ignores them;
 - an overlay message for the player, once: the "… is locked!" of a lock
   that refused them (Java's `sendOverlayMessage`, v1.2);
 - a request to open the sign editor (Java's `openTextEdit`) after the player
