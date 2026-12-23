@@ -216,6 +216,17 @@ fn a_loaded_crossbow_lists_what_it_holds() {
         "crossbow[charged_projectiles=[{id:\"tipped_arrow\",components:{potion_contents:{potion:\"night_vision\"}}}]]",
     );
     check(&tipped, &PLAYER, &[("Projectile: [Arrow of night vision]", WHITE), ("  Night Vision (00:22)", GRAY)]);
+    // `ItemStack.getDisplayName`: the name in its rarity's colour, and in
+    // italics when it is the stack's own. What it holds in turn is indented.
+    let nested = given(
+        "crossbow[charged_projectiles=[{id:\"crossbow\",components:{rarity:\"epic\",custom_name:\"Bow\",\
+         charged_projectiles:[{id:\"arrow\"}]}}]]",
+    );
+    let shown = lines(&nested, &PLAYER);
+    check(&nested, &PLAYER, &[("Projectile: [Bow]", WHITE), ("  Projectile: [Arrow]", GRAY)]);
+    let style = |at| shown[0].text.style_at(at);
+    assert_eq!((style(0).color, style(12).color), (None, Some(crate::text::LIGHT_PURPLE)));
+    assert!(style(13).is_italic() && !style(12).is_italic());
 }
 
 #[test]

@@ -17869,6 +17869,171 @@
     "--command",
     "/setblock 4 152 6 redstone_block"
    ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "mode": "survival",
+   "pose": [0.5, 160, 0.5, 90, -20],
+   "name": "tooltip-wrapped",
+   "description": "A pickaxe with a long name and long lore: both wrap at Java's 170 pixels, with the gap under the whole name.",
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/give @s diamond_pickaxe[custom_name=\"The Pickaxe of a Very Long Northern Winter Night\",lore=[\"Cut from the ice of a lake that never thaws, and kept by the miners of the north.\"],unbreakable={}]",
+    "--cursor",
+    "423,561",
+    "--open-inventory"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "mode": "survival",
+   "pose": [0.5, 160, 0.5, 90, -20],
+   "name": "tooltip-crossbow",
+   "description": "A loaded crossbow in the last hotbar slot: what it holds, each with its own lines, on the left of the mouse where the right has no room.",
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/item replace entity @s hotbar.8 with crossbow[enchantments={multishot:1,quick_charge:3},charged_projectiles=[{id:\"firework_rocket\",components:{fireworks:{flight_duration:2,explosions:[{shape:\"star\",colors:[16711680],has_trail:true}]}}},{id:\"tipped_arrow\",components:{potion_contents:{potion:\"strong_slowness\"}}},{id:\"arrow\"},{id:\"arrow\"}]]",
+    "--cursor",
+    "855,561",
+    "--open-inventory"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "mode": "survival",
+   "pose": [0.5, 160, 0.5, 90, -20],
+   "name": "tooltip-recipe",
+   "description": "The recipe book with the mouse on a recipe: the whole tooltip of what it makes.",
+   "args": [
+    "--give",
+    "iron_ingot,24",
+    "--give",
+    "stick,16",
+    "--cursor",
+    "196,262",
+    "--open-recipe-book"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "name": "carved-pumpkins-babies",
+   "mode": "creative",
+   "hud": false,
+   "time": 0.75,
+   "description": "Grown and baby zombies, villagers and piglins with pumpkins, and a baby zombie with a skull, turned aside at midnight by glowstone: a baby's head items are smaller, as its head is.",
+   "pose": [0.5, 152.4, 11.5, 90, -14],
+   "fill": [
+    [
+     -8,
+     150,
+     9,
+     8,
+     150,
+     24,
+     "grass"
+    ]
+   ],
+   "place": [
+    "-4,150,14,glowstone",
+    "0,150,14,glowstone",
+    "4,150,14,glowstone"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--command",
+    "/summon zombie -3.4 151 16.5 {Rotation:[140f,0f],equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/summon zombie -2.2 151 15 {Rotation:[140f,0f],IsBaby:1b,equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/summon villager -0.6 151 16.5 {Rotation:[215f,0f],equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/summon villager 0.5 151 15 {Rotation:[215f,0f],Age:-24000,equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/summon piglin 2.2 151 16.5 {Rotation:[200f,0f],equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/summon piglin 3.2 151 15 {Rotation:[150f,0f],IsBaby:1b,equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/summon zombie 4.6 151 15 {Rotation:[200f,0f],IsBaby:1b,equipment:{head:{id:\"minecraft:skeleton_skull\",count:1}}}"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "name": "carved-pumpkin-behind",
+   "mode": "survival",
+   "hud": false,
+   "time": 0.5,
+   "description": "The player from behind at dusk, looking down, with a carved pumpkin on the head and netherite below it.",
+   "pose": [0.5, 151, 0.5, 60, -35],
+   "fill": [
+    [
+     -6,
+     150,
+     -8,
+     6,
+     150,
+     8,
+     "grass"
+    ]
+   ],
+   "args": [
+    "--allow-commands",
+    "--camera",
+    "third",
+    "--wear",
+    "netherite_chestplate",
+    "--wear",
+    "netherite_leggings",
+    "--command",
+    "/item replace entity @s armor.head with carved_pumpkin"
+   ]
   }
  ]
 }

@@ -335,29 +335,31 @@ impl Lines {
         while i < all.len() {
             let one = &all[i];
             let run = all[i..].iter().take_while(|p| *p == one).count();
-            let name = hover_name(one).words().into_owned();
-            self.push(
-                match run {
-                    1 => translated(
-                        "item.minecraft.crossbow.projectile.single",
-                        "Projectile: %s",
-                        &[format!("[{name}]")],
-                    ),
-                    n => {
-                        let args = [n.to_string(), name];
-                        translated("item.minecraft.crossbow.projectile.multiple", "Projectile: %s x %s", &args)
-                    }
-                },
-                WHITE,
-            );
+            let mut name = if run == 1 { title(one) } else { hover_name(one) };
+            let line = if run == 1 {
+                // `ItemStack.getDisplayName`: in brackets, in the rarity's
+                // colour.
+                let mut shown = Text::plain("[");
+                shown.append(&name);
+                shown.append(&Text::plain("]"));
+                name = shown.under(&Style::color(one.rarity().color()));
+                translated("item.minecraft.crossbow.projectile.single", "Projectile: %s", &["\0".into()])
+            } else {
+                let args = [run.to_string(), "\0".into()];
+                translated("item.minecraft.crossbow.projectile.multiple", "Projectile: %s x %s", &args)
+            };
+            let (before, after) = line.split_once('\0').unwrap_or((&line, ""));
+            let mut text = Text::plain(before);
+            text.append(&name);
+            text.append(&Text::plain(after));
+            self.0.push(Line { text, colour: WHITE });
             let mut inner = Lines::default();
-            // A projectile that is itself loaded shows no further.
-            if one.item != Item::CHARGED_CROSSBOW {
-                inner.details(one, &Viewer::default());
-            }
+            inner.details(one, &Viewer::default());
             for line in inner.0 {
                 let mut text = Text::plain("  ");
-                text.append(&line.text.under(&Style::color(line.colour)));
+                // A line of no colour of its own takes the grey.
+                let own = if line.colour == WHITE { Style::default() } else { Style::color(line.colour) };
+                text.append(&line.text.under(&own));
                 self.0.push(Line { text, colour: GRAY });
             }
             i += run;

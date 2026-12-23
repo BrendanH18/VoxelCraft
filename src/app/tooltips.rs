@@ -135,13 +135,17 @@ impl Game {
     /// ghost (`RecipeButton.createTooltip`, `GhostSlots.getTooltip`), with
     /// `more` after the item's own lines.
     pub(super) fn recipe_tooltip(&self, ui: &mut Ui, stack: Stack, more: Option<&str>) {
-        let hidden = voxelcraft::inventory::extra::hides_tooltip(&stack);
-        let mut lines = if hidden { Vec::new() } else { self.tooltip_lines(&stack, false, &self.session, Vec::new()) };
-        lines.extend(more.map(Text::plain));
-        if lines.is_empty() {
-            return;
+        let tip = self.recipe_tip(&stack, more);
+        if !tip.lines.is_empty() {
+            self.draw_item_tip(ui, stack, None, &tip);
         }
-        self.draw_item_tip(ui, stack, None, &Tip::of_item(&stack, lines));
+    }
+
+    fn recipe_tip(&self, stack: &Stack, more: Option<&str>) -> Tip {
+        let hidden = voxelcraft::inventory::extra::hides_tooltip(stack);
+        let mut lines = if hidden { Vec::new() } else { self.tooltip_lines(stack, false, &self.session, Vec::new()) };
+        lines.extend(more.map(Text::plain));
+        Tip::of_item(stack, lines)
     }
 
     fn draw_item_tip(&self, ui: &mut Ui, stack: Stack, hovered: Option<SlotRef>, tip: &Tip) {
@@ -194,5 +198,38 @@ mod tests {
         assert_eq!(wrapped[2..], ["", "Sharp"]);
         let (whole, rows) = shown("stick[tooltip_display={split_lines:false}]");
         assert_eq!((whole, rows), (vec![title.to_owned(), String::new(), "Sharp".to_owned()], 1));
+    }
+    /// `RecipeButton.createTooltip` and `GhostSlots.getTooltip`: the whole
+    /// tooltip of what a recipe makes or needs, and the button's own line.
+    #[test]
+    fn recipes_show_whole_tooltips() {
+        use crate::app::recipe_book::Hint;
+        use crate::app::server::tests::start_test_server;
+        use crate::item::Item;
+        use voxelcraft::crafting::book::{MORE_RECIPES, RecipeId};
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target/test-servers")
+            .join(format!("recipe-tips-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut game = start_test_server(&dir);
+        let sword = voxelcraft::agent::item_argument::parse("iron_sword").unwrap();
+        let words = |tip: Tip| tip.lines.iter().map(|l| l.words().into_owned()).collect::<Vec<_>>();
+        let own = ["Iron sword", "", "When in Main Hand:", " 6 Attack Damage", " 1.6 Attack Speed"];
+        assert_eq!(words(game.recipe_tip(&sword, None)), own);
+        let many = words(game.recipe_tip(&sword, Some(MORE_RECIPES)));
+        assert_eq!((&many[..5], many[5].as_str()), (&own[..], "Right-Click for More"));
+
+        // The ghosts of a stick's recipe on the inventory's grid.
+        game.server = None;
+        game.inventory_open = true;
+        game.recipe_book.ghost = RecipeId::from_builtin_name("stick");
+        let ghost = |slot| match game.ghost_tooltip(Some(slot)) {
+            Some(Hint::Item(stack, None)) => Some(stack.item),
+            _ => None,
+        };
+        assert_eq!(ghost(SlotRef::CraftResult), Some(Item::STICK));
+        assert!(ghost(SlotRef::Craft(0)).is_some_and(|i| i.name().contains("planks")));
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
