@@ -229,7 +229,7 @@ fn world_rules_after_time(
     world.tick_inhabited_time();
     world.tick_precipitation(random_tick_speed);
     world.tick_random_rules(TICK_SECONDS, player, random_tick_speed, fire_tick);
-    world.tick_leaf_decay(TICK_SECONDS);
+    world.tick_leaves();
     world.flush_redstone_changes();
     mark(4);
     world.run_block_events();
@@ -332,7 +332,7 @@ fn unattended_world_rules_after_time(
     world.update_block_light_within(LIGHT_TICK_BUDGET);
     world.tick_precipitation(random_tick_speed);
     world.tick_random_rules(TICK_SECONDS, nowhere, random_tick_speed, fire_tick);
-    world.tick_leaf_decay(TICK_SECONDS);
+    world.tick_leaves();
     world.flush_redstone_changes();
     world.run_block_events();
     if entities && pistons {

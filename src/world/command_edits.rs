@@ -64,7 +64,11 @@ impl World {
             } else {
                 0
             };
-        self.edit_exact_flags(p, block, flags)
+        let changed = self.edit_exact_flags(p, block, flags);
+        if changed && !strict {
+            self.growth_placed_by_command(p);
+        }
+        changed
     }
 
     /// StructureTemplate clears a block entity before installing the

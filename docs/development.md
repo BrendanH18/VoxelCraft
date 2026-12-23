@@ -376,7 +376,7 @@ The example streams terrain and advances 200 fixed gameplay ticks without
 creating a window, GPU, audio device or render meshes. It runs faster than
 real time and does not write saves. `World::new_headless` disables mesh jobs;
 `simulation::tick_world` advances fluids, falling blocks, furnaces, fire,
-random block ticks and leaf decay. `simulation::tick_player` uses the same
+random block ticks and cut-off leaves. `simulation::tick_player` uses the same
 movement and survival code as singleplayer.
 
 The desktop loop uses `FixedClock` at 20 Hz (50 ms), matching Java's normal

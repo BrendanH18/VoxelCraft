@@ -79,6 +79,7 @@ pub mod mob_steps;
 pub(crate) mod mod_events;
 pub mod model;
 mod monster_spawns;
+pub(crate) use monster_spawns::legacy_solid;
 pub mod mooshroom;
 pub mod motion;
 mod mount_feeding;

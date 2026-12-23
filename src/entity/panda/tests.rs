@@ -163,6 +163,13 @@ fn panda_breeding_needs_one_bamboo_in_the_reference_box_and_reports_unhappiness(
         assert_eq!(m.panda_breed_allowed(&w), allowed);
         assert_eq!(m.panda.as_ref().unwrap().unhappy, if allowed { 0 } else { 32 });
     }
+    // v1.14 Track 2: `is(Blocks.BAMBOO)`: a stalk of any age, leaves and stage.
+    for b in [o::THIN_BAMBOO, crate::world::growth_states::bamboo_state(1, 2, 1)] {
+        let mut w = world();
+        w.0.set(IVec3::new(2, 1, 2), b);
+        let mut m = Mob::new(MobKind::Panda, DVec3::new(0.5, 1.0, 0.5), 0.0);
+        assert!(m.panda_breed_allowed(&w), "{b:?}");
+    }
     let mut e = Entities::new(13);
     let mut w = world();
     panda(&mut e, DVec3::new(0.5, 1.0, 0.5));

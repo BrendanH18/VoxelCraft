@@ -335,7 +335,7 @@ fn classify(b: Block, tagged: &FxHashMap<&str, PathType>) -> PathType {
             if trapdoor || b == ow::LILY_PAD || name == "big dripleaf" {
                 return PathType::Trapdoor;
             }
-            if b == Block::CACTUS || name == "sweet berry bush" {
+            if b.canonical() == Block::CACTUS || name == "sweet berry bush" {
                 return PathType::Damaging;
             }
             if name == "cocoa" {

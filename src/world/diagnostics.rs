@@ -59,7 +59,7 @@ impl World {
             ("falling", self.falling.len()),
             ("falling.stored", self.stored_falling.values().map(Vec::len).sum()),
             ("block_pushes", self.block_pushes.len()),
-            ("leaf_decay", self.leaf_decay.len()),
+            ("leaf_changes", self.leaves.len()),
             ("furnaces", self.furnaces.len()),
             ("chests", self.chests.len()),
             ("chest_positions", self.chest_positions.len()),

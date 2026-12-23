@@ -373,7 +373,8 @@ resolves an item as `DispenserBlock.getDispenseMethod` does (the
   glass bottles fill at a full hive (honey) or from water; a water bottle
   turns dirt, coarse dirt or rooted dirt into mud; glowstone charges a
   respawn anchor (a full one keeps it); honeycomb waxes copper; bone meal
-  is spent only when it grew something; TNT is primed (kept without
+  grows the block in front, or seagrass and corals if that is water, and is
+  spent only when used; TNT is primed (kept without
   `tnt_explodes`); shulker boxes are placed.
 - Boats go a block up onto water in front, or onto water below an air cell;
   minecarts onto a rail in front or over one (through the cart API); an

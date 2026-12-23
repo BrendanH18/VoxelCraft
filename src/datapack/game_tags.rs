@@ -846,6 +846,12 @@ pub fn block_or(tag: BlockTag, b: Block, builtin: impl FnOnce() -> bool) -> bool
     block(tag, b).unwrap_or_else(builtin)
 }
 
+/// v1.14 Track 2: the tag of the blocks Java's plant `id` stands on, if no
+/// other test of the plant's decides too.
+pub fn support_tag(id: &str) -> Option<BlockTag> {
+    PLANT_SUPPORT.iter().find(|(plant, _, reads, _)| *plant == id && matches!(reads, Reads::Only)).map(|row| row.1)
+}
+
 /// A pack's answer for whether `plant` can stand on `below`, from the
 /// plant's support tag (`VegetationBlock.mayPlaceOn` and the other
 /// plants'), or `None` for the game's own rule: the packs left that

@@ -16,6 +16,7 @@ pub mod activity;
 pub mod ancient_city;
 pub mod archaeology;
 mod automation;
+mod bamboo;
 pub mod bastion;
 pub mod beacon;
 pub mod bed_facing;
@@ -30,10 +31,12 @@ pub mod biome_zoom;
 pub mod block;
 #[cfg(test)]
 mod block_state_tests;
+mod bone_meal;
 pub mod border;
 pub mod brewing;
 pub mod bubble;
 pub mod buried_treasure;
+pub mod cactus;
 pub mod camp_maps;
 pub mod cave_blocks;
 pub mod caves;
@@ -57,6 +60,7 @@ pub mod creaking;
 pub mod crops;
 pub mod deep_dark;
 pub mod diagnostics;
+pub mod dirt_path;
 mod disks;
 pub mod dismount;
 pub mod dispense_behavior;
@@ -89,6 +93,7 @@ mod gen_cache;
 // v1.9 Track 1: the ice, snow brick and calcite building blocks.
 pub mod geode;
 pub(crate) mod growth;
+pub mod growth_states;
 pub mod heavy_core;
 mod honey;
 pub mod ice_blocks;
@@ -103,6 +108,7 @@ mod java_growth;
 pub mod java_pieces;
 pub mod jigsaw;
 pub mod jukebox;
+pub mod leaves;
 pub mod lids;
 mod light_shape;
 pub(crate) mod lighting;
@@ -135,6 +141,7 @@ mod overworld_flora;
 pub mod pale_garden;
 pub mod piston;
 pub mod plant_ages;
+pub mod plant_soils;
 pub mod poplar_trees;
 pub mod portal;
 pub mod potent_sulfur;
@@ -152,6 +159,7 @@ pub mod relics;
 pub mod ruined_portal;
 #[cfg(test)]
 mod rule_tests;
+pub mod solid;
 #[cfg(test)]
 mod v12_track4_tests;
 pub use chunk_records::{FLUID_TICKS_KEY, GENERATION_KEY, REGION_KEY};
@@ -671,8 +679,8 @@ pub struct World {
     book_lecterns: FxHashSet<IVec3>,
     /// Straw beds in use (head, where the sleeper lies), which break when left.
     straw_sleepers: Vec<(IVec3, DVec3)>,
-    /// Leaves waiting to decay (seconds left) after a log near them went.
-    leaf_decay: FxHashMap<IVec3, f32>,
+    /// v1.14 Track 2: changes whose leaves are still to be looked at.
+    leaves: leaves::LeafChanges,
     /// Fractional random block ticks carried over between frames.
     random_ticks: f64,
     /// Random state for growth and chance drops.
@@ -1290,7 +1298,7 @@ impl World {
             banners: FxHashMap::default(),
             book_lecterns: FxHashSet::default(),
             straw_sleepers: Vec::new(),
-            leaf_decay: FxHashMap::default(),
+            leaves: Default::default(),
             random_ticks: 0.0,
             rng,
             tile_drops: true,
@@ -1959,6 +1967,7 @@ impl World {
             self.particles.push(crate::particles::Request::Break { cell: p, block: old });
         }
         if changed {
+            self.growth_placed_by_command(p);
             self.settle(p);
             self.break_unsupported_portals(p);
         }
@@ -2096,9 +2105,7 @@ impl World {
             self.potent_sulfur_neighbours(p);
             self.speleothem_neighbours(p);
         }
-        if old.is_log() && !block.is_log() {
-            self.log_removed(p);
-        }
+        self.track_leaves(p, old, block);
         self.extinguish_unsupported_fire(p);
         self.reheight_and_remesh(p, old, block, sync);
         self.reshape_stairs_beside(p, old, block, sync);
@@ -3920,10 +3927,18 @@ mod tests {
             world.set_block(trunk, Block::AIR);
             trunk += IVec3::Y;
         }
-        for _ in 0..30 {
-            world.tick_leaf_decay(0.5);
+        world.tick_leaves();
+        assert_eq!(leaves(&world), 0, "every leaf is cut off without its logs");
+        let cut_off = growth_states::with_leaf(Block::LEAVES, growth_states::Leaf::CutOff);
+        let around: Vec<IVec3> = (-3..=3)
+            .flat_map(|dx| (0..=8).flat_map(move |dy| (-3..=3).map(move |dz| sapling + IVec3::new(dx, dy, dz))))
+            .filter(|&p| world.get_block(p) == Some(cut_off))
+            .collect();
+        assert!(around.len() > 10);
+        for p in around {
+            world.random_tick(p);
+            assert_eq!(world.get_block(p), Some(Block::AIR), "leaves decay without their logs");
         }
-        assert_eq!(leaves(&world), 0, "leaves decay without their logs");
     }
 
     #[test]

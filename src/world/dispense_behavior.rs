@@ -556,7 +556,7 @@ impl World {
                 }
             }
             Step::GrowPlant => {
-                let done = self.use_bone_meal(front);
+                let done = self.dispense_bone_meal(front);
                 if done {
                     self.consume_one(p, slot, stack);
                 }

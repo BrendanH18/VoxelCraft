@@ -30,8 +30,9 @@ Sprint can be set to Toggle there.
 | Hold right click with a shield | Raise it (blocks after 0.25 s; slows walking like eating) |
 | Right click with flint and steel | Start a fire, light an obsidian portal frame or prime TNT (a fire charge primes TNT too) |
 | Right click with a bucket | Scoop up a water or lava source / pour it out again |
-| Right click with a hoe | Till grass or dirt (with air above) into farmland |
-| Right click with seeds / bone meal | Sow wheat on farmland / make a crop, sapling or patch of grass grow |
+| Right click with a hoe | Till grass, dirt or a dirt path (with air above) into farmland. Coarse dirt turns to dirt first; rooted dirt turns to dirt and drops hanging roots |
+| Right click with a shovel | Flatten grass, dirt, podzol, coarse dirt, mycelium or rooted dirt (with air above) into a dirt path |
+| Right click with seeds / bone meal | Sow wheat on farmland / make a crop, sapling, bamboo, moss, patch of grass or sea bed grow |
 | G | Toggle survival / creative |
 | 1–9, scroll wheel | Select hotbar slot |
 | `[` / `]` | Decrease / increase render distance |
@@ -417,25 +418,40 @@ at. A CLI agent in Spectator mode uses `attack` for the same click, and
   darker than that. Bare dry farmland, and farmland under a solid block,
   turns back to dirt, and jumping or falling onto farmland can trample it. Leaves drop their tree's
   sapling (1 in 20, jungle 1 in 40; oak leaves also apples, 1 in 200);
-  planted on grass or dirt, saplings grow into trees.
+  planted on any soil, saplings grow into trees.
   Nether wart planted on soul sand ages through 4 stages (1 in 10 random
   ticks, in any light, ignoring bone meal); ripe wart drops 2-4, unripe 1.
   Sugar cane grows up to 3 blocks tall, and must be planted on grass, dirt
   or sand beside water. Like Java's, its top block ages one step per
-  random tick and grows a new block on the 16th (2026-11-23). Leaves that can't reach a log
-  within 6 blocks decay a few seconds after a tree is felled. Grass spreads
+  random tick and grows a new block on the 16th (2026-11-23). Grass spreads
   to lit dirt nearby and dies under blocks. Bone meal advances a crop 2-5
-  stages, sometimes grows a sapling at once, and sprouts grass and flowers
-  around a grass block. Crops and saplings grow with open sky or block light
-  of at least 9, including torchlight under a roof. Crops sample their own
+  stages, sometimes grows a sapling at once, and sprouts short grass, tall
+  grass and the biome's own flowers around a grass block. It spreads moss
+  and pale moss with their plants, makes short grass and ferns tall, and
+  adds one or two stalks to bamboo. Used on a block under
+  water, it grows seagrass on the bed around, and corals too in a warm
+  ocean. A dispenser does the same in the water in front of it. Crops and saplings
+  grow with open sky or block light of at least 9, including torchlight
+  under a roof. Crops sample their own
   cell; saplings sample the cell above. Skylight still uses an open-sky
   approximation.
+- [Leaves, cactus, bamboo, ice and paths](verification/2026-12-22-v1.14-track-2-leaves-and-growth.md)
+  follow Java's rules (v1.14). Leaves more than 6 blocks from a log, counted
+  through other leaves, fall away one by one on random ticks after the log
+  or leaf that joined them goes, and never at `random_tick_speed` 0. Leaves
+  you place stay. So do leaves that never had a log, such as hedges in
+  older worlds, until a log near them goes. A cactus stands on sand or
+  another cactus, with nothing solid and no lava beside it; it grows to 3
+  blocks and may flower. A block placed beside it breaks it. Bamboo grows to
+  12 to 16 stalks. Ice melts in block light above 10. A dirt path turns to
+  dirt under a solid block, but not under a fence gate.
 - Tall grass, ferns, dandelions, poppies and blue orchids (flowers grow in
   patches), dead bushes in deserts and badlands, sugar cane along the
   water, pumpkins on the plains and melons in jungles. Plants and torches are
-  drawn as two crossed planes, break instantly, need soil (torches a full
-  block) beneath them and pop off when it goes, and are washed away by
-  water. Clicking tall grass with a block replaces it
+  drawn as two crossed planes, break instantly, need soil (any kind of dirt,
+  podzol, moss, mud or farmland; torches a full block) beneath them and pop off when it goes, and are washed away by
+  water. Bamboo stands on sand and gravel too, and the Nether's fungi, roots
+  and sprouts on nylium and soul soil. Clicking tall grass with a block replaces it
 - Weather, like Minecraft: rain and thunder run on independent timers with
   Java's `ServerLevel` ranges (clear spells of 10 to 150 minutes, rain of 10
   to 20 minutes, storms of 3 to 13 minutes, a thunder level that only shows

@@ -1,14 +1,14 @@
 //! Things that grow and decay on their own, driven by Minecraft-style random
 //! block ticks: wheat and nether wart ripen, saplings become trees, grass
 //! spreads over lit dirt (and dies under cover), farmland gets wet near
-//! water or dries back to dirt (`world::farmland`). Leaves cut off from their tree's logs decay
-//! a few seconds after the last log near them goes.
+//! water or dries back to dirt (`world::farmland`), leaves cut off from their
+//! tree's logs fall away (`world::leaves`).
 
 use glam::{DVec3, IVec3};
 
 use super::World;
 use super::block::Block;
-use super::chunk::{CHUNK_BITS, CHUNK_SIZE_I, chunk_of};
+use super::chunk::{CHUNK_BITS, CHUNK_SIZE_I};
 use super::noise::splitmix64;
 use super::random_ticks::{Ticking, marked};
 use crate::datapack::game_loot::Break;
@@ -18,8 +18,6 @@ use crate::item::{Item, ToolKind};
 /// Random block ticks per chunk per second: Minecraft's 3 per 16³ section
 /// per game tick, so each block is picked about once every 68 seconds.
 const TICKS_PER_SECTION: f64 = 60.0;
-/// Leaves farther than this (in steps through leaves) from a log decay.
-const LEAF_REACH: i32 = 6;
 
 /// v1.0 gap Track 2h: where `BoneMealItem.addGrowthParticles` (level event
 /// 1505) puts its happy-villager particles, by the block there after the
@@ -56,7 +54,10 @@ pub fn bone_meal_kind(b: Block) -> Option<BoneMealKind> {
     {
         return Some(BoneMealKind::Spreader);
     }
-    if b.is_water() && !super::bubble::is_column(b) {
+    // v1.14 Track 2: seagrass or a coral in the cell came up in the water
+    // that was there: bone meal turns old seagrass tall, and corals take none.
+    let from_water = b == ob::SEAGRASS || ob::coral_of(b).is_some() || super::utilities::wall_fan_of(b).is_some();
+    if b.is_water() && !super::bubble::is_column(b) || from_water {
         return Some(BoneMealKind::Water);
     }
     if b == ob::ROOTED_DIRT || b.base() == ob::MANGROVE_LEAVES {
@@ -87,6 +88,12 @@ enum RandomRule {
     Farmland,
     Sapling,
     Snow,
+    /// v1.14 Track 2: `IceBlock.randomTick`.
+    Ice,
+    /// v1.14 Track 2: a leaf cut off from every log.
+    Leaf,
+    Cactus,
+    Bamboo,
     GlowingOre,
     Cane,
     Eyeblossom,
@@ -133,6 +140,25 @@ fn growth_rule(b: Block) -> RandomRule {
     match b {
         // v1.2 Track 8: a snowy grass block is still a `GrassBlock`.
         Block::GRASS | Block::SNOWY_GRASS => RandomRule::Grass,
+        // `LeavesBlock.isRandomlyTicking`: at distance 7 and not persistent.
+        b if let Some(kind) = super::growth_states::leaf(b) => {
+            if kind == super::growth_states::Leaf::CutOff {
+                RandomRule::Leaf
+            } else {
+                RandomRule::None
+            }
+        }
+        b if super::growth_states::cactus_age(b).is_some() => RandomRule::Cactus,
+        super::overworld_blocks::BAMBOO_SAPLING => RandomRule::Bamboo,
+        // `BambooStalkBlock.isRandomlyTicking`: `stage=0`.
+        b if let Some((_, _, stage)) = super::growth_states::bamboo(b) => {
+            if stage == 0 {
+                RandomRule::Bamboo
+            } else {
+                RandomRule::None
+            }
+        }
+        Block::ICE => RandomRule::Ice,
         b if super::vines::is_vine(b) => RandomRule::Vine,
         // v1.2 Track 8: kelp and cave vine heads below age 25 only
         // (`GrowingPlantHeadBlock.isRandomlyTicking`); snowy mycelium.
@@ -164,7 +190,6 @@ fn growth_rule(b: Block) -> RandomRule {
         b if super::ice_blocks::icicle_of(b).is_some() => RandomRule::Speleothem,
         b if (1600..=1687).contains(&b.0) => RandomRule::NetherFlora,
         b if (super::overworld_blocks::FIRST..=super::overworld_blocks::LAST).contains(&b.canonical().0)
-            || super::overworld_blocks::is_thin_bamboo(b.canonical().0)
             || (2150..=2157).contains(&b.0)
             || (2160..=2164).contains(&b.canonical().0) =>
         {
@@ -717,6 +742,17 @@ impl World {
                     self.edit(p, Block::AIR, true);
                 }
             }
+            // `IceBlock.randomTick`: block light above 11 less its own
+            // dampening melts it.
+            RandomRule::Ice => {
+                self.settle_light_at(p);
+                if self.block_light(p) > 11 - super::frosted_ice::LIGHT_DAMPENING {
+                    self.melt_ice(p);
+                }
+            }
+            RandomRule::Leaf => self.tick_leaf(p, b),
+            RandomRule::Cactus => self.tick_cactus(p, b),
+            RandomRule::Bamboo => self.tick_bamboo(p, b),
             // `RedStoneOreBlock.randomTick`: a lit ore goes dark.
             RandomRule::GlowingOre => self.extinguish_ore(p, b),
             RandomRule::Portal => self.tick_portal(p),
@@ -752,6 +788,44 @@ impl World {
                 if self.one_in(WART_GROWTH) {
                     self.edit(p, Block::nether_wart(b.wart_age().unwrap() + 1), false);
                 }
+            }
+        }
+    }
+
+    /// v1.14 Track 2: `updateShape` of a cactus, a dirt path, a bamboo shoot
+    /// or a stalk for its neighbour at `p + toward`. Returns whether `b` is
+    /// one of them.
+    pub(super) fn growth_shape_update(&mut self, p: IVec3, b: Block, toward: IVec3, flags: u16, limit: u16) -> bool {
+        use super::growth_states::{bamboo, cactus_age};
+        if cactus_age(b).is_some() {
+            if !self.cactus_survives(p) {
+                self.schedule_redstone(p, 1, 0);
+            }
+        } else if b == Block::DIRT_PATH {
+            if toward == IVec3::Y && !self.path_survives(p) {
+                self.schedule_redstone(p, 1, 0);
+            }
+        } else if b == super::overworld_blocks::BAMBOO_SAPLING || bamboo(b).is_some() {
+            if toward == IVec3::Y
+                && let Some(next) = self.bamboo_shape_update(p, b)
+            {
+                let flags = flags & !super::redstone_order::flags::UPDATE_SUPPRESS_DROPS;
+                self.set_block_limited(p, next, flags, limit);
+            }
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// `Block.updateFromNeighbourShapes` for the same blocks: a command that
+    /// puts a cactus or a path where it can't stay has it go on its tick.
+    pub(super) fn growth_placed_by_command(&mut self, p: IVec3) {
+        for d in [IVec3::NEG_X, IVec3::X, IVec3::NEG_Z, IVec3::Z, IVec3::NEG_Y, IVec3::Y] {
+            let Some(b) = self.get_block(p) else { return };
+            let flags = super::redstone_order::flags::UPDATE_CLIENTS;
+            if !self.growth_shape_update(p, b, d, flags, super::redstone_order::SHAPE_UPDATE_LIMIT) {
+                return;
             }
         }
     }
@@ -846,7 +920,7 @@ impl World {
     }
 
     /// Bone meal on the block at `p`: crops grow 2-5 stages, saplings have a
-    /// 45% chance to grow, and grass sprouts tall grass and flowers around.
+    /// 45% chance to grow, and grass sprouts grass and flowers around.
     /// Returns whether the bone meal was used.
     /// v1.0 gap Track 2h: bone meal used at `p` by anyone (a player, a
     /// dispenser, a farmer's `UseBonemeal`): [`World::apply_bone_meal`],
@@ -856,11 +930,20 @@ impl World {
         if !self.apply_bone_meal(p) {
             return false;
         }
-        self.particles.push(crate::particles::Request::Growth { cell: p, count: 15, bone_meal: true });
+        self.bone_meal_effect(p);
+        true
+    }
+
+    /// Level event 1505 for bone meal used at `p`.
+    pub(super) fn bone_meal_effect(&mut self, p: IVec3) {
+        // The event goes out before the change does, so the particles are
+        // the old block's. One that is now a block without any (a tree's log,
+        // a double plant) had them in its own cell.
+        let bone_meal = self.get_block(p).is_some_and(|b| bone_meal_kind(b).is_some());
+        self.particles.push(crate::particles::Request::Growth { cell: p, count: 15, bone_meal });
         if self.bone_meal_sounds.len() < 256 {
             self.bone_meal_sounds.push(p);
         }
-        true
     }
 
     /// v1.0 gap Track 2h: where bone meal was used since the last call
@@ -874,6 +957,10 @@ impl World {
         // R7c: `MushroomBlock` grows its huge mushroom (Java's feature).
         if b == Block::RED_MUSHROOM || b == Block::BROWN_MUSHROOM {
             return self.mushroom_bone_meal(p, b);
+        }
+        // v1.14 Track 2: grass, moss and what spreads or grows taller.
+        if let Some(used) = self.spreading_bone_meal(p, b) {
+            return used;
         }
         if let Some(used) = self.sniffer_bone_meal(p, b) {
             return used;
@@ -922,108 +1009,8 @@ impl World {
                 }
                 true
             }
-            Block::GRASS if self.get_block(p + IVec3::Y) == Some(Block::AIR) => {
-                for _ in 0..16 {
-                    let r = self.roll();
-                    let q = p + IVec3::new((r % 7) as i32 - 3, (r / 7 % 3) as i32 - 1, (r / 21 % 7) as i32 - 3);
-                    if self.get_block(q) == Some(Block::GRASS) && self.get_block(q + IVec3::Y) == Some(Block::AIR) {
-                        let plant = match r / 147 % 10 {
-                            0 => Block::DANDELION,
-                            1 => Block::POPPY,
-                            _ => Block::TALL_GRASS,
-                        };
-                        self.edit(q + IVec3::Y, plant, true);
-                    }
-                }
-                true
-            }
             _ => false,
         }
-    }
-
-    /// A log at `p` is gone: leaves around it that no longer reach a log
-    /// will decay after a short random delay.
-    pub(super) fn log_removed(&mut self, p: IVec3) {
-        const R: i32 = LEAF_REACH - 1;
-        for dy in -R..=R {
-            for dz in -R..=R {
-                for dx in -R..=R {
-                    let q = p + IVec3::new(dx, dy, dz);
-                    if self.get_block(q).is_some_and(Block::is_leaves) && !self.leaf_decay.contains_key(&q) {
-                        let delay = 1.0 + (self.roll() % 1000) as f32 / 1000.0 * 9.0;
-                        self.leaf_decay.insert(q, delay);
-                    }
-                }
-            }
-        }
-    }
-
-    /// Decays leaves whose timer ran out and that still can't reach a log.
-    pub fn tick_leaf_decay(&mut self, dt: f64) {
-        if self.leaf_decay.is_empty() {
-            return;
-        }
-        let mut due = Vec::new();
-        let activity = &self.activity;
-        let chunks = &self.chunks;
-        self.leaf_decay.retain(|&p, t| {
-            if !activity.contains(p, true) || !chunks.contains_key(&chunk_of(p)) {
-                return true;
-            }
-            *t -= dt as f32;
-            if *t <= 0.0 {
-                due.push(p);
-            }
-            *t > 0.0
-        });
-        for p in due {
-            match self.get_block(p) {
-                Some(b) if b.is_leaves() && !self.reaches_log(p) => {
-                    self.edit(p, Block::AIR, false);
-                    self.spill_block(p, b);
-                    self.settle(p);
-                }
-                // Unloaded: try again later.
-                None => {
-                    self.leaf_decay.insert(p, 5.0);
-                }
-                _ => {}
-            }
-        }
-    }
-
-    /// Whether a log is within [`LEAF_REACH`] steps of `p` through leaves.
-    fn reaches_log(&self, p: IVec3) -> bool {
-        let mut seen = rustc_hash::FxHashSet::default();
-        let mut frontier = vec![p];
-        seen.insert(p);
-        for _ in 0..LEAF_REACH {
-            let mut next = Vec::new();
-            for q in frontier {
-                for d in [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z] {
-                    let n = q + d;
-                    if !seen.insert(n) {
-                        continue;
-                    }
-                    match self.get_block(n) {
-                        None => return true,
-                        Some(b)
-                            if crate::datapack::game_tags::block_or(
-                                crate::datapack::game_tags::BlockTag::PreventsNearbyLeafDecay,
-                                b,
-                                || b.is_log(),
-                            ) =>
-                        {
-                            return true;
-                        }
-                        Some(b) if b.is_leaves() => next.push(n),
-                        _ => {}
-                    }
-                }
-            }
-            frontier = next;
-        }
-        false
     }
 }
 
@@ -1082,6 +1069,12 @@ mod tests {
             (Block(37), RandomRule::Lava),
             (Block::nether_wart(0), RandomRule::Wart),
             (Block::nether_wart(3), RandomRule::None),
+            (Block::ICE, RandomRule::Ice),
+            (Block::LEAVES, RandomRule::None),
+            (Block::CACTUS, RandomRule::Cactus),
+            (super::super::growth_states::cactus(15), RandomRule::Cactus),
+            (super::super::growth_states::bamboo_state(1, 2, 0), RandomRule::Bamboo),
+            (super::super::growth_states::bamboo_state(1, 2, 1), RandomRule::None),
         ] {
             assert_eq!(random_rule(b), rule, "{b:?}");
         }

@@ -402,7 +402,15 @@ src/
     falling.rs       falling sand/gravel, edit settling, explosion craters
     furnace.rs       furnace contents, smelting and fuel
     chest.rs         chest contents
-    growth.rs        random block ticks: crops, saplings, grass, farmland, leaf decay
+    growth.rs        random block ticks: which rule each state has, crops, saplings, grass, bone meal
+    leaves.rs        which leaves are cut off from their logs, and their decay
+    cactus.rs        cactus support, growth and flowers
+    bamboo.rs        bamboo growth
+    bone_meal.rs     what bone meal grows from grass, moss, spreading plants and the sea bed
+    dirt_path.rs     dirt paths under solid blocks
+    plant_soils.rs   the soils plants take in a running world
+    solid.rs         Java's `BlockState.isSolid`, for cacti and paths
+    growth_states.rs leaf, cactus and bamboo states from 32612
     farmland.rs      farmland moisture 0-7, drying, trampling and turning to dirt
     fire.rs          scheduled fire ticks, spread, burnout and random-tick lava ignition
     chunk.rs         chunk storage

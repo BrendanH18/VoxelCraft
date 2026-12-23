@@ -223,6 +223,7 @@ impl Game {
             self.last_save = Instant::now();
             return;
         }
+        self.world.finish_leaves();
         let chunks = self.world.modified_chunks();
         // The overworld saves with the player; the Nether in its own folder.
         // A mod's file that can't be written is an error of this save, but

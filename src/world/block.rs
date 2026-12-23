@@ -3156,6 +3156,8 @@ impl Block {
             Block::SUGAR_CANE => {
                 matches!(below, Block::SUGAR_CANE | Block::GRASS | Block::DIRT | Block::SAND | Block::RED_SAND)
             }
+            // A cactus also needs open sides; see `World::cactus_survives`.
+            b if super::growth_states::cactus_age(b).is_some() => super::cactus::stands_on(below),
             // `TorchBlock.canSurvive`: `Block.canSupportCenter(below, UP)`.
             Block::TORCH => super::mount_states::supports_center(below, glam::IVec3::Y),
             // `BaseRailBlock.canSurvive`: `canSupportRigidBlock` below, which

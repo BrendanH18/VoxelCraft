@@ -531,7 +531,8 @@ impl Mob {
             && below != Block::AIR
             && below != Block::BEDROCK
             && physics::full_collision(world, cell - IVec3::Y)
-            && carried.can_stay_on(below)
+            && crate::world::plant_soils::stands_on(carried, below)
+            && (carried != Block::CACTUS || crate::world::cactus::survives(|p| world.block(p), cell))
             && !occupied(cell);
         if ok {
             // R12e: `Block.updateFromNeighbourShapes` before the placement:

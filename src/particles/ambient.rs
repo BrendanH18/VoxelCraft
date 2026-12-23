@@ -219,7 +219,7 @@ impl System {
                         {
                             logs += 1;
                         }
-                        if b == block {
+                        if b.base() == block.base() {
                             leaves += 1;
                         }
                         if logs == 1 && leaves == 3 {
@@ -1169,6 +1169,34 @@ mod tests {
         let dry = drips(Block::AIR, hanging);
         assert!((15..70).contains(&dry.len()) && dry.iter().all(|(s, _)| *s == Kind::WaterDrip), "{}", dry.len());
         assert!(drips(Block::WATER, ob::pointed_dripstone(false, Thickness::Tip)).is_empty());
+    }
+
+    /// `AmbientLeavesBlockSoundPlayer`: three leaves of the same block
+    /// (`is(block)`), whatever their state, and a log beside them.
+    #[test]
+    fn poplar_leaves_rustle_among_leaves_of_any_state() {
+        use crate::world::growth_states::{Leaf, with_leaf};
+        let mut w = world();
+        let cell = IVec3::new(0, 150, 0);
+        let named = |id: &str| crate::java_registry::block(id, "").unwrap();
+        let leaves = named("red_poplar_leaves");
+        let mut heard = |others: [Block; 3]| {
+            w.set_block(cell, leaves);
+            w.set_block(cell + IVec3::NEG_Z, named("poplar_log"));
+            for (side, b) in [IVec3::X, IVec3::Z, IVec3::NEG_X].into_iter().zip(others) {
+                w.set_block(cell + side, b);
+            }
+            let mut system = System::new(5);
+            for _ in 0..3000 {
+                system.animate_block(&w, cell, Setting::All);
+                system.clear();
+            }
+            system.block_sounds.iter().filter(|s| s.cue == crate::event_cues::Cue::PoplarLeavesAmbient).count()
+        };
+        assert!(heard([leaves; 3]) > 0);
+        assert_eq!(heard([leaves, leaves, named("yellow_poplar_leaves")]), 0);
+        let mixed = [with_leaf(leaves, Leaf::Persistent), with_leaf(leaves, Leaf::CutOff).with_water(true), leaves];
+        assert!(heard(mixed) > 0);
     }
 
     #[test]

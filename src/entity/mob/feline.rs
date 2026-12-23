@@ -1025,7 +1025,7 @@ fn dangerous_for_teleport(b: Block) -> bool {
     b.is_fire()
         || b == utilities::LAVA_CAULDRON
         || (utilities::CAMPFIRE.0..utilities::CAMPFIRE.0 + 64).contains(&b.0)
-        || b == Block::CACTUS
+        || b.canonical() == Block::CACTUS
         || b == Block::MAGMA
         || (ob::SWEET_BERRY_BUSH.0..=ob::SWEET_BERRY_BUSH.0 + 3).contains(&b.0)
         || b == wither_rose::WITHER_ROSE

@@ -787,7 +787,7 @@ impl World {
             Behaviour::BoneMeal => {
                 // Java `BoneMealDispenseItemBehavior`: it fertilises the block in front and is only
                 // used up when that grew something; otherwise the stack stays in the slot.
-                if self.use_bone_meal(front) {
+                if self.dispense_bone_meal(front) {
                     self.set_container_stack(p, slot, rest);
                 }
                 return;
@@ -2032,6 +2032,24 @@ mod tests {
         w.dispense(P, 2, true);
         assert!(w.chest(P).unwrap().slots[0].is_none());
     }
+    /// v1.14 Track 2: `BoneMealItem.growWaterPlant` from a dispenser.
+    #[test]
+    fn dispensers_grow_seagrass_in_the_water_in_front() {
+        let mut w = world();
+        put(&mut w, P, r::dispenser(2, false));
+        w.chest_mut(P).unwrap().slots[0] = Some(Stack::new(Item::BONE_MEAL, 2));
+        let front = P + IVec3::X;
+        put(&mut w, front - IVec3::Y, Block::STONE);
+        // Flowing water isn't full.
+        put(&mut w, front, Block::flowing_water(3));
+        w.dispense(P, 2, false);
+        assert_eq!(w.chest(P).unwrap().slots[0], Some(Stack::new(Item::BONE_MEAL, 2)));
+        put(&mut w, front, Block::WATER);
+        w.dispense(P, 2, false);
+        assert_eq!(w.chest(P).unwrap().slots[0], Some(Stack::new(Item::BONE_MEAL, 1)));
+        assert_eq!(w.get_block(front), Some(super::super::overworld_blocks::SEAGRASS));
+    }
+
     #[test]
     fn dispensed_projectiles_and_items_follow_java_position_speed_and_inaccuracy() {
         let mut e = crate::entity::Entities::new(11);

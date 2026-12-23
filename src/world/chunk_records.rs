@@ -622,6 +622,8 @@ impl World {
         if !self.writes_records() {
             return 0;
         }
+        // v1.14 Track 2: the leaves of the last tick's changes.
+        self.finish_leaves();
         let loaded: FxHashSet<IVec3> = self.chunks.keys().copied().collect();
         let loading = self.gen_in_flight.clone();
         let orphan = |c: IVec3| !loaded.contains(&c) && !loading.contains(&c);
