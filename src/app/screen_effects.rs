@@ -14,7 +14,7 @@ use super::view::View;
 use crate::render::ui::{ADD, Color, Ui};
 use crate::world::block::{Block, tex};
 use voxelcraft::content::screen_art::{self, GRID, Picture};
-use voxelcraft::item::Item;
+use voxelcraft::item::{ArmorPiece, Item};
 use voxelcraft::rules::GameMode;
 use voxelcraft::session::PlayerSession;
 
@@ -139,10 +139,18 @@ fn nausea_overlay(ui: &mut Ui, strength: f32) {
     ui.picture(&points, GRID, 2.0 - strength, ADD, [0.2 * strength, 0.4 * strength, 0.2 * strength, 1.0]);
 }
 
-/// What `stack` lays over the eyes of whoever wears it on the head (the
-/// `camera_overlay` of `minecraft:equippable`).
-fn worn_picture(stack: &voxelcraft::inventory::Stack) -> Option<Picture> {
-    (stack.item == Item::from_block(Block::CARVED_PUMPKIN)).then_some(Picture::Pumpkin)
+/// What `stack` lays over the eyes of whoever wears it as `piece` (the
+/// `camera_overlay` of `minecraft:equippable`). Of the pictures a stack's
+/// own can name, the game has the pumpkin's.
+fn worn_picture(stack: &voxelcraft::inventory::Stack, piece: ArmorPiece) -> Option<Picture> {
+    let pumpkin = match stack.equippable() {
+        Some(own) => {
+            own.slot.piece() == Some(piece) && own.camera_overlay.as_deref() == Some("minecraft:misc/pumpkinblur")
+        }
+        None if stack.removes("equippable") => false,
+        None => piece == ArmorPiece::Helmet && stack.item == Item::from_block(Block::CARVED_PUMPKIN),
+    };
+    pumpkin.then_some(Picture::Pumpkin)
 }
 
 impl Game {
@@ -201,10 +209,11 @@ impl Game {
         if first_person {
             if let Some(ticks) = s.view_scoping_ticks() {
                 super::hud::spyglass_overlay(ui, sw, sh, ticks);
-            } else if let Some(picture) =
-                s.inventory.armor[voxelcraft::item::ArmorPiece::Helmet as usize].as_ref().and_then(worn_picture)
-            {
-                ui.picture(&screen_art::points(picture), GRID, 1.0, crate::render::ui::SOLID, [1.0; 4]);
+            } else {
+                let worn = |p: ArmorPiece| worn_picture(s.inventory.armor[p as usize].as_ref()?, p);
+                for picture in ArmorPiece::ALL.into_iter().filter_map(worn) {
+                    ui.picture(&screen_art::points(picture), GRID, 1.0, crate::render::ui::SOLID, [1.0; 4]);
+                }
             }
         }
         super::hud::frozen_overlay(ui, sw, sh, s.vitals.ticks_frozen);
@@ -297,8 +306,8 @@ mod tests {
         assert_eq!(ui.verts.len(), GRID[0] * GRID[1] * 6);
         assert!(ui.verts.iter().all(|v| v.layer == ADD && v.color[1] <= 0.4 && v.color[1] >= v.color[0]));
         let pumpkin = voxelcraft::inventory::Stack::new(Item::from_block(Block::CARVED_PUMPKIN), 1);
-        assert_eq!(worn_picture(&pumpkin), Some(Picture::Pumpkin));
-        assert_eq!(worn_picture(&voxelcraft::inventory::Stack::new(Item::STICK, 1)), None);
+        assert_eq!(worn_picture(&pumpkin, ArmorPiece::Helmet), Some(Picture::Pumpkin));
+        assert_eq!(worn_picture(&voxelcraft::inventory::Stack::new(Item::STICK, 1), ArmorPiece::Helmet), None);
     }
 
     /// Two players on a split screen: a pumpkin over one's eyes and fire
@@ -333,6 +342,34 @@ mod tests {
         assert_eq!(bos - bo, 16);
         game.show_hud = false;
         assert_eq!(quads(&game), [0, 16]);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `Hud.extractCameraOverlays`: what the stack's own `equippable` says,
+    /// worn where it goes, or else its item's.
+    #[test]
+    fn a_stacks_own_equippable_says_what_covers_the_view() {
+        let (game, dir) = crate::app::server::tests::open_test_server("view-worn");
+        let pumpkin = "carved_pumpkin";
+        let blur = "camera_overlay:\"minecraft:misc/pumpkinblur\"";
+        for (worn, piece, covers) in [
+            (pumpkin.to_string(), ArmorPiece::Helmet, true),
+            ("stick".into(), ArmorPiece::Helmet, false),
+            (format!("{pumpkin}[equippable={{slot:\"head\"}}]"), ArmorPiece::Helmet, false),
+            (format!("{pumpkin}[!equippable]"), ArmorPiece::Helmet, false),
+            (format!("stick[equippable={{slot:\"head\",{blur}}}]"), ArmorPiece::Helmet, true),
+            (format!("stick[equippable={{slot:\"chest\",{blur}}}]"), ArmorPiece::Chestplate, true),
+            (format!("stick[equippable={{slot:\"chest\",{blur}}}]"), ArmorPiece::Helmet, false),
+            ("stick[equippable={slot:\"head\",camera_overlay:\"misc/pumpkinblur\"}]".into(), ArmorPiece::Helmet, true),
+        ] {
+            let mut session = PlayerSession::new(voxelcraft::entity::PlayerId::HOST, DVec3::ZERO);
+            session.inventory.armor[piece as usize] =
+                Some(voxelcraft::agent::item_argument::parse(&worn).unwrap_or_else(|e| panic!("{worn}: {e}")));
+            let mut ui = Ui::with_scale(320.0, 240.0, 1.0);
+            game.camera_overlays_ui(&mut ui, &session, &View::default(), true, None);
+            assert_eq!(!ui.verts.is_empty(), covers, "{worn} as {piece:?}");
+        }
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }
