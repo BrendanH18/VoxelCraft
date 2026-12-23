@@ -342,8 +342,8 @@ Hardcore's Spectate World leads here too.
 - **The menu.** A number key or the middle button opens a bar where the
   hotbar was. Its first two slots are Teleport to Player and Teleport to Team
   Member; press a slot's number to select it and again to use it, or turn the
-  wheel and middle-click. A page has eight slots with arrows for more, and
-  the ninth closes the menu. Left alone for five seconds, it fades away.
+  wheel and middle-click. Arrows turn the pages of a long list, and the ninth
+  slot closes the menu. Left alone for five seconds, it fades away.
   Players who are spectators can't be gone to.
 - **The wheel** changes your flying speed while the menu is closed, from a
   standstill to four times the usual. Another game mode puts it back.
