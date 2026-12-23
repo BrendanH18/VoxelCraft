@@ -477,7 +477,7 @@ fn a_controller_player_and_an_agent_use_the_same_bed_rules() {
     // it doesn't hold up the night, but it hears of it.
     n.tick();
     assert_eq!(n.popup(), "1/2 players sleeping");
-    assert_eq!(n.pad_view(&seat).unwrap().message, Some("1/2 players sleeping"));
+    assert_eq!(n.agents.players.get_mut(&seat).unwrap().view.bar.take(), "1/2 players sleeping");
     n.session.mode = GameMode::Spectator;
     n.ticks(101);
     assert_eq!((n.day_count, n.player("Robo").sleeping), (4, None));

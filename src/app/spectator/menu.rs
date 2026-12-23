@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 use voxelcraft::scoreboard::{Scoreboard, TeamColor};
 use voxelcraft::text::Text;
 
+use crate::app::tab_list::Entry;
+
 /// `FADE_OUT_DELAY` and `FADE_OUT_TIME`.
 const DELAY: Duration = Duration::from_millis(5000);
 const FADE: f32 = 2.0;
@@ -17,9 +19,6 @@ const FADE: f32 = 2.0;
 const NEXT: usize = 7;
 const CLOSE: usize = 8;
 const PAGE: usize = 6;
-
-/// The player list a menu reads: a name, and whether it is a spectator.
-pub type Listed = (String, bool);
 
 /// A slot's picture.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -87,9 +86,9 @@ struct Menu {
 }
 
 /// `PROFILE_ORDER`: by profile id, spectators left out.
-fn reachable<'a>(names: impl Iterator<Item = &'a str>, list: &[Listed]) -> Vec<String> {
+fn reachable<'a>(names: impl Iterator<Item = &'a str>, list: &[Entry]) -> Vec<String> {
     let mut out: Vec<String> =
-        names.filter(|n| list.iter().any(|(l, spectator)| l == n && !spectator)).map(str::to_owned).collect();
+        names.filter(|n| list.iter().any(|l| l.name == *n && !l.spectator)).map(str::to_owned).collect();
     out.sort_by_cached_key(|n| id_order(n));
     out
 }
@@ -101,7 +100,7 @@ fn id_order(name: &str) -> (i64, i64) {
 }
 
 impl Menu {
-    fn new(list: &[Listed], board: &Scoreboard, pick: usize) -> Self {
+    fn new(list: &[Entry], board: &Scoreboard, pick: usize) -> Self {
         let teams = board.teams().iter().filter_map(|team| {
             let players = reachable(team.members.iter().map(String::as_str), list);
             // `createThreadLocalInstance().nextInt(players.size())`.
@@ -109,12 +108,12 @@ impl Menu {
             Some(Team { name: team.display_name.clone(), color: team.color, players, face })
         });
         let teams = teams.collect();
-        let players = reachable(list.iter().map(|l| l.0.as_str()), list);
+        let players = reachable(list.iter().map(|l| l.name.as_str()), list);
         Self { category: Category::Root { players, teams }, selected: None, page: 0 }
     }
 
     /// `getItem`, `None` for an empty slot.
-    fn item(&self, slot: usize, list: &[Listed]) -> Option<Item<'_>> {
+    fn item(&self, slot: usize, list: &[Entry]) -> Option<Item<'_>> {
         let index = slot + self.page * PAGE;
         let fixed = |name: &str, icon, enabled| Some(Item { name: Text::plain(name), icon, enabled });
         if self.page > 0 && slot == 0 {
@@ -135,7 +134,7 @@ impl Menu {
             Category::Root { .. } => None,
             Category::Players(players) => {
                 let name = players.get(index)?;
-                let enabled = !list.iter().any(|(l, spectator)| l == name && *spectator);
+                let enabled = !list.iter().any(|l| l.name == *name && l.spectator);
                 fixed(name, Icon::Face(name), enabled)
             }
             Category::Teams(teams) => {
@@ -147,7 +146,7 @@ impl Menu {
     }
 
     /// `selectSlot`.
-    fn select(&mut self, slot: usize, list: &[Listed]) -> Used {
+    fn select(&mut self, slot: usize, list: &[Entry]) -> Used {
         let Some(item) = self.item(slot, list) else { return Used::Nothing };
         if self.selected != Some(slot) || !item.enabled {
             self.selected = Some(slot);
@@ -190,7 +189,7 @@ pub enum Used {
 /// What a press reads of the game.
 #[derive(Clone, Copy)]
 pub struct Around<'a> {
-    pub list: &'a [Listed],
+    pub list: &'a [Entry],
     pub board: &'a Scoreboard,
     /// Which of a team's players lends it its face.
     pub pick: usize,
@@ -283,7 +282,7 @@ impl Bar {
     }
 
     /// `getCurrentPage` and `extractAction`.
-    pub fn shown(&self, list: &[Listed], now: Instant) -> Option<Shown<'_>> {
+    pub fn shown(&self, list: &[Entry], now: Instant) -> Option<Shown<'_>> {
         let (menu, _) = self.open.as_ref()?;
         let alpha = self.alpha(now);
         let items = std::array::from_fn(|slot| menu.item(slot, list));
@@ -298,14 +297,15 @@ mod tests {
     use super::*;
 
     struct World {
-        list: Vec<Listed>,
+        list: Vec<Entry>,
         board: Scoreboard,
         now: Instant,
     }
 
     impl World {
         fn new(players: &[(&str, bool)]) -> Self {
-            let list = players.iter().map(|&(n, s)| (n.to_owned(), s)).collect();
+            let list =
+                players.iter().map(|&(name, spectator)| Entry { name: name.into(), spectator, latency: 0 }).collect();
             Self { list, board: Scoreboard::default(), now: Instant::now() }
         }
 
@@ -371,7 +371,7 @@ mod tests {
             bar.slot(0, w.around());
         }
         bar.slot(0, w.around());
-        w.list[0].1 = true;
+        w.list[0].spectator = true;
         assert_eq!(enabled(&bar, &w), [8]);
         assert_eq!(bar.slot(0, w.around()), None);
     }

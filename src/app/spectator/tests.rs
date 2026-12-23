@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use glam::DVec3;
 
-use super::menu::{Icon, Listed};
+use super::menu::Icon;
 use super::*;
 use crate::app::keys::{Action as A, Input};
 use crate::app::server::tests::{cli_request, open_test_server};
@@ -59,6 +59,12 @@ impl World {
             false => &mut self.game.session,
             true => &mut self.game.agents.players.get_mut(&self.seat).unwrap().agent.session,
         }
+    }
+
+    /// The field-of-view modifier of the host's view (or the seat's).
+    fn fov(&self, seat: bool) -> f32 {
+        let view = if seat { &self.game.agents.players[&self.seat].view } else { &self.game.view };
+        view.fov.at(1.0)
     }
 
     /// A mob right before the host (or the seat's player), its head a
@@ -190,7 +196,7 @@ fn held_keys_and_flying_stay_out_of_the_view_through_another() {
         for _ in 0..12 {
             w.game.tick();
         }
-        assert!((w.session(seat).player.fov_modifier(1.0) - 1.1).abs() < 1e-3, "flying");
+        assert!((w.fov(seat) - 1.1).abs() < 1e-3, "flying");
         let camera = w.mob(MobKind::Creeper, seat);
         w.session(seat).camera = Some(camera);
         for key in [A::Forward, A::Jump, A::Sprint] {
@@ -209,7 +215,7 @@ fn held_keys_and_flying_stay_out_of_the_view_through_another() {
             let feet = w.session(seat).player.pos;
             assert!(feet.distance(at).min(feet.distance(now)) < 1e-6, "{seat}: {feet} by {at}");
         }
-        assert!((w.session(seat).player.fov_modifier(1.0) - 1.0).abs() < 1e-3);
+        assert!((w.fov(seat) - 1.0).abs() < 1e-3);
         w.game.keys.clear();
         w.session(seat).camera = None;
     }
@@ -338,7 +344,7 @@ fn the_menu_goes_to_a_player_and_through_a_team() {
     for key in [A::Hotbar2, A::Hotbar2, A::Hotbar2] {
         w.game.press(key);
     }
-    let list: Vec<Listed> = w.game.tab_entries();
+    let list = w.game.tab_entries();
     let shown = w.game.spectator.bar.shown(&list, Instant::now()).unwrap();
     let icon = Icon::Team(Some(voxelcraft::scoreboard::TeamColor::Red), &seat);
     assert_eq!(shown.items[0].as_ref().map(|i| i.icon), Some(icon));

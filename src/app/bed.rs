@@ -10,7 +10,7 @@
 use glam::{DVec3, IVec3};
 
 use crate::audio::sounds::Sound;
-use crate::render::ui::{Ui, WHITE};
+use crate::render::ui::Ui;
 use crate::world::block::{Block, Facing};
 use crate::world::colour_blocks::straw_bed;
 use crate::world::terrain::Dimension;
