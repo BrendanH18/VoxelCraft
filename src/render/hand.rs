@@ -16,7 +16,6 @@ use rustc_hash::FxHashMap;
 use super::block_model::BlockVertex;
 use crate::item::Item;
 use crate::world::block::tex;
-use voxelcraft::content::item_use::UseAnimation;
 
 mod activation;
 mod pose;
@@ -830,11 +829,10 @@ fn build(
         // v1.2 Track 7 (PRO-07): the left hand takes the model's own
         // `firstperson_lefthand` (the trident's), else the right hand's.
         let first = voxelcraft::content::item_models::Context::FirstPersonRightHand;
-        // v1.14 Track 7: a shield held up has its blocking model's.
+        // v1.14 Track 7: a shield held up has its blocking model's
+        // (`items/shield.json`: `using_item`).
         let own = match hand.use_pose {
-            Some(u) if packed.is_none() && u.animation == UseAnimation::Block => {
-                voxelcraft::content::item_display::SHIELD_BLOCKING
-            }
+            Some(_) if packed.is_none() && item == Item::SHIELD => voxelcraft::content::item_display::SHIELD_BLOCKING,
             _ => mesh.display,
         };
         let display = if mirror {
@@ -1278,5 +1276,34 @@ mod map_tests {
         let v = draw(&off, level);
         assert!(map_centre(&v, level).x < -0.3, "{}", map_centre(&v, level));
         assert!(v.iter().any(|v| skin_layer(v.layer)));
+    }
+
+    /// Only a shield has the blocking model (`items/shield.json`), and it
+    /// has it for any use of its own; another item with a 3D model keeps its
+    /// own display transform.
+    #[test]
+    fn only_a_shield_in_use_has_the_blocking_model() {
+        use voxelcraft::content::item_use::{LONGEST, UsePose, Using};
+        let drawn = |text: &str, used: bool| {
+            let stack = voxelcraft::agent::item_argument::parse(text).unwrap();
+            let using = used.then(|| Using::new(&stack, false, 5, LONGEST)).flatten();
+            let hand = Hand {
+                item: Some(stack.item),
+                mesh: Some(stack),
+                use_pose: using.map(|u| UsePose::new(u, 1.0)),
+                ..Default::default()
+            };
+            let still = pose::arm(&hand, stack.item, true, false).inverse();
+            let v = vertices(&hand, Vec3::NEG_Z, HAND_FOV, WIDE_ASPECT, Mat4::IDENTITY, &mut SpriteMasks::default());
+            assert!(!v.is_empty(), "{text}");
+            v.iter().map(|v| still.transform_point3(Vec3::from_array(v.pos))).collect::<Vec<_>>()
+        };
+        let same = |text: &str| {
+            let (idle, used) = (drawn(text, false), drawn(text, true));
+            idle.len() == used.len() && idle.iter().zip(&used).all(|(a, b)| a.abs_diff_eq(*b, 1e-3))
+        };
+        assert!(same("white_bed[blocks_attacks={}]"));
+        assert!(!same("shield"));
+        assert!(!same("shield[consumable={animation:\"none\"}]"));
     }
 }

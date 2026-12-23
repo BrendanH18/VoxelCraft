@@ -373,7 +373,7 @@ impl Equippable {
     }
 }
 
-/// `ItemUseAnimation`'s names.
+/// `ItemUseAnimation`'s names, by id.
 const ANIMATIONS: [&str; 12] = [
     "none",
     "eat",
@@ -403,6 +403,11 @@ impl Consumable {
     /// `consumeTicks`.
     pub fn ticks(&self) -> u32 {
         (self.consume_seconds * 20.0) as u32
+    }
+
+    /// Its `animation`'s id in `ItemUseAnimation`.
+    pub fn animation_id(&self) -> usize {
+        ANIMATIONS.iter().position(|a| *a == self.animation).unwrap_or(0)
     }
 }
 

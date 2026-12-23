@@ -410,9 +410,11 @@ impl PlayerAppearance {
     }
 
     /// The using hand (`off`) looks through a spyglass and doesn't swing:
-    /// the glass is drawn at the eye, not in the hand.
+    /// the glass is drawn at the eye, not in the hand. Another item with its
+    /// animation stays in the hand (`PlayerItemInHandLayer.heldOnHead`).
     fn glass_at_eye(&self, off: bool) -> bool {
-        self.aim == Aim::Spyglass && self.aim_off == off && self.swing < 1.0e-5
+        let item = if off { self.off_stack.map(|s| s.item) } else { self.held };
+        self.aim == Aim::Spyglass && self.aim_off == off && item == Some(Item::SPYGLASS) && self.swing < 1.0e-5
     }
 }
 
@@ -1769,5 +1771,19 @@ mod spear_pose_tests {
         assert!((parts_main[2].rot.x - parts_off[3].rot.x).abs() < 1e-6, "off-hand arm pitch matches");
         assert!((parts_main[2].rot.y + parts_off[3].rot.y).abs() < 1e-6, "off-hand arm yaw mirrors");
         assert!((parts_main[2].rot.z + parts_off[3].rot.z).abs() < 1e-6, "off-hand arm roll mirrors");
+    }
+
+    /// `PlayerItemInHandLayer` holds only a spyglass to the eye
+    /// (`heldOnHead`); the arm goes up for any item with its animation.
+    #[test]
+    fn only_a_spyglass_is_drawn_at_the_eye() {
+        let stack = |item| Some(crate::inventory::Stack::new(item, 1));
+        for (item, at_eye) in [(Item::SPYGLASS, true), (Item::STICK, false)] {
+            let main = PlayerAppearance { aim: Aim::Spyglass, held: Some(item), ..Default::default() };
+            assert_eq!((main.glass_at_eye(false), main.glass_at_eye(true)), (at_eye, false), "{item:?}");
+            let off =
+                PlayerAppearance { aim: Aim::Spyglass, aim_off: true, off_stack: stack(item), ..Default::default() };
+            assert_eq!((off.glass_at_eye(false), off.glass_at_eye(true)), (false, at_eye), "{item:?}");
+        }
     }
 }

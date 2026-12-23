@@ -556,14 +556,15 @@ pub const SPYGLASS_AT_EYE: Transform = t([90.0, 0.0, 0.0], [0.0, 0.0, -16.0], 1.
 
 /// v1.14 Track 7: the display `stack` is held with while it is used
 /// (`minecraft:using_item`, and the brush's `use_cycle` with `remaining`
-/// ticks of use left), else [`held`]'s.
+/// ticks of use left), else [`held`]'s: another item with the same
+/// animation in its `consumable` has no such model.
 pub fn in_use(stack: &Stack, animation: crate::content::item_use::UseAnimation, remaining: u32) -> Display {
     use crate::content::item_use::UseAnimation as Use;
-    if crate::resource_pack::models::item_display_for(stack).is_some() {
+    if animation != Use::of(stack.item) || crate::resource_pack::models::item_display_for(stack).is_some() {
         return held(stack);
     }
     match animation {
-        Use::Block if stack.item == Item::SHIELD => SHIELD_BLOCKING,
+        Use::Block => SHIELD_BLOCKING,
         Use::Trident => TRIDENT_THROWING,
         Use::TootHorn => TOOTING_GOAT_HORN,
         // `items/brush.json`: a tenth of the ten-tick cycle's place, with
@@ -849,5 +850,21 @@ mod tests {
         // A flat sprite faces the viewer, fully lit.
         assert!((gui_shade(Vec3::Z, true) - 1.0).abs() < 1e-3);
         assert!((gui_shade(Vec3::NEG_Z, true) - 0.4).abs() < 1e-3);
+    }
+
+    /// The horn's, the trident's and the brush's models in use are their own
+    /// (`minecraft:using_item` in their item definitions), not those of
+    /// another item with a `consumable` of the same animation.
+    #[test]
+    fn only_an_item_with_a_model_for_its_use_changes_in_the_hand() {
+        use crate::content::item_use::UseAnimation as Use;
+        let stick = Stack::new(Item::STICK, 1);
+        for animation in Use::ALL {
+            assert_eq!(in_use(&stick, animation, 5), held(&stick), "{animation:?}");
+        }
+        let horn = Stack::new(Item::GOAT_HORN, 1);
+        assert_eq!(in_use(&horn, Use::TootHorn, 5), TOOTING_GOAT_HORN);
+        assert_eq!(in_use(&Stack::new(crate::weapons::TRIDENT, 1), Use::Trident, 5), TRIDENT_THROWING);
+        assert_eq!(in_use(&Stack::new(Item::BRUSH, 1), Use::Brush, 6), BRUSHING[1]);
     }
 }
