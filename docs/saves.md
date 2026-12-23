@@ -27,7 +27,10 @@ Each world is a folder `saves/<name>` in the player data folder:
 | `session.lock` | Held while a game has the world open (Java's `session.lock`) |
 
 Beside the worlds, `saves/options.txt` holds the options and
-`saves/hotbars.txt` the saved creative hotbars. Recovery can leave
+`saves/hotbars.txt` the saved creative hotbars. The folder above holds
+`debug-profile.json`, the Debug Options' choice in Java's own form
+(v1.14; an entry this game doesn't have is kept as it is), and
+`screenshots/`. Recovery can leave
 `chunks.bin.unknown-<secs>`, `chunks.bin.damaged-<secs>`,
 `level.txt.damaged-<secs>`, `level.txt_corrupted_<date>`,
 `region/r.<x>.<z>.vxr.damaged-<secs>` and `region.unsaved-<secs>` in a world

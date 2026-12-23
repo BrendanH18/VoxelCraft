@@ -18,7 +18,7 @@ Sprint can be set to Toggle there.
 | R | Toggle flying (creative); the old `F` binding moved so `F` can match Java. With a screen open: Repeat Recipe/Trade (v1.9, Java 26.4's `key.repeatRecipeOrTrade`): the recipe book places its last recipe again (with Shift, every set), and a villager's screen selects its last trade again |
 | F | Swap the selected item with the off-hand (controller: D-pad down; CLI/LAN: `swap`) |
 | Left / right click | Break / place block (hold to repeat); left click on a mob attacks it; the death screen's buttons |
-| Middle click | Pick block |
+| Middle click | Pick block (a spectator: open the [spectator menu](#spectators), or use its selected slot) |
 | Q / Ctrl+Q | Drop one of the selected item / the whole stack (with the inventory open: from the slot under the mouse) |
 | E | Inventory (click to move stacks; creative opens Java's creative inventory, see below) |
 | C / X + 1–9 | Creative: save the hotbar to / load it from saved hotbar 1–9 (Save and Load Hotbar Activator) |
@@ -40,8 +40,11 @@ Sprint can be set to Toggle there.
 | M | Mute / unmute sound (`--mute` starts muted, `--volume 0..1` sets the master volume) |
 | V | Toggle vsync |
 | F1 | Toggle HUD |
-| F3 | Debug screen (on release; F3 + H toggles advanced item tooltips: durability, id and component count) |
+| F2 | Take a [screenshot](#screenshots) (works over menus and on the title screen too) |
+| F3 | [Debug screen](#debug-screen) (on release). Held with another key it is a debug key: F3 + B hitboxes, F3 + F6 the options, and so on |
+| F4 | Spectator: the watched mob's view effect on or off |
 | F5 | Cycle first-person, behind and front views |
+| Not bound | Toggle Cinematic Camera (the mouse turns the view smoothly) and Highlight Players (held, a spectator sees every player's outline); give them keys in Key Binds |
 | F11 | Toggle fullscreen; Options → Fullscreen chooses Borderless (macOS native fullscreen Space) or Exclusive (native resolution), and it is remembered |
 | Esc | Pause menu (the game pauses): Back to Game, Options..., Save and Quit to Title; Esc again goes back |
 | Tab / arrows / Enter, Space in screens | Keyboard navigation in the inventory, containers, workstations, the creative screen and the recipe book (v1.9, Java 26.4's): Tab and Shift+Tab move between groups (each slot section, the recipe book's tabs, search box, filter and page, a workstation's list), the arrows move to the nearest element that way, Enter or Space clicks the focused slot or button as the left mouse button does (with Ctrl, the right; with Shift, a shift-click; hold it and press arrows to drag), and Ctrl+Tab steps through a focused tab bar. The cursor hides while the keyboard is in use, tooltips show under the focused element, and moving the mouse more than 7 GUI pixels or clicking returns to the mouse |
@@ -121,8 +124,9 @@ Controls (Mouse Settings
 with Sensitivity, Scroll Sensitivity, Discrete Scrolling and Invert Mouse;
 Key Binds; Sneak and Sprint Hold/Toggle); Chat Settings (Chat: Shown,
 Commands Only or Hidden, Colors, Chat Text Opacity, Text Background
-Opacity, Chat Text Size, Line Spacing, Chat Delay, Width and the Focused
-and Unfocused Heights); Accessibility Settings (Closed
+Opacity, Chat Text Size, Line Spacing, Chat Delay, Width, the Focused
+and Unfocused Heights, Command Suggestions, Reduced Debug Info and Save
+Unsent Chats); Accessibility Settings (Closed
 Captions, Menu Background Blur, Text Background Opacity and Text
 Background, Chat Text Opacity, Line Spacing, Chat Delay, View Bobbing,
 Distortion Effects, FOV Effects, Darkness Pulsing, Damage Tilt, Hide Sky
@@ -263,10 +267,96 @@ A compact FPS counter can show at the top left (Options → Video Settings →
 FPS Counter). It is off for a new options file; an existing
 `options.txt` keeps whatever it saved. It averages presented frames over
 half a second and stays readable in inventories and menus; F1 hides the
-HUD, and F3 shows the full performance display instead of duplicating the
-compact counter.
+HUD, and F3 shows its own frame rate line instead of the compact counter.
 
-![F3 debug screen](images/debug.jpg)
+<a id="screenshots"></a>
+
+### Screenshots
+
+F2 saves what the window shows, menus, chat and every split-screen view
+included, as a PNG in `screenshots/` in the data folder. The file is named
+by the date and time, such as `2026-12-22_17.09.31.png`; a second one in
+the same second gets `_2`. The game keeps running while it is written. The
+chat then says "Saved screenshot as" and the name: click it to open the
+picture. Only files the game wrote there in this session open that way. If
+the file can't be written, the chat says "Couldn't save screenshot" and why.
+On the title screen the message is a toast.
+
+<a id="debug-screen"></a>
+
+### Debug screen
+
+F3 shows Java 26.4's debug screen (v1.14;
+[record](verification/2026-12-22-v1.14-track-9-keys-debug-spectators.md)):
+the frame rate, your position, the server's tick time, memory, the settings
+that cost the most and the computer's parts. While it shows, the crosshair
+is three short lines for east (red), up (green) and south (blue).
+
+![The F3 debug screen](images/debug.jpg)
+
+**Debug Options** (F3 + F6) lists every entry the game has data for. Each is
+OFF, In Overlay (while F3 shows) or Always. The search box filters the list,
+and the profile buttons go back to Java's Default or Performance choice. Biome,
+light, day, difficulty, what you look at, mob counts and the like are there,
+off until you want them. So are two entries of this game's own,
+`player_state` and `world_state`, with the health, movement, weather and seed
+lines of the older screen. The choice is kept in `debug-profile.json` in the
+data folder. GUI Scale at the bottom sizes the F3 text alone.
+
+These keys work with F3 held, over any screen, and can be changed in Key
+Binds under Debug:
+
+| Key | What it does |
+|---|---|
+| A | Rebuild every chunk's picture |
+| B | Hitboxes: each entity's box, its eye level (red) and where it looks (blue) |
+| C | Copy your place as a `/execute in ... run tp` command |
+| D | Clear the chat |
+| G | Chunk borders |
+| H | Advanced item tooltips: durability, id and component count |
+| I | Copy the block or entity you look at as a `/setblock` or `/summon` command, with its data when you may use such commands |
+| N | Switch to Spectator, and back to the mode before |
+| P | Pause when the window loses focus, on or off |
+| S | Save the textures the game makes itself to `screenshots/debug` |
+| T | Reload the resource packs |
+| V | The version, protocol and pack formats, in the chat |
+| F4 | The game mode switcher: keep F3 held, press F4 for the next mode or point at one, and let F3 go |
+| F6 | Debug Options |
+
+N and F4 need permission to use `/gamemode`. The `reduced_debug_info` game
+rule, or Reduced Debug Info in Chat Settings for you alone, takes away
+hitboxes, chunk borders, C, I and the entries that say where you are.
+Hitboxes, chunk borders and the F3 text are on the keyboard player's view;
+as in Java, a controller has none of these keys.
+
+<a id="spectators"></a>
+
+### Spectators
+
+A spectator flies through everything, and only other spectators see one, as
+a faint head. The screen is bare: no hotbar, hearts or hand, and a crosshair
+only over something a click opens, such as a chest (v1.14,
+[record](verification/2026-12-22-v1.14-track-9-keys-debug-spectators.md)).
+Hardcore's Spectate World leads here too.
+
+- **The menu.** A number key or the middle button opens a bar where the
+  hotbar was. Its first two slots are Teleport to Player and Teleport to Team
+  Member; press a slot's number to select it and again to use it, or turn the
+  wheel and middle-click. A page has eight slots with arrows for more, and
+  the ninth closes the menu. Left alone for five seconds, it fades away.
+  Players who are spectators can't be gone to.
+- **The wheel** changes your flying speed while the menu is closed, from a
+  standstill to four times the usual. Another game mode puts it back.
+- **Another's eyes.** Left-click a mob, a player or anything else that isn't
+  a dropped item to see what it sees. Sneak to let go. A creeper sees in
+  green squares, a spider through many eyes, and an enderman in reversed
+  colours; F4 turns that off.
+- **Highlight Players**, once it has a key, outlines every player while held.
+
+LAN guests can do all of this. On a controller, LB and RB open the menu and
+move along it, LT uses the selected slot, and RT sees through what you look
+at. A CLI agent in Spectator mode uses `attack` for the same click, and
+`/spectate` and `/tp` for the rest.
 
 ## World and survival features
 

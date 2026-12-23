@@ -622,6 +622,13 @@ pixels, so a capture shows what a hover shows (a slot's tooltip, or a chat
 line's hover text with `--open-console`). `cargo test --release icon_sheet -- --ignored` writes every item icon
 to `target/item_icons.png`.
 
+`--press <keys>` (v1.14, repeatable) presses keys the way a player does,
+right before the picture, by Java's names for them: `--press f3+b` shows the
+hitboxes, `--press f3+f6` opens Debug Options, `--press 1` opens a
+spectator's menu and `--press mouse.left` clicks. Keys that end in `+` are
+still held in the picture: `--press f3+f4+` for the game mode switcher.
+`--command "/spectate @e[type=creeper,limit=1]"` captures a mob's view.
+
 To point a capture at a structure, find it without starting the game:
 `cargo run --release --no-default-features --example locate_structures -- 42`
 prints the nearest village, outpost, ancient city, trial chamber, trail

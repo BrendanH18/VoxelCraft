@@ -348,6 +348,19 @@ everyone on it, a spectator in italics, without latency bars; before the
 first list arrives (or from a host without tag 53) it names the players
 in its snapshots.
 
+A guest who spectates (v1.14 Track 9,
+[record](verification/2026-12-22-v1.14-track-9-keys-debug-spectators.md))
+sends its look and its attack button as ever, and the host's rules decide
+what the click sees through. The guest's own state then has an optional
+`camera`: `eye`, the eye height to look from, and `player` or `entity` with
+the number of what it watches, or neither for something without a number.
+While it is there the guest takes its look and place from the host and
+predicts nothing. Two text commands carry the rest: `fly_speed <0..0.2>`,
+the wheel's speed, and `spectator_teleport <name>`, the menu's. The host
+takes either only from a spectator, refuses a speed that isn't a finite
+number in that range, and looks the name up among its players. No packet tag
+is used.
+
 Chunk packets contain three `i32` coordinates and `(u16 length, u16 block
 state)` RLE pairs totaling exactly 32³ cells. After Welcome the client asks
 for its own render distance; the host streams the smaller of that and its own,

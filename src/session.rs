@@ -304,8 +304,12 @@ impl PlayerSession {
         }
         let at = match camera {
             Camera::Player(id) => players(id).map(|at| (at, None)),
-            _ => (camera.key(entities).and_then(|k| entities.target_placement(k)))
-                .map(|p| ((p.pos, p.rotation), Some(p.eye_height))),
+            _ => camera.key(entities).and_then(|k| {
+                let at = entities.target_placement(k)?;
+                // v1.14 Track 9: along a mob's head, as Java's camera looks.
+                let look = crate::spectating::view_rotation(entities, k, 1.0)?;
+                Some(((at.pos, look), Some(at.eye_height)))
+            }),
         };
         let Some(((pos, [yaw, pitch]), eye)) = at else {
             self.camera = None;

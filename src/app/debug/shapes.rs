@@ -93,9 +93,8 @@ fn entity_hitboxes(e: &Entities, draw: &DrawDistance, camera: DVec3, alpha: f64,
                 if m.effects.has(Effect::Invisibility) || m.trader.as_ref().is_some_and(|t| t.invisible) {
                     continue;
                 }
-                let [_, yaw, pitch, ..] = m.render_pose(alpha as f32);
-                let yaw = f64::from(voxelcraft::knockback::java_yaw_degrees(yaw));
-                shape.look = looking([yaw, -f64::from(pitch).to_degrees()]);
+                shape.look =
+                    looking(voxelcraft::spectating::view_rotation(e, key, alpha as f32).unwrap_or(at.rotation));
                 shape.living = true;
                 shape.seat = m.riding.map(|_| m.pos - DVec3::Y * riding_offset(m.kind));
                 m.previous_pos
@@ -352,6 +351,20 @@ mod tests {
         let mut still = Lines::default();
         hitbox(&mut still, &Shape { living: false, seat: None, ..shape });
         assert_eq!(still.solid.len(), 12 + 1 + 5);
+    }
+
+    /// A mob's arrow is along its head, not its body.
+    #[test]
+    fn a_mobs_arrow_follows_its_head() {
+        let mut e = Entities::new(1);
+        e.spawn(voxelcraft::entity::MobKind::Creeper, DVec3::new(0.5, 64.0, 0.5));
+        let m = &mut e.mobs[0];
+        // The body faces +X (0 here), the head a quarter turn to +Z.
+        (m.yaw, m.body_yaw, m.head_yaw) = (0.0, 0.0, std::f32::consts::FRAC_PI_2);
+        let mut lines = Lines::default();
+        entity_hitboxes(&e, &DrawDistance::fog_only(64.0), DVec3::new(0.5, 65.0, -4.0), 1.0, None, &mut lines);
+        let [from, to] = ends(lines.solid.iter().find(|l| l.color == [0, 0, 255, 255]).unwrap());
+        assert!((to - from).distance(Vec3::Z * 2.0) < 1e-3, "{from} to {to}");
     }
 
     /// The debug crosshair stays in the middle while the view bobs, and its

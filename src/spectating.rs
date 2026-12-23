@@ -86,6 +86,18 @@ pub fn seen<P>(
     nearest.map(|(_, what)| what)
 }
 
+/// `Entity.getViewYRot` and `getViewXRot`, `alpha` of the way through the
+/// tick: where an entity looks, in Java's degrees. A mob looks along its
+/// head (`yHeadRot`), whichever way its body stands.
+pub fn view_rotation(entities: &Entities, key: Key, alpha: f32) -> Option<[f64; 2]> {
+    if let Key::Mob(i) = key {
+        let [body, head, pitch, ..] = entities.mobs.get(i)?.render_pose(alpha);
+        let yaw = crate::knockback::java_yaw_degrees(body + head);
+        return Some([f64::from(yaw), -f64::from(pitch).to_degrees()]);
+    }
+    entities.target_placement(key).map(|at| at.rotation)
+}
+
 /// Whether another player can be seen by a crosshair (`Player.isPickable`).
 pub fn stands(session: &PlayerSession) -> bool {
     session.mode != GameMode::Spectator && !session.vitals.is_dead()

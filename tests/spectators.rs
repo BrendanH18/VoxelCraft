@@ -209,6 +209,27 @@ fn the_teleport_goes_to_a_player_in_any_level() {
     assert_eq!(g.players[2].1.player.pos, DI);
 }
 
+/// `LivingEntity.getViewYRot`: the view is along the mob's head, which can
+/// be turned from its body, and down or up with it.
+#[test]
+fn the_view_is_along_the_head() {
+    let mut g = Game::new();
+    g.mob(MobKind::Zombie, 2.0);
+    assert!(g.click());
+    let zombie = &mut g.here.mobs[0];
+    (zombie.yaw, zombie.body_yaw) = (1.0, 1.0);
+    (zombie.head_yaw, zombie.head_pitch) = (0.5, -0.25);
+    let at = zombie.pos;
+    let Game { here, players, .. } = &mut g;
+    let ada = &mut players[0].1;
+    ada.follow_camera(here, |_| None, false);
+    assert_eq!(ada.player.pos, at);
+    let (yaw, pitch) = (ada.player.yaw.rem_euclid(std::f32::consts::TAU), ada.player.pitch);
+    assert!((yaw - 1.5).abs() < 1e-4 && (pitch + 0.25).abs() < 1e-4, "{yaw} {pitch}");
+    ada.follow_camera(here, |_| None, true);
+    assert_eq!(ada.camera, None, "sneaking lets go");
+}
+
 /// `Player.view_forward` turns the shorter way between two ticks.
 #[test]
 fn the_view_turns_with_what_is_seen_through() {
