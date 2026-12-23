@@ -3,7 +3,8 @@
 //! and the moments it sends as entity events. Every field is optional and
 //! bounded; a missing one means the pose has ended.
 use super::small;
-use crate::entity::{Mob, breeze, motion, warden, wither};
+use crate::entity::mob::FUSE_TIME;
+use crate::entity::{Mob, MobKind, breeze, motion, warden, wither};
 use serde_json::{Value, json};
 
 /// `Creaking`'s flags, one bit each.
@@ -47,8 +48,20 @@ impl Mob {
         if let Some(s) = self.shulker.as_ref().filter(|s| s.amount > 0.0) {
             v["peek"] = json!(s.amount);
         }
-        if let Some(s) = self.wither.as_ref().filter(|s| s.invul > 0) {
-            v["invul"] = json!(s.invul);
+        if let Some(s) = &self.wither {
+            if s.invul > 0 {
+                v["invul"] = json!(s.invul);
+            }
+            // Its side heads follow their targets every tick.
+            let tenth = |a: f32| (f64::from(a) * 10.0).round() / 10.0;
+            v["heads"] = json!(s.head_rot.map(|(y, x)| [tenth(y), tenth(x)]));
+        }
+        // A lit fuse flashes and swells by the tick: a sulfur cube's in
+        // ticks, a creeper's in seconds.
+        if let Some(s) = self.sulfur_cube.as_ref().filter(|s| s.primed()) {
+            v["lit"] = json!(s.fuse);
+        } else if self.kind == MobKind::Creeper && self.fuse > 0.0 {
+            v["lit"] = json!(self.fuse);
         }
     }
 
@@ -80,6 +93,16 @@ impl Mob {
         }
         if let Some(s) = &mut self.wither {
             s.invul = v["invul"].as_i64().map_or(0, |t| t.clamp(0, i64::from(wither::INVULNERABLE_TICKS)) as i32);
+            for (i, (y, x)) in s.head_rot.iter_mut().enumerate() {
+                let angle = |k: usize| v["heads"][i][k].as_f64().filter(|a| a.abs() <= 1e6).map(|a| a as f32);
+                (*y, *x) = (angle(0).unwrap_or(*y), angle(1).unwrap_or(*x));
+            }
+        }
+        if let Some(s) = &mut self.sulfur_cube {
+            s.fuse = v["lit"].as_i64().map_or(-1, |t| t.clamp(0, 1000) as i32);
+        }
+        if self.kind == MobKind::Creeper {
+            self.fuse = v["lit"].as_f64().map_or(0.0, |t| t.clamp(0.0, f64::from(FUSE_TIME)) as f32);
         }
     }
 }
@@ -87,7 +110,6 @@ impl Mob {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::MobKind;
     use crate::entity::mob_anim::monsters::state;
     use glam::DVec3;
 
@@ -153,6 +175,51 @@ mod tests {
         step(&mut host, &mut guest);
         assert_eq!(guest.warden.as_ref().unwrap().pose, warden::STANDING);
         assert_eq!(guest.warden.as_ref().unwrap().sonic, None);
+    }
+
+    /// Java's client counts a sulfur cube's and a creeper's fuse down and
+    /// turns a wither's side heads itself: a guest's flash, swell and turn
+    /// with the host's between full looks, and stop with them.
+    #[test]
+    fn fuses_and_side_heads_reach_a_guest_every_snapshot() {
+        let (mut host, mut guest) = pair(MobKind::SulfurCube);
+        for fuse in (0..=40).rev() {
+            host.sulfur_cube.as_mut().unwrap().fuse = fuse;
+            step(&mut host, &mut guest);
+            assert_eq!(guest.sulfur_cube.as_ref().unwrap().fuse, fuse);
+        }
+        host.sulfur_cube.as_mut().unwrap().fuse = -1;
+        step(&mut host, &mut guest);
+        assert!(!guest.sulfur_cube.as_ref().unwrap().primed());
+
+        let (mut host, mut guest) = pair(MobKind::Creeper);
+        for tick in 1..=30 {
+            host.fuse = tick as f32 * motion::TICK;
+            step(&mut host, &mut guest);
+            assert!((guest.fuse - host.fuse).abs() < 1e-6, "{tick}");
+        }
+        host.fuse = 0.0;
+        step(&mut host, &mut guest);
+        assert_eq!(guest.fuse, 0.0);
+        guest.apply_lan_look(&json!({"lit": 1e300}));
+        assert_eq!(guest.fuse, FUSE_TIME);
+        // A full look, both halves in one, keeps them apart too.
+        let mut cube = Mob::new(MobKind::SulfurCube, DVec3::ZERO, 0.0);
+        cube.sulfur_cube.as_mut().unwrap().fuse = 33;
+        let mut copy = Mob::new(MobKind::SulfurCube, DVec3::ZERO, 0.0);
+        copy.apply_look(&cube.look());
+        assert_eq!((copy.sulfur_cube.as_ref().unwrap().fuse, copy.fuse), (33, 0.0));
+
+        let (mut host, mut guest) = pair(MobKind::Wither);
+        for tick in 0..10 {
+            let heads = [(tick as f32 * 10.0, -20.0), (-90.5, tick as f32)];
+            host.wither.as_mut().unwrap().head_rot = heads;
+            step(&mut host, &mut guest);
+            assert_eq!(guest.wither.as_ref().unwrap().head_rot, heads, "tick {tick}");
+        }
+        let before = guest.wither.as_ref().unwrap().head_rot;
+        guest.apply_lan_look(&json!({"heads": [[1e300, "x"], 7]}));
+        assert_eq!(guest.wither.as_ref().unwrap().head_rot, before);
     }
 
     /// A shulker's lid opens in steps the guest draws between, a wither's

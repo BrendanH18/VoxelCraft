@@ -377,4 +377,24 @@ pub(super) mod tests {
             }
         }
     }
+    /// Java's eyes layers take no overlay (`EyesLayer`, `BreezeEyesLayer`
+    /// and the `eyes` pipeline the creaking's use): a struck mob's body
+    /// turns red and its eyes go on glowing in their own colour.
+    #[test]
+    fn eyes_keep_their_colour_while_the_body_reddens() {
+        use MobKind as K;
+        for kind in [K::Phantom, K::Spider, K::CaveSpider, K::Enderman, K::Breeze, K::Creaking] {
+            let mut m = Mob::new(kind, DVec3::ZERO, 0.0);
+            m.hurt = 0.5;
+            if let Some(s) = &mut m.creaking {
+                s.active = true;
+            }
+            let mut out = EntityMesh::default();
+            build(std::slice::from_ref(&m), DVec3::new(-4.0, 0.0, 0.0), Vec3::X, 64.0, 1.0, &mut out);
+            let (eyes, body): (Vec<_>, Vec<_>) = out.skinned().iter().partition(|b| b.light[3] == 255);
+            assert!(!eyes.is_empty() && !body.is_empty(), "{kind:?}: {} eyes", eyes.len());
+            assert!(eyes.iter().all(|b| b.light[2] == 0), "{kind:?}'s eyes redden");
+            assert!(body.iter().all(|b| b.light[2] == 255), "{kind:?}'s body doesn't");
+        }
+    }
 }

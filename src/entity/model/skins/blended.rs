@@ -165,6 +165,17 @@ pub(in crate::entity::model) fn push(
     }
 }
 
+/// Winds these layers' triangles for the camera again (at the origin), once
+/// they have been moved from where they were built.
+pub(in crate::entity::model) fn face_camera(verts: &mut [EntityVertex]) {
+    for t in verts.as_chunks_mut::<3>().0 {
+        let [a, b, c] = t.map(|v| Vec3::from_array(v.pos));
+        if t[0].torch[1] == BLENDED_MATERIAL && (b - a).cross(c - a).dot(a) > 0.0 {
+            t.swap(1, 2);
+        }
+    }
+}
+
 /// One plain triangle of added light, corner colours and alphas given
 /// (`RenderTypes.dragonRays`), seen from either side.
 pub(in crate::entity) fn ray(out: &mut EntityMesh, corners: [(Vec3, [u8; 4]); 3]) {

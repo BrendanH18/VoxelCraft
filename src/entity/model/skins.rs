@@ -757,6 +757,14 @@ impl SkinnedBox {
         self.color[3] |= DISSOLVE;
     }
 
+    /// v1.14 Track 11: the box carried by the affine map `to`, its faces'
+    /// shades kept.
+    pub(super) fn placed(&self, to: &glam::Mat4) -> Self {
+        let [x, y, z] = self.rows.map(glam::Vec4::from_array);
+        let row = |r: glam::Vec4| (x * r.x + y * r.y + z * r.z + glam::Vec4::W * r.w).to_array();
+        Self { rows: [row(to.row(0)), row(to.row(1)), row(to.row(2))], ..*self }
+    }
+
     /// Every layer's 36 vertices, bottom layer first.
     pub fn expand(&self) -> impl Iterator<Item = EntityVertex> + '_ {
         let layers = if self.color[3] & DISSOLVE != 0 { 3 } else { 4 };

@@ -282,8 +282,7 @@ impl Wild {
             let i = match self.dragons.iter().position(|w| w.id == id) {
                 Some(i) => i,
                 None => {
-                    let at = super::replica_v3(&d["dragon"]["pos"]).unwrap_or_default();
-                    self.dragons.push(WildDragon { id, dragon: Dragon::new(at) });
+                    self.dragons.push(WildDragon { id, dragon: super::new_dragon_replica(&d["dragon"]) });
                     self.dragons.len() - 1
                 }
             };
@@ -403,6 +402,11 @@ mod tests {
         client.apply_replica(&wild.replica_json());
         assert_eq!(client.dragons.len(), 1);
         assert_eq!(client.dragons[0].dragon.pos, wild.dragons[0].dragon.pos);
+        // v1.14 Track 11: its neck, body and tail along its heading from
+        // the first, not still turning from south.
+        for ticks in 0..24 {
+            assert_eq!(client.dragons[0].dragon.latency(ticks), (10.0, 80.0), "{ticks} ticks back");
+        }
         client.apply_replica(&Wild::default().replica_json());
         assert!(client.dragons.is_empty());
     }

@@ -42,6 +42,9 @@ impl Mob {
                     }
                 }
                 (K::Wither, "charging") => {
+                    // `makeInvulnerable`: it starts at a third of its
+                    // health, so its armour shows as well.
+                    self.health = self.max_health() / 3.0;
                     if let Some(s) = &mut self.wither {
                         s.invul = super::wither::INVULNERABLE_TICKS;
                     }
@@ -86,6 +89,7 @@ mod tests {
         assert_eq!(look(MobKind::Slime, "4:quarter").unwrap().size, 4);
         assert!(look(MobKind::SulfurCube, "1").unwrap().baby);
         assert!(super::super::wither::powered(&look(MobKind::Wither, "armored").unwrap()));
+        assert!(super::super::wither::powered(&look(MobKind::Wither, "charging").unwrap()));
         assert!(look(MobKind::Slime, "3").is_none() && look(MobKind::Warden, "open").is_none());
         assert!(look(MobKind::Pig, "side").is_none());
     }

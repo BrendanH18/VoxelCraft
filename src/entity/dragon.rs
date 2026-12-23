@@ -479,7 +479,7 @@ impl Fight {
     pub fn apply_replica(&mut self, v: &serde_json::Value) {
         let d = &v["dragon"];
         let pos = d["pos"].as_array().is_some();
-        let dragon = self.dragon.get_or_insert_with(|| Dragon::new(replica_v3(&d["pos"]).unwrap_or_default()));
+        let dragon = self.dragon.get_or_insert_with(|| new_dragon_replica(d));
         if !pos || !apply_dragon_replica(dragon, d) {
             self.dragon = None;
         }
@@ -1292,6 +1292,16 @@ fn dragon_replica_json(d: &Dragon) -> serde_json::Value {
 fn replica_v3(a: &serde_json::Value) -> Option<DVec3> {
     let p = DVec3::new(a.get(0)?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?);
     p.is_finite().then_some(p)
+}
+
+/// v1.14 Track 11: a dragon a client sees for the first time, as if it had
+/// always held its heading (`DragonFlightHistory.record` fills every sample
+/// with the first): its neck and tail lie straight, and its body faces the
+/// way it goes at once.
+fn new_dragon_replica(d: &serde_json::Value) -> Dragon {
+    let mut dragon = Dragon::new(replica_v3(&d["pos"]).unwrap_or_default());
+    dragon.history.fill((d["yaw"].as_f64().unwrap_or(0.0) as f32, dragon.pos.y));
+    dragon
 }
 
 /// Updates a client's dragon from [`dragon_replica_json`]; false when it

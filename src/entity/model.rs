@@ -1006,7 +1006,7 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         MobKind::SulfurCube => mob_skins::cubes::sulfur_cube(m, alpha),
         MobKind::Silverfish => mob_skins::silverfish::pose(time),
         MobKind::Phantom => mob_skins::phantom::pose(m, time),
-        MobKind::Shulker => mob_skins::shulker::pose(m, time),
+        MobKind::Shulker => mob_skins::shulker::pose(m, time, alpha),
         MobKind::Breeze => mob_skins::breeze::pose(m, alpha),
         MobKind::Creaking => mob_skins::creaking::pose(m, alpha),
         MobKind::Warden => mob_skins::warden::pose(m, time, alpha),
@@ -1270,7 +1270,9 @@ pub fn build<'a>(
             // (`LivingEntityEmissiveLayer`, `alwaysVisible`).
             let eyes = mob_skins::eyes(p.boxes);
             let glow = eyes || m.kind == MobKind::GlowSquid;
-            let light = if glow { [light[0], 0, light[2], 255] } else { light };
+            // Java's `eyes` pipeline has no overlay: they stay as they are
+            // while the rest turns red.
+            let light = if glow { [light[0], 0, if eyes { 0 } else { light[2] }, 255] } else { light };
             for (ci, c) in p.boxes.iter().enumerate() {
                 let hidden = invisible && !eyes;
                 if hidden && !outlined {

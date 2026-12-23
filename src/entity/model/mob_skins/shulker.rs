@@ -42,10 +42,9 @@ fn standing(out: Dir) -> Quat {
 /// `ShulkerRenderer.setupRotations` turns the shell half round (the head
 /// turns back) and stands it out of the face it clings to, about the
 /// middle of its cell.
-pub(in crate::entity::model) fn pose(m: &Mob, time: f32) -> Parts {
-    let (attach, amount) = m.shulker().map_or((Dir::Down, 0.0), |s| {
-        (s.attach, s.amount_before + (s.amount - s.amount_before) * (time * 20.0).fract().clamp(0.0, 1.0))
-    });
+pub(in crate::entity::model) fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
+    let (attach, amount) =
+        m.shulker().map_or((Dir::Down, 0.0), |s| (s.attach, s.amount_before + (s.amount - s.amount_before) * alpha));
     let bs = (0.5 + amount) * PI;
     let q = bs.sin() - 1.0;
     let bob = if bs > PI { (age_ticks(time) * 0.1).sin() * 0.7 } else { 0.0 };
@@ -91,7 +90,9 @@ pub fn build_shulker_bullets(
     let halo = Blend { color: [255, 255, 255, 38], ..Blend::new(skins::SHULKER_SPARK, Mode::Mix) };
     for b in bullets {
         let origin = (b.previous_pos.lerp(b.pos, alpha) - camera).as_vec3() + Vec3::Y * 0.15;
-        // Its own heading (`xRot`, `yRot`) turns inside the tumble.
+        // Java also turns the model to its heading (`xRot`, `yRot`) inside
+        // the tumble, which hides it: the three slabs look alike from every
+        // side.
         let frame = |size: f32| BoxFrame::new(&|v: Vec3| origin + rot * v * size / 16.0, rot);
         let (solid, light) = (frame(0.5), ([255, 0, 0, 0], 255));
         for c in BULLET {
@@ -258,7 +259,7 @@ mod tests {
     #[test]
     fn the_shulker_opens_out_of_its_face_in_its_dye() {
         let top = |m: &Mob, along: Vec3| {
-            let p = pose(m, 0.0);
+            let p = pose(m, 0.0, 1.0);
             let c = &p[LID].boxes[0];
             let ends = [c.min[1], c.max[1]].map(|y| p[LID].pivot + p[LID].rot * Vec3::new(0.0, y, 0.0));
             ends.map(|v| (v - Vec3::new(0.0, 8.0, 0.0)).dot(along)).into_iter().fold(f32::MIN, f32::max)
@@ -277,16 +278,31 @@ mod tests {
         let mut m = shulker(|_| {});
         for (yaw, want) in [(0.0, Vec3::Z), (FRAC_PI_2, Vec3::NEG_X)] {
             m.head_yaw = yaw;
-            let p = pose(&m, 0.0);
+            let p = pose(&m, 0.0, 1.0);
             assert!((p[HEAD].rot * Vec3::Z - want).length() < 1e-4, "{yaw}: {}", p[HEAD].rot * Vec3::Z);
         }
         for (i, c) in DyeColor::ALL.into_iter().enumerate() {
-            let p = pose(&shulker(|s| s.color = Some(c)), 0.0);
+            let p = pose(&shulker(|s| s.color = Some(c)), 0.0, 1.0);
             let skin = skins::SHULKER_DYED + i as Tex;
             assert!(p.iter().all(|p| p.skin == skins::Skin::one(skin)), "{c:?}");
             assert_eq!(skins::java_path(skin), format!("shulker/shulker_{}", skins::DYE_NAMES[i]));
         }
-        assert_eq!(pose(&m, 0.0)[LID].skin, skins::Skin::one(skins::SHULKER));
+        assert_eq!(pose(&m, 0.0, 1.0)[LID].skin, skins::Skin::one(skins::SHULKER));
+    }
+
+    /// `getClientPeekAmount(partialTicks)`: the lid moves smoothly between
+    /// ticks, however long the shulker has lived.
+    #[test]
+    fn a_lid_opens_between_ticks() {
+        let m = shulker(|s| (s.amount_before, s.amount) = (0.2, 0.25));
+        for age in [0.0, 5000.0, 400_000.0] {
+            for alpha in [0.0, 0.3, 0.75, 1.0] {
+                let peek = 0.2 + 0.05 * alpha;
+                let still = shulker(|s| (s.amount_before, s.amount) = (peek, peek));
+                let (got, want) = (pose(&m, age, alpha)[LID].pivot, pose(&still, age, 1.0)[LID].pivot);
+                assert!((got - want).length() < 1e-4, "{age} s, {alpha}: {got} not {want}");
+            }
+        }
     }
 
     /// Lid and base share four rows on one plane when shut: exactly one of
