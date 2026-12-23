@@ -7251,6 +7251,225 @@
    ]
   },
   {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-world-flat",
+   "description": "The World tab of a Superflat world, whose Customize is on",
+   "args": [
+    "--open-menu",
+    "create-world",
+    "--world-type",
+    "flat"
+   ]
+  },
+  {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-world-debug",
+   "description": "The World tab in Debug Mode, with both switches off",
+   "args": [
+    "--open-menu",
+    "create-world",
+    "--world-type",
+    "debug_all_block_states"
+   ]
+  },
+  {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-game-debug",
+   "description": "The Game tab in Debug Mode, with the mode and Allow Cheats fixed",
+   "args": [
+    "--open-menu",
+    "create",
+    "--world-type",
+    "debug_all_block_states"
+   ]
+  },
+  {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-flat",
+   "description": "Superflat Customization with the default layers",
+   "args": [
+    "--open-menu",
+    "create-flat"
+   ]
+  },
+  {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-flat-tunnelers",
+   "description": "Superflat Customization with the Tunnelers' Dream preset",
+   "args": [
+    "--open-menu",
+    "create-flat",
+    "--world-type",
+    "flat=tunnelers_dream"
+   ]
+  },
+  {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-flat-water",
+   "description": "Superflat Customization with more layers than fit at scale 3",
+   "args": [
+    "--open-menu",
+    "create-flat",
+    "--world-type",
+    "flat=water_world"
+   ]
+  },
+  {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-flat-presets",
+   "description": "Select a Preset",
+   "args": [
+    "--open-menu",
+    "create-flat-presets"
+   ]
+  },
+  {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-biome",
+   "description": "Single Biome Customization",
+   "args": [
+    "--open-menu",
+    "create-biome"
+   ]
+  },
+  {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-biome-chosen",
+   "description": "Single Biome Customization, opened at a biome further down",
+   "args": [
+    "--open-menu",
+    "create-biome",
+    "--world-type",
+    "single_biome_surface=meadow"
+   ]
+  },
+  {
    "group": "atmosphere",
    "hud": false,
    "pose": [

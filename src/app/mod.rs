@@ -1035,7 +1035,7 @@ impl ApplicationHandler for App {
             _ => {
                 let mut title = title::Title::new(shell, &self.saves_dir);
                 if let Some(menu) = self.args.open_menu.as_deref() {
-                    title.open_menu(menu, self.args.world.as_deref());
+                    title.open_menu(menu, self.args.world.as_deref(), self.args.world_type.clone());
                 }
                 title.screenshot = self.args.screenshot.take();
                 title.benchmark = benchmark::TitleRun::from_args(&self.args);
