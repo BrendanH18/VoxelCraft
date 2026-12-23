@@ -8,6 +8,7 @@ use glam::DVec3;
 
 use super::Game;
 use super::agents::Bot;
+use crate::entity::model::flying::line::{self, Lens};
 use crate::render::ui::{Ui, UiVertex, WHITE};
 use crate::render::{Frame, FrameParams, Viewport};
 
@@ -609,6 +610,8 @@ impl Game {
             let visible = crate::render::pose_filter(forward, view_effect, fov_y, vp, caster_light);
             let light = |pos| super::fishing_lines::light_at(&self.world, pos);
             let sight = crate::entity::model::MobView { forward, visible: Some(&visible), light: Some(&light) };
+            let in_hand = bot.camera.first_person().then(|| self.in_hand(eye, forward, &vp));
+            let lines = self.fishing_lines(bot.id, in_hand.as_ref(), scene.alpha);
             let through = super::spectator::watched(&a.session, &self.mobs.entities);
             self.mobs.entities.seen_through = through.filter(|_| bot.camera.first_person());
             self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, scene.alpha);
@@ -620,6 +623,8 @@ impl Game {
             }
             let shadows = self.settings.entity_shadows;
             let verts = self.mobs.entities.shadows(&self.world, camera, scene.alpha, &casters, shadows);
+            let window = self.renderer.size().0 as f32;
+            line::build(&lines, camera, &Lens { forward, fov_y, height: vp.height as f32, window }, verts);
             super::push_avatars(&self.world, &others, (camera, forward), fog_end, scene.time, false, verts);
             crate::render::signs::text(
                 &mut self.mobs.sign_text,

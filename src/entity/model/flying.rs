@@ -27,6 +27,7 @@ use crate::resource_pack::models::{DisplayContext, Holder, View, enter};
 use crate::simulation::experience;
 
 pub mod held_trident;
+pub mod line;
 
 /// The view what flies is drawn for.
 #[derive(Clone, Copy)]
