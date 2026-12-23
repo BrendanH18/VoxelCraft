@@ -33,7 +33,7 @@ pub enum Locate {
 /// The structure names [`search`] knows, which completion suggests: Java's
 /// structure ids and tags this game generates, and the older names its
 /// console took.
-pub const STRUCTURES: [&str; 27] = [
+pub const STRUCTURES: [&str; 32] = [
     "abandoned_camp",
     "abandoned_mineshaft",
     "ancient_city",
@@ -61,6 +61,11 @@ pub const STRUCTURES: [&str; 27] = [
     "trail_ruins",
     "trial_chambers",
     "village",
+    "village_desert",
+    "village_plains",
+    "village_savanna",
+    "village_snowy",
+    "village_taiga",
 ];
 
 /// Whether [`search`] knows `name` (without `minecraft:`).

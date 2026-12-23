@@ -687,34 +687,9 @@ pub fn tab_options(input: &str) -> Option<(usize, Vec<String>)> {
         }
         "time" if stem.len() == 2 && stem[1] == "query" => complete_options(&["daytime", "day", "gametime"], partial)?,
         "locate" if stem.len() <= 1 => complete_options(&["structure", "biome"], partial)?,
-        "locate" if stem.len() == 2 && stem[1] == "structure" => complete_options(
-            &[
-                "stronghold",
-                "fortress",
-                "nether_fortress",
-                "bastion_remnant",
-                "mineshaft",
-                "abandoned_mineshaft",
-                "village",
-                "desert_pyramid",
-                "jungle_pyramid",
-                "swamp_hut",
-                "igloo",
-                "pillager_outpost",
-                "shipwreck",
-                "ocean_ruin",
-                "monument",
-                "trail_ruins",
-                "ancient_city",
-                "trial_chambers",
-                "abandoned_camp",
-                "nether_fossil",
-                "ruined_portal",
-                "buried_treasure",
-                "end_city",
-            ],
-            partial,
-        )?,
+        "locate" if stem.len() == 2 && stem[1] == "structure" => {
+            complete_options(&crate::commands::locate::STRUCTURES, partial)?
+        }
         "locate" if stem.len() == 2 && stem[1] == "biome" => {
             let nether = crate::world::nether_biome::NetherBiome::ALL.map(|b| b.name());
             let names: Vec<&str> = Biome::ALL.iter().map(|b| b.name()).chain(nether).collect();

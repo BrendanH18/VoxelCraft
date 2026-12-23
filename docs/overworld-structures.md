@@ -134,11 +134,13 @@ corner of the start's chunk (the chest's cell for buried treasure).
 
 A search asks each region only where its start would be and whether one
 begins there. Of the structures, only ruined portals and Nether fossils have to
-be laid out to know. A search that can't succeed (another dimension, a set that is off, no biome for it)
-ends at once.
+be laid out to know. A search that can't succeed (another dimension, a set that
+is off, no biome for it) ends at once.
 
-`mineshaft` and `mineshaft_mesa`, the kinds of villages, ruined portals and
-ocean ruins, and VoxelCraft's camps by their biome are names of their own.
+Kinds of one structure have names of their own: `village_plains` and the other
+four villages, `ocean_ruin_warm` and `ocean_ruin_cold`, `mineshaft_mesa`, and
+`abandoned_camp_<biome>`. `village`, `ocean_ruin`, `abandoned_camp` and
+`ruined_portal` are any of theirs.
 
 Pyramids contain four treasure chests and a pressure-plate TNT trap.
 Jungle temples are a port of Java's `JungleTemplePiece` (bytecode-read from the

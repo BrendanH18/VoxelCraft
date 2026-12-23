@@ -1989,7 +1989,7 @@ pub(super) mod tests {
             ("/kick A", "/kick Alex"),
             ("/ban st", "/ban Steve"),
             ("/ban @a", "/ban @a"),
-            ("/locate structure vil", "/locate structure village"),
+            ("/locate structure village_p", "/locate structure village_plains"),
             ("/locate b", "/locate biome"),
             ("/execute run diff", "/execute run difficulty"),
         ] {

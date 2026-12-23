@@ -705,11 +705,12 @@ compact counter.
 
 A new world made with Bonus Chest on (v1.14,
 [record](verification/2026-12-22-v1.14-track-16-structures-bonus-chest-debug-locate.md))
-has a chest near its spawn: on the ground, in the same 16 by 16 chunk, with a
-torch on each side that can hold one. In it are Java's things to start with:
-an axe and a pickaxe of wood or stone, food, and sticks, planks or logs. There
-is one for each world, and where it stands depends on the seed. Hardcore and
-Debug Mode worlds have none, except a Hardcore world of a
+has a chest near its spawn, somewhere in the same 16 by 16 chunk, with a torch
+on each side that can hold one. Where that chunk reaches into water the chest
+can stand on the surface, without torches, as in Java. In it are Java's things
+to start with: an axe and a pickaxe of wood or stone, food, and sticks, planks
+or logs. There is one for each world, and where it stands depends on the seed.
+Hardcore and Debug Mode worlds have none, except a Hardcore world of a
 [dedicated server](lan.md#dedicated-server) started with `--bonusChest`.
 
 ### Debug Mode
