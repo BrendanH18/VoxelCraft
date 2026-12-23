@@ -727,7 +727,8 @@ and explosions.
   8. A burning body is 15, a large fireball 15 and a small one 12, a rocket and
   a burning arrow 10, a shulker bullet 8. Java draws blazes and magma cubes
   lit and gives no light; here a blaze gives 10, a magma cube 8, an allay 6 and
-  a glow squid 5. Lightning is a flash of three times a lamp's light, an
+  a glow squid 5, which goes out with the squid while a hit has darkened it.
+  Lightning is a flash of three times a lamp's light, an
   explosion twice, fading over its eight ticks, and a firework burst one and a
   half in its first colour.
 - `dynamic_light` raises a surface's block light as a lamp of that level

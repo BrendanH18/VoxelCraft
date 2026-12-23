@@ -1514,6 +1514,13 @@ impl Mob {
         self.hostile_goals()?.bow.drawn
     }
 
+    /// v1.14: a guest's skeleton draws its bow with the host's.
+    pub(crate) fn show_bow_draw(&mut self, ticks: Option<u32>) {
+        if self.bow_draw_ticks() != ticks {
+            self.hostile_goals_mut().bow.drawn = ticks;
+        }
+    }
+
     /// Whether the skeleton is drawing its bow (`isUsingItem`).
     #[cfg(test)]
     pub(crate) fn drawing_bow(&self) -> bool {

@@ -75,7 +75,7 @@ fn entity_hitboxes(e: &Entities, draw: &DrawDistance, camera: DVec3, alpha: f64,
         draw.renders((min + max) / 2.0 - camera, box_size(size.x, size.y, size.z))
     };
     for key in e.targets().filter(|&k| Some(k) != own) {
-        let Some(at) = e.target_placement(key) else { continue };
+        let Some(at) = e.seen_placement(key) else { continue };
         if !seen(at.aabb.0, at.aabb.1) {
             continue;
         }
@@ -391,5 +391,28 @@ mod tests {
         let along =
             (view.inverse() * effect * view).transform_vector3(ends(&lines.on_top[3])[1] - ends(&lines.on_top[3])[0]);
         assert!(along.normalize().distance(Vec3::X) < 1e-3, "{along}");
+    }
+
+    /// `EntityHitboxDebugRenderer` draws `getBoundingBox` and `getEyeHeight`
+    /// as the client has them: a polar bear's rise as it rears.
+    #[test]
+    fn a_rearing_polar_bears_box_rises_with_it() {
+        let mut e = Entities::new(1);
+        e.spawn(voxelcraft::entity::MobKind::PolarBear, DVec3::new(0.5, 64.0, 0.5));
+        let tops = |e: &Entities| {
+            let mut lines = Lines::default();
+            entity_hitboxes(e, &DrawDistance::fog_only(64.0), DVec3::new(0.5, 65.0, -4.0), 1.0, None, &mut lines);
+            let top = |argb: [u8; 4]| {
+                let of = lines.solid.iter().filter(|l| l.color == argb).flat_map(ends);
+                of.map(|p| p.y).fold(f32::MIN, f32::max)
+            };
+            [top([255; 4]), top([255, 0, 0, 255])]
+        };
+        let [head, eyes] = tops(&e);
+        assert!((head - 65.4).abs() < 1e-3, "{head}");
+        e.mobs[0].polar_bear.as_mut().unwrap().animation = 6.0;
+        let [up, eyes_up] = tops(&e);
+        assert!((up - 66.8).abs() < 1e-3, "{up}");
+        assert!((eyes_up - 0.01 - 64.0 - 2.0 * (eyes - 0.01 - 64.0)).abs() < 1e-3, "{eyes} then {eyes_up}");
     }
 }

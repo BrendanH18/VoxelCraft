@@ -58,6 +58,11 @@ impl Mob {
             if flags != 0 || eased.iter().any(|&e| e > STILL) {
                 v["act"] = json!([flags, eased[0], eased[1], eased[2], eased[3]]);
             }
+        } else if let Some(s) = self.animal.as_ref().filter(|s| self.kind == MobKind::Wolf && s.wet) {
+            // Java's client wets and dries its own (`Wolf.tick`).
+            v["act"] = json!([bits(&[s.wet, s.shaking]), s.shake]);
+        } else if let Some(s) = self.animal.as_ref().filter(|s| self.kind == MobKind::Sheep && s.grazing > 0.0) {
+            v["act"] = json!([0, s.grazing]);
         }
     }
 
@@ -87,6 +92,10 @@ impl Mob {
             let most = fox::MAX_CROUCH_AMOUNT;
             (s.crouch_amount_o, s.crouch_amount) = (eased(1, most), eased(2, most));
             (s.interested_angle_o, s.interested_angle) = (eased(3, 1.0), eased(4, 1.0));
+        } else if let Some(s) = self.animal.as_mut().filter(|_| self.kind == MobKind::Wolf) {
+            (s.wet, s.shaking, s.shake) = (flag(0), flag(1), eased(1, 2.0));
+        } else if let Some(s) = self.animal.as_mut().filter(|_| self.kind == MobKind::Sheep) {
+            s.grazing = eased(1, 2.0);
         }
     }
 }

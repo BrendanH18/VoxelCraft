@@ -136,13 +136,17 @@ impl Entities {
 
 impl Mob {
     /// Takes back what `finalizeSpawn` gives a mob, which one that
-    /// `EntityType.create` alone makes never had: youth, arms and armor, a
-    /// coat other than its kind's first, a cube's size and a patrol's lead.
-    fn unfinalize(&mut self) {
+    /// `EntityType.create` alone makes never had (the grid's, and one that
+    /// `/summon` makes with NBT): youth, arms and armor, a coat other than its
+    /// kind's first, a horse's own strength, a cube's size and a patrol's
+    /// lead. A custom mob is dressed after this.
+    pub(crate) fn unfinalize(&mut self) {
         let villager = self.villager.take();
+        let persistent = self.persistent;
         *self = Self::new(self.kind, self.pos, self.yaw);
-        self.villager = villager;
+        (self.villager, self.persistent) = (villager, persistent);
         self.equipment = Default::default();
+        super::aquatic::variant::undo_roll(self);
         match self.kind {
             MobKind::ZombifiedPiglin => self.held = Some(Weapon::None),
             // `SulfurCube` alone would be a grown one of a young one's size.
@@ -152,6 +156,23 @@ impl Mob {
         }
         if let Some(s) = &mut self.mount {
             (s.variant, s.marking) = (0, 0);
+            // What `randomizeAttributes` rolls over: `createAttributes`'s
+            // health, speed and jump of the kinds that have it.
+            let own = match self.kind {
+                MobKind::Horse => Some((53.0, 0.225_f32, 0.7)),
+                MobKind::Donkey | MobKind::Mule => Some((53.0, 0.175, 0.5)),
+                MobKind::Llama | MobKind::TraderLlama => {
+                    s.strength = 1;
+                    Some((53.0, 0.175, 0.5))
+                }
+                MobKind::SkeletonHorse => Some((15.0, 0.2, 0.7)),
+                MobKind::ZombieHorse => Some((25.0, 0.225, 0.7)),
+                _ => None,
+            };
+            if let Some((health, speed, jump)) = own {
+                (s.max_health, s.speed, s.jump) = (health, f64::from(speed), jump);
+                self.health = health;
+            }
         }
         if let Some(a) = self.animal.as_mut().filter(|_| self.kind == MobKind::Cat) {
             a.variant = CAT_VARIANTS.iter().position(|&v| v == "black").unwrap_or(0) as u8;

@@ -304,3 +304,27 @@ fn the_view_turns_with_what_is_seen_through() {
     assert!(p.view_forward(0.5).abs_diff_eq(glam::Vec3::X, 1e-5), "{:?}", p.view_forward(0.5));
     assert!(p.view_forward(1.0).abs_diff_eq(p.forward(), 1e-5));
 }
+
+/// Java's client lets a polar bear's box and eyes rise as it rears
+/// (`PolarBear.getDefaultDimensions`): the click finds the raised half, and
+/// the view through it is from where its eyes are.
+#[test]
+fn a_rearing_polar_bear_is_seen_and_seen_through_at_its_height() {
+    let mut g = Game::new();
+    g.mob(MobKind::PolarBear, 2.0);
+    assert!(!g.click(), "Ada looks over a bear on four legs");
+    let rear = |g: &mut Game, animation: f32| {
+        let s = g.here.mobs[0].polar_bear.as_mut().unwrap();
+        (s.standing, s.animation) = (animation > 0.0, animation);
+    };
+    rear(&mut g, 6.0);
+    assert!(g.click());
+    let bear = g.uid(MobKind::PolarBear);
+    assert_eq!(g.ada().camera, Some(Camera::Entity(MOB_VEHICLE | bear)));
+    g.follow();
+    let reared = g.ada().player.spectated_eye.unwrap();
+    rear(&mut g, 0.0);
+    g.follow();
+    let level = g.ada().player.spectated_eye.unwrap();
+    assert!((reared - 2.0 * level).abs() < 1e-9, "{reared} and {level}");
+}

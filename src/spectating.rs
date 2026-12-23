@@ -107,7 +107,7 @@ pub fn seen<'a, P>(
     for key in entities.targets().filter(|&k| pickable(k) && Some(k) != through && entities.target_alive(k)) {
         // `getEntitySectionStorage`'s search: nothing far off is asked for
         // its box.
-        let Some(at) = entities.target_placement(key) else { continue };
+        let Some(at) = entities.seen_placement(key) else { continue };
         if at.aabb.0.cmple(eye + room).all() && at.aabb.1.cmpge(eye - room).all() {
             meet(at.aabb.0, at.aabb.1, Seen::Entity(key), root_of(entities, key));
         }

@@ -589,6 +589,20 @@ impl Skin {
         self.0.map(|t| if t == NO_LAYER { NO_ORIGIN } else { packed(t) })
     }
 
+    /// v1.14: this skin on a custom mob. Its own texture is its whole coat,
+    /// so the markings over the base's go and what lies over them moves
+    /// down: the shader stops at the first empty layer, and takes a box
+    /// whose first one is empty for a vertex of the flat path.
+    fn on_custom(self, mob: Option<&crate::mods::mobs::Definition>) -> Skin {
+        let Some(mob) = mob else { return self };
+        let gone = |t: Tex| crate::mods::mobs::textures::origin(mob, t) == Some(NO_ORIGIN);
+        let mut out = Skin::NONE;
+        for (slot, t) in out.0.iter_mut().zip(self.textures().filter(|&t| !gone(t))) {
+            *slot = t;
+        }
+        out
+    }
+
     /// v1.13 Track 3: [`Self::origins`] of a custom mob, whose own texture
     /// takes the place of its base's coat.
     fn origins_of(self, mob: Option<&crate::mods::mobs::Definition>) -> [u32; 4] {
@@ -835,7 +849,11 @@ pub(super) fn push(
     (light, torch): ([u8; 4], u8),
     tint: ([f32; 3], f32),
 ) {
-    emit(out, instance(c, tex, (skin, mob), frame, (light, torch), tint));
+    // A custom mob's box that would show the base's markings alone.
+    let skin = skin.on_custom(mob);
+    if !skin.is_none() {
+        emit(out, instance(c, tex, (skin, mob), frame, (light, torch), tint));
+    }
 }
 
 /// The instance [`push`] draws.

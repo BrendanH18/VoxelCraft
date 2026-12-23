@@ -8,8 +8,8 @@ use glam::{DVec3, IVec3};
 use voxelcraft::session::PlayerSession;
 
 use super::{Game, GameMode};
-use crate::entity::MobKind;
 use crate::entity::equipment::Slot;
+use crate::entity::{Mob, MobKind};
 use crate::item::Item;
 use crate::render::{FrameParams, look};
 use crate::world::block::Block;
@@ -289,7 +289,7 @@ fn lights(game: &Game, params: &FrameParams, player: &PlayerSession) -> look::Li
             let middle = feet + DVec3::Y * height * 0.5;
             if m.burning {
                 gather.add(Source { kind: Kind::Body, at: middle, level: 15.0, color: fire, gain: 1.0 });
-            } else if let Some((level, color)) = glow(m.kind) {
+            } else if let Some((level, color)) = glow(m) {
                 gather.add(Source { kind: Kind::Body, at: middle, level, color, gain: 1.0 });
             }
             let held = [m.equipment.main_hand(), m.equipment.get(Slot::OffHand)].map(|s| s.map(|s| s.item));
@@ -355,12 +355,13 @@ const BLAST: [f32; 3] = [1.0, 0.68, 0.38];
 /// The light of a mob Java draws lit (`getBlockLightLevel` is 15 for a
 /// blaze and a magma cube, and a glow squid and an allay are drawn
 /// bright). Java gives no light to the world; this track's levels are low
-/// enough that they only warm what is near.
-fn glow(kind: MobKind) -> Option<(f32, [f32; 3])> {
-    match kind {
+/// enough that they only warm what is near. A glow squid's goes out and
+/// comes back with its own after a hit.
+fn glow(m: &Mob) -> Option<(f32, [f32; 3])> {
+    match m.kind {
         MobKind::Blaze => Some((10.0, crate::render::lights::block_color(Block::FIRE))),
         MobKind::MagmaCube => Some((8.0, crate::render::lights::block_color(Block::LAVA))),
-        MobKind::GlowSquid => Some((5.0, [0.35, 1.0, 0.9])),
+        MobKind::GlowSquid => m.own_light().filter(|&lit| lit > 0.0).map(|lit| (5.0 * lit, [0.35, 1.0, 0.9])),
         MobKind::Allay => Some((6.0, [0.55, 0.85, 1.0])),
         _ => None,
     }
@@ -448,5 +449,19 @@ mod tests {
         assert_eq!(reads.get(), 5, "the same cell");
         assert_eq!(memory.snowy(IVec3::new(-30, 70, 8), cold), 0.8);
         assert_eq!(reads.get(), 10);
+    }
+
+    /// Dynamic Lights: a glow squid lights nothing while a hit has put it
+    /// out, and comes back over ten ticks as it does.
+    #[test]
+    fn a_dark_glow_squid_casts_no_light() {
+        let mut m = Mob::new(MobKind::GlowSquid, DVec3::ZERO, 0.0);
+        assert_eq!(glow(&m).map(|g| g.0), Some(5.0));
+        for (dark, level) in [(100, None), (10, None), (5, Some(2.5)), (0, Some(5.0))] {
+            m.aquatic.as_mut().unwrap().dark = dark;
+            assert_eq!(glow(&m).map(|g| g.0), level, "{dark} ticks of dark");
+        }
+        assert!(glow(&Mob::new(MobKind::Squid, DVec3::ZERO, 0.0)).is_none());
+        assert_eq!(glow(&Mob::new(MobKind::Allay, DVec3::ZERO, 0.0)).map(|g| g.0), Some(6.0));
     }
 }

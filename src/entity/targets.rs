@@ -123,6 +123,20 @@ impl Entities {
             .chain(dragon.then_some(Key::Dragon))
     }
 
+    /// [`Self::target_placement`] as Java's client has it, for what is drawn
+    /// and picked there: a rearing polar bear's box and eyes rise with it
+    /// (`PolarBear.getDefaultDimensions`), while the server's stay.
+    pub fn seen_placement(&self, key: Key) -> Option<Placement> {
+        let mut at = self.target_placement(key)?;
+        if let Key::Mob(i) = key {
+            let m = self.mobs.get(i)?;
+            let seen = m.selection_shape();
+            at.aabb = seen.aabb(m.pos);
+            at.eye_height *= seen.height / m.shape().height;
+        }
+        Some(at)
+    }
+
     /// Where the entity is; `None` once it is gone.
     pub fn target_placement(&self, key: Key) -> Option<Placement> {
         let level = |yaw: f32| [f64::from(crate::knockback::java_yaw_degrees(yaw)), 0.0];

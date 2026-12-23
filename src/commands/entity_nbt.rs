@@ -267,7 +267,7 @@ fn mob_tag(m: &Mob, out: &mut Compound) {
     }
     let equipment: Compound = Slot::ALL
         .into_iter()
-        .filter_map(|s| m.equipment.get(s).map(|stack| (s.name().to_string(), Tag::Compound(stack_tag(stack)))))
+        .filter_map(|s| m.worn(s).map(|stack| (s.name().to_string(), Tag::Compound(stack_tag(stack)))))
         .collect();
     if !equipment.is_empty() {
         out.put("equipment", Tag::Compound(equipment));
@@ -338,11 +338,9 @@ fn apply_mob(m: &mut Mob, old: &Compound, new: &Compound) {
     if changed(old, new, "equipment") {
         let wanted = new.compound("equipment");
         for slot in Slot::ALL {
-            let stack = wanted
-                .and_then(|e| e.compound(slot.name()))
-                .and_then(|t| stack_from_tag_over(m.equipment.get(slot), t));
-            if m.equipment.get(slot) != stack.as_ref() {
-                m.equipment.set(slot, stack);
+            let stack = wanted.and_then(|e| e.compound(slot.name())).and_then(|t| stack_from_tag_over(m.worn(slot), t));
+            if m.worn(slot) != stack.as_ref() {
+                m.set_worn(slot, stack);
             }
         }
     }

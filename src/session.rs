@@ -318,7 +318,7 @@ impl PlayerSession {
             // v1.14 Track 9: from their eyes, crouching or gliding too.
             Camera::Player(id) => players(id).map(|(pos, look, eye)| ((pos, look), Some(eye))),
             _ => camera.key(entities).and_then(|k| {
-                let at = entities.target_placement(k)?;
+                let at = entities.seen_placement(k)?;
                 // v1.14 Track 9: along a mob's head, as Java's camera looks.
                 let look = crate::spectating::view_rotation(entities, k, 1.0)?;
                 Some(((at.pos, look), Some(at.eye_height)))

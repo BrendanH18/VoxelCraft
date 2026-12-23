@@ -57,6 +57,10 @@ fn they_are_as_their_type_makes_them() {
         assert_eq!(of(MobKind::Horse).mount.as_ref().map(|s| (s.variant, s.marking)), Some((0, 0)));
         assert_eq!(of(MobKind::Cat).animal.as_ref().map(|a| CAT_VARIANTS[a.variant as usize]), Some("black"));
         assert_eq!(of(MobKind::Axolotl).aquatic.as_ref().map(|a| a.variant), Some(0));
+        // A white kob, though this game's old fish of variant 0 is another.
+        let kob = of(MobKind::TropicalFish).aquatic.as_ref().and_then(|a| a.tropical);
+        assert_eq!(kob, Some(crate::content::fish_variant::Tropical::default()));
+        assert_eq!((of(MobKind::Horse).health, of(MobKind::SkeletonHorse).health), (53.0, 15.0));
         assert_eq!((of(MobKind::Sheep).wool_color, of(MobKind::Slime).size), (DyeColor::White, 1));
         e.mobs.iter().map(dress).collect::<Vec<_>>()
     };

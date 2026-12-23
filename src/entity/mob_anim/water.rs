@@ -105,7 +105,7 @@ impl Mob {
     /// `GlowSquidRenderer.getBlockLightLevel`: full light, or none for the
     /// first ninety of the hundred ticks after a hit, coming back over the
     /// last ten. `None` for everything else, which has the light it is in.
-    pub(crate) fn own_light(&self) -> Option<f32> {
+    pub fn own_light(&self) -> Option<f32> {
         let a = self.aquatic.as_ref().filter(|_| self.kind == MobKind::GlowSquid)?;
         Some((1.0 - f32::from(a.dark) / 10.0).clamp(0.0, 1.0))
     }
