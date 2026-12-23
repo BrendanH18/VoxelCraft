@@ -198,8 +198,10 @@ fn paint_wind(img: &mut Image) {
     for (band, (top, rows, strength)) in BANDS.into_iter().enumerate() {
         for y in 0..rows {
             let seed = 0xB3 + band as u32;
+            // Each row starts somewhere else, so no side is left bare.
+            let row = (hash(9, y, seed) * 32.0) as i32;
             for i in 0..4 {
-                let start = i * 32 + (hash(i, y, seed) * 20.0) as i32;
+                let start = i * 32 + row + (hash(i, y, seed) * 12.0) as i32;
                 // Every other row blows harder; the lowest is nearly whole.
                 let long = if y % 2 == 0 { 13.0 } else { 4.0 } + hash(i, y, seed ^ 0x77) * 11.0;
                 let long = long as i32 + if y == rows - 1 { 5 } else { 0 };

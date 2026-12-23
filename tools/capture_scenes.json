@@ -17646,13 +17646,13 @@
    "description": "v1.14 Track 11: withers on Java's textured models at noon: from the front quarter, from the side, charging in its blue shell, and armoured below half its health; a wither skeleton for scale.",
    "size": [1280, 720],
    "render_distance": 2,
-   "pose": [0.5, 154.5, 10.0, 90, -7],
+   "pose": [0.5, 154.8, 12.5, 90, -13],
    "hud": false,
    "wait": 2.0,
    "time": 0.25,
    "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
    "fill": [[-12, 150, 13, 12, 150, 30, "grass"]],
-   "spawn": ["wither,7,151,20,quarter", "wither,3,151,20,side", "wither,-1,151,20,charging:quarter", "wither,-6,151,20,armored:quarter", "wither_skeleton,-3,151,17"],
+   "spawn": ["wither,7,151,20,quarter", "wither,3,151,20,side", "wither,-1,151,20,charging:quarter", "wither,-6,151,20,armored:quarter", "wither_skeleton,-3,151,18"],
    "args": ["--still-mobs"]
   },
   {
@@ -17667,22 +17667,22 @@
    "time": 0.75,
    "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
    "fill": [[-12, 150, 13, 12, 150, 30, "grass"]],
-   "spawn": ["slime,6,151,19,2:quarter", "phantom,4,151,20,quarter", "breeze,3,151,18,quarter", "creaking,1,151,19,awake:quarter", "warden,-1,151,20,quarter", "wither,-5,151,21,quarter", "enderman,-8,151,20", "guardian,-3,151,16,quarter", "shulker,5,151,17,purple:open:quarter"],
+   "spawn": ["slime,8,151,20,2:quarter", "phantom,4,154,21,quarter", "breeze,3,151,18,quarter", "creaking,1,151,19,awake:quarter", "warden,-1,151,20,quarter", "wither,-5,151,21,quarter", "enderman,-8,151,20", "guardian,-3,151,16,quarter", "shulker,5,151,17,purple:open:quarter"],
    "args": ["--still-mobs"]
   },
   {
    "name": "dragon-front",
    "group": "monsters-bosses",
-   "description": "v1.14 Track 11: an Ender Dragon hovering in daylight on Java's textured model, from the front quarter and a little below.",
+   "description": "v1.14 Track 11: an Ender Dragon hovering in daylight on Java's textured model, from the front quarter and a little above.",
    "size": [1280, 720],
    "render_distance": 4,
-   "pose": [0.5, 150, 0.5, 90, 14],
+   "pose": [0.5, 158, 2.5, 90, -14],
    "hud": false,
    "wait": 2.0,
    "time": 0.25,
    "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
    "fill": [],
-   "args": ["--still-mobs", "--spawn-dragon", "0.5,154,20.5,35"]
+   "args": ["--still-mobs", "--spawn-dragon", "0.5,154,17.5,35"]
   },
   {
    "name": "dragon-side",
@@ -17690,28 +17690,28 @@
    "description": "v1.14 Track 11: the same dragon from its side and a little above: the neck, the body's spines, the wings and the tail.",
    "size": [1280, 720],
    "render_distance": 4,
-   "pose": [0.5, 162, 0.5, 90, -14],
+   "pose": [0.5, 159, 3.0, 90, -16],
    "hud": false,
    "wait": 2.0,
    "time": 0.25,
    "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
    "fill": [],
-   "args": ["--still-mobs", "--spawn-dragon", "0.5,154,20.5,80"]
+   "args": ["--still-mobs", "--spawn-dragon", "0.5,154,18.0,80"]
   },
   {
    "name": "dragon-dying",
    "group": "monsters-bosses",
-   "description": "v1.14 Track 11: a dragon 70 ticks into its death over the End's void, its body wearing away and the light breaking out of it.",
+   "description": "v1.14 Track 11: a dragon 70 ticks into its death over end stone, its body wearing away and the light breaking out of it.",
    "size": [1280, 720],
    "render_distance": 4,
-   "pose": [300.5, 90, 0.5, 90, 8],
+   "pose": [300.5, 103, 2.5, 90, -34],
    "hud": false,
    "wait": 2.0,
    "time": 0.25,
    "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
    "dimension": "end",
-   "fill": [],
-   "args": ["--still-mobs", "--spawn-dragon", "300.5,93,24.5,35,70"]
+   "fill": [[280, 84, 6, 321, 84, 46, "end stone"]],
+   "args": ["--still-mobs", "--spawn-dragon", "300.5,92,18.5,35,70"]
   }
  ]
 }
