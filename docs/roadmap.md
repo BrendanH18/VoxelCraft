@@ -4461,7 +4461,8 @@ First wave:
     [record](verification/2026-12-22-v1.14-track-12-textured-land-air.md)).
 13. **Textured mobs, water and boats**: cod, salmon, tropical fish,
     pufferfish, squids, dolphin, axolotl, turtle, tadpole, frog, boats and
-    rafts.
+    rafts. Implemented, unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.14-track-13-textured-water-boats.md)).
 
 Second wave, on track 0:
 
