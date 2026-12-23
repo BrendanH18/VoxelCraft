@@ -303,8 +303,8 @@ off until you want them. So are two entries of this game's own,
 lines of the older screen. The choice is kept in `debug-profile.json` in the
 data folder. GUI Scale at the bottom sizes the F3 text alone.
 
-These keys work with F3 held, over any screen, and can be changed in Key
-Binds under Debug:
+These keys work with F3 held, over any screen except Key Binds while it
+waits for a key, and can be changed there under Debug, to mouse buttons too:
 
 | Key | What it does |
 |---|---|
@@ -315,7 +315,7 @@ Binds under Debug:
 | G | Chunk borders |
 | H | Advanced item tooltips: durability, id and component count |
 | I | Copy the block or entity you look at as a `/setblock` or `/summon` command, with its data when you may use such commands |
-| N | Switch to Spectator, and back to the mode before |
+| N | Switch to Spectator, and back to the mode before, which a world remembers |
 | P | Pause when the window loses focus, on or off |
 | S | Save the textures the game makes itself to `screenshots/debug` |
 | T | Reload the resource packs |
@@ -347,8 +347,9 @@ Hardcore's Spectate World leads here too.
   Players who are spectators can't be gone to.
 - **The wheel** changes your flying speed while the menu is closed, from a
   standstill to four times the usual. Another game mode puts it back.
-- **Another's eyes.** Left-click a mob, a player or anything else that isn't
-  a dropped item to see what it sees. Sneak to let go. A creeper sees in
+- **Another's eyes.** Left-click a mob, a player, a cart, a boat, an item
+  frame or other decoration, lit TNT or an End crystal to see what it sees,
+  and click again to go on to another. Sneak to let go. A creeper sees in
   green squares, a spider through many eyes, and an enderman in reversed
   colours; F4 turns that off.
 - **Highlight Players**, once it has a key, outlines every player while held.

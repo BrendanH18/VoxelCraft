@@ -334,7 +334,9 @@ saved `time` is a fraction of a day, so a world from the ten-minute days
 loads at the same time of day. A world keeps the generator that made it for
 life: `worldgen` names it (worlds from before v0.13 have none and are
 generation 1), because unmodified chunks are never saved and a different
-generator would move the terrain around the player's builds.
+generator would move the terrain around the player's builds. The host's game
+mode is `mode`; once it has changed, `previous_mode` (v1.14, Java's
+`previousPlayerGameType`) names the one before, for F3 + N to go back to.
 
 **Options.** `options.txt` is read the same tolerant way: an unknown key is
 ignored, a value that can't be read keeps its default, and values out of
