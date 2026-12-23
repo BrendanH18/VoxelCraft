@@ -350,3 +350,106 @@ fn every_new_state_survives_save_and_reload() {
     again.set_block(WALL, Block::AIR);
     assert_eq!(again.get_block(WALL + IVec3::X), Some(Block::AIR));
 }
+
+/// Every new state, and the state it was turned, hung or thinned from.
+fn new_states() -> impl Iterator<Item = (Block, Block)> {
+    (32550..=32606).map(|id| (Block(id), Block(id).base()))
+}
+
+/// Torches, petals and leaf litter are `noCollision`: everybody walks
+/// through them on the ground itself.
+#[test]
+fn nothing_stands_on_a_torch_or_a_flower_bed() {
+    use voxelcraft::physics;
+    for (b, _) in new_states().chain([PINK_PETALS, WILDFLOWERS, LEAF_LITTER].map(|b| (b, b))) {
+        if wall_torches::state(b).is_none() && petals::state(b).is_none() {
+            continue;
+        }
+        let mut boxes = 0;
+        physics::block_collision_boxes(b, |_, _| boxes += 1);
+        assert_eq!(boxes, 0, "{b:?} {}", b.name());
+        for d in [IVec3::Y, IVec3::NEG_Y, IVec3::X, IVec3::Z] {
+            assert!(!voxelcraft::world::mount_states::face_sturdy(b, d), "{b:?} {d}");
+            assert!(!voxelcraft::world::mount_states::supports_center(b, d), "{b:?} {d}");
+        }
+    }
+}
+
+/// `FallingBlockEntity.tick`: torches and flower beds have no collision, so
+/// sand falls through them to the floor, but they can't be replaced
+/// (`canBeReplaced`), so it breaks there and they stay. Leaf litter is
+/// `replaceable`. `FallingBlock.isFree` lets no sand start falling into a
+/// torch.
+#[test]
+fn sand_breaks_on_torches_and_flower_beds_and_covers_leaf_litter() {
+    let sand = Item::from_block(Block::SAND);
+    let copper = voxelcraft::world::copper::block(
+        voxelcraft::world::copper::Family::Torch,
+        voxelcraft::world::copper::Stage::Unaffected,
+        1 + Facing::East as u16,
+    );
+    for (what, covered) in [
+        (wall_torches::block(false, Facing::East), false),
+        (wall_torches::block(true, Facing::East), false),
+        (copper, false),
+        (Block::TORCH, false),
+        (SOUL_TORCH, false),
+        (Block::POPPY, false),
+        (petals::block(PINK_PETALS, Facing::East, 1), false),
+        (petals::block(WILDFLOWERS, Facing::North, 4), false),
+        (petals::block(LEAF_LITTER, Facing::West, 3), true),
+        (Block::TALL_GRASS, true),
+    ] {
+        let mut w = world();
+        let at = WALL + IVec3::X;
+        w.set_block(WALL, Block::STONE);
+        w.set_block(at - IVec3::Y, Block::GRASS);
+        w.set_block(at, what);
+        assert_eq!(w.get_block(at), Some(what));
+        w.drops.clear();
+        w.set_block(at + IVec3::Y * 5, Block::SAND);
+        for _ in 0..200 {
+            w.tick_falling(0.05);
+        }
+        assert!(w.falling_blocks().is_empty(), "{}", what.name());
+        assert_eq!(w.get_block(at + IVec3::Y), Some(Block::AIR), "{} holds no sand up", what.name());
+        assert_eq!(w.get_block(at), Some(if covered { Block::SAND } else { what }), "{}", what.name());
+        assert_eq!(dropped(&w, sand), u32::from(!covered), "{}", what.name());
+        // Right on top of it, sand only starts to fall into what it can replace.
+        w.set_block(at, what);
+        w.set_block(at + IVec3::Y, Block::SAND);
+        for _ in 0..40 {
+            w.tick_falling(0.05);
+        }
+        assert_eq!(w.get_block(at), Some(if covered { Block::SAND } else { what }), "{}", what.name());
+        assert_eq!(w.get_block(at + IVec3::Y), Some(if covered { Block::AIR } else { Block::SAND }), "{}", what.name());
+    }
+}
+
+/// Java has no item of a torch on a wall: `/give` calls it unknown, and
+/// none can be put down away from a wall.
+#[test]
+fn a_wall_torch_is_no_item() {
+    for name in ["wall_torch", "minecraft:wall_torch", "soul_wall_torch", "wall torch", "copper_wall_torch"] {
+        assert_eq!(Item::from_name(name), None, "{name}");
+        assert!(voxelcraft::agent::item_argument::parse(name).is_err(), "{name}");
+    }
+    for soul in [false, true] {
+        let hung = wall_torches::block(soul, Facing::East);
+        assert_eq!(Item::from_block(hung.base()).block(), Some(hung.base()));
+    }
+}
+
+/// A bed has no collision, so a player who stands in its cell is no obstacle.
+#[test]
+fn a_flower_bed_goes_down_under_a_player() {
+    let mut w = world();
+    let mut s = session(Item::from_block(PINK_PETALS), 2);
+    w.set_block(WALL, Block::GRASS);
+    let top = WALL.as_dvec3() + DVec3::new(0.5, 1.0, 0.5);
+    s.player.pos = top;
+    s.player.yaw = 0.0;
+    s.player.pitch = -1.5;
+    assert!(s.place_held(0, &mut w, &[]).is_ok());
+    assert_eq!(petals::state(w.get_block(WALL + IVec3::Y).unwrap()).map(|p| p.amount), Some(1));
+}

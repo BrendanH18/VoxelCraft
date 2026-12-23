@@ -69,3 +69,18 @@ fn flowers_need_soil_and_litter_a_full_top() {
     assert_eq!(may_place_on(Block::STONE, Block::STONE), None);
     assert_eq!(Item::from_block(PINK_PETALS).places(), Some(PINK_PETALS));
 }
+
+/// `FlowerBedBlock` is a `BonemealableBlock`, which sheds particles; leaf
+/// litter isn't one.
+#[test]
+fn a_flower_bed_sheds_particles_for_bone_meal() {
+    use crate::world::growth::{BoneMealKind, bone_meal_kind};
+    for facing in FACINGS {
+        for amount in 1..=MAX {
+            for family in [PINK_PETALS, WILDFLOWERS] {
+                assert_eq!(bone_meal_kind(block(family, facing, amount)), Some(BoneMealKind::Grower));
+            }
+            assert_eq!(bone_meal_kind(block(LEAF_LITTER, facing, amount)), None);
+        }
+    }
+}

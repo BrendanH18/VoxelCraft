@@ -1914,6 +1914,11 @@ impl Item {
             return Some(Item::WRITABLE_BOOK);
         }
         if let Some(b) = Block::from_name(name) {
+            // v1.14 Track 1: a torch on a wall is the standing torch's item
+            // (`StandingAndWallBlockItem`), and no item has its name.
+            if crate::world::wall_torches::owns(b.0) || crate::world::copper::is_wall_torch(b) {
+                return None;
+            }
             // Doors and nether wart are placed by an item, not as a block.
             return Some(match b {
                 b if (149..=164).contains(&b.0) => Item::OAK_DOOR,

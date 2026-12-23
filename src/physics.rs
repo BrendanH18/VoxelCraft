@@ -209,7 +209,7 @@ fn cell_classes() -> &'static [u8] {
                     || b.kind() == RenderKind::Shaped;
                 if special {
                     CELL_GENERAL
-                } else if b.is_solid() {
+                } else if b.is_solid() && crate::world::petals::state(b).is_none() {
                     CELL_BLOCK
                 } else {
                     CELL_EMPTY
@@ -347,7 +347,8 @@ fn cell_boxes_general<W: BlockSource + ?Sized>(
                 }
             });
         }
-        Some(b) if !b.is_solid() => {}
+        // v1.14 Track 1: petals and leaf litter are `noCollision`.
+        Some(b) if !b.is_solid() || crate::world::petals::state(b).is_some() => {}
         Some(Block::HONEY_BLOCK) => f(lo + DVec3::new(1.0, 0.0, 1.0) / 16.0, lo + DVec3::splat(15.0 / 16.0)),
         Some(b) if b.kind() == RenderKind::Shaped => {
             let neighbour = |side: Facing| world.block(p + side.offset()).unwrap_or(Block::AIR);

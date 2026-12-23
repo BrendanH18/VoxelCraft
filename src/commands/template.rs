@@ -651,6 +651,44 @@ mod tests {
         assert_eq!(fire.clone().rotated(Rotation::Clockwise90), fire);
     }
 
+    /// v1.14 Track 1: what hangs, lies and faces goes round with the
+    /// structure it is in, and keeps its amount and whether it is open.
+    #[test]
+    fn wall_torches_pillars_petals_and_barrels_turn_with_their_structure() {
+        use super::super::blocks::{java_id, properties, state_codec};
+        use crate::world::{block::Facing, petals, turned_blocks, wall_torches};
+        use serde_json::json;
+        let through = |b: Block, turn: &dyn Fn(State) -> State| {
+            let turned = turn(state(java_id(b), &properties(b)));
+            let props: serde_json::Map<_, _> = turned.props.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+            state_codec(&json!({"id": turned.name, "properties": props}), "b").unwrap()
+        };
+        for b in (wall_torches::FIRST..=petals::LAST).map(Block) {
+            let clockwise = through(b, &|s| s.rotated(Rotation::Clockwise90));
+            let mirrored = through(b, &|s| s.mirrored(Mirror::LeftRight));
+            let across = |f: Facing| if f.offset().z != 0 { f.opposite() } else { f };
+            let (want, want_mirrored) = if let Some((soul, f)) = wall_torches::state(b) {
+                (wall_torches::block(soul, f.clockwise()), wall_torches::block(soul, across(f)))
+            } else if let Some(p) = petals::state(b) {
+                (
+                    petals::block(p.family, p.facing.clockwise(), p.amount),
+                    petals::block(p.family, across(p.facing), p.amount),
+                )
+            } else if let Some(axis) = turned_blocks::axis(b) {
+                (turned_blocks::along(b.base(), 3 - axis), b)
+            } else {
+                let (open, f) = turned_blocks::barrel(b).unwrap();
+                let turned = Facing::from_offset(f).map_or(f, |f| f.clockwise().offset());
+                let find = |want: IVec3| {
+                    (32562..=32567).map(Block).find(|&b| turned_blocks::barrel(b) == Some((open, want))).unwrap()
+                };
+                (find(turned), find(IVec3::new(f.x, f.y, -f.z)))
+            };
+            assert_eq!(clockwise, want, "{b:?} {}", b.name());
+            assert_eq!(mirrored, want_mirrored, "{b:?} {}", b.name());
+        }
+    }
+
     #[test]
     fn positions_turn_about_the_origin() {
         let p = IVec3::new(2, 1, 3);

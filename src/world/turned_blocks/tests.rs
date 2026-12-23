@@ -57,3 +57,36 @@ fn an_open_barrel_is_the_same_barrel_with_its_top_open() {
     assert_eq!(barrel(Block::CHEST), None);
     assert_eq!(barrel_with(Block::CHEST, true), None);
 }
+
+/// Whatever asks a rule about one of Track 1's states gets the answer for
+/// the block it was hung, turned, opened or thinned from.
+#[test]
+fn every_new_state_answers_as_the_block_it_comes_from() {
+    use crate::world::{maps, piston, vibration};
+    let mut wrong = Vec::new();
+    for b in (super::super::wall_torches::FIRST..=super::super::petals::LAST).map(Block) {
+        let from = b.base();
+        assert_ne!(b, from);
+        let answers = |b: Block| {
+            [
+                ("hardness", format!("{} {}", b.hardness(), b.blast_resistance())),
+                ("tool", format!("{:?} {:?}", b.best_tool(), b.harvest_level())),
+                ("drop", format!("{:?} {:?}", b.drop(), crate::mining::silk_drop(b))),
+                ("fire", format!("{:?} {} {}", b.fire_odds(), b.ignited_by_lava(), b.supports_fire())),
+                ("replaced", format!("{} {}", b.is_replaceable(), b.fluid_replaceable())),
+                ("light", format!("{} {} {}", b.emission(), b.light_opacity(), b.is_opaque())),
+                ("map colour", format!("{}", maps::block_color(b))),
+                ("push", format!("{:?} {}", piston::push_reaction(b), piston::has_block_entity(b))),
+                ("path", format!("{}", crate::entity::path::pathfindable_on_land(b))),
+                ("vibrations", format!("{} {}", vibration::occludes(b), vibration::dampens(b))),
+                ("solid", format!("{} {}", b.is_solid(), b.waterloggable())),
+            ]
+        };
+        for ((what, a), (_, want)) in answers(b).into_iter().zip(answers(from)) {
+            if a != want {
+                wrong.push(format!("{} {} {what}: {a}, not {want}", b.0, b.name()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
