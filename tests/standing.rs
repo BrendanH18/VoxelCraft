@@ -8,6 +8,7 @@ use glam::{DVec3, IVec3};
 use voxelcraft::agent::PermissionLevel;
 use voxelcraft::commands::{LevelRef, PlayerRef, Reply, Server};
 use voxelcraft::entity::minecart::{CartKind, Minecart};
+use voxelcraft::entity::targets::Key;
 use voxelcraft::entity::{Entities, PlayerId};
 use voxelcraft::rules::GameRules;
 use voxelcraft::session::PlayerSession;
@@ -129,4 +130,21 @@ fn a_command_sets_the_block_in_a_cart() {
     assert_eq!(g.entities.minecarts[1].shown_block(), (Some(Block::CHEST.with_facing(Facing::North)), 12));
     // The rest of the cart is as it was.
     assert_eq!(g.entities.minecarts[1].pos, DVec3::new(6.5, 151.0, 4.5));
+}
+
+/// Commands call each cart, boat and raft by the name Java gives it.
+#[test]
+fn what_carries_a_player_has_java_s_name() {
+    let java: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/java/26.4/statistics.json")).expect("the fixture");
+    let java: Vec<&str> = java["entities"].as_array().expect("entities").iter().filter_map(|e| e.as_str()).collect();
+    let mut e = Entities::new(1);
+    let boats = (0..11).flat_map(|wood| [false, true].map(|chest| CartKind::Boat { wood, chest }));
+    let carts = [CartKind::Rideable, CartKind::Chest, CartKind::Hopper, CartKind::Tnt, CartKind::Furnace];
+    for kind in boats.chain(carts).chain([CartKind::CommandBlock, CartKind::Cushion { colour: 3 }]) {
+        e.spawn_cart(kind, FEET);
+        let key = Key::Cart(e.minecarts.len() - 1);
+        let ours = format!("{}={}", e.target_type(key), e.target_name(key));
+        assert!(java.contains(&ours.as_str()), "{kind:?}: {ours}");
+    }
 }
