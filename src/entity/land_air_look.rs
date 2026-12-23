@@ -295,4 +295,22 @@ mod tests {
         assert_eq!(pose(&mut m, "brown:side"), Some(FRAC_PI_2));
         assert_eq!(m.panda.unwrap().variant(), Gene::Brown);
     }
+
+    /// A capture's frame falls anywhere between two ticks. A held bat must
+    /// not beat its wings with it: a tick later than its look they are
+    /// folded edge-on.
+    #[test]
+    fn a_held_mob_looks_the_same_in_every_frame() {
+        let camera = glam::DVec3::new(0.5, 13.0, -6.0);
+        let mut e = crate::entity::Entities::new(5);
+        e.still = Some(camera);
+        e.spawn(MobKind::Bat, glam::DVec3::new(0.5, 13.0, 0.5));
+        hold(&mut e.mobs[0], "flying");
+        let mut frame =
+            |alpha: f64| e.mesh(&Default::default(), camera, glam::Vec3::Z, 64.0, 0.0, alpha).skinned().to_vec();
+        let first = frame(0.0);
+        assert!(!first.is_empty());
+        assert_eq!(first, frame(0.5));
+        assert_eq!(first, frame(0.95));
+    }
 }

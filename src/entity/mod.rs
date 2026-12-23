@@ -3621,16 +3621,18 @@ impl Entities {
         // then put the simulation's values back.
         self.poses.clear();
         self.headings.clear();
+        // v1.14 Track 12: `--still-mobs` holds them between ticks too.
+        let mob_alpha = if self.still.is_some() { 0.0 } else { alpha };
         for m in &mut self.mobs {
             self.poses.push(m.pose_values());
             // v1.0 gap Track 2c: the models draw `yaw` as the body; the
             // simulation's heading (`yRot`) and body come back after.
             self.headings.push((m.yaw, m.body_yaw));
-            m.set_pose_values(m.render_pose(alpha as f32));
+            m.set_pose_values(m.render_pose(mob_alpha as f32));
         }
         let sight = sight.into();
         let forward = sight.forward;
-        self.rendered = model::build(&self.mobs, camera, sight, view, alpha, &mut self.mesh);
+        self.rendered = model::build(&self.mobs, camera, sight, view, mob_alpha, &mut self.mesh);
         for ((m, &pose), &(yaw, body)) in self.mobs.iter_mut().zip(&self.poses).zip(&self.headings) {
             m.set_pose_values(pose);
             (m.yaw, m.body_yaw) = (yaw, body);
