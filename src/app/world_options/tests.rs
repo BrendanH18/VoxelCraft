@@ -215,8 +215,8 @@ fn a_default_world_says_nothing_of_its_options() {
     assert_eq!((listed.options, listed.bonus_chest), (Ok(WorldOptions::default()), false));
 }
 
-/// A world of a later version, or one whose biome this version can't
-/// generate, is refused before anything is written, on every way in.
+/// A world of a later version, or one of a biome this version doesn't
+/// know, is refused before anything is written, on every way in.
 #[test]
 fn a_world_that_cannot_be_read_stays_closed() {
     let f = Folder::new("unknown-options");
@@ -224,7 +224,7 @@ fn a_world_that_cannot_be_read_stays_closed() {
     for (key, value) in [
         (TYPE_KEY, r#"{"type":"minecraft:caves"}"#.to_string()),
         (TYPE_KEY, "flat".to_string()),
-        (TYPE_KEY, WorldKind::SingleBiome(BiomeName::parse("end_highlands").unwrap()).to_json().to_string()),
+        (TYPE_KEY, WorldKind::SingleBiome(BiomeName::PLAINS).to_json().to_string().replace("plains", "sky_isles")),
         (STRUCTURES_KEY, "maybe".to_string()),
     ] {
         Storage::new(&world).save(&level(&[("name", "Odd"), (key, &value)]), &[]).unwrap();
@@ -306,8 +306,9 @@ fn a_server_refuses_a_world_it_cannot_make() {
     let f = Folder::new("server-refuses");
     let mut config = test_config(&f.0);
     config.level_type = "flat".into();
-    config.generator_settings =
-        json!({"biome": "minecraft:warped_forest", "layers": [{"block": "stone", "height": 1}]});
+    // More layers than its level file could hold.
+    let layers: Vec<Value> = (0..2000).map(|_| json!({"block": "stone", "height": 1})).collect();
+    config.generator_settings = json!({"biome": "minecraft:warped_forest", "layers": layers});
     assert!(crate::app::server::open(&args(&["--server"]), config).is_none());
     assert!(!f.0.join("world/level.txt").exists());
 }

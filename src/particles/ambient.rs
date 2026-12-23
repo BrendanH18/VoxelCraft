@@ -1124,6 +1124,33 @@ mod tests {
         assert!(drips(Block::WATER, ob::pointed_dripstone(false, Thickness::Tip)).is_empty());
     }
 
+    /// v1.14 Track 15: a Nether biome's particles fill the air of an
+    /// Overworld made of it (`visual/ambient_particles` is the biome's), and
+    /// no other biome's Overworld.
+    #[test]
+    fn a_nether_biomes_air_comes_to_the_overworld() {
+        use crate::world::biome::Biome;
+        use crate::world::terrain::{Dimension, Generation, Generator};
+        use crate::world::world_type::{BiomeName, WorldKind, WorldOptions};
+        let air = |biome: Biome| {
+            let options = WorldOptions::new(WorldKind::SingleBiome(BiomeName::from(biome)));
+            let generator =
+                Generator::with_options(42, Dimension::Overworld, Generation::LATEST, std::sync::Arc::new(options));
+            let mut w = World::new_headless(std::sync::Arc::new(generator), Default::default(), 2);
+            w.load_test_column(glam::IVec2::ZERO, 64);
+            let mut system = System::new(7);
+            for _ in 0..20 {
+                system.animate_blocks(&w, DVec3::new(16.0, 100.0, 16.0), Setting::All);
+            }
+            system.pool.iter().map(|p| format!("{:?}", p.style)).collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(air(Biome::WarpedForest), ["WarpedSpore".to_string()].into());
+        assert_eq!(air(Biome::BasaltDeltas), ["WhiteAsh".to_string()].into());
+        for biome in [Biome::NetherWastes, Biome::TheEnd, Biome::TheVoid, Biome::Plains] {
+            assert_eq!(air(biome), [].into(), "{biome:?}");
+        }
+    }
+
     #[test]
     fn torches_emit_flame_and_smoke_and_minimal_filters_them() {
         let mut w = world();

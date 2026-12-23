@@ -3712,10 +3712,10 @@ mod tests {
         assert!(loaded.mobs.iter().all(|m| m.nether.as_ref().unwrap().home.is_some()));
         run(&mut loaded, &world, &ctx, 2.0);
         assert_eq!(loaded.mobs.len(), residents);
-        // No residents outside the Nether, or on Peaceful.
+        // No residents in the End, or on Peaceful.
         let mut e = Entities::new(8);
-        let overworld = Ctx { dimension: Dimension::Overworld, ..nether(vec![far]) };
-        e.update(0.05, &world, &overworld);
+        let end = Ctx { dimension: Dimension::End, ..nether(vec![far]) };
+        e.update(0.05, &world, &end);
         e.update_difficulty(0.05, &world, &ctx, crate::simulation::difficulty::Difficulty::Peaceful);
         assert!(e.mobs.is_empty());
     }

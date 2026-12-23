@@ -87,7 +87,26 @@ fn pin(g: &Generator) -> [u64; 2] {
 /// `Generation`, never a new number.
 #[test]
 fn pinned_worlds() {
-    const PINS: &[(&str, [u64; 2])] = &[];
+    const PINS: &[(&str, [u64; 2])] = &[
+        ("large_biomes", [0xF33F_961F_720E_F6DC, 0x19B4_423D_ED59_90B3]),
+        ("amplified", [0xAB45_9D28_18FC_D463, 0x4212_9DD9_7CDF_965E]),
+        ("plains", [0xCC54_641D_18BB_03FB, 0x7563_CF7C_5D93_7B6A]),
+        ("desert", [0x30E6_0DCF_9B31_E39D, 0x33DA_15D5_C093_38D8]),
+        ("ocean", [0xF68A_0B8C_50BD_88E4, 0x33DA_15D5_C093_38D8]),
+        ("eroded_badlands", [0x05D0_80F5_2DAE_759C, 0x87AE_F9D8_C5F4_C0A9]),
+        ("deep_dark", [0x3903_B101_036A_FA4A, 0x33DA_15D5_C093_38D8]),
+        ("lush_caves", [0x6BED_2C76_4441_E590, 0x7563_CF7C_5D93_7B6A]),
+        ("dripstone_caves", [0x6153_C3AE_8063_1415, 0x7563_CF7C_5D93_7B6A]),
+        ("sulfur_caves", [0x0B22_04F5_DCDA_55F3, 0x7563_CF7C_5D93_7B6A]),
+        ("ice_caves", [0x1C09_BE62_DA27_5A79, 0x7563_CF7C_5D93_7B6A]),
+        ("crimson_forest", [0x3383_F4BC_96A2_933A, 0x33DA_15D5_C093_38D8]),
+        ("soul_sand_valley", [0x6258_5C84_0C72_EC58, 0x33DA_15D5_C093_38D8]),
+        ("basalt_deltas", [0x7F05_B181_024C_C2E9, 0x33DA_15D5_C093_38D8]),
+        ("the_end", [0x3158_ABB8_9B3A_A925, 0x33DA_15D5_C093_38D8]),
+        ("end_highlands", [0x77CD_97D8_E4EB_8835, 0x33DA_15D5_C093_38D8]),
+        ("small_end_islands", [0x456B_475A_34A8_D328, 0x33DA_15D5_C093_38D8]),
+        ("the_void", [0x19B1_3344_6477_5EDF, 0x33DA_15D5_C093_38D8]),
+    ];
     let kinds = [("large_biomes", WorldKind::LargeBiomes), ("amplified", WorldKind::Amplified)].into_iter();
     let biomes = [
         Biome::Plains,

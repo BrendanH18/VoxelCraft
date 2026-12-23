@@ -82,6 +82,8 @@ pub mod mounts;
 pub mod nautilus;
 pub mod nether;
 pub mod neutral;
+#[cfg(test)]
+mod noise_world_tests;
 pub mod ocelot;
 pub mod orb;
 pub mod panda;
