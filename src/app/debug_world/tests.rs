@@ -34,7 +34,9 @@ fn load_grid(game: &mut Game) {
     let corners: [f64; 3] = [-8.0, -56.0, -104.0];
     let centers: Vec<DVec3> = corners.iter().flat_map(|&x| corners.map(|z| DVec3::new(x, 72.0, z))).collect();
     let until = Instant::now() + Duration::from_secs(60);
-    let loaded = |game: &Game| centers.iter().all(|c| game.world.get_block(c.as_ivec3()).is_some());
+    // Every column of it: those between the corners come in any order.
+    let columns = (0..49).map(|i| IVec3::new(-8 - 16 * (i % 7), 72, -8 - 16 * (i / 7)));
+    let loaded = |game: &Game| columns.clone().all(|c| game.world.get_block(c).is_some());
     while !loaded(game) {
         assert!(Instant::now() < until, "the grid's chunks load");
         game.world.set_player_centers(&centers);
