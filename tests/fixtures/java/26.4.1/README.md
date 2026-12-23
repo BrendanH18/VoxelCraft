@@ -59,3 +59,24 @@ Run it in `/home/user/java` as above:
 python3 -I extract_java_block_states.py 26.4.1/server.jar 26.4.1/generated/reports \
     --output block_states.json
 ```
+
+## `suffocation.json`
+
+The block states that smother a body whose eyes are in them
+(`BlockState.isSuffocating`), each asked in a world with no other block:
+`every_state` names the blocks all of whose states do, and `states_with`
+the blocks only some of whose states do, by the property that decides it (a
+double slab, a piston that isn't pushed out). `#causes_suffocation` is the
+jar's own. The hazards test compares every state the game has with it
+(`src/world/hazards/tests.rs`,
+[record](../../../../docs/verification/2026-12-22-v1.14-track-3-hazards-lava-void.md)).
+Names only; no Mojang code or assets.
+
+`tools/JavaSuffocation.java` is original code that asks the game's own
+classes. In `/home/user/java/26.4.1` on Boat, with the tool copied in:
+
+```sh
+CP="versions/26.4.1/server-26.4.1.jar:$(find libraries -name '*.jar' | tr '\n' ':')"
+javac -cp "$CP" -d out JavaSuffocation.java
+java -cp "$CP:out" JavaSuffocation > suffocation.json
+```

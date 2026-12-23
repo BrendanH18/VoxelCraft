@@ -2897,8 +2897,10 @@ mod tests {
     /// over 126,076 quads). The graphics overhaul moves 39 clear and 555
     /// stained pane faces out of opaque. Bounded translucent merging adds
     /// 1,129 water quads with unchanged surface area and palette (before:
-    /// `0xc813_6ab8_890f_0b98` over 126,103 quads).
-    const NO_PACK_MESH: (u64, usize) = (0x894b_ddf4_9f0d_ae6c, 127_232);
+    /// `0xc813_6ab8_890f_0b98` over 126,103 quads). v1.14 Track 3 made
+    /// frosted ice solid, so the water beside it no longer looks down past
+    /// it (before: `0x894b_ddf4_9f0d_ae6c`, as many quads).
+    const NO_PACK_MESH: (u64, usize) = (0xe5a1_ca16_81f9_7922, 127_232);
 
     /// The palette entry a quad's word 3 names, as `chunk.wgsl` reads it.
     fn tint_of(m: &MeshData, q: &[u32; 4]) -> Option<u32> {

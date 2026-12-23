@@ -214,8 +214,15 @@ const CELL_GENERAL: u8 = 0;
 const CELL_EMPTY: u8 = 1;
 const CELL_BLOCK: u8 = 2;
 /// v1.14 Track 3: a cactus, whose box (`CactusBlock.SHAPE_COLLISION`, a
-/// column 14 wide and 15 high) leaves room to touch it in its own cell.
-const CELL_CACTUS: u8 = 3;
+/// column 14 wide and 15 high, as a honey block's) leaves room to touch it
+/// in its own cell.
+const CELL_INSET: u8 = 3;
+
+/// A cactus of any age. (`world::hazards` has the quick answer, and asks
+/// here for its shapes.)
+fn is_cactus(b: Block) -> bool {
+    crate::commands::blocks::state_java_id(b) == Some("cactus")
+}
 
 fn cell_classes() -> &'static [u8] {
     static CLASSES: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
@@ -234,8 +241,8 @@ fn cell_classes() -> &'static [u8] {
                     || b == r::MOVING
                     || b == Block::HONEY_BLOCK
                     || b.kind() == RenderKind::Shaped;
-                if crate::commands::blocks::state_java_id(b) == Some("cactus") {
-                    CELL_CACTUS
+                if is_cactus(b) {
+                    CELL_INSET
                 } else if special {
                     CELL_GENERAL
                 } else if b.is_solid() {
@@ -261,7 +268,7 @@ pub(crate) fn cell_boxes_context<W: BlockSource + ?Sized>(
         match cell_classes()[usize::from(block.0)] {
             CELL_EMPTY => return,
             CELL_BLOCK => return f(lo, lo + DVec3::new(1.0, block.height(), 1.0)),
-            CELL_CACTUS => return f(lo + DVec3::new(1.0, 0.0, 1.0) / 16.0, lo + DVec3::splat(15.0 / 16.0)),
+            CELL_INSET => return f(lo + DVec3::new(1.0, 0.0, 1.0) / 16.0, lo + DVec3::splat(15.0 / 16.0)),
             _ => {}
         }
     }
@@ -388,6 +395,7 @@ fn cell_boxes_general<W: BlockSource + ?Sized>(
                 f(lo + v(bx.min), lo + v(bx.max));
             }
         }
+        Some(b) if is_cactus(b) => f(lo + DVec3::new(1.0, 0.0, 1.0) / 16.0, lo + DVec3::splat(15.0 / 16.0)),
         Some(b) => f(lo, lo + DVec3::new(1.0, b.height(), 1.0)),
     }
 }
