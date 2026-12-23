@@ -282,38 +282,83 @@ fn land_and_air_textures_cover_every_box() {
         }
         assert!(clear.is_empty(), "{}: {clear:?}", skins::java_path(t));
     }
-    let mut report = String::new();
-    for (t, bones) in [
-        (la::PARROT, parrot::BONES),
-        (la::GOAT, goat::ADULT),
-        (la::GOAT_BABY, goat::BABY),
-        (la::BEE, bee::ADULT),
-        (la::BEE_BABY, bee::BABY),
-        (la::BEE_STINGER, bee::STINGER),
-        (la::BAT, bat::BONES),
-        (la::ARMADILLO, armadillo::ADULT),
-        (la::ARMADILLO_BABY, armadillo::BABY),
-        (la::ALLAY, allay::BONES),
-        (la::SNIFFER, sniffer::ADULT),
-        (la::SNIFFLET, sniffer::BABY),
-        (la::HAPPY_GHAST, &happy_ghast::ADULT[..10]),
-        (la::HAPPY_GHAST_BABY, happy_ghast::BABY),
-        (la::HARNESS, &happy_ghast::ADULT[10..12]),
-        (la::HAPPY_GHAST_ROPES, &happy_ghast::ADULT[12..]),
-        (la::WOLF_ARMOR, wolf_armor::BONES),
-        (la::WOLF_ARMOR_OVERLAY, wolf_armor::BONES),
-        (la::WOLF_ARMOR_CRACKS, wolf_armor::BONES),
-        (la::WOLF_ARMOR_CRACKS + 1, wolf_armor::BONES),
-        (la::WOLF_ARMOR_CRACKS + 2, wolf_armor::BONES),
-        (la::CAT_COLLAR, feline::ADULT),
-        (la::CAT_COLLAR_BABY, feline::BABY),
+    // What the others leave clear, box by box as `part.box`: a capital for a
+    // face with nothing on it, a small letter for one cut to a shape. Java's
+    // own sheets leave the same faces bare.
+    for (t, bones, want) in [
+        (la::PARROT, parrot::BONES, "8.0Ew"),
+        (la::GOAT, goat::ADULT, "0.2we 4.1Uwnes"),
+        (la::GOAT_BABY, goat::BABY, "4.0Uwnes"),
+        (la::BEE, bee::ADULT, "2.0E 3.0DUNESw 4.0DUWNSe 5.0Ud 6.0Ud 7.0Sn 8.0Sn 9.0Sn"),
+        (la::BEE_BABY, bee::BABY, "0.0DUNESw 0.1DUWNSe 2.0E 3.0Ud 4.0Ud 5.0Sn 6.0Sn 7.0Sn"),
+        (la::BEE_STINGER, bee::STINGER, ""),
+        (la::BAT, bat::BONES, "2.0ns 3.0ns 4.0ns 5.0ns 6.0ns 7.0ns 8.0ns"),
+        (la::ARMADILLO, armadillo::ADULT, "0.0Uwnes 5.0ns 7.0ns"),
+        (la::ARMADILLO_BABY, armadillo::BABY, "0.0Uwnes"),
+        (la::ALLAY, allay::BONES, "2.0Uwnes 2.1DUwnes 5.0we 6.0we"),
+        (la::SNIFFER, sniffer::ADULT, "1.0Uwnes 1.1Uwnes 1.2D 2.0Uwnes 2.1D 3.0Uwnes 4.0Uwnes 5.0U 6.0DS"),
+        (la::SNIFFLET, sniffer::BABY, "1.0Uwnes 1.1Uwnes 2.0Uwnes 3.0Uwnes 4.0Uwnes 5.0U 6.0DS"),
+        (la::HAPPY_GHAST, &happy_ghast::ADULT[..10], ""),
+        (la::HAPPY_GHAST_BABY, happy_ghast::BABY, "0.0we"),
+        (la::HARNESS, &happy_ghast::ADULT[10..12], "0.0Uwnes 1.0DUSwne"),
+        (la::HAPPY_GHAST_ROPES, &happy_ghast::ADULT[12..], "0.0Nduwes"),
+        (
+            la::WOLF_ARMOR,
+            wolf_armor::BONES,
+            "1.0Uwnes 1.1DUWNES 1.2DUWNES 1.3DUWNES 2.0Duwne 3.0Duwne \
+             4.0DUwnes 5.0DUwnes 6.0DUwnes 7.0DUwnes 9.0DUWNES",
+        ),
+        (
+            la::CAT_COLLAR,
+            feline::ADULT,
+            "0.0DUWNES 0.1DUWNES 0.2DUWNES 0.3DUWNES 1.0Udwnes 2.0DUWNES 3.0DUWNES \
+             4.0DUWNES 5.0DUWNES 6.0DUWNES 7.0DUWNES",
+        ),
+        (
+            la::CAT_COLLAR_BABY,
+            feline::BABY,
+            "0.0DUWNES 0.1DUWNES 0.2DUWNES 0.3DUWNES 1.0DUWNES 2.0DUWNES 3.0DUWNES \
+             4.0Sduwne 5.0DUWNES 6.0DUWNES",
+        ),
     ] {
-        report += &format!("{}\n", skins::java_path(t));
-        for (b, i, face, painted) in clear_faces(t, bones) {
-            report += &format!("  {b}.{i} {face:?} {painted:.3}\n");
+        let clear = clear_faces(t, bones);
+        let mut got: Vec<String> = Vec::new();
+        for of_box in clear.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
+            let letter = |f: Face| char::from(b"DUWNES"[FACES.iter().position(|&g| g == f).unwrap()]);
+            let bare = of_box.iter().filter(|c| c.3 == 0.0).map(|c| letter(c.2));
+            let cut = of_box.iter().filter(|c| c.3 > 0.0).map(|c| letter(c.2).to_ascii_lowercase());
+            got.push(format!("{}.{}{}", of_box[0].0, of_box[0].1, bare.chain(cut).collect::<String>()));
         }
+        assert_eq!(got.join(" "), want, "{}", skins::java_path(t));
     }
-    println!("{report}");
+    // Every harness is cut as the white one is, and every bee as the plain
+    // one of its age.
+    for i in 0..16 {
+        assert_eq!(cut_out(la::HARNESS + i), cut_out(la::HARNESS), "harness {i}");
+    }
+    for i in 0..4 {
+        assert_eq!(cut_out(la::BEE + i), cut_out(la::BEE), "bee {i}");
+        assert_eq!(cut_out(la::BEE_BABY + i), cut_out(la::BEE_BABY), "young bee {i}");
+    }
+    // The armour's dye and its cracks lie only on its scutes, and each
+    // stage breaks it further.
+    let scutes = cut_out(la::WOLF_ARMOR);
+    let on_them = |t: Tex| {
+        let layer = cut_out(t);
+        assert!(layer.iter().zip(&scutes).all(|(&l, &s)| s || !l), "{}", skins::java_path(t));
+        layer.iter().filter(|&&l| l).count()
+    };
+    let cracks = [0, 1, 2].map(|i| on_them(la::WOLF_ARMOR_CRACKS + i));
+    assert!(0 < cracks[0] && cracks[0] < cracks[1] && cracks[1] < cracks[2], "{cracks:?}");
+    let dyed = on_them(la::WOLF_ARMOR_OVERLAY);
+    assert!(0 < dyed && dyed < scutes.iter().filter(|&&s| s).count(), "{dyed}");
+}
+
+/// Which texels of texture `t` show.
+fn cut_out(t: Tex) -> Vec<bool> {
+    let ([ox, oy], [w, h]) = (skins::ORIGINS[usize::from(t)], skins::size(t));
+    let texel = |x: usize, y: usize| skins::atlas_texel(i32::from(ox) + x as i32, i32::from(oy) + y as i32)[3] > 25;
+    (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| texel(x, y)).collect()
 }
 
 /// The skin every drawn part wears.
