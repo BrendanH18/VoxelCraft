@@ -3560,6 +3560,7 @@ impl Game {
             scene.caster_light(&self.settings, camera, self.renderer.sun_supported && self.dimension.has_sky());
         let visible = crate::render::pose_filter(forward, view_effect, fov_y, viewports[0], caster_light);
         let sight = crate::entity::model::MobView { forward, visible: Some(&visible) };
+        self.mobs.entities.settle(&self.world, camera, alpha);
         self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, alpha);
         // `Minecraft.shouldEntityAppearGlowing`: Highlight Players.
         let outlined = self.session.mode == GameMode::Spectator && self.held(keys::Action::SpectatorOutlines);
@@ -3579,10 +3580,12 @@ impl Game {
             camera,
             verts,
         );
-        crate::entity::model::build_beacon_beams(&self.world, camera, scene.time, draw, verts);
+        let scoping = self.session.view_scoping();
+        crate::entity::model::build_beacon_beams(&self.world, camera, scoping, scene.time, draw, verts);
         crate::entity::model::build_conduits(&self.world, camera, forward, scene.time, draw, verts);
         // R15d (AUT-04c): `LecternRenderer`'s book.
         crate::entity::model::build_lectern_books(&self.world, camera, draw, verts);
+        self.mobs.table_books.build(&self.world, camera, draw, alpha, verts);
         crate::entity::model::build_spawner_displays(&self.world, camera, alpha, draw, verts);
         if let Some(age) = self.elder_curse {
             crate::entity::model::build_elder_curse(age as f32 + alpha as f32, forward, verts);
@@ -3963,7 +3966,7 @@ impl Game {
                 transform: None,
             })
             .chain(self.mobs.entities.tnt.iter().map(|t| {
-                let s = t.size();
+                let (overlay, s) = t.drawn(alpha as f32);
                 crate::render::BlockModel {
                     loose: loose(t.pos.floor().as_ivec3(), t.pos),
                     patterns: None,
@@ -3972,14 +3975,13 @@ impl Game {
                     min: t.previous_pos.lerp(t.pos, alpha)
                         - glam::DVec3::new(s as f64 / 2.0, (s as f64 - 1.0) / 2.0, s as f64 / 2.0),
                     size: s,
-                    // White flashes count down to the blast.
-                    block: if t.flash() { Block::WOOL } else { Block::TNT },
+                    block: Block::TNT,
                     sky_light: crate::entity::sky_light(&self.world, t.pos + glam::DVec3::Y * 0.5),
                     block_light: self.torch_light(t.pos + glam::DVec3::Y * 0.5),
                     yaw: 0.0,
                     icon: None,
                     orient: None,
-                    tint: [255; 4],
+                    tint: [255, 255, 255, overlay.byte()],
                     glint: false,
                     translucent: false,
                     mesh: None,

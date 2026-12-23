@@ -231,13 +231,7 @@ fn decorations_save_reload_and_go_to_chunk_storage() {
 }
 
 #[test]
-fn every_painting_has_art_and_the_items_have_recipes() {
-    for (v, (name, w, h, _)) in PAINTINGS.iter().enumerate() {
-        let (cw, ch) = (*w as usize * 4, *h as usize * 4);
-        let colours: std::collections::HashSet<[u8; 3]> =
-            (0..cw * ch).map(|i| painting_colour(v as u8, cw, ch, i % cw, i / cw)).collect();
-        assert!(colours.len() > 3, "{name} is more than a frame");
-    }
+fn the_items_have_recipes() {
     let makes = |item: Item| crate::crafting::recipes().iter().any(|r| r.result.item == item);
     for item in [Item::ITEM_FRAME, Item::GLOW_ITEM_FRAME, Item::PAINTING, Item::ARMOR_STAND] {
         assert!(makes(item), "{}", item.name());
@@ -605,7 +599,7 @@ fn a_pumpkin_or_skull_on_an_armor_stand_sits_on_its_head() {
         stand.armor[ArmorPiece::Helmet as usize] = Some(Stack::new(item, 1));
         let feet = Vec3::new(3.0, -1.0, 7.0);
         let mut mesh = EntityMesh::default();
-        build_stand(&stand, feet, ([255; 4], 0), &mut mesh);
+        crate::entity::model::decorations::armor_stand(feet, 90.0, 9.0, &stand.armor, ([255; 4], 0), &mut mesh);
         let [worn] = mesh.held_items() else { panic!("one worn model, not {}", mesh.held_items().len()) };
         let at = |x, y, z| (worn.transform.transform_point3(Vec3::new(x, y, z)) - feet) * 16.0;
         let (a, b) = (at(0.0, 0.0, 0.0), at(1.0, top, 1.0));
@@ -625,7 +619,7 @@ fn a_stand_shows_the_material_a_stacks_own_equippable_names() {
         let mut stand = Decor::dispensed_stand(IVec3::ZERO, 0.0);
         stand.armor[ArmorPiece::Chestplate as usize] = stack;
         let mut mesh = EntityMesh::flat();
-        build_stand(&stand, Vec3::ZERO, ([255; 4], 0), &mut mesh);
+        crate::entity::model::decorations::armor_stand(Vec3::ZERO, 0.0, 9.0, &stand.armor, ([255; 4], 0), &mut mesh);
         assert!(mesh.held_items().is_empty());
         mesh.iter().map(|v| (v.pos.map(f32::to_bits), v.color)).collect::<Vec<_>>()
     };

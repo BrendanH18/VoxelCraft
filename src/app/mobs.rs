@@ -44,6 +44,8 @@ pub(super) struct Mobs {
     burning: bool,
     /// Sign text laid out once and redrawn from the cache each frame.
     pub sign_text: crate::render::signs::TextCache,
+    /// v1.14 Track 19: the books over enchanting tables.
+    pub table_books: crate::entity::model::TableBooks,
 }
 
 impl Mobs {
@@ -61,6 +63,7 @@ impl Mobs {
             wait,
             wait_start: None,
             sign_text: Default::default(),
+            table_books: Default::default(),
             still: false,
             burning: false,
         }

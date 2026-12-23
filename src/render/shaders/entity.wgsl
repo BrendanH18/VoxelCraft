@@ -614,6 +614,8 @@ fn fs_shadow(in: VsOut) {
 
 @fragment
 fn fs_mask(in: VsOut) -> @location(0) vec4<f32> {
+    // v1.14 Track 19: a mooshroom's mushrooms.
+    if in.material == 2u && held_texel(in.uv, in.layer, vec2<f32>(0.0), vec2<f32>(0.0)).a < 0.5 { discard; }
     mask_coverage(in);
     return vec4<f32>(in.color.rgb, 1.0);
 }

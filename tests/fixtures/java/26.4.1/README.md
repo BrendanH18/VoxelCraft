@@ -276,6 +276,52 @@ with zipfile.ZipFile("client.jar") as archive:
 PY
 ```
 
+## `standing_models.json`
+
+v1.14 Track 19: the boxes of Java's minecart, end crystal, armor stand
+(and the four armour layers it wears), lead knot and charged creeper's
+armour models, written as `land_air_models.json` is.
+`src/entity/model/standing_tests.rs` compares the game's with it.
+
+```sh
+java -cp "$CP" JavaModelLayers standing_models.json \
+    minecart#main end_crystal#main armor_stand#main armor_stand#helmet \
+    armor_stand#chestplate armor_stand#leggings armor_stand#boots \
+    leash_knot#main creeper#armor
+```
+
+## `standing_sheets.txt`
+
+The resource-pack paths and sheet sizes of the same things' textures and
+of the item frames' and the paintings': file names and header dimensions
+only; the atlas paint is original.
+
+```sh
+python3 -I - <<'PY' > standing_sheets.txt
+import struct
+import zipfile
+
+prefix = "assets/minecraft/textures/"
+names = (
+    "block/glow_item_frame",
+    "block/item_frame",
+    "entity/armorstand/armorstand",
+    "entity/creeper/creeper_armor",
+    "entity/enchantment/enchanting_table_book",
+    "entity/end_crystal/end_crystal",
+    "entity/end_crystal/end_crystal_beam",
+    "entity/guardian/guardian_beam",
+    "entity/lead_knot/lead_knot",
+    "entity/minecart/minecart",
+)
+with zipfile.ZipFile("client.jar") as archive:
+    for name in sorted(archive.namelist()):
+        path = name[len(prefix):-4]
+        if name.startswith(prefix) and name.endswith(".png") and (path in names or path.startswith("painting/")):
+            print(path, *struct.unpack(">II", archive.open(name).read(24)[16:24]))
+PY
+```
+
 ## `structure_set_biomes.json`
 
 For each structure set, the biomes one of its structures can start in: the

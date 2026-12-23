@@ -296,7 +296,7 @@ impl Entities {
                 && let Some(v) = &m.villager
             {
                 if m.alive() {
-                    self.trader_leaders.insert(v.id, (m.pos, m.trader.as_ref().unwrap().despawn, v.trading));
+                    self.trader_leaders.insert(v.id, (m.pos, m.trader.as_ref().unwrap().despawn, m.villager_hand()));
                 } else {
                     dead.push(v.id);
                 }
@@ -321,7 +321,7 @@ impl Entities {
             if m.leash.is_some() {
                 t.leader = 0;
             }
-            if let Some(&(pos, despawn, _)) = self.trader_leaders.get(&t.leader) {
+            if let Some(&(pos, despawn, rope)) = self.trader_leaders.get(&t.leader) {
                 if !stays {
                     t.despawn = despawn;
                 }
@@ -330,7 +330,8 @@ impl Entities {
                 // Use the existing lead renderer and replica projection. An
                 // explicit player/fence lead takes precedence over the merchant.
                 if m.leash.is_none() {
-                    m.leash_pos = Some(pos + DVec3::Y * 1.2);
+                    m.rope.moved(m.leash_pos, rope);
+                    m.leash_pos = Some(rope);
                 }
             } else if m.leash.is_none() {
                 m.leash_pos = None;
@@ -499,10 +500,12 @@ mod tests {
         loaded.load_villagers(&saved);
         loaded.trader_upkeep();
         let trader = loaded.mobs.iter().find(|m| m.kind == MobKind::WanderingTrader).unwrap();
-        let anchor = trader.pos + DVec3::Y * 1.2;
+        // v1.14 Track 19: `AbstractVillager.getRopeHoldPosition`, 0.2 ahead.
+        let (sin, cos) = f64::from(trader.body_yaw).sin_cos();
+        let anchor = trader.pos + DVec3::new(cos * 0.2, 0.95, sin * 0.2);
         for llama in loaded.mobs.iter().filter(|m| m.kind == MobKind::TraderLlama) {
-            assert_eq!(llama.leash_pos, Some(anchor));
-            assert_eq!(llama.look()["leash"], serde_json::json!(anchor.to_array()));
+            assert!(llama.leash_pos.is_some_and(|p| p.distance(anchor) < 1e-6));
+            assert_eq!(llama.look()["leash"], serde_json::json!(llama.leash_pos.unwrap().to_array()));
         }
         loaded.mobs.retain(|m| m.kind != MobKind::WanderingTrader);
         loaded.trader_upkeep();

@@ -467,34 +467,39 @@ impl Minecart {
     /// v1.14 Track 13: what a guest draws a boat by, besides its place: both
     /// paddles' strokes while either rows (`DATA_ID_PADDLE_LEFT`,
     /// `DATA_ID_PADDLE_RIGHT`) and the hit that rocks it (`DATA_ID_HURT`,
-    /// `DATA_ID_HURTDIR`, `DATA_ID_DAMAGE`).
+    /// `DATA_ID_HURTDIR`, `DATA_ID_DAMAGE`). Track 19: a hit rocks a
+    /// minecart too, and it shows a block of a command's.
     pub fn write_boat_look(&self, row: &mut serde_json::Value) {
-        if self.kind.boat().is_none() {
+        if self.kind.cushion().is_some() {
             return;
         }
         let b = &self.boat;
-        if b.rowing != [false; 2] {
+        if self.kind.boat().is_some() && b.rowing != [false; 2] {
             row["row"] = serde_json::json!([0, 1].map(|i| b.rowing[i].then_some(b.paddles[i])));
         }
         if self.hurt_time > 0 {
             row["hurt"] = serde_json::json!([self.hurt_time, self.hurt_back, self.damage]);
         }
+        self.write_display(row);
     }
 
     /// Reads [`Self::write_boat_look`]'s keys, each held to what a boat can
     /// show. A host older than them sends one angle for both paddles.
     pub fn apply_boat_look(&mut self, row: &serde_json::Value) {
-        if self.kind.boat().is_none() {
+        if self.kind.cushion().is_some() {
             return;
         }
         let stroke = |v: &serde_json::Value| v.as_f64().filter(|p| p.is_finite()).map(|p| p.clamp(0.0, 1e6) as f32);
-        let paddles = match row.get("row").and_then(|r| r.as_array()) {
-            Some(r) => [0, 1].map(|i| r.get(i).and_then(stroke)),
-            None => [0; 2].map(|_| stroke(&row["paddle"]).filter(|&p| p > 0.0)),
-        };
-        for (i, p) in paddles.into_iter().enumerate() {
-            (self.boat.rowing[i], self.boat.paddles[i]) = (p.is_some(), p.unwrap_or(0.0));
+        if self.kind.boat().is_some() {
+            let paddles = match row.get("row").and_then(|r| r.as_array()) {
+                Some(r) => [0, 1].map(|i| r.get(i).and_then(stroke)),
+                None => [0; 2].map(|_| stroke(&row["paddle"]).filter(|&p| p > 0.0)),
+            };
+            for (i, p) in paddles.into_iter().enumerate() {
+                (self.boat.rowing[i], self.boat.paddles[i]) = (p.is_some(), p.unwrap_or(0.0));
+            }
         }
+        self.apply_display(row);
         let hurt = &row["hurt"];
         self.hurt_time = hurt[0].as_u64().unwrap_or(0).min(10) as u8;
         self.hurt_back = hurt[1].as_bool().unwrap_or(false);
@@ -718,12 +723,20 @@ mod tests {
         assert_eq!((guest.hurt_time, guest.hurt_back, guest.damage), (10, false, 100.0));
         guest.apply_boat_look(&json!({"row": "x", "hurt": {"a": 1}}));
         assert_eq!((guest.boat.rowing, guest.hurt_time), ([false; 2], 0));
-        // A minecart has none of it.
+        // v1.14 Track 19: a hit rocks a minecart too; nothing rocks a cushion.
         let mut cart = Minecart::new(2, CartKind::Rideable, DVec3::ZERO);
-        cart.take_hit(1.0);
         let mut row = json!({});
         cart.write_boat_look(&mut row);
         assert_eq!(row, json!({}));
+        cart.take_hit(1.0);
+        cart.write_boat_look(&mut row);
+        assert_eq!(row, json!({"hurt": [10, true, 10.0]}));
+        let mut guest = Minecart::new(2, CartKind::Rideable, DVec3::ZERO);
+        guest.apply_boat_look(&row);
+        assert_eq!((guest.hurt_time, guest.hurt_back, guest.damage), (10, true, 10.0));
+        let mut cushion = Minecart::new(3, CartKind::Cushion { colour: 0 }, DVec3::ZERO);
+        cushion.apply_boat_look(&row);
+        assert_eq!(cushion.hurt_time, 0);
     }
 
     #[test]

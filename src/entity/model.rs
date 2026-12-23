@@ -148,6 +148,8 @@ pub struct EntityMesh {
     /// v1.0 gap track 6c: items held by players seen from outside and by
     /// mobs, drawn by the renderer's item model pass.
     held: Vec<HeldItemModel>,
+    /// v1.14 Track 19: blocks shown as the world shows them.
+    blocks: Vec<PlacedBlock>,
     /// v1.6 Track 5: the outline colour (`Entity.getTeamColor`) of the
     /// entities on a coloured team, by UUID; kept across frames.
     outline_colors: Vec<(super::holder::Uuid, [u8; 3])>,
@@ -185,6 +187,48 @@ pub const BLOCK_VIEW: crate::resource_pack::models::View = crate::resource_pack:
     crate::resource_pack::models::DisplayContext::None,
     crate::resource_pack::models::Holder::None,
 );
+
+/// v1.14 Track 19: a block an entity shows (a minecart's, a mooshroom's
+/// mushrooms), drawn as the state it is (`render::block_model`), with a
+/// resource pack's model where it has one: Java's `submitMovingBlock` and
+/// `BlockModelRenderState`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlacedBlock {
+    pub block: crate::world::block::Block,
+    /// The block's own space (0..1) to camera-relative blocks.
+    pub transform: glam::Mat4,
+    pub sky_light: f32,
+    pub block_light: f32,
+    pub overlay: Overlay,
+}
+
+/// v1.14 Track 19: `OverlayTexture`'s rows, as a block model's tint alpha
+/// carries them ([`Overlay::byte`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Overlay {
+    #[default]
+    None,
+    /// The red of something hurt.
+    Hurt,
+    /// `OverlayTexture.u`: white by this much of three quarters (a lit
+    /// fuse's block is white by all of it).
+    White(f32),
+}
+
+impl Overlay {
+    /// 255 for none, 0 for the red, else how much of the block's own
+    /// colour is kept under the white (`(1 - 0.75u) * 255`, cut to a byte).
+    pub fn byte(self) -> u8 {
+        match self {
+            Overlay::None => 255,
+            Overlay::Hurt => 0,
+            Overlay::White(u) => {
+                let step = (u.clamp(0.0, 1.0) * 15.0).trunc();
+                ((1.0 - step / 15.0 * 0.75) * 255.0) as u8
+            }
+        }
+    }
+}
 
 /// Where an entity's geometry starts in an [`EntityMesh`], and (v1.6
 /// Track 5) the colour its outline takes.
@@ -224,6 +268,17 @@ impl EntityMesh {
         self.glow_boxes.clear();
         self.glow_skinned.clear();
         self.held.clear();
+        self.blocks.clear();
+    }
+
+    /// v1.14 Track 19: adds a block shown as the world shows it.
+    pub fn push_block(&mut self, block: PlacedBlock) {
+        self.blocks.push(block);
+    }
+
+    /// The blocks entities show, in emission order.
+    pub fn placed_blocks(&self) -> &[PlacedBlock] {
+        &self.blocks
     }
 
     /// v1.0 gap track 6c: adds a held item.
@@ -612,9 +667,13 @@ mod babies;
 mod baby_rigs;
 mod beacon_beams;
 mod boats;
+mod bolt;
 mod camel_anim;
 mod captain_banner;
+mod carts;
 mod conduit;
+pub(super) mod crystals;
+pub(super) mod decorations;
 mod elder_curse;
 mod fox_model;
 mod hostiles;
@@ -629,20 +688,27 @@ mod rigged;
 mod skin_art;
 pub mod skins;
 mod spawner_display;
+#[cfg(test)]
+mod standing_tests;
+mod table_book;
 mod villager_outfit;
 mod water_mobs;
 #[cfg(test)]
 mod water_tests;
 mod wolf;
 pub mod worn_head;
-pub use beacon_beams::build_beacon_beams;
+pub use beacon_beams::{BEACON_BEAM_TEX, beacon_beam_pixel, build_beacon_beams};
+pub use bolt::build_lightning;
+pub(super) use carts::build_minecarts;
+pub use carts::{flashes as tnt_flashes, swell as tnt_swell};
 pub use conduit::build_conduits;
 pub use elder_curse::{CURSE_TICKS, build_elder_curse};
-pub use lectern_book::{BOOK_SHEET_LAYER, build_lectern_books, sheet_pixels as lectern_book_sheet};
+pub use lectern_book::build_lectern_books;
 pub(super) use mob_skins::dragon::{Flight, HISTORY, build_dragon};
 pub use mob_skins::shulker::build_shulker_bullets;
 pub use mob_skins::wither::build_wither_skulls;
 pub use spawner_display::build_spawner_displays;
+pub use table_book::TableBooks;
 
 /// v1.0 gap Track 7: a limb's rotation as Java's model sets it, `xRot`,
 /// `yRot` and `zRot`, for a [`rig::Rig`]'s bone (`Rig::rot`).
@@ -817,7 +883,7 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         MobKind::Goat => mob_skins::goat::goat(m, false),
         // v1.10 Track 4: `PigModel` (`ColdPigModel`), textured.
         MobKind::Pig => mob_skins::farm::pig(m),
-        MobKind::Mooshroom => passive::mooshroom(m),
+        MobKind::Mooshroom => mob_skins::pasture::cow(m, false),
         MobKind::Bat => rigged::bat::pose(m, alpha),
         MobKind::PolarBear => mob_skins::polar_bear::polar_bear(m, alpha, false),
         MobKind::Panda => mob_skins::panda::panda(m, time, alpha, false),
@@ -958,9 +1024,9 @@ pub fn build<'a>(
             }
             let (mut lo, mut hi) = (center - Vec3::splat(reach), center + Vec3::splat(reach));
             labels::include_bounds(m, camera, rel, &mut lo, &mut hi);
-            if let Some((start, end)) = aquatic::beam_segment(m) {
-                // The beam uses the current position even while the body interpolates.
-                let radius = Vec3::splat(0.04);
+            if let Some((start, end)) = aquatic::beam_segment(m, alpha) {
+                // It is drawn on a block past its end.
+                let radius = Vec3::splat(1.3);
                 lo = lo.min((start.min(end) - camera).as_vec3() - radius);
                 hi = hi.max((start.max(end) - camera).as_vec3() + radius);
             }
@@ -1093,11 +1159,8 @@ pub fn build<'a>(
         } else {
             (FIRE, 0.0)
         };
-        labels::attachments(m, camera, forward, rel, out);
-        aquatic::beam(m, camera, out);
-        if m.kind == MobKind::Creeper && m.lightning_charged {
-            charged_aura(m, rel, time, out);
-        }
+        labels::attachments(m, camera, forward, rel, alpha, out);
+        aquatic::beam(m, camera, alpha as f32, out);
         let mut posed = pose(m, time, alpha as f32);
         aquatic::track_eye(m, camera, &mut posed);
         // v1.0 gap track 6d: the allay's and the copper golem's items, as
@@ -1132,14 +1195,15 @@ pub fn build<'a>(
             // Java's `eyes` pipeline has no overlay: they stay as they are
             // while the rest turns red.
             let light = if glows { [light[0], 0, 0, 255] } else { light };
-            for (ci, c) in p.boxes.iter().enumerate() {
+            // v1.14 Track 19: an allay's and a vex's see-through boxes are
+            // drawn with the blended layers.
+            for (ci, c) in p.boxes[..mob_skins::solid_boxes(m, p.boxes)].iter().enumerate() {
                 let hidden = invisible && !eyes && !worn;
                 if hidden && !outlined {
                     continue;
                 }
                 let mut cuboid = *c;
                 animals::colour(m, &mut cuboid);
-                passive::colour(m, &mut cuboid);
                 if cuboid.pattern == 0
                     && !cuboid.translucent
                     && cuboid.noise >= 12
@@ -1398,6 +1462,8 @@ pub fn build<'a>(
         {
             carried_block(block, origin, body, scale, (light, torch), out);
         }
+        let place = (origin, body, scale);
+        passive::mushrooms(m, &posed, place, (light, torch), (invisible, outlined.then_some(outline)), out);
         // v1.0 gap Track 8d: `displayFireAnimation` submits Java's flame
         // over the mob's box (it replaces rising cubes and an orange tint).
         if m.burning {
@@ -1833,47 +1899,24 @@ fn humanoid_armor(parts: &[Part]) -> [super::player_model::Limb; 6] {
     ]
 }
 
-pub(super) fn build_minecarts(
-    carts: &[super::minecart::Minecart],
-    camera: DVec3,
-    view: &super::draw_distance::DrawDistance,
-    alpha: f64,
-    out: &mut EntityMesh,
-) {
-    for cart in carts {
-        let pos = cart.previous_pos.lerp(cart.pos, alpha);
-        let (size, tracking) = boats::bounds(cart);
-        if !view.entity(pos, pos - camera, size, tracking, 1.0) {
-            continue;
-        }
-        let rel = (pos - camera).as_vec3();
-        let rot = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2 - cart.yaw);
-        // v1.14 Track 13: boats, rafts and cushions are textured models.
-        if boats::build(cart, rel, rot, camera, alpha as f32, out) {
-            continue;
-        }
-        let xf = |p: Vec3| rel + rot * (p / 16.0);
-        let light = ([220, 255, 0, 0], 160);
-        for (min, max) in [
-            ([-7.0, 0.0, -9.0], [7.0, 2.0, 9.0]),
-            ([-8.0, 2.0, -10.0], [-6.0, 9.0, 10.0]),
-            ([6.0, 2.0, -10.0], [8.0, 9.0, 10.0]),
-            ([-6.0, 2.0, -10.0], [6.0, 9.0, -8.0]),
-            ([-6.0, 2.0, 8.0], [6.0, 9.0, 10.0]),
-        ] {
-            let body = cube(min, max, [168, 168, 172], 24);
-            push_cuboid(out, &body, &xf, rot, light, ([0.0; 3], 0.0), cart.id as f32);
-        }
-        cart_cargo(cart, rel, rot, light, out);
-    }
+/// The frame a living entity's layers are given: its model's root, in
+/// blocks, y down and z back (`LivingEntityRenderer`'s `scale(-1, -1, 1)`
+/// and `translate(0, -1.501, 0)`).
+fn java_root(origin: Vec3, body: Quat, scale: f32) -> glam::Mat4 {
+    use glam::Mat4;
+    Mat4::from_translation(origin)
+        * Mat4::from_quat(body)
+        * Mat4::from_scale(Vec3::splat(scale / 16.0))
+        * Mat4::from_translation(Vec3::new(0.0, 1.501 * 16.0, 0.0))
+        * Mat4::from_rotation_x(PI)
+        * Mat4::from_scale(Vec3::splat(16.0))
 }
 
 /// v1.0 second gap round R12d: `CarriedBlockLayer.submit`: the enderman's
 /// carried block drawn as its block model in its hands, placed in the
-/// model's root frame (`LivingEntityRenderer`'s `scale(-1, -1, 1)` and
-/// `translate(0, -1.501, 0)`): `translate(0, 0.6875, -0.75)`, 20 degrees
-/// about x, 45 about y, `translate(0.25, 0.1875, 0.25)`, `scale(-0.5, -0.5,
-/// 0.5)` and 90 degrees about y.
+/// model's root frame ([`java_root`]): `translate(0, 0.6875, -0.75)`, 20
+/// degrees about x, 45 about y, `translate(0.25, 0.1875, 0.25)`,
+/// `scale(-0.5, -0.5, 0.5)` and 90 degrees about y.
 fn carried_block(
     block: crate::world::block::Block,
     origin: Vec3,
@@ -1883,13 +1926,7 @@ fn carried_block(
     out: &mut EntityMesh,
 ) {
     use glam::Mat4;
-    let root = Mat4::from_translation(origin)
-        * Mat4::from_quat(body)
-        * Mat4::from_scale(Vec3::splat(scale / 16.0))
-        * Mat4::from_translation(Vec3::new(0.0, 1.501 * 16.0, 0.0))
-        // Java's model frame: y down, z back, in blocks.
-        * Mat4::from_rotation_x(PI)
-        * Mat4::from_scale(Vec3::splat(16.0));
+    let root = java_root(origin, body, scale);
     let layer = Mat4::from_translation(Vec3::new(0.0, 0.6875, -0.75))
         * Mat4::from_rotation_x(20f32.to_radians())
         * Mat4::from_rotation_y(45f32.to_radians())
@@ -1899,62 +1936,6 @@ fn carried_block(
     out.push_held(HeldItemModel {
         stack: crate::inventory::Stack::new(block, 1),
         transform: root * layer,
-        sky_light: f32::from(light.0[0]) / 255.0,
-        block_light: f32::from(light.1) / 255.0,
-        block: Some(block),
-        icon: None,
-        tint: None,
-        view: BLOCK_VIEW,
-    });
-}
-
-/// R11b: a cart's display block (`getDefaultDisplayBlockState`) drawn as its
-/// textured block model, as `AbstractMinecartRenderer.submit` places it:
-/// 0.375 up, scaled by 0.75, offset by `(getDisplayOffset() - 8) / 16`
-/// (chests 8, hoppers 1, the others 6) and centred. The cart's frame is
-/// Java's turned a quarter (its long axis is +Z here), which takes
-/// `rotateDegrees(YP, 90)` with it, so the block keeps its own axes: the
-/// chest and furnace face north (-Z), the furnace lit while it has fuel. A
-/// TNT cart's block swells over the last 10 ticks of its fuse
-/// (`TntRenderer.getSwellAmount`) and flashes white every other five ticks
-/// (`isLit`), drawn as a white box.
-fn cart_cargo(cart: &super::minecart::Minecart, rel: Vec3, rot: Quat, light: ([u8; 4], u8), out: &mut EntityMesh) {
-    use super::minecart::CartKind;
-    use crate::world::block::{Block, Facing};
-    let (block, offset) = match cart.kind {
-        CartKind::Chest => (Block::CHEST.with_facing(Facing::North), 8.0),
-        CartKind::Hopper => (crate::world::redstone_blocks::HOPPER, 1.0),
-        CartKind::Tnt => (Block::TNT, 6.0),
-        // v1.5 Track 4: `getDefaultDisplayBlockState`, the command block.
-        CartKind::CommandBlock => (crate::world::command_block::IMPULSE, 6.0),
-        CartKind::Furnace => {
-            (if cart.has_fuel() { Block::LIT_FURNACE } else { Block::FURNACE }.with_facing(Facing::North), 6.0)
-        }
-        CartKind::Rideable | CartKind::Boat { .. } | CartKind::Cushion { .. } => return,
-    };
-    let (swell, white) = match (cart.kind, cart.fuse) {
-        (CartKind::Tnt, Some(fuse)) => {
-            let g = (1.0 - f32::from(fuse) / 10.0).clamp(0.0, 1.0).powi(4);
-            (g * 0.3, fuse / 5 % 2 == 0)
-        }
-        _ => (0.0, false),
-    };
-    let model = glam::Mat4::from_translation(rel)
-        * glam::Mat4::from_quat(rot)
-        * glam::Mat4::from_translation(Vec3::new(0.0, 0.375, 0.0))
-        * glam::Mat4::from_scale(Vec3::splat(0.75))
-        * glam::Mat4::from_translation(Vec3::new(-0.5 - swell * 0.5, (offset - 8.0) / 16.0, -0.5 - swell * 0.5))
-        * glam::Mat4::from_scale(Vec3::splat(1.0 + swell));
-    if white {
-        // `submitWhiteSolidBlock` with `white`: the block's shape in white.
-        let xf = |p: Vec3| model.transform_point3(p / 16.0);
-        let box_ = cube([0.0; 3], [16.0; 3], [245, 245, 245], 16);
-        push_cuboid(out, &box_, &xf, rot, light, ([0.0; 3], 0.0), cart.id as f32 + 1.0);
-        return;
-    }
-    out.push_held(HeldItemModel {
-        stack: crate::inventory::Stack::new(block, 1),
-        transform: model,
         sky_light: f32::from(light.0[0]) / 255.0,
         block_light: f32::from(light.1) / 255.0,
         block: Some(block),
@@ -2130,43 +2111,6 @@ pub fn build_player_name(
 }
 pub use super::player_pose::{PlayerPose, fits_player, resolve_pose};
 
-/// Original segmented bolt with a bright core and blue outer branches.
-pub fn build_lightning(bolts: &[super::lightning::Bolt], camera: DVec3, out: &mut EntityMesh) {
-    for b in bolts.iter().filter(|b| b.visible()) {
-        let mut seed = b.seed;
-        let base = (b.pos - camera).as_vec3();
-        let mut at = Vec3::ZERO;
-        for i in 0..16 {
-            let r = crate::world::noise::splitmix64(&mut seed);
-            let to = Vec3::new((r & 255) as f32 / 32. - 4., (i + 1) as f32 * 8., (r >> 8 & 255) as f32 / 32. - 4.);
-            let delta = to - at;
-            let rot = Quat::from_rotation_arc(Vec3::Y, delta.normalize());
-            for (w, color) in [(0.23, [95, 125, 255]), (0.07, [250, 250, 255])] {
-                let c = cube([-w, 0., -w], [w, delta.length(), w], color, 0);
-                push_cuboid(
-                    out,
-                    &c,
-                    &|p| base + at + rot * p,
-                    rot,
-                    ([255, 255, 0, 255], 255),
-                    ([255.; 3], 0.),
-                    i as f32,
-                );
-            }
-            at = to;
-        }
-    }
-}
-fn charged_aura(m: &Mob, rel: Vec3, time: f32, out: &mut EntityMesh) {
-    // Moving electric ribs keep the original creeper model visible.
-    for i in 0..8 {
-        let angle = time * 2. + i as f32 * std::f32::consts::TAU / 8.;
-        let (s, c) = angle.sin_cos();
-        let rib = glass([-0.025, 0., -0.025], [0.025, m.shape().height as f32 + 0.1, 0.025], [80, 155, 255], 0);
-        let at = rel + Vec3::new(c * 0.5, -0.05, s * 0.5);
-        push_cuboid(out, &rib, &|p| at + p, Quat::IDENTITY, ([255, 255, 0, 255], 255), ([255.; 3], 0.), i as f32);
-    }
-}
 /// Deterministic original motes for lingering area-effect clouds.
 pub fn build_clouds(clouds: &[super::lingering::Cloud], camera: DVec3, out: &mut EntityMesh) {
     for c in clouds {
@@ -2274,9 +2218,9 @@ mod tests {
                     "{kind:?}: textured and translucent faces stay triangles"
                 );
                 assert!(drawn.translucent().iter().all(|v| v.torch[1] >= 4), "{kind:?}: only blended faces are last");
-                // v1.14: every mob has a texture. A mooshroom's mushrooms are
-                // the only plain boxes left on one.
-                assert!(drawn.boxes().is_empty() || kind == MobKind::Mooshroom, "{kind:?} has no plain boxes");
+                // v1.14: every mob has a texture, and no plain box is left on
+                // one (Track 19: a mooshroom's mushrooms are blocks).
+                assert!(drawn.boxes().is_empty(), "{kind:?} has no plain boxes");
             }
         }
     }
@@ -2624,18 +2568,16 @@ mod tests {
                 "{kind:?} feet at {}",
                 lo.y
             );
-            // The mooshroom cap layer extends above its cow collision box.
             // (v1.0 gap Track 7c: Java's adult rabbit's ears stand about a
             // block up, above its half-block box.)
             let h = kind.shape().height as f32
                 + match kind {
                     // CowModel's horn tips are a pixel above the head.
-                    MobKind::Cow => 25.0 / 16.0 - kind.shape().height as f32,
+                    MobKind::Cow | MobKind::Mooshroom => 25.0 / 16.0 - kind.shape().height as f32,
                     // AdultChickenModel: y=15 pivot, six-pixel head.
                     MobKind::Chicken => 15.0 / 16.0 - kind.shape().height as f32,
                     // The crossed mushrooms stand three pixels above the skull.
                     MobKind::Bogged => 35.0 / 16.0 - kind.shape().height as f32,
-                    MobKind::Mooshroom => 0.4,
                     MobKind::Rabbit => 0.55,
                     // v1.0 gap Track 7d: Java's nautilus shell stands 18
                     // pixels, its rider's seat, above its 0.95 box.

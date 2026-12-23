@@ -173,6 +173,10 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     if layer == voxelcraft::content::screen_art::UNDERWATER {
         return voxelcraft::content::screen_art::underwater_pixel(x, y);
     }
+    // v1.14 Track 19: a beacon's beam.
+    if layer == voxelcraft::entity::model::BEACON_BEAM_TEX {
+        return voxelcraft::entity::model::beacon_beam_pixel(x, y);
+    }
     // v1.0 final track F3: fire's second texture, packed.
     if (tex::FIRE_1..tex::FIRE_1_END).contains(&layer) {
         return fire_1::packed(layer - tex::FIRE_1, x, y);

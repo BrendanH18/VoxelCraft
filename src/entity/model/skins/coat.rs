@@ -23,6 +23,8 @@ pub fn layer(t: Tex) -> Layer {
     match t {
         t if land_air::contains(t) => land_air::layer(t),
         t if water::has(t) => water::layer_of(t),
+        // v1.14 Track 19: no mob's, or shining over a creeper.
+        t if standing::has(t) => Layer::Over,
         VILLAGER | ZOMBIE_VILLAGER => Layer::Coat { baby: false },
         // The villagers' clothes, professions and badges.
         t if t < RABBIT => Layer::Over,
@@ -101,7 +103,7 @@ pub fn layer(t: Tex) -> Layer {
 }
 
 /// The first of the coats a mob of `kind` or its baby is drawn with, which
-/// has the size of them all; `None` for one drawn in coloured boxes.
+/// has the size of them all; `None` for the baby of a kind that has none.
 pub fn coat(kind: MobKind, baby: bool) -> Option<Tex> {
     use MobKind as K;
     let (adult, child) = match kind {
@@ -238,7 +240,8 @@ mod tests {
                 "stinger",
                 "ropes",
             ];
-            let over = OVER.iter().any(|s| path.contains(s));
+            // v1.14 Track 19: and what no mob wears.
+            let over = standing::has(t) || OVER.iter().any(|s| path.contains(s));
             let baby = path.ends_with("_baby") || path.ends_with("_small") || path == "sniffer/snifflet";
             let want = if over {
                 Layer::Over

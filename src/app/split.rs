@@ -610,6 +610,7 @@ impl Game {
             let sight = crate::entity::model::MobView { forward, visible: Some(&visible) };
             let through = super::spectator::watched(&a.session, &self.mobs.entities);
             self.mobs.entities.seen_through = through.filter(|_| bot.camera.first_person());
+            self.mobs.entities.settle(&self.world, camera, scene.alpha);
             self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, scene.alpha);
             // v0.18 Track 6: ground shadows, for the players drawn in this view too.
             let bodies = others.iter().filter(|o| !o.2.ghost).map(|o| o.1);
@@ -627,9 +628,11 @@ impl Game {
                 camera,
                 verts,
             );
-            crate::entity::model::build_beacon_beams(&self.world, camera, scene.time, draw, verts);
+            let scoping = a.session.view_scoping();
+            crate::entity::model::build_beacon_beams(&self.world, camera, scoping, scene.time, draw, verts);
             crate::entity::model::build_conduits(&self.world, camera, forward, scene.time, draw, verts);
             crate::entity::model::build_lectern_books(&self.world, camera, draw, verts);
+            self.mobs.table_books.build(&self.world, camera, draw, scene.alpha, verts);
             crate::entity::model::build_spawner_displays(&self.world, camera, scene.alpha, draw, verts);
             if !bot.camera.first_person() && a.session.camera.is_none() {
                 let look = crate::entity::model::PlayerAppearance {

@@ -174,17 +174,17 @@ impl Map {
 
         // The mob atlas.
         for t in 0..crate::entity::model::skins::COUNT as u16 {
-            map.claim(
-                &mut claimed,
-                &format!("entity/{}", crate::entity::model::skins::java_path(t)),
-                Target::Entity(t),
-                None,
-            );
+            map.claim(&mut claimed, &crate::entity::model::skins::pack_path(t), Target::Entity(t), None);
         }
         // v1.12 Track 4: the mount screen's empty-slot sprites.
         // v1.14 Track 7: the water before the eyes.
         let water = [("misc/underwater", crate::content::screen_art::UNDERWATER)];
-        for &(name, layer) in GUI.iter().chain(&crate::content::mount_slots::NAMES).chain(&water) {
+        // v1.14 Track 19: the beams that repeat up the sky.
+        let beams = [
+            ("entity/beacon/beacon_beam", crate::entity::model::BEACON_BEAM_TEX),
+            ("entity/end_portal/end_gateway_beam", crate::world::end_blocks::GATEWAY_BEAM_TEX),
+        ];
+        for &(name, layer) in GUI.iter().chain(&crate::content::mount_slots::NAMES).chain(&water).chain(&beams) {
             map.claim(&mut claimed, name, Target::Layer(layer), None);
         }
         map

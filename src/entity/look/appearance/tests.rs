@@ -496,7 +496,6 @@ fn guests_know_which_mobs_stand_on_the_ground() {
             let drawn = |m: &Mob| {
                 let mut mesh = model::EntityMesh::default();
                 model::build(std::slice::from_ref(m), DVec3::NEG_X * 8.0, Vec3::X, 100.0, 0.5, &mut mesh);
-                // (The parrot is still plain boxes.)
                 format!("{:?} {:?}", mesh.skinned(), mesh.boxes())
             };
             assert_eq!(drawn(&host), drawn(&guest), "{kind:?} {baby} {ground}");

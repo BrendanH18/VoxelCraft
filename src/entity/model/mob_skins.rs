@@ -76,6 +76,10 @@
 //! - [`boats`]: the boats and rafts, with and without a chest.
 //! - [`cushion`]: the cushion in the sixteen dyes.
 //!
+//! v1.14 Track 19 adds what rolls, hangs and stands: [`carts`], the end
+//! [`crystal`], the armor [`stand`] and the lead's knot, and the
+//! [`paintings`] with the item frames' backs.
+//!
 //! Every texture is painted procedurally ([`paint_bones`]): each texel takes
 //! its colour from where it lies on the model at rest (which part and box,
 //! how high, how far forward, which way its face looks). Only which faces of
@@ -98,8 +102,10 @@ pub(super) mod boats;
 pub(super) mod breeze;
 mod brush;
 pub(super) mod camel;
+pub(super) mod carts;
 pub(super) mod copper_golem;
 pub(super) mod creaking;
+pub(super) mod crystal;
 pub(super) mod cubes;
 pub(super) mod cushion;
 pub(super) mod dolphin;
@@ -124,6 +130,7 @@ pub(super) mod illagers;
 #[cfg(test)]
 mod land_air_tests;
 pub(super) mod llama;
+pub(super) mod paintings;
 pub(super) mod panda;
 pub(super) mod parrot;
 pub(super) mod pasture;
@@ -131,6 +138,8 @@ pub(super) mod phantom;
 pub(super) mod piglin;
 pub(super) mod polar_bear;
 pub(super) mod ravager;
+#[cfg(test)]
+mod standing_tests;
 // The headless build has no PNG writer.
 #[cfg(all(test, feature = "client"))]
 mod sheet;
@@ -138,6 +147,7 @@ pub(super) mod shulker;
 pub(super) mod silverfish;
 pub(super) mod sniffer;
 pub(super) mod squid;
+pub(super) mod stand;
 pub(super) mod strider;
 pub(super) mod turtle;
 pub(super) mod undead;
@@ -344,6 +354,8 @@ pub(super) fn paint(t: Tex, img: &mut Image) {
             skins::BOAT..skins::CUSHION => boats::paint(t, img),
             _ => cushion::paint(t, img),
         }
+    } else if skins::standing::has(t) {
+        paint_standing(t, img);
     } else if (skins::ENDERMAN..=skins::STRIDER_COLD_BABY).contains(&t) {
         match t {
             skins::ENDERMAN..=skins::ENDERMITE => ender::paint(t, img),
@@ -381,7 +393,9 @@ pub(super) fn eyes(boxes: &[Cuboid]) -> bool {
 
 /// v1.14 Track 11: the layers Java blends over `m`'s body: a slime's or
 /// sulfur cube's shell, a breeze's wind, a warden's glowing layers and a
-/// wither's armour. `draw` takes each part and what to draw its boxes with.
+/// wither's armour; and (Track 19) a charged creeper's, and the see-through
+/// boxes of an allay and a vex. `draw` takes each part and what to draw its
+/// boxes with.
 pub(super) fn blended_layers(
     m: &Mob,
     posed: &Parts,
@@ -398,8 +412,45 @@ pub(super) fn blended_layers(
         MobKind::Breeze => breeze::wind(m, time, alpha, draw),
         MobKind::Warden => warden::glow(m, posed, time, alpha, draw),
         MobKind::Wither => wither::armor(m, posed, time, draw),
+        MobKind::Creeper => hostile::power(m, posed, time, draw),
+        MobKind::Allay | MobKind::Vex => sheer(m, posed, draw),
         _ => {}
     }
+}
+
+/// v1.14 Track 19: how many of a part's `boxes`, from the first, are drawn
+/// solid. The rest are the ones an allay's and a vex's textures let light
+/// through (`entityTranslucent`): the robe, the tail and the allay's wings.
+pub(super) fn solid_boxes(m: &Mob, boxes: &[Cuboid]) -> usize {
+    match m.kind {
+        MobKind::Allay | MobKind::Vex => {
+            let is = |b: &[Cuboid]| std::ptr::eq(boxes, b);
+            if is(allay::TORSO_BOXES) || is(vex::V_BODY) {
+                1
+            } else if is(allay::WING) {
+                0
+            } else {
+                boxes.len()
+            }
+        }
+        _ => boxes.len(),
+    }
+}
+
+/// Draws those, mixed by their texture's alpha.
+fn sheer(m: &Mob, posed: &Parts, draw: &mut dyn FnMut(&Part, &skins::blended::Blend)) {
+    use skins::blended::{Blend, Mode};
+    for p in posed.iter() {
+        let boxes = &p.boxes[solid_boxes(m, p.boxes)..];
+        if !boxes.is_empty() {
+            draw(&Part { boxes, ..*p }, &Blend::new(p.skin.0[0], Mode::Mix));
+        }
+    }
+}
+
+/// `texel` with `alpha` of it there.
+fn sheer_texel(texel: Rgba, alpha: u8) -> Rgba {
+    [texel[0], texel[1], texel[2], alpha]
 }
 
 /// What dyes the layer [`skins::land_air::tint_layers`] names: a cat's
@@ -428,6 +479,20 @@ fn paint_land_air(t: Tex, img: &mut Image) {
         t if t < la::HAPPY_GHAST => sniffer::paint(t, img),
         t if t < la::WOLF_ARMOR => happy_ghast::paint(t, img),
         _ => wolf_armor::paint(t, img),
+    }
+}
+
+/// v1.14 Track 19: paints one of the textures of what rolls, hangs and
+/// stands.
+fn paint_standing(t: Tex, img: &mut Image) {
+    match t {
+        skins::MINECART => carts::paint(img),
+        skins::END_CRYSTAL | skins::END_CRYSTAL_BEAM => crystal::paint(t, img),
+        skins::ARMOR_STAND | skins::LEAD_KNOT => stand::paint(t, img),
+        skins::CREEPER_ARMOR => hostile::paint_armor(img),
+        skins::GUARDIAN_BEAM => guardian::paint_beam(img),
+        skins::ENCHANTING_TABLE_BOOK => super::lectern_book::paint(img),
+        _ => paintings::paint(t, img),
     }
 }
 

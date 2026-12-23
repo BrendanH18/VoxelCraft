@@ -39,6 +39,47 @@ pub(in crate::entity::model) fn creeper(m: &Mob) -> Parts {
     p
 }
 
+/// `CreeperPowerLayer`: `CreeperModel` again, grown by two pixels
+/// (`LayerDefinitions`' `outerArmorDeformation` for `CREEPER_ARMOR`), in a
+/// sheet that slides a hundredth of itself a tick both ways, added at half
+/// its brightness whatever the light.
+pub(super) fn power(m: &Mob, posed: &Parts, time: f32, draw: &mut dyn FnMut(&Part, &skins::blended::Blend)) {
+    use skins::blended::{Blend, Mode};
+    if !m.lightning_charged {
+        return;
+    }
+    let slide = (m.age_in_ticks(time) * 0.01) % 1.0;
+    let layer = Blend {
+        color: [128, 128, 128, 255],
+        emissive: true,
+        shaded: false,
+        grow: 2.0,
+        scroll: [slide, slide],
+        ..Blend::new(skins::CREEPER_ARMOR, Mode::Add)
+    };
+    for p in posed.iter() {
+        draw(p, &layer);
+    }
+}
+
+/// The charge: threads of lightning over the whole sheet, its edges
+/// meeting, since it slides round.
+pub(super) fn paint_armor(img: &mut Image) {
+    use std::f32::consts::TAU;
+    for y in 0..32 {
+        for x in 0..64 {
+            let (u, v) = ((x as f32 + 0.5) / 64.0 * TAU, (y as f32 + 0.5) / 32.0 * TAU);
+            let a = (u * 3.0 + (v * 2.0 + (u * 2.0).sin()).sin() * 1.9).sin();
+            let b = (v * 2.0 - u + (u * 3.0 + 0.7).cos() * 1.4 + (v * 3.0).sin() * 0.6).sin();
+            let near = a.abs().min(b.abs() * 1.2) + hash(x, y, 0xC4E) * 0.12;
+            if near < 0.3 {
+                let c = mix([244, 252, 255], [64, 132, 226], near / 0.3);
+                img.set(x, y, [c[0], c[1], c[2], 255]);
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- spider
 
 const S_HEAD: usize = 0;

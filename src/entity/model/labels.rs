@@ -1,65 +1,106 @@
-//! Camera-facing custom names and untextured lead ropes.
+//! Camera-facing custom names and lead ropes.
 use super::*;
 use crate::entity::leash::Leash;
 
-fn quad(out: &mut EntityMesh, points: [Vec3; 4], color: [u8; 3], light: [u8; 4], torch: u8) {
-    // Both windings: rope and glyphs remain visible from either side.
-    for i in [0, 1, 2, 0, 2, 3, 2, 1, 0, 3, 2, 0] {
-        out.push(EntityVertex {
-            pos: points[i].to_array(),
-            uv: [0.0; 2],
-            color: [color[0], color[1], color[2], 0],
-            light,
-            torch: [torch, 0, 0, 0],
-        });
+/// Where a mob's lead is tied to it (`Leashable.getLeashOffset` and what
+/// overrides it): how high over its feet and how far ahead.
+fn tied_at(m: &Mob) -> [f32; 2] {
+    let (eyes, width) = ((m.look_eye().y - m.pos.y) as f32, m.shape().half_width as f32 * 2.0);
+    match m.kind {
+        MobKind::HappyGhast => [0.0; 2],
+        MobKind::SulfurCube => [m.shape().height as f32 / 2.0, 0.0],
+        MobKind::CopperGolem => [0.75 * eyes, 0.0],
+        MobKind::Bee => [0.5 * eyes, 0.2 * width],
+        MobKind::Allay => [0.6 * eyes, 0.1 * width],
+        MobKind::Parrot | MobKind::Ocelot => [0.5 * eyes, 0.4 * width],
+        MobKind::Fox => [0.55 * eyes, 0.4 * width],
+        MobKind::Pig | MobKind::Rabbit | MobKind::Wolf | MobKind::Strider => [0.6 * eyes, 0.4 * width],
+        MobKind::SnowGolem => [0.75 * eyes, 0.4 * width],
+        MobKind::IronGolem => [0.875 * eyes, 0.4 * width],
+        MobKind::Llama | MobKind::TraderLlama => [0.75 * eyes, 0.5 * width],
+        MobKind::Camel | MobKind::CamelHusk => {
+            let scale = if m.is_baby() { crate::entity::mounts::camel::BABY_SCALE } else { 1.0 };
+            let back = m
+                .mount
+                .as_ref()
+                .map_or(f64::from(eyes), |s| crate::entity::mounts::camel::body_anchor(s, m.is_baby(), true));
+            [back as f32 - 0.2 * scale, 0.56 * width]
+        }
+        _ => [eyes, 0.4 * width],
     }
 }
-pub(super) fn attachments(m: &Mob, camera: DVec3, forward: Vec3, rel: Vec3, out: &mut EntityMesh) {
-    let light = [(m.sky_light.clamp(0.0, 1.0) * 255.0) as u8, 255, 0, 0];
-    let torch = (m.block_light.clamp(0.0, 1.0) * 255.0) as u8;
+
+pub(super) fn attachments(m: &Mob, camera: DVec3, forward: Vec3, rel: Vec3, alpha: f64, out: &mut EntityMesh) {
     if let Some(anchor) = m.leash_pos {
-        let height = if m.kind == MobKind::CopperGolem { 0.75 * 0.8125 } else { m.shape().height as f32 * 0.6 };
-        let a = rel + Vec3::Y * height;
-        let b = (anchor - camera).as_vec3();
-        rope(out, a, b, matches!(m.leash, Some(Leash::Fence(_))), light, torch);
+        let [up, ahead] = tied_at(m);
+        let start = rel + Vec3::new(m.yaw.cos() * ahead, up, m.yaw.sin() * ahead);
+        let end = (m.rope.at(anchor, alpha) - camera).as_vec3();
+        let knot = matches!(m.leash, Some(Leash::Fence(_)));
+        rope(out, start, end, knot, [(m.sky_light, m.block_light), m.rope.light]);
     }
     nameplate(m, forward, rel, out);
 }
 
-/// An untextured lead from `a` to `b` (camera-relative), sagging, with the
-/// fence knot at `b` when `knot`. R11b: shared by mobs and boats.
-pub(super) fn rope(out: &mut EntityMesh, a: Vec3, b: Vec3, knot: bool, light: [u8; 4], torch: u8) {
-    let delta = b - a;
-    let sag = (delta.length() * 0.08).min(MAX_SAG);
-    let at = |t: f32| a + delta * t - Vec3::Y * (4.0 * t * (1.0 - t) * sag);
-    for i in 0..24 {
-        let p = at(i as f32 / 24.0);
-        let q = at((i + 1) as f32 / 24.0);
-        let color = if i % 2 == 0 { [117, 87, 50] } else { [91, 66, 38] };
-        for width in [Vec3::Y * 0.012, Vec3::new(delta.z, 0.0, -delta.x).normalize_or(Vec3::X) * 0.012] {
-            quad(out, [p - width, q - width, q + width, p + width], color, light, torch);
+/// v1.14 Track 19: a lead from `a` to `b` (camera-relative) as
+/// `LeashFeatureRenderer` draws it, two ribbons of 24 pieces crossed along
+/// its length, slack toward its lower end, and with `knot` the fence's knot
+/// under `b` (`LeashKnotRenderer`). `lights` are the sky and block light at
+/// each end. R11b: shared by mobs and boats.
+pub(super) fn rope(out: &mut EntityMesh, a: Vec3, b: Vec3, knot: bool, lights: [(f32, f32); 2]) {
+    const PIECES: usize = 24;
+    let d = b - a;
+    let flat = d.x.hypot(d.z);
+    // Straight up or down Java's own width is no number.
+    let across = if flat > 1e-4 { Vec3::new(d.z, 0.0, d.x) / flat * 0.025 } else { Vec3::new(0.025, 0.0, 0.0) };
+    let across = Vec3::new(across.x, 0.0, -across.z);
+    let at = |k: usize| {
+        let t = k as f32 / PIECES as f32;
+        let y = if d.y > 0.0 { d.y * t * t } else { d.y - d.y * (1.0 - t) * (1.0 - t) };
+        a + Vec3::new(d.x * t, y, d.z * t)
+    };
+    let level = |from: f32, to: f32, k: usize| {
+        let t = k as f32 / PIECES as f32;
+        (((from + (to - from) * t) * 15.0 + 1e-3).floor().clamp(0.0, 15.0) * 17.0) as u8
+    };
+    for (one, other, lit) in [(0.05, 0.0, 0), (0.0, 0.05, 1)] {
+        let edges = |k: usize| (at(k) - across + Vec3::Y * one, at(k) + across + Vec3::Y * other);
+        for piece in 1..=PIECES {
+            let ((p0, q0), (p1, q1)) = (edges(piece - 1), edges(piece));
+            let color = if piece % 2 == 0 { [89, 71, 54, 0] } else { [128, 102, 77, 0] };
+            // A piece has one colour and light, its later corner's in the
+            // order Java strips it: up the first ribbon, down the second.
+            let [(sky, block), (far_sky, far_block)] = lights;
+            let light = [level(sky, far_sky, piece - lit), 255, 0, 0];
+            let torch = [level(block, far_block, piece - lit), 0, 0, 0];
+            // Seen from either side: wound toward the camera.
+            let away = (q0 - p0).cross(p1 - p0).dot(p0) > 0.0;
+            let order = if away { [p0, q1, q0, p0, p1, q1] } else { [p0, q0, q1, p0, q1, p1] };
+            out.extend(order.map(|p| EntityVertex { pos: p.to_array(), uv: [0.0; 2], color, light, torch }));
         }
     }
     if knot {
-        let knot = cube([-2.0, -2.0, -2.0], [2.0, 2.0, 2.0], [117, 87, 50], 10);
-        push_cuboid(out, &knot, &|v| b + v / 16.0, Quat::IDENTITY, (light, torch), ([0.0; 3], 0.0), 0.0);
+        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
+        let light = ([byte(lights[1].0), 0, 0, 0], byte(lights[1].1));
+        // `LeashFenceKnotEntity.getRopeHoldPosition`: 0.2 over its feet.
+        let feet = glam::Mat4::from_translation(b - Vec3::Y * 0.2) * glam::Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0));
+        carts::push_model(out, &carts::at_rest(mob_skins::stand::KNOT), skins::LEAD_KNOT, feet, light);
     }
 }
-const MAX_SAG: f32 = 0.7;
 
 fn nameplate_text(m: &Mob, rel: Vec3) -> Option<&str> {
     m.name.as_str().filter(|_| rel.length_squared() <= 32.0 * 32.0 && m.alive())
 }
 
-/// Expand the body box to cover a distant knot, the low point of a
-/// slack rope and any text wider than the body. The body already
-/// covers the rope's near end and the label's vertical extent.
+/// Expand the body box to cover a distant knot, the far end of a rope
+/// (which never sags under its lower end) and any text wider than the
+/// body. The body already covers the rope's near end and the label's
+/// vertical extent.
 pub(super) fn include_bounds(m: &Mob, camera: DVec3, rel: Vec3, lo: &mut Vec3, hi: &mut Vec3) {
     if let Some(anchor) = m.leash_pos {
-        let end = (anchor - camera).as_vec3();
-        let half_knot = Vec3::splat(2.0 / 16.0);
-        *lo = lo.min(end - half_knot - Vec3::Y * MAX_SAG);
-        *hi = hi.max(end + half_knot);
+        let (was, end) = ((m.rope.at(anchor, 0.0) - camera).as_vec3(), (anchor - camera).as_vec3());
+        // The knot, from 0.2 under the end to 0.3 over it.
+        *lo = lo.min(end.min(was) - 0.3);
+        *hi = hi.max(end.max(was) + 0.35);
     }
     if cfg!(feature = "client")
         && nameplate_text(m, rel).is_some()

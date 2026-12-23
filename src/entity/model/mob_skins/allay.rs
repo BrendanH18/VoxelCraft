@@ -1,8 +1,9 @@
 //! v1.14 Track 12: the allay on Java 26.4.1's `AllayModel` (32 × 32),
 //! textured, posed by `AllayModel.setupAnim`, and the item it holds
-//! (`ItemInHandLayer`). Java's texture is partly see-through; mobs here are
-//! drawn whole, so this one's is opaque. It is drawn at block light 15, as
-//! `AllayRenderer.getBlockLightLevel`.
+//! (`ItemInHandLayer`). Java draws it with `entityTranslucent`, its robe
+//! and the tips of its wings partly see-through: those boxes are blended
+//! ([`sheer`](super::sheer), v1.14 Track 19), the solid ones are cutouts like any mob's.
+//! It is drawn at block light 15, as `AllayRenderer.getBlockLightLevel`.
 
 use std::f32::consts::{FRAC_PI_4, PI};
 
@@ -23,18 +24,16 @@ const LEFT_WING: usize = 6;
 /// The body in the posed model's parts (the root has no box).
 const TORSO: usize = 1;
 
-const WING: &[Cuboid] = &[jtex([0.0, 1.0, 0.0], [0.0, 5.0, 8.0], [16, 14])];
+/// The body, then the robe under it.
+pub(super) static TORSO_BOXES: &[Cuboid] =
+    &[jtex([-1.5, 0.0, -1.0], [3.0, 4.0, 2.0], [0, 10]), jtexg([-1.5, 0.0, -1.0], [3.0, 5.0, 2.0], -0.2, [0, 16])];
+pub(super) static WING: &[Cuboid] = &[jtex([0.0, 1.0, 0.0], [0.0, 5.0, 8.0], [16, 14])];
 
 /// `AllayModel.createBodyLayer`.
 pub(in crate::entity::model) static BONES: &[Bone] = &[
     bone(&[], ROOT, [0.0, 23.5, 0.0], ZERO),
     bone(&[jtex([-2.5, -5.0, -2.5], [5.0; 3], [0, 0])], 0, [0.0, -3.99, 0.0], ZERO),
-    bone(
-        &[jtex([-1.5, 0.0, -1.0], [3.0, 4.0, 2.0], [0, 10]), jtexg([-1.5, 0.0, -1.0], [3.0, 5.0, 2.0], -0.2, [0, 16])],
-        0,
-        [0.0, -4.0, 0.0],
-        ZERO,
-    ),
+    bone(TORSO_BOXES, 0, [0.0, -4.0, 0.0], ZERO),
     bone(&[jtexg([-0.75, -0.5, -1.0], [1.0, 4.0, 2.0], -0.01, [23, 0])], BODY as u8, [-1.75, 0.5, 0.0], ZERO),
     bone(&[jtexg([-0.25, -0.5, -1.0], [1.0, 4.0, 2.0], -0.01, [23, 6])], BODY as u8, [1.75, 0.5, 0.0], ZERO),
     bone(WING, BODY as u8, [-0.5, 0.0, 0.6], ZERO),
@@ -192,7 +191,8 @@ fn allay_texel(at: &At, c: &Cuboid) -> Option<Rgba> {
             if !at.side() && !at.front() && !at.back() || row >= lock(col, round(face), 1, 0xA11C, 4, 5) {
                 return None;
             }
-            if row >= 3 { mix(ROBE, SKIN, 0.35) } else { ROBE }
+            let robe = if row >= 3 { mix(ROBE, SKIN, 0.35) } else { ROBE };
+            return Some(sheer_texel(speckle(robe, at, 0.035), 160));
         }
         (RIGHT_ARM | LEFT_ARM, _) => {
             if at.top() || at.row() == 0 {
@@ -206,7 +206,8 @@ fn allay_texel(at: &At, c: &Cuboid) -> Option<Rgba> {
         _ => match ink(&WING_ART, col, row) {
             b'#' => LIGHT,
             b'v' => VEIN,
-            b'+' => SKIN,
+            // The two tips catch less of the light.
+            b'+' => return Some(sheer_texel(speckle(SKIN, at, 0.035), if row == 0 { 220 } else { 243 })),
             _ => return None,
         },
     };

@@ -23,7 +23,7 @@ impl Entities {
     pub fn replica_extras(&self, center: DVec3, radius: f64) -> Value {
         let near = |p: DVec3| p.distance_squared(center) < radius * radius;
         const MAX: usize = 128;
-        json!({
+        let mut extras = json!({
             "pearls": self.pearls.iter().filter(|p| near(p.pos)).take(MAX).map(|p| pair(p.pos, p.previous_pos)).collect::<Vec<_>>(),
             // v1.0 gap Track 8d: which of those burn (Java's flame on them).
             "pearls_fire": self.pearls.iter().filter(|p| near(p.pos)).take(MAX).enumerate().filter(|(_, p)| p.burning()).map(|(i, _)| i).collect::<Vec<_>>(),
@@ -59,7 +59,14 @@ impl Entities {
             "end_crystals": self.crystals.replica_json(),
             // v1.0 Track 7: Ender Dragons no fight owns.
             "ender_dragons": self.wild_dragons.replica_json(),
-        })
+        });
+        // v1.14 Track 19: armor stands still rocking from a hit.
+        let rocking = self.decor.iter().filter(|d| d.wobble > 0 && near(d.pos)).take(MAX);
+        let rocking = rocking.map(|d| json!([d.pos.x, d.pos.y, d.pos.z, d.wobble])).collect::<Vec<_>>();
+        if !rocking.is_empty() {
+            extras["stand_hits"] = rocking.into();
+        }
+        extras
     }
 
     /// Replaces this client's copies with the host's latest [`Entities::replica_extras`].
@@ -79,6 +86,15 @@ impl Entities {
                 })
             })
             .collect();
+        self.decor.iter_mut().for_each(|d| d.wobble = 0);
+        for hit in list("stand_hits") {
+            let n = |i: usize| hit.get(i).and_then(Value::as_f64);
+            let (Some(x), Some(y), Some(z), Some(left)) = (n(0), n(1), n(2), n(3)) else { continue };
+            let at = DVec3::new(x, y, z);
+            if let Some(d) = self.decor.iter_mut().find(|d| !d.is_hanging() && d.pos.distance_squared(at) < 0.01) {
+                d.wobble = left.clamp(0.0, 5.0) as u8;
+            }
+        }
         self.pearls = list("pearls").into_iter().filter_map(unpair).map(|(p, q)| Pearl::replica(p, q)).collect();
         for i in list("pearls_fire").into_iter().filter_map(Value::as_u64) {
             if let Some(p) = self.pearls.get_mut(i as usize) {
