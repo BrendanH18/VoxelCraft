@@ -104,7 +104,7 @@ impl Game {
         if self.player(who).is_none_or(|s| s.mode == GameMode::Spectator) {
             return BedUse::Nothing;
         }
-        if self.bed_explodes(pos) {
+        if self.bed_explodes(bed.head) {
             return BedUse::Destroyed;
         }
         if self.mobs.entities.turn_out_of_bed(&self.world, bed.head) {
@@ -350,10 +350,12 @@ impl Game {
 
     /// Enough of the level's players sleep deeply: the Overworld's clock
     /// goes to its next `WAKE_UP_FROM_SLEEP` marker (tick 0 of the next
-    /// day) under `advance_time`, everyone in bed gets up
-    /// (`wakeUpAllPlayers`), and under `advance_weather` the rain stops.
+    /// day, unless it stands at one: `moveToTimeMarker`) under
+    /// `advance_time`, everyone in bed gets up (`wakeUpAllPlayers`), and
+    /// under `advance_weather` the rain stops.
     fn pass_the_night(&mut self) {
-        if self.gamerules.bool("advance_time") && self.dimension == Dimension::Overworld {
+        let moves = self.gamerules.bool("advance_time") && self.dimension == Dimension::Overworld;
+        if moves && self.day_tick() != 0 {
             self.day_time = 0.0;
             self.day_count = self.day_count.saturating_add(1);
         }
@@ -369,6 +371,22 @@ impl Game {
         if self.gamerules.bool("advance_weather") && self.weather.is_raining() {
             self.weather.reset_cycle();
         }
+    }
+
+    /// `ServerPlayer.disconnect` for everyone still in the world as it
+    /// closes: whoever lies in a bed gets up before the last save, which
+    /// also breaks a straw bed.
+    pub(super) fn get_everyone_up(&mut self) {
+        self.get_level_up();
+        for i in 0..self.levels.len() {
+            self.with_level(i, Self::get_level_up);
+        }
+    }
+
+    fn get_level_up(&mut self) {
+        let (sessions, world) = self.level_sessions_mut();
+        sessions.for_each(|s| s.wake(world));
+        self.release_straw_beds();
     }
 
     /// Whether to tell a level who is asleep: Java doesn't in a world with

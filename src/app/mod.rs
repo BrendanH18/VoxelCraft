@@ -708,6 +708,7 @@ impl App {
         game.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
         // v1.6 Track 5: the leave scores before the save.
         game.track_scores();
+        game.get_everyone_up();
         game.close_mods();
         game.save();
         let options_error = game.save_settings().err();
@@ -1325,6 +1326,7 @@ impl ApplicationHandler for App {
         {
             game.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
             game.track_scores();
+            game.get_everyone_up();
             game.close_mods();
             game.save();
             // Already logged; the game is closing, so there's no screen to show it on.

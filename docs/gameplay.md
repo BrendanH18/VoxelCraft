@@ -520,9 +520,10 @@ compact counter.
   monster within 8 blocks across and 5 up or down. Slimes, phantoms and calm
   zombified piglins don't count. Falling asleep takes 100 ticks while the
   view darkens; then it is the morning of the next day and the rain stops.
-  A hit, a jump or daylight gets you up. A villager asleep in the bed is
-  turned out first. With other players, `players_sleeping_percentage` of
-  those in the Overworld must sleep, wherever the host is
+  A hit, a jump or daylight gets you up, and so does leaving the game, so you
+  come back beside the bed. A villager asleep in the bed is turned out first.
+  With other players, `players_sleeping_percentage` of those in the Overworld
+  must sleep, wherever the host is
 - Hunger, like Minecraft: 10 drumsticks plus a hidden saturation buffer
   (5 at spawn). Exhaustion from sprinting (0.1 per block), swimming (0.01
   per block), jumping (0.05, 0.2 sprinting), mining (0.005), attacking

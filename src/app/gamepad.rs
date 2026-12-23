@@ -888,7 +888,7 @@ impl Game {
         if let Some(bot) = self.agents.players.get_mut(name) {
             bot.active = false;
             bot.agent.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
-            bot.agent.disconnect(&mut self.mobs.entities);
+            bot.agent.disconnect(&self.world, &mut self.mobs.entities);
         }
         self.track_leaving(name, None);
     }
@@ -1656,8 +1656,8 @@ impl Game {
         }
     }
 
-    /// Lies controller player `i` down in the bed at `pos`, if the host's
-    /// bed rules allow (night or rain, no monsters, not in the Nether).
+    /// Lies controller player `i` down in the bed at `pos`, if the rules
+    /// everyone shares allow it ([`Game::agent_use_bed`]).
     fn pad_sleep(&mut self, i: usize, pos: IVec3) {
         let name = self.pads.seats[i].name.clone();
         let (slept, message) = self.agent_use_bed(&name, pos);

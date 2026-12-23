@@ -888,6 +888,7 @@ impl Game {
     /// the desktop game quits in). False when the world couldn't be saved.
     pub(super) fn stop_server(&mut self) -> bool {
         log::info!("Stopping server");
+        self.get_everyone_up();
         self.close_mods();
         log::info!("Saving players");
         log::info!("Saving worlds");

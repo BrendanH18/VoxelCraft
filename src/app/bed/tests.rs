@@ -615,3 +615,95 @@ fn a_siege_sends_zombies_at_the_village_a_player_is_in() {
     }
     assert_eq!(zombies(&n), []);
 }
+
+/// `BedBlock.destroyOnUse` blows up at the head's centre, whichever half
+/// was clicked (`AbstractBedBlock.useWithoutItem` moves to the head first).
+#[test]
+fn a_bed_blows_up_at_its_head_when_the_foot_is_clicked() {
+    let mut n = Night::hosted("blast", &[]);
+    n.dimension = Dimension::Nether;
+    // Straight south of the head, so the push has no east or west in it.
+    n.session.player.pos = HEAD.as_dvec3() + DVec3::new(0.5, 0.0, 2.5);
+    n.session.player.vel = DVec3::ZERO;
+    n.use_bed(FOOT);
+    let push = n.session.player.vel;
+    n.dimension = Dimension::Overworld;
+    assert_eq!(n.world.get_block(HEAD), Some(Block::AIR));
+    assert!(push.z > 0.1 && push.x.abs() < 1e-6, "pushed straight away from the head: {push}");
+}
+
+/// `ServerClockManager.moveToTimeMarker` leaves a clock that is already at
+/// `WAKE_UP_FROM_SLEEP` alone, which a sleeper in a thunderstorm can meet.
+#[test]
+fn a_night_that_ends_exactly_at_dawn_skips_no_day() {
+    let mut n = Night::hosted("dawn", &[]);
+    n.sky(true, true);
+    n.day_time = 23_900.0 / 24_000.0;
+    n.use_bed(FOOT);
+    n.ticks(100);
+    assert_eq!((n.session.sleep_ticks(), n.clock()), (100, 4 * 24_000));
+    n.tick();
+    assert_eq!((n.session.sleeping, n.clock()), (None, 4 * 24_000 + 1));
+}
+
+/// Where a player who lay in the bed must be: on the floor beside it.
+fn beside(at: DVec3, what: &str) {
+    assert!((at.y - 64.0).abs() < 1e-6 && at.floor().as_ivec3() != HEAD, "{what} is beside the bed: {at}");
+}
+
+/// `ServerPlayer.disconnect` ends the sleep first, so a player comes back
+/// beside the bed, not in it.
+#[test]
+fn players_who_leave_the_game_in_bed_get_up_first() {
+    let mut n = Night::hosted("leave", &["Alex"]);
+    let position = |n: &Night, name: &str| {
+        let at = &n.agents.offline[name]["position"];
+        DVec3::from_array(std::array::from_fn(|i| at[i].as_f64().unwrap()))
+    };
+    assert!(n.agent_use_bed("Alex", FOOT).0);
+    n.tick();
+    n.run_console_command("kick Alex");
+    beside(position(&n, "Alex"), "a guest");
+    n.virtual_pad("none");
+    let seat = n.pads.names().next().unwrap().to_owned();
+    n.player(&seat).player.pos = HERE;
+    n.player(&seat).mode = GameMode::Survival;
+    assert!(n.agent_use_bed(&seat, FOOT).0);
+    n.leave_pad(&seat);
+    beside(n.player(&seat).player.pos, "a controller player");
+    // From a level the host isn't in.
+    let guest = join_player(n.game.as_mut().unwrap(), "Bo");
+    n.guests.push(guest);
+    n.player("Bo").player.pos = HERE;
+    n.player("Bo").mode = GameMode::Survival;
+    n.main_level(Dimension::Nether);
+    let i = n.level_index(Dimension::Overworld).unwrap();
+    assert!(n.with_level(i, |g| g.agent_use_bed("Bo", FOOT)).0);
+    n.run_console_command("kick Bo");
+    beside(position(&n, "Bo"), "a guest of another level");
+}
+
+/// The same for everyone still in bed when the world closes, with the straw
+/// bed broken by whoever got out of it (`StrawBedBlock.onStopSleeping`).
+#[test]
+fn closing_the_world_gets_everyone_out_of_bed_before_it_is_saved() {
+    let mut n = Night::hosted("closing", &["Alex"]);
+    let (foot, head) = (FOOT + 3 * IVec3::Z, HEAD + 3 * IVec3::Z);
+    n.world.set_block(foot, straw_bed::half(Facing::East, false));
+    n.world.set_block(head, straw_bed::half(Facing::East, true));
+    n.use_bed(FOOT);
+    assert!(n.agent_use_bed("Alex", foot).0);
+    n.tick();
+    assert!(n.session.sleeping.is_some() && n.player("Alex").sleeping.is_some());
+    assert!(n.stop_server());
+    let saved = n.storage.load_level().unwrap().player.unwrap().0;
+    beside(saved, "the host");
+    assert_eq!(n.world.get_block(head), Some(Block::AIR));
+    n.guests.clear();
+    n.game = None;
+    let mut game = start_test_server(&n.dir);
+    n.guests.push(join_player(&mut game, "Alex"));
+    n.game = Some(game);
+    let at = n.player("Alex").player.pos;
+    assert!((at.y - 64.0).abs() < 1e-6 && at.floor().as_ivec3() != head, "beside the straw bed: {at}");
+}

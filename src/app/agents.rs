@@ -656,7 +656,7 @@ impl Game {
                             ));
                         }
                         Command::Leave => {
-                            bot.agent.disconnect(&mut self.mobs.entities);
+                            bot.agent.disconnect(&self.world, &mut self.mobs.entities);
                             bot.active = false;
                             bot.agent.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
                             self.track_leaving(&req.player, Some(&bot.agent.session));
