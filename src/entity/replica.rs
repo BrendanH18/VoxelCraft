@@ -40,6 +40,8 @@ impl Entities {
             "shulker_bullets": self.shulker_bullets.iter().filter(|b| near(b.pos)).take(MAX).map(|b| pair(b.pos, b.previous_pos)).collect::<Vec<_>>(),
             "fireballs": self.fireballs.iter().filter(|f| near(f.pos)).take(MAX)
                 .map(|f| json!({"at": pair(f.pos, f.previous_pos), "large": f.is_large()})).collect::<Vec<_>>(),
+            // v1.14 Track 10: the evoker's fangs.
+            "fangs": self.fangs.iter().filter(|f| near(f.pos)).filter_map(super::illager::Fang::look).take(MAX).collect::<Vec<_>>(),
             "puffs": self.puffs.iter().filter(|p| near(p.pos)).take(MAX)
                 .map(|p| json!({"at": pair(p.pos, p.previous_pos), "age": p.age, "life": p.life, "size": p.size})).collect::<Vec<_>>(),
             "orbs": self.orbs.iter().filter(|o| near(o.pos)).take(MAX)
@@ -161,6 +163,7 @@ impl Entities {
                 Some(Fireball::replica(p, q, e["large"] == true))
             })
             .collect();
+        self.fangs = list("fangs").into_iter().filter_map(super::illager::Fang::from_look).collect();
         self.puffs = list("puffs")
             .into_iter()
             .filter_map(|e| {
@@ -242,6 +245,33 @@ mod tests {
         assert_eq!(xp(&client), xp(&host));
         // Far away: not sent.
         assert!(host.replica_extras(DVec3::splat(1000.0), 64.0)["tnt"].as_array().unwrap().is_empty());
+    }
+
+    /// v1.14 Track 10: guests see the fangs that bite them, as far risen as
+    /// the host's and in the light they stand in; one still waiting to rise
+    /// isn't sent, and a host's odd numbers are kept in range.
+    #[test]
+    fn guests_see_an_evoker_s_fangs() {
+        use super::super::illager::{FANG_LIFE, Fang};
+        let mut host = Entities::new(1);
+        let mut biting = Fang::new(DVec3::new(3.0, 1.0, -2.0), 0.7, -1, 5);
+        (biting.life, biting.light) = (9, (0.2, 0.6));
+        host.fangs = vec![Fang::new(DVec3::X, 0.0, 4, 5), biting];
+        let mut client = Entities::new(2);
+        let sent = serde_json::from_str(&host.replica_extras(DVec3::ZERO, 64.0).to_string()).unwrap();
+        client.apply_replica_extras(&sent);
+        let [seen] = &client.fangs[..] else { panic!("one fang, not {:?}", client.fangs) };
+        assert_eq!((seen.pos, seen.life), (DVec3::new(3.0, 1.0, -2.0), 9));
+        assert!(
+            (seen.yaw - 0.7).abs() < 1e-6 && (seen.light.0 - 0.2).abs() < 1e-6 && (seen.light.1 - 0.6).abs() < 1e-6
+        );
+        assert_eq!(seen.progress(0.5), host.fangs[1].progress(0.5));
+        client.apply_replica_extras(&json!({"fangs": [[[0, 0, 0], 0, 1e9 as i64, [7, -7]], [[0, 0], 0, 5], "x"]}));
+        let [odd] = &client.fangs[..] else { panic!("one fang, not {:?}", client.fangs) };
+        assert_eq!((odd.life, odd.light), (FANG_LIFE, (1.0, 0.0)));
+        // They go with the host's.
+        client.apply_replica_extras(&Entities::new(1).replica_extras(DVec3::ZERO, 64.0));
+        assert!(client.fangs.is_empty());
     }
 
     /// The host sends `kind as u8`; each thrown kind comes back as itself.

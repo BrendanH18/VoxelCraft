@@ -50,6 +50,7 @@ pub fn build(fangs: &[Fang], camera: DVec3, alpha: f64, out: &mut EntityMesh) {
             continue;
         }
         let rel = (f.pos - camera).as_vec3();
+        let light = ([(f.light.0 * 255.0) as u8, 0, 0, 0], (f.light.1 * 255.0) as u8);
         // `rotateDegrees(YP, 90 - yRot)`, where `yRot` is the cast's own
         // angle in degrees: the jaws open to either side of its line.
         let body = Quat::from_rotation_y(-FRAC_PI_2 - f.yaw);
@@ -58,7 +59,7 @@ pub fn build(fangs: &[Fang], camera: DVec3, alpha: f64, out: &mut EntityMesh) {
             let frame = BoxFrame::new(&xf, body * p.rot);
             for c in p.boxes {
                 let tex = c.tex.as_ref().expect("a textured box");
-                skins::push(out, c, tex, (p.skin, None), &frame, ([230, 0, 0, 0], 0), (FIRE, 0.0));
+                skins::push(out, c, tex, (p.skin, None), &frame, light, (FIRE, 0.0));
             }
         }
     }

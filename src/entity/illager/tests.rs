@@ -556,6 +556,58 @@ fn evokers_summon_vexes_then_raise_fangs() {
     assert!(fang_hits >= 1, "a fang bites the player");
 }
 
+/// Flat ground in torchlight under a roof.
+struct Cellar(Grid);
+
+impl crate::physics::BlockSource for Cellar {
+    fn block(&self, p: IVec3) -> Option<crate::world::block::Block> {
+        self.0.block(p)
+    }
+}
+
+impl MobWorld for Cellar {
+    fn loaded(&self, _: IVec3) -> bool {
+        true
+    }
+    fn surface(&self, _: i32, _: i32) -> Option<i32> {
+        Some(9)
+    }
+    fn exposed(&self, _: IVec3) -> bool {
+        false
+    }
+    fn block_light(&self, p: IVec3) -> u8 {
+        if p.y == 1 { 6 } else { 0 }
+    }
+    fn sky_light_level(&self, _: IVec3) -> Option<u8> {
+        Some(3)
+    }
+}
+
+/// `EvokerFangs.tick` on the client: twelve `CRIT`s fly up as the jaws
+/// shut, at `lifeTicks` 14; and the fangs stand in the light of the room
+/// (`getPackedLightCoords`), where they were always drawn in daylight.
+#[test]
+fn fangs_spark_as_they_shut_and_take_the_room_s_light() {
+    use crate::particles::{Kind, Request};
+    let world = Cellar(Grid::flat(1));
+    let mut e = Entities::new(31);
+    let ev = mob(&mut e, MobKind::Evoker, DVec3::new(0.5, 1.0, 0.5));
+    let at = DVec3::new(4.5, 1.0, 0.5);
+    e.mobs[ev].illager.as_mut().unwrap().actions.push(Action::Fang { pos: at, yaw: 0.0, warmup: 3 });
+    let mut sparks = Vec::new();
+    for _ in 0..40 {
+        e.update(0.05, &world, &ctx(vec![]));
+        assert!(e.fangs.iter().all(|f| f.light == (0.2, 0.4)));
+        let life = e.fangs.first().map(|f| f.life);
+        sparks.extend(e.particles.drain().filter_map(|request| match request {
+            Request::Burst(b) if b.kind == Kind::Crit => Some((life, b.count, b.pos)),
+            _ => None,
+        }));
+    }
+    assert_eq!(sparks, [(Some(14), 12, at + DVec3::Y * 1.55)]);
+    assert!(e.fangs.is_empty());
+}
+
 #[test]
 fn wololo_turns_a_blue_sheep_red_only_with_mob_griefing() {
     let world = Grid::flat(1);

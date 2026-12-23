@@ -249,6 +249,8 @@ pub const FANG_LINE: (u32, f64) = (16, 1.25);
 /// 6 damage; the owner and its allies are spared.
 pub const FANG_LIFE: i32 = 22;
 pub const FANG_BITE_AT: i32 = -8;
+/// The `lifeTicks` at which its jaws throw up sparks.
+const FANG_SPARKS_AT: i32 = 14;
 pub const FANG_DAMAGE: f32 = 6.0;
 pub const FANG_INFLATE: f64 = 0.2;
 pub const FANG_SHAPE: Shape = Shape::new(0.25, 0.8);
@@ -320,11 +322,30 @@ pub struct Fang {
     pub life: i32,
     /// The evoker's uid (0 for none).
     pub owner: u32,
+    /// The sky and block light (0..1) it is drawn in, read every tick.
+    pub light: (f32, f32),
 }
 
 impl Fang {
     pub fn new(pos: DVec3, yaw: f32, warmup: i32, owner: u32) -> Self {
-        Fang { pos, yaw, warmup, life: FANG_LIFE, owner }
+        Fang { pos, yaw, warmup, life: FANG_LIFE, owner, light: (1.0, 0.0) }
+    }
+
+    /// v1.14 Track 10: what a LAN guest is sent of a fang that has begun to
+    /// bite (one still waiting isn't drawn).
+    pub(super) fn look(&self) -> Option<Value> {
+        let light = [self.light.0, self.light.1];
+        (self.warmup < 0).then(|| json!([self.pos.to_array(), self.yaw, self.life, light]))
+    }
+
+    /// The fang a host's [`Fang::look`] tells of.
+    pub(super) fn from_look(v: &Value) -> Option<Self> {
+        let at = |i: usize| v[0][i].as_f64().filter(|p| p.is_finite());
+        let light = |i: usize| v[3][i].as_f64().map_or(1.0 - i as f32, |l| (l as f32).clamp(0.0, 1.0));
+        let yaw = v[1].as_f64().map(|y| y as f32).filter(|y| y.is_finite())?;
+        let life = v[2].as_i64()?.clamp(0, i64::from(FANG_LIFE)) as i32;
+        let pos = DVec3::new(at(0)?, at(1)?, at(2)?);
+        Some(Fang { life, light: (light(0), light(1)), ..Fang::new(pos, yaw, -1, 0) })
     }
 
     /// How far the jaws have risen, 0..1, `alpha` of the way through the
@@ -1103,7 +1124,6 @@ impl Entities {
         ctx: &Ctx,
         events: &mut Vec<EntityEvent>,
     ) {
-        let _ = world;
         let mut work = Vec::new();
         for (i, m) in self.mobs.iter_mut().enumerate() {
             let (alive, pos, yaw, height) = (m.alive(), m.pos, m.yaw, m.shape().height);
@@ -1155,7 +1175,7 @@ impl Entities {
                 }
             }
         }
-        self.tick_fangs(dt, ctx, events);
+        self.tick_fangs(dt, world, ctx, events);
         self.seat_ravager_riders();
     }
 
@@ -1282,8 +1302,14 @@ impl Entities {
     /// `EvokerFangs.tick` for every fang: after its warmup, a bite 8 ticks
     /// in on every living thing its grown box touches but its owner and the
     /// owner's allies, gone once its 22 ticks are over.
-    fn tick_fangs(&mut self, dt: f64, ctx: &Ctx, events: &mut Vec<EntityEvent>) {
-        if self.fangs.is_empty() {
+    fn tick_fangs<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W, ctx: &Ctx, events: &mut Vec<EntityEvent>) {
+        for f in &mut self.fangs {
+            // `getPackedLightCoords` at its eyes (0.85 of its height).
+            let probe = f.pos + DVec3::Y * FANG_SHAPE.height * 0.85;
+            f.light = (super::sky_light(world, probe), f32::from(world.block_light(probe.floor().as_ivec3())) / 15.0);
+        }
+        // (`--still-mobs` holds a capture's fangs where they are.)
+        if self.fangs.is_empty() || self.still.is_some() {
             return;
         }
         self.fang_carry += dt.max(0.0);
@@ -1304,6 +1330,16 @@ impl Entities {
                         events.push(EntityEvent::Sound { sound: MobSound::Illager(Cue::Fangs), pos: f.pos });
                     }
                     f.life -= 1;
+                    if f.life == FANG_SPARKS_AT {
+                        // Twelve `CRIT`s thrown up out of its jaws.
+                        let mut burst =
+                            crate::particles::Burst::new(crate::particles::Kind::Crit, f.pos + DVec3::Y * 1.55, 12);
+                        burst.spread = DVec3::new(FANG_SHAPE.half_width, 0.5, FANG_SHAPE.half_width);
+                        // Java's even ±0.3 and 0.3..0.6, as deviations.
+                        burst.velocity = DVec3::Y * 0.45;
+                        burst.velocity_spread = DVec3::new(0.173, 0.087, 0.173);
+                        self.particles.push(crate::particles::Request::Burst(burst));
+                    }
                     if f.life < 0 {
                         self.fangs.swap_remove(k);
                         continue;

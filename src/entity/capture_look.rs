@@ -5,7 +5,9 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use super::illager::Spell;
+use glam::DVec3;
+
+use super::illager::{Fang, Spell};
 use super::{Entities, Mob, MobKind};
 use crate::inventory::Stack;
 use crate::item::Item;
@@ -28,7 +30,11 @@ fn wear(m: &mut Mob, word: &str) -> bool {
             match word {
                 "exposed" => s.stage = Stage::Exposed,
                 "weathered" => s.stage = Stage::Weathered,
-                "oxidized" => s.stage = Stage::Oxidized,
+                // Waxed, or it might turn to a statue before the shot.
+                "oxidized" => {
+                    s.stage = Stage::Oxidized;
+                    s.wax();
+                }
                 "cargo" => s.cargo = Some(Stack::new(Item::DIAMOND, 1)),
                 "poppy" => s.antenna = Some(Stack::new(Block::POPPY, 1)),
                 "reach" => (s.pose, s.interaction_ticks) = (1, 25),
@@ -54,6 +60,8 @@ fn wear(m: &mut Mob, word: &str) -> bool {
                 (MobKind::Pillager, "load") => (s.charging_crossbow, s.use_ticks) = (true, 15),
                 (MobKind::Vindicator | MobKind::Illusioner, "attack") => s.aggressive = true,
                 (MobKind::Evoker | MobKind::Illusioner, "cast") => (s.spell, s.spell_ticks) = (Spell::Fangs, 40),
+                // `Entities::wear_capture_look` raises them.
+                (MobKind::Evoker, "fangs") => {}
                 (MobKind::Vex, "charge") => s.charging = true,
                 (MobKind::Ravager, "bite") => s.attack_tick = 6,
                 (MobKind::Ravager, "stun") => s.stun_tick = 30,
@@ -78,7 +86,7 @@ fn turn(word: &str) -> Option<f32> {
 
 /// Whether every word of `spec` is a look of `kind`'s.
 pub fn is_look(kind: MobKind, spec: &str) -> bool {
-    let mut m = Mob::new(kind, glam::DVec3::ZERO, 0.0);
+    let mut m = Mob::new(kind, DVec3::ZERO, 0.0);
     spec.split(':').all(|word| turn(word).is_some() || wear(&mut m, word))
 }
 
@@ -92,6 +100,23 @@ impl Entities {
             wear(m, word);
         }
         self.still_looks.push((m.uid, spec.to_owned()));
+        let at = m.pos;
+        if spec.split(':').any(|word| word == "fangs") {
+            self.raise_capture_fangs(at);
+        }
+    }
+
+    /// Four fangs in a row between an evoker at `at` and the camera, each
+    /// deeper into its bite than the one before; `--still-mobs` holds them.
+    fn raise_capture_fangs(&mut self, at: DVec3) {
+        let ahead = self.still.map_or(DVec3::NEG_Z, |eye| (eye - at).with_y(0.0).normalize_or(DVec3::NEG_Z));
+        let across = DVec3::new(-ahead.z, 0.0, ahead.x);
+        for (i, life) in [18, 14, 10, 4].into_iter().enumerate() {
+            let pos = at + ahead * 1.5 + across * (i as f64 * 1.1 - 1.65);
+            // Its jaws open along the row, to the camera's left and right.
+            let yaw = ahead.z.atan2(ahead.x) as f32;
+            self.fangs.push(Fang { life, ..Fang::new(pos, yaw, -1, 0) });
+        }
     }
 }
 
@@ -122,6 +147,7 @@ mod tests {
             (MobKind::SnowGolem, "sheared:back"),
             (MobKind::CopperGolem, "oxidized:poppy:cargo"),
             (MobKind::Witch, "drink"),
+            (MobKind::Evoker, "cast:fangs"),
             (MobKind::Pillager, "captain:load"),
             (MobKind::Vex, "charge:side"),
             (MobKind::Ravager, "roar"),
