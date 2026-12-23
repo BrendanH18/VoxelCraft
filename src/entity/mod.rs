@@ -165,6 +165,7 @@ pub mod weapon_hits;
 pub mod wind;
 pub mod wither;
 pub mod wolf_armor;
+mod worn_gear;
 pub mod zombie;
 mod zombie_villager;
 // v1.0 round 2 R1: the entities players collide with.

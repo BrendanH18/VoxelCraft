@@ -1,5 +1,6 @@
 //! v1.14: `/summon` with NBT makes a mob no spawn has touched
-//! (`SummonCommand.createEntity` runs `finalizeSpawn` only without any).
+//! (`SummonCommand.createEntity` runs `finalizeSpawn` only without any), and
+//! a saddle or an animal's armour is reached by its slot like other gear.
 use std::sync::Arc;
 
 use glam::{DVec3, IVec3};
@@ -121,4 +122,57 @@ fn a_horse_of_53_health_is_saved() {
     let s = g.last().mount.as_ref().unwrap();
     let kept = State::load(MobKind::Horse, &s.save()).expect("the horse loads");
     assert_eq!((kept.max_health, kept.speed, kept.jump), (s.max_health, s.speed, s.jump));
+}
+
+/// `/summon`, `/data` and `/item` put a saddle and body armour where the
+/// mob wears, shows and drops it, and read it there.
+#[test]
+fn saddles_and_animal_armour_are_worn() {
+    let mut g = Game::new();
+    let own = |m: &Mob| match m.kind {
+        MobKind::Wolf => [None, m.wolf_armor.as_ref().unwrap().armor].map(|s| s.map(|s| s.item)),
+        _ => [0, 1].map(|i| m.mount.as_ref().unwrap().slots[i].map(|s| s.item)),
+    };
+    for (id, saddle, body) in [
+        ("wolf", None, Some(("wolf_armor", Item::WOLF_ARMOR))),
+        ("horse", Some("saddle"), Some(("diamond_horse_armor", Item::DIAMOND_HORSE_ARMOR))),
+        (
+            "happy_ghast",
+            None,
+            Some(("red_harness", voxelcraft::content::harness::harness(voxelcraft::color::DyeColor::Red))),
+        ),
+        ("pig", Some("saddle"), None),
+    ] {
+        g.entities.mobs.clear();
+        let put = |slot: &str, id: &str| format!("{slot}:{{id:\"minecraft:{id}\",count:1}}");
+        let gear: Vec<_> =
+            saddle.map(|s| put("saddle", s)).into_iter().chain(body.map(|(b, _)| put("body", b))).collect();
+        let want = [saddle.map(|_| Item::SADDLE), body.map(|(_, item)| item)];
+        g.ok(&format!("summon {id} ~ ~ ~ {{equipment:{{{}}}}}", gear.join(",")));
+        assert_eq!(own(g.last()), want, "{id} wears it");
+        assert!(g.last().equipment.is_empty(), "{id}: nothing twice");
+
+        // `/data` lists what it wears, however it came by it, and takes it off.
+        for (slot, name) in [("saddle", saddle), ("body", body.map(|b| b.0))] {
+            let Some(name) = name else { continue };
+            let of = format!("entity @e[type={id},limit=1]");
+            let said = g.ok(&format!("data get {of} equipment.{slot}.id"));
+            assert!(said.ends_with(&format!("\"minecraft:{name}\"")), "{said}");
+            let place = if slot == "body" { "armor.body" } else { slot };
+            g.ok(&format!("execute if items {of} {place} {name}"));
+            g.ok(&format!("data remove {of} equipment.{slot}"));
+        }
+        assert_eq!(own(g.last()), [None; 2], "{id} is bare");
+        for (slot, name) in [("saddle", saddle), ("armor.body", body.map(|b| b.0))] {
+            let Some(name) = name else { continue };
+            g.ok(&format!("item replace entity @e[type={id},limit=1] {slot} with {name}"));
+        }
+        assert_eq!(own(g.last()), want, "{id} wears it again");
+        let same = g.run(&format!("data merge entity @e[type={id},limit=1] {{equipment:{{}}}}"));
+        assert_eq!((same.errors.len(), own(g.last())), (1, want), "an empty merge changes nothing");
+    }
+    // What the kind can't wear stays with its other equipment, in the slot.
+    g.ok("summon wolf ~ ~ ~ {equipment:{body:{id:\"minecraft:diamond_horse_armor\"}},Tags:[\"odd\"]}");
+    assert_eq!(own(g.last()), [None; 2]);
+    assert!(g.ok("data get entity @e[tag=odd,limit=1] equipment.body.id").ends_with("horse_armor\""));
 }

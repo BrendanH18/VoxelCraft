@@ -191,7 +191,7 @@ impl Mob {
             v.in_raid = Some(s.raider.raid.is_some());
         }
         for (slot, item) in super::equipment::Slot::ALL.iter().zip(v.equipment.iter_mut()) {
-            *item = self.equipment.get(*slot).copied();
+            *item = self.worn(*slot).copied();
         }
         if self.kind.is_cube() {
             v.size = Some(i32::from(self.size));
