@@ -730,9 +730,9 @@ fn chest_cell(piece: &Piece) -> Option<IVec3> {
     }
 }
 
-/// Whether pillars that stay over `floor` are of the Nether's own fortresses.
-/// Theirs differ from Java's under three pieces and the throne, which worlds
-/// people have keep; those of an Overworld (v1.14) don't.
+/// Whether pillars that stay over `floor` belong to the Nether's own
+/// fortresses. Those differ from Java's under three pieces and the throne, and
+/// stay so because worlds already hold them. An Overworld's (v1.14) are Java's.
 fn is_nethers(floor: i32) -> bool {
     floor > 0
 }
