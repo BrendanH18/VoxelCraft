@@ -159,26 +159,55 @@ fn large_biomes_are_four_times_as_wide() {
 
 /// Java's Amplified doubles what rises over the sea and lets the noise carve
 /// it: higher land, pieces over open air, and the sky left clear at the top.
+/// Measured over the same places as `overworld_amplified/sloped_cheese` of
+/// Java 26.4.1 was for seeds 12345, 1, 7 and 42: 26 to 31 of 100 columns of
+/// land have open air under rock, 21 to 25 blocks of it, the highest rock is
+/// at y 312 to 317, and an ordinary world has one to five such columns.
 #[test]
 fn amplified_land_towers_and_overhangs() {
-    let measure = |g: &Generator| {
-        let (mut top, mut hills, mut overhangs) = (i32::MIN, 0, 0);
+    let measure = |kind: WorldKind, seed: u64| {
+        let options = WorldOptions { structures: false, ..WorldOptions::new(kind.clone()) };
+        let g = Generator::with_options(seed, Dimension::Overworld, Generation::LATEST, Arc::new(options));
+        let (mut top, mut land, mut hills, mut overhangs, mut gaps) = (i32::MIN, 0, 0, 0, 0);
         for (x, z) in (-24..24).flat_map(|x| (-24..24).map(move |z| (x * 48, z * 48))) {
             let column = g.structure_column(x, z);
             let height = column.top(true);
             top = top.max(height);
+            land += usize::from(height >= SEA_LEVEL);
             hills += usize::from(height > 130);
-            // Rock over open air, over the sea.
-            overhangs += usize::from((63..height).any(|y| column.get(y) == Block::AIR));
+            let air = (SEA_LEVEL..height).filter(|&y| column.get(y) == Block::AIR).count();
+            overhangs += usize::from(air > 0);
+            gaps += air;
         }
-        println!("highest {top}, {hills} high and {overhangs} overhanging of 2304");
-        (top, hills, overhangs)
+        println!(
+            "{} {seed}: highest {top}, {land} land, {hills} over y 130, {overhangs} overhanging by {}",
+            kind.preset_name(),
+            gaps / overhangs.max(1)
+        );
+        (top, land, hills, overhangs, gaps)
     };
-    let (top, hills, overhangs) = measure(&of(WorldKind::Default));
-    let (high, mountains, open) = measure(&of(WorldKind::Amplified));
-    assert!(high > top + 30 && high < 319, "{high} and {top}");
+    let seeds = [12345, 1, 7, 42];
+    let of = |kind: WorldKind| {
+        std::thread::scope(|s| {
+            let runs = seeds.map(|seed| {
+                let kind = kind.clone();
+                s.spawn(move || measure(kind, seed))
+            });
+            runs.map(|r| r.join().unwrap())
+        })
+    };
+    let sum = |m: &[(i32, usize, usize, usize, usize); 4]| {
+        m.iter().fold([0; 4], |a, m| [a[0] + m.1, a[1] + m.2, a[2] + m.3, a[3] + m.4])
+    };
+    let (ordinary, amplified) = (of(WorldKind::Default), of(WorldKind::Amplified));
+    let ([_, hills, few, _], [land, mountains, many, gaps]) = (sum(&ordinary), sum(&amplified));
+    for (a, b) in ordinary.iter().zip(&amplified) {
+        assert!(b.0 > a.0 + 30 && b.0 < 319, "{} and {}", b.0, a.0);
+    }
     assert!(mountains > 2 * hills, "{mountains} and {hills}");
-    assert!(open > 2 * overhangs, "{open} and {overhangs}");
+    let share = many as f32 / land as f32;
+    assert!((0.2..0.4).contains(&share) && many > 5 * few, "{share} of the land, {few} in ordinary worlds");
+    assert!((14..35).contains(&(gaps / many)), "{} blocks", gaps / many);
 }
 
 /// `FixedBiomeSource.getNoiseBiome`: the same biome at every place and
@@ -349,6 +378,7 @@ fn a_nether_biomes_overworld_has_the_nethers_structures() {
     let wastes = built(Biome::NetherWastes);
     let nether = wastes.sibling(Dimension::Nether);
     let fortress = wastes.nearest_fortress(home).expect("a fortress");
+    println!("fortress {fortress}");
     assert_eq!(Some(fortress), nether.nearest_fortress(home));
     // `NetherFortressPieces`' start is between y 48 and 70.
     assert!((40..=70).contains(&fortress.y), "{fortress}");
@@ -367,6 +397,7 @@ fn a_nether_biomes_overworld_has_the_nethers_structures() {
     assert!(inside.count() > 0);
 
     let bastion = wastes.nearest_bastion(home).expect("a bastion");
+    println!("bastion {bastion}");
     let mut stone = 0;
     for c in near(bastion, 1) {
         wastes.generate(c).for_each_block(|b| stone += u32::from(b == Block::POLISHED_BLACKSTONE_BRICKS));
@@ -388,6 +419,7 @@ fn a_nether_biomes_overworld_has_the_nethers_structures() {
     // `has_structure/ruined_portal_nether` is every Nether biome: blackstone
     // for stone bricks, and nothing of the other six.
     let portal = wastes.ruined_portals.nearest(&wastes, IVec3::ZERO, 10).expect("a ruined portal");
+    println!("ruined portal {portal}");
     let mut seen = BTreeSet::new();
     for c in near(portal, 1) {
         wastes.generate(c).for_each_block(|b| _ = seen.insert(b.name()));
@@ -399,6 +431,7 @@ fn a_nether_biomes_overworld_has_the_nethers_structures() {
     assert_eq!(wastes.nearest_nether_fossil(home, 6400), None);
     let valley = built(Biome::SoulSandValley);
     let fossil = valley.nearest_nether_fossil(home, 6400).expect("a fossil");
+    println!("fossil {fossil}");
     assert!(fossil.y > SEA_LEVEL, "{fossil}");
     let mut bones = 0;
     for c in near(fossil, 1) {
@@ -420,6 +453,7 @@ fn end_highlands_have_cities_in_the_overworld() {
     for biome in [Biome::EndHighlands, Biome::EndMidlands] {
         let g = built(biome);
         let city = g.nearest_end_city(IVec2::ZERO, 6400).expect("an End city");
+        println!("{biome:?}: city {city}");
         // `EndCityStructure`: nothing lower than 60, which even the sea is over.
         assert!(city.y >= 60, "{city}");
         let c = chunk_of(city);

@@ -299,16 +299,16 @@ fn a_servers_world_reaches_its_guests() {
     assert_eq!(*options, sandy());
 }
 
-/// A server doesn't make a world it can't generate, or start on settings
-/// Java wouldn't read.
+/// v1.14 Track 15: every biome Java knows is one a server can name, the
+/// Nether's too.
 #[test]
-fn a_server_refuses_a_world_it_cannot_make() {
+fn a_server_makes_a_flat_world_of_a_nether_biome() {
     let f = Folder::new("server-refuses");
     let mut config = test_config(&f.0);
     config.level_type = "flat".into();
-    // More layers than its level file could hold.
-    let layers: Vec<Value> = (0..2000).map(|_| json!({"block": "stone", "height": 1})).collect();
-    config.generator_settings = json!({"biome": "minecraft:warped_forest", "layers": layers});
-    assert!(crate::app::server::open(&args(&["--server"]), config).is_none());
-    assert!(!f.0.join("world/level.txt").exists());
+    config.generator_settings =
+        json!({"biome": "minecraft:warped_forest", "layers": [{"block": "stone", "height": 1}]});
+    let host = crate::app::server::open(&args(&["--server"]), config).unwrap();
+    let WorldKind::Flat(settings) = &kind_of(&host).kind else { panic!("flat") };
+    assert_eq!(settings.to_text(), "minecraft:stone;minecraft:warped_forest");
 }

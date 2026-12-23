@@ -951,8 +951,17 @@ mod tests {
         let ours = |list: &[MonsterSpawn]| -> Vec<(String, u32, u32, u32)> {
             list.iter().map(|s| (s.mob.id().to_owned(), s.weight, s.min, s.max)).collect()
         };
-        for biome in Biome::ALL {
+        for biome in Biome::ALL.into_iter().filter(|b| b.is_overworld()) {
             assert_eq!(ours(monster_list(biome)), theirs(biome.name()), "{biome:?}");
+        }
+        // v1.14 Track 15: another dimension's biome brings its own list.
+        for biome in Biome::ALL.into_iter().filter(|b| !b.is_overworld()) {
+            let there = match biome.nether() {
+                Some(nether) => super::super::spawn_lists::dimension_list(nether, MobCategory::Monster),
+                None if biome.is_end() => super::super::spawn_lists::end_list(MobCategory::Monster),
+                None => &[],
+            };
+            assert_eq!(ours(monster_list(biome)), ours(there), "{biome:?}");
         }
     }
 

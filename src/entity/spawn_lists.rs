@@ -509,6 +509,15 @@ mod tests {
                 assert!(categories.iter().all(|&(c, _)| biome_list(biome, c).is_empty()));
                 continue;
             }
+            // Another dimension's has the list it has there, compared below.
+            if !biome.is_overworld() {
+                let ids = |list: &[MonsterSpawn]| list.iter().map(|e| e.mob.id()).collect::<Vec<_>>();
+                for (category, _) in categories {
+                    let there = biome.nether().map_or(end_list(category), |nether| dimension_list(nether, category));
+                    assert_eq!(ids(biome_list(biome, category)), ids(there), "{biome:?} {category:?}");
+                }
+                continue;
+            }
             for (category, name) in categories {
                 let ours: Vec<_> = biome_list(biome, category)
                     .iter()

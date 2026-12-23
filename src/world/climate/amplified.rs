@@ -18,6 +18,8 @@
 //! A Default world keeps this game's own shape (FE-01), in which the noise
 //! reaches further down than up.
 
+use glam::Vec3;
+
 use super::{Climate, lerp, smoothstep};
 use crate::world::chunk::WORLD_MAX_Y;
 use crate::world::noise::Perlin;
@@ -36,8 +38,8 @@ const SLIDE: f32 = 16.0;
 /// The density of open air at the top of the world (`slideOverworld`).
 const AIR: f32 = -0.078125;
 /// The most the noise is let reach either way, so that the heights it can
-/// change have ends.
-pub(in crate::world) const NOISE_LIMIT: f32 = 0.5;
+/// change have ends. Java's passes 0.59 one time in a hundred.
+pub(in crate::world) const NOISE_LIMIT: f32 = 0.9;
 
 /// The height an Amplified column stands at, from a Default world's `h`.
 pub(super) fn height(h: f32) -> f32 {
@@ -138,10 +140,46 @@ fn by_erosion(c: &Climate, plain: f32, shattered: bool, amplify: impl Fn(f32) ->
 /// The widest octave is 191 blocks across and 383 high. Java's go down to a
 /// block; the ones left out here are finer than the grid the density is
 /// worked out on.
+///
+/// Every octave is smeared (`SmearedPerlinNoise`): its slope in height starts
+/// again every 8 blocks, so that it hardly changes on the way up and then
+/// jumps where one cell of the noise ends and the next begins. These level
+/// breaks are the undersides of the ledges and floating pieces an Amplified
+/// world is known for.
 pub(super) struct Blended {
-    low: Perlin,
-    high: Perlin,
-    which: Perlin,
+    low: Octaves,
+    high: Octaves,
+    which: Octaves,
+}
+
+/// `smear_scale_multiplier`, which comes out as this many blocks for every
+/// octave.
+const SMEAR: f32 = 8.0;
+
+/// Smeared octaves of one noise, each half as strong and as wide as the last.
+struct Octaves {
+    noise: Perlin,
+    /// Where each octave starts, so that they don't break at the same heights,
+    /// or two worlds at the same ones.
+    from: Vec<Vec3>,
+}
+
+impl Octaves {
+    fn new(noise: Perlin, count: u8) -> Self {
+        Self { from: (0..count).map(|i| noise.offset(i)).collect(), noise }
+    }
+
+    /// The octaves at a block, the widest `across` and `up` blocks to a cycle.
+    fn sample(&self, p: Vec3, across: f32, up: f32) -> f32 {
+        let (mut sum, mut weight) = (0.0, 0.5);
+        let mut scale = Vec3::new(across, up, across).recip();
+        for from in &self.from {
+            sum += weight * self.noise.noise3_smeared(p * scale + *from, SMEAR * scale.y);
+            weight *= 0.5;
+            scale *= 2.0;
+        }
+        sum
+    }
 }
 
 /// Blocks to a cycle of the widest octave, across and up: `2^15` over 684.412
@@ -155,25 +193,15 @@ const WHICH_UP: f32 = 239.4;
 
 impl Blended {
     pub(super) fn new(noise: impl Fn(u64) -> Perlin) -> Self {
-        Self { low: noise(63), high: noise(64), which: noise(65) }
+        Self { low: Octaves::new(noise(63), 6), high: Octaves::new(noise(64), 6), which: Octaves::new(noise(65), 5) }
     }
 
-    /// The noise at a block, usually within a third of 0.
+    /// The noise at a block, usually within a quarter of 0.
     pub(super) fn sample(&self, x: f32, y: f32, z: f32) -> f32 {
-        let octaves = |noise: &Perlin, across: f32, up: f32, count: u32| {
-            let (mut sum, mut weight, mut size) = (0.0, 0.5, 1.0);
-            for i in 0..count {
-                // Each octave is moved, so that their zeros don't line up.
-                let o = i as f32 * 17.31;
-                sum += weight * noise.noise3(x * size / across + o, y * size / up - o, z * size / across + o);
-                weight *= 0.5;
-                size *= 2.0;
-            }
-            sum
-        };
+        let p = Vec3::new(x, y, z);
         // The third is so strong that it is nearly always at an end.
-        let which = octaves(&self.which, WHICH_ACROSS, WHICH_UP, 4) * 12.75 + 0.5;
-        let limit = |noise| octaves(noise, ACROSS, UP, 5);
+        let which = self.which.sample(p, WHICH_ACROSS, WHICH_UP) * 12.75 + 0.5;
+        let limit = |octaves: &Octaves| octaves.sample(p, ACROSS, UP);
         let n = if which <= 0.0 {
             limit(&self.low)
         } else if which >= 1.0 {
@@ -250,16 +278,40 @@ mod tests {
         assert!(surface(310.0, 900.0, NOISE_LIMIT, 319.0) < 319.0);
     }
 
-    /// Both ends of the noise are used, and it seldom comes near the limit.
+    /// `overworld/base_3d_noise` of Java 26.4.1, seed 12345, at 40,000 places:
+    /// how strong it is, and how much it changes over a number of blocks up
+    /// and across. The change up is the smear's: without it a step of 8
+    /// blocks changes the noise by a third as much.
     #[test]
     fn the_noise_spreads_like_javas() {
-        let noise = Blended::new(Perlin::new);
-        let mut v: Vec<f32> = (0..20_000)
-            .map(|i| noise.sample((i * 37 % 9001) as f32, (i * 11 % 384) as f32, (i * 101 % 7919) as f32))
+        const JAVA: [(f32, f32, f32); 5] = [
+            (8.0, 0.0939, 0.1136),
+            (16.0, 0.1310, 0.1609),
+            (32.0, 0.1785, 0.2180),
+            (64.0, 0.2357, 0.2701),
+            (128.0, 0.2912, 0.3069),
+        ];
+        let noise = Blended::new(|n| Perlin::new(12345 ^ n));
+        let places: Vec<Vec3> = (0..40_000i64)
+            .map(|i| Vec3::new((i * 7919 % 40_009) as f32, (i * 101 % 256 - 64) as f32, (i * 6101 % 39_989) as f32))
             .collect();
+        let at = |p: Vec3| noise.sample(p.x, p.y, p.z);
+        let mut v: Vec<f32> = places.iter().map(|&p| at(p)).collect();
+        let rms = |sum: f32| (sum / places.len() as f32).sqrt();
+        let near = |ours: f32, java: f32, what: &str| {
+            println!("{what}: {ours:.4}, Java's {java:.4}");
+            assert!((ours / java - 1.0).abs() < 0.2, "{what}: {ours} is not {java}");
+        };
+        near(rms(v.iter().map(|n| n * n).sum()), 0.230, "strength");
+        for (d, up, across) in JAVA {
+            let change = |by: Vec3| rms(places.iter().zip(&v).map(|(&p, n)| (at(p + by) - n).powi(2)).sum());
+            near(change(Vec3::Y * d), up, &format!("{d} up"));
+            near(change(Vec3::X * d), across, &format!("{d} across"));
+        }
         v.sort_by(f32::total_cmp);
         let q = |p: f32| v[(v.len() as f32 * p) as usize];
-        assert!((-0.3..-0.1).contains(&q(0.1)) && (0.1..0.3).contains(&q(0.9)), "{} {}", q(0.1), q(0.9));
-        assert!(q(0.01) > -NOISE_LIMIT && q(0.99) < NOISE_LIMIT, "{} {}", q(0.01), q(0.99));
+        near(q(0.1), -0.278, "one in ten under");
+        near(q(0.9), 0.281, "one in ten over");
+        assert!(q(0.001) > -NOISE_LIMIT && q(0.999) < NOISE_LIMIT, "{} {}", q(0.001), q(0.999));
     }
 }

@@ -64,8 +64,9 @@ fn the_noise_types_are_played_saved_and_reopened() {
         assert_eq!(options.kind, parse_type(text).unwrap());
         let (feet, before) = land(&mut game);
         // On the ground, with room to stand.
-        assert!(game.world.get_block(feet - IVec3::Y).is_some_and(Block::is_solid), "{text}: ground at {feet}");
-        assert!([0, 1].iter().all(|&y| !game.world.get_block(feet + IVec3::Y * y).unwrap().is_solid()), "{text}");
+        let at = [-1, 0, 1].map(|y| game.world.get_block(feet + IVec3::Y * y).unwrap());
+        let names = at.map(Block::name);
+        assert!(at[0].is_solid() && !at[1].is_solid() && !at[2].is_solid(), "{text}: {names:?} at {feet}");
 
         // `LocateCommand` finds the world's one biome where it stands, and
         // no other.
