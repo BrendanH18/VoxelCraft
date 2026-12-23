@@ -1,12 +1,13 @@
 //! v1.14 Track 2: the soils a plant takes in a running world (Java 26.4.1
-//! `VegetationBlock.mayPlaceOn`, `DryVegetationBlock.mayPlaceOn` and
-//! `SugarCaneBlock.canSurvive`): every block of the tag that supports it, so
-//! grass grows on moss and a sapling on podzol.
+//! `VegetationBlock.mayPlaceOn`, `DryVegetationBlock.mayPlaceOn`,
+//! `SugarCaneBlock.canSurvive`, `BambooStalkBlock.canSurvive` and the Nether
+//! plants' `mayPlaceOn`): every block of the tag that supports it, so grass
+//! grows on moss, a sapling on podzol and bamboo on red sand.
 //!
-//! [`Block::can_stay_on`] knows only grass, dirt and sand for the oldest
-//! plants. World generation asks it too, and what an existing world generates
-//! must not change, so its answer stays and this one adds to it where a
-//! player, a mob or bone meal places a plant and where one loses its ground.
+//! [`Block::can_stay_on`] knows fewer soils for some plants. World generation
+//! asks it too, and what an existing world generates must not change, so its
+//! answer stays and this one adds to it where a player, a mob or bone meal
+//! places a plant and where one loses its ground.
 
 use std::sync::LazyLock;
 
@@ -14,13 +15,23 @@ use super::block::{Block, StateSet};
 use crate::commands::blocks::state_java_id;
 use crate::datapack::game_tags::{BlockTag, plant_support, support_tag};
 
-const TAGS: [BlockTag; 3] =
-    [BlockTag::SupportsVegetation, BlockTag::SupportsDryVegetation, BlockTag::SupportsSugarCane];
+/// The tags of the plants [`Block::can_stay_on`] refuses some soil.
+const TAGS: [BlockTag; 9] = [
+    BlockTag::SupportsVegetation,
+    BlockTag::SupportsDryVegetation,
+    BlockTag::SupportsSugarCane,
+    BlockTag::SupportsBamboo,
+    BlockTag::SupportsNetherSprouts,
+    BlockTag::SupportsWarpedRoots,
+    BlockTag::SupportsCrimsonRoots,
+    BlockTag::SupportsWarpedFungus,
+    BlockTag::SupportsCrimsonFungus,
+];
 
 /// Whether `plant` stands on `below`. A pack that changed the plant's tag for
 /// that block decides alone, as in [`Block::can_stay_on`].
 pub fn stands_on(plant: Block, below: Block) -> bool {
-    static SOILS: LazyLock<[(StateSet, StateSet); 3]> = LazyLock::new(|| {
+    static SOILS: LazyLock<[(StateSet, StateSet); TAGS.len()]> = LazyLock::new(|| {
         TAGS.map(|tag| {
             let soils = crate::datapack::active::builtin_tag("block", tag.name()).unwrap_or_default();
             let upper = |b: Block| matches!(super::overworld_blocks::double_of(b), Some((_, true)));
@@ -82,6 +93,27 @@ mod tests {
         }
         // The upper half of a double plant stands on its lower half alone.
         assert!(!stands_on(Block(ob::DOUBLE_TALL_GRASS.0 + 1), Block::DIRT));
+    }
+
+    /// Every plant that stands by a tag alone (`canSurvive`, `mayPlaceOn`)
+    /// takes every block of it.
+    #[test]
+    fn every_plant_stands_on_every_block_of_its_tag() {
+        let mut refused = Vec::new();
+        let mut plants = std::collections::BTreeSet::new();
+        for b in (0..crate::world::block::STATE_CAPACITY as u16).map(Block) {
+            let Some((id, tag)) = state_java_id(b).and_then(|id| Some((id, support_tag(id)?))) else { continue };
+            if !plants.insert(id) {
+                continue;
+            }
+            for soil in crate::datapack::active::builtin_tag("block", tag.name()).unwrap() {
+                if !stands_on(named(id), named(soil)) {
+                    refused.push(format!("{id} on {soil}"));
+                }
+            }
+        }
+        assert!(plants.len() > 60, "{}", plants.len());
+        assert!(refused.is_empty(), "{refused:?}");
     }
 
     /// What stands stays when its ground is looked at again, and goes when

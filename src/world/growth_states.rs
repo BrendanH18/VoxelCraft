@@ -166,6 +166,7 @@ pub const fn bamboo_state(age: u8, leaves: u8, stage: u8) -> Block {
 
 #[cfg(test)]
 mod tests {
+    use super::super::block::Facing;
     use super::*;
     use crate::item::Item;
 
@@ -196,6 +197,86 @@ mod tests {
             assert_eq!(crate::session::interact::picked_item(b), Item::from_block(plain.base()), "{id}");
         }
         assert_eq!(seen, 56 + 15 + 6);
+    }
+
+    /// Every answer the game reads from a block's state alone is the plain
+    /// block's: how it is mined, burnt, blown up, pushed, walked on, lit,
+    /// heard, drawn, joined to and tagged.
+    #[test]
+    fn new_states_answer_every_question_as_the_plain_ones() {
+        use crate::world::{explosion, light_shape, maps, mount_states, offset, piston, shape, solid, vibration};
+        use Facing::{East, North, South, West};
+        use glam::IVec3;
+        let tags: Vec<&str> = crate::commands::tags::builtin_names("block").collect();
+        assert!(tags.len() > 200);
+        for id in (FIRST..END).filter(|&id| owns(id)) {
+            let b = Block(id);
+            let plain = b.canonical().with_water(b.is_waterlogged());
+            macro_rules! same {
+                ($($ask:expr),* $(,)?) => {$(
+                    let ask = $ask;
+                    assert_eq!(ask(b), ask(plain), "{} of {id}", stringify!($ask));
+                )*};
+            }
+            same!(
+                Block::blast_resistance,
+                Block::best_tool,
+                Block::harvest_level,
+                Block::is_replaceable,
+                Block::fluid_replaceable,
+                Block::is_targetable,
+                Block::has_gravity,
+                Block::is_opaque,
+                Block::is_log,
+                Block::is_climbable,
+                Block::can_glide_through,
+                Block::ignited_by_lava,
+                Block::supports_fire,
+                Block::waterloggable,
+                Block::holds_water,
+                Block::emission,
+                Block::uses_shape_for_light_occlusion,
+                Block::item_translucent,
+                Block::height,
+                Block::top_drop,
+                crate::commands::blocks::state_java_id,
+                crate::entity::path::pathfindable_on_land,
+                crate::mining::silk_drop,
+                crate::world::growth::bone_meal_kind,
+                crate::world::java_fire::odds,
+                crate::world::redstone_blocks::conductor,
+                explosion::resistance,
+                maps::block_color,
+                mount_states::collision_is_full,
+                mount_states::supports_rigid,
+                mount_states::stands_by_support,
+                offset::kind,
+                offset::moves_outline,
+                offset::bamboo_outline,
+                piston::push_reaction,
+                piston::piston_class,
+                shape::is_wall_tagged,
+                shape::pane_connects,
+                solid::is_solid,
+                vibration::occludes,
+                vibration::dampens,
+            );
+            same!(|b| crate::entity::path::state_type(Some(b)));
+            same!(|b| crate::mesh::light_class(b));
+            same!(|b| format!("{:?}", shape::collision(b, |_| Block::AIR, Block::AIR)));
+            for d in [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z] {
+                same!(|b| mount_states::face_sturdy(b, d), |b| mount_states::supports_center(b, d));
+            }
+            for f in [North, East, South, West] {
+                same!(|b| shape::face_sturdy(b, f), |b| shape::wall_connects(b, f), |b| shape::pane_connects_on(b, f));
+            }
+            for face in 0..6 {
+                same!(|b| light_shape::full_face(b, face));
+            }
+            for tag in &tags {
+                same!(|b| crate::commands::tags::block_tagged(tag, b));
+            }
+        }
     }
 
     #[test]

@@ -282,3 +282,27 @@ fn commands_place_and_name_every_kind_of_leaf() {
     assert_eq!(kind(&w, P + IVec3::X), Some(Leaf::Natural));
     assert_eq!(w.get_block(P + IVec3::X * 9), Some(Block::AIR));
 }
+
+/// Each group clears the blocks it may read, so single leaves going all over
+/// the place are spread over ticks too.
+#[test]
+fn scattered_changes_are_spread_over_ticks() {
+    let mut w = world();
+    let cells: Vec<IVec3> = (0..10)
+        .flat_map(|x| (0..10).flat_map(move |y| (0..10).map(move |z| P + IVec3::new(x - 4, y - 5, z - 4) * 8)))
+        .collect();
+    for &p in &cells {
+        w.edit_exact(p, Block::LEAVES, false);
+    }
+    w.finish_leaves();
+    for &p in &cells {
+        w.edit_exact(p, Block::AIR, false);
+    }
+    assert_eq!(w.leaves.len(), cells.len());
+    w.tick_leaves();
+    assert!(w.leaves.len() > cells.len() / 2, "{} left", w.leaves.len());
+    for _ in 0..cells.len() {
+        w.tick_leaves();
+    }
+    assert_eq!((w.leaves.len(), w.leaves.gone.len()), (0, 0));
+}

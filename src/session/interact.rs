@@ -2238,11 +2238,13 @@ impl PlayerSession {
                 return Some(Used::Carved { cell: pos });
             }
         }
-        if item == Item::BONE_MEAL && world.use_bone_meal(pos) {
+        if item == Item::BONE_MEAL
+            && let Some(cell) = world.use_bone_meal_on(pos, normal)
+        {
             if survival {
                 self.inventory.take_one(slot);
             }
-            return Some(Used::BoneMeal { cell: pos });
+            return Some(Used::BoneMeal { cell });
         }
         None
     }

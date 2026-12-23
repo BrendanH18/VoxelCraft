@@ -549,6 +549,7 @@ impl Soak {
                 self.last_flush_ms = f.elapsed().as_secs_f64() * 1000.0;
             }
         } else {
+            self.world.finish_leaves();
             let chunks = self.world.modified_chunks();
             let props = dimension_props(&self.world, &self.entities);
             storage.save(&LevelInfo { seed, player, props }, &chunks).map_err(|e| format!("save: {e}"))?;

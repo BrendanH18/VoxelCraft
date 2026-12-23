@@ -68,6 +68,17 @@ impl Scene {
         self.session.inventory.slots[0] = Some(Stack::new(i, n));
     }
 
+    /// Stands the player west of `p` and aims at its west side.
+    fn beside(&mut self, p: IVec3) {
+        self.session.player.pos = p.as_dvec3() + DVec3::new(-1.5, -1., 0.5);
+        self.session.player.yaw = 0.;
+        self.session.player.pitch = 0.;
+        while self.session.block_target(&self.world) != Some((p, IVec3::NEG_X)) {
+            self.session.player.pitch -= 0.05;
+            assert!(self.session.player.pitch > -1.5, "the player faces the west side of {p}");
+        }
+    }
+
     fn use_held(&mut self) -> Option<Used> {
         let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
         // A tool that does nothing here is an item that can't be placed.
@@ -448,4 +459,147 @@ fn plants_are_placed_on_every_soil() {
     s.world.set_block(ground, Block::STONE);
     s.hold(item("dandelion"), 1);
     assert!(!s.place_on(ground));
+}
+
+/// Stone 21 blocks across under three blocks of water.
+fn sea(biome: &str) -> Scene {
+    let mut s = Scene::new();
+    for x in -10..=10 {
+        for z in -10..=10 {
+            s.world.set_block(GROUND + IVec3::new(x, 0, z), Block::STONE);
+            for y in 1..=3 {
+                s.world.set_block(GROUND + IVec3::new(x, y, z), Block::WATER);
+            }
+        }
+    }
+    let half = IVec3::new(10, 0, 10);
+    let biome = voxelcraft::world::biome_edits::intern(biome).unwrap();
+    s.world.fill_biome(GROUND - half, GROUND + half + IVec3::Y * 4, biome, |_| true);
+    s.hold(Item::BONE_MEAL, 64);
+    s
+}
+
+/// `BoneMealItem.growWaterPlant`: on a block under water, seagrass grows
+/// where each of 128 walks from the clicked side ends, tall where one meets
+/// seagrass (one in ten), and in a warm ocean a quarter are corals. The
+/// ranges are four times the spread of the sum of ten uses, from the class's
+/// own steps run outside the game: 22.2 seagrass and 3.0 tall a use, and in a
+/// warm ocean 17.7, 2.2 and 4.1 corals.
+#[test]
+fn bone_meal_on_the_sea_bed_grows_seagrass_and_corals() {
+    for (biome, seagrass, tall, corals) in
+        [("ocean", 175..=270, 10..=50, 0..=0), ("warm_ocean", 130..=225, 6..=42, 15..=70)]
+    {
+        let mut grown = [0; 3];
+        for _ in 0..10 {
+            let mut s = sea(biome);
+            s.over(GROUND);
+            assert_eq!(s.use_held(), Some(Used::BoneMeal { cell: GROUND + IVec3::Y }), "{biome}");
+            assert_eq!(s.session.inventory.get(0).map(|s| s.count), Some(63));
+            grown[0] += count(&s.world, |b| b.name() == "seagrass");
+            grown[1] += count(&s.world, |b| b.name() == "tall seagrass");
+            grown[2] += count(&s.world, |b| b.name().ends_with(" coral") || b.name().ends_with(" coral fan"));
+            // What grew keeps its water and lives on.
+            let before = count(&s.world, |b| b == Block::WATER);
+            s.tick(150, 0);
+            assert_eq!(count(&s.world, |b| b == Block::WATER), before, "{biome}");
+        }
+        assert!(seagrass.contains(&grown[0]), "{biome}: {grown:?}");
+        assert!(tall.contains(&grown[1]), "{biome}: {grown:?}");
+        assert!(corals.contains(&grown[2]), "{biome}: {grown:?}");
+    }
+    // On the side of a block in a warm ocean the first is a coral fan there.
+    for _ in 0..5 {
+        let mut s = sea("warm_ocean");
+        let wall = GROUND + IVec3::Y * 2;
+        s.world.set_block(wall, Block::STONE);
+        s.beside(wall);
+        let fan = wall - IVec3::X;
+        assert_eq!(s.use_held(), Some(Used::BoneMeal { cell: fan }));
+        let b = s.world.get_block(fan).unwrap();
+        assert!(b.name().ends_with(" coral wall fan") && b.is_waterlogged(), "{}", b.name());
+        assert_eq!(voxelcraft::world::utilities::wall_of(b).map(|f| f.offset()), Some(IVec3::X), "on that wall");
+        let again = reloaded(&mut s.world, "coral");
+        assert_eq!(again.get_block(fan), Some(b));
+    }
+}
+
+/// `useOn` asks for a sturdy side with a full block of water on it.
+#[test]
+fn bone_meal_out_of_water_is_kept() {
+    let used = |change: &dyn Fn(&mut Scene)| {
+        let mut s = sea("ocean");
+        change(&mut s);
+        s.over(GROUND);
+        let used = s.use_held();
+        (used, s.session.inventory.get(0).map(|s| s.count))
+    };
+    let kept = (None, Some(64));
+    assert_eq!(used(&|s| _ = s.world.set_block(GROUND + IVec3::Y, Block::AIR)), kept, "a dry side");
+    assert_eq!(used(&|s| _ = s.world.set_block(GROUND + IVec3::Y, Block::flowing_water(2))), kept, "flowing water");
+    assert_eq!(used(&|s| _ = s.world.set_block(GROUND, named("oak_leaves"))), kept, "no sturdy side");
+    // Nothing grows on magma, but the water takes the bone meal.
+    let mut s = sea("ocean");
+    for x in -10..=10 {
+        for z in -10..=10 {
+            s.world.set_block(GROUND + IVec3::new(x, 0, z), named("magma_block"));
+        }
+    }
+    s.over(GROUND);
+    assert_eq!(s.use_held(), Some(Used::BoneMeal { cell: GROUND + IVec3::Y }));
+    assert_eq!(count(&s.world, |b| b.name().contains("seagrass")), 0);
+}
+
+/// `CactusBlock.updateShape`: whatever comes beside a cactus, takes its sand
+/// or wets its top breaks it a tick later, not only a player's block.
+#[test]
+fn a_cactus_gives_way_to_pistons_lava_water_and_blasts() {
+    use voxelcraft::world::redstone_blocks as r;
+    let foot = GROUND + IVec3::new(4, 1, 0);
+    let grown = || {
+        let mut s = Scene::new();
+        // Wide enough that no fluid turns to its edge.
+        for x in -6..=14 {
+            for z in -10..=10 {
+                s.world.set_block(GROUND + IVec3::new(x, -1, z), Block::STONE);
+                s.world.set_block(GROUND + IVec3::new(x, 0, z), Block::SAND);
+            }
+        }
+        for (y, age) in [(0, 3), (1, 15)] {
+            s.world.set_block(foot + IVec3::Y * y, voxelcraft::world::growth_states::cactus(age));
+        }
+        s.tick(5, 0);
+        assert_eq!(count(&s.world, |b| cactus_age(b).is_some()), 2);
+        s
+    };
+    let broken = |s: &mut Scene, ticks: u32, what: &str| {
+        s.tick(ticks, 0);
+        assert_eq!(count(&s.world, |b| cactus_age(b).is_some()), 0, "{what}");
+    };
+    // A piston pushes stone beside it.
+    let mut s = grown();
+    let north = (0..6).find(|&f| r::direction(f) == IVec3::NEG_Z).unwrap();
+    s.world.set_block(foot + IVec3::Z * 3, r::piston(north, false, false));
+    s.world.set_block(foot + IVec3::Z * 2, Block::STONE);
+    s.world.set_block(foot + IVec3::Z * 4, r::REDSTONE_BLOCK);
+    broken(&mut s, 10, "a piston");
+    // Lava, then water, runs there.
+    let mut s = grown();
+    s.world.set_block(foot + IVec3::Z * 2, Block::LAVA);
+    broken(&mut s, 80, "lava");
+    let mut s = grown();
+    s.world.set_block(foot + IVec3::Z * 2, Block::WATER);
+    s.tick(80, 0);
+    assert!(s.world.get_block(foot + IVec3::Z).is_some_and(|b| b.is_water()));
+    assert_eq!(count(&s.world, |b| cactus_age(b).is_some()), 2, "water beside it is no harm");
+    s.world.set_block(foot + IVec3::Y * 3, Block::WATER);
+    broken(&mut s, 80, "water on top");
+    // A blast takes the sand.
+    let mut s = grown();
+    s.world.detonate(&[foot - IVec3::Y], 4., true, false, false);
+    broken(&mut s, 5, "a blast");
+    // Sand that falls beside it.
+    let mut s = grown();
+    s.world.set_block(foot + IVec3::new(1, 4, 0), Block::SAND);
+    broken(&mut s, 60, "falling sand");
 }

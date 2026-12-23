@@ -48,6 +48,8 @@ const MARGIN: i32 = 2 * REACH as i32 + 1;
 const SIDE: usize = ((1 << GROUP_BITS) + 2 * MARGIN) as usize;
 /// Blocks a tick reads before it leaves the other groups to the next one.
 const BUDGET: usize = 12_000;
+/// Cells of a group's area cleared in about the time one block is read.
+const CLEARED_PER_READ: usize = 16;
 /// `Direction.values()`.
 const SIDES: [IVec3; 6] = [IVec3::NEG_Y, IVec3::Y, IVec3::NEG_Z, IVec3::Z, IVec3::NEG_X, IVec3::X];
 
@@ -244,8 +246,8 @@ impl World {
         }
     }
 
-    /// Decides the leaves round the changes in group `key`. Returns how many
-    /// blocks it read.
+    /// Decides the leaves round the changes in group `key`. Returns the
+    /// blocks' worth of [`BUDGET`] it took.
     fn settle_leaves(&mut self, key: IVec3) -> usize {
         let Some(changes) = self.leaves.groups.remove(&key) else { return 0 };
         let (mut low, mut high) = (changes[0].0, changes[0].0);
@@ -265,7 +267,7 @@ impl World {
                 self.leaves.gone.remove(&p);
             }
         }
-        let read = area.read;
+        let cost = area.read + area.cells.len() / CLEARED_PER_READ;
         self.leaves.area = area.cells;
         self.leaves.marking = true;
         for (p, kind) in marked {
@@ -275,7 +277,7 @@ impl World {
             }
         }
         self.leaves.marking = false;
-        read
+        cost
     }
 
     /// The leaves the changes cut off from every log or joined to one.

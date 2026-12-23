@@ -402,15 +402,7 @@ impl World {
             // (v1.0 second gap round R7c: Java's `azalea_tree` feature).
             1940 | 1941 => self.azalea_bone_meal(p),
             // Seagrass becomes tall seagrass if there is water above.
-            1962 => {
-                if self.get_block(p + IVec3::Y) == Some(Block::WATER) {
-                    self.edit(p, ob::TALL_SEAGRASS, true);
-                    self.edit(p + IVec3::Y, ob::TALL_SEAGRASS_TOP, true);
-                    true
-                } else {
-                    false
-                }
-            }
+            1962 => self.seagrass_bone_meal(p),
             2058..=2060 => {
                 self.edit(p, ob::berry_bush(ob::berry_age(b).unwrap() + 1), true);
                 true

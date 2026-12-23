@@ -2,12 +2,14 @@
 //! spread or grow taller (Java 26.4.1 `GrassBlock`,
 //! `BonemealableFeaturePlacerBlock`, `SeaPickleBlock`, `TallGrassBlock`,
 //! `BushBlock`, `FireflyBushBlock`, `TallDryGrassBlock`, `RootedDirtBlock`
-//! and `HangingMossBlock`). [`World::apply_bone_meal`] asks here first; each
+//! and `HangingMossBlock`), and under water ([`water`]). [`World::apply_bone_meal`] asks here first; each
 //! other plant's own module answers for it.
 //!
 //! The flowers a biome gives are the ones its patches generate
 //! ([`Generator::bone_meal_flower`](super::terrain::Generator::bone_meal_flower)),
 //! by the same noise, so bone meal brings up what grows there.
+
+mod water;
 
 use glam::IVec3;
 use serde_json::{Value, json};
@@ -15,6 +17,7 @@ use serde_json::{Value, json};
 use super::World;
 use super::biome_plants as bp;
 use super::block::Block;
+use super::gen5_blocks::RED_SHRUB;
 use super::java_feature::{self as jf, JavaRandom};
 use super::java_growth::Growing;
 use super::overworld_blocks as ob;
@@ -86,6 +89,7 @@ impl World {
             // Any horizontal side with air where the plant could stand.
             bp::BUSH => self.spread_beside(p, bp::BUSH),
             bp::FIREFLY_BUSH => self.spread_beside(p, bp::FIREFLY_BUSH),
+            RED_SHRUB => self.spread_beside(p, RED_SHRUB),
             bp::TALL_DRY_GRASS => self.spread_beside(p, bp::SHORT_DRY_GRASS),
             ob::ROOTED_DIRT => {
                 let below = p - IVec3::Y;

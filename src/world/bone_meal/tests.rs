@@ -212,9 +212,14 @@ fn plants_grow_taller_or_spread_to_a_free_side() {
         assert!(!w.apply_bone_meal(top), "no room");
         clear(&mut w);
     }
-    for (plant, grown) in
-        [(bp::BUSH, bp::BUSH), (bp::FIREFLY_BUSH, bp::FIREFLY_BUSH), (bp::TALL_DRY_GRASS, bp::SHORT_DRY_GRASS)]
-    {
+    let shrub = crate::java_registry::block("red_shrub", "").unwrap();
+    for (plant, grown) in [
+        (bp::BUSH, bp::BUSH),
+        (bp::FIREFLY_BUSH, bp::FIREFLY_BUSH),
+        (bp::TALL_DRY_GRASS, bp::SHORT_DRY_GRASS),
+        // `Blocks.RED_SHRUB` is a `BushBlock` too.
+        (shrub, shrub),
+    ] {
         w.edit_exact(top, plant, false);
         for n in 1..=4 {
             assert!(w.apply_bone_meal(top));
@@ -269,4 +274,31 @@ fn sea_pickles_fill_up_and_scatter_over_coral() {
     let mut w = field(Block::SAND, "warm_ocean");
     w.edit_exact(P + IVec3::Y, ob::sea_pickles(1).with_water(true), false);
     assert!(!w.apply_bone_meal(P + IVec3::Y), "only on coral blocks");
+}
+
+/// Level event 1505 goes out before the block's change does, so its particles
+/// are the old block's: a plant that turns into one bone meal does nothing
+/// for still shows them in its cell.
+#[test]
+fn a_plant_that_turns_into_another_still_sparkles() {
+    use crate::particles::{Setting, System};
+    for plant in [Block::TALL_GRASS, Block::FERN, Block::RED_MUSHROOM, Block::BIRCH_SAPLING] {
+        let mut w = field(Block::GRASS, "plains");
+        let top = P + IVec3::Y;
+        w.edit_exact(top, plant, false);
+        w.particles.drain().for_each(drop);
+        for _ in 0..200 {
+            if w.get_block(top) == Some(plant) {
+                w.particles.drain().for_each(drop);
+                assert!(w.use_bone_meal(top), "{}", plant.name());
+            }
+        }
+        assert_ne!(w.get_block(top), Some(plant), "{}", plant.name());
+        let mut system = System::new(9);
+        for r in w.particles.drain().collect::<Vec<_>>() {
+            system.request(r, Setting::All, &w);
+        }
+        assert_eq!(system.pool.iter().count(), 15, "{}", plant.name());
+        assert!(system.pool.iter().all(|p| p.pos.floor().as_ivec3() == top), "{}", plant.name());
+    }
 }

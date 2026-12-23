@@ -43,15 +43,19 @@ pub fn flower_stands_on(below: Block) -> bool {
         || super::mount_states::supports_center(below, IVec3::Y)
 }
 
+/// `CactusBlock.canSurvive` at `p` in the blocks `get` reads. A cell that
+/// isn't loaded is no reason to break.
+pub fn survives(get: impl Fn(IVec3) -> Option<Block>, p: IVec3) -> bool {
+    [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X]
+        .into_iter()
+        .all(|d| get(p + d).is_none_or(|b| !super::solid::is_solid(b) && !b.is_lava()))
+        && get(p - IVec3::Y).is_none_or(|below| Block::CACTUS.can_stay_on(below))
+        && get(p + IVec3::Y).is_none_or(|above| !above.is_fluid())
+}
+
 impl World {
-    /// `CactusBlock.canSurvive`. A cell that isn't loaded is no reason to
-    /// break.
     pub fn cactus_survives(&self, p: IVec3) -> bool {
-        [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X]
-            .into_iter()
-            .all(|d| self.get_block(p + d).is_none_or(|b| !super::solid::is_solid(b) && !b.is_lava()))
-            && self.get_block(p - IVec3::Y).is_none_or(|below| Block::CACTUS.can_stay_on(below))
-            && self.get_block(p + IVec3::Y).is_none_or(|above| !above.is_fluid())
+        survives(|q| self.get_block(q), p)
     }
 
     /// `CactusBlock.randomTick`.

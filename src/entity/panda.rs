@@ -162,7 +162,7 @@ impl Mob {
             for x in -7..=7 {
                 for z in -7..=7 {
                     if w.block(p + IVec3::new(x, y, z))
-                        .is_some_and(|b| matches!(b, o::BAMBOO | o::BAMBOO_SMALL_LEAVES | o::BAMBOO_LARGE_LEAVES))
+                        .is_some_and(|b| crate::world::growth_states::bamboo(b).is_some())
                     {
                         return true;
                     }

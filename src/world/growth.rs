@@ -54,7 +54,10 @@ pub fn bone_meal_kind(b: Block) -> Option<BoneMealKind> {
     {
         return Some(BoneMealKind::Spreader);
     }
-    if b.is_water() && !super::bubble::is_column(b) {
+    // v1.14 Track 2: seagrass or a coral in the cell came up in the water
+    // that was there: bone meal turns old seagrass tall, and corals take none.
+    let from_water = b == ob::SEAGRASS || ob::coral_of(b).is_some() || super::utilities::wall_fan_of(b).is_some();
+    if b.is_water() && !super::bubble::is_column(b) || from_water {
         return Some(BoneMealKind::Water);
     }
     if b == ob::ROOTED_DIRT || b.base() == ob::MANGROVE_LEAVES {
@@ -923,11 +926,20 @@ impl World {
         if !self.apply_bone_meal(p) {
             return false;
         }
-        self.particles.push(crate::particles::Request::Growth { cell: p, count: 15, bone_meal: true });
+        self.bone_meal_effect(p);
+        true
+    }
+
+    /// Level event 1505 for bone meal used at `p`.
+    pub(super) fn bone_meal_effect(&mut self, p: IVec3) {
+        // The event goes out before the change does, so the particles are
+        // the old block's. One that is now a block without any (a tree's log,
+        // a double plant) had them in its own cell.
+        let bone_meal = self.get_block(p).is_some_and(|b| bone_meal_kind(b).is_some());
+        self.particles.push(crate::particles::Request::Growth { cell: p, count: 15, bone_meal });
         if self.bone_meal_sounds.len() < 256 {
             self.bone_meal_sounds.push(p);
         }
-        true
     }
 
     /// v1.0 gap Track 2h: where bone meal was used since the last call
