@@ -108,3 +108,26 @@ void main() {
     }
 }
 ```
+
+## `view_blocking.json`
+
+Which blocks cover the view of a player whose eye is in them. Java's own
+`BlockState.isViewBlocking` answered it for every state of every block,
+for a box 0.1 across at the middle (y 0.5), the foot (0.06) and the top
+(0.94) of its cell. `seen` lists what a block's states answered, one digit
+for each height; a block that isn't listed answered `000` in every state.
+`every_block_covers_the_view_where_javas_does` in
+`src/world/view_blocking.rs` reads it
+([record](../../../../docs/verification/2026-12-22-v1.14-track-7-hands-view-hud.md)).
+Names only; no Mojang code or assets.
+
+A short program run against the server's classes with JDK 25 printed it.
+After `Bootstrap.bootStrap()` it bound the vanilla tags with
+`TagLoader.loadTagsForExistingRegistries` (some blocks ask them), then
+called this for each state, counting a state whose `getRenderShape()` is
+`INVISIBLE` as `0`, as `LevelExtractor.getViewBlockingState` does:
+
+```java
+state.isViewBlocking(EmptyBlockGetter.INSTANCE, BlockPos.ZERO,
+    new AABB(0.45, y - 0.05, 0.45, 0.55, y + 0.05, 0.55))
+```

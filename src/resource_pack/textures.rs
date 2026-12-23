@@ -182,7 +182,9 @@ impl Map {
             );
         }
         // v1.12 Track 4: the mount screen's empty-slot sprites.
-        for &(name, layer) in GUI.iter().chain(&crate::content::mount_slots::NAMES) {
+        // v1.14 Track 7: the water before the eyes.
+        let water = [("misc/underwater", crate::content::screen_art::UNDERWATER)];
+        for &(name, layer) in GUI.iter().chain(&crate::content::mount_slots::NAMES).chain(&water) {
             map.claim(&mut claimed, name, Target::Layer(layer), None);
         }
         map

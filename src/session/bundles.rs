@@ -51,6 +51,11 @@ impl PlayerSession {
     pub fn bundle_in_use(&self) -> bool {
         self.bundle_use.slot.is_some()
     }
+    /// v1.14 Track 7: the slot whose bundle is in use, whether it is the
+    /// off-hand's, and the ticks so far.
+    pub(super) fn bundle_in_hand(&self) -> Option<(usize, bool, u32)> {
+        self.bundle_use.slot.map(|slot| (slot, self.bundle_use.off, self.bundle_use.ticks))
+    }
 
     fn bundle_hand(&self, slot: usize) -> Option<(bool, Item)> {
         let main = self.inventory.get(slot).map(|s| s.item);

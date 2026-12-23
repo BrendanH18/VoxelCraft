@@ -11,8 +11,6 @@
 //! return to their `lastScreen`; opened with Back/Select (the Advancements
 //! key), they return to the game.
 
-use std::time::Instant;
-
 use super::super::Game;
 use super::super::advancements::Advancements;
 use super::super::command_block_edit::{CommandBlockEdit, Edited, Editor};
@@ -195,8 +193,8 @@ impl Game {
     /// v1.6 Track 6: a line for controller player `name` (Java's
     /// `sendSystemMessage` to them), in their own view.
     pub(in crate::app) fn pad_message(&mut self, name: &str, line: String) {
-        if let Some(seat) = self.pads.seats.iter_mut().find(|s| s.name == name) {
-            seat.message = Some((line, Instant::now()));
+        if let Some(bot) = self.agents.players.get_mut(name) {
+            bot.view.bar.show(voxelcraft::text::Text::plain(line));
         }
     }
 

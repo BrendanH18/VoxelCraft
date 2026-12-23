@@ -50,6 +50,7 @@ impl Game {
             self.last_save = Instant::now();
             return;
         }
+        self.saving.begin();
         self.before_mod_save();
         self.settle_crystal_hits();
         let mut props = std::collections::BTreeMap::new();
@@ -207,6 +208,7 @@ impl Game {
         let background_saved = self.save_background_levels(seed);
         if self.world.writes_records() {
             self.save_regions(seed, props, mods, wait, background_saved);
+            self.saving.follow(&self.world);
             self.last_save = Instant::now();
             return;
         }

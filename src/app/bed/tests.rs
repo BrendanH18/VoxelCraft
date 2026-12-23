@@ -103,7 +103,7 @@ impl Night {
 
     /// The host's overlay message, forgetting it.
     fn popup(&mut self) -> String {
-        std::mem::take(&mut self.popup.0).to_string()
+        self.view.bar.take()
     }
 
     /// The overlay message on its way to a guest, forgetting it.

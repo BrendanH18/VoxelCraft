@@ -640,15 +640,17 @@ pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
         }
         Sprite::Crossbow { .. } | Sprite::CrossbowFirework | Sprite::CrossbowPulling(_) => {
             // A stock along the diagonal with a bowed limb across its top end.
-            // `s` runs along the stock toward the top right, `k` across it.
+            // `s` runs along the stock toward the top left, `k` across it.
+            // v1.14 Track 7: the top left, as Java's lies, so that the hand's
+            // transform points it ahead.
             let rocket = sprite == Sprite::CrossbowFirework;
             let loaded = rocket || matches!(sprite, Sprite::Crossbow { loaded: true });
-            let (s, k) = ((x - y) as f32, (x + y - 15) as f32);
+            let (s, k) = ((15 - x - y) as f32, (y - x) as f32);
             let limb = |x: i32, y: i32| {
-                let (s, k) = ((x - y) as f32, (x + y - 15) as f32);
+                let (s, k) = ((15 - x - y) as f32, (y - x) as f32);
                 k.abs() <= 7.0 && (s - (4.0 + 0.07 * k * k)).abs() <= 0.8
             };
-            let stock = |x: i32, y: i32| (x + y - 15).abs() <= 1 && (x - y).abs() <= 9;
+            let stock = |x: i32, y: i32| (y - x).abs() <= 1 && (15 - x - y).abs() <= 9;
             let string = if let Sprite::CrossbowPulling(stage) = sprite {
                 // v1.1 Track 7: `crossbow_pulling_0` to `_2`: the string
                 // drawn back down the stock a stage at a time, unloaded.
@@ -816,9 +818,10 @@ pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
         }
         Sprite::Spyglass => {
             // Original v0.15 icon: a brass tube lying corner to corner, a
-            // copper eyepiece ring and a violet lens at the far end.
-            let along = (px + py - 16.0) / std::f32::consts::SQRT_2;
-            let across = (px - py) / std::f32::consts::SQRT_2;
+            // copper eyepiece ring and a violet lens at the far end, the
+            // top right (v1.14 Track 7), as Java's lies.
+            let along = (px - py) / std::f32::consts::SQRT_2;
+            let across = (px + py - 16.0) / std::f32::consts::SQRT_2;
             let t = (along + 7.0) / 14.0;
             let radius = 1.3 + 0.6 * t;
             if !(0.0..=1.0).contains(&t) || across.abs() > radius {
@@ -1223,15 +1226,49 @@ pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
             if sparkle && p[3] == 255 { Some([236, 255, 214, 255]) } else { (p[3] > 0).then_some(p) }
         }
         Sprite::Brush => {
-            if (x - y).abs() <= 1 && (5..=14).contains(&y) {
+            // v1.14 Track 7: bristles at the top right, as Java's has them:
+            // the hand's transform puts that end on what is brushed.
+            let across = (15 - x - y).abs();
+            if across <= 1 && (5..=14).contains(&y) {
                 Some(tint([132, 92, 51], 1.0))
-            } else if (x - y).abs() <= 3 && (3..=6).contains(&y) {
+            } else if across <= 3 && (3..=6).contains(&y) {
                 Some(tint([179, 105, 68], 1.0))
-            } else if (x - y).abs() <= 3 && (0..=3).contains(&y) {
+            } else if across <= 3 && (0..=3).contains(&y) {
                 Some(tint(if x % 2 == 0 { [232, 220, 185] } else { [189, 174, 139] }, 1.0))
             } else {
                 None
             }
+        }
+        Sprite::Horn => {
+            // v1.14 Track 7: a curled horn: its open end at the top left,
+            // down and round to a thin mouthpiece at the right, where Java's
+            // blown pose has the player's mouth.
+            let along = |t: f32| {
+                let (a, b, c) = ((1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t);
+                (a * 4.2 + b * 5.0 + c * 14.2, a * 6.9 + b * 16.7 + c * 9.9)
+            };
+            // How far along the horn a texel lies, from its open end.
+            let place = |x: i32, y: i32| {
+                let (px, py) = centre(x, y);
+                (0..=32).map(|i| i as f32 / 32.0).find(|&t| {
+                    let (cx, cy) = along(t);
+                    (px - cx).hypot(py - cy) <= 3.2 - 2.5 * t
+                })
+            };
+            let horn = |x: i32, y: i32| place(x, y).is_some();
+            let inside = ((px - 4.2) / 2.2).powi(2) + ((py - 6.1) / 1.3).powi(2) <= 1.0;
+            place(x, y).and_then(|t| {
+                if inside {
+                    return Some(tint([74, 60, 48], 1.0));
+                }
+                let growth = (t * 9.0).fract() < 0.3;
+                let c = match t {
+                    t if t > 0.93 => [116, 84, 54],
+                    _ if growth => [150, 140, 122],
+                    _ => [199, 191, 172],
+                };
+                shaded(&horn, x, y, c, 0.05)
+            })
         }
         Sprite::TadpoleBucket => {
             if (6..=10).contains(&x) && (7..=9).contains(&y) || (4..=6).contains(&x) && y == 9 {
@@ -1305,22 +1342,30 @@ pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
             shaded(&leather, x, y, [145, 80, 40], 0.04)
                 .or_else(|| ((x == 3 || x == 12) && (11..=14).contains(&y)).then_some(tint([185, 185, 185], 1.0)))
         }
+        // v1.14 Track 7: what these rods dangle hangs from their tip, on the
+        // side the hand turns away from the player, as Java's does.
         Sprite::SteeringStick(c) => {
             if x + y == 16 && (2..=13).contains(&x) {
-                Some(tint([150, 104, 60], 1.0))
-            } else if (2..=5).contains(&x) && (4..=8).contains(&y) {
-                Some(tint(c, 1.0))
+                Some(tint([128, 94, 55], if x % 3 == 0 { 0.85 } else { 1.0 }))
+            } else if x == 13 && (4..=7).contains(&y) {
+                Some(tint([214, 214, 208], 1.0))
             } else {
-                None
+                let lure = |x: i32, y: i32| {
+                    (11..=14).contains(&x) && (8..=12).contains(&y) && !(y == 12 && (x == 11 || x == 14))
+                };
+                shaded(&lure, x, y, c, 0.08)
             }
         }
         Sprite::FishingRod => {
             let stick = (x + y).abs_diff(16) <= 1 && (2..=13).contains(&x);
-            let line = (x - 4).abs() + (y - 4).abs() <= 3 && y < 7 && x < 8;
+            let line = x == 14 && (3..=11).contains(&y);
+            let hook = (x, y) == (13, 12) || (x, y) == (12, 11);
             if stick {
                 Some(tint([150, 104, 60], 1.0))
             } else if line {
                 Some(tint([220, 220, 216], 1.0))
+            } else if hook {
+                Some(tint([128, 130, 134], 1.0))
             } else {
                 None
             }
@@ -1734,6 +1779,38 @@ mod tests {
             let count = opaque.clone().count();
             assert!(count > 12, "{} draws only {count} pixels", item.name());
         }
+    }
+
+    /// v1.14 Track 7: the held items whose use turns a certain end to the
+    /// mouth, the eye or the block lie in their square as Java's do (the
+    /// ends in `textures/item/{crossbow_standby,brush,spyglass,goat_horn}`),
+    /// or the display transforms would point them elsewhere.
+    #[test]
+    fn held_icons_lie_the_way_the_hands_turn_them() {
+        let opaque = |s: Sprite, x: usize, y: usize| pixel(s, x, y)[3] > 0;
+        let crossbow = Sprite::Crossbow { loaded: false };
+        // The bow at the top left with its ends either way, the butt low
+        // and right.
+        for (x, y) in [(4, 4), (11, 11)] {
+            assert!(opaque(crossbow, x, y), "crossbow ({x}, {y})");
+        }
+        assert!(!opaque(crossbow, 12, 3) && !opaque(crossbow, 3, 12));
+        // Bristles, lens and point at the top right.
+        for sprite in [Sprite::Brush, Sprite::Spyglass] {
+            assert!(opaque(sprite, 12, 3) && opaque(sprite, 3, 12), "{sprite:?}");
+            assert!(!opaque(sprite, 3, 3) && !opaque(sprite, 12, 12), "{sprite:?}");
+        }
+        let violet = pixel(Sprite::Spyglass, 12, 3);
+        assert!(violet[2] > violet[0] && violet[0] > violet[1], "the lens: {violet:?}");
+        // What a rod dangles hangs below its tip.
+        for sprite in [Sprite::FishingRod, Sprite::SteeringStick([214, 112, 28])] {
+            assert!(opaque(sprite, 12, 4) && !opaque(sprite, 4, 4), "{sprite:?}");
+            assert!((11..=14).any(|x| opaque(sprite, x, 11)), "{sprite:?}");
+        }
+        // The horn's open end at the left, its mouthpiece at the right.
+        let height = |x: usize| (0..16).filter(|&y| opaque(Sprite::Horn, x, y)).count();
+        assert!(height(3) >= 5 && (1..=2).contains(&height(13)), "{} {}", height(3), height(13));
+        assert_eq!(pixel(Sprite::Horn, 4, 5)[..3], tint([74, 60, 48], 1.0)[..3], "open");
     }
 
     /// Every registered effect has an icon, tinted with its own colour, and

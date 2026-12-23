@@ -38,6 +38,9 @@ const TRAIL_CAPACITY: usize = 2048;
 /// v1.0 gap track 6e: dripstone landings reported in one tick, at most.
 const LANDED_CAPACITY: usize = 64;
 const REQUEST_CAPACITY: usize = 1024;
+/// v1.14 Track 7: how long a totem's particles keep coming
+/// (`createTrackingEmitter(entity, TOTEM_OF_UNDYING, 30)`).
+pub const TOTEM_TICKS: u8 = 30;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Setting {
@@ -421,17 +424,19 @@ impl Particle {
         if matches!(self.motion, Motion::Freezing { .. } | Motion::FallingDust { .. }) {
             self.velocity.y = (self.velocity.y - 0.003).max(-0.14);
         }
-        // v1.2 Track 7: `SquidInkParticle.tick`: fading from halfway
-        // (`1 - (age - lifetime / 2) / lifetime`), and sinking 0.0074 a tick
-        // where its block is air.
-        if matches!(self.style, Kind::SquidInk | Kind::GlowSquidInk) {
+        // v1.2 Track 7: `SimpleAnimatedParticle.tick`: fading from halfway
+        // (`1 - (age - lifetime / 2) / lifetime`).
+        let ink = matches!(self.style, Kind::SquidInk | Kind::GlowSquidInk);
+        if ink || self.style == Kind::Totem {
             let half = i32::from(self.lifetime / 2);
             if i32::from(self.age) > half {
                 self.color[3] = 1.0 - (f32::from(self.age) - half as f32) / f32::from(self.lifetime.max(1));
             }
-            if world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b == Block::AIR) {
-                self.velocity.y -= 0.0074;
-            }
+        }
+        // `SquidInkParticle.tick`: sinking 0.0074 a tick where its block is
+        // air.
+        if ink && world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b == Block::AIR) {
+            self.velocity.y -= 0.0074;
         }
         if self.style == Kind::LavaDrip && world.block(self.pos.floor().as_ivec3()).is_some_and(Block::is_lava) {
             return false;
@@ -631,6 +636,13 @@ impl Request {
     /// v1.14 Track 8: `event` at the block `cell`.
     pub fn event(cell: IVec3, event: Event, data: u32) -> Request {
         Request::Event { pos: cell.as_dvec3() + DVec3::splat(0.5), event, data }
+    }
+
+    /// v1.14 Track 7: one tick of a totem's `TrackingEmitter` round an
+    /// entity whose box is `size` about `middle`: particles start within a
+    /// quarter of the box and fly outward.
+    pub fn totem(middle: DVec3, size: DVec3) -> Self {
+        Self::Tracking(Burst { spread: size / 4.0, ..Burst::new(Kind::Totem, middle, 16) })
     }
 
     /// Where the effect happens, for range checks.

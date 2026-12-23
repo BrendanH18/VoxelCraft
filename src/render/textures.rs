@@ -169,6 +169,10 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     {
         return voxelcraft::entity::player_model::skin_tile_pixel(layer, x, y);
     }
+    // v1.14 Track 7: the water before the eyes.
+    if layer == voxelcraft::content::screen_art::UNDERWATER {
+        return voxelcraft::content::screen_art::underwater_pixel(x, y);
+    }
     // v1.0 final track F3: fire's second texture, packed.
     if (tex::FIRE_1..tex::FIRE_1_END).contains(&layer) {
         return fire_1::packed(layer - tex::FIRE_1, x, y);

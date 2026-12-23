@@ -535,7 +535,7 @@ impl Game {
             screen_mouse: Default::default(),
             frame_limit: Default::default(),
             menu_moves: false,
-            distortion: Default::default(),
+            view: Default::default(),
             lightmap_clock: Default::default(),
             end_flash: Default::default(),
             end_flash_sound: None,
@@ -620,7 +620,6 @@ impl Game {
             shots: Default::default(),
             smooth: Default::default(),
             spectator: Default::default(),
-            popup: (voxelcraft::text::Text::new(), now - Duration::from_secs(10)),
             save_error: None,
             screenshot: args.screenshot.clone(),
             // v0.18 Track 7: a world this game hosts takes its icon; scripted
@@ -752,6 +751,8 @@ impl Game {
             deferred_travels: Vec::new(),
             across: Default::default(),
             sleepers: Default::default(),
+            saving: Default::default(),
+            shows: (args.show.clone(), 0),
             pearl_trip: None,
             terrain_version: existing
                 .as_ref()

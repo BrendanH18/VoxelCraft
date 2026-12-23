@@ -144,6 +144,7 @@ otherwise.
 | `snowflake` | anything wading in powder snow |
 | `soul` | soul speed |
 | `sulfur_cube_goo` | sulfur cubes landing |
+| `totem_of_undying` | a totem of undying saving somebody |
 | `underwater` | specks round a camera in water |
 | `white_smoke` | dispensers, crafters, dried ghasts |
 | `witch` | witches |
@@ -153,7 +154,6 @@ The counts, places, speeds and chances are from the Java methods, and
 
 ## Still open
 
-- **`totem_of_undying`** is v1.14 Track 7's.
 - **`elder_guardian`**: the curse shows the guardian's face, but `/particle`
   can't make it.
 - **LAN**: guests don't see the smoke of food on a campfire, because the

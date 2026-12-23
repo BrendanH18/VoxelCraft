@@ -875,7 +875,18 @@ the same every run, and the pinned scenes compare like with like.
 for ten minutes and holds `--still-mobs` mobs still on fire, for captures
 of Java's flame; the `burning-mobs` and `burning-player` scenes instead
 set mobs and the player alight the ordinary way (the noon sun, a fire
-block), so they run on older commits too. `--turn <degrees per second>`
+block), so they run on older commits too. `--show` (capture-only, v1.14
+Track 7, repeatable) keeps something going until the capture:
+`player,name,x,y,z,yaw[,item[,off]]` stands another player there, holding
+the item (first, when later ones name the player);
+`use,ticks[,off][,player]` holds the selected or off-hand item in use for
+that long, for this player or another; `totem,ticks` shows
+a totem that far through its turn over the view, with its burst;
+`players[,name=ms...]` holds the Tab list open with those latencies;
+`hotbar,text` shows the selected stack just arrived, with its name and
+that action bar message; `saving` shows the autosave indicator; `asleep` lies the player down;
+`sneak,player` has another player sneak; and `distortion,percent` sets
+Distortion Effects. `--turn <degrees per second>`
 (capture-only) turns the camera into the captured frame: the frame before
 it is drawn turned back by about one frame's turn, and the capture keeps
 the `--pose` view, so motion blur and temporal smoothing show a camera in

@@ -201,8 +201,6 @@ pub(crate) struct SculkState {
     /// Each player's health and armor last tick, for damage, death and
     /// equipment events; not saved.
     bodies: FxHashMap<PlayerId, (f32, [Option<crate::item::Item>; 4])>,
-    /// v1.0 Track 9: each player's totems used so far ([`World::player_totems`]).
-    totems: FxHashMap<PlayerId, u32>,
 }
 
 /// A player's movement as game events see it: Java's `moveDist`,
@@ -893,14 +891,23 @@ impl World {
 
     /// v1.0 Track 9: a totem of undying saved the player
     /// (`checkTotemDeathProtection`'s `item_interact_finish`) since the last
-    /// call, by `Vitals::totems_used`. Nothing the first time a player is seen.
-    pub fn player_totems(&mut self, id: PlayerId, pos: DVec3, used: u32, source: EventSource) {
-        if self.remote {
+    /// call: `burst`, the player's `Vitals::totem_burst`, is full.
+    ///
+    /// v1.14 Track 7: and what entity event 35 shows everyone: `TOTEM_USE`
+    /// at the player and `createTrackingEmitter(entity, TOTEM_OF_UNDYING,
+    /// 30)`, a burst that follows the player for 30 ticks. Each tick asks
+    /// for its own share, since only the world here knows where the player is.
+    pub fn player_totem(&mut self, player: &crate::player::Player, burst: &mut u8, source: EventSource) {
+        if self.remote || *burst == 0 {
             return;
         }
-        if self.sculk.totems.insert(id, used).is_some_and(|last| used != last) {
-            self.emit_game_event(pos, GameEvent::ItemInteractFinish, source, None);
+        if *burst == crate::particles::TOTEM_TICKS {
+            self.emit_game_event(player.pos, GameEvent::ItemInteractFinish, source, None);
+            self.cue_sound(player.pos, crate::event_cues::Cue::TotemUse);
         }
+        *burst -= 1;
+        let (low, high) = player.collision_shape().aabb(player.pos);
+        self.particles.push(crate::particles::Request::totem((low + high) / 2.0, high - low));
     }
 
     /// An entity died at `pos` (Java `CatalystListener.handleGameEvent` for

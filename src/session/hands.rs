@@ -18,8 +18,9 @@ use glam::DVec3;
 
 use super::PlayerSession;
 use crate::{
+    content::item_use::{UseAnimation, Using},
     enchant,
-    inventory::{HOTBAR_SLOTS, Stack},
+    inventory::{HOTBAR_SLOTS, OFFHAND, Stack},
     item::Item,
     knockback,
     simulation::effects::Effect,
@@ -55,8 +56,11 @@ pub(super) struct State {
     scoping: Option<(Hand, u32)>,
     /// v1.0 final Track F4: ticks a goat horn has been held up after it was
     /// blown (`InstrumentItem.use`'s `startUsingItem`, up to its 140-tick
-    /// use duration).
-    tooting: Option<u32>,
+    /// use duration), and the hand that holds it.
+    tooting: Option<(Hand, u32)>,
+    /// v1.14 Track 7: what a LAN guest was told this player is using, in
+    /// place of its own answer ([`PlayerSession::show_using`]).
+    shown: Option<Using>,
 }
 
 /// What a shield did to one attack.
@@ -197,19 +201,21 @@ impl PlayerSession {
         self.hands.scoping.take().is_some()
     }
 
-    /// v1.0 final Track F4: `InstrumentItem.use` starts using the horn.
+    /// v1.0 final Track F4: `InstrumentItem.use` starts using the horn, in
+    /// the hand whose click it is.
     pub(super) fn start_tooting(&mut self) {
-        self.hands.tooting = Some(0);
+        self.hands.tooting = Some((if self.clicks.off { Hand::Off } else { Hand::Main }, 0));
     }
 
     /// One tick of holding a blown horn up: releasing use, losing the horn
     /// from the hand or its 140-tick use duration lower it.
     pub fn tick_tooting(&mut self, slot: usize, held: bool) {
-        let Some(ticks) = self.hands.tooting else { return };
-        let there = self.inventory.get(slot).is_some_and(|s| crate::content::goat_horn::instrument(s.item).is_some());
+        let Some((hand, ticks)) = self.hands.tooting else { return };
+        let horn = if hand == Hand::Off { self.inventory.offhand } else { self.inventory.get(slot) };
+        let there = horn.is_some_and(|s| crate::content::goat_horn::instrument(s.item).is_some());
         let ticks = ticks + 1;
-        self.hands.tooting =
-            (held && there && !self.vitals.is_dead() && ticks < crate::content::goat_horn::USE_TICKS).then_some(ticks);
+        self.hands.tooting = (held && there && !self.vitals.is_dead() && ticks < crate::content::goat_horn::USE_TICKS)
+            .then_some((hand, ticks));
     }
 
     /// v1.0 final Track F4: a blown goat horn is held up (Java's
@@ -423,7 +429,7 @@ impl PlayerSession {
         }
         self.vitals.death = None;
         self.vitals.killer = None;
-        self.vitals.totems_used = self.vitals.totems_used.wrapping_add(1);
+        self.vitals.use_totem();
         self.vitals.health = 1.0;
         self.vitals.effects.clear();
         for (effect, amplifier, ticks) in
@@ -495,9 +501,19 @@ impl PlayerSession {
     /// brush; 140 a goat horn), which a resource pack's item models read
     /// (`using_item`, `use_duration`, `use_cycle`, `crossbow/pull`).
     pub fn item_in_use(&self, selected: usize) -> Option<(Stack, u32, u32)> {
-        use crate::inventory::OFFHAND;
+        let (slot, used, duration) = self.use_slot(selected)?;
+        let stack = if slot == OFFHAND { self.inventory.offhand } else { self.inventory.get(slot) }?;
+        Some((stack, used, duration))
+    }
+
+    /// The slot of the item in use (`OFFHAND` for the off-hand's), the ticks
+    /// so far and its use duration.
+    fn use_slot(&self, selected: usize) -> Option<(usize, u32, u32)> {
         let hand = |h: Hand| if h == Hand::Off { OFFHAND } else { selected };
-        let (slot, used, duration) = if let Some(slot) = self.drawing_slot() {
+        if let Some(u) = self.hands.shown {
+            return Some((if u.off { OFFHAND } else { selected }, u.ticks, u.duration));
+        }
+        Some(if let Some(slot) = self.drawing_slot() {
             (slot, self.draw_ticks().unwrap_or(0), 72_000)
         } else if let Some((slot, used)) = self.weapon_use() {
             (slot, used, 72_000)
@@ -509,13 +525,58 @@ impl PlayerSession {
             (hand(h), used, 1200)
         } else if let Some((slot, off, used)) = self.brush_use() {
             (if off { OFFHAND } else { slot }, used, 200)
+        } else if let Some((slot, off, used)) = self.bundle_in_hand() {
+            (if off { OFFHAND } else { slot }, used, super::bundles::USE_TICKS)
         } else {
-            let used = self.hands.tooting?;
-            let main = self.inventory.get(selected).is_some_and(|s| s.item == Item::GOAT_HORN);
-            (if main { selected } else { OFFHAND }, used, 140)
-        };
+            let (h, used) = self.hands.tooting?;
+            (hand(h), used, crate::content::goat_horn::USE_TICKS)
+        })
+    }
+
+    /// v1.14 Track 7: the item in use as the hands draw it: Java's
+    /// `isUsingItem` with `getUseItemRemainingTicks`, `getUsedItemHand` and
+    /// the item's `ItemUseAnimation`.
+    pub fn using(&self, selected: usize) -> Option<Using> {
+        if self.hands.shown.is_some() {
+            return self.hands.shown;
+        }
+        let (slot, used, duration) = self.use_slot(selected)?;
         let stack = if slot == OFFHAND { self.inventory.offhand } else { self.inventory.get(slot) }?;
-        Some((stack, used, duration))
+        Using::new(&stack, slot == OFFHAND, used, duration)
+    }
+
+    /// v1.14 Track 7: what the host says this player is using, on a LAN
+    /// guest, whose own copy of a player runs none of these uses.
+    pub fn show_using(&mut self, using: Option<Using>) {
+        self.hands.shown = using;
+    }
+
+    /// v1.14 Track 7: whether the use button holds an item up
+    /// (`InteractionResult.CONSUME`) rather than swinging an arm, as far as
+    /// a LAN guest can tell: the selected stack, or the off-hand's behind an
+    /// empty hand, a sword or a tool that leaves the click to it.
+    pub fn held_up_by_use(&self, selected: usize, world: &crate::world::World, sneaking: bool) -> bool {
+        use crate::item::ToolKind;
+        if self.block_takes_use(selected, world, sneaking) {
+            return false;
+        }
+        let held_up = |s: Stack| !matches!(UseAnimation::of(s.item), UseAnimation::None | UseAnimation::Bundle);
+        let main = self.inventory.get(selected);
+        let passes = main
+            .is_none_or(|s| matches!(s.item.as_tool(), Some((ToolKind::Sword | ToolKind::Pickaxe | ToolKind::Axe, _))));
+        main.is_some_and(held_up) || passes && self.inventory.offhand.is_some_and(held_up)
+    }
+
+    /// v1.14 Track 7: looking through a spyglass, on a LAN guest too (Java's
+    /// `isScoping`, for the view).
+    pub fn view_scoping(&self) -> bool {
+        self.view_scoping_ticks().is_some()
+    }
+
+    /// v1.14 Track 7: ticks the spyglass looked through has been up.
+    pub fn view_scoping_ticks(&self) -> Option<u32> {
+        let shown = self.hands.shown.filter(|u| u.animation == UseAnimation::Spyglass).map(|u| u.ticks);
+        shown.or(self.hands.scoping.map(|(_, t)| t))
     }
 
     /// The item an eat or drink would use right now: the main hand's if it

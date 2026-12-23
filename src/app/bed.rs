@@ -401,8 +401,10 @@ impl Game {
         if self.host_here() && self.credits.is_none() {
             self.show_popup(line);
         }
-        for (name, _) in self.agents.players.iter().filter(|(_, b)| b.active) {
-            if !self.pads.show_overlay(name, line) {
+        for (name, bot) in self.agents.players.iter_mut().filter(|(_, b)| b.active) {
+            if self.pads.seated(name) {
+                bot.view.bar.show(voxelcraft::text::Text::plain(line));
+            } else {
                 self.lan.show_overlay(name, line);
             }
         }
@@ -459,16 +461,11 @@ fn sleep_stat(straw: bool) -> Custom {
     if straw { Custom::SleepInStrawBed } else { Custom::SleepInBed }
 }
 
-/// `Hud.extractSleepOverlay` over a player's view, and how to get up
-/// (Java's Leave Bed button). Returns whether anything was drawn.
-pub(super) fn sleep_ui(ui: &mut Ui, session: &PlayerSession, hint: &str) -> bool {
-    let Some(colour) = sleep::overlay_colour(session.sleep_ticks(), u32::from(session.waking)) else { return false };
+/// `Hud.extractSleepOverlay` over a player's view.
+pub(super) fn sleep_ui(ui: &mut Ui, session: &PlayerSession) {
+    let Some(colour) = sleep::overlay_colour(session.sleep_ticks(), u32::from(session.waking)) else { return };
     let (sw, sh) = ui.size();
     ui.rect(0.0, 0.0, sw, sh, colour);
-    if session.sleeping.is_some() {
-        ui.text(((sw - Ui::text_width(hint)) / 2.0).floor(), (sh / 2.0 + 4.0).floor(), hint, WHITE);
-    }
-    true
 }
 
 pub(super) fn is_straw(b: Option<Block>) -> bool {

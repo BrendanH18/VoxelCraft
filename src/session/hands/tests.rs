@@ -456,3 +456,21 @@ fn combat_statistics_track_resisted_shield_dealt_and_round_trip() {
     assert_eq!(loaded.get(Custom::DamageDealtAbsorbed), s.stats.get(Custom::DamageDealtAbsorbed));
     assert_eq!(loaded.get(Custom::DamageDealtResisted), s.stats.get(Custom::DamageDealtResisted));
 }
+
+/// A LAN guest's guess at `Minecraft.startUseItem`: what it holds up doesn't
+/// swing the arm, but a chest opens before any of it.
+#[test]
+fn a_chest_in_front_takes_the_click_from_the_shield() {
+    let mut w = world();
+    let mut s = session();
+    let sword = Item::tool(crate::item::ToolKind::Sword, crate::item::Tier::Iron);
+    s.inventory.slots[0] = Some(Stack::new(sword, 1));
+    s.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
+    assert!(s.held_up_by_use(0, &w, false));
+    w.set_block(P + IVec3::new(2, 1, 0), Block::CHEST);
+    assert!(!s.held_up_by_use(0, &w, false), "opens it, with a swing");
+    assert!(s.held_up_by_use(0, &w, true), "sneaking raises the shield");
+    // A block in the main hand is placed before the shield is asked.
+    s.inventory.slots[0] = Some(Stack::new(Block::STONE, 1));
+    assert!(!s.held_up_by_use(0, &w, true));
+}

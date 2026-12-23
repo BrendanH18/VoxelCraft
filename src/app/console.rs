@@ -13,6 +13,9 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 #[derive(Default)]
 pub(super) struct Console {
     pub open: bool,
+    /// v1.14 Track 7: the open chat is a sleeper's, with Leave Bed
+    /// ([`super::in_bed`]).
+    pub in_bed: bool,
     pub input: String,
     pub history: Vec<String>,
     pub history_index: Option<usize>,
@@ -372,6 +375,16 @@ impl Game {
         self.set_grab(false);
     }
 
+    pub(super) fn close_console(&mut self) {
+        self.console.clear_suggestions();
+        self.console.open = false;
+        // `ChatComponent.resetChatScroll` when the chat closes.
+        self.console.scroll = 0;
+        self.console.new_since_scroll = false;
+        // The death screen under it needs the mouse.
+        self.set_grab(!self.session.vitals.is_dead());
+    }
+
     /// Enter in the console: chat, or a command as the host.
     pub(super) fn submit_line(&mut self, input: String) {
         // Java's server refuses chat and commands from a player whose
@@ -504,14 +517,11 @@ impl Game {
             return true;
         }
         match code {
+            // `InBedChatScreen.onClose`.
+            KeyCode::Escape if self.console.in_bed => self.leave_bed(),
             KeyCode::Escape => {
-                self.console.clear_suggestions();
                 self.console.leave(false, self.settings.chat.drafts);
-                self.console.open = false;
-                // `ChatComponent.resetChatScroll` when the chat closes.
-                self.console.scroll = 0;
-                self.console.new_since_scroll = false;
-                self.set_grab(true);
+                self.close_console();
             }
             KeyCode::Enter | KeyCode::NumpadEnter => {
                 self.console.clear_suggestions();
@@ -853,6 +863,7 @@ impl Game {
         draw_chat(ui, &self.settings, &rows, &view);
         ui.rect(2.0, h - 14.0, w - 4.0, 12.0, crate::render::ui::shade(self.settings.background_opacity(0.5)));
         self.console.draw_input(ui);
+        self.leave_bed_ui(ui);
         // Don't let text behind the popup show a tooltip over the choices.
         if self.suggestion_under_mouse().is_none() {
             self.chat_overlay_ui(ui);

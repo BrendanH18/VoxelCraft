@@ -242,8 +242,7 @@ impl Game {
         let (look_pos, _) = self.camera.view(&self.world, p.eye(), p.forward());
         let (yaw, pitch) = p.java_rotation();
         let front = self.camera == voxelcraft::camera::CameraMode::Front;
-        let modifier = super::fov_effects(p.fov_modifier(1.0), self.settings.fov_effects).max(0.1);
-        let fov = voxelcraft::camera::view_fov(self.settings.fov, modifier);
+        let fov = self.view.drawn_fov.get().unwrap_or(self.settings.fov);
         BarView {
             waypoints: &self.locator.here,
             xp: self.locator.xp,
@@ -266,12 +265,13 @@ impl Game {
         session: &'a voxelcraft::session::PlayerSession,
     ) -> Option<BarView<'a>> {
         let waypoints = self.locator.seats.get(name)?;
+        let fov = self.agents.players.get(name).and_then(|b| b.view.drawn_fov.get()).unwrap_or(self.settings.fov);
         let p = &session.player;
         let (yaw, pitch) = p.java_rotation();
         Some(BarView {
             waypoints,
             xp: self.locator.seat_xp.get(name).copied().unwrap_or_default(),
-            camera: Camera { pos: p.eye(), yaw, pitch, fov: self.settings.fov },
+            camera: Camera { pos: p.eye(), yaw, pitch, fov },
             own: self.camera_uuid(name, session),
             feet: p.pos,
             jumping: self.jump_charging(p.vehicle),

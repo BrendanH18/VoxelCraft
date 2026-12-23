@@ -422,8 +422,12 @@ pub struct Vitals {
     /// rolled them for silverfish (`InfestedMobEffect.onMobHurt`); v1.0 R2:
     /// adapters roll them as each hit lands. Not saved.
     pub infested_hits: u8,
-    /// v1.0 Track 9: totems of undying used, for the game event. Not saved.
+    /// v1.0 Track 9: totems of undying used, for the view the last one spins
+    /// up over. Not saved.
     pub totems_used: u32,
+    /// v1.14 Track 7: ticks the last totem's burst still lasts
+    /// ([`crate::world::World::player_totem`]). Not saved.
+    pub totem_burst: u8,
     /// v1.0 R2 / v1.3 Track 4 (PLY-03a): `DAMAGE_TAKEN`, `DAMAGE_ABSORBED`
     /// and `DAMAGE_RESISTED` awards (tenths, rounded per hit) not yet added
     /// to the session's statistics
@@ -484,6 +488,7 @@ impl Default for Vitals {
             freeze_tick: 0,
             infested_hits: 0,
             totems_used: 0,
+            totem_burst: 0,
             damage_stats: [0; 3],
         }
     }
@@ -1258,6 +1263,12 @@ impl Vitals {
     pub fn reset_fall(&mut self) {
         self.critical_fall_distance = 0.0;
         self.previous_fall_y = None;
+    }
+
+    /// A totem of undying was used up (entity event 35 for everyone near).
+    pub fn use_totem(&mut self) {
+        self.totems_used = self.totems_used.wrapping_add(1);
+        self.totem_burst = crate::particles::TOTEM_TICKS;
     }
 
     /// Full health and air, alive, no experience, nothing pending. v1.7

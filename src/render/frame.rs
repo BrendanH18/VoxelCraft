@@ -93,6 +93,10 @@ impl Renderer {
             pass.set_bind_group(0, mask, &[]);
             pass.draw(0..3, 0..1);
         }
+        pass.phase = Phase::Names;
+        pass.set_bind_group(0, group, &[]);
+        pass.set_bind_group(1, &self.blocks_bg, &[]);
+        self.entities.draw_names(pass);
     }
 
     pub(super) fn draw_held(&self, pass: &mut Pass<'_>) {

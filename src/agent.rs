@@ -1294,12 +1294,8 @@ impl Agent {
             self.session.inventory.armor.map(|s| s.map(|s| s.item)),
             self.session.event_source(),
         );
-        world.player_totems(
-            self.session.id,
-            self.session.player.pos,
-            self.session.vitals.totems_used,
-            self.session.event_source(),
-        );
+        let source = self.session.event_source();
+        world.player_totem(&self.session.player, &mut self.session.vitals.totem_burst, source);
         let moved = (self.session.player.pos - before).with_y(0.0).length();
         let env = simulation::survival::Env {
             respiration: crate::enchant::armor_level(
@@ -1583,11 +1579,6 @@ impl Agent {
     /// Fraction of the current bite chewed, for the HUD.
     pub fn eating(&self) -> f32 {
         self.bite as f32 / EAT_TICKS as f32
-    }
-
-    /// Shows a remote player's eating progress (0..1) on this copy (LAN clients).
-    pub fn show_eating(&mut self, fraction: f32) {
-        self.bite = (fraction.clamp(0.0, 1.0) * EAT_TICKS as f32) as _;
     }
 
     /// The targeted enchanting table and its offers for the held item.

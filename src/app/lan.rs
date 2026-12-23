@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use voxelcraft::agent::{Agent, Command};
+use voxelcraft::content::item_use::Using;
 use voxelcraft::entity::player_model::ModelParts;
 use voxelcraft::entity::player_skin::{ArmModel, PlayerSkin};
 use voxelcraft::entity::{MobKind, motion};
@@ -141,6 +142,10 @@ pub(super) struct Peer {
     skins_sent: BTreeMap<String, (u64, ArmModel)>,
     /// v1.12 Track 1: the player list this client last got (its key).
     player_list_sent: Option<u64>,
+    /// v1.14 Track 7: its round trips, measured once it has joined, and
+    /// whether it has the others'.
+    pub(super) round_trip: Option<voxelcraft::lan::latency::RoundTrip>,
+    pub(super) latencies_sent: bool,
     /// v1.7 Track 5: the border, tick state and `/fillbiome` cells this
     /// client last got (revision and level).
     border_sent: Option<(u32, Dimension, Option<i64>)>,
@@ -167,6 +172,14 @@ pub(super) struct Peer {
 impl Peer {
     pub(super) fn profile_name(&self) -> Option<&str> {
         self.profile.as_deref()
+    }
+
+    /// v1.14 Track 7: sends this guest `packet`, or drops a guest it can't
+    /// reach.
+    pub(super) fn send(&mut self, packet: Packet) {
+        if let Err(e) = self.connection.send(packet) {
+            self.connection.close(&e.to_string());
+        }
     }
 
     /// v1.8 Track 7: the view distance this guest asked for (chunks).
@@ -332,6 +345,8 @@ impl Peer {
             pots_sent: None,
             skins_sent: BTreeMap::new(),
             player_list_sent: None,
+            round_trip: None,
+            latencies_sent: false,
             border_sent: None,
             tick_sent: None,
             biomes_sent: None,
@@ -584,9 +599,9 @@ impl Lan {
     pub(super) fn has_peers(&self) -> bool {
         !self.peers.is_empty()
     }
-    /// Each LAN player's profile with what it is breaking and its eating progress.
-    pub(super) fn bodies(&self) -> impl Iterator<Item = (&str, Option<(IVec3, f32)>, f32)> {
-        self.peers.iter().filter_map(|p| Some((p.profile.as_deref()?, p.body.breaking(), p.body.eating())))
+    /// Each LAN player's profile with what it is breaking.
+    pub(super) fn bodies(&self) -> impl Iterator<Item = (&str, Option<(IVec3, f32)>)> {
+        self.peers.iter().filter_map(|p| Some((p.profile.as_deref()?, p.body.breaking())))
     }
 }
 
@@ -805,6 +820,9 @@ fn state(agent: &Agent, name: &str) -> Value {
         "food":agent.session.vitals.hunger.food,"saturation":agent.session.vitals.hunger.saturation,"exhaustion":agent.session.vitals.hunger.exhaustion,
         "death":agent.session.vitals.death,"xp":agent.session.vitals.xp.serialize(),"effects":agent.session.vitals.effects.serialize(),"sleep":agent.session.sleeping,"vehicle":agent.session.player.vehicle,
         "respawns":agent.session.respawns,"drawing":agent.session.drawing_slot(),"consuming":agent.session.consuming(),
+        // v1.14 Track 7: what the guest's own hands hold up, and how many
+        // totems have saved them (one more spins up over their view).
+        "use":agent.session.using(agent.selected).map(Using::to_json),"totems":agent.session.vitals.totems_used,
         "glide":agent.session.player.fall_flying,"glide_ticks":agent.session.player.fall_fly_ticks,
         // v1.0 round 2 R1: the bed a sleeper lies in and Riptide's spin, for their poses.
         "bed":bed_json(&agent.session.player),"spin":agent.session.player.spin_attack,
@@ -838,17 +856,9 @@ fn stack_appearance(stack: Option<Stack>) -> String {
         stack
     }))
 }
-fn state_lite(
-    agent: &Agent,
-    name: &str,
-    swing: Option<f32>,
-    off_swing: Option<f32>,
-    draw: Option<u32>,
-    draw_off: bool,
-    eating: f32,
-) -> Value {
+fn state_lite(agent: &Agent, name: &str, swing: Option<f32>, off_swing: Option<f32>, using: Option<Using>) -> Value {
     let p = agent.session.player.pos;
-    json!({"swing":swing.map(|t| r3(t as f64)),"off_swing":off_swing.map(|t| r3(t as f64)),"draw":draw,"draw_off":draw_off,"eat":r3(eating as f64),"id":agent.session.id.0,"name":name,"pos":[r3(p.x), r3(p.y), r3(p.z)],"vel":[0.0, 0.0, 0.0],
+    json!({"swing":swing.map(|t| r3(t as f64)),"off_swing":off_swing.map(|t| r3(t as f64)),"use":using.map(Using::to_json),"id":agent.session.id.0,"name":name,"pos":[r3(p.x), r3(p.y), r3(p.z)],"vel":[0.0, 0.0, 0.0],
         "yaw":r3(agent.session.player.yaw as f64),"pitch":r3(agent.session.player.pitch as f64),"ground":agent.session.player.on_ground,
         "flying":agent.session.player.flying,"sneak":agent.session.player.sneaking,"mode":agent.session.mode.name(),"selected":agent.selected,
         // v1.14 Track 8: for the dust of their sprint.
@@ -939,6 +949,7 @@ fn apply(agent: &mut Agent, v: &Value) {
         agent.session.vitals.xp = xp;
     }
     agent.session.vitals.time_since_rest = v["time_since_rest"].as_u64().unwrap_or(0).min(i32::MAX as u64) as u32;
+    agent.session.vitals.totems_used = v["totems"].as_u64().unwrap_or(0) as u32;
     agent.session.vitals.ticks_frozen = v["ticks_frozen"].as_u64().unwrap_or(0).min(140) as u16;
     // v1.8 Track 6: the host's `/attribute` changes (none from older hosts
     // and in other players' lite states).
@@ -982,6 +993,8 @@ fn apply(agent: &mut Agent, v: &Value) {
     if v["fire"] == true {
         agent.session.vitals.ignite(1.0);
     }
+    // v1.14 Track 7: the item in use, which this copy doesn't use itself.
+    agent.session.show_using(Using::from_json(&v["use"]));
 }
 
 impl Game {
@@ -1255,6 +1268,13 @@ impl Game {
                     Packet::Waypoint(p) => self.receive_waypoint(&p),
                     // v1.12 Track 1: everyone on the host's list.
                     Packet::PlayerList(list) => self.across.tab = Some(list),
+                    Packet::Latencies(list) => self.across.latency.receive(list),
+                    // Sent straight back, as `handleKeepAlive` does.
+                    Packet::KeepAlive(id) => {
+                        if let Some(client) = &mut self.lan.client {
+                            let _ = client.send(Packet::KeepAlive(id));
+                        }
+                    }
                     Packet::Dialog(shown) => {
                         let shown = match shown.map(|s| serde_json::from_str::<Value>(&s)) {
                             None => None,
@@ -1623,6 +1643,11 @@ impl Game {
             peer.last_action = Instant::now();
         }
         match packet {
+            Packet::KeepAlive(id) => {
+                if let Some(trip) = &mut peer.round_trip {
+                    trip.answered(id, Instant::now());
+                }
+            }
             Packet::Input(input) => {
                 if input.sequence > peer.input.sequence {
                     // v1.11 Track 2: a change of keys is an action
@@ -1740,6 +1765,7 @@ impl Game {
             p @ (Packet::Input(_)
             | Packet::Chat(_)
             | Packet::Skin { .. }
+            | Packet::KeepAlive(_)
             | Packet::CommandSuggestion { .. }
             | Packet::ModMessage { .. }
             | Packet::CustomClick { .. }) => self.peer_packet(peer, p),
@@ -1987,6 +2013,13 @@ impl Game {
                 self.credits_done(&name);
             }
             "lectern_close" => peer.lectern = Default::default(),
+            // v1.14 Track 7: Leave Bed.
+            "leave_bed" => {
+                let name = peer.profile.as_deref().unwrap();
+                if let Some(bot) = self.agents.players.get_mut(name) {
+                    bot.agent.session.sleeping = None;
+                }
+            }
             // v0.15 Track B: the book editor and lectern buttons, through
             // the same CLI commands and session rules.
             c if c.starts_with("book ") || c.starts_with("lectern ") => {
@@ -2607,6 +2640,7 @@ impl Game {
             }
         }
         self.send_player_lists();
+        self.tick_latency();
         self.send_lan_state_here();
         for i in 0..self.levels.len() {
             if self.levels[i].attended() {
@@ -2636,7 +2670,6 @@ impl Game {
         host.inventory = self.session.inventory.clone();
         host.vitals = self.session.vitals.clone();
         host.sleeping = self.session.sleeping;
-        let host_eating = (self.body.actions.eat_timer / super::EAT_TIME) as f32;
         // v1.0 gap Track 8e: a host watching the credits has left the level
         // (`ServerPlayer.showEndCredits`), so guests don't see them. v1.10
         // Track 1: nor do guests in another level.
@@ -2650,36 +2683,25 @@ impl Game {
             v
         };
         let host_look = (self.settings.model_parts, self.settings.left_handed);
-        let host_draw_off = self.session.drawing_slot() == Some(voxelcraft::inventory::OFFHAND);
         let players: Vec<_> = std::iter::once(look(
             state_lite(
                 &host,
                 &self.lan.profile,
                 self.hand.swing_time(),
                 self.hand.off_swing_time(),
-                self.session.draw_ticks(),
-                host_draw_off,
-                host_eating,
+                self.session.using(self.body.actions.selected),
             ),
             host_look,
         ))
         .filter(|_| host_here)
         .chain(self.agents.players.iter().filter(|(_, b)| b.active).map(|(n, b)| {
-            let eating = self
-                .pad_view(n)
-                .map(|p| p.eating)
-                .or_else(|| self.lan.bodies().find(|x| x.0 == n).map(|x| x.2))
-                .unwrap_or_else(|| b.agent.eating());
-            let draw_off = b.agent.session.drawing_slot() == Some(voxelcraft::inventory::OFFHAND);
             look(
                 state_lite(
                     &b.agent,
                     n,
                     b.hand.swing_time(),
                     b.hand.off_swing_time(),
-                    b.agent.session.draw_ticks(),
-                    draw_off,
-                    eating,
+                    b.agent.session.using(b.agent.selected),
                 ),
                 b.look,
             )
@@ -3290,6 +3312,7 @@ impl Game {
         let seed = generator.seed;
         self.dimension = generator.dimension;
         self.arrival = None;
+        self.view.arrive();
         self.world = World::new_remote(Arc::new(generator), self.settings.render_distance);
         self.lan.predictions.clear();
         self.lan.predicted_eating = None;
@@ -3443,10 +3466,13 @@ impl Game {
             self.tick_particles();
             // v1.0 gap Track 1: Darkness's blend and pulse run on the client.
             self.session.vitals.effects.tick_client_view();
-            // The client doesn't track portal time; nausea comes from the host.
+            // The host counts this player's trip; the purple is the client's.
+            let touching = super::view::touches_nether_portal(&self.world, &self.session);
+            self.portal_seen = self.view.touch_portal(touching);
+            let in_portal = self.portal_effect();
             let nausea =
                 self.session.vitals.effects.get(voxelcraft::simulation::effects::Effect::Nausea).map(|e| e.ticks);
-            self.distortion.tick(nausea, false);
+            self.view.distortion.tick(nausea, in_portal);
             self.tick_lightmap_clock();
             if self.lan.predictions.len() > 128 {
                 self.lan.lost = Some("Server stopped acknowledging input".into());
@@ -3537,7 +3563,7 @@ impl Game {
         let respawned = self.lan.respawns.zip(respawns).is_some_and(|(seen, now)| seen != now);
         self.lan.respawns = respawns;
         if respawned {
-            self.distortion.reset();
+            self.view.distortion.reset();
         }
         // v1.14 Track 9: and what it sees through turns it.
         let (yaw, pitch) = if respawned || own.session.camera.is_some() {
@@ -3558,11 +3584,14 @@ impl Game {
         // v1.0 gap Track 1: the client's own Darkness blend and tick count.
         self.session.vitals.effects.keep_client_view(&previous, !self.lan.ready);
         self.session.sleeping = own.session.sleeping;
+        let shown = snapshot["self"].get("use").and_then(Using::from_json);
+        self.session.show_using(shown);
         // R11f: the parrots the host keeps on this player's shoulders.
         self.session.shoulders.variants = own.session.shoulders.variants;
         if !self.lan.ready {
             self.body.actions.selected = own.selected;
             self.previous_eye = self.session.player.eye();
+            self.view.meet();
         }
         let seated = self.session.player.vehicle.is_some() || self.session.camera.is_some();
         // Carry the host's draw through the queue: with every use press
@@ -3808,8 +3837,6 @@ impl Game {
                 apply(&mut bot.agent, p);
                 bot.hand.set_swing_time(p["swing"].as_f64().map(|t| t as f32));
                 bot.hand.set_off_swing_time(p["off_swing"].as_f64().map(|t| t as f32));
-                bot.lan_draw = p["draw"].as_u64().map(|t| (t as u32, p["draw_off"] == true));
-                bot.agent.show_eating(p["eat"].as_f64().unwrap_or(0.0) as f32);
                 bot.id = voxelcraft::entity::PlayerId(p["id"].as_u64().unwrap_or(0) as u32);
                 // v1.0 R17c: their outer layers and main arm (older hosts
                 // send neither: Java's defaults).
@@ -4984,11 +5011,14 @@ fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, generator: &Gener
 #[cfg(test)]
 mod spectator_tests;
 #[cfg(test)]
+mod view_tests;
+#[cfg(test)]
 mod workstation_tests;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use voxelcraft::content::item_use::UseAnimation;
 
     fn temp_saves_dir() -> (PathBuf, PathBuf) {
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
@@ -5308,11 +5338,15 @@ mod tests {
     #[test]
     fn lan_player_offhand_and_illusioner_images_round_trip() {
         let a = Agent::new(DVec3::new(1.0, 64.0, 2.0));
-        let v = state_lite(&a, "Guest", Some(0.1), Some(0.2), Some(12), true, 0.0);
+        let using = Using { animation: UseAnimation::Bow, off: true, ticks: 12, duration: 72_000 };
+        let v = state_lite(&a, "Guest", Some(0.1), Some(0.2), Some(using));
         assert_eq!(v["swing"], json!(0.1));
         assert_eq!(v["off_swing"], json!(0.2));
-        assert_eq!(v["draw"], json!(12));
-        assert_eq!(v["draw_off"], json!(true));
+        let mut copy = Agent::new(DVec3::ZERO);
+        apply(&mut copy, &v);
+        assert_eq!(copy.session.using(copy.selected), Some(using));
+        apply(&mut copy, &state_lite(&a, "Guest", None, None, None));
+        assert_eq!(copy.session.using(copy.selected), None, "let go");
         let il = parse_illusion(&json!([
             2,
             [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]],
@@ -5378,7 +5412,7 @@ mod tests {
                 let snapshot = json!({
                     "sequence": sequence,
                     "self": state(&original, "Guest"),
-                    "players": [state_lite(&original, "Scribe", None, None, None, false, 0.0)],
+                    "players": [state_lite(&original, "Scribe", None, None, None)],
                 });
                 let (snapshot, _) = fit_state(snapshot);
                 let snapshot = snapshot.expect("tick state fits throughout inventory transfer");
@@ -5450,7 +5484,7 @@ mod tests {
         p.inventory.slots[5] = Some(crate::inventory::Stack::new(crate::item::Item::DIAMOND, 64));
         p.inventory.armor[0] = Some(crate::inventory::Stack::new(crate::item::Item::BONE, 1));
         p.player.sneaking = true;
-        let lite = state_lite(&p, "Remote", Some(0.1), None, None, false, 0.5);
+        let lite = state_lite(&p, "Remote", Some(0.1), None, None);
         assert!(lite.get("inventory").is_none(), "no inventory for others");
         let mut copy = Agent::new(DVec3::ZERO);
         apply(&mut copy, &lite);
@@ -5460,7 +5494,6 @@ mod tests {
         assert!(copy.player.sneaking);
         assert_eq!(copy.player.pos, p.player.pos);
         assert_eq!(lite["swing"], 0.1);
-        assert_eq!(lite["eat"], 0.5);
     }
     /// v1.0 gap track 6d: another player's held stack keeps what its
     /// glint depends on (enchantments, a lodestone), so a LAN player's
@@ -5475,7 +5508,7 @@ mod tests {
         p.inventory.slots[0] = Some(sword);
         p.inventory.offhand = Some(sword);
         let mut copy = Agent::new(DVec3::ZERO);
-        apply(&mut copy, &state_lite(&p, "Remote", None, None, None, false, 0.0));
+        apply(&mut copy, &state_lite(&p, "Remote", None, None, None));
         assert_eq!(copy.inventory.get(0), Some(sword));
         assert!(copy.inventory.get(0).is_some_and(|s| s.has_foil()));
         assert!(copy.inventory.offhand.is_some_and(|s| s.has_foil()));
@@ -5557,7 +5590,7 @@ mod tests {
         sync_inventory(&mut inventory::Sender::default(), &mut receiver, &original.inventory);
         assert_eq!(receiver.current, original.inventory);
         assert_eq!(receiver.current.get(0).unwrap().bundle_contents(), [helmet, book]);
-        let frame = Packet::State(state_lite(&original, "Scribe", None, None, None, false, 0.0)).encode().unwrap();
+        let frame = Packet::State(state_lite(&original, "Scribe", None, None, None)).encode().unwrap();
         let Packet::State(lite) = Packet::decode(&frame[4..]).unwrap() else { panic!("wrong packet") };
         let mut copy = Agent::new(DVec3::ZERO);
         apply(&mut copy, &lite);

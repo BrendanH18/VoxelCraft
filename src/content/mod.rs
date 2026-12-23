@@ -22,11 +22,15 @@ pub mod ice_ball;
 pub mod interaction;
 pub mod item_display;
 pub mod item_models;
+/// v1.14 Track 7: how an item in use is held.
+pub mod item_use;
 pub mod mining;
 pub mod model_art;
 /// v1.12 Track 4: the mount screen's empty-slot sprites.
 pub mod mount_slots;
 pub mod placement;
+// v1.14 Track 7: the pictures laid over a whole view.
+pub mod screen_art;
 pub mod spawn_egg;
 pub mod spyglass;
 pub mod trim;

@@ -23,6 +23,8 @@ pub(super) struct EntityPass {
     pub(super) blended: super::blend::Triangles,
     /// Vertices before this index are opaque.
     opaque: u32,
+    /// v1.14 Track 7: the name tags' vertices, after the blended ones.
+    names: [std::ops::Range<u32>; 2],
     pub(super) shadow_only: usize,
     skin: wgpu::BindGroup,
     buffer: wgpu::Buffer,
@@ -64,6 +66,8 @@ struct Pipelines {
     /// Alpha-blended, depth-tested but not depth-written (slime shells and
     /// ground shadows).
     translucent: wgpu::RenderPipeline,
+    /// v1.14 Track 7: the blended parts of name tags, through walls and not.
+    names: [wgpu::RenderPipeline; 2],
 }
 
 impl super::pipelines::Retarget for EntityPass {
@@ -263,9 +267,25 @@ impl EntityPass {
                     label,
                     entry_point,
                     buffer.clone(),
-                    !blend,
+                    (!blend, wgpu::CompareFunction::Greater),
                     state,
                     cull,
+                )
+            };
+            let name = |label, compare| {
+                let state = Some(wgpu::BlendState::ALPHA_BLENDING);
+                let buffer = vertices.clone();
+                Self::pipeline(
+                    device,
+                    &layout,
+                    &shader,
+                    format,
+                    label,
+                    "vs_main",
+                    buffer,
+                    (false, compare),
+                    state,
+                    true,
                 )
             };
             Pipelines {
@@ -273,6 +293,10 @@ impl EntityPass {
                 skinned: make("entity skinned boxes", "vs_skinned", &skinned_instances, false, false),
                 meshes: make("entities", "vs_main", &vertices, false, true),
                 translucent: make("translucent entities", "vs_main", &vertices, true, true),
+                names: [
+                    name("name tags through walls", wgpu::CompareFunction::Always),
+                    name("name tags", wgpu::CompareFunction::Greater),
+                ],
             }
         };
         let capacity = 4096;
@@ -286,6 +310,7 @@ impl EntityPass {
             box_capacity,
             box_count: 0,
             opaque: 0,
+            names: Default::default(),
             shadow_only: 0,
             blended: Default::default(),
             skin,
@@ -322,7 +347,7 @@ impl EntityPass {
         label: &str,
         entry_point: &str,
         buffer: wgpu::VertexBufferLayout<'_>,
-        depth_write: bool,
+        (depth_write, depth_compare): (bool, wgpu::CompareFunction),
         blend: Option<wgpu::BlendState>,
         cull: bool,
     ) -> wgpu::RenderPipeline {
@@ -340,7 +365,7 @@ impl EntityPass {
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
                 depth_write_enabled: Some(depth_write),
-                depth_compare: Some(wgpu::CompareFunction::Greater),
+                depth_compare: Some(depth_compare),
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
@@ -484,6 +509,17 @@ impl EntityPass {
         pass.draw(0..self.opaque, 0..1);
     }
 
+    /// v1.14 Track 7: the name tags, over everything in the world
+    /// (`FeatureRenderDispatcher.executeAlwaysOnTop`).
+    pub(super) fn draw_names(&self, pass: &mut super::submission::Pass<'_>) {
+        for (pipeline, range) in self.pipelines.names.iter().zip(&self.names).filter(|(_, r)| !r.is_empty()) {
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(2, &self.skin, &[]);
+            pass.set_vertex_buffer(0, self.buffer.slice(..));
+            pass.draw(range.clone(), 0..1);
+        }
+    }
+
     pub(super) fn bind_blended(&self, pass: &mut super::submission::Pass<'_>) {
         pass.set_pipeline(&self.pipelines.translucent);
         pass.set_bind_group(2, &self.skin, &[]);
@@ -595,7 +631,8 @@ impl Renderer {
         // ground shadows) in their own list, so both go up as they are and
         // the translucent pipeline draws the second range.
         let (opaque, blended) = (&mesh[..], mesh.translucent());
-        let total = opaque.len() + blended.len();
+        let names = mesh.names();
+        let total = opaque.len() + blended.len() + names[0].len() + names[1].len();
         if total > e.capacity {
             e.capacity = total.next_power_of_two();
             e.buffer = EntityPass::create_buffer(
@@ -610,6 +647,15 @@ impl Renderer {
         if !blended.is_empty() {
             let offset = std::mem::size_of_val(opaque) as u64;
             self.queue.write_buffer(&e.buffer, offset, bytemuck::cast_slice(blended));
+        }
+        let mut end = opaque.len() + blended.len();
+        for (list, range) in names.iter().zip(&mut e.names) {
+            if !list.is_empty() {
+                let offset = (end * std::mem::size_of::<EntityVertex>()) as u64;
+                self.queue.write_buffer(&e.buffer, offset, bytemuck::cast_slice(list));
+            }
+            *range = end as u32..(end + list.len()) as u32;
+            end += list.len();
         }
         e.opaque = opaque.len() as u32;
         let [plain, skins, triangles] = &mut e.caster_runs;

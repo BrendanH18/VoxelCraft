@@ -113,6 +113,14 @@ impl PlayerSession {
         self.weapons.using
     }
 
+    /// v1.14 Track 7: `LivingEntity.getTicksSinceLastKineticHitFeedback`,
+    /// for the jolt of a charged spear that hit (`SpearAnimations`); `None`
+    /// before the first hit.
+    pub fn ticks_since_kinetic_hit(&self) -> Option<u32> {
+        let last = self.weapons.last_feedback;
+        (last > 0).then(|| self.weapons.clock.saturating_sub(last).min(u64::from(u32::MAX)) as u32)
+    }
+
     pub(super) fn cancel_weapon_charge(&mut self) {
         self.weapons.using = None;
     }

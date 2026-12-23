@@ -151,7 +151,7 @@ const COVERAGE: &[(&str, &str)] = &[
     ("world.entity.Entity.vibrationAndSoundEffectsFromBlock", "posted: sculk player_moved, sculk_events (step)"),
     ("world.entity.LightningBolt.tick", "posted: entity lightning"),
     ("world.entity.LivingEntity.actuallyHurt", "posted: sculk_events (mobs), sculk player_vitals (players)"),
-    ("world.entity.LivingEntity.checkTotemDeathProtection", "posted: World::player_totems"),
+    ("world.entity.LivingEntity.checkTotemDeathProtection", "posted: World::player_totem"),
     ("world.entity.LivingEntity.die", "posted: sculk_events (mobs)"),
     (
         "world.entity.LivingEntity.onEquipItem",
@@ -869,15 +869,64 @@ fn drawing_eating_and_totems_post_item_interact_start_and_finish() {
     s.tick_consumption(2, false, &mut e).unwrap();
     assert_eq!(kinds(&queued(&mut w, &mut e)), [GameEvent::ItemInteractFinish]);
     // `checkTotemDeathProtection`: a totem used since the last look.
-    let feet = s.player.pos;
-    w.player_totems(PLAYER, feet, 0, player());
-    assert!(w.take_entity_game_events().is_empty(), "first look");
-    w.player_totems(PLAYER, feet, 0, player());
-    assert!(w.take_entity_game_events().is_empty());
-    w.player_totems(PLAYER, feet, 1, player());
+    w.player_totem(&s.player, &mut s.vitals.totem_burst, player());
+    assert!(w.take_entity_game_events().is_empty() && w.particles.pop().is_none());
+    totem_saves(&mut s);
+    w.player_totem(&s.player, &mut s.vitals.totem_burst, player());
     let totem = w.take_entity_game_events();
     assert_eq!(kinds(&totem), [GameEvent::ItemInteractFinish]);
     assert_eq!(totem[0].source.player, Some(PLAYER));
+    // Entity event 35's `createTrackingEmitter(entity, TOTEM_OF_UNDYING,
+    // 30)`: a share a tick for 30 ticks, and a guest is sent the same.
+    use voxelcraft::particles::{Kind, Request};
+    let mut bursts = 0;
+    for _ in 0..40 {
+        while let Some(request) = w.particles.pop() {
+            let sent = Request::from_json(&request.to_json().expect("sent to guests"));
+            for request in [Some(request), sent] {
+                let Some(Request::Tracking(burst)) = request else { panic!("{request:?}") };
+                assert_eq!((burst.kind, burst.count), (Kind::Totem, 16));
+                assert!(burst.pos.distance(s.player.pos) < 1.0, "about the player's middle");
+            }
+            bursts += 1;
+        }
+        w.player_totem(&s.player, &mut s.vitals.totem_burst, player());
+    }
+    assert_eq!(bursts, 30);
+}
+
+/// A deadly hit with a totem in the main hand.
+fn totem_saves(s: &mut voxelcraft::session::PlayerSession) {
+    s.inventory.slots[0] = Some(Stack::new(Item::TOTEM_OF_UNDYING, 1));
+    s.vitals.damage(100.0, "was slain by a zombie", false);
+    assert!(s.totem_saves(0));
+}
+
+/// Entity event 35 comes once for each totem: not again when the player it
+/// saved later dies and respawns, nor in another level it goes to.
+#[test]
+fn a_totem_bursts_once_wherever_the_player_goes_next() {
+    let (mut here, mut there) = (world(), world());
+    let (mut s, _) = session();
+    let look = |w: &mut World, s: &mut voxelcraft::session::PlayerSession| {
+        w.player_totem(&s.player, &mut s.vitals.totem_burst, player());
+        let bursts = std::iter::from_fn(|| w.particles.pop()).count();
+        (kinds(&w.take_entity_game_events()), bursts)
+    };
+    look(&mut here, &mut s);
+    look(&mut there, &mut s);
+    totem_saves(&mut s);
+    assert_eq!(look(&mut here, &mut s), (vec![GameEvent::ItemInteractFinish], 1));
+    for _ in 1..30 {
+        assert_eq!(look(&mut here, &mut s), (vec![], 1));
+    }
+    let again = [look(&mut there, &mut s), {
+        s.respawn(P.as_dvec3(), 0.0, false);
+        look(&mut here, &mut s)
+    }];
+    assert_eq!(again, [(vec![], 0), (vec![], 0)], "in another level, and respawned");
+    totem_saves(&mut s);
+    assert_eq!(look(&mut here, &mut s), (vec![GameEvent::ItemInteractFinish], 1), "the next one");
 }
 
 /// Aims at `target` from `s`'s eye and uses the held stack, trying pitches

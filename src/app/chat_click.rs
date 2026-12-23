@@ -321,6 +321,9 @@ impl Game {
             self.console.pick_suggestion(row);
             return;
         }
+        if self.click_leave_bed() {
+            return;
+        }
         let shift = self.modifiers.shift_key();
         let Some(style) = self.chat_style_under(|s| clickable(s, shift)) else { return };
         if let Some(action) = click_action(&style, shift) {

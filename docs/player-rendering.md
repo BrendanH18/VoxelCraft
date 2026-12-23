@@ -104,6 +104,37 @@ cooldown) and eating animations. View Bobbing is saved in options,
 defaults on, and affects both world and hand; hurt tilt remains when it is
 off. The options layout contracts spacing to fit split-screen views.
 
+## Hands in use (v1.14 Track 7)
+
+One record says what either hand is doing: `content::item_use::Using` holds
+Java's `ItemUseAnimation`, the hand, the ticks used and the use's length.
+The host's session fills it in, and LAN snapshots carry it as `use`, so
+your own view and everyone else's draw the same moment.
+
+- **First person** (`render/hand/pose.rs`) follows
+  `FirstPersonHandsAndItemsRenderer`: the shield's blocking transform, the
+  bow's and crossbow's pull with their shake, the trident's and spear's
+  raise, the brush's strokes, eating and drinking. A spyglass hides both
+  hands. An item in a hand is no longer mirrored front to back, so tools
+  and rods point the way Java's do.
+- **Third person** (`entity/player_model.rs`, `entity/spear_pose.rs`)
+  follows `HumanoidModel`: the block, bow, crossbow, trident, spyglass,
+  horn, brush and spear arm poses, for either hand and any main hand.
+- **Field of view** (`camera.rs`, `app/fov.rs`): the speed, bow and
+  spyglass modifier eases half way each tick and stops at 1.5, scaled by
+  FOV Effects; the result stops at 135 degrees; then water and lava narrow
+  it to 6/7 and death narrows it further. Hands keep their own 70 degrees.
+- **Over the view** (`app/screen_effects.rs`): the block your eye is in,
+  darkened; water and fire, in first person only; then a spyglass's scope,
+  a carved pumpkin's face, powder snow's frost, a portal's swirl and
+  nausea, under the HUD. The first three stay with the HUD hidden (F1).
+- **Names** (`entity/model/labels.rs`): white over a quarter-black plate,
+  and dimly through walls, within 64 blocks; a sneaking player's is dim,
+  hidden by walls and gone at 32. F1 hides them, except a team's, which
+  follow the team's rule.
+
+See [the track record](verification/2026-12-22-v1.14-track-7-hands-view-hud.md).
+
 ## Armor
 
 HumanoidArmorLayer draws the same posed boxes one pixel outside the body

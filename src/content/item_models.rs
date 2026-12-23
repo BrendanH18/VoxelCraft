@@ -144,11 +144,16 @@ const TRIDENT_IN_HAND: [Element; 5] = {
         [Some(side), Some(side), Some(end), Some(end), Some(side), Some(side)]
     }
     const SPIKE: [Option<[f32; 4]>; 6] = all([6., 0., 7., 4.], [6., 0., 7., 1.]);
+    /// `faces` without the one that lies against the base, which Java culls.
+    const fn against_base(mut faces: [Option<[f32; 4]>; 6], face: usize) -> [Option<[f32; 4]>; 6] {
+        faces[face] = None;
+        faces
+    }
     [
-        ([-0.5, -27., -0.5], [0.5, -2., 0.5], all([0., 0., 1., 16.], [0., 0., 1., 1.])),
+        ([-0.5, -27., -0.5], [0.5, -2., 0.5], against_base(all([0., 0., 1., 16.], [0., 0., 1., 1.]), 2)),
         ([-1.5, -2., -0.5], [1.5, 0., 0.5], all([2., 0., 5., 2.], [2., 0., 5., 1.])),
         ([-2.5, -1., -0.5], [-1.5, 3., 0.5], SPIKE),
-        ([-0.5, 0., -0.5], [0.5, 4., 0.5], SPIKE),
+        ([-0.5, 0., -0.5], [0.5, 4., 0.5], against_base(SPIKE, 3)),
         ([1.5, -1., -0.5], [2.5, 3., 0.5], SPIKE),
     ]
 };
@@ -294,10 +299,12 @@ fn shield(stack: &Stack) -> Vec<Quad> {
     for (x0, y0, x1, y1) in
         [(-6.0, -11.0, 6.0, -10.0), (-6.0, 10.0, 6.0, 11.0), (-6.0, -10.0, -5.0, 10.0), (5.0, -10.0, 6.0, 10.0)]
     {
+        // The foot is the picture's last row: the plate is taller than it.
+        let down = if y0 == 10.0 { 5.0 } else { 11.0 };
         out.push(flat(
             rect(x0, y0, x1, y1, front),
             iron,
-            spread(x0 + 8.0, y0 + 11.0, x1 + 8.0, y1 + 11.0).map(|[u, v]| [u, v.min(1.0)]),
+            spread(x0 + 8.0, y0 + down, x1 + 8.0, y1 + down).map(|[u, v]| [u, v.min(1.0)]),
             None,
         ));
     }
@@ -657,6 +664,41 @@ mod tests {
             assert!(mesh.lowest(Context::Ground).abs() < 0.5, "{item:?}");
         }
         assert!(mesh(&Stack::new(Item::STICK, 1)).is_none());
+    }
+
+    /// Nothing is culled in a hand, so where the near plane cuts a raised
+    /// trident's shaft open, its end would show through the head it meets.
+    #[test]
+    fn no_face_of_a_trident_in_hand_lies_against_another() {
+        let quads = in_hand_mesh(&Stack::new(crate::weapons::TRIDENT, 1)).unwrap().quads;
+        let bounds = |q: &Quad| {
+            let from = q.corners.into_iter().reduce(Vec3::min).unwrap();
+            (from, q.corners.into_iter().reduce(Vec3::max).unwrap())
+        };
+        for (i, a) in quads.iter().enumerate() {
+            for b in quads.iter().filter(|b| b.normal == -a.normal) {
+                let ((a0, a1), (b0, b1)) = (bounds(a), bounds(b));
+                assert!(!(a0.cmpge(b0).all() && a1.cmple(b1).all()), "face {i}: {a0} to {a1}");
+            }
+        }
+    }
+
+    /// A face whose corners share one line of its picture shows noise: which
+    /// pixel each point takes is down to rounding.
+    #[test]
+    fn a_shields_faces_each_cover_some_of_their_picture() {
+        let banner = Stack::new(crate::content::banner_patterns::banner_item(DyeColor::Red), 1);
+        let decorated =
+            crate::content::banner_patterns::shield_decoration(&[Stack::new(Item::SHIELD, 1), banner]).unwrap();
+        for stack in [Stack::new(Item::SHIELD, 1), decorated] {
+            for (i, q) in mesh(&stack).unwrap().quads.iter().enumerate() {
+                for axis in 0..2 {
+                    let at = q.uv.map(|uv| uv[axis]);
+                    let [low, high] = [at.iter().copied().fold(1.0, f32::min), at.iter().copied().fold(0.0, f32::max)];
+                    assert!(high - low > 0.05, "face {i} of {:?}: {:?}", stack.item, q.uv);
+                }
+            }
+        }
     }
 
     #[test]

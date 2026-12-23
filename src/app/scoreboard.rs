@@ -13,6 +13,7 @@ use voxelcraft::scoreboard::{
 
 use super::Game;
 use super::lan::PlayerRef;
+use super::tab_list::{Entry, bars};
 use crate::render::ui::{Ui, WHITE};
 use crate::world::block::tex;
 use voxelcraft::text::Text;
@@ -25,7 +26,23 @@ pub(super) struct NameTag {
     pub color: [u8; 3],
     /// The below-name objective's line, shown within 10 blocks.
     pub below: Option<String>,
+    /// v1.14 Track 7: the dark plate's opacity.
+    pub background: f32,
 }
+
+impl NameTag {
+    pub(super) fn seen(&self) -> crate::entity::model::PlayerTag<'_> {
+        crate::entity::model::PlayerTag {
+            name: &self.text,
+            color: self.color,
+            below: self.below.as_deref(),
+            background: self.background,
+        }
+    }
+}
+
+/// The width of a face in the Tab list with the gap after it.
+const FACE: f32 = 9.0;
 
 /// `Font.width`: the advances, as Java lays text out.
 fn width(text: &str) -> f32 {
@@ -194,6 +211,9 @@ impl Game {
             if !shows {
                 return None;
             }
+        } else if !self.show_hud {
+            // F1 hides the names a team doesn't decide.
+            return None;
         }
         let (text, color) = board.decorated(name);
         let below = board.display(DisplaySlot::BelowName).map(|o| {
@@ -202,7 +222,8 @@ impl Game {
                 board.score(name, &o.name).map_or_else(|| format.format(0).0, |s| shown(s, format).into_string());
             format!("{value} {}", o.display_name)
         });
-        Some(NameTag { text, color: rgb8(color.unwrap_or(0xFFFFFF)), below })
+        let background = self.settings.background_opacity(0.25);
+        Some(NameTag { text, color: rgb8(color.unwrap_or(0xFFFFFF)), below, background })
     }
 
     /// `Hud.extractScoreboardSidebar` on `viewer`'s screen: the sidebar of
@@ -226,7 +247,7 @@ impl Game {
         if !lan && entries.len() <= 1 && list.is_none() {
             return;
         }
-        tab_list(ui, &self.scoreboard, list, entries);
+        self.tab_list(ui, list, entries);
     }
 
     /// What a LAN guest's snapshot carries of the scoreboard.
@@ -308,88 +329,96 @@ fn sidebar(ui: &mut Ui, board: &Scoreboard, objective: &Objective) {
     }
 }
 
-/// `PlayerTabOverlay.extractRenderState` without heads or ping bars: the
-/// players by team, then name, spectators last, with the list objective's
-/// scores.
-fn tab_list(ui: &mut Ui, board: &Scoreboard, objective: Option<&Objective>, mut players: Vec<(String, bool)>) {
-    let team_name = |p: &str| board.team_of(p).map_or(String::new(), |t| t.name.clone());
-    players.sort_by(|a, b| {
-        a.1.cmp(&b.1)
-            .then_with(|| team_name(&a.0).cmp(&team_name(&b.0)))
-            .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
-    });
-    players.truncate(80);
-    let (sw, _) = ui.size();
-    let spacer = width(" ");
-    let hearts = objective.is_some_and(|o| o.render == RenderType::Hearts);
-    let mut max_name: f32 = 0.0;
-    let mut max_score: f32 = 0.0;
-    let mut rows = Vec::new();
-    for (name, spectator) in &players {
-        // v1.8 Track 5: `getNameForDisplay` with its styles; a spectator's
-        // italic (`decorateName`).
-        let mut text = board.decorated_text(name);
-        if *spectator {
-            text = text.under(&voxelcraft::text::Style::italic());
+impl Game {
+    /// `PlayerTabOverlay.extractRenderState`: the players by team, then name,
+    /// spectators last, each with its face and its latency's bars, and with
+    /// the list objective's scores. (Java shows faces where the server checks
+    /// accounts; here every player has one.)
+    fn tab_list(&self, ui: &mut Ui, objective: Option<&Objective>, mut players: Vec<Entry>) {
+        let board = &self.scoreboard;
+        let team_name = |p: &str| board.team_of(p).map_or(String::new(), |t| t.name.clone());
+        players.sort_by(|a, b| {
+            a.spectator
+                .cmp(&b.spectator)
+                .then_with(|| team_name(&a.name).cmp(&team_name(&b.name)))
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        players.truncate(80);
+        let (sw, _) = ui.size();
+        let spacer = width(" ");
+        let hearts = objective.is_some_and(|o| o.render == RenderType::Hearts);
+        let mut max_name: f32 = 0.0;
+        let mut max_score: f32 = 0.0;
+        let mut rows = Vec::new();
+        for Entry { name, spectator, .. } in &players {
+            // v1.8 Track 5: `getNameForDisplay` with its styles; a spectator's
+            // italic (`decorateName`).
+            let mut text = board.decorated_text(name);
+            if *spectator {
+                text = text.under(&voxelcraft::text::Style::italic());
+            }
+            max_name = max_name.max(styled_width(&text));
+            let score = objective.and_then(|o| board.score(name, &o.name));
+            let formatted = match (objective, score) {
+                (Some(o), Some(s)) if !hearts => Some(shown(s, o.format_or(&PLAYER_LIST_DEFAULT))),
+                _ => None,
+            };
+            if objective.is_some() && !hearts {
+                let w = formatted.as_ref().map_or(0.0, styled_width);
+                max_score = max_score.max(if w > 0.0 { spacer + w } else { 0.0 });
+            }
+            let mut color = WHITE;
+            if *spectator {
+                color[3] = 0x90 as f32 / 255.0;
+            }
+            rows.push((text, color, *spectator, score.map_or(0, |s| s.value), formatted));
         }
-        max_name = max_name.max(styled_width(&text));
-        let score = objective.and_then(|o| board.score(name, &o.name));
-        let formatted = match (objective, score) {
-            (Some(o), Some(s)) if !hearts => Some(shown(s, o.format_or(&PLAYER_LIST_DEFAULT))),
-            _ => None,
+        let slots = rows.len();
+        let (mut cols, mut per_col) = (1, slots);
+        while per_col > 20 {
+            cols += 1;
+            per_col = slots.div_ceil(cols);
+        }
+        let cols_f = cols as f32;
+        let for_score = match objective {
+            Some(_) if hearts => 90.0,
+            Some(_) => max_score,
+            None => 0.0,
         };
-        if objective.is_some() && !hearts {
-            let w = formatted.as_ref().map_or(0.0, styled_width);
-            max_score = max_score.max(if w > 0.0 { spacer + w } else { 0.0 });
-        }
-        let mut color = WHITE;
-        if *spectator {
-            color[3] = 0x90 as f32 / 255.0;
-        }
-        rows.push((text, color, *spectator, score.map_or(0, |s| s.value), formatted));
-    }
-    let slots = rows.len();
-    let (mut cols, mut per_col) = (1, slots);
-    while per_col > 20 {
-        cols += 1;
-        per_col = slots.div_ceil(cols);
-    }
-    let cols_f = cols as f32;
-    let for_score = match objective {
-        Some(_) if hearts => 90.0,
-        Some(_) => max_score,
-        None => 0.0,
-    };
-    let slot_width = ((cols_f * (max_name + for_score + 13.0)).min(sw - 50.0) / cols_f).floor();
-    let line = slot_width * cols_f + (cols_f - 1.0) * 5.0;
-    let x0 = (sw / 2.0).floor() - (line / 2.0).floor();
-    let y0 = 10.0;
-    let half = (line / 2.0).floor();
-    ui.rect(
-        (sw / 2.0).floor() - half - 1.0,
-        y0 - 1.0,
-        half * 2.0 + 2.0,
-        per_col as f32 * 9.0 + 1.0,
-        [0.0, 0.0, 0.0, 0.5],
-    );
-    for (i, (text, color, spectator, value, formatted)) in rows.iter().enumerate() {
-        let (col, row) = ((i / per_col) as f32, (i % per_col) as f32);
-        let xo = x0 + col * slot_width + col * 5.0;
-        let yo = y0 + row * 9.0;
-        ui.rect(xo, yo, slot_width, 8.0, [1.0, 1.0, 1.0, 0x20 as f32 / 255.0]);
-        ui.styled(xo, yo, text, *color);
-        if objective.is_none() || *spectator {
-            continue;
-        }
-        let left = xo + max_name + 1.0;
-        let right = left + for_score;
-        if right - left <= 5.0 {
-            continue;
-        }
-        if hearts {
-            tab_hearts(ui, *value, left, right, yo);
-        } else if let Some(t) = formatted {
-            ui.styled(right - styled_width(t), yo, t, WHITE);
+        let slot_width = ((cols_f * (FACE + max_name + for_score + 13.0)).min(sw - 50.0) / cols_f).floor();
+        let line = slot_width * cols_f + (cols_f - 1.0) * 5.0;
+        let x0 = (sw / 2.0).floor() - (line / 2.0).floor();
+        let y0 = 10.0;
+        let half = (line / 2.0).floor();
+        ui.rect(
+            (sw / 2.0).floor() - half - 1.0,
+            y0 - 1.0,
+            half * 2.0 + 2.0,
+            per_col as f32 * 9.0 + 1.0,
+            [0.0, 0.0, 0.0, 0.5],
+        );
+        for (i, (text, color, spectator, value, formatted)) in rows.iter().enumerate() {
+            let (col, row) = ((i / per_col) as f32, (i % per_col) as f32);
+            let xo = x0 + col * slot_width + col * 5.0;
+            let yo = y0 + row * 9.0;
+            ui.rect(xo, yo, slot_width, 8.0, [1.0, 1.0, 1.0, 0x20 as f32 / 255.0]);
+            self.draw_tab_face(ui, xo, yo, &players[i].name);
+            super::title::draw_ping(ui, xo + slot_width - 11.0, yo, bars(players[i].latency));
+            let xo = xo + FACE;
+            ui.styled(xo, yo, text, *color);
+            if objective.is_none() || *spectator {
+                continue;
+            }
+            let left = xo + max_name + 1.0;
+            let right = left + for_score;
+            if right - left <= 5.0 {
+                continue;
+            }
+            if hearts {
+                tab_hearts(ui, *value, left, right, yo);
+            } else if let Some(t) = formatted {
+                ui.styled(right - styled_width(t), yo, t, WHITE);
+            }
         }
     }
 }

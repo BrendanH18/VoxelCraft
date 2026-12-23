@@ -393,7 +393,7 @@ fn glow(p: &crate::particles::Particle) -> f32 {
         | Kind::CopperFlame
         | Kind::TrialDetection
         | Kind::OminousDetection => 1.0,
-        Kind::EndRod | Kind::ElectricSpark => 0.9,
+        Kind::EndRod | Kind::ElectricSpark | Kind::Totem => 0.9,
         Kind::Soul | Kind::SculkSoul | Kind::FireworkFlash => 0.75,
         Kind::Portal
         | Kind::ReversePortal
