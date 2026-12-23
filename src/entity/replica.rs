@@ -245,6 +245,28 @@ mod tests {
         assert!(host.replica_extras(DVec3::splat(1000.0), 64.0)["tnt"].as_array().unwrap().is_empty());
     }
 
+    /// v1.14 Track 6: a thrown potion and a cloud whose contents have a
+    /// colour of their own look the same to a guest.
+    #[test]
+    fn potions_keep_their_own_colour_for_guests() {
+        let give = |s: &str| crate::agent::item_argument::parse(s).unwrap();
+        let own = give("lingering_potion[potion_contents={custom_color:16711935,custom_effects:[{id:\"glowing\"}]}]");
+        let mut host = Entities::new(1);
+        host.throw_potion_stack(crate::entity::PlayerId::HOST, &own, DVec3::Y, DVec3::X, DVec3::ZERO);
+        let plain = give("splash_potion[potion_contents={potion:\"healing\"}]");
+        host.throw_potion_stack(crate::entity::PlayerId::HOST, &plain, DVec3::Y, DVec3::X, DVec3::ZERO);
+        let mut cloud = crate::entity::lingering::Cloud::new(DVec3::ZERO, crate::potion::Potion::WATER, None);
+        cloud.own = crate::entity::brew::own(&own);
+        host.clouds.push(cloud);
+        let colours = |e: &Entities| (e.potions[0].colour(), e.potions[1].colour(), e.clouds[0].colour());
+        assert_eq!((colours(&host).0, colours(&host).2), ([255, 0, 255], [255, 0, 255]));
+        let extras = host.replica_extras(DVec3::ZERO, 64.0);
+        assert!(!extras.to_string().contains("glowing"), "only the colour goes out");
+        let mut client = Entities::new(2);
+        client.apply_replica_extras(&extras);
+        assert_eq!(colours(&client), colours(&host));
+    }
+
     /// The host sends `kind as u8`; each thrown kind comes back as itself.
     #[test]
     fn every_thrown_kind_round_trips() {

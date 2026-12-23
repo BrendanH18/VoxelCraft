@@ -7,7 +7,8 @@
 //! Java's: a 9-pixel line, capitals 7 pixels tall with the baseline under
 //! row 6, descenders on row 7, accents above capitals up to 3 rows over the
 //! line's top, and a shadow 1 pixel down and right. The font covers ASCII,
-//! Latin-1 and Latin Extended-A; any other character draws as a box.
+//! Latin-1, Latin Extended-A and the infinity sign of an endless effect; any
+//! other character draws as a box.
 
 use std::sync::OnceLock;
 
@@ -89,6 +90,8 @@ pub struct Font {
     glyphs: Vec<Glyph>,
     /// Glyph index of each character below [`DIRECT`], or `u16::MAX`.
     direct: Vec<u16>,
+    /// The few characters past [`DIRECT`] with a glyph, and its index.
+    past: Vec<(char, u16)>,
     missing: u16,
 }
 
@@ -284,7 +287,9 @@ pub fn first_line(s: &str, max: i32) -> &str {
 impl Font {
     /// Index of `c`'s glyph in [`Font::glyphs`] and the atlas, if the font has one.
     pub fn index(&self, c: char) -> Option<usize> {
-        let i = *self.direct.get(c as usize)?;
+        let Some(&i) = self.direct.get(c as usize) else {
+            return self.past.iter().find(|(p, _)| *p == c).map(|&(_, i)| i as usize);
+        };
         (i != u16::MAX).then_some(i as usize)
     }
 
@@ -439,7 +444,8 @@ impl Font {
                 }
             }
         }
-        let mut font = Font { glyphs: Vec::new(), direct: vec![u16::MAX; DIRECT as usize], missing: 0 };
+        let direct = vec![u16::MAX; DIRECT as usize];
+        let mut font = Font { glyphs: Vec::new(), direct, past: Vec::new(), missing: 0 };
         for blank in [' ', '\u{a0}'] {
             font.direct[blank as usize] = font.glyphs.len() as u16;
             font.glyphs.push(Glyph { blank_advance: SPACE_ADVANCE as u8, ..Glyph::default() });
@@ -463,7 +469,12 @@ impl Font {
                     }
                     font.direct[c as usize] = index;
                 }
-                (Some(c), None) => return Err(format!("glyph {c:?} is past Latin Extended-A")),
+                (Some(c), None) => {
+                    if font.past.iter().any(|(p, _)| *p == c) {
+                        return Err(format!("glyph {name:?} is drawn twice"));
+                    }
+                    font.past.push((c, index));
+                }
                 _ if name == "missing" => font.missing = index,
                 _ => {}
             }
@@ -516,6 +527,10 @@ mod tests {
             assert!(f.index(c).is_some(), "{c:?} ({:04X}) has no glyph", c as u32);
         }
         assert!(f.index('\u{7F}').is_none() && f.index('\u{3B1}').is_none());
+        // An endless effect's time (`effect.duration.infinite`), as wide as in
+        // Java 26.4.1's `font/nonlatin_european.png`.
+        assert_ne!(f.glyph('∞'), &f.glyphs[f.missing as usize]);
+        assert_eq!(advance('∞'), 8);
         assert_eq!(f.glyph('α'), &f.glyphs[f.missing as usize], "others draw the box");
         let (w, h) = f.atlas_size();
         assert_eq!(f.atlas().len(), (w * h) as usize);

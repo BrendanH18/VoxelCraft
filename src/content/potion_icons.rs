@@ -101,3 +101,36 @@ pub fn mesh(stack: &Stack) -> Option<Mesh> {
     debug_assert!(tex::item_index(bottle).is_some() || bottle == TEX + 4);
     Some(Mesh { quads, display: GENERATED })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stack(text: &str) -> Stack {
+        crate::agent::item_argument::parse(text).unwrap_or_else(|e| panic!("{text}: {e}"))
+    }
+
+    /// Java's `item/potion`, `item/splash_potion`, `item/lingering_potion`
+    /// and `item/tipped_arrow` models: the first layer takes the contents'
+    /// colour, the second none.
+    #[test]
+    fn a_colour_of_its_own_tints_only_the_liquid() {
+        for (i, item) in ["potion", "splash_potion", "lingering_potion", "tipped_arrow"].iter().enumerate() {
+            let own = stack(&format!("{item}[potion_contents={{custom_color:66051}}]"));
+            assert_eq!(colour(&own), Some([1, 2, 3]), "{item}");
+            let mesh = mesh(&own).unwrap();
+            for q in &mesh.quads {
+                let liquid = q.layer == TEX + i as u16;
+                assert_eq!(q.tint, liquid.then_some([1, 2, 3, 255]), "{item}, layer {}", q.layer);
+            }
+            assert!(mesh.quads.iter().any(|q| q.layer == TEX + i as u16), "{item} has a liquid");
+        }
+        // Without contents Java falls back to water's colour; a brewed potion
+        // keeps the sprite the game bakes for it.
+        assert_eq!(colour(&stack("potion[!potion_contents]")), Some(crate::potion::WATER_COLOUR));
+        for plain in ["potion", "potion[potion_contents={potion:\"healing\"}]", "stick[item_name=\"a\"]"] {
+            assert_eq!(colour(&stack(plain)), None, "{plain}");
+            assert!(mesh(&stack(plain)).is_none(), "{plain}");
+        }
+    }
+}

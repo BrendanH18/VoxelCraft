@@ -17579,6 +17579,296 @@
    "hud": false,
    "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
    "args": ["--graphics", "enhanced"]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "mode": "survival",
+   "pose": [0.5, 160, 0.5, 90, -20],
+   "name": "tooltip-weapon",
+   "description": "A sword's tooltip in the survival inventory: its enchantments, then the attack damage and speed in the main hand, the player's own added in and green. Java doesn't count Sharpness there.",
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/give @s diamond_sword[enchantments={sharpness:5,knockback:1}]",
+    "--cursor",
+    "423,561",
+    "--open-inventory"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "mode": "survival",
+   "pose": [0.5, 160, 0.5, 90, -20],
+   "name": "tooltip-armour",
+   "description": "A netherite chestplate's armour, toughness and knockback resistance on the body.",
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/give @s netherite_chestplate",
+    "--cursor",
+    "423,561",
+    "--open-inventory"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "mode": "survival",
+   "pose": [0.5, 160, 0.5, 90, -20],
+   "name": "tooltip-potion",
+   "description": "A potion of Swiftness II: the effect with its level and time, and what it changes when applied.",
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/give @s potion[potion_contents={potion:\"strong_swiftness\"}]",
+    "--cursor",
+    "423,561",
+    "--open-inventory"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "mode": "survival",
+   "pose": [0.5, 160, 0.5, 90, -20],
+   "name": "tooltip-own-potion",
+   "description": "A potion with effects, a colour and a name of its own, some of them harmful.",
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/give @s potion[potion_contents={custom_color:16733695,custom_name:\"swiftness\",custom_effects:[{id:\"speed\",amplifier:4,duration:2400},{id:\"weakness\",amplifier:1,duration:900},{id:\"glowing\",duration:-1}]}]",
+    "--cursor",
+    "423,561",
+    "--open-inventory"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "mode": "survival",
+   "pose": [0.5, 160, 0.5, 90, -20],
+   "name": "tooltip-own-attributes",
+   "description": "A stick with attribute modifiers of its own in three slot groups, a lowered value, a rarity and Unbreakable.",
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/give @s stick[item_name=\"Club\",rarity=\"epic\",unbreakable={},attribute_modifiers=[{type:\"attack_damage\",amount:8,operation:\"add_value\",id:\"minecraft:base_attack_damage\",slot:\"mainhand\"},{type:\"attack_speed\",amount:-3,operation:\"add_value\",id:\"minecraft:base_attack_speed\",slot:\"mainhand\"},{type:\"movement_speed\",amount:-0.15,operation:\"add_multiplied_base\",id:\"a:slow\",slot:\"offhand\"},{type:\"luck\",amount:2,operation:\"add_value\",id:\"a:luck\",slot:\"any\"}]]",
+    "--cursor",
+    "423,561",
+    "--open-inventory"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "mode": "creative",
+   "pose": [0.5, 160, 0.5, 90, -20],
+   "name": "tooltip-creative",
+   "description": "The creative Combat tab with the mouse on a sword: its attributes as the player holding it would have them.",
+   "args": [
+    "--creative-tab",
+    "combat",
+    "--cursor",
+    "460,230"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "name": "potion-own-colours",
+   "mode": "survival",
+   "description": "Potions, splash and lingering potions and tipped arrows in colours no potion has, in the hotbar, the first in the hand and three thrown on the ground by droppers, beside a potion of healing.",
+   "pose": [0.5, 151, 0.5, 90, -22],
+   "fill": [
+    [-6, 150, -2, 6, 150, 12, "stone"]
+   ],
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/give @s splash_potion[potion_contents={custom_color:16711935}]",
+    "--command",
+    "/give @s potion[potion_contents={custom_color:16753920}]",
+    "--command",
+    "/give @s lingering_potion[potion_contents={custom_color:65280}]",
+    "--command",
+    "/give @s tipped_arrow[potion_contents={custom_color:16711935}]",
+    "--command",
+    "/give @s potion[potion_contents={potion:\"healing\"}]",
+    "--command",
+    "/give @s potion[potion_contents={custom_color:1118481}]",
+    "--command",
+    "/give @s potion[potion_contents={custom_color:16777215}]",
+    "--command",
+    "/setblock 2 151 9 dropper[facing=north]{Items:[{Slot:0b,id:\"minecraft:potion\",count:1,components:{\"minecraft:potion_contents\":{custom_color:16753920}}}]}",
+    "--command",
+    "/setblock 2 151 10 redstone_block",
+    "--command",
+    "/setblock 0 151 9 dropper[facing=north]{Items:[{Slot:0b,id:\"minecraft:tipped_arrow\",count:1,components:{\"minecraft:potion_contents\":{custom_color:16711935}}}]}",
+    "--command",
+    "/setblock 0 151 10 redstone_block",
+    "--command",
+    "/setblock -2 151 9 dropper[facing=north]{Items:[{Slot:0b,id:\"minecraft:lingering_potion\",count:1,components:{\"minecraft:potion_contents\":{custom_color:65280}}}]}",
+    "--command",
+    "/setblock -2 151 10 redstone_block"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 9,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "name": "carved-pumpkins-worn",
+   "mode": "creative",
+   "hud": false,
+   "description": "A carved pumpkin on the heads of a zombie, a skeleton, a piglin, a villager, a baby zombie and an armour stand (put there by dispensers), facing the camera at noon.",
+   "pose": [1.0, 152.2, 10.0, 90, -10],
+   "fill": [
+    [-8, 150, 9, 8, 150, 24, "grass"]
+   ],
+   "args": [
+    "--allow-commands",
+    "--still-mobs",
+    "--command",
+    "/summon zombie -3.5 151 16 {Rotation:[180f,0f],equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/summon skeleton -1.8 151 16 {Rotation:[180f,0f],equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/summon piglin -0.1 151 16 {Rotation:[180f,0f],equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/summon villager 1.6 151 16 {Rotation:[180f,0f],equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/summon zombie 3.1 151 16 {IsBaby:1b,Rotation:[180f,0f],equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/setblock 5 151 17 dispenser[facing=north]{Items:[{Slot:0b,id:\"minecraft:armor_stand\",count:1}]}",
+    "--command",
+    "/setblock 5 152 17 redstone_block",
+    "--command",
+    "/setblock 6 151 16 dispenser[facing=west]{Items:[{Slot:0b,id:\"minecraft:carved_pumpkin\",count:1}]}",
+    "--command",
+    "/setblock 6 151 17 repeater[facing=south,delay=4]",
+    "--command",
+    "/setblock 6 151 18 redstone_block"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "name": "carved-pumpkin-player",
+   "mode": "survival",
+   "hud": false,
+   "description": "The player from the front with a carved pumpkin on the head and an iron chestplate.",
+   "pose": [0.5, 151, 0.5, 90, -4],
+   "fill": [
+    [-6, 150, -8, 6, 150, 8, "grass"]
+   ],
+   "args": [
+    "--allow-commands",
+    "--camera",
+    "front",
+    "--wear",
+    "iron_chestplate",
+    "--command",
+    "/item replace entity @s armor.head with carved_pumpkin"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 4,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "name": "lingering-own-colour",
+   "mode": "creative",
+   "hud": false,
+   "description": "A cloud from a lingering potion in a colour of its own, out of a dispenser.",
+   "pose": [0.5, 151, 0.5, 90, -14],
+   "fill": [
+    [-6, 150, -2, 6, 150, 12, "stone"]
+   ],
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/setblock 4 151 6 dispenser[facing=west]{Items:[{Slot:0b,id:\"minecraft:lingering_potion\",count:1,components:{\"minecraft:potion_contents\":{custom_color:16711935,custom_effects:[{id:\"minecraft:glowing\",duration:200}]}}}]}",
+    "--command",
+    "/setblock 4 152 6 redstone_block"
+   ]
   }
  ]
 }

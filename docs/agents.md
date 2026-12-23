@@ -172,6 +172,33 @@ commands with `--agent-cheats`. The
 [v1.4 record](verification/2026-12-03-v1.4-track-5-commands.md) lists what
 differs from Java.
 
+### Items with their own components (v1.14)
+
+`/give` and `/item` take Java 26.4.1's component syntax:
+`item[component=value,…]`, and `!component` to take one of the item's own
+away. Data packs' recipes and loot tables, and the items in `/summon`'s
+and `/setblock`'s data, take the same components. These work as in Java,
+for you, guests, split-screen players and CLI agents:
+
+| Component | What the stack does |
+| --- | --- |
+| `attribute_modifiers` | Changes damage, attack speed, armour, health, speed and any other attribute while it is in the slot it names, on players and mobs |
+| `potion_contents`, `potion_duration_scale`, `suspicious_stew_effects` | Effects, colour and name of a potion, tipped arrow or stew |
+| `consumable`, `food`, `use_remainder`, `use_cooldown` | Eaten or drunk, what it does then, what stays in the hand, how long until the next |
+| `equippable`, `glider`, `death_protection`, `blocks_attacks` | Worn, flown with, saves you once, blocks hits |
+| `weapon`, `tool`, `max_damage`, `unbreakable`, `damage_resistant` | Wear per hit and shield disabling, what it digs and how fast, durability, what can't destroy it |
+| `enchantable`, `repairable`, `max_stack_size` | At the enchanting table, at the anvil, in a slot |
+| `item_name`, `rarity`, `enchantment_glint_override`, `item_model`, `lore`, `tooltip_display` | How it looks and reads |
+| `charged_projectiles`, `intangible_projectile` | What a crossbow fires, arrows nobody can pick up |
+
+Try `/give @s stick[max_damage=100,max_stack_size=1,tool={rules:[{blocks:"#mineable/pickaxe",speed:12,correct_for_drops:true}]}]`
+or `/give @s apple[use_cooldown={seconds:5},consumable={on_consume_effects:[{type:"teleport_randomly"}]}]`.
+
+`tooltip_style` is kept but changes nothing yet. A component the game
+doesn't support is refused with a message; the
+[record](verification/2026-12-22-v1.14-track-6-items-and-tooltips.md#components-still-refused)
+lists them. One component may take 32 KiB of JSON, and a crossbow holds at most 64 projectiles.
+
 ### Rotation and teleport details
 
 As in Java, a whole x or z names the block's centre (`/tp @s 3 64 3` lands

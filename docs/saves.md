@@ -256,6 +256,31 @@ for any item 1.12 doesn't know. Falling, pushed and carried mod blocks are
 skipped. The next save in 1.12 then drops all of these, so take the backup
 the game offers before going back.
 
+## Item components set on a stack
+
+A command, a data pack or a mod can give a stack components of its own, such
+as `attribute_modifiers`, `potion_contents` or `max_damage` (v1.14). They
+are saved with the stack, in the game's part of its `custom_data`: the
+key `voxelcraft`, then `components`, a JSON object with Java's ids and
+values, and `!minecraft:food` for one that is taken away.
+
+- A stack without them is written byte for byte as before
+  ([test](../tests/save_bytes.rs)).
+- Versions before 1.14 leave that part of `custom_data` out. There the stack
+  opens without these components, and stays without them once saved.
+- A component a later version adds is left out when this one reads it, and the
+  stack keeps the rest.
+- An item's own value is not kept: `iron_sword[max_damage=250]` is a plain
+  iron sword.
+- A potion, arrow or cloud in flight that has contents of its own keeps
+  the stack it came from in the optional key `item`. A use cooldown
+  a stack set is in the player's optional key `cooldowns`.
+- Attribute modifiers that worn or held items give are worked out again
+  on loading and never saved.
+
+A loaded crossbow keeps the item number it had, 841. Commands, data packs
+and mods see `minecraft:crossbow` with `minecraft:charged_projectiles`.
+
 ## Which saves open
 
 - **Every tagged build from v0.8.0 to v0.18** has a fixture world in

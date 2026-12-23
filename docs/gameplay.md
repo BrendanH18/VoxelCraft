@@ -82,9 +82,24 @@ loads a saved row, X saves it); the CLI agent's `catalog tabs`,
 the mouse wheel picks one of its stacks to take out with a right click; on
 a controller the right stick picks it (down the next, up the previous) for
 X, and the CLI's `bundle <slot> [stack]` takes one out. A stack held on the
-cursor hides other items' tooltips, as in Java; a bundle's still shows. The survival
-inventory now uses Java's layout too: armour down the left, the player
-beside it, the off-hand under the player and the 2 x 2 grid to the right.
+cursor hides other items' tooltips, as in Java; a bundle's still shows.
+
+Tooltips show what Java 26.4.1's show (v1.14,
+[record](verification/2026-12-22-v1.14-track-6-items-and-tooltips.md)): what
+an item does "When in Main Hand:", "When on Chest:" and in the other slots,
+with attack damage and speed as you would have them (green), armour,
+toughness and knockback resistance (blue) and lowered values (red). Java
+leaves Sharpness out of the damage. A potion or tipped arrow lists its
+effects with level and time ("No Effects" without any), then "When
+Applied:" and what they change. The creative Search tab finds items by these
+lines too.
+
+The survival inventory now uses Java's layout too: armour down the left, the
+player beside it, the off-hand under the player and the 2 x 2 grid to the
+right. A carved pumpkin goes in the helmet's slot (v1.14): put it there by
+hand, with a number key or with Shift-click, since using one sets it down. It shows on
+your head and on mobs' and armour stands', keeps endermen calm and gives no
+armour; with Curse of Binding it stays on until you die.
 
 Every container screen takes Java's other clicks
 ([v1.0 final F1 record](verification/2026-11-28-v1.0-final-f1-inventory.md)):
@@ -579,7 +594,9 @@ compact counter.
   whose effects exist are items, from the water bottle and the mundane,
   thick and awkward bases to long (extended) and strong (level II)
   variants with Java's durations; tooltips show the effect, level and
-  time.
+  time, and what the effect changes. A potion given effects, a colour or a
+  name by a command or a data pack is drunk, thrown and shot as that, and
+  its bottle, splash, cloud and arrow have the colour.
 - Enchantments, with Java 1.21's levels, costs and effects: protection,
   fire/blast/projectile protection and feather falling (protection
   factors, capped at 80%), respiration (air lasts level + 1 times as

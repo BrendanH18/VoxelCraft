@@ -24,9 +24,13 @@ use crate::item::{ArmorMaterial, ArmorPiece, Item};
 use crate::simulation::damage::{DamageTag, DamageType};
 use crate::simulation::effects::{Active, Category, Effect, INFINITE};
 use crate::text::Text;
+use crate::world::block::Block;
+
+mod tool;
+pub use tool::Tool;
 
 /// The components kept here, by Java id without `minecraft:`.
-pub const KINDS: [&str; 25] = [
+pub const KINDS: [&str; 26] = [
     "attribute_modifiers",
     "blocks_attacks",
     "charged_projectiles",
@@ -47,6 +51,7 @@ pub const KINDS: [&str; 25] = [
     "rarity",
     "repairable",
     "suspicious_stew_effects",
+    "tool",
     "tooltip_style",
     "unbreakable",
     "use_cooldown",
@@ -222,6 +227,14 @@ impl Set {
     /// Whether the entity type is one of these.
     pub fn holds_entity(&self, id: &str) -> bool {
         self.has("entity_type", id)
+    }
+
+    /// Whether the block, in any state, is one of these.
+    fn holds_block(&self, block: Block) -> bool {
+        match self {
+            Set::Tag(tag) => crate::commands::tags::block_tagged(tag, block),
+            Set::Ids(ids) => ids.iter().any(|id| crate::world::java_feature::is_block(id, block)),
+        }
     }
 
     fn holds_effect(&self, effect: Effect) -> bool {
@@ -461,6 +474,7 @@ pub struct Own {
     pub repairable: Option<Set>,
     /// `suspicious_stew_effects`, each with its ticks.
     pub stew: Option<Vec<(Effect, u32)>>,
+    pub tool: Option<Tool>,
     pub tooltip_style: Option<String>,
     pub unbreakable: bool,
     pub use_cooldown: Option<UseCooldown>,
@@ -568,6 +582,7 @@ impl Own {
                 };
                 self.stew = Some(list(Some(v), id)?.iter().map(entry).collect::<Result<_, _>>()?);
             }
+            "tool" => self.tool = Some(Tool::read(v)?),
             "tooltip_style" => self.tooltip_style = Some(location(v)?),
             "unbreakable" => {
                 object(v, id)?;
@@ -628,6 +643,7 @@ impl Own {
             "rarity" => json!(self.rarity?.name()),
             "repairable" => json!({"items": self.repairable.as_ref()?.json()}),
             "suspicious_stew_effects" => stew_json(self.stew.as_ref()?),
+            "tool" => self.tool.as_ref()?.json(),
             "tooltip_style" => json!(self.tooltip_style.as_ref()?),
             "unbreakable" if self.unbreakable => json!({}),
             "use_cooldown" => {

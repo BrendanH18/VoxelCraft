@@ -301,14 +301,16 @@ fn equipment_goes_onto_stands_looting_mobs_and_players_or_pops_out() {
     assert_eq!(held(&w).map(|s| s.count), Some(1));
     assert_eq!(e.items.len(), 1);
 
-    // An armour stand in front takes it.
-    let mut w = world();
-    let mut e = Entities::new(1);
-    e.decor.push(voxelcraft::entity::decor::Decor::dispensed_stand(FRONT, 0.0));
-    fire(&mut w, &mut e, Stack::new(Item::armor(ArmorPiece::Helmet, ArmorMaterial::Iron), 1), &mut []);
-    assert_eq!(held(&w), None);
-    assert_eq!(e.decor[0].armor[0].map(|s| s.item), Some(Item::armor(ArmorPiece::Helmet, ArmorMaterial::Iron)));
-    assert!(e.items.is_empty());
+    // An armour stand in front takes it, and a carved pumpkin (v1.14 Track 6).
+    for item in [Item::armor(ArmorPiece::Helmet, ArmorMaterial::Iron), Item::from_block(Block::CARVED_PUMPKIN)] {
+        let mut w = world();
+        let mut e = Entities::new(1);
+        e.decor.push(voxelcraft::entity::decor::Decor::dispensed_stand(FRONT, 0.0));
+        fire(&mut w, &mut e, Stack::new(item, 1), &mut []);
+        assert_eq!(held(&w), None);
+        assert_eq!(e.decor[0].armor[0].map(|s| s.item), Some(item));
+        assert!(e.items.is_empty());
+    }
 
     // A zombie that can't pick up loot is passed over; one that can wears it.
     for (loot, worn) in [(false, false), (true, true)] {

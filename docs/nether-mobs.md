@@ -249,7 +249,11 @@ Items 840 (crossbow) and 841 (charged crossbow) are the first of the nether-mob 
 range.
 - A crossbow has Java's 465 uses.
 - Holding use for 25 ticks loads it. That spends an arrow and turns the held stack
-  into the charged form, keeping wear, enchantments and name.
+  into the charged form, keeping wear, enchantments and name. Everywhere a name is
+  seen (commands, `/data`, data packs, mods) it is still `minecraft:crossbow`, with what
+  it was loaded with in `minecraft:charged_projectiles` (v1.14); the saved number stays
+  841. A loaded arrow with components of its own, or up to 64 projectiles set by a
+  command, come out as they went in.
 - Using a charged crossbow shoots at 3.15 blocks a tick and wears it by one per arrow.
 - Quick Charge (weight 5, levels I-III) shortens loading to `floor((1.25 - 0.25 L) * 20)`
   ticks: 25, 20, 15 and 10. Multishot (weight 2, one level) looses three arrows, straight

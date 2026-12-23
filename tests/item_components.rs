@@ -338,6 +338,89 @@ fn a_potions_own_contents_are_drunk_splashed_and_shot() {
     assert_eq!(e.arrows[0].pickup_stack(), arrow, "picked up as it was");
 }
 
+/// `Tool.getMiningSpeed`, `Tool.isCorrectForDrops`, `Item.mineBlock` and
+/// `Item.canDestroyBlock`.
+#[test]
+fn a_stacks_own_tool_component_digs() {
+    let cell = IVec3::new(6, 146, 4);
+    // Mines `block`: the ticks it took, what dropped and what it was mined
+    // with afterwards.
+    let mine = |held: &str, block: Block, mode: GameMode| {
+        let (mut w, mut s, mut e) = scene();
+        w.set_block(cell, block);
+        s.set_mode(mode);
+        s.inventory.slots[0] = Some(give(held));
+        let rules = voxelcraft::rules::GameRules::default();
+        for tick in 1..200 {
+            match s.tick_mining(0, &mut w, &mut e, &rules) {
+                Ok(voxelcraft::session::mining::Outcome::Broken { .. }) => {
+                    let drops: Vec<Item> = e.items.iter().map(|i| i.stack.item).collect();
+                    return Some((tick, drops, s.inventory.get(0).map(|s| s.damage)));
+                }
+                Ok(_) => {}
+                Err(_) => return None,
+            }
+        }
+        None
+    };
+    let survival = GameMode::Survival;
+    // Stone's hardness is 1.5: 15 / 1.5 / 30 a tick is three ticks, and the
+    // first only starts it.
+    let pick = "stick[max_damage=100,max_stack_size=1,tool={damage_per_block:7,default_mining_speed:0.5,rules:[\
+                {blocks:\"#minecraft:incorrect_for_wooden_tool\",correct_for_drops:false},\
+                {blocks:\"#minecraft:mineable/pickaxe\",speed:15,correct_for_drops:true},\
+                {blocks:[\"dirt\",\"oak_log\"],speed:30}]}]";
+    let (ticks, drops, wear) = mine(pick, Block::STONE, survival).unwrap();
+    assert_eq!((drops, wear), (vec![Item::from_block(Block::COBBLESTONE)], Some(7)));
+    let like = |speed: f32, factor: f32| (1.0 / (speed / 1.5 / factor)).ceil() as i32;
+    let (iron, _, _) = mine("iron_pickaxe", Block::STONE, survival).unwrap();
+    assert_eq!(iron - ticks, like(6.0, 30.0) - like(15.0, 30.0), "an iron pickaxe digs at 6");
+    // The first rule that names the block decides: iron needs more than wood.
+    let (_, drops, _) = mine(pick, Block::IRON_BLOCK, survival).unwrap_or((0, vec![], None));
+    assert_eq!(drops, []);
+    assert_eq!(mine(pick, Block::DIRT, survival).unwrap().1, [Item::from_block(Block::DIRT)]);
+    // Without its component a pickaxe is a stick.
+    let (bare, drops, wear) = mine("iron_pickaxe[!tool]", Block::STONE, survival).unwrap();
+    assert_eq!((drops, wear), (vec![], Some(0)));
+    // 150 of a 150th each, give or take the last float's rounding.
+    assert!((bare - iron - (like(1.0, 100.0) - like(6.0, 30.0))).abs() <= 1, "{bare} {iron}");
+    // A sword's component keeps it from breaking blocks in Creative.
+    let creative = |held| mine(held, Block::STONE, GameMode::Creative).is_some();
+    assert!(creative("stick") && creative("iron_sword[!tool]") && !creative("iron_sword"));
+    assert!(!creative("stick[tool={rules:[],can_destroy_blocks_in_creative:false}]"));
+    // The item's own component is nothing of the stack's.
+    let own = "{rules:[{blocks:\"#incorrect_for_iron_tool\",correct_for_drops:false},\
+               {blocks:\"#mineable/pickaxe\",speed:6.0,correct_for_drops:true}]}";
+    assert_eq!(give(&format!("iron_pickaxe[tool={own}]")), give("iron_pickaxe"));
+}
+
+/// `EnchantmentHelper.getEnchantmentCost` (`Enchantable.value`),
+/// `ItemStack.isEnchantable`, `ItemStack.isValidRepairItem` and
+/// `AnvilMenu.createResult`.
+#[test]
+fn a_stacks_own_enchantable_and_repairable_count_at_the_workstations() {
+    use voxelcraft::enchant::{anvil, offers, table_accepts};
+    // Stone takes enchantments at 5 and gold at 22, and the rest is the same.
+    let (stone, gold) = (give("stone_sword"), give("golden_sword"));
+    let keen = give("stone_sword[enchantable={value:22}]");
+    let differ = (0..20).filter(|&seed| {
+        assert_eq!(offers(seed, keen, 15), offers(seed, gold, 15));
+        offers(seed, stone, 15) != offers(seed, gold, 15)
+    });
+    assert!(differ.count() > 0);
+    assert!(table_accepts(stone) && !table_accepts(give("stone_sword[!enchantable]")));
+    assert!(!table_accepts(give("stick")) && table_accepts(give("stick[enchantable={value:1}]")));
+
+    // A quarter of its own durability for each leather, and a level each.
+    let kit = "max_damage=100,max_stack_size=1,damage=60,repairable={items:\"leather\"}";
+    let fixed = anvil(give(&format!("stick[{kit}]")), Some(give("leather")), false).unwrap();
+    assert_eq!((fixed.output.damage, fixed.cost, fixed.uses), (35, 1, Some(1)));
+    assert!(anvil(give(&format!("stick[{kit}]")), Some(give("iron_ingot")), false).is_none());
+    let sword = "iron_sword[damage=60,repairable={items:\"leather\"}]";
+    assert!(anvil(give(sword), Some(give("iron_ingot")), false).is_none());
+    assert!(anvil(give("iron_sword[damage=60,!repairable]"), Some(give("iron_ingot")), false).is_none());
+}
+
 /// `CrossbowItem.tryLoadProjectiles`, `performShooting` and `getShootingPower`.
 #[test]
 fn a_crossbow_fires_what_it_was_loaded_with() {
