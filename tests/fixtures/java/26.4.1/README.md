@@ -131,3 +131,24 @@ called this for each state, counting a state whose `getRenderShape()` is
 state.isViewBlocking(EmptyBlockGetter.INSTANCE, BlockPos.ZERO,
     new AABB(0.45, y - 0.05, 0.45, 0.55, y + 0.05, 0.55))
 ```
+
+## `default_components.json`
+
+What an item's stacks have before a command or a data pack sets their own
+(`Item.components()`), for the 18 components with a rule behind them that a
+stack can set in this game: each different value once, with the items that
+have it, from the data generator's `reports/minecraft/components/item`.
+`max_stack_size` 64 and `rarity` common are left out. `attribute_modifiers`
+stay in [`26.4/item_predicates.json`](../26.4/item_predicates.json). The
+game reads it so that a stack given its item's own value stays a plain
+stack, and so that `/data` and item predicates see the defaults
+(`src/inventory/own.rs`,
+[record](../../../../docs/verification/2026-12-22-v1.14-track-6-items-and-tooltips.md)).
+Names and numbers only; no Mojang code or assets.
+
+Run it in `/home/user/java` as above:
+
+```sh
+python3 -I extract_java_item_component_defaults.py 26.4.1/generated/reports \
+    --output default_components.json
+```

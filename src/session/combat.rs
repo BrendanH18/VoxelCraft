@@ -249,15 +249,42 @@ impl PlayerSession {
             self.combat.swap_ticker = 0;
             self.combat.last_held = held;
         }
+        self.sync_gear(slot);
+        self.tick_consumption_rest();
+    }
+
+    /// v1.14 Track 6: `LivingEntity.detectEquipmentUpdates` for the stacks
+    /// with `attribute_modifiers` of their own, as the player holds `slot`.
+    pub fn sync_gear(&mut self, slot: usize) {
+        let inv = &self.inventory;
+        let held = inv.get(slot);
+        let [head, chest, legs, feet] = &inv.armor;
+        let worn = [held.as_ref(), inv.offhand.as_ref(), feet.as_ref(), legs.as_ref(), chest.as_ref(), head.as_ref()];
+        let [hand, off, feet, legs, chest, head] = worn;
+        if self.vitals.attributes.wear([hand, off, feet, legs, chest, head, None, None]) {
+            self.sync_attributes();
+        }
+    }
+
+    /// v1.14 Track 6: `getAttributeValue(ATTACK_DAMAGE)` with `held` in the
+    /// main hand: the item's own number and the effects', or what
+    /// `/attribute` and the equipment's modifiers make of them.
+    pub fn attack_damage(&self, held: Option<crate::inventory::Stack>) -> f32 {
+        let weapon = mining::attack_damage(held.and_then(|s| s.stat_item()));
+        if !self.vitals.attributes.touches("attack_damage") {
+            return (weapon + self.vitals.effects.attack_bonus()).max(0.0);
+        }
+        let own = [(f64::from(weapon - 1.0), crate::entity::attributes::Operation::AddValue)];
+        self.vitals.attribute("attack_damage", &own) as f32
     }
 
     /// Java's `getCurrentItemAttackStrengthDelay` for the item in `slot`,
     /// including Haste and Mining Fatigue.
     pub fn attack_strength_delay(&self, slot: usize) -> f32 {
-        let held = self.inventory.get(slot).map(|s| s.item);
+        let held = self.inventory.get(slot).and_then(|s| s.stat_item());
         // v1.8 Track 6: `attack_speed` with `/attribute`'s changes: the
         // weapon's own speed is an `add_value` on the base 4.
-        if self.vitals.attributes.instance("attack_speed").is_some() {
+        if self.vitals.attributes.touches("attack_speed") {
             let own = [(mining::attack_speed(held) - 4.0, crate::entity::attributes::Operation::AddValue)];
             return (1.0 / self.vitals.attribute("attack_speed", &own) * 20.0) as f32;
         }
@@ -274,7 +301,9 @@ impl PlayerSession {
     /// it, with the held weapon's Sweeping Edge (`level / (level + 1)`) as
     /// its modifier; `None` while unchanged.
     pub fn sweep_ratio(&self, held: Option<crate::inventory::Stack>) -> Option<f32> {
-        self.vitals.attributes.instance("sweeping_damage_ratio")?;
+        if !self.vitals.attributes.touches("sweeping_damage_ratio") {
+            return None;
+        }
         let level = held.map_or(0, |s| u32::from(s.active_enchants().level(crate::enchant::Enchantment::SweepingEdge)));
         let own =
             [(f64::from(crate::knockback::sweeping_ratio(level)), crate::entity::attributes::Operation::AddValue)];
@@ -403,7 +432,7 @@ impl PlayerSession {
     /// command). Wear and repair change only the damage and play nothing;
     /// taking a piece off plays nothing; nothing plays on the first call
     /// (`firstTick`, a world just loaded) or for a spectator.
-    pub fn newly_equipped(&mut self) -> Vec<Item> {
+    pub fn newly_equipped(&mut self) -> Vec<crate::inventory::Stack> {
         use crate::inventory::Stack;
         let inv = &self.inventory;
         let now = [inv.armor[0], inv.armor[1], inv.armor[2], inv.armor[3], inv.offhand];
@@ -420,11 +449,12 @@ impl PlayerSession {
                 if old.is_some_and(|old| unworn(old) == unworn(new)) {
                     return None;
                 }
-                let fits = match slot {
-                    4 => new.item == Item::SHIELD,
-                    piece => new.item.wear_slot().is_some_and(|p| p as usize == piece),
+                let fits = match (slot, new.equippable()) {
+                    (4, Some(own)) => own.slot == crate::entity::equipment::Slot::OffHand,
+                    (4, None) => new.item == Item::SHIELD && !new.removes("equippable"),
+                    (piece, _) => new.wear_slot().is_some_and(|p| p as usize == piece),
                 };
-                fits.then_some(new.item)
+                fits.then_some(new)
             })
             .collect()
     }
@@ -433,9 +463,13 @@ impl PlayerSession {
     /// this player's feet with the entity sounds: `Equippable.equipSound`,
     /// the elytra's `item.armor.equip_elytra` among them.
     pub fn equip_sounds(&mut self, entities: &mut Entities) {
+        self.named_sounds(entities);
         let at = self.player.pos;
-        for item in self.newly_equipped() {
-            if item == crate::content::elytra::ELYTRA {
+        for stack in self.newly_equipped() {
+            let item = stack.item;
+            if let Some(own) = stack.equippable() {
+                entities.named_sound(own.equip_sound(), at);
+            } else if item == crate::content::elytra::ELYTRA {
                 entities.flight_sound(crate::content::fireworks::Cue::EquipElytra, at);
             } else if let Some(cue) = crate::combat_cues::Cue::equip(item) {
                 entities.combat_sound(cue, at);
@@ -580,10 +614,10 @@ impl PlayerSession {
             })
         });
         let sweep = knockback::sweep_allowed(strong, critical, sprint_knockback, p.on_ground, moved_sqr, speed, sword);
-        let bonus = self.vitals.effects.attack_bonus();
-        let base = (mining::attack_damage(held) + bonus).max(0.0)
-            * (0.2 + strength * strength * 0.8)
-            * if critical { 1.5 } else { 1.0 };
+        let attack = self.attack_damage(stack);
+        // What the shared hit code adds to the item's own number.
+        let bonus = attack - mining::attack_damage(held);
+        let base = attack * (0.2 + strength * strength * 0.8) * if critical { 1.5 } else { 1.0 };
         let enchants = stack.map_or(Default::default(), |s| s.active_enchants());
         let other = enchant::damage_bonus(enchants, Creature::Other) * strength;
         // `getKnockback`: Knockback level over two, plus half a level for a sprint hit.
@@ -815,7 +849,7 @@ impl PlayerSession {
         }
         let mut tool_broken = None;
         if landed && living_hit {
-            self.count_hit(held);
+            self.count_hit(stack);
         }
         if landed && self.mode.is_survival() {
             // A fireball is only deflected (Java returns before exhaustion);
@@ -825,7 +859,7 @@ impl PlayerSession {
             }
             if let Some(item) = held
                 && living_hit
-                && self.inventory.wear(slot, mining::wear(item, true))
+                && self.inventory.wear(slot, stack.map_or(0, |s| s.attack_wear()))
             {
                 tool_broken = Some(item);
             }
@@ -955,8 +989,7 @@ impl PlayerSession {
         let targets = entities.spear_targets(world, eye, look, range, along, block, None);
         // `getAttributeValue(ATTACK_DAMAGE)` scaled by the charge, as an attack
         // with the hand not in use.
-        let base = (mining::attack_damage(Some(stack.item)) + self.vitals.effects.attack_bonus()).max(0.0)
-            * (0.2 + strength * strength * 0.8);
+        let base = self.attack_damage(Some(stack)) * (0.2 + strength * strength * 0.8);
         let yaw = knockback::java_yaw_degrees(self.player.yaw);
         let (mut hits, mut killed, mut tool_broken) = (0u8, None, None);
         for i in targets {
@@ -992,7 +1025,7 @@ impl PlayerSession {
                 let resisted = entities.mobs.get_mut(i).map_or(0.0, |m| std::mem::take(&mut m.last_resisted));
                 self.record_damage_dealt((before - after).max(0.0), (before_abs - after_abs).max(0.0), resisted);
                 hits = hits.saturating_add(1);
-                self.count_hit(Some(stack.item));
+                self.count_hit(Some(stack));
                 killed = killed.or(out.killed);
                 if out.knocked {
                     self.player.vel = knockback::slow_attacker(self.player.vel);
@@ -1000,7 +1033,7 @@ impl PlayerSession {
                 }
                 if self.mode.is_survival() {
                     self.vitals.hunger.exhaust(survival::EXHAUST_ATTACK);
-                    if self.inventory.wear(slot, mining::wear(stack.item, true)) {
+                    if self.inventory.wear(slot, stack.attack_wear()) {
                         tool_broken = Some(stack.item);
                     }
                 }
@@ -1018,12 +1051,12 @@ impl PlayerSession {
             }
             entities.strike_as(hit, base + sharpness, self.id, self.mode.is_creative());
             hits = hits.saturating_add(1);
-            self.count_hit(Some(stack.item));
+            self.count_hit(Some(stack));
             self.player.vel = knockback::slow_attacker(self.player.vel);
             self.player.sprinting = false;
             if self.mode.is_survival() {
                 self.vitals.hunger.exhaust(survival::EXHAUST_ATTACK);
-                if self.inventory.wear(slot, mining::wear(stack.item, true)) {
+                if self.inventory.wear(slot, stack.attack_wear()) {
                     tool_broken = Some(stack.item);
                 }
             }

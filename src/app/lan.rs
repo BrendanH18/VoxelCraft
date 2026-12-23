@@ -32,6 +32,8 @@ mod appearance_tests;
 #[cfg(test)]
 mod departure_tests;
 mod inventory;
+#[cfg(test)]
+mod item_tests;
 mod lectern;
 #[cfg(test)]
 mod menu_tests;
@@ -530,7 +532,8 @@ impl Lan {
         pressed: bool,
     ) -> LanUse {
         let slot = usize::from(input.selected).min(8);
-        let drink = session.inventory.get(slot).is_some_and(|s| s.item.is_drink());
+        let meal = session.inventory.get(slot).and_then(|s| voxelcraft::content::consumption::meal(&s));
+        let drink = meal.is_some_and(|m| m.drink);
         let targeted = session.block_target(world).and_then(|(pos, _)| world.get_block(pos));
         let composting =
             input.buttons & 2 == 0 && targeted.is_some_and(|b| voxelcraft::world::composter::level(b).is_some());
@@ -833,7 +836,9 @@ fn state(agent: &Agent, name: &str) -> Value {
         "shoulders":agent.session.shoulders.view(),
         // v1.8 Track 6: `/attribute`'s changes, which the guest's own
         // movement reads (speed, jump, step height, gravity, scale).
-        "attributes":(!agent.session.vitals.attributes.is_empty()).then(|| agent.session.vitals.attributes.to_json()),
+        "attributes":(!agent.session.vitals.attributes.unsaved()).then(|| agent.session.vitals.attributes.to_json()),
+        // v1.14 Track 6: what waits on a stack's own `use_cooldown`.
+        "cooldowns":(!agent.session.vitals.cooldowns.is_empty()).then(|| agent.session.vitals.cooldowns.to_json()),
         // v1.14 Track 9: what a spectator sees through.
         "camera":super::spectator::camera_json(&agent.session)})
 }
@@ -953,11 +958,12 @@ fn apply(agent: &mut Agent, v: &Value) {
     agent.session.vitals.ticks_frozen = v["ticks_frozen"].as_u64().unwrap_or(0).min(140) as u16;
     // v1.8 Track 6: the host's `/attribute` changes (none from older hosts
     // and in other players' lite states).
-    agent.session.vitals.attributes = crate::entity::attributes::Attributes::from_json(&v["attributes"]);
+    agent.session.vitals.attributes.load(crate::entity::attributes::Attributes::from_json(&v["attributes"]));
+    agent.session.vitals.cooldowns = crate::simulation::cooldowns::Cooldowns::from_json(&v["cooldowns"]);
     if let Some(effects) = v["effects"].as_str() {
         agent.session.vitals.effects = crate::simulation::effects::Effects::deserialize(effects);
     }
-    if v["effects"].is_string() || !agent.session.vitals.attributes.is_empty() {
+    if v["effects"].is_string() || !agent.session.vitals.attributes.unsaved() {
         agent.session.vitals.restore_boosted_health(v["health"].as_f64().unwrap_or(20.0) as f32);
     }
     agent.session.sync_attributes();
@@ -3396,6 +3402,7 @@ impl Game {
             input.buttons |= 1;
         }
         let slot = usize::from(input.selected).min(8);
+        self.session.sync_gear(slot);
         let use_held = input.buttons & 16 != 0;
         let bow = self
             .session
@@ -3583,6 +3590,10 @@ impl Game {
         self.session.vitals = own.session.vitals;
         // v1.0 gap Track 1: the client's own Darkness blend and tick count.
         self.session.vitals.effects.keep_client_view(&previous, !self.lan.ready);
+        // The host sends `/attribute`'s changes; what the held and worn
+        // stacks add is worked out here, and the health is read under it.
+        self.session.sync_gear(own.selected);
+        self.session.vitals.restore_boosted_health(snapshot["self"]["health"].as_f64().unwrap_or(20.0) as f32);
         self.session.sleeping = own.session.sleeping;
         let shown = snapshot["self"].get("use").and_then(Using::from_json);
         self.session.show_using(shown);
@@ -3608,6 +3619,7 @@ impl Game {
             // Sprint eligibility comes from the host's vitals just applied;
             // the use state is the sampled one, unless settled above.
             let slot = usize::from(input.selected).min(8);
+            self.session.sync_gear(slot);
             if running.is_some_and(|drawn| drawn != slot || input.buttons & 16 == 0) {
                 running = None;
             }
@@ -4680,8 +4692,7 @@ impl Game {
         }
         let Some(me) = self.player(attacker) else { return };
         let (attacker_pos, yaw, attacker_id) = (me.player.pos, knockback::java_yaw_degrees(me.player.yaw), me.id);
-        let base = (crate::mining::attack_damage(held.map(|s| s.item)) + me.vitals.effects.attack_bonus()).max(0.0)
-            * (0.2 + strength * strength * 0.8);
+        let base = me.attack_damage(held) * (0.2 + strength * strength * 0.8);
         let enchants = held.map_or(Default::default(), |s| s.active_enchants());
         let bonus = crate::enchant::damage_bonus(enchants, crate::enchant::Creature::Other);
         let level = u32::from(enchants.level(crate::enchant::Enchantment::SweepingEdge));
@@ -4742,8 +4753,7 @@ impl Game {
         let enchants = held.map_or(Default::default(), |s| s.active_enchants());
         let p = &me.player;
         let critical = strong && me.can_critical_attack(true, sprint);
-        let base = (crate::mining::attack_damage(held.map(|s| s.item)) + me.vitals.effects.attack_bonus()).max(0.0)
-            * (0.2 + strength * strength * 0.8);
+        let base = me.attack_damage(held) * (0.2 + strength * strength * 0.8);
         let enchant_bonus = crate::enchant::damage_bonus(enchants, crate::enchant::Creature::Other);
         // v1.0 round 2 R1: a mace's smash (`getAttackDamageBonus`) joins
         // after the charge scaling and before the critical multiplier, as
@@ -4765,9 +4775,9 @@ impl Game {
         let survival = me.mode.is_survival();
         let held_item = held.map(|s| s.item);
         // An axe hit that a raised shield blocks disables the shield.
-        let axe = held_item.and_then(|i| i.as_tool()).is_some_and(|(kind, _)| kind == crate::item::ToolKind::Axe);
+        let disables = held.map_or(0.0, |s| s.disables_blocking_for());
         if let Some(t) = self.player_mut(&target) {
-            t.axe_incoming(axe);
+            t.axe_incoming(disables);
         }
         let attacker_id = self.player(attacker).map_or(crate::entity::PlayerId::HOST, |s| s.id);
         let target_id = self.player(&target).map_or(crate::entity::PlayerId::HOST, |s| s.id);
@@ -4776,7 +4786,7 @@ impl Game {
         let health = self.player(&target).map_or(0.0, |s| s.vitals.health);
         let hurt = self.hurt_player_breached(&target, damage, (attacker_pos, yaw, extra), fire, attacker_id, breach);
         if let Some(t) = self.player_mut(&target) {
-            t.axe_incoming(false);
+            t.axe_incoming(0.0);
         }
         let Some((at, thorns, landed)) = hurt else {
             return true;
@@ -4903,12 +4913,12 @@ impl Game {
             }
         }
         if let Some(me) = self.player_mut(attacker) {
-            me.count_hit(held_item);
+            me.count_hit(held);
         }
         let broke = match (survival, held_item, self.player_mut(attacker)) {
             (true, Some(item), Some(me)) => {
                 me.vitals.hunger.exhaust(super::survival::EXHAUST_ATTACK);
-                me.inventory.wear(slot, crate::mining::wear(item, true)).then_some(item)
+                me.inventory.wear(slot, held.map_or(0, |s| s.attack_wear())).then_some(item)
             }
             _ => None,
         };

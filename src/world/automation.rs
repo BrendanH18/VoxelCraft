@@ -743,7 +743,7 @@ impl World {
             self.queue_dispensed(p, facing, Output::Item, one);
             return;
         }
-        let behaviour = dispensing::behaviour(stack.item);
+        let behaviour = dispensing::behaviour_of(&stack);
         // v0.17 Track C2: behaviours that look for entities finish in
         // `tick_automation_entities`, which takes the item then.
         if behaviour.needs_entities() {

@@ -178,7 +178,7 @@ pub(super) fn enchant_offers(container: Container, session: &PlayerSession, worl
     let Container::Enchanting(pos) = container else { return Default::default() };
     match session.work[0] {
         Some(stack) if enchant::table_accepts(stack) => {
-            enchant::offers(session.vitals.xp.seed, stack.item, enchant::bookshelves(world, pos))
+            enchant::offers(session.vitals.xp.seed, stack, enchant::bookshelves(world, pos))
         }
         _ => Default::default(),
     }
@@ -337,7 +337,7 @@ impl Screen<'_> {
             }
             Container::Inventory if self.session.mode.is_survival() => {
                 // Armor (and a mob head) goes on, if that slot is free.
-                if let Some(piece) = stack.item.wear_slot()
+                if let Some(piece) = stack.wear_slot()
                     && self.session.inventory.armor[piece as usize].is_none()
                 {
                     // One item fits (`ArmorSlot.getMaxStackSize`); the rest
@@ -609,7 +609,7 @@ impl Screen<'_> {
         if !can_take_offer(self.session, i, offer) {
             return;
         }
-        let list = enchant::offer_enchants(self.session.vitals.xp.seed, stack.item, i, offer.cost);
+        let list = enchant::offer_enchants(self.session.vitals.xp.seed, stack, i, offer.cost);
         if list.is_empty() {
             return;
         }

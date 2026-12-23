@@ -307,7 +307,7 @@ impl Mob {
         use super::super::equipment::Slot;
         let Some(head) = self.equipment.get(Slot::Head).copied() else { return false };
         if rng.next_f32() * 30.0 < (brightness - 0.4) * 2.0
-            && let Some(max) = head.item.durability()
+            && let Some(max) = head.durability()
         {
             let points = rng.next_int(2) as u16;
             let worn = (0..points).filter(|_| crate::enchant::wears(head.enchants, true, rng.next_f32())).count();

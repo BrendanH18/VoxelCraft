@@ -147,7 +147,7 @@ impl ItemEntity {
         self.age += dtf;
         self.pickup_delay = (self.pickup_delay - dtf).max(0.0);
         if self.age >= LIFETIME
-            || (!self.stack.item.fire_resistant()
+            || (self.stack.hurt_by(crate::simulation::damage::DamageType::InFire)
                 && physics::touches_block(world, self.pos, SHAPE, |b| b.is_lava() || b.is_fire()))
         {
             return false;
@@ -472,6 +472,25 @@ mod tests {
                     assert!(!item.update(0.05, &world), "fire resistance does not prevent despawning");
                 }
             }
+        }
+    }
+
+    /// v1.14 Track 6: `ItemEntity.fireImmune` and `hurtServer` ask the stack
+    /// (`ItemStack.canBeHurtBy`), so its own `damage_resistant` counts.
+    #[test]
+    fn a_stacks_own_damage_resistant_saves_it_from_fire() {
+        let mut world = Grid::flat(0);
+        world.set(IVec3::ZERO, Block::LAVA);
+        let mut rng = Rng::new(31);
+        for (text, survives) in [
+            ("stick[damage_resistant={types:\"#minecraft:is_fire\"}]", true),
+            ("stick[damage_resistant={types:\"#minecraft:is_explosion\"}]", false),
+            ("netherite_ingot[!damage_resistant]", false),
+            ("stick", false),
+        ] {
+            let stack = crate::agent::item_argument::parse(text).unwrap();
+            let mut item = ItemEntity::new(stack, DVec3::splat(0.5), DVec3::ZERO, 0.0, &mut rng);
+            assert_eq!(item.update(0.05, &world), survives, "{text}");
         }
     }
 

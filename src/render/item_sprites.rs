@@ -260,6 +260,20 @@ fn nautilus_armor(material: ArmorMaterial, x: i32, y: i32) -> Option<Rgba> {
     Some(p)
 }
 
+/// v1.14 Track 6: of a white potion or tipped arrow `sprite`, the texels
+/// its potion colours (`tinted`), or the others: those that would differ
+/// were it black.
+pub fn potion_part(sprite: Sprite, tinted: bool, x: usize, y: usize) -> Rgba {
+    let black = match sprite {
+        Sprite::Bottle(_) => Sprite::Bottle(Some([0; 3])),
+        Sprite::SplashBottle(_) => Sprite::SplashBottle([0; 3]),
+        Sprite::LingeringBottle(_) => Sprite::LingeringBottle([0; 3]),
+        _ => Sprite::TintedArrow([0; 3]),
+    };
+    let texel = pixel(sprite, x, y);
+    if (texel != pixel(black, x, y)) == tinted { texel } else { CLEAR }
+}
+
 pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
     let (x, y) = (x as i32, y as i32);
     let (px, py) = centre(x, y);

@@ -956,7 +956,7 @@ pub fn build_player(
     }
     draw_armor(out, &parts, &appearance.armor, origin, body, PLAYER_SCALE, light);
     // v1.1 Track 5 (PRO-06): `AvatarRenderer`'s `CustomHeadLayer`.
-    if let Some(stack) = super::model::worn_head::worn_on_head(appearance.head) {
+    if let Some(stack) = super::model::worn_head::worn_item(appearance.head) {
         let (head, t) = (&parts[0], super::model::worn_head::Transforms::DEFAULT);
         super::model::worn_head::draw(out, head.pivot, head.rot, stack, origin, body, PLAYER_SCALE, lighting, t);
     }

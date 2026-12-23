@@ -16,7 +16,7 @@ pub fn equip_armor(
     mode: crate::rules::GameMode,
     world: &World,
 ) -> bool {
-    if !mode.can_interact() || inventory.get(slot).is_none_or(|s| s.item.as_armor().is_none()) {
+    if !mode.can_interact() || inventory.get(slot).is_none_or(|s| s.equip_piece().is_none()) {
         return false;
     }
     // Only a block the player could actually use (Java's block interaction

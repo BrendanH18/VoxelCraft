@@ -713,8 +713,12 @@ fn slot_components_preserve_gaps_merge_bundles_and_load_the_crossbows_saved_bolt
     assert_eq!(stack_from_str(&stack_to_string(Some(bow))), Some(Some(bow)));
     g.ok(&format!("item replace entity @s hotbar.4 from entity @s {bolts}"));
     assert_eq!(g.ada().slots[4], Some(Stack::new(item("spectral_arrow"), 1)));
-    g.err(&format!("item replace entity @s {bolts} with diamond"));
-    assert_eq!(g.ada().slots[0], Some(bow));
+    // v1.14 Track 6: `ChargedProjectiles` holds any item (it shoots as an
+    // arrow), as a component of the crossbow's own.
+    g.ok(&format!("item replace entity @s {bolts} with diamond"));
+    let loaded = g.ada().slots[0].unwrap();
+    assert_eq!(loaded.charged_projectiles(), [Stack::new(item("diamond"), 1)]);
+    assert_eq!(stack_from_str(&stack_to_string(Some(loaded))), Some(Some(loaded)));
     g.ok(&format!("item override entity @s {bolts} from entity @s hotbar.7"));
     assert_eq!(g.ada().slots[0], Some(Stack::new(item("crossbow"), 1)));
 }

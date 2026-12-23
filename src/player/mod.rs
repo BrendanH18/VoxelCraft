@@ -307,7 +307,7 @@ impl Player {
         self.modifiers.swift_sneak = crate::enchant::armor_level(armor, crate::enchant::Enchantment::SwiftSneak);
         // v1.0 Track 5: Soul Speed's `slots` are the feet only.
         self.soul.set_level(armor[3].map_or(0, |s| s.enchants.level(crate::enchant::Enchantment::SoulSpeed)));
-        self.modifiers.glider = crate::content::elytra::can_glide_with(armor[1]);
+        self.modifiers.glider = crate::content::elytra::worn_glider(armor).is_some();
         self.leather_boots =
             armor[3].is_some_and(|s| s.item.as_armor() == Some((ArmorPiece::Boots, ArmorMaterial::Leather)));
         self.freeze_immune =

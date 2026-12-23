@@ -456,7 +456,7 @@ impl Minecart {
         let mut fullness = 0.0f64;
         let mut nonempty = false;
         for stack in self.slots[..n].iter().flatten() {
-            fullness += stack.count as f64 / stack.item.max_stack() as f64;
+            fullness += stack.count as f64 / stack.max() as f64;
             nonempty = true;
         }
         ((fullness / n as f64 * 14.0).floor() as u8 + u8::from(nonempty)).min(15)

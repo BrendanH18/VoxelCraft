@@ -150,6 +150,10 @@ fn mix(stack: Stack, reagent: Stack, hint: &mut Hint) -> Option<Stack> {
 }
 
 pub(crate) fn builtin_stack(stack: Stack, ingredient: Item) -> Option<Stack> {
+    // v1.14 Track 6: contents of a stack's own that name no potion brew into nothing.
+    if stack.own().is_some() && stack.potion_contents().is_none_or(|c| c.potion.is_none()) {
+        return None;
+    }
     let output = if ingredient == Item::DRAGON_BREATH {
         stack.item.as_splash_potion().map(Stack::lingering_potion)
     } else if let Some(p) = stack.lingering_contents() {
@@ -157,7 +161,8 @@ pub(crate) fn builtin_stack(stack: Stack, ingredient: Item) -> Option<Stack> {
     } else {
         builtin_item(stack.item, ingredient).map(|i| Stack::new(i, 1))
     };
-    output.map(|out| Stack { item: out.item, entity_data: out.entity_data, count: 1, ..stack })
+    // `BrewingRecipe.assemble`: a new stack, whatever the bottle was called.
+    output
 }
 
 /// The bottle slots hold potions (and water bottles) and glass bottles:

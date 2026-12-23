@@ -9,6 +9,7 @@ pub mod bundles;
 pub use archaeology::Stroke;
 mod allay;
 pub mod combat;
+mod components;
 pub mod consumption;
 mod copper_golem;
 mod departure;
@@ -115,6 +116,8 @@ pub struct PlayerSession {
     /// v1.0 gap track 6: a bundle being emptied by holding use.
     bundle_use: bundles::State,
     hands: hands::State,
+    /// v1.14 Track 6: what a stack's own effects have left to do.
+    components: components::State,
     mining: mining::State,
     weapons: weapons::State,
     /// v0.15 Track D: the block the player last stood in, for Frost
@@ -392,7 +395,7 @@ impl PlayerSession {
         let inv = &self.inventory;
         let (points, toughness) = (inv.armor_points(), inv.armor_toughness());
         let a = &self.vitals.attributes;
-        if a.instance("armor").is_none() && a.instance("armor_toughness").is_none() {
+        if !a.touches("armor") && !a.touches("armor_toughness") {
             return (points, toughness);
         }
         let points = self.vitals.attribute("armor", &[(f64::from(points), AddValue)]).floor() as u32;
@@ -411,10 +414,7 @@ impl PlayerSession {
     pub fn dig_attributes(&self, held: Option<crate::inventory::Stack>) -> Option<crate::mining::DigAttributes> {
         use crate::entity::attributes::Operation::{AddMultipliedTotal, AddValue};
         let a = &self.vitals.attributes;
-        if ["mining_efficiency", "block_break_speed", "submerged_mining_speed"]
-            .iter()
-            .all(|id| a.instance(id).is_none())
-        {
+        if ["mining_efficiency", "block_break_speed", "submerged_mining_speed"].iter().all(|id| !a.touches(id)) {
             return None;
         }
         let held = held.map_or(crate::enchant::Enchants::NONE, |s| s.active_enchants());
@@ -498,6 +498,7 @@ impl PlayerSession {
             brushing: Default::default(),
             bundle_use: Default::default(),
             hands: Default::default(),
+            components: Default::default(),
             mining: Default::default(),
             weapons: Default::default(),
             frost_last: None,
@@ -558,6 +559,7 @@ impl PlayerSession {
             brushing: Default::default(),
             bundle_use: Default::default(),
             hands: Default::default(),
+            components: Default::default(),
             mining: Default::default(),
             weapons: Default::default(),
             frost_last: None,
@@ -662,14 +664,16 @@ impl PlayerSession {
         if !std::mem::take(&mut self.player.glider_used) || self.mode.is_creative() {
             return;
         }
-        if let Some(s) = &mut self.inventory.armor[1]
-            && s.item == crate::content::elytra::ELYTRA
+        let Some(worn) = crate::content::elytra::worn_glider(&self.inventory.armor) else { return };
+        if let Some(s) = &mut self.inventory.armor[worn]
+            && let Some(durability) = s.durability()
             && crate::enchant::wears(s.enchants, false, crate::enchant::roll())
         {
             s.damage = s.damage.saturating_add(1);
-            if s.damage >= crate::content::elytra::DURABILITY {
-                self.inventory.armor[1] = None;
-                self.record(events::PlayerEvent::Broke(crate::content::elytra::ELYTRA));
+            if s.damage >= durability {
+                let item = s.item;
+                self.inventory.armor[worn] = None;
+                self.record(events::PlayerEvent::Broke(item));
             }
         }
     }
@@ -714,7 +718,7 @@ impl PlayerSession {
         if wear > 0
             && !self.mode.is_creative()
             && let Some(boots) = &mut self.inventory.armor[3]
-            && let Some(max) = boots.item.durability()
+            && let Some(max) = boots.durability()
         {
             let worn =
                 (0..wear).filter(|_| crate::enchant::wears(boots.enchants, true, crate::enchant::roll())).count();

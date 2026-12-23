@@ -18,6 +18,7 @@
 use super::Game;
 use super::gui::style;
 use super::hud::{SlotRef, draw_stack};
+use super::tooltips::Tip;
 use crate::inventory::Stack;
 use crate::render::ui::{Ui, WHITE};
 use voxelcraft::content::bundle;
@@ -92,10 +93,10 @@ impl Game {
 
     /// `ClientBundleTooltip` under the bundle's name, as our tooltips draw a
     /// name: the box fits the wider of the name and the 96-pixel grid.
-    pub(super) fn bundle_tooltip(&self, ui: &mut Ui, stack: Stack, selected: Option<usize>, title_colour: [f32; 4]) {
+    pub(super) fn bundle_tooltip(&self, ui: &mut Ui, stack: Stack, selected: Option<usize>, tip: &Tip) {
         let pointer = self.pointer_px();
         let at = (pointer.0 / ui.scale, pointer.1 / ui.scale);
-        self.bundle_tooltip_at(ui, stack, selected, title_colour, at, self.dial_of(&self.session.player));
+        self.bundle_tooltip_at(ui, stack, selected, tip, at, self.dial_of(&self.session.player));
     }
 
     /// [`Game::bundle_tooltip`] beside `at` (UI pixels: the mouse, or a
@@ -105,31 +106,33 @@ impl Game {
         ui: &mut Ui,
         stack: Stack,
         selected: Option<usize>,
-        title_colour: [f32; 4],
+        tip: &Tip,
         at: (f32, f32),
         dial: crate::item::Dial,
     ) {
-        let title = super::item_title(&stack);
         let contents = stack.bundle_contents();
         let lines = if contents.is_empty() { wrap(EMPTY_DESCRIPTION, GRID_W) } else { Vec::new() };
         let image_h = image_height(contents.len(), lines.len());
-        // v1.0 gap track 6b: the advanced lines (F3+H) follow the image, as
-        // Java puts a tooltip image right after the name; v1.12 Track 7:
-        // after the creative screen's lines.
-        let extra = super::hud::with_front(&self.advanced_lines(&stack));
-        let w = extra.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::styled_width(&title).max(GRID_W), f32::max);
+        // v1.0 gap track 6b: Java puts a tooltip image right after the name
+        // (v1.14 Track 6: however many lines it wrapped to); the other lines
+        // follow it.
+        let (title, extra) = tip.lines.split_at(tip.title.min(tip.lines.len()));
+        let w = tip.size().0.max(GRID_W);
         // The name, a 2-pixel gap, then the image (`ClientTooltipComponent`
         // heights: 10 for a line of text).
-        let h = 12.0 + image_h + 10.0 * extra.len() as f32;
+        let name_h = 10.0 * title.len() as f32 + 2.0;
+        let h = name_h + image_h + 10.0 * extra.len() as f32;
         let (sw, sh) = ui.size();
         let x = (at.0 + 10.0).min(sw - w - 6.0).max(4.0).floor();
         let y = (at.1 - 12.0).clamp(4.0, (sh - h).max(4.0)).floor();
         style::tooltip_box(ui, x, y, w, h - 2.0);
-        ui.styled(x, y, &title, title_colour);
+        for (k, line) in title.iter().enumerate() {
+            ui.styled(x, y + 10.0 * k as f32, line, WHITE);
+        }
         let left = x + ((w - GRID_W) / 2.0).floor();
-        let top = y + 12.0;
-        for (k, (line, c)) in extra.iter().enumerate() {
-            ui.text(x, top + image_h + 10.0 * k as f32, line, *c);
+        let top = y + name_h;
+        for (k, line) in extra.iter().enumerate() {
+            ui.styled(x, top + image_h + 10.0 * k as f32, line, WHITE);
         }
         if contents.is_empty() {
             for (k, line) in lines.iter().enumerate() {

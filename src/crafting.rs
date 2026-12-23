@@ -125,11 +125,7 @@ impl Grid {
                 }
             })
         {
-            return Some(
-                self.cells[4]
-                    .and_then(|s| s.lingering_contents())
-                    .map_or_else(|| Stack::new(Item::TIPPED_ARROW, 8), |p| Stack::tipped_arrow(p, 8)),
-            );
+            return self.cells[4].map(|potion| Stack::new(Item::TIPPED_ARROW, 8).imbued_with(&potion));
         }
         let occupied: Vec<_> = self.cells.iter().take(self.size * self.size).flatten().copied().collect();
         let maps: Vec<_> = occupied.iter().filter(|s| s.item.is_map() && s.item != Item::MAP).collect();

@@ -154,8 +154,10 @@ impl Server<'_> {
             "armor_toughness" => Some((f64::from(inv.armor_toughness()), AddValue)),
             "knockback_resistance" => Some((f64::from(inv.knockback_resistance()), AddValue)),
             "explosion_knockback_resistance" => Some((f64::from(0.15_f32) * armor(E::BlastProtection), AddValue)),
-            "attack_damage" => Some((f64::from(crate::mining::attack_damage(held.map(|s| s.item))) - 1.0, AddValue)),
-            "attack_speed" => Some((crate::mining::attack_speed(held.map(|s| s.item)) - 4.0, AddValue)),
+            "attack_damage" => {
+                Some((f64::from(crate::mining::attack_damage(held.and_then(|s| s.stat_item()))) - 1.0, AddValue))
+            }
+            "attack_speed" => Some((crate::mining::attack_speed(held.and_then(|s| s.stat_item())) - 4.0, AddValue)),
             "oxygen_bonus" => Some((armor(E::Respiration), AddValue)),
             "burning_time" => Some((f64::from(-0.15_f32) * armor(E::FireProtection), AddMultipliedBase)),
             "submerged_mining_speed" => Some((4.0 * armor(E::AquaAffinity), AddMultipliedTotal)),

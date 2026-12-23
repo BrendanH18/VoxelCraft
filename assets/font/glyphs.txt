@@ -1550,6 +1550,15 @@ glyph ſ 0
 #..
 #..
 
+; ---- Signs past Latin Extended-A -------------------------------------------
+; The time of an effect without an end (v1.14 track 6).
+
+glyph ∞ 2
+.##.##.
+#..#..#
+#..#..#
+.##.##.
+
 ; ---- Missing glyph ---------------------------------------------------------
 ; Drawn for any character outside the ranges above.
 

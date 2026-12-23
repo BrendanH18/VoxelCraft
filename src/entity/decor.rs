@@ -398,14 +398,12 @@ fn is_diode(b: Block) -> bool {
     matches!(component(b), Some(Component::Repeater { .. } | Component::Comparator { .. }))
 }
 
-/// The armor stand slot an item goes to (`getEquipmentSlotForItem`):
-/// armor its piece, a carved pumpkin the head; `None` for anything else
-/// (the hands, which item-placed stands don't show).
-pub fn stand_slot(item: Item) -> Option<ArmorPiece> {
-    if let Some((piece, _)) = item.as_armor() {
-        return Some(piece);
-    }
-    (item.block().map(Block::base) == Some(Block::CARVED_PUMPKIN)).then_some(ArmorPiece::Helmet)
+/// The armor stand slot a stack goes to (`getEquipmentSlotForItem`): armor
+/// its piece, a carved pumpkin or a head the head; `None` for anything else
+/// (the hands, which item-placed stands don't show, and the elytra, which
+/// they have no wings for).
+pub fn stand_slot(stack: &Stack) -> Option<ArmorPiece> {
+    stack.wear_slot_of("armor_stand").filter(|_| stack.item != crate::content::elytra::ELYTRA)
 }
 
 /// `ArmorStand.getClickedSlot` for a stand of normal size: the slot whose
@@ -571,7 +569,7 @@ impl Entities {
                 let piece = match held {
                     None => clicked_slot(&d.armor, at.y - d.pos.y)?,
                     // Item-placed stands have no arms to hold anything else.
-                    Some(s) => match stand_slot(s.item) {
+                    Some(s) => match stand_slot(&s) {
                         Some(piece) => piece,
                         None => return Some((at, Effect::Refused)),
                     },
@@ -1510,29 +1508,20 @@ pub fn painting_colour(v: u8, w: usize, h: usize, x: usize, y: usize) -> [u8; 3]
     })
 }
 
-/// The colour of the shell an armor stand draws for a worn stack: leather
+/// The colour of the shell an armor stand draws for a worn piece: leather
 /// in its `dyed_color` (undyed `#A06540`), other armor in its material's
-/// colour, anything else (a carved pumpkin, a head) orange.
-pub fn stand_shell_colour(stack: &Stack) -> [u8; 3] {
-    match stack.item.as_armor() {
-        Some((_, ArmorMaterial::Leather)) => {
-            crate::inventory::components::dye_tint(stack).unwrap_or(armor_colour(ArmorMaterial::Leather))
-        }
-        Some((_, m)) => armor_colour(m),
-        None => [214, 120, 32],
-    }
-}
-
-fn armor_colour(material: ArmorMaterial) -> [u8; 3] {
-    match material {
-        ArmorMaterial::Leather => crate::inventory::components::LEATHER_COLOR,
-        ArmorMaterial::Iron => [198, 198, 198],
-        ArmorMaterial::Gold => [232, 196, 60],
-        ArmorMaterial::Diamond => [92, 219, 213],
-        ArmorMaterial::Netherite => [74, 66, 70],
-        ArmorMaterial::Turtle => [80, 160, 72],
-        ArmorMaterial::Copper => [196, 112, 80],
-        ArmorMaterial::Chainmail => [150, 150, 156],
+/// colour.
+pub fn stand_shell_colour(worn: &super::armor::Worn) -> [u8; 3] {
+    use super::armor::ArmorKind;
+    match worn.kind {
+        ArmorKind::Leather => worn.dye.unwrap_or(super::armor::LEATHER_DYE),
+        ArmorKind::Iron => [198, 198, 198],
+        ArmorKind::Gold => [232, 196, 60],
+        ArmorKind::Diamond => [92, 219, 213],
+        ArmorKind::Netherite => [74, 66, 70],
+        ArmorKind::Turtle => [80, 160, 72],
+        ArmorKind::Copper => [196, 112, 80],
+        ArmorKind::Chain => [150, 150, 156],
     }
 }
 
@@ -1559,17 +1548,21 @@ fn build_stand(d: &Decor, rel: Vec3, light: Light, out: &mut EntityMesh) {
     for (piece, stack) in ArmorPiece::ALL.iter().zip(&d.armor) {
         let Some(stack) = stack else { continue };
         // v1.1 Track 5 (PRO-06): `ArmorStandRenderer`'s `CustomHeadLayer`
-        // draws a head, skull or pumpkin itself, on the head part
+        // draws a head or skull (v1.14 Track 6: or a carved pumpkin, or
+        // whatever else isn't armor) itself, on the head part
         // (`ArmorStandArmorModel`'s `head` at Java y 1: 23 px up).
         if *piece == ArmorPiece::Helmet
-            && let Some(head) = super::model::worn_head::worn_on_head(Some(*stack))
+            && let Some(worn) = super::model::worn_head::worn_item(Some(*stack))
         {
             let lit = (f32::from(light.0[0]) / 255.0, f32::from(light.1) / 255.0);
             let t = super::model::worn_head::Transforms::DEFAULT;
-            super::model::worn_head::draw(out, Vec3::new(0.0, 23.0, 0.0), Quat::IDENTITY, head, rel, rot, 16.0, lit, t);
+            super::model::worn_head::draw(out, Vec3::new(0.0, 23.0, 0.0), Quat::IDENTITY, worn, rel, rot, 1.0, lit, t);
             continue;
         }
-        let c = stand_shell_colour(stack);
+        // As on a player: a stack's own `equippable` names the material, and
+        // one that names none shows nothing.
+        let Some(worn) = super::armor::Worn::on(stack, *piece) else { continue };
+        let c = stand_shell_colour(&worn);
         let (min, max) = match piece {
             ArmorPiece::Helmet => ([-4.5, 23.5, -4.5], [4.5, 32.5, 4.5]),
             ArmorPiece::Chestplate => ([-4.5, 12.5, -2.5], [4.5, 24.5, 2.5]),

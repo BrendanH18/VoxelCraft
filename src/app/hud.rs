@@ -13,29 +13,8 @@ use crate::world::block::tex;
 use super::gui::style::{self, token};
 use super::recipe_book::Rect;
 use super::survival::{self, AIR_BUBBLES, MAX_AIR};
-use super::{Container, Game, GameMode, item_title};
+use super::{Container, Game, GameMode};
 use voxelcraft::text::Text;
-
-thread_local! {
-    /// Lines under the name shared by every tooltip kind, including the
-    /// creative screen's tabs and tags and a waiting loot table's line.
-    static FRONT_LINES: std::cell::RefCell<Vec<(String, Color)>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Shared details directly under the name, before the item's own lines.
-pub(super) fn set_tooltip_front(stack: &Stack, mut lines: Vec<(String, Color)>) {
-    if let Some(line) = voxelcraft::inventory::extra::container_loot_line(stack) {
-        lines.push((line, WHITE));
-    }
-    FRONT_LINES.set(lines);
-}
-
-/// Append the item's own lines and take the result for this tooltip.
-pub(super) fn with_front(lines: &[(String, Color)]) -> Vec<(String, Color)> {
-    let mut out = FRONT_LINES.take();
-    out.extend_from_slice(lines);
-    out
-}
 
 /// A clickable slot on the inventory screen.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -123,6 +102,8 @@ pub(super) const HURT_FLASH: f32 = 0.3;
 /// Whose hotbar, health and hunger a HUD shows.
 pub(super) struct HudPlayer<'a> {
     pub inventory: &'a crate::inventory::Inventory,
+    /// `getArmorValue`, the equipment's own modifiers included.
+    pub armor: u32,
     pub vitals: &'a survival::Vitals,
     pub selected: usize,
     pub survival: bool,
@@ -366,6 +347,7 @@ impl Game {
     fn hotbar_ui(&self, ui: &mut Ui, now: Instant) {
         let hud = HudPlayer {
             inventory: &self.session.inventory,
+            armor: self.session.armor().0,
             vitals: &self.session.vitals,
             selected: self.body.actions.selected,
             survival: self.session.mode.is_survival(),
@@ -460,6 +442,7 @@ impl Game {
                     let h = (16.0 * cooling).ceil();
                     ui.rect(sx + 2.0, y0 + 3.0 + 16.0 - h, 16.0, h, [1.0, 1.0, 1.0, 0.5]);
                 }
+                cooldown_veil(ui, hud.vitals.cooldowns.share(&stack), sx + 2.0, y0 + 3.0);
                 shield_veil(ui, stack, hud.shield_cooldown, sx + 2.0, y0 + 3.0);
             }
         }
@@ -473,6 +456,7 @@ impl Game {
             hotbar_strip(ui, sx, y0, slot + 2.0, slot + 2.0);
             style::outline(ui, [sx + 1.0, y0 + 1.0, slot, slot], style::veil(token::SLOT, 0.6));
             self.slot_ui(ui, hud, super::view::Pops::OFFHAND, (sx + 2.0, y0 + 2.0), stack);
+            cooldown_veil(ui, hud.vitals.cooldowns.share(&stack), sx + 3.0, y0 + 3.0);
             shield_veil(ui, stack, hud.shield_cooldown, sx + 3.0, y0 + 3.0);
         }
         // v1.8 Track 7: `Hud.nextContextualInfoState` chooses the strip
@@ -571,7 +555,7 @@ impl Game {
 
         // Armor points sit above the hearts: a full chestplate per two
         // points, a dim one for an odd point.
-        let armor = hud.inventory.armor_points();
+        let armor = hud.armor;
         if armor > 0 {
             let layer = Item::armor(ArmorPiece::Chestplate, ArmorMaterial::Iron).icon_layer().unwrap_or(0);
             let armor_y = y - (rows - 1) as f32 * row_step - 10.0;
@@ -710,8 +694,11 @@ impl Game {
         hand.translucent = held.as_ref().is_some_and(crate::item::translucent);
         // v1.8 Track 3: the renderer asks a resource pack's model for the
         // hand it draws in; here any stack a pack draws may be a mesh.
-        let packed =
-            |s: &Stack| voxelcraft::resource_pack::models::item_kind(s) != voxelcraft::resource_pack::models::Kind::Own;
+        // v1.14 Track 6: and so is a potion in a colour of its own.
+        let packed = |s: &Stack| {
+            voxelcraft::resource_pack::models::item_kind(s) != voxelcraft::resource_pack::models::Kind::Own
+                || voxelcraft::content::potion_icons::colour(s).is_some()
+        };
         hand.mesh = held.filter(|s| {
             packed(s)
                 || voxelcraft::content::item_models::has_mesh(s.item)
@@ -981,8 +968,16 @@ pub(super) fn spectator_strip(ui: &mut Ui, x: f32, y: f32, selected: Option<usiz
 /// slot at (x, y).
 /// A disabled shield's cooldown: the pale veil that drains downward.
 fn shield_veil(ui: &mut Ui, stack: Stack, cooldown: f32, x: f32, y: f32) {
-    if stack.item == Item::SHIELD && cooldown > 0.0 {
-        let h = (16.0 * cooldown).ceil();
+    if stack.item == Item::SHIELD {
+        cooldown_veil(ui, cooldown, x, y);
+    }
+}
+
+/// Java's item cooldown (`GuiGraphics.renderItemCooldown`) with `share` of
+/// it left.
+fn cooldown_veil(ui: &mut Ui, share: f32, x: f32, y: f32) {
+    if share > 0.0 {
+        let h = (16.0 * share).ceil();
         ui.rect(x, y + 16.0 - h, 16.0, h, [1.0, 1.0, 1.0, 0.5]);
     }
 }
@@ -1639,15 +1634,9 @@ impl Game {
             .or_else(|| hovered_stack.is_none().then(|| self.ghost_tooltip(hovered)).flatten());
         self.keyboard_focus_ui(ui);
         if let Some(hint) = recipe_hint {
-            for (k, line) in hint.lines().enumerate() {
-                if k == 0 {
-                    self.tooltip(ui, line);
-                } else {
-                    let (ox, oy) = self.tooltip_origin(ui, Ui::text_width(line), 8.0);
-                    let (x, y) = (ox, oy + 12.0 * k as f32);
-                    style::tooltip_box(ui, x, y, Ui::text_width(line), 8.0);
-                    ui.text(x, y, line, style::srgb(token::GREY_TEXT));
-                }
+            match hint {
+                super::recipe_book::Hint::Text(text) => self.tooltip(ui, text),
+                super::recipe_book::Hint::Item(stack, more) => self.recipe_tooltip(ui, stack, more),
             }
         } else if let (Some(p), Some(SlotRef::Chest(i)), None, None) =
             (crafter, hovered, hovered_stack, self.session.inventory.cursor)
@@ -1774,137 +1763,15 @@ impl Game {
         }
     }
 
-    /// A stack's tooltip at the mouse, by its kind (v1.8 Track 5: also a
-    /// chat `show_item` hover's, with no slot).
-    pub(super) fn stack_tooltip(&self, ui: &mut Ui, stack: Stack, hovered: Option<SlotRef>) {
-        // v1.10 Track 7: `tooltip_display`'s `hide_tooltip` leaves no
-        // tooltip outside the creative screen (`ItemStack.getTooltipLines`).
-        if voxelcraft::inventory::extra::hides_tooltip(&stack) && !(self.inventory_open && self.shows_palette()) {
-            return;
-        }
-        set_tooltip_front(&stack, self.creative_front_lines(&stack, hovered));
-        self.kind_tooltip(ui, stack, hovered);
-        // A tooltip that drew none of them leaves none for the next.
-        FRONT_LINES.take();
-    }
-
-    /// [`Self::stack_tooltip`]'s tooltip of each kind.
-    fn kind_tooltip(&self, ui: &mut Ui, stack: Stack, hovered: Option<SlotRef>) {
-        // v1.9 Track 6: Java 26.4's `JukeboxScreen`, the chest screen of a
-        // chest over a jukebox, adds "Playing Next" to the disc the
-        // playlist plays next.
-        if self.playing_next(hovered) {
-            let colour = if stack.item.is_rare() {
-                [0.33, 1.0, 1.0, 1.0]
-            } else if stack.item.is_uncommon() {
-                [1.0, 1.0, 0.33, 1.0]
-            } else {
-                WHITE
-            };
-            let line = voxelcraft::resource_pack::lang::text("record.playingNext", "Playing Next").into_owned();
-            return self.item_tooltip_with(ui, stack, colour, (line, WHITE));
-        }
-        match stack
-            .item
-            .as_potion()
-            .or(stack.item.as_splash_potion())
-            .or(stack.lingering_contents())
-            .or(stack.arrow_potion())
-        {
-            Some(potion) => self.potion_tooltip(ui, stack, potion),
-            // v1.0 gap track 6: a bundle's contents (`ClientBundleTooltip`).
-            None if voxelcraft::content::bundle::is_bundle(stack.item) => {
-                let selected = hovered.and_then(|h| self.bundle_selected_at(h));
-                let colour = if stack.enchants.is_empty() { WHITE } else { [0.33, 1.0, 1.0, 1.0] };
-                self.bundle_tooltip(ui, stack, selected, colour)
-            }
-            // v0.15 Track D: armor trims and trim templates.
-            None if stack.trim.is_some() || voxelcraft::content::trim::template_pattern(stack.item).is_some() => {
-                self.trim_tooltip(ui, stack)
-            }
-            // v0.16 Track B: shulker box contents, fireworks, epic elytra.
-            None if stack.item.is_epic()
-                || voxelcraft::content::shulker_box::is_shulker_box(stack.item)
-                || !voxelcraft::world::utilities::pots::tooltip_lines(&stack).is_empty()
-                || matches!(
-                    stack.item,
-                    voxelcraft::content::fireworks::FIREWORK_ROCKET | voxelcraft::content::fireworks::FIREWORK_STAR
-                ) =>
-            {
-                self.flight_tooltip(ui, stack)
-            }
-            // v1.0 second gap round R7b: a filled map's id, lock and scale
-            // (`MapId.addToTooltip`).
-            None if voxelcraft::world::maps::has_map_id(&stack) && stack.enchants.is_empty() => {
-                self.map_tooltip(ui, stack)
-            }
-            None if !stack.enchants.is_empty() => self.enchant_tooltip(ui, stack),
-            // Java's `Rarity.RARE` names are aqua.
-            None if stack.item.is_rare() => self.item_tooltip(ui, stack, [0.33, 1.0, 1.0, 1.0]),
-            // `Rarity.UNCOMMON` names are yellow.
-            None if stack.item.is_uncommon() => self.item_tooltip(ui, stack, [1.0, 1.0, 0.33, 1.0]),
-            None => self.item_tooltip(ui, stack, WHITE),
-        }
-    }
-
     pub(super) fn tooltip(&self, ui: &mut Ui, text: &str) {
         self.tooltip_coloured(ui, &Text::plain(capitalize(text)), WHITE);
     }
 
-    /// v1.0 gap track 6b: the lines Java's advanced tooltips (F3+H) end a
-    /// stack's tooltip with, when they are on (`content::advanced_tooltip`).
-    pub(super) fn advanced_lines(&self, stack: &Stack) -> Vec<(String, Color)> {
-        // v1.12 Track 6: the lore (`ItemLore`), after the item's own lines
-        // and before `can_break` and `can_place_on`, styled.
-        let purple = [0.67, 0.0, 0.67, 1.0];
-        let mut out: Vec<(String, Color)> = voxelcraft::inventory::extra::lore_lines(stack)
-            .iter()
-            .map(|line| {
-                (voxelcraft::text::styled_line(&line.with_keys(|key| self.settings.keys.key_name(key))), purple)
-            })
-            .collect();
-        // v1.1 Track 5: `can_break` and `can_place_on` come just before the
-        // advanced lines (`ItemStack.addDetailsToTooltip`), on every tooltip.
-        out.extend(
-            voxelcraft::inventory::extra::tooltip_lines(stack)
-                .into_iter()
-                .map(|(line, dark)| (line, if dark { [0.33, 0.33, 0.33, 1.0] } else { [0.67, 0.67, 0.67, 1.0] })),
-        );
-        if !self.settings.advanced_tooltips {
-            return out;
-        }
-        out.extend(voxelcraft::content::advanced_tooltip::lines(stack).into_iter().map(|(line, c)| {
-            let [r, g, b] = c.rgb().map(|v| f32::from(v) / 255.0);
-            (line, [r, g, b, 1.0])
-        }));
-        out
-    }
-
-    /// v1.0 second gap round R7b: a filled map's name with Java's grey
-    /// `MapId` lines under it, then the advanced lines.
-    fn map_tooltip(&self, ui: &mut Ui, stack: Stack) {
-        let data = stack.map_id.and_then(|id| self.world.maps.maps.get(&id));
-        let grey = [0.67, 0.67, 0.67, 1.0];
-        let mut lines: Vec<(String, Color)> =
-            voxelcraft::world::maps::tooltip_lines(&stack, data, self.settings.advanced_tooltips)
-                .into_iter()
-                .map(|l| (l, grey))
-                .collect();
-        lines.extend(self.advanced_lines(&stack));
-        let colour = if stack.item.is_uncommon() { [1.0, 1.0, 0.33, 1.0] } else { WHITE };
-        if lines.is_empty() {
-            return self.tooltip_coloured(ui, &item_title(&stack), colour);
-        }
-        self.lines_tooltip(ui, &item_title(&stack), colour, &lines);
-    }
-
-    /// A stack's name in `colour` (its rarity's), with the advanced lines
-    /// under it when they are on.
     /// v1.9 Track 6: whether `hovered` is the chest slot the jukebox under
     /// the open chest plays next (`JukeboxScreen.createSlotTooltip`; the
     /// screen opens for a single chest's own menu, `ChestBlockEntity
     /// .createMenu`, over any jukebox).
-    fn playing_next(&self, hovered: Option<SlotRef>) -> bool {
+    pub(super) fn playing_next(&self, hovered: Option<SlotRef>) -> bool {
         let (Container::Chest(p), Some(SlotRef::Chest(i))) = (self.body.container, hovered) else { return false };
         let single = self
             .world
@@ -1914,51 +1781,9 @@ impl Game {
         single && self.world.jukebox_playing_next(p - glam::IVec3::Y) == Some(i)
     }
 
-    /// [`Self::item_tooltip`] with one more line after the rest.
-    fn item_tooltip_with(&self, ui: &mut Ui, stack: Stack, colour: Color, extra: (String, Color)) {
-        let grey = [0.67, 0.67, 0.67, 1.0];
-        let mut lines: Vec<(String, Color)> =
-            voxelcraft::content::banner_patterns::layer_lines(&stack).into_iter().map(|l| (l, grey)).collect();
-        lines.extend(self.advanced_lines(&stack));
-        lines.push(extra);
-        self.lines_tooltip(ui, &item_title(&stack), colour, &lines);
-    }
-
-    fn item_tooltip(&self, ui: &mut Ui, stack: Stack, colour: Color) {
-        // R15c (AUT-04c): a banner's or shield's layers, grey
-        // (`BannerPatternLayers.addToTooltip`), before the advanced lines.
-        let grey = [0.67, 0.67, 0.67, 1.0];
-        let mut lines: Vec<(String, Color)> =
-            voxelcraft::content::banner_patterns::layer_lines(&stack).into_iter().map(|l| (l, grey)).collect();
-        lines.extend(self.advanced_lines(&stack));
-        if lines.is_empty() {
-            return self.tooltip_coloured(ui, &item_title(&stack), colour);
-        }
-        self.lines_tooltip(ui, &item_title(&stack), colour, &lines);
-    }
-
-    /// A title over lines of text, each in its own colour.
-    fn lines_tooltip(&self, ui: &mut Ui, title: &Text, colour: Color, lines: &[(String, Color)]) {
-        let lines = &with_front(lines);
-        let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::styled_width(title), f32::max);
-        let h = 14.0 + 11.0 * lines.len() as f32;
-        let (sw, sh) = ui.size();
-        let (ox, oy) = self.tooltip_origin(ui, w, h);
-        let x = ox.min(sw - w - 6.0).max(3.0);
-        let y = oy.clamp(3.0, (sh - h + 3.0).max(3.0));
-        style::tooltip_box(ui, x.floor(), y.floor(), w, h - 6.0);
-        ui.styled(x, y, title, colour);
-        for (i, (line, c)) in lines.iter().enumerate() {
-            ui.text(x, y + 11.0 * (i + 1) as f32, line, *c);
-        }
-    }
-
     /// [`Self::tooltip`] with the name in `colour` (an item's rarity
     /// colour) wherever its own styles set none (v1.8 Track 5).
     fn tooltip_coloured(&self, ui: &mut Ui, text: &Text, colour: Color) {
-        if FRONT_LINES.with_borrow(|front| !front.is_empty()) {
-            return self.lines_tooltip(ui, text, colour, &[]);
-        }
         let (sw, sh) = ui.size();
         let w = Ui::styled_width(text);
         let (ox, oy) = self.tooltip_origin(ui, w, 8.0);
@@ -2077,92 +1902,6 @@ impl Game {
         for (n, (line, colour)) in lines.iter().enumerate() {
             ui.text(x, y + 11.0 * n as f32, line, *colour);
         }
-    }
-
-    /// An enchanted item's name (aqua; an enchanted book's yellow) with a
-    /// grey line per enchantment, curses in red, like Java.
-    pub(super) fn enchant_tooltip(&self, ui: &mut Ui, stack: Stack) {
-        let title = item_title(&stack);
-        let mut lines: Vec<(String, Color)> = enchant_lines(&stack)
-            .into_iter()
-            .map(|(line, curse)| (line, if curse { [1.0, 0.33, 0.33, 1.0] } else { [0.67, 0.67, 0.67, 1.0] }))
-            .collect();
-        lines.extend(self.advanced_lines(&stack));
-        let colour = if stack.item == Item::ENCHANTED_BOOK { [1.0, 1.0, 0.33, 1.0] } else { [0.33, 1.0, 1.0, 1.0] };
-        self.lines_tooltip(ui, &title, colour, &lines);
-    }
-
-    /// v0.15 Track D: a trimmed piece of armor (`ArmorTrim.addToTooltip`:
-    /// "Upgrade:", then the pattern and material in the material's colour,
-    /// before any enchantments) or a trim template
-    /// (`SmithingTemplateItem.appendHoverText`), named in its rarity's colour.
-    fn trim_tooltip(&self, ui: &mut Ui, stack: Stack) {
-        let rgb = |c: [u8; 3]| [f32::from(c[0]) / 255.0, f32::from(c[1]) / 255.0, f32::from(c[2]) / 255.0, 1.0];
-        let title = item_title(&stack);
-        let colour = match voxelcraft::content::trim::title_colour(stack.item) {
-            Some(c) => rgb(c),
-            None if !stack.enchants.is_empty() => [0.33, 1.0, 1.0, 1.0],
-            None => WHITE,
-        };
-        let mut lines: Vec<(String, Color)> =
-            voxelcraft::content::trim::tooltip_lines(&stack).into_iter().map(|(l, c)| (l, rgb(c))).collect();
-        for (line, curse) in enchant_lines(&stack) {
-            lines.push((line, if curse { [1.0, 0.33, 0.33, 1.0] } else { [0.67, 0.67, 0.67, 1.0] }));
-        }
-        lines.extend(self.advanced_lines(&stack));
-        self.lines_tooltip(ui, &title, colour, &lines);
-    }
-
-    /// v0.16 Track B: a shulker box's contents
-    /// (`ItemContainerContents.addToTooltip`, the "more" line italic in
-    /// Java), a firework's flight and stars in grey (`Fireworks` and
-    /// `FireworkExplosion.addToTooltip`), a decorated pot's sides in grey
-    /// (`PotDecorations.addToTooltip`), then enchantments; epic items
-    /// (the elytra) are named in light purple.
-    fn flight_tooltip(&self, ui: &mut Ui, stack: Stack) {
-        let title = item_title(&stack);
-        let colour = if stack.item.is_epic() {
-            [1.0, 0.33, 1.0, 1.0]
-        } else if !stack.enchants.is_empty() {
-            [0.33, 1.0, 1.0, 1.0]
-        } else {
-            WHITE
-        };
-        let grey = [0.67, 0.67, 0.67, 1.0];
-        let mut lines: Vec<(String, Color)> =
-            voxelcraft::content::shulker_box::tooltip_lines(&stack).into_iter().map(|l| (l, WHITE)).collect();
-        lines.extend(voxelcraft::content::fireworks::tooltip_lines(&stack).into_iter().map(|l| (l, grey)));
-        // v1.0 second gap round R5: a decorated pot's sides.
-        lines.extend(
-            voxelcraft::world::utilities::pots::tooltip_lines(&stack).into_iter().map(|l| (capitalize(&l), grey)),
-        );
-        for (line, curse) in stack.enchants.lines() {
-            lines.push((line, if curse { [1.0, 0.33, 0.33, 1.0] } else { grey }));
-        }
-        lines.extend(self.advanced_lines(&stack));
-        self.lines_tooltip(ui, &title, colour, &lines);
-    }
-
-    /// A potion's name with Java's effect line under it: blue for good
-    /// effects, red for harmful, grey for none.
-    fn potion_tooltip(&self, ui: &mut Ui, stack: Stack, potion: voxelcraft::potion::Potion) {
-        let effects: Vec<_> = potion.effects().collect();
-        let mut lines: Vec<(String, Color)> = potion
-            .describe_lines()
-            .into_iter()
-            .enumerate()
-            .map(|(i, detail)| {
-                let colour = match effects.get(i) {
-                    None => [0.6, 0.6, 0.6, 1.0],
-                    Some((e, _, _)) if e.is_harmful() => [1.0, 0.33, 0.33, 1.0],
-                    Some(_) => [0.33, 0.33, 1.0, 1.0],
-                };
-                (detail, colour)
-            })
-            .collect();
-        // v1.0 gap track 6b: the advanced lines (F3+H) after the effects.
-        lines.extend(self.advanced_lines(&stack));
-        self.lines_tooltip(ui, &item_title(&stack), WHITE, &lines);
     }
 }
 
@@ -2335,11 +2074,4 @@ pub(super) fn spyglass_overlay(ui: &mut Ui, sw: f32, sh: f32, ticks: u32) {
     let faint = [0.0, 0.0, 0.0, 0.35];
     ui.rect(cx - r * 0.25, cy, r * 0.5, 1.0, faint);
     ui.rect(cx, cy - r * 0.25, 1.0, r * 0.5, faint);
-}
-
-/// A stack's enchantment lines, unless `tooltip_display` hides its
-/// `enchantments` (`stored_enchantments` on a book; v1.10 Track 7).
-fn enchant_lines(stack: &Stack) -> Vec<(String, bool)> {
-    let id = if stack.item == Item::ENCHANTED_BOOK { "stored_enchantments" } else { "enchantments" };
-    if voxelcraft::inventory::extra::shows(stack, id) { stack.enchants.lines() } else { Vec::new() }
 }

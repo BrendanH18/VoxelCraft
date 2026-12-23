@@ -353,7 +353,8 @@ resolves an item as `DispenserBlock.getDispenseMethod` does (the
   wind charges a block out at 1.0 (6.67), rockets half a block out at 0.5 (1).
   A fire charge launches a small fireball, which ignites where it lands.
 - Equippable items (armour, elytra, heads, carved pumpkins, shields,
-  saddles, horse and nautilus armour, carpets, harnesses) go into the empty
+  saddles, horse and nautilus armour, carpets, harnesses, and since v1.14
+  anything whose own `equippable` component says so) go into the empty
   slot of the first entity in front that `canEquipWithDispenser` allows: a
   mob that can pick up loot, a tamed horse, donkey, mule, camel or llama (a
   saddle, armour or carpet), a grown pig, strider or happy ghast (saddle or

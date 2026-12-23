@@ -250,36 +250,6 @@ pub fn copy_items(pattern: TrimPattern) -> Option<Vec<Item>> {
     copy_ingredients(pattern).iter().map(|(id, english)| crate::java_registry::item(id, english)).collect()
 }
 
-/// One tooltip line and its colour.
-pub type Line = (String, [u8; 3]);
-
-const GRAY: [u8; 3] = [0xAA, 0xAA, 0xAA];
-const BLUE: [u8; 3] = [0x55, 0x55, 0xFF];
-
-/// The lines under a stack's name: Java's `ArmorTrim.addToTooltip` for
-/// trimmed armor ("Upgrade:", the pattern and the material in the
-/// material's colour) and `SmithingTemplateItem.appendHoverText` for a
-/// template.
-pub fn tooltip_lines(stack: &Stack) -> Vec<Line> {
-    if let Some(pattern) = template_pattern(stack.item) {
-        return vec![
-            (pattern_title(pattern).into(), GRAY),
-            (String::new(), GRAY),
-            ("Applies to:".into(), GRAY),
-            (" Armor".into(), BLUE),
-            ("Ingredients:".into(), GRAY),
-            (" Ingots & Crystals".into(), BLUE),
-        ];
-    }
-    let Some(trim) = stack.trim else { return Vec::new() };
-    let colour = material_colour(trim.material);
-    vec![
-        ("Upgrade: ".into(), GRAY),
-        (format!(" {}", pattern_title(trim.pattern)), colour),
-        (format!(" {}", material_title(trim.material)), colour),
-    ]
-}
-
 /// The tooltip title's colour: a template's rarity, else `None`.
 pub fn title_colour(item: Item) -> Option<[u8; 3]> {
     template_pattern(item).map(|p| rarity(p).colour())
@@ -399,14 +369,7 @@ mod tests {
     }
 
     #[test]
-    fn tooltips_name_pattern_and_material() {
-        let mut s = Stack::new(Item::armor(ArmorPiece::Boots, ArmorMaterial::Diamond), 1);
-        s.trim = Some(Trim { pattern: TrimPattern::Silence, material: TrimMaterial::Amethyst });
-        let lines = tooltip_lines(&s);
-        assert_eq!(lines[1].0, " Silence Armor Trim");
-        assert_eq!(lines[2], (" Amethyst Material".into(), [0x9A, 0x5C, 0xC6]));
-        let t = tooltip_lines(&Stack::new(template(TrimPattern::Ward), 1));
-        assert_eq!(t[0].0, "Ward Armor Trim");
+    fn a_templates_name_has_its_raritys_colour() {
         assert_eq!(title_colour(template(TrimPattern::Silence)), Some([0xFF, 0x55, 0xFF]));
     }
 }

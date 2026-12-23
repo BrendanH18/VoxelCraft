@@ -347,6 +347,8 @@ pub struct Vitals {
     /// (`InstrumentItem.use`'s 140-tick cooldown on the `goat_horn` item,
     /// which every instrument shares).
     pub horn_cooldown: f32,
+    /// v1.14 Track 6: the cooldowns of stacks with their own `use_cooldown`.
+    pub cooldowns: super::cooldowns::Cooldowns,
     /// Potion and other status effects.
     pub effects: super::effects::Effects,
     /// Seconds since the last damage (drives the hurt flash).
@@ -456,6 +458,7 @@ impl Default for Vitals {
             wind_charge_cooldown: 0.0,
             chorus_cooldown: 0.0,
             horn_cooldown: 0.0,
+            cooldowns: Default::default(),
             effects: Default::default(),
             since_damage: 1e3,
             blocked_window: false,
@@ -588,10 +591,18 @@ impl Vitals {
         self.attributes.value(d, default, &all)
     }
 
+    /// v1.14 Track 6: `getAttributeBaseValue`, which a tooltip's green
+    /// lines add an item's damage and speed to.
+    pub fn attribute_base(&self, id: &str) -> f64 {
+        use crate::entity::attributes::{Holder, by_id};
+        let d = by_id(id).expect("an attribute");
+        self.attributes.base(d, Holder::Player.default_base(d).unwrap_or(d.default))
+    }
+
     /// `getMaxAbsorption`: Absorption's 4 per level, with `/attribute`'s
     /// changes.
     pub fn max_absorption(&self) -> f32 {
-        if self.attributes.instance("max_absorption").is_none() {
+        if !self.attributes.touches("max_absorption") {
             return self.effects.max_absorption();
         }
         self.attribute("max_absorption", &[]) as f32
@@ -907,6 +918,7 @@ impl Vitals {
         self.wind_charge_cooldown = (self.wind_charge_cooldown - dt).max(0.0);
         self.chorus_cooldown = (self.chorus_cooldown - dt).max(0.0);
         self.horn_cooldown = (self.horn_cooldown - dt).max(0.0);
+        self.cooldowns.tick(dt);
         if self.is_dead() {
             self.time_since_rest = 0;
             // `LivingEntity.baseTick` keeps counting effects down on the death
@@ -975,7 +987,7 @@ impl Vitals {
         // level) and `fall_damage_multiplier`, with `/attribute`'s changes.
         let safe_fall = self.attribute("safe_fall_distance", &[]);
         let fall_multiplier =
-            self.attributes.instance("fall_damage_multiplier").map(|_| self.attribute("fall_damage_multiplier", &[]));
+            self.attributes.touches("fall_damage_multiplier").then(|| self.attribute("fall_damage_multiplier", &[]));
         // v1.1 Track 2 (PLY-02c): Java's `fallDistance`, which
         // `Entity.checkFallDamage` adds every downward move to (a rise, from
         // a wind charge or a bounce, takes nothing off), and which a landing

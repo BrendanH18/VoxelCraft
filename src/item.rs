@@ -1627,6 +1627,12 @@ impl Item {
         }
     }
 
+    /// Java's item for this one: its one crossbow, loaded or not, which has
+    /// two numbers here.
+    pub fn unloaded(self) -> Item {
+        if self == Self::CHARGED_CROSSBOW { Self::CROSSBOW } else { self }
+    }
+
     /// Uses before breaking, for tools and armor.
     pub fn durability(self) -> Option<u16> {
         if crate::mods::content::owns_item(self.0) {
@@ -1765,18 +1771,24 @@ impl Item {
     /// Java's `DataComponents.ENCHANTMENT_GLINT_OVERRIDE`: drawn with the
     /// enchantment glint though it carries no enchantment.
     pub fn has_glint(self) -> bool {
-        matches!(self, Item::ENCHANTED_GOLDEN_APPLE | Item::EXPERIENCE_BOTTLE | Item::WRITTEN_BOOK)
-            || self == crate::entity::wither::NETHER_STAR
+        matches!(
+            self,
+            Item::ENCHANTED_GOLDEN_APPLE | Item::ENCHANTED_BOOK | Item::EXPERIENCE_BOTTLE | Item::WRITTEN_BOOK
+        ) || self == crate::entity::wither::NETHER_STAR
             || self == crate::entity::crystal::END_CRYSTAL
             || crate::mods::content::item_type(self).is_some_and(|t| t.def.glint)
     }
 
     /// The equipment slot this goes on (`Equippable.slot`): armor its
-    /// piece, a mob head the head (`equippableUnswappable(HEAD)`).
-    /// Unlike [`Item::equip_piece`], heads can't be swapped on by using
+    /// piece, a mob head the head (`equippableUnswappable(HEAD)`), and
+    /// since v1.14 a carved pumpkin (`Items.CARVED_PUMPKIN`).
+    /// Unlike [`Item::equip_piece`], those can't be swapped on by using
     /// them, only placed in the slot.
     pub fn wear_slot(self) -> Option<ArmorPiece> {
-        self.equip_piece().or_else(|| crate::world::skulls::kind_of_item(self).map(|_| ArmorPiece::Helmet))
+        self.equip_piece().or_else(|| {
+            let pumpkin = self.block().is_some_and(|b| b.base() == crate::world::block::Block::CARVED_PUMPKIN);
+            (pumpkin || crate::world::skulls::kind_of_item(self).is_some()).then_some(ArmorPiece::Helmet)
+        })
     }
 
     /// Java's `Rarity.EPIC` (light purple names): v0.16 Track B's elytra and

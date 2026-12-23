@@ -224,6 +224,10 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     if (crate::world::crafter::TEX..crate::world::crafter::TEX_END).contains(&layer) {
         return crate::world::crafter::pixel(layer, x, y);
     }
+    // v1.14 Track 6: the parts of a potion in a colour of its own (5685..5690).
+    if let Some((sprite, tinted)) = voxelcraft::content::potion_icons::part(layer) {
+        return super::item_sprites::potion_part(sprite, tinted, x, y);
+    }
     // v1.12 Track 4: the mount screen's empty-slot sprites (5667..5670).
     if voxelcraft::content::mount_slots::is_sprite(layer) {
         return voxelcraft::content::mount_slots::pixel(layer, x, y);
@@ -1443,6 +1447,34 @@ mod tests {
         {
             let alone = page_mips(first, len as usize, SIZE);
             assert!(art.page(first, len).iter().eq(alone.iter()), "{len} layers from {first}");
+        }
+    }
+
+    /// v1.14 Track 6: a potion's two layers are its whole sprite between
+    /// them, and `potion_icons::MASKS`, which the extruded edges follow,
+    /// are the sprites' own outlines.
+    #[test]
+    fn the_parts_of_a_potion_make_up_its_sprite() {
+        use crate::render::item_sprites::pixel;
+        use voxelcraft::content::potion_icons::{MASKS, TEX, TEX_END, part};
+        let solid = |layer: u16, x: usize, y: usize| texel(layer, x, y)[3] >= 128;
+        for layer in TEX..TEX_END {
+            let count = (0..256).filter(|i| solid(layer, i % 16, i / 16)).count();
+            assert!(count > 5, "layer {layer} draws {count} texels");
+        }
+        for (kind, mask) in MASKS.iter().enumerate() {
+            let layer = TEX + kind as u16;
+            let (whole, tinted) = part(layer).unwrap();
+            for (y, row) in mask.iter().enumerate() {
+                for x in 0..16 {
+                    let drawn = if kind < 3 { pixel(whole, x, y)[3] >= 128 } else { solid(layer, x, y) };
+                    assert_eq!(row >> x & 1 == 1, drawn, "mask {kind} at ({x}, {y})");
+                    if solid(layer, x, y) {
+                        assert_eq!(texel(layer, x, y), pixel(whole, x, y));
+                        assert!(tinted || kind == 4);
+                    }
+                }
+            }
         }
     }
 

@@ -301,7 +301,7 @@ pub fn player_receive_range(session: &crate::session::PlayerSession) -> f64 {
 /// `/attribute` gives it a range.
 pub fn mob_transmit_range(mob: &crate::entity::Mob) -> f64 {
     let Some(a) = mob.attributes.as_deref() else { return 0.0 };
-    if a.instance("waypoint_transmit_range").is_none() {
+    if !a.touches("waypoint_transmit_range") {
         return 0.0;
     }
     let own = effect_modifiers(&mob.effects, "waypoint_transmit_range");

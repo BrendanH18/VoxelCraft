@@ -28,6 +28,7 @@ use std::time::Instant;
 use winit::event::{KeyEvent, MouseButton};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 
+use super::tooltips::Tip;
 use crate::render::ui::{Color, Ui, WHITE, rgb};
 
 pub(super) use clipboard::{Clipboard, SystemClipboard};
@@ -1447,15 +1448,24 @@ pub(super) fn draw_slider(ui: &mut Ui, rect: Rect, label: &str, value: f32, look
 /// A tooltip box near `at`, kept on screen, its text wrapped like Java's.
 pub(super) fn draw_tooltip(ui: &mut Ui, text: &str, (ax, ay): (f32, f32)) {
     let (sw, sh) = ui.size();
-    let lines: Vec<String> = text.lines().flat_map(|l| wrap(l, 200.0)).collect();
-    let w = lines.iter().map(|l| Ui::text_width(l)).fold(0.0, f32::max) + 8.0;
-    let h = lines.len() as f32 * 10.0 + 6.0;
+    // v1.14 Track 6: an item's lines (a dialog's) come with their colours,
+    // and wrap and leave a gap under the title as elsewhere.
+    let mut tip = Tip { lines: Vec::new(), title: 0 };
+    for l in text.lines() {
+        match voxelcraft::text::read_styled_line(l) {
+            Some(line) => {
+                let title = tip.lines.is_empty();
+                tip.lines.extend(super::tooltips::split(line));
+                tip.title = if title { tip.lines.len() } else { tip.title };
+            }
+            None => tip.lines.extend(wrap(l, 200.0).into_iter().map(voxelcraft::text::Text::plain)),
+        }
+    }
+    let (w, h) = tip.size();
+    let (w, h) = (w + 8.0, h + 8.0);
     let x = ax.min(sw - w - 2.0).max(2.0).floor();
     let y = if ay + h > sh - 2.0 { (ay - h - 24.0).max(2.0) } else { ay.max(2.0) }.floor();
-    style::tooltip_box(ui, x + 4.0, y + 4.0, w - 8.0, h - 8.0);
-    for (i, line) in lines.iter().enumerate() {
-        ui.text(x + 4.0, y + 4.0 + i as f32 * 10.0, line, WHITE);
-    }
+    tip.draw(ui, (x + 4.0, y + 4.0));
 }
 
 /// `text`, cut short with "..." if it's wider than `width` UI pixels.

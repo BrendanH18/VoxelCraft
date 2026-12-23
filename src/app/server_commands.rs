@@ -643,7 +643,6 @@ impl Game {
     /// (`None`), and returns how many heard it
     /// ([`voxelcraft::commands::Server::play_named`]). It works in every
     /// level, for the host, split-screen players and LAN guests.
-    #[allow(dead_code)] // The mod host's `effect.sound`.
     pub(super) fn play_named_sound(
         &mut self,
         player: Option<PlayerId>,

@@ -106,7 +106,7 @@ impl Game {
         props.insert("xp".to_string(), self.session.vitals.xp.serialize());
         props.insert("effects".to_string(), self.session.vitals.effects.serialize());
         // v1.7 Track 6: `/attribute`'s base values and modifiers.
-        if !self.session.vitals.attributes.is_empty() {
+        if !self.session.vitals.attributes.unsaved() {
             props.insert("attributes".into(), self.session.vitals.attributes.serialize());
         }
         props.insert("time_since_rest".into(), self.session.vitals.time_since_rest.to_string());

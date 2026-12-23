@@ -357,7 +357,7 @@ impl ComponentPred {
     /// `DataComponentPredicate.test` on a stack.
     pub fn test(&self, stack: &Stack) -> bool {
         match self {
-            ComponentPred::Damage(durability, damage) => stack.item.durability().is_some_and(|max| {
+            ComponentPred::Damage(durability, damage) => stack.durability().is_some_and(|max| {
                 durability.is_none_or(|b| b.matches((max as i32 - stack.damage as i32) as f64))
                     && damage.is_none_or(|b| b.matches(stack.damage as f64))
             }),

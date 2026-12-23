@@ -137,7 +137,7 @@ impl HeldName {
     /// The name in its rarity's colour and how opaque it is, while it shows.
     pub fn shown(&self) -> Option<(Text, f32)> {
         let stack = self.last.filter(|_| self.ticks > 0)?;
-        Some((self.title.clone().in_color(super::rarity_rgb(&stack)), (self.ticks as f32 / 10.0).min(1.0)))
+        Some((self.title.clone().in_color(stack.rarity().color()), (self.ticks as f32 / 10.0).min(1.0)))
     }
 }
 

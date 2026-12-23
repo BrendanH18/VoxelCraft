@@ -27,9 +27,9 @@ impl Entities {
             "pearls": self.pearls.iter().filter(|p| near(p.pos)).take(MAX).map(|p| pair(p.pos, p.previous_pos)).collect::<Vec<_>>(),
             // v1.0 gap Track 8d: which of those burn (Java's flame on them).
             "pearls_fire": self.pearls.iter().filter(|p| near(p.pos)).take(MAX).enumerate().filter(|(_, p)| p.burning()).map(|(i, _)| i).collect::<Vec<_>>(),
-            "potion_clouds": self.clouds.iter().filter(|c|near(c.pos)).take(MAX).map(super::lingering::Cloud::save).collect::<Vec<_>>(),
+            "potion_clouds": self.clouds.iter().filter(|c|near(c.pos)).take(MAX).map(super::lingering::Cloud::for_guests).collect::<Vec<_>>(),
             "potions": self.potions.iter().filter(|p| near(p.pos)).take(MAX)
-                .map(|p| json!({"at": pair(p.pos, p.previous_pos), "potion": p.potion.0,"lingering":p.lingering,"fire":p.burning()})).collect::<Vec<_>>(),
+                .map(|p| json!({"at": pair(p.pos, p.previous_pos), "potion": p.potion.0,"lingering":p.lingering,"fire":p.burning(),"colour":super::brew::for_guests(p.own)})).collect::<Vec<_>>(),
             "tridents": self.tridents.iter().filter(|t| near(t.pos)).take(MAX)
                 .map(|t| json!({"at": pair(t.pos, t.previous_pos), "dir": t.dir.to_array(), "foil": t.foil(), "stuck": t.in_ground, "fire": t.burning()})).collect::<Vec<_>>(),
             "thrown": self.thrown.iter().filter(|t| near(t.pos)).take(MAX)
@@ -96,6 +96,7 @@ impl Entities {
                 let potion = crate::potion::Potion(index as u8);
                 let mut thrown = ThrownPotion::replica(potion, p, q);
                 thrown.lingering = e["lingering"] == true;
+                thrown.own = super::brew::from_host(&e["colour"]);
                 thrown.set_burning(e["fire"] == true);
                 Some(thrown)
             })
@@ -272,6 +273,28 @@ mod tests {
         // They go with the host's.
         client.apply_replica_extras(&Entities::new(1).replica_extras(DVec3::ZERO, 64.0));
         assert!(client.fangs.is_empty());
+    }
+
+    /// v1.14 Track 6: a thrown potion and a cloud whose contents have a
+    /// colour of their own look the same to a guest.
+    #[test]
+    fn potions_keep_their_own_colour_for_guests() {
+        let give = |s: &str| crate::agent::item_argument::parse(s).unwrap();
+        let own = give("lingering_potion[potion_contents={custom_color:16711935,custom_effects:[{id:\"glowing\"}]}]");
+        let mut host = Entities::new(1);
+        host.throw_potion_stack(crate::entity::PlayerId::HOST, &own, DVec3::Y, DVec3::X, DVec3::ZERO);
+        let plain = give("splash_potion[potion_contents={potion:\"healing\"}]");
+        host.throw_potion_stack(crate::entity::PlayerId::HOST, &plain, DVec3::Y, DVec3::X, DVec3::ZERO);
+        let mut cloud = crate::entity::lingering::Cloud::new(DVec3::ZERO, crate::potion::Potion::WATER, None);
+        cloud.own = crate::entity::brew::own(&own);
+        host.clouds.push(cloud);
+        let colours = |e: &Entities| (e.potions[0].colour(), e.potions[1].colour(), e.clouds[0].colour());
+        assert_eq!((colours(&host).0, colours(&host).2), ([255, 0, 255], [255, 0, 255]));
+        let extras = host.replica_extras(DVec3::ZERO, 64.0);
+        assert!(!extras.to_string().contains("glowing"), "only the colour goes out");
+        let mut client = Entities::new(2);
+        client.apply_replica_extras(&extras);
+        assert_eq!(colours(&client), colours(&host));
     }
 
     /// The host sends `kind as u8`; each thrown kind comes back as itself.

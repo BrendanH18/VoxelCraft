@@ -479,7 +479,7 @@ impl Cells for MenuCells<'_, '_> {
     fn may_place(&mut self, i: usize, stack: &Stack) -> bool {
         match self.slots[i] {
             SlotRef::Inventory(_) | SlotRef::Offhand | SlotRef::Craft(_) => true,
-            SlotRef::Armor(p) => stack.item.wear_slot() == Some(p),
+            SlotRef::Armor(p) => stack.wear_slot() == Some(p),
             SlotRef::EnchantItem => true,
             SlotRef::EnchantLapis => stack.item == Item::LAPIS_LAZULI,
             slot @ (SlotRef::AnvilLeft

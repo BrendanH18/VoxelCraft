@@ -448,8 +448,10 @@ fields unless the table says otherwise. A field is always there, except in
   something. A mod's own item that is neither food nor a block has nothing to
   do, so its `acted` is false. `on` is the position of the block in reach, or
   `null`.
-- Loading a crossbow and shooting it are two uses. The loaded one is an item of
-  its own in this game, `minecraft:charged_crossbow`.
+- Loading a crossbow and shooting it are two uses. Both name
+  `minecraft:crossbow`, as Java does; the loaded one has its arrows or rockets
+  in `minecraft:charged_projectiles` among its components. (Before v1.14 a
+  loaded one was named `minecraft:charged_crossbow`.)
 - A refused click ends there, for both hands, and nothing is used up. It is asked
   again when a held button repeats, except for a bow, crossbow, trident or spear
   that is ready: only a new press draws, loads or shoots it.

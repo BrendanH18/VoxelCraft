@@ -39,7 +39,7 @@ impl Entities {
             let wear = std::mem::take(&mut m.soul.wear);
             if wear > 0
                 && let Some(mut boots) = boots
-                && let Some(max) = boots.item.durability()
+                && let Some(max) = boots.durability()
             {
                 let worn = (0..wear).filter(|_| crate::enchant::wears(boots.enchants, true, rng.next_f32())).count();
                 boots.damage = boots.damage.saturating_add(worn as u16);

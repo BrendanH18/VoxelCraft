@@ -501,6 +501,15 @@ impl Active {
         self.ticks == INFINITE
     }
 
+    /// Java's `withScaledDuration`: `scale` of its time, at least a tick;
+    /// an infinite effect and one that acts at once stay as they are.
+    pub fn scaled(self, scale: f32) -> Self {
+        if self.is_infinite() || self.effect.is_instantaneous() {
+            return self;
+        }
+        Self { ticks: ((self.ticks as f32 * scale).floor() as u32).max(1), ..self }
+    }
+
     /// Java's `endsWithin`: never for an infinite effect.
     pub fn ends_within(&self, ticks: u32) -> bool {
         !self.is_infinite() && self.ticks <= ticks

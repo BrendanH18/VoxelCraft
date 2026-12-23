@@ -2750,7 +2750,8 @@ impl Mob {
         }
         let amount = if bypass_wolf_armor { amount } else { self.absorb_wolf_armor(amount, rng) };
         // Horse armor's BODY attributes: armor points and toughness.
-        let body = self.mount.as_ref().and_then(|s| s.slots[1]).map(|s| s.item);
+        // A stack's own modifiers count with the worn armor's below.
+        let body = self.mount.as_ref().and_then(|s| s.slots[1]).and_then(|s| s.stat_item());
         let armor = body.map_or(0, super::mounts::armor_points);
         let bypasses_armor = self.hit_cause.is_some_and(|c| c.is(crate::simulation::damage::DamageTag::BypassesArmor));
         let amount = if armor > 0 && !bypasses_armor {
@@ -3145,6 +3146,7 @@ impl Mob {
         let ground_start = self.on_ground;
         self.fast_lava = ctx.dimension == crate::world::terrain::Dimension::Nether;
         self.advance_swing();
+        self.sync_gear();
         let before = self.kind;
         self.tick_water_conversion(dt, world);
         if self.kind != before {

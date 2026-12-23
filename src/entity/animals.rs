@@ -1339,7 +1339,7 @@ impl Mob {
     /// exact where they all are (armour, spawn bonuses on knockback
     /// resistance) and close otherwise.
     pub fn with_attribute_changes(&self, id: &str, game: f64) -> f64 {
-        let Some(a) = self.attributes.as_deref().filter(|a| a.instance(id).is_some()) else { return game };
+        let Some(a) = self.attributes.as_deref().filter(|a| a.touches(id)) else { return game };
         let d = super::attributes::by_id(id).expect("an attribute");
         let base = self.attribute_holder().default_base(d).unwrap_or(d.default);
         a.value(d, base, &[(game - base, super::attributes::Operation::AddValue)])
@@ -1348,7 +1348,7 @@ impl Mob {
     /// v1.8 Track 6: [`Mob::attribute_value`] when `/attribute` changed the
     /// attribute, else `None` (the game's own code, Java's defaults).
     pub fn changed_attribute(&self, id: &str) -> Option<f64> {
-        self.attributes.as_deref().filter(|a| a.instance(id).is_some()).map(|_| self.attribute_value(id))
+        self.attributes.as_deref().filter(|a| a.touches(id)).map(|_| self.attribute_value(id))
     }
 
     /// `getMaxHealth`.

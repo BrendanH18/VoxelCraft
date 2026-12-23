@@ -715,7 +715,7 @@ fn parse_item(v: &Json) -> Result<crate::inventory::Stack> {
         }
         None => plain,
     };
-    stack.count = count.min(u32::from(stack.item.max_stack().max(1))) as u8;
+    stack.count = count.min(u32::from(stack.max().max(1))) as u8;
     Ok(stack)
 }
 

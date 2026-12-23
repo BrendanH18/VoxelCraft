@@ -75,7 +75,7 @@ impl PlayerSession {
         let Some(stack) = self.inventory.get(slot) else { return false };
         match held_weapon(Some(stack.item)) {
             Some(Held::Trident) => {
-                let max = stack.item.durability().unwrap_or(u16::MAX);
+                let max = stack.durability().unwrap_or(u16::MAX);
                 let next_breaks = stack.damage.saturating_add(1) >= max;
                 let riptide = tr::riptide_strength(stack.active_enchants()) > 0.0;
                 !next_breaks && (!riptide || self.in_water_or_rain(world))
@@ -325,14 +325,15 @@ impl PlayerSession {
     /// What every landed stab costs: wear and exhaustion, and the slowed,
     /// unsprinting attacker after an extra knockback.
     fn after_stab(&mut self, slot: usize, knocked: bool) {
-        self.count_hit(self.inventory.get(slot).map(|s| s.item));
+        let stack = self.inventory.get(slot);
+        self.count_hit(stack);
         if knocked {
             self.player.vel = crate::knockback::slow_attacker(self.player.vel);
             self.player.sprinting = false;
         }
         if self.mode.is_survival() {
             self.vitals.hunger.exhaust(crate::simulation::survival::EXHAUST_ATTACK);
-            let _ = self.inventory.wear(slot, 1);
+            let _ = self.inventory.wear(slot, stack.map_or(0, |s| s.attack_wear()));
         }
     }
 
@@ -370,7 +371,7 @@ impl PlayerSession {
         if strength > 0.0 && !(self.in_water_or_rain(world) && !riding) {
             return None;
         }
-        let max = stack.item.durability().unwrap_or(u16::MAX);
+        let max = stack.durability().unwrap_or(u16::MAX);
         if stack.damage.saturating_add(1) >= max {
             return None;
         }

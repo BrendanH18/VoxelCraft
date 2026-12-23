@@ -447,7 +447,7 @@ pub fn tooltip_lines(stack: &Stack, data: Option<&MapData>, advanced: bool) -> V
     let post = stack.entity_data;
     let mut out = Vec::new();
     if stack.name.as_str().is_none() && post != POST_SCALE && post != POST_LOCK {
-        out.push(format!("Id #{id}"));
+        out.push(format!("ID #{id}"));
     }
     if data.locked || post == POST_LOCK {
         out.push("Locked".to_owned());
@@ -1059,10 +1059,10 @@ mod tests {
         let stack = storage.create(MapData::fresh(0, 0, 1, Dimension::Overworld, true, false), Item::FILLED_MAP);
         let id = stack.map_id.unwrap();
         let data = storage.maps.get(&id).cloned();
-        assert_eq!(tooltip_lines(&stack, data.as_ref(), false), vec![format!("Id #{id}")]);
+        assert_eq!(tooltip_lines(&stack, data.as_ref(), false), vec![format!("ID #{id}")]);
         assert_eq!(
             tooltip_lines(&stack, data.as_ref(), true),
-            vec![format!("Id #{id}"), "Scaling at 1:2".to_owned(), "(Level 1/4)".to_owned()]
+            vec![format!("ID #{id}"), "Scaling at 1:2".to_owned(), "(Level 1/4)".to_owned()]
         );
         assert_eq!(tooltip_lines(&stack, None, false), vec!["Unknown Map".to_owned()]);
         let scaling = Stack { entity_data: POST_SCALE, ..stack };
@@ -1072,7 +1072,7 @@ mod tests {
         );
         let mut locked = data.clone().unwrap();
         locked.locked = true;
-        assert_eq!(tooltip_lines(&stack, Some(&locked), false), vec![format!("Id #{id}"), "Locked".to_owned()]);
+        assert_eq!(tooltip_lines(&stack, Some(&locked), false), vec![format!("ID #{id}"), "Locked".to_owned()]);
         let named = stack.with_name("Home").unwrap();
         assert!(tooltip_lines(&named, data.as_ref(), false).is_empty());
         assert!(tooltip_lines(&Stack::new(Item::MAP, 1), None, false).is_empty());

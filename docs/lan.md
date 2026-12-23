@@ -306,8 +306,14 @@ in the existing State packet, tag 5, and adds
 [lectern pages](verification/2026-12-21-books-lore.md) on tag 61
 (2026-12-21). Protocol 23 (2026-12-22, v1.13) adds the
 [exchange of mods](#mods) on tags 62 and 63 and a mod's messages on tag 64,
-and carries mods' menus and custom mobs in the existing State packet. Use
-the same build on both ends.
+and carries mods' menus and custom mobs in the existing State packet.
+In v1.14 arrows, thrown potions and clouds in the State packet have an optional
+`colour` (three numbers from 0 to 255) when their potion has a colour of its
+own; its effects stay with the host. A guest's own state has an optional
+`cooldowns` (group, seconds left, seconds in all) for what a stack's own
+`use_cooldown` started. What its held and worn stacks add to its attributes
+isn't sent: the guest works that out from its inventory. Use the same build
+on both ends.
 Each frame starts with a
 little-endian `u32` payload length, followed by a packet byte. Maximum payload:
 256 KiB. Hello includes a `u16` protocol version, game version and profile;

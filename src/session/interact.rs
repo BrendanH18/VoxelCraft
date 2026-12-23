@@ -485,9 +485,7 @@ impl PlayerSession {
         // Java tries the off-hand when the main hand's use passes; a held use
         // the main hand starts (eating, a bow, a shield) is not passed over.
         let main_holds_use = self.shield_hand(slot) == Some(super::hands::Hand::Main)
-            || self.inventory.get(slot).is_some_and(|s| {
-                s.item.is_drink() || s.item.food().is_some() && self.can_eat(s.item) || self.starts_draw(s.item)
-            });
+            || self.inventory.get(slot).is_some_and(|s| self.consumes(&s) || self.starts_draw(s.item));
         // An empty off-hand can still interact with a copper golem. Preserve
         // ordinary item/block errors if that entity use also passes.
         if used.is_none()
@@ -502,7 +500,7 @@ impl PlayerSession {
         if used.is_none()
             && let Some(off) = self.inventory.offhand
             && !main_holds_use
-            && off.item != Item::SHIELD
+            && off.blocks_attacks().is_none()
         {
             self.inventory.swap_offhand(slot);
             self.clicks.off = true;
@@ -1116,9 +1114,43 @@ impl PlayerSession {
         Ok(None)
     }
 
+    /// `ItemStack.use`: nothing while the stack's cooldown group waits;
+    /// afterwards what its own components leave (`session::components`).
+    fn use_item(
+        &mut self,
+        slot: usize,
+        world: &mut World,
+        entities: &mut Entities,
+        ctx: &UseContext,
+    ) -> Result<Option<Used>, &'static str> {
+        let Some(before) = self.inventory.get(slot) else {
+            return self.use_held_item(slot, world, entities, ctx);
+        };
+        if self.vitals.cooldowns.on(&before) {
+            return Ok(None);
+        }
+        // A `use_cooldown` of the stack's own takes the place of the pearl's
+        // or wind charge's, and a group of its own leaves theirs alone.
+        let own = before.own_cooldown();
+        let kept = (self.vitals.pearl_cooldown, self.vitals.wind_charge_cooldown);
+        if own.flatten().is_some_and(|c| c.group.is_some()) {
+            (self.vitals.pearl_cooldown, self.vitals.wind_charge_cooldown) = (0.0, 0.0);
+        }
+        let used = self.use_held_item(slot, world, entities, ctx);
+        if own.is_some() {
+            (self.vitals.pearl_cooldown, self.vitals.wind_charge_cooldown) = kept;
+        }
+        // `Item.getUseDuration` above 0: the use only starts here.
+        let held_on = matches!(used, Ok(Some(Used::BundleStarted | Used::HornPlayed { .. })));
+        if matches!(used, Ok(Some(_))) && !held_on {
+            self.after_use(slot, &before, entities);
+        }
+        used
+    }
+
     /// Held-item uses that act without a block (buckets, throwables, rods).
     /// Aiming at a block that takes right-clicks (containers, beds) defers to it.
-    fn use_item(
+    fn use_held_item(
         &mut self,
         slot: usize,
         world: &mut World,
@@ -1224,22 +1256,15 @@ impl PlayerSession {
             }
             return Ok(Some(Used::Bucket(bucket::Effect::BottleFilled { at: p.pos.floor().as_ivec3() })));
         }
-        if held == Item::LINGERING_POTION {
-            let potion =
-                self.inventory.get(slot).and_then(|s| s.lingering_contents()).unwrap_or(crate::potion::Potion(0));
-            entities.throw_potion(self.id, potion, eye, dir, carry);
-            entities.potions.last_mut().unwrap().lingering = true;
+        let lingering = held == Item::LINGERING_POTION;
+        if (lingering || held.as_splash_potion().is_some())
+            && let Some(stack) = self.inventory.get(slot)
+        {
+            entities.throw_potion_stack(self.id, &stack, eye, dir, carry);
             if survival {
                 self.inventory.take_one(slot);
             }
-            return Ok(Some(Used::PotionThrown { from: eye, lingering: true }));
-        }
-        if let Some(potion) = held.as_splash_potion() {
-            entities.throw_potion(self.id, potion, eye, dir, carry);
-            if survival {
-                self.inventory.take_one(slot);
-            }
-            return Ok(Some(Used::PotionThrown { from: eye, lingering: false }));
+            return Ok(Some(Used::PotionThrown { from: eye, lingering }));
         }
         if held == Item::EYE_OF_ENDER
             && !target.and_then(|(pos, _)| world.get_block(pos)).is_some_and(|b| b.base() == Block::END_PORTAL_FRAME)
@@ -1840,6 +1865,36 @@ impl PlayerSession {
         if !on_fluid && !self.may_use_item_on_at(self.inventory.get(slot), world, pos) {
             return Ok(None);
         }
+        let Some(before) = self.inventory.get(slot) else {
+            return self.use_stack_on(slot, world, entities, ctx, (pos, normal), tool_broken);
+        };
+        // `MultiPlayerGameMode.performUseItemOn`: the block had its turn, an
+        // item cooling down doesn't get one.
+        if self.vitals.cooldowns.on(&before) {
+            return Ok(None);
+        }
+        let used = self.use_stack_on(slot, world, entities, ctx, (pos, normal), tool_broken);
+        // `ItemStack.useOn`: what its own components leave after a success.
+        // TNT and pumpkins take the item themselves (`Block.useItemOn`).
+        let blocks_own = |u| matches!(u, Used::FlintFizzled | Used::TntPrimed { .. } | Used::Carved { .. });
+        if matches!(used, Ok(Some(u)) if !blocks_own(u)) {
+            self.after_use(slot, &before, entities);
+        }
+        used
+    }
+
+    /// `Item.useOn` for the stack in `slot`, on the block and face clicked.
+    fn use_stack_on(
+        &mut self,
+        slot: usize,
+        world: &mut World,
+        entities: &mut Entities,
+        ctx: &UseContext,
+        (pos, normal): (IVec3, IVec3),
+        tool_broken: &mut Option<Item>,
+    ) -> Result<Option<Used>, &'static str> {
+        let held = self.inventory.get(slot).map(|s| s.item);
+        let survival = self.mode.is_survival();
         // v0.18 Track 4: `SpawnEggItem.useOn`, after the block's own use
         // passed (containers, doors, berry bushes and the rest come first).
         // A mob under the crosshair that wouldn't breed leaves it unused.
@@ -2006,9 +2061,14 @@ impl PlayerSession {
     /// Shovel paths, axe stripping and scraping, hoe tilling, pumpkin carving and bone meal.
     /// v1.9 Track 6: `ItemCooldowns.isOnCooldown` for the stack in `slot`:
     /// the cooldowns the game keeps (ender pearls, wind charges, chorus
-    /// fruit, goat horns and a disabled shield).
+    /// fruit, goat horns and a disabled shield), and since v1.14 the
+    /// stacks' own.
     pub fn item_cooling_down(&self, slot: usize) -> bool {
-        let Some(item) = self.inventory.get(slot).map(|s| s.item) else { return false };
+        let Some(stack) = self.inventory.get(slot) else { return false };
+        if self.vitals.cooldowns.on(&stack) {
+            return true;
+        }
+        let item = stack.item;
         match item {
             Item::ENDER_PEARL => self.vitals.pearl_cooldown > 0.0,
             crate::world::trial::WIND_CHARGE => self.vitals.wind_charge_cooldown > 0.0,
@@ -2022,8 +2082,8 @@ impl PlayerSession {
     /// lingering water, which `PotionItem.useOn` turns into mud with.
     pub fn holds_water_potion(&self, slot: usize) -> bool {
         self.inventory.get(slot).is_some_and(|s| {
-            [s.item.as_potion(), s.item.as_splash_potion(), s.lingering_contents()]
-                .contains(&Some(crate::potion::Potion::WATER))
+            s.item != Item::TIPPED_ARROW
+                && s.potion_contents().is_some_and(|c| c.potion == Some(crate::potion::Potion::WATER))
         })
     }
 
@@ -2053,7 +2113,9 @@ impl PlayerSession {
             return None;
         }
         let (pos, face) = self.block_target(world)?;
-        let drinkable = self.inventory.get(slot)?.item.as_potion().is_some();
+        // A `use_remainder` of the stack's own is left by `after_use`.
+        let stack = self.inventory.get(slot)?;
+        let bottle = stack.remainder().filter(|_| stack.own().is_none_or(|o| o.use_remainder.is_none()));
         if !world.water_potion_onto(pos, face) {
             return None;
         }
@@ -2061,8 +2123,7 @@ impl PlayerSession {
             return Some(Used::Mudded { cell: pos });
         }
         self.inventory.take_one(slot);
-        if drinkable {
-            let bottle = crate::inventory::Stack::new(Item::GLASS_BOTTLE, 1);
+        if let Some(bottle) = bottle {
             if self.inventory.get(slot).is_none() {
                 self.inventory.slots[slot] = Some(bottle);
             } else if self.inventory.add_stack(bottle) > 0 {

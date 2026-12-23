@@ -77,11 +77,10 @@ impl PlayerSession {
         let off = main != Some(Item::BRUSH);
         if off
             && (self.inventory.offhand.map(|s| s.item) != Some(Item::BRUSH)
-                || main.is_some_and(|i| {
-                    i == Item::SHIELD
-                        || i.food().is_some() && self.can_eat(i)
-                        || i.is_drink()
-                        || matches!(i, Item::BOW | Item::CROSSBOW | Item::CHARGED_CROSSBOW)
+                || self.inventory.get(slot).is_some_and(|s| {
+                    s.blocks_attacks().is_some()
+                        || self.consumes(&s)
+                        || matches!(s.item, Item::BOW | Item::CROSSBOW | Item::CHARGED_CROSSBOW)
                 }))
         {
             return false;

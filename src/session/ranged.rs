@@ -18,12 +18,15 @@ use glam::DVec3;
 pub const FULL_DRAW_TICKS: u32 = 20;
 /// Ticks to load a crossbow (Java's 25 without Quick Charge).
 pub const CROSSBOW_CHARGE_TICKS: u32 = 25;
-/// Multishot's spread between neighbouring arrows, in degrees.
+/// How far each level of Multishot spreads a volley to either side, in
+/// degrees (`projectile_spread`).
 const MULTISHOT_SPREAD: f32 = 10.0;
 /// Weaker draws than this don't shoot.
 const MIN_POWER: f32 = 0.1;
 /// A crossbow bolt leaves at 3.15 blocks a tick against a full bow's 3.0.
 const CROSSBOW_POWER: f32 = 3.15 / 3.0;
+/// `CrossbowItem.getShootingPower` with a rocket among its projectiles.
+const ROCKET_POWER: f32 = 1.6 / 3.0;
 
 /// Bow power 0..1 after drawing for `ticks`.
 pub fn power(ticks: u32) -> f32 {
@@ -43,8 +46,13 @@ pub fn crossbow_charge_ticks(enchants: Enchants) -> u32 {
 /// 10 degrees) the middle arrow then one to each side, turned about the
 /// shooter's up vector. Returns the direction and whether the arrow can be picked up.
 pub fn crossbow_volley(enchants: Enchants, forward: DVec3) -> Vec<(DVec3, bool)> {
-    let count = if enchants.has(Enchantment::Multishot) { 3 } else { 1 };
-    let spread = if count == 1 { 0.0 } else { MULTISHOT_SPREAD };
+    volley(1 + 2 * usize::from(enchants.level(Enchantment::Multishot)), enchants, forward)
+}
+
+/// [`crossbow_volley`] of `count` projectiles, which all go straight ahead
+/// from a crossbow without Multishot.
+fn volley(count: usize, enchants: Enchants, forward: DVec3) -> Vec<(DVec3, bool)> {
+    let spread = MULTISHOT_SPREAD * f32::from(enchants.level(Enchantment::Multishot));
     let step = if count == 1 { 0.0 } else { 2.0 * spread / (count - 1) as f32 };
     let start = ((count - 1) % 2) as f32 * step / 2.0;
     let right = forward.cross(DVec3::Y).normalize_or_zero();
@@ -52,7 +60,7 @@ pub fn crossbow_volley(enchants: Enchants, forward: DVec3) -> Vec<(DVec3, bool)>
     let mut sign = 1.0f32;
     (0..count)
         .map(|i| {
-            let angle = start + sign * ((i + 1) / 2) as f32 * step;
+            let angle = start + sign * i.div_ceil(2) as f32 * step;
             sign = -sign;
             // Rodrigues' rotation about `up`; `forward` is perpendicular to it.
             let theta = f64::from(angle).to_radians();
@@ -187,6 +195,7 @@ impl PlayerSession {
         self.mode.can_interact()
             && !self.vitals.is_dead()
             && self.sleeping.is_none()
+            && !self.item_cooling_down(slot)
             && (bow || self.can_charge_weapon(slot, world))
             && !self.block_takes_use(slot, world, self.player.sneaking)
     }
@@ -196,6 +205,9 @@ impl PlayerSession {
             return None;
         }
         if self.block_takes_use(slot, world, self.player.sneaking) {
+            return None;
+        }
+        if self.item_cooling_down(slot) {
             return None;
         }
         let stack = self.inventory.get(slot);
@@ -238,9 +250,9 @@ impl PlayerSession {
             return None;
         }
         let holds = self.inventory.get(main).is_some_and(|s| {
-            matches!(s.item, Item::BOW | Item::CROSSBOW | Item::CHARGED_CROSSBOW | Item::SPYGLASS | Item::SHIELD)
-                || s.item.is_drink()
-                || s.item.food().is_some() && self.can_eat(s.item)
+            matches!(s.item, Item::BOW | Item::CROSSBOW | Item::CHARGED_CROSSBOW | Item::SPYGLASS)
+                || s.blocks_attacks().is_some()
+                || self.consumes(&s)
         });
         if holds || self.can_charge_weapon(main, world) {
             return None;
@@ -328,7 +340,6 @@ impl PlayerSession {
         // Infinity needs one arrow but never uses it up (the shot can't be
         // picked up, like Creative's).
         let ammo = self.arrow_ammo().map(|(_, s)| s);
-        let potion = ammo.and_then(|s| s.arrow_potion());
         let infinite = enchants.has(Enchantment::Infinity) && ammo.is_some_and(|s| s.item == Item::ARROW);
         let mut broken = None;
         if survival {
@@ -342,9 +353,9 @@ impl PlayerSession {
         }
         let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
         entities.shoot_enchanted_for(eye, dir, power, survival && !infinite, enchants, self.id);
-        entities.arrows.last_mut().unwrap().potion = potion;
-        entities.arrows.last_mut().unwrap().tipped = ammo.is_some_and(|s| s.item == Item::TIPPED_ARROW);
-        entities.arrows.last_mut().unwrap().spectral = ammo.is_some_and(|s| s.item == Item::SPECTRAL_ARROW);
+        if let (Some(arrow), Some(ammo)) = (entities.arrows.last_mut(), ammo) {
+            arrow.fill(&ammo);
+        }
         if survival {
             self.vitals.hunger.exhaust(survival::EXHAUST_ATTACK);
         }
@@ -385,40 +396,19 @@ impl PlayerSession {
     /// crossbow (keeping wear and enchantments) and an arrow is used up.
     fn load_crossbow(&mut self, slot: usize) -> Option<Shot> {
         // v0.16 Track B: a rocket in the off-hand loads first.
-        if let Some((from, rocket)) =
-            self.crossbow_ammo().filter(|(_, s)| s.item == crate::content::fireworks::FIREWORK_ROCKET)
-        {
-            if self.mode.is_survival() {
-                if let Some(i) = from {
-                    self.inventory.take_one(i);
-                } else {
-                    let mut s = rocket;
-                    s.count -= 1;
-                    self.inventory.offhand = (s.count > 0).then_some(s);
-                }
-            }
-            if let Some(stack) = self.inventory.slot_mut(slot) {
-                stack.item = Item::CHARGED_CROSSBOW;
-                stack.entity_data = FIREWORK_BOLT;
-                stack.payload = rocket.payload;
-            }
-            return Some(self.shot(Ranged::CrossbowLoaded { from: self.player.eye() }, None));
-        }
-        let ammo = self.arrow_ammo().map(|(_, s)| s);
-        let potion = ammo.and_then(|s| s.arrow_potion());
+        let ammo = self.crossbow_ammo();
         if self.mode.is_survival() {
-            self.take_arrow()?;
+            let (from, mut held) = ammo?;
+            if let Some(i) = from {
+                self.inventory.take_one(i);
+            } else {
+                held.count -= 1;
+                self.inventory.offhand = (held.count > 0).then_some(held);
+            }
         }
+        let bolt = ammo.map_or(crate::inventory::Stack::new(Item::ARROW, 1), |(_, s)| s);
         if let Some(stack) = self.inventory.slot_mut(slot) {
-            stack.item = Item::CHARGED_CROSSBOW;
-            stack.entity_data = potion.map_or_else(
-                || match ammo.map(|s| s.item) {
-                    Some(Item::TIPPED_ARROW) => u32::MAX,
-                    Some(Item::SPECTRAL_ARROW) => crate::entity::SPECTRAL_BOLT,
-                    _ => 0,
-                },
-                |p| u32::from(p.0) + 1,
-            );
+            *stack = stack.with_bolt(Some(bolt));
         }
         Some(self.shot(Ranged::CrossbowLoaded { from: self.player.eye() }, None))
     }
@@ -435,46 +425,32 @@ impl PlayerSession {
         if let Some(crossbow) = self.inventory.get(slot) {
             self.record(Trigger::ShotCrossbow.item(crossbow));
         }
-        // v0.16 Track B: a loaded rocket flies at 1.6 (`FIREWORK_POWER`),
-        // one per Multishot direction, each wearing the crossbow three uses;
-        // rockets don't pierce.
-        if let Some(loaded) = self.inventory.get(slot).filter(|s| s.entity_data == FIREWORK_BOLT) {
-            let rocket = crate::inventory::Stack {
-                payload: loaded.payload,
-                ..crate::inventory::Stack::new(crate::content::fireworks::FIREWORK_ROCKET, 1)
-            };
-            if let Some(stack) = self.inventory.slot_mut(slot) {
-                stack.item = Item::CROSSBOW;
-                stack.entity_data = 0;
-                stack.payload = None;
-            }
-            let mut broken = None;
-            for (dir, _) in crossbow_volley(held, forward) {
-                entities.shoot_firework(&rocket, eye, dir, self.id);
-                if survival && self.inventory.wear(slot, FIREWORK_DURABILITY_USE) {
-                    broken = Some(Item::CROSSBOW);
-                    break;
-                }
-            }
-            return self.shot(Ranged::CrossbowFired { from: eye }, broken);
-        }
-        let spectral = self.inventory.get(slot).is_some_and(|s| s.entity_data == crate::entity::SPECTRAL_BOLT);
-        let tipped = self.inventory.get(slot).is_some_and(|s| s.entity_data != 0) && !spectral;
-        let potion = self.inventory.get(slot).and_then(|s| s.arrow_potion());
-        let piercing = Enchants::NONE.with(Enchantment::Piercing, held.level(Enchantment::Piercing));
+        // `charged_projectiles`, each of which leaves in its own direction
+        // and wears the crossbow by one, a rocket (v0.16 Track B) by three.
+        // One rocket among them slows them all to its 1.6 (`FIREWORK_POWER`).
+        let loaded = self.inventory.get(slot).map(|s| s.charged_projectiles()).unwrap_or_default();
         if let Some(stack) = self.inventory.slot_mut(slot) {
-            stack.item = Item::CROSSBOW;
-            stack.entity_data = 0;
+            *stack = stack.with_bolt(None);
         }
+        let is_rocket = |s: &crate::inventory::Stack| s.item == crate::content::fireworks::FIREWORK_ROCKET;
+        let power = if loaded.iter().any(is_rocket) { ROCKET_POWER } else { CROSSBOW_POWER };
+        let piercing = Enchants::NONE.with(Enchantment::Piercing, held.level(Enchantment::Piercing));
         let mut broken = None;
-        for (dir, real) in crossbow_volley(held, forward) {
-            entities.shoot_enchanted_for(eye, dir, CROSSBOW_POWER, survival && real, piercing, self.id);
-            entities.arrows.last_mut().unwrap().potion = potion;
-            entities.arrows.last_mut().unwrap().tipped = tipped;
-            entities.arrows.last_mut().unwrap().spectral = spectral;
-            // v1.1 Track 3: `CrossbowItem.createProjectile`'s `CROSSBOW_HIT`.
-            entities.arrows.last_mut().unwrap().crossbow = true;
-            if survival && self.inventory.wear(slot, 1) {
+        for (projectile, (dir, _)) in loaded.iter().zip(volley(loaded.len(), held, forward)) {
+            let wear = if is_rocket(projectile) {
+                entities.shoot_firework(projectile, eye, dir, self.id);
+                FIREWORK_DURABILITY_USE
+            } else {
+                // Multishot's further arrows can't be picked up.
+                let real = !projectile.own().is_some_and(|o| o.intangible);
+                entities.shoot_enchanted_for(eye, dir, power, survival && real, piercing, self.id);
+                let arrow = entities.arrows.last_mut().expect("just shot");
+                arrow.fill(projectile);
+                // v1.1 Track 3: `CrossbowItem.createProjectile`'s `CROSSBOW_HIT`.
+                arrow.crossbow = true;
+                1
+            };
+            if survival && self.inventory.wear(slot, wear) {
                 broken = Some(Item::CROSSBOW);
                 break;
             }

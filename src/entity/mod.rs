@@ -24,6 +24,7 @@ pub mod bee;
 mod bell;
 mod bobber;
 pub mod breeze;
+pub mod brew;
 mod bubble_splash;
 pub mod capture_look;
 pub(crate) mod cat_spawner;
@@ -344,6 +345,10 @@ pub enum MobSound {
     /// and break, and equip sounds, played at the player or mob in the
     /// player's sound category (`crate::combat_cues`).
     Combat(crate::combat_cues::Cue),
+    /// v1.14 Track 6: the sound event a stack's component names, in the
+    /// player's sound category; silent where neither the game nor a pack
+    /// has it.
+    Named(&'static str),
     /// v1.0 second gap round R3: a mob's equip sound (`onEquipItem`), in
     /// its category: hostile for monsters, neutral for animals.
     MobEquip(crate::combat_cues::Cue, bool),
@@ -511,6 +516,12 @@ pub enum EntityEvent {
         amplifier: u8,
         ticks: u32,
     },
+    /// v1.14 Track 6: the same for an effect that hides its swirls or its
+    /// icon, as a stack's own effects may.
+    PlayerActive {
+        player: PlayerId,
+        active: crate::simulation::effects::Active,
+    },
     /// v1.4: `Axolotl.onStopAttacking`: the axolotl at `pos` was fighting
     /// the mob `player` killed.
     AxolotlSupport {
@@ -529,6 +540,8 @@ pub enum EntityEvent {
     LingeringCloud {
         pos: DVec3,
         potion: crate::potion::Potion,
+        /// v1.14 Track 6: the potion's stack, where it holds more.
+        own: Option<crate::inventory::Stack>,
         owner: Option<PlayerId>,
     },
     /// A splash potion shattered: glass sound and coloured particles.
@@ -1033,6 +1046,17 @@ pub enum EntityEvent {
         uncertainty: f32,
         shooter: u32,
     },
+}
+
+impl EntityEvent {
+    /// A potion's effect on this player.
+    fn potion_effect(player: PlayerId, active: crate::simulation::effects::Active) -> Self {
+        let crate::simulation::effects::Active { effect, amplifier, ticks, .. } = active;
+        if active == crate::simulation::effects::Active::new(effect, amplifier, ticks) {
+            return Self::PlayerEffect { player, effect, amplifier, ticks };
+        }
+        Self::PlayerActive { player, active }
+    }
 }
 
 /// Java 26.3 `ServerExplosion.hurtEntities` for an entity standing `dist`
@@ -2703,8 +2727,9 @@ impl Entities {
             let mut destroyed = Vec::new();
             self.items.retain_mut(|item| match hit(item.pos, item.aabb(), item::ItemEntity::EYE) {
                 // v0.16 Track C: the Nether star's `damage_resistant`
-                // spares it the damage, not the push.
-                Some((_, push)) if item.stack.item.explosion_proof() => {
+                // (v1.14 Track 6: or the stack's own) spares it the damage,
+                // not the push.
+                Some((_, push)) if !item.stack.hurt_by(crate::simulation::damage::DamageType::Explosion) => {
                     item.vel += push;
                     true
                 }
@@ -3242,6 +3267,7 @@ impl Entities {
         arrow.spectral = stack.item == crate::item::Item::SPECTRAL_ARROW;
         arrow.tipped = stack.item == crate::item::Item::TIPPED_ARROW;
         arrow.potion = stack.arrow_potion();
+        arrow.with_own(&stack);
         self.arrows.push(arrow);
         // `Projectile.tick`'s first tick; a dispenser is no owner.
         self.sculk.shot(pos, crate::world::vibration::EventSource::NONE);
@@ -3970,6 +3996,23 @@ impl Entities {
 
     /// Player `owner` throws an ender pearl from `eye` along `dir`, carrying
     /// their velocity `carry`.
+    /// v1.14 Track 6: a player throws `stack`, a splash or lingering
+    /// potion, from `eye` along `dir`, with whatever it holds.
+    pub fn throw_potion_stack(
+        &mut self,
+        owner: PlayerId,
+        stack: &crate::inventory::Stack,
+        eye: DVec3,
+        dir: DVec3,
+        carry: DVec3,
+    ) {
+        let potion = stack.base_potion().unwrap_or(crate::potion::Potion::WATER);
+        let mut thrown = potion::ThrownPotion::thrown(potion, owner, eye, dir, carry);
+        thrown.lingering = stack.item == crate::item::Item::LINGERING_POTION;
+        thrown.own = brew::own(stack);
+        self.potions.push(thrown);
+    }
+
     /// A player throws a splash potion from `eye` along `dir`.
     pub fn throw_potion(
         &mut self,

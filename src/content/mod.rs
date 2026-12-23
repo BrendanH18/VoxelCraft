@@ -30,9 +30,11 @@ pub mod model_art;
 pub mod mount_slots;
 pub mod placement;
 // v1.14 Track 7: the pictures laid over a whole view.
+pub mod potion_icons;
 pub mod screen_art;
 pub mod spawn_egg;
 pub mod spyglass;
+pub mod tooltip;
 pub mod trim;
 // v1.5 Track 1: wolf coats.
 pub mod wolf_variant;

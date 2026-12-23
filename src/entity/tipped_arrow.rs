@@ -1,7 +1,12 @@
 //! Potion components of tipped arrows and their pickup stacks. Potion indices
 //! use Stack's existing saved component payload; old ordinary arrows stay zero.
 use super::{Arrow, Entities, EntityEvent, Mob, PlayerId, Rng};
-use crate::{inventory::Stack, item::Item, potion::Potion, simulation::effects::Effect};
+use crate::{
+    inventory::Stack,
+    item::Item,
+    potion::Potion,
+    simulation::effects::{Active, Effect},
+};
 use glam::DVec3;
 
 /// Adapter transaction state for physical arrow damage and its potion effects.
@@ -64,6 +69,9 @@ impl Arrow {
     /// and its custom effect, a stray's, bogged's or parched's, which used
     /// to draw a generic purple. `None` for an arrow with no contents.
     pub fn tip_colour(&self) -> Option<[u8; 3]> {
+        if let Some(own) = super::brew::colour(self.own) {
+            return Some(own);
+        }
         if self.potion.is_none() && self.custom_effect.is_none() {
             return None;
         }
@@ -94,6 +102,7 @@ impl Arrow {
             "spectral": self.spectral,
             "potion": self.potion.map(|p| p.0),
             "effect": self.custom_effect.map(|(e, amp, ticks)| serde_json::json!([e.id(), amp, ticks])),
+            "colour": super::brew::for_guests(self.own),
             "fire": self.burning(),
         })
     }
@@ -112,9 +121,39 @@ impl Arrow {
         // v1.1 Track 3: a mob's custom effect, for its colour (the
         // snapshot's JSON gains a key that older builds ignore).
         arrow.custom_effect = Self::replica_effect(&v["effect"]);
+        // v1.14 Track 6: the colour of contents of its own.
+        arrow.own = super::brew::from_host(&v["colour"]);
         Some(arrow)
     }
+    /// v1.14 Track 6: becomes the arrow `stack` is: its potion, a spectral
+    /// arrow's glow and its own components. Anything but an arrow, as a
+    /// crossbow loaded by a command may hold, flies as a plain one
+    /// (`ProjectileWeaponItem.createProjectile`) and is picked up as itself.
+    pub fn fill(&mut self, stack: &Stack) {
+        self.potion = stack.arrow_potion().filter(|_| stack.item == Item::TIPPED_ARROW);
+        self.tipped = stack.item == Item::TIPPED_ARROW;
+        self.spectral = stack.item == Item::SPECTRAL_ARROW;
+        self.with_own(stack);
+        if !matches!(stack.item, Item::ARROW | Item::TIPPED_ARROW | Item::SPECTRAL_ARROW) {
+            self.own = Some(Stack { count: 1, ..*stack });
+        }
+    }
+    /// Takes on what `stack`, the arrow it was, says of itself. Multishot's
+    /// copies are only told apart until they leave the crossbow.
+    pub fn with_own(&mut self, stack: &Stack) {
+        let stack = stack.without_own("intangible_projectile");
+        self.own = stack.own().map(|_| Stack { count: 1, ..stack });
+    }
+    /// Whether it carries potion contents to give (or to lose in the ground).
+    pub fn is_filled(&self) -> bool {
+        self.potion.is_some()
+            || self.custom_effect.is_some()
+            || self.own.is_some_and(|s| super::brew::own(&s).is_some())
+    }
     pub fn pickup_stack(&self) -> Stack {
+        if let Some(own) = self.own {
+            return own;
+        }
         if self.spectral {
             return Stack::new(Item::SPECTRAL_ARROW, 1);
         }
@@ -123,17 +162,22 @@ impl Arrow {
             |p| Stack::tipped_arrow(p, 1),
         )
     }
-    fn effects(&self) -> impl Iterator<Item = (Effect, u8, u32)> + '_ {
-        self.potion
-            .into_iter()
-            .flat_map(|p| p.effects())
-            .map(|(effect, amp, ticks)| (effect, amp, (ticks / 8).max(1)))
-            .chain(self.custom_effect)
+    fn effects(&self) -> impl Iterator<Item = Active> + '_ {
+        // `potion_duration_scale`, an eighth for a tipped arrow.
+        let scale = super::brew::scale(self.own, 0.125);
+        let other = |(effect, amplifier, ticks)| Active::new(effect, amplifier, ticks);
+        super::brew::effects(self.own, self.potion)
+            .map(move |a| a.scaled(scale))
+            .chain(self.custom_effect.map(other))
             // v0.15 Track D: `SpectralArrow.doPostHurtEffects`.
-            .chain(self.spectral.then_some((Effect::Glowing, 0, crate::simulation::effects::SPECTRAL_GLOWING_TICKS)))
+            .chain(
+                self.spectral
+                    .then(|| Active::new(Effect::Glowing, 0, crate::simulation::effects::SPECTRAL_GLOWING_TICKS)),
+            )
     }
     pub(super) fn effects_on_player(&self, player: PlayerId, events: &mut Vec<EntityEvent>) {
-        for (effect, amplifier, ticks) in self.effects() {
+        for active in self.effects() {
+            let Active { effect, amplifier, .. } = active;
             if effect.is_instant() {
                 let base = if effect == Effect::InstantDamage { 6.0 } else { -4.0 };
                 // v1.0 gap Track 8g: `addEffect`, whose tick hurts with `magic`
@@ -144,18 +188,19 @@ impl Arrow {
                     cause: crate::simulation::damage::Cause::MAGIC,
                 });
             } else {
-                events.push(EntityEvent::PlayerEffect { player, effect, amplifier, ticks });
+                events.push(EntityEvent::potion_effect(player, active));
             }
         }
     }
     pub(super) fn effects_on_mob(&self, mob: &mut Mob, rng: &mut Rng) {
-        for (effect, amplifier, ticks) in self.effects() {
+        for active in self.effects() {
+            let Active { effect, amplifier, ticks, .. } = active;
             let undead = mob.kind.inverted_healing();
             if !mob.kind.accepts_potion_effect(effect) {
                 continue;
             }
             if !effect.is_instant() {
-                mob.effects.add(effect, amplifier, ticks);
+                mob.effects.add_instance(active);
                 if effect == Effect::Weakness {
                     mob.weakness_left = mob.weakness_left.max(ticks as f32 / 20.0);
                 }
@@ -327,7 +372,7 @@ mod tests {
             let p = Potion::from_id(potion).unwrap();
             let mut player_arrow = Arrow::shot(DVec3::ZERO, DVec3::X, 1., true);
             player_arrow.potion = Some(p);
-            assert_eq!(player_arrow.effects().next().unwrap().2, p.effects().next().unwrap().2 / 8);
+            assert_eq!(player_arrow.effects().next().unwrap().ticks, p.effects().next().unwrap().2 / 8);
         }
     }
     /// v1.1 Track 3: a mob's custom-effect arrow takes its effect's colour
