@@ -82,11 +82,13 @@ comes with a skeleton on its back; the first zombie of a pack decides whether
 all of it are babies (5%), and a baby rides a free chicken within 5 blocks one
 time in twenty, else a chicken of its own one time in twenty. Natural packs,
 spawners of both kinds, spawn eggs, dispensers, `/summon` without data,
-reinforcements and portal piglins all do it. The rider drives: a skeleton
+reinforcements, portal piglins, a village's zombie villagers and an ocean
+ruin's drowned all do it. The zombified piglin on a strider may be a baby too,
+but never brings a chicken. The rider drives: a skeleton
 walks its spider into bow range and a baby runs its chicken at you. The
 chicken of a jockey lays no eggs, gives 10 experience and goes away far from
-players once it is alone. Riders and mounts are saved together. The
-zombies and drowned a structure places get no jockeys yet.
+players, rider and all, unless it is named or on a lead. Riders and mounts
+are saved together.
 
 ## Zombie variants
 

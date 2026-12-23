@@ -111,3 +111,6 @@ pub(super) fn load(m: &mut Mob, v: &Value, health: f32) -> Option<()> {
     m.health = health.min(m.max_health());
     Some(())
 }
+
+#[cfg(test)]
+mod tests;

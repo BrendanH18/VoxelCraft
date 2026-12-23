@@ -321,6 +321,26 @@ fn natural_striders_carry_piglin_and_baby_strider_jockeys() {
     }
 }
 
+/// v1.14 Track 5: `Strider.finalizeSpawn` hands its zombified piglin
+/// `ZombieGroupData(getSpawnAsBabyOdds(random), false)`: a baby one time in
+/// twenty, and never on a chicken.
+#[test]
+fn a_striders_piglin_is_a_baby_one_time_in_twenty() {
+    let mut babies = 0;
+    for x in 0..4000 {
+        let mut e = Entities::new(x);
+        e.spawn(MobKind::Strider, DVec3::new(x as f64 + 0.5, 1.0, 0.5));
+        e.mobs[0].baby = false;
+        e.spawn_strider_jockey(0, MobKind::ZombifiedPiglin);
+        assert_eq!(e.mobs.len(), 2);
+        let rider = &e.mobs[1];
+        assert_eq!(rider.riding, Some(MOB_VEHICLE | e.mobs[0].uid));
+        assert_eq!(rider.equipment.main_hand().map(|s| s.item), Some(Item::WARPED_FUNGUS_ON_A_STICK));
+        babies += usize::from(rider.baby);
+    }
+    assert!((130..=275).contains(&babies), "{babies} of 4000");
+}
+
 /// v1.0 R2: `Spider.finalizeSpawn`: on Hard a tenth of the special
 /// multiplier of natural spiders keep an infinite Speed, Strength,
 /// Regeneration or Invisibility. Cave spiders

@@ -351,6 +351,8 @@ impl Entities {
                 || m.persistent
                 // R12d: `Enderman.requiresCustomPersistence` while it carries a block.
                 || m.carried_block.is_some()
+                // v1.14 Track 5: `Mob.requiresCustomPersistence` on a lead.
+                || m.leash.is_some()
                 || m.creaking.as_ref().is_some_and(|s| s.home.is_some())
                 || m.built
                 || m.riding.is_some()
@@ -400,6 +402,17 @@ impl Entities {
                 super::solid::mob_swap_removed(&mut solids, i, self.mobs.len());
                 // v1.0 final F8: a death message may still name it.
                 self.depart(&dead);
+                // v1.14 Track 5: a merchant whose time is up lets go of the
+                // llamas that stay.
+                if dead.kind == MobKind::WanderingTrader
+                    && let Some(v) = &dead.villager
+                {
+                    for led in self.led_by_merchant(v.id) {
+                        if self.mobs[led].trader_llama_stays() {
+                            self.take_from_trader(led);
+                        }
+                    }
+                }
                 if dead.dying.is_some_and(|t| t >= mob::DEATH_TIME)
                     && let Some(stack) = dead
                         .wolf_armor

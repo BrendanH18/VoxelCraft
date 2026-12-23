@@ -2271,7 +2271,7 @@ impl Entities {
             if !creative {
                 inventory.take_one(selected);
             }
-            m.persistent |= kind != MobKind::TraderLlama;
+            m.keep();
             let pos = m.pos;
             // v1.0 second gap round R3: `onEquipItem`'s equip sound for
             // horse or nautilus armor (`entity.horse.armor`,
@@ -2377,8 +2377,7 @@ impl Entities {
         if consume && !creative {
             inventory.take_one(selected);
         }
-        // A trader llama stays once tamed, not for a click.
-        m.persistent |= kind != MobKind::TraderLlama;
+        m.keep();
         true
     }
     pub fn boost_mount(

@@ -173,6 +173,10 @@ impl Entities {
             let stick = Stack::new(crate::item::Item::WARPED_FUNGUS_ON_A_STICK, 1);
             m.equipment.set(super::equipment::Slot::MainHand, Some(stick));
             m.held = Some(super::nether::Weapon::None);
+            // v1.14 Track 5: `ZombieGroupData(getSpawnAsBabyOdds, false)`:
+            // it may be a baby, but brings no chicken.
+            let rider = self.mobs.len() - 1;
+            self.share_babies(rider, &mut Default::default());
         } else {
             // `setAge(-24000)`.
             m.baby = true;

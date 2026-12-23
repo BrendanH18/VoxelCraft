@@ -127,9 +127,11 @@ impl Entities {
 
     /// The rolls of `finalizeSpawn` for mob `idx` at `cell` that need the
     /// world: the riders and mounts of `entity::jockeys` and, when `world`
-    /// carries a biome, `Rabbit.getRandomRabbitVariant`, `Wolf`'s
-    /// `selectVariantToSpawn` and the sheep's wool. Spawn eggs and
-    /// `/summon` without NBT (`SummonCommand.createEntity`) both run it.
+    /// carries a biome, `Rabbit.getRandomRabbitVariant`, `Wolf`'s and the
+    /// farm animals' `selectVariantToSpawn` and the sheep's wool. Spawn
+    /// eggs, `/summon` without NBT (`SummonCommand.createEntity`) and a
+    /// village's mobs (`StructurePlaceSettings.setFinalizeEntities`) all
+    /// run it.
     pub fn finalize_biome_variant<W: BlockSource + ?Sized>(&mut self, world: &W, idx: usize, cell: IVec3) {
         let biome = world.block_biome(cell);
         if let Some(biome) = biome {
@@ -150,6 +152,10 @@ impl Entities {
             MobKind::Sheep => {
                 let climate = crate::content::farm_variant::for_biome(biome.name());
                 self.mobs[idx].wool_color = self.mobs[idx].wool_color.in_climate(climate);
+            }
+            // And `Pig`, `Cow` and `Chicken.finalizeSpawn`.
+            MobKind::Pig | MobKind::Cow | MobKind::Chicken => {
+                self.mobs[idx].set_farm_variant(crate::content::farm_variant::for_biome(biome.name()));
             }
             _ => {}
         }

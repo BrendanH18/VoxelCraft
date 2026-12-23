@@ -6,7 +6,7 @@ use std::sync::Arc;
 use glam::{DVec3, IVec2, IVec3};
 use voxelcraft::{
     agent::{Agent, Command},
-    entity::{Ctx, Entities, EntityEvent, MobKind as K, PlayerId, Target},
+    entity::{Cry, Ctx, Entities, EntityEvent, MobKind as K, MobSound, PlayerId, Target},
     inventory::{Inventory, Stack},
     item::Item,
     rules::{GameMode, GameRules},
@@ -95,6 +95,26 @@ fn a_creeper_lit_by_hand_goes_off_alone_after_a_reload() {
     assert!(actor.use_held(0, &mut w, &mut e, &USE).unwrap().is_none());
     assert!(!e.mobs[0].ignited);
     assert_eq!(blast(&mut e, &mut w, 60), None);
+}
+
+/// `Creeper.tick` runs for a passenger as well.
+#[test]
+fn a_lit_creeper_goes_off_in_a_minecart() {
+    let mut w = world();
+    let mut e = Entities::new(3);
+    e.spawn(K::Creeper, AHEAD);
+    let mut actor = holding(Item::FLINT_AND_STEEL, 1);
+    assert!(actor.use_held(0, &mut w, &mut e, &USE).unwrap().is_some());
+    let at = DVec3::new(8.5, 1., 8.5);
+    let cart = e.spawn_cart(voxelcraft::entity::minecart::CartKind::Rideable, at);
+    e.mobs[0].pos = at;
+    e.mobs[0].riding = Some(cart);
+    let boom = (1..=40).find(|_| {
+        let events = e.update_world(0.05, &mut w, &ctx(vec![]), Difficulty::Normal);
+        e.tick_minecarts(&mut w, &[]);
+        events.iter().any(|ev| matches!(ev, EntityEvent::Explosion { .. }))
+    });
+    assert!(boom.is_some_and(|t| (30..=31).contains(&t)), "{boom:?}");
 }
 
 /// `AbstractHorse.handleEating`: a carrot heals 3, ages a foal by 60
@@ -283,6 +303,24 @@ fn an_agent_tramples_eggs_by_standing_and_by_landing() {
     }
     assert!(eggs(&w) == 3, "{ticks} ticks");
 
+    // Dropped onto them, and gone again two ticks after the landing.
+    let mut broken = 0;
+    for _ in 0..300 {
+        nest(&mut w);
+        let mut agent = Agent::new(NEST.as_dvec3() + DVec3::new(0.5, 1.5, 0.5));
+        let mut down = 0;
+        for _ in 0..40 {
+            agent.tick_rules(&mut w, &mut e, Difficulty::Normal, &GameRules::default());
+            down += u32::from(agent.session.player.on_ground);
+            if down == 2 {
+                break;
+            }
+        }
+        assert_eq!(down, 2);
+        broken += u32::from(4 - eggs(&w));
+    }
+    assert!((70..=145).contains(&broken), "{broken} of 300 falls");
+
     let actor = PlayerSession::new(PlayerId(7), NEST.as_dvec3() + DVec3::new(0.5, 7. / 16., 0.5));
     let mut broken = 0;
     for _ in 0..600 {
@@ -300,14 +338,18 @@ fn an_agent_tramples_eggs_by_standing_and_by_landing() {
 #[test]
 fn mobs_that_fall_on_turtle_eggs_break_them() {
     let mut w = world();
-    let mut drop = |kind, griefing| {
+    let mut drop = |kind, griefing, slowly: bool| {
         let mut broken = 0;
         for seed in 0..60 {
             nest(&mut w);
             let mut e = Entities::new(seed);
             e.villager_griefing = griefing;
-            e.spawn(kind, NEST.as_dvec3() + DVec3::new(0.5, 2., 0.5));
+            let up = if slowly { 0.6 } else { 2. };
+            e.spawn(kind, NEST.as_dvec3() + DVec3::new(0.5, up, 0.5));
             e.mobs[0].baby = false;
+            if slowly {
+                e.mobs[0].effects.add(voxelcraft::simulation::effects::Effect::SlowFalling, 0, 2000);
+            }
             for _ in 0..12 {
                 e.update_world(0.05, &mut w, &ctx(vec![]), Difficulty::Normal);
             }
@@ -315,12 +357,16 @@ fn mobs_that_fall_on_turtle_eggs_break_them() {
         }
         broken
     };
-    let sheep = drop(K::Sheep, true);
+    let sheep = drop(K::Sheep, true, false);
     assert!((10..=35).contains(&sheep), "{sheep} of 60");
-    assert_eq!(drop(K::Sheep, false), 0);
+    assert_eq!(drop(K::Sheep, false, false), 0);
+    // `LivingEntity.travel` resets a slow fall before the move, so the tick
+    // that lands still counts as one.
+    let slow = drop(K::Sheep, true, true);
+    assert!((10..=35).contains(&slow), "{slow} of 60 slow falls");
     // Only the 1 in 100 a tick of standing there.
-    assert!(drop(K::Zombie, true) <= 8);
-    assert_eq!(drop(K::Turtle, true), 0);
+    assert!(drop(K::Zombie, true, false) <= 8);
+    assert_eq!(drop(K::Turtle, true, false), 0);
 }
 
 /// `NetherPortalBlock.randomTick`: zombified piglins come out of an
@@ -349,11 +395,18 @@ fn zombified_piglins_come_out_of_portals() {
         for _ in 0..400 {
             w.tick_random_speed(0.05, DVec3::new(8., 1., 8.), 600);
             let before = e.mobs.len();
-            e.update_world(0.05, &mut w, &c, difficulty);
+            let events = e.update_world(0.05, &mut w, &c, difficulty);
             for m in e.mobs.iter().skip(before).filter(|m| m.kind == K::ZombifiedPiglin) {
                 assert_eq!(m.pos.y, 1., "on the block under the portal");
                 assert!(m.portal_cooldown >= 299, "`setPortalCooldown`");
                 assert!(!m.persistent);
+                // `EntityType.spawn` ends with `playAmbientSound`.
+                let called = events.iter().any(|ev| match ev {
+                    EntityEvent::Sound { sound: MobSound::Ambient(k), .. } => *k == m.kind && !m.is_baby(),
+                    EntityEvent::Sound { sound: MobSound::Baby(k, Cry::Ambient), .. } => *k == m.kind && m.is_baby(),
+                    _ => false,
+                });
+                assert!(called, "it calls out as it comes through");
             }
         }
         e.mobs.iter().filter(|m| m.kind == K::ZombifiedPiglin).count()
@@ -434,6 +487,24 @@ fn sheep_wear_the_colours_of_their_climate() {
         // A save keeps them.
         let kept = |e: &Entities| e.mobs.iter().map(|m| m.wool_color).collect::<Vec<_>>();
         assert_eq!(kept(&reload(&e)), kept(&e));
+    }
+}
+
+/// `Pig`, `Cow` and `Chicken.finalizeSpawn` pick their variant by the
+/// biome (`VariantUtils.selectVariantToSpawn`), from an egg too.
+#[test]
+fn pigs_cows_and_chickens_from_eggs_suit_their_climate() {
+    use voxelcraft::content::farm_variant::FarmVariant;
+    for (biome, variant) in
+        [("plains", FarmVariant::Temperate), ("snowy_plains", FarmVariant::Cold), ("savanna", FarmVariant::Warm)]
+    {
+        let mut w = world();
+        w.fill_biome(IVec3::new(0, 0, 0), IVec3::new(15, 8, 15), biome, |_| true);
+        let mut e = Entities::new(12);
+        for kind in [K::Pig, K::Cow, K::Chicken] {
+            let i = e.spawn_from_egg(&w, kind, IVec3::new(8, 1, 8), false, false).unwrap();
+            assert_eq!(e.mobs[i].farm_variant(), variant, "{kind:?} in {biome}");
+        }
     }
 }
 

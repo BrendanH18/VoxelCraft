@@ -282,9 +282,12 @@ impl Entities {
         // Reused ID lookup: no llama-by-trader scan across the mob vector.
         self.trader_leaders.clear();
         // v1.14 Track 5: `Leashable.tickLeash`: a dead merchant's leads
-        // fall. (No allocation while none is dying.)
-        let mut dead = Vec::new();
-        for m in &self.mobs {
+        // fall, and a dead llama's. (No allocation while none is dying.)
+        let (mut dead, mut dead_llamas) = (Vec::new(), Vec::new());
+        for (i, m) in self.mobs.iter().enumerate() {
+            if m.led_by_trader() && !m.alive() {
+                dead_llamas.push(i);
+            }
             if m.kind == MobKind::WanderingTrader
                 && let Some(v) = &m.villager
             {
@@ -299,6 +302,9 @@ impl Entities {
             for i in self.led_by_merchant(id) {
                 self.take_from_trader(i);
             }
+        }
+        for i in dead_llamas {
+            self.take_from_trader(i);
         }
         for m in &mut self.mobs {
             if !m.simulation_active || m.kind != MobKind::TraderLlama {

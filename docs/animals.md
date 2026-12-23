@@ -84,7 +84,9 @@ Sheep that spawn take Java's colours for the climate since v1.14
 ([record](verification/2026-12-22-v1.14-track-5-small-mob-rules.md)): mostly white in
 temperate biomes, brown in warm ones and black in cold ones, with 5% each of
 three others, 3% of a fourth and a pink one in 500 of the common colour. Sheep already in a world
-keep theirs.
+keep theirs. Pigs, cows and chickens from spawn eggs, `/summon` without data
+and villages also take their biome's variant since v1.14; naturally spawned
+ones did before.
 
 Sheep graze grass for two seconds, restoring wool and accelerating baby growth
 by sixty seconds. `mobGriefing=false` preserves the grass while still restoring

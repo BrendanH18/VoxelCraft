@@ -12,7 +12,7 @@
 //! which knows the rules and the players, does the rest.
 
 use super::portal_travel::ENTITY_PORTAL_COOLDOWN;
-use super::{Ctx, Entities, MobKind};
+use super::{Cry, Ctx, Entities, EntityEvent, MobKind, MobSound};
 use crate::simulation::difficulty::Difficulty;
 use crate::world::World;
 use crate::world::portal::is_portal;
@@ -58,6 +58,10 @@ impl Entities {
         if let Some(chicken) = self.mobs[i].riding.and_then(|v| self.mount_mut(v)) {
             chicken.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
         }
+        // `EntityType.spawn` ends with `playAmbientSound`.
+        let m = &self.mobs[i];
+        let sound = if m.baby { MobSound::Baby(kind, Cry::Ambient) } else { MobSound::Ambient(kind) };
+        self.pending_sounds.push(EntityEvent::Sound { sound, pos: m.pos });
     }
 }
 

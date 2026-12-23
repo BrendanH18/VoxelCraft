@@ -691,7 +691,7 @@ impl Entities {
                 m.health = (m.health + heal).min(max_health);
             }
         }
-        m.persistent = true;
+        m.keep();
         // v1.0 Track 9: `Camel.handleEating` posts `eat`.
         if super::mounts::camel_like(m.kind) {
             self.post_mob_event(index, crate::world::vibration::GameEvent::Eat);
@@ -734,7 +734,7 @@ impl Entities {
         super::mounts::inherit(&mut child, a, b, &mut self.rng);
         child.age = BABY_AGE;
         child.baby = true;
-        child.persistent = true;
+        child.keep();
         child.wool_color = inherit_color(a.wool_color, b.wool_color, &mut self.rng);
         let tame_wolf_health = child.custom_health().unwrap_or(40.0);
         if let Some(c) = child.animal.as_mut() {

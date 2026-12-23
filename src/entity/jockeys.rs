@@ -7,11 +7,12 @@
 //!   neither rides nor is ridden, else one time in twenty a new one. The
 //!   chicken is a jockey's from then on (`IsChickenJockey`): it lays no
 //!   eggs, gives 10 experience and goes away far from players
-//!   (`Chicken.removeWhenFarAway`), once its rider has left it.
+//!   (`Chicken.removeWhenFarAway`), with its rider on it or not.
 //!
 //! These run for every spawn that Java finalizes: natural packs, both kinds
-//! of spawner, spawn eggs, `/summon` without data, zombie reinforcements
-//! and the zombified piglins of Nether portals.
+//! of spawner, spawn eggs, `/summon` without data, zombie reinforcements,
+//! the zombified piglins of Nether portals, a village's zombie villagers
+//! and an ocean ruin's drowned.
 //!
 //! The rolls come from a stream of their own, seeded by the spawn, so the
 //! shared random stream and every seeded spawn stay as they were.
@@ -60,6 +61,13 @@ impl Mob {
             a.chicken_jockey = true;
         }
         self.persistent &= self.name.as_str().is_some();
+    }
+
+    /// Keeps an animal a player led or fed, as this game does for all but
+    /// the two that Java lets go anyway: a trader llama and a jockey's
+    /// chicken.
+    pub(super) fn keep(&mut self) {
+        self.persistent |= self.kind != MobKind::TraderLlama && !self.chicken_jockey();
     }
 }
 

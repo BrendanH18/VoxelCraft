@@ -248,6 +248,120 @@ fn a_jockeys_chicken_despawns_far_away() {
     assert_eq!(left(true, None), 0);
     assert_eq!(left(false, None), 1);
     assert_eq!(left(true, Some("Nugget")), 1);
+
+    // Its rider doesn't hold it, and goes the same way.
+    let mut e = chicken_jockey();
+    let far = Target::new(PlayerId::HOST, DVec3::new(200.5, 1.0, 0.5), true);
+    for _ in 0..40 {
+        e.update(0.05, &world, &ctx(vec![far]));
+    }
+    assert_eq!(e.mobs.len(), 0);
+}
+
+/// `Mob.requiresCustomPersistence` holds it while a lead is on, and
+/// `Animal`'s own rule, which keeps what a player fed or led, isn't a
+/// jockey's chicken's.
+#[test]
+fn a_lead_holds_a_jockeys_chicken_only_while_it_is_on() {
+    let post = glam::IVec3::new(2, 1, 0);
+    let mut world = Grid::flat(1);
+    world.set(post, crate::world::block::Block::OAK_FENCE);
+    let alone = || {
+        let mut e = Entities::new(3);
+        e.spawn(MobKind::Chicken, DVec3::new(0.5, 1.0, 0.5));
+        e.mobs[0].baby = false;
+        e.mobs[0].become_jockey_chicken();
+        e
+    };
+    let away = |e: &mut Entities| {
+        let far = Target::new(PlayerId::HOST, DVec3::new(200.5, 1.0, 0.5), true);
+        for _ in 0..40 {
+            e.update(0.05, &world, &ctx(vec![far]));
+        }
+        e.mobs.len()
+    };
+    let mut e = alone();
+    let lead = crate::inventory::Stack::new(Item::LEAD, 1);
+    assert_eq!(e.use_lead_or_name(0, Some(lead), PlayerId::HOST, false), Some(true));
+    assert!(e.use_fence_knot(PlayerId::HOST, post));
+    assert_eq!(away(&mut e), 1, "tied up, it stays");
+    let mut back = Entities::new(8);
+    back.load_nether_mobs(&e.nether_mobs_to_string());
+    assert_eq!(away(&mut back), 1, "also after a reload");
+    for mut e in [e, back] {
+        assert!(e.shear_leashes(0, Some(PlayerId::HOST)));
+        assert_eq!(away(&mut e), 0, "let go, it leaves");
+    }
+
+    let mut e = alone();
+    let seeds = crate::inventory::Stack::new(Item::WHEAT_SEEDS, 1);
+    assert_eq!(e.use_animal(0, Some(seeds), PlayerId::HOST), Some(true));
+    assert_eq!(away(&mut e), 0, "feeding it doesn't keep it");
+}
+
+/// `getBaseExperienceReward` is the dying mob's own.
+#[test]
+fn a_mob_that_dies_with_a_jockeys_chicken_keeps_its_own_worth() {
+    let mut e = chicken_jockey();
+    let at = e.mobs[1].pos;
+    e.spawn(MobKind::Cow, at);
+    let mut rng = Rng::new(1);
+    e.mobs[1].damage(100.0, None, &mut rng);
+    e.mobs[2].damage(100.0, None, &mut rng);
+    e.drop_loot_with_fire(MobKind::Cow, at, 0, false, true);
+    let xp: u32 = e.orbs.iter().map(|o| o.value * o.count).sum();
+    assert!((1..=3).contains(&xp), "{xp}");
+}
+
+/// `OceanRuinPieces` finalizes its drowned (`EntitySpawnReason.STRUCTURE`),
+/// so a baby among them may ride too.
+#[test]
+fn an_ocean_ruins_drowned_may_ride_chickens() {
+    use crate::world::block::Block;
+    use crate::world::temples::{Built, Kind};
+    use crate::world::terrain::{Generation, Generator};
+    use std::sync::Arc;
+    struct Ruin(Arc<Built>);
+    impl crate::physics::BlockSource for Ruin {
+        fn block(&self, _: glam::IVec3) -> Option<Block> {
+            Some(Block::AIR)
+        }
+    }
+    impl crate::entity::MobWorld for Ruin {
+        fn loaded(&self, _: glam::IVec3) -> bool {
+            true
+        }
+        fn exposed(&self, _: glam::IVec3) -> bool {
+            true
+        }
+        fn surface(&self, _: i32, _: i32) -> Option<i32> {
+            Some(0)
+        }
+        fn structures_near(&self, _: glam::IVec3, _: i32) -> Vec<Arc<Built>> {
+            vec![self.0.clone()]
+        }
+    }
+    let generator = Generator::with_generation(42, Dimension::Overworld, Generation::V4);
+    let at = generator.temples.nearest(&generator, Kind::OceanRuin, glam::IVec2::ZERO, 20_000).unwrap();
+    let ruin = generator.temples.near(&generator, at, 200).into_iter().find(|b| b.kind == Kind::OceanRuin).unwrap();
+    let drowned = ruin.residents.iter().filter(|r| r.0 == MobKind::Drowned).count();
+    assert!(drowned > 0);
+    let world = Ruin(ruin);
+    let (mut babies, mut riding) = (0, 0);
+    for seed in 0..3000 {
+        let mut e = Entities::new(seed);
+        let host = Target::new(PlayerId::HOST, DVec3::ZERO, true);
+        e.populate_structures(1.0, &world, &ctx(vec![host]), Difficulty::Normal);
+        assert_eq!(e.count(MobKind::Drowned), drowned);
+        for m in e.mobs.iter().filter(|m| m.kind == MobKind::Drowned) {
+            assert!(m.persistent, "`setPersistenceRequired`");
+            babies += usize::from(m.baby);
+            riding += usize::from(m.riding.is_some());
+        }
+        assert!(e.mobs.iter().all(|m| m.kind == MobKind::Drowned || m.chicken_jockey() && !m.persistent));
+    }
+    let expected = babies as f64 * (CHICKEN_JOCKEY_CHANCE * 2.0);
+    assert!(riding > 0 && (riding as f64 - expected).abs() < 5.0 * expected.sqrt(), "{riding} of {babies} babies");
 }
 
 /// `Mob.getControlledVehicle`: the baby runs its chicken at the player and
@@ -285,6 +399,26 @@ fn a_passenger_drives_its_mount() {
     // its own would have run right up to the player.
     let apart = (e.mobs[0].pos - DVec3::new(14.0, 1.0, 0.5)).with_y(0.0).length();
     assert!((3.0..=15.0).contains(&apart), "{apart}");
+}
+
+/// The chicken jumps for its rider, onto a step one block high.
+#[test]
+fn a_chicken_jockey_climbs_a_step() {
+    let mut world = Grid::flat(1);
+    for x in 5..14 {
+        for z in -6..7 {
+            world.set(glam::IVec3::new(x, 1, z), crate::world::block::Block::STONE);
+        }
+    }
+    let mut e = chicken_jockey();
+    let player = Target::new(PlayerId(7), DVec3::new(9.5, 2.0, 0.5), true);
+    let mut nearest = f64::MAX;
+    for _ in 0..200 {
+        e.update_difficulty(0.05, &world, &ctx(vec![player]), Difficulty::Normal);
+        nearest = nearest.min((e.mobs[1].pos - player.pos).length());
+    }
+    assert!(nearest < 2.0, "{nearest}");
+    assert!(e.mobs[0].riding.is_some());
 }
 
 /// Eggs, dispensers and `/summon` go the same way.

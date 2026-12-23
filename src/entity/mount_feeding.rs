@@ -86,11 +86,10 @@ impl Entities {
         if !used {
             return Some(false);
         }
-        // A fed animal has always been kept; a trader llama still leaves.
-        m.persistent |= kind != MobKind::TraderLlama;
         if mounts::rears(kind) {
             s.open_mouth();
         }
+        m.keep();
         let (pos, shape, source) = (m.pos, m.shape(), warden::mob_source(m));
         // `AbstractHorse.handleEating` posts `eat`; `Llama`'s doesn't.
         if !kind.is_llama() {

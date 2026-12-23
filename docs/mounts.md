@@ -120,9 +120,12 @@ Trader llamas are llamas in all of this since v1.14: a random coat and
 strength under the merchant's blue decor, tamed by riding, a chest, a carpet
 in place of the decor, breeding with their kind and with llamas. While the
 merchant leads one nobody gets on it. Use a lead of your own or shears on it to
-take it from the merchant. It still leaves when its merchant's time is up,
-unless it is tamed, on a lead, ridden or named. A trader llama from an older save opens as it was: creamy, wild,
-and with one point of strength.
+take it from the merchant. The merchant's lead falls as an item then, and
+also when either of them dies, when the llama boards a boat or minecart, and
+when the merchant leaves without it. It still leaves when its merchant's time
+is up, unless it is tamed, on a lead, ridden or named. A calf leaves in its
+own time too, 40 minutes, unless you tame it. A trader llama from an older
+save opens as it was: creamy, wild, and with one point of strength.
 
 Camels live in desert villages and need no taming: saddle one to steer it.
 Two players can ride; the rear rider moves forward when the front one gets

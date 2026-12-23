@@ -1411,6 +1411,8 @@ impl Entities {
                 R::Camel => {}
                 _ => m.persistent = true,
             }
+            let i = self.mobs.len() - 1;
+            self.finalize_biome_variant(world, i, p);
         }
     }
 
@@ -2869,6 +2871,58 @@ mod resident_tests {
         reloaded.mobs.clear();
         reloaded.populate_village_residents(&w, Difficulty::Normal);
         assert!(reloaded.mobs.is_empty(), "a reloaded world respawned {:?}", reloaded.mobs.len());
+    }
+
+    /// v1.14 Track 5: `SinglePoolElement` places its mobs with
+    /// `setFinalizeEntities(true)`: a village's animals take the climate's
+    /// colours, and a zombie villager that is a baby may ride a chicken.
+    #[test]
+    fn a_villages_mobs_are_finalized_for_their_biome() {
+        use crate::content::farm_variant::FarmVariant;
+        use crate::world::terrain::Biome;
+        struct Cold(Village);
+        impl BlockSource for Cold {
+            fn block(&self, p: IVec3) -> Option<Block> {
+                self.0.block(p)
+            }
+            fn block_biome(&self, _: IVec3) -> Option<Biome> {
+                Some(Biome::SnowyPlains)
+            }
+        }
+        impl MobWorld for Cold {
+            fn loaded(&self, _: IVec3) -> bool {
+                true
+            }
+            fn surface(&self, _: i32, _: i32) -> Option<i32> {
+                Some(-1)
+            }
+            fn exposed(&self, _: IVec3) -> bool {
+                true
+            }
+            fn village_residents(&self, visit: &mut dyn FnMut(IVec3, Resident)) {
+                self.0.village_residents(visit)
+            }
+        }
+        let kinds = ["cow:persistent", "pig:persistent", "sheep:persistent", "zombie_villager:none:snow:persistent"];
+        let residents =
+            (0..8000).map(|i| (IVec3::new(i * 8, 0, 0), Resident::parse(kinds[i as usize % 4]).unwrap())).collect();
+        let w = Cold(Village(residents));
+        let mut e = Entities::new(7);
+        e.populate_village_residents(&w, Difficulty::Normal);
+        let of = |kind| e.mobs.iter().filter(move |m: &&Mob| m.kind == kind);
+        for kind in [MobKind::Cow, MobKind::Pig] {
+            assert_eq!(of(kind).count(), 2000);
+            assert!(of(kind).all(|m| m.farm_variant() == FarmVariant::Cold && m.persistent));
+        }
+        let black = of(MobKind::Sheep).filter(|m| m.wool_color == crate::color::DyeColor::Black).count();
+        assert!((1550..=1720).contains(&black), "{black} of 2000");
+        assert_eq!(of(MobKind::ZombieVillager).count(), 2000);
+        assert!(of(MobKind::ZombieVillager).all(|m| m.persistent));
+        let riding = of(MobKind::ZombieVillager).filter(|m| m.riding.is_some()).count();
+        let babies = of(MobKind::ZombieVillager).filter(|m| m.baby).count();
+        assert!((1..=30).contains(&riding), "{riding} of {babies} babies");
+        assert_eq!(of(MobKind::Chicken).filter(|m| m.chicken_jockey() && !m.persistent).count(), riding);
+        assert_eq!(e.mobs.len(), 8000 + riding);
     }
 
     /// R8c: loaded but not ticking (beyond the simulation distance), a

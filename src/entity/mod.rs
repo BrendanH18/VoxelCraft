@@ -2888,7 +2888,8 @@ impl Entities {
                 size as u32
             } else if let Some(xp) = nether::xp(kind, baby) {
                 xp
-            } else if !baby
+            } else if kind == MobKind::Chicken
+                && !baby
                 && self.mobs.iter().any(|m| m.chicken_jockey() && !m.alive() && m.pos.distance_squared(pos) < 0.01)
             {
                 jockeys::CHICKEN_JOCKEY_XP
