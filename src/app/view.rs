@@ -121,6 +121,11 @@ impl HeldName {
         (self.last, self.title) = (Some(stack), title);
     }
 
+    /// Fully shown, for a capture of it.
+    pub fn hold(&mut self) {
+        self.ticks = 40;
+    }
+
     /// The name in its rarity's colour and how opaque it is, while it shows.
     pub fn shown(&self) -> Option<(Text, f32)> {
         let stack = self.last.filter(|_| self.ticks > 0)?;
@@ -196,6 +201,11 @@ impl Pops {
             }
         }
         self.last = Some(now);
+    }
+
+    /// Halfway through `slot`'s squash, for a capture of it.
+    pub fn hold(&mut self, slot: usize) {
+        self.ticks[slot] = 3;
     }
 
     /// `Hud.extractSlot`: squashes what was drawn since `start`, the model of

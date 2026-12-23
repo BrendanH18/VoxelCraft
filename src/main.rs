@@ -428,7 +428,7 @@ voxelcraft [options]
                     player,name,x,y,z,yaw[,item[,off]] another player there;
                     use,ticks[,off][,player] the held item in use for so long;
                     totem,ticks a totem spinning; players[,name=ms...] the
-                    Tab list; saving; asleep; sneak,player;
+                    Tab list; hotbar,text; saving; asleep; sneak,player;
                     distortion,percent the Distortion Effects option
   --ride name      ride a scripted boat or saddled/tamed animal (screenshots)
   --spawn kind,x,y,z[,material[,glint]]

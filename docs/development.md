@@ -847,7 +847,8 @@ the item (first, when later ones name the player);
 that long, for this player or another; `totem,ticks` shows
 a totem that far through its turn over the view, with its burst;
 `players[,name=ms...]` holds the Tab list open with those latencies;
-`saving` shows the autosave indicator; `asleep` lies the player down;
+`hotbar,text` shows the selected stack just arrived, with its name and
+that action bar message; `saving` shows the autosave indicator; `asleep` lies the player down;
 `sneak,player` has another player sneak; and `distortion,percent` sets
 Distortion Effects. `--turn <degrees per second>`
 (capture-only) turns the camera into the captured frame: the frame before

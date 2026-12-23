@@ -20,10 +20,13 @@ pub enum Show {
     /// selected or off-hand item for this long.
     Use { ticks: u32, off: bool, player: Option<String> },
     /// `totem,TICKS`: a totem's turn over the view, this far in, with its
-    /// burst from when the scene was ready.
+    /// burst every dozen frames.
     Totem(u32),
     /// `players[,NAME=MS...]`: the Tab list, with these latencies.
     Players(Vec<(String, u32)>),
+    /// `hotbar,TEXT`: the selected stack has just arrived, with its name
+    /// over the hotbar and this action bar message over that.
+    Hotbar(String),
     /// `saving`: "Saving world" in the corner.
     Saving,
     /// `asleep`: lying down, a second in.
@@ -38,7 +41,7 @@ impl Show {
     pub fn parse(v: &str) -> Result<Self, String> {
         let bad = || {
             format!(
-                "--show: expected player,name,x,y,z,yaw[,item[,off]], use,ticks[,off][,player], totem,ticks, players[,name=ms...], saving, asleep, sneak,player or distortion,percent (got {v})"
+                "--show: expected player,name,x,y,z,yaw[,item[,off]], use,ticks[,off][,player], totem,ticks, players[,name=ms...], hotbar,text, saving, asleep, sneak,player or distortion,percent (got {v})"
             )
         };
         let mut parts = v.split(',').map(str::trim);
@@ -77,6 +80,7 @@ impl Show {
                     })
                     .collect::<Result<_, String>>()?,
             ),
+            "hotbar" if !rest.is_empty() => Self::Hotbar(rest.join(",")),
             "saving" => Self::Saving,
             "asleep" => Self::Asleep,
             "distortion" => Self::Distortion(ticks()?.min(100) as f32 / 100.0),
@@ -139,8 +143,10 @@ impl Game {
                     }
                 }
                 Show::Totem(ticks) => {
-                    // The world has to have seen the player before.
-                    if self.shows.1 == 4 {
+                    // Again and again, since a capture waits for the scene
+                    // to load; not at once, since the world has to have
+                    // seen the player before.
+                    if self.shows.1 % 12 == 4 {
                         self.session.vitals.totems_used += 1;
                     }
                     let stack = Stack::new(Item::TOTEM_OF_UNDYING, 1);
@@ -149,6 +155,11 @@ impl Game {
                 Show::Players(latencies) => {
                     self.keys.insert(self.settings.keys.get(keys::Action::PlayerList));
                     self.across.latency.receive(latencies);
+                }
+                Show::Hotbar(text) => {
+                    self.view.name.hold();
+                    self.view.bar.show(text.into());
+                    self.view.pops.hold(self.body.actions.selected);
                 }
                 Show::Saving => self.saving.hold(),
                 Show::Distortion(scale) => self.settings.distortion = scale,
@@ -182,6 +193,7 @@ mod tests {
         assert_eq!(Show::parse("players,Alex=300"), Ok(Show::Players(vec![("Alex".into(), 300)])));
         assert_eq!(Show::parse("players"), Ok(Show::Players(vec![])));
         assert_eq!(Show::parse("distortion,50"), Ok(Show::Distortion(0.5)));
+        assert_eq!(Show::parse("hotbar,Checkpoint, 2"), Ok(Show::Hotbar("Checkpoint,2".into())));
         assert_eq!(Show::parse("sneak,Alex"), Ok(Show::Sneak("Alex".into())));
         let sam = Show::Player { name: "Sam".into(), feet: [1.0, 2.5, -3.0], yaw: 90.0, item: None, off: false };
         assert_eq!(Show::parse("player,Sam,1,2.5,-3,90"), Ok(sam));
@@ -195,6 +207,7 @@ mod tests {
             "use,x",
             "totem",
             "sneak",
+            "hotbar",
             "players,Alex",
             "jump",
             "",

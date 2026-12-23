@@ -1342,22 +1342,30 @@ pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
             shaded(&leather, x, y, [145, 80, 40], 0.04)
                 .or_else(|| ((x == 3 || x == 12) && (11..=14).contains(&y)).then_some(tint([185, 185, 185], 1.0)))
         }
+        // v1.14 Track 7: what these rods dangle hangs from their tip, on the
+        // side the hand turns away from the player, as Java's does.
         Sprite::SteeringStick(c) => {
             if x + y == 16 && (2..=13).contains(&x) {
-                Some(tint([150, 104, 60], 1.0))
-            } else if (2..=5).contains(&x) && (4..=8).contains(&y) {
-                Some(tint(c, 1.0))
+                Some(tint([128, 94, 55], if x % 3 == 0 { 0.85 } else { 1.0 }))
+            } else if x == 13 && (4..=7).contains(&y) {
+                Some(tint([214, 214, 208], 1.0))
             } else {
-                None
+                let lure = |x: i32, y: i32| {
+                    (11..=14).contains(&x) && (8..=12).contains(&y) && !(y == 12 && (x == 11 || x == 14))
+                };
+                shaded(&lure, x, y, c, 0.08)
             }
         }
         Sprite::FishingRod => {
             let stick = (x + y).abs_diff(16) <= 1 && (2..=13).contains(&x);
-            let line = (x - 4).abs() + (y - 4).abs() <= 3 && y < 7 && x < 8;
+            let line = x == 14 && (3..=11).contains(&y);
+            let hook = (x, y) == (13, 12) || (x, y) == (12, 11);
             if stick {
                 Some(tint([150, 104, 60], 1.0))
             } else if line {
                 Some(tint([220, 220, 216], 1.0))
+            } else if hook {
+                Some(tint([128, 130, 134], 1.0))
             } else {
                 None
             }
@@ -1794,6 +1802,11 @@ mod tests {
         }
         let violet = pixel(Sprite::Spyglass, 12, 3);
         assert!(violet[2] > violet[0] && violet[0] > violet[1], "the lens: {violet:?}");
+        // What a rod dangles hangs below its tip.
+        for sprite in [Sprite::FishingRod, Sprite::SteeringStick([214, 112, 28])] {
+            assert!(opaque(sprite, 12, 4) && !opaque(sprite, 4, 4), "{sprite:?}");
+            assert!((11..=14).any(|x| opaque(sprite, x, 11)), "{sprite:?}");
+        }
         // The horn's open end at the left, its mouthpiece at the right.
         let height = |x: usize| (0..16).filter(|&y| opaque(Sprite::Horn, x, y)).count();
         assert!(height(3) >= 5 && (1..=2).contains(&height(13)), "{} {}", height(3), height(13));

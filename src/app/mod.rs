@@ -569,8 +569,8 @@ struct Game {
     across: across_levels::Across,
     /// v1.14 Track 7: "Saving world" while the world saves.
     saving: saving::Indicator,
-    /// `--show`'s list, and whether it has started.
-    shows: (Vec<Show>, u8),
+    /// `--show`'s list, and the frames it has run for.
+    shows: (Vec<Show>, u32),
     /// v1.0 final F11: the host's pearl landed in another level (its
     /// dimension and where): the host goes there after the levels tick.
     pearl_trip: Option<(Dimension, DVec3)>,
