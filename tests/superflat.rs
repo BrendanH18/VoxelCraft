@@ -133,11 +133,11 @@ fn flat_land_without_structures_is_the_same_land() {
     let mut found = Vec::new();
     for name in STRUCTURES {
         let what = Locate::Structure(name.into());
-        found.extend(search(&on, Dimension::Overworld, from, &what));
-        assert_eq!(search(&off, Dimension::Overworld, from, &what), None, "{name}");
+        found.extend(search(&on, from, &what));
+        assert_eq!(search(&off, from, &what), None, "{name}");
     }
     assert!(found.len() >= 5, "{found:?}");
-    let village = search(&on, Dimension::Overworld, from, &Locate::Structure("village".into())).unwrap();
+    let village = search(&on, from, &Locate::Structure("village".into())).unwrap();
     // The chunk its square lies in, whose ground is the grass at y -1.
     let c = (village - IVec3::Y).div_euclid(IVec3::splat(CHUNK_SIZE_I));
     let paths = |g: &Generator| g.generate(c).contains(Block::DIRT_PATH);

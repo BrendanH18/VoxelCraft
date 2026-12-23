@@ -128,7 +128,7 @@ fn thin_layers_are_laid_last_and_only_into_air() {
     let settings = preset("snowy_kingdom");
     let g = generator(SEED, settings.clone());
     assert_eq!(settings.layers.last().unwrap().block, ob::SNOW_LAYER);
-    let village = search(&g, Dimension::Overworld, IVec3::ZERO, &Locate::Structure("village".into())).unwrap();
+    let village = search(&g, IVec3::ZERO, &Locate::Structure("village".into())).unwrap();
     let c = chunk_of(village);
     let (mut snow, mut houses) = (0, 0);
     for (p, b) in blocks_of(&g, IVec2::new(c.x, c.z)) {
@@ -191,7 +191,7 @@ fn everything_asked_of_flat_land_has_one_answer() {
         assert_eq!(lines[0] == i16::MAX, matches!(biome, Biome::Desert | Biome::TheVoid), "{id}");
         // `FixedBiomeSource.findClosestBiome3d`: right here, at a height the
         // world has (`getMinY() + 1` to `getMaxY() + 1`), or nowhere.
-        let locate = |from: IVec3, biome| search(&g, Dimension::Overworld, from, &Locate::Biome(biome));
+        let locate = |from: IVec3, biome| search(&g, from, &Locate::Biome(biome));
         for (y, told) in [(-60, -60), (71, 71), (-200, -63), (400, 320)] {
             let from = IVec3::new(-70, y, 900);
             assert_eq!(locate(from, biome), Some(from.with_y(told)), "{id}");
@@ -420,7 +420,7 @@ fn every_structure_of_every_preset_stands_in_its_land() {
             assert!(built.iter().all(|(p, _)| p.y > -64), "{id} {name}: `getWritableArea` leaves the bottom alone");
         }
         for name in STRUCTURES {
-            let found = search(&g, Dimension::Overworld, IVec3::ZERO, &Locate::Structure(name.into()));
+            let found = search(&g, IVec3::ZERO, &Locate::Structure(name.into()));
             let has = sets.keys().any(|set| named(set, name)) && name != "ocean_ruin_warm";
             assert_eq!(found.is_some(), has, "{id} {name}: {found:?}");
         }
@@ -623,7 +623,7 @@ fn custom_land_decides_which_structures_fit() {
             .with_text(&format!("{layers};minecraft:{biome}"));
         assert_eq!((settings.structures.as_ref(), settings.biome.name()), (None, biome));
         let what = Locate::Structure(name.into());
-        search(&generator(SEED, settings), Dimension::Overworld, IVec3::ZERO, &what)
+        search(&generator(SEED, settings), IVec3::ZERO, &what)
     };
     let has = |layers: &str, biome: &str, name: &str| nearest(layers, biome, name).is_some();
     for (layers, low, high) in [
