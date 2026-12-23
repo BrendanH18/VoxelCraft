@@ -262,7 +262,9 @@ mod tests {
         use super::super::{complete, handles, parses};
         assert_eq!(complete("/locate s", &[]).as_deref(), Some("/locate structure"));
         assert_eq!(complete("/locate structure vil", &[]).as_deref(), Some("/locate structure village"));
-        assert_eq!(complete("/locate structure village", &[]).as_deref(), Some("/locate structure village "));
+        // Java's `village_plains` and the like are names as well.
+        assert_eq!(complete("/locate structure village_p", &[]).as_deref(), Some("/locate structure village_plains"));
+        assert_eq!(complete("/locate structure monument", &[]).as_deref(), Some("/locate structure monument "));
         assert_eq!(
             complete("/locate biome minecraft:crimson_f", &[]).as_deref(),
             Some("/locate biome minecraft:crimson_forest")
