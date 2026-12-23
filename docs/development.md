@@ -825,7 +825,9 @@ reproducible before/after scenes. Groups include the following.
 - Also in `mobs`, `mobs-still-cats` to `mobs-still-wolf-armor` show each
   textured land and air mob from the front and the side, adult and young,
   in every variant, and `mobs-still-land-air-night` shows one of each by
-  torchlight (v1.14 Track 12). The ignored `mob_skins::sheet` test draws
+  lantern light (v1.14 Track 12). `mobs-still-land-air-behind` and `-far`
+  show them from other sides, and `mobs-still-unseen-gear` what an
+  invisible one still wears. The ignored `mob_skins::sheet` test draws
   chosen models from five sides without a GPU. Set `VC_MOB_SHEET` to
   the looks and `VC_MOB_SHEET_OUT` to the PNG's path.
 - In `ui`, compare `portrait-survival`, `portrait-book` and

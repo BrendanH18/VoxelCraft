@@ -63,7 +63,9 @@ the two players who fed their parents. Rabbits hop and drop rabbit meat/hide, wi
 and lose one of their two horns when a ram hits a block in Java's
 `snaps_goat_horn` (or the block above it does): stone, packed ice, iron,
 coal, copper and emerald ore, and the overworld woods' logs; babies keep
-theirs. The horn is one of the goat's group's four instruments, and a
+theirs. Either horn can break first, and one grown goat in ten spawns with
+only one (both since v1.14 Track 12). The horn is one of the goat's group's
+four instruments, and a
 player blows it as Java's `InstrumentItem`: its own call heard to 256
 blocks, `instrument_play` for sculk, and a 7-second cooldown on every horn
 ([v1.0 final F4](verification/2026-11-28-v1.0-final-f4-sounds.md),

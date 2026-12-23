@@ -444,7 +444,8 @@ resource pack's own files replace them.
   three crack stages are a layer over it. A happy ghast's harness has one
   texture for each colour, its goggles come down over its eyes while
   someone rides it, and its ropes show while a mob or a boat is leashed to
-  it.
+  it. Wolf armor, harnesses, goggles and ropes still show on an invisible
+  mob, as Java's layers do.
 - **Poses.** The parrot dances, sits and perches; the goat lowers its head
   to ram and can lose either horn; the polar bear rears up; the panda sits,
   eats, lies on its back, rolls and sneezes; the armadillo hides in its
