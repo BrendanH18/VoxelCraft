@@ -327,13 +327,8 @@ impl Game {
         let player = &self.session.player;
         let (yaw, pitch) = voxelcraft::agent::command::java_rotation(player.yaw, player.pitch);
         let p = player.pos;
-        format!(
-            "/execute in {} run tp @s {:.2} {:.2} {:.2} {yaw:.2} {pitch:.2}",
-            voxelcraft::commands::parse::dimension_id(self.dimension),
-            p.x,
-            p.y,
-            p.z
-        )
+        let numbers = [p.x, p.y, p.z, yaw, pitch].map(|v| facts::fixed(v, 2)).join(" ");
+        format!("/execute in {} run tp @s {numbers}", voxelcraft::commands::parse::dimension_id(self.dimension))
     }
 
     /// F3+F6: opens the Debug Options screen, or closes it.

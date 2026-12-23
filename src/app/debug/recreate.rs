@@ -4,7 +4,7 @@
 
 use glam::DVec3;
 
-use super::facts::block_id;
+use super::facts::{block_id, fixed};
 use crate::app::Game;
 use crate::app::gui::{Clipboard, SystemClipboard};
 use crate::world::block::Block;
@@ -24,7 +24,7 @@ fn state_text(id: &str, properties: &[(&str, String)]) -> String {
 
 /// `copyCreateEntityCommand`.
 fn summon_command(id: &str, at: DVec3, data: Option<Compound>) -> String {
-    let command = format!("/summon {id} {:.2} {:.2} {:.2}", at.x, at.y, at.z);
+    let command = format!("/summon {id} {}", at.to_array().map(|v| fixed(v, 2)).join(" "));
     let Some(mut data) = data else { return command };
     data.remove("UUID");
     data.remove("Pos");
@@ -108,12 +108,12 @@ mod tests {
         let properties = [("facing", "north".to_owned()), ("half", "top".to_owned())];
         assert_eq!(state_text("minecraft:oak_stairs", &properties), "minecraft:oak_stairs[facing=north,half=top]");
         let at = DVec3::new(1.0, 64.125, -3.5);
-        assert_eq!(summon_command("minecraft:cow", at, None), "/summon minecraft:cow 1.00 64.12 -3.50");
+        assert_eq!(summon_command("minecraft:cow", at, None), "/summon minecraft:cow 1.00 64.13 -3.50");
         let mut data = Compound::new();
         data.put("Pos", Tag::doubles([1.0, 64.0, -3.5]));
         data.put("UUID", Tag::Int(1));
         data.put("Health", Tag::Float(10.0));
         let command = summon_command("minecraft:cow", at, Some(data));
-        assert_eq!(command, "/summon minecraft:cow 1.00 64.12 -3.50 {Health: 10.0f}");
+        assert_eq!(command, "/summon minecraft:cow 1.00 64.13 -3.50 {Health: 10.0f}");
     }
 }

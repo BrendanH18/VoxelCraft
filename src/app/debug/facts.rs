@@ -288,7 +288,7 @@ impl Game {
                 };
                 let (open, close) = if status.is_empty() { ("", "") } else { (" (", ")") };
                 if host {
-                    let took = format!("{:.1}", rate.average_nanos() as f64 / 1e6);
+                    let took = fixed(rate.average_nanos() as f64 / 1e6, 1);
                     let target =
                         if rate.sprinting() { "-".to_owned() } else { format!("{:.1}", rate.millis_per_tick()) };
                     let end = format!(" ms{open}");
@@ -299,7 +299,7 @@ impl Game {
                 }
             }
             "player_position" => {
-                let [x, y, z] = [format!("{:.3}", pos.x), format!("{:.5}", pos.y), format!("{:.3}", pos.z)];
+                let [x, y, z] = [fixed(pos.x, 3), fixed(pos.y, 5), fixed(pos.z, 3)];
                 out.fact(Kind::Position, "XYZ", &[&x, " / ", &y, " / ", &z]);
                 let [x, y, z] = feet.to_array().map(|v| v.to_string());
                 out.fact(Kind::Position, "Block", &[&x, " ", &y, " ", &z]);
@@ -314,7 +314,7 @@ impl Game {
                 );
                 let (yaw, pitch) = voxelcraft::agent::command::java_rotation(player.yaw, player.pitch);
                 let (way, towards) = facing(yaw);
-                let (yaw, pitch) = (format!("{yaw:.1}"), format!("{pitch:.1}"));
+                let (yaw, pitch) = (fixed(yaw, 1), fixed(pitch, 1));
                 out.fact(Kind::Position, "Facing", &[way, " (", towards, ") (", &yaw, " / ", &pitch, ")"]);
                 out.fact(Kind::Position, "Dimension", &[commands::parse::dimension_id(self.dimension)]);
                 if host && !world.forced.is_empty() {
@@ -332,7 +332,7 @@ impl Game {
                 out.fact(Kind::Position, "Biome", &[&id]);
             }
             "player_speed" => {
-                let speed = format!("{:.3}", player.vel.length() / 20.0);
+                let speed = fixed(player.vel.length() / 20.0, 3);
                 out.fact(Kind::Position, "Speed", &[&speed, " blocks/tick"]);
             }
             "light_levels" => {
@@ -344,7 +344,7 @@ impl Game {
             "local_difficulty" if host => {
                 let local = self.mobs.entities.local_difficulty_at(pos);
                 let special = crate::simulation::difficulty::special_multiplier(local);
-                let (local, special) = (format!("{local:.2}"), format!("{special:.2}"));
+                let (local, special) = (fixed(local.into(), 2), fixed(special.into(), 2));
                 out.fact(Kind::Misc, "Local Difficulty", &[&local, " // ", &special]);
             }
             "day_count" => out.fact(Kind::Misc, "Day", &[&self.day_count.to_string()]),
@@ -584,13 +584,76 @@ impl Game {
             out.group(kind).lines.extend(kept.entity_tags.iter().flat_map(|(_, lines)| lines.iter().cloned()));
             return;
         }
-        let [x, y, z] = pos.to_array().map(|v| format!("{v:.2}"));
+        let [x, y, z] = pos.to_array().map(|v| fixed(v, 2));
         out.fact(kind, "Coordinates", &[&x, ", ", &y, ", ", &z]);
         out.fact(kind, "Type", &[&id]);
     }
 }
 
+/// Java's `%.<places>f`: the shortest decimal that means `v`, rounded half
+/// up. Rust rounds what the bits hold, and a half to even, so it turns the
+/// 64.125 of two layers of snow into 64.12, a place inside them. A level
+/// look, which is a negative zero here, is 0.
+pub(super) fn fixed(v: f64, places: usize) -> String {
+    let v = v + 0.0;
+    let text = v.to_string();
+    let Some((whole, part)) = text.split_once('.').filter(|(_, part)| part.len() > places) else {
+        return format!("{v:.places$}");
+    };
+    let up = part.as_bytes()[places] >= b'5';
+    let mut digits = format!("{}{}", whole.trim_start_matches('-'), &part[..places]).into_bytes();
+    if up {
+        let last = digits.iter().rposition(|&d| d != b'9');
+        let nines = last.map_or(0, |i| i + 1);
+        digits[nines..].fill(b'0');
+        match last {
+            Some(i) => digits[i] += 1,
+            None => digits.insert(0, b'1'),
+        }
+    }
+    let point = digits.len() - places;
+    let mut out = if v.is_sign_negative() { String::from("-") } else { String::new() };
+    for (i, d) in digits.into_iter().enumerate() {
+        if i == point {
+            out.push('.');
+        }
+        out.push(char::from(d));
+    }
+    out
+}
+
 fn coordinates(out: &mut Facts, kind: Kind, at: IVec3) {
     let [x, y, z] = at.to_array().map(|v| v.to_string());
     out.fact(kind, "Coordinates", &[&x, ", ", &y, ", ", &z]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What `String.format(Locale.ROOT, "%.2f", v)` and its like print,
+    /// taken from JDK 25.
+    #[test]
+    fn numbers_are_rounded_as_java_rounds_them() {
+        for (v, two, three) in [
+            (64.125, "64.13", "64.125"),
+            (64.0625, "64.06", "64.063"),
+            (-3.5, "-3.50", "-3.500"),
+            (1.005, "1.01", "1.005"),
+            (-0.125, "-0.13", "-0.125"),
+            (2.675, "2.68", "2.675"),
+            (0.0005, "0.00", "0.001"),
+            (1e-9, "0.00", "0.000"),
+            (-1e-9, "-0.00", "-0.000"),
+            (1e10, "10000000000.00", "10000000000.000"),
+        ] {
+            assert_eq!((fixed(v, 2).as_str(), fixed(v, 3).as_str()), (two, three), "{v}");
+        }
+        assert_eq!(
+            [fixed(10.0625, 1), fixed(0.25, 1), fixed(99.995, 2), fixed(9.96, 1)],
+            ["10.1", "0.3", "100.00", "10.0"]
+        );
+        // A level look.
+        assert_eq!(fixed(-0.0, 1), "0.0");
+    }
 }

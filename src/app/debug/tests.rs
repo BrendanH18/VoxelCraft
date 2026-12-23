@@ -419,4 +419,9 @@ fn f3_c_writes_a_teleport_command() {
     player.pos = glam::DVec3::new(-12.5, 70.0, 3.256);
     (player.yaw, player.pitch) = voxelcraft::agent::command::from_java_rotation(90.0, 12.5);
     assert_eq!(w.game.location_command(), "/execute in minecraft:overworld run tp @s -12.50 70.00 3.26 90.00 12.50");
+    // On two layers of snow, looking level.
+    let player = &mut w.game.session.player;
+    player.pos.y = 70.125;
+    (player.yaw, player.pitch) = (0.0, 0.0);
+    assert_eq!(w.game.location_command(), "/execute in minecraft:overworld run tp @s -12.50 70.13 3.26 -90.00 0.00");
 }
