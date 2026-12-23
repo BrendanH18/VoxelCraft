@@ -737,7 +737,7 @@ impl Game {
                         && !spectates
                         && !a.vitals.is_dead()
                         && a.session.sleeping.is_none()
-                        && !a.session.view_scoping())
+                        && !a.session.view_scoping(a.selected))
                     .then(|| {
                         let held = a.session.inventory.get(a.selected);
                         // v1.5 Track 6 (DEF-04): this player's skin and arms.

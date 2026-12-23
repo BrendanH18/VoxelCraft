@@ -51,10 +51,7 @@ impl View {
     /// (`Camera.tickFov`, `Hud.tick`, `ScreenEffectRenderer.tick`).
     /// `screen` is whether a screen covers the hotbar.
     pub fn tick(&mut self, session: &PlayerSession, selected: usize, first_person: bool, screen: bool, o: Options) {
-        // A bow and a spyglass zoom as the items they are, not another item
-        // that is held up like them.
-        let used = session.item_in_use(selected).map(|(stack, ..)| UseAnimation::of(stack.item));
-        let using = session.using(selected).filter(|u| used == Some(u.animation));
+        let using = session.item_in_use(selected).map(|(stack, ticks, _)| (stack.item, ticks));
         self.fov.tick(fov_target(&session.player, using, first_person, o.fov_effects));
         self.name.tick(session.inventory.get(selected), o.notification_time);
         self.bar.ticks = self.bar.ticks.saturating_sub(1);
@@ -439,27 +436,31 @@ mod tests {
         assert!(view.activation.is_none());
     }
 
-    /// `ClientPacketListener.findTotem`: what spins up is the stack with
-    /// `death_protection` that was in the hands, main hand first; the plain
-    /// totem only when there was none.
+    /// `ClientPacketListener.findTotem`: what spins up is the stack that
+    /// saved the player, the main hand's before the off-hand's.
     #[test]
-    fn the_stack_that_saved_the_player_spins_up() {
-        let give = |text: &str| Some(voxelcraft::agent::item_argument::parse(text).unwrap());
-        let o = Options { fov_effects: 1.0, notification_time: 1.0 };
+    fn whatever_saved_the_player_spins_up() {
+        use voxelcraft::simulation::damage::Cause;
+        let own = |text: &str| voxelcraft::agent::item_argument::parse(text).unwrap();
+        let (stick, totem) = (own("stick[death_protection={}]"), Stack::new(Item::TOTEM_OF_UNDYING, 1));
         for (main, off, shown) in [
-            (give("stick[death_protection={}]"), give("totem_of_undying"), Item::STICK),
-            (give("totem_of_undying[!death_protection]"), give("bread[death_protection={}]"), Item::BREAD),
-            (None, give("totem_of_undying"), Item::TOTEM_OF_UNDYING),
+            (Some(stick), Some(totem), stick),
+            (Some(Stack { count: 3, ..stick }), None, stick),
+            (named(Item::BREAD, 1), Some(stick), stick),
+            (Some(own("totem_of_undying[!death_protection]")), Some(stick), stick),
+            (None, Some(totem), totem),
         ] {
-            let mut session = PlayerSession::new(voxelcraft::entity::PlayerId::HOST, glam::DVec3::ZERO);
-            session.inventory.slots[2] = main;
-            session.inventory.offhand = off;
+            let mut agent = voxelcraft::agent::Agent::new(glam::DVec3::ZERO);
+            (agent.session.inventory.slots[0], agent.session.inventory.offhand) = (main, off);
+            let o = Options { fov_effects: 1.0, notification_time: 1.0 };
             let mut view = View::default();
-            view.tick(&session, 2, true, false, o);
-            session.vitals.damage(100.0, "was slain by a zombie", false);
-            assert!(session.totem_saves(2));
-            view.tick(&session, 2, true, false, o);
-            assert_eq!(view.activation.map(|a| a.stack.item), Some(shown));
+            view.tick(&agent.session, 0, true, false, o);
+            let mut entities = voxelcraft::entity::Entities::new(1);
+            agent.hurt(100.0, Cause::mob("was slain by a zombie"), glam::DVec3::ZERO, &mut entities);
+            assert!(!agent.session.vitals.is_dead());
+            view.tick(&agent.session, 0, true, false, o);
+            let spun = view.activation.expect("it spins").stack;
+            assert_eq!(Stack { count: 1, ..spun }, shown, "{main:?} {off:?}");
         }
     }
 

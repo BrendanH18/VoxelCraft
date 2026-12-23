@@ -1,7 +1,8 @@
-//! v1.14 Track 7: the item spinning up over the view when a totem of
-//! undying (or another stack with `death_protection`) saves the player (`ScreenEffectRenderer
-//! .renderItemActivationAnimation`): out of the depths to just before the
-//! eye and back, two and a half turns each way, at full brightness.
+//! v1.14 Track 7: the item spinning up over the view when it saves the
+//! player, a totem of undying or any other stack with `death_protection`
+//! (`ScreenEffectRenderer.renderItemActivationAnimation`): out of the depths
+//! to just before the eye and back, two and a half turns each way, at full
+//! brightness.
 
 use std::f32::consts::PI;
 
@@ -11,7 +12,7 @@ use super::{SpriteMasks, extrude, rot_x, rot_y, rot_z, translate};
 use crate::render::block_model::{BlockVertex, GLINT};
 use voxelcraft::content::{item_display, item_models};
 use voxelcraft::inventory::Stack;
-use voxelcraft::resource_pack::models::{DisplayContext, Holder, Kind, View, enter, item_kind};
+use voxelcraft::resource_pack::models::{DisplayContext, Holder, View, enter};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Activation {
@@ -63,18 +64,15 @@ pub(super) fn build(a: &Activation, to_world: Mat4, aspect: f32, masks: &mut Spr
         for q in &mesh.quads {
             quad(m, q.corners, q.uv, q.layer, q.tint.unwrap_or([255; 4]));
         }
-    } else if let Some(block) = solid {
+    } else if let Some(block) = crate::item::model_block(&a.stack) {
         let m = pose * item_display::Context::Fixed.matrix(&item_display::drawn(&a.stack));
         for q in crate::render::ui::block_item_quads(block) {
-            quad(m, q.corners, q.uv, q.layer, [255; 4]);
+            quad(m, q.corners, q.uv, q.layer, q.tint.unwrap_or([255; 4]));
         }
     } else if let Some(layer) = crate::item::stack_flat_layer(&a.stack) {
         let t = item_display::drawn(&a.stack).transform(item_display::Context::Fixed);
         let m = pose * t.matrix() * translate(-0.5, -0.5, -0.5 / 16.0);
-        let tint = match item_kind(&a.stack) {
-            Kind::Own => [255; 4],
-            _ => voxelcraft::inventory::components::dye_tint_bytes(a.stack),
-        };
+        let tint = voxelcraft::inventory::components::dye_tint_bytes(a.stack);
         extrude(masks.get(layer), |c, uv| quad(m, c, uv, layer, tint));
     }
     out

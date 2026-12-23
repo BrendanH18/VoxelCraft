@@ -424,6 +424,9 @@ fn every_structure_of_every_preset_stands_in_its_land() {
             }
             assert!(built.iter().all(|(p, _)| p.y > -64), "{id} {name}: `getWritableArea` leaves the bottom alone");
         }
+        let starts = sets.values().flat_map(|found| found["starts"].as_array().unwrap());
+        let names: FxHashSet<&str> =
+            starts.flat_map(|s| located_by(s["structure"].as_str().unwrap())).copied().collect();
         for name in STRUCTURES {
             let found = search(&g, IVec3::ZERO, &Locate::Structure(name.into()));
             let has = sets.values().any(|set| named(set["starts"][0]["structure"].as_str().unwrap(), name));
@@ -624,12 +627,15 @@ fn sculk_veins_grow_no_further_down_than_javas() {
 /// from the jar too, for eight kinds of land in every biome.
 #[test]
 fn custom_land_decides_which_structures_fit() {
-    let nearest = |layers: &str, biome: &str, name: &str| {
+    let land = |layers: &str, biome: &str| {
         let settings = FlatSettings { structures: None, ..bare(FlatSettings::default()) }
             .with_text(&format!("{layers};minecraft:{biome}"));
         assert_eq!((settings.structures.as_ref(), settings.biome.name()), (None, biome));
+        settings
+    };
+    let nearest = |layers: &str, biome: &str, name: &str| {
         let what = Locate::Structure(name.into());
-        search(&generator(SEED, settings), IVec3::ZERO, &what)
+        search(&generator(SEED, land(layers, biome)), IVec3::ZERO, &what)
     };
     let has = |layers: &str, biome: &str, name: &str| nearest(layers, biome, name).is_some();
     for (layers, low, high) in [

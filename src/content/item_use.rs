@@ -6,7 +6,10 @@
 //! ([`crate::session::PlayerSession::using`]); a LAN guest gets everyone's
 //! from the host, in the state's optional `use` field.
 
-use crate::{inventory::Stack, item::Item};
+use crate::{
+    inventory::{Stack, own},
+    item::Item,
+};
 
 /// `ItemUseAnimation`, in its id order (the order is on the wire).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,17 +49,21 @@ impl UseAnimation {
     /// components. What a particular stack does is [`Self::of_stack`]'s.
     pub fn of(item: Item) -> Self {
         match item {
-            Item::SHIELD => Self::Block,
-            Item::BOW => Self::Bow,
-            Item::CROSSBOW | Item::CHARGED_CROSSBOW => Self::Crossbow,
-            Item::SPYGLASS => Self::Spyglass,
-            _ if super::goat_horn::instrument(item).is_some() => Self::TootHorn,
-            Item::BRUSH => Self::Brush,
-            crate::weapons::TRIDENT => Self::Trident,
+            Item::BOW => return Self::Bow,
+            Item::CROSSBOW | Item::CHARGED_CROSSBOW => return Self::Crossbow,
+            Item::SPYGLASS => return Self::Spyglass,
+            Item::BRUSH => return Self::Brush,
+            crate::weapons::TRIDENT => return Self::Trident,
+            _ if super::goat_horn::instrument(item).is_some() => return Self::TootHorn,
+            _ if super::bundle::is_bundle(item) => return Self::Bundle,
+            _ => {}
+        }
+        match stack.own_consumable() {
+            Some(Some(own)) => Self::named(&own.animation),
+            None if item.is_drink() => Self::Drink,
+            None if item.food().is_some() => Self::Eat,
+            _ if stack.blocks_attacks().is_some() => Self::Block,
             _ if crate::weapons::is_spear(item) => Self::Spear,
-            _ if crate::content::bundle::is_bundle(item) => Self::Bundle,
-            _ if item.is_drink() => Self::Drink,
-            _ if item.food().is_some() => Self::Eat,
             _ => Self::None,
         }
     }
@@ -164,16 +171,17 @@ mod tests {
             (Item::HONEY_BOTTLE, UseAnimation::Drink),
             (Item::STICK, UseAnimation::None),
         ] {
-            assert_eq!(UseAnimation::of(item), animation, "{item:?}");
+            assert_eq!(UseAnimation::of(&Stack::new(item, 1)), animation, "{item:?}");
         }
         // Each instrument's horn is an item of its own here.
         for i in 0..crate::content::goat_horn::INSTRUMENTS {
             let horn = Item(Item::GOAT_HORN.0 + u16::from(i));
-            assert_eq!(UseAnimation::of(horn), UseAnimation::TootHorn, "{horn:?}");
+            assert_eq!(UseAnimation::of(&Stack::new(horn, 1)), UseAnimation::TootHorn, "{horn:?}");
         }
         // `ItemUseAnimation`'s ids.
         for (i, a) in UseAnimation::ALL.into_iter().enumerate() {
             assert_eq!(a as usize, i);
+            assert_eq!(UseAnimation::named(own::ANIMATIONS[i]), a);
         }
     }
 

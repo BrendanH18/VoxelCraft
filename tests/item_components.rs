@@ -732,3 +732,64 @@ fn items_have_javas_defaults() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// `Item.getUseAnimation`: a stack's own `consumable` names what the hand
+/// does with it, then `blocks_attacks` raises it. `Minecraft.startUseItem`
+/// swings no arm for either.
+#[test]
+fn the_hand_does_what_the_stacks_own_components_say() {
+    use voxelcraft::content::item_use::UseAnimation as A;
+    let long = |animation: &str| format!("bread[consumable={{animation:\"{animation}\",consume_seconds:5}}]");
+    for (text, animation, held_up) in [
+        ("stick[consumable={}]", A::Eat, true),
+        ("stick[consumable={animation:\"drink\"}]", A::Drink, true),
+        ("stick[consumable={animation:\"none\"}]", A::None, true),
+        ("shield[consumable={}]", A::Eat, true),
+        ("bread", A::Eat, true),
+        ("honey_bottle", A::Drink, true),
+        ("stick[blocks_attacks={}]", A::Block, true),
+        ("bread[!consumable,blocks_attacks={}]", A::Block, true),
+        ("shield", A::Block, true),
+        (&long("bow"), A::Bow, true),
+        (&long("spyglass"), A::Spyglass, true),
+        (&long("toot_horn"), A::TootHorn, true),
+        (&long("spear"), A::Spear, true),
+    ] {
+        let (w, mut s, mut e) = scene();
+        s.vitals.hunger.food = 8.0;
+        s.inventory.slots[0] = Some(give(text));
+        for _ in 0..5 {
+            if s.tick_consumption(0, true, &mut e).is_err() {
+                s.start_blocking(0);
+                s.tick_blocking(0, true);
+            }
+        }
+        let using = s.using(0).unwrap_or_else(|| panic!("{text} isn't used"));
+        assert_eq!((using.animation, using.ticks), (animation, 5), "{text}");
+        assert_eq!(s.held_up_by_use(0, &w, false), held_up, "{text}");
+    }
+    // Nothing to use, or something to put on (`Item.use` tries that first).
+    for text in ["stick", "bread[!consumable]", "stick[blocks_attacks={},equippable={slot:\"head\"}]"] {
+        let (w, mut s, _) = scene();
+        s.inventory.slots[0] = Some(give(text));
+        assert!(!s.held_up_by_use(0, &w, false), "{text}");
+    }
+}
+
+/// `Creeper.mobInteract`: `isDamageableItem` of the stack decides between
+/// `hurtAndBreak(1)` and `shrink(1)`.
+#[test]
+fn lighting_a_creeper_asks_the_stack_whether_it_wears() {
+    let light = |text: &str| {
+        let (mut w, mut s, mut e) = scene();
+        e.spawn(MobKind::Creeper, DVec3::new(6.2, 145., 4.5));
+        s.inventory.slots[0] = Some(give(text));
+        use_held(&mut s, &mut w, &mut e, 0);
+        assert!(e.mobs[0].ignited, "{text}");
+        s.inventory.get(0).map(|s| (s.count, s.damage))
+    };
+    assert_eq!(light("flint_and_steel"), Some((1, 1)));
+    assert_eq!(light("fire_charge"), None);
+    assert_eq!(light("flint_and_steel[unbreakable={}]"), None);
+    assert_eq!(light("fire_charge[max_damage=10,damage=0,max_stack_size=1]"), Some((1, 1)));
+}

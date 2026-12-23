@@ -125,7 +125,8 @@ left hand, in first and third person.
 The world autosaves every two minutes and on exit; "Saving world" shows in
 the bottom right corner while it does (Autosave Indicator turns that off).
 In bed the chat is open with a **Leave Bed** button; Esc gets up too, and A
-on a controller. Switching away from
+on a controller. A line you hadn't sent comes with you, and waits for the
+next time you open the chat if you wake first. Switching away from
 the window also pauses offline play. See [save backups and version compatibility](releases.md#player-data-and-old-saves)
 before upgrading or returning to an older build.
 A host started with `--agent-listen` keeps

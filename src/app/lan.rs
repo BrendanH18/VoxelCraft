@@ -1000,7 +1000,7 @@ fn apply(agent: &mut Agent, v: &Value) {
         agent.session.vitals.ignite(1.0);
     }
     // v1.14 Track 7: the item in use, which this copy doesn't use itself.
-    agent.session.show_using(Using::from_json(&v["use"]), agent.selected);
+    agent.session.show_using(Using::from_json(&v["use"]));
 }
 
 impl Game {
@@ -3598,7 +3598,7 @@ impl Game {
         self.session.vitals.restore_boosted_health(snapshot["self"]["health"].as_f64().unwrap_or(20.0) as f32);
         self.session.sleeping = own.session.sleeping;
         let shown = snapshot["self"].get("use").and_then(Using::from_json);
-        self.session.show_using(shown, own.selected);
+        self.session.show_using(shown);
         // R11f: the parrots the host keeps on this player's shoulders.
         self.session.shoulders.variants = own.session.shoulders.variants;
         if !self.lan.ready {

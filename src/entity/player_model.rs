@@ -1461,6 +1461,7 @@ mod tests {
     #[test]
     fn a_swimmer_holds_up_what_it_uses() {
         use crate::content::item_use::{LONGEST, UseAnimation, Using};
+        use crate::inventory::Stack;
         let still = Player::new(DVec3::ZERO);
         let mut swimmer = Player::new(DVec3::ZERO);
         swimmer.swim_amount = 1.0;
@@ -1475,7 +1476,8 @@ mod tests {
             (crate::weapons::TRIDENT, Aim::Trident),
             (Item::BREAD, Aim::None),
         ] {
-            let using = Using { animation: UseAnimation::of(held), off: false, ticks: 10, duration: LONGEST };
+            let using =
+                Using { animation: UseAnimation::of(&Stack::new(held, 1)), off: false, ticks: 10, duration: LONGEST };
             let look = PlayerAppearance { alpha: 1., held: Some(held), aim, using: Some(using), ..Default::default() };
             assert_eq!(arms(&still, &look), arms(&swimmer, &look), "{held:?}");
         }

@@ -69,8 +69,6 @@ pub(super) struct State {
     /// v1.14 Track 7: what a LAN guest was told this player is using, in
     /// place of its own answer ([`PlayerSession::show_using`]).
     shown: Option<Using>,
-    /// The item of [`Self::shown`] is a spyglass.
-    shown_glass: bool,
 }
 
 /// What a shield did to one attack.
@@ -645,12 +643,9 @@ impl PlayerSession {
     }
 
     /// v1.14 Track 7: what the host says this player is using, on a LAN
-    /// guest, whose own copy of a player runs none of these uses. The
-    /// player's stacks are what the host says already.
-    pub fn show_using(&mut self, using: Option<Using>, selected: usize) {
+    /// guest, whose own copy of a player runs none of these uses.
+    pub fn show_using(&mut self, using: Option<Using>) {
         self.hands.shown = using;
-        let shown = using.and_then(|_| self.item_in_use(selected));
-        self.hands.shown_glass = shown.is_some_and(|(s, ..)| s.item == Item::SPYGLASS);
     }
 
     /// v1.14 Track 7: whether the use button holds an item up
@@ -664,11 +659,12 @@ impl PlayerSession {
             return false;
         }
         // `Item.use`: `consumable`, then an `equippable` to put on (a swing),
-        // then the rest.
-        let held_up = |s: Stack| {
-            crate::content::consumption::meal(&s).is_some()
-                || s.equip_piece().is_none()
-                    && !matches!(UseAnimation::of_stack(&s), UseAnimation::None | UseAnimation::Bundle)
+        // then `blocks_attacks` and `kinetic_weapon`. A bow and the like
+        // answer for themselves.
+        let held_up = |s: Stack| match UseAnimation::of_stack(&s) {
+            _ if crate::content::consumption::meal(&s).is_some() => true,
+            UseAnimation::Block | UseAnimation::Spear => s.equip_piece().is_none(),
+            animation => !matches!(animation, UseAnimation::None | UseAnimation::Bundle),
         };
         let main = self.inventory.get(selected);
         let passes = main
@@ -677,15 +673,16 @@ impl PlayerSession {
     }
 
     /// v1.14 Track 7: looking through a spyglass, on a LAN guest too (Java's
-    /// `isScoping`, for the view): the item, not another's animation.
-    pub fn view_scoping(&self) -> bool {
-        self.view_scoping_ticks().is_some()
+    /// `isScoping`, for the view). Only the spyglass does this, not whatever
+    /// is used with its animation.
+    pub fn view_scoping(&self, selected: usize) -> bool {
+        self.view_scoping_ticks(selected).is_some()
     }
 
     /// v1.14 Track 7: ticks the spyglass looked through has been up.
-    pub fn view_scoping_ticks(&self) -> Option<u32> {
-        let shown = self.hands.shown.filter(|_| self.hands.shown_glass).map(|u| u.ticks);
-        shown.or(self.hands.scoping.map(|(_, t)| t))
+    pub fn view_scoping_ticks(&self, selected: usize) -> Option<u32> {
+        let (stack, used, _) = self.item_in_use(selected)?;
+        (stack.item == Item::SPYGLASS).then_some(used)
     }
 
     /// v1.14 Track 6: what an eat or drink would use right now

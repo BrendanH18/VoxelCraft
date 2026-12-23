@@ -103,7 +103,7 @@ fn hold_use(session: &mut PlayerSession, selected: usize, off: bool, ticks: u32)
         };
         Using::new(&s, off, ticks, duration)
     });
-    session.show_using(using, selected);
+    session.show_using(using);
 }
 
 impl Game {
