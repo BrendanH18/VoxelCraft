@@ -119,7 +119,9 @@ pub(in crate::entity::model) fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
             let quick =
                 m.main_hand().map_or(0, |c| c.active_enchants().level(crate::enchant::Enchantment::QuickCharge));
             let max = crate::entity::illager::charge_ticks(quick).max(1) as f32;
-            let used = s.map_or(0.0, |s| s.use_ticks as f32 + alpha).clamp(0.0, max) / max;
+            // Its ticks stop when it dies (Java's draw goes on).
+            let part = if m.alive() { alpha } else { 0.0 };
+            let used = s.map_or(0.0, |s| s.use_ticks as f32 + part).clamp(0.0, max) / max;
             h.right_arm = Limb { x: -0.970_796_35, y: -0.8, z: h.right_arm.z };
             h.left_arm = Limb {
                 x: -0.970_796_35 + (-FRAC_PI_2 + 0.970_796_35) * used,
@@ -630,11 +632,64 @@ mod tests {
             let m = illager(MobKind::Pillager, Some(Item::CROSSBOW), load);
             turned(&m, [-0.970_796_35, -0.8, 0.0], [x, y, 0.0]);
         }
+        // Dying, the arm keeps still between ticks.
+        let mut m =
+            illager(MobKind::Pillager, Some(Item::CROSSBOW), |s| (s.charging_crossbow, s.use_ticks) = (true, 9));
+        let arm = |m: &Mob, alpha| pose(m, 0.0, alpha)[LEFT_ARM].rot;
+        assert_ne!(arm(&m, 0.0), arm(&m, 0.5));
+        m.dying = Some(0.1);
+        assert_eq!(arm(&m, 0.0), arm(&m, 0.5));
         let m = illager(MobKind::Vindicator, axe(), |s| s.raider.celebrating = true);
         turned(&m, [0.05, 0.0, 2.670_354], [0.05, 0.0, -PI * 0.75]);
+        // `Illusioner.getArmPose` has no `CELEBRATING`: its arms stay folded.
+        let m = illager(MobKind::Illusioner, Some(Item::BOW), |s| s.raider.celebrating = true);
+        assert!(find(&pose(&m, 0.0, 0.0), L_FOLDED).is_some());
         let mut m = illager(MobKind::Pillager, None, |_| {});
         (m.limb_phase, m.limb_amp) = (0.0, 0.5);
         turned(&m, [-0.5, 0.0, 0.0], [0.5, 0.0, 0.0]);
+    }
+
+    /// `items/crossbow.json`: while its holder loads it (`using_item`), the
+    /// crossbow's string is drawn back in three pictures, by the ticks used
+    /// over its charge time (`crossbow/pull`): `crossbow_pulling_1` from
+    /// 0.58 and `_2` from 1. A pillager's 25 ticks, 10 with Quick Charge
+    /// III, and a piglin's the same.
+    #[test]
+    fn a_loading_crossbow_is_drawn_back() {
+        use crate::item::Sprite;
+        let picture = |m: &Mob| {
+            let out = mesh(m);
+            let [bow] = out.held_items() else { panic!("one crossbow") };
+            let first = crate::item::pulling_layer(Item::CROSSBOW, 0, 25).unwrap();
+            bow.icon.map(|layer| layer - first)
+        };
+        let loading = |ticks| {
+            illager(MobKind::Pillager, Some(Item::CROSSBOW), move |s| {
+                (s.charging_crossbow, s.use_ticks) = (true, ticks);
+            })
+        };
+        let stages = [0, 14, 15, 24, 25].map(|ticks| picture(&loading(ticks)));
+        assert_eq!(stages, [0, 0, 1, 1, 2].map(Some));
+        let base = crate::item::track7_icon_base();
+        assert_eq!(
+            [3, 4, 5].map(|i| crate::item::track7_sprite(base + i)),
+            [0, 1, 2].map(|i| Some(Sprite::CrossbowPulling(i)))
+        );
+        assert_eq!(picture(&illager(MobKind::Pillager, Some(Item::CROSSBOW), |_| {})), None);
+        assert_eq!(picture(&illager(MobKind::Pillager, Some(Item::CHARGED_CROSSBOW), |_| {})), None);
+        let quick = |ticks| {
+            let mut m = loading(ticks);
+            let mut bow = m.main_hand().unwrap();
+            bow.enchants.set(crate::enchant::Enchantment::QuickCharge, 3);
+            m.equipment.set(Slot::MainHand, Some(bow));
+            picture(&m)
+        };
+        assert_eq!([5, 6, 10].map(quick), [0, 1, 2].map(Some));
+        let mut m = Mob::new(MobKind::Piglin, DVec3::ZERO, 0.0);
+        m.equipment.set(Slot::MainHand, Some(Stack::new(Item::CROSSBOW, 1)));
+        assert_eq!(picture(&m), None);
+        m.set_crossbow_draw(Some(20.0));
+        assert_eq!(picture(&m), Some(1));
     }
 
     /// The legs take half a humanoid's stride, and on a ravager's back they

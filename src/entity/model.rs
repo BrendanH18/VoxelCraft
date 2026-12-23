@@ -1337,12 +1337,7 @@ pub fn build<'a>(
                     // one pixel toward the torso before the arm turns.
                     grip.pivot.x += 1.;
                 }
-                let icon = if stack.item == crate::item::Item::BOW {
-                    m.bow_draw_ticks().and_then(|ticks| crate::item::pulling_layer(stack.item, ticks, 0))
-                } else {
-                    None
-                };
-                draw_held(out, &grip, (stack, icon), origin, body, scale, (light, torch), false);
+                draw_held(out, &grip, (stack, drawn_back(m, &stack)), origin, body, scale, (light, torch), false);
             }
         }
         // v1.12 Track 3: `ItemInHandLayer`'s left hand, the gold a piglin
@@ -1483,6 +1478,27 @@ fn held_stack(m: &Mob) -> Option<crate::inventory::Stack> {
         _ => false,
     };
     shown.then_some(stack)
+}
+
+/// The picture of a bow being drawn or a crossbow being loaded (`using_item`
+/// in `items/bow.json` and `items/crossbow.json`), or `None` to draw the
+/// stack as it is.
+fn drawn_back(m: &Mob, stack: &crate::inventory::Stack) -> Option<u16> {
+    use crate::entity::illager::charge_ticks;
+    use crate::item::Item;
+    let (used, charge) = match stack.item {
+        Item::BOW => (m.bow_draw_ticks()?, 0),
+        // v1.14 Track 10: the pillager's crossbow, by its Quick Charge.
+        Item::CROSSBOW if m.kind == MobKind::Pillager => {
+            let loading = m.illager.as_ref().filter(|s| s.charging_crossbow)?;
+            let quick = stack.active_enchants().level(crate::enchant::Enchantment::QuickCharge);
+            (loading.use_ticks, charge_ticks(quick))
+        }
+        // The piglin's, whose draw runs the plain 25 ticks here.
+        Item::CROSSBOW => (m.crossbow_draw()? as u32, charge_ticks(0)),
+        _ => return None,
+    };
+    crate::item::pulling_layer(stack.item, used, charge)
 }
 
 /// `ItemInHandLayer`'s right grip on `arm`, the stack's model with its

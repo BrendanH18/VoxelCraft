@@ -166,6 +166,14 @@ impl State {
         self.opened_chest = None;
         self.queued = false;
     }
+    /// A tick of the head's spin; reaching into a chest cuts it short.
+    fn spin_on(&mut self) {
+        self.spin_ticks = if self.pose != 0 || self.spin_ticks >= SPIN_TICKS {
+            0
+        } else {
+            self.spin_ticks + u8::from(self.spin_ticks > 0)
+        };
+    }
     fn clear_memories(&mut self) {
         self.visited.clear();
         self.unreachable.clear();
@@ -483,10 +491,18 @@ impl Entities {
             }
         }
         for i in 0..self.mobs.len() {
-            if self.mobs[i].copper_golem.is_none()
-                || !self.mobs[i].alive()
-                || !world.is_entity_ticking(self.mobs[i].pos.floor().as_ivec3())
+            // `CopperGolem.tick` still runs its animations while it dies.
+            if !self.mobs[i].alive()
+                && let Some(s) = &mut self.mobs[i].copper_golem
             {
+                s.remainder += dt.max(0.);
+                while s.remainder + 1e-9 >= 0.05 {
+                    s.remainder = (s.remainder - 0.05).max(0.);
+                    s.spin_on();
+                }
+                continue;
+            }
+            if self.mobs[i].copper_golem.is_none() || !world.is_entity_ticking(self.mobs[i].pos.floor().as_ivec3()) {
                 continue;
             }
             let mut s = self.mobs[i].copper_golem.take().unwrap();
@@ -509,11 +525,7 @@ impl Entities {
                     world.get_block(m.pos.floor().as_ivec3()) == Some(Block::AIR),
                     &mut self.rng,
                 );
-                s.spin_ticks = if s.pose != 0 || s.spin_ticks >= SPIN_TICKS {
-                    0
-                } else {
-                    s.spin_ticks + u8::from(s.spin_ticks > 0)
-                };
+                s.spin_on();
                 if s.pose != 0 {
                     // `setupAnimationStates` forgets the next spin while the
                     // golem reaches into a chest.

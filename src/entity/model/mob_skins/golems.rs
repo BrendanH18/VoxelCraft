@@ -356,74 +356,71 @@ fn face(c: Rgb, row: i32, col: i32) -> Rgb {
     }
 }
 
-/// Draws a crack layer: lines wandering in from the edges of every face
-/// but the nose's, and never over the eyes. A deeper level keeps the lines
-/// of the ones before it, longer, and adds its own, as long as enough of
-/// the face stays whole.
+/// Draws a crack layer: thin lines running in from the edges of every face
+/// but the nose's, each forking a third of the way along and paling to a
+/// hair at its ends, and none across the eyes. A deeper level draws the
+/// ones before it and adds its own, which stop short of those.
 fn paint_cracks(level: i32, img: &mut Image) {
-    const CORE: Rgb = [66, 50, 40];
-    const CHIP: Rgb = [128, 92, 62];
-    const BRIGHT: Rgb = [186, 178, 164];
+    /// A crack from its mouth to its tip.
+    const DEPTHS: [Rgb; 3] = [[78, 64, 56], [112, 96, 84], [146, 130, 116]];
     for (bone, b) in IRON_GOLEM_BONES.iter().enumerate() {
         for (cube, c) in b.boxes.iter().enumerate().filter(|&(cube, _)| (bone, cube) != (HEAD, 1)) {
             let tex = c.tex.expect("textured");
             for face in 0..6 {
                 let side = skins::face_at(face, tex.mirror);
                 let [x0, y0, w, h] = skins::rect(side, &tex).map(|v| v as i32);
-                let eyes = |x: i32, y: i32| {
-                    bone == HEAD && side == skins::Face::North && (4..=6).contains(&y) && (1..=6).contains(&x)
+                let open = |x: i32, y: i32| {
+                    let eyes =
+                        bone == HEAD && side == skins::Face::North && (4..=6).contains(&y) && (1..=6).contains(&x);
+                    (0..w).contains(&x) && (0..h).contains(&y) && !eyes
                 };
-                let on = |x: i32, y: i32| (0..w).contains(&x) && (0..h).contains(&y);
-                // Whether a crack here would fill a square of four, which
-                // reads as a hole.
-                let clump = |img: &Image, x: i32, y: i32| {
-                    let dark = |x: i32, y: i32| on(x, y) && img.get(x0 + x, y0 + y)[3] != 0;
-                    [(-1, -1), (1, -1), (-1, 1), (1, 1)]
-                        .into_iter()
-                        .any(|(i, j)| dark(x + i, y) && dark(x, y + j) && dark(x + i, y + j))
+                let roll = |line: i32, i: i32| hash(line * 64 + i, (bone * 16 + cube * 8 + face) as i32, 0xC4AE);
+                // Draws `long` texels from `at` on along `(dx, dy)`, edging
+                // to the `lean` side as it goes, until it leaves the face
+                // or comes up beside another crack (a fork's first three
+                // texels may, beside its own). Returns where it forks.
+                let mut run = |line: i32, fork: bool, at: (i32, i32), (dx, dy): (i32, i32), lean: i32, long: i32| {
+                    let ((mut x, mut y), mut lean, mut last, mut forks) = (at, lean, at, None);
+                    let salt = if fork { 34 } else { 4 };
+                    for step in 0..long {
+                        let mut around = (0..9).map(|n| (x + n % 3 - 1, y + n / 3 - 1)).filter(|&at| at != last);
+                        let beside = around.any(|(x, y)| open(x, y) && img.get(x0 + x, y0 + y)[3] != 0);
+                        if !open(x, y) || beside && step >= if fork { 3 } else { 1 } {
+                            break;
+                        }
+                        if img.get(x0 + x, y0 + y)[3] == 0 {
+                            let depth = (step * 5 + if fork { 2 * long } else { 0 }) / (long * 2);
+                            img.set(x0 + x, y0 + y, shade(DEPTHS[depth.min(2) as usize], 1.0));
+                        }
+                        if step == long / 3 {
+                            forks = Some((x, y));
+                        }
+                        last = (x, y);
+                        if step % 4 == 3 && roll(line, salt + step) > 0.7 {
+                            lean = -lean;
+                        }
+                        let aside = if fork && step < 2 || roll(line, salt + 16 + step) > 0.45 { lean } else { 0 };
+                        (x, y) = (x + dx + aside * dy.abs(), y + dy + aside * dx.abs());
+                    }
+                    forks
                 };
-                let roll = |line: i32, i: i32| hash(line * 37 + i, (bone * 16 + cube * 8 + face) as i32, 0xC4AC);
-                let lines = (w * h / 80).clamp(1, 3) + level * (w * h / 60).clamp(1, 3);
-                let mut room = w * h * [12, 18, 25][level as usize] / 100;
+                let lines = (w * h / 90).clamp(1, 2) + level * (w * h / 70).clamp(1, 2);
                 for line in 0..lines {
                     // From the top or the foot of the face, or a side, and
                     // away from its corners.
-                    let along = 0.15 + 0.7 * roll(line, 0);
-                    let (mut x, mut y, dx, dy): (i32, i32, i32, i32) = match (roll(line, 1) * 4.0) as i32 {
-                        0 => ((along * w as f32) as i32, 0, 0, 1),
-                        1 => ((along * w as f32) as i32, h - 1, 0, -1),
-                        2 => (0, (along * h as f32) as i32, 1, 0),
-                        _ => (w - 1, (along * h as f32) as i32, -1, 0),
+                    let along = 0.12 + 0.76 * roll(line, 0);
+                    let (across, down) = ((along * w as f32) as i32, (along * h as f32) as i32);
+                    let (at, dir) = match (roll(line, 1) * 4.0) as i32 {
+                        0 => ((across, 0), (0, 1)),
+                        1 => ((across, h - 1), (0, -1)),
+                        2 => ((0, down), (1, 0)),
+                        _ => ((w - 1, down), (-1, 0)),
                     };
-                    let long = 2 + ((0.25 + 0.35 * roll(line, 2)) * w.max(h).min(14) as f32) as i32 + level;
-                    for step in 0..long {
-                        if room == 0 || !on(x, y) || eyes(x, y) || step > 1 && clump(img, x, y) {
-                            break;
-                        }
-                        room -= i32::from(img.get(x0 + x, y0 + y)[3] == 0);
-                        let end = step + 2 >= long;
-                        img.set(x0 + x, y0 + y, shade(if end { CHIP } else { CORE }, 1.0));
-                        // A bright chipped lip beside the wider part.
-                        let (lx, ly) = (x + dy.abs(), y + dx.abs());
-                        if !end
-                            && roll(line, 40 + step) > 0.72
-                            && !eyes(lx, ly)
-                            && on(lx, ly)
-                            && img.get(x0 + lx, y0 + ly)[3] == 0
-                            && !clump(img, lx, ly)
-                        {
-                            img.set(
-                                x0 + lx,
-                                y0 + ly,
-                                shade(if roll(line, 80 + step) > 0.5 { BRIGHT } else { CHIP }, 1.0),
-                            );
-                        }
-                        let turn = roll(line, 10 + step);
-                        let aside = if turn < 0.3 { -1 } else { i32::from(turn > 0.7) };
-                        if aside == 0 || roll(line, 25 + step) > 0.25 {
-                            (x, y) = (x + dx, y + dy);
-                        }
-                        (x, y) = (x + aside * dy.abs(), y + aside * dx.abs());
+                    let lean = if roll(line, 2) < 0.5 { -1 } else { 1 };
+                    let long = 4 + ((0.3 + 0.3 * roll(line, 3)) * w.max(h).min(16) as f32) as i32;
+                    if let Some((x, y)) = run(line, false, at, dir, lean, long).filter(|_| long >= 6) {
+                        let beside = (x + dir.0 - lean * dir.1.abs(), y + dir.1 - lean * dir.0.abs());
+                        run(line, true, beside, dir, -lean, long / 2);
                     }
                 }
             }
@@ -564,6 +561,23 @@ mod tests {
             assert!(total > last, "{} breaks it further", skins::java_path(t));
             last = total;
         }
+        // A deeper level only adds to the one before it, and at every
+        // level a crack is a line: hardly any four texels of it in a
+        // square, which would read as a hole.
+        let all = skins::textures();
+        let [low, mid, high] = [0, 1, 2].map(|l| &all[usize::from(skins::IRON_GOLEM_CRACKS) + l]);
+        let dark = |img: &Image, x: i32, y: i32| img.get(x, y)[3] != 0;
+        for (less, more) in [(low, mid), (mid, high)] {
+            for (x, y) in (0..128).flat_map(|y| (0..128).map(move |x| (x, y))) {
+                assert!(!dark(less, x, y) || less.get(x, y) == more.get(x, y), "{x}, {y}");
+            }
+        }
+        let cracked = (0..128 * 128).filter(|n| dark(high, n % 128, n / 128)).count();
+        let holes = (0..127 * 127)
+            .map(|n| (n % 127, n / 127))
+            .filter(|&(x, y)| [(0, 0), (1, 0), (0, 1), (1, 1)].iter().all(|(i, j)| dark(high, x + i, y + j)))
+            .count();
+        assert!(cracked > 500 && holes * 50 < cracked, "{holes} squares in {cracked}");
     }
 
     /// `Crackiness.GOLEM.byFraction`: a layer below three quarters, half

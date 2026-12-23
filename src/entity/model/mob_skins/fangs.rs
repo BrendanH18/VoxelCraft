@@ -43,9 +43,9 @@ fn pose(bite: f32) -> Parts {
 }
 
 /// `EvokerFangsRenderer.submit`: every fang above the ground.
-pub fn build(fangs: &[Fang], camera: DVec3, out: &mut EntityMesh) {
+pub fn build(fangs: &[Fang], camera: DVec3, alpha: f64, out: &mut EntityMesh) {
     for f in fangs {
-        let bite = f.progress();
+        let bite = f.progress(alpha as f32);
         if bite <= 0.0 {
             continue;
         }
@@ -184,10 +184,34 @@ mod tests {
     fn fangs_draw_as_textured_boxes() {
         let mut fangs = [Fang::new(DVec3::new(2.0, 0.0, 0.0), 0.0, 5, 0), Fang::new(DVec3::ZERO, 0.0, 0, 0)];
         let mut out = EntityMesh::default();
-        build(&fangs, DVec3::ZERO, &mut out);
+        build(&fangs, DVec3::ZERO, 0.5, &mut out);
         assert!(out.skinned().is_empty(), "both still wait");
         (fangs[0].warmup, fangs[0].life) = (-1, 12);
-        build(&fangs, DVec3::ZERO, &mut out);
+        build(&fangs, DVec3::ZERO, 0.0, &mut out);
         assert_eq!((out.skinned().len(), out.boxes().len(), out.len()), (3, 0, 0));
+    }
+
+    /// `EvokerFangs.getAnimationProgress(a)`: `1 - (lifeTicks - 2 - a) / 20`,
+    /// so the bite moves with every frame and one tick runs into the next.
+    #[test]
+    fn a_bite_moves_between_ticks() {
+        let mut fang = Fang::new(DVec3::ZERO, 0.0, -1, 0);
+        for (life, alpha, progress) in
+            [(22, 0.0, 0.0), (22, 0.5, 0.025), (12, 0.5, 0.525), (3, 1.0, 1.0), (2, 0.5, 1.0)]
+        {
+            fang.life = life;
+            assert!((fang.progress(alpha) - progress).abs() < 1e-6, "{life} {alpha}: {}", fang.progress(alpha));
+        }
+        // The root's height in what is drawn, in blocks.
+        let height = |fang: &Fang, alpha: f64| {
+            let mut out = EntityMesh::default();
+            build(std::slice::from_ref(fang), DVec3::ZERO, alpha, &mut out);
+            out.skinned()[0].rows[1][3]
+        };
+        fang.life = 18;
+        let (start, mid, end) = (height(&fang, 0.0), height(&fang, 0.5), height(&fang, 1.0));
+        assert!(start < mid && mid < end, "{start} {mid} {end}");
+        fang.life = 17;
+        assert!((height(&fang, 0.0) - end).abs() < 1e-5);
     }
 }

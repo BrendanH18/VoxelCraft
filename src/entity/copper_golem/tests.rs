@@ -675,3 +675,32 @@ fn an_idle_golem_s_head_spins_just_before_it_is_heard() {
     let (next, ticks) = at(&mut e);
     assert!((210..250).contains(&next) && ticks == 0, "{next} {ticks}");
 }
+
+/// `CopperGolem.tick` runs `setupAnimationStates` until the body is gone:
+/// a golem killed while its head spins turns it on to the end.
+#[test]
+fn a_dying_golem_s_head_spins_on() {
+    let mut w = world();
+    let mut e = Entities::new(9);
+    golem(&mut e, DVec3::new(1.5, 64., 2.5));
+    let m = e.mobs.last_mut().unwrap();
+    m.health = 0.;
+    step(&mut e, &mut w, 1);
+    let m = e.mobs.last_mut().unwrap();
+    assert!(!m.alive() && m.kind == MobKind::CopperGolem);
+    let s = m.copper_golem.as_mut().unwrap();
+    (s.spin, s.spin_ticks) = (200, 30);
+    let timers = |e: &Entities| {
+        let m = e.mobs.iter().find(|m| m.kind == MobKind::CopperGolem).expect("still dying");
+        let s = m.copper_golem.as_ref().unwrap();
+        (s.spin_ticks, s.spin)
+    };
+    for tick in 1..=10 {
+        step(&mut e, &mut w, 1);
+        assert_eq!(timers(&e), (30 + tick, 200), "tick {tick} of its death");
+    }
+    // Past the animation's last tick it stops, and no other begins.
+    e.mobs.last_mut().unwrap().copper_golem.as_mut().unwrap().spin_ticks = SPIN_TICKS;
+    step(&mut e, &mut w, 2);
+    assert_eq!(timers(&e), (0, 200));
+}

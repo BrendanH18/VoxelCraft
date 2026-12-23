@@ -327,13 +327,14 @@ impl Fang {
         Fang { pos, yaw, warmup, life: FANG_LIFE, owner }
     }
 
-    /// How far the jaws have risen, 0..1 (`getAnimationProgress`).
-    pub fn progress(&self) -> f32 {
+    /// How far the jaws have risen, 0..1, `alpha` of the way through the
+    /// tick (`getAnimationProgress`).
+    pub fn progress(&self, alpha: f32) -> f32 {
         if self.warmup >= 0 {
             return 0.0;
         }
         let left = self.life - 2;
-        if left <= 0 { 1.0 } else { 1.0 - left as f32 / 20.0 }
+        if left <= 0 { 1.0 } else { 1.0 - (left as f32 - alpha) / 20.0 }
     }
 
     /// The box a bite reaches: the fang's grown by [`FANG_INFLATE`] sideways.
@@ -787,6 +788,8 @@ impl State {
             MobKind::Vindicator if self.aggressive => ArmPose::Attacking,
             MobKind::Evoker | MobKind::Illusioner if self.casting_spell() => ArmPose::Spellcasting,
             MobKind::Illusioner if self.aggressive => ArmPose::BowAndArrow,
+            // `Illusioner.getArmPose` alone never celebrates.
+            MobKind::Illusioner => ArmPose::Crossed,
             MobKind::Pillager if self.charging_crossbow => ArmPose::CrossbowCharge,
             MobKind::Pillager if main_hand.is_some_and(|i| i == Item::CROSSBOW || i == Item::CHARGED_CROSSBOW) => {
                 ArmPose::CrossbowHold
