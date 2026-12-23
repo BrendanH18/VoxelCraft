@@ -373,8 +373,11 @@ binary framing:
   animation clock and light. It also carries the active appearance fields,
   including a cold strider's coat and shiver, a piglin's hands and pose,
   conversion shake, an enderman's carried block and raised head, and a mount's
-  coat, gear, leather horse armor dye, reins, tail and jump charge. The
-  next pose clears any of these fields it omits. The larger look supplies
+  coat, gear, leather horse armor dye, reins, tail and jump charge, a
+  breeze's or warden's pose, a shulker's lid, a wither's side heads and
+  charge, and a creeper's or sulfur cube's lit fuse. The next pose clears
+  any of these fields it omits (a wither's heads stay where they were). The
+  larger look supplies
   the name, lead, collar, wool, profession, mount health and other equipment
   on first sight, after a level or mob kind change and once a second.
   The host sends the stride at the same times and while hurt. Guests
