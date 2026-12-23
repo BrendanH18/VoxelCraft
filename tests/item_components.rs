@@ -732,3 +732,32 @@ fn items_have_javas_defaults() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// `Item.getUseAnimation`: the stack's `consumable` says how it is used up,
+/// and `blocks_attacks` without one blocks.
+#[test]
+fn a_stack_in_use_is_held_as_its_own_components_say() {
+    use voxelcraft::content::item_use::UseAnimation as A;
+    let pose = |text: &str| {
+        let (_, mut s, mut e) = scene();
+        s.vitals.hunger.food = 10.0;
+        s.inventory.slots[0] = Some(give(text));
+        if !s.start_blocking(0) {
+            s.tick_consumption_either(0, true, &mut e).unwrap_or_else(|e| panic!("{text}: {e}"));
+        }
+        s.using(0).map(|u| u.animation)
+    };
+    for (text, animation) in [
+        ("bread", A::Eat),
+        ("honey_bottle", A::Drink),
+        ("shield", A::Block),
+        ("stick[consumable={}]", A::Eat),
+        ("bread[consumable={animation:\"drink\"}]", A::Drink),
+        ("stick[consumable={animation:\"spyglass\"}]", A::Spyglass),
+        ("stick[consumable={animation:\"none\"}]", A::None),
+        ("stick[blocks_attacks={}]", A::Block),
+        ("shield[consumable={}]", A::Eat),
+    ] {
+        assert_eq!(pose(text), Some(animation), "{text}");
+    }
+}

@@ -657,7 +657,7 @@ impl PlayerSession {
         if self.block_takes_use(selected, world, sneaking) {
             return false;
         }
-        let held_up = |s: Stack| !matches!(UseAnimation::of(s.item), UseAnimation::None | UseAnimation::Bundle);
+        let held_up = |s: Stack| !matches!(UseAnimation::of_stack(&s), UseAnimation::None | UseAnimation::Bundle);
         let main = self.inventory.get(selected);
         let passes = main
             .is_none_or(|s| matches!(s.item.as_tool(), Some((ToolKind::Sword | ToolKind::Pickaxe | ToolKind::Axe, _))));

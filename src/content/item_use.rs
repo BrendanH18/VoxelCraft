@@ -42,7 +42,7 @@ impl UseAnimation {
         Self::Spear,
     ];
 
-    /// `ItemStack.getUseAnimation` for an item being used.
+    /// What a plain stack of `item` answers ([`Self::of_stack`]).
     pub fn of(item: Item) -> Self {
         match item {
             Item::SHIELD => Self::Block,
@@ -57,6 +57,31 @@ impl UseAnimation {
             _ if item.is_drink() => Self::Drink,
             _ if item.food().is_some() => Self::Eat,
             _ => Self::None,
+        }
+    }
+
+    /// `ItemStack.getUseAnimation`: the items with an answer of their own
+    /// (`BowItem`, `SpyglassItem`, ...) give that, and any other goes by the
+    /// stack's `consumable`, then its `blocks_attacks` (`Item.getUseAnimation`).
+    pub fn of_stack(stack: &Stack) -> Self {
+        let item = Self::of(stack.item);
+        if !matches!(item, Self::None | Self::Eat | Self::Drink | Self::Block | Self::Spear) {
+            return item;
+        }
+        match stack.own_consumable() {
+            Some(Some(own)) => {
+                let id = crate::inventory::own::ANIMATIONS.iter().position(|a| *a == own.animation);
+                return id.map_or(Self::None, |i| Self::ALL[i]);
+            }
+            None if matches!(item, Self::Eat | Self::Drink) => return item,
+            _ => {}
+        }
+        if stack.blocks_attacks().is_some() {
+            Self::Block
+        } else if item == Self::Spear {
+            item
+        } else {
+            Self::None
         }
     }
 }
@@ -80,7 +105,7 @@ impl Using {
     /// `stack` in use, or `None` once its use has run out (Java poses only
     /// with `useItemRemainingTicks > 0`).
     pub fn new(stack: &Stack, off: bool, ticks: u32, duration: u32) -> Option<Self> {
-        (ticks < duration).then(|| Self { animation: UseAnimation::of(stack.item), off, ticks, duration })
+        (ticks < duration).then(|| Self { animation: UseAnimation::of_stack(stack), off, ticks, duration })
     }
 
     /// `getUseItemRemainingTicks`.

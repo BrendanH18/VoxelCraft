@@ -474,3 +474,22 @@ fn a_chest_in_front_takes_the_click_from_the_shield() {
     s.inventory.slots[0] = Some(Stack::new(Block::STONE, 1));
     assert!(!s.held_up_by_use(0, &w, true));
 }
+
+/// `ItemStack.getUseAnimation` reads the stack's own components
+/// (`Item.getUseAnimation`), so a guest holds up what it can use.
+#[test]
+fn a_stacks_own_components_say_whether_it_is_held_up() {
+    let w = world();
+    let mut s = session();
+    for (stack, held_up) in [
+        ("bread", true),
+        ("stick", false),
+        ("stick[consumable={}]", true),
+        ("stick[blocks_attacks={}]", true),
+        ("bread[!consumable]", false),
+        ("shield[!blocks_attacks]", false),
+    ] {
+        s.inventory.slots[0] = Some(crate::agent::item_argument::parse(stack).unwrap());
+        assert_eq!(s.held_up_by_use(0, &w, false), held_up, "{stack}");
+    }
+}
