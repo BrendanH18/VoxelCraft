@@ -3706,9 +3706,7 @@ impl Game {
                 .target()
                 .filter(|_| self.mob_target().is_none())
                 // v1.14 Track 9: a spectator only on one it can look into.
-                .filter(|_| {
-                    self.session.mode != GameMode::Spectator || self.session.spectator_opens(&self.world).is_some()
-                })
+                .filter(|_| self.session.mode != GameMode::Spectator || self.spectator_outline(&self.session, None))
                 .filter(|&(p, _)| {
                     let hand = self.session.inventory.get(self.body.actions.selected);
                     self.session.mode != GameMode::Adventure

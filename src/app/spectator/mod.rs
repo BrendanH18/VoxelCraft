@@ -372,6 +372,30 @@ impl Game {
         session.spectator_opens(&self.world).is_some() || self.spectator_portal(session).is_some()
     }
 
+    /// `GameRenderer.shouldRenderBlockOutline` for a spectator: on a block
+    /// its click does something to. The view through another player goes by
+    /// that player's `Abilities.mayBuild`, which stays true in a client's
+    /// picture of anybody else, and any other entity's has no outline.
+    pub(super) fn spectator_outline(&self, session: &PlayerSession, me: Option<&str>) -> bool {
+        let aims = match session.camera {
+            None => self.spectator_block(session),
+            Some(camera) => matches!(camera, Camera::Player(_)),
+        };
+        aims && self.spectator_sees(session, me).is_none()
+    }
+
+    /// `Hud.getPlayerVehicleWithHealth`: what `session` rides, or whoever
+    /// its view is through.
+    pub(super) fn view_vehicle(&self, session: &PlayerSession) -> Option<u32> {
+        let rider = match session.camera {
+            None => session,
+            Some(Camera::Player(id)) if id == self.session.id => &self.session,
+            Some(Camera::Player(id)) => &self.agents.players.values().find(|b| b.id == id && b.active)?.agent.session,
+            Some(_) => return None,
+        };
+        rider.player.vehicle
+    }
+
     /// The keyboard player's menu, over the hotbar's place.
     pub(super) fn spectator_bar(&self) -> &Bar {
         &self.spectator.bar

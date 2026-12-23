@@ -109,6 +109,7 @@ pub(super) struct HudPlayer<'a> {
     pub survival: bool,
     pub underwater: bool,
     pub dial: crate::item::Dial,
+    /// What the player rides, or the one a spectator sees through.
     pub vehicle: Option<u32>,
     /// Share of a disabled shield's cooldown left, 0..1.
     pub shield_cooldown: f32,
@@ -353,7 +354,7 @@ impl Game {
             survival: self.session.mode.is_survival(),
             underwater: self.session.player.head_in_water(&self.world),
             dial: self.dial_of(&self.session.player),
-            vehicle: self.session.player.vehicle,
+            vehicle: self.view_vehicle(&self.session),
             shield_cooldown: self.session.shield_cooldown_fraction(),
             hearts: &self.hearts,
             hardcore: self.hardcore,
@@ -406,6 +407,8 @@ impl Game {
             {
                 self.locator_bar_ui(ui, view, y0 - 7.0);
             }
+            // `extractVehicleHealth` asks no game mode.
+            self.mount_hearts_ui(ui, hud, x0 + total, y0 - 17.0);
             // A controller seat has no number keys to show.
             let keys = std::ptr::eq(menu, self.spectator_bar());
             self.spectator_bar_ui(ui, menu, (x0, y0), keys, now);
@@ -526,6 +529,26 @@ impl Game {
         ui.styled(x, y, text, color);
     }
 
+    /// `Hud.extractVehicleHealth`: a living mount's hearts, right to left in
+    /// the place of the hunger. False without one.
+    fn mount_hearts_ui(&self, ui: &mut Ui, hud: &HudPlayer, right: f32, y: f32) -> bool {
+        const ICON: f32 = 9.0;
+        const STEP: f32 = 8.0;
+        let mount = hud.vehicle.and_then(|id| self.mobs.entities.mount(id));
+        let Some(m) = mount.filter(|m| crate::entity::mounts::equine(m.kind)) else { return false };
+        let Some(s) = &m.mount else { return false };
+        for i in 0..(s.max_health / 2.).floor() as u32 {
+            let layer = match (m.health.ceil() as u32).saturating_sub(i * 2) {
+                0 => tex::HEART_EMPTY,
+                1 => tex::HEART_HALF,
+                _ => tex::HEART_FULL,
+            };
+            let (x, up) = (right - 1. - ICON - (i % 10) as f32 * STEP, (i / 10) as f32 * 10.);
+            ui.icon(x, y - up, ICON, layer, [1., 0.75, 0.55, 1.]);
+        }
+        true
+    }
+
     /// Hearts above the left half of the hotbar and air bubbles above the
     /// right half, like Minecraft. v1.0 R2: the hearts follow Java's
     /// `Hud.extractHearts` ([`super::hearts`]): their style, the blink after
@@ -569,25 +592,7 @@ impl Game {
             }
         }
 
-        if let Some(m) = hud.vehicle.and_then(|id| self.mobs.entities.mount(id))
-            && crate::entity::mounts::equine(m.kind)
-            && let Some(s) = &m.mount
-        {
-            for i in 0..(s.max_health / 2.).floor() as u32 {
-                let layer = match (m.health.ceil() as u32).saturating_sub(i * 2) {
-                    0 => tex::HEART_EMPTY,
-                    1 => tex::HEART_HALF,
-                    _ => tex::HEART_FULL,
-                };
-                ui.icon(
-                    right - 1. - ICON - (i % 10) as f32 * STEP,
-                    y - (i / 10) as f32 * 10.,
-                    ICON,
-                    layer,
-                    [1., 0.75, 0.55, 1.],
-                );
-            }
-        } else {
+        if !self.mount_hearts_ui(ui, hud, right, y) {
             // Hunger, right to left; drumsticks shiver when nearly empty.
             let half_food = v.hunger.food.ceil() as u32;
             let starving = v.hunger.food <= 0.0;

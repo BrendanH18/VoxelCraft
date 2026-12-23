@@ -343,3 +343,38 @@ fn a_guest_travels_by_a_click() {
     drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// `Hud.extractHotbarAndDecorations` for a guest: none of what it carries
+/// or how it does is on its screen.
+#[test]
+fn a_guests_screen_is_bare() {
+    use crate::inventory::Stack;
+    use crate::item::Item;
+
+    let (dir, mut host, mut guest) = spectator("hud");
+    let drawn = |guest: &mut Game| guest.build_ui(Instant::now()).0.len();
+    guest.console.lines.clear();
+    guest.tick_views();
+    let bare = drawn(&mut guest);
+    let s = &mut host.agents.players.get_mut("Alex").unwrap().agent.session;
+    for slot in &mut s.inventory.slots[..9] {
+        *slot = Some(Stack::new(Item::STICK, 5));
+    }
+    s.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
+    (s.vitals.health, s.vitals.air, s.vitals.xp.level) = (3.0, 2.0, 7);
+    host.mobs.entities.spawn(MobKind::Pig, AT + DVec3::X * 3.0);
+    host.mobs.entities.ensure_mob_ids();
+    let pig = Camera::Entity(MOB_VEHICLE | host.mobs.entities.mobs[0].uid);
+    for camera in [None, Some(pig)] {
+        host.agents.players.get_mut("Alex").unwrap().agent.session.camera = camera;
+        host.tick_agents();
+        send(&mut host, &mut guest);
+        guest.console.lines.clear();
+        guest.tick_views();
+        assert!(guest.session.inventory.slots[8].is_some());
+        assert_eq!(guest.session.camera, camera);
+        assert_eq!(drawn(&mut guest), bare, "{camera:?}");
+    }
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
