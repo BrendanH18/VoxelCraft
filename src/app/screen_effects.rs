@@ -184,6 +184,7 @@ impl Game {
         if let Some(eye) = self.view.eye.get() {
             self.screen_effects_ui(&mut ui, &self.session, self.camera.first_person(), eye);
         }
+        super::bed::sleep_ui(&mut ui, &self.session);
         ui.verts
     }
 

@@ -373,3 +373,35 @@ fn a_locked_chest_and_a_respawn_anchor_answer_the_seat_that_used_them() {
         assert_eq!(bars(&mut c), (String::new(), String::new()));
     }
 }
+
+/// `Hud.extractRenderState` draws the sleep overlay with the HUD hidden too,
+/// and under the player's screen, whose A isn't Leave Bed's.
+#[test]
+fn a_sleeping_seat_sees_so_under_f1_and_beneath_its_menu() {
+    let mut c = Couch::new("asleep");
+    let shapes = |c: &Couch| {
+        let bot = &c.agents.players[&c.name];
+        c.follower_ui(&c.name, bot, (640, 480), Instant::now()).chunks(6).map(|q| q[0].color).collect::<Vec<_>>()
+    };
+    let dark = |shown: &[[f32; 4]], session: &PlayerSession| {
+        let colour = voxelcraft::simulation::sleep::overlay_colour(session.sleep_ticks(), 0).unwrap();
+        shown.iter().position(|c| *c == colour)
+    };
+    for hud in [true, false] {
+        c.show_hud = hud;
+        c.session().sleeping = None;
+        c.pads.seats[0].menu = None;
+        let awake = shapes(&c);
+        c.pads.seats[0].open(Menu::Pause { choice: 0 });
+        let paused = shapes(&c);
+        assert!(paused.len() > awake.len(), "F1 leaves a screen up (HUD {hud})");
+        c.session().sleeping = Some(3.0);
+        let over = shapes(&c);
+        assert_eq!(over.len(), paused.len() + 1, "the dark and no button (HUD {hud})");
+        let at = dark(&over, c.session()).expect("the dark");
+        assert!(over.len() - at > paused.len() - awake.len(), "beneath the menu (HUD {hud})");
+        c.pads.seats[0].menu = None;
+        let in_bed = shapes(&c);
+        assert!(dark(&in_bed, c.session()).is_some() && in_bed.len() > awake.len() + 1, "Leave Bed (HUD {hud})");
+    }
+}
