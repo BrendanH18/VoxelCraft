@@ -61,6 +61,12 @@ impl World {
         }
     }
 
+    /// A tick, and what the views make of it, as in a frame.
+    fn tick(&mut self) {
+        self.game.tick();
+        self.game.tick_views();
+    }
+
     /// The field-of-view modifier of the host's view (or the seat's).
     fn fov(&self, seat: bool) -> f32 {
         let view = if seat { &self.game.agents.players[&self.seat].view } else { &self.game.view };
@@ -194,7 +200,7 @@ fn held_keys_and_flying_stay_out_of_the_view_through_another() {
     let mut w = World::new("held");
     for seat in [false, true] {
         for _ in 0..12 {
-            w.game.tick();
+            w.tick();
         }
         assert!((w.fov(seat) - 1.1).abs() < 1e-3, "flying");
         let camera = w.mob(MobKind::Creeper, seat);
@@ -209,7 +215,7 @@ fn held_keys_and_flying_stay_out_of_the_view_through_another() {
             let input = voxelcraft::player::MoveInput { forward: 1.0, jump: true, sprint: true, ..Default::default() };
             agent.hold(input, false, false);
             let at = w.game.mobs.entities.mobs.last().unwrap().pos;
-            w.game.tick();
+            w.tick();
             // The creeper falls after the host's turn and before the seat's.
             let now = w.game.mobs.entities.mobs.last().unwrap().pos;
             let feet = w.session(seat).player.pos;
