@@ -1008,6 +1008,45 @@ fn spectator_views(r: &mut Renderer) {
     assert!(capture(r, &p) == plain);
 }
 
+/// v1.14 Track 9: F2 copies the window as the scripted capture reads it,
+/// with one view and four, and F3+S the textures the game fills itself.
+fn player_shots(r: &mut Renderer) {
+    let p = scene();
+    assert!(r.take_shot().is_none(), "nobody asked");
+    for count in [1, 4] {
+        let views = Viewport::split(r.size(), count, false);
+        let draw = |r: &mut Renderer| {
+            let mut frame = r.begin_frame().unwrap();
+            for &vp in &views {
+                r.draw_view(&mut frame, &p, vp, None);
+            }
+            r.end_frame(frame);
+        };
+        r.request_readback();
+        draw(r);
+        let (_, _, mut want) = r.take_readback().unwrap();
+        want.as_chunks_mut::<4>().0.iter_mut().for_each(|px| px[3] = 255);
+        r.request_shot();
+        assert!(r.take_shot().is_none(), "the next frame is still to come");
+        draw(r);
+        let shot = r.take_shot().unwrap().unwrap();
+        // More frames don't change what was copied.
+        assert!(r.render(&FrameParams { forward: Vec3::Y, ..scene() }));
+        let (w, h, got) = shot.pixels().unwrap();
+        assert_eq!((w, h), r.size());
+        assert!(got == want, "{count} views");
+        assert!(r.take_shot().is_none(), "one press, one picture");
+    }
+    let sheets = r.dump_textures();
+    assert_eq!(sheets.iter().map(|s| s.0).collect::<Vec<_>>(), ["ui_images", "player_skins", "mob_atlas"]);
+    for (name, sheet) in sheets {
+        let (w, h, pixels) = sheet.unwrap().pixels().unwrap();
+        assert_eq!(pixels.len(), (w * h * 4) as usize, "{name}");
+        // No screen has put an image up yet; the others are drawn at startup.
+        assert!(name == "ui_images" || pixels.as_chunks::<4>().0.iter().any(|px| px[3] > 0), "{name}");
+    }
+}
+
 /// The app lays out the views before it asks for a frame. Simulate a
 /// missed shrink event, with and without a pending screenshot.
 fn shrink_during_recovery(r: &mut Renderer) {
@@ -1085,6 +1124,7 @@ fn window_and_reduced_device() {
         multiple_bindings(&mut r);
         restore_and_split(&mut r);
         spectator_views(&mut r);
+        player_shots(&mut r);
         independent_views(&mut r);
         shrink_during_recovery(&mut r);
     }
