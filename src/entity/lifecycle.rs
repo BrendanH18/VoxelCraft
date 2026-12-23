@@ -1208,14 +1208,6 @@ impl Entities {
             item::merge_active(&mut self.items, |p| world.entity_ticking(p.floor().as_ivec3()));
         }
 
-        let dtf = dt as f32;
-        self.puffs.retain_mut(|p| {
-            p.age += dtf;
-            p.pos += p.vel * dt;
-            p.vel *= 1.0 - (dt * 3.0).min(1.0);
-            p.vel.y += 1.5 * dt;
-            p.age < p.life
-        });
         for e in &events {
             if let EntityEvent::Vibration { pos, event, source } = *e {
                 self.sculk.post(pos, event, source, None);

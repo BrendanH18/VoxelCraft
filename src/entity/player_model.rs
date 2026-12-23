@@ -2,9 +2,9 @@
 //! Model pixels use +Y up, +Z forward (Java's Y/Z signs are reversed).
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-use glam::{DVec3, Mat4, Quat, Vec3};
+use glam::{DVec3, Mat3, Mat4, Quat, Vec3};
 
-use super::model::{EntityVertex, cube, push_cuboid_flat};
+use super::model::{EntityVertex, cube, flying, push_cuboid_flat};
 use crate::entity::model::PlayerPose;
 use crate::item::Item;
 use crate::player::Player;
@@ -1083,17 +1083,6 @@ const STUCK_PARTS: [(usize, [f32; 3], [f32; 3]); 6] = [
     (4, [-2.0, 0.0, -2.0], [2.0, 12.0, 2.0]),
 ];
 
-/// R18: an arrow stuck in a player, the size `ArrowLayer` draws
-/// `ArrowModel` (its length from 10.8 pixels outside the point to 3.6
-/// inside, scaled 0.9), along +Z toward the body, in the game's own arrow
-/// colours (`model::ARROW`).
-const STUCK_ARROW: [super::model::Cuboid; 4] = [
-    cube([-0.5, -0.5, -10.8], [0.5, 0.5, 3.6], [140, 104, 64], 10),
-    cube([-0.75, -0.75, 2.1], [0.75, 0.75, 3.6], [150, 150, 150], 10),
-    cube([-1.5, -0.2, -10.8], [1.5, 0.2, -7.2], [235, 235, 235], 0),
-    cube([-0.2, -1.5, -10.8], [0.2, 1.5, -7.2], [235, 235, 235], 0),
-];
-
 /// R18: where `StuckInBodyLayer.submit` puts `count` items for the entity
 /// `seed`: for each, a random part ([`STUCK_PARTS`]) and its cube
 /// (`getRandomBodyPart`, `getRandomCube`), a random point in it (on the
@@ -1132,18 +1121,19 @@ fn draw_stuck(
 ) {
     let s = PLAYER_SCALE / 16.0;
     for (count, stinger) in [(stuck.arrows, false), (stuck.stingers, true)] {
-        for (i, (part, at, toward)) in stuck_placements(stuck.seed, count, stinger).into_iter().enumerate() {
+        for (part, at, toward) in stuck_placements(stuck.seed, count, stinger) {
             let p = &parts[part];
-            let point = p.pivot + p.rot * at;
-            let turn = body * p.rot * Quat::from_rotation_arc(Vec3::Z, toward.normalize_or(Vec3::Z));
+            let point = origin + body * (p.pivot + p.rot * at) * s;
             if stinger {
-                super::model::bee_stinger(out, origin + body * point * s, turn, s, light);
+                let turn = body * p.rot * Quat::from_rotation_arc(Vec3::Z, toward.normalize_or(Vec3::Z));
+                super::model::bee_stinger(out, point, turn, s, light);
                 continue;
             }
-            for c in &STUCK_ARROW {
-                let xf = |v: Vec3| origin + (body * point + turn * v) * s;
-                super::model::push_cuboid(out, c, &xf, turn, light, ([0.0; 3], 0.0), i as f32);
-            }
+            // v1.14 Track 19: `ArrowModel` with the plain arrow's picture,
+            // turned as a flying one is but in Java's model space.
+            let java = Mat3::from_diagonal(Vec3::new(1.0, -1.0, -1.0));
+            let turn = Mat3::from_quat(body * p.rot) * java * flying::along(java * toward);
+            flying::arrow(out, super::model::skins::flying::ARROW, point, turn, s, light);
         }
     }
 }
@@ -1699,7 +1689,7 @@ mod tests {
         let none = mesh(Default::default());
         let arrows = mesh(crate::player::StuckInBody { arrows: 2, ..Default::default() });
         let stingers = mesh(crate::player::StuckInBody { stingers: 2, ..Default::default() });
-        assert_eq!(arrows - none, 2 * STUCK_ARROW.len() * 36, "drawn on an invisible player too");
+        assert_eq!(arrows - none, 2 * flying::ARROW_BOXES * 36, "drawn on an invisible player too");
         // `BeeStingerModel`: two crossed planes, each a box of the texture.
         assert_eq!(stingers - none, 2 * 2 * 36);
     }

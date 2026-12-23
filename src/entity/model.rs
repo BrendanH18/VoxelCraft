@@ -13,8 +13,6 @@ use glam::{DVec3, Mat3, Quat, Vec3};
 use super::mob::{Ai, FUSE_TIME, Mob, MobKind};
 use super::motion;
 use super::nether::Weapon;
-use super::{Arrow, Puff, XpOrb};
-use crate::simulation::experience;
 use bytemuck::{Pod, Zeroable};
 
 mod flame;
@@ -553,15 +551,6 @@ pub(super) const fn glass(min: [f32; 3], max: [f32; 3], color: Rgb, noise: u8) -
     Cuboid { min, max, color, noise, translucent: true, pattern: 0, tex: None }
 }
 
-// ---------------------------------------------------------------- arrow
-
-const ARROW: &[Cuboid] = &[
-    cube([-0.5, -0.5, -4.0], [0.5, 0.5, 4.0], [140, 104, 64], 10),
-    cube([-0.75, -0.75, 4.0], [0.75, 0.75, 5.5], [150, 150, 150], 10),
-    cube([-1.5, -0.2, -4.5], [1.5, 0.2, -2.0], [235, 235, 235], 0),
-    cube([-0.2, -1.5, -4.5], [0.2, 1.5, -2.0], [235, 235, 235], 0),
-];
-
 /// A part placed in model space.
 #[derive(Clone, Copy)]
 struct Part {
@@ -650,6 +639,9 @@ mod camel_anim;
 mod captain_banner;
 mod conduit;
 mod elder_curse;
+pub mod flying;
+#[cfg(test)]
+mod flying_tests;
 mod fox_model;
 mod hostiles;
 mod keyframes;
@@ -940,18 +932,27 @@ pub struct MobView<'a> {
     pub forward: Vec3,
     /// Classify opposite corners of a camera-relative box.
     pub visible: Option<&'a dyn Fn(Vec3, Vec3) -> PoseVisibility>,
+    /// v1.14 Track 19: the sky and block light of a place in the world, 255
+    /// for 15 (`EntityRenderer.getPackedLightCoords`). Mobs and carts keep
+    /// their own.
+    pub light: Option<&'a dyn Fn(DVec3) -> [u8; 2]>,
 }
 
 impl MobView<'_> {
     /// Geometry which shares its parent's visibility, such as perched birds.
     pub fn attached(forward: Vec3) -> Self {
-        Self { forward, visible: Some(&|_, _| PoseVisibility::Camera) }
+        Self { forward, visible: Some(&|_, _| PoseVisibility::Camera), light: None }
+    }
+
+    /// The light at `pos`: full daylight for a caller that gives none.
+    pub fn light_at(&self, pos: DVec3) -> [u8; 2] {
+        self.light.map_or([255, 0], |light| light(pos))
     }
 }
 
 impl From<Vec3> for MobView<'_> {
     fn from(forward: Vec3) -> Self {
-        Self { forward, visible: None }
+        Self { forward, visible: None, light: None }
     }
 }
 
@@ -966,7 +967,7 @@ pub fn build<'a>(
     out: &mut EntityMesh,
 ) -> usize {
     let view = view.into();
-    let MobView { forward, visible } = sight.into();
+    let MobView { forward, visible, .. } = sight.into();
     let mut drawn = 0;
     // v1.2 Track 7 (UX-02): an invisible illusioner is drawn as its four
     // images (`IllusionerRenderer.submit`), every other mob once.
@@ -1557,257 +1558,7 @@ fn draw_off_held(
     out.push_held(model);
 }
 
-/// Arrows, pointing along their flight. v1.0 gap Track 8c: a burning one
-/// (Flame, fire, lava, a perched dragon's scales) carries Java's flame
-/// ([`flame::flame`]) over its 0.5 by 0.5 box, seen along `forward`.
-pub fn build_arrows(arrows: &[Arrow], camera: DVec3, forward: Vec3, time: f32, alpha: f64, out: &mut EntityMesh) {
-    for a in arrows {
-        let rel = (a.previous_pos.lerp(a.pos, alpha) - camera).as_vec3();
-        if a.burning() {
-            flame::flame(out, rel, (0.5, 0.5), forward, 230, time);
-        }
-        let rot = Quat::from_rotation_arc(Vec3::Z, a.dir.normalize_or(Vec3::Z));
-        // Stuck arrows sit with the tip buried.
-        let origin = if a.is_stuck() { rel - a.dir * 0.2 } else { rel };
-        for (i, c) in ARROW.iter().enumerate() {
-            let mut c = *c;
-            if i == 1 {
-                if a.spectral {
-                    // v0.15 Track D: a glowstone-gold spectral head.
-                    c.color = [246, 206, 72];
-                } else if let Some(colour) = a.tip_colour() {
-                    // v1.1 Track 3: the contents' colour, a mob's custom
-                    // effect's too.
-                    c.color = colour;
-                } else if a.tipped {
-                    c.color = [162, 99, 181];
-                }
-            }
-            push_cuboid(out, &c, &|v: Vec3| origin + rot * v / 16.0, rot, ([230, 0, 0, 0], 0), (FIRE, 0.0), i as f32);
-        }
-    }
-}
-
-/// Original thrown-trident model, pointing along +Z: a teal shaft, a
-/// crossbar and three prongs; a glinting (enchanted) trident is brighter.
-const TRIDENT: &[Cuboid] = &[
-    cube([-0.5, -0.5, -12.0], [0.5, 0.5, 6.0], [58, 116, 108], 10),
-    cube([-2.5, -0.5, 6.0], [2.5, 0.5, 7.0], [96, 182, 168], 6),
-    cube([-0.5, -0.5, 7.0], [0.5, 0.5, 12.0], [110, 200, 186], 6),
-    cube([-2.5, -0.5, 7.0], [-1.5, 0.5, 10.5], [110, 200, 186], 6),
-    cube([1.5, -0.5, 7.0], [2.5, 0.5, 10.5], [110, 200, 186], 6),
-];
-
-/// Thrown tridents (v0.16): stuck ones sit with their prongs buried.
 pub use mob_skins::fangs::build as build_fangs;
-
-/// v1.0 gap Track 8c: a burning trident carries Java's flame over its 0.5
-/// by 0.5 box too.
-pub fn build_tridents(
-    tridents: &[super::trident::Trident],
-    camera: DVec3,
-    forward: Vec3,
-    time: f32,
-    alpha: f64,
-    out: &mut EntityMesh,
-) {
-    for t in tridents {
-        let rel = (t.previous_pos.lerp(t.pos, alpha) - camera).as_vec3();
-        if t.burning() {
-            flame::flame(out, rel, (0.5, 0.5), forward, 230, time);
-        }
-        let dir = t.dir.normalize_or(Vec3::Z);
-        let rot = Quat::from_rotation_arc(Vec3::Z, dir);
-        let origin = if t.in_ground { rel - dir * 0.45 } else { rel + Vec3::Y * 0.25 };
-        for (i, c) in TRIDENT.iter().enumerate() {
-            let mut c = *c;
-            if t.foil() {
-                c.color = c.color.map(|v| v.saturating_add(40));
-            }
-            push_cuboid(out, &c, &|v: Vec3| origin + rot * v / 16.0, rot, ([230, 0, 0, 0], 0), (FIRE, 0.0), i as f32);
-        }
-    }
-}
-
-/// Thrown snowballs and eggs: small cubes that tumble with no facing.
-pub fn build_thrown(thrown: &[super::thrown::Thrown], camera: DVec3, alpha: f64, out: &mut EntityMesh) {
-    for t in thrown {
-        let rel = (t.previous_pos.lerp(t.pos, alpha) - camera).as_vec3();
-        let (color, size) = match t.kind {
-            super::thrown::Kind::Snowball => ([245, 245, 250], 2.0),
-            super::thrown::Kind::Egg => ([236, 224, 196], 2.2),
-            super::thrown::Kind::LlamaSpit => ([235, 238, 228], 1.5),
-            // `build_wind_charges`.
-            super::thrown::Kind::WindCharge | super::thrown::Kind::BreezeWindCharge => continue,
-            super::thrown::Kind::ExperienceBottle => ([96, 186, 168], 2.4),
-            super::thrown::Kind::BlueEgg => (crate::content::farm_variant::BLUE_SHELL, 2.2),
-            super::thrown::Kind::BrownEgg => (crate::content::farm_variant::BROWN_SHELL, 2.2),
-            // v1.9 Track 3: the ice ball's pale blue.
-            super::thrown::Kind::IceBall => ([170, 214, 242], 2.0),
-        };
-        let c = cube([-size, -size, -size], [size, size, size], color, 16);
-        push_cuboid(out, &c, &|v: Vec3| rel + v / 16.0, Quat::IDENTITY, ([230, 0, 0, 0], 0), (FIRE, 0.0), 0.0);
-    }
-}
-
-/// A fishing bobber: a white float with a red tip. It dips while a fish bites.
-pub fn build_bobbers(bobbers: &[super::bobber::Bobber], camera: DVec3, alpha: f64, out: &mut EntityMesh) {
-    for b in bobbers {
-        let mut rel = (b.previous_pos.lerp(b.pos, alpha) - camera).as_vec3();
-        if b.biting {
-            rel.y -= 0.25;
-        }
-        let body = cube([-1.2, -1.2, -1.2], [1.2, 0.4, 1.2], [236, 236, 232], 12);
-        let tip = cube([-0.7, 0.4, -0.7], [0.7, 1.5, 0.7], [176, 40, 36], 8);
-        for (i, c) in [&body, &tip].into_iter().enumerate() {
-            push_cuboid(out, c, &|v: Vec3| rel + v / 16.0, Quat::IDENTITY, ([230, 0, 0, 0], 0), (FIRE, 0.0), i as f32);
-        }
-    }
-}
-
-/// Thrown ender pearls: small dark teal cubes with a pale glint.
-pub fn build_pearls(pearls: &[super::pearl::Pearl], camera: DVec3, alpha: f64, out: &mut EntityMesh) {
-    const PEARL: &[Cuboid] = &[
-        cube([-1.5, -1.5, -1.5], [1.5, 1.5, 1.5], [20, 92, 80], 20),
-        cube([-1.6, 0.4, -1.6], [-0.4, 1.6, -0.4], [120, 220, 190], 0),
-    ];
-    for p in pearls {
-        let rel = (p.previous_pos.lerp(p.pos, alpha) - camera).as_vec3();
-        for (i, c) in PEARL.iter().enumerate() {
-            push_cuboid(out, c, &|v: Vec3| rel + v / 16.0, Quat::IDENTITY, ([230, 0, 0, 0], 0), (FIRE, 0.0), i as f32);
-        }
-    }
-}
-
-/// v0.16 Track B: firework rockets in flight (`FireworkEntityRenderer`
-/// draws the item; this is an original stand-in): a red-banded paper tube
-/// with a grey cap, nose along the flight. Held rockets aren't drawn.
-pub fn build_fireworks(rockets: &[super::firework::Rocket], camera: DVec3, alpha: f64, out: &mut EntityMesh) {
-    const ROCKET: &[Cuboid] = &[
-        cube([-1.0, -3.0, -1.0], [1.0, 3.0, 1.0], [226, 220, 204], 10),
-        cube([-1.1, -0.6, -1.1], [1.1, 0.6, 1.1], [190, 50, 42], 6),
-        cube([-0.9, 3.0, -0.9], [0.9, 4.0, 0.9], [120, 120, 128], 6),
-        cube([-0.3, -4.2, -0.3], [0.3, -3.0, 0.3], [70, 58, 44], 0),
-    ];
-    for r in rockets.iter().filter(|r| r.attached.is_none()) {
-        let rel = (r.previous_pos.lerp(r.pos, alpha) - camera).as_vec3();
-        let turn = Quat::from_rotation_arc(Vec3::Y, r.heading());
-        for (i, c) in ROCKET.iter().enumerate() {
-            push_cuboid(out, c, &|v: Vec3| rel + turn * v / 16.0, turn, ([230, 0, 0, 0], 0), (FIRE, 0.0), i as f32);
-        }
-    }
-}
-
-/// Thrown splash potions: a small tumbling flask tinted like its liquid.
-pub fn build_potions(potions: &[super::potion::ThrownPotion], camera: DVec3, alpha: f64, out: &mut EntityMesh) {
-    for p in potions {
-        let rel = (p.previous_pos.lerp(p.pos, alpha) - camera).as_vec3();
-        let colour = p.colour();
-        let flask = [
-            cube([-2.0, -2.0, -2.0], [2.0, 2.0, 2.0], colour, 16),
-            cube([-1.0, 2.0, -1.0], [1.0, 3.5, 1.0], [150, 150, 158], 8),
-            cube([-0.8, 3.5, -0.8], [0.8, 4.3, 0.8], [140, 98, 58], 8),
-        ];
-        let spin = Quat::from_rotation_z(p.pos.x as f32 * 2.0) * Quat::from_rotation_x(p.pos.z as f32 * 2.0);
-        for (i, c) in flask.iter().enumerate() {
-            push_cuboid(out, c, &|v: Vec3| rel + spin * v / 16.0, spin, ([230, 0, 0, 0], 0), (FIRE, 0.0), i as f32);
-        }
-    }
-}
-
-/// Thrown eyes of ender: a green pearl with a dark pupil, spinning slowly
-/// and glowing faintly so it can be followed at night.
-pub fn build_eyes(eyes: &[super::eye::EnderEye], camera: DVec3, time: f32, alpha: f64, out: &mut EntityMesh) {
-    const EYE: &[Cuboid] = &[
-        cube([-1.5, -1.5, -1.5], [1.5, 1.5, 1.5], [70, 160, 110], 20),
-        cube([-0.5, -1.0, -1.6], [0.5, 1.0, 1.6], [16, 36, 26], 0),
-    ];
-    let rot = Quat::from_rotation_y(time * 3.0);
-    for e in eyes {
-        let rel = (e.previous_pos.lerp(e.pos, alpha) - camera).as_vec3();
-        for (i, c) in EYE.iter().enumerate() {
-            push_cuboid(out, c, &|v: Vec3| rel + rot * v / 16.0, rot, ([230, 0, 0, 60], 0), (FIRE, 0.0), i as f32);
-        }
-    }
-}
-
-/// Explosion smoke: grey cubes that swell, then shrink as they fade.
-pub fn build_puffs(puffs: &[Puff], camera: DVec3, alpha: f64, out: &mut EntityMesh) {
-    for (i, p) in puffs.iter().enumerate() {
-        let t = p.age / p.life;
-        let size = p.size * 16.0 * (t * 4.0).min(1.0) * (1.0 - t);
-        let grey = (230.0 - 120.0 * t) as u8;
-        let c = Cuboid {
-            min: [-size / 2.0; 3],
-            max: [size / 2.0; 3],
-            color: [grey; 3],
-            noise: 30,
-            translucent: false,
-            pattern: 0,
-            tex: None,
-        };
-        let rel = (p.previous_pos.lerp(p.pos, alpha) - camera).as_vec3();
-        // Emissive while hot, so the flash reads at night too.
-        let glow = ((1.0 - t * 3.0).max(0.0) * 255.0) as u8;
-        push_cuboid(
-            out,
-            &c,
-            &|v: Vec3| rel + v / 16.0,
-            Quat::IDENTITY,
-            ([255, 255, 0, glow], 0),
-            (FIRE, 0.0),
-            i as f32,
-        );
-    }
-}
-
-/// Experience orbs: small glowing cubes, bigger for bigger values, that
-/// shimmer between yellow and green like Java's tinted sprites.
-pub fn build_orbs(
-    orbs: &[XpOrb],
-    camera: DVec3,
-    view: &super::draw_distance::DrawDistance,
-    time: f32,
-    alpha: f64,
-    out: &mut EntityMesh,
-) {
-    // `EntityTypes.EXPERIENCE_ORB`: 0.5 x 0.5, tracked within 6 chunks.
-    let size = super::draw_distance::box_size(0.5, 0.5, 0.5);
-    for (i, o) in orbs.iter().enumerate() {
-        let pos = o.previous_pos.lerp(o.pos, alpha);
-        if !view.entity(pos, pos - camera, size, 6, 0.5) {
-            continue;
-        }
-        // Java's sprites span about 4 to 12 texels at 0.3 scale; in model
-        // units (1/16 block) that's roughly 1.2 to 3.6.
-        let size = 1.2 + 0.24 * experience::orb_icon(o.value) as f32;
-        // Java's colour: red follows a sine, green stays full.
-        let h = time * 10.0 + o.phase;
-        let red = ((h.sin() + 1.0) * 0.5 * 200.0 + 55.0) as u8;
-        let c = Cuboid {
-            min: [-size / 2.0; 3],
-            max: [size / 2.0; 3],
-            color: [red, 255, 40],
-            noise: 40,
-            translucent: false,
-            pattern: 0,
-            tex: None,
-        };
-        // Bob a little above the ground, and spin.
-        let lift = 0.15 + 0.03 * (time * 3.0 + o.phase).sin();
-        let rel = (pos - camera).as_vec3() + Vec3::Y * lift;
-        let rot = Quat::from_rotation_y(time * 2.0 + o.phase);
-        push_cuboid(
-            out,
-            &c,
-            &|v: Vec3| rel + rot * (v / 16.0),
-            rot,
-            ([255, 255, 0, 220], 0),
-            ([0.0; 3], 0.0),
-            i as f32,
-        );
-    }
-}
 
 const FIRE: [f32; 3] = [255.0, 120.0, 30.0];
 

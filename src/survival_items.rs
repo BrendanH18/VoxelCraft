@@ -348,7 +348,7 @@ pub fn throw_held(item_use: ItemUse<'_>, entities: &mut Entities) -> bool {
         return false;
     }
     let carry = if player.on_ground { player.vel.with_y(0.0) } else { player.vel };
-    entities.throw_projectile(held.item, owner, player.eye(), player.forward().as_dvec3(), carry);
+    entities.throw_stack(&held, owner, player.eye(), player.forward().as_dvec3(), carry);
     if !creative {
         inventory.take_one(slot);
     }

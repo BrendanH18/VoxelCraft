@@ -10,6 +10,7 @@ use glam::Vec3;
 
 mod beams_and_wolves;
 mod custom_mobs;
+mod flying;
 
 pub(super) fn join(dir: &Path, host: &mut Game, name: &str) -> Game {
     let address = host.lan.host.as_ref().unwrap().address;

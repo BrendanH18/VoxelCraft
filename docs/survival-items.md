@@ -89,6 +89,9 @@ Cooked cod and salmon smelt from the raw fish. The hook bobs on Java's per-tick
 spring and snags the first mob it touches (box widened by 0.3); it then rides the
 mob at 80% of its height and reeling pulls the mob a tenth of the way to the
 player per tick and costs five uses (items on the ground are not hookable yet).
+Since v1.14 a line runs from the hook to the rod, for every player's rod, and
+a bite pulls the hook under as Java's does
+([record](verification/2026-12-23-v1.14-track-19-flying.md)).
 The rows are checked against `tests/fixtures/java/26.3/fishing.json`.
 - https://raw.githubusercontent.com/mahtomedi/minecraft/main/src/main/java/net/minecraft/world/entity/projectile/FishingHook.java
 - Java 26.3 server `data/minecraft/loot_table/gameplay/fishing*.json`
@@ -168,7 +171,9 @@ potion craft eight matching tips. Thrown lingering potions create shrinking
 clouds with a ten-tick wait, 600-tick duration and quarter-length effects.
 Phantom membranes (existing item 1020) brew Slow Falling. Cloud cooldowns and
 potion components persist; dragon breath is new item 1333. See [hostiles evidence](verification/2026-11-04-v0.15-hostiles.md)
-for the tested slice and remaining parity gaps.
+for the tested slice and remaining parity gaps. Since v1.14 a brewed tipped
+arrow in flight looks like a plain one, as in Java 26.4.1
+([why](verification/2026-12-23-v1.14-track-19-flying.md#what-each-looks-like-now)).
 
 Suspicious stew (v0.14 item 1300) comes from a flower-fed brown mooshroom or
 shapeless crafting with a bowl, any two mushrooms and a supported

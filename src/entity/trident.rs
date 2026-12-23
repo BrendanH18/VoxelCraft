@@ -80,6 +80,9 @@ pub struct Trident {
     last_block: Option<Block>,
     /// Pointing direction for rendering, kept once stuck.
     pub dir: Vec3,
+    /// v1.14 Track 19: `dir` when the last tick began, for rendering; zero
+    /// for one that has seen no tick.
+    pub(super) previous_dir: Vec3,
     remainder: f64,
     /// v1.0 gap Track 8b: `remainingFireTicks`. Fire and lava set it alight
     /// (8 and 15 seconds), so does a perched dragon's scales (a second,
@@ -142,6 +145,7 @@ impl Trident {
             deflector: None,
             last_block: None,
             dir: vel.normalize_or(DVec3::X).as_vec3(),
+            previous_dir: Vec3::ZERO,
             remainder: 0.0,
             fire: 0,
             rot: None,
@@ -379,6 +383,13 @@ impl Trident {
         let rot = (yaw + super::projectile::reverse_turn(rng), pitch);
         self.rot = Some(rot);
         self.dir = super::projectile::pointing(rot);
+        self.previous_dir = Vec3::ZERO;
+    }
+
+    /// v1.14 Track 19: which way it points, `alpha` of the way through the
+    /// tick (`getYRot(partialTicks)`, `getXRot(partialTicks)`).
+    pub(super) fn facing(&self, alpha: f32) -> Vec3 {
+        if self.previous_dir == Vec3::ZERO { self.dir } else { self.previous_dir.lerp(self.dir, alpha) }
     }
 
     fn step_move_and_hit<W: MobWorld + ?Sized>(

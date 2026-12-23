@@ -25,6 +25,7 @@ pub fn layer(t: Tex) -> Layer {
         t if water::has(t) => water::layer_of(t),
         // No mob's.
         t if projectiles::has(t) => Layer::Over,
+        t if flying::has(t) => Layer::Over,
         VILLAGER | ZOMBIE_VILLAGER => Layer::Coat { baby: false },
         // The villagers' clothes, professions and badges.
         t if t < RABBIT => Layer::Over,
@@ -221,7 +222,7 @@ mod tests {
     fn layers_follow_javas_paths() {
         for t in 0..COUNT as Tex {
             let path = java_path(t);
-            const OVER: [&str; 18] = [
+            const OVER: [&str; 22] = [
                 "equipment/",
                 "/type/",
                 "/profession",
@@ -240,6 +241,10 @@ mod tests {
                 "stinger",
                 "projectiles/",
                 "ropes",
+                "trident/",
+                "llama_spit",
+                "fishing/",
+                "experience/",
             ];
             let over = OVER.iter().any(|s| path.contains(s));
             let baby = path.ends_with("_baby") || path.ends_with("_small") || path == "sniffer/snifflet";

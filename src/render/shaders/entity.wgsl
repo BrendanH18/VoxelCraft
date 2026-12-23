@@ -140,6 +140,20 @@ fn skin_texel(uv: vec2<f32>, skins: vec4<u32>, color: vec4<f32>, wrap: u32) -> v
     return select(out, out * vec4<f32>(tint, 1.0), dyed);
 }
 
+// v1.14 Track 19: flags above a textured box's highlight (`skins::GLINT`,
+// `skins::ONE_SIDED`).
+const SKIN_GLINT: u32 = 64u;
+const SKIN_ONE_SIDED: u32 = 128u;
+// The glint a held item takes, `glint` in block_model.wgsl: `uv` runs 0..1
+// across 16 texels.
+fn skin_glint(uv: vec2<f32>) -> vec3<f32> {
+    let a = uv.x * 0.985 + uv.y * 0.174;
+    let b = uv.y * 0.985 - uv.x * 0.174;
+    let s1 = 0.5 + 0.5 * sin(6.2832 * (a * 0.7 - g.sun.w / 27.5) + b * 2.0);
+    let s2 = 0.5 + 0.5 * sin(6.2832 * (a * 1.3 + b * 0.6 + g.sun.w / 7.5));
+    return vec3<f32>(0.5, 0.25, 0.8) * (0.16 + (pow(s1, 6.0) * 0.55 + pow(s2, 8.0) * 0.45) * 0.7);
+}
+
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
@@ -285,7 +299,8 @@ fn vs_skinned(
         shade = select(shade_z.x, shade_z.y, positive);
     }
     let p = lo.xyz + (hi.xyz - lo.xyz) * t;
-    let pos = vec3<f32>(dot(row0.xyz, p) + row0.w, dot(row1.xyz, p) + row1.w, dot(row2.xyz, p) + row2.w);
+    var pos = vec3<f32>(dot(row0.xyz, p) + row0.w, dot(row1.xyz, p) + row1.w, dot(row2.xyz, p) + row2.w);
+    let flags = u32(round(shade_z.w * 255.0));
     // v1.14 Track 13: a box without thickness (a fin, a gill) is often
     // painted on one face and seen from both sides. It takes the shade of
     // the side the eye is on, as `entity.fsh` picks `vertexPerFaceColorBack`
@@ -295,6 +310,9 @@ fn vs_skinned(
         normal = select(-normal, normal, positive);
         let at = vec3<f32>(dot(row0.xyz, lo.xyz) + row0.w, dot(row1.xyz, lo.xyz) + row1.w, dot(row2.xyz, lo.xyz) + row2.w);
         if dot(normal, at) > 0.0 {
+            // v1.14 Track 19: or isn't drawn from behind at all
+            // (`entityCutoutCull`): its corners fall on one point.
+            if (flags & SKIN_ONE_SIDED) != 0u { pos = at; }
             if axis == 0u {
                 shade = select(shade_xy.y, shade_xy.x, positive);
             } else if axis == 1u {
@@ -308,9 +326,10 @@ fn vs_skinned(
     out.torch = light.y;
     out.material = 11u;
     // The net's wrap width (`skin_texel`), above its mirror bit, and from
-    // bit 16 Surface Detail's highlight (`SkinnedBox::shade[7]`).
+    // bit 16 `SkinnedBox::shade[7]`: Surface Detail's highlight and the
+    // `SKIN_` flags.
     let wrap = floor(net.w * 0.5);
-    out.layer = u32(wrap) | (u32(round(shade_z.w * 255.0)) << 16u);
+    out.layer = u32(wrap) | (flags << 16u);
     out.clip = g.view_proj * vec4<f32>(pos, 1.0);
     out.uv = skin_uv(face, t, vec4<f32>(net.xyz, net.w - 2.0 * wrap), vec2<f32>(lo.w, hi.w));
     out.color = color;
@@ -344,7 +363,7 @@ fn armour_sheen(layer: u32) -> u32 {
 }
 fn actor_sheen(in: VsOut) -> u32 {
     if in.material == 3u { return armour_sheen(in.layer); }
-    if in.material == 11u { return in.layer >> 16u; }
+    if in.material == 11u { return (in.layer >> 16u) & 15u; }
     if (in.material == 0u || in.material == 6u) && in.skins.w <= SHEEN_POLISH { return in.skins.w; }
     return SHEEN_NONE;
 }
@@ -547,6 +566,10 @@ fn entity_color(in: VsOut) -> vec4<f32> {
     if in.material == 3u && in.color.a > 0.5 {
         let stripe = abs(fract(in.uv.x * 0.11 - in.uv.y * 0.11 + g.sun.w * 0.35) - 0.5);
         c += vec3<f32>(0.55, 0.42, 0.9) * smoothstep(0.40, 0.50, 0.5 - stripe);
+    }
+    // v1.14 Track 19: and an enchanted trident in flight.
+    if in.material == 11u && ((in.layer >> 16u) & SKIN_GLINT) != 0u {
+        c += skin_glint(in.uv / 16.0);
     }
     // Material 4 (slime shell) is drawn blended; everything else is opaque
     // (shadows, material 5, returned above).

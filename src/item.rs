@@ -324,6 +324,9 @@ pub enum Sprite {
     /// v1.1 Track 7: a crossbow being loaded, stage 0 to 2 (Java's
     /// `item/crossbow_pulling_0` to `_2`).
     CrossbowPulling(u8),
+    /// v1.14 Track 19: a fishing rod whose line is out (Java's
+    /// `item/fishing_rod_cast`).
+    FishingRodCast,
     /// v1.1 Track 7: a tipped arrow whose head is this potion colour (Java's
     /// `tipped_arrow_head` layer tinted, under `tipped_arrow_base`).
     TintedArrow([u8; 3]),
@@ -2649,8 +2652,8 @@ pub const LATE_STACK_ICONS: u32 = 1;
 /// pulling sprites, the crossbow's three, then a tipped arrow and a
 /// lingering potion for every potion in [`crate::potion::Potion`] order
 /// (Java's tinted layers, baked per potion as the potion and splash potion
-/// icons are).
-pub const TRACK7_ICONS: u32 = 6 + 2 * crate::potion::Potion::COUNT as u32;
+/// icons are). v1.14 Track 19: last, a fishing rod whose line is out.
+pub const TRACK7_ICONS: u32 = 6 + 2 * crate::potion::Potion::COUNT as u32 + 1;
 
 /// The first of [`TRACK7_ICONS`].
 pub fn track7_icon_base() -> u16 {
@@ -2666,8 +2669,15 @@ pub fn track7_sprite(index: u16) -> Option<Sprite> {
         3..=5 => Sprite::CrossbowPulling(i as u8 - 3),
         _ if i < 6 + potions => Sprite::TintedArrow(crate::potion::Potion((i - 6) as u8).colour()),
         _ if i < 6 + 2 * potions => Sprite::LingeringBottle(crate::potion::Potion((i - 6 - potions) as u8).colour()),
+        _ if i < TRACK7_ICONS as u16 => Sprite::FishingRodCast,
         _ => return None,
     })
+}
+
+/// v1.14 Track 19: the sprite `items/fishing_rod.json` draws while its
+/// holder's line is out (`minecraft:fishing_rod/cast`).
+pub fn cast_rod_layer() -> u16 {
+    tex::item_layer(track7_icon_base() + TRACK7_ICONS as u16 - 1)
 }
 
 /// v1.1 Track 7: the sprite Java's `items/bow.json` and `items/crossbow.json`
@@ -3010,6 +3020,7 @@ mod tests {
         assert_eq!(track7_sprite(base), Some(Sprite::BowPulling(0)));
         assert_eq!(track7_sprite(base + 2), Some(Sprite::BowPulling(2)));
         assert_eq!(track7_sprite(base + 5), Some(Sprite::CrossbowPulling(2)));
+        assert_eq!(track7_sprite(tex::item_index(cast_rod_layer()).unwrap()), Some(Sprite::FishingRodCast));
         assert_eq!(track7_sprite(base + TRACK7_ICONS as u16), None);
         assert_eq!(track7_sprite(base - 1), None);
     }

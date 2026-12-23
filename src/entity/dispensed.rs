@@ -242,14 +242,10 @@ impl Entities {
         let Some(config) = dispensing::projectile(stack.item) else { return false };
         let pos = block.as_dvec3() + DVec3::splat(0.5) + dispensing::projectile_offset(stack.item, step);
         if let Some(kind) = super::thrown::Kind::from_item(stack.item) {
-            self.thrown.push(super::thrown::Thrown::dispensed(
-                kind,
-                pos,
-                step.as_dvec3(),
-                config.power,
-                config.uncertainty,
-                &mut self.rng,
-            ));
+            let step = step.as_dvec3();
+            let thrown =
+                super::thrown::Thrown::dispensed(kind, pos, step, config.power, config.uncertainty, &mut self.rng);
+            self.thrown.push(thrown.of(&stack));
             self.sculk.shot(pos, crate::world::vibration::EventSource::NONE);
             return true;
         }
@@ -261,8 +257,7 @@ impl Entities {
         let vel = super::thrown::shot_movement(step.as_dvec3(), config.power, config.uncertainty, &mut self.rng) * 20.0;
         let mut thrown = super::potion::ThrownPotion::new(potion, None, pos, vel);
         thrown.lingering = lingering;
-        thrown.own = super::brew::own(&stack);
-        self.potions.push(thrown);
+        self.potions.push(thrown.of(&stack));
         self.sculk.shot(pos, crate::world::vibration::EventSource::NONE);
         true
     }
@@ -273,14 +268,9 @@ impl Entities {
     /// (arrows, fire charges, rockets), which keep their `DispenseConfig`.
     pub fn dispense_shot(&mut self, stack: Stack, pos: DVec3, step: IVec3, power: f64, uncertainty: f64) -> bool {
         if let Some(kind) = super::thrown::Kind::from_item(stack.item) {
-            self.thrown.push(super::thrown::Thrown::dispensed(
-                kind,
-                pos,
-                step.as_dvec3(),
-                power,
-                uncertainty,
-                &mut self.rng,
-            ));
+            let thrown =
+                super::thrown::Thrown::dispensed(kind, pos, step.as_dvec3(), power, uncertainty, &mut self.rng);
+            self.thrown.push(thrown.of(&stack));
             self.sculk.shot(pos, crate::world::vibration::EventSource::NONE);
             return true;
         }
@@ -292,8 +282,7 @@ impl Entities {
         let vel = super::thrown::shot_movement(step.as_dvec3(), power, uncertainty, &mut self.rng) * 20.0;
         let mut thrown = super::potion::ThrownPotion::new(potion, None, pos, vel);
         thrown.lingering = lingering;
-        thrown.own = super::brew::own(&stack);
-        self.potions.push(thrown);
+        self.potions.push(thrown.of(&stack));
         self.sculk.shot(pos, crate::world::vibration::EventSource::NONE);
         true
     }

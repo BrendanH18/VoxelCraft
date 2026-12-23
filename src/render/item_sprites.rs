@@ -1370,12 +1370,26 @@ pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
                 shaded(&lure, x, y, c, 0.08)
             }
         }
-        Sprite::FishingRod => {
-            let stick = (x + y).abs_diff(16) <= 1 && (2..=13).contains(&x);
-            let line = x == 14 && (3..=11).contains(&y);
-            let hook = (x, y) == (13, 12) || (x, y) == (12, 11);
+        // v1.14 Track 19: cast, the rod alone: its line runs to the hook.
+        Sprite::FishingRod | Sprite::FishingRodCast => {
+            let cast = sprite == Sprite::FishingRodCast;
+            // To the texel `FishingHookRenderer.getPlayerHandPos` ties the
+            // line to in first person. A wrapped grip, a pale tip and a
+            // reel tell it from a stick.
+            let stick = (x + y).abs_diff(16) <= 1 && (2..=14).contains(&x);
+            let line = !cast && x == 14 && (3..=11).contains(&y);
+            let hook = !cast && ((x, y) == (13, 12) || (x, y) == (12, 11));
+            let reel = matches!((x, y), (7, 11) | (6, 12) | (7, 12));
             if stick {
-                Some(tint([150, 104, 60], 1.0))
+                let wood = match x {
+                    2..=5 => [98, 66, 46],
+                    14 => [206, 198, 178],
+                    _ => [158, 110, 64],
+                };
+                // Lit along its upper edge.
+                Some(tint(wood, [1.12, 1.0, 0.8][(x + y - 15) as usize]))
+            } else if reel {
+                Some(tint([140, 144, 150], if (x, y) == (7, 12) { 0.7 } else { 1.0 }))
             } else if line {
                 Some(tint([220, 220, 216], 1.0))
             } else if hook {
@@ -1820,6 +1834,12 @@ mod tests {
         for sprite in [Sprite::FishingRod, Sprite::SteeringStick([214, 112, 28])] {
             assert!(opaque(sprite, 12, 4) && !opaque(sprite, 4, 4), "{sprite:?}");
             assert!((11..=14).any(|x| opaque(sprite, x, 11)), "{sprite:?}");
+        }
+        // v1.14 Track 19: a rod's tip is where `getPlayerHandPos` ties the
+        // line in first person: 14.4 texels along, 1.6 down (Java's reaches
+        // the fourteenth column too).
+        for sprite in [Sprite::FishingRod, Sprite::FishingRodCast] {
+            assert!(opaque(sprite, 14, 1) && !opaque(sprite, 15, 0), "{sprite:?}");
         }
         // The horn's open end at the left, its mouthpiece at the right.
         let height = |x: usize| (0..16).filter(|&y| opaque(Sprite::Horn, x, y)).count();

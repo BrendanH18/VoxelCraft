@@ -35,6 +35,7 @@ mod dimension;
 mod distortion;
 mod doors;
 mod enchanting;
+mod fishing_lines;
 mod flight;
 mod focus_nav;
 mod fov;
@@ -141,6 +142,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Icon, Window, WindowId};
 
 use crate::Args;
+use crate::entity::model::flying::line::{self, Lens};
 use crate::inventory::{Inventory, Stack};
 use crate::item::Item;
 use crate::player::{MoveInput, Player};
@@ -3435,6 +3437,7 @@ impl Game {
         // v1.0 second gap round R5: the off-hand's stack and draw; v1.14
         // Track 7: whatever either hand uses.
         self.hand.follow(&self.session, self.body.actions.selected);
+        self.hand.fishing = self.mobs.entities.has_bobber(self.own_id());
         self.hand.update(
             dt as f32,
             self.held_item(),
@@ -3551,7 +3554,13 @@ impl Game {
         let caster_light =
             scene.caster_light(&self.settings, camera, self.renderer.sun_supported && self.dimension.has_sky());
         let visible = crate::render::pose_filter(forward, view_effect, fov_y, viewports[0], caster_light);
-        let sight = crate::entity::model::MobView { forward, visible: Some(&visible) };
+        // v1.14 Track 19: what flies takes the light of its place, and a
+        // hook hangs from its rod.
+        let light = |pos| fishing_lines::light_at(&self.world, pos);
+        let sight = crate::entity::model::MobView { forward, visible: Some(&visible), light: Some(&light) };
+        let vp = viewports[0];
+        let in_hand = self.camera.first_person().then(|| self.in_hand(eye, forward, &vp));
+        let lines = self.fishing_lines(self.own_id(), in_hand.as_ref(), (camera, &draw), alpha);
         self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, alpha);
         // `Minecraft.shouldEntityAppearGlowing`: Highlight Players.
         let outlined = self.session.mode == GameMode::Spectator && self.held(keys::Action::SpectatorOutlines);
@@ -3563,6 +3572,8 @@ impl Game {
                 .push(voxelcraft::entity::shadow::player(eye - (self.session.player.eye() - self.session.player.pos)));
         }
         let verts = self.mobs.entities.shadows(&self.world, camera, alpha, &casters, self.settings.entity_shadows);
+        let lens = Lens { forward, fov_y, height: vp.height as f32, window: self.renderer.size().0 as f32 };
+        line::build(&lines, camera, &lens, verts);
         push_avatars(&self.world, &others, (camera, forward), fog_end, scene.time, outlined, verts);
         crate::render::signs::text(
             &mut self.mobs.sign_text,

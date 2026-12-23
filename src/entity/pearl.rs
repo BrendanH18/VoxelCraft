@@ -4,6 +4,9 @@
 
 use glam::DVec3;
 
+use crate::inventory::Stack;
+use crate::item::Item;
+
 use super::projectile_tick::ProjectileTick;
 use super::{EntityEvent, PlayerId, Rng};
 
@@ -38,9 +41,33 @@ pub struct Pearl {
     /// v1.0 second gap round R8b: ticks until it can use a portal again
     /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
     pub portal_cooldown: u16,
+    /// v1.14 Track 19: the stack thrown, where it is more than a pearl
+    /// ([`super::brew::kept`]). Saved as `item`, only then.
+    pub(super) own: Option<Stack>,
 }
 
 impl Pearl {
+    /// v1.14 Track 19: thrown from `stack`.
+    pub(super) fn of(mut self, stack: &Stack) -> Self {
+        self.own = super::brew::kept(stack, Stack::new(Item::ENDER_PEARL, 1));
+        self
+    }
+
+    /// v1.14 Track 19: the stack it is drawn as (`getItem`).
+    pub(super) fn shown(&self) -> Stack {
+        self.own.unwrap_or_else(|| Stack::new(Item::ENDER_PEARL, 1))
+    }
+
+    /// v1.14 Track 19: `Entity.tickCount`, for how it is drawn.
+    pub(super) fn ticks(&self) -> u32 {
+        (self.age * 20.0).round() as u32
+    }
+
+    /// v1.14 Track 19: a guest's copy, `ticks` old.
+    pub(super) fn set_ticks(&mut self, ticks: u32) {
+        self.age = ticks as f32 / 20.0;
+    }
+
     /// v1.0 final F11: the end of `ThrownEnderpearl.tick`: the chunk to
     /// (re)place its owner's `ENDER_PEARL` ticket at
     /// (`registerAndUpdateEnderPearlTicket`, radius 2, which also resets
@@ -62,14 +89,16 @@ impl Pearl {
     /// `ServerPlayer.saveEnderPearls` keeps it.
     pub fn save(&self) -> serde_json::Value {
         use super::saved_projectiles::v3;
-        serde_json::json!({
+        let mut v = serde_json::json!({
             "owner": self.owner.0,
             "pos": v3(self.pos),
             "motion": v3(self.vel),
             "age": self.age,
             "fire": self.fire,
             "portal_cooldown": self.portal_cooldown,
-        })
+        });
+        super::brew::save(self.own, &mut v);
+        v
     }
 
     pub fn load(v: &serde_json::Value) -> Option<Self> {
@@ -85,6 +114,7 @@ impl Pearl {
             ticket_timer: 0,
             ticket_chunk: None,
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
+            own: super::brew::saved(v),
         })
     }
 
@@ -110,6 +140,7 @@ impl Pearl {
             ticket_timer: 0,
             ticket_chunk: None,
             portal_cooldown: 0,
+            own: None,
         }
     }
 
@@ -129,6 +160,7 @@ impl Pearl {
             ticket_timer: 0,
             ticket_chunk: None,
             portal_cooldown: 0,
+            own: None,
         }
     }
 

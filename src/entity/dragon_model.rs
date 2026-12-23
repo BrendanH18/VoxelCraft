@@ -8,6 +8,7 @@ use glam::{DVec3, IVec3, Quat, Vec3};
 
 use super::crystal::Crystals;
 use super::dragon::{DEATH_TICKS, Dragon, Fight, Phase, Wild};
+use super::model::flying::Scene;
 use super::model::{
     Cuboid, EntityMesh, EntityVertex, Flight, HISTORY, Rgb, build_dragon, build_dragon_fireballs, cube, push_cuboid,
 };
@@ -46,20 +47,12 @@ fn plate(out: &mut EntityMesh, rel: Vec3) {
 }
 
 /// Healing beams, the dragon, its fireballs and breath.
-pub fn build_fight(
-    fight: &Fight,
-    crystals: &Crystals,
-    through: Option<Key>,
-    camera: DVec3,
-    forward: Vec3,
-    time: f32,
-    alpha: f64,
-    out: &mut EntityMesh,
-) {
+pub fn build_fight(fight: &Fight, crystals: &Crystals, through: Option<Key>, scene: &Scene<'_>, out: &mut EntityMesh) {
+    let Scene { camera, time, alpha, .. } = *scene;
     if let Some(d) = fight.dragon.as_ref().filter(|_| through != Some(Key::Dragon)) {
         dragon(d, fight.podium, crystals, camera, time, alpha, out);
     }
-    build_dragon_fireballs(&fight.fireballs, camera, forward, alpha, out);
+    build_dragon_fireballs(&fight.fireballs, camera, scene.sight.forward, alpha, out);
     build_gateway_beams(fight, camera, time, out);
 }
 
@@ -170,22 +163,14 @@ impl TexturedBeam {
 }
 
 /// v1.0 Track 7: the dragons no fight owns, drawn like the fight's.
-pub fn build_wild(
-    wild: &Wild,
-    crystals: &Crystals,
-    through: Option<Key>,
-    camera: DVec3,
-    forward: Vec3,
-    time: f32,
-    alpha: f64,
-    out: &mut EntityMesh,
-) {
+pub fn build_wild(wild: &Wild, crystals: &Crystals, through: Option<Key>, scene: &Scene<'_>, out: &mut EntityMesh) {
+    let Scene { camera, time, alpha, .. } = *scene;
     let undrawn = |i: usize| through == Some(Key::Passing(Passing::Dragon(i)));
     for (_, w) in wild.dragons.iter().enumerate().filter(|&(i, _)| !undrawn(i)) {
         // `EndPodiumFeature.getLocation` of a dragon with no fight.
         dragon(&w.dragon, IVec3::ZERO, crystals, camera, time, alpha, out);
     }
-    build_dragon_fireballs(&wild.fireballs, camera, forward, alpha, out);
+    build_dragon_fireballs(&wild.fireballs, camera, scene.sight.forward, alpha, out);
 }
 
 /// One dragon and the beam of the crystal healing it. `podium` is the exit

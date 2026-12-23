@@ -28,7 +28,8 @@ const MAX_FLIGHT: f32 = 30.0;
 pub struct ThrownPotion {
     pub potion: Potion,
     /// v1.14 Track 6: the stack thrown, where it holds more than `potion`
-    /// ([`super::brew`]).
+    /// ([`super::brew`]); Track 19: or is more in any way
+    /// ([`super::brew::kept`]).
     pub own: Option<crate::inventory::Stack>,
     pub lingering: bool,
     /// The throwing player; witches throw with `None`.
@@ -68,6 +69,36 @@ pub fn aim_up(dir: DVec3) -> DVec3 {
 type Brew = (Potion, Option<crate::inventory::Stack>);
 
 impl ThrownPotion {
+    /// v1.14 Track 19: `Entity.tickCount`, for how it is drawn.
+    pub(super) fn ticks(&self) -> u32 {
+        (self.age * 20.0).round() as u32
+    }
+
+    /// v1.14 Track 19: a guest's copy, `ticks` old.
+    pub(super) fn set_ticks(&mut self, ticks: u32) {
+        self.age = ticks as f32 / 20.0;
+    }
+
+    /// v1.14 Track 19: the stack it is drawn as (`getItem`). A guest knows
+    /// only the colour of contents of their own, on a splash potion.
+    pub(super) fn shown(&self) -> crate::inventory::Stack {
+        use crate::inventory::Stack;
+        use crate::item::Item;
+        match (self.own, self.lingering) {
+            (Some(own), true) => Stack { item: Item::LINGERING_POTION, ..own },
+            (Some(own), false) => own,
+            (None, true) => Stack::lingering_potion(self.potion),
+            (None, false) => Stack::new(Item::splash_potion(self.potion), 1),
+        }
+    }
+
+    /// v1.14 Track 19: thrown from `stack`, whose potion it already has.
+    pub(super) fn of(mut self, stack: &crate::inventory::Stack) -> Self {
+        self.own = None;
+        self.own = super::brew::kept(stack, self.shown());
+        self
+    }
+
     /// The colour of its liquid and of its splash (`PotionContents.getColor`).
     pub fn colour(&self) -> [u8; 3] {
         super::brew::colour(self.own).unwrap_or_else(|| self.potion.colour())
@@ -113,7 +144,7 @@ impl ThrownPotion {
         Some(Self {
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             potion: Potion::from_id(v["potion"].as_str()?)?,
-            own: super::brew::load(v),
+            own: super::brew::saved(v),
             lingering: v["lingering"].as_bool().unwrap_or(false),
             owner: v["owner"].as_u64().and_then(|u| u32::try_from(u).ok()).map(PlayerId),
             thrower: v["thrower"].as_u64().and_then(|u| u32::try_from(u).ok()),
@@ -331,7 +362,7 @@ impl ThrownPotion {
             tick.events.push(EntityEvent::LingeringCloud {
                 pos: self.pos,
                 potion: self.potion,
-                own: self.own,
+                own: self.own.and_then(|s| super::brew::own(&s)),
                 owner: self.owner,
             });
         } else {

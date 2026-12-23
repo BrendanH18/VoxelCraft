@@ -450,15 +450,14 @@ fn transformed_vertices(
         let n = t.transform_vector3(normal).normalize_or_zero();
         let vertical = if n.y > 0.0 { FACE_SHADE[2] } else { FACE_SHADE[3] };
         let shade = n.y * n.y * vertical + n.x * n.x * FACE_SHADE[0] + n.z * n.z * FACE_SHADE[4];
-        for i in [0, 1, 2, 2, 3, 0] {
-            out.push(BlockVertex {
-                pos: t.transform_point3(corners[i]).to_array(),
-                uv: uv[i],
-                layer: layer as u32,
-                light: [m.sky_light, shade, m.block_light],
-                tint,
-            });
-        }
+        let v = std::array::from_fn::<_, 4, _>(|i| BlockVertex {
+            pos: t.transform_point3(corners[i]).to_array(),
+            uv: uv[i],
+            layer: layer as u32,
+            light: [m.sky_light, shade, m.block_light],
+            tint,
+        });
+        out.extend_from_slice(&[v[0], v[1], v[2], v[2], v[3], v[0]]);
     };
     // v1.0 gap track 6d: a hand holds the trident's and spyglass's in-hand models.
     let hand = |c| c == voxelcraft::content::item_models::Context::ThirdPersonRightHand;
@@ -1043,5 +1042,67 @@ mod tests {
             assert!(v.opaque.iter().all(|vert| !is_pattern_layer(vert.layer)));
             assert!(v.translucent.iter().all(|vert| is_pattern_layer(vert.layer)));
         }
+    }
+
+    /// v1.14 Track 19: how long the item pass takes over 500 of each thing
+    /// that flies as its item, beside 500 dropped ones. Run it with
+    /// `--ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement"]
+    fn time_to_place_500_flying_items() {
+        use crate::entity::Entities;
+        use crate::entity::in_flight::InFlight;
+        let mut masks = super::super::hand::SpriteMasks::default();
+        for what in ["snowball", "ender_pearl", "splash_potion:poison", "eye_of_ender", "firework_rocket"] {
+            let things: Vec<_> = (0..500)
+                .map(|i| InFlight {
+                    what: what.to_owned(),
+                    at: DVec3::new((i % 25) as f64 - 12.0, (i / 25 % 5) as f64 - 2.0, -6.0 - (i / 125) as f64 * 3.0),
+                    dir: DVec3::X,
+                    burning: false,
+                })
+                .collect();
+            let mut e = Entities::new(1);
+            assert!(e.hold_in_flight(&things, |_| crate::entity::PlayerId::HOST).is_empty());
+            let (mut best, mut count) = (f64::MAX, 0);
+            for _ in 0..60 {
+                let mesh = e.mesh(&Default::default(), DVec3::ZERO, Vec3::NEG_Z, 128.0, 0.0, 1.0);
+                assert_eq!(mesh.held_items().len(), 500);
+                let start = std::time::Instant::now();
+                let models: Vec<_> = mesh.held_items().iter().map(held_model).collect();
+                let v = vertices(&models, DVec3::ZERO, 0.0, &mut masks);
+                best = best.min(start.elapsed().as_secs_f64());
+                count = v.opaque.len() + v.translucent.len();
+            }
+            println!("{what:>22}: {:7.1} us, {count} vertices", best * 1e6);
+        }
+        let dropped = |i: i32| BlockModel {
+            loose: None,
+            min: DVec3::new(f64::from(i % 25) - 12.0, 0.0, -6.0),
+            size: 0.5,
+            block: Block::AIR,
+            sky_light: 1.0,
+            block_light: 0.0,
+            yaw: 1.0,
+            icon: crate::item::stack_flat_layer(&voxelcraft::inventory::Stack::new(crate::item::Item::SNOWBALL, 1)),
+            orient: None,
+            tint: [255; 4],
+            patterns: None,
+            lid: None,
+            swing: None,
+            glint: false,
+            translucent: false,
+            mesh: None,
+            transform: None,
+        };
+        let mut best = f64::MAX;
+        for _ in 0..60 {
+            let start = std::time::Instant::now();
+            let models: Vec<_> = (0..500).map(dropped).collect();
+            let v = vertices(&models, DVec3::ZERO, 0.0, &mut masks);
+            std::hint::black_box(&v.opaque);
+            best = best.min(start.elapsed().as_secs_f64());
+        }
+        println!("{:>22}: {:7.1} us", "dropped snowball", best * 1e6);
     }
 }

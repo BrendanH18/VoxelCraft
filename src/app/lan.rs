@@ -447,7 +447,8 @@ pub(super) struct Lan {
     /// v1.0 R17d: the world's default game mode changed while guests'
     /// packets were being handled; players are put into it afterwards.
     pub enforce_mode: bool,
-    id: u32,
+    /// The entity id this guest's host gave it.
+    pub(super) id: u32,
     sequence: u32,
     /// Inputs the host hasn't acknowledged, each with what the use button
     /// was doing when sampled (a replay must not re-predict item use from a

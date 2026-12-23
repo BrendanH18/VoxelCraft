@@ -8,6 +8,7 @@ use glam::DVec3;
 
 use super::Game;
 use super::agents::Bot;
+use crate::entity::model::flying::line::{self, Lens};
 use crate::render::ui::{Ui, UiVertex, WHITE};
 use crate::render::{Frame, FrameParams, Viewport};
 use voxelcraft::session::PlayerSession;
@@ -484,6 +485,7 @@ impl Game {
             // LAN client the use comes from the host's snapshot
             // (`PlayerSession::show_using`).
             bot.hand.follow(&a.session, a.selected);
+            bot.hand.fishing = self.mobs.entities.has_bobber(bot.id);
             bot.hand.update(
                 dt,
                 a.inventory.get(a.selected).map(|s| s.item),
@@ -610,7 +612,10 @@ impl Game {
             let caster_light =
                 scene.caster_light(&self.settings, camera, self.renderer.sun_supported && self.dimension.has_sky());
             let visible = crate::render::pose_filter(forward, view_effect, fov_y, vp, caster_light);
-            let sight = crate::entity::model::MobView { forward, visible: Some(&visible) };
+            let light = |pos| super::fishing_lines::light_at(&self.world, pos);
+            let sight = crate::entity::model::MobView { forward, visible: Some(&visible), light: Some(&light) };
+            let in_hand = bot.camera.first_person().then(|| self.in_hand(eye, forward, &vp));
+            let lines = self.fishing_lines(bot.id, in_hand.as_ref(), (camera, &draw), scene.alpha);
             self.mobs.entities.seen_through = through;
             self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, scene.alpha);
             // v0.18 Track 6: ground shadows, for the players drawn in this view too.
@@ -621,6 +626,8 @@ impl Game {
             }
             let shadows = self.settings.entity_shadows;
             let verts = self.mobs.entities.shadows(&self.world, camera, scene.alpha, &casters, shadows);
+            let window = self.renderer.size().0 as f32;
+            line::build(&lines, camera, &Lens { forward, fov_y, height: vp.height as f32, window }, verts);
             super::push_avatars(&self.world, &others, (camera, forward), fog_end, scene.time, false, verts);
             crate::render::signs::text(
                 &mut self.mobs.sign_text,
@@ -873,6 +880,7 @@ impl Game {
             spectator: (a.session.mode == super::GameMode::Spectator)
                 .then(|| self.pads.spectator_bar(name).unwrap_or(&NO_MENU)),
             pops: &bot.view.pops,
+            hand: &bot.hand,
         };
         // Screens cover the hotbar, as Minecraft's do.
         if self.pad_menu(name).is_none() {

@@ -126,6 +126,8 @@ pub(super) struct HudPlayer<'a> {
     pub spectator: Option<&'a super::spectator::Bar>,
     /// v1.14 Track 7: the slots whose stacks have just arrived.
     pub pops: &'a super::view::Pops,
+    /// v1.14 Track 19: what they use, for how its slot shows it.
+    pub hand: &'a super::hand::HandAnim,
 }
 
 impl Game {
@@ -363,6 +365,7 @@ impl Game {
             locator: Some(self.host_bar_view()),
             spectator: (self.session.mode == GameMode::Spectator).then(|| self.spectator_bar()),
             pops: &self.view.pops,
+            hand: &self.hand,
         };
         let y0 = self.bar_ui(ui, &hud, now);
         let sw = ui.size().0;
@@ -496,7 +499,11 @@ impl Game {
     /// for a moment when it arrives; its count and bar stay still.
     fn slot_ui(&self, ui: &mut Ui, hud: &HudPlayer, slot: usize, (x, y): (f32, f32), stack: Stack) {
         let start = ui.verts.len();
-        draw_model(ui, x, y, stack, hud.dial);
+        let of = (slot != super::view::Pops::OFFHAND).then_some(slot);
+        match hud.hand.slot_icon(hud.inventory, hud.selected, of) {
+            Some(layer) => draw_flat(ui, (x, y), 16.0, &stack, layer),
+            None => draw_model(ui, x, y, stack, hud.dial),
+        }
         hud.pops.squash(slot, self.clock.alpha() as f32, ui, start, (x + 1.0, y + 1.0));
         draw_decorations(ui, x, y, stack, hud.survival);
     }
@@ -763,6 +770,17 @@ impl Game {
         look
     }
 
+    /// v1.14 Track 19: what this player's hand is using, in its own slot of
+    /// the open screen.
+    fn used_slot_icon(&self, slot: SlotRef) -> Option<u16> {
+        let slot = match slot {
+            SlotRef::Inventory(i) => Some(i),
+            SlotRef::Offhand => None,
+            _ => return None,
+        };
+        self.hand.slot_icon(&self.session.inventory, self.body.actions.selected, slot)
+    }
+
     /// Item icon, durability bar and stack count in an 18x18 slot at (x, y).
     pub(super) fn stack_ui(&self, ui: &mut Ui, x: f32, y: f32, stack: Stack) {
         draw_stack(ui, x, y, stack, self.session.mode.is_survival(), self.dial_of(&self.session.player));
@@ -1019,17 +1037,21 @@ pub(super) fn draw_model_sized(ui: &mut Ui, x: f32, y: f32, size: f32, stack: St
     }
     match (crate::item::model_block(&stack), layer) {
         (Some(block), _) => ui.block_icon(x + px, y + px, size, block, stack.has_foil()),
-        (None, Some(layer)) => {
-            // A flat item's GUI transform only moves it (the amethyst buds
-            // sit two pixels up).
-            let t = voxelcraft::content::item_display::of(&stack).gui.translation;
-            let (x, y) = (x + px + t[0] * px, y + px - t[1] * px);
-            ui.icon(x, y, size, layer, crate::entity::wolf_armor::item_tint(stack));
-            if stack.has_foil() {
-                glint(ui, x, y, size, layer);
-            }
-        }
+        (None, Some(layer)) => draw_flat(ui, (x, y), size, &stack, layer),
         (None, None) => {}
+    }
+}
+
+/// [`draw_model_sized`] of a flat item that shows `layer`.
+pub(super) fn draw_flat(ui: &mut Ui, (x, y): (f32, f32), size: f32, stack: &Stack, layer: u16) {
+    let px = size / 16.0;
+    // A flat item's GUI transform only moves it (the amethyst buds sit two
+    // pixels up).
+    let t = voxelcraft::content::item_display::of(stack).gui.translation;
+    let (x, y) = (x + px + t[0] * px, y + px - t[1] * px);
+    ui.icon(x, y, size, layer, crate::entity::wolf_armor::item_tint(*stack));
+    if stack.has_foil() {
+        glint(ui, x, y, size, layer);
     }
 }
 
@@ -1594,6 +1616,9 @@ impl Game {
                 if let Some(chosen) = chosen {
                     let dial = self.dial_of(&self.session.player);
                     super::bundles::draw_open_bundle(ui, x, y, stack, chosen, dial);
+                } else if let Some(layer) = self.used_slot_icon(r).filter(|_| dragged.is_none()) {
+                    draw_flat(ui, (x, y), 16.0, &stack, layer);
+                    draw_decorations(ui, x, y, stack, true);
                 } else if matches!(self.body.container, Container::Trading(_)) {
                     draw_stack(ui, x, y, stack, true, self.dial_of(&self.session.player));
                 } else if dragged.is_some_and(|(.., full)| *full) {

@@ -889,6 +889,10 @@ reproducible before/after scenes. Groups include the following.
   invisible one still wears. The ignored `mob_skins::sheet` test draws
   chosen models from five sides without a GPU. Set `VC_MOB_SHEET` to
   the looks and `VC_MOB_SHEET_OUT` to the PNG's path.
+- `flying` holds everything that flies still: arrows and tridents, thrown
+  items, experience orbs, arrows stuck in a player, and fishing lines in
+  first and third person, from the side and in split screen (v1.14 Track
+  19).
 - In `ui`, compare `portrait-survival`, `portrait-book` and
   `portrait-creative` with their `-queued` variants. The latter opt in
   to Queue Notices. These six scenes use one 1280 × 720 view each.
@@ -924,8 +928,17 @@ a totem that far through its turn over the view, with its burst;
 `players[,name=ms...]` holds the Tab list open with those latencies;
 `hotbar,text` shows the selected stack just arrived, with its name and
 that action bar message; `saving` shows the autosave indicator; `asleep` lies the player down;
-`sneak,player` has another player sneak; and `distortion,percent` sets
-Distortion Effects. `--turn <degrees per second>`
+`sneak,player` has another player sneak; `distortion,percent` sets
+Distortion Effects and `fov_effects,percent` FOV Effects (a `--pose`
+player flies, which widens the view); `stuck,count[,player]` sticks arrows in this player or
+another; and `fly,what,x,y,z[,dx,dy,dz][,fire]` (v1.14 Track 19) holds
+something that flies there, pointed that way, on fire or not: `arrow` (or
+`arrow:shaking`), `spectral_arrow`, `tipped_arrow`, `trident` (or
+`trident:glint`), `snowball`, `egg`, `egg:blue`, `egg:brown`, `ice_ball`,
+`experience_bottle`, `ender_pearl`, `eye_of_ender`, `splash_potion:id`,
+`lingering_potion:id`, `firework_rocket` (or `firework_rocket:shot`),
+`llama_spit`, `wind_charge`, `experience_orb:value` and `fishing_bobber`,
+this player's line or `fishing_bobber:player`'s. `--turn <degrees per second>`
 (capture-only) turns the camera into the captured frame: the frame before
 it is drawn turned back by about one frame's turn, and the capture keeps
 the `--pose` view, so motion blur and temporal smoothing show a camera in

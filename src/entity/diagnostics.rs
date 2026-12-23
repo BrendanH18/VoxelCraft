@@ -30,7 +30,6 @@ impl Entities {
             ("entities.firework_twinkles", self.firework_twinkles.len()),
             ("entities.charged_blasts", self.charged_blasts.len()),
             ("entities.item_spawners", self.item_spawners.len()),
-            ("entities.puffs", self.puffs.len()),
             ("entities.lightning", self.lightning.len()),
             ("entities.tnt", self.tnt.len()),
             ("entities.minecarts", self.minecarts.len()),

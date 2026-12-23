@@ -452,7 +452,13 @@ voxelcraft [options]
                     use,ticks[,off][,player] the held item in use for so long;
                     totem,ticks a totem spinning; players[,name=ms...] the
                     Tab list; hotbar,text; saving; asleep; sneak,player;
-                    distortion,percent the Distortion Effects option
+                    distortion,percent the Distortion Effects option;
+                    fov_effects,percent the FOV Effects option;
+                    fly,what,x,y,z[,dx,dy,dz][,fire] something held in the
+                    air, as arrow, trident:glint, splash_potion:poison,
+                    firework_rocket:shot, experience_orb:40 or
+                    fishing_bobber:player; stuck,count[,player] arrows
+                    stuck in a player
   --ride name      ride a scripted boat or saddled/tamed animal (screenshots)
   --spawn kind,x,y,z[,material[,glint]]
                     spawn a mob once loaded (repeatable; any mob name, such as

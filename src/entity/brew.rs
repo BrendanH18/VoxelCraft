@@ -22,6 +22,17 @@ pub fn own(stack: &Stack) -> Option<Stack> {
     holds.then_some(Stack { count: 1, ..*stack })
 }
 
+/// v1.14 Track 19: one of `stack`, where it says more than `plain`, the
+/// stack its entity is drawn as anyway. Java's thrown things keep what they
+/// were thrown from and draw, drop and save that
+/// (`ThrowableItemProjectile.getItem`, `EyeOfEnder.getItem`,
+/// `FireworkRocketEntity.getItem`), so what a resource pack models by its
+/// components keeps its model in the air.
+pub(super) fn kept(stack: &Stack, plain: Stack) -> Option<Stack> {
+    let one = Stack { count: 1, ..*stack };
+    (one != plain).then_some(one)
+}
+
 /// `PotionContents.getAllEffects`: the stack's own contents', else
 /// `potion`'s.
 pub(super) fn effects(own: Option<Stack>, potion: Option<Potion>) -> impl Iterator<Item = Active> {
@@ -89,10 +100,11 @@ pub fn for_guests(own: Option<Stack>) -> Option<[u8; 3]> {
     colour(own)
 }
 
-/// A stand-in stack for what [`for_guests`] sent.
+/// A stand-in stack for what [`for_guests`] sent. v1.14 Track 19: an arrow
+/// may send an alpha too ([`super::Arrow::looks_tipped`]).
 pub fn from_host(v: &Value) -> Option<Stack> {
-    let [r, g, b] = [0, 1, 2].map(|i| v[i].as_u64().and_then(|c| u8::try_from(c).ok()));
-    let colour = i32::from_be_bytes([0, r?, g?, b?]);
+    let [r, g, b, a] = [0, 1, 2, 3].map(|i| v[i].as_u64().and_then(|c| u8::try_from(c).ok()));
+    let colour = i32::from_be_bytes([a.unwrap_or(0), r?, g?, b?]);
     let water = Stack::new(Item::splash_potion(Potion::WATER), 1);
     water.with_own("potion_contents", Some(&json!({ "custom_color": colour }))).ok()
 }

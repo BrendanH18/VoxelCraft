@@ -64,6 +64,7 @@ pub mod happy_ghast;
 pub mod holder;
 pub mod hostiles;
 pub mod illager;
+pub mod in_flight;
 pub mod item;
 pub mod jockeys;
 pub mod land_air_look;
@@ -1090,16 +1091,6 @@ pub fn clear_line<W: BlockSource + ?Sized>(world: &W, from: DVec3, to: DVec3) ->
     mob::line_of_sight(world, from, to)
 }
 
-/// One cube of explosion smoke.
-pub struct Puff {
-    pub pos: DVec3,
-    pub previous_pos: DVec3,
-    vel: DVec3,
-    pub age: f32,
-    pub life: f32,
-    pub size: f32,
-}
-
 /// World queries mobs need beyond plain block access.
 pub trait MobWorld: BlockSource {
     /// Edits since this navigator's cursor, current cursor and history overflow.
@@ -1836,7 +1827,6 @@ pub struct Entities {
     vehicle_viewers: Vec<u32>,
     /// Ominous item spawners over trial chamber fights (see [`trial`]).
     pub item_spawners: Vec<trial::ItemSpawner>,
-    pub puffs: Vec<Puff>,
     pub lightning: Vec<lightning::Bolt>,
     lightning_remainder: f64,
     pub tnt: Vec<tnt::PrimedTnt>,
@@ -2192,7 +2182,6 @@ impl Entities {
             shulker_bullets: Vec::new(),
             vehicle_viewers: Vec::new(),
             item_spawners: Vec::new(),
-            puffs: Vec::new(),
             lightning: Vec::new(),
             lightning_remainder: 0.,
             tnt: Vec::new(),
@@ -2576,7 +2565,7 @@ impl Entities {
 
     /// Snapshot positions and advance entity simulation on Normal difficulty.
     /// Return events for the caller to apply world edits, damage, loot and sounds.
-    /// Hurts and flings mobs caught in an explosion, and puffs smoke. Call
+    /// Hurts and flings mobs caught in an explosion. Call
     /// it before the blast breaks any blocks: Java hurts entities first, so
     /// the walls about to go still shield them.
     pub fn explode<W: BlockSource + ?Sized>(&mut self, world: &W, center: DVec3, power: f32) {
@@ -3659,9 +3648,11 @@ impl Entities {
         }
         for a in &mut self.arrows {
             a.previous_pos = a.pos;
+            a.previous_dir = a.dir;
         }
         for t in &mut self.tridents {
             t.previous_pos = t.pos;
+            t.previous_dir = t.dir;
         }
         for p in &mut self.pearls {
             p.previous_pos = p.pos;
@@ -3671,6 +3662,7 @@ impl Entities {
         }
         for t in &mut self.thrown {
             t.previous_pos = t.pos;
+            t.turn = t.turn.map(|[_, now]| [now; 2]);
         }
         for b in &mut self.bobbers {
             b.previous_pos = b.pos;
@@ -3692,9 +3684,6 @@ impl Entities {
         }
         for t in &mut self.tnt {
             t.previous_pos = t.pos;
-        }
-        for p in &mut self.puffs {
-            p.previous_pos = p.pos;
         }
     }
 
@@ -3739,29 +3728,31 @@ impl Entities {
             m.set_pose_values(pose);
             (m.yaw, m.body_yaw) = (yaw, body);
         }
+        // v1.14 Track 19: what flies, on Java's models and pictures.
+        let scene = model::flying::Scene { camera, sight, view, time, alpha };
         let arrow = watched.and_then(|k| if let targets::Key::Arrow(i) = k { Some(i) } else { None });
         for run in all_but(arrow, self.arrows.len()) {
-            model::build_arrows(&self.arrows[run], camera, forward, time, alpha, &mut self.mesh);
+            model::flying::build_arrows(&self.arrows[run], &scene, &mut self.mesh);
         }
         let trident = watched.and_then(|k| if let targets::Key::Trident(i) = k { Some(i) } else { None });
         for run in all_but(trident, self.tridents.len()) {
-            model::build_tridents(&self.tridents[run], camera, forward, time, alpha, &mut self.mesh);
+            model::flying::build_tridents(&self.tridents[run], &scene, &mut self.mesh);
         }
         model::build_fangs(&self.fangs, camera, alpha, &mut self.mesh);
-        model::build_pearls(&self.pearls, camera, alpha, &mut self.mesh);
-        model::build_fireworks(&self.fireworks, camera, alpha, &mut self.mesh);
-        model::build_potions(&self.potions, camera, alpha, &mut self.mesh);
+        model::flying::build_pearls(&self.pearls, &scene, &mut self.mesh);
+        model::flying::build_fireworks(&self.fireworks, &scene, &mut self.mesh);
+        model::flying::build_potions(&self.potions, &scene, &mut self.mesh);
         model::build_clouds(&self.clouds, camera, &mut self.mesh);
         // v1.14 leftovers: what only a spectator's crosshair finds.
         use passing::Passing;
         let passing = watched.and_then(|k| if let targets::Key::Passing(p) = k { Some(p) } else { None });
         let charge = passing.and_then(|p| if let Passing::Thrown(i) = p { Some(i) } else { None });
         for run in all_but(charge, self.thrown.len()) {
-            model::build_thrown(&self.thrown[run.clone()], camera, alpha, &mut self.mesh);
-            model::build_wind_charges(&self.thrown[run], camera, time, alpha, &mut self.mesh);
+            model::flying::build_thrown(&self.thrown[run.clone()], &scene, &mut self.mesh);
+            model::build_wind_charges(&self.thrown[run], &scene, &mut self.mesh);
         }
-        model::build_bobbers(&self.bobbers, camera, alpha, &mut self.mesh);
-        model::build_eyes(&self.eyes, camera, time, alpha, &mut self.mesh);
+        model::flying::build_bobbers(&self.bobbers, &scene, &mut self.mesh);
+        model::flying::build_eyes(&self.eyes, &scene, &mut self.mesh);
         let ball = passing.and_then(|p| if let Passing::Fireball(i) = p { Some(i) } else { None });
         for run in all_but(ball, self.fireballs.len()) {
             model::build_fireballs(&self.fireballs[run], camera, forward, alpha, &mut self.mesh);
@@ -3771,36 +3762,19 @@ impl Entities {
         for run in all_but(bullet, self.shulker_bullets.len()) {
             model::build_shulker_bullets(&self.shulker_bullets[run], camera, time, alpha, &mut self.mesh);
         }
-        // v1.0 gap Track 8d: Java's flame on every other burning projectile
-        // (`displayFireAnimation`) over its box: thrown items, pearls,
-        // potions, rockets, hooks and (below) fireballs (always alight,
-        // `shouldBurn`). Wither skulls and shulker bullets are never `isOnFire`.
-        let burning = self
-            .thrown
-            .iter()
-            .enumerate()
-            .filter(|&(i, t)| t.burning() && charge != Some(i))
-            .map(|(_, t)| (t.previous_pos, t.pos, t.kind.size()))
-            .chain(self.pearls.iter().filter(|p| p.burning()).map(|p| (p.previous_pos, p.pos, 0.25)))
-            .chain(self.potions.iter().filter(|p| p.burning()).map(|p| (p.previous_pos, p.pos, 0.25)))
-            .chain(self.fireworks.iter().filter(|r| r.burning()).map(|r| (r.previous_pos, r.pos, 0.25)))
-            .chain(self.bobbers.iter().filter(|b| b.burning()).map(|b| (b.previous_pos, b.pos, 0.25)));
-        // Their positions are their models' centres; the flame stands on
-        // the box's bottom.
-        for (from, to, size) in burning {
-            let rel = (from.lerp(to, alpha) - camera - DVec3::Y * (size / 2.0)).as_vec3();
-            model::flame(&mut self.mesh, rel, (size as f32, size as f32), forward, 230, time);
-        }
+        // v1.0 gap Track 8d: Java's flame on fireballs, always alight
+        // (`shouldBurn`), over their boxes. v1.14 Track 19: what `flying`
+        // draws brings its own. Wither skulls and shulker bullets are never
+        // `isOnFire`.
         // A fireball's position is Java's, the bottom of its box.
         for (_, f) in self.fireballs.iter().enumerate().filter(|&(i, _)| ball != Some(i)) {
             let (rel, size) = ((f.previous_pos.lerp(f.pos, alpha) - camera).as_vec3(), f.size() as f32);
             model::flame(&mut self.mesh, rel, (size, size), forward, 230, time);
         }
         model::build_lightning(&self.lightning, camera, &mut self.mesh);
-        model::build_puffs(&self.puffs, camera, alpha, &mut self.mesh);
         let orb = watched.and_then(|k| if let targets::Key::Orb(i) = k { Some(i) } else { None });
         for run in all_but(orb, self.orbs.len()) {
-            model::build_orbs(&self.orbs[run], camera, &view, time, alpha, &mut self.mesh);
+            model::flying::build_orbs(&self.orbs[run], &scene, &mut self.mesh);
         }
         let cart = watched.and_then(|k| if let targets::Key::Cart(i) = k { Some(i) } else { None });
         for run in all_but(cart, self.minecarts.len()) {
@@ -3820,10 +3794,9 @@ impl Entities {
         }
         dragon_model::build_crystals(&self.crystals, watched, camera, time, alpha, &mut self.mesh);
         if let Some(fight) = &self.fight {
-            dragon_model::build_fight(fight, &self.crystals, watched, camera, forward, time, alpha, &mut self.mesh);
+            dragon_model::build_fight(fight, &self.crystals, watched, &scene, &mut self.mesh);
         }
-        let (wild, crystals) = (&self.wild_dragons, &self.crystals);
-        dragon_model::build_wild(wild, crystals, watched, camera, forward, time, alpha, &mut self.mesh);
+        dragon_model::build_wild(&self.wild_dragons, &self.crystals, watched, &scene, &mut self.mesh);
         &mut self.mesh
     }
 
@@ -4082,8 +4055,7 @@ impl Entities {
         let potion = stack.base_potion().unwrap_or(crate::potion::Potion::WATER);
         let mut thrown = potion::ThrownPotion::thrown(potion, owner, eye, dir, carry);
         thrown.lingering = stack.item == crate::item::Item::LINGERING_POTION;
-        thrown.own = brew::own(stack);
-        self.potions.push(thrown);
+        self.potions.push(thrown.of(stack));
     }
 
     /// A player throws a splash potion from `eye` along `dir`.
@@ -4100,6 +4072,19 @@ impl Entities {
 
     pub fn throw_pearl(&mut self, owner: PlayerId, eye: DVec3, dir: DVec3, carry: DVec3) {
         self.pearls.push(pearl::Pearl::thrown(owner, eye, dir, carry, &mut self.rng));
+    }
+
+    /// v1.14 Track 19: [`Entities::throw_pearl`] of `stack`.
+    pub fn throw_pearl_stack(
+        &mut self,
+        stack: &crate::inventory::Stack,
+        owner: PlayerId,
+        eye: DVec3,
+        dir: DVec3,
+        carry: DVec3,
+    ) {
+        let pearl = pearl::Pearl::thrown(owner, eye, dir, carry, &mut self.rng);
+        self.pearls.push(pearl.of(stack));
     }
 
     /// Casts this player's bobber. A bobber they already had is replaced.
@@ -4188,6 +4173,19 @@ impl Entities {
         self.thrown.push(thrown::Thrown::launch(kind, owner, eye, dir, carry, &mut self.rng));
     }
 
+    /// v1.14 Track 19: [`Entities::throw_projectile`] of `stack`.
+    pub fn throw_stack(
+        &mut self,
+        stack: &crate::inventory::Stack,
+        owner: PlayerId,
+        eye: DVec3,
+        dir: DVec3,
+        carry: DVec3,
+    ) {
+        let Some(kind) = thrown::Kind::from_item(stack.item) else { return };
+        self.thrown.push(thrown::Thrown::launch(kind, owner, eye, dir, carry, &mut self.rng).of(stack));
+    }
+
     /// Spawns a baby that grows up after Java's 24000 ticks.
     pub fn spawn_baby(&mut self, kind: MobKind, pos: DVec3) {
         let yaw = self.rng.range(0.0, TAU);
@@ -4208,6 +4206,12 @@ impl Entities {
         self.eyes.push(eye::EnderEye::signalled(pos, stronghold, survives));
     }
 
+    /// v1.14 Track 19: [`Entities::release_eye`] of `stack`.
+    pub fn release_eye_stack(&mut self, stack: &crate::inventory::Stack, pos: DVec3, stronghold: DVec3) {
+        let survives = self.rng.next_f32() >= 0.2;
+        self.eyes.push(eye::EnderEye::signalled(pos, stronghold, survives).of(stack));
+    }
+
     /// Flies thrown eyes; those done drop back as an item or shatter.
     fn update_eyes<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W, events: &mut Vec<EntityEvent>) {
         let mut i = 0;
@@ -4219,7 +4223,7 @@ impl Entities {
             let e = self.eyes.swap_remove(i);
             events.push(EntityEvent::Sound { sound: MobSound::EyeDeath, pos: e.pos });
             if e.survives {
-                let stack = crate::inventory::Stack::new(crate::item::Item::EYE_OF_ENDER, 1);
+                let stack = e.shown();
                 self.items.push(ItemEntity::new(stack, e.pos, DVec3::ZERO, item::PICKUP_DELAY, &mut self.rng));
             } else {
                 // The old shatter puffs drew eight random scatters. Keep those
@@ -4288,7 +4292,7 @@ impl Entities {
         let mut taken: u8 = 0;
         self.arrows.retain(|a| {
             let near = (a.pos - (feet + DVec3::Y * 0.9)).abs().cmple(DVec3::new(1.3, 1.5, 1.3)).all();
-            let take = !a.tipped && a.potion.is_none() && a.pickup && a.is_stuck() && near && taken < u8::MAX;
+            let take = !a.tipped && a.potion.is_none() && a.takeable() && near && taken < u8::MAX;
             taken += take as u8;
             !take
         });
@@ -6773,16 +6777,15 @@ mod tests {
         let mut c = ctx(DVec3::new(10.5, 10.0, 0.5));
         c.players[0].alive = false;
         e.run_spawners(2.0, &world, &c);
-        assert!(e.mobs.is_empty() && e.puffs.is_empty() && e.spawner_delays.is_empty());
+        assert!(e.mobs.is_empty() && e.spawner_delays.is_empty());
 
         c.players[0].alive = true;
         e.run_spawners(0.5, &world, &c);
         assert_eq!(e.spawner_delays[&cell], 0.5);
-        e.puffs.clear();
         c.players[0].alive = false;
         e.run_spawners(20.0, &world, &c);
         assert_eq!(e.spawner_delays[&cell], 0.5, "death pauses an active cage");
-        assert!(e.mobs.is_empty() && e.puffs.is_empty());
+        assert!(e.mobs.is_empty());
 
         c.players[0].alive = true;
         e.run_spawners(0.6, &world, &c);
