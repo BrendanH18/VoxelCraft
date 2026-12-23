@@ -97,10 +97,28 @@ pub enum Event {
     LeverOn,
     /// `RedStoneOreBlock.interact`: redstone ore struck or used.
     OreTouched,
+    /// `PotentSulfurBlockEntity`'s client tickers: a second of
+    /// `noxious_gas_cloud` over the water, or of `geyser` through `data`
+    /// blocks of it.
+    GasCloud,
+    Geyser,
+    /// `/particle`'s one leaf: `data` a [`leaf_data`].
+    Leaf,
+    /// `sulfur_cube_goo`.
+    Goo,
+    /// `EyeblossomBlock.Type.spawnTransformParticle`: a wisp off a blossom
+    /// that has opened (`data` 1) or closed.
+    Eyeblossom,
+}
+
+/// [`Event::Leaf`]'s data: which leaf (cherry, pale oak, red, orange and
+/// yellow poplar, then the tinted one) and the tint (0xRRGGBB).
+pub fn leaf_data(which: u8, tint: u32) -> u32 {
+    u32::from(which) << 24 | tint & 0xff_ffff
 }
 
 impl Event {
-    pub const ALL: [Event; 35] = [
+    pub const ALL: [Event; 40] = [
         Event::Sparks,
         Event::SparksAlong,
         Event::WaxOn,
@@ -136,6 +154,11 @@ impl Event {
         Event::CreakingFalls,
         Event::LeverOn,
         Event::OreTouched,
+        Event::GasCloud,
+        Event::Geyser,
+        Event::Leaf,
+        Event::Goo,
+        Event::Eyeblossom,
     ];
 
     /// How far off it is seen: 128 blocks where Java's particle types
@@ -151,7 +174,8 @@ impl Event {
             | Event::TrialDetect
             | Event::TrialDetectOminous
             | Event::TrialOminous
-            | Event::CampfireDowse => 128.0,
+            | Event::CampfireDowse
+            | Event::Geyser => 128.0,
             _ => 32.0,
         }
     }
@@ -359,6 +383,19 @@ impl System {
                 }
             }
             Event::OreTouched => self.ore(world, cell, setting),
+            Event::Geyser => self.vent(pos, Some(data)),
+            _ if matches!(event, Event::GasCloud | Event::Leaf | Event::Goo) && !self.accept(setting, false, false) => {
+            }
+            Event::GasCloud => self.vent(pos, None),
+            Event::Leaf => self.leaf(pos, (data >> 24) as usize, data & 0xff_ffff),
+            Event::Goo => self.goo(pos),
+            Event::Eyeblossom => {
+                let life = 0.5 + self.unit();
+                let way = DVec3::new(self.unit() - 0.5, self.unit() + 1.0, self.unit() - 0.5);
+                let detail = Detail::Target { to: centre + way * life, ticks: (20.0 * life) as u16 };
+                let [r, g, b] = if data == 1 { [252, 120, 18] } else { [95, 95, 95] }.map(|c| c as f32 / 255.0);
+                self.burst(Burst::one(Kind::Trail, centre, still).with(detail).tinted([r, g, b, 1.0]), setting);
+            }
             Event::CreakingFalls => {
                 // Its box is 0.9 by 2.7: 0.3 of that is the deviation. The
                 // wood's texture is the log's bark.

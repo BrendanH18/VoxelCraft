@@ -517,6 +517,7 @@ fn a_dispenser_smokes_out_of_the_side_it_faces() {
 fn landed(g: &mut Game, floor: &str, height: f64) -> Vec<(Block, u16)> {
     for x in -1..=1 {
         for z in -1..=1 {
+            g.put(IVec3::new(x, -2, z), "stone");
             g.put(IVec3::new(x, -1, z), floor);
         }
     }
@@ -735,6 +736,107 @@ fn the_particle_command_takes_dusts_options() {
     }
 }
 
+/// Potent sulfur's types, the leaves and a sulfur cube's goo by name, with
+/// the options 26.4.1's codecs read (`GeyserParticleOptions`,
+/// `GeyserBaseParticleOptions`, `ColorParticleOption`,
+/// `WaterCurrentDownParticleOptions`, `BubbleColumnUpParticleOptions`).
+#[test]
+fn the_particle_command_makes_geysers_and_leaves() {
+    let mut g = Game::new();
+    g.asked();
+    let mut sent = |line: &str| -> Vec<Request> {
+        g.ok(&format!("particle {line} 8.5 151 8.5 0 0 0 0 1"));
+        g.asked()
+    };
+    for (line, event, data) in [
+        ("geyser{water_blocks:3}", Event::Geyser, 3),
+        ("noxious_gas_cloud", Event::GasCloud, 0),
+        ("sulfur_cube_goo", Event::Goo, 0),
+        ("cherry_leaves", Event::Leaf, 0),
+        ("yellow_poplar_leaves", Event::Leaf, 4 << 24),
+        ("tinted_leaves{color:-16711936}", Event::Leaf, 5 << 24 | 0xff00),
+    ] {
+        match sent(line)[..] {
+            [Request::Event { pos, event: e, data: d }] => {
+                assert_eq!((pos, e, d), (DVec3::new(8.5, 151.0, 8.5), event, data), "{line}");
+            }
+            ref other => panic!("{line}: {other:?}"),
+        }
+    }
+    for (line, kind, detail) in [
+        ("noxious_gas", Kind::NoxiousGas, None),
+        ("sulfur_bubbles", Kind::SulfurBubble, None),
+        ("geyser_plume{water_blocks:2}", Kind::GeyserPlume, Some(Detail::Geyser { water: 2, burst: 0.0 })),
+        (
+            "geyser_poof{water_blocks:2,burst_impulse_base:2.0}",
+            Kind::GeyserBase,
+            Some(Detail::Geyser { water: 2, burst: 2.0 }),
+        ),
+        ("current_down{radius:0.5}", Kind::CurrentDown, Some(Detail::Radius(0.5))),
+        ("bubble_column_up", Kind::BubbleColumnUp, Some(Detail::Pop(0.0))),
+        ("bubble_column_up{pop_chance:1.0}", Kind::BubbleColumnUp, Some(Detail::Pop(1.0))),
+    ] {
+        match sent(line)[..] {
+            [Request::Burst(b)] => assert_eq!((b.kind, b.detail), (kind, detail), "{line}"),
+            ref other => panic!("{line}: {other:?}"),
+        }
+    }
+    // Each leaf falls in its own colours.
+    let leaf = |data| {
+        let pos = DVec3::new(8.5, 151.0, 8.5);
+        made(&g, &[Request::Event { pos, event: Event::Leaf, data }], Setting::All)[0]
+    };
+    let (green, cherry) = (leaf(5 << 24 | 0xff00), leaf(0));
+    assert_eq!((green.color, cherry.color), ([0.0, 1.0, 0.0, 1.0], [1.0; 4]));
+    assert!(green.velocity.y < 0.0 && cherry.velocity.y == 0.0);
+}
+
+/// `PotentSulfurBlock.animateTick` and `PotentSulfurBlockEntity`'s client
+/// tickers: a pool over potent sulfur bubbles, and every twenty ticks asks
+/// for a second of gas at the surface; over lava it erupts instead.
+#[test]
+fn potent_sulfur_gives_off_gas_and_geysers() {
+    use voxelcraft::world::gen5_blocks::{Potent, potent_state};
+    for (state, below, event, data) in
+        [(Potent::Wet, "stone", Event::GasCloud, 0), (Potent::Continuous, "lava", Event::Geyser, 2)]
+    {
+        let mut g = Game::new();
+        g.put(IVec3::ZERO, "potent_sulfur");
+        // Two of water over it, in stone.
+        for x in -3..=3i32 {
+            for z in -3..=3i32 {
+                for y in 1..=2 {
+                    let wall = x.abs() == 3 || z.abs() == 3;
+                    g.put(IVec3::new(x, y, z), if wall { "stone" } else { "water" });
+                }
+                if (x, z) != (0, 0) {
+                    g.put(IVec3::new(x, 0, z), "stone");
+                }
+            }
+        }
+        g.put(-IVec3::Y, below);
+        for tick in 1..=5 {
+            g.world.tick_potent_sulfur(tick);
+        }
+        assert_eq!(g.world.get_block(P).and_then(potent_state), Some(state));
+        g.asked();
+        let mut seen = Vec::new();
+        for tick in 6..=65 {
+            g.world.tick_potent_sulfur(tick);
+            seen.extend(g.asked());
+        }
+        let at =
+            P.as_dvec3() + if event == Event::Geyser { DVec3::new(0.5, 3.0, 0.5) } else { DVec3::new(0.5, 3.5, 0.5) };
+        assert_eq!(seen.len(), 3, "{state:?}: one a second: {seen:?}");
+        for r in &seen {
+            match *r {
+                Request::Event { pos, event: e, data: d } => assert_eq!((pos, e, d), (at, event, data)),
+                ref other => panic!("{other:?}"),
+            }
+        }
+    }
+}
+
 /// `LiquidBlock.shouldSpreadLiquid`: lava that water reaches turns to stone
 /// with level event 1501, eight large puffs over it; and so it does to what
 /// it burns away.
@@ -809,7 +911,9 @@ fn an_eye_smokes_as_it_fills_its_frame() {
 fn a_broken_armor_stand_crumbles_to_oak() {
     let mut g = Game::new();
     g.put(IVec3::NEG_Y, "stone");
-    g.ok("summon armor_stand 8.5 150 8.5");
+    g.use_on(P.as_dvec3() + DVec3::new(0.5, 0.0, 0.5), Some(Stack::new(Item::ARMOR_STAND, 1)));
+    assert_eq!(g.entities.decor.len(), 1, "placed");
+    g.asked();
     let eye = FEET + DVec3::Y;
     assert!(g.entities.hurt_decor(eye, DVec3::Z, 5.0, false).is_some(), "it wobbles");
     assert!(g.asked().is_empty());

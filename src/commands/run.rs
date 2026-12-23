@@ -1405,6 +1405,7 @@ impl Server<'_> {
         let request = |pos: DVec3, vel: DVec3| match particle {
             Particle::Explosion(large) => Request::Explosion { pos, large: *large },
             Particle::GustEmitter(large) => Request::GustEmitter { pos, large: *large },
+            Particle::Event(event, data) => Request::Event { pos, event: *event, data: *data },
             Particle::Item(item) => Request::Item { pos, vel, item: *item },
             Particle::Block(b) => Request::Sprint { pos, vel, cell: pos.floor().as_ivec3(), block: b.0 },
             // v1.12 Track 6.

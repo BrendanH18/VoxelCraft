@@ -57,6 +57,13 @@ pub enum Set {
     Spark,
     /// `nautilus`.
     Nautilus,
+    /// `bubble_white`.
+    WhiteBubble,
+    /// `noxious_gas_0` to `_7`, in four steps.
+    NoxiousGas,
+    /// `geyser_plume` and `geyser_base` (its poof's too), in four each.
+    GeyserPlume,
+    GeyserBase,
 }
 
 /// Pixels across a layer of the sprite array.
@@ -77,7 +84,7 @@ pub const fn array_layer(i: usize) -> usize {
 }
 
 impl Set {
-    pub const ALL: [Set; 25] = [
+    pub const ALL: [Set; 29] = [
         Set::Generic,
         Set::Glow,
         Set::Firefly,
@@ -103,6 +110,10 @@ impl Set {
         Set::Flash,
         Set::Spark,
         Set::Nautilus,
+        Set::WhiteBubble,
+        Set::NoxiousGas,
+        Set::GeyserPlume,
+        Set::GeyserBase,
     ];
 
     /// The set's first sheet layer, its first cell there, its sprites and
@@ -134,6 +145,10 @@ impl Set {
             Set::Flash => (11, 0, 1, 32),
             Set::SonicBoom => (12, 0, 8, 32),
             Set::Spark => (20, 0, 8, 8),
+            Set::WhiteBubble => (2, 12, 1, 8),
+            Set::NoxiousGas => (21, 0, 4, 16),
+            Set::GeyserPlume => (22, 0, 4, 16),
+            Set::GeyserBase => (23, 0, 4, 16),
         }
     }
 

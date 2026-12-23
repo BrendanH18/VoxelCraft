@@ -190,6 +190,47 @@ pub(super) fn pixel(set: Set, n: usize, x: usize, y: usize) -> Pixel {
             b'o' => [204, 128, 88, 255],
             _ => [146, 82, 70, 255],
         }),
+        // A bead with a gleam at its shoulder.
+        Set::WhiteBubble => {
+            let gleam = (x == 2 || x == 3) && y == 2;
+            ((r - 3.0).abs() < 0.7 || gleam).then(|| grey(255.0 - (dx + dy).max(0.0) * 14.0))
+        }
+        // A sour yellow puff that comes apart as it thins.
+        Set::NoxiousGas => {
+            let turn = n as f32 * 1.3;
+            let angle = dy.atan2(dx);
+            let lump = 0.8 * (angle * 3.0 + turn).sin() + 0.6 * (angle * 5.0 - turn).cos();
+            let reach = 6.4 + lump;
+            let torn = noise(x / 2, y / 2, 900 + n) < n as f32 * 0.17;
+            if r + grain * 0.8 > reach || torn && r > 2.0 {
+                return None;
+            }
+            let light = (0.62 - dy * 0.045 + grain * 0.12 - r * 0.02).clamp(0.0, 1.0);
+            let [r8, g8, b8, _] = blend([146.0, 150.0, 44.0], [232.0, 230.0, 128.0], light);
+            Some([r8, g8, b8, (190.0 - n as f32 * 22.0 - r * 7.0) as u8])
+        }
+        // Water flung up: a knot of foam, then ever looser drops.
+        Set::GeyserPlume => {
+            let clump = noise(x / 2, y / 2, 700 + n * 17);
+            let loose = n as f32 * 0.16;
+            if r > 7.4 - grain || clump < loose + r * 0.045 {
+                return None;
+            }
+            let foam = (0.75 - dy * 0.05 - loose * 0.4 + grain * 0.3).clamp(0.0, 1.0);
+            Some(blend([120.0, 178.0, 196.0], [246.0, 252.0, 248.0], foam))
+        }
+        // Steam at its foot, billowing out and breaking up.
+        Set::GeyserBase => {
+            let turn = n as f32 * 2.1;
+            let angle = dy.atan2(dx);
+            let lump = 0.9 * (angle * 4.0 + turn).sin() + 0.4 * (angle * 7.0 - turn).sin();
+            let torn = noise(x / 2, y / 2, 500 + n * 13) < n as f32 * 0.19;
+            if r + grain * 0.7 > 6.2 + lump || torn {
+                return None;
+            }
+            let light = (0.6 - dy * 0.06 - dx * 0.02 + grain * 0.14).clamp(0.0, 1.0);
+            Some(blend([168.0, 182.0, 178.0], [252.0, 253.0, 244.0], light))
+        }
         // A round glow, clear at its rim.
         Set::Flash => {
             let near = 1.0 - r / 16.0;

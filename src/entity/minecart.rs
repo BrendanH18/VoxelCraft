@@ -1433,6 +1433,17 @@ impl super::Entities {
         // R4: `Cushion.dropItem` plays `CUSHION_BREAK` and shows its wool
         // breaking, whatever broke it and whether it drops.
         if let Some(colour) = cart.kind.cushion() {
+            // v1.14 Track 8: `showBreakingParticles`, two thirds up it.
+            let (min, max) = cart.aabb();
+            let size = max - min;
+            let dye = crate::color::DyeColor::ALL[usize::from(colour.min(15))];
+            self.particles.push(crate::particles::Request::Blocks {
+                pos: cart.pos + DVec3::Y * (size.y * 2.0 / 3.0),
+                block: Block::wool(dye),
+                count: 10,
+                spread: size / 4.0,
+                speed: 0.05,
+            });
             let sound = super::MobSound::CushionBroken(colour);
             self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
         }
@@ -2660,6 +2671,21 @@ mod tests {
         let tnt = e.spawn_cart(CartKind::Tnt, DVec3::new(3., 140., 3.));
         e.shoot_cart(tnt, 1.0, true, true, false, DVec3::X * 60.0);
         assert_eq!(e.cart(tnt).and_then(|c| c.fuse), Some(0));
+        // v1.14 Track 8: `Cushion.showBreakingParticles`, ten bits of its
+        // own wool two thirds up it.
+        let at = DVec3::new(3., 140., 3.);
+        let cushion = e.spawn_cart(CartKind::Cushion { colour: 14 }, at);
+        let height = e.cart(cushion).map(|c| c.aabb().1.y - 140.0).unwrap();
+        e.particles.drain().for_each(drop);
+        e.shoot_cart(cushion, 1.0, false, true, false, DVec3::X * 20.0);
+        assert!(e.cart(cushion).is_none());
+        match e.particles.drain().collect::<Vec<_>>()[..] {
+            [crate::particles::Request::Blocks { pos, block, count: 10, speed: 0.05, .. }] => {
+                assert_eq!(block, Block::wool(crate::color::DyeColor::Red));
+                assert!((pos - at - DVec3::Y * (height * 2.0 / 3.0)).length() < 1e-9, "{pos}");
+            }
+            ref other => panic!("{other:?}"),
+        }
     }
 
     #[test]

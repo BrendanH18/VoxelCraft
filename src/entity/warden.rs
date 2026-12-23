@@ -869,7 +869,9 @@ impl Entities {
         s.tendril = s.tendril.saturating_sub(1);
         s.heart = s.heart.saturating_sub(1);
         // `Warden.tick`: the vibration ticker, then persistence.
-        if let Some(info) = s.vibration.tick(now, |d| d.floor().max(0.0) as u32, true) {
+        let heard = s.vibration.tick(now, |d| d.floor().max(0.0) as u32, true);
+        self.particles.extend(s.vibration.signal(self.mobs[i].look_eye()));
+        if let Some(info) = heard {
             self.warden_receive(i, s, ctx, info);
         }
         if self.mobs[i].persistent {

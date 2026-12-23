@@ -532,7 +532,9 @@ impl World {
                     continue;
                 };
                 let arrived = e.vibration.tick(tick, |d| d.floor().max(0.0) as u32, true);
+                let signal = e.vibration.signal(center(p));
                 self.sculk.entities.insert(key, e);
+                self.particles.extend(signal);
                 if let Some(info) = arrived {
                     self.sculk_receive(p, kind, info);
                 }

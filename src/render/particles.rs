@@ -331,6 +331,7 @@ impl Renderer {
                         | Kind::SquidInk
                         | Kind::GlowSquidInk
                         | Kind::FireworkFlash
+                        | Kind::NoxiousGas
                 ),
             };
             if matches!(p.style, Kind::Smoke | Kind::LargeSmoke | Kind::Poof) {

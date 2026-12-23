@@ -142,6 +142,9 @@ pub enum Particle {
     Detailed(ParticleKind, crate::particles::Detail, Option<[f32; 4]>),
     /// v1.14 Track 8: `gust_emitter_large` or `gust_emitter_small`.
     GustEmitter(bool),
+    /// v1.14 Track 8: a type each client makes of an event and its data (a
+    /// geyser, a leaf).
+    Event(crate::particles::Event, u32),
 }
 
 /// v1.9 Track 7: `/effect` as Java 26.4 has it (`EffectCommands` with a

@@ -2,7 +2,7 @@
 //! mirrors ClientLevel's 667 attempts at both 16- and 32-block ranges.
 
 use super::types::random_vec;
-use super::{Burst, Kind, Setting, System};
+use super::{Burst, Detail, Kind, Setting, System};
 use crate::entity::{Entities, MobKind};
 use crate::simulation::{
     effects::Effects,
@@ -471,12 +471,14 @@ impl System {
                 let mut b = Burst::new(Kind::BubbleColumnUp, base + DVec3::new(0.5, 0.0, 0.5), 1);
                 b.important = true;
                 b.velocity = DVec3::new(0.0, 0.04, 0.0);
-                self.burst(b, setting);
+                // `HALF_POP`.
+                self.burst(b.with(Detail::Pop(0.5)), setting);
                 let r = DVec3::new(self.rng.next_f32() as f64, self.rng.next_f32() as f64, self.rng.next_f32() as f64);
                 let mut b = Burst::new(Kind::BubbleColumnUp, base + r, 1);
                 b.important = true;
                 b.velocity = DVec3::new(0.0, 0.04, 0.0);
-                self.burst(b, setting);
+                // `HALF_POP`.
+                self.burst(b.with(Detail::Pop(0.5)), setting);
             }
         } else if crate::world::gen5_blocks::potent_state(block)
             .is_some_and(|s| s != crate::world::gen5_blocks::Potent::Dry)
@@ -486,8 +488,7 @@ impl System {
             if world.get_block(cell + IVec3::Y).is_some_and(crate::world::potent_sulfur::water_source) {
                 for _ in 0..2 {
                     let pos = base + DVec3::Y + random_vec(&mut self.rng);
-                    let mut b = Burst::new(Kind::Bubble, pos, 1);
-                    b.color = Some(crate::world::potent_sulfur::BUBBLE_COLOUR);
+                    let mut b = Burst::new(Kind::SulfurBubble, pos, 1);
                     b.important = true;
                     self.burst(b, setting);
                 }
@@ -571,14 +572,39 @@ impl System {
         if !self.accept(setting, false, false) {
             return;
         }
-        let cherry = wood == Some(Wood::Cherry);
-        let (fall, side, swirl, flow, scale, start): (f32, f32, bool, bool, f32, f64) =
-            if cherry { (0.25, 2.0, false, true, 1.0, 0.0) } else { (0.07, 10.0, true, false, 2.0, 0.021) };
         let pos = DVec3::new(
             f64::from(cell.x) + f64::from(self.rng.next_f32()),
             f64::from(cell.y) - 0.05,
             f64::from(cell.z) + f64::from(self.rng.next_f32()),
         );
+        self.falling_leaf(pos, (first, sprites), tint, color, wood == Some(Wood::Cherry));
+    }
+
+    /// `/particle`'s leaves ([`super::leaf_data`]).
+    pub(super) fn leaf(&mut self, pos: DVec3, which: usize, tint: u32) {
+        let sprites = match which {
+            0 => (LEAF_SPRITES.1, 12),
+            1 => (LEAF_SPRITES.2, 12),
+            2..=4 => (LEAF_SPRITES.3 + 4 * (which as u16 - 2), 4),
+            _ => (LEAF_SPRITES.0, 12),
+        };
+        let [r, g, b] = [16, 8, 0].map(|shift| (tint >> shift & 0xff) as f32 / 255.0);
+        let color = if which > 4 { [r, g, b, 1.0] } else { [1.0; 4] };
+        self.falling_leaf(pos, sprites, None, color, which == 0);
+    }
+
+    /// `FallingLeavesParticle` at `pos`: one of `sprites` (the first and how
+    /// many).
+    fn falling_leaf(
+        &mut self,
+        pos: DVec3,
+        (first, sprites): (u16, u32),
+        tint: Option<Block>,
+        color: [f32; 4],
+        cherry: bool,
+    ) {
+        let (fall, side, swirl, flow, scale, start): (f32, f32, bool, bool, f32, f64) =
+            if cherry { (0.25, 2.0, false, true, 1.0, 0.0) } else { (0.07, 10.0, true, false, 2.0, 0.021) };
         let layer = first + self.rng.next_int(sprites) as u16;
         let mut p = super::Particle::new(pos, super::Texture::Leaf { tint, layer });
         p.color = color;

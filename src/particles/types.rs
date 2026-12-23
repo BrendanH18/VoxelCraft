@@ -178,6 +178,12 @@ pub enum Kind {
     /// `bubble_pop` and `small_gust`.
     BubblePop,
     SmallGust,
+    /// Potent sulfur's `sulfur_bubbles`, `noxious_gas`, `geyser_plume`, and
+    /// `geyser_base` with `geyser_poof`.
+    SulfurBubble,
+    NoxiousGas,
+    GeyserPlume,
+    GeyserBase,
 }
 
 /// v1.12 Track 6: the `BlockParticleOption` types `/particle` draws besides
@@ -216,7 +222,7 @@ pub fn dust_color(b: Block) -> [f32; 4] {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 98] = [
+    pub const ALL: [Kind; 102] = [
         Kind::Smoke,
         Kind::LargeSmoke,
         Kind::Rain,
@@ -315,6 +321,10 @@ impl Kind {
         Kind::ReversePortal,
         Kind::BubblePop,
         Kind::SmallGust,
+        Kind::SulfurBubble,
+        Kind::NoxiousGas,
+        Kind::GeyserPlume,
+        Kind::GeyserBase,
     ];
 
     pub fn sprite(self) -> u16 {
@@ -384,7 +394,9 @@ impl Kind {
             | Kind::Sneeze
             | Kind::DamageIndicator
             | Kind::TrialDetection
-            | Kind::OminousDetection => (t * 32.0).clamp(0.0, 1.0),
+            | Kind::OminousDetection
+            | Kind::NoxiousGas
+            | Kind::GeyserBase => (t * 32.0).clamp(0.0, 1.0),
             Kind::Shriek => (t * 0.75).clamp(0.0, 1.0),
             Kind::ReversePortal => 1.0 - t / 1.5,
             _ => 1.0,
@@ -481,6 +493,8 @@ pub struct System {
     pub(super) biomes: super::ambient::BiomeWindow,
     explosions: VecDeque<Emitter>,
     gusts: VecDeque<GustSeed>,
+    /// v1.14 Track 8: potent sulfur's gas clouds and geysers.
+    pub(super) vents: VecDeque<super::vents::Vent>,
     tracking: VecDeque<Tracking>,
     /// v0.16 Track B: firework bursts in progress.
     pub(super) fireworks: VecDeque<super::firework::Starter>,
@@ -534,6 +548,7 @@ impl System {
             biomes: Default::default(),
             explosions: VecDeque::with_capacity(256),
             gusts: VecDeque::with_capacity(64),
+            vents: VecDeque::new(),
             tracking: VecDeque::with_capacity(256),
             fireworks: VecDeque::with_capacity(64),
             gas_sounds: Vec::new(),
@@ -552,6 +567,7 @@ impl System {
         self.pool.clear();
         self.explosions.clear();
         self.gusts.clear();
+        self.vents.clear();
         self.tracking.clear();
         self.fireworks.clear();
     }
@@ -837,6 +853,19 @@ impl System {
         }
         self.pool.landed = landed;
         self.pool.landed.clear();
+        // v1.14 Track 8: a column's bubbles pop at the surface.
+        let popped = std::mem::take(&mut self.pool.popped);
+        for &pos in &popped {
+            let mut b = Burst::new(Kind::BubblePop, pos, 1);
+            b.important = true;
+            self.burst(b, setting);
+            if self.block_sounds.len() < 32 {
+                let cue = crate::event_cues::Cue::BubbleColumnBubblePop;
+                self.block_sounds.push(BlockSound { pos, cue, volume: 1.0, pitch: 1.0, at_listener: false });
+            }
+        }
+        self.pool.popped = popped;
+        self.pool.popped.clear();
         self.tick_fireworks();
         let n = self.tracking.len();
         for _ in 0..n {
@@ -894,6 +923,7 @@ impl System {
                 self.gusts.push_back(g);
             }
         }
+        self.tick_vents(world, setting);
         // Lava pops emit their own smoke; collect into a bounded stack scratch
         // so spawning cannot invalidate iteration or allocate each tick.
         let mut smoke = [(DVec3::ZERO, DVec3::ZERO); 256];
@@ -940,7 +970,7 @@ impl System {
                 p.color = color;
             }
             if let Some(detail) = b.detail {
-                detail.apply(&mut self.rng, &mut p);
+                detail.apply(&mut self.rng, &mut p, velocity);
             }
             self.pool.spawn(p);
         }
@@ -1068,7 +1098,7 @@ impl System {
             Kind::CurrentDown => {
                 // `WaterCurrentDownParticle`: no physics, 30 to 89 ticks,
                 // sinking 0.05 a tick while it spirals.
-                p.motion = Motion::CurrentDown { angle: 0.0 };
+                p.motion = Motion::CurrentDown { angle: 0.0, radius: 0.5 };
                 p.physics = false;
                 p.friction = 1.0;
                 p.collision_size = 0.02;

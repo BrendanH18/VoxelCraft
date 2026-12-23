@@ -211,6 +211,70 @@ fn events_reach_a_guest_as_they_were() {
     }
 }
 
+/// Every type's options as guests are sent them, and nothing outside Java's
+/// codecs' bounds.
+#[test]
+fn options_reach_a_guest_as_they_were() {
+    let far = DVec3::new(1.5, 2.5, -3.5);
+    for detail in [
+        Detail::Dust { color: [1.0, 0.5, 0.0], to: None, scale: 2.0 },
+        Detail::Dust { color: [1.0, 0.5, 0.0], to: Some([0.0, 0.25, 1.0]), scale: 0.5 },
+        Detail::Roll(1.5),
+        Detail::Delay(20),
+        Detail::Power(0.5),
+        Detail::Target { to: far, ticks: 40 },
+        Detail::Geyser { water: 4, burst: 1.5 },
+        Detail::Pop(0.5),
+        Detail::Radius(0.5),
+    ] {
+        let sent = Request::Burst(Burst::new(Kind::Smoke, HERE, 1).with(detail));
+        let wire: serde_json::Value = serde_json::from_str(&sent.to_json().unwrap().to_string()).unwrap();
+        let Some(Request::Burst(back)) = Request::from_json(&wire) else { panic!("{wire}") };
+        assert_eq!(back.detail, Some(detail));
+    }
+    let bent = |x: serde_json::Value| {
+        let mut wire = Request::Burst(Burst::new(Kind::GeyserPlume, HERE, 1)).to_json().unwrap();
+        wire["x"] = x;
+        match Request::from_json(&wire) {
+            Some(Request::Burst(b)) => b.detail,
+            _ => None,
+        }
+    };
+    use serde_json::json;
+    assert_eq!(bent(json!(["g", 5_000_000, 900.0])), Some(Detail::Geyser { water: 64, burst: 16.0 }));
+    assert_eq!(bent(json!(["o", 7.0])), Some(Detail::Pop(1.0)));
+    assert_eq!(bent(json!(["g", -1, 1.0])), None);
+}
+
+/// `BubbleColumnUpParticle.tick`: as it leaves the water a bubble pops as
+/// often as its option says, with its own sound (`HALF_POP` in a column).
+#[test]
+fn a_columns_bubbles_pop_at_the_surface() {
+    use crate::event_cues::Cue;
+    let mut w = world();
+    let cell = HERE.floor().as_ivec3();
+    w.set_block(cell, Block::WATER);
+    for (chance, few, many) in [(0.0, 0, 0), (0.5, 15, 45), (1.0, 60, 60)] {
+        let mut system = System::new(8);
+        let mut b = Burst::new(Kind::BubbleColumnUp, cell.as_dvec3() + DVec3::new(0.5, 0.8, 0.5), 60);
+        b.velocity = DVec3::Y * 0.04;
+        system.burst(b.with(Detail::Pop(chance)), Setting::All);
+        let (mut pops, mut sounds) = (0, 0);
+        for _ in 0..200 {
+            system.tick(&w, Setting::All);
+            pops += system.pool.iter().filter(|p| p.style == Kind::BubblePop && p.age == 0).count();
+            for s in system.block_sounds.drain(..) {
+                assert_eq!((s.cue, s.volume, s.pitch), (Cue::BubbleColumnBubblePop, 1.0, 1.0));
+                assert!((s.pos.y - f64::from(cell.y + 1)).abs() < 0.1, "at the surface: {}", s.pos);
+                sounds += 1;
+            }
+        }
+        assert!((few..=many).contains(&pops), "{chance}: {pops}");
+        assert!(sounds <= pops && (sounds > 0) == (pops > 0));
+        assert_eq!(system.pool.iter().count(), 0);
+    }
+}
+
 /// However much data an event carries, what it makes is bounded.
 #[test]
 fn no_event_makes_more_than_java_does() {
@@ -222,6 +286,11 @@ fn no_event_makes_more_than_java_does() {
             let mut system = System::new(3);
             system.request(Request::event(cell, event, data), Setting::All, &w);
             assert!(system.pool.iter().count() <= 750, "{event:?} {data}: {}", system.pool.iter().count());
+            // A geyser goes on for a second: its water is bounded too.
+            for _ in 0..25 {
+                system.tick(&w, Setting::All);
+            }
+            assert!(system.pool.iter().count() <= 2000, "{event:?} {data}: {}", system.pool.iter().count());
         }
     }
 }

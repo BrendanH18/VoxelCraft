@@ -1312,15 +1312,9 @@ impl Game {
                             continue;
                         }
                         // R4: `Cushion.dropItem`: `CUSHION_BREAK` (1, 1) and
-                        // ten of its wool's block particles (shown here as
-                        // the wool's breaking burst at its cell).
-                        MobSound::CushionBroken(colour) => {
-                            let dye = crate::color::DyeColor::ALL[usize::from(colour.min(15))];
-                            let wool = crate::world::block::Block::wool(dye);
-                            self.world.particles.push(crate::particles::Request::Break {
-                                cell: pos.floor().as_ivec3(),
-                                block: wool,
-                            });
+                        // ten of its wool's block particles, which the
+                        // entity asks for (v1.14 Track 8).
+                        MobSound::CushionBroken(_) => {
                             let cue = crate::audio::building::Cue::CushionBreak;
                             let source = crate::audio::SoundSource::Neutral;
                             self.audio.play_in(source, Sound::Building(cue), Some(pos), 1.0, (1.0, 1.0));
@@ -1777,13 +1771,20 @@ impl Game {
                 // v1.0 second gap round R12b: `ZombieAttackTurtleEggGoal`'s
                 // `removeBlock` (no drops; its goal checked `mobGriefing`).
                 EntityEvent::ZombieBrokeEgg { cell } => {
-                    if let Some(block) = self
-                        .world
-                        .get_block(cell)
-                        .filter(|&b| crate::world::overworld_blocks::egg_stage(b).is_some())
-                    {
+                    let egg = self.world.get_block(cell);
+                    if egg.is_some_and(|b| crate::world::overworld_blocks::egg_stage(b).is_some()) {
                         self.world.set_block(cell, crate::world::block::Block::AIR);
-                        self.world.particles.push(crate::particles::Request::Break { cell, block });
+                        // v1.14 Track 8: twenty puffs from its foot, not the
+                        // egg's crumbs (`RemoveBlockGoal.tick`).
+                        use crate::particles::{Burst, Kind, Request};
+                        let foot = cell.as_dvec3() + glam::DVec3::new(0.5, 0.0, 0.5);
+                        self.world.particles.push(Request::Burst(Burst::sent(
+                            Kind::Poof,
+                            foot,
+                            20,
+                            glam::DVec3::splat(0.02),
+                            0.15,
+                        )));
                         // R16c: `Zombie.playBreakSound`: `TURTLE_EGG_BREAK`
                         // (0.7, 0.9–1.1; the block's break stood in).
                         let at = cell.as_dvec3() + glam::DVec3::splat(0.5);

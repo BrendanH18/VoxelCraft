@@ -7,7 +7,7 @@ use glam::DVec3;
 
 use super::sheet::Set;
 use super::types::{gaussian, java_velocity, random_vec};
-use super::{Kind, Motion, Own, Particle, Texture};
+use super::{Kind, Motion, Own, Particle, Texture, vents};
 use crate::entity::Rng;
 
 /// What a particle type's options add to a burst of it (Java's
@@ -26,6 +26,13 @@ pub enum Detail {
     /// `TrailParticleOption` and `VibrationParticleOption`: where it flies
     /// to and how many ticks it takes.
     Target { to: DVec3, ticks: u16 },
+    /// `GeyserParticleOptions` and `GeyserBaseParticleOptions`: the blocks
+    /// of water it comes through, and how hard its steam bursts out.
+    Geyser { water: u8, burst: f32 },
+    /// `BubbleColumnUpParticleOptions.popChance`.
+    Pop(f32),
+    /// `WaterCurrentDownParticleOptions.radius`.
+    Radius(f32),
 }
 
 /// `ScalableParticleOptionsBase.MIN_SCALE` and `MAX_SCALE`.
@@ -51,6 +58,9 @@ impl Detail {
             Detail::Delay(ticks) => json!(["w", ticks]),
             Detail::Power(power) => json!(["p", power]),
             Detail::Target { to, ticks } => json!(["t", to.to_array(), ticks]),
+            Detail::Geyser { water, burst } => json!(["g", water, burst]),
+            Detail::Pop(chance) => json!(["o", chance]),
+            Detail::Radius(radius) => json!(["c", radius]),
         }
     }
 
@@ -75,12 +85,19 @@ impl Detail {
                 let at = |i: usize| j[1][i].as_f64().filter(|v| v.is_finite() && v.abs() < 1.0e8);
                 Detail::Target { to: DVec3::new(at(0)?, at(1)?, at(2)?), ticks: ticks(&j[2])? }
             }
+            "g" => Detail::Geyser {
+                water: j[1].as_u64()?.clamp(1, u64::from(vents::DEEPEST)) as u8,
+                burst: number(&j[2])?.clamp(-16.0, 16.0),
+            },
+            "o" => Detail::Pop(number(&j[1])?.clamp(0.0, 1.0)),
+            "c" => Detail::Radius(number(&j[1])?.clamp(0.0, 64.0)),
             _ => return None,
         })
     }
 
-    /// Changes `p` as its provider reads the option.
-    pub(super) fn apply(self, rng: &mut Rng, p: &mut Particle) {
+    /// Changes `p`, made from the motion `given`, as its provider reads the
+    /// option.
+    pub(super) fn apply(self, rng: &mut Rng, p: &mut Particle, given: DVec3) {
         match self {
             Detail::Dust { color, to, scale } => {
                 let shade = rng.range(0.6, 1.0);
@@ -106,6 +123,25 @@ impl Detail {
                 p.motion = Motion::Own(Own::Toward { to });
                 p.lifetime = ticks;
             }
+            Detail::Pop(chance) => p.pops = rng.chance(chance),
+            Detail::Radius(radius) => p.motion = Motion::CurrentDown { angle: 0.0, radius },
+            Detail::Geyser { water, burst } => match &mut p.motion {
+                Motion::Own(Own::Jet { water: w, size, .. }) => {
+                    *w = water;
+                    let (height, push) = vents::plume(water);
+                    p.lifetime = (height * 5.0) as u16;
+                    p.gravity = -push;
+                    p.size = *size * (2.0 + height as f32 / 8.0);
+                }
+                // `GeyserBaseParticle`'s `burstImpulse` and `size`, in place
+                // of those for one block of water.
+                _ => {
+                    let harder = (burst + 0.25 * f32::from(water)) / STEAM;
+                    p.velocity = (p.velocity - given) * f64::from(harder) + given;
+                    p.velocity.y = p.velocity.y.abs();
+                    p.size *= (3.0 + 0.125 * f32::from(water)) / 3.125;
+                }
+            },
         }
     }
 }
@@ -149,6 +185,9 @@ pub(super) fn spell(rng: &mut Rng, p: &mut Particle, given: DVec3) {
     p.size *= 0.75;
     p.lifetime = life(rng, 8.0);
 }
+
+/// How hard a geyser's steam bursts out from under one block of water.
+const STEAM: f32 = 1.5 + 0.25;
 
 /// `BaseAshSmokeParticle`'s shared numbers: the base motion scaled by
 /// `share`, plus the given one.
@@ -194,7 +233,7 @@ pub(super) fn own(rng: &mut Rng, p: &mut Particle, kind: Kind, given: DVec3) {
             p.size *= 0.75;
             p.lifetime = life(rng, 8.0);
             let (color, to) = if kind == Kind::Dust { (REDSTONE, None) } else { (SCULK, Some(REDSTONE)) };
-            Detail::Dust { color, to, scale: 1.0 }.apply(rng, p);
+            Detail::Dust { color, to, scale: 1.0 }.apply(rng, p, given);
         }
         // `CampfireSmokeParticle`: one big puff for life, three times the
         // usual size, 80 to 129 ticks or, over hay, 280 to 329.
@@ -565,6 +604,51 @@ pub(super) fn own(rng: &mut Rng, p: &mut Particle, kind: Kind, given: DVec3) {
             p.lifetime = 12 + rng.next_int(4) as u16;
             p.emissive = true;
         }
+        // `SulfurBubbleParticle`: no motion but what it is given and a
+        // little aside; it lasts as long as the water does.
+        Kind::SulfurBubble => {
+            p.texture = Texture::Cell(Set::WhiteBubble, 0);
+            let mut aside = || f64::from(rng.range(-0.02, 0.02));
+            p.velocity = DVec3::new(given.x * 0.2 + aside(), 0.0, given.y * 0.2 + aside());
+            p.gravity = -0.04;
+            p.friction = 0.85;
+            p.collision_size = 0.02;
+            p.size = rng.range(0.02, 0.04);
+            p.lifetime = u16::MAX;
+            p.motion = Motion::Own(Own::Swell { from: p.size });
+        }
+        Kind::NoxiousGas => {
+            puff(rng, p, given, DVec3::splat(0.1), 8.0);
+            p.texture = Texture::Sheet(Set::NoxiousGas);
+            p.gravity = -0.02;
+            p.size *= 3.0;
+            p.lifetime = (6.0 / rng.range(0.5, 1.0) * 3.0) as u16;
+        }
+        // `GeyserBaseParticle`, over one block of water until its options
+        // say how many ([`Detail::Geyser`]).
+        Kind::GeyserBase => {
+            puff(rng, p, given, DVec3::splat(f64::from(STEAM)), 8.0);
+            p.texture = Texture::Sheet(Set::GeyserBase);
+            p.velocity.y = p.velocity.y.abs();
+            p.friction = 0.725;
+            p.size *= 3.125;
+            p.lifetime = (25.0 * rng.range(0.8, 1.0)) as u16;
+            let mut aside = || f64::from(rng.range(-0.25, 0.25));
+            p.pos += DVec3::new(aside(), aside() + 0.2, aside());
+            p.previous = p.pos;
+        }
+        Kind::GeyserPlume => {
+            p.texture = Texture::Sheet(Set::GeyserPlume);
+            p.velocity = DVec3::ZERO;
+            p.friction = 1.0;
+            let mut aside = || rng.range(-0.1, 0.1);
+            let spray = [aside(), aside()];
+            p.pos += DVec3::new(f64::from(aside()), 0.0, f64::from(aside()));
+            p.pos.y += f64::from(rng.next_f32());
+            (p.previous, p.origin) = (p.pos, p.pos);
+            p.motion = Motion::Own(Own::Jet { water: 1, spray, size: p.size * 0.75, done: false });
+            Detail::Geyser { water: 1, burst: 0.0 }.apply(rng, p, given);
+        }
         _ => debug_assert!(false, "{kind:?} is System::make's"),
     }
 }
@@ -625,6 +709,8 @@ impl Kind {
                 | Kind::OminousDetection
                 | Kind::VaultConnection
                 | Kind::OminousSpawning
+                | Kind::GeyserPlume
+                | Kind::GeyserBase
         )
     }
 
@@ -652,6 +738,9 @@ impl Kind {
                 | Kind::TrialOmen
                 | Kind::TrialDetection
                 | Kind::OminousDetection
+                | Kind::NoxiousGas
+                | Kind::GeyserPlume
+                | Kind::GeyserBase
         )
     }
 
@@ -696,6 +785,8 @@ impl Kind {
             Kind::Shriek => 1.0 - t,
             // `LifetimeAlpha(0, 0.6, 0.25, 1)`.
             Kind::VaultConnection => ((t - 0.25) / 0.75).clamp(0.0, 1.0) * 0.6,
+            // `NoxiousGasParticle.tick`: fading from halfway, to half.
+            Kind::NoxiousGas => 1.0 - (t - 0.5).max(0.0),
             _ => 1.0,
         }
     }

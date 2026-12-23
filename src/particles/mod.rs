@@ -21,8 +21,9 @@ pub mod sheet;
 #[path = "tests.rs"]
 mod track8_tests;
 mod types;
+mod vents;
 pub use bodies::{about_body, damage_hearts, landing_dust, player_landing, sparkle, sprint_dust};
-pub use events::{Event, evaporation, side_data};
+pub use events::{Event, evaporation, leaf_data, side_data};
 pub use firework::Spark;
 pub use motions::{Facing, Own};
 pub use providers::{DUST_SCALE, Detail, REDSTONE, SCULK, wire_color};
@@ -100,6 +101,7 @@ pub enum Motion {
     /// v1.0 R15b: `WaterCurrentDownParticle.tick`'s spiral angle.
     CurrentDown {
         angle: f32,
+        radius: f32,
     },
     /// v1.0 second gap round R16: Java's `FallingParticle` (falling
     /// leaves): its flow-away and swirl scales (`xaFlowScale`,
@@ -168,6 +170,9 @@ pub struct Particle {
     /// v1.14 Track 8: the colour it has turned to by the end of its life
     /// (`DustColorTransitionParticle`).
     pub fade_to: Option<[f32; 3]>,
+    /// v1.14 Track 8: it pops as it leaves the water
+    /// (`BubbleColumnUpParticle.popChance`, drawn as it is made).
+    pub pops: bool,
     /// Set by the tick a dripstone drop lands in, for [`Pool::tick`].
     landed: bool,
     stopped: bool,
@@ -206,6 +211,7 @@ impl Particle {
             spin: 0.0,
             spin_accel: 0.0,
             fade_to: None,
+            pops: false,
             landed: false,
             stopped: false,
             on_ground: false,
@@ -265,9 +271,11 @@ impl Particle {
             // v1.0 R15b: `WaterCurrentDownParticle.tick`: the sideways speed
             // swings toward the angle and keeps 0.07 of itself; the angle
             // turns 0.08 a tick; it sinks at 0.05.
-            Motion::CurrentDown { ref mut angle } => {
-                self.velocity.x = (self.velocity.x + f64::from(0.6f32 * angle.cos())) * 0.07;
-                self.velocity.z = (self.velocity.z + f64::from(0.6f32 * angle.sin())) * 0.07;
+            // v1.14 Track 8: round `radius`, 0.5 in a whirlpool since 26.4
+            // (0.6 before).
+            Motion::CurrentDown { ref mut angle, radius } => {
+                self.velocity.x = (self.velocity.x + f64::from(radius * angle.cos())) * 0.07;
+                self.velocity.z = (self.velocity.z + f64::from(radius * angle.sin())) * 0.07;
                 *angle += 0.08;
             }
             Motion::Glyph => {
@@ -453,6 +461,8 @@ impl Particle {
         if matches!(self.motion, Motion::Bubble | Motion::CurrentDown { .. })
             && !world.block(self.pos.floor().as_ivec3()).is_some_and(Block::holds_water)
         {
+            // v1.14 Track 8: `BubbleColumnUpParticle.tick`: some pop.
+            self.landed = self.pops;
             return false;
         }
         if self.motion == Motion::Splash
@@ -865,6 +875,8 @@ pub struct Pool {
     /// whether each was lava.
     /// R16b: and whether it was a dripstone's (which sounds).
     pub(super) landed: Vec<(DVec3, bool, bool, bool)>,
+    /// v1.14 Track 8: where a bubble column's bubbles popped this tick.
+    pub(super) popped: Vec<DVec3>,
     /// v1.14 Track 8: how many drifting spore blossom motes there are
     /// (`ParticleLimit.SPORE_BLOSSOM`), as of the last tick.
     pub(super) spores: usize,
@@ -876,6 +888,7 @@ impl Default for Pool {
             particles: VecDeque::with_capacity(CAPACITY),
             trails: Vec::with_capacity(TRAIL_CAPACITY),
             landed: Vec::with_capacity(LANDED_CAPACITY),
+            popped: Vec::with_capacity(LANDED_CAPACITY),
             spores: 0,
         }
     }
@@ -901,7 +914,7 @@ impl Pool {
 
     pub fn tick<W: BlockSource + ?Sized>(&mut self, world: &W) {
         let mut trails = std::mem::take(&mut self.trails);
-        let landed = &mut self.landed;
+        let (landed, popped) = (&mut self.landed, &mut self.popped);
         self.spores = 0;
         let spores = &mut self.spores;
         self.particles.retain_mut(|p| {
@@ -909,7 +922,11 @@ impl Pool {
             *spores += usize::from(keep && p.style == Kind::SporeAir);
             if p.landed {
                 p.landed = false;
-                if landed.len() < LANDED_CAPACITY {
+                if p.pops {
+                    if popped.len() < LANDED_CAPACITY {
+                        popped.push(p.pos);
+                    }
+                } else if landed.len() < LANDED_CAPACITY {
                     landed.push((p.pos, p.style == Kind::LavaDrip, p.dripstone, p.honey));
                 }
             }

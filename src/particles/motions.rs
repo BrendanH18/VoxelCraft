@@ -5,9 +5,13 @@
 use glam::DVec3;
 
 use super::sheet::Set;
-use super::{Kind, Motion, Particle, Texture, providers};
+use super::{Kind, Motion, Particle, Texture, providers, vents};
 use crate::physics::BlockSource;
 use crate::world::block::Block;
+use crate::world::potent_sulfur::water_source;
+
+/// How far a sulfur bubble climbs (`yEnd - yStart`), in blocks.
+const SWELL_CLIMB: f64 = 3.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Own {
@@ -37,6 +41,12 @@ pub enum Own {
     Plume,
     /// `SnowflakeParticle`'s own drag.
     Snowflake,
+    /// `SulfurBubbleParticle`: up through the water, swelling, at most three
+    /// blocks.
+    Swell { from: f32 },
+    /// `GeyserPlumeParticle`: driven up by `water` blocks of it, slowing
+    /// and spreading as it climbs; `done` once it falls or is stopped.
+    Jet { water: u8, spray: [f32; 2], size: f32, done: bool },
 }
 
 /// What [`Own::before`] leaves for the shared tick.
@@ -99,14 +109,19 @@ impl Own {
                 p.friction *= 0.92;
                 p.velocity.y -= 0.04 * p.gravity;
             }
-            Own::Snowflake => p.velocity.y -= 0.04 * p.gravity,
+            Own::Snowflake | Own::Jet { .. } => p.velocity.y -= 0.04 * p.gravity,
+            // It moves across twice a tick; `after` halves it again.
+            Own::Swell { .. } => {
+                p.velocity.y -= 0.04 * p.gravity;
+                p.velocity *= DVec3::new(2.0, 1.0, 2.0);
+            }
             Own::Firefly | Own::Wake | Own::Shriek { .. } => {}
         }
         Step::Move
     }
 
     /// After the shared move and drag: whether `p` lives on.
-    pub(super) fn after<W: BlockSource + ?Sized>(self, p: &mut Particle, world: &W) -> bool {
+    pub(super) fn after<W: BlockSource + ?Sized>(mut self, p: &mut Particle, world: &W) -> bool {
         match self {
             Own::Campfire => {
                 if p.age + 60 >= p.lifetime && p.color[3] > 0.01 {
@@ -137,6 +152,32 @@ impl Own {
                 p.texture = Texture::Cell(Set::Splash, ((60 + 4 - left % 4) % 4) as u8);
             }
             Own::Snowflake => p.velocity *= DVec3::new(0.95, 0.9, 0.95),
+            Own::Swell { from } => {
+                let climbed = p.pos.y - p.origin.y;
+                let water = world.block(p.pos.floor().as_ivec3()).is_some_and(water_source);
+                if !water || climbed >= SWELL_CLIMB || p.pos.y <= p.previous.y {
+                    return false;
+                }
+                let mut sway = || f64::from(p.roll_dice() * if p.roll_dice() < 0.5 { 0.0015 } else { -0.0015 });
+                let (x, z) = (sway(), sway());
+                p.velocity = p.velocity * DVec3::new(0.5, 1.0, 0.5) + DVec3::new(x, 0.0, z);
+                p.size = from + (climbed / SWELL_CLIMB) as f32 * (0.15 - from);
+            }
+            Own::Jet { water, spray, size, ref mut done } => {
+                let (height, push) = vents::plume(water);
+                let climbed = p.pos.y - p.origin.y;
+                if !*done && (p.velocity.y < 0.0 || climbed > height - 1.0 || p.pos.y == p.previous.y) {
+                    *done = true;
+                    p.lifetime = p.lifetime.min(p.age + 5);
+                    p.friction = 0.0;
+                }
+                p.motion = Motion::Own(self);
+                let t = (climbed / (height - 1.0)).clamp(0.0, 1.0);
+                p.gravity = push * t.powi(3) * 0.12;
+                p.velocity.x = t * f64::from(spray[0]);
+                p.velocity.z = t * f64::from(spray[1]);
+                p.size = size * (2.0 + (height / 8.0 + t) as f32);
+            }
             _ => {}
         }
         true
