@@ -2,9 +2,10 @@
 //! self-contained, including after a dropped look or a change of level.
 use super::small;
 use crate::enchant::Enchants;
-use crate::entity::{Mob, MobKind, equipment::Slot, mob::Ai, mounts, nautilus, nether::Weapon};
+use crate::entity::{Mob, MobKind, copper_golem, equipment::Slot, mob::Ai, mounts, nautilus, nether::Weapon};
 use crate::inventory::{Lodestone, Stack, components};
 use crate::item::Item;
+use crate::potion::Potion;
 use crate::world::block::{Block, STATE_CAPACITY};
 use serde_json::{Value, json};
 
@@ -184,6 +185,18 @@ impl Mob {
         if (self.piglin_hands() || self.kind == MobKind::Enderman) && self.ai == Ai::Chase {
             v["fight"] = json!(true);
         }
+        // v1.14 Track 10: poses shorter than the gap between full looks: an
+        // illager's arms, a ravager's bite and roar, a copper golem's reach
+        // and spin, and the witch's potion.
+        if let Some(s) = &self.illager {
+            v["illager"] = s.look();
+        }
+        if let Some(s) = &self.copper_golem {
+            v["golem"] = json!([s.pose, s.interaction_ticks, s.spin_ticks]);
+        }
+        if let Some(potion) = self.witch_potion() {
+            v["drink"] = json!(potion.info().id);
+        }
         if self.kind == MobKind::Enderman
             && let Some(block) = self.carried_block
         {
@@ -248,6 +261,18 @@ impl Mob {
         }
         if self.piglin_hands() || self.kind == MobKind::Enderman {
             self.ai = if v["fight"] == true { Ai::Chase } else { Ai::Idle };
+        }
+        // Both always travel, so a host without them leaves the periodic
+        // look's own poses standing.
+        if let Some(s) = self.illager.as_mut().filter(|_| v["illager"].is_array()) {
+            s.apply_look(&v["illager"]);
+        }
+        if let Some(s) = self.copper_golem.as_mut().filter(|_| v["golem"].is_array()) {
+            let at = |i: usize, most: u8| small(&v["golem"][i]).unwrap_or(0).min(most);
+            (s.pose, s.interaction_ticks, s.spin_ticks) = (at(0, 4), at(1, 60), at(2, copper_golem::SPIN_TICKS));
+        }
+        if self.kind == MobKind::Witch {
+            self.show_witch_potion(v["drink"].as_str().and_then(Potion::from_id));
         }
         if self.kind == MobKind::Enderman {
             self.carried_block = v["carried"]

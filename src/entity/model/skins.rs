@@ -26,7 +26,9 @@ use glam::{Quat, Vec3};
 use super::{BoxFrame, Cuboid, EntityMesh, EntityVertex, Rgb};
 
 mod coat;
+pub mod golems_illagers;
 pub use coat::{Layer, coat, layer};
+pub use golems_illagers::*;
 
 /// The mob atlas's size in texels.
 pub const ATLAS_W: usize = 1024;
@@ -199,8 +201,9 @@ pub const STRIDER_COLD: Tex = STRIDER + 1;
 pub const STRIDER_SADDLE: Tex = STRIDER_COLD + 1;
 pub const STRIDER_BABY: Tex = STRIDER_SADDLE + 1;
 pub const STRIDER_COLD_BABY: Tex = STRIDER_BABY + 1;
-/// How many textures the atlas holds.
-pub const COUNT: usize = STRIDER_COLD_BABY as usize + 1;
+/// How many textures the atlas holds (v1.14 Track 10's run,
+/// [`golems_illagers`], is the last).
+pub const COUNT: usize = EVOKER_FANGS as usize + 1;
 
 /// Each texture's size: its `LayerDefinition`'s (`VillagerModel`,
 /// `ZombieVillagerModel`, `BabyVillagerModel`, `BabyZombieVillagerModel`,
@@ -209,7 +212,9 @@ pub const COUNT: usize = STRIDER_COLD_BABY as usize + 1;
 /// `BabyRabbitModel` 32 × 32; v1.5 Track 1: `AdultWolfModel` 64 × 32 and
 /// `BabyWolfModel` 32 × 32).
 pub const fn size(t: Tex) -> [usize; 2] {
-    if t >= ENDERMAN && t <= STRIDER_COLD_BABY {
+    if golems_illagers::contains(t) {
+        golems_illagers::size(t)
+    } else if t >= ENDERMAN && t <= STRIDER_COLD_BABY {
         nether_end_size(t)
     } else if t >= LLAMA && t < LLAMA_BABY {
         // v1.12 Track 4: `LlamaModel` and its decor layer.
@@ -303,6 +308,7 @@ pub fn java_path(t: Tex) -> String {
         RABBIT_EVIL_BABY => "rabbit/rabbit_caerbannog_baby".into(),
         WOLF_COLLAR => "wolf/wolf_collar".into(),
         WOLF_COLLAR_BABY => "wolf/wolf_collar_baby".into(),
+        t if golems_illagers::contains(t) => golems_illagers::path(t),
         t if (ENDERMAN..=STRIDER_COLD_BABY).contains(&t) => nether_end_path(t),
         t if t >= CAMEL => round3_path(t),
         _ => {
@@ -701,7 +707,8 @@ pub struct SkinnedBox {
     pub color: [u8; 4],
     /// x: sky light, y: block light, z: hurt tint, w: emissive.
     pub light: [u8; 4],
-    /// Directional shade of the -X, +X, -Y, +Y, -Z and +Z faces, two spare.
+    /// Directional shade of the -X, +X, -Y, +Y, -Z and +Z faces, one spare,
+    /// then Surface Detail's highlight (`super::SHEEN_IRON` and the rest).
     pub shade: [u8; 8],
 }
 
@@ -1204,6 +1211,22 @@ mod tests {
             .collect::<Vec<_>>();
         ours.sort();
         let metadata = include_str!("../../../tests/fixtures/java/26.4/nether_end_sheets.txt");
+        assert_eq!(ours, metadata.lines().collect::<Vec<_>>());
+    }
+
+    /// v1.14 Track 10: the golems', the witch's, the illagers', the vex's,
+    /// the ravager's and the fangs' sheets are Java's names and sizes
+    /// (`tests/fixtures/java/26.4/golem_illager_sheets.txt`).
+    #[test]
+    fn golem_and_illager_sheets_match_the_archive_metadata() {
+        let mut ours = (IRON_GOLEM..=EVOKER_FANGS)
+            .map(|t| {
+                let [w, h] = size(t);
+                format!("{} {w} {h}", java_path(t))
+            })
+            .collect::<Vec<_>>();
+        ours.sort();
+        let metadata = include_str!("../../../tests/fixtures/java/26.4/golem_illager_sheets.txt");
         assert_eq!(ours, metadata.lines().collect::<Vec<_>>());
     }
 

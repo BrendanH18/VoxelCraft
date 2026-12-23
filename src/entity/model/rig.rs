@@ -8,7 +8,7 @@
 //! the parts' `x`, `y`, `z`, `xRot`, `yRot` and `zRot`; [`Rig::parts`] then
 //! composes each child with its parent (`ModelPart.translateAndRotate`:
 //! offset, then `rotationZYX`) and maps Java's space onto this game's by
-//! the half turn about X that [`Part::on_java_side`] describes: Java's
+//! a half turn about X: Java's
 //! right (-x) stays the mob's right (-X), y and z change sign, and the y
 //! and z turns with them. v1.0 gap Track 7d: parts scale as well
 //! (`xScale`, `yScale`, `zScale`, applied after the turn and carried to

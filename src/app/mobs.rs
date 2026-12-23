@@ -367,6 +367,10 @@ impl Game {
             {
                 look.apply(mount);
             }
+            // v1.14 Track 10: a golem's, witch's or illager's state.
+            if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i) {
+                self.mobs.entities.wear_capture_look(spec);
+            }
             // R11c: a tame cat sitting or lying, for the capture scenes.
             if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
                 && matches!(spec.as_str(), "sitting" | "lying")

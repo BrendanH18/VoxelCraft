@@ -397,7 +397,9 @@ binary framing:
 - time, weather and nearby mobs. Each pose includes the mob's age group,
   animation clock and light. It also carries the active appearance fields,
   including a cold strider's coat and shiver, a piglin's hands and pose,
-  conversion shake, an enderman's carried block and raised head, and a mount's
+  conversion shake, an enderman's carried block and raised head, an
+  illager's arms, a vex's charge, a ravager's bite, stun and roar, a copper
+  golem's reach and spin, the potion a witch is drinking, and a mount's
   coat, gear, leather horse armor dye, reins, tail and jump charge. The
   next pose clears any of these fields it omits. The larger look supplies
   the name, lead, collar, wool, profession, mount health and other equipment
@@ -406,8 +408,9 @@ binary framing:
   derive the walk from motion in between.
 - boats and minecarts, dropped items, arrows, thrown pearls, potions,
   snowballs, eggs and llama spit, fishing bobbers, eyes of ender, fireballs,
-  dragon breath, XP orbs, primed TNT, falling blocks and the Ender Dragon fight
-  (pose, health for the boss bar, crystals and beams, fireballs);
+  an evoker's fangs once they rise (v1.14), dragon breath, XP orbs, primed
+  TNT, falling blocks and the Ender Dragon fight (pose, health for the boss
+  bar, crystals and beams, fireballs);
 - the raid bar (`raid_bar`: the title code and progress) while the player is
   in a raid, as Java's `ServerBossEvent` shows it to every raid player
   (v1.0 final F6; a snapshot without one hides it);

@@ -102,6 +102,28 @@ with zipfile.ZipFile("client-26.4.jar") as archive:
 PY
 ```
 
+## `golem_illager_sheets.txt`
+
+v1.14 Track 10: the same names and header sizes for the golems (the iron
+golem's cracks and the copper golem's eyes included), the witch, the
+illagers, the vex, the ravager and the evoker's fangs. The atlas paint is
+original. Regenerate it in Boat beside the verified client:
+
+```sh
+python3 - <<'PY' > golem_illager_sheets.txt
+import struct
+import zipfile
+
+prefix = "assets/minecraft/textures/entity/"
+families = {"copper_golem", "illager", "iron_golem", "snow_golem", "witch"}
+with zipfile.ZipFile("client-26.4.jar") as archive:
+    for name in sorted(archive.namelist()):
+        path = name[len(prefix):-4]
+        if name.startswith(prefix) and name.endswith(".png") and path.split("/")[0] in families:
+            print(path, *struct.unpack(">II", archive.open(name).read(24)[16:24]))
+PY
+```
+
 ## `version_diff.json`
 
 Every registry entry, block state property and `data/minecraft/` or

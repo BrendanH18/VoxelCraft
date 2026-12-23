@@ -879,7 +879,7 @@ Known limits:
   time, not per place.
 - Lamp highlights on terrain take one direction a quad, so a lamp in the
   middle of a long merged face lights it from straight out.
-- The iron golem's vines and flowers shine as its iron does.
+- The vines on the iron golem shine as its iron does.
 
 ### Contact and coloured shadows
 

@@ -4958,6 +4958,20 @@ impl Mob {
         self.drink_left > 0.0
     }
 
+    /// v1.14 Track 10: the potion a witch is drinking. Java's
+    /// `Witch.aiStep` puts it in her main hand, where `WitchItemLayer`
+    /// finds it.
+    pub fn witch_potion(&self) -> Option<crate::potion::Potion> {
+        self.drinking_potion().then(|| crate::potion::Potion::from_id(self.drinking))?
+    }
+
+    /// v1.14 Track 10: a guest's witch drinks what the host says; `None`
+    /// when she has finished.
+    pub fn show_witch_potion(&mut self, potion: Option<crate::potion::Potion>) {
+        self.drink_left = if potion.is_some() { super::motion::TICK } else { 0.0 };
+        self.drinking = potion.map_or("", |p| p.info().id);
+    }
+
     pub(super) fn physics_step<W: BlockSource + ?Sized>(
         &mut self,
         dt: f64,

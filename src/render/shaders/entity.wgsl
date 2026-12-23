@@ -269,7 +269,8 @@ fn vs_skinned(
     var out: VsOut;
     out.torch = light.y;
     out.material = 11u;
-    out.layer = 0u;
+    // Surface Detail's highlight (`SkinnedBox::shade[7]`).
+    out.layer = u32(round(shade_z.w * 255.0));
     out.clip = g.view_proj * vec4<f32>(pos, 1.0);
     out.uv = skin_uv(face, t, net, vec2<f32>(lo.w, hi.w));
     out.color = color;
@@ -281,8 +282,8 @@ fn vs_skinned(
 }
 
 // Surface Detail's highlights on actors (surface_common.wgsl's
-// `actor_surface`): a plain box's from its shade byte 7 (the golems,
-// `entity::model::SHEEN_*`), armour's from its sheet. NONE is cloth, skin
+// `actor_surface`): a plain or textured box's from its shade byte 7 (the
+// golems, `entity::model::SHEEN_*`), armour's from its sheet. NONE is cloth, skin
 // and leather.
 const SHEEN_NONE: u32 = 0u;
 const SHEEN_IRON: u32 = 1u;
@@ -303,6 +304,7 @@ fn armour_sheen(layer: u32) -> u32 {
 }
 fn actor_sheen(in: VsOut) -> u32 {
     if in.material == 3u { return armour_sheen(in.layer); }
+    if in.material == 11u { return in.layer; }
     if (in.material == 0u || in.material == 6u) && in.skins.w <= SHEEN_POLISH { return in.skins.w; }
     return SHEEN_NONE;
 }
