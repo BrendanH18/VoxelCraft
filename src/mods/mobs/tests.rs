@@ -313,12 +313,12 @@ fn a_texture_must_fit_its_base() {
     assert!(textures::origin(wolf, 0).is_none(), "the base's until one is supplied");
     textures::supply(wolf, false, size, pixels(size, 1)).unwrap();
     assert!(textures::supply(wolf, false, size, pixels(size, 1)).is_err(), "once");
-    let boxed = MobKind::ALL.into_iter().find(|&k| k != MobKind::Wither && textures::size(k, false).is_none());
-    if let Some(kind) = boxed {
-        let file = json!({"name": "Box", "base": kind.name().replace(' ', "_")}).to_string();
-        let mob = register("embers", "box", &file).unwrap();
-        assert!(textures::supply(mob, false, [64, 64], pixels([64, 64], 1)).unwrap_err().contains("coloured boxes"));
-    }
+    // Every mob has a texture to replace, but not every one a baby.
+    assert!(MobKind::ALL.into_iter().all(|k| textures::size(k, false).is_some()));
+    let creeper = json!({"name": "Fuse", "base": "creeper"}).to_string();
+    let creeper = register("embers", "fuse", &creeper).unwrap();
+    let none = textures::supply(creeper, true, [64, 32], pixels([64, 32], 1)).unwrap_err();
+    assert_eq!(none, "the game has no baby creeper");
 }
 
 /// Textures go under the atlas without touching it or each other, and what

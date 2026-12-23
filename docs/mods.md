@@ -1666,9 +1666,10 @@ and what it may be, and the mod's other files still load.
   that mob drops. Experience and worn gear are the base's.
 - `texture`: replaces the base's own coat in every climate, colour and mood.
   What lies over the coat (a collar, a saddle, armour, a villager's clothes,
-  wool, glowing eyes, a breeze's wind, a warden's lights) stays; a horse's
-  markings go. The picture has the proportions of the base's and is fitted to
-  its size. A baby uses
+  wool, glowing eyes, a breeze's wind, a warden's lights, a mooshroom's
+  mushrooms) stays; a horse's markings go. The picture has the proportions of
+  the base's and is fitted to its size. An allay's robe and wings and a vex's
+  tail and wings may be partly see-through, as Java's are. A baby uses
   `<texture>_baby`, and the base's when there is none (a small sulfur cube is
   a baby). A slime's shell is part of its picture; a sulfur cube's is not. A
   tropical fish's picture is the small body's (`tropical_a`), without a
