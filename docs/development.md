@@ -577,7 +577,11 @@ and `--wear`: leather armor, leather horse armor and wolf armor.
 `select`, `create`, `multiplayer` and `direct` capture Select World, Create New
 World, Play Multiplayer and Direct Connection, and `edit`, `recreate` and
 `backup` capture Edit World, Re-Create and the newer-version backup prompt for
-`--world`'s save (else the most recently played world).
+`--world`'s save (else the most recently played world). `create-world` and
+`create-more` are Create New World's other tabs; `create-flat`,
+`create-flat-presets` and `create-biome` the screens its Customize opens. All
+of them take `--world-type` (below): `--open-menu create-flat --world-type
+flat=water_world`.
 
 A GPU readback failure or a PNG write failure during `--screenshot`,
 `--item-review` or `--panorama` exits with status 1 and logs the
@@ -801,6 +805,9 @@ reproducible before/after scenes. Groups include the following.
   of the saves once each with `--world-icon` (a scripted run that takes the
   world's icon by the game's usual first-visit rule and waits for it), and
   the pre-0.6 world keeps the default icon.
+- `create`: Create New World's three tabs, the World tab for a Superflat and a
+  Debug world, and the Superflat, preset and Single Biome screens, at
+  1280 × 720 and GUI scales 2 and 3 (v1.14 Track 17).
 - `atmosphere`: the seeded landscape at noon, dusk and midnight, in rain and
   a thunderstorm, inside a water tank, and in the Nether and the End. Track
   8 also added `underwater-ocean` beside the seed's monument,
