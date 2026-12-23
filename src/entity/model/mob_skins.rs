@@ -566,9 +566,10 @@ pub(super) fn villager_like(kind: MobKind) -> bool {
 
 /// v1.14 Track 10: what the golems, the witch and the vex carry, each on
 /// its own layer: a copper golem's cargo and rod decoration, an iron
-/// golem's poppy, a snow golem's pumpkin, a witch's potion and a vex's
-/// sword. `place` is the model's origin, turn and scale; `hidden` is
-/// whether the body is invisible and the outline's colour when it glows.
+/// golem's poppy, a snow golem's pumpkin, a mooshroom's mushrooms, a
+/// witch's potion and a vex's sword. `place` is the model's origin, turn
+/// and scale; `hidden` is whether the body is invisible and the outline's
+/// colour when it glows.
 pub(super) fn held(
     m: &Mob,
     posed: &Parts,
@@ -599,6 +600,7 @@ pub(super) fn held(
                 out.glow_only(mark);
             }
         }
+        MobKind::Mooshroom => super::passive::mushrooms(m, &posed[0], place, light, hidden, out),
         _ => {}
     }
 }

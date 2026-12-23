@@ -819,7 +819,7 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         MobKind::Goat => mob_skins::goat::goat(m, false),
         // v1.10 Track 4: `PigModel` (`ColdPigModel`), textured.
         MobKind::Pig => mob_skins::farm::pig(m),
-        MobKind::Mooshroom => passive::mooshroom(m),
+        MobKind::Mooshroom => mob_skins::pasture::cow(m, false),
         MobKind::Bat => rigged::bat::pose(m, alpha),
         MobKind::PolarBear => mob_skins::polar_bear::polar_bear(m, alpha, false),
         MobKind::Panda => mob_skins::panda::panda(m, time, alpha, false),
@@ -1145,7 +1145,6 @@ pub fn build<'a>(
                 }
                 let mut cuboid = *c;
                 animals::colour(m, &mut cuboid);
-                passive::colour(m, &mut cuboid);
                 if cuboid.pattern == 0
                     && !cuboid.translucent
                     && cuboid.noise >= 12
@@ -2281,11 +2280,11 @@ mod tests {
                     "{kind:?}: textured and translucent faces stay triangles"
                 );
                 assert!(drawn.translucent().iter().all(|v| v.torch[1] >= 4), "{kind:?}: only blended faces are last");
-                instanced += drawn.boxes().len() * BOX_VERTICES as usize;
+                instanced += (drawn.boxes().len() + drawn.skinned().len()) * BOX_VERTICES as usize;
                 triangles += drawn.len() + drawn.translucent().len();
             }
         }
-        assert!(instanced > 4 * triangles, "mobs are nearly all plain boxes: {instanced} vs {triangles}");
+        assert!(instanced > 4 * triangles, "mobs are nearly all boxes: {instanced} vs {triangles}");
     }
 
     #[test]
@@ -2631,18 +2630,16 @@ mod tests {
                 "{kind:?} feet at {}",
                 lo.y
             );
-            // The mooshroom cap layer extends above its cow collision box.
-            // (v1.0 gap Track 7c: Java's adult rabbit's ears stand about a
-            // block up, above its half-block box.)
+            // v1.0 gap Track 7c: Java's adult rabbit's ears stand about a
+            // block up, above its half-block box.
             let h = kind.shape().height as f32
                 + match kind {
                     // CowModel's horn tips are a pixel above the head.
-                    MobKind::Cow => 25.0 / 16.0 - kind.shape().height as f32,
+                    MobKind::Cow | MobKind::Mooshroom => 25.0 / 16.0 - kind.shape().height as f32,
                     // AdultChickenModel: y=15 pivot, six-pixel head.
                     MobKind::Chicken => 15.0 / 16.0 - kind.shape().height as f32,
                     // The crossed mushrooms stand three pixels above the skull.
                     MobKind::Bogged => 35.0 / 16.0 - kind.shape().height as f32,
-                    MobKind::Mooshroom => 0.4,
                     MobKind::Rabbit => 0.55,
                     // v1.0 gap Track 7d: Java's nautilus shell stands 18
                     // pixels, its rider's seat, above its 0.95 box.

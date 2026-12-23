@@ -524,7 +524,9 @@ resource pack's own files replace them.
   shell; the allay dances and holds its item in both hands; the sniffer
   digs, sniffs and scents by its keyframes.
 - **Attachments.** The bee's stinger left in a player is Java's two crossed
-  planes. Shoulder parrots draw the same model and coat.
+  planes. Shoulder parrots draw the same model and coat. A grown mooshroom
+  carries three of its kind's mushrooms as blocks, where
+  `MushroomCowMushroomLayer` puts them (`src/entity/model/passive.rs`).
 - **Fixtures.** `tests/fixtures/java/26.4.1/land_air_models.json` is
   Java's own list of every box, written by `tools/JavaModelLayers.java`.
   A test compares each model with it box by box.

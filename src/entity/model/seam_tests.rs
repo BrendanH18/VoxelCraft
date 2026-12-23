@@ -127,3 +127,72 @@ fn a_wet_wolf_s_collar_and_armour_stay_as_bright() {
     }
     assert!(coat > 8 && over > 8, "{coat} {over}");
 }
+
+/// `MushroomCowMushroomLayer`: three of the variant's mushrooms, as blocks,
+/// on a grown one, and nothing left in coloured boxes.
+#[test]
+fn a_mooshroom_carries_three_mushroom_blocks() {
+    let mut m = mob(MobKind::Mooshroom);
+    for brown in [false, true] {
+        m.mooshroom.as_mut().unwrap().brown = brown;
+        let out = mesh(&m);
+        assert!(out.boxes().is_empty(), "plain boxes");
+        let block = if brown { Block::BROWN_MUSHROOM } else { Block::RED_MUSHROOM };
+        let held = out.held_items();
+        assert_eq!(held.iter().map(|h| h.block).collect::<Vec<_>>(), [Some(block); 3]);
+        // They stand upright: two rooted on its back (22 pixels up), one on
+        // its skull (the same), all the block's own size.
+        for h in held {
+            let at = |x, y, z| h.transform.transform_point3(Vec3::new(x, y, z));
+            let (foot, top) = (at(0.5, 0.0, 0.5), at(0.5, 1.0, 0.5));
+            assert!((top - foot).distance(Vec3::Y) < 1e-4, "{foot} {top}");
+            assert!((1.2..1.55).contains(&foot.y), "{foot}");
+        }
+        // On the rump, over the shoulder and on the head, which looks along
+        // the mob's yaw.
+        let ahead = Vec3::new(m.yaw.cos(), 0.0, m.yaw.sin());
+        let along = |h: &HeldItemModel| (h.transform.transform_point3(Vec3::splat(0.5)) - Vec3::Z * 4.0).dot(ahead);
+        let along: Vec<f32> = held.iter().map(along).collect();
+        assert!(along[0] < -0.4 && along[1].abs() < 0.3 && along[2] > 0.5, "{along:?}");
+    }
+    m.baby = true;
+    assert!(mesh(&m).held_items().is_empty(), "a calf has none");
+}
+
+/// An invisible mooshroom's mushrooms go with it, and only outline while it
+/// glows, as every glowing one's do.
+#[test]
+fn hidden_mushrooms_only_outline() {
+    use crate::simulation::effects::Effect;
+    let outline = |out: &EntityMesh| out.glow_boxes().len() + out.glow_skinned().len();
+    let mut m = mob(MobKind::Mooshroom);
+    assert_eq!(outline(&mesh(&m)), 0);
+    m.effects.add(Effect::Glowing, 0, 2000);
+    let seen = mesh(&m);
+    assert_eq!((seen.held_items().len(), seen.glow_boxes().len()), (3, 6));
+    m.effects.add(Effect::Invisibility, 0, 2000);
+    let hidden = mesh(&m);
+    assert!(hidden.held_items().is_empty() && hidden.skinned().is_empty() && hidden.boxes().is_empty());
+    assert_eq!(outline(&hidden), outline(&seen));
+    m.effects = Default::default();
+    m.effects.add(Effect::Invisibility, 0, 2000);
+    let gone = mesh(&m);
+    assert_eq!(gone.held_items().len() + outline(&gone), 0);
+}
+
+/// Every mob is drawn from the mob atlas or as a block or an item: none has
+/// a coloured box left.
+#[test]
+fn no_mob_is_drawn_in_coloured_boxes() {
+    let mut boxed = Vec::new();
+    for kind in MobKind::ALL {
+        for baby in [false, true] {
+            let mut m = mob(kind);
+            m.baby = baby;
+            if !mesh(&m).boxes().is_empty() {
+                boxed.push((kind, baby));
+            }
+        }
+    }
+    assert!(boxed.is_empty(), "{boxed:?}");
+}
