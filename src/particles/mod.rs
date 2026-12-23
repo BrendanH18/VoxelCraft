@@ -410,13 +410,6 @@ impl Particle {
             self.color[1] *= 0.96;
             self.color[2] *= 0.9;
         }
-        if matches!(self.texture, Texture::Sprite(_))
-            && matches!(self.style, Kind::Smoke | Kind::LargeSmoke)
-            && self.pos.y == self.previous.y
-        {
-            self.velocity.x *= 1.1;
-            self.velocity.z *= 1.1;
-        }
         if self.style.speeds_up() && self.pos.y == self.previous.y {
             self.velocity.x *= 1.1;
             self.velocity.z *= 1.1;

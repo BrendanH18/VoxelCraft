@@ -334,9 +334,6 @@ impl Renderer {
                         | Kind::NoxiousGas
                 ),
             };
-            if matches!(p.style, Kind::Smoke | Kind::LargeSmoke | Kind::Poof) {
-                color[3] *= (1.0 - t * t) * 0.85;
-            }
             let out = if soft || color[3] < 1.0 { &mut pass.soft } else { &mut pass.staging };
             out.push(Instance {
                 center: (pos - camera).as_vec3().to_array(),
@@ -618,8 +615,8 @@ fn sprites() -> Vec<u8> {
                     let r = (dx * dx + dy * dy).sqrt();
                     let noise = ((x * 37 + y * 17 + frame * 13) % 11) as f32;
                     let on = match kind {
-                        // Smoke/poof: a small grey puff that thins as it ages,
-                        // not a filled disc (those read as black blobs).
+                        // A small grey puff that thins as it ages: smoke's
+                        // before v1.14, and what has no sprite of its own.
                         0 => r < 4.2 - frame as f32 * 0.35 && noise > 1.5 + frame as f32 * 0.7,
                         10 | 11 => r < 7.0 - frame as f32 * 0.45 + noise * 0.13 && noise > frame as f32 * 0.65,
                         1 | 14 => dy > -6.0 && dy < 6.0 && dx.abs() < (dy + 8.0) * 0.38 && noise > 1.0,

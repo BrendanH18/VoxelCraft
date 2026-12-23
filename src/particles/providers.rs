@@ -249,6 +249,26 @@ pub(super) fn own(rng: &mut Rng, p: &mut Particle, kind: Kind, given: DVec3) {
             // `CosyProvider`'s and `SignalProvider`'s `setAlpha`.
             p.color = [1.0, 1.0, 1.0, if signal { 0.95 } else { 0.9 }];
         }
+        // `SmokeParticle` and `LargeSmokeParticle`: from black to a dark grey.
+        Kind::Smoke | Kind::LargeSmoke => {
+            let scale = if kind == Kind::LargeSmoke { 2.5 } else { 1.0 };
+            puff(rng, p, given, DVec3::splat(0.1), 8.0 * scale);
+            p.gravity = -0.1;
+            p.size *= scale;
+            let c = rng.next_f32() * 0.3;
+            p.color = [c, c, c, 1.0];
+        }
+        // `ExplodeParticle`.
+        Kind::Poof => {
+            p.texture = Texture::Sheet(Set::Generic);
+            p.friction = 0.9;
+            p.gravity = -0.1;
+            p.velocity = given + (random_vec(rng) * 2.0 - DVec3::ONE) * 0.05;
+            let c = rng.range(0.7, 1.0);
+            p.color = [c, c, c, 1.0];
+            p.size = 0.1 * (rng.next_f32() * rng.next_f32() * 6.0 + 1.0);
+            p.lifetime = life(rng, 16.0) + 2;
+        }
         Kind::WhiteSmoke => {
             puff(rng, p, given, DVec3::splat(0.1), 8.0);
             p.gravity = -0.1;
@@ -721,6 +741,8 @@ impl Kind {
             self,
             Kind::DragonBreath
                 | Kind::Effect
+                | Kind::Smoke
+                | Kind::LargeSmoke
                 | Kind::Dust
                 | Kind::DustTransition
                 | Kind::WhiteSmoke

@@ -377,10 +377,11 @@ impl Kind {
             Kind::Portal => 1.0 - (1.0 - t).powi(2),
             Kind::Flame | Kind::SoulFlame | Kind::SmallFlame | Kind::CopperFlame => 1.0 - t * t * 0.5,
             Kind::Lava => 1.0 - t * t,
-            Kind::Smoke | Kind::LargeSmoke => 1.0 - t,
-            // v1.14 Track 8: and dust, white smoke, plumes, clouds, damage
-            // indicators and the trial spawner's detection flames.
+            // v1.14 Track 8: and smoke, dust, plumes, clouds, damage indicators
+            // and the trial spawner's detection flames.
             Kind::Crit
+            | Kind::Smoke
+            | Kind::LargeSmoke
             | Kind::MagicCrit
             | Kind::Heart
             | Kind::Angry
@@ -998,31 +999,6 @@ impl System {
                 }
                 p.size *= 0.75;
                 p.lifetime = (6.0 / rng.range(0.6, 1.4)) as u16;
-            }
-            Kind::Smoke | Kind::LargeSmoke => {
-                // Java SmokeParticle / BaseAshSmokeParticle: friction 0.96,
-                // gravity -0.1, scale 1 or 2.5, grey rCol. VoxelCraft's
-                // particle shader gamma-crushes 0..0.3 into black blobs, so
-                // the grey is the 0.3..0.7 range the puffs should read as.
-                p.friction = 0.96;
-                p.gravity = -0.1;
-                p.velocity = p.velocity * 0.1 + velocity;
-                let c = rng.range(0.3, 0.7);
-                p.color = [c, c, c, 1.0];
-                p.size *= 0.75;
-                p.lifetime = (8.0 / rng.range(0.2, 1.0) * if kind == Kind::LargeSmoke { 2.5 } else { 1.0 }) as u16;
-                if kind == Kind::LargeSmoke {
-                    p.size *= 2.5;
-                }
-            }
-            Kind::Poof => {
-                p.friction = 0.9;
-                p.gravity = -0.1;
-                p.velocity = velocity + (random_vec(rng) * 2.0 - DVec3::ONE) * 0.05;
-                let c = rng.range(0.7, 1.0);
-                p.color = [c, c, c, 1.0];
-                p.size = 0.1 * (rng.next_f32() * rng.next_f32() * 6.0 + 1.0);
-                p.lifetime = (16.0 / rng.range(0.2, 1.0)) as u16 + 2;
             }
             Kind::Flame | Kind::SoulFlame | Kind::Soul => {
                 p.physics = false;
@@ -1739,19 +1715,24 @@ mod tests {
     }
 
     #[test]
-    fn smoke_is_small_grey_and_large_smoke_is_bigger() {
+    fn smoke_is_small_and_dark_and_large_smoke_is_bigger() {
         let mut system = System::new(11);
         for _ in 0..32 {
             let smoke = system.make(Kind::Smoke, DVec3::ZERO, DVec3::ZERO);
-            assert!((0.29..=0.71).contains(&smoke.color[0]), "{}", smoke.color[0]);
+            // `random × 0.3` (`BaseAshSmokeParticle`).
+            assert!((0.0..=0.3).contains(&smoke.color[0]), "{}", smoke.color[0]);
+            assert!((8..=40).contains(&smoke.lifetime), "{}", smoke.lifetime);
             assert!((smoke.color[0] - smoke.color[1]).abs() < 1e-6);
             assert!((smoke.color[1] - smoke.color[2]).abs() < 1e-6);
             assert!((0.07..0.16).contains(&smoke.size), "{}", smoke.size);
             assert_eq!(smoke.friction, 0.96);
             assert!((smoke.gravity + 0.1).abs() < 1e-6);
             let large = system.make(Kind::LargeSmoke, DVec3::ZERO, DVec3::ZERO);
-            assert!((0.29..=0.71).contains(&large.color[0]));
+            assert!((0.0..=0.3).contains(&large.color[0]));
+            assert!((20..=100).contains(&large.lifetime), "{}", large.lifetime);
             assert!((0.18..0.38).contains(&large.size), "{}", large.size);
+            // It keeps its size; its sprites are what shrink.
+            assert_eq!((large.style.life_scale(0.05), large.style.life_scale(0.9)), (1.0, 1.0));
         }
     }
 
