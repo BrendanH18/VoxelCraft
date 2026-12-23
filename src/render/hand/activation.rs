@@ -1,5 +1,5 @@
 //! v1.14 Track 7: the item spinning up over the view when a totem of
-//! undying saves the player (`ScreenEffectRenderer
+//! undying (or another stack with `death_protection`) saves the player (`ScreenEffectRenderer
 //! .renderItemActivationAnimation`): out of the depths to just before the
 //! eye and back, two and a half turns each way, at full brightness.
 
@@ -57,10 +57,16 @@ pub(super) fn build(a: &Activation, to_world: Mat4, aspect: f32, masks: &mut Spr
         }
     };
     let pose = pose(a, aspect);
+    let solid = a.stack.item.block().filter(|b| !b.flat_icon() && item_kind(&a.stack) == Kind::Own);
     if let Some(mesh) = item_models::mesh(&a.stack).or_else(|| item_models::in_hand_mesh(&a.stack)) {
         let m = pose * item_models::Context::Fixed.matrix(&mesh.display);
         for q in &mesh.quads {
             quad(m, q.corners, q.uv, q.layer, q.tint.unwrap_or([255; 4]));
+        }
+    } else if let Some(block) = solid {
+        let m = pose * item_display::Context::Fixed.matrix(&item_display::drawn(&a.stack));
+        for q in crate::render::ui::block_item_quads(block) {
+            quad(m, q.corners, q.uv, q.layer, [255; 4]);
         }
     } else if let Some(layer) = crate::item::stack_flat_layer(&a.stack) {
         let t = item_display::drawn(&a.stack).transform(item_display::Context::Fixed);
@@ -109,5 +115,29 @@ mod tests {
         assert!(!totem.0.is_empty() && totem.0.iter().all(|v| v.light[0] == 1.0 && v.light[2] == 1.0));
         // Straight ahead of a view along +x.
         assert!(totem.0.iter().all(|v| v.pos[0] > 0.2), "in front of the eye");
+    }
+
+    /// Any stack may have a `death_protection` of its own: a block spins up
+    /// as its model, a stick as its sprite.
+    #[test]
+    fn a_block_that_saved_the_player_spins_up_whole() {
+        let give = |name: &str| voxelcraft::agent::item_argument::parse(name).unwrap();
+        let drawn = |name: &str| {
+            let stack = give(name);
+            let a = Activation { stack, progress: 0.5, off: [0.0; 2] };
+            build(&a, Mat4::IDENTITY, 1.5, &mut SpriteMasks::default())
+        };
+        for name in ["stone", "oak_fence"] {
+            let block = give(name).item.block().unwrap();
+            let model = crate::render::ui::block_item_quads(block);
+            let layers = |all: &mut dyn Iterator<Item = u32>| all.collect::<std::collections::BTreeSet<_>>();
+            let drawn = drawn(name);
+            assert_eq!(drawn.len(), model.len() * 6, "{name}");
+            let shown = layers(&mut drawn.iter().map(|v| v.layer));
+            assert_eq!(shown, layers(&mut model.iter().map(|q| u32::from(q.layer))), "{name}");
+        }
+        for name in ["stick", "torch", "totem_of_undying", "grass_block", "white_bed"] {
+            assert!(!drawn(name).is_empty(), "{name}");
+        }
     }
 }

@@ -141,3 +141,25 @@ fn a_guests_own_components_hold_their_stack_up() {
     drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// `ClientPacketListener.findTotem`: what spins up is the stack that saved
+/// the player, on the guest's screen as on the host's.
+#[test]
+fn a_guest_sees_the_stack_that_saved_it() {
+    let (dir, mut host, mut guest) = pair("view-own-totem");
+    let s = session(&mut host);
+    s.mode = voxelcraft::rules::GameMode::Survival;
+    s.inventory = Default::default();
+    s.inventory.offhand = give("stick[death_protection={}]");
+    settle(&mut host, &mut guest);
+    guest.tick_views();
+    let s = session(&mut host);
+    s.vitals.damage(100.0, "was slain by a zombie", false);
+    assert!(s.totem_saves(0) && s.inventory.offhand.is_none());
+    settle(&mut host, &mut guest);
+    guest.tick_views();
+    assert!(guest.session.inventory.offhand.is_none());
+    assert_eq!(guest.view.activation.map(|a| a.stack.item), Some(Item::STICK));
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
