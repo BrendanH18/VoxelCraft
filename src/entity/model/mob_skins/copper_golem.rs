@@ -132,7 +132,7 @@ pub(super) fn held(
         out.push_held(crate::entity::player_model::held_item(stack, in_hand(hand), light, statue, None, tint, view));
     }
     if let (Some(block), Some(head)) = (s.antenna.and_then(|a| a.item.block()), posed.get(HEAD)) {
-        push_block(block, java_frame(head, origin, body, scale) * antenna_layer(), light, out);
+        push_block(block, java_frame(head, origin, body, scale) * antenna_layer(), light, Overlay::None, out);
     }
 }
 
@@ -348,7 +348,7 @@ pub(super) fn paint(t: Tex, img: &mut Image) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{assert_model, assert_painted, assert_turn, held_at, mesh, opaque};
+    use super::super::tests::{assert_model, assert_painted, assert_turn, held_at, mesh, opaque, placed_at};
     use super::*;
     use crate::entity::model::skins::Face;
     use crate::inventory::Stack;
@@ -499,9 +499,9 @@ mod tests {
         let size = |i: &HeldItemModel| i.transform.x_axis.truncate().length();
         assert!((size(&reaching.held_items()[0]) / size(item) - 0.55).abs() < 1e-3);
         let out = mesh(&golem(|s| s.antenna = Some(Stack::new(Block::POPPY, 1))));
-        let [poppy] = out.held_items() else { panic!("one poppy") };
-        assert_eq!(poppy.block, Some(Block::POPPY));
-        let (foot, top) = (held_at(poppy, Vec3::new(0.5, 0.0, 0.5)), held_at(poppy, Vec3::new(0.5, 1.0, 0.5)));
+        let [poppy] = out.placed_blocks() else { panic!("one poppy") };
+        assert_eq!(poppy.block, Block::POPPY);
+        let (foot, top) = (placed_at(poppy, Vec3::new(0.5, 0.0, 0.5)), placed_at(poppy, Vec3::new(0.5, 1.0, 0.5)));
         // The bulb's top is 24 pixels up.
         assert!(foot.distance(Vec3::new(0.0, 23.0, 0.0)) < 1e-3, "{foot}");
         assert!(top.distance(Vec3::new(0.0, 39.0, 0.0)) < 1e-3, "{top}");

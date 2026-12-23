@@ -336,7 +336,7 @@ fn golem_and_witch_poses_reach_guests_between_refreshes() {
     s.antenna = Some(Stack::new(Block::POPPY, 1));
     transfer(&host, &mut guest, true);
     let calm = mesh(&guest);
-    assert_eq!(calm.held_items().len(), 2);
+    assert_eq!((calm.held_items().len(), calm.placed_blocks().len()), (1, 1));
     for (pose, reach, spin) in [(1, 25, 0), (4, 60, 0), (0, 0, 31), (0, 0, 70)] {
         let s = host.copper_golem.as_mut().unwrap();
         (s.pose, s.interaction_ticks, s.spin_ticks) = (pose, reach, spin);
@@ -422,6 +422,7 @@ fn land_and_air_variants_and_poses_reach_a_guest() {
                 let (a, b) = (mesh(&host), mesh(&guest));
                 assert_eq!(a.skinned(), b.skinned(), "{kind:?} {look} (baby: {baby})");
                 assert_eq!(a.held_items().len(), b.held_items().len(), "{kind:?} {look}");
+                assert_eq!(a.placed_blocks(), b.placed_blocks(), "{kind:?} {look}");
                 for (a, b) in a.held_items().iter().zip(b.held_items()) {
                     assert_eq!((a.stack.item, a.transform), (b.stack.item, b.transform), "{kind:?} {look}");
                 }
