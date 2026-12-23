@@ -476,6 +476,20 @@ fn features_run_before_or_after_the_structures() {
     }
 }
 
+/// What a chunk sees of the chunks round it is what the last of them left: it
+/// is shown none before another that itself was grown over it.
+#[test]
+fn a_chunk_sees_what_was_grown_last() {
+    for chunk in [IVec2::new(0, 0), IVec2::new(-1, 0), IVec2::new(4, 7), IVec2::new(-3, -5)] {
+        let before = foreign::grown_before(chunk);
+        assert_eq!(before.len(), [0, 2, 6, 8][(chunk.x & 1 | (chunk.y & 1) << 1) as usize], "{chunk}");
+        for (i, &c) in before.iter().enumerate() {
+            let later = foreign::grown_before(c).into_iter().find(|b| before[i..].contains(b));
+            assert_eq!(later, None, "{chunk} is shown {c} first");
+        }
+    }
+}
+
 /// `StructurePiece.fillColumnDown` goes down a whole column of the world, and
 /// the chunks a pillar passes through agree on where it ends: on the ground,
 /// on a ruined portal under the fortress, or on a basalt pillar's side in a

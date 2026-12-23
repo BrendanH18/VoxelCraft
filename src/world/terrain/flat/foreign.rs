@@ -137,7 +137,7 @@ pub(super) fn fixed(positions: &Value, p: IVec3, out: &mut Vec<IVec3>) {
     }
 }
 
-/// The eight Java chunks round `chunk` whose features run before its own,
+/// The Java chunks round `chunk` whose features run before its own, in order,
 /// where some have to see what the others left: a chorus plant keeps clear
 /// of the plants round it, a blob of a basalt delta looks further down where
 /// there is one already, and a huge fungus doesn't grow on another's hat.
@@ -146,5 +146,8 @@ pub(super) fn fixed(positions: &Value, p: IVec3, out: &mut Vec<IVec3>) {
 /// every order makes the same land.
 pub(super) fn grown_before(chunk: IVec2) -> Vec<IVec2> {
     let rank = |c: IVec2| c.x.rem_euclid(2) + 2 * c.y.rem_euclid(2);
-    (-1..=1).flat_map(|z| (-1..=1).map(move |x| chunk + IVec2::new(x, z))).filter(|&c| rank(c) < rank(chunk)).collect()
+    let round = (-1..=1).flat_map(|z| (-1..=1).map(move |x| chunk + IVec2::new(x, z)));
+    let mut before: Vec<IVec2> = round.filter(|&c| rank(c) < rank(chunk)).collect();
+    before.sort_by_key(|&c| rank(c));
+    before
 }

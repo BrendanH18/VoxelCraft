@@ -19,9 +19,9 @@
 use std::sync::Arc;
 
 use glam::{IVec2, IVec3};
-use rustc_hash::FxHashMap;
 use serde_json::Value;
 
+use super::overlay::Overlay;
 use super::{Flat, GroundColumn, foreign};
 use crate::world::block::Block;
 use crate::world::chunk::{WORLD_MAX_Y, WORLD_MIN_Y, chunk_of, local_of};
@@ -282,6 +282,8 @@ impl Generator {
             level.end_step(step);
         }
         let mut out = std::mem::take(&mut level.out);
+        // A thousand of these are kept, of a chunk of basalt deltas 130 KB.
+        out.changes.shrink_to_fit();
         let rooted = |b: Block| (!b.is_opaque() || b == Block::CACTUS) && !stays(b, Block::AIR);
         for c in out.changes.iter_mut().filter(|c| rooted(c.now)) {
             let below = level.get(c.at(chunk) - IVec3::Y);
@@ -309,15 +311,11 @@ pub(super) struct FlatLevel<'g> {
     /// The columns the features may change, before the structures none: the
     /// land is the layers alone.
     grounds: Vec<(IVec2, Arc<GroundColumn>)>,
-    now: FxHashMap<IVec3, Block>,
-    /// What the chunks decorated before this one changed, where it has to
-    /// know ([`foreign::grown_before`]).
-    beside: FxHashMap<IVec3, Block>,
-    /// What this step's changes replaced, and the order they came in.
-    before: FxHashMap<IVec3, Block>,
-    order: Vec<IVec3>,
-    /// The highest change of each block column.
-    touched: FxHashMap<IVec2, i32>,
+    /// What they changed so far, and the chunks decorated before this one
+    /// where it has to know ([`foreign::grown_before`]).
+    changed: Overlay,
+    /// The places this step changed, in order, and what was there.
+    order: Vec<(IVec3, Block)>,
     /// Over this height all is air: most of what a biome tries in flat land
     /// it tries up there.
     highest: i32,
@@ -338,11 +336,8 @@ impl<'g> FlatLevel<'g> {
             flat,
             chunk,
             grounds,
-            now: FxHashMap::default(),
-            beside: FxHashMap::default(),
-            before: FxHashMap::default(),
+            changed: Overlay::new(chunk),
             order: Vec::new(),
-            touched: FxHashMap::default(),
             highest,
             out: Decoration::default(),
         }
@@ -354,24 +349,17 @@ impl FlatLevel<'_> {
         if !(WORLD_MIN_Y..=self.highest).contains(&p.y) {
             return Block::AIR;
         }
-        let changed = self.now.get(&p).or_else(|| self.beside.get(&p));
-        changed.copied().unwrap_or_else(|| self.ground(p))
+        self.changed.get(p).unwrap_or_else(|| self.ground(p))
     }
 
     /// Lets this chunk's features see what Java chunk `chunk`'s changed.
     fn see(&mut self, chunk: IVec2, decoration: &Decoration) {
         for c in decoration.changes() {
             let p = c.at(chunk);
-            self.beside.insert(p, c.now);
-            self.raise(p);
+            if self.changed.show(p, c.now) {
+                self.highest = self.highest.max(p.y);
+            }
         }
-    }
-
-    /// Counts a block at `p` among the highest of its column.
-    fn raise(&mut self, p: IVec3) {
-        let top = self.touched.entry(IVec2::new(p.x, p.z)).or_insert(p.y);
-        *top = (*top).max(p.y);
-        self.highest = self.highest.max(p.y);
     }
 
     fn ground(&self, p: IVec3) -> Block {
@@ -393,7 +381,7 @@ impl FlatLevel<'_> {
             let l = local_of(IVec3::new(x, 0, z));
             i32::from(column.tops[l.x as usize + l.z as usize * crate::world::chunk::CHUNK_SIZE])
         });
-        self.touched.get(&IVec2::new(x, z)).map_or(ground, |&y| y.max(ground))
+        self.changed.top(x, z).max(ground)
     }
 
     /// `WorldGenRegion.ensureCanWrite`, at the height too.
@@ -403,9 +391,8 @@ impl FlatLevel<'_> {
     }
 
     fn end_step(&mut self, step: u8) {
-        for p in self.order.drain(..) {
-            let (Some(was), Some(&now)) = (self.before.remove(&p), self.now.get(&p)) else { continue };
-            if was != now {
+        for (p, was) in self.order.drain(..) {
+            if let Some(now) = self.changed.settle(p).filter(|&now| now != was) {
                 self.out.changes.push(Change::new(p, self.chunk, was, now));
             }
         }
@@ -601,12 +588,10 @@ impl Level for FlatLevel<'_> {
             return;
         }
         let was = self.get(p);
-        if let std::collections::hash_map::Entry::Vacant(slot) = self.before.entry(p) {
-            slot.insert(was);
-            self.order.push(p);
+        if self.changed.set(p, b) {
+            self.order.push((p, was));
         }
-        self.now.insert(p, b);
-        self.raise(p);
+        self.highest = self.highest.max(p.y);
     }
 
     fn ground_top(&mut self, x: i32, z: i32) -> i32 {

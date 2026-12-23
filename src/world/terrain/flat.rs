@@ -38,6 +38,7 @@ mod features;
 mod foreign;
 #[cfg(test)]
 mod foreign_tests;
+mod overlay;
 #[cfg(test)]
 mod tests;
 
