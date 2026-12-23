@@ -140,6 +140,25 @@ fn a_death_far_away_brings_nobody_back_inside_what_was_built_over_the_spawn() {
     assert_eq!((game.session.vitals.is_dead(), game.session.vitals.health), (false, 20.0));
 }
 
+/// Nor does `/spreadplayers` put anyone inside it.
+#[test]
+fn players_spread_over_far_land_stand_on_what_was_built_there() {
+    let f = Folder::new("standing-spread");
+    let mut game = start(&f, 7919, &["--survival"]);
+    let spawn = game.world_spawn;
+    load(&mut game, spawn.as_dvec3());
+    build_over_the_spawn(&mut game);
+    let far = spawn.as_dvec3() + DVec3::new(3000.0, 60.0, 0.0);
+    game.session.player.pos = far;
+    load(&mut game, far);
+    assert!(game.world.get_block(spawn).is_none(), "the spawn has unloaded");
+    let said = game.run_console_command(&format!("spreadplayers {} {} 0 3 false @a", spawn.x, spawn.z));
+    let at = game.session.player.pos;
+    assert!(at.distance(spawn.as_dvec3()) < 100.0, "{said:?}: {at}");
+    load(&mut game, at);
+    stands_free(&game, at, "the host");
+}
+
 #[test]
 fn a_bed_far_from_where_its_owner_died_is_not_missing() {
     let f = Folder::new("standing-bed");

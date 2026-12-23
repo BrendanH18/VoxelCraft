@@ -2634,6 +2634,14 @@ impl World {
         self.chunks.contains_key(&pos)
     }
 
+    /// The blocks [`World::load_chunk_now`] would install at `pos`, for a
+    /// reader that needs no chunk: what was changed there, else generated.
+    pub(crate) fn unloaded_blocks(&self, pos: IVec3) -> Arc<ChunkData> {
+        let changed = || self.regions.as_ref().and_then(|store| store.reader().read(pos)?.blocks);
+        let saved = self.saved.get(&pos).cloned().or_else(changed);
+        saved.unwrap_or_else(|| Arc::new(self.generator.generate(pos)))
+    }
+
     /// v1.0 Track 3b: installs a chunk read from its region record, blocks
     /// and all. Its saved fire ticks are scheduled before the chunk's fires
     /// are scanned, so they keep their delays.
