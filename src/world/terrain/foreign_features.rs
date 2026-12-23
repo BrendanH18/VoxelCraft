@@ -182,7 +182,7 @@ fn roots_soil(b: Block) -> bool {
 
 impl Generator {
     /// The land of a chunk as the carvers leave it.
-    fn carved_chunk(&self, cpos: IVec3) -> Arc<Blocks> {
+    pub(super) fn carved_chunk(&self, cpos: IVec3) -> Arc<Blocks> {
         self.foreign.carved.get(cpos, || {
             let base = cpos * CHUNK_SIZE_I;
             let columns = self.terrain_columns(IVec2::new(cpos.x, cpos.z));
@@ -217,7 +217,7 @@ impl Generator {
         }
     }
 
-    fn build_foreign(&self, biome: Biome, cell: IVec2) -> Vec<(IVec3, Block)> {
+    pub(super) fn build_foreign(&self, biome: Biome, cell: IVec2) -> Vec<(IVec3, Block)> {
         let mut rng = Rng(hash3(cell.x, biome as i32, cell.y, self.seed ^ SALT));
         let corner = cell * JAVA_CELL;
         match biome {

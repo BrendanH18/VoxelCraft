@@ -442,6 +442,8 @@ pub struct Fortresses {
     generation: super::terrain::Generation,
     /// Whether the world has fortresses ([`Fortresses::allow`]).
     allowed: bool,
+    /// The one biome round them, in an Overworld made of a Nether biome.
+    everywhere: Option<super::nether_biome::NetherBiome>,
     pub bastions: super::bastion::Bastions,
     cache: Mutex<FxHashMap<IVec2, Option<Arc<Fortress>>>>,
 }
@@ -456,6 +458,7 @@ impl Fortresses {
             seed,
             generation,
             allowed: true,
+            everywhere: None,
             bastions: super::bastion::Bastions::with_generation(seed, generation),
             cache: Mutex::new(FxHashMap::default()),
         }
@@ -466,6 +469,20 @@ impl Fortresses {
     pub(super) fn allow(&mut self, yes: bool) {
         self.allowed = yes;
         self.bastions.allowed = yes;
+    }
+
+    /// v1.14 Track 15: those of an Overworld whose one biome is `biome`.
+    pub(super) fn everywhere(mut self, biome: super::nether_biome::NetherBiome) -> Self {
+        self.everywhere = Some(biome);
+        self.bastions.everywhere = Some(biome);
+        self
+    }
+
+    /// Whether `region` has a fortress. Where no bastion can be, Java's
+    /// `ChunkGenerator.createStructures` goes on to the set's fortress.
+    fn chosen(&self, region: IVec2) -> bool {
+        super::nether_complexes::placement(self.seed, region).1 == super::nether_complexes::Complex::Fortress
+            || self.everywhere.is_some_and(|b| !b.has_bastions())
     }
 
     fn rng(&self, region: IVec2) -> Rng {
@@ -486,7 +503,7 @@ impl Fortresses {
         if let Some(f) = self.cache.lock().unwrap().get(&region) {
             return f.clone();
         }
-        if super::nether_complexes::placement(self.seed, region).1 != super::nether_complexes::Complex::Fortress {
+        if !self.chosen(region) {
             return None;
         }
         let (start, rng) = self.start(region);

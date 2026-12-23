@@ -41,6 +41,7 @@ pub(in crate::world) use beard::{beard_reaches, beard_thin};
 mod biome_features;
 mod density;
 mod foreign_features;
+mod foreign_structures;
 #[path = "java_placed.rs"]
 mod java_placed;
 #[path = "java_plants.rs"]
@@ -55,6 +56,8 @@ pub(crate) mod golden_v5;
 mod ice_caves;
 #[cfg(test)]
 mod m3_corpus;
+#[cfg(test)]
+mod noise_types_tests;
 pub mod options;
 #[cfg(test)]
 mod order_tests;
@@ -488,6 +491,7 @@ pub struct Generator {
     /// v1.14 Track 15: the features of another dimension's biome, in an
     /// Overworld that is one everywhere.
     foreign: foreign_features::Caches,
+    foreign_structures: foreign_structures::Structures,
     vein_noise: VeinNoise,
     /// Generation 2's aquifer cells, worked out once.
     aquifer_cells: GenCache<IVec3, AquiferCell>,
@@ -573,7 +577,7 @@ impl Generator {
 
     /// The generator of one dimension of a world.
     pub fn with_options(seed: u64, dimension: Dimension, generation: Generation, options: Arc<WorldOptions>) -> Self {
-        let structures = options.structure_sets(dimension);
+        let structures = options::structure_sets(&options, dimension);
         let p = |salt: u64| Perlin::new(seed ^ salt.wrapping_mul(0x2545_F491_4F6C_DD1D));
         Self {
             seed,
@@ -605,6 +609,12 @@ impl Generator {
             decorations: Default::default(),
             ore_veins: GenCache::new(ORE_VEINS),
             foreign: Default::default(),
+            foreign_structures: foreign_structures::Structures::new(
+                seed,
+                generation,
+                options::fixed_biome(&options, dimension),
+                structures,
+            ),
             vein_noise: VeinNoise::new(seed),
             aquifer_cells: GenCache::new(AQUIFER_CELLS),
             climate: Self::climate_noise(seed, &options),
@@ -666,19 +676,20 @@ impl Generator {
         self.nether.as_ref()?.biomes.nearest(origin, target, max_blocks)
     }
 
-    /// Nearest Nether fortress, when this is a Nether generator.
+    /// Nearest Nether fortress, in the Nether and an Overworld of its biomes.
     pub fn nearest_fortress(&self, p: glam::IVec2) -> Option<IVec3> {
-        self.nether.as_ref()?.fortresses.nearest(p)
+        self.fortresses()?.nearest(p)
     }
 
-    /// Nearest bastion remnant, when this is a Nether generator.
+    /// Nearest bastion remnant, in the Nether and an Overworld of its biomes.
     pub fn nearest_bastion(&self, p: IVec2) -> Option<IVec3> {
-        self.nether.as_ref()?.fortresses.bastions.nearest(p)
+        self.fortresses()?.bastions.nearest(p)
     }
 
-    /// Nearest generation-3 Nether fossil, absent in other dimensions.
+    /// Nearest generation-3 Nether fossil, absent in the End and in an
+    /// Overworld that isn't a soul sand valley.
     pub fn nearest_nether_fossil(&self, p: IVec2, max_blocks: i32) -> Option<IVec3> {
-        let nether = self.nether.as_ref()?;
+        let Some(nether) = &self.nether else { return self.nearest_foreign_fossil(p, max_blocks) };
         nether.fossils.nearest(nether, p, max_blocks)
     }
 
@@ -899,20 +910,15 @@ impl Generator {
         // The sea fills open cells up to y 62, so ground at 62 is dry.
         // Generation 3 gives swamp ground there the dry surface (grass),
         // as Java's surface rule does; earlier generations keep dirt.
-        let wet = y < SEA_LEVEL - (self.generation >= Generation::V3 && col.biome == Swamp) as i32;
+        // So has a world of one biome, whatever it is.
+        let one = self.fixed_biome.is_some();
+        let wet = y < SEA_LEVEL - (self.generation >= Generation::V3 && (col.biome == Swamp || one)) as i32;
+        if wet && one {
+            return options::seabed(col.biome, y);
+        }
         let patch = self.patch_at(x, z);
         if wet && col.biome.is_watery() && y >= SEA_LEVEL - 6 && self.clay_patch(x, z) {
             return Block::CLAY;
-        }
-        // Biomes no climate puts at the surface have what Java's rules say:
-        // stone in these three cave biomes (`overworld/biome_surface`; the
-        // strata of two of them come later), and the default's grass and
-        // dirt in the rest, down to six blocks under water.
-        if matches!(col.biome, DripstoneCaves | SulfurCaves | IceCaves) && y >= SEA_LEVEL - 6 {
-            return Block::STONE;
-        }
-        if wet && y >= SEA_LEVEL - 6 && (col.biome.is_cave() || !col.biome.is_overworld()) {
-            return Block::DIRT;
         }
         if wet {
             return match col.biome {
@@ -955,6 +961,10 @@ impl Generator {
         match col.biome {
             Beach | Desert => Block::SAND,
             SnowyBeach => Block::SAND,
+            WarmOcean if one => Block::SAND,
+            // No climate puts these at the surface (`overworld/biome_surface`;
+            // the strata of two of them come later).
+            DripstoneCaves | SulfurCaves | IceCaves => Block::STONE,
             StonyShore => {
                 if patch > 0.3 {
                     Block::GRAVEL
@@ -1024,6 +1034,7 @@ impl Generator {
     fn filler_block(&self, col: Column, y: i32) -> Block {
         use Biome::*;
         match col.biome {
+            b if self.fixed_biome.is_some() && b.is_watery() && b != WarmOcean => Block::DIRT,
             Beach | SnowyBeach | WarmOcean | LukewarmOcean | DeepLukewarmOcean => Block::SAND,
             b if b.is_ocean() || b.is_river() => {
                 if col.height >= SEA_LEVEL - 10 {
@@ -1081,6 +1092,7 @@ impl Generator {
                 features.extend(self.mineshafts.features(self, cpos));
                 features.extend(self.villages.features(self, cpos));
                 features.extend(self.temples.features(self, cpos));
+                features.extend(self.foreign_structure_chests(cpos));
                 features
             }
             // v0.16 Track A: generation 5's End city chests.
@@ -1114,18 +1126,19 @@ impl Generator {
     /// Whether `p` lies inside a generated structure where its own mobs
     /// spawn (Nether fortresses).
     pub fn in_fortress(&self, p: IVec3) -> bool {
-        self.nether.as_ref().is_some_and(|n| n.fortresses.inside(p))
+        self.fortresses().is_some_and(|f| f.inside(p))
     }
 
     /// v0.16 Track E: whether `p` lies in a fortress's whole bounding box
     /// (the union of its pieces, `StructureStart.getBoundingBox`).
     pub fn in_fortress_bounds(&self, p: IVec3) -> bool {
-        self.nether.as_ref().is_some_and(|n| n.fortresses.within_bounds(p))
+        self.fortresses().is_some_and(|f| f.within_bounds(p))
     }
 
-    /// Bastion remnants within `r` blocks of `p` (none outside the Nether).
+    /// Bastion remnants within `r` blocks of `p`, where the biomes are the
+    /// Nether's.
     pub fn bastions_near(&self, p: IVec3, r: i32) -> Vec<Arc<super::bastion::Bastion>> {
-        self.nether.as_ref().map_or(Vec::new(), |n| n.fortresses.bastions.around(IVec2::new(p.x, p.z), r))
+        self.fortresses().map_or(Vec::new(), |f| f.bastions.around(IVec2::new(p.x, p.z), r))
     }
 
     fn chunk_columns(&self, pos: IVec2) -> Arc<ChunkColumns> {
@@ -1353,6 +1366,7 @@ impl Generator {
         self.mineshafts.paint(self, &mut blocks, base);
         self.villages.paint(self, &mut blocks, base);
         self.temples.paint(self, &mut blocks, base);
+        self.paint_foreign_structures(&mut blocks, base);
         if self.generation >= Generation::V7 && base.y < SEA_LEVEL {
             self.replant_after_monuments(&mut blocks, base, &columns);
         }

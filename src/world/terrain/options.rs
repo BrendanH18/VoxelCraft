@@ -12,10 +12,11 @@ use std::sync::Arc;
 use glam::{IVec2, IVec3};
 
 use super::{Biome, ChunkData, Climate, ClimateNoise, Dimension, Generation, Generator, SEA_LEVEL};
+use crate::world::block::Block;
 use crate::world::chunk::{WORLD_MAX_Y, WORLD_MIN_Y};
 use crate::world::climate::Shape;
 use crate::world::nether_biome::NetherBiome;
-use crate::world::world_type::{FlatSettings, StructureSet, WorldKind, WorldOptions};
+use crate::world::world_type::{FlatSettings, StructureSet, StructureSets, WorldKind, WorldOptions};
 
 /// Superflat's sea level (`FlatLevelSource.getSeaLevel`).
 pub const FLAT_SEA_LEVEL: i32 = -63;
@@ -40,6 +41,117 @@ pub(super) fn fixed_biome(options: &WorldOptions, dimension: Dimension) -> Optio
     match &options.kind {
         WorldKind::SingleBiome(biome) => biome.overworld(),
         _ => None,
+    }
+}
+
+/// The structure sets a dimension of the world has. As in Java's
+/// `ChunkGeneratorStructureState.hasBiomesForStructureSet`, a set none of
+/// whose structures can start in the world's one biome isn't there at all:
+/// no chunk and no `/locate` looks for it.
+pub(super) fn structure_sets(options: &WorldOptions, dimension: Dimension) -> StructureSets {
+    let sets = options.structure_sets(dimension);
+    let Some(biome) = fixed_biome(options, dimension) else { return sets };
+    let here = StructureSet::ALL.into_iter().filter(|&s| sets.contains(s) && starts_in(s, biome));
+    StructureSets::of(&here.collect::<Vec<_>>())
+}
+
+/// Whether one of a set's structures can start in `biome` (the
+/// `#has_structure/*` biome tags of its structures together).
+fn starts_in(set: StructureSet, biome: Biome) -> bool {
+    use Biome::*;
+    use StructureSet as S;
+    match set {
+        S::AbandonedCamp => matches!(
+            biome,
+            BambooJungle
+                | BirchForest
+                | CherryGrove
+                | DappledForest
+                | FlowerForest
+                | Forest
+                | Meadow
+                | OldGrowthBirchForest
+                | OldGrowthPineTaiga
+                | OldGrowthSpruceTaiga
+                | PaleGarden
+                | Savanna
+                | SnowyTaiga
+                | SparseJungle
+                | Swamp
+                | Taiga
+                | WindsweptForest
+                | WoodedBadlands
+        ),
+        S::AncientCities => biome == DeepDark,
+        S::BuriedTreasures => biome.is_beach(),
+        S::DesertPyramids => biome == Desert,
+        S::EndCities => matches!(biome, EndHighlands | EndMidlands),
+        S::Igloos => matches!(biome, SnowyPlains | SnowySlopes | SnowyTaiga),
+        S::JungleTemples => matches!(biome, BambooJungle | Jungle),
+        S::Mineshafts | S::TrialChambers => biome.is_overworld() && biome != DeepDark,
+        S::NetherComplexes => biome.nether().is_some(),
+        S::NetherFossils => biome == SoulSandValley,
+        S::OceanMonuments => biome.is_deep_ocean(),
+        S::OceanRuins => biome.is_ocean(),
+        S::PillagerOutposts => matches!(
+            biome,
+            CherryGrove
+                | Desert
+                | FrozenPeaks
+                | Grove
+                | JaggedPeaks
+                | Meadow
+                | Plains
+                | Savanna
+                | SnowyPlains
+                | SnowySlopes
+                | StonyPeaks
+                | Taiga
+        ),
+        S::RuinedPortals => biome.is_overworld() && biome != DeepDark || biome.nether().is_some(),
+        S::Shipwrecks => biome.is_ocean() || biome.is_beach(),
+        S::Strongholds => biome.is_overworld(),
+        S::SwampHuts => biome == Swamp,
+        S::TrailRuins => {
+            matches!(
+                biome,
+                Jungle | OldGrowthBirchForest | OldGrowthPineTaiga | OldGrowthSpruceTaiga | SnowyTaiga | Taiga
+            )
+        }
+        S::Villages => matches!(biome, Desert | Meadow | Plains | Savanna | SnowyPlains | Taiga),
+        S::WoodlandMansions => matches!(biome, DarkForest | PaleGarden),
+    }
+}
+
+/// The top block of the ground under water at height `y`, in a world of one
+/// biome. Where many meet, the sea has the floor its own biomes give it;
+/// here Java's rules for the biome are all there is: what lies under its
+/// top block (`overworld/under_biome_surface`) down to six blocks deep, and
+/// `overworld/surface`'s last rule below that.
+pub(super) fn seabed(biome: Biome, y: i32) -> Block {
+    use Biome::*;
+    if y >= SEA_LEVEL - 6 {
+        match biome {
+            WarmOcean | Beach | SnowyBeach | Desert => Block::SAND,
+            Badlands | ErodedBadlands | WoodedBadlands => Block::terracotta(5),
+            MangroveSwamp => crate::world::overworld_blocks::MUD,
+            StonyPeaks
+            | StonyShore
+            | JaggedPeaks
+            | FrozenPeaks
+            | SnowySlopes
+            | WindsweptGravellyHills
+            | DripstoneCaves
+            | SulfurCaves
+            | IceCaves => Block::STONE,
+            _ => Block::DIRT,
+        }
+    } else {
+        match biome {
+            WarmOcean | LukewarmOcean | DeepLukewarmOcean => Block::SAND,
+            FrozenPeaks | JaggedPeaks => Block::STONE,
+            _ => Block::GRAVEL,
+        }
     }
 }
 

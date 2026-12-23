@@ -145,7 +145,7 @@ pub fn search(generator: &Generator, dimension: Dimension, from: IVec3, what: &L
             "trail_ruins" => generator.trail_ruins.nearest(generator, column, 6400),
             "trial_chambers" => generator.trial_chambers.nearest(generator, column, 6400),
             // v0.16 Track A: generation 5's End cities.
-            "end_city" => generator.end().and_then(|e| e.nearest_city(column, 6400)),
+            "end_city" => generator.nearest_end_city(column, 6400),
             "mineshaft" | "abandoned_mineshaft" => generator.mineshafts.nearest(generator, from),
             other => {
                 let kind = crate::world::temples::Kind::from_name(other)?;

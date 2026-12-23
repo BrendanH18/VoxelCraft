@@ -36,6 +36,46 @@ pub const FOSSILS: u32 = 14;
 /// stays within blocks -23 to 38 of the region's 32-block span.
 const BEARD_REGION_REACH: i32 = 40;
 
+/// The land fossils lie in: the Nether, or an Overworld that is one soul
+/// sand valley (v1.14 Track 15).
+pub trait FossilLand {
+    /// Whether the world has the `nether_fossils` structure set here.
+    fn has_fossils(&self) -> bool;
+    /// `NetherFossilStructure.findGenerationPoint`: the block of ground a
+    /// fossil at column `at` lies on, looked for from a random height down
+    /// to the sea. Draws that height, and only that, from `rng`.
+    fn fossil_ground(&self, at: IVec2, rng: &mut Rng) -> Option<i32>;
+}
+
+impl FossilLand for NetherGen {
+    fn has_fossils(&self) -> bool {
+        self.allows(StructureSet::NetherFossils)
+    }
+
+    fn fossil_ground(&self, at: IVec2, rng: &mut Rng) -> Option<i32> {
+        // Nether noise settings have generation height 128: below_top 2
+        // resolves to 125 (the dimension's build height is 256).
+        let mut y = rng.range(32, 125) as i32;
+        if self.biomes.biome(at.x, at.y) != NetherBiome::SoulSandValley {
+            return None;
+        }
+        // Java scans `getBaseColumn`: the noise column alone (netherrack,
+        // lava below sea level, air), without surface rules, glowstone or
+        // any structure's beard. Above sea level 32 nothing is fluid, so
+        // `isAir` is open noise and every solid cell has a sturdy top face.
+        let bits = if y > 32 { self.base_bits(at.x, at.y) } else { 0 };
+        let solid = |y: i32| bits >> y & 1 == 1;
+        while y > 32 {
+            let current = solid(y);
+            y -= 1;
+            if !current && solid(y) {
+                break;
+            }
+        }
+        (y > 32).then_some(y)
+    }
+}
+
 pub struct NetherFossils {
     seed: u64,
     generation: Generation,
@@ -51,8 +91,8 @@ impl NetherFossils {
         spread(self.seed, region, SPACING, SEPARATION, SALT)
     }
 
-    pub fn get(&self, g: &NetherGen, region: IVec2) -> Option<Arc<Relic>> {
-        if self.generation < Generation::V3 || !g.allows(StructureSet::NetherFossils) {
+    pub fn get(&self, g: &impl FossilLand, region: IVec2) -> Option<Arc<Relic>> {
+        if self.generation < Generation::V3 || !g.has_fossils() {
             return None;
         }
         if let Some(v) = self.cache.lock().unwrap().get(&region).cloned() {
@@ -61,24 +101,7 @@ impl NetherFossils {
         let c = self.start_chunk(region);
         let mut rng = Rng(hash3(c.x, 0, c.y, self.seed ^ SALT));
         let at = c * 16 + IVec2::new(rng.below(16) as i32, rng.below(16) as i32);
-        // Nether noise settings have generation height 128: below_top 2
-        // resolves to 125 (the dimension's build height is 256).
-        let initial_y = rng.range(32, 125) as i32;
-        let mut y = if g.biomes.biome(at.x, at.y) == NetherBiome::SoulSandValley { initial_y } else { 32 };
-        // Java scans `getBaseColumn`: the noise column alone (netherrack,
-        // lava below sea level, air), without surface rules, glowstone or
-        // any structure's beard. Above sea level 32 nothing is fluid, so
-        // `isAir` is open noise and every solid cell has a sturdy top face.
-        let bits = if y > 32 { g.base_bits(at.x, at.y) } else { 0 };
-        let solid = |y: i32| bits >> y & 1 == 1;
-        while y > 32 {
-            let current = solid(y);
-            y -= 1;
-            if !current && solid(y) {
-                break;
-            }
-        }
-        let found = if y > 32 && g.biomes.biome(at.x, at.y) == NetherBiome::SoulSandValley {
+        let found = g.fossil_ground(at, &mut rng).map(|y| {
             let lib = jigsaw::relics();
             let rotation = rng.below(4) as u8;
             // v1.10 Track 8 (generation 12): Java's fourteen
@@ -91,15 +114,13 @@ impl NetherFossils {
             };
             let origin = IVec3::new(at.x, y, at.y);
             let p = jigsaw::single(lib, &name, origin, rotation, rng.next_u64());
-            Some(Arc::new(Relic {
+            Arc::new(Relic {
                 kind: super::relics::Kind::FossilUpper,
                 origin,
                 bounds: p.bounds,
                 cells: bake(lib, &[p], &RelicPalette { ore: Block::COAL_ORE, integrity: false }),
-            }))
-        } else {
-            None
-        };
+            })
+        });
         let mut cache = self.cache.lock().unwrap();
         if cache.len() >= CACHE_LIMIT {
             cache.clear();
@@ -107,8 +128,8 @@ impl NetherFossils {
         cache.entry(region).or_insert(found).clone()
     }
 
-    pub fn nearest(&self, g: &NetherGen, origin: IVec2, max_blocks: i32) -> Option<IVec3> {
-        if self.generation < Generation::V3 || !g.allows(StructureSet::NetherFossils) {
+    pub fn nearest(&self, g: &impl FossilLand, origin: IVec2, max_blocks: i32) -> Option<IVec3> {
+        if self.generation < Generation::V3 || !g.has_fossils() {
             return None;
         }
         let centre = origin.div_euclid(IVec2::splat(32));
@@ -143,8 +164,8 @@ impl NetherFossils {
     /// `min` to `max` (inclusive), in region order (z, then x), so a sum
     /// over them adds in the same order whichever area asked. Empty before
     /// generation 3.
-    pub(super) fn beard_boxes(&self, g: &NetherGen, min: IVec2, max: IVec2) -> Vec<Bounds> {
-        if self.generation < Generation::V3 || !g.allows(StructureSet::NetherFossils) {
+    pub(super) fn beard_boxes(&self, g: &impl FossilLand, min: IVec2, max: IVec2) -> Vec<Bounds> {
+        if self.generation < Generation::V3 || !g.has_fossils() {
             return Vec::new();
         }
         let lo = (min - IVec2::splat(BEARD_REGION_REACH)).div_euclid(IVec2::splat(32));
@@ -163,8 +184,8 @@ impl NetherFossils {
         out
     }
 
-    fn nearby(&self, g: &NetherGen, base: IVec3, width: i32) -> Vec<Arc<Relic>> {
-        if self.generation < Generation::V3 || !g.allows(StructureSet::NetherFossils) {
+    fn nearby(&self, g: &impl FossilLand, base: IVec3, width: i32) -> Vec<Arc<Relic>> {
+        if self.generation < Generation::V3 || !g.has_fossils() {
             return Vec::new();
         }
         let min = (IVec2::new(base.x, base.z) - IVec2::splat(16)).div_euclid(IVec2::splat(32));
@@ -180,14 +201,14 @@ impl NetherFossils {
         out
     }
 
-    pub fn paint(&self, g: &NetherGen, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
+    pub fn paint(&self, g: &impl FossilLand, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
         for r in self.nearby(g, base, CHUNK_SIZE_I) {
             r.paint(blocks, base);
         }
     }
 
     /// The fossils whose bones reach the columns from `base` to `top`.
-    pub(super) fn meeting(&self, g: &NetherGen, base: IVec3, top: IVec3) -> Vec<Arc<Relic>> {
+    pub(super) fn meeting(&self, g: &impl FossilLand, base: IVec3, top: IVec3) -> Vec<Arc<Relic>> {
         let columns = Bounds { min: IVec3::new(base.x, i32::MIN, base.z), max: IVec3::new(top.x, i32::MAX, top.z) };
         self.nearby(g, base, top.x - base.x + 1).into_iter().filter(|r| r.bounds.intersects(&columns)).collect()
     }
@@ -195,7 +216,7 @@ impl NetherFossils {
     /// Exposure checks must see the same bones as full chunk generation.
     pub(super) fn column_at(
         &self,
-        g: &NetherGen,
+        g: &impl FossilLand,
         base: IVec3,
         mut blocks: [Block; CHUNK_SIZE_I as usize],
     ) -> [Block; CHUNK_SIZE_I as usize] {

@@ -783,11 +783,8 @@ impl RingBiomes for super::terrain::Generator {
         self.fixed_biome().map(|b| BIASED_TO.contains(&b.name()))
     }
 
-    /// `has_structure/stronghold` is `#is_overworld`.
     fn allowed(&self) -> bool {
-        self.dimension == super::terrain::Dimension::Overworld
-            && self.allows(StructureSet::Strongholds)
-            && self.foreign_biome().is_none()
+        self.dimension == super::terrain::Dimension::Overworld && self.allows(StructureSet::Strongholds)
     }
 
     fn depths(&self) -> (i32, i32) {

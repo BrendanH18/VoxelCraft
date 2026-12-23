@@ -1208,6 +1208,11 @@ pub trait MobWorld: BlockSource {
     /// (`Sentry` marker, `None`) and the ships' elytra item frames (cell,
     /// `Some` facing out of the wall).
     fn end_city_entities(&self, _visit: &mut dyn FnMut(IVec3, Option<IVec3>)) {}
+    /// v1.14 Track 15: the End crystals that come with the land of an
+    /// Overworld made of `the_end`, one to a pillar.
+    fn spike_crystals(&self) -> &[DVec3] {
+        &[]
+    }
     /// `findNearestMapStructure(DOLPHIN_LOCATED, p, 50, false)`: the nearest
     /// ocean ruin or shipwreck a fed dolphin leads to.
     fn dolphin_treasure(&self, _p: IVec3) -> Option<IVec3> {
@@ -1351,6 +1356,9 @@ impl MobWorld for World {
     }
     fn end_city_entities(&self, visit: &mut dyn FnMut(IVec3, Option<IVec3>)) {
         self.visit_end_city_entities(visit);
+    }
+    fn spike_crystals(&self) -> &[DVec3] {
+        self.generator.spike_crystals()
     }
     fn dolphin_treasure(&self, p: IVec3) -> Option<IVec3> {
         use crate::world::temples::Kind;

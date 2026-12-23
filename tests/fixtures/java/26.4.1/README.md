@@ -84,3 +84,40 @@ jq -nS --argjson sets "$(names structure_set)" --argjson biomes "$(names biome)"
     '{structure_sets: $sets, biomes: $biomes, visible_flat_presets: $visible, flat_presets: $flat, overworld_generators: $worlds}' \
     > world_types.json
 ```
+
+## `structure_set_biomes.json`
+
+For each structure set, the biomes one of its structures can start in: the
+`biomes` of its structures (`worldgen/structure/*.json`), with the biome
+tags they name written out. `src/world/terrain/noise_types_tests.rs`
+compares the sets a Single Biome world has with it
+([record](../../../../docs/verification/2026-12-22-v1.14-track-15-noise-world-types.md)).
+Names only; no Mojang code or assets.
+
+Run it in `/home/user/java/26.4.1/server/data/minecraft` as above:
+
+```sh
+python3 -I - > structure_set_biomes.json <<'E'
+import json
+from pathlib import Path
+
+def names(entry):
+    if not entry.startswith("#"):
+        return {entry.removeprefix("minecraft:")}
+    tag = Path("tags/worldgen/biome", entry.removeprefix("#minecraft:") + ".json")
+    return set().union(*map(names, json.loads(tag.read_text())["values"]))
+
+def biomes(structure):
+    file = Path("worldgen/structure", structure.removeprefix("minecraft:") + ".json")
+    listed = json.loads(file.read_text())["biomes"]
+    return set().union(*map(names, [listed] if isinstance(listed, str) else listed))
+
+sets = {}
+for file in sorted(Path("worldgen/structure_set").glob("*.json")):
+    structures = json.loads(file.read_text())["structures"]
+    sets[file.stem] = sorted(set().union(*(biomes(s["structure"]) for s in structures)))
+print('{\n "structure_set_biomes": {')
+print(",\n".join(f'  "{k}": {json.dumps(v)}' for k, v in sets.items()))
+print(" }\n}")
+E
+```

@@ -396,6 +396,10 @@ impl Generator {
         self.temples.camp_terrain_pieces(self, base, |p| add(&mut terms, camps, p, base, Mode::Thin));
         // R9: trail ruins (`bury`), generation 7 only.
         self.trail_ruins.terrain_pieces(self, base, |p| add(&mut terms, jigsaw::trail_ruins(), p, base, Mode::Bury));
+        // v1.14 Track 15: the fossils of a world that is a soul sand valley.
+        for bounds in self.foreign_beards(base) {
+            terms.push(Term { bounds, ground: bounds.min.y, weight: 0.8, mode: Mode::Thin });
+        }
         // R8c: ancient cities (`beard_box`) and trial chambers
         // (`encapsulate`), generation 7 only.
         self.ancient_cities.terrain_pieces(self, base, |lib, p| add_deep(&mut terms, lib, p, base, Mode::Box, 1));

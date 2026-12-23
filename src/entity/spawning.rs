@@ -304,7 +304,7 @@ pub(super) fn structure_list<W: MobWorld + ?Sized>(
         e(J::Skeleton, 2, 5, 5),
         e(J::Known(MobKind::MagmaCube), 3, 4, 4),
     ];
-    if dimension == Dimension::Nether {
+    if dimension != Dimension::End {
         // `fortress.json`'s monster override holds inside a piece
         // (`BoundingBoxType.PIECE`); `NaturalSpawner.isInNetherFortressBounds`
         // also gives the list on nether bricks anywhere in the fortress's
@@ -316,9 +316,8 @@ pub(super) fn structure_list<W: MobWorld + ?Sized>(
         {
             return Some(&FORTRESS);
         }
-        return None;
     }
-    if dimension == Dimension::End {
+    if dimension != Dimension::Overworld {
         return None;
     }
     // `ancient_city.json`: every category's override is empty over the

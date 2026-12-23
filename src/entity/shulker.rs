@@ -837,6 +837,13 @@ impl Entities {
     /// within 96 blocks.) The saved `structures_populated` keeps each to
     /// once, in old saves too.
     pub(super) fn populate_end_cities<W: MobWorld + ?Sized>(&mut self, w: &W) {
+        // `EndSpikeFeature.placeSpike`: the crystals of a `the_end` Overworld.
+        for &at in w.spike_crystals() {
+            let cell = at.floor().as_ivec3();
+            if w.loaded(cell) && self.structures_populated.insert(cell) {
+                self.crystals.spawn(at, None, true, false);
+            }
+        }
         let mut due = Vec::new();
         w.end_city_entities(&mut |p, frame| {
             if !self.structures_populated.contains(&p) {

@@ -101,7 +101,7 @@ enum Container {
 /// Java's biome tag `has_structure/trial_chambers`: every overworld biome
 /// but the deep dark.
 pub fn allowed(b: Biome) -> bool {
-    b.is_overworld() && b != Biome::DeepDark
+    !matches!(b, Biome::DeepDark | Biome::TheVoid)
 }
 
 /// The structure's pool alias choices (`pool_aliases`).
