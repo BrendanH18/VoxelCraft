@@ -193,23 +193,34 @@ fn strongholds_are_measured_to_the_middle_of_their_chunk() {
     }
 }
 
-/// `ExplorationMapFunction.claimStructureAt`: the structure `p` is in.
+/// `ExplorationMapFunction.claimStructureAt`: the structure `p` is in. The
+/// box of one the ground is fitted to (`terrain_adaptation` in its file) is
+/// 12 blocks larger than its pieces on every side
+/// (`Structure.adjustBoundingBox`).
 #[test]
 fn a_structure_is_known_from_inside() {
     let g = overworld(42);
-    for target in [
-        Target::Village(None),
-        Target::TrialChambers,
-        Target::AncientCity,
-        Target::Temple(Kind::Monument),
-        Target::Mineshaft { mesa: false },
+    for (target, reach) in [
+        (Target::Village(None), 12),
+        (Target::Temple(Kind::AbandonedCamp), 12),
+        (Target::Temple(Kind::Outpost), 12),
+        (Target::TrialChambers, 12),
+        (Target::AncientCity, 12),
+        (Target::Temple(Kind::Monument), 0),
+        (Target::Temple(Kind::Mansion), 0),
+        (Target::Temple(Kind::DesertPyramid), 0),
+        (Target::Mineshaft { mesa: false }, 0),
     ] {
         let at = find(&g, &[target], IVec3::ZERO, COMMAND_RADIUS, &|_| false).unwrap();
         let start = IVec2::new(at.x, at.z).div_euclid(IVec2::splat(16));
         let region = start.div_euclid(IVec2::splat(target.spacing().unwrap()));
-        let bounds = target.bounds(&g, region).unwrap();
-        assert_eq!(around(&g, target, (bounds.min + bounds.max) / 2), Some(start), "{target:?}");
-        assert_eq!(around(&g, target, bounds.max + IVec3::Y), None, "{target:?}");
+        let pieces = target.pieces(&g, region).unwrap();
+        for (inside, corner, out) in [(1, pieces.max, IVec3::Y), (1, pieces.max, IVec3::X), (-1, pieces.min, IVec3::Z)]
+        {
+            let edge = corner + IVec3::splat(inside * reach);
+            assert_eq!(around(&g, target, edge), Some(start), "{target:?} at {edge}");
+            assert_eq!(around(&g, target, edge + out * inside), None, "{target:?} past {edge}");
+        }
     }
 }
 

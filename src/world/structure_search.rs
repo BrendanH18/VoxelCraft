@@ -210,10 +210,9 @@ impl Target {
         }
     }
 
-    /// The box of the one that starts in placement region `region`
-    /// (`StructureStart.getBoundingBox`), for the maps' targets that can be
-    /// stood in.
-    fn bounds(self, g: &Generator, region: IVec2) -> Option<Bounds> {
+    /// The box round the pieces of the one that starts in placement region
+    /// `region`, for the maps' targets that can be stood in.
+    fn pieces(self, g: &Generator, region: IVec2) -> Option<Bounds> {
         match self {
             Self::Temple(kind) => g.temples.bounds_in(g, kind, region),
             Self::OceanRuin { .. } => g.temples.bounds_in(g, Kind::OceanRuin, region),
@@ -224,6 +223,31 @@ impl Target {
             Self::Mineshaft { .. } => g.mineshafts.get(g, region).map(|m| m.bounds),
             _ => None,
         }
+    }
+
+    /// `StructureStart.getBoundingBox`: [`Target::pieces`], and 12 blocks more
+    /// on every side of a structure the ground is fitted to
+    /// (`Structure.adjustBoundingBox`; `terrain_adaptation` in its file).
+    fn bounds(self, g: &Generator, region: IVec2) -> Option<Bounds> {
+        let fitted = match self {
+            Self::Temple(kind) => matches!(kind, Kind::Outpost | Kind::AbandonedCamp),
+            Self::Camp(_)
+            | Self::Village(_)
+            | Self::Stronghold
+            | Self::NetherFossil
+            | Self::AncientCity
+            | Self::TrailRuins
+            | Self::TrialChambers => true,
+            Self::OceanRuin { .. }
+            | Self::Fortress
+            | Self::Bastion
+            | Self::EndCity
+            | Self::Mineshaft { .. }
+            | Self::RuinedPortal
+            | Self::BuriedTreasure => false,
+        };
+        let more = IVec3::splat(if fitted { 12 } else { 0 });
+        self.pieces(g, region).map(|b| Bounds { min: b.min - more, max: b.max + more })
     }
 
     /// `StructurePlacement.getLocatePos` of a start.
