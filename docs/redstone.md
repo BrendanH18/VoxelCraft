@@ -126,7 +126,8 @@ compares the game's per-tick states and update logs with them.
 ## Inputs, models and recipes
 
 Host right-click and generic CLI `place` call the same device use methods;
-gamepad views route through the host action path. Sneak-building bypasses use.
+gamepad views route through the host action path. Sneaking with something in
+either hand builds against a device instead of using it.
 Dust can toggle an isolated cross into a saved dot; the dot supplies power only
 below it. Mounted lever/buttons/torches, plates and diodes have compact shapes;
 wire, switches, torches and plates do not collide with walking entities.

@@ -249,7 +249,7 @@ profile that a controller is using.
 | LB / RB | Previous / next hotbar slot |
 | B | Drop one item (hold to drop the stack) |
 | Left stick click | Sprint until you stop walking forward |
-| Right stick click | Toggle sneaking (flying down while flying; sneak to build against containers) |
+| Right stick click | Toggle sneaking (flying down while flying; sneak with something in either hand to build against containers) |
 | Y | Inventory, crafting and (in creative) every item |
 | Back (Select) | Advancements: this player's own advancement screen |
 | Start | Pause menu: resume, Advancements, Statistics or leave the game |
