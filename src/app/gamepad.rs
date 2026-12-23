@@ -867,15 +867,23 @@ impl Game {
     /// that is inside the rock, where they now smother.
     pub(super) fn beside_host(&self) -> DVec3 {
         let host = self.session.player.pos;
-        let open = |p: IVec3| self.world.get_block(p).is_some_and(|b| !b.is_solid());
-        let fits = |p: DVec3| !voxelcraft::physics::overlaps_solid(&self.world, p, voxelcraft::player::SHAPE);
+        let free = |p: DVec3, shape| !voxelcraft::physics::overlaps_solid(&self.world, p, shape);
+        let stands = |p: &DVec3| {
+            let solid = |up: i32| self.world.get_block(p.floor().as_ivec3() + IVec3::Y * up).map(|b| b.is_solid());
+            (solid(0), solid(1), solid(-1)) == (Some(false), Some(false), Some(true))
+                && free(*p, voxelcraft::player::SHAPE)
+        };
+        // A host may crawl. One in the rock itself, spectating, is no place
+        // for a body: then it is the first room above.
+        let crawls =
+            || free(host, voxelcraft::physics::Shape::new(voxelcraft::player::SHAPE.half_width, 0.6)).then_some(host);
+        let above = || (host.y.floor() as i32..self.world.max_y()).map(|y| host.with_y(f64::from(y))).find(stands);
         [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)]
             .into_iter()
             .map(|(x, z)| host + DVec3::new(x as f64, 0.0, z as f64))
-            .find(|p| {
-                let feet = p.floor().as_ivec3();
-                open(feet) && open(feet + IVec3::Y) && !open(feet - IVec3::Y) && fits(*p)
-            })
+            .find(stands)
+            .or_else(crawls)
+            .or_else(above)
             .unwrap_or(host)
     }
 

@@ -32,7 +32,7 @@ fn in_a_tunnel(test: &str) -> (Game, std::path::PathBuf, String) {
     chunks.insert(IVec3::new(0, 4, 0), Arc::new(rock));
     game.world = World::new_headless(Arc::new(Generator::new(1)), chunks, 2);
     let deadline = Instant::now() + Duration::from_secs(20);
-    while !game.world.is_loaded(feet.as_ivec3()) {
+    while !(game.world.is_loaded(feet.as_ivec3()) && game.world.is_loaded(feet.as_ivec3() + IVec3::Y * 32)) {
         game.world.update(feet);
         assert!(Instant::now() < deadline, "the tunnel loads");
         std::thread::yield_now();
@@ -72,6 +72,22 @@ fn nobody_the_game_stands_beside_the_host_smothers() {
     check(&game, "Robo", "a new agent");
     let guest = join_player(&mut game, "Alex");
     check(&game, "Alex", "a new guest");
+    drop((guest, game));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_guest_of_a_host_that_spectates_in_the_rock_stands_on_top_of_it() {
+    let (mut game, dir, _) = in_a_tunnel("spectator");
+    game.session.player.noclip = true;
+    // Three blocks into the rock, whose top is at 160.
+    game.session.player.pos += DVec3::X * 3.0;
+    let guest = join_player(&mut game, "Alex");
+    let at = game.agents.players["Alex"].agent.session.player.pos;
+    assert_eq!(at, game.session.player.pos.with_y(160.0));
+    // In a hole one block high the host crawls, and so does whoever joins.
+    game.world.set_block(game.session.player.pos.floor().as_ivec3(), Block::AIR);
+    assert_eq!(game.beside_host(), game.session.player.pos);
     drop((guest, game));
     let _ = std::fs::remove_dir_all(dir);
 }
