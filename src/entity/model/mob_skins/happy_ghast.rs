@@ -129,8 +129,8 @@ const LID: Rgb = [86, 84, 100];
 const LASH: Rgb = [150, 146, 160];
 const BLUSH: Rgb = [246, 190, 198];
 const TEAR: Rgb = [216, 210, 224];
-const CORAL: Rgb = [240, 138, 128];
-const CORAL_DEEP: Rgb = [214, 100, 104];
+const ROSY: Rgb = [244, 196, 200];
+const ROSY_DEEP: Rgb = [232, 176, 184];
 
 /// The left half of the ghast's face (its right half mirrors it), 16 × 32:
 /// `#` a closed lid curved up in a smile, `-` its softer end, `b` a
@@ -386,7 +386,7 @@ pub(super) fn paint(t: Tex, img: &mut Image) {
             match at.bone {
                 BODY => {
                     // Its soft shell doesn't quite close: ragged gaps at the
-                    // bottom of its sides show the coral inside.
+                    // bottom of its sides show the rosy inside.
                     let side = matches!(face, Face::West | Face::East);
                     if side && row >= 19 - lock(col, round(face), 3, 0x6A59, 2, 5) && col % 3 == 1 {
                         return None;
@@ -395,7 +395,7 @@ pub(super) fn paint(t: Tex, img: &mut Image) {
                 }
                 1 => {
                     let k = blotch(at.p, 2.5, 0x6A5A);
-                    Some(speckle(mix(CORAL, CORAL_DEEP, k), at, 0.03))
+                    Some(speckle(mix(ROSY, ROSY_DEEP, k), at, 0.03))
                 }
                 _ => Some(tentacle_texel(at, 10)),
             }

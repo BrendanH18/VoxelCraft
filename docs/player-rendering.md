@@ -175,12 +175,13 @@ stay GPU instances. The farm animals, villagers, zombies (husks and
 drowned share the macro), skeletons (strays, bogged and wither
 skeletons), creepers, spiders, endermen and wolves choose them box by box;
 every other mob's surface boxes take `model::default_pattern`'s choice for
-its kind. All of them also have hand-drawn faces and markings (the
-second to fourth rounds), and some follow their variants: a panda's
-personality on its face, frog spots, each axolotl variant's own vivid gill
-colour (`aquatic::AXOLOTL_GILLS`, pinned by a test), a wolf's mane and
-muzzle, a white rabbit's red eyes, the copper golem's rivets with its
-oxidation. The first group also has new
+its kind. A mob drawn from a texture takes none: its texture has its fur
+and its face ([below](#textured-land-and-air-mobs-v114-track-12)). The
+others also have hand-drawn faces and markings (the
+second to fourth rounds), and some follow their variants: frog spots, each
+axolotl variant's own vivid gill
+colour (`aquatic::AXOLOTL_GILLS`, pinned by a test), the copper golem's
+rivets with its oxidation. The first group also has new
 faces and markings: eye whites, hooves, an udder and more hide patches,
 teeth, torn shirts, eight spider eyes, a villager belt and hem, darker
 wing edges. Silhouettes and cuboid construction are unchanged apart from
@@ -294,7 +295,8 @@ Checked against the Java 26.3 client
   scale (`src/entity/model/baby_rigs.rs` and Track 7b's `babies.rs`),
   animated by its Java model, with the baby keyframes Java's babies run
   (camel calf, fox kit, rabbit kit, armadillo pup, axolotl, nautilus).
-  The ghastling is Java's adult happy ghast scaled by 0.2375, as before.
+  The ghastling is `HappyGhastModel`'s baby mesh scaled by 0.2375 (the
+  adult's mesh before v1.14 Track 12).
 - **Joints.** The guardian's three tail joints and twelve edge spikes, the
   phantom's wing tips and two-joint tail, the pufferfish's blue fins and
   the parrot's legs move as Java's do; the adult rabbit and bat are
@@ -421,3 +423,35 @@ Checked against the Java 26.3 client
   about z on the east or west, from the struck face for a player's use and
   from the bell's facing (north) for redstone and villagers. LAN guests get
   the swing in their snapshots.
+
+## Textured land and air mobs (v1.14 Track 12)
+
+Checked against the Java 26.4.1 client
+([record](verification/2026-12-22-v1.14-track-12-textured-land-air.md)).
+Cats, ocelots, foxes, parrots, goats, bees, bats, polar bears, pandas,
+armadillos, allays, sniffers, happy ghasts, their young, and wolf armor are
+Java's models drawn from original textures at Java's paths and sizes, so a
+resource pack's own files replace them.
+
+- **Where.** Each kind has a module in `src/entity/model/mob_skins/`: its
+  part tree, what `setupAnim` does to it, the layers it wears and its art.
+  `src/entity/model/skins/land_air.rs` lists the 96 textures with their
+  sizes and paths.
+- **Variants and states.** Eleven cat coats, five parrots and seven panda
+  faces have a texture each. A sleeping fox closes its eyes and an angry or
+  pollen-carrying bee changes texture. A cat's collar and a wolf armor's
+  overlay are layers the dye tints (`land_air::tint_layers`). Wolf armor's
+  three crack stages are a layer over it. A happy ghast's harness has one
+  texture for each colour, its goggles come down over its eyes while
+  someone rides it, and its ropes show while a mob or a boat is leashed to
+  it.
+- **Poses.** The parrot dances, sits and perches; the goat lowers its head
+  to ram and can lose either horn; the polar bear rears up; the panda sits,
+  eats, lies on its back, rolls and sneezes; the armadillo hides in its
+  shell; the allay dances and holds its item in both hands; the sniffer
+  digs, sniffs and scents by its keyframes.
+- **Attachments.** The bee's stinger left in a player is Java's two crossed
+  planes. Shoulder parrots draw the same model and coat.
+- **Fixtures.** `tests/fixtures/java/26.4.1/land_air_models.json` is
+  Java's own list of every box, written by `tools/JavaModelLayers.java`.
+  A test compares each model with it box by box.

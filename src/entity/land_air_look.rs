@@ -2,8 +2,8 @@
 //! name, for the capture scenes (`--spawn kind,x,y,z[,baby],look`) and the
 //! art's contact sheets: `cat,…,persian:collar_blue:sitting`,
 //! `panda,…,brown:eating`, `happy_ghast,…,harness_red:ridden`. A look is
-//! tokens between colons; `side`, `back` and `left` turn a `--still-mobs`
-//! mob away from the camera.
+//! tokens between colons; `front`, `angle`, `side`, `back` and `left` say
+//! how a `--still-mobs` mob stands to the camera.
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
@@ -25,6 +25,7 @@ fn dye(name: &str) -> Option<DyeColor> {
 /// How far a look turns the mob from facing the camera.
 fn turn(token: &str) -> Option<f32> {
     Some(match token {
+        "front" => 0.0,
         "side" => FRAC_PI_2,
         "left" => -FRAC_PI_2,
         "back" => PI,
@@ -51,6 +52,32 @@ pub fn pose(m: &mut Mob, spec: &str) -> Option<f32> {
         }
     }
     Some(yaw)
+}
+
+/// Keeps a `--still-mobs` mob in its look: the state again each update, for
+/// what counts down or is worked out from the world, its feet where it was
+/// put (a flier's in the air), and turned as asked.
+pub(super) fn hold(m: &mut Mob, spec: &str) {
+    m.on_ground = !matches!(m.kind, MobKind::Bee | MobKind::Bat | MobKind::Allay | MobKind::HappyGhast);
+    if let Some(turn) = pose(m, spec) {
+        m.yaw += turn;
+    }
+    // A held mob skips its update, animation tick and all, so what its
+    // state eases toward is set outright.
+    let full = |on: bool| f32::from(u8::from(on));
+    let a = &mut m.anim;
+    if let Some(s) = m.panda.as_deref() {
+        (a.sit, a.back, a.tumble) = (full(s.sitting), full(s.on_back), full(s.rolling > 0));
+        (a.o_sit, a.o_back, a.o_tumble) = (a.sit, a.back, a.tumble);
+    }
+    if let Some(s) = &m.allay {
+        a.hold = 5.0 * full(s.liked.is_some());
+        a.o_hold = a.hold;
+    }
+    if m.bat.is_some() {
+        // A tick into the beat, its wings are out to the sides.
+        (a.bat_start, m.tick_count) = (Some(0), 1);
+    }
 }
 
 fn set(m: &mut Mob, token: &str) -> bool {
@@ -136,7 +163,9 @@ fn set(m: &mut Mob, token: &str) -> bool {
             match token {
                 "sitting" => s.sitting = true,
                 "eating" => {
-                    (s.sitting, s.eating) = (true, 20);
+                    // Not on a fifth tick, which would throw crumbs each
+                    // time it is set again.
+                    (s.sitting, s.eating) = (true, 18);
                     a.mouth = Item::from_name("bamboo").map(|bamboo| Stack::new(bamboo, 1));
                 }
                 "scared" => (s.sitting, s.scared) = (true, true),

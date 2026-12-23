@@ -373,8 +373,10 @@ binary framing:
   animation clock and light. It also carries the active appearance fields,
   including a cold strider's coat and shiver, a piglin's hands and pose,
   conversion shake, an enderman's carried block and raised head, and a mount's
-  coat, gear, leather horse armor dye, reins, tail and jump charge. The
-  next pose clears any of these fields it omits. The larger look supplies
+  coat, gear, leather horse armor dye, reins, tail and jump charge. Since
+  v1.14 it also carries a parrot's dance, how far a goat has lowered its
+  head, what a panda holds to its mouth and whether a happy ghast has its
+  ropes out. The next pose clears any of these fields it omits. The larger look supplies
   the name, lead, collar, wool, profession, mount health and other equipment
   on first sight, after a level or mob kind change and once a second.
   The host sends the stride at the same times and while hurt. Guests

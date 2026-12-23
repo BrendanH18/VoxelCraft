@@ -2015,9 +2015,9 @@ pub struct Entities {
     pub still: Option<DVec3>,
     /// v1.0 gap Track 8d: `--burning`: still mobs hold still on fire.
     pub still_burning: bool,
-    /// v1.14 Track 12: still mobs (by uid) turned away from that point, for
-    /// the captures that show their sides.
-    pub still_turns: Vec<(u32, f32)>,
+    /// v1.14 Track 12: the look ([`land_air_look`]) each still mob (by uid)
+    /// holds from its first update, for the captures of variants and poses.
+    pub still_looks: Vec<(u32, String)>,
     /// Updates since `still` was set, after which fliers hold still too.
     still_ticks: u32,
     /// v0.18 Track 6: this frame's shadow casters, kept to reuse the allocation.
@@ -2223,7 +2223,7 @@ impl Entities {
             mesh: model::EntityMesh::default(),
             still: None,
             still_burning: false,
-            still_turns: Vec::new(),
+            still_looks: Vec::new(),
             still_ticks: 0,
             casters: Vec::new(),
             poses: Vec::new(),
@@ -5131,6 +5131,49 @@ mod tests {
             let facing = DVec3::new(f64::from(m.yaw.cos()), 0.0, f64::from(m.yaw.sin()));
             assert!(facing.dot(DVec3::new(to.x, 0.0, to.z).normalize()) > 0.999, "{:?} faces the camera", m.kind);
             assert_eq!((m.limb_amp, m.head_yaw, m.burning), (0.0, 0.0, false));
+        }
+    }
+
+    /// v1.14 Track 12: a still mob with a look holds it from the start:
+    /// where it was put, turned as asked, in its state, landed or not.
+    #[test]
+    fn still_mobs_hold_the_looks_they_were_given() {
+        let mut e = Entities::new(5);
+        let camera = DVec3::new(2.5, 12.0, -8.0);
+        e.still = Some(camera);
+        let looks = [
+            (MobKind::Panda, 10.0, "brown:sitting:side"),
+            (MobKind::Panda, 10.0, "playful:rolling"),
+            (MobKind::Armadillo, 10.0, "rolled"),
+            (MobKind::Bat, 13.0, "resting"),
+            (MobKind::Allay, 12.0, "holding:dancing:side"),
+            (MobKind::HappyGhast, 20.0, "harness_red:ridden:ropes"),
+        ];
+        for (i, (kind, y, look)) in looks.iter().enumerate() {
+            e.spawn(*kind, DVec3::new(0.5 + 6.0 * i as f64, *y, 0.5));
+            e.ensure_mob_ids();
+            let uid = e.mobs[i].uid;
+            e.still_looks.push((uid, (*look).to_owned()));
+        }
+        let was: Vec<DVec3> = e.mobs.iter().map(|m| m.pos).collect();
+        let c = ctx(DVec3::new(2.5, 10.0, -8.0));
+        for _ in 0..60 {
+            e.snapshot_positions();
+            e.update(0.05, &Grid::flat(10), &c);
+        }
+        assert_eq!(e.mobs.iter().map(|m| m.pos).collect::<Vec<_>>(), was);
+        let m = &e.mobs;
+        assert!(m[0].panda.as_ref().unwrap().sitting && m[0].anim.sit == 1.0, "{:?}", m[0].anim);
+        assert!(m[1].panda.as_ref().unwrap().rolling == 12 && m[1].anim.tumble == 1.0);
+        assert_eq!(m[2].armadillo.as_ref().unwrap().pose, armadillo::SCARED);
+        assert!(m[3].bat.as_ref().unwrap().resting && !m[3].on_ground);
+        assert!(m[4].allay.as_ref().unwrap().dancing && m[4].allay.as_ref().unwrap().liked.is_some());
+        assert_eq!((m[4].anim.hold, m[4].anim.o_hold), (5.0, 5.0));
+        assert!(m[5].happy_ghast.as_ref().unwrap().ropes && m[5].mount.as_ref().unwrap().ridden());
+        for (m, side) in m.iter().zip([true, false, false, false, true, false]) {
+            let to = (camera - m.pos) * DVec3::new(1.0, 0.0, 1.0);
+            let facing = DVec3::new(f64::from(m.yaw.cos()), 0.0, f64::from(m.yaw.sin())).dot(to.normalize());
+            assert!((facing - f64::from(u8::from(!side))).abs() < 1e-3, "{:?}: {facing}", m.kind);
         }
     }
 

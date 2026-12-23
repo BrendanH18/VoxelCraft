@@ -470,13 +470,14 @@ impl Entities {
                 continue;
             }
             // Fliers never land: they hold still after ten ticks.
+            let uid = self.mobs[i].uid;
+            let look = self.still_looks.iter().find(|(at, _)| *at == uid);
             if let Some(face) = self.still
-                && (self.mobs[i].on_ground || self.still_ticks > 10)
+                && (self.mobs[i].on_ground || self.still_ticks > 10 || look.is_some())
             {
                 self.mobs[i].hold_still(world, face);
-                let uid = self.mobs[i].uid;
-                if let Some((_, turn)) = self.still_turns.iter().find(|(at, _)| *at == uid) {
-                    self.mobs[i].yaw += turn;
+                if let Some((_, look)) = look {
+                    super::land_air_look::hold(&mut self.mobs[i], look);
                 }
                 self.mobs[i].burning = self.still_burning;
                 i += 1;

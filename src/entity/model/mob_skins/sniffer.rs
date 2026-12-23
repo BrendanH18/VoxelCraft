@@ -140,7 +140,12 @@ fn sniffer_texel(baby: bool, at: &At, c: &Cuboid) -> Option<Rgba> {
     let colour = match (at.bone, at.cube) {
         // The hide, its hair hanging past the belly.
         (BODY, 0) => {
-            let end = if upright { rows - 3 + lock(col, round(face), 3, 0x5AF4, 1, 3) } else { rows };
+            let end = match upright {
+                // A snifflet's is short: only a notch here and there.
+                true if baby => rows - i32::from(lock(col, round(face), 3, 0x5AF4, 0, 3) == 0),
+                true => rows - 3 + lock(col, round(face), 3, 0x5AF4, 1, 3),
+                false => rows,
+            };
             if face == Face::Up || upright && row >= end {
                 return None;
             }

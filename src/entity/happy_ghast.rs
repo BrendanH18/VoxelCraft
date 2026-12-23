@@ -95,7 +95,8 @@ impl Entities {
     /// ticked.
     pub(super) fn tick_ghast_ropes(&mut self) {
         use super::leash::Leash;
-        if !self.mobs.iter().any(|m| m.happy_ghast.is_some()) {
+        // A `--still-mobs` one keeps the ropes its look gave it.
+        if self.still.is_some() || !self.mobs.iter().any(|m| m.happy_ghast.is_some()) {
             return;
         }
         let led = self.mobs.iter().filter(|m| m.alive()).map(|m| m.leash);

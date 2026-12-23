@@ -82,7 +82,8 @@ pub(super) mod parrot;
 pub(super) mod pasture;
 pub(super) mod piglin;
 pub(super) mod polar_bear;
-#[cfg(test)]
+// The headless build has no PNG writer.
+#[cfg(all(test, feature = "client"))]
 mod sheet;
 pub(super) mod sniffer;
 pub(super) mod strider;

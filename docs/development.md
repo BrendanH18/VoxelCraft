@@ -553,7 +553,13 @@ use the [per-user data folder](releases.md#player-data-and-old-saves); add
 `--spawn`, `~` for the y coordinate means the terrain surface
 (`--spawn allay,x,y,z,item` also gives the allay an item to hold, any other
 mob that item in its main hand, `--spawn kind,x,y,z,baby` spawns a baby and
-`--spawn wolf,x,y,z[,baby],rusty:tame` picks a wolf's coat, tame or angry);
+`--spawn wolf,x,y,z[,baby],rusty:tame` picks a wolf's coat, tame or angry).
+A textured land or air mob takes its variant and state the same way, as
+names between colons: `cat,x,y,z,persian:collar_blue:sitting`,
+`panda,x,y,z,baby,brown:eating`, `happy_ghast,x,y,z,harness_red:ridden`,
+`wolf,x,y,z,pale:armor_blue:high`. `front`, `angle`, `side`, `left` or
+`back` says how it stands to the camera (`src/entity/land_air_look.rs`
+lists the names).
 `--place` also
 takes a raw block id instead of a name, for oriented states such as stairs
 facing east. Placing the lower half of a double plant (tall flowers, tall
@@ -816,6 +822,12 @@ reproducible before/after scenes. Groups include the following.
 - In `mobs`, compare `pasture-coats`, `pasture-young` and `night-costumes`
   for climate, age, equipment and light. The ignored `mob_atlas_sheet`
   test writes the packed sheets to `VC_MOB_ATLAS_SHEET`.
+- Also in `mobs`, `mobs-still-cats` to `mobs-still-wolf-armor` show each
+  textured land and air mob from the front and the side, adult and young,
+  in every variant, and `mobs-still-land-air-night` shows one of each by
+  torchlight (v1.14 Track 12). The ignored `mob_skins::sheet` test draws
+  chosen models from five sides without a GPU. Set `VC_MOB_SHEET` to
+  the looks and `VC_MOB_SHEET_OUT` to the PNG's path.
 - In `ui`, compare `portrait-survival`, `portrait-book` and
   `portrait-creative` with their `-queued` variants. The latter opt in
   to Queue Notices. These six scenes use one 1280 × 720 view each.
