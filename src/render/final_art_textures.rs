@@ -519,7 +519,10 @@ fn tall_flowers(put: &mut impl FnMut(u16, Tile)) {
 fn pitcher_top(age: u8) -> Img {
     let mut img = Img::new();
     let g = shades([66, 130, 86]);
-    thick_stalk(&mut img, 7, 10, 15, &g);
+    // The stalk reaches the bud, and a stem each pitcher.
+    thick_stalk(&mut img, 7, if age >= 4 { 6 } else { 10 }, 15, &g);
+    stalk(&mut img, &[(6, 14), (4, 13)], &g);
+    stalk(&mut img, &[(9, 14), (11, 13)], &g);
     let pink = shades([170, 74, 112]);
     let lip = [76, 190, 186];
     for x0 in [2, 10] {
@@ -2103,6 +2106,30 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "plants that aren't shaded cut-out sprites: {bad:?}");
+    }
+
+    /// A pitcher plant's bud and pitchers grow from its stalk: every texel
+    /// drawn joins the ones at the bottom of the upper half.
+    #[test]
+    fn a_pitcher_plants_flowers_join_its_stalk() {
+        use crate::world::sniffer_plants::t as sp;
+        for layer in [sp::PITCHER + 8, sp::PITCHER + 9, sp::FLOWER + 1] {
+            let t = tile(layer);
+            let drawn = |x: usize, y: usize| t[y * N + x][3] > 0;
+            let mut todo: Vec<_> = (0..N).filter(|&x| drawn(x, N - 1)).map(|x| (x, N - 1)).collect();
+            let mut joined: std::collections::BTreeSet<_> = todo.iter().copied().collect();
+            while let Some((x, y)) = todo.pop() {
+                for ny in y.saturating_sub(1)..=(y + 1).min(N - 1) {
+                    for nx in x.saturating_sub(1)..=(x + 1).min(N - 1) {
+                        if drawn(nx, ny) && joined.insert((nx, ny)) {
+                            todo.push((nx, ny));
+                        }
+                    }
+                }
+            }
+            let all = N * N - holes(&t);
+            assert_eq!(joined.len(), all, "layer {layer}: texels in the air");
+        }
     }
 
     /// The trapped chest's front is the chest's front with a red latch.
