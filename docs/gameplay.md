@@ -256,6 +256,38 @@ with `/clone` keeps its name, lock and pending loot. Copying a lectern
 keeps the book and its open page. See the
 [placement examples](verification/2026-12-21-three-month-build.md#placing-a-block-with-stored-data).
 
+### Creating a world
+
+**Create New World** (Singleplayer) has three tabs. Click a value to go to the
+next one, hold Shift to go back, or turn the wheel over it.
+
+- **Game**: the name, the game mode, the difficulty and Allow Cheats.
+- **World**: the type, the seed, Generate Structures and Bonus Chest.
+- **More**: the game rules and the data packs.
+
+| World Type | What it is |
+|---|---|
+| Default | An ordinary world |
+| Superflat | Flat layers of blocks. **Customize** lists them from the top down and removes one with **Remove Layer** |
+| Large Biomes | Biomes four times as wide |
+| AMPLIFIED | Enormous mountains, for a fast computer |
+| Single Biome | One biome everywhere. **Customize** picks it, with a search box |
+| Debug Mode | Every block state in a grid, to look at in Spectator. It's offered while Alt is held, with a mouse or a keyboard |
+
+Superflat's **Presets** has nine worlds to start from, and a box with the
+layers and the biome as text. Copy it to share a world, or paste someone
+else's and choose **Use Preset**. A layer is `3*minecraft:dirt`, from the bottom
+up with commas between, and the biome follows a semicolon.
+
+Hardcore has no Bonus Chest and no cheats. Debug Mode has no structures or
+chest, and fixes the game mode and Allow Cheats. What you chose before is back
+when you leave either.
+
+**Re-Create** (Select World) fills all of this in from a world you have: its
+name, seed, type and layers, modes, switches, game rules and data packs. Java
+forgets the type of a Large Biomes, Amplified or Single Biome world here;
+VoxelCraft keeps it.
+
 ### Menus and frame rate
 
 Menu Background Blur (Java's 0 to 10, default 5; 0 is OFF) blurs the

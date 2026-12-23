@@ -289,7 +289,9 @@ game, the dedicated server and Optimize World read them before they write
 anything. If one can't be read, names something this version doesn't know,
 has a setting it doesn't know or asks for a biome it can't generate, **the
 world doesn't open** and nothing in it is changed. The error says what is
-wrong. Re-Create says so too, instead of making another kind of world. A
+wrong. Re-Create says so too, instead of making another kind of world; from a
+world it can read it copies all three, whatever the type
+([record](verification/2026-12-22-v1.14-track-17-create-world-screens.md)). A
 setting this version doesn't know isn't passed over, because the next save
 would drop it.
 

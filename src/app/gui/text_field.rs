@@ -105,6 +105,12 @@ impl TextField {
         self.start.set(0);
     }
 
+    /// `EditBox.moveCursorToStart`: shows the beginning of a long text.
+    pub fn move_to_start(&mut self) {
+        self.cursor = 0;
+        self.anchor = 0;
+    }
+
     /// v1.6 Track 5: `EditBox.setValue`, which only cuts the text to the
     /// longest it takes; typing and pasting still filter
     /// (`insertText`'s `StringUtil.filterText`). The command block editor

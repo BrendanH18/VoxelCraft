@@ -915,7 +915,7 @@ fn copy_new_packs<T>(
 }
 
 /// `CreateWorldScreen.copyBetweenDirs`.
-fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+pub(super) fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     if crate::world::storage::is_link(from) || crate::world::storage::is_link(to) {
         return Err(std::io::Error::other("Data pack folders cannot be symbolic links"));
     }

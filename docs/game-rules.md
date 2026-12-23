@@ -31,7 +31,9 @@ holds the same table (`JAVA_RULES`) and a test keeps this file identical to it.
   categories and names, an ON/OFF button or a number box each (out-of-range
   numbers grey Done), with the id, Java's description and the default as its
   tooltip. The new world starts with them; `--gamerule` still sets over them.
-  Rules the engine lacks aren't listed. There is no in-world rule editor:
+  Rules the engine lacks aren't listed. Re-Create fills in the old world's
+  rules, and a Debug world takes none of them: its rules are the defaults
+  with `advance_time` off, as Java's are. There is no in-world rule editor:
   `/gamerule` changes them in a world.
 - A rule never changes saved IDs. Adding an implemented rule means moving its row
   from Missing to Implemented here, in `JAVA_RULES` and in a test; the test

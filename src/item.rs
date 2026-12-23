@@ -2419,7 +2419,7 @@ pub const fn animated_icons() -> u32 {
 
 /// Where the player is facing, where the world spawn is, and what time it is.
 /// Inventory and hand icons read this when they draw a compass or clock.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Dial {
     pub yaw: f32,
     pub x: f64,

@@ -2,31 +2,50 @@
 //! the current tab's settings, and Create New World and Cancel in the
 //! footer. VoxelCraft has the Game tab's name, game mode (Survival,
 //! Hardcore, Creative, cycled as in Java), difficulty and (v1.0 R17d)
-//! Allow Cheats, and the World tab's seed. World Type, Customize, Generate
-//! Structures and Bonus Chest aren't offered yet; Re-Create keeps the old
-//! world's. v1.0 final
+//! Allow Cheats. v1.0 final
 //! F6 adds the More tab: Game Rules opens Java's Edit Game Rules, whose
 //! rules the new world starts with; Experiments is left out (VoxelCraft has
 //! none). v1.6 Track 1: Data Packs opens Select Data Packs on a temporary
-//! folder the new world's `datapacks` is copied from. Re-Create opens it
-//! filled from an existing world.
+//! folder the new world's `datapacks` is copied from. v1.14 Track 17: the
+//! World tab ([`world_tab`]) and what its Customize opens ([`flat`] with
+//! [`presets`], and [`biome`]). Re-Create opens the screen filled from an
+//! existing world.
+//!
+//! Buttons that go through a list of values turn as Java's `CycleButton`
+//! does: a press takes the next and Shift the one before, and so do the
+//! wheel's notches down and up.
+
+mod biome;
+mod flat;
+mod presets;
+mod world_tab;
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use super::data_packs::{PackChoice, temp_dir};
 use super::worlds::{Summary, folder_for, parse_seed, seed_text};
 use super::{Action, NewWorld, TitleHost};
 use crate::app::GameMode;
 use crate::app::gui::{self, BUTTON_H, GREY, Look, Rect, Screen, Size, Step, TextField, Widget};
 use crate::render::ui::Ui;
 use crate::simulation::difficulty::Difficulty;
+use crate::world::storage::Storage;
 use crate::world::world_type::{WorldKind, WorldOptions};
+use voxelcraft::datapack::{DATAPACK_DIR, DataPackConfig};
+use voxelcraft::resource_pack::{lang, strings};
+use voxelcraft::rules::GameRules;
+use world_tab::WorldTab;
 
 const NAME_MAX: usize = 32;
-const SEED_MAX: usize = 32;
 /// Java's tab bar height and the footer's.
 const TAB_H: f32 = 24.0;
 const FOOTER: f32 = 33.0;
+
+/// A pack's text for Java's `key`, or the English one.
+fn tr(key: &str, english: &str) -> String {
+    lang::text(key, english).into_owned()
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::app) enum Tab {
@@ -56,13 +75,7 @@ pub(in crate::app) enum Mode {
 }
 
 impl Mode {
-    fn next(self) -> Self {
-        match self {
-            Mode::Survival => Mode::Hardcore,
-            Mode::Hardcore => Mode::Creative,
-            Mode::Creative => Mode::Survival,
-        }
-    }
+    const ALL: [Self; 3] = [Mode::Survival, Mode::Hardcore, Mode::Creative];
 
     fn name(self) -> &'static str {
         match self {
@@ -110,7 +123,12 @@ pub(in crate::app) enum Id {
     Difficulty,
     /// v1.0 R17d.
     AllowCommands,
+    /// v1.14 Track 17: the World tab's.
+    WorldType,
+    Customize,
     Seed,
+    Structures,
+    BonusChest,
     GameRules,
     DataPacks,
     Create,
@@ -120,23 +138,24 @@ pub(in crate::app) enum Id {
 pub(in crate::app) struct CreateWorld {
     tab: Tab,
     name: TextField,
-    seed: TextField,
     mode: Mode,
     difficulty: Difficulty,
     /// v1.0 R17d: Allow Cheats as the player set it; `None` until then
     /// (`WorldCreationUiState.allowCommands`).
     allow_commands: Option<bool>,
     /// The More tab's game rules, shared with Edit Game Rules.
-    rules: Rc<RefCell<voxelcraft::rules::GameRules>>,
+    rules: Rc<RefCell<GameRules>>,
     /// The name and save folder last shown in the tooltip, so drawing
     /// doesn't look at the disk every frame.
     shown_folder: RefCell<(String, String)>,
-    /// v1.14 Track 0: the World tab's type, structures and bonus chest,
-    /// which only Re-Create sets so far.
-    options: WorldOptions,
-    bonus_chest: bool,
+    /// v1.14 Track 17: the seed, the world's type and its two switches.
+    world: WorldTab,
+    /// Where the mouse is, for the wheel, and how far it has turned towards
+    /// the next step.
+    pointer: ((f32, f32), Size),
+    turning: f32,
     /// v1.6 Track 1: the temporary pack folder and the packs chosen.
-    packs: Rc<RefCell<Option<super::data_packs::PackChoice>>>,
+    packs: Rc<RefCell<Option<PackChoice>>>,
     /// The world was created, which takes the pack folder over.
     created: std::cell::Cell<bool>,
 }
@@ -158,23 +177,30 @@ impl CreateWorld {
         Self {
             tab: Tab::Game,
             name: TextField::with_text("New World", NAME_MAX),
-            seed: TextField::new(SEED_MAX).hint("Leave blank for a random seed"),
             mode: Mode::Survival,
             difficulty: Difficulty::Normal,
             allow_commands: None,
             rules: Rc::default(),
             shown_folder: RefCell::default(),
-            options: WorldOptions::default(),
-            bonus_chest: false,
+            world: WorldTab::new(WorldOptions::default(), false, ""),
+            pointer: ((-1.0, -1.0), (0.0, 0.0)),
+            turning: 0.0,
             packs: Rc::default(),
             created: std::cell::Cell::new(false),
         }
     }
 
-    /// Java's Re-Create: the same name, seed, game mode (the world's
-    /// default; Adventure and Spectator leave it at Survival), difficulty,
-    /// Allow Cheats, world type, structures and bonus chest.
-    pub fn recreate(world: &Summary) -> Self {
+    /// Java's Re-Create (`WorldListEntry.recreateWorld` and
+    /// `CreateWorldScreen.createFromExisting`): the same name, seed, game mode
+    /// (the world's default; Adventure and Spectator leave it at Survival),
+    /// difficulty, Allow Cheats, game rules, data packs, structures and bonus
+    /// chest.
+    ///
+    /// The world type is the same too. In Java an Amplified, Large Biomes or
+    /// Single Biome world comes back as a Default one
+    /// (`WorldPresets.fromSettings` knows only Superflat and Debug Mode
+    /// apart), which makes another world of its seed.
+    pub fn recreate<H: TitleHost>(host: &mut H, world: &Summary) -> Self {
         let mode = match (world.hardcore, world.mode) {
             (true, _) => Mode::Hardcore,
             (false, GameMode::Creative) => Mode::Creative,
@@ -183,38 +209,49 @@ impl CreateWorld {
         // Built in place: the screen's `Drop` keeps `..Self::new()` out.
         let mut out = Self::new();
         out.name = TextField::with_text(&world.name, NAME_MAX);
-        out.seed = TextField::with_text(&seed_text(world.seed), SEED_MAX).hint("Leave blank for a random seed");
         out.mode = mode;
         out.difficulty = world.difficulty;
         out.allow_commands = Some(world.commands);
         // The world list shows an error instead when they can't be read.
-        out.options = world.options.clone().unwrap_or_default();
-        out.bonus_chest = world.bonus_chest;
+        let options = world.options.clone().unwrap_or_default();
+        out.world = WorldTab::new(options, world.bonus_chest, &seed_text(world.seed));
+        let dir = host.saves_dir().join(&world.dir);
+        if let Ok(level) = Storage::new(&dir).load_level() {
+            if let Some(rules) = level.props.get("gamerules") {
+                *out.rules.borrow_mut() = GameRules::deserialize(rules);
+            }
+            let config = level.props.get("datapacks").map(|c| DataPackConfig::deserialize(c)).unwrap_or_default();
+            *out.packs.borrow_mut() = copied_packs(host, &dir.join(DATAPACK_DIR), config);
+        }
         out
+    }
+
+    fn is_debug(&self) -> bool {
+        self.world.is_debug()
+    }
+
+    /// `WorldCreationUiState.isHardcore`: a Debug world never is, whatever
+    /// was chosen before.
+    fn hardcore(&self) -> bool {
+        self.mode == Mode::Hardcore && !self.is_debug()
     }
 
     /// Hardcore locks the difficulty to Hard, as Java's does.
     fn difficulty(&self) -> Difficulty {
-        if self.mode == Mode::Hardcore { Difficulty::Hard } else { self.difficulty }
+        if self.hardcore() { Difficulty::Hard } else { self.difficulty }
     }
 
-    /// `WorldCreationUiState.isAllowCommands`: off in Hardcore, else the
-    /// player's choice, else on only for Creative.
+    /// `WorldCreationUiState.isAllowCommands`: on in a Debug world, off in
+    /// Hardcore, else the player's choice, else on only for Creative.
     fn allow_commands(&self) -> bool {
+        if self.is_debug() {
+            return true;
+        }
         if self.mode == Mode::Hardcore {
             return false;
         }
         let mode = if self.mode == Mode::Creative { GameMode::Creative } else { GameMode::Survival };
         self.allow_commands.unwrap_or_else(|| crate::app::commands::creation_default(mode, false))
-    }
-
-    /// `WorldCreationUiState.isBonusChest` and `isGenerateStructures`: no
-    /// chest in Hardcore, and neither in a Debug world.
-    fn options(&self) -> (WorldOptions, bool) {
-        let debug = self.options.kind == WorldKind::Debug;
-        let mut options = self.options.clone();
-        options.structures &= !debug;
-        (options, self.bonus_chest && !debug && self.mode != Mode::Hardcore)
     }
 
     fn name(&self) -> String {
@@ -239,22 +276,58 @@ impl CreateWorld {
         shown.1.clone()
     }
 
-    fn world<H: TitleHost>(&self, host: &H) -> Action {
-        let (options, bonus_chest) = self.options();
+    /// `CreateWorldScreen.createLevelSettings`. A Debug world is Peaceful, for
+    /// spectators, and its sun stands still: it takes neither the game rules
+    /// nor the data packs.
+    fn new_world<H: TitleHost>(&self, host: &H) -> Action {
+        let debug = self.is_debug();
+        let (options, bonus_chest) = self.world.options(self.hardcore());
+        let mut rules = self.rules.borrow().clone();
+        if debug {
+            rules = GameRules::default();
+            rules.set("advance_time", "false").expect("a rule of the game's");
+        }
         let new = NewWorld {
             name: self.name(),
-            seed: parse_seed(self.seed.text()),
-            mode: if self.mode == Mode::Creative { GameMode::Creative } else { GameMode::Survival },
-            difficulty: self.difficulty(),
-            hardcore: self.mode == Mode::Hardcore,
+            seed: parse_seed(self.world.seed.text()),
+            mode: match self.mode {
+                _ if debug => GameMode::Spectator,
+                Mode::Creative => GameMode::Creative,
+                Mode::Survival | Mode::Hardcore => GameMode::Survival,
+            },
+            difficulty: if debug { Difficulty::Peaceful } else { self.difficulty() },
+            hardcore: self.hardcore(),
             allow_commands: self.allow_commands(),
-            rules: Box::new(self.rules.borrow().clone()),
-            data_packs: self.packs.borrow().clone(),
+            rules: Box::new(rules),
+            data_packs: self.packs.borrow().clone().filter(|_| !debug),
             options,
             bonus_chest,
         };
-        self.created.set(true);
+        // The folder of packs a Debug world leaves behind goes with the screen.
+        self.created.set(!debug);
         Action::Play(self.folder(host), Some(new))
+    }
+
+    /// `CycleButton.cycleValue`: the value `by` steps on.
+    fn turn(&mut self, id: Id, by: i32, alt: bool) {
+        fn turned<T: Copy + PartialEq>(all: &[T], now: T, by: i32) -> T {
+            let at = all.iter().position(|v| *v == now).unwrap_or(0) as i32;
+            all[(at + by).rem_euclid(all.len() as i32) as usize]
+        }
+        match id {
+            Id::Mode => self.mode = turned(&Mode::ALL, self.mode, by),
+            Id::Difficulty => self.difficulty = turned(&Difficulty::ALL, self.difficulty, by),
+            Id::AllowCommands if !self.hardcore() && !self.is_debug() => {
+                self.allow_commands = Some(!self.allow_commands());
+            }
+            Id::WorldType => self.world.turn(by, alt),
+            Id::Structures => {
+                let structures = &mut self.world.options.borrow_mut().structures;
+                *structures = !*structures;
+            }
+            Id::BonusChest => self.world.bonus_chest = !self.world.bonus_chest,
+            _ => {}
+        }
     }
 
     /// Java's tab buttons: `min(400, width) - 28` split evenly, centred.
@@ -270,13 +343,73 @@ impl CreateWorld {
     fn content_top(&self, (_, sh): Size) -> f32 {
         let height = match self.tab {
             Tab::Game => 33.0 + 3.0 * (8.0 + BUTTON_H),
-            Tab::World => 33.0,
+            Tab::World => world_tab::HEIGHT,
             // Java's More tab without Experiments, which VoxelCraft has none
             // of: two rows 8 apart.
             Tab::More => 2.0 * BUTTON_H + 8.0,
         };
         let area = sh - TAB_H - FOOTER;
         (TAB_H + ((area - height) / 6.0).max(2.0)).floor()
+    }
+}
+
+/// Opens what `--open-menu` calls `create`, `create-world` and `create-more`
+/// (the screen on one of its tabs), `create-flat`, `create-flat-presets` or
+/// `create-biome` (a screen of Customize's over it), for a world of the type
+/// `kind` or of the one the screen is for.
+pub(super) fn open_for_capture<H: TitleHost>(stack: &mut gui::Stack<H>, menu: &str, kind: Option<WorldKind>) {
+    let mut create = CreateWorld::new();
+    create.tab = match menu {
+        "create" => Tab::Game,
+        "create-more" => Tab::More,
+        _ => Tab::World,
+    };
+    let kind = kind.or_else(|| {
+        WorldKind::preset(match menu {
+            "create-flat" | "create-flat-presets" => "flat",
+            "create-biome" => "single_biome_surface",
+            _ => "normal",
+        })
+    });
+    let kind = kind.unwrap_or_default();
+    let world = Rc::clone(&create.world.options);
+    world.borrow_mut().kind = kind.clone();
+    stack.open(create);
+    match (menu, kind) {
+        ("create-flat" | "create-flat-presets", WorldKind::Flat(settings)) => {
+            let flat = flat::FlatLand::new(world, settings);
+            let presets = flat.presets();
+            stack.open(flat);
+            if menu == "create-flat-presets" {
+                stack.open(presets);
+            }
+        }
+        ("create-biome", WorldKind::SingleBiome(b)) => stack.open(biome::SingleBiome::new(world, b)),
+        _ => {}
+    }
+}
+
+/// `createTempDataPackDirFromExistingWorld`: a world's packs in a folder of
+/// the new world's own, with the ones it had on. A world with none and
+/// nothing switched off needs no folder.
+fn copied_packs<H: TitleHost>(host: &mut H, from: &std::path::Path, config: DataPackConfig) -> Option<PackChoice> {
+    let any = std::fs::read_dir(from).is_ok_and(|mut entries| entries.next().is_some());
+    if !any && config == DataPackConfig::default() {
+        return None;
+    }
+    let copied = temp_dir().and_then(|dir| {
+        let done = if any { crate::app::startup::copy_dir(from, &dir) } else { Ok(()) };
+        done.map(|()| dir.clone()).inspect_err(|_| {
+            let _ = std::fs::remove_dir_all(&dir);
+        })
+    });
+    match copied {
+        Ok(dir) => Some(PackChoice { dir, config, mods: host.installed_mods().mods().to_vec() }),
+        Err(e) => {
+            log::warn!("Failed to copy data packs from {}: {e}", from.display());
+            TitleHost::toast(host, &strings::get("pack.copyFailure"), &from.display().to_string());
+            None
+        }
     }
 }
 
@@ -298,30 +431,39 @@ impl<H: TitleHost> Screen<H> for CreateWorld {
             Tab::Game => {
                 let folder = format!("Save folder: {}", self.tooltip_folder(host));
                 out.push(Widget::field(Id::Name, [cx - 104.0, top + 13.0, 208.0, BUTTON_H]).tooltip(folder));
-                let mode = format!("Game Mode: {}", self.mode.name());
+                let debug = self.is_debug();
+                let (mode, info) = if debug {
+                    (
+                        tr("selectWorld.gameMode.spectator", "Spectator"),
+                        tr("selectWorld.gameMode.spectator.info", "You can look but don't touch."),
+                    )
+                } else {
+                    (self.mode.name().into(), self.mode.info().into())
+                };
                 out.push(
-                    Widget::button(Id::Mode, [cx - 105.0, top + 41.0, 210.0, BUTTON_H], mode)
+                    Widget::button(Id::Mode, [cx - 105.0, top + 41.0, 210.0, BUTTON_H], format!("Game Mode: {mode}"))
                         .option()
-                        .tooltip(self.mode.info()),
+                        .enabled(!debug)
+                        .tooltip(info),
                 );
                 let difficulty = format!("Difficulty: {}", self.difficulty());
                 out.push(
                     Widget::button(Id::Difficulty, [cx - 105.0, top + 69.0, 210.0, BUTTON_H], difficulty)
                         .option()
-                        .enabled(self.mode != Mode::Hardcore)
+                        .enabled(!self.hardcore())
                         .tooltip(difficulty_info(self.difficulty())),
                 );
                 // v1.0 R17d: Java's `selectWorld.allowCommands` toggle, greyed
-                // (and off) in Hardcore.
+                // (and off) in Hardcore, and greyed and on in a Debug world.
                 let allow = format!("Allow Cheats: {}", gui::on_off(self.allow_commands()));
                 out.push(
                     Widget::button(Id::AllowCommands, [cx - 105.0, top + 97.0, 210.0, BUTTON_H], allow)
                         .option()
-                        .enabled(self.mode != Mode::Hardcore)
+                        .enabled(!self.hardcore() && !debug)
                         .tooltip("Commands like /gamemode, /experience"),
                 );
             }
-            Tab::World => out.push(Widget::field(Id::Seed, [cx - 154.0, top + 13.0, 308.0, BUTTON_H])),
+            Tab::World => out.extend(self.world.widgets(cx, top, self.hardcore())),
             Tab::More => {
                 let row = |i: f32| [cx - 105.0, top + i * (BUTTON_H + 8.0), 210.0, BUTTON_H];
                 out.push(Widget::button(Id::GameRules, row(0.0), "Game Rules"));
@@ -337,22 +479,29 @@ impl<H: TitleHost> Screen<H> for CreateWorld {
     fn activate(&mut self, host: &mut H, id: Id) -> Step<H> {
         match id {
             Id::Tab(tab) => self.tab = tab,
-            Id::Name | Id::Seed | Id::Create => return Step::Out(self.world(host)),
-            Id::Mode => self.mode = self.mode.next(),
-            Id::Difficulty => self.difficulty = self.difficulty.next(),
-            Id::AllowCommands if self.mode != Mode::Hardcore => self.allow_commands = Some(!self.allow_commands()),
-            Id::AllowCommands => {}
+            Id::Name | Id::Seed | Id::Create => return Step::Out(self.new_world(host)),
+            Id::Mode | Id::Difficulty | Id::AllowCommands | Id::WorldType | Id::Structures | Id::BonusChest => {
+                let held = host.modifiers();
+                self.turn(id, if held.shift_key() { -1 } else { 1 }, held.alt_key());
+            }
+            Id::Customize => {
+                let kind = self.world.options.borrow().kind.clone();
+                let world = Rc::clone(&self.world.options);
+                return match kind {
+                    WorldKind::Flat(settings) => Step::push(flat::FlatLand::new(world, settings)),
+                    WorldKind::SingleBiome(b) => Step::push(biome::SingleBiome::new(world, b)),
+                    _ => Step::Stay,
+                };
+            }
             Id::GameRules => return Step::push(super::rules::EditGameRules::new(Rc::clone(&self.rules))),
             Id::DataPacks => {
                 // `CreateWorldScreen.openDataPackSelectionScreen`.
                 let choice = match self.packs.borrow().clone() {
                     Some(choice) => choice,
-                    None => match super::data_packs::temp_dir() {
-                        Ok(dir) => super::data_packs::PackChoice {
-                            dir,
-                            config: Default::default(),
-                            mods: host.installed_mods().mods().to_vec(),
-                        },
+                    None => match temp_dir() {
+                        Ok(dir) => {
+                            PackChoice { dir, config: Default::default(), mods: host.installed_mods().mods().to_vec() }
+                        }
                         Err(e) => {
                             log::warn!("Failed to create temporary dir: {e}");
                             return Step::Stay;
@@ -379,7 +528,7 @@ impl<H: TitleHost> Screen<H> for CreateWorld {
     fn field(&mut self, id: Id) -> Option<&mut TextField> {
         match id {
             Id::Name => Some(&mut self.name),
-            Id::Seed => Some(&mut self.seed),
+            Id::Seed => Some(&mut self.world.seed),
             _ => None,
         }
     }
@@ -387,9 +536,38 @@ impl<H: TitleHost> Screen<H> for CreateWorld {
     fn field_ref(&self, id: Id) -> Option<&TextField> {
         match id {
             Id::Name => Some(&self.name),
-            Id::Seed => Some(&self.seed),
+            Id::Seed => Some(&self.world.seed),
             _ => None,
         }
+    }
+
+    fn pointer(&mut self, _: &mut H, at: (f32, f32), _: bool, size: Size) {
+        self.pointer = (at, size);
+    }
+
+    /// `AbstractCycleButton.mouseScrolled`: the wheel turns the button under
+    /// the mouse, without a sound. Java takes a step for every event, however
+    /// small, which spins the values on a trackpad: here a step takes a whole
+    /// line.
+    fn wheel(&mut self, host: &mut H, (_, lines): (f32, f32)) -> bool {
+        let (at, size) = self.pointer;
+        let under = self.widgets(host, size).into_iter().find(|w| w.enabled && gui::inside(w.rect, at));
+        let turns = |id| {
+            matches!(
+                id,
+                Id::Mode | Id::Difficulty | Id::AllowCommands | Id::WorldType | Id::Structures | Id::BonusChest
+            )
+        };
+        let Some(id) = under.map(|w| w.id).filter(|&id| turns(id)) else {
+            self.turning = 0.0;
+            return false;
+        };
+        self.turning += lines;
+        if self.turning.abs() >= 1.0 {
+            self.turn(id, if self.turning > 0.0 { -1 } else { 1 }, host.modifiers().alt_key());
+            self.turning = 0.0;
+        }
+        true
     }
 
     fn initial_focus(&self) -> Option<Id> {
@@ -400,12 +578,13 @@ impl<H: TitleHost> Screen<H> for CreateWorld {
         gui::tab_bar(ui, TAB_H);
         let cx = (size.0 / 2.0).floor();
         let top = self.content_top(size);
-        let label = match self.tab {
-            Tab::Game => ("World Name", cx - 103.0),
-            Tab::World => ("Seed for the world generator", cx - 153.0),
-            Tab::More => return,
-        };
-        ui.text(label.1, top, label.0, GREY);
+        match self.tab {
+            Tab::Game => {
+                ui.text(cx - 103.0, top, "World Name", GREY);
+            }
+            Tab::World => self.world.draw(ui, cx, top, self.hardcore()),
+            Tab::More => {}
+        }
     }
 
     fn draw_custom(&self, _: &H, ui: &mut Ui, id: Id, rect: Rect, look: Look) {

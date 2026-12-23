@@ -26,7 +26,7 @@ use crate::render::panorama;
 use crate::render::ui::{ICON_SLOTS, ImageRect, Ui};
 use crate::simulation::difficulty::Difficulty;
 use crate::update::State;
-use crate::world::world_type::WorldOptions;
+use crate::world::world_type::{WorldKind, WorldOptions};
 
 use super::gui::{self, Clipboard, Key, Nav, Notice, Step, SystemClipboard};
 use super::keys::{Action as KeyAction, Input};
@@ -50,10 +50,15 @@ mod update;
 pub(in crate::app) mod worlds;
 
 /// `--open-menu` names that start on the title screens.
-pub(super) const TITLE_MENUS: [&str; 11] = [
+pub(super) const TITLE_MENUS: [&str; 16] = [
     "title",
     "select",
     "create",
+    "create-world",
+    "create-more",
+    "create-flat",
+    "create-flat-presets",
+    "create-biome",
     "edit",
     "recreate",
     "backup",
@@ -160,6 +165,11 @@ pub(in crate::app) trait TitleHost: OptionsHost<Out = Action> + Sized {
         None
     }
     fn copy_text(&mut self, text: &str);
+    /// v1.14 Track 17: the modifier keys held (Java's `Screen.hasShiftDown`
+    /// and `hasAltDown`), for a button that does something else with them.
+    fn modifiers(&self) -> ModifiersState {
+        ModifiersState::empty()
+    }
     /// "Update to 0.12" while a newer release is on offer.
     fn update_offer(&self) -> Option<String>;
     /// The updater's one-line status for the title screen.
@@ -428,6 +438,10 @@ impl TitleHost for Title {
         self.clipboard.set(text);
     }
 
+    fn modifiers(&self) -> ModifiersState {
+        self.modifiers
+    }
+
     fn splash(&self) -> Option<(String, u64)> {
         // Captures hold the pulse still, so two builds compare.
         let millis = if self.screenshot.is_some() { 0 } else { self.started.elapsed().as_millis() as u64 };
@@ -637,7 +651,7 @@ impl Title {
     /// `--open-menu` names that start on the title screens; `world` picks
     /// the world for Edit World, Re-Create and the backup prompt (else the
     /// most recently played).
-    pub fn open_menu(&mut self, name: &str, world: Option<&str>) {
+    pub fn open_menu(&mut self, name: &str, world: Option<&str>, kind: Option<WorldKind>) {
         let pick = || {
             let all = worlds::list(&self.saves_dir);
             all.iter().find(|w| Some(w.dir.as_str()) == world).or(all.first()).cloned()
@@ -650,9 +664,9 @@ impl Title {
                     "file/garden: Unknown recipe ingredient garden:seed. Fix or remove the broken pack in datapacks and try again.",
                 ));
             }
-            "create" => {
+            _ if name.starts_with("create") => {
                 self.show_select();
-                self.menus.open(create::CreateWorld::new());
+                create::open_for_capture(&mut self.menus, name, kind);
             }
             "multiplayer" => self.show_multiplayer(),
             "mods-differ" => self.mods_differ(&mods_differ::sample()),
@@ -672,7 +686,10 @@ impl Title {
                 let Some(world) = picked else { return };
                 match name {
                     "edit" => self.menus.open(edit::EditWorld::new(&world, Default::default())),
-                    "recreate" => self.menus.open(create::CreateWorld::recreate(&world)),
+                    "recreate" => {
+                        let screen = create::CreateWorld::recreate(self, &world);
+                        self.menus.open(screen);
+                    }
                     // As the world's own mods have it.
                     "missing-mods" => {
                         let away = voxelcraft::mods::world::absent(&self.shell.mods, &world.mods);
@@ -930,7 +947,7 @@ impl Title {
             self.reset();
             match screen {
                 "title" => {}
-                "select" | "create" | "multiplayer" | "direct" => self.open_menu(screen, None),
+                "select" | "create" | "multiplayer" | "direct" => self.open_menu(screen, None, None),
                 _ => super::options::open_screens(&mut self.menus, screen),
             }
         }

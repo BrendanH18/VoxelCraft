@@ -84,3 +84,27 @@ jq -nS --argjson sets "$(names structure_set)" --argjson biomes "$(names biome)"
     '{structure_sets: $sets, biomes: $biomes, visible_flat_presets: $visible, flat_presets: $flat, overworld_generators: $worlds}' \
     > world_types.json
 ```
+
+## `block_items.json`
+
+The item each block is (`Block.asItem`), for the 158 blocks whose item
+doesn't have the block's own id; `air` stands for no item. Superflat
+Customization shows its layers as these items, and
+`src/app/title/create/flat.rs` compares them for every block the game has
+([record](../../../../docs/verification/2026-12-22-v1.14-track-17-create-world-screens.md#second-review)).
+Names only; no Mojang code or assets.
+
+It is what this program prints, compiled and run on a sandbox as above
+against `26.4.1/versions/26.4.1/server-26.4.1.jar` and
+`26.4.1/libraries/`, without the lines whose two ids are the same:
+
+```java
+void main() {
+    net.minecraft.SharedConstants.tryDetectVersion();
+    net.minecraft.server.Bootstrap.bootStrap();
+    for (var block : net.minecraft.core.registries.BuiltInRegistries.BLOCK) {
+        IO.println(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block).getPath() + " "
+            + net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(block.asItem()).getPath());
+    }
+}
+```

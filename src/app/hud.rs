@@ -2240,7 +2240,7 @@ pub(super) fn slot_hint(ui: &mut Ui, x: f32, y: f32, layer: u16) {
     }
 }
 
-fn capitalize(s: &str) -> String {
+pub(super) fn capitalize(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
