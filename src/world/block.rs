@@ -3202,7 +3202,8 @@ impl Block {
                 matches!(below, Block::GRASS | Block::DIRT | Block::SNOWY_GRASS) || below.is_farmland()
             }
             b if b.crop_stage().is_some() || super::crops::stem(b).is_some() => below.is_farmland(),
-            b if b.cake_bites().is_some() => below.is_opaque(),
+            // `CakeBlock.canSurvive`: `BlockState.isSolid()`.
+            b if b.cake_bites().is_some() => super::solid::is_solid(below),
             b if b.wart_age().is_some() => below == Block::SOUL_SAND,
             _ => true,
         }

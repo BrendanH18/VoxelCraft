@@ -221,3 +221,30 @@ fn the_crosshair_meets_a_cactus_a_pixel_in() {
         assert!(!crate::world::overworld_blocks::snow_layer(1).can_stay_on(b), "age {age}");
     }
 }
+
+/// `CakeBlock.canSurvive`: `BlockState.isSolid()` below, which a cactus is
+/// and a carpet isn't. A torch and a rail need a full face or its middle.
+#[test]
+fn a_cake_stands_on_a_cactus() {
+    let named = |id: &str| crate::java_registry::block(id, "").unwrap();
+    for (below, ok) in [
+        (Block::CACTUS, true),
+        (cactus(15), true),
+        (Block::STONE, true),
+        (named("glass"), true),
+        (Block::FARMLAND, true),
+        (named("chest"), true),
+        (named("white_carpet"), false),
+        (named("torch"), false),
+        (Block::AIR, false),
+    ] {
+        assert_eq!(Block::cake(0).can_stay_on(below), ok, "{}", below.name());
+    }
+    assert!(!Block::TORCH.can_stay_on(Block::CACTUS));
+    // One that stood there before v1.14 stays when something moves by it.
+    let mut w = world();
+    w.set_block(P, Block::CACTUS);
+    w.set_block(P + IVec3::Y, Block::cake(0));
+    w.set_block(P, cactus(3));
+    assert_eq!(w.get_block(P + IVec3::Y), Some(Block::cake(0)));
+}
