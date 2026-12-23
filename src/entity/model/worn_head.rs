@@ -83,7 +83,7 @@ impl Transforms {
     /// which `CustomHeadLayer` applies on the head part before the offsets.
     pub fn on_baby(self, kind: MobKind) -> Self {
         let k = match kind {
-            MobKind::Zombie | MobKind::Husk | MobKind::Drowned => 0.75,
+            MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::Frostbite => 0.75,
             MobKind::Villager | MobKind::ZombieVillager => 0.85,
             MobKind::Piglin | MobKind::ZombifiedPiglin => 0.9,
             _ => 1.0,
@@ -271,6 +271,7 @@ mod tests {
             (MobKind::Zombie, 0.75),
             (MobKind::Husk, 0.75),
             (MobKind::Drowned, 0.75),
+            (MobKind::Frostbite, 0.75),
             (MobKind::Villager, 0.85),
             (MobKind::ZombieVillager, 0.85),
             (MobKind::Piglin, 0.9),

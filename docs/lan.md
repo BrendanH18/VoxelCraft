@@ -407,7 +407,7 @@ the Tab list's bars. Its first byte says which of two messages follows:
 A player's snapshot carries what either hand is using as `use`
 (`[animation, off-hand, ticks, length]`), which replaces `draw`,
 `draw_off` and `eat`, and a guest's own its `totems`, the count that starts
-the totem's turn over the view. `leave_bed` is the guest's Leave Bed button.
+the turn over the view of whatever saved the player. `leave_bed` is the guest's Leave Bed button.
 
 Chunk packets contain three `i32` coordinates and `(u16 length, u16 block
 state)` RLE pairs totaling exactly 32³ cells. After Welcome the client asks

@@ -145,6 +145,9 @@ crossbow's pull, and the models a shield, horn, trident and brush change to.
   and dimly through walls, within 64 blocks; a sneaking player's is dim,
   hidden by walls and gone at 32. F1 hides them, except a team's, which
   follow the team's rule.
+- **Glowing** outlines the body alone, as `SubmitNodeCollection` does: not a
+  name, a lead, flames, a guardian's beam or a charged creeper's light
+  (`EntityMesh::unoutlined_since`).
 
 See [the track record](verification/2026-12-22-v1.14-track-7-hands-view-hud.md).
 

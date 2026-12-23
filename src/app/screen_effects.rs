@@ -422,4 +422,27 @@ mod tests {
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// The view of a player wearing a stack with an `equippable` of its own:
+    /// its `camera_overlay` covers the eyes on any item, and a pumpkin whose
+    /// own names none leaves them free.
+    #[test]
+    fn a_stack_made_to_be_worn_covers_its_wearers_view() {
+        let (mut game, dir) = crate::app::server::tests::open_test_server("view-own-overlay-seat");
+        game.agents.insert("Alex".into(), voxelcraft::agent::Agent::new(DVec3::new(0.5, 300.0, 0.5)));
+        let mut quads = |head: &str| {
+            let session = &mut game.agents.players.get_mut("Alex").unwrap().agent.session;
+            session.inventory.armor[voxelcraft::item::ArmorPiece::Helmet as usize] =
+                Some(voxelcraft::agent::item_argument::parse(head).unwrap());
+            let bot = &game.agents.players["Alex"];
+            game.follower_ui("Alex", bot, (640, 480), std::time::Instant::now()).len() / 6
+        };
+        let bare = quads("stone[equippable={slot:\"head\"}]");
+        assert_eq!(quads("carved_pumpkin[equippable={slot:\"head\"}]"), bare);
+        let covered = quads("stone[equippable={slot:\"head\",camera_overlay:\"minecraft:misc/pumpkinblur\"}]");
+        assert!(covered > bare + 100, "{covered} after {bare}");
+        assert_eq!(covered, quads("carved_pumpkin"));
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

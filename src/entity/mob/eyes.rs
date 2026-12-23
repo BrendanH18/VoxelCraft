@@ -110,7 +110,7 @@ fn baby_eye(kind: MobKind) -> f32 {
         K::Strider => 0.4375,
         K::Hoglin | K::Zoglin => 0.625,
         K::Piglin | K::ZombifiedPiglin => 0.78,
-        K::Zombie | K::Drowned => 0.775,
+        K::Zombie | K::Drowned | K::Frostbite => 0.775,
         K::Husk => 0.825,
         K::ZombieVillager => 0.67,
         K::Villager => 0.63,
@@ -242,6 +242,7 @@ mod tests {
         assert!(close(adult(MobKind::IronGolem), 2.295));
         assert!(close(adult(MobKind::Villager), 1.62));
         assert!(close(baby_eye(MobKind::Villager), 0.63));
+        assert!(close(baby_eye(MobKind::Frostbite), 0.775));
         assert!(close(baby_eye(MobKind::Bee), 0.15));
         assert!(close(baby_eye(MobKind::Horse), 1.064));
         assert!(close(baby_eye(MobKind::Turtle), 0.102));

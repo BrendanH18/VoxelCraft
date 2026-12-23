@@ -15,6 +15,7 @@ fn quad(out: &mut EntityMesh, points: [Vec3; 4], color: [u8; 3], light: [u8; 4],
     }
 }
 pub(super) fn attachments(m: &Mob, camera: DVec3, forward: Vec3, rel: Vec3, out: &mut EntityMesh) {
+    let start = out.glow_start();
     let light = [(m.sky_light.clamp(0.0, 1.0) * 255.0) as u8, 255, 0, 0];
     let torch = (m.block_light.clamp(0.0, 1.0) * 255.0) as u8;
     if let Some(anchor) = m.leash_pos {
@@ -24,6 +25,7 @@ pub(super) fn attachments(m: &Mob, camera: DVec3, forward: Vec3, rel: Vec3, out:
         rope(out, a, b, matches!(m.leash, Some(Leash::Fence(_))), light, torch);
     }
     nameplate(m, forward, rel, out);
+    out.unoutlined_since(start);
 }
 
 /// An untextured lead from `a` to `b` (camera-relative), sagging, with the
