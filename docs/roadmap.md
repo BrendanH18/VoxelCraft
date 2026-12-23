@@ -4457,6 +4457,8 @@ First wave:
     [record](verification/2026-12-22-v1.14-track-11-textured-monsters-bosses.md)).
 12. **Textured mobs, land and air**: cat, ocelot, fox, parrot, goat, bee, bat,
     polar bear, panda, armadillo, allay, sniffer, happy ghast, wolf armour.
+    Implemented, unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.14-track-12-textured-land-air.md)).
 13. **Textured mobs, water and boats**: cod, salmon, tropical fish,
     pufferfish, squids, dolphin, axolotl, turtle, tadpole, frog, boats and
     rafts.
