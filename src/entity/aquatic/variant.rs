@@ -201,21 +201,16 @@ pub(crate) fn apply_nbt(m: &mut Mob, old: &Compound, new: &Compound) {
 /// Dresses a water mob for a capture (`--spawn kind,x,y,z,look`): a
 /// salmon's size, a tropical fish's `pattern:body:pattern colour`, an
 /// axolotl's colour or `dead`, a `puffed` or `half` pufferfish, a `dark`
-/// glow squid, a turtle with an `egg`, a frog's climate or a `croaking` one.
-/// Whether `look` is one of `m`'s.
+/// glow squid, a turtle with an `egg`, a frog's climate. Whether `look` is one of `m`'s.
 pub fn dress(m: &mut Mob, look: &str) -> bool {
     if m.kind == MobKind::Turtle && look == "egg" {
         m.show_eggs(true, false);
         return true;
     }
-    if m.kind == MobKind::Frog
-        && let Some(frog) = &mut m.frog
+    if let Some(frog) = &mut m.frog
+        && let Some(v) = frog_climate(look)
     {
-        match frog_climate(look) {
-            Some(v) => frog.set_climate(v),
-            None if look == "croaking" => frog.start_croak(),
-            None => return false,
-        }
+        frog.set_climate(v);
         return true;
     }
     let kind = m.kind;

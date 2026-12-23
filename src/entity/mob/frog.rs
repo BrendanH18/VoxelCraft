@@ -156,7 +156,9 @@ impl Mob {
         self.ai_timer = rng.range(1.5, 3.0);
         let roll = rng.next_int(if self.kind == MobKind::Frog && !self.in_water { 7 } else { 10 });
         if self.kind == MobKind::Frog && !self.in_water && roll >= 4 {
-            self.frog.as_mut().unwrap().start_croak();
+            let s = self.frog.as_mut().unwrap();
+            s.pose = 3;
+            s.croak = 60;
             return (None, 0.0);
         }
         if roll < 2 || (self.in_water && roll < 5) {

@@ -113,11 +113,6 @@ impl State {
             (self.initialized, self.jump_cooldown) = (true, 100);
         }
     }
-
-    /// `Croak.start`: the croaking pose, for the 60 ticks it lasts.
-    pub(super) fn start_croak(&mut self) {
-        (self.pose, self.croak) = (3, 60);
-    }
 }
 /// 26.3 uses biome tag selectors, rather than a numeric temperature cutoff.
 pub fn variant(biome: Biome, dimension: Dimension) -> u8 {
