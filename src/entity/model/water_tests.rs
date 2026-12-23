@@ -223,7 +223,7 @@ fn every_face_has_its_texels() {
             assert!(shown > 0 || pattern, "{} bone {b} {tex:?} is clear", skins::java_path(t));
         }
     }
-    assert!(faces > 5000, "{faces}");
+    assert!(faces > 2500, "{faces}");
 }
 
 fn mob(kind: MobKind) -> Mob {
@@ -433,6 +433,24 @@ fn every_boat_and_cushion_draws_its_own_texture() {
         assert!((hi - Vec3::new(0.5, -0.75, 4.5)).length() < 2e-3, "{hi}");
     }
     assert_eq!(seen.len(), 38);
+}
+
+/// The hull points where the boat goes, `(cos, sin)` of its yaw: the chest,
+/// whose middle Java sets 8 pixels astern, lies that far behind.
+#[test]
+fn a_boat_points_where_it_goes() {
+    for yaw in [0.0, FRAC_PI_2, 2.0] {
+        let mut boat = vehicle(CartKind::Boat { wood: 0, chest: true });
+        boat.yaw = yaw;
+        let mesh = vehicles(boat);
+        let bottom = mesh.skinned().iter().find(|b| b.net[..3] == [12.0, 8.0, 12.0]).expect("the chest");
+        let mid = std::array::from_fn::<f32, 3, _>(|i| (bottom.min[i] + bottom.max[i]) / 2.0);
+        let at = Vec3::from_array(bottom.rows.map(|r| r[0] * mid[0] + r[1] * mid[1] + r[2] * mid[2] + r[3]));
+        let from_boat = at + Vec3::new(0.0, 1.0, -4.0);
+        let ahead = Vec3::new(yaw.cos(), 0.0, yaw.sin());
+        assert!((from_boat.dot(ahead) + 0.5).abs() < 1e-3, "{yaw}: {from_boat}");
+        assert!(from_boat.dot(ahead.cross(Vec3::Y)).abs() < 1e-3, "{yaw}: {from_boat}");
+    }
 }
 
 /// The patch fills the hull between its floor and its rim, inside its

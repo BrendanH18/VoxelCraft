@@ -817,7 +817,9 @@ reproducible before/after scenes. Groups include the following.
   same animals, stained glass and held items before and after opening
   the recipe book.
 - In `mobs`, compare `pasture-coats`, `pasture-young` and `night-costumes`
-  for climate, age, equipment and light. The ignored `mob_atlas_sheet`
+  for climate, age, equipment and light. `mobs-frogs`, `mobs-axolotls`,
+  `mobs-tropical-fish`, `mobs-water-night` and `boats` show the water mobs'
+  variants and a boat of every wood. The ignored `mob_atlas_sheet`
   test writes the packed sheets to `VC_MOB_ATLAS_SHEET`.
 - In `ui`, compare `portrait-survival`, `portrait-book` and
   `portrait-creative` with their `-queued` variants. The latter opt in

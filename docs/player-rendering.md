@@ -177,8 +177,7 @@ skeletons), creepers, spiders, endermen and wolves choose them box by box;
 every other mob's surface boxes take `model::default_pattern`'s choice for
 its kind. All of them also have hand-drawn faces and markings (the
 second to fourth rounds), and some follow their variants: a panda's
-personality on its face, frog spots, each axolotl variant's own vivid gill
-colour (`aquatic::AXOLOTL_GILLS`, pinned by a test), a wolf's mane and
+personality on its face, a wolf's mane and
 muzzle, a white rabbit's red eyes, the copper golem's rivets with its
 oxidation. The first group also has new
 faces and markings: eye whites, hooves, an udder and more hide patches,
@@ -392,6 +391,25 @@ Checked against the Java 26.3 client
   after a refused trade or a use on a child), `VillagerModel` bows the
   head to 0.4 and rolls it `0.3 * sin(0.45 * ageInTicks)`, children too.
   Guests get the counter with the pose.
+
+## Textured water mobs, boats and cushions (v1.14 Track 13)
+
+Checked against the Java 26.4.1 client
+([record](verification/2026-12-22-v1.14-track-13-textured-water-boats.md)).
+[Aquatic mobs](aquatic-mobs.md#looks-v114) and [boats](mounts.md) describe the
+looks.
+
+- **Models.** Every part and box is compared with the numbers Java's
+  `LayerDefinitions` builds (`water_boat_models.txt`). The art is original, on
+  Java's layout, sizes and paths, in the mob atlas.
+- **Fins and gills** are boxes without thickness, as in Java. One face is
+  painted and shows from both sides, and it takes the shade of the side the
+  eye is on.
+- **Tropical fish** draw two textures, each in its own dye: the body, then the
+  pattern 0.008 pixels larger.
+- **The water patch.** A boat's hull is filled with a box that is drawn into
+  the depth image alone, after the solid world and before the water, so the
+  water's surface doesn't show inside (`render/water_patch.rs`).
 
 ## Random block variants, fire's two textures and bells (v1.0 final track F3)
 
