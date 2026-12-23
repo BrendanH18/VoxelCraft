@@ -1307,7 +1307,15 @@ impl Game {
                 {
                     super::hud::slot_hint(ui, x, y, layer);
                 }
-                if let Some(stack) = stack {
+                // v1.14 Track 19: the rod whose line is out, in its slot.
+                let used = match slot(tab, c, r, lists) {
+                    Slot::Ref(SlotRef::Inventory(i)) => bot.hand.slot_icon(inv, bot.agent.selected, Some(i)),
+                    _ => None,
+                };
+                if let (Some(stack), Some(layer)) = (stack, used) {
+                    super::hud::draw_flat(ui, (x - 0.5, y - 0.5), 16.0, &stack, layer);
+                    super::hud::draw_decorations(ui, x - 0.5, y - 0.5, stack, true);
+                } else if let Some(stack) = stack {
                     draw_stack(ui, x - 0.5, y - 0.5, stack, true, dial);
                 }
                 // v0.18 Track 5: recipes missing ingredients are red, as in the book.

@@ -600,7 +600,7 @@ impl Entities {
                 let mut thrown =
                     super::thrown::Thrown::launch(kind, PlayerId::HOST, s.pos, down, DVec3::ZERO, &mut self.rng);
                 thrown.owner = None;
-                self.thrown.push(thrown);
+                self.thrown.push(thrown.of(&s.item));
             } else if matches!(
                 item,
                 crate::item::Item::ARROW | crate::item::Item::TIPPED_ARROW | crate::item::Item::SPECTRAL_ARROW
@@ -616,8 +616,7 @@ impl Entities {
             } else if let Some(potion) = s.item.lingering_contents() {
                 let mut thrown = super::potion::ThrownPotion::new(potion, None, s.pos, down * 10.0);
                 thrown.lingering = true;
-                thrown.own = super::brew::own(&s.item);
-                self.potions.push(thrown);
+                self.potions.push(thrown.of(&s.item));
             } else {
                 for _ in 0..s.item.count {
                     let one = Stack { count: 1, ..s.item };

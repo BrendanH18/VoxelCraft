@@ -20489,6 +20489,8 @@
     "--give",
     "fishing_rod",
     "--show",
+    "fov_effects,0",
+    "--show",
     "fly,fishing_bobber,-1.5,149.9,20"
    ]
   },
@@ -20674,6 +20676,8 @@
    "args": [
     "--give",
     "fishing_rod",
+    "--show",
+    "fov_effects,0",
     "--split-screen",
     "Alex",
     "--show",
@@ -20769,6 +20773,242 @@
     "player,Alex,0.9,150,14.6,-60,trident",
     "--show",
     "fly,trident,-1.0,151.9,15,0,1,0.02"
+   ]
+  },
+  {
+   "name": "flying-dusk-below",
+   "group": "flying",
+   "description": "v1.14 Track 19: arrows, a trident and thrown things overhead at sunset, seen from below",
+   "pose": [
+    0.5,
+    150.0,
+    12.8,
+    90,
+    38
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "time": 0.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--show",
+    "fly,arrow,2.2,154.4,16,-1,0.1,0",
+    "--show",
+    "fly,spectral_arrow,2.0,153.6,15.6,-0.6,-0.4,0.6",
+    "--show",
+    "fly,trident,-0.6,154.6,16,-0.8,0.3,-0.4",
+    "--show",
+    "fly,snowball,1.0,153.9,15.6",
+    "--show",
+    "fly,egg:brown,0.4,153.9,15.6",
+    "--show",
+    "fly,ender_pearl,-0.2,153.9,15.6",
+    "--show",
+    "fly,firework_rocket:shot,-0.8,153.7,15.6",
+    "--show",
+    "fly,llama_spit,-1.6,153.9,15.6,-1,0.3,-0.4",
+    "--show",
+    "fly,wind_charge,-2.2,154.2,16",
+    "--show",
+    "fly,experience_orb:1237,0.4,153.2,15.2"
+   ]
+  },
+  {
+   "name": "flying-nether",
+   "group": "flying",
+   "description": "v1.14 Track 19: an arrow, a trident and thrown things in the Nether's light",
+   "pose": [
+    0.5,
+    150.0,
+    12.4,
+    90,
+    -6
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "dimension": "nether",
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--show",
+    "fly,arrow,2.6,151.9,15,-1,0.2,0",
+    "--show",
+    "fly,trident,1.6,152.4,15.4,-0.7,0.1,-0.6",
+    "--show",
+    "fly,snowball,0.8,151.6,15",
+    "--show",
+    "fly,ender_pearl,0.2,151.6,15",
+    "--show",
+    "fly,splash_potion:poison,-0.4,151.6,15",
+    "--show",
+    "fly,experience_orb:307,-1.0,151.5,15",
+    "--show",
+    "fly,firework_rocket,-1.6,151.6,15",
+    "--show",
+    "fly,llama_spit,-2.2,151.5,15,-1,0,-0.4",
+    "--show",
+    "fly,spectral_arrow,1.4,150.8,14.6,-1,0,-0.3",
+    "--show",
+    "fly,eye_of_ender,0.2,150.7,14.6",
+    "--show",
+    "fly,tipped_arrow,-1.2,150.8,14.6,1,0.1,0.4"
+   ]
+  },
+  {
+   "name": "flying-end",
+   "group": "flying",
+   "description": "v1.14 Track 19: an arrow, a trident and thrown things in the End's light",
+   "pose": [
+    0.5,
+    150.0,
+    12.4,
+    90,
+    -6
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "dimension": "end",
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--show",
+    "fly,arrow,2.6,151.9,15,-1,0.2,0",
+    "--show",
+    "fly,trident,1.6,152.4,15.4,-0.7,0.1,-0.6",
+    "--show",
+    "fly,snowball,0.8,151.6,15",
+    "--show",
+    "fly,ender_pearl,0.2,151.6,15",
+    "--show",
+    "fly,splash_potion:poison,-0.4,151.6,15",
+    "--show",
+    "fly,experience_orb:307,-1.0,151.5,15",
+    "--show",
+    "fly,firework_rocket,-1.6,151.6,15",
+    "--show",
+    "fly,llama_spit,-2.2,151.5,15,-1,0,-0.4",
+    "--show",
+    "fly,spectral_arrow,1.4,150.8,14.6,-1,0,-0.3",
+    "--show",
+    "fly,eye_of_ender,0.2,150.7,14.6",
+    "--show",
+    "fly,tipped_arrow,-1.2,150.8,14.6,1,0.1,0.4"
+   ]
+  },
+  {
+   "name": "flying-line-down",
+   "group": "flying",
+   "description": "v1.14 Track 19: this player's fishing line in first person, looking down along it at the hook",
+   "pose": [
+    0.5,
+    150.0,
+    15.4,
+    75,
+    -32
+   ],
+   "hud": true,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "mode": "survival",
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     30,
+     "smooth_stone"
+    ],
+    [
+     -6,
+     149,
+     16,
+     6,
+     149,
+     30,
+     "water"
+    ],
+    [
+     -7,
+     148,
+     15,
+     7,
+     148,
+     31,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--give",
+    "fishing_rod",
+    "--show",
+    "fov_effects,0",
+    "--show",
+    "fly,fishing_bobber,1.2,149.9,18"
    ]
   }
  ]

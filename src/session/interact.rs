@@ -1240,7 +1240,8 @@ impl PlayerSession {
                 return Err("ender pearl cooling down");
             }
             self.vitals.pearl_cooldown = crate::entity::pearl::COOLDOWN;
-            entities.throw_pearl(self.id, eye, dir, carry);
+            let stack = self.inventory.get(slot).unwrap_or(crate::inventory::Stack::new(held, 1));
+            entities.throw_pearl_stack(&stack, self.id, eye, dir, carry);
             if survival {
                 self.inventory.take_one(slot);
             }
@@ -1283,7 +1284,8 @@ impl PlayerSession {
                 &|_| false,
             )
             .ok_or("no stronghold")?;
-            entities.release_eye(from, stronghold.as_dvec3());
+            let stack = self.inventory.get(slot).unwrap_or(crate::inventory::Stack::new(held, 1));
+            entities.release_eye_stack(&stack, from, stronghold.as_dvec3());
             if survival {
                 self.inventory.take_one(slot);
             }

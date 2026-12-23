@@ -709,3 +709,157 @@ fn a_guest_does_not_see_what_was_just_thrown() {
         assert_eq!(seen(&mut host, Vec3::NEG_Z).held_items().len(), drawn, "{ticks}");
     }
 }
+
+// ------------------------------------------------------- second review
+
+/// `EntityRenderer.shouldRender` looks for a type's box, grown by half a
+/// block, in the view; `ThrownTridentRenderer.getBoundingBoxForCulling`
+/// grows it by a block and a half first, as the shaft trails 27 pixels
+/// behind its place.
+#[test]
+fn a_trident_is_looked_for_as_far_round_as_java_looks() {
+    let at = DVec3::new(0.0, 0.0, -5.0);
+    let looked = |put: &dyn Fn(&mut Entities)| -> (Vec3, Vec3) {
+        let mut e = Entities::new(1);
+        put(&mut e);
+        let boxes = RefCell::new(Vec::new());
+        let visible = |lo: Vec3, hi: Vec3| {
+            boxes.borrow_mut().push((lo - at.as_vec3(), hi - at.as_vec3()));
+            super::PoseVisibility::Camera
+        };
+        let sight = MobView { forward: Vec3::NEG_Z, visible: Some(&visible), light: None };
+        e.mesh(&Default::default(), DVec3::ZERO, sight, 128.0, 0.0, 1.0);
+        let [one] = boxes.take()[..] else { panic!("one box") };
+        one
+    };
+    let near = |(lo, hi): (Vec3, Vec3), size: f32, grown: f32| {
+        let (side, up) = (size * 0.5 + grown, size + grown);
+        assert!((lo + Vec3::new(side, grown, side)).length() < 1e-5, "{lo}");
+        assert!((hi - Vec3::new(side, up, side)).length() < 1e-5, "{hi}");
+    };
+    let arrow = |e: &mut Entities| {
+        let mut arrow = Arrow::shot(at, DVec3::X, 1.0, true);
+        (arrow.pos, arrow.previous_pos) = (at, at);
+        e.arrows.push(arrow);
+    };
+    near(looked(&arrow), 0.5, 0.5);
+    near(looked(&|e| e.thrown.push(thrown(Kind::Snowball, at, 5))), 0.25, 0.5);
+    near(looked(&|e| e.tridents.push(trident::Trident::stuck(at, DVec3::X, 0))), 0.5, 2.0);
+}
+
+/// In the tick an arrow hits a block it comes from where it flew, which was
+/// in no block: only the end of that tick is drawn back to Java's 0.05 off
+/// the face.
+#[test]
+fn an_arrow_flies_up_to_where_it_sticks_without_a_jump() {
+    let (from, at) = (DVec3::new(-1.0, 0.0, -5.0), DVec3::new(0.0, 0.0, -5.0));
+    let drawn = |previous: DVec3, alpha: f64| {
+        let mut e = Entities::new(1);
+        let mut a = Arrow::shot(at, DVec3::X, 1.0, true);
+        a.set_stuck(7);
+        (a.pos, a.previous_pos) = (at, previous);
+        e.arrows.push(a);
+        let mesh = e.mesh(&Default::default(), DVec3::ZERO, Vec3::NEG_Z, 128.0, 0.0, alpha);
+        Vec3::from_array(mesh.skinned()[1].rows.map(|r| r[3]))
+    };
+    let off = |a: Vec3, b: DVec3| (a - b.as_vec3()).length();
+    let still = at - DVec3::X * 0.06;
+    assert!(off(drawn(from, 0.0), from) < 1e-4, "{}", drawn(from, 0.0));
+    assert!(off(drawn(from, 1.0), still) < 1e-4);
+    // Still since the last tick, it stays put.
+    assert!(off(drawn(at, 0.0), still) < 1e-4 && off(drawn(at, 1.0), still) < 1e-4);
+}
+
+/// A stack a resource pack's item definitions could tell from a plain one.
+fn marked(stack: Stack) -> Stack {
+    let look = crate::inventory::extra::CustomModelData::from_json(&serde_json::json!({"floats": [7.0]})).unwrap();
+    let stack = crate::inventory::extra::with_extra(stack, |e| e.custom_model_data = Some(look));
+    Stack { count: 1, ..stack.with_name("Comet").unwrap() }
+}
+
+/// Java's thrown entities draw the stack they were thrown from
+/// (`ThrowableItemProjectile.getItem`, `EyeOfEnder.getItem`,
+/// `FireworkRocketEntity.getItem`), so one a resource pack models by its
+/// components keeps its model in the air, after a reload and on a guest.
+#[test]
+fn a_thrown_stack_is_drawn_as_the_stack_it_was() {
+    use crate::content::fireworks::FIREWORK_ROCKET;
+    let at = DVec3::new(0.0, 0.0, -6.0);
+    let put_there = |e: &mut Entities| {
+        for t in &mut e.thrown {
+            (t.pos, t.previous_pos) = (at, at);
+            t.set_ticks(5);
+        }
+        for p in &mut e.potions {
+            (p.pos, p.previous_pos) = (at, at);
+            p.set_ticks(5);
+        }
+        for p in &mut e.pearls {
+            (p.pos, p.previous_pos) = (at, at);
+            p.set_ticks(5);
+        }
+        for p in &mut e.eyes {
+            (p.pos, p.previous_pos) = (at, at);
+            p.set_ticks(5);
+        }
+        for r in &mut e.fireworks {
+            (r.pos, r.previous_pos) = (at, at);
+        }
+    };
+    let shown = |e: &mut Entities| -> Vec<Stack> {
+        put_there(e);
+        let mut stacks: Vec<_> = seen(e, Vec3::NEG_Z).held_items().iter().map(|h| h.stack).collect();
+        stacks.sort_by_key(|s| s.item.0);
+        stacks
+    };
+    let step = glam::IVec3::X;
+    let shot = [
+        Stack::new(Item::SNOWBALL, 1),
+        Stack::new(crate::content::farm_variant::BLUE_EGG, 1),
+        Stack::new(Item::EXPERIENCE_BOTTLE, 1),
+        Stack::new(Item::splash_potion(poison()), 1),
+        Stack::lingering_potion(poison()),
+    ];
+    for plain in shot {
+        for stack in [plain, marked(plain)] {
+            let mut e = Entities::new(1);
+            assert!(e.dispense_projectile(Stack { count: 5, ..stack }, glam::IVec3::ZERO, step));
+            assert_eq!(shown(&mut e), [stack], "from a dispenser");
+            let mut e = Entities::new(1);
+            assert!(e.dispense_shot(stack, DVec3::ZERO, step, 1.0, 0.0));
+            assert_eq!(shown(&mut e), [stack], "from a pack's dispenser");
+        }
+    }
+    let stacks =
+        [Item::SNOWBALL, Item::ENDER_PEARL, Item::EYE_OF_ENDER, FIREWORK_ROCKET].map(|i| marked(Stack::new(i, 1)));
+    let [snowball, pearl, eye, fired] = stacks;
+    let mut e = Entities::new(1);
+    e.throw_stack(&snowball, PlayerId::HOST, DVec3::ZERO, DVec3::X, DVec3::ZERO);
+    e.throw_pearl_stack(&pearl, PlayerId::HOST, DVec3::ZERO, DVec3::X, DVec3::ZERO);
+    e.release_eye_stack(&eye, DVec3::ZERO, DVec3::X * 500.0);
+    e.launch_firework(&fired, DVec3::ZERO, None);
+    e.throw_potion_stack(PlayerId::HOST, &marked(shot[3]), DVec3::ZERO, DVec3::X, DVec3::ZERO);
+    let mut all = [snowball, pearl, fired, marked(shot[3]), eye];
+    all.sort_by_key(|s| s.item.0);
+    assert_eq!(shown(&mut e), all);
+
+    // Saved and loaded, and on a guest.
+    let mut props = Default::default();
+    e.save_projectiles(&mut props);
+    let pearls: Vec<_> = e.pearls.iter().map(|p| pearl::Pearl::load(&p.save()).unwrap()).collect();
+    let mut loaded = Entities::new(2);
+    loaded.load_projectiles(&props);
+    loaded.pearls = pearls;
+    assert_eq!(shown(&mut loaded), all);
+    let mut guest = Entities::new(3);
+    let sent = e.replica_extras(DVec3::ZERO, 64.0).to_string();
+    guest.apply_replica_extras(&serde_json::from_str(&sent).unwrap());
+    assert_eq!(shown(&mut guest), all);
+
+    // A plain one still saves and sends nothing about its stack.
+    let mut e = Entities::new(1);
+    e.throw_stack(&Stack::new(Item::SNOWBALL, 16), PlayerId::HOST, DVec3::ZERO, DVec3::X, DVec3::ZERO);
+    e.throw_potion_stack(PlayerId::HOST, &shot[4], DVec3::ZERO, DVec3::X, DVec3::ZERO);
+    assert!(e.thrown[0].save().get("item").is_none() && e.potions[0].save().get("item").is_none());
+    assert!(e.replica_extras(DVec3::ZERO, 64.0).get("stacks").is_none());
+}

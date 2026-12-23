@@ -1,6 +1,7 @@
 //! First-person hand animation: swings, lowering and raising on item
 //! switches, and the bob of walking.
 
+use crate::inventory::Inventory;
 use crate::item::Item;
 use crate::render::hand::Hand;
 use voxelcraft::content::item_use::{UseAnimation, UsePose, Using};
@@ -234,12 +235,33 @@ impl HandAnim {
     /// main hand has no rod).
     fn pull_icon(&self, off: bool) -> Option<u16> {
         let item = if off { self.off_shown.map(|s| s.item) } else { self.shown }?;
+        self.used_icon(item, self.shown, off)
+    }
+
+    /// The same for `item` in that hand while the main hand has `main`.
+    fn used_icon(&self, item: Item, main: Option<Item>, off: bool) -> Option<u16> {
         if item == Item::FISHING_ROD {
-            let holds_line = self.fishing && !(off && self.shown == Some(item));
+            let holds_line = self.fishing && !(off && main == Some(item));
             return holds_line.then(crate::item::cast_rod_layer);
         }
         let u = self.using.filter(|u| u.off == off)?;
         crate::item::pulling_layer(item, u.ticks, self.charge_ticks as u32)
+    }
+
+    /// v1.14 Track 19: what `slot` (`None`: the off-hand's) of this
+    /// player's `inventory` shows while they use what is in it: Java's
+    /// `fishing_rod/cast` and `using_item` ask whose stack it is, wherever
+    /// that is drawn (`Hud.extractSlot`, `AbstractContainerScreen
+    /// .extractSlot`). A resource pack's own model asks for itself.
+    pub(super) fn slot_icon(&self, inventory: &Inventory, selected: usize, slot: Option<usize>) -> Option<u16> {
+        use voxelcraft::resource_pack::models::{Kind, item_kind};
+        if slot.is_some_and(|s| s != selected) {
+            return None;
+        }
+        let main = inventory.get(selected);
+        let held = if slot.is_some() { main } else { inventory.offhand }?;
+        let icon = self.used_icon(held.item, main.map(|s| s.item), slot.is_none())?;
+        (item_kind(&held) == Kind::Own).then_some(icon)
     }
 
     /// Progress of the main or off-hand's swing, 0 to 1.

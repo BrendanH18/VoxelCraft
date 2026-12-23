@@ -54,6 +54,9 @@ struct Type {
     /// its first two ticks within 3.5 blocks of the camera, which is where
     /// it is thrown from.
     hides: bool,
+    /// How much its renderer grows its box to look for it in the view
+    /// (`getBoundingBoxForCulling`).
+    reaches: f32,
 }
 
 /// How far off a type is drawn.
@@ -68,17 +71,31 @@ enum Reach {
     Tracked,
 }
 
-const ARROW: Type = Type { size: 0.5, eye: 0.13, chunks: 4, reach: Reach::Scaled(5.0), hides: false };
-const TRIDENT: Type = Type { reach: Reach::Tracked, ..ARROW };
+impl Type {
+    /// Whether the client has one at `pos`, `far` from the camera, and
+    /// draws it at that distance.
+    fn in_range(&self, view: &DrawDistance, pos: DVec3, far: DVec3) -> bool {
+        let near = match self.reach {
+            Reach::Scaled(size) => view.renders(far, size),
+            Reach::Blocks(blocks) => view.within(far, blocks),
+            Reach::Tracked => true,
+        };
+        near && view.tracked(pos, self.chunks)
+    }
+}
+
+const ARROW: Type = Type { size: 0.5, eye: 0.13, chunks: 4, reach: Reach::Scaled(5.0), hides: false, reaches: 0.0 };
+/// Its shaft trails a block and two thirds behind its place.
+const TRIDENT: Type = Type { reach: Reach::Tracked, reaches: 1.5, ..ARROW };
 /// `ThrowableProjectile`: four times its box's size in blocks of 64.
-const THROWN: Type = Type { size: 0.25, eye: 0.2125, chunks: 4, reach: Reach::Blocks(64.0), hides: true };
+const THROWN: Type = Type { size: 0.25, eye: 0.2125, chunks: 4, reach: Reach::Blocks(64.0), hides: true, reaches: 0.0 };
 const SPIT: Type = Type { reach: Reach::Scaled(0.25), hides: false, ..THROWN };
 /// `AbstractWindCharge`'s eyes are at its feet; only a player's hides.
-const WIND: Type = Type { size: 0.3125, eye: 0.0, chunks: 4, reach: Reach::Blocks(80.0), hides: true };
+const WIND: Type = Type { size: 0.3125, eye: 0.0, chunks: 4, reach: Reach::Blocks(80.0), hides: true, reaches: 0.0 };
 const BREEZE_WIND: Type = Type { hides: false, ..WIND };
 const ROCKET: Type = Type { hides: false, ..THROWN };
 const HOOK: Type = ROCKET;
-const ORB: Type = Type { size: 0.5, eye: 0.425, chunks: 6, reach: Reach::Scaled(0.5), hides: false };
+const ORB: Type = Type { size: 0.5, eye: 0.425, chunks: 6, reach: Reach::Scaled(0.5), hides: false, reaches: 0.0 };
 
 /// Where one is in the view, and its light.
 #[derive(Clone, Copy)]
@@ -104,23 +121,18 @@ impl Scene<'_> {
     fn place(&self, one: &Flier, t: &Type, out: &mut EntityMesh) -> Option<At> {
         let pos = one.previous.lerp(one.pos, self.alpha);
         let far = pos - self.camera;
-        let near = match t.reach {
-            Reach::Scaled(size) => self.view.renders(far, size),
-            Reach::Blocks(blocks) => self.view.within(far, blocks),
-            Reach::Tracked => true,
-        };
         let rel = far.as_vec3();
-        if !near
-            || !self.view.tracked(pos, t.chunks)
-            || self.view.fogged(rel, t.size)
+        if !t.in_range(&self.view, pos, far)
+            || self.view.fogged(rel, t.size + t.reaches)
             || t.hides && one.ticks < 2 && far.length_squared() < 12.25
         {
             return None;
         }
         if let Some(visible) = self.sight.visible {
-            // `getBoundingBoxForCulling` grown by half a block.
-            let (side, up) = (t.size * 0.5 + 0.5, t.size + 0.5);
-            let (lo, hi) = (rel - Vec3::new(side, 0.5, side), rel + Vec3::new(side, up, side));
+            // `EntityRenderer.shouldRender` grows it by half a block more.
+            let grown = t.reaches + 0.5;
+            let (side, up) = (t.size * 0.5 + grown, t.size + grown);
+            let (lo, hi) = (rel - Vec3::new(side, grown, side), rel + Vec3::new(side, up, side));
             if visible(lo, hi) == PoseVisibility::Culled {
                 return None;
             }
@@ -238,7 +250,9 @@ fn shiver(shake: f32) -> f32 {
 pub fn build_arrows(arrows: &[Arrow], scene: &Scene<'_>, out: &mut EntityMesh) {
     for a in arrows {
         let sunk = a.sunk();
-        let one = Flier { previous: a.previous_pos - sunk, pos: a.pos - sunk, ticks: 2, burning: a.burning() };
+        // In the tick it hit, it came from the air.
+        let was = if a.previous_pos == a.pos { sunk } else { DVec3::ZERO };
+        let one = Flier { previous: a.previous_pos - was, pos: a.pos - sunk, ticks: 2, burning: a.burning() };
         let Some(at) = scene.place(&one, &ARROW, out) else { continue };
         let sheet = if a.spectral {
             art::ARROW_SPECTRAL
@@ -358,7 +372,10 @@ pub fn build_thrown(thrown: &[thrown::Thrown], scene: &Scene<'_>, out: &mut Enti
         };
         let Some(at) = scene.place(&one, kind, out) else { continue };
         match thrown_item(t.kind) {
-            Some(item) => sprites.of(Stack::new(item, 1), t.kind.java_id()).draw(out, &at, facing),
+            Some(item) => {
+                let stack = t.own.unwrap_or_else(|| Stack::new(item, 1));
+                sprites.of(stack, t.kind.java_id()).draw(out, &at, facing);
+            }
             None => spit(out, &at, heading(t)),
         }
     }
@@ -377,7 +394,7 @@ pub fn build_pearls(pearls: &[pearl::Pearl], scene: &Scene<'_>, out: &mut Entity
     for p in pearls {
         let one = Flier { previous: p.previous_pos, pos: p.pos, ticks: p.ticks(), burning: p.burning() };
         if let Some(at) = scene.place(&one, &THROWN, out) {
-            sprites.of(Stack::new(Item::ENDER_PEARL, 1), "ender_pearl").draw(out, &at, facing);
+            sprites.of(p.shown(), "ender_pearl").draw(out, &at, facing);
         }
     }
 }
@@ -404,7 +421,7 @@ pub fn build_eyes(eyes: &[eye::EnderEye], scene: &Scene<'_>, out: &mut EntityMes
         let one = Flier { previous: e.previous_pos, pos: e.pos, ticks: e.ticks(), burning: false };
         if let Some(mut at) = scene.place(&one, &THROWN, out) {
             at.light.1 = 255;
-            sprites.of(Stack::new(Item::EYE_OF_ENDER, 1), "eye_of_ender").draw(out, &at, facing);
+            sprites.of(e.shown(), "eye_of_ender").draw(out, &at, facing);
         }
     }
 }
@@ -419,9 +436,8 @@ pub fn build_fireworks(rockets: &[firework::Rocket], scene: &Scene<'_>, out: &mu
     for r in rockets.iter().filter(|r| r.attached.is_none()) {
         let one = Flier { previous: r.previous_pos, pos: r.pos, ticks: 2, burning: r.burning() };
         if let Some(at) = scene.place(&one, &ROCKET, out) {
-            let stack = Stack { payload: r.fireworks, ..Stack::new(crate::content::fireworks::FIREWORK_ROCKET, 1) };
             let turn = if r.shot_at_angle { shot } else { facing };
-            sprites.of(stack, "firework_rocket").draw(out, &at, turn);
+            sprites.of(r.shown(), "firework_rocket").draw(out, &at, turn);
         }
     }
 }

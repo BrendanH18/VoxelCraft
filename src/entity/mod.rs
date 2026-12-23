@@ -4013,8 +4013,7 @@ impl Entities {
         let potion = stack.base_potion().unwrap_or(crate::potion::Potion::WATER);
         let mut thrown = potion::ThrownPotion::thrown(potion, owner, eye, dir, carry);
         thrown.lingering = stack.item == crate::item::Item::LINGERING_POTION;
-        thrown.own = brew::own(stack);
-        self.potions.push(thrown);
+        self.potions.push(thrown.of(stack));
     }
 
     /// A player throws a splash potion from `eye` along `dir`.
@@ -4031,6 +4030,19 @@ impl Entities {
 
     pub fn throw_pearl(&mut self, owner: PlayerId, eye: DVec3, dir: DVec3, carry: DVec3) {
         self.pearls.push(pearl::Pearl::thrown(owner, eye, dir, carry, &mut self.rng));
+    }
+
+    /// v1.14 Track 19: [`Entities::throw_pearl`] of `stack`.
+    pub fn throw_pearl_stack(
+        &mut self,
+        stack: &crate::inventory::Stack,
+        owner: PlayerId,
+        eye: DVec3,
+        dir: DVec3,
+        carry: DVec3,
+    ) {
+        let pearl = pearl::Pearl::thrown(owner, eye, dir, carry, &mut self.rng);
+        self.pearls.push(pearl.of(stack));
     }
 
     /// Casts this player's bobber. A bobber they already had is replaced.
@@ -4119,6 +4131,19 @@ impl Entities {
         self.thrown.push(thrown::Thrown::launch(kind, owner, eye, dir, carry, &mut self.rng));
     }
 
+    /// v1.14 Track 19: [`Entities::throw_projectile`] of `stack`.
+    pub fn throw_stack(
+        &mut self,
+        stack: &crate::inventory::Stack,
+        owner: PlayerId,
+        eye: DVec3,
+        dir: DVec3,
+        carry: DVec3,
+    ) {
+        let Some(kind) = thrown::Kind::from_item(stack.item) else { return };
+        self.thrown.push(thrown::Thrown::launch(kind, owner, eye, dir, carry, &mut self.rng).of(stack));
+    }
+
     /// Spawns a baby that grows up after Java's 24000 ticks.
     pub fn spawn_baby(&mut self, kind: MobKind, pos: DVec3) {
         let yaw = self.rng.range(0.0, TAU);
@@ -4139,6 +4164,12 @@ impl Entities {
         self.eyes.push(eye::EnderEye::signalled(pos, stronghold, survives));
     }
 
+    /// v1.14 Track 19: [`Entities::release_eye`] of `stack`.
+    pub fn release_eye_stack(&mut self, stack: &crate::inventory::Stack, pos: DVec3, stronghold: DVec3) {
+        let survives = self.rng.next_f32() >= 0.2;
+        self.eyes.push(eye::EnderEye::signalled(pos, stronghold, survives).of(stack));
+    }
+
     /// Flies thrown eyes; those done drop back as an item or shatter.
     fn update_eyes<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W, events: &mut Vec<EntityEvent>) {
         let mut i = 0;
@@ -4150,7 +4181,7 @@ impl Entities {
             let e = self.eyes.swap_remove(i);
             events.push(EntityEvent::Sound { sound: MobSound::EyeDeath, pos: e.pos });
             if e.survives {
-                let stack = crate::inventory::Stack::new(crate::item::Item::EYE_OF_ENDER, 1);
+                let stack = e.shown();
                 self.items.push(ItemEntity::new(stack, e.pos, DVec3::ZERO, item::PICKUP_DELAY, &mut self.rng));
             } else {
                 // The old shatter puffs drew eight random scatters. Keep those

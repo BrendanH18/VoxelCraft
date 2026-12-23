@@ -28,7 +28,8 @@ const MAX_FLIGHT: f32 = 30.0;
 pub struct ThrownPotion {
     pub potion: Potion,
     /// v1.14 Track 6: the stack thrown, where it holds more than `potion`
-    /// ([`super::brew`]).
+    /// ([`super::brew`]); Track 19: or is more in any way
+    /// ([`super::brew::kept`]).
     pub own: Option<crate::inventory::Stack>,
     pub lingering: bool,
     /// The throwing player; witches throw with `None`.
@@ -91,6 +92,13 @@ impl ThrownPotion {
         }
     }
 
+    /// v1.14 Track 19: thrown from `stack`, whose potion it already has.
+    pub(super) fn of(mut self, stack: &crate::inventory::Stack) -> Self {
+        self.own = None;
+        self.own = super::brew::kept(stack, self.shown());
+        self
+    }
+
     /// The colour of its liquid and of its splash (`PotionContents.getColor`).
     pub fn colour(&self) -> [u8; 3] {
         super::brew::colour(self.own).unwrap_or_else(|| self.potion.colour())
@@ -136,7 +144,7 @@ impl ThrownPotion {
         Some(Self {
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             potion: Potion::from_id(v["potion"].as_str()?)?,
-            own: super::brew::load(v),
+            own: super::brew::saved(v),
             lingering: v["lingering"].as_bool().unwrap_or(false),
             owner: v["owner"].as_u64().and_then(|u| u32::try_from(u).ok()).map(PlayerId),
             thrower: v["thrower"].as_u64().and_then(|u| u32::try_from(u).ok()),
@@ -354,7 +362,7 @@ impl ThrownPotion {
             tick.events.push(EntityEvent::LingeringCloud {
                 pos: self.pos,
                 potion: self.potion,
-                own: self.own,
+                own: self.own.and_then(|s| super::brew::own(&s)),
                 owner: self.owner,
             });
         } else {

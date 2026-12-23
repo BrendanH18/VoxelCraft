@@ -1373,7 +1373,9 @@ pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
         // v1.14 Track 19: cast, the rod alone: its line runs to the hook.
         Sprite::FishingRod | Sprite::FishingRodCast => {
             let cast = sprite == Sprite::FishingRodCast;
-            let stick = (x + y).abs_diff(16) <= 1 && (2..=13).contains(&x);
+            // To the texel `FishingHookRenderer.getPlayerHandPos` ties the
+            // line to in first person.
+            let stick = (x + y).abs_diff(16) <= 1 && (2..=14).contains(&x);
             let line = !cast && x == 14 && (3..=11).contains(&y);
             let hook = !cast && ((x, y) == (13, 12) || (x, y) == (12, 11));
             if stick {
@@ -1822,6 +1824,12 @@ mod tests {
         for sprite in [Sprite::FishingRod, Sprite::SteeringStick([214, 112, 28])] {
             assert!(opaque(sprite, 12, 4) && !opaque(sprite, 4, 4), "{sprite:?}");
             assert!((11..=14).any(|x| opaque(sprite, x, 11)), "{sprite:?}");
+        }
+        // v1.14 Track 19: a rod's tip is where `getPlayerHandPos` ties the
+        // line in first person: 14.4 texels along, 1.6 down (Java's reaches
+        // the fourteenth column too).
+        for sprite in [Sprite::FishingRod, Sprite::FishingRodCast] {
+            assert!(opaque(sprite, 14, 1) && !opaque(sprite, 15, 0), "{sprite:?}");
         }
         // The horn's open end at the left, its mouthpiece at the right.
         let height = |x: usize| (0..16).filter(|&y| opaque(Sprite::Horn, x, y)).count();

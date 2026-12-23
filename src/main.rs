@@ -453,6 +453,7 @@ voxelcraft [options]
                     totem,ticks a totem spinning; players[,name=ms...] the
                     Tab list; hotbar,text; saving; asleep; sneak,player;
                     distortion,percent the Distortion Effects option;
+                    fov_effects,percent the FOV Effects option;
                     fly,what,x,y,z[,dx,dy,dz][,fire] something held in the
                     air, as arrow, trident:glint, splash_potion:poison,
                     firework_rocket:shot, experience_orb:40 or

@@ -36,6 +36,9 @@ pub enum Show {
     Sneak(String),
     /// `distortion,PERCENT`: the Distortion Effects option.
     Distortion(f32),
+    /// v1.14 Track 19: `fov_effects,PERCENT`: the FOV Effects option (a
+    /// `--pose` player flies, which widens the view).
+    FovEffects(f32),
     /// v1.14 Track 19: `fly,WHAT,X,Y,Z[,DX,DY,DZ][,fire]`: something held in
     /// the air there, flying that way ([`InFlight`]).
     Fly(InFlight),
@@ -48,7 +51,7 @@ impl Show {
     pub fn parse(v: &str) -> Result<Self, String> {
         let bad = || {
             format!(
-                "--show: expected player,name,x,y,z,yaw[,item[,off]], use,ticks[,off][,player], totem,ticks, players[,name=ms...], hotbar,text, saving, asleep, sneak,player, distortion,percent, stuck,count[,player] or fly,what,x,y,z[,dx,dy,dz][,fire] (got {v})"
+                "--show: expected player,name,x,y,z,yaw[,item[,off]], use,ticks[,off][,player], totem,ticks, players[,name=ms...], hotbar,text, saving, asleep, sneak,player, distortion,percent, fov_effects,percent, stuck,count[,player] or fly,what,x,y,z[,dx,dy,dz][,fire] (got {v})"
             )
         };
         let mut parts = v.split(',').map(str::trim);
@@ -91,6 +94,7 @@ impl Show {
             "saving" => Self::Saving,
             "asleep" => Self::Asleep,
             "distortion" => Self::Distortion(ticks()?.min(100) as f32 / 100.0),
+            "fov_effects" => Self::FovEffects(ticks()?.min(100) as f32 / 100.0),
             "fly" => {
                 let [what, place @ ..] = &rest[..] else { return Err(bad()) };
                 let (burning, place) = match place {
@@ -185,6 +189,7 @@ impl Game {
                 }
                 Show::Saving => self.saving.hold(),
                 Show::Distortion(scale) => self.settings.distortion = scale,
+                Show::FovEffects(scale) => self.settings.fov_effects = scale,
                 Show::Asleep => {
                     if began {
                         self.session.begin_sleep(None, self.session.player.pos);
@@ -240,6 +245,7 @@ mod tests {
         assert_eq!(Show::parse("players,Alex=300"), Ok(Show::Players(vec![("Alex".into(), 300)])));
         assert_eq!(Show::parse("players"), Ok(Show::Players(vec![])));
         assert_eq!(Show::parse("distortion,50"), Ok(Show::Distortion(0.5)));
+        assert_eq!(Show::parse("fov_effects,0"), Ok(Show::FovEffects(0.0)));
         assert_eq!(Show::parse("hotbar,Checkpoint, 2"), Ok(Show::Hotbar("Checkpoint,2".into())));
         assert_eq!(Show::parse("sneak,Alex"), Ok(Show::Sneak("Alex".into())));
         let sam = Show::Player { name: "Sam".into(), feet: [1.0, 2.5, -3.0], yaw: 90.0, item: None, off: false };

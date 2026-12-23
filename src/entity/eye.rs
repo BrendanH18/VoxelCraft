@@ -4,6 +4,9 @@
 
 use glam::DVec3;
 
+use crate::inventory::Stack;
+use crate::item::Item;
+
 /// Ticks an eye flies before it drops or shatters (Java's 80).
 const LIFE: u32 = 80;
 /// How far toward the stronghold one eye leads (Java's 12 blocks).
@@ -27,9 +30,24 @@ pub struct EnderEye {
     /// v1.0 second gap round R8b: ticks until it can use a portal again
     /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
     pub portal_cooldown: u16,
+    /// v1.14 Track 19: the stack released, where it is more than an eye
+    /// ([`super::brew::kept`]): what it is drawn as and drops. Saved as
+    /// `item`, only then.
+    pub(super) own: Option<Stack>,
 }
 
 impl EnderEye {
+    /// v1.14 Track 19: released from `stack`.
+    pub(super) fn of(mut self, stack: &Stack) -> Self {
+        self.own = super::brew::kept(stack, Stack::new(Item::EYE_OF_ENDER, 1));
+        self
+    }
+
+    /// v1.14 Track 19: the stack it is drawn as (`getItem`).
+    pub(super) fn shown(&self) -> Stack {
+        self.own.unwrap_or_else(|| Stack::new(Item::EYE_OF_ENDER, 1))
+    }
+
     /// v1.14 Track 19: `Entity.tickCount`, for how it is drawn.
     pub(super) fn ticks(&self) -> u32 {
         self.life
@@ -51,6 +69,7 @@ impl EnderEye {
             survives: true,
             pending: 0.0,
             portal_cooldown: 0,
+            own: None,
         }
     }
 
@@ -61,7 +80,10 @@ impl EnderEye {
     /// 80 ticks and shatters.
     pub(super) fn save(&self) -> serde_json::Value {
         use super::saved_projectiles::v3;
-        serde_json::json!({"pos": v3(self.pos), "motion": v3(self.vel), "portal_cooldown": self.portal_cooldown})
+        let mut v =
+            serde_json::json!({"pos": v3(self.pos), "motion": v3(self.vel), "portal_cooldown": self.portal_cooldown});
+        super::brew::save(self.own, &mut v);
+        v
     }
 
     pub(super) fn load(v: &serde_json::Value) -> Option<Self> {
@@ -78,6 +100,7 @@ impl EnderEye {
             survives: false,
             pending: 0.0,
             portal_cooldown,
+            own: super::brew::saved(v),
         })
     }
 
@@ -97,6 +120,7 @@ impl EnderEye {
             survives,
             pending: 0.0,
             portal_cooldown: 0,
+            own: None,
         }
     }
 

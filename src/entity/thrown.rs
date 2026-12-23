@@ -247,9 +247,18 @@ pub struct Thrown {
     /// v1.0 final Track F2: ticks until it can use a portal again
     /// (`Entity.portalCooldown`; not saved).
     pub portal_cooldown: u16,
+    /// v1.14 Track 19: the stack thrown, where it is more than its kind's
+    /// item ([`super::brew::kept`]). Saved as `item`, only then.
+    pub(super) own: Option<crate::inventory::Stack>,
 }
 
 impl Thrown {
+    /// v1.14 Track 19: thrown from `stack`.
+    pub(super) fn of(mut self, stack: &crate::inventory::Stack) -> Self {
+        self.own = super::brew::kept(stack, crate::inventory::Stack::new(stack.item, 1));
+        self
+    }
+
     /// v1.14 Track 19: `Entity.tickCount`, for how it is drawn.
     pub(super) fn ticks(&self) -> u32 {
         (self.age * 20.0).round() as u32
@@ -273,7 +282,7 @@ impl Thrown {
     /// v1.0 gap Track 8e: the level file's copy, with its fire.
     pub(super) fn save(&self) -> serde_json::Value {
         use super::saved_projectiles::{owner_json, v3};
-        serde_json::json!({
+        let mut v = serde_json::json!({
             "kind": self.kind.id(),
             "owner": owner_json(super::projectile::owner_of(self.owner, None)),
             "shooter": self.shooter,
@@ -284,7 +293,9 @@ impl Thrown {
             "fire": self.fire,
             // R9: Java's `PortalCooldown`.
             "portal_cooldown": self.portal_cooldown,
-        })
+        });
+        super::brew::save(self.own, &mut v);
+        v
     }
 
     /// R9: Java's `yRot` (degrees), along its motion: `Projectile.shoot`
@@ -309,6 +320,7 @@ impl Thrown {
             origin: s::read_v3(&v["origin"]).unwrap_or(pos),
             spat_on: [None; 4],
             fire: s::read_fire(v),
+            own: super::brew::saved(v),
         })
     }
 
@@ -326,6 +338,7 @@ impl Thrown {
             origin: pos,
             spat_on: [None; 4],
             fire: 0,
+            own: None,
         }
     }
 
@@ -348,6 +361,7 @@ impl Thrown {
             origin: from,
             spat_on: [None; 4],
             fire: 0,
+            own: None,
         }
     }
 
@@ -374,6 +388,7 @@ impl Thrown {
             origin: from,
             spat_on: [None; 4],
             fire: 0,
+            own: None,
         }
     }
 
@@ -397,6 +412,7 @@ impl Thrown {
                 origin: pos,
                 spat_on: [None; 4],
                 fire: 0,
+                own: None,
             };
         }
         let mut wobble = || rng.range(-0.017, 0.017) as f64;
@@ -414,6 +430,7 @@ impl Thrown {
             origin: pos,
             spat_on: [None; 4],
             fire: 0,
+            own: None,
         }
     }
 
@@ -433,6 +450,7 @@ impl Thrown {
             origin: pos,
             spat_on: [None; 4],
             fire: 0,
+            own: None,
         }
     }
 

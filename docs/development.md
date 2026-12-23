@@ -929,7 +929,8 @@ a totem that far through its turn over the view, with its burst;
 `hotbar,text` shows the selected stack just arrived, with its name and
 that action bar message; `saving` shows the autosave indicator; `asleep` lies the player down;
 `sneak,player` has another player sneak; `distortion,percent` sets
-Distortion Effects; `stuck,count[,player]` sticks arrows in this player or
+Distortion Effects and `fov_effects,percent` FOV Effects (a `--pose`
+player flies, which widens the view); `stuck,count[,player]` sticks arrows in this player or
 another; and `fly,what,x,y,z[,dx,dy,dz][,fire]` (v1.14 Track 19) holds
 something that flies there, pointed that way, on fire or not: `arrow` (or
 `arrow:shaking`), `spectral_arrow`, `tipped_arrow`, `trident` (or

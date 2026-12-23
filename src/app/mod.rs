@@ -3568,7 +3568,7 @@ impl Game {
         let sight = crate::entity::model::MobView { forward, visible: Some(&visible), light: Some(&light) };
         let vp = viewports[0];
         let in_hand = self.camera.first_person().then(|| self.in_hand(eye, forward, &vp));
-        let lines = self.fishing_lines(self.own_id(), in_hand.as_ref(), alpha);
+        let lines = self.fishing_lines(self.own_id(), in_hand.as_ref(), (camera, &draw), alpha);
         self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, alpha);
         // `Minecraft.shouldEntityAppearGlowing`: Highlight Players.
         let outlined = self.session.mode == GameMode::Spectator && self.held(keys::Action::SpectatorOutlines);

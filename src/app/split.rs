@@ -612,7 +612,7 @@ impl Game {
             let light = |pos| super::fishing_lines::light_at(&self.world, pos);
             let sight = crate::entity::model::MobView { forward, visible: Some(&visible), light: Some(&light) };
             let in_hand = bot.camera.first_person().then(|| self.in_hand(eye, forward, &vp));
-            let lines = self.fishing_lines(bot.id, in_hand.as_ref(), scene.alpha);
+            let lines = self.fishing_lines(bot.id, in_hand.as_ref(), (camera, &draw), scene.alpha);
             let through = super::spectator::watched(&a.session, &self.mobs.entities);
             self.mobs.entities.seen_through = through.filter(|_| bot.camera.first_person());
             self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, scene.alpha);
@@ -873,6 +873,7 @@ impl Game {
             spectator: (a.session.mode == super::GameMode::Spectator)
                 .then(|| self.pads.spectator_bar(name).unwrap_or(&NO_MENU)),
             pops: &bot.view.pops,
+            hand: &bot.hand,
         };
         // Screens cover the hotbar, as Minecraft's do.
         if self.pad_menu(name).is_some() {

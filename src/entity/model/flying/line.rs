@@ -5,6 +5,7 @@
 use glam::{DVec3, Vec3};
 
 use super::super::{EntityMesh, EntityVertex, PlayerPose};
+use crate::entity::draw_distance::DrawDistance;
 use crate::inventory::Stack;
 use crate::item::Item;
 use crate::player::Player;
@@ -94,6 +95,14 @@ pub struct Lens {
 /// `Window.getAppropriateLineWidth`, in pixels.
 fn pixels(window: f32) -> f32 {
     (window / 1920.0 * 2.5).max(2.5)
+}
+
+/// Whether a line is drawn to a hook at `hook`: it is a part of the hook's
+/// drawing, so as far as Java draws that. No box is looked for in the view
+/// (`FishingHookRenderer.affectedByCulling`), and the fog that hides the
+/// hook needn't hide the whole line.
+pub fn in_range(hook: DVec3, camera: DVec3, view: &DrawDistance) -> bool {
+    super::HOOK.in_range(view, hook, hook - camera)
 }
 
 /// Pieces of one line (`FishingHookRenderer.submit`).

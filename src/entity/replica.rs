@@ -3,6 +3,7 @@
 //! Each is a position pair (latest and one tick earlier) plus what its model needs.
 use super::{Entities, XpOrb, bobber::Bobber, eye::EnderEye, fireball::Fireball, pearl::Pearl};
 use super::{PlayerId, potion::ThrownPotion, thrown, tnt::PrimedTnt};
+use crate::inventory::{Stack, stack_from_str, stack_to_string};
 use glam::DVec3;
 use serde_json::{Value, json};
 
@@ -30,13 +31,30 @@ fn unpair(v: &Value) -> Option<(DVec3, DVec3)> {
     (pos.is_finite() && previous.is_finite()).then_some((pos, previous))
 }
 
+/// The longest stack a guest is sent to draw one in the air.
+const MAX_STACK_TEXT: usize = 4096;
+/// `[place, stack]` for each of a list with a stack of its own.
+fn own_stacks(list: impl Iterator<Item = Option<Stack>>) -> Option<Vec<(usize, String)>> {
+    let texts = list.enumerate().filter_map(|(i, own)| Some((i, stack_to_string(Some(own?)))));
+    let sent: Vec<_> = texts.filter(|(_, text)| text.len() <= MAX_STACK_TEXT).collect();
+    (!sent.is_empty()).then_some(sent)
+}
+/// What [`own_stacks`] sent.
+fn sent_stacks(v: &Value) -> impl Iterator<Item = (usize, Stack)> {
+    v.as_array().into_iter().flatten().take(256).filter_map(|v| {
+        let place = usize::try_from(v[0].as_u64()?).ok()?;
+        let text = v[1].as_str().filter(|t| t.len() <= MAX_STACK_TEXT)?;
+        Some((place, stack_from_str(text).flatten()?))
+    })
+}
+
 impl Entities {
     /// Everything within `radius` of `center` a client should see, beyond mobs, items,
     /// arrows and vehicles (which have their own snapshots).
     pub fn replica_extras(&self, center: DVec3, radius: f64) -> Value {
         let near = |p: DVec3| p.distance_squared(center) < radius * radius;
         const MAX: usize = 128;
-        json!({
+        let mut extras = json!({
             "pearls": self.pearls.iter().filter(|p| near(p.pos)).take(MAX).map(|p| aged(p.pos, p.previous_pos, p.ticks())).collect::<Vec<_>>(),
             // v1.0 gap Track 8d: which of those burn (Java's flame on them).
             "pearls_fire": self.pearls.iter().filter(|p| near(p.pos)).take(MAX).enumerate().filter(|(_, p)| p.burning()).map(|(i, _)| i).collect::<Vec<_>>(),
@@ -70,7 +88,22 @@ impl Entities {
             "end_crystals": self.crystals.replica_json(),
             // v1.0 Track 7: Ender Dragons no fight owns.
             "ender_dragons": self.wild_dragons.replica_json(),
-        })
+        });
+        // v1.14 Track 19: the stacks of those that are more than their item
+        // (a resource pack may model them), by their place in their list.
+        let stacks = json!({
+            "pearls": own_stacks(self.pearls.iter().filter(|p| near(p.pos)).take(MAX).map(|p| p.own)),
+            "potions": own_stacks(self.potions.iter().filter(|p| near(p.pos)).take(MAX).map(|p| p.own)),
+            "thrown": own_stacks(self.thrown.iter().filter(|t| near(t.pos)).take(MAX).map(|t| t.own)),
+            "eyes": own_stacks(self.eyes.iter().filter(|e| near(e.pos)).take(MAX).map(|e| e.own)),
+            "fireworks": own_stacks(
+                self.fireworks.iter().filter(|r| r.attached.is_none() && near(r.pos)).take(256).map(|r| r.own),
+            ),
+        });
+        if stacks.as_object().is_some_and(|s| s.values().any(|l| !l.is_null())) {
+            extras["stacks"] = stacks;
+        }
+        extras
     }
 
     /// Replaces this client's copies with the host's latest [`Entities::replica_extras`].
@@ -226,6 +259,22 @@ impl Entities {
                 Some(PrimedTnt::replica(p, q, e["fuse"].as_f64()? as f32))
             })
             .collect();
+        let stacks = &v["stacks"];
+        for (i, own) in sent_stacks(&stacks["pearls"]) {
+            self.pearls.get_mut(i).into_iter().for_each(|p| p.own = Some(own));
+        }
+        for (i, own) in sent_stacks(&stacks["potions"]) {
+            self.potions.get_mut(i).into_iter().for_each(|p| p.own = Some(own));
+        }
+        for (i, own) in sent_stacks(&stacks["thrown"]) {
+            self.thrown.get_mut(i).into_iter().for_each(|t| t.own = Some(own));
+        }
+        for (i, own) in sent_stacks(&stacks["eyes"]) {
+            self.eyes.get_mut(i).into_iter().for_each(|e| e.own = Some(own));
+        }
+        for (i, own) in sent_stacks(&stacks["fireworks"]) {
+            self.fireworks.get_mut(i).into_iter().for_each(|r| r.own = Some(own));
+        }
         self.crystals.apply_replica(&v["end_crystals"]);
         match (&mut self.fight, &v["fight"]) {
             (_, Value::Null) => self.fight = None,
