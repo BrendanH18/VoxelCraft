@@ -1011,7 +1011,11 @@ impl super::World {
     pub fn loot_stacks(&mut self, name: &str, origin: glam::IVec3) -> Vec<Stack> {
         let key = sequence_key(name);
         let mut sequence = *self.loot_sequences.get(self.generator.seed, &key);
-        let items = roll_items(name, &mut sequence, |s| self.maps.explorer(&self.generator, origin, s.item, 50));
+        // Which camp an abandoned camp's map leads to depends on the biome.
+        let biome = self.generator.biome_at(origin).name();
+        let items = roll_items_at(name, &mut sequence, Some(biome), |s| {
+            self.maps.explorer_stack(&self.generator, origin, s, 50)
+        });
         *self.loot_sequences.get(self.generator.seed, &key) = sequence;
         items
     }
@@ -1222,6 +1226,20 @@ mod rolled_chest_tests {
         assert!(chest.slots.iter().flatten().any(|s| s.map_id == Some(1)));
         assert_eq!(chest, main.structure_loot("shipwreck_map", Some(7), origin));
         assert_eq!(worker.maps.serialize(), main.maps.serialize());
+    }
+
+    /// A table rolled for `/loot` has the camp maps its chests have.
+    #[test]
+    fn rolled_stacks_keep_where_a_camp_map_leads() {
+        let mut world = World::new_headless(Arc::new(Generator::new(12345)), Default::default(), 1);
+        let origin = IVec3::new(0, 70, 0);
+        let map = (0..200)
+            .flat_map(|_| world.loot_stacks("abandoned_camp_common_chest", origin))
+            .find(|s| s.item == crate::world::camp_maps::CAMP_MAP)
+            .expect("a camp map");
+        let data = &world.maps.maps[&map.map_id.expect("numbered")];
+        assert!(data.decorations.iter().any(|d| d.kind == crate::world::camp_maps::DECORATION));
+        assert!(map.item_name.is_some());
     }
 
     /// R7c (GEN-06): an abandoned camp map rolled on a worker whose camp an
