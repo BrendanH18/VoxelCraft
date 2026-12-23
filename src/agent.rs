@@ -300,6 +300,8 @@ impl Agent {
             entities.park_vehicle(self.session.id, vehicle);
         }
         self.leave_level(entities);
+        // Whoever comes back is a new `ServerPlayer`, with its own eyes.
+        self.session.reset_camera();
     }
 
     /// Execute immediate actions on the authority; timed inputs complete after real game ticks.
@@ -334,6 +336,7 @@ impl Agent {
                     | Command::SummonLightning(..)
                     | Command::Clear
                     | Command::Kill
+                    | Command::Respawn
                     | Command::Say(..)
                     | Command::Leave
             )

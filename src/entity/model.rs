@@ -2103,16 +2103,20 @@ pub struct PlayerTag<'a> {
     pub below: Option<&'a str>,
     /// The plate's opacity (`Options.getBackgroundOpacity(0.25F)`).
     pub background: f32,
+    /// Within how many blocks the name shows, and the line under it
+    /// ([`super::attributes::NAME_DISTANCES`]).
+    pub distances: [f64; 2],
 }
 
 /// A player's name tag above their head (`EntityRenderer.extractNameTags`
-/// and `LivingEntityRenderer.shouldShowName`): within 64 blocks, dimly
-/// through walls too, and a sneaking player's within 32, dim and never
-/// through walls.
+/// and `LivingEntityRenderer.shouldShowName`): within 64 blocks (its
+/// `name_tag_distance`), dimly through walls too, and a sneaking player's
+/// within 32 at most, dim and never through walls.
 ///
-/// v1.5 Track 2: in its team's colour, and within 10 blocks the below-name
-/// objective's line under it (`EntityRenderer.submitNameDisplay` lifts the
-/// name by 9 × 1.15 font pixels).
+/// v1.5 Track 2: in its team's colour, and within 10 blocks (its
+/// `below_name_distance`) the below-name objective's line under it
+/// (`EntityRenderer.submitNameDisplay` lifts the name by 9 × 1.15 font
+/// pixels).
 pub fn build_player_name(
     player: &crate::player::Player,
     feet: DVec3,
@@ -2123,7 +2127,8 @@ pub fn build_player_name(
 ) {
     let rel = (feet - camera).as_vec3();
     let (distance, sneaking) = (rel.length_squared(), player.sneaking);
-    if tag.name.is_empty() || distance >= if sneaking { 32.0 * 32.0 } else { 64.0 * 64.0 } {
+    let [named, scored] = tag.distances.map(|d| distance < (d * d) as f32);
+    if tag.name.is_empty() || sneaking && distance >= 32.0 * 32.0 {
         return;
     }
     let label = labels::Tag {
@@ -2132,11 +2137,13 @@ pub fn build_player_name(
         background: tag.background,
     };
     let mut at = rel + Vec3::Y * (player.shape_in(player.pose).height as f32 + labels::LIFT);
-    if let Some(line) = tag.below.filter(|_| distance < 10.0 * 10.0) {
+    if let Some(line) = tag.below.filter(|_| scored) {
         label.draw(&line.into(), at, forward, [255; 3], out);
         at += Vec3::Y * (9.0 * 1.15 * labels::PIXEL);
     }
-    label.draw(&tag.name.into(), at, forward, tag.color, out);
+    if named {
+        label.draw(&tag.name.into(), at, forward, tag.color, out);
+    }
 }
 pub use super::player_pose::{PlayerPose, fits_player, resolve_pose};
 

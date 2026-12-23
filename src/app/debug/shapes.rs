@@ -9,6 +9,7 @@ use super::entries::Entry;
 use crate::app::Game;
 use crate::render::debug_lines::Lines;
 use crate::simulation::effects::Effect;
+use crate::world::World;
 use voxelcraft::commands::riding::Camera;
 use voxelcraft::entity::Entities;
 use voxelcraft::entity::draw_distance::{DrawDistance, box_size};
@@ -69,7 +70,16 @@ fn hitbox(lines: &mut Lines, s: &Shape) {
 }
 
 /// Every entity but the players, `alpha` of the way through its tick.
-fn entity_hitboxes(e: &Entities, draw: &DrawDistance, camera: DVec3, alpha: f64, own: Option<Key>, lines: &mut Lines) {
+#[allow(clippy::too_many_arguments)]
+fn entity_hitboxes(
+    world: &World,
+    e: &Entities,
+    draw: &DrawDistance,
+    camera: DVec3,
+    alpha: f64,
+    own: Option<Key>,
+    lines: &mut Lines,
+) {
     let seen = |min: DVec3, max: DVec3| {
         let size = max - min;
         draw.renders((min + max) / 2.0 - camera, box_size(size.x, size.y, size.z))
@@ -95,7 +105,7 @@ fn entity_hitboxes(e: &Entities, draw: &DrawDistance, camera: DVec3, alpha: f64,
                     continue;
                 }
                 shape.look =
-                    looking(voxelcraft::spectating::view_rotation(e, key, alpha as f32).unwrap_or(at.rotation));
+                    looking(voxelcraft::spectating::view_rotation(world, e, key, alpha as f32).unwrap_or(at.rotation));
                 shape.living = true;
                 shape.seat = m.riding.map(|_| m.pos - DVec3::Y * riding_offset(m.kind));
             }
@@ -103,7 +113,7 @@ fn entity_hitboxes(e: &Entities, draw: &DrawDistance, camera: DVec3, alpha: f64,
             Key::Dragon => shape.living = true,
             _ => {}
         }
-        let before = voxelcraft::spectating::place_before(e, key).unwrap_or(at.pos);
+        let before = voxelcraft::spectating::place_before(world, e, key).unwrap_or(at.pos);
         let offset = (before - at.pos) * (1.0 - alpha);
         for p in [&mut shape.pos, &mut shape.min, &mut shape.max].into_iter().chain(&mut shape.seat) {
             *p += offset;
@@ -221,7 +231,7 @@ impl Game {
         if boxes {
             // The one looked through isn't drawn, nor its box.
             let own = self.camera.first_person().then(|| self.camera_entity()).flatten();
-            entity_hitboxes(&self.mobs.entities, draw, camera, alpha, own, &mut lines);
+            entity_hitboxes(&self.world, &self.mobs.entities, draw, camera, alpha, own, &mut lines);
             for b in self.world.falling_blocks() {
                 let pos = b.previous_pos.lerp(b.pos, alpha) + DVec3::new(0.5, 0.0, 0.5);
                 let half = DVec3::new(0.49, 0.0, 0.49);
@@ -363,7 +373,10 @@ mod tests {
         // The body faces +X (0 here), the head a quarter turn to +Z.
         (m.yaw, m.body_yaw, m.head_yaw) = (0.0, 0.0, std::f32::consts::FRAC_PI_2);
         let mut lines = Lines::default();
-        entity_hitboxes(&e, &DrawDistance::fog_only(64.0), DVec3::new(0.5, 65.0, -4.0), 1.0, None, &mut lines);
+        let generator = crate::world::terrain::Generator::new(0);
+        let world = World::new_headless(generator.into(), Default::default(), 2);
+        let at = DVec3::new(0.5, 65.0, -4.0);
+        entity_hitboxes(&world, &e, &DrawDistance::fog_only(64.0), at, 1.0, None, &mut lines);
         let [from, to] = ends(lines.solid.iter().find(|l| l.color == [0, 0, 255, 255]).unwrap());
         assert!((to - from).distance(Vec3::Z * 2.0) < 1e-3, "{from} to {to}");
     }

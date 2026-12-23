@@ -150,6 +150,8 @@ use crate::world::World;
 use crate::world::block::Block;
 use crate::world::storage::{LevelInfo, SessionLock, Storage};
 use crate::world::terrain::{Dimension, Generation, Generator};
+use voxelcraft::entity::passing::Passing;
+use voxelcraft::entity::targets::Key;
 use voxelcraft::rules::GameRules;
 
 use survival::Vitals;
@@ -2137,12 +2139,6 @@ impl Game {
             return;
         }
         if !self.inventory_open
-            && !self.session.mode.can_interact()
-            && !matches!(self.body.container, Container::Chest(_))
-        {
-            return;
-        }
-        if !self.inventory_open
             && self.body.container == Container::Inventory
             && let Some(id) = self.mobs.entities.ridden_store(self.session.player.vehicle)
         {
@@ -3160,6 +3156,9 @@ impl Game {
             }
             return;
         }
+        if pressed && self.spectator_use(None) {
+            return;
+        }
         self.with_hands(|hands| hands.use_button(pressed));
     }
 
@@ -3484,7 +3483,7 @@ impl Game {
         let fog_end = atmosphere.end();
         // v1.5 Track 6 (DEF-04): every player's skin layer for this frame.
         self.update_skins();
-        self.hide_seen_through();
+        let through = self.hide_seen_through();
         let dial = self.dial_of(&self.session.player);
         let others: Vec<(&Player, DVec3, crate::entity::model::PlayerAppearance, Option<scoreboard::NameTag>)> = self
             .agents
@@ -3558,7 +3557,7 @@ impl Game {
         let outlined = self.session.mode == GameMode::Spectator && self.held(keys::Action::SpectatorOutlines);
         // v0.18 Track 6: ground shadows, for the players drawn in this view too.
         let bodies = others.iter().filter(|o| !o.2.ghost).map(|o| o.1);
-        let mut casters = shadow_casters(&self.world, bodies, alpha);
+        let mut casters = shadow_casters(&self.world, bodies, alpha, through);
         if !self.camera.first_person() && casts_shadow(&self.session.vitals, self.session.mode) {
             casters
                 .push(voxelcraft::entity::shadow::player(eye - (self.session.player.eye() - self.session.player.pos)));
@@ -3702,9 +3701,7 @@ impl Game {
                 .target()
                 .filter(|_| self.mob_target().is_none())
                 // v1.14 Track 9: a spectator only on one it can look into.
-                .filter(|_| {
-                    self.session.mode != GameMode::Spectator || self.session.spectator_opens(&self.world).is_some()
-                })
+                .filter(|_| self.session.mode != GameMode::Spectator || self.spectator_outline(&self.session, None))
                 .filter(|&(p, _)| {
                     let hand = self.session.inventory.get(self.body.actions.selected);
                     self.session.mode != GameMode::Adventure
@@ -3715,7 +3712,7 @@ impl Game {
                 .map(|(p, _)| crate::render::selection::Outline::new(&self.world, p)),
             cracks: self.cracks_seen_from(eye),
             block_models: {
-                let mut models = self.block_models(alpha, camera, &draw);
+                let mut models = self.block_models(alpha, camera, &draw, through);
                 crate::render::signs::shelf_items(&self.world, camera, &mut models);
                 crate::render::campfires::cooking_items(&self.world, camera, &mut models);
                 crate::render::brushable::emerging_items(&self.world, camera, crate::render::signs::RANGE, &mut models);
@@ -3913,12 +3910,13 @@ fn panorama_face_view(face: usize) -> (glam::Vec3, glam::Mat4) {
 
 impl Game {
     /// Falling blocks, primed TNT, dropped items and banners near `camera`,
-    /// at interpolated positions.
+    /// at interpolated positions, but for the one the view is `through`.
     fn block_models(
         &self,
         alpha: f64,
         camera: glam::DVec3,
         view: &voxelcraft::entity::draw_distance::DrawDistance,
+        through: Option<Key>,
     ) -> Vec<crate::render::BlockModel> {
         // v1.8 Track 3: a resource pack's model of the state, its random
         // variant seeded as Java seeds it and tinted for the biome there.
@@ -3937,7 +3935,9 @@ impl Game {
         self.world
             .falling_blocks()
             .iter()
-            .map(|f| crate::render::BlockModel {
+            .enumerate()
+            .filter(|&(i, _)| through != Some(Key::Passing(Passing::Falling(i))))
+            .map(|(_, f)| crate::render::BlockModel {
                 loose: loose(f.start_pos(), f.pos),
                 patterns: None,
                 lid: None,
@@ -3956,30 +3956,32 @@ impl Game {
                 mesh: None,
                 transform: None,
             })
-            .chain(self.mobs.entities.tnt.iter().map(|t| {
-                let s = t.size();
-                crate::render::BlockModel {
-                    loose: loose(t.pos.floor().as_ivec3(), t.pos),
-                    patterns: None,
-                    lid: None,
-                    swing: None,
-                    min: t.previous_pos.lerp(t.pos, alpha)
-                        - glam::DVec3::new(s as f64 / 2.0, (s as f64 - 1.0) / 2.0, s as f64 / 2.0),
-                    size: s,
-                    // White flashes count down to the blast.
-                    block: if t.flash() { Block::WOOL } else { Block::TNT },
-                    sky_light: crate::entity::sky_light(&self.world, t.pos + glam::DVec3::Y * 0.5),
-                    block_light: self.torch_light(t.pos + glam::DVec3::Y * 0.5),
-                    yaw: 0.0,
-                    icon: None,
-                    orient: None,
-                    tint: [255; 4],
-                    glint: false,
-                    translucent: false,
-                    mesh: None,
-                    transform: None,
-                }
-            }))
+            .chain(self.mobs.entities.tnt.iter().enumerate().filter(|&(i, _)| through != Some(Key::Tnt(i))).map(
+                |(_, t)| {
+                    let s = t.size();
+                    crate::render::BlockModel {
+                        loose: loose(t.pos.floor().as_ivec3(), t.pos),
+                        patterns: None,
+                        lid: None,
+                        swing: None,
+                        min: t.previous_pos.lerp(t.pos, alpha)
+                            - glam::DVec3::new(s as f64 / 2.0, (s as f64 - 1.0) / 2.0, s as f64 / 2.0),
+                        size: s,
+                        // White flashes count down to the blast.
+                        block: if t.flash() { Block::WOOL } else { Block::TNT },
+                        sky_light: crate::entity::sky_light(&self.world, t.pos + glam::DVec3::Y * 0.5),
+                        block_light: self.torch_light(t.pos + glam::DVec3::Y * 0.5),
+                        yaw: 0.0,
+                        icon: None,
+                        orient: None,
+                        tint: [255; 4],
+                        glint: false,
+                        translucent: false,
+                        mesh: None,
+                        transform: None,
+                    }
+                },
+            ))
             .chain(self.world.moving_piston_drawn(alpha).map(|(block, min, cell)| crate::render::BlockModel {
                 loose: loose(cell, min),
                 patterns: None,
@@ -3999,7 +4001,7 @@ impl Game {
                 mesh: None,
                 transform: None,
             }))
-            .chain(self.item_models(alpha, camera))
+            .chain(self.item_models(alpha, camera, through))
             .chain(self.banner_models(camera, alpha))
             .chain(self.shulker_models(camera, alpha))
             .chain(self.lid_models(alpha))
@@ -4111,14 +4113,18 @@ pub(crate) fn casts_shadow(
 }
 
 /// v0.18 Track 6: the shadow casters the entity list doesn't hold: the
-/// players drawn in this view (at `players`' feet) and the falling blocks.
+/// players drawn in this view (at `players`' feet) and the falling blocks,
+/// but for the one the view is `through`.
 pub(crate) fn shadow_casters(
     world: &voxelcraft::world::World,
     players: impl Iterator<Item = DVec3>,
     alpha: f64,
+    through: Option<Key>,
 ) -> Vec<voxelcraft::entity::shadow::Caster> {
     use voxelcraft::entity::shadow;
-    let falling = world.falling_blocks().iter().map(|f| shadow::falling_block(f.previous_pos.lerp(f.pos, alpha)));
+    let falling = world.falling_blocks().iter().enumerate();
+    let falling = falling.filter(|&(i, _)| through != Some(Key::Passing(Passing::Falling(i))));
+    let falling = falling.map(|(_, f)| shadow::falling_block(f.previous_pos.lerp(f.pos, alpha)));
     players.map(shadow::player).chain(falling).collect()
 }
 

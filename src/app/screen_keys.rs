@@ -257,7 +257,7 @@ impl Game {
             _ => {}
         }
         if let Some(menu) = self.book_menu() {
-            if self.book_open() {
+            if self.book_open() && self.session.mode.can_interact() {
                 out.push(self.book_group(menu, screen));
             }
             let narrow_open = self.book_open() && Self::book_narrow(screen.0);

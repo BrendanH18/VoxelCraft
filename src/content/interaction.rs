@@ -29,6 +29,26 @@ pub fn workstation_screen(b: Block) -> bool {
         || b == crate::world::beacon::BEACON
 }
 
+/// `BlockStateBase.getMenuProvider` for the block `b` at `p`: whether it has
+/// a screen a spectator can look into. An ender chest, an empty lectern and
+/// a chest with something on its lid have none.
+pub fn has_menu(world: &World, p: IVec3, b: Block) -> bool {
+    if let Some((_, has_book, _)) = crate::world::workstations::lectern(b.0) {
+        return has_book;
+    }
+    if chest::is_chest(b) {
+        return crate::world::double_chest::state(b).is_none() || world.chest_opens(p);
+    }
+    b == Block::CRAFTING_TABLE
+        || furnace::is_furnace(b)
+        || b.is_brewing_stand()
+        || b == Block::ENCHANTING_TABLE
+        || b.is_anvil()
+        || b == Block::SMITHING_TABLE
+        || b.base() == Block::GRINDSTONE
+        || workstation_screen(b)
+}
+
 /// Shelves and chiseled bookshelves act only for a click on their front
 /// (`getHitSlot`); any other face returns `PASS` and the held item is used.
 fn front_face_use(world: &World, pos: IVec3, b: Block, aim: (glam::DVec3, glam::DVec3)) -> bool {

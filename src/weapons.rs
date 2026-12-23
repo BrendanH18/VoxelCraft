@@ -25,7 +25,7 @@ use crate::item::{Item, ItemInfo, ItemKind, Sprite, Tier};
 pub const ITEM_FIRST: u16 = 1495;
 pub const TRIDENT: Item = Item(1495);
 pub const MACE: Item = Item(1496);
-const SPEAR_FIRST: u16 = 1497;
+pub const SPEAR_FIRST: u16 = 1497;
 /// One past the last registered weapon item.
 pub const ITEM_END: u16 = 1504;
 /// The track's whole item reservation, registered or not.

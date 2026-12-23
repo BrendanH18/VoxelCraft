@@ -124,8 +124,11 @@ pub struct Player {
     /// v1.14 Track 9: the yaw and pitch a tick ago while it sees through
     /// another entity, for [`Player::view_forward`].
     pub spectated_from: Option<[f32; 2]>,
+    /// v1.14 leftovers: how the player it sees through is moving and what
+    /// that player uses, for the field of view.
+    pub spectated_player: Option<crate::camera::SeenPlayer>,
     /// v1.14 Track 9: `Abilities.flyingSpeed`, which a spectator's mouse
-    /// wheel changes until the game mode does.
+    /// wheel changes until the game mode or the level does.
     pub fly_speed: f32,
     /// v1.0 Track 5: the worn boots' Soul Speed (see [`soul_speed`]).
     pub soul: soul_speed::SoulSpeed,
@@ -360,6 +363,7 @@ impl Player {
             attrs: BodyAttributes::default(),
             spectated_eye: None,
             spectated_from: None,
+            spectated_player: None,
             fly_speed: crate::spectating::FLY_SPEED,
             soul: Default::default(),
             vehicle: None,
@@ -604,17 +608,25 @@ impl Player {
         }
     }
 
+    /// Into another level, where the client has a new `LocalPlayer` and
+    /// `ServerPlayer.teleport` sends it the server's `Abilities`: no wheel
+    /// ever changed that one's flying speed.
+    pub fn enter_level(&mut self) {
+        self.fly_speed = crate::spectating::FLY_SPEED;
+    }
+
     /// `AbstractClientPlayer.getFieldOfViewModifier` before what is held is
     /// asked ([`crate::camera::fov_target`]): flying widens the view by a
     /// tenth, and speed by half its gain over walking.
     pub fn speed_fov(&self) -> f32 {
         // v1.14 Track 9: `Camera.tickFov` asks the camera's entity. A mob
         // has no modifier, and nobody is told that another player flies.
-        if self.spectated_eye.is_some() {
-            return 1.0;
-        }
-        let flying = if self.flying { 1.1 } else { 1.0 };
-        let modifier = flying * (self.movement_speed() / 0.1 + 1.0) / 2.0;
+        let (speed, flying) = match (self.spectated_eye, self.spectated_player) {
+            (None, _) => (self.movement_speed(), self.flying),
+            (Some(_), Some(seen)) => (seen.speed, false),
+            (Some(_), None) => return 1.0,
+        };
+        let modifier = if flying { 1.1 } else { 1.0 } * (speed / 0.1 + 1.0) / 2.0;
         if modifier.is_finite() { modifier } else { 1.0 }
     }
 

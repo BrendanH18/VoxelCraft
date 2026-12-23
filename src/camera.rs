@@ -60,10 +60,22 @@ pub fn fov_effects(modifier: f32, scale: f32) -> f32 {
     1.0 + (modifier - 1.0) * scale
 }
 
+/// v1.14 leftovers: what `Camera.tickFov` asks the other player a spectator
+/// sees through (a `RemotePlayer`): its synced movement speed, with its
+/// sprint and effects in it, and what it uses. Nobody is told that it flies.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SeenPlayer {
+    /// `Attributes.MOVEMENT_SPEED`.
+    pub speed: f32,
+    /// The item in use and the ticks it has been.
+    pub using: Option<(crate::item::Item, u32)>,
+}
+
 /// v1.14 Track 7: `AbstractClientPlayer.getFieldOfViewModifier`: speed and
 /// flight, a bow's zoom by the square of its draw over a second, and a
 /// spyglass in first person, which ignores FOV Effects. `using` is the item
-/// in use, whatever its animation, and the ticks it has been.
+/// in use, whatever its animation, and the ticks it has been. Through
+/// another player's eyes, all of it is theirs.
 pub fn fov_target(
     player: &crate::player::Player,
     using: Option<(crate::item::Item, u32)>,
@@ -71,6 +83,10 @@ pub fn fov_target(
     effect_scale: f32,
 ) -> f32 {
     use crate::item::Item;
+    let using = match player.spectated_eye {
+        None => using,
+        Some(_) => player.spectated_player.and_then(|seen| seen.using),
+    };
     let mut modifier = player.speed_fov();
     match using {
         Some((Item::BOW, ticks)) => {

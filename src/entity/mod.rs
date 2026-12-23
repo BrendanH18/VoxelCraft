@@ -100,6 +100,7 @@ pub mod ocelot;
 pub mod orb;
 pub mod panda;
 pub mod passengers;
+pub mod passing;
 pub mod pearl;
 pub mod pets;
 pub mod phantom;
@@ -2079,6 +2080,8 @@ pub struct Entities {
     /// (`Camera.entity`), which that view leaves out. Taken by
     /// [`Entities::mesh`].
     pub seen_through: Option<targets::Key>,
+    /// What the latest mesh left out, which has no shadow in it either.
+    undrawn: Option<targets::Key>,
     mesh: model::EntityMesh,
     /// v0.18 Track 6: `--still-mobs`, for comparison captures. A mob that has
     /// landed stops updating (no AI, movement, burning or sounds), faces this
@@ -2295,6 +2298,7 @@ impl Entities {
             structure_timer: 0.0,
             rendered: 0,
             seen_through: None,
+            undrawn: None,
             mesh: model::EntityMesh::default(),
             still: None,
             still_burning: false,
@@ -3725,7 +3729,7 @@ impl Entities {
         let sight = sight.into();
         let forward = sight.forward;
         let watched = self.seen_through.take();
-        let all_but = |at: Option<usize>, all: usize| at.map_or([0..all, 0..0], |i| [0..i, i + 1..all]);
+        self.undrawn = watched;
         let mob = watched.and_then(|k| if let targets::Key::Mob(i) = k { Some(i) } else { None });
         self.rendered = all_but(mob, self.mobs.len())
             .map(|run| model::build(&self.mobs[run], camera, sight, view, mob_alpha, &mut self.mesh))
@@ -3735,20 +3739,38 @@ impl Entities {
             m.set_pose_values(pose);
             (m.yaw, m.body_yaw) = (yaw, body);
         }
-        model::build_arrows(&self.arrows, camera, forward, time, alpha, &mut self.mesh);
-        model::build_tridents(&self.tridents, camera, forward, time, alpha, &mut self.mesh);
+        let arrow = watched.and_then(|k| if let targets::Key::Arrow(i) = k { Some(i) } else { None });
+        for run in all_but(arrow, self.arrows.len()) {
+            model::build_arrows(&self.arrows[run], camera, forward, time, alpha, &mut self.mesh);
+        }
+        let trident = watched.and_then(|k| if let targets::Key::Trident(i) = k { Some(i) } else { None });
+        for run in all_but(trident, self.tridents.len()) {
+            model::build_tridents(&self.tridents[run], camera, forward, time, alpha, &mut self.mesh);
+        }
         model::build_fangs(&self.fangs, camera, alpha, &mut self.mesh);
         model::build_pearls(&self.pearls, camera, alpha, &mut self.mesh);
         model::build_fireworks(&self.fireworks, camera, alpha, &mut self.mesh);
         model::build_potions(&self.potions, camera, alpha, &mut self.mesh);
         model::build_clouds(&self.clouds, camera, &mut self.mesh);
-        model::build_thrown(&self.thrown, camera, alpha, &mut self.mesh);
-        model::build_wind_charges(&self.thrown, camera, time, alpha, &mut self.mesh);
+        // v1.14 leftovers: what only a spectator's crosshair finds.
+        use passing::Passing;
+        let passing = watched.and_then(|k| if let targets::Key::Passing(p) = k { Some(p) } else { None });
+        let charge = passing.and_then(|p| if let Passing::Thrown(i) = p { Some(i) } else { None });
+        for run in all_but(charge, self.thrown.len()) {
+            model::build_thrown(&self.thrown[run.clone()], camera, alpha, &mut self.mesh);
+            model::build_wind_charges(&self.thrown[run], camera, time, alpha, &mut self.mesh);
+        }
         model::build_bobbers(&self.bobbers, camera, alpha, &mut self.mesh);
         model::build_eyes(&self.eyes, camera, time, alpha, &mut self.mesh);
-        model::build_fireballs(&self.fireballs, camera, forward, alpha, &mut self.mesh);
+        let ball = passing.and_then(|p| if let Passing::Fireball(i) = p { Some(i) } else { None });
+        for run in all_but(ball, self.fireballs.len()) {
+            model::build_fireballs(&self.fireballs[run], camera, forward, alpha, &mut self.mesh);
+        }
         model::build_wither_skulls(&self.wither_skulls, camera, alpha, &mut self.mesh);
-        model::build_shulker_bullets(&self.shulker_bullets, camera, time, alpha, &mut self.mesh);
+        let bullet = passing.and_then(|p| if let Passing::Bullet(i) = p { Some(i) } else { None });
+        for run in all_but(bullet, self.shulker_bullets.len()) {
+            model::build_shulker_bullets(&self.shulker_bullets[run], camera, time, alpha, &mut self.mesh);
+        }
         // v1.0 gap Track 8d: Java's flame on every other burning projectile
         // (`displayFireAnimation`) over its box: thrown items, pearls,
         // potions, rockets, hooks and (below) fireballs (always alight,
@@ -3756,8 +3778,9 @@ impl Entities {
         let burning = self
             .thrown
             .iter()
-            .filter(|t| t.burning())
-            .map(|t| (t.previous_pos, t.pos, t.kind.size()))
+            .enumerate()
+            .filter(|&(i, t)| t.burning() && charge != Some(i))
+            .map(|(_, t)| (t.previous_pos, t.pos, t.kind.size()))
             .chain(self.pearls.iter().filter(|p| p.burning()).map(|p| (p.previous_pos, p.pos, 0.25)))
             .chain(self.potions.iter().filter(|p| p.burning()).map(|p| (p.previous_pos, p.pos, 0.25)))
             .chain(self.fireworks.iter().filter(|r| r.burning()).map(|r| (r.previous_pos, r.pos, 0.25)))
@@ -3769,13 +3792,16 @@ impl Entities {
             model::flame(&mut self.mesh, rel, (size as f32, size as f32), forward, 230, time);
         }
         // A fireball's position is Java's, the bottom of its box.
-        for f in &self.fireballs {
+        for (_, f) in self.fireballs.iter().enumerate().filter(|&(i, _)| ball != Some(i)) {
             let (rel, size) = ((f.previous_pos.lerp(f.pos, alpha) - camera).as_vec3(), f.size() as f32);
             model::flame(&mut self.mesh, rel, (size, size), forward, 230, time);
         }
         model::build_lightning(&self.lightning, camera, &mut self.mesh);
         model::build_puffs(&self.puffs, camera, alpha, &mut self.mesh);
-        model::build_orbs(&self.orbs, camera, &view, time, alpha, &mut self.mesh);
+        let orb = watched.and_then(|k| if let targets::Key::Orb(i) = k { Some(i) } else { None });
+        for run in all_but(orb, self.orbs.len()) {
+            model::build_orbs(&self.orbs[run], camera, &view, time, alpha, &mut self.mesh);
+        }
         let cart = watched.and_then(|k| if let targets::Key::Cart(i) = k { Some(i) } else { None });
         for run in all_but(cart, self.minecarts.len()) {
             model::build_minecarts(&self.minecarts[run], camera, &view, alpha, &mut self.mesh);
@@ -3786,17 +3812,18 @@ impl Entities {
         }
         // v1.0 R15b: a burning armor stand's flame (`displayFireAnimation`)
         // over its 0.5 by 1.975 box.
-        for d in self.decor.iter().filter(|d| d.burning()) {
+        for d in self.decor.iter().enumerate().filter(|&(i, d)| d.burning() && decor != Some(i)).map(|(_, d)| d) {
             let rel = (d.previous_pos.lerp(d.pos, alpha) - camera).as_vec3();
             let size = (decor::STAND_SHAPE.half_width as f32 * 2.0, decor::STAND_SHAPE.height as f32);
             let sky = (d.sky_light.clamp(0.0, 1.0) * 255.0) as u8;
             model::flame(&mut self.mesh, rel, size, forward, sky, time);
         }
-        dragon_model::build_crystals(&self.crystals, camera, time, alpha, &mut self.mesh);
+        dragon_model::build_crystals(&self.crystals, watched, camera, time, alpha, &mut self.mesh);
         if let Some(fight) = &self.fight {
-            dragon_model::build_fight(fight, &self.crystals, camera, forward, time, alpha, &mut self.mesh);
+            dragon_model::build_fight(fight, &self.crystals, watched, camera, forward, time, alpha, &mut self.mesh);
         }
-        dragon_model::build_wild(&self.wild_dragons, &self.crystals, camera, forward, time, alpha, &mut self.mesh);
+        let (wild, crystals) = (&self.wild_dragons, &self.crystals);
+        dragon_model::build_wild(wild, crystals, watched, camera, forward, time, alpha, &mut self.mesh);
         &mut self.mesh
     }
 
@@ -3826,20 +3853,31 @@ impl Entities {
         }
         let mut casters = std::mem::take(&mut self.casters);
         casters.clear();
-        shadow::mob_casters(&self.mobs, camera, alpha, &mut casters);
+        use targets::Key;
+        let undrawn = self.undrawn;
+        let mob = undrawn.and_then(|k| if let Key::Mob(i) = k { Some(i) } else { None });
+        for run in all_but(mob, self.mobs.len()) {
+            shadow::mob_casters(&self.mobs[run], camera, alpha, &mut casters);
+        }
         let near = |c: &shadow::Caster| c.pos.distance_squared(camera) < shadow::FADE_DISTANCE_SQ;
         let at = |radius: f32, strength: f32| move |pos: DVec3| shadow::Caster { pos, radius, strength };
         let (radius, strength) = shadow::ITEM;
-        let items = self.items.iter().map(|i| i.previous_pos.lerp(i.pos, alpha)).map(at(radius, strength));
-        let orbs = self.orbs.iter().map(|o| o.previous_pos.lerp(o.pos, alpha)).map(at(radius, strength));
-        let carts = self.minecarts.iter().map(|c| {
+        let drawn = |key: Key| undrawn != Some(key);
+        let items = self.items.iter().enumerate().filter(|&(i, _)| drawn(Key::Item(i)));
+        let items = items.map(|(_, i)| i.previous_pos.lerp(i.pos, alpha)).map(at(radius, strength));
+        let orbs = self.orbs.iter().enumerate().filter(|&(i, _)| drawn(Key::Orb(i)));
+        let orbs = orbs.map(|(_, o)| o.previous_pos.lerp(o.pos, alpha)).map(at(radius, strength));
+        let carts = self.minecarts.iter().enumerate().filter(|&(i, _)| drawn(Key::Cart(i))).map(|(_, c)| {
             let pos = c.previous_pos.lerp(c.pos, alpha);
             shadow::Caster { pos, radius: shadow::cart_radius(c.kind), strength: 1.0 }
         });
-        let tnt = self.tnt.iter().map(|t| t.previous_pos.lerp(t.pos, alpha)).map(at(shadow::BLOCK_RADIUS, 1.0));
-        let crystals = self.crystals.list.iter().map(|c| c.pos).map(at(shadow::CRYSTAL_RADIUS, 1.0));
-        let dragon = self.fight.as_ref().and_then(|f| f.dragon.as_ref());
-        let wild = self.wild_dragons.dragons.iter().map(|w| &w.dragon);
+        let tnt = self.tnt.iter().enumerate().filter(|&(i, _)| drawn(Key::Tnt(i)));
+        let tnt = tnt.map(|(_, t)| t.previous_pos.lerp(t.pos, alpha)).map(at(shadow::BLOCK_RADIUS, 1.0));
+        let crystals = self.crystals.list.iter().enumerate().filter(|&(i, _)| drawn(Key::Crystal(i)));
+        let crystals = crystals.map(|(_, c)| c.pos).map(at(shadow::CRYSTAL_RADIUS, 1.0));
+        let dragon = self.fight.as_ref().and_then(|f| f.dragon.as_ref()).filter(|_| drawn(Key::Dragon));
+        let wild = self.wild_dragons.dragons.iter().enumerate();
+        let wild = wild.filter(|&(i, _)| drawn(Key::Passing(passing::Passing::Dragon(i)))).map(|(_, w)| &w.dragon);
         let dragon = dragon
             .into_iter()
             .chain(wild)
@@ -4703,6 +4741,11 @@ pub fn near_world_spawn(world_spawn: Option<IVec3>, pos: DVec3) -> bool {
     world_spawn.is_some_and(|s| {
         (s.as_dvec3() + DVec3::splat(0.5)).distance_squared(pos) < SPAWN_POINT_MIN_DIST * SPAWN_POINT_MIN_DIST
     })
+}
+
+/// The places of a list of `all`, in two runs around the one `at`.
+fn all_but(at: Option<usize>, all: usize) -> [std::ops::Range<usize>; 2] {
+    at.map_or([0..all, 0..0], |i| [0..i.min(all), (i + 1).min(all)..all])
 }
 
 /// The Nether spawn-cost key of `kind`, if it has one.

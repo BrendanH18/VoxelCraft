@@ -20,7 +20,7 @@ impl Entities {
             Key::Arrow(i) => self.arrows.get(i)?.vel / 20.0,
             Key::Trident(i) => self.tridents.get(i)?.vel,
             Key::Tnt(i) => self.tnt.get(i)?.vel / 20.0,
-            Key::Decor(_) | Key::Crystal(_) | Key::Dragon => return None,
+            Key::Decor(_) | Key::Crystal(_) | Key::Dragon | Key::Passing(_) => return None,
         })
     }
 
@@ -35,7 +35,7 @@ impl Entities {
             Key::Arrow(i) => self.arrows.get_mut(i).map(|e| (&mut e.vel, 20.0)),
             Key::Trident(i) => self.tridents.get_mut(i).map(|e| (&mut e.vel, 1.0)),
             Key::Tnt(i) => self.tnt.get_mut(i).map(|e| (&mut e.vel, 20.0)),
-            Key::Decor(_) | Key::Crystal(_) | Key::Dragon => None,
+            Key::Decor(_) | Key::Crystal(_) | Key::Dragon | Key::Passing(_) => None,
         };
         let Some((slot, scale)) = slot else { return false };
         *slot = vel * scale;

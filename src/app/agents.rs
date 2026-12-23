@@ -8,6 +8,7 @@ use voxelcraft::{
     agent::{Agent, Command, PermissionLevel},
     control::{Host, VERSION},
     entity::{PlayerId, Target},
+    spectating::Watched,
 };
 
 pub(super) struct Bot {
@@ -61,6 +62,9 @@ pub(super) struct Bot {
     /// v1.10 Track 1: the End gateway this player went into, while its exit's
     /// ground loads (the host's `Arrival::Gateway`).
     pub gateway: Option<IVec3>,
+    /// v1.14 leftovers: the portal block this spectator clicked, until
+    /// [`Game::guest_portals`].
+    pub clicked_portal: Option<IVec3>,
     /// v1.14 Track 7: what their split-screen view keeps between ticks.
     pub view: super::view::View,
 }
@@ -94,6 +98,7 @@ impl Bot {
             seen_credits: false,
             credits_pending: false,
             gateway: None,
+            clicked_portal: None,
             view: Default::default(),
         }
     }
@@ -776,14 +781,11 @@ impl Game {
         let mut lines = Vec::new();
         // v1.7 Track 6: where each player is, for `/spectate`'s cameras:
         // those of this level who are alive (`ServerPlayer.tick`).
-        let host = (self.host_here() && self.host_watchable()).then_some(&self.session);
-        let watched: Vec<(PlayerId, DVec3, [f64; 2], f64)> = (host.into_iter())
-            .chain(players.values().filter(|b| b.active).map(|b| &b.agent.session))
-            .filter(|s| !s.vitals.is_dead())
-            .map(|s| {
-                let (yaw, pitch) = voxelcraft::agent::command::java_rotation(s.player.yaw, s.player.pitch);
-                (s.id, s.player.pos, [yaw, pitch], s.player.eye_height())
-            })
+        let host = (self.host_here() && self.host_watchable()).then_some((&self.session, self.body.actions.selected));
+        let watched: Vec<(PlayerId, Watched)> = (host.into_iter())
+            .chain(players.values().filter(|b| b.active).map(|b| (&b.agent.session, b.agent.selected)))
+            .filter(|(s, _)| !s.vitals.is_dead())
+            .map(|(s, selected)| (s.id, Watched::of(s, selected)))
             .collect();
         // Whoever watches one that left the level waits to go along.
         let mut left: Vec<PlayerId> =
@@ -796,8 +798,8 @@ impl Game {
                 if !sneaking && watching.is_some_and(|id| left.contains(&id)) {
                     super::spectator::along::hold_camera(&mut bot.agent.session);
                 } else {
-                    let find = |id| watched.iter().find(|w| w.0 == id).map(|w| (w.1, w.2, w.3));
-                    bot.agent.session.follow_camera(&self.mobs.entities, find, sneaking);
+                    let find = |id| watched.iter().find(|w| w.0 == id).map(|w| w.1);
+                    bot.agent.session.follow_camera(&self.world, &self.mobs.entities, find, sneaking);
                 }
             }
             bot.agent.session.protected_spawn = self.spawn_protection_for(name);

@@ -213,10 +213,8 @@ impl Game {
             super::Container::Chest(p) if self.inventory_open && self.session.mode.can_interact() => Some(p),
             _ => None,
         };
-        let pads = self
-            .pads
-            .open_chests()
-            .filter_map(|(name, p)| self.agents.players.get(name)?.agent.session.mode.can_interact().then_some(p));
+        let opens = |name: &str| self.agents.players.get(name).is_some_and(|b| b.agent.session.mode.can_interact());
+        let pads = self.pads.open_chests().filter_map(|(name, p)| opens(name).then_some(p));
         let open: Vec<_> = keyboard.into_iter().chain(pads).chain(self.open_chests()).collect();
         // v0.16 Track B: open shulker boxes lift their lids.
         self.world.set_shulker_viewers(&open);
@@ -224,12 +222,7 @@ impl Game {
         self.world.set_container_viewers(&open);
         self.world.set_chest_viewers(open);
         // v1.0 Track 9: vehicle stores closing post `container_close`.
-        let host_vehicle = match self.body.container {
-            super::Container::Minecart(id) if self.inventory_open => Some(id),
-            _ => None,
-        };
-        let vehicles: Vec<u32> =
-            host_vehicle.into_iter().chain(self.pads.open_vehicles()).chain(self.open_vehicles()).collect();
+        let vehicles = self.viewed_vehicles();
         self.mobs.entities.set_vehicle_viewers(vehicles);
         // v1.2 Track 4 (PLY-02c): falling blocks collide with boats,
         // shulkers and still happy ghasts.
@@ -428,14 +421,11 @@ impl Game {
             let agents = &self.agents;
             let others = |id| {
                 let bot = agents.players.values().find(|b| b.id == id && b.active)?;
-                if bot.agent.session.vitals.is_dead() {
-                    return None;
-                }
-                let p = &bot.agent.session.player;
-                let (yaw, pitch) = voxelcraft::agent::command::java_rotation(p.yaw, p.pitch);
-                Some((p.pos, [yaw, pitch], p.eye_height()))
+                // `ServerPlayer.tick`: only while `camera.isAlive()`.
+                let alive = !bot.agent.session.vitals.is_dead();
+                alive.then(|| voxelcraft::spectating::Watched::of(&bot.agent.session, bot.agent.selected))
             };
-            self.session.follow_camera(&self.mobs.entities, others, input.descend);
+            self.session.follow_camera(&self.world, &self.mobs.entities, others, input.descend);
         }
         // v1.14 Track 9: `LocalPlayer.isControlledCamera`: the keys move
         // nobody while the view is another's.

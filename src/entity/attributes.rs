@@ -89,6 +89,9 @@ pub fn by_id(id: &str) -> Option<&'static Def> {
     every().find(|d| d.id == id)
 }
 
+/// The defaults of `name_tag_distance` and `below_name_distance`.
+pub const NAME_DISTANCES: [f64; 2] = [64.0, 10.0];
+
 /// `LivingEntity.createLivingAttributes`: every living entity has these.
 const LIVING: [&str; 26] = [
     "max_health",
@@ -437,6 +440,23 @@ impl Attributes {
     /// value without a change).
     pub fn changed(&self, d: &Def, default: f64, own: &[(f64, Operation)]) -> Option<f64> {
         self.touches(d.id).then(|| self.value(d, default, own))
+    }
+
+    /// `LivingEntityRenderer.extractNameTags`: how near another must be to
+    /// read its name, or the line under it. `None` where nothing changed it
+    /// ([`NAME_DISTANCES`]).
+    pub fn name_distances(&self) -> [Option<f64>; 2] {
+        ["name_tag_distance", "below_name_distance"].map(|id| self.changed(by_id(id)?, by_id(id)?.default, &[]))
+    }
+
+    /// Those two as [`Attributes::to_json`] has them, for the copies other
+    /// computers draw, which are told nothing else of an entity's own.
+    pub fn name_distances_json(&self) -> Option<Value> {
+        let changed = self.name_distances();
+        let ids = ["name_tag_distance", "below_name_distance"];
+        let told = ids.into_iter().zip(changed).filter_map(|(id, at)| Some((id.to_string(), json!({"base": at?}))));
+        let told: serde_json::Map<String, Value> = told.collect();
+        (!told.is_empty()).then_some(Value::Object(told))
     }
 
     /// The command's changes as JSON (`{"max_health":{"base":30.0,

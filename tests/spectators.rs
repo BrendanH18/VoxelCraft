@@ -99,7 +99,7 @@ impl Game {
 
     /// One tick of what Ada sees through.
     fn follow(&mut self) {
-        self.players[0].1.follow_camera(&self.here, |_| None, false);
+        self.players[0].1.follow_camera(&self.overworld, &self.here, |_| None, false);
     }
 
     /// Puts a mob with its body across Ada's eye level, `ahead` of her.
@@ -120,11 +120,11 @@ fn a_click_sees_through_the_nearest_entity_in_reach() {
     let creeper = g.uid(MobKind::Creeper);
     assert_eq!(g.ada().camera, Some(Camera::Entity(MOB_VEHICLE | creeper)));
     // `ServerPlayer.tick`: with it from then on, until sneaking.
-    let (here, ada) = (&g.here, &mut g.players[0].1);
-    ada.follow_camera(here, |_| None, false);
+    let (world, here, ada) = (&g.overworld, &g.here, &mut g.players[0].1);
+    ada.follow_camera(world, here, |_| None, false);
     assert_eq!(ada.player.pos, ADA + DVec3::X * 2.0);
     assert!(ada.player.spectated_eye.is_some());
-    ada.follow_camera(here, |_| None, true);
+    ada.follow_camera(world, here, |_| None, true);
     assert_eq!((ada.camera, ada.player.spectated_eye, ada.player.spectated_from), (None, None, None));
 }
 
@@ -283,13 +283,13 @@ fn the_view_is_along_the_head() {
     (zombie.yaw, zombie.body_yaw) = (1.0, 1.0);
     (zombie.head_yaw, zombie.head_pitch) = (0.5, -0.25);
     let at = zombie.pos;
-    let Game { here, players, .. } = &mut g;
+    let Game { overworld: world, here, players, .. } = &mut g;
     let ada = &mut players[0].1;
-    ada.follow_camera(here, |_| None, false);
+    ada.follow_camera(world, here, |_| None, false);
     assert_eq!(ada.player.pos, at);
     let (yaw, pitch) = (ada.player.yaw.rem_euclid(std::f32::consts::TAU), ada.player.pitch);
     assert!((yaw - 1.5).abs() < 1e-4 && (pitch + 0.25).abs() < 1e-4, "{yaw} {pitch}");
-    ada.follow_camera(here, |_| None, true);
+    ada.follow_camera(world, here, |_| None, true);
     assert_eq!(ada.camera, None, "sneaking lets go");
 }
 
@@ -327,4 +327,24 @@ fn a_rearing_polar_bear_is_seen_and_seen_through_at_its_height() {
     g.follow();
     let level = g.ada().player.spectated_eye.unwrap();
     assert!((reared - 2.0 * level).abs() < 1e-9, "{reared} and {level}");
+}
+
+/// v1.14 leftovers, second review: a respawn and a return to the game make
+/// a new `ServerPlayer`, whose camera is itself.
+#[test]
+fn a_new_body_sees_with_its_own_eyes() {
+    let mut g = Game::new();
+    g.mob(MobKind::Zombie, 2.0);
+    assert!(g.click());
+    g.follow();
+    g.ada().respawn(ADA, 0.0, false);
+    assert_eq!((g.ada().camera, g.ada().player.pos), (None, ADA));
+
+    let mut agent = voxelcraft::agent::Agent::new(ADA);
+    agent.session.set_mode(GameMode::Spectator);
+    agent.session.camera = Some(Camera::Entity(MOB_VEHICLE | g.uid(MobKind::Zombie)));
+    agent.session.follow_camera(&g.overworld, &g.here, |_| None, false);
+    assert!(agent.session.player.spectated_eye.is_some());
+    agent.disconnect(&g.overworld, &mut g.here);
+    assert_eq!((agent.session.camera, agent.session.player.spectated_eye), (None, None));
 }

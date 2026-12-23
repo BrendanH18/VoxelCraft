@@ -425,6 +425,8 @@ impl Server<'_> {
             crate::spectating::Seen::Player(id) => {
                 Target::Player(self.players.iter().position(|p| p.session.id == id)?)
             }
+            // Nothing is kept of what is gone in moments.
+            crate::spectating::Seen::TooFar | crate::spectating::Seen::Entity(Key::Passing(_)) => return None,
             crate::spectating::Seen::Entity(key) => {
                 Target::Entity(self.levels.iter().position(|l| l.dimension == dimension)?, key)
             }

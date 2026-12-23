@@ -11,6 +11,7 @@ use crate::world::block::Block;
 
 use super::{Container, Game};
 use crate::entity::PlayerId;
+use crate::entity::targets::Key;
 use crate::inventory::Stack;
 
 /// Dropped items farther away than this aren't drawn.
@@ -206,10 +207,11 @@ impl Game {
     /// Spinning, bobbing models for nearby dropped items: a small cube for
     /// blocks, a flat icon for everything else, with extra copies for
     /// bigger stacks.
-    pub(super) fn item_models(&self, alpha: f64, camera: DVec3) -> Vec<BlockModel> {
+    pub(super) fn item_models(&self, alpha: f64, camera: DVec3, through: Option<Key>) -> Vec<BlockModel> {
         let mut out = Vec::new();
-        for item in &self.mobs.entities.items {
-            if item.pos.distance_squared(self.session.player.pos) > DRAW_DIST * DRAW_DIST {
+        for (i, item) in self.mobs.entities.items.iter().enumerate() {
+            let far = item.pos.distance_squared(self.session.player.pos) > DRAW_DIST * DRAW_DIST;
+            if far || through == Some(Key::Item(i)) {
                 continue;
             }
             let pos = item.previous_pos.lerp(item.pos, alpha);

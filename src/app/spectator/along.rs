@@ -98,9 +98,7 @@ impl Game {
                     None => continue,
                 },
             };
-            session.camera = None;
-            session.player.spectated_eye = None;
-            session.player.spectated_from = None;
+            session.reset_camera();
             if alone {
                 (session.player.yaw, session.player.pitch) = (yaw, pitch);
                 travels.push((id, to, pos));

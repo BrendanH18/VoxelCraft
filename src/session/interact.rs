@@ -428,6 +428,12 @@ impl PlayerSession {
         if self.player.hands_busy {
             return Err("hands are busy steering");
         }
+        if !self.mode.can_interact() {
+            // No item use, statistics, vibration or unlock sound for a
+            // spectator: only what it can look into.
+            let used = self.spectator_use(world, entities, ctx.spare_block).ok_or("player cannot use items now")?;
+            return Ok(Some(Use { player: self.id, used, tool_broken: None, off_hand: false }));
+        }
         // v1.7 Track 5 (DEF-03): `Minecraft.startUseItem` and `mayInteract`:
         // an entity or block under the crosshair outside the world border
         // takes no use, and nothing else is used in its place.
@@ -438,17 +444,6 @@ impl PlayerSession {
         };
         if outside {
             return Err("that is outside the world border");
-        }
-        if !self.mode.can_interact() {
-            // ServerPlayerGameMode.useItemOn visits only the menu provider
-            // for a spectator. No item use, statistics, vibration or unlock
-            // sound. A blocked chest doesn't offer a menu in the first place.
-            let denied = "player cannot use items now";
-            let (cell, block) =
-                self.spectator_opens(world).filter(|_| !ctx.spare_block && mob.is_none()).ok_or(denied)?;
-            let used =
-                if world.may_unlock(cell, None, true) { Used::Screen { cell, block } } else { Used::LootPending };
-            return Ok(Some(Use { player: self.id, used, tool_broken: None, off_hand: false }));
         }
         // v1.13 Track 5: a mod can refuse the click, here if the button's own
         // press didn't ask already.
@@ -463,14 +458,34 @@ impl PlayerSession {
         result
     }
 
-    /// `BlockBehaviour.showAsInteractableInSpectatorMode`, for the screens
-    /// a spectator can look into here: the storage block under the crosshair.
+    /// What a spectator's click looks into, and nothing else does: the
+    /// entity under the crosshair if it is a `MenuProvider`
+    /// (`Player.interactOn`), else the block's (`useItemOn`). An entity
+    /// without a screen, such as a donkey, takes the click all the same.
+    fn spectator_use(&self, world: &World, entities: &Entities, spare_block: bool) -> Option<Used> {
+        use crate::spectating::{Seen, menu_vehicle, seen};
+        if let Some(seen) = seen(world, entities, self, std::iter::empty::<((), &Self)>()) {
+            let Seen::Entity(key) = seen else { return None };
+            let id = menu_vehicle(entities, key)?;
+            let inside = world.border.contains_block(entities.cart(id)?.pos.floor().as_ivec3());
+            return inside.then_some(Used::OpenVehicle(id));
+        }
+        let (cell, block) = self.spectator_opens(world).filter(|_| !spare_block)?;
+        if !world.border.contains_block(cell) {
+            return None;
+        }
+        if crate::world::workstations::lectern(block.0).is_some() {
+            return Some(Used::Lectern { cell });
+        }
+        Some(if world.may_unlock(cell, None, true) { Used::Screen { cell, block } } else { Used::LootPending })
+    }
+
+    /// `BlockBehaviour.showAsInteractableInSpectatorMode`, for a block with
+    /// a screen a spectator can look into: the one under the crosshair.
     pub fn spectator_opens(&self, world: &World) -> Option<(IVec3, Block)> {
         let (cell, _) = self.block_target(world)?;
-        let block = world.get_block(cell).filter(|&b| crate::world::chest::is_chest(b))?;
-        let opens = world.chest(cell).is_some()
-            && (crate::world::double_chest::state(block).is_none() || world.chest_opens(cell));
-        opens.then_some((cell, block))
+        let block = world.get_block(cell).filter(|&b| crate::content::interaction::has_menu(world, cell, b))?;
+        Some((cell, block))
     }
 
     fn use_held_picked(

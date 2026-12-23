@@ -137,11 +137,15 @@ impl Game {
                     page.saturating_sub(1)
                 };
                 if next != page {
+                    // `PageButton.playDownSound`.
+                    self.audio.env(Cue::BookPageTurn, None);
+                    let looks = |b: &super::super::agents::Bot| !b.agent.session.mode.can_interact();
+                    if lectern.is_some() && self.agents.players.get(name).is_some_and(looks) {
+                        return true;
+                    }
                     if let Menu::Book { page, .. } = menu {
                         *page = next;
                     }
-                    // `PageButton.playDownSound`.
-                    self.audio.env(Cue::BookPageTurn, None);
                     if let Some(pos) = lectern
                         && let Some(bot) = self.agents.players.get_mut(name)
                         && let Err(e) = bot.agent.session.turn_lectern_page(&mut self.world, pos, next as i64)

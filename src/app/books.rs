@@ -525,11 +525,11 @@ impl Screen<Game> for BookView {
         let count = self.count.max(1);
         let mut out = page_buttons(sw, ViewId::Back, ViewId::Forward, self.page > 0, self.page + 1 < count);
         let top = IMAGE + 4.0;
-        if self.lectern.is_some() {
-            // `LecternScreen.createMenuControls`: Done and Take Book.
+        if self.lectern.is_some() && game.session.mode.can_build() {
+            // `LecternScreen.createMenuControls`: Done and Take Book, or
+            // only Done for who can't build.
             out.push(Widget::button(ViewId::Done, [cx - 100.0, top, 98.0, BUTTON_H], "Done"));
-            let may_build = game.session.mode.can_build();
-            out.push(Widget::button(ViewId::Take, [cx + 2.0, top, 98.0, BUTTON_H], "Take Book").enabled(may_build));
+            out.push(Widget::button(ViewId::Take, [cx + 2.0, top, 98.0, BUTTON_H], "Take Book"));
         } else {
             out.push(Widget::button(ViewId::Done, [cx - 100.0, top, 200.0, BUTTON_H], "Done"));
         }
@@ -550,11 +550,15 @@ impl Screen<Game> for BookView {
             ViewId::Done => return self.back(game),
         };
         if page != self.page {
-            self.page = page;
             // v1.0 second gap round R15: `PageButton.playDownSound`, the
             // page turn as a UI sound (a lectern also plays level event
             // 1043 at the block for everyone near).
             game.audio.env(voxelcraft::env_cues::Cue::BookPageTurn, None);
+            // A spectator's press turns no lectern's page.
+            if self.lectern.is_some() && !game.session.mode.can_interact() {
+                return Step::Stay;
+            }
+            self.page = page;
             if let Some(pos) = self.lectern {
                 game.lectern_page(pos, page);
             }

@@ -294,21 +294,30 @@ impl PlayerSession {
         self.vitals.attributes.value(d, 4.5, &own)
     }
 
+    /// `ServerPlayer.setCamera(null)`: back to its own eyes, which look
+    /// their own way at once.
+    pub fn reset_camera(&mut self) {
+        self.camera = None;
+        let p = &mut self.player;
+        (p.spectated_eye, p.spectated_from, p.spectated_player) = (None, None, None);
+    }
+
     /// v1.7 Track 6: `ServerPlayer.tick`'s camera: a spectator watching an
     /// entity is put where it is, looking where it looks; it lets go when
     /// the entity is gone, the player sneaks (`wantsToStopRiding`) or
-    /// leaves Spectator mode. `players` finds another player's feet, Java
-    /// rotation and eye height.
+    /// leaves Spectator mode. `players` finds another player.
     pub fn follow_camera(
         &mut self,
+        world: &crate::world::World,
         entities: &crate::entity::Entities,
-        players: impl Fn(PlayerId) -> Option<(DVec3, [f64; 2], f64)>,
+        players: impl Fn(PlayerId) -> Option<crate::spectating::Watched>,
         sneaking: bool,
     ) {
         use crate::commands::riding::Camera;
         // v1.8 Track 6: the view is the watched entity's eyes.
         self.player.spectated_eye = None;
         self.player.spectated_from = None;
+        self.player.spectated_player = None;
         let Some(camera) = self.camera else { return };
         if self.mode != GameMode::Spectator || sneaking {
             self.camera = None;
@@ -316,11 +325,14 @@ impl PlayerSession {
         }
         let at = match camera {
             // v1.14 Track 9: from their eyes, crouching or gliding too.
-            Camera::Player(id) => players(id).map(|(pos, look, eye)| ((pos, look), Some(eye))),
-            _ => camera.key(entities).and_then(|k| {
-                let at = entities.seen_placement(k)?;
+            Camera::Player(id) => players(id).map(|w| {
+                self.player.spectated_player = Some(w.view);
+                ((w.feet, w.look), Some(w.eye_height))
+            }),
+            _ => camera.key(world, entities).and_then(|k| {
+                let at = crate::spectating::placement(world, entities, k)?;
                 // v1.14 Track 9: along a mob's head, as Java's camera looks.
-                let look = crate::spectating::view_rotation(entities, k, 1.0)?;
+                let look = crate::spectating::view_rotation(world, entities, k, 1.0)?;
                 Some(((at.pos, look), Some(at.eye_height)))
             }),
         };
@@ -765,6 +777,8 @@ impl PlayerSession {
         // A stalactite that hit the body before respawning stays with it.
         self.stalactite = 0.0;
         self.respawns = self.respawns.wrapping_add(1);
+        // A new `ServerPlayer` sees with its own eyes.
+        self.reset_camera();
         self.player = Player::new(at);
         // R18: a respawned player has nothing stuck in it.
         self.player.stuck.seed = i64::from(self.id.0);

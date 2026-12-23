@@ -7,6 +7,7 @@
 pub(super) mod along;
 mod art;
 mod menu;
+mod portals;
 #[cfg(test)]
 mod tests;
 
@@ -19,13 +20,15 @@ use super::keys::Action;
 use super::{Game, GameMode};
 pub(in crate::app) use crate::render::SpectatorEffect as Effect;
 use crate::render::ui::{Ui, WHITE};
+use voxelcraft::camera::SeenPlayer;
 use voxelcraft::commands::riding::Camera;
 use voxelcraft::entity::holder::Uuid;
-use voxelcraft::entity::targets::Key;
+use voxelcraft::entity::targets::{Key, Watch};
 use voxelcraft::entity::{Entities, MobKind, PlayerId};
 use voxelcraft::session::PlayerSession;
 use voxelcraft::simulation::interpolated_eye;
-use voxelcraft::spectating;
+use voxelcraft::spectating::{self, Seen};
+use voxelcraft::world::World;
 
 pub(super) use menu::Bar;
 
@@ -88,13 +91,13 @@ impl Press {
 }
 
 /// `Minecraft.getCameraEntity` for `session`, when it isn't a player.
-pub(super) fn watched(session: &PlayerSession, entities: &Entities) -> Option<Key> {
-    session.camera?.key(entities)
+pub(super) fn watched(session: &PlayerSession, world: &World, entities: &Entities) -> Option<Key> {
+    session.camera?.key(world, entities)
 }
 
 /// The effect over a first-person view through `session`'s camera.
-pub(super) fn effect_of(session: &PlayerSession, entities: &Entities) -> Option<Effect> {
-    let Key::Mob(i) = watched(session, entities)? else { return None };
+pub(super) fn effect_of(session: &PlayerSession, world: &World, entities: &Entities) -> Option<Effect> {
+    let Key::Mob(i) = watched(session, world, entities)? else { return None };
     Effect::of(entities.mobs[i].kind)
 }
 
@@ -110,10 +113,26 @@ pub(super) fn shows_to(player: &PlayerSession, viewer: GameMode) -> bool {
 pub(super) fn camera_json(session: &PlayerSession) -> Option<Value> {
     let eye = session.player.spectated_eye;
     Some(match session.camera? {
-        Camera::Player(id) => json!({"eye": eye, "player": id.0}),
+        Camera::Player(id) => {
+            let seen = session.player.spectated_player;
+            json!({"eye": eye, "player": id.0, "speed": seen.map(|s| s.speed),
+                "use": seen.and_then(|s| s.using).map(|(item, ticks)| [u32::from(item.0), ticks])})
+        }
         Camera::Entity(id) => json!({"eye": eye, "entity": id}),
         Camera::Holder(_) | Camera::Watch(_) => json!({"eye": eye}),
     })
+}
+
+/// What a guest whose view is through something without a number tells its
+/// copies apart by, added to its [`camera_json`]: the kind and the place, as
+/// this snapshot's own lists have them.
+pub(super) fn point_out(snapshot: &mut Value, session: &PlayerSession, world: &World, entities: &Entities) {
+    if let Some(camera @ (Camera::Holder(_) | Camera::Watch(_))) = session.camera
+        && let Some(key) = camera.key(world, entities)
+        && let Some(at) = spectating::placement(world, entities, key)
+    {
+        snapshot["self"]["camera"]["of"] = json!([spectating::kind(world, entities, key), at.pos.to_array()]);
+    }
 }
 
 /// [`camera_json`] back, on the guest.
@@ -123,12 +142,19 @@ fn camera_from_json(v: &Value) -> Option<(Camera, Option<f64>)> {
         (false, ..) => return None,
         (_, Some(player), _) => Camera::Player(PlayerId(player)),
         (_, _, Some(entity)) => Camera::Entity(entity),
-        // Something the guest can't tell from the others around it, so it
-        // stays in view.
+        // Something without a number: [`Game::find_seen_through`].
         _ => Camera::Holder(Uuid(1)),
     };
     let eye = v["eye"].as_f64().filter(|e| e.is_finite() && (0.0..=64.0).contains(e));
     Some((camera, eye))
+}
+
+/// The player it sees through, for the guest's field of view.
+fn seen_player_from_json(v: &Value) -> Option<SeenPlayer> {
+    let speed = v["speed"].as_f64().filter(|s| (0.0..=1024.0).contains(s))? as f32;
+    let using = v["use"][0].as_u64().and_then(|n| u16::try_from(n).ok()).map(Item);
+    let ticks = v["use"][1].as_u64().and_then(|n| u32::try_from(n).ok());
+    Some(SeenPlayer { speed, using: using.zip(ticks) })
 }
 
 impl Game {
@@ -138,7 +164,7 @@ impl Game {
 
     /// `Minecraft.getCameraEntity`, if it isn't the player or another one.
     pub(super) fn camera_entity(&self) -> Option<Key> {
-        watched(&self.session, &self.mobs.entities)
+        watched(&self.session, &self.world, &self.mobs.entities)
     }
 
     /// Where the keyboard player sees from, `alpha` of the way through a
@@ -172,8 +198,11 @@ impl Game {
                 (bot.agent.previous_pos, bot.agent.session.player.pos)
             }
             camera => {
-                let key = camera.key(entities)?;
-                (spectating::place_before(entities, key)?, entities.target_placement(key)?.pos)
+                let key = camera.key(&self.world, entities)?;
+                (
+                    spectating::place_before(&self.world, entities, key)?,
+                    spectating::placement(&self.world, entities, key)?.pos,
+                )
             }
         };
         Some(interpolated_eye(before, now, alpha))
@@ -184,8 +213,9 @@ impl Game {
     pub(super) fn view_look(&self, session: &PlayerSession, alpha: f32) -> Vec3 {
         let own = &session.player;
         let entities = &self.mobs.entities;
-        let mob = watched(session, entities).filter(|k| matches!(k, Key::Mob(_)) && own.spectated_eye.is_some());
-        match mob.and_then(|key| spectating::view_rotation(entities, key, alpha)) {
+        let mob =
+            watched(session, &self.world, entities).filter(|k| matches!(k, Key::Mob(_)) && own.spectated_eye.is_some());
+        match mob.and_then(|key| spectating::view_rotation(&self.world, entities, key, alpha)) {
             Some(rotation) => super::debug::looking(rotation).as_vec3(),
             None => own.view_forward(alpha),
         }
@@ -194,14 +224,15 @@ impl Game {
     /// The effect over the keyboard player's view now.
     pub(super) fn spectator_effect(&self) -> Option<Effect> {
         let shown = self.camera.first_person() && !self.spectator.plain;
-        shown.then(|| effect_of(&self.session, &self.mobs.entities)).flatten()
+        shown.then(|| effect_of(&self.session, &self.world, &self.mobs.entities)).flatten()
     }
 
     /// What this view leaves out: the entity whose eyes it is from
-    /// (`LevelRenderer.extractVisibleEntities`).
-    pub(super) fn hide_seen_through(&mut self) {
+    /// (`LevelRenderer.extractVisibleEntities`), its shadow too.
+    pub(super) fn hide_seen_through(&mut self) -> Option<Key> {
         let key = self.camera_entity().filter(|_| self.camera.first_person());
         self.mobs.entities.seen_through = key;
+        key
     }
 
     /// Once a frame.
@@ -326,16 +357,74 @@ impl Game {
         Some(ours && self.with_command_server(who, |server, i| server.spectator_click(i)).unwrap_or(false))
     }
 
+    /// A spectator's use button, `who` as above: whether nothing is left
+    /// for its hands, because a player or something out of reach is before
+    /// what they would open or the click was a portal's ([`portals`]).
+    pub(super) fn spectator_use(&mut self, who: Option<&str>) -> bool {
+        let session = match who {
+            None => &self.session,
+            Some(name) => match self.agents.players.get(name) {
+                Some(bot) => &bot.agent.session,
+                None => return false,
+            },
+        };
+        if session.mode != GameMode::Spectator {
+            return false;
+        }
+        match self.spectator_sees(session, who) {
+            Some(Seen::Player(()) | Seen::TooFar) => true,
+            Some(Seen::Entity(_)) => false,
+            None => self.spectator_click_portal(who),
+        }
+    }
+
+    /// The entity or player `session`'s crosshair is on; `me` is `None`
+    /// for the keyboard player.
+    fn spectator_sees(&self, session: &PlayerSession, me: Option<&str>) -> Option<Seen<()>> {
+        let host = (self.host_here() && me.is_some()).then_some(&self.session);
+        let agents = self.agents.players.iter().filter(|(n, b)| b.active && Some(n.as_str()) != me);
+        let others = host.into_iter().chain(agents.map(|(_, b)| &b.agent.session)).map(|s| ((), s));
+        spectating::seen(&self.world, &self.mobs.entities, session, others)
+    }
+
     /// `Hud.canRenderCrosshairForSpectator`: only on something whose
     /// screen a spectator can open.
     pub(super) fn spectator_crosshair(&self, session: &PlayerSession, me: Option<&str>) -> bool {
-        if session.spectator_opens(&self.world).is_none() {
-            return false;
+        match self.spectator_sees(session, me) {
+            Some(Seen::Entity(key)) => spectating::menu_vehicle(&self.mobs.entities, key).is_some(),
+            Some(Seen::Player(()) | Seen::TooFar) => false,
+            None => self.spectator_block(session),
         }
-        let host = (self.has_host() && me.is_some()).then_some(&self.session);
-        let agents = self.agents.players.iter().filter(|(n, b)| b.active && Some(n.as_str()) != me);
-        let others = host.into_iter().chain(agents.map(|(_, b)| &b.agent.session)).map(|s| ((), s));
-        spectating::seen(&self.world, &self.mobs.entities, session, others).is_none()
+    }
+
+    /// `GameRenderer.showAsInteractableInSpectatorMode`: a menu's block or a
+    /// portal's.
+    pub(super) fn spectator_block(&self, session: &PlayerSession) -> bool {
+        session.spectator_opens(&self.world).is_some() || self.spectator_portal(session).is_some()
+    }
+
+    /// `GameRenderer.shouldRenderBlockOutline` for a spectator: on a block
+    /// its click does something to. The view through another player goes by
+    /// that player's `Abilities.mayBuild`, which stays true in a client's
+    /// picture of anybody else, and any other entity's has no outline.
+    pub(super) fn spectator_outline(&self, session: &PlayerSession, me: Option<&str>) -> bool {
+        let aims = match session.camera {
+            None => self.spectator_block(session),
+            Some(camera) => matches!(camera, Camera::Player(_)),
+        };
+        aims && self.spectator_sees(session, me).is_none()
+    }
+
+    /// `Hud.getPlayerVehicleWithHealth`: what `session` rides, or whoever
+    /// its view is through.
+    pub(super) fn view_vehicle(&self, session: &PlayerSession) -> Option<u32> {
+        let rider = match session.camera {
+            None => session,
+            Some(Camera::Player(id)) if id == self.session.id => &self.session,
+            Some(Camera::Player(id)) => &self.agents.players.values().find(|b| b.id == id && b.active)?.agent.session,
+            Some(_) => return None,
+        };
+        rider.player.vehicle
     }
 
     /// The keyboard player's menu, over the hotbar's place.
@@ -373,6 +462,18 @@ impl Game {
         ui.styled(tx, ty, &shown.action, white);
     }
 
+    /// [`point_out`]'s entity, once the snapshot's lists are this guest's:
+    /// its view leaves that one out and moves with it.
+    pub(super) fn find_seen_through(&mut self, v: &Value) {
+        let place = |i: usize| v["of"][1][i].as_f64().filter(|n| n.is_finite());
+        if let (Some(kind), Some(x), Some(y), Some(z)) = (v["of"][0].as_str(), place(0), place(1), place(2))
+            && self.session.camera.is_some()
+            && let Some(key) = spectating::copy_of(&self.world, &self.mobs.entities, kind, DVec3::new(x, y, z))
+        {
+            self.session.camera = Some(Camera::Watch(Watch::Place(key)));
+        }
+    }
+
     /// A LAN guest takes from its host what it sees through: the host
     /// moves and turns it with that entity (`ServerPlayer.tick`).
     pub(super) fn receive_camera(&mut self, own: &mut PlayerSession, v: &Value) {
@@ -381,6 +482,7 @@ impl Game {
         if let Some((_, eye)) = taken {
             own.player.keep_view(&self.session.player);
             own.player.spectated_eye = eye;
+            own.player.spectated_player = seen_player_from_json(v);
             own.player.spectated_from = Some([self.session.player.yaw, self.session.player.pitch]);
         }
         // The wheel is this side's: a snapshot from before it turned

@@ -183,7 +183,7 @@ const SEARCH_RADIUS: i32 = 16;
 
 /// Java's `EntityDimensions` of a collision shape: width and height, as
 /// floats.
-fn java_size(shape: crate::physics::Shape) -> (f64, f64) {
+pub(super) fn java_size(shape: crate::physics::Shape) -> (f64, f64) {
     (f64::from((shape.half_width * 2.0) as f32), f64::from(shape.height as f32))
 }
 
@@ -201,6 +201,8 @@ pub(super) enum Arrival {
     Respawn,
     /// Back from the dead to the Nether respawn anchor at this cell.
     Anchor(IVec3),
+    /// The same out of the End, alive: it keeps its charge.
+    AnchorAlive(IVec3),
     /// Into the End, on the obsidian platform, with `vel`: the motion the
     /// player entered the portal with, turned to face west
     /// ([`crate::world::portal::end_arrival_motion`], v1.0 gap Track 4c).
@@ -754,6 +756,7 @@ impl Game {
         self.arrival = Some(arrival);
         self.body.actions.reset();
         self.session.player.vel = DVec3::ZERO;
+        self.session.player.enter_level();
         let keeps_fall = match arrival {
             Arrival::Portal(_) | Arrival::PortalAt(..) => self.gamerules.nether_portal_keeps_fall(),
             Arrival::Command { .. } => true,
@@ -803,14 +806,15 @@ impl Game {
     /// Whether an arrival's search from `target` in `to` finds a portal
     /// ([`saved_portal_near`]). v1.0 final F11: a destination running in
     /// the background is asked directly; its save may be older.
-    fn portal_near(&self, to: Dimension, target: IVec3) -> bool {
-        match self.level_index(to) {
-            Some(i) => {
+    pub(super) fn portal_near(&self, to: Dimension, target: IVec3) -> bool {
+        // While a background level runs, the host's is held aside.
+        match self.levels.iter().chain(&self.across.held).find(|l| l.dimension == to) {
+            Some(level) => {
                 let radius = match to {
                     Dimension::Nether => crate::world::portal::NETHER_PORTAL_RADIUS,
                     _ => crate::world::portal::OVERWORLD_PORTAL_RADIUS,
                 };
-                self.levels[i].world.find_portal(target, radius).is_some()
+                level.world.find_portal(target, radius).is_some()
             }
             None => saved_portal_near(&self.storage, to, target),
         }
@@ -836,7 +840,7 @@ impl Game {
     /// vehicle along (`teleportCrossDimension`: the vehicle goes, and its
     /// passengers ride it again on arrival). A trip whose save failed puts
     /// it back.
-    fn depart(&mut self, to: Dimension, arrival: Arrival) -> bool {
+    pub(super) fn depart(&mut self, to: Dimension, arrival: Arrival) -> bool {
         if let Some(id) = self.session.player.vehicle
             && self.lan.client.is_none()
         {
@@ -947,7 +951,7 @@ impl Game {
             // once its chunk is in), else the set spawn point or the world
             // spawn, whose search loads what else it comes to.
             Arrival::Respawn => self.session.spawn_bed.or(self.session.spawn_point).unwrap_or(self.world_spawn),
-            Arrival::Anchor(anchor) => anchor,
+            Arrival::Anchor(anchor) | Arrival::AnchorAlive(anchor) => anchor,
         };
         let r = match arrival {
             Arrival::Portal(..) => SEARCH_RADIUS,
@@ -957,7 +961,7 @@ impl Game {
             // agents' respawns share, `PlayerSession::respawn_ground`).
             Arrival::Respawn if self.session.spawn_bed.is_some() => voxelcraft::session::BED_SEARCH_REACH,
             Arrival::Respawn | Arrival::SpawnTop { .. } | Arrival::Pearl { .. } | Arrival::Command { .. } => 0,
-            Arrival::Anchor(_) => 1,
+            Arrival::Anchor(_) | Arrival::AnchorAlive(_) => 1,
             Arrival::EndSpawn { .. } => 2,
             // Room for the gateway's arrival search and a new island.
             Arrival::Gateway { island: None, .. } => 6,
@@ -1063,8 +1067,11 @@ impl Game {
                 // `destroyBlock(pos, true)`, dropping what was there. The
                 // player faces west (`Direction.WEST.toYRot()`) and keeps
                 // their pitch (`Relative.X_ROT`) and motion (`Relative.DELTA`,
-                // turned with the yaw when they entered).
-                self.build_end_platform();
+                // turned with the yaw when they entered). A spectator finds
+                // the platform as it is.
+                if self.session.mode != voxelcraft::rules::GameMode::Spectator {
+                    self.build_end_platform();
+                }
                 let spawn = crate::world::end::SPAWN;
                 self.session.player.yaw = std::f32::consts::PI;
                 spawn.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)
@@ -1080,7 +1087,7 @@ impl Game {
                 self.session.player.pitch = 0.0;
                 at
             }
-            Arrival::Anchor(anchor) => match self.world.use_anchor_respawn(anchor) {
+            Arrival::Anchor(anchor) | Arrival::AnchorAlive(anchor) => match self.at_anchor(arrival, anchor) {
                 Some((at, yaw)) => {
                     self.session.player.yaw = yaw;
                     self.session.player.pitch = 0.0;
@@ -1088,7 +1095,10 @@ impl Game {
                 }
                 // Gone, out of charge or boxed in: the world spawn instead.
                 None => {
-                    self.session.spawn_anchor = None;
+                    // Only a respawn forgets it (`copyRespawnPosition`).
+                    if arrival == Arrival::Anchor(anchor) {
+                        self.session.spawn_anchor = None;
+                    }
                     self.show_popup("You have no home bed or charged respawn anchor, or it was obstructed");
                     if self.switch_dimension(Dimension::Overworld, Arrival::Respawn) {
                         return true;
@@ -1380,7 +1390,7 @@ impl Game {
     /// `EndPortalBlock.getPortalDestination`: into the End, on the obsidian
     /// platform facing west with the motion turned to match, or out of the
     /// End to the player's respawn point.
-    fn through_end_portal(&mut self) {
+    pub(super) fn through_end_portal(&mut self) {
         // v1.0 final Track F2: the host's vehicle leaving the End goes to
         // the world spawn's top, only once the host has seen the credits
         // (`Entity.canTeleport`).
@@ -1388,7 +1398,7 @@ impl Game {
         let (to, arrival) = match (self.dimension, riding) {
             (Dimension::End, Some(_)) if !self.credits_seen => return,
             (Dimension::End, Some(vel)) => (Dimension::Overworld, Arrival::SpawnTop { vel }),
-            (Dimension::End, None) => (Dimension::Overworld, Arrival::Respawn),
+            (Dimension::End, None) => self.home_trip(),
             _ => {
                 let p = &self.session.player;
                 let yaw = crate::knockback::java_yaw_degrees(p.yaw);
@@ -1397,6 +1407,23 @@ impl Game {
             }
         };
         self.depart(to, arrival);
+    }
+
+    /// `findRespawnPositionAndUseSpawnBlock` for a host who leaves the End
+    /// alive: the level of its respawn point, and how it arrives there.
+    pub(super) fn home_trip(&self) -> (Dimension, Arrival) {
+        match self.session.spawn_anchor {
+            Some(anchor) => (Dimension::Nether, Arrival::AnchorAlive(anchor)),
+            None => (Dimension::Overworld, Arrival::Respawn),
+        }
+    }
+
+    /// Where the host stands up beside its respawn anchor.
+    fn at_anchor(&mut self, arrival: Arrival, anchor: IVec3) -> Option<(DVec3, f32)> {
+        match arrival {
+            Arrival::AnchorAlive(_) => self.world.anchor_respawn(anchor),
+            _ => self.world.use_anchor_respawn(anchor),
+        }
     }
 
     /// v1.0 final Track F2: whether the host's vehicle can go through a

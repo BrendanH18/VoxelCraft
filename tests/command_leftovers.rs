@@ -534,20 +534,20 @@ fn spectate_watches_items_from_their_eyes() {
     g.entities.drop_reward(Stack::new(item("dirt"), 1), FEET + DVec3::new(0.0, 0.3, 5.0), DVec3::ZERO, PlayerId::HOST);
     assert!(g.ok("spectate @e[type=minecraft:item,limit=1]").starts_with("Now spectating "));
     let item_at = g.entities.items[0].pos;
-    let (ada, entities) = (&mut g.players[0].1, &g.entities);
-    ada.follow_camera(entities, |_| None, false);
+    let (ada, world, entities) = (&mut g.players[0].1, &g.world, &g.entities);
+    ada.follow_camera(world, entities, |_| None, false);
     assert_eq!(ada.player.pos, item_at);
     assert!(ada.player.eye_height() < 0.5, "an item's eyes are near the ground");
     // A zombie's eyes (1.74) are its own.
     g.entities.spawn(voxelcraft::entity::MobKind::Zombie, FEET + DVec3::X * 3.0);
     g.ok("spectate @e[type=minecraft:zombie,limit=1]");
-    let (ada, entities) = (&mut g.players[0].1, &g.entities);
-    ada.follow_camera(entities, |_| None, false);
+    let (ada, world, entities) = (&mut g.players[0].1, &g.world, &g.entities);
+    ada.follow_camera(world, entities, |_| None, false);
     assert!((ada.player.eye_height() - 1.74).abs() < 1e-6, "{}", ada.player.eye_height());
     // Ending it gives the player their own eyes back.
     g.ok("spectate");
-    let (ada, entities) = (&mut g.players[0].1, &g.entities);
-    ada.follow_camera(entities, |_| None, false);
+    let (ada, world, entities) = (&mut g.players[0].1, &g.world, &g.entities);
+    ada.follow_camera(world, entities, |_| None, false);
     assert!((ada.player.eye_height() - 1.62).abs() < 1e-6);
 }
 
@@ -563,14 +563,14 @@ fn spectate_stays_on_its_arrow_when_an_earlier_one_goes() {
     assert!(g.ok("spectate @e[type=minecraft:arrow,sort=furthest,limit=1]").starts_with("Now spectating "));
     let far = g.entities.arrows[1].pos;
     g.entities.arrows.remove(0);
-    let (ada, entities) = (&mut g.players[0].1, &g.entities);
-    ada.follow_camera(entities, |_| None, false);
+    let (ada, world, entities) = (&mut g.players[0].1, &g.world, &g.entities);
+    ada.follow_camera(world, entities, |_| None, false);
     assert_eq!(ada.player.pos, far);
     assert!(ada.camera.is_some());
     g.entities.arrows.clear();
     g.entities.shoot_arrow(FEET + DVec3::new(2.0, 1.0, 0.0), DVec3::X, 1.0, true);
-    let (ada, entities) = (&mut g.players[0].1, &g.entities);
-    ada.follow_camera(entities, |_| None, false);
+    let (ada, world, entities) = (&mut g.players[0].1, &g.world, &g.entities);
+    ada.follow_camera(world, entities, |_| None, false);
     assert!(ada.camera.is_none(), "another arrow in its place is not it");
 }
 
@@ -915,4 +915,25 @@ fn a_packs_template_tag_and_predicate_name_the_new_states() {
         }
     }
     let _ = std::fs::remove_dir_all(&world);
+}
+
+/// v1.14 leftovers, second review: `ServerPlayer.setCamera(null)`, by
+/// `/spectate` without a target and by `/tp` (`teleportTo`'s `resetCamera`):
+/// the eyes and the look are the player's own at once.
+#[test]
+fn a_view_ended_by_command_leaves_nothing_of_it() {
+    let mut g = Game::new();
+    g.players[0].1.mode = voxelcraft::rules::GameMode::Spectator;
+    g.entities.spawn(voxelcraft::entity::MobKind::Zombie, FEET + DVec3::X * 3.0);
+    for command in ["spectate", "tp @s ~ ~5 ~"] {
+        g.ok("spectate @e[type=minecraft:zombie,limit=1]");
+        let (ada, world, entities) = (&mut g.players[0].1, &g.world, &g.entities);
+        ada.follow_camera(world, entities, |_| None, false);
+        assert!(ada.player.spectated_eye.is_some() && ada.player.spectated_from.is_some());
+        g.ok(command);
+        let ada = &g.players[0].1;
+        assert!(ada.camera.is_none(), "{command}");
+        assert_eq!((ada.player.spectated_eye, ada.player.spectated_from), (None, None), "{command}");
+        assert_eq!(ada.player.view_forward(0.0), ada.player.forward());
+    }
 }

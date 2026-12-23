@@ -981,7 +981,9 @@ fn player_row(
         "in_body":[s.player.stuck.arrows, s.player.stuck.stingers],
         "fire":s.vitals.burning(),
         // R11f: the parrots on the shoulders, by variant.
-        "shoulders":s.shoulders.view()})
+        "shoulders":s.shoulders.view(),
+        // v1.14 leftovers: how far off their name shows.
+        "attributes":s.vitals.attributes.name_distances_json()})
 }
 /// v1.0 round 2 R1: a sleeper's bed facing (`getBedOrientation`) as its x and z steps.
 fn bed_json(player: &crate::player::Player) -> Value {
@@ -1058,8 +1060,8 @@ fn apply(agent: &mut Agent, v: &Value) {
     agent.session.vitals.time_since_rest = v["time_since_rest"].as_u64().unwrap_or(0).min(i32::MAX as u64) as u32;
     agent.session.vitals.totems_used = v["totems"].as_u64().unwrap_or(0) as u32;
     agent.session.vitals.ticks_frozen = v["ticks_frozen"].as_u64().unwrap_or(0).min(140) as u16;
-    // v1.8 Track 6: the host's `/attribute` changes (none from older hosts
-    // and in other players' lite states).
+    // v1.8 Track 6: the host's `/attribute` changes (none from older hosts;
+    // in other players' lite states only what their name tags read).
     agent.session.vitals.attributes.load(crate::entity::attributes::Attributes::from_json(&v["attributes"]));
     agent.session.vitals.cooldowns = crate::simulation::cooldowns::Cooldowns::from_json(&v["cooldowns"]);
     if let Some(effects) = v["effects"].as_str() {
@@ -1887,7 +1889,10 @@ impl Game {
     /// v1.0 Track 9: the vehicle stores LAN peers have open.
     pub(super) fn open_vehicles(&self) -> impl Iterator<Item = u32> + '_ {
         // v1.10 Track 1: of the guests in the level swapped in.
-        let here = |p: &&Peer| p.profile.as_ref().is_some_and(|n| self.agents.players.contains_key(n));
+        let here = |p: &&Peer| {
+            let bot = p.profile.as_ref().and_then(|n| self.agents.players.get(n));
+            bot.is_some_and(|b| b.agent.session.mode.can_interact())
+        };
         self.lan.peers.iter().filter(|p| p.open).filter(here).filter_map(|p| match p.body.container() {
             Container::Minecart(id) => Some(id),
             _ => None,
@@ -1931,10 +1936,7 @@ impl Game {
         }
         let Some(bot) = self.agents.players.get_mut(&name) else { return };
         let session = &mut bot.agent.session;
-        if session.vitals.is_dead()
-            || (!session.mode.can_interact()
-                && !matches!(container, Container::Chest(p) if self.world.may_unlock(p, None, true)))
-        {
+        if session.vitals.is_dead() || (!session.mode.can_interact() && !container.spectators_see(&self.world)) {
             return;
         }
         let present = match container {
@@ -2433,6 +2435,12 @@ impl Game {
         let Some(name) = peer.profile.clone() else { return };
         let Some(session) = self.agents.players.get(&name).map(|b| &b.agent.session) else { return };
         if !session.mode.can_interact()
+            && decode_slot(encoded, peer.body.container, session.mode, 0) == Some(SlotRef::BeaconCancel)
+        {
+            self.peer_close(peer);
+            return;
+        }
+        if !session.mode.can_interact()
             || !peer.body.container.still_valid(session, &self.world, &self.mobs.entities)
             || session.vitals.is_dead()
         {
@@ -2559,6 +2567,9 @@ impl Game {
                 for (bit, pressed) in transitions {
                     // v1.14 Track 9: a spectator's click.
                     if bit == 8 && pressed && self.spectator_attack(Some(&name)).is_some() {
+                        continue;
+                    }
+                    if bit != 8 && pressed && self.spectator_use(Some(&name)) {
                         continue;
                     }
                     let done = if bit == 8 {
@@ -3261,8 +3272,8 @@ impl Game {
             });
             // Everyone but this client itself (it has its own full state).
             let others: Vec<&Value> = players.iter().filter(|p| p["id"] != bot.id.0).collect();
-            let snapshot = json!({"sequence":peer.applied,"self":state(&bot.agent,name),"players":others,"time":self.day_time,"end_clock":self.end_clock,"rain":self.weather.raining,"rain_strength":self.weather.strength,"thunder":self.weather.thundering,"dimension":self.dimension.name(),"seed":self.world.generator.seed,"view":view,"open":peer.open,"container":container,"grid_size":bot.agent.grid.size,"mobs":mobs,"carts":carts,"items":items,"decor":decor,"arrows":arrows,"extras":extras,"falling":falling,"sounds":sounds,"loops":loops,"effects":effects,"cracks":cracks,"wood":wood,"sign_edit":sign_edit});
-            let mut snapshot = snapshot;
+            let mut snapshot = json!({"sequence":peer.applied,"self":state(&bot.agent,name),"players":others,"time":self.day_time,"end_clock":self.end_clock,"rain":self.weather.raining,"rain_strength":self.weather.strength,"thunder":self.weather.thundering,"dimension":self.dimension.name(),"seed":self.world.generator.seed,"view":view,"open":peer.open,"container":container,"grid_size":bot.agent.grid.size,"mobs":mobs,"carts":carts,"items":items,"decor":decor,"arrows":arrows,"extras":extras,"falling":falling,"sounds":sounds,"loops":loops,"effects":effects,"cracks":cracks,"wood":wood,"sign_edit":sign_edit});
+            super::spectator::point_out(&mut snapshot, &bot.agent.session, &self.world, &self.mobs.entities);
             snapshot["copper_golem_statues"] = json!(self.world.copper_golem_statues_near(here));
             // v1.5 Track 4: a command block edit screen to open (a wire
             // addition; the protocol number is the integrator's).
@@ -3456,6 +3467,7 @@ impl Game {
         self.lan.predicted_horn = None;
         self.lan.lectern = None;
         self.lan.ready = false;
+        self.session.player.enter_level();
         self.mobs.entities = crate::entity::Entities::new(seed);
     }
     fn sample_lan_input(&mut self) -> Input {
@@ -3716,6 +3728,9 @@ impl Game {
         self.session.player = own.session.player;
         self.session.player.yaw = yaw;
         self.session.player.pitch = pitch;
+        if respawned {
+            self.session.player.enter_level();
+        }
         self.session.mode = own.session.mode;
         self.session.camera = own.session.camera;
         self.session.inventory = self.lan.inventory.current.clone();
@@ -4226,6 +4241,7 @@ impl Game {
                 }
             }
         }
+        self.find_seen_through(&snapshot["self"]["camera"]);
         if self.session.vitals.is_dead() {
             self.set_grab(false);
         } else if was_dead {

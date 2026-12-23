@@ -569,9 +569,9 @@ impl Pads {
     }
 
     /// v1.0 Track 9: the vehicle stores the seats have open.
-    pub(super) fn open_vehicles(&self) -> impl Iterator<Item = u32> + '_ {
+    pub(super) fn open_vehicles(&self) -> impl Iterator<Item = (&str, u32)> + '_ {
         self.seats.iter().filter_map(|s| match s.menu {
-            Some(Menu::Items { tab: Tab::Vehicle(id), .. }) => Some(id),
+            Some(Menu::Items { tab: Tab::Vehicle(id), .. }) => Some((s.name.as_str(), id)),
             _ => None,
         })
     }
@@ -1029,7 +1029,7 @@ impl Game {
     }
 
     /// One menu press. Returns whether the player left the game.
-    fn pad_nav(&mut self, name: &str, nav: Nav) -> bool {
+    pub(super) fn pad_nav(&mut self, name: &str, nav: Nav) -> bool {
         let Some(i) = self.pads.seats.iter().position(|s| s.name == name) else { return false };
         let Some(mut menu) = self.pads.seats[i].menu else { return false };
         let tab = match menu {

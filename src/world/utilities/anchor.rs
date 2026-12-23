@@ -43,12 +43,20 @@ impl World {
     /// and the player stands there facing it. `None` sends them to the
     /// world spawn instead.
     pub fn use_anchor_respawn(&mut self, anchor: IVec3) -> Option<(DVec3, f32)> {
+        let found = self.anchor_respawn(anchor)?;
+        let charges = self.get_block(anchor).and_then(anchor_charges)?;
+        self.set_block(anchor, respawn_anchor(charges - 1));
+        Some(found)
+    }
+
+    /// The same without using a charge, as a player who leaves the End alive
+    /// goes there (`findRespawnPositionAndUseSpawnBlock(false, ..)`).
+    pub fn anchor_respawn(&self, anchor: IVec3) -> Option<(DVec3, f32)> {
         if self.generator.dimension != Dimension::Nether {
             return None;
         }
-        let charges = self.get_block(anchor).and_then(anchor_charges).filter(|&c| c > 0)?;
+        self.get_block(anchor).and_then(anchor_charges).filter(|&c| c > 0)?;
         let at = stand_up(self, anchor)?;
-        self.set_block(anchor, respawn_anchor(charges - 1));
         Some((at, dismount::look_at_bed(at, anchor)))
     }
 }

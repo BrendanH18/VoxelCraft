@@ -290,7 +290,7 @@ impl Game {
                 let other = self.agents.players.iter().find(|(_, b)| b.id == id);
                 other.map_or_else(own, |(name, _)| waypoints::player_uuid(name))
             }
-            Some(camera) => match camera.key(&self.mobs.entities) {
+            Some(camera) => match camera.key(&self.world, &self.mobs.entities) {
                 Some(voxelcraft::entity::targets::Key::Mob(i)) => self.mobs.entities.mobs[i].uuid,
                 _ => own(),
             },

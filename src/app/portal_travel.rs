@@ -534,6 +534,8 @@ impl Game {
                                 ticket_at = Some(at);
                                 Some(self.world.portal_rect(at))
                             }
+                            // `getExitPortal` builds a spectator none.
+                            None if trip.spectator => None,
                             None => self.world.create_portal(trip.target, trip.along_x).map(|r| (r, trip.along_x)),
                         }
                     }

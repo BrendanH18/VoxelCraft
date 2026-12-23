@@ -498,3 +498,9 @@ fn nobody_spectating_pushes_a_cart() {
         }
     }
 }
+
+mod opens;
+mod passing;
+mod portals;
+mod second_review;
+mod sight;

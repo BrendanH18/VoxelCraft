@@ -24,10 +24,12 @@ use voxelcraft::text::Text;
 pub(super) struct NameTag {
     pub text: String,
     pub color: [u8; 3],
-    /// The below-name objective's line, shown within 10 blocks.
+    /// The below-name objective's line.
     pub below: Option<String>,
     /// v1.14 Track 7: the dark plate's opacity.
     pub background: f32,
+    /// How near a viewer reads the name, and the line under it.
+    pub distances: [f64; 2],
 }
 
 impl NameTag {
@@ -37,6 +39,7 @@ impl NameTag {
             color: self.color,
             below: self.below.as_deref(),
             background: self.background,
+            distances: self.distances,
         }
     }
 }
@@ -223,7 +226,13 @@ impl Game {
             format!("{value} {}", o.display_name)
         });
         let background = self.settings.background_opacity(0.25);
-        Some(NameTag { text, color: rgb8(color.unwrap_or(0xFFFFFF)), below, background })
+        let theirs = match self.agents.players.get(name) {
+            Some(bot) => &bot.agent.session,
+            None => &self.session,
+        };
+        let changed = theirs.vitals.attributes.name_distances();
+        let distances = [0, 1].map(|i| changed[i].unwrap_or(voxelcraft::entity::attributes::NAME_DISTANCES[i]));
+        Some(NameTag { text, color: rgb8(color.unwrap_or(0xFFFFFF)), below, background, distances })
     }
 
     /// `Hud.extractScoreboardSidebar` on `viewer`'s screen: the sidebar of

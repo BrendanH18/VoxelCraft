@@ -49,8 +49,13 @@ pub(super) fn rope(out: &mut EntityMesh, a: Vec3, b: Vec3, knot: bool, light: [u
 }
 const MAX_SAG: f32 = 0.7;
 
+/// A mob's name shows within 32 blocks, or the `name_tag_distance` it has
+/// been given.
 fn nameplate_text(m: &Mob, rel: Vec3) -> Option<&str> {
-    m.name.as_str().filter(|_| rel.length_squared() <= 32.0 * 32.0 && m.alive())
+    m.name.as_str().filter(|_| {
+        let given = m.attributes.as_ref().and_then(|a| a.name_distances()[0]);
+        given.map_or(rel.length_squared() <= 32.0 * 32.0, |d| f64::from(rel.length_squared()) < d * d) && m.alive()
+    })
 }
 
 /// Expand the body box to cover a distant knot, the low point of a
@@ -229,6 +234,11 @@ mod tests {
     /// The tag of a player `distance` blocks ahead: its solid vertices, then
     /// those seen through walls and those that aren't.
     fn tag(sneaking: bool, distance: f64, below: Option<&str>) -> [Vec<EntityVertex>; 3] {
+        tag_within(crate::entity::attributes::NAME_DISTANCES, sneaking, distance, below)
+    }
+
+    /// The same for a player whose name and score show within `distances`.
+    fn tag_within(distances: [f64; 2], sneaking: bool, distance: f64, below: Option<&str>) -> [Vec<EntityVertex>; 3] {
         let feet = DVec3::new(distance, 64.0, 0.0);
         let mut player = Player::new(feet);
         player.sneaking = sneaking;
@@ -236,7 +246,7 @@ mod tests {
             player.pose = crate::entity::player_pose::PlayerPose::Crouching;
         }
         let mut out = EntityMesh::default();
-        let tag = PlayerTag { name: "Alex", color: [255; 3], below, background: 0.25 };
+        let tag = PlayerTag { name: "Alex", color: [255; 3], below, background: 0.25, distances };
         build_player_name(&player, feet, tag, (DVec3::new(0.0, 64.0, 0.0), Vec3::X), (1.0, 0.0), &mut out);
         let [through, before] = out.names().clone();
         [out.to_vec(), through, before]
@@ -276,6 +286,48 @@ mod tests {
         assert!((top(&scored) - top(&standing) - 9.0 * 1.15 * PIXEL).abs() < 1e-4);
         let [_, far, _] = tag(false, 10.0, Some("3 kills"));
         assert!((top(&far) - top(&standing)).abs() < 1e-4);
+    }
+
+    /// `EntityRenderer.extractNameTags` with a player's own
+    /// `name_tag_distance` and `below_name_distance`: each line by its own,
+    /// and a sneaking player's name still gone at 32 blocks.
+    #[test]
+    fn a_name_shows_as_far_as_its_attributes_say() {
+        let lit = |t: [Vec<EntityVertex>; 3]| t.iter().map(Vec::len).sum::<usize>();
+        let (name, both) = (lit(tag(false, 5.0, None)), lit(tag(false, 5.0, Some("3 kills"))));
+        assert!(both > name);
+        let shown = |distances, sneaking, distance| lit(tag_within(distances, sneaking, distance, Some("3 kills")));
+        assert_eq!(shown([100.0, 10.0], false, 99.0), name);
+        assert_eq!(shown([100.0, 10.0], false, 100.0), 0);
+        assert_eq!(shown([5.0, 10.0], false, 5.0), both - name, "the score without the name");
+        assert_eq!(shown([64.0, 20.0], false, 19.0), both);
+        assert_eq!(shown([64.0, 20.0], false, 20.0), name);
+        assert_eq!(shown([100.0, 100.0], true, 32.0), 0);
+        assert_eq!(shown([0.0, 0.0], false, 0.5), 0);
+    }
+
+    /// A mob's name shows within 32 blocks until `/attribute` gives it a
+    /// distance of its own, which a guest's copy of the mob keeps.
+    #[test]
+    fn a_mobs_name_shows_as_far_as_its_attribute_says() {
+        use crate::entity::{MobKind, attributes};
+        let mut pig = Mob::new(MobKind::Pig, DVec3::ZERO, 0.0);
+        pig.name = crate::inventory::StackName::new("Ham").unwrap();
+        let shows = |m: &Mob, distance: f32| nameplate_text(m, Vec3::X * distance).is_some();
+        assert!(shows(&pig, 32.0) && !shows(&pig, 32.1));
+        let mut copy = Mob::new(MobKind::Pig, DVec3::ZERO, 0.0);
+        for (base, near, far) in [(6.0, 5.9, 6.0), (48.0, 47.9, 48.0)] {
+            let given = serde_json::json!({"name_tag_distance": {"base": base}, "max_health": {"base": 30.0}});
+            pig.attributes = Some(Box::new(attributes::Attributes::from_json(&given)));
+            copy.apply_look(&pig.look());
+            for m in [&pig, &copy] {
+                assert!(shows(m, near) && !shows(m, far), "{base}");
+            }
+            assert_eq!(copy.look()["attributes"], serde_json::json!({"name_tag_distance": {"base": base}}));
+        }
+        pig.attributes = None;
+        copy.apply_look(&pig.look());
+        assert!(copy.attributes.is_none() && shows(&copy, 32.0));
     }
 
     /// Black at a quarter leaves three quarters of the encoded colour, and

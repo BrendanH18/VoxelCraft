@@ -329,3 +329,39 @@ fn a_lan_guest_digs_and_harvests_by_the_hosts_tool_tags() {
     assert!(mining::can_harvest(Block::STONE, iron));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// v1.14 leftovers, second review: `Projectile.isPickable` is
+/// `#redirectable_projectile`, so a pack that puts snowballs in it lets a
+/// spectator's crosshair stop at them, each box a block bigger.
+#[test]
+fn a_pack_makes_other_projectiles_pickable() {
+    use voxelcraft::entity::Rng;
+    use voxelcraft::entity::thrown::{Kind, Thrown};
+    use voxelcraft::rules::GameMode;
+    use voxelcraft::spectating;
+    let _held = lock();
+    let dir = world_dir("pack-behaviour", "projectiles");
+    let values = r#"{"values":["minecraft:snowball","minecraft:experience_bottle"]}"#;
+    pack(&dir, "projectiles", &[("data/minecraft/tags/entity_type/redirectable_projectile.json", values)]);
+    let mut e = Entities::new(1);
+    let at = DVec3::new(2.0, 101.62, 0.9);
+    for kind in [Kind::Egg, Kind::Snowball, Kind::LlamaSpit, Kind::ExperienceBottle, Kind::WindCharge] {
+        e.thrown.push(Thrown::dispensed(kind, at, DVec3::X, 0.05, 0.0, &mut Rng::new(1)));
+    }
+    let kinds = |e: &Entities| -> Vec<&str> { e.passing(&[]).map(|p| e.sight(&[], p).unwrap().kind).collect() };
+    assert_eq!(kinds(&e), ["wind_charge"]);
+    let manager = PackManager::open(Some(&dir), &DataPackConfig::default());
+    manager.install();
+    assert_eq!(kinds(&e), ["snowball", "experience_bottle", "wind_charge"]);
+    e.thrown.truncate(2);
+    let mut me = PlayerSession::new(PlayerId::HOST, DVec3::new(0.0, 100.0, 0.0));
+    me.set_mode(GameMode::Spectator);
+    (me.player.yaw, me.player.pitch) = (0.0, 0.0);
+    let generator = Generator::for_dimension(1, Dimension::Overworld);
+    let world = World::new_headless(Arc::new(generator), Default::default(), 2);
+    let sees = || spectating::seen(&world, &e, &me, std::iter::empty::<((), &PlayerSession)>()).is_some();
+    assert!(sees());
+    datapack::active::reset();
+    assert!(!sees());
+    let _ = std::fs::remove_dir_all(&dir);
+}

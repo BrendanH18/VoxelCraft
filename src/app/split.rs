@@ -520,11 +520,13 @@ impl Game {
             let draw = atmosphere
                 .draw_distance(a.player.pos, self.world.render_distance())
                 .scaled(self.settings.entity_distance);
-            let models = self.block_models(scene.alpha, camera, &draw);
+            let through = super::spectator::watched(&a.session, &self.world, &self.mobs.entities)
+                .filter(|_| bot.camera.first_person());
+            let models = self.block_models(scene.alpha, camera, &draw, through);
             let spectates = a.session.mode == super::GameMode::Spectator;
             let highlight = a
                 .target(&self.world)
-                .filter(|_| !spectates || a.session.spectator_opens(&self.world).is_some())
+                .filter(|_| !spectates || self.spectator_outline(&a.session, Some(name.as_str())))
                 .map(|(p, _)| crate::render::selection::Outline::new(&self.world, p));
             let cracks = self.cracks_seen_from(eye);
             let alpha = scene.alpha as f32;
@@ -609,12 +611,11 @@ impl Game {
                 scene.caster_light(&self.settings, camera, self.renderer.sun_supported && self.dimension.has_sky());
             let visible = crate::render::pose_filter(forward, view_effect, fov_y, vp, caster_light);
             let sight = crate::entity::model::MobView { forward, visible: Some(&visible) };
-            let through = super::spectator::watched(&a.session, &self.mobs.entities);
-            self.mobs.entities.seen_through = through.filter(|_| bot.camera.first_person());
+            self.mobs.entities.seen_through = through;
             self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, scene.alpha);
             // v0.18 Track 6: ground shadows, for the players drawn in this view too.
             let bodies = others.iter().filter(|o| !o.2.ghost).map(|o| o.1);
-            let mut casters = super::shadow_casters(&self.world, bodies, scene.alpha);
+            let mut casters = super::shadow_casters(&self.world, bodies, scene.alpha, through);
             if !bot.camera.first_person() && super::casts_shadow(&a.vitals, a.mode) {
                 casters.push(voxelcraft::entity::shadow::player(feet));
             }
@@ -777,7 +778,7 @@ impl Game {
                 // Controller players' screens are in-game panels: no blur.
                 blur: 0,
                 ui_under_blur: 0,
-                spectator_effect: super::spectator::effect_of(&a.session, &self.mobs.entities)
+                spectator_effect: super::spectator::effect_of(&a.session, &self.world, &self.mobs.entities)
                     .filter(|_| bot.camera.first_person()),
             };
             atmosphere.apply(&mut params);
@@ -837,7 +838,9 @@ impl Game {
                 let hint = "Waiting to respawn";
                 ui.text(((sw - Ui::text_width(hint)) / 2.0).floor(), (sh / 2.0 + 4.0).floor(), hint, WHITE);
             }
-        } else if a.session.mode != super::GameMode::Spectator || self.spectator_crosshair(&a.session, Some(name)) {
+        } else if first_person
+            && (a.session.mode != super::GameMode::Spectator || self.spectator_crosshair(&a.session, Some(name)))
+        {
             let (cx, cy) = ((sw / 2.0).floor(), (sh / 2.0).floor());
             ui.rect(cx - 5.0, cy - 0.5, 10.0, 1.0, [1.0, 1.0, 1.0, 0.85]);
             ui.rect(cx - 0.5, cy - 5.0, 1.0, 10.0, [1.0, 1.0, 1.0, 0.85]);
@@ -858,7 +861,7 @@ impl Game {
             survival: !a.creative,
             underwater,
             dial: self.dial_of(&a.player),
-            vehicle: a.player.vehicle,
+            vehicle: self.view_vehicle(&a.session),
             shield_cooldown: a.session.shield_cooldown_fraction(),
             hearts: self.seat_hearts.get(name).unwrap_or(&NO_HEARTS),
             hardcore: self.hardcore,

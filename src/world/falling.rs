@@ -63,6 +63,9 @@ pub struct FallingBlock {
     /// once the piston is done (`cancelDrop`). Only for those two ticks, so
     /// not saved.
     worn_out: bool,
+    /// What a spectator watching it knows it by
+    /// ([`crate::entity::targets::Watch`]). Not saved.
+    pub(crate) watch: u32,
 }
 
 impl FallingBlock {
@@ -88,6 +91,7 @@ impl FallingBlock {
             webbed: false,
             doused: false,
             worn_out: false,
+            watch: crate::entity::targets::next_watch(),
         }
     }
 
