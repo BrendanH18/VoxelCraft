@@ -1290,12 +1290,8 @@ impl Agent {
             self.session.inventory.armor.map(|s| s.map(|s| s.item)),
             self.session.event_source(),
         );
-        world.player_totems(
-            self.session.id,
-            &self.session.player,
-            self.session.vitals.totems_used,
-            self.session.event_source(),
-        );
+        let source = self.session.event_source();
+        world.player_totem(&self.session.player, &mut self.session.vitals.totem_burst, source);
         let moved = (self.session.player.pos - before).with_y(0.0).length();
         let env = simulation::survival::Env {
             respiration: crate::enchant::armor_level(

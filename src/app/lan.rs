@@ -3551,6 +3551,7 @@ impl Game {
         if !self.lan.ready {
             self.body.actions.selected = own.selected;
             self.previous_eye = self.session.player.eye();
+            self.view.meet();
         }
         let seated = self.session.player.vehicle.is_some();
         // Carry the host's draw through the queue: with every use press
@@ -4976,6 +4977,8 @@ fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, seed: u64, genera
         peer.connection.send(Packet::Welcome { seed, generation, dimension: dimension.name().into(), id: bot.id.0 });
 }
 
+#[cfg(test)]
+mod view_tests;
 #[cfg(test)]
 mod workstation_tests;
 

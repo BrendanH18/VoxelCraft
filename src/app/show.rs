@@ -147,7 +147,7 @@ impl Game {
                     // to load; not at once, since the world has to have
                     // seen the player before.
                     if self.shows.1 % 12 == 4 {
-                        self.session.vitals.totems_used += 1;
+                        self.session.vitals.use_totem();
                     }
                     let stack = Stack::new(Item::TOTEM_OF_UNDYING, 1);
                     self.view.activation = Some(super::view::Activation { stack, ticks, off: [0.4, -0.2] });

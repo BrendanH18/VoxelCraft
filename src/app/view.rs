@@ -77,6 +77,14 @@ impl View {
         Some(Hand { fov: Some(hud_fov.to_radians()), warp, activation, ..hands })
     }
 
+    /// The first look at a player whose things another game sent
+    /// (`initializeContents`): what it holds hasn't just arrived, and a
+    /// totem it used before doesn't spin up.
+    pub fn meet(&mut self) {
+        self.pops.last = None;
+        self.totems = None;
+    }
+
     /// The player arrives in another level.
     pub fn arrive(&mut self) {
         self.distortion.reset();
@@ -180,7 +188,8 @@ fn hsv(hue: f32, saturation: f32, value: f32) -> [f32; 3] {
 #[derive(Default)]
 pub(super) struct Pops {
     last: Option<[u8; Self::SLOTS]>,
-    ticks: [u8; Self::SLOTS],
+    /// Ticks each slot still squashes.
+    pub ticks: [u8; Self::SLOTS],
 }
 
 impl Pops {

@@ -429,7 +429,7 @@ impl PlayerSession {
         }
         self.vitals.death = None;
         self.vitals.killer = None;
-        self.vitals.totems_used = self.vitals.totems_used.wrapping_add(1);
+        self.vitals.use_totem();
         self.vitals.health = 1.0;
         self.vitals.effects.clear();
         for (effect, amplifier, ticks) in
@@ -551,11 +551,20 @@ impl PlayerSession {
         self.hands.shown = using;
     }
 
-    /// v1.14 Track 7: whether using the selected stack holds it up
-    /// (`InteractionResult.CONSUME`) rather than swinging the arm.
-    pub fn held_up_by_use(&self, selected: usize) -> bool {
-        let animation = self.inventory.get(selected).map(|s| UseAnimation::of(s.item));
-        animation.is_some_and(|a| !matches!(a, UseAnimation::None | UseAnimation::Bundle))
+    /// v1.14 Track 7: whether the use button holds an item up
+    /// (`InteractionResult.CONSUME`) rather than swinging an arm, as far as
+    /// a LAN guest can tell: the selected stack, or the off-hand's behind an
+    /// empty hand, a sword or a tool that leaves the click to it.
+    pub fn held_up_by_use(&self, selected: usize, world: &crate::world::World, sneaking: bool) -> bool {
+        use crate::item::ToolKind;
+        if self.block_takes_use(selected, world, sneaking) {
+            return false;
+        }
+        let held_up = |s: Stack| !matches!(UseAnimation::of(s.item), UseAnimation::None | UseAnimation::Bundle);
+        let main = self.inventory.get(selected);
+        let passes = main
+            .is_none_or(|s| matches!(s.item.as_tool(), Some((ToolKind::Sword | ToolKind::Pickaxe | ToolKind::Axe, _))));
+        main.is_some_and(held_up) || passes && self.inventory.offhand.is_some_and(held_up)
     }
 
     /// v1.14 Track 7: looking through a spyglass, on a LAN guest too (Java's

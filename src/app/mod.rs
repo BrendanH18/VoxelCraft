@@ -1453,7 +1453,10 @@ impl Game {
     }
 
     fn set_grab(&mut self, grab: bool) {
-        let Some(renderer) = self.renderer.get_mut() else { return };
+        let Some(renderer) = self.renderer.get_mut() else {
+            self.mouse_grabbed = grab;
+            return;
+        };
         let window = &renderer.window;
         if grab {
             let ok = window
@@ -1855,7 +1858,7 @@ impl Game {
         self.session.settle_effect_hooks(&mut self.mobs.entities);
         if saved {
             // Entity event 35's sound and particles come from the world
-            // ([`World::player_totems`]), for everyone near.
+            // ([`World::player_totem`]), for everyone near.
             return (wear, taken);
         }
         if taken > 0.0 && self.session.vitals.is_dead() {
@@ -3156,7 +3159,8 @@ impl Game {
             self.lan_button_edge(false, pressed);
             // v1.14 Track 7: an item that is held up is used without a
             // swing; the host's state shows it in use a moment later.
-            if pressed && !self.session.held_up_by_use(self.body.actions.selected) {
+            let (slot, sneaking) = (self.body.actions.selected, self.sneak_building());
+            if pressed && !self.session.held_up_by_use(slot, &self.world, sneaking) {
                 self.hand.swing();
             }
             return;
