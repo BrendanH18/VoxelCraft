@@ -21469,6 +21469,103 @@
     "--still-mobs",
     "--allow-commands"
    ]
+  },
+  {
+   "name": "standing-split",
+   "group": "standing",
+   "description": "v1.14 Track 19: carts, an armor stand, a crystal, a wall and a cow on a lead in split screen: above from in front, below as the player on a controller sees them from behind",
+   "pose": [
+    0.5,
+    153.6,
+    9.5,
+    90,
+    -18
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     -8,
+     151,
+     14,
+     8,
+     151,
+     14,
+     "501"
+    ],
+    [
+     -1,
+     151,
+     18,
+     1,
+     152,
+     18,
+     "stone bricks"
+    ],
+    [
+     -3,
+     150,
+     16,
+     -3,
+     150,
+     16,
+     "obsidian"
+    ]
+   ],
+   "place": [
+    "7,151,18,oak fence"
+   ],
+   "spawn": [
+    "cow,5,151,18,led"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--pad-player",
+    "play",
+    "--cart",
+    "6,151,14,chest",
+    "--cart",
+    "-6,151,14,tnt",
+    "--cart",
+    "0,151,14,rideable",
+    "--decor",
+    "3,150,16,up,armor stand,iron helmet",
+    "--decor",
+    "3,150,16,up,armor stand,elytra",
+    "--decor",
+    "3,150,16,up,armor stand,iron leggings",
+    "--decor",
+    "-3,150,16,up,end crystal",
+    "--decor",
+    "1,152,18,north,painting",
+    "--decor",
+    "-1,152,18,north,item frame,diamond sword",
+    "--decor",
+    "0,152,18,south,glow item frame,emerald",
+    "--command",
+    "/tp Player2 0.5 151 23.5 180 10"
+   ]
   }
  ]
 }
