@@ -382,10 +382,24 @@ fn told_by(set: &str, ground: i32) -> (&'static [&'static str], usize, i32, i32)
     }
 }
 
-/// The names `/locate structure` finds the set by.
-fn named(set: &str, name: &str) -> bool {
-    let set = set.strip_prefix("ocean_monument").map_or(set, |_| "monuments");
-    name.contains(set.trim_end_matches('s')) || set == "mineshafts" && name == "abandoned_mineshaft"
+/// The names `/locate structure` finds a structure of Java's by: its own,
+/// those of the tags it is in and the ones the game's console had before.
+fn located_by(structure: &str) -> &'static [&'static str] {
+    match structure {
+        "village_plains" => &["village", "village_plains"],
+        "village_desert" => &["village", "village_desert"],
+        "village_snowy" => &["village", "village_snowy"],
+        "mineshaft" => &["mineshaft", "abandoned_mineshaft"],
+        "ocean_ruin_cold" => &["ocean_ruin", "ocean_ruin_cold"],
+        "pillager_outpost" => &["pillager_outpost"],
+        "stronghold" => &["stronghold"],
+        "ruined_portal" => &["ruined_portal"],
+        "desert_pyramid" => &["desert_pyramid"],
+        "igloo" => &["igloo"],
+        "shipwreck" => &["shipwreck"],
+        "monument" => &["monument"],
+        other => panic!("{other}"),
+    }
 }
 
 /// The nearest structure of every set of every preset stands in its land,
@@ -419,10 +433,12 @@ fn every_structure_of_every_preset_stands_in_its_land() {
             }
             assert!(built.iter().all(|(p, _)| p.y > -64), "{id} {name}: `getWritableArea` leaves the bottom alone");
         }
+        let starts = sets.values().flat_map(|found| found["starts"].as_array().unwrap());
+        let names: FxHashSet<&str> =
+            starts.flat_map(|s| located_by(s["structure"].as_str().unwrap())).copied().collect();
         for name in STRUCTURES {
             let found = search(&g, IVec3::ZERO, &Locate::Structure(name.into()));
-            let has = sets.keys().any(|set| named(set, name)) && name != "ocean_ruin_warm";
-            assert_eq!(found.is_some(), has, "{id} {name}: {found:?}");
+            assert_eq!(found.is_some(), names.contains(name), "{id} {name}: {found:?}");
         }
     }
 }
@@ -618,12 +634,15 @@ fn sculk_veins_grow_no_further_down_than_javas() {
 /// from the jar too, for eight kinds of land in every biome.
 #[test]
 fn custom_land_decides_which_structures_fit() {
-    let nearest = |layers: &str, biome: &str, name: &str| {
+    let land = |layers: &str, biome: &str| {
         let settings = FlatSettings { structures: None, ..bare(FlatSettings::default()) }
             .with_text(&format!("{layers};minecraft:{biome}"));
         assert_eq!((settings.structures.as_ref(), settings.biome.name()), (None, biome));
+        settings
+    };
+    let nearest = |layers: &str, biome: &str, name: &str| {
         let what = Locate::Structure(name.into());
-        search(&generator(SEED, settings), IVec3::ZERO, &what)
+        search(&generator(SEED, land(layers, biome)), IVec3::ZERO, &what)
     };
     let has = |layers: &str, biome: &str, name: &str| nearest(layers, biome, name).is_some();
     for (layers, low, high) in [
@@ -640,8 +659,13 @@ fn custom_land_decides_which_structures_fit() {
         assert!(has(layers, "plains", "village") && has(layers, "plains", "stronghold"), "{layers}");
         assert!(!has(layers, "plains", "desert_pyramid"), "{layers}");
     }
-    // Its lowest floor takes the place of the ground's top block.
-    assert_eq!(nearest("125*minecraft:stone", "dark_forest", "mansion").unwrap().y, 60);
+    // `StructurePlacement.getLocatePos` tells the corner of its chunk at y 0;
+    // its lowest floor takes the place of the ground's top block.
+    let at = nearest("125*minecraft:stone", "dark_forest", "mansion").unwrap();
+    let chunk = IVec2::new(at.x, at.z).div_euclid(IVec2::splat(16));
+    assert_eq!(at, IVec3::new(chunk.x * 16, 0, chunk.y * 16));
+    let g = generator(SEED, land("125*minecraft:stone", "dark_forest"));
+    assert_eq!(crate::world::mansion::start(&g, chunk).unwrap().origin.y, 60);
 }
 
 /// The worlds of the game's own fixtures keep their features: nothing in

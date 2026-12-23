@@ -278,7 +278,8 @@ impl CreateWorld {
 
     /// `CreateWorldScreen.createLevelSettings`. A Debug world is Peaceful, for
     /// spectators, and its sun stands still: it takes neither the game rules
-    /// nor the data packs.
+    /// nor the data packs. As it starts, `setupDebugLevel` makes it Normal
+    /// and locks that (`Game::set_up_debug_world`).
     fn new_world<H: TitleHost>(&self, host: &H) -> Action {
         let debug = self.is_debug();
         let (options, bonus_chest) = self.world.options(self.hardcore());

@@ -1777,6 +1777,10 @@ mod tests {
         assert_eq!(e.use_animal(0, Some(dandelion), PlayerId(4)), Some(true));
         e.grow_turtles(10_000.0);
         assert_eq!((e.mobs[0].age, e.mobs[0].baby, e.items.len()), (BABY_AGE, true, 0));
+        // `canUseGoldenDandelion`: the next one waits for the first's shower
+        // of particles to end.
+        assert_eq!(e.use_animal(0, Some(dandelion), PlayerId(4)), None);
+        e.mobs[0].age_lock_ticks = 0;
         // Unlocked, it has its whole youth before it.
         assert_eq!(e.use_animal(0, Some(dandelion), PlayerId(4)), Some(true));
         e.grow_turtles(1_199.0);

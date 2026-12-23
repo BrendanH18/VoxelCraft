@@ -587,9 +587,10 @@ fn a_world_is_made_saved_and_reopened_with_what_was_chosen() {
         assert_eq!((options.structures, chest), (odd && !debug, !odd && !debug), "{options:?}");
         let dir = format!("w{i}");
         let mut game = start(&f, &dir, Some(new));
-        let pending = if chest { BonusChest::Pending } else { BonusChest::Off };
+        // The chest stands before anyone is in the world.
+        let placed = if chest { BonusChest::Placed } else { BonusChest::Off };
         assert_eq!(**game.world.generator.options(), options);
-        assert_eq!((game.bonus_chest, game.world.generator.seed), (pending, 100 + i));
+        assert_eq!((game.bonus_chest, game.world.generator.seed), (placed, 100 + i));
         assert_eq!((game.session.mode, game.gamerules.bool("advance_time")), (mode, !debug), "{options:?}");
         game.save();
         drop(game);
@@ -598,8 +599,9 @@ fn a_world_is_made_saved_and_reopened_with_what_was_chosen() {
         assert_eq!((listed.mode, listed.commands), (mode, debug));
         let game = start(&f, &dir, None);
         assert_eq!(**game.world.generator.options(), options, "opened again");
-        assert_eq!((game.bonus_chest, game.session.mode), (pending, mode));
-        assert_eq!(game.difficulty, if debug { Difficulty::Peaceful } else { Difficulty::Normal });
+        assert_eq!((game.bonus_chest, game.session.mode), (placed, mode));
+        // `setupDebugLevel` puts Normal in place of the screen's Peaceful.
+        assert_eq!((game.difficulty, game.difficulty_locked), (Difficulty::Normal, debug), "{options:?}");
         seen.push(options.kind);
     }
     let expected = [
