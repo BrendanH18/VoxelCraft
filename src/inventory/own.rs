@@ -232,7 +232,7 @@ impl Set {
     /// Whether the block, in any state, is one of these.
     fn holds_block(&self, block: Block) -> bool {
         match self {
-            Set::Tag(tag) => crate::commands::tags::block_tagged(tag, block),
+            Set::Tag(tag) => crate::commands::tags::block_tagged(tag.strip_prefix("minecraft:").unwrap_or(tag), block),
             Set::Ids(ids) => ids.iter().any(|id| crate::world::java_feature::is_block(id, block)),
         }
     }
