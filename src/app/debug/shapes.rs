@@ -9,6 +9,7 @@ use super::entries::Entry;
 use crate::app::Game;
 use crate::render::debug_lines::Lines;
 use crate::simulation::effects::Effect;
+use voxelcraft::commands::riding::Camera;
 use voxelcraft::entity::Entities;
 use voxelcraft::entity::draw_distance::{DrawDistance, box_size};
 use voxelcraft::entity::minecart::riding_offset;
@@ -255,10 +256,23 @@ impl Game {
         self.debug.lines = lines;
     }
 
+    /// How many players' boxes this view draws.
+    #[cfg(test)]
+    pub(in crate::app) fn player_boxes_drawn(&self) -> usize {
+        let mut lines = Lines::default();
+        let camera = self.session.player.eye();
+        lines.clear(camera);
+        self.player_hitboxes(camera, &DrawDistance::fog_only(64.0), 1.0, &mut lines);
+        // Each has one arrow, a stroke and its four tips.
+        lines.solid.iter().filter(|l| l.color == [0, 0, 255, 255]).count() / 5
+    }
+
     fn player_hitboxes(&self, camera: DVec3, draw: &DrawDistance, alpha: f64, lines: &mut Lines) {
         let own_feet = self.rendered_eye - (self.session.player.eye() - self.session.player.pos);
         let own = (!self.camera.first_person()).then_some((&self.session, own_feet));
-        let others = self.agents.players.values().filter(|b| b.active);
+        // The one looked through isn't drawn, nor its box.
+        let through = self.session.camera.filter(|_| self.camera.first_person());
+        let others = self.agents.players.values().filter(|b| b.active && through != Some(Camera::Player(b.id)));
         let others = others.map(|b| {
             let s = &b.agent.session;
             (s, b.agent.previous_pos.lerp(s.player.pos, alpha))

@@ -191,7 +191,9 @@ const MOST_KEPT: usize = 256;
 
 /// The player's choice, `DebugScreenEntryList`.
 pub(in crate::app) struct Entries {
-    status: [Status; ENTRIES.len()],
+    /// `None` for one the profile or the file has no word of, which is off
+    /// but which [`Entries::toggle`] treats differently.
+    status: [Option<Status>; ENTRIES.len()],
     /// The profile in use, until an entry is changed.
     profile: Option<Profile>,
     /// Counts the changes, for what is laid out from the entries.
@@ -242,7 +244,7 @@ impl Entries {
         for (id, status) in custom.as_object().ok_or("custom isn't an object")?.iter().take(MOST_KEPT) {
             let status = status.as_str().and_then(Status::from_name).ok_or_else(|| format!("{id} has no status"))?;
             match Entry::find(id) {
-                Some(e) => self.status[usize::from(e.0)] = status,
+                Some(e) => self.status[usize::from(e.0)] = Some(status),
                 None => {
                     self.others.insert(id.clone(), status);
                 }
@@ -255,10 +257,9 @@ impl Entries {
         if let Some(profile) = self.profile {
             return json!({"profile": profile.name()}).to_string();
         }
-        let own = Entry::all().map(|e| (e.id(), self.get(e)));
+        let own = Entry::all().filter_map(|e| Some((e.id(), self.status[usize::from(e.0)]?)));
         let others = self.others.iter().map(|(id, s)| (id.clone(), *s));
-        let custom: serde_json::Map<String, Value> =
-            own.filter(|(_, s)| *s != Status::Never).chain(others).map(|(id, s)| (id, json!(s.name()))).collect();
+        let custom: serde_json::Map<String, Value> = own.chain(others).map(|(id, s)| (id, json!(s.name()))).collect();
         json!({"custom": custom}).to_string()
     }
 
@@ -276,7 +277,7 @@ impl Entries {
         self.others.clear();
         for &(id, status) in profile.statuses() {
             match Entry::find(id) {
-                Some(e) => self.status[usize::from(e.0)] = status,
+                Some(e) => self.status[usize::from(e.0)] = Some(status),
                 None => {
                     self.others.insert(format!("minecraft:{id}"), status);
                 }
@@ -296,8 +297,9 @@ impl Entries {
         self.profile == Some(profile)
     }
 
+    /// `getStatus`.
     pub fn get(&self, entry: Entry) -> Status {
-        self.status[usize::from(entry.0)]
+        self.status[usize::from(entry.0)].unwrap_or_default()
     }
 
     /// `getCurrentlyEnabledVersion`.
@@ -308,19 +310,19 @@ impl Entries {
     pub fn set(&mut self, entry: Entry, status: Status) {
         self.profile = None;
         self.version += 1;
-        self.status[usize::from(entry.0)] = status;
+        self.status[usize::from(entry.0)] = Some(status);
         self.save();
     }
 
-    /// `toggleStatus`, F3+B's and F3+G's: what is on goes off, and what is
-    /// off comes on with the overlay when that is open, else for good.
-    /// Returns whether it is on now.
+    /// `toggleStatus`, F3+B's and F3+G's: what is on goes off, and what was
+    /// turned off comes back with the overlay when that is open, else for
+    /// good, as does what was never set. Returns whether it is on now.
     pub fn toggle(&mut self, entry: Entry, overlay: bool) -> bool {
-        let status = match self.get(entry) {
-            Status::AlwaysOn => Status::Never,
-            Status::InOverlay if overlay => Status::Never,
-            Status::Never if overlay => Status::InOverlay,
-            Status::InOverlay | Status::Never => Status::AlwaysOn,
+        let status = match self.status[usize::from(entry.0)] {
+            Some(Status::AlwaysOn) => Status::Never,
+            Some(Status::InOverlay) if overlay => Status::Never,
+            Some(Status::Never) if overlay => Status::InOverlay,
+            Some(Status::InOverlay | Status::Never) | None => Status::AlwaysOn,
         };
         self.set(entry, status);
         status != Status::Never
@@ -414,7 +416,7 @@ mod tests {
     fn a_key_turns_an_entry_on_and_off_as_java_does() {
         let mut e = Entries::default();
         let boxes = Entry::HITBOXES;
-        assert!(e.toggle(boxes, false));
+        assert!(e.toggle(boxes, true), "no word of it yet: on for good, whatever shows");
         assert_eq!(e.get(boxes), Status::AlwaysOn);
         assert!(!e.toggle(boxes, true));
         assert_eq!(e.get(boxes), Status::Never);
@@ -455,6 +457,7 @@ mod tests {
             v,
             json!({"custom": {
                 "minecraft:biome": "alwaysOn",
+                "minecraft:fps": "never",
                 "minecraft:light_levels": "inOverlay",
                 "minecraft:lightmap_texture": "inOverlay",
             }})

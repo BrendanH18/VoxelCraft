@@ -6,8 +6,10 @@
 
 use glam::DVec3;
 
+use crate::commands::riding::Camera;
 use crate::entity::Entities;
 use crate::entity::dragon::Hit;
+use crate::entity::mounts::MOB_VEHICLE;
 use crate::entity::targets::Key;
 use crate::physics::ray_aabb;
 use crate::rules::GameMode;
@@ -44,41 +46,78 @@ pub fn pickable(key: Key) -> bool {
     matches!(key, Key::Mob(_) | Key::Cart(_) | Key::Decor(_) | Key::Tnt(_) | Key::Crystal(_))
 }
 
+/// `Entity.getRootVehicle`, as a vehicle's number: of what has the number
+/// `own` and rides `riding`.
+fn root_vehicle(entities: &Entities, own: Option<u32>, mut riding: Option<u32>) -> Option<u32> {
+    let mut root = own;
+    // Nothing rides itself, whatever a save says.
+    for _ in 0..16 {
+        let Some(vehicle) = riding else { break };
+        root = riding;
+        riding = match entities.vehicle_key(vehicle) {
+            Some(Key::Mob(i)) => entities.mobs[i].riding,
+            _ => None,
+        };
+    }
+    root
+}
+
+/// The same of an entity; `None` for one that can't ride or be ridden.
+fn root_of(entities: &Entities, key: Key) -> Option<u32> {
+    match key {
+        Key::Mob(i) => root_vehicle(entities, Some(MOB_VEHICLE | entities.mobs[i].uid), entities.mobs[i].riding),
+        Key::Cart(i) => Some(entities.minecarts[i].id),
+        _ => None,
+    }
+}
+
 /// `Minecraft.crosshairPickEntity`: the entity `me` looks at, within reach
-/// and not behind the block it looks at. `others` are the other players'
-/// boxes, spectators left out.
-pub fn seen<P>(
+/// and not behind the block it looks at. `others` are the other players in
+/// the level. The look starts in the head of whatever `me` sees through,
+/// which `ProjectileUtil.getEntityHitResult` leaves out, with all it rides
+/// with.
+pub fn seen<'a, P>(
     world: &World,
     entities: &Entities,
     me: &PlayerSession,
-    others: impl Iterator<Item = (P, (DVec3, DVec3))>,
+    others: impl Iterator<Item = (P, &'a PlayerSession)>,
 ) -> Option<Seen<P>> {
+    let through = me.camera.and_then(|c| c.key(entities));
+    let watched = |s: &PlayerSession| me.camera == Some(Camera::Player(s.id));
+    let others: Vec<(P, &PlayerSession)> = others.collect();
+    let together = match through {
+        Some(key) => root_of(entities, key),
+        None => others.iter().find(|o| watched(o.1)).and_then(|o| root_vehicle(entities, None, o.1.player.vehicle)),
+    };
     let (eye, dir) = (me.player.eye(), me.player.forward().as_dvec3());
     let mut reach = me.entity_reach();
     if let Some(hit) = me.block_hit(world) {
         reach = reach.min(hit.point.distance(eye));
     }
     let mut nearest: Option<(f64, Seen<P>)> = None;
-    let mut meet = |min: DVec3, max: DVec3, what: Seen<P>| {
+    let mut meet = |min: DVec3, max: DVec3, what: Seen<P>, root: Option<u32>| {
         if let Some(at) = ray_aabb(eye, dir, min, max).filter(|&at| at <= reach)
             && nearest.as_ref().is_none_or(|(best, _)| at < *best)
+            && (together.is_none() || root != together)
         {
             nearest = Some((at, what));
         }
     };
     let room = DVec3::splat(reach + 8.0);
-    for key in entities.targets().filter(|&k| pickable(k) && entities.target_alive(k)) {
+    for key in entities.targets().filter(|&k| pickable(k) && Some(k) != through && entities.target_alive(k)) {
         // `getEntitySectionStorage`'s search: nothing far off is asked for
         // its box.
         let Some(at) = entities.target_placement(key) else { continue };
         if at.aabb.0.cmple(eye + room).all() && at.aabb.1.cmpge(eye - room).all() {
-            meet(at.aabb.0, at.aabb.1, Seen::Entity(key));
+            meet(at.aabb.0, at.aabb.1, Seen::Entity(key), root_of(entities, key));
         }
     }
-    for (who, (min, max)) in others {
-        meet(min, max, Seen::Player(who));
+    for (who, other) in others.into_iter().filter(|(_, s)| stands(s) && !watched(s)) {
+        let (min, max) = player_box(other);
+        meet(min, max, Seen::Player(who), root_vehicle(entities, None, other.player.vehicle));
     }
-    if let Some((Hit::Dragon(_), at)) = entities.fight_raycast(eye, dir, reach)
+    if through != Some(Key::Dragon)
+        && let Some((Hit::Dragon(_), at)) = entities.fight_raycast(eye, dir, reach)
         && nearest.as_ref().is_none_or(|(best, _)| at < *best)
     {
         nearest = Some((at, Seen::Entity(Key::Dragon)));
@@ -99,7 +138,7 @@ pub fn view_rotation(entities: &Entities, key: Key, alpha: f32) -> Option<[f64; 
 }
 
 /// Whether another player can be seen by a crosshair (`Player.isPickable`).
-pub fn stands(session: &PlayerSession) -> bool {
+fn stands(session: &PlayerSession) -> bool {
     session.mode != GameMode::Spectator && !session.vitals.is_dead()
 }
 

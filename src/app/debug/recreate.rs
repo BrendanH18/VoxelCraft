@@ -11,7 +11,7 @@ use crate::world::block::Block;
 use voxelcraft::agent::PermissionLevel;
 use voxelcraft::entity::PlayerId;
 use voxelcraft::nbt::{Compound, Tag};
-use voxelcraft::spectating::{Seen, player_box, seen, stands};
+use voxelcraft::spectating::{Seen, seen};
 
 /// `BlockStateParser.serialize`: the id and every property, by name.
 fn state_text(id: &str, properties: &[(&str, String)]) -> String {
@@ -35,8 +35,7 @@ impl Game {
     /// `Minecraft.crosshairPickEntity`, for the player at this screen.
     pub(in crate::app) fn crosshair_seen(&self) -> Option<Seen<PlayerId>> {
         let others = self.agents.players.values().filter(|b| b.active).map(|b| (b.id, &b.agent.session));
-        let boxes = others.filter(|(_, s)| stands(s)).map(|(id, s)| (id, player_box(s)));
-        seen(&self.world, &self.mobs.entities, &self.session, boxes)
+        seen(&self.world, &self.mobs.entities, &self.session, others)
     }
 
     /// The type and place of the entity under the crosshair.

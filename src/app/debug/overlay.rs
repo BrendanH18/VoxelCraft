@@ -3,7 +3,7 @@
 //! facts in two columns, each with a title and a coloured stripe, a group
 //! staying in the column it was in.
 
-use super::facts::{Column, Contents, Facts, Kind, TEXT};
+use super::facts::{Column, Contents, Facts, Kind};
 use crate::app::Game;
 use crate::render::ui::{Color, Ui, WHITE};
 
@@ -16,6 +16,7 @@ const TOP: f32 = 2.0;
 const APART: f32 = 9.0;
 /// From the screen's edge to the text.
 const EDGE: f32 = 3.0;
+/// The names' colour and the plain lines'.
 const NAME: Color = [0.878, 0.878, 0.878, 1.0];
 const TITLE_BACK: Color = [0.188, 0.188, 0.188, 0.565];
 const BODY_BACK: Color = [0.314, 0.314, 0.314, 0.565];
@@ -45,11 +46,12 @@ fn title(kind: Option<Kind>) -> Option<&'static str> {
     kind.and_then(Kind::title)
 }
 
-/// A group's width and its names' width.
+/// A group's width and its names' width, without the colons, which stand in
+/// the room before the values.
 fn measure(kind: Option<Kind>, c: &Contents) -> (f32, f32) {
     let widest = |w: &mut dyn Iterator<Item = f32>| w.fold(0.0, f32::max);
     let run = |runs: &[(String, Color)]| runs.iter().map(|(s, _)| advance(s)).sum::<f32>();
-    let names = widest(&mut c.facts.iter().map(|(name, _)| advance(name) + advance(":")));
+    let names = widest(&mut c.facts.iter().map(|(name, _)| advance(name)));
     let facts = widest(&mut c.facts.iter().map(|(_, value)| names + 5.0 + run(value)));
     let lines = widest(&mut c.lines.iter().map(|l| advance(l)));
     let title = title(kind).map_or(0.0, |t| advance(t) + EDGE);
@@ -156,7 +158,7 @@ fn draw(ui: &mut Ui, group: &Placed) {
         ui.rect(x, group.top - 1.0, 1.0, y + tall + 2.0 - group.top, accent);
     }
     for (name, value) in &group.contents.facts {
-        ui.text_flat(left + group.names - advance(name) - advance(":"), y, &format!("{name}:"), NAME);
+        ui.text_flat(left + group.names - advance(name), y, &format!("{name}:"), NAME);
         let mut x = left + group.names + 5.0;
         for (run, color) in value {
             ui.text_flat(x, y, run, *color);
@@ -168,7 +170,7 @@ fn draw(ui: &mut Ui, group: &Placed) {
         y += GAP;
     }
     for line in &group.contents.lines {
-        ui.text_flat(left, y, line, TEXT);
+        ui.text_flat(left, y, line, NAME);
         y += LINE;
     }
 }
@@ -210,6 +212,7 @@ impl Game {
 
 #[cfg(test)]
 mod tests {
+    use super::super::facts::TEXT;
     use super::*;
 
     fn group(kind: Kind, lines: usize) -> (Kind, Contents) {
@@ -271,7 +274,7 @@ mod tests {
         c.facts.push(("XYZ".into(), vec![("1.000".into(), WHITE), (" / ".into(), TEXT)]));
         c.facts.push(("Block".into(), vec![("1".into(), WHITE)]));
         let (width, names) = measure(Some(Kind::Misc), &c);
-        assert_eq!(names, advance("Block") + advance(":"));
+        assert_eq!(names, advance("Block"), "the colon stands in the five pixels before the value");
         assert_eq!(width, names + 5.0 + advance("1.000") + advance(" / "));
         assert_eq!(height(&c), 18.0);
         c.lines.push("a line much longer than either of the facts above it".into());

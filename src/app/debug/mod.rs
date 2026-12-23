@@ -54,9 +54,15 @@ pub(super) struct Debug {
 }
 
 impl Debug {
-    pub fn new(options: Option<&Path>) -> Self {
+    /// `previous` is the mode the player was in before, from the save.
+    pub fn new(options: Option<&Path>, previous: Option<GameMode>) -> Self {
         let path = options.and_then(|o| o.parent()?.parent()).map(|data| data.join("debug-profile.json"));
-        Self { entries: Entries::load(path), ..Self::default() }
+        Self { entries: Entries::load(path), previous_mode: previous, ..Self::default() }
+    }
+
+    /// `ServerPlayerGameMode.getPreviousGameModeForPlayer`, for the save.
+    pub fn previous_mode(&self) -> Option<GameMode> {
+        self.previous_mode
     }
 
     /// The window lost the keyboard: nothing is held any more.
@@ -136,12 +142,18 @@ impl Game {
         }
     }
 
+    /// The same for a mouse button, which any of them can be bound to. The
+    /// switcher has no use for the others.
+    pub(super) fn debug_button_event(&mut self, input: Input, pressed: bool) -> bool {
+        if pressed { self.debug_key_down(input, false) } else { self.debug_key_up(input) || self.debug.switching() }
+    }
+
     fn debug_key_down(&mut self, input: Input, repeat: bool) -> bool {
-        if !repeat && self.global_key(input) {
-            return true;
-        }
         if self.menu.captures_key() {
             return false;
+        }
+        if !repeat && self.global_key(input) {
+            return true;
         }
         let keys = self.settings.keys;
         let shared = self.debug_keys_shared();
@@ -149,7 +161,9 @@ impl Game {
             self.show_debug = !self.show_debug;
         }
         if self.debug.switching() {
-            self.switcher_key(input);
+            if !self.switcher_key(input) && self.debug.modifier {
+                self.debug_keys(input);
+            }
             return true;
         }
         let playing = !self.menu.is_open() && !self.console.open && !self.inventory_open && !self.death.is_open();
@@ -328,6 +342,7 @@ impl Game {
             self.with_menu(|stack, _, _| stack.close());
             return;
         }
+        self.debug.switcher = None;
         // Java's screens that Escape doesn't close stay (`canInterruptWithAnotherScreen`).
         if self.death.is_open() || self.credits.is_some() {
             return;

@@ -281,9 +281,8 @@ impl Game {
         }
         let host = (self.has_host() && me.is_some()).then_some(&self.session);
         let agents = self.agents.players.iter().filter(|(n, b)| b.active && Some(n.as_str()) != me);
-        let others = host.into_iter().chain(agents.map(|(_, b)| &b.agent.session));
-        let boxes = others.filter(|s| spectating::stands(s)).map(|s| ((), spectating::player_box(s)));
-        spectating::seen(&self.world, &self.mobs.entities, session, boxes).is_none()
+        let others = host.into_iter().chain(agents.map(|(_, b)| &b.agent.session)).map(|s| ((), s));
+        spectating::seen(&self.world, &self.mobs.entities, session, others).is_none()
     }
 
     /// The keyboard player's menu, over the hotbar's place.

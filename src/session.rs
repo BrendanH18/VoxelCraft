@@ -285,12 +285,12 @@ impl PlayerSession {
     /// v1.7 Track 6: `ServerPlayer.tick`'s camera: a spectator watching an
     /// entity is put where it is, looking where it looks; it lets go when
     /// the entity is gone, the player sneaks (`wantsToStopRiding`) or
-    /// leaves Spectator mode. `players` finds another player's feet and
-    /// Java rotation.
+    /// leaves Spectator mode. `players` finds another player's feet, Java
+    /// rotation and eye height.
     pub fn follow_camera(
         &mut self,
         entities: &crate::entity::Entities,
-        players: impl Fn(PlayerId) -> Option<(DVec3, [f64; 2])>,
+        players: impl Fn(PlayerId) -> Option<(DVec3, [f64; 2], f64)>,
         sneaking: bool,
     ) {
         use crate::commands::riding::Camera;
@@ -303,7 +303,8 @@ impl PlayerSession {
             return;
         }
         let at = match camera {
-            Camera::Player(id) => players(id).map(|at| (at, None)),
+            // v1.14 Track 9: from their eyes, crouching or gliding too.
+            Camera::Player(id) => players(id).map(|(pos, look, eye)| ((pos, look), Some(eye))),
             _ => camera.key(entities).and_then(|k| {
                 let at = entities.target_placement(k)?;
                 // v1.14 Track 9: along a mob's head, as Java's camera looks.

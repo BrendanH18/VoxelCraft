@@ -97,6 +97,11 @@ impl Game {
         self.here.mobs.iter().find(|m| m.kind == kind).expect("the mob").uid
     }
 
+    /// One tick of what Ada sees through.
+    fn follow(&mut self) {
+        self.players[0].1.follow_camera(&self.here, |_| None, false);
+    }
+
     /// Puts a mob with its body across Ada's eye level, `ahead` of her.
     fn mob(&mut self, kind: MobKind, ahead: f64) {
         self.here.spawn(kind, ADA + DVec3::X * ahead);
@@ -121,6 +126,64 @@ fn a_click_sees_through_the_nearest_entity_in_reach() {
     assert!(ada.player.spectated_eye.is_some());
     ada.follow_camera(here, |_| None, true);
     assert_eq!((ada.camera, ada.player.spectated_eye, ada.player.spectated_from), (None, None, None));
+}
+
+/// `ProjectileUtil.getEntityHitResult` leaves out the camera entity, in
+/// whose head the look starts: the next click goes on to what is ahead.
+#[test]
+fn a_click_goes_on_from_one_entity_to_the_next() {
+    let mut g = Game::new();
+    g.mob(MobKind::Creeper, 2.0);
+    g.mob(MobKind::Zombie, 4.0);
+    for m in &mut g.here.mobs {
+        (m.yaw, m.body_yaw, m.head_yaw, m.head_pitch) = (0.0, 0.0, 0.0, 0.0);
+    }
+    let [creeper, zombie] =
+        [MobKind::Creeper, MobKind::Zombie].map(|kind| Some(Camera::Entity(MOB_VEHICLE | g.uid(kind))));
+    g.ada().player.pitch = -0.2;
+    assert!(g.click());
+    assert_eq!(g.ada().camera, creeper);
+    g.follow();
+    assert!(g.click(), "the zombie before the creeper's eyes");
+    assert_eq!(g.ada().camera, zombie);
+    g.follow();
+    assert!(!g.click(), "nothing but the zombie itself");
+    assert_eq!(g.ada().camera, zombie);
+}
+
+/// The same through a player, who isn't in their own way either.
+#[test]
+fn a_click_goes_on_from_a_player() {
+    let mut g = Game::new();
+    g.players[2].1.player.pos = ADA + DVec3::X * 2.0;
+    assert!(g.click());
+    assert_eq!(g.ada().camera, Some(Camera::Player(PlayerId(3))));
+    g.ada().player.pos = ADA + DVec3::X * 2.0;
+    assert!(!g.click(), "nothing but Di");
+    assert_eq!(g.ada().camera, Some(Camera::Player(PlayerId(3))));
+    g.mob(MobKind::Zombie, 4.0);
+    assert!(g.click());
+    let zombie = g.uid(MobKind::Zombie);
+    assert_eq!(g.ada().camera, Some(Camera::Entity(MOB_VEHICLE | zombie)));
+}
+
+/// `getEntityHitResult` passes over what shares the camera's root vehicle.
+#[test]
+fn a_rider_looks_past_its_mount() {
+    let mut g = Game::new();
+    g.mob(MobKind::Spider, 2.0);
+    g.mob(MobKind::Skeleton, 2.0);
+    let [spider, skeleton] = [MobKind::Spider, MobKind::Skeleton].map(|kind| MOB_VEHICLE | g.uid(kind));
+    let rider = g.here.mobs.iter_mut().find(|m| m.kind == MobKind::Skeleton).unwrap();
+    rider.pos.y += 0.6;
+    (rider.yaw, rider.body_yaw, rider.head_yaw, rider.head_pitch) = (0.0, 0.0, 0.0, -1.4);
+    for (riding, below) in [(Some(spider), None), (None, Some(spider))] {
+        g.here.mobs.iter_mut().find(|m| m.kind == MobKind::Skeleton).unwrap().riding = riding;
+        g.ada().camera = Some(Camera::Entity(skeleton));
+        g.follow();
+        assert_eq!(g.click(), below.is_some(), "{riding:?}");
+        assert_eq!(g.ada().camera, Some(Camera::Entity(below.unwrap_or(skeleton))));
+    }
 }
 
 /// `entityInteractionRange` is 3 blocks, for a spectator too, and a block

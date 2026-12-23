@@ -6,7 +6,7 @@ use super::{Server, Target};
 use crate::entity::mounts::MOB_VEHICLE;
 use crate::entity::targets::Key;
 use crate::rules::GameMode;
-use crate::spectating::{Seen, player_box, seen, stands};
+use crate::spectating::{Seen, seen};
 
 impl Server<'_> {
     /// `ServerPlayer.setCamera`'s way to follow `t` from here on.
@@ -44,10 +44,9 @@ impl Server<'_> {
         let others = (0..self.players.len()).filter(|&j| {
             j != i && self.player_level(j) == Some(level) && self.player_levels.get(j).is_none_or(|p| p.1)
         });
-        let others = others.map(|j| (j, &*self.players[j].session)).filter(|(_, s)| stands(s));
+        let others = others.map(|j| (j, &*self.players[j].session));
         let here = &self.levels[level];
-        let boxes = others.map(|(j, s)| (j, player_box(s)));
-        let Some(found) = seen(here.world, here.entities, me, boxes) else { return false };
+        let Some(found) = seen(here.world, here.entities, me, others) else { return false };
         let target = match found {
             Seen::Player(j) => Target::Player(j),
             Seen::Entity(key) => Target::Entity(level, key),

@@ -215,6 +215,8 @@ impl Game {
             .or(args.mode)
             .or_else(|| existing.as_ref().and_then(|l| l.props.get("mode")).and_then(|m| GameMode::from_name(m)))
             .unwrap_or_default();
+        let previous_mode = existing.as_ref().and_then(|l| l.props.get(super::save::PREVIOUS_MODE_KEY));
+        let previous_mode = previous_mode.and_then(|m| GameMode::from_name(m));
         let hardcore = starting_hardcore(new.as_ref(), existing.is_some(), args, &root_props);
         let world_name = new
             .as_ref()
@@ -606,7 +608,7 @@ impl Game {
             fps: 0.0,
             cpu_ms: 0.0,
             show_debug: args.debug_overlay,
-            debug: super::debug::Debug::new(settings_path.as_deref()),
+            debug: super::debug::Debug::new(settings_path.as_deref(), previous_mode),
             shots: Default::default(),
             smooth: Default::default(),
             spectator: Default::default(),

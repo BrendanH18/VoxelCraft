@@ -122,6 +122,39 @@ fn the_attack_button_sees_through_until_sneaking() {
     assert_eq!(w.game.spectator_effect(), None);
 }
 
+/// Through a player: from where their eyes are now (`getEyeHeight` of the
+/// pose), with nothing of them in the way of the crosshair, the outline or
+/// the hitboxes.
+#[test]
+fn a_player_seen_through_is_not_in_the_way() {
+    use crate::app::debug::entries::{Entry, Status};
+    let mut w = World::new("through");
+    let seat = w.session(true);
+    seat.set_mode(GameMode::Creative);
+    seat.player.flying = true;
+    seat.player.pos = HOST + DVec3::X * 2.0;
+    let id = seat.id;
+    w.game.press(A::Attack);
+    assert_eq!(w.game.session.camera, Some(Camera::Player(id)));
+    w.game.tick();
+    assert!(w.game.session.player.pos.distance(HOST + DVec3::X * 2.0) < 0.5);
+    assert_eq!(w.game.crosshair_entity(), None, "F3 names what is ahead, not the player");
+    let chest = (w.game.session.player.pos + DVec3::new(2.0, 1.0, 0.0)).floor().as_ivec3();
+    assert!(w.game.world.set_block(chest, crate::world::block::Block::CHEST));
+    assert!(w.game.spectator_crosshair(&w.game.session, None));
+
+    // `EntityHitboxDebugRenderer`: not the camera's own box in first person.
+    w.game.debug.entries.set(Entry::HITBOXES, Status::AlwaysOn);
+    assert_eq!(w.game.player_boxes_drawn(), 0);
+    w.game.press(A::TogglePerspective);
+    assert_eq!(w.game.player_boxes_drawn(), 1);
+
+    // Crouching: `Pose.CROUCHING`'s eyes are at 1.27.
+    w.session(true).player.pose = voxelcraft::entity::model::PlayerPose::Crouching;
+    w.game.tick();
+    assert!((w.game.session.player.eye_height() - 1.27).abs() < 1e-6, "{}", w.game.session.player.eye_height());
+}
+
 /// `GameRenderer.checkEntityPostEffect`.
 #[test]
 fn only_four_mobs_have_eyes_of_their_own() {

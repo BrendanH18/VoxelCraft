@@ -413,7 +413,7 @@ impl Game {
                 let bot = agents.players.values().find(|b| b.id == id && b.active)?;
                 let p = &bot.agent.session.player;
                 let (yaw, pitch) = voxelcraft::agent::command::java_rotation(p.yaw, p.pitch);
-                Some((p.pos, [yaw, pitch]))
+                Some((p.pos, [yaw, pitch], p.eye_height()))
             };
             self.session.follow_camera(&self.mobs.entities, others, input.descend);
         }

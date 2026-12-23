@@ -1207,7 +1207,7 @@ impl ApplicationHandler for App {
                 if !pressed {
                     game.keys.remove(&input);
                 }
-                if game.debug.switching() || (pressed && !game.menu.captures_key() && game.global_key(input)) {
+                if game.debug_button_event(input, pressed) {
                     return;
                 }
                 if game.console.open {
@@ -1696,7 +1696,9 @@ impl Game {
         let s = &self.settings;
         let scale = |v: f64| if s.discrete_scroll && v != 0.0 { v.signum() } else { v } * s.scroll_sensitivity;
         let (right, lines) = (scale(right), scale(lines));
-        if self.menu.is_open() {
+        if self.debug.switching() {
+            // `Screen.mouseScrolled`: the switcher has no use for it.
+        } else if self.menu.is_open() {
             self.menu_wheel((right as f32, lines as f32));
         } else if self.inventory_open && self.bundle_wheel(lines) {
             // v1.0 gap track 6: a hovered bundle takes the wheel first, as

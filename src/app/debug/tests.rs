@@ -102,8 +102,10 @@ fn a_lone_f3_shows_the_text_and_a_debug_key_does_not() {
     assert!(!w.press(K::KeyB));
 }
 
-/// The entry F3+B turns on is for good without the text and with the text
-/// while it shows (`DebugScreenEntryList.toggleStatus`).
+/// `DebugScreenEntryList.toggleStatus`: the Default profile says nothing of
+/// hitboxes and borders, so the first press turns them on for good, with
+/// the text showing or not. Only one that was turned off comes back as part
+/// of the text while that shows.
 #[test]
 fn hitboxes_and_borders_are_entries_of_the_text() {
     let mut w = World::new("entries");
@@ -111,6 +113,10 @@ fn hitboxes_and_borders_are_entries_of_the_text() {
     assert_eq!(w.game.debug.entries.get(Entry::HITBOXES), Status::AlwaysOn);
     assert!(w.game.debug_shows(Entry::HITBOXES));
     w.press(K::F3);
+    w.f3(K::KeyG);
+    assert_eq!(w.game.debug.entries.get(Entry::CHUNK_BORDERS), Status::AlwaysOn);
+    w.f3(K::KeyG);
+    assert_eq!(w.game.debug.entries.get(Entry::CHUNK_BORDERS), Status::Never);
     w.f3(K::KeyG);
     assert_eq!(w.game.debug.entries.get(Entry::CHUNK_BORDERS), Status::InOverlay);
     w.press(K::F3);
@@ -249,6 +255,110 @@ fn the_switcher_changes_to_the_mode_it_stops_at() {
     assert_eq!(w.game.session.mode, GameMode::Creative);
 }
 
+/// `Minecraft.setScreen` lets every key and button go
+/// (`KeyMapping.releaseAll`): a button held when the switcher opens and let
+/// go over it isn't still down after it. The wheel is the switcher's too.
+#[test]
+fn the_switcher_lets_the_mouse_go() {
+    let mut w = World::new("switcher-mouse");
+    w.load();
+    let g = &mut w.game;
+    g.mouse_grabbed = true;
+    let left = Input::Mouse(winit::event::MouseButton::Left);
+    g.on_press(left);
+    assert!(g.body.left_held);
+    g.debug_key_event(K::F3, Pressed, false);
+    assert!(g.debug_key_event(K::F4, Pressed, false) && g.debug.switching());
+    assert!(g.debug_button_event(left, false), "the click is the switcher's");
+    g.debug_key_event(K::Escape, Pressed, false);
+    g.debug_key_event(K::F3, Released, false);
+    assert!(!g.body.left_held);
+}
+
+/// `MouseHandler.onScroll` gives the wheel to the open screen, which has no
+/// use for it: neither the hotbar nor a spectator's speed changes.
+#[test]
+fn the_wheel_does_nothing_over_the_switcher() {
+    let mut w = World::new("switcher-wheel");
+    let slot = w.game.body.actions.selected;
+    for mode in [GameMode::Creative, GameMode::Spectator] {
+        w.game.set_mode(mode);
+        w.game.debug_key_event(K::F3, Pressed, false);
+        w.game.debug_key_event(K::F4, Pressed, false);
+        w.game.wheel(0.0, -1.0);
+        assert_eq!((w.game.body.actions.selected, w.game.session.player.fly_speed), (slot, 0.05), "{mode:?}");
+        w.game.debug_key_event(K::Escape, Pressed, false);
+        w.game.debug_key_event(K::F3, Released, false);
+    }
+}
+
+/// `GameModeSwitcherScreen.keyPressed` takes only its own key and Escape:
+/// the other debug keys still work.
+#[test]
+fn the_other_debug_keys_work_over_the_switcher() {
+    let mut w = World::new("switcher-keys");
+    w.game.debug_key_event(K::F3, Pressed, false);
+    w.game.debug_key_event(K::F4, Pressed, false);
+    assert!(w.game.debug_key_event(K::KeyB, Pressed, false));
+    assert_eq!(w.said(), "[Debug]: Hitboxes: shown");
+    assert!(w.game.debug_key_event(K::KeyW, Pressed, false), "nothing goes to the game");
+    assert!(w.game.debug.switching());
+    // Debug Options takes its place.
+    w.game.debug_key_event(K::F6, Pressed, false);
+    assert!(w.game.menu.top_is_debug_options() && !w.game.debug.switching());
+    let mode = w.game.session.mode;
+    w.game.debug_key_event(K::F3, Released, false);
+    assert_eq!(w.game.session.mode, mode);
+}
+
+/// The debug modifier can be a mouse button (`KeyMapping.set` in
+/// `MouseHandler.onButton`, `GameModeSwitcherScreen.mouseReleased`).
+#[test]
+fn a_mouse_button_can_be_the_debug_modifier() {
+    let mut w = World::new("mouse-modifier");
+    let side = Input::Mouse(winit::event::MouseButton::Back);
+    w.game.settings.keys.set(Action::DebugModifier, side);
+    w.game.set_mode(GameMode::Creative);
+    w.game.debug_frame();
+    w.game.debug_button_event(side, true);
+    assert!(w.press(K::KeyB));
+    assert_eq!(w.said(), "[Debug]: Hitboxes: shown");
+    assert!(w.press(K::F4) && w.game.debug.switching());
+    assert!(w.game.debug_button_event(side, false));
+    assert!(!w.game.debug.switching());
+    assert_eq!(w.game.session.mode, GameMode::Survival);
+    assert!(!w.press(K::KeyB), "the button is up");
+}
+
+/// `previousPlayerGameType` in the player's data: the mode F3+N goes back
+/// to outlives the game.
+#[test]
+fn f3_n_goes_back_after_the_world_was_closed() {
+    let mut w = World::new("previous");
+    let saved = |w: &World| std::fs::read_to_string(w.dir.join("world/level.txt")).unwrap();
+    w.game.debug_frame();
+    w.game.save();
+    assert!(!saved(&w).contains("previous_mode"), "a mode that never changed saves nothing new");
+    w.game.set_mode(GameMode::Creative);
+    w.game.debug_frame();
+    w.game.set_mode(GameMode::Adventure);
+    w.game.debug_frame();
+    w.f3(K::KeyN);
+    w.game.save();
+    assert!(saved(&w).lines().any(|l| l == "mode=spectator"));
+    // The world is only let go once its game is gone.
+    let other = open_test_server("debug-previous-other");
+    drop(std::mem::replace(&mut w.game, other.0));
+    let again = crate::app::server::tests::start_test_server(&w.dir);
+    drop(std::mem::replace(&mut w.game, again));
+    let _ = std::fs::remove_dir_all(other.1);
+    w.game.server = None;
+    assert_eq!(w.game.session.mode, GameMode::Spectator);
+    w.game.debug_frame();
+    w.f3(K::KeyN);
+    assert_eq!(w.game.session.mode, GameMode::Adventure);
+}
+
 #[test]
 fn f3_works_over_screens_but_not_while_key_binds_waits() {
     let mut w = World::new("screens");
@@ -261,6 +371,25 @@ fn f3_works_over_screens_but_not_while_key_binds_waits() {
     assert!(w.game.menu.top_is_debug_options());
     assert!(w.f3(K::F6));
     assert!(!w.game.menu.is_open());
+
+    // A binding that waits takes any key or button, F2, F11 and F3 too.
+    use crate::app::options::{KeyBinds, KeyBindsId};
+    let left = winit::event::MouseButton::Left;
+    w.game.open_menu_screen(KeyBinds::default());
+    w.game.with_menu(|stack, game, size| {
+        let widgets = KeyBinds::default().widgets(game, size);
+        let [x, y, wide, high] = widgets.iter().find(|w| matches!(w.id, KeyBindsId::Change(_))).unwrap().rect;
+        stack.mouse_moved(game, (x + wide / 2.0, y + high / 2.0), size);
+        stack.mouse_button(game, left, true, size);
+        stack.mouse_button(game, left, false, size);
+    });
+    assert!(w.game.menu.captures_key());
+    w.game.settings.keys.set(Action::Screenshot, Input::Key(K::F2));
+    for key in [K::F2, K::F11, K::F3, K::KeyB] {
+        assert!(!w.press(key), "{key:?} is for the binding");
+    }
+    assert!(!w.game.show_debug);
+    assert!(!w.game.debug_button_event(Input::Mouse(left), true));
 }
 
 /// F3+Esc pauses with nothing drawn over the world.

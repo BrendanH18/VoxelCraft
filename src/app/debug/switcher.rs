@@ -121,20 +121,32 @@ impl Game {
         self.debug.note_mode(self.session.mode);
         let chosen = first_choice(self.session.mode, self.debug.previous_mode);
         self.debug.switcher = Some(Switcher { chosen, mouse: None });
+        // `KeyMapping.releaseAll`, as for any screen.
         self.set_grab(false);
         self.keys.clear();
+        self.body.left_held = false;
+        self.body.right_held = false;
+        self.jump_pressed = false;
+        self.body.mine_pressed = false;
+        self.body.actions.reset();
+        self.session.cancel_mining();
+        self.session.cancel_consumption();
+        self.release_attack();
         true
     }
 
     /// A key while the switcher shows: F4 chooses the next mode, and Escape
-    /// leaves without a change.
-    pub(super) fn switcher_key(&mut self, input: Input) {
+    /// leaves without a change. False for any other.
+    pub(super) fn switcher_key(&mut self, input: Input) -> bool {
         let next = self.settings.keys.is(Action::SwitchGameMode, input);
         if input == Input::Key(winit::keyboard::KeyCode::Escape) {
             self.close_switcher();
         } else if next && let Some(switcher) = &mut self.debug.switcher {
             switcher.next();
+        } else {
+            return false;
         }
+        true
     }
 
     fn close_switcher(&mut self) {
