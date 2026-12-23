@@ -194,13 +194,16 @@ impl Game {
         }
     }
 
-    /// The host's view with the HUD hidden and no screen open.
+    /// The host's view with the HUD hidden and no screen open: what is right
+    /// before the eye, and the dark of a sleep it is waking from
+    /// (`Hud.extractSleepOverlay` doesn't go with the HUD).
     pub(super) fn bare_view_ui(&self) -> Vec<crate::render::ui::UiVertex> {
         let (w, h) = self.ui_size();
         let mut ui = Ui::with_scale(w as f32, h as f32, self.ui_scale());
         if let Some(eye) = self.view.eye.get() {
             self.screen_effects_ui(&mut ui, &self.session, self.camera.first_person(), eye);
         }
+        super::bed::sleep_ui(&mut ui, &self.session);
         ui.verts
     }
 
@@ -384,6 +387,38 @@ mod tests {
             let want = if covers { pumpkin } else { 0 };
             assert_eq!(quads(piece, &text), want, "{piece:?}: {text}");
         }
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `Hud.extractSleepOverlay` stays with the HUD hidden, as the button of
+    /// a player in bed does (`InBedChatScreen` is a screen): the host's view
+    /// and a controller player's darken as they fall asleep and clear as
+    /// they get up.
+    #[test]
+    fn falling_asleep_darkens_the_view_with_the_hud_hidden() {
+        let (mut game, dir) = crate::app::server::tests::open_test_server("view-asleep");
+        game.virtual_pad("none");
+        let seat = game.pads.names().next().unwrap().to_owned();
+        game.show_hud = false;
+        let views = |game: &Game| {
+            let bot = &game.agents.players[&seat];
+            let follower = game.follower_ui(&seat, bot, (640, 480), std::time::Instant::now());
+            [game.bare_view_ui(), follower].map(|v| (v.len() / 6, v.first().map(|v| v.color[3])))
+        };
+        assert_eq!(views(&game), [(0, None); 2]);
+        let asleep = |game: &mut Game, sleeping, waking| {
+            (game.session.sleeping, game.session.waking) = (sleeping, waking);
+            let s = &mut game.agents.players.get_mut(&seat).unwrap().agent.session;
+            (s.sleeping, s.waking) = (sleeping, waking);
+        };
+        asleep(&mut game, Some(5.0), 0);
+        let dark = Some(220.0 / 255.0);
+        let [host, follower] = views(&game);
+        assert_eq!(host, (1, dark));
+        assert!(follower.0 > 1 && follower.1 == dark, "with its button: {follower:?}");
+        asleep(&mut game, None, 5);
+        assert_eq!(views(&game), [(1, Some(110.0 / 255.0)); 2], "clearing");
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }
