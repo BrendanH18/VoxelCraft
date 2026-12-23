@@ -415,24 +415,9 @@ impl Generator {
     pub(super) fn flat_spawn(&self, flat: &Flat) -> IVec3 {
         *flat.spawn.get_or_init(|| {
             let land = Land { g: self, chunks: Default::default() };
-            let (mut at, mut step) = (IVec2::ZERO, IVec2::new(0, -1));
-            for _ in 0..11 * 11 {
-                if at.abs().max_element() <= 5 {
-                    for x in 0..16 {
-                        for z in 0..16 {
-                            if let Some(p) = land.spawn_in(at.x * 16 + x, at.y * 16 + z) {
-                                return p;
-                            }
-                        }
-                    }
-                }
-                let turns = at.x == at.y || at.x < 0 && at.x == -at.y || at.x > 0 && at.x == 1 - at.y;
-                if turns {
-                    step = IVec2::new(-step.y, step.x);
-                }
-                at += step;
-            }
-            IVec3::new(8, flat.spawn_height, 8)
+            crate::world::spawn_finder::initial_columns(IVec2::ZERO)
+                .find_map(|(x, z)| land.spawn_in(x, z))
+                .unwrap_or(IVec3::new(8, flat.spawn_height, 8))
         })
     }
 }

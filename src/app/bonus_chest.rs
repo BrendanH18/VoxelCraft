@@ -35,9 +35,9 @@ impl Game {
             return;
         };
         log::info!("Placed the bonus chest at {}, {}, {}", at.x, at.y, at.z);
-        // Java's first player looks for a free place near the spawn after
-        // this. The host stands at the spawn already, so it is stood on the
-        // chest if that took its column.
+        // A new world's host is stood where there is room after this. One
+        // saved before a crash that lost the level file alone has its place,
+        // and is stood on the chest if that took its column.
         let host = &mut self.session.player;
         if here && host.pos.floor().as_ivec3() == at {
             host.pos.y = f64::from(at.y) + CHEST_HEIGHT;

@@ -7,7 +7,7 @@
 //! (`SPAWN_SEARCH`) loads it while `ServerPlayer.adjustSpawnLocation` blocks
 //! the server, so nobody appears inside a tree or a house that wasn't loaded.
 
-use glam::{DVec3, IVec3};
+use glam::{DVec3, IVec2, IVec3};
 
 use crate::physics::{self, BlockSource};
 use crate::world::World;
@@ -107,7 +107,46 @@ fn middle(radius: i32) -> u32 {
     (width * width / 2).try_into().unwrap_or(0)
 }
 
+/// The columns `MinecraftServer.setInitialSpawn` asks for a world spawn: those
+/// of `first`, a chunk of 16 by 16 blocks, and of the chunks in a spiral round
+/// it, eleven across.
+pub(super) fn initial_columns(first: IVec2) -> impl Iterator<Item = (i32, i32)> {
+    let (mut at, mut step) = (IVec2::ZERO, IVec2::NEG_Y);
+    let spiral = (0..11 * 11).map(move |_| {
+        let here = at;
+        if at.x == at.y || at.x < 0 && at.x == -at.y || at.x > 0 && at.x == 1 - at.y {
+            step = IVec2::new(-step.y, step.x);
+        }
+        at += step;
+        first + here
+    });
+    spiral.flat_map(|chunk| (0..256).map(move |i| (chunk.x * 16 + i / 16, chunk.y * 16 + i % 16)))
+}
+
 impl World {
+    /// `MinecraftServer.setInitialSpawn`: the spawn of a new world, where the
+    /// generator chose `place` by the bare land. It is on top of what stands
+    /// in that column, or in the first one round it that has a full block to
+    /// stand on and no liquid over it; those columns load here. In a world
+    /// that is all sea nothing is looked for and `place` stays.
+    pub fn initial_spawn(&mut self, place: IVec3) -> IVec3 {
+        let g = &self.generator;
+        // Those two were searched as Java does when they were chosen.
+        if g.is_flat() || g.is_debug() || g.column(place.x, place.z).height < g.sea_surface() {
+            return place;
+        }
+        let chunk = IVec2::new(place.x, place.z).div_euclid(IVec2::splat(16));
+        let min_y = self.min_y();
+        std::iter::once((place.x, place.z))
+            .chain(initial_columns(chunk))
+            .find_map(|(x, z)| {
+                self.load_column_now(IVec3::new(x, 0, z));
+                let top = self.surface_height(x, z)?;
+                column_spawn(self, x, z, top, min_y)
+            })
+            .unwrap_or(place)
+    }
+
     /// Where `PlayerSpawnFinder.findSpawn` stands a player in this level: a
     /// free place near the world spawn `suggestion` within `respawn_radius`
     /// `radius` and the world border, whose columns load here as they are

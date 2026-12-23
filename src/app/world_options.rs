@@ -107,6 +107,8 @@ pub(super) fn from_server(level_type: &str, settings: &Value) -> Result<WorldKin
 }
 
 #[cfg(test)]
+mod first_start;
+#[cfg(test)]
 mod noise_types_tests;
 #[cfg(test)]
 mod superflat;

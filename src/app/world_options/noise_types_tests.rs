@@ -98,3 +98,28 @@ fn the_noise_types_are_played_saved_and_reopened() {
         assert_eq!(g.nether_biome(100, 100), ordinary.nether_biome(100, 100));
     }
 }
+
+/// `/execute if biome` and a location predicate name a biome of another
+/// dimension in a world made of it, flat or not.
+#[test]
+fn conditions_name_the_one_biome_of_a_world() {
+    let flat = |biome: &str| format!("flat=minecraft:bedrock,2*minecraft:dirt;minecraft:{biome}");
+    let single = |biome: &str| format!("single_biome_surface={biome}");
+    for (kind, biome) in [
+        (single("the_end"), "the_end"),
+        (single("crimson_forest"), "crimson_forest"),
+        (flat("nether_wastes"), "nether_wastes"),
+        (flat("small_end_islands"), "small_end_islands"),
+    ] {
+        let f = Folder::new(&format!("conditions-{biome}"));
+        let mut game = start(&f, &["--world-type", &kind]);
+        let (feet, _) = land(&mut game);
+        for (named, answer) in [(biome, "Test passed"), ("plains", "Test failed")] {
+            let place = format!("execute positioned {} {} {}", feet.x, feet.y, feet.z);
+            let id = format!("minecraft:{named}");
+            let predicate = format!(r#"{{type:"minecraft:location_check",predicate:{{biomes:"{id}"}}}}"#);
+            assert_eq!(console(&mut game, &format!("{place} if biome ~ ~ ~ {id}")), answer, "{kind}: {named}");
+            assert_eq!(console(&mut game, &format!("{place} if predicate {predicate}")), answer, "{kind}: {named}");
+        }
+    }
+}

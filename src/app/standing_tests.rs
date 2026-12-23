@@ -204,7 +204,9 @@ fn a_new_worlds_host_starts_clear_of_its_trees() {
         let at = game.session.player.pos;
         load(&mut game, at);
         let spawn = game.world_spawn.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
-        covered += usize::from(overlaps_solid(&game.world, spawn, SHAPE));
+        // Where the generator puts the world spawn, by the bare land alone.
+        let bare = game.world.generator.find_spawn().as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+        covered += usize::from(overlaps_solid(&game.world, bare, SHAPE));
         stands_free(&game, at, &format!("the host of {kind} {seed}"));
         assert!((at - spawn).with_y(0.0).abs().max_element() <= 10.0, "{at} within `respawn_radius` of {spawn}");
         // Closed and opened again, they are where they were.
@@ -212,7 +214,7 @@ fn a_new_worlds_host_starts_clear_of_its_trees() {
         drop(game);
         assert_eq!(start(&f, seed, &["--survival"]).session.player.pos, at);
     }
-    assert!(covered > 5, "{covered} of these spawns are inside a tree");
+    assert!(covered > 5, "{covered} of these starts would be inside a tree");
 }
 
 #[test]
