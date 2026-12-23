@@ -17,6 +17,8 @@ use glam::DVec3;
 
 use super::{Mob, MobKind};
 
+pub mod water;
+
 /// The state, every kind's fields in one small block (Java keeps each on
 /// its own entity class).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,6 +89,8 @@ pub struct Anim {
     pub o_lie_tail: f32,
     pub relax: f32,
     pub o_relax: f32,
+    /// v1.14 Track 13: the adult axolotl's and the frog's.
+    pub water: water::WaterAnim,
 }
 
 /// v1.0 gap Track 7c: which of the axolotl's `AnimationState`s runs.
@@ -150,6 +154,7 @@ impl Default for Anim {
             o_lie_tail: 0.0,
             relax: 0.0,
             o_relax: 0.0,
+            water: water::WaterAnim::default(),
         }
     }
 }
@@ -377,6 +382,7 @@ impl Mob {
             _ => {}
         }
         a.was_on_ground = on_ground;
+        water::tick(self);
     }
 
     /// Whether a drowned swims: R12e: `isSwimming`, which

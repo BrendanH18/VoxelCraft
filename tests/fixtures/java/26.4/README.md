@@ -102,6 +102,29 @@ with zipfile.ZipFile("client-26.4.jar") as archive:
 PY
 ```
 
+## `water_boat_sheets.txt`
+
+v1.14 Track 13: the same names and header sizes for the fish, squids,
+dolphin, axolotl, turtle, tadpole, frog, boats, rafts and cushions, from the
+26.4.1 client. The atlas paint is original. Run it in
+`/home/user/java/26.4.1` on a sandbox started from the `voxelcraft-javaref`
+snapshot:
+
+```sh
+python3 -I - <<'PY' | LC_ALL=C sort > water_boat_sheets.txt
+import struct
+import zipfile
+
+prefix = "assets/minecraft/textures/entity/"
+families = {"fish", "squid", "dolphin", "axolotl", "turtle", "tadpole", "frog", "boat", "chest_boat", "cushion"}
+with zipfile.ZipFile("client.jar") as archive:
+    for name in archive.namelist():
+        path = name[len(prefix):-4]
+        if name.startswith(prefix) and name.endswith(".png") and path.split("/")[0] in families:
+            print(path, *struct.unpack(">II", archive.open(name).read(24)[16:24]))
+PY
+```
+
 ## `version_diff.json`
 
 Every registry entry, block state property and `data/minecraft/` or

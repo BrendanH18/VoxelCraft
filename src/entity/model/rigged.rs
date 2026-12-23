@@ -364,7 +364,7 @@ mod tests {
         ];
         for (i, (bone, o, s, uv)) in java.into_iter().enumerate() {
             let c = rabbit::BONES[bone].boxes[0];
-            assert_eq!(c.tex, Some(TexBox { uv, size: s, mirror: false }), "bone {bone}");
+            assert_eq!(c.tex, Some(TexBox { uv, size: s, mirror: false, wrap: 0 }), "bone {bone}");
             assert_eq!(c.min, [o[0], -(o[1] + s[1]), -(o[2] + s[2])], "bone {bone}");
             assert_eq!(rabbit::NETS[i], c.tex.unwrap());
         }

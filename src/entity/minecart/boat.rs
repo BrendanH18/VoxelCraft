@@ -464,6 +464,43 @@ impl Minecart {
         b.bubble_angle = 10.0 * (0.5 * f64::from(b.tick_count)).sin() as f32 * b.bubble_multiplier;
     }
 
+    /// v1.14 Track 13: what a guest draws a boat by, besides its place: both
+    /// paddles' strokes while either rows (`DATA_ID_PADDLE_LEFT`,
+    /// `DATA_ID_PADDLE_RIGHT`) and the hit that rocks it (`DATA_ID_HURT`,
+    /// `DATA_ID_HURTDIR`, `DATA_ID_DAMAGE`).
+    pub fn write_boat_look(&self, row: &mut serde_json::Value) {
+        if self.kind.boat().is_none() {
+            return;
+        }
+        let b = &self.boat;
+        if b.rowing != [false; 2] {
+            row["row"] = serde_json::json!([0, 1].map(|i| b.rowing[i].then_some(b.paddles[i])));
+        }
+        if self.hurt_time > 0 {
+            row["hurt"] = serde_json::json!([self.hurt_time, self.hurt_back, self.damage]);
+        }
+    }
+
+    /// Reads [`Self::write_boat_look`]'s keys, each held to what a boat can
+    /// show. A host older than them sends one angle for both paddles.
+    pub fn apply_boat_look(&mut self, row: &serde_json::Value) {
+        if self.kind.boat().is_none() {
+            return;
+        }
+        let stroke = |v: &serde_json::Value| v.as_f64().filter(|p| p.is_finite()).map(|p| p.clamp(0.0, 1e6) as f32);
+        let paddles = match row.get("row").and_then(|r| r.as_array()) {
+            Some(r) => [0, 1].map(|i| r.get(i).and_then(stroke)),
+            None => [0; 2].map(|_| stroke(&row["paddle"]).filter(|&p| p > 0.0)),
+        };
+        for (i, p) in paddles.into_iter().enumerate() {
+            (self.boat.rowing[i], self.boat.paddles[i]) = (p.is_some(), p.unwrap_or(0.0));
+        }
+        let hurt = &row["hurt"];
+        self.hurt_time = hurt[0].as_u64().unwrap_or(0).min(10) as u8;
+        self.hurt_back = hurt[1].as_bool().unwrap_or(false);
+        self.damage = stroke(&hurt[2]).unwrap_or(0.0).min(100.0);
+    }
+
     /// The wobble's angle `alpha` of the way through the tick
     /// (`getBubbleAngle`).
     pub fn bubble_angle(&self, alpha: f32) -> f32 {

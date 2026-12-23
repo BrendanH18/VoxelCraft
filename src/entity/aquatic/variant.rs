@@ -1,0 +1,443 @@
+//! v1.14 Track 13: what a water mob keeps about its looks: a salmon's size,
+//! a tropical fish's pattern and colours, and how long a glow squid stays
+//! dark. How each is picked when it spawns, saved, put in a bucket and told
+//! to LAN guests.
+//!
+//! Mobs saved, and buckets filled, before this track carry none of it. They
+//! keep their old number and write nothing new, so an old world saves as it
+//! did.
+
+use serde_json::{Value, json};
+
+use super::State;
+use crate::color::DyeColor;
+use crate::content::fish_variant::{Pattern, SalmonSize, Tropical};
+use crate::entity::{Mob, MobKind, Rng};
+use crate::inventory::Stack;
+use crate::item::Item;
+
+/// `GlowSquid.hurtServer`: `setDarkTicks(100)`.
+pub(in crate::entity) const DARK_TICKS: u8 = 100;
+
+/// A bucket's `entity_data`: bit 0 says a mob was scooped up, bits 1 to 8
+/// are its old variant number and 9 to 23 its health in hundredths. With
+/// [`NEW`] the variant bits are a salmon's size, or a tropical fish's
+/// [`Tropical::code`] whose top four bits follow the health. An axolotl's
+/// bits from [`HIGH`] on are its age ([`AGE_STEP`]).
+const HIGH: u32 = 24;
+const NEW: u32 = 1 << 28;
+/// A baby axolotl's age in a bucket goes in seven bits, in steps of ten
+/// seconds: 24000 ticks are 120.
+const AGE_STEP: i32 = 200;
+
+impl State {
+    /// `Salmon.getVariant`.
+    pub fn salmon_size(&self) -> SalmonSize {
+        self.salmon.unwrap_or_default()
+    }
+
+    /// `TropicalFish.getPackedVariant`.
+    pub fn tropical_fish(&self) -> Tropical {
+        self.tropical.unwrap_or_else(|| Tropical::from_old(self.variant))
+    }
+}
+
+/// `Salmon.finalizeSpawn` and `TropicalFish.finalizeSpawn`. The rolls come
+/// from a copy of the shared stream, which stays where it was for the mobs
+/// after this one.
+pub(super) fn on_spawn(m: &mut Mob, rng: &Rng) {
+    let kind = m.kind;
+    let Some(a) = &mut m.aquatic else { return };
+    let mut own = Rng::new(rng.clone().next_u64() ^ 0xF15C_01DB);
+    match kind {
+        MobKind::Salmon => a.salmon = Some(SalmonSize::weighted(own.next_int(SalmonSize::TOTAL))),
+        MobKind::TropicalFish => {
+            let dye = |own: &mut Rng| DyeColor::ALL[own.next_int(16) as usize];
+            a.tropical = Some(if own.next_f32() < 0.9 {
+                Tropical::COMMON[own.next_int(Tropical::COMMON.len() as u32) as usize]
+            } else {
+                Tropical {
+                    pattern: Pattern::ALL[own.next_int(Pattern::ALL.len() as u32) as usize],
+                    base: dye(&mut own),
+                    pattern_color: dye(&mut own),
+                }
+            });
+        }
+        _ => {}
+    }
+}
+
+/// `TropicalFishGroupData`: a natural group takes the first common fish's
+/// variety. Returns `true` for a fish of a variety of its own, which ends
+/// its group (`isSchool`, `isMaxGroupSizeReached`).
+pub(in crate::entity) fn join_school(m: &mut Mob, group: &mut Option<Tropical>) -> bool {
+    let Some(a) = m.aquatic.as_mut().filter(|_| m.kind == MobKind::TropicalFish) else { return false };
+    match (*group, a.tropical) {
+        (Some(shared), _) => a.tropical = Some(shared),
+        (None, Some(own)) if Tropical::COMMON.contains(&own) => *group = Some(own),
+        _ => return true,
+    }
+    false
+}
+
+// --------------------------------------------------------------- saves
+
+/// Adds a saved mob's keys, by name as Java's are (`type`, `Variant`,
+/// `DarkTicksRemaining`); older builds ignore them.
+pub(in crate::entity) fn save(m: &Mob, v: &mut Value) {
+    let Some(a) = &m.aquatic else { return };
+    match m.kind {
+        MobKind::Salmon => {
+            if let Some(size) = a.salmon {
+                v["salmon_size"] = json!(size.name());
+            }
+        }
+        MobKind::TropicalFish => {
+            if let Some(t) = a.tropical {
+                v["tropical_fish"] = json!({
+                    "pattern": t.pattern.name(),
+                    "base_color": dye_id(t.base),
+                    "pattern_color": dye_id(t.pattern_color),
+                });
+            }
+        }
+        MobKind::GlowSquid if a.dark > 0 => v["dark_ticks"] = json!(a.dark),
+        _ => {}
+    }
+}
+
+pub(in crate::entity) fn load(kind: MobKind, a: &mut State, v: &Value) {
+    match kind {
+        MobKind::Salmon => a.salmon = v["salmon_size"].as_str().and_then(SalmonSize::from_name),
+        MobKind::TropicalFish => {
+            let t = &v["tropical_fish"];
+            a.tropical = t.is_object().then(|| Tropical {
+                pattern: t["pattern"].as_str().and_then(Pattern::from_name).unwrap_or_default(),
+                base: dye_from_id(&t["base_color"]).unwrap_or_default(),
+                pattern_color: dye_from_id(&t["pattern_color"]).unwrap_or_default(),
+            });
+        }
+        MobKind::GlowSquid => a.dark = v["dark_ticks"].as_u64().unwrap_or(0).min(u64::from(DARK_TICKS)) as u8,
+        _ => {}
+    }
+}
+
+/// `DyeColor.getName`.
+fn dye_id(c: DyeColor) -> String {
+    c.adjective().replace(' ', "_")
+}
+
+fn dye_from_id(v: &Value) -> Option<DyeColor> {
+    let name = v.as_str()?;
+    DyeColor::ALL.into_iter().find(|c| dye_id(*c) == name)
+}
+
+// ----------------------------------------------------------------- LAN
+
+/// Adds what guests draw to the `aquatic` part of the look: only the keys
+/// that say something, so other mobs' rows stay as short as they were.
+pub(in crate::entity) fn write_look(m: &Mob, w: &mut Value) {
+    let Some(a) = &m.aquatic else { return };
+    match m.kind {
+        MobKind::Salmon => w["size"] = json!(a.salmon_size() as u8),
+        MobKind::TropicalFish => w["fish"] = json!(a.tropical_fish().code()),
+        MobKind::GlowSquid if a.dark > 0 => w["dark"] = json!(a.dark),
+        MobKind::Axolotl if a.play_dead > 0.0 => w["dead"] = json!(true),
+        _ => {}
+    }
+}
+
+/// What a turtle shows of the eggs it carries (`HAS_EGG`, `LAYING_EGG`),
+/// in a look row's own key.
+pub(in crate::entity) fn write_turtle_look(m: &Mob, row: &mut Value) {
+    if m.kind == MobKind::Turtle && (m.has_egg() || m.laying_egg()) {
+        row["eggs"] = json!([m.has_egg(), m.laying_egg()]);
+    }
+}
+
+pub(in crate::entity) fn apply_turtle_look(m: &mut Mob, row: &Value) {
+    if m.kind == MobKind::Turtle {
+        m.show_eggs(row["eggs"][0] == true, row["eggs"][1] == true);
+    }
+}
+
+/// Reads [`write_look`]'s keys, each kept within what its mob can be.
+pub(in crate::entity) fn apply_look(m: &mut Mob, w: &Value) {
+    let kind = m.kind;
+    let Some(a) = &mut m.aquatic else { return };
+    match kind {
+        MobKind::Salmon => a.salmon = w["size"].as_u64().and_then(|n| SalmonSize::ALL.get(n as usize).copied()),
+        MobKind::TropicalFish => {
+            a.tropical = w["fish"].as_u64().and_then(|n| u16::try_from(n).ok()).and_then(Tropical::from_code);
+        }
+        MobKind::GlowSquid => a.dark = w["dark"].as_u64().unwrap_or(0).min(u64::from(DARK_TICKS)) as u8,
+        // Its ten seconds aren't counted down on a guest.
+        MobKind::Axolotl => a.play_dead = if w["dead"] == true { 1.0 } else { 0.0 },
+        _ => {}
+    }
+}
+
+// ------------------------------------------------------------- buckets
+
+/// The `entity_data` of the bucket `m` is scooped up in
+/// (`Bucketable.saveToBucketTag`).
+pub(super) fn to_bucket(m: &Mob) -> u32 {
+    let Some(a) = &m.aquatic else { return 1 };
+    let health = ((m.health.clamp(0.0, 255.0) * 100.0).round() as u32) << 9;
+    let variant = match (m.kind, a.salmon, a.tropical) {
+        (MobKind::Salmon, Some(size), _) => NEW | (size as u32) << 1,
+        (MobKind::TropicalFish, _, Some(t)) => {
+            let code = u32::from(t.code());
+            NEW | (code & 0xFF) << 1 | (code >> 8) << HIGH
+        }
+        (MobKind::Axolotl, ..) => {
+            let age = if m.is_baby() { ((-m.age + AGE_STEP - 1) / AGE_STEP).clamp(1, 120) } else { 0 };
+            u32::from(a.variant) << 1 | (age as u32) << HIGH
+        }
+        _ => u32::from(a.variant) << 1,
+    };
+    1 | variant | health
+}
+
+/// Gives a mob let out of a bucket what [`to_bucket`] kept. A bucket that
+/// never held one (creative's) leaves it as it spawned.
+pub(super) fn from_bucket(m: &mut Mob, data: u32) {
+    if data & 1 == 0 {
+        return;
+    }
+    let kind = m.kind;
+    m.health = (((data >> 9) & 0x7FFF) as f32 / 100.0).clamp(0.01, kind.max_health());
+    let low = (data >> 1 & 0xFF) as u8;
+    let Some(a) = &mut m.aquatic else { return };
+    match kind {
+        MobKind::Salmon => a.salmon = (data & NEW != 0).then(|| SalmonSize::ALL[usize::from(low.min(2))]),
+        MobKind::TropicalFish => {
+            a.tropical = bucket_fish(data);
+            if data & NEW == 0 {
+                a.variant = low;
+            }
+        }
+        MobKind::Axolotl => {
+            a.variant = low;
+            let age = (data >> HIGH & 0x7F) as i32;
+            if age > 0 {
+                m.baby = true;
+                m.age = -(age * AGE_STEP).min(24000);
+            }
+        }
+        _ => a.variant = low,
+    }
+}
+
+fn bucket_fish(data: u32) -> Option<Tropical> {
+    (data & NEW != 0).then(|| Tropical::from_code((data >> 1 & 0xFF | (data >> HIGH & 0xF) << 8) as u16)).flatten()
+}
+
+/// `TropicalFish.Pattern.addToTooltip`: a filled bucket names its fish, a
+/// common one by its own name, any other by its pattern and colours. Java
+/// writes the lines in grey italics.
+pub fn bucket_lines(stack: &Stack) -> Vec<String> {
+    let data = stack.entity_data;
+    if stack.item != Item::TROPICAL_FISH_BUCKET || data & 1 == 0 {
+        return Vec::new();
+    }
+    bucket_fish(data).unwrap_or_else(|| Tropical::from_old((data >> 1) as u8)).describe()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::Entities;
+    use crate::entity::nether::{load_mob, save_mob};
+    use glam::DVec3;
+
+    const AT: DVec3 = DVec3::new(0.5, 64.0, 0.5);
+
+    fn fish(kind: MobKind) -> Mob {
+        Mob::new(kind, AT, 0.0)
+    }
+
+    /// Spawned fish get Java's varieties; the shared stream moves on by the
+    /// one draw it always did.
+    #[test]
+    fn spawned_fish_vary_and_leave_the_shared_stream_alone() {
+        let mut e = Entities::new(7);
+        let (mut sizes, mut common, mut odd) = ([0; 3], 0, 0);
+        for _ in 0..600 {
+            e.spawn(MobKind::Salmon, AT);
+            sizes[e.mobs.last().unwrap().aquatic.as_ref().unwrap().salmon.unwrap() as usize] += 1;
+            e.spawn(MobKind::TropicalFish, AT);
+            let t = e.mobs.last().unwrap().aquatic.as_ref().unwrap().tropical.unwrap();
+            *if Tropical::COMMON.contains(&t) { &mut common } else { &mut odd } += 1;
+        }
+        // 30, 50 and 15 in 95; nine in ten.
+        assert!((150..230).contains(&sizes[0]) && (270..360).contains(&sizes[1]), "{sizes:?}");
+        assert!((60..130).contains(&sizes[2]), "{sizes:?}");
+        assert!((35..95).contains(&odd), "{common} common, {odd} odd");
+        let mut m = fish(MobKind::TropicalFish);
+        let (mut a, mut b) = (Rng::new(5), Rng::new(5));
+        super::super::on_spawn(&mut m, &mut a);
+        b.next_int(12);
+        assert_eq!(a.next_u64(), b.next_u64());
+    }
+
+    /// `TropicalFishGroupData`: the first common fish sets the school's
+    /// variety, a fish of its own kind ends the group.
+    #[test]
+    fn a_school_shares_its_variety() {
+        let mut group = None;
+        let mut first = fish(MobKind::TropicalFish);
+        first.aquatic.as_mut().unwrap().tropical = Some(Tropical::COMMON[5]);
+        assert!(!join_school(&mut first, &mut group));
+        let mut second = fish(MobKind::TropicalFish);
+        second.aquatic.as_mut().unwrap().tropical = Some(Tropical::COMMON[9]);
+        assert!(!join_school(&mut second, &mut group));
+        assert_eq!(second.aquatic.unwrap().tropical, Some(Tropical::COMMON[5]));
+        let mut loner = fish(MobKind::TropicalFish);
+        loner.aquatic.as_mut().unwrap().tropical = Some(Tropical::default());
+        assert!(join_school(&mut loner, &mut None));
+        assert!(!join_school(&mut fish(MobKind::Cod), &mut None));
+    }
+
+    /// Every size and variety survives a save, and a fish from an old save
+    /// keeps its number, gets a look of its own and saves nothing new.
+    #[test]
+    fn varieties_survive_saves_and_old_saves_stay_as_they_were() {
+        for size in SalmonSize::ALL {
+            let mut m = fish(MobKind::Salmon);
+            m.aquatic.as_mut().unwrap().salmon = Some(size);
+            let back = load_mob(&save_mob(&m)).unwrap();
+            assert_eq!(back.aquatic.as_ref().unwrap().salmon, Some(size));
+            // `Salmon.getDefaultDimensions`: 0.7 by 0.4 times the size.
+            let shape = back.shape();
+            assert!((shape.half_width - 0.35 * f64::from(size.scale())).abs() < 1e-6);
+            assert!((shape.height - 0.4 * f64::from(size.scale())).abs() < 1e-6);
+        }
+        let odd = Tropical { pattern: Pattern::Betty, base: DyeColor::LightBlue, pattern_color: DyeColor::Black };
+        let mut m = fish(MobKind::TropicalFish);
+        m.aquatic.as_mut().unwrap().tropical = Some(odd);
+        let saved = save_mob(&m);
+        assert_eq!(saved["tropical_fish"]["base_color"], "light_blue");
+        assert_eq!(load_mob(&saved).unwrap().aquatic.unwrap().tropical_fish(), odd);
+        let mut squid = fish(MobKind::GlowSquid);
+        squid.aquatic.as_mut().unwrap().dark = 60;
+        assert_eq!(load_mob(&save_mob(&squid)).unwrap().aquatic.unwrap().dark, 60);
+
+        for kind in [MobKind::Salmon, MobKind::TropicalFish, MobKind::GlowSquid, MobKind::Axolotl] {
+            let mut old = fish(kind);
+            old.aquatic.as_mut().unwrap().variant = 7;
+            let saved = save_mob(&old);
+            for key in ["salmon_size", "tropical_fish", "dark_ticks"] {
+                assert!(saved.get(key).is_none(), "{kind:?} {key}");
+            }
+            let back = load_mob(&saved).unwrap();
+            assert_eq!(save_mob(&back), saved, "{kind:?}");
+            let a = back.aquatic.unwrap();
+            assert_eq!((a.variant, a.salmon_size()), (7, SalmonSize::Medium));
+            assert_eq!(a.tropical_fish(), Tropical::from_old(7));
+        }
+        // Nonsense in a save loads as something Java allows.
+        let mut broken = save_mob(&m);
+        broken["tropical_fish"] = json!({"pattern": "plaid", "base_color": 3});
+        assert_eq!(load_mob(&broken).unwrap().aquatic.unwrap().tropical, Some(Tropical::default()));
+    }
+
+    /// A bucket keeps the size, the variety, the axolotl's colour and age,
+    /// and the health; one filled by an older build still opens.
+    #[test]
+    fn buckets_keep_what_was_scooped_up() {
+        let through = |m: &Mob| {
+            let mut out = fish(m.kind);
+            from_bucket(&mut out, to_bucket(m));
+            out
+        };
+        for size in SalmonSize::ALL {
+            let mut m = fish(MobKind::Salmon);
+            m.aquatic.as_mut().unwrap().salmon = Some(size);
+            m.health = 1.25;
+            let out = through(&m);
+            assert_eq!((out.aquatic.unwrap().salmon, out.health), (Some(size), 1.25));
+        }
+        for code in (0..0xC00).step_by(7) {
+            let t = Tropical::from_code(code);
+            let mut m = fish(MobKind::TropicalFish);
+            m.aquatic.as_mut().unwrap().tropical = t;
+            let out = through(&m);
+            assert_eq!((out.aquatic.unwrap().tropical, out.health), (t, m.health));
+        }
+        for (variant, age) in [(4, -24000), (2, -150), (3, 0)] {
+            let mut m = fish(MobKind::Axolotl);
+            m.aquatic.as_mut().unwrap().variant = variant;
+            (m.age, m.baby) = (age, age < 0);
+            let out = through(&m);
+            assert_eq!((out.aquatic.as_ref().unwrap().variant, out.is_baby(), out.health), (variant, age < 0, 14.0));
+            assert!((out.age - age).abs() < AGE_STEP, "{} for {age}", out.age);
+        }
+        // v1.13's bits: the variant and the health.
+        let old = 1 | 3 << 1 | 250 << 9;
+        let mut m = fish(MobKind::TropicalFish);
+        super::super::on_spawn(&mut m, &mut Rng::new(1));
+        from_bucket(&mut m, old);
+        let a = m.aquatic.as_ref().unwrap();
+        assert_eq!((a.variant, a.tropical, m.health), (3, None, 2.5));
+        assert_eq!(to_bucket(&m), old, "and goes back in as it came");
+    }
+
+    /// `TropicalFish.Pattern.addToTooltip`.
+    #[test]
+    fn a_filled_bucket_names_its_fish() {
+        let named = |t: Option<Tropical>, variant: u8| {
+            let mut m = fish(MobKind::TropicalFish);
+            let a = m.aquatic.as_mut().unwrap();
+            (a.tropical, a.variant) = (t, variant);
+            bucket_lines(&Stack { entity_data: to_bucket(&m), ..Stack::new(Item::TROPICAL_FISH_BUCKET, 1) })
+        };
+        assert_eq!(named(Some(Tropical::COMMON[5]), 0), ["Clownfish"]);
+        assert_eq!(named(None, 1), ["Black Tang"]);
+        let odd = Tropical { pattern: Pattern::Betty, base: DyeColor::LightBlue, pattern_color: DyeColor::Black };
+        assert_eq!(named(Some(odd), 0), ["Betty", "Light Blue, Black"]);
+        let plain = Tropical { pattern: Pattern::Kob, base: DyeColor::Lime, pattern_color: DyeColor::Lime };
+        assert_eq!(named(Some(plain), 0), ["Kob", "Lime"]);
+        assert!(bucket_lines(&Stack::new(Item::TROPICAL_FISH_BUCKET, 1)).is_empty());
+    }
+
+    /// A guest gets every variety, a dark glow squid, an axolotl playing
+    /// dead and a turtle with eggs, and nothing out of range.
+    #[test]
+    fn guests_see_the_same_varieties() {
+        let show = |m: &Mob| {
+            let mut copy = fish(m.kind);
+            copy.apply_look(&m.look());
+            copy
+        };
+        let mut m = fish(MobKind::Salmon);
+        m.aquatic.as_mut().unwrap().salmon = Some(SalmonSize::Large);
+        assert_eq!(show(&m).aquatic.unwrap().salmon_size(), SalmonSize::Large);
+        let mut m = fish(MobKind::TropicalFish);
+        m.aquatic.as_mut().unwrap().tropical = Some(Tropical::COMMON[12]);
+        assert_eq!(show(&m).aquatic.unwrap().tropical_fish(), Tropical::COMMON[12]);
+        m.aquatic.as_mut().unwrap().tropical = None;
+        assert_eq!(show(&m).aquatic.unwrap().tropical_fish(), Tropical::from_old(0));
+        let mut m = fish(MobKind::GlowSquid);
+        m.aquatic.as_mut().unwrap().dark = 80;
+        assert_eq!(show(&m).aquatic.unwrap().dark, 80);
+        let mut m = fish(MobKind::Axolotl);
+        m.aquatic.as_mut().unwrap().play_dead = 9.0;
+        assert!(show(&m).aquatic.unwrap().play_dead > 0.0);
+        let mut m = fish(MobKind::Turtle);
+        assert!(!show(&m).has_egg());
+        m.show_eggs(true, true);
+        let copy = show(&m);
+        assert!(copy.has_egg() && copy.laying_egg());
+
+        let mut m = fish(MobKind::TropicalFish);
+        m.apply_look(&json!({"aquatic": {"variant": 2, "fish": 99_999}}));
+        assert_eq!(m.aquatic.as_ref().unwrap().tropical_fish(), Tropical::from_old(2));
+        let mut m = fish(MobKind::Salmon);
+        m.apply_look(&json!({"aquatic": {"size": 40}}));
+        assert_eq!(m.aquatic.as_ref().unwrap().salmon_size(), SalmonSize::Medium);
+        let mut m = fish(MobKind::GlowSquid);
+        m.apply_look(&json!({"aquatic": {"dark": 5000}}));
+        assert_eq!(m.aquatic.as_ref().unwrap().dark, DARK_TICKS);
+    }
+}

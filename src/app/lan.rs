@@ -3058,7 +3058,10 @@ impl Game {
                     let b = &c.boat;
                     // R11c: a led boat's rope end (`leash_pos`), which the
                     // client draws (its lead tick runs only here).
-                    json!({"cart": c.serialize_for_lan(), "paddle": c.paddle, "bubble": [b.bubble_angle_o, b.bubble_angle, b.eye_under], "rope": c.leash_pos.map(|p| p.to_array())})
+                    let mut row = json!({"cart": c.serialize_for_lan(), "paddle": c.paddle, "bubble": [b.bubble_angle_o, b.bubble_angle, b.eye_under], "rope": c.leash_pos.map(|p| p.to_array())});
+                    // v1.14 Track 13: each paddle's stroke, and a hit's rocking.
+                    c.write_boat_look(&mut row);
+                    row
                 })
                 .collect();
             let items = self
@@ -3878,6 +3881,7 @@ impl Game {
                     cart.boat.bubble_angle_o = c["bubble"][0].as_f64().unwrap_or(0.0) as f32;
                     cart.boat.bubble_angle = c["bubble"][1].as_f64().unwrap_or(0.0) as f32;
                     cart.boat.eye_under = c["bubble"][2].as_bool().unwrap_or(false);
+                    cart.apply_boat_look(c);
                     cart.sample_light(&self.world);
                     Some(cart)
                 })

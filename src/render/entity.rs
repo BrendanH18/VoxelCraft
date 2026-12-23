@@ -52,6 +52,8 @@ pub(super) struct EntityPass {
     /// v1.6 Track 4 (DEF-05): the mob atlas, which resource packs' entity
     /// textures are written into.
     atlas_texture: wgpu::Texture,
+    /// v1.14 Track 13: the boats' insides, which hide the water there.
+    water_patches: super::water_patch::Boxes,
 }
 
 /// What draws into the world's image.
@@ -64,6 +66,7 @@ struct Pipelines {
     /// Alpha-blended, depth-tested but not depth-written (slime shells and
     /// ground shadows).
     translucent: wgpu::RenderPipeline,
+    water_patches: wgpu::RenderPipeline,
 }
 
 impl super::pipelines::Retarget for EntityPass {
@@ -268,6 +271,7 @@ impl EntityPass {
                 skinned: make("entity skinned boxes", "vs_skinned", &skinned_instances, false, false),
                 meshes: make("entities", "vs_main", &vertices, false, true),
                 translucent: make("translucent entities", "vs_main", &vertices, true, true),
+                water_patches: super::water_patch::pipeline(device, &layout, &shader, format, &instances),
             }
         };
         let capacity = 4096;
@@ -303,6 +307,7 @@ impl EntityPass {
             glow_skinned_count: 0,
             skin_texture,
             atlas_texture,
+            water_patches: Default::default(),
         }
     }
 
@@ -423,6 +428,11 @@ impl EntityPass {
 
     pub(super) fn draw(&self, pass: &mut super::submission::Pass<'_>) {
         self.draw_geometry(pass, [&self.pipelines.boxes, &self.pipelines.skinned, &self.pipelines.meshes])
+    }
+
+    /// Keeps the water drawn after this out of the boats.
+    pub(super) fn draw_water_patches(&self, pass: &mut super::submission::Pass<'_>) {
+        self.water_patches.draw(pass, &self.pipelines.water_patches, &self.skin);
     }
 
     /// A portrait uses the world skin bindings but independent geometry.
@@ -571,6 +581,7 @@ impl Renderer {
             self.queue.write_buffer(&e.box_buffer, 0, bytemuck::cast_slice(boxes));
         }
         e.box_count = boxes.len() as u32;
+        e.water_patches.upload(&self.device, &self.queue, mesh.water_patches());
         // v1.2 Track 10: the textured boxes, and the glowing ones.
         let device = &self.device;
         let upload = |list: &[SkinnedBox], buffer: &mut wgpu::Buffer, capacity: &mut usize, label: &str| {

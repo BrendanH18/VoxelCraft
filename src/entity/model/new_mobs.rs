@@ -419,7 +419,7 @@ mod tests {
             ([-4.5, -5.5, 0.0], [6.0, 10.0, 0.0], [0, 112]),
         ];
         for (i, (_, s, uv)) in java.iter().enumerate() {
-            assert_eq!(NAUTILUS_NETS[i], TexBox { uv: *uv, size: *s, mirror: false }, "{i}");
+            assert_eq!(NAUTILUS_NETS[i], TexBox { uv: *uv, size: *s, mirror: false, wrap: 0 }, "{i}");
         }
         let shell = adult::BONES[adult::SHELL_PART].boxes;
         assert_eq!(shell[0].min, [-7.0, -0.0, -9.0]);

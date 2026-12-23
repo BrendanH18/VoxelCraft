@@ -795,6 +795,9 @@ impl Entities {
                 {
                     return;
                 }
+                if group.over {
+                    break;
+                }
             }
         }
     }
@@ -832,6 +835,7 @@ impl Entities {
         }
         group.size += 1;
         let Some(m) = self.mobs.last_mut() else { return };
+        group.over |= super::aquatic::variant::join_school(m, &mut group.fish);
         // The first member picks the horse coat, llama colour, rabbit or fox
         // type (v1.5 Track 1: and the wolf coat, `Wolf.WolfPackData`); later
         // members copy it. Horse markings stay per horse.
@@ -855,6 +859,10 @@ impl Entities {
 pub(super) struct PackGroup {
     pub variant: Option<u8>,
     pub size: u32,
+    /// v1.14 Track 13: the variety a school of tropical fish shares.
+    pub fish: Option<crate::content::fish_variant::Tropical>,
+    /// `Mob.isMaxGroupSizeReached`: no more members after this one.
+    pub over: bool,
 }
 
 #[cfg(test)]

@@ -238,7 +238,11 @@ pub struct Minecart {
     /// Set while the cart sat on a powered activator last tick (rising edge).
     activator: bool,
     /// Punch damage; breaks above 40 and decays by 1 each tick (Java).
-    damage: f32,
+    pub(crate) damage: f32,
+    /// v1.14 Track 13: ticks a hit rocks it for, and which way first
+    /// (`VehicleEntity.DATA_ID_HURT`, `DATA_ID_HURTDIR`; not saved).
+    pub(crate) hurt_time: u8,
+    pub(crate) hurt_back: bool,
     /// Ticks until the hopper cart may transfer again.
     pub cooldown: u8,
     /// Powered activator rail this tick: drop the rider.
@@ -285,7 +289,8 @@ pub struct Minecart {
     /// (`Entity.portalCooldown`; not saved).
     pub portal_cooldown: u16,
     /// v1.3 Track 4 (BLD-01d): sampled world skylight and block light (0..1)
-    /// for cushions (`CushionRenderer`), instead of fixed vehicle light.
+    /// for cushions (`CushionRenderer`) and, since v1.14 Track 13, boats,
+    /// instead of the fixed light other vehicles draw with.
     pub sky_light: f32,
     pub block_light: f32,
     /// v1.5 Track 4: a command block minecart's `BaseCommandBlock`, saved
@@ -309,10 +314,12 @@ impl Minecart {
         physics::CollisionContext::entity(self.pos.y, self.fall_distance, false)
     }
 
-    /// Sample world sky and block light for a cushion at its seat probe.
+    /// Sample world sky and block light for a cushion at its seat probe, and
+    /// for a boat at its eyes (`Entity.getLightProbePosition`: 0.5625 up).
     pub fn sample_light(&mut self, world: &World) {
-        if self.kind.cushion().is_some() {
-            let probe = self.pos + DVec3::Y * 0.125;
+        let boat = self.kind.boat().is_some();
+        if boat || self.kind.cushion().is_some() {
+            let probe = self.pos + DVec3::Y * if boat { 0.5625 } else { 0.125 };
             self.sky_light = super::sky_light(world, probe);
             self.block_light = world.block_light(probe.floor().as_ivec3()) as f32 / 15.0;
         }
@@ -343,6 +350,8 @@ impl Minecart {
             disabled: false,
             activator: false,
             damage: 0.0,
+            hurt_time: 0,
+            hurt_back: false,
             cooldown: 0,
             eject: false,
             fall_distance: 0.0,
@@ -469,8 +478,16 @@ impl Minecart {
         if creative || self.kind.cushion().is_some() {
             return Some(self.kind.item());
         }
-        self.damage += damage * 10.0;
+        self.take_hit(damage);
         (self.damage > 40.0).then(|| self.kind.item())
+    }
+
+    /// `VehicleEntity.hurtServer`: ten times the `damage`, and ten ticks of
+    /// rocking, the other way round from the last hit's.
+    fn take_hit(&mut self, damage: f32) {
+        self.damage += damage * 10.0;
+        self.hurt_time = 10;
+        self.hurt_back = !self.hurt_back;
     }
 
     /// The feet of mob passenger `index`: the vehicle's attachment point
@@ -513,6 +530,7 @@ impl Minecart {
         }
         self.age = self.age.wrapping_add(1);
         self.damage = (self.damage - 1.0).max(0.0);
+        self.hurt_time = self.hurt_time.saturating_sub(1);
         self.eject = false;
         self.cooldown = self.cooldown.saturating_sub(1);
         if let Some(fuse) = &mut self.fuse {
@@ -1404,7 +1422,7 @@ impl super::Entities {
         let broken = if creative || cart.kind.cushion().is_some() {
             true
         } else {
-            cart.damage += damage * 10.0;
+            cart.take_hit(damage);
             cart.damage > 40.0 || cart.kind == CartKind::Tnt && burning
         };
         // `MinecartTNT.destroy`: a moving TNT cart, or one a burning
@@ -2140,7 +2158,7 @@ impl super::Entities {
         }
     }
 
-    /// Refresh world sky/block light for every loaded cushion (called after
+    /// Refresh world sky/block light for every loaded cushion and boat (called after
     /// save reload before the first mesh build).
     pub fn sample_cushion_lights(&mut self, world: &World) {
         for cart in &mut self.minecarts {

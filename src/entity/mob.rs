@@ -2310,6 +2310,11 @@ impl Mob {
             Shape::new(base * 0.5, base)
         } else if self.kind.is_cube() {
             Shape::new(0.255 * self.size as f64, 0.51 * self.size as f64)
+        } else if self.kind == MobKind::Salmon {
+            // v1.14 Track 13: `Salmon.getDefaultDimensions`, by its size.
+            let k = f64::from(self.aquatic.as_ref().map_or(1.0, |a| a.salmon_size().scale()));
+            let shape = self.kind.shape();
+            Shape::new(shape.half_width * k, shape.height * k)
         } else if self.kind == MobKind::Pufferfish {
             // R16b: `Pufferfish.getDefaultDimensions` by its puff.
             super::pufferfish::shape(self.aquatic.as_ref().map_or(0, |a| a.puff))
@@ -2802,6 +2807,12 @@ impl Mob {
         {
             self.aquatic.as_mut().unwrap().play_dead = 10.0;
         }
+        // v1.14 Track 13: `GlowSquid.hurtServer`.
+        if self.kind == MobKind::GlowSquid
+            && let Some(a) = &mut self.aquatic
+        {
+            a.dark = super::aquatic::variant::DARK_TICKS;
+        }
         if let Some(s) = &mut self.copper_golem {
             s.interrupt();
         }
@@ -3076,7 +3087,11 @@ impl Mob {
         let rule = motion::walk_rule(self.kind);
         let carrying = self.sulfur_body().is_some();
         let y = if rule.with_y || carrying { moved.y } else { 0.0 };
-        let distance = DVec3::new(moved.x, y, moved.z).length() as f32;
+        let mut distance = DVec3::new(moved.x, y, moved.z).length() as f32;
+        // v1.14 Track 13: `Frog.updateWalkAnimation`: none in its jump.
+        if self.anim.water.jump.is_some() {
+            distance = 0.0;
+        }
         motion::walk_step(&mut self.limb_phase, &mut self.limb_amp, distance, rule);
     }
 

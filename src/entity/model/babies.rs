@@ -172,11 +172,12 @@ pub(super) fn pose(m: &Mob, time: f32, alpha: f32) -> Option<Parts> {
         MobKind::Horse | MobKind::SkeletonHorse | MobKind::ZombieHorse | MobKind::Donkey | MobKind::Mule => {
             super::mob_skins::equine::baby(m, time, alpha)
         }
-        MobKind::Turtle => b::turtle::pose(m),
-        MobKind::Axolotl => b::axolotl::pose(m, alpha),
+        // v1.14 Track 13: `BabyTurtleModel`, `BabyAxolotlModel`,
+        // `SquidModel`'s baby layer and `BabyDolphinModel`, textured.
+        MobKind::Turtle | MobKind::Axolotl | MobKind::Squid | MobKind::GlowSquid | MobKind::Dolphin => {
+            super::water_mobs::pose(m, time, alpha)
+        }
         MobKind::Bee => b::bee::pose(m, time, alpha),
-        MobKind::Squid | MobKind::GlowSquid => b::squid::pose(m, alpha),
-        MobKind::Dolphin => b::dolphin::pose(m, time),
         MobKind::Armadillo => b::armadillo::pose(m, alpha),
         // v1.12 Track 3: `BabyPiglinModel` and `BabyStriderModel`, textured.
         MobKind::Piglin | MobKind::ZombifiedPiglin => super::mob_skins::piglin::piglin(m, time, true),
@@ -565,7 +566,11 @@ mod tests {
             ([2.0, 1.0, 3.0], [10, 17]),
         ];
         for (i, (s, uv)) in r_java.iter().enumerate() {
-            assert_eq!(super::baby_rigs::rabbit::NETS[i], TexBox { uv: *uv, size: *s, mirror: false }, "rabbit {i}");
+            assert_eq!(
+                super::baby_rigs::rabbit::NETS[i],
+                TexBox { uv: *uv, size: *s, mirror: false, wrap: 0 },
+                "rabbit {i}"
+            );
         }
         let mut kit = Mob::new(MobKind::Rabbit, DVec3::new(3.0, 64.0, 0.0), 0.0);
         kit.baby = true;
@@ -603,7 +608,11 @@ mod tests {
             ([5.0, 2.0, 2.0], [24, 28]),
         ];
         for (i, (s, uv)) in n_java.iter().enumerate() {
-            assert_eq!(super::baby_rigs::nautilus::NETS[i], TexBox { uv: *uv, size: *s, mirror: false }, "naut {i}");
+            assert_eq!(
+                super::baby_rigs::nautilus::NETS[i],
+                TexBox { uv: *uv, size: *s, mirror: false, wrap: 0 },
+                "naut {i}"
+            );
         }
         let mut bn = Mob::new(MobKind::Nautilus, DVec3::new(3.0, 64.0, 0.0), 0.0);
         bn.baby = true;

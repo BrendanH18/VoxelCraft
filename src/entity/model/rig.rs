@@ -61,7 +61,7 @@ pub(super) const fn jboxg(o: [f32; 3], s: [f32; 3], g: f32, color: Rgb, noise: u
 /// texture net, white (the texture's colours show as they are).
 pub(super) const fn jtex(o: [f32; 3], s: [f32; 3], uv: [i16; 2]) -> Cuboid {
     let mut c = jbox(o, s, [255; 3], 0);
-    c.tex = Some(skins::TexBox { uv, size: s, mirror: false });
+    c.tex = Some(skins::TexBox { uv, size: s, mirror: false, wrap: 0 });
     c
 }
 
@@ -69,7 +69,7 @@ pub(super) const fn jtex(o: [f32; 3], s: [f32; 3], uv: [i16; 2]) -> Cuboid {
 /// the box's own size).
 pub(super) const fn jtexg(o: [f32; 3], s: [f32; 3], g: f32, uv: [i16; 2]) -> Cuboid {
     let mut c = jboxg(o, s, g, [255; 3], 0);
-    c.tex = Some(skins::TexBox { uv, size: s, mirror: false });
+    c.tex = Some(skins::TexBox { uv, size: s, mirror: false, wrap: 0 });
     c
 }
 
@@ -78,6 +78,15 @@ impl Cuboid {
     pub(super) const fn mirrored(mut self) -> Cuboid {
         if let Some(t) = &mut self.tex {
             t.mirror = true;
+        }
+        self
+    }
+
+    /// v1.14 Track 13: a net that leaves its texture, `width` texels wide,
+    /// at one side and comes in again at the other.
+    pub(super) const fn wrapped(mut self, width: u8) -> Cuboid {
+        if let Some(t) = &mut self.tex {
+            t.wrap = width;
         }
         self
     }

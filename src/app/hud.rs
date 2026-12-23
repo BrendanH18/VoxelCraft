@@ -1892,6 +1892,8 @@ impl Game {
         let grey = [0.67, 0.67, 0.67, 1.0];
         let mut lines: Vec<(String, Color)> =
             voxelcraft::content::banner_patterns::layer_lines(&stack).into_iter().map(|l| (l, grey)).collect();
+        // v1.14 Track 13: the fish in a bucket (`TropicalFish.Pattern`).
+        lines.extend(voxelcraft::entity::aquatic::variant::bucket_lines(&stack).into_iter().map(|l| (l, grey)));
         lines.extend(self.advanced_lines(&stack));
         if lines.is_empty() {
             return self.tooltip_coloured(ui, &item_title(&stack), colour);

@@ -27,6 +27,13 @@ use super::{BoxFrame, Cuboid, EntityMesh, EntityVertex, Rgb};
 
 mod coat;
 pub use coat::{Layer, coat, layer};
+// v1.14 Track 13: the water mobs', boats' and cushions' run.
+pub mod water;
+pub use water::{
+    AXOLOTL, AXOLOTL_BABY, BOAT, CHEST_BOAT, COD, CUSHION, DOLPHIN, DOLPHIN_BABY, FROG, GLOW_SQUID, GLOW_SQUID_BABY,
+    PUFFERFISH, SALMON, SQUID, SQUID_BABY, TADPOLE, TROPICAL_A, TROPICAL_A_PATTERN, TROPICAL_B, TROPICAL_B_PATTERN,
+    TURTLE, TURTLE_BABY,
+};
 
 /// The mob atlas's size in texels.
 pub const ATLAS_W: usize = 1024;
@@ -47,6 +54,10 @@ pub struct TexBox {
     pub uv: [i16; 2],
     pub size: [f32; 3],
     pub mirror: bool,
+    /// v1.14 Track 13: the texture's width, for a net that runs past its
+    /// left or right edge and comes back in on the other side (Java's
+    /// entity textures repeat); 0 for the rest.
+    pub wrap: u8,
 }
 
 // ------------------------------------------------------------ textures
@@ -200,7 +211,7 @@ pub const STRIDER_SADDLE: Tex = STRIDER_COLD + 1;
 pub const STRIDER_BABY: Tex = STRIDER_SADDLE + 1;
 pub const STRIDER_COLD_BABY: Tex = STRIDER_BABY + 1;
 /// How many textures the atlas holds.
-pub const COUNT: usize = STRIDER_COLD_BABY as usize + 1;
+pub const COUNT: usize = water::LAST as usize + 1;
 
 /// Each texture's size: its `LayerDefinition`'s (`VillagerModel`,
 /// `ZombieVillagerModel`, `BabyVillagerModel`, `BabyZombieVillagerModel`,
@@ -209,7 +220,9 @@ pub const COUNT: usize = STRIDER_COLD_BABY as usize + 1;
 /// `BabyRabbitModel` 32 × 32; v1.5 Track 1: `AdultWolfModel` 64 × 32 and
 /// `BabyWolfModel` 32 × 32).
 pub const fn size(t: Tex) -> [usize; 2] {
-    if t >= ENDERMAN && t <= STRIDER_COLD_BABY {
+    if water::has(t) {
+        water::size_of(t)
+    } else if t >= ENDERMAN && t <= STRIDER_COLD_BABY {
         nether_end_size(t)
     } else if t >= LLAMA && t < LLAMA_BABY {
         // v1.12 Track 4: `LlamaModel` and its decor layer.
@@ -268,6 +281,7 @@ pub fn java_path(t: Tex) -> String {
     const RABBITS: [&str; 6] = ["brown", "white", "black", "white_splotched", "gold", "salt"];
     let job = |i: Tex| format!("{:?}", Profession::ALL[usize::from(i) + 1]).to_lowercase();
     match t {
+        t if water::has(t) => water::path_of(t),
         VILLAGER => "villager/villager".into(),
         ZOMBIE_VILLAGER => "zombie_villager/zombie_villager".into(),
         t if t < ZOMBIE_VILLAGER_TYPE => format!("villager/type/{}", TYPES[usize::from(t - VILLAGER_TYPE)]),
@@ -470,14 +484,14 @@ fn nether_end_path(t: Tex) -> String {
     .into()
 }
 
-/// Shelf packing, tallest first (128, then 64, then 32, then 16): left to right,
+/// Shelf packing, tallest first (128, 64, 48, 32, then 16): left to right,
 /// a new shelf when a row is full. Computed at compile time.
 pub const fn pack() -> [[u16; 2]; COUNT] {
     let mut out = [[0u16; 2]; COUNT];
     let mut x = 0;
     let mut y = 0;
     let mut shelf = 0;
-    let heights = [128usize, 64, 32, 16];
+    let heights = [128usize, 64, 48, 32, 16];
     let mut pass = 0;
     while pass < heights.len() {
         let height = heights[pass];
@@ -692,7 +706,7 @@ pub struct SkinnedBox {
     /// High corner in box space; w: `texOffs` v.
     pub max: [f32; 4],
     /// The `addBox` size (the net's width, height and depth); w: 1 when
-    /// mirrored.
+    /// mirrored, plus twice [`TexBox::wrap`].
     pub net: [f32; 4],
     /// Each layer's atlas origin (`x | y << 16`), bottom first;
     /// [`NO_ORIGIN`] for none.
@@ -710,7 +724,8 @@ impl SkinnedBox {
         TexBox {
             uv: [self.min[3] as i16, self.max[3] as i16],
             size: [self.net[0], self.net[1], self.net[2]],
-            mirror: self.net[3] > 0.5,
+            mirror: self.net[3] % 2.0 > 0.5,
+            wrap: (self.net[3] / 2.0) as u8,
         }
     }
 
@@ -735,7 +750,9 @@ impl SkinnedBox {
                 [self.color[0], self.color[1], self.color[2], 0]
             },
             light: [self.light[0], self.shade[face], self.light[2], self.light[3]],
-            torch: [self.light[1], SKIN_MATERIAL, 0, 0],
+            // v1.14 Track 13: a net that wraps needs its texture's width and
+            // left edge (in 16s: [`wrap_texel`]).
+            torch: [self.light[1], SKIN_MATERIAL, self.tex().wrap, ((origin & 0xffff) / 16) as u8],
         }
     }
 
@@ -765,7 +782,7 @@ pub(super) fn push(
         rows: frame.rows,
         min: [c.min[0], c.min[1], c.min[2], f32::from(tex.uv[0])],
         max: [c.max[0], c.max[1], c.max[2], f32::from(tex.uv[1])],
-        net: [tex.size[0], tex.size[1], tex.size[2], if tex.mirror { 1.0 } else { 0.0 }],
+        net: [tex.size[0], tex.size[1], tex.size[2], f32::from(tex.wrap) * 2.0 + if tex.mirror { 1.0 } else { 0.0 }],
         skins: skin.origins_of(mob),
         color: [colour[0], colour[1], colour[2], tint_layers(skin)],
         light: [light[0], torch, light[2], light[3]],
@@ -905,6 +922,14 @@ pub fn atlas_pixels() -> Vec<u8> {
 pub fn atlas() -> &'static [u8] {
     static ATLAS: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(atlas_pixels);
     &ATLAS
+}
+
+/// v1.14 Track 13: the atlas column a flat-path vertex's texel `x` reads,
+/// for a net that leaves its texture at one side and comes in again at the
+/// other ([`TexBox::wrap`]). `torch` is the vertex's.
+pub fn wrap_texel(x: i32, torch: [u8; 4]) -> i32 {
+    let (wrap, left) = (i32::from(torch[2]), i32::from(torch[3]) * 16);
+    if wrap == 0 { x } else { left + (x - left).rem_euclid(wrap) }
 }
 
 /// The atlas texel at `(x, y)`.
@@ -1060,7 +1085,7 @@ mod tests {
             ([-4.5, 4.5, 0.0], [6.0, 0.0, 8.0], [-8, 94], false),
             ([-1.0, -4.2929, -0.1213], [2.0, 5.0, 1.0], [32, 0], false),
         ] {
-            let tex = TexBox { uv, size: s, mirror };
+            let tex = TexBox { uv, size: s, mirror, wrap: 0 };
             let c = super::super::rig::jbox(o, s, [0; 3], 0);
             let (min, max) = (Vec3::from_array(c.min), Vec3::from_array(c.max));
             for (name, corners) in java_polygons(o, s, &tex) {
@@ -1102,7 +1127,7 @@ mod tests {
     /// layer's atlas origin.
     #[test]
     fn instances_expand_onto_the_net_in_the_atlas() {
-        let tex = TexBox { uv: [0, 16], size: [5.0, 5.0, 5.0], mirror: false };
+        let tex = TexBox { uv: [0, 16], size: [5.0, 5.0, 5.0], mirror: false, wrap: 0 };
         let c = super::super::rig::jbox([-2.5, -3.0, -4.0], [5.0, 5.0, 5.0], [255; 3], 0);
         let frame =
             BoxFrame { rows: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]], shade: [200; 6] };
@@ -1141,7 +1166,7 @@ mod tests {
     #[test]
     fn texel_centres_invert_the_net() {
         for mirror in [false, true] {
-            let tex = TexBox { uv: [10, 4], size: [3.0, 5.0, 2.0], mirror };
+            let tex = TexBox { uv: [10, 4], size: [3.0, 5.0, 2.0], mirror, wrap: 0 };
             let c = super::super::rig::jboxg([-1.0, -2.0, -3.0], [3.0, 5.0, 2.0], 0.5, [0; 3], 0);
             let all = texels(&c, &tex);
             assert_eq!(all.len(), 2 * (3 * 5 + 2 * 5 + 3 * 2));

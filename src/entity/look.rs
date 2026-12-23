@@ -196,7 +196,9 @@ impl Mob {
             if matches!(self.kind, MobKind::Squid | MobKind::GlowSquid) {
                 v["aquatic"]["tentacle"] = json!(a.tentacle);
             }
+            super::aquatic::variant::write_look(self, &mut v["aquatic"]);
         }
+        super::aquatic::variant::write_turtle_look(self, &mut v);
         if let Some(villager) = &self.villager {
             v["villager"] = json!({
                 "profession": Profession::ALL.iter().position(|p| *p == villager.profession).unwrap_or(0),
@@ -425,7 +427,9 @@ impl Mob {
         {
             a.variant = small(&w["variant"]).unwrap_or(a.variant);
             a.puff = small(&w["puff"]).unwrap_or(0).min(2);
+            super::aquatic::variant::apply_look(self, w);
         }
+        super::aquatic::variant::apply_turtle_look(self, v);
         if let Some(t) = v["aquatic"]["tentacle"].as_f64() {
             self.set_tentacle_cycle(t as f32);
         }
@@ -454,6 +458,7 @@ impl Mob {
         let ticks = ((dt / super::motion::TICK).round() as u32).max(1);
         let moved = (self.pos - self.previous_pos) / f64::from(ticks);
         for _ in 0..ticks {
+            super::mob_anim::water::follow_pitch(self, moved);
             self.advance_walk(moved);
         }
     }

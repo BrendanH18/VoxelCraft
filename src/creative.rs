@@ -460,6 +460,7 @@ pub fn tooltip_text(stack: &Stack) -> Vec<String> {
             lines.extend(stack.enchants.lines().into_iter().map(|(line, _)| line));
         }
         lines.extend(banner_patterns::layer_lines(stack));
+        lines.extend(crate::entity::aquatic::variant::bucket_lines(stack));
     }
     lines.extend(crate::inventory::extra::tooltip_lines(stack).into_iter().map(|(line, _)| line));
     lines
