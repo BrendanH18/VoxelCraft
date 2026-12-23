@@ -909,7 +909,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.11 | Dedicated server | Post-1.0 | The whole game run with no window and no local player (`voxelcraft --server`); Java's `server.properties`, console, logs, autosave and clean stop; operators, whitelist and bans with their commands and permission levels; the Multiplayer screen's saved server list with a status ping. See the [v1.11 plan](#v111-plan-2026-12-11) | Implemented, unverified (2026-12-11): plan approved by the owner on 2026-12-11; all four tracks merged and integrated ([records](#v111-plan-2026-12-11)); version 1.11.0, LAN protocol 19. [1.11](delivery-records.md#published-updates) shipped on 2026-12-12 UTC with the [server reliability follow-up](#v111-server-reliability) and a playtest waiver |
 | v1.12 | A shared world and known gaps, round 5 | Post-1.0 | Commands, selectors and the Tab list across dimensions; dedicated server leftovers (`/locate`, tab completion, Windows console shutdown); textured Nether, End and equine mobs; mob AI, text, command and block polish leftovers; owner decisions 6 and 13; CI issues #184 and #193, in nine tracks. See the [v1.12 plan](#v112-plan-2026-12-14) | Implemented, unverified (2026-12-14): plan approved by the owner on 2026-12-14; all nine tracks merged and integrated ([records](#v112-plan-2026-12-14)); version 1.12.0. The [command discovery follow-up](#v112-command-discovery) introduced protocol 21. The [three-month build](#three-month-build) uses LAN protocol 22. The owner asked for the release on 2026-12-22 ([preparation](delivery-records.md#112-release-preparation)); publication waits for the owner |
 | v1.13 | Mods | Post-1.0 | Mod support (DEF-06): sandboxed WebAssembly mods with events, world, entity and player operations, commands, custom blocks, items and mobs, screens, HUD and keys, bundled data and resource packs, multiplayer checks, a Mods screen, a Rust SDK and example mods; and Java 26.4.1, in fifteen tracks. See the [v1.13 plan](#v113-plan-2026-12-22) | Implemented, unverified (2026-12-22): chosen by the integrator at the owner's request; the owner hasn't reviewed the [design](mods.md). All fifteen tracks merged and integrated, with two reviews ([record](verification/2026-12-22-v1.13-integration.md)); version 1.13.0, LAN protocol 23 |
-| v1.14 | Everyday Java, world types and textured mobs | Post-1.0 | What the [gap audit](verification/2026-12-22-gap-audit.md) found missing in ordinary play: torches on walls, leaves that stay, cactus, suffocation, the void, Java's bed rules, attribute tooltips, held-item poses, particles, screenshots and the F3 keys; World Type (Superflat, Large Biomes, Amplified, Single Biome, Debug Mode), Generate Structures and Bonus Chest; textures for the 45 mob kinds, the dragon and the boats that are still plain boxes, in nineteen tracks. See the [v1.14 plan](#v114-plan-2026-12-22) | In progress (2026-12-22): chosen by the integrator at the owner's request |
+| v1.14 | Everyday Java, world types and textured mobs | Post-1.0 | What the [gap audit](verification/2026-12-22-gap-audit.md) found missing in ordinary play: torches on walls, leaves that stay, cactus, suffocation, the void, Java's bed rules, attribute tooltips, held-item poses, particles, screenshots and the F3 keys; World Type (Superflat, Large Biomes, Amplified, Single Biome, Debug Mode), Generate Structures and Bonus Chest; textures for the 45 mob kinds, the dragon and the boats that were still plain boxes, and for everything else that flies, rolls or stands, in twenty tracks. See the [v1.14 plan](#v114-plan-2026-12-22) | Implemented, unverified (2026-12-23): all twenty tracks merged and integrated ([record](verification/2026-12-23-v1.14-integration.md)); version 1.14.0, LAN protocol 24. It waits for the owner's play |
 
 Notes:
 
@@ -4483,6 +4483,74 @@ Second wave, on track 0:
     wait for a clock instead of an answer. Implemented, unverified
     (2026-12-22,
     [record](verification/2026-12-22-v1.14-track-18-ci-and-tests.md)).
+
+Added on 2026-12-23, once the others were together:
+
+19. **Everything else still drawn as boxes**, on Java's models with original
+    textures. Arrows, tridents, thrown items, rockets, hooks with their lines
+    and experience orbs. Implemented, unverified (2026-12-23,
+    [record](verification/2026-12-23-v1.14-track-19-flying.md)). Minecarts,
+    item frames, paintings, armor stands, End crystals, leads, lightning and
+    beams. Implemented, unverified (2026-12-23,
+    [record](verification/2026-12-23-v1.14-track-19-standing.md)).
+
+**Leftovers** the tracks' records had listed as open, taken up the same day,
+all implemented, unverified:
+[spawners, cactus, fireballs, campfires and item names](verification/2026-12-23-v1.14-leftovers-looks.md);
+[what fluids wash away, what falling blocks land on and sneaking with empty hands](verification/2026-12-23-v1.14-leftovers-fluids.md);
+[spectators' menus, portals and cameras](verification/2026-12-23-v1.14-leftovers-spectators.md);
+and the features of
+[flat worlds of the Nether's and the End's biomes](verification/2026-12-22-v1.14-track-14-superflat.md).
+
+All twenty were merged on 2026-12-23. A second agent tried to break each track
+before it went in, eleven more read the joined code where the tracks meet, and
+what they found is fixed or listed below
+([integration](verification/2026-12-23-v1.14-integration.md)).
+
+<a id="v114-known-gaps"></a>
+
+Known gaps of v1.14, for a later version. Each is in the record of its
+track:
+
+- **Needs a new terrain generation.** Structures' torches still stand on the
+  floor where Java hangs them on walls. Some trunks stand on leaf litter, ice
+  caves have glow lichen and magma where Java's have none, mineshafts stand in
+  water, and a Nether fortress is missing where a bastion was turned away in
+  basalt deltas. The torches round a plains village's lamp hang beside its
+  post, a block under the lamp.
+- **Blocks.** Pale moss carpets have no sides, so bone meal on one does
+  nothing. Leaves know their distance only as near or cut off, and leaves that
+  never had a log don't decay, so builds in older worlds stay. Lava has no
+  slower rise and no sideways spread while it falls between three sources.
+  Sideways deepslate has one look where Java picks from four, and the sides of
+  hay, basalt, bone blocks, purpur pillars and Nether stems keep their grain
+  upright when they lie down. About 156 blocks take no texture from a resource
+  pack. `/clone` leaves a campfire's food behind, and a spawner keeps only the
+  kind of its mob.
+- **Items.** 65 item components are refused with a message, among them
+  `jukebox_playable`, `instrument` and the data of placed blocks and spawned
+  mobs; the [items
+  record](verification/2026-12-22-v1.14-track-6-items-and-tooltips.md) names
+  them all. `tooltip_style` is kept and not drawn. Of the pictures a worn item
+  can lay over the view the game has three. About forty items, such as leads,
+  name tags, raw meat and ores, still share a plain round picture.
+- **Mobs.** Bodies push each other whatever a team's collision rule says.
+  Copper golem statues keep their own shape beside the textured golem. Striders
+  take no damage from a fall on land, and a landing minecart hurts nobody.
+  Armor stands have no arms, poses or small size. Boats turn once a tick
+  instead of smoothly, chests are never Christmas chests, and a minecart told
+  to show an enchanting table or a conduit lacks its moving part. In a
+  dimension with only LAN guests in it, boats and minecarts don't move by
+  themselves.
+- **View.** Names below 32 blocks show with F1 pressed for mobs. The spear in
+  the hand is the item's own picture. A mob 3 to 4.5 blocks away doesn't cover
+  the block behind it, except for spectators, who lose sight of a creature that
+  goes through a portal.
+- **Worlds.** Debug Mode has no barrier floor and leaves out the twelve blocks
+  and 42 entity types the game lacks; the blocks are in the [v1.15
+  proposal](#v115-proposal). Features of one chunk of a flat world don't see
+  their neighbours', so plants that lose their hold are taken out. A flat world
+  of a heavy biome is slower to make than a Default one.
 
 Out of scope: the audit's "Later" and "For the owner" lists, a new terrain
 generation, and everything in the proposal below.

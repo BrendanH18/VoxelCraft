@@ -386,6 +386,11 @@ src/
     item.rs          dropped items: physics, merging, despawning, saving
     chunk_storage.rs entities of unloaded chunks: in their region records (in memory without one)
     model.rs         animated box models -> camera-relative box instances and triangles
+    model/mob_skins/ v1.14 Java's textured models, one file per kind, and their art
+    model/skins/     the runs of the mob atlas those textures are packed in
+    model/flying.rs  arrows, tridents, thrown items, rockets, hooks and orbs
+    settle.rs        rails, light and other world facts looked up before a view is drawn
+    passing.rs       short-lived entities a spectator can look through
   mesh.rs            lighting + greedy meshing (runs on workers)
   workers.rs         thread pool
   bench.rs           headless generation/meshing benchmark
@@ -399,7 +404,8 @@ src/
     mod.rs           chunk streaming, edits, heightmaps, raycasting
     lighting.rs      incremental gameplay block light, independent of meshes
     fluid.rs         water and lava flow simulation
-    falling.rs       falling sand/gravel, edit settling, explosion craters
+    falling.rs       falling sand/gravel and anvils, what they land on
+    yielding.rs      what gives way to fluids, buckets and falling blocks
     furnace.rs       furnace contents, smelting and fuel
     chest.rs         chest contents
     growth.rs        random block ticks: which rule each state has, crops, saplings, grass, bone meal
@@ -2184,13 +2190,16 @@ Used (2026-12-23, the [track records](roadmap.md#v114-plan-2026-12-22)):
   32700–32703 (lava's odd levels). 32607–32611, 32668–32675 and 32697–32699
   stay unregistered.
 - Texture layers: Track 1's 5670–5675, Track 6's 5685–5689 (a potion's or
-  tipped arrow's liquid, tinted) and Track 7's 5690 (the view under water).
+  tipped arrow's liquid, tinted), Track 7's 5690 (the view under water), a
+  cactus's underside in 5695 and Track 19's beacon beam in 5701.
 - LAN tag 37 (Track 7: a connection's delay). World options are a last field
   of `Welcome`, and everything else new is an optional field of the State
-  packet (5). The [LAN protocol](lan.md#authority-and-wire-format) is 24.
-- Mob atlas: 22, 44, 96 and 77 textures of Tracks 10 to 13, in that order.
-  They filled 1024 × 2048 with Track 13 still to come, so the atlas is now
-  2048 × 1536; 2048 is the widest texture every supported GPU takes.
+  packet (5). Tag 38 is still free. The
+  [LAN protocol](lan.md#authority-and-wire-format) is 24.
+- Mob atlas: 22, 44, 96 and 77 textures of Tracks 10 to 13, in that order,
+  then 2 projectiles (536–537), Track 19's 7 of what flies (538–544) and 62 of
+  what stands (545–606). Tracks 10 to 12 alone filled 1024 × 2048, so the atlas
+  is now 2048 × 1792; 2048 is the widest texture every supported GPU takes.
 - Entity shader materials 12 (see-through layers) and 13 (name tags).
 - No item ID. The Nether's and the End's biomes and The Void joined the end of
   `Biome`, which saves store by name.

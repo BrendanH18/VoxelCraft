@@ -70,6 +70,11 @@ Choose your download:
   the Wither, the Ender Dragon, cats, foxes, bees, pandas, fish, squid,
   dolphins, turtles, frogs and more. So do boats and cushions. Resource packs
   and mods can replace every one of these textures.
+- **Everything that flies, rolls or stands** has Java's shape and a detailed
+  texture too: arrows, tridents, snowballs, fireworks and experience orbs,
+  minecarts, armour stands, item frames, paintings and End crystals. So do
+  lightning, leads, beacon beams and a fishing line. All 51 paintings are new,
+  and the enchanting table has its book.
 - Slimes and magma cubes stretch and squash as they jump. Iron golems crack
   as they weaken. A dying Ender Dragon breaks apart in rays of light.
 - Salmon come in three sizes, and tropical fish in all of Java's patterns
@@ -80,6 +85,11 @@ Choose your download:
 - Light a creeper with flint and steel or a fire charge and it will blow up.
 - Horses eat carrots, a wandering trader's llamas can be tamed, and you fall
   off a mount that goes too deep into water.
+- You see the hearts of every mount you ride, pigs and striders included.
+- A minecart tilts on slopes, rocks when it is hit and shows the light of its
+  place.
+- A lead runs from your hand, and a happy ghast carries a horse or a boat by
+  four ropes. What burns or glows shines in the dark.
 - Walking or landing on turtle eggs can break them.
 - New sheep suit their climate: mostly brown in warm places, black in cold
   ones.
@@ -98,6 +108,8 @@ Choose your download:
   blue ice makes basalt.
 - Too many mobs crammed into one block hurt each other
   (`max_entity_cramming`).
+- A bed halves the fall of whoever lands on it, and hay breaks the fall of a
+  horse and its rider.
 - **You can sleep only at night or in a thunderstorm.** Rain by day is no
   longer enough. A bed tells you why you can't sleep, and it sets your
   respawn point at any hour.
@@ -117,7 +129,12 @@ Choose your download:
 - Deepslate and muddy mangrove roots can lie on their side, petals and leaf
   litter turn to face you, and barrels open while somebody looks inside.
 - Tracks laid side by side stay straight.
-- Sand and gravel break on torches and flowers.
+- **Water washes away** redstone, levers, carpets, heads and more, and finds
+  its way to a drop as Java's does.
+- Sand and gravel break on torches and flowers. They fall when something
+  changes beside them, set off tripwires and pressure plates, and sculk hears
+  them.
+- With empty hands you can sneak and still open a chest or flip a lever.
 
 ### Items
 
@@ -153,7 +170,10 @@ Choose your download:
   Hitboxes (F3 + B), chunk borders (F3 + G), the game mode switcher (F3 + F4)
   and most other F3 keys work.
 - **Spectators** can teleport to a player from a menu on the number keys, and
-  see through a mob's or player's eyes with a left click. Sneak to stop.
+  see through a mob's or player's eyes with a left click. Sneak to stop. They
+  can also look into chests, furnaces and everything else with a screen, go
+  through a portal with a right click, and follow a player to another
+  dimension.
 
 ### Commands
 
@@ -161,6 +181,7 @@ Choose your download:
   once. It, eyes of ender and treasure maps now choose the structure Java
   would.
 - `/particle` takes nearly every particle type with its options.
+- `/summon` makes minecarts, and a command can put any block in one.
 - `/summon` with data makes a mob with nothing random about it, and
   `/summon`, `/data` and `/item` reach saddles, harnesses, carpets and
   animals' armour.
@@ -191,6 +212,13 @@ Choose your download:
   door tops, growing crops, tall plants, lit furnaces and lamps, copper bulbs,
   rails, respawn anchors and vaults.
 - Dark bands on frozen seas are gone.
+- A player who died in Spectator on LAN or in split screen can respawn.
+- Leaving the End takes you to your charged respawn anchor, if you have one.
+- Dying in The Void no longer kills you again as you respawn.
+- A renamed snowball, pearl or potion is still a renamed one when it is thrown.
+- Lanterns show their flame in your hand, tall flowers their blooms, and rabbit
+  stew and beetroot soup sit in bowls. Pitcher plants hold together.
+- The default skin has bare palms and proper soles.
 - The ice that Frost Walker makes holds you up.
 - Swords and tools in your hand face the right way. They were mirrored.
 - Blocks keep the way they face while a piston moves them.
