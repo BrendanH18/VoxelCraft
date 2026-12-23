@@ -126,8 +126,9 @@ fn item_transform(
         * Mat4::from_translation(Vec3::splat(-0.5))
 }
 
-/// Pushes the worn skull or item for the item model pass. `light` is the
-/// sky and block light (0..1).
+/// Pushes the worn skull or item for the item model pass. `scale` is the
+/// wearer's (1 for a mob or stand of its natural size) and `light` the sky
+/// and block light (0..1).
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     out: &mut EntityMesh,

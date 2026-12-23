@@ -589,3 +589,53 @@ fn snow_pushes_hanging_decorations_as_java_teleports_them() {
     e.apply_block_pushes(&[(cell + IVec3::Z, 0.0, 0.125)]);
     assert_eq!(e.decor[0].cell, cell + IVec3::Y);
 }
+
+/// `ArmorStandRenderer`'s `CustomHeadLayer`: what isn't armor on a stand's
+/// head is drawn on its head part, 23 px up (`ArmorStandArmorModel`), at the
+/// stand's own size. A block is 10 px wide there and its centre 4 px above
+/// the pivot (`translateToHead`: down -0.25, scale 0.625); a skull stands
+/// on the pivot, 9.5 px high.
+#[test]
+fn a_pumpkin_or_skull_on_an_armor_stand_sits_on_its_head() {
+    let skull = crate::world::skulls::item(crate::world::skulls::Kind::Skeleton);
+    let pumpkin = Item::from_block(Block::CARVED_PUMPKIN);
+    // The part of the item's unit cell each fills, and where that lands.
+    for (item, top, low, high) in [(pumpkin, 1.0, 22.0, 32.0), (skull, 0.5, 23.0, 32.5)] {
+        let mut stand = Decor::dispensed_stand(IVec3::ZERO, 90.0);
+        stand.armor[ArmorPiece::Helmet as usize] = Some(Stack::new(item, 1));
+        let feet = Vec3::new(3.0, -1.0, 7.0);
+        let mut mesh = EntityMesh::default();
+        build_stand(&stand, feet, ([255; 4], 0), &mut mesh);
+        let [worn] = mesh.held_items() else { panic!("one worn model, not {}", mesh.held_items().len()) };
+        let at = |x, y, z| (worn.transform.transform_point3(Vec3::new(x, y, z)) - feet) * 16.0;
+        let (a, b) = (at(0.0, 0.0, 0.0), at(1.0, top, 1.0));
+        let (min, max) = (a.min(b), a.max(b));
+        assert!((min.y - low).abs() < 0.01 && (max.y - high).abs() < 0.01, "{item:?}: {min} to {max}");
+        let centre = (min + max) / 2.0;
+        assert!(centre.x.abs() < 0.01 && centre.z.abs() < 0.01, "{item:?}: {centre}");
+    }
+}
+
+/// A stack's own `equippable` names what a stand shows of it, as it does on
+/// a player (`HumanoidArmorLayer.shouldRender`): the material its
+/// `asset_id` names, or nothing.
+#[test]
+fn a_stand_shows_the_material_a_stacks_own_equippable_names() {
+    let drawn = |stack: Option<Stack>| {
+        let mut stand = Decor::dispensed_stand(IVec3::ZERO, 0.0);
+        stand.armor[ArmorPiece::Chestplate as usize] = stack;
+        let mut mesh = EntityMesh::flat();
+        build_stand(&stand, Vec3::ZERO, ([255; 4], 0), &mut mesh);
+        assert!(mesh.held_items().is_empty());
+        mesh.iter().map(|v| (v.pos.map(f32::to_bits), v.color)).collect::<Vec<_>>()
+    };
+    let own = |equippable: &str| {
+        let components = serde_json::from_str(&format!(r#"{{"minecraft:equippable":{equippable}}}"#)).unwrap();
+        Some(crate::datapack::recipes::with_components(Stack::new(Item::STICK, 1), Some(&components)))
+    };
+    let bare = drawn(None);
+    let diamond = drawn(Some(Stack::new(Item::armor(ArmorPiece::Chestplate, ArmorMaterial::Diamond), 1)));
+    assert_ne!(bare, diamond);
+    assert_eq!(drawn(own(r#"{"slot":"chest","asset_id":"minecraft:diamond"}"#)), diamond);
+    assert_eq!(drawn(own(r#"{"slot":"chest"}"#)), bare);
+}

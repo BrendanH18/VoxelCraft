@@ -255,12 +255,12 @@ fn undyed_and_dyed_colours_follow_the_models_and_the_leather_equipment_asset() {
         assert_eq!(w, Worn { kind: ArmorKind::Leather, glint: false, dye: Some(want), trim: None });
         assert_eq!(armor::tint(&w, false)[..3], want);
         assert_eq!(armor::tint(&w, true)[..3], [255; 3], "the overlay is not dyed");
+        // An armor stand's shell for the piece.
+        assert_eq!(decor::stand_shell_colour(&w), want);
         worn[piece as usize] = Some(plain);
         let w = armor::from_stacks(&worn)[piece as usize].unwrap();
         assert_eq!(armor::tint(&w, false)[..3], default);
-        // An armor stand's shell for the piece.
-        assert_eq!(decor::stand_shell_colour(&dyed), want);
-        assert_eq!(decor::stand_shell_colour(&plain), default);
+        assert_eq!(decor::stand_shell_colour(&w), default);
     }
     // Iron is never tinted, whatever its stack holds.
     let iron = Stack::new(Item::armor(ArmorPiece::Helmet, ArmorMaterial::Iron), 1);

@@ -273,8 +273,9 @@ values, and `!minecraft:food` for one that is taken away.
 - An item's own value is not kept: `iron_sword[max_damage=250]` is a plain
   iron sword.
 - A potion, arrow or cloud in flight that has contents of its own keeps
-  the stack it came from in the optional key `item`. A use cooldown
-  a stack set is in the player's optional key `cooldowns`.
+  the stack it came from in the optional key `item`.
+- A cooldown that a stack's own `use_cooldown` started isn't saved, as in
+  Java (`Player.cooldowns` is kept in memory only).
 - Attribute modifiers that worn or held items give are worked out again
   on loading and never saved.
 
