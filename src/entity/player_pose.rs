@@ -22,6 +22,10 @@ pub enum PlayerPose {
 }
 
 impl PlayerPose {
+    /// By number, as a LAN snapshot has them: append-only.
+    pub const ALL: [Self; 6] =
+        [Self::Standing, Self::Crouching, Self::Swimming, Self::FallFlying, Self::SpinAttack, Self::Sleeping];
+
     // `Avatar.POSES` stores sizes and eye heights as floats; the double
     // bounding box and eye position widen them. Preserving that conversion
     // matters at splash-duration rounding boundaries and in tight gaps.

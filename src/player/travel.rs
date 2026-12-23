@@ -203,7 +203,7 @@ impl Player {
         }
         // `LivingEntity.tick`: `fallFlyTicks` counts the glide; the wings ease.
         self.fall_fly_ticks = if self.fall_flying { self.fall_fly_ticks + 1 } else { 0 };
-        self.tick_elytra_animation();
+        self.tick_elytra_animation(self.vel / 20.0);
         // `Player.tick` ends with `updatePlayerPose`.
         self.pose = resolve_pose(self, world, self.sneaking);
         self.animation.update(
@@ -212,13 +212,7 @@ impl Player {
             self.yaw,
             self.flying,
         );
-        // `LivingEntity.updateSwimAmount`.
-        // `isVisuallySwimming` is false while gliding in the low pose.
-        self.swim_amount = if self.pose.visually_swimming() && !self.fall_flying {
-            (self.swim_amount + 0.09).min(1.0)
-        } else {
-            (self.swim_amount - 0.09).max(0.0)
-        };
+        self.tick_swim_amount();
     }
 
     /// v1.1 Track 2 (PLY-02a): what of `LocalPlayer.aiStep` and

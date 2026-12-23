@@ -862,24 +862,37 @@ fn stack_appearance(stack: Option<Stack>) -> String {
     }))
 }
 fn state_lite(agent: &Agent, name: &str, swing: Option<f32>, off_swing: Option<f32>, using: Option<Using>) -> Value {
-    let p = agent.session.player.pos;
-    json!({"swing":swing.map(|t| r3(t as f64)),"off_swing":off_swing.map(|t| r3(t as f64)),"use":using.map(Using::to_json),"id":agent.session.id.0,"name":name,"pos":[r3(p.x), r3(p.y), r3(p.z)],"vel":[0.0, 0.0, 0.0],
-        "yaw":r3(agent.session.player.yaw as f64),"pitch":r3(agent.session.player.pitch as f64),"ground":agent.session.player.on_ground,
-        "flying":agent.session.player.flying,"sneak":agent.session.player.sneaking,"mode":agent.session.mode.name(),"selected":agent.selected,
+    player_row(&agent.session, agent.selected, name, swing, off_swing, using)
+}
+/// [`state_lite`] of any player, the host included, holding slot `selected`.
+fn player_row(
+    s: &voxelcraft::session::PlayerSession,
+    selected: usize,
+    name: &str,
+    swing: Option<f32>,
+    off_swing: Option<f32>,
+    using: Option<Using>,
+) -> Value {
+    let p = s.player.pos;
+    json!({"swing":swing.map(|t| r3(t as f64)),"off_swing":off_swing.map(|t| r3(t as f64)),"use":using.map(Using::to_json),"id":s.id.0,"name":name,"pos":[r3(p.x), r3(p.y), r3(p.z)],"vel":[0.0, 0.0, 0.0],
+        "yaw":r3(s.player.yaw as f64),"pitch":r3(s.player.pitch as f64),"ground":s.player.on_ground,
+        "flying":s.player.flying,"sneak":s.player.sneaking,"mode":s.mode.name(),"selected":selected,
         // v1.14 Track 8: for the dust of their sprint.
-        "sprint":agent.session.player.sprinting,
-        "held":stack_appearance(agent.session.inventory.get(agent.selected)),
-        "armor":agent.session.inventory.armor.iter().copied().map(stack_appearance).collect::<Vec<_>>(),
-        "offhand":stack_appearance(agent.session.inventory.offhand),
-        "time_since_rest":agent.session.vitals.time_since_rest,"ticks_frozen":agent.session.vitals.ticks_frozen,"health":agent.session.vitals.health,"death":agent.session.vitals.death,"sleep":agent.session.sleeping,"vehicle":agent.session.player.vehicle,
-        "glide":agent.session.player.fall_flying,"glide_ticks":agent.session.player.fall_fly_ticks,
-        "bed":bed_json(&agent.session.player),"spin":agent.session.player.spin_attack,
+        "sprint":s.player.sprinting,
+        // v1.14: `DATA_POSE`, for how they stand, crouch and swim.
+        "pose":s.player.pose as u8,
+        "held":stack_appearance(s.inventory.get(selected)),
+        "armor":s.inventory.armor.iter().copied().map(stack_appearance).collect::<Vec<_>>(),
+        "offhand":stack_appearance(s.inventory.offhand),
+        "time_since_rest":s.vitals.time_since_rest,"ticks_frozen":s.vitals.ticks_frozen,"health":s.vitals.health,"death":s.vitals.death,"sleep":s.sleeping,"vehicle":s.player.vehicle,
+        "glide":s.player.fall_flying,"glide_ticks":s.player.fall_fly_ticks,
+        "bed":bed_json(&s.player),"spin":s.player.spin_attack,
         // v1.0 gap Track 8d: on fire, for Java's flame on other players.
         // R18: and what is stuck in them, for `ArrowLayer` and `BeeStingerLayer`.
-        "in_body":[agent.session.player.stuck.arrows, agent.session.player.stuck.stingers],
-        "fire":agent.session.vitals.burning(),
+        "in_body":[s.player.stuck.arrows, s.player.stuck.stingers],
+        "fire":s.vitals.burning(),
         // R11f: the parrots on the shoulders, by variant.
-        "shoulders":agent.session.shoulders.view()})
+        "shoulders":s.shoulders.view()})
 }
 /// v1.0 round 2 R1: a sleeper's bed facing (`getBedOrientation`) as its x and z steps.
 fn bed_json(player: &crate::player::Player) -> Value {
@@ -982,8 +995,14 @@ fn apply(agent: &mut Agent, v: &Value) {
             player.pose = PlayerPose::Sleeping;
         } else if player.spin_attack {
             player.pose = PlayerPose::SpinAttack;
-        } else if matches!(player.pose, PlayerPose::Sleeping | PlayerPose::SpinAttack) {
-            player.pose = PlayerPose::Standing;
+        } else {
+            // v1.14: another player's. Neither pose above outlives its cause.
+            if let Some(pose) = v["pose"].as_u64().and_then(|p| PlayerPose::ALL.get(p as usize)) {
+                player.pose = *pose;
+            }
+            if matches!(player.pose, PlayerPose::Sleeping | PlayerPose::SpinAttack) {
+                player.pose = PlayerPose::Standing;
+            }
         }
     }
     agent.session.player.vehicle = v["vehicle"].as_u64().and_then(|id| u32::try_from(id).ok());
@@ -2668,14 +2687,6 @@ impl Game {
             self.lan.horns.clear();
             return;
         }
-        let mut host = Agent::new(self.session.player.pos);
-        host.id = voxelcraft::entity::PlayerId::HOST;
-        host.player.yaw = self.session.player.yaw;
-        host.player.pitch = self.session.player.pitch;
-        host.set_mode(self.session.mode);
-        host.inventory = self.session.inventory.clone();
-        host.vitals = self.session.vitals.clone();
-        host.sleeping = self.session.sleeping;
         // v1.0 gap Track 8e: a host watching the credits has left the level
         // (`ServerPlayer.showEndCredits`), so guests don't see them. v1.10
         // Track 1: nor do guests in another level.
@@ -2690,8 +2701,9 @@ impl Game {
         };
         let host_look = (self.settings.model_parts, self.settings.left_handed);
         let players: Vec<_> = std::iter::once(look(
-            state_lite(
-                &host,
+            player_row(
+                &self.session,
+                self.body.actions.selected,
                 &self.lan.profile,
                 self.hand.swing_time(),
                 self.hand.off_swing_time(),
@@ -3847,6 +3859,9 @@ impl Game {
                 let bot = self.agents.players.get_mut(name).unwrap();
                 bot.active = true;
                 apply(&mut bot.agent, p);
+                let moved = bot.agent.session.player.pos - bot.agent.previous_pos;
+                let alive = !bot.agent.session.vitals.is_dead();
+                bot.agent.session.player.tick_replica(moved, alive);
                 bot.hand.set_swing_time(p["swing"].as_f64().map(|t| t as f32));
                 bot.hand.set_off_swing_time(p["off_swing"].as_f64().map(|t| t as f32));
                 bot.id = voxelcraft::entity::PlayerId(p["id"].as_u64().unwrap_or(0) as u32);
