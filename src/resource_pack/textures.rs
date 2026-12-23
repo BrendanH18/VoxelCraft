@@ -97,6 +97,10 @@ const EXTRA_BLOCKS: &[(&str, u16, Option<TintKind>)] = &[
     ("block/wildflowers_stem", turned::WILDFLOWERS_STEM, Some(TintKind::Grass)),
 ];
 
+/// v1.14 Track 19: `TridentModel`'s sheet, and the layer it is laid out
+/// again in for a hand ([`held_trident`]).
+const TRIDENT: (&str, u16) = ("entity/trident/trident", crate::content::item_models::TRIDENT_MODEL);
+
 impl Map {
     fn claim(&mut self, claimed: &mut HashMap<Target, String>, name: &str, target: Target, tint: Option<TintKind>) {
         match claimed.get(&target) {
@@ -181,6 +185,8 @@ impl Map {
                 None,
             );
         }
+        // v1.14 Track 19: the trident in a hand shows the thrown one's sheet.
+        map.claim(&mut claimed, TRIDENT.0, Target::Layer(TRIDENT.1), None);
         // v1.12 Track 4: the mount screen's empty-slot sprites.
         // v1.14 Track 7: the water before the eyes.
         let water = [("misc/underwater", crate::content::screen_art::UNDERWATER)];
@@ -572,6 +578,16 @@ impl Sprite {
     }
 }
 
+/// v1.14 Track 19: a pack's trident sheet as the layer the held one takes.
+#[cfg(feature = "client")]
+fn held_trident(sheet: &Image) -> Image {
+    let side = layer_size(sheet.w / 2, sheet.h / 2);
+    let sheet = sheet.resized(side * 2, side * 2);
+    let texel = |x: usize, y: usize| sheet.px[y * side * 2 + x];
+    let at = |i: usize| crate::entity::model::flying::held_trident::moved(side, i % side, i / side, texel);
+    Image { w: side, h: side, px: (0..side * side).map(|i| at(i).unwrap_or([0; 4])).collect() }
+}
+
 /// Every texture the selected packs replace, at each target's size (a
 /// layer's, the atlas texture's own size). The built-in pack placed
 /// above a pack keeps the game's art for what that pack would replace.
@@ -601,6 +617,9 @@ pub fn load(stack: &super::stack::Stack) -> Vec<Override> {
         let mut sprite = None;
         for &target in &targets.targets {
             match target {
+                Target::Layer(layer) if layer == TRIDENT.1 => {
+                    out.push(Override::still(target, id.clone(), held_trident(&image)));
+                }
                 Target::Layer(layer) => {
                     let decoded = sprite.get_or_insert_with(|| {
                         let metadata = stack.get_bytes("minecraft", &format!("{path}.mcmeta"));

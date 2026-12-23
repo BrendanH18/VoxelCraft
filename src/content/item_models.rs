@@ -138,30 +138,6 @@ const SPYGLASS_IN_HAND: [Element; 2] = {
     ]
 };
 
-/// v1.0 gap track 6d: Java's `TridentModel` in item model space: its parts
-/// (pixels) through the `minecraft:trident` special model's
-/// `transformation`, a scale of (1, -1, -1), so the spikes point up and the
-/// shaft hangs 27/16 below: the pole, the base, the left, middle and right
-/// spikes, sampling [`TRIDENT_MODEL`].
-const TRIDENT_IN_HAND: [Element; 5] = {
-    const fn all(side: [f32; 4], end: [f32; 4]) -> [Option<[f32; 4]>; 6] {
-        [Some(side), Some(side), Some(end), Some(end), Some(side), Some(side)]
-    }
-    const SPIKE: [Option<[f32; 4]>; 6] = all([6., 0., 7., 4.], [6., 0., 7., 1.]);
-    /// `faces` without the one that lies against the base, which Java culls.
-    const fn against_base(mut faces: [Option<[f32; 4]>; 6], face: usize) -> [Option<[f32; 4]>; 6] {
-        faces[face] = None;
-        faces
-    }
-    [
-        ([-0.5, -27., -0.5], [0.5, -2., 0.5], against_base(all([0., 0., 1., 16.], [0., 0., 1., 1.]), 2)),
-        ([-1.5, -2., -0.5], [1.5, 0., 0.5], all([2., 0., 5., 2.], [2., 0., 5., 1.])),
-        ([-2.5, -1., -0.5], [-1.5, 3., 0.5], SPIKE),
-        ([-0.5, 0., -0.5], [0.5, 4., 0.5], against_base(SPIKE, 3)),
-        ([1.5, -1., -0.5], [2.5, 3., 0.5], SPIKE),
-    ]
-};
-
 /// v1.0 gap track 6d: the model Java switches `stack` to in a hand (its
 /// item definition's `display_context` select falls back to it outside
 /// slots, the ground, frames and shelves): the trident's `TridentModel`
@@ -173,7 +149,7 @@ pub fn in_hand_mesh(stack: &Stack) -> Option<Mesh> {
     }
     if stack.item == crate::weapons::TRIDENT {
         Some(Mesh {
-            quads: element_quads(&TRIDENT_IN_HAND, [TRIDENT_MODEL; 6]),
+            quads: crate::entity::model::flying::held_trident::quads(TRIDENT_MODEL),
             display: super::item_display::TRIDENT_IN_HAND,
         })
     } else if stack.item == Item::SPYGLASS {
@@ -427,8 +403,9 @@ pub const DRIPLEAF_LEAF: u16 = TEX + 2;
 pub const DRIPLEAF_STEM: u16 = TEX + 3;
 /// v1.0 gap track 6d: the spyglass's in-hand model's texture (Java's
 /// `item/spyglass_model` layout: the eyepiece, narrow tube, wide tube and
-/// lens down columns 0-1) and the trident's in-hand model's (the shaft
-/// down column 0, the base at (2, 0), the spikes at (6, 0)).
+/// lens down columns 0-1) and the trident's in-hand model's: the thrown
+/// one's sheet, laid out again (v1.14 Track 19,
+/// `entity::model::flying::held_trident`).
 pub const SPYGLASS_MODEL: u16 = TEX + 4;
 pub const TRIDENT_MODEL: u16 = TEX + 5;
 /// v1.0 gap track 6f: the hopper's `#top` (the rim's top, a ring two
@@ -569,18 +546,7 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
             let glint = (y == 0 || y == 13) && x == 0;
             rgba(shade(c, if glint { 1.3 } else { grain * side }))
         }
-        TRIDENT_MODEL => {
-            // The shaft down column 0, the base at (2..5, 0..2), the spikes
-            // at (6, 0..4) with a bright tip, in the thrown trident's teals.
-            let c = match (x, y) {
-                (0, _) => [58, 116, 108],
-                (2..=4, 0..=1) => [96, 182, 168],
-                (6, 0) => [168, 236, 222],
-                (6, 1..=3) => [110, 200, 186],
-                _ => return [0; 4],
-            };
-            rgba(shade(c, grain))
-        }
+        TRIDENT_MODEL => crate::entity::model::flying::held_trident::pixel(x, y),
         HOPPER_TOP => {
             // The rim's top: a ring two texels wide in the hopper's
             // outside grey, lit on its outer edge and darker on the inner
