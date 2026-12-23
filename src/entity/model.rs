@@ -1325,8 +1325,14 @@ pub fn build<'a>(
                 let frame = BoxFrame::new(&xf, body * p.rot);
                 // `BreezeWindLayer` and `EnergySwirlLayer` take no overlay.
                 let light = if layer.shaded { light } else { [light[0], 0, 0, light[3]] };
+                let start = out.glow_start();
                 for c in p.boxes {
                     skins::blended::push(out, c, layer, m.custom_def(), &frame, (light, torch));
+                }
+                // Only what is mixed over the body has an outline
+                // (`RenderType.outline`), not a charged creeper's light.
+                if layer.mode != skins::blended::Mode::Mix {
+                    out.unoutlined_since(start);
                 }
                 if let Some(mark) = mark {
                     out.glow_only(mark);
