@@ -2175,6 +2175,26 @@ shared by tracks 10 to 13. Each appends one run of textures after
 and raises `ATLAS_H` only as far as its own textures need. The integrator joins
 the runs in the order 10, 11, 12, 13 and sets the final height.
 
+Used (2026-12-23, the [track records](roadmap.md#v114-plan-2026-12-22)):
+
+- Block states: Track 1's 32550–32606 (wall torches, sideways deepslate and
+  muddy mangrove roots, open barrels, turned petals and leaf litter), Track
+  2's 32612–32667 (leaves placed, cut off and wet), 32676–32690 (cactus ages)
+  and 32691–32696 (bamboo that has stopped growing), and Track 3's
+  32700–32703 (lava's odd levels). 32607–32611, 32668–32675 and 32697–32699
+  stay unregistered.
+- Texture layers: Track 1's 5670–5675, Track 6's 5685–5689 (a potion's or
+  tipped arrow's liquid, tinted) and Track 7's 5690 (the view under water).
+- LAN tag 37 (Track 7: a connection's delay). World options are a last field
+  of `Welcome`, and everything else new is an optional field of the State
+  packet (5). The [LAN protocol](lan.md#authority-and-wire-format) is 24.
+- Mob atlas: 22, 44, 96 and 77 textures of Tracks 10 to 13, in that order.
+  They filled 1024 × 2048 with Track 13 still to come, so the atlas is now
+  2048 × 1536; 2048 is the widest texture every supported GPU takes.
+- Entity shader materials 12 (see-through layers) and 13 (name tags).
+- No item ID. The Nether's and the End's biomes and The Void joined the end of
+  `Biome`, which saves store by name.
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

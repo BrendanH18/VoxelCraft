@@ -97,22 +97,22 @@ fn a_guest_generates_the_hosts_land() {
 fn locate_answers_for_the_one_biome() {
     let g = generator(Dimension::Overworld, single(Biome::WarpedForest));
     let from = IVec3::new(-731, 70, 402);
-    let told = locate(&g, Dimension::Overworld, from, &Locate::Biome(Biome::WarpedForest)).unwrap();
+    let told = locate(&g, from, &Locate::Biome(Biome::WarpedForest)).unwrap();
     assert_eq!(told, ("The nearest minecraft:warped_forest is at [-731, 70, 402] (0 blocks away)".into(), 0));
     for other in [Biome::Forest, Biome::CrimsonForest, Biome::TheEnd] {
-        let e = locate(&g, Dimension::Overworld, from, &Locate::Biome(other)).unwrap_err();
+        let e = locate(&g, from, &Locate::Biome(other)).unwrap_err();
         assert!(e.starts_with("Could not find a biome of type"), "{e}");
     }
     let nether = g.sibling(Dimension::Nether);
     for biome in [Biome::NetherWastes, Biome::CrimsonForest, Biome::SoulSandValley] {
-        let at = search(&nether, Dimension::Nether, from, &Locate::Biome(biome)).expect("the Nether has it");
+        let at = search(&nether, from, &Locate::Biome(biome)).expect("the Nether has it");
         assert_eq!(nether.nether_biome(at.x, at.z).map(|b| b.name()), Some(biome.name()));
     }
-    assert_eq!(search(&nether, Dimension::Nether, from, &Locate::Biome(Biome::Plains)), None);
+    assert_eq!(search(&nether, from, &Locate::Biome(Biome::Plains)), None);
     // An ordinary Overworld has none of the Nether's or the End's.
     let ordinary = Generator::new(SEED);
     for biome in Biome::ALL.into_iter().filter(|b| !b.is_overworld()) {
-        assert_eq!(search(&ordinary, Dimension::Overworld, from, &Locate::Biome(biome)), None, "{biome:?}");
+        assert_eq!(search(&ordinary, from, &Locate::Biome(biome)), None, "{biome:?}");
     }
 }
 
@@ -123,7 +123,7 @@ fn locate_answers_for_the_one_biome() {
 fn locate_finds_the_ends_biomes() {
     let end = Generator::with_generation(SEED, Dimension::End, Generation::LATEST);
     let from = IVec3::new(0, 64, 0);
-    let find = |biome| search(&end, Dimension::End, from, &Locate::Biome(biome));
+    let find = |biome| search(&end, from, &Locate::Biome(biome));
     assert_eq!(find(Biome::TheEnd), Some(from));
     for biome in [Biome::EndHighlands, Biome::EndMidlands, Biome::EndBarrens, Biome::SmallEndIslands] {
         let at = find(biome).unwrap_or_else(|| panic!("{biome:?}"));
@@ -140,12 +140,12 @@ fn locate_finds_the_ends_biomes() {
 fn villages_stand_in_every_type_that_has_their_biomes() {
     for kind in [WorldKind::LargeBiomes, WorldKind::Amplified, single(Biome::Plains), single(Biome::Desert)] {
         let g = generator(Dimension::Overworld, kind.clone());
-        let at = search(&g, Dimension::Overworld, IVec3::ZERO, &Locate::Structure("village".into()));
+        let at = search(&g, IVec3::ZERO, &Locate::Structure("village".into()));
         println!("{}: a village at {at:?}", kind.preset_name());
         assert!(at.is_some(), "{kind:?}");
         let map = if kind == single(Biome::Desert) { Item::DESERT_VILLAGE_MAP } else { Item::PLAINS_VILLAGE_MAP };
         assert!(explorer_map(&g, IVec3::ZERO, map, 100).is_some(), "{kind:?}");
     }
     let g = generator(Dimension::Overworld, single(Biome::Jungle));
-    assert_eq!(search(&g, Dimension::Overworld, IVec3::ZERO, &Locate::Structure("village".into())), None);
+    assert_eq!(search(&g, IVec3::ZERO, &Locate::Structure("village".into())), None);
 }

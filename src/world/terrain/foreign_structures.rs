@@ -119,7 +119,7 @@ impl Generator {
     }
 
     /// The nearest End city.
-    pub(crate) fn nearest_end_city(&self, origin: IVec2, max_blocks: i32) -> Option<IVec3> {
+    pub fn nearest_end_city(&self, origin: IVec2, max_blocks: i32) -> Option<IVec3> {
         match (&self.end, &self.foreign_structures.cities) {
             (Some(end), _) => end.nearest_city(origin, max_blocks),
             (None, cities) => cities.as_ref()?.nearest(self, origin, max_blocks),

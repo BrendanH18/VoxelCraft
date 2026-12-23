@@ -24,8 +24,6 @@ fn since(m: &Mob, start: Option<u32>, alpha: f32) -> Option<f32> {
     start.map(|s| m.age_in_ticks(alpha) - s as f32)
 }
 
-const EYE: Rgb = [28, 26, 24];
-
 // ---------------------------------------------------------------- camel
 
 #[allow(dead_code)]

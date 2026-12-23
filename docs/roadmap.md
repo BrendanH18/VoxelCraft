@@ -4419,7 +4419,9 @@ First wave:
    [record](verification/2026-12-22-v1.14-track-2-leaves-and-growth.md)).
 3. **Hazards, lava and the void**: suffocation, cactus, berry bushes, magma
    and campfires for players and mobs; Nether lava; the basalt generator;
-   falling out of the world; cramming; the first tick of a fall.
+   falling out of the world; cramming; the first tick of a fall. Implemented,
+   unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.14-track-3-hazards-lava-void.md)).
 4. **Nights**: Java's bed rules, sleep counted per dimension, villagers turned
    out of beds, village sieges. Implemented, unverified (2026-12-22,
    [record](verification/2026-12-22-v1.14-track-4-nights.md)).

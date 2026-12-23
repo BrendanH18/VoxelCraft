@@ -5,7 +5,7 @@
 
 use glam::{DVec3, IVec3, Vec3};
 
-use super::block::{Block, RenderKind};
+use super::block::Block;
 use super::overworld_blocks as ob;
 use crate::physics::{self, BlockSource};
 

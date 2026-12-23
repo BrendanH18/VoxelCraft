@@ -548,7 +548,7 @@ fn foreign_biomes_have_no_overworld_structures() {
         STRUCTURES
             .into_iter()
             .filter(|&n| n != "nether_fortress")
-            .filter(|n| search(&g, Dimension::Overworld, from, &Locate::Structure((*n).into())).is_some())
+            .filter(|n| search(&g, from, &Locate::Structure((*n).into())).is_some())
             .collect()
     };
     for (biome, expected) in [
