@@ -8,7 +8,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use glam::DVec3;
 
 use super::illager::{Fang, Spell};
-use super::{Entities, Mob, MobKind};
+use super::{Entities, Mob, MobKind, land_air_look};
 use crate::inventory::Stack;
 use crate::item::Item;
 use crate::world::block::Block;
@@ -92,12 +92,19 @@ pub fn is_look(kind: MobKind, spec: &str) -> bool {
 
 impl Entities {
     /// Gives the mob spawned last the looks in `spec` (nothing when they
-    /// aren't its own), and with `--still-mobs` keeps them on it.
+    /// aren't its own), and with `--still-mobs` keeps them on it. A land or
+    /// air mob's are Track 12's.
     pub fn wear_capture_look(&mut self, spec: &str) {
         self.ensure_mob_ids();
-        let Some(m) = self.mobs.last_mut().filter(|m| is_look(m.kind, spec)) else { return };
-        for word in spec.split(':') {
-            wear(m, word);
+        let Some(m) = self.mobs.last_mut() else { return };
+        if land_air_look::valid(m.kind, spec) {
+            land_air_look::pose(m, spec);
+        } else if is_look(m.kind, spec) {
+            for word in spec.split(':') {
+                wear(m, word);
+            }
+        } else {
+            return;
         }
         self.still_looks.push((m.uid, spec.to_owned()));
         let at = m.pos;
@@ -124,6 +131,9 @@ impl Mob {
     /// Turns a pinned mob as `spec` says, and puts back what has run out:
     /// a drink, a cast, a bite.
     pub(super) fn keep_capture_look(&mut self, spec: &str) {
+        if land_air_look::valid(self.kind, spec) {
+            return land_air_look::hold(self, spec);
+        }
         for word in spec.split(':').filter(|&w| w != "captain") {
             match turn(word) {
                 Some(by) => self.yaw += by,

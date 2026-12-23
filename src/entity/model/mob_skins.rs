@@ -56,6 +56,17 @@
 //!   them ([`blended_layers`]).
 //! - [`dragon`]: the Ender Dragon, drawn by `dragon_model`.
 //!
+//! v1.14 Track 12 adds the land and air mobs, their textures listed in
+//! [`skins::land_air`]:
+//!
+//! - [`feline`]: the eleven cats, their kittens and collars, the ocelot.
+//! - [`fox`], [`goat`], [`polar_bear`], [`panda`], [`armadillo`],
+//!   [`sniffer`]: each with its young.
+//! - [`parrot`], [`bat`], [`bee`] (and its stinger), [`allay`].
+//! - [`happy_ghast`]: the ghast, the ghastling, the harnesses, goggles and
+//!   ropes.
+//! - [`wolf_armor`]: the scutes, dye and cracks over the wolf.
+//!
 //! Every texture is painted procedurally ([`paint_bones`]): each texel takes
 //! its colour from where it lies on the model at rest (which part and box,
 //! how high, how far forward, which way its face looks). Only which faces of
@@ -69,7 +80,12 @@ use super::rig::{Bone, Rig};
 use super::skins::{self, Image, Rgba, Tex, hash, shade};
 use super::*;
 
+pub(super) mod allay;
+pub(super) mod armadillo;
+pub(super) mod bat;
+pub(super) mod bee;
 pub(super) mod breeze;
+mod brush;
 pub(super) mod camel;
 pub(super) mod copper_golem;
 pub(super) mod creaking;
@@ -79,26 +95,40 @@ pub(super) mod ender;
 pub(super) mod equine;
 pub(super) mod fangs;
 pub(super) mod farm;
+pub(super) mod feline;
 pub(super) mod fire_mobs;
+pub(super) mod fox;
 pub(super) mod gear;
+pub(super) mod goat;
 pub(super) mod golems;
 pub(super) mod guardian;
+pub(super) mod happy_ghast;
 pub(super) mod hoglin;
 pub(super) mod hostile;
 pub(super) mod illagers;
+#[cfg(test)]
+mod land_air_tests;
 pub(super) mod llama;
+pub(super) mod panda;
+pub(super) mod parrot;
 pub(super) mod pasture;
 pub(super) mod phantom;
 pub(super) mod piglin;
+pub(super) mod polar_bear;
 pub(super) mod ravager;
+// The headless build has no PNG writer.
+#[cfg(all(test, feature = "client"))]
+mod sheet;
 pub(super) mod shulker;
 pub(super) mod silverfish;
+pub(super) mod sniffer;
 pub(super) mod strider;
 pub(super) mod undead;
 pub(super) mod vex;
 pub(super) mod warden;
 pub(super) mod witch;
 pub(super) mod wither;
+pub(super) mod wolf_armor;
 
 /// One texel being painted: where it lies on the model at rest (pixels, y up
 /// from the feet, z forward, +x the mob's left).
@@ -247,6 +277,8 @@ pub(super) fn paint(t: Tex, img: &mut Image) {
             skins::WITHER..=skins::WITHER_ARMOR => wither::paint(t, img),
             _ => dragon::paint(t, img),
         }
+    } else if skins::land_air::contains(t) {
+        paint_land_air(t, img);
     } else if (skins::ENDERMAN..=skins::STRIDER_COLD_BABY).contains(&t) {
         match t {
             skins::ENDERMAN..=skins::ENDERMITE => ender::paint(t, img),
@@ -302,6 +334,35 @@ pub(super) fn blended_layers(
         MobKind::Warden => warden::glow(m, posed, time, alpha, draw),
         MobKind::Wither => wither::armor(m, posed, time, draw),
         _ => {}
+    }
+}
+
+/// What dyes the layer [`skins::land_air::tint_layers`] names: a cat's
+/// collar, or a wolf's dyed armour.
+pub(super) fn layer_dye(m: &Mob) -> Rgb {
+    match m.kind {
+        MobKind::Wolf => wolf_armor::dye(m),
+        _ => m.animal.as_ref().map_or([255; 3], |a| a.collar.rgb()),
+    }
+}
+
+/// Paints one of the land and air mobs' textures.
+fn paint_land_air(t: Tex, img: &mut Image) {
+    use skins::land_air as la;
+    match t {
+        t if t < la::FOX => feline::paint(t, img),
+        t if t < la::PARROT => fox::paint(t, img),
+        t if t < la::GOAT => parrot::paint(t, img),
+        t if t < la::BEE => goat::paint(t, img),
+        t if t < la::BAT => bee::paint(t, img),
+        la::BAT => bat::paint(t, img),
+        t if t < la::PANDA => polar_bear::paint(t, img),
+        t if t < la::ARMADILLO => panda::paint(t, img),
+        t if t < la::ALLAY => armadillo::paint(t, img),
+        la::ALLAY => allay::paint(t, img),
+        t if t < la::HAPPY_GHAST => sniffer::paint(t, img),
+        t if t < la::WOLF_ARMOR => happy_ghast::paint(t, img),
+        _ => wolf_armor::paint(t, img),
     }
 }
 

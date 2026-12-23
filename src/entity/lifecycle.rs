@@ -305,6 +305,7 @@ impl Entities {
         self.tick_animals(dt as f32, world, ctx, &mut events);
         self.tick_leashes(dt as f32, world, ctx);
         self.tick_boat_leashes(dt as f32, world, ctx);
+        self.tick_ghast_ropes();
         self.tick_llamas(world, ctx);
         // v1.1 Track 4: the snow golems' throws.
         self.snow_golem_throws();
@@ -489,12 +490,14 @@ impl Entities {
                 continue;
             }
             // Fliers never land: they hold still after ten ticks.
+            let uid = self.mobs[i].uid;
+            let look = self.still_looks.iter().find(|(at, _)| *at == uid);
             if let Some(face) = self.still
-                && (self.mobs[i].on_ground || self.still_ticks > 10)
+                && (self.mobs[i].on_ground || self.still_ticks > 10 || look.is_some())
             {
                 self.mobs[i].hold_still(world, face);
-                if let Some((_, spec)) = self.still_looks.iter().find(|(uid, _)| *uid == self.mobs[i].uid) {
-                    self.mobs[i].keep_capture_look(spec);
+                if let Some((_, look)) = look {
+                    self.mobs[i].keep_capture_look(look);
                 }
                 self.mobs[i].burning = self.still_burning;
                 i += 1;

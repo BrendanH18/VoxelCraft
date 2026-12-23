@@ -11641,6 +11641,688 @@
    ]
   },
   {
+   "name": "mobs-still-cats",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the eleven cat coats from the front: all black, tabby, black (tuxedo) and red, behind them siamese, british shorthair, calico and persian, and behind those ragdoll, white and jellie; pinned with --still-mobs, on screen left to right",
+   "pose": [1.0, 150.77, 14.34, 90, -14],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 15, 11, 150, 28, "grass"],
+    [-11, 151, 17, 11, 151, 28, "grass"],
+    [-11, 152, 18, 11, 152, 28, "grass"]
+   ],
+   "spawn": [
+    "cat,2,151,16,all_black",
+    "cat,1,151,16,tabby",
+    "cat,0,151,16,black",
+    "cat,-1,151,16,red",
+    "cat,2,152,17,siamese",
+    "cat,1,152,17,british_shorthair",
+    "cat,0,152,17,calico",
+    "cat,-1,152,17,persian",
+    "cat,2,153,18,ragdoll",
+    "cat,1,153,18,white",
+    "cat,0,153,18,jellie"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-cats-side",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the eleven cat coats from the side, in the order of mobs-still-cats; pinned with --still-mobs, on screen left to right",
+   "pose": [0.5, 151.41, 13.58, 90, -14],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 11, 11, 150, 28, "grass"],
+    [-11, 151, 17, 11, 151, 28, "grass"],
+    [-11, 152, 18, 11, 152, 28, "grass"]
+   ],
+   "spawn": [
+    "cat,3,151,16,all_black:side",
+    "cat,1,151,16,tabby:side",
+    "cat,-1,151,16,black:side",
+    "cat,-3,151,16,red:side",
+    "cat,3,152,17,siamese:side",
+    "cat,1,152,17,british_shorthair:side",
+    "cat,-1,152,17,calico:side",
+    "cat,-3,152,17,persian:side",
+    "cat,2,153,18,ragdoll:side",
+    "cat,0,153,18,white:side",
+    "cat,-2,153,18,jellie:side"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-cats-young",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the eleven kittens, in the order of mobs-still-cats, and an ocelot kitten; pinned with --still-mobs, on screen left to right",
+   "pose": [1.0, 150.69, 14.87, 90, -16],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 16, 11, 150, 28, "grass"],
+    [-11, 151, 17, 11, 151, 28, "grass"],
+    [-11, 152, 18, 11, 152, 28, "grass"]
+   ],
+   "spawn": [
+    "cat,2,151,16,baby,all_black",
+    "cat,1,151,16,baby,tabby",
+    "cat,0,151,16,baby,black",
+    "cat,-1,151,16,baby,red",
+    "cat,2,152,17,baby,siamese",
+    "cat,1,152,17,baby,british_shorthair",
+    "cat,0,152,17,baby,calico",
+    "cat,-1,152,17,baby,persian",
+    "cat,2,153,18,baby,ragdoll",
+    "cat,1,153,18,baby,white",
+    "cat,0,153,18,baby,jellie",
+    "ocelot,-1,153,18,baby"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-cats-young-poses",
+   "group": "mobs",
+   "description": "v1.14 Track 12: a kitten and an ocelot kitten from the side, a tame kitten sitting in a lime collar, one lying, a grown cat and a chicken for scale; pinned with --still-mobs, on screen left to right",
+   "pose": [0.98, 150.1, 14.09, 90, -12],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 15, 11, 150, 28, "grass"]
+   ],
+   "spawn": [
+    "cat,3,151,16,baby,siamese:side",
+    "ocelot,2,151,16,baby,side",
+    "cat,1,151,16,baby,red:collar_lime:sitting",
+    "cat,0,151,16,baby,calico:collar_pink:lying:left",
+    "cat,-1,151,16,red",
+    "chicken,-2,151,16"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-cat-poses",
+   "group": "mobs",
+   "description": "v1.14 Track 12: a red, a blue and a yellow collar, a cat sitting from the front and the side; behind them a lying cat from the front and the side, an ocelot from the front and the side, and a pig for scale; pinned with --still-mobs, on screen left to right",
+   "pose": [0.64, 151.14, 12.66, 90, -15],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 14, 11, 150, 28, "grass"],
+    [-11, 151, 18, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "cat,4,151,16,tabby:collar_red",
+    "cat,2,151,16,white:collar_blue:side",
+    "cat,0,151,16,black:collar_yellow:angle",
+    "cat,-2,151,16,siamese:sitting",
+    "cat,-4,151,16,persian:sitting:side",
+    "cat,4,152,18,calico:lying",
+    "cat,2,152,18,ragdoll:lying:left",
+    "ocelot,0,152,18",
+    "ocelot,-2,152,18,side",
+    "pig,-4,152,18"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-foxes",
+   "group": "mobs",
+   "description": "v1.14 Track 12: a red fox from the front, the side, asleep, sitting and crouching, and behind it a snow fox the same way; pinned with --still-mobs, on screen left to right",
+   "pose": [0.65, 151.07, 12.44, 90, -15],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 13, 11, 150, 28, "grass"],
+    [-11, 151, 18, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "fox,4,151,16,red",
+    "fox,2,151,16,red:side",
+    "fox,0,151,16,red:sleeping:back",
+    "fox,-2,151,16,red:sitting",
+    "fox,-4,151,16,red:crouching:side",
+    "fox,4,152,18,snow",
+    "fox,2,152,18,snow:side",
+    "fox,0,152,18,snow:sleeping:back",
+    "fox,-2,152,18,snow:sitting",
+    "fox,-4,152,18,snow:crouching:side"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-foxes-young",
+   "group": "mobs",
+   "description": "v1.14 Track 12: a red kit from the front, the side and asleep, and behind it a snow kit the same way with a chicken for scale; pinned with --still-mobs, on screen left to right",
+   "pose": [0.13, 150.74, 14.11, 90, -15],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 15, 11, 150, 28, "grass"],
+    [-11, 151, 17, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "fox,2,151,16,baby,red",
+    "fox,0,151,16,baby,red:side",
+    "fox,-2,151,16,baby,red:sleeping:back",
+    "fox,2,152,17,baby,snow",
+    "fox,0,152,17,baby,snow:side",
+    "fox,-2,152,17,baby,snow:sleeping:back",
+    "chicken,-4,152,17"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-parrots",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the five parrots from the front, then from the side; behind them one sitting, one dancing, two from behind, and a chicken for scale; pinned with --still-mobs, on screen left to right",
+   "pose": [0.5, 150.82, 14.6, 90, -10],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 15, 11, 150, 28, "grass"],
+    [-11, 151, 17, 11, 151, 28, "grass"],
+    [-11, 152, 18, 11, 152, 28, "grass"]
+   ],
+   "spawn": [
+    "parrot,2,151,16,red_blue",
+    "parrot,1,151,16,blue",
+    "parrot,0,151,16,green",
+    "parrot,-1,151,16,yellow_blue",
+    "parrot,-2,151,16,grey",
+    "parrot,2,152,17,red_blue:side",
+    "parrot,1,152,17,blue:side",
+    "parrot,0,152,17,green:side",
+    "parrot,-1,152,17,yellow_blue:side",
+    "parrot,-2,152,17,grey:side",
+    "parrot,2,153,18,red_blue:sitting",
+    "parrot,1,153,18,blue:dancing",
+    "parrot,0,153,18,green:back",
+    "parrot,-1,153,18,yellow_blue:back",
+    "chicken,-2,153,18"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-bees",
+   "group": "mobs",
+   "description": "v1.14 Track 12: plain, angry, nectar-laden and angry nectar-laden bees; above them a bee from the side, one without its stinger from behind, and two baby bees; pinned with --still-mobs, on screen left to right",
+   "pose": [1.06, 150.41, 14.66, 90, -4],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 16, 11, 150, 28, "grass"]
+   ],
+   "spawn": [
+    "bee,2,151,16,front",
+    "bee,1,151,16,angry",
+    "bee,0,151,16,nectar",
+    "bee,-1,151,16,angry:nectar",
+    "bee,2,152,16,side",
+    "bee,1,152,16,stung:back",
+    "bee,0,152,16,baby,front",
+    "bee,-1,152,16,baby,side"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-bats-allays",
+   "group": "mobs",
+   "description": "v1.14 Track 12: an allay from the front, the side, holding an amethyst shard and dancing; above them a bat flying from the front and the side and hanging from the front and the side; pinned with --still-mobs, on screen left to right",
+   "pose": [1.0, 151.02, 14.26, 90, -3],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 15, 11, 150, 28, "grass"],
+    [-1, 154, 16, 0, 154, 16, "stone"]
+   ],
+   "spawn": [
+    "allay,2,151,16,front",
+    "allay,1,151,16,side",
+    "allay,0,151,16,holding",
+    "allay,-1,151,16,dancing",
+    "bat,2,153,16,flying",
+    "bat,1,153,16,flying:side",
+    "bat,0,153,16,resting",
+    "bat,-1,153,16,resting:side"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-goats",
+   "group": "mobs",
+   "description": "v1.14 Track 12: two kids and a sheep for scale; behind them a goat from the front, the side, with its head down to ram, with only its right horn and with only its left; pinned with --still-mobs, on screen left to right",
+   "pose": [0.18, 150.86, 13.19, 90, -15],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 14, 11, 150, 28, "grass"],
+    [-11, 151, 17, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "goat,2,151,15,baby",
+    "goat,0,151,15,baby,side",
+    "sheep,-2,151,15",
+    "goat,3,152,18",
+    "goat,1,152,18,side",
+    "goat,-1,152,18,ramming:side",
+    "goat,-3,152,18,one_horn",
+    "goat,-5,152,18,left_horn"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-polar-bears",
+   "group": "mobs",
+   "description": "v1.14 Track 12: two cubs and a cow for scale; behind them a polar bear from the front, the side and standing up; pinned with --still-mobs, on screen left to right",
+   "pose": [0.32, 150.98, 12.93, 90, -11],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 14, 11, 150, 28, "grass"],
+    [-11, 151, 18, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "polar_bear,2,151,15,baby",
+    "polar_bear,0,151,15,baby,side",
+    "cow,-2,151,15",
+    "polar_bear,3,152,19",
+    "polar_bear,0,152,19,side",
+    "polar_bear,-3,152,19,standing"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-pandas",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the pandas of the seven genes: normal, lazy, worried and playful, and behind them brown, weak and aggressive; pinned with --still-mobs, on screen left to right",
+   "pose": [0.5, 151.5, 12.94, 90, -14],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 11, 11, 150, 28, "grass"],
+    [-11, 151, 18, 11, 151, 28, "grass"],
+    [-11, 152, 18, 11, 152, 28, "grass"]
+   ],
+   "spawn": [
+    "panda,3,151,16,normal",
+    "panda,1,151,16,lazy",
+    "panda,-1,151,16,worried",
+    "panda,-3,151,16,playful",
+    "panda,2,153,19,brown",
+    "panda,0,153,19,weak",
+    "panda,-2,153,19,aggressive"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-pandas-young",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the cubs of the seven genes, in the order of mobs-still-pandas; pinned with --still-mobs, on screen left to right",
+   "pose": [1.0, 150.48, 14.54, 90, -14],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 15, 11, 150, 28, "grass"],
+    [-11, 151, 17, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "panda,2,151,16,baby,normal",
+    "panda,1,151,16,baby,lazy",
+    "panda,0,151,16,baby,worried",
+    "panda,-1,151,16,baby,playful",
+    "panda,1,152,18,baby,brown",
+    "panda,0,152,18,baby,weak",
+    "panda,-1,152,18,baby,aggressive"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-panda-poses",
+   "group": "mobs",
+   "description": "v1.14 Track 12: a worried cub hiding from thunder, one on its back, one rolling and one sneezing; behind them a panda from the side, sitting, eating bamboo and hiding from thunder; pinned with --still-mobs, on screen left to right",
+   "pose": [0.5, 151.03, 12.63, 90, -13],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 13, 11, 150, 28, "grass"],
+    [-11, 151, 17, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "panda,3,151,15,baby,worried:scared:angle",
+    "panda,1,151,15,baby,on_back:side",
+    "panda,-1,151,15,baby,rolling:side",
+    "panda,-3,151,15,baby,weak:sneezing:angle",
+    "panda,5,152,18,side",
+    "panda,2,152,18,sitting",
+    "panda,-1,152,18,eating:angle",
+    "panda,-4,152,18,brown:scared"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-panda-tumbles",
+   "group": "mobs",
+   "description": "v1.14 Track 12: a panda on its back from the side and from its feet, one rolling, one sneezing and a sheep for scale; pinned with --still-mobs, on screen left to right",
+   "pose": [0.73, 151.18, 11.92, 90, -13],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 13, 11, 150, 28, "grass"]
+   ],
+   "spawn": [
+    "panda,6,151,17,on_back:side",
+    "panda,3,151,17,lazy:on_back",
+    "panda,0,151,17,playful:rolling:side",
+    "panda,-3,151,17,weak:sneezing:angle",
+    "sheep,-6,151,17"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-armadillos",
+   "group": "mobs",
+   "description": "v1.14 Track 12: an armadillo from the front, the side and behind, rolled up and peeking out; behind them a young one from the front, the side and rolled up, and a chicken for scale; pinned with --still-mobs, on screen left to right",
+   "pose": [0.54, 151.08, 12.95, 90, -14],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 14, 11, 150, 28, "grass"],
+    [-11, 151, 17, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "armadillo,4,151,16",
+    "armadillo,2,151,16,side",
+    "armadillo,0,151,16,back",
+    "armadillo,-2,151,16,rolled:side",
+    "armadillo,-4,151,16,peeking:angle",
+    "armadillo,3,152,17,baby",
+    "armadillo,1,152,17,baby,side",
+    "armadillo,-1,152,17,baby,rolled:side",
+    "chicken,-3,152,17"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-sniffers",
+   "group": "mobs",
+   "description": "v1.14 Track 12: a snifflet from the front and the side and a cow for scale; behind them a sniffer from the front, the side and digging; pinned with --still-mobs, on screen left to right",
+   "pose": [0.56, 151.02, 12.05, 90, -12],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 13, 11, 150, 28, "grass"],
+    [-11, 151, 18, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "sniffer,3,151,15,baby",
+    "sniffer,0,151,15,baby,side",
+    "cow,-3,151,15",
+    "sniffer,4,152,20,angle",
+    "sniffer,0,152,20,side",
+    "sniffer,-4,152,20,digging:angle"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-happy-ghasts",
+   "group": "mobs",
+   "description": "v1.14 Track 12: two ghastlings and a cow for scale; over them a happy ghast without a harness, one in a red harness with its goggles up, one ridden in a cyan harness, and one in a purple harness with ropes; pinned with --still-mobs, on screen left to right",
+   "pose": [0.5, 152.6, 10.22, 90, 4],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.2,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-14, 150, 5, 14, 150, 34, "grass"]
+   ],
+   "spawn": [
+    "happy_ghast,4,152,16,baby,front",
+    "happy_ghast,1,152,16,baby,angle",
+    "cow,-3,151,16,side",
+    "happy_ghast,9,156,20,front",
+    "happy_ghast,3,156,20,harness_red",
+    "happy_ghast,-3,156,20,harness_cyan:ridden:angle",
+    "happy_ghast,-9,156,20,harness_purple:ropes:angle"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-harnesses",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the sixteen harnesses in dye order, the lower eight ridden with their goggles down; pinned with --still-mobs, on screen left to right",
+   "pose": [1.0, 155.25, 6.1, 90, 0],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-26, 149, 8, 26, 149, 40, "grass"]
+   ],
+   "spawn": [
+    "happy_ghast,18,152,22,harness_white:ridden",
+    "happy_ghast,13,152,22,harness_orange:ridden",
+    "happy_ghast,8,152,22,harness_magenta:ridden",
+    "happy_ghast,3,152,22,harness_light_blue:ridden",
+    "happy_ghast,-2,152,22,harness_yellow:ridden",
+    "happy_ghast,-7,152,22,harness_lime:ridden",
+    "happy_ghast,-12,152,22,harness_pink:ridden",
+    "happy_ghast,-17,152,22,harness_gray:ridden",
+    "happy_ghast,21,161,26,harness_light_gray",
+    "happy_ghast,15,161,26,harness_cyan",
+    "happy_ghast,9,161,26,harness_purple",
+    "happy_ghast,3,161,26,harness_blue",
+    "happy_ghast,-3,161,26,harness_brown",
+    "happy_ghast,-9,161,26,harness_green",
+    "happy_ghast,-15,161,26,harness_red",
+    "happy_ghast,-21,161,26,harness_black"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-wolf-armor",
+   "group": "mobs",
+   "description": "v1.14 Track 12: a bare tame wolf, one in plain armor from the front and the side, and one dyed red; behind them three dyed blue with low, medium and high cracks, and an undyed badly cracked one from the side; pinned with --still-mobs, on screen left to right",
+   "pose": [0.59, 150.87, 13.45, 90, -14],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 14, 11, 150, 28, "grass"],
+    [-11, 151, 18, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "wolf,3,151,16,tame",
+    "wolf,1,151,16,pale:tame:armor",
+    "wolf,-1,151,16,pale:tame:armor:side",
+    "wolf,-3,151,16,black:tame:armor_red:angle",
+    "wolf,3,152,18,rusty:tame:armor_blue:low:angle",
+    "wolf,1,152,18,rusty:tame:armor_blue:medium:angle",
+    "wolf,-1,152,18,rusty:tame:armor_blue:high:angle",
+    "wolf,-3,152,18,snowy:tame:armor:high:side"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-land-air-night",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the land and air mobs at midnight round two lanterns: a collared cat, a snow fox, an armadillo, a parrot, an armored wolf and an ocelot; behind them a goat, a panda, a polar bear and a sniffer; over them a nectar-laden bee, an allay, which glows by itself, a bat and an angry bee, and a happy ghast in a yellow harness; pinned with --still-mobs, on screen left to right",
+   "pose": [0.66, 152.7, 11.13, 90, -8],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.75,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 11, 11, 150, 28, "grass"],
+    [-11, 151, 18, 11, 151, 28, "grass"]
+   ],
+   "place": ["2,151,16,lantern", "-3,152,18,lantern", "3,152,18,lantern"],
+   "spawn": [
+    "cat,5,151,15,tabby:collar_red",
+    "fox,3,151,15,snow:angle",
+    "armadillo,1,151,15,angle",
+    "parrot,-1,151,15,yellow_blue",
+    "wolf,-3,151,15,pale:tame:armor_red:angle",
+    "ocelot,-5,151,15,angle",
+    "goat,5,152,19,angle",
+    "panda,2,152,19,angle",
+    "polar_bear,-1,152,19,angle",
+    "sniffer,-4,152,19,angle",
+    "bee,5,154,17,nectar",
+    "allay,2,154,17,front",
+    "bat,-1,154,17,flying",
+    "bee,-4,154,17,angry",
+    "happy_ghast,1,159,29,harness_yellow"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-land-air-behind",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the land and air mobs from behind at sunset: a cat, a red fox, an armadillo, a parrot, an armored wolf and a kid; behind them a goat with only its left horn, a panda, a polar bear and a sniffer; over them a bee, an allay, a bat and a ghastling; pinned with --still-mobs, on screen left to right",
+   "pose": [0.66, 152.9, 10.6, 90, -14],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.48,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 10, 11, 150, 28, "grass"],
+    [-11, 151, 18, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "cat,5,151,15,calico:collar_blue:back",
+    "fox,3,151,15,red:back",
+    "armadillo,1,151,15,back",
+    "parrot,-1,151,15,red_blue:back",
+    "wolf,-3,151,15,black:tame:armor_yellow:high:back",
+    "goat,-5,151,15,baby,back",
+    "goat,5,152,19,left_horn:back",
+    "panda,2,152,19,back",
+    "polar_bear,-1,152,19,back",
+    "sniffer,-4,152,19,back",
+    "bee,5,154,17,back",
+    "allay,2,154,17,back",
+    "bat,-1,154,17,flying:back",
+    "happy_ghast,-4,154,17,baby,back"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-land-air-far",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the land and air mobs from above and some twelve blocks off at midmorning, each turned a little: a siamese cat, a snow fox, an armadillo, a green parrot, an armored wolf and an ocelot; behind them a goat, a brown panda, a polar bear and a sniffer; pinned with --still-mobs, on screen left to right",
+   "pose": [0.66, 157.5, 4.5, 90, -28],
+   "hud": false,
+   "render_distance": 5,
+   "wait": 2.0,
+   "time": 0.12,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-14, 150, 6, 14, 150, 30, "grass"]
+   ],
+   "spawn": [
+    "cat,5,151,15,siamese:collar_green:angle",
+    "fox,3,151,15,snow:side",
+    "armadillo,1,151,15,angle",
+    "parrot,-1,151,15,green:angle",
+    "wolf,-3,151,15,tame:armor:side",
+    "ocelot,-5,151,15,left",
+    "goat,5,151,19,angle",
+    "panda,2,151,19,brown:left",
+    "polar_bear,-1,151,19,side",
+    "sniffer,-5,151,19,angle"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-unseen-gear",
+   "group": "mobs",
+   "description": "v1.14 Track 12: what an invisible mob still shows: the dyed and the cracked armor of two wolves, beside a goat that can be seen, and the red harness and goggles of a happy ghast over them; pinned with --still-mobs, on screen left to right",
+   "pose": [0.5, 152.0, 11.0, 90, 4],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.2,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-14, 150, 6, 14, 150, 30, "grass"]
+   ],
+   "spawn": [
+    "wolf,2,151,15,pale:tame:armor_blue:side",
+    "wolf,0,151,15,pale:tame:armor:high:angle",
+    "goat,-2,151,15,angle",
+    "happy_ghast,0,155,20,harness_red"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--command", "/effect give @e[type=wolf] invisibility infinite 0 true",
+    "--command", "/effect give @e[type=happy_ghast] invisibility infinite 0 true"
+   ]
+  },
+  {
    "name": "r11f-felines",
    "group": "mobs",
    "description": "v1.0 second gap round R11f: adult cats and an ocelot on Java's AdultFelineModel part tree (the cat at CAT_TRANSFORMER's 0.8), pinned at noon facing the camera: a wild cat standing, a tame cat sitting, a tame cat lying, an ocelot and a kitten; before R11f, this game's own adult models",

@@ -28,6 +28,7 @@ use super::{BoxFrame, Cuboid, EntityMesh, EntityVertex, Rgb};
 pub(super) mod blended;
 mod coat;
 pub mod golems_illagers;
+pub mod land_air;
 mod monsters;
 pub use coat::{Layer, coat, layer};
 pub use golems_illagers::*;
@@ -204,9 +205,12 @@ pub const STRIDER_COLD: Tex = STRIDER + 1;
 pub const STRIDER_SADDLE: Tex = STRIDER_COLD + 1;
 pub const STRIDER_BABY: Tex = STRIDER_SADDLE + 1;
 pub const STRIDER_COLD_BABY: Tex = STRIDER_BABY + 1;
-/// How many textures the atlas holds (v1.14 Track 11's run, [`monsters`],
-/// follows Track 10's, [`golems_illagers`]).
-pub const COUNT: usize = MONSTERS_LAST as usize + 1;
+/// v1.14 Track 12: the first of the land and air mobs' textures
+/// ([`land_air`]), after Track 10's run ([`golems_illagers`]) and Track 11's
+/// ([`monsters`]).
+pub const LAND_AIR: Tex = MONSTERS_LAST + 1;
+/// How many textures the atlas holds.
+pub const COUNT: usize = land_air::END as usize;
 
 /// Each texture's size: its `LayerDefinition`'s (`VillagerModel`,
 /// `ZombieVillagerModel`, `BabyVillagerModel`, `BabyZombieVillagerModel`,
@@ -220,6 +224,8 @@ pub const fn size(t: Tex) -> [usize; 2] {
     } else if is_monster(t) {
         // v1.14 Track 11.
         monsters::size(t)
+    } else if land_air::contains(t) {
+        land_air::size(t)
     } else if t >= ENDERMAN && t <= STRIDER_COLD_BABY {
         nether_end_size(t)
     } else if t >= LLAMA && t < LLAMA_BABY {
@@ -316,6 +322,7 @@ pub fn java_path(t: Tex) -> String {
         WOLF_COLLAR_BABY => "wolf/wolf_collar_baby".into(),
         t if golems_illagers::contains(t) => golem_illager_path(t),
         t if is_monster(t) => monster_path(t),
+        t if land_air::contains(t) => land_air::java_path(t),
         t if (ENDERMAN..=STRIDER_COLD_BABY).contains(&t) => nether_end_path(t),
         t if t >= CAMEL => round3_path(t),
         _ => {
@@ -446,6 +453,8 @@ fn tint_layers(skin: Skin) -> u8 {
     let leather = skin.0.iter().enumerate().filter(|(_, t)| **t == HORSE_LEATHER_ARMOR).fold(0, |m, (i, _)| m | 1 << i);
     if leather != 0 {
         leather
+    } else if let Some(dyed) = land_air::tint_layers(skin) {
+        dyed
     } else if matches!(skin.0[0], SHEEP | LAMB) {
         0b0010
     } else {
@@ -483,14 +492,14 @@ fn nether_end_path(t: Tex) -> String {
     .into()
 }
 
-/// Shelf packing, tallest first (256, 128, 64, 32, then 16): left to right,
+/// Shelf packing, tallest first (256, 192, 128, 64, 32, then 16): left to right,
 /// a new shelf when a row is full. Computed at compile time.
 pub const fn pack() -> [[u16; 2]; COUNT] {
     let mut out = [[0u16; 2]; COUNT];
     let mut x = 0;
     let mut y = 0;
     let mut shelf = 0;
-    let heights = [256usize, 128, 64, 32, 16];
+    let heights = [256usize, 192, 128, 64, 32, 16];
     let mut pass = 0;
     while pass < heights.len() {
         let height = heights[pass];
@@ -1286,6 +1295,21 @@ mod tests {
             .collect::<Vec<_>>();
         ours.sort();
         let metadata = include_str!("../../../tests/fixtures/java/26.4/golem_illager_sheets.txt");
+        assert_eq!(ours, metadata.lines().collect::<Vec<_>>());
+    }
+
+    /// v1.14 Track 12: the land and air mobs' sheets are Java 26.4.1's
+    /// names and sizes, all of them.
+    #[test]
+    fn land_and_air_sheets_match_the_archive_metadata() {
+        let mut ours = (LAND_AIR..land_air::END)
+            .map(|t| {
+                let [w, h] = size(t);
+                format!("{} {w} {h}", java_path(t))
+            })
+            .collect::<Vec<_>>();
+        ours.sort();
+        let metadata = include_str!("../../../tests/fixtures/java/26.4.1/land_air_sheets.txt");
         assert_eq!(ours, metadata.lines().collect::<Vec<_>>());
     }
 

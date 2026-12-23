@@ -438,11 +438,17 @@ binary framing:
   golem's reach and spin, the potion a witch is drinking, a mount's
   coat, gear, leather horse armor dye, reins, tail and jump charge, a
   breeze's or warden's pose, a shulker's lid, a wither's side heads and
-  charge, and a creeper's or sulfur cube's lit fuse. The next pose clears
-  any of these fields it omits (a wither's heads stay where they were). The
-  larger look supplies
-  the name, lead, collar, wool, profession, mount health and other equipment
-  on first sight, after a level or mob kind change and once a second.
+  charge, and a creeper's or sulfur cube's lit fuse. Since
+  v1.14 it also carries a parrot's dance, how far a goat has lowered its
+  head, what a panda holds to its mouth and whether a happy ghast has its
+  ropes out. `act` is a short list of numbers for what a panda, polar bear,
+  armadillo, sniffer or fox is doing, such as how far into its roll a panda
+  is. `air` says that a parrot, bee, chicken, rabbit, turtle or axolotl is
+  off the ground. The next pose
+  clears any of these fields it omits (a wither's heads stay where they
+  were). The larger look supplies the name, lead, collar, wool, profession,
+  mount health and other equipment on first sight, after a level or mob
+  kind change and once a second.
   The host sends the stride at the same times and while hurt. Guests
   derive the walk from motion in between.
 - boats and minecarts, dropped items, arrows, thrown pearls, potions,

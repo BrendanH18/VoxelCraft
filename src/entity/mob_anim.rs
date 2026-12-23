@@ -91,6 +91,18 @@ pub struct Anim {
     pub o_relax: f32,
     /// v1.14 Track 11: the cubes', breeze's, creaking's and warden's.
     pub monster: monsters::Monster,
+    /// v1.14 Track 12: `Panda.sitAmount`, `onBackAmount` and `rollAmount`,
+    /// with last tick's values.
+    pub sit: f32,
+    pub o_sit: f32,
+    pub back: f32,
+    pub o_back: f32,
+    pub tumble: f32,
+    pub o_tumble: f32,
+    /// `PolarBear.clientSideStandAnimation` (`polar_bear::State::animation`)
+    /// at this tick, with last tick's.
+    pub stand: f32,
+    pub o_stand: f32,
 }
 
 /// v1.0 gap Track 7c: which of the axolotl's `AnimationState`s runs.
@@ -155,6 +167,14 @@ impl Default for Anim {
             relax: 0.0,
             o_relax: 0.0,
             monster: monsters::Monster::default(),
+            sit: 0.0,
+            o_sit: 0.0,
+            back: 0.0,
+            o_back: 0.0,
+            tumble: 0.0,
+            o_tumble: 0.0,
+            stand: 0.0,
+            o_stand: 0.0,
         }
     }
 }
@@ -356,6 +376,21 @@ impl Mob {
             MobKind::Breeze => {
                 a.idle_start.get_or_insert(tick);
             }
+            MobKind::Panda => {
+                // v1.14 Track 12: `Panda.updateSitAmount`,
+                // `updateOnBackAnimation` and `updateRollAmount`.
+                let s = self.panda.as_deref();
+                let ease = |to: bool, now: &mut f32, old: &mut f32| {
+                    *old = *now;
+                    *now = if to { (*now + 0.15).min(1.0) } else { (*now - 0.19).max(0.0) };
+                };
+                ease(s.is_some_and(|s| s.sitting), &mut a.sit, &mut a.o_sit);
+                ease(s.is_some_and(|s| s.on_back), &mut a.back, &mut a.o_back);
+                ease(s.is_some_and(|s| s.rolling > 0), &mut a.tumble, &mut a.o_tumble);
+            }
+            MobKind::PolarBear => {
+                (a.o_stand, a.stand) = (a.stand, self.polar_bear.as_ref().map_or(0.0, |s| s.animation));
+            }
             MobKind::Axolotl => {
                 // v1.0 gap Track 7c: `Axolotl.setupAnimationStates`; a new
                 // state starts its animation, the others stop.
@@ -442,6 +477,37 @@ mod tests {
         m.in_water = false;
         m.tick_anim(DVec3::ZERO);
         assert!(close(m.anim.x_body_rot, -1.8), "{}", m.anim.x_body_rot);
+    }
+
+    /// v1.14 Track 12: `Panda.updateSitAmount`, `updateOnBackAnimation` and
+    /// `updateRollAmount` ease in 0.15 a tick and out 0.19; a polar bear's
+    /// last stand amount follows its animation a tick behind.
+    #[test]
+    fn pandas_and_polar_bears_ease_as_java_s() {
+        let mut m = Mob::new(MobKind::Panda, DVec3::ZERO, 0.0);
+        let s = m.panda.as_mut().unwrap();
+        (s.sitting, s.rolling) = (true, 5);
+        for _ in 0..6 {
+            m.tick_anim(DVec3::ZERO);
+        }
+        assert!(close(m.anim.sit, 0.9) && close(m.anim.o_sit, 0.75), "{:?}", m.anim);
+        assert!(close(m.anim.tumble, 0.9) && m.anim.back == 0.0);
+        m.tick_anim(DVec3::ZERO);
+        assert_eq!(m.anim.sit, 1.0);
+        let s = m.panda.as_mut().unwrap();
+        (s.sitting, s.rolling, s.on_back) = (false, 0, true);
+        m.tick_anim(DVec3::ZERO);
+        assert!(close(m.anim.sit, 0.81) && close(m.anim.tumble, 0.81) && close(m.anim.back, 0.15));
+        for _ in 0..8 {
+            m.tick_anim(DVec3::ZERO);
+        }
+        assert_eq!((m.anim.sit, m.anim.o_sit, m.anim.back), (0.0, 0.0, 1.0));
+        let mut m = Mob::new(MobKind::PolarBear, DVec3::ZERO, 0.0);
+        m.polar_bear.as_mut().unwrap().animation = 3.0;
+        m.tick_anim(DVec3::ZERO);
+        m.polar_bear.as_mut().unwrap().animation = 4.0;
+        m.tick_anim(DVec3::ZERO);
+        assert_eq!((m.anim.o_stand, m.anim.stand), (3.0, 4.0));
     }
 
     /// `AbstractHorse.tick`: a swish lasts until `tailCounter` passes 8.

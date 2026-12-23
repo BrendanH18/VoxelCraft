@@ -7,7 +7,7 @@
 use std::f32::consts::FRAC_PI_8;
 
 use super::keyframes::{Anim, Pos, Rot, Scale, c, ch, l};
-use super::rig::{Bone, ROOT, Rig, bone, face, jbox, jtex};
+use super::rig::{Bone, ROOT, Rig, bone, jtex};
 use super::skins::Tex;
 use super::*;
 
@@ -126,6 +126,7 @@ pub(super) mod rabbit {
 // ---------------------------------------------------------------- bat
 
 pub(super) mod bat {
+    use super::super::mob_skins::bat as art;
     use super::*;
 
     pub const BODY: usize = 0;
@@ -138,74 +139,12 @@ pub(super) mod bat {
 
     include!("keyframe_defs/bat.rs");
 
-    const FUR: Rgb = [83, 60, 48];
-    const MEMBRANE: Rgb = [79, 51, 43];
-    const EAR: Rgb = [128, 87, 70];
-    static BONES: &[Bone] = &[
-        bone(&[jbox([-1.5, 0.0, -1.0], [3.0, 5.0, 2.0], FUR, 32)], ROOT, [0.0, 17.0, 0.0], [0.0; 3]),
-        bone(
-            &[
-                jbox([-2.0, -3.0, -1.0], [4.0, 3.0, 2.0], [101, 75, 57], 28),
-                // Eyes with glints, a snout and two small fangs.
-                face([-1.6, -0.7], [-2.2, -1.3], -1.0, 0.1, [24, 20, 17]),
-                face([0.7, 1.6], [-2.2, -1.3], -1.0, 0.1, [24, 20, 17]),
-                face([-1.4, -1.1], [-2.2, -1.9], -1.1, 0.05, [214, 208, 196]),
-                face([1.1, 1.4], [-2.2, -1.9], -1.1, 0.05, [214, 208, 196]),
-                face([-0.6, 0.6], [-1.2, -0.4], -1.0, 0.5, [176, 115, 102]),
-                face([-0.55, -0.25], [-0.4, 0.0], -1.0, 0.05, [236, 232, 222]),
-                face([0.25, 0.55], [-0.4, 0.0], -1.0, 0.05, [236, 232, 222]),
-            ],
-            ROOT,
-            [0.0, 17.0, 0.0],
-            [0.0; 3],
-        ),
-        bone(
-            &[
-                jbox([-2.5, -4.0, -0.15], [3.0, 5.0, 0.3], EAR, 20),
-                face([-2.0, -0.2], [-3.4, 0.4], -0.15, 0.05, [150, 96, 86]),
-            ],
-            HEAD as u8,
-            [-1.5, -2.0, 0.0],
-            [0.0; 3],
-        ),
-        bone(
-            &[
-                jbox([-0.1, -3.0, -0.15], [3.0, 5.0, 0.3], EAR, 20),
-                face([0.3, 2.4], [-2.4, 1.4], -0.15, 0.05, [150, 96, 86]),
-            ],
-            HEAD as u8,
-            [1.1, -3.0, 0.0],
-            [0.0; 3],
-        ),
-        bone(&[jbox([-2.0, -2.0, -0.15], [2.0, 7.0, 0.3], MEMBRANE, 25)], BODY as u8, [-1.5, 0.0, 0.0], [0.0; 3]),
-        bone(
-            &[
-                jbox([-6.0, -2.0, -0.15], [6.0, 8.0, 0.3], [95, 61, 51], 30),
-                jbox([-6.0, -2.1, -0.2], [6.0, 0.6, 0.4], [134, 91, 69], 18),
-            ],
-            RIGHT_WING as u8,
-            [-2.0, 0.0, 0.0],
-            [0.0; 3],
-        ),
-        bone(&[jbox([0.0, -2.0, -0.15], [2.0, 7.0, 0.3], MEMBRANE, 25)], BODY as u8, [1.5, 0.0, 0.0], [0.0; 3]),
-        bone(
-            &[
-                jbox([0.0, -2.0, -0.15], [6.0, 8.0, 0.3], [95, 61, 51], 30),
-                jbox([0.0, -2.1, -0.2], [6.0, 0.6, 0.4], [134, 91, 69], 18),
-            ],
-            LEFT_WING as u8,
-            [2.0, 0.0, 0.0],
-            [0.0; 3],
-        ),
-        bone(&[jbox([-1.5, 0.0, -0.15], [3.0, 2.0, 0.3], [55, 43, 35], 18)], BODY as u8, [0.0, 5.0, 0.0], [0.0; 3]),
-    ];
-
     /// `BatModel.setupAnim`: resting, the head turns with the look; the
     /// flying or resting keyframes (`BatAnimation`) run from the tick
     /// `Bat.setupAnimationStates` started them (Track 7b's state), each on
     /// its own part: resting, the body and head hang upside down.
     pub fn pose(m: &Mob, alpha: f32) -> Parts {
-        let mut r = Rig::new(BONES);
+        let mut r = Rig::new(art::BONES);
         let resting = m.bat.as_ref().is_some_and(|s| s.resting);
         let t = since(m, m.anim.bat_start, alpha).unwrap_or(0.0);
         if resting {
@@ -214,7 +153,9 @@ pub(super) mod bat {
         } else {
             BAT_FLYING.apply(&mut r, t);
         }
-        r.parts()
+        let mut p = r.parts();
+        p.skin_all(skins::Skin::one(skins::land_air::BAT));
+        p
     }
 }
 

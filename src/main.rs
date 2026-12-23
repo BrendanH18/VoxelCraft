@@ -1104,6 +1104,9 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 // v1.14 Track 11: `kind,x,y,z,look`, a monster's or boss's
                 // turn, size, colour or state.
                 let monster_look = |p: &str| entity::Mob::new(kind, glam::DVec3::ZERO, 0.0).pose_monster_for_capture(p);
+                // v1.14 Track 12: a textured land or air mob's variant and
+                // state (`panda,x,y,z,brown:eating`).
+                let mount_look = |p: &str| mount_look(p) || entity::land_air_look::valid(kind, p);
                 let armor = if villager && parts[4..].iter().any(|p| dressed(p)) {
                     // v1.0 gap Track 7e: a villager's type (with `baby`, a
                     // zombie villager's armor material or a held item).

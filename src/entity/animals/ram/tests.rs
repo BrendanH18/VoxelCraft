@@ -566,3 +566,45 @@ fn a_stalled_charge_recovers_and_a_saved_charge_does_not_resume() {
     assert!(e.mobs[0].nav.is_done() && e.mobs[0].head.target.is_none());
     assert!((30.0..=300.0).contains(&state(&e).ram_cooldown));
 }
+
+/// v1.14 Track 12: `Goat.dropHorn` takes either horn while it has both, so
+/// some goats keep their left one, and the other goes next. The horn it
+/// has is saved.
+#[test]
+fn a_goat_loses_either_horn_first_and_then_the_other() {
+    let mut kept = [0; 2];
+    for seed in 0..12 {
+        let (mut e, mut w, mut ctx) = scene(pos(0, 0));
+        e.rng = Rng::new(seed);
+        charge(&mut e, &w, &ctx);
+        ctx.players[0].pos = pos(7, 4);
+        for y in 1..=2 {
+            w.set(IVec3::new(3, y, 0), Block::STONE);
+        }
+        finish(&mut e, &w, &ctx);
+        let a = state(&e);
+        assert_eq!(a.horns, 1);
+        kept[usize::from(a.left_horn)] += 1;
+        let mut restored = Entities::new(8);
+        restored.load_nether_mobs(&e.nether_mobs_to_string());
+        assert_eq!((state(&restored).horns, state(&restored).left_horn), (1, a.left_horn));
+    }
+    assert!(kept.iter().all(|&n| n > 0), "right, left: {kept:?}");
+}
+
+/// `Goat.finalizeSpawn`: one grown goat in ten starts with a single horn,
+/// its left or its right. (A goat saved with both is written as before.)
+#[test]
+fn a_tenth_of_goats_spawn_with_one_horn() {
+    let mut e = Entities::new(3);
+    let mut seen = [0; 3];
+    for i in 0..1000 {
+        e.mobs.clear();
+        e.spawn(MobKind::Goat, pos(i % 40, i / 40));
+        let a = state(&e);
+        seen[if a.horns == 2 { 2 } else { usize::from(a.left_horn) }] += 1;
+        assert_eq!(save(a).get("left_horn").is_some(), a.left_horn);
+    }
+    assert_eq!(seen.iter().sum::<i32>(), 1000);
+    assert!((60..150).contains(&(seen[0] + seen[1])) && seen[0] > 20 && seen[1] > 20, "right, left, both: {seen:?}");
+}

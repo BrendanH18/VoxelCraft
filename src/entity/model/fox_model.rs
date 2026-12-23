@@ -7,22 +7,15 @@
 //! with its wiggle), sleeping (legs hidden, curled with the head turned
 //! back), sitting and pouncing, each with the adult's or the kit's own
 //! overrides, and `FoxRenderer.setupRotations` pitches the whole fox by its
-//! look while it pounces or lies faceplanted. A sleeping fox closes its
-//! eyes (`fox_sleep`). Colours and details are this game's own.
+//! look while it pounces or lies faceplanted. The boxes, their nets and the
+//! coats, a sleeper's closed eyes among them, are `mob_skins::fox`'s
+//! (v1.14 Track 12).
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_6, PI};
 
-use super::rig::{Bone, ROOT, Rig, bone, face, jbox, jboxg};
+use super::mob_skins::fox as art;
+use super::rig::Rig;
 use super::*;
-
-/// The coat (snow foxes recolour it, `animals::colour`), pale fur and the
-/// dark socks and ears.
-pub(super) const RED: Rgb = [201, 108, 47];
-pub(super) const PALE: Rgb = [243, 229, 207];
-pub(super) const SOCK: Rgb = [65, 44, 34];
-/// The eyes and their glints, which close while it sleeps ([`colour`]).
-pub(super) const EYE: Rgb = [28, 26, 23];
-pub(super) const GLINT: Rgb = [226, 214, 196];
 
 /// The parts `FoxModel.setupAnim` moves.
 pub(super) struct Ids {
@@ -261,18 +254,6 @@ pub(super) fn pitch(p: &mut Parts, s: &State, m: &Mob) {
     }
 }
 
-/// `fox_sleep`: a sleeping fox's eyes closed, a dark slit under the fur.
-pub(super) fn colour(m: &Mob, c: &mut Cuboid) {
-    if m.kind != MobKind::Fox || !m.animal.as_deref().is_some_and(|a| a.sleeping) {
-        return;
-    }
-    if c.color == EYE {
-        c.color = [96, 54, 30];
-    } else if c.color == GLINT {
-        c.color = EYE;
-    }
-}
-
 // ---------------------------------------------------------------- the adult
 
 const HEAD: usize = 0;
@@ -283,47 +264,6 @@ const RIGHT_FRONT_LEG: usize = 4;
 const LEFT_FRONT_LEG: usize = 5;
 const TAIL: usize = 6;
 
-/// `AdultFoxModel`'s head with its ears and snout (children at its pivot),
-/// and this game's face: white cheeks, eyes with glints, a black nose and
-/// dark inner ears.
-const ADULT_HEAD: &[Cuboid] = &[
-    jbox([-3.0, -2.0, -5.0], [8.0, 6.0, 6.0], RED, 20).with(Pattern::Fur),
-    jbox([-3.0, -4.0, -4.0], [2.0, 2.0, 1.0], SOCK, 16),
-    jbox([3.0, -4.0, -4.0], [2.0, 2.0, 1.0], SOCK, 16),
-    jbox([-1.0, 2.01, -8.0], [4.0, 2.0, 3.0], PALE, 15),
-    face([0.0, 2.0], [2.01, 3.0], -8.0, 0.15, [35, 31, 29]),
-    face([-3.0, -1.0], [2.0, 4.0], -5.0, 0.1, PALE),
-    face([3.0, 5.0], [2.0, 4.0], -5.0, 0.1, PALE),
-    face([-2.5, -1.0], [0.0, 1.0], -5.0, 0.1, EYE),
-    face([3.0, 4.5], [0.0, 1.0], -5.0, 0.1, EYE),
-    face([-1.75, -1.4], [0.1, 0.45], -5.1, 0.05, GLINT),
-    face([3.75, 4.1], [0.1, 0.45], -5.1, 0.05, GLINT),
-    face([-2.6, -1.4], [-3.7, -2.3], -4.0, 0.05, [40, 28, 22]),
-    face([3.4, 4.6], [-3.7, -2.3], -4.0, 0.05, [40, 28, 22]),
-];
-/// The body, turned a quarter about x so its 11 pixels lie along the fox,
-/// with a pale belly on its underside.
-const ADULT_BODY: &[Cuboid] = &[
-    jbox([-3.0, 3.999, -3.5], [6.0, 11.0, 6.0], RED, 24).with(Pattern::Fur),
-    jbox([-2.5, 5.0, -3.6], [5.0, 8.0, 0.2], [239, 229, 209], 12),
-];
-const ADULT_LEG: &[Cuboid] = &[jboxg([2.0, 0.5, -1.0], [2.0, 6.0, 2.0], 0.001, SOCK, 16)];
-/// The tail, its last third white.
-const ADULT_TAIL: &[Cuboid] = &[
-    jbox([2.0, 0.0, -1.0], [4.0, 6.0, 5.0], RED, 24).with(Pattern::Fur),
-    jbox([2.0, 6.0, -1.0], [4.0, 3.0, 5.0], [242, 234, 218], 16).with(Pattern::Fur),
-];
-
-static ADULT_BONES: &[Bone] = &[
-    bone(ADULT_HEAD, ROOT, [-1.0, 16.5, -3.0], [0.0; 3]),
-    bone(ADULT_BODY, ROOT, [0.0, 16.0, -6.0], [FRAC_PI_2, 0.0, 0.0]),
-    bone(ADULT_LEG, ROOT, [-5.0, 17.5, 7.0], [0.0; 3]),
-    bone(ADULT_LEG, ROOT, [-1.0, 17.5, 7.0], [0.0; 3]),
-    bone(ADULT_LEG, ROOT, [-5.0, 17.5, 0.0], [0.0; 3]),
-    bone(ADULT_LEG, ROOT, [-1.0, 17.5, 0.0], [0.0; 3]),
-    bone(ADULT_TAIL, BODY as u8, [-4.0, 15.0, -1.0], [-0.052_359_88, 0.0, 0.0]),
-];
-
 const ADULT_IDS: Ids =
     Ids { head: HEAD, body: BODY, legs: [RIGHT_HIND_LEG, LEFT_HIND_LEG, RIGHT_FRONT_LEG, LEFT_FRONT_LEG], tail: TAIL };
 
@@ -332,11 +272,12 @@ const ADULT_IDS: Ids =
 /// [`setup`].
 pub(super) fn adult(m: &Mob, time: f32, alpha: f32) -> Parts {
     let s = state(m, alpha);
-    let mut r = Rig::new(ADULT_BONES);
+    let mut r = Rig::new(art::ADULT);
     setup(&mut r, &ADULT_IDS, &s, m, time, false, |r| {
         r.quadruped_walk(m, [RIGHT_HIND_LEG, LEFT_HIND_LEG, RIGHT_FRONT_LEG, LEFT_FRONT_LEG], motion::LEG_SWING);
     });
     let mut p = r.parts();
+    p.skin_all(skins::Skin::one(art::texture(m, false)));
     pitch(&mut p, &s, m);
     p
 }
@@ -472,8 +413,14 @@ mod tests {
         let mut m = fox(true);
         m.animal.as_mut().unwrap().sleeping = true;
         assert_eq!(posed(&m).len(), 3);
-        let mut eye = cube([0.0; 3], [1.0; 3], EYE, 0);
-        colour(&m, &mut eye);
-        assert_ne!(eye.color, EYE);
+        // `FoxRenderer.getTextureLocation`: its sleeping texture, by coat.
+        use skins::{Skin, land_air as la};
+        assert_eq!(standing[0].skin, Skin::one(la::FOX_BABY));
+        assert_eq!(posed(&m)[0].skin, Skin::one(la::FOX_BABY + 1));
+        m.animal.as_mut().unwrap().variant = 1;
+        assert_eq!(posed(&m)[0].skin, Skin::one(la::FOX_BABY + 3));
+        let mut m = fox(false);
+        m.animal.as_mut().unwrap().sleeping = true;
+        assert!(posed(&m).iter().all(|p| p.skin == Skin::one(la::FOX + 1)));
     }
 }

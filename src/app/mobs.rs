@@ -386,8 +386,9 @@ impl Game {
             {
                 look.apply(mount);
             }
-            // v1.14 Tracks 10 and 11: a golem's, witch's or illager's state, or
-            // a monster's or boss's look, for the capture scenes.
+            // v1.14 Tracks 10 to 12: a golem's, witch's or illager's state, a
+            // monster's or boss's look, or a land or air mob's variant, state
+            // and turn, for the capture scenes.
             if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i) {
                 let mob = self.mobs.entities.mobs.last_mut();
                 if !mob.is_some_and(|m| m.pose_monster_for_capture(spec)) {

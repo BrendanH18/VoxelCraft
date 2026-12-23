@@ -65,7 +65,9 @@ the two players who fed their parents. Rabbits hop and drop rabbit meat/hide, wi
 and lose one of their two horns when a ram hits a block in Java's
 `snaps_goat_horn` (or the block above it does): stone, packed ice, iron,
 coal, copper and emerald ore, and the overworld woods' logs; babies keep
-theirs. The horn is one of the goat's group's four instruments, and a
+theirs. Either horn can break first, and one grown goat in ten spawns with
+only one (both since v1.14 Track 12). The horn is one of the goat's group's
+four instruments, and a
 player blows it as Java's `InstrumentItem`: its own call heard to 256
 blocks, `instrument_play` for sculk, and a 7-second cooldown on every horn
 ([v1.0 final F4](verification/2026-11-28-v1.0-final-f4-sounds.md),
@@ -262,7 +264,8 @@ keep fighting, and bamboo calms them. A snacking panda chews every fifth
 tick with six item particles of its food ahead of its face
 (`addEatingParticles`, [Track 2h](verification/2026-11-28-v1.0-gap-track-02h-details.md);
 the chewing sound is the game's stand-in for `PANDA_EAT`). Genes, age and carried food persist;
-actions replicate with original cuboid models. See the
+actions replicate. Since v1.14 each gene's face is a texture on Java's model
+([Track 12](verification/2026-12-22-v1.14-track-12-textured-land-air.md)). See the
 [record](verification/2026-11-04-v0.15-passive-mobs.md) for the exact gene
 pool, timers, source data, focused checks and shared-engine differences.
 
@@ -282,7 +285,9 @@ by the ceiling of the incoming damage. The owner repairs a sitting wolf's
 armor eight points per scute, including scute consumption in Creative.
 Dye mixing, water-cauldron washing, anvil and paired-grid repairs preserve
 or clear components according to the native recipes. Equipped armor, color,
-name and damage persist and replicate. Original plates show dye and cracks;
+name and damage persist and replicate. The wolf wears Java's armor model
+with original textures for its scutes, its dye and three stages of cracks
+(v1.14 [Track 12](verification/2026-12-22-v1.14-track-12-textured-land-air.md));
 item icons also show dye in inventory, the hand, drops and frames. See the
 [record](verification/2026-11-04-v0.15-passive-mobs.md) for source details,
 damage-type coverage and remaining navigation/presentation differences.

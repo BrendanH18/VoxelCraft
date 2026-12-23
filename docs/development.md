@@ -576,7 +576,13 @@ creaking its lit eyes and a wither its charge or armour;
 `--spawn kind,x,y,z,spawner` puts a trial spawner there with that mob in its
 cage;
 `--spawn-dragon x,y,z,yaw[,ticks]` hovers an Ender Dragon there, or starts it
-that many ticks into its death);
+that many ticks into its death;
+a textured land or air mob takes its variant and state the same way, as
+names between colons: `cat,x,y,z,persian:collar_blue:sitting`,
+`panda,x,y,z,brown:eating`, `happy_ghast,x,y,z,harness_red:ridden`,
+`wolf,x,y,z,pale:armor_blue:high`. `front`, `angle`, `side`, `left` or
+`back` says how it stands to the camera (`src/entity/land_air_look.rs`
+lists the names).
 `--place` also
 takes a raw block id instead of a name, for oriented states such as stairs
 facing east. Placing the lower half of a double plant (tall flowers, tall
@@ -869,6 +875,14 @@ reproducible before/after scenes. Groups include the following.
 - In `mobs`, compare `pasture-coats`, `pasture-young` and `night-costumes`
   for climate, age, equipment and light. The ignored `mob_atlas_sheet`
   test writes the packed sheets to `VC_MOB_ATLAS_SHEET`.
+- Also in `mobs`, `mobs-still-cats` to `mobs-still-wolf-armor` show each
+  textured land and air mob from the front and the side, adult and young,
+  in every variant, and `mobs-still-land-air-night` shows one of each by
+  lantern light (v1.14 Track 12). `mobs-still-land-air-behind` and `-far`
+  show them from other sides, and `mobs-still-unseen-gear` what an
+  invisible one still wears. The ignored `mob_skins::sheet` test draws
+  chosen models from five sides without a GPU. Set `VC_MOB_SHEET` to
+  the looks and `VC_MOB_SHEET_OUT` to the PNG's path.
 - In `ui`, compare `portrait-survival`, `portrait-book` and
   `portrait-creative` with their `-queued` variants. The latter opt in
   to Queue Notices. These six scenes use one 1280 × 720 view each.

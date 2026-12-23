@@ -1,5 +1,6 @@
 //! Compact render state for replicated mobs (LAN clients draw what the host simulates).
 //! Only fields models read are sent; gameplay state stays on the host.
+mod acts;
 mod appearance;
 mod monsters;
 
@@ -178,6 +179,10 @@ impl Mob {
                 "tame": a.owner.is_some(),
                 "horns": a.horns,
             });
+            // v1.14 Track 12: a one-horned goat's horn is its left.
+            if a.left_horn {
+                v["animal"]["left_horn"] = json!(true);
+            }
         }
         if let Some(s) = &self.mount {
             v["mount"] = json!({
@@ -403,6 +408,7 @@ impl Mob {
             a.sleeping = w["sleeping"] == true;
             a.begging = w["begging"] == true;
             a.horns = small(&w["horns"]).unwrap_or(a.horns).min(2);
+            a.left_horn = w["left_horn"] == true;
             // Only "is tamed" matters for drawing (collars).
             a.owner = (w["tame"] == true).then_some(super::PlayerId::HOST);
         }

@@ -2,145 +2,15 @@
 //! read directly, keeping the entity pass allocation-free per mob.
 use super::*;
 pub(super) const COLLAR: [u8; 3] = [255, 0, 254];
-const GOAT_BODY: &[Cuboid] = &[cube([-4.0, 8.0, -7.0], [4.0, 17.0, 6.0], [224, 219, 201], 28)];
-const GOAT_HEAD: &[Cuboid] = &[
-    cube([-2.5, -3.0, 0.0], [2.5, 4.0, 7.0], [232, 227, 211], 18),
-    cube([-2.0, -5.0, 3.0], [2.0, -3.0, 6.0], [190, 181, 161], 20),
-    cube([-5.0, 1.0, 1.0], [-2.5, 2.0, 4.0], [207, 194, 180], 14),
-    cube([2.5, 1.0, 1.0], [5.0, 2.0, 4.0], [207, 194, 180], 14),
-    cube([-2.6, 1.0, 4.0], [-2.5, 2.0, 5.5], [28, 26, 22], 0),
-    cube([2.5, 1.0, 4.0], [2.6, 2.0, 5.5], [28, 26, 22], 0),
-    // v0.18 Track 6: amber eyes with a goat's bar pupils, nostrils, a mouth.
-    cube([-2.65, 1.0, 4.0], [-2.6, 2.0, 5.5], [196, 160, 64], 0),
-    cube([2.6, 1.0, 4.0], [2.65, 2.0, 5.5], [196, 160, 64], 0),
-    cube([-2.7, 1.35, 4.2], [-2.65, 1.65, 5.3], [28, 26, 22], 0),
-    cube([2.65, 1.35, 4.2], [2.7, 1.65, 5.3], [28, 26, 22], 0),
-    cube([-1.5, -2.0, 7.0], [-0.6, -1.3, 7.05], [96, 86, 74], 0),
-    cube([0.6, -2.0, 7.0], [1.5, -1.3, 7.05], [96, 86, 74], 0),
-    cube([-1.5, -2.9, 7.0], [1.5, -2.6, 7.05], [140, 130, 114], 0),
-];
-const GOAT_HORN: &[Cuboid] = &[cube([-0.6, 0.0, -0.6], [0.6, 6.0, 0.6], [110, 106, 95], 15)];
-const GOAT_LEG: &[Cuboid] = &[
-    cube([-1.0, -7.0, -1.0], [1.0, 0.0, 1.0], [224, 219, 201], 20),
-    cube([-1.0, -8.0, -1.0], [1.0, -7.0, 1.0], [81, 74, 65], 12),
-];
-/// The parrot's body; v1.0 gap Track 7b split its head, tail and legs off
-/// onto their own pivots, the same boxes in the same places.
-const PARROT: &[Cuboid] = &[cube([-1.5, 3.0, -2.0], [1.5, 10.0, 2.0], [221, 48, 43], 20)];
-const PARROT_HEAD_AT: [f32; 3] = [0.0, 9.0, 1.0];
-const PARROT_HEAD: &[Cuboid] = &[
-    cube([-2.0, 0.0, -2.0], [2.0, 5.0, 2.0], [221, 48, 43], 16),
-    cube([-1.0, 0.0, 2.0], [1.0, 2.0, 4.0], [82, 77, 67], 15),
-    cube([-2.1, 2.0, 0.0], [-2.0, 3.0, 1.0], [27, 26, 24], 0),
-    cube([2.0, 2.0, 0.0], [2.1, 3.0, 1.0], [27, 26, 24], 0),
-    cube([-0.5, 5.0, -1.0], [0.5, 8.0, 0.0], [242, 211, 45], 0),
-    // v0.18 Track 6: pale eye rings and a darker lower beak.
-    cube([-2.05, 1.7, -0.3], [-2.0, 3.3, 1.3], [236, 232, 222], 0),
-    cube([2.0, 1.7, -0.3], [2.05, 3.3, 1.3], [236, 232, 222], 0),
-    cube([-1.0, 0.0, 2.0], [1.0, 0.6, 4.05], [44, 42, 38], 0),
-];
-const PARROT_TAIL_AT: [f32; 3] = [0.0, 3.0, -2.0];
-const PARROT_TAIL: &[Cuboid] = &[cube([-1.0, -1.0, -4.0], [1.0, 1.0, 0.0], [61, 82, 185], 18)];
-const PARROT_LEGS_AT: [f32; 3] = [0.0, 3.0, -0.5];
-/// v1.0 gap Track 7c: each leg on its own joint (`left_leg`, `right_leg`;
-/// the same box as the pair at rest).
-const PARROT_LEG: &[Cuboid] = &[cube([-0.5, -3.0, -0.5], [0.5, 0.0, 0.5], [79, 76, 69], 15)];
-const PARROT_WING: &[Cuboid] = &[cube([0.0, -6.0, -1.0], [1.0, 0.0, 2.0], [61, 82, 185], 18)];
 pub(super) fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
-    let a = m.animal.as_deref();
-    // v1.0 gap Track 7: `WolfModel`, `AdultFoxModel` and `GoatModel` (a
-    // `QuadrupedModel`) trot, `cos(pos * 0.6662) * 1.4 * speed` with each
-    // diagonal pair together. (The rabbit hops; its feet keep this swing.)
-    let swing = walk_cos(m) * motion::LEG_SWING;
-    // Right front, left front, right hind, left hind (v1.0 gap Track 7c:
-    // Java's right legs, on -X, with the right hind on the cosine).
-    let trot = [-1.0, 1.0, 1.0, -1.0];
-    let head = Quat::from_rotation_y(-m.head_yaw) * Quat::from_rotation_x(-m.head_pitch);
-    let rx = Quat::from_rotation_x;
     match m.kind {
         // v1.0 gap Track 7e: `AdultFoxModel` and its states.
         MobKind::Fox => super::fox_model::adult(m, time, alpha),
         // v1.5 Track 1: `AdultWolfModel`, textured with its coat.
         MobKind::Wolf => super::wolf::adult(m),
         MobKind::Rabbit => super::rigged::rabbit::pose(m, alpha),
-        MobKind::Goat => {
-            let mut p = parts![
-                part(GOAT_BODY, [0.0; 3], Quat::IDENTITY),
-                part(
-                    GOAT_HEAD,
-                    [0.0, 15.0, 5.0],
-                    head * rx(if a.is_some_and(|a| a.ramming > 0.0) { -0.7 } else { 0.0 })
-                )
-            ];
-            for (i, x, z) in [(0, -3.0, 4.0), (1, 3.0, 4.0), (2, -3.0, -5.0), (3, 3.0, -5.0)] {
-                p.push(part(GOAT_LEG, [x, 8.0, z], rx(swing * trot[i])));
-            }
-            let horns = if m.baby { 0 } else { a.map_or(2, |a| a.horns) };
-            for i in 0..horns {
-                p.push(part(GOAT_HORN, [if i == 0 { -1.5 } else { 1.5 }, 19.0, 5.0], rx(-0.35)));
-            }
-            p
-        }
-        MobKind::Parrot => parrot(m, time, alpha, head),
         _ => Parts::new(),
     }
-}
-/// v1.0 gap Track 7b: `ParrotModel.setupAnim` in its pose: dancing
-/// (`PARTY`: everything but the legs circling a pixel round each tick of
-/// `ageInTicks`, the head rocking), sitting, flying (legs tucked) or
-/// standing. Standing and flying, the body bobs `0.3 * flapAngle` and the
-/// wings open by `flapAngle` (`Parrot.calculateFlapping`'s state) from 5
-/// degrees, and the tail swings with the walk.
-fn parrot(m: &Mob, time: f32, alpha: f32, head: Quat) -> Parts {
-    let a = m.animal.as_deref();
-    let fa = super::flap_angle(m, alpha);
-    let age = age_ticks(time);
-    let party = a.is_some_and(|a| a.dancing);
-    // R11f: `ON_SHOULDER` (a parrot drawn by the player's shoulder layer):
-    // the standing pose without the walking legs.
-    let shoulder = a.is_some_and(|a| a.perched.is_some());
-    let sitting = !party && !shoulder && a.is_some_and(|a| a.sit_pose);
-    let flying = !party && !sitting && !shoulder && !m.on_ground;
-    let (rx, rz) = (Quat::from_rotation_x, Quat::from_rotation_z);
-    // Java's `y` runs down: its `+= bob` is a drop here.
-    let (mut shift, mut head_rot, mut tail, mut legs, mut wing, mut legs_y) = (Vec3::ZERO, head, 0.0, 0.0, 0.0873, 0.0);
-    // v1.0 gap Track 7c: standing, the legs walk (`cos(pos * 0.6662) * 1.4
-    // * speed`, the left leg, on +X, leading); dancing, they splay 20
-    // degrees each way (Java's z turns, changing sign here).
-    let (mut walk, mut splay) = (0.0, 0.0);
-    if party {
-        splay = PI / 9.0;
-        shift = Vec3::new(age.cos(), -age.sin(), 0.0);
-        head_rot = rz(-age.sin() * 0.4);
-        wing += fa;
-    } else if sitting {
-        shift.y = -1.0;
-        legs_y = -1.0;
-        tail = PI / 6.0;
-        legs = 1.0;
-    } else {
-        shift.y = -fa * 0.3;
-        legs_y = shift.y;
-        tail = walk_cos(m) * 0.3;
-        wing += fa;
-        if flying {
-            legs = PI * 2.0 / 9.0;
-        } else if !shoulder {
-            walk = walk_cos(m) * motion::LEG_SWING;
-        }
-    }
-    let at = |p: [f32; 3]| (Vec3::from_array(p) + shift).to_array();
-    parts![
-        part(PARROT, at([0.0; 3]), Quat::IDENTITY),
-        part(PARROT_HEAD, at(PARROT_HEAD_AT), head_rot),
-        part(PARROT_TAIL, at(PARROT_TAIL_AT), rx(tail)),
-        part(PARROT_LEG, [-0.5, PARROT_LEGS_AT[1] + legs_y, PARROT_LEGS_AT[2]], rz(-splay) * rx(legs - walk)),
-        part(PARROT_LEG, [0.5, PARROT_LEGS_AT[1] + legs_y, PARROT_LEGS_AT[2]], rz(splay) * rx(legs + walk)),
-        // The right wing on -X, each opening outward (`zRot` -+ for Java's
-        // left and right, turned to this model's sides).
-        part(PARROT_WING, at([-1.5, 10.0, 0.0]), rz(-wing)),
-        part(PARROT_WING, at([1.5, 10.0, 0.0]), rz(wing))
-    ]
 }
 
 pub(super) fn colour(m: &Mob, c: &mut Cuboid) {
@@ -148,32 +18,9 @@ pub(super) fn colour(m: &Mob, c: &mut Cuboid) {
     if c.color == COLLAR {
         c.color = a.collar.rgb();
     }
-    if m.kind == MobKind::Fox && a.variant == 1 && c.color == [201, 108, 47] {
-        c.color = [231, 228, 222];
-    }
-    if m.kind == MobKind::Parrot && c.color == [221, 48, 43] {
-        c.color =
-            [[221, 48, 43], [59, 105, 218], [63, 165, 81], [71, 176, 202], [165, 165, 165]][a.variant as usize % 5];
-    }
     if m.kind == MobKind::Rabbit {
         rabbit_colour(m, a.variant, c);
     }
-}
-
-pub(super) fn model_scale(m: &Mob) -> Vec3 {
-    // v1.0 gap Track 7c: Java's baby models are drawn as they are.
-    if m.is_baby() && super::babies::has_model(m.kind) {
-        return Vec3::ONE;
-    }
-    Vec3::new(
-        1.0,
-        match m.kind {
-            MobKind::Goat => 0.84,
-            MobKind::Parrot => 0.8471,
-            _ => 1.0,
-        },
-        1.0,
-    )
 }
 
 /// A rabbit's coat by `Rabbit.Variant` id (v1.1 Track 4: Java's ids, each
