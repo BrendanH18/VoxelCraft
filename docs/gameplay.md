@@ -723,7 +723,9 @@ Everyone starts in Spectator at 0, 80, 0, with commands on, at noon. Time,
 weather and wandering traders are off and TNT doesn't explode. The game is
 **frozen each time the world opens**: nothing flows, grows, burns or moves until
 `/tick unfreeze` or `/tick step`, and the mobs of the grid stay still even
-then. Nothing else is generated, but the Nether and the End are as in any world.
+then. They hold and wear nothing, have their kind's first coat, and only
+`/kill` ends one, a second later in a game that runs. Nothing else is generated,
+but the Nether and the End are as in any world.
 
 A block this game doesn't have yet leaves its place empty, so the others are
 where Java has them. The floor of barriers that Java has at y 60 is one of

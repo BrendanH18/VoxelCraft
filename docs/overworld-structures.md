@@ -134,8 +134,9 @@ corner of the start's chunk (the chest's cell for buried treasure).
 
 A search asks each region only where its start would be and whether one
 begins there. Of the structures, only ruined portals and Nether fossils have to
-be laid out to know. A search that can't succeed (another dimension, a set that
-is off, no biome for it) ends at once.
+be laid out to know, and villages of the wanted kind in worlds older than
+generation 7. A search that can't succeed (another dimension, a set that is
+off, no biome for it) ends at once.
 
 Kinds of one structure have names of their own: `village_plains` and the other
 four villages, `ocean_ruin_warm` and `ocean_ruin_cold`, `mineshaft_mesa`, and
