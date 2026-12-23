@@ -1,14 +1,16 @@
 //! Drawing the End fight: the Ender Dragon (its textured model is
 //! `model::mob_skins::dragon`), End crystals, their healing beams, dragon
-//! fireballs of breath.
+//! fireballs of breath (`model::mob_skins::projectiles`).
 
 use std::f32::consts::PI;
 
 use glam::{DVec3, IVec3, Quat, Vec3};
 
 use super::crystal::Crystals;
-use super::dragon::{DEATH_TICKS, Dragon, DragonFireball, Fight, Phase, Wild};
-use super::model::{Cuboid, EntityMesh, EntityVertex, Flight, HISTORY, Rgb, build_dragon, cube, push_cuboid};
+use super::dragon::{DEATH_TICKS, Dragon, Fight, Phase, Wild};
+use super::model::{
+    Cuboid, EntityMesh, EntityVertex, Flight, HISTORY, Rgb, build_dragon, build_dragon_fireballs, cube, push_cuboid,
+};
 
 /// v0.16 Track G: End crystals in any dimension, their bedrock plates and
 /// their beams (the respawn ritual's, `EndCrystalRenderer`).
@@ -33,11 +35,19 @@ fn plate(out: &mut EntityMesh, rel: Vec3) {
 }
 
 /// Healing beams, the dragon, its fireballs and breath.
-pub fn build_fight(fight: &Fight, crystals: &Crystals, camera: DVec3, time: f32, alpha: f64, out: &mut EntityMesh) {
+pub fn build_fight(
+    fight: &Fight,
+    crystals: &Crystals,
+    camera: DVec3,
+    forward: Vec3,
+    time: f32,
+    alpha: f64,
+    out: &mut EntityMesh,
+) {
     if let Some(d) = &fight.dragon {
         dragon(d, fight.podium, crystals, camera, time, alpha, out);
     }
-    build_fireballs(&fight.fireballs, camera, time, alpha, out);
+    build_dragon_fireballs(&fight.fireballs, camera, forward, alpha, out);
     build_gateway_beams(fight, camera, time, out);
 }
 
@@ -148,12 +158,20 @@ impl TexturedBeam {
 }
 
 /// v1.0 Track 7: the dragons no fight owns, drawn like the fight's.
-pub fn build_wild(wild: &Wild, crystals: &Crystals, camera: DVec3, time: f32, alpha: f64, out: &mut EntityMesh) {
+pub fn build_wild(
+    wild: &Wild,
+    crystals: &Crystals,
+    camera: DVec3,
+    forward: Vec3,
+    time: f32,
+    alpha: f64,
+    out: &mut EntityMesh,
+) {
     for w in &wild.dragons {
         // `EndPodiumFeature.getLocation` of a dragon with no fight.
         dragon(&w.dragon, IVec3::ZERO, crystals, camera, time, alpha, out);
     }
-    build_fireballs(&wild.fireballs, camera, time, alpha, out);
+    build_dragon_fireballs(&wild.fireballs, camera, forward, alpha, out);
 }
 
 /// One dragon and the beam of the crystal healing it. `podium` is the exit
@@ -189,24 +207,6 @@ fn flight(d: &Dragon, podium: IVec3, alpha: f32) -> Flight {
         // The rays come with `tickDeath`, not the flight to the portal
         // before it.
         death: (dead && d.death_ticks > 0).then(|| ((d.death_ticks as f32 + alpha) / DEATH_TICKS as f32).min(1.0)),
-    }
-}
-
-fn build_fireballs(fireballs: &[DragonFireball], camera: DVec3, time: f32, alpha: f64, out: &mut EntityMesh) {
-    let glow = ([230, 0, 0, 255], 0);
-    for f in fireballs {
-        let rel = (f.previous_pos.lerp(f.pos, alpha) - camera).as_vec3();
-        let rot =
-            Quat::from_rotation_arc(Vec3::Z, f.heading().normalize_or(Vec3::Z)) * Quat::from_rotation_z(time * 6.0);
-        for (j, c) in [
-            cube([-3.0; 3], [3.0; 3], [150, 40, 200], 60),
-            cube([-2.0, -2.0, -4.0], [2.0, 2.0, 4.0], [240, 160, 255], 30),
-        ]
-        .iter()
-        .enumerate()
-        {
-            push_cuboid(out, c, &|v: Vec3| rel + rot * v / 16.0, rot, glow, ([0.0; 3], 0.0), j as f32);
-        }
     }
 }
 

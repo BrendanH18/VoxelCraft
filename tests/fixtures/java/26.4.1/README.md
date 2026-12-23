@@ -334,6 +334,13 @@ javac -cp "$CP" -d out JavaSuffocation.java
 java -cp "$CP:out" JavaSuffocation > suffocation.json
 ```
 
+## `projectile_sheets.txt`
+
+The paths and sizes of the two projectile sheets the mob atlas took after
+its water run, `textures/entity/enderdragon/dragon_fireball.png` and
+`textures/entity/projectiles/wind_charge.png`: names and header dimensions
+only, read as `land_air_sheets.txt` is. The atlas paint is original.
+
 ## `item_name_keys.json`
 
 The prefix of every item's name key (`Item.getDescriptionId`), `block` or
