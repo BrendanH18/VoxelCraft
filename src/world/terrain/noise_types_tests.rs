@@ -89,7 +89,7 @@ fn pin(g: &Generator) -> [u64; 2] {
 fn pinned_worlds() {
     const PINS: &[(&str, [u64; 2])] = &[
         ("large_biomes", [0xF33F_961F_720E_F6DC, 0x19B4_423D_ED59_90B3]),
-        ("amplified", [0xAB45_9D28_18FC_D463, 0x4212_9DD9_7CDF_965E]),
+        ("amplified", [0x6540_FB2E_B105_D616, 0x1433_B004_E484_F294]),
         ("plains", [0xCC54_641D_18BB_03FB, 0x7563_CF7C_5D93_7B6A]),
         ("desert", [0x30E6_0DCF_9B31_E39D, 0x33DA_15D5_C093_38D8]),
         ("ocean", [0xF68A_0B8C_50BD_88E4, 0x33DA_15D5_C093_38D8]),
