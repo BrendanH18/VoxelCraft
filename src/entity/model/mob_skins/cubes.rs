@@ -231,14 +231,15 @@ fn slime_texel(at: &At) -> Option<Rgba> {
 }
 
 /// The shell: a see-through skin, thicker along its edges, with a few
-/// paler bubbles in it.
+/// paler bubbles in it. Thin over the middle, where the face shows through:
+/// blended in linear light, even a faint skin pales what is dark behind it.
 fn slime_shell_texel(at: &At) -> Option<Rgba> {
     let bubble = hash(at.texel[0] / 2, at.texel[1] / 2, 0x5E1) > 0.84;
     let (c, alpha) = match rim(at) {
-        0 => (JELLY_DARK, 188),
-        1 => (JELLY, 150),
-        _ if bubble => (JELLY_LIGHT, 140),
-        _ => (JELLY, 128),
+        0 => (JELLY_DARK, 180),
+        1 => (JELLY, 112),
+        _ if bubble => (JELLY_LIGHT, 84),
+        _ => (JELLY, 60),
     };
     let [r, g, b, _] = speckle(c, at, 0.05);
     Some([r, g, b, alpha])

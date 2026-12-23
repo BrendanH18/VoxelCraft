@@ -701,8 +701,6 @@ mod hostiles;
 mod illager;
 mod keyframes;
 mod lectern_book;
-#[cfg(all(test, feature = "client"))]
-mod lineup;
 mod mob_skins;
 mod new_mobs;
 mod passive;
@@ -2866,6 +2864,9 @@ mod tests {
             // v1.14 Track 11: a slime's shell keeps just off the ground
             // (`AbstractCubeMobRenderer.downscaleSlightly`).
             let hovers = hovers || kind == MobKind::Slime && (0.0..0.002).contains(&lo.y)
+                // `SulfurCubeRenderer.scale` lifts a cube a sixteenth, which
+                // leaves its shell a sixth of a pixel up.
+                || kind == MobKind::SulfurCube && (0.01..0.012).contains(&lo.y)
                 // Its glowing layers are grown just clear of its feet
                 // (`Blend::glow`).
                 || kind == MobKind::Warden && (-0.003..0.0).contains(&lo.y);

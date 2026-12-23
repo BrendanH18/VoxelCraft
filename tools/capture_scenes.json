@@ -17613,16 +17613,16 @@
   {
    "name": "monsters-shulkers",
    "group": "monsters-bosses",
-   "description": "v1.14 Track 11: a plain shulker and the 16 dyed ones, every fourth with its lid open.",
+   "description": "v1.14 Track 11: a plain shulker and the 16 dyed ones, in the dyes' order, every third with its lid open.",
    "size": [1280, 720],
    "render_distance": 2,
-   "pose": [0.5, 154.0, 13.5, 90, -13],
+   "pose": [0.5, 155.6, 11.0, 90, -14],
    "hud": false,
    "wait": 2.0,
    "time": 0.25,
    "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
-   "fill": [[-12, 150, 13, 12, 150, 30, "grass"], [-6, 150, 20, 6, 152, 24, "end stone bricks"]],
-   "spawn": ["shulker,4,151,19,open", "shulker,3,151,19,white", "shulker,2,151,19,orange", "shulker,1,151,19,magenta", "shulker,0,151,19,light_blue:open", "shulker,-1,151,19,yellow", "shulker,-2,151,19,lime", "shulker,-3,151,19,pink", "shulker,-4,151,19,gray:open", "shulker,4,153,21,light_gray", "shulker,3,153,21,cyan", "shulker,2,153,21,purple", "shulker,1,153,21,blue:open", "shulker,0,153,21,brown", "shulker,-1,153,21,green", "shulker,-2,153,21,red", "shulker,-3,153,21,black:open"],
+   "fill": [[-12, 150, 13, 12, 150, 30, "grass"], [-7, 150, 20, 7, 152, 24, "end stone bricks"], [-7, 153, 22, 7, 154, 24, "end stone bricks"]],
+   "spawn": ["shulker,5,151,18,open", "shulker,3,151,18,white", "shulker,1,151,18,orange", "shulker,-1,151,18,magenta:open", "shulker,-3,151,18,light_blue", "shulker,-5,151,18,yellow", "shulker,5,153,20,lime", "shulker,3,153,20,pink", "shulker,1,153,20,gray:open", "shulker,-1,153,20,light_gray", "shulker,-3,153,20,cyan", "shulker,-5,153,20,purple:open", "shulker,4,155,22,blue", "shulker,2,155,22,brown:open", "shulker,0,155,22,green", "shulker,-2,155,22,red", "shulker,-4,155,22,black:open"],
    "args": ["--still-mobs"]
   },
   {
@@ -17667,7 +17667,7 @@
    "time": 0.75,
    "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
    "fill": [[-12, 150, 13, 12, 150, 30, "grass"]],
-   "spawn": ["slime,6,151,19,2:quarter", "phantom,4,151,20,quarter", "breeze,3,151,18,quarter", "creaking,1,151,19,awake:quarter", "warden,-1,151,20,quarter", "wither,-5,151,21,quarter", "enderman,-3,151,18", "guardian,-6,151,17,quarter", "shulker,5,151,17,purple:open:quarter"],
+   "spawn": ["slime,6,151,19,2:quarter", "phantom,4,151,20,quarter", "breeze,3,151,18,quarter", "creaking,1,151,19,awake:quarter", "warden,-1,151,20,quarter", "wither,-5,151,21,quarter", "enderman,-8,151,20", "guardian,-3,151,16,quarter", "shulker,5,151,17,purple:open:quarter"],
    "args": ["--still-mobs"]
   },
   {
@@ -17675,35 +17675,35 @@
    "group": "monsters-bosses",
    "description": "v1.14 Track 11: an Ender Dragon hovering in daylight on Java's textured model, from the front quarter and a little below.",
    "size": [1280, 720],
-   "render_distance": 2,
+   "render_distance": 4,
    "pose": [0.5, 150, 0.5, 90, 14],
    "hud": false,
    "wait": 2.0,
    "time": 0.25,
    "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
    "fill": [],
-   "args": ["--still-mobs", "--spawn-dragon", "0.5,154,20.5,215"]
+   "args": ["--still-mobs", "--spawn-dragon", "0.5,154,20.5,35"]
   },
   {
    "name": "dragon-side",
    "group": "monsters-bosses",
    "description": "v1.14 Track 11: the same dragon from its side and a little above: the neck, the body's spines, the wings and the tail.",
    "size": [1280, 720],
-   "render_distance": 2,
+   "render_distance": 4,
    "pose": [0.5, 162, 0.5, 90, -14],
    "hud": false,
    "wait": 2.0,
    "time": 0.25,
    "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
    "fill": [],
-   "args": ["--still-mobs", "--spawn-dragon", "0.5,154,20.5,100"]
+   "args": ["--still-mobs", "--spawn-dragon", "0.5,154,20.5,80"]
   },
   {
    "name": "dragon-dying",
    "group": "monsters-bosses",
-   "description": "v1.14 Track 11: a dragon 130 ticks into its death over the End's void, its body wearing away and the light breaking out of it.",
+   "description": "v1.14 Track 11: a dragon 70 ticks into its death over the End's void, its body wearing away and the light breaking out of it.",
    "size": [1280, 720],
-   "render_distance": 2,
+   "render_distance": 4,
    "pose": [300.5, 90, 0.5, 90, 8],
    "hud": false,
    "wait": 2.0,
@@ -17711,7 +17711,7 @@
    "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
    "dimension": "end",
    "fill": [],
-   "args": ["--still-mobs", "--spawn-dragon", "300.5,93,22.5,215,120"]
+   "args": ["--still-mobs", "--spawn-dragon", "300.5,93,24.5,35,70"]
   }
  ]
 }

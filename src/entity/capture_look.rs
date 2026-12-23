@@ -1,21 +1,7 @@
 //! v1.14 Track 11: a monster's or boss's look for the capture scenes.
 
-use glam::DVec3;
-
-use super::dragon::{DEATH_TICKS, Phase, Wild};
 use super::model::skins::DYE_NAMES;
 use super::{Mob, MobKind};
-
-impl Wild {
-    /// `--spawn-dragon`: a dragon hovering at `pos` with Java yaw `yaw`, or
-    /// `death` ticks into its death.
-    pub fn spawn_for_capture(&mut self, pos: DVec3, yaw: f32, death: u32) {
-        self.spawn(pos, yaw);
-        let Some(w) = self.dragons.last_mut().filter(|_| death > 0) else { return };
-        (w.dragon.phase, w.dragon.health) = (Phase::Dying, 0.0);
-        w.dragon.death_ticks = death.min(DEATH_TICKS - 1);
-    }
-}
 
 impl Mob {
     /// Gives a slime, magma cube, sulfur cube, silverfish, phantom, guardian,
@@ -81,6 +67,11 @@ impl Mob {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entity::dragon::Phase;
+    use crate::entity::{Ctx, Entities, PlayerId, Target};
+    use crate::physics::test_util::Grid;
+    use crate::world::terrain::Dimension;
+    use glam::DVec3;
 
     #[test]
     fn a_capture_look_is_read_word_by_word() {
@@ -97,10 +88,42 @@ mod tests {
         assert!(super::super::wither::powered(&look(MobKind::Wither, "armored").unwrap()));
         assert!(look(MobKind::Slime, "3").is_none() && look(MobKind::Warden, "open").is_none());
         assert!(look(MobKind::Pig, "side").is_none());
-        let mut wild = Wild::default();
-        wild.spawn_for_capture(DVec3::Y, 90.0, 0);
-        wild.spawn_for_capture(DVec3::Y, 90.0, 120);
-        let of = |i: usize| (wild.dragons[i].dragon.phase, wild.dragons[i].dragon.death_ticks);
-        assert_eq!((of(0), of(1)), ((Phase::Hovering, 0), (Phase::Dying, 120)));
+    }
+
+    /// `--still-mobs` holds a wither's charge, a shulker's lid and a dragon
+    /// where a capture put them.
+    #[test]
+    fn still_mobs_hold_bosses_and_lids() {
+        let mut e = Entities::new(5);
+        for (kind, look, x) in
+            [(MobKind::Wither, "charging", 0.5), (MobKind::Shulker, "open", 6.5), (MobKind::Shulker, "red", 8.5)]
+        {
+            e.spawn(kind, DVec3::new(x, 10.0, 0.5));
+            assert!(e.mobs.last_mut().unwrap().pose_monster_for_capture(look));
+        }
+        let at = DVec3::new(0.5, 40.0, 20.5);
+        e.wild_dragons.spawn_for_capture(at, 90.0, 0);
+        e.wild_dragons.spawn_for_capture(at, 90.0, 70);
+        e.still = Some(DVec3::new(2.5, 12.0, -8.0));
+        let c = Ctx {
+            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+            players: vec![Target::new(PlayerId::HOST, DVec3::new(2.5, 10.0, -8.0), false)],
+            daylight: 1.0,
+            spawning: false,
+            raining: false,
+            dimension: Dimension::Overworld,
+        };
+        for _ in 0..100 {
+            e.snapshot_positions();
+            e.update(0.05, &Grid::flat(10), &c);
+        }
+        assert_eq!(e.mobs[0].wither.as_ref().unwrap().invul, crate::entity::wither::INVULNERABLE_TICKS);
+        assert_eq!([1, 2].map(|i| e.mobs[i].shulker().unwrap().amount), [1.0, 0.0]);
+        let of = |i: usize| {
+            let d = &e.wild_dragons.dragons[i].dragon;
+            (d.pos, d.phase, d.death_ticks, d.latency(0).0, d.latency(10).0)
+        };
+        assert_eq!(of(0), (at, Phase::Hovering, 0, 90.0, 80.0));
+        assert_eq!(of(1), (at, Phase::Dying, 70, 90.0, 80.0));
     }
 }

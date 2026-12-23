@@ -75,10 +75,13 @@ fn runs(from: f32, to: f32, scroll: f32, size: f32) -> [Option<[f32; 4]>; 2] {
     // The first edge of the sheet inside the run.
     let turn = ((lo / size).floor() + 1.0) * size;
     let run = |x0: f32, x1: f32| {
-        let base = ((x0 + x1) * 0.5 / size).floor() * size;
+        let middle = (x0 + x1) * 0.5;
+        let base = (middle / size).floor() * size;
         let t = |x: f32| (x - a) / (b - a);
-        // Kept off the texels past the run's ends.
-        let inset = |x: f32| x.clamp(lo.max(x0) + 1e-3, hi.min(x1) - 1e-3) - base;
+        // Kept off the texels past the run's ends, and on the sheet. The
+        // sheet's edge may leave a run narrower than that margin.
+        let (near, far) = ((x0 + 1e-3).min(middle), (x1 - 1e-3).max(middle));
+        let inset = |x: f32| (x.clamp(near, far) - base).clamp(0.0, size - 1e-3);
         if b >= a { [t(x0), t(x1), inset(x0), inset(x1)] } else { [t(x1), t(x0), inset(x1), inset(x0)] }
     };
     if scroll == 0.0 || turn >= hi - 1e-3 || turn <= lo + 1e-3 {
@@ -267,6 +270,24 @@ mod tests {
         let [Some(first), Some(second)] = runs(120.0, 100.0, 20.0, 128.0) else { panic!("cut in two") };
         assert!(first[0] > first[1] || first[2] > first[3]);
         assert!((second[2] - 12.0).abs() < 2e-3 && second[3].abs() < 2e-3, "{second:?}");
+    }
+
+    /// The wither's armour slides by any amount, so an end of a face may
+    /// come within a hair of the sheet's edge on either side.
+    #[test]
+    fn a_face_may_end_a_hair_from_the_sheet_s_edge() {
+        for hair in (0..400).map(|i| i as f32 * 1e-5) {
+            for scroll in [16.0 + hair, 16.0 - hair, 24.0 + hair, 24.0 - hair] {
+                for (from, to) in [(40.0, 48.0), (48.0, 40.0)] {
+                    let mut covered = 0.0;
+                    for [t0, t1, u0, u1] in runs(from, to, scroll, 64.0).into_iter().flatten() {
+                        assert!([u0, u1].iter().all(|u| (0.0..64.0).contains(u)), "{scroll}: {u0} {u1}");
+                        covered += (t1 - t0).abs();
+                    }
+                    assert!((covered - 1.0).abs() < 1e-4, "{scroll}: {covered}");
+                }
+            }
+        }
     }
 
     /// Rays face the camera whichever way round they are given.

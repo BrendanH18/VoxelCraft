@@ -72,6 +72,23 @@ impl Wild {
         id
     }
 
+    /// v1.14 Track 11: `--spawn-dragon`: a dragon at `pos` gliding round a
+    /// gentle turn to Java yaw `yaw`, or `death` ticks into its death.
+    /// `--still-mobs` holds it so.
+    pub fn spawn_for_capture(&mut self, pos: DVec3, yaw: f32, death: u32) {
+        self.spawn(pos, yaw);
+        let Some(WildDragon { dragon, .. }) = self.dragons.last_mut() else { return };
+        // Wings level, their tips a little up.
+        (dragon.flap, dragon.previous_flap) = (0.45, 0.45);
+        for ticks in 0..dragon.history.len() {
+            dragon.history[(dragon.history_at + 64 - ticks) % 64].0 -= ticks as f32;
+        }
+        if death > 0 {
+            (dragon.phase, dragon.health) = (Phase::Dying, 0.0);
+            dragon.death_ticks = death.min(super::DEATH_TICKS - 1);
+        }
+    }
+
     /// Advances the dragons by `dt` game seconds, in whole 20 Hz ticks.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::entity) fn update<W: BlockSource + ?Sized>(

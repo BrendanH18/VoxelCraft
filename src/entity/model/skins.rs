@@ -36,9 +36,8 @@ pub const ATLAS_W: usize = 1024;
 /// v1.5 Track 1: twice as tall for the wolf coats. v1.12 Track 4: twice
 /// as tall again (2048) for the horses', donkeys', mules', undead horses'
 /// and llamas' 68 textures and the next round's: 8 MiB on the GPU and 8
-/// MiB for [`atlas`]'s copy (4 MiB each before). v1.14 Track 11: half a
-/// thousand rows more for the monsters and bosses (2 MiB more in each).
-pub const ATLAS_H: usize = 2560;
+/// MiB for [`atlas`]'s copy (4 MiB each before).
+pub const ATLAS_H: usize = 2048;
 
 /// The entity shader's material number for a textured box's vertex
 /// (the flat path's triangles; instances set it in `vs_skinned`).

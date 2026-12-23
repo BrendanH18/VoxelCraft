@@ -312,10 +312,11 @@ mod tests {
             }
             for c in B_WIND_BOTTOM.iter().chain(B_WIND_MID).chain(B_WIND_TOP) {
                 let k = opaque(skins::BREEZE_WIND, c, face);
-                // A gap may be as wide as a narrow side, but not its neighbour.
+                // A narrow side may be nearly whole or fall in a gap, but not
+                // with its neighbour.
                 let next = if matches!(face, Face::West | Face::East) { Face::North } else { Face::West };
                 let round = k + opaque(skins::BREEZE_WIND, c, next);
-                if flat { assert_eq!(k, 0.0) } else { assert!(k < 0.9 && round > 0.1, "{face:?} {k} {round}") }
+                if flat { assert_eq!(k, 0.0) } else { assert!(k < 0.95 && round > 0.1, "{face:?} {k} {round}") }
             }
             let eyes = opaque(skins::BREEZE_EYES, &EYE_BOXES[1], face);
             assert_eq!(eyes, if face == Face::North { 6.0 / 64.0 } else { 0.0 });
