@@ -62,6 +62,56 @@ fn shade(c: [u8; 3], f: f32) -> Rgba {
     [s(c[0]), s(c[1]), s(c[2]), 255]
 }
 
+/// A cactus (`world::cactus`). Its side is drawn on a face as wide as the
+/// block but a pixel in, so the columns at the edges, clear but for the
+/// spines, stand out past the corner: between them five ribs run down, lit
+/// on their left, with spines in rows that step down from rib to rib. The top
+/// and bottom are clear round the rim, where the sides are inset: the top's
+/// ribs meet in the middle, the bottom is the pale flesh in a green skin.
+fn cactus_pixel(layer: u16, x: usize, y: usize, r: f32) -> Rgba {
+    const GREEN: [u8; 3] = [76, 140, 48];
+    const SPINE: [u8; 3] = [232, 230, 192];
+    if layer == tex::CACTUS_SIDE {
+        if x == 0 || x == SIZE - 1 {
+            // One spine a third of the way down each step of the ribs'.
+            let row = if x == 0 { y } else { y + 3 };
+            return if row % 5 == 2 { shade(SPINE, 0.95) } else { [0, 0, 0, 0] };
+        }
+        let (rib, across) = ((x - 1) / 3, (x - 1) % 3);
+        if across == 1 && (y + rib * 2) % 5 == 2 {
+            return shade(SPINE, 0.94 + r * 0.08);
+        }
+        // Rounded at the corners of the plant, grooved between the ribs.
+        let light: f32 = [1.08, 0.97, 0.74][across];
+        let corner = if x == 1 || x == SIZE - 2 { 0.86 } else { 1.0 };
+        return shade(GREEN, light * corner * (0.95 + r * 0.1));
+    }
+    let edge = x.min(y).min(SIZE - 1 - x).min(SIZE - 1 - y);
+    if edge == 0 {
+        return [0, 0, 0, 0];
+    }
+    if edge == 1 {
+        return shade(GREEN, 0.78 + r * 0.08);
+    }
+    let (dx, dy) = (x as f32 - 7.5, y as f32 - 7.5);
+    if layer == tex::CACTUS_TOP {
+        // Eight ribs from a pale crown, a spine near the end of each.
+        let reach = dx.abs().max(dy.abs());
+        let on_rib = (dx.abs() - dy.abs()).abs() < 1.0 || dx.abs() < 1.0 || dy.abs() < 1.0;
+        return if reach < 1.0 {
+            shade(SPINE, 0.86 + r * 0.08)
+        } else if on_rib && (reach - 4.5).abs() < 0.25 && (x + y).is_multiple_of(2) {
+            shade(SPINE, 0.96)
+        } else {
+            shade([88, 150, 58], if on_rib { 1.06 } else { 0.86 } + r * 0.08)
+        };
+    }
+    // The cut end: flesh round a woody ring.
+    let ring = (dx * dx + dy * dy).sqrt();
+    let woody = (ring - 3.2).abs() < 0.6;
+    if woody { shade([150, 140, 84], 0.95 + r * 0.1) } else { shade([176, 190, 120], 0.94 + r * 0.1) }
+}
+
 /// v1.14 Track 1: a torch as Java's `template_torch` and
 /// `template_torch_wall` read its texture: a flame two texels square (rows 6
 /// and 7, which the model's top shows too) over a stick down to the tile's
@@ -652,15 +702,7 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
                 [0, 0, 0, 0]
             }
         }
-        tex::CACTUS_SIDE => {
-            let line = x % 4 == 1;
-            let spike = rnd(layer, x, y, 8) < 0.05;
-            if spike { [230, 230, 190, 255] } else { shade([76, 140, 48], if line { 0.75 } else { 0.95 + r * 0.1 }) }
-        }
-        tex::CACTUS_TOP => {
-            let border = x == 0 || y == 0 || x == SIZE - 1 || y == SIZE - 1;
-            shade([88, 150, 58], if border { 0.75 } else { 0.95 + r * 0.1 })
-        }
+        tex::CACTUS_SIDE | tex::CACTUS_TOP | crate::world::cactus::BOTTOM_TEX => cactus_pixel(layer, x, y, r),
         tex::TORCH => torch_pixel(x, y, [[255, 248, 200], [255, 224, 120], [255, 192, 72], [250, 150, 44]], None),
         tex::LAVA => {
             // Molten cells: bright yellow-orange centres, darker red crust between.
@@ -1448,6 +1490,34 @@ mod tests {
             let alone = page_mips(first, len as usize, SIZE);
             assert!(art.page(first, len).iter().eq(alone.iter()), "{len} layers from {first}");
         }
+    }
+
+    /// v1.14, after its tracks: the cactus's side is drawn on a face as wide
+    /// as the block a pixel in from it, so its outermost columns are clear
+    /// but for the spines, which stand out of the plant there; the rim of
+    /// its top and bottom is clear, where the sides are inset.
+    #[test]
+    fn a_cactus_has_spines_at_its_edge_and_a_clear_rim() {
+        let solid = |layer: u16, x: usize, y: usize| match texel(layer, x, y)[3] {
+            255 => true,
+            0 => false,
+            a => panic!("layer {layer} is {a} at {x}, {y}"),
+        };
+        let edge = SIZE - 1;
+        for x in [0, edge] {
+            let spines: Vec<usize> = (0..SIZE).filter(|&y| solid(tex::CACTUS_SIDE, x, y)).collect();
+            assert!((2..=5).contains(&spines.len()), "column {x}: {spines:?}");
+            assert!(spines.windows(2).all(|w| w[1] - w[0] > 1), "single spines, column {x}: {spines:?}");
+        }
+        assert!((0..SIZE).all(|y| (1..edge).all(|x| solid(tex::CACTUS_SIDE, x, y))));
+        let bottom = crate::world::cactus::BOTTOM_TEX;
+        for layer in [tex::CACTUS_TOP, bottom] {
+            for (x, y) in (0..SIZE).flat_map(|y| (0..SIZE).map(move |x| (x, y))) {
+                let rim = [0, edge].contains(&x) || [0, edge].contains(&y);
+                assert_eq!(solid(layer, x, y), !rim, "layer {layer} at {x}, {y}");
+            }
+        }
+        assert!((1..edge).any(|x| texel(bottom, x, 8) != texel(tex::CACTUS_TOP, x, 8)), "a cut end of its own");
     }
 
     /// v1.14 Track 6: a potion's two layers are its whole sprite between

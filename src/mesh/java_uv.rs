@@ -264,6 +264,8 @@ pub(super) enum JKind {
     /// v1.14 Track 1: leaf litter (`template_leaf_litter_1` to `_4`), the
     /// full bed's texture likewise.
     LeafLitter,
+    /// v1.14, after its tracks: a cactus of any age, its sides a pixel in.
+    Cactus,
 }
 
 /// v1.0 second gap round R6: the cross-shaped blocks drawn from baked
@@ -321,13 +323,14 @@ pub(super) fn cube_model(b: Block) -> bool {
 }
 
 /// v1.0 second gap round R6b: the cutout blocks drawn from baked faces
-/// (beds, vaults and v1.14 Track 1's petals and leaf litter), meshed with
-/// the shaped blocks (by id range: the
-/// mesher asks this of every cutout cell).
+/// (beds, vaults, v1.14 Track 1's petals and leaf litter, and cacti), meshed
+/// with the shaped blocks (by id range: the mesher asks this of every cutout
+/// cell).
 pub(super) fn cutout_model(b: Block) -> bool {
     bed_model(b)
         || (crate::world::trial::VAULT_FIRST..=crate::world::trial::VAULT_LAST).contains(&b.0)
         || crate::world::petals::state(b).is_some()
+        || crate::world::growth_states::cactus_age(b).is_some()
 }
 
 /// v1.0 second gap round R6b: beds, drawn from Java's baked models instead
@@ -437,6 +440,9 @@ pub(super) fn java_model(b: Block, neighbour: impl Fn(Facing) -> Block) -> Optio
     }
     if standing_torch(b) {
         return m(J_TORCHES[0], JKind::Torch);
+    }
+    if crate::world::growth_states::cactus_age(b).is_some() {
+        return m(J_CACTI[0], JKind::Cactus);
     }
     if let Some(p) = crate::world::petals::state(b) {
         use crate::world::{biome_plants as bp, overworld_blocks as ob, turned_blocks::t};
@@ -655,7 +661,7 @@ fn ux01_family(b: Block, neighbour: &impl Fn(Facing) -> Block) -> Option<JModel>
 /// families whose item is the unturned block model (`items/*.json` naming
 /// `block/<name>`): anvils (facing south), grindstones (floor, north),
 /// lecterns and stonecutters (north), lightning rods (up), pistons and
-/// observers (north).
+/// observers (north), and cacti.
 pub(super) fn java_item_model(b: Block) -> Option<JModel> {
     use crate::world::redstone_blocks::{Component, component};
     let jm = java_model(b, |_| Block::AIR)?;
@@ -667,6 +673,7 @@ pub(super) fn java_item_model(b: Block) -> Option<JModel> {
         JKind::LightningRod { .. } => J_LIGHTNING_RODS[1],
         JKind::Piston { .. } if matches!(component(b), Some(Component::Piston { extended: false, .. })) => J_PISTONS[2],
         JKind::Observer { .. } => J_OBSERVERS[2],
+        JKind::Cactus => J_CACTI[0],
         JKind::Plain if matches!(b.shaped(), Some(Shaped::Gate { .. })) => J_FENCE_GATES[0],
         _ => return None,
     };
@@ -740,7 +747,13 @@ impl JModel {
         let l: u16 = match self.kind {
             // The diode's glow planes: the lit torch's layer.
             JKind::Glow => return model_layer(b, tex, layer),
-            JKind::LanternHandle | JKind::Crop | JKind::Plain | JKind::WallTorch | JKind::Torch => return layer,
+            JKind::LanternHandle
+            | JKind::Crop
+            | JKind::Plain
+            | JKind::WallTorch
+            | JKind::Torch
+            // `#bottom`, `#side`, `#top`: its own faces' layers.
+            | JKind::Cactus => return layer,
             // `#flowerbed`, `#stem`.
             JKind::FlowerBed { bed, stem } => [bed, stem][usize::from(tex.min(1))],
             JKind::LeafLitter => crate::world::biome_plants::t::LEAF_LITTER + 3,

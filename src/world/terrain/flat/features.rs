@@ -260,7 +260,7 @@ impl Generator {
             level.end_step(step);
         }
         let mut out = std::mem::take(&mut level.out);
-        let rooted = |b: Block| (!b.is_opaque() || b == Block::CACTUS) && !stays(b, Block::AIR);
+        let rooted = |b: Block| !b.is_opaque() && !stays(b, Block::AIR);
         for c in out.changes.iter_mut().filter(|c| rooted(c.now)) {
             let below = level.get(c.at(chunk) - IVec3::Y);
             if stays(c.now, below) {

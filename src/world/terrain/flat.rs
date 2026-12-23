@@ -532,7 +532,7 @@ fn fits(here: Block, was: Block, now: Block) -> bool {
     let open = || here == Block::AIR || here.is_replaceable() && !here.is_fluid();
     let rock = |b: Block| crate::world::java_feature::in_tag("base_stone_overworld", b);
     here == was
-        || (now.is_log() || now.is_leaves() || now.is_opaque()) && open()
+        || (now.is_log() || now.is_leaves() || now.is_opaque() || now == Block::CACTUS) && open()
         || (here.is_leaves() && now.is_log())
         || (rock(here) && rock(was))
 }

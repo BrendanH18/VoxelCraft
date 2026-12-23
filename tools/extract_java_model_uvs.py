@@ -954,6 +954,9 @@ def baked_families(jar, baked, fixture):
         ["texture"],
         "j_leaf_litter",
     )
+    # v1.14, after its tracks (appended likewise): the cactus, one row (every
+    # age draws the same model).
+    simple("J_CACTI", "cactus", [""], ["bottom", "side", "top"], "j_cacti")
 
 
 def main():

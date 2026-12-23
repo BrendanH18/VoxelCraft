@@ -286,6 +286,44 @@ fn pack_textures_replace_the_game_layers() {
     assert!(textures::load(&Stack::vanilla()).is_empty());
 }
 
+/// A cactus's side, top and bottom each reach their own layer, their clear
+/// edges kept (v1.14, after its tracks: the underside shared the top's).
+#[cfg(feature = "client")]
+#[test]
+fn a_packs_cactus_pictures_keep_their_clear_edges() {
+    use voxelcraft::resource_pack::textures::{self, Image, Target};
+    use voxelcraft::world::{block::tex, cactus::BOTTOM_TEX};
+    let f = Folder::new("cactus");
+    // Clear in the outermost columns (and rows), its own colour within.
+    let picture = |green: u8, rows: bool| {
+        let edge = |i: usize| i == 0 || i == 15;
+        let px = (0..256).map(|i| if edge(i % 16) || rows && edge(i / 16) { [0; 4] } else { [9, green, 9, 255] });
+        textures::encode_png(&Image { w: 16, h: 16, px: px.collect() })
+    };
+    let (side, top, bottom) = (picture(100, false), picture(150, true), picture(200, true));
+    let meta = current();
+    let files = [
+        ("pack.mcmeta", meta.as_ref()),
+        ("assets/minecraft/textures/block/cactus_side.png", side.as_slice()),
+        ("assets/minecraft/textures/block/cactus_top.png", top.as_slice()),
+        ("assets/minecraft/textures/block/cactus_bottom.png", bottom.as_slice()),
+    ];
+    f.folder("prickly", &files);
+    let mut repo = f.repo();
+    repo.set_selected(&["vanilla".into(), "file/prickly".into()]);
+    let overrides = textures::load(&Stack::open(&repo));
+    for (layer, green, rows) in [(tex::CACTUS_SIDE, 100, false), (tex::CACTUS_TOP, 150, true), (BOTTOM_TEX, 200, true)]
+    {
+        let of: Vec<_> = overrides.iter().filter(|o| o.target == Target::Layer(layer)).collect();
+        assert_eq!(of.len(), 1, "layer {layer}");
+        let image = &of[0].image;
+        assert_eq!((image.w, image.h), (16, 16));
+        assert_eq!(image.at(7, 7), [9, green, 9, 255], "layer {layer}");
+        assert_eq!((image.at(0, 7)[3], image.at(15, 7)[3]), (0, 0), "layer {layer}");
+        assert_eq!(image.at(7, 0)[3], if rows { 0 } else { 255 }, "layer {layer}");
+    }
+}
+
 #[test]
 fn pack_sounds_language_and_splashes_resolve() {
     let f = Folder::new("text");

@@ -12,6 +12,13 @@
 //! and starts again from 0. Nothing grows through a flower. Ages are states
 //! of [`super::growth_states`]; every cactus in a world from before v1.14 is
 //! at 0, where Java's generated ones are too.
+//!
+//! It is drawn from `block/cactus` ([`crate::mesh`]): four sides a pixel in,
+//! each as wide as the block, so that the spines painted on their edges stand
+//! out of it, between a top and a bottom whose rim is see-through. Its
+//! outline is a pixel in on the sides and as high as the block, its
+//! collision box a pixel lower still. It hides no neighbour's face and lets
+//! light through.
 
 use glam::IVec3;
 
@@ -20,6 +27,13 @@ use super::block::Block;
 use super::growth_states::{CACTUS_MAX_AGE, cactus, cactus_age};
 use super::redstone_order::flags;
 use super::sugar_cane::AGE_FLAGS;
+
+/// The texture layer of its underside (`cactus_bottom`); its side and top
+/// are [`super::block::tex::CACTUS_SIDE`] and the one after.
+pub const BOTTOM_TEX: u16 = 5695;
+/// One past it (layers 5695 to 5699 are reserved for this and what else
+/// v1.14's leftovers need).
+pub const TEX_END: u16 = BOTTOM_TEX + 1;
 
 /// `CactusBlock.ATTEMPT_GROW_CACTUS_FLOWER_AGE`.
 const FLOWER_AGE: u8 = 8;

@@ -399,7 +399,7 @@ pub mod tex {
         ];
         // v0.15 Track D's frosted ice (layers 4000..4004) and Track F's
         // explorer maps (4056..4066) set the count.
-        const ENDS2: [u32; 26] = [
+        const ENDS2: [u32; 27] = [
             super::super::frosted_ice::TEX_END as u32,
             super::super::explorer_maps::TEX_END as u32,
             // v0.16 Track A (layers 529..541), and R8b's gateway beam (541).
@@ -448,6 +448,8 @@ pub mod tex {
             super::super::turned_blocks::t::END as u32,
             // v1.14 Track 6: potions in a colour of their own (5685..5690).
             crate::content::potion_icons::TEX_END as u32,
+            // v1.14, after its tracks: the cactus's underside (5695).
+            super::super::cactus::TEX_END as u32,
             // v1.13 Track 1: the mods' layers (5747..6771), painted at launch.
             crate::mods::content::LAST_LAYER as u32 + 1,
         ];
@@ -3957,7 +3959,7 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
         16 => ("iron ore", Opaque, all(tex::IRON_ORE)),
         17 => ("gold ore", Opaque, all(tex::GOLD_ORE)),
         18 => ("diamond ore", Opaque, all(tex::DIAMOND_ORE)),
-        19 => ("cactus", Opaque, column(tex::CACTUS_SIDE, tex::CACTUS_TOP, tex::CACTUS_TOP)),
+        19 => ("cactus", Cutout, column(tex::CACTUS_SIDE, tex::CACTUS_TOP, super::cactus::BOTTOM_TEX)),
         20 => ("bricks", Opaque, all(tex::BRICKS)),
         21 => ("sandstone", Opaque, column(tex::SANDSTONE_SIDE, tex::SANDSTONE_TOP, tex::SANDSTONE_TOP)),
         22 => ("glowstone", Opaque, all(tex::GLOWSTONE)),
@@ -4553,6 +4555,8 @@ const fn opacity_of(i: usize) -> u8 {
         _ if shape_blocks_light(super::waterlog::canonical(i as u16)) => 0,
         // Dry copper grates are see-through like glass (`TransparentBlock`).
         _ if super::copper::clear(i as u16) => 0,
+        // A cactus's shape doesn't fill its cell (`propagatesSkylightDown`).
+        _ if super::growth_states::cactus_age(Block(i as u16)).is_some() => 0,
         RenderKind::Opaque => 15,
         // Kelp and seagrass dim light like the water they hold.
         _ if super::overworld_blocks::waterlogged(i as u16) => 1,

@@ -514,6 +514,13 @@ fn face_visible(b: Block, n: Block) -> bool {
     }
 }
 
+/// One cactus on another: the top of the lower fills the bottom of the upper,
+/// so neither is drawn (`Block.shouldRenderFace` compares the faces of their
+/// shapes). `cull` is the side `n` is on.
+fn cactus_join(b: Block, n: Block, cull: u8) -> bool {
+    cull / 2 == 1 && b.canonical() == Block::CACTUS && n.canonical() == Block::CACTUS
+}
+
 /// Identical panes attach to one another horizontally. Their end caps and
 /// the shared planes of vertically stacked panes lie inside the glass.
 /// The water state does not change the glass material.
@@ -1444,8 +1451,11 @@ fn push_java_faces(
         if if f.turned() { face != 0 } else { dir != face } {
             continue;
         }
-        if f.cull < 6 && blocks[beside(i, usize::from(f.cull))].is_opaque() {
-            continue;
+        if f.cull < 6 {
+            let n = blocks[beside(i, usize::from(f.cull))];
+            if n.is_opaque() || cactus_join(b, n, f.cull) {
+                continue;
+            }
         }
         let edge = f.on_edge();
         let front = if edge { beside(i, dir) } else { i };
@@ -1537,7 +1547,7 @@ fn push_pack_faces(
         }
         if f.cull < 6 {
             let n = blocks[beside(i, usize::from(f.cull))];
-            if !face_visible(b, n) || pane_join(b.canonical(), n) {
+            if !face_visible(b, n) || pane_join(b.canonical(), n) || cactus_join(b, n, f.cull) {
                 continue;
             }
         }
@@ -2921,8 +2931,9 @@ mod tests {
     /// Its Track 7 made frosted ice solid, which moved no quad (before:
     /// `0xd021_2815_3121_ca42`). After the tracks the old upper half of tall
     /// dry grass draws nothing and left the sampled states (before:
-    /// `0xe284_c271_a950_8228` over 127,356 quads).
-    const NO_PACK_MESH: (u64, usize) = (0xab1f_af47_639f_9044, 127_185);
+    /// `0xe284_c271_a950_8228` over 127,356 quads), and a cactus takes Java's
+    /// model (before: `0xab1f_af47_639f_9044` over 127,185 quads).
+    const NO_PACK_MESH: (u64, usize) = (0x194c_9331_10a5_2753, 127_191);
 
     /// The palette entry a quad's word 3 names, as `chunk.wgsl` reads it.
     fn tint_of(m: &MeshData, q: &[u32; 4]) -> Option<u32> {
@@ -5178,5 +5189,116 @@ mod tests {
         assert_eq!(light.get(6, 5, 5), 13);
         assert_eq!(light.get(5, 8, 7), 9);
         assert_eq!(light.get(30, 30, 30), 0);
+    }
+
+    /// The baked Java faces `m` draws, each with its quad.
+    fn java_faces(m: &MeshData) -> Vec<(&'static java_uv::JFace, [u32; 4])> {
+        m.quads
+            .iter()
+            .filter(|q| q[1] & DETAIL != 0 && (q[1] >> 26 & 31) == PLANE_JAVA_FACE)
+            .map(|q| (java_uv::jface(((q[0] >> 21 & 511) | (q[1] >> 16 & 511) << 9) as u16), *q))
+            .collect()
+    }
+
+    /// `block/cactus.json`: a top and a bottom as wide as the block, whose
+    /// rim the picture leaves clear, between four sides a pixel in, each as
+    /// wide and as high as the block, all cut out and lit from its own cell.
+    #[test]
+    fn a_cactus_of_any_age_has_its_sides_a_pixel_in() {
+        use crate::world::{cactus::BOTTOM_TEX, growth_states::cactus};
+        let m = mesh_blocks(&[([5, 5, 5], Block::CACTUS)]);
+        assert_eq!((m.quads.len(), m.pass_quads(CUTOUT)), (6, 6));
+        let mut dirs: Vec<u8> = Vec::new();
+        for (f, q) in java_faces(&m) {
+            let d = usize::from(f.dir / 2);
+            let plane = [15.0, 1.0, 16.0, 0.0, 15.0, 1.0][usize::from(f.dir)] / 16.0;
+            let layer = [tex::CACTUS_SIDE, tex::CACTUS_SIDE, tex::CACTUS_TOP, BOTTOM_TEX][usize::from(f.dir.min(3))];
+            let layer = if f.dir > 3 { tex::CACTUS_SIDE } else { layer };
+            assert_eq!(quad_layer(q), layer, "face {}", f.dir);
+            let at: [[f32; 3]; 4] = std::array::from_fn(|k| f.vertex(k));
+            assert!(at.iter().all(|p| p[d] == plane), "face {}: {at:?}", f.dir);
+            for a in (0..3).filter(|&a| a != d) {
+                let (lo, hi) = at.iter().fold((9.0f32, -9.0f32), |(lo, hi), p| (lo.min(p[a]), hi.max(p[a])));
+                assert_eq!((lo, hi), (0.0, 1.0), "face {}", f.dir);
+            }
+            // Open sky at every corner, none of them darkened.
+            assert!((0..4).all(|c| q[2] >> (c * 8) & 15 == 15), "face {}: {:#x}", f.dir, q[2]);
+            assert_eq!(q[1] >> 8 & 0xFF, 0xFF, "face {}", f.dir);
+            dirs.push(f.dir);
+        }
+        dirs.sort_unstable();
+        assert_eq!(dirs, [0, 1, 2, 3, 4, 5]);
+        for age in 1..16 {
+            assert_eq!(mesh_blocks(&[([5, 5, 5], cactus(age))]).quads, m.quads, "age {age}");
+        }
+        // The item in the hand and the inventory, one in an enderman's arms.
+        for faces in [java_item_faces(Block::CACTUS), java_block_faces(cactus(7))] {
+            let faces = faces.expect("the block's own model");
+            let mut wide: Vec<f32> = faces.iter().filter(|f| f.shade < 2).map(|f| f.corners[0][0]).collect();
+            wide.sort_by(f32::total_cmp);
+            assert_eq!((faces.len(), wide), (6, vec![1.0 / 16.0, 15.0 / 16.0]));
+        }
+    }
+
+    /// `Block.shouldRenderFace`: in a stack only the topmost top shows, on
+    /// sand no bottom; a cactus, not filling its cell, hides nothing of what
+    /// it stands on or beside.
+    #[test]
+    fn a_cactus_hides_no_neighbours_face_and_a_stack_has_one_top() {
+        let count = |blocks: &[([usize; 3], Block)]| {
+            let m = mesh_blocks(blocks);
+            let faces = java_faces(&m);
+            let of = |dir: u8| faces.iter().filter(|(f, _)| f.dir == dir).count();
+            (of(2), of(3), faces.len(), m.quads.len() - faces.len())
+        };
+        let (cactus, sand) = (Block::CACTUS, Block::SAND);
+        let old = crate::world::growth_states::cactus(9);
+        assert_eq!(count(&[([5, 5, 5], cactus), ([5, 6, 5], old), ([5, 7, 5], cactus)]), (1, 1, 14, 0));
+        assert_eq!(count(&[([5, 5, 5], sand)]), (0, 0, 0, 6));
+        assert_eq!(count(&[([5, 5, 5], sand), ([5, 6, 5], cactus)]), (1, 0, 5, 6));
+        assert_eq!(count(&[([5, 5, 5], sand), ([6, 5, 5], cactus)]), (1, 1, 6, 6), "and its sides are inside its cell");
+        // Under a block, and a cactus beside a cactus.
+        assert_eq!(count(&[([5, 5, 5], cactus), ([5, 6, 5], sand)]), (0, 1, 5, 6));
+        assert_eq!(count(&[([5, 5, 5], cactus), ([6, 5, 5], old)]), (2, 2, 12, 0));
+    }
+
+    /// A resource pack's `cactus.json` of Java's own shape draws as the
+    /// game's does, with a stack's inner tops and bottoms left out.
+    #[test]
+    fn a_packs_cactus_stacks_as_the_games_does() {
+        use crate::resource_pack::models::tests::MemoryPack;
+        use serde_json::json;
+        let side = json!({"uv": [0, 0, 16, 16], "texture": "#side"});
+        let pack = MemoryPack::default().with(
+            "minecraft/models/block/cactus.json",
+            json!({"parent": "block/block",
+                "textures": {"particle": "block/cactus_side", "bottom": "block/cactus_bottom",
+                    "top": "block/cactus_top", "side": "block/cactus_side"},
+                "elements": [
+                    {"from": [0, 0, 0], "to": [16, 16, 16], "faces": {
+                        "down": {"texture": "#bottom", "cullface": "down"},
+                        "up": {"texture": "#top", "cullface": "up"}}},
+                    {"from": [0, 0, 1], "to": [16, 16, 15], "faces": {"north": side, "south": side}},
+                    {"from": [1, 0, 0], "to": [15, 16, 16], "faces": {"west": side, "east": side}}]}),
+        );
+        let baked = Arc::new(crate::resource_pack::models::bake_all(&pack));
+        let columns = (-1..=1).flat_map(|z| (-1..=1).map(move |x| glam::IVec2::new(x, z)));
+        let mut world = crate::world::lighting::flat_test_world(columns, -64);
+        for y in 70..73 {
+            world.edit(glam::IVec3::new(4, y, 4), Block::CACTUS, false);
+        }
+        let mut input = world.mesh_input(glam::IVec3::new(0, 2, 0));
+        let own = build(&input, &mut Region::default());
+        input.pack = Some(baked.clone());
+        let packed = build(&input, &mut Region::default());
+        let faces = pack_faces(&packed, &baked);
+        assert_eq!((faces.len(), packed.quads.len(), own.quads.len()), (14, 14, 14));
+        let mut layers: Vec<u16> = faces.iter().map(|(f, _)| f.layer).collect();
+        let mut owns: Vec<u16> = own.quads.iter().map(|q| quad_layer(*q)).collect();
+        layers.sort_unstable();
+        owns.sort_unstable();
+        assert_eq!(layers, owns, "the same three pictures");
+        // The rim of its top is clear, so it is cut out, never blended.
+        assert_eq!(packed.pass_quads(CUTOUT) + packed.pass_quads(OPAQUE), 14);
     }
 }
