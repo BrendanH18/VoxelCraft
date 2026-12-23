@@ -206,6 +206,7 @@ impl Mob {
             }
         }
         self.write_land_air(v);
+        self.write_acts(v);
         if self.piglin_hands() {
             if let Some(stack) = self.main_hand() {
                 v["main"] = hand(stack);
@@ -272,6 +273,7 @@ impl Mob {
             }
         }
         self.apply_land_air(v);
+        self.apply_acts(v);
         if self.piglin_hands() {
             // The actual main hand determines the weapon class, including
             // picked-up swords and axes classified as Weapon::Other.
