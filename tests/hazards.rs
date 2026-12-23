@@ -518,6 +518,25 @@ fn a_hole_in_the_worlds_floor_lets_things_through() {
 }
 
 #[test]
+fn sand_and_water_leave_the_world_by_its_open_bottom() {
+    let (mut w, mut e) = (world(), Entities::new(1));
+    let water = IVec3::new(4, -64, 4);
+    w.set_block(water, Block::WATER);
+    w.set_block(IVec3::new(8, -60, 8), Block::SAND);
+    live(&mut w, &mut e, 30);
+    assert_eq!(w.get_block(IVec3::new(8, -64, 8)), Some(Block::AIR), "it doesn't land on nothing");
+    assert_ne!(w.falling_to_string(), "v1", "still falling");
+    // `FallingBlockEntity.tick`: outside the world for 100 ticks, it's gone.
+    live(&mut w, &mut e, 120);
+    assert_eq!(w.falling_to_string(), "v1");
+    // Water that can fall doesn't spread (`FlowingFluid.spread`).
+    assert_eq!(w.get_block(water), Some(Block::WATER));
+    for d in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+        assert_eq!(w.get_block(water + d), Some(Block::AIR));
+    }
+}
+
+#[test]
 fn a_fall_after_a_teleport_counts_from_where_it_ended() {
     let (mut w, mut e) = (world(), Entities::new(1));
     let landed = |a: &mut Agent, w: &mut World, e: &mut Entities| {

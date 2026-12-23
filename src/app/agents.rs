@@ -945,6 +945,8 @@ impl Game {
         agent.session.player.pos = at;
         agent.session.player.yaw = yaw;
         agent.previous_pos = at;
+        // The command placed it by its own lookup, maybe higher up.
+        agent.session.vitals.arrive_at(at.y);
         // Hardcore's Spectate World, as the server does for `PERFORM_RESPAWN`.
         if self.hardcore {
             agent.set_mode(voxelcraft::rules::GameMode::Spectator);

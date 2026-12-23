@@ -381,6 +381,14 @@ pub fn tick_player(
     PlayerStep { moved, hurts: vitals.tick(TICK_SECONDS as f32, &env, creative) }
 }
 
+/// v1.14 Track 3: `LivingEntity.isInWall` for a player: the eyes are in a
+/// suffocating block. A sleeper or a spectator smothers in none.
+pub fn player_in_wall(player: &Player, world: &World) -> bool {
+    !player.noclip
+        && !player.sleeping
+        && crate::world::hazards::in_wall(world, player.eye(), player.collision_shape().half_width * 2.0)
+}
+
 /// Collect survival inputs after movement; `moved` is horizontal distance for this step.
 pub fn player_environment(player: &Player, world: &World, moved: f64) -> Env {
     use crate::world::hazards;
@@ -410,9 +418,7 @@ pub fn player_environment(player: &Player, world: &World, moved: f64) -> Env {
         on_slime: player.on_slime(world),
         campfire: contact.campfire,
         below_world: crate::physics::below_world(world, player.pos),
-        in_wall: !player.noclip
-            && !player.sleeping
-            && hazards::in_wall(world, player.eye(), player.collision_shape().half_width * 2.0),
+        in_wall: player_in_wall(player, world),
         cactus: contact.cactus,
         berries: contact.berries && hazards::pricks(moved),
         stalactite: {

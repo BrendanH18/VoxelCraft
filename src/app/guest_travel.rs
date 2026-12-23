@@ -354,6 +354,7 @@ impl Game {
                 bot.agent.session.player.pos = at;
                 bot.agent.session.player.yaw = yaw;
                 bot.agent.previous_pos = at;
+                bot.agent.session.vitals.arrive_at(at.y);
             }
             if missing && let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile_name() == Some(name.as_str())) {
                 peer.chat("Your home bed was missing");
