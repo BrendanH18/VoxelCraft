@@ -80,8 +80,7 @@ fn collation_key(name: &str) -> String {
 
 impl SingleBiome {
     pub fn new(world: Rc<RefCell<WorldOptions>>, biome: BiomeName) -> Self {
-        let mut biomes: Vec<(String, BiomeName)> =
-            BiomeName::all().filter(|b| b.generates_in_overworld()).map(|b| (name(b), b)).collect();
+        let mut biomes: Vec<(String, BiomeName)> = BiomeName::all().map(|b| (name(b), b)).collect();
         biomes.sort_by_cached_key(|(name, _)| (collation_key(name), name.to_lowercase()));
         let search = TextField::new(SEARCH_MAX).hint(tr("createWorld.customize.buffet.search", "Search..."));
         Self { world, biome, search, biomes }
@@ -190,7 +189,7 @@ mod tests {
         for listed in ["Badlands", "Old Growth Pine Taiga", "Mushroom Fields", "Windswept Gravelly Hills", "Swamp"] {
             assert!(names.contains(&listed), "{listed}: {names:?}");
         }
-        assert_eq!(names.len(), BiomeName::all().filter(|b| b.generates_in_overworld()).count());
+        assert_eq!(names.len(), BiomeName::all().count());
         assert_eq!(Screen::<Host>::entry_row(&screen, false), Some(Id::Biome(BiomeName::PLAINS)));
     }
 

@@ -1566,7 +1566,8 @@ impl Entities {
     /// piglins and brutes spawn, persistent and staying near their piece.
     /// Populated bastions are remembered in the level file.
     pub(super) fn populate_bastions<W: MobWorld + ?Sized>(&mut self, dt: f32, world: &W, ctx: &Ctx) {
-        if ctx.dimension != Dimension::Nether {
+        // An Overworld made of a Nether biome has bastions too.
+        if ctx.dimension == Dimension::End {
             return;
         }
         self.bastion_timer -= dt;
@@ -3724,10 +3725,10 @@ mod tests {
         assert!(loaded.mobs.iter().all(|m| m.nether.as_ref().unwrap().home.is_some()));
         run(&mut loaded, &world, &ctx, 2.0);
         assert_eq!(loaded.mobs.len(), residents);
-        // No residents outside the Nether, or on Peaceful.
+        // No residents in the End, or on Peaceful.
         let mut e = Entities::new(8);
-        let overworld = Ctx { dimension: Dimension::Overworld, ..nether(vec![far]) };
-        e.update(0.05, &world, &overworld);
+        let end = Ctx { dimension: Dimension::End, ..nether(vec![far]) };
+        e.update(0.05, &world, &end);
         e.update_difficulty(0.05, &world, &ctx, crate::simulation::difficulty::Difficulty::Peaceful);
         assert!(e.mobs.is_empty());
     }

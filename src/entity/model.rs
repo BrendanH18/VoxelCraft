@@ -603,7 +603,6 @@ impl std::ops::Deref for Parts {
         &self.data[..self.len]
     }
 }
-macro_rules! parts {($($p:expr),* $(,)?) => {{let mut out=Parts::new();$(out.push($p);)*out}}}
 
 mod adult_feline;
 mod adult_rigs;

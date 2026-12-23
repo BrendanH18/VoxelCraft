@@ -22,6 +22,7 @@
 //! and `nextBoolean` become [`Rng::below`] and [`Rng::unit`] on the
 //! engine's streams, in Java's order where the order matters to the shape.
 
+use std::cell::RefCell;
 use std::sync::OnceLock;
 
 use glam::IVec3;
@@ -188,8 +189,22 @@ pub fn is_block(id: &str, b: Block) -> bool {
         _ if b == Block::AIR => false,
         "water" => b.is_water(),
         "lava" => b == Block::LAVA,
-        _ => crate::java_registry::block(id, "").is_some_and(|x| norm(x) == norm(b)),
+        _ => named(id).is_some_and(|x| norm(x) == norm(b)),
     }
+}
+
+/// The block Java calls `id`, remembered by the thread: a sculk patch asks
+/// for the same few at every block it looks at, and working one out goes
+/// through the names of them all.
+fn named(id: &str) -> Option<Block> {
+    thread_local!(static NAMED: RefCell<FxHashMap<Box<str>, Option<Block>>> = RefCell::default());
+    NAMED.with_borrow_mut(|known| {
+        known.get(id).copied().unwrap_or_else(|| {
+            let block = crate::java_registry::block(id, "");
+            known.insert(id.into(), block);
+            block
+        })
+    })
 }
 
 /// Where a feature reads and writes blocks.

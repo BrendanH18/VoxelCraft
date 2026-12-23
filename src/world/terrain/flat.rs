@@ -66,7 +66,7 @@ pub(in crate::world) struct Flat {
     surface: i32,
     /// `getSpawnHeight`: over every layer, air and late ones too.
     spawn_height: i32,
-    pub(super) biome: Biome,
+    biome: Biome,
     early_features: Vec<Feature>,
     late_features: Vec<Feature>,
     /// `freeze_top_layer`, which runs over a whole column at the end.
@@ -121,7 +121,6 @@ impl Flat {
             layers.iter().rposition(|&b| found(b)).map_or(WORLD_MIN_Y - 1, |i| WORLD_MIN_Y + i as i32)
         };
         let (ground, surface) = (top(blocks_motion), top(|b| b != Block::AIR));
-        // Every biome `WorldOptions::check` lets through has one.
         let biome = settings.biome.overworld().unwrap_or(Biome::Plains);
         // Java's flat land never freezes by itself: only the feature does it.
         let column = Column { height: ground, biome, frozen: false, climate: Climate::default() };
@@ -286,6 +285,7 @@ impl Generator {
         self.trial_chambers.paint(self, blocks, base);
         self.villages.paint(self, blocks, base);
         self.temples.paint(self, blocks, base);
+        self.paint_foreign_structures(blocks, base);
         if portals {
             self.ruined_portals.paint(self, blocks, base);
         }

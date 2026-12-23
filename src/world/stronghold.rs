@@ -759,6 +759,10 @@ pub trait RingBiomes {
     /// Whether the biome at block `(x, 0, z)` is in
     /// `#stronghold_biased_to` (Java samples the noise biome at y 0).
     fn stronghold_biased(&self, x: i32, z: i32) -> bool;
+    /// The same for the whole world, where it is one biome everywhere.
+    fn biased_everywhere(&self) -> Option<bool> {
+        None
+    }
     /// Whether the world has strongholds.
     fn allowed(&self) -> bool {
         true
@@ -768,16 +772,15 @@ pub trait RingBiomes {
     fn depths(&self) -> (i32, i32) {
         (SEA_LEVEL, super::chunk::WORLD_MIN_Y)
     }
-    /// Whether the world has one biome only (`FixedBiomeSource`), which is
-    /// searched by a draw instead of a look round.
-    fn one_biome(&self) -> bool {
-        false
-    }
 }
 
 impl RingBiomes for super::terrain::Generator {
     fn stronghold_biased(&self, x: i32, z: i32) -> bool {
         BIASED_TO.contains(&self.biome_at(IVec3::new(x, 0, z)).name())
+    }
+
+    fn biased_everywhere(&self) -> Option<bool> {
+        self.fixed_biome().map(|b| BIASED_TO.contains(&b.name()))
     }
 
     fn allowed(&self) -> bool {
@@ -786,10 +789,6 @@ impl RingBiomes for super::terrain::Generator {
 
     fn depths(&self) -> (i32, i32) {
         (self.sea_level(), self.lowest_y())
-    }
-
-    fn one_biome(&self) -> bool {
-        self.fixed_biome().is_some()
     }
 }
 
@@ -809,6 +808,13 @@ fn biome_search(biomes: &dyn RingBiomes, corner: IVec2, fork: i64) -> IVec2 {
     let centre = chunk * 16 + IVec2::splat(8);
     let (qx, qz, radius) = (centre.x >> 2, centre.y >> 2, SEARCH_RADIUS >> 2);
     let mut random = crate::enchant::JavaRandom::new(fork);
+    // `FixedBiomeSource.findBiomeHorizontal`: any block of the square, x
+    // drawn first, or nowhere at all.
+    if let Some(biased) = biomes.biased_everywhere() {
+        let mut offset = || random.next_bounded(2 * SEARCH_RADIUS + 1) - SEARCH_RADIUS;
+        let (dx, dz) = (offset(), offset());
+        return if biased { ((centre + IVec2::new(dx, dz)) >> 4) * 16 + IVec2::splat(2) } else { corner };
+    }
     let mut kept = None;
     let mut found = 0;
     for z in -radius..=radius {
@@ -823,20 +829,6 @@ fn biome_search(biomes: &dyn RingBiomes, corner: IVec2, fork: i64) -> IVec2 {
         }
     }
     kept.map_or(corner, |p| (p >> 4) * 16 + IVec2::splat(2))
-}
-
-/// v1.14 Track 14: [`biome_search`] in a world of one biome
-/// (`FixedBiomeSource.findBiomeHorizontal`): anywhere in the square if the
-/// biome is one of the tag's.
-fn one_biome_search(biomes: &dyn RingBiomes, corner: IVec2, fork: i64) -> IVec2 {
-    if !biomes.stronghold_biased(corner.x, corner.y) {
-        return corner;
-    }
-    let centre = corner.div_euclid(IVec2::splat(16)) * 16 + IVec2::splat(8);
-    let mut random = crate::enchant::JavaRandom::new(fork);
-    let mut draw = || random.next_bounded(2 * SEARCH_RADIUS + 1) - SEARCH_RADIUS;
-    let at = centre + IVec2::new(draw(), draw());
-    (at >> 4) * 16 + IVec2::splat(2)
 }
 
 /// Every stronghold of one overworld, with cached layouts.

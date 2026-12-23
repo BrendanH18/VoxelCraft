@@ -497,7 +497,8 @@ fn lava_lakes_come_with_their_switch() {
 fn every_biomes_features_grow_on_flat_land() {
     let (lo, hi) = (IVec2::new(-1, -1), IVec2::new(1, 1));
     let mut floating = std::collections::BTreeMap::new();
-    for biome in BiomeName::all().filter(|b| b.generates_in_overworld()) {
+    let of_flat_land = |b: &BiomeName| b.overworld().is_some_and(|b| b.is_overworld() || b == Biome::TheVoid);
+    for biome in BiomeName::all().filter(of_flat_land) {
         let settings = FlatSettings { biome, features: true, ..bare(preset("overworld")) };
         let g = generator(SEED, settings.clone());
         let grown = changes(&g, &settings, lo, hi);

@@ -300,12 +300,22 @@ fn options_that_cannot_be_read_are_refused() {
         );
     }
     assert!(with(STRUCTURES_KEY, "no").contains("generate_structures"));
-    // Biomes the generator doesn't know yet, in words for the player.
-    let error =
-        with(TYPE_KEY, &WorldKind::SingleBiome(BiomeName::parse("nether_wastes").unwrap()).to_json().to_string());
-    assert_eq!(error, "world_type: this version can't generate an Overworld of the biome minecraft:nether_wastes");
-    let settings = FlatSettings { biome: BiomeName::parse("the_end").unwrap(), ..Default::default() };
-    assert!(WorldOptions::new(WorldKind::Flat(settings)).check().unwrap_err().contains("minecraft:the_end"));
+}
+
+/// Java's Single Biome screen lists the whole registry, the Nether, the End
+/// and The Void included, and so may a flat world name any of it.
+#[test]
+fn every_biome_can_be_an_overworlds_only_one() {
+    assert_eq!(BiomeName::all().count(), 68, "26.4.1's `worldgen/biome`");
+    for name in BiomeName::all() {
+        for kind in [WorldKind::SingleBiome(name), WorldKind::Flat(FlatSettings { biome: name, ..Default::default() })]
+        {
+            let options = WorldOptions::new(kind);
+            assert_eq!(options.check(), Ok(()), "{}", name.name());
+            assert_eq!(WorldOptions::from_text(&options.to_text()), Ok(options));
+        }
+        assert_eq!(name.overworld().map(|b| b.name()), Some(name.name()));
+    }
 }
 
 /// What a later version adds to a world's options may change its land, and

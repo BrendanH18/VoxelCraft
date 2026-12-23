@@ -399,17 +399,17 @@ fn each_flat_preset_reaches_the_world() {
         assert_eq!(options.kind, WorldKind::Flat(preset.settings.clone()), "{}", preset.id);
         assert_eq!(options.check(), Ok(()), "{}", preset.id);
     }
-    // A text with a biome this version can't make an Overworld of says so,
-    // and stays to be put right.
-    let Some(other) = BiomeName::all().find(|b| !b.generates_in_overworld()) else { return };
-    let mut stack = superflat(&mut host);
-    select_a_preset(&mut stack, &mut host);
-    let text = format!("minecraft:stone;{}", other.id());
-    retype(&mut stack, &mut host, &text);
-    click(&mut stack, &mut host, use_preset);
-    assert_eq!(stack.depth(), 5, "a message");
-    key(&mut stack, &mut host, KeyCode::Escape);
-    assert_eq!(shared(&mut stack, &mut host), text);
+    // Any of Java's biomes will do, another dimension's too.
+    for biome in BiomeName::all() {
+        let mut stack = superflat(&mut host);
+        select_a_preset(&mut stack, &mut host);
+        retype(&mut stack, &mut host, &format!("minecraft:stone;{}", biome.id()));
+        click(&mut stack, &mut host, use_preset);
+        assert_eq!(stack.depth(), 3, "{}", biome.id());
+        button(&mut stack, &mut host, 2);
+        let WorldKind::Flat(settings) = made(&mut stack, &mut host).options.kind else { panic!("{}", biome.id()) };
+        assert_eq!(settings.biome, biome);
+    }
 }
 
 /// `PresetFlatWorldScreen.fromString`: a text someone shared, over the preset
@@ -475,7 +475,7 @@ fn a_single_biome_is_searched_for_and_chosen() {
     click_held(&mut stack, &mut host, TYPE, SHIFT);
     click(&mut stack, &mut host, CUSTOMIZE);
     let every = rows(&stack, &host);
-    assert_eq!(every, BiomeName::all().filter(|b| b.generates_in_overworld()).count());
+    assert_eq!(every, BiomeName::all().count());
     // The search has the focus, and takes any case and any part of a name.
     typed(&mut stack, &mut host, "RRY gr");
     assert_eq!(rows(&stack, &host), 1);

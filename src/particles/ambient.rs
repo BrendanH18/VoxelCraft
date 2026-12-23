@@ -46,7 +46,7 @@ impl BiomeWindow {
         for (dz, row) in self.biomes.iter_mut().enumerate() {
             for (dx, b) in row.iter_mut().enumerate() {
                 let q = center + IVec2::new(dx as i32, dz as i32) - BIOME_REACH;
-                *b = world.generator.nether_biome(q.x * 4, q.y * 4).unwrap_or(NetherBiome::NetherWastes);
+                *b = world.generator.nether_biome_anywhere(q.x * 4, q.y * 4).unwrap_or(NetherBiome::NetherWastes);
             }
         }
     }
@@ -63,7 +63,8 @@ impl System {
         // R16: Java runs `animateTick` whatever the particle setting (its
         // sounds play on Minimal too); `animate_block` skips the particles.
         let center = center.floor().as_ivec3();
-        let nether = world.generator.dimension == crate::world::terrain::Dimension::Nether;
+        // The Nether's biomes have their air in the Overworld too.
+        let nether = world.generator.nether_biome_anywhere(center.x, center.z).is_some();
         if nether {
             self.biomes.update(world, center);
         }
@@ -1200,6 +1201,33 @@ mod tests {
         assert_eq!(heard([leaves, leaves, named("yellow_poplar_leaves")]), 0);
         let mixed = [with_leaf(leaves, Leaf::Persistent), with_leaf(leaves, Leaf::CutOff).with_water(true), leaves];
         assert!(heard(mixed) > 0);
+    }
+
+    /// v1.14 Track 15: a Nether biome's particles fill the air of an
+    /// Overworld made of it (`visual/ambient_particles` is the biome's), and
+    /// no other biome's Overworld.
+    #[test]
+    fn a_nether_biomes_air_comes_to_the_overworld() {
+        use crate::world::biome::Biome;
+        use crate::world::terrain::{Dimension, Generation, Generator};
+        use crate::world::world_type::{BiomeName, WorldKind, WorldOptions};
+        let air = |biome: Biome| {
+            let options = WorldOptions::new(WorldKind::SingleBiome(BiomeName::from(biome)));
+            let generator =
+                Generator::with_options(42, Dimension::Overworld, Generation::LATEST, std::sync::Arc::new(options));
+            let mut w = World::new_headless(std::sync::Arc::new(generator), Default::default(), 2);
+            w.load_test_column(glam::IVec2::ZERO, 64);
+            let mut system = System::new(7);
+            for _ in 0..20 {
+                system.animate_blocks(&w, DVec3::new(16.0, 100.0, 16.0), Setting::All);
+            }
+            system.pool.iter().map(|p| format!("{:?}", p.style)).collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(air(Biome::WarpedForest), ["WarpedSpore".to_string()].into());
+        assert_eq!(air(Biome::BasaltDeltas), ["WhiteAsh".to_string()].into());
+        for biome in [Biome::NetherWastes, Biome::TheEnd, Biome::TheVoid, Biome::Plains] {
+            assert_eq!(air(biome), [].into(), "{biome:?}");
+        }
     }
 
     #[test]

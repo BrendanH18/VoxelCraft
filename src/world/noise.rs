@@ -164,10 +164,30 @@ impl Perlin {
 
     /// 3D gradient noise, roughly in `[-1, 1]`.
     pub fn noise3(&self, x: f32, y: f32, z: f32) -> f32 {
+        self.noise3_along(x, y, z, |y| y)
+    }
+
+    /// Java's `SmearedPerlinNoise`: [`Perlin::noise3`] whose gradients start
+    /// again every `smear` on the way up through a cell.
+    pub fn noise3_smeared(&self, p: glam::Vec3, smear: f32) -> f32 {
+        self.noise3_along(p.x, p.y, p.z, |y| y - floor(y / smear + 1e-7).0 * smear)
+    }
+
+    /// Where octave `i` of this noise starts: whole cells apart, so that no
+    /// two see the same part of it, and somewhere inside a cell.
+    pub fn offset(&self, i: u8) -> glam::Vec3 {
+        let part = |n: u8| f32::from(i) * 17.0 + f32::from(self.perm[usize::from(i * 3 + n)]) / 256.0;
+        glam::Vec3::new(part(0), part(1), part(2))
+    }
+
+    /// Gradient noise with `along` for the height the gradients see in a cell.
+    #[inline(always)]
+    fn noise3_along(&self, x: f32, y: f32, z: f32, along: impl Fn(f32) -> f32) -> f32 {
         let ((xf, xi), (yf, yi), (zf, zi)) = (floor(x), floor(y), floor(z));
         let (xi, yi, zi) = ((xi & 255) as usize, (yi & 255) as usize, (zi & 255) as usize);
         let (x, y, z) = (x - xf, y - yf, z - zf);
         let (u, v, w) = (fade(x), fade(y), fade(z));
+        let y = along(y);
         let a = self.p(xi) + yi;
         let aa = self.p(a) + zi;
         let ab = self.p(a + 1) + zi;

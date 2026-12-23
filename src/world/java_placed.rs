@@ -272,6 +272,47 @@ pub(super) struct Overlay<'b, 'g> {
     /// v1.1 Track 6 (GEN-02c, generation 8): this Java chunk's ores, once
     /// its cave decoration reaches Java's `underground_ores` step.
     ores: Option<OreLayer>,
+    seen: Seen,
+}
+
+/// The blocks a decoration has read, in the box of three by three Java
+/// chunks round its own. Dripstone and ice clusters look at the same cells
+/// hundreds of thousands of times, most of all in a world that is one cave
+/// biome, and there the maps under them were most of the work. The box is
+/// made once a decoration has read enough to be worth it.
+struct Seen {
+    corner: IVec3,
+    reads: u32,
+    /// [`Seen::NONE`] where nothing was read yet.
+    cells: Vec<Block>,
+}
+
+impl Seen {
+    const NONE: Block = Block(u16::MAX);
+    const SIDE: i32 = 3 * JAVA_CELL;
+    const ENOUGH: u32 = 1 << 14;
+
+    fn new(cx: i32, cz: i32) -> Self {
+        let corner = IVec3::new((cx - 1) * JAVA_CELL, WORLD_MIN_Y, (cz - 1) * JAVA_CELL);
+        Self { corner, reads: 0, cells: Vec::new() }
+    }
+
+    fn slot(&self, p: IVec3) -> Option<usize> {
+        let l = p - self.corner;
+        let inside = (0..Self::SIDE).contains(&l.x)
+            && (0..Self::SIDE).contains(&l.z)
+            && (0..WORLD_MAX_Y - WORLD_MIN_Y).contains(&l.y);
+        (inside && !self.cells.is_empty())
+            .then(|| ((l.z * Self::SIDE + l.x) * (WORLD_MAX_Y - WORLD_MIN_Y) + l.y) as usize)
+    }
+
+    /// Counts a read, and makes the box when there have been enough.
+    fn count(&mut self) {
+        self.reads += 1;
+        if self.reads == Self::ENOUGH {
+            self.cells = vec![Self::NONE; (Self::SIDE * Self::SIDE * (WORLD_MAX_Y - WORLD_MIN_Y)) as usize];
+        }
+    }
 }
 
 /// v1.1 Track 6 (GEN-02c): a Java chunk's ores under its later cave
@@ -286,7 +327,8 @@ struct OreLayer {
 }
 
 impl<'b, 'g> Overlay<'b, 'g> {
-    fn new(base: &'b mut Base<'g>) -> Self {
+    /// The view of Java chunk (`cx`, `cz`)'s features.
+    fn new(base: &'b mut Base<'g>, cx: i32, cz: i32) -> Self {
         Self {
             base,
             now: FxHashMap::default(),
@@ -294,6 +336,7 @@ impl<'b, 'g> Overlay<'b, 'g> {
             order: Vec::new(),
             tops: FxHashMap::default(),
             ores: None,
+            seen: Seen::new(cx, cz),
         }
     }
 
@@ -312,6 +355,7 @@ impl<'b, 'g> Overlay<'b, 'g> {
     fn start_ores(&mut self, ores: Arc<ChunkVeins>) {
         self.ores =
             Some(OreLayer { ores, early: self.now.clone(), known: FxHashMap::default(), after: FxHashSet::default() });
+        self.seen.cells.fill(Seen::NONE);
     }
 
     /// The block at `p` once this chunk's ores ran over the terrain and
@@ -331,6 +375,17 @@ impl<'b, 'g> Overlay<'b, 'g> {
         b
     }
 
+    fn look(&mut self, p: IVec3) -> Block {
+        // v1.1 Track 6: under the ores until a later feature places here.
+        if self.ores.as_ref().is_some_and(|l| !l.after.contains(&p)) {
+            return self.ore_block(p);
+        }
+        match self.now.get(&p) {
+            Some(&b) => b,
+            None => self.base.block(p),
+        }
+    }
+
     fn end_stage(&mut self, stage: Stage, out: &mut Decoration) {
         let mut changes = Vec::new();
         for p in self.order.drain(..) {
@@ -347,14 +402,14 @@ impl<'b, 'g> Overlay<'b, 'g> {
 
 impl Level for Overlay<'_, '_> {
     fn get(&mut self, p: IVec3) -> Block {
-        // v1.1 Track 6: under the ores until a later feature places here.
-        if self.ores.as_ref().is_some_and(|l| !l.after.contains(&p)) {
-            return self.ore_block(p);
+        let Some(slot) = self.seen.slot(p) else {
+            self.seen.count();
+            return self.look(p);
+        };
+        if self.seen.cells[slot] == Seen::NONE {
+            self.seen.cells[slot] = self.look(p);
         }
-        match self.now.get(&p) {
-            Some(&b) => b,
-            None => self.base.block(p),
-        }
+        self.seen.cells[slot]
     }
 
     fn set(&mut self, p: IVec3, b: Block) {
@@ -370,6 +425,9 @@ impl Level for Overlay<'_, '_> {
             layer.after.insert(p);
         }
         self.now.insert(p, b);
+        if let Some(slot) = self.seen.slot(p) {
+            self.seen.cells[slot] = b;
+        }
         if crate::world::precipitation::motion_blocking(b) {
             let top = self.tops.entry((p.x, p.z)).or_insert((i32::MIN, i32::MIN));
             top.1 = top.1.max(p.y + 1);
@@ -821,7 +879,7 @@ impl Generator {
         let mut out = Decoration::default();
         let here = self.java_cell_biomes(base, cx, cz);
         let noise = Perlin::new(self.seed ^ SALT);
-        let mut level = Overlay::new(base);
+        let mut level = Overlay::new(base, cx, cz);
         // v1.10 Track 8 (generation 12): the surface group reads the Java
         // chunk's cave decoration under it, so `rooted_azalea_tree` and
         // the surface's features see the lush caves' moss, clay and vines
@@ -1242,11 +1300,11 @@ mod order_tests {
         let oak = jf::configured_named("oak").expect("oak");
         let p = IVec3::new(8, 200, 8);
         let mut base = Base::new(&g);
-        let mut level = Overlay::new(&mut base);
+        let mut level = Overlay::new(&mut base, 0, 0);
         level.set(p + IVec3::Y * 2, Block::MOSSY_COBBLESTONE);
         assert!(!jf::place(oak, &mut level, &mut Rng(2), p), "the oak meets the rock");
         let mut base = Base::new(&g);
-        let mut alone = Overlay::new(&mut base);
+        let mut alone = Overlay::new(&mut base, 0, 0);
         assert!(jf::place(oak, &mut alone, &mut Rng(2), p), "alone it grows");
         // A second oak's leaves leave the first one's logs alone.
         let first: Vec<IVec3> = alone.now.iter().filter(|(_, b)| b.is_log()).map(|(&q, _)| q).collect();

@@ -45,8 +45,12 @@ pub(super) fn blotch(p: Vec3, scale: f32, seed: u32) -> f32 {
 /// place and size doubled with it.
 pub(super) const fn jtex2(o: [f32; 3], s: [f32; 3], uv: [i16; 2]) -> Cuboid {
     let mut c = jtex(o, s, uv);
-    c.tex =
-        Some(skins::TexBox { uv: [uv[0] * 2, uv[1] * 2], size: [s[0] * 2.0, s[1] * 2.0, s[2] * 2.0], mirror: false });
+    c.tex = Some(skins::TexBox {
+        uv: [uv[0] * 2, uv[1] * 2],
+        size: [s[0] * 2.0, s[1] * 2.0, s[2] * 2.0],
+        mirror: false,
+        wrap: 0,
+    });
     c
 }
 

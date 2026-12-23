@@ -18,6 +18,11 @@ pub(super) fn decorate(generator: &Generator, cpos: IVec3, data: &mut ChunkData)
     if generator.dimension == Dimension::End || data.uniform().is_some() {
         return;
     }
+    // Of the biomes of other dimensions, these two list mushrooms at every
+    // height (`brown_mushroom_nether`, `red_mushroom_nether`).
+    if generator.foreign_biome().is_some_and(|b| !matches!(b, Biome::NetherWastes | Biome::BasaltDeltas)) {
+        return;
+    }
     let origin = cpos * CHUNK_SIZE_I;
     for attempt in 0..12 {
         let r = hash3(cpos.x, cpos.y, cpos.z, generator.seed ^ 0x4D55_5348 ^ attempt);

@@ -80,8 +80,8 @@ pub(super) fn generator_settings(text: &str) -> Result<Value, String> {
 /// `DedicatedServerProperties.WorldDimensionData.create`: the type of the
 /// world a server makes from its `level-type` and `generator-settings`. An
 /// id that is no world preset gives a Default world, and what is wrong with a
-/// flat world's settings is logged and left out. Only a biome the game can't
-/// generate is an error, which stops the server.
+/// flat world's settings is logged and left out. Only settings no world can
+/// have are an error, which stops the server.
 pub(super) fn from_server(level_type: &str, settings: &Value) -> Result<WorldKind, String> {
     let kind = WorldKind::preset(level_type).unwrap_or_else(|| {
         log::warn!("Failed to parse level-type {level_type}, defaulting to minecraft:normal");
@@ -106,6 +106,8 @@ pub(super) fn from_server(level_type: &str, settings: &Value) -> Result<WorldKin
     Ok(kind)
 }
 
+#[cfg(test)]
+mod noise_types_tests;
 #[cfg(test)]
 mod superflat;
 #[cfg(test)]

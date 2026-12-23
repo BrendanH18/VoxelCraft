@@ -20,7 +20,6 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 
 use super::biome::Biome;
-use super::nether_biome::NetherBiome;
 use super::terrain::Dimension;
 
 pub mod flat;
@@ -134,10 +133,7 @@ impl StructureSets {
 }
 
 /// A biome by its Java id. A Single Biome or flat world may name any of
-/// Java's biomes, and the game keeps them in different types (the
-/// Overworld's, the Nether's, and the End's five by name alone), so this
-/// holds the name and [`BiomeName::overworld`] and [`BiomeName::nether`]
-/// give the type where there is one.
+/// Java's biomes, the Nether's and the End's among them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct BiomeName(&'static str);
 
@@ -165,18 +161,9 @@ impl BiomeName {
         format!("minecraft:{}", self.0)
     }
 
+    /// The biome as an Overworld has it. Every name has one.
     pub fn overworld(self) -> Option<Biome> {
         Biome::ALL.into_iter().find(|b| b.name() == self.0)
-    }
-
-    pub fn nether(self) -> Option<NetherBiome> {
-        NetherBiome::ALL.into_iter().find(|b| b.name() == self.0)
-    }
-
-    /// Whether the Overworld can generate as this biome alone. Track 15 adds
-    /// the Nether's and the End's here as it teaches the generator them.
-    pub fn generates_in_overworld(self) -> bool {
-        self.overworld().is_some()
     }
 }
 
@@ -359,16 +346,8 @@ impl WorldOptions {
 
     /// Whether the game can generate this world. The error is for the player.
     pub fn check(&self) -> Result<(), String> {
-        let biome = match &self.kind {
-            WorldKind::SingleBiome(b) => Some(*b),
-            WorldKind::Flat(settings) => {
-                settings.check()?;
-                Some(settings.biome)
-            }
-            _ => None,
-        };
-        if let Some(b) = biome.filter(|b| !b.generates_in_overworld()) {
-            return Err(format!("this version can't generate an Overworld of the biome {}", b.id()));
+        if let WorldKind::Flat(settings) = &self.kind {
+            settings.check()?;
         }
         // Block names of a mod can be long.
         if self.to_text().len() > MAX_TEXT {

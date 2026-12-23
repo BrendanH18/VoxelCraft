@@ -237,6 +237,10 @@ impl Dungeons {
     }
 
     fn near(&self, generator: &Generator, base: IVec3) -> Vec<Room> {
+        // Only the Overworld's biomes list monster rooms.
+        if generator.foreign_biome().is_some() {
+            return Vec::new();
+        }
         let lo = IVec2::new(base.x - REACH, base.z - REACH).div_euclid(IVec2::splat(CHUNK_SIZE_I));
         let hi = IVec2::new(base.x + CHUNK_SIZE_I - 1 + REACH, base.z + CHUNK_SIZE_I - 1 + REACH)
             .div_euclid(IVec2::splat(CHUNK_SIZE_I));

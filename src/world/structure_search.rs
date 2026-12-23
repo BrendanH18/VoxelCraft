@@ -22,11 +22,12 @@
 use glam::{IVec2, IVec3};
 
 use super::biome::Biome;
+use super::nether_biome::NetherBiome;
 use super::structure::Bounds;
 use super::temples::Kind;
 use super::terrain::{Dimension, Generator};
 use super::village::Style;
-use super::world_type::{StructureSet, WorldKind};
+use super::world_type::StructureSet;
 use super::{
     ancient_city, end_city, nether_complexes, nether_fossil, ruined_portal, trail_ruins, trial_chambers, village,
 };
@@ -147,24 +148,25 @@ impl Target {
     /// search that can't succeed ends at once: rings of regions without a
     /// single start would take minutes.
     fn possible(self, g: &Generator) -> bool {
+        if !g.allows(self.set()) {
+            return false;
+        }
+        // An Overworld of one biome has what that biome is tagged for, the
+        // Nether's and the End's structures among it.
+        if let Some(biome) = g.fixed_biome() {
+            return self.grows_in(biome);
+        }
         let dimension = match self {
             Self::Fortress | Self::Bastion | Self::NetherFossil => Dimension::Nether,
             Self::EndCity => Dimension::End,
             Self::RuinedPortal if g.dimension == Dimension::Nether => Dimension::Nether,
             _ => Dimension::Overworld,
         };
-        if g.dimension != dimension || !g.allows(self.set()) {
-            return false;
-        }
-        let only = match &g.options().kind {
-            WorldKind::SingleBiome(biome) => biome.overworld(),
-            WorldKind::Flat(settings) => settings.biome.overworld(),
-            _ => None,
-        };
-        only.filter(|_| dimension == Dimension::Overworld).is_none_or(|biome| self.grows_in(biome))
+        g.dimension == dimension
     }
 
-    /// Whether the Overworld biome is in its `#has_structure/…` tag.
+    /// Whether `biome`, one of any dimension's, is in its
+    /// `#has_structure/…` tag.
     fn grows_in(self, biome: Biome) -> bool {
         match self {
             Self::Temple(kind) => kind.allowed(biome),
@@ -176,10 +178,14 @@ impl Target {
             Self::AncientCity => ancient_city::allowed(biome),
             Self::TrailRuins => trail_ruins::allowed(biome),
             Self::TrialChambers => trial_chambers::allowed(biome),
-            Self::Mineshaft { mesa } => biome.is_badlands() == mesa,
+            Self::Mineshaft { mesa } => biome.is_overworld() && biome.is_badlands() == mesa,
             Self::BuriedTreasure => biome.is_beach(),
-            Self::Stronghold | Self::RuinedPortal => true,
-            Self::Fortress | Self::Bastion | Self::NetherFossil | Self::EndCity => false,
+            Self::Stronghold => biome.is_overworld(),
+            Self::RuinedPortal => biome.is_overworld() || biome.nether().is_some(),
+            Self::Fortress => biome.nether().is_some(),
+            Self::Bastion => biome.nether().is_some_and(|b| b != NetherBiome::BasaltDeltas),
+            Self::NetherFossil => biome == Biome::SoulSandValley,
+            Self::EndCity => matches!(biome, Biome::EndHighlands | Biome::EndMidlands),
         }
     }
 
@@ -194,16 +200,13 @@ impl Target {
             Self::Camp(biome) => g.temples.camp_in(g, biome, region),
             Self::Village(style) => g.villages.start_in(g, region, style),
             Self::Stronghold => None,
-            Self::Fortress => g.nether_gen()?.fortresses.start_in(region),
-            Self::Bastion => g.nether_gen()?.fortresses.bastions.start_in(region),
-            Self::NetherFossil => {
-                let nether = g.nether_gen()?;
-                nether.fossils.get(nether, region).map(|_| nether.fossils.start_chunk(region))
-            }
+            Self::Fortress => g.fortresses()?.start_in(region),
+            Self::Bastion => g.fortresses()?.bastions.start_in(region),
+            Self::NetherFossil => g.nether_fossil_start(region),
             Self::AncientCity => g.ancient_cities.stub(g, region).map(|_| g.ancient_cities.start_chunk(region)),
             Self::TrailRuins => g.trail_ruins.start_in(g, region),
             Self::TrialChambers => g.trial_chambers.start_in(g, region),
-            Self::EndCity => g.end()?.city_start(region),
+            Self::EndCity => g.end_city_start(region),
             Self::Mineshaft { mesa } => g.mineshafts.starts_as(g, region, mesa).then_some(region),
             Self::RuinedPortal => g.ruined_portals.get(g, region).map(|_| g.ruined_portals.start(region)),
             Self::BuriedTreasure => g.buried_treasure.valid(g, region).then_some(region),

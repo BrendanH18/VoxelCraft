@@ -385,7 +385,9 @@ impl RuinedPortals {
         None
     }
     fn build_variant(&self, g: &Generator, chunk: IVec2, variant: Variant) -> Option<Portal> {
-        let nether = g.dimension == Dimension::Nether;
+        // `has_structure/ruined_portal_nether` is `#is_nether`, in an
+        // Overworld made of one of its biomes too.
+        let nether = g.dimension == Dimension::Nether || g.foreign_biome().is_some_and(|b| b.nether().is_some());
         if (variant == Variant::Nether) != nether {
             return None;
         }
@@ -398,7 +400,7 @@ impl RuinedPortals {
         // it decorates the Java chunk holding their middle (see
         // `NetherGen::ruined_portals`), so here, where `nearest` asks, the
         // layout is enough.
-        if nether && g.generation >= Generation::V7 {
+        if g.dimension == Dimension::Nether && g.generation >= Generation::V7 {
             return Some(layout.unprocessed());
         }
         // Placement above used Java's base columns. Piece processors operate
@@ -438,7 +440,7 @@ impl RuinedPortals {
         let centre = piece.bounds.min + (piece.bounds.max - piece.bounds.min + IVec3::ONE) / 2;
         let center_col = (site.column)(centre.x, centre.z);
         let surface = center_col.top(s.placement == Placement::Ocean);
-        let min_y = if nether { 15 } else { site.min_y + 15 };
+        let min_y = site.min_y + 15;
         let height = t.size.y;
         let mut y = match s.placement {
             Placement::Nether => {

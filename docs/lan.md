@@ -160,7 +160,7 @@ and a command that needs to update the file fails.
 | `level-name` | `world` | The world's folder in `DIR`. |
 | `level-seed` | random | The seed of a new world: a number, or text hashed as the Create World screen hashes it. |
 | `level-type` | `minecraft:normal` | The type of a new world, by the id of Java's world preset: `minecraft:normal`, `minecraft:flat`, `minecraft:large_biomes`, `minecraft:amplified`, `minecraft:single_biome_surface` or `minecraft:debug_all_block_states`. Any other makes a `minecraft:normal` world and a warning in the log. |
-| `generator-settings` | `{}` | A flat world's layers, biome and structures, as Java's JSON has them. Mistakes in it are logged and left out, and without `layers` it is Java's own flat world (bedrock, two of dirt and grass, with villages and strongholds); text that is no JSON object keeps the server from starting, as in Java, and so does a biome the game can't generate. |
+| `generator-settings` | `{}` | A flat world's layers, biome and structures, as Java's JSON has them. Mistakes in it are logged and left out, and without `layers` it is Java's own flat world (bedrock, two of dirt and grass, with villages and strongholds); text that is no JSON object keeps the server from starting, as in Java. |
 | `generate-structures` | `true` | Off, a new world has no villages, strongholds, fortresses or other structures. |
 | `gamemode` | `survival` | The default game mode, set at every start: new players join in it. |
 | `force-gamemode` | `false` | On, every player joins in the default game mode, and `/defaultgamemode` moves everyone online. |

@@ -66,7 +66,6 @@ fn the_command_line_names_a_type() {
         ("default", "no world type default"),
         ("single_biome_surface=nowhere", "no biome nowhere"),
         ("amplified=2", "amplified takes no value"),
-        ("single_biome_surface=nether_wastes", "can't generate"),
     ] {
         let e = crate::parse_args_from(["--world-type", bad].map(String::from)).err().unwrap();
         assert!(e.starts_with("--world-type: ") && e.contains(why), "{bad}: {e}");
@@ -100,8 +99,10 @@ fn a_servers_type_is_read_as_javas() {
         json!({"biome": "nowhere", "layers": [{"block": "nope", "height": 1}, {"block": "dirt", "height": 2}]});
     let Ok(WorldKind::Flat(read)) = of("flat", settings) else { panic!("flat") };
     assert_eq!((read.to_text().as_str(), read.structures), ("2*minecraft:dirt;minecraft:plains", None));
-    let e = of("flat", json!({"biome": "minecraft:the_end", "layers": []})).unwrap_err();
-    assert_eq!(e, "generator-settings: this version can't generate an Overworld of the biome minecraft:the_end");
+    let Ok(WorldKind::Flat(read)) = of("flat", json!({"biome": "minecraft:the_end", "layers": []})) else {
+        panic!("flat")
+    };
+    assert_eq!(read.biome.name(), "the_end");
 }
 
 #[test]
@@ -212,8 +213,8 @@ fn a_default_world_says_nothing_of_its_options() {
     assert_eq!((listed.options, listed.bonus_chest), (Ok(WorldOptions::default()), false));
 }
 
-/// A world of a later version, or one whose biome this version can't
-/// generate, is refused before anything is written, on every way in.
+/// A world of a later version, or one of a biome this version doesn't
+/// know, is refused before anything is written, on every way in.
 #[test]
 fn a_world_that_cannot_be_read_stays_closed() {
     let f = Folder::new("unknown-options");
@@ -221,7 +222,7 @@ fn a_world_that_cannot_be_read_stays_closed() {
     for (key, value) in [
         (TYPE_KEY, r#"{"type":"minecraft:caves"}"#.to_string()),
         (TYPE_KEY, "flat".to_string()),
-        (TYPE_KEY, WorldKind::SingleBiome(BiomeName::parse("end_highlands").unwrap()).to_json().to_string()),
+        (TYPE_KEY, WorldKind::SingleBiome(BiomeName::PLAINS).to_json().to_string().replace("plains", "sky_isles")),
         (STRUCTURES_KEY, "maybe".to_string()),
     ] {
         Storage::new(&world).save(&level(&[("name", "Odd"), (key, &value)]), &[]).unwrap();
@@ -296,15 +297,16 @@ fn a_servers_world_reaches_its_guests() {
     assert_eq!(*options, sandy());
 }
 
-/// A server doesn't make a world it can't generate, or start on settings
-/// Java wouldn't read.
+/// v1.14 Track 15: every biome Java knows is one a server can name, the
+/// Nether's too.
 #[test]
-fn a_server_refuses_a_world_it_cannot_make() {
+fn a_server_makes_a_flat_world_of_a_nether_biome() {
     let f = Folder::new("server-refuses");
     let mut config = test_config(&f.0);
     config.level_type = "flat".into();
     config.generator_settings =
         json!({"biome": "minecraft:warped_forest", "layers": [{"block": "stone", "height": 1}]});
-    assert!(crate::app::server::open(&args(&["--server"]), config).is_none());
-    assert!(!f.0.join("world/level.txt").exists());
+    let host = crate::app::server::open(&args(&["--server"]), config).unwrap();
+    let WorldKind::Flat(settings) = &kind_of(&host).kind else { panic!("flat") };
+    assert_eq!(settings.to_text(), "minecraft:stone;minecraft:warped_forest");
 }

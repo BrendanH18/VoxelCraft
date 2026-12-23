@@ -888,9 +888,10 @@ impl Villages {
         }
         let at = self.candidate(region);
         let c = g.column(at.x, at.y);
-        // Land of noise under the sea is none of theirs; Java asks for no
-        // height, so that they stand on a flat world's water too.
-        if !g.is_flat() && c.height <= g.sea_level() {
+        // Where the sea has biomes of its own, land under it is none of
+        // theirs; Java asks for no height, so that they stand on the water of
+        // a world of one biome too.
+        if !g.dry_start(c.height) {
             return None;
         }
         Some((IVec3::new(at.x, surface(g, at.x, at.y) + 1, at.y), Style::of(c.biome)?))

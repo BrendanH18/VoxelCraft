@@ -88,11 +88,19 @@ pub(super) fn spot_ok<W: MobWorld + ?Sized>(
             && rng.next_int(3) != 0;
     }
     if kind.category() == MobCategory::Monster {
+        // These have rules of their own, without darkness, wherever their
+        // biome is.
+        let own = match kind {
+            MobKind::Blaze | MobKind::MagmaCube => Some(true),
+            MobKind::Piglin | MobKind::Hoglin | MobKind::ZombifiedPiglin => Some(below.name() != "nether wart block"),
+            MobKind::Ghast => Some(rng.next_int(20) == 0),
+            _ => None,
+        };
+        if let Some(ok) = own {
+            return ok && ground_ok(world, kind, cell);
+        }
         if rules.dimension != Dimension::Overworld {
             let light_ok = match kind {
-                MobKind::Blaze | MobKind::MagmaCube => true,
-                MobKind::Piglin | MobKind::Hoglin | MobKind::ZombifiedPiglin => below.name() != "nether wart block",
-                MobKind::Ghast => rng.next_int(20) == 0,
                 _ if rules.dimension == Dimension::Nether => world.block_light(cell) <= 7,
                 // End's monster_spawn_light_level is a constant 15.
                 _ => {

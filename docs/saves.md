@@ -290,8 +290,8 @@ Everything is by name, and blocks of mods can be layers. The options hold
 for all of the world's dimensions and never change: chunks nobody has changed
 aren't saved, so unexplored land depends on them as it does on the seed. The
 game, the dedicated server and Optimize World read them before they write
-anything. If one can't be read, names something this version doesn't know,
-has a setting it doesn't know or asks for a biome it can't generate, **the
+anything. If one can't be read, names something this version doesn't know, a
+biome for example, or has a setting it doesn't know, **the
 world doesn't open** and nothing in it is changed. The error says what is
 wrong. Re-Create says so too, instead of making another kind of world; from a
 world it can read it copies all three, whatever the type

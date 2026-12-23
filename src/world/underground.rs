@@ -90,7 +90,9 @@ pub(super) fn decorate(
             let (h, climate) = column(x, z);
             heights[x + z * CHUNK_SIZE] = h;
             max_h = max_h.max(h);
-            let deep = climate.erosion < super::deep_dark::MAX_EROSION;
+            // Lichen grows in a world that is deep dark everywhere (Java's
+            // biome lists it), unlike in the deep dark under other biomes.
+            let deep = climate.erosion < super::deep_dark::MAX_EROSION && generator.fixed_biome().is_none();
             deep_columns[x + z * CHUNK_SIZE] = deep;
             any_deep |= deep
                 && base.y <= super::deep_dark::TOP_Y
@@ -122,7 +124,11 @@ pub(super) fn decorate(
         // Java's fluid springs step comes before the vegetal decoration's
         // glow lichen.
         springs_v7(&mut ctx, blocks);
-        glow_lichen(&ctx, blocks);
+        // Java's ice caves list none, which shows in a world of them alone.
+        let one = generator.fixed_biome();
+        if one.is_none_or(|b| b.is_overworld() && b != super::biome::Biome::IceCaves) {
+            glow_lichen(&ctx, blocks);
+        }
     } else {
         glow_lichen(&ctx, blocks);
         springs(&ctx, blocks);
@@ -353,7 +359,9 @@ impl Spring {
     fn in_biome(self, biome: super::biome::Biome) -> bool {
         use super::biome::Biome::*;
         match self {
-            Spring::Water | Spring::Lava => biome != DeepDark,
+            Spring::Water => biome.is_overworld() && biome != DeepDark,
+            // The Nether's biomes list `spring_lava` too.
+            Spring::Lava => biome.is_overworld() && biome != DeepDark || biome.nether().is_some(),
             Spring::FrozenLava => matches!(biome, FrozenPeaks | Grove | JaggedPeaks | SnowySlopes),
         }
     }

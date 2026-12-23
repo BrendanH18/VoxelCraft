@@ -96,6 +96,15 @@ the parts Java sets in air (doors, stairs, the portal room), and a mineshaft
 leaves nothing at all
 ([v1.14](verification/2026-12-22-v1.14-track-14-superflat.md)).
 
+A Single Biome world has no set that has nothing to build in its biome, as in
+Java: a desert has villages, pyramids, outposts and strongholds, and no
+monuments. Its villages and outposts start over the sea as well, on the
+water's surface. A world of a Nether biome has fortresses, bastions and
+ruined portals in its Overworld, a soul sand valley fossils too, and one of
+End highlands or midlands has End cities
+([types](overworld-terrain.md#world-types-v114)). All of this goes for a
+Superflat world of such a biome as well.
+
 | Structure | Spacing / separation (Java chunks) | Salt | Biomes |
 |---|---:|---:|---|
 | Desert pyramid | 32 / 8 | 14357617 | Desert |

@@ -2829,7 +2829,7 @@ mod tests {
         assert!(matches!(Command::parse("locate biome plains").unwrap(), Command::LocateBiome(Biome::Plains)));
         assert!(matches!(
             Command::parse("locate biome minecraft:crimson_forest").unwrap(),
-            Command::LocateNetherBiome(crate::world::nether_biome::NetherBiome::CrimsonForest)
+            Command::LocateBiome(Biome::CrimsonForest)
         ));
         assert!(tab_complete("/gamemode surv").unwrap().starts_with("/gamemode survival"));
     }
