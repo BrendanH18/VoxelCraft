@@ -9,7 +9,7 @@
 
 use crate::content::fireworks;
 use crate::entity::attributes::{self, Operation};
-use crate::inventory::components::Payload;
+use crate::inventory::components::{Payload, Trim};
 use crate::inventory::extra::{self, shows};
 use crate::inventory::own::{self, Display, Modifier, SlotGroup};
 use crate::inventory::{Stack, components};
@@ -213,8 +213,8 @@ impl Lines {
             self.effects(contents.effects(), stack.potion_duration_scale());
         }
         self.song(stack);
-        if stack.trim.is_some() && shows(stack, "trim") {
-            self.trim(stack);
+        if let Some(trim) = stack.trim.filter(|_| shows(stack, "trim")) {
+            self.trim(trim);
         }
         let book = stack.item == Item::ENCHANTED_BOOK;
         if shows(stack, if book { "stored_enchantments" } else { "enchantments" }) {
@@ -274,7 +274,10 @@ impl Lines {
     /// paintings and spawners.
     fn item(&mut self, stack: &Stack, viewer: &Viewer) {
         if super::trim::template_pattern(stack.item).is_some() {
-            return self.trim(stack);
+            return self.template("armor_trim", "Armor", "Ingots & Crystals");
+        }
+        if stack.item == Item::NETHERITE_UPGRADE {
+            return self.template("netherite_upgrade", "Diamond Equipment", "Netherite Ingot");
         }
         let grey = |s: &mut Self, key: &str, english: &str| s.key(key, english, GRAY);
         match super::advanced_tooltip::item_java_id(stack.item).as_str() {
@@ -295,10 +298,30 @@ impl Lines {
         }
     }
 
-    fn trim(&mut self, stack: &Stack) {
-        for (line, [r, g, b]) in super::trim::tooltip_lines(stack) {
-            self.push(line, u32::from_be_bytes([0, r, g, b]));
+    /// `SmithingTemplateItem.appendHoverText`.
+    fn template(&mut self, kind: &str, applies_to: &str, ingredients: &str) {
+        let key = |end: &str| format!("item.minecraft.smithing_template{end}");
+        self.key(&key(""), "Smithing Template", GRAY);
+        self.push("", GRAY);
+        for (what, title, english) in
+            [("applies_to", "Applies to:", applies_to), ("ingredients", "Ingredients:", ingredients)]
+        {
+            self.key(&key(&format!(".{what}")), title, GRAY);
+            self.push(format!(" {}", lang::text(&key(&format!(".{kind}.{what}")), english)), BLUE);
         }
+    }
+
+    /// `ArmorTrim.addToTooltip`: the pattern and the material, both in the
+    /// material's colour.
+    fn trim(&mut self, trim: Trim) {
+        use super::trim::{material_colour, material_title, pattern_title};
+        let [r, g, b] = material_colour(trim.material);
+        let colour = u32::from_be_bytes([0, r, g, b]);
+        self.key("item.minecraft.smithing_template.upgrade", "Upgrade: ", GRAY);
+        let pattern = format!("trim_pattern.minecraft.{}", trim.pattern.name());
+        self.push(format!(" {}", lang::text(&pattern, pattern_title(trim.pattern))), colour);
+        let material = format!("trim_material.minecraft.{}", trim.material.name());
+        self.push(format!(" {}", lang::text(&material, material_title(trim.material))), colour);
     }
 
     /// `InstrumentComponent.addToTooltip`. The game's horns are named by

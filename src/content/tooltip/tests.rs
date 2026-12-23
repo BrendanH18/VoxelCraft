@@ -237,6 +237,24 @@ fn an_item_name_of_its_own_and_unbreakable() {
     check(&named, &PLAYER, &[("Unbreakable", BLUE)]);
 }
 
+/// `SmithingTemplateItem.appendHoverText` and `ArmorTrim.addToTooltip`.
+#[test]
+fn smithing_templates_say_what_they_go_on_and_trims_what_they_are() {
+    let template = |to, of| {
+        [("Smithing Template", GRAY), ("", GRAY), ("Applies to:", GRAY), (to, BLUE), ("Ingredients:", GRAY), (of, BLUE)]
+    };
+    let upgrade = Stack::new(Item::NETHERITE_UPGRADE, 1);
+    check(&upgrade, &PLAYER, &template(" Diamond Equipment", " Netherite Ingot"));
+    // `Items`: `Rarity.UNCOMMON`, as the plain trims.
+    assert_eq!(upgrade.rarity().color(), crate::text::YELLOW);
+    let ward = given("ward_armor_trim_smithing_template");
+    check(&ward, &PLAYER, &template(" Armor", " Ingots & Crystals"));
+    let boots = given("iron_boots[trim={pattern:\"silence\",material:\"amethyst\"}]");
+    // `TrimMaterials.AMETHYST` is #9A5CC6.
+    let trim = [("Upgrade: ", GRAY), (" Silence Armor Trim", 0x9A5CC6), (" Amethyst Material", 0x9A5CC6)];
+    assert_eq!(shown(&boots, &PLAYER)[..3], trim.map(|(t, c)| (t.to_owned(), c)));
+}
+
 /// `DecimalFormat("#.##")`.
 #[test]
 fn numbers_have_at_most_two_decimals() {
