@@ -36,6 +36,7 @@ pub(crate) fn flame(
     if s <= 0.0 {
         return;
     }
+    let start = out.glow_start();
     // The camera's yaw alone: local +Z points back at the viewer, +X to
     // their right.
     let back = -Vec3::new(forward.x, 0.0, forward.z).normalize_or(Vec3::Z);
@@ -77,6 +78,7 @@ pub(crate) fn flame(
         zo -= 0.03;
         ss += 1;
     }
+    out.unoutlined_since(start);
 }
 
 /// The `ss`th flame quad's material and layer at animation frame `frame`:

@@ -285,5 +285,7 @@ pub(super) fn beam(m: &Mob, camera: DVec3, out: &mut EntityMesh) {
     let rot = Quat::from_rotation_arc(Vec3::Z, delta / length);
     let origin = (start - camera).as_vec3();
     let c = cube([-0.025, -0.025, 0.0], [0.025, 0.025, length], [220, 110, 65], 0);
+    let start = out.glow_start();
     push_cuboid(out, &c, &|p| origin + rot * p, rot, ([255, 0, 0, 255], 255), ([255.0; 3], 0.0), 0.0);
+    out.unoutlined_since(start);
 }

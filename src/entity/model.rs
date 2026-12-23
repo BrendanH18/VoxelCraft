@@ -142,6 +142,9 @@ pub struct EntityMesh {
     glow_verts: Vec<EntityVertex>,
     glow_boxes: Vec<BoxInstance>,
     glow_skinned: Vec<skins::SkinnedBox>,
+    /// v1.14: what was drawn since the last entity and has no outline
+    /// ([`Self::unoutlined_since`]): where each starts and ends.
+    unoutlined: Vec<[GlowMark; 2]>,
     /// v1.0 gap track 6c: items held by players seen from outside and by
     /// mobs, drawn by the renderer's item model pass.
     held: Vec<HeldItemModel>,
@@ -199,6 +202,11 @@ impl GlowMark {
     pub fn in_color(self, rgb: [u8; 3]) -> Self {
         Self { rgb, ..self }
     }
+
+    /// Everything drawn before it, which only grows from one to the next.
+    fn total(&self) -> usize {
+        self.verts + self.translucent + self.boxes + self.skinned
+    }
 }
 
 impl EntityMesh {
@@ -219,6 +227,7 @@ impl EntityMesh {
         self.glow_verts.clear();
         self.glow_boxes.clear();
         self.glow_skinned.clear();
+        self.unoutlined.clear();
         self.held.clear();
     }
 
@@ -277,17 +286,42 @@ impl EntityMesh {
         }
     }
 
-    /// v0.15 Track D: when `glowing`, copies everything emitted since `mark`
-    /// into the outline geometry (`LivingEntity.isCurrentlyGlowing`).
-    pub fn glow_end(&mut self, mark: GlowMark, glowing: bool) {
-        if glowing {
-            let from = self.glow_lengths();
-            self.glow_verts.extend_from_slice(&self.verts[mark.verts.min(self.verts.len())..]);
-            self.glow_verts.extend_from_slice(&self.translucent[mark.translucent.min(self.translucent.len())..]);
-            self.glow_boxes.extend_from_slice(&self.boxes[mark.boxes.min(self.boxes.len())..]);
-            self.glow_skinned.extend_from_slice(&self.skinned[mark.skinned.min(self.skinned.len())..]);
-            self.tint_glow(from, mark.rgb);
+    /// v1.14: what was drawn since `start` hangs on an entity and has no
+    /// outline of its own: `SubmitNodeCollection` sends name tags, leads,
+    /// flames and custom geometry to no outline, and an `energySwirl` has
+    /// none.
+    fn unoutlined_since(&mut self, start: GlowMark) {
+        let end = self.glow_start();
+        if end.total() > start.total() {
+            self.unoutlined.push([start, end]);
         }
+    }
+
+    /// v0.15 Track D: when `glowing`, copies everything emitted since `mark`
+    /// into the outline geometry (`LivingEntity.isCurrentlyGlowing`), but for
+    /// what has none ([`Self::unoutlined_since`]).
+    pub fn glow_end(&mut self, mark: GlowMark, glowing: bool) {
+        let mut without = std::mem::take(&mut self.unoutlined);
+        if glowing {
+            let lengths = self.glow_lengths();
+            let mut from = mark;
+            for &[start, end] in without.iter().filter(|s| s[0].total() >= mark.total()) {
+                self.copy_glow(from, start);
+                from = end;
+            }
+            self.copy_glow(from, self.glow_start());
+            self.tint_glow(lengths, mark.rgb);
+        }
+        without.clear();
+        self.unoutlined = without;
+    }
+
+    /// Copies what was emitted between two marks into the outline geometry.
+    fn copy_glow(&mut self, from: GlowMark, to: GlowMark) {
+        self.glow_verts.extend_from_slice(&self.verts[from.verts..to.verts]);
+        self.glow_verts.extend_from_slice(&self.translucent[from.translucent..to.translucent]);
+        self.glow_boxes.extend_from_slice(&self.boxes[from.boxes..to.boxes]);
+        self.glow_skinned.extend_from_slice(&self.skinned[from.skinned..to.skinned]);
     }
 
     /// v1.1 Track 3: moves everything emitted since `mark` into the outline
@@ -2250,6 +2284,7 @@ pub fn build_lightning(bolts: &[super::lightning::Bolt], camera: DVec3, out: &mu
     }
 }
 fn charged_aura(m: &Mob, rel: Vec3, time: f32, out: &mut EntityMesh) {
+    let start = out.glow_start();
     // Moving electric ribs keep the original creeper model visible.
     for i in 0..8 {
         let angle = time * 2. + i as f32 * std::f32::consts::TAU / 8.;
@@ -2258,6 +2293,7 @@ fn charged_aura(m: &Mob, rel: Vec3, time: f32, out: &mut EntityMesh) {
         let at = rel + Vec3::new(c * 0.5, -0.05, s * 0.5);
         push_cuboid(out, &rib, &|p| at + p, Quat::IDENTITY, ([255, 255, 0, 255], 255), ([255.; 3], 0.), i as f32);
     }
+    out.unoutlined_since(start);
 }
 /// Deterministic original motes for lingering area-effect clouds.
 pub fn build_clouds(clouds: &[super::lingering::Cloud], camera: DVec3, out: &mut EntityMesh) {
