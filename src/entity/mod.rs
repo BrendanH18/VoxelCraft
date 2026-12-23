@@ -3750,7 +3750,7 @@ impl Entities {
         // v1.14 leftovers: what only a spectator's crosshair finds.
         use passing::Passing;
         let passing = watched.and_then(|k| if let targets::Key::Passing(p) = k { Some(p) } else { None });
-        let charge = passing.and_then(|p| if let Passing::WindCharge(i) = p { Some(i) } else { None });
+        let charge = passing.and_then(|p| if let Passing::Thrown(i) = p { Some(i) } else { None });
         for run in all_but(charge, self.thrown.len()) {
             model::build_thrown(&self.thrown[run], camera, alpha, &mut self.mesh);
         }
@@ -3808,7 +3808,7 @@ impl Entities {
         }
         // v1.0 R15b: a burning armor stand's flame (`displayFireAnimation`)
         // over its 0.5 by 1.975 box.
-        for d in self.decor.iter().filter(|d| d.burning()) {
+        for d in self.decor.iter().enumerate().filter(|&(i, d)| d.burning() && decor != Some(i)).map(|(_, d)| d) {
             let rel = (d.previous_pos.lerp(d.pos, alpha) - camera).as_vec3();
             let size = (decor::STAND_SHAPE.half_width as f32 * 2.0, decor::STAND_SHAPE.height as f32);
             let sky = (d.sky_light.clamp(0.0, 1.0) * 255.0) as u8;

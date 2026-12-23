@@ -53,6 +53,7 @@ impl Server<'_> {
                 let Some(at) = placement(here.world, here.entities, key) else { return false };
                 (Target::Entity(level, key), at.pos)
             }
+            Seen::TooFar => return false,
         };
         // `isWithinBounds`: nothing beyond the world border.
         if !here.world.border.contains_block(pos.floor().as_ivec3()) {

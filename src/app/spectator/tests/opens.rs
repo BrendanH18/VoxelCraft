@@ -21,14 +21,14 @@ fn ahead(seat: bool) -> IVec3 {
 
 /// The screen the use button opened, which is closed again.
 #[derive(Debug, PartialEq)]
-enum Opened {
+pub(super) enum Opened {
     Nothing,
     Slots(C),
     Lectern,
 }
 
 impl World {
-    fn use_ahead(&mut self, seat: bool) -> Opened {
+    pub(super) fn use_ahead(&mut self, seat: bool) -> Opened {
         if !seat {
             self.game.press(A::Use);
             if self.game.inventory_open {
@@ -48,7 +48,7 @@ impl World {
         }
     }
 
-    fn close(&mut self, seat: bool) {
+    pub(super) fn close(&mut self, seat: bool) {
         if seat {
             self.game.pads.close_screen_of(&self.seat);
         } else if self.game.inventory_open {

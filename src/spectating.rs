@@ -60,6 +60,10 @@ impl Watched {
 pub enum Seen<P> {
     Player(P),
     Entity(Key),
+    /// One before the block but beyond `entityInteractionRange`:
+    /// `LocalPlayer.filterHitResult` makes it a miss, so there is nothing
+    /// under the crosshair, not even that block.
+    TooFar,
 }
 
 /// `Entity.isPickable`: what a crosshair stops at. Items, orbs and arrows
@@ -75,7 +79,7 @@ pub fn pickable(key: Key) -> bool {
 /// `Projectile.getPickRadius`: how much bigger than its box a crosshair
 /// finds an entity.
 fn pick_radius(key: Key) -> f64 {
-    let flies = matches!(key, Key::Passing(Passing::Fireball(_) | Passing::Bullet(_) | Passing::WindCharge(_)));
+    let flies = matches!(key, Key::Passing(Passing::Fireball(_) | Passing::Bullet(_) | Passing::Thrown(_)));
     if flies { 1.0 } else { 0.0 }
 }
 
@@ -139,11 +143,11 @@ fn root_of(entities: &Entities, key: Key) -> Option<u32> {
     }
 }
 
-/// `Minecraft.crosshairPickEntity`: the entity `me` looks at, within reach
-/// and not behind the block it looks at. `others` are the other players in
-/// the level. The look starts in the head of whatever `me` sees through,
-/// which `ProjectileUtil.getEntityHitResult` leaves out, with all it rides
-/// with.
+/// `LocalPlayer.pick`: the entity `me` looks at, before the block it looks
+/// at; [`Seen::TooFar`] when that one is out of reach. `others` are the
+/// other players in the level. The look starts in the head of whatever `me`
+/// sees through, which `ProjectileUtil.getEntityHitResult` leaves out, with
+/// all it rides with.
 pub fn seen<'a, P>(
     world: &World,
     entities: &Entities,
@@ -158,13 +162,13 @@ pub fn seen<'a, P>(
         None => others.iter().find(|o| watched(o.1)).and_then(|o| root_vehicle(entities, None, o.1.player.vehicle)),
     };
     let (eye, dir) = (me.player.eye(), me.player.forward().as_dvec3());
-    let mut reach = me.entity_reach();
-    if let Some(hit) = me.block_hit(world) {
-        reach = reach.min(hit.point.distance(eye));
-    }
+    // It looks as far as the longer of the two reaches.
+    let within = me.entity_reach();
+    let longest = me.block_reach().max(within);
+    let reach = world.raycast_hit(eye, dir, longest).map_or(longest, |hit| hit.point.distance(eye));
     let mut nearest: Option<(f64, Seen<P>)> = None;
     let mut meet = |min: DVec3, max: DVec3, what: Seen<P>, root: Option<u32>| {
-        if let Some(at) = ray_aabb(eye, dir, min, max).filter(|&at| at <= reach)
+        if let Some(at) = ray_aabb(eye, dir, min, max).filter(|&at| at < reach)
             && nearest.as_ref().is_none_or(|(best, _)| at < *best)
             && (together.is_none() || root != together)
         {
@@ -176,6 +180,14 @@ pub fn seen<'a, P>(
         // `getEntitySectionStorage`'s search: nothing far off is asked for
         // its box.
         let Some(at) = placement(world, entities, key) else { continue };
+        // `SulfurCube.canBePickedFromInside`: not with a block in it.
+        if let Key::Mob(i) = key
+            && entities.mobs[i].sulfur_has_block()
+            && at.aabb.0.cmple(eye).all()
+            && at.aabb.1.cmpgt(eye).all()
+        {
+            continue;
+        }
         if at.aabb.0.cmple(eye + room).all() && at.aabb.1.cmpge(eye - room).all() {
             let more = DVec3::splat(pick_radius(key));
             meet(at.aabb.0 - more, at.aabb.1 + more, Seen::Entity(key), root_of(entities, key));
@@ -191,7 +203,7 @@ pub fn seen<'a, P>(
     {
         nearest = Some((at, Seen::Entity(dragon)));
     }
-    nearest.map(|(_, what)| what)
+    nearest.map(|(at, what)| if at < within { what } else { Seen::TooFar })
 }
 
 /// Whose part a dragon's box is.

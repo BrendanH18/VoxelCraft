@@ -13,14 +13,14 @@ use crate::world::end;
 use crate::world::terrain::Dimension;
 use voxelcraft::entity::MobKind;
 
-const REFUSED: &str = "Unable to teleport. The other side is not generated yet.";
+pub(super) const REFUSED: &str = "Unable to teleport. The other side is not generated yet.";
 
 /// The cell the host looks at.
 fn ahead() -> IVec3 {
     (HOST + DVec3::new(2.0, 1.0, 0.0)).floor().as_ivec3()
 }
 
-fn wait(what: &str, mut ready: impl FnMut() -> bool) {
+pub(super) fn wait(what: &str, mut ready: impl FnMut() -> bool) {
     let until = Instant::now() + Duration::from_secs(120);
     while !ready() {
         assert!(Instant::now() < until, "{what}");
@@ -29,7 +29,7 @@ fn wait(what: &str, mut ready: impl FnMut() -> bool) {
 }
 
 /// The host's trip ends once its ground is in.
-fn arrive(game: &mut Game) {
+pub(super) fn arrive(game: &mut Game) {
     wait("the host arrives", || {
         game.world.set_player_centers(&[game.session.player.pos]);
         game.world.update_background();
@@ -53,11 +53,11 @@ fn build_nether_portal(game: &mut Game) -> IVec3 {
 }
 
 impl World {
-    fn message(&self) -> Option<String> {
+    pub(super) fn message(&self) -> Option<String> {
         self.game.view.bar.shown(0.0).map(|(text, _)| text.to_string())
     }
 
-    fn click(&mut self) {
+    pub(super) fn click(&mut self) {
         self.game.press(A::Use);
         self.game.use_button(false);
     }

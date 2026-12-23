@@ -23,7 +23,7 @@ impl World {
     }
 
     /// How much the host's HUD (or the seat's) draws.
-    fn drawn(&mut self, seat: bool) -> usize {
+    pub(super) fn drawn(&mut self, seat: bool) -> usize {
         if !seat {
             return self.game.build_ui(Instant::now()).0.len();
         }
@@ -31,7 +31,7 @@ impl World {
         self.game.follower_ui(&self.seat, bot, (1280, 720), Instant::now()).len()
     }
 
-    fn outlined(&self, seat: bool) -> bool {
+    pub(super) fn outlined(&self, seat: bool) -> bool {
         let who = seat.then_some(self.seat.as_str());
         let session = who.map_or(&self.game.session, |name| &self.game.agents.players[name].agent.session);
         self.game.spectator_outline(session, who)

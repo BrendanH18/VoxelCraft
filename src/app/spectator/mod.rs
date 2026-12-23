@@ -356,8 +356,8 @@ impl Game {
     }
 
     /// A spectator's use button, `who` as above: whether nothing is left
-    /// for its hands, because a player stands before what they would open
-    /// or the click was a portal's ([`portals`]).
+    /// for its hands, because a player or something out of reach is before
+    /// what they would open or the click was a portal's ([`portals`]).
     pub(super) fn spectator_use(&mut self, who: Option<&str>) -> bool {
         let session = match who {
             None => &self.session,
@@ -370,7 +370,7 @@ impl Game {
             return false;
         }
         match self.spectator_sees(session, who) {
-            Some(Seen::Player(())) => true,
+            Some(Seen::Player(()) | Seen::TooFar) => true,
             Some(Seen::Entity(_)) => false,
             None => self.spectator_click_portal(who),
         }
@@ -379,7 +379,7 @@ impl Game {
     /// The entity or player `session`'s crosshair is on; `me` is `None`
     /// for the keyboard player.
     fn spectator_sees(&self, session: &PlayerSession, me: Option<&str>) -> Option<Seen<()>> {
-        let host = (self.has_host() && me.is_some()).then_some(&self.session);
+        let host = (self.host_here() && me.is_some()).then_some(&self.session);
         let agents = self.agents.players.iter().filter(|(n, b)| b.active && Some(n.as_str()) != me);
         let others = host.into_iter().chain(agents.map(|(_, b)| &b.agent.session)).map(|s| ((), s));
         spectating::seen(&self.world, &self.mobs.entities, session, others)
@@ -390,7 +390,7 @@ impl Game {
     pub(super) fn spectator_crosshair(&self, session: &PlayerSession, me: Option<&str>) -> bool {
         match self.spectator_sees(session, me) {
             Some(Seen::Entity(key)) => spectating::menu_vehicle(&self.mobs.entities, key).is_some(),
-            Some(Seen::Player(())) => false,
+            Some(Seen::Player(()) | Seen::TooFar) => false,
             None => self.spectator_block(session),
         }
     }

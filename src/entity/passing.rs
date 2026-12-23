@@ -8,7 +8,6 @@ use glam::DVec3;
 
 use super::Entities;
 use super::targets::{Placement, boxed};
-use super::thrown::Kind;
 use crate::datapack::game_tags::{EntityTag, entity_id};
 use crate::world::falling::{FALLING_SHAPE, FallingBlock};
 
@@ -18,7 +17,9 @@ pub enum Passing {
     /// A ghast's, unless a data pack changes `#redirectable_projectile`.
     Fireball(usize),
     Bullet(usize),
-    WindCharge(usize),
+    /// A wind charge, or any other of `Entities::thrown` that a data pack
+    /// put in the tag.
+    Thrown(usize),
     /// In the world's own list ([`crate::world::World::falling_blocks`]).
     Falling(usize),
     /// A dragon of `Entities::wild_dragons`.
@@ -57,17 +58,12 @@ impl Entities {
         // data pack put in it.
         let tagged = |id, java| entity_id(EntityTag::RedirectableProjectile, id).unwrap_or(java);
         let (large, small) = (tagged("fireball", true), tagged("small_fireball", false));
-        let (wind, breeze) = (tagged("wind_charge", true), tagged("breeze_wind_charge", true));
         let balls = self.fireballs.iter().enumerate().filter(move |(_, f)| if f.is_large() { large } else { small });
-        let charges = self.thrown.iter().enumerate().filter(move |(_, t)| match t.kind {
-            Kind::WindCharge => wind,
-            Kind::BreezeWindCharge => breeze,
-            _ => false,
-        });
+        let thrown = self.thrown.iter().enumerate().filter(|(_, t)| t.kind.redirectable());
         balls
             .map(|(i, _)| Passing::Fireball(i))
             .chain((0..self.shulker_bullets.len()).map(Passing::Bullet))
-            .chain(charges.map(|(i, _)| Passing::WindCharge(i)))
+            .chain(thrown.map(|(i, _)| Passing::Thrown(i)))
             .chain((0..falling.len()).map(Passing::Falling))
             .chain((0..self.wild_dragons.dragons.len()).map(Passing::Dragon))
     }
@@ -89,14 +85,23 @@ impl Entities {
                 let at = cube(b.pos, super::shulker::BULLET_SIZE, flight_rotation(b.vel));
                 Sight { at, before: b.previous_pos, number: b.watch, kind: "shulker_bullet" }
             }
-            Passing::WindCharge(i) => {
+            Passing::Thrown(i) if !self.thrown.get(i)?.kind.is_wind() => {
+                let t = &self.thrown[i];
+                // `Projectile.updateRotation`: along its flight, as arrows.
+                let v = t.vel;
+                let rotation = [v.x.atan2(v.z).to_degrees(), v.y.atan2(v.x.hypot(v.z)).to_degrees()];
+                // The game keeps its middle.
+                let down = DVec3::Y * (t.kind.size() / 2.0);
+                let at = cube(t.pos - down, t.kind.size(), rotation);
+                Sight { at, before: t.previous_pos - down, number: t.watch, kind: t.kind.java_id() }
+            }
+            Passing::Thrown(i) => {
                 let t = self.thrown.get(i)?;
                 // `AbstractWindCharge.makeBoundingBox`: 0.15 lower than
                 // where it is, which is also where its eyes are.
                 let aabb = boxed(t.pos - DVec3::Y * 0.15, 0.3125, 0.3125);
                 let at = Placement { pos: t.pos, rotation: flight_rotation(t.vel), aabb, eye_height: 0.0 };
-                let kind = if t.kind == Kind::WindCharge { "wind_charge" } else { "breeze_wind_charge" };
-                Sight { at, before: t.previous_pos, number: t.watch, kind }
+                Sight { at, before: t.previous_pos, number: t.watch, kind: t.kind.java_id() }
             }
             Passing::Falling(i) => {
                 let f = falling.get(i)?;

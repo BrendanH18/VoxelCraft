@@ -530,14 +530,15 @@ impl Game {
     }
 
     /// `Hud.extractVehicleHealth`: a living mount's hearts, right to left in
-    /// the place of the hunger. False without one.
-    fn mount_hearts_ui(&self, ui: &mut Ui, hud: &HudPlayer, right: f32, y: f32) -> bool {
+    /// the place of the hunger, ten to a row. Returns the rows; none
+    /// without a mount.
+    fn mount_hearts_ui(&self, ui: &mut Ui, hud: &HudPlayer, right: f32, y: f32) -> u32 {
         const ICON: f32 = 9.0;
         const STEP: f32 = 8.0;
-        let mount = hud.vehicle.and_then(|id| self.mobs.entities.mount(id));
-        let Some(m) = mount.filter(|m| crate::entity::mounts::equine(m.kind)) else { return false };
-        let Some(s) = &m.mount else { return false };
-        for i in 0..(s.max_health / 2.).floor() as u32 {
+        let Some(m) = hud.vehicle.and_then(|id| self.mobs.entities.mount(id)) else { return 0 };
+        // `getVehicleMaxHearts`.
+        let hearts = ((m.max_health() + 0.5) as u32 / 2).min(30);
+        for i in 0..hearts {
             let layer = match (m.health.ceil() as u32).saturating_sub(i * 2) {
                 0 => tex::HEART_EMPTY,
                 1 => tex::HEART_HALF,
@@ -546,7 +547,7 @@ impl Game {
             let (x, up) = (right - 1. - ICON - (i % 10) as f32 * STEP, (i / 10) as f32 * 10.);
             ui.icon(x, y - up, ICON, layer, [1., 0.75, 0.55, 1.]);
         }
-        true
+        hearts.div_ceil(10)
     }
 
     /// Hearts above the left half of the hotbar and air bubbles above the
@@ -592,7 +593,8 @@ impl Game {
             }
         }
 
-        if !self.mount_hearts_ui(ui, hud, right, y) {
+        let mount_rows = self.mount_hearts_ui(ui, hud, right, y);
+        if mount_rows == 0 {
             // Hunger, right to left; drumsticks shiver when nearly empty.
             let half_food = v.hunger.food.ceil() as u32;
             let starving = v.hunger.food <= 0.0;
@@ -607,10 +609,12 @@ impl Game {
             }
         }
 
-        // Air bubbles sit above the hunger bar.
+        // Air bubbles sit above the hunger bar, or all of the mount's rows
+        // (`Hud.getAirBubbleYLine`).
         if hud.underwater || v.air < MAX_AIR {
+            let air_y = y - mount_rows.max(1) as f32 * 10.0;
             for i in 0..v.bubbles().min(AIR_BUBBLES) {
-                ui.icon(right - 1.0 - ICON - i as f32 * STEP, y - 10.0, ICON, tex::BUBBLE, WHITE);
+                ui.icon(right - 1.0 - ICON - i as f32 * STEP, air_y, ICON, tex::BUBBLE, WHITE);
             }
         }
     }

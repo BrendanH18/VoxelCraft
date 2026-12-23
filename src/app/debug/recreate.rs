@@ -11,7 +11,7 @@ use crate::world::block::Block;
 use voxelcraft::agent::PermissionLevel;
 use voxelcraft::entity::PlayerId;
 use voxelcraft::nbt::{Compound, Tag};
-use voxelcraft::spectating::{Seen, seen};
+use voxelcraft::spectating::{self, Seen, seen};
 
 /// `BlockStateParser.serialize`: the id and every property, by name.
 fn state_text(id: &str, properties: &[(&str, String)]) -> String {
@@ -51,8 +51,10 @@ impl Game {
             }
             Seen::Entity(key) => {
                 let e = &self.mobs.entities;
-                Some((format!("minecraft:{}", e.target_type(key)), e.target_placement(key)?.pos))
+                let kind = spectating::kind(&self.world, e, key);
+                Some((format!("minecraft:{kind}"), spectating::placement(&self.world, e, key)?.pos))
             }
+            Seen::TooFar => None,
         }
     }
 
@@ -92,7 +94,7 @@ impl Game {
     }
 
     #[cfg(test)]
-    pub(super) fn recreate_for_test(&mut self) -> Option<(String, &'static str)> {
+    pub(in crate::app) fn recreate_for_test(&mut self) -> Option<(String, &'static str)> {
         self.recreate_command()
     }
 }

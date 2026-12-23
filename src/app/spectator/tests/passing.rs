@@ -32,7 +32,7 @@ fn put(game: &mut Game, key: Key, at: DVec3) {
             e.apply_replica_extras(&serde_json::json!({"shulker_bullets": [place]}));
         }
         // The second of the two, behind a snowball nothing picks.
-        Key::Passing(Passing::WindCharge(_)) => e.thrown.extend([charge(Kind::Snowball), charge(Kind::WindCharge)]),
+        Key::Passing(Passing::Thrown(_)) => e.thrown.extend([charge(Kind::Snowball), charge(Kind::WindCharge)]),
         Key::Passing(Passing::Falling(_)) => {
             let corner = feet - DVec3::new(0.5, 0.0, 0.5);
             game.world.set_falling_replica([(Block::SAND, corner, corner)]);
@@ -61,7 +61,7 @@ const ALL: [Key; 7] = [
     Key::Crystal(0),
     Key::Passing(Passing::Fireball(0)),
     Key::Passing(Passing::Bullet(0)),
-    Key::Passing(Passing::WindCharge(1)),
+    Key::Passing(Passing::Thrown(1)),
     Key::Passing(Passing::Falling(0)),
     Key::Passing(Passing::Dragon(0)),
 ];
@@ -88,7 +88,7 @@ impl World {
 
     /// How much of a view through `through` is entities, the blocks among
     /// them and their shadows.
-    fn drawn_through(&mut self, through: Option<Key>) -> [usize; 3] {
+    pub(super) fn drawn_through(&mut self, through: Option<Key>) -> [usize; 3] {
         let e = &mut self.game.mobs.entities;
         e.seen_through = through;
         let mesh = e.mesh(&self.game.world.maps, HOST, Vec3::X, 100.0, 0.0, 1.0);
@@ -118,7 +118,7 @@ fn a_click_sees_through_whatever_the_crosshair_stops_at() {
             (w.session(seat).player.yaw, w.session(seat).player.pitch) = (0.0, 0.0);
             put(&mut w.game, key, start + DVec3::new(2.4, 1.62, 0.0));
             let all = w.drawn_through(None);
-            if let Key::Passing(Passing::WindCharge(i)) = key {
+            if let Key::Passing(Passing::Thrown(i)) = key {
                 // The snowball before it.
                 let charges = w.game.mobs.entities.thrown.split_off(i);
                 others = w.drawn_through(None);
@@ -167,7 +167,7 @@ fn only_what_is_pickable_can_be_seen_through() {
     assert_eq!(w.game.session.camera, None, "too far to the side");
     w.game.mobs.entities.thrown.push(thrown(Kind::BreezeWindCharge, at + DVec3::Y * 1.1));
     w.attack(false);
-    assert_eq!(w.through(false), Some(Key::Passing(Passing::WindCharge(2))));
+    assert_eq!(w.through(false), Some(Key::Passing(Passing::Thrown(2))));
 }
 
 /// The view ends by itself when sand lands and when TNT blows up, and stays
