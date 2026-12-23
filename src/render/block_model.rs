@@ -1123,4 +1123,63 @@ mod tests {
             assert!(v.translucent.iter().all(|vert| is_pattern_layer(vert.layer)));
         }
     }
+
+    fn placed(block: Block, transform: glam::Mat4, overlay: crate::entity::model::Overlay) -> BlockModel {
+        placed_model(&crate::entity::model::PlacedBlock {
+            block,
+            transform,
+            sky_light: 0.5,
+            block_light: 0.25,
+            overlay,
+        })
+    }
+
+    /// v1.14 Track 19: a block an entity shows goes where the entity's own
+    /// transform puts it, is shaded by the way each face looks then, and
+    /// takes the overlay on every face.
+    #[test]
+    fn a_placed_block_goes_where_it_is_put() {
+        use crate::entity::model::Overlay;
+        let mut masks = super::super::hand::SpriteMasks::default();
+        // Lying on its side, three quarters size, two blocks off.
+        let at = glam::Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0))
+            * glam::Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2)
+            * glam::Mat4::from_scale(Vec3::splat(0.75));
+        let v = vertices(&[placed(Block::TNT, at, Overlay::White(1.0))], DVec3::new(5.0, 60.0, 5.0), 0.0, &mut masks);
+        assert_eq!((v.opaque.len(), v.translucent.len()), (36, 0));
+        for v in &v.opaque {
+            let [x, y, z] = v.pos;
+            assert!((1.25 - 1e-5..=2.0 + 1e-5).contains(&x) && (-1e-5..=0.75 + 1e-5).contains(&y), "{:?}", v.pos);
+            assert!((-1e-5..=0.75 + 1e-5).contains(&z));
+            assert_eq!((v.light[0], v.light[2], v.tint[3]), (0.5, 0.25, Overlay::White(1.0).byte()));
+        }
+        // What was its top looks west now, and one of its sides up.
+        let shade = |axis: usize, to: f32| {
+            let mut faces = v.opaque.chunks(3).filter(|t| t.iter().all(|v| (v.pos[axis] - to).abs() < 1e-5));
+            faces.next().unwrap()[0].light[1]
+        };
+        assert!((shade(0, 1.25) - FACE_SHADE[0]).abs() < 1e-4 && (shade(1, 0.75) - FACE_SHADE[2]).abs() < 1e-4);
+        let plain = vertices(&[placed(Block::TNT, at, Overlay::None)], DVec3::ZERO, 0.0, &mut masks).opaque;
+        assert!(plain.iter().all(|v| v.tint[3] == 255));
+    }
+
+    #[test]
+    #[ignore = "a measurement"]
+    fn time_five_hundred_placed_blocks() {
+        use crate::entity::model::Overlay;
+        let mut masks = super::super::hand::SpriteMasks::default();
+        for block in [Block::CHEST.with_facing(Facing::North), Block::TNT, Block::RED_MUSHROOM] {
+            let models: Vec<_> = (0..500)
+                .map(|i| placed(block, glam::Mat4::from_translation(Vec3::X * i as f32), Overlay::None))
+                .collect();
+            let mut best = std::time::Duration::MAX;
+            let mut count = 0;
+            for _ in 0..200 {
+                let start = std::time::Instant::now();
+                count = std::hint::black_box(vertices(&models, DVec3::ZERO, 0.0, &mut masks)).opaque.len();
+                best = best.min(start.elapsed());
+            }
+            println!("500 placed {block:?}: {:.0} us, {count} vertices", best.as_secs_f64() * 1e6);
+        }
+    }
 }

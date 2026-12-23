@@ -86,18 +86,23 @@ fn canvas(v: u8, w: i32, h: i32, x: i32, y: i32) -> Rgba {
             }
         }
         2 => {
-            // A figure against a dark ground, lit from the left.
-            let (dx, dy) = ((fx - 0.5) * 2.2, (fy - 0.45) * 1.6);
-            let head = dx * dx + (dy - 0.45).powi(2) * 3.0;
-            let shoulder = 0.55 - dy * 0.3;
-            if head < 0.12 {
-                let face = mix([214, 170, 140], [120, 80, 66], (dx * 2.2 + 0.3).clamp(0.0, 0.7));
-                if dy > 0.56 - dx * 0.1 { mix(palette(12), [30, 22, 18], 0.4) } else { face }
-            } else if dx.abs() < shoulder && dy < 0.2 {
-                let cloth = mix(palette(9), [24, 20, 24], (dx * 1.1 + 0.25).clamp(0.0, 0.6));
-                if (dx * 9.0).fract().abs() < 0.12 { mix(cloth, [10, 10, 14], 0.25) } else { cloth }
+            // A figure against a dark ground, lit from the left, as large
+            // as the canvas's shorter side lets it be.
+            let r = w.min(h) as f32 * 0.17;
+            let (dx, dy) = ((px - w as f32 * 0.5) / r, (py - h as f32 * 0.68) / r);
+            let head = dx.hypot(dy * 0.82);
+            let shoulder = (1.1 + (-1.4 - dy) * 1.9).min(2.4 + (-1.4 - dy) * 0.12);
+            if head < 1.0 {
+                let face = mix([214, 170, 140], [120, 80, 66], (dx * 0.4 + 0.25).clamp(0.0, 0.7));
+                if dy > 0.42 - dx * 0.25 { mix(palette(12), [30, 22, 18], 0.4) } else { face }
+            } else if dy < -1.4 && dx.abs() < shoulder {
+                let cloth = mix(palette(9), [24, 20, 24], (dx * 0.22 + 0.2).clamp(0.0, 0.6));
+                let collar = dx.abs() < 0.7 && dy > -2.0;
+                if collar { mix(cloth, [240, 236, 224], 0.6) } else { cloth }
+            } else if dy < 0.0 && dx.abs() < 0.45 {
+                mix([190, 146, 118], [110, 72, 60], 0.35 + dx * 0.4)
             } else {
-                let halo = (1.0 - (head * 1.4).min(1.0)) * 0.45;
+                let halo = (1.0 - head / 4.0).max(0.0) * 0.6;
                 mix(palette(10).map(|c| c / 2), palette(10), halo)
             }
         }

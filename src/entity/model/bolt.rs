@@ -7,14 +7,21 @@ use super::*;
 use crate::enchant::JavaRandom;
 use crate::entity::lightning::Bolt;
 
-/// (0.45, 0.45, 0.5) at three tenths.
-const LIGHT: [u8; 4] = [115, 115, 128, 77];
+/// Java's (0.45, 0.45, 0.5).
+const LIGHT: [u8; 3] = [115, 115, 128];
+/// Each box's alpha, from the innermost out. Java gives all four 0.3 and
+/// adds them to the colour on the screen, so where all four lie over each
+/// other it is brighter by half of white. Added as light, the same four
+/// steps, over a storm's dark sky, take more of it the further in they are.
+const ALPHAS: [u8; 4] = [255, 233, 199, 159];
+/// How many runs [`runs`] gives for each box: the trunk's and two branches'.
+const RUNS: usize = 8 + 3 + 3;
 
 pub fn build_lightning(bolts: &[Bolt], camera: DVec3, out: &mut EntityMesh) {
     for b in bolts.iter().filter(|b| b.visible()) {
         let base = (b.pos - camera).as_vec3();
-        for (a, r0, c, r1) in runs(b.seed) {
-            run(base + a, r0, base + c, r1, out);
+        for (i, (a, r0, c, r1)) in runs(b.seed).enumerate() {
+            run(base + a, r0, base + c, r1, ALPHAS[i / RUNS], out);
         }
     }
 }
@@ -61,11 +68,12 @@ fn runs(seed: u64) -> impl Iterator<Item = (Vec3, f32, Vec3, f32)> {
 }
 
 /// The four sides of one run that face the camera (the origin).
-fn run(low: Vec3, r0: f32, high: Vec3, r1: f32, out: &mut EntityMesh) {
+fn run(low: Vec3, r0: f32, high: Vec3, r1: f32, alpha: u8, out: &mut EntityMesh) {
+    let light = [LIGHT[0], LIGHT[1], LIGHT[2], alpha];
     for [(rx, rz), (lx, lz)] in
         [[(-1.0, -1.0), (1.0, -1.0)], [(1.0, -1.0), (1.0, 1.0)], [(1.0, 1.0), (-1.0, 1.0)], [(-1.0, 1.0), (-1.0, -1.0)]]
     {
-        let at = |p: Vec3, r: f32, x: f32, z: f32| (p + Vec3::new(x * r, 0.0, z * r), LIGHT);
+        let at = |p: Vec3, r: f32, x: f32, z: f32| (p + Vec3::new(x * r, 0.0, z * r), light);
         let [a, b, c, d] = [at(low, r0, rx, rz), at(high, r1, rx, rz), at(high, r1, lx, lz), at(low, r0, lx, lz)];
         if (b.0 - a.0).cross(c.0 - a.0).dot(a.0) < 0.0 {
             skins::blended::ray(out, [a, b, c]);
@@ -85,7 +93,7 @@ mod tests {
     fn a_bolt_is_javas_trunk_and_two_branches() {
         for seed in [0, 7, u64::MAX, 0x1234_5678_9ABC_DEF0] {
             let all = runs(seed).collect::<Vec<_>>();
-            assert_eq!(all.len(), 4 * (8 + 3 + 3));
+            assert_eq!(all.len(), 4 * RUNS);
             let trunk = &all[..8];
             assert_eq!(trunk[0].2, Vec3::new(trunk[0].2.x, 128.0, trunk[0].2.z));
             assert!(trunk.windows(2).all(|w| w[0].0 == w[1].2), "each run starts where the last ends");
@@ -93,7 +101,7 @@ mod tests {
             assert_eq!(all[8].2, trunk[1].2, "a branch leaves the trunk at 112");
             assert_eq!(all[11].2, trunk[2].2, "and another at 96");
             assert_eq!((all[8].1, all[8].3), (0.1, 0.1), "branches keep their width");
-            for (inner, outer) in all.iter().zip(&all[14..]) {
+            for (inner, outer) in all.iter().zip(&all[RUNS..]) {
                 assert_eq!((inner.0, inner.2), (outer.0, outer.2));
                 assert!(outer.1 > inner.1);
             }
@@ -110,8 +118,10 @@ mod tests {
         build_lightning(&e.lightning, DVec3::new(0.0, 66.0, 0.0), &mut out);
         assert!(out.is_empty() && out.boxes().is_empty());
         let verts = out.translucent();
-        assert!(!verts.is_empty() && verts.len() < 4 * 14 * 4 * 6, "only the sides that show");
-        assert!(verts.iter().all(|v| v.torch[1] == skins::blended::BLENDED_MATERIAL && v.color == LIGHT));
+        assert!(!verts.is_empty() && verts.len() < 4 * RUNS * 4 * 6, "only the sides that show");
+        assert!(verts.iter().all(|v| v.torch[1] == skins::blended::BLENDED_MATERIAL && v.color[..3] == LIGHT));
+        let alphas = verts.iter().map(|v| v.color[3]).collect::<std::collections::BTreeSet<_>>();
+        assert!(alphas.iter().rev().eq(&ALPHAS), "each box its own, the innermost most");
         let near = verts.iter().map(|v| (Vec3::from_array(v.pos) - Vec3::new(20.0, -2.0, 5.0)).length());
         assert!(near.fold(f32::MAX, f32::min) < 1.0);
     }

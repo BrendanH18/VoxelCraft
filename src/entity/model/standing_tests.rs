@@ -71,6 +71,44 @@ fn time_five_hundred_of_each() {
     }
 }
 
+/// What [`Entities::settle`] adds to a view of 500 carts on rails, stands
+/// and large paintings.
+#[test]
+#[ignore = "a measurement"]
+fn time_settling_five_hundred_of_each() {
+    let mut w = World::new_headless(Arc::new(Generator::new(3)), Default::default(), 2);
+    for (x, z) in [(-1, 0), (0, 0), (-1, 1), (0, 1)] {
+        w.insert_chunk(IVec3::new(x, 2, z), Arc::new(ChunkData::Uniform(Block::AIR)), false);
+    }
+    let cart = |e: &mut Entities, p: DVec3| {
+        let id = e.minecarts.len() as u32;
+        e.minecarts.push(Minecart::new(id, CartKind::Rideable, p + DVec3::Y * 0.0625));
+    };
+    let decor = |e: &mut Entities, line: String| e.decor.push(Decor::deserialize(&line).unwrap());
+    let carts = crowd(cart);
+    for c in &carts.minecarts {
+        w.place_by_command(c.pos.floor().as_ivec3(), Block::RAIL, true);
+    }
+    let scenes = [
+        ("minecarts on rails", carts),
+        ("armour stands", crowd(|e, p| decor(e, format!("S,{},{},{},0,-,-,-,-", p.x, p.y, p.z)))),
+        (
+            "4x4 paintings",
+            crowd(|e, p| decor(e, format!("P,{},{},{},0,1,pointer", p.x.floor(), p.y.floor(), p.z.floor()))),
+        ),
+    ];
+    for (name, mut e) in scenes {
+        let mut best = std::time::Duration::MAX;
+        for _ in 0..200 {
+            let start = std::time::Instant::now();
+            e.settle(&w, DVec3::new(0.0, 66.0, 0.0), 0.5);
+            best = best.min(start.elapsed());
+        }
+        assert_eq!(e.minecarts.iter().filter(|c| c.rail.is_some()).count(), e.minecarts.len());
+        println!("settling 500 {name}: {:.0} us", best.as_secs_f64() * 1e6);
+    }
+}
+
 /// A little ground at y 139 with nothing over it.
 fn world() -> World {
     let mut w = World::new_headless(Arc::new(Generator::new(3)), Default::default(), 2);
