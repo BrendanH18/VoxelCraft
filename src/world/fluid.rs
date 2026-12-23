@@ -10,12 +10,14 @@
 //! Rules (for each fluid on its own; lava's speed, reach and levels are
 //! `lava`'s):
 //! - Fluid falls into air (or weaker flowing fluid of its kind) below it.
-//! - Fluid that can't fall spreads sideways, losing one level per block
-//!   (lava two outside the Nether) from the 0 of sources and landed falling
-//!   fluid down to level 7. Like Minecraft, it prefers directions leading to
-//!   the nearest drop it can reach within 4 blocks of the cell beside it
-//!   (lava 2 outside the Nether).
-//! - Flowing fluid that loses its feeder dries up one level per tick.
+//! - Fluid that can't fall, or that falls with three sources beside it,
+//!   spreads sideways, losing one level per block (lava two outside the
+//!   Nether) from the 0 of sources and falling fluid down to level 7. Like
+//!   Minecraft, it goes only toward the nearest drop it can reach within 4
+//!   blocks of the cell beside it (lava 2 outside the Nether).
+//! - Flowing fluid is as deep as its deepest neighbour lets it be, whether
+//!   that one spreads itself or falls (`getNewLiquid`). With no feeder left
+//!   it dries up one level per tick.
 //! - Flowing water with two or more source neighbours on a solid or source
 //!   floor becomes a source (infinite water). Lava has no such rule.
 //! - What Java's `#washed_away_by_fluids` holds (plants, torches, carpets,
@@ -296,6 +298,11 @@ impl World {
         let mut relight = false;
         for (p, b) in changes {
             let Some(old) = self.get_block(p).filter(|&cur| cur != b) else { continue };
+            // A change before this one can have broken what the water was to
+            // fill: it isn't put back.
+            if b.is_waterlogged() && old != b.with_water(false) {
+                continue;
+            }
             if self.edit(p, b, false) {
                 // R16c: level event 1501 (`LiquidBlock.fizz`, `LavaFluid.fizz`):
                 // lava hardening by water, or water under lava turning to
@@ -323,10 +330,12 @@ impl World {
                     self.settle(p);
                     relight = true;
                 }
-                // `ConcretePowderBlock.updateShape` beside the water.
-                if b.is_water() {
+                // `ConcretePowderBlock.updateShape` beside the water, a
+                // block's that it filled too.
+                if b.holds_water() {
                     self.solidify_nearby_powder(p);
                 }
+                self.wake_hanging(p, true);
                 self.wake_fluids(p);
             }
         }
@@ -404,18 +413,41 @@ impl World {
         waterlog::flow_passes(|q| self.block_or_void(q), p, o)
     }
 
-    /// The level the fluid `b` at `p` pushes into its horizontal neighbours,
-    /// or `None` if it doesn't spread sideways (it's another fluid, it's
-    /// falling instead, or it's flowing fluid resting on more of itself).
-    fn spread_level(&self, p: IVec3, b: Block, fluid: Fluid) -> Option<u8> {
-        if b.fluid() != Some(fluid) || self.can_fall(p, fluid) {
-            return None;
-        }
-        if b != fluid.source() && self.cell(p - IVec3::Y).fluid() == Some(fluid) && self.passes(p, IVec3::NEG_Y) {
-            return None;
-        }
-        let level = b.fluid_level()? + self.flow_of(fluid).drop_off;
+    /// The level fluid beside `b` has from it (`getAmount() - getDropOff`),
+    /// or `None` if that leaves nothing or `b` isn't `fluid`.
+    fn level_beside(&self, b: Block, fluid: Fluid) -> Option<u8> {
+        let level = b.fluid_level().filter(|_| b.fluid() == Some(fluid))? + self.flow_of(fluid).drop_off;
         (level <= Fluid::MAX_LEVEL).then_some(level)
+    }
+
+    /// `FlowingFluid.getNewLiquid`: what the fluid around it makes of flowing
+    /// fluid at `p`. A source between two others, whatever is above; then
+    /// falling fluid under more of it; then what the deepest neighbour gives,
+    /// even one that falls itself.
+    fn new_liquid(&self, p: IVec3, fluid: Fluid) -> Block {
+        let mut sources = 0;
+        let mut best: Option<u8> = None;
+        for o in HORIZONTAL {
+            let n = self.cell(p + o);
+            if n.fluid() != Some(fluid) || !self.passes(p, o) {
+                continue;
+            }
+            sources += usize::from(n == fluid.source());
+            if let Some(l) = self.level_beside(n, fluid) {
+                best = Some(best.map_or(l, |b| b.min(l)));
+            }
+        }
+        let converts = match fluid {
+            Fluid::Water => self.rules.water_source_conversion,
+            Fluid::Lava => self.rules.lava_source_conversion,
+        };
+        if converts && sources >= 2 && self.source_floor(p, fluid) {
+            fluid.source()
+        } else if self.cell(p + IVec3::Y).fluid() == Some(fluid) && self.passes(p, IVec3::Y) {
+            fluid.falling()
+        } else {
+            best.map_or(Block::AIR, |l| fluid.flowing(l))
+        }
     }
 
     /// v1.14 Track 8: level event 1501 at `p`, smoke and all.
@@ -466,36 +498,7 @@ impl World {
         // Non-source fluid re-derives its state from its surroundings.
         let mut state = b;
         if b != source {
-            let above = self.cell(p + IVec3::Y);
-            let new = if above.fluid() == Some(fluid) && self.passes(p, IVec3::Y) {
-                fluid.falling()
-            } else {
-                let mut sources = 0;
-                let mut best: Option<u8> = None;
-                for o in HORIZONTAL {
-                    let n = self.cell(p + o);
-                    if n.fluid() != Some(fluid) || !self.passes(p, o) {
-                        continue;
-                    }
-                    if n == source {
-                        sources += 1;
-                    }
-                    if let Some(l) = self.spread_level(p + o, n, fluid) {
-                        best = Some(best.map_or(l, |b| b.min(l)));
-                    }
-                }
-                let converts = match fluid {
-                    Fluid::Water => self.rules.water_source_conversion,
-                    Fluid::Lava => self.rules.lava_source_conversion,
-                };
-                if converts && sources >= 2 && self.source_floor(p, fluid) {
-                    source
-                } else if let Some(l) = best {
-                    fluid.flowing(l)
-                } else {
-                    Block::AIR
-                }
-            };
+            let new = self.new_liquid(p, fluid);
             if new != b {
                 Self::propose(changes, p, new);
                 state = new;
@@ -505,12 +508,18 @@ impl World {
             return;
         }
 
-        // Fall first; fluid that can fall doesn't spread sideways.
+        // `spread`: fluid that can fall doesn't spread sideways, unless three
+        // sources feed it (`sourceNeighborCount`), nor does flowing fluid on
+        // more of itself (`isWaterHole`).
         if self.can_fall(p, fluid) {
             Self::propose(changes, p - IVec3::Y, fluid.falling());
+            if HORIZONTAL.into_iter().filter(|&o| self.cell(p + o) == source).count() < 3 {
+                return;
+            }
+        } else if state != source && self.cell(p - IVec3::Y).fluid() == Some(fluid) && self.passes(p, IVec3::NEG_Y) {
             return;
         }
-        let Some(level) = self.spread_level(p, state, fluid) else { return };
+        let Some(level) = self.level_beside(state, fluid) else { return };
         let target = fluid.flowing(level);
         let open = |q: IVec3| {
             let n = self.cell(q);
@@ -518,7 +527,9 @@ impl World {
             (!n.is_fluid() || weaker) && holds_flow(n)
         };
         let dirs: Vec<IVec3> = HORIZONTAL.into_iter().filter(|&o| open(p + o) && self.passes(p, o)).collect();
-        let preferred = if dirs.len() > 1 { self.directions_to_drop(p, fluid) } else { 0 };
+        // `getSpread` weighs the sides that are wet already too: with the way
+        // to a drop filled, nothing goes the other way.
+        let preferred = if dirs.is_empty() { 0 } else { self.directions_to_drop(p, fluid) };
         for (i, o) in HORIZONTAL.iter().enumerate() {
             let chosen = if preferred == 0 { dirs.contains(o) } else { preferred & (1 << i) != 0 };
             if chosen && dirs.contains(o) {

@@ -85,4 +85,6 @@ pub(super) fn takes_fluid(b: Block) -> bool {
 }
 
 #[cfg(test)]
+mod review_tests;
+#[cfg(test)]
 mod tests;

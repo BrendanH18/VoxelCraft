@@ -130,7 +130,7 @@ const COVERAGE: &[(&str, &str)] = &[
     ("core.dispenser.SpawnEggItemBehavior.execute", "absent: no spawn eggs"),
     ("server.level.ServerPlayer.die", "posted: sculk player_vitals"),
     ("world.entity.Entity.applyMovementEmissionAndPlaySound", "posted: sculk player_moved, sculk_events (swim)"),
-    ("world.entity.Entity.checkFallDamage", "posted: sculk player_moved, sculk_events (hit_ground)"),
+    ("world.entity.Entity.checkFallDamage", "posted: sculk player_moved, sculk_events, step_falling (hit_ground)"),
     ("world.entity.Entity.doWaterSplashEffect", "posted: sculk player_moved, sculk_events (splash)"),
     ("world.entity.Entity.dropAllLeashConnections", "posted: leash shear_leashes"),
     ("world.entity.Entity.interact", "posted: leash boats use_boat_leash (unleashing a boat); mobs entity_use_event"),

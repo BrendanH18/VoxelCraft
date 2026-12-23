@@ -11,6 +11,7 @@ use glam::{DVec3, IVec3};
 
 use super::World;
 use super::block::{Block, Facing, Shaped, StateSet};
+use super::vibration::{EventSource, GameEvent};
 use super::{waterlog, yielding};
 use crate::physics::{CollisionContext, EntityBox};
 
@@ -54,6 +55,14 @@ pub struct FallingBlock {
     /// It touched a cobweb this tick, which slows its next move to a crawl
     /// (`Entity.stuckSpeedMultiplier`; not saved, as in Java).
     webbed: bool,
+    /// It has touched water, after which no fall counts for it: nothing
+    /// clears `EntityFluidInteraction`'s `touchedWhileMoving` for a falling
+    /// block (not saved, as in Java).
+    doused: bool,
+    /// An anvil worn out by a landing whose cell a piston held: it breaks
+    /// once the piston is done (`cancelDrop`). Only for those two ticks, so
+    /// not saved.
+    worn_out: bool,
 }
 
 impl FallingBlock {
@@ -77,6 +86,8 @@ impl FallingBlock {
             resting: false,
             time: 0,
             webbed: false,
+            doused: false,
+            worn_out: false,
         }
     }
 
@@ -135,7 +146,7 @@ impl FallingBlock {
         let valid = (block.has_gravity()
             || crate::mods::content::owns_state(block.0)
             || super::scaffolding::is_scaffolding(block)
-            || super::overworld_blocks::dripstone_of(block.canonical()).is_some())
+            || super::speleothem::of(block).is_some())
             && pos.is_finite()
             && speed.is_finite()
             && f.hurt.is_finite()
@@ -171,6 +182,15 @@ pub fn is_portal_cell(b: Block) -> bool {
 
 /// `WebBlock.entityInside`'s hold on a move.
 const WEB_SPEED: DVec3 = DVec3::new(0.25, 0.05, 0.25);
+
+/// `Entity.onInsideBlock`: a fall starts anew in `b`
+/// (`#fall_damage_resetting`: what is climbed, sweet berries, cobwebs).
+fn resets_fall(b: Block) -> bool {
+    use crate::datapack::game_tags::{BlockTag, block_or};
+    block_or(BlockTag::FallDamageResetting, b, || {
+        b.is_climbable() || matches!(b.base(), Block::COBWEB | super::overworld_blocks::SWEET_BERRY_BUSH)
+    })
+}
 
 /// What a falling block's tick comes to ([`World::step_falling`]).
 enum Step {
@@ -373,6 +393,7 @@ impl World {
         self.update_chorus(p);
         loop {
             self.wake_fluids(p);
+            self.wake_hanging(p, false);
             let Some(b) = self.get_block(p) else { return };
             if b.has_gravity()
                 && !super::archaeology::owns(b.0)
@@ -401,6 +422,32 @@ impl World {
                 Some(a) if a.has_gravity() && yielding::free(b) => p = above,
                 _ => return,
             }
+        }
+    }
+
+    /// `FallingBlock.updateShape`: a change at `p` has the blocks that fall
+    /// beside and under it, which may hang in the air as generation leaves
+    /// them, look below in two ticks (the dragon egg in five). `above` takes
+    /// in the one over it, which [`World::settle`] drops itself.
+    pub(super) fn wake_hanging(&mut self, p: IVec3, above: bool) {
+        if self.remote {
+            return;
+        }
+        let sides = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::NEG_Y];
+        for at in sides.into_iter().chain(above.then_some(IVec3::Y)).map(|d| p + d) {
+            if let Some(b) = self.get_block(at).filter(|b| b.has_gravity())
+                && self.block_or_void(at - IVec3::Y).is_some_and(yielding::free)
+            {
+                self.schedule_redstone(at, if b == Block::DRAGON_EGG { 5 } else { 2 }, 0);
+            }
+        }
+    }
+
+    /// `FallingBlock.tick`: with nothing under it by now, it falls, and what
+    /// rested on it after it.
+    pub(super) fn hanging_tick(&mut self, p: IVec3) {
+        if self.block_or_void(p - IVec3::Y).is_some_and(yielding::free) {
+            self.settle(p);
         }
     }
 
@@ -496,6 +543,7 @@ impl World {
     /// as Java's entities tick: what one lands as is there for the next.
     pub fn tick_falling(&mut self, dt: f64) {
         self.clear_stalactite_hits();
+        self.redstone.fell_through.clear();
         let falling = std::mem::take(&mut self.falling);
         let solids = std::mem::take(&mut self.falling_solids);
         let mut kept = Vec::with_capacity(falling.len());
@@ -542,6 +590,12 @@ impl World {
         let Some(on_ground) = moved else { return Step::Falls };
         self.falling_inside_blocks(f, start);
         let half = DVec3::new(0.5, 0.0, 0.5);
+        // `Entity.checkFallDamage`: heard as it hits the ground, unless its
+        // fall came to nothing (water). One at rest in a portal has been.
+        if on_ground && !f.resting && f.from_y > f.pos.y {
+            let on = self.fell_on(f);
+            self.emit_game_event(f.pos + half, GameEvent::HitGround, EventSource::NONE, on);
+        }
         let mut cell = (f.pos + half).floor().as_ivec3();
         let powder = f.block.concrete_powder_color().is_some();
         let mut in_water = powder && self.get_block(cell).is_some_and(Block::holds_water);
@@ -638,6 +692,34 @@ impl World {
         Some(floor.is_some())
     }
 
+    /// The block `f` came down on (`getOnPosLegacy`): the one 0.2 under it, or
+    /// the fence or wall that reaches up to it from the cell below.
+    fn fell_on(&self, f: &FallingBlock) -> Option<Block> {
+        let at = (f.pos + DVec3::new(0.5, -0.2, 0.5)).floor().as_ivec3();
+        let b = self.get_block(at)?;
+        if b != Block::AIR {
+            return Some(b);
+        }
+        let fence = self.get_block(at - IVec3::Y)?;
+        let mut holds = false;
+        boxes(self, at - IVec3::Y, fence, context_of(f), |_, hi| holds |= (hi.y - f.pos.y).abs() < 1.0e-6);
+        holds.then_some(fence)
+    }
+
+    /// How far `f` fell for the block it landed on (`Block.fallOn`): two and
+    /// a half further on a stalagmite's tip, half as far on a bed or a shelf
+    /// mushroom, and nowhere in powder snow.
+    pub(super) fn fall_distance_on_landing(&self, f: &FallingBlock) -> f64 {
+        let fell = f.from_y - f.pos.y;
+        match self.fell_on(f) {
+            _ if fell <= 0.0 => 0.0,
+            Some(super::scaffolding::POWDER_SNOW) => 0.0,
+            Some(b) if super::speleothem::stalagmite_tip(b) => fell + super::speleothem::STALAGMITE_FALL_EXTRA,
+            Some(b) if b.is_bed() || super::gen5_blocks::shelf_of(b).is_some() => fell * 0.5,
+            _ => fell,
+        }
+    }
+
     /// `applyEffectsFromBlocks` after a move from `start`: what the cells it
     /// touched on the way do to it, and it to them.
     fn falling_inside_blocks(&mut self, f: &mut FallingBlock, start: DVec3) {
@@ -645,21 +727,42 @@ impl World {
         let (a, b) = (FALLING_SHAPE.aabb(start + half), f.aabb());
         let (min, max) = (a.0.min(b.0), a.1.max(b.1));
         let (lo, hi) = ((min + 1.0e-5).floor().as_ivec3(), (max - 1.0e-5).floor().as_ivec3());
+        // Its middle's way, which the blocks that stop a fall ask for.
+        let middle = (f.pos + half).floor().as_ivec3();
+        let top = start.y.max(f.pos.y);
+        let mut pressed = false;
         for y in lo.y..=hi.y {
             for z in lo.z..=hi.z {
                 for x in lo.x..=hi.x {
                     let p = IVec3::new(x, y, z);
-                    match self.get_block(p) {
-                        // `FrogspawnBlock.entityInside`.
-                        Some(super::frog_blocks::FROGSPAWN) => {
+                    let Some(b) = self.get_block(p).filter(|&b| b != Block::AIR) else { continue };
+                    f.doused |= b.holds_water();
+                    pressed |= super::redstone_contacts::contact_block(b);
+                    match b {
+                        // `FrogspawnBlock.entityInside`: `destroyBlock(pos, false)`.
+                        super::frog_blocks::FROGSPAWN => {
                             self.edit(p, Block::AIR, false);
+                            self.post_destroyed(p, b);
+                            self.destroy_effects(p, b);
                         }
                         // `WebBlock.entityInside`: `makeStuckInBlock`.
-                        Some(Block::COBWEB) => (f.webbed, f.from_y) = (true, f.pos.y),
+                        Block::COBWEB => (f.webbed, f.from_y) = (true, top),
                         _ => {}
+                    }
+                    if (x, z) == (middle.x, middle.z) && f64::from(y) <= top && resets_fall(b) {
+                        f.from_y = top;
                     }
                 }
             }
+        }
+        // `EntityFluidInteraction.getFallDistanceMultiplier`: 0 in water.
+        if f.doused {
+            f.from_y = f.pos.y;
+        }
+        // Pressure plates and strings on its way, for the next
+        // [`World::redstone_contacts`].
+        if pressed {
+            self.redstone.fell_through.push((min, max));
         }
         // `BubbleColumnBlock.entityInside`.
         if let Some(dy) = super::bubble::apply(|p| self.get_block(p), min, max, -f.speed / 20.0) {
@@ -677,7 +780,7 @@ impl World {
         let fell = f.block;
         // `BrushableBlock` disables placement and drops after falling
         // (`cancelDrop`).
-        let mut cancelled = super::archaeology::owns(fell.0);
+        let mut cancelled = super::archaeology::owns(fell.0) || f.worn_out;
         // `causeFallDamage`: an anvil that fell more than a block may land
         // one step more worn, or break. v1.0 second gap round R15: it hurts
         // the living entities in its box (2 a block past the first, at most
@@ -686,7 +789,7 @@ impl World {
         // (`onBrokenAfterFall`).
         if fell.is_anvil() {
             let roll = (self.roll() >> 40) as f32 / (1u64 << 24) as f32;
-            let (damage, wear) = crate::enchant::falling_anvil_landing(fell, f.from_y - f.pos.y, roll);
+            let (damage, wear) = crate::enchant::falling_anvil_landing(fell, self.fall_distance_on_landing(f), roll);
             if damage > 0.0 {
                 self.anvil_hit(p, damage);
             }
@@ -699,17 +802,19 @@ impl World {
         let here = self.block_or_void(p).unwrap_or(Block::STONE);
         if here == super::redstone_blocks::MOVING {
             (f.speed, f.side, f.from_y) = (0.0, f.side * 0.7, f.pos.y);
+            f.worn_out = cancelled;
             return false;
         }
         if cancelled {
             if fell.is_anvil() {
                 self.env_cue(p, crate::env_cues::Cue::AnvilDestroy);
             } else {
-                // v1.0 Track 9: `BrushableBlock.onBrokenAfterFall` posts
-                // `block_destroy` at the falling block's centre.
+                // v1.0 Track 9: `BrushableBlock.onBrokenAfterFall` breaks
+                // for all to see and hear, and posts `block_destroy`, at the
+                // falling block's centre.
                 let centre = f.pos + DVec3::new(0.5, FALLING_SHAPE.height / 2.0, 0.5);
-                let none = super::vibration::EventSource::NONE;
-                self.emit_game_event(centre, super::vibration::GameEvent::BlockDestroy, none, None);
+                self.destroy_effects(centre.floor().as_ivec3(), fell);
+                self.emit_game_event(centre, GameEvent::BlockDestroy, EventSource::NONE, None);
             }
             return true;
         }
@@ -957,7 +1062,8 @@ impl World {
         let pos = feet - DVec3::new(0.5, 0.0, 0.5);
         f.from_y += pos.y - f.pos.y;
         (f.pos, f.previous_pos) = (pos, pos);
-        f.speed = (-vel.y).clamp(0.0, TERMINAL_SPEED);
+        // Up, too: a bubble column can send one through a gateway.
+        f.speed = (-vel.y).clamp(-TERMINAL_SPEED, TERMINAL_SPEED);
         f.side = DVec3::new(vel.x, 0.0, vel.z);
         f.portal_cooldown = cooldown;
         f.resting = false;

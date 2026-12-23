@@ -124,7 +124,10 @@ fn flow_treats_a_column_cell_as_a_source() {
     run(&mut w, 2);
     assert_eq!(w.get_block(P + IVec3::Y), Some(UP));
     let beside = P + IVec3::Y + IVec3::X;
-    w.edit(beside - IVec3::Y, Block::STONE, false);
+    // A floor on every side: with a drop at one, none would go to the others.
+    for d in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+        w.edit(P + d, Block::STONE, false);
+    }
     w.wake_fluids(P + IVec3::Y);
     run(&mut w, 3);
     assert_eq!(w.get_block(beside), Some(Block::flowing_water(1)), "a column spreads like a source");

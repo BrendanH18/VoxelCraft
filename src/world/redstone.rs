@@ -145,6 +145,9 @@ type ScheduledTick = Reverse<(u64, i8, u64, [i32; 3], u16)>;
 #[derive(Default)]
 pub(super) struct RedstoneState {
     pub(super) contacts: FxHashMap<IVec3, super::redstone_contacts::Contacts>,
+    /// The boxes falling blocks swept over plates and strings this tick,
+    /// from [`World::tick_falling`] to the next contacts.
+    pub(super) fell_through: Vec<(glam::DVec3, glam::DVec3)>,
     pub(super) tick: u64,
     sequence: u64,
     /// Components to re-evaluate once: chunk-load refreshes and saved queues.
@@ -974,6 +977,9 @@ impl World {
         }
         if super::archaeology::owns(b.0) {
             return self.archaeology_tick(p);
+        }
+        if b.has_gravity() {
+            return self.hanging_tick(p);
         }
         if super::lightning::rod(b).is_some() {
             return self.reset_lightning_rod(p, b);

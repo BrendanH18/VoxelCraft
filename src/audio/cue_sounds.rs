@@ -1030,6 +1030,20 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             }
             (o, 0.55)
         }
+        // A stalactite breaking on the floor: a heavy crack, a spray of
+        // stone chips and the bigger pieces rattling to rest. A sulfur spike
+        // is lighter and drier.
+        PointedDripstoneLand | SulfurSpikeLand => {
+            let up = if cue == SulfurSpikeLand { 1.35 } else { 1.0 };
+            let mut o = knock(rng, 0.12, 260.0 * up, 2400.0 * up, 0.14 / up);
+            let chips = crackle(rng, samples(0.45), (2.0, 5.0), |t| 2600.0 * dsp::ad(t, 0.002, 0.13 / up));
+            mix_at(&mut o, &chips, 0.7, 0.012);
+            for (at, f) in [(0.06, 620.0), (0.13, 480.0), (0.21, 720.0)] {
+                let piece = knock(rng, 0.05, f * up, f * up * 4.0, 0.07);
+                mix_at(&mut o, &piece, 0.35, at);
+            }
+            (o, 0.6)
+        }
         // Brittle ice giving under a foot: a dry snap with a short,
         // splintering tail and a low groan of the sheet.
         BrittleIceCrack => {
