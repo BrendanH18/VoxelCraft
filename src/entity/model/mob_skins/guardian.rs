@@ -259,28 +259,30 @@ pub(super) fn paint(t: Tex, img: &mut Image) {
 }
 
 /// `guardian_beam` (32 × 32), greys the beam's colour tints: on the left a
-/// strip that tiles from top to bottom, two strands winding round each
-/// other with sparks between them; on the right, one over the other, the
-/// two flares at its end.
+/// strip that tiles from top to bottom, a bright core with pulses running
+/// along it and two strands winding round it; on the right, one over the
+/// other, the two flares at its end.
 pub(super) fn paint_beam(img: &mut Image) {
     let grey = |k: f32| {
         let k = k.clamp(0.0, 255.0) as u8;
         [k, k, k, 255]
     };
     for y in 0..32 {
+        // One turn in the strip: at 80 rows a block, two and a half.
         let phase = y as f32 / 32.0 * 2.0 * PI;
+        let pulse = if y % 16 < 5 { 18.0 } else { 0.0 };
         for x in 0..16 {
-            let strand = |shift: f32| (x as f32 - 7.5 - (phase * 2.0 + shift).sin() * 5.5).abs();
+            let strand = |shift: f32| (x as f32 - 7.5 - (phase + shift).sin() * 6.2).abs();
             let (near, far) = (strand(0.0), strand(PI));
             let core = (x as f32 - 7.5).abs();
-            let c = if near < 1.2 {
-                Some(250.0 - near * 28.0)
-            } else if far < 1.2 {
-                Some(214.0 - far * 28.0)
-            } else if core < 1.0 {
-                Some(if y % 4 < 2 { 236.0 } else { 190.0 })
+            let c = if near < 1.4 {
+                Some(252.0 - near * 24.0)
+            } else if core < 3.0 {
+                Some(230.0 - core * core * 7.0 + pulse)
+            } else if far < 1.4 {
+                Some(196.0 - far * 24.0)
             } else {
-                ((x * 7 + y * 5) % 23 == 0 && core < 6.0).then_some(168.0)
+                None
             };
             if let Some(k) = c {
                 img.set(x, y, grey(k));
