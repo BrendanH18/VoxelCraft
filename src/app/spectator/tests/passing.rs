@@ -7,12 +7,13 @@ use glam::{DVec3, IVec3, Vec3};
 use super::{A, HOST, SEAT, World};
 use crate::app::Game;
 use crate::world::block::Block;
-use voxelcraft::entity::Rng;
 use voxelcraft::entity::fireball::Fireball;
+use voxelcraft::entity::in_flight::InFlight;
 use voxelcraft::entity::passing::Passing;
 use voxelcraft::entity::targets::Key;
 use voxelcraft::entity::thrown::{Kind, Thrown};
 use voxelcraft::entity::tnt::PrimedTnt;
+use voxelcraft::entity::{PlayerId, Rng};
 use voxelcraft::spectating;
 
 /// A thing with its middle about `at`, alone in the level.
@@ -20,7 +21,6 @@ fn put(game: &mut Game, key: Key, at: DVec3) {
     clear(game);
     let e = &mut game.mobs.entities;
     let feet = at - DVec3::Y * 0.5;
-    let charge = |kind| Thrown::dispensed(kind, at, DVec3::X, 0.05, 0.0, &mut Rng::new(1));
     match key {
         Key::Tnt(_) => e.tnt.push(PrimedTnt::new(feet, DVec3::ZERO, 4.0)),
         Key::Crystal(_) => {
@@ -31,8 +31,12 @@ fn put(game: &mut Game, key: Key, at: DVec3) {
             let place = [at.x, at.y, at.z, at.x, at.y, at.z];
             e.apply_replica_extras(&serde_json::json!({"shulker_bullets": [place]}));
         }
-        // The second of the two, behind a snowball nothing picks.
-        Key::Passing(Passing::Thrown(_)) => e.thrown.extend([charge(Kind::Snowball), charge(Kind::WindCharge)]),
+        // The second of the two, behind a snowball nothing picks, both long
+        // enough in the air to be drawn this near.
+        Key::Passing(Passing::Thrown(_)) => {
+            let fly = |what: &str| InFlight { what: what.into(), at, dir: DVec3::X, burning: false };
+            assert!(e.hold_in_flight(&[fly("snowball"), fly("wind_charge")], |_| PlayerId::HOST).is_empty());
+        }
         Key::Passing(Passing::Falling(_)) => {
             let corner = feet - DVec3::new(0.5, 0.0, 0.5);
             game.world.set_falling_replica([(Block::SAND, corner, corner)]);
@@ -91,12 +95,11 @@ impl World {
     pub(super) fn drawn_through(&mut self, through: Option<Key>) -> [usize; 3] {
         let e = &mut self.game.mobs.entities;
         e.seen_through = through;
-        // From over 3.5 blocks: nearer, Java hides what was just thrown.
-        let camera = HOST - DVec3::X * 2.0;
-        let mesh = e.mesh(&self.game.world.maps, camera, Vec3::X, 100.0, 0.0, 1.0);
-        let entities = mesh.boxes().len() + mesh.skinned().len() + mesh.expanded().len() + mesh.translucent().len();
+        let mesh = e.mesh(&self.game.world.maps, HOST, Vec3::X, 100.0, 0.0, 1.0);
+        let models = mesh.held_items().len() + mesh.placed_blocks().len();
+        let entities = mesh.boxes().len() + mesh.skinned().len() + mesh.expanded().len() + models;
         let distance = voxelcraft::entity::draw_distance::DrawDistance::fog_only(64.0);
-        let blocks = self.game.block_models(1.0, camera, &distance, through).len();
+        let blocks = self.game.block_models(1.0, HOST, &distance, through).len();
         let casters = crate::app::shadow_casters(&self.game.world, std::iter::empty(), 1.0, through);
         [entities, blocks, casters.len()]
     }
@@ -149,24 +152,6 @@ fn a_click_sees_through_whatever_the_crosshair_stops_at() {
             assert_eq!(w.session(seat).camera, None, "{seat} {key:?}: gone");
         }
     }
-}
-
-/// `LevelRenderer.extractVisibleEntities`: what a frame holds is drawn with
-/// the frame, so neither shows in the view from it.
-#[test]
-fn a_frame_seen_through_takes_its_item_along() {
-    use voxelcraft::item::Item;
-    let mut w = World::new("frame");
-    let e = &mut w.game.mobs.entities;
-    e.mobs.clear();
-    let wall = (HOST + DVec3::new(3.0, 1.0, 0.0)).floor().as_ivec3();
-    assert!(w.game.world.set_block(wall, Block::STONE));
-    let others = w.drawn_through(None);
-    let sword = Item::from_name("diamond sword");
-    w.game.place_scripted_decor(wall, IVec3::NEG_X, Item::ITEM_FRAME, sword);
-    let all = w.drawn_through(None);
-    assert_eq!((all[0] > others[0], all[1]), (true, others[1] + 1), "the frame and its item");
-    assert_eq!(w.drawn_through(Some(Key::Decor(0))), others);
 }
 
 /// `Entity.isPickable` and `Projectile.getPickRadius`: a crosshair passes

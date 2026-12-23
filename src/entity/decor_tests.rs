@@ -460,7 +460,7 @@ fn a_framed_item_is_culled_with_its_frame() {
         let mut mesh = crate::entity::model::EntityMesh::default();
         build(&e.decor, &maps, player, &view, 1.0, &mut mesh);
         let frame = !mesh.expanded().is_empty();
-        let items = framed_items(&e.decor, player, &view, None).count();
+        let items = framed_items(&e.decor, None, player, &view).count();
         assert_eq!((frame, items), (shown, usize::from(shown)), "{far} blocks away");
     }
 }
