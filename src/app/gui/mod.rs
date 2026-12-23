@@ -506,7 +506,11 @@ fn moved<H: Host, S: Screen<H>>(screen: &S, host: &H, size: Size, was: &Widget<S
     if !matches!(was.kind, Kind::Button(_)) {
         return index;
     }
-    screen.widgets(host, size).iter().position(|w| w.id == was.id).unwrap_or(index)
+    let now = screen.widgets(host, size);
+    match now.get(index) {
+        Some(w) if w.id == was.id => index,
+        _ => now.iter().position(|w| w.id == was.id).unwrap_or(index),
+    }
 }
 
 impl<H: Host, S: Screen<H>> Dyn<H> for S {
