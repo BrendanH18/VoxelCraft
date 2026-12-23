@@ -10,13 +10,19 @@
 //! | 10004 | bush |
 //! | 10005 | firefly bush (light level 2) |
 //! | 10006 | short dry grass |
-//! | 10007, 10008 | tall dry grass, lower then upper half |
+//! | 10007 | tall dry grass |
+//! | 10008 | above it, the upper half it had until v1.14: nothing now |
 //! | 10009 | cactus flower |
 //!
 //! Leaf litter and wildflowers stack up to four segments (placing another
 //! adds one; breaking drops one item per segment). These states face north;
 //! the turned ones, and pink petals of fewer than four, are
 //! [`super::petals`]'s (v1.14 Track 1).
+//!
+//! Tall dry grass is one block, as in Java. Up to v1.13 it was two, and
+//! world generation still puts 10008 above 10007, so that a world's chunks
+//! stay what they were: that cell draws nothing, can't be pointed at, gives
+//! way to anything placed or flowing there, and goes when the grass does.
 //! Sources and differences: `docs/verification/2026-10-30-v0.13-trees.md`.
 
 use glam::IVec3;
@@ -38,6 +44,8 @@ pub const BUSH: Block = Block(10004);
 pub const FIREFLY_BUSH: Block = Block(10005);
 pub const SHORT_DRY_GRASS: Block = Block(10006);
 pub const TALL_DRY_GRASS: Block = Block(10007);
+/// What generation and older saves have above tall dry grass: see the
+/// module docs.
 pub const TALL_DRY_GRASS_TOP: Block = Block(10008);
 pub const CACTUS_FLOWER: Block = Block(10009);
 /// One past the last registered id.
@@ -107,7 +115,7 @@ pub const fn registry(id: u16) -> Option<(&'static str, RenderKind, [u16; 6])> {
         10005 => ("firefly bush", Cross, t::FIREFLY_BUSH),
         10006 => ("short dry grass", Cross, t::SHORT_DRY_GRASS),
         10007 => ("tall dry grass", Cross, t::TALL_DRY_GRASS),
-        10008 => ("tall dry grass top", Cross, t::TALL_DRY_GRASS_TOP),
+        10008 => ("tall dry grass top", Invisible, t::TALL_DRY_GRASS_TOP),
         10009 => ("cactus flower", Cross, t::CACTUS_FLOWER),
         _ => return None,
     };
@@ -173,7 +181,8 @@ pub fn can_stay_on(block: Block, below: Block) -> Option<bool> {
 
 /// Bone meal on a plant of this module: wildflowers and pink petals grow a
 /// segment (or drop one when full, `FlowerBedBlock.performBonemeal`), short
-/// dry grass becomes tall dry grass. `None` for other blocks.
+/// dry grass becomes tall dry grass where it stands, whatever is above it
+/// (`ShortDryGrassBlock.performBonemeal`). `None` for other blocks.
 pub fn bone_meal(b: Block) -> Option<BoneMeal> {
     if let Some(p) = super::petals::state(b).filter(|p| p.family != LEAF_LITTER) {
         return Some(if p.amount < super::petals::MAX {
@@ -183,7 +192,7 @@ pub fn bone_meal(b: Block) -> Option<BoneMeal> {
         });
     }
     match b.0 {
-        10006 => Some(BoneMeal::Tall),
+        10006 => Some(BoneMeal::Become(TALL_DRY_GRASS)),
         _ => None,
     }
 }
@@ -195,8 +204,6 @@ pub enum BoneMeal {
     Become(Block),
     /// A full carpet drops a copy of itself.
     Drop(Block),
-    /// A short plant grows into its two-block tall form.
-    Tall,
 }
 
 impl World {
@@ -212,15 +219,6 @@ impl World {
                 // `FlowerBedBlock.performBonemeal`'s `popResource` (v1.0 R2).
                 self.pop_resource(p, Stack::new(item, 1));
                 true
-            }
-            BoneMeal::Tall => {
-                if self.get_block(p + IVec3::Y).is_some_and(|above| above.is_replaceable() && above != Block::LAVA) {
-                    self.edit(p + IVec3::Y, TALL_DRY_GRASS_TOP, true);
-                    self.edit(p, TALL_DRY_GRASS, true);
-                    true
-                } else {
-                    false
-                }
             }
         })
     }
@@ -338,9 +336,7 @@ mod tests {
         w.set_block(at, SHORT_DRY_GRASS);
         assert!(w.apply_bone_meal(at));
         assert_eq!(w.get_block(at), Some(TALL_DRY_GRASS));
-        assert_eq!(w.get_block(at + IVec3::Y), Some(TALL_DRY_GRASS_TOP));
-        w.set_block(at + IVec3::Y, Block::AIR);
-        assert_eq!(w.get_block(at), Some(Block::AIR), "the halves go together");
+        assert_eq!(w.get_block(at + IVec3::Y), Some(Block::AIR), "one block, as in Java");
 
         let flowers = IVec3::new(9, 80, 9);
         w.set_block(flowers - IVec3::Y, Block::GRASS);
@@ -357,6 +353,67 @@ mod tests {
         w.set_block(litter, LEAF_LITTER);
         w.set_block(litter - IVec3::Y, Block::AIR);
         assert_eq!(w.get_block(litter), Some(Block::AIR), "leaf litter needs ground");
+    }
+
+    /// Tall dry grass is one block (`TallDryGrassBlock`): it is placed and
+    /// grows under a ceiling, and is outlined 14 pixels wide and as high as
+    /// its cell; short dry grass 12 wide and 10 high.
+    #[test]
+    fn tall_dry_grass_is_one_block() {
+        let mut w = world();
+        let at = IVec3::new(4, 80, 4);
+        for dy in [-1, 1] {
+            w.set_block(at + IVec3::Y * dy, Block::SAND);
+        }
+        w.set_block(at + IVec3::Y, Block::STONE);
+        w.set_block(at, SHORT_DRY_GRASS);
+        let outline = |w: &World| {
+            let (min, max) = w.outline(at);
+            (min.map(|c| c * 16.0), max.map(|c| c * 16.0))
+        };
+        assert_eq!(outline(&w), ([2.0, 0.0, 2.0], [14.0, 10.0, 14.0]));
+        assert!(w.apply_bone_meal(at), "there is stone right above");
+        assert_eq!(w.get_block(at), Some(TALL_DRY_GRASS));
+        assert_eq!(w.get_block(at + IVec3::Y), Some(Block::STONE));
+        assert_eq!(outline(&w), ([1.0, 0.0, 1.0], [15.0, 16.0, 15.0]));
+    }
+
+    /// The cell above it that a world from before holds, and that generation
+    /// still makes: neither drawn nor pointed at, it lets everything through
+    /// and in, and goes with the grass, but not the grass with it.
+    #[test]
+    fn the_old_upper_half_is_as_good_as_air() {
+        use crate::particles::Request;
+        use glam::DVec3;
+        let mut w = world();
+        let at = IVec3::new(4, 80, 4);
+        let above = at + IVec3::Y;
+        let old = |w: &mut World| {
+            w.set_block(at - IVec3::Y, Block::SAND);
+            w.set_block(above, TALL_DRY_GRASS_TOP);
+            w.set_block(at, TALL_DRY_GRASS);
+            w.set_block(above, TALL_DRY_GRASS_TOP);
+            assert_eq!(w.get_block(above), Some(TALL_DRY_GRASS_TOP));
+        };
+        old(&mut w);
+        let top = TALL_DRY_GRASS_TOP;
+        assert!(!top.is_targetable() && !top.is_solid() && top.is_replaceable() && top.light_opacity() == 0);
+        let eye = above.as_dvec3() + DVec3::new(0.5, 0.5, 5.0);
+        assert_eq!(w.raycast(eye, -DVec3::Z, 10.0), None, "nothing to hit");
+        // Something put in its place leaves the grass.
+        w.set_block(above, Block::STONE);
+        assert_eq!(w.get_block(at), Some(TALL_DRY_GRASS));
+        w.set_block(above, Block::AIR);
+        assert_eq!(w.get_block(at), Some(TALL_DRY_GRASS));
+        // It goes with the grass, with no drop and no dust of its own.
+        old(&mut w);
+        w.drops.clear();
+        w.particles.drain().for_each(std::mem::drop);
+        w.set_block(at, Block::AIR);
+        assert_eq!(w.get_block(above), Some(Block::AIR));
+        assert!(w.drops.is_empty(), "{:?}", w.drops);
+        let shown: Vec<_> = w.particles.drain().collect();
+        assert!(matches!(shown[..], [Request::Break { cell, block: TALL_DRY_GRASS }] if cell == at), "{shown:?}");
     }
 
     #[test]

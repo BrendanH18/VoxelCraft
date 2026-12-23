@@ -520,9 +520,9 @@ fn every_biomes_features_grow_on_flat_land() {
             if (!b.is_opaque() || b == Block::CACTUS) && !features::stays(b, below) {
                 floating.entry((biome.name(), b.name(), below.name())).or_insert(p);
             }
-            if let Some((kind, upper)) = ob::double_of(b) {
+            if let Some((kind, upper)) = ob::generated_double_of(b) {
                 let other = land.block(if upper { p - IVec3::Y } else { p + IVec3::Y }).unwrap();
-                assert_eq!(ob::double_of(other), Some((kind, !upper)), "{} at {p}", biome.name());
+                assert_eq!(ob::generated_double_of(other), Some((kind, !upper)), "{} at {p}", biome.name());
             }
         }
     }

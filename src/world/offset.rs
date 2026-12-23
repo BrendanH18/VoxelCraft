@@ -72,7 +72,6 @@ const OFFSET_BLOCKS: &[(&str, Kind)] = &[
     ("fern", Kind::Xyz),
     ("short dry grass", Kind::Xyz),
     ("tall dry grass", Kind::Xyz),
-    ("tall dry grass top", Kind::Xyz),
     ("tall seagrass", Kind::Xz),
     ("tall seagrass top", Kind::Xz),
     ("dandelion", Kind::Xz),

@@ -595,7 +595,10 @@ impl Canvas {
         if !fits(self.get(p), was, now) {
             return;
         }
-        if ob::double_of(now).is_some() || now.canonical() == ob::TALL_SEAGRASS || now == ob::TALL_SEAGRASS_TOP {
+        if ob::generated_double_of(now).is_some()
+            || now.canonical() == ob::TALL_SEAGRASS
+            || now == ob::TALL_SEAGRASS_TOP
+        {
             self.halves.push(p);
         }
         if growing(now).is_some() {
@@ -654,8 +657,8 @@ impl Canvas {
         for p in std::mem::take(&mut self.halves) {
             let b = self.get(p);
             let other = |upper: bool| p + if upper { IVec3::NEG_Y } else { IVec3::Y };
-            let whole = if let Some((kind, upper)) = ob::double_of(b) {
-                ob::double_of(self.get(other(upper))) == Some((kind, !upper))
+            let whole = if let Some((kind, upper)) = ob::generated_double_of(b) {
+                ob::generated_double_of(self.get(other(upper))) == Some((kind, !upper))
             } else if b == ob::TALL_SEAGRASS_TOP {
                 self.get(other(true)).canonical() == ob::TALL_SEAGRASS
             } else if b.canonical() == ob::TALL_SEAGRASS {

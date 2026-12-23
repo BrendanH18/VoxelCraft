@@ -40,7 +40,7 @@ fn every_property_and_value_is_one_of_javas() {
 const ALIKE: [(&str, usize, &str); 3] = [
     ("cartography_table", 4, "the game turns it to face the player; Java's has no `facing`"),
     ("fletching_table", 4, "the game turns it to face the player; Java's has no `facing`"),
-    ("tall_dry_grass", 2, "the game's is two blocks high, Java's is one block with no `half`"),
+    ("tall_dry_grass", 2, "generation still puts the upper half it had above it, a cell that shows nothing"),
 ];
 
 /// No two states of a block are named the same, but for [`ALIKE`]'s.

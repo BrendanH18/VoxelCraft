@@ -1087,6 +1087,10 @@ fn read_stack(text: &str, read_payload: fn(&str) -> Option<Option<StackPayload>>
     if item.block() == Some(crate::world::gadgets::LEGACY_BONE_BLOCK) {
         item = Item::from_block(crate::world::gadgets::BONE_BLOCK);
     }
+    // The upper half tall dry grass had is the grass it was half of.
+    if item == Item::from_block(crate::world::biome_plants::TALL_DRY_GRASS_TOP) {
+        item = Item::from_block(crate::world::biome_plants::TALL_DRY_GRASS);
+    }
     // v1.14 Track 6: a stack may have a `max_stack_size` of its own.
     let most = extra.and_then(|e| e.own()?.max_stack_size).unwrap_or_else(|| item.max_stack());
     let stack = (count > 0 && item.is_valid()).then(|| Stack {
