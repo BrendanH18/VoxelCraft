@@ -873,15 +873,13 @@ impl Game {
                         if self.session.player.vehicle.take().is_some()
                             && let Some(pos) = self.mobs.entities.dismount(&self.world, PlayerId::HOST)
                         {
-                            self.session.player.pos = pos;
-                            self.session.player.vel = DVec3::ZERO;
+                            self.session.set_down(pos);
                         }
                     } else if let Some(bot) = self.agents.by_id_mut(player)
                         && bot.agent.session.player.vehicle.take().is_some()
                         && let Some(pos) = self.mobs.entities.dismount(&self.world, player)
                     {
-                        bot.agent.session.player.pos = pos;
-                        bot.agent.session.player.vel = DVec3::ZERO;
+                        bot.agent.session.set_down(pos);
                     }
                 }
                 EntityEvent::PlayerSonicBoom { player: PlayerId::HOST, damage, push, from } => {

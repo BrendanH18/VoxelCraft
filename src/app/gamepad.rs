@@ -29,6 +29,7 @@ use crate::inventory::Stack;
 use crate::player::MoveInput;
 use crate::world::block::Block;
 use voxelcraft::agent::Agent;
+use voxelcraft::rules::GameMode;
 
 pub(super) mod pad_books;
 mod pad_screens;
@@ -836,7 +837,7 @@ impl Game {
             .ok_or("No free player profile")?;
         self.resume_profile(&name)?;
         if !self.agents.players.contains_key(&name) {
-            let mut agent = Agent::new(self.beside_host());
+            let mut agent = Agent::new(self.newcomer_place(self.default_mode));
             agent.session.player.yaw = self.session.player.yaw;
             // v1.0 R17d: a new player starts in the world's default game mode.
             agent.set_mode(self.default_mode);
@@ -853,32 +854,72 @@ impl Game {
         Ok(name)
     }
 
+    /// Where a new player in `mode` starts: beside the host, or without one,
+    /// on a dedicated server, at the world spawn (`PlayerSpawnFinder`).
+    pub(super) fn newcomer_place(&mut self, mode: GameMode) -> DVec3 {
+        if self.has_host() { self.beside_host(mode) } else { self.world_spawn_point(mode) }
+    }
+
     /// A free standing spot next to the host, or the host's own (players
     /// don't collide, but a shared spot puts the camera inside the host).
     /// v1.14 Track 3: for everyone the game stands beside the host, joining
     /// or following it to another level. All but a new controller player
     /// used to be put two blocks east of it, whatever was there: in a tunnel
-    /// that is inside the rock, where they now smother.
-    pub(super) fn beside_host(&self) -> DVec3 {
+    /// that is inside the rock, where they now smother. A host in the air
+    /// flies, which nobody new does: they start on the ground or in the
+    /// water under it, or over the void and lava at the world spawn.
+    pub(super) fn beside_host(&mut self, mode: GameMode) -> DVec3 {
+        use voxelcraft::{physics, player::SHAPE, world::hazards};
         let host = self.session.player.pos;
-        let free = |p: DVec3, shape| !voxelcraft::physics::overlaps_solid(&self.world, p, shape);
-        let stands = |p: &DVec3| {
-            let solid = |up: i32| self.world.get_block(p.floor().as_ivec3() + IVec3::Y * up).map(|b| b.is_solid());
-            (solid(0), solid(1), solid(-1)) == (Some(false), Some(false), Some(true))
-                && free(*p, voxelcraft::player::SHAPE)
+        let world = &self.world;
+        let block = |p: DVec3| world.block_or_void(p.floor().as_ivec3());
+        let free = |p: DVec3, shape| !physics::overlaps_solid(world, p, shape);
+        let safe = |p: DVec3| {
+            let (min, max) = SHAPE.aabb(p - DVec3::Y * 0.5);
+            let under = p - DVec3::Y;
+            ![p, under].iter().any(|&p| block(p).is_some_and(|b| b.is_lava() || b.is_fire()))
+                && hazards::touching(world, min, max) == hazards::Contact::default()
+                && !hazards::hot_floor(world, under.floor().as_ivec3())
         };
-        // A host may crawl. One in the rock itself, spectating, is no place
-        // for a body: then it is the first room above.
-        let crawls =
-            || free(host, voxelcraft::physics::Shape::new(voxelcraft::player::SHAPE.half_width, 0.6)).then_some(host);
-        let above = || (host.y.floor() as i32..self.world.max_y()).map(|y| host.with_y(f64::from(y))).find(stands);
-        [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)]
+        let stands = |p: &DVec3| {
+            let solid = |up: f64| block(*p + DVec3::Y * up).map(|b| b.is_solid());
+            (solid(0.0), solid(1.0), solid(-1.0)) == (Some(false), Some(false), Some(true))
+                && free(*p, SHAPE)
+                && safe(*p)
+        };
+        let beside = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)]
             .into_iter()
             .map(|(x, z)| host + DVec3::new(x as f64, 0.0, z as f64))
-            .find(stands)
-            .or_else(crawls)
-            .or_else(above)
-            .unwrap_or(host)
+            .find(stands);
+        if let Some(at) = beside {
+            return at;
+        }
+        // A host may crawl. One in the rock itself, spectating, is no place
+        // for a body: then it is the first room above.
+        if !free(host, physics::Shape::new(SHAPE.half_width, 0.6)) {
+            let above = (host.y.floor() as i32..world.max_y()).map(|y| host.with_y(f64::from(y))).find(stands);
+            return above.unwrap_or(host);
+        }
+        // Where the host stands, swims or climbs nobody falls.
+        let lava = |p: DVec3| block(p).is_some_and(|b| b.is_lava());
+        let holds = |p: DVec3| block(p).is_none_or(|b| b.is_solid() || b.holds_water() || b.is_climbable());
+        if mode == GameMode::Spectator || (holds(host) || holds(host - DVec3::Y)) && !lava(host) {
+            return host;
+        }
+        let ends = |p: DVec3| {
+            block(p).is_none_or(|b| b.holds_water() || b.is_climbable() || b.is_lava())
+                || block(p - DVec3::Y).is_none_or(|b| b.is_solid())
+        };
+        let landing = (world.min_y()..=host.y.floor() as i32)
+            .rev()
+            .map(|y| DVec3::new(host.x.floor() + 0.5, f64::from(y), host.z.floor() + 0.5))
+            .find(|&p| ends(p))
+            .filter(|&p| free(p, SHAPE) && safe(p));
+        match landing {
+            Some(at) => at,
+            None if self.dimension == crate::world::terrain::Dimension::Overworld => self.world_spawn_point(mode),
+            None => host,
+        }
     }
 
     /// Free the seat and its view. The profile stays saved for next time.

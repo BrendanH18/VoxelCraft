@@ -63,11 +63,10 @@ fn the_noise_types_are_played_saved_and_reopened() {
         let options = (**game.world.generator.options()).clone();
         assert_eq!(options.kind, parse_type(text).unwrap());
         let (feet, before) = land(&mut game);
-        // On dry land. As in a Default world, a tree or its litter may have
-        // grown where the player starts.
+        // On dry land, or on the tree that grew there (`PlayerSpawnFinder`).
         let at = [-1, 0, 1].map(|y| game.world.get_block(feet + IVec3::Y * y).unwrap());
         let ground = game.world.generator.column(feet.x, feet.z).height;
-        assert!(feet.y == ground + 1 && ground >= game.world.generator.sea_level(), "{text}: {feet} over {ground}");
+        assert!(feet.y > ground && ground >= game.world.generator.sea_level(), "{text}: {feet} over {ground}");
         assert!(at[0].is_solid() && !at[1..].iter().any(|b| b.is_fluid()), "{text}: {:?}", at.map(Block::name));
 
         // `LocateCommand` finds the world's one biome where it stands, and

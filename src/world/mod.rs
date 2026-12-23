@@ -1733,6 +1733,15 @@ impl World {
             .all(|&(dx, dz)| self.column_loaded(target.x + dx, target.z + dz))
     }
 
+    /// Loads there and then what [`World::ground_loaded`] asks for.
+    pub fn load_ground_now(&mut self, target: IVec3, r: i32) {
+        for (dx, dz) in [(-r, -r), (r, -r), (-r, r), (r, r), (0, 0)] {
+            if !self.column_loaded(target.x + dx, target.z + dz) {
+                self.load_column_now(target + IVec3::new(dx, 0, dz));
+            }
+        }
+    }
+
     pub fn is_loaded(&self, block: IVec3) -> bool {
         !self.contains_y(block.y) || self.chunks.contains_key(&chunk_of(block))
     }
@@ -2623,6 +2632,14 @@ impl World {
             }
         }
         self.chunks.contains_key(&pos)
+    }
+
+    /// The blocks [`World::load_chunk_now`] would install at `pos`, for a
+    /// reader that needs no chunk: what was changed there, else generated.
+    pub(crate) fn unloaded_blocks(&self, pos: IVec3) -> Arc<ChunkData> {
+        let changed = || self.regions.as_ref().and_then(|store| store.reader().read(pos)?.blocks);
+        let saved = self.saved.get(&pos).cloned().or_else(changed);
+        saved.unwrap_or_else(|| Arc::new(self.generator.generate(pos)))
     }
 
     /// v1.0 Track 3b: installs a chunk read from its region record, blocks

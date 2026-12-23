@@ -1461,12 +1461,7 @@ impl Game {
                         if !self.agents.players.contains_key(&name) {
                             // v1.11 Track 0: a dedicated server's new player
                             // starts at the world spawn (`PlayerSpawnFinder`).
-                            let start = if self.has_host() {
-                                self.beside_host()
-                            } else {
-                                self.world_spawn_point(self.lan.mode)
-                            };
-                            let mut a = Agent::new(start);
+                            let mut a = Agent::new(self.newcomer_place(self.lan.mode));
                             a.set_mode(self.lan.mode);
                             if a.creative {
                                 a.inventory = crate::inventory::Inventory::with_hotbar(&super::CREATIVE_HOTBAR);
@@ -4519,8 +4514,7 @@ impl Game {
         if let Some(pos) = self.mobs.entities.dismount(&self.world, id)
             && let Some(s) = self.player_mut(who)
         {
-            s.player.pos = pos;
-            s.player.vel = DVec3::ZERO;
+            s.set_down(pos);
         }
         true
     }

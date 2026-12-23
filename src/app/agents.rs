@@ -556,7 +556,7 @@ impl Game {
                 return Err("profile limit reached".into());
             }
             // v1.0 R17d: a new player starts in the world's default game mode.
-            let mut agent = Agent::new(self.beside_host());
+            let mut agent = Agent::new(self.newcomer_place(self.default_mode));
             agent.set_mode(self.default_mode);
             self.agents.insert(name.to_string(), agent);
         }
@@ -777,6 +777,7 @@ impl Game {
         // v1.7 Track 6: where each player is, for `/spectate`'s cameras.
         let watched: Vec<(PlayerId, DVec3, [f64; 2], f64)> = std::iter::once(&self.session)
             .chain(players.values().filter(|b| b.active).map(|b| &b.agent.session))
+            .filter(|s| !s.vitals.is_dead())
             .map(|s| {
                 let (yaw, pitch) = voxelcraft::agent::command::java_rotation(s.player.yaw, s.player.pitch);
                 (s.id, s.player.pos, [yaw, pitch], s.player.eye_height())
@@ -861,7 +862,12 @@ impl Game {
     /// beside the host (they share the host's view of the world).
     pub(super) fn join_host_level(&mut self) {
         let here = self.dimension;
-        let beside = self.beside_host();
+        // Every tick asks this, and nearly always nobody comes.
+        if !self.agents.players.values().any(|b| b.active && b.dimension.is_some_and(|d| d != here)) {
+            self.agents.players.values_mut().filter(|b| b.active).for_each(|b| b.dimension = None);
+            return;
+        }
+        let beside = self.beside_host(voxelcraft::rules::GameMode::Survival);
         for bot in self.agents.players.values_mut().filter(|b| b.active) {
             match bot.dimension.take() {
                 Some(d) if d != here => {
@@ -884,10 +890,29 @@ impl Game {
         }
     }
 
-    /// v1.1 Track 1 (PLY-03c): [`Agent::respawn_when_loaded`]; false while
-    /// the agent waits at its bed for the ground to stream in.
+    /// v1.1 Track 1 (PLY-03c): the `respawn` command of an agent, where any
+    /// player respawns ([`Game::respawn_from_screen`]); false while it waits
+    /// at its bed for the ground to stream in.
     fn agent_respawn(&mut self, bot: &mut Bot) -> Result<bool, String> {
-        bot.agent.respawn_when_loaded(&mut self.world, &mut self.mobs.entities)
+        if !bot.agent.session.vitals.is_dead() {
+            return Err("player is alive".into());
+        }
+        if bot.agent.hold_for_respawn_ground(&self.world) {
+            return Ok(false);
+        }
+        let (at, yaw, _) = self.respawn_place(&mut bot.agent.session);
+        bot.agent.respawn_at(at, yaw);
+        Ok(true)
+    }
+
+    /// Where a dead player in the host's level comes back: its respawn point
+    /// in the Overworld, elsewhere beside the host.
+    fn respawn_place(&mut self, session: &mut voxelcraft::session::PlayerSession) -> (DVec3, f32, bool) {
+        if self.dimension == crate::world::terrain::Dimension::Overworld {
+            self.respawn_point_in(session)
+        } else {
+            (self.beside_host(session.mode), voxelcraft::session::DEFAULT_SPAWN_YAW, false)
+        }
     }
 
     /// The Respawn (or Spectate World) button of a controller seat's or LAN
@@ -944,22 +969,16 @@ impl Game {
         if bot.screen_respawn {
             return None;
         }
-        // Find the spawn before the respawn command does: its own lookup
-        // forgets a missing bed, so a second lookup would never report it.
         let (at, yaw, missing) = if let Some((at, yaw)) = anchored {
             (at, yaw, false)
         } else if overworld {
             self.respawn_point_of(&super::lan::PlayerRef::Agent(name.to_owned()))
         } else {
-            (self.beside_host(), voxelcraft::session::DEFAULT_SPAWN_YAW, false)
+            let mode = bot.agent.session.mode;
+            (self.beside_host(mode), voxelcraft::session::DEFAULT_SPAWN_YAW, false)
         };
         let agent = &mut self.agents.players.get_mut(name)?.agent;
-        let _ = agent.execute(Command::Respawn, &mut self.world, &mut self.mobs.entities, &[]);
-        agent.session.player.pos = at;
-        agent.session.player.yaw = yaw;
-        agent.previous_pos = at;
-        // The command placed it by its own lookup, maybe higher up.
-        agent.session.vitals.arrive_at(at.y);
+        agent.respawn_at(at, yaw);
         // Hardcore's Spectate World, as the server does for `PERFORM_RESPAWN`.
         if self.hardcore {
             agent.set_mode(voxelcraft::rules::GameMode::Spectator);
@@ -971,7 +990,10 @@ impl Game {
     /// v1.5 Track 5: a player a command sent along arrives where it was sent.
     pub(super) fn relocate_agents(&mut self) {
         let sent = std::mem::take(&mut self.command_arrivals);
-        let beside = self.beside_host();
+        if !self.agents.players.values().any(|b| b.follows_host || (b.active && !b.lan_guest)) {
+            return;
+        }
+        let beside = self.beside_host(voxelcraft::rules::GameMode::Survival);
         // v1.10 Track 1: those who came along, and the split-screen and
         // agent players through a gateway; the rest are where they are.
         for bot in self.agents.players.values_mut() {

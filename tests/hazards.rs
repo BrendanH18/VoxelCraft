@@ -859,3 +859,93 @@ fn every_level_of_lava_survives_a_save() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Sits `a` on the first mob, a tame mount.
+fn mount(a: &mut Agent, e: &mut Entities) {
+    let m = &mut e.mobs[0];
+    let s = m.mount.as_mut().unwrap();
+    (s.tame, s.rider) = (true, Some(a.id));
+    a.player.vehicle = Some(voxelcraft::entity::mounts::MOB_VEHICLE | m.uid);
+}
+
+/// `LivingEntity.rideTick` ends with `resetFallDistance`.
+#[test]
+fn a_fall_ends_in_the_saddle_and_getting_off_is_none() {
+    let (mut w, mut e) = (world(), Entities::new(1));
+    e.spawn(MobKind::Horse, FEET);
+    e.ensure_mob_ids();
+    // Onto a horse out of a deep fall: nothing hurts.
+    let mut a = player(FEET + DVec3::Y * 25.0);
+    while a.player.pos.y > FEET.y + 4.0 {
+        play(&mut a, &mut w, &mut e, 1);
+    }
+    assert!(a.vitals.fall_distance(a.player.pos.y) > 15.0);
+    mount(&mut a, &mut e);
+    play(&mut a, &mut w, &mut e, 5);
+    assert!(a.player.vehicle.is_some(), "health {}", a.vitals.health);
+    assert_eq!((a.vitals.health, a.vitals.fall_distance(a.player.pos.y)), (20.0, 0.0));
+
+    // Off it again onto a field: no tick of it falls onto the crops.
+    for x in -4..=4 {
+        for z in -4..=4 {
+            w.set_block(cell(x, -1, z), Block::FARMLAND);
+        }
+    }
+    let field = |w: &World| {
+        let cells = (-4..=4).flat_map(|x| (-4..=4).map(move |z| cell(x, -1, z)));
+        cells.filter(|&c| w.get_block(c) != Some(Block::DIRT)).count()
+    };
+    for _ in 0..40 {
+        // The world stands still: dry farmland turns to dirt by itself.
+        mount(&mut a, &mut e);
+        (0..2).for_each(|_| a.tick(&mut w, &mut e));
+        let seat = a.player.pos.y;
+        a.hold(voxelcraft::player::MoveInput { descend: true, ..Default::default() }, false, false);
+        a.tick(&mut w, &mut e);
+        assert!(a.player.vehicle.is_none() && a.player.pos.y < seat - 0.5, "{seat} to {}", a.player.pos);
+        a.hold(Default::default(), false, false);
+        (0..2).for_each(|_| a.tick(&mut w, &mut e));
+        assert_eq!(field(&w), 81, "trampled by someone who got off");
+    }
+}
+
+/// The same in a boat or a cart, got into with the use key on the way down.
+#[test]
+fn a_boat_or_cart_below_catches_a_fall() {
+    for kind in [CartKind::Boat { wood: 0, chest: false }, CartKind::Rideable] {
+        let (mut w, mut e) = (world(), Entities::new(1));
+        let id = e.spawn_cart(kind, FEET);
+        let mut a = player(FEET + DVec3::Y * 25.0);
+        a.player.pitch = -std::f32::consts::FRAC_PI_2;
+        while a.player.pos.y > FEET.y + 3.0 {
+            play(&mut a, &mut w, &mut e, 1);
+        }
+        assert!(a.vitals.fall_distance(a.player.pos.y) > 20.0);
+        run(&mut a, &mut w, &mut e, "place");
+        assert_eq!(a.player.vehicle, Some(id), "{kind:?}");
+        play(&mut a, &mut w, &mut e, 5);
+        a.hold(voxelcraft::player::MoveInput { descend: true, ..Default::default() }, false, false);
+        play(&mut a, &mut w, &mut e, 10);
+        assert_eq!((a.player.vehicle, a.vitals.health), (None, 20.0), "{kind:?}");
+    }
+}
+
+/// `ItemEntity.hurtServer`: `getItem().canBeHurtBy(source)`.
+#[test]
+fn a_stack_that_resists_it_lies_in_a_cactus_unhurt() {
+    let (mut w, mut e) = (world(), Entities::new(1));
+    w.set_block(cell(2, -1, 0), Block::SAND);
+    w.set_block(cell(2, 0, 0), Block::CACTUS);
+    for (text, left) in [
+        ("diamond", false),
+        ("diamond[damage_resistant={types:\"minecraft:cactus\"}]", true),
+        ("diamond[damage_resistant={types:\"#minecraft:is_fire\"}]", false),
+    ] {
+        let stack = voxelcraft::agent::item_argument::parse(text).unwrap();
+        e.items.clear();
+        e.scatter(stack, DVec3::new(10.5, 102.3, 8.5));
+        e.items[0].vel = DVec3::ZERO;
+        live(&mut w, &mut e, 40);
+        assert_eq!(!e.items.is_empty(), left, "{text}");
+    }
+}

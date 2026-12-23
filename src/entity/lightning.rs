@@ -384,8 +384,10 @@ impl super::Entities {
     ///   So are primed TNT and projectiles, whose hurt ignores it.
     ///
     /// The fire `Entity.thunderHit` sets first doesn't matter here: all of
-    /// these are gone in the same call. Items the vehicles drop are pushed
-    /// after the items are hit, so they wait for the next tick, as in Java.
+    /// these are gone in the same call. An item whose stack resists the bolt
+    /// (`damage_resistant`) but not that fire goes at once too, not after the
+    /// 5 seconds it burns in Java. Items the vehicles drop are pushed after
+    /// the items are hit, so they wait for the next tick, as in Java.
     pub(crate) fn thunder_hit_objects(&mut self, bolt: DVec3) {
         let (low, high) = (bolt - DVec3::splat(3.), bolt + DVec3::new(3., 9., 3.));
         let hit = |(lo, hi): (DVec3, DVec3)| hi.cmpgt(low).all() && lo.cmplt(high).all();
@@ -393,7 +395,9 @@ impl super::Entities {
         // spills what it holds (`ItemEntity.hurtServer`'s `onDestroyed`).
         let mut destroyed = Vec::new();
         self.items.retain_mut(|item| {
-            let alive = !hit(item.aabb()) || item.hurt(LIGHTNING_DAMAGE);
+            use crate::simulation::damage::DamageType::{InFire, LightningBolt};
+            let resists = ![LightningBolt, InFire].iter().any(|&by| item.stack.hurt_by(by));
+            let alive = resists || !hit(item.aabb()) || item.hurt(LIGHTNING_DAMAGE);
             if !alive {
                 destroyed.push(*item);
             }
@@ -671,6 +675,14 @@ mod bolt_tests {
         }
         let far = ItemEntity::new(Stack::new(Item::STICK, 3), bolt + DVec3::X * 5., DVec3::ZERO, 0.0, &mut e.rng);
         e.items.push(far);
+        // One that resists the bolt and its fire, and one that burns.
+        for text in [
+            "emerald[damage_resistant={types:[\"lightning_bolt\",\"in_fire\"]}]",
+            "coal[damage_resistant={types:\"#is_lightning\"}]",
+        ] {
+            let stack = crate::agent::item_argument::parse(text).unwrap();
+            e.items.push(ItemEntity::new(stack, bolt + DVec3::X, DVec3::ZERO, 0.0, &mut e.rng));
+        }
         let orb = XpOrb::new(3, bolt - DVec3::X, &mut e.rng);
         e.orbs.push(orb);
         // Vehicles: an oak chest boat with cargo, a minecart, a still and a
@@ -698,10 +710,11 @@ mod bolt_tests {
             (Item::MINECART, 1),
             (Item::TNT_MINECART, 1),
             (Item::cushion(crate::color::DyeColor::ALL[4]), 1),
+            (Item::EMERALD, 1),
         ] {
             assert!(items.contains(&(item, count)), "{} x{count} in {items:?}", item.name());
         }
-        for gone in [Item::NETHERITE_INGOT, super::super::wither::NETHER_STAR, Item::STICK] {
+        for gone in [Item::NETHERITE_INGOT, super::super::wither::NETHER_STAR, Item::STICK, Item::COAL] {
             assert!(!items.contains(&(gone, 1)), "{} burnt", gone.name());
         }
         // `BlockAttachedEntity.thunderHit` and `ArmorStand.thunderHit` do nothing.
@@ -709,7 +722,10 @@ mod bolt_tests {
         assert!(e.decor.iter().any(|d| d.kind == Kind::Stand));
         // The next flash tick hits what the vehicles dropped, as Java's does.
         e.tick_lightning(0.05, &mut w, &ctx(), false);
-        assert_eq!(e.items.iter().map(|i| (i.stack.item, i.stack.count)).collect::<Vec<_>>(), [(Item::STICK, 3)]);
+        assert_eq!(
+            e.items.iter().map(|i| (i.stack.item, i.stack.count)).collect::<Vec<_>>(),
+            [(Item::STICK, 3), (Item::EMERALD, 1)]
+        );
         // Saved and reloaded, the level holds what the bolt left.
         let mut restored = Entities::new(264);
         restored.load_minecarts(&e.minecarts_to_string());
@@ -717,7 +733,7 @@ mod bolt_tests {
         restored.load_decor(&e.decor_to_string());
         assert_eq!(restored.minecarts.len(), 1);
         assert_eq!(restored.minecarts[0].kind, CartKind::Tnt);
-        assert_eq!(restored.items.len(), 1);
+        assert_eq!(restored.items.len(), 2);
         assert_eq!(restored.decor.len(), 3);
     }
 

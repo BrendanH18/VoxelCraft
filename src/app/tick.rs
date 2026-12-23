@@ -419,6 +419,9 @@ impl Game {
             let agents = &self.agents;
             let others = |id| {
                 let bot = agents.players.values().find(|b| b.id == id && b.active)?;
+                if bot.agent.session.vitals.is_dead() {
+                    return None;
+                }
                 let p = &bot.agent.session.player;
                 let (yaw, pitch) = voxelcraft::agent::command::java_rotation(p.yaw, p.pitch);
                 Some((p.pos, [yaw, pitch], p.eye_height()))
@@ -448,9 +451,7 @@ impl Game {
                     let sound = crate::audio::sounds::Sound::Building(crate::audio::building::Cue::CushionGetUp);
                     self.audio.play_in(source, sound, Some(pos), 1.0, (1.0, 1.0));
                 }
-                self.session.player.pos = pos;
-                self.session.player.vehicle = None;
-                self.session.player.vel = DVec3::ZERO;
+                self.session.set_down(pos);
             }
             // `LivingEntity.canFreeze` reads the current armour, riding or not.
             self.session.player.powder_snow_equipment(&self.session.inventory.armor, self.session.vitals.ticks_frozen);

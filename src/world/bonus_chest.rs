@@ -66,7 +66,7 @@ impl World {
         Some(at)
     }
 
-    fn load_column_now(&mut self, p: IVec3) {
+    pub(crate) fn load_column_now(&mut self, p: IVec3) {
         for y in self.generator.dimension.chunk_rows() {
             self.load_chunk_now(chunk_of(p).with_y(y));
         }

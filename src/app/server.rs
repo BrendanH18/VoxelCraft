@@ -1036,7 +1036,11 @@ pub(super) mod tests {
         test_log();
         let options = ["--server".to_string(), config.dir.display().to_string()];
         let args = crate::parse_args_from(options.into_iter().chain(extra.iter().map(|a| a.to_string()))).unwrap();
-        open(&args, config)
+        let mut game = open(&args, config)?;
+        // Guests start where the tests' chests, beds and mobs are, not up to
+        // ten blocks away.
+        game.gamerules.set("respawn_radius", "0").unwrap();
+        Some(game)
     }
 
     pub(in crate::app) fn test_config(dir: &std::path::Path) -> Config {
