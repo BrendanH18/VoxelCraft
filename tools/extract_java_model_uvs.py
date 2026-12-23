@@ -957,6 +957,17 @@ def baked_families(jar, baked, fixture):
     # v1.14, after its tracks (appended likewise): the cactus, one row (every
     # age draws the same model).
     simple("J_CACTI", "cactus", [""], ["bottom", "side", "top"], "j_cacti")
+    # And the spawners (`cube_all_inner_faces`, `cube_bottom_top_inner_faces`),
+    # whose far bars show from inside: a monster spawner and a trial spawner,
+    # one row each (every state draws the same model).
+    simple("J_SPAWNERS", "spawner", [""], ["all"], "j_spawners")
+    simple(
+        "J_TRIAL_SPAWNERS",
+        "trial_spawner",
+        ["ominous=false,trial_spawner_state=inactive"],
+        ["bottom", "side", "top"],
+        "j_trial_spawners",
+    )
 
 
 def main():

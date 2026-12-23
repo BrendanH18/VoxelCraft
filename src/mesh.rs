@@ -1458,7 +1458,8 @@ fn push_java_faces(
             }
         }
         let edge = f.on_edge();
-        let front = if edge { beside(i, dir) } else { i };
+        let cubic = edge || jm.cubic();
+        let front = if cubic { beside(i, dir) } else { i };
         if edge && blocks[front].is_opaque() {
             continue;
         }
@@ -1470,6 +1471,8 @@ fn push_java_faces(
             // block's own (emissive) state: full bright.
             (0xFF, FULL_BRIGHT, 0)
         } else if f.no_ao() || emits || jm.flat() {
+            // `tesselateFlat`: the cell on the side that would hide it.
+            let front = if jm.cubic() { beside(i, usize::from(f.cull)) } else { front };
             (0xFF, u32::from(sky[front] | blk[front] << 4) * 0x0101_0101, 0)
         } else {
             let d = dir / 2;
@@ -1480,7 +1483,7 @@ fn push_java_faces(
             // corner.
             let verts = f.pos.map(|p| [f32::from(p[u]) / java_uv::J_UNIT, f32::from(p[v]) / java_uv::J_UNIT]);
             let (ao, light, extra) =
-                shade_partial_verts(blocks, sky, blk, front as isize, sd, strides[u], strides[v], dir, edge, verts);
+                shade_partial_verts(blocks, sky, blk, front as isize, sd, strides[u], strides[v], dir, cubic, verts);
             (ao as u32, light as u32, extra as u32)
         };
         let pass = if f.turned() {
@@ -2932,8 +2935,10 @@ mod tests {
     /// `0xd021_2815_3121_ca42`). After the tracks the old upper half of tall
     /// dry grass draws nothing and left the sampled states (before:
     /// `0xe284_c271_a950_8228` over 127,356 quads), and a cactus takes Java's
-    /// model (before: `0xab1f_af47_639f_9044` over 127,185 quads).
-    const NO_PACK_MESH: (u64, usize) = (0x194c_9331_10a5_2753, 127_191);
+    /// model (before: `0xab1f_af47_639f_9044` over 127,185 quads), and then
+    /// monster and trial spawners Java's inner bars (before:
+    /// `0x194c_9331_10a5_2753` over 127,191 quads).
+    const NO_PACK_MESH: (u64, usize) = (0xb45c_0a30_358e_9b53, 127_292);
 
     /// The palette entry a quad's word 3 names, as `chunk.wgsl` reads it.
     fn tint_of(m: &MeshData, q: &[u32; 4]) -> Option<u32> {
@@ -5300,5 +5305,48 @@ mod tests {
         assert_eq!(layers, owns, "the same three pictures");
         // The rim of its top is clear, so it is cut out, never blended.
         assert_eq!(packed.pass_quads(CUTOUT) + packed.pass_quads(OPAQUE), 14);
+    }
+
+    /// `cube_all_inner_faces` and `cube_bottom_top_inner_faces`: a cage's
+    /// bars are drawn again just inside them, turned inward, so its far ones
+    /// show behind its mob. A block beside it hides both of that side; the
+    /// cage, one beside it too, hides nothing.
+    #[test]
+    fn a_cages_far_bars_show_from_inside() {
+        use crate::world::trial::{SPAWNER_FIRST, TRIAL_SPAWNER};
+        let fixture = baked_fixture();
+        let trial = "ominous=false,trial_spawner_state=inactive";
+        for (b, java) in [
+            (Block::SPAWNER, &fixture["j_spawners"][""]),
+            (TRIAL_SPAWNER, &fixture["j_trial_spawners"][trial]),
+            (Block(SPAWNER_FIRST + 8), &fixture["j_trial_spawners"][trial]),
+        ] {
+            let m = mesh_blocks(&[([5, 5, 5], b)]);
+            assert_eq!(check_java_faces(&m, java, b.name()).len(), 12);
+            assert_eq!((m.quads.len(), m.pass_quads(CUTOUT)), (12, 12));
+            let t = b.info().tex;
+            for (f, q) in java_faces(&m) {
+                // The inner top is the outer one's picture seen from below.
+                let layer = if f.dir / 2 == 1 { t[if f.pos[0][1] > 2048 { 2 } else { 3 }] } else { t[0] };
+                assert_eq!(quad_layer(q), layer, "{} face {}", b.name(), f.dir);
+                // The cell below is in its shade. A face is lit from the cell
+                // it faces, but where the block shines from the one whose
+                // block would hide it (`tesselateFlat`).
+                let low = f.pos.iter().all(|p| p[1] < 2048);
+                let shaded = if b.emission() > 0 { low } else { f.dir == 3 };
+                let sky = if shaded { 14 } else { 15 };
+                assert!((0..4).all(|c| q[2] >> (c * 8) & 15 == sky), "face {}: {:#x}", f.dir, q[2]);
+            }
+            let count = |others: &[([usize; 3], Block)]| {
+                let m = mesh_blocks(&[others, &[([5, 5, 5], b)]].concat());
+                let cage = java_faces(&m).len();
+                (cage, m.quads.len() - cage)
+            };
+            assert_eq!(count(&[([5, 4, 5], Block::STONE)]), (10, 6), "{}", b.name());
+            assert_eq!(count(&[([6, 5, 5], Block::STONE), ([5, 6, 5], Block::STONE)]), (8, 12));
+            assert_eq!(count(&[([6, 5, 5], b)]), (24, 0));
+            // The item too.
+            assert_eq!(java_item_faces(b).expect("the block's own model").len(), 12);
+        }
     }
 }

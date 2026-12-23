@@ -266,6 +266,8 @@ pub(super) enum JKind {
     LeafLitter,
     /// v1.14, after its tracks: a cactus of any age, its sides a pixel in.
     Cactus,
+    /// And a monster or trial spawner, whose far bars show from inside.
+    Cage,
 }
 
 /// v1.0 second gap round R6: the cross-shaped blocks drawn from baked
@@ -323,14 +325,20 @@ pub(super) fn cube_model(b: Block) -> bool {
 }
 
 /// v1.0 second gap round R6b: the cutout blocks drawn from baked faces
-/// (beds, vaults, v1.14 Track 1's petals and leaf litter, and cacti), meshed
-/// with the shaped blocks (by id range: the mesher asks this of every cutout
-/// cell).
+/// (beds, vaults, v1.14 Track 1's petals and leaf litter, cacti and
+/// spawners), meshed with the shaped blocks (by id range: the mesher asks
+/// this of every cutout cell).
 pub(super) fn cutout_model(b: Block) -> bool {
     bed_model(b)
         || (crate::world::trial::VAULT_FIRST..=crate::world::trial::VAULT_LAST).contains(&b.0)
         || crate::world::petals::state(b).is_some()
         || crate::world::growth_states::cactus_age(b).is_some()
+        || b == Block::SPAWNER
+        || trial_spawner(b)
+}
+
+fn trial_spawner(b: Block) -> bool {
+    (crate::world::trial::SPAWNER_FIRST..=crate::world::trial::SPAWNER_LAST).contains(&b.0)
 }
 
 /// v1.0 second gap round R6b: beds, drawn from Java's baked models instead
@@ -443,6 +451,12 @@ pub(super) fn java_model(b: Block, neighbour: impl Fn(Facing) -> Block) -> Optio
     }
     if crate::world::growth_states::cactus_age(b).is_some() {
         return m(J_CACTI[0], JKind::Cactus);
+    }
+    if b == Block::SPAWNER {
+        return m(J_SPAWNERS[0], JKind::Cage);
+    }
+    if trial_spawner(b) {
+        return m(J_TRIAL_SPAWNERS[0], JKind::Cage);
     }
     if let Some(p) = crate::world::petals::state(b) {
         use crate::world::{biome_plants as bp, overworld_blocks as ob, turned_blocks::t};
@@ -661,7 +675,7 @@ fn ux01_family(b: Block, neighbour: &impl Fn(Facing) -> Block) -> Option<JModel>
 /// families whose item is the unturned block model (`items/*.json` naming
 /// `block/<name>`): anvils (facing south), grindstones (floor, north),
 /// lecterns and stonecutters (north), lightning rods (up), pistons and
-/// observers (north), and cacti.
+/// observers (north), cacti and spawners.
 pub(super) fn java_item_model(b: Block) -> Option<JModel> {
     use crate::world::redstone_blocks::{Component, component};
     let jm = java_model(b, |_| Block::AIR)?;
@@ -673,7 +687,7 @@ pub(super) fn java_item_model(b: Block) -> Option<JModel> {
         JKind::LightningRod { .. } => J_LIGHTNING_RODS[1],
         JKind::Piston { .. } if matches!(component(b), Some(Component::Piston { extended: false, .. })) => J_PISTONS[2],
         JKind::Observer { .. } => J_OBSERVERS[2],
-        JKind::Cactus => J_CACTI[0],
+        JKind::Cactus | JKind::Cage => jm.faces,
         JKind::Plain if matches!(b.shaped(), Some(Shaped::Gate { .. })) => J_FENCE_GATES[0],
         _ => return None,
     };
@@ -724,6 +738,12 @@ impl JModel {
     pub(super) fn untinted(&self, face: &JFace) -> bool {
         matches!(self.kind, JKind::FlowerBed { .. }) && face.tex == 0
     }
+    /// `BlockModelLighter.faceCubic` of a face that isn't on the cell's edge:
+    /// a cage's collision box fills its cell, so its inner bars are lit from
+    /// the cell they face, as its outer ones are.
+    pub(super) fn cubic(&self) -> bool {
+        matches!(self.kind, JKind::Cage)
+    }
     /// The number of the block's own boxes the baked faces stand in for
     /// when they don't replace them all (the bell's frame: its posts and
     /// bar come first, the body after).
@@ -754,6 +774,11 @@ impl JModel {
             | JKind::Torch
             // `#bottom`, `#side`, `#top`: its own faces' layers.
             | JKind::Cactus => return layer,
+            // `#bottom`, `#side`, `#top` (`#all` is every one of them).
+            JKind::Cage => {
+                let t = b.info().tex;
+                [t[3], t[0], t[2]][usize::from(tex.min(2))]
+            }
             // `#flowerbed`, `#stem`.
             JKind::FlowerBed { bed, stem } => [bed, stem][usize::from(tex.min(1))],
             JKind::LeafLitter => crate::world::biome_plants::t::LEAF_LITTER + 3,
