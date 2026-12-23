@@ -743,6 +743,7 @@ impl Game {
         self.arrival = Some(arrival);
         self.body.actions.reset();
         self.session.player.vel = DVec3::ZERO;
+        self.session.player.enter_level();
         let keeps_fall = match arrival {
             Arrival::Portal(_) | Arrival::PortalAt(..) => self.gamerules.nether_portal_keeps_fall(),
             Arrival::Command { .. } => true,

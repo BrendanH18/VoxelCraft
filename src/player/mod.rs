@@ -128,7 +128,7 @@ pub struct Player {
     /// that player uses, for the field of view.
     pub spectated_player: Option<crate::camera::SeenPlayer>,
     /// v1.14 Track 9: `Abilities.flyingSpeed`, which a spectator's mouse
-    /// wheel changes until the game mode does.
+    /// wheel changes until the game mode or the level does.
     pub fly_speed: f32,
     /// v1.0 Track 5: the worn boots' Soul Speed (see [`soul_speed`]).
     pub soul: soul_speed::SoulSpeed,
@@ -606,6 +606,13 @@ impl Player {
             None => crate::knockback::movement_speed_with(speed, slowness, self.sprinting, add),
             Some(changed) => crate::knockback::movement_speed_changed(speed, slowness, self.sprinting, add, changed),
         }
+    }
+
+    /// Into another level, where the client has a new `LocalPlayer` and
+    /// `ServerPlayer.teleport` sends it the server's `Abilities`: no wheel
+    /// ever changed that one's flying speed.
+    pub fn enter_level(&mut self) {
+        self.fly_speed = crate::spectating::FLY_SPEED;
     }
 
     /// `AbstractClientPlayer.getFieldOfViewModifier` before what is held is

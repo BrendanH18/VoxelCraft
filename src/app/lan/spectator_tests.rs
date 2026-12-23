@@ -141,6 +141,34 @@ fn a_guest_flies_at_its_own_speed_and_teleports() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// `ClientPacketListener.handleRespawn` makes a new `LocalPlayer`, with
+/// the flying speed it begins with.
+#[test]
+fn a_guest_flies_at_the_first_speed_after_a_respawn() {
+    let (dir, mut host, mut guest) = spectator("wheel-respawn");
+    guest.wheel(0.0, 4.0);
+    settle(&mut host, &mut guest);
+    let speeds = |host: &Game, guest: &Game| [alex(host), &guest.session].map(|s| s.player.fly_speed);
+    assert!(speeds(&host, &guest).iter().all(|s| (s - 0.07).abs() < 1e-6));
+    host.run_console_command("kill Alex");
+    host.tick_agents();
+    send(&mut host, &mut guest);
+    assert!(guest.session.vitals.is_dead());
+    guest.lan_command("respawn");
+    let until = Instant::now() + Duration::from_secs(60);
+    while guest.session.vitals.is_dead() {
+        assert!(Instant::now() < until, "the respawn");
+        stay(&mut guest);
+        host.tick();
+        send(&mut host, &mut guest);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(guest.session.mode, GameMode::Spectator);
+    assert_eq!(speeds(&host, &guest), [0.05; 2]);
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// `ServerPlayerGameMode.useItemOn` and `Player.interactOn` for a guest:
 /// what it looks into opens on its screen, and its host refuses whatever it
 /// asks to be changed there.
@@ -324,6 +352,9 @@ fn a_guest_travels_by_a_click() {
     settle(&mut host, &mut guest);
     host.drive_lan(0.05);
     let the_end = open(&mut host, &mut guest, Dimension::End, end::SPAWN);
+    guest.wheel(0.0, 4.0);
+    settle(&mut host, &mut guest);
+    assert!((alex(&host).player.fly_speed - 0.07).abs() < 1e-6);
     // `createEndPlatform` would take it away.
     let put = end::SPAWN + glam::IVec3::new(2, 2, 2);
     assert!(host.levels[the_end].world.set_block(put, Block::STONE));
@@ -338,8 +369,10 @@ fn a_guest_travels_by_a_click() {
     assert_eq!(there.pos, end::SPAWN.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
     assert!((there.yaw - std::f32::consts::PI).abs() < 1e-5, "facing west: {}", there.yaw);
     assert_eq!(level.world.get_block(put), Some(Block::STONE));
+    // Its flying speed is its new `LocalPlayer`'s.
+    assert_eq!(there.fly_speed, 0.05);
     send(&mut host, &mut guest);
-    assert_eq!(guest.dimension, Dimension::End);
+    assert_eq!((guest.dimension, guest.session.player.fly_speed), (Dimension::End, 0.05));
     drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -101,6 +101,7 @@ fn a_nether_portal_takes_a_spectator_to_another() {
 fn an_end_portal_takes_a_spectator_there_and_back() {
     let mut w = World::new("end-portal");
     assert!(w.game.world.set_block(ahead(), Block::END_PORTAL));
+    w.game.wheel(0.0, 4.0);
     w.click();
     assert_eq!(w.game.dimension, Dimension::End);
     arrive(&mut w.game);
@@ -108,6 +109,13 @@ fn an_end_portal_takes_a_spectator_there_and_back() {
     assert_eq!(p.pos, end::SPAWN.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
     assert!((p.yaw - std::f32::consts::PI).abs() < 1e-6, "facing west");
 
+    // A new `LocalPlayer` flies at the speed it begins with; a teleport
+    // within the level doesn't make one.
+    assert_eq!(p.fly_speed, 0.05);
+    w.game.wheel(0.0, 4.0);
+    let seat = w.seat.clone();
+    w.game.spectator_teleport(None, &seat);
+    assert!((w.game.session.player.fly_speed - 0.07).abs() < 1e-6);
     // What was put on the platform since is still there the next time.
     let put = end::SPAWN + IVec3::new(2, 2, 2);
     assert!(w.game.world.set_block(put, Block::STONE));

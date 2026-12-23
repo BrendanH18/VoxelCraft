@@ -353,6 +353,7 @@ impl Game {
             p.pos = pos;
             p.vel = vel;
             p.yaw += turn;
+            p.enter_level();
         }
         bot.agent.previous_pos = pos;
         bot.agent.session.vitals.arrive_at(pos.y);

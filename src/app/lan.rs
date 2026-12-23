@@ -3337,6 +3337,7 @@ impl Game {
         self.lan.predicted_horn = None;
         self.lan.lectern = None;
         self.lan.ready = false;
+        self.session.player.enter_level();
         self.mobs.entities = crate::entity::Entities::new(seed);
     }
     fn sample_lan_input(&mut self) -> Input {
@@ -3593,6 +3594,9 @@ impl Game {
         self.session.player = own.session.player;
         self.session.player.yaw = yaw;
         self.session.player.pitch = pitch;
+        if respawned {
+            self.session.player.enter_level();
+        }
         self.session.mode = own.session.mode;
         self.session.camera = own.session.camera;
         self.session.inventory = self.lan.inventory.current.clone();

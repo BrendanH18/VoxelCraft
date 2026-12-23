@@ -334,6 +334,7 @@ impl Agent {
                     | Command::SummonLightning(..)
                     | Command::Clear
                     | Command::Kill
+                    | Command::Respawn
                     | Command::Say(..)
                     | Command::Leave
             )
