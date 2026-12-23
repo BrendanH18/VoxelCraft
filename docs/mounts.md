@@ -76,8 +76,9 @@ Horse coats have seven colours and five marking patterns. Each has Java's
 random health (15–30), speed (0.1125–0.3375 attribute), and jump (0.4–1.0)
 distributions. Donkeys/mules use 0.175 speed and 0.5 jump. Hold jump to charge
 and release to jump; the blue charge bar replaces XP and mount hearts replace
-hunger while riding. Ridden horses, donkeys, mules and undead horses move by Java's
-`travelRidden` on land (v1.0 Track 7): step height 1, the jump strength
+hunger while riding (since v1.14 for every living mount, as Java's
+`extractVehicleHealth` does, up to 30 hearts). Ridden horses, donkeys, mules
+and undead horses move by Java's `travelRidden` on land (v1.0 Track 7): step height 1, the jump strength
 attribute as the launch speed, a 0.4 forward leap on a running jump. A fall
 hurts a horse `floor((fall − 6) × 0.5)`; only then does the rider take
 their own fall damage for the same distance. Since v1.0 gap Track 3 the

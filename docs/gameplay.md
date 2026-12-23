@@ -415,7 +415,9 @@ Hardcore's Spectate World leads here too.
   large fireball, a wind charge, a shulker's bullet or the dragon to see what
   it sees, and click again to go on to another. Through a player you also
   see their speed and drawn bow in the width of the view. Sneak to let go;
-  the view ends by itself when the thing does. A creeper sees in
+  the view ends by itself when the thing does or the player dies. A player
+  who goes to another dimension takes you along, but not a split-screen
+  player, who shares the host's level. A creeper sees in
   green squares, a spider through many eyes, and an enderman in reversed
   colours; F4 turns that off.
 - **Highlight Players**, once it has a key, outlines every player while held.
@@ -1113,8 +1115,9 @@ it; when twelve frames with eyes ring a 3x3 hole, all facing in, the portal
 opens with a deep rumble. Falling into an End portal takes you to the End's
 obsidian platform on the next tick, as Java's `PortalProcessor` does
 (rebuilt as you arrive: whatever stands in it breaks and drops, as Java's
-`createEndPlatform` does); one in the End takes you back to your bed or the
-world spawn. Arriving, you can't use a portal for half a second, and
+`createEndPlatform` does); one in the End takes you back to your bed, your
+charged respawn anchor in the Nether (which keeps its charge) or the world
+spawn. Arriving, you can't use a portal for half a second, and
 touching one meanwhile restarts that wait
 ([gap Track 8c](verification/2026-11-27-v1.0-gap-track-08c-details.md)).
 Agents use eyes with `place`.

@@ -391,10 +391,11 @@ out of the view and to move with it between snapshots. Through a player,
 ([record](verification/2026-12-23-v1.14-leftovers-spectators.md)). An older
 host sends none of the three, and an older guest ignores them.
 While the camera is there the guest takes its look and place from the host
-and predicts nothing. The attack and use buttons are the whole of what it
-asks for: the host decides what a click sees through, looks into or travels
-by, refuses every change in a screen a spectator looks into, and plays no
-sound for it. Two text commands carry the rest: `fly_speed <0..0.2>`,
+and predicts nothing. When the player it sees through goes to another
+dimension, the host sends the guest after them once they have arrived. The
+attack and use buttons are the whole of what it asks for: the host decides
+what a click sees through, looks into or travels by, refuses every change in
+a screen a spectator looks into, and plays no sound for it. Two text commands carry the rest: `fly_speed <0..0.2>`,
 the wheel's speed, and `spectator_teleport <name>`, the menu's. The host
 takes either only from a spectator, refuses a speed that isn't a finite
 number in that range, and looks the name up among its players. No packet tag
