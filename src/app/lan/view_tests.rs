@@ -115,3 +115,27 @@ fn a_guest_near_a_jukebox_sees_what_it_plays() {
     drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// `ClientPacketListener.findTotem`: the stack that saved the player spins
+/// up, whatever it is.
+#[test]
+fn a_guest_sees_the_stack_that_saved_it() {
+    let (dir, mut host, mut guest) = pair("view-saved");
+    let stick = Stack::new(Item::STICK, 1).with_own("death_protection", Some(&json!({}))).unwrap();
+    for stack in [stick, Stack::new(Item::TOTEM_OF_UNDYING, 1)] {
+        session(&mut host).vitals.respawn();
+        settle(&mut host, &mut guest);
+        guest.tick_views();
+        let agent = &mut host.agents.players.get_mut(GUEST).unwrap().agent;
+        agent.set_mode(GameMode::Survival);
+        agent.session.inventory.offhand = Some(stack);
+        agent.session.vitals.damage(100.0, "was slain by a zombie", false);
+        assert!(agent.session.totem_saves(0));
+        guest.view.activation = None;
+        settle(&mut host, &mut guest);
+        guest.tick_views();
+        assert_eq!(guest.view.activation.map(|a| a.stack.item), Some(stack.item));
+    }
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}

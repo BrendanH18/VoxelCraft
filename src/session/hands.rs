@@ -69,6 +69,8 @@ pub(super) struct State {
     /// v1.14 Track 7: what a LAN guest was told this player is using, in
     /// place of its own answer ([`PlayerSession::show_using`]).
     shown: Option<Using>,
+    /// The stack whose `death_protection` saved the player last.
+    saved_by: Option<Stack>,
 }
 
 /// What a shield did to one attack.
@@ -515,6 +517,7 @@ impl PlayerSession {
         let Some(totem) = hand.filter(|s| saves(*s)) else { return false };
         // Creative keeps nothing to lose; one of the stack is used up.
         *hand = (totem.count > 1).then(|| Stack { count: totem.count - 1, ..totem });
+        self.hands.saved_by = Some(Stack { count: 1, ..totem });
         self.record(super::events::PlayerEvent::Used(totem.item));
         self.record(Trigger::UsedTotem.item(totem));
         self.vitals.death = None;
@@ -646,6 +649,17 @@ impl PlayerSession {
     /// guest, whose own copy of a player runs none of these uses.
     pub fn show_using(&mut self, using: Option<Using>) {
         self.hands.shown = using;
+    }
+
+    /// What saved the player last ([`Self::totem_saves`]), for the view it
+    /// spins up over (`ClientPacketListener.findTotem`).
+    pub fn saved_by(&self) -> Option<Stack> {
+        self.hands.saved_by
+    }
+
+    /// What the host says saved this player, on a LAN guest.
+    pub fn show_saved_by(&mut self, stack: Option<Stack>) {
+        self.hands.saved_by = stack;
     }
 
     /// v1.14 Track 7: whether the use button holds an item up

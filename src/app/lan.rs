@@ -833,6 +833,8 @@ fn state(agent: &Agent, name: &str) -> Value {
         // v1.14 Track 7: what the guest's own hands hold up, and how many
         // totems have saved them (one more spins up over their view).
         "use":agent.session.using(agent.selected).map(Using::to_json),"totems":agent.session.vitals.totems_used,
+        // What saved them last, when it wasn't a plain totem.
+        "saved_by":agent.session.saved_by().filter(|s| *s != Stack::new(voxelcraft::item::Item::TOTEM_OF_UNDYING, 1)).map(|s| stack_appearance(Some(s))),
         "glide":agent.session.player.fall_flying,"glide_ticks":agent.session.player.fall_fly_ticks,
         // v1.0 round 2 R1: the bed a sleeper lies in and Riptide's spin, for their poses.
         "bed":bed_json(&agent.session.player),"spin":agent.session.player.spin_attack,
@@ -1008,6 +1010,7 @@ fn apply(agent: &mut Agent, v: &Value) {
     }
     // v1.14 Track 7: the item in use, which this copy doesn't use itself.
     agent.session.show_using(Using::from_json(&v["use"]));
+    agent.session.show_saved_by(v["saved_by"].as_str().and_then(stack_from_str).flatten());
 }
 
 impl Game {
@@ -3590,6 +3593,7 @@ impl Game {
             (self.session.player.yaw, self.session.player.pitch)
         };
         self.previous_eye = self.session.player.eye();
+        self.session.show_saved_by(own.session.saved_by());
         self.session.player = own.session.player;
         self.session.player.yaw = yaw;
         self.session.player.pitch = pitch;

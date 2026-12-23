@@ -60,7 +60,8 @@ impl View {
         }
         let used = session.vitals.totems_used;
         if self.totems.replace(used).is_some_and(|before| used > before) {
-            self.activation = Some(Activation::totem());
+            let stack = session.saved_by().unwrap_or(Stack::new(crate::item::Item::TOTEM_OF_UNDYING, 1));
+            self.activation = Some(Activation::new(stack));
         }
     }
 
@@ -238,7 +239,8 @@ impl Pops {
 }
 
 /// `ScreenEffectRenderer.displayItemActivation`: an item spinning up over
-/// the view for 40 ticks (a totem of undying that saved this player).
+/// the view for 40 ticks (the totem of undying, or another stack with
+/// `death_protection`, that saved this player).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Activation {
     pub stack: Stack,
@@ -250,11 +252,11 @@ pub(super) struct Activation {
 impl Activation {
     pub const TICKS: u32 = 40;
 
-    fn totem() -> Self {
+    fn new(stack: Stack) -> Self {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         let mut rng = voxelcraft::entity::Rng::new(now.map_or(0, |d| d.as_nanos() as u64));
         let mut roll = || rng.next_f32() * 2.0 - 1.0;
-        Self { stack: Stack::new(crate::item::Item::TOTEM_OF_UNDYING, 1), ticks: Self::TICKS, off: [roll(), roll()] }
+        Self { stack, ticks: Self::TICKS, off: [roll(), roll()] }
     }
 
     /// How it is drawn `alpha` of the way through the tick.
@@ -420,5 +422,25 @@ mod tests {
         assert_eq!(view.activation.unwrap().draw(1.0).progress, 1.0);
         view.tick(&session, 0, true, false, o);
         assert!(view.activation.is_none());
+    }
+
+    /// `ClientPacketListener.findTotem`: a stack with `death_protection` of
+    /// its own is what spins up when it saves its holder.
+    #[test]
+    fn the_stack_that_saved_the_player_spins_up() {
+        let mut session = PlayerSession::new(voxelcraft::entity::PlayerId::HOST, glam::DVec3::ZERO);
+        let o = Options { fov_effects: 1.0, notification_time: 1.0 };
+        let mut view = View::default();
+        let stick = Stack::new(Item::STICK, 1).with_own("death_protection", Some(&serde_json::json!({}))).unwrap();
+        for stack in [stick, Stack::new(Item::TOTEM_OF_UNDYING, 1), stick] {
+            session.vitals.respawn();
+            view.tick(&session, 0, true, false, o);
+            session.inventory.slots[0] = Some(stack);
+            session.vitals.damage(100.0, "was slain by a zombie", false);
+            assert!(session.totem_saves(0));
+            assert_eq!(session.inventory.slots[0], None);
+            view.tick(&session, 0, true, false, o);
+            assert_eq!(view.activation.unwrap().stack, stack);
+        }
     }
 }
