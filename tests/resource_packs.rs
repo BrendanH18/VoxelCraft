@@ -303,7 +303,12 @@ fn pack_sounds_language_and_splashes_resolve() {
             ("assets/minecraft/sounds.json", sounds_low),
             ("assets/minecraft/sounds/custom/crack.ogg", b"OggS"),
             ("assets/minecraft/sounds/custom/new.ogg", b"OggS"),
-            ("assets/minecraft/lang/en_us.json", br#"{"block.minecraft.stone":"Rock","menu.options":"Choices"}"#),
+            (
+                "assets/minecraft/lang/en_us.json",
+                br#"{"block.minecraft.stone":"Rock","menu.options":"Choices",
+                    "block.minecraft.redstone_torch":"Brand","block.minecraft.redstone_wall_torch":"Sconce",
+                    "item.minecraft.wheat":"Ears","block.minecraft.wheat":"Crop"}"#,
+            ),
             ("assets/minecraft/texts/splashes.txt", b"Low splash\n"),
         ],
     );
@@ -350,6 +355,12 @@ fn pack_sounds_language_and_splashes_resolve() {
     assert_eq!(lang::item_key(stone), Some("block.minecraft.stone"));
     let stone = voxelcraft::inventory::Stack::new(stone, 1);
     assert_eq!(lang::stack_title(&stone, "Stone".into()), "Boulder");
+    // An item two blocks share goes by its own key, not the wall block's,
+    // and a crop's by the item's, not the crop's.
+    for (name, title) in [("redstone torch", "Brand"), ("wheat", "Ears")] {
+        let stack = voxelcraft::inventory::Stack::new(voxelcraft::item::Item::from_name(name).unwrap(), 1);
+        assert_eq!(lang::stack_title(&stack, String::new()), title);
+    }
 
     // Splashes: the top-most pack's file only, trimmed.
     let lines = splash::load(&stack);

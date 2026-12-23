@@ -323,17 +323,23 @@ pub fn text<'a>(key: &str, english: &'a str) -> Cow<'a, str> {
 
 /// The translation key of an item's name (`Item.getDescriptionId`):
 /// `block.minecraft.<id>` for a block's item, `item.minecraft.<id>`
-/// otherwise, from the registry fixture's Java ids.
+/// otherwise, from the registry fixture's Java ids. An item that two
+/// blocks share (the torches, signs, banners, heads and coral fans) has its
+/// own id's key, never the wall block's.
 pub fn item_key(item: crate::item::Item) -> Option<&'static str> {
     static KEYS: LazyLock<HashMap<crate::item::Item, String>> = LazyLock::new(|| {
         let names = crate::java_registry::registry_names();
         let mut out = HashMap::new();
-        for (section, prefix) in [("items", "item"), ("blocks", "block")] {
+        // The items first: what only a block is called names the items this
+        // game has and Java doesn't.
+        for section in ["items", "blocks"] {
             for (id, english) in names[section].as_object().into_iter().flatten() {
                 let Some(english) = english.as_str() else { continue };
-                if let Some(item) = crate::java_registry::item(id, english) {
-                    out.insert(item, format!("{prefix}.minecraft.{id}"));
-                }
+                let Some(item) = crate::java_registry::item(id, english) else { continue };
+                // `useItemDescriptionPrefix`.
+                let own = matches!(id.as_str(), "nether_wart" | "resin_clump" | "wheat");
+                let prefix = if own || names["blocks"].get(id).is_none() { "item" } else { "block" };
+                out.entry(item).or_insert_with(|| format!("{prefix}.minecraft.{id}"));
             }
         }
         out
@@ -412,5 +418,38 @@ mod tests {
         assert_eq!(Code::new("xx_yy").as_str(), "xx_yy");
         assert_eq!(Code::new("../etc").as_str(), "en_us");
         assert_eq!(format!("{:?}", Code::new("xx_yy")), "\"xx_yy\"");
+    }
+
+    /// Every item's key is Java 26.4.1's
+    /// (`tests/fixtures/java/26.4.1/item_name_keys.json`), those that two
+    /// blocks share with the rest. The redstone torch had its wall block's,
+    /// and wheat, nether wart, resin clumps and the powder snow bucket had
+    /// their block's.
+    #[test]
+    fn every_item_has_javas_name_key() {
+        let keys: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/java/26.4.1/item_name_keys.json")).unwrap();
+        let names = crate::java_registry::registry_names();
+        let (mut checked, mut wrong) = (0, Vec::new());
+        for prefix in ["block", "item"] {
+            for id in keys[prefix].as_array().unwrap().iter().filter_map(Value::as_str) {
+                let english = names["items"][id].as_str().unwrap_or_default();
+                let Some(item) = crate::java_registry::item(id, english) else { continue };
+                checked += 1;
+                let want = format!("{prefix}.minecraft.{id}");
+                if item_key(item) != Some(&want) {
+                    wrong.push(format!("{want}: {:?}", item_key(item)));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} of {checked}: {wrong:#?}", wrong.len());
+        assert!(checked > 1500, "{checked}");
+        for (name, key) in [
+            ("torch", "block.minecraft.torch"),
+            ("redstone torch", "block.minecraft.redstone_torch"),
+            ("nether wart", "item.minecraft.nether_wart"),
+        ] {
+            assert_eq!(item_key(crate::item::Item::from_name(name).unwrap()), Some(key));
+        }
     }
 }

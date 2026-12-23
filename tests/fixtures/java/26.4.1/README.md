@@ -333,3 +333,34 @@ CP="versions/26.4.1/server-26.4.1.jar:$(find libraries -name '*.jar' | tr '\n' '
 javac -cp "$CP" -d out JavaSuffocation.java
 java -cp "$CP:out" JavaSuffocation > suffocation.json
 ```
+
+## `item_name_keys.json`
+
+The prefix of every item's name key (`Item.getDescriptionId`), `block` or
+`item`, with the ids that have it: 1,151 and 535. An item two blocks share has
+one key, its own id's. `resource_pack::lang::item_key` is checked against it
+([record](../../../../docs/verification/2026-12-23-v1.14-leftovers-looks.md)).
+Names only; no Mojang code, text or assets.
+
+Run it in `/home/user/java/26.4.1/generated/reports` on Boat as above:
+
+```sh
+python3 - > item_name_keys.json <<'E'
+import json
+from pathlib import Path
+
+keys = {
+    "reference": "Minecraft Java Edition 26.4.1",
+    "source": "the data generator's reports/minecraft/components/item/*.json: "
+    "the prefix of each item's minecraft:item_name key",
+    "block": [],
+    "item": [],
+}
+for file in sorted(Path("minecraft/components/item").glob("*.json")):
+    key = json.loads(file.read_text())["components"]["minecraft:item_name"]["translate"]
+    prefix, _, item = key.split(".", 2)
+    assert item == file.stem, key
+    keys[prefix].append(item)
+print(json.dumps(keys, indent=0, separators=(",", ":")))
+E
+```
