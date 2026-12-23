@@ -175,7 +175,9 @@ record (in `villagers`, where it always was) `mount`, `age`, `forced_age`,
 `age_locked`, `animal` and `persistent`. A rider and its mount are both
 saved while one rides the other, with the `riding` id mounts have used since
 0.15. A trader llama without `mount` loads creamy, wild and at its old
-health. A Halloween pumpkin is equipment like any other.
+health. A Halloween pumpkin is equipment like any other. A villager turned
+out of bed keeps the game time it got up (Java's `LAST_WOKEN`) in `woken`,
+for the 100 ticks it matters.
 
 **What flies or burns** when a world closes is there when it opens again:
 arrows, thrown items and potions, fireworks, fireballs, eyes of ender,

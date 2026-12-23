@@ -162,4 +162,56 @@ mod tests {
         assert!(asleep(&e), "back to bed");
         assert!(!e.villagers_to_string().contains("woken"), "an old waking isn't saved");
     }
+
+    /// `LAST_WOKEN` is kept with the villager wherever it goes: in its
+    /// chunk's record, and through a portal.
+    #[test]
+    fn a_villager_turned_out_of_bed_remembers_it_in_an_unloaded_chunk_and_through_a_portal() {
+        use crate::world::region::RegionStore;
+        let dir = std::env::temp_dir().join(format!("voxelcraft-woken-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut w = crate::world::World::new_headless(
+            std::sync::Arc::new(crate::world::terrain::Generator::new(3)),
+            Default::default(),
+            2,
+        );
+        w.attach_regions(RegionStore::open(&dir, true).unwrap().0, Some(Default::default()), 0, true);
+        w.load_test_column(glam::IVec2::ZERO, 63);
+        let mut e = Entities::new(3);
+        e.game_time = 411;
+        for (x, woken) in [(4.5, 400), (9.5, 300)] {
+            e.spawn(MobKind::Villager, DVec3::new(x, 64.0, 4.5));
+            e.mobs.last_mut().unwrap().villager.as_mut().unwrap().last_woken = Some(woken);
+        }
+        let woken =
+            |e: &Entities| -> Vec<_> { e.mobs.iter().map(|m| m.villager.as_ref().unwrap().last_woken).collect() };
+        e.sync_chunk_entities(&mut w);
+        w.unload_test_column(glam::IVec2::ZERO);
+        e.sync_chunk_entities(&mut w);
+        assert!(e.mobs.is_empty() && e.stored_entities() == 0, "both are in the record");
+        w.flush_regions().unwrap();
+        w.load_test_column(glam::IVec2::ZERO, 63);
+        e.sync_chunk_entities(&mut w);
+        assert_eq!(woken(&e), [Some(400), None], "an old waking isn't kept");
+        drop(w);
+        std::fs::remove_dir_all(dir).unwrap();
+
+        // A level file saved before the first tick, when the time isn't
+        // known yet, still has it.
+        let mut opened = Entities::new(4);
+        opened.load_villagers(&e.villagers_to_string());
+        let mut again = Entities::new(5);
+        again.load_villagers(&opened.villagers_to_string());
+        assert_eq!(woken(&again), [Some(400), None]);
+        // In a boat that leaves by a portal.
+        let boat = e.spawn_cart(crate::entity::minecart::CartKind::Boat { wood: 0, chest: false }, e.mobs[0].pos);
+        e.mobs[0].riding = Some(boat);
+        let trip = e.take_vehicle(boat).unwrap();
+        let mut there = Entities::new(6);
+        there.arrive(&trip.batch, DVec3::new(0.5, 70.0, 0.5), None, 0.0, false);
+        assert_eq!(woken(&there), [Some(400)]);
+        // Damaged times are no trouble.
+        there.mobs[0].villager.as_mut().unwrap().last_woken = Some(i64::MIN);
+        assert!(!there.villagers_to_string().contains("woken"));
+    }
 }
