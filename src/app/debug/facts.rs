@@ -202,22 +202,22 @@ fn facing(yaw: f64) -> (&'static str, &'static str) {
     }
 }
 
-/// `FluidState`'s id and properties: `level` counts down from 8 as the
-/// fluid spreads, lava two at a time over the Overworld.
+/// `FluidState`'s id and properties: `level` is the amount, which counts
+/// down from 8 as the fluid spreads (the block's own `level` counts up).
 pub(super) fn fluid_state(block: Block) -> (&'static str, Vec<(&'static str, String)>) {
     let fluid = block.fluid().or_else(|| block.is_waterlogged().then_some(Fluid::Water));
     let Some(fluid) = fluid else { return ("minecraft:empty", Vec::new()) };
     let level = block.fluid_level().unwrap_or(0);
     let falling = matches!(block, Block::FALLING_WATER | Block::FALLING_LAVA);
-    let (still, flowing, step) = match fluid {
-        Fluid::Water => ("minecraft:water", "minecraft:flowing_water", 1),
-        Fluid::Lava => ("minecraft:lava", "minecraft:flowing_lava", 2),
+    let (still, flowing) = match fluid {
+        Fluid::Water => ("minecraft:water", "minecraft:flowing_water"),
+        Fluid::Lava => ("minecraft:lava", "minecraft:flowing_lava"),
     };
     let falls = ("falling", falling.to_string());
     if level == 0 && !falling {
         (still, vec![falls])
     } else {
-        (flowing, vec![falls, ("level", (8 - level * step).to_string())])
+        (flowing, vec![falls, ("level", (8 - level).to_string())])
     }
 }
 

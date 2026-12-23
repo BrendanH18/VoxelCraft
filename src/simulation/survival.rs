@@ -122,6 +122,8 @@ pub struct Env {
     pub in_water: bool,
     /// On a ladder: also breaks falls.
     pub climbing: bool,
+    /// On a mount or in a vehicle, where nobody falls (`LivingEntity.rideTick`).
+    pub riding: bool,
     /// v1.0 final F8: `FallLocation.getCurrentFallLocation`: the block at
     /// the last climbable cell held since standing on the ground, else
     /// water when in it.
@@ -1028,7 +1030,12 @@ impl Vitals {
         }
         // The move: out of water, a descent adds to it. Flight, water,
         // climbing, cobwebs, powder snow and honey slides reset it.
-        if env.flying || env.in_water || env.climbing {
+        if env.riding {
+            // The way out of the seat is no fall either: whoever takes the
+            // rider down says where they stand ([`Vitals::reset_fall_at`]).
+            fall = 0.0;
+            self.previous_fall_y = None;
+        } else if env.flying || env.in_water || env.climbing {
             fall = 0.0;
         } else {
             fall += descent;

@@ -849,6 +849,12 @@ impl Game {
         if args.join.is_none() {
             game.settle_bonus_chest();
             game.set_up_debug_world(existing.is_none());
+            // A saved host, one set down with `--pose` and one on a trip
+            // have their place.
+            let placed = args.server.is_some() || args.pose.is_some() || game.arrival.is_some();
+            if !placed && game.dimension == Dimension::Overworld && existing.is_none_or(|l| l.player.is_none()) {
+                game.stand_new_host(args.screenshot.is_some() || args.bench_render || args.benchmark_scene.is_some());
+            }
         }
         game
     }

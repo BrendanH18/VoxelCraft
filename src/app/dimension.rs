@@ -944,9 +944,9 @@ impl Game {
             Arrival::SpawnTop { .. } => self.world_spawn,
             Arrival::Pearl { pos } | Arrival::Command { pos } => pos.floor().as_ivec3(),
             // Load where `respawn_point` will put the player: the bed (checked
-            // once its chunk is in), else the set spawn point or the
-            // `spawnRadius` spot around the world spawn.
-            Arrival::Respawn => self.session.spawn_bed.unwrap_or_else(|| self.respawn_point().0.floor().as_ivec3()),
+            // once its chunk is in), else the set spawn point or the world
+            // spawn, whose search loads what else it comes to.
+            Arrival::Respawn => self.session.spawn_bed.or(self.session.spawn_point).unwrap_or(self.world_spawn),
             Arrival::Anchor(anchor) => anchor,
         };
         let r = match arrival {

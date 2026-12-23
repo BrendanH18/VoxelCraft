@@ -4,8 +4,10 @@
 //! The spreading is Java's: random starts in the square, positions that
 //! are too close push apart, everything clamped to the square, and only
 //! when nothing collides is each spot checked for safe ground; 10000 rounds
-//! at most. Columns no one has loaded are read from the generator, as
-//! Java's `getBlockState` generates the chunk it reads.
+//! at most. Columns no one has loaded are read from the save, else from the
+//! generator, as Java's `getBlockState` loads the chunk it reads.
+
+use std::sync::Arc;
 
 use glam::{DVec3, IVec3};
 use rustc_hash::FxHashMap;
@@ -94,11 +96,10 @@ fn between(rng: &mut crate::entity::Rng, min: f64, max: f64) -> f64 {
     if min >= max { min } else { rng.next_f64() * (max - min) + min }
 }
 
-/// The blocks a spread reads: the level's where loaded, else the
-/// generator's.
+/// The blocks a spread reads: the level's where loaded, else what would load.
 struct Ground<'w> {
     world: &'w crate::world::World,
-    generated: FxHashMap<IVec3, ChunkData>,
+    generated: FxHashMap<IVec3, Arc<ChunkData>>,
     sections: u64,
 }
 
@@ -115,9 +116,7 @@ impl Ground<'_> {
         let sections = &mut self.sections;
         let data = self.generated.entry(c).or_insert_with(|| {
             *sections += 1;
-            let mut data = world.generator.generate(c);
-            data.replace(crate::world::biome_plants::TALL_DRY_GRASS_TOP, Block::AIR);
-            data
+            world.unloaded_blocks(c)
         });
         let l = p - c * CHUNK_SIZE_I;
         data.get(l.x as usize, l.y as usize, l.z as usize)
