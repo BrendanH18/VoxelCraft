@@ -313,8 +313,7 @@ compact counter.
   drawn as two crossed planes, break instantly, need soil
   beneath them and pop off when it goes, and are washed away by
   water. Torches and soul torches stand on the floor or lean from the side of
-  a full block, whichever the player looks at, and break and wash away the
-  same way. Clicking tall grass with a block replaces it
+  a full block, whichever was clicked, and break and wash away the same way. Clicking tall grass with a block replaces it
 - Weather, like Minecraft: rain and thunder run on independent timers with
   Java's `ServerLevel` ranges (clear spells of 10 to 150 minutes, rain of 10
   to 20 minutes, storms of 3 to 13 minutes, a thunder level that only shows

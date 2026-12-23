@@ -3686,7 +3686,9 @@ mod tests {
             for b in blocks {
                 let m = mesh_blocks(&[([9, 9, 9], b)]);
                 assert_eq!(m.quads.len(), 6, "{b:?}");
-                assert_eq!(m.pass_quads(CROSS), 0, "{b:?}");
+                // Leaning faces look along no axis, so they go with the
+                // faces drawn from every side.
+                assert_eq!(m.pass_quads(CROSS), if b == standing { 0 } else { 6 }, "{b:?}");
                 for q in &m.quads {
                     assert_eq!(q[1] & 0xFF, u32::from(layer) & 0xFF, "{b:?}");
                     // A face on the cell's edge takes the light beside it.

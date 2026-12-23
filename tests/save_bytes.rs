@@ -33,6 +33,8 @@ fn chunk(ids: std::ops::Range<usize>) -> Arc<ChunkData> {
 /// The game's own items as they were in v1.12, with every block's.
 fn items() -> Vec<Item> {
     let blocks = (0..STATE_CAPACITY).map(|id| Block(id as u16)).filter(|b| b.kind() != RenderKind::Invisible);
+    // v1.14's block states came later (its reservation, docs/architecture.md).
+    let blocks = blocks.filter(|b| !(32550..=32703).contains(&b.0));
     Item::all_items().chain(blocks.map(Item::from_block)).collect()
 }
 

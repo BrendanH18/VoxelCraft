@@ -97,6 +97,11 @@ fn washes_away(b: Block) -> bool {
         && !b.waterloggable()
         && crate::datapack::game_tags::block_or(crate::datapack::game_tags::BlockTag::WashedAwayByFluids, b, || {
             b.kind() == super::block::RenderKind::Cross
+                // v1.14 Track 1: torches on walls and flower beds have
+                // models of their own.
+                || super::wall_torches::owns(b.0)
+                || super::copper::is_wall_torch(b)
+                || super::petals::state(b).is_some()
         })
 }
 

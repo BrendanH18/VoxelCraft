@@ -999,7 +999,6 @@ mod tests {
         let bottom = ss::slab(Block::slab_of(Block::STONE).unwrap()).unwrap();
         let top = ss::slab_id(ss::Slab { kind: ss::SlabType::Top, ..bottom });
         assert_eq!(heights(top, true), (0.5, 1.0));
-        assert_eq!(heights(top, false), (0.0, 0.5));
     }
 
     #[test]

@@ -29,7 +29,7 @@ fn every_facing_and_amount_has_one_state_and_the_old_ones_keep_theirs() {
     // A command that names no properties means one flower.
     let typed = crate::agent::Command::parse("setblock 1 2 3 pink_petals").unwrap();
     let one = block(PINK_PETALS, Facing::North, 1);
-    assert!(matches!(typed, crate::agent::Command::SetBlock(_, b) if b == one), "{typed:?}");
+    assert!(matches!(typed, crate::agent::Command::SetBlock(_, b) if b == one));
 }
 
 /// `SegmentableBlock.getShapeCalculator`: `box(0, 0, 0, 8, h, 8)` turned for

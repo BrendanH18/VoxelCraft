@@ -97,27 +97,33 @@ fn torches_go_on_every_side_and_the_floor_and_never_under_a_ceiling() {
 }
 
 /// `StandingAndWallBlockItem.getPlacementState` tries the look directions
-/// nearest first, so a floor clicked while looking at a wall holds the torch
-/// on that wall.
+/// nearest first, after the side that was clicked
+/// (`BlockPlaceContext.getNearestLookingDirections`), and takes the first
+/// that holds a torch.
 #[test]
-fn the_way_the_player_looks_picks_the_wall_or_the_floor() {
+fn the_clicked_side_comes_first_and_then_the_way_the_player_looks() {
     let mut w = world();
     let mut s = session(Item::from_block(Block::TORCH), 8);
     let floor = WALL - IVec3::Y;
-    w.set_block(floor, Block::STONE);
+    w.set_block(floor, Block::GRASS);
     w.set_block(WALL + IVec3::X, Block::STONE);
     let top = floor.as_dvec3() + DVec3::new(0.6, 1.0, 0.5);
-    // Mostly level, looking east.
-    assert!(place(&mut w, &mut s, top + DVec3::new(-2.0, 1.0, 0.0), top));
+    let level = DVec3::new(-2.0, 1.0, 0.0);
+    // The floor was clicked, though the player looks more at the wall.
+    assert!(place(&mut w, &mut s, top + level, top));
+    assert_eq!(w.get_block(WALL), Some(Block::TORCH));
+    // Grass gives way to the torch, so only the look counts.
+    w.set_block(WALL, Block::TALL_GRASS);
+    assert!(place(&mut w, &mut s, top + level, top));
     assert_eq!(w.get_block(WALL), Some(wall_torches::block(false, Facing::West)));
-    w.set_block(WALL, Block::AIR);
-    // Steeply down: the floor.
+    w.set_block(WALL, Block::TALL_GRASS);
     assert!(place(&mut w, &mut s, top + DVec3::new(-0.6, 1.5, 0.0), top));
     assert_eq!(w.get_block(WALL), Some(Block::TORCH));
-    // A wall without a full side holds none; the floor under it does.
+    // The side of a slab holds none; the floor beside it does.
     w.set_block(WALL, Block::AIR);
-    w.set_block(WALL + IVec3::X, Block::GLASS_PANE);
-    assert!(place(&mut w, &mut s, top + DVec3::new(-2.0, 1.0, 0.0), top));
+    w.set_block(WALL + IVec3::X, Block::slab_of(Block::STONE).unwrap());
+    let side = (WALL + IVec3::X).as_dvec3() + DVec3::new(0.0, 0.25, 0.5);
+    assert!(place(&mut w, &mut s, side + level, side));
     assert_eq!(w.get_block(WALL), Some(Block::TORCH));
 }
 
@@ -141,21 +147,28 @@ fn a_wall_torch_falls_with_its_wall_and_washes_away() {
     }
     assert_eq!(dropped(&w, torch), 4);
 
-    // Water takes its cell and drops it.
-    let mut w = world();
-    let mut s = session(torch, 1);
-    w.set_block(WALL, Block::STONE);
-    assert!(place_on_side(&mut w, &mut s, WALL, IVec3::X));
-    for d in [IVec3::ZERO, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
-        w.set_block(WALL + IVec3::X * 2 + d - IVec3::Y, Block::STONE);
+    // Water takes the cell and drops what hung or lay there
+    // (`#washed_away_by_fluids`).
+    let south = petals::block(PINK_PETALS, Facing::South, 3);
+    for (washed, drop, n) in [
+        (wall_torches::block(false, Facing::East), torch, 1),
+        (wall_torches::block(true, Facing::East), Item::from_block(SOUL_TORCH), 1),
+        (south, Item::from_block(PINK_PETALS), 3),
+    ] {
+        let mut w = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+        w.load_test_column(glam::IVec2::ZERO, 0);
+        let at = WALL + IVec3::X;
+        w.set_block(WALL, Block::STONE);
+        w.set_block(at - IVec3::Y, Block::DIRT);
+        w.set_block(at + IVec3::X - IVec3::Y, Block::STONE);
+        w.set_block(at, washed);
+        w.set_block(at + IVec3::X, Block::WATER);
+        for _ in 0..40 {
+            w.tick_fluids(0.25);
+        }
+        assert!(w.get_block(at).unwrap().is_water(), "{}", washed.name());
+        assert_eq!(dropped(&w, drop), n, "{}", washed.name());
     }
-    w.drops.clear();
-    w.set_block(WALL + IVec3::X * 2, Block::WATER);
-    for _ in 0..40 {
-        w.tick_fluids(0.25);
-    }
-    assert!(w.get_block(WALL + IVec3::X).unwrap().is_water());
-    assert_eq!(dropped(&w, torch), 1);
 }
 
 /// `PushReaction.POPPED`: a piston that reaches the torch breaks it, and
@@ -219,7 +232,7 @@ fn deepslate_and_muddy_roots_lie_along_the_side_they_are_placed_on() {
             assert_eq!(w.get_block(WALL + d), Some(turned_blocks::along(upright, axis)), "{d}");
         }
         let top = WALL.as_dvec3() + DVec3::new(0.5, 1.0, 0.5);
-        assert!(place(&mut w, &mut s, top + DVec3::new(0.2, 2.0, 0.0), top));
+        assert!(place(&mut w, &mut s, top + DVec3::new(1.6, 2.0, 0.0), top));
         assert_eq!(w.get_block(WALL + IVec3::Y), Some(upright));
     }
 }
