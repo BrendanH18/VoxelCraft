@@ -67,7 +67,11 @@ fn blocks_view<W: BlockSource + ?Sized>(world: &W, p: IVec3, b: Block, min: DVec
     if let Some(layers) = ob::snow_layers(b) {
         return meets(cell, cell + DVec3::new(1.0, f64::from(layers) / 8.0, 1.0));
     }
-    if b.is_slab() || matches!(b.base(), Block::ENCHANTING_TABLE | Block::END_PORTAL_FRAME | Block::STONECUTTER) {
+    // Its collision is the whole cell here.
+    if b.base() == Block::STONECUTTER {
+        return meets(cell, cell + DVec3::new(1.0, 9.0 / 16.0, 1.0));
+    }
+    if b.is_slab() || matches!(b.base(), Block::ENCHANTING_TABLE | Block::END_PORTAL_FRAME) {
         let (mut lo, mut hi) = (DVec3::INFINITY, DVec3::NEG_INFINITY);
         physics::cell_boxes(world, p, |a, b| (lo, hi) = (lo.min(a), hi.max(b)));
         return meets(lo, hi);
@@ -87,12 +91,16 @@ pub fn suffocates<W: BlockSource + ?Sized>(world: &W, p: IVec3, b: Block) -> boo
         || base == super::stone_blocks::TINTED_GLASS
         || base == ob::MANGROVE_ROOTS
         || base == super::redstone_blocks::MOVING
+        // Smaller than their cell in Java, which their collision here isn't.
+        || matches!(b.name(), "azalea" | "flowering azalea" | "chorus flower")
         || b.stained_glass_color().is_some()
         || super::copper::self_culls(b.0);
     if never || b.kind() == RenderKind::Shaped && b.is_glass_pane() {
         return false;
     }
-    game_tags::block_or(BlockTag::CausesSuffocation, b, || b.is_solid()) && physics::full_collision(world, p)
+    game_tags::block_or(BlockTag::CausesSuffocation, b, || b.is_solid())
+        && super::mount_states::collision_is_full(b)
+        && physics::full_collision(world, p)
 }
 
 #[cfg(test)]
@@ -161,5 +169,44 @@ mod tests {
         let quarters = [covered(0.2, 0.2), covered(0.8, 0.2), covered(0.2, 0.8), covered(0.8, 0.8)];
         assert_eq!(quarters.iter().filter(|c| **c).count(), 2, "the step's half: {quarters:?}");
         assert!(seen(stairs, DVec3::new(0.5, 0.25, 0.5)).is_some(), "under the step");
+    }
+
+    /// Every block against what Java's own code answers for its states, at
+    /// the middle, the foot and the top of the cell
+    /// (`tests/fixtures/java/26.4.1/view_blocking.json`).
+    #[test]
+    fn every_block_covers_the_view_where_javas_does() {
+        let text = include_str!("../../tests/fixtures/java/26.4.1/view_blocking.json");
+        let java: serde_json::Value = serde_json::from_str(text).unwrap();
+        let strings = |v: &serde_json::Value| -> Vec<String> {
+            v.as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_owned()).collect()
+        };
+        let mut patterns = FxHashMap::default();
+        for group in java["groups"].as_array().unwrap() {
+            for block in strings(&group["blocks"]) {
+                patterns.insert(block, strings(&group["seen"]));
+            }
+        }
+        let never = vec!["000".to_owned()];
+        let mut wrong = std::collections::BTreeMap::new();
+        let mut checked = 0;
+        for b in (0..super::super::block::STATE_CAPACITY as u16).map(Block) {
+            let Some(id) = crate::commands::blocks::state_java_id(b) else { continue };
+            let world = Cells([(IVec3::ZERO, b)].into_iter().collect());
+            let ours: String = [0.5, 0.06, 0.94]
+                .map(|y| {
+                    let (at, reach) = (DVec3::new(0.5, y, 0.5), DVec3::splat(0.05));
+                    if blocks_view(&world, IVec3::ZERO, b, at - reach, at + reach) { '1' } else { '0' }
+                })
+                .iter()
+                .collect();
+            checked += 1;
+            let theirs = patterns.get(id).unwrap_or(&never);
+            if !theirs.contains(&ours) {
+                wrong.insert(id, (ours, theirs));
+            }
+        }
+        assert!(checked > 10_000, "{checked}");
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 }

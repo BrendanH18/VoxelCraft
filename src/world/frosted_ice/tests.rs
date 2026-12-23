@@ -122,3 +122,23 @@ fn losing_a_frosted_neighbour_melts_the_ice_beside_it() {
     w.set_block(IVec3::new(2, 64, 5), frosted_ice(1));
     assert_eq!(w.get_block(IVec3::new(3, 64, 5)), Some(frosted_ice(0)));
 }
+
+/// `FrostedIceBlock` has a full collision box: what Frost Walker freezes
+/// holds the player up, at every age.
+#[test]
+fn frozen_water_holds_the_player_up() {
+    let shape = crate::physics::Shape::new(0.3, 1.8);
+    let falls_to = |w: &World| {
+        let (mut feet, mut speed) = (DVec3::new(5.5, 64.5, 5.5), DVec3::ZERO);
+        crate::physics::move_box(w, &mut feet, &mut speed, DVec3::new(0.0, -1.0, 0.0), shape);
+        feet.y
+    };
+    let mut w = world();
+    pool(&mut w);
+    assert!(falls_to(&w) < 63.6, "through the water");
+    assert!(w.frost_walk(DVec3::new(5.5, 64.0, 5.5), 1, |_| false) > 0);
+    for age in 0..=MAX_AGE {
+        w.set_block(IVec3::new(5, 63, 5), frosted_ice(age));
+        assert!((falls_to(&w) - 64.0).abs() < 1e-3, "age {age}: {}", falls_to(&w));
+    }
+}

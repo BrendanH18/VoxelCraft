@@ -4152,7 +4152,8 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
         || id == 8128
         || stained_glass
         || super::stone_blocks::translucent_solid(id)
-        || super::ice_blocks::translucent_solid(id))
+        || super::ice_blocks::translucent_solid(id)
+        || super::frosted_ice::owns(id))
         && id != 208
         && id != 210
         && !super::cave_blocks::passable(id);
