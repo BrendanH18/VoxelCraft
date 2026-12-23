@@ -578,7 +578,7 @@ v0.13 allocations (2026-10-30):
 | 11276–11283 | Sculk shrieker: `11276 + 4*wet + 2*shrieking + can_summon`; 11284–11519 free | [v0.13 underground](verification/2026-10-30-v0.13-underground.md) |
 | 9984–9987 | Leaf litter, 1–4 segments | [v0.13 trees](verification/2026-10-30-v0.13-trees.md) |
 | 10000–10003 | Wildflowers, 1–4 flowers | [v0.13 trees](verification/2026-10-30-v0.13-trees.md) |
-| 10004–10009 | Bush, firefly bush, short dry grass, tall dry grass lower and upper, cactus flower; 9988–9999 and 10010–10111 free | [v0.13 trees](verification/2026-10-30-v0.13-trees.md) |
+| 10004–10009 | Bush, firefly bush, short dry grass, tall dry grass and its old upper half (made by generation and held in old saves, air once a chunk is loaded, since v1.14), cactus flower; 9988–9999 and 10010–10111 free | [v0.13 trees](verification/2026-10-30-v0.13-trees.md) |
 | 10112, 10113 | Bubble column up (soul sand), down (magma); 10114–10239 free | [v0.13 carried](verification/2026-10-30-v0.13-carried.md) |
 | (items) 1230, 1231 | Shield, totem of undying; items 1200–1229 and 1232–1239 unused | [v0.13 carried](verification/2026-10-30-v0.13-carried.md) |
 | (texture layers) | Underground 2768–2784 (`cave_blocks::TEX`), plants 2832–2845 (`biome_plants::TEX`), bubbles 2864–2865 (`tex::BUBBLE_BASE`); the rest of each track's layers unused | the track records |
