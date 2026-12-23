@@ -10,6 +10,7 @@ use super::Game;
 use super::agents::Bot;
 use crate::render::ui::{Ui, UiVertex, WHITE};
 use crate::render::{Frame, FrameParams, Viewport};
+use voxelcraft::session::PlayerSession;
 
 /// Most views in one window, like Bedrock's four-player split-screen.
 pub(super) const MAX_VIEWS: usize = 4;
@@ -796,9 +797,10 @@ impl Game {
         if let Some(eye) = eye {
             self.screen_effects_ui(&mut ui, &a.session, first_person, eye);
         }
-        // F1 hides the rest, but not the way back from death or out of bed.
+        // F1 hides the rest, but not the way back from death, a night in
+        // bed or the player's screen.
         if !self.show_hud && !a.vitals.is_dead() {
-            self.follower_bed_ui(&mut ui, name, a);
+            self.seat_screen_ui(&mut ui, name, &a.session);
             return ui.verts;
         }
         // v1.7 Track 5: the world border's warning in this player's view.
@@ -869,24 +871,14 @@ impl Game {
             pops: &bot.view.pops,
         };
         // Screens cover the hotbar, as Minecraft's do.
-        if self.pad_menu(name).is_some() {
-            self.mods_hud_ui(&mut ui, name, || hud.dial);
-        }
-        match self.pad_menu(name) {
-            Some(super::pad_menu::Menu::Screens | super::pad_menu::Menu::Keys { .. }) => {
-                self.pad_screens_ui(&mut ui, name)
-            }
-            Some(menu) => self.pad_menu_ui(&mut ui, name, menu),
-            None => {
-                self.bar_ui(&mut ui, &hud, now);
-                if a.session.mode != super::GameMode::Spectator {
-                    self.held_name_ui(&mut ui, &bot.view.name, hud.survival);
-                }
-                self.mods_hud_ui(&mut ui, name, || hud.dial);
+        if self.pad_menu(name).is_none() {
+            self.bar_ui(&mut ui, &hud, now);
+            if a.session.mode != super::GameMode::Spectator {
+                self.held_name_ui(&mut ui, &bot.view.name, hud.survival);
             }
         }
-        // v1.14 Track 4: the sleep overlay, with the player's message over it.
-        self.follower_bed_ui(&mut ui, name, a);
+        self.mods_hud_ui(&mut ui, name, || hud.dial);
+        self.seat_screen_ui(&mut ui, name, &a.session);
         if self.pad_menu(name).is_none() {
             self.action_bar_ui(&mut ui, &bot.view.bar);
         }
@@ -905,13 +897,19 @@ impl Game {
         ui.verts
     }
 
-    /// The dark of a followed player's sleep and a controller player's way
-    /// out of bed, neither of which F1 hides: Java's button is a screen's.
-    fn follower_bed_ui(&self, ui: &mut Ui, name: &str, a: &voxelcraft::agent::Agent) {
-        super::bed::sleep_ui(ui, &a.session);
-        // A controller has no pointer: the button is always chosen.
-        if a.sleeping.is_some() && self.pads.seated(name) {
-            super::in_bed::draw_button(ui, "Leave Bed (A)", true);
+    /// v1.14 Track 4: the dark of a player's sleep, with their open screen
+    /// over it, or Leave Bed.
+    fn seat_screen_ui(&self, ui: &mut Ui, name: &str, session: &PlayerSession) {
+        use super::pad_menu::Menu;
+        super::bed::sleep_ui(ui, session);
+        match self.pad_menu(name) {
+            Some(Menu::Screens | Menu::Keys { .. }) => self.pad_screens_ui(ui, name),
+            Some(menu) => self.pad_menu_ui(ui, name, menu),
+            // A controller has no pointer: the button is always chosen.
+            None if session.sleeping.is_some() && self.pads.seated(name) => {
+                super::in_bed::draw_button(ui, "Leave Bed (A)", true);
+            }
+            None => {}
         }
     }
 }

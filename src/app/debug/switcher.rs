@@ -158,7 +158,7 @@ impl Game {
 
     /// F3 was let go: the chosen mode, if it is another one
     /// (`switchToHoveredGameMode`). True if the switcher was open.
-    pub(super) fn switcher_let_go(&mut self) -> bool {
+    pub(in crate::app) fn switcher_let_go(&mut self) -> bool {
         let Some(switcher) = &self.debug.switcher else { return false };
         let mode = MODES[switcher.chosen].0;
         self.close_switcher();

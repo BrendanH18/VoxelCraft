@@ -491,6 +491,8 @@ binary framing:
   bricks (the 128 nearest, `x,y,z=sides`), sent when they change (v1.2);
 - an overlay message for the player, once: the "… is locked!" of a lock
   that refused them (Java's `sendOverlayMessage`, v1.2);
+- the song of a jukebox started within 64 blocks (`["nowplaying", song]` in
+  `shown`), for "Now Playing" in the guest's own language (v1.14);
 - a request to open the sign editor (Java's `openTextEdit`) after the player
   places or uses a sign. The first request supplies the text, colour, side
   and a serial. Later snapshots keep the serial while the edit remains

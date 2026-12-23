@@ -34,19 +34,16 @@ impl Game {
                 || self.agents.host.is_some();
             if !busy {
                 self.open_console(true);
-                // `ChatMethod.MESSAGE.prefix()`, not the slash.
-                if !self.console.is_draft() {
+                if self.console.restored.is_none() {
                     self.console.input.clear();
                 }
                 self.console.in_bed = true;
             }
-        } else if std::mem::take(&mut self.console.in_bed) {
-            let typing = !matches!(self.console.input.trim(), "" | "/") && !self.console.is_draft();
-            if !typing {
-                // `ExitReason.INTERRUPTED`: the draft is still the next chat's.
-                self.console.leave(true, self.settings.chat.drafts);
-                self.close_console();
-            }
+        } else if std::mem::take(&mut self.console.in_bed)
+            && (self.console.is_draft() || matches!(self.console.input.trim(), "" | "/"))
+        {
+            self.interrupt_console();
+            self.pause_if_away();
         }
     }
 
@@ -181,6 +178,143 @@ mod tests {
         game.update_bed_screen();
         assert!(game.death.is_open() && !game.console.open);
         assert!(!game.mouse_grabbed, "free for the Respawn button");
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn close_menu(game: &mut Game) {
+        game.with_menu(|stack, _, _| stack.close());
+    }
+
+    /// `Gui.setPauseScreen` opens the pause menu over the game alone, and
+    /// the bed's chat is a screen. `Minecraft.pauseIfInactive` asks again
+    /// once the morning has closed it.
+    #[test]
+    fn another_window_in_front_leaves_the_beds_chat_until_morning() {
+        let (mut game, dir) = asleep("bed-focus");
+        game.settings_path = Some(dir.join("options.txt"));
+        game.focus_changed(true);
+        game.focus_changed(false);
+        game.update_bed_screen();
+        assert!(!game.menu.is_open() && game.console.in_bed);
+        game.session.sleeping = None;
+        game.update_bed_screen();
+        assert_eq!((game.console.open, game.menu.is_open(), game.mouse_grabbed), (false, true, false));
+        game.focus_changed(true);
+        assert_eq!((game.menu.is_open(), game.mouse_grabbed), (true, false), "the mouse is the menu's");
+        close_menu(&mut game);
+        assert!(game.mouse_grabbed);
+        // Without Pause on Lost Focus the mouse stays with the other window
+        // (`MouseHandler.grabMouse` wants the window active).
+        game.settings.pause_on_lost_focus = false;
+        game.session.sleeping = Some(0.0);
+        game.update_bed_screen();
+        game.focus_changed(false);
+        game.session.sleeping = None;
+        game.update_bed_screen();
+        assert_eq!((game.console.open, game.menu.is_open(), game.mouse_grabbed), (false, false, false));
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A screen that takes the chat's place (`Gui.setScreen`) keeps the mouse
+    /// when its player wakes, and gives way to the bed's chat again when it
+    /// closes before that.
+    #[test]
+    fn a_screen_over_the_bed_keeps_the_mouse_through_the_morning() {
+        use winit::event::ElementState::{Pressed, Released};
+        use winit::keyboard::KeyCode as K;
+        let (mut game, dir) = asleep("bed-screens");
+        let notice = r#"{"type":"minecraft:notice","title":"News"}"#;
+        let by_command = |game: &mut Game| {
+            let value = serde_json::from_str(notice).unwrap();
+            let dialog = voxelcraft::dialog::parse_ref(&value, 0).unwrap();
+            let dialog = game.dialogs.registry.resolve(&dialog).unwrap();
+            game.show_dialog(dialog);
+        };
+        let by_click = |game: &mut Game| game.chat_act(crate::app::chat_click::ChatClick::Dialog(notice.to_string()));
+        let debug_options = |game: &mut Game| {
+            for (key, state) in [(K::F3, Pressed), (K::F6, Pressed), (K::F6, Released), (K::F3, Released)] {
+                game.debug_key_event(key, state, false);
+            }
+        };
+        type Open<'a> = &'a dyn Fn(&mut Game);
+        let opens: [(&str, Open); 3] =
+            [("/dialog", &by_command), ("a clicked line", &by_click), ("F3+F6", &debug_options)];
+        for (what, open) in opens {
+            game.console.input = "is it mor".into();
+            open(&mut game);
+            game.update_bed_screen();
+            assert_eq!((game.menu.is_open(), game.console.open), (true, false), "{what} takes the chat's place");
+            close_menu(&mut game);
+            game.update_bed_screen();
+            assert!(game.console.open && game.console.in_bed && !game.mouse_grabbed, "{what}: still in bed");
+            assert_eq!(game.console.input, "is it mor", "{what}: an interrupted line is a draft");
+            open(&mut game);
+            game.session.sleeping = None;
+            game.update_bed_screen();
+            assert_eq!((game.menu.is_open(), game.mouse_grabbed), (true, false), "{what}: the mouse is its own");
+            close_menu(&mut game);
+            assert!(game.mouse_grabbed, "{what}");
+            game.session.sleeping = Some(0.0);
+            game.update_bed_screen();
+            assert!(game.console.in_bed);
+        }
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// So does a container a mod or the host opens for a sleeper.
+    #[test]
+    fn a_container_that_opens_by_itself_takes_the_chats_place() {
+        let (mut game, dir) = asleep("bed-container");
+        game.console.input = "is it mor".into();
+        for open in [true, false] {
+            game.toggle_inventory();
+            game.yield_console();
+            game.update_bed_screen();
+            assert_eq!((game.inventory_open, game.console.open, game.mouse_grabbed), (open, !open, false));
+        }
+        assert!(game.console.in_bed);
+        assert_eq!(game.console.input, "is it mor");
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `Gui.tick` opens the bed's chat with `ChatComponent.openScreen`, draft
+    /// and all. `onPlayerWokeUp` closes it on a draft nobody touched, which
+    /// stays the draft.
+    #[test]
+    fn the_beds_chat_has_what_was_left_unsent() {
+        let (mut game, dir) = crate::app::server::tests::open_test_server("bed-draft");
+        game.settings.chat.drafts = true;
+        game.open_console(true);
+        game.console.input = "hello".into();
+        game.console.leave(false, true);
+        game.close_console();
+        let nap = |game: &mut Game, typed: &str| {
+            game.session.sleeping = Some(0.0);
+            game.update_bed_screen();
+            assert!(game.console.in_bed);
+            assert_eq!(game.console.input, "hello");
+            game.console.input.push_str(typed);
+            game.session.sleeping = None;
+            game.update_bed_screen();
+            (game.console.open, game.console.input.clone())
+        };
+        assert!(!nap(&mut game, "").0, "nothing was typed in bed");
+        assert_eq!(nap(&mut game, " you"), (true, "hello you".into()));
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `InBedChatScreen` stays open after a line, with nothing in it.
+    #[test]
+    fn a_line_sent_from_bed_leaves_an_empty_input() {
+        let (mut game, dir) = asleep("bed-chat");
+        game.console.input = "/seed".into();
+        game.send_console_line();
+        assert_eq!((game.console.open, game.console.input.as_str()), (true, ""));
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }

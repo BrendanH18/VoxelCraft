@@ -187,11 +187,17 @@ impl Game {
         session.spawn_bed = Some(foot);
         session.spawn_point = None;
         session.spawn_anchor = None;
-        let id = session.id;
+        self.tell_spawn_set(who);
+    }
+
+    /// `ServerPlayer.setRespawnPosition`'s line for a bed or a respawn
+    /// anchor, in the player's own chat.
+    pub(super) fn tell_spawn_set(&mut self, who: &PlayerRef) {
         match who {
             PlayerRef::Agent(name) if self.pad_view(name).is_none() => {
                 // Guests are away from the peer list while their inputs run
                 // (`drive_lan`), so the line goes out with the commands' own.
+                let Some(id) = self.agents.players.get(name).map(|b| b.agent.session.id) else { return };
                 self.command_outputs.push(Output::Chat(id, sleep::SPAWN_SET.into()));
             }
             _ => self.chat_line(sleep::SPAWN_SET),

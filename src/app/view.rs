@@ -473,4 +473,23 @@ mod tests {
             assert_eq!(view.fov.at(1.0), 1.0, "{animation}");
         }
     }
+
+    /// The same for one that reached the hand in the tick it was used up.
+    #[test]
+    fn a_stack_that_came_to_hand_as_it_saved_the_player_spins_up() {
+        let mut session = PlayerSession::new(voxelcraft::entity::PlayerId::HOST, glam::DVec3::ZERO);
+        let o = Options { fov_effects: 1.0, notification_time: 1.0 };
+        let mut view = View::default();
+        let stick = Stack::new(Item::STICK, 1).with_own("death_protection", Some(&serde_json::json!({}))).unwrap();
+        for stack in [stick, Stack::new(Item::TOTEM_OF_UNDYING, 1), stick] {
+            session.vitals.respawn();
+            view.tick(&session, 0, true, false, o);
+            session.inventory.slots[0] = Some(stack);
+            session.vitals.damage(100.0, "was slain by a zombie", false);
+            assert!(session.totem_saves(0));
+            assert_eq!(session.inventory.slots[0], None);
+            view.tick(&session, 0, true, false, o);
+            assert_eq!(view.activation.unwrap().stack, stack);
+        }
+    }
 }

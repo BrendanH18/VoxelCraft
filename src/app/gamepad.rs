@@ -1248,10 +1248,9 @@ impl Game {
                 self.start_pad_trade(i, id);
             }
             Request::Open(Used::Screen { cell, .. } | Used::Bed { cell }) => self.pad_use_block(i, cell),
-            // v1.1 Track 5: "… is locked!" on the shared screen.
+            // v1.1 Track 5: "… is locked!" over their own hotbar.
             Request::Open(Used::Locked { cell }) => {
-                let name = super::hud::locked_name(&self.world, cell);
-                self.show_popup(&format!("{name} is locked!"));
+                self.pad_message(&name, format!("{} is locked!", super::hud::locked_name(&self.world, cell)));
             }
             Request::Open(Used::EditSign { cell, front }) => {
                 let Some((sign, entity)) = self.world.sign_at(cell) else { return };
@@ -1268,6 +1267,10 @@ impl Game {
             }) => {
                 self.pads.seats[i].open(Menu::items(Tab::EnderChest(cell)));
             }
+            Request::Open(Used::Utility {
+                effect: voxelcraft::world::utilities::interact::Effect::AnchorSpawn,
+                ..
+            }) => self.tell_spawn_set(&super::lan::PlayerRef::Agent(name)),
             // v1.0 second gap round R15 (AUT-04c): lecterns and books.
             Request::Open(Used::Lectern { cell }) => self.pad_open_lectern(i, cell),
             Request::Open(Used::OpenBook { slot }) => self.pad_open_book(i, slot),
