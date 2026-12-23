@@ -109,12 +109,10 @@ fn a_block_without_properties_is_javas_default_state() {
 
 /// States that keep fewer properties than their block's others: from older
 /// saves, beds without `facing` and a portal and a bone block without `axis`,
-/// leaves whose `distance` nobody has worked out, and redstone dust whose
-/// sides the blocks beside it decide (only a dot keeps them). What they keep
-/// may name one that keeps more.
+/// and redstone dust whose sides the blocks beside it decide (only a dot keeps
+/// them). What they keep may name one that keeps more.
 fn keeps_less(b: Block) -> bool {
-    use crate::world::growth_states::{Leaf, leaf};
-    matches!(b.0, 98 | 99 | 592..=623 | 104 | 1581 | 1100..=1115) || leaf(b) == Some(Leaf::Natural)
+    matches!(b.0, 98 | 99 | 592..=623 | 104 | 1581 | 1100..=1115)
 }
 
 /// Every state is what its whole name says, whichever state of its block a
@@ -159,6 +157,8 @@ fn with_property_gives_the_state_that_has_it() {
                         found += 1;
                         to == Some(there)
                     }
+                    // A natural leaf stands for every distance but 7.
+                    None if keeps && key == "distance" => to.and_then(|to| property(to, key)) == Some("6"),
                     // A state that doesn't keep it stays, or becomes one that does.
                     _ if !keeps => {
                         kept += 1;
@@ -201,7 +201,10 @@ fn every_property_of_javas_is_accepted() {
             }
             for value in values {
                 match parse(&format!("{id}[{key}={value}]")) {
-                    Ok(b) => assert!(property(b, key).is_none_or(|v| v == *value), "{id}[{key}={value}]: {b:?}"),
+                    Ok(b) => {
+                        let near = key == "distance" && *value != "7" && property(b, key) == Some("6");
+                        assert!(near || property(b, key).is_none_or(|v| v == *value), "{id}[{key}={value}]: {b:?}");
+                    }
                     Err(e) => {
                         let says = format!("Block minecraft:{id} does not accept '{value}' for {key} property");
                         assert_eq!(e, says);
@@ -241,3 +244,37 @@ const REFUSED: &[&str] = &[
     "vine: south=false",
     "water: level=9 level=10 level=11 level=12 level=13 level=14 level=15",
 ];
+
+/// v1.14: what a natural leaf shows puts the same leaf back, not one that is
+/// about to decay, whether its distance was worked out or not.
+#[test]
+fn a_natural_leaf_reads_back_as_itself() {
+    use crate::world::growth_states::{LEAVES, Leaf, leaf, with_leaf};
+    let read = |b: Block, shown: &[(&'static str, String)]| {
+        let shown: Vec<_> = shown.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        parse(&format!("{}[{}]", java_id(b), shown.join(",")))
+    };
+    for b in LEAVES.map(Block).into_iter().flat_map(|b| [b, b.with_water(true)]) {
+        assert_eq!(leaf(b), Some(Leaf::Natural));
+        assert_eq!(parse(&format!("{}[{}]", java_id(b), text(&properties(b)))), Ok(b), "{}", b.0);
+        let cut_off = with_leaf(b, Leaf::CutOff);
+        assert_eq!(property(cut_off, "distance"), Some("7"));
+        assert_eq!(with_property(b, "distance", "7"), Some(cut_off));
+        assert_eq!(with_property(cut_off, "distance", "3"), Some(b));
+        // Three leaves to a log, one of them placed; none; right beside it.
+        let row = |log: i32| {
+            move |d: IVec3| match (d.x, d.y, d.z) {
+                (x, 0, 0) if x == log => Block::LOG,
+                (2, 0, 0) => with_leaf(b, Leaf::Persistent),
+                (0..=9, 0, 0) => b,
+                _ => Block::AIR,
+            }
+        };
+        for (log, distance) in [(3, "3"), (6, "6"), (9, "6"), (1, "1")] {
+            let shown = properties_at(b, &row(log));
+            let at: Vec<_> = shown.iter().filter(|(k, _)| *k == "distance").map(|(_, v)| v.as_str()).collect();
+            assert_eq!(at, [distance], "a log {log} away");
+            assert_eq!(read(b, &shown), Ok(b));
+        }
+    }
+}

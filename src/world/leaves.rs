@@ -27,7 +27,7 @@
 use std::collections::VecDeque;
 
 use glam::IVec3;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::World;
 use super::block::{Block, StateSet};
@@ -193,6 +193,31 @@ fn is_leaf(b: Block) -> bool {
 /// `LeavesBlock.getStateForPlacement`: leaves a player places never decay.
 pub fn placed(b: Block) -> Block {
     with_leaf(b, Leaf::Persistent)
+}
+
+/// `LeavesBlock.DISTANCE` of a natural leaf, whose neighbours `beside` gives
+/// by their offset: its steps from a log through leaves, and [`REACH`] where
+/// none is that near, for it doesn't decay.
+pub fn natural_distance(beside: &dyn Fn(IVec3) -> Block) -> u8 {
+    let (mut seen, mut edge) = (FxHashSet::default(), vec![IVec3::ZERO]);
+    seen.insert(IVec3::ZERO);
+    for step in 1..REACH {
+        let mut next = Vec::new();
+        for p in edge.iter().flat_map(|&p| SIDES.map(|d| p + d)) {
+            if !seen.insert(p) {
+                continue;
+            }
+            let block = beside(p);
+            if prevents_decay(block) {
+                return step;
+            }
+            if is_leaf(block) {
+                next.push(p);
+            }
+        }
+        edge = next;
+    }
+    REACH
 }
 
 impl World {
