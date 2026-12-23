@@ -196,6 +196,9 @@ impl Entities {
     /// on the existing visual roll (about six times a second) so this tick
     /// does not change the spawner RNG stream.
     pub(super) fn run_spawners<W: MobWorld + ?Sized>(&mut self, dt: f32, world: &W, ctx: &Ctx) {
+        // The game took the last tick's before this one; a simulation that
+        // shows no cages leaves them.
+        self.spawner_waits.clear();
         let spawners = world.spawners();
         self.spawner_delays.retain(|p, _| spawners.iter().any(|(q, _)| q == p));
         for (cell, kind) in spawners {

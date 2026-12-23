@@ -122,6 +122,7 @@ fn a_guest_sees_the_mob_its_egg_puts_in_a_spawner() {
         out.skinned().len() + out.boxes().len() + out.len()
     };
     let flames = |g: &mut Game| {
+        g.tick_cages();
         g.particles = System::new(3);
         for _ in 0..10 {
             g.particles.block_entities(&g.world, &[AT], Setting::All);
@@ -166,6 +167,7 @@ fn a_guest_sees_the_mob_its_egg_puts_in_a_spawner() {
     assert!(drawn(&guest) > 0, "it shows all the same");
     // In a frozen game no block entity ticks.
     guest.session.player.pos = AT;
+    guest.tick_cages();
     let burning = |g: &mut Game| {
         g.particles = System::new(3);
         for _ in 0..10 {
@@ -177,6 +179,36 @@ fn a_guest_sees_the_mob_its_egg_puts_in_a_spawner() {
     guest.tick_rate.set_frozen(true);
     guest.tick_rate.tick();
     assert_eq!(burning(&mut guest), 0, "frozen");
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// `BaseSpawner.clientTick` asks `Level.hasNearbyAlivePlayer` before its
+/// smoke and flame as before it turns its mob: anyone's being near will do,
+/// but a spectator's, or a dead player's.
+#[test]
+fn a_cage_burns_for_whoever_lives_near_it() {
+    let (dir, mut host, mut guest) = facing("display-watched", Block::SPAWNER);
+    assert!(host.world.set_spawner(CELL, MobKind::Zombie));
+    step(&mut host, &mut guest);
+    let far = AT + DVec3::X * 24.0;
+    let flames = |g: &mut Game| {
+        let at = g.session.player.pos;
+        g.tick_cages();
+        g.particles = System::new(3);
+        g.particles.block_entities(&g.world, &[at], Setting::All);
+        g.particles.pool.iter().filter(|p| p.style == Kind::Flame).count()
+    };
+    host.session.player.pos = far;
+    assert_eq!((flames(&mut host), flames(&mut guest)), (1, 1), "the guest is by it, seen from afar");
+    session(&mut host).set_mode(GameMode::Spectator);
+    step(&mut host, &mut guest);
+    host.session.player.pos = far;
+    assert_eq!((flames(&mut host), flames(&mut guest)), (0, 0), "a spectator is");
+    session(&mut host).set_mode(GameMode::Survival);
+    assert_eq!(flames(&mut host), 1);
+    session(&mut host).vitals.damage(f32::MAX, voxelcraft::simulation::damage::Cause::GENERIC_KILL, false);
+    assert_eq!((session(&mut host).vitals.is_dead(), flames(&mut host)), (true, 0), "somebody dead is");
     drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);
 }

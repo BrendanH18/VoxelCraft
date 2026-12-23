@@ -434,6 +434,7 @@ fn a_saved_campfire_and_spawner_smoke_again_after_a_reload() {
     ticking.sort_by_key(|p| (p.x, p.z));
     assert_eq!(ticking, [IVec3::X * -3, IVec3::ZERO, IVec3::Z * 3, IVec3::X * 3]);
     let mut system = System::new(3);
+    g.world.tick_cages(|cage| cage.distance(FEET) < 16.0);
     for _ in 0..100 {
         system.block_entities(&g.world, &[FEET], Setting::All);
     }
@@ -444,6 +445,7 @@ fn a_saved_campfire_and_spawner_smoke_again_after_a_reload() {
     assert!(!of(&seen, Kind::CampfireSmoke).is_empty());
     // A spawner needs a player within 16 blocks and none show past 32.
     let mut system = System::new(3);
+    g.world.tick_cages(|_| false);
     for _ in 0..100 {
         system.block_entities(&g.world, &[FEET + DVec3::X * 40.0], Setting::All);
     }

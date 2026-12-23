@@ -1,12 +1,13 @@
 //! v1.14 leftovers, second review: what commands, water and generation make
-//! of the cell above tall dry grass, which held its upper half until v1.14.
-//! See `docs/verification/2026-12-23-v1.14-leftovers-looks.md`.
+//! of the cell above tall dry grass, which held its upper half until v1.14,
+//! and what `/clone` makes of a spawner. See
+//! `docs/verification/2026-12-23-v1.14-leftovers-looks.md`.
 use std::sync::Arc;
 
 use glam::{DVec3, IVec2, IVec3};
 use voxelcraft::agent::PermissionLevel;
 use voxelcraft::commands::{LevelRef, PlayerRef, Reply, Server};
-use voxelcraft::entity::{Entities, PlayerId};
+use voxelcraft::entity::{Entities, MobKind, PlayerId};
 use voxelcraft::rules::GameRules;
 use voxelcraft::session::PlayerSession;
 use voxelcraft::world::World;
@@ -137,4 +138,25 @@ fn a_generated_desert_has_nothing_above_its_grass() {
     }
     assert!(upper > 0, "none here");
     assert!(g.world.modified_chunks().is_empty(), "nothing of it is an edit to save");
+}
+
+/// `CloneCommands` copies a spawner's block entity whole: the copy makes and
+/// shows the same mob, and one of an empty cage empties the cage it lands
+/// on.
+#[test]
+fn a_cloned_spawner_keeps_its_mob() {
+    let mut g = old_save();
+    g.ok("setblock 5 160 5 spawner");
+    g.ok("setblock 7 160 5 spawner");
+    let [full, empty] = [5, 7].map(|x| IVec3::new(x, 160, 5));
+    assert!(g.world.set_spawner(full, MobKind::Blaze));
+    g.ok("clone 5 160 5 7 160 5 5 165 5");
+    let copy = |p: IVec3| p + IVec3::Y * 5;
+    assert_eq!((g.world.spawner(copy(full)), g.world.spawner(copy(empty))), (Some(MobKind::Blaze), None));
+    assert_eq!(g.ok("execute if blocks 5 160 5 7 160 5 5 165 5 all"), "Test passed. Count: 3");
+    g.ok("clone 7 160 5 7 160 5 5 165 5");
+    assert_eq!(g.world.spawner(copy(full)), None, "an empty cage over it");
+    assert!(g.run("execute if blocks 5 160 5 5 160 5 5 165 5 all").feedback.is_empty(), "they differ now");
+    g.ok("clone 5 160 5 5 160 5 5 170 5 replace move");
+    assert_eq!((g.world.spawner(full), g.world.spawner(full + IVec3::Y * 10)), (None, Some(MobKind::Blaze)));
 }

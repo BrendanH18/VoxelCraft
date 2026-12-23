@@ -33,11 +33,14 @@ pub struct Turn {
     delay: u32,
     /// How often the spawner has begun a new wait, for a LAN guest to follow.
     waits: u32,
+    /// Whether someone was near enough at the last tick for it to do any of
+    /// this, and to smoke and burn.
+    watched: bool,
 }
 
 impl Default for Turn {
     fn default() -> Self {
-        Self { spin: 0.0, o_spin: 0.0, delay: FIRST_DELAY, waits: 0 }
+        Self { spin: 0.0, o_spin: 0.0, delay: FIRST_DELAY, waits: 0, watched: false }
     }
 }
 
@@ -66,6 +69,27 @@ impl World {
         true
     }
 
+    /// The cage at `p` as `/clone` puts it there: new, and making `kind` or
+    /// nothing, whatever the one it replaces made.
+    pub(super) fn renew_spawner(&mut self, p: IVec3, kind: Option<MobKind>) {
+        if self.get_block(p) != Some(Block::SPAWNER) {
+            return;
+        }
+        self.cage_turns.remove(&p);
+        let old = match kind {
+            Some(kind) => self.spawners.insert(p, kind),
+            None => self.spawners.remove(&p),
+        };
+        // Emptied, it's an edit to save, or a structure's cage would have its
+        // mob again with its chunk.
+        if kind.is_none()
+            && old.is_some()
+            && let Some(slot) = self.chunks.get_mut(&super::chunk::chunk_of(p))
+        {
+            (slot.modified, slot.unsaved) = (true, true);
+        }
+    }
+
     /// Keeps the spawner table in step with a block change at `p`. A cage
     /// put down has no mob until it is given one, as Java's new
     /// `SpawnerBlockEntity` has none: it neither spawns nor shows anything.
@@ -86,10 +110,16 @@ impl World {
         })
     }
 
+    /// Whether the cage at `p` has a mob to show and somebody near, as
+    /// [`World::tick_cages`] last found: then it smokes and burns.
+    pub fn cage_burns(&self, p: IVec3) -> bool {
+        self.spawners.contains_key(&p) && self.cage_turns.get(&p).is_some_and(|t| t.watched)
+    }
+
     /// One client tick of the mobs shown in cages (`BaseSpawner.clientTick`,
-    /// without its particles, which `particles::blocks` makes): `watched`
-    /// says whether a player is within 16 blocks of a cage's middle, and
-    /// only then does its mob turn, the faster the sooner the next spawn is.
+    /// whose particles `particles::blocks` makes by [`World::cage_burns`]):
+    /// `watched` says whether a player is within 16 blocks of a cage's middle,
+    /// and only then does its mob turn, the faster the sooner the next spawn is.
     /// A guest's trial spawners turn here too (`TrialSpawner.tickClient`); the
     /// host's do in their own tick.
     pub fn tick_cages(&mut self, watched: impl Fn(DVec3) -> bool) {
@@ -100,6 +130,7 @@ impl World {
             let near = watched(p.as_dvec3() + DVec3::splat(0.5));
             let turn = self.cage_turns.entry(p).or_default();
             turn.o_spin = turn.spin;
+            turn.watched = near;
             if near {
                 turn.delay = turn.delay.saturating_sub(1);
                 turn.spin = (turn.spin + f64::from(1000.0 / (turn.delay as f32 + 200.0))) % 360.0;
@@ -459,5 +490,22 @@ mod tests {
         guest.apply_cages(&host.cages_near(here, 160.0).0);
         assert!(shows(&guest).is_empty());
         guest.apply_cages(&json!({"spawners": [["x"], [[1, 2], "pig"], 7], "trial": [null, [[1, 2, 3]]]}));
+    }
+
+    /// `/clone` of an empty cage over a structure's: the chunk is saved, and
+    /// so doesn't come back with the structure's mob in it.
+    #[test]
+    fn a_structures_cage_that_was_emptied_is_saved() {
+        let mut w = World::new_remote(Arc::new(Generator::new(7)), 2);
+        let mut made = ChunkData::Uniform(Block::AIR);
+        let l = local_of(CAGE);
+        made.set(l.x as usize, l.y as usize, l.z as usize, Block::SPAWNER);
+        w.insert_chunk(IVec3::new(0, 4, 0), Arc::new(made), false);
+        w.spawners.insert(CAGE, MobKind::Zombie);
+        w.renew_spawner(CAGE, Some(MobKind::Zombie));
+        assert!(w.modified_chunks().is_empty(), "the table is saved");
+        w.renew_spawner(CAGE + IVec3::X, None);
+        w.renew_spawner(CAGE, None);
+        assert_eq!((w.spawner(CAGE), w.modified_chunks().len()), (None, 1));
     }
 }

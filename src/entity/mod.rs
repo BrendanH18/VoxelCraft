@@ -6743,6 +6743,10 @@ mod tests {
         c.players[0].alive = true;
         e.run_spawners(0.6, &world, &c);
         assert!((1..=4).contains(&e.count(MobKind::Blaze)), "living creative players activate cages too");
+        // What the cage's mob is shown to wait goes with the next tick.
+        assert_eq!(e.spawner_waits, [cell]);
+        e.run_spawners(0.05, &world, &c);
+        assert!(e.spawner_waits.is_empty(), "nobody took it, and it doesn't pile up");
     }
 
     #[test]
