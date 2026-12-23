@@ -37,6 +37,14 @@ impl Picture {
         }
     }
 
+    /// The picture an `equippable`'s `camera_overlay` names
+    /// (`minecraft:misc/pumpkinblur`), if it is one of these.
+    pub fn named(overlay: &str) -> Option<Picture> {
+        let path = overlay.strip_prefix("minecraft:").unwrap_or(overlay);
+        let file = |p: Picture| p.path().strip_prefix("textures/").and_then(|p| p.strip_suffix(".png"));
+        Picture::ALL.into_iter().find(|&p| file(p) == Some(path))
+    }
+
     /// The colour and opacity at `u` across and `v` down, both 0 to 1.
     fn own(self, u: f32, v: f32) -> [f32; 4] {
         match self {

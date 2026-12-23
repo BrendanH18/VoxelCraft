@@ -14,7 +14,9 @@ use super::view::View;
 use crate::render::ui::{ADD, Color, Ui};
 use crate::world::block::{Block, tex};
 use voxelcraft::content::screen_art::{self, GRID, Picture};
-use voxelcraft::item::Item;
+use voxelcraft::inventory::Stack;
+use voxelcraft::inventory::own::GearSlot;
+use voxelcraft::item::{ArmorPiece, Item};
 use voxelcraft::rules::GameMode;
 use voxelcraft::session::PlayerSession;
 
@@ -139,10 +141,33 @@ fn nausea_overlay(ui: &mut Ui, strength: f32) {
     ui.picture(&points, GRID, 2.0 - strength, ADD, [0.2 * strength, 0.4 * strength, 0.2 * strength, 1.0]);
 }
 
-/// What `stack` lays over the eyes of whoever wears it on the head (the
-/// `camera_overlay` of `minecraft:equippable`).
-fn worn_picture(stack: &voxelcraft::inventory::Stack) -> Option<Picture> {
-    (stack.item == Item::from_block(Block::CARVED_PUMPKIN)).then_some(Picture::Pumpkin)
+/// What `stack` lays over the eyes of whoever has it in `slot`: the
+/// `camera_overlay` of its `minecraft:equippable`, its own or its item's.
+/// Only the pictures in [`screen_art`] are drawn.
+fn worn_picture(stack: &Stack, slot: GearSlot) -> Option<Picture> {
+    match stack.equippable() {
+        Some(own) if own.slot == slot => Picture::named(own.camera_overlay.as_deref()?),
+        Some(_) => None,
+        None => (slot == GearSlot::Head
+            && stack.item == Item::from_block(Block::CARVED_PUMPKIN)
+            && !stack.removes("equippable"))
+        .then_some(Picture::Pumpkin),
+    }
+}
+
+/// The pictures of all `s` wears, in `EquipmentSlot`'s order. Java asks what
+/// is in the main hand too, for an `equippable` worn there.
+fn worn_pictures(s: &PlayerSession) -> impl Iterator<Item = Picture> {
+    let i = &s.inventory;
+    let armor = |piece: ArmorPiece| i.armor[piece as usize].as_ref();
+    let worn = [
+        (GearSlot::OffHand, i.offhand.as_ref()),
+        (GearSlot::Feet, armor(ArmorPiece::Boots)),
+        (GearSlot::Legs, armor(ArmorPiece::Leggings)),
+        (GearSlot::Chest, armor(ArmorPiece::Chestplate)),
+        (GearSlot::Head, armor(ArmorPiece::Helmet)),
+    ];
+    worn.into_iter().filter_map(|(slot, stack)| worn_picture(stack?, slot))
 }
 
 impl Game {
@@ -200,10 +225,10 @@ impl Game {
         if first_person {
             if let Some(ticks) = s.view_scoping_ticks() {
                 super::hud::spyglass_overlay(ui, sw, sh, ticks);
-            } else if let Some(picture) =
-                s.inventory.armor[voxelcraft::item::ArmorPiece::Helmet as usize].as_ref().and_then(worn_picture)
-            {
-                ui.picture(&screen_art::points(picture), GRID, 1.0, crate::render::ui::SOLID, [1.0; 4]);
+            } else {
+                for picture in worn_pictures(s) {
+                    ui.picture(&screen_art::points(picture), GRID, 1.0, crate::render::ui::SOLID, [1.0; 4]);
+                }
             }
         }
         super::hud::frozen_overlay(ui, sw, sh, s.vitals.ticks_frozen);
@@ -295,9 +320,38 @@ mod tests {
         nausea_overlay(&mut ui, 1.0);
         assert_eq!(ui.verts.len(), GRID[0] * GRID[1] * 6);
         assert!(ui.verts.iter().all(|v| v.layer == ADD && v.color[1] <= 0.4 && v.color[1] >= v.color[0]));
-        let pumpkin = voxelcraft::inventory::Stack::new(Item::from_block(Block::CARVED_PUMPKIN), 1);
-        assert_eq!(worn_picture(&pumpkin), Some(Picture::Pumpkin));
-        assert_eq!(worn_picture(&voxelcraft::inventory::Stack::new(Item::STICK, 1)), None);
+    }
+
+    /// `/give` with an `equippable` of its own, then put on: the component
+    /// says what covers the view, not the item.
+    #[test]
+    fn what_is_worn_covers_the_view_as_its_equippable_says() {
+        let mut s = PlayerSession::new(voxelcraft::entity::PlayerId::HOST, DVec3::ZERO);
+        let mut worn = |slot: GearSlot, item: &str| {
+            let stack = Some(voxelcraft::agent::item_argument::parse(item).unwrap());
+            s.inventory = Default::default();
+            match slot {
+                GearSlot::OffHand => s.inventory.offhand = stack,
+                slot => s.inventory.armor[slot.piece().unwrap() as usize] = stack,
+            }
+            worn_pictures(&s).collect::<Vec<_>>()
+        };
+        use GearSlot::{Chest, Feet, Head, OffHand};
+        let blur = "camera_overlay:\"minecraft:misc/pumpkinblur\"";
+        assert_eq!(worn(Head, "carved_pumpkin"), [Picture::Pumpkin]);
+        assert_eq!(worn(OffHand, "carved_pumpkin"), []);
+        assert_eq!(worn(Head, "stick"), []);
+        assert_eq!(worn(Head, &format!("stone[equippable={{slot:\"head\",{blur}}}]")), [Picture::Pumpkin]);
+        assert_eq!(worn(Head, "stone[equippable={slot:\"head\",camera_overlay:\"misc/nausea\"}]"), [Picture::Nausea]);
+        for (slot, name) in [(Chest, "chest"), (OffHand, "offhand"), (Feet, "feet")] {
+            let item = format!("stone[equippable={{slot:\"{name}\",{blur}}}]");
+            assert_eq!(worn(slot, &item), [Picture::Pumpkin], "{name}");
+            assert_eq!(worn(Head, &item), [], "only in its own slot");
+        }
+        // A pumpkin without the overlay, or without the component.
+        assert_eq!(worn(Head, "carved_pumpkin[equippable={slot:\"head\"}]"), []);
+        assert_eq!(worn(Head, "carved_pumpkin[!equippable]"), []);
+        assert_eq!(worn(Head, "stone[equippable={slot:\"head\",camera_overlay:\"a:b\"}]"), []);
     }
 
     /// Two players on a split screen: a pumpkin over one's eyes and fire
