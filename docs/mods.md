@@ -2194,9 +2194,11 @@ and the log says so once.
 A mod may have 64 keys. They are in Options → Controls → Key Binds under the
 mod's name, after the game's own, and are rebound and reset like those. A key
 that another binding uses is marked on both, even when both are on their defaults,
-and pressing it does both. "Reset Keys" resets the keys of the mods that are
-there. A changed key is saved in `options.txt` as `key_<mod_id>:<id>=<key>` and
-stays there while the mod is away; 1,024 are kept at most.
+and pressing it does both. The game's debug keys don't count: they take a key
+only while F3 is held, and the mod doesn't get that press. "Reset Keys" resets
+the keys of the mods that are there. A changed key is saved in `options.txt` as
+`key_<mod_id>:<id>=<key>` and stays there while the mod is away; 1,024 are kept
+at most.
 
 `key.pressed` is sent when a player presses the key while playing, and
 `key.released` when they let go. Nothing is sent while a screen, the chat or the
