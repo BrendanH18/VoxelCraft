@@ -58,7 +58,6 @@ pub(super) fn build(a: &Activation, to_world: Mat4, aspect: f32, masks: &mut Spr
         }
     };
     let pose = pose(a, aspect);
-    let solid = a.stack.item.block().filter(|b| !b.flat_icon() && item_kind(&a.stack) == Kind::Own);
     if let Some(mesh) = item_models::mesh(&a.stack).or_else(|| item_models::in_hand_mesh(&a.stack)) {
         let m = pose * item_models::Context::Fixed.matrix(&mesh.display);
         for q in &mesh.quads {
