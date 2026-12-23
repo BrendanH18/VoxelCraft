@@ -21566,6 +21566,462 @@
     "--command",
     "/tp Player2 0.5 151 23.5 180 10"
    ]
+  },
+  {
+   "name": "standing-stands-close",
+   "group": "standing",
+   "description": "v1.14 Track 19, second review: an armor stand has no arms of its own, but a chestplate's sleeves; from the left bare, in a chestplate alone, and in a leather cap with an elytra; late in the day",
+   "pose": [
+    0.5,
+    151.2,
+    12.3,
+    90,
+    -4
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.46,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -6,
+     150,
+     11,
+     6,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     -3,
+     150,
+     16,
+     -3,
+     150,
+     16,
+     "polished andesite"
+    ]
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--decor",
+    "2,150,15,up,armor stand",
+    "--decor",
+    "0,150,15,up,armor stand,iron chestplate",
+    "--decor",
+    "-3,150,16,up,armor stand,leather cap",
+    "--decor",
+    "-3,150,16,up,armor stand,elytra"
+   ]
+  },
+  {
+   "name": "standing-lead-held",
+   "group": "standing",
+   "description": "v1.14 Track 19, second review: a cow and a wolf on leads the player holds, before their own eyes; toward evening",
+   "pose": [
+    0.5,
+    151.0,
+    11.0,
+    90,
+    -12
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.44,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     150,
+     8,
+     8,
+     150,
+     24,
+     "grass"
+    ]
+   ],
+   "spawn": [
+    "cow,3,151,15,held:side",
+    "wolf,-2,151,16,held"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands"
+   ]
+  },
+  {
+   "name": "standing-lead-third",
+   "group": "standing",
+   "description": "v1.14 Track 19, second review: the same leads from behind the player, held at the hip",
+   "pose": [
+    0.5,
+    151.0,
+    11.0,
+    90,
+    -12
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.44,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     150,
+     2,
+     8,
+     150,
+     24,
+     "grass"
+    ]
+   ],
+   "spawn": [
+    "cow,3,151,15,held:side",
+    "wolf,-2,151,16,held"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--camera",
+    "third"
+   ]
+  },
+  {
+   "name": "standing-four-ropes",
+   "group": "standing",
+   "description": "v1.14 Track 19, second review: a horse hung from a happy ghast by four ropes, and a pig on one lead",
+   "pose": [
+    0.5,
+    153.0,
+    9.0,
+    90,
+    10
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     8,
+     10,
+     150,
+     34,
+     "grass"
+    ]
+   ],
+   "spawn": [
+    "happy_ghast,2,158,24",
+    "horse,2,152,24,hung",
+    "happy_ghast,-5,158,24",
+    "pig,-5,153,24,hung"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands"
+   ]
+  },
+  {
+   "name": "standing-guardian-close",
+   "group": "standing",
+   "description": "v1.14 Track 19, second review: a guardian's beam from beside it, at midnight",
+   "pose": [
+    -1.5,
+    153.4,
+    11.4,
+    90,
+    -24
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     150,
+     10,
+     8,
+     150,
+     20,
+     "prismarine"
+    ]
+   ],
+   "spawn": [
+    "guardian,-4,151,15,beam"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands"
+   ]
+  },
+  {
+   "name": "standing-gallery",
+   "group": "standing",
+   "description": "v1.14 Track 19, second review: paintings, near sunset",
+   "pose": [
+    0.5,
+    153.2,
+    11.0,
+    90,
+    0
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.47,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     9,
+     10,
+     150,
+     24,
+     "oak planks"
+    ],
+    [
+     6,
+     151,
+     20,
+     9,
+     154,
+     20,
+     "stone bricks"
+    ],
+    [
+     3,
+     151,
+     20,
+     4,
+     152,
+     20,
+     "stone bricks"
+    ],
+    [
+     3,
+     154,
+     20,
+     4,
+     154,
+     20,
+     "stone bricks"
+    ],
+    [
+     -1,
+     152,
+     20,
+     1,
+     154,
+     20,
+     "stone bricks"
+    ],
+    [
+     -4,
+     151,
+     20,
+     -3,
+     152,
+     20,
+     "stone bricks"
+    ],
+    [
+     -4,
+     154,
+     20,
+     -4,
+     155,
+     20,
+     "stone bricks"
+    ],
+    [
+     -2,
+     156,
+     20,
+     1,
+     157,
+     20,
+     "stone bricks"
+    ],
+    [
+     3,
+     156,
+     20,
+     4,
+     157,
+     20,
+     "stone bricks"
+    ],
+    [
+     -9,
+     152,
+     20,
+     -6,
+     154,
+     20,
+     "stone bricks"
+    ],
+    [
+     -6,
+     156,
+     20,
+     -6,
+     156,
+     20,
+     "stone bricks"
+    ],
+    [
+     -8,
+     156,
+     20,
+     -8,
+     156,
+     20,
+     "stone bricks"
+    ]
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--decor",
+    "8,152,20,north,painting",
+    "--decor",
+    "4,151,20,north,painting",
+    "--decor",
+    "4,154,20,north,painting",
+    "--decor",
+    "0,153,20,north,painting",
+    "--decor",
+    "-3,151,20,north,painting",
+    "--decor",
+    "-4,154,20,north,painting",
+    "--decor",
+    "0,156,20,north,painting",
+    "--decor",
+    "4,156,20,north,painting",
+    "--decor",
+    "-7,153,20,north,painting",
+    "--decor",
+    "-6,156,20,north,painting",
+    "--decor",
+    "-8,156,20,north,painting"
+   ]
+  },
+  {
+   "name": "standing-carts-lit",
+   "group": "standing",
+   "description": "v1.14 Track 19, second review: what a cart shows gives its own light in the dark: from the left a magma block, glowstone, a jack o'lantern, a plain cart, and one told to show lava, which has no model",
+   "pose": [
+    0.5,
+    152.9,
+    11.6,
+    90,
+    -26
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     -8,
+     151,
+     14,
+     8,
+     151,
+     14,
+     "501"
+    ]
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--command",
+    "/summon minecart 4.5 151 14.5 {DisplayState:\"minecraft:magma_block\",DisplayOffset:6}",
+    "--command",
+    "/summon minecart 2.5 151 14.5 {DisplayState:\"minecraft:glowstone\",DisplayOffset:6}",
+    "--command",
+    "/summon minecart 0.5 151 14.5 {DisplayState:\"minecraft:jack_o_lantern\",DisplayOffset:6}",
+    "--command",
+    "/summon minecart -1.5 151 14.5",
+    "--command",
+    "/summon minecart -3.5 151 14.5 {DisplayState:\"minecraft:lava\",DisplayOffset:6}"
+   ]
   }
  ]
 }
