@@ -12,10 +12,12 @@
 use glam::DVec3;
 use serde_json::Value;
 
+use super::cat_spawner::VARIANTS as CAT_VARIANTS;
 use super::decor::Decor;
 use super::minecart::CartKind;
-use super::mob::{Mob, MobKind};
-use super::sulfur_cube::BABY_SIZE;
+use super::mob::{DEATH_TIME, Mob, MobKind};
+use super::nether::Weapon;
+use super::sulfur_cube::{ADULT_SIZE, BABY_SIZE};
 use super::tnt::{self, PrimedTnt};
 use super::{Entities, portal_travel};
 use crate::inventory::{Stack, StackName};
@@ -117,6 +119,7 @@ impl Entities {
     fn exhibit_mob(&mut self, kind: MobKind, at: DVec3, young: bool) {
         self.spawn(kind, at);
         let Some(m) = self.mobs.last_mut() else { return };
+        m.unfinalize();
         let yaw = portal_travel::yaw_of_java(0.0);
         (m.yaw, m.body_yaw, m.head_yaw) = (yaw, yaw, yaw);
         m.name = StackName::new(&m.shown_name()).unwrap_or_default();
@@ -128,6 +131,43 @@ impl Entities {
             }
             (m.baby, m.age, m.age_locked) = (true, -24_000, true);
         }
+    }
+}
+
+impl Mob {
+    /// Takes back what `finalizeSpawn` gives a mob, which one that
+    /// `EntityType.create` alone makes never had: youth, arms and armor, a
+    /// coat other than its kind's first, a cube's size and a patrol's lead.
+    fn unfinalize(&mut self) {
+        let villager = self.villager.take();
+        *self = Self::new(self.kind, self.pos, self.yaw);
+        self.villager = villager;
+        self.equipment = Default::default();
+        match self.kind {
+            MobKind::ZombifiedPiglin => self.held = Some(Weapon::None),
+            // `SulfurCube` alone would be a grown one of a young one's size.
+            MobKind::SulfurCube => self.set_sulfur_size(ADULT_SIZE),
+            MobKind::Slime | MobKind::MagmaCube => self.set_size(1),
+            _ => {}
+        }
+        if let Some(s) = &mut self.mount {
+            (s.variant, s.marking) = (0, 0);
+        }
+        if let Some(a) = self.animal.as_mut().filter(|_| self.kind == MobKind::Cat) {
+            a.variant = CAT_VARIANTS.iter().position(|&v| v == "black").unwrap_or(0) as u8;
+        }
+    }
+
+    /// What `LivingEntity.baseTick` still does for a mob of the grid, which
+    /// has no AI: a hit's red and its cooldown wear off, and one that was
+    /// killed falls over. True once it is to go.
+    pub(super) fn tick_exhibit(&mut self, dt: f32) -> bool {
+        self.hurt = (self.hurt - dt).max(0.0);
+        self.damage_cooldown = self.damage_cooldown.saturating_sub(1);
+        let Some(t) = &mut self.dying else { return false };
+        let gone = *t >= DEATH_TIME;
+        *t += dt;
+        gone
     }
 }
 

@@ -4,6 +4,8 @@
 use glam::DVec3;
 
 use super::*;
+use crate::color::DyeColor;
+use crate::entity::{Ctx, PlayerId, Target, targets::Key};
 use crate::simulation::damage::Cause;
 
 #[test]
@@ -28,6 +30,42 @@ fn every_mob_and_vehicle_has_its_place() {
     assert_eq!((name(MobKind::Cow), name(MobKind::ZombifiedPiglin)), ("Cow".into(), "Zombified Piglin".into()));
 }
 
+/// A mob's coat, by kind, and what it wears and holds.
+fn dress(m: &Mob) -> String {
+    let coats = (
+        m.animal.as_ref().map(|a| a.variant),
+        m.aquatic.as_ref().map(|a| a.variant),
+        m.mount.as_ref().map(|s| (s.variant, s.marking)),
+        m.wool_color,
+    );
+    format!("{coats:?} {} {:?} {}", m.size, m.weapon_item(), m.equipment.is_empty())
+}
+
+/// `EntityType.create` runs no `finalizeSpawn`: those of the lower row are
+/// all grown, nobody has arms or armor, and each is in its kind's default
+/// coat (`defineSynchedData`; a cat's is black), whatever the world's seed.
+#[test]
+fn they_are_as_their_type_makes_them() {
+    let made = |seed| {
+        let mut e = Entities::new(seed);
+        e.place_debug_grid();
+        for m in &e.mobs {
+            assert_eq!(m.baby, m.pos.y == 76.0, "{:?}", m.kind);
+            assert!(m.equipment.is_empty() && m.weapon_item().is_none(), "{:?}", m.kind);
+        }
+        let of = |kind| e.mobs.iter().find(|m| m.kind == kind).unwrap();
+        assert_eq!(of(MobKind::Horse).mount.as_ref().map(|s| (s.variant, s.marking)), Some((0, 0)));
+        assert_eq!(of(MobKind::Cat).animal.as_ref().map(|a| CAT_VARIANTS[a.variant as usize]), Some("black"));
+        assert_eq!(of(MobKind::Axolotl).aquatic.as_ref().map(|a| a.variant), Some(0));
+        assert_eq!((of(MobKind::Sheep).wool_color, of(MobKind::Slime).size), (DyeColor::White, 1));
+        e.mobs.iter().map(dress).collect::<Vec<_>>()
+    };
+    let first = made(1);
+    for seed in 2..12 {
+        assert_eq!(made(seed), first);
+    }
+}
+
 /// `setPermanentlyInvulnerable`, and that it is kept: `/kill` alone ends one.
 #[test]
 fn nothing_but_a_kill_hurts_them_and_they_stay_so() {
@@ -39,8 +77,9 @@ fn nothing_but_a_kill_hurts_them_and_they_stay_so() {
             .iter()
             .map(|m| {
                 format!(
-                    "{:?} {} {} {} {} {} {}",
+                    "{:?} {} {} {} {} {} {} {}",
                     m.kind,
+                    dress(m),
                     m.pos,
                     m.health,
                     m.shown_name(),
@@ -74,6 +113,96 @@ fn nothing_but_a_kill_hurts_them_and_they_stay_so() {
     let pig = loaded.mobs.iter_mut().find(|m| m.kind == MobKind::Pig).unwrap();
     pig.hit_cause = Some(Cause::GENERIC_KILL);
     assert!(pig.damage(f32::MAX, None, &mut rng));
+}
+
+/// A world whose chunks all run, a survival player standing among the grid.
+fn running() -> (crate::physics::test_util::Grid, Ctx) {
+    let player = Target::new(PlayerId::HOST, DVec3::new(-26.0, 70.0, -44.0), false);
+    let ctx = Ctx {
+        players: vec![player],
+        daylight: 1.0,
+        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+        spawning: false,
+        raining: false,
+        dimension: crate::world::terrain::Dimension::Overworld,
+    };
+    (crate::physics::test_util::Grid::flat(1), ctx)
+}
+
+/// `LivingEntity.baseTick` runs `tickDeath` whatever its AI: what `/kill`
+/// ended lies down and is gone after 20 ticks, once time runs again.
+#[test]
+fn what_a_kill_ends_is_gone_a_second_later() {
+    let (world, ctx) = running();
+    let mut e = Entities::new(1);
+    e.place_debug_grid();
+    let (all, places) = (e.mobs.len(), |e: &Entities| {
+        let mut all: Vec<_> = e.mobs.iter().map(|m| format!("{:?} {} {}", m.kind, m.pos, m.health)).collect();
+        all.sort();
+        all
+    });
+    let i = e.mobs.iter().position(|m| m.kind == MobKind::Cow && !m.baby).unwrap();
+    let at = e.mobs[i].pos;
+    let mut expected = places(&e);
+    expected.retain(|m| *m != format!("Cow {at} 10"));
+    assert!(e.kill_target(Key::Mob(i)));
+    for _ in 0..19 {
+        e.update(0.05, &world, &ctx);
+    }
+    // Still falling over, where it stood.
+    let cow = e.mobs.iter().find(|m| m.kind == MobKind::Cow && !m.baby).expect("not gone yet");
+    assert!(cow.pos == at && cow.dying.is_some_and(|t| t > 0.9), "{:?}", cow.dying);
+    for _ in 0..3 {
+        e.update(0.05, &world, &ctx);
+    }
+    assert_eq!((e.mobs.len(), places(&e)), (all - 1, expected));
+}
+
+/// So does the red of a hit nothing is safe from, and the cooldown after it
+/// (`invulnerableTime`).
+#[test]
+fn a_hit_that_lands_wears_off() {
+    let (world, ctx) = running();
+    let mut e = Entities::new(1);
+    e.place_debug_grid();
+    let i = e.mobs.iter().position(|m| m.kind == MobKind::Cow && !m.baby).unwrap();
+    let at = e.mobs[i].pos;
+    let cause = Cause::new(crate::simulation::damage::DamageType::OutOfWorld, "fell out of the world");
+    assert!(!e.hurt_target(Key::Mob(i), 1.0, Cause::MAGIC));
+    assert!(e.hurt_target(Key::Mob(i), 1.0, cause));
+    assert!(e.mobs[i].hurt > 0.0 && e.mobs[i].damage_cooldown > 0);
+    for _ in 0..21 {
+        e.update(0.05, &world, &ctx);
+    }
+    let cow = &e.mobs[i];
+    assert_eq!((cow.kind, cow.pos, cow.health), (MobKind::Cow, at, 9.0));
+    assert_eq!((cow.hurt, cow.damage_cooldown), (0.0, 0));
+}
+
+/// `setNoAi` and `setPermanentlyInvulnerable`: a minute beside a player
+/// leaves all of them as they were.
+#[test]
+fn time_does_nothing_to_them() {
+    let (world, ctx) = running();
+    let mut e = Entities::new(1);
+    e.place_debug_grid();
+    let state = |e: &Entities| {
+        let mut all: Vec<_> = e
+            .mobs
+            .iter()
+            .map(|m| {
+                let looks = (m.yaw, m.head_yaw, m.baby, m.age, m.size, m.dying, m.persistent);
+                format!("{:?} {} {} {} {looks:?}", m.kind, m.pos, m.health, m.shown_name())
+            })
+            .collect();
+        all.sort();
+        all
+    };
+    let before = state(&e);
+    for _ in 0..1_200 {
+        e.update(0.05, &world, &ctx);
+    }
+    assert_eq!(state(&e), before);
 }
 
 /// Hanging entities, projectiles, displays and markers, what is over in a

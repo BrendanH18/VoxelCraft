@@ -75,6 +75,9 @@ fn a_debug_world_is_set_up_once_and_frozen_each_time() {
     load_grid(&mut game);
     let placed = mobs(&game);
     assert_eq!(placed.len(), 89 + 36, "each kind and each kind's young");
+    // Known apart, for a guest of a frozen game too: LAN packets go by number.
+    let numbers: std::collections::BTreeSet<_> = game.mobs.entities.mobs.iter().map(|m| m.uid).collect();
+    assert!(numbers.len() == placed.len() && !numbers.contains(&0), "{numbers:?}");
     assert_eq!(game.world.get_block(IVec3::new(1, 70, 3)), Some(Block::STONE));
     // Frozen, and then stepped through: nothing moves, falls or joins them.
     for _ in 0..5 {
@@ -103,6 +106,51 @@ fn a_debug_world_is_set_up_once_and_frozen_each_time() {
     assert_eq!((game.session.mode, (game.day_time * 24_000.0).round()), (GameMode::Creative, 1_000.0));
     load_grid(&mut game);
     assert_eq!(mobs(&game), placed, "none twice, none lost");
+}
+
+/// The grid is placed with the world, most of it in chunks nobody was near
+/// when the world is first saved.
+#[test]
+fn what_nobody_went_near_is_there_the_next_time_and_can_be_killed() {
+    let f = Folder::new("debug-world-far");
+    let mut game = start(&f, &[]);
+    let placed = mobs(&game);
+    assert_eq!(placed.len(), 89 + 36);
+    for _ in 0..3 {
+        game.tick();
+    }
+    game.save();
+    drop(game);
+    let mut game = start(&f, &[]);
+    load_grid(&mut game);
+    assert_eq!(mobs(&game), placed);
+    let e = &game.mobs.entities;
+    assert_eq!((e.minecarts.len(), e.decor.len(), e.tnt.len(), e.crystals.len()), (29, 1, 1, 1));
+
+    // `/kill` is the one thing that ends one, after a second of its time.
+    game.run_console_command("gamerule spawn_mobs false");
+    game.run_console_command("kill @e[type=cow]");
+    game.tick();
+    assert_eq!(mobs(&game).len(), placed.len(), "frozen");
+    game.run_console_command("tick unfreeze");
+    for _ in 0..25 {
+        game.tick();
+    }
+    let left: Vec<_> = placed.into_iter().filter(|m| !m.starts_with("Cow ")).collect();
+    assert_eq!(mobs(&game), left);
+}
+
+/// Whoever joins another's game has that world, whatever the command line
+/// asked for its own.
+#[test]
+fn a_guest_sets_up_no_debug_world() {
+    let f = Folder::new("debug-guest");
+    let args = [&["--screenshot", "unused.png", "--join", "connected"][..], &TYPE].concat();
+    let args = crate::parse_args_from(args.iter().map(|a| a.to_string())).unwrap();
+    let game =
+        Game::start(f.shell(Arc::new(Installed::none()), true), &args, &f.0, "lan-client", None, WorldData::guest());
+    assert!(!game.tick_rate.frozen() && !game.allow_commands && game.mobs.entities.mobs.is_empty());
+    assert_eq!((game.default_mode, game.session.mode), (GameMode::Survival, GameMode::Survival));
 }
 
 /// A server's is the same, with `gamemode` for those who join after its
