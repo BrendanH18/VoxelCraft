@@ -32,7 +32,7 @@ Sprint can be set to Toggle there.
 | Right click with a bucket | Scoop up a water or lava source / pour it out again |
 | Right click with a hoe | Till grass, dirt or a dirt path (with air above) into farmland. Coarse dirt turns to dirt first; rooted dirt turns to dirt and drops hanging roots |
 | Right click with a shovel | Flatten grass, dirt, podzol, coarse dirt, mycelium or rooted dirt (with air above) into a dirt path |
-| Right click with seeds / bone meal | Sow wheat on farmland / make a crop, sapling, bamboo, moss or patch of grass grow |
+| Right click with seeds / bone meal | Sow wheat on farmland / make a crop, sapling, bamboo, moss, patch of grass or sea bed grow |
 | G | Toggle survival / creative |
 | 1–9, scroll wheel | Select hotbar slot |
 | `[` / `]` | Decrease / increase render distance |
@@ -305,8 +305,11 @@ compact counter.
   stages, sometimes grows a sapling at once, and sprouts short grass, tall
   grass and the biome's own flowers around a grass block. It spreads moss
   and pale moss with their plants, makes short grass and ferns tall, and
-  adds one or two stalks to bamboo. Crops and saplings grow with open sky or block light
-  of at least 9, including torchlight under a roof. Crops sample their own
+  adds one or two stalks to bamboo. Used on a block under
+  water, it grows seagrass on the bed around, and corals too in a warm
+  ocean. A dispenser does the same in the water in front of it. Crops and saplings
+  grow with open sky or block light of at least 9, including torchlight
+  under a roof. Crops sample their own
   cell; saplings sample the cell above. Skylight still uses an open-sky
   approximation.
 - [Leaves, cactus, bamboo, ice and paths](verification/2026-12-22-v1.14-track-2-leaves-and-growth.md)
@@ -324,7 +327,8 @@ compact counter.
   water, pumpkins on the plains and melons in jungles. Plants and torches are
   drawn as two crossed planes, break instantly, need soil (any kind of dirt,
   podzol, moss, mud or farmland; torches a full block) beneath them and pop off when it goes, and are washed away by
-  water. Clicking tall grass with a block replaces it
+  water. Bamboo stands on sand and gravel too, and the Nether's fungi, roots
+  and sprouts on nylium and soul soil. Clicking tall grass with a block replaces it
 - Weather, like Minecraft: rain and thunder run on independent timers with
   Java's `ServerLevel` ranges (clear spells of 10 to 150 minutes, rain of 10
   to 20 minutes, storms of 3 to 13 minutes, a thunder level that only shows
