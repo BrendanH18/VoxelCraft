@@ -1120,7 +1120,11 @@ pub fn item_boxes(block: Block) -> Boxes {
 /// [`item_boxes`], stairs, slabs and trapdoors keep the way they faced.
 pub fn placed_boxes(block: Block) -> Boxes {
     if crate::mods::content::owns_state(block.0) {
-        return crate::mods::content::shape(block);
+        // A mod's cube has no boxes of its own; nor has one that draws
+        // nothing, which is `Shaped`.
+        let boxes = crate::mods::content::shape(block);
+        let cube = boxes.is_empty() && block.kind() != super::block::RenderKind::Shaped;
+        return if cube { Boxes::from_box(Box16::FULL) } else { boxes };
     }
     let block = block.canonical();
     let boxes = shape(block, |_| Block::AIR, Block::AIR);
