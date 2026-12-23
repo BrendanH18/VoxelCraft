@@ -361,10 +361,11 @@ impl Relief {
 }
 
 impl Generator {
-    /// Whether this generator shapes the Overworld from density (generation 2).
+    /// Whether this generator shapes the Overworld from density (generation 2),
+    /// which a flat one's isn't.
     #[inline]
     pub(super) fn density_terrain(&self) -> bool {
-        self.generation >= Generation::V2 && self.dimension == Dimension::Overworld
+        self.generation >= Generation::V2 && self.dimension == Dimension::Overworld && self.flat.is_none()
     }
 
     /// Relief of a column from its climate, base height and biome.
@@ -689,6 +690,9 @@ impl Generator {
     /// The block on top of world column `(x, z)` (for trees decided
     /// outside their chunk).
     pub(in crate::world) fn top_block_at_v2(&self, x: i32, z: i32) -> Block {
+        if let Some(flat) = &self.flat {
+            return flat.ground_block();
+        }
         let columns = self.terrain_columns(IVec2::new(x.div_euclid(CHUNK_SIZE_I), z.div_euclid(CHUNK_SIZE_I)));
         self.top_block_v2(&columns, x.rem_euclid(CHUNK_SIZE_I) as usize, z.rem_euclid(CHUNK_SIZE_I) as usize, x, z)
     }
@@ -892,6 +896,9 @@ impl Generator {
     /// cobblestone foundation stops (`WoodlandMansionStructure.afterPlace`
     /// fills air and liquid down to the first other block).
     pub(in crate::world) fn solid_below(&self, x: i32, z: i32, y: i32) -> i32 {
+        if let Some(flat) = &self.flat {
+            return flat.solid_below(y, 1);
+        }
         let columns = self.chunk_columns(IVec2::new(x.div_euclid(CHUNK_SIZE_I), z.div_euclid(CHUNK_SIZE_I)));
         let Some(relief) = columns.relief.as_deref() else {
             return columns
@@ -921,6 +928,9 @@ impl Generator {
     /// in decoration builds under a mansion here). `WORLD_MIN_Y` if none, so
     /// the fill stops above the bottom block as Java's `y > minY` does.
     pub(in crate::world) fn foundation_ground(&self, x: i32, z: i32, y: i32) -> i32 {
+        if let Some(flat) = &self.flat {
+            return flat.solid_below(y, 0);
+        }
         let mut nodes = CaveNodes::default();
         let mut at = y - 1;
         while at > WORLD_MIN_Y {

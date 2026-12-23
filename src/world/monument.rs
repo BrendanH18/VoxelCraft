@@ -514,6 +514,9 @@ impl Level<'_> {
         }
         let xz = IVec2::new(p.x, p.z);
         let g = self.g;
+        if g.is_flat() {
+            return g.natural_block(p, &mut self.columns, &mut self.nodes);
+        }
         let height = *self.heights.entry(xz).or_insert_with(|| g.column(p.x, p.z).height);
         if p.y <= height {
             // R8 (GEN-05e): generation 7 reads the terrain with its caves

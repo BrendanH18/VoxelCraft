@@ -768,6 +768,11 @@ pub trait RingBiomes {
     fn depths(&self) -> (i32, i32) {
         (SEA_LEVEL, super::chunk::WORLD_MIN_Y)
     }
+    /// Whether the world has one biome only (`FixedBiomeSource`), which is
+    /// searched by a draw instead of a look round.
+    fn one_biome(&self) -> bool {
+        false
+    }
 }
 
 impl RingBiomes for super::terrain::Generator {
@@ -781,6 +786,10 @@ impl RingBiomes for super::terrain::Generator {
 
     fn depths(&self) -> (i32, i32) {
         (self.sea_level(), self.lowest_y())
+    }
+
+    fn one_biome(&self) -> bool {
+        self.fixed_biome().is_some()
     }
 }
 
@@ -816,9 +825,25 @@ fn biome_search(biomes: &dyn RingBiomes, corner: IVec2, fork: i64) -> IVec2 {
     kept.map_or(corner, |p| (p >> 4) * 16 + IVec2::splat(2))
 }
 
+/// v1.14 Track 14: [`biome_search`] in a world of one biome
+/// (`FixedBiomeSource.findBiomeHorizontal`): anywhere in the square if the
+/// biome is one of the tag's.
+fn one_biome_search(biomes: &dyn RingBiomes, corner: IVec2, fork: i64) -> IVec2 {
+    if !biomes.stronghold_biased(corner.x, corner.y) {
+        return corner;
+    }
+    let centre = corner.div_euclid(IVec2::splat(16)) * 16 + IVec2::splat(8);
+    let mut random = crate::enchant::JavaRandom::new(fork);
+    let mut draw = || random.next_bounded(2 * SEARCH_RADIUS + 1) - SEARCH_RADIUS;
+    let at = centre + IVec2::new(draw(), draw());
+    (at >> 4) * 16 + IVec2::splat(2)
+}
+
 /// Every stronghold of one overworld, with cached layouts.
 pub struct Strongholds {
     seed: u64,
+    /// The seed their rings are drawn from.
+    ring_seed: u64,
     /// Generation 5 places and lays out strongholds by Java's random sequence.
     generation: super::terrain::Generation,
     starts: OnceLock<Vec<IVec2>>,
@@ -836,8 +861,16 @@ impl Strongholds {
     }
 
     pub fn with_generation(seed: u64, generation: super::terrain::Generation) -> Self {
+        Self::with_ring_seed(seed, seed, generation)
+    }
+
+    /// v1.14 Track 14: strongholds whose rings are another seed's, as in
+    /// every flat world (`ChunkGeneratorStructureState.createForFlat` draws
+    /// them from seed 0). What they are built of is still the world's.
+    pub fn with_ring_seed(seed: u64, ring_seed: u64, generation: super::terrain::Generation) -> Self {
         Self {
             seed,
+            ring_seed,
             generation,
             starts: OnceLock::new(),
             forks: OnceLock::new(),
@@ -853,7 +886,8 @@ impl Strongholds {
     /// The ring positions (start corners before generation 7's biome
     /// search) of all 128 strongholds.
     pub fn starts(&self) -> &[IVec2] {
-        self.starts.get_or_init(|| if self.java() { java_ring_positions(self.seed) } else { ring_positions(self.seed) })
+        let seed = self.ring_seed;
+        self.starts.get_or_init(|| if self.java() { java_ring_positions(seed) } else { ring_positions(seed) })
     }
 
     /// Whether ring positions move to a nearby `#stronghold_biased_to`
@@ -875,8 +909,9 @@ impl Strongholds {
             return ring;
         }
         *self.moved[i].get_or_init(|| {
-            let forks = self.forks.get_or_init(|| java_rings(self.seed).into_iter().map(|(_, f)| f).collect());
-            biome_search(biomes, ring, forks[i])
+            let forks = self.forks.get_or_init(|| java_rings(self.ring_seed).into_iter().map(|(_, f)| f).collect());
+            let search = if biomes.one_biome() { one_biome_search } else { biome_search };
+            search(biomes, ring, forks[i])
         })
     }
 

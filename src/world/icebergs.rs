@@ -52,15 +52,20 @@ fn iceberg_state(b: Block) -> bool {
     b == PACKED_ICE || b == Block::SNOW || b == BLUE_ICE
 }
 
-/// The blocks icebergs are built into: the base terrain, with what the
-/// icebergs set over it.
+/// The blocks an iceberg is built into.
+pub(in crate::world) trait Sea {
+    fn get(&mut self, p: IVec3) -> Block;
+    fn put(&mut self, p: IVec3, b: Block);
+}
+
+/// The base terrain, with what the icebergs set over it.
 struct Scratch<'a> {
     g: &'a Generator,
     floors: FxHashMap<IVec2, i32>,
     set: FxHashMap<IVec3, Block>,
 }
 
-impl Scratch<'_> {
+impl Sea for Scratch<'_> {
     fn get(&mut self, p: IVec3) -> Block {
         if let Some(&b) = self.set.get(&p) {
             return b;
@@ -183,8 +188,8 @@ pub(super) fn paint(g: &Generator, blocks: &mut [Block; CHUNK_VOLUME], base: IVe
     }
 }
 
-/// `IcebergFeature.place`.
-fn iceberg(w: &mut Scratch, random: &mut Rng, origin: IVec3, main: Block) {
+/// `IcebergFeature.place`, from `origin` at the height of the sea.
+pub(in crate::world) fn iceberg(w: &mut dyn Sea, random: &mut Rng, origin: IVec3, main: Block) {
     let snow_on_top = random.next_double() > 0.7;
     let shape_angle = random.next_double() * 2.0 * std::f64::consts::PI;
     let shape_ellipse_a = 11 - random.next_int(5);
@@ -258,7 +263,7 @@ struct Shape {
 impl Shape {
     /// `generateIcebergBlock`.
     #[allow(clippy::too_many_arguments)]
-    fn block(&self, w: &mut Scratch, random: &mut Rng, origin: IVec3, height: i32, off: IVec3, radius: i32, a: i32) {
+    fn block(&self, w: &mut dyn Sea, random: &mut Rng, origin: IVec3, height: i32, off: IVec3, radius: i32, a: i32) {
         let signed = if self.is_ellipse {
             signed_distance_ellipse(
                 off.x,
@@ -283,7 +288,7 @@ impl Shape {
     }
 
     /// `setIcebergBlock`.
-    fn set_block(&self, w: &mut Scratch, random: &mut Rng, pos: IVec3, h_diff: i32, height: i32) {
+    fn set_block(&self, w: &mut dyn Sea, random: &mut Rng, pos: IVec3, h_diff: i32, height: i32) {
         let state = w.get(pos);
         if !(state == Block::AIR || state == Block::SNOW || state == Block::ICE || state == Block::WATER) {
             return;
@@ -340,7 +345,7 @@ fn radius_steep(random: &mut Rng, y_off: i32, height: i32, width: i32) -> i32 {
 }
 
 /// `smooth`.
-fn smooth(w: &mut Scratch, origin: IVec3, width: i32, height: i32, is_ellipse: bool, shape_ellipse_a: i32) {
+fn smooth(w: &mut dyn Sea, origin: IVec3, width: i32, height: i32, is_ellipse: bool, shape_ellipse_a: i32) {
     let a = if is_ellipse { shape_ellipse_a } else { width / 2 };
     for x in -a..=a {
         for z in -a..=a {
@@ -370,7 +375,7 @@ fn smooth(w: &mut Scratch, origin: IVec3, width: i32, height: i32, is_ellipse: b
 /// `generateCutOut`.
 #[allow(clippy::too_many_arguments)]
 fn cut_out_berg(
-    w: &mut Scratch,
+    w: &mut dyn Sea,
     random: &mut Rng,
     width: i32,
     height: i32,
@@ -416,7 +421,7 @@ fn cut_out_berg(
 /// `carve`.
 #[allow(clippy::too_many_arguments)]
 fn carve(
-    w: &mut Scratch,
+    w: &mut dyn Sea,
     radius: i32,
     y_off: i32,
     origin: IVec3,

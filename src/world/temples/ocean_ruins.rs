@@ -205,10 +205,13 @@ fn piece(g: &Generator, out: &mut Builder, at: IVec3, rot: u8, big: bool, warm: 
     let cx = t.size.x / 2;
     let cz = t.size.z / 2;
     let chest = p.world(IVec3::new(cx, 1, cz));
-    out.blocks.insert(
-        chest,
-        Block::CHEST.with_facing(jigsaw::rotate_facing(Facing::South, rot)).with_water(chest.y < SEA_LEVEL),
-    );
+    // `handleDataMarker`: a chest under water holds some.
+    let wet = if g.is_flat() {
+        g.natural_block(chest, &mut FxHashMap::default(), &mut Default::default()).is_water()
+    } else {
+        chest.y < SEA_LEVEL
+    };
+    out.blocks.insert(chest, Block::CHEST.with_facing(jigsaw::rotate_facing(Facing::South, rot)).with_water(wet));
     out.features.push((
         chest,
         Feature::TempleChest(

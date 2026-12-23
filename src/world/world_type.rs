@@ -343,11 +343,16 @@ impl WorldOptions {
     /// The structure sets that may generate in `dimension`: none with the
     /// switch off (`ChunkGeneratorStructureState` is asked for nothing), a
     /// flat Overworld's own choice (`FlatLevelSource.createState`), else all.
+    /// No structure stands in The Void, which `createForFlat` leaves out.
     pub fn structure_sets(&self, dimension: Dimension) -> StructureSets {
         if !self.structures {
             return StructureSets::NONE;
         }
-        self.flat(dimension).and_then(|f| f.structures).unwrap_or(StructureSets::ALL)
+        match self.flat(dimension) {
+            Some(f) if f.biome.name() == "the_void" => StructureSets::NONE,
+            Some(f) => f.structures.unwrap_or(StructureSets::ALL),
+            None => StructureSets::ALL,
+        }
     }
 
     /// Whether the game can generate this world. The error is for the player.

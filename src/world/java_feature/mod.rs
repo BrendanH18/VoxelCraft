@@ -48,6 +48,12 @@ pub struct Data {
     tags: FxHashMap<String, (FxHashSet<u16>, bool)>,
     /// Each Overworld biome's feature steps (Java's `GenerationStep`).
     pub steps: FxHashMap<String, Vec<Vec<String>>>,
+    /// v1.14 Track 14: Java 26.4.1's whole lists, which Superflat worlds run
+    /// (`world::terrain::flat`), The Void's too.
+    pub flat_steps: FxHashMap<String, Vec<Vec<String>>>,
+    /// The configured features 26.4.1 has otherwise than the tables above,
+    /// which worlds of noise keep.
+    changed: FxHashMap<String, Value>,
 }
 
 pub fn data() -> &'static Data {
@@ -59,10 +65,14 @@ pub fn data() -> &'static Data {
         // features, tags and steps join 26.3's where 26.3 lacks the name.
         let ice: Value = serde_json::from_str(include_str!("../../../tests/fixtures/java/26.4/ice_caves.json"))
             .expect("ice caves fixture");
+        // v1.14 Track 14: what Superflat worlds decorate with besides. No
+        // name in the older two reaches one only this file has.
+        let flat: Value = serde_json::from_str(include_str!("../../../tests/fixtures/java/26.4.1/flat_features.json"))
+            .expect("flat features fixture");
         let table = |k: &str| -> FxHashMap<String, Value> {
             let mut t: FxHashMap<String, Value> =
                 v[k].as_object().into_iter().flatten().map(|(n, x)| (n.clone(), x.clone())).collect();
-            for (n, x) in ice[k].as_object().into_iter().flatten() {
+            for (n, x) in ice[k].as_object().into_iter().chain(flat[k].as_object()).flatten() {
                 t.entry(n.clone()).or_insert_with(|| x.clone());
             }
             t
@@ -70,7 +80,8 @@ pub fn data() -> &'static Data {
         let mut tags = FxHashMap::default();
         let ice_tags =
             ice["tags"].as_object().into_iter().flatten().filter(|(n, _)| v["tags"].get(n.as_str()).is_none());
-        for (name, ids) in v["tags"].as_object().into_iter().flatten().chain(ice_tags) {
+        let flat_tags = flat["tags"].as_object().into_iter().flatten();
+        for (name, ids) in v["tags"].as_object().into_iter().flatten().chain(ice_tags).chain(flat_tags) {
             let mut set = FxHashSet::default();
             let mut water = false;
             for id in ids.as_array().into_iter().flatten().filter_map(Value::as_str) {
@@ -83,22 +94,33 @@ pub fn data() -> &'static Data {
             }
             tags.insert(name.clone(), (set, water));
         }
+        let biome_steps = |(biome, steps): (&String, &Value)| {
+            let steps = steps
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|s| s.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect())
+                .collect();
+            (biome.clone(), steps)
+        };
         let steps = v["steps"]
             .as_object()
             .into_iter()
             .flatten()
             .chain(ice["steps"].as_object().into_iter().flatten())
-            .map(|(biome, steps)| {
-                let steps = steps
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|s| s.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect())
-                    .collect();
-                (biome.clone(), steps)
-            })
+            .map(biome_steps)
             .collect();
-        Data { placed: table("placed"), configured: table("configured"), providers: table("providers"), tags, steps }
+        let flat_steps = flat["steps"].as_object().into_iter().flatten().map(biome_steps).collect();
+        let changed = flat["changed"].as_object().into_iter().flatten().map(|(n, x)| (n.clone(), x.clone())).collect();
+        Data {
+            placed: table("placed"),
+            configured: table("configured"),
+            providers: table("providers"),
+            tags,
+            steps,
+            flat_steps,
+            changed,
+        }
     })
 }
 
@@ -186,6 +208,15 @@ pub trait Level {
     /// (saplings, bone meal) are the latest's.
     fn generation(&self) -> crate::world::terrain::Generation {
         crate::world::terrain::Generation::LATEST
+    }
+    /// v1.14 Track 14: `Feature.place` of the kinds [`place`] lacks, which
+    /// worlds of noise place from code of their own.
+    fn place_other(&mut self, _cfg: &Value, _rng: &mut Rng, _p: IVec3) -> bool {
+        false
+    }
+    /// A block of a provider [`provide`] lacks.
+    fn provide_other(&mut self, _provider: &Value, _rng: &mut Rng, _p: IVec3) -> Option<Block> {
+        None
     }
 }
 
@@ -490,7 +521,7 @@ pub fn provide(v: &Value, level: &mut dyn Level, rng: &mut Rng, p: IVec3) -> Opt
             let b = provide(&v["state"], level, rng, p)?;
             Some(rotate(b, direction(v["direction"].as_str().unwrap_or("north"))))
         }
-        _ => None,
+        _ => level.provide_other(v, rng, p),
     }
 }
 
@@ -737,6 +768,13 @@ pub fn placed_named(name: &str) -> Option<(&'static [Value], &'static Value)> {
     Some((steps, cfg))
 }
 
+/// [`placed_named`] as Java 26.4.1 has it, for Superflat worlds.
+pub fn flat_placed(name: &str) -> Option<(&'static [Value], &'static Value)> {
+    let (steps, cfg) = placed_named(name)?;
+    let changed = data().placed[bare(name)]["feature"].as_str().and_then(|n| data().changed.get(bare(n)));
+    Some((steps, changed.unwrap_or(cfg)))
+}
+
 /// A placed feature reference: `(placement, configured feature)`. A name in
 /// the `placed` table, or an inline `{feature, placement}`.
 pub fn placed(v: &Value) -> Option<(&[Value], &Value)> {
@@ -943,7 +981,7 @@ pub fn place(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, p: IVec3) -> boo
         "coral_claw" => plants::coral_claw(cfg, level, rng, p),
         "lake" => plants::lake(cfg, level, rng, p),
         "disk" => plants::disk(cfg, level, rng, p),
-        _ => false,
+        _ => level.place_other(cfg, rng, p),
     }
 }
 

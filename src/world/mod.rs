@@ -310,15 +310,25 @@ enum InstallLight<'a> {
 
 impl GeneratedChunk {
     pub fn new(generator: &Generator, pos: IVec3, mut data: ChunkData) -> Self {
-        foraging::decorate(generator, pos, &mut data);
+        // v1.14 Track 14: what grows on a flat world's land, and the fluids
+        // that flow in it, come with its own features.
+        let flat = generator.is_flat() && generator.dimension == terrain::Dimension::Overworld;
+        if !flat {
+            foraging::decorate(generator, pos, &mut data);
+        }
         let features = generator.structure_features(pos);
-        let mut fluid_ticks = if generator.dimension == terrain::Dimension::Overworld {
+        let mut fluid_ticks = if flat {
+            generator.flat_ticks(pos)
+        } else if generator.dimension == terrain::Dimension::Overworld {
             generator.geodes.fluid_ticks(generator, pos * CHUNK_SIZE_I)
         } else {
             Vec::new()
         };
         // GEN-02: generation 2's springs start flowing.
-        if generator.dimension == terrain::Dimension::Overworld && generator.generation >= terrain::Generation::V2 {
+        if !flat
+            && generator.dimension == terrain::Dimension::Overworld
+            && generator.generation >= terrain::Generation::V2
+        {
             fluid_ticks.extend(underground::spring_ticks(generator, pos, &data));
         }
         // GEN-04a: generation 6's and 7's Nether lava springs start flowing.

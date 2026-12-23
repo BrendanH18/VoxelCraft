@@ -186,7 +186,7 @@ impl TrailRuins {
         // Java projects the jigsaw target to first-air height minus 15,
         // then subtracts SinglePoolElement's ground-level delta of 1.
         let surface = |x, z| g.column(x, z).height.max(g.sea_surface()) - 15;
-        let pieces = jigsaw::assemble(
+        let pieces = jigsaw::assemble_bounded(
             jigsaw::trail_ruins(),
             &jigsaw::Settings { start_pool: "trail_ruins/tower", max_depth: 7, max_distance: 80 },
             at,

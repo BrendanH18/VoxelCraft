@@ -40,6 +40,7 @@ pub(in crate::world) use beard::{beard_reaches, beard_thin};
 #[path = "biome_features.rs"]
 mod biome_features;
 mod density;
+mod flat;
 #[path = "java_placed.rs"]
 mod java_placed;
 #[path = "java_plants.rs"]
@@ -447,6 +448,8 @@ pub struct Generator {
     options: Arc<WorldOptions>,
     structures: StructureSets,
     sea_level: i32,
+    /// v1.14 Track 14: a Superflat Overworld's land.
+    flat: Option<flat::Flat>,
     /// Set for the Nether, which generates from its own noise.
     nether: Option<super::nether::NetherGen>,
     end: Option<super::end::EndGen>,
@@ -568,6 +571,7 @@ impl Generator {
     /// The generator of one dimension of a world.
     pub fn with_options(seed: u64, dimension: Dimension, generation: Generation, options: Arc<WorldOptions>) -> Self {
         let structures = options.structure_sets(dimension);
+        let flat = flat::Flat::of(&options, dimension);
         let p = |salt: u64| Perlin::new(seed ^ salt.wrapping_mul(0x2545_F491_4F6C_DD1D));
         Self {
             seed,
@@ -579,7 +583,11 @@ impl Generator {
                 .then(|| super::nether::NetherGen::with_structures(seed, generation, structures)),
             end: (dimension == Dimension::End)
                 .then(|| super::end::EndGen::with_structures(seed, generation, structures)),
-            strongholds: super::stronghold::Strongholds::with_generation(seed, generation),
+            strongholds: super::stronghold::Strongholds::with_ring_seed(
+                seed,
+                if flat.is_some() { 0 } else { seed },
+                generation,
+            ),
             dungeons: super::dungeon::Dungeons::new(seed),
             geodes: super::geode::Geodes::new(seed),
             sulfur_springs: super::sulfur_springs::SulfurSprings::new(seed),
@@ -606,6 +614,7 @@ impl Generator {
             swamp: p(33),
             powder_snow: super::nether_biome::NormalNoise::new(seed ^ POWDER_SNOW_SALT, -6, &[1.0; 4]),
             ice_cave_gradient: ice_caves::gradient(seed),
+            flat,
             options,
         }
     }
@@ -627,6 +636,9 @@ impl Generator {
     }
 
     pub(super) fn structure_column(&self, x: i32, z: i32) -> StructureColumn {
+        if let Some(flat) = &self.flat {
+            return flat.structure_column();
+        }
         if let Some(n) = &self.nether { n.structure_column(x, z) } else { self.structure_column_v2(x, z) }
     }
 
@@ -675,6 +687,9 @@ impl Generator {
     /// The biome at a block: a cave biome underground where one grows,
     /// otherwise the column's surface biome.
     pub fn biome_at(&self, p: IVec3) -> Biome {
+        if let Some(biome) = self.fixed_biome() {
+            return biome;
+        }
         // Only a cave biome needs the surface's height, and a column's
         // density field costs thousands of times its climate: explorer maps
         // and structure searches ask for biomes far from any chunk.
@@ -691,6 +706,9 @@ impl Generator {
     /// The same Overworld biome query with the original terrain height
     /// retained by the loaded world, without rebuilding a density field.
     pub(super) fn biome_at_height(&self, p: IVec3, height: i32) -> Biome {
+        if let Some(biome) = self.fixed_biome() {
+            return biome;
+        }
         let climate = self.climate.sample(p.x, p.z);
         self.cave_biome_in(&climate, height, p.y).unwrap_or_else(|| self.biome_in(&climate))
     }
@@ -712,6 +730,11 @@ impl Generator {
     pub fn nearest_biome(&self, origin: IVec2, target: Biome, max_blocks: i32) -> Option<IVec3> {
         if self.dimension != Dimension::Overworld {
             return None;
+        }
+        // `FixedBiomeSource.findClosestBiome3d`: here or nowhere.
+        if let Some(biome) = self.fixed_biome() {
+            let y = self.column(origin.x, origin.y).height.max(self.sea_surface()) + 1;
+            return (biome == target).then_some(IVec3::new(origin.x, y, origin.y));
         }
         // GEN-02: the deep dark (generation 2) lies far under the surface.
         let deep = target == Biome::DeepDark;
@@ -772,6 +795,9 @@ impl Generator {
                 frozen: false,
                 climate: Climate::default(),
             };
+        }
+        if let Some(flat) = &self.flat {
+            return flat.column();
         }
         if self.density_terrain() {
             return self.column_v2(x, z);
@@ -848,7 +874,7 @@ impl Generator {
 
     /// The biome alone, without the height (cheaper than [`Generator::column`]).
     fn climate_biome(&self, x: i32, z: i32) -> Biome {
-        self.biome_in(&self.climate.sample(x, z))
+        self.fixed_biome().unwrap_or_else(|| self.biome_in(&self.climate.sample(x, z)))
     }
 
     /// Whether a column under water gets a patch of clay on its floor.
@@ -1056,7 +1082,11 @@ impl Generator {
             (Some(n), _) => n.fortresses.features(cpos),
             (None, Dimension::Overworld) => {
                 let mut features = self.strongholds.features(self, cpos);
-                features.extend(self.dungeons.features(self, cpos));
+                // A flat world leaves out the steps of the monster rooms and
+                // desert wells.
+                if self.flat.is_none() {
+                    features.extend(self.dungeons.features(self, cpos));
+                }
                 features.extend(self.mineshafts.features(self, cpos));
                 features.extend(self.villages.features(self, cpos));
                 features.extend(self.temples.features(self, cpos));
@@ -1079,7 +1109,9 @@ impl Generator {
             // v1.0 Track 5: trail ruins' suspicious gravel.
             features.extend(self.trail_ruins.features(self, cpos));
             // v1.4 Track 4: desert wells' suspicious sand.
-            features.extend(self.relics.features(self, cpos));
+            if self.flat.is_none() {
+                features.extend(self.relics.features(self, cpos));
+            }
         }
         features
     }
@@ -1108,6 +1140,9 @@ impl Generator {
     }
 
     fn chunk_columns(&self, pos: IVec2) -> Arc<ChunkColumns> {
+        if let Some(flat) = &self.flat {
+            return flat.columns();
+        }
         self.columns.get(pos, || Arc::new(self.build_columns(pos)))
     }
 
@@ -1168,7 +1203,7 @@ impl Generator {
                 chunk
             };
         }
-        if let Some(chunk) = self.typed_chunk(cpos) {
+        if let Some(chunk) = self.typed_chunk(cpos, portals, treasure) {
             return chunk;
         }
         let base = cpos * CHUNK_SIZE_I;
@@ -1817,6 +1852,9 @@ impl Generator {
     /// Whether the Overworld floor puts bedrock at `p`: always at the bottom
     /// layer, thinning out over the four above it.
     pub(super) fn bedrock_at(&self, p: IVec3) -> bool {
+        if let Some(flat) = &self.flat {
+            return flat.layer(p.y) == Block::BEDROCK;
+        }
         let above_bottom = p.y - BOTTOM;
         above_bottom == 0
             || ((1..5).contains(&above_bottom) && hash_f(p.x, p.y, p.z, self.seed) < (5 - above_bottom) as f32 / 5.0)
@@ -1833,6 +1871,9 @@ impl Generator {
     ) -> Block {
         if !self.dimension.contains_y(p.y) {
             return Block::AIR;
+        }
+        if let Some(flat) = &self.flat {
+            return flat.layer(p.y);
         }
         if self.density_terrain() {
             return self.natural_block_v2(p, nodes);
@@ -2004,6 +2045,9 @@ impl Generator {
     /// The block `fill` puts on top of column `(x, z)`, for trees decided
     /// outside their chunk.
     fn ground_block(&self, col: Column, x: i32, z: i32) -> Block {
+        if let Some(flat) = &self.flat {
+            return flat.ground_block();
+        }
         if self.density_terrain() {
             return self.top_block_at_v2(x, z);
         }
@@ -2306,6 +2350,9 @@ impl Generator {
     pub fn find_spawn(&self) -> IVec3 {
         if self.end.is_some() {
             return super::end::SPAWN;
+        }
+        if let Some(flat) = &self.flat {
+            return self.flat_spawn(flat);
         }
         for r in 0..96 {
             for i in 0..(r * 8).max(1) {

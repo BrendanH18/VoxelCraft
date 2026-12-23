@@ -878,10 +878,12 @@ impl Villages {
         }
         let at = self.candidate(region);
         let c = g.column(at.x, at.y);
-        if c.height <= g.sea_level() {
+        // Land of noise under the sea is none of theirs; Java asks for no
+        // height, so that they stand on a flat world's water too.
+        if !g.is_flat() && c.height <= g.sea_level() {
             return None;
         }
-        Some((IVec3::new(at.x, c.height + 1, at.y), Style::of(c.biome)?))
+        Some((IVec3::new(at.x, surface(g, at.x, at.y) + 1, at.y), Style::of(c.biome)?))
     }
     pub fn get(&self, g: &Generator, region: IVec2) -> Option<Arc<Village>> {
         if let Some(v) = self.cache.lock().unwrap().get(&region) {
