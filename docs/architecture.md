@@ -406,7 +406,7 @@ src/
     leaves.rs        which leaves are cut off from their logs, and their decay
     cactus.rs        cactus support, growth and flowers
     bamboo.rs        bamboo growth
-    bone_meal.rs     what bone meal grows from grass, moss and spreading plants
+    bone_meal.rs     what bone meal grows from grass, moss, spreading plants and the sea bed
     dirt_path.rs     dirt paths under solid blocks
     plant_soils.rs   the soils plants take in a running world
     solid.rs         Java's `BlockState.isSolid`, for cacti and paths
