@@ -180,11 +180,11 @@ impl Game {
     /// 2x2 grid, the crafting table and the furnaces. Creative's inventory
     /// is the palette, as in Java.
     pub(super) fn book_menu(&self) -> Option<BookMenu> {
-        if !self.inventory_open || self.session.mode == GameMode::Spectator {
+        if !self.inventory_open {
             return None;
         }
         match self.body.container {
-            Container::Inventory if self.session.mode.is_survival() => {
+            Container::Inventory if !self.session.mode.is_creative() => {
                 Some(BookMenu { book: BookType::Crafting, grid: Some(2) })
             }
             Container::CraftingTable(_) => Some(BookMenu { book: BookType::Crafting, grid: Some(3) }),
@@ -525,6 +525,10 @@ impl Game {
     /// the click.
     pub(super) fn recipe_book_click(&mut self, right: bool) -> bool {
         let Some(menu) = self.book_menu() else { return false };
+        // A spectator can show and hide the book, and no more.
+        if self.session.mode == GameMode::Spectator && self.book_control() != Some(Control::Toggle) {
+            return false;
+        }
         let shift = self.modifiers.shift_key();
         // v1.12 Track 7: `RecipeBookComponent.mouseClicked` (Java 26.4):
         // while the alternatives show, a left click on one places it and any
@@ -679,7 +683,7 @@ impl Game {
     /// False when there is none (the key then does what else it is bound to).
     pub(super) fn repeat_last_recipe(&mut self, max: bool) -> bool {
         let Some(menu) = self.book_menu() else { return false };
-        if !self.book_open() {
+        if !self.book_open() || self.session.mode == GameMode::Spectator {
             return false;
         }
         let Some((id, saved)) = self.recipe_book.last.clone() else { return false };
@@ -700,6 +704,9 @@ impl Game {
     pub(super) fn recipe_book_key(&mut self, event: &winit::event::KeyEvent) -> bool {
         use winit::keyboard::{KeyCode, PhysicalKey};
         let Some(menu) = self.book_menu() else { return false };
+        if self.session.mode == GameMode::Spectator {
+            return false;
+        }
         if !self.book_open() || event.state != winit::event::ElementState::Pressed {
             return false;
         }

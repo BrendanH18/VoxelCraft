@@ -133,3 +133,117 @@ fn a_guest_flies_at_its_own_speed_and_teleports() {
     drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// `ServerPlayerGameMode.useItemOn` and `Player.interactOn` for a guest:
+/// what it looks into opens on its screen, and its host refuses whatever it
+/// asks to be changed there.
+#[test]
+fn a_guest_looks_into_things_and_changes_none() {
+    use crate::inventory::Stack;
+    use crate::item::Item;
+    use crate::world::block::Block;
+    use crate::world::utilities;
+    use voxelcraft::entity::minecart::CartKind;
+
+    let (dir, mut host, mut guest) = spectator("opens");
+    (guest.session.player.yaw, guest.session.player.pitch) = (0.0, 0.0);
+    let p = (AT + DVec3::new(2.0, 1.0, 0.0)).floor().as_ivec3();
+    let step = |host: &mut Game, guest: &mut Game| {
+        settle(host, guest);
+        host.drive_lan(0.05);
+        send(host, guest);
+    };
+    let use_ahead = |host: &mut Game, guest: &mut Game| {
+        guest.mouse_grabbed = true;
+        guest.press(A::Use);
+        step(host, guest);
+        guest.use_button(false);
+        step(host, guest);
+    };
+    let close = |host: &mut Game, guest: &mut Game| {
+        guest.toggle_inventory();
+        step(host, guest);
+        assert!(!guest.inventory_open && !host.lan.peers[0].open);
+    };
+    let ingots = Some(Stack::new(Item::IRON_INGOT, 4));
+    let coal = Some(Stack::new(Item::COAL, 9));
+    host.agents.players.get_mut("Alex").unwrap().agent.session.inventory.slots[1] = coal;
+    host.world.set_block(p, Block::FURNACE);
+    host.world.furnace_mut(p).unwrap().output = ingots;
+    step(&mut host, &mut guest);
+    assert!(guest.spectator_crosshair(&guest.session, None), "its crosshair shows");
+    use_ahead(&mut host, &mut guest);
+    assert!(guest.inventory_open);
+    assert_eq!(guest.body.container, Container::Furnace(p));
+    assert_eq!(guest.world.furnace(p).and_then(|f| f.output), ingots, "it sees what is inside");
+    for slot in [SlotRef::FurnaceOutput, SlotRef::Inventory(1)] {
+        let n = encode_slot(slot).unwrap();
+        for shift in [false, true] {
+            guest.lan_click(n, false, shift, None);
+        }
+        for command in [format!("slot_swap {n} 3"), format!("slot_throw {n} 1"), format!("collect {n} 0")] {
+            guest.lan_command(&command);
+        }
+    }
+    for command in ["swap", "drop_stack", "pick", "anvil_name Mine"] {
+        guest.lan_command(command);
+    }
+    step(&mut host, &mut guest);
+    assert_eq!(host.world.furnace(p).unwrap().output, ingots);
+    let own = &alex(&host).inventory;
+    assert_eq!((own.slots[1], own.cursor, own.offhand), (coal, None, None));
+    assert!(host.mobs.entities.items.is_empty());
+    close(&mut host, &mut guest);
+
+    // A cart, and what has no screen for a spectator.
+    host.world.set_block(p, Block::AIR);
+    let id = host.mobs.entities.spawn_cart(CartKind::Chest, AT + DVec3::new(2.0, 1.2, 0.0));
+    host.mobs.entities.cart_mut(id).unwrap().slots[0] = ingots;
+    step(&mut host, &mut guest);
+    assert!(guest.spectator_crosshair(&guest.session, None), "over the cart too");
+    use_ahead(&mut host, &mut guest);
+    assert_eq!(guest.body.container, Container::Minecart(id));
+    guest.lan_click(encode_slot(SlotRef::Chest(0)).unwrap(), false, true, None);
+    step(&mut host, &mut guest);
+    assert_eq!(host.mobs.entities.cart(id).unwrap().slots[0], ingots);
+    assert!(host.viewed_vehicles().is_empty());
+    close(&mut host, &mut guest);
+    host.mobs.entities.minecarts.clear();
+    host.world.set_block(p, utilities::ENDER_CHEST);
+    step(&mut host, &mut guest);
+    use_ahead(&mut host, &mut guest);
+    assert!(!guest.inventory_open);
+
+    // Its own things, by the inventory key.
+    guest.press(A::Inventory);
+    step(&mut host, &mut guest);
+    assert!(guest.inventory_open);
+    assert_eq!(guest.body.container, Container::Inventory);
+    guest.lan_click(encode_slot(SlotRef::Inventory(1)).unwrap(), false, false, None);
+    step(&mut host, &mut guest);
+    assert_eq!((alex(&host).inventory.slots[1], alex(&host).inventory.cursor), (coal, None));
+    close(&mut host, &mut guest);
+
+    // The beacon's Cancel is the one button there is.
+    host.world.set_block(p, crate::world::beacon::BEACON);
+    step(&mut host, &mut guest);
+    use_ahead(&mut host, &mut guest);
+    assert_eq!(guest.body.container, Container::Beacon(p));
+    guest.lan_click(encode_slot(SlotRef::BeaconCancel).unwrap(), false, false, None);
+    step(&mut host, &mut guest);
+    assert!(!guest.inventory_open);
+
+    // Loot nobody has made yet stays unmade.
+    host.world.set_block(p, Block::BARREL);
+    let loot = voxelcraft::inventory::extra::ContainerLoot {
+        loot_table: "minecraft:chests/village/village_cartographer".into(),
+        seed: 42,
+    };
+    host.world.set_container_loot(p, Some(loot));
+    step(&mut host, &mut guest);
+    use_ahead(&mut host, &mut guest);
+    assert!(!guest.inventory_open);
+    assert!(host.world.has_container_loot(p));
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}

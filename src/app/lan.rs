@@ -1784,7 +1784,10 @@ impl Game {
     /// v1.0 Track 9: the vehicle stores LAN peers have open.
     pub(super) fn open_vehicles(&self) -> impl Iterator<Item = u32> + '_ {
         // v1.10 Track 1: of the guests in the level swapped in.
-        let here = |p: &&Peer| p.profile.as_ref().is_some_and(|n| self.agents.players.contains_key(n));
+        let here = |p: &&Peer| {
+            let bot = p.profile.as_ref().and_then(|n| self.agents.players.get(n));
+            bot.is_some_and(|b| b.agent.session.mode.can_interact())
+        };
         self.lan.peers.iter().filter(|p| p.open).filter(here).filter_map(|p| match p.body.container() {
             Container::Minecart(id) => Some(id),
             _ => None,
@@ -1828,10 +1831,7 @@ impl Game {
         }
         let Some(bot) = self.agents.players.get_mut(&name) else { return };
         let session = &mut bot.agent.session;
-        if session.vitals.is_dead()
-            || (!session.mode.can_interact()
-                && !matches!(container, Container::Chest(p) if self.world.may_unlock(p, None, true)))
-        {
+        if session.vitals.is_dead() || (!session.mode.can_interact() && !container.spectators_see(&self.world)) {
             return;
         }
         let present = match container {
@@ -2330,6 +2330,12 @@ impl Game {
         let Some(name) = peer.profile.clone() else { return };
         let Some(session) = self.agents.players.get(&name).map(|b| &b.agent.session) else { return };
         if !session.mode.can_interact()
+            && decode_slot(encoded, peer.body.container, session.mode, 0) == Some(SlotRef::BeaconCancel)
+        {
+            self.peer_close(peer);
+            return;
+        }
+        if !session.mode.can_interact()
             || !peer.body.container.still_valid(session, &self.world, &self.mobs.entities)
             || session.vitals.is_dead()
         {
@@ -2456,6 +2462,9 @@ impl Game {
                 for (bit, pressed) in transitions {
                     // v1.14 Track 9: a spectator's click.
                     if bit == 8 && pressed && self.spectator_attack(Some(&name)).is_some() {
+                        continue;
+                    }
+                    if bit != 8 && pressed && self.spectator_use(Some(&name)) {
                         continue;
                     }
                     let done = if bit == 8 {

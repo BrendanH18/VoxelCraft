@@ -1084,13 +1084,13 @@ impl Game {
     /// Whether the screen has a top section (crafting grid or furnace)
     /// above the inventory; only the creative inventory doesn't.
     fn has_top_section(&self) -> bool {
-        self.session.mode.is_survival() || self.body.container != Container::Inventory
+        !self.session.mode.is_creative() || self.body.container != Container::Inventory
     }
 
     /// Whether the middle grid shows the creative palette instead of the
     /// main inventory.
     fn shows_armor(&self) -> bool {
-        self.session.mode.is_survival() && self.body.container == Container::Inventory
+        !self.session.mode.is_creative() && self.body.container == Container::Inventory
     }
 
     /// Height of the top section: room for the four armor slots in the

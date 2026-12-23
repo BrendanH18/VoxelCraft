@@ -24,7 +24,7 @@ use voxelcraft::entity::targets::Key;
 use voxelcraft::entity::{Entities, MobKind, PlayerId};
 use voxelcraft::session::PlayerSession;
 use voxelcraft::simulation::interpolated_eye;
-use voxelcraft::spectating;
+use voxelcraft::spectating::{self, Seen};
 
 pub(super) use menu::Bar;
 
@@ -325,16 +325,36 @@ impl Game {
         Some(ours && self.with_command_server(who, |server, i| server.spectator_click(i)).unwrap_or(false))
     }
 
-    /// `Hud.canRenderCrosshairForSpectator`: only on something whose
-    /// screen a spectator can open.
-    pub(super) fn spectator_crosshair(&self, session: &PlayerSession, me: Option<&str>) -> bool {
-        if session.spectator_opens(&self.world).is_none() {
-            return false;
-        }
+    /// A spectator's use button, `who` as above: whether nothing is left
+    /// for its hands, because a player stands before what they would open.
+    pub(super) fn spectator_use(&mut self, who: Option<&str>) -> bool {
+        let session = match who {
+            None => &self.session,
+            Some(name) => match self.agents.players.get(name) {
+                Some(bot) => &bot.agent.session,
+                None => return false,
+            },
+        };
+        session.mode == GameMode::Spectator && matches!(self.spectator_sees(session, who), Some(Seen::Player(())))
+    }
+
+    /// The entity or player `session`'s crosshair is on; `me` is `None`
+    /// for the keyboard player.
+    fn spectator_sees(&self, session: &PlayerSession, me: Option<&str>) -> Option<Seen<()>> {
         let host = (self.has_host() && me.is_some()).then_some(&self.session);
         let agents = self.agents.players.iter().filter(|(n, b)| b.active && Some(n.as_str()) != me);
         let others = host.into_iter().chain(agents.map(|(_, b)| &b.agent.session)).map(|s| ((), s));
-        spectating::seen(&self.world, &self.mobs.entities, session, others).is_none()
+        spectating::seen(&self.world, &self.mobs.entities, session, others)
+    }
+
+    /// `Hud.canRenderCrosshairForSpectator`: only on something whose
+    /// screen a spectator can open.
+    pub(super) fn spectator_crosshair(&self, session: &PlayerSession, me: Option<&str>) -> bool {
+        match self.spectator_sees(session, me) {
+            Some(Seen::Entity(key)) => spectating::menu_vehicle(&self.mobs.entities, key).is_some(),
+            Some(Seen::Player(())) => false,
+            None => session.spectator_opens(&self.world).is_some(),
+        }
     }
 
     /// The keyboard player's menu, over the hotbar's place.

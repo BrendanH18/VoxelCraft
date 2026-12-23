@@ -2150,12 +2150,6 @@ impl Game {
             return;
         }
         if !self.inventory_open
-            && !self.session.mode.can_interact()
-            && !matches!(self.body.container, Container::Chest(_))
-        {
-            return;
-        }
-        if !self.inventory_open
             && self.body.container == Container::Inventory
             && let Some(id) = self.mobs.entities.ridden_store(self.session.player.vehicle)
         {
@@ -3166,6 +3160,9 @@ impl Game {
             if pressed && !self.session.held_up_by_use(slot, &self.world, sneaking) {
                 self.hand.swing();
             }
+            return;
+        }
+        if pressed && self.spectator_use(None) {
             return;
         }
         self.with_hands(|hands| hands.use_button(pressed));

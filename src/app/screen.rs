@@ -43,6 +43,17 @@ impl Container {
         }
     }
 
+    /// Whether a spectator's screen can be this one: its own inventory, or
+    /// a `MenuProvider`'s that has made its loot.
+    pub(super) fn spectators_see(self, world: &World) -> bool {
+        match self {
+            Self::Chest(p) => world.may_unlock(p, None, true),
+            Self::Minecart(id) => id & crate::entity::mounts::MOB_VEHICLE == 0,
+            Self::EnderChest(_) | Self::Trading(_) | Self::Mod(_) => false,
+            _ => true,
+        }
+    }
+
     /// The same actor and reach check on a tick and before a remote
     /// click, including after a teleport within this level.
     pub(super) fn still_valid(self, session: &PlayerSession, world: &World, entities: &Entities) -> bool {
@@ -492,6 +503,10 @@ impl Screen<'_> {
 
     /// A left (or right) click on a slot of the open container screen.
     pub(super) fn click_slot(&mut self, slot: SlotRef, right: bool) {
+        // The one button that does as much for a spectator.
+        if !self.session.mode.can_interact() && slot == SlotRef::BeaconCancel {
+            self.requests.push(Request::Close);
+        }
         if !self.session.mode.can_interact() || !self.work_still_valid() || self.workstation_click(slot, right) {
             return;
         }

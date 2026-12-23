@@ -472,3 +472,5 @@ fn a_camera_crosses_the_wire() {
     }
     assert_eq!(camera_from_json(&json!({"entity": 5, "eye": 1e9})), Some((Camera::Entity(5), None)));
 }
+
+mod opens;

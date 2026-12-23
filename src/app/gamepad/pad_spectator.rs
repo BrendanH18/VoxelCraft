@@ -15,6 +15,17 @@ impl Pads {
     pub(in crate::app) fn spectator_bar(&self, name: &str) -> Option<&Bar> {
         self.seats.iter().find(|s| s.name == name).map(|s| &s.spectator)
     }
+
+    /// The screen player `name`'s seat has open.
+    #[cfg(test)]
+    pub(in crate::app) fn screen_of(&self, name: &str) -> Option<crate::app::pad_menu::Menu> {
+        self.seats.iter().find(|s| s.name == name)?.menu
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn close_screen_of(&mut self, name: &str) {
+        self.seats.iter_mut().filter(|s| s.name == name).for_each(|s| s.menu = None);
+    }
 }
 
 impl Game {
@@ -27,6 +38,10 @@ impl Game {
             (Press::Next, true) => spectator::Press::Scroll(1),
             (Press::Previous, true) => spectator::Press::Scroll(-1),
             (Press::UseDown, true) => spectator::Press::Action,
+            (Press::UseDown, false) => {
+                let name = seat.name.clone();
+                return self.spectator_use(Some(&name));
+            }
             (Press::MineDown, _) => {
                 let name = seat.name.clone();
                 self.spectator_attack(Some(&name));

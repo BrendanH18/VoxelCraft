@@ -125,6 +125,13 @@ pub fn seen<'a, P>(
     nearest.map(|(_, what)| what)
 }
 
+/// The cart or boat a spectator can look into: a `MenuProvider`, as every
+/// `ContainerEntity` is and no animal, villager or furnace cart.
+pub fn menu_vehicle(entities: &Entities, key: Key) -> Option<u32> {
+    let Key::Cart(i) = key else { return None };
+    entities.minecarts.get(i).filter(|c| c.slot_count() > 0).map(|c| c.id)
+}
+
 /// `Entity.xo`, `yo` and `zo`: where an entity stood a tick ago, to draw it
 /// on its way from. What hangs or lies still is where it is.
 pub fn place_before(entities: &Entities, key: Key) -> Option<DVec3> {

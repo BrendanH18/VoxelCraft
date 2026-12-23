@@ -553,7 +553,12 @@ impl Actor<'_> {
     /// spawn check), but nothing falls through to the block or the held
     /// item when it doesn't take the click.
     fn guarded_use(&mut self, tell: bool) -> bool {
-        let mob = self.session.mob_target(self.world, self.entities).is_some();
+        let mob = if self.session.mode.can_interact() {
+            self.session.mob_target(self.world, self.entities).is_some()
+        } else {
+            let nobody = std::iter::empty::<((), &PlayerSession)>();
+            voxelcraft::spectating::seen(self.world, self.entities, self.session, nobody).is_some()
+        };
         if !self.spawn_protected(tell && !mob) {
             return self.use_held(false);
         }
