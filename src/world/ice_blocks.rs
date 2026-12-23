@@ -236,9 +236,10 @@ pub const fn canonical(id: u16) -> u16 {
 }
 
 /// Brittle ice collides and is targeted like ice (`Translucent` alone
-/// isn't solid).
+/// isn't solid). v1.14 Track 3: so does frosted ice, which let whoever
+/// froze it with Frost Walker fall through.
 pub const fn translucent_solid(id: u16) -> bool {
-    brittle_age(Block(id)).is_some()
+    brittle_age(Block(id)).is_some() || super::frosted_ice::owns(id)
 }
 
 /// Light given off: an ice crystal's 4.

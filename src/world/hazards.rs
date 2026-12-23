@@ -43,6 +43,9 @@ const TOUCHED: u8 = CACTUS | BERRIES | CAMPFIRE | SOUL_CAMPFIRE;
 /// `Blocks`' `isSuffocating(Blocks::never)`, besides leaves, stained glass
 /// and copper grates.
 const NEVER: [&str; 4] = ["mangrove_roots", "glass", "tinted_glass", "moving_piston"];
+/// Blocks, besides chests, whose shape isn't a full block in Java, though
+/// this game stops bodies at their whole cell.
+const SMALLER: [&str; 3] = ["azalea", "flowering_azalea", "chorus_flower"];
 /// `isSuffocating(Blocks::always)`.
 const ALWAYS: [&str; 4] = ["farmland", "soul_sand", "dirt_path", "mud"];
 
@@ -61,7 +64,9 @@ fn class(b: Block) -> u8 {
         out |= if c.soul { SOUL_CAMPFIRE } else { CAMPFIRE };
     }
     let never = id.is_some_and(|n| {
-        NEVER.contains(&n) || n.ends_with("_leaves") || n.ends_with("_stained_glass") || n.ends_with("copper_grate")
+        NEVER.contains(&n)
+            || SMALLER.contains(&n)
+            || ["_leaves", "_stained_glass", "copper_grate", "chest"].iter().any(|end| n.ends_with(end))
     });
     if super::shulker_box::owns(b.0) {
         out |= LID;

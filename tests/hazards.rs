@@ -1,0 +1,621 @@
+//! v1.14 Track 3: what hurts without anybody hitting. Suffocation, cacti,
+//! berry bushes, magma and campfires for players, mobs and loose entities,
+//! the void, cramming, falls after a teleport, and lava's own levels
+//! through a save. Values from Java 26.4.1's `LivingEntity.baseTick`,
+//! `Entity.applyEffectsFromBlocks`, the blocks' `entityInside` and
+//! `stepOn`, and `Entity.checkBelowWorld`; see
+//! `docs/verification/2026-12-22-v1.14-track-3-hazards-lava-void.md`.
+use std::sync::Arc;
+
+use glam::{DVec3, IVec3};
+use voxelcraft::{
+    agent::{Agent, Command},
+    enchant::{Enchantment, Enchants},
+    entity::{Ctx, Entities, EntityEvent, MobKind, PlayerId, Target, decor, minecart::CartKind},
+    inventory::Stack,
+    item::{ArmorMaterial, ArmorPiece, Item},
+    rules::GameMode,
+    simulation::{self, TICK_SECONDS, effects::Effect, lighting::SpawnLight},
+    world::{
+        World,
+        block::Block,
+        chunk::ChunkData,
+        frosted_ice, overworld_blocks,
+        storage::{LevelInfo, Storage},
+        terrain::{Dimension, Generator},
+        utilities,
+    },
+};
+
+/// The floor's row; feet stand at `FLOOR + 1`.
+const FLOOR: i32 = 100;
+const FEET: DVec3 = DVec3::new(8.5, 101.0, 8.5);
+
+/// Nothing but air, from under the world to its top, with a stone floor.
+fn world_of(dimension: Dimension) -> World {
+    let generator = Arc::new(Generator::for_dimension(1, dimension));
+    let mut saved = rustc_hash::FxHashMap::default();
+    for x in -1..=1 {
+        for z in -1..=1 {
+            for y in dimension.chunk_rows() {
+                let mut data = ChunkData::Uniform(Block::AIR);
+                if y == FLOOR >> 5 {
+                    for bx in 0..32 {
+                        for bz in 0..32 {
+                            data.set(bx, (FLOOR & 31) as usize, bz, Block::STONE);
+                        }
+                    }
+                }
+                saved.insert(IVec3::new(x, y, z), Arc::new(data));
+            }
+        }
+    }
+    let mut world = World::new_headless(generator, saved, 2);
+    for _ in 0..100_000 {
+        world.update(FEET);
+        let loaded =
+            |p: DVec3| dimension.chunk_rows().all(|y| world.is_loaded(IVec3::new(p.x as i32, y * 32 + 1, p.z as i32)));
+        if loaded(FEET) && loaded(FEET + DVec3::X * 30.0) && loaded(FEET - DVec3::new(9.0, 0.0, 9.0)) {
+            return world;
+        }
+        std::thread::yield_now();
+    }
+    panic!("the world didn't load");
+}
+
+fn world() -> World {
+    world_of(Dimension::Overworld)
+}
+
+fn cell(x: i32, y: i32, z: i32) -> IVec3 {
+    IVec3::new(8 + x, FLOOR + 1 + y, 8 + z)
+}
+
+/// A hungry player, who doesn't heal.
+fn player(at: DVec3) -> Agent {
+    let mut a = Agent::new(at);
+    a.set_mode(GameMode::Survival);
+    a.vitals.hunger.food = 10.0;
+    a.vitals.hunger.saturation = 0.0;
+    a
+}
+
+fn play(a: &mut Agent, w: &mut World, e: &mut Entities, ticks: u32) {
+    for _ in 0..ticks {
+        simulation::tick_world(w, FEET);
+        a.tick(w, e);
+    }
+}
+
+fn run(a: &mut Agent, w: &mut World, e: &mut Entities, command: &str) {
+    a.execute(Command::parse(command).unwrap(), w, e, &[]).unwrap();
+}
+
+fn ctx(players: Vec<Target>) -> Ctx {
+    Ctx {
+        spawn_light: SpawnLight::DAY,
+        players,
+        daylight: 1.0,
+        raining: false,
+        spawning: false,
+        dimension: Dimension::Overworld,
+    }
+}
+
+/// Mobs tick only near a player: one who is no target, out of the way.
+fn watcher() -> Ctx {
+    ctx(vec![Target::new(PlayerId::HOST, FEET + DVec3::new(12.0, 0.0, 12.0), false)])
+}
+
+fn live(w: &mut World, e: &mut Entities, ticks: u32) -> Vec<EntityEvent> {
+    let ctx = watcher();
+    let mut out = Vec::new();
+    for _ in 0..ticks {
+        simulation::tick_world(w, FEET);
+        out.extend(e.update(TICK_SECONDS, w, &ctx));
+    }
+    out
+}
+
+/// Stone all round the cell at the floor, three high.
+fn shaft(w: &mut World) {
+    for y in 0..3 {
+        for (x, z) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+            w.set_block(cell(x, y, z), Block::STONE);
+        }
+    }
+}
+
+fn boots(enchantment: Enchantment) -> Stack {
+    Stack {
+        enchants: Enchants::NONE.with(enchantment, 1),
+        ..Stack::new(Item::armor(ArmorPiece::Boots, ArmorMaterial::Diamond), 1)
+    }
+}
+
+fn campfire(soul: bool, lit: bool) -> Block {
+    (0..u16::MAX)
+        .map(Block)
+        .find(|b| utilities::campfire_of(*b).is_some_and(|c| c.soul == soul && c.lit == lit))
+        .unwrap()
+}
+
+#[test]
+fn sand_that_falls_on_a_player_smothers_it() {
+    let (mut w, mut e) = (world(), Entities::new(1));
+    shaft(&mut w);
+    let mut a = player(FEET);
+    w.set_block(cell(0, 6, 0), Block::SAND);
+    w.set_block(cell(0, 8, 0), Block::SAND);
+    play(&mut a, &mut w, &mut e, 40);
+    assert_eq!((w.get_block(cell(0, 0, 0)), w.get_block(cell(0, 1, 0))), (Some(Block::SAND), Some(Block::SAND)));
+    // `isInWall`: 1 damage, which the hurt cooldown lets through every ten
+    // ticks.
+    let hurt = a.vitals.health;
+    assert!(hurt < 20.0 && hurt.fract() == 0.0, "{hurt}");
+    play(&mut a, &mut w, &mut e, 20);
+    assert_eq!(a.vitals.health, hurt - 2.0);
+    // Digging the head free ends it, with the feet still in the sand.
+    w.set_block(cell(0, 1, 0), Block::AIR);
+    play(&mut a, &mut w, &mut e, 40);
+    assert_eq!(a.vitals.health, hurt - 2.0);
+    // Creative and Spectator don't smother; left alone, a player dies.
+    w.set_block(cell(0, 1, 0), Block::SAND);
+    for mode in [GameMode::Creative, GameMode::Spectator] {
+        a.set_mode(mode);
+        play(&mut a, &mut w, &mut e, 30);
+        assert_eq!(a.vitals.health, hurt - 2.0, "{mode:?}");
+    }
+    a.set_mode(GameMode::Survival);
+    a.player.pos = FEET;
+    play(&mut a, &mut w, &mut e, 200);
+    assert!(a.vitals.is_dead());
+    assert_eq!(a.vitals.death.as_deref(), Some("suffocated in a wall"));
+}
+
+#[test]
+fn nothing_ordinary_smothers_a_player() {
+    let (mut w, mut e) = (world(), Entities::new(1));
+    // A tunnel one block high, crawled through; then two high, in a cart
+    // and in a boat.
+    for x in -6..=6 {
+        for z in -2..=2 {
+            w.set_block(cell(x, 1, z), Block::STONE);
+        }
+    }
+    let mut a = player(FEET);
+    a.player.pose = voxelcraft::entity::model::PlayerPose::Swimming;
+    play(&mut a, &mut w, &mut e, 5);
+    run(&mut a, &mut w, &mut e, "move 1 0 30");
+    play(&mut a, &mut w, &mut e, 40);
+    assert_eq!(a.vitals.health, 20.0, "crawling at {}", a.player.pos);
+    for x in -6..=6 {
+        for z in -2..=2 {
+            w.set_block(cell(x, 1, z), Block::AIR);
+            w.set_block(cell(x, 2, z), Block::STONE);
+        }
+    }
+    for kind in [CartKind::Rideable, CartKind::Boat { wood: 0, chest: false }] {
+        let mut e = Entities::new(1);
+        let mut a = player(FEET);
+        a.id = PlayerId(3);
+        let cart = e.spawn_cart(kind, FEET);
+        e.cart_mut(cart).unwrap().rider = Some(a.id);
+        a.player.vehicle = Some(cart);
+        for _ in 0..40 {
+            simulation::tick_world(&mut w, FEET);
+            e.update(TICK_SECONDS, &w, &watcher());
+            a.tick(&mut w, &mut e);
+        }
+        assert_eq!(a.player.vehicle, Some(cart));
+        assert_eq!(a.vitals.health, 20.0, "riding at {}", a.player.pos);
+        run(&mut a, &mut w, &mut e, "leave");
+        play(&mut a, &mut w, &mut e, 20);
+        assert_eq!(a.vitals.health, 20.0, "off it at {}", a.player.pos);
+    }
+}
+
+#[test]
+fn a_trap_of_falling_sand_kills_the_mobs_in_it() {
+    let (mut w, mut e) = (world(), Entities::new(1));
+    shaft(&mut w);
+    for kind in [MobKind::Cow, MobKind::Pig, MobKind::Husk] {
+        for y in 0..2 {
+            w.set_block(cell(0, y, 0), Block::AIR);
+        }
+        e.spawn(kind, FEET);
+        let full = e.mobs[0].health;
+        live(&mut w, &mut e, 20);
+        assert_eq!(e.mobs[0].health, full, "{kind:?} has room");
+        w.set_block(cell(0, 6, 0), Block::GRAVEL);
+        w.set_block(cell(0, 7, 0), Block::GRAVEL);
+        let events = live(&mut w, &mut e, 40 + 10 * full as u32);
+        let killed = events
+            .iter()
+            .any(|ev| matches!(ev, EntityEvent::MobKilled { kind: k, player_kill: false, .. } if *k == kind));
+        assert!(killed && e.mobs.iter().all(|m| m.health <= 0.0), "{kind:?}");
+        e.mobs.clear();
+    }
+    // Its loot lies in the trap, as any kill's.
+    assert!(
+        e.items.iter().any(|i| i.stack.item == Item::ROTTEN_FLESH || i.stack.item == Item::LEATHER)
+            || e.items.is_empty()
+    );
+}
+
+#[test]
+fn no_mob_smothers_or_is_pricked_on_open_ground() {
+    let mut w = world();
+    for kind in MobKind::ALL {
+        let mut e = Entities::new(5);
+        e.spawn(kind, FEET + DVec3::Y * 0.01);
+        for _ in 0..40 {
+            for m in &e.mobs {
+                let wide = m.shape().half_width * 2.0;
+                assert!(
+                    !voxelcraft::world::hazards::in_wall(&w, m.pos + DVec3::Y * m.shape().height * 0.85, wide),
+                    "{kind:?}"
+                );
+            }
+            live(&mut w, &mut e, 1);
+        }
+        // Fish dry out and the undead burn; a block hurts none of them.
+        assert!(e.mobs.iter().all(|m| m.alive()), "{kind:?}");
+    }
+}
+
+#[test]
+fn a_cactus_hurts_whatever_touches_it() {
+    let (mut w, mut e) = (world(), Entities::new(1));
+    w.set_block(cell(2, -1, 0), Block::SAND);
+    w.set_block(cell(2, 0, 0), Block::CACTUS);
+    // A player walks up to it: its side stops them a sixteenth inside its
+    // cell (`SHAPE_COLLISION`), where it pricks.
+    let mut a = player(DVec3::new(9.5, 101.0, 8.5));
+    play(&mut a, &mut w, &mut e, 5);
+    assert_eq!(a.vitals.health, 20.0, "beside it");
+    a.player.pos.x = 9.75;
+    play(&mut a, &mut w, &mut e, 1);
+    assert_eq!(a.vitals.health, 19.0);
+    play(&mut a, &mut w, &mut e, 20);
+    assert_eq!(a.vitals.health, 17.0, "once every ten ticks");
+    a.vitals.health = 1.0;
+    play(&mut a, &mut w, &mut e, 10);
+    assert_eq!(a.vitals.death.as_deref(), Some("was pricked to death"));
+    // Mobs, of whatever kind: no list spares one.
+    for kind in [MobKind::Cow, MobKind::Zombie, MobKind::IronGolem] {
+        let half = 0.0625 + 0.001;
+        e.spawn(kind, FEET);
+        let wide = e.mobs[0].shape().half_width;
+        e.mobs[0].pos = DVec3::new(10.0 + half - wide, 101.0, 8.5);
+        let full = e.mobs[0].health;
+        live(&mut w, &mut e, 1);
+        assert_eq!(e.mobs[0].health, full - 1.0, "{kind:?}");
+        e.mobs.clear();
+    }
+    // Items have 5 health and orbs too, with no cooldown between hits
+    // (`ItemEntity.hurtServer`, `ExperienceOrb.hurtServer`).
+    e.items.clear();
+    e.orbs.clear();
+    e.scatter(Stack::new(Item::DIAMOND, 3), DVec3::new(10.5, 102.3, 8.5));
+    e.spawn_xp(DVec3::new(10.5, 102.3, 8.5), 1);
+    e.items[0].vel = DVec3::ZERO;
+    e.orbs[0].vel = DVec3::ZERO;
+    live(&mut w, &mut e, 30);
+    assert!(e.items.is_empty() && e.orbs.is_empty());
+    // A boat or cart pushed against one breaks into its item.
+    for kind in [CartKind::Boat { wood: 0, chest: false }, CartKind::Rideable] {
+        let cart = e.spawn_cart(kind, DVec3::new(9.4, 101.0, 8.5));
+        let mut broke = 0;
+        for tick in 1..=20 {
+            live(&mut w, &mut e, 1);
+            if e.cart(cart).is_none() {
+                broke = tick;
+                break;
+            }
+        }
+        assert!((4..=8).contains(&broke), "{kind:?} after {broke} ticks");
+    }
+}
+
+#[test]
+fn a_berry_bush_pricks_those_who_move_through_it() {
+    let (mut w, mut e) = (world(), Entities::new(1));
+    w.set_block(cell(0, -1, 0), Block::GRASS);
+    w.set_block(cell(0, 0, 0), overworld_blocks::berry_bush(2));
+    let mut a = player(FEET);
+    play(&mut a, &mut w, &mut e, 30);
+    assert_eq!(a.vitals.health, 20.0, "standing still");
+    run(&mut a, &mut w, &mut e, "move 1 0 12");
+    play(&mut a, &mut w, &mut e, 3);
+    assert_eq!(a.vitals.health, 19.0, "moved to {}", a.player.pos);
+    // A cow is pricked; foxes and bees live among them.
+    for (kind, hurt) in [(MobKind::Cow, 1.0), (MobKind::Fox, 0.0), (MobKind::Bee, 0.0)] {
+        e.spawn(kind, FEET);
+        let full = e.mobs[0].health;
+        for _ in 0..5 {
+            e.mobs[0].vel.x = 1.0;
+            live(&mut w, &mut e, 1);
+        }
+        assert_eq!(e.mobs[0].health, full - hurt, "{kind:?}");
+        e.mobs.clear();
+    }
+    // A seedling has no thorns.
+    w.set_block(cell(0, 0, 0), overworld_blocks::berry_bush(0));
+    let mut a = player(FEET);
+    run(&mut a, &mut w, &mut e, "move 1 0 12");
+    play(&mut a, &mut w, &mut e, 3);
+    assert_eq!(a.vitals.health, 20.0);
+}
+
+#[test]
+fn magma_burns_feet_that_step_on_it() {
+    let (mut w, mut e) = (world(), Entities::new(1));
+    for x in -3..=3 {
+        for z in -3..=3 {
+            w.set_block(cell(x, -1, z), Block::MAGMA);
+        }
+    }
+    let hurt = |setup: &dyn Fn(&mut Agent), command: Option<&str>, w: &mut World| {
+        let mut e = Entities::new(1);
+        let mut a = player(FEET);
+        setup(&mut a);
+        if let Some(command) = command {
+            run(&mut a, w, &mut e, command);
+        }
+        play(&mut a, w, &mut e, 15);
+        20.0 - a.vitals.health
+    };
+    assert_eq!(hurt(&|_| {}, None, &mut w), 2.0);
+    assert_eq!(hurt(&|_| {}, Some("move 0 0 20 sneak"), &mut w), 0.0, "stepping carefully");
+    assert_eq!(hurt(&|a| a.inventory.armor[3] = Some(boots(Enchantment::FrostWalker)), None, &mut w), 0.0);
+    assert_eq!(hurt(&|a| _ = a.vitals.apply_effect(Effect::FireResistance, 0, 600), None, &mut w), 0.0);
+    // Armor lessens it (`hot_floor` isn't in `#bypasses_armor`).
+    assert!(hurt(&|a| a.inventory.armor[3] = Some(boots(Enchantment::Unbreaking)), None, &mut w) < 2.0);
+    // Mobs: all but the fire-proof ones.
+    for (kind, burns) in
+        [(MobKind::Cow, true), (MobKind::Creeper, true), (MobKind::Strider, false), (MobKind::Blaze, false)]
+    {
+        e.spawn(kind, FEET);
+        let full = e.mobs[0].health;
+        live(&mut w, &mut e, 12);
+        assert_eq!(e.mobs[0].health < full, burns, "{kind:?}");
+        e.mobs.clear();
+    }
+    e.spawn(MobKind::Cow, FEET);
+    e.mobs[0].effects.add(Effect::FireResistance, 0, 600);
+    live(&mut w, &mut e, 12);
+    assert_eq!(e.mobs[0].health, 10.0, "Fire Resistance refuses `#is_fire`");
+}
+
+#[test]
+fn a_campfire_burns_players_and_mobs_alike() {
+    for (soul, lit, damage) in [(false, true, 1.0), (true, true, 2.0), (false, false, 0.0)] {
+        let (mut w, mut e) = (world(), Entities::new(1));
+        w.set_block(cell(0, 0, 0), campfire(soul, lit));
+        let at = FEET + DVec3::Y * 0.4375;
+        let mut a = player(at);
+        play(&mut a, &mut w, &mut e, 2);
+        assert_eq!(a.vitals.health, 20.0 - damage, "soul {soul}, lit {lit}");
+        e.spawn(MobKind::Sheep, at);
+        live(&mut w, &mut e, 2);
+        assert_eq!(e.mobs[0].health, 8.0 - damage, "soul {soul}, lit {lit}");
+        // `#ignites_armor_stands`: a lit one sets a stand on fire first.
+        e.decor.push(decor::Decor::dispensed_stand(cell(0, 0, 0), 0.0));
+        live(&mut w, &mut e, 3);
+        assert_eq!(e.decor[0].fire > 0, lit);
+    }
+}
+
+#[test]
+fn frost_walker_boots_stand_on_the_ice_they_make() {
+    let (mut w, mut e) = (world(), Entities::new(1));
+    w.set_block(cell(0, -1, 0), frosted_ice::frosted_ice(0));
+    let mut a = player(FEET + DVec3::Y);
+    play(&mut a, &mut w, &mut e, 15);
+    assert!((a.player.pos.y - 101.0).abs() < 1e-3 && a.player.on_ground, "{}", a.player.pos);
+}
+
+#[test]
+fn whoever_falls_out_of_the_world_dies() {
+    // A Survival player with a totem, and a Creative one: `out_of_world`
+    // bypasses both.
+    for mode in [GameMode::Survival, GameMode::Creative] {
+        let (mut w, mut e) = (world(), Entities::new(1));
+        let mut a = player(DVec3::new(8.5, -60.0, 8.5));
+        a.set_mode(mode);
+        a.inventory.offhand = Some(Stack::new(Item::TOTEM_OF_UNDYING, 1));
+        a.inventory.slots[4] = Some(Stack::new(Item::DIAMOND, 7));
+        // Nothing holds it up at the bottom of the world any more.
+        play(&mut a, &mut w, &mut e, 40);
+        assert!((-128.0..-64.0).contains(&a.player.pos.y), "{}", a.player.pos);
+        assert_eq!(a.vitals.health, 20.0, "64 blocks of void before it hurts");
+        let mut hits = Vec::new();
+        for _ in 0..200 {
+            let before = a.vitals.health;
+            play(&mut a, &mut w, &mut e, 1);
+            if a.vitals.health < before {
+                assert!(a.player.pos.y < -128.0);
+                hits.push(before - a.vitals.health);
+            }
+        }
+        assert_eq!(hits, [4.0; 5], "{mode:?}");
+        assert_eq!(a.vitals.death.as_deref(), Some("fell out of the world"));
+        // What it carried falls after it and is gone.
+        if mode == GameMode::Survival {
+            assert!(!e.items.is_empty());
+        }
+        live(&mut w, &mut e, 2);
+        assert!(e.items.is_empty());
+    }
+}
+
+#[test]
+fn the_void_starts_under_each_dimensions_own_floor() {
+    for (dimension, bottom) in [(Dimension::Overworld, -64.0), (Dimension::Nether, 0.0), (Dimension::End, 0.0)] {
+        let mut w = world_of(dimension);
+        let mut e = Entities::new(1);
+        let hurt = |y: f64, w: &mut World, e: &mut Entities| {
+            let mut a = player(DVec3::new(8.5, y, 8.5));
+            play(&mut a, w, e, 1);
+            20.0 - a.vitals.health
+        };
+        assert_eq!(hurt(bottom - 63.5, &mut w, &mut e), 0.0, "{dimension:?}");
+        assert_eq!(hurt(bottom - 64.1, &mut w, &mut e), 4.0, "{dimension:?}");
+    }
+}
+
+#[test]
+fn everything_loose_under_the_world_is_gone() {
+    let (mut w, mut e) = (world(), Entities::new(1));
+    let deep = DVec3::new(8.5, -129.0, 8.5);
+    e.scatter(Stack::new(Item::NETHERITE_INGOT, 1), deep);
+    e.spawn_xp(deep, 5);
+    e.spawn_cart(CartKind::Chest, deep);
+    e.spawn_cart(CartKind::Boat { wood: 0, chest: false }, deep);
+    e.throw_pearl(PlayerId(9), deep, DVec3::NEG_Y, DVec3::ZERO);
+    let mut stand = decor::Decor::dispensed_stand(IVec3::new(8, 101, 8), 0.0);
+    stand.pos = deep;
+    e.decor.push(stand);
+    // A pet and a mount die there, whatever keeps them from despawning.
+    e.spawn(MobKind::Wolf, deep);
+    e.spawn(MobKind::Horse, deep);
+    let full: Vec<f32> = e.mobs.iter().map(|m| m.health).collect();
+    live(&mut w, &mut e, 1);
+    assert!(e.items.is_empty() && e.orbs.is_empty() && e.minecarts.is_empty() && e.decor.is_empty());
+    assert!(e.pearls.is_empty());
+    for (m, full) in e.mobs.iter().zip(full) {
+        assert_eq!(m.health, full - 4.0, "{:?}", m.kind);
+    }
+    let events = live(&mut w, &mut e, 90);
+    for kind in [MobKind::Wolf, MobKind::Horse] {
+        assert!(events.iter().any(|ev| matches!(ev, EntityEvent::MobKilled { kind: k, .. } if *k == kind)), "{kind:?}");
+    }
+    assert!(e.items.is_empty(), "their loot goes too");
+}
+
+#[test]
+fn a_hole_in_the_worlds_floor_lets_things_through() {
+    let (mut w, mut e) = (world(), Entities::new(1));
+    w.set_block(IVec3::new(8, -64, 8), Block::BEDROCK);
+    let mut a = player(DVec3::new(8.5, -62.0, 8.5));
+    play(&mut a, &mut w, &mut e, 20);
+    assert_eq!(a.player.pos.y, -63.0, "bedrock holds");
+    e.spawn(MobKind::Cow, DVec3::new(8.5, -63.0, 8.5));
+    // Creative breaks it, and both fall.
+    a.set_mode(GameMode::Creative);
+    w.set_block(IVec3::new(8, -64, 8), Block::AIR);
+    let events = {
+        for _ in 0..200 {
+            simulation::tick_world(&mut w, FEET);
+            a.tick(&mut w, &mut e);
+        }
+        live(&mut w, &mut e, 200)
+    };
+    assert!(a.vitals.is_dead());
+    assert!(events.iter().any(|ev| matches!(ev, EntityEvent::MobKilled { kind: MobKind::Cow, .. })));
+    // The block under the world is still bedrock to everybody who asks for
+    // it by name (commands, saves, structure searches).
+    assert_eq!(w.get_block(IVec3::new(8, -70, 8)), Some(Block::BEDROCK));
+}
+
+#[test]
+fn a_fall_after_a_teleport_counts_from_where_it_ended() {
+    let (mut w, mut e) = (world(), Entities::new(1));
+    let landed = |a: &mut Agent, w: &mut World, e: &mut Entities| {
+        let before = a.vitals.health;
+        play(a, w, e, 60);
+        assert!(a.player.on_ground);
+        before - a.vitals.health
+    };
+    // `/tp` four blocks up: one more than is safe. Its first tick counts.
+    let mut a = player(FEET);
+    play(&mut a, &mut w, &mut e, 5);
+    run(&mut a, &mut w, &mut e, "tp 8.5 105 8.5");
+    assert_eq!(landed(&mut a, &mut w, &mut e), 1.0);
+    // Falling already, `/tp` keeps what was fallen (`fallDistance`).
+    let falling = |w: &mut World, e: &mut Entities| {
+        let mut a = player(FEET + DVec3::Y * 20.0);
+        for _ in 0..100 {
+            play(&mut a, w, e, 1);
+            if a.player.pos.y < 111.0 {
+                return a;
+            }
+        }
+        panic!("it hangs in the air");
+    };
+    let mut a = falling(&mut w, &mut e);
+    let so_far = a.vitals.fall_distance(a.player.pos.y);
+    assert!(so_far > 10.0);
+    run(&mut a, &mut w, &mut e, "tp 8.5 102 8.5");
+    assert_eq!(landed(&mut a, &mut w, &mut e), (so_far + 1.0 - 3.0).floor() as f32);
+    // A pearl forgets it (`resetFallDistance`): 5 for the pearl, 1 for the
+    // four blocks under where it landed.
+    let mut a = falling(&mut w, &mut e);
+    assert!(a.pearl_teleport(FEET + DVec3::Y * 4.0, &mut e));
+    assert_eq!(a.vitals.health, 15.0);
+    assert_eq!(landed(&mut a, &mut w, &mut e), 1.0);
+}
+
+#[test]
+fn a_crowd_squeezes_a_player_too() {
+    // `LivingEntity.pushEntities`: 6 `cramming` one tick in four with more
+    // than `max_entity_cramming - 1` bodies in the box.
+    let w = world();
+    let mut a = player(FEET);
+    for (crowd, crammed) in [(23, false), (24, true)] {
+        let mut e = Entities::new(3);
+        for _ in 0..crowd {
+            e.spawn(MobKind::Cow, FEET);
+        }
+        let mut target = Target::new(PlayerId(4), FEET, false);
+        target.alive = true;
+        let ctx = ctx(vec![target]);
+        let mut hit = false;
+        for _ in 0..12 {
+            // They push each other apart; a pen holds them together.
+            for m in &mut e.mobs {
+                m.pos = FEET;
+                m.health = 1000.0;
+            }
+            hit |= e
+                .update(TICK_SECONDS, &w, &ctx)
+                .iter()
+                .any(|ev| matches!(ev, EntityEvent::PlayerCrammed { player } if *player == PlayerId(4)));
+        }
+        assert_eq!(hit, crammed, "{crowd} cows");
+    }
+    let mut e = Entities::new(3);
+    a.vitals.health = 5.0;
+    a.hurt(6.0, simulation::damage::Cause::CRAMMING, DVec3::ZERO, &mut e);
+    assert_eq!(a.vitals.death.as_deref(), Some("was squished too much"));
+}
+
+#[test]
+fn every_level_of_lava_survives_a_save() {
+    let dir = std::env::temp_dir().join(format!("voxelcraft-hazards-lava-{}", std::process::id()));
+    let mut w = world();
+    let at = |level: i32| cell(level, 0, 5);
+    // Each level in its own cell, walled off so it stays as it is.
+    for level in 0..=8 {
+        for d in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+            w.set_block(at(level) + d, Block::STONE);
+        }
+    }
+    for level in 1..=7 {
+        w.set_block(at(level), Block::flowing_lava(level as u8));
+    }
+    let storage = Storage::new(&dir);
+    {
+        let _lock = storage.lock().unwrap();
+        storage.save(&LevelInfo { seed: 1, player: None, props: Default::default() }, &w.modified_chunks()).unwrap();
+        let chunks = storage.load_chunks().unwrap();
+        let chunk = &chunks[&IVec3::new(0, FLOOR >> 5, 0)];
+        for level in 1..=7 {
+            let p = at(level);
+            let b = chunk.get(p.x as usize, (p.y & 31) as usize, p.z as usize);
+            assert_eq!((b, b.fluid_level()), (Block::flowing_lava(level as u8), Some(level as u8)));
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

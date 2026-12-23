@@ -26,6 +26,7 @@ mod endermite;
 pub(crate) mod equine;
 mod eyes;
 pub(crate) mod feline;
+mod fit;
 mod killer_bunny;
 pub(crate) mod llama;
 mod parrot;
@@ -1714,6 +1715,9 @@ pub struct Mob {
     /// v1.3 (PLY-03a): damage removed by Resistance on the last landed hit,
     /// for `DAMAGE_DEALT_RESISTED` (not saved).
     pub last_resisted: f32,
+    /// v1.14 Track 3: its box at the last tick (`Entity.dimensions`), for a
+    /// mob that grows ([`Mob::settle_size`]).
+    size_was: Option<Shape>,
     pub(super) death_told: bool,
     /// v1.2 Track 7: an invisible illusioner's images (`Illusioner`'s
     /// client-side illusion state). Not saved, as Java's isn't.
@@ -2043,6 +2047,7 @@ impl Mob {
             ink: false,
             last_cause: None,
             last_resisted: 0.0,
+            size_was: None,
             death_told: false,
             illusion: None,
             teleport_pending: false,

@@ -193,6 +193,7 @@ impl Mob {
         if !self.alive() {
             return;
         }
+        self.settle_size(world);
         // A block or the void angers nobody (`setLastHurtByMob` has no mob).
         let provoked = self.provoked;
         if physics::below_world(world, self.pos) {

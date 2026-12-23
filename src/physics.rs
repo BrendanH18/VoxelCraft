@@ -406,7 +406,7 @@ pub fn collision_top<W: BlockSource + ?Sized>(world: &W, p: IVec3) -> Option<f64
 fn boxes_near<W: BlockSource + ?Sized>(world: &W, min: DVec3, max: DVec3, f: impl FnMut(DVec3, DVec3)) {
     boxes_near_context(world, min, max, None, f);
 }
-fn boxes_near_context<W: BlockSource + ?Sized>(
+pub(crate) fn boxes_near_context<W: BlockSource + ?Sized>(
     world: &W,
     min: DVec3,
     max: DVec3,
