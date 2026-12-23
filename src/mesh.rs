@@ -2927,7 +2927,9 @@ mod tests {
     /// `0xc813_6ab8_890f_0b98` over 126,103 quads). v1.14 Track 1's states
     /// joined the hashed chunk, and torches, petals and leaf litter take
     /// Java's models (before: `0x894b_ddf4_9f0d_ae6c` over 127,232 quads).
-    const NO_PACK_MESH: (u64, usize) = (0xd021_2815_3121_ca42, 127_356);
+    /// Its Track 7 made frosted ice solid, which moved no quad (before:
+    /// `0xd021_2815_3121_ca42`).
+    const NO_PACK_MESH: (u64, usize) = (0xe284_c271_a950_8228, 127_356);
 
     /// The palette entry a quad's word 3 names, as `chunk.wgsl` reads it.
     fn tint_of(m: &MeshData, q: &[u32; 4]) -> Option<u32> {
