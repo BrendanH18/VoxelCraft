@@ -96,6 +96,10 @@ fn skin_uv(face: u32, t: vec3<f32>, net: vec4<f32>, offs: vec2<f32>) -> vec2<f32
 // origin `x | y << 16`, bottom first): the last layer with an opaque
 // texel there wins, as Java's cutout layers drawn over one another do.
 // A flat-path vertex (no layers) carries its atlas texel itself.
+// v1.14 Track 11: with bit 4 of the colour's alpha (SKIN_DISSOLVE), the
+// last layer is a mask instead, and texels where its alpha passes the
+// colour's red are gone (`entity.fsh`'s DISSOLVE: a dying Ender Dragon).
+const SKIN_DISSOLVE: u32 = 16u;
 fn skin_texel(uv: vec2<f32>, skins: vec4<u32>, color: vec4<f32>) -> vec4<f32> {
     let local = vec2<i32>(floor(uv));
     let tint = pow(color.rgb, vec3<f32>(2.2));
@@ -105,7 +109,14 @@ fn skin_texel(uv: vec2<f32>, skins: vec4<u32>, color: vec4<f32>) -> vec4<f32> {
     let tint_layers = u32(round(color.a * 255.0));
     var out = vec4<f32>(0.0);
     var dyed = false;
-    for (var i = 0u; i < 4u; i++) {
+    var layers = 4u;
+    if (tint_layers & SKIN_DISSOLVE) != 0u {
+        layers = 3u;
+        let s = skins.w;
+        let mask = textureLoad(mob_atlas, local + vec2<i32>(i32(s & 0xffffu), i32(s >> 16u)), 0);
+        if mask.a > color.r { return vec4<f32>(0.0); }
+    }
+    for (var i = 0u; i < layers; i++) {
         let s = skins[i];
         if s == NO_SKIN {
             break;
@@ -323,6 +334,30 @@ fn sheen_gloss(sheen: u32) -> vec4<f32> {
     }
 }
 
+// v1.14 Track 11: material 12, a textured mob's blended layer
+// (`skins::blended`): what its layer byte asks for. The texture's own
+// alpha times the vertex's; light added to what's behind, with a texture
+// (the wither's armour) or without (a dying dragon's rays); and a layer
+// Glowing doesn't outline.
+const BLENDED: u32 = 12u;
+// v1.14 Track 7: material 13, a name tag's plate or ink.
+const LABEL: u32 = 13u;
+const BLEND_MIX: u32 = 0u;
+const BLEND_ADD: u32 = 1u;
+const BLEND_RAY: u32 = 2u;
+fn blended_texel(in: VsOut) -> vec4<f32> {
+    // Java blends these in gamma space. This target blends in linear
+    // light, where a faint glow over something dark needs a smaller share
+    // to look the same.
+    let tint = pow(in.color.rgb, vec3<f32>(2.2));
+    if in.layer == BLEND_RAY { return vec4<f32>(tint, pow(in.color.a, 2.2)); }
+    let tex = textureLoad(mob_atlas, vec2<i32>(floor(in.uv)), 0);
+    if tex.a < 0.1 { return vec4<f32>(0.0); }
+    if in.layer == BLEND_ADD { return vec4<f32>(tex.rgb * tint, 1.0); }
+    let a = tex.a * in.color.a;
+    return vec4<f32>(tex.rgb * tint, select(a, pow(a, 2.2), in.light.w > 0.5));
+}
+
 fn held_texel(uv: vec2<f32>, layer: u32, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     if layer >= 8192u { return icon_grad(uv, layer - 8192u, dx, dy); }
     return block_grad(uv, layer, dx, dy);
@@ -330,6 +365,19 @@ fn held_texel(uv: vec2<f32>, layer: u32, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    return entity_color(in);
+}
+
+// v1.14 Track 11: the blended list, its colour already times its alpha, so
+// that a layer that only adds light covers nothing.
+@fragment
+fn fs_blended(in: VsOut) -> @location(0) vec4<f32> {
+    let c = entity_color(in);
+    let adds = in.material == BLENDED && (in.layer == BLEND_ADD || in.layer == BLEND_RAY);
+    return vec4<f32>(c.rgb * c.a, select(c.a, 0.0, adds));
+}
+
+fn entity_color(in: VsOut) -> vec4<f32> {
     let area_normal = cross(dpdx(in.rel), dpdy(in.rel));
     let length_sq = dot(area_normal, area_normal);
     var face_normal = vec3<f32>(0.0, 1.0, 0.0);
@@ -365,12 +413,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // v1.14 Track 7: a name tag's plate or ink (`text.fsh`): its own alpha,
     // the light map's light with no shading, and fog; where it glows it is
     // the part seen through walls, which takes neither.
-    if in.material == 12u {
+    if in.material == LABEL {
         let ink = pow(in.color.rgb, vec3<f32>(2.2));
         if in.light.w > 0.5 { return vec4<f32>(ink, in.color.a); }
         let light = from_srgb(sample_lightmap(in.torch * 15.0, in.light.x * 15.0));
         return vec4<f32>(object_fog(ink * light, in.dist, in.rel), in.color.a);
     }
+    var blend = vec4<f32>(0.0);
     if in.material == 1u {
         // v1.5 Track 6 (DEF-04): the player's skin layer (0, the default).
         let tex = textureLoad(skin, texel, i32(in.layer), 0);
@@ -387,6 +436,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let tex = skin_texel(in.uv, in.skins, in.color);
         if tex.a < 0.1 { discard; }
         base = tex.rgb;
+    } else if in.material == BLENDED {
+        blend = blended_texel(in);
+        if blend.a <= 0.0 { discard; }
+        base = blend.rgb;
     } else if in.material == 6u {
         // v0.18 Track 6: the pattern is a grey modulation, neutral at linear 0.5.
         let pattern = block_grad(in.uv / 16.0, in.layer, dx / 16.0, dy / 16.0);
@@ -429,8 +482,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if in.light.z > 0.0 {
         let light = mix(light_map, vec3<f32>(1.0), select(in.light.w, 1.0, g.shadows.w == PASS_PORTRAIT));
         let face = lit / max(light, vec3<f32>(1e-3));
-        let red = from_srgb(mix(vec3<f32>(1.0, 0.0, 0.0), to_srgb(base * face), 178.0 / 255.0));
-        c = mix(c, red * light, in.light.z);
+        // v1.14 Track 11: below a half it is the overlay's other row, white
+        // by twice this much (a lit creeper's or sulfur cube's flash).
+        let white = in.light.z < 0.5;
+        let over = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(1.0), white);
+        let keep = select(178.0 / 255.0, 1.0 - 2.0 * in.light.z, white);
+        let mixed = from_srgb(mix(over, to_srgb(base * face), keep));
+        c = mix(c, mixed * light, select(in.light.z, 1.0, white));
     }
     var hue = vec3<f32>(1.0);
     if g.detail.w > 0.5 && g.shadows.w != PASS_PORTRAIT {
@@ -473,6 +531,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if in.material == 9u {
         alpha = f32(in.layer & 255u) / 255.0;
     }
+    if in.material == BLENDED {
+        alpha = blend.a;
+    }
     // v1.0 second gap round R8c: a beam (materials 8 and 10) is fogged by
     // each fragment's own view depth, as `rendertype_beacon_beam.fsh` does
     // (`1.0 / gl_FragCoord.w` for both distances): its quads run hundreds of
@@ -481,6 +542,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // The portrait's body pass is unblended, with binary coverage.
     // Held translucent equipment is composed separately over this image.
     if g.shadows.w == PASS_PORTRAIT { return vec4(c, 1.0); }
+    if in.material == BLENDED && (in.layer == BLEND_ADD || in.layer == BLEND_RAY) {
+        // Fog hides added light instead of colouring it.
+        return vec4<f32>(c * (1.0 - fog_value(in.dist)), alpha);
+    }
     let beam = in.material == 8u || in.material == 10u;
     let depth = (g.view_proj * vec4<f32>(in.rel, 1.0)).w;
     let dist = select(in.dist, vec3<f32>(depth, depth, length(in.rel.xz)), beam);
@@ -500,7 +565,11 @@ fn mask_coverage(in: VsOut) {
     } else if in.material == 3u {
         if textureLoad(skin, texel, i32(in.layer), 0).a < 0.5 { discard; }
     } else if in.material == 11u {
-        if skin_texel(in.uv, in.skins, vec4<f32>(1.0)).a < 0.1 { discard; }
+        if skin_texel(in.uv, in.skins, vec4<f32>(vec3<f32>(1.0), 15.0 / 255.0)).a < 0.1 { discard; }
+    } else if in.material == BLENDED {
+        // Layers over a body, wind and added light have no outline of
+        // their own.
+        if in.layer != BLEND_MIX || textureLoad(mob_atlas, vec2<i32>(floor(in.uv)), 0).a < 0.1 { discard; }
     }
 }
 

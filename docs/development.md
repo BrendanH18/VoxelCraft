@@ -565,7 +565,15 @@ mob that item in its main hand, `--spawn kind,x,y,z,baby` spawns a baby and
 with `--still-mobs`, `--spawn kind,x,y,z,side` or `back` turns any mob, and
 words such as `iron_golem,x,y,z,cracked:side` or `witch,x,y,z,drink` show a
 golem's, witch's or illager's passing states, all listed in
-`src/entity/capture_look.rs`);
+`src/entity/capture_look.rs`;
+`--spawn shulker,x,y,z,red:open:side` gives one of the
+[monsters and bosses](../src/entity/capture_monster.rs) its turn from the camera
+with `--still-mobs`, a cube its size, a shulker its dye and open lid, a
+creaking its lit eyes and a wither its charge or armour;
+`--spawn kind,x,y,z,spawner` puts a trial spawner there with that mob in its
+cage;
+`--spawn-dragon x,y,z,yaw[,ticks]` hovers an Ender Dragon there, or starts it
+that many ticks into its death);
 `--place` also
 takes a raw block id instead of a name, for oriented states such as stairs
 facing east. Placing the lower half of a double plant (tall flowers, tall
@@ -867,7 +875,9 @@ ticks during loading can differ between runs. `--still-mobs`
 (capture-only) pins animals. A mob that has landed stops updating (no AI, movement, sunlight
 burning or sounds), turns to face the starting camera and keeps its
 lighting current; a mob placed standing on a full block is held from its
-first tick, and fliers hold still after ten ticks. The flag also restarts
+first tick, and fliers hold still after ten ticks. Withers don't fight,
+shulkers keep their lids as they are and dragons stay where they were put.
+The flag also restarts
 the entity random sequence from the world seed before the scene's
 scripted throws and spawns, so wool colours, babies and variants come out
 the same every run, and the pinned scenes compare like with like.

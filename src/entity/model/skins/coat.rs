@@ -43,8 +43,20 @@ pub fn layer(t: Tex) -> Layer {
         | TRADER_LLAMA
         | TRADER_LLAMA_BABY
         | ENDERMAN_EYES
-        | STRIDER_SADDLE => Layer::Over,
+        | STRIDER_SADDLE
+        | SULFUR_CUBE_OUTER
+        | SULFUR_CUBE_OUTER_SMALL
+        | PHANTOM_EYES
+        | SHULKER_SPARK
+        | BREEZE_EYES
+        | BREEZE_WIND
+        | CREAKING_EYES
+        | WITHER_ARMOR => Layer::Over,
         _ if within(IRON_GOLEM_CRACKS, 3) || within(COPPER_GOLEM_EYES, 4) => Layer::Over,
+        // The warden's glowing layers.
+        t if (WARDEN_BIOLUMINESCENT..WITHER).contains(&t) => Layer::Over,
+        // The dragon is no mob of its own kind here.
+        t if (DRAGON..=DRAGON_EXPLODING).contains(&t) => Layer::Over,
         _ if within(NAUTILUS_ARMOR, 5) || within(EQUINE_SADDLE, 5) => Layer::Over,
         _ if within(HORSE_ARMOR, 7) || within(LLAMA_CARPET, 16) => Layer::Over,
         _ if within(HORSE_MARKINGS, 4) => Layer::Marking { baby: false },
@@ -71,6 +83,7 @@ pub fn layer(t: Tex) -> Layer {
                     | ZOGLIN_BABY
                     | STRIDER_BABY
                     | STRIDER_COLD_BABY
+                    | SULFUR_CUBE_INNER_SMALL
             ) || within(RABBIT_BABY, 6)
                 || within(WOLF_BABY, 27)
                 || within(PIG_BABY, 3)
@@ -142,6 +155,17 @@ pub fn coat(kind: MobKind, baby: bool) -> Option<Tex> {
         K::Illusioner => (ILLUSIONER, None),
         K::Vex => (VEX, None),
         K::Ravager => (RAVAGER, None),
+        K::Slime => (SLIME, None),
+        K::SulfurCube => (SULFUR_CUBE_INNER, Some(SULFUR_CUBE_INNER_SMALL)),
+        K::Silverfish => (SILVERFISH, None),
+        K::Phantom => (PHANTOM, None),
+        K::Guardian => (GUARDIAN, None),
+        K::ElderGuardian => (GUARDIAN_ELDER, None),
+        K::Shulker => (SHULKER, None),
+        K::Breeze => (BREEZE, None),
+        K::Creaking => (CREAKING, None),
+        K::Warden => (WARDEN, None),
+        K::Wither => (WITHER, None),
         _ => return None,
     };
     if baby { child } else { Some(adult) }
@@ -163,6 +187,9 @@ mod tests {
                 m.baby = baby;
                 if baby {
                     m.age = -24000;
+                }
+                if kind == MobKind::SulfurCube {
+                    m.set_sulfur_size(if baby { 1 } else { 2 });
                 }
                 let worn: Vec<Tex> = pose(&m, 0.0, 1.0).iter().flat_map(|p| p.skin.textures()).collect();
                 let coats: Vec<Tex> =
@@ -197,18 +224,24 @@ mod tests {
                 "collar",
                 "eyes",
                 "overlay",
-                "outer_layer",
+                "_outer",
                 "wool",
                 "crackiness",
+                "spark",
+                "_wind",
+                "warden/warden_",
+                "wither_armor",
+                "enderdragon/",
             ]
             .iter()
             .any(|s| path.contains(s));
+            let baby = path.ends_with("_baby") || path.ends_with("_small");
             let want = if over {
                 Layer::Over
             } else if path.contains("markings") {
-                Layer::Marking { baby: path.ends_with("_baby") }
+                Layer::Marking { baby }
             } else {
-                Layer::Coat { baby: path.ends_with("_baby") }
+                Layer::Coat { baby }
             };
             assert_eq!(layer(t), want, "{path}");
         }

@@ -25,11 +25,11 @@ only tiny slimes drop 0–2 slimeballs (item 610, shared with bastions), with Lo
 The chunk formula uses the world seed and Java's 16-block chunks, signed
 integer overflow and 48-bit RNG. Underground Y < 40 follows the world's
 compressed Java height map. Swamps check mapped Y 50–70, random light 0–7,
-50% chance and saved day-count moon brightness. The model is an opaque core with
-its face inside a translucent shell (alpha 0.62, as Java's `SlimeOuterLayer`), drawn in a
-second blended entity pass that is depth-tested but does not write depth; the shell
-alpha and colours are original approximations, and the blended pass is not
-GPU-verified in this change. Other entities stay opaque.
+50% chance and saved day-count moon brightness. The model is
+Java's `SlimeModel` (v1.14): a core with eyes and a mouth inside a see-through
+8-pixel shell, blended with the terrain's translucent faces
+(`SlimeOuterLayer`), at `SlimeRenderer.scale` with Java's squash and stretch.
+A magma cube's eight slices spread as it stretches (`MagmaCubeModel`).
 
 Sources: [Slime](https://raw.githubusercontent.com/mahtomedi/minecraft/main/src/main/java/net/minecraft/world/entity/monster/Slime.java),
 [WorldgenRandom](https://raw.githubusercontent.com/mahtomedi/minecraft/main/src/main/java/net/minecraft/world/level/levelgen/WorldgenRandom.java).
@@ -38,7 +38,7 @@ Sources: [Slime](https://raw.githubusercontent.com/mahtomedi/minecraft/main/src/
 
 Nether magma cubes share slime sizes and splitting. Damage is size + 2 (including
 tiny cubes); armor is 3 × size, jumps are higher and delayed four times longer,
-fire/lava immunity, flame bursts on landing, dark segmented model and squish voice.
+fire/lava immunity, flame bursts on landing, dark sliced model and squish voice.
 Only sizes 2/4 drop magma cream using Java's -2..1 roll plus Looting (item 608, shared with bastions).
 Slimeball + blaze powder crafts cream; awkward + cream brews 3:00 fire resistance;
 redstone extends eligible potions, including fire resistance to 8:00. Water plus

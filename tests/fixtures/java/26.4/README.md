@@ -124,6 +124,33 @@ with zipfile.ZipFile("client-26.4.jar") as archive:
 PY
 ```
 
+## `monster_boss_sheets.txt`
+
+v1.14 Track 11: the names and header sizes for the monsters and bosses the
+mob atlas paints (the slime and sulfur cube, silverfish, phantom, guardians,
+shulkers, breeze, creaking, warden, wither and Ender Dragon) and their eyes,
+wind, lights and armour. The atlas paint is original. Regenerate it in Boat
+beside the verified client:
+
+```sh
+python3 - <<'PY' > monster_boss_sheets.txt
+import struct
+import zipfile
+
+prefix = "assets/minecraft/textures/entity/"
+folders = [
+    "breeze", "creaking", "enderdragon", "guardian", "phantom", "shulker", "silverfish", "slime", "sulfur_cube",
+    "warden", "wither",
+]
+others = ["enderdragon/dragon_fireball", "guardian/guardian_beam", "slime/magmacube"]
+with zipfile.ZipFile("client-26.4.jar") as archive:
+    for name in sorted(archive.namelist()):
+        path = name[len(prefix):-4]
+        if name.startswith(prefix) and name.endswith(".png") and path.split("/")[0] in folders and path not in others:
+            print(path, *struct.unpack(">II", archive.open(name).read(24)[16:24]))
+PY
+```
+
 ## `version_diff.json`
 
 Every registry entry, block state property and `data/minecraft/` or

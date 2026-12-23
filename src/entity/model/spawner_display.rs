@@ -64,14 +64,105 @@ pub fn build_spawner_displays(
             scratch.boxes().iter().flat_map(|b| (0..BOX_VERTICES).map(move |i| b.vertex(i))).map(place).collect();
         out.extend(boxes);
         out.extend(scratch.iter().copied().map(place));
-        let blended: Vec<EntityVertex> = scratch.translucent().iter().copied().map(place).collect();
-        out.translucent_mut().extend(blended);
+        // v1.14 Track 11: the textured mobs' boxes, and their see-through
+        // layers turned to the camera that sees them here.
+        for b in scratch.skinned() {
+            skins::emit(out, b.placed(&to_cell));
+        }
+        let from = out.translucent_mut().len();
+        out.translucent_mut().extend(scratch.translucent().iter().copied().map(place));
+        skins::blended::face_camera(&mut out.translucent_mut()[from..]);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entity::trial::{TrialPlayer, TrialRules};
+    use crate::world::trial::{TRIAL_SPAWNER, spawner::Potential};
+
+    /// v1.14 Track 11: what a waiting trial spawner set to `config` draws,
+    /// relative to `camera`.
+    fn display(config: &str, camera: DVec3) -> (Potential, EntityMesh) {
+        let generator = std::sync::Arc::new(crate::world::terrain::Generator::new(91));
+        let mut w = crate::world::World::new_headless(generator, Default::default(), 2);
+        for x in -1..=1 {
+            for z in -1..=1 {
+                w.load_test_column(glam::IVec2::new(x, z), 63);
+            }
+        }
+        let p = glam::IVec3::new(8, 64, 8);
+        w.set_block(p, TRIAL_SPAWNER);
+        assert!(w.set_trial_spawner_config(p, config), "{config}");
+        let pos = DVec3::new(8.5, 64.0, 40.5);
+        let player = TrialPlayer {
+            id: crate::entity::PlayerId(0),
+            pos,
+            eye: pos + DVec3::Y * 1.62,
+            counts: true,
+            counts_for_vaults: true,
+            bad_omen: None,
+            trial_omen: false,
+        };
+        let mut e = crate::entity::Entities::new(5);
+        for _ in 0..3 {
+            w.maps.game_ticks += 1;
+            e.tick_trial(&mut w, &[player], TrialRules { spawner_blocks: true, spawn_mobs: true, peaceful: false });
+        }
+        let potential = w.trial_spawner_displays().next().expect("a display mob").1;
+        let mut out = EntityMesh::default();
+        build_spawner_displays(&w, camera, 0.5, 64.0, &mut out);
+        (potential, out)
+    }
+
+    /// v1.14 Track 11: every mob of a trial chamber shows in its spawner,
+    /// the textured ones too: the boxes of its own model, inside the cage.
+    #[test]
+    fn textured_mobs_show_in_a_trial_spawner_s_cage() {
+        let camera = DVec3::new(8.5, 65.6, 12.5);
+        for config in [
+            "breeze",
+            "melee/zombie",
+            "melee/husk",
+            "melee/spider",
+            "ranged/skeleton",
+            "ranged/stray",
+            "small_melee/slime",
+            "small_melee/silverfish",
+            "small_melee/cave_spider",
+        ] {
+            let (potential, mesh) = display(&format!("trial_chamber/{config}"), camera);
+            assert!(config.ends_with(&potential.kind.name().to_lowercase().replace(' ', "_")), "{config}");
+            let mut m = Mob::new(potential.kind, DVec3::ZERO, 0.0);
+            m.baby = potential.baby;
+            if let Some(size) = potential.size {
+                m.set_size(size);
+            }
+            let mut own = EntityMesh::default();
+            build(std::slice::from_ref(&m), DVec3::ZERO, Vec3::Y, 64.0, 1.0, &mut own);
+            assert!(!own.skinned().is_empty(), "{config} is textured");
+            assert_eq!(mesh.skinned().len(), own.skinned().len(), "{config}");
+            let cage = Vec3::new(8.5, 64.5, 8.5) - camera.as_vec3();
+            for v in mesh.expanded() {
+                let away = Vec3::from_array(v.pos) - cage;
+                assert!(away.abs().max_element() < 0.75, "{config}: {away} from the cage's middle");
+            }
+        }
+    }
+
+    /// A slime's shell in the cage shows the sides that face the camera,
+    /// wherever it stands.
+    #[test]
+    fn a_shell_in_the_cage_is_wound_for_its_camera() {
+        for camera in [DVec3::new(8.5, 65.6, 12.5), DVec3::new(3.5, 62.0, 7.5), DVec3::new(10.0, 67.0, 4.0)] {
+            let (_, mesh) = display("trial_chamber/small_melee/slime", camera);
+            assert_eq!(mesh.translucent().len(), 36);
+            for t in mesh.translucent().as_chunks::<3>().0 {
+                let [a, b, c] = t.map(|v| Vec3::from_array(v.pos));
+                assert!((b - a).cross(c - a).dot(a) <= 0.0, "{camera}: turned from the camera");
+            }
+        }
+    }
 
     /// `extractSpawnerData`'s scale and `submitEntityInSpawner`'s pose: a
     /// zombie (0.6 x 1.95) at 0.53125 / 1.95; a chicken (0.4 x 0.7) at

@@ -402,7 +402,6 @@ impl Player {
     /// whose body its host moves: only the view eases on.
     pub fn tick_view(&mut self) {
         self.tick_camera_eye();
-        self.tick_fov();
     }
 
     /// v1.14 Track 9: carries on the easing of `before`, the same player as
@@ -410,7 +409,6 @@ impl Player {
     pub fn keep_view(&mut self, before: &Player) {
         self.camera_eye = before.camera_eye;
         self.eye_height_before = before.eye_height_before;
-        self.fov = before.fov;
     }
 
     /// What to add to the interpolated eye ([`crate::simulation::interpolated_eye`])

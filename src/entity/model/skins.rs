@@ -25,10 +25,13 @@ use glam::{Quat, Vec3};
 
 use super::{BoxFrame, Cuboid, EntityMesh, EntityVertex, Rgb};
 
+pub(super) mod blended;
 mod coat;
 pub mod golems_illagers;
+mod monsters;
 pub use coat::{Layer, coat, layer};
 pub use golems_illagers::*;
+pub use monsters::*;
 
 /// The mob atlas's size in texels.
 pub const ATLAS_W: usize = 1024;
@@ -201,9 +204,9 @@ pub const STRIDER_COLD: Tex = STRIDER + 1;
 pub const STRIDER_SADDLE: Tex = STRIDER_COLD + 1;
 pub const STRIDER_BABY: Tex = STRIDER_SADDLE + 1;
 pub const STRIDER_COLD_BABY: Tex = STRIDER_BABY + 1;
-/// How many textures the atlas holds (v1.14 Track 10's run,
-/// [`golems_illagers`], is the last).
-pub const COUNT: usize = EVOKER_FANGS as usize + 1;
+/// How many textures the atlas holds (v1.14 Track 11's run, [`monsters`],
+/// follows Track 10's, [`golems_illagers`]).
+pub const COUNT: usize = MONSTERS_LAST as usize + 1;
 
 /// Each texture's size: its `LayerDefinition`'s (`VillagerModel`,
 /// `ZombieVillagerModel`, `BabyVillagerModel`, `BabyZombieVillagerModel`,
@@ -214,6 +217,9 @@ pub const COUNT: usize = EVOKER_FANGS as usize + 1;
 pub const fn size(t: Tex) -> [usize; 2] {
     if golems_illagers::contains(t) {
         golems_illagers::size(t)
+    } else if is_monster(t) {
+        // v1.14 Track 11.
+        monsters::size(t)
     } else if t >= ENDERMAN && t <= STRIDER_COLD_BABY {
         nether_end_size(t)
     } else if t >= LLAMA && t < LLAMA_BABY {
@@ -309,6 +315,7 @@ pub fn java_path(t: Tex) -> String {
         WOLF_COLLAR => "wolf/wolf_collar".into(),
         WOLF_COLLAR_BABY => "wolf/wolf_collar_baby".into(),
         t if golems_illagers::contains(t) => golems_illagers::path(t),
+        t if is_monster(t) => monsters::path(t),
         t if (ENDERMAN..=STRIDER_COLD_BABY).contains(&t) => nether_end_path(t),
         t if t >= CAMEL => round3_path(t),
         _ => {
@@ -476,14 +483,14 @@ fn nether_end_path(t: Tex) -> String {
     .into()
 }
 
-/// Shelf packing, tallest first (128, then 64, then 32, then 16): left to right,
+/// Shelf packing, tallest first (256, 128, 64, 32, then 16): left to right,
 /// a new shelf when a row is full. Computed at compile time.
 pub const fn pack() -> [[u16; 2]; COUNT] {
     let mut out = [[0u16; 2]; COUNT];
     let mut x = 0;
     let mut y = 0;
     let mut shelf = 0;
-    let heights = [128usize, 64, 32, 16];
+    let heights = [256usize, 128, 64, 32, 16];
     let mut pass = 0;
     while pass < heights.len() {
         let height = heights[pass];
@@ -555,7 +562,7 @@ impl Skin {
     }
 
     /// Each layer's atlas origin as the shader reads it.
-    fn origins(self) -> [u32; 4] {
+    pub(super) fn origins(self) -> [u32; 4] {
         self.0.map(|t| if t == NO_LAYER { NO_ORIGIN } else { packed(t) })
     }
 
@@ -704,8 +711,11 @@ pub struct SkinnedBox {
     /// [`NO_ORIGIN`] for none.
     pub skins: [u32; 4],
     /// rgb: tint (white for none). Bit i of a selects it for layer i.
+    /// v1.14 Track 11: with [`DISSOLVE`] in a, the last layer is a mask
+    /// and r how much of its alpha still shows.
     pub color: [u8; 4],
-    /// x: sky light, y: block light, z: hurt tint, w: emissive.
+    /// x: sky light, y: block light, z: hurt tint ([`white_flash`] for a
+    /// lit fuse's), w: emissive.
     pub light: [u8; 4],
     /// Directional shade of the -X, +X, -Y, +Y, -Z and +Z faces, one spare,
     /// then Surface Detail's highlight (`super::SHEEN_IRON` and the rest).
@@ -746,12 +756,45 @@ impl SkinnedBox {
         }
     }
 
+    /// v1.14 Track 11: draws the box dissolving, `left` of `mask`'s alpha
+    /// still showing (`RenderTypes.entityCutoutDissolve`).
+    pub(super) fn dissolve(&mut self, mask: Tex, left: f32) {
+        self.skins[3] = packed(mask);
+        self.color[0] = (left.clamp(0.0, 1.0) * 255.0).round() as u8;
+        self.color[3] |= DISSOLVE;
+    }
+
+    /// v1.14 Track 11: the box carried by the affine map `to`, its faces'
+    /// shades kept.
+    pub(super) fn placed(&self, to: &glam::Mat4) -> Self {
+        let [x, y, z] = self.rows.map(glam::Vec4::from_array);
+        let row = |r: glam::Vec4| (x * r.x + y * r.y + z * r.z + glam::Vec4::W * r.w).to_array();
+        Self { rows: [row(to.row(0)), row(to.row(1)), row(to.row(2))], ..*self }
+    }
+
     /// Every layer's 36 vertices, bottom layer first.
     pub fn expand(&self) -> impl Iterator<Item = EntityVertex> + '_ {
-        (0..4)
+        let layers = if self.color[3] & DISSOLVE != 0 { 3 } else { 4 };
+        (0..layers)
             .filter(|&l| self.skins[l] != NO_ORIGIN)
             .flat_map(move |l| (0..super::BOX_VERTICES).map(move |i| self.vertex(i, l)))
     }
+}
+
+/// v1.14 Track 11: the bit of a box's colour alpha that makes its fourth
+/// layer a mask it dissolves by (`SKIN_DISSOLVE` in entity.wgsl).
+pub const DISSOLVE: u8 = 16;
+
+/// v1.14 Track 11: the overlay byte (`light[2]`) of a mob flashing white by
+/// `amount`: under half the range, which is the red hurt overlay's.
+pub fn white_flash(amount: f32) -> u8 {
+    (amount.clamp(0.0, 1.0) * 126.0).round() as u8
+}
+
+/// The overlay byte of a mob tinted by `tint`: red while it is `hurt`, else
+/// its white flash. White over a texture's white tint would change nothing.
+pub(super) fn overlay(hurt: u8, (to, amount): ([f32; 3], f32)) -> u8 {
+    if hurt == 0 && to == [255.0; 3] { white_flash(amount) } else { hurt }
 }
 
 /// Appends a textured box of a part whose map and shades are `frame`
@@ -766,18 +809,34 @@ pub(super) fn push(
     (light, torch): ([u8; 4], u8),
     tint: ([f32; 3], f32),
 ) {
+    emit(out, instance(c, tex, (skin, mob), frame, (light, torch), tint));
+}
+
+/// The instance [`push`] draws.
+pub(super) fn instance(
+    c: &Cuboid,
+    tex: &TexBox,
+    (skin, mob): (Skin, Option<&crate::mods::mobs::Definition>),
+    frame: &BoxFrame,
+    (light, torch): ([u8; 4], u8),
+    tint: ([f32; 3], f32),
+) -> SkinnedBox {
     let s = frame.shade;
     let colour = super::tinted(c, tint);
-    let b = SkinnedBox {
+    SkinnedBox {
         rows: frame.rows,
         min: [c.min[0], c.min[1], c.min[2], f32::from(tex.uv[0])],
         max: [c.max[0], c.max[1], c.max[2], f32::from(tex.uv[1])],
         net: [tex.size[0], tex.size[1], tex.size[2], if tex.mirror { 1.0 } else { 0.0 }],
         skins: skin.origins_of(mob),
         color: [colour[0], colour[1], colour[2], tint_layers(skin)],
-        light: [light[0], torch, light[2], light[3]],
+        light: [light[0], torch, overlay(light[2], tint), light[3]],
         shade: [s[0], s[1], s[2], s[3], s[4], s[5], 0, 0],
-    };
+    }
+}
+
+/// Appends an instance (expanded, to a flat mesh).
+pub(super) fn emit(out: &mut EntityMesh, b: SkinnedBox) {
     if out.flat {
         out.verts.extend(b.expand());
     } else {

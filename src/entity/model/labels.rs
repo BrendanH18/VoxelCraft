@@ -92,7 +92,7 @@ pub(super) const LIFT: f32 = 0.5 - 9.0 * PIXEL;
 /// The material of a tag's quads: a flat colour at its own alpha, in the
 /// light map's light unless it glows (`text.fsh`).
 #[cfg(feature = "client")]
-const MATERIAL: u8 = 12;
+const MATERIAL: u8 = 13;
 
 /// Where a tag can be seen from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

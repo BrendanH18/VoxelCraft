@@ -33,6 +33,8 @@ pub(super) struct Mobs {
     /// v1.1 Track 3: `--spawn-effect` and `--spawn-trial`, by index.
     effects: Vec<(usize, voxelcraft::simulation::effects::Active)>,
     trial: Vec<(usize, crate::entity::armor::ArmorKind)>,
+    /// v1.14 Track 11: `--spawn-dragon`.
+    dragons: Vec<(DVec3, f32, u32)>,
     /// `--wait`: seconds to keep simulating before a `--screenshot`.
     wait: f64,
     wait_start: Option<Instant>,
@@ -55,6 +57,7 @@ impl Mobs {
             villagers: Vec::new(),
             effects: Vec::new(),
             trial: Vec::new(),
+            dragons: Vec::new(),
             wait,
             wait_start: None,
             sign_text: Default::default(),
@@ -86,6 +89,10 @@ impl Mobs {
         trial: Vec<(usize, crate::entity::armor::ArmorKind)>,
     ) -> Self {
         Self { effects, trial, ..self }
+    }
+
+    pub fn dragons(self, dragons: Vec<(DVec3, f32, u32)>) -> Self {
+        Self { dragons, ..self }
     }
 
     pub fn still(self, still: bool) -> Self {
@@ -250,6 +257,9 @@ impl Game {
             self.mobs.entities.still = Some(self.session.player.eye());
             self.mobs.entities.still_burning = self.mobs.burning;
         }
+        for (pos, yaw, death) in std::mem::take(&mut self.mobs.dragons) {
+            self.mobs.entities.wild_dragons.spawn_for_capture(pos, yaw, death);
+        }
         let held = std::mem::take(&mut self.mobs.held);
         let babies = std::mem::take(&mut self.mobs.babies);
         let captains = std::mem::take(&mut self.mobs.captains);
@@ -259,6 +269,13 @@ impl Game {
         for (i, (kind, mut pos, armor)) in std::mem::take(&mut self.mobs.pending).into_iter().enumerate() {
             if pos.y == i32::MIN {
                 pos.y = self.world.generator.column(pos.x, pos.z).height + 1;
+            }
+            // v1.14 Track 11: a waiting trial spawner showing the mob, for
+            // the capture scenes.
+            if villagers.iter().any(|(at, spec)| *at == i && spec == "spawner") {
+                self.world.set_block(pos, crate::world::trial::TRIAL_SPAWNER);
+                self.world.override_trial_spawner_entity(pos, kind);
+                continue;
             }
             self.mobs.entities.spawn(kind, pos.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
             // v0.18 Track 6: a pinned mob placed standing on a full block is
@@ -369,9 +386,13 @@ impl Game {
             {
                 look.apply(mount);
             }
-            // v1.14 Track 10: a golem's, witch's or illager's state.
+            // v1.14 Tracks 10 and 11: a golem's, witch's or illager's state, or
+            // a monster's or boss's look, for the capture scenes.
             if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i) {
-                self.mobs.entities.wear_capture_look(spec);
+                let mob = self.mobs.entities.mobs.last_mut();
+                if !mob.is_some_and(|m| m.pose_monster_for_capture(spec)) {
+                    self.mobs.entities.wear_capture_look(spec);
+                }
             }
             // R11c: a tame cat sitting or lying, for the capture scenes.
             if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)

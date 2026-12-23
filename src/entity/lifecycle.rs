@@ -320,7 +320,10 @@ impl Entities {
         self.sense_schools();
         self.sense_dolphins(world, &moved);
         // v0.16 Track C: the Wither's server AI before the mobs move.
-        self.wither_tick(dt, world, ctx, &mut events);
+        // v1.14 Track 11: `--still-mobs` holds its fight too.
+        if self.still.is_none() {
+            self.wither_tick(dt, world, ctx, &mut events);
+        }
         // v1.0 gap Track 2b: lowered mob spears stab before the mobs move.
         self.mob_spear_stabs(world, ctx, &mut events);
         if self.still.is_some() {
@@ -649,7 +652,10 @@ impl Entities {
         }
         let dragons_from = events.len();
         let ritual = self.fight.as_ref().is_some_and(|f| f.dragon.is_none() && f.respawn.is_some());
-        self.wild_dragons.update(dt, world, ctx, &mut self.rng, &self.crystals, self.fight.as_ref(), &mut events);
+        // v1.14 Track 11: `--still-mobs` holds these in the air.
+        if self.still.is_none() {
+            self.wild_dragons.update(dt, world, ctx, &mut self.rng, &self.crystals, self.fight.as_ref(), &mut events);
+        }
         if let Some(fight) = &mut self.fight {
             fight.dragon_ticking = fight.dragon.as_ref().is_none_or(|d| world.entity_ticking(d.pos.floor().as_ivec3()));
             // The End's crystals tick with the fight.
