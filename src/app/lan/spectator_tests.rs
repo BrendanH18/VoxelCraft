@@ -28,6 +28,13 @@ fn spectator(test: &str) -> (PathBuf, Game, Game) {
     (dir, host, guest)
 }
 
+/// A guest's game sends what is held all the time; a host that hears
+/// nothing for fifteen seconds lets it go.
+fn stay(guest: &mut Game) {
+    let held = guest.sample_lan_input();
+    guest.lan_send(Packet::Input(held));
+}
+
 fn alex(host: &Game) -> &voxelcraft::session::PlayerSession {
     &host.agents.players["Alex"].agent.session
 }
@@ -244,6 +251,95 @@ fn a_guest_looks_into_things_and_changes_none() {
     use_ahead(&mut host, &mut guest);
     assert!(!guest.inventory_open);
     assert!(host.world.has_container_loot(p));
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// `ServerPlayerGameMode.useItemOn` for a guest's click on a portal: it
+/// travels alone, to a Nether portal that is there and into the End without
+/// its platform, and reads why it can't otherwise.
+#[test]
+fn a_guest_travels_by_a_click() {
+    use crate::world::block::Block;
+    use crate::world::end;
+    use crate::world::terrain::Dimension;
+
+    let (dir, mut host, mut guest) = spectator("portals");
+    (guest.session.player.yaw, guest.session.player.pitch) = (0.0, 0.0);
+    let p = (AT + DVec3::new(2.0, 1.0, 0.0)).floor().as_ivec3();
+    // The host answers nothing while the guest is between levels.
+    let click = |host: &mut Game, guest: &mut Game| {
+        guest.mouse_grabbed = true;
+        guest.use_button(true);
+        settle(host, guest);
+        host.drive_lan(0.05);
+        host.guest_portals();
+        guest.use_button(false);
+    };
+    let open = |host: &mut Game, guest: &mut Game, to: Dimension, near: glam::IVec3| {
+        let i = host.open_level(to);
+        let until = Instant::now() + Duration::from_secs(120);
+        while !host.levels[i].world.ground_loaded(near, 16) {
+            assert!(Instant::now() < until, "the {} loads", to.name());
+            host.levels[i].world.set_player_centers(&[near.as_dvec3()]);
+            host.levels[i].world.update_background();
+            stay(guest);
+            send(host, guest);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        i
+    };
+    assert!(host.world.set_block(p, Block::NETHER_PORTAL));
+    send(&mut host, &mut guest);
+    assert!(guest.spectator_crosshair(&guest.session, None), "a crosshair on the portal");
+    click(&mut host, &mut guest);
+    assert!(host.player_trips.is_empty());
+    settle(&mut host, &mut guest);
+    host.drive_lan(0.05);
+    let shown = guest.view.bar.shown(0.0).map(|(text, _)| text.to_string());
+    assert_eq!(shown.as_deref(), Some("Unable to teleport. The other side is not generated yet."));
+
+    // The way to the Nether, now that it has a portal.
+    let near = glam::IVec3::new(1, 70, 1);
+    let nether = open(&mut host, &mut guest, Dimension::Nether, near);
+    host.levels[nether].world.create_portal(near, true).expect("room for a portal");
+    let portal = host.levels[nether].world.find_portal(near, 16).expect("the portal");
+    host.agents.players.get_mut("Alex").unwrap().agent.session.camera =
+        Some(Camera::Player(voxelcraft::entity::PlayerId::HOST));
+    click(&mut host, &mut guest);
+    assert_eq!(host.player_trips.len(), 1);
+    host.resolve_player_trips();
+    let there = &host.levels[nether].players["Alex"].agent.session;
+    let at = there.player.pos;
+    assert!(at.distance(portal.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)) < 3.0, "{at} by {portal}");
+    assert!(there.camera.is_none() && there.mode == GameMode::Spectator);
+
+    // Back, and into the End.
+    let bot = host.levels[nether].players.remove("Alex").unwrap();
+    host.agents.players.insert("Alex".into(), bot);
+    host.agents.players.get_mut("Alex").unwrap().agent.session.player.pos = AT;
+    // Its button came up on the way, and it looks where the portal faced.
+    (guest.session.player.yaw, guest.session.player.pitch) = (alex(&host).player.yaw, alex(&host).player.pitch);
+    stay(&mut guest);
+    settle(&mut host, &mut guest);
+    host.drive_lan(0.05);
+    let the_end = open(&mut host, &mut guest, Dimension::End, end::SPAWN);
+    // `createEndPlatform` would take it away.
+    let put = end::SPAWN + glam::IVec3::new(2, 2, 2);
+    assert!(host.levels[the_end].world.set_block(put, Block::STONE));
+    assert!(host.world.set_block(p, Block::END_PORTAL));
+    send(&mut host, &mut guest);
+    (guest.session.player.yaw, guest.session.player.pitch) = (0.0, 0.0);
+    click(&mut host, &mut guest);
+    assert_eq!(host.player_trips.len(), 1);
+    host.resolve_player_trips();
+    let level = &host.levels[the_end];
+    let there = &level.players["Alex"].agent.session.player;
+    assert_eq!(there.pos, end::SPAWN.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
+    assert!((there.yaw - std::f32::consts::PI).abs() < 1e-5, "facing west: {}", there.yaw);
+    assert_eq!(level.world.get_block(put), Some(Block::STONE));
+    send(&mut host, &mut guest);
+    assert_eq!(guest.dimension, Dimension::End);
     drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -321,7 +321,18 @@ impl Game {
             return false;
         }
         let yaw = self.player_trips[i].bot.agent.session.player.yaw;
+        let spectates = self.player_trips[i].bot.agent.session.mode == voxelcraft::rules::GameMode::Spectator;
         let (pos, vel, turn, ticket) = match route {
+            // `EndPortalBlock.getPortalDestination`: a `ServerPlayer` comes
+            // out a block below any other entity, and a spectator finds the
+            // platform as it is.
+            TripRoute::Portal(Route::EndSpawn { vel }) => {
+                if !spectates {
+                    self.build_end_platform();
+                }
+                let at = super::portal_travel::end_spawn_arrival() - DVec3::Y;
+                (at, vel, std::f32::consts::PI - yaw, Some(at.floor().as_ivec3()))
+            }
             TripRoute::Portal(mut portal) => match self.route_exit(&mut portal, (0.6, 1.8), yaw) {
                 Some((pos, vel, turn, at)) => (pos, vel, turn, Some(at.unwrap_or(pos.floor().as_ivec3()))),
                 None => {
@@ -413,10 +424,14 @@ impl Game {
         if !self.keeps_levels() {
             return;
         }
-        let names: Vec<String> =
-            self.agents.players.iter().filter(|(_, b)| b.active && b.lan_guest).map(|(n, _)| n.clone()).collect();
+        // v1.14 leftovers: a seat goes only through a gateway it clicked.
+        let goes = |b: &Bot| b.active && (b.lan_guest || b.clicked_portal.is_some() || b.gateway.is_some());
+        let names: Vec<String> = self.agents.players.iter().filter(|(_, b)| goes(b)).map(|(n, _)| n.clone()).collect();
         let in_end = self.dimension == Dimension::End;
         for name in names {
+            if self.take_portal_click(&name) {
+                continue;
+            }
             let Some(bot) = self.agents.players.get_mut(&name) else { continue };
             // `showEndCredits` sent last tick: the player leaves the level
             // while they roll, and comes back at its respawn point.
@@ -507,7 +522,7 @@ impl Game {
     /// facing. Returns false while the exit's ground is still loading (a
     /// `PORTAL` ticket there loads it, as the host's `Arrival::Gateway`
     /// waits), true once through or if the gateway went.
-    fn guest_gateway(&mut self, name: &str, entry: IVec3) -> bool {
+    pub(super) fn guest_gateway(&mut self, name: &str, entry: IVec3) -> bool {
         let alive = self.agents.players.get(name).is_some_and(|b| !b.agent.session.vitals.is_dead());
         if !alive || self.dimension != Dimension::End || self.world.get_block(entry) != Some(Block::END_GATEWAY) {
             return true;

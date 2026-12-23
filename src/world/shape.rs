@@ -666,6 +666,10 @@ fn outline_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below: 
         let along_x = super::portal::along_x(block, neighbour(Facing::East), neighbour(Facing::West));
         return Boxes::from_box(super::portal::plane(along_x));
     }
+    // v1.14 leftovers: `EndPortalBlock.SHAPE`, thicker than its picture.
+    if block == Block::END_PORTAL {
+        return Boxes::from_box(b([0, 6, 0], [16, 12, 16]));
+    }
     if let Some(boxes) = super::end_blocks::outline(block, neighbour, below, above.block) {
         return boxes;
     }

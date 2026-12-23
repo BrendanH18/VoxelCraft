@@ -6,6 +6,7 @@
 
 mod art;
 mod menu;
+mod portals;
 #[cfg(test)]
 mod tests;
 
@@ -326,7 +327,8 @@ impl Game {
     }
 
     /// A spectator's use button, `who` as above: whether nothing is left
-    /// for its hands, because a player stands before what they would open.
+    /// for its hands, because a player stands before what they would open
+    /// or the click was a portal's ([`portals`]).
     pub(super) fn spectator_use(&mut self, who: Option<&str>) -> bool {
         let session = match who {
             None => &self.session,
@@ -335,7 +337,14 @@ impl Game {
                 None => return false,
             },
         };
-        session.mode == GameMode::Spectator && matches!(self.spectator_sees(session, who), Some(Seen::Player(())))
+        if session.mode != GameMode::Spectator {
+            return false;
+        }
+        match self.spectator_sees(session, who) {
+            Some(Seen::Player(())) => true,
+            Some(Seen::Entity(_)) => false,
+            None => self.spectator_click_portal(who),
+        }
     }
 
     /// The entity or player `session`'s crosshair is on; `me` is `None`
@@ -353,8 +362,14 @@ impl Game {
         match self.spectator_sees(session, me) {
             Some(Seen::Entity(key)) => spectating::menu_vehicle(&self.mobs.entities, key).is_some(),
             Some(Seen::Player(())) => false,
-            None => session.spectator_opens(&self.world).is_some(),
+            None => self.spectator_block(session),
         }
+    }
+
+    /// `GameRenderer.showAsInteractableInSpectatorMode`: a menu's block or a
+    /// portal's.
+    pub(super) fn spectator_block(&self, session: &PlayerSession) -> bool {
+        session.spectator_opens(&self.world).is_some() || self.spectator_portal(session).is_some()
     }
 
     /// The keyboard player's menu, over the hotbar's place.

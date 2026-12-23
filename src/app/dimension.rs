@@ -172,7 +172,7 @@ const SEARCH_RADIUS: i32 = 16;
 
 /// Java's `EntityDimensions` of a collision shape: width and height, as
 /// floats.
-fn java_size(shape: crate::physics::Shape) -> (f64, f64) {
+pub(super) fn java_size(shape: crate::physics::Shape) -> (f64, f64) {
     (f64::from((shape.half_width * 2.0) as f32), f64::from(shape.height as f32))
 }
 
@@ -792,14 +792,15 @@ impl Game {
     /// Whether an arrival's search from `target` in `to` finds a portal
     /// ([`saved_portal_near`]). v1.0 final F11: a destination running in
     /// the background is asked directly; its save may be older.
-    fn portal_near(&self, to: Dimension, target: IVec3) -> bool {
-        match self.level_index(to) {
-            Some(i) => {
+    pub(super) fn portal_near(&self, to: Dimension, target: IVec3) -> bool {
+        // While a background level runs, the host's is held aside.
+        match self.levels.iter().chain(&self.across.held).find(|l| l.dimension == to) {
+            Some(level) => {
                 let radius = match to {
                     Dimension::Nether => crate::world::portal::NETHER_PORTAL_RADIUS,
                     _ => crate::world::portal::OVERWORLD_PORTAL_RADIUS,
                 };
-                self.levels[i].world.find_portal(target, radius).is_some()
+                level.world.find_portal(target, radius).is_some()
             }
             None => saved_portal_near(&self.storage, to, target),
         }
@@ -825,7 +826,7 @@ impl Game {
     /// vehicle along (`teleportCrossDimension`: the vehicle goes, and its
     /// passengers ride it again on arrival). A trip whose save failed puts
     /// it back.
-    fn depart(&mut self, to: Dimension, arrival: Arrival) -> bool {
+    pub(super) fn depart(&mut self, to: Dimension, arrival: Arrival) -> bool {
         if let Some(id) = self.session.player.vehicle
             && self.lan.client.is_none()
         {
@@ -1052,8 +1053,11 @@ impl Game {
                 // `destroyBlock(pos, true)`, dropping what was there. The
                 // player faces west (`Direction.WEST.toYRot()`) and keeps
                 // their pitch (`Relative.X_ROT`) and motion (`Relative.DELTA`,
-                // turned with the yaw when they entered).
-                self.build_end_platform();
+                // turned with the yaw when they entered). A spectator finds
+                // the platform as it is.
+                if self.session.mode != voxelcraft::rules::GameMode::Spectator {
+                    self.build_end_platform();
+                }
                 let spawn = crate::world::end::SPAWN;
                 self.session.player.yaw = std::f32::consts::PI;
                 spawn.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)
@@ -1369,7 +1373,7 @@ impl Game {
     /// `EndPortalBlock.getPortalDestination`: into the End, on the obsidian
     /// platform facing west with the motion turned to match, or out of the
     /// End to the player's respawn point.
-    fn through_end_portal(&mut self) {
+    pub(super) fn through_end_portal(&mut self) {
         // v1.0 final Track F2: the host's vehicle leaving the End goes to
         // the world spawn's top, only once the host has seen the credits
         // (`Entity.canTeleport`).

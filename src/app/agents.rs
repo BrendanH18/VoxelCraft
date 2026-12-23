@@ -61,6 +61,9 @@ pub(super) struct Bot {
     /// v1.10 Track 1: the End gateway this player went into, while its exit's
     /// ground loads (the host's `Arrival::Gateway`).
     pub gateway: Option<IVec3>,
+    /// v1.14 leftovers: the portal block this spectator clicked, until
+    /// [`Game::guest_portals`].
+    pub clicked_portal: Option<IVec3>,
     /// v1.14 Track 7: what their split-screen view keeps between ticks.
     pub view: super::view::View,
 }
@@ -94,6 +97,7 @@ impl Bot {
             seen_credits: false,
             credits_pending: false,
             gateway: None,
+            clicked_portal: None,
             view: Default::default(),
         }
     }
