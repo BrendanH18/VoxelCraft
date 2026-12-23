@@ -935,7 +935,8 @@ impl Mineshafts {
                     continue;
                 }
                 let pillar = if piece.mesa { Block::DARK_OAK_LOG } else { LOG };
-                Paint { blocks: &mut *blocks, base, top, piece, open: &solid, pillar }.piece(&shaft.entrances);
+                Paint { blocks: &mut *blocks, base, top, piece, open: &solid, pillar, floor: 1 }
+                    .piece(&shaft.entrances);
             }
         }
     }
@@ -1319,6 +1320,7 @@ mod tests {
             piece: corridor,
             open: &|_, _, _, _| false,
             pillar: LOG,
+            floor: 1,
         }
         .piece(&[]);
         Paint {
@@ -1328,6 +1330,7 @@ mod tests {
             piece: corridor,
             open: &|_, _, _, _| false,
             pillar: LOG,
+            floor: 1,
         }
         .piece(&[]);
         let airs = left.iter().filter(|&&b| b == AIR).count() + right.iter().filter(|&&b| b == AIR).count();

@@ -210,8 +210,8 @@ fn row_y(row: usize) -> i32 {
 
 impl Generator {
     /// Superflat's chunk: whole, or for the structures that look at the land
-    /// first, without ruined portals and buried treasure
-    /// ([`Generator::portal_terrain`], [`Generator::treasure_terrain`]).
+    /// first, without ruined portals, what comes after them and buried
+    /// treasure ([`Generator::portal_terrain`], [`Generator::treasure_terrain`]).
     pub(super) fn flat_chunk(&self, flat: &Flat, cpos: IVec3, portals: bool, treasure: bool) -> ChunkData {
         if !Dimension::Overworld.chunk_rows().contains(&cpos.y) {
             return ChunkData::Uniform(Block::AIR);
@@ -285,9 +285,10 @@ impl Generator {
         self.trial_chambers.paint(self, blocks, base);
         self.villages.paint(self, blocks, base);
         self.temples.paint(self, blocks, base);
-        self.paint_foreign_structures(blocks, base);
+        self.paint_foreign_surface(blocks, base);
         if portals {
             self.ruined_portals.paint(self, blocks, base);
+            self.paint_foreign_underground(blocks, base);
         }
         self.strongholds.paint(self, blocks, base);
         self.ancient_cities.paint(self, blocks, base);

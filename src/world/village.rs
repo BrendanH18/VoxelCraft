@@ -767,7 +767,7 @@ impl Village {
             }
             let ground =
                 |x: i32, z: i32, from: i32, to: i32| from > g.column(x, z).height && to > g.column(x, z).height;
-            let mut p = Paint { blocks, base, top: chunk.max, piece, open: &ground, pillar: stone };
+            let mut p = Paint { blocks, base, top: chunk.max, piece, open: &ground, pillar: stone, floor: 1 };
             match piece.kind {
                 Kind::Meeting => {
                     p.fill(0, 0, 0, 8, 30, 8, Block::AIR);

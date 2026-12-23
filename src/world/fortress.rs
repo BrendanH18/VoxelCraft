@@ -20,7 +20,7 @@ use rustc_hash::FxHashMap;
 
 use super::block::{Block, Facing};
 use super::chest::Chest;
-use super::chunk::{CHUNK_SIZE, CHUNK_SIZE_I, CHUNK_VOLUME};
+use super::chunk::{CHUNK_SIZE, CHUNK_SIZE_I, CHUNK_VOLUME, WORLD_MIN_Y};
 use super::java_pieces;
 use super::noise::hash3;
 use super::structure::{Bounds, Oriented, Paint, Rng};
@@ -317,6 +317,29 @@ pub struct Fortress {
 }
 
 impl Fortress {
+    /// Whether the pieces before the `i`th leave the blocks from `low` up to
+    /// the height `top` open. A piece takes the place of what an earlier
+    /// one's pillars put there, but its own end on the earlier ones.
+    fn open_before(
+        &self,
+        i: usize,
+        low: IVec3,
+        top: i32,
+        open: &dyn Fn(i32, i32, i32, i32) -> bool,
+        floor: i32,
+    ) -> bool {
+        let column = Bounds { min: low, max: low.with_y(top) };
+        let mut meeting = self.pieces[..i].iter().filter(|p| p.bounds.intersects(&column)).peekable();
+        if meeting.peek().is_none() {
+            return true;
+        }
+        let mut cells = vec![AIR; (top - low.y + 1) as usize];
+        for piece in meeting {
+            Paint { blocks: &mut cells, base: column.min, top: column.max, piece, open, pillar: BRICKS, floor }.piece();
+        }
+        cells.iter().all(|&b| b == AIR)
+    }
+
     /// Lays out the fortress whose start piece's corner is at `x, z`.
     fn generate(rng: Rng, x: i32, z: i32) -> Fortress {
         Self::build(LayoutRng::Own(rng), x, z)
@@ -521,9 +544,7 @@ impl Fortresses {
 
     /// The chunk the fortress of `region` starts in, if it has one.
     pub(super) fn start_in(&self, region: IVec2) -> Option<IVec2> {
-        let (corner, kind) = super::nether_complexes::placement(self.seed, region);
-        let fortress = self.allowed && kind == super::nether_complexes::Complex::Fortress;
-        fortress.then(|| corner.div_euclid(IVec2::splat(16)))
+        (self.allowed && self.chosen(region)).then(|| self.start(region).0.div_euclid(IVec2::splat(16)))
     }
 
     /// Centre of the fortress nearest `p`, searching the current placement
@@ -569,6 +590,12 @@ impl Fortresses {
         out
     }
 
+    /// `level.getMinY() + 1`, which the pillars stay over: the Nether's, or
+    /// that of an Overworld made of a Nether biome.
+    fn floor(&self) -> i32 {
+        if self.everywhere.is_some() { WORLD_MIN_Y + 1 } else { 1 }
+    }
+
     /// Paints the fortress pieces touching the chunk at `base` into
     /// `blocks`. `open(x, z, top, bottom)` tells whether the terrain leaves
     /// a column open (air or lava) from `top` down to `bottom`, for
@@ -581,17 +608,23 @@ impl Fortresses {
     /// held X fastest, then Z, then Y. Generation 7 paints each fortress
     /// clipped to the Java chunk being decorated (v1.0 gap Track 5b).
     pub fn paint_box(&self, blocks: &mut [Block], base: IVec3, top: IVec3, open: &dyn Fn(i32, i32, i32, i32) -> bool) {
+        let floor = self.floor();
         for fortress in self.near(IVec2::new(base.x, base.z), IVec2::new(top.x, top.z)) {
-            for piece in &fortress.pieces {
+            for (i, piece) in fortress.pieces.iter().enumerate() {
                 let b = &piece.bounds;
-                // Pillars reach down from the pieces to the Nether floor.
+                // Pillars reach down from the pieces to the floor.
                 if b.min.x > top.x || b.max.x < base.x || b.min.z > top.z || b.max.z < base.z || b.max.y < base.y {
                     continue;
                 }
-                if b.min.y > top.y && !has_pillars(piece.kind) {
+                if b.min.y > top.y && !has_pillars(piece.kind, floor) {
                     continue;
                 }
-                Paint { blocks: &mut *blocks, base, top, piece, open, pillar: BRICKS }.piece();
+                // A pillar ends on the pieces built before its own, too.
+                let clear = |x: i32, z: i32, from: i32, to: i32| {
+                    open(x, z, from, to)
+                        && (is_nethers(floor) || fortress.open_before(i, IVec3::new(x, to, z), from, open, floor))
+                };
+                Paint { blocks: &mut *blocks, base, top, piece, open: &clear, pillar: BRICKS, floor }.piece();
             }
         }
     }
@@ -615,10 +648,11 @@ impl Fortresses {
                 if x < b.min.x || x > b.max.x || z < b.min.z || z > b.max.z || b.max.y < base.y {
                     continue;
                 }
-                if b.min.y > top.y && !has_pillars(piece.kind) {
+                let floor = self.floor();
+                if b.min.y > top.y && !has_pillars(piece.kind, floor) {
                     continue;
                 }
-                Paint { blocks: &mut cells, base, top, piece, open, pillar: BRICKS }.piece();
+                Paint { blocks: &mut cells, base, top, piece, open, pillar: BRICKS, floor }.piece();
             }
         }
         cells
@@ -696,8 +730,16 @@ fn chest_cell(piece: &Piece) -> Option<IVec3> {
     }
 }
 
-fn has_pillars(kind: Kind) -> bool {
-    !matches!(kind, Kind::CorridorCrossing | Kind::RightTurn | Kind::LeftTurn | Kind::BridgeEnd)
+/// Whether pillars that stay over `floor` are of the Nether's own fortresses.
+/// Theirs differ from Java's under three pieces and the throne, which worlds
+/// people have keep; those of an Overworld (v1.14) don't.
+fn is_nethers(floor: i32) -> bool {
+    floor > 0
+}
+
+fn has_pillars(kind: Kind, floor: i32) -> bool {
+    let corners = matches!(kind, Kind::CorridorCrossing | Kind::RightTurn | Kind::LeftTurn);
+    kind != Kind::BridgeEnd && !(corners && is_nethers(floor))
 }
 
 /// Java's nether bridge chest loot (2-4 rolls), including saddles and horse armor.
@@ -726,6 +768,11 @@ impl Paint<'_, Piece> {
             Kind::CorridorStairs => self.corridor_stairs(),
             Kind::Balcony => self.balcony(),
             Kind::StalkRoom => self.stalk_room(),
+        }
+        if matches!(self.piece.kind, Kind::CorridorCrossing | Kind::RightTurn | Kind::LeftTurn)
+            && !is_nethers(self.floor)
+        {
+            self.columns_down(0, 0, 4, 4);
         }
     }
 
@@ -864,7 +911,11 @@ impl Paint<'_, Piece> {
         self.set(1, 6, 3, FENCE);
         self.set(5, 6, 3, FENCE);
         self.set(3, 5, 5, Block::SPAWNER);
-        self.columns_down(1, 0, 5, 7);
+        if is_nethers(self.floor) {
+            self.columns_down(1, 0, 5, 7);
+        } else {
+            self.columns_down(0, 0, 6, 6);
+        }
     }
 
     /// The tall hall shared by the castle entrance and the nether wart room.

@@ -11,6 +11,7 @@ use glam::{IVec2, IVec3};
 use super::*;
 use crate::enchant::JavaRandom;
 use crate::world::chunk::chunk_of;
+use crate::world::dried_ghast::DRIED_GHAST;
 use crate::world::end::java_spikes;
 use crate::world::fortress::Feature;
 use crate::world::world_type::{BiomeName, WorldKind};
@@ -100,7 +101,7 @@ fn pinned_worlds() {
         ("sulfur_caves", [0x0B22_04F5_DCDA_55F3, 0x7563_CF7C_5D93_7B6A]),
         ("ice_caves", [0x532E_BE33_61EE_5C83, 0x7563_CF7C_5D93_7B6A]),
         ("crimson_forest", [0xD08B_633F_740D_6331, 0x33DA_15D5_C093_38D8]),
-        ("soul_sand_valley", [0x64C9_82F5_895A_F7E7, 0x33DA_15D5_C093_38D8]),
+        ("soul_sand_valley", [0x6C0A_C616_F744_FA06, 0x33DA_15D5_C093_38D8]),
         ("basalt_deltas", [0x0DF2_D112_C190_2686, 0x33DA_15D5_C093_38D8]),
         ("the_end", [0x19F3_3CE5_1C1A_A64E, 0x33DA_15D5_C093_38D8]),
         ("end_highlands", [0xB292_72BC_C145_0636, 0x33DA_15D5_C093_38D8]),
@@ -460,6 +461,13 @@ fn a_nether_biomes_overworld_has_the_nethers_structures() {
         valley.generate(c).for_each_block(|b| bones += u32::from(b.name().starts_with("bone block")));
     }
     assert!(bones >= 10, "{bones} bone blocks");
+    // `placeDriedGhast`: beside some of them, where the slope leaves room.
+    let mut ghasts = 0;
+    for c in near(fossil, 5) {
+        valley.generate(c).for_each_block(|b| ghasts += i32::from(b.canonical() == DRIED_GHAST));
+    }
+    println!("{ghasts} dried ghasts");
+    assert!((3..100).contains(&ghasts), "{ghasts} dried ghasts");
 
     // With structures off, none.
     let off = one(Biome::SoulSandValley);

@@ -309,7 +309,7 @@ impl Bastions {
             }
             for piece in &b.pieces {
                 if piece.bounds.intersects(&chunk) {
-                    Paint { blocks, base, top, piece, open: &|_, _, _, _| false, pillar: Block::BLACKSTONE }
+                    Paint { blocks, base, top, piece, open: &|_, _, _, _| false, pillar: Block::BLACKSTONE, floor: 1 }
                         .bastion_piece();
                 }
             }
@@ -573,6 +573,7 @@ mod generation_tests {
                                         piece,
                                         open: &|_, _, _, _| false,
                                         pillar: BLACK,
+                                        floor: 1,
                                     }
                                     .bastion_piece();
                                 }
@@ -593,6 +594,7 @@ mod generation_tests {
                                             piece,
                                             open: &|_, _, _, _| false,
                                             pillar: BLACK,
+                                            floor: 1,
                                         }
                                         .bastion_piece();
                                     }

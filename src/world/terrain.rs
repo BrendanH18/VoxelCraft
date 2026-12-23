@@ -1270,13 +1270,14 @@ impl Generator {
                 let mut blocks = ChunkData::new_dense(Block::AIR);
                 self.trail_ruins.paint(self, &mut blocks, base);
                 self.relics.paint(self, &mut blocks, base);
+                self.paint_foreign_surface(&mut blocks, base);
                 if portals {
                     self.ruined_portals.paint(self, &mut blocks, base);
+                    self.paint_foreign_underground(&mut blocks, base);
                 }
                 if self.generation >= Generation::V4 {
                     self.temples.paint_mansions(self, &mut blocks, base);
                 }
-                self.paint_foreign_structures(&mut blocks, base);
                 return ChunkData::from_dense(blocks);
             }
             return ChunkData::Uniform(Block::AIR);
@@ -1418,7 +1419,7 @@ impl Generator {
         self.mineshafts.paint(self, &mut blocks, base);
         self.villages.paint(self, &mut blocks, base);
         self.temples.paint(self, &mut blocks, base);
-        self.paint_foreign_structures(&mut blocks, base);
+        self.paint_foreign_surface(&mut blocks, base);
         if self.generation >= Generation::V7 && base.y < SEA_LEVEL {
             self.replant_after_monuments(&mut blocks, base, &columns);
         }
@@ -1429,6 +1430,7 @@ impl Generator {
             self.relics.paint(self, &mut blocks, base);
             if portals {
                 self.ruined_portals.paint(self, &mut blocks, base);
+                self.paint_foreign_underground(&mut blocks, base);
             }
             if treasure {
                 self.buried_treasure.paint(self, &mut blocks, base);
