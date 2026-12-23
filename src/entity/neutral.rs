@@ -88,6 +88,11 @@ impl Mob {
         self.neutral_universal && self.neutral_angry()
     }
 
+    /// v1.14 Track 4: `NeutralMob.isAngryAt` for a player it may attack.
+    pub fn is_angry_at(&self, player: PlayerId) -> bool {
+        self.neutral_angry() && (self.neutral_universal || self.anger_target() == Some(player))
+    }
+
     /// `NeutralMob.stopBeingAngry`.
     pub(super) fn stop_being_angry(&mut self) {
         self.neutral_universal = false;

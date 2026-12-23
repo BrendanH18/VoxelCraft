@@ -290,8 +290,10 @@ impl Agent {
     }
 
     /// As on a level change, except that a sole rider keeps their mount
-    /// for the next login. A dead player never reserves a seat.
-    pub fn disconnect(&mut self, entities: &mut Entities) {
+    /// for the next login. A dead player never reserves a seat. One in bed
+    /// gets up first, as in `ServerPlayer.disconnect`.
+    pub fn disconnect(&mut self, world: &World, entities: &mut Entities) {
+        self.session.wake(world);
         if !self.session.vitals.is_dead()
             && let Some(vehicle) = self.session.player.vehicle.take()
         {

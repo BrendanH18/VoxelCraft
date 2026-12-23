@@ -19,6 +19,7 @@ pub mod aquatic;
 pub mod armor;
 pub mod attributes;
 pub mod bat;
+pub mod bedside;
 pub mod bee;
 mod bell;
 mod bobber;
@@ -115,6 +116,7 @@ pub mod sculk_events;
 pub mod shadow;
 pub mod shoulder;
 pub mod shulker;
+pub mod siege;
 pub mod silverfish;
 mod slime;
 pub mod sniffer;
@@ -1855,6 +1857,8 @@ pub struct Entities {
     pub dimension: Dimension,
     /// R13: beds players sleep in (`BedBlock.OCCUPIED`), set by the host.
     pub player_beds: Vec<IVec3>,
+    /// v1.14 Track 4: `VillageSiege`. Not saved, as Java's isn't.
+    pub siege: siege::Siege,
     /// R13: the villagers' brain clock for `AcquirePoi` and the job-site
     /// walk (ticks counted by the village pass; Java reads the game time,
     /// and only intervals matter).
@@ -2166,6 +2170,7 @@ impl Entities {
             player_boxes: Vec::new(),
             dimension: Dimension::Overworld,
             player_beds: Vec::new(),
+            siege: siege::Siege::default(),
             poi_clock: 0,
             trade_sequences: None,
             loot_players: Vec::new(),

@@ -917,6 +917,7 @@ impl Game {
     /// the desktop game quits in). False when the world couldn't be saved.
     pub(super) fn stop_server(&mut self) -> bool {
         log::info!("Stopping server");
+        self.get_everyone_up();
         self.close_mods();
         log::info!("Saving players");
         log::info!("Saving worlds");
@@ -2070,7 +2071,7 @@ pub(super) mod tests {
         assert!(!game.world.is_block_ticking(spawn));
         assert!(game.command_players().is_empty());
         assert!(game.named_players().is_empty());
-        assert_eq!(game.sleep_count(), (0, 0));
+        assert_eq!(game.sleepers[0].counts(), (0, 0));
         let host_name = game.lan.profile.clone();
         assert_eq!(game.admit_guest(&host_name, None), Ok(()));
         // The console's commands: world ones run, the host's are refused.

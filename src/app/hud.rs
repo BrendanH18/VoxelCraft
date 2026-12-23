@@ -277,17 +277,11 @@ impl Game {
         }
         // v1.13 Track 10: mods' HUDs, over the game's own.
         self.mods_hud_ui(&mut ui, &self.lan.profile, || self.dial_of(&self.session.player));
-        if let Some(t) = self.session.sleeping {
-            // Falling asleep: the screen fades to black.
-            let k = (t / super::bed::SLEEP_TIME).min(1.0);
-            ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.02, 0.97 * k]);
-            let (asleep, players) = self.sleep_count();
-            if k >= 1.0 && asleep < players {
-                let msg = format!("{asleep}/{players} players sleeping");
-                ui.text(((sw - Ui::text_width(&msg)) / 2.0).floor(), (sh / 2.0 - 10.0).floor(), &msg, WHITE);
-                let hint = "Jump to leave the bed";
-                ui.text(((sw - Ui::text_width(hint)) / 2.0).floor(), (sh / 2.0 + 4.0).floor(), hint, WHITE);
-            }
+        // v1.14 Track 4: Java draws the sleep overlay over the HUD and the
+        // messages (`Hud.extractOverlayMessage`) over it.
+        super::bed::sleep_ui(&mut ui, &self.session, "Jump to leave the bed");
+        if hud {
+            self.popup_ui(&mut ui, now);
         }
         // v0.18 Track 9: Java draws captions under a menu screen and over
         // in-game screens such as the inventory.
@@ -406,7 +400,6 @@ impl Game {
             spectator: (self.session.mode == GameMode::Spectator).then(|| self.spectator_bar()),
         };
         let y0 = self.bar_ui(ui, &hud, now);
-        let survival = hud.survival;
         let sw = ui.size().0;
         // v1.0 Track 9: `Hud.extractItemHotbar`'s attack indicator, beside
         // the hotbar on the main hand's side, while the charge is below full.
@@ -427,14 +420,17 @@ impl Game {
         self.draw_sidebar(ui, &self.lan.profile);
         // v1.4 Track 5: `/title`.
         super::server_commands::draw(&self.titles, ui, self.clock.alpha() as f32);
+    }
 
-        // Popup message (item names, mode changes), fading out.
+    /// Popup message (item names, mode changes), fading out.
+    fn popup_ui(&self, ui: &mut Ui, now: Instant) {
         let age = (now - self.popup.1).as_secs_f32();
         let alpha = ((2.5 - age) / 0.5).clamp(0.0, 1.0);
         if alpha > 0.0 {
             // v1.8 Track 5: an item's name keeps its styles and rarity colour.
             let text = &self.popup.0;
-            let y = y0 - if survival { 31.0 } else { 14.0 };
+            let (sw, sh) = ui.size();
+            let y = sh - 24.0 - if self.session.mode.is_survival() { 31.0 } else { 14.0 };
             ui.styled((sw - Ui::styled_width(text)) / 2.0, y, text, [1.0, 1.0, 1.0, alpha]);
         }
     }

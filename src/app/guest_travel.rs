@@ -158,13 +158,14 @@ impl Game {
         match self.place_of(name) {
             Some(Place::Here) => {
                 if let Some(bot) = self.agents.players.get_mut(name) {
-                    bot.agent.disconnect(&mut self.mobs.entities);
+                    bot.agent.disconnect(&self.world, &mut self.mobs.entities);
                 }
             }
             Some(Place::Level(i)) => {
                 let d = self.levels[i].dimension;
                 if let Some(mut bot) = self.levels[i].players.remove(name) {
-                    bot.agent.disconnect(&mut self.levels[i].entities);
+                    let level = &mut self.levels[i];
+                    bot.agent.disconnect(&level.world, &mut level.entities);
                     bot.dimension = Some(d);
                     self.agents.players.insert(name.to_owned(), bot);
                 }

@@ -122,8 +122,10 @@ impl Game {
         let runs = self.tick_rate.runs_normally();
         if runs {
             self.weather.update_rules(dt, self.gamerules.bool("advance_weather"));
-            self.update_sleep(dt);
         }
+        // v1.14 Track 4: after the weather, and in a frozen game too, as in
+        // `ServerLevel.tick`.
+        self.update_sleep();
         // Java's isRaining compares the faded rain level, not the target state.
         self.world.raining = self.weather.is_raining() && self.dimension.has_sky();
         // R18: the faded level, for `BEES_STAY_IN_HIVE`.

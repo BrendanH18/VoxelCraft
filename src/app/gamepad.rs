@@ -506,6 +506,13 @@ impl Pads {
         }
     }
 
+    /// v1.14 Track 4: an overlay message in this player's view, if a local
+    /// controller plays as them.
+    pub(super) fn show_overlay(&mut self, name: &str, text: &str) -> bool {
+        let seat = self.seats.iter_mut().find(|s| s.name == name);
+        seat.map(|s| s.message = Some((text.to_owned(), Instant::now()))).is_some()
+    }
+
     /// Whether a local controller plays as this profile.
     pub fn seated(&self, name: &str) -> bool {
         self.seats.iter().any(|s| s.name == name)
@@ -885,7 +892,7 @@ impl Game {
         if let Some(bot) = self.agents.players.get_mut(name) {
             bot.active = false;
             bot.agent.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
-            bot.agent.disconnect(&mut self.mobs.entities);
+            bot.agent.disconnect(&self.world, &mut self.mobs.entities);
         }
         self.track_leaving(name, None);
     }
@@ -1669,8 +1676,8 @@ impl Game {
         }
     }
 
-    /// Lies controller player `i` down in the bed at `pos`, if the host's
-    /// bed rules allow (night or rain, no monsters, not in the Nether).
+    /// Lies controller player `i` down in the bed at `pos`, if the rules
+    /// everyone shares allow it ([`Game::agent_use_bed`]).
     fn pad_sleep(&mut self, i: usize, pos: IVec3) {
         let name = self.pads.seats[i].name.clone();
         let (slept, message) = self.agent_use_bed(&name, pos);

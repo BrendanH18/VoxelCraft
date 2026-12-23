@@ -62,9 +62,14 @@ pub struct PlayerSession {
     /// chosen for.
     pub work_choice: Option<u16>,
     pub work_input: Option<crate::item::Item>,
+    /// Seconds in bed, at most 5 (`Player.sleepCounter`, counted in whole
+    /// ticks by [`PlayerSession::tick_sleep`]).
     pub sleeping: Option<f32>,
     /// The bed `sleeping` lies in, so waking can stand the player up beside it.
     sleep_spot: Option<SleepSpot>,
+    /// v1.14 Track 4: ticks until the view has cleared after getting up
+    /// (`Player.WAKE_UP_DURATION`). Not saved.
+    pub waking: u8,
     pub spawn_bed: Option<IVec3>,
     pub spawn_point: Option<IVec3>,
     /// v1.0 R2: the yaw and pitch, in Java degrees, stored with the spawn
@@ -474,6 +479,7 @@ impl PlayerSession {
             work_input: None,
             sleeping: None,
             sleep_spot: None,
+            waking: 0,
             spawn_bed: None,
             spawn_point: None,
             spawn_angle: [0.0; 2],
@@ -533,6 +539,7 @@ impl PlayerSession {
             work_input: None,
             sleeping: None,
             sleep_spot: None,
+            waking: 0,
             spawn_bed: None,
             spawn_point: None,
             spawn_angle: [0.0; 2],
@@ -795,6 +802,24 @@ impl PlayerSession {
         self.sleeping = Some(0.0);
         self.vitals.time_since_rest = 0;
         self.sleep_spot = bed.map(|(head, facing)| SleepSpot { head, facing, lie: at });
+    }
+
+    /// v1.14 Track 4: `Player.getSleepTimer`: the whole ticks this player
+    /// has been in bed, 0 out of it.
+    pub fn sleep_ticks(&self) -> u32 {
+        self.sleeping.map_or(0, |t| (t * 20.0).round().max(0.0) as u32)
+    }
+
+    /// `Player.tick`'s sleep counter: another tick in bed, up to
+    /// `SLEEP_DURATION`; out of bed the view clears.
+    pub fn tick_sleep(&mut self) {
+        use crate::simulation::sleep::{SLEEP_TICKS, WAKE_UP_TICKS};
+        if self.sleeping.is_some() {
+            self.sleeping = Some((self.sleep_ticks() + 1).min(SLEEP_TICKS) as f32 / 20.0);
+            self.waking = WAKE_UP_TICKS as u8;
+        } else {
+            self.waking = self.waking.saturating_sub(1);
+        }
     }
 
     /// Get out of bed now (`LivingEntity.stopSleeping`).

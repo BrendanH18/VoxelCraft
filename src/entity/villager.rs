@@ -243,6 +243,9 @@ pub struct Villager {
     /// Host-only discount retained for compatibility with old saves.
     pub reputation: i16,
     pub(super) last_slept: Option<i64>,
+    /// v1.14 Track 4: the game time a player turned it out of bed
+    /// (`LAST_WOKEN`), which keeps it up for a while.
+    pub(super) last_woken: Option<i64>,
     pub(super) golem_seen: f32,
     /// The 8-slot inventory (`AbstractVillager.inventory`, saved as `food`:
     /// older saves hold only food; v1.0 gap Track 2g adds seeds, wheat and
@@ -390,6 +393,11 @@ impl Mob {
 }
 
 impl Villager {
+    /// v1.14 Track 4: `SleepInBed.checkExtraStartConditions`' `LAST_WOKEN`.
+    fn just_woken(&self, now: i64) -> bool {
+        self.last_woken.is_some_and(|t| (0..super::bedside::UP_AFTER_WAKING).contains(&(now - t)))
+    }
+
     pub fn new(id: u64, seed: u64) -> Self {
         Self {
             id,
@@ -411,6 +419,7 @@ impl Villager {
             active: true,
             reputation: 0,
             last_slept: None,
+            last_woken: None,
             golem_seen: 0.0,
             food: [None; 8],
             food_level: 0,
@@ -1693,6 +1702,7 @@ impl Entities {
                 && !v.fleeing
                 && v.bell_hide <= 0.0
                 && !v.trading
+                && !v.just_woken(now)
                 && let Some(p) = v.home
             {
                 v.sleeping = m.pos.distance_squared(p.as_dvec3() + DVec3::new(0.5, 0.6, 0.5)) < 2.25
@@ -1780,6 +1790,10 @@ impl Entities {
                     // R13: times still on an older save's day clock.
                     if v.day_clock {
                         saved["day_clock"] = json!(true);
+                    }
+                    // v1.14 Track 4: `LAST_WOKEN`, written only while it matters.
+                    if let Some(t) = v.last_woken.filter(|_| v.just_woken(self.game_time)) {
+                        saved["woken"] = json!(t);
                     }
                     // R13: `POTENTIAL_JOB_SITE` and memories of another dimension.
                     if let Some(p) = v.potential_job {
@@ -1946,6 +1960,7 @@ impl Entities {
                 v.food_level = a["food_level"].as_u64().unwrap_or(0).min(15) as u8;
                 v.bell_hide = a["bell_hide"].as_f64().unwrap_or(0.0).clamp(0.0, 15.0) as f32;
                 v.last_slept = a["slept"].as_i64();
+                v.last_woken = a["woken"].as_i64();
                 v.golem_seen = a["golem_seen"].as_f64().unwrap_or(0.0).clamp(0.0, 30.0) as f32;
                 v.gossip = super::villager_gossip::Gossip::load(&a["gossip"]);
                 v.day_clock = game_clock.is_none() || a["day_clock"] == true;

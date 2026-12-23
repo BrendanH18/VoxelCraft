@@ -485,6 +485,19 @@ pub(super) struct Lan {
     pub advancements_synced: bool,
 }
 impl Lan {
+    /// v1.14 Track 4: an overlay message for one guest's next snapshot.
+    pub(super) fn show_overlay(&mut self, name: &str, text: &str) {
+        if let Some(peer) = self.peers.iter_mut().find(|p| p.profile.as_deref() == Some(name)) {
+            peer.overlay = Some(text.to_owned());
+        }
+    }
+
+    /// The overlay message waiting for a guest, taken.
+    #[cfg(test)]
+    pub(super) fn take_overlay(&mut self, name: &str) -> Option<String> {
+        self.peers.iter_mut().find(|p| p.profile.as_deref() == Some(name))?.overlay.take()
+    }
+
     pub(super) fn forget_menu(&mut self, name: &str) {
         if let Some(peer) = self.peers.iter_mut().find(|p| p.profile.as_deref() == Some(name)) {
             peer.forget_menu();
@@ -3343,6 +3356,8 @@ impl Game {
         }
         // As the host's tick does: a frozen game's `/tick step`s run it too.
         self.update_weathering(self.tick_rate.runs_normally());
+        // v1.14 Track 4: the view darkens and clears between snapshots too.
+        self.session.tick_sleep();
         // R18: the host's sound instances from its last snapshot; v1.2
         // Track 5 (FOO-04b, UX-02): with this player's own riding and
         // gliding loops, which Java's client starts itself.

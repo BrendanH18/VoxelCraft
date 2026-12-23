@@ -62,7 +62,7 @@ positive pitch looks up. Wait until `state.loaded` is true before moving.
 | `wait ticks`, `mine ticks` | Wait or hold mining with normal tool speed, harvest rules and wear |
 | `eat` | Eat or drink one of the selected item over its Java use time (32 ticks for most food, 40 for honey bottles), when hungry (or always-edible) and in survival |
 | `draw [ticks]` | Hold use with the selected bow or crossbow for 1..200 ticks (default 25): a bow shoots at that draw (full power at 20), a crossbow loads at 25 ticks, and a charged crossbow fires at once. Needs an arrow and an aim away from blocks that take use. Emits a shot event |
-| `sleep` | Make the targeted bed the respawn point and lie down in it at night or in rain, with no monsters within 8 blocks; any action other than `observe`, `wait` or a still `move` gets up, as does damage |
+| `sleep` | Use the targeted bed as Java does: it becomes the respawn point, then the agent lies down if it is dark (night or a thunderstorm), the bed is within 3 blocks and nothing solid is over it, and no monster is near. A refusal is an error with Java's message, such as `You may not rest now; there are monsters nearby`. Any action other than `observe`, `wait` or a still `move` gets up, as does damage |
 | `select 1..9`, `fly on/off` | Choose hotbar slot or toggle creative flight |
 | `place`, `attack`, `drop` | Place selected block, hit a targeted mob, or drop selected stack. For a spectator `attack` sees through what it looks at instead, until `move` with `sneak` (v1.14) |
 | `craft item` | Craft once with available recipe alternatives; larger recipes require targeting a crafting table. Under `limited_crafting` only unlocked recipes craft; crafting unlocks the recipe |
@@ -255,13 +255,18 @@ with the D-pad or left stick; A types, X deletes, Y switches to capitals and
 symbols, and LB/RB move between the four lines. B, Start or the Done key
 writes the text, as closing Java's screen does. Lines stop at the sign's width.
 
-Sleeping needs everyone: the night (or the rain) passes once the keyboard
-player and every active agent and controller player are in bed, as in Java.
-A bed holds one sleeper. Players waiting
-see how many are asleep and can jump to get up. Each player, agents included,
-respawns at the bed they last used (`observe` reports it as `spawn_bed`). Controller players share the host's dimension, so one who
-dies in the Nether or the End comes back beside the host. Unplugged
-controllers don't hold up the night.
+Sleeping follows Java 26.4.1 ([v1.14 Track 4](verification/2026-12-22-v1.14-track-4-nights.md)).
+Each dimension counts its own players: the night, and any rain, passes once
+`players_sleeping_percentage` of those in the Overworld (everyone, by
+default) have been in bed for 100 ticks. Spectators, dead players and
+unplugged controllers don't count, nor does anyone in the Nether or the End,
+the host included. Each change is told to everyone in that dimension above
+the hotbar ("1/2 players sleeping", then "Sleeping through this night"). A
+bed holds one sleeper, and A gets up. Each player, agents included,
+respawns at the bed they last used, even one they couldn't sleep in yet
+(`observe` reports it as `spawn_bed`). Controller players share the host's
+dimension, so one who dies in the Nether or the End comes back beside the
+host.
 
 An unplugged controller freezes its player until it reconnects.
 `/splitscreen off` keeps controller views.

@@ -590,6 +590,8 @@ tag_enum! {
         SpawnsGoldRabbits => "spawns_gold_rabbits",
         /// `Fox.finalizeSpawn`.
         SpawnsSnowFoxes => "spawns_snow_foxes",
+        /// v1.14 Track 4: `VillageSiege.tryToSetupSiege`.
+        WithoutZombieSieges => "without_zombie_sieges",
     }
 }
 

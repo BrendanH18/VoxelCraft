@@ -1,38 +1,71 @@
-//! Beds: two-block placement, breaking both halves together, and sleeping
-//! through the night (and the rain), which also sets the respawn point.
+//! Beds: breaking both halves together, lying down in one, which also sets
+//! the respawn point, and sleeping through the night.
+//!
+//! v1.14 Track 4: one path for the host, split-screen seats, LAN guests and
+//! CLI agents follows Java 26.4.1's `AbstractBedBlock.useWithoutItem` and
+//! `ServerPlayer.startSleepInBed` in their own order, and each level counts
+//! its own sleepers ([`voxelcraft::simulation::sleep`]). The adapters say
+//! only whose hand it was and where that player's messages show.
 
 use glam::{DVec3, IVec3};
 
 use crate::audio::sounds::Sound;
+use crate::render::ui::{Ui, WHITE};
 use crate::world::block::{Block, Facing};
 use crate::world::colour_blocks::straw_bed;
+use crate::world::terrain::Dimension;
+use voxelcraft::commands::Output;
+use voxelcraft::rules::GameMode;
+use voxelcraft::session::PlayerSession;
 use voxelcraft::session::stats::Custom;
+use voxelcraft::simulation::sleep::{self, BedProblem};
 
 use super::Game;
+use super::lan::PlayerRef;
 
-/// Seconds the screen takes to fade out before the night is skipped.
-pub(super) const SLEEP_TIME: f32 = 2.5;
-/// Hostile mobs this close keep the player awake.
-const MONSTER_RANGE: f64 = 8.0;
-/// Time of day to wake up at (just after sunrise).
-const WAKE_TIME: f64 = 0.02;
-
-/// A bed's head block and the direction from its foot to it.
-type BedHead = (IVec3, Facing);
-/// The foot of a bed, its head if the bed is whole, and where to lie down.
-type BedRules = (IVec3, Option<BedHead>, Result<DVec3, &'static str>);
-
-/// Whether the night (or the rain) can be slept through at `day_time`.
-pub(super) fn can_sleep(day_time: f64, raining: bool) -> bool {
-    raining || super::sky_state(day_time).daylight <= 0.35
+/// A whole bed: both halves in place.
+#[derive(Clone, Copy)]
+struct Bed {
+    foot: IVec3,
+    head: IVec3,
+    /// From the foot to the head.
+    facing: Facing,
+    straw: bool,
 }
 
-/// What a player sees after using a bed ([`Game::agent_sleep_at`]'s
-/// result): why they can't sleep, else that it became their respawn point.
-pub(super) fn bed_use_message(changed: bool, rest: &Result<(), String>) -> Option<String> {
-    match rest {
-        Err(e) => Some(e.clone()),
-        Ok(()) => changed.then(|| "Respawn point set".into()),
+impl Bed {
+    /// Where its sleeper lies: `LivingEntity.setPosToBed` puts them at the
+    /// head's centre, 0.125 above the bed's sleep height (the sleeping box
+    /// then settles onto it).
+    fn lie(self) -> DVec3 {
+        // `StrawBedBlock.getSleepHeight`: the top of the foot's shape.
+        let height = if self.straw { 4.0 / 16.0 } else { Block::BED_FOOT.height() };
+        self.head.as_dvec3() + DVec3::new(0.5, height + 0.125, 0.5)
+    }
+}
+
+/// What using a bed came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BedUse {
+    /// Half a bed, or a player who can't lie down: no answer at all.
+    Nothing,
+    /// `BedRule.destroyOnUse`: it blew up, or fell apart if it was straw.
+    Destroyed,
+    /// `kickVillagerOutOfBed`: the villager in it got up.
+    TurnedOut,
+    Refused(BedProblem),
+    /// The player lies in it; the message is for a night that can't pass.
+    LayDown(Option<&'static str>),
+}
+
+impl BedUse {
+    /// The overlay message on the player's screen.
+    fn overlay(self) -> Option<&'static str> {
+        match self {
+            Self::Refused(problem) => Some(problem.message()),
+            Self::LayDown(note) => note,
+            Self::Nothing | Self::Destroyed | Self::TurnedOut => None,
+        }
     }
 }
 
@@ -43,13 +76,15 @@ impl Game {
         self.world.break_bed_partner(pos, half, false);
     }
 
-    /// Right-click on a bed: sets the respawn point and, at night or in the
-    /// rain with no monsters about, goes to sleep.
+    /// The host right-clicks the bed at `pos`.
     pub(super) fn use_bed(&mut self, pos: IVec3) {
-        let Some((at, head)) = self.bed_rest(pos) else { return };
-        self.session.begin_sleep(head, at);
-        self.session.stats.award(sleep_stat(is_straw(self.world.get_block(pos))));
-        self.occupy_straw_bed(head, at);
+        let used = self.use_bed_as(&PlayerRef::Host, pos);
+        if let Some(message) = used.overlay() {
+            self.show_popup(message);
+        }
+        if !matches!(used, BedUse::LayDown(_)) {
+            return;
+        }
         self.keys.clear();
         self.body.left_held = false;
         self.body.right_held = false;
@@ -59,122 +94,132 @@ impl Game {
         // Java plays no sound for lying down (R16 removed the stand-in).
     }
 
-    /// The checks every sleeper goes through: beds explode outside the
-    /// Overworld; using one sets the respawn point; sleep needs night or rain,
-    /// no monsters nearby and a free bed. Returns where to lie down and the
-    /// bed's head block.
-    pub(super) fn bed_rest(&mut self, pos: IVec3) -> Option<(DVec3, Option<BedHead>)> {
-        if self.bed_explodes(pos) {
-            return None;
+    /// `AbstractBedBlock.useWithoutItem`: `who` uses the bed at `pos`. It is
+    /// destroyed outside the Overworld; a villager in it gets up and that is
+    /// all; otherwise `ServerPlayer.startSleepInBed` refuses a bed too far
+    /// away or obstructed, makes it the respawn point (not a straw one), and
+    /// only then asks for the dark and for no monsters.
+    fn use_bed_as(&mut self, who: &PlayerRef, pos: IVec3) -> BedUse {
+        let Some(bed) = self.bed_at(pos) else { return BedUse::Nothing };
+        if self.player(who).is_none_or(|s| s.mode == GameMode::Spectator) {
+            return BedUse::Nothing;
         }
-        let (foot, head, rest) = self.bed_rules(pos)?;
-        // `straw_bed_rule`: `can_set_spawn` is never.
-        // v1.0 R2: `startSleepInBed` stores the look with the spawn every
-        // time, the same bed again included.
-        if !is_straw(self.world.get_block(foot)) {
-            self.session.spawn_angle = self.session.look_angle();
+        if self.bed_explodes(bed.head) {
+            return BedUse::Destroyed;
         }
-        if !is_straw(self.world.get_block(foot)) && self.session.spawn_bed != Some(foot) {
-            self.session.spawn_bed = Some(foot);
-            self.session.spawn_point = None;
-            self.session.spawn_anchor = None;
-            self.show_popup("Respawn point set");
+        if self.mobs.entities.turn_out_of_bed(&self.world, bed.head) {
+            return BedUse::TurnedOut;
         }
-        rest.map_err(|e| self.show_popup(e)).ok().map(|at| (at, head))
+        if self.level_sessions().any(|s| s.sleeping_bed() == Some(bed.head)) {
+            return BedUse::Refused(BedProblem::Occupied);
+        }
+        let Some(s) = self.player(who).filter(|s| s.sleeping.is_none() && !s.vitals.is_dead()) else {
+            return BedUse::Nothing;
+        };
+        if !sleep::bed_in_range(s.player.pos, bed.head, bed.foot) {
+            return BedUse::Refused(BedProblem::TooFarAway);
+        }
+        if sleep::bed_obstructed(&self.world, bed.head, bed.foot) {
+            return BedUse::Refused(BedProblem::Obstructed);
+        }
+        let (id, creative) = (s.id, s.mode.is_creative());
+        // The straw bed's `BedRule.canSetSpawn` is never.
+        if !bed.straw {
+            self.set_bed_spawn(who, bed.foot);
+        }
+        if !self.dark_enough_to_sleep() {
+            return BedUse::Refused(BedProblem::NotDark);
+        }
+        if !creative && self.mobs.entities.monsters_prevent_rest(id, sleep::monster_box(bed.head)) {
+            return BedUse::Refused(BedProblem::NotSafe);
+        }
+        let at = bed.lie();
+        let session = match who {
+            PlayerRef::Host => &mut self.session,
+            PlayerRef::Agent(name) => {
+                let Some(bot) = self.agents.players.get_mut(name) else { return BedUse::Nothing };
+                bot.agent.previous_pos = at;
+                bot.agent.remaining = 0;
+                &mut bot.agent.session
+            }
+        };
+        // `LivingEntity.startSleeping` leaves a vehicle first.
+        if session.player.vehicle.is_some() {
+            session.stop_riding(&mut self.mobs.entities);
+        }
+        session.begin_sleep(Some((bed.head, bed.facing)), at);
+        session.stats.award(sleep_stat(bed.straw));
+        if bed.straw {
+            self.world.straw_sleepers_mut().push((bed.head, at));
+        }
+        let impossible = self.gamerules.int("players_sleeping_percentage") > 100;
+        BedUse::LayDown(impossible.then_some(sleep::NOT_POSSIBLE))
     }
 
-    /// The foot of the bed at `pos`, its head and foot-to-head direction (none
-    /// for a bed that lost its other half), and where to lie down in it or
-    /// why not.
-    fn bed_rules(&self, pos: IVec3) -> Option<BedRules> {
-        let half = self.world.get_block(pos)?;
-        let (foot, head, height) = if let Some((foot, head, facing)) = self.straw_bed_halves(pos) {
-            // `StrawBedBlock.getSleepHeight`: the top of the foot's shape.
-            (foot, Some((head, facing)), 4.0 / 16.0)
-        } else {
-            let partner = self.world.bed_partner(pos, half);
-            let foot = if !half.is_bed_head() { Some(pos) } else { partner }?;
-            let head = if half.is_bed_head() { Some(pos) } else { partner };
-            let head = head.and_then(|head| crate::world::dismount::bed_orientation(foot, head));
-            (foot, head, Block::BED_FOOT.height())
-        };
-        let centre = foot.as_dvec3() + DVec3::splat(0.5);
-        // v1.0 round 2 R1: `AbstractBedBlock.useWithoutItem` sleeps in the
-        // head block, and `LivingEntity.setPosToBed` puts the sleeper at its
-        // centre, 0.125 above the sleep height (the sleeping box then settles).
-        let lie = head.map_or(foot, |(head, _)| head);
-        let at = DVec3::new(lie.x as f64 + 0.5, foot.y as f64 + height + 0.125, lie.z as f64 + 0.5);
-        let monsters =
-            || self.mobs.entities.mobs.iter().any(|m| m.kind.is_hostile() && m.pos.distance(centre) < MONSTER_RANGE);
-        let host = self.session.sleeping.is_some().then_some(self.session.player.pos);
-        let agents = self
-            .agents
-            .players
-            .values()
-            .filter(|b| b.agent.session.sleeping.is_some())
-            .map(|b| b.agent.session.player.pos);
-        let occupied = || host.into_iter().chain(agents).any(|p| p.distance(at) < 0.5);
-        let rest = if !can_sleep(self.day_time, self.weather.raining) {
-            Err("You can only sleep at night")
-        } else if monsters() {
-            Err("You may not rest now; there are monsters nearby")
-        } else if occupied() {
-            Err("This bed is occupied")
-        } else {
-            Ok(at)
-        };
-        Some((foot, head, rest))
+    /// The whole bed with a half at `pos`: `useWithoutItem` does nothing
+    /// when the other half is missing.
+    fn bed_at(&self, pos: IVec3) -> Option<Bed> {
+        if let Some((foot, head, facing)) = self.straw_bed_halves(pos) {
+            return Some(Bed { foot, head, facing, straw: true });
+        }
+        let half = self.world.get_block(pos).filter(|b| b.is_bed())?;
+        let partner = self.world.bed_partner(pos, half)?;
+        let (foot, head) = if half.is_bed_head() { (partner, pos) } else { (pos, partner) };
+        let (head, facing) = crate::world::dismount::bed_orientation(foot, head)?;
+        Some(Bed { foot, head, facing, straw: false })
     }
 
-    /// An agent's `sleep`: makes the bed it's looking at its respawn point
-    /// and lies down in it, by the same rules as the host.
+    /// `ServerPlayer.setRespawnPosition` from a bed: it keeps the player's
+    /// look every time (v1.0 R2) and tells them when the bed is another one,
+    /// in chat (`sendSystemMessage`).
+    fn set_bed_spawn(&mut self, who: &PlayerRef, foot: IVec3) {
+        let session = match who {
+            PlayerRef::Host => &mut self.session,
+            PlayerRef::Agent(name) => match self.agents.players.get_mut(name) {
+                Some(bot) => &mut bot.agent.session,
+                None => return,
+            },
+        };
+        session.spawn_angle = session.look_angle();
+        if session.spawn_bed == Some(foot) {
+            return;
+        }
+        session.spawn_bed = Some(foot);
+        session.spawn_point = None;
+        session.spawn_anchor = None;
+        let id = session.id;
+        match who {
+            PlayerRef::Agent(name) if self.pad_view(name).is_none() => {
+                // Guests are away from the peer list while their inputs run
+                // (`drive_lan`), so the line goes out with the commands' own.
+                self.command_outputs.push(Output::Chat(id, sleep::SPAWN_SET.into()));
+            }
+            _ => self.chat_line(sleep::SPAWN_SET),
+        }
+    }
+
+    /// An agent's `sleep`: uses the bed it's looking at, by the same rules
+    /// as everyone. Anything but lying down is an error with Java's words.
     pub(super) fn agent_sleep(&mut self, name: &str) -> Result<(), String> {
         let agent = &self.agents.players[name].agent;
         let pos = (agent.target(&self.world).map(|(p, _)| p))
             .filter(|&p| self.world.get_block(p).is_some_and(|b| b.is_bed() || is_straw(Some(b))))
             .ok_or("not looking at a bed")?;
-        if self.bed_explodes(pos) {
-            return Err("beds explode outside the Overworld".into());
+        match self.use_bed_as(&PlayerRef::Agent(name.to_owned()), pos) {
+            BedUse::LayDown(_) => Ok(()),
+            BedUse::Refused(problem) => Err(problem.message().into()),
+            BedUse::Destroyed => Err("beds explode outside the Overworld".into()),
+            BedUse::TurnedOut => Err("a villager was asleep in this bed and has got up".into()),
+            BedUse::Nothing => Err("you can't lie down in this bed".into()),
         }
-        self.agent_sleep_at(name, pos).1
     }
 
-    /// Agent `name` uses the bed at `pos` (which has not exploded): it becomes
-    /// their respawn point, and they lie down if the bed rules allow. Returns
-    /// whether the respawn point changed, and the sleep result.
-    pub(super) fn agent_sleep_at(&mut self, name: &str, pos: IVec3) -> (bool, Result<(), String>) {
-        let Some((foot, head, rest)) = self.bed_rules(pos) else { return (false, Err("not looking at a bed".into())) };
-        let Some(bot) = self.agents.players.get_mut(name) else { return (false, Err("no such player".into())) };
-        let agent = &mut bot.agent;
-        let straw = is_straw(self.world.get_block(foot));
-        let changed = !straw && agent.session.spawn_bed != Some(foot);
-        if !straw {
-            agent.session.spawn_angle = agent.session.look_angle();
-            agent.session.spawn_bed = Some(foot);
-            agent.session.spawn_point = None;
-            agent.session.spawn_anchor = None;
-        }
-        let at = match rest {
-            Ok(at) => at,
-            Err(e) => return (changed, Err(e.into())),
-        };
-        agent.session.begin_sleep(head, at);
-        agent.session.stats.award(sleep_stat(straw));
-        agent.previous_pos = at;
-        agent.remaining = 0;
-        self.occupy_straw_bed(head, at);
-        (changed, Ok(()))
-    }
-
-    /// Agent `name` (a controller seat or LAN guest) uses the bed at `pos`:
-    /// beds explode outside the Overworld, otherwise [`Self::agent_sleep_at`].
-    /// Returns whether they lay down and the message for their screen.
+    /// Agent `name` (a controller seat or LAN guest) uses the bed at `pos`.
+    /// Returns whether they lay down and the overlay message for their
+    /// screen.
     pub(super) fn agent_use_bed(&mut self, name: &str, pos: IVec3) -> (bool, Option<String>) {
-        if self.bed_explodes(pos) {
-            return (false, None);
-        }
-        let (changed, rest) = self.agent_sleep_at(name, pos);
-        (rest.is_ok(), bed_use_message(changed, &rest))
+        let used = self.use_bed_as(&PlayerRef::Agent(name.to_owned()), pos);
+        (matches!(used, BedUse::LayDown(_)), used.overlay().map(Into::into))
     }
 
     /// Foot, head and foot-to-head facing of the whole straw bed at `pos`;
@@ -200,20 +245,13 @@ impl Game {
         }
     }
 
-    /// Remembers a straw bed someone lies in, to break it once they leave.
-    fn occupy_straw_bed(&mut self, head: Option<BedHead>, at: DVec3) {
-        if let Some((head, _)) = head.filter(|&(head, _)| is_straw(self.world.get_block(head))) {
-            self.world.straw_sleepers_mut().push((head, at));
-        }
-    }
-
     /// `destroy_on_leave`: a straw bed nobody lies in any more falls apart.
     fn release_straw_beds(&mut self) {
-        let sleepers: Vec<DVec3> = std::iter::once(&self.session)
-            .chain(self.agents.players.values().map(|b| &b.agent.session))
-            .filter(|s| s.sleeping.is_some())
-            .map(|s| s.player.pos)
-            .collect();
+        if self.world.straw_sleepers_mut().is_empty() {
+            return;
+        }
+        let sleepers: Vec<DVec3> =
+            self.level_sessions().filter(|s| s.sleeping.is_some()).map(|s| s.player.pos).collect();
         let world = &mut self.world;
         let mut left = Vec::new();
         world.straw_sleepers_mut().retain(|&(head, at)| {
@@ -228,72 +266,146 @@ impl Game {
         }
     }
 
-    /// Advances sleep. Once every player (the host and each active, living
-    /// agent or controller player) has faded out in bed, it's morning and
-    /// the rain has stopped, as in Java with everyone needing to sleep.
-    pub(super) fn update_sleep(&mut self, dt: f64) {
-        // Anyone who woke since the last tick (a CLI player's command wakes
-        // it before the gameplay tick) stands up beside their bed first, as
-        // `LivingEntity.stopSleeping` does, before an empty straw bed breaks.
-        self.session.settle_wake(&self.world);
-        for b in self.agents.players.values_mut() {
-            b.agent.session.settle_wake(&self.world);
+    /// The host if they are in the level swapped in (not watching the End
+    /// credits, which take a player out of it), and the players with them.
+    fn level_sessions(&self) -> impl Iterator<Item = &PlayerSession> {
+        let host = (self.host_here() && self.credits.is_none()).then_some(&self.session);
+        host.into_iter().chain(self.agents.players.values().filter(|b| b.active).map(|b| &b.agent.session))
+    }
+
+    /// [`Game::level_sessions`], to change, with the level's world.
+    fn level_sessions_mut(&mut self) -> (impl Iterator<Item = &mut PlayerSession>, &crate::world::World) {
+        let host = (self.host_here() && self.credits.is_none()).then_some(&mut self.session);
+        let others = self.agents.players.values_mut().filter(|b| b.active).map(|b| &mut b.agent.session);
+        (host.into_iter().chain(others), &self.world)
+    }
+
+    /// The tick of the day, 0 to 23999.
+    fn day_tick(&self) -> u32 {
+        (self.day_time.rem_euclid(1.0) * 24_000.0).round() as u32 % 24_000
+    }
+
+    /// The Overworld's `BedRule.canSleep` (`Level.isDarkOutside`).
+    fn dark_enough_to_sleep(&self) -> bool {
+        sleep::is_dark(self.dimension, self.day_tick(), self.weather.rain_level(), self.weather.thunder_level())
+    }
+
+    /// Whether a level nobody is in still has a straw bed to break: its
+    /// sleeper left the game or the level.
+    pub(super) fn straw_bed_waits(&mut self) -> bool {
+        !self.world.straw_sleepers_mut().is_empty()
+    }
+
+    /// The sleep part of `ServerLevel.tick` for the level swapped in, then
+    /// of its players' `Player.tick`. Java runs both even while `/tick
+    /// freeze` holds the rest of the world still.
+    pub(super) fn update_sleep(&mut self) {
+        // Anyone who woke since the last tick (a jump, a hit, a command)
+        // stands up beside their bed first, as `LivingEntity.stopSleeping`
+        // does, before an empty straw bed breaks.
+        let (sessions, world) = self.level_sessions_mut();
+        sessions.for_each(|s| s.settle_wake(world));
+        let percentage = self.gamerules.int("players_sleeping_percentage");
+        let level = usize::from(super::levels::order(self.dimension));
+        let mut status = self.sleepers[level];
+        let mut deep = 0;
+        let host = (self.host_here() && self.credits.is_none()).then_some(&self.session);
+        // Java counts every player of the level but its spectators; a dead
+        // one leaves it. An unplugged controller can't reach a bed, so it
+        // doesn't hold up the night (this game's own rule).
+        let others = self.agents.players.iter().filter(|(name, b)| b.active && !self.unplugged(name));
+        let counted = host
+            .into_iter()
+            .chain(others.map(|(_, b)| &b.agent.session))
+            .filter(|s| s.mode != GameMode::Spectator && !s.vitals.is_dead());
+        let changed = status.update(counted.map(|s| {
+            deep += u32::from(s.sleep_ticks() >= sleep::SLEEP_TICKS);
+            s.sleeping.is_some()
+        }));
+        if changed
+            && self.tells_sleepers()
+            && let Some(line) = status.announcement(percentage)
+        {
+            self.tell_level(&line);
+        }
+        if status.enough_sleeping(percentage) && status.enough_deep_sleeping(percentage, deep) {
+            status.remove_all_sleepers();
+            self.pass_the_night();
+        }
+        self.sleepers[level] = status;
+        // `Player.tick`: another tick in bed, and up again once it's light
+        // out, the bed is gone, or the player can't lie there any more.
+        let dark = self.dark_enough_to_sleep();
+        let (sessions, world) = self.level_sessions_mut();
+        for s in sessions {
+            s.tick_sleep();
+            let bed = s.sleeping_bed().and_then(|head| world.get_block(head));
+            let gone = bed.is_some_and(|b| !crate::world::dismount::is_sleep_head(b));
+            if s.sleeping.is_some() && (!dark || gone || s.mode == GameMode::Spectator || s.vitals.is_dead()) {
+                s.wake(world);
+            }
         }
         self.release_straw_beds();
-        if let Some(t) = &mut self.session.sleeping {
-            *t = (*t + dt as f32).min(SLEEP_TIME);
+    }
+
+    /// Enough of the level's players sleep deeply: the Overworld's clock
+    /// goes to its next `WAKE_UP_FROM_SLEEP` marker (tick 0 of the next
+    /// day, unless it stands at one: `moveToTimeMarker`) under
+    /// `advance_time`, everyone in bed gets up (`wakeUpAllPlayers`), and
+    /// under `advance_weather` the rain stops.
+    fn pass_the_night(&mut self) {
+        let moves = self.gamerules.bool("advance_time") && self.dimension == Dimension::Overworld;
+        if moves && self.day_tick() != 0 {
+            self.day_time = 0.0;
+            self.day_count = self.day_count.saturating_add(1);
         }
-        for bot in self.agents.players.values_mut() {
-            if let Some(t) = &mut bot.agent.session.sleeping {
-                *t = (*t + dt as f32).min(SLEEP_TIME);
+        if sleep::cats_bring_gifts(self.day_tick()) {
+            let woken: Vec<_> =
+                self.level_sessions().filter(|s| s.sleeping.is_some()).map(|s| (s.id, s.player.pos)).collect();
+            for (id, pos) in woken {
+                self.mobs.entities.cat_morning_gifts(id, pos);
             }
         }
-        let anyone =
-            self.session.sleeping.is_some() || self.agents.players.values().any(|b| b.agent.session.sleeping.is_some());
-        let (asleep, players) = self.sleep_count();
-        let needed = required_sleepers(players, self.gamerules.int("players_sleeping_percentage"));
-        if !anyone || asleep < needed {
-            return;
-        }
-        if (0.5..0.96).contains(&self.day_time) {
-            if self.session.sleeping.is_some() {
-                self.mobs.entities.cat_morning_gifts(self.session.id, self.session.player.pos);
-            }
-            for bot in self.agents.players.values().filter(|b| b.agent.session.sleeping.is_some()) {
-                self.mobs.entities.cat_morning_gifts(bot.id, bot.agent.session.player.pos);
-            }
-        }
-        self.session.wake(&self.world);
-        for bot in self.agents.players.values_mut() {
-            bot.agent.session.wake(&self.world);
-        }
-        // `ServerLevel.tick` skips the night only with `advance_time` and
-        // resets the weather cycle only with `advance_weather`, while it
-        // rains (`isRaining`, the faded level).
-        if self.gamerules.bool("advance_time") {
-            self.day_time = WAKE_TIME;
-        }
+        let (sessions, world) = self.level_sessions_mut();
+        sessions.filter(|s| s.sleeping.is_some()).for_each(|s| s.wake(world));
         if self.gamerules.bool("advance_weather") && self.weather.is_raining() {
             self.weather.reset_cycle();
         }
-        self.show_popup("Good morning");
     }
 
-    /// Players asleep (faded out) and players who must sleep, the host
-    /// included, for the "waiting for others" message.
-    pub(super) fn sleep_count(&self) -> (usize, usize) {
-        let faded = |t: Option<f32>| t.is_some_and(|t| t >= SLEEP_TIME);
-        // v1.11 Track 0: a dedicated server has no host to wait for.
-        let host = self.has_host();
-        let mut counts =
-            ((host && faded(self.session.sleeping)) as usize, (host && !self.session.vitals.is_dead()) as usize);
-        for (name, bot) in &self.agents.players {
-            if bot.active && !bot.agent.session.vitals.is_dead() && !self.unplugged(name) {
-                counts.0 += faded(bot.agent.session.sleeping) as usize;
-                counts.1 += 1;
+    /// `ServerPlayer.disconnect` for everyone still in the world as it
+    /// closes: whoever lies in a bed gets up before the last save, which
+    /// also breaks a straw bed.
+    pub(super) fn get_everyone_up(&mut self) {
+        self.get_level_up();
+        for i in 0..self.levels.len() {
+            self.with_level(i, Self::get_level_up);
+        }
+    }
+
+    fn get_level_up(&mut self) {
+        let (sessions, world) = self.level_sessions_mut();
+        sessions.for_each(|s| s.wake(world));
+        self.release_straw_beds();
+    }
+
+    /// Whether to tell a level who is asleep: Java doesn't in a world with
+    /// nobody else to wait for (`isSingleplayer` and not published). Here
+    /// split-screen players and agents are company too.
+    fn tells_sleepers(&self) -> bool {
+        self.server.is_some() || self.lan.host.is_some() || self.online_bots().next().is_some()
+    }
+
+    /// An overlay message for every player of the level swapped in.
+    fn tell_level(&mut self, line: &str) {
+        if self.host_here() && self.credits.is_none() {
+            self.show_popup(line);
+        }
+        for (name, _) in self.agents.players.iter().filter(|(_, b)| b.active) {
+            if !self.pads.show_overlay(name, line) {
+                self.lan.show_overlay(name, line);
             }
         }
-        counts
     }
 
     /// Where to respawn: on the bed last slept in if it's still there,
@@ -347,48 +459,21 @@ fn sleep_stat(straw: bool) -> Custom {
     if straw { Custom::SleepInStrawBed } else { Custom::SleepInBed }
 }
 
+/// `Hud.extractSleepOverlay` over a player's view, and how to get up
+/// (Java's Leave Bed button). Returns whether anything was drawn.
+pub(super) fn sleep_ui(ui: &mut Ui, session: &PlayerSession, hint: &str) -> bool {
+    let Some(colour) = sleep::overlay_colour(session.sleep_ticks(), u32::from(session.waking)) else { return false };
+    let (sw, sh) = ui.size();
+    ui.rect(0.0, 0.0, sw, sh, colour);
+    if session.sleeping.is_some() {
+        ui.text(((sw - Ui::text_width(hint)) / 2.0).floor(), (sh / 2.0 + 4.0).floor(), hint, WHITE);
+    }
+    true
+}
+
 pub(super) fn is_straw(b: Option<Block>) -> bool {
     b.is_some_and(|b| straw_bed::decode(b.0).is_some())
 }
 
-fn required_sleepers(players: usize, percentage: i32) -> usize {
-    if players == 0 {
-        return 0;
-    }
-    let percent = percentage.max(0) as usize;
-    (players.saturating_mul(percent).div_ceil(100)).max(1)
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sleeping_only_at_night_or_in_rain() {
-        assert!(!can_sleep(0.25, false), "noon");
-        assert!(can_sleep(0.75, false), "midnight");
-        assert!(can_sleep(0.25, true), "rain");
-        assert!(!can_sleep(WAKE_TIME, false), "waking up doesn't allow another sleep");
-    }
-
-    #[test]
-    fn bed_use_message_reports_sleep_errors_and_respawn_changes() {
-        assert_eq!(
-            bed_use_message(true, &Err("You can only sleep at night".into())),
-            Some("You can only sleep at night".into())
-        );
-        assert_eq!(bed_use_message(true, &Ok(())), Some("Respawn point set".into()));
-        assert_eq!(bed_use_message(false, &Ok(())), None);
-        assert_eq!(bed_use_message(false, &Err("sleep failed".into())), Some("sleep failed".into()));
-    }
-
-    #[test]
-    fn sleeping_percentage_rounds_up_and_always_needs_one() {
-        assert_eq!(required_sleepers(3, 100), 3);
-        assert_eq!(required_sleepers(3, 50), 2);
-        assert_eq!(required_sleepers(10, 1), 1);
-        assert_eq!(required_sleepers(10, 0), 1);
-        assert_eq!(required_sleepers(3, 101), 4);
-        assert_eq!(required_sleepers(0, 100), 0);
-    }
-}
+mod tests;

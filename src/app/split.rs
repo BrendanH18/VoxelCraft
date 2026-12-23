@@ -902,17 +902,12 @@ impl Game {
                 self.mods_hud_ui(&mut ui, name, || hud.dial);
             }
         }
-        if let Some(t) = a.sleeping {
-            // Falling asleep fades the view out, then waits for everyone.
-            let k = (t / super::bed::SLEEP_TIME).min(1.0);
-            ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.02, 0.97 * k]);
-            let (asleep, players) = self.sleep_count();
-            if k >= 1.0 && asleep < players {
-                let msg = format!("{asleep}/{players} players sleeping");
-                ui.text(((sw - Ui::text_width(&msg)) / 2.0).floor(), (sh / 2.0 - 10.0).floor(), &msg, WHITE);
-                let hint = if self.pads.seated(name) { "Press A to leave the bed" } else { "Waiting for others" };
-                ui.text(((sw - Ui::text_width(hint)) / 2.0).floor(), (sh / 2.0 + 4.0).floor(), hint, WHITE);
-            }
+        // v1.14 Track 4: the sleep overlay, with the player's message over it.
+        let hint = if self.pads.seated(name) { "Press A to leave the bed" } else { "Waiting for others" };
+        if super::bed::sleep_ui(&mut ui, &a.session, hint)
+            && let Some(msg) = pad.message
+        {
+            ui.text(((sw - Ui::text_width(msg)) / 2.0).floor(), (sh - 36.0).floor(), msg, WHITE);
         }
         // v1.5 Track 5: Java's toasts draw over every screen, and go with the HUD.
         if self.show_hud

@@ -576,6 +576,9 @@ struct Game {
     /// v1.12 Track 1: every level's players as one server's
     /// ([`across_levels`]).
     across: across_levels::Across,
+    /// v1.14 Track 4: each dimension's sleepers (`ServerLevel.sleepStatus`),
+    /// in [`levels::order`].
+    sleepers: [voxelcraft::simulation::sleep::SleepStatus; 3],
     /// v1.0 final F11: the host's pearl landed in another level (its
     /// dimension and where): the host goes there after the levels tick.
     pearl_trip: Option<(Dimension, DVec3)>,
@@ -719,6 +722,7 @@ impl App {
         game.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
         // v1.6 Track 5: the leave scores before the save.
         game.track_scores();
+        game.get_everyone_up();
         game.close_mods();
         game.save();
         let options_error = game.save_settings().err();
@@ -1347,6 +1351,7 @@ impl ApplicationHandler for App {
         {
             game.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
             game.track_scores();
+            game.get_everyone_up();
             game.close_mods();
             game.save();
             // Already logged; the game is closing, so there's no screen to show it on.
@@ -2862,6 +2867,8 @@ impl Game {
                 Some(b) if voxelcraft::world::workstations::lectern(b.0).is_some_and(|(_, book, _)| book) => {
                     self.open_lectern(p);
                 }
+                // v1.14 Track 4: a bed is slept in, by a player beside it.
+                Some(b) if b.is_bed() || bed::is_straw(Some(b)) => self.use_bed(p),
                 // v1.0 R17c: a sign opens its front's editor.
                 Some(_) if self.world.sign_at(p).is_some() => {
                     self.open_sign_editor(p, true);
