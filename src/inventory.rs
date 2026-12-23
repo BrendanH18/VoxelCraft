@@ -516,7 +516,7 @@ impl Stack {
             Some(glint) => glint,
             None => {
                 let item = self.item.has_glint() && !self.removes("enchantment_glint_override");
-                !self.enchants.is_empty() || item || self.lodestone.is_some()
+                !self.active_enchants().is_empty() || item || self.lodestone.is_some()
             }
         }
     }

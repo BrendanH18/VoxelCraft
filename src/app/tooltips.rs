@@ -177,6 +177,7 @@ mod tests {
         assert_eq!(beside((100.0, 290.0), (400.0, 300.0), 60.0, 30.0), (112.0, 267.0));
         assert_eq!(beside((20.0, 100.0), (60.0, 300.0), 60.0, 30.0).0, 4.0);
     }
+
     /// `Tooltip.toCharSequence`: an item's title and its other lines wrap at
     /// 170 pixels, a blank line stays, and the gap comes under the whole
     /// title; with `split_lines` off nothing wraps.
@@ -199,6 +200,7 @@ mod tests {
         let (whole, rows) = shown("stick[tooltip_display={split_lines:false}]");
         assert_eq!((whole, rows), (vec![title.to_owned(), String::new(), "Sharp".to_owned()], 1));
     }
+
     /// `RecipeButton.createTooltip` and `GhostSlots.getTooltip`: the whole
     /// tooltip of what a recipe makes or needs, and the button's own line.
     #[test]

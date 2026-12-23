@@ -1769,8 +1769,10 @@ impl Item {
     /// Java's `DataComponents.ENCHANTMENT_GLINT_OVERRIDE`: drawn with the
     /// enchantment glint though it carries no enchantment.
     pub fn has_glint(self) -> bool {
-        matches!(self, Item::ENCHANTED_GOLDEN_APPLE | Item::EXPERIENCE_BOTTLE | Item::WRITTEN_BOOK)
-            || self == crate::entity::wither::NETHER_STAR
+        matches!(
+            self,
+            Item::ENCHANTED_GOLDEN_APPLE | Item::ENCHANTED_BOOK | Item::EXPERIENCE_BOTTLE | Item::WRITTEN_BOOK
+        ) || self == crate::entity::wither::NETHER_STAR
             || self == crate::entity::crystal::END_CRYSTAL
             || crate::mods::content::item_type(self).is_some_and(|t| t.def.glint)
     }

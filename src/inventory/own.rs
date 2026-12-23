@@ -431,6 +431,20 @@ impl Rarity {
         Self::ALL[self as usize].1
     }
 
+    /// The item's in Java's item defaults. A goat horn of any sound and an
+    /// ominous bottle of any strength is one item there and several here.
+    fn of_item(item: Item) -> Self {
+        if crate::content::goat_horn::instrument(item).is_some()
+            || crate::world::trial::ominous_amplifier(item).is_some()
+        {
+            return Rarity::Uncommon;
+        }
+        let id = crate::content::advanced_tooltip::item_java_id(item);
+        let rarity = defaults().components.get(&id).and_then(|c| c.get("rarity"));
+        let named = |json: &String| Self::ALL.iter().find(|(_, name)| *name == json.trim_matches('"'));
+        rarity.and_then(named).map_or(Rarity::Common, |(rarity, _)| *rarity)
+    }
+
     /// `Rarity.color`.
     pub fn color(self) -> u32 {
         match self {
@@ -1559,7 +1573,7 @@ impl Stack {
             i if i.is_rare() => Rarity::Rare,
             i if i.is_uncommon() => Rarity::Uncommon,
             _ if crate::content::banner_patterns::is_ominous(self) => Rarity::Uncommon,
-            _ => Rarity::Common,
+            i => Rarity::of_item(i),
         });
         if self.active_enchants().is_empty() {
             return base;

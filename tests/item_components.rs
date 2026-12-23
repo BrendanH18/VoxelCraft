@@ -651,3 +651,58 @@ fn creative_players_keep_their_use_remainders_off() {
     }
     assert!(s.inventory.slots.iter().flatten().all(|s| s.item != Item::BOWL), "`hasInfiniteMaterials`");
 }
+
+/// Every item against its Java 26.4.1 defaults (the data generator's item
+/// reports): the colour of its name, its shimmer, stack size and durability.
+#[test]
+fn items_have_javas_rarity_glint_stack_size_and_durability() {
+    use std::collections::HashMap;
+    let text = include_str!("fixtures/java/26.4.1/default_components.json");
+    let defaults: serde_json::Value = serde_json::from_str(text).unwrap();
+    let of = |component: &str| {
+        let mut found = HashMap::new();
+        for group in defaults["components"][component].as_array().unwrap() {
+            for item in group["items"].as_array().unwrap() {
+                found.insert(item.as_str().unwrap().to_owned(), group["value"].to_string());
+            }
+        }
+        found
+    };
+    let all = [of("rarity"), of("enchantment_glint_override"), of("max_stack_size"), of("max_damage")];
+    // Every item by its Java id, and those with several numbers here.
+    let names = &voxelcraft::java_registry::registry_names()["items"];
+    let known = names.as_object().unwrap().iter().filter_map(|(id, english)| {
+        let item = voxelcraft::java_registry::item(id, english.as_str().unwrap())?;
+        Some((id.clone(), item))
+    });
+    let every = Item::all_items().map(|item| {
+        let id = if voxelcraft::content::goat_horn::instrument(item).is_some() {
+            "goat_horn".into()
+        } else if voxelcraft::world::trial::ominous_amplifier(item).is_some() {
+            "ominous_bottle".into()
+        } else {
+            voxelcraft::content::advanced_tooltip::item_java_id(item)
+        };
+        (id, item)
+    });
+    let mut wrong = Vec::new();
+    for (id, item) in known.chain(every) {
+        if names.get(&id).is_none() {
+            wrong.push(format!("{id}: not Java's"));
+        }
+        let stack = Stack::new(item, 1);
+        let ours = [
+            format!("\"{}\"", stack.rarity().name()),
+            stack.has_foil().to_string(),
+            stack.max().to_string(),
+            stack.durability().map_or("none".into(), |n| n.to_string()),
+        ];
+        for ((java, ours), none) in all.iter().zip(ours).zip(["\"common\"", "false", "64", "none"]) {
+            let java = java.get(&id).map_or(none, String::as_str);
+            if java != ours {
+                wrong.push(format!("{id}: {ours}, Java {java}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
