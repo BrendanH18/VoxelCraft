@@ -343,13 +343,6 @@ impl Game {
         if self.death.is_open() || self.credits.is_some() {
             return;
         }
-        if self.console.open {
-            self.console.clear_suggestions();
-            self.console.leave(true, self.settings.chat.drafts);
-            self.console.open = false;
-            self.console.scroll = 0;
-            self.console.new_since_scroll = false;
-        }
         self.open_menu_screen(DebugOptions::default());
     }
 

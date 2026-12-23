@@ -121,6 +121,7 @@ mod title;
 mod tooltips;
 mod view;
 mod weather;
+mod window_focus;
 // v1.7 Track 5: the world border's wall and warning.
 mod wither;
 mod world_border;
@@ -473,6 +474,8 @@ struct Game {
     /// The window has had keyboard focus at some point (losing focus only
     /// pauses after that, not when the game starts in the background).
     had_focus: bool,
+    /// Another window has the keyboard, so the mouse is its own too.
+    away: bool,
     settings: settings::Settings,
     /// v1.5 Track 6 (DEF-04): the players' skins.
     skins: skins::Skins,
@@ -1147,27 +1150,8 @@ impl ApplicationHandler for App {
                 game.trade_dragged();
                 game.screen_drag_moved();
             }
-            WindowEvent::Focused(true) => game.had_focus = true,
+            WindowEvent::Focused(focused) => game.focus_changed(focused),
             WindowEvent::ModifiersChanged(m) => game.modifiers = m.state(),
-            WindowEvent::Focused(false) => {
-                // Like Minecraft: switching away pauses (not in scripted runs).
-                game.debug.let_go();
-                if game.had_focus
-                    && game.settings.pause_on_lost_focus
-                    && game.settings_path.is_some()
-                    && !game.menu.is_open()
-                    && !game.session.vitals.is_dead()
-                {
-                    game.open_menu();
-                } else {
-                    game.set_grab(false);
-                    game.keys.clear();
-                    game.body.left_held = false;
-                    game.body.right_held = false;
-                    game.jump_pressed = false;
-                    game.body.mine_pressed = false;
-                }
-            }
             WindowEvent::KeyboardInput { event, .. } => {
                 let PhysicalKey::Code(code) = event.physical_key else { return };
                 // v1.14 Track 9: the screenshot, fullscreen and debug keys
@@ -1486,6 +1470,8 @@ impl Game {
     }
 
     fn set_grab(&mut self, grab: bool) {
+        // `MouseHandler.grabMouse` wants the window active.
+        let grab = grab && !self.away;
         let Some(renderer) = self.renderer.get_mut() else {
             self.mouse_grabbed = grab;
             return;
@@ -3273,6 +3259,7 @@ impl Game {
         self.audio.pause_instances(paused);
         self.respawn_if_due();
         self.sync_death_screen();
+        self.yield_console();
         self.update_bed_screen();
         self.track_bundle_hover();
         let elapsed = now - self.last_frame;

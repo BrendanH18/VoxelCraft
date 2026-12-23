@@ -3661,7 +3661,7 @@ impl Game {
         let was_open = self.inventory_open;
         self.inventory_open = snapshot["open"] == true;
         if self.inventory_open != was_open {
-            self.set_grab(!self.inventory_open && !self.menu.is_open());
+            self.mouse_after_screen();
             self.body.left_held = false;
             self.body.right_held = false;
             self.keys.clear();

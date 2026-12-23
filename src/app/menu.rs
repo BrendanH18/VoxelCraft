@@ -443,6 +443,7 @@ impl Game {
         }
         self.menu.close();
         self.menu.open(screen);
+        self.interrupt_console();
         self.clock.advance(std::time::Duration::ZERO, true);
         self.previous_eye = self.session.player.eye();
         self.mobs.entities.snapshot_positions();
@@ -463,7 +464,7 @@ impl Game {
         // A hidden/minimized window may not have redrawn while paused. Do
         // not charge that elapsed wall time on resume.
         self.last_frame = std::time::Instant::now();
-        self.set_grab(true);
+        self.mouse_after_screen();
     }
 
     /// A key press while a menu is open.

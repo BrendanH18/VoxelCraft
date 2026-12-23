@@ -382,7 +382,38 @@ impl Game {
         self.console.scroll = 0;
         self.console.new_since_scroll = false;
         // The death screen under it needs the mouse.
-        self.set_grab(!self.session.vitals.is_dead());
+        self.mouse_after_screen();
+    }
+
+    /// Another screen takes the chat's place (`Gui.setScreen`): what was
+    /// typed becomes the draft.
+    pub(super) fn interrupt_console(&mut self) {
+        if self.console.open {
+            self.console.leave(true, self.settings.chat.drafts);
+            self.console.in_bed = false;
+            self.console.confirm = None;
+            self.close_console();
+        }
+    }
+
+    /// Once a frame: a menu or container that opened by itself, a mod's or
+    /// a LAN host's, has taken the chat's place.
+    pub(super) fn yield_console(&mut self) {
+        if self.menu.is_open() || self.inventory_open {
+            self.interrupt_console();
+        }
+    }
+
+    /// Enter: the line goes out, and the chat stays open for the next.
+    pub(super) fn send_console_line(&mut self) {
+        self.console.clear_suggestions();
+        // `InBedChatScreen` empties its input (`ChatScreen.keyPressed`).
+        let next = if self.console.in_bed { "" } else { "/" };
+        let input = std::mem::replace(&mut self.console.input, next.into());
+        self.console.history_index = None;
+        self.console.unsent = None;
+        self.console.restored = None;
+        self.submit_line(input);
     }
 
     /// Enter in the console: chat, or a command as the host.
@@ -523,14 +554,7 @@ impl Game {
                 self.console.leave(false, self.settings.chat.drafts);
                 self.close_console();
             }
-            KeyCode::Enter | KeyCode::NumpadEnter => {
-                self.console.clear_suggestions();
-                let input = std::mem::replace(&mut self.console.input, "/".into());
-                self.console.history_index = None;
-                self.console.unsent = None;
-                self.console.restored = None;
-                self.submit_line(input);
-            }
+            KeyCode::Enter | KeyCode::NumpadEnter => self.send_console_line(),
             // `ChatScreen.keyPressed`: Backspace drops a whole draft.
             KeyCode::Backspace if self.console.is_draft() => {
                 self.console.input.clear();

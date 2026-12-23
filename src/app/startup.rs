@@ -674,6 +674,7 @@ impl Game {
             pack_records: Vec::new(),
             system_toast: None,
             had_focus: false,
+            away: false,
             settings,
             // v1.5 Track 6 (DEF-04): the data folder's skins folder,
             // or `--skin` for this session.
