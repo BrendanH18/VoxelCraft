@@ -163,6 +163,21 @@ fn a_burning_stand_has_no_flames_in_its_own_eyes() {
     assert_eq!(w.drawn_through(Some(Key::Decor(0))), bare);
 }
 
+/// Nor the item in a frame.
+#[test]
+fn a_frame_takes_its_item_out_of_its_own_view() {
+    let mut w = World::new("frame");
+    w.game.mobs.entities.mobs.clear();
+    let bare = w.drawn_through(None);
+    let mut frame = Decor::dispensed_stand((HOST + DVec3::X * 2.0).floor().as_ivec3(), 0.0);
+    (frame.kind, frame.facing) = (voxelcraft::entity::decor::Kind::Frame { glow: false }, IVec3::X);
+    frame.item = Some(Stack::new(voxelcraft::item::Item::DIAMOND, 1));
+    w.game.mobs.entities.decor.push(frame);
+    let shown = w.drawn_through(None);
+    assert!(shown[0] > bare[0] && shown[1] > bare[1]);
+    assert_eq!(w.drawn_through(Some(Key::Decor(0))), bare);
+}
+
 /// `Hud.getVehicleMaxHearts`: every living vehicle has its hearts, half its
 /// greatest health rounded, thirty at the most.
 #[test]
