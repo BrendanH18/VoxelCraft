@@ -332,6 +332,30 @@ fn a_cod_swings_its_tail_and_lies_on_its_side_out_of_water() {
     assert!(up.y.abs() < 1e-4 && up.x.abs() > 0.99, "on its side: {up}");
 }
 
+/// `FrogModel.setupAnim`: the throat is there only while the frog croaks,
+/// swelling by `FROG_CROAK`, and the tongue shoots out by `FROG_TONGUE`.
+#[test]
+fn a_frog_s_throat_swells_and_its_tongue_shoots_out() {
+    let throat = frog::FROG_BONES[frog::part::CROAKING_BODY].boxes;
+    let tongue = frog::FROG_BONES[frog::part::TONGUE].boxes;
+    let mut m = mob(MobKind::Frog);
+    (m.in_water, m.tick_count) = (false, 100);
+    let size = |m: &Mob, boxes| {
+        let p = water_mobs::pose(m, 0.0, 0.0);
+        mob_skins::find(&p, boxes)
+            .map(|i| Vec3::new(p[i].stretch.x_axis.x, p[i].stretch.y_axis.y, p[i].stretch.z_axis.z))
+    };
+    assert_eq!(size(&m, throat), None);
+    assert_eq!(size(&m, tongue), Some(Vec3::ONE));
+    // Half a second in: halfway from (1, 1, 1) to (1.3, 2.1, 1.6).
+    m.anim.water.croak = Some(90);
+    assert!(size(&m, throat).unwrap().abs_diff_eq(Vec3::new(1.15, 1.55, 1.3), 2e-3));
+    // 0.15 s in: four fifths of the way from (1, 1, 1) to (0.5, 1, 5).
+    m.anim.water.croak = None;
+    m.anim.water.tongue = Some(97);
+    assert!(size(&m, tongue).unwrap().abs_diff_eq(Vec3::new(0.6, 1.0, 4.2), 5e-3));
+}
+
 /// The egg belly shows only while a turtle carries eggs, and lifts it a
 /// pixel (`AdultTurtleModel`).
 #[test]

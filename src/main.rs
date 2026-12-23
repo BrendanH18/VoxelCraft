@@ -443,7 +443,8 @@ voxelcraft [options]
                     tropical fish's variety (kob:orange:white), axolotl,x,y,z
                     [,baby],lucy|wild|gold|cyan|blue|dead its colour or its
                     playing dead, pufferfish,x,y,z,half|puffed, glow_squid,
-                    x,y,z,dark and turtle,x,y,z,egg
+                    x,y,z,dark, turtle,x,y,z,egg and
+                    frog,x,y,z,temperate|cold|warm|croaking
   --wait <secs>     with --screenshot: keep simulating this long first
   --animation-time <secs>  hold the animation clock (idle animations, clouds, water) at this time, for comparable captures
   --still-mobs      landed mobs stop moving and face the starting camera, for comparable captures
