@@ -101,4 +101,6 @@ pub(super) fn from_server(level_type: &str, settings: &Value) -> Result<WorldKin
 }
 
 #[cfg(test)]
+mod superflat;
+#[cfg(test)]
 mod tests;

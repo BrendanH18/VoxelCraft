@@ -25,15 +25,15 @@ import json
 import sys
 from pathlib import Path
 
-from extract_java_feature_fixtures import strip, strings
+from extract_java_feature_fixtures import strings, strip
 
 # `GenerationStep.Decoration`: the steps a flat world leaves to its
 # structures (`UNDERGROUND_STRUCTURES`, `SURFACE_STRUCTURES`).
 SKIPPED_STEPS = (3, 4)
 # `adjustGenerationSettings`' own.
 LAKES = ("lake_lava_underground", "lake_lava_surface")
-# Placed for `VoidStartPlatformFeature`, and an Overworld biome's mark.
-VOID, MARK = "void_start_platform", "ore_coal_upper"
+# A biome of no dimension, which flat worlds have besides the Overworld's.
+VOID = "the_void"
 KINDS = {"placed": "placed_feature", "configured": "feature", "providers": "block_state_provider"}
 
 
@@ -44,11 +44,8 @@ def extract(data, known):
     def exists(kind, name):
         return (data / "worldgen" / kind / f"{name}.json").is_file()
 
-    steps = {}
-    for path in sorted((data / "worldgen/biome").glob("*.json")):
-        features = strip(json.loads(path.read_text())).get("features", [])
-        if any(name in (MARK, VOID) for step in features for name in step):
-            steps[path.stem] = features
+    biomes = [strip(b) for b in read("tags/worldgen/biome/is_overworld.json")["values"]] + [VOID]
+    steps = {biome: strip(read(f"worldgen/biome/{biome}.json")).get("features", []) for biome in sorted(biomes)}
     roots = {f for features in steps.values() for i, s in enumerate(features) if i not in SKIPPED_STEPS for f in s}
 
     tables = {table: {} for table in KINDS}

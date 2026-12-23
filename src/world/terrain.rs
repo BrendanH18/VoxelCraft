@@ -546,6 +546,14 @@ impl super::mineshaft::ShaftTerrain for Generator {
     fn lowest_y(&self) -> i32 {
         Generator::lowest_y(self)
     }
+
+    fn flat_ground(&self) -> Option<i32> {
+        self.flat.as_ref().map(|f| f.column().height)
+    }
+
+    fn flat_fluid(&self, lo: i32, hi: i32) -> bool {
+        self.flat.as_ref().is_some_and(|f| (lo..=hi).any(|y| f.layer(y).is_fluid()))
+    }
 }
 
 impl Generator {

@@ -68,6 +68,10 @@ pub struct Piece {
     /// v1.0 final F5: generation 7 places Java's chest minecarts
     /// (`MineShaftCorridor.createChest`) instead of plain chests.
     carts: bool,
+    /// v1.14 Track 14: the highest block of a flat world's land. What of
+    /// the piece is over it is left as air (`StructurePiece.isInterior`,
+    /// `MineShaftPiece.isSupportingBox`): in thin land, all of it.
+    ground: Option<i32>,
 }
 
 impl Oriented for Piece {
@@ -126,6 +130,7 @@ impl Builder {
                 incoming: facing,
                 mesa: false,
                 carts: false,
+                ground: None,
             });
         }
         if roll >= 70 {
@@ -146,6 +151,7 @@ impl Builder {
                 incoming: facing,
                 mesa: false,
                 carts: false,
+                ground: None,
             });
         }
         let want = self.rng.below(3) as i32 + 2;
@@ -170,6 +176,7 @@ impl Builder {
                 incoming: facing,
                 mesa: false,
                 carts: false,
+                ground: None,
             });
         }
         None
@@ -458,6 +465,7 @@ impl Mineshaft {
             incoming: Facing::South,
             mesa: false,
             carts: false,
+            ground: None,
         };
         let mut b = Builder { rng, pieces: vec![room], start, entrances: Vec::new() };
         b.add_children(0);
@@ -500,6 +508,17 @@ pub trait ShaftTerrain {
     fn lowest_y(&self) -> i32 {
         super::chunk::WORLD_MIN_Y
     }
+    /// v1.14 Track 14: the highest block of a flat world's land
+    /// (`OCEAN_FLOOR_WG` less one).
+    fn flat_ground(&self) -> Option<i32> {
+        None
+    }
+    /// v1.14 Track 14: whether a flat world has a fluid layer between two
+    /// heights, which keeps pieces out of it
+    /// (`MineShaftPiece.isInInvalidLocation`).
+    fn flat_fluid(&self, _lo: i32, _hi: i32) -> bool {
+        false
+    }
 }
 
 /// v0.16 Track E: Java's `MineshaftPieces` generation over Java's random
@@ -532,6 +551,7 @@ impl JavaBuilder {
             incoming: facing,
             mesa: self.mesa,
             carts: false,
+            ground: None,
         }
     }
 
@@ -833,7 +853,8 @@ impl Mineshafts {
             if self.java() {
                 let carts = self.generation >= super::terrain::Generation::V7;
                 let mut shaft = Mineshaft::start_java(self.seed, chunk16, t)?;
-                shaft.pieces.iter_mut().for_each(|p| p.carts = carts);
+                let ground = t.flat_ground();
+                shaft.pieces.iter_mut().for_each(|p| (p.carts, p.ground) = (carts, ground));
                 return Some(Arc::new(shaft));
             }
             let rng = Rng(hash3(chunk16.x, 0, chunk16.y, self.seed ^ SALT));
@@ -899,6 +920,9 @@ impl Mineshafts {
                 continue;
             }
             for piece in shaft.pieces.iter().filter(|p| p.bounds.intersects(&chunk) || floor_touches(p, &chunk)) {
+                if piece.ground.is_some() && t.flat_fluid(piece.bounds.min.y - 1, piece.bounds.max.y + 1) {
+                    continue;
+                }
                 let pillar = if piece.mesa { Block::DARK_OAK_LOG } else { LOG };
                 Paint { blocks: &mut *blocks, base, top, piece, open: &solid, pillar }.piece(&shaft.entrances);
             }
@@ -981,13 +1005,33 @@ impl Paint<'_, Piece> {
         hash_f(w.x, w.y, w.z, self.piece.variant) < p
     }
 
+    /// `StructurePiece.isInterior`: under the ground, which land of noise is
+    /// taken to be over every piece.
+    fn interior(&self, x: i32, y: i32, z: i32) -> bool {
+        self.piece.ground.is_none_or(|ground| self.piece.world(x, y, z).y < ground)
+    }
+
+    /// `MineShaftPiece.isSupportingBox`: whether a frame at `z` has a
+    /// ceiling to hold up. Only flat land asks.
+    fn holds_ceiling(&self, z: i32) -> bool {
+        self.piece.ground.is_none_or(|ground| {
+            (0..=2).all(|x| match self.get(x, 3, z) {
+                Some(b) => b != AIR,
+                None => self.piece.world(x, 3, z).y <= ground,
+            })
+        })
+    }
+
     fn cobweb(&mut self, p: f32, x: i32, y: i32, z: i32) {
-        if self.chance(x, y, z, p) {
+        if self.interior(x, y, z) && self.chance(x, y, z, p) {
             self.set(x, y, z, Block::COBWEB);
         }
     }
 
     fn set_planks(&mut self, x: i32, y: i32, z: i32) {
+        if !self.interior(x, y, z) {
+            return;
+        }
         if let Some(i) = self.cell(x, y, z) {
             let b = self.blocks[i];
             if !b.is_solid() || b.top_drop() != 0 {
@@ -1060,11 +1104,16 @@ impl Paint<'_, Piece> {
                 }
             }
             // The spawner replaces whatever the webs left in its cell.
-            self.set(1, 0, spider_spawner_z(self.piece), Block::SPAWNER);
+            let z = spider_spawner_z(self.piece);
+            if self.interior(1, 0, z) {
+                self.set(1, 0, z, Block::SPAWNER);
+            }
         }
         for s in 0..self.piece.sections {
             let z = 2 + s * 5;
-            self.support(z);
+            if self.holds_ceiling(z) {
+                self.support(z);
+            }
             self.cobweb(0.1, 0, 2, z - 1);
             self.cobweb(0.1, 2, 2, z - 1);
             self.cobweb(0.1, 0, 2, z + 1);
@@ -1104,11 +1153,14 @@ impl Paint<'_, Piece> {
                 self.set_planks(x, -1, z);
             }
         }
-        self.column_down(0, -1, 2);
-        self.column_down(2, -1, 2);
-        if self.piece.sections > 1 {
-            self.column_down(0, -1, end - 2);
-            self.column_down(2, -1, end - 2);
+        // `placeDoubleLowerOrUpperSupport` starts from the floor's planks.
+        if self.interior(0, -1, 0) {
+            self.column_down(0, -1, 2);
+            self.column_down(2, -1, 2);
+            if self.piece.sections > 1 {
+                self.column_down(0, -1, end - 2);
+                self.column_down(2, -1, end - 2);
+            }
         }
         if self.piece.has_rails {
             let shape = if matches!(self.piece.facing, Facing::East | Facing::West) {
@@ -1166,7 +1218,8 @@ impl Paint<'_, Piece> {
     }
 
     fn pillar(&mut self, x: i32, y0: i32, z: i32, y1: i32) {
-        if self.get(x, y1 + 1, z) != Some(AIR) {
+        let over = self.piece.ground.is_none_or(|ground| self.piece.world(x, y1 + 1, z).y <= ground);
+        if self.get(x, y1 + 1, z).map_or(over, |b| b != AIR) {
             let planks = self.planks();
             self.fill(x, y0, z, x, y1, z, planks);
         }

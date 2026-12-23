@@ -244,7 +244,7 @@ impl Generator {
             return ChunkData::Uniform(b);
         }
         let mut blocks = ChunkData::new_dense(Block::AIR);
-        for (y, level) in blocks.chunks_exact_mut(AREA).enumerate() {
+        for (y, level) in blocks.as_chunks_mut::<AREA>().0.iter_mut().enumerate() {
             let b = flat.layer(base.y + y as i32);
             if b != Block::AIR {
                 level.fill(b);
@@ -333,10 +333,14 @@ impl Generator {
                         let p = c.at(*chunk) - base;
                         if (0..CHUNK_SIZE_I).contains(&p.x) && (0..CHUNK_SIZE_I).contains(&p.z) {
                             canvas.change(p, c.was, c.now);
+                            if c.stands() {
+                                canvas.standing.push(p);
+                            }
                         }
                     }
                 }
             }
+            canvas.drop_unsupported();
             canvas.mend_double_plants();
             if flat.freezes {
                 canvas.freeze(self, flat.biome);
@@ -363,20 +367,20 @@ impl Generator {
         biome.temperature() - (y - self.snow_level()).max(0) as f32 * 0.05 / 40.0 < 0.15
     }
 
-    /// Where fluids of a flat world's chunk start to flow: its springs, and
-    /// what stands beside a geode's crack.
+    /// Where fluids of a flat world's chunk start to flow: its springs, what
+    /// stands beside a geode's crack, and the fountains of strongholds.
     pub(in crate::world) fn flat_ticks(&self, cpos: IVec3) -> Vec<IVec3> {
         let Some(flat) = self.flat.as_ref() else { return Vec::new() };
+        let mut ticks = self.strongholds.fountains(self, cpos);
         if flat.has_features() {
             let column = self.flat_finished(flat, IVec2::new(cpos.x, cpos.z));
-            return column.ticks.iter().filter(|p| chunk_of(**p) == cpos).copied().collect();
+            ticks.extend(column.ticks.iter().filter(|p| chunk_of(**p) == cpos));
+        } else if !flat.early_features.is_empty() {
+            let near = java_chunks_near(IVec2::new(cpos.x, cpos.z));
+            let built = flat.early.get_all(&near, |c| Arc::new(self.decorate_flat(flat, c, Pass::Early)));
+            ticks.extend(built.iter().flat_map(|d| &d.ticks).filter(|p| chunk_of(**p) == cpos));
         }
-        if flat.early_features.is_empty() {
-            return Vec::new();
-        }
-        let near = java_chunks_near(IVec2::new(cpos.x, cpos.z));
-        let built = flat.early.get_all(&near, |c| Arc::new(self.decorate_flat(flat, c, Pass::Early)));
-        built.iter().flat_map(|d| &d.ticks).filter(|p| chunk_of(**p) == cpos).copied().collect()
+        ticks
     }
 
     /// `MinecraftServer.setInitialSpawn`: the first Java chunk of a spiral of
@@ -473,12 +477,14 @@ struct Canvas {
     tops: Box<[i16; AREA]>,
     /// Where halves of double plants went.
     halves: Vec<IVec3>,
+    /// What stood on the block under it as its own chunk's features left it.
+    standing: Vec<IVec3>,
 }
 
 impl Canvas {
     fn new(ground: Arc<GroundColumn>) -> Self {
         let tops = ground.tops.clone();
-        Self { ground, changed: Default::default(), tops, halves: Vec::new() }
+        Self { ground, changed: Default::default(), tops, halves: Vec::new(), standing: Vec::new() }
     }
 
     fn get(&self, p: IVec3) -> Block {
@@ -524,6 +530,19 @@ impl Canvas {
             self.halves.push(p);
         }
         self.set(p, now);
+    }
+
+    /// Takes out what another Java chunk's feature left without a hold, from
+    /// the ground up: a flower where it spread sculk, bamboo over its fern.
+    fn drop_unsupported(&mut self) {
+        let mut standing = std::mem::take(&mut self.standing);
+        standing.sort_unstable_by_key(|p| p.y);
+        for p in standing {
+            let b = self.get(p);
+            if b != Block::AIR && !features::stays(b, self.get(p - IVec3::Y)) {
+                self.set(p, if b.holds_water() { Block::WATER } else { Block::AIR });
+            }
+        }
     }
 
     /// Takes out a half of a double plant whose other half another Java

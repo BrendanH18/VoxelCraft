@@ -59,8 +59,8 @@ pub(super) enum Pass {
 
 /// A placed feature, its pass and how far its blocks reach from the
 /// origin its placement gives: across, up and down.
-struct Entry {
-    name: &'static str,
+pub(super) struct Entry {
+    pub(super) name: &'static str,
     pass: Pass,
     across: i32,
     up: i32,
@@ -72,7 +72,7 @@ const fn e(name: &'static str, pass: Pass, across: i32, up: i32, down: i32) -> E
 }
 
 /// In Java's order within each pass (the biomes' lists).
-const ENTRIES: &[Entry] = &[
+pub(super) const ENTRIES: &[Entry] = &[
     e("sulfur_pool", Pass::Early, 9, 5, 9),
     e("large_dripstone", Pass::Early, 33, 64, 64),
     e("ice_spike", Pass::Early, 4, 56, 260),

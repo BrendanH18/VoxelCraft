@@ -983,6 +983,17 @@ impl Strongholds {
         }
     }
 
+    /// v1.14 Track 14: the water of the fountains in chunk `cpos`, which
+    /// `placeBlock` sets flowing. Rooms in thin flat land have no floor to
+    /// keep it.
+    pub fn fountains(&self, biomes: &dyn RingBiomes, cpos: IVec3) -> Vec<IVec3> {
+        let base = cpos * CHUNK_SIZE_I;
+        let chunk = Bounds { min: base, max: base + IVec3::splat(CHUNK_SIZE_I - 1) };
+        let near = self.near(biomes, IVec2::new(base.x, base.z), IVec2::new(chunk.max.x, chunk.max.z));
+        let rooms = near.iter().flat_map(|s| &s.pieces).filter(|p| p.kind == Kind::RoomCrossing && p.flags == 1);
+        rooms.map(|p| p.world(5, 4, 5)).filter(|p| chunk.contains(*p)).collect()
+    }
+
     /// Chests and the silverfish spawner strongholds put in a chunk.
     pub fn features(&self, biomes: &dyn RingBiomes, cpos: IVec3) -> Vec<(IVec3, Feature)> {
         let base = cpos * CHUNK_SIZE_I;

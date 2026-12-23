@@ -239,7 +239,7 @@ impl Entities {
     /// 2×3×2 box of empty collision shapes (`hasEnoughSpace`), the trader
     /// with its 48000-tick despawn delay, `setWanderTarget(reference)` and
     /// `setHomeTo(reference, 16)`, and two llamas within 4.
-    fn spawn_trader<W: MobWorld + ?Sized>(&mut self, world: &W, reference: IVec3) -> bool {
+    pub(super) fn spawn_trader<W: MobWorld + ?Sized>(&mut self, world: &W, reference: IVec3) -> bool {
         let center = reference.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
         let Some(pos) = spot(world, center, RADIUS, MobKind::WanderingTrader, &mut self.rng) else {
             return false;
@@ -262,6 +262,10 @@ impl Entities {
                     }
                 }
             }
+        }
+        // The biome tag `without_wandering_trader_spawns` holds The Void alone.
+        if world.biome(cell.x, cell.z) == crate::world::terrain::Biome::TheVoid {
+            return false;
         }
         self.spawn(MobKind::WanderingTrader, pos);
         let trader = self.mobs.last_mut().unwrap();

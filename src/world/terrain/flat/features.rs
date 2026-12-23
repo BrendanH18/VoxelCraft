@@ -26,6 +26,7 @@ use crate::world::block::Block;
 use crate::world::chunk::{WORLD_MAX_Y, WORLD_MIN_Y, chunk_of, local_of};
 use crate::world::java_feature::{self as jf, JavaRandom, Level};
 use crate::world::noise::{Perlin, hash3};
+use crate::world::overworld_blocks as ob;
 use crate::world::precipitation::{blocks_motion, motion_blocking};
 use crate::world::structure::Rng;
 use crate::world::terrain::Generator;
@@ -65,7 +66,6 @@ impl Pass {
 
 /// A placed feature of the world.
 pub(super) struct Feature {
-    pub(super) name: &'static str,
     step: u8,
     /// Its place in the step, which with the step seeds its random stream.
     index: usize,
@@ -109,7 +109,7 @@ pub(super) fn of(settings: &FlatSettings) -> (Vec<Feature>, bool) {
                 "rooted_sulfur_spring" => {}
                 _ => {
                     let (placement, configured) = jf::flat_placed(name)?;
-                    return Some(Feature { name, step, index, placement, configured });
+                    return Some(Feature { step, index, placement, configured });
                 }
             }
             None
@@ -121,10 +121,36 @@ pub(super) fn of(settings: &FlatSettings) -> (Vec<Feature>, bool) {
 /// A block a step changed, packed: hundreds of Java chunks' are kept.
 #[derive(Clone, Copy)]
 pub(super) struct Change {
-    /// Across, up and along from the corner of the eight chunks round.
+    /// Across, along and up from the corner of the eight chunks round, and
+    /// [`STANDS`].
     at: u32,
     pub(super) was: Block,
     pub(super) now: Block,
+}
+
+/// What an ore turns a block into, and between which heights.
+type Turns = Vec<((i32, i32), Block)>;
+
+/// The change is a plant or the like that what is under it holds up.
+const STANDS: u32 = 1 << 31;
+
+/// Whether `b` can stand on `below`: `java_feature::survives` for what needs
+/// only what is under it. The lush caves' plants root in more than the game
+/// lets them be planted on, and a turned or wet dripleaf stands as the plain
+/// one does.
+pub(super) fn stays(b: Block, below: Block) -> bool {
+    use crate::world::{model_states::dripleaf_original, utilities::dripleaf_of};
+    let plain = |b: Block| {
+        let c = b.canonical();
+        if dripleaf_of(c).is_some() { ob::BIG_DRIPLEAF } else { dripleaf_original(c).unwrap_or(c) }
+    };
+    let c = plain(b);
+    if matches!(c, ob::AZALEA | ob::FLOWERING_AZALEA | ob::SMALL_DRIPLEAF | ob::BIG_DRIPLEAF | ob::BIG_DRIPLEAF_STEM)
+        && (matches!(below, Block::CLAY | ob::MOSS_BLOCK) || ob::dirt_like(below))
+    {
+        return true;
+    }
+    if c == b.canonical() { b.can_stay_on(below) } else { c.can_stay_on(plain(below)) }
 }
 
 impl Change {
@@ -136,7 +162,12 @@ impl Change {
     /// Where it is, of Java chunk `chunk`'s decoration.
     pub(super) fn at(self, chunk: IVec2) -> IVec3 {
         let bits = self.at as i32;
-        corner(chunk) + IVec3::new(bits & 63, bits >> 12, bits >> 6 & 63)
+        corner(chunk) + IVec3::new(bits & 63, bits >> 12 & 0x1FF, bits >> 6 & 63)
+    }
+
+    /// Whether it needs what its own chunk's features had under it.
+    pub(super) fn stands(self) -> bool {
+        self.at & STANDS != 0
     }
 }
 
@@ -202,7 +233,14 @@ impl Generator {
             }
             level.end_step(step);
         }
-        level.out
+        let mut out = std::mem::take(&mut level.out);
+        for c in out.changes.iter_mut().filter(|c| !c.now.is_opaque() && !stays(c.now, Block::AIR)) {
+            let below = level.get(c.at(chunk) - IVec3::Y);
+            if stays(c.now, below) {
+                c.at |= STANDS;
+            }
+        }
+        out
     }
 }
 
@@ -275,7 +313,7 @@ impl FlatLevel<'_> {
         let targets = cfg["targets"].as_array().map(Vec::as_slice).unwrap_or_default();
         // What each kind of block met turns into, and at which heights: a
         // vein meets one or two.
-        let mut met: Vec<(Block, Vec<((i32, i32), Block)>)> = Vec::new();
+        let mut met: Vec<(Block, Turns)> = Vec::new();
         let mut placed = false;
         for (low, high) in crate::world::ore::vein_columns(rng, p, size) {
             for y in low.y.max(WORLD_MIN_Y)..=high.min(WORLD_MAX_Y - 1) {
