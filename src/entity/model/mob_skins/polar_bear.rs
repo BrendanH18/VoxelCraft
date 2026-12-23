@@ -173,8 +173,13 @@ fn bear_texel(baby: bool, at: &At, c: &Cuboid) -> Rgba {
             colour = if at.row() == 3 { DEEP } else { GLINT };
         } else if at.bottom() {
             colour = SHADE;
-        } else if at.n.y.abs() < 0.5 && at.row() >= at.size.y.round() as i32 - 2 {
-            colour = if hash(at.texel[0], 2, 0xBEA3) > 0.5 { DEEP } else { SHADE };
+        } else if at.n.y.abs() < 0.5 {
+            // The belly's shade creeps up the flanks in locks, not a line.
+            let up = at.size.y.round() as i32 - 1 - at.row();
+            let lock = hash(at.texel[0] / 2, 2, 0xBEA3) * 3.0;
+            if (up as f32) < lock {
+                colour = if up == 0 { DEEP } else { SHADE };
+            }
         }
     } else {
         let rows = at.size.y.round() as i32;

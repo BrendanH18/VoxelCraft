@@ -279,3 +279,94 @@ fn only_bounded_render_fields_cross_the_wire() {
         assert_eq!(enderman.carried_block, None);
     }
 }
+
+/// v1.14 Track 12: every variant and state of the land and air mobs a host
+/// shows is what its guest draws, coat, layers, tint and pose, and ends on
+/// the guest when it ends on the host.
+#[test]
+fn land_and_air_variants_and_poses_reach_a_guest() {
+    use crate::entity::land_air_look;
+    // Both ends tick their own animations, as the game and a guest do.
+    let settle = |m: &mut Mob| {
+        for _ in 0..40 {
+            m.tick_count += 1;
+            m.tick_anim(DVec3::ZERO);
+        }
+    };
+    for (kind, looks) in [
+        (MobKind::Cat, &["persian:collar_blue", "jellie", "calico:sitting", "siamese:lying"][..]),
+        (MobKind::Ocelot, &["side"]),
+        (MobKind::Fox, &["snow", "sleeping", "snow:sitting", "crouching"]),
+        (MobKind::Parrot, &["blue", "yellow_blue:dancing", "grey:sitting"]),
+        (MobKind::Goat, &["one_horn", "no_horns", "ramming"]),
+        (MobKind::Bee, &["angry", "nectar", "angry:nectar:stung"]),
+        (MobKind::Bat, &["resting", "flying"]),
+        (MobKind::PolarBear, &["standing"]),
+        (MobKind::Panda, &["brown", "lazy:sitting", "eating", "weak:sneezing", "playful:rolling", "scared", "on_back"]),
+        (MobKind::Armadillo, &["rolled", "peeking"]),
+        (MobKind::Allay, &["holding", "dancing"]),
+        (MobKind::Sniffer, &["digging", "sniffing", "scenting", "happy"]),
+        (MobKind::HappyGhast, &["harness_lime", "harness_lime:ridden", "harness_black:ropes"]),
+        (MobKind::Wolf, &["rusty:armor", "ashen:armor_red:high", "woods:tame:armor_blue:low"]),
+    ] {
+        for baby in [false, true] {
+            let fresh = || {
+                let mut m = mob(kind);
+                m.baby = baby;
+                m
+            };
+            for look in looks {
+                let (mut host, mut guest) = (fresh(), fresh());
+                assert!(land_air_look::pose(&mut host, look).is_some(), "{kind:?} {look}");
+                let send = |host: &Mob, guest: &mut Mob| {
+                    let mut row = json!({});
+                    host.write_lan_look(&mut row, true);
+                    let bytes = Packet::State(json!({"mobs":[row]})).encode().unwrap();
+                    let Packet::State(state) = Packet::decode(&bytes[4..]).unwrap() else { panic!("expected a state") };
+                    guest.apply_lan_look(&state["mobs"][0]);
+                };
+                // Twice: a guest eases a fox's crouch from one look to the next.
+                send(&host, &mut guest);
+                send(&host, &mut guest);
+                settle(&mut host);
+                settle(&mut guest);
+                let (a, b) = (mesh(&host), mesh(&guest));
+                assert_eq!(a.skinned(), b.skinned(), "{kind:?} {look} (baby: {baby})");
+                assert_eq!(a.held_items().len(), b.held_items().len(), "{kind:?} {look}");
+                for (a, b) in a.held_items().iter().zip(b.held_items()) {
+                    assert_eq!((a.stack.item, a.transform), (b.stack.item, b.transform), "{kind:?} {look}");
+                }
+                // It is over.
+                let mut done = fresh();
+                settle(&mut done);
+                done.uuid = host.uuid;
+                send(&done, &mut guest);
+                send(&done, &mut guest);
+                settle(&mut done);
+                settle(&mut guest);
+                assert_eq!(mesh(&done).skinned(), mesh(&guest).skinned(), "{kind:?} {look} stays on the guest");
+            }
+        }
+    }
+}
+
+/// The optional keys take nothing out of range from a guest's connection.
+#[test]
+fn land_and_air_fields_are_bounded() {
+    for lower in [json!(-1.0), json!(7), json!("1"), json!(null)] {
+        let mut goat = mob(MobKind::Goat);
+        goat.apply_lan_look(&json!({ "lower": lower }));
+        assert!((0.0..=1.0).contains(&goat.animal.as_ref().unwrap().ramming), "{lower}");
+    }
+    let mut panda = mob(MobKind::Panda);
+    for snack in [json!(65536), json!([1, 0, 0, "", 0, null, false]), json!("bamboo")] {
+        panda.apply_lan_look(&json!({ "snack": snack }));
+        assert_eq!(panda.animal.as_ref().unwrap().mouth, None);
+    }
+    let mut parrot = mob(MobKind::Parrot);
+    parrot.apply_lan_look(&json!({ "dancing": 1 }));
+    assert!(!parrot.animal.as_ref().unwrap().dancing);
+    let mut ghast = mob(MobKind::HappyGhast);
+    ghast.apply_lan_look(&json!({ "ropes": "yes" }));
+    assert!(!ghast.happy_ghast.as_ref().unwrap().ropes);
+}

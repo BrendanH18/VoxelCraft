@@ -132,7 +132,7 @@ pub(in crate::entity::model) fn bee(m: &Mob, time: f32, alpha: f32, baby: bool) 
 
 /// `BeeStingerModel`: two planes crossed along the point, here turned so
 /// the point runs along +Z, as `player_model`'s stuck things do.
-static STINGER: &[Bone] = &[
+pub(super) static STINGER: &[Bone] = &[
     bone(&[jtex([-1.0, -0.5, 0.0], [2.0, 1.0, 0.0], [0, 0])], ROOT, ZERO, [FRAC_PI_4, 0.0, 0.0]),
     bone(&[jtex([-1.0, -0.5, 0.0], [2.0, 1.0, 0.0], [0, 0])], ROOT, ZERO, [PI * 3.0 / 4.0, 0.0, 0.0]),
 ];

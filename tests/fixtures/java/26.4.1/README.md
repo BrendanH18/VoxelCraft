@@ -59,3 +59,66 @@ Run it in `/home/user/java` as above:
 python3 -I extract_java_block_states.py 26.4.1/server.jar 26.4.1/generated/reports \
     --output block_states.json
 ```
+
+## `land_air_models.json`
+
+v1.14 Track 12: the boxes of Java's cat, ocelot, fox, parrot, goat, bee,
+bee stinger, bat, polar bear, panda, armadillo, allay, sniffer, happy
+ghast, harness and wolf armour models, adults and young, as its own
+`LayerDefinitions.createRoots` builds them: each part's pose and its
+boxes (origin, size, deformation, texture offset, mirrored). Numbers
+only; `src/entity/model/mob_skins/land_air_tests.rs` compares the game's
+rigs with it. Run it in `/home/user/java/26.4.1` as above, with the tool
+copied in:
+
+```sh
+CP="client.jar:$(find libraries -name '*.jar' | tr '\n' ':')."
+javac -cp "$CP" -d . JavaModelLayers.java
+java -cp "$CP" JavaModelLayers land_air_models.json \
+    allay#main armadillo#main armadillo_baby#main bat#main bee#main \
+    bee_baby#main bee_stinger#main cat#collar cat#main cat_baby#collar \
+    cat_baby#main fox#main fox_baby#main goat#main goat_baby#main \
+    happy_ghast#main happy_ghast_baby#main happy_ghast_baby_harness#main \
+    happy_ghast_baby_ropes#main happy_ghast_harness#main \
+    happy_ghast_ropes#main ocelot#main ocelot_baby#main panda#main \
+    panda_baby#main parrot#main polar_bear#main polar_bear_baby#main \
+    sniffer#main sniffer_baby#main wolf_armor#main
+```
+
+## `land_air_sheets.txt`
+
+The resource-pack path stems and sheet sizes of the same mobs' textures:
+file names and header dimensions only; the atlas paint is original.
+Java's happy ghast sheets are twice their model layers' 64 × 64, and so
+are the atlas's.
+
+```sh
+python3 -I - <<'PY' > land_air_sheets.txt
+import struct
+import zipfile
+
+prefix = "assets/minecraft/textures/entity/"
+families = (
+    "allay/",
+    "armadillo/",
+    "bat/",
+    "bear/",
+    "bee/",
+    "cat/",
+    "equipment/happy_ghast_body/",
+    "equipment/wolf_body/armadillo_scute",
+    "fox/",
+    "ghast/happy_ghast",
+    "goat/",
+    "panda/",
+    "parrot/",
+    "sniffer/",
+    "wolf/wolf_armor_",
+)
+with zipfile.ZipFile("client.jar") as archive:
+    for name in sorted(archive.namelist()):
+        path = name[len(prefix):-4]
+        if name.startswith(prefix) and name.endswith(".png") and path.startswith(families):
+            print(path, *struct.unpack(">II", archive.open(name).read(24)[16:24]))
+PY
+```

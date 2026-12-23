@@ -74,6 +74,8 @@ pub(super) mod goat;
 pub(super) mod happy_ghast;
 pub(super) mod hoglin;
 pub(super) mod hostile;
+#[cfg(test)]
+mod land_air_tests;
 pub(super) mod llama;
 pub(super) mod panda;
 pub(super) mod parrot;

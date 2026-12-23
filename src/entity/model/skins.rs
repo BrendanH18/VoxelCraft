@@ -1216,6 +1216,21 @@ mod tests {
         assert_eq!(ours, metadata.lines().collect::<Vec<_>>());
     }
 
+    /// v1.14 Track 12: the land and air mobs' sheets are Java 26.4.1's
+    /// names and sizes, all of them.
+    #[test]
+    fn land_and_air_sheets_match_the_archive_metadata() {
+        let mut ours = (LAND_AIR..land_air::END)
+            .map(|t| {
+                let [w, h] = size(t);
+                format!("{} {w} {h}", java_path(t))
+            })
+            .collect::<Vec<_>>();
+        ours.sort();
+        let metadata = include_str!("../../../tests/fixtures/java/26.4.1/land_air_sheets.txt");
+        assert_eq!(ours, metadata.lines().collect::<Vec<_>>());
+    }
+
     /// The atlas holds every texture without overlap, inside its bounds.
     #[test]
     fn the_atlas_packs_every_texture_apart() {

@@ -530,3 +530,43 @@ fn goals_run_while_ridden_and_the_rider_steers() {
     assert!(e.mobs[i].happy_ghast.as_ref().unwrap().running(Goal::Tempt), "the goals run");
     assert!(e.mobs[i].pos.distance(start) < 1e-6, "no input, no travel: {:?}", e.mobs[i].pos - start);
 }
+
+/// v1.14 Track 12: a player ties a cow they lead, then a boat, to a
+/// harnessed happy ghast (`Entity.isLeashHolder`): it wears its ropes from
+/// that tick until the last lead is gone, and none of it is saved.
+#[test]
+fn ropes_go_round_a_ghast_that_something_is_leashed_to() {
+    use crate::entity::leash::Leash;
+    use crate::entity::minecart::{CartKind, Minecart};
+    let player = PlayerId(3);
+    let mut e = Entities::new(1);
+    let i = harnessed(&mut e, DVec3::new(0.0, 8.0, 0.0));
+    e.spawn(MobKind::Cow, DVec3::new(2.0, 5.0, 0.0));
+    e.ensure_mob_ids();
+    let (world, c) = (Grid::flat(0), ctx(vec![Target::new(player, DVec3::new(4.0, 5.0, 0.0), false)]));
+    let ropes = |e: &Entities| e.mobs[i].happy_ghast.as_ref().unwrap().ropes;
+    run(&mut e, &world, &c, 1);
+    assert!(!ropes(&e));
+    assert_eq!(e.use_animal(1, Some(Stack::new(Item::LEAD, 1)), player), Some(true));
+    run(&mut e, &world, &c, 1);
+    assert!(!ropes(&e), "the player holds the cow's lead");
+    let saved = e.mobs[i].happy_ghast.clone();
+    assert!(e.tie_led_mobs_to(i, player));
+    run(&mut e, &world, &c, 1);
+    assert_eq!(e.mobs[1].leash, Some(Leash::Mob(e.mobs[i].uid)));
+    assert!(ropes(&e) && !saved.unwrap().ropes);
+    assert!(e.shear_leashes(i, Some(player)));
+    run(&mut e, &world, &c, 1);
+    assert!(!ropes(&e), "the shears cut it loose");
+    // A boat slung under it.
+    let mut boat = Minecart::new(5, CartKind::Boat { wood: 0, chest: false }, DVec3::new(0.0, 5.0, 0.0));
+    boat.leash = Some(Leash::Mob(e.mobs[i].uid));
+    e.minecarts.push(boat);
+    e.tick_ghast_ropes();
+    assert!(ropes(&e));
+    // Loaded again, it is worked out again.
+    let mut back = Entities::new(1);
+    back.load_nether_mobs(&e.nether_mobs_to_string());
+    let loaded = back.mobs.iter().find(|m| m.kind == MobKind::HappyGhast).unwrap();
+    assert!(!loaded.happy_ghast.as_ref().unwrap().ropes);
+}

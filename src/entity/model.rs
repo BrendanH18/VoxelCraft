@@ -2903,8 +2903,15 @@ mod tests {
                 // below its feet.
                 || kind == MobKind::Rabbit && (-0.01..0.0).contains(&lo.y)
                 // R11f: and `AdultFelineModel`'s front legs a tenth of a
-                // pixel (the cat's at its 0.8).
-                || matches!(kind, MobKind::Cat | MobKind::Ocelot) && (-0.01..0.0).contains(&lo.y)
+                // pixel (the cat's at its 0.8), and v1.14 Track 12:
+                // `ParrotModel`'s feet, turned a little at rest.
+                || matches!(kind, MobKind::Cat | MobKind::Ocelot | MobKind::Parrot) && (-0.01..0.0).contains(&lo.y)
+                // v1.14 Track 12: `PolarBearModel` scaled 1.2 about a
+                // point 0.016 pixels below the feet.
+                || kind == MobKind::PolarBear && (0.0..0.001).contains(&lo.y)
+                // and `HappyGhastModel` scaled 4 about the feet
+                // hangs its longest tentacles 1.71 blocks below them.
+                || kind == MobKind::HappyGhast && (-1.73..-1.7).contains(&lo.y)
                 // and (Track 7d) Java's adult nautilus's lower mouth, a
                 // hundredth of a pixel.
                 || matches!(kind, MobKind::Nautilus | MobKind::ZombieNautilus) && (-0.01..0.0).contains(&lo.y)
@@ -2976,6 +2983,8 @@ mod tests {
                     // v1.12 Track 3: `HoglinModel`'s mane stands 7 pixels
                     // above its back, 31 pixels up.
                     MobKind::Hoglin => 31.0 / 16.0 - kind.shape().height as f32,
+                    // v1.14 Track 12: `GoatModel`'s horns top 26 pixels.
+                    MobKind::Goat => 26.0 / 16.0 - kind.shape().height as f32,
                     _ => 0.0,
                 };
             assert!((hi.y - h).abs() < 0.15, "{kind:?} top {} vs box {h}", hi.y);

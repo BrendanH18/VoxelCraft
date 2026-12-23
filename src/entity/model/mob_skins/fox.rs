@@ -128,6 +128,8 @@ fn fox_texel(s: &Coat, sleeping: bool, baby: bool, at: &At, c: &Cuboid) -> Rgba 
                     (true, true) => &KIT_ASLEEP,
                 };
                 match ink(art, col, row) {
+                    // A shut lid is hair, not an eye's black.
+                    b'e' if sleeping => return speckle(mix(s.eye, s.deep, 0.35), at, 0.02),
                     b'e' => return speckle(s.eye, at, 0.02),
                     b'g' => return speckle(s.glint, at, 0.0),
                     b'w' => s.pale,

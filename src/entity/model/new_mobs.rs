@@ -270,8 +270,8 @@ mod tests {
             Some(crate::inventory::Stack::new(crate::content::harness::harness(crate::color::DyeColor::Red), 1));
         let harnessed = mesh(&m);
         assert!(harnessed.len() > bare.len());
-        m.happy_ghast.as_mut().unwrap().goggles_down = true;
-        assert_ne!(mesh(&m), harnessed);
+        m.mount.as_mut().unwrap().rider = Some(crate::entity::PlayerId::HOST);
+        assert_ne!(mesh(&m), harnessed, "ridden, the goggles come down");
         let mut baby = Mob::new(MobKind::HappyGhast, DVec3::new(10.0, 64.0, 0.0), 0.0);
         baby.baby = true;
         let top = mesh(&baby).iter().fold(f32::MIN, |h, p| h.max(p[1]));

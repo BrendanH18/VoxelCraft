@@ -301,53 +301,53 @@ const TEAR: Rgb = [134, 188, 224];
 const RED: Rgb = [196, 60, 52];
 
 /// Each gene's face, over the muzzle that covers the lower five rows of
-/// the middle seven columns: `b` the patches, `e` an eye's shine, `l` a
-/// lid, `w` a pale brow, `t` a tear, `r` an angry eye.
+/// the middle seven columns: `b` the patches, `e` an eye's shine inside
+/// them, `l` a lid, `s` a grey brow, `t` a tear, `r` an angry eye.
 const FACES: [[&str; 10]; 7] = [
     // Normal: patches slanting down and out.
-    ["", "", "   bb   bb   ", "  bbb   bbb  ", "  beb   beb  ", " bbb     bbb ", " bb       bb ", "", "", ""],
-    // Lazy: heavy lids, half shut.
-    ["", "", "   bb   bb   ", "  bbb   bbb  ", "  lll   lll  ", " bbb     bbb ", " bb       bb ", "", "", ""],
+    ["", "", "   bb   bb   ", "  bbb   bbb  ", " bbeb   bebb ", " bb       bb ", "", "", "", ""],
+    // Lazy: heavy lids over a slit of the patch.
+    ["", "", "   bb   bb   ", "  lll   lll  ", " bbbb   bbbb ", " bb       bb ", "", "", "", ""],
     // Worried: patches falling away outside, brows up in the middle.
     [
         "",
         "    s   s    ",
-        "  s       s  ",
+        "  ss     ss  ",
         "   bb   bb   ",
         "  beb   beb  ",
-        "  bbb   bbb  ",
+        " bbb     bbb ",
         " bb       bb ",
         " b         b ",
         "",
         "",
     ],
     // Playful: round and wide.
-    ["", "   bb   bb   ", "  bbbb bbbb  ", "  beeb beeb  ", "  bebb bbeb  ", "  bbb   bbb  ", "", "", "", ""],
+    ["", "   bb   bb   ", "  bbbb bbbb  ", "  bebb bbeb  ", "  bbbb bbbb  ", "", "", "", "", ""],
     // Brown: as normal.
-    ["", "", "   bb   bb   ", "  bbb   bbb  ", "  beb   beb  ", " bbb     bbb ", " bb       bb ", "", "", ""],
-    // Weak: small patches, wet eyes.
-    ["", "", "", "   bb   bb   ", "  bbb   bbb  ", "  tet   tet  ", "  t t   t t  ", "  t       t  ", "", ""],
+    ["", "", "   bb   bb   ", "  bbb   bbb  ", " bbeb   bebb ", " bb       bb ", "", "", "", ""],
+    // Weak: small patches, running eyes.
+    ["", "", "", "  bbb   bbb  ", "  beb   beb  ", " bt       tb ", "  t       t  ", "  t       t  ", "", ""],
     // Aggressive: brows pressed down over the nose.
-    ["", " bb       bb ", " bbbb   bbbb ", "  wbbb bbbw  ", "  brb   brb  ", "  bbb   bbb  ", "", "", "", ""],
+    ["", " bb       bb ", " bbbb   bbbb ", "  bbbb bbbb  ", "   brb brb   ", "", "", "", "", ""],
 ];
 /// The muzzle's front: `n` nose, `m` mouth, `p` tongue, `g` snot.
 const MUZZLES: [[&str; 5]; 7] = [
-    ["  nnn  ", "   n   ", "   m   ", "  m m  ", ""],
+    ["  nnn  ", "   n   ", "   m   ", " mm mm ", ""],
     ["  nnn  ", "   n   ", "       ", " mmmmm ", ""],
-    ["  nnn  ", "   n   ", "       ", "   m   ", "  m m  "],
-    ["  nnn  ", "   n   ", " m m m ", "  mpm  ", "   p   "],
-    ["  nnn  ", "   n   ", "   m   ", "  m m  ", ""],
+    ["  nnn  ", "   n   ", "       ", "  mmm  ", " m   m "],
+    ["  nnn  ", "   n   ", " m   m ", "  mmm  ", "   p   "],
+    ["  nnn  ", "   n   ", "   m   ", " mm mm ", ""],
     ["  nnn  ", "  gng  ", "  g    ", "  gmm  ", ""],
     ["  nnn  ", "   n   ", "  mmm  ", " m   m ", ""],
 ];
 const CUB_FACES: [[&str; 6]; 7] = [
-    ["", " bb bb ", " eb be ", "bb   bb", "", ""],
-    ["", " bb bb ", " ll ll ", "bb   bb", "", ""],
-    [" s   s ", "       ", " bb bb ", " eb be ", "b     b", ""],
-    [" b   b ", " bb bb ", " be eb ", " bb bb ", "", ""],
-    ["", " bb bb ", " eb be ", "bb   bb", "", ""],
-    ["", " bb bb ", " tb bt ", " t   t ", "", ""],
-    ["b     b", " bb bb ", " rb br ", " b   b ", "", ""],
+    ["", " bb bb ", "beb beb", "bb   bb", "", ""],
+    ["", " bb bb ", "bll llb", "bb   bb", "", ""],
+    ["  s s  ", " s   s ", " bb bb ", "beb beb", "b     b", ""],
+    [" bb bb ", "bbb bbb", "beb beb", "bb   bb", "", ""],
+    ["", " bb bb ", "beb beb", "bb   bb", "", ""],
+    ["", " bb bb ", "beb beb", " t   t ", " t   t ", ""],
+    ["b     b", "bbb bbb", " br rb ", " b   b ", "", ""],
 ];
 
 fn panda_texel(gene: usize, baby: bool, at: &At, c: &Cuboid) -> Rgba {
@@ -364,7 +364,7 @@ fn panda_texel(gene: usize, baby: bool, at: &At, c: &Cuboid) -> Rgba {
                     b'b' => colour = dark,
                     b'e' => return speckle(GLINT, at, 0.0),
                     b'l' => colour = mix(dark, pale, 0.42),
-                    b's' | b'w' => colour = mix(shade, dark, 0.35),
+                    b's' => colour = mix(shade, dark, 0.35),
                     b't' => return speckle(TEAR, at, 0.02),
                     b'r' => return speckle(RED, at, 0.0),
                     _ => {}
@@ -399,8 +399,10 @@ fn panda_texel(gene: usize, baby: bool, at: &At, c: &Cuboid) -> Rgba {
     } else if at.bone == ids.body {
         // The black yoke over the shoulders, its edges uneven, and a tail
         // on the rump.
-        let depth = at.depth() as f32 + (blotch(at.p, 2.0, 0xBA2E) - 0.5) * 2.4;
-        let yoke = if baby { 0.5..3.6 } else { 1.5..8.6 };
+        // Its back edge wanders more than the one behind the head.
+        let depth = at.depth() as f32;
+        let ragged = blotch(at.p, 2.0, 0xBA2E) - 0.5;
+        let yoke = if baby { 0.5..3.6 + ragged * 1.6 } else { 1.6 + ragged..8.6 + ragged * 2.6 };
         let tail = at.back() && {
             let (w, h) = if baby { (1, 1) } else { (2, 3) };
             let middle = at.size.x.round() as i32 / 2;
