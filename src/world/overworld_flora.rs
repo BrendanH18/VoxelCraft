@@ -119,7 +119,7 @@ impl World {
                 }
                 continue;
             }
-            if matches!(b, ob::SMALL_DRIPLEAF_TOP | ob::TALL_SEAGRASS_TOP)
+            if matches!(b, ob::SMALL_DRIPLEAF_TOP | ob::TALL_SEAGRASS_TOP | super::biome_plants::TALL_DRY_GRASS_TOP)
                 && self.get_block(q - IVec3::Y).is_some_and(|below| !b.can_stay_on(below))
             {
                 self.edit(q, Block::AIR, true);

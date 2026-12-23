@@ -723,6 +723,7 @@ impl Game {
                 block_models: {
                     let mut models = models;
                     crate::render::signs::shelf_items(&self.world, camera, &mut models);
+                    crate::render::campfires::cooking_items(&self.world, camera, &mut models);
                     crate::render::brushable::emerging_items(
                         &self.world,
                         camera,

@@ -708,11 +708,29 @@ fn grasses(put: &mut impl FnMut(u16, Tile)) {
     put(2841, img.tile());
     // The dry grasses: straw blades.
     let straw = shades([190, 164, 98]);
-    for (layer, range, count) in [(2842, (4, 8), 8), (2843, (14, 16), 10), (2844, (5, 11), 9)] {
+    for (layer, range, count) in [(2842, (4, 8), 8), (2844, (5, 11), 9)] {
         let mut img = Img::new();
         blades(&mut img, layer as u32, count, range, &straw, 15);
         put(layer, img.tile());
     }
+    // The tall one: a tuft at the foot, and thin stalks up to the top of
+    // the cell, bowed under their seed heads.
+    let mut img = Img::new();
+    blades(&mut img, 2843, 8, (5, 9), &straw, 15);
+    let seed = shades([206, 172, 104]);
+    for (root, tip) in
+        [((5, 15), (3, 2)), ((7, 15), (7, 0)), ((9, 15), (12, 1)), ((6, 15), (1, 6)), ((10, 15), (14, 5))]
+    {
+        img.line(root, tip, straw[1]);
+        let way = (tip.0 - root.0).signum();
+        for (k, shade) in [(0, 3), (1, 2), (2, 1)] {
+            img.set(tip.0, tip.1 + k, seed[shade]);
+            if k > 0 {
+                img.set(tip.0 + if way == 0 { 1 } else { way }, tip.1 + k, seed[shade - 1]);
+            }
+        }
+    }
+    put(2843, img.tile());
 }
 
 // ---- Crops ----------------------------------------------------------------

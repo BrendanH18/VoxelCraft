@@ -380,6 +380,8 @@ impl GeneratedChunk {
         } else {
             Vec::new()
         };
+        // Java has nothing above tall dry grass.
+        data.replace(biome_plants::TALL_DRY_GRASS_TOP, Block::AIR);
         Self { data: Arc::new(data), features, fluid_ticks, bubble_seeds, rolled, block_ticks }
     }
 }
@@ -668,6 +670,8 @@ pub struct World {
     utilities: utilities::State,
     /// Spawner cages and the mob each makes (see `spawner`).
     spawners: FxHashMap<IVec3, crate::entity::MobKind>,
+    /// How the mob drawn in each loaded cage turns; not saved.
+    cage_turns: FxHashMap<IVec3, spawner::Turn>,
     village_pois: FxHashMap<IVec3, Block>,
     navigation_updates: navigation::Updates,
     /// Changes whenever a column may have become ready for
@@ -1114,6 +1118,7 @@ impl World {
             self.track_banner(p, old, block);
             self.track_workstations(p, old, block, false);
             self.track_shulker_box(p, old, block);
+            self.track_client_ticks(p, old, block);
         }
         self.update_block_light();
     }
@@ -1306,6 +1311,7 @@ impl World {
             wood: Default::default(),
             utilities: Default::default(),
             spawners: FxHashMap::default(),
+            cage_turns: FxHashMap::default(),
             village_pois: FxHashMap::default(),
             navigation_updates: navigation::Updates::default(),
             columns_changed: next_revision(),
@@ -2675,7 +2681,12 @@ impl World {
         light: InstallLight,
     ) {
         // Saved portal blocks from before the `axis` state get theirs.
-        let data = if modified { self.axis_legacy_portals(pos, data) } else { data };
+        let mut data = if modified { self.axis_legacy_portals(pos, data) } else { data };
+        // And tall dry grass from before v1.14 loses its upper half, as what
+        // is generated does ([`GeneratedChunk::new`]).
+        if modified && data.contains(biome_plants::TALL_DRY_GRASS_TOP) {
+            Arc::make_mut(&mut data).replace(biome_plants::TALL_DRY_GRASS_TOP, Block::AIR);
+        }
         // v1.0 final F7: walls from `chunks.bin` (saved before region
         // storage) take Java's post now (`wall_states`).
         let data = if modified && record.is_none() && self.regions.is_some() && !self.remote {

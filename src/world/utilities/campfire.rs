@@ -3,6 +3,7 @@
 //! hay bales.
 
 use glam::{DVec3, IVec3};
+use serde_json::{Value, json};
 
 use super::{Campfire, campfire, campfire_of};
 use crate::inventory::{Stack, stack_from_str, stack_to_string};
@@ -11,6 +12,9 @@ use crate::world::{World, block::Block, overworld_blocks as ob};
 
 /// Every `*_from_campfire_cooking` recipe takes 600 ticks (26.3 data).
 pub const COOK_TICKS: u32 = 600;
+
+/// The most campfires one LAN snapshot tells of.
+pub const LAN_FIRES: usize = 128;
 
 /// The campfire recipe for `item`: its result and `cookingtime`. v1.7
 /// Track 1: a data pack's `campfire_cooking` recipe comes first, and a
@@ -282,6 +286,44 @@ impl World {
         })
     }
 
+    /// The loaded campfires with food on them.
+    pub fn cooking(&self) -> impl Iterator<Item = (IVec3, Campfire, &Slots)> + '_ {
+        self.utilities.campfires.iter().filter_map(|(&p, slots)| Some((p, campfire_of(self.get_block(p)?)?, slots)))
+    }
+
+    /// What lies on the campfires within `radius` of `at`, as a LAN guest is
+    /// told (`CampfireBlockEntity.getUpdateTag`: the food alone, not how far
+    /// done it is): at most [`LAN_FIRES`] nearest, as `[cell, four stacks]`
+    /// in position order, so it only changes when the food does.
+    pub fn campfires_near(&self, at: DVec3, radius: f64) -> Value {
+        let far = |p: IVec3| (p.as_dvec3() + 0.5).distance_squared(at);
+        let mut near: Vec<_> =
+            self.cooking().filter(|c| far(c.0) <= radius * radius).map(|(p, _, slots)| (p, slots.items)).collect();
+        near.sort_unstable_by(|a, b| far(a.0).total_cmp(&far(b.0)));
+        near.truncate(LAN_FIRES);
+        near.sort_unstable_by_key(|c| c.0.to_array());
+        near.iter()
+            .map(|(p, items)| json!([p.to_array(), items.map(|s| s.map(|s| stack_to_string(Some(s))))]))
+            .collect()
+    }
+
+    /// A LAN guest's campfires: replaced by the host's
+    /// [`World::campfires_near`] (malformed entries are skipped).
+    pub fn apply_campfires(&mut self, v: &Value) {
+        let Some(fires) = v.as_array() else { return };
+        self.utilities.campfires.clear();
+        for fire in fires {
+            let c: Vec<i32> =
+                fire[0].as_array().into_iter().flatten().filter_map(|n| n.as_i64()?.try_into().ok()).collect();
+            let &[x, y, z] = &c[..] else { continue };
+            let items = std::array::from_fn(|i| fire[1][i].as_str().and_then(stack_from_str).flatten());
+            let slots = Slots { items, ..Default::default() };
+            if !slots.is_empty() {
+                self.utilities.campfires.insert(IVec3::new(x, y, z), slots);
+            }
+        }
+    }
+
     /// Indexes the blocks of a chunk being loaded that have a client tick
     /// ([`client_ticks`]), for their particles.
     pub(in crate::world) fn register_campfires(&mut self, cpos: IVec3, data: &crate::world::chunk::ChunkData) {
@@ -308,6 +350,16 @@ impl World {
         }
     }
 
+    /// Keeps the client tick index in step with a block change, a guest's
+    /// copy of one too.
+    pub(in crate::world) fn track_client_ticks(&mut self, p: IVec3, old: Block, new: Block) {
+        if client_ticks(new) {
+            self.utilities.fires.insert(p);
+        } else if client_ticks(old) {
+            self.utilities.fires.remove(&p);
+        }
+    }
+
     /// Drops the client tick index of a chunk leaving memory.
     pub(in crate::world) fn forget_campfires(&mut self, cpos: IVec3) {
         self.utilities.fires.retain(|p| crate::world::chunk::chunk_of(*p) != cpos);
@@ -316,11 +368,7 @@ impl World {
     /// A campfire changed: a wet campfire goes out (`placeLiquid` dowses
     /// it), and one that is gone spills its food.
     pub(super) fn track_campfire(&mut self, p: IVec3, old: Block, new: Block, side_effects: bool) {
-        if client_ticks(new) {
-            self.utilities.fires.insert(p);
-        } else if client_ticks(old) {
-            self.utilities.fires.remove(&p);
-        }
+        self.track_client_ticks(p, old, new);
         if let Some(previous) = campfire_of(old)
             && campfire_of(new).is_none_or(|next| next.soul != previous.soul)
             && let Some(slots) = self.utilities.campfires.remove(&p)

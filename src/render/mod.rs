@@ -52,6 +52,7 @@ pub mod book_art;
 /// v1.7 Track 5: the world border's wall.
 pub mod border;
 pub mod brushable;
+pub mod campfires;
 pub mod clouds;
 /// v1.14 Track 9: hitboxes, chunk borders and the debug crosshair.
 pub mod debug_lines;

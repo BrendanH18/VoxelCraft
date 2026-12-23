@@ -198,3 +198,53 @@ fn a_cactus_flower_stands_on_cactus_farmland_and_any_firm_centre() {
         assert_eq!(CACTUS_FLOWER.can_stay_on(below), ok, "{}", below.name());
     }
 }
+
+/// `CactusBlock.SHAPE`, a pixel in and as high as the block: what the
+/// crosshair meets, at every age. As a block that doesn't fill its cell it
+/// lets light by, conducts no redstone and holds no snow.
+#[test]
+fn the_crosshair_meets_a_cactus_a_pixel_in() {
+    use glam::DVec3;
+    let mut w = world();
+    for age in 0..=CACTUS_MAX_AGE {
+        let b = cactus(age);
+        w.set_block(P, b);
+        assert_eq!(w.outline(P), ([1.0 / 16.0, 0.0, 1.0 / 16.0], [15.0 / 16.0, 1.0, 15.0 / 16.0]), "age {age}");
+        let look = |x: f64, y: f64| w.raycast(P.as_dvec3() + DVec3::new(x, y, 4.0), -DVec3::Z, 8.0);
+        let hit = Some((P, IVec3::Z));
+        assert_eq!([look(0.5, 0.5), look(0.07, 0.5), look(0.93, 0.97)], [hit; 3], "age {age}");
+        assert_eq!([look(0.05, 0.5), look(0.95, 0.5)], [None; 2], "past its side, age {age}");
+        let at = w.raycast_hit(P.as_dvec3() + DVec3::new(0.5, 0.5, 4.0), -DVec3::Z, 8.0).unwrap().point;
+        assert!((at.z - P.z as f64 - 15.0 / 16.0).abs() < 1e-6, "{at}");
+        assert!(!b.is_opaque() && b.is_solid() && b.light_opacity() == 0, "age {age}");
+        assert!(!crate::world::redstone_blocks::conductor(b), "age {age}");
+        assert!(!crate::world::overworld_blocks::snow_layer(1).can_stay_on(b), "age {age}");
+    }
+}
+
+/// `CakeBlock.canSurvive`: `BlockState.isSolid()` below, which a cactus is
+/// and a carpet isn't. A torch and a rail need a full face or its middle.
+#[test]
+fn a_cake_stands_on_a_cactus() {
+    let named = |id: &str| crate::java_registry::block(id, "").unwrap();
+    for (below, ok) in [
+        (Block::CACTUS, true),
+        (cactus(15), true),
+        (Block::STONE, true),
+        (named("glass"), true),
+        (Block::FARMLAND, true),
+        (named("chest"), true),
+        (named("white_carpet"), false),
+        (named("torch"), false),
+        (Block::AIR, false),
+    ] {
+        assert_eq!(Block::cake(0).can_stay_on(below), ok, "{}", below.name());
+    }
+    assert!(!Block::TORCH.can_stay_on(Block::CACTUS));
+    // One that stood there before v1.14 stays when something moves by it.
+    let mut w = world();
+    w.set_block(P, Block::CACTUS);
+    w.set_block(P + IVec3::Y, Block::cake(0));
+    w.set_block(P, cactus(3));
+    assert_eq!(w.get_block(P + IVec3::Y), Some(Block::cake(0)));
+}

@@ -243,6 +243,28 @@ impl ChunkData {
         }
     }
 
+    /// Every cell that holds `from` holds `to` from now on (a change of the
+    /// palette where there is one).
+    pub fn replace(&mut self, from: Block, to: Block) {
+        let swap = |b: &mut Block| {
+            if *b == from {
+                *b = to;
+            }
+        };
+        match self {
+            ChunkData::Uniform(b) => swap(b),
+            ChunkData::Paletted { palette, len, .. } => palette[..usize::from(*len)].iter_mut().for_each(swap),
+            ChunkData::Dense(blocks) => blocks.iter_mut().for_each(swap),
+            ChunkData::Bytes(_) if from.0 > u16::from(u8::MAX) => {}
+            ChunkData::Bytes(_) => {
+                let mut blocks = Self::new_dense(Block::AIR);
+                self.copy_row(0, &mut blocks[..]);
+                blocks.iter_mut().for_each(swap);
+                *self = Self::from_dense(blocks);
+            }
+        }
+    }
+
     pub fn for_each_block(&self, mut f: impl FnMut(Block)) {
         match self {
             ChunkData::Uniform(b) => (0..CHUNK_VOLUME).for_each(|_| f(*b)),

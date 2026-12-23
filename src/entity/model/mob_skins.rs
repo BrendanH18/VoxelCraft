@@ -130,6 +130,7 @@ pub(super) mod pasture;
 pub(super) mod phantom;
 pub(super) mod piglin;
 pub(super) mod polar_bear;
+pub(super) mod projectiles;
 pub(super) mod ravager;
 // The headless build has no PNG writer.
 #[cfg(all(test, feature = "client"))]
@@ -344,6 +345,8 @@ pub(super) fn paint(t: Tex, img: &mut Image) {
             skins::BOAT..skins::CUSHION => boats::paint(t, img),
             _ => cushion::paint(t, img),
         }
+    } else if skins::projectiles::has(t) {
+        projectiles::paint(t, img);
     } else if (skins::ENDERMAN..=skins::STRIDER_COLD_BABY).contains(&t) {
         match t {
             skins::ENDERMAN..=skins::ENDERMITE => ender::paint(t, img),

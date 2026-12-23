@@ -66,23 +66,10 @@ impl Entities {
                 a.grazing = (a.grazing - dt).max(0.0);
                 if before > EAT_AT && a.grazing <= EAT_AT {
                     // R10: `#edible_for_sheep` (short grass, short and
-                    // tall dry grass, fern) is destroyed; this game's tall
-                    // dry grass has a top half, which goes with it.
+                    // tall dry grass, fern) is destroyed.
                     let feet = w.block(cell);
                     let target = if crate::entity::mob::registered::edible_for_sheep(feet) {
                         let from = feet.unwrap_or(Block::AIR);
-                        let top = cell + IVec3::Y;
-                        if from == crate::world::biome_plants::TALL_DRY_GRASS
-                            && w.block(top) == Some(crate::world::biome_plants::TALL_DRY_GRASS_TOP)
-                            && self.villager_griefing
-                        {
-                            events.push(EntityEvent::AnimalBlock {
-                                cell: top,
-                                from: crate::world::biome_plants::TALL_DRY_GRASS_TOP,
-                                to: Block::AIR,
-                                by: None,
-                            });
-                        }
                         Some((cell, from, Block::AIR))
                     } else if w.block(cell - IVec3::Y) == Some(Block::GRASS) {
                         Some((cell - IVec3::Y, Block::GRASS, Block::DIRT))

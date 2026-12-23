@@ -35,6 +35,8 @@ pub use golems_illagers::*;
 pub use monsters::*;
 // v1.14 Track 13: the water mobs', boats' and cushions' run.
 pub mod water;
+// The projectiles' run, after it.
+pub mod projectiles;
 pub use water::{
     AXOLOTL, AXOLOTL_BABY, BOAT, CHEST_BOAT, COD, CUSHION, DOLPHIN, DOLPHIN_BABY, FROG, GLOW_SQUID, GLOW_SQUID_BABY,
     PUFFERFISH, SALMON, SQUID, SQUID_BABY, TADPOLE, TROPICAL_A, TROPICAL_A_PATTERN, TROPICAL_B, TROPICAL_B_PATTERN,
@@ -221,7 +223,7 @@ pub const STRIDER_COLD_BABY: Tex = STRIDER_BABY + 1;
 /// ([`monsters`]).
 pub const LAND_AIR: Tex = MONSTERS_LAST + 1;
 /// How many textures the atlas holds.
-pub const COUNT: usize = water::LAST as usize + 1;
+pub const COUNT: usize = projectiles::LAST as usize + 1;
 
 /// Each texture's size: its `LayerDefinition`'s (`VillagerModel`,
 /// `ZombieVillagerModel`, `BabyVillagerModel`, `BabyZombieVillagerModel`,
@@ -239,6 +241,8 @@ pub const fn size(t: Tex) -> [usize; 2] {
         land_air::size(t)
     } else if water::has(t) {
         water::size_of(t)
+    } else if projectiles::has(t) {
+        projectiles::size_of(t)
     } else if t >= ENDERMAN && t <= STRIDER_COLD_BABY {
         nether_end_size(t)
     } else if t >= LLAMA && t < LLAMA_BABY {
@@ -299,6 +303,7 @@ pub fn java_path(t: Tex) -> String {
     let job = |i: Tex| format!("{:?}", Profession::ALL[usize::from(i) + 1]).to_lowercase();
     match t {
         t if water::has(t) => water::path_of(t),
+        t if projectiles::has(t) => projectiles::path_of(t),
         VILLAGER => "villager/villager".into(),
         ZOMBIE_VILLAGER => "zombie_villager/zombie_villager".into(),
         t if t < ZOMBIE_VILLAGER_TYPE => format!("villager/type/{}", TYPES[usize::from(t - VILLAGER_TYPE)]),

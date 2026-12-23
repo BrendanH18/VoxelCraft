@@ -799,9 +799,7 @@ fn plants(b: Block, d: Block) -> Option<Vec<Pair>> {
         return Some(vec![("age", number(age)), ("half", if upper { "upper" } else { "lower" })]);
     }
     if let Some((_, upper)) = ob::double_of(b).or_else(|| world::sniffer_plants::double(b)) {
-        // Tall dry grass is one block in Java.
-        let tall = super::ids().by_state[usize::from(b.0)].is_some_and(|id| id != "tall_dry_grass");
-        return Some(if tall { vec![("half", if upper { "upper" } else { "lower" })] } else { Vec::new() });
+        return Some(vec![("half", if upper { "upper" } else { "lower" })]);
     }
     if b == ob::TALL_SEAGRASS || b == ob::TALL_SEAGRASS_TOP {
         return Some(vec![("half", if b == ob::TALL_SEAGRASS_TOP { "upper" } else { "lower" })]);

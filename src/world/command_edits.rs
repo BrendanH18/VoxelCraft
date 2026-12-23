@@ -20,6 +20,8 @@ pub struct Contents {
     sign: Option<SignEntity>,
     /// v1.5: a command block's command and settings.
     command_block: Option<super::command_block::Entity>,
+    /// v1.14: the mob a spawner makes.
+    spawner: Option<crate::entity::MobKind>,
 }
 
 impl Contents {
@@ -29,6 +31,7 @@ impl Contents {
             && self.kept.is_empty()
             && self.sign.is_none()
             && self.command_block.is_none()
+            && self.spawner.is_none()
     }
 
     /// v1.13: about how many bytes they take in the save. A copy takes as
@@ -45,6 +48,7 @@ impl Contents {
                 .command_block
                 .as_ref()
                 .map_or(0, |c| c.base.command.len() + text(&c.base.custom_name) + text(&c.base.last_output))
+            + self.spawner.map_or(0, |k| k.name().len())
     }
 }
 
@@ -109,6 +113,7 @@ impl World {
             kept: self.kept(p),
             sign: self.wood.sign(p).cloned(),
             command_block: self.command_block(p).cloned(),
+            spawner: self.spawner(p),
         }
     }
 
@@ -139,6 +144,7 @@ impl World {
         if let Some(entity) = &contents.command_block {
             self.load_command_block(p, entity, true);
         }
+        self.renew_spawner(p, contents.spawner);
     }
 
     /// Whether two cells hold the same contents (`execute if blocks`).
@@ -148,5 +154,6 @@ impl World {
             && self.lectern_at(a) == self.lectern_at(b)
             && self.wood.sign(a) == self.wood.sign(b)
             && self.command_block(a) == self.command_block(b)
+            && self.spawner(a) == self.spawner(b)
     }
 }

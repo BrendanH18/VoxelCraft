@@ -676,6 +676,8 @@ pub use conduit::build_conduits;
 pub use elder_curse::{CURSE_TICKS, build_elder_curse};
 pub use lectern_book::{BOOK_SHEET_LAYER, build_lectern_books, sheet_pixels as lectern_book_sheet};
 pub(super) use mob_skins::dragon::{Flight, HISTORY, build_dragon};
+pub(super) use mob_skins::projectiles::build_dragon_fireballs;
+pub use mob_skins::projectiles::{build_fireballs, build_wind_charges};
 pub use mob_skins::shulker::build_shulker_bullets;
 pub use mob_skins::wither::build_wither_skulls;
 pub use spawner_display::build_spawner_displays;
@@ -1635,8 +1637,8 @@ pub fn build_thrown(thrown: &[super::thrown::Thrown], camera: DVec3, alpha: f64,
             super::thrown::Kind::Snowball => ([245, 245, 250], 2.0),
             super::thrown::Kind::Egg => ([236, 224, 196], 2.2),
             super::thrown::Kind::LlamaSpit => ([235, 238, 228], 1.5),
-            super::thrown::Kind::WindCharge => ([200, 224, 240], 2.4),
-            super::thrown::Kind::BreezeWindCharge => ([170, 200, 236], 3.0),
+            // `build_wind_charges`.
+            super::thrown::Kind::WindCharge | super::thrown::Kind::BreezeWindCharge => continue,
             super::thrown::Kind::ExperienceBottle => ([96, 186, 168], 2.4),
             super::thrown::Kind::BlueEgg => (crate::content::farm_variant::BLUE_SHELL, 2.2),
             super::thrown::Kind::BrownEgg => (crate::content::farm_variant::BROWN_SHELL, 2.2),
@@ -1725,37 +1727,6 @@ pub fn build_eyes(eyes: &[super::eye::EnderEye], camera: DVec3, time: f32, alpha
         let rel = (e.previous_pos.lerp(e.pos, alpha) - camera).as_vec3();
         for (i, c) in EYE.iter().enumerate() {
             push_cuboid(out, c, &|v: Vec3| rel + rot * v / 16.0, rot, ([230, 0, 0, 60], 0), (FIRE, 0.0), i as f32);
-        }
-    }
-}
-
-/// Blaze fireballs: a glowing orange cube around a yellow core, tumbling.
-pub fn build_fireballs(
-    fireballs: &[super::fireball::Fireball],
-    camera: DVec3,
-    time: f32,
-    alpha: f64,
-    out: &mut EntityMesh,
-) {
-    const BALL: &[Cuboid] = &[
-        cube([-2.5, -2.5, -2.5], [2.5, 2.5, 2.5], [250, 120, 20], 60),
-        cube([-3.0, -1.5, -1.5], [3.0, 1.5, 1.5], [255, 220, 90], 30),
-    ];
-    for (i, f) in fireballs.iter().enumerate() {
-        let rel = (f.previous_pos.lerp(f.pos, alpha) - camera).as_vec3();
-        let rot = Quat::from_rotation_arc(Vec3::X, f.heading().normalize_or(Vec3::X))
-            * Quat::from_rotation_x(time * 9.0 + i as f32);
-        let scale = if f.is_large() { 3.0 } else { 1.0 };
-        for (j, c) in BALL.iter().enumerate() {
-            push_cuboid(
-                out,
-                c,
-                &|v: Vec3| rel + rot * v * scale / 16.0,
-                rot,
-                ([255, 255, 0, 255], 0),
-                (FIRE, 0.0),
-                j as f32,
-            );
         }
     }
 }

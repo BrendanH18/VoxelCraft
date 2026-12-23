@@ -34,7 +34,7 @@ pub fn stands_on(plant: Block, below: Block) -> bool {
     static SOILS: LazyLock<[(StateSet, StateSet); TAGS.len()]> = LazyLock::new(|| {
         TAGS.map(|tag| {
             let soils = crate::datapack::active::builtin_tag("block", tag.name()).unwrap_or_default();
-            let upper = |b: Block| matches!(super::overworld_blocks::double_of(b), Some((_, true)));
+            let upper = |b: Block| matches!(super::overworld_blocks::generated_double_of(b), Some((_, true)));
             (
                 StateSet::of(|b| state_java_id(b).and_then(support_tag) == Some(tag) && !upper(b)),
                 StateSet::of(|b| state_java_id(b).is_some_and(|id| soils.iter().any(|s| s == id))),

@@ -13,6 +13,7 @@ use voxelcraft::inventory::components::Payload;
 use voxelcraft::inventory::{Inventory, Stack, stack_from_str, stack_to_string};
 use voxelcraft::item::Item;
 use voxelcraft::world::World;
+use voxelcraft::world::biome_plants::{TALL_DRY_GRASS, TALL_DRY_GRASS_TOP};
 use voxelcraft::world::block::{Block, RenderKind, STATE_CAPACITY};
 use voxelcraft::world::chunk::ChunkData;
 use voxelcraft::world::region::{self, ChunkRecord};
@@ -26,9 +27,15 @@ fn hash(bytes: &[u8]) -> u64 {
 /// Block states since v1.14, which no earlier world holds.
 const LATER: std::ops::Range<usize> = 32550..32765;
 
-/// The drawn states with an id in `ids` that v1.12 had.
+/// Drawn in v1.12 and not since: the upper half tall dry grass had. Saves
+/// hold it, and it is written and read as it was.
+const NOT_DRAWN_NOW: Block = TALL_DRY_GRASS_TOP;
+
+/// The states with an id in `ids` that v1.12 had and drew.
 fn states(ids: std::ops::Range<usize>) -> impl Iterator<Item = Block> {
-    ids.filter(|id| !LATER.contains(id)).map(|id| Block(id as u16)).filter(|b| b.kind() != RenderKind::Invisible)
+    ids.filter(|id| !LATER.contains(id))
+        .map(|id| Block(id as u16))
+        .filter(|b| b.kind() != RenderKind::Invisible || *b == NOT_DRAWN_NOW)
 }
 
 /// A chunk of every state of [`states`], over and over.
@@ -88,7 +95,13 @@ fn a_world_without_mods_is_written_as_v1_12_wrote_it() {
             let line = stack_to_string(Some(stack));
             let back = stack_from_str(&line).unwrap();
             assert!(back.is_some(), "{line}");
-            text.push_str(&format!("{line} {}\n", stack_to_string(back)));
+            let mut again = stack_to_string(back);
+            if item == Item::from_block(NOT_DRAWN_NOW) {
+                // Read as the whole plant now.
+                assert_eq!(again, stack_to_string(Some(Stack::new(Item::from_block(TALL_DRY_GRASS), count))));
+                again = line.clone();
+            }
+            text.push_str(&format!("{line} {again}\n"));
         }
     }
     got.push(("stacks", hash(text.as_bytes())));

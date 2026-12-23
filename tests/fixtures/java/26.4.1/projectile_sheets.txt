@@ -1,0 +1,2 @@
+enderdragon/dragon_fireball 16 16
+projectiles/wind_charge 64 32
