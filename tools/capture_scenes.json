@@ -20003,6 +20003,1480 @@
     "--cart",
     "5,151,22,bamboo_chest_raft"
    ]
+  },
+  {
+   "name": "standing-carts",
+   "group": "standing",
+   "description": "v1.14 Track 19: minecarts on Java 26.4.1's model; in front from the left: plain, with a chest, a hopper, TNT, a furnace, one burning, and a command block; behind from the left: on a bend, one showing the glowstone a command gave it, one with a chest going up away from the camera, a plain one on a slope and one rocking on an activator rail",
+   "pose": [
+    0.5,
+    153.6,
+    10.0,
+    90,
+    -18
+   ],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     24,
+     "grass"
+    ]
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--cart",
+    "6,151,14,rideable",
+    "--cart",
+    "4,151,14,chest",
+    "--cart",
+    "2,151,14,hopper",
+    "--cart",
+    "0,151,14,tnt",
+    "--cart",
+    "-2,151,14,furnace",
+    "--cart",
+    "-4,151,14,furnace_lit",
+    "--command",
+    "/setblock -8 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -7 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -6 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -5 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -4 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -3 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -2 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -1 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 0 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 1 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 2 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 3 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 4 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 5 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 6 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 7 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 8 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/fill -4 151 18 -4 151 18 stone",
+    "--command",
+    "/fill -3 151 18 -3 152 18 stone",
+    "--command",
+    "/fill -2 151 18 -1 153 18 stone",
+    "--command",
+    "/setblock -6 151 18 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -5 151 18 rail[shape=ascending_east] strict",
+    "--command",
+    "/setblock -4 152 18 powered_rail[shape=ascending_east] strict",
+    "--command",
+    "/setblock -3 153 18 rail[shape=ascending_east] strict",
+    "--command",
+    "/setblock -2 154 18 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -1 154 18 rail[shape=east_west] strict",
+    "--command",
+    "/fill 2 151 19 2 151 19 stone",
+    "--command",
+    "/fill 2 151 20 2 152 21 stone",
+    "--command",
+    "/setblock 2 151 18 powered_rail[shape=ascending_south] strict",
+    "--command",
+    "/setblock 2 152 19 powered_rail[shape=ascending_south] strict",
+    "--command",
+    "/setblock 2 153 20 rail[shape=north_south] strict",
+    "--command",
+    "/setblock 2 151 17 rail[shape=north_south] strict",
+    "--command",
+    "/setblock 6 151 18 rail[shape=north_west] strict",
+    "--command",
+    "/setblock 5 151 18 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 6 151 17 rail[shape=north_south] strict",
+    "--command",
+    "/setblock -8 151 18 activator_rail[shape=north_south,powered=true] strict",
+    "--command",
+    "/summon command_block_minecart -5.5 151.0625 14.5",
+    "--command",
+    "/summon minecart -3.5 152.5 18.5",
+    "--command",
+    "/summon chest_minecart 2.5 152.5 19.5",
+    "--command",
+    "/summon minecart 6.5 151.0625 18.5",
+    "--command",
+    "/summon minecart -7.5 151.0625 18.5",
+    "--command",
+    "/summon minecart 4.5 151 17.0 {DisplayState:\"minecraft:glowstone\",DisplayOffset:8}"
+   ]
+  },
+  {
+   "name": "standing-carts-night",
+   "group": "standing",
+   "description": "v1.14 Track 19: minecarts on Java 26.4.1's model; in front from the left: plain, with a chest, a hopper, TNT, a furnace, one burning, and a command block; behind from the left: on a bend, one showing the glowstone a command gave it, one with a chest going up away from the camera, a plain one on a slope and one rocking on an activator rail; at midnight between two lanterns",
+   "pose": [
+    0.5,
+    153.6,
+    10.0,
+    90,
+    -18
+   ],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     24,
+     "grass"
+    ]
+   ],
+   "place": [
+    "3,151,16,lantern",
+    "-6,151,16,lantern"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--cart",
+    "6,151,14,rideable",
+    "--cart",
+    "4,151,14,chest",
+    "--cart",
+    "2,151,14,hopper",
+    "--cart",
+    "0,151,14,tnt",
+    "--cart",
+    "-2,151,14,furnace",
+    "--cart",
+    "-4,151,14,furnace_lit",
+    "--command",
+    "/setblock -8 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -7 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -6 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -5 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -4 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -3 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -2 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -1 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 0 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 1 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 2 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 3 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 4 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 5 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 6 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 7 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 8 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/fill -4 151 18 -4 151 18 stone",
+    "--command",
+    "/fill -3 151 18 -3 152 18 stone",
+    "--command",
+    "/fill -2 151 18 -1 153 18 stone",
+    "--command",
+    "/setblock -6 151 18 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -5 151 18 rail[shape=ascending_east] strict",
+    "--command",
+    "/setblock -4 152 18 powered_rail[shape=ascending_east] strict",
+    "--command",
+    "/setblock -3 153 18 rail[shape=ascending_east] strict",
+    "--command",
+    "/setblock -2 154 18 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -1 154 18 rail[shape=east_west] strict",
+    "--command",
+    "/fill 2 151 19 2 151 19 stone",
+    "--command",
+    "/fill 2 151 20 2 152 21 stone",
+    "--command",
+    "/setblock 2 151 18 powered_rail[shape=ascending_south] strict",
+    "--command",
+    "/setblock 2 152 19 powered_rail[shape=ascending_south] strict",
+    "--command",
+    "/setblock 2 153 20 rail[shape=north_south] strict",
+    "--command",
+    "/setblock 2 151 17 rail[shape=north_south] strict",
+    "--command",
+    "/setblock 6 151 18 rail[shape=north_west] strict",
+    "--command",
+    "/setblock 5 151 18 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 6 151 17 rail[shape=north_south] strict",
+    "--command",
+    "/setblock -8 151 18 activator_rail[shape=north_south,powered=true] strict",
+    "--command",
+    "/summon command_block_minecart -5.5 151.0625 14.5",
+    "--command",
+    "/summon minecart -3.5 152.5 18.5",
+    "--command",
+    "/summon chest_minecart 2.5 152.5 19.5",
+    "--command",
+    "/summon minecart 6.5 151.0625 18.5",
+    "--command",
+    "/summon minecart -7.5 151.0625 18.5",
+    "--command",
+    "/summon minecart 4.5 151 17.0 {DisplayState:\"minecraft:glowstone\",DisplayOffset:8}"
+   ]
+  },
+  {
+   "name": "standing-carts-close",
+   "group": "standing",
+   "description": "v1.14 Track 19: a plain minecart, one with a chest and one with TNT, close by",
+   "pose": [
+    0.5,
+    152.7,
+    11.9,
+    90,
+    -30
+   ],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     24,
+     "grass"
+    ]
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--cart",
+    "2,151,14,rideable",
+    "--cart",
+    "0,151,14,chest",
+    "--cart",
+    "-2,151,14,tnt",
+    "--command",
+    "/setblock -8 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -7 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -6 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -5 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -4 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -3 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -2 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -1 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 0 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 1 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 2 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 3 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 4 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 5 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 6 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 7 151 14 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 8 151 14 rail[shape=east_west] strict"
+   ]
+  },
+  {
+   "name": "standing-wall",
+   "group": "standing",
+   "description": "v1.14 Track 19: paintings of every size and item frames on panels of stone bricks; the frames at the right, from the top, hold a sword and a stone, a compass and in a glow frame a clock, nothing and in a glow frame an emerald",
+   "pose": [
+    0.5,
+    154.3,
+    9.5,
+    90,
+    0
+   ],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     9,
+     10,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     5,
+     151,
+     20,
+     8,
+     154,
+     20,
+     "stone bricks"
+    ],
+    [
+     0,
+     151,
+     20,
+     3,
+     153,
+     20,
+     "stone bricks"
+    ],
+    [
+     -5,
+     151,
+     20,
+     -2,
+     152,
+     20,
+     "stone bricks"
+    ],
+    [
+     7,
+     156,
+     20,
+     8,
+     157,
+     20,
+     "stone bricks"
+    ],
+    [
+     4,
+     156,
+     20,
+     4,
+     157,
+     20,
+     "stone bricks"
+    ],
+    [
+     0,
+     156,
+     20,
+     1,
+     156,
+     20,
+     "stone bricks"
+    ],
+    [
+     -3,
+     156,
+     20,
+     -3,
+     156,
+     20,
+     "stone bricks"
+    ],
+    [
+     -9,
+     151,
+     20,
+     -7,
+     157,
+     20,
+     "stone bricks"
+    ]
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--decor",
+    "7,152,20,north,painting",
+    "--decor",
+    "2,152,20,north,painting",
+    "--decor",
+    "-3,151,20,north,painting",
+    "--decor",
+    "8,156,20,north,painting",
+    "--decor",
+    "4,156,20,north,painting",
+    "--decor",
+    "1,156,20,north,painting",
+    "--decor",
+    "-3,156,20,north,painting",
+    "--decor",
+    "-7,156,20,north,item frame,diamond sword",
+    "--decor",
+    "-9,156,20,north,item frame,stone",
+    "--decor",
+    "-7,154,20,north,item frame,compass",
+    "--decor",
+    "-9,154,20,north,glow item frame,clock",
+    "--decor",
+    "-7,152,20,north,item frame",
+    "--decor",
+    "-9,152,20,north,glow item frame,emerald"
+   ]
+  },
+  {
+   "name": "standing-wall-night",
+   "group": "standing",
+   "description": "v1.14 Track 19: paintings of every size and item frames on panels of stone bricks; the frames at the right, from the top, hold a sword and a stone, a compass and in a glow frame a clock, nothing and in a glow frame an emerald; at midnight by two torches",
+   "pose": [
+    0.5,
+    154.3,
+    9.5,
+    90,
+    0
+   ],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     9,
+     10,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     5,
+     151,
+     20,
+     8,
+     154,
+     20,
+     "stone bricks"
+    ],
+    [
+     0,
+     151,
+     20,
+     3,
+     153,
+     20,
+     "stone bricks"
+    ],
+    [
+     -5,
+     151,
+     20,
+     -2,
+     152,
+     20,
+     "stone bricks"
+    ],
+    [
+     7,
+     156,
+     20,
+     8,
+     157,
+     20,
+     "stone bricks"
+    ],
+    [
+     4,
+     156,
+     20,
+     4,
+     157,
+     20,
+     "stone bricks"
+    ],
+    [
+     0,
+     156,
+     20,
+     1,
+     156,
+     20,
+     "stone bricks"
+    ],
+    [
+     -3,
+     156,
+     20,
+     -3,
+     156,
+     20,
+     "stone bricks"
+    ],
+    [
+     -9,
+     151,
+     20,
+     -7,
+     157,
+     20,
+     "stone bricks"
+    ]
+   ],
+   "place": [
+    "9,151,19,torch",
+    "-5,153,20,torch"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--decor",
+    "7,152,20,north,painting",
+    "--decor",
+    "2,152,20,north,painting",
+    "--decor",
+    "-3,151,20,north,painting",
+    "--decor",
+    "8,156,20,north,painting",
+    "--decor",
+    "4,156,20,north,painting",
+    "--decor",
+    "1,156,20,north,painting",
+    "--decor",
+    "-3,156,20,north,painting",
+    "--decor",
+    "-7,156,20,north,item frame,diamond sword",
+    "--decor",
+    "-9,156,20,north,item frame,stone",
+    "--decor",
+    "-7,154,20,north,item frame,compass",
+    "--decor",
+    "-9,154,20,north,glow item frame,clock",
+    "--decor",
+    "-7,152,20,north,item frame",
+    "--decor",
+    "-9,152,20,north,glow item frame,emerald"
+   ]
+  },
+  {
+   "name": "standing-frames-close",
+   "group": "standing",
+   "description": "v1.14 Track 19: an empty item frame, one with a sword, one with a stone and a glow frame with an emerald, close by",
+   "pose": [
+    0.5,
+    152.0,
+    17.2,
+    90,
+    0
+   ],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -6,
+     150,
+     14,
+     6,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     -3,
+     151,
+     20,
+     3,
+     153,
+     20,
+     "stone bricks"
+    ]
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--decor",
+    "2,152,20,north,item frame",
+    "--decor",
+    "1,152,20,north,item frame,diamond sword",
+    "--decor",
+    "0,152,20,north,item frame,stone",
+    "--decor",
+    "-1,152,20,north,glow item frame,emerald",
+    "--decor",
+    "-3,152,20,north,painting"
+   ]
+  },
+  {
+   "name": "standing-stands",
+   "group": "standing",
+   "description": "v1.14 Track 19: armor stands: bare, in iron, in diamond with an elytra, with a creeper's head, and with a carved pumpkin; an End crystal on obsidian; behind, a cow on a lead tied to a fence",
+   "pose": [
+    0.5,
+    152.8,
+    10.4,
+    90,
+    -10
+   ],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -12,
+     150,
+     11,
+     12,
+     150,
+     26,
+     "grass"
+    ],
+    [
+     -6,
+     150,
+     16,
+     -6,
+     150,
+     16,
+     "obsidian"
+    ]
+   ],
+   "place": [
+    "8,151,19,fence"
+   ],
+   "spawn": [
+    "cow,6,151,19,led"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--decor",
+    "5,150,16,up,armor stand",
+    "--decor",
+    "3,150,16,up,armor stand,iron helmet",
+    "--decor",
+    "3,150,16,up,armor stand,iron chestplate",
+    "--decor",
+    "3,150,16,up,armor stand,iron leggings",
+    "--decor",
+    "3,150,16,up,armor stand,iron boots",
+    "--decor",
+    "1,150,16,up,armor stand,diamond helmet",
+    "--decor",
+    "1,150,16,up,armor stand,elytra",
+    "--decor",
+    "1,150,16,up,armor stand,diamond leggings",
+    "--decor",
+    "1,150,16,up,armor stand,diamond boots",
+    "--decor",
+    "-1,150,16,up,armor stand,creeper head",
+    "--decor",
+    "-1,150,16,up,armor stand,leather tunic",
+    "--decor",
+    "-1,150,16,up,armor stand,golden leggings",
+    "--decor",
+    "-3,150,16,up,armor stand,carved pumpkin",
+    "--decor",
+    "-3,150,16,up,armor stand,netherite chestplate",
+    "--decor",
+    "-6,150,16,up,end crystal"
+   ]
+  },
+  {
+   "name": "standing-stands-night",
+   "group": "standing",
+   "description": "v1.14 Track 19: armor stands: bare, in iron, in diamond with an elytra, with a creeper's head, and with a carved pumpkin; an End crystal on obsidian; behind, a cow on a lead tied to a fence; at midnight by a torch",
+   "pose": [
+    0.5,
+    152.8,
+    10.4,
+    90,
+    -10
+   ],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -12,
+     150,
+     11,
+     12,
+     150,
+     26,
+     "grass"
+    ],
+    [
+     -6,
+     150,
+     16,
+     -6,
+     150,
+     16,
+     "obsidian"
+    ]
+   ],
+   "place": [
+    "8,151,19,fence",
+    "4,151,17,torch"
+   ],
+   "spawn": [
+    "cow,6,151,19,led"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--decor",
+    "5,150,16,up,armor stand",
+    "--decor",
+    "3,150,16,up,armor stand,iron helmet",
+    "--decor",
+    "3,150,16,up,armor stand,iron chestplate",
+    "--decor",
+    "3,150,16,up,armor stand,iron leggings",
+    "--decor",
+    "3,150,16,up,armor stand,iron boots",
+    "--decor",
+    "1,150,16,up,armor stand,diamond helmet",
+    "--decor",
+    "1,150,16,up,armor stand,elytra",
+    "--decor",
+    "1,150,16,up,armor stand,diamond leggings",
+    "--decor",
+    "1,150,16,up,armor stand,diamond boots",
+    "--decor",
+    "-1,150,16,up,armor stand,creeper head",
+    "--decor",
+    "-1,150,16,up,armor stand,leather tunic",
+    "--decor",
+    "-1,150,16,up,armor stand,golden leggings",
+    "--decor",
+    "-3,150,16,up,armor stand,carved pumpkin",
+    "--decor",
+    "-3,150,16,up,armor stand,netherite chestplate",
+    "--decor",
+    "-6,150,16,up,end crystal"
+   ]
+  },
+  {
+   "name": "standing-crystal-close",
+   "group": "standing",
+   "description": "v1.14 Track 19: an End crystal and the knot of a lead, close by",
+   "pose": [
+    0.5,
+    152.4,
+    12.6,
+    90,
+    -12
+   ],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -6,
+     150,
+     11,
+     6,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     -1,
+     150,
+     15,
+     -1,
+     150,
+     15,
+     "obsidian"
+    ]
+   ],
+   "place": [
+    "2,151,15,fence"
+   ],
+   "spawn": [
+    "cow,0,151,18,led",
+    "pig,0,151,15,led"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--decor",
+    "-1,150,15,up,end crystal"
+   ]
+  },
+  {
+   "name": "standing-clear",
+   "group": "standing",
+   "description": "v1.14 Track 19: what is see-through, before stripes: from the left two allays, from the front and the side, and a vex from the front, the side and charging; a charged creeper",
+   "pose": [
+    0.5,
+    151.9,
+    13.0,
+    90,
+    -2
+   ],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     -7,
+     151,
+     18,
+     -7,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     -6,
+     151,
+     18,
+     -6,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     -5,
+     151,
+     18,
+     -5,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     -4,
+     151,
+     18,
+     -4,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     -3,
+     151,
+     18,
+     -3,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     -2,
+     151,
+     18,
+     -2,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     -1,
+     151,
+     18,
+     -1,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     0,
+     151,
+     18,
+     0,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     1,
+     151,
+     18,
+     1,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     2,
+     151,
+     18,
+     2,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     3,
+     151,
+     18,
+     3,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     4,
+     151,
+     18,
+     4,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     5,
+     151,
+     18,
+     5,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     6,
+     151,
+     18,
+     6,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     7,
+     151,
+     18,
+     7,
+     154,
+     18,
+     "red wool"
+    ]
+   ],
+   "spawn": [
+    "allay,3,151,16,front",
+    "allay,2,151,16,side",
+    "vex,1,151,16",
+    "vex,0,151,16,side",
+    "vex,-1,151,16,charge",
+    "creeper,-3,151,16,charged"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands"
+   ]
+  },
+  {
+   "name": "standing-clear-night",
+   "group": "standing",
+   "description": "v1.14 Track 19: what is see-through, before stripes: from the left two allays, from the front and the side, and a vex from the front, the side and charging; a charged creeper; at midnight by a torch",
+   "pose": [
+    0.5,
+    151.9,
+    13.0,
+    90,
+    -2
+   ],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     -7,
+     151,
+     18,
+     -7,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     -6,
+     151,
+     18,
+     -6,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     -5,
+     151,
+     18,
+     -5,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     -4,
+     151,
+     18,
+     -4,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     -3,
+     151,
+     18,
+     -3,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     -2,
+     151,
+     18,
+     -2,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     -1,
+     151,
+     18,
+     -1,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     0,
+     151,
+     18,
+     0,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     1,
+     151,
+     18,
+     1,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     2,
+     151,
+     18,
+     2,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     3,
+     151,
+     18,
+     3,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     4,
+     151,
+     18,
+     4,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     5,
+     151,
+     18,
+     5,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     6,
+     151,
+     18,
+     6,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     7,
+     151,
+     18,
+     7,
+     154,
+     18,
+     "red wool"
+    ]
+   ],
+   "place": [
+    "5,151,16,torch"
+   ],
+   "spawn": [
+    "allay,3,151,16,front",
+    "allay,2,151,16,side",
+    "vex,1,151,16",
+    "vex,0,151,16,side",
+    "vex,-1,151,16,charge",
+    "creeper,-3,151,16,charged"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands"
+   ]
+  },
+  {
+   "name": "standing-mushrooms",
+   "group": "standing",
+   "description": "v1.14 Track 19: mooshrooms, from the left red from the front and the side, brown from the side and the back, and a calf",
+   "pose": [
+    0.5,
+    152.6,
+    11.6,
+    90,
+    -14
+   ],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     24,
+     "grass"
+    ]
+   ],
+   "spawn": [
+    "mooshroom,4,151,16",
+    "mooshroom,2,151,17,side",
+    "mooshroom,-1,151,17,brown:side",
+    "mooshroom,-3,151,16,brown:back",
+    "mooshroom,0,151,14,baby"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands"
+   ]
+  },
+  {
+   "name": "standing-lightning",
+   "group": "standing",
+   "description": "v1.14 Track 19: a bolt of lightning at midnight",
+   "pose": [
+    0.5,
+    152.0,
+    8.0,
+    90,
+    8
+   ],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 0,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     6,
+     10,
+     150,
+     40,
+     "grass"
+    ]
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--command",
+    "/summon lightning_bolt 0.5 151 32.5"
+   ]
+  },
+  {
+   "name": "standing-beam",
+   "group": "standing",
+   "description": "v1.14 Track 19: an End crystal healing an Ender Dragon: the beam and its bright core",
+   "pose": [
+    0.5,
+    153.0,
+    8.0,
+    90,
+    12
+   ],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     6,
+     10,
+     150,
+     30,
+     "end stone"
+    ],
+    [
+     -5,
+     151,
+     20,
+     -5,
+     153,
+     20,
+     "obsidian"
+    ]
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--decor",
+    "-5,153,20,up,end crystal",
+    "--spawn-dragon",
+    "6.5,160,26.5,35"
+   ]
+  },
+  {
+   "name": "standing-books",
+   "group": "standing",
+   "description": "v1.14 Track 19: the books over two enchanting tables, the near one open toward the player and the far one shut, and one on a lectern",
+   "pose": [
+    0.5,
+    152.6,
+    12.6,
+    90,
+    -24
+   ],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     24,
+     "grass"
+    ]
+   ],
+   "place": [
+    "0,151,15,enchanting table",
+    "-2,151,18,enchanting table"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--command",
+    "/setblock 2 151 16 lectern[has_book=true,facing=north]{Book:{id:\"minecraft:written_book\",count:1,components:{\"minecraft:written_book_content\":{title:\"Field journal\",author:\"Ada\",pages:[\"Field journal\"]}}}}"
+   ]
+  },
+  {
+   "name": "standing-beams",
+   "group": "standing",
+   "description": "v1.14 Track 19: a beacon's beam turned red and then yellow by stained glass, and a guardian's beam",
+   "pose": [
+    0.5,
+    153.4,
+    9.0,
+    90,
+    8
+   ],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 6.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     3,
+     150,
+     21,
+     5,
+     150,
+     23,
+     "iron block"
+    ]
+   ],
+   "place": [
+    "4,151,22,beacon",
+    "4,153,22,red stained glass",
+    "4,156,22,yellow stained glass"
+   ],
+   "spawn": [
+    "guardian,-4,152,16,beam"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands"
+   ]
   }
  ]
 }
