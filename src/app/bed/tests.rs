@@ -707,3 +707,39 @@ fn closing_the_world_gets_everyone_out_of_bed_before_it_is_saved() {
     let at = n.player("Alex").player.pos;
     assert!((at.y - 64.0).abs() < 1e-6 && at.floor().as_ivec3() != head, "beside the straw bed: {at}");
 }
+
+/// `ServerPlayer.bedBlocked` asks the block over either half whether it
+/// `isSuffocating`: what is smaller than its cell in Java leaves the bed
+/// free, and farmland, which `Blocks` registers as always suffocating, never
+/// does, wet or dry.
+#[test]
+fn only_what_suffocates_in_java_obstructs_a_bed_from_above() {
+    use crate::world::{end_blocks, farmland, overworld_blocks, utilities};
+    let mut n = Night::hosted("over-the-bed", &[]);
+    let copper_chest = Block::from_name("copper_chest").unwrap();
+    for (over, obstructs) in [
+        (Block::CHEST, false),
+        (utilities::ENDER_CHEST, false),
+        (copper_chest, false),
+        (Block::CACTUS, false),
+        (overworld_blocks::AZALEA, false),
+        (overworld_blocks::FLOWERING_AZALEA, false),
+        (end_blocks::CHORUS_FLOWER, false),
+        (Block::STONE, true),
+        (Block::SOUL_SAND, true),
+        (farmland::farmland(0), true),
+        (farmland::farmland(farmland::MAX_MOISTURE), true),
+    ] {
+        for half in [FOOT, HEAD] {
+            n.world.set_block(half + IVec3::Y, over);
+            n.session.player.pos = HERE;
+            n.use_bed(FOOT);
+            let answer = (n.popup(), n.session.sleeping.is_some());
+            let want = if obstructs { "This bed is obstructed" } else { "" };
+            assert_eq!(answer, (want.to_owned(), !obstructs), "{} over {half}", over.name());
+            let game = n.game.as_mut().unwrap();
+            game.session.wake(&game.world);
+            n.world.set_block(half + IVec3::Y, Block::AIR);
+        }
+    }
+}

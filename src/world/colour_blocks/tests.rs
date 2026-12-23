@@ -667,3 +667,30 @@ fn a_fire_charge_sets_fire_beside_the_block_it_is_used_on() {
     assert!(matches!(used, Some(Used::Ignited { charge: true, .. })), "{used:?}");
     assert_eq!(s.inventory.get(0).map(|s| s.count), Some(1));
 }
+
+/// v1.14: `Cushion.isCoveredBySuffocatingBlocks` asks each cell the cushion
+/// is in for `isSuffocating`, as a bed does of the block above it: ice, soul
+/// sand and farmland let light through or aren't whole, and bury it all the
+/// same.
+#[test]
+fn a_cushion_breaks_inside_whatever_suffocates() {
+    use crate::world::farmland;
+    for (block, breaks) in [
+        (Block::STONE, true),
+        (Block::ICE, true),
+        (Block::SOUL_SAND, true),
+        (farmland::farmland(farmland::MAX_MOISTURE), true),
+        (Block::GLASS, false),
+        (Block::CHEST, false),
+        (Block::WATER, false),
+    ] {
+        let mut w = world();
+        let mut entities = Entities::new(7);
+        let id = entities.place_cushion(1, P.as_dvec3() + DVec3::new(0.5, 0.0, 0.5), 0.0).unwrap();
+        w.set_block(P, block);
+        for _ in 0..=100 {
+            entities.tick_minecarts(&mut w, &[]);
+        }
+        assert_eq!(entities.cart(id).is_none(), breaks, "inside {}", block.name());
+    }
+}

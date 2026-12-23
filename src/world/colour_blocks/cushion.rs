@@ -8,6 +8,7 @@ use glam::{DVec3, IVec3};
 use super::super::World;
 use super::super::block::{Block, Facing};
 use super::super::shape;
+use super::super::view_blocking::suffocates;
 use crate::physics::Shape;
 
 /// `EntityTypes.CUSHION`: 1 wide, 0.25 tall.
@@ -61,13 +62,12 @@ fn anchored(world: &World, pos: DVec3) -> bool {
 }
 
 /// `Cushion.isCoveredBySuffocatingBlocks`: every cell it occupies is a
-/// suffocating (full, opaque) block.
+/// suffocating block. One that isn't loaded counts as covered.
 fn covered(world: &World, pos: DVec3) -> bool {
     let (min, max) = SHAPE.aabb(pos);
     let (lo, hi) = ((min + DVec3::splat(1e-7)).floor().as_ivec3(), (max - DVec3::splat(1e-7)).floor().as_ivec3());
-    (lo.y..=hi.y).all(|y| {
-        (lo.z..=hi.z).all(|z| (lo.x..=hi.x).all(|x| world.get_block(IVec3::new(x, y, z)).is_none_or(|b| b.is_opaque())))
-    })
+    let suffocating = |p| world.get_block(p).is_none_or(|b| suffocates(world, p, b));
+    (lo.y..=hi.y).all(|y| (lo.z..=hi.z).all(|z| (lo.x..=hi.x).all(|x| suffocating(IVec3::new(x, y, z)))))
 }
 
 /// `Cushion.isAnchorBuried`: block collision covers all of the 1/64-block
