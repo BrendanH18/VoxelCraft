@@ -106,13 +106,13 @@ impl Entities {
         }
     }
 
-    /// Four fangs in a row between an evoker at `at` and the camera, each
-    /// deeper into its bite than the one before; `--still-mobs` holds them.
+    /// Four fangs in a row between an evoker at `at` and the camera, from
+    /// the left each deeper into its bite; `--still-mobs` holds them.
     fn raise_capture_fangs(&mut self, at: DVec3) {
         let ahead = self.still.map_or(DVec3::NEG_Z, |eye| (eye - at).with_y(0.0).normalize_or(DVec3::NEG_Z));
-        let across = DVec3::new(-ahead.z, 0.0, ahead.x);
+        let right = DVec3::new(ahead.z, 0.0, -ahead.x);
         for (i, life) in [18, 14, 10, 4].into_iter().enumerate() {
-            let pos = at + ahead * 1.5 + across * (i as f64 * 1.1 - 1.65);
+            let pos = at + ahead * 1.5 + right * (i as f64 * 1.1 - 1.65);
             // Its jaws open along the row, to the camera's left and right.
             let yaw = ahead.z.atan2(ahead.x) as f32;
             self.fangs.push(Fang { life, ..Fang::new(pos, yaw, -1, 0) });

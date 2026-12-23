@@ -8081,7 +8081,7 @@
   {
    "name": "mobs-still-evoker-fangs",
    "group": "mobs",
-   "description": "v1.14 Track 10, on Java 26.4.1's textured models, pinned with --still-mobs and facing the camera unless turned; an evoker casting behind four of its fangs, each further into its bite than the one before",
+   "description": "v1.14 Track 10, on Java 26.4.1's textured models, pinned with --still-mobs and facing the camera unless turned; an evoker casting behind four of its fangs, from the left each further into its bite",
    "pose": [0.5, 152.1, 13.2, 90, -12],
    "hud": false,
    "render_distance": 3,
@@ -8115,7 +8115,7 @@
    "name": "mobs-still-golems-illagers-cave",
    "group": "mobs",
    "description": "v1.14 Track 10, on Java 26.4.1's textured models, pinned with --still-mobs and facing the camera unless turned; in a stone room with one torch at noon, where no daylight reaches: from the left, an oxidized and a bright copper golem, a vex, an evoker casting behind its fangs, an iron golem near its end and a witch; the copper golems' eyes and the vex stay bright",
-   "pose": [0.5, 152.0, 13.0, 90, -10],
+   "pose": [0.5, 152.1, 11.2, 90, -8],
    "hud": false,
    "render_distance": 3,
    "wait": 2.0,
@@ -8185,9 +8185,9 @@
     "0,151,20,torch"
    ],
    "spawn": [
-    "copper_golem,4,151,16,oxidized",
-    "copper_golem,3,151,16",
-    "vex,2,151,16",
+    "copper_golem,5,151,16,oxidized",
+    "copper_golem,4,151,16",
+    "vex,3,151,16",
     "evoker,0,151,18,cast:fangs",
     "iron_golem,-3,151,17,broken",
     "witch,-5,151,16"
