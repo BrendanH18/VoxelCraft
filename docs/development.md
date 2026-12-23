@@ -605,13 +605,14 @@ cargo run --release -- --world screenshots --new --seed 42 --creative \
 A world the run creates can be of another type: `--world-type <id>` takes
 Java's preset ids (`large_biomes`, `amplified`, `flat`,
 `single_biome_surface`, `debug_all_block_states`), with a flat preset or its
-shared text after `=` (`flat=redstone_ready`, `flat=bedrock,3*dirt,grass_block;plains`)
-or the biome (`single_biome_surface=desert`). `--no-structures` turns Generate
-Structures off and `--bonusChest` asks for a bonus chest (not with `--hardcore`
-or in a debug world). Like `--seed`, they
-don't change a world that is there. A debug world always starts in Spectator
-at 0, 80, 0; its blocks go south-east from 1, 70, 1 and its entities
-north-west from -8, 70, -8 ([Debug Mode](gameplay.md#debug-mode)). A server takes its type from
+shared text after `=` (`flat=redstone_ready`,
+`flat=bedrock,3*dirt,grass_block;plains`) or the biome
+(`single_biome_surface=desert`). `--no-structures` turns Generate Structures
+off and `--bonusChest` asks for a bonus chest (not with `--hardcore` or in a
+debug world). Like `--seed`, they don't change a world that is there. A debug
+world always starts in Spectator at 0, 80, 0; its blocks go south-east from 1,
+70, 1 and its entities north-west from -8, 70, -8 ([Debug
+Mode](gameplay.md#debug-mode)). A server takes its type from
 [`server.properties`](lan.md#serverproperties).
 
 For UI captures, add `--f3` for the debug overlay, `--open-inventory` for

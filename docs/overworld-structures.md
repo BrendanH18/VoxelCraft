@@ -120,20 +120,21 @@ names.
 Everything that looks for a structure shares one search
 (`world::structure_search`, Java's `ChunkGenerator.findNearestMapStructure`):
 `/locate structure`, eyes of ender, dolphins, treasure and explorer maps in
-chests and the cartographer's. Since v1.14 ([record](verification/2026-12-22-v1.14-track-16-structures-bonus-chest-debug-locate.md))
+chests and the cartographer's. Since v1.14
+([record](verification/2026-12-22-v1.14-track-16-structures-bonus-chest-debug-locate.md))
 it goes outwards from the asker's own placement region, ring by ring, and
 stops at the first ring that has one of what is wanted. It looks at 100 rings
-for commands, eyes and trades, and at 50 for chests and dolphins. On a ring it takes
-the first start in Java's order, the lowest x first and then the lowest z.
-Several structures looked for at once are compared on each ring, and
-the nearer wins. So **the answer is the one Java gives, not always the
+for commands, eyes and trades, and at 50 for chests and dolphins. On a ring it
+takes the first start in Java's order, the lowest x first and then the lowest
+z. Several structures looked for at once are compared on each ring, and the
+nearer wins. So **the answer is the one Java gives, not always the
 nearest there is**: the next region can hold one that is closer. Strongholds
 are the exception, as in Java: all 128 are compared. The place named is the
 corner of the start's chunk (the chest's cell for buried treasure).
 
 A search asks each region only where its start would be and whether one
-begins there, which none of the structures has to be laid out for. A search
-that can't succeed (another dimension, a set that is off, no biome for it)
+begins there. Of the structures, only ruined portals and Nether fossils have to
+be laid out to know. A search that can't succeed (another dimension, a set that is off, no biome for it)
 ends at once.
 
 `mineshaft` and `mineshaft_mesa`, the kinds of villages, ruined portals and

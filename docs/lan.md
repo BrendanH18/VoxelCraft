@@ -183,10 +183,10 @@ A world that is there keeps what it was made with.
 `--bonusChest` puts a [bonus chest](gameplay.md#bonus-chest) at the world
 spawn before the server says `Done`. As in Java it does so in a Hardcore world
 too, which the Create World screen doesn't offer. It does nothing in a
-`debug_all_block_states` world. A new [debug world](gameplay.md#debug-mode) starts with
-Spectator as its default game mode whatever `gamemode` says; from the second
-start on `gamemode` holds, as in Java, so set it to `spectator` to keep new
-players from falling.
+`debug_all_block_states` world. A new [debug world](gameplay.md#debug-mode)
+starts with Spectator as its default game mode whatever `gamemode` says; from
+the second start on `gamemode` holds, as in Java, so set it to `spectator` to
+keep new players in the air over the grid.
 
 The other keys (`enable-rcon`, `enable-query`, the `resource-pack` keys,
 `management-server-*`, `initial-enabled-packs` and the rest) are written with Java's defaults and
