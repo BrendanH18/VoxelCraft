@@ -1040,6 +1040,19 @@ pub(super) mod tests {
         let _client = join_alex(&mut game);
         let i = game.level_index(Dimension::Nether).unwrap();
         let next = PlayerSession::new(PlayerId(99), pos);
+        // Entities leave with their chunks in a frozen game as well, so the
+        // merchants need land that stays.
+        let (x, z) = (pos.x as i32 + 1, pos.z as i32);
+        game.run_console_command(&format!("forceload add {x} {z}"));
+        game.run_console_command(&format!("execute in minecraft:the_nether run forceload add {x} {z}"));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !(game.world.column_loaded(x, z) && game.levels[i].world.column_loaded(x, z)) {
+            assert!(Instant::now() < deadline, "the forced chunks load");
+            game.world.set_player_centers(&[]);
+            game.world.update_background();
+            game.tick();
+            std::thread::sleep(Duration::from_millis(5));
+        }
         game.run_console_command("tick freeze");
         let closed = |entities: &mut Entities| {
             let id = test_merchant(entities, pos + DVec3::X);

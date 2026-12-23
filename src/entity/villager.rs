@@ -1750,6 +1750,7 @@ impl Entities {
                     if m.saved_fall_distance() > 0.0 {
                         saved["fall_distance"] = json!(m.saved_fall_distance());
                     }
+                    super::debug_grid::save(m, &mut saved);
                     Some(saved)
                 }
                 MobKind::Villager | MobKind::ZombieVillager | MobKind::WanderingTrader => {
@@ -1796,6 +1797,7 @@ impl Entities {
                     if m.saved_fall_distance() > 0.0 {
                         saved["fall_distance"] = json!(m.saved_fall_distance());
                     }
+                    super::debug_grid::save(m, &mut saved);
                     Some(saved)
                 }
                 _ => None,
@@ -1989,6 +1991,7 @@ impl Entities {
             if let Some(mut m) = load() {
                 m.effects = crate::simulation::effects::Effects::deserialize(a["effects"].as_str().unwrap_or(""));
                 super::leash::load(&mut m, &a["identity"]);
+                super::debug_grid::load(&mut m, a);
                 m.riding = a["riding"].as_u64().and_then(|u| u32::try_from(u).ok());
                 m.restore_fall_distance(a["fall_distance"].as_f64().unwrap_or(0.0));
                 // v1.0 Track 3b: the uid it had, unless another mob has it.

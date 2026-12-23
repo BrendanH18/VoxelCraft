@@ -37,7 +37,18 @@ fn nothing_but_a_kill_hurts_them_and_they_stay_so() {
         let mut all: Vec<_> = e
             .mobs
             .iter()
-            .map(|m| format!("{:?} {} {} {} {} {}", m.kind, m.pos, m.health, m.shown_name(), m.exhibit, m.age_locked))
+            .map(|m| {
+                format!(
+                    "{:?} {} {} {} {} {} {}",
+                    m.kind,
+                    m.pos,
+                    m.health,
+                    m.shown_name(),
+                    m.exhibit,
+                    m.baby,
+                    m.age_locked
+                )
+            })
             .collect();
         all.sort();
         all

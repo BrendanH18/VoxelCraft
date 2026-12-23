@@ -13,6 +13,7 @@ use voxelcraft::entity::MobWorld;
 use voxelcraft::world::World;
 use voxelcraft::world::archaeology::Table;
 use voxelcraft::world::biome::Biome;
+use voxelcraft::world::block::Block;
 use voxelcraft::world::chunk::{ChunkData, chunk_of};
 use voxelcraft::world::fortress::Feature;
 use voxelcraft::world::relics::Kind;
@@ -111,11 +112,15 @@ fn features_stay() {
     assert!(dungeons.len() > 10, "{} chests in dungeons", dungeons.len());
     assert_eq!(dungeons, of(&on, 6, &dungeon));
     let well = |f: &Feature| matches!(f, Feature::Archaeology(_, Table::DesertWell));
-    let found = on.relics.find(&on, Kind::Well, IVec2::new(desert.x, desert.z), 160).expect("a desert well");
+    // Those are rare enough to be looked for.
+    let around = |kind: Kind| {
+        let at = on.relics.find(&on, kind, IVec2::new(desert.x, desert.z), 160).unwrap_or_else(|| panic!("{kind:?}"));
+        let c = chunk_of(at);
+        (0..27).map(move |i| c + IVec3::new(i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1))
+    };
     let sand = |g: &Generator| {
-        let c = chunk_of(found);
-        let around = (-1..=1).flat_map(|x| (-1..=1).flat_map(move |y| (-1..=1).map(move |z| c + IVec3::new(x, y, z))));
-        let mut at: Vec<_> = around.flat_map(|c| g.structure_features(c)).filter(|(_, f)| well(f)).collect();
+        let mut at: Vec<_> =
+            around(Kind::Well).flat_map(|c| g.structure_features(c)).filter(|(_, f)| well(f)).collect();
         at.sort_by_key(|(p, _)| p.to_array());
         at.into_iter().map(|(p, _)| p).collect::<Vec<_>>()
     };
@@ -125,23 +130,24 @@ fn features_stay() {
     let others = of(&off, 6, &|f| !dungeon(f) && !well(f) && !matches!(f, Feature::Spawner(_)));
     assert_eq!(others, Vec::<IVec3>::new());
 
-    let mut kept = [0; 2];
-    for (x, z) in columns(5) {
-        for y in rows() {
-            let c = IVec3::new(x, y, z);
-            let (with, without) = (on.generate(c), off.generate(c));
-            for (block, kept) in [BONE_BLOCK, BUDDING_AMETHYST].into_iter().zip(&mut kept) {
-                let count = |c: &ChunkData| {
-                    (0..32 * 32 * 32).filter(|&i| c.get(i % 32, i / 1024, i / 32 % 32) == block).count()
-                };
-                if without.contains(block) || with.contains(block) {
-                    let (a, b) = (count(&with), count(&without));
-                    // A structure may have taken some of its blocks.
-                    assert!(b >= a, "{} in {c}: {a} and {b}", block.name());
-                    *kept += b;
-                }
-            }
+    let geodes = columns(5).flat_map(|(x, z)| rows().map(move |y| IVec3::new(x, y, z)));
+    let fossils = around(Kind::FossilUpper).chain(around(Kind::FossilLower));
+    let count = |c: &ChunkData, block| {
+        if !c.contains(block) {
+            return 0;
         }
-    }
-    assert!(kept[0] > 20 && kept[1] > 5, "{kept:?} blocks of fossils and geodes");
+        (0..32 * 32 * 32).filter(|&i| c.get(i % 32, i / 1024, i / 32 % 32) == block).count()
+    };
+    let kept = |chunks: &mut dyn Iterator<Item = IVec3>, block: Block| {
+        let mut kept = 0;
+        for c in chunks {
+            let [with, without] = [&on, &off].map(|g| count(&g.generate(c), block));
+            // A structure may have taken some of its blocks.
+            assert!(without >= with, "{} in {c}: {with} and {without}", block.name());
+            kept += without;
+        }
+        kept
+    };
+    assert!(kept(&mut { fossils }, BONE_BLOCK) > 20, "blocks of fossils");
+    assert!(kept(&mut { geodes }, BUDDING_AMETHYST) > 5, "blocks of geodes");
 }

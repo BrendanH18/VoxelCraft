@@ -10,10 +10,12 @@
 //! place empty.
 
 use glam::DVec3;
+use serde_json::Value;
 
 use super::decor::Decor;
 use super::minecart::CartKind;
-use super::mob::MobKind;
+use super::mob::{Mob, MobKind};
+use super::sulfur_cube::BABY_SIZE;
 use super::tnt::{self, PrimedTnt};
 use super::{Entities, portal_travel};
 use crate::inventory::{Stack, StackName};
@@ -121,8 +123,35 @@ impl Entities {
         m.persistent = true;
         m.exhibit = true;
         if young {
+            if kind == MobKind::SulfurCube {
+                m.set_sulfur_size(BABY_SIZE);
+            }
             (m.baby, m.age, m.age_locked) = (true, -24_000, true);
         }
+    }
+}
+
+/// What the records of villagers, traders and golems say of a mob of the grid
+/// (`Entities::villagers_to_string`); each key is written only when it
+/// holds. They have no age for a trader llama, which would come back grown.
+pub(super) fn save(m: &Mob, saved: &mut Value) {
+    if m.exhibit {
+        saved["exhibit"] = true.into();
+    }
+    if m.age_locked {
+        saved["age_locked"] = true.into();
+    }
+    if m.kind == MobKind::TraderLlama && m.baby {
+        saved["age"] = m.age.into();
+    }
+}
+
+/// Reads what [`save`] wrote.
+pub(super) fn load(m: &mut Mob, saved: &Value) {
+    m.exhibit = saved["exhibit"] == true;
+    m.age_locked = saved["age_locked"] == true;
+    if let Some(age) = saved["age"].as_i64().filter(|&a| m.kind == MobKind::TraderLlama && a < 0) {
+        (m.baby, m.age) = (true, age.max(-24_000) as i32);
     }
 }
 

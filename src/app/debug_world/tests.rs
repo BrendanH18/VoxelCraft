@@ -123,7 +123,16 @@ fn a_servers_debug_world_starts_in_spectator_mode() {
     // `forceDifficulty` is past the lock.
     assert_eq!((host.difficulty, host.difficulty_locked), (Difficulty::Hard, true));
     assert!(host.tick_rate.frozen() && host.bonus_chest == BonusChest::Off);
-    let guest = f.guest(&mut host, "Alex", Arc::new(Installed::none()));
+    let mut guest = f.guest(&mut host, "Alex", Arc::new(Installed::none()));
+    let until = Instant::now() + Duration::from_secs(20);
+    while guest.session.mode != GameMode::Spectator {
+        assert!(Instant::now() < until, "Alex gets its state");
+        host.poll_lan();
+        host.tick();
+        host.send_lan_state();
+        guest.poll_lan();
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert_eq!((guest.session.mode, guest.session.player.pos), (GameMode::Spectator, DVec3::new(0.5, 80.0, 0.5)));
     assert_eq!(guest.world.generator.sibling(Dimension::Overworld).find_spawn(), IVec3::new(0, 80, 0));
     drop(guest);
