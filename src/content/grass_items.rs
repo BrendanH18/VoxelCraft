@@ -58,7 +58,7 @@ static TABLE: LazyLock<Table> = LazyLock::new(|| {
                 table.grass = Some(layer);
             }
             Some(block) => {
-                table.sources.push(block.info().tex[0]);
+                table.sources.push(crate::item::flat_block(block).info().tex[0]);
                 table.flat.push((item.unwrap(), layer));
             }
             // An item the game lacks keeps its place in the row.
@@ -173,7 +173,7 @@ mod tests {
             let layer = flat_layer(i).unwrap_or_else(|| panic!("{id}"));
             assert!((TEX..TEX_END).contains(&layer));
             assert_eq!(i.flat_layer(), Some(layer), "{id} draws its item layer");
-            assert_eq!(source(layer), Some(i.block().unwrap().info().tex[0]));
+            assert_eq!(source(layer), Some(crate::item::flat_block(i.block().unwrap()).info().tex[0]));
             assert!(!seen.contains(&layer));
             seen.push(layer);
         }
