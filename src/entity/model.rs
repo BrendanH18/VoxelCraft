@@ -1488,6 +1488,7 @@ pub fn build<'a>(
                 } else {
                     worn_head::Transforms::DEFAULT
                 };
+                let t = if m.is_baby() { t.on_baby(m.kind) } else { t };
                 let lit = (f32::from(light[0]) / 255.0, f32::from(torch) / 255.0);
                 worn_head::draw(out, head.0, head.1, stack, origin, body, scale, lit, t);
             }
@@ -1560,6 +1561,7 @@ pub fn build<'a>(
                     MobKind::CopperGolem => worn_head::Transforms::COPPER_GOLEM,
                     _ => worn_head::Transforms::DEFAULT,
                 };
+                let t = if m.is_baby() { t.on_baby(m.kind) } else { t };
                 let lit = (f32::from(light[0]) / 255.0, f32::from(torch) / 255.0);
                 worn_head::draw(out, head.pivot, head.rot, stack, origin, body, scale, lit, t);
             }

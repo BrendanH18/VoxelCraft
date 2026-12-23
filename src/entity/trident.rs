@@ -184,7 +184,6 @@ impl Trident {
         Self::new(stack, start, vel, Some(Owner::Mob(uid)), Pickup::Disallowed)
     }
 
-    /// Whether the trident shows the enchantment glint (`ID_FOIL`).
     /// The vibration source for this trident's game events (its owner).
     pub fn event_source(&self) -> crate::world::vibration::EventSource {
         let (player, mob) = match self.owner {
@@ -195,8 +194,9 @@ impl Trident {
         super::sculk_events::Sculk::projectile_source(player, mob)
     }
 
+    /// Whether the trident shows the enchantment glint (`ID_FOIL`).
     pub fn foil(&self) -> bool {
-        !self.stack.enchants.is_empty()
+        self.stack.has_foil()
     }
 
     pub fn loyalty(&self) -> u8 {

@@ -730,8 +730,9 @@ impl BookType {
 pub const SHOWING_ALL: &str = "Showing All";
 /// `gui.recipebook.search_hint`.
 pub const SEARCH_HINT: &str = "Search...";
-/// `gui.recipebook.moreRecipes`.
-pub const MORE_RECIPES: &str = "Right Click for More";
+/// `gui.recipebook.moreRecipes` and `gui.recipebook.moreRecipes.keyboard`.
+pub const MORE_RECIPES: &str = "Right-Click for More";
+pub const MORE_RECIPES_KEYBOARD: &str = "Control + Enter for More";
 /// `gui.recipebook.next_page` and `previous_page`.
 pub const NEXT_PAGE: &str = "Next Page";
 pub const PREVIOUS_PAGE: &str = "Previous Page";

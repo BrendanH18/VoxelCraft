@@ -3,30 +3,26 @@
 //! combine into a fresh one.
 
 use crate::inventory::Stack;
-use crate::item::Item;
-
-/// Java has one crossbow item; the game's loaded crossbow is a second item
-/// that Java tells apart only by its `charged_projectiles`.
-fn base(item: Item) -> Item {
-    if item == Item::CHARGED_CROSSBOW { Item::CROSSBOW } else { item }
-}
 
 /// `RepairItemRecipe.assemble` for the grid's occupied stacks in reading
 /// order: exactly two (`ingredientCount() == 2`), the same item, one each,
-/// both with `max_damage`. The result restores both stacks' remaining uses
-/// plus 5% of the maximum, keeps only the curses (each at the higher
-/// level) and drops every other component, a name and repair cost too.
+/// both with `max_damage` (v1.14: the stack's own, if it sets one). The
+/// result lasts as long as the more durable of the two, restores both
+/// stacks' remaining uses plus 5% of that, keeps only the curses (each at
+/// the higher level) and drops every other component, a name and repair
+/// cost too.
 pub fn result(stacks: &[Stack]) -> Option<Stack> {
     let [first, second] = stacks else { return None };
-    let item = base(first.item);
-    if base(second.item) != item || first.count != 1 || second.count != 1 {
+    let item = first.item.unloaded();
+    if second.item.unloaded() != item || first.count != 1 || second.count != 1 {
         return None;
     }
-    let max = item.durability()?;
-    let remaining = |s: &Stack| i32::from(max) - i32::from(s.damage);
-    let restored = remaining(first) + remaining(second) + i32::from(max) * 5 / 100;
-    let mut out = Stack::new(item, 1);
-    out.damage = (i32::from(max) - restored).max(0) as u16;
+    let lasts = |s: &Stack| Some(i64::from(s.max_damage()?));
+    let (a, b) = (lasts(first)?, lasts(second)?);
+    let max = a.max(b);
+    let restored = a - i64::from(first.damage) + b - i64::from(second.damage) + max * 5 / 100;
+    let mut out = Stack::new(item, 1).with_own("max_damage", Some(&max.into())).ok()?;
+    out.damage = (max - restored).clamp(0, i64::from(u16::MAX)) as u16;
     for (e, _) in first.enchants.iter().chain(second.enchants.iter()) {
         if e.def().curse {
             out.enchants.set(e, first.enchants.level(e).max(second.enchants.level(e)));
@@ -39,6 +35,7 @@ pub fn result(stacks: &[Stack]) -> Option<Stack> {
 mod tests {
     use super::*;
     use crate::enchant::{Enchantment, Enchants};
+    use crate::item::Item;
 
     #[test]
     fn two_worn_tools_combine_with_a_five_percent_bonus_and_only_their_curses() {

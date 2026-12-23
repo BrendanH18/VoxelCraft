@@ -31,6 +31,8 @@ mod appearance_tests;
 #[cfg(test)]
 mod departure_tests;
 mod inventory;
+#[cfg(test)]
+mod item_tests;
 mod lectern;
 #[cfg(test)]
 mod menu_tests;
@@ -3345,6 +3347,7 @@ impl Game {
             input.buttons |= 1;
         }
         let slot = usize::from(input.selected).min(8);
+        self.session.sync_gear(slot);
         let use_held = input.buttons & 16 != 0;
         let bow = self
             .session
@@ -3521,6 +3524,10 @@ impl Game {
         self.session.vitals = own.session.vitals;
         // v1.0 gap Track 1: the client's own Darkness blend and tick count.
         self.session.vitals.effects.keep_client_view(&previous, !self.lan.ready);
+        // The host sends `/attribute`'s changes; what the held and worn
+        // stacks add is worked out here, and the health is read under it.
+        self.session.sync_gear(own.selected);
+        self.session.vitals.restore_boosted_health(snapshot["self"]["health"].as_f64().unwrap_or(20.0) as f32);
         self.session.sleeping = own.session.sleeping;
         // R11f: the parrots the host keeps on this player's shoulders.
         self.session.shoulders.variants = own.session.shoulders.variants;
@@ -3543,6 +3550,7 @@ impl Game {
             // Sprint eligibility comes from the host's vitals just applied;
             // the use state is the sampled one, unless settled above.
             let slot = usize::from(input.selected).min(8);
+            self.session.sync_gear(slot);
             if running.is_some_and(|drawn| drawn != slot || input.buttons & 16 == 0) {
                 running = None;
             }

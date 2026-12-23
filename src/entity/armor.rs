@@ -101,7 +101,7 @@ impl Worn {
         };
         Some(Worn {
             kind,
-            glint: !stack.enchants.is_empty(),
+            glint: stack.has_foil(),
             dye: crate::inventory::components::dyed_color(stack),
             trim: stack
                 .trim

@@ -18,7 +18,8 @@ use glam::DVec3;
 pub const FULL_DRAW_TICKS: u32 = 20;
 /// Ticks to load a crossbow (Java's 25 without Quick Charge).
 pub const CROSSBOW_CHARGE_TICKS: u32 = 25;
-/// Multishot's spread between neighbouring arrows, in degrees.
+/// How far each level of Multishot spreads a volley to either side, in
+/// degrees (`projectile_spread`).
 const MULTISHOT_SPREAD: f32 = 10.0;
 /// Weaker draws than this don't shoot.
 const MIN_POWER: f32 = 0.1;
@@ -45,12 +46,13 @@ pub fn crossbow_charge_ticks(enchants: Enchants) -> u32 {
 /// 10 degrees) the middle arrow then one to each side, turned about the
 /// shooter's up vector. Returns the direction and whether the arrow can be picked up.
 pub fn crossbow_volley(enchants: Enchants, forward: DVec3) -> Vec<(DVec3, bool)> {
-    volley(if enchants.has(Enchantment::Multishot) { 3 } else { 1 }, forward)
+    volley(1 + 2 * usize::from(enchants.level(Enchantment::Multishot)), enchants, forward)
 }
 
-/// [`crossbow_volley`] of `count` projectiles.
-fn volley(count: usize, forward: DVec3) -> Vec<(DVec3, bool)> {
-    let spread = if count == 1 { 0.0 } else { MULTISHOT_SPREAD };
+/// [`crossbow_volley`] of `count` projectiles, which all go straight ahead
+/// from a crossbow without Multishot.
+fn volley(count: usize, enchants: Enchants, forward: DVec3) -> Vec<(DVec3, bool)> {
+    let spread = MULTISHOT_SPREAD * f32::from(enchants.level(Enchantment::Multishot));
     let step = if count == 1 { 0.0 } else { 2.0 * spread / (count - 1) as f32 };
     let start = ((count - 1) % 2) as f32 * step / 2.0;
     let right = forward.cross(DVec3::Y).normalize_or_zero();
@@ -434,7 +436,7 @@ impl PlayerSession {
         let power = if loaded.iter().any(is_rocket) { ROCKET_POWER } else { CROSSBOW_POWER };
         let piercing = Enchants::NONE.with(Enchantment::Piercing, held.level(Enchantment::Piercing));
         let mut broken = None;
-        for (projectile, (dir, _)) in loaded.iter().zip(volley(loaded.len(), forward)) {
+        for (projectile, (dir, _)) in loaded.iter().zip(volley(loaded.len(), held, forward)) {
             let wear = if is_rocket(projectile) {
                 entities.shoot_firework(projectile, eye, dir, self.id);
                 FIREWORK_DURABILITY_USE

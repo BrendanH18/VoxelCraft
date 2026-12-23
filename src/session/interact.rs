@@ -1860,11 +1860,34 @@ impl PlayerSession {
         if !on_fluid && !self.may_use_item_on_at(self.inventory.get(slot), world, pos) {
             return Ok(None);
         }
+        let Some(before) = self.inventory.get(slot) else {
+            return self.use_stack_on(slot, world, entities, ctx, (pos, normal), tool_broken);
+        };
         // `MultiPlayerGameMode.performUseItemOn`: the block had its turn, an
         // item cooling down doesn't get one.
-        if self.inventory.get(slot).is_some_and(|s| self.vitals.cooldowns.on(&s)) {
+        if self.vitals.cooldowns.on(&before) {
             return Ok(None);
         }
+        let used = self.use_stack_on(slot, world, entities, ctx, (pos, normal), tool_broken);
+        // `ItemStack.useOn`: what its own components leave after a success.
+        if matches!(used, Ok(Some(u)) if u != Used::FlintFizzled) {
+            self.after_use(slot, &before, entities);
+        }
+        used
+    }
+
+    /// `Item.useOn` for the stack in `slot`, on the block and face clicked.
+    fn use_stack_on(
+        &mut self,
+        slot: usize,
+        world: &mut World,
+        entities: &mut Entities,
+        ctx: &UseContext,
+        (pos, normal): (IVec3, IVec3),
+        tool_broken: &mut Option<Item>,
+    ) -> Result<Option<Used>, &'static str> {
+        let held = self.inventory.get(slot).map(|s| s.item);
+        let survival = self.mode.is_survival();
         // v0.18 Track 4: `SpawnEggItem.useOn`, after the block's own use
         // passed (containers, doors, berry bushes and the rest come first).
         // A mob under the crosshair that wouldn't breed leaves it unused.
@@ -2083,7 +2106,9 @@ impl PlayerSession {
             return None;
         }
         let (pos, face) = self.block_target(world)?;
-        let drinkable = self.inventory.get(slot)?.item.as_potion().is_some();
+        // A `use_remainder` of the stack's own is left by `after_use`.
+        let stack = self.inventory.get(slot)?;
+        let bottle = stack.remainder().filter(|_| stack.own().is_none_or(|o| o.use_remainder.is_none()));
         if !world.water_potion_onto(pos, face) {
             return None;
         }
@@ -2091,8 +2116,7 @@ impl PlayerSession {
             return Some(Used::Mudded { cell: pos });
         }
         self.inventory.take_one(slot);
-        if drinkable {
-            let bottle = crate::inventory::Stack::new(Item::GLASS_BOTTLE, 1);
+        if let Some(bottle) = bottle {
             if self.inventory.get(slot).is_none() {
                 self.inventory.slots[slot] = Some(bottle);
             } else if self.inventory.add_stack(bottle) > 0 {

@@ -362,7 +362,7 @@ pub fn stack_title(stack: &crate::inventory::Stack, capitalized: String) -> Stri
         return own.then(|| mod_title(stack.item)).flatten().unwrap_or(capitalized);
     }
     // v1.14 Track 6: a loaded crossbow is Java's crossbow.
-    let item = if stack.item == crate::item::Item::CHARGED_CROSSBOW { crate::item::Item::CROSSBOW } else { stack.item };
+    let item = stack.item.unloaded();
     if !any() || stack.display_name() != item.name() {
         return capitalized;
     }

@@ -398,16 +398,16 @@ impl Game {
         match style.hover.as_deref() {
             Some(HoverEvent::ShowText(text)) => {
                 let width = (ui.size().0 / 2.0).max(200.0) as i32;
-                hover_tooltip(ui, &voxelcraft::text::wrap(text, width), mouse);
+                hover_tooltip(ui, voxelcraft::text::wrap(text, width), mouse);
             }
             Some(HoverEvent::ShowItem { id, count, components }) => {
                 if let Some(stack) = hover_stack(id, *count, components.as_deref()) {
-                    self.stack_tooltip(ui, stack, None);
+                    self.chat_item_tooltip(ui, stack);
                 }
             }
             // Java shows an entity's lines with advanced tooltips only.
             Some(HoverEvent::ShowEntity { kind, uuid, name }) if self.settings.advanced_tooltips => {
-                hover_tooltip(ui, &entity_lines(kind, uuid, name.as_ref()), mouse);
+                hover_tooltip(ui, entity_lines(kind, uuid, name.as_ref()), mouse);
             }
             _ => {}
         }
@@ -424,14 +424,14 @@ impl Game {
 /// A tooltip of styled lines at the mouse, as Java's
 /// `DefaultTooltipPositioner` places one: 12 right of and 12 above the
 /// mouse, flipped left when it would leave the screen, kept above its
-/// bottom; a 2-pixel gap under the first line.
-pub(super) fn hover_tooltip(ui: &mut Ui, lines: &[Text], (mx, my): (f32, f32)) {
+/// bottom.
+pub(super) fn hover_tooltip(ui: &mut Ui, lines: Vec<Text>, mouse: (f32, f32)) {
     if lines.is_empty() {
         return;
     }
-    let (w, h) = super::tooltips::size(lines);
-    let at = super::tooltips::beside((mx, my), ui.size(), w, h);
-    super::tooltips::draw(ui, lines, at);
+    let tip = super::tooltips::Tip { lines, title: 0 };
+    let (w, h) = tip.size();
+    tip.draw(ui, super::tooltips::beside(mouse, ui.size(), w, h));
 }
 
 #[cfg(test)]

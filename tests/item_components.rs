@@ -122,7 +122,7 @@ fn worn_attribute_modifiers_are_the_players_armour() {
     agent.session.inventory.slots[0] = Some(hat);
     // `Equippable.swapWithEquipmentSlot`: using it puts it on.
     agent.session.player.pitch = 1.2;
-    assert!(agent.session.equip_held(0, &w));
+    assert!(agent.session.equip_held(0, &w, &mut e));
     assert_eq!(agent.session.inventory.armor[0], Some(hat));
     assert_eq!(agent.session.inventory.get(0), None);
     agent.session.tick_attack_strength(0);
@@ -213,6 +213,10 @@ fn death_protection_is_the_stacks_not_the_totems() {
     assert_eq!(saved.inventory.offhand, None);
     assert_eq!(saved.vitals.effects.get(Effect::Regeneration).map(|a| (a.amplifier, a.ticks)), Some((0, 100)));
     assert!(!saved.vitals.effects.has(Effect::Absorption), "only its own effects");
+    // The rest of a stack stays in its hand (`ItemStack.shrink`).
+    let spares = Stack { count: 3, ..give("stick[death_protection={}]") };
+    let saved = die(spares);
+    assert_eq!((saved.inventory.offhand, saved.inventory.get(0)), (Some(Stack { count: 2, ..spares }), None));
     assert!(die(give("totem_of_undying[!death_protection]")).vitals.is_dead());
     let totem = die(give("totem_of_undying"));
     assert_eq!(totem.vitals.effects.get(Effect::Regeneration).map(|a| (a.amplifier, a.ticks)), Some((1, 900)));
@@ -421,6 +425,32 @@ fn a_stacks_own_enchantable_and_repairable_count_at_the_workstations() {
     assert!(anvil(give("iron_sword[damage=60,!repairable]"), Some(give("iron_ingot")), false).is_none());
 }
 
+/// `RepairItemRecipe.assemble`, `GrindstoneMenu.mergeItems` and
+/// `AnvilMenu.createResult` ask each stack how long it lasts, and Java has
+/// one crossbow item, loaded or not.
+#[test]
+fn two_worn_stacks_count_their_own_durability() {
+    use voxelcraft::{crafting::repair, enchant::anvil, grindstone};
+    // An iron sword lasts 250. 50 and 20 uses are left, and 5% of 500.
+    let (long, plain) = (give("iron_sword[max_damage=500,damage=450]"), give("iron_sword[damage=230]"));
+    for (a, b) in [(long, plain), (plain, long)] {
+        let made = repair::result(&[a, b]).unwrap();
+        assert_eq!((made.max_damage(), made.damage), (Some(500), 500 - 95));
+        let ground = grindstone::result(Some(a), Some(b)).unwrap().output;
+        assert_eq!((ground.max_damage(), ground.damage), (Some(500), 500 - 95));
+    }
+    // The left one's own 12% comes on top, and it lasts as long as it did.
+    let fixed = anvil(long, Some(plain), false).unwrap().output;
+    assert_eq!((fixed.max_damage(), fixed.damage), (Some(500), 500 - 50 - 20 - 60));
+    let fixed = anvil(plain, Some(long), false).unwrap().output;
+    assert_eq!((fixed.max_damage(), fixed.damage), (Some(250), 250 - 20 - 50 - 30));
+
+    let loaded = give("crossbow[damage=400,charged_projectiles=[{id:\"arrow\"}]]");
+    let empty = give("crossbow[damage=400]");
+    assert_eq!(anvil(loaded, Some(empty), false).unwrap().output.charged_projectiles().len(), 1);
+    assert_eq!(grindstone::result(Some(empty), Some(loaded)).unwrap().output.item, Item::CROSSBOW);
+}
+
 /// `CrossbowItem.tryLoadProjectiles`, `performShooting` and `getShootingPower`.
 #[test]
 fn a_crossbow_fires_what_it_was_loaded_with() {
@@ -466,6 +496,114 @@ fn a_crossbow_fires_what_it_was_loaded_with() {
     assert_eq!(s.inventory.get(0).unwrap().item, Item::CROSSBOW);
 }
 
+/// `ProjectileWeaponItem.shoot` and `EnchantmentHelper.processProjectileSpread`:
+/// only Multishot spreads what a crossbow holds, by ten degrees a level.
+#[test]
+fn only_multishot_spreads_a_volley() {
+    let angles = |components: &str, count: usize| {
+        let (w, mut s, mut e) = scene();
+        let arrows = vec!["{id:\"arrow\"}"; count].join(",");
+        s.inventory.slots[0] = Some(give(&format!("crossbow[{components}charged_projectiles=[{arrows}]]")));
+        s.start_draw(0, &w, &mut e).expect("a shot");
+        assert_eq!(e.arrows.len(), count);
+        let from: Vec<DVec3> = e.arrows.iter().map(|a| a.pos).collect();
+        e.update(0.05, &w, &quiet(Vec::new()));
+        // `shoot`'s own inaccuracy is a degree or so.
+        let turn = |way: DVec3| (way.z.atan2(way.x).to_degrees() / 10.0).round() as i32;
+        let mut turns: Vec<i32> = e.arrows.iter().zip(from).map(|(a, from)| turn(a.pos - from)).collect();
+        turns.sort_unstable();
+        turns
+    };
+    assert_eq!(angles("", 3), [0, 0, 0]);
+    assert_eq!(angles("enchantments={multishot:1},", 3), [-1, 0, 1]);
+    assert_eq!(angles("enchantments={multishot:2},", 5), [-2, -1, 0, 1, 2]);
+    assert_eq!(angles("enchantments={multishot:1},", 1), [0]);
+}
+
+/// A crossbow loaded with loaded crossbows is read in one pass, and one
+/// nested past the limit is refused instead of coming out empty.
+#[test]
+fn crossbows_nest_without_hanging_the_game() {
+    let nested = |levels: usize| {
+        (0..levels).fold("{id:\"arrow\"}".to_owned(), |inner, _| {
+            format!("{{id:\"crossbow\",components:{{charged_projectiles:[{inner}]}}}}")
+        })
+    };
+    let mut stack = give(&format!("crossbow[charged_projectiles=[{}]]", nested(28)));
+    for _ in 0..28 {
+        stack = stack.charged_projectiles()[0];
+    }
+    assert_eq!(stack.charged_projectiles()[0].item, Item::ARROW);
+    let deep = item_argument::parse(&format!("crossbow[charged_projectiles=[{}]]", nested(60)));
+    assert!(deep.unwrap_err().contains("deep"));
+}
+
+/// `ItemStack.useOn` and `ItemStack.use`: `use_remainder` and `use_cooldown`
+/// follow any use that does something, a block set down and a hat put on
+/// too (`applyAfterUseComponentSideEffects`).
+#[test]
+fn every_use_leaves_the_remainder_and_starts_the_cooldown() {
+    const PARTS: &str = "use_remainder={id:\"bowl\"},use_cooldown={seconds:2}";
+    let bowls = |s: &PlayerSession| s.inventory.slots.iter().flatten().filter(|s| s.item == Item::BOWL).count();
+    let (mut w, mut s, mut e) = scene();
+    s.player.pitch = -1.0;
+    let stone = give(&format!("stone[{PARTS}]"));
+    s.inventory.slots[0] = Some(Stack { count: 2, ..stone });
+    let used = use_held(&mut s, &mut w, &mut e, 0);
+    assert!(matches!(used, Some(Used::Placed(_))), "{used:?}");
+    assert_eq!((s.inventory.get(0), bowls(&s)), (Some(stone), 1));
+    s.player.yaw = std::f32::consts::FRAC_PI_2;
+    assert_eq!(use_held(&mut s, &mut w, &mut e, 0), None, "it waits");
+    s.vitals.cooldowns.tick(2.0);
+    assert!(use_held(&mut s, &mut w, &mut e, 0).is_some());
+    assert_eq!(s.inventory.get(0).map(|s| s.item), Some(Item::BOWL), "in the emptied hand");
+
+    // Creative keeps the stack and its remainder, and waits all the same.
+    let (mut w, mut s, mut e) = scene();
+    s.set_mode(GameMode::Creative);
+    s.player.pitch = -1.0;
+    s.inventory.slots[0] = Some(stone);
+    assert!(use_held(&mut s, &mut w, &mut e, 0).is_some());
+    assert_eq!((s.inventory.get(0), bowls(&s)), (Some(stone), 0));
+    assert!(s.vitals.cooldowns.on(&stone));
+
+    let (w, mut s, mut e) = scene();
+    s.player.pitch = 1.2;
+    let hat = give(&format!("stick[equippable={{slot:\"head\"}},{PARTS}]"));
+    s.inventory.slots[0] = Some(hat);
+    assert!(s.equip_held(0, &w, &mut e));
+    assert_eq!((s.inventory.armor[0], s.inventory.get(0).map(|s| s.item)), (Some(hat), Some(Item::BOWL)));
+    assert!(s.vitals.cooldowns.on(&hat));
+
+    // Water poured on dirt leaves its own remainder and no bottle.
+    let (mut w, mut s, mut e) = scene();
+    s.player.pitch = -1.0;
+    w.set_block(IVec3::new(5, 144, 4), Block::DIRT);
+    s.inventory.slots[0] = Some(give("potion[potion_contents={potion:\"water\"},use_remainder={id:\"bowl\"}]"));
+    let used = use_held(&mut s, &mut w, &mut e, 0);
+    assert!(matches!(used, Some(Used::Mudded { .. })), "{used:?}");
+    let left: Vec<Item> = s.inventory.slots.iter().flatten().map(|s| s.item).collect();
+    assert_eq!(left, [Item::BOWL]);
+}
+
+/// `ItemStack.hasFoil`: `enchantment_glint_override` is worn and thrown too.
+#[test]
+fn a_glint_override_shows_on_worn_armour_and_thrown_tridents() {
+    use voxelcraft::entity::armor::Worn;
+    let shines = |text: &str| Worn::on(&give(text), ArmorPiece::Chestplate).unwrap().glint;
+    assert!(!shines("iron_chestplate") && shines("iron_chestplate[enchantment_glint_override=true]"));
+    assert!(shines("iron_chestplate[enchantments={protection:1}]"));
+    assert!(!shines("iron_chestplate[enchantments={protection:1},enchantment_glint_override=false]"));
+    let (w, mut s, mut e) = scene();
+    s.inventory.slots[0] = Some(give("trident[enchantment_glint_override=true]"));
+    s.start_draw(0, &w, &mut e);
+    for _ in 0..12 {
+        s.tick_draw(0, true, &w, &mut e);
+    }
+    s.release_draw(0, &w, &mut e);
+    assert!(e.tridents.first().expect("thrown").foil());
+}
+
 /// `Items.CARVED_PUMPKIN`'s `equippable`: the head, `swappable(false)`.
 #[test]
 fn a_carved_pumpkin_is_worn_but_not_by_using_it() {
@@ -479,7 +617,7 @@ fn a_carved_pumpkin_is_worn_but_not_by_using_it() {
     assert_eq!((s.inventory.armor[0], s.inventory.get(0)), (None, None));
     s.inventory.slots[0] = Some(pumpkin);
     s.player.pitch = 1.4;
-    assert!(!s.equip_held(0, &w), "nor in the air");
+    assert!(!s.equip_held(0, &w, &mut e), "nor in the air");
     assert_eq!(use_held(&mut s, &mut w, &mut e, 0), None);
     assert_eq!(s.inventory.armor[0], None);
     // The screens' head slot takes one of a stack, and no other slot does.

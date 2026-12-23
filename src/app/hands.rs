@@ -507,7 +507,7 @@ impl Actor<'_> {
         // v1.0 second gap round R3: the equip sound (`Equippable.equipSound`,
         // the elytra's too) plays from the slot change, as `onEquipItem`
         // plays it for every way into the slot (`PlayerSession::equip_sounds`).
-        self.session.equip_held(slot, self.world)
+        self.session.equip_held(slot, self.world, self.entities)
     }
 
     /// v1.13 Track 5: whether a mod refuses this press of the use button.

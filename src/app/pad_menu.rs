@@ -18,6 +18,7 @@ use glam::IVec3;
 
 use super::gui::{self, style};
 use super::hud::{SlotRef, draw_stack};
+use super::tooltips::Tip;
 use super::{Container, Game};
 use crate::inventory::Stack;
 use crate::item::ArmorPiece;
@@ -1388,7 +1389,7 @@ impl Game {
             if let Some(stack) = stack.filter(|s| voxelcraft::content::bundle::is_bundle(s.item)) {
                 let selected = self.pad_bundle_pick(name);
                 let lines = self.tooltip_lines(&stack, palette, &bot.agent.session, Vec::new());
-                self.bundle_tooltip_at(ui, stack, selected, &lines, (x + 18.0, y + 6.0), dial);
+                self.bundle_tooltip_at(ui, stack, selected, &Tip::of_item(&stack, lines), (x + 18.0, y + 6.0), dial);
             }
             if let Some(held) = inv.cursor {
                 draw_stack(ui, x + 6.0, y + 6.0, held, true, dial);
@@ -1404,9 +1405,10 @@ impl Game {
                 // v1.14 Track 6: the same tooltip as the mouse's, beside
                 // the slot, inside this player's part of the screen.
                 let lines = self.tooltip_lines(&stack, palette, &bot.agent.session, Vec::new());
-                let (w, h) = super::tooltips::size(&lines);
+                let tip = Tip::of_item(&stack, lines);
+                let (w, h) = tip.size();
                 let (tx, ty) = super::tooltips::beside((x + 9.0, y + 9.0), (sw, sh), w, h);
-                super::tooltips::draw(ui, &lines, (tx, ty.max(4.0)));
+                tip.draw(ui, (tx, ty.max(4.0)));
             }
         }
     }

@@ -1210,14 +1210,16 @@ pub fn anvil_menu(left: Stack, right: Option<Stack>, name: Option<&str>, creativ
             }
             uses = Some(used);
         } else {
-            if !book && (left.item != right.item || max.is_none()) {
+            if !book && (left.item.unloaded() != right.item.unloaded() || max.is_none()) {
                 return None;
             }
             if let Some(max) = max
                 && !book
             {
                 let left_rest = max as i32 - left.damage as i32;
-                let right_rest = max as i32 - right.damage as i32;
+                // The right-hand one may last a different time.
+                let right_max = right.max_damage().unwrap_or(0).min(u32::from(u16::MAX));
+                let right_rest = right_max as i32 - right.damage as i32;
                 let rest = left_rest + right_rest + max as i32 * 12 / 100;
                 let damage = (max as i32 - rest).max(0);
                 if damage < out.damage as i32 {

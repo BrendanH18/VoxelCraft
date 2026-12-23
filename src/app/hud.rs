@@ -1596,15 +1596,9 @@ impl Game {
             .or_else(|| hovered_stack.is_none().then(|| self.ghost_tooltip(hovered)).flatten());
         self.keyboard_focus_ui(ui);
         if let Some(hint) = recipe_hint {
-            for (k, line) in hint.lines().enumerate() {
-                if k == 0 {
-                    self.tooltip(ui, line);
-                } else {
-                    let (ox, oy) = self.tooltip_origin(ui, Ui::text_width(line), 8.0);
-                    let (x, y) = (ox, oy + 12.0 * k as f32);
-                    style::tooltip_box(ui, x, y, Ui::text_width(line), 8.0);
-                    ui.text(x, y, line, style::srgb(token::GREY_TEXT));
-                }
+            match hint {
+                super::recipe_book::Hint::Text(text) => self.tooltip(ui, text),
+                super::recipe_book::Hint::Item(stack, more) => self.recipe_tooltip(ui, stack, more),
             }
         } else if let (Some(p), Some(SlotRef::Chest(i)), None, None) =
             (crafter, hovered, hovered_stack, self.session.inventory.cursor)

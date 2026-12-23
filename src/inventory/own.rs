@@ -63,6 +63,10 @@ pub const KINDS: [&str; 26] = [
 /// longest a player types is a command block's 32767 characters.
 pub const MAX_COMPONENT: usize = 32 * 1024;
 
+/// How many lists and compounds a component may have inside each other. The
+/// saved text is read back up to 128 deep.
+const MAX_DEPTH: usize = 96;
+
 /// The id of `component` in [`KINDS`] (with or without `minecraft:`).
 pub fn kind(component: &str) -> Option<&'static str> {
     let short = component.strip_prefix("minecraft:").unwrap_or(component);
@@ -674,13 +678,27 @@ impl Own {
 /// The component `id` (one of [`KINDS`]) from its Java JSON, as the text
 /// kept of it, or what is wrong with it.
 pub fn read(id: &'static str, v: &Value) -> Result<String, String> {
+    Ok(parse(id, v)?.1)
+}
+
+/// [`read`], with the component itself.
+fn parse(id: &'static str, v: &Value) -> Result<(Own, String), String> {
     let mut own = Own::default();
     own.set(id, v).map_err(|e| format!("Malformed 'minecraft:{id}' component: '{e}'"))?;
     let text = own.json(id).ok_or("the component can't be kept")?.to_string();
     if text.len() > MAX_COMPONENT {
         return Err(format!("the {id} component is too long: {} > {MAX_COMPONENT} bytes", text.len()));
     }
-    Ok(text)
+    Ok((own, text))
+}
+
+/// Whether `v` has at most `depth` lists and compounds inside each other.
+fn nests_within(v: &Value, depth: usize) -> bool {
+    match v {
+        Value::Array(a) => depth > 0 && a.iter().all(|v| nests_within(v, depth - 1)),
+        Value::Object(o) => depth > 0 && o.values().all(|v| nests_within(v, depth - 1)),
+        _ => true,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1310,12 +1328,13 @@ impl PotionContents {
 }
 
 /// `ProjectileWeaponItem.draw`: what `crossbow` holds once loaded with
-/// `bolt`. Multishot adds two copies that can't be picked up.
+/// `bolt`. Each level of Multishot adds two copies that can't be picked up.
 fn drawn(bolt: Stack, crossbow: &Stack) -> Vec<Stack> {
+    let level = usize::from(crossbow.enchants.level(crate::enchant::Enchantment::Multishot));
     let mut all = vec![bolt];
-    if crossbow.enchants.has(crate::enchant::Enchantment::Multishot) {
+    if level > 0 {
         let copy = super::extra::with_extra(bolt, |e| _ = e.own.insert("intangible_projectile", Some("{}".into())));
-        all.extend([copy; 2]);
+        all.resize((1 + 2 * level).min(MAX_CHARGED - 1), copy);
     }
     all
 }
@@ -1336,7 +1355,10 @@ impl Stack {
     /// (`PatchedDataComponentMap.set` drops a value that equals the
     /// prototype's).
     pub fn with_own(mut self, id: &'static str, value: Option<&Value>) -> Result<Stack, String> {
-        let json = value.map(|v| read(id, v)).transpose()?;
+        if value.is_some_and(|v| !nests_within(v, MAX_DEPTH)) {
+            return Err(format!("the {id} component nests more than {MAX_DEPTH} deep"));
+        }
+        let (own, json) = value.map(|v| parse(id, v)).transpose()?.unzip();
         let parsed = json.as_ref().and_then(|j| serde_json::from_str::<Value>(j).ok());
         match (id, &parsed) {
             // A potion's own item, and a stew's, tipped arrow's or map's
@@ -1365,12 +1387,10 @@ impl Stack {
                     return Ok(self.without_own(id));
                 }
             }
-            ("charged_projectiles", v) => {
-                let all = v.as_ref().and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-                let all: Vec<Stack> = all.iter().filter_map(template).collect();
-                if matches!(self.item, Item::CROSSBOW | Item::CHARGED_CROSSBOW) {
-                    return Ok(self.with_charged(&all));
-                }
+            // Read once: a crossbow may hold crossbows, and reading each
+            // twice doubles the work with every one inside another.
+            ("charged_projectiles", _) if matches!(self.item, Item::CROSSBOW | Item::CHARGED_CROSSBOW) => {
+                return Ok(self.with_charged(&own.and_then(|o| o.charged).unwrap_or_default()));
             }
             ("item_name", v) => {
                 let key =
@@ -1424,10 +1444,7 @@ impl Stack {
     pub fn check_size(&self) -> Result<(), String> {
         let own = self.own();
         let most = own.and_then(|o| o.max_stack_size).unwrap_or_else(|| self.item.max_stack());
-        let max_damage = own
-            .and_then(|o| o.max_damage)
-            .or_else(|| self.item.durability().map(u32::from).filter(|_| !self.removes("max_damage")));
-        if max_damage.is_some() && most > 1 {
+        if self.max_damage().is_some() && most > 1 {
             return Err("Item cannot be both damageable and stackable".into());
         }
         if let Some(max) = self.durability().filter(|&m| self.damage >= m) {
@@ -1437,6 +1454,12 @@ impl Stack {
             return Err(format!("Item stack with stack size of {} was larger than maximum: {most}", self.count));
         }
         Ok(())
+    }
+
+    /// The `max_damage` component, which an unbreakable stack has too.
+    pub fn max_damage(&self) -> Option<u32> {
+        let own = self.own().and_then(|o| o.max_damage);
+        own.or_else(|| self.item.durability().map(u32::from).filter(|_| !self.removes("max_damage")))
     }
 
     /// `charged_projectiles`: what a loaded crossbow shoots. The game keeps

@@ -22,6 +22,7 @@ use glam::{Mat4, Quat, Vec3};
 
 use super::{EntityMesh, HeldItemModel};
 use crate::content::item_display::Transform;
+use crate::entity::MobKind;
 use crate::item::ArmorPiece;
 
 /// `CustomHeadLayer.SKULL_SCALE`.
@@ -77,6 +78,23 @@ impl Transforms {
     /// (`skullYOffset = 0.625`, `COUNTER_SKULL_SCALE = 0.84210527` both ways).
     pub const SULFUR_CUBE: Self =
         Self { skull_y_offset: 0.625, horizontal_scale: 0.842_105_27, vertical_scale: 0.842_105_27, ..Self::DEFAULT };
+
+    /// These on a baby of `kind`: `HeadedModel.getCustomHeadLayerScale`,
+    /// which `CustomHeadLayer` applies on the head part before the offsets.
+    pub fn on_baby(self, kind: MobKind) -> Self {
+        let k = match kind {
+            MobKind::Zombie | MobKind::Husk | MobKind::Drowned => 0.75,
+            MobKind::Villager | MobKind::ZombieVillager => 0.85,
+            MobKind::Piglin | MobKind::ZombifiedPiglin => 0.9,
+            _ => 1.0,
+        };
+        Self {
+            y_offset: self.y_offset * k,
+            skull_y_offset: self.skull_y_offset * k,
+            head_scale: self.head_scale * k,
+            ..self
+        }
+    }
 }
 
 /// The item-space-to-camera transform of a skull worn on a head part at
@@ -232,5 +250,39 @@ mod tests {
             .is_some()
         );
         assert!(worn_skull(Some(crate::inventory::Stack::new(crate::item::Item::DIAMOND, 1))).is_none());
+    }
+    /// `HeadedModel.getCustomHeadLayerScale`: a baby's head items are drawn
+    /// smaller. A block is 0.625 wide on a grown head (`translateToHead`),
+    /// and a skull 1.1875 of its own size.
+    #[test]
+    fn babies_wear_their_heads_at_their_models_scale() {
+        use crate::entity::{Mob, equipment::Slot, model::build};
+        use crate::inventory::Stack;
+        let pumpkin = Stack::new(crate::item::Item::from_block(crate::world::block::Block::CARVED_PUMPKIN), 1);
+        let skull = Stack::new(crate::world::skulls::item(crate::world::skulls::Kind::Skeleton), 1);
+        let height = |kind: MobKind, baby: bool, stack: Stack| {
+            let mut m = Mob::new(kind, glam::DVec3::new(4.0, 64.0, 0.0), 0.0);
+            (m.baby, m.age) = (baby, if baby { -24000 } else { 0 });
+            m.equipment.set(Slot::Head, Some(stack));
+            let mut out = EntityMesh::default();
+            build(std::slice::from_ref(&m), glam::DVec3::new(0.0, 64.0, 0.0), Vec3::X, 100.0, 1.0, &mut out);
+            let worn = out.held_items().iter().find(|i| i.stack == stack).expect("drawn");
+            worn.transform.transform_vector3(Vec3::Y).length()
+        };
+        for (kind, scale) in [
+            (MobKind::Zombie, 0.75),
+            (MobKind::Husk, 0.75),
+            (MobKind::Drowned, 0.75),
+            (MobKind::Villager, 0.85),
+            (MobKind::ZombieVillager, 0.85),
+            (MobKind::Piglin, 0.9),
+            (MobKind::ZombifiedPiglin, 0.9),
+        ] {
+            let (worn, own) = (height(kind, true, pumpkin), 0.625 * scale);
+            assert!((worn - own).abs() < 1e-3, "{kind:?}: {worn} for {own}");
+            let (worn, own) = (height(kind, true, skull), SKULL_SCALE * scale);
+            assert!((worn - own).abs() < 1e-3, "{kind:?}: {worn} for {own}");
+        }
+        assert!((height(MobKind::Zombie, false, pumpkin) - 0.625).abs() < 1e-3);
     }
 }

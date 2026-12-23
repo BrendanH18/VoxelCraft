@@ -2377,7 +2377,7 @@ impl Entities {
             _ => return false,
         };
         let Some(stack) = inventory.get(selected) else { return false };
-        if stack.item != item || stack.damage >= item.durability().unwrap() {
+        if stack.item != item || stack.durability().is_some_and(|max| stack.damage >= max) {
             return false;
         }
         let s = m.mount.as_mut().unwrap();

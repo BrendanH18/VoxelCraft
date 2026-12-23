@@ -323,7 +323,7 @@ impl PlayerSession {
     }
 
     /// `Equippable.swapWithEquipmentSlot`: puts the held armour on.
-    pub fn equip_held(&mut self, slot: usize, world: &World) -> bool {
+    pub fn equip_held(&mut self, slot: usize, world: &World, entities: &mut Entities) -> bool {
         if self.item_cooling_down(slot) {
             return false;
         }
@@ -340,6 +340,9 @@ impl PlayerSession {
         if let Some(item) = held.filter(|_| did) {
             self.tell_item_used(stack, false, None, true);
             self.record(PlayerEvent::Used(item));
+        }
+        if let Some(before) = stack.filter(|_| did) {
+            self.after_use(slot, &before, entities);
         }
         did
     }

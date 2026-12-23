@@ -10,16 +10,61 @@ use crate::inventory::Stack;
 use crate::render::ui::{Ui, WHITE};
 use voxelcraft::content::tooltip::{Viewer, lines};
 use voxelcraft::session::PlayerSession as Session;
-use voxelcraft::text::Text;
+use voxelcraft::text::{Text, wrap};
 
 /// A tooltip's lines from the title down, each with its colour.
 pub(super) type Lines = Vec<Text>;
 
-/// `GuiGraphicsExtractor.tooltip`'s size for lines of text: ten pixels
-/// each, and two more under the title when something follows it.
-pub(super) fn size(lines: &[Text]) -> (f32, f32) {
-    let w = lines.iter().map(Ui::styled_width).fold(0.0, f32::max);
-    (w, if lines.len() > 1 { 10.0 * lines.len() as f32 } else { 8.0 })
+/// `Tooltip.MAX_WIDTH`.
+const MAX_WIDTH: i32 = 170;
+
+/// `Tooltip.splitTooltip` for one of the lines it joins: a line with nothing
+/// on it stays one.
+pub(super) fn split(line: Text) -> Lines {
+    if line.as_str().is_empty() { vec![line] } else { wrap(&line, MAX_WIDTH) }
+}
+
+/// A tooltip as it is drawn: its lines, and how many of them the title
+/// takes (`linesBeforeExtraSpace`), which have a gap under them.
+pub(super) struct Tip {
+    pub lines: Lines,
+    pub title: usize,
+}
+
+impl Tip {
+    /// `Tooltip.createForItem`: the title and what follows it, both wrapped
+    /// unless the stack's `tooltip_display` has `split_lines` off.
+    pub fn of_item(stack: &Stack, lines: Lines) -> Self {
+        if stack.extra.is_some_and(|e| e.tooltip_display.as_ref().is_some_and(|t| t.whole_lines)) {
+            return Self { lines, title: 1 };
+        }
+        let mut lines = lines.into_iter();
+        let mut out = lines.next().map(split).unwrap_or_default();
+        let title = out.len();
+        out.extend(lines.flat_map(split));
+        Self { lines: out, title }
+    }
+
+    /// The gap under the title, when something follows it.
+    fn gap(&self) -> f32 {
+        if (1..self.lines.len()).contains(&self.title) { 2.0 } else { 0.0 }
+    }
+
+    /// `GuiGraphicsExtractor.tooltip`'s size: ten pixels a line.
+    pub fn size(&self) -> (f32, f32) {
+        let w = self.lines.iter().map(Ui::styled_width).fold(0.0, f32::max);
+        (w, 10.0 * self.lines.len() as f32 - 2.0 + self.gap())
+    }
+
+    /// The box and its lines with the text's corner at `(x, y)`.
+    pub fn draw(&self, ui: &mut Ui, (x, y): (f32, f32)) {
+        let (w, h) = self.size();
+        style::tooltip_box(ui, x, y, w, h);
+        for (i, line) in self.lines.iter().enumerate() {
+            let gap = if i < self.title { 0.0 } else { self.gap() };
+            ui.styled(x, y + 10.0 * i as f32 + gap, line, WHITE);
+        }
+    }
 }
 
 /// `DefaultTooltipPositioner`: 12 right of and 12 above `at`, on its left
@@ -34,17 +79,6 @@ pub(super) fn beside(at: (f32, f32), screen: (f32, f32), w: f32, h: f32) -> (f32
         y = (screen.1 - h - 3.0).floor();
     }
     (x, y)
-}
-
-/// The box and its lines with the text's corner at `(x, y)`.
-pub(super) fn draw(ui: &mut Ui, lines: &[Text], (x, y): (f32, f32)) {
-    let (w, h) = size(lines);
-    style::tooltip_box(ui, x, y, w, h);
-    let mut at = y;
-    for (i, line) in lines.iter().enumerate() {
-        ui.styled(x, at, line, WHITE);
-        at += if i == 0 { 12.0 } else { 10.0 };
-    }
 }
 
 impl Game {
@@ -68,8 +102,7 @@ impl Game {
         out
     }
 
-    /// A stack's tooltip at the mouse, or beside the keyboard's focus
-    /// (v1.8 Track 5: also a chat `show_item` hover's, with no slot).
+    /// A stack's tooltip at the mouse, or beside the keyboard's focus.
     pub(super) fn stack_tooltip(&self, ui: &mut Ui, stack: Stack, hovered: Option<SlotRef>) {
         let creative = self.inventory_open && self.shows_palette();
         // v1.10 Track 7: `tooltip_display`'s `hide_tooltip` leaves no
@@ -86,14 +119,40 @@ impl Game {
             let line = voxelcraft::resource_pack::lang::text("record.playingNext", "Playing Next");
             lines.push(Text::plain(line));
         }
+        self.draw_item_tip(ui, stack, hovered, &Tip::of_item(&stack, lines));
+    }
+
+    /// v1.8 Track 5: the tooltip of a chat `show_item` hover, whose lines
+    /// aren't wrapped (`GuiGraphicsExtractor.componentHoverEffect`).
+    pub(super) fn chat_item_tooltip(&self, ui: &mut Ui, stack: Stack) {
+        if !voxelcraft::inventory::extra::hides_tooltip(&stack) {
+            let lines = self.tooltip_lines(&stack, false, &self.session, Vec::new());
+            self.draw_item_tip(ui, stack, None, &Tip { lines, title: 1 });
+        }
+    }
+
+    /// The tooltip of an item the recipe book shows, a recipe's button or a
+    /// ghost (`RecipeButton.createTooltip`, `GhostSlots.getTooltip`), with
+    /// `more` after the item's own lines.
+    pub(super) fn recipe_tooltip(&self, ui: &mut Ui, stack: Stack, more: Option<&str>) {
+        let hidden = voxelcraft::inventory::extra::hides_tooltip(&stack);
+        let mut lines = if hidden { Vec::new() } else { self.tooltip_lines(&stack, false, &self.session, Vec::new()) };
+        lines.extend(more.map(Text::plain));
+        if lines.is_empty() {
+            return;
+        }
+        self.draw_item_tip(ui, stack, None, &Tip::of_item(&stack, lines));
+    }
+
+    fn draw_item_tip(&self, ui: &mut Ui, stack: Stack, hovered: Option<SlotRef>, tip: &Tip) {
         // v1.0 gap track 6: a bundle's contents (`ClientBundleTooltip`).
         if voxelcraft::content::bundle::is_bundle(stack.item) {
             let selected = hovered.and_then(|h| self.bundle_selected_at(h));
-            return self.bundle_tooltip(ui, stack, selected, &lines);
+            return self.bundle_tooltip(ui, stack, selected, tip);
         }
-        let (w, h) = size(&lines);
+        let (w, h) = tip.size();
         let at = self.tooltip_origin(ui, w, h);
-        draw(ui, &lines, at);
+        tip.draw(ui, at);
     }
 }
 
@@ -105,11 +164,35 @@ mod tests {
     #[test]
     fn tooltips_are_sized_and_placed_as_java_does() {
         let line = Text::plain("Diamond sword");
-        assert_eq!(size(std::slice::from_ref(&line)).1, 8.0);
-        assert_eq!(size(&[line.clone(), line.clone(), line]).1, 30.0);
+        let tall = |lines: usize, title| Tip { lines: vec![line.clone(); lines], title }.size().1;
+        assert_eq!((tall(1, 1), tall(3, 1), tall(3, 2)), (8.0, 30.0, 30.0));
+        // Only a title with something under it has a gap.
+        assert_eq!((tall(2, 2), tall(3, 0)), (18.0, 28.0));
         assert_eq!(beside((100.0, 100.0), (400.0, 300.0), 60.0, 30.0), (112.0, 88.0));
         assert_eq!(beside((350.0, 100.0), (400.0, 300.0), 60.0, 30.0), (266.0, 88.0));
         assert_eq!(beside((100.0, 290.0), (400.0, 300.0), 60.0, 30.0), (112.0, 267.0));
         assert_eq!(beside((20.0, 100.0), (60.0, 300.0), 60.0, 30.0).0, 4.0);
+    }
+    /// `Tooltip.toCharSequence`: an item's title and its other lines wrap at
+    /// 170 pixels, a blank line stays, and the gap comes under the whole
+    /// title; with `split_lines` off nothing wraps.
+    #[test]
+    fn long_item_tooltips_wrap_as_java_wraps_them() {
+        use voxelcraft::agent::item_argument::parse;
+        let title = "The quick brown fox jumps over the lazy dog";
+        let lines = || vec![Text::plain(title), Text::plain(""), Text::plain("Sharp")];
+        assert!(Ui::text_width(title) > 170.0);
+        let shown = |stack: &str| {
+            let tip = Tip::of_item(&parse(stack).unwrap(), lines());
+            assert_eq!(tip.size().1, 10.0 * tip.lines.len() as f32);
+            (tip.lines.iter().map(|l| l.as_str().to_owned()).collect::<Vec<_>>(), tip.title)
+        };
+        let (wrapped, rows) = shown("stick");
+        assert_eq!((rows, wrapped.len()), (2, 4));
+        assert_eq!(wrapped[..2].join(" "), title);
+        assert!(wrapped.iter().all(|l| Ui::text_width(l) <= 170.0));
+        assert_eq!(wrapped[2..], ["", "Sharp"]);
+        let (whole, rows) = shown("stick[tooltip_display={split_lines:false}]");
+        assert_eq!((whole, rows), (vec![title.to_owned(), String::new(), "Sharp".to_owned()], 1));
     }
 }

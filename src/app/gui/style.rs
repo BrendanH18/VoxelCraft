@@ -31,8 +31,6 @@ pub(in crate::app) mod token {
     /// Button and widget text, with a shadow.
     pub const TEXT: u32 = 0xFFFFFF;
     pub const DISABLED_TEXT: u32 = 0xA0A0A0;
-    /// Secondary text on a dark background (tooltips' detail lines).
-    pub const GREY_TEXT: u32 = 0xAAAAAA;
     /// Java's `ChatFormatting.YELLOW` (the death screen's score).
     pub const YELLOW_TEXT: u32 = 0xFFFF55;
     /// The anvil's cost line: green, red when it can't be paid.

@@ -501,25 +501,16 @@ impl PlayerSession {
             return false;
         }
         let saves = |s: Stack| s.death_protection().is_some();
-        let taken: Option<Stack> = if self.inventory.get(slot).is_some_and(saves) {
-            self.inventory.slots[slot].take()
-        } else if self.inventory.offhand.is_some_and(saves) {
-            self.inventory.offhand.take()
+        let hand = if self.inventory.get(slot).is_some_and(saves) {
+            &mut self.inventory.slots[slot]
         } else {
-            None
+            &mut self.inventory.offhand
         };
-        let Some(totem) = taken else { return false };
+        let Some(totem) = hand.filter(|s| saves(*s)) else { return false };
+        // Creative keeps nothing to lose; one of the stack is used up.
+        *hand = (totem.count > 1).then(|| Stack { count: totem.count - 1, ..totem });
         self.record(super::events::PlayerEvent::Used(totem.item));
         self.record(Trigger::UsedTotem.item(totem));
-        // Creative keeps nothing to lose; only a one-use stack is consumed here.
-        if totem.count > 1 {
-            let rest = Stack { count: totem.count - 1, ..totem };
-            if self.inventory.get(slot).is_none() {
-                self.inventory.slots[slot] = Some(rest);
-            } else {
-                self.inventory.offhand = Some(rest);
-            }
-        }
         self.vitals.death = None;
         self.vitals.killer = None;
         self.vitals.totems_used = self.vitals.totems_used.wrapping_add(1);

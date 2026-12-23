@@ -1625,6 +1625,12 @@ impl Item {
         }
     }
 
+    /// Java's item for this one: its one crossbow, loaded or not, which has
+    /// two numbers here.
+    pub fn unloaded(self) -> Item {
+        if self == Self::CHARGED_CROSSBOW { Self::CROSSBOW } else { self }
+    }
+
     /// Uses before breaking, for tools and armor.
     pub fn durability(self) -> Option<u16> {
         if crate::mods::content::owns_item(self.0) {

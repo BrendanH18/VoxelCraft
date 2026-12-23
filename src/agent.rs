@@ -554,7 +554,7 @@ impl Agent {
                 if self.session.inventory.get(self.selected).is_some_and(|s| s.equip_piece().is_some())
                     && !self.session.block_takes_use(self.selected, world, self.session.player.sneaking) =>
             {
-                if !self.session.equip_held(self.selected, world) {
+                if !self.session.equip_held(self.selected, world, entities) {
                     return Err("cannot equip held armor here".into());
                 }
                 self.swings += 1;

@@ -20,14 +20,19 @@ pub fn result(left: Option<Stack>, right: Option<Stack>) -> Option<AnvilResult> 
         return None;
     }
     if let (Some(a), Some(b)) = (left, right) {
-        if a.item != b.item {
+        if a.item.unloaded() != b.item.unloaded() {
             return None;
         }
-        if let Some(max) = a.durability() {
-            let remaining = u32::from(max.saturating_sub(a.damage))
-                + u32::from(max.saturating_sub(b.damage))
-                + u32::from(max) * 5 / 100;
-            out.damage = u32::from(max).saturating_sub(remaining) as u16;
+        if a.durability().is_some() {
+            // Each one's own uses left, and the longer lasting one's maximum.
+            let lasts = |s: Stack| s.max_damage().unwrap_or(0);
+            let max = lasts(a).max(lasts(b));
+            let left = |s: Stack| u64::from(lasts(s).saturating_sub(u32::from(s.damage)));
+            let remaining = left(a) + left(b) + u64::from(max) * 5 / 100;
+            if max != lasts(a) {
+                out = out.with_own("max_damage", Some(&max.into())).ok()?;
+            }
+            out.damage = u64::from(max).saturating_sub(remaining).min(u64::from(u16::MAX)) as u16;
         } else {
             // `mergeItems`: two of an item that doesn't wear out merge only
             // if they're identical and it stacks (so never enchanted books).
