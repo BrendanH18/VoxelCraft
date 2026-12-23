@@ -83,7 +83,8 @@ eyes of ender don't fly
 ([v1.14](verification/2026-12-22-v1.14-track-0-world-options.md)). The same
 goes for a Single Biome world and the sets that have nothing to build in its
 biome, as in Java: a desert has villages, pyramids, outposts and strongholds,
-and no monuments. A world of a Nether biome has fortresses, bastions and
+and no monuments. Its villages and outposts start over the sea as well, on the
+water's surface. A world of a Nether biome has fortresses, bastions and
 ruined portals in its Overworld, a soul sand valley fossils too, and one of
 End highlands or midlands has End cities
 ([types](overworld-terrain.md#world-types-v114)).

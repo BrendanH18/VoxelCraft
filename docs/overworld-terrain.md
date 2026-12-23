@@ -67,6 +67,12 @@ aquifers, ores, trees, structures, spawning, maps and `/locate`.
   and structures to an Overworld that keeps its day, its water and its caves;
   The Void has grass with nothing on it. None of these eleven has the
   Overworld's ravines, ores or strongholds, as Java's lists for them say.
+  The sea has the biome's own floor too (`world::terrain::sea_floor`): its
+  soil where the water is shallow, down to about y 53, and one block of
+  gravel, sand or stone on bare rock further down. Villages and outposts
+  stand on the sea as well as on land, since every sea has their biome.
+  A world of a cave biome has that biome's features at every depth, so its
+  land takes many times as long to make as any other.
 
 What is different from Java's:
 [the record](verification/2026-12-22-v1.14-track-15-noise-world-types.md#differences-from-java).
