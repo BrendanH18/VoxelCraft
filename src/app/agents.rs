@@ -777,6 +777,7 @@ impl Game {
         // v1.7 Track 6: where each player is, for `/spectate`'s cameras.
         let watched: Vec<(PlayerId, DVec3, [f64; 2], f64)> = std::iter::once(&self.session)
             .chain(players.values().filter(|b| b.active).map(|b| &b.agent.session))
+            .filter(|s| !s.vitals.is_dead())
             .map(|s| {
                 let (yaw, pitch) = voxelcraft::agent::command::java_rotation(s.player.yaw, s.player.pitch);
                 (s.id, s.player.pos, [yaw, pitch], s.player.eye_height())

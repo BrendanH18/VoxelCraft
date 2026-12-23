@@ -419,6 +419,9 @@ impl Game {
             let agents = &self.agents;
             let others = |id| {
                 let bot = agents.players.values().find(|b| b.id == id && b.active)?;
+                if bot.agent.session.vitals.is_dead() {
+                    return None;
+                }
                 let p = &bot.agent.session.player;
                 let (yaw, pitch) = voxelcraft::agent::command::java_rotation(p.yaw, p.pitch);
                 Some((p.pos, [yaw, pitch], p.eye_height()))

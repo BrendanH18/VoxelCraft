@@ -316,3 +316,54 @@ fn an_agents_respawn_command_goes_where_every_player_respawns() {
     let at = respawn(&mut game);
     assert_eq!(Some(at), game.debug_arrival(GameMode::Survival));
 }
+
+/// `ServerPlayer.tick`: a dead camera is let go of.
+#[test]
+fn a_spectator_lets_go_of_a_player_who_dies_in_the_void() {
+    let (mut game, dir) = hosted("camera");
+    let guest = join_player(&mut game, "Alex");
+    let watching = join_player(&mut game, "Sam");
+    game.run_console_command("gamemode spectator Host");
+    game.run_console_command("gamemode spectator Sam");
+    for who in ["Host", "Sam"] {
+        game.run_console_command(&format!("spectate Alex {who}"));
+    }
+    assert!(game.session.camera.is_some() && game.agents.players["Sam"].agent.session.camera.is_some());
+    let deep = DVec3::new(0.5, -140.0, 0.5);
+    let alex = &mut game.agents.players.get_mut("Alex").unwrap().agent.session;
+    alex.player.pos = deep;
+    alex.vitals.arrive_at(deep.y);
+    let mut ticks = 0;
+    while !game.agents.players["Alex"].agent.session.vitals.is_dead() {
+        game.tick();
+        ticks += 1;
+        assert!(ticks < 100, "the void kills");
+    }
+    for _ in 0..2 {
+        game.tick();
+    }
+    assert!(game.session.camera.is_none(), "the host");
+    assert!(game.agents.players["Sam"].agent.session.camera.is_none(), "a guest");
+    // They fell too far with them to live. Back at the spawn they stay there.
+    for _ in 0..100 {
+        game.tick();
+    }
+    assert!(game.session.vitals.is_dead());
+    game.respawn();
+    for _ in 0..40 {
+        game.tick();
+    }
+    assert!(!game.session.vitals.is_dead() && game.session.player.pos.y > 60.0, "{}", game.session.player.pos);
+
+    // One that died watching is a new player without a camera, whoever it
+    // watched lives on.
+    game.run_console_command("spectate Alex Host");
+    game.respawn_from_screen("Alex");
+    game.run_console_command("spectate Alex Host");
+    assert!(game.session.camera.is_some());
+    game.session.vitals.damage(1000.0, "test", false);
+    game.respawn();
+    assert!(game.session.camera.is_none());
+    drop((guest, watching, game));
+    let _ = std::fs::remove_dir_all(dir);
+}
