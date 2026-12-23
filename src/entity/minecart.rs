@@ -1767,12 +1767,25 @@ impl super::Entities {
     /// Advance every cart one game tick. `wish` is each rider's blocks-per-tick
     /// push and movement keys.
     pub fn tick_minecarts(&mut self, world: &mut World, wish: &[(super::PlayerId, RiderInput)]) {
+        self.tick_carts(world, wish, false);
+    }
+
+    /// v1.14: [`Entities::tick_minecarts`] in a game that may be `frozen`:
+    /// then only those with a player aboard move, and mobs push none
+    /// (`TickRateManager.isEntityFrozen`). The rails under the others keep
+    /// what a comparator reads there, as their own ticks wait too.
+    pub fn tick_carts(&mut self, world: &mut World, wish: &[(super::PlayerId, RiderInput)], frozen: bool) {
+        let held = |c: &Minecart| frozen && !c.occupied();
         if self.minecarts.is_empty() {
-            world.refresh_cart_signals([]);
+            if !frozen {
+                world.refresh_cart_signals([]);
+            }
             return;
         }
         self.mob_index.rebuild(&self.mobs);
-        self.mobs_push_carts(world);
+        if !frozen {
+            self.mobs_push_carts(world);
+        }
         let mut riders: Vec<(u32, usize)> = self
             .mobs
             .iter()
@@ -1789,7 +1802,7 @@ impl super::Entities {
         let n = self.minecarts.len();
         for i in 0..n {
             self.minecarts[i].previous_pos = self.minecarts[i].pos;
-            if !world.is_entity_ticking(self.minecarts[i].pos.floor().as_ivec3()) {
+            if held(&self.minecarts[i]) || !world.is_entity_ticking(self.minecarts[i].pos.floor().as_ivec3()) {
                 self.minecarts[i].sample_light(world);
                 continue;
             }
@@ -1917,14 +1930,16 @@ impl super::Entities {
                 self.push_and_pickup(i);
             }
         }
-        world.refresh_cart_signals(command_signals.into_iter().chain(signals));
+        if !frozen {
+            world.refresh_cart_signals(command_signals.into_iter().chain(signals));
+        }
         // Boats pick up small nearby mobs even while stationary; chest boats
         // have one seat. Java adds none while a player steers
         // (`addNewPassengers` needs a controller that isn't a player).
         let mut unindexed = None;
         for c in 0..self.minecarts.len() {
             let cart = &self.minecarts[c];
-            if cart.fuse.is_some() || cart.kind.boat().is_none() || cart.rider.is_some() {
+            if held(cart) || cart.fuse.is_some() || cart.kind.boat().is_none() || cart.rider.is_some() {
                 continue;
             }
             let players = usize::from(cart.rider.is_some()) + usize::from(cart.second_rider.is_some());
@@ -1987,7 +2002,7 @@ impl super::Entities {
         // (`AbstractBoat.tick`, then `push`).
         for c in 0..self.minecarts.len() {
             let cart = &self.minecarts[c];
-            if cart.kind.boat().is_none() || !world.is_entity_ticking(cart.pos.floor().as_ivec3()) {
+            if held(cart) || cart.kind.boat().is_none() || !world.is_entity_ticking(cart.pos.floor().as_ivec3()) {
                 continue;
             }
             let (cmin, cmax) = cart.aabb();
@@ -2010,7 +2025,8 @@ impl super::Entities {
                 let (left, right) = self.minecarts.split_at_mut(j);
                 // Minecarts push each other in `push_and_pickup`; boats
                 // keep this exchange.
-                if left[i].kind.cushion().is_none()
+                if !(held(&left[i]) && held(&right[0]))
+                    && left[i].kind.cushion().is_none()
                     && right[0].kind.cushion().is_none()
                     && (left[i].kind.boat().is_some() || right[0].kind.boat().is_some())
                 {
@@ -2018,7 +2034,9 @@ impl super::Entities {
                 }
             }
         }
-        self.check_cushions(world);
+        if !frozen {
+            self.check_cushions(world);
+        }
         // Java's `MinecartTNT.primeFuse` refuses new fuses without
         // `tnt_explodes`; fuses lit earlier keep counting down.
         if !self.tnt_explodes {
@@ -2060,7 +2078,8 @@ impl super::Entities {
         // A lit TNT cart explodes and is gone.
         let mut i = 0;
         while i < self.minecarts.len() {
-            let void = self.minecarts[i].pos.y < -64.0;
+            let held = held(&self.minecarts[i]);
+            let void = self.minecarts[i].pos.y < -64.0 && !held;
             // `VehicleEntity.destroy`: a boat past 40 damage drops its own
             // item (Java 26.3 has no planks-and-sticks break) and, from a
             // chest boat, its contents (`chestVehicleDestroyed`).
@@ -2073,7 +2092,7 @@ impl super::Entities {
             // Carts mark themselves broken below the world; boats never take
             // that damage, so remove any vehicle that fell into the void.
             let boat = self.minecarts[i].kind.boat().is_some();
-            if self.minecarts[i].fuse == Some(0) || void && (boat || self.minecarts[i].damage > 40.0) {
+            if self.minecarts[i].fuse == Some(0) && !held || void && (boat || self.minecarts[i].damage > 40.0) {
                 let cart = self.minecarts.swap_remove(i);
                 self.clear_cart(cart.id);
                 // `MinecartTNT.explode`: without `tnt_explodes` a primed cart
