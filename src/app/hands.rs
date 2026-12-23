@@ -245,7 +245,9 @@ impl Actor<'_> {
             return;
         }
         if pressed && !self.equip_held() && !self.start_draw() {
-            if self.held().is_none_or(|i| i.food().is_none()) {
+            // v1.14: what is held up, food and drink among it, takes the
+            // click without a swing.
+            if !self.session.held_up_by_use(self.body.actions.selected, self.world, self.sneaking) {
                 self.hand.swing();
             }
             // v1.11 Track 2: `handleUseItemOn` under spawn protection: the
