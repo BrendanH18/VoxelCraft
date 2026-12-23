@@ -28,8 +28,9 @@ impl Entities {
     /// have something on a lead.
     pub fn settle(&mut self, world: &World, camera: DVec3, ropers: &[Roper], alpha: f64) {
         let near = |p: DVec3| p.distance_squared(camera) < REACH * REACH;
+        let (aboard, alpha) = (alpha, self.resting(alpha));
         for cart in self.minecarts.iter_mut().filter(|c| near(c.pos)) {
-            cart.pose_on_rail(world, alpha);
+            cart.pose_on_rail(world, if cart.occupied() { aboard } else { alpha });
         }
         self.hold_leads(ropers, near, |p| light_at(world, p), alpha);
         // `EntityDimensions.scalable(2, 2)`: the eyes are 0.85 of the way up.

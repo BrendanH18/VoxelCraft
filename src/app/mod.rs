@@ -3420,6 +3420,7 @@ impl Game {
         self.audio.update(&self.session.player, &self.world, rain_here, &others, dt);
         self.agent_sounds();
         let alpha = if paused { 1.0 } else { self.clock.alpha() };
+        self.mobs.entities.frozen = !self.tick_rate.runs_normally();
         let eye = self.view_eye(alpha);
         self.rendered_eye = eye;
         // v1.0 Track 9: `Camera.alignWithEntity`: the eased eye height and
@@ -3568,18 +3569,18 @@ impl Game {
         let lines = self.fishing_lines(self.own_id(), in_hand.as_ref(), (camera, &draw), alpha);
         let ropers = self.ropers(&lan::PlayerRef::Host, self.camera.first_person(), alpha);
         let frozen = self.frozen_alpha(alpha);
-        self.mobs.entities.settle(&self.world, camera, &ropers, frozen);
-        self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, frozen);
+        self.mobs.entities.settle(&self.world, camera, &ropers, alpha);
+        self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, alpha);
         // `Minecraft.shouldEntityAppearGlowing`: Highlight Players.
         let outlined = self.session.mode == GameMode::Spectator && self.held(keys::Action::SpectatorOutlines);
         // v0.18 Track 6: ground shadows, for the players drawn in this view too.
         let bodies = others.iter().filter(|o| !o.2.ghost).map(|o| o.1);
-        let mut casters = shadow_casters(&self.world, bodies, frozen, through);
+        let mut casters = shadow_casters(&self.world, bodies, alpha, through);
         if !self.camera.first_person() && casts_shadow(&self.session.vitals, self.session.mode) {
             casters
                 .push(voxelcraft::entity::shadow::player(eye - (self.session.player.eye() - self.session.player.pos)));
         }
-        let verts = self.mobs.entities.shadows(&self.world, camera, frozen, &casters, self.settings.entity_shadows);
+        let verts = self.mobs.entities.shadows(&self.world, camera, alpha, &casters, self.settings.entity_shadows);
         let lens = Lens { forward, fov_y, height: vp.height as f32, window: self.renderer.size().0 as f32 };
         line::build(&lines, camera, &lens, verts);
         push_avatars(&self.world, &others, (camera, forward), fog_end, scene.time, outlined, verts);

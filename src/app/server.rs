@@ -2584,10 +2584,6 @@ pub(super) mod tests {
         game.run_console_command("tick step 1");
         game.tick();
         assert!(at(&game).iter().zip(falling).all(|(a, b)| a.0 < b.0 && a.2 == 0.25), "a step");
-        // What carries a player isn't frozen.
-        game.tick();
-        game.mobs.entities.minecarts[0].rider = Some(crate::entity::PlayerId(4242));
-        assert_eq!(game.frozen_alpha(0.25), 0.25);
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }

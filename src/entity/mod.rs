@@ -2072,6 +2072,10 @@ pub struct Entities {
     /// (`Camera.entity`), which that view leaves out. Taken by
     /// [`Entities::mesh`].
     pub seen_through: Option<targets::Key>,
+    /// v1.14: whether the game is frozen, so that a view draws what has no
+    /// player aboard as its last tick left it
+    /// (`TickRateManager.isEntityFrozen`).
+    pub frozen: bool,
     /// What the latest mesh left out, which has no shadow in it either.
     undrawn: Option<targets::Key>,
     mesh: model::EntityMesh,
@@ -2289,6 +2293,7 @@ impl Entities {
             structure_timer: 0.0,
             rendered: 0,
             seen_through: None,
+            frozen: false,
             undrawn: None,
             mesh: model::EntityMesh::default(),
             still: None,
@@ -3690,6 +3695,23 @@ impl Entities {
         for t in &mut self.tnt {
             t.previous_pos = t.pos;
         }
+        for b in &mut self.shulker_bullets {
+            b.previous_pos = b.pos;
+        }
+        for d in &mut self.decor {
+            d.previous_pos = d.pos;
+        }
+        let dragon = self.fight.as_mut().and_then(|f| f.dragon.as_mut());
+        for d in dragon.into_iter().chain(self.wild_dragons.dragons.iter_mut().map(|w| &mut w.dragon)) {
+            d.previous_pos = d.pos;
+        }
+    }
+
+    /// How far through its tick what has no player aboard is drawn: at its
+    /// end in a frozen game (`getGameTimeDeltaPartialTick`), or what goes by
+    /// its age would sway for as long as that lasts.
+    fn resting(&self, alpha: f64) -> f64 {
+        if self.frozen { 1.0 } else { alpha }
     }
 
     /// Camera-relative geometry for every visible mob and other entity,
@@ -3707,6 +3729,7 @@ impl Entities {
     ) -> &mut model::EntityMesh {
         let view = view.into();
         self.mesh.clear();
+        let (aboard, alpha) = (alpha, self.resting(alpha));
         // v0.18 Track 6: draw each mob turned and mid-stride as of `alpha`,
         // then put the simulation's values back.
         self.poses.clear();
@@ -3783,7 +3806,10 @@ impl Entities {
         }
         let cart = watched.and_then(|k| if let targets::Key::Cart(i) = k { Some(i) } else { None });
         for run in all_but(cart, self.minecarts.len()) {
-            model::build_minecarts(&self.minecarts[run], camera, &view, alpha, &mut self.mesh);
+            for carts in self.minecarts[run].chunk_by(|a, b| a.occupied() == b.occupied()) {
+                let alpha = if carts[0].occupied() { aboard } else { alpha };
+                model::build_minecarts(carts, camera, &view, alpha, &mut self.mesh);
+            }
         }
         let decor = watched.and_then(|k| if let targets::Key::Decor(i) = k { Some(i) } else { None });
         for run in all_but(decor, self.decor.len()) {
@@ -3829,6 +3855,7 @@ impl Entities {
         if !enabled {
             return &mut self.mesh;
         }
+        let (aboard, alpha) = (alpha, self.resting(alpha));
         let mut casters = std::mem::take(&mut self.casters);
         casters.clear();
         use targets::Key;
@@ -3846,7 +3873,7 @@ impl Entities {
         let orbs = self.orbs.iter().enumerate().filter(|&(i, _)| drawn(Key::Orb(i)));
         let orbs = orbs.map(|(_, o)| o.previous_pos.lerp(o.pos, alpha)).map(at(radius, strength));
         let carts = self.minecarts.iter().enumerate().filter(|&(i, _)| drawn(Key::Cart(i))).map(|(_, c)| {
-            let pos = c.previous_pos.lerp(c.pos, alpha);
+            let pos = c.previous_pos.lerp(c.pos, if c.occupied() { aboard } else { alpha });
             shadow::Caster { pos, radius: shadow::cart_radius(c.kind), strength: 1.0 }
         });
         let tnt = self.tnt.iter().enumerate().filter(|&(i, _)| drawn(Key::Tnt(i)));
@@ -5244,6 +5271,56 @@ mod tests {
                 assert!(ra.iter().zip(rb).all(|(x, y)| (x - y).abs() < 1e-4), "{ra:?} vs {rb:?}");
             }
         }
+    }
+
+    /// v1.14: a game at rest draws nothing between two places, shulker
+    /// bullets, armor stands and dragons included.
+    #[test]
+    fn what_rests_was_where_it_is() {
+        let mut e = Entities::new(5);
+        let (was, at) = (DVec3::new(6.5, 10.0, 0.5), DVec3::new(7.5, 10.0, 0.5));
+        e.shulker_bullets.push(shulker::Bullet::replica(at, was));
+        e.decor.push(decor::Decor::deserialize("S,7,10,0,0,-,-,-,-").unwrap());
+        (e.decor[0].previous_pos, e.decor[0].pos) = (was, at);
+        e.wild_dragons.spawn(at, 0.0);
+        e.wild_dragons.dragons[0].dragon.previous_pos = was;
+        let before = |e: &Entities| {
+            let dragon = e.wild_dragons.dragons[0].dragon.previous_pos;
+            [e.shulker_bullets[0].previous_pos, e.decor[0].previous_pos, dragon]
+        };
+        assert_eq!(before(&e), [was; 3]);
+        e.snapshot_positions();
+        assert_eq!(before(&e), [at; 3]);
+    }
+
+    /// v1.14: `TickRateManager.isEntityFrozen`: in a frozen game a cart that
+    /// was hit and a mob don't sway through one tick for ever, and a cart
+    /// with a player aboard goes on.
+    #[test]
+    fn a_frozen_view_moves_only_what_carries_a_player() {
+        let maps = crate::world::maps::MapStorage::default();
+        let drawn = |ridden: bool, frozen: bool, alpha: f64| {
+            let mut e = Entities::new(5);
+            let at = DVec3::new(6.5, 10.0, 0.5);
+            let mut cart = minecart::Minecart::new(3, minecart::CartKind::Rideable, at);
+            (cart.hurt_time, cart.damage) = (8, 30.0);
+            if ridden {
+                cart.previous_pos = at - DVec3::X * 0.4;
+                cart.rider = Some(PlayerId(4242));
+            } else {
+                e.spawn(MobKind::Blaze, at + DVec3::Z * 3.0);
+            }
+            e.minecarts.push(cart);
+            e.frozen = frozen;
+            let mesh = e.mesh(&maps, DVec3::Y * 10.0, Vec3::X, 100.0, 1.0, alpha);
+            mesh.expanded().iter().map(|v| v.pos).collect::<Vec<_>>()
+        };
+        for ridden in [false, true] {
+            assert_ne!(drawn(ridden, false, 0.2), drawn(ridden, false, 0.8), "a running game");
+        }
+        assert_eq!(drawn(false, true, 0.2), drawn(false, true, 0.8));
+        assert_eq!(drawn(false, true, 0.2), drawn(false, false, 1.0));
+        assert_eq!(drawn(true, true, 0.2), drawn(true, false, 0.2));
     }
 
     /// v1.0 gap Track 7: a dead mob is drawn at Java's `deathTime` 1 to 19

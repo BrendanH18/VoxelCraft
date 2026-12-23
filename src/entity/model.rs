@@ -356,8 +356,13 @@ impl EntityMesh {
             let lengths = self.glow_lengths();
             let mut from = mark;
             for &[start, end] in without.iter().filter(|s| s[0].total() >= mark.total()) {
-                self.copy_glow(from, start);
-                from = end;
+                // One may lie within another.
+                if start.total() > from.total() {
+                    self.copy_glow(from, start);
+                }
+                if end.total() > from.total() {
+                    from = end;
+                }
             }
             self.copy_glow(from, self.glow_start());
             self.tint_glow(lengths, mark.rgb);
@@ -1321,6 +1326,8 @@ pub fn build<'a>(
                 for c in p.boxes {
                     skins::blended::push(out, c, layer, m.custom_def(), &frame, (light, torch));
                 }
+                // Only what is mixed over the body has an outline
+                // (`RenderType.outline`), not a charged creeper's light.
                 if let Some(mark) = mark {
                     out.glow_only(mark);
                 } else if layer.mode != skins::blended::Mode::Mix {

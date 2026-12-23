@@ -635,10 +635,9 @@ pub(super) fn villager_like(kind: MobKind) -> bool {
 
 /// v1.14 Track 10: what the golems, the witch and the vex carry, each on
 /// its own layer: a copper golem's cargo and rod decoration, an iron
-/// golem's poppy, a snow golem's pumpkin, a
-/// witch's potion and a vex's sword. `place` is the model's origin, turn
-/// and scale; `hidden` is whether the body is invisible and the outline's
-/// colour when it glows.
+/// golem's poppy, a snow golem's pumpkin, a witch's potion and a vex's
+/// sword. `place` is the model's origin, turn and scale; `hidden` is
+/// whether the body is invisible and the outline's colour when it glows.
 pub(super) fn held(
     m: &Mob,
     posed: &Parts,

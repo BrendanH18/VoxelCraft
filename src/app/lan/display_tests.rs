@@ -212,3 +212,28 @@ fn a_cage_burns_for_whoever_lives_near_it() {
     drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// `Level.tickBlockEntities` leaves out an enchanting table's book too while
+/// the game is frozen.
+#[test]
+fn a_frozen_games_books_lie_still() {
+    let (dir, mut host, guest) = facing("display-book", Block::ENCHANTING_TABLE);
+    let drawn = |g: &Game| {
+        let mut out = crate::entity::model::EntityMesh::default();
+        g.mobs.table_books.build(&g.world, AT, 64.0, 1.0, &mut out);
+        out.iter().map(|v| v.pos).collect::<Vec<_>>()
+    };
+    host.tick_particles();
+    let opening = drawn(&host);
+    host.tick_particles();
+    assert!(!opening.is_empty() && drawn(&host) != opening, "it opens");
+    host.tick_rate.set_frozen(true);
+    host.tick_rate.tick();
+    let still = drawn(&host);
+    for _ in 0..3 {
+        host.tick_particles();
+        assert!(drawn(&host) == still, "frozen");
+    }
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
