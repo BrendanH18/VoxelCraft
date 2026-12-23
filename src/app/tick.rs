@@ -69,6 +69,7 @@ impl Game {
         // in another, then the arrivals whose ground has loaded.
         self.take_guest_pearl_trips();
         self.resolve_player_trips();
+        self.take_spectators_along();
         self.open_waiting_levels();
         // v1.5 Track 2: the criteria follow what this tick did.
         self.track_scores();
@@ -242,6 +243,10 @@ impl Game {
             // meanwhile get their numbers, by which guests know them.
             self.mobs.entities.ensure_mob_ids();
             self.mobs.entities.sync_chunk_entities(&mut self.world);
+            // Nothing is drawn between two places it isn't moving between
+            // (`getGameTimeDeltaPartialTick` for what is frozen).
+            self.mobs.entities.snapshot_positions();
+            self.world.snapshot_falling_positions();
             self.tick_particles();
             return;
         }
@@ -415,10 +420,17 @@ impl Game {
         let input = self.movement_input(arriving || away);
         self.jump_pressed = false;
         // v1.7 Track 6: `/spectate`'s camera holds the host on its entity.
-        if self.session.camera.is_some() {
+        let away_watched = super::spectator::along::watched_player(&self.session)
+            .is_some_and(|id| !input.descend && self.plays_elsewhere(id));
+        if away_watched {
+            super::spectator::along::hold_camera(&mut self.session);
+        } else if self.session.camera.is_some() {
             let agents = &self.agents;
             let others = |id| {
                 let bot = agents.players.values().find(|b| b.id == id && b.active)?;
+                if bot.agent.session.vitals.is_dead() {
+                    return None;
+                }
                 let p = &bot.agent.session.player;
                 let (yaw, pitch) = voxelcraft::agent::command::java_rotation(p.yaw, p.pitch);
                 Some((p.pos, [yaw, pitch], p.eye_height()))

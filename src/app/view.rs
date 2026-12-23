@@ -10,7 +10,6 @@ use crate::inventory::{Inventory, Stack};
 use crate::render::hand::Hand;
 use crate::render::ui::Ui;
 use voxelcraft::camera::{FovModifier, fov_target};
-use voxelcraft::content::item_use::UseAnimation;
 use voxelcraft::session::PlayerSession;
 use voxelcraft::text::Text;
 
@@ -33,8 +32,6 @@ pub(super) struct View {
     pub activation: Option<Activation>,
     /// `totems_used` last tick, once there was one.
     totems: Option<u32>,
-    /// The stack in the hands last tick that would save the player's life.
-    protector: Option<Stack>,
     portal_cooldown: u8,
 }
 
@@ -62,15 +59,10 @@ impl View {
                 self.activation = None;
             }
         }
-        // `ClientPacketListener.findTotem`, as the hands were before the
-        // stack was used up.
-        let protects = |s: &Stack| s.death_protection().is_some();
-        let protector = session.inventory.get(selected).filter(protects);
-        let protector = protector.or(session.inventory.offhand.filter(protects));
-        let saved = std::mem::replace(&mut self.protector, protector).or(protector);
         let used = session.vitals.totems_used;
         if self.totems.replace(used).is_some_and(|before| used > before) {
-            self.activation = Some(Activation::new(saved));
+            // `ClientPacketListener.findTotem`.
+            self.activation = Some(Activation::new(session.saved_by()));
         }
     }
 
@@ -93,7 +85,6 @@ impl View {
     pub fn meet(&mut self) {
         self.pops.last = None;
         self.totems = None;
-        self.protector = None;
     }
 
     /// The player arrives in another level.

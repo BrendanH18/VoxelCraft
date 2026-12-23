@@ -537,7 +537,7 @@ impl Game {
     /// v1.5 Track 5: the players commands sent to another dimension
     /// (`TeleportCommand.performTeleport` with another `ServerLevel`): the
     /// whole game goes ([`plan_travel`]).
-    fn command_travel(&mut self, travels: Vec<Travel>) {
+    pub(super) fn command_travel(&mut self, travels: Vec<Travel>) {
         // v1.10 Track 1: a LAN guest sent to another level goes there
         // alone (`ServerPlayer.teleport`), as Java moves only the players
         // sent. The host's party's trip waits for the host's level.

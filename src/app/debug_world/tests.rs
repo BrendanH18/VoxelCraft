@@ -219,3 +219,22 @@ fn a_peaceful_server_has_the_whole_grid_until_time_runs() {
     let kinds: Vec<_> = host.mobs.entities.mobs.iter().map(|m| m.kind).collect();
     assert!(kinds.contains(&MobKind::Cow) && !kinds.contains(&MobKind::Creeper), "{kinds:?}");
 }
+
+/// Open to LAN starts at a debug world's Spectator, and its button comes
+/// back to it: it goes through every game mode (`GameType.values()`).
+#[test]
+fn open_to_lan_offers_every_game_mode() {
+    use crate::app::gui::Screen;
+    use crate::app::menu::{LanId, OpenLan};
+    let f = Folder::new("debug-lan");
+    let mut game = start(&f, &[]);
+    let modes: Vec<GameMode> = (0..5)
+        .map(|_| {
+            let mode = game.lan.mode;
+            OpenLan.activate(&mut game, LanId::Mode);
+            mode
+        })
+        .collect();
+    use GameMode::{Adventure, Creative, Spectator, Survival};
+    assert_eq!(modes, [Spectator, Survival, Creative, Adventure, Spectator]);
+}

@@ -48,6 +48,11 @@ impl WalkAnimation {
         self.body_yaw = yaw - angle(yaw - self.body_yaw).clamp(-85f32.to_radians(), 85f32.to_radians());
     }
 
+    /// `WalkAnimationState.stop`: a rider's legs, and the dead's.
+    pub fn stop(&mut self) {
+        (self.position, self.speed, self.previous_speed) = (0.0, 0.0, 0.0);
+    }
+
     /// v1.0 Track 9: `ClientAvatarState.updateBob`, from
     /// `AbstractClientPlayer.updateBob` once a tick: `target` is
     /// min(0.1, the horizontal `deltaMovement`) on the ground, alive and not

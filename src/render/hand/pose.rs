@@ -191,6 +191,22 @@ mod tests {
         }
     }
 
+    /// `submitArmWithItem`: a sword that blocks isn't a `ShieldItem`; bread
+    /// with a crossbow's animation isn't a crossbow.
+    #[test]
+    fn what_blocks_and_is_no_shield_is_held_across() {
+        let sword = Item::tool(voxelcraft::item::ToolKind::Sword, voxelcraft::item::Tier::Iron);
+        let held = |animation, item| {
+            let u = Using { animation, off: false, ticks: 3, duration: LONGEST };
+            let hand = Hand { item: Some(item), use_pose: Some(UsePose::new(u, 1.0)), ..Default::default() };
+            arm(&hand, item, true, false)
+        };
+        let across = translate(-0.141_421_36, 0.08, 0.141_421_36) * rot_x(-102.25) * rot_y(13.365) * rot_z(78.05);
+        assert!(near(held(UseAnimation::Block, sword), placed(0.0) * across));
+        assert!(near(held(UseAnimation::Block, Item::SHIELD), placed(0.0)));
+        assert!(near(held(UseAnimation::Crossbow, Item::BREAD), placed(0.0)));
+    }
+
     /// `applyBrushTransform` at the start, a quarter and half of a stroke:
     /// `-15 + 75 cos` of a full turn, about x after the brush is laid over.
     #[test]

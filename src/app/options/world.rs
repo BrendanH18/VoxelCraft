@@ -70,6 +70,11 @@ pub(in crate::app) struct WorldOptions {
 /// `GameType.values()`, the order Personal Game Mode cycles in.
 const MODES: [GameMode; 4] = [GameMode::Survival, GameMode::Creative, GameMode::Adventure, GameMode::Spectator];
 
+/// The game mode a click on a game mode's button changes `mode` to.
+pub(in crate::app) fn next_mode(mode: GameMode) -> GameMode {
+    MODES[(MODES.iter().position(|m| *m == mode).unwrap_or(0) + 1) % MODES.len()]
+}
+
 /// `GameType.getShortDisplayName`.
 fn mode_name(mode: GameMode) -> &'static str {
     match mode {
@@ -279,7 +284,6 @@ impl<H: OptionsHost> Screen<H> for WorldOptions {
         self.load(host);
         let hardcore = self.initial.is_some_and(|d| d.hardcore);
         let permitted = self.wanted_allow.unwrap_or(true);
-        let next = |m: GameMode| MODES[(MODES.iter().position(|x| *x == m).unwrap_or(0) + 1) % MODES.len()];
         match id {
             Id::General => {}
             Id::DefaultGameMode => {
@@ -287,7 +291,7 @@ impl<H: OptionsHost> Screen<H> for WorldOptions {
                     && !hardcore
                     && permitted
                 {
-                    *m = next(*m);
+                    *m = next_mode(*m);
                 }
             }
             Id::PersonalGameMode => {
@@ -295,7 +299,7 @@ impl<H: OptionsHost> Screen<H> for WorldOptions {
                     && !hardcore
                     && permitted
                 {
-                    *m = next(*m);
+                    *m = next_mode(*m);
                 }
             }
             Id::AllowCommands => {

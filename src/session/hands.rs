@@ -69,6 +69,9 @@ pub(super) struct State {
     /// v1.14 Track 7: what a LAN guest was told this player is using, in
     /// place of its own answer ([`PlayerSession::show_using`]).
     shown: Option<Using>,
+    /// v1.14: what last saved this player from death
+    /// ([`PlayerSession::saved_by`]). Not saved.
+    saved_by: Option<Stack>,
 }
 
 /// What a shield did to one attack.
@@ -520,6 +523,7 @@ impl PlayerSession {
         self.vitals.death = None;
         self.vitals.killer = None;
         self.vitals.use_totem();
+        self.hands.saved_by = Some(Stack { count: 1, ..totem });
         self.vitals.health = 1.0;
         // v1.14 Track 6: `DeathProtection.applyEffects` of its own.
         if let Some(Protection::Own(effects)) = totem.death_protection() {
@@ -536,6 +540,17 @@ impl PlayerSession {
         }
         self.vitals.extinguish();
         true
+    }
+
+    /// v1.14: the stack whose `death_protection` last saved this player
+    /// (`ClientPacketListener.findTotem`), for the view it spins up over.
+    pub fn saved_by(&self) -> Option<Stack> {
+        self.hands.saved_by
+    }
+
+    /// v1.14: the same on a LAN guest, whose host tells.
+    pub fn set_saved_by(&mut self, stack: Option<Stack>) {
+        self.hands.saved_by = stack;
     }
 
     /// Whether the off-hand holds an item that could be eaten or drunk now,

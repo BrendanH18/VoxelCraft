@@ -725,12 +725,23 @@ const STATE_BYTES: usize = voxelcraft::lan::MAX_FRAME - 17;
 
 /// Keep a slot for every item before spending the rest of the frame on
 /// details. The server still handles clicks against the complete chest.
-fn fit_ender_state(mut v: Value, chest: &Chest) -> (Option<Value>, bool) {
-    let mut view = Chest { slots: chest.slots.map(|slot| slot.map(|s| Stack::new(s.item, s.count))) };
-    v["container"]["state"] = Value::String(view.serialize());
+/// `chests` are the open ones by the field of `container` each goes in.
+fn fit_chests(mut v: Value, chests: &[(&str, &Chest)]) -> (Option<Value>, bool) {
+    let plain = |chest: &Chest| Chest { slots: chest.slots.map(|slot| slot.map(|s| Stack::new(s.item, s.count))) };
+    let mut views: Vec<Chest> = chests.iter().map(|(_, chest)| plain(chest)).collect();
+    let show = |v: &mut Value, views: &[Chest]| {
+        for ((key, _), view) in chests.iter().zip(views) {
+            v["container"][*key] = Value::String(view.serialize());
+        }
+    };
+    show(&mut v, &views);
     let (Some(mut v), shed) = fit_state(v) else { return (None, true) };
+    if !v["container"].is_object() {
+        return (Some(v), shed);
+    }
     let mut remaining = STATE_BYTES - serde_json::to_vec(&v).unwrap().len();
-    for (shown, slot) in view.slots.iter_mut().zip(chest.slots) {
+    let shown = views.iter_mut().flat_map(|view| view.slots.iter_mut());
+    for (shown, slot) in shown.zip(chests.iter().flat_map(|(_, chest)| chest.slots)) {
         let Some(mut stack) = slot else { continue };
         // Check interned field sizes before copying potentially many MiB.
         if stack.extra.is_some_and(|e| e.field().len() > remaining) {
@@ -747,8 +758,55 @@ fn fit_ender_state(mut v: Value, chest: &Chest) -> (Option<Value>, bool) {
             remaining -= cost;
         }
     }
-    v["container"]["state"] = Value::String(view.serialize());
+    show(&mut v, &views);
     (Some(v), shed)
+}
+
+/// Whether the stacks in `chest` have so much to say that the snapshot may
+/// not fit a frame.
+fn long_chest(chest: &Chest) -> bool {
+    chest.slots.iter().flatten().map(long_fields).sum::<usize>() > STATE_BYTES / 4
+}
+
+/// The bytes of a stack's two fields without a small bound of their own.
+fn long_fields(stack: &Stack) -> usize {
+    stack.extra.map_or(0, |e| e.field().len()) + stack.payload.map_or(0, |p| p.field().len())
+}
+
+/// v1.14: `stack`, its text at most about `most` bytes long: without what
+/// isn't seen on it, then its names, its contents and all its components.
+fn shortened(mut stack: Stack, most: usize) -> Stack {
+    use voxelcraft::inventory::extra::{Extra, with_extra};
+    let fits = |s: Stack| long_fields(&s) <= most && stack_to_string(Some(s)).len() <= most;
+    if fits(stack) {
+        return stack;
+    }
+    stack = with_extra(stack, Extra::keep_looks);
+    if !fits(stack) {
+        (stack.name, stack.item_name, stack.hive) = (Default::default(), None, None);
+    }
+    if !fits(stack) {
+        stack.payload = None;
+    }
+    if !fits(stack) {
+        stack = with_extra(stack, |e| *e = Extra { missing: e.missing.take(), ..Default::default() });
+    }
+    stack
+}
+
+/// The stacks a snapshot of others and of the open screen has as lists or
+/// one by one, each [`shortened`].
+fn shorten_stacks(v: &mut Value) {
+    let shorten = |text: &mut Value| {
+        if let Some(stack) = text.as_str().filter(|t| t.len() > APPEARANCE_BYTES).and_then(stack_from_str).flatten() {
+            *text = Value::String(stack_to_string(Some(shortened(stack, APPEARANCE_BYTES))));
+        }
+    };
+    let mut container = v.get_mut("container");
+    for key in ["work", "slots"] {
+        let list = container.as_mut().and_then(|c| c.get_mut(key)).and_then(Value::as_array_mut);
+        list.into_iter().flatten().for_each(shorten);
+    }
 }
 
 /// Shed optional fields until a snapshot fits one frame. Also report
@@ -777,6 +835,10 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
         "items",
         "looks",
         "mobs",
+        // v1.14: what a stack has to say about itself, then the screen it
+        // lies in: a guest that hears nothing at all is disconnected.
+        "stacks",
+        "container",
     ] {
         if fits(&v) {
             return (Some(v), shed_looks);
@@ -792,6 +854,7 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
                     }
                 }
             }
+            "stacks" => shorten_stacks(&mut v),
             // An empty boss bar list is what clears the guest's bars, and
             // is already smaller than `null`.
             "boss_bars" if v["boss_bars"].as_array().is_some_and(Vec::is_empty) => {}
@@ -826,6 +889,11 @@ fn state(agent: &Agent, name: &str) -> Value {
         // v1.14 Track 7: what the guest's own hands hold up, and how many
         // totems have saved them (one more spins up over their view).
         "use":agent.session.using(agent.selected).map(Using::to_json),"totems":agent.session.vitals.totems_used,
+        // v1.14: the stack that did, while its burst lasts, unless it is a
+        // plain totem.
+        "totem":agent.session.saved_by()
+            .filter(|s| agent.session.vitals.totem_burst > 0 && *s != Stack::new(crate::item::Item::TOTEM_OF_UNDYING, 1))
+            .map(|s| stack_appearance(Some(s))),
         "glide":agent.session.player.fall_flying,"glide_ticks":agent.session.player.fall_fly_ticks,
         // v1.0 round 2 R1: the bed a sleeper lies in and Riptide's spin, for their poses.
         "bed":bed_json(&agent.session.player),"spin":agent.session.player.spin_attack,
@@ -847,6 +915,10 @@ fn state(agent: &Agent, name: &str) -> Value {
 fn r3(x: f64) -> f64 {
     (x * 1000.0).round() / 1000.0
 }
+/// v1.14: the most of a stack's text the others are sent, for each hand and
+/// each piece of armor every tick. A stack may carry 32 KiB for each of its
+/// own components.
+const APPEARANCE_BYTES: usize = 2 * 1024;
 fn stack_appearance(stack: Option<Stack>) -> String {
     // Book and storage contents are invisible in other players' hands.
     stack_to_string(stack.map(|mut stack| {
@@ -858,28 +930,41 @@ fn stack_appearance(stack: Option<Stack>) -> String {
         }) {
             stack.payload = None;
         }
-        stack
+        shortened(stack, APPEARANCE_BYTES)
     }))
 }
 fn state_lite(agent: &Agent, name: &str, swing: Option<f32>, off_swing: Option<f32>, using: Option<Using>) -> Value {
-    let p = agent.session.player.pos;
-    json!({"swing":swing.map(|t| r3(t as f64)),"off_swing":off_swing.map(|t| r3(t as f64)),"use":using.map(Using::to_json),"id":agent.session.id.0,"name":name,"pos":[r3(p.x), r3(p.y), r3(p.z)],"vel":[0.0, 0.0, 0.0],
-        "yaw":r3(agent.session.player.yaw as f64),"pitch":r3(agent.session.player.pitch as f64),"ground":agent.session.player.on_ground,
-        "flying":agent.session.player.flying,"sneak":agent.session.player.sneaking,"mode":agent.session.mode.name(),"selected":agent.selected,
+    player_row(&agent.session, agent.selected, name, swing, off_swing, using)
+}
+/// [`state_lite`] of any player, the host included, holding slot `selected`.
+fn player_row(
+    s: &voxelcraft::session::PlayerSession,
+    selected: usize,
+    name: &str,
+    swing: Option<f32>,
+    off_swing: Option<f32>,
+    using: Option<Using>,
+) -> Value {
+    let p = s.player.pos;
+    json!({"swing":swing.map(|t| r3(t as f64)),"off_swing":off_swing.map(|t| r3(t as f64)),"use":using.map(Using::to_json),"id":s.id.0,"name":name,"pos":[r3(p.x), r3(p.y), r3(p.z)],"vel":[0.0, 0.0, 0.0],
+        "yaw":r3(s.player.yaw as f64),"pitch":r3(s.player.pitch as f64),"ground":s.player.on_ground,
+        "flying":s.player.flying,"sneak":s.player.sneaking,"mode":s.mode.name(),"selected":selected,
         // v1.14 Track 8: for the dust of their sprint.
-        "sprint":agent.session.player.sprinting,
-        "held":stack_appearance(agent.session.inventory.get(agent.selected)),
-        "armor":agent.session.inventory.armor.iter().copied().map(stack_appearance).collect::<Vec<_>>(),
-        "offhand":stack_appearance(agent.session.inventory.offhand),
-        "time_since_rest":agent.session.vitals.time_since_rest,"ticks_frozen":agent.session.vitals.ticks_frozen,"health":agent.session.vitals.health,"death":agent.session.vitals.death,"sleep":agent.session.sleeping,"vehicle":agent.session.player.vehicle,
-        "glide":agent.session.player.fall_flying,"glide_ticks":agent.session.player.fall_fly_ticks,
-        "bed":bed_json(&agent.session.player),"spin":agent.session.player.spin_attack,
+        "sprint":s.player.sprinting,
+        // v1.14: `DATA_POSE`, for how they stand, crouch and swim.
+        "pose":s.player.pose as u8,
+        "held":stack_appearance(s.inventory.get(selected)),
+        "armor":s.inventory.armor.iter().copied().map(stack_appearance).collect::<Vec<_>>(),
+        "offhand":stack_appearance(s.inventory.offhand),
+        "time_since_rest":s.vitals.time_since_rest,"ticks_frozen":s.vitals.ticks_frozen,"health":s.vitals.health,"death":s.vitals.death,"sleep":s.sleeping,"vehicle":s.player.vehicle,
+        "glide":s.player.fall_flying,"glide_ticks":s.player.fall_fly_ticks,
+        "bed":bed_json(&s.player),"spin":s.player.spin_attack,
         // v1.0 gap Track 8d: on fire, for Java's flame on other players.
         // R18: and what is stuck in them, for `ArrowLayer` and `BeeStingerLayer`.
-        "in_body":[agent.session.player.stuck.arrows, agent.session.player.stuck.stingers],
-        "fire":agent.session.vitals.burning(),
+        "in_body":[s.player.stuck.arrows, s.player.stuck.stingers],
+        "fire":s.vitals.burning(),
         // R11f: the parrots on the shoulders, by variant.
-        "shoulders":agent.session.shoulders.view()})
+        "shoulders":s.shoulders.view()})
 }
 /// v1.0 round 2 R1: a sleeper's bed facing (`getBedOrientation`) as its x and z steps.
 fn bed_json(player: &crate::player::Player) -> Value {
@@ -982,8 +1067,14 @@ fn apply(agent: &mut Agent, v: &Value) {
             player.pose = PlayerPose::Sleeping;
         } else if player.spin_attack {
             player.pose = PlayerPose::SpinAttack;
-        } else if matches!(player.pose, PlayerPose::Sleeping | PlayerPose::SpinAttack) {
-            player.pose = PlayerPose::Standing;
+        } else {
+            // v1.14: another player's. Neither pose above outlives its cause.
+            if let Some(pose) = v["pose"].as_u64().and_then(|p| PlayerPose::ALL.get(p as usize)) {
+                player.pose = *pose;
+            }
+            if matches!(player.pose, PlayerPose::Sleeping | PlayerPose::SpinAttack) {
+                player.pose = PlayerPose::Standing;
+            }
         }
     }
     agent.session.player.vehicle = v["vehicle"].as_u64().and_then(|id| u32::try_from(id).ok());
@@ -2667,14 +2758,6 @@ impl Game {
             self.lan.horns.clear();
             return;
         }
-        let mut host = Agent::new(self.session.player.pos);
-        host.id = voxelcraft::entity::PlayerId::HOST;
-        host.player.yaw = self.session.player.yaw;
-        host.player.pitch = self.session.player.pitch;
-        host.set_mode(self.session.mode);
-        host.inventory = self.session.inventory.clone();
-        host.vitals = self.session.vitals.clone();
-        host.sleeping = self.session.sleeping;
         // v1.0 gap Track 8e: a host watching the credits has left the level
         // (`ServerPlayer.showEndCredits`), so guests don't see them. v1.10
         // Track 1: nor do guests in another level.
@@ -2689,8 +2772,9 @@ impl Game {
         };
         let host_look = (self.settings.model_parts, self.settings.left_handed);
         let players: Vec<_> = std::iter::once(look(
-            state_lite(
-                &host,
+            player_row(
+                &self.session,
+                self.body.actions.selected,
                 &self.lan.profile,
                 self.hand.swing_time(),
                 self.hand.off_swing_time(),
@@ -3262,10 +3346,19 @@ impl Game {
             if !peer.shown.is_empty() {
                 snapshot["shown"] = Value::Array(std::mem::take(&mut peer.shown));
             }
-            let (snapshot, shed_looks) = if matches!(peer.body.container(), Container::EnderChest(_)) {
-                fit_ender_state(snapshot, &bot.agent.session.ender)
-            } else {
-                fit_state(snapshot)
+            let (snapshot, shed_looks) = match peer.body.container() {
+                Container::EnderChest(_) => fit_chests(snapshot, &[("state", &bot.agent.session.ender)]),
+                Container::Chest(p) => {
+                    let partner = self.world.chest_partner(p).and_then(|q| self.world.chest(q));
+                    let chests = [("state", self.world.chest(p)), ("partner_state", partner)];
+                    let chests: Vec<_> = chests.into_iter().filter_map(|(key, c)| Some((key, c?))).collect();
+                    if chests.iter().any(|(_, c)| long_chest(c)) {
+                        fit_chests(snapshot, &chests)
+                    } else {
+                        fit_state(snapshot)
+                    }
+                }
+                _ => fit_state(snapshot),
             };
             if snapshot.as_ref().is_some_and(|v| v["wood"].is_string()) {
                 peer.wood_sent = Some((wood_version, here));
@@ -3599,6 +3692,7 @@ impl Game {
         self.session.sleeping = own.session.sleeping;
         let shown = snapshot["self"].get("use").and_then(Using::from_json);
         self.session.show_using(shown);
+        self.session.set_saved_by(snapshot["self"]["totem"].as_str().and_then(stack_from_str).flatten());
         // R11f: the parrots the host keeps on this player's shoulders.
         self.session.shoulders.variants = own.session.shoulders.variants;
         if !self.lan.ready {
@@ -3849,6 +3943,9 @@ impl Game {
                 let bot = self.agents.players.get_mut(name).unwrap();
                 bot.active = true;
                 apply(&mut bot.agent, p);
+                let moved = bot.agent.session.player.pos - bot.agent.previous_pos;
+                let alive = !bot.agent.session.vitals.is_dead();
+                bot.agent.session.player.tick_replica(moved, alive);
                 bot.hand.set_swing_time(p["swing"].as_f64().map(|t| t as f32));
                 bot.hand.set_off_swing_time(p["off_swing"].as_f64().map(|t| t as f32));
                 bot.id = voxelcraft::entity::PlayerId(p["id"].as_u64().unwrap_or(0) as u32);
@@ -3892,10 +3989,15 @@ impl Game {
                 let max_size = if matches!(kind, MobKind::MagmaCube | MobKind::Slime) { 127.0 } else { 4.0 };
                 mob.size = f(11).unwrap_or(1.0).clamp(1.0, max_size) as u8;
                 mob.baby = f(12) == Some(1.0);
-                if let Some(tick) = m["m"][13].as_u64().and_then(|t| u32::try_from(t).ok()) {
+                // v1.14: `ClientLevel.tickEntities` leaves out what is frozen
+                // (`isEntityFrozen`): in a frozen game a mob moves on only
+                // with the host's own (a `/tick step`).
+                let tick = m["m"][13].as_u64().and_then(|t| u32::try_from(t).ok());
+                let still = !self.tick_rate.runs_normally() && (!known || tick == Some(mob.tick_count));
+                if let Some(tick) = tick {
                     // animate_replica advances the clock once, including on
                     // first sight and after a gap in the stream.
-                    mob.tick_count = tick.wrapping_sub(1);
+                    mob.tick_count = tick.wrapping_sub(u32::from(!still));
                 }
                 mob.apply_lan_look(m);
                 mob.set_offer_flower_tick(m["flower"].as_i64().map_or(0, |t| t.clamp(0, 400) as i32));
@@ -3922,7 +4024,9 @@ impl Game {
                     None
                 };
                 mob.riding = m["r"].as_u64().and_then(|r| u32::try_from(r).ok());
-                mob.animate_replica(voxelcraft::simulation::TICK_SECONDS as f32);
+                if !still {
+                    mob.animate_replica(voxelcraft::simulation::TICK_SECONDS as f32);
+                }
                 // Between full looks derive the walk from movement. On a
                 // refresh take the host's result for this tick instead.
                 if m["walk"].is_array() || m["look"].is_object() || mob.hurt > 0.0 {
@@ -5022,6 +5126,8 @@ fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, generator: &Gener
 }
 
 #[cfg(test)]
+mod seam_tests;
+#[cfg(test)]
 mod spectator_tests;
 #[cfg(test)]
 mod view_tests;
@@ -5380,13 +5486,13 @@ mod tests {
         let mut chest = Chest::default();
         chest.slots[1] = Some(Stack::new(Item::DIAMOND, 3));
         chest.slots[2] = Some(book);
-        let ordinary = fit_ender_state(snapshot.clone(), &chest).0.unwrap();
+        let ordinary = fit_chests(snapshot.clone(), &[("state", &chest)]).0.unwrap();
         assert_eq!(ordinary["container"]["state"], chest.serialize());
 
         let box_item = Stack::new(voxelcraft::content::shulker_box::item(None), 1);
         let filled = box_item.with_payload(Payload::Container(vec![Some(book); 2]));
         chest.slots[0] = Some(filled);
-        let fitted = fit_ender_state(snapshot, &chest).0.unwrap();
+        let fitted = fit_chests(snapshot, &[("state", &chest)]).0.unwrap();
         let frame = Packet::State(fitted).encode().unwrap();
         let Packet::State(received) = Packet::decode(&frame[4..]).unwrap() else { panic!("wrong packet") };
         assert_eq!(received["sequence"], 21);

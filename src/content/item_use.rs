@@ -6,10 +6,7 @@
 //! ([`crate::session::PlayerSession::using`]); a LAN guest gets everyone's
 //! from the host, in the state's optional `use` field.
 
-use crate::{
-    inventory::{Stack, own},
-    item::Item,
-};
+use crate::{inventory::Stack, item::Item};
 
 /// `ItemUseAnimation`, in its id order (the order is on the wire).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,21 +46,17 @@ impl UseAnimation {
     /// components. What a particular stack does is [`Self::of_stack`]'s.
     pub fn of(item: Item) -> Self {
         match item {
-            Item::BOW => return Self::Bow,
-            Item::CROSSBOW | Item::CHARGED_CROSSBOW => return Self::Crossbow,
-            Item::SPYGLASS => return Self::Spyglass,
-            Item::BRUSH => return Self::Brush,
-            crate::weapons::TRIDENT => return Self::Trident,
-            _ if super::goat_horn::instrument(item).is_some() => return Self::TootHorn,
-            _ if super::bundle::is_bundle(item) => return Self::Bundle,
-            _ => {}
-        }
-        match stack.own_consumable() {
-            Some(Some(own)) => Self::named(&own.animation),
-            None if item.is_drink() => Self::Drink,
-            None if item.food().is_some() => Self::Eat,
-            _ if stack.blocks_attacks().is_some() => Self::Block,
+            Item::SHIELD => Self::Block,
+            Item::BOW => Self::Bow,
+            Item::CROSSBOW | Item::CHARGED_CROSSBOW => Self::Crossbow,
+            Item::SPYGLASS => Self::Spyglass,
+            _ if super::goat_horn::instrument(item).is_some() => Self::TootHorn,
+            Item::BRUSH => Self::Brush,
+            crate::weapons::TRIDENT => Self::Trident,
             _ if crate::weapons::is_spear(item) => Self::Spear,
+            _ if crate::content::bundle::is_bundle(item) => Self::Bundle,
+            _ if item.is_drink() => Self::Drink,
+            _ if item.food().is_some() => Self::Eat,
             _ => Self::None,
         }
     }
@@ -171,17 +164,43 @@ mod tests {
             (Item::HONEY_BOTTLE, UseAnimation::Drink),
             (Item::STICK, UseAnimation::None),
         ] {
-            assert_eq!(UseAnimation::of(&Stack::new(item, 1)), animation, "{item:?}");
+            assert_eq!(UseAnimation::of(item), animation, "{item:?}");
         }
         // Each instrument's horn is an item of its own here.
         for i in 0..crate::content::goat_horn::INSTRUMENTS {
             let horn = Item(Item::GOAT_HORN.0 + u16::from(i));
-            assert_eq!(UseAnimation::of(&Stack::new(horn, 1)), UseAnimation::TootHorn, "{horn:?}");
+            assert_eq!(UseAnimation::of(horn), UseAnimation::TootHorn, "{horn:?}");
         }
         // `ItemUseAnimation`'s ids.
         for (i, a) in UseAnimation::ALL.into_iter().enumerate() {
             assert_eq!(a as usize, i);
-            assert_eq!(UseAnimation::named(own::ANIMATIONS[i]), a);
+        }
+    }
+
+    /// `Item.getUseAnimation` and the classes that override it.
+    #[test]
+    fn a_stacks_own_components_change_its_animation() {
+        use crate::agent::item_argument::parse;
+        for (stack, animation) in [
+            ("bread", UseAnimation::Eat),
+            ("bread[!consumable]", UseAnimation::None),
+            ("bread[consumable={animation:\"toot_horn\"}]", UseAnimation::TootHorn),
+            ("stick[consumable={}]", UseAnimation::Eat),
+            ("stick[consumable={animation:\"none\"},blocks_attacks={}]", UseAnimation::None),
+            ("bread[!consumable,blocks_attacks={}]", UseAnimation::Block),
+            ("diamond_sword[blocks_attacks={}]", UseAnimation::Block),
+            ("shield[!blocks_attacks]", UseAnimation::None),
+            ("iron_spear", UseAnimation::Spear),
+            ("iron_spear[blocks_attacks={}]", UseAnimation::Block),
+            ("bow[consumable={animation:\"drink\"}]", UseAnimation::Bow),
+            ("spyglass[blocks_attacks={}]", UseAnimation::Spyglass),
+            ("brush[consumable={}]", UseAnimation::Brush),
+        ] {
+            assert_eq!(UseAnimation::of_stack(&parse(stack).unwrap()), animation, "{stack}");
+        }
+        for (i, name) in crate::inventory::own::ANIMATIONS.into_iter().enumerate() {
+            let stack = parse(&format!("stick[consumable={{animation:\"{name}\"}}]")).unwrap();
+            assert_eq!(UseAnimation::of_stack(&stack) as usize, i, "{name}");
         }
     }
 

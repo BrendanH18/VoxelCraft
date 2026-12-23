@@ -885,6 +885,23 @@ impl Extra {
         Some(e)
     }
 
+    /// v1.14: leaves what the stack is drawn by, for those who see it in
+    /// another player's hand or on them, with those of its own components
+    /// that take no room.
+    pub fn keep_looks(&mut self) {
+        const DRAWN: [&str; 4] = ["charged_projectiles", "enchantment_glint_override", "equippable", "potion_contents"];
+        let all = std::mem::take(self);
+        let small = |json: &Option<String>| json.as_ref().is_none_or(|j| j.len() <= 32);
+        *self = Self {
+            profile: all.profile,
+            custom_model_data: all.custom_model_data,
+            item_model: all.item_model,
+            missing: all.missing,
+            own: all.own.into_iter().filter(|(id, json)| DRAWN.contains(id) || small(json)).collect(),
+            ..Self::default()
+        };
+    }
+
     /// Interns these components; `None` when there are none.
     pub fn intern(self) -> Option<StackExtra> {
         self.intern_with_limit(usize::MAX).ok().flatten()

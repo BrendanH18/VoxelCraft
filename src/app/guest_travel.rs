@@ -231,6 +231,10 @@ impl Game {
             if bot.active {
                 bot.follows_host = true;
                 bot.dimension = None;
+                // `Entity.teleportSpectators` lets go of the host.
+                if bot.agent.session.camera == Some(voxelcraft::commands::riding::Camera::Player(PlayerId::HOST)) {
+                    bot.agent.session.camera = None;
+                }
             } else if bot.dimension.get_or_insert(from) == &to {
                 bot.dimension = None;
             }

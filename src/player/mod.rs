@@ -713,12 +713,40 @@ impl Player {
         std::array::from_fn(|i| old[i] + (now[i] - old[i]) * alpha.clamp(0.0, 1.0))
     }
 
+    /// v1.14: `RemotePlayer.tick`, on a LAN guest, for another player whose
+    /// snapshot moved it by `moved`: its host sent the pose
+    /// (`updatePlayerPose` does nothing), and the legs, the turn of the body,
+    /// the wings and the swim follow here.
+    pub fn tick_replica(&mut self, moved: DVec3, alive: bool) {
+        self.crouching = self.pose == PlayerPose::Crouching;
+        self.tick_elytra_animation(moved);
+        self.animation.update(
+            moved.with_y(0.0).length() as f32,
+            (1.0 / crate::knockback::TICK_RATE) as f32,
+            self.yaw,
+            false,
+        );
+        if self.vehicle.is_some() || !alive {
+            self.animation.stop();
+        }
+        self.tick_swim_amount();
+    }
+
+    /// `LivingEntity.updateSwimAmount`. `isVisuallySwimming` is false while
+    /// gliding in the low pose.
+    fn tick_swim_amount(&mut self) {
+        self.swim_amount = if self.pose.visually_swimming() && !self.fall_flying {
+            (self.swim_amount + 0.09).min(1.0)
+        } else {
+            (self.swim_amount - 0.09).max(0.0)
+        };
+    }
+
     /// `ElytraAnimationState.tick`: the wings ease toward spread (gliding,
     /// wider the less steep the dive), tucked (crouching) or folded.
-    fn tick_elytra_animation(&mut self) {
+    fn tick_elytra_animation(&mut self, movement: DVec3) {
         use std::f32::consts::PI;
         let target = if self.fall_flying {
-            let movement = self.vel / 20.0;
             let ratio = if movement.y < 0.0 { 1.0 - (-movement.normalize_or_zero().y).powf(1.5) as f32 } else { 1.0 };
             [PI / 12.0 + (PI / 9.0 - PI / 12.0) * ratio, 0.0, -PI / 12.0 + (-PI / 2.0 + PI / 12.0) * ratio]
         } else if self.crouching {
