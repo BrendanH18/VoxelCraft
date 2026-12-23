@@ -46,8 +46,9 @@ const GRAIN: Rgb = [132, 98, 58];
 const PALE: Rgb = [206, 174, 122];
 const SLAB: Rgb = [160, 160, 162];
 const JOINT: Rgb = [104, 104, 110];
-const ROPE: Rgb = [158, 120, 80];
-const TWIST: Rgb = [98, 68, 42];
+const ROPE: Rgb = [162, 124, 80];
+const TWIST: Rgb = [84, 57, 35];
+const STRAND: Rgb = [204, 168, 116];
 
 /// A turned stick: its grain along `down`, a peg ring at both ends.
 fn stick(along: i32, across: i32, length: i32, at: &At) -> Rgba {
@@ -95,12 +96,17 @@ fn stand(at: &At) -> Rgba {
     stick(y, if at.on <= LEFT { z } else { x }, h, at)
 }
 
-/// Four turns of rope round the post, each strand twisted.
+/// Four turns of rope wound level round the post, each lit from above and
+/// marked by its twist, and on every side the end that is passed down over
+/// them.
 fn knot(at: &At) -> Rgba {
     let [x, y, z] = at.cell;
     if at.on == TOP || at.on == BOTTOM {
-        let r = ((x as f32 - 2.5).hypot(z as f32 - 2.5)) as i32;
-        return speckle(if r % 2 == 0 { mix(ROPE, TWIST, 0.6) } else { ROPE }, at, 0.06);
+        // The end turns, wound inwards.
+        let ring = x.min(5 - x).min(z.min(5 - z));
+        let mark = (x + z) % 3 == 0;
+        let c = if ring == 1 { mix(ROPE, TWIST, 0.75) } else { mix(ROPE, STRAND, 0.35) };
+        return speckle(if mark { mix(c, TWIST, 0.3) } else { c }, at, 0.05);
     }
     let along = match at.on {
         FRONT => x,
@@ -108,13 +114,23 @@ fn knot(at: &At) -> Rgba {
         BACK => 12 + (5 - x),
         _ => 18 + (5 - z),
     };
-    let (turn, half) = (y / 2, y % 2);
-    let c = match (along + half + turn * 2).rem_euclid(3) {
-        0 => TWIST,
-        1 => mix(ROPE, TWIST, 0.25),
-        _ => mix(ROPE, [232, 204, 160], 0.3),
+    let (turn, low) = (y / 2, y % 2 == 1);
+    let hitch = along % 6;
+    let c = match hitch {
+        // The strand over the turns, its shadow on either side.
+        2 | 3 if (1..7).contains(&y) => {
+            let c = if hitch == 2 { STRAND } else { mix(ROPE, STRAND, 0.35) };
+            if (y + hitch) % 3 == 0 { mix(c, TWIST, 0.45) } else { c }
+        }
+        1 | 4 if (1..7).contains(&y) && !low => mix(ROPE, TWIST, 0.35),
+        1 | 4 if (1..7).contains(&y) => mix(ROPE, TWIST, 0.9),
+        _ => {
+            let c = if low { mix(ROPE, TWIST, 0.65) } else { mix(ROPE, STRAND, 0.4) };
+            // Each strand leans the same way round.
+            if (along + turn + i32::from(low)) % 4 == 0 { mix(c, TWIST, 0.4) } else { c }
+        }
     };
-    speckle(if half == 1 { mix(c, TWIST, 0.3) } else { c }, at, 0.05)
+    speckle(c, at, 0.04)
 }
 
 pub(super) fn paint(t: Tex, img: &mut Image) {

@@ -130,11 +130,14 @@ pub(super) fn build(cart: &Minecart, rel: Vec3, rot: Quat, camera: DVec3, alpha:
     }
     // R11b: a led boat's rope, from `AbstractBoat.getLeashOffset` (0.88 of
     // its height up, 0.64 of its width ahead) to its holder.
-    if let Some(anchor) = cart.leash_pos {
+    let lights = [(cart.sky_light, cart.block_light), cart.rope.light];
+    if let Some(four) = &cart.rope.quad {
+        labels::quad(out, four, camera, lights);
+    } else if let Some(anchor) = cart.leash_pos {
         let a = rel + rot * Vec3::new(0.0, 0.88 * 0.5625, 0.64 * 1.375);
         let knot = matches!(cart.leash, Some(crate::entity::leash::Leash::Fence(_)));
         let end = (cart.rope.at(anchor, f64::from(alpha)) - camera).as_vec3();
-        labels::rope(out, a, end, knot, [(cart.sky_light, cart.block_light), cart.rope.light]);
+        labels::rope(out, a, end, knot, lights);
     }
     true
 }

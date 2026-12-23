@@ -142,7 +142,7 @@ impl Mob {
             let end = DVec3::new(at(0), at(1), at(2));
             let beam = Some(end).filter(|e| e.distance_squared(self.pos) < BEAM_REACH * BEAM_REACH);
             if let Some(a) = &mut self.aquatic {
-                a.beam = beam;
+                a.beam_was = std::mem::replace(&mut a.beam, beam);
                 // An elder charges for three seconds, the other for four.
                 a.charge = beam.and(v["beam"][3].as_f64()).map_or(0.0, |c| c.clamp(0.0, 4.0) as f32);
             }

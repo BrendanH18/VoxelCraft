@@ -330,7 +330,12 @@ static STAND: LazyLock<Posed> = LazyLock::new(|| {
         r.rot[bone] = stand::turn(pose);
     }
     let turned = [stand::RIGHT_ARM, stand::LEFT_ARM, stand::RIGHT_LEG, stand::LEFT_LEG].map(|b| java_quat(r.rot[b]));
-    r.shown[stand::PLATE] = false;
+    // `ArmorStandModel.setupAnim`: a stand shows no arms of its own unless
+    // its `ShowArms` data says so, though a chestplate's sleeves hang where
+    // they would be.
+    for hidden in [stand::PLATE, stand::RIGHT_ARM, stand::LEFT_ARM] {
+        r.shown[hidden] = false;
+    }
     let body = Still::new(&r, skins::ARMOR_STAND, Mat4::IDENTITY);
     r.shown = std::array::from_fn(|bone| bone == stand::PLATE);
     Posed { body, plate: Still::new(&r, skins::ARMOR_STAND, Mat4::IDENTITY), turned }

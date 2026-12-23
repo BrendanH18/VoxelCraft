@@ -210,4 +210,24 @@ mod tests {
         guest.apply_boat_look(&serde_json::json!({"display": "65535:x"}));
         assert_eq!(guest.shown_block().0, None);
     }
+
+    /// Second review: `VehicleEntity.hurtServer` rocks a cart a cactus
+    /// pricks, twice a tick, so each tick leaves it leaning the same way.
+    #[test]
+    fn a_cactus_rocks_a_cart() {
+        use crate::world::{World, chunk::ChunkData, terrain::Generator};
+        use std::sync::Arc;
+        let mut w = World::new_headless(Arc::new(Generator::new(3)), Default::default(), 2);
+        w.insert_chunk(glam::IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
+        let cell = glam::IVec3::new(4, 140, 8);
+        w.set_block(cell - glam::IVec3::Y, Block::STONE);
+        w.set_block(cell + glam::IVec3::new(1, -1, 0), Block::SAND);
+        w.set_block(cell + glam::IVec3::X, Block::CACTUS);
+        let mut e = Entities::new(1);
+        // 0.98 wide, a hair into the cactus.
+        e.minecarts.push(Minecart::new(7, CartKind::Rideable, DVec3::new(4.58, 140.0, 8.5)));
+        e.tick_minecarts(&mut w, &[]);
+        let c = &e.minecarts[0];
+        assert_eq!((c.damage, c.hurt_time, c.hurt_back), (20.0, 10, false));
+    }
 }

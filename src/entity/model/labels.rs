@@ -1,6 +1,6 @@
 //! Camera-facing custom names and lead ropes.
 use super::*;
-use crate::entity::leash::Leash;
+use crate::entity::leash::{Leash, hold};
 
 /// v1.14 Track 19: `LeashKnotModel`.
 static KNOT: std::sync::LazyLock<carts::Still> =
@@ -34,17 +34,37 @@ fn tied_at(m: &Mob) -> [f32; 2] {
     }
 }
 
-pub(super) fn attachments(m: &Mob, camera: DVec3, forward: Vec3, rel: Vec3, alpha: f64, out: &mut EntityMesh) {
+/// `torch` is the block light the mob is drawn at.
+pub(super) fn attachments(
+    m: &Mob,
+    camera: DVec3,
+    forward: Vec3,
+    rel: Vec3,
+    (alpha, torch): (f64, u8),
+    out: &mut EntityMesh,
+) {
     let mark = out.glow_start();
     if let Some(anchor) = m.leash_pos {
-        let [up, ahead] = tied_at(m);
-        let start = rel + Vec3::new(m.yaw.cos() * ahead, up, m.yaw.sin() * ahead);
-        let end = (m.rope.at(anchor, alpha) - camera).as_vec3();
-        let knot = matches!(m.leash, Some(Leash::Fence(_)));
-        rope(out, start, end, knot, [(m.sky_light, m.block_light), m.rope.light]);
+        let lights = [(m.sky_light, f32::from(torch) / 255.0), m.rope.light];
+        if let Some(four) = &m.rope.quad {
+            quad(out, four, camera, lights);
+        } else {
+            let [up, ahead] = tied_at(m);
+            let start = rel + Vec3::new(m.yaw.cos() * ahead, up, m.yaw.sin() * ahead);
+            let end = (m.rope.at(anchor, alpha) - camera).as_vec3();
+            rope(out, start, end, matches!(m.leash, Some(Leash::Fence(_))), lights);
+        }
     }
     nameplate(m, forward, rel, out);
     out.unoutlined_since(mark);
+}
+
+/// Second review: the four ropes a happy ghast carries something by, which
+/// hang straight (`LeashState.slack` is off).
+pub(super) fn quad(out: &mut EntityMesh, four: &hold::Quad, camera: DVec3, lights: [(f32, f32); 2]) {
+    for [a, b] in four {
+        ribbons(out, (*a - camera).as_vec3(), (*b - camera).as_vec3(), false, lights);
+    }
 }
 
 /// v1.14 Track 19: a lead from `a` to `b` (camera-relative) as
@@ -53,6 +73,17 @@ pub(super) fn attachments(m: &Mob, camera: DVec3, forward: Vec3, rel: Vec3, alph
 /// under `b` (`LeashKnotRenderer`). `lights` are the sky and block light at
 /// each end. R11b: shared by mobs and boats.
 pub(super) fn rope(out: &mut EntityMesh, a: Vec3, b: Vec3, knot: bool, lights: [(f32, f32); 2]) {
+    ribbons(out, a, b, true, lights);
+    if knot {
+        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
+        let light = ([byte(lights[1].0), 0, 0, 0], byte(lights[1].1));
+        // `LeashFenceKnotEntity.getRopeHoldPosition`: 0.2 over its feet.
+        let feet = glam::Mat4::from_translation(b - Vec3::Y * 0.2) * glam::Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0));
+        KNOT.push(out, feet, light);
+    }
+}
+
+fn ribbons(out: &mut EntityMesh, a: Vec3, b: Vec3, slack: bool, lights: [(f32, f32); 2]) {
     const PIECES: usize = 24;
     let d = b - a;
     let flat = d.x.hypot(d.z);
@@ -61,7 +92,11 @@ pub(super) fn rope(out: &mut EntityMesh, a: Vec3, b: Vec3, knot: bool, lights: [
     let across = Vec3::new(across.x, 0.0, -across.z);
     let at = |k: usize| {
         let t = k as f32 / PIECES as f32;
-        let y = if d.y > 0.0 { d.y * t * t } else { d.y - d.y * (1.0 - t) * (1.0 - t) };
+        let y = match slack {
+            false => d.y * t,
+            true if d.y > 0.0 => d.y * t * t,
+            true => d.y - d.y * (1.0 - t) * (1.0 - t),
+        };
         a + Vec3::new(d.x * t, y, d.z * t)
     };
     let level = |from: f32, to: f32, k: usize| {
@@ -84,13 +119,6 @@ pub(super) fn rope(out: &mut EntityMesh, a: Vec3, b: Vec3, knot: bool, lights: [
             out.extend(order.map(|p| EntityVertex { pos: p.to_array(), uv: [0.0; 2], color, light, torch }));
         }
     }
-    if knot {
-        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
-        let light = ([byte(lights[1].0), 0, 0, 0], byte(lights[1].1));
-        // `LeashFenceKnotEntity.getRopeHoldPosition`: 0.2 over its feet.
-        let feet = glam::Mat4::from_translation(b - Vec3::Y * 0.2) * glam::Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0));
-        KNOT.push(out, feet, light);
-    }
 }
 
 /// A mob's name shows within 32 blocks, or the `name_tag_distance` it has
@@ -108,10 +136,14 @@ fn nameplate_text(m: &Mob, rel: Vec3) -> Option<&str> {
 /// vertical extent.
 pub(super) fn include_bounds(m: &Mob, camera: DVec3, rel: Vec3, lo: &mut Vec3, hi: &mut Vec3) {
     if let Some(anchor) = m.leash_pos {
-        let (was, end) = ((m.rope.at(anchor, 0.0) - camera).as_vec3(), (anchor - camera).as_vec3());
-        // The knot, from 0.2 under the end to 0.3 over it.
-        *lo = lo.min(end.min(was) - 0.3);
-        *hi = hi.max(end.max(was) + 0.35);
+        let mut reach = |p: DVec3| {
+            // The knot, from 0.2 under the end to 0.3 over it.
+            let p = (p - camera).as_vec3();
+            (*lo, *hi) = (lo.min(p - 0.3), hi.max(p + 0.35));
+        };
+        reach(anchor);
+        reach(m.rope.at(anchor, 0.0));
+        m.rope.quad.iter().flat_map(|q| q.as_flattened()).for_each(|&p| reach(p));
     }
     if cfg!(feature = "client")
         && nameplate_text(m, rel).is_some()

@@ -35,6 +35,9 @@ pub struct State {
     /// A guardian's beam end while `GuardianAttackGoal` shows it
     /// (`setActiveAttackTarget`), and its `attackTime` in seconds.
     pub beam: Option<DVec3>,
+    /// v1.14 Track 19, second review: where it ended a tick ago, while it
+    /// showed then too.
+    pub(super) beam_was: Option<DVec3>,
     pub charge: f32,
     /// v1.2 Track 2b: `GuardianAttackGoal.attackTime`, its
     /// `RandomStrollGoal`'s `forceTrigger` (`trigger()`) and wanted spot.
@@ -108,6 +111,7 @@ impl State {
             dark: 0,
             puff: 0,
             beam: None,
+            beam_was: None,
             charge: 0.0,
             air: 240.0,
             dry: 0.0,

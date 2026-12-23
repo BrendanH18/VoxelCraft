@@ -2541,4 +2541,54 @@ pub(super) mod tests {
             assert_eq!(s.step(0, false), Step::Tick);
         }
     }
+
+    /// v1.14 Track 19, second review: `TickRateManager.isEntityFrozen`: in a
+    /// frozen game a cart and a cow stop in the air and are drawn there, not
+    /// between their last two places.
+    #[test]
+    fn a_frozen_game_holds_what_was_moving() {
+        use crate::entity::minecart::{CartKind, Minecart};
+        use glam::DVec3;
+        let (mut game, dir) = open_test_server("frozen-carts");
+        let cell = game.session.player.pos.floor().as_ivec3().with_y(250);
+        // Both in the forced chunk: what leaves the loaded land leaves play.
+        let pos = DVec3::new(f64::from(cell.x & !15) + 4.5, 250.0, f64::from(cell.z & !15) + 8.5);
+        game.run_console_command(&format!("forceload add {} {}", cell.x, cell.z));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !game.world.is_entity_ticking(cell) {
+            assert!(Instant::now() < deadline, "the forced chunk loads");
+            game.world.set_player_centers(&[]);
+            game.world.update_background();
+            game.tick();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let e = &mut game.mobs.entities;
+        e.minecarts.push(Minecart::new(9001, CartKind::Rideable, pos));
+        e.spawn(crate::entity::MobKind::Cow, pos + DVec3::X * 3.0);
+        let at = |g: &Game| {
+            let (e, a) = (&g.mobs.entities, g.frozen_alpha(0.25));
+            let c = e.minecarts.iter().find(|c| c.id == 9001).unwrap();
+            let m = e.mobs.iter().find(|m| m.kind == crate::entity::MobKind::Cow && m.pos.y > 200.0).unwrap();
+            [(c.pos.y, c.previous_pos.y, a), (m.pos.y, m.previous_pos.y, a)]
+        };
+        for _ in 0..3 {
+            game.tick();
+        }
+        let falling = at(&game);
+        assert!(falling.iter().all(|&(now, was, alpha)| now < was && alpha == 0.25), "{falling:?}");
+        game.run_console_command("tick freeze");
+        for _ in 0..2 {
+            game.tick();
+            assert_eq!(at(&game), falling.map(|(now, ..)| (now, now, 1.0)));
+        }
+        game.run_console_command("tick step 1");
+        game.tick();
+        assert!(at(&game).iter().zip(falling).all(|(a, b)| a.0 < b.0 && a.2 == 0.25), "a step");
+        // What carries a player isn't frozen.
+        game.tick();
+        game.mobs.entities.minecarts[0].rider = Some(crate::entity::PlayerId(4242));
+        assert_eq!(game.frozen_alpha(0.25), 0.25);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

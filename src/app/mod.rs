@@ -3561,18 +3561,20 @@ impl Game {
         let vp = viewports[0];
         let in_hand = self.camera.first_person().then(|| self.in_hand(eye, forward, &vp));
         let lines = self.fishing_lines(self.own_id(), in_hand.as_ref(), (camera, &draw), alpha);
-        self.mobs.entities.settle(&self.world, camera, alpha);
-        self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, alpha);
+        let ropers = self.ropers(&lan::PlayerRef::Host, self.camera.first_person(), alpha);
+        let frozen = self.frozen_alpha(alpha);
+        self.mobs.entities.settle(&self.world, camera, &ropers, frozen);
+        self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, frozen);
         // `Minecraft.shouldEntityAppearGlowing`: Highlight Players.
         let outlined = self.session.mode == GameMode::Spectator && self.held(keys::Action::SpectatorOutlines);
         // v0.18 Track 6: ground shadows, for the players drawn in this view too.
         let bodies = others.iter().filter(|o| !o.2.ghost).map(|o| o.1);
-        let mut casters = shadow_casters(&self.world, bodies, alpha, through);
+        let mut casters = shadow_casters(&self.world, bodies, frozen, through);
         if !self.camera.first_person() && casts_shadow(&self.session.vitals, self.session.mode) {
             casters
                 .push(voxelcraft::entity::shadow::player(eye - (self.session.player.eye() - self.session.player.pos)));
         }
-        let verts = self.mobs.entities.shadows(&self.world, camera, alpha, &casters, self.settings.entity_shadows);
+        let verts = self.mobs.entities.shadows(&self.world, camera, frozen, &casters, self.settings.entity_shadows);
         let lens = Lens { forward, fov_y, height: vp.height as f32, window: self.renderer.size().0 as f32 };
         line::build(&lines, camera, &lens, verts);
         push_avatars(&self.world, &others, (camera, forward), fog_end, scene.time, outlined, verts);
@@ -3588,8 +3590,8 @@ impl Game {
         crate::entity::model::build_conduits(&self.world, camera, forward, scene.time, draw, verts);
         // R15d (AUT-04c): `LecternRenderer`'s book.
         crate::entity::model::build_lectern_books(&self.world, camera, draw, verts);
-        self.mobs.table_books.build(&self.world, camera, draw, alpha, verts);
-        crate::entity::model::build_spawner_displays(&self.world, camera, alpha, draw, verts);
+        self.mobs.table_books.build(&self.world, camera, draw, frozen, verts);
+        crate::entity::model::build_spawner_displays(&self.world, camera, frozen, draw, verts);
         if let Some(age) = self.elder_curse {
             crate::entity::model::build_elder_curse(age as f32 + alpha as f32, forward, verts);
         }
@@ -3726,7 +3728,7 @@ impl Game {
                 .map(|(p, _)| crate::render::selection::Outline::new(&self.world, p)),
             cracks: self.cracks_seen_from(eye),
             block_models: {
-                let mut models = self.block_models(alpha, camera, &draw, through);
+                let mut models = self.block_models(frozen, camera, &draw, through);
                 crate::render::signs::shelf_items(&self.world, camera, &mut models);
                 crate::render::campfires::cooking_items(&self.world, camera, &mut models);
                 crate::render::brushable::emerging_items(&self.world, camera, crate::render::signs::RANGE, &mut models);

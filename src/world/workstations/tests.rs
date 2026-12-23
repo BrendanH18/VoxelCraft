@@ -177,3 +177,28 @@ fn a_has_book_lectern_draws_a_book_with_or_without_one() {
     w.set_block(q, Block::AIR);
     assert_eq!(drawn(&w), []);
 }
+
+/// v1.14 Track 19, second review: an enchanting table's book is found again
+/// when its chunk loads, however the chunk is stored: every state in it
+/// under 256 (`Bytes`), a palette or whole numbers.
+#[test]
+fn a_loaded_enchanting_table_has_its_book() {
+    use crate::world::chunk::CHUNK_VOLUME;
+    let chunk = |blocks: &[Block]| {
+        let mut all: Box<[Block; CHUNK_VOLUME]> = vec![Block::AIR; CHUNK_VOLUME].into_boxed_slice().try_into().unwrap();
+        all[..blocks.len()].copy_from_slice(blocks);
+        ChunkData::from_dense(all)
+    };
+    let many: Vec<Block> = std::iter::once(Block::ENCHANTING_TABLE).chain((300..600).map(Block)).collect();
+    let bytes = chunk(&[Block::ENCHANTING_TABLE, Block::STONE]);
+    let palette = chunk(&[Block::ENCHANTING_TABLE, Block::LECTERN]);
+    let dense = chunk(&many);
+    assert!(matches!(bytes, ChunkData::Bytes(_)));
+    assert!(matches!(palette, ChunkData::Paletted { .. }));
+    assert!(matches!(dense, ChunkData::Dense(_)));
+    for (name, data) in [("bytes", bytes), ("palette", palette), ("dense", dense)] {
+        let mut w = World::new_headless(Arc::new(Generator::new(42)), Default::default(), 2);
+        w.insert_chunk(IVec3::new(0, 4, 0), Arc::new(data), false);
+        assert_eq!(w.enchanting_tables().collect::<Vec<_>>(), [IVec3::new(0, 128, 0)], "{name}");
+    }
+}

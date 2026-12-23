@@ -9,7 +9,7 @@ use glam::{DVec3, IVec3};
 
 use super::illager::{Fang, Spell};
 use super::leash::Leash;
-use super::{Entities, Mob, MobKind, land_air_look};
+use super::{Entities, Mob, MobKind, PlayerId, land_air_look};
 use crate::inventory::Stack;
 use crate::item::Item;
 use crate::world::block::Block;
@@ -22,6 +22,9 @@ fn wear(m: &mut Mob, word: &str) -> bool {
     match (m.kind, word) {
         // v1.14 Track 19: on a lead to the fence two blocks east of it.
         (_, "led") => m.leash = Some(Leash::Fence(m.pos.floor().as_ivec3() + IVec3::X * 2)),
+        // In the host's hand, or hung from the mob spawned before it.
+        (_, "held") => m.leash = Some(Leash::Player(PlayerId::HOST)),
+        (_, "hung") => m.leash = Some(Leash::Mob(m.uid.saturating_sub(1))),
         (MobKind::Mooshroom, "brown") => {
             if let Some(s) = &mut m.mooshroom {
                 s.brown = true;

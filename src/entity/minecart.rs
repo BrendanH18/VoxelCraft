@@ -2141,6 +2141,9 @@ impl super::Entities {
                 && crate::world::hazards::touching(world, min, max).cactus;
             if pricked {
                 self.minecarts[i].damage += 20.0;
+                // `hurtServer` rocks it the other way each time: twice a
+                // tick, so the same way every tick.
+                self.minecarts[i].hurt_time = 10;
             }
             let moving = self.minecarts[i].vel.with_y(0.0).length_squared() >= 0.01;
             if pricked && self.minecarts[i].damage > 40.0 && self.minecarts[i].kind.boat().is_none() {

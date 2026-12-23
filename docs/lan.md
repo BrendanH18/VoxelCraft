@@ -469,6 +469,8 @@ binary framing:
   ropes out. A hunting zombie's or skeleton's raised arms, how far a skeleton
   has drawn its `bow` and that a drowned or guardian `swims` travel the same
   way, and `beam` is where a guardian's beam ends and how far it has charged.
+  `leash` is where a lead ends, with `knot` when that is a fence and `led_by`
+  when it is a player, mob or boat.
   `act` is a short list of numbers for what a panda, polar bear, armadillo,
   sniffer or fox is doing, such as how far into its roll a panda is, how far
   a wet wolf has shaken and how long a sheep still grazes. `air` says that a
@@ -477,7 +479,7 @@ binary framing:
   squid's dark ticks `dark` and an axolotl playing dead `dead`. The next pose
   clears any of these fields it omits (a wither's heads stay where they were).
   The larger look supplies a salmon's size, a tropical fish's variety, a
-  turtle's eggs, the name, lead, collar, wool, profession, mount health and
+  turtle's eggs, the name, collar, wool, profession, mount health and
   other equipment on first sight, after a level or mob kind change and once a
   second.
   The host sends the stride at the same times and while hurt. Guests

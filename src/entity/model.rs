@@ -1127,11 +1127,10 @@ pub fn build<'a>(
         // v1.12 Track 3: `BlazeRenderer`, `MagmaCubeRenderer` and (v1.14
         // Tracks 10 to 12) `VexRenderer`, `WitherBossRenderer` and
         // `AllayRenderer` light them at block light 15
-        // (`getBlockLightLevel`).
-        let torch = if matches!(
-            m.kind,
-            MobKind::Blaze | MobKind::MagmaCube | MobKind::Vex | MobKind::Wither | MobKind::Allay
-        ) {
+        // (`getBlockLightLevel`), and `EntityRenderer` what burns.
+        let torch = if m.burning
+            || matches!(m.kind, MobKind::Blaze | MobKind::MagmaCube | MobKind::Vex | MobKind::Wither | MobKind::Allay)
+        {
             255
         } else {
             // v1.14 Track 13: `GlowSquidRenderer.getBlockLightLevel`: its
@@ -1198,7 +1197,7 @@ pub fn build<'a>(
         } else {
             (FIRE, 0.0)
         };
-        labels::attachments(m, camera, forward, rel, alpha, out);
+        labels::attachments(m, camera, forward, rel, (alpha, torch), out);
         aquatic::beam(m, camera, alpha as f32, out);
         let mut posed = pose(m, time, alpha as f32);
         aquatic::track_eye(m, camera, &mut posed);

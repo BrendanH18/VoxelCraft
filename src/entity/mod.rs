@@ -3647,6 +3647,9 @@ impl Entities {
                 m.previous_pos = m.pos;
             }
             m.previous_pose = m.pose_values();
+            if let Some(a) = &mut m.aquatic {
+                a.beam_was = a.beam;
+            }
         }
         for a in &mut self.arrows {
             a.previous_pos = a.pos;
