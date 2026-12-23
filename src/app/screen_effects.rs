@@ -328,9 +328,10 @@ mod tests {
         session(&mut game, NAMES[1]).vitals.ignite(5.0);
         let [alexs, bos] = quads(&game);
         assert!(alexs - alex > 100, "{alexs} after {alex}");
-        assert_eq!(bos - bo, 2, "a flame to each side");
+        // Two flames of eight strips.
+        assert_eq!(bos - bo, 16);
         game.show_hud = false;
-        assert_eq!(quads(&game), [0, 2]);
+        assert_eq!(quads(&game), [0, 16]);
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }
