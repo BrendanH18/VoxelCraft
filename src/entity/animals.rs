@@ -429,6 +429,8 @@ impl Entities {
         }
         m.age_locked = !m.age_locked;
         m.age = if m.kind == MobKind::Sniffer { -48000 } else { BABY_AGE };
+        // A turtle's age is this clock.
+        m.grow = 0.0;
         if m.age_locked {
             m.persistent = true;
         }
@@ -1677,6 +1679,24 @@ mod tests {
         assert!(!e.mobs[0].age_locked);
         e.mobs[0].advance_animal_age(1200.0);
         assert!(!e.mobs[0].baby, "unlocked, it grows up");
+    }
+    /// `AgeableMob.aiStep`'s `!isAgeLocked()` holds for a turtle, whose
+    /// growing is counted elsewhere.
+    #[test]
+    fn a_golden_dandelion_keeps_a_turtle_young() {
+        let dandelion = Stack::new(crate::world::gen5_blocks::GOLDEN_DANDELION, 1);
+        let mut e = Entities::new(7);
+        e.hatch_turtles(glam::IVec3::Y, 1);
+        e.grow_turtles(600.0);
+        assert_eq!(e.use_animal(0, Some(dandelion), PlayerId(4)), Some(true));
+        e.grow_turtles(10_000.0);
+        assert_eq!((e.mobs[0].age, e.mobs[0].baby, e.items.len()), (BABY_AGE, true, 0));
+        // Unlocked, it has its whole youth before it.
+        assert_eq!(e.use_animal(0, Some(dandelion), PlayerId(4)), Some(true));
+        e.grow_turtles(1_199.0);
+        assert!(e.mobs[0].baby);
+        e.grow_turtles(2.0);
+        assert!(!e.mobs[0].baby);
     }
     #[test]
     fn tiny_steps_do_not_accelerate_growth() {

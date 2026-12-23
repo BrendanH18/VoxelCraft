@@ -444,7 +444,7 @@ impl Entities {
     fn grow_turtles_matching(&mut self, dt: f32, mut active: impl FnMut(&Mob) -> bool) {
         let mut scutes = Vec::new();
         for (i, m) in self.mobs.iter_mut().enumerate() {
-            if m.kind == MobKind::Turtle && m.baby && m.alive() && active(m) {
+            if m.kind == MobKind::Turtle && m.baby && !m.age_locked && m.alive() && active(m) {
                 m.grow += dt;
                 m.age = -((TURTLE_GROW_SECS - m.grow).max(0.0) * 20.0) as i32;
                 if m.grow >= TURTLE_GROW_SECS {
