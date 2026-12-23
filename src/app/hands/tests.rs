@@ -170,3 +170,96 @@ fn the_use_button_places_trapdoors_rails_and_pillars_as_java() {
         assert_eq!(actor.session.inventory.get(0), None, "{item} was used up");
     }
 }
+
+/// `Minecraft.startUseItem` swings for a click a block answers, and not for
+/// one that starts an item's use or that the item can't take (`CONSUME`,
+/// `FAIL`), whether the item or the stack itself says how it is used.
+#[test]
+fn a_click_that_holds_an_item_up_swings_no_arm() {
+    let own = |text: &str| voxelcraft::agent::item_argument::parse(text).unwrap();
+    let chest = IVec3::new(12, 141, 10);
+    let mut audio = Audio::new(true, 0., "");
+    for (stack, food, at_chest, swings) in [
+        (Stack::new(Item::BREAD, 2), 8., false, false),
+        (Stack::new(Item::BREAD, 2), 8., true, true),
+        (Stack::new(Item::BREAD, 2), 20., false, false),
+        (Stack::new(Item::HONEY_BOTTLE, 2), 8., false, false),
+        (Stack::new(Item::MILK_BUCKET, 1), 8., false, false),
+        (own("stick[consumable={}]"), 8., false, false),
+        (own("stick[consumable={}]"), 8., true, true),
+        (own("stick[consumable={animation:\"none\"}]"), 8., false, false),
+        (own("stick[blocks_attacks={}]"), 8., false, false),
+        (Stack::new(Item::SHIELD, 1), 8., false, false),
+    ] {
+        let mut world = World::new_remote(Arc::new(Generator::new(263)), 2);
+        world.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+        if at_chest {
+            world.set_block(chest, Block::CHEST);
+        }
+        let mut session = PlayerSession::new(PlayerId::HOST, DVec3::new(10.5, 141.4 - EYE_HEIGHT, 10.5));
+        session.player.on_ground = true;
+        session.vitals.hunger.food = food;
+        session.inventory.slots[0] = Some(stack);
+        let mut actor = Actor {
+            session: &mut session,
+            body: &mut Body::default(),
+            hand: &mut HandAnim::default(),
+            world: &mut world,
+            entities: &mut Entities::new(263),
+            audio: &mut audio,
+            gamerules: &GameRules::default(),
+            sneaking: false,
+            sprinting: false,
+            others: &[],
+            requests: Vec::new(),
+            protected_spawn: None,
+        };
+        actor.use_button(true);
+        let what = format!("{} at {food} by a chest: {at_chest}", stack.display_name());
+        assert_eq!(actor.hand.swing_time().is_some(), swings, "{what}");
+        if !swings {
+            // Nor does it as the button is held.
+            for _ in 0..12 {
+                actor.act(true, 0.05, false);
+                assert!(actor.hand.swing_time().is_none(), "{what}, held");
+            }
+        }
+    }
+}
+
+/// `Minecraft.startUseItem` swings for what `PotionItem.useOn` answers: a
+/// water bottle that turns the block to mud isn't drunk.
+#[test]
+fn a_water_bottle_that_makes_mud_swings_the_arm() {
+    let mut audio = Audio::new(true, 0., "");
+    let target = IVec3::new(12, 141, 10);
+    for (block, swings) in [(Block::DIRT, true), (Block::STONE, false)] {
+        let mut world = World::new_remote(Arc::new(Generator::new(263)), 2);
+        world.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+        world.set_block(target, block);
+        let mut session = PlayerSession::new(PlayerId::HOST, DVec3::new(10.5, 141.4 - EYE_HEIGHT, 10.5));
+        session.inventory.slots[0] =
+            Some(voxelcraft::agent::item_argument::parse("potion[potion_contents={potion:\"water\"}]").unwrap());
+        let mut actor = Actor {
+            session: &mut session,
+            body: &mut Body::default(),
+            hand: &mut HandAnim::default(),
+            world: &mut world,
+            entities: &mut Entities::new(263),
+            audio: &mut audio,
+            gamerules: &GameRules::default(),
+            sneaking: false,
+            sprinting: false,
+            others: &[],
+            requests: Vec::new(),
+            protected_spawn: None,
+        };
+        actor.use_button(true);
+        assert_eq!(
+            actor.world.get_block(target) == Some(voxelcraft::world::overworld_blocks::MUD),
+            swings,
+            "{block:?}"
+        );
+        assert_eq!(actor.hand.swing_time().is_some(), swings, "{block:?}");
+    }
+}

@@ -245,9 +245,7 @@ impl Actor<'_> {
             return;
         }
         if pressed && !self.equip_held() && !self.start_draw() {
-            if self.held().is_none_or(|i| i.food().is_none()) {
-                self.hand.swing();
-            }
+            self.hand.swing();
             // v1.11 Track 2: `handleUseItemOn` under spawn protection: the
             // block isn't used or built on. The client's `useItem` follows,
             // so the off-hand bow, spyglass and shield below still work.
@@ -284,7 +282,7 @@ impl Actor<'_> {
                 // v1.0 Track 9: raising a shield is `startUsingItem`.
                 self.session.use_vibration(self.entities, ItemUse::ItemInteractStart);
             }
-            self.keep_still();
+            self.keep_still(did);
             self.body.action_cooldown = ACTION_REPEAT;
         } else if !pressed {
             if self.session.stop_scoping() {
@@ -306,11 +304,15 @@ impl Actor<'_> {
     }
 
     /// v1.14 Track 7: a click that starts using an item doesn't swing the
-    /// arm: `Item.use` answers `CONSUME`. A bundle's `SUCCESS` does.
-    fn keep_still(&mut self) {
+    /// arm: `Item.use` answers `CONSUME`. A bundle's `SUCCESS` does. One that
+    /// nothing answered (`did`) is a meal's, which starts in [`Self::eat`].
+    fn keep_still(&mut self, did: bool) {
         use voxelcraft::content::item_use::UseAnimation;
-        let using = self.session.using(self.body.actions.selected);
-        if using.is_some_and(|u| u.animation != UseAnimation::Bundle) {
+        let slot = self.body.actions.selected;
+        let using = self.session.using(slot);
+        if using.is_some_and(|u| u.animation != UseAnimation::Bundle)
+            || !did && self.session.held_up_by_use(slot, self.world, self.sneaking)
+        {
             self.hand.take_back_swing();
         }
     }
@@ -348,8 +350,8 @@ impl Actor<'_> {
             // v1.0 second gap round R5: an off-hand use swings that hand
             // instead ([`HandAnim::swing_off`]).
             self.hand.swing();
-            self.guarded_use(false);
-            self.keep_still();
+            let did = self.guarded_use(false);
+            self.keep_still(did);
             self.body.action_cooldown = ACTION_REPEAT;
         }
         if !self.body.left_held {
