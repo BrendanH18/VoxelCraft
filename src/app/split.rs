@@ -928,8 +928,9 @@ impl Game {
     }
 }
 
-/// v1.0 R2: the hearts of an agent the tick hasn't seen yet.
+/// v1.14 Track 9: the menu of a followed agent, which has none.
 static NO_MENU: std::sync::LazyLock<super::spectator::Bar> = std::sync::LazyLock::new(Default::default);
+/// v1.0 R2: the hearts of an agent the tick hasn't seen yet.
 static NO_HEARTS: std::sync::LazyLock<super::hearts::Hearts> = std::sync::LazyLock::new(Default::default);
 
 #[cfg(test)]

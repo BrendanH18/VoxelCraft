@@ -476,7 +476,7 @@ fn a_mods_keys_are_in_key_binds_saved_and_kept_while_it_is_away() {
         widgets.iter().find(|w| w.id == id).unwrap().tooltip.clone().unwrap_or_default()
     };
     use crate::app::options::KeyBindsId as Id;
-    assert_eq!(screen(&game).0[7..], ["VoxelCraft", "MAP", "ZZ"]);
+    assert_eq!(screen(&game).0[8..], ["VoxelCraft", "MAP", "ZZ"]);
     // Clashes are marked on both sides, though all are defaults.
     assert_eq!(tip(&game, Id::ModChange(0)), "This key is also used for:\nWalk Forward");
     assert_eq!(tip(&game, Id::Change(Action::Forward)), "This key is also used for:\nThe zoom");
