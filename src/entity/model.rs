@@ -2243,7 +2243,6 @@ mod tests {
     fn box_instances_expand_to_the_triangles_they_replace() {
         // Every mob kind in several states: walking, looking around, hurt,
         // lit, burning, a baby, dying, and at a distance where rounding is coarser.
-        let (mut instanced, mut triangles) = (0, 0);
         for (i, kind) in MobKind::ALL.into_iter().enumerate() {
             for variant in 0..6 {
                 let far = if variant == 5 { 180.0 } else { 6.0 };
@@ -2275,11 +2274,11 @@ mod tests {
                     "{kind:?}: textured and translucent faces stay triangles"
                 );
                 assert!(drawn.translucent().iter().all(|v| v.torch[1] >= 4), "{kind:?}: only blended faces are last");
-                instanced += drawn.boxes().len() * BOX_VERTICES as usize;
-                triangles += drawn.len() + drawn.translucent().len();
+                // v1.14: every mob has a texture. A mooshroom's mushrooms are
+                // the only plain boxes left on one.
+                assert!(drawn.boxes().is_empty() || kind == MobKind::Mooshroom, "{kind:?} has no plain boxes");
             }
         }
-        assert!(instanced > 4 * triangles, "mobs are nearly all plain boxes: {instanced} vs {triangles}");
     }
 
     #[test]

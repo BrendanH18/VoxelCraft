@@ -70,9 +70,10 @@ fn a_foreign_biomes_own_mobs_live_in_its_overworld() {
             Biome::NetherWastes,
             SpawnLight::DAY,
             &["zombified piglin", "ghast"],
-            &["magma cube", "enderman", "piglin", "strider"],
+            // A young zombified piglin may come on a chicken.
+            &["magma cube", "enderman", "piglin", "strider", "chicken"],
         ),
-        (Biome::CrimsonForest, SpawnLight::DAY, &["hoglin", "piglin"], &["zombified piglin", "strider"]),
+        (Biome::CrimsonForest, SpawnLight::DAY, &["hoglin", "piglin"], &["zombified piglin", "strider", "chicken"]),
         (Biome::BasaltDeltas, SpawnLight::DAY, &["magma cube"], &["ghast", "strider"]),
         (Biome::WarpedForest, SpawnLight::NIGHT, &["enderman"], &["strider"]),
         (Biome::TheEnd, SpawnLight::NIGHT, &["enderman"], &[]),

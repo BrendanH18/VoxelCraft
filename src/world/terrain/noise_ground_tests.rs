@@ -87,7 +87,8 @@ fn villages_on_the_highest_land_have_ground_under_them() {
             }
         }
     }
-    assert!(held > 1000 && open * 50 < held, "{open} of {} columns hang over air", held + open);
+    // Pieces that would reach over the top of the world are left out.
+    assert!(held > 500 && open * 50 < held, "{open} of {} columns hang over air", held + open);
 }
 
 /// Under the floor of the sea lies the biome's soil where the water is
