@@ -6,22 +6,27 @@
 //! and 0.9), placed at `(0.5, 1.0625, 0.5)` in the cell, turned
 //! `-getClockWise().toYRot()` about y and 67.5° about z, then moved
 //! 0.125 down. The sheet is original art in the layout of Java's
-//! `entity/enchantment/enchanting_table_book.png`, a layer of the entity
-//! pass's skin and armor array after the armor sheets
-//! ([`BOOK_SHEET_LAYER`]), drawn cutout (`entityCutout`) at the lectern's
-//! light.
+//! `entity/enchantment/enchanting_table_book.png`, a texture of the mob
+//! atlas since v1.14 Track 19, so that a resource pack can replace it.
+//! [`super::table_book`] draws the same book over an enchanting table.
 
 use super::*;
-
-/// The book sheet's layer in the entity pass's 64 × 64 skin and armor
-/// array: the one after the armor and trim sheets.
-pub const BOOK_SHEET_LAYER: u16 = crate::entity::armor::ARRAY_LAYERS as u16;
 
 /// `BookModel.State.forAnimation(0, 0.1, 0.9, 1.2)`'s openness:
 /// `(sin(0 * 0.02) * 0.1 + 1.25) * 1.2`.
 const OPENNESS: f32 = 1.5;
 const PAGE_FLIP_1: f32 = 0.1;
 const PAGE_FLIP_2: f32 = 0.9;
+/// `LecternRenderer.BOOK_STATE`.
+const BOOK_STATE: State = State { openness: OPENNESS, flips: [PAGE_FLIP_1, PAGE_FLIP_2] };
+
+/// `BookModel.State`: how far it is open (radians) and how far each loose
+/// page has turned.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct State {
+    pub openness: f32,
+    pub flips: [f32; 2],
+}
 
 /// One `BookModel` part: its pose (`x` offset in model pixels and `yRot`)
 /// and its one `addBox(min, size)` at `texOffs`.
@@ -34,9 +39,10 @@ struct Part {
     tex: (f32, f32),
 }
 
-/// The seven parts after `BookModel.setupAnim(BOOK_STATE)`.
-fn parts() -> [Part; 7] {
-    let page_x = crate::knockback::mth_sin(f64::from(OPENNESS));
+/// The seven parts after `BookModel.setupAnim(state)`.
+fn parts(state: State) -> [Part; 7] {
+    let open = state.openness;
+    let page_x = crate::knockback::mth_sin(f64::from(open));
     let part = |offset: Vec3, y_rot: f32, min: [f32; 3], size: [f32; 3], tex: (f32, f32)| Part {
         offset,
         y_rot,
@@ -45,22 +51,16 @@ fn parts() -> [Part; 7] {
         tex,
     };
     let page = |flip: f32| {
-        part(
-            Vec3::new(page_x, 0.0, 0.0),
-            OPENNESS - OPENNESS * 2.0 * flip,
-            [0.0, -4.0, 0.0],
-            [5.0, 8.0, 0.005],
-            (24.0, 10.0),
-        )
+        part(Vec3::new(page_x, 0.0, 0.0), open - open * 2.0 * flip, [0.0, -4.0, 0.0], [5.0, 8.0, 0.005], (24.0, 10.0))
     };
     [
-        part(Vec3::new(0.0, 0.0, -1.0), PI + OPENNESS, [-6.0, -5.0, -0.005], [6.0, 10.0, 0.005], (0.0, 0.0)),
-        part(Vec3::new(0.0, 0.0, 1.0), -OPENNESS, [0.0, -5.0, -0.005], [6.0, 10.0, 0.005], (16.0, 0.0)),
+        part(Vec3::new(0.0, 0.0, -1.0), PI + open, [-6.0, -5.0, -0.005], [6.0, 10.0, 0.005], (0.0, 0.0)),
+        part(Vec3::new(0.0, 0.0, 1.0), -open, [0.0, -5.0, -0.005], [6.0, 10.0, 0.005], (16.0, 0.0)),
         part(Vec3::ZERO, FRAC_PI_2, [-1.0, -5.0, 0.0], [2.0, 10.0, 0.005], (12.0, 0.0)),
-        part(Vec3::new(page_x, 0.0, 0.0), OPENNESS, [0.0, -4.0, -0.99], [5.0, 8.0, 1.0], (0.0, 10.0)),
-        part(Vec3::new(page_x, 0.0, 0.0), -OPENNESS, [0.0, -4.0, -0.01], [5.0, 8.0, 1.0], (12.0, 10.0)),
-        page(PAGE_FLIP_1),
-        page(PAGE_FLIP_2),
+        part(Vec3::new(page_x, 0.0, 0.0), open, [0.0, -4.0, -0.99], [5.0, 8.0, 1.0], (0.0, 10.0)),
+        part(Vec3::new(page_x, 0.0, 0.0), -open, [0.0, -4.0, -0.01], [5.0, 8.0, 1.0], (12.0, 10.0)),
+        page(state.flips[0]),
+        page(state.flips[1]),
     ]
 }
 
@@ -105,29 +105,33 @@ fn pose(facing: crate::world::block::Facing) -> impl Fn(Vec3) -> Vec3 {
     move |v: Vec3| Vec3::new(0.5, 1.0625, 0.5) + turn * (Vec3::new(0.0, -0.125, 0.0) + v / 16.0)
 }
 
-/// The book's triangles for a lectern at `rel` (the cell's minimum corner,
-/// camera-relative) facing `facing`, lit by `sky` and `block` light (0–1).
-fn push_book(out: &mut Vec<EntityVertex>, rel: Vec3, facing: crate::world::block::Facing, sky: f32, block: f32) {
-    let place = pose(facing);
-    let [lo, hi] = BOOK_SHEET_LAYER.to_le_bytes();
-    for part in parts() {
+/// The book's triangles for the cell at `rel` (its minimum corner,
+/// camera-relative), `place` putting the model's pixels in the cell.
+pub(super) fn push_book(
+    out: &mut EntityMesh,
+    rel: Vec3,
+    place: impl Fn(Vec3) -> Vec3,
+    state: State,
+    light: ([u8; 4], u8),
+) {
+    for part in parts(state) {
         let turn = Quat::from_rotation_y(part.y_rot);
-        let model = |v: Vec3| place(part.offset + turn * v);
         for (corners, [u1, v1, u2, v2]) in faces(&part) {
-            let at = corners.map(model);
+            let at = corners.map(|v| place(part.offset + turn * v));
             let normal = (at[1] - at[0]).cross(at[2] - at[1]).normalize_or_zero();
-            let uv = [(u2, v1), (u1, v1), (u1, v2), (u2, v2)];
-            for i in [0, 1, 2, 0, 2, 3] {
-                out.push(EntityVertex {
-                    pos: (rel + at[i]).to_array(),
-                    uv: [uv[i].0, uv[i].1],
-                    color: [255, 255, 255, 0],
-                    light: [(sky * 255.0) as u8, face_shade(normal), 0, 0],
-                    torch: [(block * 255.0) as u8, 3, lo, hi],
-                });
-            }
+            let uv = [[u2, v1], [u1, v1], [u1, v2], [u2, v2]];
+            let corners = std::array::from_fn(|i| (rel + at[i], uv[i]));
+            let face =
+                skins::standing::Face { tex: skins::ENCHANTING_TABLE_BOOK, corners, colors: [[255; 3]; 4], normal };
+            face.push(out, light, false);
         }
     }
+}
+
+/// The light a block's own model is drawn in, at its cell.
+pub(super) fn cell_light(world: &crate::world::World, p: glam::IVec3) -> ([u8; 4], u8) {
+    let sky = crate::entity::sky_light(world, p.as_dvec3() + DVec3::splat(0.5));
+    ([(sky * 255.0) as u8, 0, 0, 0], world.block_light(p) * 17)
 }
 
 /// Every lectern holding a book within Java's 64 blocks
@@ -144,17 +148,14 @@ pub fn build_lectern_books(
         if !view.conduit(centre, camera) {
             continue;
         }
-        let sky = crate::entity::sky_light(world, centre);
-        let block = f32::from(world.block_light(p)) / 15.0;
-        push_book(&mut out.verts, (p.as_dvec3() - camera).as_vec3(), facing, sky, block);
+        push_book(out, (p.as_dvec3() - camera).as_vec3(), pose(facing), BOOK_STATE, cell_light(world, p));
     }
 }
 
-/// The sheet as a 64 × 64 RGBA layer (its lower half empty): leather
+/// Paints the sheet: leather
 /// covers and a spine above, the page blocks and a loose page below, in
 /// Java's 64 × 32 layout. Original art.
-pub fn sheet_pixels() -> Vec<u8> {
-    let mut out = vec![0u8; 64 * 64 * 4];
+pub(super) fn paint(img: &mut skins::Image) {
     let hash = |x: usize, y: usize, s: u32| {
         let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77) ^ s;
         h ^= h >> 15;
@@ -163,11 +164,8 @@ pub fn sheet_pixels() -> Vec<u8> {
         (h & 0xFF) as f32 / 255.0
     };
     let mut put = |x: usize, y: usize, rgb: [f32; 3]| {
-        let i = (y * 64 + x) * 4;
-        for c in 0..3 {
-            out[i + c] = rgb[c].clamp(0.0, 255.0) as u8;
-        }
-        out[i + 3] = 255;
+        let [r, g, b] = rgb.map(|c| c.clamp(0.0, 255.0) as u8);
+        img.set(x as i32, y as i32, [r, g, b, 255]);
     };
     // Covers: (0..12, 0..10) and (16..28, 0..10), each an outer and inner
     // face of 6 × 10: grained brown leather with a darker rim and a pale
@@ -232,7 +230,6 @@ pub fn sheet_pixels() -> Vec<u8> {
             put(x, y, if line { [150.0, 136.0, 112.0] } else { [paper, paper - 8.0, paper - 30.0] });
         }
     }
-    out
 }
 
 #[cfg(test)]
@@ -245,7 +242,7 @@ mod tests {
     /// at (0, 10) and (12, 10), the loose pages at (24, 10).
     #[test]
     fn parts_take_javas_boxes_and_texture_layout() {
-        let p = parts();
+        let p = parts(BOOK_STATE);
         let rect = |i: usize, f: usize, want: [f32; 4], what: &str| {
             let got = faces(&p[i])[f].1;
             assert!(got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-4), "{what}: {got:?}");
@@ -261,11 +258,11 @@ mod tests {
         assert!((p[5].y_rot - 1.2).abs() < 1e-5 && (p[6].y_rot + 1.2).abs() < 1e-5);
         assert!((p[3].offset.x - 1.5f32.sin()).abs() < 1e-3);
         // Every texel a face samples is painted.
-        let sheet = sheet_pixels();
+        let sheet = &skins::textures()[usize::from(skins::ENCHANTING_TABLE_BOOK)];
         for part in &p {
             for (_, [u1, v1, u2, v2]) in faces(part) {
                 let (x, y) = (((u1 + u2) / 2.0) as usize, ((v1 + v2) / 2.0) as usize);
-                assert_eq!(sheet[(y * 64 + x) * 4 + 3], 255, "{part:?} at {x}, {y}");
+                assert_eq!(sheet.get(x as i32, y as i32)[3], 255, "{part:?} at {x}, {y}");
             }
         }
     }
@@ -279,12 +276,12 @@ mod tests {
         let spine = pose(Facing::North)(Vec3::ZERO);
         assert!((spine.x - 0.5).abs() < 0.13 && (spine.z - 0.5).abs() < 0.13, "{spine}");
         assert!((0.9..1.1).contains(&spine.y), "{spine}");
-        let mut verts = Vec::new();
-        push_book(&mut verts, Vec3::ZERO, Facing::North, 1.0, 0.0);
-        assert_eq!(verts.len(), 7 * 6 * 6);
-        assert!(
-            verts.iter().all(|v| v.torch[1] == 3 && u16::from_le_bytes([v.torch[2], v.torch[3]]) == BOOK_SHEET_LAYER)
-        );
+        // From any side the near face of each part's box shows, and the
+        // lids' and pages' other sides don't.
+        let mut out = EntityMesh::default();
+        push_book(&mut out, Vec3::new(-0.5, -2.0, -3.0), pose(Facing::North), BOOK_STATE, ([255, 0, 0, 0], 0));
+        assert!((7 * 6..=7 * 18).contains(&out.len()), "{}", out.len());
+        assert!(out.iter().all(|v| v.torch[1] == skins::SKIN_MATERIAL && v.light[0] == 255));
         let centre = Vec3::new(0.5, 0.0, 0.5);
         for (a, b) in [(Facing::North, Facing::East), (Facing::East, Facing::South), (Facing::South, Facing::West)] {
             let (p, q) = (pose(a)(Vec3::new(3.0, 0.0, 0.0)) - centre, pose(b)(Vec3::new(3.0, 0.0, 0.0)) - centre);

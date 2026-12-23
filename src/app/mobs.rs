@@ -44,6 +44,8 @@ pub(super) struct Mobs {
     burning: bool,
     /// Sign text laid out once and redrawn from the cache each frame.
     pub sign_text: crate::render::signs::TextCache,
+    /// v1.14 Track 19: the books over enchanting tables.
+    pub table_books: crate::entity::model::TableBooks,
 }
 
 impl Mobs {
@@ -61,6 +63,7 @@ impl Mobs {
             wait,
             wait_start: None,
             sign_text: Default::default(),
+            table_books: Default::default(),
             still: false,
             burning: false,
         }
@@ -259,6 +262,13 @@ impl Game {
         }
         for (pos, yaw, death) in std::mem::take(&mut self.mobs.dragons) {
             self.mobs.entities.wild_dragons.spawn_for_capture(pos, yaw, death);
+            // v1.14 Track 19: held still, it never looks for a crystal
+            // (`checkCrystals`), so one in reach is healing it from the start.
+            let e = &mut self.mobs.entities;
+            let healer = e.crystals.list.iter().find(|c| c.pos.distance_squared(pos) < 32.0 * 32.0).map(|c| c.id);
+            if let Some(w) = e.wild_dragons.dragons.last_mut() {
+                w.dragon.healer = healer;
+            }
         }
         let held = std::mem::take(&mut self.mobs.held);
         let babies = std::mem::take(&mut self.mobs.babies);

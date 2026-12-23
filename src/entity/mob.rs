@@ -1408,6 +1408,7 @@ pub struct Mob {
     pub name: crate::inventory::StackName,
     pub leash: Option<super::leash::Leash>,
     pub leash_pos: Option<DVec3>,
+    pub rope: super::leash::RopeEnd,
     /// Ticks its lead's holder has been missing (`restoreLeashFromSave`'s
     /// grace); never saved.
     pub(crate) leash_wait: u16,
@@ -1932,6 +1933,7 @@ impl Mob {
             name: Default::default(),
             leash: None,
             leash_pos: None,
+            rope: Default::default(),
             leash_wait: 0,
             leash_spin: 0.0,
             leash_close: false,

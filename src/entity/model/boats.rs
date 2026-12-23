@@ -13,7 +13,7 @@ use crate::entity::minecart::Minecart;
 const CENTRE: Vec3 = Vec3::new(0.0, 6.0, 0.0);
 
 /// The vehicle's world light, as every textured box takes it.
-fn world_light(cart: &Minecart) -> ([u8; 4], u8) {
+pub(super) fn world_light(cart: &Minecart) -> ([u8; 4], u8) {
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
     ([byte(cart.sky_light), 255, 0, 0], byte(cart.block_light))
 }
@@ -32,7 +32,14 @@ pub(super) fn bounds(cart: &Minecart) -> (f64, u8) {
 
 /// Draws `r`'s parts with texture `t`; `xf` takes the model's pixels to
 /// camera-relative blocks and `rot` is its turn.
-fn push_rig(out: &mut EntityMesh, r: &Rig, t: skins::Tex, xf: &impl Fn(Vec3) -> Vec3, rot: Quat, light: ([u8; 4], u8)) {
+pub(super) fn push_rig(
+    out: &mut EntityMesh,
+    r: &Rig,
+    t: skins::Tex,
+    xf: &impl Fn(Vec3) -> Vec3,
+    rot: Quat,
+    light: ([u8; 4], u8),
+) {
     let skin = skins::Skin::one(t);
     for p in r.parts().iter() {
         let part = |v: Vec3| xf(p.pivot + p.rot * (p.stretch * v));
@@ -126,7 +133,8 @@ pub(super) fn build(cart: &Minecart, rel: Vec3, rot: Quat, camera: DVec3, alpha:
     if let Some(anchor) = cart.leash_pos {
         let a = rel + rot * Vec3::new(0.0, 0.88 * 0.5625, 0.64 * 1.375);
         let knot = matches!(cart.leash, Some(crate::entity::leash::Leash::Fence(_)));
-        labels::rope(out, a, (anchor - camera).as_vec3(), knot, light.0, light.1);
+        let end = (cart.rope.at(anchor, f64::from(alpha)) - camera).as_vec3();
+        labels::rope(out, a, end, knot, [(cart.sky_light, cart.block_light), cart.rope.light]);
     }
     true
 }

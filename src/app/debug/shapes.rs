@@ -410,11 +410,14 @@ mod tests {
     /// as the client has them: a polar bear's rise as it rears.
     #[test]
     fn a_rearing_polar_bears_box_rises_with_it() {
+        let generator = crate::world::terrain::Generator::new(0);
+        let world = World::new_headless(generator.into(), Default::default(), 2);
         let mut e = Entities::new(1);
         e.spawn(voxelcraft::entity::MobKind::PolarBear, DVec3::new(0.5, 64.0, 0.5));
         let tops = |e: &Entities| {
             let mut lines = Lines::default();
-            entity_hitboxes(e, &DrawDistance::fog_only(64.0), DVec3::new(0.5, 65.0, -4.0), 1.0, None, &mut lines);
+            let (draw, at) = (DrawDistance::fog_only(64.0), DVec3::new(0.5, 65.0, -4.0));
+            entity_hitboxes(&world, e, &draw, at, 1.0, None, &mut lines);
             let top = |argb: [u8; 4]| {
                 let of = lines.solid.iter().filter(|l| l.color == argb).flat_map(ends);
                 of.map(|p| p.y).fold(f32::MIN, f32::max)

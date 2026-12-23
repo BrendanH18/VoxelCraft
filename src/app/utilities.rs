@@ -143,13 +143,11 @@ impl Game {
                 // chain and its whole `fixed` transform (`block/block`: half
                 // size; chests and heads turned half about y, fences, walls
                 // and anvils a quarter): Java's model +Z points into the
-                // wall, and its plane is 7/16 out from the cell's centre, 0.03
-                // behind the game's flat icons.
+                // wall, and its plane is 7/16 out from the cell's centre.
                 // v1.8 Track 3: a pack's flat sprite goes through the same
                 // chain with its model's own `fixed` transform.
                 if block.is_some() || packed {
-                    let out = (orient * glam::Vec3::Z).as_dvec3();
-                    let at = centre - out * 0.03 - camera;
+                    let at = centre - camera;
                     let local = voxelcraft::content::item_display::Context::Fixed
                         .matrix(&voxelcraft::content::item_display::drawn(&stack));
                     let transform = glam::Mat4::from_translation(at.as_vec3())
@@ -203,7 +201,8 @@ impl Game {
     }
 
     /// `--decor`: places a decoration as its item would, then fills a
-    /// frame or dresses a stand with `held`.
+    /// frame or dresses a stand with `held`: the one it placed, or one that
+    /// is there already. An End crystal may be placed on anything.
     pub(super) fn place_scripted_decor(
         &mut self,
         pos: IVec3,
@@ -213,11 +212,19 @@ impl Game {
     ) {
         let yaw = voxelcraft::knockback::java_yaw_degrees(self.session.player.yaw);
         let entities = &mut self.mobs.entities;
-        if !matches!(entities.place_decor(&self.world, item, pos, face, yaw, &[]), Some(Some(_))) {
+        let foot = (pos + face).as_dvec3() + glam::DVec3::new(0.5, 0.0, 0.5);
+        if item == voxelcraft::entity::crystal::END_CRYSTAL {
+            entities.crystals.spawn(foot, None, false, true);
+            return;
+        }
+        let stand = |d: &decor::Decor| d.kind == decor::Kind::Stand && d.pos.distance_squared(foot) < 0.01;
+        let there = entities.decor.iter().position(stand);
+        if there.is_none() && !matches!(entities.place_decor(&self.world, item, pos, face, yaw, &[]), Some(Some(_))) {
             log::warn!("--decor {pos}: {} doesn't fit there", item.name());
             return;
         }
-        let (Some(d), Some(held)) = (entities.decor.last_mut(), held) else { return };
+        let there = there.unwrap_or(entities.decor.len() - 1);
+        let (Some(d), Some(held)) = (entities.decor.get_mut(there), held) else { return };
         let stack = voxelcraft::inventory::Stack::new(held, 1);
         match decor::stand_slot(&stack) {
             Some(piece) if d.kind == decor::Kind::Stand => d.armor[piece as usize] = Some(stack),

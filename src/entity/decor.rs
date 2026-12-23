@@ -159,6 +159,10 @@ pub struct Decor {
     pub wobble: u8,
     pub sky_light: f32,
     pub block_light: f32,
+    /// v1.14 Track 19: a painting's own light, sky and block, in front of
+    /// each block of it, from the viewer's left and the bottom
+    /// (`PaintingRenderer`'s `lightCoordsPerBlock`; not saved).
+    lights: Vec<[u8; 2]>,
     /// v1.0 second gap round R8b: an armor stand's ticks until it can use a
     /// portal again (`Entity.portalCooldown`), saved as Java's
     /// `PortalCooldown` (the record's `pc=` tail, written while it runs).
@@ -200,6 +204,7 @@ impl Decor {
             wobble: 0,
             sky_light: 1.0,
             block_light: 0.0,
+            lights: Vec::new(),
             portal_cooldown: 0,
             health: STAND_HEALTH,
             fire: -1,
@@ -221,6 +226,33 @@ impl Decor {
 
     pub fn is_hanging(&self) -> bool {
         self.kind != Kind::Stand
+    }
+
+    /// v1.14 Track 19: lights it for a view `alpha` of the way through the
+    /// tick: at a frame's cell, before each block of a painting
+    /// (`PaintingRenderer.extractRenderState`), at a stand's eyes, 1.7775
+    /// up, a burning one's block light full (`getBlockLightLevel`).
+    pub(super) fn settle_light(&mut self, light: impl Fn(DVec3) -> (f32, f32), alpha: f64) {
+        let at = match self.kind {
+            Kind::Stand => self.previous_pos.lerp(self.pos, alpha) + DVec3::Y * 1.7775,
+            _ => self.cell.as_dvec3() + DVec3::splat(0.5),
+        };
+        (self.sky_light, self.block_light) = light(at);
+        if self.burning() {
+            self.block_light = 1.0;
+        }
+        let Kind::Painting(v) = self.kind else { return };
+        let (_, w, h, _) = PAINTINGS[v as usize % PAINTINGS.len()];
+        let (min, max) = self.aabb();
+        let (middle, right) = ((min + max) * 0.5, (-self.facing.as_dvec3()).cross(DVec3::Y));
+        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
+        self.lights.clear();
+        self.lights.extend((0..usize::from(w) * usize::from(h)).map(|i| {
+            let (x, y) = ((i % usize::from(w)) as f64, (i / usize::from(w)) as f64);
+            let off = right * (x + 0.5 - f64::from(w) / 2.0) + DVec3::Y * (y + 0.5 - f64::from(h) / 2.0);
+            let (sky, block) = light(middle + off);
+            [byte(sky), byte(block)]
+        }));
     }
 
     /// Width and height of the hanging shape in blocks.
@@ -399,11 +431,11 @@ fn is_diode(b: Block) -> bool {
 }
 
 /// The armor stand slot a stack goes to (`getEquipmentSlotForItem`): armor
-/// its piece, a carved pumpkin or a head the head; `None` for anything else
-/// (the hands, which item-placed stands don't show, and the elytra, which
-/// they have no wings for).
+/// its piece, the elytra the chest (v1.14 Track 19), a carved pumpkin or a
+/// head the head; `None` for anything else (the hands, which item-placed
+/// stands don't show).
 pub fn stand_slot(stack: &Stack) -> Option<ArmorPiece> {
-    stack.wear_slot_of("armor_stand").filter(|_| stack.item != crate::content::elytra::ELYTRA)
+    stack.wear_slot_of("armor_stand")
 }
 
 /// `ArmorStand.getClickedSlot` for a stand of normal size: the slot whose
@@ -1100,13 +1132,14 @@ impl Entities {
     /// A LAN client's copy of the host's decorations near it: replaces the
     /// list, keeping each armor stand's last position for smooth motion.
     pub fn replace_decor(&mut self, text: &str) {
-        let previous: Vec<(IVec3, DVec3)> =
-            self.decor.iter().filter(|d| d.kind == Kind::Stand).map(|d| (d.cell, d.pos)).collect();
+        let previous: Vec<(IVec3, DVec3, u8)> =
+            self.decor.iter().filter(|d| d.kind == Kind::Stand).map(|d| (d.cell, d.pos, d.wobble)).collect();
         self.decor.clear();
         self.load_decor(text);
         for d in self.decor.iter_mut().filter(|d| d.kind == Kind::Stand) {
-            if let Some(&(_, pos)) = previous.iter().find(|(cell, _)| *cell == d.cell) {
+            if let Some(&(_, pos, wobble)) = previous.iter().find(|(cell, ..)| *cell == d.cell) {
                 d.previous_pos = pos;
+                d.wobble = wobble;
             }
         }
     }
@@ -1157,7 +1190,7 @@ pub fn framed_items<'a>(
             return None;
         }
         let f = d.facing.as_vec3();
-        let centre = d.cell.as_dvec3() + DVec3::splat(0.5) - d.facing.as_dvec3() * (0.5 - 0.0625 - 0.03);
+        let centre = d.cell.as_dvec3() + DVec3::splat(0.5) - d.facing.as_dvec3() * 0.4375;
         // The icon's front (+Z) turns to face out of the wall, then the
         // item turns about that axis by its rotation.
         let face = wall_rotation(d.facing);
@@ -1234,8 +1267,11 @@ pub(super) fn build(
         let torch = (d.block_light.clamp(0.0, 1.0) * 255.0) as u8;
         match d.kind {
             Kind::Frame { glow } => build_frame(d, framed_map(d, maps), rel, glow, (light, torch), out),
-            Kind::Painting(v) => build_painting(d, rel, v, (light, torch), out),
-            Kind::Stand => build_stand(d, rel, (light, torch), out),
+            Kind::Painting(v) => build_painting(d, camera, v, (light, torch), out),
+            Kind::Stand => {
+                let since = f32::from(WOBBLE_TICKS - d.wobble.min(WOBBLE_TICKS)) + alpha as f32;
+                super::model::decorations::armor_stand(rel, d.yaw, since, &d.armor, (light, torch), out);
+            }
         }
     }
 }
@@ -1260,36 +1296,15 @@ fn build_frame(
     light: Light,
     out: &mut EntityMesh,
 ) {
-    use super::model::{cube, push_cuboid};
     let rot = wall_rotation(d.facing);
-    // Model space: pixels, the wall at z = -8, the cell centre at 0.
-    let xf = |p: Vec3| rel + rot * (p / 16.0);
-    let (wood, back) = if glow { ([214, 170, 92], [74, 150, 140]) } else { ([150, 104, 60], [118, 86, 56]) };
-    let light = if glow { ([255, 0, 0, 255], 255) } else { light };
-    let Some(map) = map else {
-        push_cuboid(out, &cube([-5., -5., -8.], [5., 5., -7.5], back, 18), &xf, rot, light, ([0.; 3], 0.), 3.0);
-        for (min, max) in [
-            ([-6., -6., -8.], [6., -5., -7.]),
-            ([-6., 5., -8.], [6., 6., -7.]),
-            ([-6., -5., -8.], [-5., 5., -7.]),
-            ([5., -5., -8.], [6., 5., -7.]),
-        ] {
-            push_cuboid(out, &cube(min, max, wood, 24), &xf, rot, light, ([0.; 3], 0.), 5.0);
-        }
-        return;
-    };
-    // Java's `template_item_frame_map`: a full-size frame a sixteenth deep,
-    // its back over 1..15 and its rim round the whole face.
-    push_cuboid(out, &cube([-7., -7., -8.], [7., 7., -7.], back, 18), &xf, rot, light, ([0.; 3], 0.), 3.0);
-    for (min, max) in [
-        ([-8., -8., -8.], [8., -7., -7.]),
-        ([-8., 7., -8.], [8., 8., -7.]),
-        ([-8., -7., -8.], [-7., 7., -7.]),
-        ([7., -7., -8.], [8., 7., -7.]),
-    ] {
-        push_cuboid(out, &cube(min, max, wood, 24), &xf, rot, light, ([0.; 3], 0.), 5.0);
+    super::model::decorations::frame(rel, rot, (glow, map.is_some()), light, out);
+    if let Some(map) = map {
+        // `getLightCoords(isGlowFrame, 15728850, ..)`: a glow frame's map
+        // is as bright as it gets.
+        let light = if glow { ([255, 0, 0, 255], 255) } else { light };
+        // Model space: pixels, the wall at z = -8, the cell centre at 0.
+        build_framed_map(map, d.rotation, &|p: Vec3| rel + rot * (p / 16.0), light, out);
     }
-    build_framed_map(map, d.rotation, &xf, light, out);
 }
 
 /// `ItemFrameRenderer` with a map: the 128-pixel image scaled to the whole
@@ -1417,36 +1432,14 @@ fn build_framed_map(
     }
 }
 
-fn build_painting(d: &Decor, rel: Vec3, v: u8, light: Light, out: &mut EntityMesh) {
-    use super::model::{cube, push_cuboid};
-    let (_, w, h, _) = PAINTINGS[v as usize % PAINTINGS.len()];
-    // Work in pixels from the cell centre, straight from the bounding box.
-    let centre = d.cell.as_dvec3() + DVec3::splat(0.5);
+fn build_painting(d: &Decor, camera: DVec3, v: u8, light: Light, out: &mut EntityMesh) {
+    let variant = v as usize % PAINTINGS.len();
+    let (_, w, h, _) = PAINTINGS[variant];
     let (min, max) = d.aabb();
-    let (lo, hi) = (((min - centre) * 16.0).as_vec3(), ((max - centre) * 16.0).as_vec3());
-    let xf = |p: Vec3| rel + p / 16.0;
-    let f = d.facing.as_vec3();
-    // The back board fills the box but its front sixteenth.
-    let (mut bmin, mut bmax) = (lo, hi);
-    if f.x + f.y + f.z > 0.0 {
-        bmax -= f.abs() * 0.5;
-    } else {
-        bmin += f.abs() * 0.5;
-    }
-    let board = cube(bmin.to_array(), bmax.to_array(), [104, 78, 50], 20);
-    push_cuboid(out, &board, &xf, Quat::IDENTITY, light, ([0.; 3], 0.), 7.0);
-    // The art faces out; seen from the front, `right` runs left to right.
-    let right = (-f).cross(Vec3::Y);
-    let front = (lo + hi) * 0.5 + f * 0.5;
-    let corner = front - right * (w as f32 * 8.0) - Vec3::Y * (h as f32 * 8.0);
-    let (cw, ch) = (w as usize * 4, h as usize * 4);
-    for cy in 0..ch {
-        for cx in 0..cw {
-            let c = painting_colour(v, cw, ch, cx, cy);
-            let a = corner + right * (cx as f32 * 4.0) + Vec3::Y * (cy as f32 * 4.0);
-            push_tile(out, &xf, f, [a, a + right * 4.0, a + right * 4.0 + Vec3::Y * 4.0, a + Vec3::Y * 4.0], c, light);
-        }
-    }
+    let rel = ((min + max) * 0.5 - camera).as_vec3();
+    let size = (usize::from(w), usize::from(h));
+    let lights = |x: usize, y: usize| d.lights.get(y * size.0 + x).copied().unwrap_or([light.0[0], light.1]);
+    super::model::decorations::painting(rel, d.facing.as_vec3(), variant as u8, size, lights, out);
 }
 
 /// One flat tile with normal `n` through four corners (in pixels).
@@ -1463,148 +1456,6 @@ fn push_tile(out: &mut EntityMesh, xf: &impl Fn(Vec3) -> Vec3, n: Vec3, quad: [V
             light: l,
             torch: [light.1, 0, 0, 0],
         });
-    }
-}
-
-/// VoxelCraft's own art for painting `v`: one of a few compositions
-/// (landscape, blocks of colour, a figure, waves) in a palette drawn from
-/// the variant, on a `w` x `h` grid of cells (`y` up).
-pub fn painting_colour(v: u8, w: usize, h: usize, x: usize, y: usize) -> [u8; 3] {
-    let seed = v as u32 * 2_654_435_761;
-    let hash = |a: u32| {
-        let mut s = seed ^ a.wrapping_mul(0x9E37_79B9);
-        s ^= s >> 15;
-        s = s.wrapping_mul(0x85EB_CA6B);
-        s ^= s >> 13;
-        s
-    };
-    let palette = |i: u32| {
-        let r = hash(100 + i);
-        [(r & 0xFF) as u8 / 2 + 60, (r >> 8 & 0xFF) as u8 / 2 + 50, (r >> 16 & 0xFF) as u8 / 2 + 40]
-    };
-    let (fx, fy) = ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
-    // A dark rim one cell wide.
-    if x == 0 || y == 0 || x + 1 == w || y + 1 == h {
-        return [52, 40, 30];
-    }
-    let grain = (hash(x as u32 * 977 + y as u32 * 131) % 24) as u8;
-    let lift = |c: [u8; 3]| c.map(|ch| ch.saturating_add(grain));
-    lift(match v % 4 {
-        0 => {
-            // Landscape: sky, a sun, hills.
-            let hill = 0.35 + 0.12 * (fx * 6.0 + v as f32).sin();
-            let (sx, sy) = (0.25 + (hash(1) % 50) as f32 / 100.0, 0.75);
-            if ((fx - sx) * w as f32).hypot((fy - sy) * h as f32) < 1.6 {
-                [236, 210, 120]
-            } else if fy < hill {
-                palette(1)
-            } else {
-                let sky = palette(2);
-                sky.map(|ch| (ch as f32 * (0.8 + fy * 0.4)).min(255.0) as u8)
-            }
-        }
-        1 => {
-            // Blocks of colour divided by dark lines.
-            let (cx, cy) = (2 + hash(3) as usize % (w - 2).max(1), 2 + hash(4) as usize % (h - 2).max(1));
-            if x == cx || y == cy { [40, 34, 30] } else { palette(((x > cx) as u32) + 2 * ((y > cy) as u32) + 5) }
-        }
-        2 => {
-            // A figure against a dark ground.
-            let (dx, dy) = ((fx - 0.5) * 2.2, (fy - 0.45) * 1.6);
-            let head = (dx * dx + (dy - 0.45).powi(2) * 3.0) < 0.12;
-            if head {
-                [214, 170, 140]
-            } else if dx.abs() < 0.55 - dy * 0.3 && dy < 0.2 {
-                palette(9)
-            } else {
-                palette(10).map(|ch| ch / 2)
-            }
-        }
-        _ => {
-            // Waves of two colours.
-            let band = ((fy * 5.0 + (fx * 9.0 + v as f32).sin() * 0.4) as i32).rem_euclid(2);
-            if band == 0 { palette(11) } else { palette(12) }
-        }
-    })
-}
-
-/// The colour of the shell an armor stand draws for a worn piece: leather
-/// in its `dyed_color` (undyed `#A06540`), other armor in its material's
-/// colour.
-pub fn stand_shell_colour(worn: &super::armor::Worn) -> [u8; 3] {
-    use super::armor::ArmorKind;
-    match worn.kind {
-        ArmorKind::Leather => worn.dye.unwrap_or(super::armor::LEATHER_DYE),
-        ArmorKind::Iron => [198, 198, 198],
-        ArmorKind::Gold => [232, 196, 60],
-        ArmorKind::Diamond => [92, 219, 213],
-        ArmorKind::Netherite => [74, 66, 70],
-        ArmorKind::Turtle => [80, 160, 72],
-        ArmorKind::Copper => [196, 112, 80],
-        ArmorKind::Chain => [150, 150, 156],
-    }
-}
-
-fn build_stand(d: &Decor, rel: Vec3, light: Light, out: &mut EntityMesh) {
-    use super::model::{cube, push_cuboid};
-    let wobble = if d.wobble > 0 { (d.wobble as f32 * 1.7).sin() * 0.15 } else { 0.0 };
-    let rot = Quat::from_rotation_y(-d.yaw.to_radians()) * Quat::from_rotation_z(wobble);
-    let xf = |p: Vec3| rel + rot * (p / 16.0);
-    let wood = [164, 128, 78];
-    let stone = [150, 150, 150];
-    let parts: [([f32; 3], [f32; 3], [u8; 3]); 7] = [
-        ([-6., 0., -6.], [6., 1., 6.], stone),
-        ([-3., 1., -1.], [-1., 12., 1.], wood),
-        ([1., 1., -1.], [3., 12., 1.], wood),
-        ([-4., 12., -1.], [4., 14., 1.], wood),
-        ([-1., 14., -1.], [1., 21., 1.], wood),
-        ([-6., 21., -1.5], [6., 24., 1.5], wood),
-        ([-1., 24., -1.], [1., 31., 1.], wood),
-    ];
-    for (min, max, c) in parts {
-        push_cuboid(out, &cube(min, max, c, 18), &xf, rot, light, ([0.; 3], 0.), 11.0);
-    }
-    // Worn pieces as shells around the stand.
-    for (piece, stack) in ArmorPiece::ALL.iter().zip(&d.armor) {
-        let Some(stack) = stack else { continue };
-        // v1.1 Track 5 (PRO-06): `ArmorStandRenderer`'s `CustomHeadLayer`
-        // draws a head or skull (v1.14 Track 6: or a carved pumpkin, or
-        // whatever else isn't armor) itself, on the head part
-        // (`ArmorStandArmorModel`'s `head` at Java y 1: 23 px up).
-        if *piece == ArmorPiece::Helmet
-            && let Some(worn) = super::model::worn_head::worn_item(Some(*stack))
-        {
-            let lit = (f32::from(light.0[0]) / 255.0, f32::from(light.1) / 255.0);
-            let t = super::model::worn_head::Transforms::DEFAULT;
-            super::model::worn_head::draw(out, Vec3::new(0.0, 23.0, 0.0), Quat::IDENTITY, worn, rel, rot, 1.0, lit, t);
-            continue;
-        }
-        // As on a player: a stack's own `equippable` names the material, and
-        // one that names none shows nothing.
-        let Some(worn) = super::armor::Worn::on(stack, *piece) else { continue };
-        let c = stand_shell_colour(&worn);
-        let (min, max) = match piece {
-            ArmorPiece::Helmet => ([-4.5, 23.5, -4.5], [4.5, 32.5, 4.5]),
-            ArmorPiece::Chestplate => ([-4.5, 12.5, -2.5], [4.5, 24.5, 2.5]),
-            ArmorPiece::Leggings => ([-4.2, 5.5, -2.2], [4.2, 14.5, 2.2]),
-            ArmorPiece::Boots => ([-4.4, 0.8, -2.4], [4.4, 5.0, 2.4]),
-        };
-        push_cuboid(out, &cube(min, max, c, 14), &xf, rot, light, ([0.; 3], 0.), 13.0);
-        // v0.15 Track D: an armor trim as bands in its material's colour,
-        // placed by its pattern, just outside the shell.
-        if let (Some(trim), Some((_, material))) = (stack.trim, stack.item.as_armor()) {
-            let colour = crate::content::trim::layer_colour(trim, material);
-            let k = trim.pattern as u8;
-            let (lo, hi) = (min[1], max[1]);
-            let at = lo + (hi - lo) * (0.2 + 0.15 * f32::from(k % 5));
-            let band = ([min[0] - 0.15, at, min[2] - 0.15], [max[0] + 0.15, at + 0.8, max[2] + 0.15]);
-            push_cuboid(out, &cube(band.0, band.1, colour, 8), &xf, rot, light, ([0.; 3], 0.), 14.0);
-            if k % 2 == 1 {
-                let x = (min[0] + max[0]) / 2.0 + f32::from(k % 3) - 1.0;
-                let stripe = ([x - 0.4, lo + 0.3, min[2] - 0.2], [x + 0.4, hi - 0.3, max[2] + 0.2]);
-                push_cuboid(out, &cube(stripe.0, stripe.1, colour, 8), &xf, rot, light, ([0.; 3], 0.), 15.0);
-            }
-        }
     }
 }
 

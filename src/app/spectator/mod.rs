@@ -152,7 +152,7 @@ fn camera_from_json(v: &Value) -> Option<(Camera, Option<f64>)> {
 /// The player it sees through, for the guest's field of view.
 fn seen_player_from_json(v: &Value) -> Option<SeenPlayer> {
     let speed = v["speed"].as_f64().filter(|s| (0.0..=1024.0).contains(s))? as f32;
-    let using = v["use"][0].as_u64().and_then(|n| u16::try_from(n).ok()).map(Item);
+    let using = v["use"][0].as_u64().and_then(|n| u16::try_from(n).ok()).map(voxelcraft::item::Item);
     let ticks = v["use"][1].as_u64().and_then(|n| u32::try_from(n).ok());
     Some(SeenPlayer { speed, using: using.zip(ticks) })
 }

@@ -146,6 +146,12 @@ impl Mob {
             }
     }
 
+    /// v1.14 Track 19: `AbstractVillager.getRopeHoldPosition`.
+    pub(super) fn villager_hand(&self) -> DVec3 {
+        let hold = DVec3::new(0.0, self.shape().height - 1.0, 0.2);
+        self.pos + facing(hold, f64::from(self.body_yaw) - std::f64::consts::FRAC_PI_2)
+    }
+
     /// The centre of its box, where `leashDistanceTo` measures from.
     pub fn box_center(&self) -> DVec3 {
         self.pos + DVec3::Y * (self.shape().height * 0.5)
@@ -194,6 +200,35 @@ pub struct Holder {
     pub quad: bool,
     /// Where the rope is drawn to.
     pub rope: DVec3,
+}
+
+/// v1.14 Track 19: what drawing a lead takes besides where it ends: where
+/// it ended a tick ago, for a holder on the move, and the sky and block
+/// light there ([`super::Entities::settle`]). Never saved.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RopeEnd {
+    was: Option<DVec3>,
+    pub light: (f32, f32),
+}
+
+impl RopeEnd {
+    /// The rope runs to `end` from now on; it ran to `before`.
+    pub(super) fn moved(&mut self, before: Option<DVec3>, end: DVec3) {
+        // Tied to something else, it is there at once.
+        self.was = before.filter(|b| b.distance_squared(end) < 4.0);
+    }
+
+    /// Where it ends `alpha` of the way through the tick, `now` at its end.
+    pub fn at(&self, now: DVec3, alpha: f64) -> DVec3 {
+        self.was.map_or(now, |was| was.lerp(now, alpha))
+    }
+}
+
+/// `Vec3.yRot(-yRot)` of Java's yaw in radians: `v` in the space of
+/// something facing that way, z ahead and x to its left.
+fn facing(v: DVec3, yaw: f64) -> DVec3 {
+    let (sin, cos) = yaw.sin_cos();
+    DVec3::new(v.x * cos - v.z * sin, v.y, v.x * sin + v.z * cos)
 }
 
 impl Holder {
@@ -278,6 +313,13 @@ pub fn elastic_pull(body: &Body, holder: &Holder) -> Option<(DVec3, f64)> {
     Some((pull, TORSION * torque))
 }
 
+/// `Player.getRopeHoldPosition` before it is turned with the player, for a
+/// right-handed one `height` tall on its feet: beside the hip.
+pub(super) fn hand(height: f64) -> DVec3 {
+    let crouching = height < 1.7;
+    DVec3::new(-0.22, height - 1.0, if crouching { -0.2 } else { 0.07 })
+}
+
 /// Whether a block takes a lead knot (`#fences`).
 pub fn fence(b: Block) -> bool {
     matches!(b.shaped(), Some(Shaped::Fence))
@@ -302,7 +344,7 @@ impl Entities {
                     yaw: (-t.look.x).atan2(t.look.z),
                     movement: t.vel / 20.0,
                     quad: false,
-                    rope: t.pos + DVec3::Y * 1.2,
+                    rope: t.pos + facing(hand(t.shape.height), (-t.look.x).atan2(t.look.z)),
                 })
             }
             // R11: the knot stays until its own check finds the fence gone
@@ -338,7 +380,8 @@ impl Entities {
                     yaw: m.java_yaw(),
                     movement: m.vel / 20.0,
                     quad: m.kind == MobKind::HappyGhast,
-                    rope: m.look_eye(),
+                    // `Entity.getRopeHoldPosition`.
+                    rope: m.pos + (m.look_eye() - m.pos) * 0.7,
                 })
             }
         }
@@ -664,6 +707,7 @@ impl Entities {
             };
             let m = &mut self.mobs[i];
             m.leash_wait = 0;
+            m.rope.moved(m.leash_pos, holder.rope);
             m.leash_pos = Some(holder.rope);
             let (snap, elastic) = m.leash_distances();
             let distance = m.box_center().distance(holder.center());

@@ -443,7 +443,9 @@ voxelcraft [options]
   --decor x,y,z,face,item[,held]
                     hang an item frame or painting on, or stand an armor stand
                     against, face up|down|north|south|east|west of block x,y,z;
-                    a frame holds `held`, a stand wears it (repeatable)
+                    a frame holds `held`, a stand wears it (repeat it for a
+                    stand's next piece); an End crystal stands anywhere
+                    (repeatable)
   --brush x,y,z,face,strokes
                     brush a suspicious block from that face (1-9 strokes,
                     loot added if it has none; repeatable, screenshots)

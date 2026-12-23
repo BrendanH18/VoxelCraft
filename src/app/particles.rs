@@ -44,11 +44,21 @@ impl Game {
         }
     }
 
+    /// v1.14 Track 19: the books over enchanting tables turn to the nearest
+    /// player (`Level.getNearestPlayer`, which leaves out spectators).
+    fn tick_table_books(&mut self) {
+        let agents = self.agents.players.values().filter(|b| b.active).map(|b| &b.agent.session);
+        let seen = std::iter::once(&self.session).chain(agents);
+        let seen = seen.filter(|s| s.mode != voxelcraft::rules::GameMode::Spectator).map(|s| s.player.pos);
+        self.mobs.table_books.tick(&self.world, &seen.collect::<Vec<_>>());
+    }
+
     pub(super) fn tick_particles(&mut self) {
         let setting = self.settings.particles;
         self.particles.thundering = self.weather.is_thundering();
         self.particles.tick(&self.world, setting);
         self.bubble_column_entry_sound();
+        self.tick_table_books();
         let mut centers = [self.session.player.pos; super::split::MAX_VIEWS];
         let mut count = 1;
         for (_, bot) in self.followed() {

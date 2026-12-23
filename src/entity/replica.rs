@@ -115,6 +115,12 @@ impl Entities {
         if stacks.as_object().is_some_and(|s| s.values().any(|l| !l.is_null())) {
             extras["stacks"] = stacks;
         }
+        // v1.14 Track 19: armor stands still rocking from a hit.
+        let rocking = self.decor.iter().filter(|d| d.wobble > 0 && near(d.pos)).take(MAX);
+        let rocking = rocking.map(|d| json!([d.pos.x, d.pos.y, d.pos.z, d.wobble])).collect::<Vec<_>>();
+        if !rocking.is_empty() {
+            extras["stand_hits"] = rocking.into();
+        }
         extras
     }
 
@@ -135,6 +141,15 @@ impl Entities {
                 })
             })
             .collect();
+        self.decor.iter_mut().for_each(|d| d.wobble = 0);
+        for hit in list("stand_hits") {
+            let n = |i: usize| hit.get(i).and_then(Value::as_f64);
+            let (Some(x), Some(y), Some(z), Some(left)) = (n(0), n(1), n(2), n(3)) else { continue };
+            let at = DVec3::new(x, y, z);
+            if let Some(d) = self.decor.iter_mut().find(|d| !d.is_hanging() && d.pos.distance_squared(at) < 0.01) {
+                d.wobble = left.clamp(0.0, 5.0) as u8;
+            }
+        }
         self.pearls = list("pearls")
             .into_iter()
             .filter_map(|v| {

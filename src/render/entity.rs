@@ -186,8 +186,8 @@ impl EntityPass {
             bind_group_layouts: &[Some(globals), Some(blocks), Some(&skin_layout)],
             immediate_size: 0,
         });
-        // R15d: the lectern book's sheet follows the armor sheets; v1.5
-        // Track 6 (DEF-04): the custom skins' layers follow it.
+        // v1.5 Track 6 (DEF-04): the custom skins' layers follow the armor
+        // sheets.
         use crate::entity::player_model::{SKIN_SLOT_LAYER, SKIN_SLOTS};
         let layers = u32::from(SKIN_SLOT_LAYER + SKIN_SLOTS);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -203,8 +203,6 @@ impl EntityPass {
         });
         let mut pixels = crate::entity::player_model::skin_pixels();
         pixels.extend(crate::entity::armor::layer_pixels());
-        debug_assert_eq!(u32::from(crate::entity::model::BOOK_SHEET_LAYER), crate::entity::armor::ARRAY_LAYERS);
-        pixels.extend(crate::entity::model::lectern_book_sheet());
         debug_assert_eq!(pixels.len(), usize::from(SKIN_SLOT_LAYER) * 64 * 64 * 4);
         // Until a custom skin is written there, each slot holds the default.
         for _ in 0..SKIN_SLOTS {
@@ -608,6 +606,7 @@ impl Renderer {
         let sun = light.map(|(eye, d)| super::sun::Projection::new(eye, d));
         self.held_models.clear();
         self.held_models.extend(mesh.held_items().iter().map(super::block_model::held_model));
+        self.held_models.extend(mesh.placed_blocks().iter().map(super::block_model::placed_model));
         let e = &mut self.entities;
         e.shadow_only = mesh.shadow_only;
         let boxes = mesh.boxes();

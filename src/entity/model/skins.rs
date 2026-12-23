@@ -44,14 +44,20 @@ pub use water::{
 };
 // v1.14 Track 19: arrows, the trident, the hook, the orbs and the rest.
 pub mod flying;
+// v1.14 Track 19: what rolls, hangs and stands.
+pub mod standing;
+pub use standing::{
+    ARMOR_STAND, CREEPER_ARMOR, ENCHANTING_TABLE_BOOK, END_CRYSTAL, END_CRYSTAL_BEAM, GLOW_ITEM_FRAME, GUARDIAN_BEAM,
+    ITEM_FRAME, LEAD_KNOT, MINECART, PAINTING, PAINTING_BACK,
+};
 
-/// The mob atlas's size in texels: 12 MiB on the GPU and as much for
+/// The mob atlas's size in texels: 14 MiB on the GPU and as much for
 /// [`atlas`]'s copy. v1.14: twice as wide (it was 1024 × 2048), because
 /// the last mobs' and the boats' textures need more than 2048 rows of 1024,
 /// and 2048 is the largest texture some supported GPUs have
 /// (`render::support`).
 pub const ATLAS_W: usize = 2048;
-pub const ATLAS_H: usize = 1536;
+pub const ATLAS_H: usize = 1792;
 
 /// The entity shader's material number for a textured box's vertex
 /// (the flat path's triangles; instances set it in `vs_skinned`).
@@ -225,7 +231,7 @@ pub const STRIDER_COLD_BABY: Tex = STRIDER_BABY + 1;
 /// ([`monsters`]).
 pub const LAND_AIR: Tex = MONSTERS_LAST + 1;
 /// How many textures the atlas holds.
-pub const COUNT: usize = flying::LAST as usize + 1;
+pub const COUNT: usize = standing::LAST as usize + 1;
 
 /// Each texture's size: its `LayerDefinition`'s (`VillagerModel`,
 /// `ZombieVillagerModel`, `BabyVillagerModel`, `BabyZombieVillagerModel`,
@@ -247,6 +253,8 @@ pub const fn size(t: Tex) -> [usize; 2] {
         projectiles::size_of(t)
     } else if flying::has(t) {
         flying::size_of(t)
+    } else if standing::has(t) {
+        standing::size_of(t)
     } else if t >= ENDERMAN && t <= STRIDER_COLD_BABY {
         nether_end_size(t)
     } else if t >= LLAMA && t < LLAMA_BABY {
@@ -309,6 +317,7 @@ pub fn java_path(t: Tex) -> String {
         t if water::has(t) => water::path_of(t),
         t if projectiles::has(t) => projectiles::path_of(t),
         t if flying::has(t) => flying::path_of(t),
+        t if standing::has(t) => standing::path_of(t),
         VILLAGER => "villager/villager".into(),
         ZOMBIE_VILLAGER => "zombie_villager/zombie_villager".into(),
         t if t < ZOMBIE_VILLAGER_TYPE => format!("villager/type/{}", TYPES[usize::from(t - VILLAGER_TYPE)]),
@@ -356,6 +365,12 @@ pub fn java_path(t: Tex) -> String {
             format!("wolf/{}{}{baby}", variant.texture_stem(), ["", "_tame", "_angry"][usize::from(i % 3)])
         }
     }
+}
+
+/// v1.14 Track 19: where a resource pack keeps texture `t`, under
+/// `textures/`.
+pub fn pack_path(t: Tex) -> String {
+    if standing::outside_entity(t) { java_path(t) } else { format!("entity/{}", java_path(t)) }
 }
 
 /// v1.10 Track 4: the Java paths of the round 3 textures (from [`CAMEL`]).

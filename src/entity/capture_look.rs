@@ -5,9 +5,10 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use glam::DVec3;
+use glam::{DVec3, IVec3};
 
 use super::illager::{Fang, Spell};
+use super::leash::Leash;
 use super::{Entities, Mob, MobKind, land_air_look};
 use crate::inventory::Stack;
 use crate::item::Item;
@@ -19,6 +20,21 @@ fn wear(m: &mut Mob, word: &str) -> bool {
     let health = m.max_health();
     let golem = m.copper_golem.as_mut();
     match (m.kind, word) {
+        // v1.14 Track 19: on a lead to the fence two blocks east of it.
+        (_, "led") => m.leash = Some(Leash::Fence(m.pos.floor().as_ivec3() + IVec3::X * 2)),
+        (MobKind::Mooshroom, "brown") => {
+            if let Some(s) = &mut m.mooshroom {
+                s.brown = true;
+            }
+        }
+        (MobKind::Creeper, "charged") => m.lightning_charged = true,
+        // Its beam on something five blocks east of it, well charged.
+        (MobKind::Guardian | MobKind::ElderGuardian, "beam") => {
+            let end = m.pos + DVec3::new(5.0, 0.5, -1.0);
+            if let Some(a) = &mut m.aquatic {
+                (a.beam, a.charge) = (Some(end), 2.6);
+            }
+        }
         // The three crack layers, just under their thresholds.
         (MobKind::IronGolem, "chipped") => m.health = health * 0.74,
         (MobKind::IronGolem, "cracked") => m.health = health * 0.49,
@@ -162,6 +178,8 @@ mod tests {
             (MobKind::Vex, "charge:side"),
             (MobKind::Ravager, "roar"),
             (MobKind::Cow, "side"),
+            (MobKind::Mooshroom, "brown:led"),
+            (MobKind::Guardian, "beam:side"),
         ] {
             assert!(is_look(kind, spec), "{kind:?} {spec}");
         }

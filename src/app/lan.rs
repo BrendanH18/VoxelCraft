@@ -3222,7 +3222,8 @@ impl Game {
                     // R11c: a led boat's rope end (`leash_pos`), which the
                     // client draws (its lead tick runs only here).
                     let mut row = json!({"cart": c.serialize_for_lan(), "paddle": c.paddle, "bubble": [b.bubble_angle_o, b.bubble_angle, b.eye_under], "rope": c.leash_pos.map(|p| p.to_array())});
-                    // v1.14 Track 13: each paddle's stroke, and a hit's rocking.
+                    // v1.14 Track 13: each paddle's stroke, and a hit's
+                    // rocking. Track 19: a minecart's too, and its block.
                     c.write_boat_look(&mut row);
                     row
                 })
@@ -4109,13 +4110,15 @@ impl Game {
             self.mobs.entities.mobs.clear();
         }
         if let Some(carts) = snapshot["carts"].as_array() {
-            let previous: BTreeMap<u32, DVec3> = self.mobs.entities.minecarts.iter().map(|c| (c.id, c.pos)).collect();
+            let previous: BTreeMap<u32, (DVec3, f32)> =
+                self.mobs.entities.minecarts.iter().map(|c| (c.id, (c.pos, c.yaw))).collect();
             self.mobs.entities.minecarts = carts
                 .iter()
                 .take(64)
                 .filter_map(|c| {
                     let mut cart = crate::entity::minecart::Minecart::deserialize(c["cart"].as_str()?)?;
-                    cart.previous_pos = previous.get(&cart.id).copied().unwrap_or(cart.pos);
+                    (cart.previous_pos, cart.previous_yaw) =
+                        previous.get(&cart.id).copied().unwrap_or((cart.pos, cart.yaw));
                     cart.paddle = c["paddle"].as_f64().unwrap_or(0.0) as f32;
                     cart.leash_pos = c["rope"].as_array().and_then(|a| {
                         let v: Vec<f64> = a.iter().filter_map(|x| x.as_f64()).collect();

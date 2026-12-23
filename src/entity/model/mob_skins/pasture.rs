@@ -11,7 +11,7 @@ use crate::color::DyeColor;
 
 const ZERO: [f32; 3] = [0.0; 3];
 const BACK: [f32; 3] = [FRAC_PI_2, 0.0, 0.0];
-const HEAD: usize = 0;
+pub(in crate::entity::model) const HEAD: usize = 0;
 const BODY: usize = 1;
 const LEGS: [usize; 4] = [2, 3, 4, 5];
 

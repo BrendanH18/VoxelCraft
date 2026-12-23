@@ -30,7 +30,9 @@ pub struct BlockModel {
     pub icon: Option<u16>,
     /// A full turn about the centre instead of `yaw` (an item in a frame).
     pub orient: Option<glam::Quat>,
-    /// Per-stack item colour (white for blocks and untinted items).
+    /// Per-stack item colour (white for blocks and untinted items). v1.14
+    /// Track 19: alpha is the overlay ([`crate::entity::model::Overlay`]),
+    /// 255 for none.
     pub tint: [u8; 4],
     /// A banner's pattern layers (v0.15 Track B), drawn over its flag.
     pub patterns: Option<voxelcraft::inventory::components::StackPayload>,
@@ -118,6 +120,39 @@ pub fn held_model(h: &crate::entity::model::HeldItemModel) -> BlockModel {
         translucent: crate::item::translucent(&stack),
         mesh,
         transform: Some(h.transform),
+    }
+}
+
+/// v1.14 Track 19: a block an entity shows
+/// ([`crate::entity::model::PlacedBlock`]): the world's own state, a pack's
+/// model of it included, its chest or shulker box shut.
+pub fn placed_model(b: &crate::entity::model::PlacedBlock) -> BlockModel {
+    use voxelcraft::world::biome_tint::TintKind;
+    let lidded =
+        crate::world::shulker_box::decode(b.block).is_some() || crate::world::lids::chest_model(b.block).is_some();
+    BlockModel {
+        min: DVec3::ZERO,
+        size: 1.0,
+        block: b.block,
+        sky_light: b.sky_light,
+        block_light: b.block_light,
+        yaw: 0.0,
+        icon: None,
+        orient: None,
+        tint: [255, 255, 255, b.overlay.byte()],
+        patterns: None,
+        lid: lidded.then_some(0.0),
+        swing: None,
+        glint: false,
+        translucent: b.block.item_translucent(),
+        mesh: None,
+        transform: Some(b.transform),
+        // Java draws them with no place in the world (`BlockModelResolver`):
+        // the first variant, in the colours of no biome.
+        loose: Some(voxelcraft::resource_pack::models::Loose {
+            seed: [0; 3],
+            biome: TintKind::ALL.map(TintKind::reference),
+        }),
     }
 }
 
@@ -212,6 +247,10 @@ pub(super) fn vertices(
         if m.glint {
             all.opaque[start..].iter_mut().for_each(|v| v.layer |= GLINT);
         }
+        // v1.14 Track 19: the overlay covers a block's tinted faces too.
+        if m.tint[3] != u8::MAX {
+            all.opaque[start..].iter_mut().for_each(|v| v.tint[3] = m.tint[3]);
+        }
         split_blends(&mut all.opaque, start, &mut all.translucent, masks, m.translucent);
     }
     all
@@ -225,6 +264,14 @@ fn model_vertices(
     masks: &mut super::hand::SpriteMasks,
 ) {
     if let Some(t) = m.transform {
+        if m.loose.is_some() {
+            // v1.14 Track 19: a state of the world's, then placed.
+            let start = out.len();
+            let own = BlockModel { transform: None, min: camera, size: 1.0, yaw: 0.0, orient: None, ..*m };
+            model_vertices(out, &own, camera, ticks, masks);
+            place_vertices(&mut out[start..], &t);
+            return;
+        }
         transformed_vertices(out, m, t, masks);
         return;
     }
@@ -318,6 +365,7 @@ fn model_vertices(
             let turn = glam::Mat3::from_rotation_z(z) * glam::Mat3::from_rotation_x(x);
             move |c: Vec3| pivot + turn * (c - pivot)
         });
+        let from = out.len();
         // v1.0 gap track 6d: Java's face UVs, as `chunk.wgsl` maps them.
         // v1.0 gap track 6f: a box face (its box in sixteenths) takes the
         // jar's item UVs where the item model has them (trapdoors' rims);
@@ -379,6 +427,15 @@ fn model_vertices(
             let v = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
             quad([v(0., 0., 0.), v(1., 0., 1.), v(1., 1., 1.), v(0., 1., 0.)], tex[0], 0.9, 1, None, false);
             quad([v(1., 0., 0.), v(0., 0., 1.), v(0., 1., 1.), v(1., 1., 0.)], tex[0], 0.9, 1, None, false);
+            drop(quad);
+            if placed {
+                // v1.14 Track 19: `block/cross` spans 0.8 to 15.2 of a
+                // placed block, as the terrain draws it.
+                for v in &mut out[from..] {
+                    v.pos[0] = min.x + (0.05 + 0.9 * (v.pos[0] - min.x) / s) * s;
+                    v.pos[2] = min.z + (0.05 + 0.9 * (v.pos[2] - min.z) / s) * s;
+                }
+            }
             return;
         }
         // v1.0 second gap round R6: a falling or moving block drawn from
@@ -432,6 +489,27 @@ fn model_vertices(
                 };
                 quad(c, layer, shade, face, Some((bx.min, bx.max)), swung);
             }
+        }
+    }
+}
+
+/// v1.14 Track 19: carries a block's triangles, in its own space, by `t`,
+/// and shades each face by the way it looks then.
+fn place_vertices(vertices: &mut [BlockVertex], t: &glam::Mat4) {
+    let turn = glam::Mat3::from_mat4(*t);
+    for tri in vertices.as_chunks_mut::<3>().0 {
+        let [a, b, c] = tri.map(|v| Vec3::from_array(v.pos));
+        let mut n = (b - a).cross(c - a);
+        // The faces' winding isn't kept to; the shade tells up from down.
+        if n.y.abs() > n.x.abs().max(n.z.abs()) && (n.y > 0.0) != (tri[0].light[1] > FACE_SHADE[0]) {
+            n = -n;
+        }
+        let n = (turn * n).normalize_or_zero();
+        let vertical = if n.y > 0.0 { FACE_SHADE[2] } else { FACE_SHADE[3] };
+        let shade = n.y * n.y * vertical + n.x * n.x * FACE_SHADE[0] + n.z * n.z * FACE_SHADE[4];
+        for v in tri {
+            v.pos = t.transform_point3(Vec3::from_array(v.pos)).to_array();
+            v.light[1] = shade;
         }
     }
 }
@@ -789,7 +867,8 @@ impl BlockModelPass {
         mesh: &crate::entity::model::EntityMesh,
         forward: Vec3,
     ) -> ModelVertices {
-        let models: Vec<_> = mesh.held_items().iter().map(held_model).collect();
+        let mut models: Vec<_> = mesh.held_items().iter().map(held_model).collect();
+        models.extend(mesh.placed_blocks().iter().map(placed_model));
         let mut v = vertices(&models, DVec3::ZERO, 0., &mut self.sprite_masks);
         order_hands(&mut v.translucent, forward);
         v
@@ -1104,5 +1183,64 @@ mod tests {
             best = best.min(start.elapsed().as_secs_f64());
         }
         println!("{:>22}: {:7.1} us", "dropped snowball", best * 1e6);
+    }
+
+    fn placed(block: Block, transform: glam::Mat4, overlay: crate::entity::model::Overlay) -> BlockModel {
+        placed_model(&crate::entity::model::PlacedBlock {
+            block,
+            transform,
+            sky_light: 0.5,
+            block_light: 0.25,
+            overlay,
+        })
+    }
+
+    /// v1.14 Track 19: a block an entity shows goes where the entity's own
+    /// transform puts it, is shaded by the way each face looks then, and
+    /// takes the overlay on every face.
+    #[test]
+    fn a_placed_block_goes_where_it_is_put() {
+        use crate::entity::model::Overlay;
+        let mut masks = super::super::hand::SpriteMasks::default();
+        // Lying on its side, three quarters size, two blocks off.
+        let at = glam::Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0))
+            * glam::Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2)
+            * glam::Mat4::from_scale(Vec3::splat(0.75));
+        let v = vertices(&[placed(Block::TNT, at, Overlay::White(1.0))], DVec3::new(5.0, 60.0, 5.0), 0.0, &mut masks);
+        assert_eq!((v.opaque.len(), v.translucent.len()), (36, 0));
+        for v in &v.opaque {
+            let [x, y, z] = v.pos;
+            assert!((1.25 - 1e-5..=2.0 + 1e-5).contains(&x) && (-1e-5..=0.75 + 1e-5).contains(&y), "{:?}", v.pos);
+            assert!((-1e-5..=0.75 + 1e-5).contains(&z));
+            assert_eq!((v.light[0], v.light[2], v.tint[3]), (0.5, 0.25, Overlay::White(1.0).byte()));
+        }
+        // What was its top looks west now, and one of its sides up.
+        let shade = |axis: usize, to: f32| {
+            let mut faces = v.opaque.chunks(3).filter(|t| t.iter().all(|v| (v.pos[axis] - to).abs() < 1e-5));
+            faces.next().unwrap()[0].light[1]
+        };
+        assert!((shade(0, 1.25) - FACE_SHADE[0]).abs() < 1e-4 && (shade(1, 0.75) - FACE_SHADE[2]).abs() < 1e-4);
+        let plain = vertices(&[placed(Block::TNT, at, Overlay::None)], DVec3::ZERO, 0.0, &mut masks).opaque;
+        assert!(plain.iter().all(|v| v.tint[3] == 255));
+    }
+
+    #[test]
+    #[ignore = "a measurement"]
+    fn time_five_hundred_placed_blocks() {
+        use crate::entity::model::Overlay;
+        let mut masks = super::super::hand::SpriteMasks::default();
+        for block in [Block::CHEST, Block::TNT, Block::RED_MUSHROOM] {
+            let models: Vec<_> = (0..500)
+                .map(|i| placed(block, glam::Mat4::from_translation(Vec3::X * i as f32), Overlay::None))
+                .collect();
+            let mut best = std::time::Duration::MAX;
+            let mut count = 0;
+            for _ in 0..200 {
+                let start = std::time::Instant::now();
+                count = std::hint::black_box(vertices(&models, DVec3::ZERO, 0.0, &mut masks)).opaque.len();
+                best = best.min(start.elapsed());
+            }
+            println!("500 placed {block:?}: {:.0} us, {count} vertices", best.as_secs_f64() * 1e6);
+        }
     }
 }

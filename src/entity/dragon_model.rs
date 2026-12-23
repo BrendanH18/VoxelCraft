@@ -1,50 +1,17 @@
 //! Drawing the End fight: the Ender Dragon (its textured model is
-//! `model::mob_skins::dragon`), End crystals, their healing beams, dragon
-//! fireballs of breath (`model::mob_skins::projectiles`).
-
-use std::f32::consts::PI;
+//! `model::mob_skins::dragon`), its fireballs of breath
+//! (`model::mob_skins::projectiles`) and End gateway beams. Crystals and the
+//! beams that heal it are `model::crystals`'.
 
 use glam::{DVec3, IVec3, Quat, Vec3};
 
 use super::crystal::Crystals;
 use super::dragon::{DEATH_TICKS, Dragon, Fight, Phase, Wild};
+use super::model::crystals::healing_beam;
 use super::model::flying::Scene;
-use super::model::{
-    Cuboid, EntityMesh, EntityVertex, Flight, HISTORY, Rgb, build_dragon, build_dragon_fireballs, cube, push_cuboid,
-};
+use super::model::{EntityMesh, EntityVertex, Flight, HISTORY, build_dragon, build_dragon_fireballs};
 use super::passing::Passing;
 use super::targets::Key;
-
-/// v0.16 Track G: End crystals in any dimension, their bedrock plates and
-/// their beams (the respawn ritual's, `EndCrystalRenderer`), but for the one
-/// the view is `through`.
-pub fn build_crystals(
-    crystals: &Crystals,
-    through: Option<Key>,
-    camera: DVec3,
-    time: f32,
-    alpha: f64,
-    out: &mut EntityMesh,
-) {
-    let drawn = crystals.list.iter().enumerate().filter(|&(i, _)| through != Some(Key::Crystal(i)));
-    for (_, c) in drawn {
-        let center = crystal_center(c, alpha);
-        crystal(out, (center - camera).as_vec3(), c.age as f32 + alpha as f32, c.id as usize);
-        if c.show_bottom {
-            plate(out, (c.pos - camera).as_vec3());
-        }
-        if let Some(to) = c.beam {
-            let to = to.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
-            beam(out, (center - camera).as_vec3(), (to - camera).as_vec3(), time);
-        }
-    }
-}
-
-/// `EndCrystalModel`'s base: a bedrock-grey slab under a pillar crystal.
-fn plate(out: &mut EntityMesh, rel: Vec3) {
-    let base = cube([-6.0, 0.0, -6.0], [6.0, 4.0, 6.0], [62, 60, 64], 20);
-    push_cuboid(out, &base, &|v: Vec3| rel + v / 16.0, Quat::IDENTITY, ([200, 0, 0, 255], 0), ([0.0; 3], 0.0), 0.0);
-}
 
 /// Healing beams, the dragon, its fireballs and breath.
 pub fn build_fight(fight: &Fight, crystals: &Crystals, through: Option<Key>, scene: &Scene<'_>, out: &mut EntityMesh) {
@@ -178,9 +145,9 @@ pub fn build_wild(wild: &Wild, crystals: &Crystals, through: Option<Key>, scene:
 fn dragon(d: &Dragon, podium: IVec3, crystals: &Crystals, camera: DVec3, time: f32, alpha: f64, out: &mut EntityMesh) {
     let pos = d.previous_pos.lerp(d.pos, alpha);
     if let Some(c) = d.healer.and_then(|id| crystals.get(id)) {
-        let from = (crystal_center(c, alpha) - camera).as_vec3();
-        let to = (pos + DVec3::Y * 1.5 - camera).as_vec3();
-        beam(out, from, to, time);
+        // `EnderDragonRenderer.submit`: the beam, from the dragon to where
+        // the crystal's glass hangs.
+        healing_beam(c, pos, camera, (time * 20.0, alpha), ([230, 0, 0, 0], 0), out);
     }
     build_dragon(out, &flight(d, podium, alpha as f32), (pos - camera).as_vec3(), (230, 0));
 }
@@ -207,66 +174,6 @@ fn flight(d: &Dragon, podium: IVec3, alpha: f32) -> Flight {
         // before it.
         death: (dead && d.death_ticks > 0).then(|| ((d.death_ticks as f32 + alpha) / DEATH_TICKS as f32).min(1.0)),
     }
-}
-
-fn crystal_center(c: &super::crystal::Crystal, alpha: f64) -> DVec3 {
-    // Java's bob: up and down by about half a block.
-    let t = c.age as f64 + alpha;
-    let b = (t * 0.2).sin() / 2.0 + 0.5;
-    c.pos + DVec3::Y * (0.9 + (b * b + b) * 0.4)
-}
-
-/// Twelve thin bars outlining a cube of half-size `h`.
-fn frame(h: f32, color: Rgb) -> [Cuboid; 12] {
-    let t = 0.6;
-    let bar = |axis: usize, a: f32, b: f32| {
-        let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
-        let mut min = [0.0; 3];
-        let mut max = [0.0; 3];
-        min[axis] = -h;
-        max[axis] = h;
-        min[u] = a - t;
-        max[u] = a + t;
-        min[v] = b - t;
-        max[v] = b + t;
-        cube(min, max, color, 0)
-    };
-    let mut out = std::array::from_fn(|_| cube([0.0; 3], [0.0; 3], color, 0));
-    let mut i = 0;
-    for axis in 0..3 {
-        for (a, b) in [(-h, -h), (h, -h), (-h, h), (h, h)] {
-            out[i] = bar(axis, a, b);
-            i += 1;
-        }
-    }
-    out
-}
-
-/// A pink core inside two glassy frames turning on tilted axes.
-fn crystal(out: &mut EntityMesh, rel: Vec3, t: f32, seed: usize) {
-    let spin = (t * 3.0).to_radians();
-    let tilt = Vec3::new(1.0, 1.0, 0.0).normalize();
-    let outer = Quat::from_rotation_y(spin) * Quat::from_axis_angle(tilt, PI / 3.0);
-    let inner = outer * Quat::from_axis_angle(tilt, spin * 1.6);
-    let core = inner * Quat::from_axis_angle(tilt, spin * 1.6);
-    let glow = ([230, 0, 0, 255], 0);
-    let none = ([0.0; 3], 0.0);
-    for (rot, cubes) in [(outer, frame(6.5, [236, 226, 255])), (inner, frame(4.8, [222, 200, 250]))] {
-        for (j, c) in cubes.iter().enumerate() {
-            push_cuboid(out, c, &|v: Vec3| rel + rot * v / 16.0, rot, glow, none, (seed * 31 + j) as f32);
-        }
-    }
-    let c = cube([-2.8; 3], [2.8; 3], [226, 96, 210], 70);
-    push_cuboid(out, &c, &|v: Vec3| rel + core * v / 16.0, core, glow, none, seed as f32);
-}
-
-/// The healing beam from a crystal to the dragon.
-fn beam(out: &mut EntityMesh, from: Vec3, to: Vec3, time: f32) {
-    let d = to - from;
-    let len = d.length() * 16.0;
-    let rot = Quat::from_rotation_arc(Vec3::Z, d.normalize_or(Vec3::Z)) * Quat::from_rotation_z(time * 2.0);
-    let c = cube([-0.7, -0.7, 0.0], [0.7, 0.7, len], [250, 210, 255], 90);
-    push_cuboid(out, &c, &|v: Vec3| from + rot * v / 16.0, rot, ([230, 0, 0, 255], 0), ([0.0; 3], 0.0), time);
 }
 
 fn wrap(a: f32) -> f32 {

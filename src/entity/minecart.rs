@@ -14,6 +14,7 @@ use crate::world::block::{Block, RailShape};
 use crate::world::rails::{self, RailKind};
 
 pub mod boat;
+pub mod look;
 
 /// Java's rideable minecart: 0.98 wide, 0.7 tall.
 pub const SHAPE: Shape = Shape::new(0.49, 0.7);
@@ -221,7 +222,14 @@ pub struct Minecart {
     /// Blocks per tick.
     pub vel: DVec3,
     pub yaw: f32,
-    flipped: bool,
+    /// v1.14 Track 19: the last tick's (`yRotO`), and how it lies on its
+    /// rails this frame ([`look`]); neither is saved.
+    pub previous_yaw: f32,
+    pub rail: Option<look::RailPose>,
+    /// v1.14 Track 19: the block a command set in it, saved as a tagged
+    /// field when it has one.
+    pub display: look::Display,
+    pub(crate) flipped: bool,
     pub(crate) on_ground: bool,
     /// Player riding this cart, if any. Mobs store the cart id themselves.
     pub rider: Option<super::PlayerId>,
@@ -285,12 +293,13 @@ pub struct Minecart {
     /// R11b: where this boat's rope runs to (its holder's rope hold), for
     /// drawing; never saved.
     pub leash_pos: Option<DVec3>,
+    pub rope: super::leash::RopeEnd,
     /// v1.0 final Track F2: ticks until it can use a portal again
     /// (`Entity.portalCooldown`; not saved).
     pub portal_cooldown: u16,
     /// v1.3 Track 4 (BLD-01d): sampled world skylight and block light (0..1)
-    /// for cushions (`CushionRenderer`) and, since v1.14 Track 13, boats,
-    /// instead of the fixed light other vehicles draw with.
+    /// for cushions (`CushionRenderer`) and, since v1.14, boats (Track 13)
+    /// and minecarts (Track 19).
     pub sky_light: f32,
     pub block_light: f32,
     /// v1.5 Track 4: a command block minecart's `BaseCommandBlock`, saved
@@ -314,15 +323,18 @@ impl Minecart {
         physics::CollisionContext::entity(self.pos.y, self.fall_distance, false)
     }
 
-    /// Sample world sky and block light for a cushion at its seat probe, and
-    /// for a boat at its eyes (`Entity.getLightProbePosition`: 0.5625 up).
+    /// Sample world sky and block light for a cushion at its seat probe, for
+    /// a boat at its eyes (`Entity.getLightProbePosition`: 0.5625 up) and
+    /// for a minecart at its own, 0.85 of its 0.7 up.
     pub fn sample_light(&mut self, world: &World) {
-        let boat = self.kind.boat().is_some();
-        if boat || self.kind.cushion().is_some() {
-            let probe = self.pos + DVec3::Y * if boat { 0.5625 } else { 0.125 };
-            self.sky_light = super::sky_light(world, probe);
-            self.block_light = world.block_light(probe.floor().as_ivec3()) as f32 / 15.0;
-        }
+        let up = match self.kind {
+            CartKind::Boat { .. } => 0.5625,
+            CartKind::Cushion { .. } => 0.125,
+            _ => 0.7 * 0.85,
+        };
+        let probe = self.pos + DVec3::Y * up;
+        self.sky_light = super::sky_light(world, probe);
+        self.block_light = world.block_light(probe.floor().as_ivec3()) as f32 / 15.0;
     }
 
     pub fn new(id: u32, kind: CartKind, pos: DVec3) -> Self {
@@ -338,6 +350,9 @@ impl Minecart {
             previous_pos: pos,
             vel: DVec3::ZERO,
             yaw: 0.0,
+            previous_yaw: 0.0,
+            rail: None,
+            display: Default::default(),
             flipped: false,
             on_ground: false,
             rider: None,
@@ -369,6 +384,7 @@ impl Minecart {
             leash_wait: 0,
             leash_spin: 0.0,
             leash_pos: None,
+            rope: Default::default(),
             command_block: Default::default(),
             age: 0,
             last_activated: 0,
@@ -615,6 +631,13 @@ impl Minecart {
         }
         if activator && (self.rider.is_some() || mob_passenger) {
             self.eject = true;
+        }
+        // v1.14 Track 19: `Minecart.activateMinecart` rocks a plain cart as
+        // a hit does, over and over while it stands there.
+        if activator && self.kind == CartKind::Rideable && self.hurt_time == 0 {
+            self.hurt_back = !self.hurt_back;
+            self.hurt_time = 10;
+            self.damage = 50.0;
         }
         if self.kind == CartKind::Tnt && activator && !self.activator && self.fuse.is_none() {
             self.fuse = Some(80);
@@ -919,8 +942,10 @@ impl Minecart {
         } else {
             String::new()
         };
+        // v1.14 Track 19: a guest is sent it beside the record.
+        let display = if command_block { self.display_field() } else { String::new() };
         format!(
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}{furnace}{leash}{command}{cooldown}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}{furnace}{leash}{command}{display}{cooldown}",
             self.id,
             self.kind.code(),
             self.pos.x,
@@ -942,6 +967,7 @@ impl Minecart {
     pub fn deserialize(text: &str) -> Option<Self> {
         let mut fields: Vec<&str> = text.split(',').collect();
         let cooldown = super::portal_travel::take_cooldown_field(&mut fields).unwrap_or(0);
+        let display = look::take_display_field(&mut fields);
         let command = take_command_field(&mut fields);
         let mut parts = fields.into_iter();
         let id: u32 = parts.next()?.parse().ok()?;
@@ -994,12 +1020,13 @@ impl Minecart {
         if kind == CartKind::CommandBlock {
             cart.command_block = command.unwrap_or_default();
         }
+        cart.load_display(display);
         cart.leash = leash;
         cart.fuel = fuel;
         cart.push = push;
         cart.second_rider = (second >= 0).then_some(super::PlayerId(second as u32));
         cart.vel = vel;
-        cart.yaw = yaw;
+        (cart.yaw, cart.previous_yaw) = (yaw, yaw);
         cart.flipped = flipped;
         cart.disabled = disabled;
         if !(-1..=u16::MAX as i32).contains(&fuse) {
@@ -1821,6 +1848,7 @@ impl super::Entities {
         let n = self.minecarts.len();
         for i in 0..n {
             self.minecarts[i].previous_pos = self.minecarts[i].pos;
+            self.minecarts[i].previous_yaw = self.minecarts[i].yaw;
             if held(&self.minecarts[i]) || !world.is_entity_ticking(self.minecarts[i].pos.floor().as_ivec3()) {
                 self.minecarts[i].sample_light(world);
                 continue;

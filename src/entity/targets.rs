@@ -73,6 +73,19 @@ pub fn title_case(id: &str) -> String {
     out
 }
 
+/// v1.14 Track 19: a cart's or a boat's name (`entity.minecraft.*`), which
+/// ends in what it carries: "Minecart with Chest", "Oak Boat with Chest".
+fn vehicle_name(id: &str) -> String {
+    if id == "tnt_minecart" {
+        return "Minecart with TNT".into();
+    }
+    match (id.strip_suffix("_minecart"), id.contains("_chest_")) {
+        (Some(carried), _) => format!("Minecart with {}", title_case(carried)),
+        (None, true) => format!("{} with Chest", title_case(&id.replace("_chest", ""))),
+        (None, false) => title_case(id),
+    }
+}
+
 /// The identity of an entity that keeps no UUID, for something that
 /// follows it across ticks (`/spectate`'s camera): a [`Key`] is a place in
 /// a list, which moves when an earlier entity is taken out.
@@ -268,6 +281,7 @@ impl Entities {
             }
             Key::Item(i) => self.items.get(i).map(|e| title_case(e.stack.display_name())).unwrap_or_default(),
             Key::Tnt(_) => "Primed TNT".into(),
+            Key::Cart(_) => vehicle_name(&self.target_type(key)),
             _ => title_case(&self.target_type(key)),
         }
     }

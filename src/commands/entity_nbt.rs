@@ -22,6 +22,8 @@
 //!   turtles;
 //! - dropped items: `Item`, `Age`, `PickupDelay`, `Health`;
 //! - experience orbs: `Value`, `Count`, `Age`, `Health`;
+//! - minecarts: `OnGround`, `PortalCooldown`, and `DisplayState` and
+//!   `DisplayOffset` where a command set them ([`super::carts`]);
 //! - players: the living keys above and `Inventory`, `SelectedItemSlot`,
 //!   `SelectedItem`, `EnderItems`, `XpLevel`, `XpP`, `XpTotal`, `XpSeed`,
 //!   `Score`, `foodLevel`, `foodSaturationLevel`, `foodExhaustionLevel`,
@@ -474,6 +476,11 @@ impl Server<'_> {
                         out.put("Value", Tag::Short(e.value.min(32767) as i16));
                         out.put("Count", Tag::Int(e.count as i32));
                     }
+                    Key::Cart(i) => {
+                        let e = &entities.minecarts[i];
+                        common(&mut out, e.vel * 20.0, e.on_ground, e.portal_cooldown);
+                        super::carts::cart_tag(e, &mut out);
+                    }
                     _ => {
                         out.put("Motion", Tag::doubles([0.0; 3]));
                         out.put("Rotation", yaw_pitch(at.rotation));
@@ -629,6 +636,17 @@ impl Server<'_> {
                 }
                 if changed(old, new, "Count") {
                     e.count = new.int("Count").unwrap_or(1).max(1) as u32;
+                }
+            }
+            Key::Cart(i) => {
+                if let Some(v) = motion {
+                    entities.minecarts[i].vel = v / 20.0;
+                }
+                if changed(old, new, "DisplayState") || changed(old, new, "DisplayOffset") {
+                    super::carts::apply_cart(&mut entities.minecarts[i], new);
+                }
+                if let Some(p) = pos {
+                    entities.move_target(key, p, None);
                 }
             }
             _ => {

@@ -123,6 +123,7 @@ pub mod relations;
 mod replica;
 pub mod saved_projectiles;
 pub mod sculk_events;
+mod settle;
 pub mod shadow;
 pub mod shoulder;
 pub mod shulker;
@@ -1943,7 +1944,8 @@ pub struct Entities {
     /// Doors villagers opened, with seconds since a villager was last close by.
     door_watch: Vec<(IVec3, f32)>,
     trader_spawner: wandering_trader::Spawner,
-    trader_leaders: rustc_hash::FxHashMap<u64, (DVec3, f32, bool)>,
+    /// Where each is, how long it stays and where it holds a lead.
+    trader_leaders: rustc_hash::FxHashMap<u64, (DVec3, f32, DVec3)>,
     /// R11c: each wandering trader's (by villager id) last attacker and its
     /// hurt stamp, for its trader llamas' defend goal (`mob::llama`).
     pub(crate) trader_hurt_by: rustc_hash::FxHashMap<u64, (mob::goals::Foe, u32)>,
@@ -3792,7 +3794,7 @@ impl Entities {
             let sky = (d.sky_light.clamp(0.0, 1.0) * 255.0) as u8;
             model::flame(&mut self.mesh, rel, size, forward, sky, time);
         }
-        dragon_model::build_crystals(&self.crystals, watched, camera, time, alpha, &mut self.mesh);
+        model::crystals::build_crystals(&self.crystals, watched, camera, alpha, &mut self.mesh);
         if let Some(fight) = &self.fight {
             dragon_model::build_fight(fight, &self.crystals, watched, &scene, &mut self.mesh);
         }

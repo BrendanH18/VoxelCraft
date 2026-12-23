@@ -251,9 +251,9 @@ pub struct SkinRef {
 }
 
 /// v1.5 Track 6 (DEF-04): the entity texture array's custom skin layers,
-/// after the lectern book's sheet; [`SKIN_SLOTS`] distinct skins draw at once
+/// after the armor's; [`SKIN_SLOTS`] distinct skins draw at once
 /// (more fall back to the default skin, keeping their arm model).
-pub const SKIN_SLOT_LAYER: u16 = super::model::BOOK_SHEET_LAYER + 1;
+pub const SKIN_SLOT_LAYER: u16 = crate::entity::armor::ARRAY_LAYERS as u16;
 pub const SKIN_SLOTS: u16 = 16;
 
 /// v1.5 Track 6 (DEF-04): `PlayerModel.createMesh(slim)`'s arms for the
@@ -977,7 +977,8 @@ pub fn build_player(
     draw_stuck(out, player.stuck, &parts, origin, body, light);
     shoulder_parrots(player, position, camera, lighting, &appearance, body, out);
     if appearance.elytra {
-        draw_wings(out, player, appearance.alpha, origin, body, light);
+        let top = if player.crouching { 21.0 } else { 24.0 };
+        draw_wings(out, player.elytra_rotation(appearance.alpha), top, PLAYER_SCALE, origin, body, light);
     }
     // v1.0 R17c: the main hand's arm is the left one for a left-handed
     // player, the off-hand's the right one. v1.5 Track 6 (DEF-04):
@@ -1141,17 +1142,18 @@ fn draw_stuck(
 /// v0.16 Track B: `WingsLayer` with `ElytraModel`: two 10x20x2 wings
 /// (inflated by one) hinged at the shoulders behind the body, turned by
 /// `ElytraAnimationState`, mirrored across the body, in the original wing
-/// texture (`content::elytra::WING_TEX`).
-fn draw_wings(
+/// texture (`content::elytra::WING_TEX`). `top` is the shoulders' height in
+/// the model's pixels.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_wings(
     out: &mut Vec<EntityVertex>,
-    player: &Player,
-    alpha: f32,
+    [x, y, z]: [f32; 3],
+    top: f32,
+    scale: f32,
     origin: Vec3,
     body: Quat,
     light: ([u8; 4], u8),
 ) {
-    let [x, y, z] = player.elytra_rotation(alpha);
-    let top = if player.crouching { 21.0 } else { 24.0 };
     // Java's model y points down and its back is +Z; this model's y is up
     // and its back -Z, which turns rotations about y and z around.
     let left = limb(
@@ -1169,7 +1171,7 @@ fn draw_wings(
         Quat::from_rotation_z(z) * Quat::from_rotation_y(y) * Quat::from_rotation_x(x),
     );
     for wing in [left, right] {
-        textured_box(out, &wing, 1.0, origin, body, light, 2, crate::content::elytra::WING_TEX, PLAYER_SCALE, UNTINTED);
+        textured_box(out, &wing, 1.0, origin, body, light, 2, crate::content::elytra::WING_TEX, scale, UNTINTED);
     }
 }
 

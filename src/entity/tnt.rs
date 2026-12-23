@@ -187,14 +187,13 @@ impl PrimedTnt {
         !physics::below_world(world, self.pos)
     }
 
-    /// Flashing white for the model, every quarter second.
-    pub fn flash(&self) -> bool {
-        (self.fuse * 4.0) as i32 % 2 == 0
-    }
-
-    /// Edge length of the model: it swells just before the blast.
-    pub fn size(&self) -> f32 {
-        1.0 + (1.0 - self.fuse / 0.4).clamp(0.0, 1.0).powi(2) * 0.2
+    /// v1.14 Track 19: how white it flashes and how large it has swollen,
+    /// `alpha` of the way through the tick (`TntRenderer`).
+    pub fn drawn(&self, alpha: f32) -> (super::model::Overlay, f32) {
+        use super::model::{Overlay, tnt_flashes, tnt_swell};
+        // `TntRenderer.extractRenderState`: `getFuse() - partialTicks + 1`.
+        let fuse = self.fuse * 20.0 - alpha + 1.0;
+        (if tnt_flashes(fuse) { Overlay::White(1.0) } else { Overlay::None }, 1.0 + tnt_swell(fuse))
     }
 }
 

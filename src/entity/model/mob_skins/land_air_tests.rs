@@ -44,14 +44,14 @@ fn settled(kind: MobKind, baby: bool, look: &str) -> Mob {
 /// or turn anything), then its origin, size, deformation, `texOffs` and
 /// whether it is mirrored.
 #[derive(Debug)]
-struct Placed {
+pub(super) struct Placed {
     chain: Vec<[f32; 6]>,
-    numbers: [f32; 11],
+    pub(super) numbers: [f32; 11],
     mirror: bool,
 }
 
 impl Placed {
-    fn is(&self, other: &Placed) -> bool {
+    pub(super) fn is(&self, other: &Placed) -> bool {
         let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 6e-4);
         self.mirror == other.mirror
             && self.chain.len() == other.chain.len()
@@ -61,7 +61,7 @@ impl Placed {
 }
 
 /// A model's boxes, its texture's nets `scale` times Java's layer's.
-fn ours(bones: &[Bone], range: std::ops::Range<usize>, scale: f32) -> Vec<Placed> {
+pub(super) fn ours(bones: &[Bone], range: std::ops::Range<usize>, scale: f32) -> Vec<Placed> {
     let mut out = Vec::new();
     for b in &bones[range] {
         let mut chain = Vec::new();
@@ -91,7 +91,7 @@ fn ours(bones: &[Bone], range: std::ops::Range<usize>, scale: f32) -> Vec<Placed
 }
 
 /// Java's layer's boxes and its root's scale.
-fn java(models: &serde_json::Value, layer: &str) -> (Vec<Placed>, f32) {
+pub(super) fn java(models: &serde_json::Value, layer: &str) -> (Vec<Placed>, f32) {
     let parts = models[layer]["parts"].as_array().unwrap_or_else(|| panic!("{layer}"));
     let num = |v: &serde_json::Value| v.as_f64().unwrap() as f32;
     let list = |v: &serde_json::Value| v.as_array().unwrap().iter().map(num).collect::<Vec<f32>>();

@@ -699,7 +699,8 @@ pub struct World {
     /// Banners in loaded chunks (see `colour_blocks`), which draw as models.
     banners: FxHashMap<IVec3, Block>,
     /// v1.1 Track 1 (AUT-04c): loaded lecterns whose state is `has_book`,
-    /// which draw a book whether or not they hold one (`LecternRenderer`).
+    /// which draw a book whether or not they hold one (`LecternRenderer`);
+    /// v1.14 Track 19: and enchanting tables.
     book_lecterns: FxHashSet<IVec3>,
     /// Straw beds in use (head, where the sleeper lies), which break when left.
     straw_sleepers: Vec<(IVec3, DVec3)>,

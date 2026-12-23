@@ -2,7 +2,9 @@
 //! a sprite with a ragged tail of a body and two thin wings that never stop
 //! beating. `VexRenderer` lights it at block light 15 and gives it a red,
 //! glaring texture while it charges. Its iron sword is held at just over
-//! half size (`VexModel.translateToHand`).
+//! half size (`VexModel.translateToHand`). Java draws it with
+//! `entityTranslucent`, its tail partly see-through: that box is blended
+//! ([`sheer`](super::sheer), v1.14 Track 19).
 
 use std::f32::consts::PI;
 
@@ -20,7 +22,7 @@ const RIGHT_WING: usize = 5;
 const ZERO: [f32; 3] = [0.0; 3];
 
 static V_HEAD: &[Cuboid] = &[jtex([-2.5, -5.0, -2.5], [5.0, 5.0, 5.0], [0, 0])];
-static V_BODY: &[Cuboid] =
+pub(super) static V_BODY: &[Cuboid] =
     &[jtex([-1.5, 0.0, -1.0], [3.0, 4.0, 2.0], [0, 10]), jtexg([-1.5, 1.0, -1.0], [3.0, 5.0, 2.0], -0.2, [0, 16])];
 static V_RIGHT_ARM: &[Cuboid] = &[jtexg([-1.25, -0.5, -1.0], [2.0, 4.0, 2.0], -0.1, [23, 0])];
 static V_LEFT_ARM: &[Cuboid] = &[jtexg([-0.75, -0.5, -1.0], [2.0, 4.0, 2.0], -0.1, [23, 6])];
@@ -130,6 +132,7 @@ fn face(row: i32, col: i32, charging: bool) -> Rgb {
 fn texel(charging: bool, at: &At) -> Option<Rgba> {
     let (row, col, depth) = (at.row(), at.col(), at.depth());
     let rows = at.size.y.round() as i32;
+    let mut tail = 255;
     let c = match (at.bone, at.cube) {
         (HEAD, _) => {
             if at.front() {
@@ -156,6 +159,7 @@ fn texel(charging: bool, at: &At) -> Option<Rgba> {
             if at.top() || at.bottom() || row == rows - 1 && (at.side() && depth == 1 || !at.side() && col == 0) {
                 return None;
             }
+            tail = 160;
             mix(HIDE_DARK, HOLLOW, 0.1 + row as f32 * 0.09)
         }
         (LEFT_WING | RIGHT_WING, _) => {
@@ -205,7 +209,7 @@ fn texel(charging: bool, at: &At) -> Option<Rgba> {
     } else {
         c
     };
-    Some(speckle(c, at, 0.03))
+    Some(sheer_texel(speckle(c, at, 0.03), tail))
 }
 
 /// Paints the vex, calm or charging.
