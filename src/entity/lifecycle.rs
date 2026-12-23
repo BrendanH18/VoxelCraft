@@ -304,6 +304,7 @@ impl Entities {
         self.tick_animals(dt as f32, world, ctx, &mut events);
         self.tick_leashes(dt as f32, world, ctx);
         self.tick_boat_leashes(dt as f32, world, ctx);
+        self.tick_ghast_ropes();
         self.tick_llamas(world, ctx);
         // v1.1 Track 4: the snow golems' throws.
         self.snow_golem_throws();
@@ -473,6 +474,10 @@ impl Entities {
                 && (self.mobs[i].on_ground || self.still_ticks > 10)
             {
                 self.mobs[i].hold_still(world, face);
+                let uid = self.mobs[i].uid;
+                if let Some((_, turn)) = self.still_turns.iter().find(|(at, _)| *at == uid) {
+                    self.mobs[i].yaw += turn;
+                }
                 self.mobs[i].burning = self.still_burning;
                 i += 1;
                 continue;

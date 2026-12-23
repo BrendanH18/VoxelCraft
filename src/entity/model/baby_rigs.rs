@@ -10,7 +10,7 @@
 //! keyframe animations of their own, those keyframes
 //! ([`super::keyframe_defs`]). No Mojang geometry file, texture or UV is used.
 
-use std::f32::consts::{FRAC_PI_2, FRAC_PI_3, FRAC_PI_4, FRAC_PI_6, FRAC_PI_8, PI};
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_6, FRAC_PI_8, PI};
 
 use super::keyframes::{Anim, Pos, Rot, Scale, c, ch, l};
 use super::rig::{Bone, MODEL_ROOT, ROOT, Rig, bone, face, jbox, jboxg, jtex, jtexg};
@@ -24,273 +24,7 @@ fn since(m: &Mob, start: Option<u32>, alpha: f32) -> Option<f32> {
     start.map(|s| m.age_in_ticks(alpha) - s as f32)
 }
 
-/// `Mth.rotLerp` for radians.
-fn rot_lerp(a: f32, from: f32, to: f32) -> f32 {
-    from + a * ((to - from + PI).rem_euclid(TAU) - PI)
-}
-
 const EYE: Rgb = [28, 26, 24];
-const GLINT: Rgb = [228, 226, 218];
-
-// ---------------------------------------------------------------- goat
-
-pub(super) mod goat {
-    use super::*;
-
-    const LEFT_HIND_LEG: usize = 0;
-    const RIGHT_HIND_LEG: usize = 1;
-    const RIGHT_FRONT_LEG: usize = 2;
-    const LEFT_FRONT_LEG: usize = 3;
-    const HEAD: usize = 5;
-    const RIGHT_HORN: usize = 6;
-    const LEFT_HORN: usize = 7;
-
-    const COAT: Rgb = [224, 219, 201];
-    const FACE: Rgb = [232, 227, 211];
-    const HORN: Rgb = [110, 106, 95];
-    const HOOF: Rgb = [81, 74, 65];
-    const AMBER: Rgb = [196, 160, 64];
-    const LEG: &[Cuboid] = &[
-        jbox([-1.0, -0.5, -1.0], [2.0, 5.0, 2.0], COAT, 20).with(Pattern::Wool),
-        jbox([-1.05, 3.7, -1.05], [2.1, 0.8, 2.1], HOOF, 12),
-    ];
-    static BONES: &[Bone] = &[
-        bone(LEG, ROOT, [1.5, 19.5, 3.0], [0.0; 3]),
-        bone(LEG, ROOT, [-1.5, 19.5, 3.0], [0.0; 3]),
-        bone(LEG, ROOT, [-1.5, 19.5, -2.0], [0.0; 3]),
-        bone(LEG, ROOT, [1.5, 19.5, -2.0], [0.0; 3]),
-        bone(
-            &[jbox([-3.0, -2.3, -4.5], [6.0, 5.0, 9.0], COAT, 28).with(Pattern::Wool)],
-            ROOT,
-            [0.0, 17.8, 0.0],
-            [0.0; 3],
-        ),
-        // `head` and `HeadMain` are the same box; one is drawn.
-        bone(
-            &[
-                jbox([-2.0, -3.8126, -5.1548], [4.0, 4.0, 6.0], FACE, 18).with(Pattern::Wool),
-                // Amber eyes with a goat's bar pupils, nostrils and a tuft
-                // under the chin.
-                jbox([-2.08, -2.9, -4.2], [0.08, 1.0, 1.4], AMBER, 0),
-                jbox([2.0, -2.9, -4.2], [0.08, 1.0, 1.4], AMBER, 0),
-                jbox([-2.12, -2.55, -4.1], [0.04, 0.3, 1.2], EYE, 0),
-                jbox([2.08, -2.55, -4.1], [0.04, 0.3, 1.2], EYE, 0),
-                face([-1.3, -0.5], [-1.0, -0.4], -5.1548, 0.05, [96, 86, 74]),
-                face([0.5, 1.3], [-1.0, -0.4], -5.1548, 0.05, [96, 86, 74]),
-                jbox([-0.6, 0.1874, -5.0], [1.2, 1.0, 1.2], [190, 181, 161], 20),
-            ],
-            ROOT,
-            [0.0, 15.5, -3.0],
-            [0.4363, 0.0, 0.0],
-        ),
-        bone(
-            &[jbox([0.0, -4.5, 0.0], [1.0, 2.0, 1.0], HORN, 15)],
-            HEAD as u8,
-            [-1.5, -1.5, -1.0],
-            [-PI / 8.0, 0.0, 0.0],
-        ),
-        bone(
-            &[jbox([2.0, -4.5, 0.0], [1.0, 2.0, 1.0], HORN, 15)],
-            HEAD as u8,
-            [-1.5, -1.5, -1.0],
-            [-PI / 8.0, 0.0, 0.0],
-        ),
-        bone(
-            &[jbox([-2.0, -0.5, -0.5], [2.0, 1.0, 1.0], [207, 194, 180], 14)],
-            HEAD as u8,
-            [-1.7, -2.3126, 0.1452],
-            [0.0, -FRAC_PI_6, 0.0],
-        ),
-        bone(
-            &[jbox([0.0, -0.5, -0.5], [2.0, 1.0, 1.0], [207, 194, 180], 14)],
-            HEAD as u8,
-            [1.7, -2.3126, 0.1452],
-            [0.0, FRAC_PI_6, 0.0],
-        ),
-    ];
-
-    /// `GoatModel` (a `QuadrupedModel`) with `BabyGoatModel`'s head held
-    /// 22.5 degrees down unless it rams (`getRammingXHeadRot`, up to 30
-    /// degrees down); a horn shows while the goat has it.
-    pub fn pose(m: &Mob) -> Parts {
-        let mut r = Rig::new(BONES);
-        r.look(HEAD, m);
-        r.quadruped_walk(m, [RIGHT_HIND_LEG, LEFT_HIND_LEG, RIGHT_FRONT_LEG, LEFT_FRONT_LEG], motion::LEG_SWING);
-        let a = m.animal.as_deref();
-        let ramming = a.map_or(0.0, |a| a.ramming);
-        r.x_rot(HEAD, if ramming > 0.0 { ramming.min(1.0) * 30f32.to_radians() } else { PI / 8.0 });
-        let horns = a.map_or(2, |a| a.horns);
-        r.shown[RIGHT_HORN] = horns >= 1;
-        r.shown[LEFT_HORN] = horns >= 2;
-        r.parts()
-    }
-}
-
-// ---------------------------------------------------------------- polar bear
-
-pub(super) mod polar_bear {
-    use super::*;
-
-    const FUR: Rgb = [227, 225, 208];
-    const LEG: &[Cuboid] = &[
-        jbox([-1.5, -0.5, -1.5], [3.0, 3.0, 3.0], FUR, 18).with(Pattern::Fur),
-        jbox([-1.45, 2.3, -1.6], [2.9, 0.2, 0.3], [87, 81, 66], 0),
-    ];
-    static BONES: &[Bone] = &[
-        bone(
-            &[jbox([-4.0, -3.5, -6.0], [8.0, 7.0, 12.0], FUR, 20).with(Pattern::Fur)],
-            ROOT,
-            [0.0, 17.5, 0.0],
-            [0.0; 3],
-        ),
-        bone(
-            &[
-                jbox([-3.0, -2.625, -4.25], [6.0, 5.0, 4.0], FUR, 18).with(Pattern::Fur),
-                jbox([-2.0, 0.375, -6.25], [4.0, 2.0, 2.0], [189, 186, 168], 16),
-                jbox([-4.0, -3.625, -2.75], [2.0, 2.0, 1.0], FUR, 18),
-                jbox([2.0, -3.625, -2.75], [2.0, 2.0, 1.0], FUR, 18),
-                // A black nose, eyes with glints and pale inner ears.
-                face([-0.9, 0.9], [0.4, 1.3], -6.25, 0.1, [43, 44, 39]),
-                face([-2.4, -1.2], [-1.0, 0.0], -4.25, 0.1, [31, 33, 28]),
-                face([1.2, 2.4], [-1.0, 0.0], -4.25, 0.1, [31, 33, 28]),
-                face([-2.05, -1.65], [-0.9, -0.5], -4.35, 0.05, GLINT),
-                face([1.65, 2.05], [-0.9, -0.5], -4.35, 0.05, GLINT),
-                face([-3.6, -2.4], [-3.3, -2.1], -2.75, 0.05, [170, 160, 140]),
-                face([2.4, 3.6], [-3.3, -2.1], -2.75, 0.05, [170, 160, 140]),
-            ],
-            ROOT,
-            [0.0, 18.625, -5.75],
-            [0.0; 3],
-        ),
-        bone(LEG, ROOT, [-2.5, 21.5, 4.5], [0.0; 3]),
-        bone(LEG, ROOT, [2.5, 21.5, 4.5], [0.0; 3]),
-        bone(LEG, ROOT, [-2.5, 21.5, -4.5], [0.0; 3]),
-        bone(LEG, ROOT, [2.5, 21.5, -4.5], [0.0; 3]),
-    ];
-
-    /// `PolarBearModel` (a `QuadrupedModel`); cubs never rear (only adults
-    /// stand to attack).
-    pub fn pose(m: &Mob) -> Parts {
-        let mut r = Rig::new(BONES);
-        r.look(1, m);
-        r.quadruped_walk(m, [2, 3, 4, 5], motion::LEG_SWING);
-        r.parts()
-    }
-}
-
-// ---------------------------------------------------------------- panda
-
-pub(super) mod panda {
-    use super::*;
-
-    const BODY: usize = 0;
-    const HEAD: usize = 1;
-    const RIGHT_HIND_LEG: usize = 2;
-    const LEFT_HIND_LEG: usize = 3;
-    const RIGHT_FRONT_LEG: usize = 4;
-    const LEFT_FRONT_LEG: usize = 5;
-
-    const WHITE_FUR: Rgb = [235, 232, 219];
-    /// The black fur; brown pandas recolour it (`passive::colour`).
-    const BLACK_FUR: Rgb = [35, 33, 32];
-    const LEG: &[Cuboid] = &[jbox([-1.5, 0.0, -1.5], [3.0, 2.0, 3.0], BLACK_FUR, 14).with(Pattern::Fur)];
-    static BONES: &[Bone] = &[
-        bone(
-            &[
-                jbox([-4.5, -3.5, -5.5], [9.0, 7.0, 11.0], WHITE_FUR, 14).with(Pattern::Fur),
-                // The black band over the shoulders.
-                jbox([-4.6, -3.6, -4.0], [9.2, 7.2, 3.5], BLACK_FUR, 15).with(Pattern::Fur),
-            ],
-            ROOT,
-            [0.0, 18.5, 2.5],
-            [0.0; 3],
-        ),
-        bone(
-            &[
-                jbox([-3.5, -3.0, -5.0], [7.0, 6.0, 5.0], WHITE_FUR, 12).with(Pattern::Fur),
-                jbox([-2.0, 1.0, -6.0], [4.0, 2.0, 1.0], [211, 207, 189], 12),
-                jbox([-4.5, -4.0, -3.5], [3.0, 3.0, 1.0], BLACK_FUR, 12),
-                jbox([1.5, -4.0, -3.5], [3.0, 3.0, 1.0], BLACK_FUR, 12),
-                // Black eye patches with eyes and glints, and a black nose.
-                face([-3.0, -0.8], [-1.6, 0.6], -5.0, 0.1, BLACK_FUR),
-                face([0.8, 3.0], [-1.6, 0.6], -5.0, 0.1, BLACK_FUR),
-                face([-2.3, -1.5], [-1.0, -0.2], -5.1, 0.05, [219, 216, 198]),
-                face([1.5, 2.3], [-1.0, -0.2], -5.1, 0.05, [219, 216, 198]),
-                face([-0.9, 0.9], [1.1, 1.8], -6.0, 0.1, BLACK_FUR),
-            ],
-            ROOT,
-            [0.0, 19.0, -3.0],
-            [0.0; 3],
-        ),
-        bone(LEG, ROOT, [-3.0, 22.0, 6.5], [0.0; 3]),
-        bone(LEG, ROOT, [3.0, 22.0, 6.5], [0.0; 3]),
-        bone(LEG, ROOT, [-3.0, 22.0, -1.5], [0.0; 3]),
-        bone(LEG, ROOT, [3.0, 22.0, -1.5], [0.0; 3]),
-    ];
-
-    /// `PandaModel` (a `QuadrupedModel`) with `BabyPandaModel.animateSitting`:
-    /// sitting up, eating (the head bobbing over the paws), scared,
-    /// sneezing, unhappy and lying on its back; cubs don't roll
-    /// (`PandaRenderer` gives them no `rollAmount`).
-    pub fn pose(m: &Mob, time: f32) -> Parts {
-        let mut r = Rig::new(BONES);
-        let age = age_ticks(time);
-        r.look(HEAD, m);
-        r.quadruped_walk(m, [RIGHT_HIND_LEG, LEFT_HIND_LEG, RIGHT_FRONT_LEG, LEFT_FRONT_LEG], motion::LEG_SWING);
-        let Some(s) = m.panda.as_ref() else { return r.parts() };
-        if s.unhappy > 0 {
-            r.y_rot(HEAD, 0.35 * (0.6 * age).sin());
-            r.z_rot(HEAD, 0.35 * (0.6 * age).sin());
-            r.x_rot(RIGHT_FRONT_LEG, -0.75 * (0.3 * age).sin());
-            r.x_rot(LEFT_FRONT_LEG, 0.75 * (0.3 * age).sin());
-        }
-        if s.sneezing > 0 {
-            let t = f32::from(s.sneezing);
-            if t < 15.0 {
-                r.x_rot(HEAD, -FRAC_PI_4 * t / 14.0);
-            } else if t < 20.0 {
-                r.x_rot(HEAD, -FRAC_PI_4 + FRAC_PI_4 * ((t - 15.0) / 5.0).floor());
-            }
-        }
-        if s.sitting {
-            r.x_rot(BODY, PI / 18.0);
-            r.at[BODY][2] = -1.5;
-            r.at[HEAD][2] = -11.5;
-            r.at[HEAD][1] = 17.5;
-            r.at[RIGHT_FRONT_LEG][2] = -5.0;
-            r.at[LEFT_FRONT_LEG][2] = -5.0;
-            r.at[RIGHT_HIND_LEG][2] = 3.0;
-            r.at[LEFT_HIND_LEG][2] = 3.0;
-            r.z_rot(RIGHT_FRONT_LEG, -0.270_796_42);
-            r.z_rot(LEFT_FRONT_LEG, 0.270_796_42);
-            r.z_rot(RIGHT_HIND_LEG, 0.570_796_4);
-            r.z_rot(LEFT_HIND_LEG, -0.570_796_4);
-            if s.eating > 0 {
-                r.x_rot(HEAD, FRAC_PI_2 + 0.2 * (age * 0.6).sin());
-                r.x_rot(RIGHT_FRONT_LEG, -0.4 - 0.2 * (age * 0.6).sin());
-                r.x_rot(LEFT_FRONT_LEG, -0.4 - 0.2 * (age * 0.6).sin());
-            }
-            if s.scared {
-                r.x_rot(HEAD, 2.170_796_4);
-                r.x_rot(RIGHT_FRONT_LEG, -0.9);
-                r.x_rot(LEFT_FRONT_LEG, -0.9);
-            }
-        }
-        if s.on_back {
-            r.x_rot(RIGHT_HIND_LEG, -0.6 * (age * 0.15).sin());
-            r.x_rot(LEFT_HIND_LEG, 0.6 * (age * 0.15).sin());
-            r.x_rot(RIGHT_FRONT_LEG, 0.3 * (age * 0.25).sin());
-            r.x_rot(LEFT_FRONT_LEG, -0.3 * (age * 0.25).sin());
-            r.x_rot(HEAD, FRAC_PI_2);
-        }
-        let mut p = r.parts();
-        if s.on_back {
-            // `PandaRenderer.setupRotations`: on its back, turned over.
-            p.turn_about(Vec3::new(0.0, 3.5, 0.0), Quat::from_rotation_x(PI));
-        }
-        p
-    }
-}
 
 // ---------------------------------------------------------------- camel
 
@@ -394,55 +128,6 @@ pub(super) mod fox {
 
     include!("keyframe_defs/fox_baby.rs");
 
-    /// The coat; snow foxes recolour it (`animals::colour`).
-    const RED: Rgb = [201, 108, 47];
-    const PALE: Rgb = [243, 229, 207];
-    const SOCK: Rgb = [65, 44, 34];
-    const LEG: &[Cuboid] = &[jbox([-1.0, 0.0, -1.0], [2.0, 2.0, 2.0], SOCK, 16)];
-    static BONES: &[Bone] = &[
-        bone(
-            &[
-                jbox([-3.0, -2.125, -5.125], [6.0, 5.0, 5.0], RED, 20).with(Pattern::Fur),
-                jbox([-1.0, 0.875, -7.125], [2.0, 2.0, 2.0], PALE, 15),
-                jbox([-3.0, -4.125, -4.125], [2.0, 2.0, 1.0], SOCK, 16),
-                jbox([1.0, -4.125, -4.125], [2.0, 2.0, 1.0], SOCK, 16),
-                // White cheeks, a black nose, eyes with glints.
-                face([-3.0, -1.2], [0.9, 2.875], -5.125, 0.1, PALE),
-                face([1.2, 3.0], [0.9, 2.875], -5.125, 0.1, PALE),
-                face([-0.6, 0.6], [0.9, 1.6], -7.125, 0.1, [35, 31, 29]),
-                face([-2.5, -1.3], [-0.6, 0.3], -5.125, 0.1, [28, 26, 23]),
-                face([1.3, 2.5], [-0.6, 0.3], -5.125, 0.1, [28, 26, 23]),
-                face([-1.75, -1.4], [-0.55, -0.2], -5.225, 0.05, [226, 214, 196]),
-                face([1.4, 1.75], [-0.55, -0.2], -5.225, 0.05, [226, 214, 196]),
-            ],
-            ROOT,
-            [0.0, 18.125, 0.125],
-            [0.0; 3],
-        ),
-        bone(LEG, ROOT, [-1.5, 22.0, 4.0], [0.0; 3]),
-        bone(LEG, ROOT, [1.5, 22.0, 4.0], [0.0; 3]),
-        bone(LEG, ROOT, [-1.5, 22.0, 0.0], [0.0; 3]),
-        bone(LEG, ROOT, [1.5, 22.0, 0.0], [0.0; 3]),
-        bone(
-            &[
-                jbox([-2.5, -2.0, -3.0], [5.0, 4.0, 6.0], RED, 24).with(Pattern::Fur),
-                jbox([-2.0, 1.9, -2.5], [4.0, 0.2, 4.0], [239, 229, 209], 12),
-            ],
-            ROOT,
-            [0.0, 20.0, 2.0],
-            [0.0; 3],
-        ),
-        bone(
-            &[
-                jbox([-1.5, -1.48, -1.0], [3.0, 3.0, 4.0], RED, 24).with(Pattern::Fur),
-                jbox([-1.5, -1.48, 3.0], [3.0, 3.0, 2.0], [242, 234, 218], 16),
-            ],
-            BODY as u8,
-            [0.0, -0.5, 3.0],
-            [0.0; 3],
-        ),
-    ];
-
     /// `FoxModel` with `BabyFoxModel`'s poses: the walk keyframes
     /// (`FOX_BABY_WALK`, `applyWalk(pos, speed, 1, 2.5)`) and (v1.0 gap
     /// Track 7e) Track 2e's states, as [`super::super::fox_model::setup`]
@@ -450,7 +135,7 @@ pub(super) mod fox {
     pub fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         use super::super::fox_model as f;
         let s = f::state(m, alpha);
-        let mut r = Rig::new(BONES);
+        let mut r = Rig::new(super::super::mob_skins::fox::BABY);
         let ids = f::Ids {
             head: HEAD,
             body: BODY,
@@ -461,6 +146,7 @@ pub(super) mod fox {
             FOX_BABY_WALK.apply_walk(r, m.limb_phase, m.limb_amp, 1.0, 2.5);
         });
         let mut p = r.parts();
+        p.skin_all(skins::Skin::one(super::super::mob_skins::fox::texture(m, true)));
         f::pitch(&mut p, &s, m);
         p
     }
@@ -478,74 +164,19 @@ pub(super) mod feline {
     const BODY: usize = 4;
     const RIGHT_HIND_LEG: usize = 5;
     const TAIL: usize = 6;
-    const COLLAR: usize = 7;
-
-    /// `BabyFelineModel` in one coat: the cat's (`passive::colour` paints
-    /// each variant) or the ocelot's.
-    macro_rules! feline {
-        ($bones:ident, $fur:expr, $face:expr, $dark:expr, $eye:expr) => {
-            pub static $bones: &[Bone] = &{
-                const FUR: Rgb = $fur;
-                const LEG: &[Cuboid] = &[jbox([-0.5, 0.0, -1.0], [1.0, 2.0, 2.0], FUR, 16)];
-                [
-                    bone(
-                        &[
-                            jbox([-2.5, -3.0, -2.875], [5.0, 4.0, 4.0], FUR, 15),
-                            jbox([-2.0, -4.0, -0.875], [1.0, 1.0, 2.0], $dark, 12),
-                            jbox([1.0, -4.0, -0.875], [1.0, 1.0, 2.0], $dark, 12),
-                            jbox([-1.5, -1.0, -3.875], [3.0, 2.0, 1.0], $face, 10),
-                            // Eyes with slit pupils and a pink nose.
-                            face([-2.2, -1.0], [-2.2, -1.2], -2.875, 0.1, $eye),
-                            face([1.0, 2.2], [-2.2, -1.2], -2.875, 0.1, $eye),
-                            face([-1.75, -1.45], [-2.2, -1.2], -2.975, 0.05, [20, 22, 16]),
-                            face([1.45, 1.75], [-2.2, -1.2], -2.975, 0.05, [20, 22, 16]),
-                            face([-0.5, 0.5], [-1.0, -0.4], -3.875, 0.05, [214, 140, 150]),
-                        ],
-                        ROOT,
-                        [0.0, 20.0, -3.125],
-                        [0.0; 3],
-                    ),
-                    bone(LEG, ROOT, [1.0, 22.0, -1.5], [0.0; 3]),
-                    bone(LEG, ROOT, [-1.0, 22.0, -1.5], [0.0; 3]),
-                    bone(LEG, ROOT, [1.0, 22.0, 2.5], [0.0; 3]),
-                    bone(&[jbox([-2.0, -1.5, -3.5], [4.0, 3.0, 7.0], FUR, 18)], ROOT, [0.0, 20.5, 0.5], [0.0; 3]),
-                    bone(LEG, ROOT, [-1.0, 22.0, 2.5], [0.0; 3]),
-                    bone(
-                        &[
-                            jbox([-0.5, -0.107, 0.0849], [1.0, 1.0, 5.0], FUR, 18),
-                            jbox([-0.55, -0.157, 3.6], [1.1, 1.1, 0.8], $dark, 4),
-                        ],
-                        ROOT,
-                        [0.0, 19.107, 3.9151],
-                        [-0.567_232, 0.0, 0.0],
-                    ),
-                    // `CAT_BABY_COLLAR`: the collar round the neck.
-                    bone(
-                        &[jbox([-2.1, -1.6, -3.6], [4.2, 3.2, 1.0], super::super::animals::COLLAR, 0)],
-                        BODY as u8,
-                        [0.0; 3],
-                        [0.0; 3],
-                    ),
-                ]
-            };
-        };
-    }
-    feline!(CAT, [27, 27, 29], [30, 29, 31], [24, 24, 26], [167, 186, 62]);
-    feline!(OCELOT, [195, 151, 77], [228, 213, 175], [61, 43, 30], [101, 157, 65]);
 
     /// `BabyFelineModel.setupAnim`: the head looks; standing, the legs walk
     /// `cos(pos * 0.6662) * speed` (sprinting, each pair 0.3 apart);
     /// crouching lowers the body, head and tail; sitting tips the body up.
     pub fn pose(m: &Mob, alpha: f32) -> Parts {
         let cat = m.kind == MobKind::Cat;
-        let mut r = Rig::new(if cat { CAT } else { OCELOT });
+        let mut r = Rig::new(super::super::mob_skins::feline::BABY);
         // R11c: cats crouch and sprint too (`mob::feline`).
         let (crouching, sprinting) = match m.ocelot.as_ref() {
             Some(s) => (s.crouching, s.sprinting),
             None => m.feline_pose(),
         };
         let sitting = cat && m.animal.as_ref().is_some_and(|a| a.sit_pose);
-        r.shown[COLLAR] = cat && m.animal.as_ref().is_some_and(|a| a.owner.is_some());
         if crouching {
             r.at[BODY][1] += AGE_SCALE;
             r.at[HEAD][1] += 2.0 * AGE_SCALE;
@@ -622,6 +253,7 @@ pub(super) mod feline {
             }
         }
         let mut p = r.parts();
+        p.skin_all(super::super::mob_skins::feline::skin(m, true));
         super::super::adult_feline::lie_roll(m, lie, &mut p);
         p
     }
@@ -879,97 +511,6 @@ pub(super) mod axolotl {
     }
 }
 
-// ---------------------------------------------------------------- bee
-
-pub(super) mod bee {
-    use super::*;
-
-    const BONE: usize = 0;
-    const STINGER: usize = 2;
-    const RIGHT_WING: usize = 3;
-    const LEFT_WING: usize = 4;
-    const FRONT_LEGS: usize = 5;
-    const MIDDLE_LEGS: usize = 6;
-    const BACK_LEGS: usize = 7;
-
-    const YELLOW: Rgb = [225, 170, 40];
-    const STRIPE: Rgb = [49, 37, 23];
-    const WING: &[Cuboid] = &[jbox([-3.0, -0.1, 0.0], [3.0, 0.2, 3.0], [199, 229, 233], 4)];
-    const LEGS: &[Cuboid] = &[jbox([-1.5, 0.0, -0.1], [3.0, 1.0, 0.2], [50, 34, 20], 0)];
-    static BONES: &[Bone] = &[
-        // Java's two 1 x 2 x 2 blocks on the front: the antennae stubs.
-        bone(
-            &[
-                jbox([1.0, -1.6667, -2.1633], [1.0, 2.0, 2.0], [45, 33, 21], 0),
-                jbox([-2.0, -1.6667, -2.1933], [1.0, 2.0, 2.0], [45, 33, 21], 0),
-            ],
-            ROOT,
-            [0.0, 19.6667, -1.8567],
-            [0.0; 3],
-        ),
-        bone(
-            &[
-                jbox([-2.0, -2.0, -2.5], [4.0, 4.0, 5.0], YELLOW, 20),
-                jbox([-2.05, -2.05, -0.5], [4.1, 4.1, 1.0], STRIPE, 10),
-                jbox([-2.05, -2.05, 1.3], [4.1, 4.1, 0.8], STRIPE, 10),
-                // Big eyes with glints and a smile.
-                face([-1.9, -0.6], [-1.2, 0.2], -2.5, 0.1, [27, 24, 25]),
-                face([0.6, 1.9], [-1.2, 0.2], -2.5, 0.1, [27, 24, 25]),
-                face([-1.6, -1.25], [-1.1, -0.75], -2.6, 0.05, [226, 222, 214]),
-                face([1.25, 1.6], [-1.1, -0.75], -2.6, 0.05, [226, 222, 214]),
-                face([-0.6, 0.6], [0.9, 1.15], -2.5, 0.05, [96, 62, 28]),
-            ],
-            BONE as u8,
-            [0.0, 1.3333, 2.3567],
-            [0.0; 3],
-        ),
-        bone(&[jbox([-0.15, -0.5, 0.0], [0.3, 1.0, 1.0], [33, 28, 24], 0)], 1, [0.0, 0.5, 2.5], [0.0; 3]),
-        bone(WING, BONE as u8, [-1.0, -0.6667, 0.8567], [0.2182, 0.3491, 0.0]),
-        bone(
-            &[jbox([0.0, -0.1, 0.0], [3.0, 0.2, 3.0], [199, 229, 233], 4)],
-            BONE as u8,
-            [1.0, -0.6667, 0.8567],
-            [0.2182, -0.3491, 0.0],
-        ),
-        bone(LEGS, BONE as u8, [0.0, 3.3333, 1.8567], [0.0; 3]),
-        bone(LEGS, BONE as u8, [0.0, 3.3333, 2.8567], [0.0; 3]),
-        bone(LEGS, BONE as u8, [0.0, 3.3333, 3.8567], [0.0; 3]),
-    ];
-
-    /// `BeeModel.setupAnim` on `BabyBeeModel`'s parts: flying, the wings
-    /// beat `cos(ageInTicks * 120.32 degrees) * 0.15 pi` and the legs tuck;
-    /// unless angry it bobs and pitches on `cos(ageInTicks * 0.18)`; an
-    /// angry bee at its target tumbles by `rollAmount`; the stinger goes
-    /// once used.
-    pub fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
-        let mut r = Rig::new(BONES);
-        let age = age_ticks(time);
-        let flying = !(m.on_ground && m.limb_amp < 1e-3);
-        let angry = m.bee.is_some_and(|s| s.anger > 0);
-        r.shown[STINGER] = !m.bee.is_some_and(|s| s.stung);
-        if flying {
-            r.y_rot(RIGHT_WING, 0.0);
-            r.z_rot(RIGHT_WING, (age * 120.321_13_f32.to_radians()).cos() * PI * 0.15);
-            r.rot[LEFT_WING] = [r.rot[RIGHT_WING][0], 0.0, -r.rot[RIGHT_WING][2]];
-            for legs in [FRONT_LEGS, MIDDLE_LEGS, BACK_LEGS] {
-                r.x_rot(legs, FRAC_PI_4);
-            }
-        }
-        if !angry && flying {
-            let speed = (age * 0.18).cos();
-            r.x_rot(BONE, 0.1 + speed * PI * 0.025);
-            r.at[BONE][1] -= (age * 0.18).cos() * 0.9;
-            r.x_rot(FRONT_LEGS, -speed * PI * 0.1 + PI / 8.0);
-            r.x_rot(BACK_LEGS, -speed * PI * 0.05 + FRAC_PI_4);
-        }
-        let roll = crate::entity::mob_anim::lerp(alpha, m.anim.o_roll, m.anim.roll);
-        if roll > 0.0 {
-            r.x_rot(BONE, rot_lerp(roll, r.rot[BONE][0], 3.091_592_8));
-        }
-        r.parts()
-    }
-}
-
 // ---------------------------------------------------------------- squid
 
 pub(super) mod squid {
@@ -1101,6 +642,7 @@ pub(super) mod dolphin {
 
 #[allow(dead_code)]
 pub(super) mod armadillo {
+    use super::super::mob_skins::armadillo as art;
     use super::*;
 
     pub const BODY: usize = 0;
@@ -1116,58 +658,6 @@ pub(super) mod armadillo {
 
     include!("keyframe_defs/armadillo_baby.rs");
 
-    const SHELL: Rgb = [181, 132, 117];
-    const BAND: Rgb = [136, 94, 84];
-    const SKIN: Rgb = [190, 140, 119];
-    const LEG: &[Cuboid] = &[jbox([-1.0, 0.0, -1.0], [2.0, 2.0, 2.0], [152, 102, 89], 16)];
-    const EAR: &[Cuboid] = &[jbox([-1.0, -2.0, -0.15], [2.0, 3.0, 0.3], [176, 126, 108], 16)];
-    static BONES: &[Bone] = &[
-        bone(
-            &[
-                jboxg([-2.5, -2.0, -3.5], [5.0, 4.0, 7.0], 0.3, SHELL, 20).with(Pattern::Mottle),
-                jbox([-2.85, -2.35, -1.3], [5.7, 3.5, 0.5], BAND, 15),
-                jbox([-2.85, -2.35, 0.8], [5.7, 3.5, 0.5], BAND, 15),
-            ],
-            ROOT,
-            [0.0, 20.0, 0.5],
-            [0.0; 3],
-        ),
-        bone(&[], 0, [0.0, 0.0, 3.4], [0.0; 3]),
-        bone(
-            &[jbox([-0.5, -0.5, -2.0], [1.0, 1.0, 4.0], [167, 113, 97], 18)],
-            TAIL as u8,
-            [0.0, 1.5, 1.0],
-            [-FRAC_PI_3, 0.0, 0.0],
-        ),
-        bone(&[], 0, [0.0, 0.0, -3.2], [0.0; 3]),
-        bone(
-            &[
-                jbox([-1.0, -2.0, -4.0], [2.0, 2.0, 4.0], SKIN, 18),
-                jbox([-1.05, -1.6, -3.0], [0.05, 0.5, 0.5], [27, 24, 21], 0),
-                jbox([1.0, -1.6, -3.0], [0.05, 0.5, 0.5], [27, 24, 21], 0),
-                face([-0.5, 0.5], [-1.2, -0.6], -4.0, 0.05, [92, 60, 52]),
-            ],
-            HEAD as u8,
-            [0.0; 3],
-            [0.741_764_9, 0.0, 0.0],
-        ),
-        bone(EAR, 4, [-1.0, -2.0, -0.3], [-0.4363, -0.1134, 0.0524]),
-        bone(EAR, 4, [1.0, -2.0, -0.3], [-0.4363, 0.1134, -0.0524]),
-        bone(LEG, ROOT, [-1.5, 22.0, 2.5], [0.0; 3]),
-        bone(LEG, ROOT, [1.5, 22.0, 2.5], [0.0; 3]),
-        bone(LEG, ROOT, [1.5, 22.0, -1.5], [0.0; 3]),
-        bone(LEG, ROOT, [-1.5, 22.0, -1.5], [0.0; 3]),
-        bone(
-            &[
-                jboxg([-3.0, -3.0, -3.0], [6.0, 6.0, 6.0], 0.3, SHELL, 18).with(Pattern::Mottle),
-                jbox([-3.35, -3.35, -0.4], [6.7, 6.7, 0.8], BAND, 12),
-            ],
-            ROOT,
-            [0.0, 20.7, 0.5],
-            [0.0; 3],
-        ),
-    ];
-
     /// `ArmadilloModel` on `BabyArmadilloModel`'s parts: walking, the head
     /// looks (yaw within 32.5 degrees, pitch -22.5 to 25) and the baby walk
     /// keyframes run (`applyWalk(pos, speed, 16.5, 2.5)`). v1.0 gap Track
@@ -1180,7 +670,7 @@ pub(super) mod armadillo {
     /// frame (`Armadillo.setupAnimationStates` fast-forwards it to its end).
     pub fn pose(m: &Mob, alpha: f32) -> Parts {
         use crate::entity::armadillo as a;
-        let mut r = Rig::new(BONES);
+        let mut r = Rig::new(art::BABY);
         let s = m.armadillo.as_ref();
         let (state, ticks) = s.map_or((a::IDLE, 0), |s| (s.pose, s.pose_ticks));
         let hidden = match state {
@@ -1212,7 +702,9 @@ pub(super) mod armadillo {
             }
             _ => {}
         }
-        r.parts()
+        let mut p = r.parts();
+        p.skin_all(skins::Skin::one(skins::land_air::ARMADILLO_BABY));
+        p
     }
 }
 
@@ -1314,6 +806,7 @@ pub(super) mod zombie_villager {
 // ---------------------------------------------------------------- snifflet
 
 pub(super) mod snifflet {
+    use super::super::mob_skins::sniffer as art;
     use super::*;
 
     const BODY: usize = 1;
@@ -1330,65 +823,6 @@ pub(super) mod snifflet {
 
     include!("keyframe_defs/sniffer.rs");
 
-    const HIDE: Rgb = [124, 63, 43];
-    const MOSS: Rgb = [70, 108, 42];
-    const LEG: &[Cuboid] = &[jbox([-2.0, -1.0, -2.0], [4.0, 5.0, 4.0], [75, 49, 34], 20)];
-    static BONES: &[Bone] = &[
-        bone(&[], ROOT, [0.0, 24.0, 0.0], [0.0; 3]),
-        bone(
-            &[
-                jbox([-13.0, -14.0, -0.5], [14.0, 15.0, 20.0], HIDE, 30),
-                jboxg([-13.0, -14.0, -0.5], [14.0, 4.0, 20.0], 0.25, MOSS, 40),
-                jbox([-9.0, -14.6, 5.0], [1.0, 0.6, 1.0], [214, 96, 150], 0),
-                jbox([-3.0, -14.6, 12.0], [1.0, 0.6, 1.0], [236, 206, 70], 0),
-            ],
-            0,
-            [6.0, -3.0, -9.5],
-            [0.0; 3],
-        ),
-        bone(
-            &[
-                jbox([-5.0, -4.25, -7.5], [10.0, 9.0, 9.0], [133, 72, 48], 30),
-                jbox([-5.1, -2.0, -5.5], [0.1, 1.2, 1.4], EYE, 0),
-                jbox([5.0, -2.0, -5.5], [0.1, 1.2, 1.4], EYE, 0),
-                jbox([-5.15, -1.9, -5.4], [0.05, 0.4, 0.4], GLINT, 0),
-                jbox([5.1, -1.9, -5.4], [0.05, 0.4, 0.4], GLINT, 0),
-            ],
-            1,
-            [-6.0, -4.75, 0.0],
-            [0.0; 3],
-        ),
-        bone(&[jbox([0.0, 0.0, -2.0], [1.0, 11.0, 3.0], [133, 72, 48], 26)], HEAD as u8, [5.0, -4.25, -1.5], [0.0; 3]),
-        bone(
-            &[jbox([-1.0, 0.0, -2.0], [1.0, 11.0, 3.0], [133, 72, 48], 26)],
-            HEAD as u8,
-            [-5.0, -4.25, -1.5],
-            [0.0; 3],
-        ),
-        bone(
-            &[
-                jbox([-5.0, -3.0, -2.0], [10.0, 3.0, 4.0], [204, 171, 75], 30),
-                face([-4.0, -1.5], [-2.2, -1.0], -2.0, 0.1, [65, 49, 33]),
-                face([1.5, 4.0], [-2.2, -1.0], -2.0, 0.1, [65, 49, 33]),
-            ],
-            HEAD as u8,
-            [0.0, -1.25, -9.5],
-            [0.0; 3],
-        ),
-        bone(
-            &[jbox([-5.0, -2.5, -2.0], [10.0, 5.0, 4.0], [190, 156, 66], 30)],
-            HEAD as u8,
-            [0.0, 1.25, -9.5],
-            [0.0; 3],
-        ),
-        bone(LEG, 0, [-4.0, -4.0, -7.0], [0.0; 3]),
-        bone(LEG, 0, [-4.0, -4.0, 0.0], [0.0; 3]),
-        bone(LEG, 0, [-4.0, -4.0, 7.0], [0.0; 3]),
-        bone(LEG, 0, [4.0, -4.0, -7.0], [0.0; 3]),
-        bone(LEG, 0, [4.0, -4.0, 0.0], [0.0; 3]),
-        bone(LEG, 0, [4.0, -4.0, 7.0], [0.0; 3]),
-    ];
-
     /// `SnifferModel` on `SniffletModel`'s parts, as `SnifferRenderer`
     /// draws a snifflet (v1.0 gap Track 7d: with `SnifferModel` itself, so
     /// `SniffletModel`'s `BABY_TRANSFORM`, which Track 7c applied, never
@@ -1398,7 +832,7 @@ pub(super) mod snifflet {
     /// keyframes from the time in its state, each added to the pose.
     pub fn pose(m: &Mob, alpha: f32) -> Parts {
         use crate::entity::sniffer as s;
-        let mut r = Rig::new(BONES);
+        let mut r = Rig::new(art::BABY);
         r.x_rot(HEAD, head_x(m));
         r.y_rot(HEAD, m.head_yaw);
         let (state, elapsed) = m.sniffer.as_ref().map_or((s::IDLE, 0), |s| (s.pose, s.elapsed));
@@ -1413,7 +847,9 @@ pub(super) mod snifflet {
             s::SCENTING => SNIFFER_SNIFFSNIFF.apply(&mut r, t),
             _ => {}
         }
-        r.parts()
+        let mut p = r.parts();
+        p.skin_all(skins::Skin::one(skins::land_air::SNIFFLET));
+        p
     }
 }
 

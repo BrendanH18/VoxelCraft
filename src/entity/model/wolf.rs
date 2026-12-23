@@ -12,8 +12,8 @@
 //! tinted by the collar's `getTextureDiffuseColor`: here a second, very
 //! slightly larger copy of the one box the collar texture covers (the
 //! adult's `upper_body`, the pup's `body`), tinted by the collar colour.
-//! `WolfArmorLayer` is drawn as before, in its colours, on the adult's
-//! body and upper body.
+//! `WolfArmorLayer`'s armour is the whole model again a little larger
+//! (`mob_skins::wolf_armor`, v1.14 Track 12).
 //!
 //! Every texture is this game's own art, painted here procedurally onto
 //! Java's nets ([`paint`]): each texel takes its colour from where it lies
@@ -25,7 +25,7 @@
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
-use super::rig::{Bone, ROOT, Rig, bone, jbox, jboxg, jtex, jtexg};
+use super::rig::{Bone, ROOT, Rig, bone, jtex, jtexg};
 use super::skins::{self, Image, Rgba, Tex, hash, shade};
 use super::*;
 use crate::content::wolf_variant::WolfVariant;
@@ -114,24 +114,6 @@ static BABY_BONES: &[Bone] = &[
     bone(BABY_LEFT_FRONT, ROOT, [1.5, 21.0, -3.0], [0.0; 3]),
     bone(&[], ROOT, [0.0, 19.0, 3.0], [-std::f32::consts::FRAC_PI_6, 0.0, 0.0]), // Java: -0.5236F
     bone(BABY_TAIL, B_TAIL as u8, [0.0, -0.6, 0.2], [-3.1, 0.0, 0.0]),
-];
-
-// ---------------------------------------------------------------- armor
-
-/// `WolfArmorLayer`, in the plate's colours (`passive::colour` dyes it):
-/// the body and upper body grown by Java's armor `CubeDeformation(0.2)`.
-static BODY_ARMOR: &[Cuboid] = &[jboxg([-3.0, -2.0, -3.0], [6.0, 9.0, 6.0], 0.2, super::passive::WOLF_PLATE, 16)];
-static UPPER_BODY_ARMOR: &[Cuboid] = &[
-    jboxg([-3.0, -3.0, -3.0], [8.0, 6.0, 7.0], 0.2, super::passive::WOLF_PLATE, 16),
-    // A darker band where the plates meet.
-    jboxg([-3.0, -3.0, -3.0], [8.0, 1.0, 7.0], 0.3, [138, 98, 87], 8),
-];
-/// Cracks on the body plate's sides and back as it wears
-/// (`Crackiness.Level`: none, low, medium, high).
-static ARMOR_CRACKS: &[Cuboid] = &[
-    jbox([-3.3, 0.0, -1.5], [0.1, 3.5, 0.5], [67, 44, 40], 0),
-    jbox([3.2, 2.0, 0.5], [0.1, 3.5, 0.5], [67, 44, 40], 0),
-    jbox([-1.0, 1.0, 3.2], [0.5, 4.5, 0.1], [67, 44, 40], 0),
 ];
 
 // ---------------------------------------------------------------- posing
@@ -229,20 +211,13 @@ pub(super) fn adult(m: &Mob) -> Parts {
     if tame && let Some(upper) = find(&p, UPPER_BODY_BOXES) {
         p.push(Part { boxes: UPPER_BODY_COLLAR, skin: skins::Skin::one(skins::WOLF_COLLAR), ..upper });
     }
-    if let Some(armor) = m.wolf_armor.as_ref().and_then(|s| s.armor) {
-        if let Some(body) = find(&p, BODY_BOXES) {
-            p.push(Part { boxes: BODY_ARMOR, skin: skins::Skin::NONE, ..body });
-            let cracks = crate::entity::wolf_armor::cracks(armor.damage) as usize;
-            if cracks > 0 {
-                p.push(Part {
-                    boxes: &ARMOR_CRACKS[..cracks.min(ARMOR_CRACKS.len())],
-                    skin: skins::Skin::NONE,
-                    ..body
-                });
-            }
-        }
-        if let Some(upper) = find(&p, UPPER_BODY_BOXES) {
-            p.push(Part { boxes: UPPER_BODY_ARMOR, skin: skins::Skin::NONE, ..upper });
+    // `WolfArmorLayer`, on the same pose.
+    if let Some(skin) = super::mob_skins::wolf_armor::skin(m) {
+        let mut worn = r.on(super::mob_skins::wolf_armor::BONES).parts();
+        worn.skin_all(skin);
+        // Its tail has nothing to draw.
+        for part in worn.iter().take(worn.len() - 1) {
+            p.push(*part);
         }
     }
     p

@@ -2,12 +2,11 @@
 //! part tree (`AdultFelineModel.createBodyMesh`, which `AdultCatModel` draws
 //! through `CAT_TRANSFORMER`'s 0.8 scale and `AdultOcelotModel` as it is),
 //! posed by `AdultFelineModel.setupAnim` and, for cats,
-//! `CatRenderer.setupRotations`. Each is a [`Rig`]: Java's pivots,
-//! rotations and box proportions, with this game's own colours and details
-//! (eyes, noses, stripes, spots and the collar band) in the palettes the
-//! adults had. No Mojang geometry file, texture or UV is used.
+//! `CatRenderer.setupRotations`. The boxes, their nets and the coats
+//! painted on them are `mob_skins::feline`'s (v1.14 Track 12).
 
-use super::rig::{Bone, ROOT, Rig, bone, face, jbox, jboxg};
+use super::mob_skins::feline as art;
+use super::rig::Rig;
 use super::*;
 use crate::entity::mob_anim::lerp;
 
@@ -19,125 +18,16 @@ pub const LEFT_HIND_LEG: usize = 4;
 pub const RIGHT_HIND_LEG: usize = 5;
 pub const LEFT_FRONT_LEG: usize = 6;
 pub const RIGHT_FRONT_LEG: usize = 7;
-pub const COLLAR: usize = 8;
 
 /// `MeshTransformer.scaling(0.8)`: the cat's model scaled about a point
 /// 24.016 pixels above its feet, then moved down by the difference.
 const CAT_SCALE: f32 = 0.8;
 
-/// One feline's bones from its palette: the body, the legs and tail, the
-/// head, the ears and tail tip, the muzzle, the eyes and nose, and the
-/// head's and body's markings.
-macro_rules! feline {
-    (
-        $bones:ident, $body:expr, $limbs:expr, $head:expr, $dark:expr, $muzzle:expr, $eye:expr, $nose:expr,
-        [$($head_mark:expr),* $(,)?], [$($body_mark:expr),* $(,)?]
-    ) => {
-        static $bones: &[Bone] = &{
-            const LIMBS: Rgb = $limbs;
-            const HIND: &[Cuboid] = &[jbox([-1.0, 0.0, 1.0], [2.0, 6.0, 2.0], LIMBS, 16)];
-            const FRONT: &[Cuboid] = &[jbox([-1.0, 0.0, 0.0], [2.0, 10.0, 2.0], LIMBS, 16)];
-            [
-                bone(
-                    &[
-                        jbox([-2.5, -2.0, -3.0], [5.0, 4.0, 5.0], $head, 15),
-                        jbox([-1.5, -0.001, -4.0], [3.0, 2.0, 2.0], $muzzle, 10),
-                        jbox([-2.0, -3.0, 0.0], [1.0, 1.0, 2.0], $dark, 12),
-                        jbox([1.0, -3.0, 0.0], [1.0, 1.0, 2.0], $dark, 12),
-                        // This game's eyes with slit pupils, and the nose.
-                        face([-2.1, -0.8], [-1.3, -0.3], -3.0, 0.1, $eye),
-                        face([0.8, 2.1], [-1.3, -0.3], -3.0, 0.1, $eye),
-                        face([-1.6, -1.3], [-1.3, -0.3], -3.1, 0.05, [20, 22, 16]),
-                        face([1.3, 1.6], [-1.3, -0.3], -3.1, 0.05, [20, 22, 16]),
-                        face([-0.5, 0.5], [0.0, 0.6], -4.0, 0.05, $nose),
-                        $($head_mark),*
-                    ],
-                    ROOT,
-                    [0.0, 15.0, -9.0],
-                    [0.0; 3],
-                ),
-                bone(
-                    &[jbox([-2.0, 3.0, -8.0], [4.0, 16.0, 6.0], $body, 15), $($body_mark),*],
-                    ROOT,
-                    [0.0, 12.0, -10.0],
-                    [FRAC_PI_2, 0.0, 0.0],
-                ),
-                bone(&[jbox([-0.5, 0.0, 0.0], [1.0, 8.0, 1.0], LIMBS, 18)], ROOT, [0.0, 15.0, 8.0], [0.9, 0.0, 0.0]),
-                bone(
-                    &[
-                        jboxg([-0.5, 0.0, 0.0], [1.0, 8.0, 1.0], -0.02, LIMBS, 18),
-                        jbox([-0.55, 6.5, -0.05], [1.1, 1.5, 1.1], $dark, 4),
-                    ],
-                    ROOT,
-                    [0.0, 20.0, 14.0],
-                    [0.0; 3],
-                ),
-                bone(HIND, ROOT, [1.1, 18.0, 5.0], [0.0; 3]),
-                bone(HIND, ROOT, [-1.1, 18.0, 5.0], [0.0; 3]),
-                bone(FRONT, ROOT, [1.2, 14.1, -5.0], [0.0; 3]),
-                bone(FRONT, ROOT, [-1.2, 14.1, -5.0], [0.0; 3]),
-                // `CatCollarLayer`'s collar, as this game's band round the
-                // neck end of the body.
-                bone(
-                    &[jboxg([-2.0, 3.0, -8.0], [4.0, 1.5, 6.0], 0.2, super::animals::COLLAR, 0)],
-                    BODY as u8,
-                    [0.0; 3],
-                    [0.0; 3],
-                ),
-            ]
-        };
-    };
-}
-
-// The cat's colours are the ones `passive::colour` repaints by variant, as
-// on the model it had: the body 30, the head, legs and tail 27, the ears
-// and tail tip 24.
-feline!(
-    CAT,
-    [30, 29, 31],
-    [27, 27, 29],
-    [27, 27, 29],
-    [24, 24, 26],
-    [150, 140, 130],
-    [167, 186, 62],
-    [214, 140, 150],
-    [
-        // Forehead stripes.
-        jbox([-1.5, -2.05, -2.5], [0.7, 0.05, 2.5], [20, 20, 22], 0),
-        jbox([0.8, -2.05, -2.5], [0.7, 0.05, 2.5], [20, 20, 22], 0),
-    ],
-    []
-);
-feline!(
-    OCELOT,
-    [184, 139, 65],
-    [184, 139, 65],
-    [195, 151, 77],
-    [61, 43, 30],
-    [228, 213, 175],
-    [101, 157, 65],
-    [91, 56, 46],
-    [],
-    [
-        // The pale belly and this game's dark spots along the flanks and back.
-        jbox([-1.5, 4.0, -8.1], [3.0, 13.0, 0.1], [224, 204, 153], 12),
-        jbox([2.0, 5.0, -5.5], [0.1, 1.4, 1.3], [53, 40, 29], 3),
-        jbox([2.0, 9.0, -4.0], [0.1, 1.2, 1.2], [53, 40, 29], 3),
-        jbox([2.0, 13.0, -6.0], [0.1, 1.4, 1.4], [53, 40, 29], 3),
-        jbox([2.0, 16.0, -4.5], [0.1, 1.2, 1.3], [53, 40, 29], 3),
-        jbox([-2.1, 6.5, -4.0], [0.1, 1.3, 1.2], [53, 40, 29], 3),
-        jbox([-2.1, 10.5, -6.0], [0.1, 1.4, 1.4], [53, 40, 29], 3),
-        jbox([-2.1, 14.0, -4.0], [0.1, 1.3, 1.3], [53, 40, 29], 3),
-        jbox([-0.8, 7.0, -2.1], [1.3, 1.2, 0.1], [53, 40, 29], 3),
-        jbox([-0.5, 12.5, -2.1], [1.3, 1.2, 0.1], [53, 40, 29], 3),
-    ]
-);
-
 /// `AdultFelineModel.setupAnim` (`ageScale` 1) for an adult cat or ocelot,
 /// and for a cat `CatRenderer.setupRotations`' lying down.
 pub(super) fn pose(m: &Mob, alpha: f32) -> Parts {
     let cat = m.kind == MobKind::Cat;
-    let mut r = Rig::new(if cat { CAT } else { OCELOT });
+    let mut r = Rig::new(art::ADULT);
     if cat {
         // `CAT_TRANSFORMER`.
         r.scale[super::rig::MODEL_ROOT] = [CAT_SCALE; 3];
@@ -148,7 +38,6 @@ pub(super) fn pose(m: &Mob, alpha: f32) -> Parts {
         None => m.feline_pose(),
     };
     let sitting = cat && m.animal.as_ref().is_some_and(|a| a.sit_pose);
-    r.shown[COLLAR] = cat && m.animal.as_ref().is_some_and(|a| a.owner.is_some());
     if crouching {
         r.at[BODY][1] += 1.0;
         r.at[HEAD][1] += 2.0;
@@ -231,6 +120,7 @@ pub(super) fn pose(m: &Mob, alpha: f32) -> Parts {
         }
     }
     let mut p = r.parts();
+    p.skin_all(art::skin(m, false));
     lie_roll(m, lie, &mut p);
     p
 }
@@ -292,8 +182,12 @@ mod tests {
         assert!((-0.2..=0.01).contains(&o_lo) && (-0.2..=0.01).contains(&c_lo), "{o_lo} {c_lo}");
         assert!(((c_hi - c_lo) / (o_hi - o_lo) - 0.8).abs() < 0.01, "{c_hi} {o_hi}");
         assert_eq!(pose(&cat, 0.0).len(), 8);
+        use super::skins::{Skin, land_air as la};
+        assert!(pose(&cat, 0.0).iter().all(|p| p.skin == Skin::one(la::CAT)));
         cat.animal.as_mut().unwrap().owner = Some(crate::entity::PlayerId::HOST);
-        assert_eq!(pose(&cat, 0.0).len(), 9, "the collar");
+        let collared = Skin::layers(&[Some(la::CAT), Some(la::CAT_COLLAR)]);
+        assert!(pose(&cat, 0.0).iter().all(|p| p.skin == collared), "the collar over the coat");
+        assert!(pose(&ocelot, 0.0).iter().all(|p| p.skin == Skin::one(la::OCELOT)));
     }
 
     /// `CatRenderer.setupRotations`: lying on a sleeping player moves the

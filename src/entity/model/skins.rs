@@ -26,6 +26,7 @@ use glam::{Quat, Vec3};
 use super::{BoxFrame, Cuboid, EntityMesh, EntityVertex, Rgb};
 
 mod coat;
+pub mod land_air;
 pub use coat::{Layer, coat, layer};
 
 /// The mob atlas's size in texels.
@@ -199,8 +200,11 @@ pub const STRIDER_COLD: Tex = STRIDER + 1;
 pub const STRIDER_SADDLE: Tex = STRIDER_COLD + 1;
 pub const STRIDER_BABY: Tex = STRIDER_SADDLE + 1;
 pub const STRIDER_COLD_BABY: Tex = STRIDER_BABY + 1;
+/// v1.14 Track 12: the first of the land and air mobs' textures
+/// ([`land_air`]).
+pub const LAND_AIR: Tex = STRIDER_COLD_BABY + 1;
 /// How many textures the atlas holds.
-pub const COUNT: usize = STRIDER_COLD_BABY as usize + 1;
+pub const COUNT: usize = land_air::END as usize;
 
 /// Each texture's size: its `LayerDefinition`'s (`VillagerModel`,
 /// `ZombieVillagerModel`, `BabyVillagerModel`, `BabyZombieVillagerModel`,
@@ -209,7 +213,9 @@ pub const COUNT: usize = STRIDER_COLD_BABY as usize + 1;
 /// `BabyRabbitModel` 32 × 32; v1.5 Track 1: `AdultWolfModel` 64 × 32 and
 /// `BabyWolfModel` 32 × 32).
 pub const fn size(t: Tex) -> [usize; 2] {
-    if t >= ENDERMAN && t <= STRIDER_COLD_BABY {
+    if land_air::contains(t) {
+        land_air::size(t)
+    } else if t >= ENDERMAN && t <= STRIDER_COLD_BABY {
         nether_end_size(t)
     } else if t >= LLAMA && t < LLAMA_BABY {
         // v1.12 Track 4: `LlamaModel` and its decor layer.
@@ -303,6 +309,7 @@ pub fn java_path(t: Tex) -> String {
         RABBIT_EVIL_BABY => "rabbit/rabbit_caerbannog_baby".into(),
         WOLF_COLLAR => "wolf/wolf_collar".into(),
         WOLF_COLLAR_BABY => "wolf/wolf_collar_baby".into(),
+        t if land_air::contains(t) => land_air::java_path(t),
         t if (ENDERMAN..=STRIDER_COLD_BABY).contains(&t) => nether_end_path(t),
         t if t >= CAMEL => round3_path(t),
         _ => {
@@ -433,6 +440,8 @@ fn tint_layers(skin: Skin) -> u8 {
     let leather = skin.0.iter().enumerate().filter(|(_, t)| **t == HORSE_LEATHER_ARMOR).fold(0, |m, (i, _)| m | 1 << i);
     if leather != 0 {
         leather
+    } else if let Some(dyed) = land_air::tint_layers(skin) {
+        dyed
     } else if matches!(skin.0[0], SHEEP | LAMB) {
         0b0010
     } else {
@@ -470,14 +479,14 @@ fn nether_end_path(t: Tex) -> String {
     .into()
 }
 
-/// Shelf packing, tallest first (128, then 64, then 32, then 16): left to right,
+/// Shelf packing, tallest first (192, 128, 64, 32, then 16): left to right,
 /// a new shelf when a row is full. Computed at compile time.
 pub const fn pack() -> [[u16; 2]; COUNT] {
     let mut out = [[0u16; 2]; COUNT];
     let mut x = 0;
     let mut y = 0;
     let mut shelf = 0;
-    let heights = [128usize, 64, 32, 16];
+    let heights = [192usize, 128, 64, 32, 16];
     let mut pass = 0;
     while pass < heights.len() {
         let height = heights[pass];

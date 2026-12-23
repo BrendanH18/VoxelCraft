@@ -367,6 +367,18 @@ impl Game {
             {
                 look.apply(mount);
             }
+            // v1.14 Track 12: a land or air mob's variant, state and turn.
+            if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
+                && let Some(mob) = self.mobs.entities.mobs.last_mut()
+                && entity::land_air_look::valid(mob.kind, spec)
+                && let Some(turn) = entity::land_air_look::pose(mob, spec)
+                && turn != 0.0
+            {
+                self.mobs.entities.ensure_mob_ids();
+                if let Some(mob) = self.mobs.entities.mobs.last() {
+                    self.mobs.entities.still_turns.push((mob.uid, turn));
+                }
+            }
             // R11c: a tame cat sitting or lying, for the capture scenes.
             if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
                 && matches!(spec.as_str(), "sitting" | "lying")

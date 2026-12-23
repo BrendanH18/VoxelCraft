@@ -1044,7 +1044,10 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 // v1.12 Track 4: `kind,x,y,z[,baby],look`, a horse's,
                 // donkey's, mule's, undead horse's or llama's coat,
                 // markings, saddle, chest, armor or carpet.
-                let mount_look = |p: &str| entity::mounts::Look::parse(kind, p).is_some();
+                // v1.14 Track 12: a textured land or air mob's variant and
+                // state (`panda,x,y,z,brown:eating`).
+                let mount_look =
+                    |p: &str| entity::mounts::Look::parse(kind, p).is_some() || entity::land_air_look::valid(kind, p);
                 let armor = if villager && parts[4..].iter().any(|p| dressed(p)) {
                     // v1.0 gap Track 7e: a villager's type (with `baby`, a
                     // zombie villager's armor material or a held item).

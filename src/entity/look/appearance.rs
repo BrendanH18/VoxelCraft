@@ -89,6 +89,46 @@ fn fraction(v: &Value) -> f32 {
     v.as_f64().map_or(0.0, |n| n.clamp(0.0, 1.0) as f32)
 }
 
+/// v1.14 Track 12: what the textured land and air mobs show that the look
+/// didn't carry, each key only for its own kind and only while it shows.
+impl Mob {
+    fn write_land_air(&self, v: &mut Value) {
+        let a = self.animal.as_deref();
+        match self.kind {
+            // `Parrot.partyParrot`, by a jukebox the guest doesn't simulate.
+            MobKind::Parrot if a.is_some_and(|a| a.dancing) => v["dancing"] = json!(true),
+            // `Goat.lowerHeadTick`, as a fraction of its 20 ticks.
+            MobKind::Goat => {
+                if let Some(a) = a.filter(|a| a.ramming > 0.0) {
+                    v["lower"] = json!(a.ramming);
+                }
+            }
+            // What it holds to its mouth (`PandaHoldsItemLayer`).
+            MobKind::Panda => {
+                if let Some(stack) = a.and_then(|a| a.mouth) {
+                    v["snack"] = hand(stack);
+                }
+            }
+            MobKind::HappyGhast if self.happy_ghast.as_ref().is_some_and(|h| h.ropes) => v["ropes"] = json!(true),
+            _ => {}
+        }
+    }
+
+    fn apply_land_air(&mut self, v: &Value) {
+        if let Some(h) = &mut self.happy_ghast {
+            h.ropes = v["ropes"] == true;
+        }
+        let kind = self.kind;
+        let Some(a) = &mut self.animal else { return };
+        match kind {
+            MobKind::Parrot => a.dancing = v["dancing"] == true,
+            MobKind::Goat => a.ramming = fraction(&v["lower"]),
+            MobKind::Panda => a.mouth = read_hand(&v["snack"]),
+            _ => {}
+        }
+    }
+}
+
 impl Mob {
     pub(super) fn piglin_hands(&self) -> bool {
         matches!(self.kind, MobKind::Piglin | MobKind::PiglinBrute | MobKind::ZombifiedPiglin)
@@ -165,6 +205,7 @@ impl Mob {
                 }
             }
         }
+        self.write_land_air(v);
         if self.piglin_hands() {
             if let Some(stack) = self.main_hand() {
                 v["main"] = hand(stack);
@@ -230,6 +271,7 @@ impl Mob {
                 n.dancing = v["dancing"] == true;
             }
         }
+        self.apply_land_air(v);
         if self.piglin_hands() {
             // The actual main hand determines the weapon class, including
             // picked-up swords and axes classified as Weapon::Other.

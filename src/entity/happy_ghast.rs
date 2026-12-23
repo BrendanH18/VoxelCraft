@@ -72,6 +72,10 @@ pub struct State {
     pub(crate) brain: brain::Brain,
     /// Someone is aboard: the harness goggles are down (`HARNESS_GOGGLES_DOWN`).
     pub goggles_down: bool,
+    /// v1.14 Track 12: a mob or boat is leashed to it (`isLeashHolder`), so
+    /// a harnessed one is drawn with ropes. Never saved: worked out each
+    /// tick ([`Entities::tick_ghast_ropes`]).
+    pub ropes: bool,
     /// v1.2 Track 2c: an adult's goal selector ([`GOAL_SPECS`]), its full
     /// update count, and whether the adult's goals are registered
     /// (`adultGhastSetup`; a ghastling's `babyGhastSetup` removes them).
@@ -84,6 +88,27 @@ pub struct State {
     tempt_calm: i32,
     /// `LivingEntity.noJumpDelay`.
     no_jump_delay: i32,
+}
+
+impl Entities {
+    /// `Entity.isLeashHolder` for the happy ghasts, once the leads have
+    /// ticked.
+    pub(super) fn tick_ghast_ropes(&mut self) {
+        use super::leash::Leash;
+        if !self.mobs.iter().any(|m| m.happy_ghast.is_some()) {
+            return;
+        }
+        let led = self.mobs.iter().filter(|m| m.alive()).map(|m| m.leash);
+        let holders: Vec<u32> = led
+            .chain(self.minecarts.iter().map(|c| c.leash))
+            .filter_map(|l| if let Some(Leash::Mob(uid)) = l { Some(uid) } else { None })
+            .collect();
+        for m in &mut self.mobs {
+            if let Some(h) = &mut m.happy_ghast {
+                h.ropes = holders.contains(&m.uid);
+            }
+        }
+    }
 }
 
 /// v1.2 Track 2c: the adult's goals (`HappyGhast.registerGoals`).

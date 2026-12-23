@@ -128,6 +128,14 @@ impl Rig {
         r
     }
 
+    /// v1.14 Track 12: this pose on another table of the same bones (an
+    /// equipment layer's copy of the model, its boxes grown).
+    pub fn on(mut self, bones: &'static [Bone]) -> Self {
+        debug_assert_eq!(bones.len(), self.bones.len());
+        self.bones = bones;
+        self
+    }
+
     /// The bone's rotation about each axis, Java's `xRot`, `yRot`, `zRot`.
     pub fn x_rot(&mut self, i: usize, v: f32) {
         self.rot[i][0] = v;

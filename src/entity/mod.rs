@@ -57,6 +57,7 @@ pub mod holder;
 pub mod hostiles;
 pub mod illager;
 pub mod item;
+pub mod land_air_look;
 pub mod leash;
 mod lifecycle;
 pub mod lightning;
@@ -2014,6 +2015,9 @@ pub struct Entities {
     pub still: Option<DVec3>,
     /// v1.0 gap Track 8d: `--burning`: still mobs hold still on fire.
     pub still_burning: bool,
+    /// v1.14 Track 12: still mobs (by uid) turned away from that point, for
+    /// the captures that show their sides.
+    pub still_turns: Vec<(u32, f32)>,
     /// Updates since `still` was set, after which fliers hold still too.
     still_ticks: u32,
     /// v0.18 Track 6: this frame's shadow casters, kept to reuse the allocation.
@@ -2219,6 +2223,7 @@ impl Entities {
             mesh: model::EntityMesh::default(),
             still: None,
             still_burning: false,
+            still_turns: Vec::new(),
             still_ticks: 0,
             casters: Vec::new(),
             poses: Vec::new(),

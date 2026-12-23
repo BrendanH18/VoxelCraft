@@ -965,10 +965,6 @@ const STUCK_ARROW: [super::model::Cuboid; 4] = [
     cube([-0.2, -1.5, -10.8], [0.2, 1.5, -7.2], [235, 235, 235], 0),
 ];
 
-/// R18: a bee's stinger, `BeeStingerModel`'s two pixels across the point,
-/// in an original dark brown.
-const STINGER: [super::model::Cuboid; 1] = [cube([-0.25, -0.25, -1.0], [0.25, 0.25, 1.0], [52, 40, 30], 4)];
-
 /// R18: where `StuckInBodyLayer.submit` puts `count` items for the entity
 /// `seed`: for each, a random part ([`STUCK_PARTS`]) and its cube
 /// (`getRandomBodyPart`, `getRandomCube`), a random point in it (on the
@@ -1006,12 +1002,16 @@ fn draw_stuck(
     light: ([u8; 4], u8),
 ) {
     let s = PLAYER_SCALE / 16.0;
-    for (count, on_surface, model) in [(stuck.arrows, false, &STUCK_ARROW[..]), (stuck.stingers, true, &STINGER[..])] {
-        for (i, (part, at, toward)) in stuck_placements(stuck.seed, count, on_surface).into_iter().enumerate() {
+    for (count, stinger) in [(stuck.arrows, false), (stuck.stingers, true)] {
+        for (i, (part, at, toward)) in stuck_placements(stuck.seed, count, stinger).into_iter().enumerate() {
             let p = &parts[part];
             let point = p.pivot + p.rot * at;
             let turn = body * p.rot * Quat::from_rotation_arc(Vec3::Z, toward.normalize_or(Vec3::Z));
-            for c in model {
+            if stinger {
+                super::model::bee_stinger(out, origin + body * point * s, turn, s, light);
+                continue;
+            }
+            for c in &STUCK_ARROW {
                 let xf = |v: Vec3| origin + (body * point + turn * v) * s;
                 super::model::push_cuboid(out, c, &xf, turn, light, ([0.0; 3], 0.0), i as f32);
             }
@@ -1496,7 +1496,8 @@ mod tests {
         let arrows = mesh(crate::player::StuckInBody { arrows: 2, ..Default::default() });
         let stingers = mesh(crate::player::StuckInBody { stingers: 2, ..Default::default() });
         assert_eq!(arrows - none, 2 * STUCK_ARROW.len() * 36, "drawn on an invisible player too");
-        assert_eq!(stingers - none, 2 * STINGER.len() * 36);
+        // `BeeStingerModel`: two crossed planes, each a box of the texture.
+        assert_eq!(stingers - none, 2 * 2 * 36);
     }
 
     /// v1.0 R17b: Skin Customization: each part's outer layer is a box of

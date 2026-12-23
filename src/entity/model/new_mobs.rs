@@ -5,64 +5,6 @@
 //! `mob_skins::camel`.)
 use super::*;
 
-// ------------------------------------------------------------ happy ghast
-const GHAST_SKIN: Rgb = [238, 236, 232];
-const GHAST_SHADE: Rgb = [214, 212, 210];
-const GHAST_EYE: Rgb = [42, 40, 48];
-const GHAST_CHEEK: Rgb = [244, 178, 186];
-/// Marker colour the harness straps are drawn in; [`colour`] dyes it.
-const HARNESS: Rgb = [201, 0, 201];
-const HARNESS_TRIM: Rgb = [86, 64, 46];
-const LENS: Rgb = [120, 200, 230];
-/// A 4-block body over nine short tentacles, facing +Z.
-const GHAST_BODY: &[Cuboid] = &[
-    cube([-30., 12., -30.], [30., 64., 30.], GHAST_SKIN, 10),
-    cube([-30.2, 12., -30.2], [30.2, 14., 30.2], GHAST_SHADE, 8),
-    // Closed, smiling eyes and rosy cheeks on the front face.
-    cube([-14., 40., 30.], [-6., 42., 30.6], GHAST_EYE, 0),
-    cube([6., 40., 30.], [14., 42., 30.6], GHAST_EYE, 0),
-    cube([-20., 34., 30.], [-14., 37., 30.4], GHAST_CHEEK, 0),
-    cube([14., 34., 30.], [20., 37., 30.4], GHAST_CHEEK, 0),
-    cube([-4., 30., 30.], [4., 32., 30.6], GHAST_EYE, 0),
-];
-const GHAST_TENTACLE: &[Cuboid] = &[cube([-2., -12., -2.], [2., 0., 2.], GHAST_SHADE, 14)];
-/// The harness: a dyed saddle frame on top and side straps.
-const GHAST_HARNESS: &[Cuboid] = &[
-    cube([-31., 60., -31.], [31., 64.4, 31.], HARNESS, 18),
-    cube([-31., 20., -4.], [-30.4, 64., 4.], HARNESS, 18),
-    cube([30.4, 20., -4.], [31., 64., 4.], HARNESS, 18),
-    cube([-26., 64.4, -26.], [26., 65., 26.], HARNESS_TRIM, 22),
-];
-/// Goggles up on the forehead (no one aboard) or down over the eyes.
-const GOGGLES_UP: &[Cuboid] = &[
-    cube([-24., 50., 30.4], [24., 53., 31.2], HARNESS_TRIM, 10),
-    cube([-16., 49., 30.8], [-4., 55., 32.], LENS, 0),
-    cube([4., 49., 30.8], [16., 55., 32.], LENS, 0),
-];
-const GOGGLES_DOWN: &[Cuboid] = &[
-    cube([-24., 39., 30.4], [24., 42., 31.2], HARNESS_TRIM, 10),
-    cube([-16., 37., 30.8], [-4., 44., 32.], LENS, 0),
-    cube([4., 37., 30.8], [16., 44., 32.], LENS, 0),
-];
-const TENTACLES: [[f32; 2]; 9] =
-    [[-20., -20.], [0., -20.], [20., -20.], [-20., 0.], [0., 0.], [20., 0.], [-20., 20.], [0., 20.], [20., 20.]];
-
-pub(super) fn happy_ghast(m: &Mob, time: f32) -> Parts {
-    let mut p = parts![part(GHAST_BODY, [0.; 3], Quat::IDENTITY)];
-    for (i, [x, z]) in TENTACLES.into_iter().enumerate() {
-        // A slow sway, as `GhastModel.setupAnim`'s, kept level so the
-        // tips stay on the box's floor.
-        let sway = 1.5 * (time * 1.2 + i as f32 * 0.9).sin();
-        p.push(part(GHAST_TENTACLE, [x, 12., z + sway], Quat::IDENTITY));
-    }
-    if m.mount.as_ref().is_some_and(|s| s.slots[1].is_some()) && !m.baby {
-        p.push(part(GHAST_HARNESS, [0.; 3], Quat::IDENTITY));
-        let down = m.happy_ghast.as_ref().is_some_and(|h| h.goggles_down);
-        p.push(part(if down { GOGGLES_DOWN } else { GOGGLES_UP }, [0.; 3], Quat::IDENTITY));
-    }
-    p
-}
-
 // --------------------------------------------------------------- nautilus
 /// Marker colours the variants recolour: shell, stripe, body.
 const SHELL: Rgb = [222, 204, 172];
@@ -242,30 +184,19 @@ pub(super) fn nautilus(m: &Mob, time: f32) -> Parts {
     adult::pose(m, time)
 }
 
-/// Recolour the harness dye and nautilus variants.
+/// Recolour the nautilus variants.
 pub(super) fn colour(m: &Mob, c: &mut Cuboid) {
-    match m.kind {
-        MobKind::HappyGhast if c.color == HARNESS => {
-            c.color = m
-                .mount
-                .as_ref()
-                .and_then(|s| s.slots[1])
-                .and_then(|s| crate::content::harness::colour(s.item))
-                .map_or([200, 200, 200], |d| d.sheep_rgb());
-        }
-        MobKind::ZombieNautilus => {
-            // Temperate: grey-green rot. Warm (`zombie_nautilus_coral`): coral pink.
-            let warm = m.mount.as_ref().is_some_and(|s| s.variant == 1);
-            c.color = match (c.color, warm) {
-                (SHELL, false) => [150, 158, 128],
-                (SHELL, true) => [214, 128, 140],
-                (STRIPE, false) => [86, 104, 72],
-                (STRIPE, true) => [176, 64, 96],
-                (SOFT, _) => [104, 132, 96],
-                (other, _) => other,
-            };
-        }
-        _ => {}
+    if m.kind == MobKind::ZombieNautilus {
+        // Temperate: grey-green rot. Warm (`zombie_nautilus_coral`): coral pink.
+        let warm = m.mount.as_ref().is_some_and(|s| s.variant == 1);
+        c.color = match (c.color, warm) {
+            (SHELL, false) => [150, 158, 128],
+            (SHELL, true) => [214, 128, 140],
+            (STRIPE, false) => [86, 104, 72],
+            (STRIPE, true) => [176, 64, 96],
+            (SOFT, _) => [104, 132, 96],
+            (other, _) => other,
+        };
     }
 }
 

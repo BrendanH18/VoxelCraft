@@ -20,6 +20,7 @@ pub enum Layer {
 pub fn layer(t: Tex) -> Layer {
     let within = |first: Tex, n: Tex| (first..first + n).contains(&t);
     match t {
+        t if land_air::contains(t) => land_air::layer(t),
         VILLAGER | ZOMBIE_VILLAGER => Layer::Coat { baby: false },
         // The villagers' clothes, professions and badges.
         t if t < RABBIT => Layer::Over,
@@ -131,7 +132,7 @@ pub fn coat(kind: MobKind, baby: bool) -> Option<Tex> {
         K::Hoglin => (HOGLIN, Some(HOGLIN_BABY)),
         K::Zoglin => (ZOGLIN, Some(ZOGLIN_BABY)),
         K::Strider => (STRIDER, Some(STRIDER_BABY)),
-        _ => return None,
+        _ => land_air::coats(kind)?,
     };
     if baby { child } else { Some(adult) }
 }
@@ -178,16 +179,28 @@ mod tests {
     fn layers_follow_javas_paths() {
         for t in 0..COUNT as Tex {
             let path = java_path(t);
-            let over =
-                ["equipment/", "/type/", "/profession", "/baby/", "collar", "eyes", "overlay", "outer_layer", "wool"]
-                    .iter()
-                    .any(|s| path.contains(s));
+            const OVER: [&str; 12] = [
+                "equipment/",
+                "/type/",
+                "/profession",
+                "/baby/",
+                "collar",
+                "eyes",
+                "overlay",
+                "outer_layer",
+                "wool",
+                "stinger",
+                "ropes",
+                "crackiness",
+            ];
+            let over = OVER.iter().any(|s| path.contains(s));
+            let baby = path.ends_with("_baby") || path == "sniffer/snifflet";
             let want = if over {
                 Layer::Over
             } else if path.contains("markings") {
                 Layer::Marking { baby: path.ends_with("_baby") }
             } else {
-                Layer::Coat { baby: path.ends_with("_baby") }
+                Layer::Coat { baby }
             };
             assert_eq!(layer(t), want, "{path}");
         }

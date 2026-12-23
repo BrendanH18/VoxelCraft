@@ -724,12 +724,10 @@ macro_rules! parts {($($p:expr),* $(,)?) => {{let mut out=Parts::new();$(out.pus
 
 mod adult_feline;
 mod adult_rigs;
-mod allay;
 mod animals;
 mod aquatic;
 mod babies;
 mod baby_rigs;
-mod bee;
 mod breeze;
 mod camel_anim;
 mod captain_banner;
@@ -743,6 +741,7 @@ mod illager;
 mod keyframes;
 mod lectern_book;
 mod mob_skins;
+pub(crate) use mob_skins::bee::stinger as bee_stinger;
 mod new_mobs;
 mod passive;
 mod phantom;
@@ -913,14 +912,14 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
     }
     let rx = Quat::from_rotation_x;
     match m.kind {
-        MobKind::Bee => bee::pose(m, time, alpha),
+        MobKind::Bee => mob_skins::bee::bee(m, time, alpha, false),
         MobKind::Phantom => phantom::pose(m, time),
         MobKind::SkeletonHorse | MobKind::ZombieHorse | MobKind::Horse | MobKind::Donkey | MobKind::Mule => {
             mob_skins::equine::adult(m, time, alpha)
         }
         MobKind::Llama | MobKind::TraderLlama => mob_skins::llama::adult(m),
         MobKind::Camel | MobKind::CamelHusk => mob_skins::camel::adult(m, alpha),
-        MobKind::HappyGhast => new_mobs::happy_ghast(m, time),
+        MobKind::HappyGhast => mob_skins::happy_ghast::happy_ghast(m, time, m.is_baby()),
         MobKind::Wither => wither::pose(m, time),
         MobKind::Nautilus | MobKind::ZombieNautilus => new_mobs::nautilus(m, time),
         MobKind::SulfurCube => new_mobs::sulfur_cube(m),
@@ -942,22 +941,23 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         }
         MobKind::Vex => illager::vex(m, head, time),
         MobKind::Ravager => illager::ravager(m, head, alpha),
-        MobKind::Wolf | MobKind::Fox | MobKind::Parrot | MobKind::Rabbit | MobKind::Goat => {
-            animals::pose(m, time, alpha)
-        }
+        MobKind::Wolf | MobKind::Fox | MobKind::Rabbit => animals::pose(m, time, alpha),
+        // v1.14 Track 12: the land and air mobs, textured.
+        MobKind::Parrot => mob_skins::parrot::parrot(m, time, alpha),
+        MobKind::Goat => mob_skins::goat::goat(m, false),
         // v1.10 Track 4: `PigModel` (`ColdPigModel`), textured.
         MobKind::Pig => mob_skins::farm::pig(m),
         MobKind::Mooshroom => passive::mooshroom(m),
         MobKind::Bat => rigged::bat::pose(m, alpha),
         MobKind::Frog => passive::frog(m),
-        MobKind::PolarBear => passive::polar_bear(m),
-        MobKind::Panda => passive::panda(m, time),
+        MobKind::PolarBear => mob_skins::polar_bear::polar_bear(m, alpha, false),
+        MobKind::Panda => mob_skins::panda::panda(m, time, alpha, false),
         MobKind::Armadillo => adult_rigs::armadillo::pose(m, alpha),
         MobKind::CopperGolem => copper_golem::pose(m, time),
         MobKind::Sniffer => adult_rigs::sniffer::pose(m, alpha),
         MobKind::Warden => warden::pose(m, time),
         MobKind::Creaking => creaking::pose(m, time),
-        MobKind::Allay => allay::pose(m, time, alpha),
+        MobKind::Allay => mob_skins::allay::allay(m, time, alpha),
         MobKind::Breeze => breeze::pose(m, time, alpha),
         // v1.12 Track 3: the Nether's and the End's mobs, textured.
         MobKind::Endermite => mob_skins::ender::endermite(time),
@@ -1222,9 +1222,10 @@ pub fn build<'a>(
         // (Counted in whole ticks, as Java's `hurtTime` is.)
         let hurt = if (m.hurt / motion::TICK).round() > 0.0 || m.dying.is_some_and(|t| t > 0.0) { 1.0 } else { 0.0 };
         let light = [(m.sky_light.clamp(0.0, 1.0) * 255.0) as u8, 0, (hurt * 255.0) as u8, 0];
-        // v1.12 Track 3: `BlazeRenderer` and `MagmaCubeRenderer` light them
-        // at block light 15 (`getBlockLightLevel`).
-        let torch = if matches!(m.kind, MobKind::Blaze | MobKind::MagmaCube) {
+        // v1.12 Track 3: `BlazeRenderer`, `MagmaCubeRenderer` and (v1.14
+        // Track 12) `AllayRenderer` light them at block light 15
+        // (`getBlockLightLevel`).
+        let torch = if matches!(m.kind, MobKind::Blaze | MobKind::MagmaCube | MobKind::Allay) {
             255
         } else {
             (m.block_light.clamp(0.0, 1.0) * 255.0) as u8
@@ -1306,12 +1307,11 @@ pub fn build<'a>(
         passive::tongue(m, camera, out, (light, torch));
         let mut posed = pose(m, time, alpha as f32);
         aquatic::track_eye(m, camera, &mut posed);
-        let model_scale = animals::model_scale(m);
         // v1.0 gap track 6d: the allay's and the copper golem's items, as
         // their `ItemInHandLayer`s hold them.
         let grip_light = (f32::from(light[0]) / 255.0, f32::from(torch) / 255.0);
-        allay::held(m, &posed, origin, body, scale * model_scale, alpha as f32, grip_light, out);
-        copper_golem::cargo(m, &posed, origin, body, scale * model_scale, grip_light, out);
+        mob_skins::allay::held(m, &posed, origin, body, Vec3::splat(scale), alpha as f32, grip_light, out);
+        copper_golem::cargo(m, &posed, origin, body, Vec3::splat(scale), grip_light, out);
         // v1.0 R2: Invisibility hides the body (`LivingEntityRenderer.
         // isBodyVisible`); the eyes layers (`EyesLayer`: spiders' and
         // endermen's) draw anyway, as do the armor and held items drawn
@@ -1325,7 +1325,7 @@ pub fn build<'a>(
         let first_box = out.boxes.len();
         for (pi, p) in posed.iter().enumerate() {
             let rot = body * p.rot;
-            let xf = |v: Vec3| origin + body * ((p.pivot + p.rot * (p.stretch * v)) * model_scale) * scale / 16.0;
+            let xf = |v: Vec3| origin + body * (p.pivot + p.rot * (p.stretch * v)) * scale / 16.0;
             // v0.18 Track 6: the part's map and shades, once for all its boxes.
             let frame = (!out.flat).then(|| BoxFrame::new(&xf, rot));
             // Endermen's and spiders' eyes glow at full brightness
@@ -1349,7 +1349,6 @@ pub fn build<'a>(
                 {
                     cuboid = cuboid.with(p);
                 }
-                fox_model::colour(m, &mut cuboid);
                 if matches!(m.kind, MobKind::Villager | MobKind::WanderingTrader | MobKind::ZombieVillager) {
                     villager_outfit::colour(m, &mut cuboid);
                 }
@@ -1400,6 +1399,8 @@ pub fn build<'a>(
                         _ if p.skin.textures().any(|t| t == skins::HORSE_LEATHER_ARMOR) => {
                             mob_skins::equine::leather_dye(m)
                         }
+                        // v1.14 Track 12: a cat's collar, dyed wolf armour.
+                        _ if skins::land_air::tint_layers(p.skin).is_some() => mob_skins::layer_dye(m),
                         _ => [255; 3],
                     };
                 }
@@ -1579,6 +1580,10 @@ pub fn build<'a>(
             && let Some(stack) = m.main_hand()
         {
             fox_model::held_item(out, m, stack, &posed[0], origin, body, scale, (light, torch), alpha as f32);
+        }
+        // v1.14 Track 12: `PandaHoldsItemLayer`, what a sitting panda eats.
+        if m.kind == MobKind::Panda {
+            mob_skins::panda::held(out, m, time, alpha as f32, origin, body, scale, (light, torch));
         }
         if m.kind == MobKind::SulfurCube {
             // v1.3 Track 1 (PRO-06): `SulfurCubeRenderer`'s `CustomHeadLayer`
