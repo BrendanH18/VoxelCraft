@@ -3,8 +3,11 @@
 //! with (`MinecraftServer.setupDebugLevel`), its entities, and that it is
 //! frozen each time it opens (`createLevels`).
 
+use glam::DVec3;
+
 use super::Game;
 use crate::simulation::difficulty::Difficulty;
+use crate::world::debug_world::{FOOTHOLD, SPAWN};
 use crate::world::world_type::WorldKind;
 use voxelcraft::rules::GameMode;
 
@@ -17,6 +20,15 @@ impl Game {
     /// Whether this is a world of Debug Mode, in any of its dimensions.
     pub(super) fn is_debug_world(&self) -> bool {
         self.world.generator.options().kind == WorldKind::Debug
+    }
+
+    /// Where a player in `mode` arrives in a debug world. Java's search for a
+    /// place finds its floor of barriers at y 60 or the grid. There is no
+    /// floor here yet, and whoever fell from the spawn would die again and
+    /// again, so all but spectators stand on the grid.
+    pub(super) fn debug_arrival(&self, mode: GameMode) -> Option<DVec3> {
+        let at = if mode == GameMode::Spectator { SPAWN.as_dvec3() + DVec3::new(0.5, 0.0, 0.5) } else { FOOTHOLD };
+        self.world.generator.is_debug().then_some(at)
     }
 
     /// Sets up a debug world as it opens. A LAN guest has the host's.

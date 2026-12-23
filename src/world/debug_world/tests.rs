@@ -32,7 +32,7 @@ fn the_grid_is_as_large_as_javas() {
     let shown: std::collections::BTreeSet<u16> = grid().states.iter().map(|b| b.0).collect();
     assert!(shown.len() > 8_000, "{} states", shown.len());
     let missing: Vec<_> = blocks().filter(|id| crate::commands::blocks::java_states(id).all(|b| b.is_none())).collect();
-    assert!(missing.contains(&"barrier"));
+    assert!(missing.contains(&"barrier"), "with barriers, the floor at y 60 and `debug_arrival` can be Java's");
     // Blocks have a place each whether the game has them or not.
     eprintln!(
         "{} cells of {} hold a block; {} blocks missing: {missing:?}",
@@ -89,6 +89,7 @@ fn states_stand_where_java_has_them() {
     // Only odd cells, and only this one layer.
     let stone = cell(1);
     assert_eq!(stone, IVec3::new(1, 70, 3));
+    assert_eq!(FOOTHOLD.floor().as_ivec3(), stone + IVec3::Y);
     for beside in [IVec3::X, IVec3::Z, IVec3::NEG_X, IVec3::NEG_Z, IVec3::Y, IVec3::NEG_Y] {
         assert_eq!(at(&g, stone + beside), Block::AIR);
     }

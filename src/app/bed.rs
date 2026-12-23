@@ -313,6 +313,7 @@ impl Game {
             super::lan::PlayerRef::Host => Some(&mut self.session),
             super::lan::PlayerRef::Agent(name) => self.agents.players.get_mut(name).map(|b| &mut b.agent.session),
         };
+        let mode = session.as_ref().map_or(self.default_mode, |s| s.mode);
         let personal = session.map(|s| s.personal_spawn(&self.world));
         let missing = personal.as_ref().is_some_and(|p| p.missing_bed);
         if let Some(p) = personal
@@ -320,13 +321,20 @@ impl Game {
         {
             return (position, p.yaw, missing);
         }
-        (self.world_spawn_point(), voxelcraft::session::DEFAULT_SPAWN_YAW, missing)
+        (self.world_spawn_point(mode), voxelcraft::session::DEFAULT_SPAWN_YAW, missing)
     }
 
-    /// The world spawn, found as Java's `PlayerSpawnFinder` does within the
-    /// `spawnRadius` rule (the world border and a world default of Adventure
-    /// are not modelled).
-    pub(super) fn world_spawn_point(&self) -> DVec3 {
+    /// The world spawn for a player in `mode`, found as Java's
+    /// `PlayerSpawnFinder` does within the `spawnRadius` rule (the world
+    /// border and a world default of Adventure are not modelled). In a world
+    /// whose default is Spectator it is the very block.
+    pub(super) fn world_spawn_point(&self, mode: voxelcraft::rules::GameMode) -> DVec3 {
+        if let Some(at) = self.debug_arrival(mode) {
+            return at;
+        }
+        if self.default_mode == voxelcraft::rules::GameMode::Spectator {
+            return self.world_spawn.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+        }
         let radius = self.gamerules.int("respawn_radius");
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
         let generator = &self.world.generator;

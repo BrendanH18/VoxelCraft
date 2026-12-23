@@ -22,6 +22,8 @@ use super::chunk::{CHUNK_SIZE_I, ChunkData};
 pub const SPAWN: IVec3 = IVec3::new(0, 80, 0);
 /// `DebugLevelSource.HEIGHT`, the grids' height.
 pub const GRID_Y: i32 = 70;
+/// On top of the grid's first block that isn't air, stone at 1, 70, 3.
+pub const FOOTHOLD: DVec3 = DVec3::new(1.5, GRID_Y as f64 + 1.0, 3.5);
 /// The entity grid's blocks from one to the next.
 const ENTITY_STEP: i32 = 8;
 

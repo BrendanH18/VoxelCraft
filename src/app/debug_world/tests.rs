@@ -138,6 +138,15 @@ fn a_servers_debug_world_starts_in_spectator_mode() {
     drop(guest);
     drop(host.lan.host.take());
     drop(host);
-    let host = open();
+    let mut host = open();
     assert_eq!((host.default_mode, host.tick_rate.frozen()), (GameMode::Creative, true));
+    // Without Java's barriers under them, those with a body start on the
+    // grid, and come back there.
+    let _guest = f.guest(&mut host, "Bo", Arc::new(Installed::none()));
+    let bo = &host.agents.players["Bo"].agent.session;
+    assert_eq!((bo.mode, bo.player.pos), (GameMode::Creative, DVec3::new(1.5, 71.0, 3.5)));
+    let who = crate::app::lan::PlayerRef::Agent("Bo".into());
+    assert_eq!(host.respawn_point_of(&who).0, DVec3::new(1.5, 71.0, 3.5));
+    host.run_console_command("gamemode spectator Bo");
+    assert_eq!(host.respawn_point_of(&who).0, DVec3::new(0.5, 80.0, 0.5));
 }
