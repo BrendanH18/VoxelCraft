@@ -590,9 +590,15 @@ impl Game {
         use voxelcraft::simulation::damage::Cause;
         // v1.0 R2: Poison (magic) and Wither through the full hurt path,
         // first, as the rule tick's effects came first before.
-        for (damage, cause) in
-            [(hurts.poison, Cause::MAGIC), (hurts.wither, Cause::WITHER), (hurts.magic, Cause::MAGIC)]
-        {
+        // v1.14 Track 3: after the void and a smothering block, which
+        // `LivingEntity.baseTick` checks before its effects.
+        for (damage, cause) in [
+            (hurts.void, Cause::OUT_OF_WORLD),
+            (hurts.in_wall, Cause::IN_WALL),
+            (hurts.poison, Cause::MAGIC),
+            (hurts.wither, Cause::WITHER),
+            (hurts.magic, Cause::MAGIC),
+        ] {
             if damage > 0.0 {
                 let before = self.session.vitals.health;
                 self.damage_player_armored(damage, cause);
@@ -647,6 +653,8 @@ impl Game {
             (hurts.fire, Cause::IN_FIRE),
             (hurts.hot_floor, Cause::HOT_FLOOR),
             (hurts.campfire, Cause::CAMPFIRE),
+            (hurts.cactus, Cause::CACTUS),
+            (hurts.berries, Cause::SWEET_BERRY_BUSH),
             (hurts.burn, Cause::ON_FIRE),
             (hurts.starve, Cause::STARVE),
         ] {

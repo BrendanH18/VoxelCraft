@@ -244,7 +244,11 @@ impl Game {
         let Some(mut bot) = self.agents.players.remove(name) else { return };
         bot.agent.leave_level(&mut self.mobs.entities);
         self.lan.forget_menu(name);
-        bot.agent.session.vitals.reset_fall();
+        bot.agent.session.vitals.depart(match route {
+            TripRoute::Portal(Route::Nether(_) | Route::NetherAt(..)) => self.gamerules.nether_portal_keeps_fall(),
+            TripRoute::At { .. } => true,
+            _ => false,
+        });
         bot.dimension = Some(to);
         // Saved where it is going while it waits.
         let waiting_at = match route {
@@ -339,7 +343,7 @@ impl Game {
             p.yaw += turn;
         }
         bot.agent.previous_pos = pos;
-        bot.agent.session.vitals.reset_fall();
+        bot.agent.session.vitals.arrive_at(pos.y);
         bot.portal.arrived();
         bot.screen_respawn = route == TripRoute::Respawn && bot.agent.session.vitals.is_dead();
         let name = trip.name;
@@ -520,7 +524,7 @@ impl Game {
             bot.agent.session.stop_riding(&mut self.mobs.entities);
             bot.agent.session.player.pos = at;
             bot.agent.previous_pos = at;
-            bot.agent.session.vitals.reset_fall();
+            bot.agent.session.vitals.reset_fall_at(at.y);
         }
         self.place_portal_ticket(at.floor().as_ivec3());
         true

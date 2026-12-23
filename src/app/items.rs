@@ -115,7 +115,7 @@ impl Game {
             self.session.stop_riding(&mut self.mobs.entities);
             self.session.player.pos = pos;
             self.session.player.vel = DVec3::ZERO;
-            self.session.vitals.reset_fall();
+            self.session.vitals.reset_fall_at(pos.y);
             self.previous_eye = self.session.player.eye();
             self.damage_player(crate::entity::pearl::DAMAGE, voxelcraft::simulation::damage::Cause::ENDER_PEARL);
         } else if let Some(bot) = self.agents.by_id_mut(owner)

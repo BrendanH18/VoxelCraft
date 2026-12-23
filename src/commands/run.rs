@@ -863,7 +863,7 @@ impl Server<'_> {
                 if !s.player.fall_flying {
                     s.player.vel.y = 0.0;
                 }
-                s.vitals.reset_fall();
+                s.vitals.arrive_at(pos.y);
                 if let Some([yaw, pitch]) = rotation {
                     (s.player.yaw, s.player.pitch) = from_java_rotation(yaw, pitch);
                 }

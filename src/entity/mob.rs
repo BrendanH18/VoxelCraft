@@ -2424,6 +2424,18 @@ impl Mob {
 
     /// [`Mob::refuses_hit`] without the mods.
     pub(super) fn refuses_hit_itself(&self, amount: f32) -> bool {
+        use crate::simulation::damage::DamageTag;
+        // v1.14 Track 3: `#bypasses_invulnerability` (the void) gets past
+        // everything but the hurt cooldown.
+        if self.hit_cause.is_some_and(|c| c.is(DamageTag::BypassesInvulnerability)) {
+            return !self.alive() || self.cooldown_refuses(amount);
+        }
+        // `LivingEntity.hurtServer`: Fire Resistance refuses `#is_fire`.
+        if self.effects.has(crate::simulation::effects::Effect::FireResistance)
+            && self.hit_cause.is_some_and(|c| c.is(DamageTag::IsFire))
+        {
+            return true;
+        }
         // v0.16 Track C: `WitherBoss.hurtServer` refuses everything while it
         // charges, and arrows (`AbstractArrow`, tridents too) once its armor
         // is up at half health.
@@ -2613,10 +2625,17 @@ impl Mob {
         let source = self.hit_player.take();
         let blow = self.blow.take();
         let striker = self.striker.take();
+        use crate::simulation::damage::DamageTag;
+        let is = |tag| self.hit_cause.is_some_and(|c| c.is(tag));
+        // v1.14 Track 3: the void passes every invulnerability, armor of any
+        // kind, wolf armor and Resistance.
+        let unstoppable = is(DamageTag::BypassesInvulnerability);
+        let pierces = is(DamageTag::BypassesArmor);
+        let skips_wolf_armor = bypass_wolf_armor || is(DamageTag::BypassesWolfArmor);
         // A trap's `setInvulnerableTime(60)` sets `Entity.invulnerableTime`
         // (not the hurt cooldown): `isInvulnerableToBase` refuses ordinary
         // damage until it runs out.
-        if let Some(s) = self.creaking.as_mut().filter(|s| s.home.is_some()) {
+        if let Some(s) = self.creaking.as_mut().filter(|s| s.home.is_some() && !unstoppable) {
             if attacked && s.hit_cooldown <= 0.0 {
                 s.hit = self.player_hit_left > 0.0;
                 s.hit_cooldown = 0.4;
@@ -2626,7 +2645,7 @@ impl Mob {
             }
             return false;
         }
-        if self.undead_mount.protection > 0. {
+        if self.undead_mount.protection > 0. && !unstoppable {
             return false;
         }
         let amount =
@@ -2686,11 +2705,14 @@ impl Mob {
         let amount = match &mut self.shulker {
             Some(s) => {
                 s.hurt = true;
-                crate::simulation::survival::armor_reduce_with(amount, s.armor(), 0.0, self.armor_effectiveness)
+                let armor = if pierces { 0 } else { s.armor() };
+                crate::simulation::survival::armor_reduce_with(amount, armor, 0.0, self.armor_effectiveness)
             }
             None => amount,
         };
-        let amount = if self.kind == MobKind::MagmaCube {
+        let amount = if pierces {
+            amount
+        } else if self.kind == MobKind::MagmaCube {
             crate::simulation::survival::armor_reduce_with(amount, self.size as u32 * 3, 0.0, self.armor_effectiveness)
         } else if self.kind == MobKind::Wither && !bypass_wolf_armor {
             // `WitherBoss.createAttributes`: 4 armor points.
@@ -2724,7 +2746,7 @@ impl Mob {
                 a.sitting = false;
             }
         }
-        let amount = if bypass_wolf_armor { amount } else { self.absorb_wolf_armor(amount, rng) };
+        let amount = if skips_wolf_armor { amount } else { self.absorb_wolf_armor(amount, rng) };
         // Horse armor's BODY attributes: armor points and toughness.
         let body = self.mount.as_ref().and_then(|s| s.slots[1]).map(|s| s.item);
         let armor = body.map_or(0, super::mounts::armor_points);
@@ -2747,7 +2769,8 @@ impl Mob {
             _ => amount,
         };
         let before_resist = amount;
-        let amount = amount * self.effects.resistance_factor();
+        let resisted = !cause.is_some_and(|c| c.is(DamageTag::BypassesResistance));
+        let amount = if resisted { amount * self.effects.resistance_factor() } else { amount };
         self.last_resisted = (before_resist - amount).max(0.0);
         let amount = match cause {
             Some(cause) if !bypass_wolf_armor => crate::enchant::protect(amount, &self.worn_stacks(), cause),
@@ -2848,6 +2871,13 @@ impl Mob {
             MobKind::Fox => !self.fox.as_ref().is_some_and(|s| s.defending),
             k => !k.is_hostile(),
         };
+        // v1.14 Track 3: a block round the head, a berry bush and the void
+        // are in no panic tag.
+        let scared = scared
+            && !cause.is_some_and(|c| {
+                use crate::simulation::damage::DamageType as T;
+                matches!(c.kind, T::InWall | T::SweetBerryBush | T::OutOfWorld | T::Campfire)
+            });
         if scared {
             if let Some(s) = &mut self.frog {
                 s.tongue = None;
@@ -3774,6 +3804,9 @@ impl Mob {
 
         let (health, provoked) = (self.health, self.provoked);
         let alive = self.alive();
+        // v1.14 Track 3: the void, suffocation, cacti, berry bushes, magma
+        // and campfires.
+        self.touch_hazards(world, self.pos - tick_start, rng);
         self.burn(dtf, world, ctx, rng);
         // v1.9 Track 3: `LivingEntity.aiStep`'s freeze, after the block
         // effects (`CLEAR_FREEZE` in `burn`).

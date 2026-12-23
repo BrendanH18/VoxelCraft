@@ -17,8 +17,6 @@
 //!   which the evaluator then rejects as an over-long fall).
 //! - Entity collision boxes (boats, shulkers) and the world border are not
 //!   part of `hasCollisions`; block collision is.
-//! - Blocks VoxelCraft lacks (campfires, cauldrons) have no path types of
-//!   their own.
 //!
 //! v1.9 Track 7: the per-block types the Java 26.4 `pathfinding/*` block
 //! tags give (open, drop_down, powder_snow, rails, damaging, leaves,
@@ -35,7 +33,7 @@ use crate::datapack::active;
 use crate::datapack::game_tags::BlockTag;
 use crate::physics::{self, BlockSource};
 use crate::world::block::{Block, RenderKind, STATE_CAPACITY, Shaped};
-use crate::world::chunk::{WORLD_MAX_Y, WORLD_MIN_Y};
+use crate::world::chunk::WORLD_MAX_Y;
 
 /// The evaluator and navigation selected by a mob's Java `createNavigation`.
 /// These are transient capabilities, never saved identifiers.
@@ -357,8 +355,13 @@ fn classify(b: Block, tagged: &FxHashMap<&str, PathType>) -> PathType {
     if b.is_lava() {
         return PathType::Lava;
     }
-    // `NodeEvaluator.isBurningBlock`: fire, lava, magma (and lit campfires).
-    if b.is_fire() || name == "magma block" {
+    // `NodeEvaluator.isBurningBlock`: fire, lava, magma, lit campfires and
+    // (v1.14 Track 3, both of these) lava cauldrons.
+    if b.is_fire()
+        || name == "magma block"
+        || crate::world::utilities::campfire_of(b).is_some_and(|c| c.lit)
+        || crate::world::utilities::cauldron_of(b) == Some(crate::world::utilities::Contents::Lava)
+    {
         return PathType::Fire;
     }
     match b.shaped() {
@@ -453,7 +456,7 @@ fn full_collision(b: Block) -> bool {
 /// cells classified by what lies under and beside them.
 pub fn static_type<W: BlockSource + ?Sized>(world: &W, p: IVec3) -> PathType {
     let t = state_type(world.block(p));
-    if t != PathType::Open || p.y < WORLD_MIN_Y + 1 {
+    if t != PathType::Open || p.y < world.min_y() + 1 {
         return t;
     }
     match state_type(world.block(p - IVec3::Y)) {
@@ -658,7 +661,7 @@ impl<'a, W: BlockSource + ?Sized> Search<'a, W> {
             return static_type(self.world, p);
         }
         let mut t = raw;
-        if t == PathType::Open && p.y > WORLD_MIN_Y {
+        if t == PathType::Open && p.y > self.world.min_y() {
             t = match state_type(self.world.block(p - IVec3::Y)) {
                 PathType::Fire | PathType::Lava => PathType::Fire,
                 PathType::Damaging => PathType::Damaging,
@@ -826,7 +829,7 @@ impl<'a, W: BlockSource + ?Sized> Search<'a, W> {
             y = (pos.y + 0.5).floor() as i32;
         } else {
             let mut probe = (pos.y + 1.0).floor() as i32;
-            while probe > WORLD_MIN_Y {
+            while probe > self.world.min_y() {
                 y = probe;
                 probe -= 1;
                 let below = at(self, probe);
@@ -872,7 +875,7 @@ impl<'a, W: BlockSource + ?Sized> Search<'a, W> {
 
     /// Swim/fly accepted nodes retain Java's repeated cost-to-max increments.
     fn volume_node(&mut self, p: IVec3) -> Option<u32> {
-        if !(WORLD_MIN_Y..WORLD_MAX_Y).contains(&p.y) {
+        if !(self.world.min_y()..WORLD_MAX_Y).contains(&p.y) {
             return None;
         }
         let t = self.cached_type(p);
@@ -1124,7 +1127,7 @@ impl<'a, W: BlockSource + ?Sized> Search<'a, W> {
 
     fn first_non_water_below(&mut self, p: IVec3, mut best: Option<u32>) -> Option<u32> {
         let mut y = p.y - 1;
-        while y > WORLD_MIN_Y {
+        while y > self.world.min_y() {
             let q = IVec3::new(p.x, y, p.z);
             let t = self.cached_type(q);
             if t != PathType::Water {
@@ -1138,7 +1141,7 @@ impl<'a, W: BlockSource + ?Sized> Search<'a, W> {
 
     fn first_ground_below(&mut self, p: IVec3) -> u32 {
         let mut y = p.y - 1;
-        while y >= WORLD_MIN_Y {
+        while y >= self.world.min_y() {
             let q = IVec3::new(p.x, y, p.z);
             if p.y - y > self.caps.max_fall {
                 return self.blocked_node(q);
@@ -1398,10 +1401,10 @@ pub fn surface_target<W: BlockSource + ?Sized>(world: &W, mut p: IVec3) -> IVec3
     let solid = |p: IVec3| world.block(p).is_none_or(|b| b.is_solid());
     if air(p) {
         let mut q = p - IVec3::Y;
-        while q.y >= WORLD_MIN_Y && air(q) {
+        while q.y >= world.min_y() && air(q) {
             q -= IVec3::Y;
         }
-        if q.y >= WORLD_MIN_Y {
+        if q.y >= world.min_y() {
             return q + IVec3::Y;
         }
         q.y = p.y + 1;
@@ -1538,7 +1541,7 @@ impl Navigation {
         let target = if caps.evaluator == Evaluator::Walk { surface_target(world, target) } else { target };
         self.evaluator = caps.evaluator;
         self.height = caps.height;
-        if mover.pos.y < WORLD_MIN_Y as f64 || !caps.evaluator.can_update(mover, caps.can_float) {
+        if mover.pos.y < f64::from(world.min_y()) || !caps.evaluator.can_update(mover, caps.can_float) {
             return None;
         }
         if let Some(path) = &self.path

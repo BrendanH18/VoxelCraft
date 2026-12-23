@@ -172,7 +172,7 @@ impl Mob {
             // world, its home and a stable destination (a block flying
             // navigation can stand on).
             let p = (m.pos + d.as_dvec3()).floor().as_ivec3();
-            if !(crate::world::chunk::WORLD_MIN_Y..=319).contains(&p.y) || !m.within_home(p) || !Self::solid_at(w, p) {
+            if !(w.min_y()..=319).contains(&p.y) || !m.within_home(p) || !Self::solid_at(w, p) {
                 return None;
             }
             // `moveUpToAboveSolid(pos, nextInt(3) + 1)`.
@@ -219,7 +219,7 @@ impl Mob {
         self.best_of_ten(w, ctx, rng, |m, rng| {
             let d = Self::direction_within(rng, h, v, flying, view, std::f64::consts::FRAC_PI_2)?;
             let p = (m.pos + d.as_dvec3()).floor().as_ivec3();
-            if !(crate::world::chunk::WORLD_MIN_Y..=319).contains(&p.y) || !m.within_home(p) {
+            if !(w.min_y()..=319).contains(&p.y) || !m.within_home(p) {
                 return None;
             }
             // `moveUpOutOfSolid`.

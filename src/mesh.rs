@@ -317,10 +317,6 @@ pub struct MeshInput {
     /// Where `light` is still to be read from, for a job queued on the main
     /// thread; [`MeshInput::resolve_light`] fills it on the worker.
     pub light_sources: Option<Box<crate::world::LightSources>>,
-    /// World Y of the chunk's lowest block.
-    pub base_y: i32,
-    /// The dimension's lowest block y: missing chunks below it are bedrock.
-    pub min_y: i32,
     /// v1.2 Track 9: the biome colour ids
     /// ([`crate::world::biome_tint`]) of the 3 × 3 chunk columns around the
     /// chunk, index `(dx + 1) + (dz + 1) * 3`, each indexed
@@ -429,9 +425,10 @@ impl Default for Region {
 }
 
 impl Region {
-    /// Copies blocks from the neighbourhood. Missing neighbours are air
-    /// above the world and bedrock below `min_y`.
-    fn fill(&mut self, n: &Neighborhood, base_y: i32, min_y: i32) {
+    /// Copies blocks from the neighbourhood. Missing neighbours are air:
+    /// the cells above the world, and (v1.14 Track 3) the void below it, so
+    /// the bottom row shows its underside from down there.
+    fn fill(&mut self, n: &Neighborhood) {
         // Per axis: (neighbour offset index, first local coord, first region coord, len).
         let spans = [
             (0usize, CHUNK_SIZE - MARGIN, 0usize, MARGIN),
@@ -451,10 +448,7 @@ impl Region {
                                     let src = crate::world::chunk::index(lx0, ly0 + y, lz0 + z);
                                     data.copy_row(src, dst);
                                 }
-                                None => {
-                                    let wy = base_y + (ry0 + y) as i32 - MARGIN as i32;
-                                    dst.fill(if wy < min_y { Block::BEDROCK } else { Block::AIR });
-                                }
+                                None => dst.fill(Block::AIR),
                             }
                         }
                     }
@@ -1592,7 +1586,7 @@ fn emit(mut light: u32, mut extra: u32, level: u32) -> (u32, u32) {
 /// Lights and meshes one chunk.
 pub fn build(input: &MeshInput, region: &mut Region) -> MeshData {
     debug_assert!(input.light_sources.is_none(), "mesh input light not resolved");
-    region.fill(&input.neighbors, input.base_y, input.min_y);
+    region.fill(&input.neighbors);
     for c in &input.models {
         let (x, y, z) = (c.x as usize + MARGIN, c.y as usize + MARGIN, c.z as usize + MARGIN);
         region.blocks[ridx(x, y, z)] = Block::AIR;

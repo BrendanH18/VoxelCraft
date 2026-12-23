@@ -190,6 +190,11 @@ impl XpOrb {
         // Java's drag: 0.98 per tick, and ground friction sideways.
         let side = if hit.on_ground { 0.6f64 * 0.98 } else { 0.98 }.powf(ticks);
         self.vel *= DVec3::new(side, 0.98f64.powf(ticks), side);
+        // v1.14 Track 3: a cactus wears it away as it does an item.
+        let (min, max) = SHAPE.aabb(self.pos);
+        if crate::world::hazards::touching(world, min, max).cactus && !self.hurt(1.0) {
+            return false;
+        }
         !physics::below_world(world, self.pos)
     }
 

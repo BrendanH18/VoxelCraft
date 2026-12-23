@@ -864,7 +864,7 @@ impl Game {
                     bot.agent.session.player.pos = beside;
                     bot.agent.previous_pos = beside;
                     bot.agent.session.player.vel = DVec3::ZERO;
-                    bot.agent.session.vitals.reset_fall();
+                    bot.agent.session.vitals.reset_fall_at(beside.y);
                 }
                 _ => {}
             }
@@ -968,7 +968,7 @@ impl Game {
             bot.agent.session.player.pos = to.unwrap_or(self.session.player.pos + DVec3::new(2.0, 0.0, 0.0));
             bot.agent.previous_pos = bot.agent.session.player.pos;
             bot.agent.session.player.vel = DVec3::ZERO;
-            bot.agent.session.vitals.reset_fall();
+            bot.agent.session.vitals.reset_fall_at(bot.agent.previous_pos.y);
             bot.agent.remaining = 0;
             bot.agent.session.sleeping = None;
             if let Some(reply) = bot.reply.take() {

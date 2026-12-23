@@ -425,7 +425,7 @@ impl Mob {
         events: &mut Vec<EntityEvent>,
     ) -> (Option<DVec3>, f64) {
         // No column has a path above or below the world.
-        let (low, high) = (f64::from(crate::world::chunk::WORLD_MIN_Y), 320.0);
+        let (low, high) = (f64::from(world.min_y()), 320.0);
         let goal = DVec3::new(goal.x, goal.y.clamp(low, high), goal.z);
         let goal = self.pos + (goal - self.pos).clamp_length_max(AHEAD);
         if self.kind.is_cube() {

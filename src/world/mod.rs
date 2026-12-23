@@ -89,6 +89,7 @@ mod gen_cache;
 // v1.9 Track 1: the ice, snow brick and calcite building blocks.
 pub mod geode;
 pub(crate) mod growth;
+pub mod hazards;
 pub mod heavy_core;
 mod honey;
 pub mod ice_blocks;
@@ -2346,8 +2347,6 @@ impl World {
             neighbors,
             light: Box::new([0; REGION_VOLUME]),
             light_sources: Some(Box::new(sources)),
-            base_y: pos.y * CHUNK_SIZE_I,
-            min_y: self.min_y(),
             tints,
             blend: self.biome_blend,
             models,

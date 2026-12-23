@@ -47,7 +47,7 @@ const NEVER: [&str; 4] = ["mangrove_roots", "glass", "tinted_glass", "moving_pis
 const ALWAYS: [&str; 4] = ["farmland", "soul_sand", "dirt_path", "mud"];
 
 fn class(b: Block) -> u8 {
-    use super::utilities::campfire::campfire_of;
+    use super::utilities::campfire_of;
     let id = crate::commands::blocks::state_java_id(b);
     let is = |name: &str| id == Some(name);
     let mut out = 0;
@@ -63,7 +63,7 @@ fn class(b: Block) -> u8 {
     let never = id.is_some_and(|n| {
         NEVER.contains(&n) || n.ends_with("_leaves") || n.ends_with("_stained_glass") || n.ends_with("copper_grate")
     });
-    if super::shulker_box::owns(b.0) && b.is_solid() {
+    if super::shulker_box::owns(b.0) {
         out |= LID;
     } else if id.is_some_and(|n| ALWAYS.contains(&n)) {
         out |= SMOTHERS;
@@ -139,8 +139,7 @@ pub fn in_wall<W: BlockSource + ?Sized>(world: &W, eye: DVec3, width: f64) -> bo
 /// The cells a box is in.
 fn cells(min: DVec3, max: DVec3) -> impl Iterator<Item = IVec3> {
     let (lo, hi) = (min.floor().as_ivec3(), max.floor().as_ivec3());
-    (lo.y..=hi.y)
-        .flat_map(move |y| (lo.z..=hi.z).flat_map(move |z| (lo.x..=hi.x).map(move |x| IVec3::new(x, y, z))))
+    (lo.y..=hi.y).flat_map(move |y| (lo.z..=hi.z).flat_map(move |z| (lo.x..=hi.x).map(move |x| IVec3::new(x, y, z))))
 }
 
 /// What a body's box is in (`Entity.checkInsideBlocks`).
@@ -182,9 +181,9 @@ pub fn touching<W: BlockSource + ?Sized>(world: &W, min: DVec3, max: DVec3) -> C
 }
 
 /// `SweetBerryBushBlock.entityInside`: the bush pricks a body that moved at
-/// least 0.003 along X or Z this tick.
-pub fn pricks(moved: DVec3) -> bool {
-    moved.x.abs() >= f64::from(0.003_f32) || moved.z.abs() >= f64::from(0.003_f32)
+/// least this far along X or Z this tick.
+pub fn pricks(moved: f64) -> bool {
+    moved >= f64::from(0.003_f32)
 }
 
 /// `MagmaBlock.stepOn` for a body standing with its feet at `feet`: the

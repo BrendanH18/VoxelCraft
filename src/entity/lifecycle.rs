@@ -1099,8 +1099,9 @@ impl Entities {
                 return true;
             }
             let alive = item.update_among(dt, world, &solids);
-            // Burnt, not despawned: a bundle spills what it holds.
-            if !alive && item.age < item::LIFETIME {
+            // Burnt or pricked to bits, not despawned or lost to the void: a
+            // bundle spills what it holds (`ItemStack.onDestroyed`).
+            if !alive && item.age < item::LIFETIME && !crate::physics::below_world(world, item.pos) {
                 destroyed.push(*item);
             }
             alive

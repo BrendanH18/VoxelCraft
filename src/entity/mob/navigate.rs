@@ -555,7 +555,7 @@ impl Mob {
             let dy = rng.next_int((2 * v + 1) as u32) as i32 - v;
             let dz = rng.next_int((2 * h + 1) as u32) as i32 - h;
             let mut p = self.toward_direction(rng, h, DVec3::new(dx as f64, dy as f64, dz as f64));
-            if !(crate::world::chunk::WORLD_MIN_Y..=319).contains(&p.y)
+            if !(world.min_y()..=319).contains(&p.y)
                 || restrict && !self.within_home(p)
                 || !(self.kind == MobKind::Strider && world.block(p).is_some_and(Block::is_lava)
                     || self.stable_destination(world, p))
@@ -641,7 +641,7 @@ impl Mob {
             }
             let y = rng.next_int((2 * v + 1) as u32) as i32 - v;
             let p = self.toward_direction(rng, h, DVec3::new(x.floor(), y as f64, z.floor()));
-            if !(crate::world::chunk::WORLD_MIN_Y..=319).contains(&p.y)
+            if !(world.min_y()..=319).contains(&p.y)
                 || restrict && !self.within_home(p)
                 || !self.stable_destination(world, p)
                 || caps.malus.get(path::static_type(world, p)) != 0.0

@@ -619,7 +619,13 @@ fn good_float_target<W: BlockSource + ?Sized>(world: &W, target: DVec3) -> bool 
 /// solid or fluid block at or below `from + 64`.
 pub(super) fn surface_height<W: BlockSource + ?Sized>(world: &W, x: i32, z: i32, from: i32) -> Option<i32> {
     let mut y = from + 64;
+    // v1.14 Track 3: an empty column's height is the world's bottom
+    // (`LevelChunk.getHeight`), not that of anything below it.
+    let bottom = world.min_y();
     while y > from - 128 {
+        if y < bottom {
+            return Some(bottom);
+        }
         let b = world.block(IVec3::new(x, y, z))?;
         if b.is_solid() || b.is_fluid() {
             return Some(y + 1);

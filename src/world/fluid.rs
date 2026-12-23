@@ -354,7 +354,9 @@ impl World {
     /// Unloaded cells read as solid so fluid never flows into them, and
     /// waterlogged plants and bubble columns as the water source they hold.
     fn cell(&self, p: IVec3) -> Block {
-        match self.get_block(p) {
+        // v1.14 Track 3: under the world is void air, so a fluid on the
+        // bottom row falls out rather than spread.
+        match self.block_or_void(p) {
             Some(b) if b.is_waterlogged() || super::bubble::is_column(b) => Block::WATER,
             Some(b) => b,
             None => Block::STONE,
@@ -370,7 +372,7 @@ impl World {
 
     /// Fluid can cross from `p` to `p + o` ([`waterlog::flow_passes`]).
     fn passes(&self, p: IVec3, o: IVec3) -> bool {
-        waterlog::flow_passes(|q| self.get_block(q), p, o)
+        waterlog::flow_passes(|q| self.block_or_void(q), p, o)
     }
 
     /// The level the fluid `b` at `p` pushes into its horizontal neighbours,

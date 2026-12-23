@@ -552,6 +552,13 @@ impl GameRules {
         self.int(rule).max(0) as u32
     }
 
+    /// v1.14 Track 3: `ServerPlayer.isFallDamageResettingPortal` turned
+    /// round: a Nether portal keeps the distance fallen, unless the rule lets
+    /// players through at once.
+    pub fn nether_portal_keeps_fall(&self) -> bool {
+        self.int("players_nether_portal_default_delay") != 0
+    }
+
     /// `ServerLevel.isAllowedToEnterPortal` for a trip from `from`: only
     /// entering the Nether is gated.
     pub fn portal_allows_trip_from(&self, from: crate::world::terrain::Dimension) -> bool {

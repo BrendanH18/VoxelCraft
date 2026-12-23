@@ -920,10 +920,7 @@ fn teleport<W: MobWorld + ?Sized>(
         let mut r = || rng.next_int(span) as i32 - MAX_TELEPORT_DISTANCE;
         let target = old + IVec3::new(r(), r(), r());
         // `getMinY`, the empty cell and the world border (the loaded area).
-        if target.y <= crate::world::chunk::WORLD_MIN_Y
-            || world.block(target) != Some(Block::AIR)
-            || !world.loaded(target)
-        {
+        if target.y <= world.min_y() || world.block(target) != Some(Block::AIR) || !world.loaded(target) {
             continue;
         }
         let Some(face) = attachable_face(world, target) else { continue };

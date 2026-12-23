@@ -756,6 +756,8 @@ impl PlayerSession {
         let xp = self.vitals.xp;
         self.death_credit = self.vitals.kill_credit();
         self.vitals.respawn();
+        // v1.14 Track 3: the new body's first move counts from where it stands.
+        self.vitals.arrive_at(at.y);
         self.sync_attributes();
         self.death_counted = false;
         self.death_recorded = false;

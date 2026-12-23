@@ -22,6 +22,8 @@
 //!   inside one moves (0.25, 0.05, 0.25) of its motion, or (0.5, 0.25, 0.5)
 //!   under Weaving, its motion stops and its fall is forgotten. Spiders
 //!   (`Spider.makeStuckInBlock`) and the Wither aren't held.
+//! - v1.14 Track 3: the void, a suffocating block round the eyes, and the
+//!   blocks that hurt by touch (`world::hazards`; [`Mob::touch_hazards`]).
 //! - Sun protection (`Mob.burnUndead`): an undead mob with anything on its
 //!   head doesn't catch fire in daylight; on each sun-burn tick a damageable
 //!   helmet takes 0 or 1 points instead, through Unbreaking, and breaks at
@@ -171,6 +173,74 @@ impl Mob {
         let killed = self.damage(amount, None, rng);
         self.hit_cause = None;
         killed
+    }
+
+    /// v1.14 Track 3: `LivingEntity.isSleeping`: a villager in bed, or a fox
+    /// (`Fox.isSleeping`).
+    fn asleep(&self) -> bool {
+        self.villager.as_ref().is_some_and(|v| v.sleeping) || self.animal.as_ref().is_some_and(|a| a.sleeping)
+    }
+
+    /// v1.14 Track 3: what the world does to a living body after the tick's
+    /// move, `moved` from where the tick began. `LivingEntity.baseTick`
+    /// checks the void (`onBelowWorld`, 4) and a block round the eyes
+    /// (`isInWall`, 1); `Entity.applyEffectsFromBlocks` then steps on a
+    /// magma block and meets cacti, berry bushes and campfires. The hurt
+    /// cooldown spaces them all.
+    pub(super) fn touch_hazards<W: BlockSource + ?Sized>(&mut self, world: &W, moved: DVec3, rng: &mut super::Rng) {
+        use crate::simulation::effects::Effect;
+        use crate::world::hazards;
+        if !self.alive() {
+            return;
+        }
+        // A block or the void angers nobody (`setLastHurtByMob` has no mob).
+        let provoked = self.provoked;
+        if physics::below_world(world, self.pos) {
+            self.damage_from(crate::simulation::survival::VOID_DAMAGE, Cause::OUT_OF_WORLD, rng);
+        }
+        // `Vex.isAffectedByBlocks`, and its `noPhysics` for `isInWall`.
+        if self.kind == MobKind::Vex {
+            return;
+        }
+        let shape = self.shape();
+        if self.alive() && !self.asleep() && hazards::in_wall(world, self.look_eye(), shape.half_width * 2.0) {
+            self.damage_from(1.0, Cause::IN_WALL, rng);
+        }
+        let fire_proof = self.fire_immune()
+            || self.effects.has(Effect::FireResistance)
+            || crate::enchant::armor_level(&self.worn_stacks(), crate::enchant::Enchantment::FrostWalker) > 0;
+        if self.alive() && self.on_ground && self.riding.is_none() && !fire_proof && hazards::hot_floor(world, self.pos)
+        {
+            self.touch_hurt(1.0, Cause::HOT_FLOOR, rng);
+        }
+        let (min, max) = shape.aabb(self.pos);
+        let contact = hazards::touching(world, min, max);
+        if contact != hazards::Contact::default() {
+            if contact.cactus && self.alive() {
+                self.touch_hurt(1.0, Cause::CACTUS, rng);
+            }
+            // A passenger's own tick moves it nowhere.
+            let moved = if self.riding.is_some() { 0.0 } else { moved.x.abs().max(moved.z.abs()) };
+            if contact.berries
+                && self.alive()
+                && !matches!(self.kind, MobKind::Fox | MobKind::Bee)
+                && hazards::pricks(moved)
+            {
+                self.touch_hurt(1.0, Cause::SWEET_BERRY_BUSH, rng);
+            }
+            if contact.campfire > 0.0 && self.alive() && !fire_proof {
+                self.damage_from(contact.campfire, Cause::CAMPFIRE, rng);
+            }
+        }
+        self.provoked = provoked;
+    }
+
+    /// A block's hit, which a sulfur cube holding a block shrugs off
+    /// (`#sulfur_cube_with_block_immune_to`).
+    fn touch_hurt(&mut self, amount: f32, cause: Cause, rng: &mut super::Rng) {
+        if !self.sulfur_shrugs_off(cause.kind) {
+            self.damage_from(amount, cause, rng);
+        }
     }
 
     /// The cobweb hold on this move, if the mob is inside one.

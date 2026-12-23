@@ -213,6 +213,9 @@ impl CollisionContext {
 const CELL_GENERAL: u8 = 0;
 const CELL_EMPTY: u8 = 1;
 const CELL_BLOCK: u8 = 2;
+/// v1.14 Track 3: a cactus, whose box (`CactusBlock.SHAPE_COLLISION`, a
+/// column 14 wide and 15 high) leaves room to touch it in its own cell.
+const CELL_CACTUS: u8 = 3;
 
 fn cell_classes() -> &'static [u8] {
     static CLASSES: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
@@ -231,7 +234,9 @@ fn cell_classes() -> &'static [u8] {
                     || b == r::MOVING
                     || b == Block::HONEY_BLOCK
                     || b.kind() == RenderKind::Shaped;
-                if special {
+                if crate::commands::blocks::state_java_id(b) == Some("cactus") {
+                    CELL_CACTUS
+                } else if special {
                     CELL_GENERAL
                 } else if b.is_solid() {
                     CELL_BLOCK
@@ -256,6 +261,7 @@ pub(crate) fn cell_boxes_context<W: BlockSource + ?Sized>(
         match cell_classes()[usize::from(block.0)] {
             CELL_EMPTY => return,
             CELL_BLOCK => return f(lo, lo + DVec3::new(1.0, block.height(), 1.0)),
+            CELL_CACTUS => return f(lo + DVec3::new(1.0, 0.0, 1.0) / 16.0, lo + DVec3::splat(15.0 / 16.0)),
             _ => {}
         }
     }
@@ -433,6 +439,11 @@ pub fn full_collision<W: BlockSource + ?Sized>(world: &W, p: IVec3) -> bool {
         full |= min.abs_diff_eq(lo, 1e-9) && max.abs_diff_eq(hi, 1e-9);
     });
     full
+}
+
+/// [`full_collision`] of `b` on its own.
+pub fn fills_cell(b: Block) -> bool {
+    full_collision(&Lone(b), IVec3::ZERO)
 }
 
 /// Whether the box at `pos` overlaps any solid (or unloaded) block.
