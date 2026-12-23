@@ -600,7 +600,8 @@ fn a_world_is_made_saved_and_reopened_with_what_was_chosen() {
         let game = start(&f, &dir, None);
         assert_eq!(**game.world.generator.options(), options, "opened again");
         assert_eq!((game.bonus_chest, game.session.mode), (placed, mode));
-        assert_eq!(game.difficulty, if debug { Difficulty::Peaceful } else { Difficulty::Normal });
+        // `setupDebugLevel` replaces the create screen's Peaceful.
+        assert_eq!((game.difficulty, game.difficulty_locked), (Difficulty::Normal, debug));
         seen.push(options.kind);
     }
     let expected = [

@@ -276,7 +276,8 @@ impl CreateWorld {
         shown.1.clone()
     }
 
-    /// `CreateWorldScreen.createLevelSettings`. A Debug world is Peaceful, for
+    /// `CreateWorldScreen.createLevelSettings`. A Debug world is Peaceful (until
+    /// `Game::set_up_debug_world` makes it Normal, as Java does), for
     /// spectators, and its sun stands still: it takes neither the game rules
     /// nor the data packs.
     fn new_world<H: TitleHost>(&self, host: &H) -> Action {
