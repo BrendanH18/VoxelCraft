@@ -2956,7 +2956,7 @@ mod tests {
     /// grass draws nothing and left the sampled states, a cactus takes Java's
     /// model, and monster and trial spawners Java's inner bars (before:
     /// `0x7707_5408_c13a_0f18` over 127,360 quads).
-    const NO_PACK_MESH: (u64, usize) = (0x0000_0000_0000_0000, 127_296);
+    const NO_PACK_MESH: (u64, usize) = (0x5b9b_bea5_495c_31e8, 127_296);
 
     /// The sea is drawn in patches of four by four cells, but cell by cell
     /// under ice and against glass, which are sorted by the cell. The top of
