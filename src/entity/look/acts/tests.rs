@@ -226,3 +226,57 @@ fn a_guest_sees_a_wet_wolf_shake_itself_dry() {
         assert_eq!(guest.wolf_shake(), Some(2.0));
     }
 }
+
+/// What else Java tells a client a mob does: `isAggressive` (raised arms,
+/// an aimed bow), `isUsingItem` (the bow drawn back), a drowned's
+/// `isSwimming` and the sheep's entity event 10 (its head in the grass).
+/// Every kind that hunts looks the same to a guest, and stops with the host.
+#[test]
+fn a_guest_sees_hunters_aim_drowned_swim_and_sheep_graze() {
+    use crate::entity::mob::Ai;
+    let same = |host: &mut Mob, guest: &mut Mob, refresh: bool, what: &str| {
+        host.tick_count += 1;
+        host.tick_anim(DVec3::ZERO);
+        receive(guest, host, &sent(host, refresh));
+        let held = |m: &Mob| mesh(m).held_items().iter().map(|h| (h.transform, h.icon)).collect::<Vec<_>>();
+        assert!(alike(host, guest) && held(host) == held(guest), "{:?} {what}", host.kind);
+    };
+    for kind in MobKind::ALL {
+        let [mut host, mut guest] = [0, 1].map(|_| Mob::new(kind, DVec3::ZERO, 0.0));
+        same(&mut host, &mut guest, true, "at rest");
+        host.ai = Ai::Chase;
+        same(&mut host, &mut guest, false, "hunting");
+        host.ai = Ai::Idle;
+        same(&mut host, &mut guest, false, "at rest again");
+    }
+    let [mut host, mut guest] = [0, 1].map(|_| Mob::new(MobKind::Skeleton, DVec3::ZERO, 0.0));
+    same(&mut host, &mut guest, true, "at rest");
+    host.ai = Ai::Chase;
+    let mut frames = std::collections::HashSet::new();
+    for t in 0..30 {
+        host.show_bow_draw((t < 25).then_some(t));
+        same(&mut host, &mut guest, false, "drawing its bow");
+        frames.insert(mesh(&guest).held_items()[0].icon);
+    }
+    assert_eq!(frames.len(), 4, "the bow at rest and its three pulls: {frames:?}");
+
+    let [mut host, mut guest] = [0, 1].map(|_| Mob::new(MobKind::Drowned, DVec3::ZERO, 0.0));
+    (host.in_water, guest.in_water) = (true, true);
+    same(&mut host, &mut guest, true, "treading water");
+    let treading = mesh(&guest).skinned().to_vec();
+    for t in 0..30 {
+        host.show_drowned_swimming(t < 15);
+        same(&mut host, &mut guest, false, "swimming");
+        assert!(t != 14 || mesh(&guest).skinned() != treading, "it lies flat");
+    }
+
+    for baby in [false, true] {
+        let [mut host, mut guest] = [0, 1].map(|_| Mob::new(MobKind::Sheep, DVec3::ZERO, 0.0));
+        (host.baby, guest.baby) = (baby, baby);
+        same(&mut host, &mut guest, true, "standing");
+        for t in 0..45 {
+            host.animal.as_mut().unwrap().grazing = (2.0 - t as f32 * 0.05).max(0.0);
+            same(&mut host, &mut guest, false, "grazing");
+        }
+    }
+}

@@ -137,6 +137,15 @@ impl Mob {
         matches!(self.kind, MobKind::Piglin | MobKind::PiglinBrute | MobKind::ZombifiedPiglin)
     }
 
+    /// Whether its model shows `Mob.isAggressive`: raised arms, an aimed
+    /// bow or an enderman's open jaw.
+    fn shows_fight(&self) -> bool {
+        self.piglin_hands()
+            || self.kind.is_zombie()
+            || self.kind.is_bow_skeleton()
+            || matches!(self.kind, MobKind::Enderman | MobKind::WitherSkeleton)
+    }
+
     pub(super) fn write_appearance(&self, v: &mut Value) {
         if self.attack_anim > 0.0 {
             v["attack"] = json!(self.attack_anim);
@@ -227,7 +236,7 @@ impl Mob {
                 v["draw"] = json!(draw);
             }
         }
-        if (self.piglin_hands() || self.kind == MobKind::Enderman) && self.ai == Ai::Chase {
+        if self.shows_fight() && self.ai == Ai::Chase {
             v["fight"] = json!(true);
         }
         // v1.14 Track 10: poses shorter than the gap between full looks: an
@@ -308,7 +317,7 @@ impl Mob {
             self.spear_use = (v["spear"] == true).then(Default::default);
             self.set_crossbow_draw(v["draw"].as_f64().map(|t| t as f32));
         }
-        if self.piglin_hands() || self.kind == MobKind::Enderman {
+        if self.shows_fight() {
             self.ai = if v["fight"] == true { Ai::Chase } else { Ai::Idle };
         }
         // Both always travel, so a host without them leaves the periodic

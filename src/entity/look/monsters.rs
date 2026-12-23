@@ -67,6 +67,13 @@ impl Mob {
         } else if self.kind == MobKind::Creeper && self.fuse > 0.0 {
             v["lit"] = json!(self.fuse);
         }
+        // `isUsingItem` and `isSwimming` of the bow and the drowned.
+        if let Some(ticks) = self.bow_draw_ticks() {
+            v["bow"] = json!(ticks);
+        }
+        if self.kind == MobKind::Drowned && self.drowned().swimming {
+            v["swims"] = json!(true);
+        }
         // `Guardian.DATA_ID_MOVING` and `DATA_ID_ATTACK_TARGET`: its spikes
         // and tail, and where its beam ends and how far it has charged.
         if let Some(a) = self.aquatic.as_ref().filter(|_| self.is_guardian()) {
@@ -122,6 +129,12 @@ impl Mob {
         }
         if self.kind == MobKind::Creeper {
             self.fuse = v["lit"].as_f64().map_or(0.0, |t| t.clamp(0.0, f64::from(FUSE_TIME)) as f32);
+        }
+        if self.kind.is_bow_skeleton() {
+            self.show_bow_draw(v["bow"].as_u64().map(|t| t.min(72_000) as u32));
+        }
+        if self.kind == MobKind::Drowned {
+            self.show_drowned_swimming(v["swims"] == true);
         }
         if self.is_guardian() {
             self.move_ctl.moving = v["swims"] == true;

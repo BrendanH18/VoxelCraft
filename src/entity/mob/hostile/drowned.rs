@@ -125,6 +125,13 @@ impl Mob {
         &mut self.hostile_goals_mut().drowned
     }
 
+    /// v1.14: a guest's drowned swims with the host's.
+    pub(crate) fn show_drowned_swimming(&mut self, swimming: bool) {
+        if self.drowned().swimming != swimming {
+            self.drowned_mut().swimming = swimming;
+        }
+    }
+
     /// Whether the drowned's target is in water (`isInWater`).
     fn drowned_target_wet(&self, ctx: &Ctx) -> Option<bool> {
         match self.hostile_target()? {
