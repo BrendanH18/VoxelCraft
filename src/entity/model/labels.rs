@@ -2,6 +2,10 @@
 use super::*;
 use crate::entity::leash::Leash;
 
+/// v1.14 Track 19: `LeashKnotModel`.
+static KNOT: std::sync::LazyLock<carts::Still> =
+    std::sync::LazyLock::new(|| carts::Still::at_rest(mob_skins::stand::KNOT, skins::LEAD_KNOT));
+
 /// Where a mob's lead is tied to it (`Leashable.getLeashOffset` and what
 /// overrides it): how high over its feet and how far ahead.
 fn tied_at(m: &Mob) -> [f32; 2] {
@@ -83,7 +87,7 @@ pub(super) fn rope(out: &mut EntityMesh, a: Vec3, b: Vec3, knot: bool, lights: [
         let light = ([byte(lights[1].0), 0, 0, 0], byte(lights[1].1));
         // `LeashFenceKnotEntity.getRopeHoldPosition`: 0.2 over its feet.
         let feet = glam::Mat4::from_translation(b - Vec3::Y * 0.2) * glam::Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0));
-        carts::push_model(out, &carts::at_rest(mob_skins::stand::KNOT), skins::LEAD_KNOT, feet, light);
+        KNOT.push(out, feet, light);
     }
 }
 

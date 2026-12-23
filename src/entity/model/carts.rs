@@ -3,6 +3,8 @@
 //! rails, rocking when hit, with its block standing in it
 //! (`TntMinecartRenderer`'s swelling and flashing one too).
 
+use std::sync::LazyLock;
+
 use glam::Mat4;
 
 use super::mob_skins::carts;
@@ -16,27 +18,55 @@ pub(in crate::entity) fn java_model() -> Mat4 {
     Mat4::from_rotation_x(PI) * Mat4::from_scale(Vec3::splat(1.0 / 16.0)) * Mat4::from_translation(Vec3::Y * -24.0)
 }
 
-/// Draws the model `r` with texture `t` where Java's pose stack `at` stands
-/// when it is submitted (blocks, relative to the camera).
-pub(in crate::entity) fn push_model(out: &mut EntityMesh, r: &Rig, t: skins::Tex, at: Mat4, light: ([u8; 4], u8)) {
-    let m = at * java_model();
-    let turn = m.to_scale_rotation_translation().1;
-    let skin = skins::Skin::one(t);
-    for p in r.parts().iter() {
-        let xf = |v: Vec3| m.transform_point3(p.pivot + p.rot * (p.stretch * v));
-        let frame = BoxFrame::new(&xf, turn * p.rot);
-        for c in p.boxes {
-            if let Some(tex) = &c.tex {
-                skins::push(out, c, tex, (skin, None), &frame, light, (FIRE, 0.0));
+/// A posed model that never moves within itself: each box, all but its
+/// place, light and shade, and its map to the model's space, worked out
+/// once for all that draw it.
+pub(in crate::entity) struct Still(Vec<(Mat4, skins::SkinnedBox)>);
+
+impl Still {
+    /// `r`'s boxes with texture `t`, `space` following each part's own
+    /// place.
+    pub(super) fn new(r: &Rig, t: skins::Tex, space: Mat4) -> Self {
+        let skin = (skins::Skin::one(t), None);
+        let nowhere = BoxFrame { rows: [[0.0; 4]; 3], shade: [0; 6] };
+        let mut all = Vec::new();
+        for p in r.parts().iter() {
+            let place = Mat4::from_translation(p.pivot) * Mat4::from_quat(p.rot) * Mat4::from_mat3(p.stretch);
+            for c in p.boxes {
+                if let Some(tex) = &c.tex {
+                    let b = skins::instance(c, tex, skin, &nowhere, ([0; 4], 0), (FIRE, 0.0));
+                    all.push((space * place, b));
+                }
             }
+        }
+        Self(all)
+    }
+
+    /// `bones` at rest in Java's model space.
+    pub(super) fn at_rest(bones: &'static [Bone], t: skins::Tex) -> Self {
+        Self::new(&Rig::new(bones), t, java_model())
+    }
+
+    /// Draws it where `at` puts its space (blocks, relative to the camera):
+    /// Java's pose stack when it is submitted. `at` turns and scales,
+    /// evenly.
+    pub(super) fn push(&self, out: &mut EntityMesh, at: Mat4, (light, torch): ([u8; 4], u8)) {
+        for (place, still) in &self.0 {
+            let (m, mut b) = (at * *place, *still);
+            b.rows = [m.row(0), m.row(1), m.row(2)].map(|r| r.to_array());
+            b.light = [light[0], torch, light[2], light[3]];
+            for (axis, way) in [m.x_axis, m.y_axis, m.z_axis].into_iter().enumerate() {
+                let normal = way.truncate().normalize_or_zero();
+                b.shade[axis * 2] = face_shade(-normal);
+                b.shade[axis * 2 + 1] = face_shade(normal);
+            }
+            skins::emit(out, b);
         }
     }
 }
 
-/// `bones` at rest.
-pub(in crate::entity) fn at_rest(bones: &'static [Bone]) -> Rig {
-    Rig::new(bones)
-}
+/// `MinecartModel`.
+static CART: LazyLock<Still> = LazyLock::new(|| Still::at_rest(carts::BONES, skins::MINECART));
 
 /// A hair to one side by its number, so that carts in one place don't
 /// flicker through each other (`state.offsetSeed`).
@@ -109,7 +139,7 @@ pub(in crate::entity) fn build_minecarts(
         }
         let at = frame(cart, pos, rel, alpha as f32);
         let flip = Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0));
-        push_model(out, &at_rest(carts::BONES), skins::MINECART, at * flip, boats::world_light(cart));
+        CART.push(out, at * flip, boats::world_light(cart));
         cargo(cart, at, alpha as f32, out);
     }
 }

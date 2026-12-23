@@ -1168,7 +1168,7 @@ mod tests {
     fn time_five_hundred_placed_blocks() {
         use crate::entity::model::Overlay;
         let mut masks = super::super::hand::SpriteMasks::default();
-        for block in [Block::CHEST.with_facing(Facing::North), Block::TNT, Block::RED_MUSHROOM] {
+        for block in [Block::CHEST, Block::TNT, Block::RED_MUSHROOM] {
             let models: Vec<_> = (0..500)
                 .map(|i| placed(block, glam::Mat4::from_translation(Vec3::X * i as f32), Overlay::None))
                 .collect();

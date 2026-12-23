@@ -1,9 +1,9 @@
 //! v1.14 Track 19: the textures of what rolls, hangs and stands: minecarts,
 //! end crystals and their beam, armor stands, lead knots, the charged
-//! creeper's armour, the open book, a guardian's beam, item frames' backs and the paintings,
-//! one run after the last of the rounds before ([`FIRST`]). The art is in
-//! `mob_skins`' `carts`, `crystal`, `stand` and `paintings`, the book's in
-//! `lectern_book`.
+//! creeper's armour, the open book, a guardian's beam, item frames' backs
+//! and the paintings, one run after the last of the rounds before
+//! ([`FIRST`]). The art is in `mob_skins`' `carts`, `crystal`, `stand`,
+//! `paintings`, `guardian` and `hostile`, the book's in `lectern_book`.
 
 use glam::Vec3;
 
