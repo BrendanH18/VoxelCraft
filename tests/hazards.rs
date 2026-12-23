@@ -859,3 +859,23 @@ fn every_level_of_lava_survives_a_save() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// `ItemEntity.hurtServer`: `getItem().canBeHurtBy(source)`.
+#[test]
+fn a_stack_that_resists_it_lies_in_a_cactus_unhurt() {
+    let (mut w, mut e) = (world(), Entities::new(1));
+    w.set_block(cell(2, -1, 0), Block::SAND);
+    w.set_block(cell(2, 0, 0), Block::CACTUS);
+    for (text, left) in [
+        ("diamond", false),
+        ("diamond[damage_resistant={types:\"minecraft:cactus\"}]", true),
+        ("diamond[damage_resistant={types:\"#minecraft:is_fire\"}]", false),
+    ] {
+        let stack = voxelcraft::agent::item_argument::parse(text).unwrap();
+        e.items.clear();
+        e.scatter(stack, DVec3::new(10.5, 102.3, 8.5));
+        e.items[0].vel = DVec3::ZERO;
+        live(&mut w, &mut e, 40);
+        assert_eq!(!e.items.is_empty(), left, "{text}");
+    }
+}

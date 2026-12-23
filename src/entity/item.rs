@@ -123,10 +123,9 @@ impl ItemEntity {
     /// Eye height of Java's 0.25 x 0.25 item (`EntityDimensions`: 0.85 of it).
     pub const EYE: f64 = 0.25 * 0.85;
 
-    /// `ItemEntity.hurtServer` for an explosion: health drops by `amount`
-    /// (Java keeps whole points, truncated); returns false once it is gone.
-    /// Every item is hurt by explosions today; the nether star, the one item
-    /// Java makes explosion-proof (`damage_resistant`), comes with the Wither.
+    /// `ItemEntity.hurtServer`: health drops by `amount` (Java keeps whole
+    /// points, truncated); returns false once it is gone. The caller asks
+    /// first whether the stack is hurt by it at all (`ItemStack::hurt_by`).
     pub fn hurt(&mut self, amount: f32) -> bool {
         self.health = (self.health as f32 - amount) as i32;
         self.health > 0
@@ -222,7 +221,9 @@ impl ItemEntity {
         }
         // v1.14 Track 3: a cactus takes 1 of its 5 health every tick.
         let (min, max) = SHAPE.aabb(self.pos);
-        !crate::world::hazards::touching(world, min, max).cactus || self.hurt(1.0)
+        !crate::world::hazards::touching(world, min, max).cactus
+            || !self.stack.hurt_by(crate::simulation::damage::DamageType::Cactus)
+            || self.hurt(1.0)
     }
 
     /// Whether the player's box (feet at `player`, 0.6 x 1.8) grown by
