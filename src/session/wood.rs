@@ -40,15 +40,11 @@ impl PlayerSession {
         let (pos, face, point) = (hit.cell, hit.normal, hit.point);
         let block = world.get_block(pos)?;
         let held = self.inventory.get(slot);
-        // Sneaking with an item skips block use (`ServerPlayerGameMode.useItemOn`).
-        if sneaking && held.is_some() {
+        if self.skips_blocks(slot, sneaking) {
             return None;
         }
         let creative = self.mode.is_creative();
         if let Some(sign) = signs::sign(block) {
-            if sneaking && self.inventory.offhand.is_some() {
-                return None;
-            }
             return self.use_sign(slot, world, pos, face, sign);
         }
         if shelves::shelf(block).is_some() {

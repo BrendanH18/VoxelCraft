@@ -101,6 +101,61 @@ fn names_go_with_the_hud_unless_a_team_shows_them() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// v1.14 leftovers: `ServerPlayerGameMode.useItemOn` and the client's
+/// `MultiPlayerGameMode.performUseItemOn` ask the same: a sneaking guest with
+/// both hands empty opens the chest, with a swing; with something in either
+/// it doesn't.
+#[test]
+fn a_sneaking_guest_opens_a_chest_with_empty_hands() {
+    let (dir, mut host, mut guest) = pair("view-sneak");
+    settle(&mut host, &mut guest);
+    guest.mouse_grabbed = true;
+    let sneak = guest.settings.keys.get(crate::app::keys::Action::Sneak);
+    guest.keys.insert(sneak);
+    // A floor and a chest at eye height, two cells ahead, in open air.
+    let feet = IVec3::new(8, 200, 8);
+    session(&mut host).player.pos = feet.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+    load_land(&mut host, feet);
+    for x in -1..=3 {
+        for z in -1..=1 {
+            assert!(host.world.set_block(feet + IVec3::new(x, -1, z), Block::STONE));
+        }
+    }
+    host.world.set_block(feet + IVec3::new(2, 1, 0), Block::CHEST);
+    let shield = Some(Stack::new(Item::SHIELD, 1));
+    let stick = Some(Stack::new(Item::STICK, 1));
+    for (main, off, opens) in [(stick, None, false), (None, shield, false), (None, stick, false), (None, None, true)] {
+        let s = session(&mut host);
+        s.inventory = Default::default();
+        (s.inventory.slots[0], s.inventory.offhand) = (main, off);
+        s.player.pos = feet.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+        s.player.vel = DVec3::ZERO;
+        settle(&mut host, &mut guest);
+        guest.body.actions.selected = 0;
+        (guest.session.player.yaw, guest.session.player.pitch) = (0.0, 0.0);
+        // The host hears that it sneaks first.
+        guest.tick_lan_client();
+        settle(&mut host, &mut guest);
+        host.drive_lan(0.05);
+        host.tick_agents();
+        settle(&mut host, &mut guest);
+        assert!(session(&mut host).player.sneaking);
+        guest.hand = Default::default();
+        guest.use_button(true);
+        assert_eq!(guest.hand.swing_time().is_some(), off != shield, "{main:?} {off:?}");
+        settle(&mut host, &mut guest);
+        host.drive_lan(0.05);
+        settle(&mut host, &mut guest);
+        assert_eq!(guest.inventory_open, opens, "{main:?} {off:?}");
+        assert_eq!(session(&mut host).shield_raised(), off == shield, "{main:?} {off:?}");
+        guest.use_button(false);
+        settle(&mut host, &mut guest);
+        host.drive_lan(0.05);
+    }
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// v1.14 leftovers: a guest sees the host's water take the lever, and sand
 /// fall and break on a rail.
 #[test]

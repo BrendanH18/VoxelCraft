@@ -26,7 +26,7 @@ pub fn equip_armor(
             world,
             pos,
             inventory.get(slot),
-            player.sneaking,
+            crate::content::interaction::skips_block_use(inventory, slot, player.sneaking),
             (player.eye(), player.forward().as_dvec3()),
         )
     }) {
@@ -80,6 +80,11 @@ pub fn use_animal_target(item_use: ItemUse<'_>, world: &World, entities: &mut En
         && let Some((p, _)) = world.raycast(eye, dir, reach.block)
         && world.get_block(p).is_some_and(crate::entity::leash::fence)
         && entities.raycast(eye, dir, range).is_none()
+        // `FenceBlock.useWithoutItem` is the block's own use; a lead's is the
+        // item's, and a knot already there is an entity.
+        && (entities.has_fence_knot(p)
+            || held.is_some_and(|s| s.item == Item::LEAD)
+            || !crate::content::interaction::skips_block_use(inventory, slot, player.sneaking))
         && entities.use_fence_knot_by(owner, player.pos + glam::DVec3::Y * 0.9, player.sneaking, p)
     {
         return true;

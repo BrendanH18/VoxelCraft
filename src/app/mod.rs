@@ -1779,7 +1779,8 @@ impl Game {
         self.view.bar.show(voxelcraft::text::Text::plain(capitalize(text)));
     }
 
-    /// Sneaking builds against containers and beds instead of using them.
+    /// Sneaking with something in either hand builds against containers and
+    /// beds instead of using them (`interaction::skips_block_use`).
     fn sneak_building(&self) -> bool {
         self.held(keys::Action::Sneak)
     }
