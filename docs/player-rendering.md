@@ -130,7 +130,8 @@ your own view and everyone else's draw the same moment.
   nausea, under the HUD. The first three stay with the HUD hidden (F1).
 - **Names** (`entity/model/labels.rs`): white over a quarter-black plate,
   and dimly through walls, within 64 blocks; a sneaking player's is dim,
-  hidden by walls and gone at 32.
+  hidden by walls and gone at 32. F1 hides them, except a team's, which
+  follow the team's rule.
 
 See [the track record](verification/2026-12-22-v1.14-track-7-hands-view-hud.md).
 

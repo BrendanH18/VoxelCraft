@@ -306,6 +306,9 @@ mod tests {
     #[test]
     fn a_split_screen_view_is_covered_only_by_its_own_players_things() {
         const NAMES: [&str; 2] = ["Alex", "Bo"];
+        fn session<'a>(game: &'a mut Game, name: &str) -> &'a mut PlayerSession {
+            &mut game.agents.players.get_mut(name).unwrap().agent.session
+        }
         let (mut game, dir) = crate::app::server::tests::open_test_server("view-overlays");
         for name in NAMES {
             game.agents.insert(name.into(), voxelcraft::agent::Agent::new(DVec3::new(0.5, 300.0, 0.5)));
@@ -320,10 +323,9 @@ mod tests {
             })
         };
         let [alex, bo] = quads(&game);
-        let session = |game: &mut Game, i: usize| &mut game.agents.players.get_mut(NAMES[i]).unwrap().agent.session;
         let pumpkin = voxelcraft::inventory::Stack::new(Item::from_block(Block::CARVED_PUMPKIN), 1);
-        session(&mut game, 0).inventory.armor[voxelcraft::item::ArmorPiece::Helmet as usize] = Some(pumpkin);
-        session(&mut game, 1).vitals.ignite(5.0);
+        session(&mut game, NAMES[0]).inventory.armor[voxelcraft::item::ArmorPiece::Helmet as usize] = Some(pumpkin);
+        session(&mut game, NAMES[1]).vitals.ignite(5.0);
         let [alexs, bos] = quads(&game);
         assert!(alexs - alex > 100, "{alexs} after {alex}");
         assert_eq!(bos - bo, 2, "a flame to each side");
