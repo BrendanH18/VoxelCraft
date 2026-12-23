@@ -373,6 +373,15 @@ fn paint_cracks(level: i32, img: &mut Image) {
                 let eyes = |x: i32, y: i32| {
                     bone == HEAD && side == skins::Face::North && (4..=6).contains(&y) && (1..=6).contains(&x)
                 };
+                let on = |x: i32, y: i32| (0..w).contains(&x) && (0..h).contains(&y);
+                // Whether a crack here would fill a square of four, which
+                // reads as a hole.
+                let clump = |img: &Image, x: i32, y: i32| {
+                    let dark = |x: i32, y: i32| on(x, y) && img.get(x0 + x, y0 + y)[3] != 0;
+                    [(-1, -1), (1, -1), (-1, 1), (1, 1)]
+                        .into_iter()
+                        .any(|(i, j)| dark(x + i, y) && dark(x, y + j) && dark(x + i, y + j))
+                };
                 let roll = |line: i32, i: i32| hash(line * 37 + i, (bone * 16 + cube * 8 + face) as i32, 0xC4AC);
                 let lines = (w * h / 80).clamp(1, 3) + level * (w * h / 60).clamp(1, 3);
                 let mut room = w * h * [12, 18, 25][level as usize] / 100;
@@ -388,7 +397,7 @@ fn paint_cracks(level: i32, img: &mut Image) {
                     };
                     let long = 2 + ((0.25 + 0.35 * roll(line, 2)) * w.max(h).min(14) as f32) as i32 + level;
                     for step in 0..long {
-                        if room == 0 || !(0..w).contains(&x) || !(0..h).contains(&y) || eyes(x, y) {
+                        if room == 0 || !on(x, y) || eyes(x, y) || step > 1 && clump(img, x, y) {
                             break;
                         }
                         room -= i32::from(img.get(x0 + x, y0 + y)[3] == 0);
@@ -399,9 +408,9 @@ fn paint_cracks(level: i32, img: &mut Image) {
                         if !end
                             && roll(line, 40 + step) > 0.72
                             && !eyes(lx, ly)
-                            && (0..w).contains(&lx)
-                            && (0..h).contains(&ly)
+                            && on(lx, ly)
                             && img.get(x0 + lx, y0 + ly)[3] == 0
+                            && !clump(img, lx, ly)
                         {
                             img.set(
                                 x0 + lx,

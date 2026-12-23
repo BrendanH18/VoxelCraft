@@ -372,7 +372,9 @@ binary framing:
 - time, weather and nearby mobs. Each pose includes the mob's age group,
   animation clock and light. It also carries the active appearance fields,
   including a cold strider's coat and shiver, a piglin's hands and pose,
-  conversion shake, an enderman's carried block and raised head, and a mount's
+  conversion shake, an enderman's carried block and raised head, an
+  illager's arms, a vex's charge, a ravager's bite, stun and roar, a copper
+  golem's reach and spin, the potion a witch is drinking, and a mount's
   coat, gear, leather horse armor dye, reins, tail and jump charge. The
   next pose clears any of these fields it omits. The larger look supplies
   the name, lead, collar, wool, profession, mount health and other equipment

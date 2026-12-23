@@ -143,7 +143,7 @@ mod tests {
         let m = e.mobs.last_mut().unwrap();
         assert!(m.health < m.max_health() / 2.0 && m.uid != 0);
         assert_eq!(e.still_looks, [(m.uid, "cracked:side".to_owned())]);
-        m.health = m.max_health();
+        (m.health, m.yaw) = (m.max_health(), 0.0);
         m.keep_capture_look("cracked:side");
         assert!(m.health < m.max_health() / 2.0);
         assert_eq!(m.yaw, FRAC_PI_2);
