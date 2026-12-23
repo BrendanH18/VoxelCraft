@@ -354,7 +354,7 @@ fn a_stacks_own_tool_component_digs() {
         for tick in 1..200 {
             match s.tick_mining(0, &mut w, &mut e, &rules) {
                 Ok(voxelcraft::session::mining::Outcome::Broken { .. }) => {
-                    let drops: Vec<Item> = e.items.iter().map(|i| i.stack.item).collect();
+                    let drops: Vec<Item> = w.drops.iter().map(|(_, s)| s.item).collect();
                     return Some((tick, drops, s.inventory.get(0).map(|s| s.damage)));
                 }
                 Ok(_) => {}
