@@ -210,14 +210,15 @@ fn layers_go_by_javas_block_ids() {
     assert!(known > 1000, "{known} blocks");
     // One block here for what Java has two or three of.
     assert_eq!(others, ["cave_air", "soul_wall_torch", "void_air", "wall_torch"]);
-    let own: Vec<&str> = (0..=u8::MAX).map(|i| Block(i.into()).name()).filter(|n| !java.contains_key(*n)).collect();
-    assert!(own.contains(&"planks"), "{own:?}");
-    assert!(crate::commands::blocks::state_codec(&json!("planks"), "block").is_ok());
     let edited = FlatSettings { lakes: true, ..Default::default() };
-    for id in own {
-        assert!(read(id).is_err(), "{id}");
-        assert_eq!(edited.with_text(id), FlatSettings::default(), "{id}");
+    let mut own = 0;
+    for id in (0..=u8::MAX).map(|i| Block(i.into()).name().replace(' ', "_")).filter(|n| !java.contains_key(n)) {
+        own += usize::from(crate::commands::blocks::state_codec(&json!(id), "block").is_ok());
+        assert!(read(&id).is_err(), "{id}");
+        assert_eq!(edited.with_text(&id), FlatSettings::default(), "{id}");
     }
+    assert!(own > 5, "the commands take {own} of the game's own names");
+    assert!(crate::commands::blocks::state_codec(&json!("grass"), "block").is_ok());
 }
 
 fn some_options() -> Vec<WorldOptions> {
