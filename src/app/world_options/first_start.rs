@@ -164,3 +164,32 @@ fn a_servers_first_player_lives() {
         assert!(host.stop_server());
     }
 }
+
+/// `ClientboundSetDefaultSpawnPositionPacket`: a guest's compass points at
+/// the host's world spawn, not at that of the world its own game would make,
+/// and follows `/setworldspawn`.
+#[test]
+fn a_guests_compass_points_at_the_hosts_spawn() {
+    for (seed, level_type) in [(6, "minecraft:normal"), (2, "minecraft:flat"), (3, "minecraft:large_biomes")] {
+        let f = Folder::new(&format!("guest-compass-{seed}"));
+        let mut config = test_config(&f.0);
+        (config.level_type, config.seed) = (level_type.into(), Some(seed));
+        let mut host = start_test_server_with(config);
+        let mut guest = f.guest(&mut host, "Alex", Arc::new(Installed::none()));
+        for moved in [false, true] {
+            if moved {
+                host.run_console_command("setworldspawn 1000 70 -2000");
+                assert_eq!(host.world_spawn, IVec3::new(1000, 70, -2000));
+            }
+            let until = Instant::now() + Duration::from_secs(20);
+            while guest.world_spawn != host.world_spawn {
+                assert!(Instant::now() < until, "{level_type}: {} is not {}", guest.world_spawn, host.world_spawn);
+                host.poll_lan();
+                host.tick();
+                host.send_lan_state();
+                guest.poll_lan();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+}

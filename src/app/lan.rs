@@ -3187,6 +3187,9 @@ impl Game {
             // v1.0 R17c: a Hardcore world, for the guest's own Game Over
             // screen and hearts (`LevelData.isHardcore`).
             snapshot["hardcore"] = json!(self.hardcore);
+            // `ClientboundSetDefaultSpawnPositionPacket`: where the guest's
+            // compass points. Its own world is another's until it joins.
+            snapshot["world_spawn"] = json!(self.world_spawn.to_array());
             // v1.0 final Track F4: brushed finds rising out of their blocks.
             snapshot["emerging"] = json!(self.world.emerging_near(here, crate::render::signs::RANGE));
             // v1.0 final track F3: bells shaking after a ring.
@@ -3683,6 +3686,9 @@ impl Game {
         // bars change only when the host sends a list (empty when none).
         if let Some(bars) = snapshot["boss_bars"].as_array() {
             self.lan.boss_bars = bars.iter().filter_map(voxelcraft::bossbar::Shown::from_json).collect();
+        }
+        if let Some(spawn) = vector(&snapshot["world_spawn"]) {
+            self.world_spawn = spawn.as_ivec3();
         }
         // v1.0 R17c: older hosts don't say; their guests keep Survival's.
         if let Some(hardcore) = snapshot["hardcore"].as_bool() {
