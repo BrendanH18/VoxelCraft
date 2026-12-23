@@ -6,10 +6,12 @@
 //! Difference from Java: its Remove Layer takes the layer out of the world's
 //! own settings at once, so Cancel doesn't bring it back.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use voxelcraft::commands::text::format as fill_in;
+use voxelcraft::java_registry;
 use voxelcraft::resource_pack::lang;
 
 use super::presets::Presets;
@@ -65,27 +67,70 @@ pub(super) fn draw_item(ui: &mut Ui, [x, y, ..]: Rect, item: Option<Item>, name:
     ui.text(x + 27.0, y + 8.0, &fit(name, room - 30.0), WHITE);
 }
 
-/// `getDisplayItem`: what a layer is shown as. Water and lava are no items,
-/// so their buckets are; air is nothing.
-fn shown(block: Block) -> Option<Item> {
-    match block {
-        Block::AIR => None,
-        Block::WATER => Some(Item::WATER_BUCKET),
-        Block::LAVA => Some(Item::LAVA_BUCKET),
-        b => Some(voxelcraft::session::interact::picked_item(b)),
-    }
+/// `Block.asItem`: Java's id of the item one of its blocks is, `None` for a
+/// block that is no item. Water and lava aren't either, but the screen shows
+/// their buckets (`getDisplayItem`).
+fn item_id(block: &str) -> Option<Cow<'_, str>> {
+    Some(Cow::Borrowed(match block {
+        "water" => "water_bucket",
+        "lava" => "lava_bucket",
+        "powder_snow" => "powder_snow_bucket",
+        "water_cauldron" | "lava_cauldron" | "powder_snow_cauldron" => "cauldron",
+        "redstone_wire" => "redstone",
+        "tripwire" => "string",
+        "wheat" => "wheat_seeds",
+        "carrots" => "carrot",
+        "potatoes" => "potato",
+        "beetroots" => "beetroot_seeds",
+        "pumpkin_stem" => "pumpkin_seeds",
+        "melon_stem" => "melon_seeds",
+        "torchflower_crop" => "torchflower_seeds",
+        "pitcher_crop" => "pitcher_pod",
+        "cocoa" => "cocoa_beans",
+        "sweet_berry_bush" => "sweet_berries",
+        "cave_vines" => "glow_berries",
+        "big_dripleaf_stem" => "big_dripleaf",
+        "air"
+        | "cave_air"
+        | "void_air"
+        | "fire"
+        | "soul_fire"
+        | "nether_portal"
+        | "end_portal"
+        | "end_gateway"
+        | "piston_head"
+        | "moving_piston"
+        | "bubble_column"
+        | "frosted_ice"
+        | "tall_seagrass"
+        | "kelp_plant"
+        | "cave_vines_plant"
+        | "weeping_vines_plant"
+        | "twisting_vines_plant"
+        | "bamboo_sapling"
+        | "attached_pumpkin_stem"
+        | "attached_melon_stem" => return None,
+        b if b.starts_with("potted_") || b.ends_with("candle_cake") => return None,
+        // On a wall: the item of the one on the floor.
+        b if b.contains("wall_") => return Some(Cow::Owned(b.replacen("wall_", "", 1))),
+        b => b,
+    }))
 }
 
-/// The name of what a layer is shown as.
-fn name(block: Block) -> String {
-    let Some(item) = shown(block) else { return tr("block.minecraft.air", "Air") };
-    let stack = Stack::new(item, 1);
-    let named = lang::item_key(item).and_then(|key| {
-        let (section, id) = key.split_once(".minecraft.")?;
-        let english = voxelcraft::java_registry::registry_names()[format!("{section}s")][id].as_str()?;
-        Some(tr(key, english))
-    });
-    named.unwrap_or_else(|| lang::stack_title(&stack, stack.display_name().to_owned()))
+/// `getDisplayItem` with its name (`getHoverName`): what a layer is shown as.
+/// A block that is no item has an empty slot and is called Air.
+fn shown(layer: Layer) -> (Option<Item>, String) {
+    let id = layer.id();
+    let Some(id) = id.strip_prefix("minecraft:") else {
+        // A mod's.
+        let stack = Stack::new(voxelcraft::session::interact::picked_item(layer.block), 1);
+        return (Some(stack.item), lang::stack_title(&stack, stack.display_name().to_owned()));
+    };
+    let Some(id) = item_id(id) else { return (None, tr("block.minecraft.air", "Air")) };
+    let names = java_registry::registry_names();
+    let english = names["items"][&*id].as_str().unwrap_or(&id);
+    let kind = if names["blocks"].get(&*id).is_some() { "block" } else { "item" };
+    (java_registry::item(&id, english), tr(&format!("{kind}.minecraft.{id}"), english))
 }
 
 /// `createWorld.customize.flat.layer*`. A single layer is the top one.
@@ -174,12 +219,20 @@ impl<H: TitleHost> Screen<H> for FlatLand {
         }
     }
 
+    /// A layer that went with the last preset isn't selected again when
+    /// another brings one to its place.
+    fn tick(&mut self, _: &mut H) -> Step<H> {
+        self.selected = self.selected();
+        Step::Stay
+    }
+
     fn list(&self, _: &H, (sw, sh): Size) -> Option<Rect> {
         Some(list_rect(sw, HEADER + COLUMNS, sh - HEADER - COLUMNS - FOOTER))
     }
 
-    fn entry_row(&self) -> Option<Id> {
-        Some(Id::Layer(self.selected().unwrap_or(0)))
+    fn entry_row(&self, from_below: bool) -> Option<Id> {
+        let end = if from_below { self.settings.borrow().layers.len().saturating_sub(1) } else { 0 };
+        Some(Id::Layer(self.selected().unwrap_or(end)))
     }
 
     fn scroll_step(&self) -> f32 {
@@ -202,7 +255,8 @@ impl<H: TitleHost> Screen<H> for FlatLand {
         let height = height(layer, k, layers);
         let w = Ui::text_width(&height);
         ui.text((rect[0] + ROW_W - 5.0 - w).floor(), rect[1] + 8.0, &height, WHITE);
-        draw_item(ui, rect, shown(layer.block), &name(layer.block), ROW_W - w - 10.0);
+        let (item, name) = shown(layer);
+        draw_item(ui, rect, item, &name, ROW_W - w - 10.0);
     }
 }
 
@@ -219,7 +273,7 @@ mod tests {
             let layers = FlatSettings::default().with_text(text).layers;
             let n = layers.len();
             let rows = layers.iter().rev().enumerate();
-            rows.map(|(k, l)| format!("{} / {}", name(l.block), height(*l, k, n))).collect()
+            rows.map(|(k, l)| format!("{} / {}", shown(*l).1, height(*l, k, n))).collect()
         };
         assert_eq!(
             rows(&FlatSettings::default().to_text()),
@@ -228,13 +282,45 @@ mod tests {
         assert_eq!(rows("lava,90*water"), ["Water Bucket / Top - 90", "Lava Bucket / Bottom - 1"]);
         assert_eq!(rows("air"), ["Air / Top - 1"], "one layer is the top");
         assert_eq!(rows("snow,snow_block"), ["Snow Block / Top - 1", "Snow / Bottom - 1"]);
-        assert!(shown(Block::AIR).is_none());
-        // Every layer and icon of the presets has something to show.
+        // Every layer of the presets but air has something to show.
         for preset in presets() {
             for layer in &preset.settings.layers {
-                assert_eq!(shown(layer.block).is_none(), layer.block == Block::AIR, "{layer}");
-                assert!(name(layer.block).starts_with(char::is_uppercase), "{layer}");
+                assert_eq!(shown(*layer).0.is_none(), layer.block == Block::AIR, "{layer}");
             }
         }
+    }
+
+    /// `Block.asItem` of every block a text can name, as Java 26.4.1 answered
+    /// it (`block_items.json` has the blocks whose item isn't their own id).
+    #[test]
+    fn every_block_is_shown_as_javas_item() {
+        let others: serde_json::Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/java/26.4.1/block_items.json"
+        )))
+        .unwrap();
+        let names = java_registry::registry_names();
+        let (mut seen, mut without) = (0, Vec::new());
+        for id in names["blocks"].as_object().unwrap().keys() {
+            let settings = FlatSettings::default().with_text(&format!("7*{id}"));
+            // Blocks the game doesn't have give the default layers.
+            let [layer @ Layer { height: 7, .. }] = settings.layers[..] else { continue };
+            seen += 1;
+            let item = others["items"].get(id).map_or(id.as_str(), |i| i.as_str().unwrap());
+            let (icon, name) = shown(layer);
+            match id.as_str() {
+                "water" => assert_eq!((icon, name.as_str()), (Some(Item::WATER_BUCKET), "Water Bucket")),
+                "lava" => assert_eq!((icon, name.as_str()), (Some(Item::LAVA_BUCKET), "Lava Bucket")),
+                _ if item == "air" => assert_eq!((icon, name.as_str()), (None, "Air"), "{id}"),
+                _ => {
+                    assert_eq!(name, names["items"][item].as_str().unwrap(), "{id}");
+                    if icon.is_none() {
+                        without.push(id);
+                    }
+                }
+            }
+        }
+        assert!(seen > 1290, "{seen}");
+        assert!(without.is_empty(), "no icon: {without:?}");
     }
 }

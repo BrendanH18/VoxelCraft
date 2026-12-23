@@ -137,8 +137,9 @@ impl<H: TitleHost> Screen<H> for Presets {
         Some(list_rect(sw, TOP, sh - TOP - FOOTER))
     }
 
-    fn entry_row(&self) -> Option<Id> {
-        Some(Id::Preset(self.chosen.unwrap_or(0)))
+    fn entry_row(&self, from_below: bool) -> Option<Id> {
+        let end = if from_below { presets().len() - 1 } else { 0 };
+        Some(Id::Preset(self.chosen.unwrap_or(end)))
     }
 
     fn scroll_step(&self) -> f32 {

@@ -360,9 +360,10 @@ pub(super) trait Screen<H: Host>: 'static {
     }
     /// The row the keyboard and a controller enter the list at, in view from
     /// the start: Java's lists are one stop of the Tab key, entered at the
-    /// selected row (`ObjectSelectionList.nextFocusPath`), and the arrows
-    /// move in them. `None`: every row is a stop.
-    fn entry_row(&self) -> Option<Self::Id> {
+    /// selected row, or with none at the first, or `from_below` at the last
+    /// (`ObjectSelectionList.nextFocusPath`), and the arrows move in them.
+    /// `None`: every row is a stop.
+    fn entry_row(&self, _from_below: bool) -> Option<Self::Id> {
         None
     }
     /// How far one mouse wheel notch scrolls the list.
@@ -466,7 +467,7 @@ pub(super) trait Dyn<H: Host> {
     fn tick_dyn(&mut self, host: &mut H) -> Step<H>;
     fn scroll_step_dyn(&self) -> f32;
     fn initial_focus_at(&self, host: &H, size: Size) -> Option<usize>;
-    fn entry_row_at(&self, host: &H, size: Size) -> Option<usize>;
+    fn entry_row_at(&self, host: &H, size: Size, from_below: bool) -> Option<usize>;
     fn typed_text_at(&self, host: &H, size: Size, index: usize) -> Option<&str>;
     fn draw_dyn(&self, host: &H, ui: &mut Ui, frame: &Frame);
     fn blurs_dyn(&self) -> bool;
@@ -632,8 +633,8 @@ impl<H: Host, S: Screen<H>> Dyn<H> for S {
         self.widgets(host, size).iter().position(|w| w.id == id)
     }
 
-    fn entry_row_at(&self, host: &H, size: Size) -> Option<usize> {
-        let id = self.entry_row()?;
+    fn entry_row_at(&self, host: &H, size: Size, from_below: bool) -> Option<usize> {
+        let id = self.entry_row(from_below)?;
         self.widgets(host, size).iter().position(|w| w.id == id && w.focusable())
     }
 
@@ -956,7 +957,9 @@ impl<H: Host> Stack<H> {
         }
         let shape = entry.screen.shape(host, size, entry.scroll);
         let step = entry.screen.scroll_step_dyn();
-        entry.scroll = (entry.scroll - lines * step).clamp(0.0, shape.max_scroll);
+        // A search or a removed row can have left the list shorter.
+        let scroll = entry.scroll.min(shape.max_scroll);
+        entry.scroll = (scroll - lines * step).clamp(0.0, shape.max_scroll);
     }
 
     pub fn key(&mut self, host: &mut H, key: &Key, size: Size) -> Option<H::Out> {
@@ -1000,7 +1003,7 @@ impl<H: Host> Stack<H> {
                 self.keyboard = true;
                 self.editing = true;
                 let entry = self.entries.last_mut()?;
-                let row = entry.screen.entry_row_at(host, size);
+                let row = entry.screen.entry_row_at(host, size, key.shift);
                 entry.focus = cycle(&shape, focus, if key.shift { -1 } else { 1 }, row);
                 reveal(entry, &shape);
                 notify_focus(entry, host, size, focus);
@@ -1054,7 +1057,7 @@ impl<H: Host> Stack<H> {
                 };
                 let in_list = |i: usize| shape.slots[i].scrolls;
                 let enters = next.is_some_and(in_list) && !focus.is_some_and(in_list);
-                entry.focus = entry.screen.entry_row_at(host, size).filter(|_| enters).or(next);
+                entry.focus = entry.screen.entry_row_at(host, size, nav == Nav::Up).filter(|_| enters).or(next);
                 reveal(entry, &shape);
                 notify_focus(entry, host, size, focus);
                 None
@@ -1128,7 +1131,7 @@ fn top<'a, H: Host>(entries: &'a mut [Entry<H>], host: &H, size: Size) -> Option
     let entry = entries.last_mut()?;
     if std::mem::take(&mut entry.fresh) {
         entry.focus = entry.screen.initial_focus_at(host, size);
-        if let Some(row) = entry.screen.entry_row_at(host, size) {
+        if let Some(row) = entry.screen.entry_row_at(host, size, false) {
             let shape = entry.screen.shape(host, size, entry.scroll);
             scroll_to(entry, row, &shape);
         }
@@ -1153,7 +1156,9 @@ fn reveal<H: Host>(entry: &mut Entry<H>, shape: &Shape) {
 fn scroll_to<H: Host>(entry: &mut Entry<H>, i: usize, shape: &Shape) {
     let Some([_, top, _, h]) = shape.list else { return };
     let slot = &shape.slots[i];
-    // Rects are already scrolled by `entry.scroll`.
+    // Rects are already scrolled by `entry.scroll`, as far as the list goes:
+    // a search can have left it shorter.
+    entry.scroll = entry.scroll.min(shape.max_scroll);
     let [_, y, _, sh] = slot.rect;
     if y < top {
         entry.scroll = (entry.scroll - (top - y)).max(0.0);

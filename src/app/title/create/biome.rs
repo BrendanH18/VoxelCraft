@@ -40,11 +40,49 @@ fn name(biome: BiomeName) -> String {
     tr(&format!("biome.minecraft.{}", biome.name()), &words.join(" "))
 }
 
+/// Java sorts the names with the system's `Collator`, for which an accent, a
+/// space or a hyphen counts only between names that are the same without it.
+fn collation_key(name: &str) -> String {
+    let mut key = String::new();
+    for c in name.to_lowercase().chars().filter(|c| c.is_alphanumeric()) {
+        key.push_str(match c {
+            'à'..='å' | 'ā' | 'ă' | 'ą' => "a",
+            'æ' => "ae",
+            'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => "c",
+            'ď' => "d",
+            'è'..='ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => "e",
+            'ĝ' | 'ğ' | 'ġ' | 'ģ' => "g",
+            'ĥ' => "h",
+            'ì'..='ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' => "i",
+            'ĵ' => "j",
+            'ķ' => "k",
+            'ĺ' | 'ļ' | 'ľ' => "l",
+            'ñ' | 'ń' | 'ņ' | 'ň' => "n",
+            'ò'..='ö' | 'ō' | 'ŏ' | 'ő' => "o",
+            'œ' => "oe",
+            'ŕ' | 'ŗ' | 'ř' => "r",
+            'ś' | 'ŝ' | 'ş' | 'š' => "s",
+            'ß' => "ss",
+            'ţ' | 'ť' => "t",
+            'þ' => "th",
+            'ù'..='ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => "u",
+            'ŵ' => "w",
+            'ý' | 'ÿ' | 'ŷ' => "y",
+            'ź' | 'ż' | 'ž' => "z",
+            _ => {
+                key.push(c);
+                continue;
+            }
+        });
+    }
+    key
+}
+
 impl SingleBiome {
     pub fn new(world: Rc<RefCell<WorldOptions>>, biome: BiomeName) -> Self {
         let mut biomes: Vec<(String, BiomeName)> =
             BiomeName::all().filter(|b| b.generates_in_overworld()).map(|b| (name(b), b)).collect();
-        biomes.sort_by_key(|(name, _)| name.to_lowercase());
+        biomes.sort_by_cached_key(|(name, _)| (collation_key(name), name.to_lowercase()));
         let search = TextField::new(SEARCH_MAX).hint(tr("createWorld.customize.buffet.search", "Search..."));
         Self { world, biome, search, biomes }
     }
@@ -109,9 +147,11 @@ impl<H: TitleHost> Screen<H> for SingleBiome {
         Some(list_rect(sw, HEADER, sh - HEADER - FOOTER))
     }
 
-    /// The selected biome's row, or the first the search leaves without it.
-    fn entry_row(&self) -> Option<Id> {
-        let row = self.rows().find(|(_, b)| *b == self.biome).or_else(|| self.rows().next())?;
+    /// The selected biome's row, or an end of what the search leaves
+    /// without it.
+    fn entry_row(&self, from_below: bool) -> Option<Id> {
+        let end = || if from_below { self.rows().last() } else { self.rows().next() };
+        let row = self.rows().find(|(_, b)| *b == self.biome).or_else(end)?;
         Some(Id::Biome(row.1))
     }
 
@@ -151,6 +191,35 @@ mod tests {
             assert!(names.contains(&listed), "{listed}: {names:?}");
         }
         assert_eq!(names.len(), BiomeName::all().filter(|b| b.generates_in_overworld()).count());
-        assert_eq!(Screen::<Host>::entry_row(&screen), Some(Id::Biome(BiomeName::PLAINS)));
+        assert_eq!(Screen::<Host>::entry_row(&screen, false), Some(Id::Biome(BiomeName::PLAINS)));
+    }
+
+    /// Names of other languages, in the order JDK 25's `Collator` for
+    /// `Locale.US` gave them (capitals apart, which no two biomes share).
+    #[test]
+    fn accents_and_spaces_sort_as_java_sorts_them() {
+        let sorted = [
+            "Birch Forest",
+            "Birchwood",
+            "Cote",
+            "Coté",
+            "Edam",
+            "Éden",
+            "Foret",
+            "Forêt",
+            "Île",
+            "Meadow",
+            "Meadows",
+            "Meadow Two",
+            "Oldest",
+            "Old Growth",
+            "Wuste",
+            "Wüste",
+            "Zone",
+        ];
+        let mut names = sorted;
+        names.reverse();
+        names.sort_by_cached_key(|n| (collation_key(n), n.to_lowercase()));
+        assert_eq!(names, sorted);
     }
 }

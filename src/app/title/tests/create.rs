@@ -710,3 +710,122 @@ fn recreate_keeps_every_type() {
         assert_eq!(made(&mut stack, &mut host).options.kind, kind);
     }
 }
+
+/// `AbstractSelectionList.refreshScrollAmount`: a search that shortens the
+/// list leaves it no further down than its new end, so the row the keyboard
+/// enters shows, and the wheel moves it at once.
+#[test]
+fn a_search_brings_the_list_back_into_reach() {
+    let mut host = Host::new("biome-scroll");
+    // Open at the last biome, scrolled down to it, then the biomes with an r,
+    // which it isn't among.
+    let searched = |host: &mut Host| {
+        let mut stack = world_tab(host);
+        click_held(&mut stack, host, TYPE, SHIFT);
+        click(&mut stack, host, CUSTOMIZE);
+        typed(&mut stack, host, "wooded");
+        press_done(&mut stack, host);
+        click(&mut stack, host, CUSTOMIZE);
+        stack.tick(host, SIZE);
+        typed(&mut stack, host, "r");
+        let shape = stack.peek(host, SIZE).0;
+        assert!(rows(&stack, host) > 25 && shape.max_scroll > 0.0 && !shape.slots[1].shown);
+        stack
+    };
+    let mut stack = searched(&mut host);
+    key(&mut stack, &mut host, KeyCode::Tab);
+    let (shape, focus) = stack.peek(&host, SIZE);
+    assert_eq!(focus, Some(1), "the first biome left");
+    assert!(shape.slots[1].shown, "{:?}", shape.slots[1].rect);
+    let mut stack = searched(&mut host);
+    let before = stack.peek(&host, SIZE).0.slots[1].rect[1];
+    stack.wheel(&mut host, (0.0, 1.0), SIZE);
+    assert_eq!(stack.peek(&host, SIZE).0.slots[1].rect[1], before + 15.0, "one row up");
+}
+
+/// `ObjectSelectionList.nextFocusPath`: with nothing selected a list is
+/// entered at its first row from above and at its last from below.
+#[test]
+fn a_list_is_entered_from_the_side_the_focus_comes_from() {
+    let mut host = Host::new("list-sides");
+    let focus = |stack: &Stack<Host>, host: &Host| stack.peek(host, SIZE).1.unwrap();
+    let back = Key { shift: true, ..Key::new(KeyCode::Tab) };
+    let mut stack = superflat(&mut host);
+    // Cancel, Done, Presets (Remove Layer is off) and the list.
+    for expected in [6, 5, 4, 2] {
+        stack.key(&mut host, &back, SIZE);
+        assert_eq!(focus(&stack, &host), expected);
+    }
+    // It is selected now, and the list is entered at it from above as well.
+    key(&mut stack, &mut host, KeyCode::Tab);
+    for _ in 0..4 {
+        key(&mut stack, &mut host, KeyCode::Tab);
+    }
+    assert_eq!(focus(&stack, &host), 2, "the bottom layer");
+    let last = presets().len();
+    for press in [by_keyboard as Press, by_controller] {
+        let mut stack = superflat(&mut host);
+        select_a_preset(&mut stack, &mut host);
+        stack.key(&mut host, &back, SIZE);
+        press(&mut stack, &mut host, Nav::Up);
+        assert_eq!(focus(&stack, &host), last, "The Void");
+        assert!(stack.peek(&host, SIZE).0.slots[last].shown);
+        click(&mut stack, &mut host, 0);
+        press(&mut stack, &mut host, Nav::Down);
+        assert_eq!(focus(&stack, &host), 1, "Classic Flat, for none is chosen yet");
+    }
+}
+
+/// `DetailsList.resetRows`: a preset with fewer layers takes the selection
+/// with it, and one with more doesn't bring it back.
+#[test]
+fn a_shorter_preset_takes_the_selection_along() {
+    let mut host = Host::new("flat-selection");
+    let mut stack = superflat(&mut host);
+    let removable = |stack: &Stack<Host>, host: &Host| buttons(stack, host)[0].1;
+    let mut preset = |stack: &mut Stack<Host>, i: usize| {
+        select_a_preset(stack, &mut host);
+        stack.wheel(&mut host, (0.0, if i < 4 { 100.0 } else { -100.0 }), SIZE);
+        click(stack, &mut host, 1 + i);
+        click(stack, &mut host, 1 + presets().len());
+        stack.tick(&mut host, SIZE);
+    };
+    // Water World has six layers, Classic Flat three and The Void one.
+    preset(&mut stack, 2);
+    let mut other = Host::new("flat-selection-clicks");
+    click(&mut stack, &mut other, 1);
+    assert!(removable(&stack, &other));
+    preset(&mut stack, 0);
+    assert!(removable(&stack, &other), "the second layer still");
+    preset(&mut stack, 8);
+    assert_eq!((rows(&stack, &other), removable(&stack, &other)), (1, false));
+    preset(&mut stack, 2);
+    assert_eq!((rows(&stack, &other), removable(&stack, &other)), (6, false));
+}
+
+/// The longest text the box takes (`EditBox.setMaxLength(1230)`) makes a
+/// world that is saved, listed and opened with all of its layers.
+#[test]
+fn the_longest_flat_text_makes_a_world_that_opens_again() {
+    let mut host = Host::new("flat-longest");
+    let f = Folder::new("create-longest");
+    let mut stack = superflat(&mut host);
+    select_a_preset(&mut stack, &mut host);
+    retype(&mut stack, &mut host, &"air,".repeat(400));
+    assert_eq!(shared(&mut stack, &mut host).len(), 1230);
+    // Cut at 1230 characters, the text ends in "ai", which is no block.
+    for _ in 0..2 {
+        key(&mut stack, &mut host, KeyCode::End);
+        key(&mut stack, &mut host, KeyCode::Backspace);
+    }
+    click(&mut stack, &mut host, 1 + presets().len());
+    button(&mut stack, &mut host, 2);
+    let new = made(&mut stack, &mut host);
+    assert_eq!(layers(&new), [Layer::new(1, Block::AIR); 307]);
+    let options = new.options.clone();
+    let mut game = start(&f, "long", Some(new));
+    game.save();
+    drop(game);
+    assert_eq!(worlds::summary(&f.0, "long").unwrap().options, Ok(options.clone()));
+    assert_eq!(**start(&f, "long", None).world.generator.options(), options);
+}
