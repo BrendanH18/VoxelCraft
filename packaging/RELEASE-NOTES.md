@@ -83,6 +83,8 @@ Choose your download:
 - Walking or landing on turtle eggs can break them.
 - New sheep suit their climate: mostly brown in warm places, black in cold
   ones.
+- A spawner shows the mob it makes, turning in its cage. A copied spawner
+  keeps its mob.
 - On October 31 some zombies and skeletons wear pumpkins.
 
 ### Survival
@@ -159,10 +161,36 @@ Choose your download:
   once. It, eyes of ender and treasure maps now choose the structure Java
   would.
 - `/particle` takes nearly every particle type with its options.
+- `/summon` with data makes a mob with nothing random about it, and
+  `/summon`, `/data` and `/item` reach saddles, harnesses, carpets and
+  animals' armour.
+- `/spreadplayers` no longer puts players inside buildings.
 - A loaded crossbow is a `minecraft:crossbow`, as in Java.
+
+### Multiplayer
+
+- Players on LAN and servers see each other sneak, swim, glide and sleep.
+  They also see mobs raise their arms, draw bows and shake off water, and a
+  guardian's beam.
+- **Open to LAN** offers all four game modes.
+- If the host is flying when you join, you start on the ground below.
+- Songs, locked chests and other messages about what you did go to you, not to
+  the host.
+- Items with a lot of data no longer break a player's connection.
 
 ### Fixes
 
+- Arrows, thrown potions, fireworks, lit TNT and eyes of ender near you in the
+  Overworld are still there after you close and reopen a world.
+- You no longer start, respawn or join inside a tree or a building, and the
+  game no longer forgets a bed that is far away.
+- Landing on a horse or in a boat or minecart ends your fall.
+- Boats and minecarts wait while `/tick freeze` stops the game.
+- Switching to another window no longer closes your inventory or chat.
+- Resource packs show the right picture for open barrels, logs on their side,
+  door tops, growing crops, tall plants, lit furnaces and lamps, copper bulbs,
+  rails, respawn anchors and vaults.
+- Dark bands on frozen seas are gone.
 - The ice that Frost Walker makes holds you up.
 - Swords and tools in your hand face the right way. They were mirrored.
 - Blocks keep the way they face while a piston moves them.
