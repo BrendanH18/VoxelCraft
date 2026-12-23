@@ -8,7 +8,8 @@ code of the game's own, so the older fixtures (`26.3/features.json`,
 `26.4/ice_caves.json`) lack them. This reads the server jar's data and
 writes what those lack:
 
-- `steps`: every Overworld biome's features by step, The Void's too;
+- `steps`: every biome's features by step: a flat world may be of any, the
+  Nether's, the End's and The Void too;
 - the placed and configured features they reach, by name;
 - the named block state providers and the block tags those use;
 - `changed`: configured features an older fixture has as an older release's.
@@ -32,7 +33,8 @@ from extract_java_feature_fixtures import strings, strip
 SKIPPED_STEPS = (3, 4)
 # `adjustGenerationSettings`' own.
 LAKES = ("lake_lava_underground", "lake_lava_surface")
-# A biome of no dimension, which flat worlds have besides the Overworld's.
+DIMENSIONS = ("is_overworld", "is_nether", "is_end")
+# A biome of no dimension.
 VOID = "the_void"
 KINDS = {"placed": "placed_feature", "configured": "feature", "providers": "block_state_provider"}
 
@@ -44,7 +46,7 @@ def extract(data, known):
     def exists(kind, name):
         return (data / "worldgen" / kind / f"{name}.json").is_file()
 
-    biomes = [strip(b) for b in read("tags/worldgen/biome/is_overworld.json")["values"]] + [VOID]
+    biomes = [strip(b) for tag in DIMENSIONS for b in read(f"tags/worldgen/biome/{tag}.json")["values"]] + [VOID]
     steps = {biome: strip(read(f"worldgen/biome/{biome}.json")).get("features", []) for biome in sorted(biomes)}
     roots = {f for features in steps.values() for i, s in enumerate(features) if i not in SKIPPED_STEPS for f in s}
 

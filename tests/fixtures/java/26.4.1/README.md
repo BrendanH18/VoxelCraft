@@ -162,7 +162,8 @@ those with code of the game's own. `src/world/java_feature/mod.rs` reads it
 after `../26.3/features.json` and `../26.4/ice_caves.json`
 ([record](../../../../docs/verification/2026-12-22-v1.14-track-14-superflat.md)):
 
-- `steps`: every Overworld biome's features by decoration step;
+- `steps`: the features of every biome of the three dimensions and The Void
+  by decoration step;
 - `placed`, `configured`, `providers` and `tags`: what those reach that
   neither older file has. No name in an older file reaches one of these, so
   worlds of noise stay as they are; a test in
@@ -181,6 +182,43 @@ two older fixtures, and run there:
 python3 -I -c 'import sys, runpy; sys.path.insert(0, "."); sys.argv.pop(0); runpy.run_path(sys.argv[0], run_name="__main__")' \
     extract_java_flat_features.py /home/user/java/26.4.1/server/data/minecraft \
     --known features.json ice_caves.json --output flat_features.json
+```
+
+## `flat_foreign.json`
+
+What Java makes of 19 flat worlds of the Nether's and the End's biomes, on
+open, hollow, thin and high layers, printed by the server jar's own code. For
+each world:
+
+- `settings`: its layers, biome and switches as Java's JSON has them, which
+  are also what the tool is asked;
+- `steps`: the features it runs, step by step
+  (`FlatLevelGeneratorSettings.adjustGenerationSettings`);
+- `changed`: how many blocks of each kind those changed in `chunks` chunks
+  round the origin, for the first seed;
+- `starts`: the four starts nearest the origin of every structure set, for two
+  seeds, as in `flat_structures.json`.
+
+`src/world/terrain/flat/foreign_tests.rs` compares the game's worlds with it
+([record](../../../../docs/verification/2026-12-22-v1.14-track-14-superflat.md)).
+
+`tools/JavaFlatDecoration.java` loads the data as `JavaFlatStructures.java`
+does, makes each world's chunks with `FlatLevelSource.buildTerrain` and runs
+`FeaturePlacer.placeWithBiomeCheck` over them in rows, with the random streams
+`ChunkGenerator.applyBiomeDecoration` gives them. It starts no server and
+builds no structure. Original code that only calls the jar's public API. Run
+it on the sandbox in an empty folder that holds copies of both tools and of
+this file:
+
+```sh
+J=/home/user/java/26.4.1
+CP=$J/versions/26.4.1/server-26.4.1.jar:$(find $J/libraries -name '*.jar' | tr '\n' ':')
+jq 'map_values(.settings)' flat_foreign.json > worlds.json
+javac -cp "$CP" -d out JavaFlatStructures.java JavaFlatDecoration.java
+java -cp "out:$CP" JavaFlatDecoration worlds.json 32 12345 -7311026468235466081 \
+    | sed -n 's/^.*JSON {/{/p' | python3 -c \
+    'import json, sys; print(json.dumps(json.load(sys.stdin), separators=(",", ":"), sort_keys=True))' \
+    > flat_foreign.json
 ```
 
 ## `flat_structures.json`
