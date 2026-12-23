@@ -202,8 +202,8 @@ impl System {
 
     /// `AreaEffectCloud.clientTick` of a lingering potion: over its first
     /// ten ticks two motes at its middle half the time, one in two of them
-    /// white, then as many as its area in blocks, all in the potion's
-    /// colour.
+    /// white, then as many as its area in blocks, all in the colour of its
+    /// contents.
     fn potion_clouds(&mut self, entities: &Entities, near: &impl Fn(DVec3) -> bool, setting: Setting) {
         for cloud in entities.clouds.iter().filter(|c| near(c.pos)) {
             let waiting = cloud.age < 10;
@@ -219,7 +219,7 @@ impl System {
                 let (sin, cos) = (self.unit() * std::f64::consts::TAU).sin_cos();
                 let distance = self.unit().sqrt() * radius;
                 let white = waiting && self.rng.chance(0.5);
-                let color = if white { [1.0; 4] } else { rgb(cloud.potion.colour()) };
+                let color = if white { [1.0; 4] } else { rgb(cloud.colour()) };
                 let at = cloud.pos + DVec3::new(cos * distance, 0.0, sin * distance);
                 let mut mote = Burst::new(Kind::Effect, at, 1).tinted(color);
                 mote.important = true;

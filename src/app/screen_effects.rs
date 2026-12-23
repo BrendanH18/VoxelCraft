@@ -14,6 +14,8 @@ use super::view::View;
 use crate::render::ui::{ADD, Color, Ui};
 use crate::world::block::{Block, tex};
 use voxelcraft::content::screen_art::{self, GRID, Picture};
+use voxelcraft::entity::equipment::Slot;
+use voxelcraft::inventory::Stack;
 use voxelcraft::item::Item;
 use voxelcraft::rules::GameMode;
 use voxelcraft::session::PlayerSession;
@@ -139,10 +141,25 @@ fn nausea_overlay(ui: &mut Ui, strength: f32) {
     ui.picture(&points, GRID, 2.0 - strength, ADD, [0.2 * strength, 0.4 * strength, 0.2 * strength, 1.0]);
 }
 
-/// What `stack` lays over the eyes of whoever wears it on the head (the
-/// `camera_overlay` of `minecraft:equippable`).
-fn worn_picture(stack: &voxelcraft::inventory::Stack) -> Option<Picture> {
-    (stack.item == Item::from_block(Block::CARVED_PUMPKIN)).then_some(Picture::Pumpkin)
+/// What `stack` lays over the eyes of whoever has it in `slot`: the
+/// `camera_overlay` of `minecraft:equippable`, its own or the carved
+/// pumpkin's. Only [`Picture`]s are drawn, not every texture Java has.
+fn worn_picture(stack: &Stack, slot: Slot) -> Option<Picture> {
+    if let Some(own) = stack.equippable() {
+        let overlay = own.camera_overlay.as_deref().filter(|_| own.slot == slot)?;
+        let path = format!("textures/{}.png", overlay.strip_prefix("minecraft:").unwrap_or(overlay));
+        return Picture::ALL.into_iter().find(|p| p.path() == path);
+    }
+    let pumpkin = slot == Slot::Head && stack.item == Item::from_block(Block::CARVED_PUMPKIN);
+    (pumpkin && !stack.removes("equippable")).then_some(Picture::Pumpkin)
+}
+
+/// The pictures over the eyes of `s`, in `EquipmentSlot`'s order.
+fn worn_pictures(s: &PlayerSession, selected: usize) -> impl Iterator<Item = Picture> {
+    let [head, chest, legs, feet] = s.inventory.armor;
+    let hands = [(s.inventory.get(selected), Slot::MainHand), (s.inventory.offhand, Slot::OffHand)];
+    let worn = [(feet, Slot::Feet), (legs, Slot::Legs), (chest, Slot::Chest), (head, Slot::Head)];
+    hands.into_iter().chain(worn).filter_map(|(stack, slot)| worn_picture(&stack?, slot))
 }
 
 impl Game {
@@ -177,13 +194,16 @@ impl Game {
         }
     }
 
-    /// The host's view with the HUD hidden and no screen open.
+    /// The host's view with the HUD hidden and no screen open: what is right
+    /// before the eye, and the dark of a sleep it is waking from
+    /// (`Hud.extractSleepOverlay` doesn't go with the HUD).
     pub(super) fn bare_view_ui(&self) -> Vec<crate::render::ui::UiVertex> {
         let (w, h) = self.ui_size();
         let mut ui = Ui::with_scale(w as f32, h as f32, self.ui_scale());
         if let Some(eye) = self.view.eye.get() {
             self.screen_effects_ui(&mut ui, &self.session, self.camera.first_person(), eye);
         }
+        super::bed::sleep_ui(&mut ui, &self.session);
         ui.verts
     }
 
@@ -192,6 +212,7 @@ impl Game {
         &self,
         ui: &mut Ui,
         s: &PlayerSession,
+        selected: usize,
         view: &View,
         first_person: bool,
         eye: Option<Eye>,
@@ -200,10 +221,10 @@ impl Game {
         if first_person {
             if let Some(ticks) = s.view_scoping_ticks() {
                 super::hud::spyglass_overlay(ui, sw, sh, ticks);
-            } else if let Some(picture) =
-                s.inventory.armor[voxelcraft::item::ArmorPiece::Helmet as usize].as_ref().and_then(worn_picture)
-            {
-                ui.picture(&screen_art::points(picture), GRID, 1.0, crate::render::ui::SOLID, [1.0; 4]);
+            } else {
+                for picture in worn_pictures(s, selected) {
+                    ui.picture(&screen_art::points(picture), GRID, 1.0, crate::render::ui::SOLID, [1.0; 4]);
+                }
             }
         }
         super::hud::frozen_overlay(ui, sw, sh, s.vitals.ticks_frozen);
@@ -295,9 +316,10 @@ mod tests {
         nausea_overlay(&mut ui, 1.0);
         assert_eq!(ui.verts.len(), GRID[0] * GRID[1] * 6);
         assert!(ui.verts.iter().all(|v| v.layer == ADD && v.color[1] <= 0.4 && v.color[1] >= v.color[0]));
-        let pumpkin = voxelcraft::inventory::Stack::new(Item::from_block(Block::CARVED_PUMPKIN), 1);
-        assert_eq!(worn_picture(&pumpkin), Some(Picture::Pumpkin));
-        assert_eq!(worn_picture(&voxelcraft::inventory::Stack::new(Item::STICK, 1)), None);
+        let pumpkin = Stack::new(Item::from_block(Block::CARVED_PUMPKIN), 1);
+        assert_eq!(worn_picture(&pumpkin, Slot::Head), Some(Picture::Pumpkin));
+        assert_eq!(worn_picture(&pumpkin, Slot::MainHand), None);
+        assert_eq!(worn_picture(&Stack::new(Item::STICK, 1), Slot::Head), None);
     }
 
     /// Two players on a split screen: a pumpkin over one's eyes and fire
@@ -332,6 +354,71 @@ mod tests {
         assert_eq!(bos - bo, 16);
         game.show_hud = false;
         assert_eq!(quads(&game), [0, 16]);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `Hud.extractCameraOverlays`: every slot's stack is asked for its
+    /// `equippable`, its own before its item's, and lays its
+    /// `camera_overlay` over the eyes only in the slot it names.
+    #[test]
+    fn a_worn_stacks_own_camera_overlay_covers_the_view() {
+        use voxelcraft::item::ArmorPiece;
+        let (game, dir) = crate::app::server::tests::open_test_server("view-own-overlay");
+        let quads = |piece: ArmorPiece, text: &str| {
+            let stack = voxelcraft::agent::item_argument::parse(text).unwrap();
+            let mut s = PlayerSession::new(voxelcraft::entity::PlayerId::HOST, DVec3::ZERO);
+            s.inventory.armor[piece as usize] = Some(stack);
+            let mut ui = Ui::with_scale(640.0, 480.0, 1.0);
+            game.camera_overlays_ui(&mut ui, &s, 0, &View::default(), true, None);
+            ui.verts.len() / 6
+        };
+        let pumpkin = quads(ArmorPiece::Helmet, "carved_pumpkin");
+        assert!(pumpkin > 100);
+        let blur = "camera_overlay:\"minecraft:misc/pumpkinblur\"";
+        for (piece, text, covers) in [
+            (ArmorPiece::Helmet, format!("stick[equippable={{slot:\"head\",{blur}}}]"), true),
+            (ArmorPiece::Chestplate, format!("diamond_chestplate[equippable={{slot:\"chest\",{blur}}}]"), true),
+            (ArmorPiece::Helmet, "carved_pumpkin[equippable={slot:\"head\"}]".into(), false),
+            (ArmorPiece::Helmet, "carved_pumpkin[!equippable]".into(), false),
+            (ArmorPiece::Helmet, "iron_helmet".into(), false),
+            (ArmorPiece::Chestplate, format!("stick[equippable={{slot:\"head\",{blur}}}]"), false),
+        ] {
+            let want = if covers { pumpkin } else { 0 };
+            assert_eq!(quads(piece, &text), want, "{piece:?}: {text}");
+        }
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `Hud.extractSleepOverlay` stays with the HUD hidden, as the button of
+    /// a player in bed does (`InBedChatScreen` is a screen): the host's view
+    /// and a controller player's darken as they fall asleep and clear as
+    /// they get up.
+    #[test]
+    fn falling_asleep_darkens_the_view_with_the_hud_hidden() {
+        let (mut game, dir) = crate::app::server::tests::open_test_server("view-asleep");
+        game.virtual_pad("none");
+        let seat = game.pads.names().next().unwrap().to_owned();
+        game.show_hud = false;
+        let views = |game: &Game| {
+            let bot = &game.agents.players[&seat];
+            let follower = game.follower_ui(&seat, bot, (640, 480), std::time::Instant::now());
+            [game.bare_view_ui(), follower].map(|v| (v.len() / 6, v.first().map(|v| v.color[3])))
+        };
+        assert_eq!(views(&game), [(0, None); 2]);
+        let asleep = |game: &mut Game, sleeping, waking| {
+            (game.session.sleeping, game.session.waking) = (sleeping, waking);
+            let s = &mut game.agents.players.get_mut(&seat).unwrap().agent.session;
+            (s.sleeping, s.waking) = (sleeping, waking);
+        };
+        asleep(&mut game, Some(5.0), 0);
+        let dark = Some(220.0 / 255.0);
+        let [host, follower] = views(&game);
+        assert_eq!(host, (1, dark));
+        assert!(follower.0 > 1 && follower.1 == dark, "with its button: {follower:?}");
+        asleep(&mut game, None, 5);
+        assert_eq!(views(&game), [(1, Some(110.0 / 255.0)); 2], "clearing");
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }

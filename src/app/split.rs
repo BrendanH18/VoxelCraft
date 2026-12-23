@@ -796,8 +796,9 @@ impl Game {
         if let Some(eye) = eye {
             self.screen_effects_ui(&mut ui, &a.session, first_person, eye);
         }
-        // F1 hides the rest, but not the way back from death.
+        // F1 hides the rest, but not the way back from death or out of bed.
         if !self.show_hud && !a.vitals.is_dead() {
+            self.follower_bed_ui(&mut ui, name, a);
             return ui.verts;
         }
         // v1.7 Track 5: the world border's warning in this player's view.
@@ -808,7 +809,7 @@ impl Game {
             self.world.border.warning(a.player.pos.x, a.player.pos.z),
         );
         if self.show_hud {
-            self.camera_overlays_ui(&mut ui, &a.session, &bot.view, first_person, eye);
+            self.camera_overlays_ui(&mut ui, &a.session, a.selected, &bot.view, first_person, eye);
         }
         let underwater = a.player.head_in_water(&self.world);
         let hurt = a.vitals.since_damage();
@@ -885,11 +886,7 @@ impl Game {
             }
         }
         // v1.14 Track 4: the sleep overlay, with the player's message over it.
-        super::bed::sleep_ui(&mut ui, &a.session);
-        // A controller has no pointer: the button is always chosen.
-        if a.sleeping.is_some() && self.pads.seated(name) {
-            super::in_bed::draw_button(&mut ui, "Leave Bed (A)", true);
-        }
+        self.follower_bed_ui(&mut ui, name, a);
         if self.pad_menu(name).is_none() {
             self.action_bar_ui(&mut ui, &bot.view.bar);
         }
@@ -906,6 +903,16 @@ impl Game {
         ui.rect(0.0, 0.0, sw, 1.0, [0.0, 0.0, 0.0, 0.8]);
         ui.rect(0.0, 0.0, 1.0, sh, [0.0, 0.0, 0.0, 0.8]);
         ui.verts
+    }
+
+    /// The dark of a followed player's sleep and a controller player's way
+    /// out of bed, neither of which F1 hides: Java's button is a screen's.
+    fn follower_bed_ui(&self, ui: &mut Ui, name: &str, a: &voxelcraft::agent::Agent) {
+        super::bed::sleep_ui(ui, &a.session);
+        // A controller has no pointer: the button is always chosen.
+        if a.sleeping.is_some() && self.pads.seated(name) {
+            super::in_bed::draw_button(ui, "Leave Bed (A)", true);
+        }
     }
 }
 

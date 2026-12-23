@@ -155,7 +155,8 @@ impl Game {
         let (x, z) = (self.session.player.pos.x, self.session.player.pos.z);
         super::world_border::border_warning_overlay(&mut ui, sw, sh, self.world.border.warning(x, z));
         if hud {
-            self.camera_overlays_ui(&mut ui, &self.session, &self.view, first_person, eye);
+            let selected = self.body.actions.selected;
+            self.camera_overlays_ui(&mut ui, &self.session, selected, &self.view, first_person, eye);
         }
 
         if let Some(t) = self.credits {

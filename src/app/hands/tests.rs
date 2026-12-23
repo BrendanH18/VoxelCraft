@@ -170,3 +170,60 @@ fn the_use_button_places_trapdoors_rails_and_pillars_as_java() {
         assert_eq!(actor.session.inventory.get(0), None, "{item} was used up");
     }
 }
+
+/// `Consumable.startConsuming` answers `CONSUME`, which swings no arm
+/// (`Minecraft.startUseItem`): eating and drinking, a stack's own
+/// `consumable` like a potion's. A chest in front is opened with a swing,
+/// whatever the hand holds.
+#[test]
+fn a_click_that_starts_a_meal_swings_nothing() {
+    let mut audio = Audio::new(true, 0., "");
+    let target = IVec3::new(10, 140, 10);
+    for (held, chest, swings) in [
+        ("bread", false, false),
+        ("potion[potion_contents={potion:\"healing\"}]", false, false),
+        ("milk_bucket", false, false),
+        ("stick[consumable={}]", false, false),
+        ("stick[consumable={animation:\"spyglass\"}]", false, false),
+        ("stick[blocks_attacks={}]", false, false),
+        ("stick[consumable={}]", true, true),
+        ("bread", true, true),
+    ] {
+        let mut world = World::new_remote(Arc::new(Generator::new(263)), 2);
+        world.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+        world.set_block(target, if chest { Block::CHEST } else { Block::STONE });
+        let eye = DVec3::new(10.5, 141., 13.);
+        let direction = (target.as_dvec3() + DVec3::splat(0.5) - eye).normalize();
+        let mut session = PlayerSession::new(PlayerId::HOST, eye - DVec3::Y * EYE_HEIGHT);
+        session.player.yaw = direction.z.atan2(direction.x) as f32;
+        session.player.pitch = direction.y.asin() as f32;
+        session.vitals.hunger.food = 8.;
+        session.inventory.slots[0] = Some(voxelcraft::agent::item_argument::parse(held).unwrap());
+        let mut actor = Actor {
+            session: &mut session,
+            body: &mut Body::default(),
+            hand: &mut HandAnim::default(),
+            world: &mut world,
+            entities: &mut Entities::new(263),
+            audio: &mut audio,
+            gamerules: &GameRules::default(),
+            sneaking: false,
+            sprinting: false,
+            others: &[],
+            requests: Vec::new(),
+            protected_spawn: None,
+        };
+        actor.use_button(true);
+        assert_eq!(actor.hand.swing_time().is_some(), swings, "{held}, a chest: {chest}");
+        if chest {
+            let opened = actor.requests.iter().any(|r| matches!(r, Request::Open(_)));
+            assert!(opened, "{held}: {:?}", actor.requests);
+            continue;
+        }
+        for _ in 0..3 {
+            actor.act(true, 0.05, false);
+        }
+        assert!(actor.hand.swing_time().is_none(), "{held}, held on");
+        assert!(actor.session.using(0).is_some(), "{held}");
+    }
+}

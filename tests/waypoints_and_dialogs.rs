@@ -99,6 +99,11 @@ fn waypoint_list_names_the_transmitting_players_and_mobs() {
     let helmet = voxelcraft::item::ArmorPiece::Helmet as usize;
     g.bo().inventory.armor[helmet] = Some(voxelcraft::inventory::Stack::new(Block::CARVED_PUMPKIN, 1));
     assert_eq!(g.ok("waypoint list"), "1 waypoint(s) in minecraft:overworld: Ada");
+    // The pumpkin hides by its `attribute_modifiers`, which a stack may have
+    // others in place of.
+    g.bo().inventory.armor[helmet] =
+        voxelcraft::agent::item_argument::parse("carved_pumpkin[attribute_modifiers=[]]").ok();
+    assert_eq!(g.ok("waypoint list"), "2 waypoint(s) in minecraft:overworld: Ada, Bo");
     g.bo().inventory.armor[helmet] = None;
 
     g.ok("summon zombie 8.5 150 12.5 {NoAI:1b}");

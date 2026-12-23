@@ -474,3 +474,53 @@ fn a_chest_in_front_takes_the_click_from_the_shield() {
     s.inventory.slots[0] = Some(Stack::new(Block::STONE, 1));
     assert!(!s.held_up_by_use(0, &w, true));
 }
+
+fn give(text: &str) -> Stack {
+    crate::agent::item_argument::parse(text).unwrap_or_else(|e| panic!("{text}: {e}"))
+}
+
+/// `Item.getUseAnimation`: a stack's `consumable` says how it is held up,
+/// then `blocks_attacks`, whatever the item is; only a bow, a trident and
+/// the others whose class answers for itself don't ask. Nothing swings for
+/// one that is held up, not even an animation of `none`.
+#[test]
+fn a_stacks_own_components_say_how_it_is_used() {
+    use UseAnimation as Use;
+    let w = world();
+    for (text, animation) in [
+        ("stick[consumable={}]", Use::Eat),
+        ("stick[consumable={animation:\"spear\"}]", Use::Spear),
+        ("stick[consumable={animation:\"toot_horn\",consume_seconds:5}]", Use::TootHorn),
+        ("stick[consumable={animation:\"none\"}]", Use::None),
+        ("bread[consumable={animation:\"bow\"}]", Use::Bow),
+        ("honey_bottle[consumable={animation:\"block\"}]", Use::Block),
+        ("shield[consumable={animation:\"drink\"}]", Use::Drink),
+        ("stick[consumable={animation:\"brush\"},blocks_attacks={}]", Use::Brush),
+        ("bread", Use::Eat),
+        ("honey_bottle", Use::Drink),
+    ] {
+        for off in [false, true] {
+            let mut s = session();
+            s.vitals.hunger.food = 8.0;
+            *(if off { &mut s.inventory.offhand } else { &mut s.inventory.slots[0] }) = Some(give(text));
+            assert!(s.held_up_by_use(0, &w, false), "{text}");
+            s.tick_consumption_either(0, true, &mut Entities::new(1)).unwrap();
+            let using = s.using(0).unwrap();
+            assert_eq!((using.animation, using.off), (animation, off), "{text}");
+        }
+    }
+    for text in ["shield", "stick[blocks_attacks={}]", "bread[!consumable,blocks_attacks={}]"] {
+        let mut s = session();
+        s.inventory.slots[0] = Some(give(text));
+        assert!(s.held_up_by_use(0, &w, false), "{text}");
+        assert!(s.start_blocking(0), "{text}");
+        assert_eq!(s.using(0).map(|u| u.animation), Some(Use::Block), "{text}");
+    }
+    // What was taken off holds nothing up, and a hat that would block is
+    // put on first (`Item.use`).
+    for text in ["stick", "bread[!consumable]", "shield[!blocks_attacks]", "iron_helmet[blocks_attacks={}]"] {
+        let mut s = session();
+        s.inventory.slots[0] = Some(give(text));
+        assert!(!s.held_up_by_use(0, &w, false), "{text}");
+    }
+}

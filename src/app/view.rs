@@ -10,6 +10,7 @@ use crate::inventory::{Inventory, Stack};
 use crate::render::hand::Hand;
 use crate::render::ui::Ui;
 use voxelcraft::camera::{FovModifier, fov_target};
+use voxelcraft::content::item_use::UseAnimation;
 use voxelcraft::session::PlayerSession;
 use voxelcraft::text::Text;
 
@@ -32,6 +33,8 @@ pub(super) struct View {
     pub activation: Option<Activation>,
     /// `totems_used` last tick, once there was one.
     totems: Option<u32>,
+    /// The stack in the hands last tick that would save the player's life.
+    protector: Option<Stack>,
     portal_cooldown: u8,
 }
 
@@ -48,7 +51,11 @@ impl View {
     /// (`Camera.tickFov`, `Hud.tick`, `ScreenEffectRenderer.tick`).
     /// `screen` is whether a screen covers the hotbar.
     pub fn tick(&mut self, session: &PlayerSession, selected: usize, first_person: bool, screen: bool, o: Options) {
-        self.fov.tick(fov_target(&session.player, session.using(selected), first_person, o.fov_effects));
+        // A bow and a spyglass zoom as the items they are, not another item
+        // that is held up like them.
+        let used = session.item_in_use(selected).map(|(stack, ..)| UseAnimation::of(stack.item));
+        let using = session.using(selected).filter(|u| used == Some(u.animation));
+        self.fov.tick(fov_target(&session.player, using, first_person, o.fov_effects));
         self.name.tick(session.inventory.get(selected), o.notification_time);
         self.bar.ticks = self.bar.ticks.saturating_sub(1);
         self.pops.tick(&session.inventory, screen);
@@ -58,9 +65,15 @@ impl View {
                 self.activation = None;
             }
         }
+        // `ClientPacketListener.findTotem`, as the hands were before the
+        // stack was used up.
+        let protects = |s: &Stack| s.death_protection().is_some();
+        let protector = session.inventory.get(selected).filter(protects);
+        let protector = protector.or(session.inventory.offhand.filter(protects));
+        let saved = std::mem::replace(&mut self.protector, protector).or(protector);
         let used = session.vitals.totems_used;
         if self.totems.replace(used).is_some_and(|before| used > before) {
-            self.activation = Some(Activation::totem());
+            self.activation = Some(Activation::new(saved));
         }
     }
 
@@ -83,6 +96,7 @@ impl View {
     pub fn meet(&mut self) {
         self.pops.last = None;
         self.totems = None;
+        self.protector = None;
     }
 
     /// The player arrives in another level.
@@ -238,7 +252,8 @@ impl Pops {
 }
 
 /// `ScreenEffectRenderer.displayItemActivation`: an item spinning up over
-/// the view for 40 ticks (a totem of undying that saved this player).
+/// the view for 40 ticks (a totem of undying, or whatever stack with
+/// `death_protection` saved this player).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Activation {
     pub stack: Stack,
@@ -250,11 +265,13 @@ pub(super) struct Activation {
 impl Activation {
     pub const TICKS: u32 = 40;
 
-    fn totem() -> Self {
+    /// `stack` saved the player: a plain totem if it isn't known.
+    fn new(stack: Option<Stack>) -> Self {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         let mut rng = voxelcraft::entity::Rng::new(now.map_or(0, |d| d.as_nanos() as u64));
         let mut roll = || rng.next_f32() * 2.0 - 1.0;
-        Self { stack: Stack::new(crate::item::Item::TOTEM_OF_UNDYING, 1), ticks: Self::TICKS, off: [roll(), roll()] }
+        let stack = stack.unwrap_or_else(|| Stack::new(crate::item::Item::TOTEM_OF_UNDYING, 1));
+        Self { stack, ticks: Self::TICKS, off: [roll(), roll()] }
     }
 
     /// How it is drawn `alpha` of the way through the tick.
@@ -420,5 +437,48 @@ mod tests {
         assert_eq!(view.activation.unwrap().draw(1.0).progress, 1.0);
         view.tick(&session, 0, true, false, o);
         assert!(view.activation.is_none());
+    }
+
+    /// `ClientPacketListener.findTotem`: what spins up is the stack with
+    /// `death_protection` that was in the hands, main hand first; the plain
+    /// totem only when there was none.
+    #[test]
+    fn the_stack_that_saved_the_player_spins_up() {
+        let give = |text: &str| Some(voxelcraft::agent::item_argument::parse(text).unwrap());
+        let o = Options { fov_effects: 1.0, notification_time: 1.0 };
+        for (main, off, shown) in [
+            (give("stick[death_protection={}]"), give("totem_of_undying"), Item::STICK),
+            (give("totem_of_undying[!death_protection]"), give("bread[death_protection={}]"), Item::BREAD),
+            (None, give("totem_of_undying"), Item::TOTEM_OF_UNDYING),
+        ] {
+            let mut session = PlayerSession::new(voxelcraft::entity::PlayerId::HOST, glam::DVec3::ZERO);
+            session.inventory.slots[2] = main;
+            session.inventory.offhand = off;
+            let mut view = View::default();
+            view.tick(&session, 2, true, false, o);
+            session.vitals.damage(100.0, "was slain by a zombie", false);
+            assert!(session.totem_saves(2));
+            view.tick(&session, 2, true, false, o);
+            assert_eq!(view.activation.map(|a| a.stack.item), Some(shown));
+        }
+    }
+
+    /// `AbstractClientPlayer.getFieldOfViewModifier` asks for `Items.BOW` and
+    /// `isScoping` for `Items.SPYGLASS`: a stick with their animation is
+    /// held up like them and zooms nothing.
+    #[test]
+    fn only_a_bow_and_a_spyglass_zoom() {
+        let o = Options { fov_effects: 1.0, notification_time: 1.0 };
+        for animation in ["bow", "spyglass"] {
+            let text = format!("stick[consumable={{animation:\"{animation}\",consume_seconds:60}}]");
+            let mut session = PlayerSession::new(voxelcraft::entity::PlayerId::HOST, glam::DVec3::ZERO);
+            session.inventory.slots[0] = Some(voxelcraft::agent::item_argument::parse(&text).unwrap());
+            let mut view = View::default();
+            for _ in 0..30 {
+                session.tick_consumption(0, true, &mut voxelcraft::entity::Entities::new(1)).unwrap();
+                view.tick(&session, 0, true, false, o);
+            }
+            assert_eq!(view.fov.at(1.0), 1.0, "{animation}");
+        }
     }
 }
