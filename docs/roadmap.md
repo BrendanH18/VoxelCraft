@@ -4402,37 +4402,54 @@ First wave:
 
 0. **World options, groundwork**: one type for a world's type and settings and
    its structures switch, saved, sent to guests and handed to every generator;
-   a sea level per world.
-1. **Blocks that hang, lie and turn**: torches and soul torches on walls,
-   with Java's torch model; deepslate and muddy mangrove roots on their side;
+   a sea level per world. Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.14-track-0-world-options.md)).
+1. **Blocks that hang, lie and turn**: torches and soul torches on walls, with
+   Java's torch model; deepslate and muddy mangrove roots on their side;
    petals' facing and amounts; open barrels; blocks keeping their facing while
-   a piston moves them; parallel rails.
+   a piston moves them; parallel rails. Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.14-track-1-wall-torches-and-turned-blocks.md)).
 2. **Leaves and growth**: placed leaves stay and cut-off leaves decay by
    random ticks; cactus growth and support; ice melting; bone meal on grass
    and moss; bamboo; dirt paths; every soil a shovel or hoe turns.
+   Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.14-track-2-leaves-and-growth.md)).
 3. **Hazards, lava and the void**: suffocation, cactus, berry bushes, magma
    and campfires for players and mobs; Nether lava; the basalt generator;
    falling out of the world; cramming; the first tick of a fall.
 4. **Nights**: Java's bed rules, sleep counted per dimension, villagers turned
-   out of beds, village sieges.
+   out of beds, village sieges. Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.14-track-4-nights.md)).
 5. **Small mob rules**: lighting creepers, horses and carrots, mounts under
    water, turtle eggs, portal piglins, jockeys, sheep colours by climate,
-   Halloween, pets' death messages, trader llamas as mounts.
+   Halloween, pets' death messages, trader llamas as mounts. Implemented,
+   unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.14-track-5-small-mob-rules.md)).
 6. **Items and tooltips**: attribute and "When Applied" lines, stacks' own
    modifiers, potion colours and effects, the loaded crossbow's id, wearing a
-   carved pumpkin.
+   carved pumpkin. Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.14-track-6-items-and-tooltips.md)).
 7. **Hands, view and HUD**: shield, brush, spyglass and horn poses, the
    totem's animation, views inside blocks, fluids and pumpkins, the hotbar's
-   pop and names, name tags of sneaking players, the Tab list's heads and ping.
-8. **Particles**: what Java's blocks and entities give off.
+   pop and names, name tags of sneaking players, the Tab list's heads and
+   ping. Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.14-track-7-hands-view-hud.md)).
+8. **Particles**: what Java's blocks and entities give off. Implemented,
+   unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.14-track-8-particles.md)).
 9. **Keys, debugging and spectators**: screenshots, the F3 keys and text, the
    game mode switcher, hitboxes and chunk borders, the spectator menu and
-   seeing through a mob.
+   seeing through a mob. Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.14-track-9-keys-debug-spectators.md)).
 10. **Textured mobs, golems and illagers**: iron, snow and copper golems,
     witch, pillager, vindicator, evoker, illusioner, vex, ravager.
+    Implemented, unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.14-track-10-textured-golems-illagers.md)).
 11. **Textured mobs, monsters and bosses**: slime and sulfur cube with every
-    cube's squash and stretch, silverfish, phantom, guardians, shulker, breeze,
-    creaking, warden, wither, Ender Dragon.
+    cube's squash and stretch, silverfish, phantom, guardians, shulker,
+    breeze, creaking, warden, wither, Ender Dragon. Implemented, unverified
+    (2026-12-22,
+    [record](verification/2026-12-22-v1.14-track-11-textured-monsters-bosses.md)).
 12. **Textured mobs, land and air**: cat, ocelot, fox, parrot, goat, bee, bat,
     polar bear, panda, armadillo, allay, sniffer, happy ghast, wolf armour.
 13. **Textured mobs, water and boats**: cod, salmon, tropical fish,
@@ -4442,14 +4459,20 @@ First wave:
 Second wave, on track 0:
 
 14. **Superflat**: layers, presets, structures, features and lakes.
+    Implemented, unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.14-track-14-superflat.md)).
 15. **Large Biomes, Amplified and Single Biome.**
 16. **Structures switch, Bonus Chest, server settings and Debug Mode**, and
-    `/locate` searching outwards.
+    `/locate` searching outwards. Implemented, unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.14-track-16-structures-bonus-chest-debug-locate.md)).
 17. **Create New World**: World Type, Customize and its three screens, the two
-    switches, and Re-Create.
+    switches, and Re-Create. Implemented, unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.14-track-17-create-world-screens.md)).
 18. **CI and test reliability**: issue
     [#203](https://github.com/BrendanH18/VoxelCraft/issues/203) and tests that
-    wait for a clock instead of an answer.
+    wait for a clock instead of an answer. Implemented, unverified
+    (2026-12-22,
+    [record](verification/2026-12-22-v1.14-track-18-ci-and-tests.md)).
 
 Out of scope: the audit's "Later" and "For the owner" lists, a new terrain
 generation, and everything in the proposal below.
