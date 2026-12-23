@@ -878,10 +878,10 @@ impl Villages {
         }
         let at = self.candidate(region);
         let c = g.column(at.x, at.y);
-        if c.height <= g.sea_level() {
+        if !g.dry_start(c.height) {
             return None;
         }
-        Some((IVec3::new(at.x, c.height + 1, at.y), Style::of(c.biome)?))
+        Some((IVec3::new(at.x, c.height.max(g.sea_surface()) + 1, at.y), Style::of(c.biome)?))
     }
     pub fn get(&self, g: &Generator, region: IVec2) -> Option<Arc<Village>> {
         if let Some(v) = self.cache.lock().unwrap().get(&region) {

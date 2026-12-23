@@ -57,12 +57,15 @@ mod ice_caves;
 #[cfg(test)]
 mod m3_corpus;
 #[cfg(test)]
+mod noise_ground_tests;
+#[cfg(test)]
 mod noise_types_tests;
 pub mod options;
 #[cfg(test)]
 mod order_tests;
 #[cfg(test)]
 mod portal_corpus;
+mod sea_floor;
 mod sulfur_caves;
 
 const TREE_CELL: i32 = 5;
@@ -451,8 +454,10 @@ pub struct Generator {
     options: Arc<WorldOptions>,
     structures: StructureSets,
     sea_level: i32,
-    /// The biome of the whole Overworld, in a world that has only one.
+    /// The biome of the whole Overworld, in a world that has only one, and
+    /// what its sea floor is made by.
     fixed_biome: Option<Biome>,
+    sea_floor: Option<sea_floor::SeaFloor>,
     /// Set for the Nether, which generates from its own noise.
     nether: Option<super::nether::NetherGen>,
     end: Option<super::end::EndGen>,
@@ -586,6 +591,7 @@ impl Generator {
             structures,
             sea_level: options::sea_level(&options, dimension),
             fixed_biome: options::fixed_biome(&options, dimension),
+            sea_floor: options::fixed_biome(&options, dimension).map(|_| sea_floor::SeaFloor::new(seed)),
             nether: (dimension == Dimension::Nether)
                 .then(|| super::nether::NetherGen::with_structures(seed, generation, structures)),
             end: (dimension == Dimension::End)
@@ -912,10 +918,10 @@ impl Generator {
         // as Java's surface rule does; earlier generations keep dirt.
         // So has a world of one biome, whatever it is.
         let one = self.fixed_biome.is_some();
-        let wet = y < SEA_LEVEL - (self.generation >= Generation::V3 && (col.biome == Swamp || one)) as i32;
-        if wet && one {
-            return options::seabed(col.biome, y);
+        if one && sea_floor::under_sea(y) {
+            return self.sea_floor(y, 0, (x, z), steep >= 4).unwrap_or(Block::STONE);
         }
+        let wet = !one && y < SEA_LEVEL - (self.generation >= Generation::V3 && col.biome == Swamp) as i32;
         let patch = self.patch_at(x, z);
         if wet && col.biome.is_watery() && y >= SEA_LEVEL - 6 && self.clay_patch(x, z) {
             return Block::CLAY;
@@ -1212,7 +1218,8 @@ impl Generator {
         // Open sky: nothing (not even tree canopies or ice spikes) reaches this chunk.
         // Generation 7's ice spikes (Java's `ice_spike`) can stand 56 blocks up.
         let sky = if self.generation >= Generation::V7 && self.ice_spikes_near(cpos) { 56 } else { TREE_TOP };
-        if base.y > (max_h + sky).max(SEA_LEVEL + 40) {
+        let rooted = self.highest_root(cpos, max_h);
+        if base.y > (rooted + sky).max(SEA_LEVEL + 40) {
             if self.generation >= Generation::V3 {
                 // A rigid piece rooted in a higher neighbouring column can
                 // reach above this column's terrain. Keep clipping it here.
@@ -1225,6 +1232,7 @@ impl Generator {
                 if self.generation >= Generation::V4 {
                     self.temples.paint_mansions(self, &mut blocks, base);
                 }
+                self.paint_foreign_structures(&mut blocks, base);
                 return ChunkData::from_dense(blocks);
             }
             return ChunkData::Uniform(Block::AIR);
@@ -1327,10 +1335,10 @@ impl Generator {
         }
         // R7b: the lush caves' features; their rooted azalea trees stand on
         // the surface over the cave.
-        if let Some(near) = near.as_ref().filter(|_| base.y <= max_h + TREE_TOP) {
+        if let Some(near) = near.as_ref().filter(|_| base.y <= rooted + TREE_TOP) {
             self.java_placed_v7(&mut blocks, base, java_placed::Pass::CaveVegetal, near);
         }
-        if base.y <= max_h + TREE_TOP && top >= min_h - 40 {
+        if base.y <= rooted + TREE_TOP && top >= min_h - 40 {
             self.column_features(&mut blocks, base, &columns);
             let mut tops = Default::default();
             if let Some(near) = &near {

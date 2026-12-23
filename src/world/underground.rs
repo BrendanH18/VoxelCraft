@@ -124,7 +124,9 @@ pub(super) fn decorate(
         // Java's fluid springs step comes before the vegetal decoration's
         // glow lichen.
         springs_v7(&mut ctx, blocks);
-        if generator.foreign_biome().is_none() {
+        // Java's ice caves list none, which shows in a world of them alone.
+        let one = generator.fixed_biome();
+        if one.is_none_or(|b| b.is_overworld() && b != super::biome::Biome::IceCaves) {
             glow_lichen(&ctx, blocks);
         }
     } else {

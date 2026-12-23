@@ -55,9 +55,9 @@ pub struct Caves {
     flood: Perlin,
     spread: Perlin,
     lava: Perlin,
-    /// The caves of chunks carved or read lately ([`Caves::chunk`]).
     /// Whether ravines (Java's canyon carver) cut the land.
     ravines: bool,
+    /// The caves of chunks carved or read lately ([`Caves::chunk`]).
     chunks: GenCache<IVec3, Arc<CaveChunk>>,
 }
 

@@ -442,7 +442,7 @@ impl Generator {
                         local.iter().map(|(t, _, _)| t.vertical_range().0).min(),
                         local.iter().map(|(t, _, _)| t.vertical_range().1).max(),
                     ) {
-                        for y in lo.max(BOTTOM + 6)..=hi.min(300) {
+                        for y in lo.max(BOTTOM + 6)..=hi.min(r.ceiling) {
                             let beard: f32 = local
                                 .iter()
                                 .map(|(t, dx, dz)| match t.mode {

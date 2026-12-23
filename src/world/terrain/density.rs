@@ -186,7 +186,7 @@ pub(super) struct Relief {
     layer0: i32,
     layers: i32,
     /// The highest block that can be solid.
-    ceiling: i32,
+    pub(super) ceiling: i32,
     /// Whether the surface follows [`amplified::surface`].
     amplified: bool,
     /// The solid blocks these make (from generation 7 on, less the rock
@@ -669,7 +669,11 @@ impl Generator {
         } else {
             // The face this block lies under, as a column of that height.
             let face = Column { height: wy + up as i32 - 1, ..col };
-            if up as i32 - 1 > Self::soil_depth(face) {
+            if up > 1 && self.fixed_biome.is_some() && sea_floor::under_sea(face.height) {
+                let steep = matches!(col.biome, Biome::SnowySlopes | Biome::FrozenPeaks)
+                    && relief.steepness(lx, face.height, lz) >= 4;
+                self.sea_floor(face.height, up as i32 - 1, (wx, wz), steep).unwrap_or_else(rock)
+            } else if up as i32 - 1 > Self::soil_depth(face) {
                 if col.biome.is_badlands() && wy >= SEA_LEVEL - 6 { self.stratum(wy) } else { rock() }
             } else if up == 1 {
                 let steep_rule = col.biome.is_mountain() || col.biome.is_peak() || col.biome == Biome::StonyShore;

@@ -645,14 +645,15 @@ impl Temples {
         let centre = start * 16 + IVec2::splat(8);
         let col = g.column(centre.x, centre.y);
         kind.allowed(col.biome)
-            // Outposts keep away from villages, and stay on dry land.
+            // Outposts keep away from villages, and stay on dry land where
+            // the sea has biomes of its own.
             && (kind != Kind::Outpost
-                || (self.outpost_frequency(start) && col.height > g.sea_level() && !self.near_village(g, centre)))
+                || (self.outpost_frequency(start) && g.dry_start(col.height) && !self.near_village(g, centre)))
             && match kind {
                 Kind::OceanRuin if g.generation >= super::terrain::Generation::V3 => true,
                 Kind::Shipwreck | Kind::OceanRuin => col.height < SEA_LEVEL - 4 || col.biome.is_beach(),
                 Kind::Monument => col.height < SEA_LEVEL - 18 && self.monument_biomes(g, centre),
-                _ => col.height >= g.sea_level() - 1,
+                _ => col.height >= g.sea_level() - 1 || g.fixed_biome().is_some(),
             }
     }
 

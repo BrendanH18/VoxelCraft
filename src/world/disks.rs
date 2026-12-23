@@ -123,7 +123,9 @@ pub(super) fn paint(g: &Generator, blocks: &mut [Block; CHUNK_VOLUME], base: IVe
     let cells = |lo: i32, hi: i32| (lo - reach).div_euclid(JAVA_CELL)..=(hi + reach).div_euclid(JAVA_CELL);
     for cz in cells(base.z, base.z + CHUNK_SIZE_I) {
         for cx in cells(base.x, base.x + CHUNK_SIZE_I) {
-            magma(g, &mut r, cx, cz);
+            if g.fixed_biome() != Some(Biome::IceCaves) {
+                magma(g, &mut r, cx, cz);
+            }
             for disk in [Disk::Sand, Disk::Clay, Disk::Gravel, Disk::Grass] {
                 let mut rng = Rng(hash3(cx, cz, disk as i32, g.seed ^ SALT));
                 for _ in 0..disk.count() {
@@ -226,8 +228,9 @@ fn magma(g: &Generator, r: &mut Reader, cx: i32, cz: i32) {
         let Some(floor) = (1..=5).map(|d| origin - IVec3::Y * d).find(|&p| r.carved.block(p) != Block::WATER) else {
             continue;
         };
-        // Every Overworld biome lists `underwater_magma`, so there is no
-        // filter here: `paint` stays out of the other biomes.
+        // Every Overworld biome but the ice caves lists `underwater_magma`,
+        // so there is no filter here: `paint` leaves out the worlds of a
+        // biome that doesn't.
         for dx in -1..=1 {
             for dy in -1..=1 {
                 for dz in -1..=1 {

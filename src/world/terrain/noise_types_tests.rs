@@ -17,13 +17,13 @@ use crate::world::world_type::{BiomeName, WorldKind};
 
 const SEED: u64 = 12345;
 
-fn options(kind: WorldKind, structures: bool) -> Generator {
+pub(super) fn options(kind: WorldKind, structures: bool) -> Generator {
     let options = WorldOptions { structures, ..WorldOptions::new(kind) };
     Generator::with_options(SEED, Dimension::Overworld, Generation::LATEST, Arc::new(options))
 }
 
 /// A world of this type without structures.
-fn of(kind: WorldKind) -> Generator {
+pub(super) fn of(kind: WorldKind) -> Generator {
     options(kind, false)
 }
 
@@ -32,16 +32,16 @@ fn single(biome: Biome) -> WorldKind {
 }
 
 /// A world of one biome, without structures.
-fn one(biome: Biome) -> Generator {
+pub(super) fn one(biome: Biome) -> Generator {
     of(single(biome))
 }
 
 /// A world of one biome, with structures.
-fn built(biome: Biome) -> Generator {
+pub(super) fn built(biome: Biome) -> Generator {
     options(single(biome), true)
 }
 
-fn chunks_at(x: i32, z: i32) -> impl Iterator<Item = IVec3> {
+pub(super) fn chunks_at(x: i32, z: i32) -> impl Iterator<Item = IVec3> {
     (Dimension::Overworld.min_y() / CHUNK_SIZE_I..Dimension::Overworld.max_y() / CHUNK_SIZE_I)
         .map(move |y| IVec3::new(x, y, z))
 }
@@ -53,7 +53,7 @@ fn block(g: &Generator, p: IVec3) -> Block {
 }
 
 /// Every block in `n` by `n` chunk columns round the origin.
-fn blocks_round(g: &Generator, n: i32) -> BTreeSet<&'static str> {
+pub(super) fn blocks_round(g: &Generator, n: i32) -> BTreeSet<&'static str> {
     let mut out = BTreeSet::new();
     for (x, z) in (-n / 2..n - n / 2).flat_map(|x| (-n / 2..n - n / 2).map(move |z| (x, z))) {
         for c in chunks_at(x, z) {
@@ -90,22 +90,22 @@ fn pinned_worlds() {
     const PINS: &[(&str, [u64; 2])] = &[
         ("large_biomes", [0xF33F_961F_720E_F6DC, 0x19B4_423D_ED59_90B3]),
         ("amplified", [0x6540_FB2E_B105_D616, 0x1433_B004_E484_F294]),
-        ("plains", [0xCC54_641D_18BB_03FB, 0x7563_CF7C_5D93_7B6A]),
-        ("desert", [0x30E6_0DCF_9B31_E39D, 0x33DA_15D5_C093_38D8]),
-        ("ocean", [0xF68A_0B8C_50BD_88E4, 0x33DA_15D5_C093_38D8]),
-        ("eroded_badlands", [0x05D0_80F5_2DAE_759C, 0x87AE_F9D8_C5F4_C0A9]),
-        ("deep_dark", [0x3903_B101_036A_FA4A, 0x33DA_15D5_C093_38D8]),
-        ("lush_caves", [0x6BED_2C76_4441_E590, 0x7563_CF7C_5D93_7B6A]),
+        ("plains", [0x3909_4147_67E9_ECF4, 0x7563_CF7C_5D93_7B6A]),
+        ("desert", [0x0E28_281C_E778_C58F, 0x33DA_15D5_C093_38D8]),
+        ("ocean", [0x761A_865D_E0C4_B388, 0x33DA_15D5_C093_38D8]),
+        ("eroded_badlands", [0xFE72_BC0E_456A_B979, 0x87AE_F9D8_C5F4_C0A9]),
+        ("deep_dark", [0x4AB5_9B6B_8458_DE17, 0x33DA_15D5_C093_38D8]),
+        ("lush_caves", [0x7B61_41A4_D408_D353, 0x7563_CF7C_5D93_7B6A]),
         ("dripstone_caves", [0x6153_C3AE_8063_1415, 0x7563_CF7C_5D93_7B6A]),
         ("sulfur_caves", [0x0B22_04F5_DCDA_55F3, 0x7563_CF7C_5D93_7B6A]),
-        ("ice_caves", [0x1C09_BE62_DA27_5A79, 0x7563_CF7C_5D93_7B6A]),
-        ("crimson_forest", [0x3383_F4BC_96A2_933A, 0x33DA_15D5_C093_38D8]),
-        ("soul_sand_valley", [0x6258_5C84_0C72_EC58, 0x33DA_15D5_C093_38D8]),
-        ("basalt_deltas", [0x7F05_B181_024C_C2E9, 0x33DA_15D5_C093_38D8]),
-        ("the_end", [0x3158_ABB8_9B3A_A925, 0x33DA_15D5_C093_38D8]),
-        ("end_highlands", [0x77CD_97D8_E4EB_8835, 0x33DA_15D5_C093_38D8]),
-        ("small_end_islands", [0x456B_475A_34A8_D328, 0x33DA_15D5_C093_38D8]),
-        ("the_void", [0x19B1_3344_6477_5EDF, 0x33DA_15D5_C093_38D8]),
+        ("ice_caves", [0x532E_BE33_61EE_5C83, 0x7563_CF7C_5D93_7B6A]),
+        ("crimson_forest", [0xD08B_633F_740D_6331, 0x33DA_15D5_C093_38D8]),
+        ("soul_sand_valley", [0x64C9_82F5_895A_F7E7, 0x33DA_15D5_C093_38D8]),
+        ("basalt_deltas", [0x0DF2_D112_C190_2686, 0x33DA_15D5_C093_38D8]),
+        ("the_end", [0x19F3_3CE5_1C1A_A64E, 0x33DA_15D5_C093_38D8]),
+        ("end_highlands", [0xB292_72BC_C145_0636, 0x33DA_15D5_C093_38D8]),
+        ("small_end_islands", [0x57B8_3B97_9087_E0F3, 0x33DA_15D5_C093_38D8]),
+        ("the_void", [0xF13B_F457_4D43_9444, 0x33DA_15D5_C093_38D8]),
     ];
     let kinds = [("large_biomes", WorldKind::LargeBiomes), ("amplified", WorldKind::Amplified)].into_iter();
     let biomes = [
@@ -252,8 +252,10 @@ fn a_single_biome_covers_the_ordinary_land() {
 }
 
 /// `material_rule/overworld/surface.json`: a biome no rule names has grass,
-/// dirt down to six blocks under water and gravel further down;
-/// `dripstone_caves`, `sulfur_caves` and `ice_caves` have stone.
+/// dirt under shallow water and gravel further down; `dripstone_caves`,
+/// `sulfur_caves` and `ice_caves` have stone. `not_under_deep_water` is
+/// `y + 1 >= 63 - 6 - surfaceDepth`: true at y 56 whatever the soil's depth,
+/// true at y 54 for most, false at y 48 for all.
 #[test]
 fn the_ground_is_what_javas_surface_rules_give() {
     let top = |g: &Generator, height: i32| {
@@ -285,8 +287,28 @@ fn the_ground_is_what_javas_surface_rules_give() {
         let g = one(biome);
         // The sea's top block is at y 62: ground there has air over it.
         assert_eq!([70, 63, 62].map(|y| top(&g, y)), [land; 3], "{biome:?}");
-        assert_eq!([61, 57].map(|y| top(&g, y)), [shallow; 2], "{biome:?}");
-        assert_eq!([56, 30].map(|y| top(&g, y)), [deep; 2], "{biome:?}");
+        assert_eq!([61, 56].map(|y| top(&g, y)), [shallow; 2], "{biome:?}");
+        assert_eq!([48, 30].map(|y| top(&g, y)), [deep; 2], "{biome:?}");
+        let both = BTreeSet::from([shallow, deep]).into_iter().collect::<Vec<_>>().join(", ");
+        assert_eq!(top(&g, 53), both, "{biome:?}");
+    }
+    // The rules with a noise, a slope or no depth of their own.
+    for (biome, shallow, deep) in [
+        // `not hole`: orange terracotta however deep the water is.
+        (Biome::Badlands, "orange terracotta", "orange terracotta"),
+        (Biome::ErodedBadlands, "orange terracotta", "orange terracotta"),
+        (Biome::JaggedPeaks, "stone", "stone"),
+        (Biome::FrozenPeaks, "dirt, packed ice", "stone"),
+        // `under_biome_surface/snowy_slopes` has snow for dry ground alone.
+        (Biome::SnowySlopes, "dirt", "gravel"),
+        (Biome::Grove, "dirt", "gravel"),
+        (Biome::WindsweptHills, "dirt, stone", "gravel"),
+        (Biome::WindsweptSavanna, "dirt, stone", "gravel"),
+        (Biome::WindsweptGravellyHills, "dirt, gravel, stone", "gravel"),
+        (Biome::StonyShore, "gravel, stone", "gravel"),
+    ] {
+        let g = one(biome);
+        assert_eq!([top(&g, 57), top(&g, 40)], [shallow, deep], "{biome:?}");
     }
 }
 

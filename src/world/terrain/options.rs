@@ -12,7 +12,6 @@ use std::sync::Arc;
 use glam::{IVec2, IVec3};
 
 use super::{Biome, ChunkData, Climate, ClimateNoise, Dimension, Generation, Generator, SEA_LEVEL};
-use crate::world::block::Block;
 use crate::world::chunk::{WORLD_MAX_Y, WORLD_MIN_Y};
 use crate::world::climate::Shape;
 use crate::world::nether_biome::NetherBiome;
@@ -120,38 +119,6 @@ fn starts_in(set: StructureSet, biome: Biome) -> bool {
         }
         S::Villages => matches!(biome, Desert | Meadow | Plains | Savanna | SnowyPlains | Taiga),
         S::WoodlandMansions => matches!(biome, DarkForest | PaleGarden),
-    }
-}
-
-/// The top block of the ground under water at height `y`, in a world of one
-/// biome. Where many meet, the sea has the floor its own biomes give it;
-/// here Java's rules for the biome are all there is: what lies under its
-/// top block (`overworld/under_biome_surface`) down to six blocks deep, and
-/// `overworld/surface`'s last rule below that.
-pub(super) fn seabed(biome: Biome, y: i32) -> Block {
-    use Biome::*;
-    if y >= SEA_LEVEL - 6 {
-        match biome {
-            WarmOcean | Beach | SnowyBeach | Desert => Block::SAND,
-            Badlands | ErodedBadlands | WoodedBadlands => Block::terracotta(5),
-            MangroveSwamp => crate::world::overworld_blocks::MUD,
-            StonyPeaks
-            | StonyShore
-            | JaggedPeaks
-            | FrozenPeaks
-            | SnowySlopes
-            | WindsweptGravellyHills
-            | DripstoneCaves
-            | SulfurCaves
-            | IceCaves => Block::STONE,
-            _ => Block::DIRT,
-        }
-    } else {
-        match biome {
-            WarmOcean | LukewarmOcean | DeepLukewarmOcean => Block::SAND,
-            FrozenPeaks | JaggedPeaks => Block::STONE,
-            _ => Block::GRAVEL,
-        }
     }
 }
 
@@ -316,6 +283,26 @@ impl Generator {
             WorldKind::Amplified => (16.0, 177),
             _ => (16.0, 120),
         }
+    }
+
+    /// The highest ground from which trees and houses may reach into a chunk
+    /// whose own is `own`. Amplified cliffs stand far enough over the next
+    /// chunk for all that is on them to count as open sky there, so its
+    /// chunks look at the ground round them too. Other worlds go by their own
+    /// ground, as they always have.
+    pub(super) fn highest_root(&self, cpos: IVec3, own: i32) -> i32 {
+        if self.options.kind != WorldKind::Amplified {
+            return own;
+        }
+        let round = (-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec2::new(cpos.x + x, cpos.z + z)));
+        round.map(|c| self.terrain_columns(c).max_h).max().unwrap_or(own)
+    }
+
+    /// Whether a structure that starts on `WORLD_SURFACE_WG` and is in no
+    /// ocean's list may start over ground this high. No sea is of another
+    /// biome in a world of one, and Java asks for nothing else.
+    pub(in crate::world) fn dry_start(&self, height: i32) -> bool {
+        height > self.sea_level() || self.fixed_biome.is_some()
     }
 
     /// The noise an Overworld's climate and land are shaped from.
