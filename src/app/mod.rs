@@ -3747,6 +3747,7 @@ impl Game {
             // v0.18 Track 2: a menu over the world blurs what is under it.
             blur: blur_from.map_or(0, |_| self.settings.menu_blur),
             ui_under_blur: blur_from.unwrap_or(0),
+            spectator_effect: self.spectator_effect(),
         };
         atmosphere.apply(&mut params);
         params.look = self.look(&params, &self.session);

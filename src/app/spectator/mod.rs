@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use super::keys::Action;
 use super::{Game, GameMode};
+pub(in crate::app) use crate::render::SpectatorEffect as Effect;
 use crate::render::ui::{Ui, WHITE};
 use voxelcraft::commands::riding::Camera;
 use voxelcraft::entity::holder::Uuid;
@@ -25,15 +26,8 @@ use voxelcraft::spectating;
 
 pub(super) use menu::Bar;
 
-/// `GameRenderer.checkEntityPostEffect`: how some mobs see.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(in crate::app) enum Effect {
-    Creeper,
-    Spider,
-    Invert,
-}
-
 impl Effect {
+    /// `GameRenderer.checkEntityPostEffect`: how some mobs see.
     fn of(kind: MobKind) -> Option<Self> {
         match kind {
             MobKind::Creeper => Some(Self::Creeper),

@@ -30,6 +30,7 @@ pub(crate) use capture::{save_png, write_png};
 mod presentation;
 mod quality;
 pub mod selection;
+mod spectator_view;
 mod submission;
 mod sun;
 mod support;
@@ -96,6 +97,7 @@ use crate::world::block::tex;
 use crate::world::chunk::{CHUNK_SIZE, CHUNK_SIZE_I};
 pub use block_model::{BlockModel, extent_y};
 pub use pack_textures::TICK as TEXTURE_TICK;
+pub use spectator_view::SpectatorEffect;
 
 /// A chunk draw's instance: its origin relative to the camera, and its world
 /// origin in blocks (v1.0 gap track 6c: x and z seed the model offsets,
@@ -373,6 +375,8 @@ pub struct FrameParams {
     /// menu) is drawn sharp over them.
     pub blur: u32,
     pub ui_under_blur: usize,
+    /// v1.14 Track 9: the mob's eyes a spectator watches through.
+    pub spectator_effect: Option<SpectatorEffect>,
     /// Rain strength 0..1: hides the sun, moon and stars and thickens the
     /// clouds.
     pub rain: f32,
@@ -669,6 +673,8 @@ pub struct Renderer {
     outline: outline::Outline,
     /// v0.18 Track 2: the menu background blur.
     blur: blur::Blur,
+    /// v1.14 Track 9: made for the first view that needs it.
+    spectator_view: Option<spectator_view::SpectatorView>,
     edges: Option<edges::Edges>,
     particles: particles::ParticlePass,
     block_models: block_model::BlockModelPass,
@@ -1292,6 +1298,7 @@ impl Renderer {
             entities,
             outline,
             blur,
+            spectator_view: None,
             edges: None,
             particles,
             block_models,
@@ -2353,11 +2360,23 @@ impl Renderer {
         // Later views preserve the earlier rectangles of the output.
         // The intermediate only ever needs its current rectangle.
         let load = if frame.views == 0 { clear } else { wgpu::LoadOp::Load };
-        let world = post::WorldView { slot: frame.views, vp, output: &output, load, clear, lines, glowing };
+        // v1.14 Track 9: a view with an effect is drawn aside first.
+        let aside = p.spectator_effect.map(|effect| {
+            let (format, pass_format) = self.blur.formats();
+            self.spectator_view
+                .get_or_insert_with(|| spectator_view::SpectatorView::new(&self.device, format, pass_format))
+                .prepare(&self.device, &self.queue, (self.config.width, self.config.height), vp, effect)
+        });
+        let drawn = aside.as_ref().unwrap_or(&output);
+        let world = post::WorldView { slot: frame.views, vp, output: drawn, load, clear, lines, glowing };
         if effects {
             self.draw_effects(&mut encoder, &mut stats, p, world);
         } else {
             self.draw_plain(&mut encoder, &mut stats, p, world);
+        }
+        if let Some((effect, seen)) = p.spectator_effect.zip(self.spectator_view.as_ref()) {
+            let target = if blurring { self.blur.scene_ui() } else { None }.unwrap_or(&frame.ui_view);
+            seen.finish(&mut encoder, effect, target, vp, load);
         }
         // v1.0 R17b: the UI draws in passes of its own on a UI view
         // (`Frame::ui_view`, or the blur's), so it blends sRGB values.
@@ -2430,6 +2449,9 @@ impl Renderer {
     pub fn end_frame(&mut self, frame: Frame) {
         self.blends.truncate(frame.views);
         self.sun.retain_views(frame.views);
+        if let Some(seen) = &mut self.spectator_view {
+            seen.end_frame();
+        }
         self.hue.retain_views(frame.views);
         self.stats.shadow_bytes = self.sun.bytes();
         (self.stats.buffer_uploads, self.stats.texture_uploads) = self.queue.take_bytes();
@@ -2643,6 +2665,7 @@ mod tests {
             ("debug_lines", DEBUG_LINES_WGSL),
             ("overlay", OVERLAY_WGSL),
             ("blur", include_str!("shaders/blur.wgsl")),
+            ("spectator_view", include_str!("shaders/spectator_view.wgsl")),
             ("edges", include_str!("shaders/edges.wgsl")),
             ("sky", SKY_WGSL),
             ("weather", WEATHER_WGSL),

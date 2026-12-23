@@ -161,6 +161,11 @@ impl Blur {
         }
     }
 
+    /// The frame's format and the passes' own.
+    pub(super) fn formats(&self) -> (wgpu::TextureFormat, wgpu::TextureFormat) {
+        (self.format, self.blur_format)
+    }
+
     /// The target the world is drawn into (after [`Blur::prepare`]).
     pub(super) fn scene(&self) -> Option<&wgpu::TextureView> {
         self.targets.as_ref().map(|t| &t.scene)

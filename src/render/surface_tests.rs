@@ -53,6 +53,7 @@ pub(super) fn scene() -> FrameParams {
         lightmap: Default::default(),
         blur: 0,
         ui_under_blur: 0,
+        spectator_effect: None,
     }
 }
 
@@ -938,6 +939,75 @@ fn restore_and_split(r: &mut Renderer) {
     }
 }
 
+/// v1.14 Track 9: the world through a mob's eyes, against the same frame
+/// worked out here by Java's `invert.fsh`, `color_convolve.fsh`,
+/// `bits.fsh` and `spiderclip.fsh`, in one view and four, plain and
+/// Enhanced, and under a menu that blurs.
+fn spectator_views(r: &mut Renderer) {
+    use super::SpectatorEffect::{Creeper, Invert, Spider};
+    let mut p = scene();
+    // Half of it sky, plain graphics.
+    p.forward = Vec3::new(0., 0.3, -1.).normalize();
+    p.enhanced_graphics = false;
+    let (w, h) = (r.size().0 as usize, r.size().1 as usize);
+    let plain = capture(r, &p);
+    let colors: std::collections::HashSet<[u8; 4]> = plain.as_chunks::<4>().0.iter().copied().collect();
+    assert!(colors.len() > 8, "the view has something to change: {}", colors.len());
+    let luma = |c: [f32; 3]| c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
+    let unit = |c: [u8; 4]| [c[0], c[1], c[2]].map(|v| f32::from(v) / 255.0);
+    let saturated = |c: [f32; 3], by: f32| c.map(|v| (luma(c) + (v - luma(c)) * by).clamp(0.0, 1.0));
+    for effect in [Creeper, Invert] {
+        p.spectator_effect = Some(effect);
+        let through = capture(r, &p);
+        assert_eq!(r.stats.per_view[0].count(Phase::SpectatorView), 1);
+        let near = (0..w * h).filter(|i| {
+            let (x, y) = (i % w, i / w);
+            let want = match effect {
+                Invert => unit(pixel(&plain, w, x, y)).map(|v| 0.8 - 0.6 * v),
+                _ => {
+                    // The pixel in the lower left corner of its square.
+                    let (cx, cy) = (x / 4 * 4, h - 1 - (h - 1 - y) / 4 * 4);
+                    let green = saturated([0.0, luma(unit(pixel(&plain, w, cx, cy))), 0.0], 1.8);
+                    saturated(green.map(|v| (v * 16.0).floor() / 16.0), 1.5)
+                }
+            };
+            let got = unit(pixel(&through, w, x, y));
+            got.iter().zip(want).all(|(g, w)| (g - w).abs() <= 2.5 / 255.0)
+        });
+        // A value on the edge of two levels may round either way, more so
+        // where the passes turn linear light into sRGB values and back.
+        let near = near.count();
+        assert!(near * 100 >= w * h * 94, "{effect:?}: {near} of {} pixels", w * h);
+    }
+    // The middle of a spider's view is its main eye's, which shows what is
+    // a tenth from the top there (0.5 * 2.0 - 0.1), a little redder.
+    p.spectator_effect = Some(Spider);
+    let through = capture(r, &p);
+    assert_eq!(r.stats.per_view[0].count(Phase::SpectatorView), 5);
+    let (got, from) = (unit(pixel(&through, w, w / 2, h / 2)), unit(pixel(&plain, w, w / 2, h / 10)));
+    for ((g, f), tint) in got.into_iter().zip(from).zip([1.0, 0.8, 0.8]) {
+        assert!((g - f * tint).abs() < 6.0 / 255.0, "{got:?} from {from:?}");
+    }
+    for (enhanced, blur) in [(false, 3), (true, 0), (true, 3)] {
+        (p.enhanced_graphics, p.blur) = (enhanced, blur);
+        for effect in [Creeper, Spider, Invert] {
+            p.spectator_effect = Some(effect);
+            assert!(capture(r, &p) != plain);
+            let mut frame = r.begin_frame().unwrap();
+            for vp in Viewport::split(r.size(), 4, false) {
+                r.draw_view(&mut frame, &p, vp, None);
+            }
+            r.end_frame(frame);
+            for work in &r.stats.per_view[..4] {
+                assert_eq!(work.count(Phase::SpectatorView), if effect == Spider { 5 } else { 1 });
+            }
+        }
+    }
+    // Nothing is left of it in the next plain frame.
+    (p.enhanced_graphics, p.blur, p.spectator_effect) = (false, 0, None);
+    assert!(capture(r, &p) == plain);
+}
+
 /// The app lays out the views before it asks for a frame. Simulate a
 /// missed shrink event, with and without a pending screenshot.
 fn shrink_during_recovery(r: &mut Renderer) {
@@ -1014,6 +1084,7 @@ fn window_and_reduced_device() {
         animated_cutouts(&mut r);
         multiple_bindings(&mut r);
         restore_and_split(&mut r);
+        spectator_views(&mut r);
         independent_views(&mut r);
         shrink_during_recovery(&mut r);
     }

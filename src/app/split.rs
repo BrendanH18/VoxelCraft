@@ -793,6 +793,8 @@ impl Game {
                 // Controller players' screens are in-game panels: no blur.
                 blur: 0,
                 ui_under_blur: 0,
+                spectator_effect: super::spectator::effect_of(&a.session, &self.mobs.entities)
+                    .filter(|_| bot.camera.first_person()),
             };
             atmosphere.apply(&mut params);
             params.look = self.look(&params, &a.session);

@@ -1046,6 +1046,7 @@ impl Title {
             // (`Screen.extractBlurredBackground`) by Menu Background Blur.
             blur: self.blur(),
             ui_under_blur: 0,
+            spectator_effect: None,
         };
         self.shell.renderer.render(&params);
     }
