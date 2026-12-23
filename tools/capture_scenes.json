@@ -17600,6 +17600,7 @@
    "size": [1280, 720],
    "render_distance": 5,
    "pose": [2, -56.5, 2, 45, -28],
+   "wait": 2.0,
    "hud": false,
    "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
    "fill": [[5, -63, 5, 15, -61, 15, "air"]],
