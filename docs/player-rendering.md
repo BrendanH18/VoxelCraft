@@ -109,14 +109,20 @@ off. The options layout contracts spacing to fit split-screen views.
 One record says what either hand is doing: `content::item_use::Using` holds
 Java's `ItemUseAnimation`, the hand, the ticks used and the use's length.
 The host's session fills it in, and LAN snapshots carry it as `use`, so
-your own view and everyone else's draw the same moment.
+your own view and everyone else's draw the same moment. As in Java, the
+animation is the stack's: its own `consumable` or `blocks_attacks` before its
+item's, so a stick drunk like a potion is held like one. A bow, trident,
+crossbow, spyglass, horn, brush or bundle always has its own animation. What
+goes by the item stays with it: a bow's and a spyglass's zoom, the scope, a
+crossbow's pull, and the models a shield, horn, trident and brush change to.
 
 - **First person** (`render/hand/pose.rs`) follows
-  `FirstPersonHandsAndItemsRenderer`: the shield's blocking transform, the
-  bow's and crossbow's pull with their shake, the trident's and spear's
-  raise, the brush's strokes, eating and drinking. A spyglass hides both
-  hands. An item in a hand is no longer mirrored front to back, so tools
-  and rods point the way Java's do.
+  `FirstPersonHandsAndItemsRenderer`: the shield's blocking transform and
+  the one that lays anything else that blocks across the view, the bow's and
+  crossbow's pull with their shake, the trident's and spear's raise, the
+  brush's strokes, eating and drinking. A spyglass hides both hands. An item
+  in a hand is no longer mirrored front to back, so tools and rods point the
+  way Java's do.
 - **Third person** (`entity/player_model.rs`, `entity/spear_pose.rs`)
   follows `HumanoidModel`: the block, bow, crossbow, trident, spyglass,
   horn, brush and spear arm poses, for either hand and any main hand.
@@ -127,11 +133,21 @@ your own view and everyone else's draw the same moment.
 - **Over the view** (`app/screen_effects.rs`): the block your eye is in,
   darkened; water and fire, in first person only; then a spyglass's scope,
   a carved pumpkin's face, powder snow's frost, a portal's swirl and
-  nausea, under the HUD. The first three stay with the HUD hidden (F1).
+  nausea, under the HUD. The first three stay with the HUD hidden (F1), and
+  so do the dark of falling asleep and a controller player's Leave Bed. The
+  pumpkin's face is a `camera_overlay`: a stack whose own `equippable` names
+  `misc/pumpkinblur` or `misc/nausea` shows it from the slot it is for, and
+  a pumpkin whose own names none shows nothing. Java draws any texture
+  there; the game has only those two pictures.
+- **Whatever saved you** spins up over the view (`app/view.rs`): the stack
+  with `death_protection` that was in the hands, a totem of undying or not.
 - **Names** (`entity/model/labels.rs`): white over a quarter-black plate,
   and dimly through walls, within 64 blocks; a sneaking player's is dim,
   hidden by walls and gone at 32. F1 hides them, except a team's, which
   follow the team's rule.
+- **Glowing** outlines the body alone, as `SubmitNodeCollection` does: not a
+  name, a lead, flames, a guardian's beam or a charged creeper's light
+  (`EntityMesh::unoutlined_since`).
 
 See [the track record](verification/2026-12-22-v1.14-track-7-hands-view-hud.md).
 
