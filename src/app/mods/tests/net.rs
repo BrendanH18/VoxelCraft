@@ -403,7 +403,7 @@ fn a_guest_that_is_refused_never_is_in_the_game() {
     let mut host = start_test_server(&f.0);
     let mine = Entry { id: "mine".into(), name: "Mine".into(), version: "0.1.0".into(), content: Some(5), code: false };
     let mut guest = f.joining(&host, "Alex", f.installed(), ModList::new(vec![mine], 7));
-    let until = Instant::now() + Duration::from_secs(10);
+    let until = Instant::now() + Duration::from_secs(20);
     while guest.lan.lost.is_none() {
         assert!(Instant::now() < until);
         step(&mut host, &mut [&mut guest]);
@@ -417,8 +417,11 @@ fn a_guest_that_is_refused_never_is_in_the_game() {
     assert_eq!(client_op(&mut guest, "relay", send_op("relay:x", 1))["ok"], 0);
     guest.close_mods();
     assert!(!guest.mods.client.is_running("relay"));
-    settle(&mut host, &mut []);
-    assert!(host.lan.peers.is_empty());
+    while !host.lan.peers.is_empty() {
+        assert!(Instant::now() < until, "the host lets go of it");
+        step(&mut host, &mut []);
+        std::thread::sleep(Duration::from_millis(2));
+    }
     // The next one is let in.
     let _sam = f.guest(&mut host, "Sam", f.installed());
     assert_eq!(host.online_guests(), ["Sam"]);

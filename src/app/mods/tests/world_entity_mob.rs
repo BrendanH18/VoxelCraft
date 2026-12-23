@@ -73,6 +73,8 @@ fn step(game: &mut Game, guest: &mut Option<Connection>) {
     game.world.update_block_light();
     game.tick();
     if let Some(guest) = guest {
+        // The host gives up a guest who says nothing for 15 s.
+        let _ = guest.send(Packet::Input(Default::default()));
         let _ = guest.poll();
     }
 }
