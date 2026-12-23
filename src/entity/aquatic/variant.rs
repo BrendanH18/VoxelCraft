@@ -24,9 +24,11 @@ pub(in crate::entity) const DARK_TICKS: u8 = 100;
 /// are its old variant number and 9 to 23 its health in hundredths. With
 /// [`NEW`] the variant bits are a salmon's size, or a tropical fish's
 /// [`Tropical::code`] whose top four bits follow the health. An axolotl's
-/// bits from [`HIGH`] on are its age ([`AGE_STEP`]).
+/// bits from [`HIGH`] on are its age ([`AGE_STEP`]), and then [`LOCKED`].
 const HIGH: u32 = 24;
 const NEW: u32 = 1 << 28;
+/// A golden dandelion keeps this axolotl from growing up (`AgeLocked`).
+const LOCKED: u32 = 1 << 31;
 /// A baby axolotl's age in a bucket goes in seven bits, in steps of ten
 /// seconds: 24000 ticks are 120.
 const AGE_STEP: i32 = 200;
@@ -66,6 +68,35 @@ pub(super) fn on_spawn(m: &mut Mob, rng: &Rng) {
         }
         _ => {}
     }
+}
+
+/// Puts back the looks a new mob has before `finalizeSpawn` rolls them, for
+/// the spawns that leave it out (`/summon` with NBT): a medium salmon, a
+/// white kob, a lucy, a temperate frog.
+pub(crate) fn undo_roll(m: &mut Mob) {
+    if m.kind == MobKind::Frog
+        && let Some(frog) = &mut m.frog
+    {
+        frog.set_climate(0);
+    }
+    let Some(a) = &mut m.aquatic else { return };
+    match m.kind {
+        MobKind::Salmon => a.salmon = Some(SalmonSize::default()),
+        MobKind::TropicalFish => a.tropical = Some(Tropical::default()),
+        MobKind::Axolotl => a.variant = 0,
+        _ => {}
+    }
+}
+
+/// `Axolotl.AxolotlGroupData`: two of the common colours for a natural
+/// group, each member one of them.
+pub(in crate::entity) fn join_axolotls(m: &mut Mob, group: &mut Option<[u8; 2]>, rng: &mut Rng) {
+    if m.kind != MobKind::Axolotl {
+        return;
+    }
+    let Some(a) = &mut m.aquatic else { return };
+    let colours = *group.get_or_insert_with(|| [a.variant, rng.next_int(4) as u8]);
+    a.variant = colours[rng.next_int(2) as usize];
 }
 
 /// `TropicalFishGroupData`: a natural group takes the first common fish's
@@ -248,15 +279,45 @@ pub fn dress(m: &mut Mob, look: &str) -> bool {
 
 // ----------------------------------------------------------------- LAN
 
-/// Adds what guests draw to the `aquatic` part of the look: only the keys
-/// that say something, so other mobs' rows stay as short as they were.
+/// Adds what guests draw to the `aquatic` part of the look, which comes once
+/// a second.
 pub(in crate::entity) fn write_look(m: &Mob, w: &mut Value) {
     let Some(a) = &m.aquatic else { return };
     match m.kind {
         MobKind::Salmon => w["size"] = json!(a.salmon_size() as u8),
         MobKind::TropicalFish => w["fish"] = json!(a.tropical_fish().code()),
-        MobKind::GlowSquid if a.dark > 0 => w["dark"] = json!(a.dark),
-        MobKind::Axolotl if a.play_dead > 0.0 => w["dead"] = json!(true),
+        _ => {}
+    }
+}
+
+/// Adds what a water mob is doing to its row, which comes with every
+/// snapshot: a frog's tongue is out for half a second, and a glow squid
+/// goes dark as it's hit. Nothing is written for a mob at rest.
+pub(in crate::entity) fn write_pose(m: &Mob, row: &mut Value) {
+    if let Some(frog) = m.frog.as_ref().filter(|f| f.pose > 0) {
+        row["pose"] = json!(frog.pose);
+    }
+    let Some(a) = &m.aquatic else { return };
+    match m.kind {
+        MobKind::Pufferfish if a.puff > 0 => row["puff"] = json!(a.puff),
+        MobKind::GlowSquid if a.dark > 0 => row["dark"] = json!(a.dark),
+        MobKind::Axolotl if a.play_dead > 0.0 => row["dead"] = json!(true),
+        _ => {}
+    }
+}
+
+/// Reads [`write_pose`]'s keys; a missing one means it has ended.
+pub(in crate::entity) fn apply_pose(m: &mut Mob, row: &Value) {
+    let within = |key: &str, most: u8| row[key].as_u64().unwrap_or(0).min(u64::from(most)) as u8;
+    if let Some(frog) = &mut m.frog {
+        frog.pose = within("pose", 4);
+    }
+    let Some(a) = &mut m.aquatic else { return };
+    match m.kind {
+        MobKind::Pufferfish => a.puff = within("puff", 2),
+        MobKind::GlowSquid => a.dark = within("dark", DARK_TICKS),
+        // Its ten seconds aren't counted down on a guest.
+        MobKind::Axolotl => a.play_dead = if row["dead"] == true { 1.0 } else { 0.0 },
         _ => {}
     }
 }
@@ -284,9 +345,6 @@ pub(in crate::entity) fn apply_look(m: &mut Mob, w: &Value) {
         MobKind::TropicalFish => {
             a.tropical = w["fish"].as_u64().and_then(|n| u16::try_from(n).ok()).and_then(Tropical::from_code);
         }
-        MobKind::GlowSquid => a.dark = w["dark"].as_u64().unwrap_or(0).min(u64::from(DARK_TICKS)) as u8,
-        // Its ten seconds aren't counted down on a guest.
-        MobKind::Axolotl => a.play_dead = if w["dead"] == true { 1.0 } else { 0.0 },
         _ => {}
     }
 }
@@ -306,7 +364,7 @@ pub(super) fn to_bucket(m: &Mob) -> u32 {
         }
         (MobKind::Axolotl, ..) => {
             let age = if m.is_baby() { ((-m.age + AGE_STEP - 1) / AGE_STEP).clamp(1, 120) } else { 0 };
-            u32::from(a.variant) << 1 | (age as u32) << HIGH
+            u32::from(a.variant) << 1 | (age as u32) << HIGH | if m.age_locked { LOCKED } else { 0 }
         }
         _ => u32::from(a.variant) << 1,
     };
@@ -314,9 +372,13 @@ pub(super) fn to_bucket(m: &Mob) -> u32 {
 }
 
 /// Gives a mob let out of a bucket what [`to_bucket`] kept. A bucket that
-/// never held one (creative's) leaves it as it spawned.
+/// never held one (creative's) leaves it as it spawned, but for an axolotl:
+/// `Axolotl.finalizeSpawn` rolls no colour for a bucket's.
 pub(super) fn from_bucket(m: &mut Mob, data: u32) {
     if data & 1 == 0 {
+        if m.kind == MobKind::Axolotl {
+            undo_roll(m);
+        }
         return;
     }
     let kind = m.kind;
@@ -333,6 +395,7 @@ pub(super) fn from_bucket(m: &mut Mob, data: u32) {
         }
         MobKind::Axolotl => {
             a.variant = low;
+            m.age_locked = data & LOCKED != 0;
             let age = (data >> HIGH & 0x7F) as i32;
             if age > 0 {
                 m.baby = true;
@@ -604,7 +667,51 @@ mod tests {
         m.apply_look(&json!({"aquatic": {"size": 40}}));
         assert_eq!(m.aquatic.as_ref().unwrap().salmon_size(), SalmonSize::Medium);
         let mut m = fish(MobKind::GlowSquid);
-        m.apply_look(&json!({"aquatic": {"dark": 5000}}));
+        m.apply_look(&json!({"dark": 5000}));
         assert_eq!(m.aquatic.as_ref().unwrap().dark, DARK_TICKS);
+        let mut m = fish(MobKind::Frog);
+        m.apply_look(&json!({"pose": 90}));
+        assert_eq!(m.frog.as_ref().unwrap().pose, 4);
+        let mut m = fish(MobKind::Pufferfish);
+        m.apply_look(&json!({"puff": -3}));
+        assert_eq!(m.aquatic.as_ref().unwrap().puff, 0);
+    }
+
+    /// `Axolotl.saveToBucketTag` keeps `AgeLocked`, and a bucket that never
+    /// held one lets out a lucy: `finalizeSpawn` returns before it picks a
+    /// colour for `EntitySpawnReason.BUCKET`.
+    #[test]
+    fn axolotl_buckets_keep_the_age_lock_and_new_ones_hold_a_lucy() {
+        for locked in [true, false] {
+            let mut m = fish(MobKind::Axolotl);
+            (m.baby, m.age, m.age_locked) = (true, -24000, locked);
+            m.aquatic.as_mut().unwrap().variant = 4;
+            let mut out = fish(MobKind::Axolotl);
+            from_bucket(&mut out, to_bucket(&m));
+            assert_eq!((out.age_locked, out.age, out.aquatic.unwrap().variant), (locked, -24000, 4));
+        }
+        let mut e = Entities::new(3);
+        for _ in 0..12 {
+            assert!(e.release_water_creature(Stack::new(Item::AXOLOTL_BUCKET, 1), AT));
+            assert_eq!(e.mobs.last().unwrap().aquatic.as_ref().unwrap().variant, 0);
+        }
+    }
+
+    /// `Salmon` and `Pufferfish.getDefaultDimensions` scale the whole box,
+    /// `EntityDimensions.scale` its `eyeHeight` too.
+    #[test]
+    fn eyes_go_up_and_down_with_the_box() {
+        let eye = |m: &Mob| (m.eye_position().y - m.pos.y) as f32;
+        let close = |a: f32, b: f32| assert!((a - b).abs() < 1e-6, "{a} {b}");
+        for (size, want) in SalmonSize::ALL.into_iter().zip([0.13, 0.26, 0.39]) {
+            let mut m = fish(MobKind::Salmon);
+            m.aquatic.as_mut().unwrap().salmon = Some(size);
+            close(eye(&m), want);
+        }
+        for (puff, want) in [(0, 0.455 * 0.5), (1, 0.455 * 0.7), (2, 0.455)] {
+            let mut m = fish(MobKind::Pufferfish);
+            m.aquatic.as_mut().unwrap().puff = puff;
+            close(eye(&m), want);
+        }
     }
 }

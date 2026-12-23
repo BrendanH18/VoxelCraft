@@ -574,3 +574,46 @@ fn a_mod_s_tropical_fish_wears_its_own_texture_plainly() {
         assert_eq!(b.color[..3], [255; 3]);
     }
 }
+
+/// `SquidRenderer.setupRotations` leaves out `LivingEntityRenderer`'s, which
+/// tips the dying over; every other water mob falls on its side.
+#[test]
+fn a_dying_squid_stays_as_it_was() {
+    let rows = |m: &Mob| {
+        let mut out = EntityMesh::default();
+        build(std::slice::from_ref(m), DVec3::ZERO, Vec3::Z, 100.0, 1.0, &mut out);
+        out.skinned().iter().map(|b| b.rows).collect::<Vec<_>>()
+    };
+    for kind in [MobKind::Squid, MobKind::GlowSquid, MobKind::Dolphin, MobKind::Turtle] {
+        for baby in [false, true] {
+            let mut m = mob(kind);
+            m.baby = baby;
+            let alive = rows(&m);
+            m.dying = Some(0.7);
+            let squid = matches!(kind, MobKind::Squid | MobKind::GlowSquid);
+            assert_eq!(rows(&m) == alive, squid, "{kind:?} {baby}");
+        }
+    }
+}
+
+/// `CushionRenderer.submit`: turned by its own yaw, to the nearest of the
+/// four sides.
+#[test]
+fn a_cushion_turns_with_the_player_who_placed_it() {
+    let side = |yaw: f32| {
+        let mut c = vehicle(CartKind::Cushion { colour: 3 });
+        c.yaw = yaw;
+        let b = vehicles(c).skinned()[0];
+        // Java's `NORTH` face, its model's -z: ours is +z.
+        Vec3::new(b.rows[0][2], b.rows[1][2], b.rows[2][2]).normalize()
+    };
+    for quarter in 0..4 {
+        let yaw = quarter as f32 * FRAC_PI_2;
+        // `180 - toYRot()` about y, then over about x: the face that is
+        // Java's -z ends up toward the yaw.
+        let ahead = Vec3::new(yaw.cos(), 0.0, yaw.sin());
+        assert!((side(yaw).dot(ahead).abs() - 1.0).abs() < 1e-5, "{quarter}: {}", side(yaw));
+        assert_eq!(side(yaw + 0.6), side(yaw), "the nearest side");
+        assert!(side(yaw).dot(side(yaw + FRAC_PI_2)).abs() < 1e-5);
+    }
+}

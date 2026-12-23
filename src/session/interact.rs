@@ -2087,6 +2087,9 @@ impl PlayerSession {
             let yaw = (self.player.yaw / quarter).round() * quarter;
             let id = entities.place_cushion(colour as u8, at, yaw)?;
             entities.burn_cushion(world, id);
+            if let Some(cushion) = entities.cart_mut(id) {
+                cushion.sample_light(world);
+            }
             if survival {
                 self.inventory.take_one(slot);
             }

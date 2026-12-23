@@ -1153,6 +1153,8 @@ impl Server<'_> {
                 if nbt.is_none() {
                     let idx = l.entities.mobs.len() - 1;
                     l.entities.finalize_biome_variant(&*l.world, idx, pos.floor().as_ivec3());
+                } else if let Some(m) = l.entities.mobs.last_mut() {
+                    crate::entity::aquatic::variant::undo_roll(m);
                 }
                 // v1.5 Track 3: the NBT loads over the new mob, which stays
                 // where it was summoned (`snapTo`).

@@ -470,3 +470,25 @@ fn storage_and_bossbars_save_and_reload() {
     assert_eq!((bar.value, bar.max, bar.has("Ada"), bar.visible), (30, 100, true, true));
     assert_eq!(bars.shown_to("Ada").len(), 1);
 }
+
+/// v1.14 Track 13: `SummonCommand.createEntity` runs `finalizeSpawn` only
+/// without NBT, so a water mob summoned with some is the kind's plain one
+/// (`DEFAULT_VARIANT`, `Salmon.Variant.DEFAULT`) unless the NBT names one.
+#[test]
+fn summon_with_nbt_gives_water_mobs_their_default_looks() {
+    let mut g = Game::new();
+    for (kind, key, plain) in [
+        ("tropical_fish", "Variant", "0"),
+        ("salmon", "type", "\"medium\""),
+        ("axolotl", "Variant", "0"),
+        ("frog", "variant", "\"minecraft:temperate\""),
+    ] {
+        for i in 0..8 {
+            g.ok(&format!("summon {kind} ~ ~ ~ {{Tags:[\"{kind}{i}\"]}}"));
+            let said = g.ok(&format!("data get entity @e[tag={kind}{i},limit=1] {key}"));
+            assert!(said.ends_with(&format!(": {plain}")), "{kind}: {said}");
+        }
+    }
+    g.ok("summon salmon ~ ~ ~ {type:\"large\",Tags:[\"big\"]}");
+    assert!(g.ok("data get entity @e[tag=big,limit=1] type").ends_with("\"large\""));
+}

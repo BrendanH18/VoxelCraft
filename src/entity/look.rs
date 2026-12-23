@@ -117,7 +117,7 @@ impl Mob {
             v["polar_bear"] = json!({"standing":s.standing,"animation":s.animation});
         }
         if let Some(s) = &self.frog {
-            v["frog"] = json!({"variant":s.variant,"pose":s.pose,"tongue_ticks":s.tongue_ticks,"tongue":s.tongue.map(|(_,p)|p.to_array())});
+            v["frog"] = json!({"variant": s.variant});
         }
         if let Some(s) = &self.bat {
             v["bat_resting"] = json!(s.resting);
@@ -190,7 +190,7 @@ impl Mob {
             }
         }
         if let Some(a) = &self.aquatic {
-            v["aquatic"] = json!({"variant": a.variant, "puff": a.puff});
+            v["aquatic"] = json!({"variant": a.variant});
             // v1.0 gap Track 7c: the squid's tentacle cycle, which its
             // client animation (`Squid.aiStep`'s `tentacleAngle`) follows.
             if matches!(self.kind, MobKind::Squid | MobKind::GlowSquid) {
@@ -322,12 +322,6 @@ impl Mob {
             if let Some(n) = v["frog"]["variant"].as_u64() {
                 s.variant = n.min(2) as u8;
             }
-            s.pose = v["frog"]["pose"].as_u64().unwrap_or(0).min(4) as u8;
-            s.tongue_ticks = v["frog"]["tongue_ticks"].as_u64().unwrap_or(0).min(11) as u16;
-            s.tongue = v["frog"]["tongue"]
-                .as_array()
-                .filter(|p| p.len() == 3)
-                .and_then(|p| Some((0, glam::DVec3::new(p[0].as_f64()?, p[1].as_f64()?, p[2].as_f64()?))));
         }
         if let Some(s) = &mut self.bat {
             s.resting = v["bat_resting"].as_bool().unwrap_or(s.resting);
@@ -426,7 +420,6 @@ impl Mob {
             && w.is_object()
         {
             a.variant = small(&w["variant"]).unwrap_or(a.variant);
-            a.puff = small(&w["puff"]).unwrap_or(0).min(2);
             super::aquatic::variant::apply_look(self, w);
         }
         super::aquatic::variant::apply_turtle_look(self, v);

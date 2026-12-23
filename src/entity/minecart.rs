@@ -1221,7 +1221,11 @@ impl super::Entities {
             if physics::overlaps_solid(world, pos, Shape::new(0.6875, 0.5625)) {
                 return None;
             }
-            return Some(self.spawn_cart(kind, pos));
+            let id = self.spawn_cart(kind, pos);
+            if let Some(boat) = self.cart_mut(id) {
+                boat.sample_light(world);
+            }
+            return Some(id);
         }
         let block = world.get_block(cell).filter(|b| b.in_rails_tag())?;
         let height = if block.rail_shape().is_some_and(|shape| shape.is_ascending()) { 0.5 } else { 0.0 };
@@ -3192,6 +3196,11 @@ mod tests {
         }
         w.settle_light_for_ticks();
         let mut entities = crate::entity::Entities::new(1);
+        // v1.14 Track 13: a boat is as dark as its place from the start.
+        let boat = CartKind::Boat { wood: 0, chest: false };
+        let id = entities.place_cart(&w, boat, floor + IVec3::Y).expect("boat placed");
+        assert!(entities.cart(id).unwrap().sky_light < 0.2);
+        entities.minecarts.clear();
         let id = entities
             .place_cushion(0, (floor + IVec3::Y).as_dvec3() + DVec3::new(0.5, 0.0, 0.5), 0.0)
             .expect("cushion placed");

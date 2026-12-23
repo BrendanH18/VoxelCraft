@@ -2,7 +2,7 @@
 //! self-contained, including after a dropped look or a change of level.
 use super::small;
 use crate::enchant::Enchants;
-use crate::entity::{Mob, MobKind, equipment::Slot, mob::Ai, mounts, nautilus, nether::Weapon};
+use crate::entity::{Mob, MobKind, aquatic::variant, equipment::Slot, mob::Ai, mounts, nautilus, nether::Weapon};
 use crate::inventory::{Lodestone, Stack, components};
 use crate::item::Item;
 use crate::world::block::{Block, STATE_CAPACITY};
@@ -89,6 +89,14 @@ fn fraction(v: &Value) -> f32 {
     v.as_f64().map_or(0.0, |n| n.clamp(0.0, 1.0) as f32)
 }
 
+/// The kinds whose drawing asks whether they stand on the ground: an
+/// axolotl lies down, a turtle walks, a bird or a bee folds its wings and a
+/// rabbit's hop starts as it leaves it.
+fn draws_ground(kind: MobKind) -> bool {
+    use MobKind::*;
+    matches!(kind, Axolotl | Turtle | Chicken | Parrot | Bee | Rabbit)
+}
+
 impl Mob {
     pub(super) fn piglin_hands(&self) -> bool {
         matches!(self.kind, MobKind::Piglin | MobKind::PiglinBrute | MobKind::ZombifiedPiglin)
@@ -107,6 +115,10 @@ impl Mob {
         if self.in_water {
             v["water"] = json!(true);
         }
+        if self.on_ground && draws_ground(self.kind) {
+            v["ground"] = json!(true);
+        }
+        variant::write_pose(self, v);
         // Match the two bytes model::build uses. The guest's newly created
         // mobs otherwise stay at full sky and zero block light underground.
         let light = [self.sky_light, self.block_light].map(|l| (l.clamp(0.0, 1.0) * 255.0) as u8);
@@ -196,6 +208,8 @@ impl Mob {
         self.swing.anim = fraction(&v["swing"]);
         self.charged = v["charged"] == true;
         self.in_water = v["water"] == true;
+        self.on_ground = v["ground"] == true;
+        variant::apply_pose(self, v);
         self.sky_light = f32::from(small(&v["light"][0]).unwrap_or(255)) / 255.0;
         self.block_light = f32::from(small(&v["light"][1]).unwrap_or(0)) / 255.0;
         if let Some(s) = &mut self.mount {
