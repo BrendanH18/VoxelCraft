@@ -40,9 +40,9 @@ pub(in crate::app) struct Summary {
     /// been without since.
     pub mods: Vec<WorldMod>,
     /// v1.14 Track 0: its type and structures, and whether it was made with
-    /// a bonus chest, which Re-Create carries over. Options that can't be
-    /// read, whose world doesn't open, are a default world's here.
-    pub options: WorldOptions,
+    /// a bonus chest, which Re-Create carries over. A world whose options
+    /// can't be read, for the reason here, neither opens nor re-creates.
+    pub options: Result<WorldOptions, String>,
     pub bonus_chest: bool,
     /// Open in another VoxelCraft window.
     pub locked: bool,
@@ -129,9 +129,8 @@ pub(in crate::app) fn summary(saves_dir: &Path, dir: &str) -> Option<Summary> {
         mods: prop(WORLD_KEY).map(|m| read_world_record(&m)).unwrap_or_default(),
         options: level
             .as_ref()
-            .map(|l| WorldOptions::from_props(&l.props))
-            .and_then(|o| o.inspect_err(|e| log::warn!("{}: {e}", path.display())).ok())
-            .unwrap_or_default(),
+            .map_or_else(|| Ok(WorldOptions::default()), |l| WorldOptions::from_props(&l.props))
+            .inspect_err(|e| log::warn!("{}: {e}", path.display())),
         bonus_chest: level.as_ref().is_some_and(|l| BonusChest::from_props(&l.props).wanted()),
         locked: storage.locked_elsewhere(),
         unreadable,

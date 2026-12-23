@@ -20,8 +20,9 @@ use voxelcraft::item::Item;
 use voxelcraft::lan::headless::{HeadlessHost, generated_host_with};
 use voxelcraft::lan::{Connection, Packet};
 use voxelcraft::world::World;
+use voxelcraft::world::biome::Biome;
 use voxelcraft::world::block::Block;
-use voxelcraft::world::chunk::{ChunkData, chunk_of};
+use voxelcraft::world::chunk::{CHUNK_SIZE_I, ChunkData, chunk_of};
 use voxelcraft::world::maps::{explorer_map, explorer_map_stack};
 use voxelcraft::world::terrain::{Dimension, Generation, Generator};
 use voxelcraft::world::world_type::{FlatSettings, StructureSet, StructureSets, WorldKind, WorldOptions};
@@ -194,6 +195,26 @@ fn the_sea_is_where_java_says() {
     assert_eq!(DIMENSIONS.map(|d| sea(d, &flat(None))), [(-63, 0), (32, 0), (0, 0)]);
     assert_eq!(sea(Dimension::Overworld, &WorldOptions::new(WorldKind::Debug)), (63, 0));
     assert_eq!(sea(Dimension::Overworld, &WorldOptions::new(WorldKind::Amplified)), (63, -64));
+}
+
+/// `Biome.getHeightAdjustedTemperature`: it gets colder from 17 blocks over
+/// the sea up, and a flat world's sea is at the bottom of the world.
+#[test]
+fn snow_starts_by_the_height_of_the_sea() {
+    let line = |options: WorldOptions, biome: Biome| {
+        let g = generator(Dimension::Overworld, options);
+        let (x, z) = (-64..64)
+            .flat_map(|x| (-64..64).map(move |z| (x * 16, z * 16)))
+            .find(|&(x, z)| g.surface_biome(x, z) == biome)?;
+        let c = chunk_of(IVec3::new(x, 0, z));
+        let i = x.rem_euclid(CHUNK_SIZE_I) + z.rem_euclid(CHUNK_SIZE_I) * CHUNK_SIZE_I;
+        Some(g.snow_lines(c.x, c.z)[i as usize])
+    };
+    // The temperatures 0.8 and 0.25 fall below 0.15 520 and 80 blocks over it.
+    assert_eq!(line(WorldOptions::default(), Biome::Plains), Some(80 + 520));
+    assert_eq!(line(WorldOptions::default(), Biome::Taiga), Some(80 + 80));
+    assert_eq!(line(flat(None), Biome::Plains), Some(-46 + 520));
+    assert_eq!(line(WorldOptions::new(WorldKind::Debug), Biome::Plains), Some(80 + 520));
 }
 
 /// Without structures the land is the same: to the block where the ordinary

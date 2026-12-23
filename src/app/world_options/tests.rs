@@ -183,7 +183,7 @@ fn a_world_with_options_is_made_saved_listed_and_reopened() {
     assert_eq!(keys[TYPE_KEY], options.kind.to_json().to_string());
     assert_eq!((keys[STRUCTURES_KEY].as_str(), keys[BONUS_CHEST_KEY].as_str()), ("false", "pending"));
     let listed = summary(&f.0, "world").unwrap();
-    assert_eq!((&listed.options, listed.bonus_chest), (&options, true));
+    assert_eq!((listed.options.as_ref(), listed.bonus_chest), (Ok(&options), true));
 
     // Reopened, whatever the command line says, and saved again.
     let mut game = start(&["--world-type", "amplified"]);
@@ -211,7 +211,7 @@ fn a_default_world_says_nothing_of_its_options() {
     game.save();
     assert!(saved_keys(&f.0.join("world")).is_empty());
     let listed = summary(&f.0, "world").unwrap();
-    assert_eq!((listed.options, listed.bonus_chest), (WorldOptions::default(), false));
+    assert_eq!((listed.options, listed.bonus_chest), (Ok(WorldOptions::default()), false));
 }
 
 /// A world of a later version, or one whose biome this version can't
@@ -237,7 +237,7 @@ fn a_world_that_cannot_be_read_stays_closed() {
         assert!(optimize::run(&world, false, &optimize::Progress::default()).is_err_and(|e| e.contains(key)));
         assert_eq!(std::fs::read(world.join("level.txt")).unwrap(), before, "{value}: nothing was changed");
         // Still in the list, where it can be deleted.
-        assert_eq!(summary(&f.0, "world").unwrap().options, WorldOptions::default());
+        assert!(summary(&f.0, "world").unwrap().options.is_err_and(|e| e.contains(key)));
     }
 }
 

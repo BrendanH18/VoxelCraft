@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 
-use super::{BiomeName, StructureSet, StructureSets, split_id};
+use super::{BiomeName, StructureSet, StructureSets, only_keys, split_id};
 use crate::world::block::Block;
 
 /// `DimensionType.Y_SIZE`: the most blocks all layers have together.
@@ -53,12 +53,16 @@ fn full(id: &str) -> String {
     if id.contains(':') { id.to_owned() } else { format!("minecraft:{id}") }
 }
 
-/// The block of an id, as `BuiltInRegistries.BLOCK` looks it up.
+/// The block of an id, as `BuiltInRegistries.BLOCK` looks it up: Java's ids
+/// and the mods', not the game's own names, which its commands take as well.
 fn block(id: &str) -> Result<Block, String> {
     let (namespace, path) = split_id(id).ok_or_else(|| format!("Not a valid resource location: {id}"))?;
     let id = format!("{namespace}:{path}");
-    crate::commands::blocks::state_codec(&Value::String(id.clone()), "block")
-        .map_err(|_| format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:block]: {id}"))
+    let known = namespace != "minecraft" || crate::java_registry::registry_names()["blocks"].get(path).is_some();
+    known
+        .then(|| crate::commands::blocks::state_codec(&Value::String(id.clone()), "block").ok())
+        .flatten()
+        .ok_or_else(|| format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:block]: {id}"))
 }
 
 /// `FlatLevelGeneratorSettings`.
@@ -139,12 +143,17 @@ impl FlatSettings {
         out
     }
 
-    /// Settings without a mistake in them, or what is wrong.
+    /// Settings with no mistake and no key this version doesn't know, or the
+    /// first thing that is wrong.
     pub fn from_json(v: &Value) -> Result<Self, String> {
+        only_keys(v, &["biome", "features", "lakes", "layers", "structure_overrides"])?;
+        for layer in v.get("layers").and_then(Value::as_array).into_iter().flatten() {
+            only_keys(layer, &["block", "height"])?;
+        }
         let Reading { settings, errors, ignored } = Self::read(v);
-        match settings {
-            Some(settings) if errors.is_empty() && ignored.is_empty() => Ok(settings),
-            _ => Err(errors.into_iter().chain(ignored).collect::<Vec<_>>().join("; ")),
+        match errors.into_iter().chain(ignored).next() {
+            Some(e) => Err(e),
+            None => settings.ok_or_else(|| "no settings".into()),
         }
     }
 

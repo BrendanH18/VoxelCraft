@@ -239,7 +239,7 @@ impl RuinedPortals {
                 let layout = self.layouts.get(region, || {
                     let column = |x, z| nether.structure_column(x, z);
                     let biome = |_| Biome::Plains;
-                    let site = Site { nether: true, min_y: 0, column: &column, biome: &biome };
+                    let site = Site { nether: true, min_y: 0, snow_level: 49, column: &column, biome: &biome };
                     self.layout(&site, self.start(region), Variant::Nether).map(Arc::new)
                 });
                 if let Some(l) = layout {
@@ -388,7 +388,8 @@ impl RuinedPortals {
         }
         let column = |x, z| g.structure_column(x, z);
         let biome = |p| g.biome_at(p);
-        let site = Site { nether, min_y: g.dimension.min_y(), column: &column, biome: &biome };
+        let (min_y, snow_level) = (g.dimension.min_y(), g.snow_level());
+        let site = Site { nether, min_y, snow_level, column: &column, biome: &biome };
         let layout = self.layout(&site, chunk, variant)?;
         // v1.0 gap Track 5b: generation 7 places the Nether's portals while
         // it decorates the Java chunk holding their middle (see
@@ -481,16 +482,19 @@ impl RuinedPortals {
         if !nether && Variant::for_biome(cold_biome) != Some(variant) {
             return None;
         }
-        s.cold = s.cold && (cold_biome.is_cold() || cold_biome.temperature() - (y - 80).max(0) as f32 / 800.0 < 0.15);
+        let above = (y - site.snow_level).max(0);
+        s.cold = s.cold && (cold_biome.is_cold() || cold_biome.temperature() - above as f32 / 800.0 < 0.15);
         Some(Layout { lib, piece, setup: s, nether, giant, start, r })
     }
 }
 
-/// What laying a portal out needs of its dimension: the base columns
-/// (`getBaseColumn`) and, outside the Nether, the biome at its start.
+/// What laying a portal out needs of its dimension: its heights, the base
+/// columns (`getBaseColumn`) and, outside the Nether, the biome at its start.
 pub(super) struct Site<'a> {
     pub nether: bool,
     pub min_y: i32,
+    /// The height it gets colder from ([`Generator::snow_level`]).
+    pub snow_level: i32,
     pub column: &'a dyn Fn(i32, i32) -> StructureColumn,
     pub biome: &'a dyn Fn(IVec3) -> Biome,
 }
@@ -883,6 +887,25 @@ mod tests {
                 assert_eq!(m.pos, IVec3::new(a.size.x - 1 - c.pos.x, c.pos.y, c.pos.z));
             }
         }
+    }
+    /// `RuinedPortalStructure.isCold`: by the height over the dimension's
+    /// sea, which in a flat world is at the bottom.
+    #[test]
+    fn a_portal_is_cold_by_its_height_over_the_sea() {
+        let column = |_, _| StructureColumn { min_y: -64, blocks: vec![Block::STONE; 164] };
+        let biome = |_| Biome::Taiga;
+        let cold = |snow_level| {
+            let site = Site { nether: false, min_y: -64, snow_level, column: &column, biome: &biome };
+            let layouts = (0..40).filter_map(|x| {
+                RuinedPortals::new(7).layout(&site, IVec2::new(x, 0), Variant::Standard).filter(|l| !l.setup.air)
+            });
+            let cold: Vec<bool> = layouts.map(|l| l.setup.cold).collect();
+            assert!(cold.len() > 5 && cold.iter().all(|&c| c == cold[0]), "{cold:?}");
+            cold[0]
+        };
+        // On ground at y 99 a taiga's snow is 80 blocks over that level.
+        assert!(!cold(80));
+        assert!(cold(-46));
     }
     #[test]
     fn setup_weights_and_giant_probability_follow_java() {

@@ -187,6 +187,39 @@ fn flat_settings_read_as_javas_codec_does() {
     assert_eq!(structures(r##""#villages""##), (None, false));
 }
 
+/// A layer's id is one of Java's or a mod's. The game's own names, which its
+/// commands take, are unknown to Java's `BuiltInRegistries.BLOCK`, and a
+/// text with one of them gives the default settings.
+#[test]
+fn layers_go_by_javas_block_ids() {
+    let java = crate::java_registry::registry_names()["blocks"].as_object().unwrap();
+    let read = |id: &str| {
+        let v = json!({"layers": [{"block": id, "height": 1}]});
+        FlatSettings::from_json(&v).map(|s| s.layers[0])
+    };
+    let mut known = 0;
+    let mut others = Vec::new();
+    for id in java.keys() {
+        let Ok(layer) = read(id) else { continue };
+        known += 1;
+        assert_eq!(read(&layer.id()), Ok(layer), "{id}");
+        if layer.id() != format!("minecraft:{id}") {
+            others.push(id.as_str());
+        }
+    }
+    assert!(known > 1000, "{known} blocks");
+    // One block here for what Java has two or three of.
+    assert_eq!(others, ["cave_air", "soul_wall_torch", "void_air", "wall_torch"]);
+    let own: Vec<&str> = (0..=u8::MAX).map(|i| Block(i.into()).name()).filter(|n| !java.contains_key(*n)).collect();
+    assert!(own.contains(&"planks"), "{own:?}");
+    assert!(crate::commands::blocks::state_codec(&json!("planks"), "block").is_ok());
+    let edited = FlatSettings { lakes: true, ..Default::default() };
+    for id in own {
+        assert!(read(id).is_err(), "{id}");
+        assert_eq!(edited.with_text(id), FlatSettings::default(), "{id}");
+    }
+}
+
 fn some_options() -> Vec<WorldOptions> {
     let mut all: Vec<WorldOptions> = [
         WorldKind::Default,
@@ -272,6 +305,75 @@ fn options_that_cannot_be_read_are_refused() {
     assert_eq!(error, "world_type: this version can't generate an Overworld of the biome minecraft:nether_wastes");
     let settings = FlatSettings { biome: BiomeName::parse("the_end").unwrap(), ..Default::default() };
     assert!(WorldOptions::new(WorldKind::Flat(settings)).check().unwrap_err().contains("minecraft:the_end"));
+}
+
+/// What a later version adds to a world's options may change its land, and
+/// this one would drop it at the next save: such a world stays closed. A
+/// server's settings pass over it, as Java's codec does.
+#[test]
+fn options_with_something_unknown_in_them_are_refused() {
+    let flat = |settings: &str| format!(r#"{{"type":"minecraft:flat","settings":{settings}}}"#);
+    let noise = |more: &str, source: &str| {
+        format!(r#"{{"type":"minecraft:noise","settings":"minecraft:overworld"{more},"biome_source":{source}}}"#)
+    };
+    let climate = r#"{"type":"minecraft:multi_noise","preset":"minecraft:overworld"}"#;
+    let plains = r#"{"type":"minecraft:fixed","biome":"minecraft:plains"}"#;
+    let props = |text: &str| WorldOptions::from_props(&BTreeMap::from([(TYPE_KEY.to_owned(), text.to_owned())]));
+    for good in
+        [noise("", climate), noise("", plains), flat(r#"{"layers":[]}"#), r#"{"type":"minecraft:debug"}"#.into()]
+    {
+        assert!(props(&good).is_ok(), "{good}");
+    }
+    for bad in [
+        noise(r#","later":1"#, climate),
+        noise("", r#"{"type":"minecraft:multi_noise","preset":"minecraft:overworld","later":1}"#),
+        noise("", r#"{"type":"minecraft:multi_noise","preset":"minecraft:overworld","biome":"minecraft:plains"}"#),
+        noise("", r#"{"type":"minecraft:fixed","biome":"minecraft:plains","later":1}"#),
+        flat(r#"{"layers":[],"later":1}"#),
+        flat(r#"{"layers":[{"block":"stone","height":1,"later":1}]}"#),
+        r#"{"type":"minecraft:flat","settings":{"layers":[]},"later":1}"#.into(),
+        r#"{"type":"minecraft:debug","later":1}"#.into(),
+    ] {
+        assert!(props(&bad).is_err(), "{bad}");
+    }
+    let later = r#"{"generate_structures":true,"generator":{"type":"minecraft:debug"},"later":1}"#;
+    assert!(WorldOptions::from_text(later).is_err());
+    let v = serde_json::from_str(r#"{"layers":[{"block":"stone","height":1,"later":1}],"later":1}"#).unwrap();
+    let read = FlatSettings::read(&v);
+    assert!(read.errors.is_empty() && read.ignored.is_empty(), "{read:?}");
+}
+
+/// The error of a world or of a host's options is shown on a screen, and a
+/// host's can be 60,000 bytes of mistakes.
+#[test]
+fn the_error_of_bad_options_is_short() {
+    let id = "x".repeat(500);
+    let layers = vec![format!(r#"{{"block":"{id}","height":1}}"#); 100].join(",");
+    for settings in [
+        format!(r#"{{"layers":[{layers}]}}"#),
+        format!(r#"{{"layers":"{}"}}"#, "y".repeat(50_000)),
+        format!(r#"{{"layers":[],"biome":"{}"}}"#, "é".repeat(20_000)),
+        format!(r#"{{"layers":[],"{}":1}}"#, "z".repeat(50_000)),
+    ] {
+        let text = format!(r#"{{"generate_structures":true,"generator":{{"type":"flat","settings":{settings}}}}}"#);
+        let error = WorldOptions::from_text(&text).unwrap_err();
+        assert!(!error.is_empty() && error.len() < 500, "{} bytes", error.len());
+    }
+    for generator in [
+        format!(r#"{{"type":"{}"}}"#, "x".repeat(50_000)),
+        format!(
+            r#"{{"type":"noise","settings":"overworld","biome_source":{{"type":"fixed","biome":"{}"}}}}"#,
+            "x".repeat(50_000)
+        ),
+        format!(
+            r#"{{"type":"noise","settings":"{}","biome_source":{{"type":"fixed","biome":"plains"}}}}"#,
+            "x".repeat(50_000)
+        ),
+    ] {
+        let text = format!(r#"{{"generate_structures":true,"generator":{generator}}}"#);
+        let error = WorldOptions::from_text(&text).unwrap_err();
+        assert!(!error.is_empty() && error.len() < 500, "{} bytes", error.len());
+    }
 }
 
 #[test]

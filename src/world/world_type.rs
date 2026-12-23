@@ -253,18 +253,27 @@ impl WorldKind {
         };
         let kind = text(v, "type")?;
         match kind.as_str() {
-            "debug" => return Ok(Self::Debug),
+            "debug" => {
+                only_keys(v, &["type"])?;
+                return Ok(Self::Debug);
+            }
             "flat" => {
+                only_keys(v, &["settings", "type"])?;
                 let settings = v.get("settings").ok_or("no settings for the flat world")?;
                 return Ok(Self::Flat(FlatSettings::from_json(settings)?));
             }
-            "noise" => {}
+            "noise" => only_keys(v, &["biome_source", "settings", "type"])?,
             _ => return Err(format!("unknown type {kind:?}")),
         }
         let source = v.get("biome_source").ok_or("no biome_source")?;
         let settings = text(v, "settings")?;
-        match (text(source, "type")?.as_str(), settings.as_str()) {
+        let climate = text(source, "type")?;
+        if climate == "multi_noise" {
+            only_keys(source, &["preset", "type"])?;
+        }
+        match (climate.as_str(), settings.as_str()) {
             ("fixed", "overworld") => {
+                only_keys(source, &["biome", "type"])?;
                 let id = source.get("biome").and_then(Value::as_str).ok_or("no biome")?;
                 Ok(Self::SingleBiome(BiomeName::parse(id).ok_or_else(|| format!("unknown biome {id:?}"))?))
             }
@@ -277,12 +286,24 @@ impl WorldKind {
     }
 }
 
+/// Refuses an object with other keys than `known`. This version wouldn't
+/// write them again, so what a later one says with them would be lost at the
+/// next save, and the land with it.
+fn only_keys(v: &Value, known: &[&str]) -> Result<(), String> {
+    let other = v.as_object().into_iter().flat_map(Map::keys).find(|k| !known.contains(&k.as_str()));
+    other.map_or(Ok(()), |k| Err(format!("unknown key {k:?}")))
+}
+
 /// The start of a JSON value, for a message.
 fn short(v: &Value) -> String {
-    let text = v.to_string();
-    match text.char_indices().nth(60) {
+    start(&v.to_string(), 60)
+}
+
+/// The first `most` characters of a text.
+fn start(text: &str, most: usize) -> String {
+    match text.char_indices().nth(most) {
         Some((end, _)) => format!("{}…", &text[..end]),
-        None => text,
+        None => text.to_owned(),
     }
 }
 
@@ -398,6 +419,7 @@ impl WorldOptions {
             return Ok(Self::default());
         }
         let options = read_text(text, |v| {
+            only_keys(v, &["generate_structures", "generator"])?;
             Ok(Self {
                 kind: WorldKind::from_json(v.get("generator").ok_or("no generator")?)?,
                 structures: v.get("generate_structures").and_then(Value::as_bool).ok_or("no generate_structures")?,
@@ -408,12 +430,17 @@ impl WorldOptions {
     }
 }
 
-/// `read` of a bounded JSON text.
+/// The most characters of what is wrong with a text, which a screen shows.
+const MAX_ERROR: usize = 200;
+
+/// `read` of a bounded JSON text. The error is bounded too: it quotes the
+/// text, and a host's can be all mistakes.
 fn read_text<T>(text: &str, read: impl FnOnce(&Value) -> Result<T, String>) -> Result<T, String> {
     if text.len() > MAX_TEXT {
         return Err("too long".into());
     }
-    read(&serde_json::from_str(text).map_err(|e| format!("not JSON ({e})"))?)
+    let value = serde_json::from_str(text).map_err(|e| format!("not JSON ({e})"))?;
+    read(&value).map_err(|e| start(&e, MAX_ERROR))
 }
 
 /// The bonus chest of a world (`WorldOptions.generateBonusChest`). Java

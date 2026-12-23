@@ -65,6 +65,13 @@ impl Generator {
         self.sea_level - 1
     }
 
+    /// `Biome.getHeightAdjustedTemperature`'s `snowLevel`: it gets colder
+    /// from this height up. The features of a noise chunk, whose sea is
+    /// always [`SEA_LEVEL`], use [`Biome::temperature_at`] instead.
+    pub fn snow_level(&self) -> i32 {
+        self.sea_level + 17
+    }
+
     /// `ChunkGenerator.getMinY`: the lowest y structures are laid out from.
     /// Java's flat and debug generators say 0, although their land starts at
     /// the bottom of the world.

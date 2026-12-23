@@ -817,7 +817,7 @@ impl Generator {
 
     /// Where snow starts in every column of chunk column `(cx, cz)`,
     /// indexed `x + z * CHUNK_SIZE`: Java's biome temperature falls below
-    /// 0.15 from this height up (it cools above y = 80). `i16::MIN` means
+    /// 0.15 from this height up (it cools above [`Self::snow_level`]). `i16::MIN` means
     /// snow at any height, `i16::MAX` a dry biome with no precipitation.
     pub fn snow_lines(&self, cx: i32, cz: i32) -> Box<[i16; CHUNK_SIZE * CHUNK_SIZE]> {
         let mut out = Box::new([i16::MAX; CHUNK_SIZE * CHUNK_SIZE]);
@@ -825,6 +825,7 @@ impl Generator {
             return out;
         }
         let columns = self.chunk_columns(IVec2::new(cx, cz));
+        let snow_level = self.snow_level() as f32;
         for (i, line) in out.iter_mut().enumerate() {
             let biome = columns.at(i % CHUNK_SIZE, i / CHUNK_SIZE).biome;
             *line = if biome.is_dry() {
@@ -832,8 +833,8 @@ impl Generator {
             } else if biome.is_cold() {
                 i16::MIN
             } else {
-                // temperature_at(y) = t - (y - 80) * 0.05 / 40 < 0.15
-                (80.0 + (biome.temperature() - 0.15) * 800.0).min(i16::MAX as f32 - 1.0) as i16
+                // t - (y - snow_level) * 0.05 / 40 < 0.15
+                (snow_level + (biome.temperature() - 0.15) * 800.0).min(i16::MAX as f32 - 1.0) as i16
             };
         }
         out
