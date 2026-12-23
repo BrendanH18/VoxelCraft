@@ -144,8 +144,7 @@ impl Game {
                 }
                 Show::Totem(ticks) => {
                     // Again and again, since a capture waits for the scene
-                    // to load; not at once, since the world has to have
-                    // seen the player before.
+                    // to load.
                     if self.shows.1 % 12 == 4 {
                         self.session.vitals.use_totem();
                     }

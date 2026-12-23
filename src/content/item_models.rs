@@ -294,10 +294,12 @@ fn shield(stack: &Stack) -> Vec<Quad> {
     for (x0, y0, x1, y1) in
         [(-6.0, -11.0, 6.0, -10.0), (-6.0, 10.0, 6.0, 11.0), (-6.0, -10.0, -5.0, 10.0), (5.0, -10.0, 6.0, 10.0)]
     {
+        // The foot is the picture's last row: the plate is taller than it.
+        let down = if y0 == 10.0 { 5.0 } else { 11.0 };
         out.push(flat(
             rect(x0, y0, x1, y1, front),
             iron,
-            spread(x0 + 8.0, y0 + 11.0, x1 + 8.0, y1 + 11.0).map(|[u, v]| [u, v.min(1.0)]),
+            spread(x0 + 8.0, y0 + down, x1 + 8.0, y1 + down).map(|[u, v]| [u, v.min(1.0)]),
             None,
         ));
     }
@@ -657,6 +659,24 @@ mod tests {
             assert!(mesh.lowest(Context::Ground).abs() < 0.5, "{item:?}");
         }
         assert!(mesh(&Stack::new(Item::STICK, 1)).is_none());
+    }
+
+    /// A face whose corners share one line of its picture shows noise: which
+    /// pixel each point takes is down to rounding.
+    #[test]
+    fn a_shields_faces_each_cover_some_of_their_picture() {
+        let banner = Stack::new(crate::content::banner_patterns::banner_item(DyeColor::Red), 1);
+        let decorated =
+            crate::content::banner_patterns::shield_decoration(&[Stack::new(Item::SHIELD, 1), banner]).unwrap();
+        for stack in [Stack::new(Item::SHIELD, 1), decorated] {
+            for (i, q) in mesh(&stack).unwrap().quads.iter().enumerate() {
+                for axis in 0..2 {
+                    let at = q.uv.map(|uv| uv[axis]);
+                    let [low, high] = [at.iter().copied().fold(1.0, f32::min), at.iter().copied().fold(0.0, f32::max)];
+                    assert!(high - low > 0.05, "face {i} of {:?}: {:?}", stack.item, q.uv);
+                }
+            }
+        }
     }
 
     #[test]

@@ -299,4 +299,37 @@ mod tests {
         assert_eq!(worn_picture(&pumpkin), Some(Picture::Pumpkin));
         assert_eq!(worn_picture(&voxelcraft::inventory::Stack::new(Item::STICK, 1)), None);
     }
+
+    /// Two players on a split screen: a pumpkin over one's eyes and fire
+    /// before the other's each cover only that one's view, and F1 takes the
+    /// pumpkin away but not the fire.
+    #[test]
+    fn a_split_screen_view_is_covered_only_by_its_own_players_things() {
+        const NAMES: [&str; 2] = ["Alex", "Bo"];
+        let (mut game, dir) = crate::app::server::tests::open_test_server("view-overlays");
+        for name in NAMES {
+            game.agents.insert(name.into(), voxelcraft::agent::Agent::new(DVec3::new(0.5, 300.0, 0.5)));
+        }
+        let quads = |game: &Game| {
+            NAMES.map(|name| {
+                let bot = &game.agents.players[name];
+                let camera = bot.agent.session.player.eye();
+                let eye = Eye { camera, forward: Vec3::X, fov: 70.0, hud_fov: 70.0, time: 0.0, alpha: 1.0 };
+                bot.view.eye.set(Some(eye));
+                game.follower_ui(name, bot, (640, 480), std::time::Instant::now()).len() / 6
+            })
+        };
+        let [alex, bo] = quads(&game);
+        let session = |game: &mut Game, i: usize| &mut game.agents.players.get_mut(NAMES[i]).unwrap().agent.session;
+        let pumpkin = voxelcraft::inventory::Stack::new(Item::from_block(Block::CARVED_PUMPKIN), 1);
+        session(&mut game, 0).inventory.armor[voxelcraft::item::ArmorPiece::Helmet as usize] = Some(pumpkin);
+        session(&mut game, 1).vitals.ignite(5.0);
+        let [alexs, bos] = quads(&game);
+        assert!(alexs - alex > 100, "{alexs} after {alex}");
+        assert_eq!(bos - bo, 2, "a flame to each side");
+        game.show_hud = false;
+        assert_eq!(quads(&game), [0, 2]);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
