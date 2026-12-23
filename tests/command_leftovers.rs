@@ -852,3 +852,67 @@ fn sweeping_damage_ratio_reaches_the_sweep() {
     assert_eq!(g.ada().sweep_ratio(None), Some(0.25));
     assert_eq!(voxelcraft::knockback::sweep_damage_at(8.0, 0.75, 0.0, 1.0), 7.0);
 }
+
+/// v1.14: a data pack's template, block tag and predicate name the states the
+/// release's tracks gave blocks, each as Java's names them: what hangs, lies,
+/// stands open or grows, and a leaf with its distance.
+#[test]
+fn a_packs_template_tag_and_predicate_name_the_new_states() {
+    let _held = lock();
+    let world = world_dir("command-leftovers", "new-states");
+    let open =
+        r#"{"type":"location_check","predicate":{"block":{"blocks":"minecraft:barrel","state":{"open":"true"}}}}"#;
+    let tag = r#"{"values":["minecraft:barrel","minecraft:wall_torch","minecraft:deepslate"]}"#;
+    pack(&world, "p", &[("data/demo/predicate/open.json", open), ("data/demo/tags/block/new.json", tag)]);
+    let structure = world.join("datapacks/p/data/demo/structure");
+    std::fs::create_dir_all(&structure).unwrap();
+    // A state, and what it is after a quarter turn clockwise and mirrored left
+    // to right (north is south).
+    let states: [(&str, &str, &str, &str); 12] = [
+        ("barrel", "facing=north,open=true", "facing=east,open=true", "facing=south,open=true"),
+        ("barrel", "facing=down,open=false", "facing=down,open=false", "facing=down,open=false"),
+        ("deepslate", "axis=x", "axis=z", "axis=x"),
+        ("muddy_mangrove_roots", "axis=z", "axis=x", "axis=z"),
+        ("wall_torch", "facing=north", "facing=east", "facing=south"),
+        ("redstone_wall_torch", "facing=west,lit=false", "facing=north,lit=false", "facing=west,lit=false"),
+        ("pink_petals", "facing=north,flower_amount=3", "facing=east,flower_amount=3", "facing=south,flower_amount=3"),
+        ("wildflowers", "facing=east,flower_amount=2", "facing=south,flower_amount=2", "facing=east,flower_amount=2"),
+        (
+            "leaf_litter",
+            "facing=south,segment_amount=1",
+            "facing=west,segment_amount=1",
+            "facing=north,segment_amount=1",
+        ),
+        ("oak_leaves", "distance=7,persistent=false", "distance=7,persistent=false", "distance=7,persistent=false"),
+        ("oak_leaves", "distance=3,persistent=false", "distance=6,persistent=false", "distance=6,persistent=false"),
+        ("oak_leaves", "distance=2,persistent=true", "persistent=true", "persistent=true"),
+    ];
+    let props = states.map(|s| s.1.split(',').map(|p| p.split_once('=').unwrap()).collect::<Vec<_>>());
+    let ids = states.map(|s| format!("minecraft:{}", s.0));
+    let palette: Vec<(&str, &[(&str, &str)])> = ids.iter().zip(&props).map(|(id, p)| (id.as_str(), &p[..])).collect();
+    let blocks: Vec<_> = (0..states.len() as i32).map(|i| ([i, 0, 0], i, None)).collect();
+    let row = template([states.len() as i32, 1, 1], &[&palette], &blocks, &[]);
+    std::fs::write(structure.join("row.nbt"), row).unwrap();
+    let mut g = Game::new().with_packs(install(&world));
+    let is = |g: &mut Game, p: [i32; 3], state: &str| {
+        let reply = g.run(&format!("execute if block {} {} {} {state}", p[0], p[1], p[2]));
+        reply.errors.is_empty()
+    };
+    g.ok("place template demo:row 0 150 0 none none 1.0 0 strict");
+    g.ok("place template demo:row 15 150 0 clockwise_90 none 1.0 0 strict");
+    g.ok("place template demo:row 0 150 14 none left_right 1.0 0 strict");
+    for (i, (id, saved, turned, mirrored)) in states.into_iter().enumerate() {
+        let i = i as i32;
+        let placed = if id == "oak_leaves" { mirrored } else { saved };
+        for (p, state) in [([i, 150, 0], placed), ([15, 150, i], turned), ([i, 150, 14], mirrored)] {
+            let got = g.world.get_block(IVec3::from(p)).map(voxelcraft::commands::blocks::properties);
+            assert!(is(&mut g, p, &format!("{id}[{state}]")), "{id}[{state}] at {p:?}: {got:?}");
+            let tagged = matches!(id, "barrel" | "wall_torch" | "deepslate");
+            assert_eq!(is(&mut g, p, "#demo:new"), tagged, "{id}");
+            let [x, y, z] = p;
+            let reply = g.run(&format!("execute positioned {x} {y} {z} if predicate demo:open"));
+            assert_eq!(reply.errors.is_empty(), state.contains("open=true"), "{id}[{state}]");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&world);
+}
