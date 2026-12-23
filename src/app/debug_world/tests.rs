@@ -272,3 +272,55 @@ fn a_frozen_games_boats_and_carts_wait_unless_a_player_is_aboard() {
     }
     assert!(place(&game, cart).unwrap().y < at.y - 1.0, "it falls with the rest");
 }
+
+/// A debug world's six open barrels are open for good: Java shuts one only
+/// as whoever opened it leaves it.
+#[test]
+fn the_grids_open_barrels_stay_open() {
+    let f = Folder::new("debug-barrels");
+    let mut game = start(&f, &[]);
+    let cells: Vec<(IVec3, Block)> = (0..20)
+        .flat_map(|x| (0..20).map(move |z| IVec3::new(x, crate::world::debug_world::GRID_Y >> 5, z)))
+        .flat_map(|c| {
+            let data = crate::world::debug_world::chunk(c);
+            let cells = (0..32).flat_map(move |x| (0..32).map(move |z| IVec3::new(x, 70 & 31, z)));
+            cells.map(move |l| (c * 32 + l, data.get(l.x as usize, l.y as usize, l.z as usize))).collect::<Vec<_>>()
+        })
+        .filter(|(_, b)| (32_562..=32_567).contains(&b.0))
+        .collect();
+    assert_eq!(cells.len(), 6);
+    let load = |game: &mut Game| {
+        let until = Instant::now() + Duration::from_secs(60);
+        let centers: Vec<DVec3> = cells.iter().map(|(p, _)| p.as_dvec3()).collect();
+        while cells.iter().any(|(p, _)| game.world.get_block(*p).is_none()) {
+            assert!(Instant::now() < until, "the grid's chunks load");
+            game.world.set_player_centers(&centers);
+            game.world.update_background();
+            game.tick();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        game.tick();
+    };
+    let shown = |game: &Game| cells.iter().map(|(p, _)| (*p, game.world.get_block(*p).unwrap())).collect::<Vec<_>>();
+    load(&mut game);
+    assert_eq!(shown(&game), cells);
+    game.save();
+    game.world.flush_regions().unwrap();
+    let store = game.world.regions().unwrap();
+    assert!(cells.iter().all(|(p, _)| store.read(*p >> 5).is_none()), "nobody touched them");
+    // One that somebody opens is shut behind them, and stays shut; the others
+    // aren't touched by a change beside them, saved with their chunk.
+    let (used, open) = cells[0];
+    game.world.set_container_viewers(&[used]);
+    assert_eq!(game.world.get_block(used), Some(open));
+    game.world.set_container_viewers(&[]);
+    let shut = game.world.get_block(used).unwrap();
+    assert_ne!(shut, open);
+    game.save();
+    drop(game);
+    let mut game = start(&f, &[]);
+    load(&mut game);
+    let mut after = cells.clone();
+    after[0].1 = shut;
+    assert_eq!(shown(&game), after);
+}
