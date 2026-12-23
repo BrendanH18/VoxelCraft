@@ -921,6 +921,27 @@ fn special_rail_pixel(layer: u16, x: usize, y: usize) -> Rgba {
     }
 }
 
+/// A curved rail's texel, bending round the corner at (`cx`, `cy`): whether
+/// it is a rail, whether it is a sleeper, and whether it catches the light.
+/// The rails keep the straight track's places on the two edges they join.
+fn rail_bend(x: usize, y: usize, cx: f32, cy: f32) -> (bool, bool, bool) {
+    let from = |x: f32, y: f32| ((x + 0.5 - cx).abs(), (y + 0.5 - cy).abs());
+    let bar = |x: f32, y: f32| {
+        let (dx, dy) = from(x, y);
+        matches!(dx.hypot(dy) as u8, 4 | 5 | 10 | 11)
+    };
+    let (x, y) = (x as f32, y as f32);
+    let (dx, dy) = from(x, y);
+    // Three sleepers, a quarter of the bend apart and two texels wide.
+    let sleeper = (3.0..13.0).contains(&dx.hypot(dy))
+        && [22.5f32, 45.0, 67.5].iter().any(|a| {
+            let (sin, cos) = a.to_radians().sin_cos();
+            (dx * sin - dy * cos).abs() < 1.0
+        });
+    // Lit from the top left, as the straight tracks are.
+    (bar(x, y), sleeper, !bar(x - 1.0, y) || !bar(x, y - 1.0))
+}
+
 fn rail_pixel(layer: u16, x: usize, y: usize, r: f32) -> Rgba {
     let iron = |lit: bool| shade([148, 148, 156], if lit { 1.18 } else { 0.78 } * (0.92 + r * 0.12));
     let wood = shade([110, 78, 46], 0.88 + r * 0.18);
@@ -937,26 +958,10 @@ fn rail_pixel(layer: u16, x: usize, y: usize, r: f32) -> Rgba {
     let (bar, sleeper, lit) = match layer {
         tex::RAIL => ns(x, y),
         tex::RAIL_EW => ew(x, y),
-        tex::RAIL_SE => {
-            let n = ns(x, y);
-            let e = ew(x, y);
-            ((n.0 && y >= 7) || (e.0 && x >= 7), (n.1 && y >= 7) || (e.1 && x >= 7), n.2 || e.2)
-        }
-        tex::RAIL_SW => {
-            let n = ns(x, y);
-            let e = ew(x, y);
-            ((n.0 && y >= 7) || (e.0 && x <= 8), (n.1 && y >= 7) || (e.1 && x <= 8), n.2 || e.2)
-        }
-        tex::RAIL_NW => {
-            let n = ns(x, y);
-            let e = ew(x, y);
-            ((n.0 && y <= 8) || (e.0 && x <= 8), (n.1 && y <= 8) || (e.1 && x <= 8), n.2 || e.2)
-        }
-        _ => {
-            let n = ns(x, y);
-            let e = ew(x, y);
-            ((n.0 && y <= 8) || (e.0 && x >= 7), (n.1 && y <= 8) || (e.1 && x >= 7), n.2 || e.2)
-        }
+        tex::RAIL_SE => rail_bend(x, y, 16.0, 16.0),
+        tex::RAIL_SW => rail_bend(x, y, 0.0, 16.0),
+        tex::RAIL_NW => rail_bend(x, y, 0.0, 0.0),
+        _ => rail_bend(x, y, 16.0, 0.0),
     };
     if bar {
         iron(lit)
@@ -1447,6 +1452,41 @@ mod tests {
             for (level, (all, one)) in page.iter().zip(layer_mips(first + l as u16, None, SIZE)).enumerate() {
                 assert_eq!(all.len(), one.len() * count);
                 assert!(all[l * one.len()..][..one.len()] == one[..], "layer {l}, mip {level}");
+            }
+        }
+    }
+
+    /// Each of a curve's two rails runs unbroken from one straight track to
+    /// the other, and they never meet.
+    #[test]
+    fn a_curved_track_bends_both_rails() {
+        // The curve's open edges: along `y` for the north or south one,
+        // along `x` for the east or west one.
+        for (layer, y, x) in
+            [(tex::RAIL_SE, 15, 15), (tex::RAIL_SW, 15, 0), (tex::RAIL_NW, 0, 0), (tex::RAIL_NE, 0, 15)]
+        {
+            // Rails are grey and sleepers brown.
+            let bar = |x: usize, y: usize| {
+                let p = pixel(layer, x, y);
+                p[3] != 0 && p[2] >= p[0]
+            };
+            let edges = |x0: usize, y0: usize| {
+                let (mut seen, mut next) = ([[false; 16]; 16], vec![(x0, y0)]);
+                while let Some((x, y)) = next.pop() {
+                    if x < 16 && y < 16 && !seen[y][x] && bar(x, y) {
+                        seen[y][x] = true;
+                        next.extend([(x + 1, y), (x, y + 1), (x.wrapping_sub(1), y), (x, y.wrapping_sub(1))]);
+                    }
+                }
+                let on = |cells: [bool; 16]| (0..16).filter(|&i| cells[i]).collect::<Vec<_>>();
+                (on(seen[y]), on(std::array::from_fn(|y| seen[y][x])))
+            };
+            // The rail nearer the curve's own corner is the inner one.
+            let (near, far) = (vec![4, 5], vec![10, 11]);
+            let pick = |high: bool, inner: bool| if high == inner { far.clone() } else { near.clone() };
+            for inner in [false, true] {
+                let (a, b) = (pick(x == 15, inner), pick(y == 15, inner));
+                assert_eq!(edges(a[0], y), (a, b), "layer {layer}, inner rail: {inner}");
             }
         }
     }
