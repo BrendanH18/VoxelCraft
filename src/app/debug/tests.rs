@@ -438,3 +438,29 @@ fn flowing_fluids_tell_their_amount() {
     }
     assert_eq!((level(Block::LAVA), level(Block::FALLING_LAVA)), (None, Some("8".into())));
 }
+
+/// The process's and the GPU's memory are the operating system's and the
+/// driver's to say, so nothing asks them for a text that doesn't show it.
+#[test]
+fn the_memory_is_read_only_while_the_text_shows_it() {
+    let mut w = World::new("memory");
+    let read = |w: &mut World| {
+        w.game.debug.kept = std::cell::RefCell::default();
+        w.game.build_ui(std::time::Instant::now());
+        w.game.debug.kept.borrow().read_memory()
+    };
+    assert!(!read(&mut w), "F3 was never pressed");
+    w.press(K::F3);
+    assert!(read(&mut w), "the Default profile shows it");
+    let facts = w.game.debug_facts();
+    let (_, memory) = facts.groups.iter().find(|(kind, _)| *kind == Kind::Memory).unwrap();
+    assert_eq!(memory.facts[0].0, if cfg!(target_os = "linux") { "Used" } else { "Chunk Meshes" });
+    // Off in Debug Options, with the rest of the text showing.
+    let entry = Entry::all().find(|e| e.name() == "memory").unwrap();
+    w.game.debug.entries.set(entry, Status::Never);
+    assert!(!read(&mut w));
+    // Always on, with the text away.
+    w.press(K::F3);
+    w.game.debug.entries.set(entry, Status::AlwaysOn);
+    assert!(read(&mut w));
+}

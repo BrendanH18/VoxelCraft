@@ -135,32 +135,48 @@ impl Facts {
     }
 }
 
-/// What is read twice a second rather than every frame: this process's
-/// memory and the tags of the block and entity looked at.
+/// What is read twice a second rather than every frame, each part when the
+/// entry that shows it is written: this process's memory and the tags of
+/// the block and entity looked at.
 #[derive(Default)]
 pub(super) struct Kept {
-    read: Option<std::time::Instant>,
-    /// Resident KiB (Linux).
-    resident: Option<u64>,
-    gpu: Option<(u64, u64)>,
+    since: Option<std::time::Instant>,
+    memory: Option<Memory>,
     block_tags: Option<(Block, Vec<String>)>,
     entity_tags: Option<(String, Vec<String>)>,
 }
 
 impl Kept {
-    fn refresh(&mut self, game: &Game) {
-        if self.read.is_some_and(|t| t.elapsed().as_millis() < 500) {
-            return;
+    fn refresh(&mut self) {
+        if self.since.is_none_or(|t| t.elapsed().as_millis() >= 500) {
+            *self = Self { since: Some(std::time::Instant::now()), ..Self::default() };
         }
-        *self = Self {
-            read: Some(std::time::Instant::now()),
+    }
+
+    /// Whether the memory in use was read since the last refresh.
+    #[cfg(test)]
+    pub fn read_memory(&self) -> bool {
+        self.memory.is_some()
+    }
+}
+
+/// The memory in use, as the operating system and the graphics driver say.
+struct Memory {
+    /// Resident KiB (Linux).
+    resident: Option<u64>,
+    /// Bytes in use and reserved.
+    gpu: Option<(u64, u64)>,
+}
+
+impl Memory {
+    fn read(game: &Game) -> Self {
+        Self {
             resident: voxelcraft::soak::process_memory().map(|(resident, ..)| resident),
             gpu: game.renderer.get().and_then(|r| {
                 let memory = r.gpu_memory();
                 Some((memory.device_allocated?, memory.device_reserved.unwrap_or(0)))
             }),
-            ..Self::default()
-        };
+        }
     }
 }
 
@@ -242,7 +258,7 @@ impl Game {
     /// Everything the entries showing now have to say.
     pub(super) fn debug_facts(&self) -> Facts {
         let mut kept = self.debug.kept.borrow_mut();
-        kept.refresh(self);
+        kept.refresh();
         let mut out = Facts::default();
         for entry in self.debug.entries.shown(self.show_debug, self.reduced_debug_info()) {
             self.entry_facts(entry, &mut kept, &mut out);
@@ -359,10 +375,11 @@ impl Game {
             "looking_at_entity" | "looking_at_entity_tags" => self.looked_at_entity(entry.name(), kept, out),
             "memory" => {
                 let mib = |bytes: u64| format!("{}MiB", bytes / (1024 * 1024));
-                if let Some(kib) = kept.resident {
+                let memory = kept.memory.get_or_insert_with(|| Memory::read(self));
+                if let Some(kib) = memory.resident {
                     out.fact(Kind::Memory, "Used", &[&mib(kib * 1024)]);
                 }
-                if let Some((used, reserved)) = kept.gpu {
+                if let Some((used, reserved)) = memory.gpu {
                     out.fact(Kind::Memory, "Graphics", &[&mib(used), "/", &mib(reserved.max(used))]);
                 }
                 let s = self.renderer.get().map(|r| r.stats).unwrap_or_default();
