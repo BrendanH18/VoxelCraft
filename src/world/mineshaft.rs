@@ -844,6 +844,17 @@ impl Mineshafts {
         if self.java() { self.get(t, chunk16).is_some() } else { t.allowed() && self.frequency_hit(chunk16) }
     }
 
+    /// Whether the mineshaft of `chunk16` is a `mineshaft` or, with `mesa`,
+    /// a `mineshaft_mesa`. Before generation 5 one in the badlands, which was
+    /// built like any other, stands for Java's of the badlands.
+    pub(super) fn starts_as(&self, g: &super::terrain::Generator, chunk16: IVec2, mesa: bool) -> bool {
+        if self.java() {
+            return self.get(g, chunk16).is_some_and(|m| m.is_mesa() == mesa);
+        }
+        let centre = chunk16 * 16 + IVec2::splat(8);
+        self.starts_at(g, chunk16) && g.column(centre.x, centre.y).biome.is_badlands() == mesa
+    }
+
     /// The mineshaft starting in the 16-block chunk `chunk16`, if any.
     pub(crate) fn get(&self, t: &dyn ShaftTerrain, chunk16: IVec2) -> Option<Arc<Mineshaft>> {
         if !t.allowed() || !self.frequency_hit(chunk16) {

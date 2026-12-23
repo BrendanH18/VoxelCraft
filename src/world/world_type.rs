@@ -345,7 +345,9 @@ impl WorldOptions {
     /// flat Overworld's own choice (`FlatLevelSource.createState`), else all.
     /// No structure stands in The Void, which `createForFlat` leaves out.
     pub fn structure_sets(&self, dimension: Dimension) -> StructureSets {
-        if !self.structures {
+        // `DebugLevelSource.applyBiomeDecoration` builds none of them.
+        let debug = self.kind == WorldKind::Debug && dimension == Dimension::Overworld;
+        if !self.structures || debug {
             return StructureSets::NONE;
         }
         match self.flat(dimension) {

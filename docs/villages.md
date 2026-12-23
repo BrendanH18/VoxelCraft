@@ -43,8 +43,8 @@ Blast-furnace equipment recycling is not yet implemented.
 
 ## Generation
 
-`/locate village` or `/locate structure village` locates the nearest valid
-start. Only the Overworld generates villages: plains, desert, savanna,
+`/locate village` or `/locate structure village` locates the first valid
+start going outwards ([how](overworld-structures.md#how-a-search-works)). Only the Overworld generates villages: plains, desert, savanna,
 taiga and the generator's snowy biome map directly to the five Java sets.
 Placement uses Java's 16-block chunks, 34 spacing, 8 separation,
 10387312 salt, linear spread and legacy Java random, including negative

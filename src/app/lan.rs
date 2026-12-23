@@ -1464,7 +1464,7 @@ impl Game {
                             let start = if self.has_host() {
                                 self.session.player.pos + DVec3::new(2.0, 0.0, 0.0)
                             } else {
-                                self.world_spawn_point()
+                                self.world_spawn_point(self.lan.mode)
                             };
                             let mut a = Agent::new(start);
                             a.set_mode(self.lan.mode);

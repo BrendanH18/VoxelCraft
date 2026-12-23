@@ -15,6 +15,7 @@ use crate::{
     world::{
         World,
         block::{Block, Facing, Shaped},
+        structure_search,
         terrain::Dimension,
     },
 };
@@ -1273,11 +1274,15 @@ impl PlayerSession {
                 return Err("eyes of ender only find strongholds in the overworld");
             }
             let from = self.player.pos + DVec3::Y * (crate::player::SHAPE.height * 0.5);
-            let stronghold = world
-                .generator
-                .strongholds
-                .nearest(&*world.generator, from.floor().as_ivec3())
-                .ok_or("no stronghold")?;
+            // `#eye_of_ender_located`, from the block the player stands in.
+            let stronghold = structure_search::find(
+                &world.generator,
+                &[structure_search::Target::Stronghold],
+                self.player.pos.floor().as_ivec3(),
+                structure_search::COMMAND_RADIUS,
+                &|_| false,
+            )
+            .ok_or("no stronghold")?;
             entities.release_eye(from, stronghold.as_dvec3());
             if survival {
                 self.inventory.take_one(slot);

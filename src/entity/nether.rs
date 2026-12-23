@@ -2262,6 +2262,9 @@ pub(crate) fn save_mob(m: &Mob) -> Value {
     if m.age_locked {
         v["age_locked"] = true.into();
     }
+    if m.exhibit {
+        v["exhibit"] = true.into();
+    }
     // v1.0 gap Track 3b: `ForcedAge`, written only once a feeding forced it.
     if m.forced_age != 0 {
         v["forced_age"] = m.forced_age.into();
@@ -2498,6 +2501,7 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
     m.attrs = super::zombie::Attrs::load(&v["attributes"]);
     m.baby = v["baby"].as_bool().unwrap_or(false);
     m.age_locked = v["age_locked"] == true;
+    m.exhibit = v["exhibit"] == true;
     // Snifflets take twice as long as other babies to grow up.
     let youngest = if kind == MobKind::Sniffer { -48000 } else { -24000 };
     // A forced dolphin comes of age at up to 24000 (v1.0 gap Track 3b).

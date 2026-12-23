@@ -12,10 +12,9 @@
 //! its destination in the stack's `entity_data` (the biome's index + 1)
 //! until the map is drawn.
 
-use glam::{IVec2, IVec3};
-
-use super::temples::Kind;
-use super::terrain::{Biome, Generator};
+use super::structure_search::Target;
+use super::terrain::Biome;
+use crate::inventory::Stack;
 use crate::item::{Item, ItemInfo, ItemKind, Sprite};
 
 pub const CAMP_MAP: Item = Item(1708);
@@ -62,19 +61,14 @@ pub fn tag(i: usize) -> String {
     format!("on_abandoned_camp_{}", DESTINATIONS[i].0.name())
 }
 
-/// `findNearestMapStructure` for a camp of `biome`: rings of the camp
-/// placement's regions out from `from`, the first start on the first ring
-/// that has one, skipping starts `known` holds. Returns the start chunk.
-pub fn locate(g: &Generator, from: IVec3, biome: Biome, rings: i32, known: &dyn Fn(IVec2) -> bool) -> Option<IVec2> {
-    let t = &g.temples;
-    super::explorer_maps::ring_search(from, rings, super::temples::camp_templates::SPACING, &|r| {
-        let s = t.start_chunk(Kind::AbandonedCamp, r);
-        (t.generates(g, Kind::AbandonedCamp, s)
-            && super::temples::camp_templates::start_biome(g, s).is_some_and(|c| c.biome == biome)
-            && t.camp_at(g, r)
-            && !known(s))
-        .then_some(s)
-    })
+/// What a camp map to destination `i` leads to.
+pub fn target(i: usize) -> Target {
+    Target::Camp(DESTINATIONS[i].0)
+}
+
+/// The destination a rolled map's stack carries.
+pub fn destination_of(stack: &Stack) -> Option<usize> {
+    (stack.item == CAMP_MAP).then(|| (stack.entity_data as usize).checked_sub(1))?.filter(|&i| i < DESTINATIONS.len())
 }
 
 /// Original 16×16 art: the map icon (a folded map marked with a tent) and

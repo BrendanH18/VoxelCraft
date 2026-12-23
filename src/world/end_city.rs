@@ -579,7 +579,7 @@ impl Cities {
         out
     }
 
-    /// `/locate structure end_city`: the nearest start within `max_blocks`
+    /// The nearest start within `max_blocks`
     /// of `origin` (horizontal), searched ring by ring of regions.
     pub fn nearest(&self, t: &impl Terrain, origin: IVec2, max_blocks: i32) -> Option<IVec3> {
         let span = SPACING * 16;

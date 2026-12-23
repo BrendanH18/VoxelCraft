@@ -887,6 +887,39 @@ at. A CLI agent in Spectator mode uses `attack` for the same click, and
   inventory clicks, wind and cave ambience with dripping water, positional
   panning and distance falloff, and a muffled mix while underwater
 
+### Bonus Chest
+
+A new world made with Bonus Chest on (v1.14,
+[record](verification/2026-12-22-v1.14-track-16-structures-bonus-chest-debug-locate.md))
+has a chest near its spawn, somewhere in the same 16 by 16 chunk, with a torch
+on each side that can hold one. Where that chunk reaches into water the chest
+can stand on the surface, without torches, as in Java. In it are Java's things
+to start with: an axe and a pickaxe of wood or stone, food, and sticks, planks
+or logs. There is one for each world, and where it stands depends on the seed.
+Hardcore and Debug Mode worlds have none, except a Hardcore world of a
+[dedicated server](lan.md#dedicated-server) started with `--bonusChest`.
+
+### Debug Mode
+
+The world type Debug Mode (v1.14, `debug_all_block_states`) shows every block
+in each of its states, in Java's order, on a grid in the empty sky at y 70,
+south-east of 0, 0. North-west of it stands each kind of mob, boat and
+minecart under its own name, with a baby over each animal that has one.
+Everyone starts in Spectator at 0, 80, 0, with commands on, at noon. Time,
+weather and wandering traders are off and TNT doesn't explode. The game is
+**frozen each time the world opens**: nothing flows, grows, burns or moves until
+`/tick unfreeze` or `/tick step`, and the mobs of the grid stay still even
+then. They hold and wear nothing, have their kind's first coat, and only
+`/kill` ends one, a second later in a game that runs. Nothing else is generated,
+but the Nether and the End are as in any world.
+
+A block this game doesn't have yet leaves its place empty, so the others are
+where Java has them. The floor of barriers that Java has at y 60 is one of
+those, so a player who isn't in Spectator arrives on the grid's first block, a
+stone at 1, 70, 3, and can fall into the void beside it. Item and block
+displays, projectiles, item frames, paintings and the Ender Dragon are missing
+from the entities.
+
 ## The Nether
 
 Build a frame of obsidian (pour a water bucket over lava source blocks,
@@ -1034,7 +1067,8 @@ second (a pale veil drains from the hotbar slot): they fly like Java's
 taking 5 damage.
 
 Eyes of ender (an ender pearl and blaze powder) find strongholds. Right
-click in the overworld to release one: it drifts up to 12 blocks toward the
+click in the overworld to release one (it stays in your hand in a world
+without strongholds): it drifts up to 12 blocks toward the
 nearest stronghold, rising 8 (or sinking toward it once you're close),
 hovers for four seconds, then drops back as an item four times in five and
 shatters otherwise. Right click an empty End portal frame to put an eye in

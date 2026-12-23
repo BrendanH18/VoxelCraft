@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use glam::IVec3;
 
-use super::{Biome, ChunkData, Climate, ClimateNoise, Dimension, Generation, Generator, SEA_LEVEL};
+use super::{Biome, ChunkData, Climate, ClimateNoise, Column, Dimension, Generation, Generator, SEA_LEVEL};
 use crate::world::world_type::{StructureSet, WorldKind, WorldOptions};
 
 /// Superflat's sea level (`FlatLevelSource.getSeaLevel`).
@@ -85,6 +85,9 @@ impl Generator {
     /// `FixedBiomeSource`: the one biome of the whole Overworld, underground
     /// too, in the world types that have one.
     pub(crate) fn fixed_biome(&self) -> Option<Biome> {
+        if self.is_debug() {
+            return Some(Biome::Plains);
+        }
         self.flat.as_ref().map(|flat| flat.biome)
     }
 
@@ -143,8 +146,25 @@ impl Generator {
         }
     }
 
-    /// Debug Mode's chunk (Track 16).
-    fn debug_chunk(&self, _cpos: IVec3) -> Option<ChunkData> {
-        None
+    /// Whether this is Debug Mode's Overworld, in which nothing is made of
+    /// noise and nothing grows, stands or spawns but its two grids.
+    pub fn is_debug(&self) -> bool {
+        self.options.kind == WorldKind::Debug && self.dimension == Dimension::Overworld
+    }
+
+    /// Debug Mode's chunk.
+    fn debug_chunk(&self, cpos: IVec3) -> Option<ChunkData> {
+        Some(crate::world::debug_world::chunk(cpos))
+    }
+
+    /// A column of Debug Mode (`DebugLevelSource.getBaseColumn`): plains
+    /// without any ground.
+    pub(super) fn debug_column(&self) -> Option<Column> {
+        self.is_debug().then(|| Column {
+            height: self.dimension.min_y() - 1,
+            biome: Biome::Plains,
+            frozen: false,
+            climate: Climate::default(),
+        })
     }
 }

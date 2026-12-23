@@ -186,7 +186,7 @@ impl Entities {
         self.refresh_mob_teams();
         self.refresh_player_teams(ctx);
         for m in &mut self.mobs {
-            m.simulation_active = world.entity_ticking(m.pos.floor().as_ivec3());
+            m.simulation_active = !m.exhibit && world.entity_ticking(m.pos.floor().as_ivec3());
             if let Some(v) = &mut m.villager {
                 v.active = m.simulation_active;
             }
@@ -333,11 +333,15 @@ impl Entities {
         let mut solids = self.mob_solids();
         let mut i = 0;
         while i < self.mobs.len() {
-            let m = &self.mobs[i];
-            if !m.simulation_active {
+            let m = &mut self.mobs[i];
+            if !m.simulation_active
+                // v1.14 Track 16: a debug world's mobs only die.
+                && !(m.exhibit && world.entity_ticking(m.pos.floor().as_ivec3()) && m.tick_exhibit(dt as f32))
+            {
                 i += 1;
                 continue;
             }
+            let m = &self.mobs[i];
             let resident = matches!(
                 m.kind,
                 MobKind::Allay

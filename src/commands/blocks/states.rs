@@ -1045,6 +1045,17 @@ fn fittings(b: Block, d: Block) -> Option<Vec<Pair>> {
     }
 }
 
+/// The game's state for each state of Java's block `id`, in the order of its
+/// `StateDefinition`; `None` where it has none.
+pub(crate) fn java_states(id: &str) -> impl Iterator<Item = Option<Block>> + use<> {
+    let s = states();
+    let range = s.by_id.get(id).map_or(0..0, |&i| {
+        let first = s.blocks[usize::from(i)].first as usize;
+        first..first + usize::from(s.definition(i).states)
+    });
+    s.by_java[range].iter().map(|&b| (b != NO_STATE).then_some(Block(b)))
+}
+
 /// The ids of all of Java's blocks.
 #[cfg(test)]
 pub(super) fn java_blocks() -> Vec<&'static str> {

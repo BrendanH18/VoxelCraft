@@ -38,7 +38,7 @@ use super::{Game, Gpu, Shell, settings, title};
 use crate::Args;
 use crate::simulation::difficulty::Difficulty;
 use crate::world::storage::Storage;
-use crate::world::world_type::WorldOptions;
+use crate::world::world_type::{WorldKind, WorldOptions};
 use voxelcraft::agent::PermissionLevel;
 use voxelcraft::rules::{GameMode, GameRules};
 use voxelcraft::text::Text;
@@ -596,7 +596,11 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
         return None;
     }
     // v1.14 Track 0: a world of a kind this version can't read or make.
-    let new = match existing.is_none().then(|| config.new_world()).transpose() {
+    let made_now = existing.is_none();
+    if made_now {
+        log::info!("No existing world data, creating new world");
+    }
+    let new = match made_now.then(|| config.new_world()).transpose() {
         Ok(new) => new,
         Err(e) => {
             log::error!("Can't create the world \"{level}\": {e}");
@@ -632,6 +636,10 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
         "While this makes the game possible to play without internet access, it also opens up the ability for hackers to connect with any username they choose."
     );
     log::info!("Preparing level \"{level}\"");
+    // `setInitialSpawn` searches for one unless the world is a debug one.
+    if new.as_ref().is_some_and(|n| n.options.kind != WorldKind::Debug) {
+        log::info!("Selecting global world spawn...");
+    }
     let started = Instant::now();
     let data = if args.safe_mode {
         super::startup::WorldData::safe_mode(&storage, existing)
@@ -670,10 +678,14 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
     // `initServer`: `gamemode` is the world's default game mode at every
     // start, and `loadLevel`'s `forceDifficulty` sets `difficulty` past the
     // lock (Hard in Hardcore, which is the world's own).
-    game.default_mode = config.game_mode;
-    game.lan.mode = config.game_mode;
+    // A new debug world has set its own since (`setupDebugLevel`).
+    if !(made_now && game.is_debug_world()) {
+        game.default_mode = config.game_mode;
+        game.lan.mode = config.game_mode;
+    }
     game.difficulty = if game.hardcore { Difficulty::Hard } else { config.difficulty };
-    if game.difficulty == Difficulty::Peaceful {
+    // Nothing despawns in a frozen game, as a debug world is.
+    if game.difficulty == Difficulty::Peaceful && !game.tick_rate.frozen() {
         game.mobs.entities.despawn_hostiles();
     }
     // Java 26.4 moved `pvp` from the properties to the `pvp` game rule
@@ -1078,6 +1090,19 @@ pub(super) mod tests {
         let _client = join_alex(&mut game);
         let i = game.level_index(Dimension::Nether).unwrap();
         let next = PlayerSession::new(PlayerId(99), pos);
+        // Entities leave with their chunks in a frozen game as well, so the
+        // merchants need land that stays.
+        let (x, z) = (pos.x as i32 + 1, pos.z as i32);
+        game.run_console_command(&format!("forceload add {x} {z}"));
+        game.run_console_command(&format!("execute in minecraft:the_nether run forceload add {x} {z}"));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !(game.world.column_loaded(x, z) && game.levels[i].world.column_loaded(x, z)) {
+            assert!(Instant::now() < deadline, "the forced chunks load");
+            game.world.set_player_centers(&[]);
+            game.world.update_background();
+            game.tick();
+            std::thread::sleep(Duration::from_millis(5));
+        }
         game.run_console_command("tick freeze");
         let closed = |entities: &mut Entities| {
             let id = test_merchant(entities, pos + DVec3::X);
@@ -1912,7 +1937,7 @@ pub(super) mod tests {
         let said = |lines: Vec<Text>| lines.iter().map(Text::to_string).collect::<Vec<_>>().join("\n");
         let spawn = game.world_spawn;
         let village = Locate::Structure("village".into());
-        let found = locate::locate(&game.world.generator, Dimension::Overworld, spawn, &village);
+        let found = locate::locate(&game.world.generator, spawn, &village);
         let (expected, distance) = found.expect("seed 1 has a village");
         assert!(expected.starts_with("The nearest minecraft:village is at ["), "{expected}");
         assert_eq!(said(game.run_console_command("locate structure village")), expected);
@@ -1926,7 +1951,7 @@ pub(super) mod tests {
         let nether = Generator::with_generation(seed, Dimension::Nether, generation);
         let from = (spawn.as_dvec3() * glam::DVec3::new(0.125, 1.0, 0.125)).floor().as_ivec3();
         let fortress = Locate::Structure("fortress".into());
-        let expected = locate::locate(&nether, Dimension::Nether, from, &fortress).map_or_else(|e| e, |(line, _)| line);
+        let expected = locate::locate(&nether, from, &fortress).map_or_else(|e| e, |(line, _)| line);
         let command = "execute in minecraft:the_nether run locate structure fortress";
         assert_eq!(said(game.run_console_command(command)), expected);
         // Biomes give their height; ids it doesn't know are Java's errors.
@@ -2014,7 +2039,7 @@ pub(super) mod tests {
             ("/kick A", "/kick Alex"),
             ("/ban st", "/ban Steve"),
             ("/ban @a", "/ban @a"),
-            ("/locate structure vil", "/locate structure village"),
+            ("/locate structure village_p", "/locate structure village_plains"),
             ("/locate b", "/locate biome"),
             ("/execute run diff", "/execute run difficulty"),
         ] {

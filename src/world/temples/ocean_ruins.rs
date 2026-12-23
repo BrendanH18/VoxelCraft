@@ -46,7 +46,7 @@ pub(in crate::world) fn position_seed(at: IVec3) -> u64 {
 fn range(r: &mut JavaRandom, lo: i32, hi: i32) -> i32 {
     lo + r.next_bounded(hi - lo + 1)
 }
-pub(super) fn warm(b: Biome) -> bool {
+pub(in crate::world) fn warm(b: Biome) -> bool {
     matches!(b, Biome::WarmOcean | Biome::LukewarmOcean | Biome::DeepLukewarmOcean)
 }
 /// Complete layouts are baked before clipping; caps never depend on a chunk's

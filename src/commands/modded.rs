@@ -21,7 +21,6 @@ use serde_json::{Map, Value, json};
 
 use super::blocks::BlockArg;
 use super::datapack::DataPackCmd;
-use super::locate::Locate;
 use super::parse::{Cmd, ROOTS, Wanted};
 use super::reader::{Parse, Position, Reader, SyntaxError, error_lines};
 use super::scoreboard::{Holders, ScoreCmd};
@@ -34,10 +33,6 @@ use crate::mods::{Access, limits, values};
 use crate::nbt::Compound;
 use crate::world::block::Block;
 use crate::world::terrain::Dimension;
-
-/// The structures whose search builds each one it looks at: seconds of work
-/// a mod's fuel can't pay for.
-const SLOW_SEARCHES: [&str; 3] = ["ancient_city", "trail_ruins", "trial_chambers"];
 
 /// What an argument takes.
 #[derive(Clone, Debug, PartialEq)]
@@ -706,9 +701,6 @@ impl Server<'_> {
     /// their own.
     pub(super) fn toll(&mut self, cmd: &Cmd) -> Result<(), String> {
         let fuel = match cmd {
-            Cmd::Locate(Locate::Structure(name)) if SLOW_SEARCHES.contains(&name.as_str()) => {
-                return Err(format!("A mod can't look for minecraft:{name}: the search would stop the game"));
-            }
             Cmd::Locate(_) | Cmd::DataPack(DataPackCmd::Reload) => limits::COMMAND_SLOWEST_FUEL,
             Cmd::DataPack(_) => limits::COMMAND_SLOW_FUEL,
             Cmd::Place(_) => limits::COMMAND_PLACE_FUEL,

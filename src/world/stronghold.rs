@@ -953,20 +953,36 @@ impl Strongholds {
         out
     }
 
-    /// Where an eye of ender leads from `p`: the nearest stronghold's
-    /// start (its spiral staircase), like Java's.
-    pub fn nearest(&self, biomes: &dyn RingBiomes, p: IVec3) -> Option<IVec3> {
+    /// The start chunk of the stronghold a search from `p` leads to
+    /// (`ChunkGenerator.getNearestGeneratedStructure` for concentric rings):
+    /// the one the middle of whose chunk is closest across the ground, the
+    /// height being the same for all; the first of two as close.
+    pub(super) fn closest(&self, biomes: &dyn RingBiomes, p: IVec3) -> Option<IVec2> {
         if !biomes.allowed() {
             return None;
         }
-        let here = IVec2::new(p.x, p.z);
+        // Start corners are block (2, 2) of their chunks.
+        let here = IVec2::new(p.x, p.z) - 6;
+        self.closest_start(biomes, here).map(|i| self.start(biomes, i).div_euclid(IVec2::splat(16)))
+    }
+
+    /// The stronghold whose start corner is closest to `here`.
+    fn closest_start(&self, biomes: &dyn RingBiomes, here: IVec2) -> Option<usize> {
         let ring = |i: usize| (self.starts()[i] - here).as_vec2().length();
         let closest_ring = (0..self.starts().len()).map(ring).reduce(f32::min)?;
         // Only ring positions that could still be nearest once moved.
         let slack = 2.0 * std::f32::consts::SQRT_2 * self.moved_by() as f32;
-        let i = (0..self.starts().len())
+        (0..self.starts().len())
             .filter(|&i| ring(i) <= closest_ring + slack)
-            .min_by_key(|&i| (self.start(biomes, i) - here).as_i64vec2().length_squared())?;
+            .min_by_key(|&i| (self.start(biomes, i) - here).as_i64vec2().length_squared())
+    }
+
+    /// The staircase of the stronghold nearest `p`.
+    pub fn nearest(&self, biomes: &dyn RingBiomes, p: IVec3) -> Option<IVec3> {
+        if !biomes.allowed() {
+            return None;
+        }
+        let i = self.closest_start(biomes, IVec2::new(p.x, p.z))?;
         let s = self.start(biomes, i);
         Some(IVec3::new(s.x + 2, self.get(biomes, i).pieces[0].bounds.min.y, s.y + 2))
     }

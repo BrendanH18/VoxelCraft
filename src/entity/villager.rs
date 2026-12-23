@@ -1771,6 +1771,7 @@ impl Entities {
                     if m.saved_fall_distance() > 0.0 {
                         saved["fall_distance"] = json!(m.saved_fall_distance());
                     }
+                    super::debug_grid::save(m, &mut saved);
                     Some(saved)
                 }
                 MobKind::Villager | MobKind::ZombieVillager | MobKind::WanderingTrader => {
@@ -1821,6 +1822,7 @@ impl Entities {
                     if m.saved_fall_distance() > 0.0 {
                         saved["fall_distance"] = json!(m.saved_fall_distance());
                     }
+                    super::debug_grid::save(m, &mut saved);
                     Some(saved)
                 }
                 _ => None,
@@ -2018,6 +2020,7 @@ impl Entities {
             if let Some(mut m) = load() {
                 m.effects = crate::simulation::effects::Effects::deserialize(a["effects"].as_str().unwrap_or(""));
                 super::leash::load(&mut m, &a["identity"]);
+                super::debug_grid::load(&mut m, a);
                 m.riding = a["riding"].as_u64().and_then(|u| u32::try_from(u).ok());
                 m.restore_fall_distance(a["fall_distance"].as_f64().unwrap_or(0.0));
                 // v1.0 Track 3b: the uid it had, unless another mob has it.
@@ -2680,6 +2683,7 @@ mod map_tests {
     }
     #[test]
     fn cartographer_explorer_offer_points_at_located_monument_and_reloads() {
+        use crate::world::structure_search::{Target, find};
         let generator = Arc::new(Generator::new(42));
         let mut world = World::new_headless(generator.clone(), Default::default(), 1);
         let mut entities = Entities::new(42);
@@ -2707,10 +2711,8 @@ mod map_tests {
         assert_eq!(offer.cost, Stack::new(Item::EMERALD, 13));
         assert_eq!(offer.second, Some(Stack::new(Item::COMPASS, 1)));
         let data = &world.maps.maps[&offer.output.map_id.unwrap()];
-        let target = generator
-            .temples
-            .locate_rings(&generator, &[crate::world::temples::Kind::Monument], IVec3::new(0, 80, 0), 100)
-            .unwrap();
+        let monument = Target::Temple(crate::world::temples::Kind::Monument);
+        let target = find(&generator, &[monument], IVec3::new(0, 80, 0), 100, &|_| false).unwrap();
         assert_eq!((data.decorations[0].x, data.decorations[0].z), (target.x as f64, target.z as f64));
         let saved = entities.villagers_to_string();
         let mut loaded = Entities::new(42);

@@ -8,7 +8,7 @@
 //! starts already referenced by an earlier map are skipped, and the found
 //! start gains a reference. The search walks rings of placement regions
 //! outward from the origin's chunk and takes the first start on the first
-//! ring that has one (x outer, z inner); the radius counts rings.
+//! ring that has one ([`super::structure_search`]); the radius counts rings.
 //!
 //! Sources in Java 26.3: the woodland mansion map is the master
 //! cartographer's `emerald_and_compass_woodland_mansion_map` trade (search
@@ -16,10 +16,9 @@
 //! (radius 50), whose camps are v0.16 content. No other trade or table
 //! gives them (`tests/fixtures/java/26.3/mansions.json`).
 
-use glam::{IVec2, IVec3};
-
+use super::structure_search::Target;
 use super::temples::Kind;
-use super::terrain::Generator;
+use super::village::Style;
 use crate::item::{Item, ItemInfo, ItemKind, Sprite};
 
 pub const FIRST: u16 = 1629;
@@ -118,70 +117,36 @@ pub fn decoration_layer(kind: &str) -> Option<u16> {
     MAPS.iter().position(|m| m.decoration == kind).map(|i| DECORATION_TEX + i as u16)
 }
 
-/// The search radius in rings and the start chunk of the destination
-/// found from `from`, skipping starts `known` already holds
-/// (`skip_existing_chunks`). The map's target is the start chunk's
-/// north-west corner (`StructurePlacement.getLocatePos`).
-pub fn locate(
-    g: &Generator,
-    from: IVec3,
-    item: Item,
-    rings: i32,
-    known: &dyn Fn(&str, IVec2) -> bool,
-) -> Option<IVec2> {
-    let m = get(item)?;
-    let skip = |start: IVec2| known(m.destination, start);
-    let t = &g.temples;
-    match item {
-        WOODLAND_MANSION_MAP => ring_search(from, rings, super::mansion::SPACING, &|r| {
-            let s = t.start_chunk(Kind::Mansion, r);
-            (super::mansion::start(g, s).is_some() && !skip(s)).then_some(s)
-        }),
-        DESERT_PYRAMID_MAP => ring_search(from, rings, 32, &|r| {
-            let s = t.start_chunk(Kind::DesertPyramid, r);
-            (t.generates(g, Kind::DesertPyramid, s) && !skip(s)).then_some(s)
-        }),
-        WARM_OCEAN_RUINS_MAP => ring_search(from, rings, 20, &|r| {
-            let s = t.start_chunk(Kind::OceanRuin, r);
-            (t.generates(g, Kind::OceanRuin, s) && t.ocean_ruin_is_warm(g, s) && !skip(s)).then_some(s)
-        }),
-        // Mineshafts are a spacing-1 spread: each ring is a ring of chunks.
-        // Badlands chunks hold Java's `mineshaft_mesa`, which no map seeks.
-        BURIED_MINESHAFT_MAP => ring_search(from, rings, 1, &|r| {
-            let centre = r * 16 + IVec2::splat(8);
-            (g.mineshafts.starts_at(g, r) && !g.column(centre.x, centre.y).biome.is_badlands() && !skip(r)).then_some(r)
-        }),
-        BURIED_ANCIENT_CITY_MAP => ring_search(from, rings, super::ancient_city::SPACING, &|r| {
-            let s = g.ancient_cities.start_chunk(r);
-            (g.ancient_cities.stub(g, r).is_some() && !skip(s)).then_some(s)
-        }),
-        _ => None,
-    }
+/// The structure an explorer map of `item` leads to, with its tag
+/// (`#minecraft:<tag>`): these five and the older ones. A camp map's stack
+/// says which camp ([`super::camp_maps::target`]).
+pub fn destination(item: Item) -> Option<(&'static str, Target)> {
+    let village = |style| Target::Village(Some(style));
+    Some(match item {
+        WOODLAND_MANSION_MAP => ("on_woodland_mansion_maps", Target::Temple(Kind::Mansion)),
+        DESERT_PYRAMID_MAP => ("on_desert_pyramid_maps", Target::Temple(Kind::DesertPyramid)),
+        WARM_OCEAN_RUINS_MAP => ("on_ocean_ruin_warm_maps", Target::OceanRuin { warm: true }),
+        BURIED_MINESHAFT_MAP => ("on_mineshaft_maps", Target::Mineshaft { mesa: false }),
+        BURIED_ANCIENT_CITY_MAP => ("on_ancient_city_maps", Target::AncientCity),
+        super::trial::TRIAL_CHAMBERS_MAP => ("on_buried_trial_chambers_maps", Target::TrialChambers),
+        Item::OCEAN_MONUMENT_MAP => ("on_ocean_monument_maps", Target::Temple(Kind::Monument)),
+        Item::JUNGLE_PYRAMID_MAP => ("on_jungle_pyramid_maps", Target::Temple(Kind::JungleTemple)),
+        Item::SWAMP_HUT_MAP => ("on_swamp_hut_maps", Target::Temple(Kind::SwampHut)),
+        Item::DESERT_VILLAGE_MAP => ("on_desert_village_maps", village(Style::Desert)),
+        Item::PLAINS_VILLAGE_MAP => ("on_plains_village_maps", village(Style::Plains)),
+        Item::SAVANNA_VILLAGE_MAP => ("on_savanna_village_maps", village(Style::Savanna)),
+        Item::SNOWY_VILLAGE_MAP => ("on_snowy_village_maps", village(Style::Snowy)),
+        Item::TAIGA_VILLAGE_MAP => ("on_taiga_village_maps", village(Style::Taiga)),
+        Item::BURIED_TREASURE_MAP => ("on_treasure_maps", Target::BuriedTreasure),
+        _ => return None,
+    })
 }
 
-/// `ChunkGenerator.getNearestGeneratedStructure` over rings `0..=rings`
-/// for one random-spread placement of `spacing` chunks.
-pub(super) fn ring_search(
-    from: IVec3,
-    rings: i32,
-    spacing: i32,
-    start: &dyn Fn(IVec2) -> Option<IVec2>,
-) -> Option<IVec2> {
-    let chunk = IVec2::new(from.x, from.z).div_euclid(IVec2::splat(16));
-    for radius in 0..=rings {
-        for x in -radius..=radius {
-            for z in -radius..=radius {
-                if x.abs() != radius && z.abs() != radius {
-                    continue;
-                }
-                let sector = chunk + IVec2::new(x, z) * spacing;
-                if let Some(s) = start(sector.div_euclid(IVec2::splat(spacing))) {
-                    return Some(s);
-                }
-            }
-        }
-    }
-    None
+/// `skip_existing_chunks`: whether a map of `item` passes over what earlier
+/// maps point at. All do but the treasure maps
+/// (`chests/shipwreck_map`, `chests/underwater_ruin_*`).
+pub fn skips_known(item: Item) -> bool {
+    item != Item::BURIED_TREASURE_MAP
 }
 
 /// Original 16×16 art: the five map icons (a folded map with a coloured
@@ -241,7 +206,7 @@ mod tests {
 
     use super::*;
     use crate::world::maps::MapStorage;
-    use crate::world::terrain::{Dimension, Generation};
+    use crate::world::terrain::{Dimension, Generation, Generator};
 
     fn fixture() -> Value {
         serde_json::from_str(include_str!("../../tests/fixtures/java/26.3/mansions.json")).unwrap()
@@ -374,6 +339,6 @@ mod tests {
     #[test]
     fn the_mansion_map_finds_nothing_before_generation_4() {
         let g = Generator::with_generation(42, Dimension::Overworld, Generation::V3);
-        assert!(locate(&g, IVec3::ZERO, WOODLAND_MANSION_MAP, 30, &|_, _| false).is_none());
+        assert!(crate::world::maps::locate(&g, IVec3::ZERO, WOODLAND_MANSION_MAP, 30).is_none());
     }
 }

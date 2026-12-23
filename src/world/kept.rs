@@ -345,6 +345,11 @@ impl World {
         self.kept.at.get(&p)?.extra?.get().container_loot.as_ref()
     }
 
+    /// Every container that still has its loot table to roll.
+    pub(super) fn container_loots(&self) -> impl Iterator<Item = (IVec3, &ContainerLoot)> {
+        self.kept.at.keys().filter_map(|&p| Some((p, self.container_loot_ref(p)?)))
+    }
+
     /// A metadata check, without copying the table id or reaching its slots.
     pub fn has_container_loot(&self, p: IVec3) -> bool {
         self.container_loot_ref(p).is_some()

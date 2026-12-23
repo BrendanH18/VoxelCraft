@@ -808,12 +808,13 @@ fn a_mod_pays_for_the_work_the_commands_dont_count() {
         let (a, b) = (cost(&mut s, little), cost(&mut s, much));
         assert!(b > a + a / 6, "{little} is {a}, {much} is {b}");
     }
-    // Three searches take seconds, which no fuel pays for.
+    // Three searches took seconds, which no fuel paid for, until v1.14.
     for name in ["ancient_city", "trail_ruins", "trial_chambers"] {
+        (0..10).for_each(|_| mods.refill());
         let line = format!("locate structure {name}");
         let reply = s.op(&mods, json!({"op": "command.run", "command": line})).unwrap();
-        let no = format!("A mod can't look for minecraft:{name}: the search would stop the game");
-        assert_eq!(reply, json!({"result": 0, "feedback": [], "errors": [no]}));
+        assert_eq!(reply["errors"], json!([]), "{name}");
+        assert!(reply["feedback"].to_string().contains(&format!("The nearest minecraft:{name} is at")), "{reply}");
     }
 }
 
@@ -1393,18 +1394,17 @@ fn how_long_the_work_takes() {
     let from = glam::IVec3::new(8, 61, 8);
     for level in [Dimension::Overworld, Dimension::Nether, Dimension::End] {
         let generator = Generator::with_generation(3, level, crate::world::terrain::Generation::LATEST);
-        // Three aren't for mods: each takes seconds.
-        for name in STRUCTURES.into_iter().filter(|n| !["ancient_city", "trail_ruins", "trial_chambers"].contains(n)) {
+        for name in STRUCTURES {
             let what = Locate::Structure(name.into());
-            time(format!("{level:?} {name}"), &mut || _ = search(&generator, level, from, &what));
+            time(format!("{level:?} {name}"), &mut || _ = search(&generator, from, &what));
         }
         for &biome in Biome::ALL.iter().filter(|_| level == Dimension::Overworld) {
             let what = Locate::Biome(biome);
-            time(format!("{level:?} {what:?}"), &mut || _ = search(&generator, level, from, &what));
+            time(format!("{level:?} {what:?}"), &mut || _ = search(&generator, from, &what));
         }
         for &biome in crate::world::nether_biome::NetherBiome::ALL.iter().filter(|_| level == Dimension::Nether) {
             let what = Locate::NetherBiome(biome);
-            time(format!("{level:?} {what:?}"), &mut || _ = search(&generator, level, from, &what));
+            time(format!("{level:?} {what:?}"), &mut || _ = search(&generator, from, &what));
         }
     }
     for name in crate::world::World::feature_names() {

@@ -31,6 +31,7 @@ mod capture_monster;
 pub(crate) mod cat_spawner;
 pub mod category;
 mod chunk_storage;
+pub mod debug_grid;
 pub mod decor;
 pub mod dispensed;
 pub mod draw_distance;
@@ -1305,8 +1306,9 @@ impl MobWorld for World {
         }
     }
     fn generation_columns(&self, visit: &mut dyn FnMut(glam::IVec2)) {
-        // v1.14 Track 14: `FlatLevelSource.spawnOriginalMobs` does nothing.
-        if !self.generator.is_flat() {
+        // v1.14 Track 14: `FlatLevelSource.spawnOriginalMobs` does nothing,
+        // and a debug world's places its own.
+        if !self.generator.is_flat() && !self.generator.is_debug() {
             self.visit_spawn_columns(visit);
         }
     }
@@ -1396,8 +1398,11 @@ impl MobWorld for World {
         self.visit_end_city_entities(visit);
     }
     fn dolphin_treasure(&self, p: IVec3) -> Option<IVec3> {
+        use crate::world::structure_search::{DOLPHIN_RADIUS, Target, find};
         use crate::world::temples::Kind;
-        self.generator.temples.locate_rings(&self.generator, &[Kind::OceanRuin, Kind::Shipwreck], p, 50)
+        // `#dolphin_located`.
+        let treasure = [Target::Temple(Kind::OceanRuin), Target::Temple(Kind::Shipwreck)];
+        find(&self.generator, &treasure, p, DOLPHIN_RADIUS, &|_| false)
     }
     fn cave_biome(&self, p: IVec3) -> crate::world::terrain::Biome {
         self.biome_at(p)
