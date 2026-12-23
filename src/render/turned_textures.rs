@@ -143,4 +143,34 @@ mod tests {
             assert!(tile(layer).iter().all(|p| p[1] > p[0] && p[1] > p[2]), "layer {layer}");
         }
     }
+
+    /// A resource pack's picture is turned for each layer where the game's own
+    /// is, and a texture's first layer, which pack models and mods' pictures
+    /// take, has it upright.
+    #[test]
+    fn a_packs_picture_lies_as_the_games_own_does() {
+        use crate::world::block::tex::ITEM_BASE;
+        use voxelcraft::resource_pack::textures::{Lay, Target, map};
+        let mut turned = 0;
+        for (name, texture) in &map().textures {
+            let block = |t: &Target| match *t {
+                Target::Layer(layer) if u32::from(layer) < u32::from(ITEM_BASE) => Some(layer),
+                _ => None,
+            };
+            let layers: Vec<u16> = texture.targets.iter().filter_map(block).collect();
+            let Some((&first, rest)) = layers.split_first() else { continue };
+            assert_eq!(Lay::of(first), Lay::Upright, "{name} on {first}");
+            let upright = tile(first);
+            for &layer in rest {
+                let own = tile(layer);
+                let swapped = (0..SIZE * SIZE).all(|i| own[i] == upright[i % SIZE * SIZE + i / SIZE]);
+                let hanging = (0..SIZE * SIZE).all(|i| own[i] == upright[(SIZE - 1 - i / SIZE) * SIZE + i % SIZE]);
+                if (swapped || hanging) && own != upright {
+                    assert_ne!(Lay::of(layer), Lay::Upright, "{name} on {layer}");
+                    turned += 1;
+                }
+            }
+        }
+        assert!(turned >= 25, "{turned} layers hold their picture turned");
+    }
 }

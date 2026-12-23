@@ -607,3 +607,46 @@ fn installing_nothing_leaves_the_games_models() {
     assert_eq!(item_kind(&stack), Kind::Own);
     assert!(!items_active());
 }
+
+/// v1.14: a pack with Java's own files for the blocks that gained states, and
+/// no textures, looks as the game does: each face has the layer the game draws
+/// it with.
+#[test]
+fn javas_own_models_draw_the_new_states_with_the_games_layers() {
+    use crate::world::block::tex;
+    use crate::world::{biome_plants::t as plants, lids, overworld_blocks::t as ob, turned_blocks::t};
+    let mut pack = MemoryPack::default();
+    for id in ["barrel", "deepslate", "muddy_mangrove_roots", "pink_petals", "wildflowers", "leaf_litter"] {
+        let file = format!("blockstates/{id}.json");
+        let java = vanilla_json("minecraft", &file).unwrap();
+        pack = pack.with(&format!("minecraft/{file}"), java);
+    }
+    let baked = bake_all(&pack);
+    let layers = |text: &str| {
+        let b =
+            crate::commands::blocks::BlockArg::parse(&mut crate::commands::reader::Reader::new(text, &[])).unwrap().0;
+        let model = baked.blocks.model(b).unwrap_or_else(|| panic!("{text}"));
+        let c = model.parts[0].choices[0];
+        let faces = &baked.blocks.faces[c.start as usize..(c.start + c.len) as usize];
+        faces.iter().map(|f| f.layer).collect::<std::collections::BTreeSet<_>>()
+    };
+    let barrel = tex::VILLAGE + 9;
+    for facing in ["north", "east", "south", "west", "up", "down"] {
+        let shut = layers(&format!("barrel[facing={facing},open=false]"));
+        assert_eq!(shut, [barrel, barrel + 1, barrel + 2].into(), "{facing}");
+        let open = layers(&format!("barrel[facing={facing},open=true]"));
+        assert_eq!(open, [barrel, barrel + 1, lids::BARREL_OPEN_TEX].into(), "{facing}");
+    }
+    for axis in ["x", "y", "z"] {
+        assert_eq!(layers(&format!("deepslate[axis={axis}]")), [tex::DEEPSLATE, t::DEEPSLATE_TOP].into());
+        let roots = layers(&format!("muddy_mangrove_roots[axis={axis}]"));
+        assert_eq!(roots, [ob::MUDDY_ROOTS_SIDE, ob::MUDDY_ROOTS_TOP].into());
+    }
+    for amount in 1..=4 {
+        let pink = layers(&format!("pink_petals[flower_amount={amount}]"));
+        assert_eq!(pink, [ob::PINK_PETALS, t::PINK_PETALS_STEM].into());
+        let wild = layers(&format!("wildflowers[flower_amount={amount}]"));
+        assert_eq!(wild, [plants::WILDFLOWERS + 3, t::WILDFLOWERS_STEM].into());
+        assert_eq!(layers(&format!("leaf_litter[segment_amount={amount}]")), [plants::LEAF_LITTER + 3].into());
+    }
+}

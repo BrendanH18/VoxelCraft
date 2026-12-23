@@ -953,6 +953,56 @@ pub fn select(def: &Value, props: &Properties) -> Option<Selected> {
     Some(Selected::Multipart(picked))
 }
 
+/// Java's own files, with no pack over them.
+struct JavaFiles;
+
+impl Files for JavaFiles {
+    fn json(&self, namespace: &str, path: &str) -> Option<(Value, bool)> {
+        vanilla_json(namespace, path).map(|v| (v, false))
+    }
+
+    fn pack_bytes(&self, _: &str, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+/// v1.14: the textures Java's own models give a block state, for
+/// [`super::textures`] to tell which layer a pack's texture belongs on.
+pub(super) struct JavaFaces {
+    blockstates: HashMap<&'static str, Option<Value>>,
+    resolver: Resolver<'static, JavaFiles>,
+}
+
+impl JavaFaces {
+    pub fn new() -> Self {
+        Self { blockstates: HashMap::new(), resolver: Resolver::new(&JavaFiles) }
+    }
+
+    /// The texture (`block/stone`) of the first face each way of the first
+    /// model state `b` has, and a bit for each of those with a `tintindex`.
+    /// `None` where the state's look is put together from several parts.
+    pub fn of(&mut self, b: Block) -> Option<([Option<String>; 6], u8)> {
+        let id = crate::commands::blocks::state_java_id(b)?;
+        let file = || vanilla_json("minecraft", &format!("blockstates/{id}.json"));
+        let def = self.blockstates.entry(id).or_insert_with(file).as_ref()?;
+        let Selected::Variants(choices) = select(def, &state::stored(b))? else { return None };
+        let choice = choices.first()?;
+        let model = self.resolver.resolve(&choice.model)?;
+        let turn = choice.rot.matrix();
+        let (mut out, mut tinted) = ([const { None }; 6], 0);
+        for (dir, face) in model.elements.iter().flat_map(|e| e.iter()).flat_map(|e| &e.faces) {
+            let way = usize::from(nearest(turn * NORMALS[usize::from(*dir)]).unwrap_or(*dir));
+            if out[way].is_none()
+                && let Some(texture) = model.texture(&face.texture)
+            {
+                out[way] = Some(split_id(texture).1.to_string());
+                tinted |= u8::from(face.tint >= 0) << way;
+            }
+        }
+        Some((out, tinted))
+    }
+}
+
 // --------------------------------------------------------------------------
 // Texture layers
 
