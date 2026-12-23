@@ -256,8 +256,9 @@ pub fn player_transmit_modifiers(session: &crate::session::PlayerSession) -> Vec
     if session.player.crouching {
         own.push(HIDE);
     }
+    // Not one with `attribute_modifiers` of its own in place of the item's.
     let head = session.inventory.armor[crate::item::ArmorPiece::Helmet as usize];
-    if head.is_some_and(|s| hides_wearer(s.item)) {
+    if head.and_then(|s| s.stat_item()).is_some_and(hides_wearer) {
         own.push(HIDE);
     }
     own
