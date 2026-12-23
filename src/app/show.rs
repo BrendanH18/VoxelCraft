@@ -3,6 +3,7 @@
 //! spinning, the Tab list held open, the world saving, lying in bed. Nothing
 //! else sets any of it.
 
+use voxelcraft::agent::Agent;
 use voxelcraft::content::item_use::{UseAnimation, Using};
 use voxelcraft::inventory::Stack;
 use voxelcraft::item::Item;
@@ -12,7 +13,10 @@ use super::{Game, keys};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Show {
-    /// `use,TICKS[,off][,PLAYER]`: the host, or a follower, has used the
+    /// `player,NAME,X,Y,Z,YAW[,ITEM[,off]]`: another player stands there,
+    /// holding the item.
+    Player { name: String, feet: [f64; 3], yaw: f32, item: Option<Item>, off: bool },
+    /// `use,TICKS[,off][,PLAYER]`: the host, or another player, has used the
     /// selected or off-hand item for this long.
     Use { ticks: u32, off: bool, player: Option<String> },
     /// `totem,TICKS`: a totem's turn over the view, this far in, with its
@@ -24,15 +28,17 @@ pub enum Show {
     Saving,
     /// `asleep`: lying down, a second in.
     Asleep,
-    /// `sneak,PLAYER`: a follower sneaks.
+    /// `sneak,PLAYER`: another player sneaks.
     Sneak(String),
+    /// `distortion,PERCENT`: the Distortion Effects option.
+    Distortion(f32),
 }
 
 impl Show {
     pub fn parse(v: &str) -> Result<Self, String> {
         let bad = || {
             format!(
-                "--show: expected use,ticks[,off][,player], totem,ticks, players[,name=ms...], saving, asleep or sneak,player (got {v})"
+                "--show: expected player,name,x,y,z,yaw[,item[,off]], use,ticks[,off][,player], totem,ticks, players[,name=ms...], saving, asleep, sneak,player or distortion,percent (got {v})"
             )
         };
         let mut parts = v.split(',').map(str::trim);
@@ -40,6 +46,23 @@ impl Show {
         let rest: Vec<&str> = parts.collect();
         let ticks = || rest.first().and_then(|t| t.parse().ok()).ok_or_else(bad);
         Ok(match kind {
+            "player" => {
+                let [name, place @ ..] = &rest[..] else { return Err(bad()) };
+                let [x, y, z, yaw] = place
+                    .get(..4)
+                    .and_then(|p| p.iter().map(|v| v.parse::<f64>().ok()).collect::<Option<Vec<_>>>())
+                    .and_then(|p| <[f64; 4]>::try_from(p).ok())
+                    .filter(|_| voxelcraft::control::valid_name(name))
+                    .ok_or_else(bad)?;
+                let item = place.get(4).map(|i| Item::from_name(i).ok_or_else(|| format!("--show: unknown item {i}")));
+                Self::Player {
+                    name: name.to_string(),
+                    feet: [x, y, z],
+                    yaw: yaw as f32,
+                    item: item.transpose()?,
+                    off: place.get(5) == Some(&"off"),
+                }
+            }
             "use" => Self::Use {
                 ticks: ticks()?,
                 off: rest[1..].contains(&"off"),
@@ -56,6 +79,7 @@ impl Show {
             ),
             "saving" => Self::Saving,
             "asleep" => Self::Asleep,
+            "distortion" => Self::Distortion(ticks()?.min(100) as f32 / 100.0),
             "sneak" => Self::Sneak(rest.first().ok_or_else(bad)?.to_string()),
             _ => return Err(bad()),
         })
@@ -85,9 +109,27 @@ impl Game {
         if self.shows.0.is_empty() || !self.placed {
             return;
         }
-        let began = !std::mem::replace(&mut self.shows.1, true);
+        let began = self.shows.1 == 0;
+        self.shows.1 = self.shows.1.saturating_add(1);
         for show in self.shows.0.clone() {
             match show {
+                Show::Player { name, feet, yaw, item, off } => {
+                    if !began {
+                        continue;
+                    }
+                    let mut agent = Agent::new(feet.into());
+                    agent.session.player.yaw = yaw.to_radians();
+                    let stack = item.map(|i| Stack::new(i, 1));
+                    if off {
+                        agent.session.inventory.offhand = stack;
+                    } else {
+                        agent.session.inventory.slots[agent.selected] = stack;
+                    }
+                    self.agents.insert(name.clone(), agent);
+                    if let Some(bot) = self.agents.players.get_mut(&name) {
+                        bot.active = true;
+                    }
+                }
                 Show::Use { ticks, off, player: None } => {
                     hold_use(&mut self.session, self.body.actions.selected, off, ticks);
                 }
@@ -97,7 +139,8 @@ impl Game {
                     }
                 }
                 Show::Totem(ticks) => {
-                    if began {
+                    // The world has to have seen the player before.
+                    if self.shows.1 == 4 {
                         self.session.vitals.totems_used += 1;
                     }
                     let stack = Stack::new(Item::TOTEM_OF_UNDYING, 1);
@@ -107,7 +150,8 @@ impl Game {
                     self.keys.insert(self.settings.keys.get(keys::Action::PlayerList));
                     self.across.latency.receive(latencies);
                 }
-                Show::Saving => self.saving.begin(),
+                Show::Saving => self.saving.hold(),
+                Show::Distortion(scale) => self.settings.distortion = scale,
                 Show::Asleep => {
                     if began {
                         self.session.begin_sleep(None, self.session.player.pos);
@@ -137,8 +181,24 @@ mod tests {
         assert_eq!(Show::parse("totem,10"), Ok(Show::Totem(10)));
         assert_eq!(Show::parse("players,Alex=300"), Ok(Show::Players(vec![("Alex".into(), 300)])));
         assert_eq!(Show::parse("players"), Ok(Show::Players(vec![])));
+        assert_eq!(Show::parse("distortion,50"), Ok(Show::Distortion(0.5)));
         assert_eq!(Show::parse("sneak,Alex"), Ok(Show::Sneak("Alex".into())));
-        for bad in ["use", "use,x", "totem", "sneak", "players,Alex", "jump", ""] {
+        let sam = Show::Player { name: "Sam".into(), feet: [1.0, 2.5, -3.0], yaw: 90.0, item: None, off: false };
+        assert_eq!(Show::parse("player,Sam,1,2.5,-3,90"), Ok(sam));
+        let shield = Show::parse("player,Sam,1,2.5,-3,90,shield,off");
+        assert!(matches!(shield, Ok(Show::Player { item: Some(Item::SHIELD), off: true, .. })), "{shield:?}");
+        for bad in [
+            "player,Sam",
+            "player,Sam,1,2,3",
+            "player,Sam,1,2,3,4,nothing",
+            "use",
+            "use,x",
+            "totem",
+            "sneak",
+            "players,Alex",
+            "jump",
+            "",
+        ] {
             assert!(Show::parse(bad).is_err(), "{bad}");
         }
     }

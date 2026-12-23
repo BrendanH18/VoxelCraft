@@ -36,7 +36,7 @@ Sprint can be set to Toggle there.
 | 1–9, scroll wheel | Select hotbar slot |
 | `[` / `]` | Decrease / increase render distance |
 | /, T | Open chat. T starts without the slash on LAN. Enter submits, Esc closes, Up/Down browse history, the wheel scrolls seven lines (one with Shift), and Page Up/Page Down scroll a page. See [command suggestions](#command-suggestions) below. |
-| Tab | List players (LAN) |
+| Tab | List players (LAN), with their faces and connection bars |
 | M | Mute / unmute sound (`--mute` starts muted, `--volume 0..1` sets the master volume) |
 | V | Toggle vsync |
 | F1 | Toggle HUD |
@@ -102,7 +102,10 @@ or Y to move every matching stack. A bow or crossbow in the off-hand draws when 
 hand's item doesn't use the click, and the off-hand item is drawn in your
 left hand, in first and third person.
 
-The world autosaves every two minutes and on exit. Switching away from
+The world autosaves every two minutes and on exit; "Saving world" shows in
+the bottom right corner while it does (Autosave Indicator turns that off).
+In bed the chat is open with a **Leave Bed** button; Esc gets up too, and A
+on a controller. Switching away from
 the window also pauses offline play. See [save backups and version compatibility](releases.md#player-data-and-old-saves)
 before upgrading or returning to an older build.
 A host started with `--agent-listen` keeps
@@ -116,7 +119,7 @@ Captions); Video Settings
 Graphics, Improved Fog, Render and Simulation Distance, Clouds, Particles, Mipmap
 Levels, Entity Shadows, Entity Distance, Menu Background Blur, Cloud
 Distance, Weather Effect Radius, Sun Shadows, Reflections, Rain and Snow,
-Edge Smoothing, Attack Indicator, FPS Counter),
+Edge Smoothing, Autosave Indicator, Attack Indicator, FPS Counter),
 Controls (Mouse Settings
 with Sensitivity, Scroll Sensitivity, Discrete Scrolling and Invert Mouse;
 Key Binds; Sneak and Sprint Hold/Toggle); Chat Settings (Chat: Shown,

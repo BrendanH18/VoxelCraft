@@ -110,7 +110,11 @@ portal, enchantment glyph, colored effect, dragon breath, heart, angry and the
 note block's `NoteParticle` (a quaver tinted by `note / 24`, six ticks, friction
 0.66; procedural sprite 15 of the particle sheet).
 The provider lifetimes, friction, gravity and color curves follow the Java
-classes. Water drops remove themselves on about half of ground contacts, matching
+classes. The totem's burst (v1.14 Track 7,
+`TotemParticle`) sends up to sixteen sparks a tick for 30 ticks from
+whoever used it, three in four of them yellow-green and the rest green,
+shrinking and fading from halfway. It shares the End rod's sprite.
+Water drops remove themselves on about half of ground contacts, matching
 `WaterDropParticle`. Heart and angry are ready for future breeding and
 villager behaviour.
 

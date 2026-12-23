@@ -49,7 +49,7 @@ impl UseAnimation {
             Item::BOW => Self::Bow,
             Item::CROSSBOW | Item::CHARGED_CROSSBOW => Self::Crossbow,
             Item::SPYGLASS => Self::Spyglass,
-            Item::GOAT_HORN => Self::TootHorn,
+            _ if super::goat_horn::instrument(item).is_some() => Self::TootHorn,
             Item::BRUSH => Self::Brush,
             crate::weapons::TRIDENT => Self::Trident,
             _ if crate::weapons::is_spear(item) => Self::Spear,
@@ -145,6 +145,11 @@ mod tests {
             (Item::STICK, UseAnimation::None),
         ] {
             assert_eq!(UseAnimation::of(item), animation, "{item:?}");
+        }
+        // Each instrument's horn is an item of its own here.
+        for i in 0..crate::content::goat_horn::INSTRUMENTS {
+            let horn = Item(Item::GOAT_HORN.0 + u16::from(i));
+            assert_eq!(UseAnimation::of(horn), UseAnimation::TootHorn, "{horn:?}");
         }
         // `ItemUseAnimation`'s ids.
         for (i, a) in UseAnimation::ALL.into_iter().enumerate() {

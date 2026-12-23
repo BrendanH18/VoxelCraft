@@ -56,7 +56,7 @@ impl RoundTrip {
     }
 
     /// The guest sent `id` back (`handleKeepAlive`). Any other number is
-    /// ignored, so a guest can't shorten its own time by guessing ahead.
+    /// ignored.
     pub fn answered(&mut self, id: u64, now: Instant) {
         if self.pending != Some(id) {
             return;

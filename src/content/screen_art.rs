@@ -144,7 +144,10 @@ fn pumpkin(u: f32, v: f32) -> [f32; 4] {
     let tooth = |at: f32| 0.1 * smoothstep(0.09, 0.05, (p.0 - at).abs());
     let (top, bottom) = (0.13 - tooth(-0.3) - tooth(0.3), 0.13 - tooth(0.0));
     let grin = (middle + top - p.1).min(p.1 - (middle - bottom)).min(0.8 - p.0.abs());
-    let open = smoothstep(-0.13, 0.09, eyes.max(nose)).max(smoothstep(-0.08, 0.06, grin));
+    // Rounded together where they touch, or each edge would show as a line.
+    let touch = (0.32 - (eyes - nose).abs()).max(0.0) / 0.32;
+    let face = eyes.max(nose) + touch * touch * 0.08;
+    let open = smoothstep(-0.13, 0.09, face).max(smoothstep(-0.08, 0.06, grin));
     let ribs = 0.5 + 0.5 * (p.0 * 11.0 + 0.6 * p.1 * p.0).cos();
     let glow = 0.35 + 0.65 * ribs;
     [0.13 * glow, 0.065 * glow, 0.02 * glow, 1.0 - open]

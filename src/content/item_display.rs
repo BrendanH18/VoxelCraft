@@ -21,8 +21,8 @@ use crate::inventory::Stack;
 use crate::item::Item;
 
 /// A display transform (`ItemTransform`): rotation in degrees (Java's XYZ
-/// order), translation in sixteenths, scale along each axis (uniform for
-/// every 26.3 item; a resource pack's model may stretch one, v1.8 Track 3).
+/// order), translation in sixteenths, scale along each axis (uniform but for
+/// the spears in hand; a resource pack's model may stretch one, v1.8 Track 3).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transform {
     pub rotation: [f32; 3],
@@ -580,9 +580,14 @@ pub fn in_use(stack: &Stack, animation: crate::content::item_use::UseAnimation, 
 
 /// v1.3 Track 3 (UX-03c): `item/spear_in_hand`'s display (the hands; the
 /// other contexts keep `item/generated`'s, which Java draws there).
+///
+/// v1.14 Track 7: turned half round about the upright, because Java's
+/// `*_spear_in_hand` textures have the point at the top left and the icon
+/// held here has it at the top right: Java's angles are (-20, 90, -35) and
+/// (5, 270, -40).
 pub const SPEAR_IN_HAND: Display = Display {
-    first_person: t([-20.0, 90.0, -35.0], [3.13, 2.0, 0.13], 1.36),
-    third_person: t([5.0, 270.0, -40.0], [0.0, 2.0, 2.0], 1.7),
+    first_person: Transform::scaled([-20.0, 270.0, 35.0], [3.13, 2.0, 0.13], [1.36, 1.36, 0.68]),
+    third_person: Transform::scaled([5.0, 90.0, 40.0], [0.0, 2.0, 2.0], [1.7, 1.7, 0.85]),
     ..GENERATED
 };
 
@@ -630,7 +635,10 @@ pub fn left_hand(display: &Display, context: Context) -> Transform {
         // `brush_brushing_1` holds it as the brush at rest does.
         (Some(BRUSH_FIRST), Some(t([0.0, 0.0, -45.0], [0.0, 4.0, 0.0], 0.9)))
     } else if *display == SPEAR_IN_HAND {
-        (Some(t([-20.0, -90.0, 35.0], [3.13, 2.0, 0.13], 1.36)), Some(t([5.0, -270.0, 40.0], [0.0, 2.0, 2.0], 1.7)))
+        (
+            Some(Transform::scaled([-20.0, 90.0, -35.0], [3.13, 2.0, 0.13], [1.36, 1.36, 0.68])),
+            Some(Transform::scaled([5.0, -90.0, -40.0], [0.0, 2.0, 2.0], [1.7, 1.7, 0.85])),
+        )
     } else if *display == THIN_BLOCK {
         (Some(t([0.0, 225.0, 0.0], [0.0, 4.2, 0.0], 0.4)), None)
     } else if *display == STAIRS {
@@ -740,7 +748,7 @@ fn flat_family(item: Item) -> &'static Display {
     if crate::world::jukebox::song_of(item).is_some() {
         return &MUSIC_DISC;
     }
-    if item == Item::GOAT_HORN {
+    if super::goat_horn::instrument(item).is_some() {
         return &GOAT_HORN;
     }
     match item.name() {

@@ -714,29 +714,33 @@ impl Game {
                 },
                 signs: crate::render::signs::models(&self.world, camera),
                 hand: bot.view.hands(
-                    (bot.camera.first_person() && self.show_hud && !a.vitals.is_dead() && !a.session.view_scoping())
-                        .then(|| {
-                            let held = a.session.inventory.get(a.selected);
-                            // v1.5 Track 6 (DEF-04): this player's skin and arms.
-                            let skin = self.skin_of(Some(name));
-                            let hand = self.map_hand(
-                                &a.session,
-                                a.selected,
-                                Self::stamp_hand(
-                                    held.map_or(host_dial, |s| host_dial.for_stack(&s)).at(
-                                        a.player.yaw,
-                                        a.player.pos.x,
-                                        a.player.pos.z,
-                                    ),
-                                    bot.hand
-                                        .view(crate::entity::sky_light(&self.world, camera), self.torch_light(camera)),
+                    (bot.camera.first_person()
+                        && self.show_hud
+                        && !a.vitals.is_dead()
+                        && a.session.sleeping.is_none()
+                        && !a.session.view_scoping())
+                    .then(|| {
+                        let held = a.session.inventory.get(a.selected);
+                        // v1.5 Track 6 (DEF-04): this player's skin and arms.
+                        let skin = self.skin_of(Some(name));
+                        let hand = self.map_hand(
+                            &a.session,
+                            a.selected,
+                            Self::stamp_hand(
+                                held.map_or(host_dial, |s| host_dial.for_stack(&s)).at(
+                                    a.player.yaw,
+                                    a.player.pos.x,
+                                    a.player.pos.z,
                                 ),
-                            );
-                            crate::render::hand::Hand { skin: skin.image.clone(), slim: skin.model.slim(), ..hand }
-                        }),
+                                bot.hand.view(crate::entity::sky_light(&self.world, camera), self.torch_light(camera)),
+                            ),
+                        );
+                        crate::render::hand::Hand { skin: skin.image.clone(), slim: skin.model.slim(), ..hand }
+                    }),
                     hud_fov,
                     alpha,
                     self.show_hud,
+                    self.settings.distortion,
                 ),
                 rain: scene.rain,
                 night_vision: atmosphere.night_vision,

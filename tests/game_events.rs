@@ -877,6 +877,23 @@ fn drawing_eating_and_totems_post_item_interact_start_and_finish() {
     let totem = w.take_entity_game_events();
     assert_eq!(kinds(&totem), [GameEvent::ItemInteractFinish]);
     assert_eq!(totem[0].source.player, Some(PLAYER));
+    // Entity event 35's `createTrackingEmitter(entity, TOTEM_OF_UNDYING,
+    // 30)`: a share a tick for 30 ticks, and a guest is sent the same.
+    use voxelcraft::particles::{Kind, Request};
+    let mut bursts = 0;
+    for _ in 0..40 {
+        while let Some(request) = w.particles.pop() {
+            let sent = Request::from_json(&request.to_json().expect("sent to guests"));
+            for request in [Some(request), sent] {
+                let Some(Request::Tracking(burst)) = request else { panic!("{request:?}") };
+                assert_eq!((burst.kind, burst.count), (Kind::Totem, 16));
+                assert!(burst.pos.distance(s.player.pos) < 1.0, "about the player's middle");
+            }
+            bursts += 1;
+        }
+        w.player_totems(PLAYER, &s.player, 1, player());
+    }
+    assert_eq!(bursts, 30);
 }
 
 /// Aims at `target` from `s`'s eye and uses the held stack, trying pitches

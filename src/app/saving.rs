@@ -36,6 +36,11 @@ impl Indicator {
         self.began = true;
     }
 
+    /// Fully shown, for a capture of it.
+    pub fn hold(&mut self) {
+        (self.began, self.last, self.value) = (true, 1.0, 1.0);
+    }
+
     /// The save goes on until `world`'s I/O thread has written what is
     /// queued now.
     pub fn follow(&self, world: &crate::world::World) {

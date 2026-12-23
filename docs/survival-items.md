@@ -110,7 +110,9 @@ the click; otherwise a bow or crossbow in the off-hand draws, loads or fires
 
 The shield (item 1230, 336 durability, six planks around an iron ingot,
 repaired with planks, Unbreaking and Mending apply) is raised by holding use
-with it in either hand and blocks after 5 ticks. A raised shield stops
+with it in either hand and blocks after 5 ticks. It is drawn raised in
+your own view and on your body, and lowered again when it is disabled
+([hands in use](player-rendering.md#hands-in-use-v114-track-7)). A raised shield stops
 attacks from the front half (within 90 degrees of the view): melee, arrows and
 explosion damage and their knockback; fall, drowning, fire, lava, hunger and
 magic have no source and bypass it. A blocked hit of 3 or more half hearts wears
@@ -128,6 +130,8 @@ Armor plays its material's equip sound however it goes on.
 
 The totem of undying (item 1231, which evokers drop) cancels a lethal hit from either hand: 1 half heart, Regeneration II 45 s,
 Absorption II 5 s and Fire Resistance 40 s; void damage bypasses it.
+Using one spins it up over your view for 40 ticks and bursts green and
+yellow sparks from you for 30, which everyone nearby sees (v1.14).
 
 ## Honeycomb and hives (v0.15, implemented, unverified)
 

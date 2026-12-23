@@ -109,6 +109,7 @@ pub(super) enum Seen {
 /// v1.14 Track 7: a name tag as `SubmitNodeCollection.submitNameTag` draws
 /// it.
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(feature = "client"), allow(dead_code))]
 pub(super) struct Tag {
     pub seen: Seen,
     /// The entity's sky and block light, 0 to 1.

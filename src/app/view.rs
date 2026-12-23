@@ -66,14 +66,15 @@ impl View {
 
     /// This frame's hands: with the field of view they are drawn in, and the
     /// item spinning up, which shows with no hands at all but goes with the
-    /// HUD (`hud`).
-    pub fn hands(&self, hands: Option<Hand>, hud_fov: f32, alpha: f32, hud: bool) -> Option<Hand> {
+    /// HUD (`hud`). `distortion` is the Distortion Effects option.
+    pub fn hands(&self, hands: Option<Hand>, hud_fov: f32, alpha: f32, hud: bool, distortion: f32) -> Option<Hand> {
         let activation = self.activation.filter(|_| hud).map(|a| a.draw(alpha));
         if hands.is_none() && activation.is_none() {
             return None;
         }
         let hands = hands.unwrap_or_else(|| Hand { invisible: true, ..Default::default() });
-        Some(Hand { fov: Some(hud_fov.to_radians()), activation, ..hands })
+        let warp = self.distortion.warp(alpha, distortion);
+        Some(Hand { fov: Some(hud_fov.to_radians()), warp, activation, ..hands })
     }
 
     /// The player arrives in another level.

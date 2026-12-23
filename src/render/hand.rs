@@ -83,6 +83,9 @@ pub struct Hand {
     /// v1.14 Track 7: the field of view the hands are drawn with, in
     /// radians (`Camera.getHudFov`), where death or a fluid changes it.
     pub fov: Option<f32>,
+    /// v1.14 Track 7: the nausea and portal warp in the view's effect. The
+    /// hands have a projection of their own, which it leaves alone.
+    pub warp: Mat4,
     /// v1.14 Track 7: the item spinning up over the view.
     pub activation: Option<Activation>,
 }
@@ -425,7 +428,15 @@ pub(super) fn hands(
     // v1.0 final track F1: the off-hand item, unless a two-handed or
     // off-hand map already took that side.
     if let Some(off) = hand.off.as_deref().filter(|o| off_shown && o.item.is_some() && hand.off_map.is_none()) {
-        let off = Hand { invisible: true, map: None, off_map: None, off: None, fov: hand.fov, ..off.clone() };
+        let off = Hand {
+            invisible: true,
+            map: None,
+            off_map: None,
+            off: None,
+            fov: hand.fov,
+            warp: hand.warp,
+            ..off.clone()
+        };
         other = (build(&off, forward, fov_y, aspect, view_effect, masks, !left, false), off.translucent);
     }
     let activation = hand.activation.map_or_else(Vec::new, |a| {
@@ -494,7 +505,8 @@ fn build(
         // in its own fixed 70-degree projection, exactly once.
         * view_effect.inverse()
         * hud_scale(hand, fov_y)
-        * view_effect;
+        * view_effect
+        * hand.warp.inverse();
     let mut b = Builder {
         out: &mut out,
         to_world,
@@ -1039,6 +1051,15 @@ mod tests {
                 let clip_a = projection(fov) * effect * Vec3::from_array(a.pos).extend(1.);
                 let clip_b = projection(HAND_FOV) * effect * Vec3::from_array(b.pos).extend(1.);
                 assert!((clip_a / clip_a.w).abs_diff_eq(clip_b / clip_b.w, 1e-5));
+            }
+            // `render3dHud`: nausea turns the world and not the hands.
+            let warp = voxelcraft::camera::spin_warp(1.0, 40.0);
+            let sick =
+                vertices(&Hand { warp, ..hand.clone() }, Vec3::NEG_Z, fov, WIDE_ASPECT, effect * warp, &mut masks);
+            for (a, b) in sick.iter().zip(&reference) {
+                let clip_a = projection(fov) * effect * warp * Vec3::from_array(a.pos).extend(1.);
+                let clip_b = projection(HAND_FOV) * effect * Vec3::from_array(b.pos).extend(1.);
+                assert!((clip_a / clip_a.w).abs_diff_eq(clip_b / clip_b.w, 1e-4));
             }
         }
     }

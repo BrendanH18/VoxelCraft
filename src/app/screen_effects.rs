@@ -147,12 +147,15 @@ fn worn_picture(stack: &voxelcraft::inventory::Stack) -> Option<Picture> {
 
 impl Game {
     /// `ScreenEffectRenderer.submit` for the player `s` looking from `eye`.
-    /// F1 doesn't hide these.
+    /// F1 doesn't hide these; sleeping does.
     pub(super) fn screen_effects_ui(&self, ui: &mut Ui, s: &PlayerSession, first_person: bool, eye: Eye) {
+        if s.sleeping.is_some() {
+            return;
+        }
         let plane = Plane::new(ui.size(), eye.hud_fov);
         let (sw, sh) = ui.size();
         let spectator = s.mode == GameMode::Spectator;
-        if s.sleeping.is_none() && !s.player.noclip {
+        if !s.player.noclip {
             let fov = eye.fov.max(self.settings.fov).to_radians();
             let covering =
                 voxelcraft::world::view_blocking::covering(&self.world, eye.camera, eye.forward, fov, sw / sh);

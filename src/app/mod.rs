@@ -570,7 +570,7 @@ struct Game {
     /// v1.14 Track 7: "Saving world" while the world saves.
     saving: saving::Indicator,
     /// `--show`'s list, and whether it has started.
-    shows: (Vec<Show>, bool),
+    shows: (Vec<Show>, u8),
     /// v1.0 final F11: the host's pearl landed in another level (its
     /// dimension and where): the host goes there after the levels tick.
     pearl_trip: Option<(Dimension, DVec3)>,
@@ -3737,6 +3737,7 @@ impl Game {
                 hud_fov,
                 alpha as f32,
                 self.show_hud,
+                self.settings.distortion,
             ),
             rain: scene.rain,
             night_vision: atmosphere.night_vision,

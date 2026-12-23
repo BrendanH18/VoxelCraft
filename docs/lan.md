@@ -344,9 +344,26 @@ bytes) and game mode (a byte: 0 Survival, 1 Creative, 2 Adventure, 3
 Spectator), at most 2048 players. It goes on joining and whenever a
 player joins, leaves or changes game mode, whatever level each is in, as
 Java's `ClientboundPlayerInfoUpdatePacket` does. The guest's Tab list names
-everyone on it, a spectator in italics, without latency bars; before the
+everyone on it, a spectator in italics; before the
 first list arrives (or from a host without tag 53) it names the players
 in its snapshots.
+
+Tag 37 (v1.14 Track 7, [record](verification/2026-12-22-v1.14-track-7-hands-view-hud.md)) measures each guest's latency for
+the Tab list's bars. Its first byte says which of two messages follows:
+
+- 0, a `u64`: every 15 seconds the host sends each joined guest a number,
+  and the guest sends it straight back. The host averages the round trips
+  as Java does, `(latency × 3 + time) / 4`. It waits for one number at
+  a time and ignores any other. The time is only for show.
+- 1, host to guest: a `u16` count, then a name (a `u16` length and at most
+  24 bytes) and a `u32` of milliseconds each, at most 2048. It goes to
+  everyone every 600 ticks and to a guest as it joins. A player it doesn't
+  name shows five bars: the host and those playing on its computer.
+
+A player's snapshot carries what either hand is using as `use`
+(`[animation, off-hand, ticks, length]`), which replaces `draw`,
+`draw_off` and `eat`, and a guest's own its `totems`, the count that starts
+the totem's turn over the view. `leave_bed` is the guest's Leave Bed button.
 
 Chunk packets contain three `i32` coordinates and `(u16 length, u16 block
 state)` RLE pairs totaling exactly 32³ cells. After Welcome the client asks

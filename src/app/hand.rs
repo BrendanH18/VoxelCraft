@@ -370,6 +370,7 @@ impl HandAnim {
             charge_ticks: self.charge_ticks,
             // The view fills these in (`View::hands`).
             fov: None,
+            warp: glam::Mat4::IDENTITY,
             activation: None,
             // v1.5 Track 6 (DEF-04): the default skin; the view's player's
             // own is set where the view is built.
