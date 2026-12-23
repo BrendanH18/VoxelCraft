@@ -11,6 +11,17 @@ fn session(host: &mut Game) -> &mut voxelcraft::session::PlayerSession {
     &mut host.agents.players.get_mut(GUEST).unwrap().agent.session
 }
 
+/// Waits for the ground under `at`.
+fn load_land(host: &mut Game, at: IVec3) {
+    let until = Instant::now() + Duration::from_secs(60);
+    while !host.world.column_loaded(at.x, at.z) {
+        assert!(Instant::now() < until, "the land loads");
+        host.world.set_player_centers(&[at.as_dvec3()]);
+        host.world.update_background();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 fn popping(guest: &Game) -> Vec<usize> {
     (0..10).filter(|&i| guest.view.pops.ticks[i] > 0).collect()
 }
@@ -87,5 +98,51 @@ fn names_go_with_the_hud_unless_a_team_shows_them() {
     game.show_hud = false;
     assert_eq!(shown(&game), [false, true]);
     drop(game);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// v1.14 leftovers: a guest sees the host's water take the lever, and sand
+/// fall and break on a rail.
+#[test]
+fn a_guest_sees_what_is_washed_away_and_what_breaks() {
+    let (dir, mut host, mut guest) = pair("view-washed");
+    let feet = IVec3::new(8, 200, 8);
+    session(&mut host).player.pos = feet.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+    load_land(&mut host, feet);
+    let lever = voxelcraft::world::redstone_blocks::lever(0, false);
+    let (washed, rail) = (feet + IVec3::X * 3, feet - IVec3::X * 2);
+    for x in -4..=4 {
+        for z in -4..=4 {
+            host.world.set_block(feet + IVec3::new(x, -1, z), Block::STONE);
+        }
+    }
+    host.world.set_block(washed, lever);
+    host.world.set_block(rail, Block::RAIL);
+    settle(&mut host, &mut guest);
+    assert_eq!((guest.world.get_block(washed), guest.world.get_block(rail)), (Some(lever), Some(Block::RAIL)));
+
+    // Water runs to the nearest edge of the floor, over the lever.
+    host.world.set_block(washed - IVec3::X, Block::WATER);
+    host.world.set_block(rail + IVec3::Y * 3, Block::SAND);
+    settle(&mut host, &mut guest);
+    assert_eq!(guest.world.falling_blocks().len(), 1);
+    // The new land's own water has its turns too.
+    for _ in 0..400 {
+        host.world.tick_fluids(0.25);
+        if host.world.get_block(washed) != Some(lever) {
+            break;
+        }
+    }
+    for _ in 0..20 {
+        host.world.tick_falling(0.05);
+    }
+    assert!(host.world.get_block(washed).is_some_and(Block::is_water));
+    let dropped_at = |p: IVec3| host.world.drops.iter().filter(|(at, _)| *at == p).count();
+    assert_eq!((dropped_at(washed), dropped_at(rail)), (1, 1));
+    settle(&mut host, &mut guest);
+    assert!(guest.world.get_block(washed).unwrap().is_water());
+    assert_eq!(guest.world.get_block(rail), Some(Block::RAIL));
+    assert!(guest.world.falling_blocks().is_empty());
+    drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);
 }

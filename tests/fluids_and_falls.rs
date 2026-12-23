@@ -1,6 +1,7 @@
 //! v1.14 leftovers, through the path a player uses: what water and lava a
-//! player pours wash away (`FlowingFluid.canHoldAnyFluid` and `spreadTo`).
-//! The answers are Java 26.4.1's; `world::yielding` checks every state. One
+//! player pours wash away (`FlowingFluid.canHoldAnyFluid` and `spreadTo`),
+//! and what a falling block breaks on (`FallingBlockEntity.tick`). The
+//! answers are Java 26.4.1's; `world::yielding` checks every state. One
 //! test has a data pack decide, and packs are the process's: each holds the
 //! lock.
 mod common;
@@ -491,5 +492,255 @@ fn a_packs_own_list_decides() {
         flow(&mut w, 4);
         assert_eq!(w.get_block(AT).unwrap().is_water(), washed, "{id}");
         assert_eq!(drops(&w).len(), usize::from(washed), "{id}");
+    }
+}
+
+/// A player stacks `blocks` on a stone `up` over [`AT`] and mines the stone:
+/// they fall. What the falls drop is what [`drops`] then lists.
+fn undermine(w: &mut World, up: i32, blocks: &[&str]) {
+    let stone = AT + IVec3::Y * up;
+    w.set_block(stone, Block::STONE);
+    let mut s = session(None);
+    for (i, id) in blocks.iter().enumerate() {
+        s.inventory.slots[0] = Some(Stack::new(item(id), 1));
+        let top = stone.as_dvec3() + DVec3::new(0.45, 1.0 + i as f64, 0.45);
+        aim(&mut s, top + DVec3::new(0.1, 3.0, 0.1), top);
+        assert!(s.place_held(0, w, &[]).is_ok(), "{id}");
+    }
+    assert_eq!((w.falling_blocks().len(), s.inventory.get(0)), (0, None));
+    s.set_mode(voxelcraft::rules::GameMode::Creative);
+    let side = stone.as_dvec3() + DVec3::new(1.0, 0.5, 0.5);
+    aim(&mut s, side + DVec3::X * 2.0, side);
+    s.tick_mining(0, w, &mut Entities::new(1), &voxelcraft::rules::GameRules::default()).unwrap();
+    assert_eq!(w.get_block(stone), Some(Block::AIR));
+    assert_eq!(w.falling_blocks().len(), blocks.len());
+    w.drops.clear();
+}
+
+/// Ticks until nothing falls, and how many it took.
+fn fall(w: &mut World) -> usize {
+    (0..700)
+        .find(|_| {
+            w.tick_falling(0.05);
+            w.falling_blocks().is_empty()
+        })
+        .expect("it came down")
+}
+
+fn one(id: &str) -> Vec<(String, u32)> {
+    vec![(id.to_owned(), 1)]
+}
+
+const FALLING: [&str; 6] = ["sand", "gravel", "white_concrete_powder", "anvil", "dragon_egg", "red_sand"];
+
+/// `FallingBlockEntity.tick`: the cell a block comes to rest in has to give
+/// way (`canBeReplaced`), or it breaks into its own item: gravel never into
+/// flint. What is lower than a block has the falling one in its own cell.
+#[test]
+fn a_falling_block_breaks_on_what_does_not_give_way() {
+    let _held = lock();
+    for there in [
+        "snow[layers=2]",
+        "snow[layers=7]",
+        "snow[layers=8]",
+        "rail",
+        "redstone_wire",
+        "stone_pressure_plate",
+        "oak_sign",
+        "torch",
+        "lever[face=floor]",
+        "repeater",
+        "white_candle",
+        "red_carpet",
+        "oak_slab[type=bottom]",
+        "soul_sand",
+        "farmland",
+        "chest",
+        "lectern",
+        "stonecutter",
+        "white_bed",
+        "poppy",
+    ] {
+        for id in FALLING {
+            let mut w = world();
+            if there == "poppy" {
+                w.set_block(AT - IVec3::Y, state("grass_block"));
+            }
+            w.set_block(AT, state(there));
+            undermine(&mut w, 5, &[id]);
+            fall(&mut w);
+            assert_eq!(w.get_block(AT), Some(state(there)), "{id} on {there}");
+            assert_eq!(w.get_block(AT + IVec3::Y), Some(Block::AIR), "{id} on {there}");
+            assert_eq!(drops(&w), one(id), "{id} on {there}");
+        }
+    }
+}
+
+/// What gives way is replaced without a trace, and what is a whole block
+/// high or higher holds the falling one on top.
+#[test]
+fn a_falling_block_settles_in_what_gives_way_and_on_what_is_high_enough() {
+    let _held = lock();
+    for (there, on) in [
+        ("air", 0),
+        ("snow", 0),
+        ("short_grass", 0),
+        ("vine[south=true]", 0),
+        ("fire", 0),
+        ("lava", 0),
+        ("oak_slab[type=top]", 1),
+        ("oak_fence", 1),
+        ("hopper", 1),
+        ("oak_leaves[persistent=true]", 1),
+        ("glass", 1),
+    ] {
+        for id in ["sand", "gravel", "white_concrete_powder", "dragon_egg"] {
+            let mut w = world();
+            match there {
+                "short_grass" => _ = w.set_block(AT - IVec3::Y, state("grass_block")),
+                "vine[south=true]" => _ = w.set_block(AT + IVec3::Z, Block::STONE),
+                _ => {}
+            }
+            w.set_block(AT, state(there));
+            undermine(&mut w, 5, &[id]);
+            fall(&mut w);
+            assert_eq!(w.get_block(AT + IVec3::Y * on), Some(state(id)), "{id} on {there}");
+            assert_eq!(drops(&w), [], "{id} on {there}");
+        }
+    }
+}
+
+/// `entity_drops` (`doEntityDrops`) is the rule for a broken block's item.
+#[test]
+fn a_block_broken_by_its_fall_drops_by_the_entity_rule() {
+    let _held = lock();
+    for (entity_drops, dropped) in [(true, one("gravel")), (false, vec![])] {
+        let mut w = world();
+        w.set_block(AT, state("rail"));
+        undermine(&mut w, 5, &["gravel"]);
+        w.rules.entity_drops = entity_drops;
+        fall(&mut w);
+        assert_eq!((w.get_block(AT), drops(&w)), (Some(state("rail")), dropped));
+    }
+}
+
+/// Entities tick one after another: a tower lands as a tower, its upper
+/// blocks on the lower, and falls apart on a carpet.
+#[test]
+fn a_tower_falls_as_one() {
+    let _held = lock();
+    let tower = ["sand", "gravel", "sand", "gravel"];
+    let mut w = world();
+    undermine(&mut w, 10, &tower);
+    fall(&mut w);
+    let there: Vec<_> = (0..5).map(|y| w.get_block(AT + IVec3::Y * y).unwrap()).collect();
+    assert_eq!(there, [state("sand"), state("gravel"), state("sand"), state("gravel"), Block::AIR]);
+    assert_eq!(drops(&w), []);
+
+    let mut w = world();
+    w.set_block(AT, state("red_carpet"));
+    undermine(&mut w, 10, &tower);
+    fall(&mut w);
+    assert_eq!((w.get_block(AT), w.get_block(AT + IVec3::Y)), (Some(state("red_carpet")), Some(Block::AIR)));
+    assert_eq!(drops(&w), [("gravel".to_owned(), 2), ("sand".to_owned(), 2)]);
+}
+
+/// `causeFallDamage`: from high enough an anvil always lands one step more
+/// worn. Broken by its landing place, it drops as it was; worn out, it is
+/// gone (`cancelDrop`).
+#[test]
+fn an_anvil_wears_as_it_lands_and_drops_as_it_fell() {
+    let _held = lock();
+    let ground = state("stone");
+    for (id, there, left, dropped) in [
+        ("anvil", ground, "chipped_anvil", vec![]),
+        ("chipped_anvil", ground, "damaged_anvil", vec![]),
+        ("damaged_anvil", ground, "air", vec![]),
+        ("anvil", state("oak_slab"), "air", one("anvil")),
+        ("chipped_anvil", state("oak_slab"), "air", one("chipped_anvil")),
+        ("damaged_anvil", state("oak_slab"), "air", vec![]),
+    ] {
+        let mut w = world();
+        w.set_block(AT, there);
+        undermine(&mut w, 30, &[id]);
+        fall(&mut w);
+        let landed = w.get_block(AT + IVec3::Y).unwrap();
+        assert_eq!(state_java_id(landed), Some(left), "{id} on {there:?}");
+        assert_eq!((w.get_block(AT), drops(&w)), (Some(there), dropped), "{id}");
+    }
+}
+
+/// `ConcretePowderBlock`: it sets in the first water it falls into, held up
+/// by nothing, and beside water it lands next to.
+#[test]
+fn concrete_powder_sets_in_the_water_it_falls_through() {
+    let _held = lock();
+    let mut w = world();
+    for y in 0..3 {
+        w.set_block(AT + IVec3::Y * y, Block::WATER);
+    }
+    undermine(&mut w, 6, &["red_concrete_powder"]);
+    fall(&mut w);
+    let column: Vec<_> = (0..4).map(|y| w.get_block(AT + IVec3::Y * y).unwrap()).collect();
+    assert_eq!(column, [Block::WATER, Block::WATER, state("red_concrete"), Block::AIR]);
+
+    // Fast enough to pass a cell in a tick, too.
+    let mut w = world();
+    w.set_block(AT + IVec3::Y, Block::WATER);
+    w.set_block(AT, Block::WATER);
+    undermine(&mut w, 40, &["red_concrete_powder"]);
+    fall(&mut w);
+    assert_eq!(w.get_block(AT + IVec3::Y), Some(state("red_concrete")));
+
+    let mut w = world();
+    w.set_block(AT + IVec3::X, Block::WATER);
+    undermine(&mut w, 5, &["red_concrete_powder"]);
+    fall(&mut w);
+    assert_eq!(w.get_block(AT), Some(state("red_concrete")));
+
+    // Not on what it breaks on, wet or not.
+    let mut w = world();
+    w.set_block(AT + IVec3::X, Block::WATER);
+    w.set_block(AT, state("stone_pressure_plate"));
+    undermine(&mut w, 5, &["red_concrete_powder"]);
+    fall(&mut w);
+    assert_eq!((w.get_block(AT), drops(&w)), (Some(state("stone_pressure_plate")), one("red_concrete_powder")));
+}
+
+/// `WebBlock.entityInside` holds a falling block back; it comes down all the
+/// same, and can't stay.
+#[test]
+fn a_cobweb_holds_a_falling_block_back() {
+    let _held = lock();
+    let mut w = world();
+    w.set_block(AT, Block::COBWEB);
+    undermine(&mut w, 3, &["sand"]);
+    // 0.002 blocks a tick from where it got stuck.
+    let ticks = fall(&mut w);
+    assert!((250..520).contains(&ticks), "{ticks}");
+    assert_eq!((w.get_block(AT), drops(&w)), (Some(Block::COBWEB), one("sand")));
+}
+
+/// A block saved in its fall lands as it would have.
+#[test]
+fn a_block_saved_in_its_fall_breaks_after_the_reload() {
+    let _held = lock();
+    for (there, left, dropped) in [("snow[layers=4]", "snow[layers=4]", one("sand")), ("snow", "sand", vec![])] {
+        let mut w = saved_world();
+        w.set_block(AT, state(there));
+        undermine(&mut w, 9, &["sand"]);
+        for _ in 0..8 {
+            w.tick_falling(0.05);
+        }
+        let (blocks, motion) = (w.falling_to_string(), w.falling_motion_to_string());
+        let saved = w.modified_chunks().into_iter().collect();
+        let mut again = World::new_headless(Arc::new(Generator::new(7)), saved, 2);
+        again.load_test_column(IVec2::ZERO, 0);
+        again.load_falling_with_motion(&blocks, &motion);
+        assert_eq!(again.falling_blocks()[0].pos, w.falling_blocks()[0].pos);
+        assert_eq!(fall(&mut again), fall(&mut w), "{there}");
+        for w in [&w, &again] {
+            assert_eq!((w.get_block(AT), drops(w)), (Some(state(left)), dropped.clone()), "{there}");
+        }
     }
 }

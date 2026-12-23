@@ -1,9 +1,9 @@
-//! What gives way to fluids, against Java 26.4.1.
-use super::free;
+//! What gives way to fluids and falling blocks, against Java 26.4.1.
+use super::{free, gives_way};
 use crate::commands::blocks::{properties, state_java_id};
-use crate::physics::test_util::Grid;
+use crate::physics::{CollisionContext, test_util::Grid};
 use crate::world::block::{Block, STATE_CAPACITY};
-use glam::IVec3;
+use glam::{DVec3, IVec3};
 use std::collections::HashMap;
 
 /// One group of the fixture: which properties decide, and Java's answers.
@@ -104,6 +104,24 @@ fn every_state_gives_way_as_javas_does() {
         }
         check("bucket".into(), b.fluid_replaceable().to_string(), has("bucket").to_string());
         check("free".into(), free(b).to_string(), has("free").to_string());
+        check("gives way".into(), gives_way(b).to_string(), has("gives_way").to_string());
+        // Whether a block falling on `b` rests in its cell, where only what
+        // gives way lets it stay, or in the one above. One without a shape
+        // is fallen through to the floor of the cell. Nothing can fall on
+        // what hangs from a ceiling.
+        if properties(b).contains(&("facing", "down")) && (name.contains("amethyst") || name == "ice_crystal") {
+            continue;
+        }
+        let context = CollisionContext { falling_block: true, ..CollisionContext::entity(8.0, 0.0, false) };
+        let mut top = 0.0f64;
+        crate::world::falling::boxes(&world, IVec3::ZERO, b, context, |lo: DVec3, hi: DVec3| {
+            if lo.x < 0.99 && hi.x > 0.01 && lo.z < 0.99 && hi.z > 0.01 {
+                top = top.max(hi.y);
+            }
+        });
+        let rest = |top: f64| if top < 1.0 { "in it" } else { "on it" }.to_owned();
+        let javas = java.iter().find_map(|f| f.strip_prefix("rest ")).map_or(0.0, |t| t.parse::<f64>().unwrap() / 16.0);
+        check("rests".into(), rest(top), rest(javas));
     }
     let lines: Vec<String> = wrong.iter().map(|(k, v)| format!("{k} ({}) {}", v.len(), v[0])).collect();
     assert!(wrong.is_empty(), "of {seen}:\n{}", lines.join("\n"));
