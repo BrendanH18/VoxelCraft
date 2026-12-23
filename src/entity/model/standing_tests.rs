@@ -101,7 +101,7 @@ fn time_settling_five_hundred_of_each() {
         let mut best = std::time::Duration::MAX;
         for _ in 0..200 {
             let start = std::time::Instant::now();
-            e.settle(&w, DVec3::new(0.0, 66.0, 0.0), 0.5);
+            e.settle(&w, DVec3::new(0.0, 66.0, 0.0), &[], 0.5);
             best = best.min(start.elapsed());
         }
         assert_eq!(e.minecarts.iter().filter(|c| c.rail.is_some()).count(), e.minecarts.len());
@@ -128,7 +128,7 @@ fn drawn(w: &World, cart: Minecart, alpha: f64) -> EntityMesh {
     let mut e = Entities::new(1);
     e.minecarts.push(cart);
     let camera = DVec3::new(3.0, 143.0, 12.0);
-    e.settle(w, camera, alpha);
+    e.settle(w, camera, &[], alpha);
     let maps = crate::world::maps::MapStorage::default();
     std::mem::take(e.mesh(&maps, camera, Vec3::NEG_Z, 128.0, 0.0, alpha))
 }
@@ -279,7 +279,7 @@ fn things_are_lit_where_they_are() {
             c.z
         ));
     }
-    e.settle(&w, lit, 1.0);
+    e.settle(&w, lit, &[], 1.0);
     let level = |p: DVec3| f32::from(w.block_light(p.floor().as_ivec3())) / 15.0;
     assert_eq!(e.crystals.list[0].light.1, level(lit + DVec3::Y * 1.7));
     assert!(e.crystals.list[0].light.1 > 0.5 && e.crystals.list[1].light.1 == 0.0);
@@ -373,7 +373,7 @@ fn a_stand_is_java_s_and_wears_what_it_is_given() {
     };
     let bare = draw(30.0, 9.0, [None; 4]);
     assert!(bare.boxes().is_empty() && bare.is_empty());
-    assert_eq!(bare.skinned().len(), 10);
+    assert_eq!(bare.skinned().len(), 8);
     let plate = |m: &EntityMesh| {
         let b = m.skinned().iter().find(|b| b.net[..3] == [12.0, 1.0, 12.0]).expect("a plate");
         Vec3::from_array(b.rows.map(|r| r[0])).normalize()
@@ -505,4 +505,110 @@ fn a_guardian_s_beam_is_java_s() {
     m.aquatic.as_mut().unwrap().charge = 4.0;
     let out = draw(&m, 0.0);
     assert_eq!(out.last().unwrap().color, [255, 223, 64, 0]);
+}
+
+/// Second review: `GuardianRenderer.getPosition` takes the target's place
+/// part way through the tick, so the beam's end moves as smoothly as they do.
+#[test]
+fn a_guardian_s_beam_follows_its_target() {
+    let mut e = Entities::new(1);
+    e.mobs.push(Mob::new(MobKind::Guardian, DVec3::new(0.0, 64.0, 6.0), 0.0));
+    let aim = |e: &mut Entities, x: f64| {
+        e.snapshot_positions();
+        let a = e.mobs[0].aquatic.as_mut().unwrap();
+        (a.beam, a.charge) = (Some(DVec3::new(x, 64.0, 16.0)), 0.05);
+    };
+    let end = |e: &Entities, alpha| aquatic::beam_segment(&e.mobs[0], alpha).unwrap().1.x;
+    aim(&mut e, 2.0);
+    assert_eq!(end(&e, 0.25), 2.0, "there at once");
+    aim(&mut e, 3.0);
+    assert_eq!([0.0, 0.25, 1.0].map(|alpha| end(&e, alpha)), [2.0, 2.25, 3.0]);
+}
+
+/// Second review: a guest sees what a guardian aims at and how far its
+/// charge has come (`DATA_ID_ATTACK_TARGET`, `clientSideAttackTime`).
+#[test]
+fn a_guest_sees_a_guardian_s_beam() {
+    for kind in [MobKind::Guardian, MobKind::ElderGuardian] {
+        let mut host = Mob::new(kind, DVec3::new(0.0, 64.0, 6.0), 0.0);
+        let mut guest = Mob::new(kind, host.pos, 0.0);
+        let end = DVec3::new(1.5, 65.25, 16.0);
+        let a = host.aquatic.as_mut().unwrap();
+        (a.beam, a.charge) = (Some(end), 1.25);
+        let row = |m: &Mob| {
+            let mut row = serde_json::json!({});
+            m.write_lan_look(&mut row, false);
+            row
+        };
+        guest.apply_lan_look(&row(&host));
+        assert_eq!(aquatic::beam_segment(&guest, 1.0).map(|b| b.1), Some(end));
+        assert_eq!(guest.guardian_beam_scale(), host.guardian_beam_scale());
+        // As it goes on, between the two snapshots.
+        host.aquatic.as_mut().unwrap().beam = Some(end + DVec3::X);
+        guest.apply_lan_look(&row(&host));
+        assert_eq!(aquatic::beam_segment(&guest, 0.5).map(|b| b.1), Some(end + DVec3::X * 0.5));
+        host.aquatic.as_mut().unwrap().beam = None;
+        assert!(row(&host)["beam"].is_null());
+        guest.apply_lan_look(&row(&host));
+        assert_eq!(aquatic::beam_segment(&guest, 0.0), None);
+    }
+}
+
+/// Second review: `ArmorStandModel.setupAnim`: `showArms` is off for every
+/// stand placed (`ArmorStand.DEFAULT_SHOW_ARMS`), so its arms are hidden;
+/// a chestplate's sleeves are the armour model's own and show.
+#[test]
+fn a_stand_s_arms_are_hidden() {
+    use crate::inventory::Stack;
+    use crate::item::{ArmorMaterial, ArmorPiece, Item};
+    let draw = |armor: [Option<Stack>; 4]| {
+        let mut out = EntityMesh::default();
+        decorations::armor_stand(Vec3::new(0.0, 0.0, -3.0), 0.0, 9.0, &armor, ([255, 0, 0, 0], 0), &mut out);
+        out
+    };
+    let bare = draw([None; 4]);
+    let boxes = |size: [f32; 3]| bare.skinned().iter().filter(|b| b.net[..3] == size).count();
+    assert_eq!(boxes([2.0, 12.0, 2.0]), 0, "arms");
+    assert_eq!((boxes([2.0, 11.0, 2.0]), boxes([2.0, 7.0, 2.0])), (2, 3), "legs, the neck and two sticks");
+    assert_eq!(bare.skinned().len(), 8);
+    let mut armor = [None; 4];
+    armor[ArmorPiece::Chestplate as usize] =
+        Some(Stack::new(Item::armor(ArmorPiece::Chestplate, ArmorMaterial::Iron), 1));
+    assert_eq!(draw(armor).len(), 3 * 36, "a body and two sleeves");
+}
+
+/// Second review: `EntityRenderer.getBlockLightLevel` gives block light 15 to
+/// whatever burns, a mooshroom's mushrooms with the rest of it.
+#[test]
+fn what_burns_is_lit_fully() {
+    let draw = |burning: bool| {
+        let mut m = Mob::new(MobKind::Mooshroom, DVec3::new(0.0, 64.0, 4.0), 0.0);
+        (m.burning, m.sky_light, m.block_light) = (burning, 0.2, 0.2);
+        let mut out = EntityMesh::default();
+        build(std::slice::from_ref(&m), DVec3::Y * 65.0, Vec3::Z, 64.0, 1.0, &mut out);
+        let mut lights: Vec<_> = out.skinned().iter().map(|b| [b.light[0], b.light[1]]).collect();
+        let byte = |v: f32| (v * 255.0).round() as u8;
+        lights.extend(out.placed_blocks().iter().map(|b| [byte(b.sky_light), byte(b.block_light)]));
+        lights.sort_unstable();
+        lights.dedup();
+        lights
+    };
+    assert_eq!((draw(false), draw(true)), (vec![[51, 51]], vec![[51, 255]]));
+
+    let draw = |burning: bool| {
+        let look = crate::entity::player_model::PlayerAppearance { burning, ..Default::default() };
+        let mut out = EntityMesh::default();
+        let player = crate::player::Player::new(DVec3::new(0.0, 64.0, 4.0));
+        crate::entity::player_model::build_player(
+            &player,
+            player.pos,
+            DVec3::Y * 65.0,
+            (0.2, 0.2),
+            0.0,
+            look,
+            &mut out,
+        );
+        out.iter().map(|v| v.torch[0]).min()
+    };
+    assert_eq!((draw(false), draw(true)), (Some(51), Some(255)));
 }

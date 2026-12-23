@@ -29,6 +29,8 @@ pub(super) fn track_eye(m: &Mob, camera: DVec3, parts: &mut Parts) {
 pub(super) fn beam_segment(m: &Mob, alpha: f64) -> Option<(DVec3, DVec3)> {
     let a = m.aquatic.as_ref()?;
     let end = a.beam.filter(|_| a.charge > 0.0)?;
+    // `GuardianRenderer.getPosition`: the target's place in this frame.
+    let end = a.beam_was.unwrap_or(end).lerp(end, alpha);
     Some((m.previous_pos.lerp(m.pos, alpha) + DVec3::Y * m.shape().height * 0.5, end))
 }
 

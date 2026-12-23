@@ -296,7 +296,8 @@ impl World {
         let book = draws_book;
         let may_hold = match data {
             ChunkData::Uniform(b) => book(*b),
-            ChunkData::Bytes(_) => false,
+            // An enchanting table is the only one with an id this small.
+            ChunkData::Bytes(b) => b.contains(&(Block::ENCHANTING_TABLE.0 as u8)),
             ChunkData::Paletted { palette, len, .. } => palette[..*len as usize].iter().any(|&b| book(b)),
             ChunkData::Dense(_) => true,
         };

@@ -519,7 +519,8 @@ impl Game {
             let draw = atmosphere
                 .draw_distance(a.player.pos, self.world.render_distance())
                 .scaled(self.settings.entity_distance);
-            let models = self.block_models(scene.alpha, camera, &draw);
+            let frozen = self.frozen_alpha(scene.alpha);
+            let models = self.block_models(frozen, camera, &draw);
             let spectates = a.session.mode == super::GameMode::Spectator;
             let highlight = a
                 .target(&self.world)
@@ -610,16 +611,18 @@ impl Game {
             let sight = crate::entity::model::MobView { forward, visible: Some(&visible) };
             let through = super::spectator::watched(&a.session, &self.mobs.entities);
             self.mobs.entities.seen_through = through.filter(|_| bot.camera.first_person());
-            self.mobs.entities.settle(&self.world, camera, scene.alpha);
-            self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, scene.alpha);
+            let ropers =
+                self.ropers(&super::lan::PlayerRef::Agent(name.clone()), bot.camera.first_person(), scene.alpha);
+            self.mobs.entities.settle(&self.world, camera, &ropers, frozen);
+            self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, frozen);
             // v0.18 Track 6: ground shadows, for the players drawn in this view too.
             let bodies = others.iter().filter(|o| !o.2.ghost).map(|o| o.1);
-            let mut casters = super::shadow_casters(&self.world, bodies, scene.alpha);
+            let mut casters = super::shadow_casters(&self.world, bodies, frozen);
             if !bot.camera.first_person() && super::casts_shadow(&a.vitals, a.mode) {
                 casters.push(voxelcraft::entity::shadow::player(feet));
             }
             let shadows = self.settings.entity_shadows;
-            let verts = self.mobs.entities.shadows(&self.world, camera, scene.alpha, &casters, shadows);
+            let verts = self.mobs.entities.shadows(&self.world, camera, frozen, &casters, shadows);
             super::push_avatars(&self.world, &others, (camera, forward), fog_end, scene.time, false, verts);
             crate::render::signs::text(
                 &mut self.mobs.sign_text,
@@ -632,8 +635,8 @@ impl Game {
             crate::entity::model::build_beacon_beams(&self.world, camera, scoping, scene.time, draw, verts);
             crate::entity::model::build_conduits(&self.world, camera, forward, scene.time, draw, verts);
             crate::entity::model::build_lectern_books(&self.world, camera, draw, verts);
-            self.mobs.table_books.build(&self.world, camera, draw, scene.alpha, verts);
-            crate::entity::model::build_spawner_displays(&self.world, camera, scene.alpha, draw, verts);
+            self.mobs.table_books.build(&self.world, camera, draw, frozen, verts);
+            crate::entity::model::build_spawner_displays(&self.world, camera, frozen, draw, verts);
             if !bot.camera.first_person() && a.session.camera.is_none() {
                 let look = crate::entity::model::PlayerAppearance {
                     view: forward,

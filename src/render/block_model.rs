@@ -130,12 +130,19 @@ pub fn placed_model(b: &crate::entity::model::PlacedBlock) -> BlockModel {
     use voxelcraft::world::biome_tint::TintKind;
     let lidded =
         crate::world::shulker_box::decode(b.block).is_some() || crate::world::lids::chest_model(b.block).is_some();
+    // `BlockModelResolver.update`: a block is lit by what it gives off, if
+    // that is more than falls on it, and an emissive one (`emissiveRendering`)
+    // fully.
+    let (sky_light, block_light) = match crate::mesh::emissive(b.block) {
+        true => (1.0, 1.0),
+        false => (b.sky_light, b.block_light.max(f32::from(b.block.emission()) / 15.0)),
+    };
     BlockModel {
         min: DVec3::ZERO,
         size: 1.0,
         block: b.block,
-        sky_light: b.sky_light,
-        block_light: b.block_light,
+        sky_light,
+        block_light,
         yaw: 0.0,
         icon: None,
         orient: None,
@@ -265,6 +272,11 @@ fn model_vertices(
 ) {
     if let Some(t) = m.transform {
         if m.loose.is_some() {
+            // Water, lava and a bubble column have no model of their own:
+            // Java's `FluidRenderer` draws them, and only in the world.
+            if m.block.is_fluid() {
+                return;
+            }
             // v1.14 Track 19: a state of the world's, then placed.
             let start = out.len();
             let own = BlockModel { transform: None, min: camera, size: 1.0, yaw: 0.0, orient: None, ..*m };
@@ -1161,6 +1173,36 @@ mod tests {
         assert!((shade(0, 1.25) - FACE_SHADE[0]).abs() < 1e-4 && (shade(1, 0.75) - FACE_SHADE[2]).abs() < 1e-4);
         let plain = vertices(&[placed(Block::TNT, at, Overlay::None)], DVec3::ZERO, 0.0, &mut masks).opaque;
         assert!(plain.iter().all(|v| v.tint[3] == 255));
+    }
+
+    /// v1.14 Track 19, second review: `BlockModelResolver.update`'s own light
+    /// for a block shown by an entity: what the state gives off, never less
+    /// than what falls on it, and full both ways for an emissive one.
+    #[test]
+    fn a_placed_block_lights_itself() {
+        use crate::entity::model::Overlay;
+        let light = |b: Block| {
+            let m = placed(b, glam::Mat4::IDENTITY, Overlay::None);
+            (m.sky_light, m.block_light)
+        };
+        assert_eq!(light(Block::TNT), (0.5, 0.25));
+        assert_eq!(light(Block::GLOWSTONE), (0.5, 1.0));
+        assert_eq!(light(Block::LIT_FURNACE), (0.5, 13.0 / 15.0));
+        assert_eq!(light(Block::BROWN_MUSHROOM), (0.5, 0.25), "one is less than what falls on it");
+        assert_eq!(light(Block::MAGMA), (1.0, 1.0));
+    }
+
+    /// v1.14 Track 19, second review: water, lava and a bubble column have no
+    /// block model, only what `FluidRenderer` makes of them in the world: a
+    /// cart told to show one shows nothing.
+    #[test]
+    fn a_placed_fluid_is_nothing() {
+        use crate::entity::model::Overlay;
+        let mut masks = super::super::hand::SpriteMasks::default();
+        for b in [Block::WATER, Block::FALLING_WATER, Block::LAVA] {
+            let v = vertices(&[placed(b, glam::Mat4::IDENTITY, Overlay::None)], DVec3::ZERO, 0.0, &mut masks);
+            assert_eq!((v.opaque.len(), v.translucent.len()), (0, 0), "{}", b.name());
+        }
     }
 
     #[test]

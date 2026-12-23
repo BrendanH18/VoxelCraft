@@ -3945,20 +3945,23 @@ impl Game {
             self.mobs.entities.mobs.clear();
         }
         if let Some(carts) = snapshot["carts"].as_array() {
-            let previous: BTreeMap<u32, (DVec3, f32)> =
-                self.mobs.entities.minecarts.iter().map(|c| (c.id, (c.pos, c.yaw))).collect();
+            let previous: BTreeMap<u32, (DVec3, f32, Option<DVec3>)> =
+                self.mobs.entities.minecarts.iter().map(|c| (c.id, (c.pos, c.yaw, c.leash_pos))).collect();
             self.mobs.entities.minecarts = carts
                 .iter()
                 .take(64)
                 .filter_map(|c| {
                     let mut cart = crate::entity::minecart::Minecart::deserialize(c["cart"].as_str()?)?;
-                    (cart.previous_pos, cart.previous_yaw) =
-                        previous.get(&cart.id).copied().unwrap_or((cart.pos, cart.yaw));
+                    let before = previous.get(&cart.id).copied().unwrap_or((cart.pos, cart.yaw, None));
+                    (cart.previous_pos, cart.previous_yaw) = (before.0, before.1);
                     cart.paddle = c["paddle"].as_f64().unwrap_or(0.0) as f32;
                     cart.leash_pos = c["rope"].as_array().and_then(|a| {
                         let v: Vec<f64> = a.iter().filter_map(|x| x.as_f64()).collect();
                         (v.len() == 3).then(|| DVec3::new(v[0], v[1], v[2]))
                     });
+                    if let Some(end) = cart.leash_pos {
+                        cart.rope.moved(before.2, end);
+                    }
                     cart.boat.bubble_angle_o = c["bubble"][0].as_f64().unwrap_or(0.0) as f32;
                     cart.boat.bubble_angle = c["bubble"][1].as_f64().unwrap_or(0.0) as f32;
                     cart.boat.eye_under = c["bubble"][2].as_bool().unwrap_or(false);
@@ -4344,6 +4347,32 @@ pub(super) enum PlayerRef {
 }
 
 impl Game {
+    /// v1.14 Track 19, second review: whose hands hold leads in `view`'s
+    /// picture, `alpha` of the way through the tick: before the viewer's own
+    /// eyes in first person, at everyone else's hip.
+    pub(super) fn ropers(
+        &self,
+        view: &PlayerRef,
+        first_person: bool,
+        alpha: f64,
+    ) -> Vec<voxelcraft::entity::leash::hold::Roper> {
+        use voxelcraft::entity::{PlayerId, leash::hold::Roper};
+        // A guest's own session has no number of its own.
+        let me = &self.session;
+        let id = if self.lan.client.is_some() { PlayerId(self.lan.id) } else { me.id };
+        let eye = voxelcraft::simulation::interpolated_eye(self.previous_eye, me.player.eye(), alpha);
+        let feet = eye - (me.player.eye() - me.player.pos);
+        let eyes = |who: &PlayerRef| first_person && who == view;
+        let own = Roper::new(id, &me.player, feet, self.settings.left_handed, eyes(&PlayerRef::Host))
+            .burning(me.vitals.burning());
+        let others = self.agents.players.iter().filter(|(_, b)| b.active).map(|(name, b)| {
+            let (s, own) = (&b.agent.session, eyes(&PlayerRef::Agent(name.clone())));
+            Roper::new(b.id, &s.player, b.agent.previous_pos.lerp(s.player.pos, alpha), b.look.1, own)
+                .burning(s.vitals.burning())
+        });
+        std::iter::once(own).chain(others).collect()
+    }
+
     pub(super) fn player(&self, who: &PlayerRef) -> Option<&voxelcraft::session::PlayerSession> {
         match who {
             PlayerRef::Host => Some(&self.session),

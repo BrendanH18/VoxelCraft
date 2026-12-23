@@ -302,6 +302,15 @@ pub(in crate::entity) fn write_pose(m: &Mob, row: &mut Value) {
         MobKind::Pufferfish if a.puff > 0 => row["puff"] = json!(a.puff),
         MobKind::GlowSquid if a.dark > 0 => row["dark"] = json!(a.dark),
         MobKind::Axolotl if a.play_dead > 0.0 => row["dead"] = json!(true),
+        // v1.14 Track 19, second review: where a guardian's beam ends and
+        // how long it has charged (`DATA_ID_ATTACK_TARGET`, counted on by
+        // the client in Java).
+        MobKind::Guardian | MobKind::ElderGuardian => {
+            if let Some(end) = a.beam {
+                let [x, y, z] = end.to_array().map(|v| (v * 1000.0).round() / 1000.0);
+                row["beam"] = json!([x, y, z, a.charge]);
+            }
+        }
         _ => {}
     }
 }
@@ -318,6 +327,12 @@ pub(in crate::entity) fn apply_pose(m: &mut Mob, row: &Value) {
         MobKind::GlowSquid => a.dark = within("dark", DARK_TICKS),
         // Its ten seconds aren't counted down on a guest.
         MobKind::Axolotl => a.play_dead = if row["dead"] == true { 1.0 } else { 0.0 },
+        MobKind::Guardian | MobKind::ElderGuardian => {
+            let n = |i: usize| row["beam"][i].as_f64().filter(|v| v.is_finite());
+            let end = n(0).zip(n(1)).zip(n(2)).map(|((x, y), z)| glam::DVec3::new(x, y, z));
+            (a.beam_was, a.beam) = (a.beam, end);
+            a.charge = n(3).map_or(0.0, |c| c.clamp(0.0, 4.0) as f32);
+        }
         _ => {}
     }
 }

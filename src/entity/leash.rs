@@ -203,24 +203,33 @@ pub struct Holder {
 }
 
 /// v1.14 Track 19: what drawing a lead takes besides where it ends: where
-/// it ended a tick ago, for a holder on the move, and the sky and block
-/// light there ([`super::Entities::settle`]). Never saved.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// it ended a tick ago, for a holder on the move, and what
+/// [`super::Entities::settle`] finds for each view: the sky and block light
+/// there, the holder as it is drawn and a happy ghast's four ropes. Never
+/// saved.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RopeEnd {
     was: Option<DVec3>,
     pub light: (f32, f32),
+    held: Option<DVec3>,
+    pub quad: Option<Box<hold::Quad>>,
 }
 
 impl RopeEnd {
     /// The rope runs to `end` from now on; it ran to `before`.
-    pub(super) fn moved(&mut self, before: Option<DVec3>, end: DVec3) {
+    pub fn moved(&mut self, before: Option<DVec3>, end: DVec3) {
         // Tied to something else, it is there at once.
         self.was = before.filter(|b| b.distance_squared(end) < 4.0);
     }
 
+    /// Where a view draws it.
+    fn drawn(&mut self, held: Option<DVec3>, quad: Option<hold::Quad>, light: (f32, f32)) {
+        (self.held, self.light, self.quad) = (held, light, quad.map(Box::new));
+    }
+
     /// Where it ends `alpha` of the way through the tick, `now` at its end.
     pub fn at(&self, now: DVec3, alpha: f64) -> DVec3 {
-        self.was.map_or(now, |was| was.lerp(now, alpha))
+        self.held.unwrap_or_else(|| self.was.map_or(now, |was| was.lerp(now, alpha)))
     }
 }
 
@@ -862,7 +871,7 @@ pub(super) fn load_leash(v: &Value) -> Option<Leash> {
 }
 /// A lead in a cart line's comma-free form: `p<player>`, `m<uid>`,
 /// `b<cart id>` (R11b) or `f<x>:<y>:<z>`.
-pub(super) fn leash_code(leash: Leash) -> String {
+pub(in crate::entity) fn leash_code(leash: Leash) -> String {
     match leash {
         Leash::Player(id) => format!("p{}", id.0),
         Leash::Mob(uid) => format!("m{uid}"),
@@ -870,7 +879,7 @@ pub(super) fn leash_code(leash: Leash) -> String {
         Leash::Fence(p) => format!("f{}:{}:{}", p.x, p.y, p.z),
     }
 }
-pub(super) fn leash_from_code(code: &str) -> Option<Leash> {
+pub(in crate::entity) fn leash_from_code(code: &str) -> Option<Leash> {
     let (tag, rest) = code.split_at_checked(1)?;
     match tag {
         "p" => Some(Leash::Player(PlayerId(rest.parse().ok()?))),
@@ -905,6 +914,7 @@ pub(super) fn load(m: &mut Mob, v: &Value) {
 }
 
 mod boats;
+pub mod hold;
 
 #[cfg(test)]
 mod tests {

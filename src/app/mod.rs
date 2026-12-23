@@ -2438,7 +2438,13 @@ impl Game {
         for bot in self.agents.players.values().filter(|b| b.active && b.agent.session.player.vehicle.is_some()) {
             wish.push((bot.agent.session.id, rider(&bot.agent.session.player, bot.agent.movement_input())));
         }
-        self.mobs.entities.tick_minecarts(&mut self.world, &wish);
+        // v1.14 Track 19, second review: `TickRateManager.isEntityFrozen`:
+        // in a frozen game only what carries a player moves.
+        if wish.is_empty() && !self.tick_rate.runs_normally() {
+            self.mobs.entities.hold_vehicles();
+        } else {
+            self.mobs.entities.tick_minecarts(&mut self.world, &wish);
+        }
         // v1.0 Track 7: a boat's turn carries its riders' heading with it.
         if host {
             self.mobs.entities.turn_boat_rider(&mut self.session.player, crate::entity::PlayerId::HOST);
@@ -3560,18 +3566,20 @@ impl Game {
             scene.caster_light(&self.settings, camera, self.renderer.sun_supported && self.dimension.has_sky());
         let visible = crate::render::pose_filter(forward, view_effect, fov_y, viewports[0], caster_light);
         let sight = crate::entity::model::MobView { forward, visible: Some(&visible) };
-        self.mobs.entities.settle(&self.world, camera, alpha);
-        self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, alpha);
+        let ropers = self.ropers(&lan::PlayerRef::Host, self.camera.first_person(), alpha);
+        let frozen = self.frozen_alpha(alpha);
+        self.mobs.entities.settle(&self.world, camera, &ropers, frozen);
+        self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, frozen);
         // `Minecraft.shouldEntityAppearGlowing`: Highlight Players.
         let outlined = self.session.mode == GameMode::Spectator && self.held(keys::Action::SpectatorOutlines);
         // v0.18 Track 6: ground shadows, for the players drawn in this view too.
         let bodies = others.iter().filter(|o| !o.2.ghost).map(|o| o.1);
-        let mut casters = shadow_casters(&self.world, bodies, alpha);
+        let mut casters = shadow_casters(&self.world, bodies, frozen);
         if !self.camera.first_person() && casts_shadow(&self.session.vitals, self.session.mode) {
             casters
                 .push(voxelcraft::entity::shadow::player(eye - (self.session.player.eye() - self.session.player.pos)));
         }
-        let verts = self.mobs.entities.shadows(&self.world, camera, alpha, &casters, self.settings.entity_shadows);
+        let verts = self.mobs.entities.shadows(&self.world, camera, frozen, &casters, self.settings.entity_shadows);
         push_avatars(&self.world, &others, (camera, forward), fog_end, scene.time, outlined, verts);
         crate::render::signs::text(
             &mut self.mobs.sign_text,
@@ -3585,8 +3593,8 @@ impl Game {
         crate::entity::model::build_conduits(&self.world, camera, forward, scene.time, draw, verts);
         // R15d (AUT-04c): `LecternRenderer`'s book.
         crate::entity::model::build_lectern_books(&self.world, camera, draw, verts);
-        self.mobs.table_books.build(&self.world, camera, draw, alpha, verts);
-        crate::entity::model::build_spawner_displays(&self.world, camera, alpha, draw, verts);
+        self.mobs.table_books.build(&self.world, camera, draw, frozen, verts);
+        crate::entity::model::build_spawner_displays(&self.world, camera, frozen, draw, verts);
         if let Some(age) = self.elder_curse {
             crate::entity::model::build_elder_curse(age as f32 + alpha as f32, forward, verts);
         }
@@ -3725,7 +3733,7 @@ impl Game {
                 .map(|(p, _)| crate::render::selection::Outline::new(&self.world, p)),
             cracks: self.cracks_seen_from(eye),
             block_models: {
-                let mut models = self.block_models(alpha, camera, &draw);
+                let mut models = self.block_models(frozen, camera, &draw);
                 crate::render::signs::shelf_items(&self.world, camera, &mut models);
                 crate::render::brushable::emerging_items(&self.world, camera, crate::render::signs::RANGE, &mut models);
                 models

@@ -47,6 +47,11 @@ impl Game {
     /// v1.14 Track 19: the books over enchanting tables turn to the nearest
     /// player (`Level.getNearestPlayer`, which leaves out spectators).
     fn tick_table_books(&mut self) {
+        // Like every block entity (`Level.tickBlockEntities`), not in a
+        // frozen game.
+        if !self.tick_rate.runs_normally() {
+            return;
+        }
         let agents = self.agents.players.values().filter(|b| b.active).map(|b| &b.agent.session);
         let seen = std::iter::once(&self.session).chain(agents);
         let seen = seen.filter(|s| s.mode != voxelcraft::rules::GameMode::Spectator).map(|s| s.player.pos);

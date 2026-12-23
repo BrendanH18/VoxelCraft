@@ -869,6 +869,8 @@ pub fn build_player(
     appearance: PlayerAppearance,
     out: &mut super::model::EntityMesh,
 ) {
+    // `EntityRenderer.getBlockLightLevel`: what burns is lit fully.
+    let lighting = (lighting.0, if appearance.burning { 1.0 } else { lighting.1 });
     let mut origin = (position - camera).as_vec3();
     let fall = appearance.death.map_or(0.0, |t| (((t * 20.0 - 1.0).max(0.0) / 20.0 * 1.6).sqrt()).min(1.0) * FRAC_PI_2);
     let mut body = Quat::from_rotation_y(FRAC_PI_2 - player.animation.body_yaw) * Quat::from_rotation_z(fall);

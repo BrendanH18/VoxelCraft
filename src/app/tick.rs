@@ -1,6 +1,17 @@
 //! Fixed gameplay tick coordination, separate from frame rendering.
 use super::*;
+
 impl Game {
+    /// v1.14 Track 19, second review: how far through its tick everything
+    /// but the players is drawn (`TickRateManager.isEntityFrozen`,
+    /// `getGameTimeDeltaPartialTick(false)`): at its end while the game is
+    /// frozen, or what was moving would go through its last tick for ever.
+    /// What carries a player moves on.
+    pub(super) fn frozen_alpha(&self, alpha: f64) -> f64 {
+        let ridden = || self.mobs.entities.minecarts.iter().any(|c| c.rider.is_some());
+        if self.tick_rate.runs_normally() || ridden() { alpha } else { 1.0 }
+    }
+
     /// R15c (AUT-02): the moving-piston block entities, after the entities
     /// moved, then the pushes they made. R15d (AUT-01b): the vibration
     /// listeners' block-entity tick first, with every game event the
@@ -240,6 +251,7 @@ impl Game {
             // `entityManager.tick` runs in a frozen game as well: entities
             // leave with their chunks and come back with them. Those made
             // meanwhile get their numbers, by which guests know them.
+            self.mobs.entities.snapshot_positions();
             self.mobs.entities.ensure_mob_ids();
             self.mobs.entities.sync_chunk_entities(&mut self.world);
             self.tick_particles();

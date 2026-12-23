@@ -1,7 +1,8 @@
 //! v1.14 Track 19: what the things that roll, hang and stand need of the
 //! world before a view is drawn, since [`Entities::mesh`] has none to look
 //! in: how a minecart lies on its rails, and the light where a crystal,
-//! frame, painting, armor stand or the far end of a lead is. Java reads
+//! frame, painting, armor stand or the far end of a lead is (and who holds
+//! it, [`super::leash::hold`]). Java reads
 //! them as it extracts each frame (`EntityRenderer.extractRenderState`,
 //! `getPackedLightCoords`), so a guest's copies, which never tick, and a
 //! split-screen seat's view are lit as the host's are.
@@ -9,6 +10,7 @@
 use glam::DVec3;
 
 use super::Entities;
+use super::leash::hold::Roper;
 use crate::world::World;
 
 /// How far from the camera anything here is still drawn (`EntityTypes`
@@ -22,22 +24,14 @@ fn light_at(world: &World, p: DVec3) -> (f32, f32) {
 
 impl Entities {
     /// Settles them for a view from `camera`, `alpha` of the way through
-    /// the tick.
-    pub fn settle(&mut self, world: &World, camera: DVec3, alpha: f64) {
+    /// the tick; `ropers` are the players it shows and its own, who may
+    /// have something on a lead.
+    pub fn settle(&mut self, world: &World, camera: DVec3, ropers: &[Roper], alpha: f64) {
         let near = |p: DVec3| p.distance_squared(camera) < REACH * REACH;
         for cart in self.minecarts.iter_mut().filter(|c| near(c.pos)) {
             cart.pose_on_rail(world, alpha);
-            if let Some(end) = cart.leash_pos {
-                cart.rope.light = light_at(world, end);
-            }
         }
-        // `LeashFenceKnotEntity` and a player's hand are both a hair from
-        // the holder's eye, whose cell Java reads.
-        for m in self.mobs.iter_mut().filter(|m| m.leash_pos.is_some_and(near)) {
-            if let Some(end) = m.leash_pos {
-                m.rope.light = light_at(world, end);
-            }
-        }
+        self.hold_leads(ropers, near, |p| light_at(world, p), alpha);
         // `EntityDimensions.scalable(2, 2)`: the eyes are 0.85 of the way up.
         for c in self.crystals.list.iter_mut().filter(|c| near(c.pos)) {
             c.light = light_at(world, c.pos + DVec3::Y * 1.7);

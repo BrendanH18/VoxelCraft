@@ -545,7 +545,7 @@ const FULL_BRIGHT: u32 = 0xFFFF_FFFF;
 
 /// Whether `b` draws full bright ([`EMISSIVE`]).
 #[inline(always)]
-fn emissive(b: Block) -> bool {
+pub fn emissive(b: Block) -> bool {
     light_classes()[usize::from(b.0)] & EMISSIVE != 0
 }
 

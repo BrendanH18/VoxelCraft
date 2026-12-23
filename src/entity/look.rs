@@ -7,7 +7,6 @@ mod monsters;
 use super::equipment::Slot;
 use super::{Mob, MobKind, villager::Profession};
 use crate::{color::DyeColor, inventory::StackName};
-use glam::DVec3;
 use serde_json::{Value, json};
 
 fn dye(v: &Value) -> Option<DyeColor> {
@@ -147,10 +146,6 @@ impl Mob {
         // v1.12 Track 6: the name's styles, for the guest's name tag.
         if let Some(styled) = self.name.styled_json() {
             v["name_text"] = styled;
-        }
-        if let Some(p) = self.leash_pos {
-            v["leash"] = json!(p.to_array());
-            v["knot"] = json!(matches!(self.leash, Some(super::leash::Leash::Fence(_))));
         }
         if let Some(s) = self.bee {
             v["bee"] = s.save();
@@ -369,17 +364,6 @@ impl Mob {
         self.ticks_frozen = v["ticks_frozen"].as_u64().map_or(0, |t| t.min(140) as u16);
         self.name = StackName::from_record(&v["name"], &v["name_text"]);
         self.apply_custom_look(v);
-        self.leash_pos = v["leash"].as_array().and_then(|a| {
-            let p = DVec3::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?);
-            p.is_finite().then_some(p)
-        });
-        self.leash = self.leash_pos.map(|p| {
-            if v["knot"] == true {
-                super::leash::Leash::Fence(p.floor().as_ivec3())
-            } else {
-                super::leash::Leash::Player(super::PlayerId::HOST)
-            }
-        });
         if self.kind == MobKind::Bee {
             let mut bee = super::bee::State::load(&v["bee"]);
             bee.rolling = v["bee_roll"] == true;
@@ -468,6 +452,7 @@ impl Mob {
 mod tests {
     use super::*;
     use crate::{entity::MobKind, item::Item};
+    use glam::DVec3;
 
     /// v1.0 gap Track 7c: a guest's squid draws its tentacles from the
     /// host's cycle, and its bee tumbles while the host's rolls.
