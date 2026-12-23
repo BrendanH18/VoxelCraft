@@ -1047,8 +1047,9 @@ impl State {
         // Happy ghasts and nautiluses keep their fixed attribute speeds.
         let speeds =
             if kind == MobKind::HappyGhast || super::nautilus::is_nautilus(kind) { 0.01..=1.2 } else { 0.05..=0.4 };
+        // v1.14: a horse no spawn gave strength of its own has 53.
         if !s.max_health.is_finite()
-            || !(1. ..=40.).contains(&s.max_health)
+            || !(1. ..=53.).contains(&s.max_health)
             || !speeds.contains(&s.speed)
             || !(0.4..=1.).contains(&s.jump)
         {

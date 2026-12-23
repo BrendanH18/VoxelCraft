@@ -1129,17 +1129,19 @@ impl Server<'_> {
             }
             Some(Summoned { kind, custom }) => {
                 l.entities.spawn(kind, pos);
+                // `SummonCommand.createEntity`: `finalizeSpawn` (gear, a
+                // rolled coat, the biome's for a wolf or rabbit) only when no
+                // NBT is given.
+                if let Some(m) = l.entities.mobs.last_mut().filter(|_| nbt.is_some()) {
+                    m.unfinalize();
+                }
                 if let Some(def) = custom {
                     l.entities.dress_last(def);
                 }
                 let key = Key::Mob(l.entities.mobs.len() - 1);
-                // `SummonCommand.createEntity`: `finalizeSpawn` (the biome
-                // coat of a wolf or rabbit) only when no NBT is given.
                 if nbt.is_none() {
                     let idx = l.entities.mobs.len() - 1;
                     l.entities.finalize_biome_variant(&*l.world, idx, pos.floor().as_ivec3());
-                } else if let Some(m) = l.entities.mobs.last_mut() {
-                    crate::entity::aquatic::variant::undo_roll(m);
                 }
                 // v1.5 Track 3: the NBT loads over the new mob, which stays
                 // where it was summoned (`snapTo`).

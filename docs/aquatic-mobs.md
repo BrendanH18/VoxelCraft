@@ -38,7 +38,8 @@ resource pack can replace it:
 pufferfish's `PuffState`, a glow squid's `DarkTicksRemaining`, a turtle's
 `has_egg` and a frog's `variant`. A water mob summoned with NBT that names
 no variety is Java's default: a medium salmon, a white kob, a pink axolotl, a
-temperate frog.
+temperate frog. So is every other mob: with NBT `/summon` makes one that no
+spawn has touched, grown, without gear and in its kind's first coat.
 
 Guardians and elder guardians are among the
 [monsters and bosses](player-rendering.md#textured-monsters-and-bosses-v114-track-11).
