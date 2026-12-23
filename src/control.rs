@@ -41,7 +41,12 @@ pub fn read_response(reader: &mut impl BufRead) -> io::Result<Option<String>> {
 fn read_bounded_line(reader: &mut impl BufRead, limit: usize) -> io::Result<Option<String>> {
     let mut bytes = Vec::new();
     loop {
-        let buf = reader.fill_buf()?;
+        let buf = match reader.fill_buf() {
+            // A read with a timeout ends this way when the process was
+            // stopped and goes on. Nothing is lost.
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            buf => buf?,
+        };
         if buf.is_empty() {
             return if bytes.is_empty() { Ok(None) } else { Err(io::Error::other("incomplete JSON line")) };
         }
@@ -185,6 +190,24 @@ mod tests {
             bytes[limit - 1] = b'x';
             assert_eq!(read(&bytes).unwrap_err().to_string(), format!("message exceeds {limit} bytes"));
         }
+    }
+
+    #[test]
+    fn an_interrupted_read_goes_on() {
+        struct Interrupted(&'static [u8], bool);
+        impl io::Read for Interrupted {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                self.1 = !self.1;
+                if self.1 {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                io::Read::read(&mut self.0, &mut buf[..1])
+            }
+        }
+        let mut reader = BufReader::new(Interrupted(b"one\ntwo\n", false));
+        assert_eq!(read_line(&mut reader).unwrap().as_deref(), Some("one\n"));
+        assert_eq!(read_response(&mut reader).unwrap().as_deref(), Some("two\n"));
+        assert_eq!(read_line(&mut reader).unwrap(), None);
     }
 
     /// How each OS reports a peer that closed with our bytes unread
