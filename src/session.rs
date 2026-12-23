@@ -803,8 +803,6 @@ impl PlayerSession {
         }
         self.sleeping = None;
         self.sleep_spot = None;
-        // A new `ServerPlayer` watches nobody.
-        self.camera = None;
         self.combat = Default::default();
         self.ranged = Default::default();
         self.hands = Default::default();
