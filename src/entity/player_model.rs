@@ -1332,11 +1332,13 @@ pub fn skin_pixels() -> Vec<u8> {
             [uv[0] + 2 * d + w, uv[1] + d, w, h],
         ];
         for (face, [u, v, width, height]) in faces.into_iter().enumerate() {
+            // The second is the lower end: the chin, a palm or a sole.
+            let end = face == 1;
             for y in 0..height {
                 for x in 0..width {
                     let mut color = match kind {
                         0 => {
-                            if face == 0 || face == 5 || y < 2 {
+                            if face == 0 || face == 5 || (y < 2 && !end) {
                                 [66, 43, 31]
                             } else {
                                 [184, 129, 91]
@@ -1344,14 +1346,14 @@ pub fn skin_pixels() -> Vec<u8> {
                         }
                         1 => [34, 143, 159],
                         2 => {
-                            if y < 4 {
+                            if y < 4 && !end {
                                 [34, 143, 159]
                             } else {
                                 [184, 129, 91]
                             }
                         }
                         _ => {
-                            if y >= height - 2 {
+                            if y >= height - 2 || end {
                                 [64, 57, 48]
                             } else {
                                 [48, 58, 112]
@@ -1371,10 +1373,10 @@ pub fn skin_pixels() -> Vec<u8> {
                     }
                     let visible = !overlay
                         || match kind {
-                            0 => face == 0 || face == 5 || y == 0,
+                            0 => face == 0 || face == 5 || (y == 0 && !end),
                             1 => y == height - 1 || (face == 3 && (x == 0 || x == width - 1)),
-                            2 => y == 3,
-                            _ => y == height - 3,
+                            2 => y == 3 && face > 1,
+                            _ => y == height - 3 && face > 1,
                         };
                     if !visible {
                         continue;
@@ -1415,6 +1417,34 @@ pub fn skin_pixels() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The default skin's sleeves stop above the hands and its trousers
+    /// above the boots: a palm and the chin are skin, a sole is boot, and
+    /// none has a band of the outer layer across it.
+    #[test]
+    fn the_default_skins_palms_are_bare_and_its_soles_boots() {
+        let skin = skin_pixels();
+        // A net's lower end, `n` pixels square.
+        let end = |[u, v]: [usize; 2], n: usize| -> Vec<[i32; 4]> {
+            let at = |i: usize| ((v + i / n) * 64 + u + 2 * n + i % n) * 4;
+            (0..n * n).map(|i| [0, 1, 2, 3].map(|c| i32::from(skin[at(i) + c]))).collect()
+        };
+        let (bare, boot) = ([184, 129, 91], [64, 57, 48]);
+        for (base, outer, n, colour) in [
+            ([0, 0], [32, 0], 8, bare),
+            ([40, 16], [40, 32], 4, bare),
+            ([32, 48], [48, 48], 4, bare),
+            ([0, 16], [0, 32], 4, boot),
+            ([16, 48], [0, 48], 4, boot),
+        ] {
+            for p in end(base, n) {
+                assert!((0..3).all(|c| (p[c] - colour[c]).abs() <= 3) && p[3] == 255, "{base:?}: {p:?}");
+            }
+            assert!(end(outer, n).iter().all(|p| p[3] == 0), "{outer:?}");
+            // Nor has a shoulder or a hip, whose end is just before it.
+            let upper = end([outer[0] - n, outer[1]], n);
+            assert!(n == 8 || upper.iter().all(|p| p[3] == 0), "{outer:?}");
+        }
+    }
     #[test]
     fn walk_uses_distance_and_java_tick_smoothing() {
         let mut w = WalkAnimation::default();
