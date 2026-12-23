@@ -846,6 +846,9 @@ impl Game {
         }
         // A LAN guest gets the host's world for this one.
         if args.join.is_none() {
+            if existing.is_none() && game.dimension == Dimension::Overworld {
+                game.world_spawn = game.world.initial_spawn(game.world_spawn);
+            }
             game.settle_bonus_chest();
             game.set_up_debug_world(existing.is_none());
             // A saved host, one set down with `--pose` and one on a trip
