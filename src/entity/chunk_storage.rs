@@ -520,6 +520,8 @@ impl Entities {
         }
         chunks.sort_unstable_by_key(|c| (c.x, c.y, c.z));
         let mut scratch = Entities::new(0);
+        // What a villager remembers is kept by the time.
+        scratch.game_time = self.game_time;
         let mut empty = std::collections::BTreeMap::new();
         scratch.save_props(&mut empty);
         let mut out = Vec::new();

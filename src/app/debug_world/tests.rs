@@ -47,6 +47,15 @@ fn load_grid(game: &mut Game) {
     game.tick();
 }
 
+/// Each boat, minecart and cushion with its place, and the TNT with its.
+fn vehicles(game: &Game) -> Vec<String> {
+    let e = &game.mobs.entities;
+    let carts = e.minecarts.iter().map(|c| format!("{:?} {}", c.kind, c.pos));
+    let mut all: Vec<_> = carts.chain(e.tnt.iter().map(|t| format!("tnt {} {}", t.pos, t.fuse))).collect();
+    all.sort();
+    all
+}
+
 /// Each mob with its place, health and name.
 fn mobs(game: &Game) -> Vec<String> {
     let mut all: Vec<_> = game
@@ -75,6 +84,8 @@ fn a_debug_world_is_set_up_once_and_frozen_each_time() {
     }
     assert!(game.gamerules.bool("spawn_mobs") && game.tick_rate.frozen());
 
+    let parked = vehicles(&game);
+    assert_eq!(parked.len(), 29 + 1);
     load_grid(&mut game);
     let placed = mobs(&game);
     assert_eq!(placed.len(), 89 + 36, "each kind and each kind's young");
@@ -83,9 +94,11 @@ fn a_debug_world_is_set_up_once_and_frozen_each_time() {
     assert!(numbers.len() == placed.len() && !numbers.contains(&0), "{numbers:?}");
     assert_eq!(game.world.get_block(IVec3::new(1, 70, 3)), Some(Block::STONE));
     // Frozen, and then stepped through: nothing moves, falls or joins them.
-    for _ in 0..5 {
+    // (A cushion looks for its support every hundred ticks.)
+    for _ in 0..110 {
         game.tick();
     }
+    assert_eq!(vehicles(&game), parked, "what can fall waits for time to run");
     game.run_console_command("gamerule spawn_mobs false");
     let step = game.run_console_command("tick step 60");
     assert!(step.iter().any(|t| t.to_string().contains("Stepping 60")), "{step:?}");
@@ -117,7 +130,7 @@ fn a_debug_world_is_set_up_once_and_frozen_each_time() {
 fn what_nobody_went_near_is_there_the_next_time_and_can_be_killed() {
     let f = Folder::new("debug-world-far");
     let mut game = start(&f, &[]);
-    let placed = mobs(&game);
+    let (placed, parked) = (mobs(&game), vehicles(&game));
     assert_eq!(placed.len(), 89 + 36);
     for _ in 0..3 {
         game.tick();
@@ -126,7 +139,7 @@ fn what_nobody_went_near_is_there_the_next_time_and_can_be_killed() {
     drop(game);
     let mut game = start(&f, &[]);
     load_grid(&mut game);
-    assert_eq!(mobs(&game), placed);
+    assert_eq!((mobs(&game), vehicles(&game)), (placed.clone(), parked));
     let e = &game.mobs.entities;
     assert_eq!((e.minecarts.len(), e.decor.len(), e.tnt.len(), e.crystals.len()), (29, 1, 1, 1));
 
@@ -237,4 +250,97 @@ fn open_to_lan_offers_every_game_mode() {
         .collect();
     use GameMode::{Adventure, Creative, Spectator, Survival};
     assert_eq!(modes, [Spectator, Survival, Creative, Adventure, Spectator]);
+    drop(game);
+}
+
+/// `TickRateManager.isEntityFrozen`: in a frozen game an entity stands still
+/// unless a player is aboard it.
+#[test]
+fn a_frozen_games_boats_and_carts_wait_unless_a_player_is_aboard() {
+    use crate::entity::minecart::CartKind;
+    let f = Folder::new("frozen-carts");
+    let mut game = start(&f, &[]);
+    load_grid(&mut game);
+    game.session.set_mode(GameMode::Creative);
+    game.session.player.flying = true;
+    let at = DVec3::new(-4.0, 90.0, -4.0);
+    let boat = CartKind::Boat { wood: 0, chest: false };
+    let e = &mut game.mobs.entities;
+    let [ridden, alone, cart] =
+        [(boat, 0.0), (boat, 5.0), (CartKind::Rideable, 10.0)].map(|(kind, x)| e.spawn_cart(kind, at - DVec3::X * x));
+    e.cart_mut(ridden).unwrap().rider = Some(crate::entity::PlayerId::HOST);
+    // A dent in one heals with time, and a second hit breaks it at any time.
+    assert_eq!(e.cart_mut(alone).unwrap().hurt_by(false, 3.0), None);
+    game.session.player.vehicle = Some(ridden);
+    game.session.player.pos = at;
+    let place = |game: &Game, id| game.mobs.entities.minecarts.iter().find(|c| c.id == id).map(|c| c.pos);
+    let before = (place(&game, alone), place(&game, cart));
+    for _ in 0..20 {
+        game.tick();
+    }
+    assert_eq!((place(&game, alone), place(&game, cart)), before);
+    let pos = place(&game, ridden).unwrap();
+    assert!(pos.y < at.y - 1.0, "the host's falls with them: {pos}");
+    assert_eq!(game.session.player.vehicle, Some(ridden));
+    assert!(game.mobs.entities.cart_mut(alone).unwrap().hurt_by(false, 1.5).is_some());
+    game.tick();
+    assert_eq!(place(&game, alone), None, "broken");
+
+    game.run_console_command("tick unfreeze");
+    for _ in 0..20 {
+        game.tick();
+    }
+    assert!(place(&game, cart).unwrap().y < at.y - 1.0, "it falls with the rest");
+}
+
+/// A debug world's six open barrels are open for good: Java shuts one only
+/// as whoever opened it leaves it.
+#[test]
+fn the_grids_open_barrels_stay_open() {
+    let f = Folder::new("debug-barrels");
+    let mut game = start(&f, &[]);
+    let cells: Vec<(IVec3, Block)> = (0..20)
+        .flat_map(|x| (0..20).map(move |z| IVec3::new(x, crate::world::debug_world::GRID_Y >> 5, z)))
+        .flat_map(|c| {
+            let data = crate::world::debug_world::chunk(c);
+            let cells = (0..32).flat_map(move |x| (0..32).map(move |z| IVec3::new(x, 70 & 31, z)));
+            cells.map(move |l| (c * 32 + l, data.get(l.x as usize, l.y as usize, l.z as usize))).collect::<Vec<_>>()
+        })
+        .filter(|(_, b)| (32_562..=32_567).contains(&b.0))
+        .collect();
+    assert_eq!(cells.len(), 6);
+    let load = |game: &mut Game| {
+        let until = Instant::now() + Duration::from_secs(60);
+        let centers: Vec<DVec3> = cells.iter().map(|(p, _)| p.as_dvec3()).collect();
+        while cells.iter().any(|(p, _)| game.world.get_block(*p).is_none()) {
+            assert!(Instant::now() < until, "the grid's chunks load");
+            game.world.set_player_centers(&centers);
+            game.world.update_background();
+            game.tick();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        game.tick();
+    };
+    let shown = |game: &Game| cells.iter().map(|(p, _)| (*p, game.world.get_block(*p).unwrap())).collect::<Vec<_>>();
+    load(&mut game);
+    assert_eq!(shown(&game), cells);
+    game.save();
+    game.world.flush_regions().unwrap();
+    let store = game.world.regions().unwrap();
+    assert!(cells.iter().all(|(p, _)| store.read(*p >> 5).is_none()), "nobody touched them");
+    // One that somebody opens is shut behind them, and stays shut; the others
+    // aren't touched by a change beside them, saved with their chunk.
+    let (used, open) = cells[0];
+    game.world.set_container_viewers(&[used]);
+    assert_eq!(game.world.get_block(used), Some(open));
+    game.world.set_container_viewers(&[]);
+    let shut = game.world.get_block(used).unwrap();
+    assert_ne!(shut, open);
+    game.save();
+    drop(game);
+    let mut game = start(&f, &[]);
+    load(&mut game);
+    let mut after = cells.clone();
+    after[0].1 = shut;
+    assert_eq!(shown(&game), after);
 }

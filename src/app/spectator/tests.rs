@@ -476,3 +476,25 @@ fn a_camera_crosses_the_wire() {
     }
     assert_eq!(camera_from_json(&json!({"entity": 5, "eye": 1e9})), Some((Camera::Entity(5), None)));
 }
+
+/// `Entity.push`: a spectator's `noPhysics` lets them through a cart, at the
+/// keyboard and at a seat alike.
+#[test]
+fn nobody_spectating_pushes_a_cart() {
+    let mut w = World::new("carts");
+    for (seat, at) in [(false, HOST), (true, SEAT)] {
+        for (mode, pushes) in [(GameMode::Spectator, false), (GameMode::Creative, true)] {
+            let s = w.session(seat);
+            s.set_mode(mode);
+            s.player.flying = true;
+            s.player.pos = at;
+            let side = at + DVec3::X * 0.5;
+            let id = w.game.mobs.entities.spawn_cart(voxelcraft::entity::minecart::CartKind::Rideable, side);
+            w.game.tick();
+            let cart = w.game.mobs.entities.cart_mut(id).unwrap();
+            assert!(cart.pos.y < side.y, "it falls");
+            assert_eq!(cart.pos.x > side.x, pushes, "seat {seat}, {mode:?}: {}", cart.pos);
+            w.game.mobs.entities.minecarts.clear();
+        }
+    }
+}

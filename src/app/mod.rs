@@ -2352,6 +2352,8 @@ impl Game {
         voxelcraft::creative::clone(&mut self.session.inventory.cursor, stack);
     }
 
+    /// A frozen game's carts and boats stand still but for those with a
+    /// player aboard.
     fn ride_minecarts(&mut self, input: crate::player::MoveInput) {
         // v1.11 Track 0: a dedicated server has no host riding or pushing,
         // and a host a desktop save left seated rides nothing there.
@@ -2396,11 +2398,12 @@ impl Game {
             let back = self.mobs.entities.push_carts(self.session.player.pos, self.session.player.collision_shape());
             self.session.player.vel += back * 20.0;
         }
-        for (_, bot) in
-            self.agents.players.iter_mut().filter(|(name, b)| {
-                b.active && b.agent.session.player.vehicle.is_none() && pushes(&self.scoreboard, name)
-            })
-        {
+        for (_, bot) in self.agents.players.iter_mut().filter(|(name, b)| {
+            b.active
+                && b.agent.session.player.vehicle.is_none()
+                && b.agent.session.mode != GameMode::Spectator
+                && pushes(&self.scoreboard, name)
+        }) {
             let player = &mut bot.agent.session.player;
             let back = self.mobs.entities.push_carts(player.pos, player.collision_shape());
             player.vel += back * 20.0;
@@ -2424,7 +2427,7 @@ impl Game {
         for bot in self.agents.players.values().filter(|b| b.active && b.agent.session.player.vehicle.is_some()) {
             wish.push((bot.agent.session.id, rider(&bot.agent.session.player, bot.agent.movement_input())));
         }
-        self.mobs.entities.tick_minecarts(&mut self.world, &wish);
+        self.mobs.entities.tick_carts(&mut self.world, &wish, !self.tick_rate.runs_normally());
         // v1.0 Track 7: a boat's turn carries its riders' heading with it.
         if host {
             self.mobs.entities.turn_boat_rider(&mut self.session.player, crate::entity::PlayerId::HOST);

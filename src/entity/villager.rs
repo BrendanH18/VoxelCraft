@@ -395,7 +395,7 @@ impl Mob {
 impl Villager {
     /// v1.14 Track 4: `SleepInBed.checkExtraStartConditions`' `LAST_WOKEN`.
     fn just_woken(&self, now: i64) -> bool {
-        self.last_woken.is_some_and(|t| (0..super::bedside::UP_AFTER_WAKING).contains(&(now - t)))
+        self.last_woken.is_some_and(|t| (0..super::bedside::UP_AFTER_WAKING).contains(&now.saturating_sub(t)))
     }
 
     pub fn new(id: u64, seed: u64) -> Self {
@@ -1798,8 +1798,10 @@ impl Entities {
                     if v.day_clock {
                         saved["day_clock"] = json!(true);
                     }
-                    // v1.14 Track 4: `LAST_WOKEN`, written only while it matters.
-                    if let Some(t) = v.last_woken.filter(|_| v.just_woken(self.game_time)) {
+                    // v1.14 Track 4: `LAST_WOKEN`, written only while it matters
+                    // (a level that hasn't ticked yet doesn't know the time).
+                    let recent = |t: &i64| self.game_time.saturating_sub(*t) < super::bedside::UP_AFTER_WAKING;
+                    if let Some(t) = v.last_woken.filter(recent) {
                         saved["woken"] = json!(t);
                     }
                     // R13: `POTENTIAL_JOB_SITE` and memories of another dimension.

@@ -18,8 +18,10 @@
 //! its chunk mesh and drawn as a block-entity model instead; entering and
 //! leaving the table remeshes that chunk once. Lids aren't saved: like
 //! Java's, every container loads shut. A barrel saved while open shuts as
-//! soon as it is back, as Java's scheduled `recheckOpen` finds nobody at it
-//! ([`World::register_open_barrels`]).
+//! soon as it is back ([`World::register_open_barrels`]); Java's stays open
+//! until somebody has used it, since its counter starts at 0 again and
+//! `recheckOpeners` finds nothing changed. Those a debug world's grid shows
+//! open stay so.
 
 use glam::{DVec3, IVec3, Vec3};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -219,9 +221,12 @@ impl World {
         if !any {
             return;
         }
+        // A debug world's own open barrels are nobody's.
+        let made = self.generator.is_debug().then(|| super::debug_world::chunk(cpos));
         for i in 0..CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE {
             let (x, y, z) = (i % CHUNK_SIZE, i / (CHUNK_SIZE * CHUNK_SIZE), i / CHUNK_SIZE % CHUNK_SIZE);
-            if open(&data.get(x, y, z)) {
+            let b = data.get(x, y, z);
+            if open(&b) && made.as_ref().is_none_or(|made| made.get(x, y, z) != b) {
                 self.lids.open.insert(cpos * CHUNK_SIZE_I + IVec3::new(x as i32, y as i32, z as i32));
             }
         }

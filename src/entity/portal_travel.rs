@@ -587,6 +587,7 @@ impl Entities {
         let mut out = Vec::with_capacity(plans.len());
         for (root, riders, mut departure) in plans {
             let mut scratch = Entities::new(0);
+            scratch.game_time = self.game_time;
             match root {
                 Root::Mob(i) => scratch.mobs.extend(mobs[i].take()),
                 Root::Cart(i) => scratch.minecarts.extend(carts[i].take()),
