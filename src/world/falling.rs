@@ -591,7 +591,13 @@ impl World {
                     self.edit(p, self.solidify_powder(p, block), true);
                     self.settle(p);
                 }
-                Some(_) => self.drop_fallen(p, block),
+                Some(_) => {
+                    // v1.14 Track 1: `callOnBrokenAfterFall`, with the item.
+                    if block.is_anvil() && self.rules.entity_drops {
+                        self.env_cue(p, crate::env_cues::Cue::AnvilDestroy);
+                    }
+                    self.drop_fallen(p, block);
+                }
                 None => {}
             }
         }

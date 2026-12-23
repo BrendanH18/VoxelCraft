@@ -426,6 +426,25 @@ fn sand_breaks_on_torches_and_flower_beds_and_covers_leaf_litter() {
     }
 }
 
+/// `FallingBlockEntity` calls `onBrokenAfterFall` for a block that can't
+/// take the cell it comes to rest in: an anvil breaks with its sound
+/// (level event 1029), and not the one it lands with.
+#[test]
+fn an_anvil_breaks_with_a_crash_on_a_torch() {
+    use voxelcraft::env_cues::Cue;
+    for (what, cue) in [(Block::TORCH, Cue::AnvilDestroy), (Block::AIR, Cue::AnvilLand)] {
+        let mut w = world();
+        let at = WALL + IVec3::Y;
+        w.set_block(WALL, Block::STONE);
+        w.set_block(at, what);
+        w.set_block(at + IVec3::Y * 5, Block::ANVIL);
+        for _ in 0..200 {
+            w.tick_falling(0.05);
+        }
+        assert_eq!(w.take_env_cues(), [(at, cue)], "{}", what.name());
+    }
+}
+
 /// Java has no item of a torch on a wall: `/give` calls it unknown, and
 /// none can be put down away from a wall.
 #[test]
