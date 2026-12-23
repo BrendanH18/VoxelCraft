@@ -141,6 +141,7 @@ fn villages_stand_in_every_type_that_has_their_biomes() {
     for kind in [WorldKind::LargeBiomes, WorldKind::Amplified, single(Biome::Plains), single(Biome::Desert)] {
         let g = generator(Dimension::Overworld, kind.clone());
         let at = search(&g, Dimension::Overworld, IVec3::ZERO, &Locate::Structure("village".into()));
+        println!("{}: a village at {at:?}", kind.preset_name());
         assert!(at.is_some(), "{kind:?}");
         let map = if kind == single(Biome::Desert) { Item::DESERT_VILLAGE_MAP } else { Item::PLAINS_VILLAGE_MAP };
         assert!(explorer_map(&g, IVec3::ZERO, map, 100).is_some(), "{kind:?}");
