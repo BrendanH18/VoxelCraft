@@ -439,10 +439,12 @@ fn model_vertices(
             return;
         }
         // v1.0 second gap round R6: a falling or moving block drawn from
-        // Java's baked faces (an anvil, a piston) shows its placed model.
+        // Java's baked faces (an anvil, a piston) shows its placed model;
+        // v1.14: so does a sign, which the terrain leaves to `signs`.
+        let sign = m.loose.and_then(|_| crate::world::wood::signs::sign(m.block)).map(super::signs::faces);
         if m.lid.is_none()
             && m.swing.is_none()
-            && let Some(faces) = crate::mesh::java_block_faces(m.block)
+            && let Some(faces) = sign.or_else(|| crate::mesh::java_block_faces(m.block))
         {
             drop(quad);
             for f in faces {
@@ -1077,6 +1079,31 @@ mod tests {
         let bottom = ss::slab(Block::slab_of(Block::STONE).unwrap()).unwrap();
         let top = ss::slab_id(ss::Slab { kind: ss::SlabType::Top, ..bottom });
         assert_eq!(heights(top, true), (0.5, 1.0));
+    }
+
+    /// 26.4.1 bakes a sign's body into its block model (`oak_sign_rot_4`), so
+    /// a minecart's or a block display's is the one a placed sign shows.
+    #[test]
+    fn a_sign_an_entity_shows_is_the_one_that_stands() {
+        let mut masks = super::super::hand::SpriteMasks::default();
+        let mut seen = 0;
+        for block in (0..voxelcraft::world::block::STATE_CAPACITY as u16).map(Block) {
+            let Some(sign) = crate::world::wood::signs::sign(block) else { continue };
+            let shown = placed(block, glam::Mat4::IDENTITY, crate::entity::model::Overlay::None);
+            let shown = vertices(&[shown], DVec3::ZERO, 0.0, &mut masks).opaque;
+            let mut stands = Vec::new();
+            let model = super::super::signs::SignModel {
+                cell: glam::IVec3::ZERO,
+                faces: super::super::signs::faces(sign),
+                sky_light: 0.5,
+                block_light: 0.25,
+            };
+            super::super::signs::vertices(&[model], DVec3::ZERO, &mut stands);
+            let of = |v: &[BlockVertex]| v.iter().map(|v| (v.pos, v.uv, v.layer)).collect::<Vec<_>>();
+            assert!(!stands.is_empty() && of(&shown) == of(&stands), "{block:?}");
+            seen += 1;
+        }
+        assert_ne!(seen, 0);
     }
 
     #[test]
