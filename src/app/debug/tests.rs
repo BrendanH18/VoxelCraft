@@ -425,3 +425,16 @@ fn f3_c_writes_a_teleport_command() {
     (player.yaw, player.pitch) = (0.0, 0.0);
     assert_eq!(w.game.location_command(), "/execute in minecraft:overworld run tp @s -12.50 70.13 3.26 -90.00 0.00");
 }
+
+/// `LiquidBlock`'s state cache: `getFlowing(8 - level, false)`, for the
+/// Nether's odd levels of lava too.
+#[test]
+fn flowing_fluids_tell_their_amount() {
+    let level = |b: Block| facts::fluid_state(b).1.iter().find(|p| p.0 == "level").map(|p| p.1.clone());
+    for l in 1..=7u8 {
+        let amount = Some((8 - l).to_string());
+        assert_eq!(level(voxelcraft::world::lava::flowing(l)), amount, "lava of level {l}");
+        assert_eq!(level(Block(u16::from(l) + 23)), amount, "water of level {l}");
+    }
+    assert_eq!((level(Block::LAVA), level(Block::FALLING_LAVA)), (None, Some("8".into())));
+}
