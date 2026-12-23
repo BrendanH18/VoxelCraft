@@ -27,8 +27,8 @@ fn hash(bytes: &[u8]) -> u64 {
 /// Block states since v1.14, which no earlier world holds.
 const LATER: std::ops::Range<usize> = 32550..32765;
 
-/// Drawn in v1.12 and not since: the upper half tall dry grass had. Worlds
-/// hold it, and it is written as it was.
+/// Drawn in v1.12 and not since: the upper half tall dry grass had. Saves
+/// hold it, and it is written and read as it was.
 const NOT_DRAWN_NOW: Block = TALL_DRY_GRASS_TOP;
 
 /// The states with an id in `ids` that v1.12 had and drew.

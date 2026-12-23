@@ -20,9 +20,10 @@
 //! [`super::petals`]'s (v1.14 Track 1).
 //!
 //! Tall dry grass is one block, as in Java. Up to v1.13 it was two, and
-//! world generation still puts 10008 above 10007, so that a world's chunks
-//! stay what they were: that cell draws nothing, can't be pointed at, gives
-//! way to anything placed or flowing there, and goes when the grass does.
+//! world generation still puts 10008 above 10007, so that a chunk comes out
+//! of it as it always did. It is air by the time a world has the chunk,
+//! generated ([`GeneratedChunk::new`](super::GeneratedChunk::new)) or saved
+//! (`World::install_chunk`).
 //! Sources and differences: `docs/verification/2026-10-30-v0.13-trees.md`.
 
 use glam::IVec3;
@@ -44,8 +45,8 @@ pub const BUSH: Block = Block(10004);
 pub const FIREFLY_BUSH: Block = Block(10005);
 pub const SHORT_DRY_GRASS: Block = Block(10006);
 pub const TALL_DRY_GRASS: Block = Block(10007);
-/// What generation and older saves have above tall dry grass: see the
-/// module docs.
+/// What generation and older saves have above tall dry grass, and no loaded
+/// chunk: see the module docs.
 pub const TALL_DRY_GRASS_TOP: Block = Block(10008);
 pub const CACTUS_FLOWER: Block = Block(10009);
 /// One past the last registered id.
@@ -378,9 +379,10 @@ mod tests {
         assert_eq!(outline(&w), ([1.0, 0.0, 1.0], [15.0, 16.0, 15.0]));
     }
 
-    /// The cell above it that a world from before holds, and that generation
-    /// still makes: neither drawn nor pointed at, it lets everything through
-    /// and in, and goes with the grass, but not the grass with it.
+    /// The cell above it that a save from before holds, and that generation
+    /// still makes. A loaded chunk has air there; were one put in a world,
+    /// it's neither drawn nor pointed at, lets everything through and in,
+    /// and goes with the grass, but not the grass with it.
     #[test]
     fn the_old_upper_half_is_as_good_as_air() {
         use crate::particles::Request;

@@ -380,6 +380,8 @@ impl GeneratedChunk {
         } else {
             Vec::new()
         };
+        // Java has nothing above tall dry grass.
+        data.replace(biome_plants::TALL_DRY_GRASS_TOP, Block::AIR);
         Self { data: Arc::new(data), features, fluid_ticks, bubble_seeds, rolled, block_ticks }
     }
 }
@@ -2679,7 +2681,12 @@ impl World {
         light: InstallLight,
     ) {
         // Saved portal blocks from before the `axis` state get theirs.
-        let data = if modified { self.axis_legacy_portals(pos, data) } else { data };
+        let mut data = if modified { self.axis_legacy_portals(pos, data) } else { data };
+        // And tall dry grass from before v1.14 loses its upper half, as what
+        // is generated does ([`GeneratedChunk::new`]).
+        if modified && data.contains(biome_plants::TALL_DRY_GRASS_TOP) {
+            Arc::make_mut(&mut data).replace(biome_plants::TALL_DRY_GRASS_TOP, Block::AIR);
+        }
         // v1.0 final F7: walls from `chunks.bin` (saved before region
         // storage) take Java's post now (`wall_states`).
         let data = if modified && record.is_none() && self.regions.is_some() && !self.remote {

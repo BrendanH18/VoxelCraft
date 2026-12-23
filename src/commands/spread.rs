@@ -115,7 +115,9 @@ impl Ground<'_> {
         let sections = &mut self.sections;
         let data = self.generated.entry(c).or_insert_with(|| {
             *sections += 1;
-            world.generator.generate(c)
+            let mut data = world.generator.generate(c);
+            data.replace(crate::world::biome_plants::TALL_DRY_GRASS_TOP, Block::AIR);
+            data
         });
         let l = p - c * CHUNK_SIZE_I;
         data.get(l.x as usize, l.y as usize, l.z as usize)
