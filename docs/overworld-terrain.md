@@ -256,9 +256,26 @@ and its one biome is the settings'.
   and trees stand on the ground under it.
 - **Features** are the biome's own, from Java's data
   (`tests/fixtures/java/26.4.1/flat_features.json`), without its surface and
-  underground structures (monster rooms, wells, fossils). Trees, flowers, ores and springs come where the
-  preset asks for them: Tunnelers' Dream, Overworld and Desert. The Void has
-  its platform of stone.
+  underground structures (monster rooms, wells, fossils). Trees, flowers, ores
+  and springs come where the preset asks for them: Tunnelers' Dream, Overworld
+  and Desert. The Void has its platform of stone.
+- **Biomes of the Nether and the End** grow what they grow at home, if the
+  layers suit it (`flat/foreign.rs`, which runs those dimensions' own code).
+  A crimson or warped forest on its nylium has huge fungi, vines, roots and
+  sprouts. Netherrack gets ores, ancient debris, magma, gravel and blackstone,
+  and under a roof fire and glowstone. A basalt delta turns most of its
+  netherrack into basalt and blackstone. A soul sand valley has basalt pillars
+  in its caves, End highlands have chorus plants, and small End islands their
+  islands in the air. Deltas and basalt columns, the End's obsidian pillars
+  with their crystals and its gateways are in Java's step of surface
+  structures, so a flat world has none, in Java either. `the_end` has its
+  obsidian platform at (100, 48, 0) alone.
+- **Structures** are the biome's too. A Nether biome has fortresses, bastions
+  and blackstone portals, End highlands and midlands have End cities where the
+  ground is at y 60 or higher, and a soul sand valley has fossils. Fortresses
+  and bastions keep their heights (from y 48, and about y 30) whatever the
+  layers are, so over thin land they stand in the air, a fortress on its
+  pillars.
 - **Lakes** of lava lie at the surface and underground where the settings ask
   for them.
 - **Animals** don't come with the land. Slimes do come by day, since the

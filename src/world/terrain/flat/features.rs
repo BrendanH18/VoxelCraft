@@ -13,18 +13,20 @@
 //!
 //! The kinds of feature only a flat world runs from data are here too (ores,
 //! springs, geodes, icebergs, boulders, fallen trees, The Void's platform):
-//! worlds of noise have code of their own for them.
+//! worlds of noise have code of their own for them. Those of the Nether's and
+//! the End's biomes are in [`super::foreign`].
 
 use std::sync::Arc;
 
 use glam::{IVec2, IVec3};
-use rustc_hash::FxHashMap;
 use serde_json::Value;
 
-use super::{Flat, GroundColumn};
+use super::overlay::Overlay;
+use super::{Flat, GroundColumn, foreign};
 use crate::world::block::Block;
 use crate::world::chunk::{WORLD_MAX_Y, WORLD_MIN_Y, chunk_of, local_of};
 use crate::world::java_feature::{self as jf, JavaRandom, Level};
+use crate::world::nether_biome_blocks::SOUL_FIRE;
 use crate::world::noise::{Perlin, hash3};
 use crate::world::overworld_blocks as ob;
 use crate::world::precipitation::{blocks_motion, motion_blocking};
@@ -66,16 +68,23 @@ impl Pass {
 
 /// A placed feature of the world.
 pub(super) struct Feature {
-    step: u8,
+    pub(super) step: u8,
     /// Its place in the step, which with the step seeds its random stream.
     index: usize,
-    placement: &'static [Value],
-    configured: &'static Value,
+    pub(super) placement: &'static [Value],
+    pub(super) configured: &'static Value,
 }
 
 impl Feature {
     pub(super) fn pass(&self) -> Pass {
         if self.step < UNDERGROUND_STRUCTURES { Pass::Early } else { Pass::Late }
+    }
+
+    /// Whether it has to see what the chunks round its own were given
+    /// ([`foreign::grown_before`]).
+    pub(super) fn looks_beside(&self) -> bool {
+        let ty = self.configured["type"].as_str().map(jf::bare);
+        matches!(ty, Some("chorus_plant" | "huge_fungus" | "netherrack_replace_blobs"))
     }
 }
 
@@ -150,6 +159,9 @@ pub(super) fn stays(b: Block, below: Block) -> bool {
     if c == Block::CACTUS {
         return below.canonical() == Block::CACTUS || jf::in_tag("sand", below);
     }
+    if c.is_fire() && c != SOUL_FIRE {
+        return jf::sturdy(below, IVec3::Y);
+    }
     if matches!(c, ob::AZALEA | ob::FLOWERING_AZALEA | ob::SMALL_DRIPLEAF | ob::BIG_DRIPLEAF | ob::BIG_DRIPLEAF_STEM)
         && (matches!(below, Block::CLAY | ob::MOSS_BLOCK) || ob::dirt_like(below))
     {
@@ -162,6 +174,7 @@ pub(super) fn stays(b: Block, below: Block) -> bool {
 /// roots, spikes, pods and lichen, by the rules a change beside them asks.
 /// `at` reads the blocks round it, `None` where they aren't known.
 pub(super) fn hold(b: Block, at: impl Fn(IVec3) -> Option<Block>) -> Block {
+    use crate::world::nether_biome_blocks::{Vine, hangs_from};
     use crate::world::{cave_blocks, ice_blocks, plant_ages::plain, vines};
     let gone = if b.holds_water() { Block::WATER } else { Block::AIR };
     if let Some(faces) = vines::faces(b) {
@@ -171,7 +184,9 @@ pub(super) fn hold(b: Block, at: impl Fn(IVec3) -> Option<Block>) -> Block {
         return kept.unwrap_or(gone);
     }
     let c = plain(b.canonical());
+    let weeping = matches!(Vine::of(c), Some((Vine::Weeping, _)));
     let loose = at(IVec3::Y).and_then(|above| ob::hangs_from(c, plain(above.canonical()))) == Some(false)
+        || weeping && at(IVec3::Y).is_some_and(|above| !hangs_from(above))
         || ob::wall_of(c).and_then(|wall| ob::wall_ok(c, at(wall.offset())?)) == Some(false)
         || ice_blocks::crystal_of(c).and_then(|(way, _)| {
             ice_blocks::crystal_supported(c, at(-ice_blocks::DIRECTIONS[way as usize])?.canonical())
@@ -248,6 +263,13 @@ impl Generator {
             }
         }
         let mut level = FlatLevel::new(self, flat, chunk, grounds);
+        if pass == Pass::Late && flat.looks_beside {
+            let before = foreign::grown_before(chunk);
+            let grown = flat.decorated.get_all(&before, |c| Arc::new(self.decorate_flat(flat, c, Pass::Late)));
+            for (c, decoration) in before.iter().zip(&grown) {
+                level.see(*c, decoration);
+            }
+        }
         let noise = Perlin::new(self.seed ^ SALT);
         let features = if pass == Pass::Early { &flat.early_features } else { &flat.late_features };
         let origin = IVec3::new(chunk.x * JAVA_CHUNK, WORLD_MIN_Y, chunk.y * JAVA_CHUNK);
@@ -260,6 +282,8 @@ impl Generator {
             level.end_step(step);
         }
         let mut out = std::mem::take(&mut level.out);
+        // A thousand of these are kept, of a chunk of basalt deltas 130 KB.
+        out.changes.shrink_to_fit();
         let rooted = |b: Block| !b.is_opaque() && !stays(b, Block::AIR);
         for c in out.changes.iter_mut().filter(|c| rooted(c.now)) {
             let below = level.get(c.at(chunk) - IVec3::Y);
@@ -287,12 +311,11 @@ pub(super) struct FlatLevel<'g> {
     /// The columns the features may change, before the structures none: the
     /// land is the layers alone.
     grounds: Vec<(IVec2, Arc<GroundColumn>)>,
-    now: FxHashMap<IVec3, Block>,
-    /// What this step's changes replaced, and the order they came in.
-    before: FxHashMap<IVec3, Block>,
-    order: Vec<IVec3>,
-    /// The highest change of each block column.
-    touched: FxHashMap<IVec2, i32>,
+    /// What they changed so far, and the chunks decorated before this one
+    /// where it has to know ([`foreign::grown_before`]).
+    changed: Overlay,
+    /// The places this step changed, in order, and what was there.
+    order: Vec<(IVec3, Block)>,
     /// Over this height all is air: most of what a biome tries in flat land
     /// it tries up there.
     highest: i32,
@@ -313,10 +336,8 @@ impl<'g> FlatLevel<'g> {
             flat,
             chunk,
             grounds,
-            now: FxHashMap::default(),
-            before: FxHashMap::default(),
+            changed: Overlay::new(chunk),
             order: Vec::new(),
-            touched: FxHashMap::default(),
             highest,
             out: Decoration::default(),
         }
@@ -324,6 +345,23 @@ impl<'g> FlatLevel<'g> {
 }
 
 impl FlatLevel<'_> {
+    pub(super) fn at(&self, p: IVec3) -> Block {
+        if !(WORLD_MIN_Y..=self.highest).contains(&p.y) {
+            return Block::AIR;
+        }
+        self.changed.get(p).unwrap_or_else(|| self.ground(p))
+    }
+
+    /// Lets this chunk's features see what Java chunk `chunk`'s changed.
+    fn see(&mut self, chunk: IVec2, decoration: &Decoration) {
+        for c in decoration.changes() {
+            let p = c.at(chunk);
+            if self.changed.show(p, c.now) {
+                self.highest = self.highest.max(p.y);
+            }
+        }
+    }
+
     fn ground(&self, p: IVec3) -> Block {
         let c = chunk_of(p);
         match self.grounds.iter().find(|(at, _)| (at.x, at.y) == (c.x, c.z)) {
@@ -343,7 +381,7 @@ impl FlatLevel<'_> {
             let l = local_of(IVec3::new(x, 0, z));
             i32::from(column.tops[l.x as usize + l.z as usize * crate::world::chunk::CHUNK_SIZE])
         });
-        self.touched.get(&IVec2::new(x, z)).map_or(ground, |&y| y.max(ground))
+        self.changed.top(x, z).max(ground)
     }
 
     /// `WorldGenRegion.ensureCanWrite`, at the height too.
@@ -353,9 +391,8 @@ impl FlatLevel<'_> {
     }
 
     fn end_step(&mut self, step: u8) {
-        for p in self.order.drain(..) {
-            let (Some(was), Some(&now)) = (self.before.remove(&p), self.now.get(&p)) else { continue };
-            if was != now {
+        for (p, was) in self.order.drain(..) {
+            if let Some(now) = self.changed.settle(p).filter(|&now| now != was) {
                 self.out.changes.push(Change::new(p, self.chunk, was, now));
             }
         }
@@ -543,10 +580,7 @@ fn rule_heights(rule: &Value, b: Block) -> Option<(i32, i32)> {
 
 impl Level for FlatLevel<'_> {
     fn get(&mut self, p: IVec3) -> Block {
-        if !(WORLD_MIN_Y..=self.highest).contains(&p.y) {
-            return Block::AIR;
-        }
-        self.now.get(&p).copied().unwrap_or_else(|| self.ground(p))
+        self.at(p)
     }
 
     fn set(&mut self, p: IVec3, b: Block) {
@@ -554,13 +588,9 @@ impl Level for FlatLevel<'_> {
             return;
         }
         let was = self.get(p);
-        if let std::collections::hash_map::Entry::Vacant(slot) = self.before.entry(p) {
-            slot.insert(was);
-            self.order.push(p);
+        if self.changed.set(p, b) {
+            self.order.push((p, was));
         }
-        self.now.insert(p, b);
-        let top = self.touched.entry(IVec2::new(p.x, p.z)).or_insert(p.y);
-        *top = (*top).max(p.y);
         self.highest = self.highest.max(p.y);
     }
 
@@ -614,7 +644,8 @@ impl Level for FlatLevel<'_> {
             "void_start_platform" => self.void_platform(p),
             // `blue_ice` is placed at y 30 to 61, and grows only under the
             // sea, which ends at the bottom of a flat world.
-            _ => false,
+            "blue_ice" => false,
+            _ => foreign::place(self, cfg, rng, p).unwrap_or(false),
         }
     }
 
@@ -684,7 +715,11 @@ impl Run<'_, '_> {
             }
             _ => {
                 let mut out = Vec::new();
-                jf::modify(m, self.level, rng, p, &mut out);
+                match ty {
+                    "count_on_every_layer" => foreign::on_every_layer(self.level, &m["count"], rng, p, &mut out),
+                    "fixed_placement" => foreign::fixed(&m["positions"], p, &mut out),
+                    _ => jf::modify(m, self.level, rng, p, &mut out),
+                }
                 for q in out {
                     self.step(rest, cfg, q, rng);
                 }

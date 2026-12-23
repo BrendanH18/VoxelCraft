@@ -35,6 +35,7 @@ import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
 import net.minecraft.world.level.levelgen.FlatLevelSource;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.flat.FlatLevelGeneratorPreset;
+import net.minecraft.world.level.levelgen.flat.FlatLevelGeneratorSettings;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureSet;
@@ -57,7 +58,10 @@ public class JavaFlatStructures {
         return out;
     }
 
-    public static void main(String[] args) throws Exception {
+    /** The jar's data, as a server loads it. */
+    record Loaded(RegistryAccess all, StructureTemplateManager templates) {}
+
+    static Loaded load() throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
         var packs = new WorldLoader.PackConfig(
@@ -78,70 +82,81 @@ public class JavaFlatStructures {
         var folder = Files.createTempDirectory("flat");
         var templates = new StructureTemplateManager(resources, LevelStorageSource.createDefault(folder).createAccess("w"),
             DataFixers.getDataFixer(), all.lookupOrThrow(Registries.BLOCK));
+        return new Loaded(all, templates);
+    }
+
+    /** The first starts of every structure set a flat world of `settings` has. */
+    static JsonObject starts(Loaded loaded, FlatLevelGeneratorSettings settings, long seed) {
+        RegistryAccess all = loaded.all();
         LevelHeightAccessor heights = LevelHeightAccessor.create(-64, 384);
+        FlatLevelSource source = new FlatLevelSource(settings);
+        // Takes the thin layers out of the land, as opening a world does
+        // before its first structure is placed.
+        source.validate();
+        RandomState random = RandomState.createForGenerator(all.lookupOrThrow(Registries.NOISE), seed, source, heights);
+        ChunkGeneratorStructureState state =
+            source.createState(all.lookupOrThrow(Registries.STRUCTURE_SET), random, seed);
+        state.ensureStructuresGenerated();
+        JsonObject sets = new JsonObject();
+        for (Holder<StructureSet> set : state.possibleStructureSets()) {
+            List<ChunkPos> chunks = new ArrayList<>();
+            JsonObject entry = new JsonObject();
+            if (set.value().placement() instanceof ConcentricRingsStructurePlacement rings) {
+                JsonArray all_rings = new JsonArray();
+                for (ChunkPos c : state.getRingPositionsFor(rings).subList(0, RINGS)) {
+                    all_rings.add(ints(c.x(), c.z()));
+                    chunks.add(c);
+                }
+                entry.add("rings", all_rings);
+            } else {
+                for (int z = -RADIUS; z <= RADIUS; z++) {
+                    for (int x = -RADIUS; x <= RADIUS; x++) {
+                        if (set.value().placement().isStructureChunk(state, x, z)) {
+                            chunks.add(new ChunkPos(x, z));
+                        }
+                    }
+                }
+                chunks.sort(Comparator.comparingLong(c -> (long) c.x() * c.x() + (long) c.z() * c.z()));
+            }
+            JsonArray starts = new JsonArray();
+            var sampler = random.createClimateSampler(
+                net.minecraft.world.level.levelgen.densityfunction.SamplerContext.builder().enableCaches().build());
+            for (ChunkPos c : chunks) {
+                StructureStart start = set.value().tryGenerateStartInChunk(
+                    source, all, state, c, heights, loaded.templates(), Level.OVERWORLD, sampler);
+                if (start == null) {
+                    continue;
+                }
+                // The pieces' own box: the start's is 12 wider where the land would adapt.
+                BoundingBox b = BoundingBox.encapsulatingBoxes(
+                    start.getPieces().stream().map(StructurePiece::getBoundingBox).toList()).orElseThrow();
+                JsonObject one = new JsonObject();
+                one.addProperty("structure", all.lookupOrThrow(Registries.STRUCTURE)
+                    .getKey(start.getStructure()).getPath());
+                one.add("chunk", ints(c.x(), c.z()));
+                one.add("box", ints(b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ()));
+                one.addProperty("pieces", start.getPieces().size());
+                starts.add(one);
+                if (starts.size() == KEEP) {
+                    break;
+                }
+            }
+            entry.add("starts", starts);
+            sets.add(set.unwrapKey().orElseThrow().identifier().getPath(), entry);
+        }
+        return sets;
+    }
+
+    public static void main(String[] args) throws Exception {
+        Loaded loaded = load();
+        RegistryAccess all = loaded.all();
         JsonObject out = new JsonObject();
         for (String arg : args) {
             long seed = Long.parseLong(arg);
             JsonObject bySeed = new JsonObject();
             for (Holder.Reference<FlatLevelGeneratorPreset> preset
                 : all.lookupOrThrow(Registries.FLAT_LEVEL_GENERATOR_PRESET).listElements().toList()) {
-                FlatLevelSource source = new FlatLevelSource(preset.value().settings());
-                // Takes the thin layers out of the land, as opening a world
-                // does before its first structure is placed.
-                source.validate();
-                RandomState random =
-                    RandomState.createForGenerator(all.lookupOrThrow(Registries.NOISE), seed, source, heights);
-                ChunkGeneratorStructureState state =
-                    source.createState(all.lookupOrThrow(Registries.STRUCTURE_SET), random, seed);
-                state.ensureStructuresGenerated();
-                JsonObject sets = new JsonObject();
-                for (Holder<StructureSet> set : state.possibleStructureSets()) {
-                    List<ChunkPos> chunks = new ArrayList<>();
-                    JsonObject entry = new JsonObject();
-                    if (set.value().placement() instanceof ConcentricRingsStructurePlacement rings) {
-                        JsonArray all_rings = new JsonArray();
-                        for (ChunkPos c : state.getRingPositionsFor(rings).subList(0, RINGS)) {
-                            all_rings.add(ints(c.x(), c.z()));
-                            chunks.add(c);
-                        }
-                        entry.add("rings", all_rings);
-                    } else {
-                        for (int z = -RADIUS; z <= RADIUS; z++) {
-                            for (int x = -RADIUS; x <= RADIUS; x++) {
-                                if (set.value().placement().isStructureChunk(state, x, z)) {
-                                    chunks.add(new ChunkPos(x, z));
-                                }
-                            }
-                        }
-                        chunks.sort(Comparator.comparingLong(c -> (long) c.x() * c.x() + (long) c.z() * c.z()));
-                    }
-                    JsonArray starts = new JsonArray();
-                    var sampler = random.createClimateSampler(
-                        net.minecraft.world.level.levelgen.densityfunction.SamplerContext.builder().enableCaches().build());
-                    for (ChunkPos c : chunks) {
-                        StructureStart start = set.value()
-                            .tryGenerateStartInChunk(source, all, state, c, heights, templates, Level.OVERWORLD, sampler);
-                        if (start == null) {
-                            continue;
-                        }
-                        // The pieces' own box: the start's is 12 wider where the land would adapt.
-                        BoundingBox b = BoundingBox.encapsulatingBoxes(
-                            start.getPieces().stream().map(StructurePiece::getBoundingBox).toList()).orElseThrow();
-                        JsonObject one = new JsonObject();
-                        one.addProperty("structure", all.lookupOrThrow(Registries.STRUCTURE)
-                            .getKey(start.getStructure()).getPath());
-                        one.add("chunk", ints(c.x(), c.z()));
-                        one.add("box", ints(b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ()));
-                        one.addProperty("pieces", start.getPieces().size());
-                        starts.add(one);
-                        if (starts.size() == KEEP) {
-                            break;
-                        }
-                    }
-                    entry.add("starts", starts);
-                    sets.add(set.unwrapKey().orElseThrow().identifier().getPath(), entry);
-                }
-                bySeed.add(preset.key().identifier().getPath(), sets);
+                bySeed.add(preset.key().identifier().getPath(), starts(loaded, preset.value().settings(), seed));
             }
             out.add(arg, bySeed);
         }

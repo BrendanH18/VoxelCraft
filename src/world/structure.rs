@@ -146,6 +146,8 @@ pub struct Paint<'a, P> {
     pub open: &'a dyn Fn(i32, i32, i32, i32) -> bool,
     /// What `column_down` builds pillars of.
     pub pillar: Block,
+    /// The height they stay over, `level.getMinY() + 1`.
+    pub floor: i32,
 }
 
 impl<P: Oriented> Paint<'_, P> {
@@ -188,7 +190,7 @@ impl<P: Oriented> Paint<'_, P> {
 
     /// Java's `fillColumnDown`: [`Paint::pillar`] blocks from local
     /// `(x, y, z)` down through air and liquid until they meet the ground
-    /// (stopping above y = 1).
+    /// (stopping above [`Paint::floor`]).
     pub fn column_down(&mut self, x: i32, y: i32, z: i32) {
         let p = self.piece.world(x, y, z);
         if p.x < self.base.x || p.x > self.top.x || p.z < self.base.z || p.z > self.top.z || p.y < self.base.y {
@@ -202,7 +204,7 @@ impl<P: Oriented> Paint<'_, P> {
             wy = self.top.y;
         }
         let l = p - self.base;
-        while wy > 1 && wy >= self.base.y {
+        while wy > self.floor && wy >= self.base.y {
             let i = self.index(IVec3::new(l.x, wy - self.base.y, l.z));
             let b = self.blocks[i];
             if b != Block::AIR && !b.is_fluid() {

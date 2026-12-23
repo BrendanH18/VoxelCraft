@@ -1,6 +1,7 @@
 //! v1.14 Track 15: the mobs of a Single Biome world, in a real headless
 //! world through the entity update the game runs: a biome's own list
-//! wherever the biome is, and the residents its structures come with.
+//! wherever the biome is, and the residents its structures come with. The
+//! structures are a Superflat world's too (Track 14).
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -10,7 +11,7 @@ use super::*;
 use crate::simulation::lighting::SpawnLight;
 use crate::world::biome::Biome;
 use crate::world::terrain::{Generation, Generator};
-use crate::world::world_type::{BiomeName, WorldKind, WorldOptions};
+use crate::world::world_type::{BiomeName, FlatSettings, WorldKind, WorldOptions};
 
 const SEED: u64 = 12345;
 
@@ -31,9 +32,20 @@ fn ctx(at: IVec3, light: SpawnLight) -> Ctx {
     }
 }
 
+/// A Superflat world of `layers;biome`, with its features and structures.
+fn flat(layers: &str) -> Arc<Generator> {
+    let settings = FlatSettings { features: true, structures: None, ..FlatSettings::default().with_text(layers) };
+    let options = WorldOptions::new(WorldKind::Flat(settings));
+    Arc::new(Generator::with_options(SEED, Dimension::Overworld, Generation::LATEST, Arc::new(options)))
+}
+
 /// The world loaded round `at`, with its light.
 fn world(biome: Biome, at: IVec3, distance: i32) -> World {
-    let mut world = World::new_headless(generator(biome), Default::default(), distance);
+    world_of(generator(biome), at, distance)
+}
+
+fn world_of(g: Arc<Generator>, at: IVec3, distance: i32) -> World {
+    let mut world = World::new_headless(g, Default::default(), distance);
     load(&mut world, at, &[at]);
     while !world.light_settled() {
         world.update(at.as_dvec3());
@@ -112,53 +124,64 @@ fn spawn_costs_come_with_the_biome() {
 }
 
 /// A fortress in an Overworld of the Nether's biomes has its own list, and
-/// a bastion its residents, once.
+/// a bastion its residents, once: in a world of one biome, and over thin
+/// flat land and inside thick.
 #[test]
 fn the_nethers_structures_bring_their_mobs() {
-    let g = generator(Biome::NetherWastes);
-    let fortress = g.nearest_fortress(glam::IVec2::ZERO).expect("a fortress");
-    let mut there = world(Biome::NetherWastes, fortress, 2);
-    let seen = come(&mut there, fortress, SpawnLight::DAY, 40);
-    assert!(seen.contains("wither skeleton") || seen.contains("blaze"), "{seen:?}");
+    for g in [
+        generator(Biome::NetherWastes),
+        flat("minecraft:bedrock,3*minecraft:netherrack;nether_wastes"),
+        flat("minecraft:bedrock,100*minecraft:netherrack,minecraft:crimson_nylium;crimson_forest"),
+    ] {
+        let fortress = g.nearest_fortress(glam::IVec2::ZERO).expect("a fortress");
+        let mut there = world_of(g.clone(), fortress, 2);
+        let seen = come(&mut there, fortress, SpawnLight::DAY, 40);
+        assert!(seen.contains("wither skeleton") || seen.contains("blaze"), "{seen:?}");
 
-    let at = g.nearest_bastion(glam::IVec2::ZERO).expect("a bastion");
-    let bastion = g.bastions_near(at, 32).remove(0);
-    let middle = (bastion.bounds.min + bastion.bounds.max) / 2;
-    let there = world(Biome::NetherWastes, middle, 3);
-    let ctx = ctx(middle, SpawnLight::DAY);
-    let mut e = Entities::new(8);
-    e.populate_bastions(1.0, &there, &ctx);
-    let residents = e.mobs.len();
-    let piglins = e.mobs.iter().filter(|m| matches!(m.kind, MobKind::Piglin | MobKind::PiglinBrute)).count();
-    assert!(piglins > 3, "{piglins} of {residents}");
-    e.mobs.clear();
-    e.populate_bastions(2.0, &there, &ctx);
-    assert!(e.mobs.is_empty(), "no second batch");
+        let at = g.nearest_bastion(glam::IVec2::ZERO).expect("a bastion");
+        let bastion = g.bastions_near(at, 32).remove(0);
+        let middle = (bastion.bounds.min + bastion.bounds.max) / 2;
+        let there = world_of(g.clone(), middle, 3);
+        let ctx = ctx(middle, SpawnLight::DAY);
+        let mut e = Entities::new(8);
+        e.populate_bastions(1.0, &there, &ctx);
+        let residents = e.mobs.len();
+        let piglins = e.mobs.iter().filter(|m| matches!(m.kind, MobKind::Piglin | MobKind::PiglinBrute)).count();
+        assert!(piglins > 3, "{piglins} of {residents}");
+        let folder = Folder::new("overworld-bastion");
+        e.mobs.clear();
+        let (mut there, mut e) = restart_on(&folder, &there, &e, g.clone());
+        load(&mut there, middle, &[bastion.bounds.min, middle, bastion.bounds.max]);
+        e.populate_bastions(2.0, &there, &ctx);
+        assert!(e.mobs.is_empty(), "no second batch");
+    }
 }
 
-/// An End city in an Overworld of `end_highlands`: a shulker to a marker
-/// and an elytra in its ship, as in the End, and once.
+/// An End city in an Overworld of `end_highlands`, flat too: a shulker to a
+/// marker and an elytra in its ship, as in the End, and once.
 #[test]
 fn an_end_city_in_the_overworld_has_its_shulkers() {
-    let g = generator(Biome::EndHighlands);
-    let cities = g.end_cities_near(glam::IVec2::splat(-3000), glam::IVec2::splat(3000));
-    let city = cities.iter().find(|c| c.elytra_frame.is_some()).expect("a city with a ship");
-    let frame = city.elytra_frame.unwrap().cell;
-    let near: Vec<IVec3> = city.sentries.iter().copied().filter(|s| (*s - frame).abs().max_element() <= 48).collect();
-    assert!(!near.is_empty());
-    let mut there = world(Biome::EndHighlands, frame, 2);
-    load(&mut there, frame, &near);
-    let mut e = Entities::new(SEED);
-    e.populate_end_cities(&there);
-    assert!(e.count(MobKind::Shulker) >= near.len(), "{} shulkers", e.count(MobKind::Shulker));
-    assert_eq!(e.decor.len(), 1, "the elytra's frame");
-    let folder = Folder::new("overworld-city");
-    e.mobs.clear();
-    e.decor.clear();
-    let (mut there, mut e) = restart_on(&folder, &there, &e, g.clone());
-    load(&mut there, frame, &near);
-    e.populate_end_cities(&there);
-    assert!(e.mobs.is_empty() && e.decor.is_empty(), "they came once");
+    for g in [generator(Biome::EndHighlands), flat("minecraft:bedrock,130*minecraft:end_stone;end_highlands")] {
+        let cities = g.end_cities_near(glam::IVec2::splat(-3000), glam::IVec2::splat(3000));
+        let city = cities.iter().find(|c| c.elytra_frame.is_some()).expect("a city with a ship");
+        let frame = city.elytra_frame.unwrap().cell;
+        let near: Vec<IVec3> =
+            city.sentries.iter().copied().filter(|s| (*s - frame).abs().max_element() <= 48).collect();
+        assert!(!near.is_empty());
+        let mut there = world_of(g.clone(), frame, 2);
+        load(&mut there, frame, &near);
+        let mut e = Entities::new(SEED);
+        e.populate_end_cities(&there);
+        assert!(e.count(MobKind::Shulker) >= near.len(), "{} shulkers", e.count(MobKind::Shulker));
+        assert_eq!(e.decor.len(), 1, "the elytra's frame");
+        let folder = Folder::new("overworld-city");
+        e.mobs.clear();
+        e.decor.clear();
+        let (mut there, mut e) = restart_on(&folder, &there, &e, g.clone());
+        load(&mut there, frame, &near);
+        e.populate_end_cities(&there);
+        assert!(e.mobs.is_empty() && e.decor.is_empty(), "they came once");
+    }
 }
 
 /// `EndSpikeFeature.placeSpike` puts a crystal on each pillar as the chunk

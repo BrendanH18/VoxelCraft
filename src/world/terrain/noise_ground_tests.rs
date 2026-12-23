@@ -87,8 +87,9 @@ fn villages_on_the_highest_land_have_ground_under_them() {
             }
         }
     }
-    // Pieces that would reach over the top of the world are left out.
-    assert!(held > 500 && open * 50 < held, "{open} of {} columns hang over air", held + open);
+    // Track 14 keeps a village's pieces inside the world, so the houses on
+    // the very top of this land are fewer than they were.
+    assert!(held > 900 && open * 50 < held, "{open} of {} columns hang over air", held + open);
 }
 
 /// Under the floor of the sea lies the biome's soil where the water is

@@ -985,7 +985,8 @@ impl Strongholds {
         let solid = |_: i32, _: i32, _: i32, _: i32| false;
         for sh in self.near(biomes, IVec2::new(base.x, base.z), IVec2::new(top.x, top.z)) {
             for piece in sh.pieces.iter().filter(|p| p.bounds.intersects(&chunk)) {
-                Paint { blocks: &mut *blocks, base, top, piece, open: &solid, pillar: Block::STONE_BRICKS }.piece();
+                Paint { blocks: &mut *blocks, base, top, piece, open: &solid, pillar: Block::STONE_BRICKS, floor: 1 }
+                    .piece();
             }
         }
     }
@@ -1555,7 +1556,8 @@ mod tests {
                 let size = top - base + IVec3::ONE;
                 let mut blocks = vec![AIR; (size.x * size.y * size.z) as usize];
                 let solid = |_: i32, _: i32, _: i32, _: i32| false;
-                Paint { blocks: &mut blocks, base, top, piece, open: &solid, pillar: Block::STONE_BRICKS }.piece();
+                Paint { blocks: &mut blocks, base, top, piece, open: &solid, pillar: Block::STONE_BRICKS, floor: 1 }
+                    .piece();
                 let count = |f: &dyn Fn(Block) -> bool| blocks.iter().filter(|&&b| f(b)).count();
                 let iron = count(&|b| matches!(redstone_blocks::component(b), Some(Component::IronDoor { .. })));
                 let buttons =
