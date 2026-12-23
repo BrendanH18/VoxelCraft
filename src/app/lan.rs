@@ -5123,6 +5123,8 @@ fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, generator: &Gener
 }
 
 #[cfg(test)]
+mod seam_tests;
+#[cfg(test)]
 mod spectator_tests;
 #[cfg(test)]
 mod view_tests;
