@@ -7182,6 +7182,75 @@
    ]
   },
   {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-game-tab",
+   "description": "Create New World's Game tab",
+   "args": [
+    "--open-menu",
+    "create"
+   ]
+  },
+  {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-world-tab",
+   "description": "Create New World's World tab",
+   "args": [
+    "--open-menu",
+    "create-world"
+   ]
+  },
+  {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-more-tab",
+   "description": "Create New World's More tab",
+   "args": [
+    "--open-menu",
+    "create-more"
+   ]
+  },
+  {
    "group": "atmosphere",
    "hud": false,
    "pose": [

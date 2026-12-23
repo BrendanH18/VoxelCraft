@@ -388,10 +388,10 @@ voxelcraft [options]
   --open-menu <m>   start with a menu open (screenshots): pause, options, skin, video,
                     sound, controls, mouse, keybinds, accessibility, chat, resourcepacks,
                     language, mods, mod (the first one's page), world or lan in a world; title,
-                    select, create, edit, recreate, backup, missing-mods, pack-error, multiplayer,
-                    direct or mods-differ on the title screens (edit, recreate, backup and
-                    missing-mods use --world's save, else the last played; pack-error and
-                    mods-differ show a sample)
+                    select, create, create-world, create-more, edit, recreate, backup, missing-mods,
+                    pack-error, multiplayer, direct or mods-differ on the title screens (edit,
+                    recreate, backup and missing-mods use --world's save, else the last played;
+                    pack-error and mods-differ show a sample)
   --open-block x,y,z  open the crafting table, furnace, chest, brewing stand,
                     enchanting table, anvil, smithing table or another
                     workstation, a lectern or a sign's editor after the scene's
@@ -835,7 +835,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--open-menu" => {
                 let m = value("--open-menu")?;
-                const MENUS: [&str; 30] = [
+                const MENUS: [&str; 32] = [
                     "pause",
                     "statistics",
                     "statistics_items",
@@ -858,6 +858,8 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     "title",
                     "select",
                     "create",
+                    "create-world",
+                    "create-more",
                     "edit",
                     "recreate",
                     "backup",

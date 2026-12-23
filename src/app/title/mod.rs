@@ -49,10 +49,12 @@ mod update;
 pub(in crate::app) mod worlds;
 
 /// `--open-menu` names that start on the title screens.
-pub(super) const TITLE_MENUS: [&str; 11] = [
+pub(super) const TITLE_MENUS: [&str; 13] = [
     "title",
     "select",
     "create",
+    "create-world",
+    "create-more",
     "edit",
     "recreate",
     "backup",
@@ -646,9 +648,9 @@ impl Title {
                     "file/garden: Unknown recipe ingredient garden:seed. Fix or remove the broken pack in datapacks and try again.",
                 ));
             }
-            "create" => {
+            "create" | "create-world" | "create-more" => {
                 self.show_select();
-                self.menus.open(create::CreateWorld::new());
+                self.menus.open(create::CreateWorld::for_capture(name));
             }
             "multiplayer" => self.show_multiplayer(),
             "mods-differ" => self.mods_differ(&mods_differ::sample()),

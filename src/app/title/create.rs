@@ -171,6 +171,18 @@ impl CreateWorld {
         }
     }
 
+    /// The screen as `--open-menu` names it: `create`, or with another tab
+    /// than Game open.
+    pub fn for_capture(menu: &str) -> Self {
+        let mut out = Self::new();
+        match menu {
+            "create-world" => out.tab = Tab::World,
+            "create-more" => out.tab = Tab::More,
+            _ => {}
+        }
+        out
+    }
+
     /// Java's Re-Create: the same name, seed, game mode (the world's
     /// default; Adventure and Spectator leave it at Survival), difficulty,
     /// Allow Cheats, world type, structures and bonus chest.
