@@ -126,8 +126,12 @@ impl Game {
                 );
             }
         }
-        // R16b: trial spawners' and vaults' client-tick hums.
-        self.particles.trial_ambience(&self.world, centers);
+        // `Level.tickBlockEntities`: they rest while the game is frozen.
+        let runs = self.tick_rate.runs_normally();
+        if runs {
+            // R16b: trial spawners' and vaults' client-tick hums.
+            self.particles.trial_ambience(&self.world, centers);
+        }
         // `NetherPortalBlock.animateTick`: `PORTAL_AMBIENT` at volume 0.5,
         // pitch 0.8 to 1.2.
         for pos in std::mem::take(&mut self.particles.portal_sounds) {
@@ -159,9 +163,11 @@ impl Game {
             let cue = voxelcraft::world::potent_sulfur::Cue::NoxiousGas;
             self.audio.play(crate::audio::Sound::Geyser(cue), Some(pos), 1.0, (1.0, 1.0));
         }
-        self.particles.block_entities(&self.world, centers, setting);
+        if runs {
+            self.particles.block_entities(&self.world, centers, setting);
+            self.particles.conduits(&self.world, &self.mobs.entities, centers, setting);
+        }
         self.particles.entities(&self.world, &self.mobs.entities, centers, setting);
-        self.particles.conduits(&self.world, &self.mobs.entities, centers, setting);
         // v1.14 Track 8: everyone's sprint dust; a guest's copy of another
         // player has no motion of its own, so theirs is how far they came.
         let spectator = voxelcraft::rules::GameMode::Spectator;

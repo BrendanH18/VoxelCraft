@@ -2021,6 +2021,9 @@ pub struct Entities {
     /// Seconds until each active spawner tries again (not saved, like a
     /// fresh Java spawner's short first delay).
     spawner_delays: rustc_hash::FxHashMap<IVec3, f32>,
+    /// The spawners that began a new wait since the last client tick
+    /// (`BaseSpawner.delay`'s block event), for the mobs drawn in them.
+    pub spawner_waits: Vec<IVec3>,
     spawn_timer: f64,
     spawn_ticks: u64,
     generation_populated: rustc_hash::FxHashSet<glam::IVec2>,
@@ -2268,6 +2271,7 @@ impl Entities {
             rng: Rng::new(seed ^ 0x6d6f_6273),
             pvp: false,
             spawner_delays: Default::default(),
+            spawner_waits: Vec::new(),
             spawn_timer: 0.0,
             spawn_ticks: 0,
             generation_populated: Default::default(),

@@ -423,10 +423,13 @@ fn a_saved_campfire_and_spawner_smoke_again_after_a_reload() {
     let mut g = Game::new();
     g.put(IVec3::ZERO, "campfire[lit=true]");
     g.put(IVec3::X * 3, "spawner");
+    assert!(g.world.set_spawner(P + IVec3::X * 3, voxelcraft::entity::MobKind::Zombie));
+    let cages = g.world.spawners_to_string();
     g.put(IVec3::X * -3, "vault[vault_state=active]");
     g.put(IVec3::Z * 3, "trial_spawner[trial_spawner_state=active]");
     let chunk = g.world.modified_chunks().into_iter().find(|(p, _)| *p == IVec3::new(0, 4, 0)).unwrap().1;
-    let g = Game::with(ChunkData::clone(&chunk));
+    let mut g = Game::with(ChunkData::clone(&chunk));
+    g.world.load_spawners(&cages);
     let mut ticking: Vec<IVec3> = g.world.client_ticking().map(|p| p - P).filter(|p| p.y == 0).collect();
     ticking.sort_by_key(|p| (p.x, p.z));
     assert_eq!(ticking, [IVec3::X * -3, IVec3::ZERO, IVec3::Z * 3, IVec3::X * 3]);

@@ -246,6 +246,7 @@ impl Entities {
             if spawned {
                 let next = self.rng.range(SPAWNER_DELAY.0, SPAWNER_DELAY.1);
                 self.spawner_delays.insert(cell, next);
+                self.spawner_waits.push(cell);
             }
         }
     }

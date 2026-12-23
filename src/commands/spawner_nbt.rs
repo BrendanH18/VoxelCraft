@@ -28,7 +28,7 @@ pub(super) fn wanted(data: &Compound) -> Result<Option<MobKind>, String> {
 
 impl BlockEntityNbt for Spawners {
     fn id(&self, world: &World, p: IVec3) -> Option<&'static str> {
-        (world.get_block(p) == Some(Block::SPAWNER) && world.spawner(p).is_some()).then_some("minecraft:mob_spawner")
+        (world.get_block(p) == Some(Block::SPAWNER)).then_some("minecraft:mob_spawner")
     }
 
     fn save(&self, world: &World, p: IVec3) -> Compound {

@@ -1,8 +1,10 @@
-//! What lies on a block, as a guest sees it: the food on its host's
-//! campfires, with the guest's windowless game joined over a socket.
+//! What lies on a block and what turns in one, as a guest sees it: the food
+//! on its host's campfires and the mobs in the spawners, with the guest's
+//! windowless game joined over a socket.
 
 use super::appearance_tests::{pair, send, settle};
 use super::*;
+use crate::entity::MobKind;
 use crate::item::Item;
 use crate::particles::{Kind, Setting, System};
 use crate::world::block::Facing;
@@ -101,6 +103,80 @@ fn a_guest_sees_the_food_it_puts_on_a_fire() {
     assert_eq!(cooking(&host), [None; 4], "done");
     assert!(cooking(&guest) == [None; 4] && drawn(&guest).is_empty());
     assert_eq!(smoke(&mut guest), 0);
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A cage put down new is empty for host and guest; the spawn egg the guest
+/// uses on it puts its mob there for both, which turns while the guest is
+/// within 16 blocks, faster as the spawn nears, and slows when one comes.
+#[test]
+fn a_guest_sees_the_mob_its_egg_puts_in_a_spawner() {
+    let (dir, mut host, mut guest) = facing("display-cage", Block::SPAWNER);
+    // Dungeons under them have theirs.
+    let of = |g: &Game| g.world.cage_displays().find(|&(p, ..)| p == CELL);
+    let shown = |g: &Game| of(g).map(|(_, kind, ..)| kind);
+    let drawn = |g: &Game| {
+        let mut out = crate::entity::model::EntityMesh::default();
+        crate::entity::model::build_spawner_displays(&g.world, AT, 1.0, 64.0, &mut out);
+        out.skinned().len() + out.boxes().len() + out.len()
+    };
+    let flames = |g: &mut Game| {
+        g.particles = System::new(3);
+        for _ in 0..10 {
+            g.particles.block_entities(&g.world, &[AT], Setting::All);
+        }
+        g.particles.pool.iter().filter(|p| p.style == Kind::Flame).count()
+    };
+    for g in [&mut host, &mut guest] {
+        assert!(shown(g).is_none() && drawn(g) == 0, "an empty cage");
+        assert_eq!(flames(g), 0);
+    }
+    let egg = voxelcraft::content::spawn_egg::egg(MobKind::Creeper).unwrap();
+    session(&mut host).inventory.slots[0] = Some(Stack::new(egg, 1));
+    step(&mut host, &mut guest);
+    click(&mut host, &mut guest);
+    for g in [&mut host, &mut guest] {
+        assert_eq!(shown(g), Some(MobKind::Creeper));
+        assert!(drawn(g) > 0);
+        assert_eq!(flames(g), 10);
+    }
+    // How far it turns in a tick of the guest's own.
+    let turned = |host: &mut Game, guest: &mut Game| {
+        guest.tick_cages();
+        let (_, _, before, after) = of(guest).unwrap();
+        send(host, guest);
+        after - before
+    };
+    host.world.cage_waits(CELL);
+    send(&mut host, &mut guest);
+    let slow = turned(&mut host, &mut guest);
+    assert!((slow - 1000.0 / 399.0).abs() < 1e-3, "200 ticks to go: {slow}");
+    for _ in 0..150 {
+        guest.tick_cages();
+    }
+    let fast = turned(&mut host, &mut guest);
+    assert!((fast - 1000.0 / 248.0).abs() < 1e-3, "48 to go: {fast}");
+    host.world.cage_waits(CELL);
+    send(&mut host, &mut guest);
+    assert!(turned(&mut host, &mut guest) < fast, "it starts waiting again");
+    session(&mut host).player.pos = AT + DVec3::X * 20.0;
+    send(&mut host, &mut guest);
+    assert_eq!(turned(&mut host, &mut guest), 0.0, "nobody near");
+    assert!(drawn(&guest) > 0, "it shows all the same");
+    // In a frozen game no block entity ticks.
+    guest.session.player.pos = AT;
+    let burning = |g: &mut Game| {
+        g.particles = System::new(3);
+        for _ in 0..10 {
+            g.tick_particles();
+        }
+        g.particles.pool.iter().filter(|p| p.style == Kind::Flame).count()
+    };
+    assert!(burning(&mut guest) > 0);
+    guest.tick_rate.set_frozen(true);
+    guest.tick_rate.tick();
+    assert_eq!(burning(&mut guest), 0, "frozen");
     drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);
 }

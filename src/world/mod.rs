@@ -668,6 +668,8 @@ pub struct World {
     utilities: utilities::State,
     /// Spawner cages and the mob each makes (see `spawner`).
     spawners: FxHashMap<IVec3, crate::entity::MobKind>,
+    /// How the mob drawn in each loaded cage turns; not saved.
+    cage_turns: FxHashMap<IVec3, spawner::Turn>,
     village_pois: FxHashMap<IVec3, Block>,
     navigation_updates: navigation::Updates,
     /// Changes whenever a column may have become ready for
@@ -1307,6 +1309,7 @@ impl World {
             wood: Default::default(),
             utilities: Default::default(),
             spawners: FxHashMap::default(),
+            cage_turns: FxHashMap::default(),
             village_pois: FxHashMap::default(),
             navigation_updates: navigation::Updates::default(),
             columns_changed: next_revision(),

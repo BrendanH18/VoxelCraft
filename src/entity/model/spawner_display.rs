@@ -1,7 +1,9 @@
 //! v1.0 second gap round R8b: a trial spawner's spinning display mob
 //! (`TrialSpawnerRenderer`, through `SpawnerRenderer.submitEntityInSpawner`):
 //! the mob its next spawn will make, drawn with its own model inside the
-//! cage, scaled to fit, turning as the spawner's `spin` says.
+//! cage, scaled to fit, turning as the spawner's `spin` says. v1.14, after
+//! its tracks: and an ordinary spawner's (`SpawnerRenderer`), which has no
+//! more to go by than the mob's kind.
 
 use super::*;
 use glam::Mat4;
@@ -25,7 +27,37 @@ pub fn display_transform(spin_degrees: f32, scale: f32) -> Mat4 {
         * Mat4::from_scale(Vec3::splat(scale))
 }
 
-/// Draws the display mob of every trial spawner within Java's 64 blocks
+/// What one spawner shows: the mob its next spawn will make.
+struct Shown {
+    cell: glam::IVec3,
+    kind: MobKind,
+    baby: bool,
+    size: Option<u8>,
+    o_spin: f64,
+    spin: f64,
+}
+
+/// Every loaded spawner that shows a mob, trial spawners first.
+fn shown(world: &crate::world::World) -> impl Iterator<Item = Shown> + '_ {
+    let trial = world.trial_spawner_displays().map(|(cell, potential, o_spin, spin)| Shown {
+        cell,
+        kind: potential.kind,
+        baby: potential.baby,
+        size: potential.size,
+        o_spin,
+        spin,
+    });
+    trial.chain(world.cage_displays().map(|(cell, kind, o_spin, spin)| Shown {
+        cell,
+        kind,
+        baby: false,
+        size: None,
+        o_spin,
+        spin,
+    }))
+}
+
+/// Draws the display mob of every spawner within Java's 64 blocks
 /// (`BlockEntityRenderer.shouldRender`), `alpha` of a tick on, lit as the
 /// spawner's cell is.
 pub fn build_spawner_displays(
@@ -36,15 +68,15 @@ pub fn build_spawner_displays(
     out: &mut EntityMesh,
 ) {
     let view = view.into();
-    for (p, potential, o_spin, spin) in world.trial_spawner_displays() {
+    for Shown { cell: p, kind, baby, size, o_spin, spin } in shown(world) {
         if !view.conduit(p.as_dvec3() + DVec3::splat(0.5), camera) {
             continue;
         }
         // The display entity, as `loadEntityRecursive` makes it from the
         // spawn data: Java's yaw 0 (facing south), not ticked.
-        let mut m = Mob::new(potential.kind, DVec3::ZERO, std::f32::consts::FRAC_PI_2);
-        m.baby = potential.baby;
-        if let Some(size) = potential.size {
+        let mut m = Mob::new(kind, DVec3::ZERO, std::f32::consts::FRAC_PI_2);
+        m.baby = baby;
+        if let Some(size) = size {
             m.set_size(size);
         }
         let cell = p.as_dvec3() + DVec3::splat(0.5);
@@ -72,6 +104,12 @@ pub fn build_spawner_displays(
         let from = out.translucent_mut().len();
         out.translucent_mut().extend(scratch.translucent().iter().copied().map(place));
         skins::blended::face_camera(&mut out.translucent_mut()[from..]);
+        // Blocks that are part of a mob (a snow golem's pumpkin). What it
+        // holds comes with spawning (`finalizeSpawn`), which a display
+        // entity never went through.
+        for h in scratch.held_items().iter().filter(|h| h.block.is_some()) {
+            out.push_held(HeldItemModel { transform: to_cell * h.transform, ..*h });
+        }
     }
 }
 
@@ -162,6 +200,45 @@ mod tests {
                 assert!((b - a).cross(c - a).dot(a) <= 0.0, "{camera}: turned from the camera");
             }
         }
+    }
+
+    /// An ordinary spawner shows the mob it will make next, any mob, in its
+    /// own model; one that has none shows nothing.
+    #[test]
+    fn an_ordinary_spawner_shows_its_mob_too() {
+        let generator = std::sync::Arc::new(crate::world::terrain::Generator::new(91));
+        let mut w = crate::world::World::new_headless(generator, Default::default(), 2);
+        w.load_test_column(glam::IVec2::ZERO, 63);
+        let p = glam::IVec3::new(8, 64, 8);
+        w.set_block(p, crate::world::block::Block::SPAWNER);
+        let camera = DVec3::new(8.5, 65.6, 12.5);
+        let draw = |w: &crate::world::World, camera: DVec3| {
+            let mut out = EntityMesh::default();
+            build_spawner_displays(w, camera, 0.5, 64.0, &mut out);
+            out
+        };
+        assert!(draw(&w, camera).expanded().is_empty(), "a new cage is empty");
+        for kind in MobKind::ALL {
+            assert!(w.set_spawner(p, kind));
+            let mesh = draw(&w, camera);
+            let cage = Vec3::new(8.5, 64.5, 8.5) - camera.as_vec3();
+            assert!(!mesh.expanded().is_empty(), "{kind:?}");
+            for v in mesh.expanded() {
+                let away = Vec3::from_array(v.pos) - cage;
+                // A happy ghast's or squid's arms may hang out of the cage, as in Java.
+                assert!(away.abs().max_element() < 1.6, "{kind:?}: {away} from the cage's middle");
+            }
+        }
+        w.set_spawner(p, MobKind::SnowGolem);
+        assert_eq!(draw(&w, camera).held_items().len(), 1, "with its pumpkin on");
+        // It turns: ten degrees a unit of `spin`.
+        w.set_spawner(p, MobKind::Creeper);
+        let still = draw(&w, camera).skinned()[0];
+        for _ in 0..4 {
+            w.tick_cages(|_| true);
+        }
+        assert_ne!(draw(&w, camera).skinned()[0].rows, still.rows);
+        assert!(draw(&w, camera + DVec3::X * 70.0).expanded().is_empty(), "past 64 blocks");
     }
 
     /// `extractSpawnerData`'s scale and `submitEntityInSpawner`'s pose: a

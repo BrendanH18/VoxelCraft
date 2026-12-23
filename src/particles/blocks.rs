@@ -504,7 +504,8 @@ impl System {
                     world.trial_vault(p).is_some_and(|v| v.display.is_some())
                 };
                 self.vault(p, ominous, display, setting);
-            } else if near(p, SPAWNER_RANGE) {
+            } else if near(p, SPAWNER_RANGE) && world.spawner(p).is_some() {
+                // `BaseSpawner.clientTick`: only with a mob to show.
                 let pos = p.as_dvec3() + super::types::random_vec(&mut self.rng);
                 self.add(Kind::Smoke, pos, DVec3::ZERO, setting);
                 self.add(Kind::Flame, pos, DVec3::ZERO, setting);
