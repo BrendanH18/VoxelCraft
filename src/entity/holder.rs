@@ -124,6 +124,7 @@ impl Entities {
             Key::Tnt(i) => self.tnt.get(i)?.uuid,
             Key::Crystal(i) => self.crystals.list.get(i)?.uuid,
             Key::Dragon => self.fight.as_ref()?.dragon.as_ref()?.uuid,
+            Key::Passing(_) => return None,
         })
     }
 
@@ -139,6 +140,7 @@ impl Entities {
             Key::Tnt(i) => &mut self.tnt.get_mut(i)?.uuid,
             Key::Crystal(i) => &mut self.crystals.list.get_mut(i)?.uuid,
             Key::Dragon => &mut self.fight.as_mut()?.dragon.as_mut()?.uuid,
+            Key::Passing(_) => return None,
         })
     }
 

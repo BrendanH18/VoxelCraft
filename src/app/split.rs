@@ -519,7 +519,9 @@ impl Game {
             let draw = atmosphere
                 .draw_distance(a.player.pos, self.world.render_distance())
                 .scaled(self.settings.entity_distance);
-            let models = self.block_models(scene.alpha, camera, &draw);
+            let through = super::spectator::watched(&a.session, &self.world, &self.mobs.entities)
+                .filter(|_| bot.camera.first_person());
+            let models = self.block_models(scene.alpha, camera, &draw, through);
             let spectates = a.session.mode == super::GameMode::Spectator;
             let highlight = a
                 .target(&self.world)
@@ -608,12 +610,11 @@ impl Game {
                 scene.caster_light(&self.settings, camera, self.renderer.sun_supported && self.dimension.has_sky());
             let visible = crate::render::pose_filter(forward, view_effect, fov_y, vp, caster_light);
             let sight = crate::entity::model::MobView { forward, visible: Some(&visible) };
-            let through = super::spectator::watched(&a.session, &self.mobs.entities);
-            self.mobs.entities.seen_through = through.filter(|_| bot.camera.first_person());
+            self.mobs.entities.seen_through = through;
             self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, scene.alpha);
             // v0.18 Track 6: ground shadows, for the players drawn in this view too.
             let bodies = others.iter().filter(|o| !o.2.ghost).map(|o| o.1);
-            let mut casters = super::shadow_casters(&self.world, bodies, scene.alpha);
+            let mut casters = super::shadow_casters(&self.world, bodies, scene.alpha, through);
             if !bot.camera.first_person() && super::casts_shadow(&a.vitals, a.mode) {
                 casters.push(voxelcraft::entity::shadow::player(feet));
             }
@@ -775,7 +776,7 @@ impl Game {
                 // Controller players' screens are in-game panels: no blur.
                 blur: 0,
                 ui_under_blur: 0,
-                spectator_effect: super::spectator::effect_of(&a.session, &self.mobs.entities)
+                spectator_effect: super::spectator::effect_of(&a.session, &self.world, &self.mobs.entities)
                     .filter(|_| bot.camera.first_person()),
             };
             atmosphere.apply(&mut params);

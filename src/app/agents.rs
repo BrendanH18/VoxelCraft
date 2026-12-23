@@ -788,7 +788,7 @@ impl Game {
             if bot.agent.session.camera.is_some() {
                 let sneaking = bot.agent.session.player.sneaking || bot.agent.movement_input().descend;
                 let find = |id| watched.iter().find(|w| w.0 == id).map(|w| w.1);
-                bot.agent.session.follow_camera(&self.mobs.entities, find, sneaking);
+                bot.agent.session.follow_camera(&self.world, &self.mobs.entities, find, sneaking);
             }
             bot.agent.session.protected_spawn = self.spawn_protection_for(name);
             bot.agent.tick_rules(&mut self.world, &mut self.mobs.entities, self.difficulty, &self.gamerules);

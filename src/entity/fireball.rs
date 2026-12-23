@@ -46,6 +46,9 @@ pub struct Fireball {
     /// v1.0 second gap round R8b: ticks until it can use a portal again
     /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
     pub portal_cooldown: u16,
+    /// What a spectator watching it knows it by ([`super::targets::Watch`]).
+    /// Not saved.
+    pub(super) watch: u32,
 }
 
 impl Fireball {
@@ -79,6 +82,7 @@ impl Fireball {
             owner: s::read_owner(&v["owner"]),
             struck: None,
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
+            watch: super::targets::next_watch(),
         })
     }
 
@@ -101,6 +105,7 @@ impl Fireball {
             owner: None,
             struck: None,
             portal_cooldown: 0,
+            watch: super::targets::next_watch(),
         }
     }
 

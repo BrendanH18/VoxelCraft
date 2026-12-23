@@ -6,7 +6,7 @@ use super::{Server, Target};
 use crate::entity::mounts::MOB_VEHICLE;
 use crate::entity::targets::Key;
 use crate::rules::GameMode;
-use crate::spectating::{Seen, seen};
+use crate::spectating::{Seen, placement, seen};
 
 impl Server<'_> {
     /// `ServerPlayer.setCamera`'s way to follow `t` from here on.
@@ -24,16 +24,16 @@ impl Server<'_> {
             // was made with.
             _ => {
                 self.holder_name_given(t);
-                let entities = &*self.levels[l].entities;
-                match entities.target_uuid(key).filter(|u| u.is_some()) {
+                let level = &self.levels[l];
+                match level.entities.target_uuid(key).filter(|u| u.is_some()) {
                     Some(id) => Some(Camera::Holder(id)),
-                    None => entities.watch_of(key).map(Camera::Watch),
+                    None => level.entities.watch_of(level.world.falling_blocks(), key).map(Camera::Watch),
                 }
             }
         }
     }
 
-    /// `handleAttack` for a spectator: player `i` sees through the entity
+    /// `handleSpectatorAction`: player `i` sees through the entity
     /// its crosshair is on. True if there was one.
     pub fn spectator_click(&mut self, i: usize) -> bool {
         let Some(level) = self.player_level(i) else { return false };
@@ -47,12 +47,15 @@ impl Server<'_> {
         let others = others.map(|j| (j, &*self.players[j].session));
         let here = &self.levels[level];
         let Some(found) = seen(here.world, here.entities, me, others) else { return false };
-        let target = match found {
-            Seen::Player(j) => Target::Player(j),
-            Seen::Entity(key) => Target::Entity(level, key),
+        let (target, pos) = match found {
+            Seen::Player(j) => (Target::Player(j), self.players[j].session.player.pos),
+            Seen::Entity(key) => {
+                let Some(at) = placement(here.world, here.entities, key) else { return false };
+                (Target::Entity(level, key), at.pos)
+            }
         };
         // `isWithinBounds`: nothing beyond the world border.
-        if !self.levels[level].world.border.contains_block(self.placement(target).pos.floor().as_ivec3()) {
+        if !here.world.border.contains_block(pos.floor().as_ivec3()) {
             return false;
         }
         self.players[i].session.camera = self.camera_on(target);

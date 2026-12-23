@@ -41,6 +41,9 @@ pub struct FallingBlock {
     /// ticks), saved as Java's `Time` (the fifth number of its
     /// `falling_motion` entry, while it is above 0).
     pub(super) time: u32,
+    /// What a spectator watching it knows it by
+    /// ([`crate::entity::targets::Watch`]). Not saved.
+    pub(crate) watch: u32,
 }
 
 impl FallingBlock {
@@ -63,6 +66,7 @@ impl FallingBlock {
             portal_cooldown: 0,
             resting: false,
             time: 0,
+            watch: crate::entity::targets::next_watch(),
         }
     }
 

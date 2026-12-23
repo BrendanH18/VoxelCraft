@@ -474,5 +474,6 @@ fn a_camera_crosses_the_wire() {
 }
 
 mod opens;
+mod passing;
 mod portals;
 mod sight;

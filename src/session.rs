@@ -300,6 +300,7 @@ impl PlayerSession {
     /// leaves Spectator mode. `players` finds another player.
     pub fn follow_camera(
         &mut self,
+        world: &crate::world::World,
         entities: &crate::entity::Entities,
         players: impl Fn(PlayerId) -> Option<crate::spectating::Watched>,
         sneaking: bool,
@@ -320,10 +321,10 @@ impl PlayerSession {
                 self.player.spectated_player = Some(w.view);
                 ((w.feet, w.look), Some(w.eye_height))
             }),
-            _ => camera.key(entities).and_then(|k| {
-                let at = entities.target_placement(k)?;
+            _ => camera.key(world, entities).and_then(|k| {
+                let at = crate::spectating::placement(world, entities, k)?;
                 // v1.14 Track 9: along a mob's head, as Java's camera looks.
-                let look = crate::spectating::view_rotation(entities, k, 1.0)?;
+                let look = crate::spectating::view_rotation(world, entities, k, 1.0)?;
                 Some(((at.pos, look), Some(at.eye_height)))
             }),
         };

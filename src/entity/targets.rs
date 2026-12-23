@@ -11,8 +11,10 @@
 
 use glam::{DVec3, IVec3};
 
+use super::passing::Passing;
 use super::{Entities, Mob, MobKind, decor, tags::Tags, trident::Owner};
 use crate::simulation::damage::Cause;
+use crate::world::falling::FallingBlock;
 
 /// One loaded entity, by its list and place.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -28,6 +30,9 @@ pub enum Key {
     Crystal(usize),
     /// The End fight's dragon.
     Dragon,
+    /// v1.14 leftovers: what only a spectator's crosshair finds, which
+    /// [`Entities::targets`] doesn't list; [`crate::spectating`] places it.
+    Passing(Passing),
 }
 
 /// Where an entity is and how it looks.
@@ -40,9 +45,14 @@ pub struct Placement {
     pub eye_height: f64,
 }
 
-fn boxed(pos: DVec3, width: f64, height: f64) -> (DVec3, DVec3) {
+pub(super) fn boxed(pos: DVec3, width: f64, height: f64) -> (DVec3, DVec3) {
     let half = DVec3::new(width / 2.0, 0.0, width / 2.0);
     (pos - half, pos + half + DVec3::Y * height)
+}
+
+pub(super) fn dragon_placement(d: &super::dragon::Dragon) -> Placement {
+    let rotation = [f64::from(d.yaw), 0.0];
+    Placement { pos: d.pos, rotation, aabb: boxed(d.pos, 16.0, 8.0), eye_height: 6.8 }
 }
 
 /// A Java id as its English name would read (`ender_pearl`: Ender Pearl).
@@ -74,36 +84,56 @@ pub enum Watch {
     /// An end crystal's own id.
     Crystal(u32),
     Dragon,
+    /// A [`Passing`] entity's number.
+    Passing(u32),
+    /// The id of a dragon no fight owns.
+    WildDragon(u32),
+    /// On a LAN guest, whose copies are made anew with every snapshot: a
+    /// place in this one's lists.
+    Place(Key),
 }
 
-/// The next arrow's, trident's or primed TNT's [`Watch`] number. It is
-/// never saved and nothing in the simulation reads it.
+/// The next arrow's, trident's, primed TNT's or passing entity's [`Watch`]
+/// number. It is never saved and nothing in the simulation reads it.
 pub(crate) fn next_watch() -> u32 {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Entities {
-    /// What to follow `key`'s entity by, when it keeps no UUID.
-    pub fn watch_of(&self, key: Key) -> Option<Watch> {
+    /// What to follow `key`'s entity by, when it keeps no UUID; `falling` is
+    /// the world's falling blocks.
+    pub fn watch_of(&self, falling: &[FallingBlock], key: Key) -> Option<Watch> {
         Some(match key {
             Key::Arrow(i) => Watch::Arrow(self.arrows.get(i)?.watch),
             Key::Trident(i) => Watch::Trident(self.tridents.get(i)?.watch),
             Key::Tnt(i) => Watch::Tnt(self.tnt.get(i)?.watch),
             Key::Crystal(i) => Watch::Crystal(self.crystals.list.get(i)?.id),
             Key::Dragon => Watch::Dragon,
+            Key::Passing(p) => match p {
+                Passing::Dragon(_) => Watch::WildDragon(self.sight(falling, p)?.number),
+                _ => Watch::Passing(self.sight(falling, p)?.number),
+            },
             Key::Mob(_) | Key::Item(_) | Key::Orb(_) | Key::Cart(_) | Key::Decor(_) => return None,
         })
     }
 
     /// Where the watched entity is in its list now, while it is loaded.
-    pub fn find_watch(&self, watch: Watch) -> Option<Key> {
+    pub fn find_watch(&self, falling: &[FallingBlock], watch: Watch) -> Option<Key> {
+        let numbered = |number: u32, dragon: bool| {
+            let same = |&p: &Passing| matches!(p, Passing::Dragon(_)) == dragon;
+            let known = |&p: &Passing| self.sight(falling, p).is_some_and(|s| s.number == number);
+            self.passing(falling).filter(same).find(known).map(Key::Passing)
+        };
         match watch {
             Watch::Arrow(w) => self.arrows.iter().position(|a| a.watch == w).map(Key::Arrow),
             Watch::Trident(w) => self.tridents.iter().position(|t| t.watch == w).map(Key::Trident),
             Watch::Tnt(w) => self.tnt.iter().position(|t| t.watch == w).map(Key::Tnt),
             Watch::Crystal(id) => self.crystals.list.iter().position(|c| c.id == id).map(Key::Crystal),
             Watch::Dragon => Some(Key::Dragon),
+            Watch::Passing(number) => numbered(number, false),
+            Watch::WildDragon(id) => numbered(id, true),
+            Watch::Place(key) => Some(key),
         }
     }
 
@@ -176,11 +206,9 @@ impl Entities {
                 let e = self.crystals.list.get(i)?;
                 Placement { pos: e.pos, rotation: [0.0; 2], aabb: e.aabb(), eye_height: 1.7 }
             }
-            Key::Dragon => {
-                let d = self.fight.as_ref()?.dragon.as_ref()?;
-                let rotation = [f64::from(d.yaw), 0.0];
-                Placement { pos: d.pos, rotation, aabb: boxed(d.pos, 16.0, 8.0), eye_height: 6.8 }
-            }
+            Key::Dragon => dragon_placement(self.fight.as_ref()?.dragon.as_ref()?),
+            // [`crate::spectating::placement`]: one may be the world's.
+            Key::Passing(_) => return None,
         })
     }
 
@@ -213,6 +241,7 @@ impl Entities {
             Key::Tnt(_) => "tnt".into(),
             Key::Crystal(_) => "end_crystal".into(),
             Key::Dragon => "ender_dragon".into(),
+            Key::Passing(_) => String::new(),
         }
     }
 
@@ -252,6 +281,7 @@ impl Entities {
             Key::Tnt(i) => self.tnt.get(i).map(|e| e.tags),
             Key::Crystal(i) => self.crystals.list.get(i).map(|e| e.tags),
             Key::Dragon => self.fight.as_ref()?.dragon.as_ref().map(|d| d.tags),
+            Key::Passing(_) => None,
         }
     }
 
@@ -267,6 +297,7 @@ impl Entities {
             Key::Tnt(i) => self.tnt.get_mut(i).map(|e| &mut e.tags),
             Key::Crystal(i) => self.crystals.list.get_mut(i).map(|e| &mut e.tags),
             Key::Dragon => self.fight.as_mut()?.dragon.as_mut().map(|d| &mut d.tags),
+            Key::Passing(_) => None,
         }
     }
 
@@ -338,6 +369,7 @@ impl Entities {
                     (d.pos, d.previous_pos) = (pos, pos);
                 }
             }
+            Key::Passing(_) => {}
         }
     }
 

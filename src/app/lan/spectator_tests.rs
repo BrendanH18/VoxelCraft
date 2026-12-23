@@ -415,3 +415,66 @@ fn a_guests_screen_is_bare() {
     drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Through what has no number to go by: the guest finds its own copy of it,
+/// by kind and place, so its view leaves that one out and moves with it.
+#[test]
+fn a_guest_sees_through_what_flies_and_falls() {
+    use crate::world::block::Block;
+    use voxelcraft::entity::fireball::Fireball;
+    use voxelcraft::entity::passing::Passing;
+    use voxelcraft::entity::targets::{Key, Watch};
+    use voxelcraft::entity::tnt::PrimedTnt;
+
+    let (dir, mut host, mut guest) = spectator("passing");
+    let at = AT + DVec3::new(2.0, 1.2, 0.0);
+    let up = DVec3::Y * 9.0;
+    for key in [Key::Tnt(1), Key::Crystal(1), Key::Passing(Passing::Fireball(1)), Key::Passing(Passing::Falling(1))] {
+        let e = &mut host.mobs.entities;
+        match key {
+            Key::Tnt(_) => e.tnt.extend([at + up, at].map(|p| PrimedTnt::new(p, DVec3::ZERO, 60.0))),
+            Key::Crystal(_) => {
+                for p in [at + up, at] {
+                    e.crystals.spawn(p, None, true, false);
+                }
+            }
+            Key::Passing(Passing::Fireball(_)) => {
+                e.fireballs.extend([at + up, at].map(|p| Fireball::large(p, DVec3::X)));
+            }
+            // By its corner.
+            _ => {
+                let corner = at - DVec3::new(0.5, 0.0, 0.5);
+                let fall = |p| (Block::SAND, p, p - DVec3::Y * 0.2);
+                host.world.set_falling_replica([corner + up, corner].map(fall));
+            }
+        }
+        host.agents.players.get_mut("Alex").unwrap().agent.session.player.pos = AT;
+        send(&mut host, &mut guest);
+        (guest.session.player.yaw, guest.session.player.pitch) = (0.0, 0.0);
+        guest.press(A::Attack);
+        settle(&mut host, &mut guest);
+        host.drive_lan(0.05);
+        host.tick_agents();
+        send(&mut host, &mut guest);
+        assert_eq!(guest.session.camera, Some(Camera::Watch(Watch::Place(key))));
+        assert_eq!(guest.hide_seen_through(), Some(key), "its view leaves it out");
+        let (there, here) = (&alex(&host).player, &guest.session.player);
+        assert!(here.pos.distance(there.pos) < 1e-6 && here.pos != AT, "{key:?}: {}", here.pos);
+        assert_eq!(here.eye(), there.eye());
+        if key == Key::Passing(Passing::Falling(1)) {
+            let feet = guest.view_eye(0.5) - DVec3::Y * guest.session.player.eye_height();
+            assert!(feet.distance(here.pos - DVec3::Y * 0.1) < 1e-6, "between the ticks: {feet} by {}", here.pos);
+        }
+
+        let e = &mut host.mobs.entities;
+        e.tnt.clear();
+        e.crystals.list.clear();
+        e.fireballs.clear();
+        host.world.set_falling_replica([]);
+        host.tick_agents();
+        send(&mut host, &mut guest);
+        assert_eq!((alex(&host).camera, guest.session.camera), (None, None), "{key:?}: gone");
+    }
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}

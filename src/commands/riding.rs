@@ -21,11 +21,13 @@ use crate::entity::mounts::MOB_VEHICLE;
 use crate::entity::targets::{Key, Watch};
 use crate::entity::{Entities, MobKind, PlayerId};
 use crate::rules::GameMode;
+use crate::world::World;
 
 /// What a spectator watches: a player, or a vehicle id (a cart's or boat's
 /// id, or a mob's uid with [`MOB_VEHICLE`]); v1.8 Track 6: an item, orb or
 /// decoration by UUID, or an arrow, trident, primed TNT, end crystal or the
-/// dragon by its [`Watch`] (none of them keeps a UUID).
+/// dragon by its [`Watch`] (none of them keeps a UUID); v1.14 leftovers: or
+/// anything else a crosshair finds ([`crate::entity::passing`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Camera {
     Player(PlayerId),
@@ -38,14 +40,16 @@ pub enum Camera {
 
 impl Camera {
     /// The entity it is on, or `None` for a player and one that is gone.
-    pub fn key(self, entities: &Entities) -> Option<Key> {
+    pub fn key(self, world: &World, entities: &Entities) -> Option<Key> {
         let key = match self {
             Camera::Player(_) => None,
             Camera::Entity(id) => entities.vehicle_key(id),
             Camera::Holder(id) => entities.find_uuid(id),
-            Camera::Watch(w) => entities.find_watch(w),
+            Camera::Watch(w) => entities.find_watch(world.falling_blocks(), w),
         };
-        key.filter(|&k| entities.target_alive(k))
+        // `LivingEntity.isAlive`: not through its last flight either.
+        let dead = |k| k == Key::Dragon && entities.target_health(k).is_some_and(|h| h.0 <= 0.0);
+        key.filter(|&k| entities.target_alive(k) && !dead(k))
     }
 }
 

@@ -414,7 +414,7 @@ impl Game {
                 let bot = agents.players.values().find(|b| b.id == id && b.active)?;
                 Some(voxelcraft::spectating::Watched::of(&bot.agent.session, bot.agent.selected))
             };
-            self.session.follow_camera(&self.mobs.entities, others, input.descend);
+            self.session.follow_camera(&self.world, &self.mobs.entities, others, input.descend);
         }
         // v1.14 Track 9: `LocalPlayer.isControlledCamera`: the keys move
         // nobody while the view is another's.

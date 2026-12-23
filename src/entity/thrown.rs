@@ -247,6 +247,9 @@ pub struct Thrown {
     /// v1.0 final Track F2: ticks until it can use a portal again
     /// (`Entity.portalCooldown`; not saved).
     pub portal_cooldown: u16,
+    /// What a spectator watching it knows it by ([`super::targets::Watch`]).
+    /// Not saved.
+    pub(super) watch: u32,
 }
 
 impl Thrown {
@@ -289,6 +292,7 @@ impl Thrown {
         let pos = s::read_v3(&v["pos"])?;
         Some(Self {
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
+            watch: super::targets::next_watch(),
             kind: Kind::from_id(v["kind"].as_u64()?)?,
             owner: s::player_of(s::read_owner(&v["owner"])),
             shooter: v["shooter"].as_u64().and_then(|u| u32::try_from(u).ok()),
@@ -306,6 +310,7 @@ impl Thrown {
     pub(super) fn replica(kind: Kind, pos: DVec3, previous_pos: DVec3) -> Self {
         Self {
             portal_cooldown: 0,
+            watch: super::targets::next_watch(),
             kind,
             owner: None,
             shooter: None,
@@ -328,6 +333,7 @@ impl Thrown {
         let dir = aim.normalize_or(DVec3::X) + DVec3::new(wobble(), wobble(), wobble()) * 0.1;
         Self {
             portal_cooldown: 0,
+            watch: super::targets::next_watch(),
             kind: Kind::LlamaSpit,
             owner: None,
             shooter: Some(shooter),
@@ -354,6 +360,7 @@ impl Thrown {
         let aim = d + DVec3::new(gauss(), gauss(), gauss()) * 0.0075 * inaccuracy;
         Self {
             portal_cooldown: 0,
+            watch: super::targets::next_watch(),
             kind: Kind::BreezeWindCharge,
             owner: None,
             shooter: Some(shooter),
@@ -377,6 +384,7 @@ impl Thrown {
             let pos = eye - DVec3::Y * 0.1;
             return Self {
                 portal_cooldown: 0,
+                watch: super::targets::next_watch(),
                 kind,
                 owner: Some(owner),
                 shooter: None,
@@ -394,6 +402,7 @@ impl Thrown {
         let pos = eye - DVec3::Y * 0.1;
         Self {
             portal_cooldown: 0,
+            watch: super::targets::next_watch(),
             kind,
             owner: Some(owner),
             shooter: None,
@@ -413,6 +422,7 @@ impl Thrown {
         let vel = shot_movement(step, power, uncertainty, rng) * 20.0;
         Self {
             portal_cooldown: 0,
+            watch: super::targets::next_watch(),
             kind,
             owner: None,
             shooter: None,

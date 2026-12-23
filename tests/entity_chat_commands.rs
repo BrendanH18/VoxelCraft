@@ -266,11 +266,11 @@ fn spectate_follows_an_entity() {
     assert_eq!(g.ok("spectate @e[type=pig,limit=1]"), "Now spectating Pig");
     assert!(matches!(g.ada().camera, Some(Camera::Entity(_))));
     let pig = g.mob(MobKind::Pig).pos;
-    let (entities, session) = (&g.entities, &mut g.players[0].1);
-    session.follow_camera(entities, |_| None, false);
+    let (world, entities, session) = (&g.world, &g.entities, &mut g.players[0].1);
+    session.follow_camera(world, entities, |_| None, false);
     assert_eq!(session.player.pos, pig);
     // Sneaking leaves the camera.
-    session.follow_camera(entities, |_| None, true);
+    session.follow_camera(world, entities, |_| None, true);
     assert!(session.camera.is_none());
     assert_eq!(g.err("spectate Ada Bo"), "Bo is not in spectator mode");
     g.players[1].1.mode = GameMode::Spectator;

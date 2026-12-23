@@ -9,11 +9,22 @@ use glam::{DVec3, IVec3, Quat, Vec3};
 use super::crystal::Crystals;
 use super::dragon::{DEATH_TICKS, Dragon, DragonFireball, Fight, Phase, Wild};
 use super::model::{Cuboid, EntityMesh, EntityVertex, Flight, HISTORY, Rgb, build_dragon, cube, push_cuboid};
+use super::passing::Passing;
+use super::targets::Key;
 
 /// v0.16 Track G: End crystals in any dimension, their bedrock plates and
-/// their beams (the respawn ritual's, `EndCrystalRenderer`).
-pub fn build_crystals(crystals: &Crystals, camera: DVec3, time: f32, alpha: f64, out: &mut EntityMesh) {
-    for c in &crystals.list {
+/// their beams (the respawn ritual's, `EndCrystalRenderer`), but for the one
+/// the view is `through`.
+pub fn build_crystals(
+    crystals: &Crystals,
+    through: Option<Key>,
+    camera: DVec3,
+    time: f32,
+    alpha: f64,
+    out: &mut EntityMesh,
+) {
+    let drawn = crystals.list.iter().enumerate().filter(|&(i, _)| through != Some(Key::Crystal(i)));
+    for (_, c) in drawn {
         let center = crystal_center(c, alpha);
         crystal(out, (center - camera).as_vec3(), c.age as f32 + alpha as f32, c.id as usize);
         if c.show_bottom {
@@ -33,8 +44,16 @@ fn plate(out: &mut EntityMesh, rel: Vec3) {
 }
 
 /// Healing beams, the dragon, its fireballs and breath.
-pub fn build_fight(fight: &Fight, crystals: &Crystals, camera: DVec3, time: f32, alpha: f64, out: &mut EntityMesh) {
-    if let Some(d) = &fight.dragon {
+pub fn build_fight(
+    fight: &Fight,
+    crystals: &Crystals,
+    through: Option<Key>,
+    camera: DVec3,
+    time: f32,
+    alpha: f64,
+    out: &mut EntityMesh,
+) {
+    if let Some(d) = fight.dragon.as_ref().filter(|_| through != Some(Key::Dragon)) {
         dragon(d, fight.podium, crystals, camera, time, alpha, out);
     }
     build_fireballs(&fight.fireballs, camera, time, alpha, out);
@@ -148,8 +167,17 @@ impl TexturedBeam {
 }
 
 /// v1.0 Track 7: the dragons no fight owns, drawn like the fight's.
-pub fn build_wild(wild: &Wild, crystals: &Crystals, camera: DVec3, time: f32, alpha: f64, out: &mut EntityMesh) {
-    for w in &wild.dragons {
+pub fn build_wild(
+    wild: &Wild,
+    crystals: &Crystals,
+    through: Option<Key>,
+    camera: DVec3,
+    time: f32,
+    alpha: f64,
+    out: &mut EntityMesh,
+) {
+    let undrawn = |i: usize| through == Some(Key::Passing(Passing::Dragon(i)));
+    for (_, w) in wild.dragons.iter().enumerate().filter(|&(i, _)| !undrawn(i)) {
         // `EndPodiumFeature.getLocation` of a dragon with no fight.
         dragon(&w.dragon, IVec3::ZERO, crystals, camera, time, alpha, out);
     }

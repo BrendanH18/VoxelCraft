@@ -218,6 +218,9 @@ pub struct Bullet {
     /// v1.0 second gap round R8b: ticks until it can use a portal again
     /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
     pub portal_cooldown: u16,
+    /// What a spectator watching it knows it by ([`super::targets::Watch`]).
+    /// Not saved.
+    pub(super) watch: u32,
     /// v1.0 second gap round R8c: its move ended inside a portal it may
     /// use. v1.2 Track 4 (GEN-04c): the portal and its entry cell, which
     /// the game takes it through later in the same tick
@@ -226,7 +229,7 @@ pub struct Bullet {
 }
 
 /// `EntityTypes.SHULKER_BULLET`: 0.3125 square (v1.0 second gap round R8c).
-const BULLET_SIZE: f64 = 0.3125;
+pub(super) const BULLET_SIZE: f64 = 0.3125;
 
 /// Seconds a bullet may fly before it is dropped (it has no lifetime in
 /// Java, but a target-less bullet falls until it hits something).
@@ -254,6 +257,7 @@ impl Bullet {
             carry: 0.0,
             age: 0,
             portal_cooldown: 0,
+            watch: super::targets::next_watch(),
             portal_bound: None,
         }
     }
@@ -352,6 +356,7 @@ impl Bullet {
             carry: 0.0,
             age: 0,
             portal_cooldown: 0,
+            watch: super::targets::next_watch(),
             portal_bound: None,
         };
         b.select_next(w, Some(avoid), Some(target_at), rng);
@@ -398,6 +403,7 @@ impl Bullet {
             carry: 0.0,
             age: v["age"].as_u64().and_then(|a| u32::try_from(a).ok()).unwrap_or(0),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
+            watch: super::targets::next_watch(),
             portal_bound: None,
         })
     }
