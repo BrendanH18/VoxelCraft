@@ -32,7 +32,7 @@ fn named(id: &str) -> Block {
 }
 
 fn item(id: &str) -> Item {
-    Item::from_name(&id.replace('_', " ")).unwrap_or_else(|| panic!("{id}"))
+    voxelcraft::java_registry::item(id, "").unwrap_or_else(|| panic!("{id}"))
 }
 
 fn empty() -> World {

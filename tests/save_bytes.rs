@@ -23,17 +23,24 @@ fn hash(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3))
 }
 
-/// A chunk of every drawn state with an id in `ids`, over and over.
+/// Block states since v1.14, which no earlier world holds.
+const LATER: std::ops::Range<usize> = 32550..32765;
+
+/// The drawn states with an id in `ids` that v1.12 had.
+fn states(ids: std::ops::Range<usize>) -> impl Iterator<Item = Block> {
+    ids.filter(|id| !LATER.contains(id)).map(|id| Block(id as u16)).filter(|b| b.kind() != RenderKind::Invisible)
+}
+
+/// A chunk of every state of [`states`], over and over.
 fn chunk(ids: std::ops::Range<usize>) -> Arc<ChunkData> {
-    let states: Vec<Block> = ids.map(|id| Block(id as u16)).filter(|b| b.kind() != RenderKind::Invisible).collect();
+    let states: Vec<Block> = states(ids).collect();
     let cells: Vec<Block> = (0..32 * 32 * 32).map(|i| states[i / 3 % states.len()]).collect();
     Arc::new(ChunkData::from_dense(cells.into_boxed_slice().try_into().unwrap()))
 }
 
 /// The game's own items as they were in v1.12, with every block's.
 fn items() -> Vec<Item> {
-    let blocks = (0..STATE_CAPACITY).map(|id| Block(id as u16)).filter(|b| b.kind() != RenderKind::Invisible);
-    Item::all_items().chain(blocks.map(Item::from_block)).collect()
+    Item::all_items().chain(states(0..STATE_CAPACITY).map(Item::from_block)).collect()
 }
 
 #[test]
