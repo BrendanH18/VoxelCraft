@@ -91,10 +91,12 @@ impl World {
     pub(super) fn drawn_through(&mut self, through: Option<Key>) -> [usize; 3] {
         let e = &mut self.game.mobs.entities;
         e.seen_through = through;
-        let mesh = e.mesh(&self.game.world.maps, HOST, Vec3::X, 100.0, 0.0, 1.0);
+        // From over 3.5 blocks: nearer, Java hides what was just thrown.
+        let camera = HOST - DVec3::X * 2.0;
+        let mesh = e.mesh(&self.game.world.maps, camera, Vec3::X, 100.0, 0.0, 1.0);
         let entities = mesh.boxes().len() + mesh.skinned().len() + mesh.expanded().len() + mesh.translucent().len();
         let distance = voxelcraft::entity::draw_distance::DrawDistance::fog_only(64.0);
-        let blocks = self.game.block_models(1.0, HOST, &distance, through).len();
+        let blocks = self.game.block_models(1.0, camera, &distance, through).len();
         let casters = crate::app::shadow_casters(&self.game.world, std::iter::empty(), 1.0, through);
         [entities, blocks, casters.len()]
     }
@@ -147,6 +149,24 @@ fn a_click_sees_through_whatever_the_crosshair_stops_at() {
             assert_eq!(w.session(seat).camera, None, "{seat} {key:?}: gone");
         }
     }
+}
+
+/// `LevelRenderer.extractVisibleEntities`: what a frame holds is drawn with
+/// the frame, so neither shows in the view from it.
+#[test]
+fn a_frame_seen_through_takes_its_item_along() {
+    use voxelcraft::item::Item;
+    let mut w = World::new("frame");
+    let e = &mut w.game.mobs.entities;
+    e.mobs.clear();
+    let wall = (HOST + DVec3::new(3.0, 1.0, 0.0)).floor().as_ivec3();
+    assert!(w.game.world.set_block(wall, Block::STONE));
+    let others = w.drawn_through(None);
+    let sword = Item::from_name("diamond sword");
+    w.game.place_scripted_decor(wall, IVec3::NEG_X, Item::ITEM_FRAME, sword);
+    let all = w.drawn_through(None);
+    assert_eq!((all[0] > others[0], all[1]), (true, others[1] + 1), "the frame and its item");
+    assert_eq!(w.drawn_through(Some(Key::Decor(0))), others);
 }
 
 /// `Entity.isPickable` and `Projectile.getPickRadius`: a crosshair passes

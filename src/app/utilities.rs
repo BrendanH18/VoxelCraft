@@ -6,6 +6,7 @@ use glam::{DVec3, IVec3};
 use super::Game;
 use crate::audio::{Audio, SoundSource, sounds::Sound};
 use voxelcraft::entity::decor;
+use voxelcraft::entity::targets::Key;
 use voxelcraft::world::utilities::interact::Effect;
 
 /// The sound of a utility block use, in Java's `BLOCKS` source
@@ -93,11 +94,13 @@ pub(super) fn decor_feedback(audio: &mut Audio, at: DVec3, effect: decor::Effect
 impl Game {
     /// Items in item frames, as free-standing block models: a small block,
     /// or the item's icon flat in the frame. Only frames `view` draws from
-    /// `camera` show their item (Java draws it with the frame).
+    /// `camera` show their item (Java draws it with the frame), and not the
+    /// one the view is `through`.
     pub(super) fn decor_models<'a>(
         &'a self,
         camera: DVec3,
         view: &'a voxelcraft::entity::draw_distance::DrawDistance,
+        through: Option<Key>,
     ) -> impl Iterator<Item = crate::render::BlockModel> + 'a {
         // A filled map whose data exists is drawn as its image instead
         // (`entity::decor`), as Java's renderer does.
@@ -105,7 +108,7 @@ impl Game {
         let shows_map = move |s: &voxelcraft::inventory::Stack| {
             voxelcraft::world::maps::has_map_id(s) && s.map_id.is_some_and(|id| maps.maps.contains_key(&id))
         };
-        decor::framed_items(&self.mobs.entities.decor, camera, view).filter(move |f| !shows_map(&f.2)).map(
+        decor::framed_items(&self.mobs.entities.decor, camera, view, through).filter(move |f| !shows_map(&f.2)).map(
             move |(centre, orient, stack, sky, torch)| {
                 // v1.8 Track 3: a resource pack's model for a framed stack
                 // (`ItemFrameRenderer`: `fixed`, held by the frame).

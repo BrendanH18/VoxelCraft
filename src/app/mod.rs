@@ -4020,7 +4020,7 @@ impl Game {
             .chain(self.lid_models(alpha))
             .chain(self.bell_models(alpha))
             .chain(self.pot_wobble_models(alpha))
-            .chain(self.decor_models(camera, view))
+            .chain(self.decor_models(camera, view, through))
             .collect()
     }
 }
