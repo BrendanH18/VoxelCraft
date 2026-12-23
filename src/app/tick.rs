@@ -236,7 +236,9 @@ impl Game {
         // while the game is frozen (`isEntityFrozen`, `runsNormally`).
         if !runs {
             // `entityManager.tick` runs in a frozen game as well: entities
-            // leave with their chunks and come back with them.
+            // leave with their chunks and come back with them. Those made
+            // meanwhile get their numbers, by which guests know them.
+            self.mobs.entities.ensure_mob_ids();
             self.mobs.entities.sync_chunk_entities(&mut self.world);
             self.tick_particles();
             return;

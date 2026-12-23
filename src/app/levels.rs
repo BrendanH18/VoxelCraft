@@ -424,6 +424,7 @@ impl Game {
                 self.tick_level_players(dt);
             }
             // As the host's level: `entityManager.tick` runs all the same.
+            self.mobs.entities.ensure_mob_ids();
             self.mobs.entities.sync_chunk_entities(&mut self.world);
             return;
         }

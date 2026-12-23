@@ -835,8 +835,11 @@ impl Game {
         if let Some(notice) = load_notice {
             game.report_load_damage(&notice);
         }
-        game.settle_bonus_chest();
-        game.set_up_debug_world(existing.is_none());
+        // A LAN guest gets the host's world for this one.
+        if args.join.is_none() {
+            game.settle_bonus_chest();
+            game.set_up_debug_world(existing.is_none());
+        }
         game
     }
 }
