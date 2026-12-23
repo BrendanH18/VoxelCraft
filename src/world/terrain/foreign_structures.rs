@@ -13,7 +13,7 @@ use glam::{DVec3, IVec2, IVec3};
 
 use super::{Biome, Generation, Generator};
 use crate::world::block::Block;
-use crate::world::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME, WORLD_MAX_Y, WORLD_MIN_Y, index};
+use crate::world::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME, ChunkData, WORLD_MAX_Y, WORLD_MIN_Y, index};
 use crate::world::end::java_spikes;
 use crate::world::end_city::{Cities, City, Terrain};
 use crate::world::fortress::{Feature, Fortresses};
@@ -21,6 +21,8 @@ use crate::world::nether_biome::NetherBiome;
 use crate::world::nether_fossil::{FossilLand, NetherFossils, dried_ghast};
 use crate::world::structure::{Bounds, Rng};
 use crate::world::world_type::{StructureSet, StructureSets};
+use rustc_hash::FxHashMap;
+use std::cell::RefCell;
 use std::sync::Arc;
 
 /// The other dimensions' structures an Overworld has. All empty unless its
@@ -65,10 +67,13 @@ impl FossilLand for Generator {
         // `below_top` 2 of the 384 blocks `WorldGenerationContext` counts up
         // from the generator's lowest: a flat world's begin at 0.
         let top = rng.range(32, (self.lowest_y() + WORLD_MAX_Y - WORLD_MIN_Y - 3) as u32) as i32;
+        // `NoiseColumn.isSolid`: anything but air and the fluids' own blocks,
+        // so seagrass or a coral laid as a layer too.
         let column = self.structure_column(at.x, at.y);
+        let solid = |b: Block| !matches!(b, Block::AIR | Block::WATER | Block::LAVA);
         (self.sea_level()..top)
             .rev()
-            .find(|&y| column.get(y + 1) == Block::AIR && column.get(y).is_solid())
+            .find(|&y| column.get(y + 1) == Block::AIR && solid(column.get(y)))
             .filter(|&y| y > self.sea_level())
     }
 }
@@ -178,22 +183,39 @@ impl Generator {
         }
     }
 
+    /// The chunk at `cpos` as the fortresses' step finds it, for their
+    /// pillars: with what the steps before it stand on the land or cut into
+    /// it, the bastions and ruined portals among it.
+    fn land_before_fortresses(&self, cpos: IVec3) -> Box<[Block; CHUNK_VOLUME]> {
+        let base = cpos * CHUNK_SIZE_I;
+        let mut blocks = ChunkData::new_dense(Block::AIR);
+        if self.flat.is_some() {
+            self.portal_terrain(cpos).copy_row(0, &mut blocks[..]);
+        } else {
+            blocks.copy_from_slice(&self.carved_chunk(cpos)[..]);
+            self.foreign_features(&mut blocks, base);
+            self.paint_foreign_surface(&mut blocks, base);
+        }
+        self.ruined_portals.paint(self, &mut blocks, base);
+        blocks
+    }
+
     /// The fortresses and fossils in the chunk at `base`, of a later step
     /// (`UNDERGROUND_DECORATION`).
     pub(super) fn paint_foreign_underground(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
         let Structures { fortresses, fossils, .. } = &self.foreign_structures;
         if let Some(fortresses) = fortresses {
             // `StructurePiece.fillColumnDown` looks at the land as it is; a
-            // pillar from a chunk above asks for the carved land between.
+            // pillar from a chunk above asks for what stands between.
+            let above = RefCell::new(FxHashMap::<IVec3, Box<[Block; CHUNK_VOLUME]>>::default());
             let open = |x: i32, z: i32, top: i32, bottom: i32| {
                 (bottom..=top).rev().all(|y| {
-                    if let Some(flat) = &self.flat {
-                        let b = flat.layer(y);
-                        return b == Block::AIR || b.is_fluid();
-                    }
                     let p = IVec3::new(x, y, z);
                     let l = p.rem_euclid(IVec3::splat(CHUNK_SIZE_I)).as_usizevec3();
-                    let b = self.carved_chunk(p.div_euclid(IVec3::splat(CHUNK_SIZE_I)))[index(l.x, l.y, l.z)];
+                    let cpos = p.div_euclid(IVec3::splat(CHUNK_SIZE_I));
+                    let mut above = above.borrow_mut();
+                    let land = above.entry(cpos).or_insert_with(|| self.land_before_fortresses(cpos));
+                    let b = land[index(l.x, l.y, l.z)];
                     b == Block::AIR || b.is_fluid()
                 })
             };

@@ -476,6 +476,54 @@ fn a_nether_biomes_overworld_has_the_nethers_structures() {
     assert_eq!(off.ruined_portals.nearest(&off, IVec3::ZERO, 10), None);
 }
 
+/// `StructurePiece.fillColumnDown` over a cave: every chunk a fortress's
+/// pillar passes through agrees on where it ends, on the basalt a soul sand
+/// valley or basalt deltas put in the cave too. Each column is compared with
+/// one painted in a single piece.
+#[test]
+fn a_fortress_pillar_ends_in_one_place_across_chunks() {
+    // Up to y 127, over any fortress.
+    let rows = -2..4;
+    for biome in [Biome::SoulSandValley, Biome::BasaltDeltas] {
+        let g = built(biome);
+        let fortresses = g.fortresses().unwrap();
+        let mut crossing = 0;
+        let regions = (-2..2).flat_map(|z| (-2..2).map(move |x| IVec2::new(x, z)));
+        for fortress in regions.filter_map(|r| fortresses.get(r)).take(3) {
+            let (lo, hi) = (chunk_of(fortress.bounds.min), chunk_of(fortress.bounds.max));
+            for (x, z) in (lo.z..=hi.z).flat_map(|z| (lo.x..=hi.x).map(move |x| (x, z))) {
+                let mut whole = vec![Block::AIR; CHUNK_VOLUME * rows.len()];
+                for (y, cells) in rows.clone().zip(whole.as_chunks_mut::<CHUNK_VOLUME>().0) {
+                    let c = IVec3::new(x, y, z);
+                    g.portal_terrain(c).copy_row(0, &mut cells[..]);
+                    g.ruined_portals.paint(&g, cells, c * CHUNK_SIZE_I);
+                }
+                let base = IVec3::new(x, rows.start, z) * CHUNK_SIZE_I;
+                let top = base + IVec3::new(CHUNK_SIZE_I, CHUNK_SIZE_I * rows.len() as i32, CHUNK_SIZE_I) - 1;
+                fortresses.paint_box(&mut whole, base, top, &|_, _, _, _| unreachable!("the column is whole"));
+                for (y, cells) in rows.clone().zip(whole.as_chunks::<CHUNK_VOLUME>().0) {
+                    let c = IVec3::new(x, y, z);
+                    let bricks = |b: Block| b == Block::NETHER_BRICKS;
+                    // Fossils come after the fortresses.
+                    let bones = |b: Block| b.name().starts_with("bone block");
+                    let (mut i, mut wrong) = (0, Vec::new());
+                    g.generate(c).for_each_block(|b| {
+                        let l = IVec3::new(i as i32 % 32, i as i32 / 1024, i as i32 / 32 % 32);
+                        if bricks(b) != bricks(cells[i]) && !bones(b) {
+                            wrong.push((c * CHUNK_SIZE_I + l, b.name(), cells[i].name()));
+                        }
+                        crossing += u32::from(l.y == 31 && y < 1 && bricks(b));
+                        i += 1;
+                    });
+                    assert!(wrong.is_empty(), "{biome:?}: {} in {c}: {:?}", wrong.len(), wrong.first());
+                }
+            }
+        }
+        println!("{biome:?}: {crossing} pillars cross a chunk border");
+        assert!(crossing > 20, "{biome:?}: {crossing}");
+    }
+}
+
 /// `has_structure/end_city` is `end_highlands` and `end_midlands`: cities of
 /// the End's places, on the Overworld's ground.
 #[test]

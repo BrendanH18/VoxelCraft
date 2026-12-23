@@ -475,3 +475,89 @@ fn features_run_before_or_after_the_structures() {
         assert_eq!((count(Pass::Early), count(Pass::Late)), (early, late), "{biome}");
     }
 }
+
+/// `StructurePiece.fillColumnDown` goes down a whole column of the world, and
+/// the chunks a pillar passes through agree on where it ends: on the ground,
+/// on a ruined portal under the fortress, or on a basalt pillar's side in a
+/// cave. Each column is compared with one painted in a single piece.
+#[test]
+fn a_pillar_ends_in_one_place_across_chunks() {
+    let mut met = 0;
+    for land in [
+        "minecraft:bedrock,92*minecraft:netherrack",
+        "minecraft:bedrock,94*minecraft:netherrack",
+        "minecraft:bedrock,60*minecraft:netherrack,80*minecraft:air,20*minecraft:netherrack",
+    ] {
+        let sets = Some(StructureSets::of(&[StructureSet::NetherComplexes, StructureSet::RuinedPortals]));
+        let settings = FlatSettings { structures: sets, ..grown_on(&format!("{land};soul_sand_valley")) };
+        let g = generator(SEED, settings);
+        let (flat, fortresses) = (g.flat.as_ref().unwrap(), g.fortresses().unwrap());
+        for fortress in (-4..4).flat_map(|z| (-4..4).map(move |x| IVec2::new(x, z))).filter_map(|r| fortresses.get(r)) {
+            let (lo, hi) = (chunk_of(fortress.bounds.min), chunk_of(fortress.bounds.max));
+            let columns = (lo.z..=hi.z).flat_map(|z| (lo.x..=hi.x).map(move |x| IVec2::new(x, z)));
+            for column in columns {
+                let base = IVec3::new(column.x * CHUNK_SIZE_I, WORLD_MIN_Y, column.y * CHUNK_SIZE_I);
+                let portal = g.ruined_portals.start(column.div_euclid(IVec2::splat(20)));
+                let portal = (portal * JAVA_CHUNK).div_euclid(IVec2::splat(CHUNK_SIZE_I));
+                let caves = land.contains("air");
+                if !caves && (portal - column).abs().max_element() > 1 {
+                    continue;
+                }
+                let mut whole = vec![Block::AIR; CHUNK_VOLUME * ROWS];
+                for (row, cells) in whole.as_chunks_mut::<CHUNK_VOLUME>().0.iter_mut().enumerate() {
+                    let c = IVec3::new(column.x, row_y(row) / CHUNK_SIZE_I, column.y);
+                    cells.copy_from_slice(&dense(&g.flat_ground(flat, c, false, false))[..]);
+                    g.ruined_portals.paint(&g, cells, c * CHUNK_SIZE_I);
+                }
+                let before = whole.clone();
+                let top = base + IVec3::new(CHUNK_SIZE_I - 1, WORLD_MAX_Y - WORLD_MIN_Y - 1, CHUNK_SIZE_I - 1);
+                fortresses.paint_box(&mut whole, base, top, &|_, _, _, _| unreachable!("the column is whole"));
+                met += u32::from(whole != before);
+                let made = g.flat_ground_column(flat, column);
+                for (i, &b) in whole.iter().enumerate().skip(AREA) {
+                    let l =
+                        IVec3::new((i % CHUNK_SIZE) as i32, (i / AREA) as i32, (i / CHUNK_SIZE % CHUNK_SIZE) as i32);
+                    let own = made.get(l.x as usize, WORLD_MIN_Y + l.y, l.z as usize);
+                    assert_eq!(own.name(), b.name(), "{land} at {}", base + l);
+                }
+            }
+        }
+    }
+    println!("{met} columns");
+    assert!(met > 20, "{met}");
+}
+
+/// `NetherFossilStructure` lies a fossil on the highest layer of the land that
+/// is neither air nor a fluid's own block: on seagrass or a coral too, which
+/// hold water, but not on what Java lays last. The heights are the jar's.
+#[test]
+fn fossils_lie_on_any_layer_but_a_fluid() {
+    for (top, y) in [
+        ("netherrack", Some(57)),
+        ("seagrass", Some(57)),
+        ("kelp", Some(57)),
+        ("tube_coral", Some(57)),
+        ("sea_pickle", Some(57)),
+        ("oak_leaves", Some(57)),
+        ("oak_slab", Some(57)),
+        ("glass", Some(57)),
+        ("cobweb", Some(56)),
+        ("crimson_roots", Some(56)),
+        ("water", None),
+        ("lava", None),
+    ] {
+        let land = format!("minecraft:bedrock,120*minecraft:netherrack,minecraft:{top};soul_sand_valley");
+        let sets = Some(StructureSets::of(&[StructureSet::NetherFossils]));
+        let g = generator(SEED, FlatSettings { structures: sets, ..grown_on(&land) });
+        let fossils = g.foreign_structures.fossils.as_ref().unwrap();
+        let found: Vec<i32> = (-6..6)
+            .flat_map(|z| (-6..6).map(move |x| IVec2::new(x, z)))
+            .filter_map(|r| fossils.get(&g, r))
+            .map(|f| f.origin.y)
+            .collect();
+        assert!(found.iter().all(|&f| Some(f) == y), "{top}: {found:?}");
+        // One in fourteen starts looking under the land's top.
+        assert!(if y.is_some() { found.len() > 100 } else { found.is_empty() }, "{top}: {}", found.len());
+        assert_eq!(g.nearest_nether_fossil(IVec2::ZERO, 1600).map(|p| p.y), y, "{top}");
+    }
+}
