@@ -373,10 +373,13 @@ binary framing:
   animation clock and light. It also carries the active appearance fields,
   including a cold strider's coat and shiver, a piglin's hands and pose,
   conversion shake, an enderman's carried block and raised head, and a mount's
-  coat, gear, leather horse armor dye, reins, tail and jump charge. The
-  next pose clears any of these fields it omits. The larger look supplies
-  a salmon's size, a tropical fish's variety, a glow squid's dark time, an
-  axolotl playing dead and a turtle's eggs (v1.14, optional keys), and
+  coat, gear, leather horse armor dye, reins, tail and jump charge. Since
+  v1.14 it says whether an axolotl, turtle, chicken, parrot, bee or rabbit is
+  on the ground (`ground`), and carries a frog's croak, leap or tongue
+  (`pose`), a pufferfish's `puff`, a glow squid's `dark` ticks and an axolotl
+  playing `dead`. The next pose clears any of these fields it omits. The
+  larger look supplies a salmon's size, a tropical fish's variety and a
+  turtle's eggs (v1.14, optional keys), and
   the name, lead, collar, wool, profession, mount health and other equipment
   on first sight, after a level or mob kind change and once a second.
   The host sends the stride at the same times and while hurt. Guests
