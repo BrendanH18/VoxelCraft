@@ -144,11 +144,16 @@ const TRIDENT_IN_HAND: [Element; 5] = {
         [Some(side), Some(side), Some(end), Some(end), Some(side), Some(side)]
     }
     const SPIKE: [Option<[f32; 4]>; 6] = all([6., 0., 7., 4.], [6., 0., 7., 1.]);
+    /// `faces` without the one that lies against the base, which Java culls.
+    const fn against_base(mut faces: [Option<[f32; 4]>; 6], face: usize) -> [Option<[f32; 4]>; 6] {
+        faces[face] = None;
+        faces
+    }
     [
-        ([-0.5, -27., -0.5], [0.5, -2., 0.5], all([0., 0., 1., 16.], [0., 0., 1., 1.])),
+        ([-0.5, -27., -0.5], [0.5, -2., 0.5], against_base(all([0., 0., 1., 16.], [0., 0., 1., 1.]), 2)),
         ([-1.5, -2., -0.5], [1.5, 0., 0.5], all([2., 0., 5., 2.], [2., 0., 5., 1.])),
         ([-2.5, -1., -0.5], [-1.5, 3., 0.5], SPIKE),
-        ([-0.5, 0., -0.5], [0.5, 4., 0.5], SPIKE),
+        ([-0.5, 0., -0.5], [0.5, 4., 0.5], against_base(SPIKE, 3)),
         ([1.5, -1., -0.5], [2.5, 3., 0.5], SPIKE),
     ]
 };
@@ -659,6 +664,23 @@ mod tests {
             assert!(mesh.lowest(Context::Ground).abs() < 0.5, "{item:?}");
         }
         assert!(mesh(&Stack::new(Item::STICK, 1)).is_none());
+    }
+
+    /// Nothing is culled in a hand, so where the near plane cuts a raised
+    /// trident's shaft open, its end would show through the head it meets.
+    #[test]
+    fn no_face_of_a_trident_in_hand_lies_against_another() {
+        let quads = in_hand_mesh(&Stack::new(crate::weapons::TRIDENT, 1)).unwrap().quads;
+        let bounds = |q: &Quad| {
+            let from = q.corners.into_iter().reduce(Vec3::min).unwrap();
+            (from, q.corners.into_iter().reduce(Vec3::max).unwrap())
+        };
+        for (i, a) in quads.iter().enumerate() {
+            for b in quads.iter().filter(|b| b.normal == -a.normal) {
+                let ((a0, a1), (b0, b1)) = (bounds(a), bounds(b));
+                assert!(!(a0.cmpge(b0).all() && a1.cmple(b1).all()), "face {i}: {a0} to {a1}");
+            }
+        }
     }
 
     /// A face whose corners share one line of its picture shows noise: which
