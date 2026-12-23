@@ -1327,6 +1327,12 @@ impl Player {
         }
     }
 
+    /// `Entity.getOnPosLegacy`: the block that holds the feet up, whose
+    /// `stepOn` runs, even with the body's middle over its edge.
+    pub fn on_pos_legacy<W: BlockSource + ?Sized>(&self, world: &W) -> IVec3 {
+        self.on_pos(world, 0.2)
+    }
+
     /// `getBlockPosBelowThatAffectsMyMovement`.
     fn block_below_affecting_movement<W: BlockSource + ?Sized>(&self, world: &W) -> IVec3 {
         self.on_pos(world, 0.500001)

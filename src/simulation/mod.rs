@@ -397,7 +397,11 @@ pub fn player_environment(player: &Player, world: &World, moved: f64) -> Env {
     let cauldron = world.cauldron_contents_around(player.pos, max.y);
     // v1.14 Track 3: `Entity.isAffectedByBlocks`: a spectator passes
     // through them all.
-    let contact = if player.noclip { hazards::Contact::default() } else { hazards::touching(world, min, max) };
+    let contact = if player.noclip {
+        hazards::Contact::default()
+    } else {
+        hazards::touching_or_met(world, min, max, &player.swept_blocks)
+    };
     Env {
         y: player.pos.y,
         on_ground: player.on_ground,
@@ -413,7 +417,7 @@ pub fn player_environment(player: &Player, world: &World, moved: f64) -> Env {
         on_magma: player.on_ground
             && !player.sneaking
             && player.vehicle.is_none()
-            && hazards::hot_floor(world, player.pos),
+            && hazards::hot_floor(world, player.on_pos_legacy(world)),
         on_honey: player.on_honey(world),
         on_slime: player.on_slime(world),
         campfire: contact.campfire,

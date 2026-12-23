@@ -2049,15 +2049,17 @@ impl super::Entities {
             // `AbstractMinecart.tick` and `AbstractBoat`'s `Entity.baseTick`:
             // `checkBelowWorld` discards a vehicle, dropping nothing.
             let void = physics::below_world(world, self.minecarts[i].pos);
-            // v1.14 Track 3: `applyEffectsFromBlocks` after the move: a
-            // cactus's 1 damage counts ten towards the 40 that break a
-            // vehicle (`VehicleEntity.hurtServer`).
+            // v1.14 Track 3: `applyEffectsFromBlocks`, which a boat runs
+            // twice a tick (`AbstractBoat.tick`) and so does a cart
+            // (`AbstractMinecart.move` and `OldMinecartBehavior.tick`). Each
+            // time a cactus's 1 damage counts ten towards the 40 that break
+            // a vehicle (`VehicleEntity.hurtServer`).
             let (min, max) = self.minecarts[i].aabb();
             let pricked = self.minecarts[i].kind.cushion().is_none()
                 && !void
                 && crate::world::hazards::touching(world, min, max).cactus;
             if pricked {
-                self.minecarts[i].damage += 10.0;
+                self.minecarts[i].damage += 20.0;
             }
             let moving = self.minecarts[i].vel.with_y(0.0).length_squared() >= 0.01;
             if pricked && self.minecarts[i].damage > 40.0 && self.minecarts[i].kind.boat().is_none() {

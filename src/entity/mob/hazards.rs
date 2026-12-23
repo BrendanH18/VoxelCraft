@@ -21,7 +21,9 @@
 //! - Cobwebs (`WebBlock.entityInside`, `Entity.makeStuckInBlock`): a mob
 //!   inside one moves (0.25, 0.05, 0.25) of its motion, or (0.5, 0.25, 0.5)
 //!   under Weaving, its motion stops and its fall is forgotten. Spiders
-//!   (`Spider.makeStuckInBlock`) and the Wither aren't held.
+//!   (`Spider.makeStuckInBlock`) and the Wither aren't held. v1.14 Track 3:
+//!   a sweet berry bush does the same with (0.8, 0.75, 0.8), but not to
+//!   foxes and bees.
 //! - v1.14 Track 3: the void, a suffocating block round the eyes, and the
 //!   blocks that hurt by touch (`world::hazards`; [`Mob::touch_hazards`]).
 //! - Sun protection (`Mob.burnUndead`): an undead mob with anything on its
@@ -165,6 +167,13 @@ pub fn web_multiplier(weaving: bool) -> DVec3 {
     }
 }
 
+fn berry_bush(b: Block) -> bool {
+    crate::world::overworld_blocks::berry_age(b).is_some()
+}
+
+/// `SweetBerryBushBlock.entityInside`'s speed multiplier.
+const BUSH_MULTIPLIER: DVec3 = DVec3::new(0.8_f32 as f64, 0.75, 0.8_f32 as f64);
+
 impl Mob {
     /// Damage of a known type: armor, Protection and the type's own
     /// protection enchantments see it.
@@ -179,6 +188,12 @@ impl Mob {
     /// (`Fox.isSleeping`).
     fn asleep(&self) -> bool {
         self.villager.as_ref().is_some_and(|v| v.sleeping) || self.animal.as_ref().is_some_and(|a| a.sleeping)
+    }
+
+    /// `Cat.isSteppingCarefully` and `Ocelot`'s: while they crouch (stalking,
+    /// or shy of a player with food).
+    fn steps_carefully(&self) -> bool {
+        self.feline_pose().0
     }
 
     /// v1.14 Track 3: what the world does to a living body after the tick's
@@ -210,7 +225,12 @@ impl Mob {
         let fire_proof = self.fire_immune()
             || self.effects.has(Effect::FireResistance)
             || crate::enchant::armor_level(&self.worn_stacks(), crate::enchant::Enchantment::FrostWalker) > 0;
-        if self.alive() && self.on_ground && self.riding.is_none() && !fire_proof && hazards::hot_floor(world, self.pos)
+        if self.alive()
+            && self.on_ground
+            && self.riding.is_none()
+            && !fire_proof
+            && !self.steps_carefully()
+            && hazards::hot_floor(world, self.on_pos_legacy(world))
         {
             self.touch_hurt(1.0, Cause::HOT_FLOOR, rng);
         }
@@ -244,13 +264,19 @@ impl Mob {
         }
     }
 
-    /// The cobweb hold on this move, if the mob is inside one.
-    pub(super) fn web_hold<W: BlockSource + ?Sized>(&self, world: &W) -> Option<DVec3> {
-        if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider | MobKind::Wither) {
+    /// `Entity.makeStuckInBlock`: the hold on this move of the cobweb or
+    /// berry bush the mob is inside, if any. Spiders pass through webs
+    /// (`Spider.makeStuckInBlock`), foxes and bees through bushes
+    /// (`SweetBerryBushBlock.entityInside`), the Wither through both.
+    pub(super) fn stuck_hold<W: BlockSource + ?Sized>(&self, world: &W) -> Option<DVec3> {
+        let inside = |test: fn(Block) -> bool| physics::touches_block(world, self.pos, self.shape(), test);
+        if self.kind == MobKind::Wither || !inside(|b| b == Block::COBWEB || berry_bush(b)) {
             return None;
         }
-        physics::touches_block(world, self.pos, self.shape(), |b| b == Block::COBWEB)
-            .then(|| web_multiplier(self.effects.has(crate::simulation::effects::Effect::Weaving)))
+        if !matches!(self.kind, MobKind::Spider | MobKind::CaveSpider) && inside(|b| b == Block::COBWEB) {
+            return Some(web_multiplier(self.effects.has(crate::simulation::effects::Effect::Weaving)));
+        }
+        (!matches!(self.kind, MobKind::Fox | MobKind::Bee) && inside(berry_bush)).then_some(BUSH_MULTIPLIER)
     }
 
     /// `checkFallDamage` after a move from `from_y`: the fall grows, resets
@@ -272,6 +298,12 @@ impl Mob {
         if self.in_water || through_water || climbing || slow_falling {
             self.fall_distance = 0.0;
         } else {
+            // v1.14 Track 3: `applyEffectsFromBlocks` asks the blocks the
+            // mob is in before it adds the move: a cobweb or a berry bush
+            // forgets the fall down to it.
+            if self.fall_distance > 0.0 && self.stuck_hold(world).is_some() {
+                self.fall_distance = 0.0;
+            }
             self.fall_distance += (from_y - self.pos.y).max(0.0);
         }
         // v1.9 Track 6: Java 26.4's `getFallDistanceMultiplier`, 0.5 in lava

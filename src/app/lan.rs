@@ -1418,11 +1418,7 @@ impl Game {
                         if !self.agents.players.contains_key(&name) {
                             // v1.11 Track 0: a dedicated server's new player
                             // starts at the world spawn (`PlayerSpawnFinder`).
-                            let start = if self.has_host() {
-                                self.session.player.pos + DVec3::new(2.0, 0.0, 0.0)
-                            } else {
-                                self.world_spawn_point()
-                            };
+                            let start = if self.has_host() { self.beside_host() } else { self.world_spawn_point() };
                             let mut a = Agent::new(start);
                             a.set_mode(self.lan.mode);
                             if a.creative {

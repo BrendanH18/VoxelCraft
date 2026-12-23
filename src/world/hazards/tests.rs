@@ -151,12 +151,3 @@ fn touching_a_plant_or_a_fire_names_it() {
     // `0.003F` along an axis is the least that pricks.
     assert!(pricks(0.0031) && !pricks(0.0029) && !pricks(0.0));
 }
-
-#[test]
-fn a_magma_block_is_hot_two_tenths_under_the_feet() {
-    let world = alone(Block::MAGMA);
-    assert!(hot_floor(&world, point(0.5, 1.0, 0.5)));
-    assert!(hot_floor(&world, point(0.5, 1.19, 0.5)), "a carpet over it");
-    assert!(!hot_floor(&world, point(0.5, 1.21, 0.5)));
-    assert!(!hot_floor(&world, point(1.1, 1.0, 0.5)), "only the block under the middle");
-}

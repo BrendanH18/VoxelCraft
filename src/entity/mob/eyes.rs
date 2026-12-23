@@ -212,6 +212,10 @@ impl Mob {
                     .map_or(0.0, |s| s.amount);
                 return adult(self.kind) * (1.0 + lift);
             }
+            // `Goat.LONG_JUMPING_DIMENSIONS`, the adult's times 0.7.
+            MobKind::Goat if self.goat_long_jumping() => {
+                return adult(self.kind) * 0.7 * if baby { 0.5 } else { 1.0 };
+            }
             _ => {}
         }
         if baby { baby_eye(self.kind) } else { adult(self.kind) }
@@ -234,6 +238,22 @@ mod tests {
         assert!(close(baby_eye(MobKind::Horse), 1.064));
         assert!(close(baby_eye(MobKind::Turtle), 0.102));
         assert!(close(adult(MobKind::Spider), 0.65));
+    }
+
+    /// v1.14 Track 3: eyes over the box would be in any ceiling the body
+    /// bumps into, and smother it there.
+    #[test]
+    fn nobodys_eyes_are_over_its_box() {
+        for kind in MobKind::ALL {
+            for baby in [false, true] {
+                let mut m = Mob::new(kind, glam::DVec3::ZERO, 0.0);
+                m.baby = baby;
+                // `Sheep.BABY_DIMENSIONS`: 0.65 high, eyes at 0.65625.
+                let over = if kind == MobKind::Sheep && baby { 0.00625 } else { 0.0 };
+                let (eyes, top) = (m.eye_height(), m.shape().height);
+                assert!(eyes <= top + over + 1.0e-6, "{kind:?}, baby {baby}: {eyes} of {top}");
+            }
+        }
     }
 
     /// v1.0 gap Track 2e: each kind's `BABY_DIMENSIONS` (26.3 server jar).

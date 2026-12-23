@@ -10,6 +10,7 @@ use std::sync::Arc;
 use glam::{DVec3, IVec3};
 use voxelcraft::{
     agent::{Agent, Command},
+    color::DyeColor,
     enchant::{Enchantment, Enchants},
     entity::{Ctx, Entities, EntityEvent, MobKind, PlayerId, Target, decor, minecart::CartKind},
     inventory::Stack,
@@ -305,7 +306,10 @@ fn a_cactus_hurts_whatever_touches_it() {
     e.orbs[0].vel = DVec3::ZERO;
     live(&mut w, &mut e, 30);
     assert!(e.items.is_empty() && e.orbs.is_empty());
-    // A boat or cart pushed against one breaks into its item.
+    // A boat or cart pushed against one breaks into its item. Both ask the
+    // blocks they touch twice a tick (`AbstractBoat.tick`,
+    // `AbstractMinecart.move` and `OldMinecartBehavior.tick`), so the 40 they
+    // take, less 1 mended a tick, runs out on the third: 20, 39, 58.
     for kind in [CartKind::Boat { wood: 0, chest: false }, CartKind::Rideable] {
         // `EntityTypes`: a boat is 1.375 wide, a minecart 0.98.
         let wide = if kind.boat().is_some() { 1.375 } else { 0.98 };
@@ -318,7 +322,160 @@ fn a_cactus_hurts_whatever_touches_it() {
                 break;
             }
         }
-        assert!((4..=8).contains(&broke), "{kind:?} after {broke} ticks");
+        assert_eq!(broke, 3, "{kind:?}");
+    }
+}
+
+/// `LivingEntity.dismountVehicle` off a vehicle that is gone: riders sit
+/// with their feet under it, and are stood up on the ground all the same.
+#[test]
+fn a_broken_boat_or_cart_leaves_its_rider_on_the_ground() {
+    for kind in [CartKind::Boat { wood: 0, chest: false }, CartKind::Rideable] {
+        for (rider, young) in
+            [(None, false), (Some(MobKind::Zombie), false), (Some(MobKind::Zombie), true), (Some(MobKind::Pig), true)]
+        {
+            let (mut w, mut e) = (world(), Entities::new(1));
+            w.set_block(cell(1, -1, 0), Block::SAND);
+            w.set_block(cell(1, 0, 0), Block::CACTUS);
+            let wide = if kind.boat().is_some() { 1.375 } else { 0.98 };
+            let id = e.spawn_cart(kind, DVec3::new(9.05 - wide * 0.5, 101.0, 8.5));
+            let mut a = player(FEET + DVec3::X * 9.0);
+            match rider {
+                None => {
+                    e.cart_mut(id).unwrap().rider = Some(a.id);
+                    a.player.vehicle = Some(id);
+                }
+                Some(kind) => {
+                    e.spawn(kind, FEET);
+                    (e.mobs[0].riding, e.mobs[0].baby) = (Some(id), young);
+                }
+            }
+            let full = e.mobs.first().map_or(20.0, |m| m.health);
+            for _ in 0..40 {
+                live(&mut w, &mut e, 1);
+                a.tick(&mut w, &mut e);
+            }
+            assert!(e.cart(id).is_none(), "the cactus breaks {kind:?}");
+            let (feet, health) = match rider {
+                None => (a.player.pos, a.vitals.health),
+                Some(_) => (e.mobs[0].pos, e.mobs[0].health),
+            };
+            assert!(feet.y > FEET.y - 0.01, "{rider:?}, young {young}, off {kind:?}: {feet}");
+            assert_eq!(health, full, "{rider:?}, young {young}, off {kind:?}: {feet}");
+        }
+    }
+}
+
+/// `LivingEntity.stopSleeping`: a villager gets up beside its bed, clear of
+/// a ceiling two blocks over the floor, and its head isn't in it.
+#[test]
+fn a_villager_gets_up_beside_its_bed() {
+    let (mut w, mut e) = (world(), Entities::new(1));
+    for x in -3..=3 {
+        for z in -3..=3 {
+            w.set_block(cell(x, 2, z), Block::STONE);
+        }
+    }
+    let bed = cell(0, 0, 0);
+    w.set_block(bed, Block::colored_bed(DyeColor::Red, true));
+    w.set_block(bed + IVec3::Z, Block::colored_bed(DyeColor::Red, false));
+    e.spawn(MobKind::Villager, FEET + DVec3::X);
+    e.mobs[0].villager.as_mut().unwrap().home = Some(bed);
+    e.village_time = 0.6;
+    live(&mut w, &mut e, 40);
+    assert!(e.mobs[0].villager.as_ref().unwrap().sleeping);
+    let lying = e.mobs[0].pos;
+    assert!((lying - bed.as_dvec3()).abs().max_element() < 1.0, "{lying}");
+    e.village_time = 0.25;
+    while e.mobs[0].villager.as_ref().unwrap().sleeping {
+        live(&mut w, &mut e, 1);
+    }
+    live(&mut w, &mut e, 2);
+    let up = e.mobs[0].pos;
+    live(&mut w, &mut e, 200);
+    assert_eq!(e.mobs[0].health, 20.0, "at {}", e.mobs[0].pos);
+    // The first of `bedSurroundStandUpOffsets`: beside the head half.
+    assert!((up.x - lying.x).abs() > 0.9 && (up.z - lying.z).abs() < 0.1, "from {lying} to {up}");
+    assert!((up.y - FEET.y).abs() < 0.01, "on the floor: {up}");
+}
+
+/// `EntityTypes.RABBIT` is 0.49 by 0.6 with its eyes at 0.59: they stay
+/// under the ceiling its hops bump into.
+#[test]
+fn a_rabbit_hops_about_in_a_low_burrow() {
+    let (mut w, mut e) = (world(), Entities::new(1));
+    for x in -4..=4 {
+        for z in -4..=4 {
+            w.set_block(cell(x, 1, z), Block::STONE);
+            if x.abs() == 4 || z.abs() == 4 {
+                w.set_block(cell(x, 0, z), Block::STONE);
+            }
+        }
+    }
+    for x in -2..=2 {
+        e.spawn(MobKind::Rabbit, FEET + DVec3::X * f64::from(x));
+    }
+    let mut hopped = false;
+    for _ in 0..1200 {
+        live(&mut w, &mut e, 1);
+        hopped |= e.mobs.iter().any(|m| m.pos.y > FEET.y + 0.3);
+    }
+    assert!(hopped);
+    assert_eq!(e.mobs.iter().map(|m| m.health).collect::<Vec<_>>(), [3.0; 5]);
+}
+
+/// `Entity.checkInsideBlocks` walks the whole move: a player too fast to end
+/// a tick in a block still meets it.
+#[test]
+fn a_fast_player_meets_what_it_passes() {
+    for (block, health) in [
+        (Block::CACTUS, 19.0),
+        (overworld_blocks::berry_bush(3), 19.0),
+        (campfire(true, true), 18.0),
+        (Block::DEAD_BUSH, 20.0),
+    ] {
+        let (mut w, mut e) = (world(), Entities::new(1));
+        w.set_block(cell(2, -1, 0), Block::SAND);
+        w.set_block(cell(2, 0, 0), block);
+        // Along the block's side, 0.03 inside its cell, 1.8 blocks a tick,
+        // over what a campfire has to bump into.
+        let mut a = player(DVec3::new(9.65, 101.5, 7.73));
+        a.player.vel.x = 36.0;
+        play(&mut a, &mut w, &mut e, 1);
+        assert!(a.player.pos.x > 11.3, "past the {}: {}", block.name(), a.player.pos);
+        assert_eq!(a.vitals.health, health, "{}", block.name());
+    }
+}
+
+/// `SweetBerryBushBlock.entityInside` holds the living as it holds players:
+/// (0.8, 0.75, 0.8) of the next move, and the fall so far is forgotten.
+#[test]
+fn a_berry_bush_slows_mobs_and_breaks_their_fall() {
+    let (mut w, mut e) = (world(), Entities::new(1));
+    // How far a push carries each over the same grass, with a bush and without.
+    let mut pushed = |bush: Block, kind: MobKind| {
+        w.set_block(cell(0, 0, 0), bush);
+        e.mobs.clear();
+        e.spawn(kind, FEET);
+        live(&mut w, &mut e, 2);
+        e.mobs[0].pos = FEET;
+        e.mobs[0].vel = DVec3::X * 4.0;
+        live(&mut w, &mut e, 1);
+        e.mobs[0].pos.x - FEET.x
+    };
+    for (kind, share) in [(MobKind::Cow, 0.8), (MobKind::Zombie, 0.8), (MobKind::Fox, 1.0)] {
+        let (free, held) = (pushed(Block::AIR, kind), pushed(overworld_blocks::berry_bush(0), kind));
+        assert!(free > 0.1, "{kind:?} moved {free}");
+        assert!((held / free - share).abs() < 0.02, "{kind:?}: {held} of {free}");
+    }
+    // Ten blocks down onto a bush costs only its prick at most.
+    for (bush, hurt) in [(Block::AIR, true), (overworld_blocks::berry_bush(0), false)] {
+        w.set_block(cell(0, 0, 0), bush);
+        e.mobs.clear();
+        e.spawn(MobKind::Cow, FEET + DVec3::Y * 10.0);
+        live(&mut w, &mut e, 60);
+        assert!(e.mobs[0].on_ground);
+        assert_eq!(e.mobs[0].health < 10.0, hurt, "{}", bush.name());
     }
 }
 
@@ -376,6 +533,15 @@ fn magma_burns_feet_that_step_on_it() {
     assert_eq!(hurt(&|a| _ = a.vitals.apply_effect(Effect::FireResistance, 0, 600), None, &mut w), 0.0);
     // Armor lessens it (`hot_floor` isn't in `#bypasses_armor`).
     assert!(hurt(&|a| a.inventory.armor[3] = Some(boots(Enchantment::Unbreaking)), None, &mut w) < 2.0);
+    // It reaches two tenths up (`getOnPosLegacy`): through a carpet, not
+    // through four layers of snow.
+    for (cover, high, burnt) in
+        [(Block::carpet(DyeColor::White), 0.0625, 2.0), (overworld_blocks::snow_layer(4), 0.375, 0.0)]
+    {
+        w.set_block(cell(0, 0, 0), cover);
+        assert_eq!(hurt(&|a| a.player.pos.y += high, None, &mut w), burnt, "{}", cover.name());
+        w.set_block(cell(0, 0, 0), Block::AIR);
+    }
     // Mobs: all but the fire-proof ones.
     for (kind, burns) in
         [(MobKind::Cow, true), (MobKind::Creeper, true), (MobKind::Strider, false), (MobKind::Blaze, false)]
@@ -386,6 +552,23 @@ fn magma_burns_feet_that_step_on_it() {
         assert_eq!(e.mobs[0].health < full, burns, "{kind:?}");
         e.mobs.clear();
     }
+    // `getOnPosLegacy` asks the block that holds the body up: one with its
+    // middle over the edge of the last magma block still stands on it.
+    for x in 1..=3 {
+        for z in -3..=3 {
+            w.set_block(cell(x, -1, z), Block::AIR);
+        }
+    }
+    let edge = FEET + DVec3::X * 0.7;
+    let mut a = player(edge);
+    play(&mut a, &mut w, &mut e, 5);
+    assert!(a.player.on_ground && a.player.pos.x == edge.x);
+    assert_eq!(a.vitals.health, 19.0, "on the edge");
+    e.spawn(MobKind::Creeper, edge);
+    e.mobs[0].fuse = 0.0;
+    live(&mut w, &mut e, 5);
+    assert_eq!(e.mobs[0].health, 19.0, "on the edge: {}", e.mobs[0].pos);
+    e.mobs.clear();
     e.spawn(MobKind::Cow, FEET);
     e.mobs[0].effects.add(Effect::FireResistance, 0, 600);
     live(&mut w, &mut e, 12);
@@ -424,12 +607,22 @@ fn frost_walker_boots_stand_on_the_ice_they_make() {
 fn whoever_falls_out_of_the_world_dies() {
     // A Survival player with a totem, and a Creative one: `out_of_world`
     // bypasses both.
-    for mode in [GameMode::Survival, GameMode::Creative] {
+    for mode in [GameMode::Survival, GameMode::Creative, GameMode::Spectator] {
         let (mut w, mut e) = (world(), Entities::new(1));
         let mut a = player(DVec3::new(8.5, -60.0, 8.5));
         a.set_mode(mode);
         a.inventory.offhand = Some(Stack::new(Item::TOTEM_OF_UNDYING, 1));
         a.inventory.slots[4] = Some(Stack::new(Item::DIAMOND, 7));
+        // A spectator flies: it goes down there by itself.
+        if mode == GameMode::Spectator {
+            a.player.pos.y = -127.9;
+            play(&mut a, &mut w, &mut e, 5);
+            assert_eq!(a.vitals.health, 20.0);
+            a.player.pos.y = -128.1;
+            play(&mut a, &mut w, &mut e, 60);
+            assert_eq!(a.vitals.death.as_deref(), Some("fell out of the world"));
+            continue;
+        }
         // Nothing holds it up at the bottom of the world any more.
         play(&mut a, &mut w, &mut e, 40);
         assert!((-128.0..-64.0).contains(&a.player.pos.y), "{}", a.player.pos);

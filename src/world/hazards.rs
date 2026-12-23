@@ -161,9 +161,15 @@ pub struct Contact {
 /// by 1.0E-5 and sweeps it along the tick's move; this looks where the move
 /// ended.
 pub fn touching<W: BlockSource + ?Sized>(world: &W, min: DVec3, max: DVec3) -> Contact {
+    touching_or_met(world, min, max, &[])
+}
+
+/// [`touching`], with the blocks `met` on the way there: a player's
+/// `checkInsideBlocks` walks its whole move (`Player::swept_blocks`).
+pub(crate) fn touching_or_met<W: BlockSource + ?Sized>(world: &W, min: DVec3, max: DVec3, met: &[Block]) -> Contact {
     let e = DVec3::splat(f64::from(1.0e-5_f32));
     let table = table();
-    let mut seen = 0;
+    let mut seen = met.iter().fold(0, |seen, b| seen | table[usize::from(b.0) % STATE_CAPACITY]);
     for cell in cells(min + e, max - e) {
         if let Some(b) = world.block(cell) {
             seen |= table[usize::from(b.0) % STATE_CAPACITY];
@@ -191,10 +197,12 @@ pub fn pricks(moved: f64) -> bool {
     moved >= f64::from(0.003_f32)
 }
 
-/// `MagmaBlock.stepOn` for a body standing with its feet at `feet`: the
-/// block at `Entity.getOnPosLegacy`.
-pub fn hot_floor<W: BlockSource + ?Sized>(world: &W, feet: DVec3) -> bool {
-    world.block((feet - DVec3::Y * f64::from(0.2_f32)).floor().as_ivec3()) == Some(Block::MAGMA)
+/// `MagmaBlock.stepOn` for a body on the ground at `on`, its
+/// `Entity.getOnPosLegacy` ([`Player::on_pos_legacy`] and the mobs' own).
+///
+/// [`Player::on_pos_legacy`]: crate::player::Player::on_pos_legacy
+pub fn hot_floor<W: BlockSource + ?Sized>(world: &W, on: IVec3) -> bool {
+    world.block(on) == Some(Block::MAGMA)
 }
 
 #[cfg(test)]

@@ -541,7 +541,7 @@ impl Game {
     }
 
     /// The profile a request acts for, made if it is new.
-    fn find_agent(&mut self, name: &str) -> Result<(), String> {
+    pub(super) fn find_agent(&mut self, name: &str) -> Result<(), String> {
         if self.pads.seated(name) || self.lan_owns(name) {
             return Err("player is controlled by a local gamepad or LAN client".into());
         }
@@ -557,7 +557,7 @@ impl Game {
                 return Err("profile limit reached".into());
             }
             // v1.0 R17d: a new player starts in the world's default game mode.
-            let mut agent = Agent::new(self.session.player.pos + DVec3::new(2.0, 0.0, 0.0));
+            let mut agent = Agent::new(self.beside_host());
             agent.set_mode(self.default_mode);
             self.agents.insert(name.to_string(), agent);
         }
@@ -846,9 +846,9 @@ impl Game {
     /// v1.10 Track 1: a split-screen or agent player that comes into play
     /// with its profile in another level than the host's joins the host's,
     /// beside the host (they share the host's view of the world).
-    fn join_host_level(&mut self) {
+    pub(super) fn join_host_level(&mut self) {
         let here = self.dimension;
-        let beside = self.session.player.pos + DVec3::new(2.0, 0.0, 0.0);
+        let beside = self.beside_host();
         for bot in self.agents.players.values_mut().filter(|b| b.active) {
             match bot.dimension.take() {
                 Some(d) if d != here => {
@@ -958,6 +958,7 @@ impl Game {
     /// v1.5 Track 5: a player a command sent along arrives where it was sent.
     pub(super) fn relocate_agents(&mut self) {
         let sent = std::mem::take(&mut self.command_arrivals);
+        let beside = self.beside_host();
         // v1.10 Track 1: those who came along, and the split-screen and
         // agent players through a gateway; the rest are where they are.
         for bot in self.agents.players.values_mut() {
@@ -967,10 +968,15 @@ impl Game {
             let to = sent.iter().find(|(id, _)| *id == bot.id).map(|t| t.1);
             // A same-level End gateway also relocates local followers.
             bot.agent.session.stop_riding(&mut self.mobs.entities);
-            bot.agent.session.player.pos = to.unwrap_or(self.session.player.pos + DVec3::new(2.0, 0.0, 0.0));
-            bot.agent.previous_pos = bot.agent.session.player.pos;
+            let at = to.unwrap_or(beside);
+            bot.agent.session.player.pos = at;
+            bot.agent.previous_pos = at;
             bot.agent.session.player.vel = DVec3::ZERO;
-            bot.agent.session.vitals.reset_fall_at(bot.agent.previous_pos.y);
+            // `/tp` keeps the distance fallen (`performTeleport`).
+            match to {
+                Some(_) => bot.agent.session.vitals.arrive_at(at.y),
+                None => bot.agent.session.vitals.reset_fall_at(at.y),
+            }
             bot.agent.remaining = 0;
             bot.agent.session.sleeping = None;
             if let Some(reply) = bot.reply.take() {

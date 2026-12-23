@@ -861,15 +861,20 @@ impl Game {
 
     /// A free standing spot next to the host, or the host's own (players
     /// don't collide, but a shared spot puts the camera inside the host).
+    /// v1.14 Track 3: for everyone the game stands beside the host, joining
+    /// or following it to another level. All but a new controller player
+    /// used to be put two blocks east of it, whatever was there: in a tunnel
+    /// that is inside the rock, where they now smother.
     pub(super) fn beside_host(&self) -> DVec3 {
         let host = self.session.player.pos;
         let open = |p: IVec3| self.world.get_block(p).is_some_and(|b| !b.is_solid());
+        let fits = |p: DVec3| !voxelcraft::physics::overlaps_solid(&self.world, p, voxelcraft::player::SHAPE);
         [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)]
             .into_iter()
             .map(|(x, z)| host + DVec3::new(x as f64, 0.0, z as f64))
             .find(|p| {
                 let feet = p.floor().as_ivec3();
-                open(feet) && open(feet + IVec3::Y) && !open(feet - IVec3::Y)
+                open(feet) && open(feet + IVec3::Y) && !open(feet - IVec3::Y) && fits(*p)
             })
             .unwrap_or(host)
     }
@@ -1686,6 +1691,8 @@ impl Game {
     }
 }
 
+#[cfg(test)]
+mod beside_tests;
 #[cfg(test)]
 mod seat_tests;
 #[cfg(test)]

@@ -13,6 +13,7 @@ use crate::world::terrain::Dimension;
 
 use super::{Ctx, EntityEvent, MobSound, MobWorld, Rng, path};
 
+mod bed;
 pub(crate) mod bee_goals;
 pub(crate) mod brain_walk;
 mod breeze;
@@ -595,7 +596,9 @@ impl MobKind {
             MobKind::Wolf => Shape::new(0.3, 0.85),
             MobKind::Fox => Shape::new(0.3, 0.7),
             MobKind::Parrot => Shape::new(0.25, 0.9),
-            MobKind::Rabbit => Shape::new(0.2, 0.5),
+            // `EntityTypes.RABBIT`: 0.49 x 0.6. Any lower and its eyes, at
+            // 0.59, are in the ceiling it bumps into.
+            MobKind::Rabbit => Shape::new(0.245, 0.6),
             MobKind::Goat => Shape::new(0.45, 1.3),
             MobKind::SkeletonHorse | MobKind::ZombieHorse | MobKind::Horse => Shape::new(0.698, 1.6),
             MobKind::Donkey => Shape::new(0.698, 1.5),
@@ -3152,6 +3155,9 @@ impl Mob {
         events: &mut Vec<EntityEvent>,
     ) {
         let event_start = events.len();
+        // v1.14 Track 3: one that woke, or grew since its last tick.
+        self.get_up(world);
+        self.settle_size(world);
         let tick_start = self.pos;
         let ground_start = self.on_ground;
         self.fast_lava = ctx.dimension == crate::world::terrain::Dimension::Nether;
@@ -5124,13 +5130,14 @@ impl Mob {
                 self.vel.y += (dy * 20.0 - self.vel.y) * (dt * 20.0).min(1.0);
             }
         }
-        // v1.0 Track 5: `makeStuckInBlock` in a cobweb (see `hazards`).
+        // v1.0 Track 5: `makeStuckInBlock` in a cobweb, and v1.14 Track 3 in
+        // a berry bush (see `hazards`).
         // v1.0 gap Track 3b: the current's share of the motion, built up a
         // tick at a time (`fluid_current_flow`).
         let flow = self.fluid_current_flow(world, dt);
         let before = self.vel + flow;
         let mut moving = before;
-        let delta = match self.web_hold(world) {
+        let delta = match self.stuck_hold(world) {
             Some(hold) => {
                 let delta = moving * dt * hold;
                 self.vel = DVec3::ZERO;

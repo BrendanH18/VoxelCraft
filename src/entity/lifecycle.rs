@@ -1062,7 +1062,14 @@ impl Entities {
                 EntityEvent::Hatched { pos, count, variant } => {
                     for _ in 0..count {
                         self.spawn_baby(MobKind::Chicken, pos);
-                        self.mobs.last_mut().unwrap().set_farm_variant(variant);
+                        let chick = self.mobs.last_mut().unwrap();
+                        chick.set_farm_variant(variant);
+                        // v1.14 Track 3: one that hatches at a wall steps
+                        // clear of it, or doesn't hatch at all.
+                        if !chick.make_room(world, crate::physics::Shape::new(0.0, 0.0)) {
+                            self.mobs.pop();
+                            break;
+                        }
                     }
                 }
                 EntityEvent::ExperienceBurst { pos, toward, points } => self.spawn_xp_toward(pos, toward, points),

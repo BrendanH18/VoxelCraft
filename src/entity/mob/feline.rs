@@ -1043,8 +1043,7 @@ fn random_teleport<W: MobWorld + ?Sized>(w: &W, target: IVec3, shape: crate::phy
     }
     let mut pos = target;
     let mut y = f64::from(target.y);
-    // `level.getMinY()`: the lowest world in this game starts at -64.
-    while pos.y > -64 {
+    while pos.y > w.min_y() {
         pos.y -= 1;
         let state = w.block(pos).unwrap_or(Block::AIR);
         if crate::physics::teleport_floor(state) {
