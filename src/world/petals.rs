@@ -1,4 +1,4 @@
-//! v1.14 Track 1 (BLD-01c): the turned and counted states of pink petals,
+//! v1.14 Track 1 (GEN-03): the turned and counted states of pink petals,
 //! wildflowers and leaf litter (Java 26.4.1 `FlowerBedBlock`,
 //! `LeafLitterBlock` and the `SegmentableBlock` they share).
 //!

@@ -1,5 +1,5 @@
-//! v1.14 Track 1 (BLD-01c): pillars on their side and open barrels, blocks
-//! that only had one of the states Java 26.4.1 gives them.
+//! v1.14 Track 1 (BLD-01b, BLD-05a): pillars on their side and open barrels,
+//! blocks that only had one of the states Java 26.4.1 gives them.
 //!
 //! States of Track 1's reservation 32550–32611:
 //!

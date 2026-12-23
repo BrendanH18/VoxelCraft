@@ -1,4 +1,4 @@
-//! v1.14 Track 1 (BLD-01c): torches and soul torches on walls (Java 26.4.1
+//! v1.14 Track 1 (BLD-04e): torches and soul torches on walls (Java 26.4.1
 //! `WallTorchBlock`, whose item is `StandingAndWallBlockItem`).
 //!
 //! States 32550..=32557 of Track 1's reservation 32550–32611, each four in
