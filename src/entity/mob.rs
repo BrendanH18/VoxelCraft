@@ -1440,6 +1440,9 @@ pub struct Mob {
     /// v1.14 Track 8: whole blocks past its safe fall of a landing whose
     /// dust hasn't been thrown up yet. Not saved.
     pub(crate) landing_power: u16,
+    /// v1.14 Track 8: where it teleported from, whose trail hasn't been left
+    /// yet (`randomTeleport`'s entity event 46). Not saved.
+    pub(crate) teleported: Option<DVec3>,
     /// Java slime size (1, 2 or 4).
     pub size: u8,
     /// A baby zombie: half size and 50% faster.
@@ -1922,6 +1925,7 @@ impl Mob {
             forced_sparkles: 0,
             age_lock_ticks: 0,
             landing_power: 0,
+            teleported: None,
             size: 1,
             baby: false,
             grow: 0.0,
@@ -4899,6 +4903,7 @@ impl Mob {
                 });
                 events.push(EntityEvent::Sound { sound: MobSound::Teleport, pos: self.pos + DVec3::Y });
                 events.push(EntityEvent::Sound { sound: MobSound::Teleport, pos: to + DVec3::Y });
+                self.teleported = Some(self.pos);
                 self.pos = to;
                 self.previous_pos = to;
                 self.vel = DVec3::ZERO;

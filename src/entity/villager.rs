@@ -280,6 +280,9 @@ pub struct Villager {
     pub meeting: Option<IVec3>,
     /// Java `lastGossipTime` (absolute ticks); gossip waits 1200 ticks.
     pub(super) last_gossip: Option<i64>,
+    /// v1.14 Track 8: it traded since its last tick (`lastTradedPlayer`).
+    /// Not saved, as in Java.
+    pub(super) pleased: bool,
     seed: u64,
     /// Java `lastRestockCheckDay`: the day the last restock check saw.
     restock_day: i64,
@@ -426,6 +429,7 @@ impl Villager {
             gossip: Default::default(),
             meeting: None,
             last_gossip: None,
+            pleased: false,
             restock_day: 0,
             restocks: 0,
             last_restock: 0,
@@ -1197,6 +1201,7 @@ impl Entities {
         let m =
             self.mobs.iter_mut().find(|m| m.villager.as_ref().is_some_and(|v| v.id == id)).ok_or("villager gone")?;
         let xp = traded?;
+        m.villager.as_mut().unwrap().pleased = m.kind == MobKind::Villager;
         m.reports.push((owner, Trigger::VillagerTrade.entity(m.subject())));
         // `rewardTradeXp`: a promotion comes with Regeneration for 200 ticks.
         if m.kind == MobKind::Villager && m.villager.as_ref().unwrap().level > level {
@@ -1225,6 +1230,7 @@ impl Entities {
         let v = m.villager.as_mut().unwrap();
         let level = v.level;
         let taken = v.take_from_payment(payment, hint, owner)?;
+        v.pleased = m.kind == MobKind::Villager;
         m.reports.push((owner, Trigger::VillagerTrade.entity(m.subject())));
         // R16c: `notifyTrade` holds the next call (and trade sound) off.
         let interval = super::mob_steps::ambient_interval(m.kind, false);
@@ -2957,6 +2963,51 @@ mod merchant_menu_tests {
         // Swapped slots pay too (`getRecipeFor(buyB, buyA)`).
         assert_eq!(v.sell_item(with_book, Some(3), host), (Some((3, true)), Some(Stack::new(Item::PAPER, 9))));
         assert!(!v.satisfied_by(3, Some(Stack::new(Item::EMERALD, 2)), Some(Stack::new(Item::BOOK, 1)), host));
+    }
+
+    /// v1.14 Track 8: `Villager.customServerAiStep`'s entity event 14 the
+    /// tick after its trades: five green stars, however many it made.
+    #[test]
+    fn a_villager_is_pleased_with_a_trade() {
+        use crate::entity::{Ctx, Entities, Target};
+        use crate::particles::{Kind, Request};
+        let world = crate::physics::test_util::Grid::flat(64);
+        let ctx = Ctx {
+            players: vec![Target::new(PlayerId::HOST, DVec3::new(3.5, 64.0, 0.5), true)],
+            daylight: 1.0,
+            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
+            spawning: false,
+            raining: false,
+            dimension: crate::world::terrain::Dimension::Overworld,
+        };
+        for (kind, pleased) in [(MobKind::Villager, 1), (MobKind::WanderingTrader, 0)] {
+            let mut e = Entities::new(5);
+            e.spawn(kind, DVec3::new(0.5, 64.0, 0.5));
+            let mut v = farmer();
+            v.wandering = kind == MobKind::WanderingTrader;
+            // Experienced, so it keeps its trade without a workstation.
+            v.xp = 1;
+            let id = v.id;
+            e.mobs[0].villager = Some(Box::new(v));
+            let stars = |e: &mut Entities, ticks: usize| {
+                for _ in 0..ticks {
+                    e.update(0.05, &world, &ctx);
+                }
+                let green =
+                    |r: &Request| matches!(r, Request::Burst(b) if b.kind == Kind::HappyVillager && b.count == 5);
+                e.particles.drain().filter(green).count()
+            };
+            assert_eq!(stars(&mut e, 3), 0);
+            let mut pay = [Some(Stack::new(Item::EMERALD, 2)), None];
+            for _ in 0..2 {
+                assert!(e.take_trade(id, &mut pay, None, PlayerId::HOST).is_some());
+            }
+            assert_eq!(stars(&mut e, 3), pleased, "{kind:?}");
+            let mut inventory = Inventory::default();
+            inventory.slots[0] = Some(Stack::new(Item::EMERALD, 1));
+            e.trade_for(id, 2, &mut inventory, PlayerId::HOST).unwrap();
+            assert_eq!(stars(&mut e, 3), pleased, "{kind:?}");
+        }
     }
 
     #[test]

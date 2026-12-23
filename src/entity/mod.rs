@@ -2614,7 +2614,7 @@ impl Entities {
                 self.blamed_for_blast(i, by, dead);
             }
         }
-        self.particles.push(crate::particles::Request::Explosion { pos: center, large: power >= 2.0 });
+        self.particles.push(crate::particles::explosion(center, power >= 2.0 && breaks_blocks));
         let mut headless = charged && self.mob_loot;
         let pack = crate::datapack::game_loot::lookup("minecraft:charged_creeper/root");
         for &(i, kind, pos, _) in &killed {
@@ -6489,6 +6489,17 @@ mod tests {
         assert!((m.pos.y - 10.0).abs() < 1e-3, "onto the ground: {}", m.pos);
         let vwoop = |ev: &EntityEvent| matches!(ev, EntityEvent::Sound { sound: MobSound::Teleport, .. });
         assert!(events.iter().any(vwoop));
+        // v1.14 Track 8: with the trail of entity event 46 where it left.
+        let trail = |r: crate::particles::Request| match r {
+            crate::particles::Request::EntityTeleport { old, new, width, height } => Some((old, new, width, height)),
+            _ => None,
+        };
+        let trails: Vec<_> = e.particles.drain().filter_map(trail).collect();
+        let shape = MobKind::Enderman.shape();
+        assert_eq!(trails.len(), events.iter().filter(|ev| vwoop(ev)).count() / 2, "one for each");
+        let (old, new, width, height) = trails[0];
+        assert!(old == new && old.distance(DVec3::new(6.5, 10.0, 0.5)) < 0.5, "{old} {new}");
+        assert_eq!((width, height), ((shape.half_width * 2.0) as f32, shape.height as f32));
         assert_eq!(MobKind::Enderman.loot(), [(crate::item::Item::ENDER_PEARL, 0, 1)]);
     }
 
@@ -7275,7 +7286,16 @@ mod tests {
         e.explode(&Grid::flat(10), DVec3::new(0.0, 10.5, 0.0), 3.0);
         assert!(!e.mobs[0].alive() && e.mobs[0].vel.x > 0.0);
         assert!(e.mobs[1].alive());
-        assert!(e.particles.drain().any(|p| matches!(p, crate::particles::Request::Explosion { large: true, .. })));
+        let large =
+            |p: crate::particles::Request| matches!(p, crate::particles::Request::Explosion { large: true, .. });
+        assert!(e.particles.drain().any(large));
+        // v1.14 Track 8: `ServerExplosion.isSmall`: under two blocks across,
+        // or leaving the blocks.
+        for (power, breaks) in [(1.0, true), (3.0, false)] {
+            e.explode_with(&Grid::flat(10), DVec3::new(0.0, 10.5, 0.0), power, false, breaks);
+            let made: Vec<_> = e.particles.drain().collect();
+            assert!(!made.is_empty() && !made.into_iter().any(large), "{power} {breaks}");
+        }
     }
 
     #[test]

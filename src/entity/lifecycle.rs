@@ -490,6 +490,17 @@ impl Entities {
             if let Some((pos, vel, cell, block)) = self.mobs[i].goals.hop.dust.take() {
                 self.particles.push(crate::particles::Request::Sprint { pos, vel, cell, block });
             }
+            // v1.14 Track 8: an enderman's trail where it left, and a
+            // villager glad of its last tick's trades (entity event 14).
+            if let Some(from) = self.mobs[i].teleported.take() {
+                let shape = self.mobs[i].shape();
+                let (width, height) = ((shape.half_width * 2.0) as f32, shape.height as f32);
+                self.particles.push(Request::EntityTeleport { old: from, new: from, width, height });
+            }
+            if self.mobs[i].villager.as_mut().is_some_and(|v| std::mem::take(&mut v.pleased)) {
+                let (pos, shape) = (self.mobs[i].pos, self.mobs[i].shape());
+                self.particles.push(about_body(Kind::HappyVillager, pos, shape, 5, 1.0));
+            }
             // R13b: `TradeWithVillager`'s gaze lock reaches its partner now.
             self.apply_gaze_lock(i);
             // R13b: `HoldGroundAttackGoal`'s shout reaches the raiders now.

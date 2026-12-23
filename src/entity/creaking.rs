@@ -231,6 +231,9 @@ impl Entities {
                             let heart_sound = super::MobSound::Event(crate::event_cues::Cue::CreakingHeartSpawn);
                             let heart_at = p.as_dvec3() + DVec3::splat(0.5);
                             sounds.push(super::EntityEvent::Sound { sound: heart_sound, pos: heart_at });
+                            // v1.14 Track 8: entity event 60: a puff of its own.
+                            let poof = crate::particles::Kind::Poof;
+                            self.particles.push(crate::particles::about_body(poof, m.pos, m.shape(), 20, 0.0));
                             // v1.0 Track 9: `spawnProtector` posts `entity_place`
                             // where the creaking stands, from it.
                             let source = super::warden::mob_source(m);

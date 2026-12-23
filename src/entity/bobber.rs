@@ -111,9 +111,10 @@ impl Sign {
     }
 }
 
-/// Whether the cell under `at`, on the water, holds water.
+/// Whether the cell under `at`, on the water, holds still water
+/// (`Fluids.WATER`).
 fn wet<W: MobWorld + ?Sized>(world: &W, at: DVec3) -> bool {
-    world.block((at - DVec3::Y).floor().as_ivec3()).is_some_and(Block::holds_water)
+    world.block((at - DVec3::Y).floor().as_ivec3()).is_some_and(crate::world::potent_sulfur::water_source)
 }
 
 /// What reeling a bobber does to the rod and what it brings back.
@@ -746,6 +747,20 @@ mod tests {
         }
         fn rains_on(&self, _: IVec3) -> bool {
             self.rain
+        }
+    }
+
+    /// v1.14 Track 8: `getFluidState(..).is(Fluids.WATER)`: a source, not
+    /// water that flows.
+    #[test]
+    fn a_fish_shows_in_still_water_only() {
+        let mut p = pond();
+        let at = DVec3::new(0.5, 2.0, 0.5);
+        assert!(wet(&p, at));
+        for flowing in [Block(24), Block(30), Block(31)] {
+            assert!(flowing.is_water());
+            p.grid.set(IVec3::new(0, 1, 0), flowing);
+            assert!(!wet(&p, at), "{flowing:?}");
         }
     }
 

@@ -831,7 +831,7 @@ impl Entities {
                 killed.push((m.kind, m.pos));
             }
         }
-        self.particles.push(crate::particles::Request::Explosion { pos: center, large: power >= 2.0 });
+        self.particles.push(crate::particles::explosion(center, power >= 2.0 && breaks_blocks));
         for (kind, pos) in killed {
             events.push(EntityEvent::WitherRose { pos });
             self.allay_equipment_drops(kind, pos);
