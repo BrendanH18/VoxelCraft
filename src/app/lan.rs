@@ -725,12 +725,23 @@ const STATE_BYTES: usize = voxelcraft::lan::MAX_FRAME - 17;
 
 /// Keep a slot for every item before spending the rest of the frame on
 /// details. The server still handles clicks against the complete chest.
-fn fit_ender_state(mut v: Value, chest: &Chest) -> (Option<Value>, bool) {
-    let mut view = Chest { slots: chest.slots.map(|slot| slot.map(|s| Stack::new(s.item, s.count))) };
-    v["container"]["state"] = Value::String(view.serialize());
+/// `chests` are the open ones by the field of `container` each goes in.
+fn fit_chests(mut v: Value, chests: &[(&str, &Chest)]) -> (Option<Value>, bool) {
+    let plain = |chest: &Chest| Chest { slots: chest.slots.map(|slot| slot.map(|s| Stack::new(s.item, s.count))) };
+    let mut views: Vec<Chest> = chests.iter().map(|(_, chest)| plain(chest)).collect();
+    let show = |v: &mut Value, views: &[Chest]| {
+        for ((key, _), view) in chests.iter().zip(views) {
+            v["container"][*key] = Value::String(view.serialize());
+        }
+    };
+    show(&mut v, &views);
     let (Some(mut v), shed) = fit_state(v) else { return (None, true) };
+    if !v["container"].is_object() {
+        return (Some(v), shed);
+    }
     let mut remaining = STATE_BYTES - serde_json::to_vec(&v).unwrap().len();
-    for (shown, slot) in view.slots.iter_mut().zip(chest.slots) {
+    let shown = views.iter_mut().flat_map(|view| view.slots.iter_mut());
+    for (shown, slot) in shown.zip(chests.iter().flat_map(|(_, chest)| chest.slots)) {
         let Some(mut stack) = slot else { continue };
         // Check interned field sizes before copying potentially many MiB.
         if stack.extra.is_some_and(|e| e.field().len() > remaining) {
@@ -747,8 +758,55 @@ fn fit_ender_state(mut v: Value, chest: &Chest) -> (Option<Value>, bool) {
             remaining -= cost;
         }
     }
-    v["container"]["state"] = Value::String(view.serialize());
+    show(&mut v, &views);
     (Some(v), shed)
+}
+
+/// Whether the stacks in `chest` have so much to say that the snapshot may
+/// not fit a frame.
+fn long_chest(chest: &Chest) -> bool {
+    chest.slots.iter().flatten().map(long_fields).sum::<usize>() > STATE_BYTES / 4
+}
+
+/// The bytes of a stack's two fields without a small bound of their own.
+fn long_fields(stack: &Stack) -> usize {
+    stack.extra.map_or(0, |e| e.field().len()) + stack.payload.map_or(0, |p| p.field().len())
+}
+
+/// v1.14: `stack`, its text at most about `most` bytes long: without what
+/// isn't seen on it, then its names, its contents and all its components.
+fn shortened(mut stack: Stack, most: usize) -> Stack {
+    use voxelcraft::inventory::extra::{Extra, with_extra};
+    let fits = |s: Stack| long_fields(&s) <= most && stack_to_string(Some(s)).len() <= most;
+    if fits(stack) {
+        return stack;
+    }
+    stack = with_extra(stack, Extra::keep_looks);
+    if !fits(stack) {
+        (stack.name, stack.item_name, stack.hive) = (Default::default(), None, None);
+    }
+    if !fits(stack) {
+        stack.payload = None;
+    }
+    if !fits(stack) {
+        stack = with_extra(stack, |e| *e = Extra { missing: e.missing.take(), ..Default::default() });
+    }
+    stack
+}
+
+/// The stacks a snapshot of others and of the open screen has as lists or
+/// one by one, each [`shortened`].
+fn shorten_stacks(v: &mut Value) {
+    let shorten = |text: &mut Value| {
+        if let Some(stack) = text.as_str().filter(|t| t.len() > APPEARANCE_BYTES).and_then(stack_from_str).flatten() {
+            *text = Value::String(stack_to_string(Some(shortened(stack, APPEARANCE_BYTES))));
+        }
+    };
+    let mut container = v.get_mut("container");
+    for key in ["work", "slots"] {
+        let list = container.as_mut().and_then(|c| c.get_mut(key)).and_then(Value::as_array_mut);
+        list.into_iter().flatten().for_each(shorten);
+    }
 }
 
 /// Shed optional fields until a snapshot fits one frame. Also report
@@ -777,6 +835,10 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
         "items",
         "looks",
         "mobs",
+        // v1.14: what a stack has to say about itself, then the screen it
+        // lies in: a guest that hears nothing at all is disconnected.
+        "stacks",
+        "container",
     ] {
         if fits(&v) {
             return (Some(v), shed_looks);
@@ -792,6 +854,7 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
                     }
                 }
             }
+            "stacks" => shorten_stacks(&mut v),
             // An empty boss bar list is what clears the guest's bars, and
             // is already smaller than `null`.
             "boss_bars" if v["boss_bars"].as_array().is_some_and(Vec::is_empty) => {}
@@ -847,6 +910,10 @@ fn state(agent: &Agent, name: &str) -> Value {
 fn r3(x: f64) -> f64 {
     (x * 1000.0).round() / 1000.0
 }
+/// v1.14: the most of a stack's text the others are sent, for each hand and
+/// each piece of armor every tick. A stack may carry 32 KiB for each of its
+/// own components.
+const APPEARANCE_BYTES: usize = 2 * 1024;
 fn stack_appearance(stack: Option<Stack>) -> String {
     // Book and storage contents are invisible in other players' hands.
     stack_to_string(stack.map(|mut stack| {
@@ -858,7 +925,7 @@ fn stack_appearance(stack: Option<Stack>) -> String {
         }) {
             stack.payload = None;
         }
-        stack
+        shortened(stack, APPEARANCE_BYTES)
     }))
 }
 fn state_lite(agent: &Agent, name: &str, swing: Option<f32>, off_swing: Option<f32>, using: Option<Using>) -> Value {
@@ -3272,10 +3339,19 @@ impl Game {
             if !peer.shown.is_empty() {
                 snapshot["shown"] = Value::Array(std::mem::take(&mut peer.shown));
             }
-            let (snapshot, shed_looks) = if matches!(peer.body.container(), Container::EnderChest(_)) {
-                fit_ender_state(snapshot, &bot.agent.session.ender)
-            } else {
-                fit_state(snapshot)
+            let (snapshot, shed_looks) = match peer.body.container() {
+                Container::EnderChest(_) => fit_chests(snapshot, &[("state", &bot.agent.session.ender)]),
+                Container::Chest(p) => {
+                    let partner = self.world.chest_partner(p).and_then(|q| self.world.chest(q));
+                    let chests = [("state", self.world.chest(p)), ("partner_state", partner)];
+                    let chests: Vec<_> = chests.into_iter().filter_map(|(key, c)| Some((key, c?))).collect();
+                    if chests.iter().any(|(_, c)| long_chest(c)) {
+                        fit_chests(snapshot, &chests)
+                    } else {
+                        fit_state(snapshot)
+                    }
+                }
+                _ => fit_state(snapshot),
             };
             if snapshot.as_ref().is_some_and(|v| v["wood"].is_string()) {
                 peer.wood_sent = Some((wood_version, here));
@@ -5392,13 +5468,13 @@ mod tests {
         let mut chest = Chest::default();
         chest.slots[1] = Some(Stack::new(Item::DIAMOND, 3));
         chest.slots[2] = Some(book);
-        let ordinary = fit_ender_state(snapshot.clone(), &chest).0.unwrap();
+        let ordinary = fit_chests(snapshot.clone(), &[("state", &chest)]).0.unwrap();
         assert_eq!(ordinary["container"]["state"], chest.serialize());
 
         let box_item = Stack::new(voxelcraft::content::shulker_box::item(None), 1);
         let filled = box_item.with_payload(Payload::Container(vec![Some(book); 2]));
         chest.slots[0] = Some(filled);
-        let fitted = fit_ender_state(snapshot, &chest).0.unwrap();
+        let fitted = fit_chests(snapshot, &[("state", &chest)]).0.unwrap();
         let frame = Packet::State(fitted).encode().unwrap();
         let Packet::State(received) = Packet::decode(&frame[4..]).unwrap() else { panic!("wrong packet") };
         assert_eq!(received["sequence"], 21);

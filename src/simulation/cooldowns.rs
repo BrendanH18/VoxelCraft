@@ -21,13 +21,30 @@ struct Cooldown {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cooldowns(Vec<Cooldown>);
 
+/// The longest group name counted by the name itself.
+const LONGEST: usize = 128;
+
 /// `ItemCooldowns.getCooldownGroup`: the component's, or the item's id.
 fn group(stack: &Stack) -> String {
-    let own = stack.own().and_then(|o| o.use_cooldown.as_ref()).and_then(|c| c.group.clone());
-    own.unwrap_or_else(|| {
-        let id = crate::content::advanced_tooltip::java_id(stack);
-        if id.contains(':') { id } else { format!("minecraft:{id}") }
-    })
+    let own = stack.own().and_then(|o| o.use_cooldown.as_ref()).and_then(|c| c.group.as_deref());
+    if let Some(name) = own {
+        return short(name);
+    }
+    let id = crate::content::advanced_tooltip::java_id(stack);
+    if id.contains(':') { id } else { format!("minecraft:{id}") }
+}
+
+/// A group's name, which a stack may make 32 KiB long: past [`LONGEST`] its
+/// start and a hash (FNV-1a) of it all, since a guest is sent every group
+/// that waits with each snapshot. The guest shortens its own stacks' names
+/// the same way.
+fn short(name: &str) -> String {
+    if name.len() <= LONGEST {
+        return name.to_owned();
+    }
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    // `#` is in no id.
+    format!("{}#{hash:016x}", name.get(..LONGEST / 2).unwrap_or_default())
 }
 
 impl Cooldowns {
@@ -116,5 +133,23 @@ mod tests {
             c.start(&parse(&format!("stick[use_cooldown={{seconds:1,cooldown_group:\"a:g{i}\"}}]")).unwrap(), 20 + i);
         }
         assert_eq!(c.0.len(), MOST);
+    }
+
+    /// A full list with the longest names is a small part of a snapshot,
+    /// and tells the names apart by their ends too.
+    #[test]
+    fn long_group_names_stay_short_on_the_wire() {
+        let wand = |i: usize| {
+            let group = format!("a:{}{i}", "x".repeat(30_000));
+            parse(&format!("stick[use_cooldown={{seconds:9,cooldown_group:\"{group}\"}}]")).unwrap()
+        };
+        let mut c = Cooldowns::default();
+        for i in 0..MOST {
+            c.start(&wand(i), 200);
+        }
+        let sent = c.to_json();
+        assert!(sent.to_string().len() < 16 * 1024, "{}", sent.to_string().len());
+        let guest = Cooldowns::from_json(&sent);
+        assert!((0..MOST).all(|i| guest.on(&wand(i))) && !guest.on(&wand(MOST)));
     }
 }
