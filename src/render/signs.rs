@@ -51,7 +51,7 @@ fn faces(sign: Sign) -> Vec<voxelcraft::mesh::JavaItemFace> {
     voxelcraft::mesh::java_sign_faces(row, voxelcraft::content::big_art::sign_layer(sign.kind as u8, hanging))
 }
 
-fn light(world: &World, cell: IVec3) -> (f32, f32) {
+pub(super) fn light(world: &World, cell: IVec3) -> (f32, f32) {
     let centre = cell.as_dvec3() + DVec3::splat(0.5);
     (crate::entity::sky_light(world, centre), world.block_light(cell) as f32 / 15.0)
 }

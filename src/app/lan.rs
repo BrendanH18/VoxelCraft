@@ -31,6 +31,8 @@ use voxelcraft::session::stats::Custom;
 mod appearance_tests;
 #[cfg(test)]
 mod departure_tests;
+#[cfg(test)]
+mod display_tests;
 mod inventory;
 #[cfg(test)]
 mod item_tests;
@@ -140,6 +142,9 @@ pub(super) struct Peer {
     /// v1.2 Track 5 (BLD-05b): the pot records this client last got
     /// (`World::pots_near`), resent only when they change.
     pots_sent: Option<String>,
+    /// The food on campfires this client was last told of
+    /// (`World::campfires_near`).
+    fires_sent: Option<Value>,
     /// v1.5 Track 6 (DEF-04): the skins this client has, by player.
     skins_sent: BTreeMap<String, (u64, ArmModel)>,
     /// v1.12 Track 1: the player list this client last got (its key).
@@ -345,6 +350,7 @@ impl Peer {
             overlay: None,
             shown: Vec::new(),
             pots_sent: None,
+            fires_sent: None,
             skins_sent: BTreeMap::new(),
             player_list_sent: None,
             round_trip: None,
@@ -771,6 +777,7 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
         "copper_golem_statues",
         "pot_wobbles",
         "pots",
+        "campfires",
         "biome_edits",
         "wood",
         "decor",
@@ -3242,6 +3249,12 @@ impl Game {
             if peer.pots_sent.as_ref() != Some(&pots) {
                 snapshot["pots"] = json!(pots);
             }
+            // The food on the campfires near the player, when it changes
+            // (their block entities' update tags).
+            let fires = self.world.campfires_near(here, 160.0);
+            if peer.fires_sent.as_ref() != Some(&fires) {
+                snapshot["campfires"] = fires;
+            }
             // v1.7 Track 5: `/fillbiome`'s cells as they change
             // (`resendBiomesForChunks`); too many for a snapshot stay the
             // host's alone.
@@ -3296,6 +3309,9 @@ impl Game {
             }
             if let Some(text) = snapshot.as_ref().and_then(|v| v["pots"].as_str()) {
                 peer.pots_sent = Some(text.to_owned());
+            }
+            if let Some(fires) = snapshot.as_ref().map(|v| &v["campfires"]).filter(|v| v.is_array()) {
+                peer.fires_sent = Some(fires.clone());
             }
             if snapshot.as_ref().is_some_and(|v| v["biome_edits"].is_string()) {
                 peer.biomes_sent = Some(biomes_key);
@@ -3701,6 +3717,8 @@ impl Game {
         if let Some(text) = snapshot["pots"].as_str() {
             self.world.replace_pots(text);
         }
+        // An older host sends none.
+        self.world.apply_campfires(&snapshot["campfires"]);
         // v1.7 Track 5: the host's `/fillbiome` cells in this level.
         if let Some(text) = snapshot["biome_edits"].as_str() {
             self.world.replace_biome_edits(voxelcraft::world::biome_edits::BiomeEdits::load(text));
@@ -5016,6 +5034,7 @@ fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, generator: &Gener
     peer.looked.clear();
     peer.wood_sent = None;
     peer.pots_sent = None;
+    peer.fires_sent = None;
     peer.border_sent = None;
     peer.biomes_sent = None;
     let _ = peer.connection.send(Packet::welcome(generator, dimension, bot.id.0));

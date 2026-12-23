@@ -1114,6 +1114,7 @@ impl World {
             self.track_banner(p, old, block);
             self.track_workstations(p, old, block, false);
             self.track_shulker_box(p, old, block);
+            self.track_client_ticks(p, old, block);
         }
         self.update_block_light();
     }
