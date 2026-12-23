@@ -509,6 +509,13 @@ impl Lan {
         }
     }
 
+    /// [`Peer::show`] for the guest `name`, if it is one.
+    pub(super) fn show_to(&mut self, name: &str, what: Value) {
+        if let Some(peer) = self.peers.iter_mut().find(|p| p.profile.as_deref() == Some(name)) {
+            peer.show(what);
+        }
+    }
+
     /// The overlay message waiting for a guest, taken.
     #[cfg(test)]
     pub(super) fn take_overlay(&mut self, name: &str) -> Option<String> {
@@ -2543,6 +2550,10 @@ impl Game {
                         }) => {
                             self.peer_open(peer, Container::EnderChest(cell));
                         }
+                        Request::Open(Used::Utility {
+                            effect: crate::world::utilities::interact::Effect::AnchorSpawn,
+                            ..
+                        }) => self.tell_spawn_set(&PlayerRef::Agent(name.clone())),
                         // v1.2 Track 5 (BLD-05a): `sendChestLockedNotifications`'
                         // overlay message, on the guest's own screen (the
                         // world queued `block.chest.locked` for everyone).

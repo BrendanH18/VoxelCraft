@@ -12,6 +12,9 @@ use super::super::dialogs::Answer;
 use super::*;
 use crate::inventory::Stack;
 use crate::item::Item;
+use crate::world::World;
+use crate::world::block::Block;
+use crate::world::terrain::{Dimension, Generator};
 
 /// A desktop world with one controller player.
 struct Couch {
@@ -314,4 +317,59 @@ fn a_controller_works_a_mod_menu() {
     let arrows: u8 = c.session().inventory.slots.iter().flatten().map(|s| s.count).sum();
     assert_eq!(arrows, 10);
     assert_eq!(c.mod_menus.take_events().len(), 1);
+}
+
+/// v1.14: what the seat uses, and where it stands.
+const CELL: glam::IVec3 = glam::IVec3::new(4, 64, 4);
+
+/// Puts the seat before `block` on flat stone.
+fn stand_before(c: &mut Couch, dimension: Dimension, block: Block) {
+    let generator = std::sync::Arc::new(Generator::for_dimension(1, dimension));
+    c.world = World::new_headless(generator, Default::default(), 4);
+    c.dimension = dimension;
+    for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        c.world.load_test_column(glam::IVec2::new(x, z), 63);
+    }
+    assert!(c.world.set_block(CELL, block));
+    let s = c.session();
+    s.mode = GameMode::Survival;
+    s.player.pos = glam::DVec3::new(4.5, 64.0, 6.5);
+    let to = (CELL.as_dvec3() + glam::DVec3::splat(0.5) - s.player.eye()).normalize();
+    (s.player.yaw, s.player.pitch) = (to.z.atan2(to.x) as f32, to.y.asin() as f32);
+}
+
+/// LT down and up again.
+fn use_block(c: &mut Couch) {
+    c.pads.seats[0].presses = vec![Press::UseDown, Press::UseUp];
+    c.drive_pads(0.05);
+}
+
+/// The host's action bar, then the seat's, forgetting both.
+fn bars(c: &mut Couch) -> (String, String) {
+    let name = c.name.clone();
+    let host = c.view.bar.take();
+    (host, c.agents.players.get_mut(&name).unwrap().view.bar.take())
+}
+
+/// `sendChestLockedNotifications` and `setRespawnPosition` tell the player
+/// who used the block: the lock on their action bar, the respawn point in
+/// chat, as a bed's.
+#[test]
+fn a_locked_chest_and_a_respawn_anchor_answer_the_seat_that_used_them() {
+    let mut c = Couch::new("answers");
+    stand_before(&mut c, Dimension::Overworld, Block::CHEST);
+    c.run_console_command("data merge block 4 64 4 {lock:{items:\"minecraft:diamond\"}}");
+    use_block(&mut c);
+    assert!(c.menu().is_none(), "it stays shut");
+    assert_eq!(bars(&mut c), (String::new(), "Chest is locked!".into()));
+
+    stand_before(&mut c, Dimension::Nether, crate::world::utilities::respawn_anchor(1));
+    c.console.clear_lines();
+    for _ in 0..2 {
+        use_block(&mut c);
+        assert_eq!(c.session().spawn_anchor, Some(CELL));
+        let told = c.console.lines.iter().filter(|l| l.as_str() == "Respawn point set").count();
+        assert_eq!(told, 1, "only a new one is news");
+        assert_eq!(bars(&mut c), (String::new(), String::new()));
+    }
 }

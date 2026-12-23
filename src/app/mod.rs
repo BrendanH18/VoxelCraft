@@ -2547,10 +2547,12 @@ impl Game {
             if host_here && near(self.session.player.pos) {
                 self.view.bar.now_playing(line.clone());
             }
-            // v1.14 Track 7: and in every split-screen player's own view.
-            for bot in self.agents.players.values_mut().filter(|b| b.active && b.dimension.is_none()) {
+            // v1.14 Track 7: and in every split-screen player's own view, or
+            // on a guest's own screen.
+            for (name, bot) in self.agents.players.iter_mut().filter(|(_, b)| b.active && b.dimension.is_none()) {
                 if near(bot.agent.session.player.pos) {
                     bot.view.bar.now_playing(line.clone());
+                    self.lan.show_to(name, serde_json::json!(["nowplaying", song]));
                 }
             }
         }

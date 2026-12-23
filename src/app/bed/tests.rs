@@ -111,6 +111,39 @@ impl Night {
         self.lan.take_overlay(name)
     }
 
+    /// The first guest, Alex, looks at the middle of the block at [`FOOT`]
+    /// and presses use, until `done`.
+    #[track_caller]
+    fn click(&mut self, sequence: u32, done: &dyn Fn(&mut Night) -> bool) {
+        let (yaw, pitch) = look_at_foot(self.player("Alex").player.eye());
+        for (sequence, buttons) in [(sequence, 0), (sequence + 1, 16)] {
+            let input = Input { sequence, yaw, pitch, forward: 0.0, right: 0.0, buttons, selected: 0 };
+            self.guests[0].send(Packet::Input(input)).unwrap();
+        }
+        self.guests[0].flush().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done(self) {
+            self.poll_lan();
+            self.tick();
+            assert!(Instant::now() < deadline, "the click arrives");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Whether the first guest gets this line in chat.
+    fn heard(&mut self, line: &str) -> bool {
+        self.send_lan_state();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            self.poll_lan();
+            if self.guests[0].poll().unwrap().iter().any(|p| matches!(p, Packet::Chat(said) if said.contains(line))) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        false
+    }
+
     fn chats(&self, line: &str) -> usize {
         self.console.lines.iter().filter(|l| **l == *line).count()
     }
@@ -140,6 +173,12 @@ impl Night {
         self.swap_level(&mut level);
         self.levels.push(level);
     }
+}
+
+/// The yaw and pitch from `eye` to the middle of the mattress.
+fn look_at_foot(eye: DVec3) -> (f32, f32) {
+    let to = (FOOT.as_dvec3() + DVec3::new(0.5, 0.4, 0.5) - eye).normalize();
+    (to.z.atan2(to.x) as f32, to.y.asin() as f32)
 }
 
 fn flatten(world: &mut World) {
@@ -406,40 +445,14 @@ fn guests_sleep_in_the_overworld_while_the_host_is_in_the_nether() {
 fn a_guests_own_click_lays_them_down_and_the_respawn_point_survives_a_restart() {
     let mut n = Night::server("click", &["Alex"]);
     n.day_time = NOON;
-    let click = |n: &mut Night, sequence: u32, done: &dyn Fn(&mut Night) -> bool| {
-        // Look at the middle of the mattress and press use.
-        let eye = n.player("Alex").player.eye();
-        let to = (FOOT.as_dvec3() + DVec3::new(0.5, 0.4, 0.5) - eye).normalize();
-        let (yaw, pitch) = (to.z.atan2(to.x) as f32, to.y.asin() as f32);
-        for (sequence, buttons) in [(sequence, 0), (sequence + 1, 16)] {
-            let input = Input { sequence, yaw, pitch, forward: 0.0, right: 0.0, buttons, selected: 0 };
-            n.guests[0].send(Packet::Input(input)).unwrap();
-        }
-        n.guests[0].flush().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !done(n) {
-            n.poll_lan();
-            n.tick();
-            assert!(Instant::now() < deadline, "the click arrives");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    };
-    click(&mut n, 1, &|n| n.overlay("Alex").as_deref() == Some("You can sleep only at night or during thunderstorms"));
+    n.click(1, &|n| n.overlay("Alex").as_deref() == Some("You can sleep only at night or during thunderstorms"));
     assert_eq!(n.player("Alex").spawn_bed, Some(FOOT), "set by day too");
     n.day_time = MIDNIGHT;
-    click(&mut n, 3, &|n| n.player("Alex").sleeping_bed() == Some(HEAD));
+    n.click(3, &|n| n.player("Alex").sleeping_bed() == Some(HEAD));
     assert_eq!(n.player("Alex").stats.get(Custom::SleepInBed), 1);
     // The guest hears where they'll come back in chat, not the server.
     n.send_lan_state();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut heard = false;
-    while !heard {
-        for packet in n.guests[0].poll().unwrap() {
-            heard |= matches!(&packet, Packet::Chat(line) if line.contains("Respawn point set"));
-        }
-        assert!(Instant::now() < deadline, "the respawn point is told");
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    assert!(n.heard("Respawn point set"), "the respawn point is told");
     n.save_all();
     n.guests.clear();
     n.game = None;
@@ -706,4 +719,33 @@ fn closing_the_world_gets_everyone_out_of_bed_before_it_is_saved() {
     n.game = Some(game);
     let at = n.player("Alex").player.pos;
     assert!((at.y - 64.0).abs() < 1e-6 && at.floor().as_ivec3() != head, "beside the straw bed: {at}");
+}
+
+/// `RespawnAnchorBlock.useWithoutItem` ends in `setRespawnPosition(…, true)`,
+/// as a bed's does: the player who used it reads so in chat, and nobody else.
+#[test]
+fn a_respawn_anchor_tells_whoever_set_it_in_their_chat() {
+    use crate::world::utilities::respawn_anchor;
+    let mut n = Night::hosted("anchor", &["Alex"]);
+    let nether = std::sync::Arc::new(crate::world::terrain::Generator::for_dimension(1, Dimension::Nether));
+    n.world = World::new_headless(nether, Default::default(), 4);
+    n.dimension = Dimension::Nether;
+    for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+        n.world.load_test_column(IVec2::new(x, z), 63);
+    }
+    n.world.set_block(FOOT, respawn_anchor(1));
+    n.session.inventory = Default::default();
+    n.popup();
+    let (yaw, pitch) = look_at_foot(n.session.player.eye());
+    (n.session.player.yaw, n.session.player.pitch) = (yaw, pitch);
+    for _ in 0..2 {
+        n.use_button(true);
+        n.use_button(false);
+        assert_eq!(n.session.spawn_anchor, Some(FOOT));
+        assert_eq!((n.chats("Respawn point set"), n.popup().as_str()), (1, ""), "once, and in chat");
+    }
+    n.player("Alex").inventory = Default::default();
+    n.click(1, &|n| n.player("Alex").spawn_anchor == Some(FOOT));
+    assert!(n.heard("Respawn point set"));
+    assert_eq!(n.chats("Respawn point set"), 1, "the host has only their own");
 }

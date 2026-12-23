@@ -243,7 +243,7 @@ impl Game {
     pub(super) fn present_utility(&mut self, cell: IVec3, effect: Effect) {
         match effect {
             Effect::EnderChest => self.open_ender_chest(cell),
-            Effect::AnchorSpawn => self.show_popup("Respawn point set"),
+            Effect::AnchorSpawn => self.tell_spawn_set(&super::lan::PlayerRef::Host),
             _ => {}
         }
     }

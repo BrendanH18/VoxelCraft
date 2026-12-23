@@ -712,6 +712,11 @@ impl Game {
                     self.session.player.yaw = yaw as f32;
                     self.session.player.pitch = (pitch as f32).clamp(-1.55, 1.55);
                 }
+            } else if v[0] == "nowplaying" {
+                // Level event 1010 near this guest, in its own language.
+                if let Some(song) = v[1].as_u64() {
+                    self.view.bar.now_playing(voxelcraft::text::Text::plain(super::now_playing(song as usize)));
+                }
             } else if let Some(change) = title_from_json(v) {
                 self.titles.apply(change);
             }

@@ -89,3 +89,29 @@ fn names_go_with_the_hud_unless_a_team_shows_them() {
     drop(game);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Level event 1010 reaches everyone within 64 blocks of the jukebox
+/// (`LevelEventHandler.playJukeboxSong`, `Hud.setNowPlaying`).
+#[test]
+fn a_guest_near_a_jukebox_sees_what_it_plays() {
+    use crate::world::jukebox::{JUKEBOX, disc};
+    let (dir, mut host, mut guest) = pair("view-record");
+    let cell = glam::IVec3::new(8, 64, 8);
+    host.world.load_test_column(glam::IVec2::ZERO, 63);
+    let mut play = |away: f64| {
+        host.world.set_block(cell, Block::AIR);
+        assert!(host.world.set_block(cell, JUKEBOX));
+        session(&mut host).player.pos = cell.as_dvec3() + DVec3::X * away;
+        guest.view.bar.take();
+        assert!(host.world.insert_disc(cell, Stack::new(disc(1), 1)));
+        host.play_notes();
+        settle(&mut host, &mut guest);
+        guest.view.bar.shown(0.0).map(|(text, colour)| (text.to_string(), colour[..3] == [1.0; 3]))
+    };
+    let (line, white) = play(3.0).expect("a line");
+    assert!(line.starts_with("Now Playing: "), "{line}");
+    assert!(!white, "it runs through the colours");
+    assert_eq!(play(70.0), None);
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
