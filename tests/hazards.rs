@@ -950,3 +950,17 @@ fn a_stack_that_resists_it_lies_in_a_cactus_unhurt() {
         assert_eq!(!e.items.is_empty(), left, "{text}");
     }
 }
+
+/// `Blocks.BED`'s `fallDistanceReduction(0.5F)`: `Block.fallOn` hands on
+/// half the fall. A bed throws the player up again, and that fall is short.
+#[test]
+fn a_bed_halves_a_fall() {
+    for (below, hurt) in [(Block::STONE, 13.0), (Block::colored_bed(DyeColor::Red, true), 4.0)] {
+        let (mut w, mut e) = (world(), Entities::new(1));
+        w.set_block(cell(0, 0, 0), below);
+        let mut a = player(FEET + DVec3::Y * (16.0 + if below == Block::STONE { 1.0 } else { 0.5625 }));
+        play(&mut a, &mut w, &mut e, 200);
+        assert!(a.player.on_ground, "{below:?}: {}", a.player.pos);
+        assert_eq!(20.0 - a.vitals.health, hurt, "{below:?}");
+    }
+}

@@ -78,7 +78,9 @@ pub fn safe_fall_distance(kind: MobKind) -> f64 {
 /// What the landing block's `fallOn` hands `causeFallDamage`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Landing {
-    /// Blocks added to the distance fallen.
+    /// How much of the distance fallen counts.
+    pub share: f64,
+    /// Blocks added to it.
     pub extra: f64,
     /// The `damageModifier`.
     pub modifier: f32,
@@ -86,19 +88,28 @@ pub struct Landing {
     pub cause: Cause,
 }
 
+impl Landing {
+    /// The `fallDistance` a fall of `distance` blocks is handed on as.
+    pub fn fallen(&self, distance: f64) -> f64 {
+        distance * self.share + self.extra
+    }
+}
+
 /// `Block.fallOn` for a mob landing on `below`: `causeFallDamage(distance,
-/// 1, fall)`, with `HayBlock`'s and `HoneyBlock`'s 0.2, `SlimeBlock`'s 0
-/// (a mob never sneaks), `PointedDripstoneBlock`'s `distance + 2.5`, 2 and
-/// `stalagmite` on an upward tip; `PowderSnowBlock` calls nothing (only a
-/// sound), which is `None`. `BedBlock` has no `fallOn` in 26.3: a bed
-/// bounces but doesn't soften the landing.
+/// 1, fall)`, half the distance on a bed or a shelf mushroom, with
+/// `HayBlock`'s and `HoneyBlock`'s 0.2, `SlimeBlock`'s 0 (a mob never
+/// sneaks), `PointedDripstoneBlock`'s `distance + 2.5`, 2 and `stalagmite`
+/// on an upward tip; `PowderSnowBlock` calls nothing (only a sound), which
+/// is `None`.
 pub fn landing(below: Option<Block>) -> Option<Landing> {
-    let fall = |modifier| Some(Landing { extra: 0.0, modifier, cause: Cause::FALL });
+    let share = f64::from(1.0 - crate::player::fall_distance_reduction(below));
+    let fall = |modifier| Some(Landing { share, extra: 0.0, modifier, cause: Cause::FALL });
     match below {
         Some(b) if b == crate::world::scaffolding::POWDER_SNOW => None,
         Some(b) if b == crate::world::stone_blocks::SLIME_BLOCK => fall(0.0),
         Some(b) if b.base() == Block::HAY_BALE || b == Block::HONEY_BLOCK => fall(0.2),
         Some(b) if crate::world::speleothem::stalagmite_tip(b) => Some(Landing {
+            share,
             extra: crate::world::speleothem::STALAGMITE_FALL_EXTRA,
             modifier: crate::world::speleothem::STALAGMITE_FALL_MULTIPLIER,
             cause: Cause::STALAGMITE,
@@ -342,7 +353,7 @@ impl Mob {
             if distance > 0.0
                 && let Some(l) = landing(below)
             {
-                let fallen = distance + l.extra;
+                let fallen = l.fallen(distance);
                 let damage = self.fall_damage(fallen, l.modifier);
                 if damage > 0.0 {
                     self.pending_fall += damage;
@@ -446,6 +457,13 @@ mod tests {
         assert_eq!(modifier(Block::HAY_BALE), 0.2);
         assert_eq!(modifier(Block::STONE), 1.0);
         assert_eq!(modifier(crate::world::stone_blocks::SLIME_BLOCK), 0.0);
+        // `Blocks.BED` and `SHELF_MUSHROOM`: `fallDistanceReduction(0.5F)`,
+        // which the straw bed hasn't.
+        let counts = |b| landing(Some(b)).unwrap().fallen(20.0);
+        assert_eq!(counts(Block::colored_bed(crate::color::DyeColor::Lime, false)), 10.0);
+        assert_eq!(counts(crate::world::gen5_blocks::shelf_mushroom(crate::world::block::Facing::North, 0)), 10.0);
+        assert_eq!(counts(Block(crate::world::colour_blocks::STRAW_BED_ORIGIN)), 20.0);
+        assert_eq!(counts(Block::STONE), 20.0);
     }
 
     /// `Cat.isSteppingCarefully` and `Ocelot.isSteppingCarefully`: one that
@@ -582,7 +600,10 @@ mod tests {
             crate::world::gen5_blocks::SULFUR_SPIKE,
             Block::STONE,
         ] {
-            assert_eq!(landing(Some(other)).unwrap(), Landing { extra: 0.0, modifier: 1.0, cause: Cause::FALL });
+            assert_eq!(
+                landing(Some(other)).unwrap(),
+                Landing { share: 1.0, extra: 0.0, modifier: 1.0, cause: Cause::FALL }
+            );
         }
         assert_eq!(landing(Some(crate::world::scaffolding::POWDER_SNOW)), None, "powder snow calls nothing");
         // A zombie dropped from 25.5 onto a tip whose top is 11/16 up.

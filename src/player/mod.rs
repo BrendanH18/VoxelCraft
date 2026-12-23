@@ -9,7 +9,7 @@ pub mod soul_speed;
 pub(crate) mod travel;
 
 pub use fluid::{FluidCell, FluidContact, fluid_at};
-pub use travel::{bounciness, friction};
+pub use travel::{bounciness, fall_distance_reduction, friction};
 
 use glam::{DVec3, IVec3, Vec3};
 

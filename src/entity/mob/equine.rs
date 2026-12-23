@@ -270,30 +270,38 @@ impl Mob {
             return;
         }
         let fall = std::mem::take(&mut s.fall_distance);
-        self.landing_power = super::hazards::landing_power(fall, self.safe_fall());
-        let Some(s) = self.mount.as_mut() else { return };
-        // R16: `AbstractHorse.causeFallDamage`'s landing sound.
-        if fall > 1.0 {
-            self.horse_landed = true;
-        }
-        // `Block.fallOn`'s damage modifier: none on slime, a fifth on hay.
-        let modifier = match below {
-            Some(crate::world::stone_blocks::SLIME_BLOCK) => 0.0,
-            Some(Block::HAY_BALE) => 0.2f32 as f64,
-            _ => 1.0,
+        self.mount_falls(fall, below);
+    }
+
+    /// `Block.fallOn` for a mount that fell `distance` blocks onto `below`,
+    /// ridden or not, and `AbstractHorse.causeFallDamage`: its landing
+    /// sound, its damage and, when it was hurt, each rider's own.
+    pub(super) fn mount_falls(&mut self, distance: f64, below: Option<Block>) {
+        self.note_landing(below, distance);
+        let Some(landing) = super::hazards::landing(below).filter(|_| distance > 0.0) else { return };
+        let fallen = landing.fallen(distance);
+        let damage = if mounts::equine(self.kind) {
+            // R16: its sound comes before the damage, on slime too.
+            // `Llama.causeFallDamage` has none.
+            self.horse_landed |= fallen > 1.0 && !matches!(self.kind, MobKind::Llama | MobKind::TraderLlama);
+            let multiplier = self.changed_attribute("fall_damage_multiplier").unwrap_or(FALL_MULTIPLIER);
+            fall_damage(fallen, self.safe_fall(), multiplier * f64::from(landing.modifier))
+        } else if self.kind == MobKind::Strider {
+            0.0
+        } else {
+            self.fall_damage(fallen, landing.modifier)
         };
-        let damage = fall_damage(fall, SAFE_FALL, FALL_MULTIPLIER * modifier);
         if damage <= 0.0 {
             return;
         }
-        if s.rider.is_some() {
-            s.rider_fall += fall_damage(fall, PLAYER_SAFE_FALL, modifier);
+        if let Some(s) = self.mount.as_mut().filter(|s| s.rider.is_some() && mounts::equine(self.kind)) {
+            s.rider_fall += fall_damage(fallen, PLAYER_SAFE_FALL, f64::from(landing.modifier));
         }
         // v1.0 gap Track 8d: `causeFallDamage` hurts through `hurtServer`
         // (the hurt cooldown, Resistance, `Camel.actuallyHurt` standing it
         // up): queued for the tick's [`Mob::take_fall`].
         self.pending_fall += damage;
-        self.pending_fall_cause = crate::simulation::damage::Cause::FALL;
+        self.pending_fall_cause = landing.cause;
     }
 
     /// v1.0 gap Track 3: `CamelMoveControl` stands a seated camel that wants
@@ -678,6 +686,39 @@ mod tests {
         // rider floor(10.5 - 3) = 7.
         assert_eq!(s.rider_fall, 7.0);
         assert!((m.mount.as_ref().unwrap().max_health - m.health - 2.0).abs() < 1e-6 || m.health <= 53.0);
+    }
+
+    /// `Block.fallOn` for a mount as for any other mob, ridden or not: half
+    /// the fall counts on a bed, a fifth of its damage on hay and none on
+    /// slime, and a field is trampled.
+    #[test]
+    fn a_mounts_fall_counts_as_what_it_lands_on_has_it() {
+        let bed = Block::colored_bed(crate::color::DyeColor::Red, true);
+        // The horse's damage and its rider's after 40 blocks.
+        for (below, horse, rider, trampled) in [
+            (Block::STONE, 17.0, 37.0, false),
+            (bed, 7.0, 17.0, false),
+            (Block::HAY_BALE, 3.0, 7.0, false),
+            (Block(901), 3.0, 7.0, false),
+            (crate::world::stone_blocks::SLIME_BLOCK, 0.0, 0.0, false),
+            (Block::FARMLAND, 17.0, 37.0, true),
+        ] {
+            for ridden_tick in [true, false] {
+                let mut w = Grid::flat(64);
+                w.set(glam::IVec3::new(0, 63, 0), below);
+                let mut m = ridden(0.7, 0.225);
+                (m.pos, m.on_ground) = (DVec3::new(0.5, 64.0, 0.5), true);
+                if ridden_tick {
+                    m.equine_fall(&w, 104.0);
+                } else {
+                    m.mount_landing(104.0, true, Some(below));
+                }
+                let hurt = (m.pending_fall, m.mount.as_ref().unwrap().rider_fall);
+                assert_eq!(hurt, (horse, rider), "{below:?}, ridden {ridden_tick}");
+                assert_eq!(m.trample.is_some(), trampled, "{below:?}");
+                assert!(m.horse_landed, "{below:?}");
+            }
+        }
     }
 
     #[test]

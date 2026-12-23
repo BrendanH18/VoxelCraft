@@ -107,6 +107,13 @@ pub fn bounciness(b: Option<Block>) -> f64 {
     }
 }
 
+/// `Block.getFallDistanceReduction`, by which `Block.fallOn` shortens a
+/// fall: half on a bed or a shelf mushroom, for whatever falls on it.
+pub fn fall_distance_reduction(b: Option<Block>) -> f32 {
+    let soft = |b: Block| b.is_bed() || crate::world::gen5_blocks::shelf_of(b).is_some();
+    if b.is_some_and(soft) { 0.5 } else { 0.0 }
+}
+
 /// Java's `Math.signum`: zero stays zero.
 fn signum(v: f64) -> f64 {
     if v == 0.0 { 0.0 } else { v.signum() }

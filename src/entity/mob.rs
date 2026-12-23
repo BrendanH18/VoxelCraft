@@ -5302,41 +5302,9 @@ impl Mob {
             } else {
                 s.fall_distance += (from_y - self.pos.y).max(0.);
             }
-            // `SlimeBlock.fallOn`: no fall damage on slime.
-            if landed && below == Some(crate::world::stone_blocks::SLIME_BLOCK) {
-                s.fall_distance = 0.;
-            }
             if landed {
-                let fallen = s.fall_distance;
-                self.landing_power = hazards::landing_power(fallen, self.safe_fall());
-                // R16: `AbstractHorse.causeFallDamage`'s landing sound.
-                if super::mounts::equine(self.kind) && fallen > 1.0 {
-                    self.horse_landed = true;
-                }
-                self.trample = (fallen > 0.0 && below.is_some_and(Block::is_farmland))
-                    .then(|| (super::item::below_pos(self.pos), fallen));
-                let Some(s) = &mut self.mount else { unreachable!() };
-                // v1.0 Track 7: `LivingEntity.calculateFallDamage` floors;
-                // a horse's safe fall is 6 and its multiplier 0.5.
-                let damage = if super::mounts::equine(self.kind) {
-                    equine::fall_damage(s.fall_distance, equine::SAFE_FALL, equine::FALL_MULTIPLIER)
-                } else if self.kind == MobKind::Strider {
-                    0.
-                } else {
-                    (s.fall_distance - 3.).ceil().max(0.) as f32
-                };
-                // v1.0 gap Track 8d: through `hurtServer`, queued for the
-                // tick's `take_fall`.
-                if damage > 0. {
-                    self.pending_fall += damage;
-                    self.pending_fall_cause = Cause::FALL;
-                }
-                // `AbstractHorse.causeFallDamage`: only a fall that hurts the
-                // horse passes on, as each rider's own fall damage.
-                if super::mounts::equine(self.kind) && s.rider.is_some() && damage > 0. {
-                    s.rider_fall += equine::fall_damage(s.fall_distance, equine::PLAYER_SAFE_FALL, 1.0);
-                }
-                s.fall_distance = 0.;
+                let fallen = std::mem::take(&mut s.fall_distance);
+                self.mount_falls(fallen, below);
             }
         }
     }

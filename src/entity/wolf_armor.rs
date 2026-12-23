@@ -144,7 +144,7 @@ impl Mob {
             {
                 let damage = super::mob::hazards::fall_damage(
                     MobKind::Wolf,
-                    distance + landing.extra,
+                    landing.fallen(distance),
                     landing.modifier,
                     self.effects.jump_boost(),
                 );

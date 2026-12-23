@@ -715,8 +715,7 @@ impl World {
             _ if fell <= 0.0 => 0.0,
             Some(super::scaffolding::POWDER_SNOW) => 0.0,
             Some(b) if super::speleothem::stalagmite_tip(b) => fell + super::speleothem::STALAGMITE_FALL_EXTRA,
-            Some(b) if b.is_bed() || super::gen5_blocks::shelf_of(b).is_some() => fell * 0.5,
-            _ => fell,
+            b => fell * f64::from(1.0 - crate::player::fall_distance_reduction(b)),
         }
     }
 
