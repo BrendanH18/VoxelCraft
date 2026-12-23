@@ -17598,7 +17598,7 @@
   {
    "name": "monsters-sea-and-air",
    "group": "monsters-bosses",
-   "description": "v1.14 Track 11: phantoms and guardians on Java's textured models at noon: a phantom from the front quarter, one from above and one from the side, a guardian from the front quarter and the side, and an elder guardian.",
+   "description": "v1.14 Track 11: phantoms and guardians on Java's textured models at noon: a phantom from the front quarter, one from the front and one from the side, a guardian from the front quarter and the side, and an elder guardian.",
    "size": [1280, 720],
    "render_distance": 2,
    "pose": [0.5, 154.2, 13.5, 90, -14],
@@ -17667,16 +17667,16 @@
    "time": 0.75,
    "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
    "fill": [[-12, 150, 13, 12, 150, 30, "grass"]],
-   "spawn": ["slime,8,151,20,2:quarter", "phantom,4,154,21,quarter", "breeze,3,151,18,quarter", "creaking,1,151,19,awake:quarter", "warden,-1,151,20,quarter", "wither,-5,151,21,quarter", "enderman,-8,151,20", "guardian,-3,151,16,quarter", "shulker,5,151,17,purple:open:quarter"],
+   "spawn": ["slime,1,151,16,2:quarter", "phantom,4,154,21,quarter", "breeze,3,151,18,quarter", "creaking,1,151,19,awake:quarter", "warden,-1,151,20,quarter", "wither,-5,151,21,quarter", "enderman,-8,151,20", "guardian,-3,151,16,quarter", "shulker,5,151,17,purple:open:quarter"],
    "args": ["--still-mobs"]
   },
   {
    "name": "dragon-front",
    "group": "monsters-bosses",
-   "description": "v1.14 Track 11: an Ender Dragon hovering in daylight on Java's textured model, from the front quarter and a little above.",
+   "description": "v1.14 Track 11: an Ender Dragon hovering in daylight on Java's textured model, from the front quarter, level with its eyes.",
    "size": [1280, 720],
    "render_distance": 4,
-   "pose": [0.5, 158, 2.5, 90, -14],
+   "pose": [0.5, 153, 2.5, 90, 4],
    "hud": false,
    "wait": 2.0,
    "time": 0.25,
