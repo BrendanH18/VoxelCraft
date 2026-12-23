@@ -306,3 +306,48 @@ fn scattered_changes_are_spread_over_ticks() {
     }
     assert_eq!((w.leaves.len(), w.leaves.gone.len()), (0, 0));
 }
+
+/// `/place feature` and `/fill` over the logs, wherever the tree stands in
+/// the groups, with leaves going while other groups still wait.
+#[test]
+fn a_tree_that_lost_its_logs_keeps_no_leaf() {
+    let mut left = Vec::new();
+    for name in ["jungle_tree", "fancy_oak", "cherry", "mega_jungle_tree", "dark_oak", "mangrove", "azalea_tree"] {
+        for at in 0..8 {
+            let mut w = world();
+            let foot = P + IVec3::new(at, at * 3 % 8, 7 - at);
+            for x in -6..=6 {
+                for z in -6..=6 {
+                    w.set_block(foot + IVec3::new(x, -1, z), Block::GRASS);
+                }
+            }
+            if !(0..40).any(|_| w.place_feature(name, foot) == Some(true)) {
+                panic!("{name} didn't grow");
+            }
+            let cells: Vec<IVec3> = (0..45)
+                .flat_map(|y| (-16..=16).flat_map(move |z| (-16..=16).map(move |x| foot + IVec3::new(x, y, z))))
+                .filter(|&p| w.get_block(p).is_some_and(|b| is_leaf(b) || prevents_decay(b)))
+                .collect();
+            assert!(cells.len() > 30, "{name}: {}", cells.len());
+            w.finish_leaves();
+            for &p in &cells {
+                if w.get_block(p).is_some_and(prevents_decay) {
+                    w.place_by_command(p, Block::AIR, false);
+                }
+            }
+            while w.leaves.len() > 0 {
+                w.tick_leaves();
+                for &p in &cells {
+                    if kind(&w, p) == Some(Leaf::CutOff) {
+                        w.random_tick(p);
+                    }
+                }
+            }
+            let n = cells.iter().filter(|&&p| kind(&w, p).is_some()).count();
+            if n > 0 {
+                left.push(format!("{name} {at}: {n}"));
+            }
+        }
+    }
+    assert!(left.is_empty(), "{left:?}");
+}
