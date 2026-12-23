@@ -852,3 +852,24 @@ fn sweeping_damage_ratio_reaches_the_sweep() {
     assert_eq!(g.ada().sweep_ratio(None), Some(0.25));
     assert_eq!(voxelcraft::knockback::sweep_damage_at(8.0, 0.75, 0.0, 1.0), 7.0);
 }
+
+/// v1.14 leftovers, second review: `ServerPlayer.setCamera(null)`, by
+/// `/spectate` without a target and by `/tp` (`teleportTo`'s `resetCamera`):
+/// the eyes and the look are the player's own at once.
+#[test]
+fn a_view_ended_by_command_leaves_nothing_of_it() {
+    let mut g = Game::new();
+    g.players[0].1.mode = voxelcraft::rules::GameMode::Spectator;
+    g.entities.spawn(voxelcraft::entity::MobKind::Zombie, FEET + DVec3::X * 3.0);
+    for command in ["spectate", "tp @s ~ ~5 ~"] {
+        g.ok("spectate @e[type=minecraft:zombie,limit=1]");
+        let (ada, world, entities) = (&mut g.players[0].1, &g.world, &g.entities);
+        ada.follow_camera(world, entities, |_| None, false);
+        assert!(ada.player.spectated_eye.is_some() && ada.player.spectated_from.is_some());
+        g.ok(command);
+        let ada = &g.players[0].1;
+        assert!(ada.camera.is_none(), "{command}");
+        assert_eq!((ada.player.spectated_eye, ada.player.spectated_from), (None, None), "{command}");
+        assert_eq!(ada.player.view_forward(0.0), ada.player.forward());
+    }
+}

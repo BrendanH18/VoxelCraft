@@ -322,7 +322,10 @@ impl Server<'_> {
                     let (to, pos) = (self.dimension_of(t), self.placement(t).pos);
                     self.move_to(Target::Player(i), to, pos, None)?;
                 }
-                self.players[i].session.camera = camera;
+                match camera {
+                    Some(_) => self.players[i].session.camera = camera,
+                    None => self.players[i].session.reset_camera(),
+                }
                 match target {
                     Some(t) => self.answer(format!("Now spectating {}", self.display_name(t))),
                     None => self.answer("No longer spectating an entity"),

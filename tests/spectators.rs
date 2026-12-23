@@ -304,3 +304,23 @@ fn the_view_turns_with_what_is_seen_through() {
     assert!(p.view_forward(0.5).abs_diff_eq(glam::Vec3::X, 1e-5), "{:?}", p.view_forward(0.5));
     assert!(p.view_forward(1.0).abs_diff_eq(p.forward(), 1e-5));
 }
+
+/// v1.14 leftovers, second review: a respawn and a return to the game make
+/// a new `ServerPlayer`, whose camera is itself.
+#[test]
+fn a_new_body_sees_with_its_own_eyes() {
+    let mut g = Game::new();
+    g.mob(MobKind::Zombie, 2.0);
+    assert!(g.click());
+    g.follow();
+    g.ada().respawn(ADA, 0.0, false);
+    assert_eq!((g.ada().camera, g.ada().player.pos), (None, ADA));
+
+    let mut agent = voxelcraft::agent::Agent::new(ADA);
+    agent.session.set_mode(GameMode::Spectator);
+    agent.session.camera = Some(Camera::Entity(MOB_VEHICLE | g.uid(MobKind::Zombie)));
+    agent.session.follow_camera(&g.overworld, &g.here, |_| None, false);
+    assert!(agent.session.player.spectated_eye.is_some());
+    agent.disconnect(&g.overworld, &mut g.here);
+    assert_eq!((agent.session.camera, agent.session.player.spectated_eye), (None, None));
+}

@@ -822,6 +822,10 @@ impl Server<'_> {
             return Err("Invalid position for teleport".into());
         }
         let from = self.dimension_of(t);
+        // `ServerPlayer.teleportTo`'s `resetCamera`.
+        if let Target::Player(i) = t {
+            self.players[i].session.reset_camera();
+        }
         match t {
             Target::Entity(..) if from != to => {
                 return Err("Entities can't be moved to another dimension by command yet".into());

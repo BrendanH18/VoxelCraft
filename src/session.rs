@@ -163,6 +163,10 @@ pub struct PlayerSession {
     /// v1.7 Track 6: the entity `/spectate` put this spectator's camera on
     /// (`ServerPlayer.camera`); not saved, as Java's isn't.
     pub camera: Option<crate::commands::riding::Camera>,
+    /// v1.14 leftovers: the player it was on, once they aren't in the level
+    /// any more, until the game knows whether this one goes after them
+    /// (`Entity.teleportSpectators`). Not saved.
+    pub camera_left: Option<PlayerId>,
     /// v1.8 Track 7: the locator bar icon `/waypoint modify` set
     /// (`LivingEntity.locatorBarIcon`), saved as `locator_bar_icon` and kept
     /// through respawn (`ServerPlayer.restoreFrom`).
@@ -294,6 +298,14 @@ impl PlayerSession {
         self.vitals.attributes.value(d, 4.5, &own)
     }
 
+    /// `ServerPlayer.setCamera(null)`: back to its own eyes, which look
+    /// their own way at once.
+    pub fn reset_camera(&mut self) {
+        (self.camera, self.camera_left) = (None, None);
+        let p = &mut self.player;
+        (p.spectated_eye, p.spectated_from, p.spectated_player) = (None, None, None);
+    }
+
     /// v1.7 Track 6: `ServerPlayer.tick`'s camera: a spectator watching an
     /// entity is put where it is, looking where it looks; it lets go when
     /// the entity is gone, the player sneaks (`wantsToStopRiding`) or
@@ -330,6 +342,9 @@ impl PlayerSession {
         };
         let Some(((pos, [yaw, pitch]), eye)) = at else {
             self.camera = None;
+            if let Camera::Player(id) = camera {
+                self.camera_left = Some(id);
+            }
             return;
         };
         self.player.spectated_eye = eye;
@@ -524,6 +539,7 @@ impl PlayerSession {
             menu: None,
             shoulders: Default::default(),
             camera: None,
+            camera_left: None,
             waypoint_icon: Default::default(),
         }
     }
@@ -585,6 +601,7 @@ impl PlayerSession {
             menu: None,
             shoulders: Default::default(),
             camera: None,
+            camera_left: None,
             waypoint_icon: Default::default(),
         }
     }
@@ -769,6 +786,8 @@ impl PlayerSession {
         // A stalactite that hit the body before respawning stays with it.
         self.stalactite = 0.0;
         self.respawns = self.respawns.wrapping_add(1);
+        // A new `ServerPlayer` sees with its own eyes.
+        self.reset_camera();
         self.player = Player::new(at);
         // R18: a respawned player has nothing stuck in it.
         self.player.stuck.seed = i64::from(self.id.0);

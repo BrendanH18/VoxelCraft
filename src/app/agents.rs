@@ -779,9 +779,13 @@ impl Game {
         let attackers = self.player_attackers();
         let mut players = std::mem::take(&mut self.agents.players);
         let mut lines = Vec::new();
-        // v1.7 Track 6: where each player is, for `/spectate`'s cameras.
-        let watched: Vec<(PlayerId, Watched)> = std::iter::once((&self.session, self.body.actions.selected))
+        // v1.7 Track 6: where each player is, for `/spectate`'s cameras. The
+        // host plays in one level only, and leaves it for the End credits.
+        let host = (self.host_here() && self.credits.is_none()).then_some((&self.session, self.body.actions.selected));
+        let watched: Vec<(PlayerId, Watched)> = host
+            .into_iter()
             .chain(players.values().filter(|b| b.active).map(|b| (&b.agent.session, b.agent.selected)))
+            .filter(|(s, _)| !s.vitals.is_dead())
             .map(|(s, selected)| (s.id, Watched::of(s, selected)))
             .collect();
         for (name, bot) in players.iter_mut().filter(|(_, b)| b.active && !(waiting && b.follows_host)) {

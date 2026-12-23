@@ -190,6 +190,8 @@ pub(super) enum Arrival {
     Respawn,
     /// Back from the dead to the Nether respawn anchor at this cell.
     Anchor(IVec3),
+    /// The same out of the End, alive: it keeps its charge.
+    AnchorAlive(IVec3),
     /// Into the End, on the obsidian platform, with `vel`: the motion the
     /// player entered the portal with, turned to face west
     /// ([`crate::world::portal::end_arrival_motion`], v1.0 gap Track 4c).
@@ -744,6 +746,7 @@ impl Game {
         self.body.actions.reset();
         self.session.player.vel = DVec3::ZERO;
         self.session.player.enter_level();
+        self.session.camera_left = None;
         let keeps_fall = match arrival {
             Arrival::Portal(_) | Arrival::PortalAt(..) => self.gamerules.nether_portal_keeps_fall(),
             Arrival::Command { .. } => true,
@@ -938,7 +941,7 @@ impl Game {
             // once its chunk is in), else the set spawn point or the
             // `spawnRadius` spot around the world spawn.
             Arrival::Respawn => self.session.spawn_bed.unwrap_or_else(|| self.respawn_point().0.floor().as_ivec3()),
-            Arrival::Anchor(anchor) => anchor,
+            Arrival::Anchor(anchor) | Arrival::AnchorAlive(anchor) => anchor,
         };
         let r = match arrival {
             Arrival::Portal(..) => SEARCH_RADIUS,
@@ -948,7 +951,7 @@ impl Game {
             // agents' respawns share, `PlayerSession::respawn_ground`).
             Arrival::Respawn if self.session.spawn_bed.is_some() => voxelcraft::session::BED_SEARCH_REACH,
             Arrival::Respawn | Arrival::SpawnTop { .. } | Arrival::Pearl { .. } | Arrival::Command { .. } => 0,
-            Arrival::Anchor(_) => 1,
+            Arrival::Anchor(_) | Arrival::AnchorAlive(_) => 1,
             Arrival::EndSpawn { .. } => 2,
             // Room for the gateway's arrival search and a new island.
             Arrival::Gateway { island: None, .. } => 6,
@@ -1074,7 +1077,7 @@ impl Game {
                 self.session.player.pitch = 0.0;
                 at
             }
-            Arrival::Anchor(anchor) => match self.world.use_anchor_respawn(anchor) {
+            Arrival::Anchor(anchor) | Arrival::AnchorAlive(anchor) => match self.at_anchor(arrival, anchor) {
                 Some((at, yaw)) => {
                     self.session.player.yaw = yaw;
                     self.session.player.pitch = 0.0;
@@ -1082,7 +1085,10 @@ impl Game {
                 }
                 // Gone, out of charge or boxed in: the world spawn instead.
                 None => {
-                    self.session.spawn_anchor = None;
+                    // Only a respawn forgets it (`copyRespawnPosition`).
+                    if arrival == Arrival::Anchor(anchor) {
+                        self.session.spawn_anchor = None;
+                    }
                     self.show_popup("You have no home bed or charged respawn anchor, or it was obstructed");
                     if self.switch_dimension(Dimension::Overworld, Arrival::Respawn) {
                         return true;
@@ -1382,7 +1388,7 @@ impl Game {
         let (to, arrival) = match (self.dimension, riding) {
             (Dimension::End, Some(_)) if !self.credits_seen => return,
             (Dimension::End, Some(vel)) => (Dimension::Overworld, Arrival::SpawnTop { vel }),
-            (Dimension::End, None) => (Dimension::Overworld, Arrival::Respawn),
+            (Dimension::End, None) => self.home_trip(),
             _ => {
                 let p = &self.session.player;
                 let yaw = crate::knockback::java_yaw_degrees(p.yaw);
@@ -1391,6 +1397,23 @@ impl Game {
             }
         };
         self.depart(to, arrival);
+    }
+
+    /// `findRespawnPositionAndUseSpawnBlock` for a host who leaves the End
+    /// alive: the level of its respawn point, and how it arrives there.
+    pub(super) fn home_trip(&self) -> (Dimension, Arrival) {
+        match self.session.spawn_anchor {
+            Some(anchor) => (Dimension::Nether, Arrival::AnchorAlive(anchor)),
+            None => (Dimension::Overworld, Arrival::Respawn),
+        }
+    }
+
+    /// Where the host stands up beside its respawn anchor.
+    fn at_anchor(&mut self, arrival: Arrival, anchor: IVec3) -> Option<(DVec3, f32)> {
+        match arrival {
+            Arrival::AnchorAlive(_) => self.world.anchor_respawn(anchor),
+            _ => self.world.use_anchor_respawn(anchor),
+        }
     }
 
     /// v1.0 final Track F2: whether the host's vehicle can go through a

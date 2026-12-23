@@ -4,6 +4,7 @@
 //! adds. The rules every player shares are in [`voxelcraft::spectating`]
 //! and `commands/spectating.rs`.
 
+mod along;
 mod art;
 mod menu;
 mod portals;

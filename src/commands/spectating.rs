@@ -76,8 +76,6 @@ impl Server<'_> {
         }
         let at = self.placement(Target::Player(j));
         let to = self.dimension_of(Target::Player(j));
-        self.players[i].session.camera = None;
-        self.players[i].session.player.spectated_eye = None;
         self.move_to(Target::Player(i), to, at.pos, Some(at.rotation)).is_ok()
     }
 }

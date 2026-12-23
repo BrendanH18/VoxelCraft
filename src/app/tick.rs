@@ -69,6 +69,8 @@ impl Game {
         // in another, then the arrivals whose ground has loaded.
         self.take_guest_pearl_trips();
         self.resolve_player_trips();
+        // v1.14 leftovers: spectators after the players they saw through.
+        self.take_spectators_along();
         self.open_waiting_levels();
         // v1.5 Track 2: the criteria follow what this tick did.
         self.track_scores();
@@ -412,7 +414,9 @@ impl Game {
             let agents = &self.agents;
             let others = |id| {
                 let bot = agents.players.values().find(|b| b.id == id && b.active)?;
-                Some(voxelcraft::spectating::Watched::of(&bot.agent.session, bot.agent.selected))
+                // `ServerPlayer.tick`: only while `camera.isAlive()`.
+                let alive = !bot.agent.session.vitals.is_dead();
+                alive.then(|| voxelcraft::spectating::Watched::of(&bot.agent.session, bot.agent.selected))
             };
             self.session.follow_camera(&self.world, &self.mobs.entities, others, input.descend);
         }

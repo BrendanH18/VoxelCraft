@@ -21,12 +21,6 @@ fn cannot_teleport() -> String {
     lang::text("spectator.cannot_teleport", "Unable to teleport. The other side is not generated yet.").into_owned()
 }
 
-/// `setCamera(player)`: back to its own eyes.
-fn see_for_itself(session: &mut PlayerSession) {
-    session.camera = None;
-    session.player.spectated_eye = None;
-}
-
 impl Game {
     fn portal_at(&self, cell: IVec3) -> Option<PortalKind> {
         match self.world.get_block(cell)? {
@@ -59,7 +53,8 @@ impl Game {
             return false;
         }
         match who {
-            None if self.lan.client.is_none() => self.host_clicks_portal(cell),
+            // Not while the ground of its last trip still loads.
+            None if self.lan.client.is_none() && self.arrival.is_none() => self.host_clicks_portal(cell),
             None => {}
             // With the others' portals, once their input is done.
             Some(name) => {
@@ -88,14 +83,14 @@ impl Game {
                 let Some((to, trip)) = self.spectator_nether_trip(&self.session, cell) else {
                     return self.show_popup(&cannot_teleport());
                 };
-                see_for_itself(&mut self.session);
+                self.session.reset_camera();
                 // `ServerLevel.isAllowedToEnterPortal`.
                 if self.gamerules.portal_allows_trip_from(self.dimension) {
                     self.depart(to, Arrival::Portal(trip));
                 }
             }
             PortalKind::End => {
-                see_for_itself(&mut self.session);
+                self.session.reset_camera();
                 self.through_end_portal();
             }
             PortalKind::Gateway => {
@@ -103,7 +98,7 @@ impl Game {
                     self.enter_gateway(cell);
                 }
                 match self.arrival {
-                    Some(_) => see_for_itself(&mut self.session),
+                    Some(_) => self.session.reset_camera(),
                     None => self.show_popup(&cannot_teleport()),
                 }
             }
@@ -149,7 +144,7 @@ impl Game {
                 let allowed = self.gamerules.portal_allows_trip_from(self.dimension);
                 allowed.then_some((to, TripRoute::Portal(Route::Nether(trip))))
             }
-            PortalKind::End if self.dimension == Dimension::End => Some((Dimension::Overworld, TripRoute::Home)),
+            PortalKind::End if self.dimension == Dimension::End => Some((self.home_level(name), TripRoute::Home)),
             PortalKind::End => {
                 let p = &self.agents.players[name].agent.session.player;
                 let vel = end_arrival_motion(p.vel, crate::knockback::java_yaw_degrees(p.yaw));
@@ -157,7 +152,7 @@ impl Game {
             }
         };
         if let Some(bot) = self.agents.players.get_mut(name) {
-            see_for_itself(&mut bot.agent.session);
+            bot.agent.session.reset_camera();
         }
         if let Some((to, route)) = route {
             self.depart_player(name, to, route);
