@@ -251,6 +251,46 @@ pub fn java_block_faces(block: Block) -> Option<Vec<JavaItemFace>> {
     Some(java_faces_of(b, jm))
 }
 
+/// v1.14: [`java_block_faces`] for the models the terrain draws from the
+/// jar's element layout instead (hoppers, end rods, lanterns, bars, diodes),
+/// as they stand alone: a minecart's hopper has its own rim and inside.
+pub fn java_layout_faces(block: Block) -> Option<Vec<JavaItemFace>> {
+    let b = block.canonical();
+    let layout = java_uv::model_faces(b, |_| Block::AIR)?.iter().map(|f| {
+        let (face, d) = (usize::from(f.face), usize::from(f.face) / 2);
+        let (u, v) = ((d + 1) % 3, (d + 2) % 3);
+        let inset = if !f.inset {
+            0.0
+        } else if f.tenth {
+            0.1 / 16.0
+        } else {
+            0.001
+        };
+        let corner = |high_u: bool, high_v: bool| {
+            let mut p = f.lo.map(|c| f32::from(c) / 16.0);
+            p[d] += if f.lo[d] == 0 { inset } else { -inset };
+            for (axis, high) in [(u, high_u), (v, high_v)] {
+                p[axis] = f32::from(if high { f.hi[axis] } else { f.lo[axis] }) / 16.0;
+            }
+            p
+        };
+        let corners = [(false, false), (true, false), (true, true), (false, true)];
+        let corners = corners.map(|(a, c)| if face % 2 == 0 { corner(a, c) } else { corner(c, a) });
+        let mut normal = [0.0; 3];
+        normal[d] = if face % 2 == 0 { 1.0 } else { -1.0 };
+        JavaItemFace {
+            corners,
+            uv: turned_uvs(Some((u32::from(f.sym), f.offset.map(f32::from))), corners.map(|c| face_uv(face, c))),
+            layer: java_uv::model_layer(b, f.tex, u32::from(b.info().tex[face])) as u16,
+            normal,
+            shade: face,
+        }
+    });
+    // The planes baked apart from it: a lantern's handle, a lit diode's glow.
+    let apart = java_uv::java_model(b, |_| Block::AIR).map_or_else(Vec::new, |jm| java_faces_of(b, jm));
+    Some(layout.chain(apart).collect())
+}
+
 /// v1.0 second gap round R6: the faces of `block`'s item model where it is
 /// Java's unturned block model drawn from baked faces (anvils, grindstones,
 /// lecterns, stonecutters, lightning rods, pistons, observers); `None` for
@@ -5022,6 +5062,43 @@ mod tests {
                 assert!(drawn.iter().all(|d| d.2 == layer), "{} {label}: the bars texture", bars.name());
             }
         }
+    }
+
+    /// v1.14: what a minecart shows of them is Java's model too: every face
+    /// where the jar has it, with its UVs, a hopper's rim and inside in their
+    /// own textures.
+    #[test]
+    fn layouts_shown_by_entities_are_javas() {
+        use crate::content::item_models::{HOPPER_INSIDE, HOPPER_TOP};
+        let fixture = model_fixture();
+        let rods = [("up", crate::world::end_blocks::END_ROD)];
+        let hoppers = [("down", crate::world::redstone_blocks::HOPPER)];
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 0.02);
+        let off = |x: f32, y: f32| ((x - y).rem_euclid(16.0)).min((y - x).rem_euclid(16.0));
+        for (group, cases) in [("hoppers", hoppers), ("end_rods", rods)] {
+            for (facing, b) in cases {
+                let java = &fixture[group][&format!("facing={facing}")];
+                let ours = java_layout_faces(b).unwrap();
+                assert_eq!(ours.len(), java.len(), "{group} {facing}");
+                for f in &ours {
+                    let corners = f.corners.map(|c| c.map(|x| x * 16.0));
+                    let same = java
+                        .iter()
+                        .find(|j| j.0 == f.shade && corners.iter().all(|c| j.3.iter().any(|(at, _)| near(*at, *c))));
+                    let (_, _, _, verts) = same.unwrap_or_else(|| panic!("{group} {facing}: {corners:?} isn't Java's"));
+                    for (c, t) in corners.iter().zip(f.uv) {
+                        let (_, want) = verts.iter().find(|(at, _)| near(*at, *c)).unwrap();
+                        assert!(off(t[0] * 16.0, want[0]) < 1e-2 && off(t[1] * 16.0, want[1]) < 1e-2, "{t:?} {want:?}");
+                    }
+                }
+            }
+        }
+        let layer_up = |y: f32| {
+            let faces = java_layout_faces(crate::world::redstone_blocks::HOPPER).unwrap();
+            faces.iter().find(|f| f.shade == 2 && f.corners[0][1] == y / 16.0).unwrap().layer
+        };
+        assert_eq!((layer_up(16.0), layer_up(11.0)), (HOPPER_TOP, HOPPER_INSIDE));
+        assert!(java_layout_faces(Block::STONE).is_none());
     }
 
     /// v1.0 gap track 6f: hoppers are Java's `hopper` and `hopper_side`

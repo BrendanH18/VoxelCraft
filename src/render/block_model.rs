@@ -440,11 +440,13 @@ fn model_vertices(
         }
         // v1.0 second gap round R6: a falling or moving block drawn from
         // Java's baked faces (an anvil, a piston) shows its placed model;
-        // v1.14: so does a sign, which the terrain leaves to `signs`.
+        // v1.14: so do a sign, which the terrain leaves to `signs`, and a
+        // hopper and the others it draws from the jar's layout.
         let sign = m.loose.and_then(|_| crate::world::wood::signs::sign(m.block)).map(super::signs::faces);
+        let layout = || m.loose.and_then(|_| crate::mesh::java_layout_faces(m.block));
         if m.lid.is_none()
             && m.swing.is_none()
-            && let Some(faces) = sign.or_else(|| crate::mesh::java_block_faces(m.block))
+            && let Some(faces) = sign.or_else(|| crate::mesh::java_block_faces(m.block)).or_else(layout)
         {
             drop(quad);
             for f in faces {
