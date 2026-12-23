@@ -216,11 +216,12 @@ impl Play {
         }
     }
 
-    /// The host's tick. It lets go of a guest's buttons after half a second
-    /// without news. Here that only means that the machine stood still.
+    /// The host's tick. It lets go of a guest's buttons and look after half a
+    /// second without news. Here that only means that the machine stood
+    /// still, before the tick or in it.
     fn tick_host(&mut self) {
         for peer in &mut self.host.lan.peers {
-            peer.last_input = Instant::now();
+            peer.last_input = Instant::now() + Duration::from_secs(60);
         }
         self.host.tick();
     }
