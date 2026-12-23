@@ -200,6 +200,9 @@ mod tests {
         assert_eq!(shown(&mut game), [2, 1]);
         game.session.inventory.slots[selected] = None;
         assert_eq!(shown(&mut game), [1, 1]);
+        // The open inventory's slots too, over the same bar.
+        game.inventory_open = true;
+        assert_eq!(shown(&mut game), [2, 2]);
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }

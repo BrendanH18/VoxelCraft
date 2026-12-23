@@ -543,9 +543,11 @@ them.
   light at its eyes, or block light 15 while it burns.
 - **Items in the air.** Snowballs, eggs, ice balls, pearls, eyes of ender,
   bottles, potions and rockets are the item's own model as it lies on the
-  ground, turned to the camera, a pack's model included. A rocket shot at an
-  angle is laid over. Pearls, potions, thrown items and eyes don't show in
-  their first two ticks within 3.5 blocks of the camera.
+  ground, turned to the camera, a pack's model included. Each keeps the
+  components of the stack it was thrown from, so one a pack models by them
+  keeps its look in the air. A rocket shot at an angle is laid over. Pearls,
+  potions, thrown items and eyes don't show in their first two ticks within
+  3.5 blocks of the camera.
 - **Arrows** in flight, in a block and in a player are one model. One that
   has just hit shivers for 7 ticks.
 - **The trident** in a hand, in third person and in flight is one model with
@@ -554,7 +556,9 @@ them.
 - **Fishing lines** (`flying/line.rs`, `src/app/fishing_lines.rs`) run from
   the hook to the rod before the camera in first person, and to beside the
   body for everyone seen from outside, a guest's and each split-screen
-  seat's view alike. The rod whose line is out is drawn cast, without the
-  hook that hangs from an idle one.
+  seat's view alike, as long as the hook is within 64 blocks. The rod whose
+  line is out is drawn cast, without the hook that hangs from an idle one, in
+  the hand and in its slot. A bow or crossbow being drawn shows so in its slot
+  too.
 - **Experience orbs** are blended last, sorted with everything else that is
   see-through.
