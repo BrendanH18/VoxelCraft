@@ -12,6 +12,7 @@ use super::*;
 use crate::app::mods::tests::Folder;
 use crate::app::server::tests::test_config;
 use crate::app::startup::WorldData;
+use crate::entity::MobKind;
 use crate::world::block::Block;
 use crate::world::storage::Storage;
 use crate::world::terrain::Dimension;
@@ -197,4 +198,22 @@ fn a_servers_debug_world_starts_in_spectator_mode() {
     assert_eq!(host.respawn_point_of(&who).0, DVec3::new(1.5, 71.0, 3.5));
     host.run_console_command("gamemode spectator Bo");
     assert_eq!(host.respawn_point_of(&who).0, DVec3::new(0.5, 80.0, 0.5));
+}
+
+/// `Mob.checkDespawn` is only asked in a level that runs
+/// (`ServerLevel.tick`), so `difficulty=peaceful` leaves a frozen grid whole.
+#[test]
+fn a_peaceful_server_has_the_whole_grid_until_time_runs() {
+    let f = Folder::new("debug-peaceful");
+    let args = crate::parse_args_from(["--server".to_string()]).unwrap();
+    let mut config = test_config(&f.0);
+    (config.level_type, config.difficulty) = (TYPE[1].into(), Difficulty::Peaceful);
+    let mut host = crate::app::server::open(&args, config).unwrap();
+    load_grid(&mut host);
+    host.tick();
+    assert_eq!((host.difficulty, mobs(&host).len()), (Difficulty::Peaceful, 89 + 36));
+    host.run_console_command("tick unfreeze");
+    host.tick();
+    let kinds: Vec<_> = host.mobs.entities.mobs.iter().map(|m| m.kind).collect();
+    assert!(kinds.contains(&MobKind::Cow) && !kinds.contains(&MobKind::Creeper), "{kinds:?}");
 }

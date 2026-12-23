@@ -684,7 +684,8 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
         game.lan.mode = config.game_mode;
     }
     game.difficulty = if game.hardcore { Difficulty::Hard } else { config.difficulty };
-    if game.difficulty == Difficulty::Peaceful {
+    // Nothing despawns in a frozen game, as a debug world is.
+    if game.difficulty == Difficulty::Peaceful && !game.tick_rate.frozen() {
         game.mobs.entities.despawn_hostiles();
     }
     // Java 26.4 moved `pvp` from the properties to the `pvp` game rule
