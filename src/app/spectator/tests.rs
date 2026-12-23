@@ -72,6 +72,14 @@ impl World {
         Camera::Entity(MOB_VEHICLE | entities.mobs.last().unwrap().uid)
     }
 
+    /// The feet of the host's view (or the seat's).
+    fn view_feet(&self, seat: bool, alpha: f64) -> DVec3 {
+        if seat {
+            return self.game.view_feet(&self.game.agents.players[&self.seat].agent, alpha);
+        }
+        self.game.view_eye(alpha) - DVec3::Y * self.game.session.player.eye_height()
+    }
+
     /// The names on the host's open menu.
     fn slots(&self) -> Vec<String> {
         let list = self.game.tab_entries();
@@ -120,6 +128,106 @@ fn the_attack_button_sees_through_until_sneaking() {
     w.game.tick();
     assert!(w.game.session.camera.is_none());
     assert_eq!(w.game.spectator_effect(), None);
+}
+
+/// `Camera.alignWithEntity`: the view goes with what it is through between
+/// the ticks too, as the picture of it does, for the host and a seat, and
+/// from a mob, a cart and a player.
+#[test]
+fn the_view_moves_smoothly_with_what_is_seen_through() {
+    use voxelcraft::entity::minecart::{CartKind, Minecart};
+    let mut w = World::new("smooth");
+    let step = DVec3::X * 0.4;
+    for seat in [false, true] {
+        w.mob(MobKind::Creeper, seat);
+        let creeper = w.game.mobs.entities.mobs.len() - 1;
+        let cart = 9001 + u32::from(seat);
+        w.game.mobs.entities.minecarts.push(Minecart::new(cart, CartKind::Rideable, HOST + DVec3::Y * 9.0));
+        let entity = MOB_VEHICLE | w.game.mobs.entities.mobs[creeper].uid;
+        for (camera, height) in [(Camera::Entity(entity), 1.445), (Camera::Entity(cart), 0.595)] {
+            w.session(seat).camera = Some(camera);
+            w.game.tick();
+            w.game.tick();
+            let at = HOST + DVec3::Y * 5.0;
+            let e = &mut w.game.mobs.entities;
+            match e
+                .vehicle_key(match camera {
+                    Camera::Entity(id) => id,
+                    _ => unreachable!(),
+                })
+                .unwrap()
+            {
+                Key::Mob(i) => (e.mobs[i].previous_pos, e.mobs[i].pos) = (at, at + step),
+                Key::Cart(i) => (e.minecarts[i].previous_pos, e.minecarts[i].pos) = (at, at + step),
+                _ => unreachable!(),
+            }
+            for alpha in [0.0, 0.25, 1.0] {
+                let feet = w.view_feet(seat, alpha);
+                assert!(feet.distance(at + step * alpha) < 1e-4, "{seat} {camera:?} {alpha}: {feet}");
+            }
+            let eye = w.session(seat).player.eye_height();
+            assert!((eye - height).abs() < 1e-3, "{eye}");
+        }
+    }
+    // The host through the seat's player.
+    let id = w.session(true).id;
+    w.session(true).camera = None;
+    w.session(false).camera = Some(Camera::Player(id));
+    w.game.tick();
+    let seat = w.seat.clone();
+    let agent = &mut w.game.agents.players.get_mut(&seat).unwrap().agent;
+    (agent.previous_pos, agent.session.player.pos) = (SEAT, SEAT + step);
+    assert!(w.view_feet(false, 0.25).distance(SEAT + step * 0.25) < 1e-4);
+}
+
+/// `LocalPlayer.applyInput` and `aiStep` (`isControlledCamera`): the keys
+/// don't move who sees through another, and `Camera.tickFov` doesn't widen
+/// that view as its own flying does.
+#[test]
+fn held_keys_and_flying_stay_out_of_the_view_through_another() {
+    let mut w = World::new("held");
+    for seat in [false, true] {
+        for _ in 0..12 {
+            w.game.tick();
+        }
+        assert!((w.session(seat).player.fov_modifier(1.0) - 1.1).abs() < 1e-3, "flying");
+        let camera = w.mob(MobKind::Creeper, seat);
+        w.session(seat).camera = Some(camera);
+        for key in [A::Forward, A::Jump, A::Sprint] {
+            let key = w.game.settings.keys.get(key);
+            w.game.keys.insert(key);
+        }
+        let name = w.seat.clone();
+        for _ in 0..12 {
+            let agent = &mut w.game.agents.players.get_mut(&name).unwrap().agent;
+            let input = voxelcraft::player::MoveInput { forward: 1.0, jump: true, sprint: true, ..Default::default() };
+            agent.hold(input, false, false);
+            let at = w.game.mobs.entities.mobs.last().unwrap().pos;
+            w.game.tick();
+            // The creeper falls after the host's turn and before the seat's.
+            let now = w.game.mobs.entities.mobs.last().unwrap().pos;
+            let feet = w.session(seat).player.pos;
+            assert!(feet.distance(at).min(feet.distance(now)) < 1e-6, "{seat}: {feet} by {at}");
+        }
+        assert!((w.session(seat).player.fov_modifier(1.0) - 1.0).abs() < 1e-3);
+        w.game.keys.clear();
+        w.session(seat).camera = None;
+    }
+}
+
+/// `LocatorBar.extractRenderState`: no dot for who the view is from.
+#[test]
+fn the_locator_bar_leaves_out_who_is_seen_through() {
+    use voxelcraft::waypoints::player_uuid;
+    let mut w = World::new("locator");
+    assert_eq!(w.game.host_bar_view().own, player_uuid("Host"));
+    w.game.session.camera = Some(Camera::Player(w.game.agents.players[&w.seat].id));
+    assert_eq!(w.game.host_bar_view().own, player_uuid(&w.seat));
+    let camera = w.mob(MobKind::Creeper, false);
+    w.game.session.camera = Some(camera);
+    let mob = w.game.mobs.entities.mobs.last_mut().unwrap();
+    mob.uuid = Uuid::random(3, 4);
+    assert_eq!(w.game.host_bar_view().own, Uuid::random(3, 4));
 }
 
 /// Through a player: from where their eyes are now (`getEyeHeight` of the

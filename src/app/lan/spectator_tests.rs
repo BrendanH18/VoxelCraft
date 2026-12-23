@@ -55,6 +55,23 @@ fn a_guest_clicks_sees_and_lets_go() {
     assert!((here.yaw - there.yaw).abs() < 1e-3, "looking its way");
     assert_eq!(guest.spectator_effect().map(|e| e.id()), Some("minecraft:creeper"));
 
+    // The eased eye height settles on the creeper's (`Camera.tick`), and
+    // the view moves with it between the ticks.
+    for _ in 0..12 {
+        guest.tick_lan_client();
+        settle(&mut host, &mut guest);
+        send(&mut host, &mut guest);
+    }
+    for alpha in [0.0, 0.5, 1.0] {
+        let off = guest.session.player.camera_eye_offset(alpha);
+        assert!(off.abs() < 1e-3, "{alpha}: {off}");
+    }
+    let creeper = &mut guest.mobs.entities.mobs[0];
+    let (pos, step) = (creeper.pos, DVec3::X * 0.4);
+    creeper.previous_pos = pos - step;
+    let feet = guest.view_eye(0.5) - DVec3::Y * guest.session.player.eye_height();
+    assert!(feet.distance(pos - step * 0.5) < 1e-4, "{feet} by {pos}");
+
     // Nothing the guest holds moves it, but sneaking lets go.
     let at = guest.session.player.pos;
     let forward = guest.settings.keys.get(A::Forward);

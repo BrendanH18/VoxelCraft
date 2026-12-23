@@ -31,6 +31,7 @@ use voxelcraft::rules::GameMode;
 use voxelcraft::text::{ClickEvent, EMPTY, Style, Text};
 
 pub(super) use screen::DebugOptions;
+pub(super) use shapes::looking;
 
 /// The keyboard player's debug keys and screen.
 #[derive(Default)]

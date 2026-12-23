@@ -785,7 +785,7 @@ impl Game {
             .collect();
         for (name, bot) in players.iter_mut().filter(|(_, b)| b.active && !(waiting && b.follows_host)) {
             if bot.agent.session.camera.is_some() {
-                let sneaking = bot.agent.session.player.sneaking;
+                let sneaking = bot.agent.session.player.sneaking || bot.agent.movement_input().descend;
                 let find = |id| watched.iter().find(|w| w.0 == id).map(|w| (w.1, w.2, w.3));
                 bot.agent.session.follow_camera(&self.mobs.entities, find, sneaking);
             }

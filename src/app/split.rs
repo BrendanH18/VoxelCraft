@@ -512,13 +512,13 @@ impl Game {
         for (view, (name, &vp)) in names.iter().zip(&viewports[1..]).enumerate() {
             let bot = &self.agents.players[name];
             let a = &bot.agent;
-            let feet = a.previous_pos.lerp(a.player.pos, scene.alpha);
+            let feet = self.view_feet(a, scene.alpha);
             let eye = feet
                 + (a.player.eye() - a.player.pos)
                 + glam::DVec3::Y * a.player.camera_eye_offset(scene.alpha as f32);
             let distance = self.mobs.entities.camera_distance(a.player.vehicle, a.session.third_person_distance());
             let (camera, forward) =
-                bot.camera.view_at(&self.world, eye, a.player.view_forward(scene.alpha as f32), distance);
+                bot.camera.view_at(&self.world, eye, self.view_look(&a.session, scene.alpha as f32), distance);
             let atmosphere = self.atmosphere(
                 scene,
                 view + 1,

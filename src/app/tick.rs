@@ -417,6 +417,9 @@ impl Game {
             };
             self.session.follow_camera(&self.mobs.entities, others, input.descend);
         }
+        // v1.14 Track 9: `LocalPlayer.isControlledCamera`: the keys move
+        // nobody while the view is another's.
+        let input = if self.session.camera.is_some() { MoveInput::default() } else { input };
         self.previous_eye = self.session.player.eye();
         let before = self.session.player.pos;
         if !arriving && !away {

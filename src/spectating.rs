@@ -125,6 +125,25 @@ pub fn seen<'a, P>(
     nearest.map(|(_, what)| what)
 }
 
+/// `Entity.xo`, `yo` and `zo`: where an entity stood a tick ago, to draw it
+/// on its way from. What hangs or lies still is where it is.
+pub fn place_before(entities: &Entities, key: Key) -> Option<DVec3> {
+    Some(match key {
+        Key::Mob(i) => entities.mobs.get(i)?.previous_pos,
+        Key::Item(i) => entities.items.get(i)?.previous_pos,
+        Key::Orb(i) => entities.orbs.get(i)?.previous_pos,
+        Key::Cart(i) => entities.minecarts.get(i)?.previous_pos,
+        Key::Decor(i) if entities.decor.get(i)?.kind == crate::entity::decor::Kind::Stand => {
+            entities.decor[i].previous_pos
+        }
+        Key::Arrow(i) => entities.arrows.get(i)?.previous_pos,
+        Key::Trident(i) => entities.tridents.get(i)?.previous_pos,
+        Key::Tnt(i) => entities.tnt.get(i)?.previous_pos,
+        Key::Dragon => entities.fight.as_ref()?.dragon.as_ref()?.previous_pos,
+        Key::Decor(_) | Key::Crystal(_) => entities.target_placement(key)?.pos,
+    })
+}
+
 /// `Entity.getViewYRot` and `getViewXRot`, `alpha` of the way through the
 /// tick: where an entity looks, in Java's degrees. A mob looks along its
 /// head (`yHeadRot`), whichever way its body stands.

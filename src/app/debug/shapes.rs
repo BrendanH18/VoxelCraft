@@ -46,7 +46,7 @@ struct Shape {
 }
 
 /// The way Java's yaw and pitch look, in degrees.
-fn looking([yaw, pitch]: [f64; 2]) -> DVec3 {
+pub(in crate::app) fn looking([yaw, pitch]: [f64; 2]) -> DVec3 {
     let (yaw, pitch) = (yaw.to_radians(), pitch.to_radians());
     DVec3::new(-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos())
 }
@@ -88,7 +88,7 @@ fn entity_hitboxes(e: &Entities, draw: &DrawDistance, camera: DVec3, alpha: f64,
             look: looking(at.rotation),
             seat: None,
         };
-        let before = match key {
+        match key {
             Key::Mob(i) => {
                 let m = &e.mobs[i];
                 if m.effects.has(Effect::Invisibility) || m.trader.as_ref().is_some_and(|t| t.invisible) {
@@ -98,25 +98,12 @@ fn entity_hitboxes(e: &Entities, draw: &DrawDistance, camera: DVec3, alpha: f64,
                     looking(voxelcraft::spectating::view_rotation(e, key, alpha as f32).unwrap_or(at.rotation));
                 shape.living = true;
                 shape.seat = m.riding.map(|_| m.pos - DVec3::Y * riding_offset(m.kind));
-                m.previous_pos
             }
-            Key::Item(i) => e.items[i].previous_pos,
-            Key::Orb(i) => e.orbs[i].previous_pos,
-            Key::Cart(i) => e.minecarts[i].previous_pos,
-            Key::Decor(i) => {
-                let stand = e.decor[i].kind == voxelcraft::entity::decor::Kind::Stand;
-                shape.living = stand;
-                if stand { e.decor[i].previous_pos } else { at.pos }
-            }
-            Key::Arrow(i) => e.arrows[i].previous_pos,
-            Key::Trident(i) => e.tridents[i].previous_pos,
-            Key::Tnt(i) => e.tnt[i].previous_pos,
-            Key::Crystal(_) => at.pos,
-            Key::Dragon => {
-                shape.living = true;
-                e.fight.as_ref().and_then(|f| f.dragon.as_ref()).map_or(at.pos, |d| d.previous_pos)
-            }
-        };
+            Key::Decor(i) => shape.living = e.decor[i].kind == voxelcraft::entity::decor::Kind::Stand,
+            Key::Dragon => shape.living = true,
+            _ => {}
+        }
+        let before = voxelcraft::spectating::place_before(e, key).unwrap_or(at.pos);
         let offset = (before - at.pos) * (1.0 - alpha);
         for p in [&mut shape.pos, &mut shape.min, &mut shape.max].into_iter().chain(&mut shape.seat) {
             *p += offset;

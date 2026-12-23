@@ -3399,7 +3399,7 @@ impl Game {
         self.audio.update(&self.session.player, &self.world, rain_here, &others, dt);
         self.agent_sounds();
         let alpha = if paused { 1.0 } else { self.clock.alpha() };
-        let eye = crate::simulation::interpolated_eye(self.previous_eye, self.session.player.eye(), alpha);
+        let eye = self.view_eye(alpha);
         self.rendered_eye = eye;
         // v1.0 Track 9: `Camera.alignWithEntity`: the eased eye height and
         // the rider's camera distance.
@@ -3410,7 +3410,7 @@ impl Game {
             match voxelcraft::camera::sleeping_view(&self.session.player, self.camera.first_person()) {
                 // v1.0 round 2 R1: `Camera.setup` for a sleeper in first person.
                 Some((lift, forward)) => (eye + lift, forward),
-                None => self.camera.view_at(&self.world, eye, self.session.player.view_forward(alpha as f32), distance),
+                None => self.camera.view_at(&self.world, eye, self.view_look(&self.session, alpha as f32), distance),
             };
         // v1.0 second gap round R5: the off-hand's stack and draw.
         let off_drawing = self.session.drawing_slot() == Some(voxelcraft::inventory::OFFHAND);

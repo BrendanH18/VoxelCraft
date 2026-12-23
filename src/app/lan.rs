@@ -3400,6 +3400,7 @@ impl Game {
         // A seated client takes its position from the host; the vehicle moves it.
         if self.lan.ready && self.session.camera.is_some() {
             // v1.14 Track 9: and so does one that sees through an entity.
+            self.session.player.tick_view();
             self.lan.predictions.push_back((input, use_state));
         } else if self.lan.ready && self.session.player.vehicle.is_some() {
             // v1.1 Track 2: the flight toggle runs while riding; the host

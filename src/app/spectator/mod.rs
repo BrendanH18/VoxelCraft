@@ -11,6 +11,7 @@ mod tests;
 
 use std::time::Instant;
 
+use glam::{DVec3, Vec3};
 use serde_json::{Value, json};
 
 use super::keys::Action;
@@ -22,6 +23,7 @@ use voxelcraft::entity::holder::Uuid;
 use voxelcraft::entity::targets::Key;
 use voxelcraft::entity::{Entities, MobKind, PlayerId};
 use voxelcraft::session::PlayerSession;
+use voxelcraft::simulation::interpolated_eye;
 use voxelcraft::spectating;
 
 pub(super) use menu::Bar;
@@ -136,6 +138,56 @@ impl Game {
     /// `Minecraft.getCameraEntity`, if it isn't the player or another one.
     pub(super) fn camera_entity(&self) -> Option<Key> {
         watched(&self.session, &self.mobs.entities)
+    }
+
+    /// Where the keyboard player sees from, `alpha` of the way through a
+    /// tick, before the eye height eases.
+    pub(super) fn view_eye(&self, alpha: f64) -> DVec3 {
+        let own = &self.session.player;
+        match self.watched_feet(&self.session, alpha) {
+            Some(feet) => feet + DVec3::Y * own.eye_height(),
+            None => interpolated_eye(self.previous_eye, own.eye(), alpha),
+        }
+    }
+
+    /// The same of another player with a view here, from the feet.
+    pub(super) fn view_feet(&self, agent: &voxelcraft::agent::Agent, alpha: f64) -> DVec3 {
+        self.watched_feet(&agent.session, alpha)
+            .unwrap_or_else(|| agent.previous_pos.lerp(agent.session.player.pos, alpha))
+    }
+
+    /// `Camera.alignWithEntity`: the feet of what `session` sees through,
+    /// where its picture is drawn between the ticks. `None` while the view
+    /// is the player's own, and until the tick after the click.
+    fn watched_feet(&self, session: &PlayerSession, alpha: f64) -> Option<DVec3> {
+        session.player.spectated_eye?;
+        let entities = &self.mobs.entities;
+        let (before, now) = match session.camera? {
+            Camera::Player(id) if id == self.session.id => {
+                return Some(self.rendered_eye - DVec3::Y * self.session.player.eye_height());
+            }
+            Camera::Player(id) => {
+                let bot = self.agents.players.values().find(|b| b.id == id && b.active)?;
+                (bot.agent.previous_pos, bot.agent.session.player.pos)
+            }
+            camera => {
+                let key = camera.key(entities)?;
+                (spectating::place_before(entities, key)?, entities.target_placement(key)?.pos)
+            }
+        };
+        Some(interpolated_eye(before, now, alpha))
+    }
+
+    /// Which way `session`'s view looks: with the head of a mob it sees
+    /// through, as that head is drawn.
+    pub(super) fn view_look(&self, session: &PlayerSession, alpha: f32) -> Vec3 {
+        let own = &session.player;
+        let entities = &self.mobs.entities;
+        let mob = watched(session, entities).filter(|k| matches!(k, Key::Mob(_)) && own.spectated_eye.is_some());
+        match mob.and_then(|key| spectating::view_rotation(entities, key, alpha)) {
+            Some(rotation) => super::debug::looking(rotation).as_vec3(),
+            None => own.view_forward(alpha),
+        }
     }
 
     /// The effect over the keyboard player's view now.
@@ -326,6 +378,7 @@ impl Game {
         let taken = camera_from_json(v);
         own.camera = taken.map(|t| t.0);
         if let Some((_, eye)) = taken {
+            own.player.keep_view(&self.session.player);
             own.player.spectated_eye = eye;
             own.player.spectated_from = Some([self.session.player.yaw, self.session.player.pitch]);
         }

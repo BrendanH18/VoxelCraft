@@ -397,6 +397,21 @@ impl Player {
         self.camera_eye.1 += (height - self.camera_eye.1) * 0.5_f32 as f64;
     }
 
+    /// v1.14 Track 9: a client tick of a LAN guest who sees through another,
+    /// whose body its host moves: only the view eases on.
+    pub fn tick_view(&mut self) {
+        self.tick_camera_eye();
+        self.tick_fov();
+    }
+
+    /// v1.14 Track 9: carries on the easing of `before`, the same player as
+    /// its host last told of it.
+    pub fn keep_view(&mut self, before: &Player) {
+        self.camera_eye = before.camera_eye;
+        self.eye_height_before = before.eye_height_before;
+        self.fov = before.fov;
+    }
+
     /// What to add to the interpolated eye ([`crate::simulation::interpolated_eye`])
     /// for the camera's eased eye height (`Camera.alignWithEntity`).
     pub fn camera_eye_offset(&self, alpha: f32) -> f64 {
@@ -589,6 +604,11 @@ impl Player {
     /// `AbstractClientPlayer.getFieldOfViewModifier` before the bow zoom:
     /// flying widens the view by a tenth, and speed by half its gain over walking.
     fn target_fov(&self) -> f32 {
+        // v1.14 Track 9: `Camera.tickFov` asks the camera's entity. A mob
+        // has no modifier, and nobody is told that another player flies.
+        if self.spectated_eye.is_some() {
+            return 1.0;
+        }
         let flying = if self.flying { 1.1 } else { 1.0 };
         let modifier = flying * (self.movement_speed() / 0.1 + 1.0) / 2.0;
         if modifier.is_finite() { modifier } else { 1.0 }
