@@ -177,6 +177,14 @@ saved while one rides the other, with the `riding` id mounts have used since
 0.15. A trader llama without `mount` loads creamy, wild and at its old
 health. A Halloween pumpkin is equipment like any other.
 
+**What flies or burns** when a world closes is there when it opens again:
+arrows, thrown items and potions, fireworks, fireballs, eyes of ender,
+shulker bullets, a dragon's fireballs and primed TNT. Before v1.14 this held
+in the Nether, the End and chunks that had unloaded, but those in the
+Overworld's loaded chunks were lost: they were in `level.txt`, and the game
+passed over them as it opened the world. A world an older version saved still
+has them.
+
 The dimension's `kept` entry records the names and components of placed
 blocks. Its original row has a position, a plain name and the component
 field, which can include a lock and a pending loot table. A styled name
