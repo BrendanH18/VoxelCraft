@@ -142,8 +142,7 @@ impl HeadlessHost {
         let i = match self.levels.iter().position(|l| l.dimension == d) {
             Some(i) => i,
             None => {
-                let g = &self.world.generator;
-                let generator = Arc::new(Generator::with_generation(g.seed, d, g.generation));
+                let generator = Arc::new(self.world.generator.sibling(d));
                 let world = World::new_headless(generator, Default::default(), 2);
                 let mut entities = Entities::new(world.generator.seed);
                 entities.dimension = d;
@@ -388,15 +387,7 @@ impl HeadlessHost {
                     let id = agent.id.0;
                     self.players.insert(name.clone(), agent);
                     s.profile = Some(name);
-                    if s.connection
-                        .send(Packet::Welcome {
-                            seed: self.world.generator.seed,
-                            generation: self.world.generator.generation.number(),
-                            dimension: dimension.name().into(),
-                            id,
-                        })
-                        .is_err()
-                    {
+                    if s.connection.send(Packet::welcome(&self.world.generator, dimension, id)).is_err() {
                         return false;
                     }
                     continue;
@@ -526,13 +517,7 @@ impl HeadlessHost {
             if s.dimension != d {
                 s.dimension = d;
                 s.sent.clear();
-                let welcome = Packet::Welcome {
-                    seed: world.generator.seed,
-                    generation: world.generator.generation.number(),
-                    dimension: d.name().into(),
-                    id: agent.id.0,
-                };
-                if s.connection.send(welcome).is_err() {
+                if s.connection.send(Packet::welcome(&world.generator, d, agent.id.0)).is_err() {
                     s.dead = true;
                     continue;
                 }
@@ -1010,7 +995,21 @@ impl Drop for HeadlessHost {
 }
 
 pub fn generated_host(address: SocketAddr, seed: u64) -> std::io::Result<HeadlessHost> {
-    let generator = Arc::new(Generator::new(seed));
+    generated_host_with(address, seed, Default::default())
+}
+
+/// v1.14 Track 0: [`generated_host`] for a world of these options.
+pub fn generated_host_with(
+    address: SocketAddr,
+    seed: u64,
+    options: Arc<crate::world::world_type::WorldOptions>,
+) -> std::io::Result<HeadlessHost> {
+    let generator = Arc::new(Generator::with_options(
+        seed,
+        Dimension::Overworld,
+        crate::world::terrain::Generation::LATEST,
+        options,
+    ));
     let y = generator.column(0, 0).height as f64 + 1.0;
     let world = World::new_headless(generator, Default::default(), 2);
     HeadlessHost::new(address, world, DVec3::new(0.5, y, 0.5), GameMode::Survival)

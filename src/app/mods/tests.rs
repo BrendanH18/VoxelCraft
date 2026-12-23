@@ -77,7 +77,7 @@ impl Folder {
         game
     }
 
-    fn shell(&self, mods: Arc<Installed>, writable: bool) -> Shell {
+    pub(in crate::app) fn shell(&self, mods: Arc<Installed>, writable: bool) -> Shell {
         let mut settings = settings::Settings { render_distance: 2, ..Default::default() };
         let packs = resource_packs::Packs::load(None, &[], &mut settings, mods.mods());
         Shell {

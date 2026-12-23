@@ -20,6 +20,7 @@ use super::relics::{Relic, RelicPalette, bake};
 use super::structure::{Bounds, Rng};
 use super::terrain::Generation;
 use super::trail_ruins::spread;
+use super::world_type::StructureSet;
 
 /// `nether_fossils`' random spread: salt, spacing and separation.
 pub const SALT: u64 = 14_357_921;
@@ -51,7 +52,7 @@ impl NetherFossils {
     }
 
     pub fn get(&self, g: &NetherGen, region: IVec2) -> Option<Arc<Relic>> {
-        if self.generation < Generation::V3 {
+        if self.generation < Generation::V3 || !g.allows(StructureSet::NetherFossils) {
             return None;
         }
         if let Some(v) = self.cache.lock().unwrap().get(&region).cloned() {
@@ -107,7 +108,7 @@ impl NetherFossils {
     }
 
     pub fn nearest(&self, g: &NetherGen, origin: IVec2, max_blocks: i32) -> Option<IVec3> {
-        if self.generation < Generation::V3 {
+        if self.generation < Generation::V3 || !g.allows(StructureSet::NetherFossils) {
             return None;
         }
         let centre = origin.div_euclid(IVec2::splat(32));
@@ -143,7 +144,7 @@ impl NetherFossils {
     /// over them adds in the same order whichever area asked. Empty before
     /// generation 3.
     pub(super) fn beard_boxes(&self, g: &NetherGen, min: IVec2, max: IVec2) -> Vec<Bounds> {
-        if self.generation < Generation::V3 {
+        if self.generation < Generation::V3 || !g.allows(StructureSet::NetherFossils) {
             return Vec::new();
         }
         let lo = (min - IVec2::splat(BEARD_REGION_REACH)).div_euclid(IVec2::splat(32));
@@ -163,7 +164,7 @@ impl NetherFossils {
     }
 
     fn nearby(&self, g: &NetherGen, base: IVec3, width: i32) -> Vec<Arc<Relic>> {
-        if self.generation < Generation::V3 {
+        if self.generation < Generation::V3 || !g.allows(StructureSet::NetherFossils) {
             return Vec::new();
         }
         let min = (IVec2::new(base.x, base.z) - IVec2::splat(16)).div_euclid(IVec2::splat(32));

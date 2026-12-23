@@ -27,6 +27,7 @@ use super::noise::{hash_f, hash3};
 use super::stone_blocks as sb;
 use super::structure::{Bounds, Rng};
 use super::terrain::{Biome, Dimension, Generation, Generator};
+use super::world_type::StructureSet;
 
 pub const SPACING: i32 = 24;
 pub const SEPARATION: i32 = 8;
@@ -507,7 +508,10 @@ impl AncientCities {
     /// the biome without laying the city out. Every assembly places its
     /// start, so this is exactly where [`AncientCities::get`] finds one.
     pub fn stub(&self, g: &Generator, region: IVec2) -> Option<IVec3> {
-        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld {
+        if g.generation < Generation::V3
+            || g.dimension != Dimension::Overworld
+            || !g.allows(StructureSet::AncientCities)
+        {
             return None;
         }
         let at = self.start_chunk(region) * 16;

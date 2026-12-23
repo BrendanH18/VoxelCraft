@@ -400,7 +400,7 @@ impl Generator {
                 let heights = self.climate.height4(&climates, x, z);
                 for (i, col) in row.iter_mut().enumerate() {
                     let climate = climates[i];
-                    let biome = super::super::biome::pick_in(&climate, self.generation >= Generation::V5);
+                    let biome = self.biome_in(&climate);
                     relief.base[sz][four * 4 + i] = heights[i];
                     *col = Column { height: 0, biome, frozen: biome.is_cold(), climate };
                 }

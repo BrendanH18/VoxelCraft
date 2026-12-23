@@ -3,6 +3,7 @@
 use super::block::Block;
 use super::chunk::{CHUNK_SIZE, CHUNK_SIZE_I, ChunkData, index};
 use super::noise::{Perlin, hash3};
+use super::world_type::{StructureSet, StructureSets};
 use glam::{IVec2, IVec3};
 use std::sync::{Arc, Mutex};
 
@@ -130,6 +131,7 @@ pub struct EndGen {
     generation: super::terrain::Generation,
     /// v0.16 Track A: End cities and ships (generation 5).
     pub cities: super::end_city::Cities,
+    has_cities: bool,
     /// Chorus plants grown per 16-block chunk, cached (generation 5).
     chorus: Mutex<rustc_hash::FxHashMap<IVec2, Plants>>,
     /// Generation 7 (v1.0 gap Track 4): Java's End terrain noise.
@@ -189,6 +191,11 @@ impl EndGen {
     }
 
     pub fn with_generation(seed: u64, generation: super::terrain::Generation) -> Self {
+        Self::with_structures(seed, generation, StructureSets::ALL)
+    }
+
+    /// The End of a world that has only these structures.
+    pub fn with_structures(seed: u64, generation: super::terrain::Generation, structures: StructureSets) -> Self {
         let pillars = if generation >= super::terrain::Generation::V5 {
             java_spikes(seed)
         } else {
@@ -214,6 +221,7 @@ impl EndGen {
             pillars,
             generation,
             cities: super::end_city::Cities::new(seed),
+            has_cities: structures.contains(StructureSet::EndCities),
             chorus: Mutex::new(rustc_hash::FxHashMap::default()),
             noise: (generation >= super::terrain::Generation::V7).then(|| super::end_islands::EndNoise::new(seed)),
             zoom: super::biome_zoom::BiomeZoom::new(seed as i64),
@@ -392,7 +400,7 @@ impl EndGen {
 
     /// The End cities whose blocks may reach the blocks `min..=max` (x, z).
     pub fn cities_near(&self, min: IVec2, max: IVec2) -> Vec<Arc<super::end_city::City>> {
-        if !self.v5() {
+        if !self.v5() || !self.has_cities {
             return Vec::new();
         }
         self.cities.around(self, min, max)
@@ -408,7 +416,7 @@ impl EndGen {
 
     /// `/locate structure end_city`.
     pub fn nearest_city(&self, origin: IVec2, max_blocks: i32) -> Option<IVec3> {
-        if !self.v5() {
+        if !self.v5() || !self.has_cities {
             return None;
         }
         self.cities.nearest(self, origin, max_blocks)

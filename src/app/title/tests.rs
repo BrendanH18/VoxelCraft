@@ -742,6 +742,54 @@ fn recreate_fills_create_new_world_from_the_world() {
     assert!(future.commands && new.unwrap().allow_commands);
 }
 
+/// v1.14 Track 0: Re-Create keeps the old world's type, structures and
+/// bonus chest (`WorldCreationUiState`'s settings of the world), and the new
+/// world gets a chest of its own.
+#[test]
+fn recreate_keeps_the_worlds_type() {
+    use crate::world::world_type::{WorldKind, WorldOptions};
+    let mut host = Host::new("recreate-type");
+    let single = WorldKind::preset("single_biome_surface").unwrap();
+    let plains = single.to_json();
+    host.world("hard", "name=Hard\nhardcore=true\nbonus_chest=placed\n", 3);
+    host.world("debug", "name=Debug\nworld_type={\"type\":\"minecraft:debug\"}\nbonus_chest=placed\n", 2);
+    host.world("sky", &format!("name=Sky\nworld_type={plains}\ngenerate_structures=false\nbonus_chest=placed\n"), 1);
+    let mut again = |dir: &str| {
+        let world = worlds::summary(&host.saves, dir).unwrap();
+        let mut stack = over_title(CreateWorld::recreate(&world));
+        let (_, new) = played(key(&mut stack, &mut host, KeyCode::Enter)).unwrap();
+        let new = new.unwrap();
+        (new.options, new.bonus_chest)
+    };
+    assert_eq!(again("sky"), (WorldOptions { kind: single, structures: false }, true));
+    // `isBonusChest` and `isGenerateStructures`: no chest in Hardcore, and
+    // neither in a Debug world, whatever the old world had.
+    assert_eq!(again("hard"), (WorldOptions::default(), false));
+    assert_eq!(again("debug"), (WorldOptions { kind: WorldKind::Debug, structures: false }, false));
+    // A world made on the screen as it opens is a default one.
+    let mut stack = over_title(CreateWorld::new());
+    let (_, new) = played(key(&mut stack, &mut host, KeyCode::Enter)).unwrap();
+    let new = new.unwrap();
+    assert_eq!((new.options, new.bonus_chest), (WorldOptions::default(), false));
+}
+
+/// `WorldListEntry.recreateWorld`: a world whose options can't be read has
+/// no settings to copy, so an error is shown instead of the create screen,
+/// which would make another kind of world of its name and seed.
+#[test]
+fn a_world_with_unknown_options_is_not_recreated() {
+    let mut host = Host::new("recreate-unknown");
+    host.world("caves", "name=Caves\nworld_type={\"type\":\"minecraft:caves\"}\n", 1);
+    let mut stack = stack_at(&host);
+    assert!(click(&mut stack, &mut host, 1).is_none(), "one click selects");
+    let recreate = buttons(&stack, &host)[4];
+    assert!(recreate.1);
+    click(&mut stack, &mut host, recreate.0);
+    assert_eq!((stack.depth(), buttons(&stack, &host).len()), (3, 1), "a message with one button");
+    assert!(key(&mut stack, &mut host, KeyCode::Enter).is_none());
+    assert_eq!(stack.depth(), 2, "back at the list");
+}
+
 #[test]
 fn create_new_world_cycles_modes_and_switches_tabs() {
     let mut host = Host::new("create");

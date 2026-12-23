@@ -8,6 +8,7 @@ use winit::{dpi::PhysicalSize, event_loop::EventLoop, platform::x11::EventLoopBu
 pub(super) fn scene() -> FrameParams {
     FrameParams {
         mob_counts: [0; 2],
+        flat: false,
         camera: DVec3::new(16., 16., 20.),
         coverage: Default::default(),
         forward: Vec3::NEG_Z,

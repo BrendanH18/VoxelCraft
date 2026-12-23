@@ -440,6 +440,8 @@ pub struct Fortresses {
     seed: u64,
     /// Generation 5 lays fortresses out with Java's random sequence.
     generation: super::terrain::Generation,
+    /// Whether the world has fortresses ([`Fortresses::allow`]).
+    allowed: bool,
     pub bastions: super::bastion::Bastions,
     cache: Mutex<FxHashMap<IVec2, Option<Arc<Fortress>>>>,
 }
@@ -453,9 +455,17 @@ impl Fortresses {
         Self {
             seed,
             generation,
+            allowed: true,
             bastions: super::bastion::Bastions::with_generation(seed, generation),
             cache: Mutex::new(FxHashMap::default()),
         }
+    }
+
+    /// Leaves out the Nether's fortresses and bastions, which share a
+    /// structure set (`nether_complexes`), in a world without them.
+    pub(super) fn allow(&mut self, yes: bool) {
+        self.allowed = yes;
+        self.bastions.allowed = yes;
     }
 
     fn rng(&self, region: IVec2) -> Rng {
@@ -470,6 +480,9 @@ impl Fortresses {
 
     /// The fortress of `region`, if any.
     pub fn get(&self, region: IVec2) -> Option<Arc<Fortress>> {
+        if !self.allowed {
+            return None;
+        }
         if let Some(f) = self.cache.lock().unwrap().get(&region) {
             return f.clone();
         }

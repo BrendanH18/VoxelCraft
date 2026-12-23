@@ -299,6 +299,9 @@ pub const MAX_CRACKS: usize = 16;
 pub struct FrameParams {
     /// Loaded mobs and drawn mob images (illusions can draw more than once).
     pub mob_counts: [usize; 2],
+    /// The world is a Superflat one: its Overworld's sea and the void's
+    /// darkness lie elsewhere.
+    pub flat: bool,
     pub camera: DVec3,
     pub forward: Vec3,
     /// Hurt tilt and walking bob in camera view space.

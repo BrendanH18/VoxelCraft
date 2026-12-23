@@ -343,6 +343,7 @@ impl Game {
         );
         let eye = atm::Eye {
             dimension,
+            flat: self.world.generator.is_flat(),
             local,
             precipitation: dimension == Dimension::Overworld
                 && atm::overworld_biome(self.world.biome_at(cell)).precipitation,
@@ -686,6 +687,7 @@ impl Game {
             self.renderer.set_world_border(&border);
             let mut params = FrameParams {
                 mob_counts: [self.mobs.entities.mobs.len(), self.mobs.entities.rendered],
+                flat: self.world.generator.is_flat(),
                 camera,
                 coverage: atmosphere.coverage,
                 forward,

@@ -4,6 +4,7 @@ use super::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME, chunk_of, index};
 use super::fortress::Feature;
 use super::temples::LootTable;
 use super::terrain::{Dimension, Generation, Generator};
+use super::world_type::StructureSet;
 use crate::enchant::JavaRandom;
 use glam::{IVec2, IVec3};
 use rustc_hash::FxHashMap;
@@ -30,7 +31,11 @@ impl BuriedTreasure {
     }
 
     fn valid(&self, g: &Generator, chunk: IVec2) -> bool {
-        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld || !self.candidate(chunk) {
+        if g.generation < Generation::V3
+            || g.dimension != Dimension::Overworld
+            || !g.allows(StructureSet::BuriedTreasures)
+            || !self.candidate(chunk)
+        {
             return false;
         }
         // onTopOfChunkCenter(OCEAN_FLOOR_WG): Java checks the biome at +8,+8.

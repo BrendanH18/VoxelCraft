@@ -318,9 +318,10 @@ compact counter.
   to 20 minutes, storms of 3 to 13 minutes, a thunder level that only shows
   while it rains) and fade in or out over 5 seconds. The day lasts Java's
   24000 ticks (20 minutes). Rain falls as snow in cold
-  biomes and on high ground (biomes cool above y = 80, as in Java), and not at all in deserts, savannas and
-  badlands. It greys and darkens the sky and clouds and draws the fog in
-  (Java 26.3's weather layers and rain fog), hides the sun, moon and stars,
+  biomes and on high ground (as in Java, biomes cool from 17 blocks above
+  sea level up: y = 80 in a Default world), and not at all in deserts,
+  savannas and badlands. It greys and darkens the sky and clouds and draws
+  the fog in (Java 26.3's weather layers and rain fog), hides the sun, moon and stars,
   stops at the first block overhead, waters
   farmland under open sky, keeps zombies and skeletons from burning, and
   can be heard drumming on the roof. The time of day and the weather are

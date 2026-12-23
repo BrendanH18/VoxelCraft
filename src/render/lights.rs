@@ -193,18 +193,15 @@ pub(super) const WRAP: f64 = 256.0;
 pub(super) fn track_inputs(p: &FrameParams, globals: &mut Globals) {
     let Inputs { fog, .. } = &p.look.lights;
     let share = if p.effects.volumetric_fog == Quality::Off { 0.0 } else { share(p) };
+    // The shader measures from the usual sea level.
+    let y = (p.camera.y - super::air::sea_level(p) + f64::from(crate::world::terrain::SEA_LEVEL)) as f32;
     // Dust in the air below the open sky, little in a roofed room and
     // most deep underground.
-    let deep = ((56.0 - p.camera.y as f32) / 32.0).clamp(0.0, 1.0);
+    let deep = ((56.0 - y) / 32.0).clamp(0.0, 1.0);
     let cave = (1.0 - fog.sky).clamp(0.0, 1.0) * (0.15 + 0.85 * deep);
     let slots = globals.extra_slots(EXTRA_LIGHT);
     slots[0] = [fog.swamp.clamp(0.0, 1.0), cave, fog.sky.clamp(0.0, 1.0), share];
-    slots[1] = [
-        p.camera.x.rem_euclid(WRAP) as f32,
-        p.camera.y as f32,
-        p.camera.z.rem_euclid(WRAP) as f32,
-        super::air::mist(p),
-    ];
+    slots[1] = [p.camera.x.rem_euclid(WRAP) as f32, y, p.camera.z.rem_euclid(WRAP) as f32, super::air::mist(p)];
 }
 
 /// How much of volumetric fog a view shows, 0 to 1, as Detailed Sky's
@@ -215,8 +212,7 @@ fn share(p: &FrameParams) -> f32 {
         return 0.0;
     }
     let d = atmosphere::dimension(p.dimension);
-    let depth = (atmosphere::VOID_DARKNESS_RANGE + d.min_y - p.camera.y as f32) / atmosphere::VOID_DARKNESS_RANGE;
-    let open = (1.0 - depth.clamp(0.0, 1.0)) * (1.0 - p.darkness.blend.clamp(0.0, 1.0));
+    let open = (1.0 - super::air::void_darkness(p)) * (1.0 - p.darkness.blend.clamp(0.0, 1.0));
     // Java's fog in clear air ends here at its nearest, in full rain.
     let nearest = (d.fog_end - 256.0).max(d.fog_end.min(96.0));
     if p.fog_start <= d.fog_start && p.fog_end >= nearest {

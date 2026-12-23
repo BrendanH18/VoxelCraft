@@ -19,6 +19,12 @@ use winit::event_loop::{ControlFlow, EventLoop};
 
 pub struct Args {
     pub seed: Option<u64>,
+    /// v1.14 Track 0: `--world-type` and `--no-structures`, for a world the
+    /// command line creates ([`app::world_options`]).
+    pub world_type: Option<world::world_type::WorldKind>,
+    pub no_structures: bool,
+    /// Java's server's `--bonusChest`: a new world starts with a bonus chest.
+    pub bonus_chest: bool,
     /// v1.11 Track 0: `--server [DIR]`: run the world in DIR (the current
     /// folder by default) as a dedicated server ([`app::server`]).
     pub server: Option<std::path::PathBuf>,
@@ -308,6 +314,14 @@ voxelcraft [options]
                           in split-screen views; /splitscreen changes it in game
   --split-layout <stacked|side>  two views top/bottom (default) or side by side
   --seed <n>        world seed (new worlds only)
+  --world-type <id>  the type of a world the command line creates, by Java's
+                    preset id: normal, large_biomes, amplified, flat,
+                    single_biome_surface or debug_all_block_states.
+                    flat=<preset or layers;biome> and
+                    single_biome_surface=<biome> customize it. A server has
+                    level-type in server.properties
+  --no-structures   create it without structures
+  --bonusChest      create it with a bonus chest (a server's new world, too)
   --world <name>    load or create this save, skipping the title screen
                     (letters, digits, - or _)
   --data-dir <dir>  override the per-user data folder (saves and logs)
@@ -492,6 +506,9 @@ fn finite_seconds(text: &str) -> Option<f64> {
 pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut args = Args {
         seed: None,
+        world_type: None,
+        no_structures: false,
+        bonus_chest: false,
         server: None,
         server_port: None,
         allow_missing_mods: false,
@@ -666,6 +683,14 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--open-console" => args.open_console = true,
             "--seed" => args.seed = Some(value("--seed")?.parse().map_err(|_| "bad seed")?),
+            "--world-type" => {
+                args.world_type = Some(
+                    app::world_options::parse_type(&value("--world-type")?)
+                        .map_err(|e| format!("--world-type: {e}"))?,
+                );
+            }
+            "--no-structures" => args.no_structures = true,
+            "--bonusChest" => args.bonus_chest = true,
             "--world" => args.world = Some(value("--world")?),
             "--data-dir" => args.data_dir = Some(value("--data-dir")?.into()),
             "--no-update-check" => args.no_update_check = true,
@@ -1326,6 +1351,9 @@ impl Args {
         self.host_lan = None;
         self.join = None;
         self.seed = None;
+        self.world_type = None;
+        self.no_structures = false;
+        self.bonus_chest = false;
         self.mode = None;
         self.open_inventory = false;
         self.cursor = None;

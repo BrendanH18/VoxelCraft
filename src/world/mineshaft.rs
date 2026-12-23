@@ -488,6 +488,18 @@ pub trait ShaftTerrain {
     fn biome(&self, p: IVec3) -> super::biome::Biome;
     /// `WORLD_SURFACE_WG`: the first free block above the column's ground.
     fn surface(&self, x: i32, z: i32) -> i32;
+    /// Whether the world has mineshafts.
+    fn allowed(&self) -> bool {
+        true
+    }
+    /// `ChunkGenerator.getSeaLevel`.
+    fn sea_level(&self) -> i32 {
+        SEA_LEVEL
+    }
+    /// `ChunkGenerator.getMinY`.
+    fn lowest_y(&self) -> i32 {
+        super::chunk::WORLD_MIN_Y
+    }
 }
 
 /// v0.16 Track E: Java's `MineshaftPieces` generation over Java's random
@@ -724,15 +736,15 @@ impl Mineshaft {
         b.pieces.push(room);
         b.add_children(0);
         let all = b.pieces.iter().fold(start, |acc, p| acc.union(&p.bounds));
+        let sea = t.sea_level();
         let dy = if mesa {
             // `Mth.randomBetweenInclusive(random, seaLevel, surface)`.
             let centre = all.min + (all.max - all.min + IVec3::ONE) / 2;
             let surface = t.surface(centre.x, centre.z);
-            let target =
-                if surface <= SEA_LEVEL { SEA_LEVEL } else { SEA_LEVEL + b.rng.next_bounded(surface - SEA_LEVEL + 1) };
+            let target = if surface <= sea { sea } else { sea + b.rng.next_bounded(surface - sea + 1) };
             target - centre.y
         } else {
-            super::java_pieces::below_sea_level_shift(&all, SEA_LEVEL, super::chunk::WORLD_MIN_Y, &mut b.rng, BELOW_SEA)
+            super::java_pieces::below_sea_level_shift(&all, sea, t.lowest_y(), &mut b.rng, BELOW_SEA)
         };
         let shift = IVec3::new(0, dy, 0);
         for p in &mut b.pieces {
@@ -760,8 +772,12 @@ impl Mineshaft {
         for mesa in [first_mesa, !first_mesa] {
             let (shaft, at) = Self::generate_java(seed, chunk, mesa, t);
             let biome = t.biome(at);
-            let valid =
-                if mesa { biome.is_badlands() } else { !biome.is_badlands() && biome != super::biome::Biome::DeepDark };
+            let valid = if mesa {
+                biome.is_badlands()
+            } else {
+                use super::biome::Biome::{DeepDark, TheVoid};
+                !biome.is_badlands() && !matches!(biome, DeepDark | TheVoid)
+            };
             if valid {
                 return Some(shaft);
             }
@@ -805,12 +821,12 @@ impl Mineshafts {
     /// Whether a mineshaft starts in the 16-block chunk `chunk16`
     /// (generation 5 also checks its biome).
     pub fn starts_at(&self, t: &dyn ShaftTerrain, chunk16: IVec2) -> bool {
-        if self.java() { self.get(t, chunk16).is_some() } else { self.frequency_hit(chunk16) }
+        if self.java() { self.get(t, chunk16).is_some() } else { t.allowed() && self.frequency_hit(chunk16) }
     }
 
     /// The mineshaft starting in the 16-block chunk `chunk16`, if any.
     pub(crate) fn get(&self, t: &dyn ShaftTerrain, chunk16: IVec2) -> Option<Arc<Mineshaft>> {
-        if !self.frequency_hit(chunk16) {
+        if !t.allowed() || !self.frequency_hit(chunk16) {
             return None;
         }
         self.cache.get(chunk16, || {
@@ -826,6 +842,9 @@ impl Mineshafts {
     }
 
     fn near(&self, t: &dyn ShaftTerrain, min: IVec2, max: IVec2) -> Vec<Arc<Mineshaft>> {
+        if !t.allowed() {
+            return Vec::new();
+        }
         let lo = (min - EXTENT).div_euclid(IVec2::splat(16));
         let hi = (max + EXTENT).div_euclid(IVec2::splat(16));
         let mut out = Vec::new();

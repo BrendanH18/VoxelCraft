@@ -785,9 +785,7 @@ impl Generator {
                     Group::Cave => {
                         let mut y = WORLD_MIN_Y + 4;
                         while y < col.height {
-                            if super::super::deep_dark::cave_biome(self.generation, &col.climate, col.height, y)
-                                .is_some()
-                            {
+                            if self.cave_biome_in(&col.climate, col.height, y).is_some() {
                                 lo = WORLD_MIN_Y;
                                 hi = hi.max(y + 8 + 64);
                             }
@@ -950,7 +948,7 @@ impl Generator {
                 out.insert(col.biome);
                 let mut y = WORLD_MIN_Y + 4;
                 while y < col.height {
-                    if let Some(b) = super::super::deep_dark::cave_biome(self.generation, &col.climate, col.height, y) {
+                    if let Some(b) = self.cave_biome_in(&col.climate, col.height, y) {
                         out.insert(b);
                     }
                     y += 8;
@@ -964,7 +962,7 @@ impl Generator {
     /// else the surface biome.
     fn biome_3d(&self, base: &mut Base, p: IVec3) -> Biome {
         let col = base.column(p.x, p.z);
-        super::super::deep_dark::cave_biome(self.generation, &col.climate, col.height, p.y).unwrap_or(col.biome)
+        self.cave_biome_in(&col.climate, col.height, p.y).unwrap_or(col.biome)
     }
 }
 

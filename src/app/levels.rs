@@ -30,7 +30,7 @@ use glam::{DVec3, IVec3};
 use voxelcraft::world::tickets::{self, EmptyTime, TicketKind, Tickets};
 
 use crate::world::World;
-use crate::world::terrain::{Dimension, Generator};
+use crate::world::terrain::Dimension;
 
 use super::Game;
 use super::dimension;
@@ -201,12 +201,9 @@ impl Game {
             return i;
         }
         let (chunks, props, notice) = dimension::load_dimension(&self.storage, d, &self.overworld_props);
-        let (seed, generation) = (self.world.generator.seed, self.world.generator.generation);
-        let mut world = World::new(
-            std::sync::Arc::new(Generator::with_generation(seed, d, generation)),
-            chunks,
-            self.settings.render_distance,
-        );
+        let seed = self.world.generator.seed;
+        let mut world =
+            World::new(std::sync::Arc::new(self.world.generator.sibling(d)), chunks, self.settings.render_distance);
         world.set_simulation_distance(self.settings.simulation_distance);
         world.set_background(true);
         // A dedicated server has no desktop settings path. Its main world

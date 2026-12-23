@@ -21,6 +21,7 @@ use super::jigsaw::{self, Placed};
 use super::structure::{Bounds, Oriented, Paint, Rng};
 use super::terrain::Generation;
 use super::terrain::{Biome, Dimension, Generator, SEA_LEVEL};
+use super::world_type::StructureSet;
 use crate::enchant::JavaRandom;
 use glam::{IVec2, IVec3};
 use rustc_hash::FxHashMap;
@@ -536,7 +537,7 @@ impl Resident {
 
 /// The top block of a column, water included.
 fn surface(g: &Generator, x: i32, z: i32) -> i32 {
-    g.column(x, z).height.max(SEA_LEVEL - 1)
+    g.column(x, z).height.max(g.sea_surface())
 }
 
 impl Village {
@@ -710,7 +711,7 @@ impl Village {
 
     fn paint(&self, g: &Generator, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
         if self.v4 {
-            let surface = |x: i32, z: i32| g.terrain_column(x, z).height.max(SEA_LEVEL - 1);
+            let surface = |x: i32, z: i32| g.terrain_column(x, z).height.max(g.sea_surface());
             let solid = |x: i32, z: i32| g.terrain_column(x, z).height;
             let ground = jigsaw::Ground { surface: &surface, solid: &solid };
             let (v4, v7) = (V4Palette(self.style), V7Palette(self.style));
@@ -723,7 +724,7 @@ impl Village {
             return;
         }
         if !self.placed.is_empty() {
-            let surface = |x: i32, z: i32| g.terrain_column(x, z).height.max(SEA_LEVEL - 1);
+            let surface = |x: i32, z: i32| g.terrain_column(x, z).height.max(g.sea_surface());
             let solid = |x: i32, z: i32| g.terrain_column(x, z).height;
             let ground = jigsaw::Ground { surface: &surface, solid: &solid };
             jigsaw::paint(jigsaw::villages(), &self.placed, &self.style, &ground, blocks, base);
@@ -872,12 +873,12 @@ impl Villages {
         (region * SPACING + IVec2::new(r.next_bounded(SPACING - SEPARATION), r.next_bounded(SPACING - SEPARATION))) * 16
     }
     fn start(&self, g: &Generator, region: IVec2) -> Option<(IVec3, Style)> {
-        if g.dimension != Dimension::Overworld {
+        if g.dimension != Dimension::Overworld || !g.allows(StructureSet::Villages) {
             return None;
         }
         let at = self.candidate(region);
         let c = g.column(at.x, at.y);
-        if c.height <= SEA_LEVEL {
+        if c.height <= g.sea_level() {
             return None;
         }
         Some((IVec3::new(at.x, c.height + 1, at.y), Style::of(c.biome)?))
@@ -928,7 +929,7 @@ impl Villages {
     }
     fn visit_margin(&self, g: &Generator, base: IVec3, margin: i32, mut f: impl FnMut(&Village)) {
         let extent = EXTENT + margin;
-        if g.dimension != Dimension::Overworld {
+        if g.dimension != Dimension::Overworld || !g.allows(StructureSet::Villages) {
             return;
         }
         for z in (base.z - extent).div_euclid(REGION)..=(base.z + CHUNK_SIZE_I - 1 + extent).div_euclid(REGION) {

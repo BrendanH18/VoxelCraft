@@ -3,8 +3,8 @@
 //! footer. VoxelCraft has the Game tab's name, game mode (Survival,
 //! Hardcore, Creative, cycled as in Java), difficulty and (v1.0 R17d)
 //! Allow Cheats, and the World tab's seed. World Type, Customize, Generate
-//! Structures and Bonus Chest have nothing behind them yet and are left
-//! out. v1.0 final
+//! Structures and Bonus Chest aren't offered yet; Re-Create keeps the old
+//! world's. v1.0 final
 //! F6 adds the More tab: Game Rules opens Java's Edit Game Rules, whose
 //! rules the new world starts with; Experiments is left out (VoxelCraft has
 //! none). v1.6 Track 1: Data Packs opens Select Data Packs on a temporary
@@ -20,6 +20,7 @@ use crate::app::GameMode;
 use crate::app::gui::{self, BUTTON_H, GREY, Look, Rect, Screen, Size, Step, TextField, Widget};
 use crate::render::ui::Ui;
 use crate::simulation::difficulty::Difficulty;
+use crate::world::world_type::{WorldKind, WorldOptions};
 
 const NAME_MAX: usize = 32;
 const SEED_MAX: usize = 32;
@@ -130,6 +131,10 @@ pub(in crate::app) struct CreateWorld {
     /// The name and save folder last shown in the tooltip, so drawing
     /// doesn't look at the disk every frame.
     shown_folder: RefCell<(String, String)>,
+    /// v1.14 Track 0: the World tab's type, structures and bonus chest,
+    /// which only Re-Create sets so far.
+    options: WorldOptions,
+    bonus_chest: bool,
     /// v1.6 Track 1: the temporary pack folder and the packs chosen.
     packs: Rc<RefCell<Option<super::data_packs::PackChoice>>>,
     /// The world was created, which takes the pack folder over.
@@ -159,14 +164,16 @@ impl CreateWorld {
             allow_commands: None,
             rules: Rc::default(),
             shown_folder: RefCell::default(),
+            options: WorldOptions::default(),
+            bonus_chest: false,
             packs: Rc::default(),
             created: std::cell::Cell::new(false),
         }
     }
 
     /// Java's Re-Create: the same name, seed, game mode (the world's
-    /// default; Adventure and Spectator leave it at Survival), difficulty
-    /// and Allow Cheats.
+    /// default; Adventure and Spectator leave it at Survival), difficulty,
+    /// Allow Cheats, world type, structures and bonus chest.
     pub fn recreate(world: &Summary) -> Self {
         let mode = match (world.hardcore, world.mode) {
             (true, _) => Mode::Hardcore,
@@ -180,6 +187,9 @@ impl CreateWorld {
         out.mode = mode;
         out.difficulty = world.difficulty;
         out.allow_commands = Some(world.commands);
+        // The world list shows an error instead when they can't be read.
+        out.options = world.options.clone().unwrap_or_default();
+        out.bonus_chest = world.bonus_chest;
         out
     }
 
@@ -196,6 +206,15 @@ impl CreateWorld {
         }
         let mode = if self.mode == Mode::Creative { GameMode::Creative } else { GameMode::Survival };
         self.allow_commands.unwrap_or_else(|| crate::app::commands::creation_default(mode, false))
+    }
+
+    /// `WorldCreationUiState.isBonusChest` and `isGenerateStructures`: no
+    /// chest in Hardcore, and neither in a Debug world.
+    fn options(&self) -> (WorldOptions, bool) {
+        let debug = self.options.kind == WorldKind::Debug;
+        let mut options = self.options.clone();
+        options.structures &= !debug;
+        (options, self.bonus_chest && !debug && self.mode != Mode::Hardcore)
     }
 
     fn name(&self) -> String {
@@ -221,6 +240,7 @@ impl CreateWorld {
     }
 
     fn world<H: TitleHost>(&self, host: &H) -> Action {
+        let (options, bonus_chest) = self.options();
         let new = NewWorld {
             name: self.name(),
             seed: parse_seed(self.seed.text()),
@@ -230,6 +250,8 @@ impl CreateWorld {
             allow_commands: self.allow_commands(),
             rules: Box::new(self.rules.borrow().clone()),
             data_packs: self.packs.borrow().clone(),
+            options,
+            bonus_chest,
         };
         self.created.set(true);
         Action::Play(self.folder(host), Some(new))

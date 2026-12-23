@@ -40,6 +40,7 @@ use super::noise::hash3;
 use super::overworld_blocks as ob;
 use super::structure::{Bounds, Rng};
 use super::terrain::{Dimension, Generator, SEA_LEVEL};
+use super::world_type::StructureSet;
 use crate::color::DyeColor;
 use crate::enchant::JavaRandom;
 use crate::inventory::Stack;
@@ -105,6 +106,22 @@ impl Kind {
             other => other,
         };
         Self::ALL.into_iter().find(|k| k.name() == name)
+    }
+
+    /// The structure set this kind belongs to.
+    pub fn set(self) -> StructureSet {
+        match self {
+            Kind::DesertPyramid => StructureSet::DesertPyramids,
+            Kind::JungleTemple => StructureSet::JungleTemples,
+            Kind::SwampHut => StructureSet::SwampHuts,
+            Kind::Igloo => StructureSet::Igloos,
+            Kind::Outpost => StructureSet::PillagerOutposts,
+            Kind::Shipwreck => StructureSet::Shipwrecks,
+            Kind::OceanRuin => StructureSet::OceanRuins,
+            Kind::Monument => StructureSet::OceanMonuments,
+            Kind::Mansion => StructureSet::WoodlandMansions,
+            Kind::AbandonedCamp => StructureSet::AbandonedCamp,
+        }
     }
 
     /// Java's `(spacing, separation, salt)` in 16×16 chunks.
@@ -557,7 +574,7 @@ impl Temples {
 
     /// The structure of `kind` in `region`, built on first use.
     fn get(&self, g: &Generator, kind: Kind, region: IVec2) -> Option<Arc<Built>> {
-        if g.dimension != Dimension::Overworld {
+        if g.dimension != Dimension::Overworld || !g.allows(kind.set()) {
             return None;
         }
         if let Some(found) = self.cache.lock().unwrap().get(&(kind, region)) {
@@ -604,6 +621,9 @@ impl Temples {
     /// Whether a structure of `kind` generates at its start chunk `start`:
     /// the biome and ground checks `get` builds after, without building it.
     fn valid_start(&self, g: &Generator, kind: Kind, start: IVec2) -> bool {
+        if !g.allows(kind.set()) {
+            return false;
+        }
         if kind == Kind::Mansion {
             return super::mansion::start(g, start).is_some();
         }
@@ -627,12 +647,12 @@ impl Temples {
         kind.allowed(col.biome)
             // Outposts keep away from villages, and stay on dry land.
             && (kind != Kind::Outpost
-                || (self.outpost_frequency(start) && col.height > SEA_LEVEL && !self.near_village(g, centre)))
+                || (self.outpost_frequency(start) && col.height > g.sea_level() && !self.near_village(g, centre)))
             && match kind {
                 Kind::OceanRuin if g.generation >= super::terrain::Generation::V3 => true,
                 Kind::Shipwreck | Kind::OceanRuin => col.height < SEA_LEVEL - 4 || col.biome.is_beach(),
                 Kind::Monument => col.height < SEA_LEVEL - 18 && self.monument_biomes(g, centre),
-                _ => col.height >= SEA_LEVEL - 1,
+                _ => col.height >= g.sea_level() - 1,
             }
     }
 
@@ -959,7 +979,7 @@ impl Temples {
         max_blocks: i32,
         ocean_warm: Option<bool>,
     ) -> Option<IVec3> {
-        if g.dimension != Dimension::Overworld || max_blocks < 0 {
+        if g.dimension != Dimension::Overworld || !g.allows(kind.set()) || max_blocks < 0 {
             return None;
         }
         let (spacing, _, _) = kind.placement();

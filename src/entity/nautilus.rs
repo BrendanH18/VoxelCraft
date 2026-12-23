@@ -754,17 +754,17 @@ fn boxes_touch(a: DVec3, sa: crate::physics::Shape, b: DVec3, sb: crate::physics
     amin.x < bmax.x && amax.x > bmin.x && amin.y < bmax.y && amax.y > bmin.y && amin.z < bmax.z && amax.z > bmin.z
 }
 
-/// `checkNautilusSpawnRules`: 5 to 25 blocks below sea level, water below
-/// and above.
+/// `checkNautilusSpawnRules`: 5 to 25 blocks below the sea level `sea`,
+/// water below and above.
 pub fn spawn_ok(
     at: crate::world::block::Block,
     below: crate::world::block::Block,
     above: crate::world::block::Block,
     y: i32,
+    sea: i32,
 ) -> bool {
-    use crate::world::terrain::SEA_LEVEL;
     let _ = at;
-    y >= SEA_LEVEL - SPAWN_DEPTH.0 && y <= SEA_LEVEL - SPAWN_DEPTH.1 && below.holds_water() && above.is_water()
+    y >= sea - SPAWN_DEPTH.0 && y <= sea - SPAWN_DEPTH.1 && below.holds_water() && above.is_water()
 }
 
 /// R16c: `getDashSound` / `getDashReadySound` of a nautilus or zombie

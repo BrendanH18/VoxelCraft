@@ -218,7 +218,7 @@ impl Relics {
             return None;
         }
         let y = g.column(at.x, at.y).height;
-        if y < super::terrain::SEA_LEVEL - 1 {
+        if y < g.sea_surface() {
             return None;
         }
         let mut columns = FxHashMap::default();

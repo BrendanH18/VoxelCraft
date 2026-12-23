@@ -147,10 +147,7 @@ pub fn search(generator: &Generator, dimension: Dimension, from: IVec3, what: &L
             "village" => generator.villages.nearest(generator, from),
             "stronghold" => generator.strongholds.nearest(generator, from),
             "fortress" | "nether_fortress" => generator.nearest_fortress(column),
-            "bastion_remnant" | "bastion" if dimension == Dimension::Nether => {
-                crate::world::bastion::Bastions::with_generation(generator.seed, generator.generation).nearest(column)
-            }
-            "bastion_remnant" | "bastion" => None,
+            "bastion_remnant" | "bastion" => generator.nearest_bastion(column),
             "nether_fossil" => generator.nearest_nether_fossil(column, 6400),
             "ancient_city" => generator.ancient_cities.nearest(generator, column, 6400),
             "trail_ruins" => generator.trail_ruins.nearest(generator, column, 6400),
@@ -241,9 +238,7 @@ impl Server<'_> {
             Some(i) => find(&self.levels[i].world.generator, source.dimension, from, what),
             None => {
                 let any = self.levels.first().ok_or("That level isn't loaded")?;
-                let (seed, generation) = (any.world.generator.seed, any.world.generator.generation);
-                let generator = Generator::with_generation(seed, source.dimension, generation);
-                find(&generator, source.dimension, from, what)
+                find(&any.world.generator.sibling(source.dimension), source.dimension, from, what)
             }
         };
         let (line, distance) = result_text(what, from, found?);

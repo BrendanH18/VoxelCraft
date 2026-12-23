@@ -128,6 +128,9 @@ biomes! {
     // oceans. Java's temperature is 0.0 with snow falling, so its grass,
     // foliage and water follow the cold group.
     IceCaves "ice_caves" 0.0 4,
+    // Only what a flat or Single Biome world chooses (v1.14 Track 0): no
+    // climate picks it.
+    TheVoid "the_void" 0.5 0,
 }
 
 impl Biome {
@@ -254,7 +257,7 @@ impl Biome {
 
     /// No rain at all (Java's `hasPrecipitation` false).
     pub fn is_dry(self) -> bool {
-        self.temperature() > 1.0 && self != Biome::StonyPeaks
+        self.temperature() > 1.0 && self != Biome::StonyPeaks || self == Biome::TheVoid
     }
 
     /// Java 26.3 biome environment attribute, independent of altitude.

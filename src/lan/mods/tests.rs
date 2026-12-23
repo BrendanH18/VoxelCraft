@@ -400,7 +400,7 @@ fn next(c: &mut Connection) -> io::Result<Vec<Packet>> {
 }
 
 fn welcome() -> Packet {
-    Packet::Welcome { seed: 1, generation: 1, dimension: "overworld".into(), id: 1 }
+    Packet::Welcome { seed: 1, generation: 1, dimension: "overworld".into(), id: 1, options: Default::default() }
 }
 
 /// Runs a host's gate against a real guest until it decides.

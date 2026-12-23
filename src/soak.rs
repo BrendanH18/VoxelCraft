@@ -344,7 +344,6 @@ struct Window {
 
 struct Soak {
     options: Options,
-    generation: crate::world::terrain::Generation,
     dimension: Dimension,
     world: World,
     entities: Entities,
@@ -371,7 +370,6 @@ impl Soak {
         let _ = std::fs::remove_dir_all(&options.data_dir);
         std::fs::create_dir_all(&options.data_dir).map_err(|e| format!("{}: {e}", options.data_dir.display()))?;
         let generator = Arc::new(Generator::new(options.seed));
-        let generation = generator.generation;
         let ground = generator.column(0, 0).height.max(crate::world::terrain::SEA_LEVEL);
         let spawn = DVec3::new(0.5, f64::from(ground) + 1.0, 0.5);
         let mut world = World::new(generator, Default::default(), options.render_distance);
@@ -386,7 +384,6 @@ impl Soak {
         world.update_players(spawn, &[]);
         Ok(Self {
             options,
-            generation,
             dimension: Dimension::Overworld,
             world,
             entities,
@@ -576,7 +573,7 @@ impl Soak {
         let loot = std::mem::take(&mut self.world.loot_sequences);
         // Quit: the old world, its workers and entities are dropped as the
         // new ones (with nothing loaded yet) replace them.
-        let generator = Arc::new(Generator::with_generation(seed, to, self.generation));
+        let generator = Arc::new(self.world.generator.sibling(to));
         let mut world = World::new(generator, chunks, self.options.render_distance);
         world.set_stream_light_budget(Some(STREAM_LIGHT_BUDGET));
         if self.options.regions {
