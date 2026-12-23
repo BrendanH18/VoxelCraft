@@ -544,10 +544,15 @@ impl Game {
             self.mobs.entities.drop_bobber(self.session.id);
         }
         if attended {
-            super::seat_rider(&self.mobs.entities, &mut self.session.player, crate::entity::PlayerId::HOST);
+            super::seat_rider(
+                &self.world,
+                &self.mobs.entities,
+                &mut self.session.player,
+                crate::entity::PlayerId::HOST,
+            );
         }
         for bot in self.agents.players.values_mut().filter(|b| b.active) {
-            super::seat_rider(&self.mobs.entities, &mut bot.agent.session.player, bot.agent.session.id);
+            super::seat_rider(&self.world, &self.mobs.entities, &mut bot.agent.session.player, bot.agent.session.id);
         }
         if self.difficulty == crate::simulation::difficulty::Difficulty::Peaceful {
             self.mobs.entities.despawn_hostiles();

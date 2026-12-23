@@ -54,6 +54,23 @@ fn free_position<W: BlockSource + ?Sized>(
     best.map(|(_, p)| p)
 }
 
+/// `LivingEntity.dismountVehicle` off a vehicle that is gone: the place
+/// nearest `feet`, at most half the body away along each axis, where a body
+/// of `shape` is in no block; `feet` where there is none.
+pub(in crate::entity) fn step_clear<W: BlockSource + ?Sized>(
+    world: &W,
+    feet: DVec3,
+    shape: Shape,
+    context: CollisionContext,
+) -> DVec3 {
+    if !physics::overlaps_solid_context(world, feet, shape, Some(context)) {
+        return feet;
+    }
+    let (width, half) = (shape.half_width * 2.0, DVec3::Y * (shape.height * 0.5));
+    let size = DVec3::new(width, shape.height, width);
+    free_position(world, feet + half, size * 0.5, size, context).map_or(feet, |p| p - half)
+}
+
 impl Mob {
     /// Once a tick, before anything moves it: `Entity.refreshDimensions` for
     /// a mob whose box is bigger than it was. Java does this the moment the
@@ -61,25 +78,28 @@ impl Mob {
     /// a wall to step out. The first tick only takes the size (`firstTick`).
     pub(super) fn settle_size<W: BlockSource + ?Sized>(&mut self, world: &W) {
         let new = self.shape();
-        let Some(old) = self.size_was.replace(new) else { return };
-        if old.half_width == 0.0
-            && !physics::overlaps_solid_context(world, self.pos, new, Some(self.collision_context()))
-        {
+        let old = self.size_was.replace(new).unwrap_or(new);
+        // A rider's place is its vehicle's. Bodies over four blocks aren't
+        // moved, and a vex has no use for room.
+        if self.riding.is_some() {
+            self.unsettled = true;
             return;
         }
-        let grew = new.half_width > old.half_width || new.height > old.height;
-        // Bodies over four blocks aren't moved, a vex has no use for room,
-        // and a rider's place is its vehicle's.
-        if grew && new.half_width <= 2.0 && new.height <= 4.0 && self.kind != MobKind::Vex && self.riding.is_none() {
+        let unsettled = std::mem::take(&mut self.unsettled);
+        if new.half_width > 2.0 || new.height > 4.0 || self.kind == MobKind::Vex {
+            return;
+        }
+        if unsettled {
+            self.pos = step_clear(world, self.pos, new, self.collision_context());
+        } else if new.half_width > old.half_width || new.height > old.height {
             self.make_room(world, old);
         }
     }
 
     /// For a mob from a save: before v1.14 one that grew up against a wall
-    /// stayed in it, where it would smother now. Its next tick moves it out,
-    /// at most half its width, as if it had just grown to that width.
+    /// stayed in it, where it would smother now. Its next tick frees it.
     pub(in crate::entity) fn free_itself_after_loading(&mut self) {
-        self.size_was = Some(Shape::new(0.0, self.shape().height));
+        self.unsettled = true;
     }
 
     /// `Entity.fudgePositionAfterSizeChange`: moves a body that was `old` to

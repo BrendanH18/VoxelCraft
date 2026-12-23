@@ -747,7 +747,7 @@ impl Minecart {
     /// Java `AbstractMinecart.getDismountLocationForPassenger` for a standing, crouching or
     /// swimming player: the first of the eight cells around the cart (sideways first), at
     /// the heights 0, +1, -1 (0, +1 swimming), whose floor is valid and whose box is free.
-    fn dismount_position(&self, world: &World) -> DVec3 {
+    pub(super) fn dismount_position(&self, world: &World) -> DVec3 {
         // A cushion keeps `Entity.getDismountLocationForPassenger`: its
         // centre, at the top of its box.
         if self.kind.cushion().is_some() {

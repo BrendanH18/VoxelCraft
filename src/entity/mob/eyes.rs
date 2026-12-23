@@ -200,6 +200,11 @@ impl Mob {
                 let size = self.phantom.as_ref().map_or(0, |p| p.size);
                 return adult(self.kind) * (1.0 + 0.15 * f32::from(size));
             }
+            // `Pufferfish.getDefaultDimensions`: the eyes with the box.
+            MobKind::Pufferfish => {
+                let grown = self.shape().height / self.kind.shape().height;
+                return adult(self.kind) * grown as f32;
+            }
             MobKind::Slime | MobKind::MagmaCube | MobKind::SulfurCube => {
                 return adult(self.kind) * f32::from(self.size);
             }

@@ -1383,8 +1383,8 @@ pub(super) struct SkyState {
 }
 
 /// Lighting and sky colours for a time of day.
-fn seat_rider(entities: &crate::entity::Entities, player: &mut Player, id: crate::entity::PlayerId) {
-    entities.seat_player(player, id);
+fn seat_rider(world: &World, entities: &crate::entity::Entities, player: &mut Player, id: crate::entity::PlayerId) {
+    entities.seat_player(world, player, id);
 }
 
 fn sky_state(t: f64) -> SkyState {
@@ -2443,7 +2443,7 @@ impl Game {
         }
         self.world.refresh_frame_signals(self.mobs.entities.frame_signals());
         if host {
-            seat_rider(&self.mobs.entities, &mut self.session.player, crate::entity::PlayerId::HOST);
+            seat_rider(&self.world, &self.mobs.entities, &mut self.session.player, crate::entity::PlayerId::HOST);
         }
         let ids: Vec<_> = self
             .agents
@@ -2457,7 +2457,7 @@ impl Game {
                 continue;
             }
             if let Some(bot) = self.agents.players.values_mut().find(|b| b.agent.session.id == id) {
-                seat_rider(&self.mobs.entities, &mut bot.agent.session.player, id);
+                seat_rider(&self.world, &self.mobs.entities, &mut bot.agent.session.player, id);
             }
         }
     }
@@ -2830,7 +2830,7 @@ impl Game {
             }
             if let Some(id) = vehicle {
                 self.session.player.vehicle = Some(id);
-                seat_rider(&self.mobs.entities, &mut self.session.player, crate::entity::PlayerId::HOST);
+                seat_rider(&self.world, &self.mobs.entities, &mut self.session.player, crate::entity::PlayerId::HOST);
                 if self.inventory_open {
                     self.body.container = Container::Minecart(id);
                 }

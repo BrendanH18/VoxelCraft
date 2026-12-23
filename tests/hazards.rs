@@ -366,6 +366,35 @@ fn a_broken_boat_or_cart_leaves_its_rider_on_the_ground() {
     }
 }
 
+/// `AbstractMinecart.getDismountLocationForPassenger`: a player an
+/// activator rail throws out of its cart lands in the tunnel, not a block
+/// east in the rock beside it.
+#[test]
+fn a_cart_throws_its_rider_out_into_the_tunnel() {
+    let (mut w, mut e) = (world(), Entities::new(1));
+    for x in -2..=2 {
+        for y in 0..=3 {
+            for z in -4..=4 {
+                if x != 0 || y > 1 {
+                    w.set_block(cell(x, y, z), Block::STONE);
+                }
+            }
+        }
+    }
+    let id = e.spawn_cart(CartKind::Rideable, FEET);
+    let mut a = player(FEET);
+    e.cart_mut(id).unwrap().rider = Some(a.id);
+    a.player.vehicle = Some(id);
+    play(&mut a, &mut w, &mut e, 5);
+    assert_eq!(a.player.vehicle, Some(id));
+    // What a powered activator rail does (`ejectPassengers`).
+    e.cart_mut(id).unwrap().rider = None;
+    play(&mut a, &mut w, &mut e, 40);
+    assert_eq!(a.player.vehicle, None);
+    assert!((a.player.pos.x - FEET.x).abs() < 0.3, "in the tunnel: {}", a.player.pos);
+    assert_eq!(a.vitals.health, 20.0);
+}
+
 /// `LivingEntity.stopSleeping`: a villager gets up beside its bed, clear of
 /// a ceiling two blocks over the floor, and its head isn't in it.
 #[test]
