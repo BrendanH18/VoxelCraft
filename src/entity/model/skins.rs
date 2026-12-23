@@ -314,8 +314,8 @@ pub fn java_path(t: Tex) -> String {
         RABBIT_EVIL_BABY => "rabbit/rabbit_caerbannog_baby".into(),
         WOLF_COLLAR => "wolf/wolf_collar".into(),
         WOLF_COLLAR_BABY => "wolf/wolf_collar_baby".into(),
-        t if golems_illagers::contains(t) => golems_illagers::path(t),
-        t if is_monster(t) => monsters::path(t),
+        t if golems_illagers::contains(t) => golem_illager_path(t),
+        t if is_monster(t) => monster_path(t),
         t if (ENDERMAN..=STRIDER_COLD_BABY).contains(&t) => nether_end_path(t),
         t if t >= CAMEL => round3_path(t),
         _ => {

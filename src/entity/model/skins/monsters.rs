@@ -71,7 +71,7 @@ pub(super) const fn size(t: Tex) -> [usize; 2] {
 }
 
 /// Java's path of each.
-pub(super) fn path(t: Tex) -> String {
+pub(super) fn monster_path(t: Tex) -> String {
     match t {
         SLIME => "slime/slime",
         SULFUR_CUBE_OUTER => "sulfur_cube/sulfur_cube_outer",

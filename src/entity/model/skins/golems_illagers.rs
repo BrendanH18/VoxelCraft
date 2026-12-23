@@ -44,7 +44,7 @@ pub(super) const fn size(t: Tex) -> [usize; 2] {
 }
 
 /// Java's path of each.
-pub(super) fn path(t: Tex) -> String {
+pub(super) fn golem_illager_path(t: Tex) -> String {
     const CRACKS: [&str; 3] = ["low", "medium", "high"];
     const STAGES: [&str; 4] = ["", "_exposed", "_weathered", "_oxidized"];
     match t {
