@@ -502,6 +502,13 @@ impl Pads {
         }
     }
 
+    /// v1.14 Track 4: an overlay message in this player's view, if a local
+    /// controller plays as them.
+    pub(super) fn show_overlay(&mut self, name: &str, text: &str) -> bool {
+        let seat = self.seats.iter_mut().find(|s| s.name == name);
+        seat.map(|s| s.message = Some((text.to_owned(), Instant::now()))).is_some()
+    }
+
     /// Whether a local controller plays as this profile.
     pub fn seated(&self, name: &str) -> bool {
         self.seats.iter().any(|s| s.name == name)

@@ -4,7 +4,7 @@
 //! `ServerPlayer.startSleepInBed`, `ServerLevel.tick`, `SleepStatus`).
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use glam::IVec2;
 use voxelcraft::lan::{Connection, Input, Packet};
@@ -64,7 +64,7 @@ impl Night {
         game.day_time = MIDNIGHT;
         game.day_count = 3;
         for name in names {
-            let guest = join_player(game, name);
+            let guest = join_player(night.game.as_mut().unwrap(), name);
             night.guests.push(guest);
             let s = night.player(name);
             s.player.pos = HERE;
@@ -108,16 +108,24 @@ impl Night {
 
     /// The overlay message on its way to a guest, forgetting it.
     fn overlay(&mut self, name: &str) -> Option<String> {
-        self.lan.peers.iter_mut().find(|p| p.profile.as_deref() == Some(name)).unwrap().overlay.take()
+        self.lan.take_overlay(name)
     }
 
     fn chats(&self, line: &str) -> usize {
-        self.console.lines.iter().filter(|l| l.to_string() == line).count()
+        self.console.lines.iter().filter(|l| **l == *line).count()
     }
 
     /// The day clock in whole ticks since the world began.
     fn clock(&self) -> i64 {
         self.day_count * 24_000 + (self.day_time * 24_000.0).round() as i64
+    }
+
+    /// Fades all the way to this weather.
+    fn sky(&mut self, raining: bool, thundering: bool) {
+        (self.weather.raining, self.weather.thundering) = (raining, thundering);
+        for _ in 0..200 {
+            self.weather.update_rules(0.05, false);
+        }
     }
 
     fn bed(&mut self) {
@@ -160,16 +168,13 @@ fn a_bed_answers_in_javas_order_and_words() {
     // The respawn point comes before the dark and the monsters: at noon,
     // even in the rain, and at sunset it is set, in chat, and that is all.
     n.day_time = NOON;
-    n.weather.raining = true;
-    for _ in 0..200 {
-        n.weather.update_rules(0.05, false);
-    }
+    n.sky(true, false);
     n.use_bed(FOOT);
     assert_eq!(n.popup(), "You can sleep only at night or during thunderstorms");
     assert_eq!(n.session.spawn_bed, Some(FOOT));
     assert_eq!(n.chats("Respawn point set"), 1);
     assert_eq!(n.session.vitals.time_since_rest, n.session.stats.get(Custom::TimeSinceRest));
-    n.weather = Default::default();
+    n.sky(false, false);
     n.day_time = 12_000.0 / 24_000.0;
     n.use_bed(HEAD);
     assert_eq!(n.popup(), "You can sleep only at night or during thunderstorms");
@@ -187,7 +192,8 @@ fn a_bed_answers_in_javas_order_and_words() {
     n.session.mode = GameMode::Creative;
     n.use_bed(FOOT);
     assert_eq!(n.session.sleeping_bed(), Some(HEAD));
-    n.session.wake(&n.game.as_ref().unwrap().world);
+    let game = n.game.as_mut().unwrap();
+    game.session.wake(&game.world);
     n.session.mode = GameMode::Survival;
     n.mobs.entities.mobs.pop();
     n.use_bed(FOOT);
@@ -217,11 +223,7 @@ fn a_hundred_ticks_in_bed_pass_the_night_into_the_next_day() {
 fn the_time_and_weather_rules_decide_what_a_night_in_bed_changes() {
     let mut n = Night::hosted("rules", &[]);
     n.run_console_command("gamerule advance_time false");
-    n.weather.raining = true;
-    n.weather.thundering = true;
-    for _ in 0..200 {
-        n.weather.update_rules(0.05, false);
-    }
+    n.sky(true, true);
     // `advance_weather` is off: the storm goes on, and so does midnight.
     n.use_bed(FOOT);
     n.ticks(101);
@@ -237,7 +239,7 @@ fn the_time_and_weather_rules_decide_what_a_night_in_bed_changes() {
     // still gets the sleeper up.
     n.run_console_command("gamerule advance_time true");
     n.run_console_command("gamerule players_sleeping_percentage 101");
-    n.weather = Default::default();
+    n.sky(false, false);
     n.session.player.pos = HERE;
     n.use_bed(FOOT);
     assert_eq!(n.popup(), "No amount of rest can pass this night");
@@ -382,31 +384,28 @@ fn guests_sleep_in_the_overworld_while_the_host_is_in_the_nether() {
 fn a_guests_own_click_lays_them_down_and_the_respawn_point_survives_a_restart() {
     let mut n = Night::server("click", &["Alex"]);
     n.day_time = NOON;
-    let click = |n: &mut Night, sequence: u32| {
+    let click = |n: &mut Night, sequence: u32, done: &dyn Fn(&mut Night) -> bool| {
         // Look at the middle of the mattress and press use.
         let eye = n.player("Alex").player.eye();
         let to = (FOOT.as_dvec3() + DVec3::new(0.5, 0.4, 0.5) - eye).normalize();
-        let input = |sequence, buttons| {
-            let (yaw, pitch) = (to.z.atan2(to.x) as f32, to.y.asin() as f32);
-            Packet::Input(Input { sequence, yaw, pitch, forward: 0.0, right: 0.0, buttons, selected: 0 })
-        };
-        n.guests[0].send(input(sequence, 0)).unwrap();
-        n.guests[0].send(input(sequence + 1, 16)).unwrap();
+        let (yaw, pitch) = (to.z.atan2(to.x) as f32, to.y.asin() as f32);
+        for (sequence, buttons) in [(sequence, 0), (sequence + 1, 16)] {
+            let input = Input { sequence, yaw, pitch, forward: 0.0, right: 0.0, buttons, selected: 0 };
+            n.guests[0].send(Packet::Input(input)).unwrap();
+        }
         n.guests[0].flush().unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
-        while n.lan.peers[0].input.sequence < sequence + 1 {
+        while !done(n) {
             n.poll_lan();
+            n.tick();
             assert!(Instant::now() < deadline, "the click arrives");
-            std::thread::sleep(Duration::from_millis(2));
+            std::thread::sleep(Duration::from_millis(5));
         }
-        n.tick();
     };
-    click(&mut n, 1);
-    assert_eq!(n.overlay("Alex").as_deref(), Some("You can sleep only at night or during thunderstorms"));
+    click(&mut n, 1, &|n| n.overlay("Alex").as_deref() == Some("You can sleep only at night or during thunderstorms"));
     assert_eq!(n.player("Alex").spawn_bed, Some(FOOT), "set by day too");
     n.day_time = MIDNIGHT;
-    click(&mut n, 3);
-    assert_eq!(n.player("Alex").sleeping_bed(), Some(HEAD));
+    click(&mut n, 3, &|n| n.player("Alex").sleeping_bed() == Some(HEAD));
     assert_eq!(n.player("Alex").stats.get(Custom::SleepInBed), 1);
     // The guest hears where they'll come back in chat, not the server.
     n.send_lan_state();
@@ -433,7 +432,7 @@ fn a_guests_own_click_lays_them_down_and_the_respawn_point_survives_a_restart() 
 fn a_controller_player_and_an_agent_use_the_same_bed_rules() {
     let mut n = Night::hosted("couch", &[]);
     n.virtual_pad("none");
-    let seat = n.pads.seats[0].name.clone();
+    let seat = n.pads.names().next().unwrap().to_owned();
     n.player(&seat).player.pos = HERE;
     n.player(&seat).mode = GameMode::Survival;
     let mut agent = voxelcraft::agent::Agent::new(HERE);
@@ -456,7 +455,7 @@ fn a_controller_player_and_an_agent_use_the_same_bed_rules() {
     // it doesn't hold up the night, but it hears of it.
     n.tick();
     assert_eq!(n.popup(), "1/2 players sleeping");
-    assert_eq!(n.pads.seats[0].message.as_ref().unwrap().0, "1/2 players sleeping");
+    assert_eq!(n.pad_view(&seat).unwrap().message, Some("1/2 players sleeping"));
     n.session.mode = GameMode::Spectator;
     n.ticks(101);
     assert_eq!((n.day_count, n.player("Robo").sleeping), (4, None));

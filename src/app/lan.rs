@@ -485,6 +485,19 @@ pub(super) struct Lan {
     pub advancements_synced: bool,
 }
 impl Lan {
+    /// v1.14 Track 4: an overlay message for one guest's next snapshot.
+    pub(super) fn show_overlay(&mut self, name: &str, text: &str) {
+        if let Some(peer) = self.peers.iter_mut().find(|p| p.profile.as_deref() == Some(name)) {
+            peer.overlay = Some(text.to_owned());
+        }
+    }
+
+    /// The overlay message waiting for a guest, taken.
+    #[cfg(test)]
+    pub(super) fn take_overlay(&mut self, name: &str) -> Option<String> {
+        self.peers.iter_mut().find(|p| p.profile.as_deref() == Some(name))?.overlay.take()
+    }
+
     pub(super) fn forget_menu(&mut self, name: &str) {
         if let Some(peer) = self.peers.iter_mut().find(|p| p.profile.as_deref() == Some(name)) {
             peer.forget_menu();

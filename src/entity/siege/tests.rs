@@ -23,6 +23,12 @@ impl BlockSource for Village {
 }
 
 impl MobWorld for Village {
+    fn loaded(&self, _: IVec3) -> bool {
+        true
+    }
+    fn surface(&self, _: i32, _: i32) -> Option<i32> {
+        Some(FLOOR - 1)
+    }
     fn world_surface(&self, _: i32, _: i32) -> Option<i32> {
         Some(FLOOR - 1)
     }

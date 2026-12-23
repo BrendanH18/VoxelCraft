@@ -11,7 +11,6 @@ use super::lighting::SpawnLight;
 use crate::datapack::game_tags::{BlockTag, block_or};
 use crate::physics;
 use crate::world::World;
-use crate::world::block::Block;
 use crate::world::terrain::Dimension;
 
 /// `Player.SLEEP_DURATION`: the ticks in bed after which a player sleeps
@@ -194,6 +193,7 @@ pub fn overlay_colour(ticks: u32, waking: u32) -> Option<[f32; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::block::Block;
     use crate::world::colour_blocks::straw_bed;
     use crate::world::lighting::flat_test_world;
 

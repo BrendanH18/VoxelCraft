@@ -7,8 +7,6 @@
 //! its own sleepers ([`voxelcraft::simulation::sleep`]). The adapters say
 //! only whose hand it was and where that player's messages show.
 
-use std::time::Instant;
-
 use glam::{DVec3, IVec3};
 
 use crate::audio::sounds::Sound;
@@ -385,14 +383,9 @@ impl Game {
         if self.host_here() && self.credits.is_none() {
             self.show_popup(line);
         }
-        for (name, bot) in &self.agents.players {
-            if !bot.active {
-                continue;
-            }
-            if let Some(seat) = self.pads.seats.iter_mut().find(|s| s.name == *name) {
-                seat.message = Some((line.to_owned(), Instant::now()));
-            } else if let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile.as_deref() == Some(name)) {
-                peer.overlay = Some(line.to_owned());
+        for (name, _) in self.agents.players.iter().filter(|(_, b)| b.active) {
+            if !self.pads.show_overlay(name, line) {
+                self.lan.show_overlay(name, line);
             }
         }
     }
