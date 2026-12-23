@@ -794,7 +794,8 @@ sparks and other glowing particles brighter than display white, by a fraction of
 light, so Bloom catches them. Particles that aren't full bright take the
 sun's shadow and, with Coloured Light, the light's colour, as mobs do.
 Soft particles (smoke, clouds, gas, flashes) fade over 0.3 blocks where they
-meet the opaque world behind them. Particles take dynamic lights whatever
+meet the opaque world behind them; the smaller they are the less, down to
+none for the wisps off a torch or a furnace's front. Particles take dynamic lights whatever
 this setting.
 
 ### Surfaces, round 2

@@ -43,7 +43,11 @@ struct Output {
     // 1 for the splash of a raindrop, plus twice Particle Detail's glow in
     // sixteenths (`glow_of`).
     @location(5) @interpolate(flat) rain: f32,
+    // How far off a surface it starts to fade, for `fs_soft`.
+    @location(6) @interpolate(flat) fade: f32,
 };
+// Blocks over which a big soft particle fades into what is behind it.
+const SOFT_DEPTH: f32 = 0.3;
 @vertex fn vs_main(
     @builtin(vertex_index) vertex: u32, @location(0) center: vec3<f32>,
     @location(1) size: f32, @location(2) uv: vec4<f32>, @location(3) color: vec4<f32>,
@@ -76,6 +80,9 @@ struct Output {
     out.uv = mix(uv.xy, uv.zw, c);
     out.color = color; out.light = light; out.dist = fog_distances(center);
     out.rel = pos;
+    // v1.14 Track 8: a small puff keeps to Java's hard edge. A furnace's
+    // smoke starts a fiftieth of a block off its front and would never show.
+    out.fade = SOFT_DEPTH * smoothstep(0.08, 0.3, size);
     out.rain = select(roll.y, 0., roll.w > 1.5) + 2. * round(clamp(roll.z, 0., 4.) * 16.);
     return out;
 }
@@ -88,9 +95,6 @@ fn glow_of(in: Output) -> f32 {
 fn is_rain(in: Output) -> bool {
     return in.rain - 2. * floor(in.rain * 0.5) > 0.5;
 }
-// Blocks over which a soft particle fades into what is behind it.
-const SOFT_DEPTH: f32 = 0.3;
-
 fn particle(in: Output) -> vec4<f32> {
     var texel: vec4<f32>;
     // light.w: 0 sprite, 1 block, 4 item icon (v1.0 gap Track 2g); +2 emissive.
@@ -148,7 +152,7 @@ fn particle(in: Output) -> vec4<f32> {
         let depth = depth_at(vec2<i32>(in.clip.xy));
         if depth > 0.0 {
             let behind = length(position_at(in.clip.xy / g.screen.zw, depth));
-            c.a *= clamp((behind - length(in.rel)) / SOFT_DEPTH, 0., 1.);
+            c.a *= clamp((behind - length(in.rel)) / max(in.fade, 0.0001), 0., 1.);
         }
     }
     return c;
