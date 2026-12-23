@@ -47,9 +47,7 @@ impl World {
         let (xs, zs) = (shuffled(corner.x, &mut random), shuffled(corner.z, &mut random));
         let at = xs.into_iter().flat_map(|x| zs.map(|z| (x, z))).find_map(|(x, z)| {
             let at = IVec3::new(x, Growing { world: self }.ground_top(x, z), z);
-            let mut empty = true;
-            crate::physics::block_collision_boxes(self.get_block(at)?, |_, _| empty = false);
-            empty.then_some(at)
+            (!crate::physics::has_collision(self.get_block(at)?)).then_some(at)
         })?;
         let mut level = Growing { world: self };
         level.set(at, Block::CHEST.with_facing(Facing::North));

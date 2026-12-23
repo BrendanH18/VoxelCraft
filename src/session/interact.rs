@@ -1432,9 +1432,7 @@ impl PlayerSession {
             world.emit_block_event(pos, E::BlockChange, source, None);
             return Ok(Some(Used::SpawnerSet { cell: pos }));
         }
-        let mut empty = true;
-        crate::physics::block_collision_boxes(block, |_, _| empty = false);
-        let at = if empty { pos } else { pos + normal };
+        let at = if crate::physics::has_collision(block) { pos + normal } else { pos };
         let moved_up = at != pos && normal == IVec3::Y;
         let stack = self.inventory.get(slot);
         let spawned =

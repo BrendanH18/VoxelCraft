@@ -118,3 +118,41 @@ fn it_holds_the_bonus_chests_loot() {
     assert!(any(&["apple", "bread", "salmon"]), "{items:?}");
     assert!(!w.has_container_loot(at), "rolled once");
 }
+
+/// One layer of snow has no collision shape (`SnowLayerBlock
+/// .getCollisionShape`, `SHAPES[0]`), so the chest takes its place, also
+/// where all of the spawn's chunk is under snow.
+#[test]
+fn a_chest_replaces_a_layer_of_snow() {
+    use crate::world::terrain::{Dimension, Generation};
+    use crate::world::world_type::{BiomeName, WorldKind, WorldOptions, flat};
+    let kinds = [
+        WorldKind::Flat(flat::preset("snowy_kingdom").unwrap().settings.clone()),
+        WorldKind::SingleBiome(BiomeName::parse("snowy_beach").unwrap()),
+        WorldKind::SingleBiome(BiomeName::parse("ice_spikes").unwrap()),
+        WorldKind::SingleBiome(BiomeName::parse("jagged_peaks").unwrap()),
+        WorldKind::SingleBiome(BiomeName::parse("frozen_peaks").unwrap()),
+    ];
+    for kind in kinds {
+        let options = Arc::new(WorldOptions::new(kind.clone()));
+        let g = Generator::with_options(4, Dimension::Overworld, Generation::LATEST, options);
+        let mut w = World::new_headless(Arc::new(g), Default::default(), 2);
+        let spawn = w.generator.find_spawn();
+        let at = w.place_bonus_chest(spawn).unwrap_or_else(|| panic!("{kind:?}: no chest"));
+        assert_eq!(chunk16(at), chunk16(spawn), "{kind:?}");
+        assert_eq!(w.get_block(at), Some(Block::CHEST.with_facing(Facing::North)), "{kind:?}");
+        assert!(w.get_block(at - IVec3::Y).is_some_and(|b| b.is_solid() || b.is_fluid()), "{kind:?}");
+    }
+    // Two layers fill their cell.
+    for (layers, taken) in [(1, true), (2, false)] {
+        let mut w = world(42);
+        let spawn = w.generator.find_spawn();
+        let corner = spawn.div_euclid(IVec3::splat(16)) * 16;
+        w.load_column_now(corner);
+        for (x, z) in (0..256).map(|i| (corner.x + i % 16, corner.z + i / 16)) {
+            let y = Growing { world: &mut w }.ground_top(x, z);
+            w.edit(IVec3::new(x, y, z), crate::world::overworld_blocks::snow_layer(layers), false);
+        }
+        assert_eq!(w.place_bonus_chest(spawn).is_some(), taken, "{layers} layers");
+    }
+}

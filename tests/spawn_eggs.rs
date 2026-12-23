@@ -210,6 +210,20 @@ fn an_egg_on_a_plant_spawns_in_its_cell() {
     assert_eq!(e.mobs[0].pos, DVec3::new(6.5, 145.0, 4.5));
 }
 
+/// One layer of snow has an outline and an empty collision shape, whichever
+/// of its sides is clicked. Two layers fill their cell.
+#[test]
+fn an_egg_on_the_side_of_a_layer_of_snow_spawns_in_its_cell() {
+    for (layers, x) in [(1, 7.5), (2, 6.5)] {
+        let (mut w, mut s, mut e) = scene(MobKind::Sheep);
+        w.set_block(WALL, voxelcraft::world::overworld_blocks::snow_layer(layers));
+        s.player.pitch = -(0.57_f32 / 2.5).atan();
+        use_egg(&mut s, &mut w, &mut e).unwrap();
+        assert_eq!(e.mobs.len(), 1);
+        assert_eq!(e.mobs[0].pos, DVec3::new(x, 146.0, 4.5), "{layers} layers");
+    }
+}
+
 #[test]
 fn creative_players_keep_their_eggs() {
     let (mut w, mut s, mut e) = scene(MobKind::Chicken);

@@ -108,6 +108,15 @@ pub fn block_collision_boxes(b: Block, f: impl FnMut(DVec3, DVec3)) {
     cell_boxes(&Lone(b), IVec3::ZERO, f);
 }
 
+/// Whether anything collides with `b` on its own, Java's
+/// `!getCollisionShape(..).isEmpty()`: a layer of snow has a box without a
+/// height, which `Shapes.create` makes an empty shape.
+pub fn has_collision(b: Block) -> bool {
+    let mut solid = false;
+    block_collision_boxes(b, |lo, hi| solid |= hi.cmpgt(lo).all());
+    solid
+}
+
 /// Moving-block boxes whose cell lies outside the scanned cells `lo..=hi`
 /// (those inside came from the cell scan) and that overlap `min..max`.
 fn moving_outside<W: BlockSource + ?Sized>(
