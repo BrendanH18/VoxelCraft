@@ -21,9 +21,9 @@ pub(super) fn draw_button(ui: &mut Ui, label: &str, hot: bool) {
 }
 
 impl Game {
-    /// Opens the chat of a player who has fallen asleep, and closes it once
-    /// they are awake unless they were typing (`Gui.tick`,
-    /// `InBedChatScreen.onPlayerWokeUp`).
+    /// Opens the chat of a player who has fallen asleep, with the draft of an
+    /// earlier one, and closes it once they are awake unless they were typing
+    /// (`Gui.tick`, `InBedChatScreen.onPlayerWokeUp`).
     pub(super) fn update_bed_screen(&mut self) {
         let asleep = self.session.sleeping.is_some() && !self.session.vitals.is_dead();
         if asleep {
@@ -34,11 +34,19 @@ impl Game {
                 || self.agents.host.is_some();
             if !busy {
                 self.open_console(true);
-                self.console.input.clear();
+                // `ChatMethod.MESSAGE.prefix()`, not the slash.
+                if !self.console.is_draft() {
+                    self.console.input.clear();
+                }
                 self.console.in_bed = true;
             }
-        } else if std::mem::take(&mut self.console.in_bed) && matches!(self.console.input.trim(), "" | "/") {
-            self.close_console();
+        } else if std::mem::take(&mut self.console.in_bed) {
+            let typing = !matches!(self.console.input.trim(), "" | "/") && !self.console.is_draft();
+            if !typing {
+                // `ExitReason.INTERRUPTED`: the draft is still the next chat's.
+                self.console.leave(true, self.settings.chat.drafts);
+                self.close_console();
+            }
         }
     }
 
@@ -122,6 +130,42 @@ mod tests {
         game.update_bed_screen();
         assert!(game.console.open && !game.console.in_bed);
         assert_eq!(game.console.input, "good mor");
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `openScreen(ChatMethod.MESSAGE, InBedChatScreen::new)` brings the draft
+    /// of an earlier chat, which `onPlayerWokeUp` leaves for the next one
+    /// unless it was gone on with.
+    #[test]
+    fn an_unsent_line_comes_to_bed_and_waits_for_the_next_chat() {
+        let (mut game, dir) = asleep("bed-draft");
+        let wake = |game: &mut Game| {
+            game.session.sleeping = None;
+            game.update_bed_screen();
+        };
+        wake(&mut game);
+        assert!(!game.console.open);
+        for more in ["", "!"] {
+            game.open_console(true);
+            game.console.input = "unsent line".into();
+            game.console.leave(false, true);
+            game.close_console();
+            game.session.sleeping = Some(0.0);
+            game.update_bed_screen();
+            assert!(game.console.in_bed);
+            assert_eq!((game.console.input.as_str(), game.console.is_draft()), ("unsent line", true));
+            game.console.input.push_str(more);
+            wake(&mut game);
+            assert_eq!(game.console.open, !more.is_empty(), "{more:?}");
+            if game.console.open {
+                assert_eq!(game.console.input, "unsent line!");
+            } else {
+                game.open_console(true);
+                assert_eq!((game.console.input.as_str(), game.console.is_draft()), ("unsent line", true));
+            }
+            game.close_console();
+        }
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }
