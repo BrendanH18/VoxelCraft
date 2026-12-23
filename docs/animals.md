@@ -162,8 +162,9 @@ lead within seven blocks to a knot; hitting or using the knot releases
 them. Leashes and knots are saved with the animal.
 
 Name an anvil-renamed name tag onto any mob to give it a nameplate and
-stop it despawning. Name tags come from dungeon chests and fishing
-treasure. Sources: [Lead](https://minecraft.wiki/w/Lead),
+stop it despawning. It shows within 32 blocks, or as far as the mob's
+`name_tag_distance` attribute says once `/attribute` has set it. Name tags
+come from dungeon chests and fishing treasure. Sources: [Lead](https://minecraft.wiki/w/Lead),
 [Name Tag](https://minecraft.wiki/w/Name_Tag).
 
 ## Bees (v0.15, implemented, unverified)

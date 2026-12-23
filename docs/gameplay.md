@@ -387,8 +387,9 @@ as in Java, a controller has none of these keys.
 
 A spectator flies through everything, and only other spectators see one, as
 a faint head. The screen is bare: no hotbar, hearts or hand, and a crosshair
-only over something a click opens, such as a chest (v1.14,
-[record](verification/2026-12-22-v1.14-track-9-keys-debug-spectators.md)).
+only over something a click works on, such as a chest (v1.14,
+[record](verification/2026-12-22-v1.14-track-9-keys-debug-spectators.md),
+[leftovers](verification/2026-12-23-v1.14-leftovers-spectators.md)).
 Hardcore's Spectate World leads here too.
 
 - **The menu.** A number key or the middle button opens a bar where the
@@ -398,10 +399,23 @@ Hardcore's Spectate World leads here too.
   slot closes the menu. Left alone for five seconds, it fades away.
   Players who are spectators can't be gone to.
 - **The wheel** changes your flying speed while the menu is closed, from a
-  standstill to four times the usual. Another game mode puts it back.
+  standstill to four times the usual. Another game mode, another dimension
+  or a respawn puts it back.
+- **Looking inside.** Right-click a block, chest cart, hopper cart or chest
+  boat that has a screen to look into it. You can take, move and change
+  nothing, no lid opens and nobody hears it, and a chest whose loot hasn't
+  been made yet stays shut. An ender chest, an empty lectern and a donkey
+  show you nothing. Your own inventory opens too.
+- **Portals.** Flying through one does nothing, but a right-click goes
+  through it: a Nether portal if there is a portal on the other side, an End
+  portal, and an End gateway. A split-screen player shares the host's level,
+  so only a gateway takes it.
 - **Another's eyes.** Left-click a mob, a player, a cart, a boat, an item
-  frame or other decoration, lit TNT or an End crystal to see what it sees,
-  and click again to go on to another. Sneak to let go. A creeper sees in
+  frame or other decoration, lit TNT, an End crystal, a falling block, a
+  large fireball, a wind charge, a shulker's bullet or the dragon to see what
+  it sees, and click again to go on to another. Through a player you also
+  see their speed and drawn bow in the width of the view. Sneak to let go;
+  the view ends by itself when the thing does. A creeper sees in
   green squares, a spider through many eyes, and an enderman in reversed
   colours; F4 turns that off.
 - **Highlight Players**, once it has a key, outlines every player while held.
@@ -964,7 +978,8 @@ turned a quarter, your momentum with you, if the two portals face
 different ways. Nothing is placed or found beyond the world border,
 29,999,984 blocks out. Spectators pass through Nether portals, End
 portals and End gateways without travelling, as in Java
-([gap Track 8](verification/2026-11-27-v1.0-gap-track-08-leftovers.md)).
+([gap Track 8](verification/2026-11-27-v1.0-gap-track-08-leftovers.md)); a
+click takes them through ([Spectators](#spectators)).
 With the `allow_entering_nether_using_portals` rule off, a portal refuses
 the trip into the Nether once its count is up, but as in Java the trip
 still owes the Nether its exit portal, built (if none is found within 16
