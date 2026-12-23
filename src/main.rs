@@ -168,6 +168,8 @@ pub struct Args {
     /// `--command`: console lines to run once the scene is placed
     /// (debugging/screenshots).
     pub commands: Vec<String>,
+    /// v1.14 Track 9, `--press`: keys to press before the screenshot.
+    pub press: Vec<app::scripted_keys::Chord>,
     /// `--sign`: front text for signs placed with `--place` (screenshots).
     pub signs: Vec<(glam::IVec3, [String; 4])>,
     /// v1.0 second gap round R5: `--pot x,y,z,back|left|right|front`, the
@@ -386,6 +388,8 @@ voxelcraft [options]
                     terrain surface, e.g. 0,~,0,water; b may be a raw block id)
   --command <line>  run a console command once the scene is placed
                     (repeatable; e.g. --command '/title @a title Hello')
+  --press <keys>    press keys right before the --screenshot, by Java's names
+                    (repeatable; e.g. f3+b, 1, mouse.left; f3+f4+ stays held)
   --sign x,y,z,text write a sign's front text once placed, lines split by |
                     (repeatable; e.g. --sign 0,90,0,Hello|World)
   --health <0..20>  starting health in half hearts (0 opens the death screen)
@@ -574,6 +578,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         dimension: None,
         place: Vec::new(),
         commands: Vec::new(),
+        press: Vec::new(),
         signs: Vec::new(),
         pots: Vec::new(),
         open_block: None,
@@ -875,6 +880,11 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 args.open_block = Some(glam::IVec3::new(x, y, z));
             }
             "--command" => args.commands.push(value("--command")?),
+            "--press" => {
+                let v = value("--press")?;
+                let chord = app::scripted_keys::Chord::parse(&v).ok_or(format!("--press: no such keys: {v}"))?;
+                args.press.push(chord);
+            }
             "--place" => {
                 let v = value("--place")?;
                 let parts: Vec<&str> = v.split(',').collect();
@@ -1349,6 +1359,7 @@ impl Args {
         self.dimension = None;
         self.place.clear();
         self.commands.clear();
+        self.press.clear();
         self.carts.clear();
         self.signs.clear();
         self.decor.clear();

@@ -79,6 +79,7 @@ mod scoreboard;
 mod screen;
 mod screen_keys;
 mod screenshots;
+pub(crate) mod scripted_keys;
 mod search;
 pub(crate) mod server;
 mod server_admin;
@@ -402,6 +403,8 @@ struct Game {
     place: Vec<(glam::IVec3, Block)>,
     /// `--command` lines, run after the placements.
     scripted_commands: Vec<String>,
+    /// v1.14 Track 9: `--press`, pressed once the scene has settled.
+    scripted_keys: Vec<scripted_keys::Chord>,
     /// `--sign` front texts, written after `--place`.
     signs: Vec<(glam::IVec3, [String; 4])>,
     /// v1.0 second gap round R5: `--pot` sides (captures).
@@ -2962,6 +2965,7 @@ impl Game {
                     *from = Some(yaw);
                     self.session.player.yaw = yaw - (*rate * self.last_frame.elapsed().as_secs_f32()).to_radians();
                 }
+                self.press_scripted_keys();
                 self.screenshot_state = 1;
                 false
             }

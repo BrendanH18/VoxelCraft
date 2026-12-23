@@ -1086,6 +1086,26 @@ fn world_options_default_game_mode_and_allow_cheats_follow_java() {
     assert!(find(&WorldOptions::new(&guest), &guest, world::Id::AllowCommands).is_none());
 }
 
+/// v1.14 Track 9: `Options.autoSuggestions`, `reducedDebugInfo` and
+/// `saveChatDrafts`, with Java 26.4.1's labels, defaults and file keys.
+#[test]
+fn chat_settings_end_with_suggestions_debug_info_and_drafts() {
+    let mut host = Host::default();
+    let mut c = chat::ChatSettings;
+    for (id, name, key, on) in [
+        (chat::Id::Suggestions, "Command Suggestions", "autoSuggestions", true),
+        (chat::Id::ReducedDebugInfo, "Reduced Debug Info", "reducedDebugInfo", false),
+        (chat::Id::Drafts, "Save Unsent Chats", "saveChatDrafts", false),
+    ] {
+        for on in [on, !on] {
+            assert_eq!(label(&c, &host, id), format!("{name}: {}", if on { "ON" } else { "OFF" }));
+            let saved = host.settings.serialize();
+            assert!(saved.lines().any(|l| l == format!("{key}={on}")), "{key}");
+            c.activate(&mut host, id);
+        }
+    }
+}
+
 /// v1.0 final F6: Java 26.3's chat, video, sound and accessibility options
 /// with their labels, ranges, defaults and `options.txt` keys.
 #[test]

@@ -626,6 +626,7 @@ impl Game {
             open_book: args.open_book,
             place: args.place.clone(),
             scripted_commands: args.commands.clone(),
+            scripted_keys: args.press.clone(),
             signs: args.signs.clone(),
             pots: args.pots.clone(),
             carts: args.carts.clone(),
